@@ -54,6 +54,12 @@ const FOLLOW_LANE: f32 = 0.9;
 /// [r14-photofix] Closer than this ahead, a rider with a higher id is not
 /// waited for (`room_ahead`), metres.
 const NEAR: f32 = 1.5;
+/// [r18-bikes] A rider this far above (or below) the street is on a walk
+/// way's stairs, deck or tunnel, wheeling the bike among the walkers.
+const ON_WALKWAY: f32 = 0.3;
+/// [r18-bikes] How far from a slip road's junction with the streets its
+/// mouth reaches (`slip_mouth`), metres.
+const SLIP_MOUTH: f32 = 25.0;
 
 /// What a rider found ahead: stop `at` metres along the ride, waiting at
 /// crossing `cr`.
@@ -96,6 +102,25 @@ impl World {
             let (s0, s1) = self.roads.segment_points(s);
             let sd = (s1 - s0).normalize_or_zero();
             dir.dot(sd).abs() > 0.82 && crate::geom::project_on_segment(at, s0, s1).1.distance(at) < self.roads.segment(s).half_width() + 0.5
+        })
+    }
+
+    /// [r18-bikes] Is crossing `c` over a slip road (or other way for
+    /// traffic only) at its mouth, within `SLIP_MOUTH` of the junction it
+    /// meets the streets at? A rider riding along the street goes through
+    /// that junction as traffic, past the slip road's end. Harvey's flag 4:
+    /// the ring of footbridges over a slip road's last metres sent every
+    /// rider on the street by it past the stairs, back to their foot, up,
+    /// over the ring and down again behind, wheeling at a walk: 170 riders
+    /// queued there.
+    fn slip_mouth(&self, c: &crate::walk::Crossing) -> bool {
+        let Some(s) = self.roads.try_segment(c.segment) else { return false };
+        if s.walkable() || s.is_rail() {
+            return false;
+        }
+        [s.a, s.b].into_iter().any(|n| {
+            let node = self.roads.node(n);
+            node.pos.distance(c.mid) < SLIP_MOUTH && self.roads.streets_at(n).any(|o| self.roads.segment(o).walkable())
         })
     }
 
@@ -144,6 +169,9 @@ impl World {
                 continue;
             }
             if !c.closed || self.roads.try_segment(c.segment).is_none() {
+                continue;
+            }
+            if self.slip_mouth(c) {
                 continue;
             }
             let (s0, s1) = self.roads.segment_points(c.segment);
@@ -509,9 +537,26 @@ impl World {
     /// two and three riders on one exact point (photo report 2026-11-22,
     /// finding 2). Now they queue at a stop line a bike's length apart and
     /// leave it one after another.
+    ///
+    /// [r18-bikes] Only riders on the street (`ON_WALKWAY`):
+    /// Harvey's flag 4, a rider on the street under a footbridge waited
+    /// for one wheeling a bike up its stairs and over its deck, 6 m above,
+    /// whose own line ran the same way, and those on the stairs for the
+    /// ones under them: a queue of 170 riders stood behind them, moving
+    /// only when the patience ran out.
     pub(super) fn room_ahead(&self, id: CitizenId, pos: Vec2, target: Vec2, budget: f32, feet: &Feet) -> f32 {
         let d = pos.distance(target);
         if d < 1e-3 || feet.bikes.is_empty() {
+            return budget;
+        }
+        let my_level = self.citizens.get(id).map_or(0.0, |c| self.rider_level(c));
+        // Wheeling the bike up a footbridge's stairs or over its deck (or
+        // through a walk tunnel) the rider is one of the walkers there,
+        // who keep no following gap: queued one behind another up a
+        // stairway, a rider stopped by another stopped by the first
+        // stood there for good (a ring of decks over a slip road held a
+        // hundred riders all morning).
+        if my_level.abs() > ON_WALKWAY {
             return budget;
         }
         let dir = (target - pos) / d;
@@ -522,8 +567,8 @@ impl World {
         for x in cx - r..=cx + r {
             for y in cy - r..=cy + r {
                 let Some(ids) = feet.bikes.get(&(x, y)) else { continue };
-                for &o in ids {
-                    if o == id {
+                for &(o, level) in ids {
+                    if o == id || level.abs() > ON_WALKWAY {
                         continue;
                     }
                     let Some(c) = self.citizens.get(o) else { continue };
@@ -550,6 +595,17 @@ impl World {
             }
         }
         room
+    }
+
+    /// [r18-bikes] The height a rider is at for the following gap: up a
+    /// footbridge's stairs or on its deck (above 0), down a walk tunnel
+    /// (below 0), else 0. Read from the walk nodes of the leg ridden, so
+    /// cheap enough for every rider every tick.
+    pub(super) fn rider_level(&self, c: &Citizen) -> f32 {
+        match &c.activity {
+            Activity::Traveling { path, idx, .. } if *idx > 0 && *idx < path.len() => self.walk.level_on_leg(path[*idx - 1], path[*idx], c.pos),
+            _ => 0.0,
+        }
     }
 
     pub(super) fn step_rider(&mut self, id: CitizenId, feet: &mut Feet) -> bool {

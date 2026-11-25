@@ -367,7 +367,7 @@ fn edit(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut Effe
     hint(ui, help::tool_hint(Tool::Edit));
     let Some(id) = tools.selected_gesture else { return };
     match plan.sync(&sim.world).gestures.get(&id).cloned() {
-        Some(Gesture::Road { points, lanes_fwd, lanes_bwd, curved, kind, mut elevation, car_only }) => {
+        Some(Gesture::Road { mut points, lanes_fwd, lanes_bwd, curved, kind, mut elevation, car_only }) => {
             section(ui, "ROAD UPGRADE");
             let (mut f, mut b, mut c, mut k) = (lanes_fwd, lanes_bwd, curved, kind);
             let mut changed = false;
@@ -440,7 +440,17 @@ fn edit(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut Effe
                     changed = true;
                 }
                 if k != RoadKind::Rail && hi > nd_sim::roads::TUNNEL_LEVEL && ui.small_button("tunnel").on_hover_text(preset_hint("Tunnel")).clicked() {
-                    elevation = vec![nd_sim::roads::TUNNEL_DEPTH; points.len()];
+                    if k == RoadKind::Path {
+                        // [r18-bikes] (flag 2) A path tunnel keeps its ends
+                        // at grade with a ramp down to the bore at each: set
+                        // all 8 m down, its far end stood in the earth with no
+                        // way out and nobody used it.
+                        let (p, l) = nd_sim::world::path_over::tunnel_with_portals(&points);
+                        points = p;
+                        elevation = l;
+                    } else {
+                        elevation = vec![nd_sim::roads::TUNNEL_DEPTH; points.len()];
+                    }
                     changed = true;
                 }
             });

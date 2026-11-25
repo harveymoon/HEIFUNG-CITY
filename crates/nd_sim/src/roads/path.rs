@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// [r18-bikes] A rider's cost per metre of a footpath (`bike_path`).
+pub const BIKE_PATH_COST: f32 = 0.85;
+/// [r18-bikes] Of an avenue, two lanes or more each way.
+pub const BIKE_AVENUE_COST: f32 = 1.15;
+/// [r18-bikes] Of a one-way street against its traffic (on the pavement).
+pub const BIKE_CONTRAFLOW_COST: f32 = 3.0;
+
 impl RoadNetwork {
     pub fn neighbors(&self, n: NodeId) -> impl Iterator<Item = (NodeId, SegmentId)> + '_ {
         self.node(n).segments.iter().filter_map(move |&sid| {
@@ -47,6 +54,80 @@ impl RoadNetwork {
     /// the street above (`World::leg_in_tunnel`).
     pub fn foot_path(&self, from: NodeId, to: NodeId) -> Option<Vec<NodeId>> {
         self.path_where(from, to, Segment::walkable)
+    }
+
+    /// [r18-bikes] A* for a bike: the ways `foot_path` takes, costed as a
+    /// rider weighs them: a footpath a little cheaper than its length
+    /// (`BIKE_PATH_COST`), an avenue (two lanes or more each way) a little
+    /// dearer, and a one-way street ridden against its traffic much dearer
+    /// (`BIKE_CONTRAFLOW_COST`; ridden on the pavement there, `route_path`).
+    /// Bikes went the wrong way up one-way streets and carriageways of
+    /// divided roads at the kerb, as the shortest way (trip-review).
+    pub fn bike_path(&self, from: NodeId, to: NodeId) -> Option<Vec<NodeId>> {
+        self.path_costed(from, to, BIKE_PATH_COST, |s, at| {
+            if !s.walkable() {
+                return None;
+            }
+            Some(match s.kind {
+                RoadKind::Path => BIKE_PATH_COST,
+                _ if Self::against_one_way(s, at) => BIKE_CONTRAFLOW_COST,
+                _ if s.lanes_fwd >= 2 && s.lanes_bwd >= 2 => BIKE_AVENUE_COST,
+                _ => 1.0,
+            })
+        })
+    }
+
+    /// [r18-bikes] Is a street ridden from its node `from` against its one
+    /// way (no lane runs that way, some run the other)?
+    pub fn against_one_way(s: &Segment, from: NodeId) -> bool {
+        if s.kind != RoadKind::Street {
+            return false;
+        }
+        let (with, other) = if s.a == from { (s.lanes_fwd, s.lanes_bwd) } else { (s.lanes_bwd, s.lanes_fwd) };
+        with == 0 && other > 0
+    }
+
+    /// A* with a cost per metre for each way (`cost(segment, node it is
+    /// entered from)`, None: not taken); `least` is the cheapest cost per
+    /// metre any way has, which scales the straight-line estimate so it
+    /// never overestimates.
+    pub fn path_costed(&self, from: NodeId, to: NodeId, least: f32, cost: impl Fn(&Segment, NodeId) -> Option<f32>) -> Option<Vec<NodeId>> {
+        if from == to {
+            return Some(vec![from]);
+        }
+        let goal = self.node(to).pos;
+        let h = |n: NodeId| self.node(n).pos.distance(goal) * least;
+        let mut open = BinaryHeap::new();
+        let mut came_from: HashMap<NodeId, NodeId> = HashMap::new();
+        let mut g: HashMap<NodeId, f32> = HashMap::new();
+        g.insert(from, 0.0);
+        open.push(Open { f: h(from), g: 0.0, node: from });
+        while let Some(Open { node, g: popped_g, .. }) = open.pop() {
+            if popped_g > g[&node] {
+                continue;
+            }
+            if node == to {
+                let mut path = vec![to];
+                let mut cur = to;
+                while let Some(&prev) = came_from.get(&cur) {
+                    path.push(prev);
+                    cur = prev;
+                }
+                path.reverse();
+                return Some(path);
+            }
+            let gn = g[&node];
+            for (next, sid) in self.neighbors(node) {
+                let Some(k) = cost(self.segment(sid), node) else { continue };
+                let c = gn + self.node(node).pos.distance(self.node(next).pos) * k;
+                if g.get(&next).map_or(true, |&old| c < old) {
+                    g.insert(next, c);
+                    came_from.insert(next, node);
+                    open.push(Open { f: c + h(next), g: c, node: next });
+                }
+            }
+        }
+        None
     }
 
     /// A* along the railway only.
