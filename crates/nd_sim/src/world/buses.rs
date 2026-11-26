@@ -788,7 +788,6 @@ impl World {
             }
             self.transit.departures.insert(car_id, (stop_idx, tick));
         }
-        let set_down = !alighting.is_empty();
         for p in alighting {
             let Some(trip) = self.citizens.get_mut(p).and_then(|c| {
                 c.pos = here.pos;
@@ -842,11 +841,6 @@ impl World {
             }
         }
         let hour = self.clock.minute_of_day() as u32 / 60;
-        // [r18-transit] A request stop: nobody to let off, nobody waiting,
-        // the bus does not stand there (each halt is 18 s of traffic time,
-        // 4.5 min of clock; Harvey's day-81 lines stood at stops for 8-14%
-        // of the day, mostly at stops with a rider or two a day).
-        let anyone = set_down || !boarding.is_empty();
         for p in boarding {
             // [r4-timetable] On the line's timeline, with the wait.
             let waited = self.citizens[p].transit.map_or(0, |t| if t.since > 0 { tick.saturating_sub(t.since) } else { 0 });
@@ -876,7 +870,7 @@ impl World {
             r.stops[stop_idx].stats.last_call = tick;
             let gap = tick.saturating_sub(last) as f32;
             let extra = if passable && last > 0 && !bus.to_depot && !retiring && now > 1 && gap < half { ((half - gap) * secs).min(transit::HOLD_MAX_SECONDS) } else { 0.0 };
-            (if anyone { transit::DWELL_SECONDS } else { 0.0 }) + extra
+            transit::DWELL_SECONDS + extra
         };
         // On to the next stop, or home.
         let (next_idx, to_seg, to_pos) = if bus.to_depot || home_now {

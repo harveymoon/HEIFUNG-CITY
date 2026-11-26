@@ -537,6 +537,9 @@ fn main() {
         let l = &w.economy.ledger;
         let v: Vec<String> = nd_sim::economy::Flow::ALL.iter().enumerate().filter(|(i, _)| l.yesterday[*i].abs() > 1.0).map(|(i, f)| format!("{:?} {:.0}", f, l.yesterday[i])).collect();
         println!("-- ledger yesterday: {}", v.join(", "));
+        let mut items: Vec<String> = l.items_yesterday.iter().filter(|e| e.amount.abs() > 500.0).map(|e| format!("{:?}/{:?} {:.0} x{}", e.flow, e.item, e.amount, e.count)).collect();
+        items.sort();
+        println!("-- ledger items yesterday: {}", items.join(" | "));
     }
     println!("-- trips finished, by first mode chosen (minutes per part are means per trip):");
     for (k, d) in by_mode.iter_mut() {

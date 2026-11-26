@@ -1,6 +1,5 @@
-//! [r18-transit] Line health and suggestions, request stops, buses on
-//! their way home put back into service, and rides reckoned at the line's
-//! own timed speed.
+//! [r18-transit] Line health and suggestions, buses on their way home put
+//! back into service, and rides reckoned at the line's own timed speed.
 
 use super::line_health::{Grade, Suggestion};
 use super::*;
@@ -97,31 +96,6 @@ fn a_line_along_another_says_how_much_they_share() {
     let o = h.overlaps.iter().find(|o| o.route == a).expect("shares the block with the first line");
     assert!(o.share > 0.8, "{o:?}");
     assert!(h.suggestions.iter().any(|s| matches!(s, Suggestion::Overlaps { .. })));
-}
-
-/// A bus with nobody to let off and nobody waiting does not stand at the
-/// stop (it used to stand 18 s, 4.5 min of clock, at every stop).
-#[test]
-fn a_bus_does_not_stand_at_a_stop_nobody_uses() {
-    let mut w = block_town();
-    let route = block_line(&mut w);
-    w.transit.routes[route].buses = 1;
-    w.transit.routes[route].timetable = None;
-    depot(&mut w);
-    let mut minds = IdleMind;
-    run_to(&mut w, 7 * 60);
-    let mut calls = 0;
-    for _ in 0..240 {
-        w.tick(&mut minds);
-        let tick = w.clock.tick;
-        for (car, (_, t)) in w.transit.departures.clone() {
-            if t == tick {
-                calls += 1;
-                assert_eq!(w.traffic.cars[car].hold, 0.0, "nobody on or off: no dwell");
-            }
-        }
-    }
-    assert!(calls >= 3, "the bus called at stops: {calls}");
 }
 
 /// A bus still driving home empty when its line wants buses again turns
