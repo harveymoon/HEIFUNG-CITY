@@ -62,7 +62,10 @@ pub const INFREQUENT_HEADWAY: u64 = 30;
 /// [pt-transit] Minutes a rider expects to wait at the stop: half the
 /// line's headway, within these bounds.
 pub const MIN_EXPECTED_WAIT: f32 = 3.0;
-pub const MAX_EXPECTED_WAIT: f32 = 30.0;
+/// [r18-transit] Up to half the time a rider waits before giving up: a
+/// line with a bus every three hours was reckoned a half-hour wait (30),
+/// so riders chose it and stood at the stop for hours.
+pub const MAX_EXPECTED_WAIT: f32 = WAIT_GIVE_UP as f32 * 0.5;
 /// [pt-transit] The longest a line's buses are spaced when released from
 /// the depot (ticks).
 pub const MAX_RELEASE_GAP: u64 = 20;
@@ -550,6 +553,18 @@ impl BusRoute {
         }
     }
 
+    /// [r18-transit] Sim minutes a ride from stop `a` forward to stop `b`
+    /// takes: its legs as the buses time them (dwells and traffic
+    /// included), estimated where not timed yet. Riders used to reckon
+    /// every bus at 7 m/s; on Harvey's day-81 lines the buses made 2 to 4.
+    pub fn ride_minutes(&self, a: usize, b: usize, traffic_seconds_per_tick: f32) -> f32 {
+        let n = self.stops.len();
+        if n < 2 {
+            return 0.0;
+        }
+        (0..self.hops(a, b)).map(|k| self.leg_minutes((a + k) % n, traffic_seconds_per_tick).0).sum()
+    }
+
     /// Boardings across the line yesterday (riders are counted when they
     /// board, so this is the line's ridership).
     pub fn boardings_yesterday(&self) -> u32 {
@@ -642,6 +657,11 @@ pub struct Transit {
     /// kind start on it (`None`: the standard hours, one frequency all day).
     #[serde(default)]
     pub default_preset: Option<crate::timetable::Preset>,
+    /// [r18-transit] Cyclists waiting with their bikes at each line's stop
+    /// (route, stop index), counted each tick (`World::step_transit`): a
+    /// rack is offered only while it has a place for them.
+    #[serde(skip)]
+    pub bike_queue: std::collections::BTreeMap<(RouteId, usize), u32>,
 }
 
 impl Transit {

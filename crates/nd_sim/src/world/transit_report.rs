@@ -78,7 +78,7 @@ impl World {
                     let walk = self.config.walk_speed.max(0.1);
                     let secs = self.config.traffic_seconds_per_tick;
                     let wait = (rt.headway(secs) as f32 * 0.5).clamp(transit::MIN_EXPECTED_WAIT, transit::MAX_EXPECTED_WAIT);
-                    let minutes = (from.distance(rt.stops[board].pos) + rt.stops[alight].pos.distance(to)) / walk + wait + rt.ride_length(board, alight) / (7.0 * secs);
+                    let minutes = (from.distance(rt.stops[board].pos) + rt.stops[alight].pos.distance(to)) * 1.25 / walk + wait + rt.ride_minutes(board, alight, secs);
                     let [sociable, ambition, ..] = crate::vehicle::traits_of(c.seed);
                     let cost = minutes * (0.7 + 0.6 * ambition) + rt.fare * self.money_weight(id) + (6.0 - 6.0 * sociable) + trips::PAIN_WEIGHT * c.commute.pain_of(TripMode::Bus);
                     options.push(trips::ModeOption { mode: TripMode::Bus, minutes, money: rt.fare, comfort: 6.0 - 6.0 * sociable, pain: c.commute.pain_of(TripMode::Bus), cost, plan: trips::ModePlan::Walk });

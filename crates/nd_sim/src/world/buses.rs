@@ -484,9 +484,25 @@ impl World {
 
     /// Dispatch buses from depots during service, call them home after,
     /// count the system, and let riders who waited too long walk.
+    /// [r18-transit] Cyclists waiting with their bikes at stop `stop` of
+    /// line `route` (as counted this tick).
+    pub(in crate::world) fn bikes_waiting_at(&self, route: RouteId, stop: usize) -> usize {
+        self.transit.bike_queue.get(&(route, stop)).copied().unwrap_or(0) as usize
+    }
+
     pub(super) fn step_transit(&mut self) {
         let tick = self.clock.tick;
         let minute = self.clock.minute_of_day();
+        // [r18-transit] Who waits with a bike where.
+        let mut queue = std::collections::BTreeMap::new();
+        for c in self.citizens.values() {
+            if let (Activity::Waiting { .. }, Some(t)) = (&c.activity, c.transit) {
+                if let (true, TransitLeg::Bus { route, board, .. }) = (t.bike, t.leg) {
+                    *queue.entry((route, board)).or_insert(0u32) += 1;
+                }
+            }
+        }
+        self.transit.bike_queue = queue;
         let in_service = Transit::in_service(minute as u32);
         // [r4-timetable] Buses each line's timetable wants out now.
         let wanted: HashMap<RouteId, u32> = self.transit.routes.iter().map(|(id, r)| (id, r.buses_at(minute as u32))).collect();
@@ -524,6 +540,15 @@ impl World {
             let secs = self.config.traffic_seconds_per_tick;
             let due: Vec<RouteId> = self.transit.routes.iter().filter(|(id, r)| r.runnable() && running.get(id).copied().unwrap_or(0) < want(*id) && tick >= r.next_release).map(|(id, _)| id).collect();
             for route in due {
+                // [r18-transit] A bus of the line still on its way home
+                // from last night turns back into service first.
+                if self.rejoin_bus(route) {
+                    *running.entry(route).or_default() += 1;
+                    let r = &mut self.transit.routes[route];
+                    r.dispatch = None;
+                    r.next_release = tick + r.headway_with(secs, want(route)).min(transit::MAX_RELEASE_GAP);
+                    break;
+                }
                 let problem = self.dispatch_bus(route, want(route), &mut running, &mut at_depot);
                 let r = &mut self.transit.routes[route];
                 r.dispatch = problem;
@@ -632,6 +657,36 @@ impl World {
         }
     }
 
+    /// [r18-transit] Put back into service a bus of `route` that is still
+    /// driving home empty after the line stopped for the night, aimed at
+    /// the line's stop nearest it. On Harvey's day-81 save most buses took
+    /// hours to get home through the night's jams (22 of 31 still on the
+    /// way at midnight, 6 at 06:00) while the morning sent fresh ones out.
+    fn rejoin_bus(&mut self, route: RouteId) -> bool {
+        let Some(r) = self.transit.routes.get(route) else { return false };
+        let stops: Vec<BusStop> = r.stops.clone();
+        if stops.is_empty() {
+            return false;
+        }
+        let homeward: Vec<CarId> = self.traffic.cars.iter().filter(|(_, c)| c.bus.as_ref().is_some_and(|b| b.route == route && b.to_depot && !b.retiring && b.passengers.is_empty())).map(|(id, _)| id).collect();
+        for id in homeward {
+            let pos = self.traffic.cars[id].pos;
+            let Some((k, stop)) = stops.iter().enumerate().min_by(|a, b| a.1.pos.distance(pos).total_cmp(&b.1.pos.distance(pos)).then(a.0.cmp(&b.0))) else { continue };
+            let Some((goal, s1, _)) = self.traffic.net.nearest_lane_on(stop.segment, stop.pos) else { continue };
+            let Some(lanes) = self.traffic.route_from_here(id, goal, s1) else { continue };
+            if !self.traffic.follow(id, lanes, s1) {
+                continue;
+            }
+            if let Some(b) = self.traffic.cars[id].bus.as_mut() {
+                b.to_depot = false;
+                b.next_stop = k;
+            }
+            self.transit.departures.remove(&id);
+            return true;
+        }
+        false
+    }
+
     /// [services] Riders get off where the bus stands and decide again.
     fn bus_set_down(&mut self, car_id: CarId) {
         let Some(car) = self.traffic.cars.get_mut(car_id) else { return };
@@ -733,6 +788,7 @@ impl World {
             }
             self.transit.departures.insert(car_id, (stop_idx, tick));
         }
+        let set_down = !alighting.is_empty();
         for p in alighting {
             let Some(trip) = self.citizens.get_mut(p).and_then(|c| {
                 c.pos = here.pos;
@@ -742,7 +798,17 @@ impl World {
             }) else {
                 continue;
             };
-            self.travel_to_impl(p, Some(trip.target), trip.purpose, false, false);
+            // [r18-transit] On from here, by another line too: a trip
+            // booked with a change rode its first line to the change and
+            // was meant to take the second from here, but riders got off
+            // with transit ruled out and walked the rest (Harvey's day-81
+            // city: not one change of bus in a day). The metro, cable cars
+            // and trains already let riders on to their next ride. Not the
+            // line just left (that would be waiting for the next bus of it).
+            self.travel_to_impl(p, Some(trip.target), trip.purpose, true, false);
+            if self.citizens.get(p).and_then(|c| c.transit).is_some_and(|t| matches!(t.leg, TransitLeg::Bus { route, .. } if route == bus.route)) {
+                self.travel_to_impl(p, Some(trip.target), trip.purpose, false, false);
+            }
         }
         // On, up to the capacity.
         let memory = format!("Caught the {} bus.", self.transit.routes[bus.route].name);
@@ -763,14 +829,25 @@ impl World {
         let left = self.still_waiting(|t| t.bike && at_stop(t)).saturating_sub(racked_now);
         if left > 0 {
             self.transit.bike_rack_full_total += left as u64;
+            // [r18-transit] They have their bikes: they ride on rather than
+            // stand there for bus after bus with a full rack (on Harvey's
+            // day-81 Red Line 2,600 times a day a cyclist was left at the
+            // stop, and hundreds gave up after three hours).
             let name = self.transit.routes[bus.route].name.clone();
-            for (id, c) in self.citizens.iter_mut() {
-                if !boarding.contains(&id) && matches!(c.activity, Activity::Waiting { .. }) && c.transit.is_some_and(|t| t.bike && matches!(t.leg, TransitLeg::Bus { route, board, .. } if route == bus.route && board == stop_idx)) {
-                    c.thought = format!("The {name} bus's bike rack was full. Waiting for the next one.");
-                }
+            let left_behind: Vec<CitizenId> = self.citizens.iter().filter(|(id, c)| !boarding.contains(id) && matches!(c.activity, Activity::Waiting { .. }) && c.transit.is_some_and(|t| t.bike && matches!(t.leg, TransitLeg::Bus { route, board, .. } if route == bus.route && board == stop_idx))).map(|(id, _)| id).collect();
+            for id in left_behind {
+                let Some(trip) = self.citizens[id].transit.take() else { continue };
+                self.citizens[id].activity = Activity::Idle;
+                self.citizens[id].thought = format!("The {name} bus's bike rack was full. Riding it instead.");
+                self.travel_to_impl(id, Some(trip.target), trip.purpose, false, false);
             }
         }
         let hour = self.clock.minute_of_day() as u32 / 60;
+        // [r18-transit] A request stop: nobody to let off, nobody waiting,
+        // the bus does not stand there (each halt is 18 s of traffic time,
+        // 4.5 min of clock; Harvey's day-81 lines stood at stops for 8-14%
+        // of the day, mostly at stops with a rider or two a day).
+        let anyone = set_down || !boarding.is_empty();
         for p in boarding {
             // [r4-timetable] On the line's timeline, with the wait.
             let waited = self.citizens[p].transit.map_or(0, |t| if t.since > 0 { tick.saturating_sub(t.since) } else { 0 });
@@ -800,7 +877,7 @@ impl World {
             r.stops[stop_idx].stats.last_call = tick;
             let gap = tick.saturating_sub(last) as f32;
             let extra = if passable && last > 0 && !bus.to_depot && !retiring && now > 1 && gap < half { ((half - gap) * secs).min(transit::HOLD_MAX_SECONDS) } else { 0.0 };
-            transit::DWELL_SECONDS + extra
+            (if anyone { transit::DWELL_SECONDS } else { 0.0 }) + extra
         };
         // On to the next stop, or home.
         let (next_idx, to_seg, to_pos) = if bus.to_depot || home_now {
