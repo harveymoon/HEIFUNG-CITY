@@ -503,17 +503,28 @@ pub fn home_berth(lot: &crate::zoning::Lot, land: &Landscape, slot: u16, kind: B
 /// How a boat leaves its berth: backs out of it, then motors along the
 /// pontoon and round its tip into the open water off the marina. The
 /// points after the berth, and the heading out from there.
-pub fn way_out(port: &Port, berth: Vec2, berth_yaw: f32, kind: BoatKind) -> (Vec<Vec2>, Vec2) {
+pub fn way_out(port: &Port, land: &Landscape, berth: Vec2, berth_yaw: f32, kind: BoatKind) -> (Vec<Vec2>, Vec2) {
     let bow = Vec2::new(berth_yaw.cos(), berth_yaw.sin());
     let (l, _) = kind.size();
-    let back = berth - bow * (l * 0.9 + 4.0);
+    // Backed out clear of the berth, as far as the water allows.
+    let back = [l * 0.9 + 4.0, l * 0.6 + 2.0, l * 0.4 + 1.0].iter().map(|d| berth - bow * *d).find(|p| land.is_water(*p)).unwrap_or(berth);
     let [root, tip] = port.pier;
     let len = root.distance(tip).max(1.0);
     let along = (tip - root) / len;
     let gone = (back - root).dot(along);
-    let past = back + along * (len - gone + 14.0).max(6.0);
-    let off = past + port.seaward * 18.0;
-    (vec![back, past, off], port.seaward)
+    let mut pts = vec![back];
+    // Round the pontoon's tip where there is water for it (a marina on a
+    // narrow river may reach most of the way across), then out from the
+    // marina as far as the water allows.
+    let past = [14.0f32, 9.0, 5.0, 2.0].iter().map(|k| back + along * (len - gone + k).max(2.0)).find(|p| land.is_water(*p));
+    let from = past.unwrap_or(back);
+    if past.is_some() {
+        pts.push(from);
+    }
+    if let Some(off) = [18.0f32, 10.0, 5.0].iter().map(|k| from + port.seaward * *k).find(|p| land.is_water(*p)) {
+        pts.push(off);
+    }
+    (pts, port.seaward)
 }
 
 /// A home dock's boat leaves bow first, straight out from the bank.

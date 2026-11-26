@@ -433,7 +433,7 @@ impl World {
         let b = self.boats.boats.get(id)?;
         let kind = b.kind;
         let (exit, seaward) = match port {
-            Some(port) => way_out(port, b.berth, b.berth_yaw, kind),
+            Some(port) => way_out(port, &self.landscape, b.berth, b.berth_yaw, kind),
             None => way_out_home(b.berth, b.berth_yaw, kind),
         };
         let centre = port.map_or(b.berth, |p| p.center);
@@ -516,7 +516,7 @@ impl World {
     fn boat_loop(&self, start: Vec2, seaward: Vec2, h: u64, far: f32, purpose: Purpose) -> Option<Vec<Vec2>> {
         let land = &self.landscape;
         let wet = |p: Vec2, dir: Vec2| {
-            let side = Vec2::new(-dir.y, dir.x) * 6.0;
+            let side = Vec2::new(-dir.y, dir.x) * 4.0;
             land.is_water(p) && land.is_water(p + side) && land.is_water(p - side)
         };
         let flip = if (h >> 11) % 2 == 0 { 1.0 } else { -1.0 };
@@ -528,7 +528,7 @@ impl World {
             while d + step <= far && wet(start + dir * (d + step), dir) {
                 d += step;
             }
-            if d < 48.0 {
+            if d < 36.0 {
                 continue;
             }
             let end = start + dir * d;
