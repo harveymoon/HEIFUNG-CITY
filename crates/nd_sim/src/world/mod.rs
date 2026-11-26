@@ -256,6 +256,10 @@ pub mod islands;
 pub use islands::{FerryPlan, IslandInfo};
 #[cfg(test)]
 mod islands_tests;
+/// [r18-ferries] The car ferry's queues: residents' cars and emergency units across.
+pub mod car_ferry;
+#[cfg(test)]
+mod car_ferry_tests;
 pub mod walk_networks;
 #[cfg(test)]
 mod connectivity_tests;

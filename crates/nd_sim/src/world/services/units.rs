@@ -6,6 +6,10 @@ use super::*;
 impl World {
     /// Take a unit's car off the road, leaving the unit where the car was.
     pub(in crate::world) fn pull_off_road(&mut self, uid: UnitId) {
+        // [r18-ferries] Sent elsewhere: no longer bound for a ramp or in a lane.
+        if !self.ports.ramp_units.is_empty() || !self.ports.car_queue.is_empty() {
+            self.unit_off_ramp(uid);
+        }
         let Some(c) = self.services.units.get_mut(uid).and_then(|u| u.car.take()) else { return };
         if let Some(car) = self.traffic.remove_car(c) {
             let u = &mut self.services.units[uid];
@@ -480,7 +484,20 @@ impl World {
             ends.sort_by(|x, y| x.distance(q).total_cmp(&y.distance(q)));
             ends.iter().find_map(|e| self.traffic.net.find_route(seg, *e, to.0, to.1))
         });
-        let Some((lanes, s0, s1)) = route else { return false };
+        // [r18-ferries] No road there (an island, or back from one): to a
+        // car ferry's ramp, and across.
+        let ferry = if route.is_none() { self.unit_ferry_route((seg, q), to) } else { None };
+        let (lanes, s0, s1) = match (route, &ferry) {
+            (Some(r), _) => r,
+            (None, Some((l, a, b, _, _))) => (l.clone(), *a, *b),
+            (None, None) => return false,
+        };
+        if !self.ports.ramp_units.is_empty() || !self.ports.car_queue.is_empty() {
+            self.unit_off_ramp(uid);
+        }
+        if let Some((_, _, _, x, y)) = ferry {
+            self.unit_to_ramp(uid, x, y, to, siren);
+        }
         let car = self.traffic.spawn_car(CitizenId::default(), None, lanes, s0, s1, 0);
         self.traffic.cars[car].siren = siren;
         self.services.by_car.insert(car, uid);

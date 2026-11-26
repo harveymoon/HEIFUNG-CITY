@@ -822,7 +822,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("segment", "id: a road piece: level (ground, viaduct, cutting, tunnel, bridge), levels, heights, flags, the ways it passes over or under"),
         ("road", "id, or [x,y]: the piece a click there picks (else the nearest), as segment, plus road: the road card (kind, lanes, limit, level, run, now {vehicles by kind, bikes, walkers, speed, congestion, queue}, flow, hourly (72 h), decay {wear, condition, effects, wear_per_day, next_condition, repair_cost, queue_place, last_repaired_day}, tolls, crossings, bus_stops, kerb parking)"),
         ("toll", "int: a toll booth in full (traffic, lorries, free, avoided, queue, hourly)"),
-        ("ship", "id (landscape.ships): a ferry or freighter: title, doing, passengers, cargo, route; a ferry terminal or shipping port building also gets routes (to, ships, headway_min, next_departure, passengers_today)"),
+        ("ship", "id (landscape.ships): a ferry or freighter: title, doing, passengers, cargo, route; a ferry terminal or shipping port building also gets routes (to, ships, headway_min, next_departure, next_why: turn/called/extra/emergency, waiting, cars_waiting, passengers_today)"),
     ] },
     Cmd { name: "replay", aliases: &["trip_replay"], effect: Read, run: insight::replay, help: &[
         ("car|citizen", "id: the car's trip on the road (or its last), or the citizen's drive under way (or their last)"),

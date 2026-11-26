@@ -335,3 +335,156 @@ fn islanders_out_in_town_head_home_for_the_last_boat() {
     }
     assert!(home, "home on the last boats: {} at {} ({})", w.citizens[id].activity.label(), w.clock.format_hhmm(), w.citizens[id].thought);
 }
+
+// ── [r18-ferries] the car ferry's real traffic ─────────────────────────
+
+/// An islander with a car parked by their home (large terminals: a car
+/// ferry runs).
+fn islander_with_car(s: &mut Isle) -> (CitizenId, crate::vehicle::VehicleId) {
+    let id = islander(s);
+    let door = s.w.building_entrance(s.home).unwrap();
+    let car = s.w.give_car_parked(id, door);
+    (id, car)
+}
+
+#[test]
+fn an_islanders_own_car_crosses_on_the_car_ferry() {
+    let mut s = isle_with(PortKind::FerryTerminalLarge);
+    assert!(s.w.ports.links.iter().any(|l| l.cars), "a car ferry crossing");
+    let (id, car) = islander_with_car(&mut s);
+    until(&mut s.w, 8 * 60);
+    hold(&mut s.w, id);
+    let w = &mut s.w;
+    // The planner offers the car across (no road joins the island).
+    let from = w.building_entrance(s.home).unwrap();
+    let to = w.building_entrance(s.shop).unwrap();
+    let q = crate::world::trips::TripQuery { from, to, target: s.shop, purpose: Purpose::Shop(Resource::Goods), allow_transit: true, allow_car: true, allow_bike: true };
+    let at = w.vehicles.cars[car].spot().unwrap().pos;
+    let opt = w.car_ferry_option(id, &q, car, at).expect("the car across is an option");
+    assert!(matches!(opt.plan, crate::world::trips::ModePlan::CarFerry { board, alight, .. } if board == s.isle && alight == s.town), "{:?}", opt.plan);
+    let fares = w.ports.stats.ferry_fares_today;
+    w.leave_building(id);
+    assert!(w.set_off_by_car_ferry(id, car, at, s.isle, s.town, s.shop, Purpose::Shop(Resource::Goods), from), "sets off for the ramp");
+    let (mut lanes, mut deck, mut driving_on, mut there) = (false, false, false, false);
+    let mut minds = IdleMind;
+    for _ in 0..900 {
+        w.tick(&mut minds);
+        hold(w, id);
+        if let Some(q) = w.ports.car_queue.iter().find(|q| matches!(q.who, crate::ports::Crossing::Resident { citizen, .. } if citizen == id)) {
+            assert_eq!((q.at, q.to), (s.isle, s.town));
+            if q.aboard {
+                deck = true;
+            } else {
+                lanes = true;
+                assert_eq!(w.vehicles.cars[car].spot().map(|s| s.kind), Some(crate::vehicle::ParkKind::Ferry), "parked in the lanes");
+            }
+        }
+        if deck && matches!(w.citizens[id].activity, Activity::Driving { .. }) {
+            driving_on = true;
+        }
+        if w.citizens[id].inside == Some(s.shop) {
+            there = true;
+            break;
+        }
+    }
+    assert!(lanes && deck && driving_on && there, "lanes {lanes}, deck {deck}, drove on {driving_on}, at the shop {there}: {} ({})", w.citizens[id].activity.label(), w.citizens[id].thought);
+    assert!(w.ports.stats.resident_cars_ferried_today >= 1 && w.ports.stats.ferry_fares_today >= fares + crate::ports::CAR_FERRY_FARE, "carried and paid");
+    let spot = w.vehicles.cars[car].spot().copied().expect("parked in town");
+    assert!(spot.pos.distance(to) < spot.pos.distance(from) && spot.kind != crate::vehicle::ParkKind::Ferry, "the car is in town now: {:?}", spot);
+    assert!(w.ports.car_queue.is_empty() && w.ports.car_bound.is_empty());
+}
+
+#[test]
+fn an_emergency_unit_crosses_by_car_ferry_at_once() {
+    let mut s = isle_with(PortKind::FerryTerminalLarge);
+    // Out of hours: the boats have stopped, but an emergency gets one.
+    until(&mut s.w, 23 * 60);
+    let w = &mut s.w;
+    let start = w.building_entrance(s.shop).unwrap();
+    let uid = w.services.units.insert(crate::services::Unit { kind: crate::services::UnitKind::Ambulance, station: s.shop, number: 1, state: crate::services::UnitState::Returning, car: None, incident: None, pos: start, heading: 0.0, hospital: None, patrol_until: 0, leaving: false, packing_until: 0 });
+    let lot = w.building_lot(s.home).unwrap();
+    let dest = w.lot_access(lot).expect("the island home's street");
+    let here = w.roads.nearest_street(start).map(|(seg, _, q)| (seg, q)).unwrap();
+    assert!(w.siren_route(here, dest).is_none(), "no road to the island");
+    assert!(w.drive_unit(uid, dest, true), "on the road to the ramp");
+    assert!(w.ports.ramp_units.iter().any(|r| r.unit == uid && r.board == s.town && r.alight == s.isle));
+    let (mut lanes, mut over) = (false, false);
+    let mut minds = IdleMind;
+    for _ in 0..400 {
+        w.tick(&mut minds);
+        if w.ports.car_queue.iter().any(|q| !q.aboard && matches!(q.who, crate::ports::Crossing::Unit { unit, .. } if unit == uid)) {
+            lanes = true;
+        }
+        let u = &w.services.units[uid];
+        let p = u.car.and_then(|c| w.traffic.cars.get(c)).map_or(u.pos, |c| c.pos);
+        if w.ports.stats.units_ferried_today >= 1 && p.distance(dest.1) < p.distance(start) && u.car.is_some() {
+            over = true;
+            break;
+        }
+    }
+    assert!(lanes && over, "in the lanes {lanes}, driving on the island {over}");
+    assert!(w.ports.stats.extra_sailings_today >= 1 && w.ports.stats.extra_sailing_cost_today > 0.0, "an extra sailing, paid for");
+}
+
+#[test]
+fn two_crossings_when_no_boat_goes_straight_there() {
+    let mut s = isle();
+    let w = &mut s.w;
+    // A second island down the river with its own terminal and street.
+    let (p, flow, n, width) = river_spot(w);
+    let along = p + flow * 650.0;
+    let isle2 = bank(w, along, flow, -n, width, PortKind::FerryTerminal, [LandUse::Residential, LandUse::Residential]);
+    w.refresh_port_links();
+    w.refresh_connectivity();
+    let from = w.building_entrance(s.home).unwrap();
+    let to = w.building_entrance(isle2).unwrap();
+    until(w, 9 * 60);
+    // No boat between the two islands: only by way of the town.
+    w.ports.links.retain(|l| l.other(s.isle) != Some(isle2));
+    let plan = w.plan_ferry_trip(CitizenId::default(), from, to, &|_| 0).expect("two crossings by the town");
+    assert_eq!((plan.board, plan.alight), (s.isle, s.town), "the first boat to town: {plan:?}");
+    let direct = w.plan_ferry_trip(CitizenId::default(), from, w.building_entrance(s.shop).unwrap(), &|_| 0).unwrap();
+    assert!(plan.sail > direct.sail, "both sailings counted: {} vs {}", plan.sail, direct.sail);
+}
+
+#[test]
+fn a_network_beside_a_terminal_is_served_by_it() {
+    let mut s = isle();
+    let w = &mut s.w;
+    // A path of its own a few metres from the island terminal's gate,
+    // joined to nothing (Harvey's Neo York "Ironbank" side, in small).
+    let gate = w.building_entrance(s.isle).unwrap();
+    let a = gate + s.flow * 40.0 + s.out * 10.0;
+    w.add_path(&[a, a + s.flow * 30.0]);
+    w.refresh_port_links();
+    w.refresh_connectivity();
+    let mid = a + s.flow * 15.0;
+    let c = w.walk_comp_at(mid).expect("the path is a network");
+    assert_ne!(Some(c), w.walk_comp_at(gate), "not the gate's own network");
+    assert!(w.terminal_comps(s.isle).contains(&c), "the terminal serves it: {:?}", w.terminal_comps(s.isle));
+    let plan = w.plan_ferry_trip(CitizenId::default(), mid, w.building_entrance(s.shop).unwrap(), &|_| 0);
+    assert!(plan.is_some_and(|p| p.board == s.isle), "the ferry serves it: {plan:?}");
+    assert!(w.connectivity.islands.iter().any(|i| i.comp == c), "an island, not stranded");
+}
+
+#[test]
+fn the_next_boat_knows_a_crowd_on_the_pier() {
+    let mut s = isle();
+    until(&mut s.w, 10 * 60);
+    let w = &mut s.w;
+    // A crowd on the island pier for town.
+    let stop = w.pier_spot(s.isle, 1).unwrap();
+    for k in 0..crate::world::islands::EXTRA_SAILING_CROWD {
+        let door = w.building_entrance(s.home).unwrap();
+        let mut c = Citizen::newcomer(format!("Rider {k}"), 0x5EED + k as u64, 30, Some(s.home), None, door, w.clock.tick);
+        c.pos = stop;
+        c.activity = Activity::Waiting { at: stop };
+        c.transit = Some(crate::transit::TransitTrip { leg: TransitLeg::Ferry { board: s.isle, alight: s.town }, target: s.shop, purpose: Purpose::Shop(Resource::Goods), since: w.clock.tick, bike: false });
+        c.next_decision_tick = u64::MAX;
+        w.citizens.insert(c);
+    }
+    let net = w.water_net();
+    let info = w.line_infos(&net, s.isle).into_iter().find(|i| i.end == crate::world::ferry_routes::LineEnd::Terminal(s.town)).unwrap();
+    assert_eq!(info.waiting, crate::world::islands::EXTRA_SAILING_CROWD);
+    assert_ne!(info.next_why, crate::world::ferry_routes::Sailing::Turn, "called or extra: {:?}", info.next_why);
+}

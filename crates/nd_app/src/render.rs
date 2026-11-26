@@ -163,6 +163,8 @@ mod car_paint;
 /// [r5-drive] The player's car in Drive mode.
 mod drive_car;
 mod parked;
+/// [r18-ferries] Lorries in a terminal's lanes for the car ferry.
+mod ferry_lanes;
 mod overlays;
 mod trains;
 mod freight;
@@ -566,6 +568,8 @@ impl Plugin for RenderPlugin {
         app.init_resource::<drive_car::DriveCarRender>().add_systems(Update, drive_car::sync_drive_car.after(sync_cars).in_set(SimSet::Sync));
         // [carlife] Cars parked at the kerb, after the cars on the road.
         app.init_resource::<ParkedRender>().add_systems(Update, sync_parked_cars.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
+        // [r18-ferries] Lorries waiting in the lanes for the car ferry.
+        app.init_resource::<ferry_lanes::FerryLaneRender>().add_systems(Update, ferry_lanes::sync_ferry_lanes.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [taxis] Cabs standing in yards, at ranks and kerbs.
         app.init_resource::<taxis::TaxiRender>().add_systems(Update, taxis::sync_taxis.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [r14-foodtrucks] Food trucks at the kerb, open or not.

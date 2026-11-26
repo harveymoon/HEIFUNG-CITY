@@ -1125,6 +1125,17 @@ loads_at_piers}. `connectivity` lists the same islands. Residents cross by ferry
 on. A boat sails to the terminal with the most people waiting for a crossing (8 or more) instead of
 its turn; a terminal serving an island keeps its boats in town in the rush hours. The timetable
 (`timetable`) sets the hours: after the last boat riders wait on the pier for the first.
+[r18-ferries] `today` also has cars_ferried, resident_cars_ferried, units_ferried, lanes_peak (most
+vehicles in a terminal's marshalling lanes at once), car_wait_mean_min, extra_sailings (sent before
+their headway was up: a crowd of 40, the last sweep, an emergency) and extra_sailing_cost (40 each,
+booked as transit upkeep), changed_boats (residents on a second crossing in one trip); `now` also has
+cars_in_lanes, units_in_lanes, vehicles_on_decks and units_to_ramps. Residents with a car drive it
+across on a car ferry when that beats walking on (the car queues in the lanes, is drawn there, goes
+aboard in turn, drives off and on); fire engines, ambulances and police with no road to a call (or
+back) drive to a car ferry's ramp, get a boat at once (day or night) and go aboard first. A trip may
+take two boats, changing on a network between. A terminal serves every walk network with a pavement
+or path within 90 m of its gate on dry land. The routes of `inspect {ship}` / a terminal give
+`next_why` (turn / called / extra / emergency), `waiting` and `cars_waiting` for each crossing.
 
 #### Walk networks: `walk_networks` [walk-networks]
 

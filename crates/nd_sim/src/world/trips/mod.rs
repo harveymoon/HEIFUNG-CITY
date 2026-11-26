@@ -65,6 +65,9 @@ pub enum ModePlan {
     /// [ferry-islands] Across the water by ferry from `board`'s pier
     /// (`stop`, where to wait) to `alight`'s (`world/islands.rs`).
     Ferry { board: BuildingId, alight: BuildingId, stop: Vec2 },
+    /// [r18-ferries] The citizen's car (parked at `at`) driven to `board`'s
+    /// ramp and across on the car ferry to `alight` (`world/car_ferry.rs`).
+    CarFerry { car: crate::vehicle::VehicleId, at: Vec2, board: BuildingId, alight: BuildingId },
     /// [cable] A cable car ride on one line, walking to `stop` (the
     /// station's entrance).
     Cable { line: crate::cable::CableLineId, board: crate::cable::CableStationId, alight: crate::cable::CableStationId, stop: Vec2 },

@@ -197,6 +197,12 @@ impl World {
                 ModePlan::Taxi { segment, at, wait_at } => self.hail_taxi(id, segment, at, wait_at, target, purpose, fresh),
                 // [ferry-islands] To the pier, to wait for the boat.
                 ModePlan::Ferry { board, alight, stop } => self.set_off_for_pier(id, walk_from, board, alight, stop, target, purpose, fresh),
+                // [r18-ferries] The car to the ramp, and across on the car ferry.
+                ModePlan::CarFerry { car, at, board, alight } => {
+                    if !self.set_off_by_car_ferry(id, car, at, board, alight, target, purpose, walk_from) {
+                        continue;
+                    }
+                }
                 ModePlan::Walk | ModePlan::Bike => {
                     let mode = if matches!(opt.plan, ModePlan::Bike) { TravelMode::Bike } else { TravelMode::Walk };
                     if !self.walk_or_ride(id, target, purpose, mode, from_node, to_node, walk_from, entrance, fresh) {
@@ -455,6 +461,14 @@ impl World {
             if let Some(o) = self.ferry_option(id, q, &arrive) {
                 out.retain(|o| !matches!(o.mode, TripMode::Walk | TripMode::Bike | TripMode::Taxi) && !matches!(o.plan, ModePlan::Lift { .. }));
                 out.push(o);
+                // [r18-ferries] Or the car across on the car ferry.
+                if q.allow_car && !too_drunk {
+                    if let Some((car, at)) = self.car_ready(id, q.from) {
+                        if let Some(o) = self.car_ferry_option(id, q, car, at) {
+                            out.push(o);
+                        }
+                    }
+                }
             }
         }
         out

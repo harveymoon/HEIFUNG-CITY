@@ -53,13 +53,16 @@ fn main() {
         let a = area(poly);
         let roads = w.roads.alive_segments().filter(|(id, _)| inside(poly, w.roads.segment_points(*id).0)).count();
         println!("island {k}: centre ({:.0},{:.0}) area {:.0} m2, {roads} road pieces", c.x, c.y, a);
-        if a < 60_000.0 || roads > 0 || c.x.abs().max(c.y.abs()) > half {
+        let min_area: f32 = std::env::var("ND_MIN_AREA").ok().and_then(|s| s.parse().ok()).unwrap_or(60_000.0);
+        if a < min_area || roads > 0 || c.x.abs().max(c.y.abs()) > half {
             continue;
         }
         let Some(q) = main_pts.iter().copied().min_by(|x, y| x.distance(c).total_cmp(&y.distance(c))) else { continue };
         let v = poly.iter().copied().min_by(|x, y| x.distance(q).total_cmp(&y.distance(q))).unwrap();
         let d = v.distance(q);
-        if d < 1500.0 && best.is_none_or(|b| d < b.0) {
+        // [r18-ferries] ND_SKIP=k,k: islands not to use.
+        let skip: Vec<usize> = std::env::var("ND_SKIP").ok().map(|s| s.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default();
+        if d < 1500.0 && !skip.contains(&k) && best.is_none_or(|b| d < b.0) {
             best = Some((d, k, q, v));
         }
     }
@@ -73,7 +76,18 @@ fn main() {
     while !w.landscape.is_water(m + dir * 30.0) && m.distance(q) < d {
         m += dir * 5.0;
     }
-    let town = (0..12).find_map(|i| w.place_port(kind, m - dir * (10.0 + 6.0 * i as f32) + Vec2::new(-dir.y, dir.x) * (i as f32 * 9.0 - 40.0)).ok()).expect("a terminal on the mainland shore");
+    // [r18-ferries] More places along the shore, and why each failed.
+    let town = (0..60)
+        .find_map(|i| {
+            let r = w.place_port(kind, m - dir * (10.0 + 6.0 * (i % 12) as f32) + Vec2::new(-dir.y, dir.x) * ((i % 12) as f32 * 9.0 - 40.0 + (i / 12) as f32 * 60.0 * if (i / 12) % 2 == 0 { 1.0 } else { -1.0 }));
+            if let Err(e) = &r {
+                if i % 12 == 0 {
+                    println!("  mainland try {i}: {e:?}");
+                }
+            }
+            r.ok()
+        })
+        .expect("a terminal on the mainland shore");
     let [_, s1] = w.ports.port_of(town).unwrap().road_line();
     // Straight on to the street on the main network that was chosen.
     w.add_road(&[s1, q], 1, 1);
