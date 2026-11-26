@@ -497,7 +497,7 @@ impl World {
         let spot = ParkSpot { resident: coming_home && spot.kind == ParkKind::Kerb, ..spot };
         self.park_at(vid, spot);
         let slot = match spot.kind {
-            ParkKind::Home | ParkKind::Building | ParkKind::Dealer | ParkKind::Hooked | ParkKind::Pound => 0,
+            ParkKind::Home | ParkKind::Building | ParkKind::Dealer | ParkKind::Hooked | ParkKind::Pound | ParkKind::Ferry => 0,
             ParkKind::Lot => 1,
             ParkKind::Kerb => 2,
             ParkKind::Overflow => 3,

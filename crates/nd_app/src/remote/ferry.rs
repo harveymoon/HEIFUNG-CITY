@@ -2,7 +2,7 @@
 //! routes in `inspect {building}`, and `inspect {ship}`.
 
 use nd_sim::ports::ShipId;
-use nd_sim::world::ferry_routes::{LineEnd, LineKind};
+use nd_sim::world::ferry_routes::{LineEnd, LineKind, Sailing};
 use nd_sim::{BuildingId, World};
 use serde_json::{json, Value};
 
@@ -38,6 +38,9 @@ pub fn routes_json(w: &World, b: BuildingId) -> Value {
                 "running": i.running, "colour": hex(crate::ferry_select::line_color32(l)),
                 "ships": i.ships.iter().map(|s| json!({ "id": key_str(*s), "doing": crate::ferry_select::ship_doing(w, *s), "passengers": w.ports.ships.get(*s).map_or(0, |x| x.passengers) })).collect::<Vec<_>>(),
                 "headway_min": i.headway, "next_departure": i.next_departure.map(clock),
+                // [r18-ferries] Why the next boat goes then, and who waits for it here.
+                "next_why": match i.next_why { Sailing::Turn => "turn", Sailing::Called => "called", Sailing::Extra => "extra", Sailing::Emergency => "emergency" },
+                "waiting": i.waiting, "cars_waiting": i.cars_waiting,
                 "passengers_today": i.passengers_today, "length_m": i.length.round(),
             })
         })

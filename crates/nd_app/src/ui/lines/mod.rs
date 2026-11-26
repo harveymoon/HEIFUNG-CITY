@@ -253,7 +253,12 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
         }
         // [r4-timetable] The railway's passenger trains and each ferry
         // terminal's boats, with their days and timetables too.
-        let other = other_open(ui.ctx());
+        // [r18-ferries] A selected ferry terminal's row opens by itself.
+        let picked = match *p.selection {
+            crate::tools::Selection::Building(b) if w.ports.kind_of(b).is_some_and(|k| k.is_ferry()) => Some(LineRef::Ferry(b)),
+            _ => None,
+        };
+        let other = other_open(ui.ctx()).or(picked);
         let lines = w.timetabled_lines();
         if lines.contains(&LineRef::Rail) {
             section(ui, "PASSENGER TRAINS");
@@ -289,7 +294,26 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
             }
             if open {
                 egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 2, top: 4, bottom: 8 }).show(ui, |ui| {
-                    hint(ui, "The terminal's boats take turns between its destinations, a headway apart; the timetable sets the headway and the hours. Riders turn up at the pier, so their wait is not timed.");
+                    hint(ui, "The terminal's boats take turns between its destinations, a headway apart; the timetable sets the headway and the hours. Enough waiting for a crossing call the next boat there; a crowd brings an extra sailing (paid for), an emergency unit a boat at once.");
+                    // [r18-ferries] The next boat on each crossing, knowing
+                    // called and extra sailings, and today's extras.
+                    let (_, net) = crate::ferry_select::net(w);
+                    let now = w.clock.tick;
+                    for i in w.line_infos(&net, b).iter().filter(|i| i.kind == nd_sim::world::ferry_routes::LineKind::Ferry && i.running) {
+                        let when = match i.next_departure {
+                            Some(t) if t <= now + 1 => "due now".to_string(),
+                            Some(t) if t / 1440 != now / 1440 => format!("tomorrow {}", super::fmt::hhmm(t)),
+                            Some(t) => super::fmt::hhmm(t),
+                            None => "none soon".to_string(),
+                        };
+                        let why = if i.next_why == nd_sim::world::ferry_routes::Sailing::Turn { String::new() } else { format!(" ({})", i.next_why.label()) };
+                        let cars = if i.cars_waiting > 0 { format!(", {} car{} in the lanes", i.cars_waiting, super::fmt::s(i.cars_waiting)) } else { String::new() };
+                        ui.label(egui::RichText::new(format!("to {}: next boat {when}{why}  ·  {} waiting{cars}", i.end_name, i.waiting)).small());
+                    }
+                    let extra = w.ports.port_of(b).map_or(0, |p| p.extra_today);
+                    if extra > 0 {
+                        hint(ui, &format!("{extra} extra sailing{} today, {:.0} each", super::fmt::s(extra), nd_sim::world::timetables::FERRY_RUN_COST));
+                    }
                     day_section(ui, p, line, &mut act);
                 });
             }

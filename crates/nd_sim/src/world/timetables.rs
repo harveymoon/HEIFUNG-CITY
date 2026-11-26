@@ -209,6 +209,10 @@ impl World {
                 *ferry_ride.entry(s.port).or_default() += s.passengers;
             }
         }
+        // [r18-ferries] And the drivers in the lanes for the car ferry.
+        for q in self.ports.car_queue.iter().filter(|q| !q.aboard) {
+            *pier_wait.entry(q.at).or_default() += 1;
+        }
         let boarding = &self.ports.boarding;
         for p in self.ports.ports.values_mut().filter(|p| p.kind.is_ferry()) {
             let Some(b) = p.building else { continue };
@@ -229,7 +233,9 @@ impl World {
             }
         }
         let standard = Timetable::flat(Kind::Ferry, Kind::Ferry.standard()).daily_work(Kind::Ferry).ceil();
-        let charges: Vec<(BuildingId, f32)> = self.ports.ports.values().filter(|p| p.kind.is_ferry() && p.timetable.is_some()).filter_map(|p| p.building.map(|b| (b, (p.timeline.totals(false).3 as f32 - standard).max(0.0) * FERRY_RUN_COST))).filter(|(_, x)| *x > 0.0).collect();
+        // [r18-ferries] Less the extra sailings (crowds, the last sweep,
+        // emergencies), paid for as they went.
+        let charges: Vec<(BuildingId, f32)> = self.ports.ports.values().filter(|p| p.kind.is_ferry() && p.timetable.is_some()).filter_map(|p| p.building.map(|b| (b, (p.timeline.totals(false).3.saturating_sub(p.extra_today) as f32 - standard).max(0.0) * FERRY_RUN_COST))).filter(|(_, x)| *x > 0.0).collect();
         for (b, x) in charges {
             self.economy.debit_item(Flow::TransitUpkeep, x, Item::Building(b));
         }
@@ -243,6 +249,7 @@ impl World {
         for p in self.ports.ports.values_mut() {
             if p.kind.is_ferry() {
                 p.timeline.roll();
+                p.extra_today = 0;
             }
         }
     }

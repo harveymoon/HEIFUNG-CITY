@@ -799,6 +799,32 @@ impl WalkGraph {
         (self.comp.len() == self.nodes.len()).then(|| self.comp.get(n as usize).copied()).flatten()
     }
 
+    /// [r18-ferries] For each component with a ground node (with an edge)
+    /// within `r` of `p`: the component and its nearest such node, nearest
+    /// first (ties to the lower index).
+    pub fn comps_within(&self, p: Vec2, r: f32) -> Vec<(u32, u32)> {
+        if self.comp.len() != self.nodes.len() {
+            return Vec::new();
+        }
+        let ids: Vec<u32> = if self.index.len() == self.nodes.len() { self.index.in_box(p - Vec2::splat(r), p + Vec2::splat(r)) } else { (0..self.nodes.len() as u32).collect() };
+        let mut best: Vec<(f32, u32, u32)> = Vec::new();
+        for i in ids {
+            let n = &self.nodes[i as usize];
+            let d = n.pos.distance(p);
+            if d > r || n.level != 0.0 || self.adj[i as usize].is_empty() {
+                continue;
+            }
+            let c = self.comp[i as usize];
+            match best.iter_mut().find(|b| b.1 == c) {
+                Some(b) if (d, i) < (b.0, b.2) => *b = (d, c, i),
+                Some(_) => {}
+                None => best.push((d, c, i)),
+            }
+        }
+        best.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
+        best.into_iter().map(|(_, c, i)| (c, i)).collect()
+    }
+
     /// Lots passed by a route, each once.
     pub fn lots_passed(&self, nodes: &[u32]) -> Vec<LotId> {
         let mut out: Vec<LotId> = Vec::new();

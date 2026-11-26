@@ -94,8 +94,18 @@ pub(super) fn islands(_cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     Ok(json!({
         "islands": islands_json(w),
         "crossings": w.ports.links.iter().map(|l| json!({ "a": key_str(l.a), "a_name": w.buildings.get(l.a).map(|b| b.name.clone()), "b": key_str(l.b), "b_name": w.buildings.get(l.b).map(|b| b.name.clone()), "metres": round(l.metres), "car_ferry": l.cars })).collect::<Vec<_>>(),
-        "today": { "residents_carried": s.own_trips_today, "ferry_riders": s.ferry_riders_today, "loads_ferried": s.loads_ferried_today, "lorries_ferried": s.lorries_ferried_today, "missed_last_boat": s.missed_last_boat_today, "moved_to_mainland": s.islanders_moved_off_today, "island_jobs_given_up": s.island_jobs_quit_today },
-        "now": { "on_the_piers": waiting, "aboard": aboard, "loads_at_piers": w.ports.ferry_freight.len() },
+        "today": {
+            "residents_carried": s.own_trips_today, "ferry_riders": s.ferry_riders_today, "loads_ferried": s.loads_ferried_today, "lorries_ferried": s.lorries_ferried_today, "missed_last_boat": s.missed_last_boat_today, "moved_to_mainland": s.islanders_moved_off_today, "island_jobs_given_up": s.island_jobs_quit_today,
+            // [r18-ferries] The car ferries' real traffic, extra sailings and changes of boat.
+            "cars_ferried": s.cars_ferried_today, "resident_cars_ferried": s.resident_cars_ferried_today, "units_ferried": s.units_ferried_today, "lanes_peak": s.car_queue_peak_today,
+            "car_wait_mean_min": if s.resident_cars_ferried_today + s.units_ferried_today > 0 { Some(round(s.car_wait_min_today as f32 / (s.resident_cars_ferried_today + s.units_ferried_today) as f32)) } else { None },
+            "extra_sailings": s.extra_sailings_today, "extra_sailing_cost": round(s.extra_sailing_cost_today), "changed_boats": s.changes_today,
+        },
+        "now": {
+            "on_the_piers": waiting, "aboard": aboard, "loads_at_piers": w.ports.ferry_freight.len(),
+            "cars_in_lanes": w.ports.car_queue.iter().filter(|q| !q.aboard && !q.is_unit()).count(), "units_in_lanes": w.ports.car_queue.iter().filter(|q| !q.aboard && q.is_unit()).count(),
+            "vehicles_on_decks": w.ports.car_queue.iter().filter(|q| q.aboard).count(), "units_to_ramps": w.ports.ramp_units.len(),
+        },
     }))
 }
 
