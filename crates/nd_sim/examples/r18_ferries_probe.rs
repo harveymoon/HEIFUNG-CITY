@@ -43,8 +43,19 @@ fn main() {
         let mut peak_pier = 0usize;
         let mut stats = None;
         let mut services = None;
-        for _ in 0..1440u32 {
+        // ND_STOP_LANES=n: stop (and save, with ND_SAVE_OUT) once n vehicles stand in the lanes.
+        let stop: Option<usize> = std::env::var("ND_STOP_LANES").ok().and_then(|s| s.parse().ok());
+        for k in 0..1440u32 {
             w.tick(&mut minds);
+            if stop.is_some_and(|n| w.ports.car_queue.iter().filter(|q| !q.aboard).count() >= n) {
+                let at: Vec<String> = w.ports.car_queue.iter().filter(|q| !q.aboard).map(|q| w.buildings.get(q.at).map_or("?".into(), |b| b.name.clone())).collect();
+                println!("lanes full enough after {} ticks at {:02}:{:02}: {:?}", k + 1, w.clock.hour(), w.clock.minute_of_day() % 60, at);
+                if let Ok(out) = std::env::var("ND_SAVE_OUT") {
+                    std::fs::write(&out, w.to_ron().unwrap()).unwrap();
+                    println!("saved {out}");
+                }
+                return;
+            }
             if w.clock.minute_of_day() % 15 == 0 {
                 let pier = w.citizens.values().filter(|c| matches!(c.activity, Activity::Waiting { .. }) && matches!(c.transit.map(|t| t.leg), Some(TransitLeg::Ferry { .. }))).count();
                 peak_pier = peak_pier.max(pier);
