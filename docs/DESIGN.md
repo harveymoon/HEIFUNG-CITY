@@ -757,7 +757,8 @@ Citizens are rendered from their simulated positions every frame.
   spent) while the town has jobless or wants more of its use (or it takes 30% more) adds
   a floor (works to 5 floors, shops to what the street allows or 3) over 2 days while it trades,
   paid from its money, then waits 6 days (`Building::extension`); a shop that would buy
-  next door to grow (closing to rebuild) adds a floor first.
+  next door to grow (closing to rebuild) adds a floor first; a developer does not buy out a firm
+  in its cooldown.
 - **Resources and businesses**: fourteen resources (produce, grain, flour, baked goods,
   meat, dairy, groceries, parts, electronics, goods; crude, fuel, plastics, fish). Every non-residential building
   hosts a business with a recipe: farms, protein vats, dairies, mills, fabs and
