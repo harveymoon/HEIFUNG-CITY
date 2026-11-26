@@ -90,7 +90,7 @@ pub fn report(w: &World) -> Value {
             "boats_out": sc.boats_out, "berth_fees_last_night": round(sc.berth_fees_today),
             "docks": w.ports.ports.values().filter(|p| p.kind.business().is_some()).map(|p| json!({
                 "kind": format!("{:?}", p.kind), "label": p.kind.label(), "building": p.building.map(key_str), "pos": v2(p.center), "works": p.works(),
-                "berths": p.kind.berths(), "boats_out": p.building.map_or(0, |b| w.ports.ships.values().filter(|s| s.port == b).count() + w.fleet(b).map_or(0, |f| f.at_sea())),
+                "berths": p.kind.berths(), "boats_out": p.building.map_or(0, |b| w.ports.ships.values().filter(|s| s.port == b).count() + w.fleet(b).map_or(0, |f| f.at_sea()) + w.boats.boats.values().filter(|x| x.dock == b && x.trip.is_some()).count()),
                 "open": p.building.and_then(|b| w.buildings.get(b)).and_then(|b| b.business.as_ref()).is_some_and(|z| !z.closed),
             })).collect::<Vec<_>>(),
         },

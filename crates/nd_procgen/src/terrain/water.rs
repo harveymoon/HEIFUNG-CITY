@@ -84,7 +84,9 @@ pub fn build_water(world: &World, palette: &Palette) -> MeshData {
                 // second.
                 let f = if inside(*c) { flow_at(land, *c) } else { Vec2::ZERO };
                 mesh.uvs.push([f.x, f.y]);
-                mesh.aux.push([d.clamp(-60.0, 12.0), if fr[k] { 1.0 } else { 0.0 }]);
+                // [r18-water] Out to 400 m: how far out on open water (the shader's
+                // choppier sea and calm harbours).
+                mesh.aux.push([d.clamp(-400.0, 12.0), if fr[k] { 1.0 } else { 0.0 }]);
             }
             mesh.indices.extend_from_slice(&[base, base + 3, base + 1, base + 1, base + 3, base + 2]);
         }

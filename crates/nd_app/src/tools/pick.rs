@@ -291,6 +291,10 @@ fn pick_any(sim: &Sim, p: SVec2, depth: Depth, reach: Reach) -> Selection {
     if let Some((_, id)) = crate::ferry_select::pick(w, p, f) {
         return Selection::Ship(id);
     }
+    // [r18-water] A resident's boat, at its berth or out on the water.
+    if let Some(id) = crate::boat_select::pick(w, p, f) {
+        return Selection::Boat(id);
+    }
     // [toll-inspect] A toll booth (a vehicle in it was picked above).
     if let Some(id) = crate::toll_select::pick(w, p) {
         return Selection::Toll(id);

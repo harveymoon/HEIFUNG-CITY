@@ -424,6 +424,8 @@ impl World {
         s.berth_fees_today = 0.0;
         self.dealer_leases();
         self.waterfront_daily();
+        // [r18-water] The boats kept in step with the berths let today.
+        self.daily_private_boats();
         self.art_scene_daily();
     }
 

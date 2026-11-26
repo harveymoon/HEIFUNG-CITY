@@ -125,6 +125,8 @@ mod society;
 mod undercroft;
 /// [r14-foodtrucks] Food trucks and street vendors.
 mod food_trucks;
+/// [r18-water] The residents' private boats.
+mod boats;
 /// [subway] The `subway` command and report section.
 mod subway;
 /// [cable] The `cable` command and report section.
