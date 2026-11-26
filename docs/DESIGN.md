@@ -1092,6 +1092,15 @@ Citizens are rendered from their simulated positions every frame.
   the same line (within 0.9 m across it, heading the same way: `room_ahead`), so riders who set
   off together or meet at a red queue a bike's length apart and leave one after another instead
   of riding inside each other on one point.
+  [r18-bikes] Only riders on the street follow (none up a footbridge's stairs or deck, or in a
+  walk tunnel: they wheel among the walkers). A rider queued behind one waiting at a stop
+  (`Rider::queue`) waits its turn up to 30 ticks; one held by a bike stopped for no such reason
+  goes round after 6; a stack on one point strings out as it leaves. Bikes route by
+  `RoadNetwork::bike_path` (one-way against its traffic 3x, footpaths 0.85x, avenues 1.15x; a
+  rider against a one-way keeps to the pavement), ride just outside kerb-parked cars, take no
+  footbridge over a slip road's mouth (`slip_mouth`), and are drawn along the path they rode
+  that tick (`nd_app` `rider_pose.rs`). A path drawn at grade across a highway is laid over it
+  on a deck with ramps, and a path tunnel keeps its ends at grade (`world/path_over.rs`).
   [trip-review] A rider's line (`route_path`) keeps the shoulder of each street (bikes keep
   left on a footpath) and goes through a junction on a curve: the way in ends a junction radius
   out (the widest street's half width and a metre, inside the zebra, so the rider still stops at

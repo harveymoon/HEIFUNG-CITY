@@ -566,6 +566,7 @@ impl World {
             return (budget, 0);
         }
         let my_level = self.citizens.get(id).map_or(0.0, |c| self.rider_level(c));
+        let my_seed = self.citizens.get(id).map_or(0, |c| c.seed);
         // Wheeling the bike up a footbridge's stairs or over its deck (or
         // through a walk tunnel) the rider is one of the walkers there,
         // who keep no following gap: queued one behind another up a
@@ -607,7 +608,13 @@ impl World {
                     if Vec2::new(hc, hs).dot(dir) < 0.6 {
                         continue;
                     }
-                    let here = (along - FOLLOW_GAP).max(0.0);
+                    // [r18-bikes] On one point with a rider not waiting at
+                    // a stop (a stack at a stop line, leaving on the
+                    // green): each moves off at its own share of the pace,
+                    // so the stack strings out into a line in a tick or two.
+                    // Held a bike's length back each, a stack of thirty at
+                    // a light left it one a tick and never cleared.
+                    let here = if along < NEAR && place != 1 { budget * (0.25 + 0.6 * crate::hash::hash01(my_seed, 0, 0x57AC)) } else { (along - FOLLOW_GAP).max(0.0) };
                     if here < room {
                         room = here;
                         queue = place;
