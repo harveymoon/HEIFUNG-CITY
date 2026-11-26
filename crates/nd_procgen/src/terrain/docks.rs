@@ -74,60 +74,12 @@ pub fn dock_layout(port: &nd_sim::ports::Port, land: &nd_sim::landscape::Landsca
     while s_water < len && !land.is_water(root + along * s_water) {
         s_water += 1.0;
     }
-    // A boat fits where its middle, ends and sides are all on water.
-    let afloat = |p: Vec2, dir: Vec2, k: ShipKind| -> bool {
-        let (l, b) = boat_size(k);
-        let n = Vec2::new(-dir.y, dir.x);
-        [p, p + dir * l * 0.5, p - dir * l * 0.5, p + n * b * 0.5, p - n * b * 0.5].iter().all(|q| land.is_water(*q))
-    };
-    let yaw_of = |d: Vec2| d.y.atan2(d.x);
     if kind.is_marina() {
-        // Finger pontoons both sides of the main pontoon, boats bow-in
-        // between them; the large marina puts a yacht in every third pair.
-        let mut s = s_water + 1.5;
-        let mut pair = 0;
-        while out.boats.len() < berths && pair < 40 {
-            let k = if kind == nd_sim::ports::PortKind::MarinaLarge && pair % 3 == 0 { ShipKind::Yacht } else { ShipKind::Sailboat };
-            let (l, b) = boat_size(k);
-            let spacing = b + 1.6;
-            let mid = s + spacing * 0.5;
-            if mid + spacing * 0.5 > len {
-                break;
-            }
-            for side in [1.0f32, -1.0] {
-                if out.boats.len() >= berths {
-                    break;
-                }
-                let base = root + along * mid;
-                let p = base + across * side * (width * 0.5 + l * 0.5 + 0.4);
-                if afloat(p, across, k) {
-                    out.boats.push(Mooring { pos: p, yaw: yaw_of(-across * side), kind: k, look: BoatLook::Sailboat, present: true });
-                    // The finger beside it.
-                    let fs = root + along * (mid + spacing * 0.5);
-                    let a = fs + across * side * width * 0.5;
-                    let fb = a + across * side * (l * 0.8);
-                    if land.is_water(fb) {
-                        out.decks.push((a, fb, 1.0));
-                    }
-                }
-            }
-            s += spacing;
-            pair += 1;
-        }
-        // Any berths left: a T-head across the tip, boats along its far side.
-        if out.boats.len() < berths {
-            let head = 24.0;
-            out.decks.push((tip - across * head * 0.5, tip + across * head * 0.5, width));
-            let (l, b) = boat_size(ShipKind::Sailboat);
-            let mut x = -head * 0.5 + l * 0.5;
-            while x + l * 0.5 <= head * 0.5 && out.boats.len() < berths {
-                let p = tip + along * (width * 0.5 + b * 0.5 + 0.4) + across * x;
-                if afloat(p, across, ShipKind::Sailboat) {
-                    out.boats.push(Mooring { pos: p, yaw: yaw_of(across), kind: ShipKind::Sailboat, look: BoatLook::Sailboat, present: true });
-                }
-                x += l + 1.0;
-            }
-        }
+        // [r18-water] Finger pontoons and berths as the sim lays them out
+        // (`nd_sim::boats::marina_layout`): the residents' boats lie there.
+        let (decks, laid) = nd_sim::boats::marina_layout(port, land);
+        out.decks = decks;
+        out.boats = laid.iter().map(|m| Mooring { pos: m.pos, yaw: m.yaw, kind: if m.yacht { ShipKind::Yacht } else { ShipKind::Sailboat }, look: BoatLook::Sailboat, present: true }).collect();
         // [pt-visual] Who keeps a boat here and what it is: the berths let
         // at the last count, in berth order, each in its look; a large
         // marina's superyachts at its outer pontoon.
@@ -526,7 +478,13 @@ pub fn moored_boats(world: &nd_sim::World, palette: &Palette) -> Geometry {
             continue;
         }
         let layout = dock_layout(port, land);
-        for m in layout.boats.iter().filter(|m| m.present) {
+        // [r18-water] A berth with a resident's boat on it is drawn with
+        // the boats (`nd_app::render::boats`), there or out on the water.
+        let dock = port.building;
+        for (k, m) in layout.boats.iter().enumerate().filter(|(_, m)| m.present) {
+            if m.look != BoatLook::Superyacht && dock.is_some_and(|d| world.boats.at_berth(d, k as u16).is_some()) {
+                continue;
+            }
             let i = match cache.iter().position(|c| c.0 == m.look) {
                 Some(i) => i,
                 None => {
@@ -585,4 +543,136 @@ pub fn superyacht_berths(port: &nd_sim::ports::Port, land: &nd_sim::landscape::L
         decks.push((tip, out, 3.0));
     }
     (decks, boats)
+}
+
+// ── [r18-water] the residents' private boats ────────────────────────────────
+
+/// The looks of a private boat (`nd_sim::boats::Boat`): its kind and a
+/// variant (0..4) from its seed, so a marina's boats are not all alike.
+pub fn private_boat_variants(kind: nd_sim::boats::BoatKind) -> u8 {
+    match kind {
+        nd_sim::boats::BoatKind::Yacht => 2,
+        _ => 3,
+    }
+}
+
+/// A private boat's meshes, bow along +x, waterline at 0: the lit body,
+/// its glow (navigation lights) and, for a jet ski, its rider apart (drawn
+/// only out on the water).
+pub fn private_boat_mesh(kind: nd_sim::boats::BoatKind, variant: u8, palette: &Palette) -> (MeshData, MeshData, MeshData) {
+    use glam::Vec3;
+    use nd_sim::boats::BoatKind;
+    let mut m = MeshData::default();
+    let mut glow = MeshData::default();
+    let mut rider = MeshData::default();
+    let white = [0.92, 0.92, 0.9];
+    let glass = palette.glass_dark;
+    const HULLS: [[f32; 3]; 3] = [[0.92, 0.92, 0.9], [0.1, 0.16, 0.3], [0.55, 0.1, 0.12]];
+    let tint = HULLS[variant as usize % HULLS.len()];
+    let lights = |g: &mut MeshData, len: f32, beam: f32, y: f32| {
+        // Port red, starboard green, a white stern light.
+        g.boxed(Vec3::new(len * 0.3, y, -beam * 0.48), Vec3::new(0.14, 0.12, 0.08), 0.0, rgba([2.2, 0.15, 0.1]));
+        g.boxed(Vec3::new(len * 0.3, y, beam * 0.48), Vec3::new(0.14, 0.12, 0.08), 0.0, rgba([0.1, 2.0, 0.4]));
+        g.boxed(Vec3::new(-len * 0.5 + 0.1, y + 0.2, 0.0), Vec3::new(0.1, 0.12, 0.12), 0.0, rgba([2.0, 2.0, 1.8]));
+    };
+    match kind {
+        BoatKind::Runabout => {
+            let (len, beam) = kind.size();
+            hull(&mut m, len, beam, 2.6, -0.5, 0.6, tint, [0.85, 0.82, 0.76]);
+            m.boxed(Vec3::new(0.6, 0.95, 0.0), Vec3::new(0.15, 0.6, beam * 0.8), 0.0, rgba(glass));
+            let seat = [[0.8, 0.3, 0.2], [0.85, 0.82, 0.76], [0.2, 0.25, 0.3]][variant as usize % 3];
+            m.boxed(Vec3::new(-0.8, 0.8, 0.0), Vec3::new(1.6, 0.4, beam * 0.6), 0.0, rgba(seat));
+            for s in [-0.45f32, 0.45] {
+                m.boxed(Vec3::new(-len * 0.5 - 0.3, 0.4, s), Vec3::new(0.6, 1.0, 0.4), 0.0, rgba([0.12, 0.12, 0.14]));
+            }
+            lights(&mut glow, len, beam, 0.75);
+        }
+        BoatKind::Sailboat => {
+            let mut b = boat_mesh(ShipKind::Sailboat, palette);
+            if variant > 0 {
+                // A coloured hull stripe.
+                let (len, beam) = kind.size();
+                b.boxed(Vec3::new(-0.3, 0.45, 0.0), Vec3::new(len - 2.6, 0.2, beam * 1.01), 0.0, rgba(tint));
+            }
+            m = b;
+            glow.boxed(Vec3::new(0.9, 11.1, 0.0), Vec3::new(0.15, 0.15, 0.15), 0.0, rgba([2.0, 2.0, 1.8]));
+            lights(&mut glow, 9.0, 3.0, 0.8);
+        }
+        BoatKind::Yacht => {
+            let look = if variant == 1 { BoatLook::Catamaran } else { BoatLook::Yacht };
+            let (b, g) = boat_look_mesh(look, palette);
+            m = b;
+            glow = g;
+            lights(&mut glow, 18.0, 6.0, 2.2);
+            glow.boxed(Vec3::new(-3.0, 7.7, 0.0), Vec3::new(0.2, 0.2, 0.2), 0.0, rgba([2.0, 2.0, 1.8]));
+        }
+        BoatKind::JetSki => {
+            let (len, beam) = kind.size();
+            let body = [[0.95, 0.95, 0.95], [0.1, 0.5, 0.95], [0.95, 0.75, 0.1]][variant as usize % 3];
+            hull(&mut m, len, beam, 1.2, -0.25, 0.45, body, [0.15, 0.15, 0.17]);
+            // The seat and the handlebar pod.
+            m.boxed(Vec3::new(-0.4, 0.62, 0.0), Vec3::new(1.5, 0.3, 0.5), 0.0, rgba([0.12, 0.12, 0.14]));
+            m.boxed(Vec3::new(0.55, 0.75, 0.0), Vec3::new(0.35, 0.35, 0.8), 0.0, rgba(body));
+            m.boxed(Vec3::new(0.6, 0.95, 0.0), Vec3::new(0.08, 0.08, 0.9), 0.0, rgba([0.1, 0.1, 0.1]));
+            // A rider in a life vest, leaning on the bars.
+            let vest = [[1.0, 0.45, 0.05], [0.95, 0.85, 0.1], [0.9, 0.15, 0.15]][variant as usize % 3];
+            rider.boxed(Vec3::new(-0.35, 0.95, 0.0), Vec3::new(0.35, 0.5, 0.4), 0.0, rgba([0.15, 0.2, 0.35]));
+            rider.boxed(Vec3::new(-0.15, 1.45, 0.0), Vec3::new(0.32, 0.55, 0.45), -0.35, rgba(vest));
+            rider.boxed(Vec3::new(0.05, 1.88, 0.0), Vec3::new(0.24, 0.26, 0.24), 0.0, rgba([0.75, 0.55, 0.42]));
+            for s in [-0.28f32, 0.28] {
+                rider.beam(Vec3::new(-0.05, 1.6, s), Vec3::new(0.55, 1.0, s * 1.3), 0.07, rgba(vest));
+            }
+            glow.boxed(Vec3::new(len * 0.45, 0.55, 0.0), Vec3::new(0.08, 0.08, 0.08), 0.0, rgba([2.0, 2.0, 1.8]));
+        }
+        BoatKind::FishingBoat => {
+            let (len, beam) = kind.size();
+            hull(&mut m, len, beam, 2.0, -0.55, 0.65, tint, [0.82, 0.8, 0.74]);
+            // The centre console with its T-top and the rod holders aft.
+            m.boxed(Vec3::new(0.2, 1.05, 0.0), Vec3::new(1.2, 0.8, 1.1), 0.0, rgba(white));
+            m.boxed(Vec3::new(0.7, 1.4, 0.0), Vec3::new(0.12, 0.45, 1.0), 0.0, rgba(glass));
+            for s in [-0.45f32, 0.45] {
+                m.beam(Vec3::new(-0.3, 1.0, s), Vec3::new(-0.3, 2.4, s), 0.05, rgba([0.75, 0.75, 0.75]));
+                m.beam(Vec3::new(0.7, 1.0, s), Vec3::new(0.7, 2.4, s), 0.05, rgba([0.75, 0.75, 0.75]));
+            }
+            m.boxed(Vec3::new(0.2, 2.45, 0.0), Vec3::new(1.6, 0.08, 1.4), 0.0, rgba([0.2, 0.3, 0.45]));
+            for k in 0..4 {
+                let z = (k as f32 - 1.5) * 0.45;
+                m.beam(Vec3::new(-len * 0.5 + 0.8, 0.7, z), Vec3::new(-len * 0.5 - 0.4, 2.6, z * 1.6), 0.03, rgba([0.15, 0.15, 0.15]));
+            }
+            m.boxed(Vec3::new(-len * 0.5 - 0.3, 0.4, 0.0), Vec3::new(0.6, 1.0, 0.45), 0.0, rgba([0.12, 0.12, 0.14]));
+            lights(&mut glow, len, beam, 0.8);
+            glow.boxed(Vec3::new(0.2, 2.6, 0.0), Vec3::new(0.12, 0.12, 0.12), 0.0, rgba([2.0, 2.0, 1.8]));
+        }
+    }
+    (m, glow, rider)
+}
+
+/// The residents' own small docks off their waterfront homes: a timber
+/// jetty from the bank on piles, a cleat or two, one per home with a boat
+/// (`nd_sim::boats::Boat::jetty`).
+pub fn home_jetties(world: &nd_sim::World, palette: &Palette) -> Geometry {
+    use glam::Vec3;
+    let mut g = Geometry::default();
+    let mut seen: Vec<nd_sim::BuildingId> = Vec::new();
+    let wood = mul(palette.wood, 0.85);
+    for b in world.boats.boats.values() {
+        let Some([root, tip]) = b.jetty else { continue };
+        if seen.contains(&b.dock) {
+            continue;
+        }
+        seen.push(b.dock);
+        let deck = WATER_LEVEL + 0.55;
+        let d = (tip - root).normalize_or_zero();
+        let side = Vec2::new(-d.y, d.x);
+        g.part(Surface::Wood).slab(Vec3::new(root.x, deck, root.y), Vec3::new(tip.x, deck, tip.y), 1.6, 0.25, rgba(wood));
+        let n = (root.distance(tip) / 3.0).ceil().max(1.0) as i32;
+        for k in 0..=n {
+            let q = root.lerp(tip, k as f32 / n as f32);
+            for s in [-0.7f32, 0.7] {
+                let p = q + side * s;
+                g.part(Surface::Wood).cylinder(p, 0.12, 0.12, WATER_LEVEL - 1.5, deck + if k == n { 0.6 } else { 0.0 }, 5, rgba(mul(palette.wood, 0.55)));
+            }
+        }
+    }
+    g
 }

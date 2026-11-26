@@ -125,6 +125,7 @@ use streams::Stream;
 mod floors_grid;
 // [interchange] The Road tool's Interchange preset: diamond interchanges.
 pub mod interchange;
+pub mod path_over;
 #[cfg(test)]
 mod interchange_tests;
 mod market;
@@ -284,6 +285,10 @@ mod towers_tests;
 mod taxis;
 /// [r14-foodtrucks] Food trucks at work.
 mod food_trucks;
+/// [r18-water] Private boats at the marinas and their trips.
+pub mod boats;
+#[cfg(test)]
+mod boats_tests;
 #[cfg(test)]
 mod food_trucks_tests;
 #[cfg(test)]
@@ -1028,6 +1033,11 @@ pub struct World {
     /// saves load with zeros.
     #[serde(default)]
     pub job_growth: JobGrowthStats,
+    /// [r18-water] The residents' private boats at the marinas and their
+    /// trips (`crate::boats`, `world/boats.rs`). Old saves load with none:
+    /// the marinas' let berths fill on the first step.
+    #[serde(default)]
+    pub boats: crate::boats::PrivateBoats,
     /// [r14-builders] Each contractor's sites under way, rebuilt on the hour
     /// and when a job is let (`World::refresh_builder_sites`): where its
     /// crews go to work. Not saved.
@@ -1172,6 +1182,7 @@ impl World {
             builders: Default::default(),
             goods: Default::default(),
             job_growth: Default::default(),
+            boats: Default::default(),
             builder_sites: BTreeMap::new(),
         };
         w.landscape.set(Landscape::new(&w.config.landscape));

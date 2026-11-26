@@ -366,7 +366,8 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("from_junction", "path only: start on this grounds_junctions index"),
         ("to_junction", "path only: end on this index"),
         ("implement", "bool, default false (pending in the project)"),
-        ("returns", "gesture_id, joined (path ends on a grounds gate), project state"),
+        ("over_highway", "path only, bool, default true: a path at grade across a highway goes over it on a deck with ramps [r18-bikes]; a path at the tunnel level keeps its ends at grade (portals)"),
+        ("returns", "gesture_id, joined (path ends on a grounds gate), path_level (what was done to a path's levels, or null), project state"),
     ] },
     Cmd { name: "road_use", aliases: &["set_road", "road_edit"], effect: Game, run: planning::road_use, help: &[
         ("gesture", "the road's gesture id"),
@@ -535,6 +536,12 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("enabled", "optional bool (dev): false stops trucks starting up and anyone buying from one (to compare a town without them)"),
         ("spots", "optional bool, default true: include the crowd spots of the last plan"),
         ("returns", "[r14-foodtrucks] summary (trucks, by_type, open_now, on_road, at_home, customers_queuing, meals/takings today and yesterday, fed_hungry, open_by_hour[24], meals_by_spot, ice_cream_too_cold, founded/sold totals, the town's hungry); list (id, name, type, label, menu, price, household and its money, base, crew, place home|parked|open|road, doing, pos, pitch {segment, side, slot, legal_kerb}, car, queue, stock, meals/takings/costs today and yesterday, bought_local/wholesale_today, fed_hungry_today, losing_days, plan [{from, to, spot, kind, at, crowd, state}], visits_today/yesterday [{spot, kind, opened, closed, meals, takings}], model); crowd_spots (kind park|beach|stadium|nightlife|offices|event, name, at, crowd, from, to). inspect {food_truck: id} gives one truck"),
+    ] },
+    Cmd { name: "boats", aliases: &["private_boats"], effect: Read, run: boats::command, help: &[
+        ("list", "optional bool, default true: every boat"),
+        ("out", "optional bool: only the boats out on a trip"),
+        ("limit", "optional, default 500"),
+        ("returns", "[r18-water] boats, at_marinas, at_home_docks, by_kind, out_now, most_out_today, trips_today/yesterday, chance_per_round_now, places (purpose lunch|swim|visit, name, at); list (as inspect {boat}: id, name, kind, title, doing, owner {household, name}, kept {at, name, mooring marina|home_dock, berth, text}, at, speed_knots, heading_deg, heading, out, trip {purpose, to, place, leg out|there|back, started, turns_home_by, length_m, along_m, stay_min_left, end}, trips_total). select/follow/camera follow {boat: id} too"),
     ] },
     Cmd { name: "social", aliases: &[], effect: Read, run: |cmd, ctx| social::command(cmd, &ctx.sim.world), help: &[
         ("days", "daily history to include (default 7)"),

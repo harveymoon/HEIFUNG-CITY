@@ -122,7 +122,15 @@ pub(super) fn camera(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
                 }
                 Selection::Ship(id)
             }
-            _ => return Err("follow: one of citizen, car, bot, building, train, metro, ship".into()),
+            // [r18-water]
+            "boat" => {
+                let id = key_from(id)?;
+                if !w.boats.boats.contains_key(id) {
+                    return Err("follow: no such boat".into());
+                }
+                Selection::Boat(id)
+            }
+            _ => return Err("follow: one of citizen, car, bot, building, train, metro, ship, boat".into()),
         });
     }
     let look_at = opt_vec2(cmd, "look_at")?;

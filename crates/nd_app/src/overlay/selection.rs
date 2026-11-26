@@ -138,6 +138,9 @@ pub fn draw_selection(gizmos: &mut Gizmos, pens: &mut Pens, cx: &SelectionCx) {
         Selection::Rv(_) => {}
         Selection::FoodTruck(id) if outside && !cx.under => crate::truck_select::draw(gizmos, w, id, f),
         Selection::FoodTruck(_) => {}
+        // [r18-water] A private boat, from any camera above the water.
+        Selection::Boat(id) if outside => crate::boat_select::draw(gizmos, w, id, f),
+        Selection::Boat(_) => {}
         // [K34] A shipping container: an outline round it.
         Selection::Box(id) if outside => crate::box_select::draw(gizmos, sim, id),
         Selection::Box(_) => {}
@@ -385,7 +388,11 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
     let f = sim.frac();
     let at = |p: SVec2, y: f32| at(w, p, y);
     let Some(c) = w.citizens.get(id) else { return };
-    let here = blend(f, c.prev_pos, c.pos);
+    // [r18-bikes] Where the figure is drawn (a rider along the path it
+    // rode), and the box at the height the figure stands (flag 3: up on a
+    // footbridge, not on the ground under it).
+    let here = crate::rider_pose::drawn_pose(c, f).0;
+    let feet = Vec3::new(here.x, crate::rider_pose::drawn_height(w, c, here), here.y);
     // [pt-walk] The way so far, fading out towards its tail, with an "o"
     // at every stop along it (the trip under way began at the last one).
     if !c.trail.is_empty() {
@@ -411,7 +418,7 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
                 dashed_on_top(pens.top, &pts, ROUTE_TOP);
                 gizmos.linestrip(pts, ROUTE);
             }
-            person_box(gizmos, at(here, 0.0), GOLD);
+            person_box(gizmos, feet, GOLD);
         }
         Activity::Driving { car, to, .. } => {
             destination = to.or(destination);
@@ -445,7 +452,7 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
                     vehicle_box(gizmos, p, heading, car.length() + 0.6, 2.6, w.car_height(car) + 0.35, GOLD);
                     car_route(gizmos, pens, w, car, ROUTE);
                 }
-                None => person_box(gizmos, at(here, 0.0), GOLD),
+                None => person_box(gizmos, feet, GOLD),
             }
         }
         // [ferries] Away off the map: nothing to draw.
@@ -509,7 +516,7 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
             person_box(gizmos, at(*q, 0.0), GOLD);
         }
         Activity::Idle | Activity::Sitting { .. } => {
-            person_box(gizmos, at(here, 0.0), GOLD);
+            person_box(gizmos, feet, GOLD);
         }
         Activity::AtHome | Activity::Working | Activity::Visiting(_) | Activity::Arriving => {
             // Indoors: show the building they are in.

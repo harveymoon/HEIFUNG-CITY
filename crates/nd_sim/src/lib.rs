@@ -125,6 +125,8 @@ pub mod towers;
 pub mod taxi;
 /// [r14-foodtrucks] Food trucks and street vendors.
 pub mod food_trucks;
+/// [r18-water] Residents' private boats at the marinas.
+pub mod boats;
 pub mod society;
 /// [social] Ties between citizens, conversations, crews and clubs.
 pub mod social;

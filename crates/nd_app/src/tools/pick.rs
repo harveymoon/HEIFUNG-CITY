@@ -81,7 +81,7 @@ pub(crate) fn pick_click(sim: &Sim, click: &Click) -> Selection {
     let Some(ground) = click.ground else { return Selection::None };
     // [fire-scene] An emergency unit's car is the unit (its card follows it
     // from the road onto the scene and back).
-    match pick_any(sim, ground, click.depth, reach(click.view_dist)) {
+    match pick_any(sim, ground, click.ray, click.depth, reach(click.view_dist)) {
         Selection::Car(id) => sim.world.services.unit_of_car(id).map_or(Selection::Car(id), Selection::Unit),
         s => s,
     }
@@ -214,7 +214,39 @@ pub(crate) fn ray_prism(o: Vec3, d: Vec3, poly: &[SVec2], base: f32, top: f32) -
     (best < f32::MAX).then_some(best)
 }
 
-fn pick_any(sim: &Sim, p: SVec2, depth: Depth, reach: Reach) -> Selection {
+/// [r18-bikes] (flag 3) How far from a person, as drawn, a click along
+/// `ray` (the eye and the direction, Bevy coordinates) or at the ground
+/// point `p` lands: with a ray, where it passes their waist height, so
+/// someone up on a footbridge (or a viaduct's pavement) is picked where
+/// they stand and not on the ground under them. None when the ray (its
+/// line on the map) does not come within `reach` of them.
+fn person_distance(w: &World, c: &nd_sim::Citizen, f: f32, p: SVec2, ray: Option<(Vec3, Vec3)>, reach: f32) -> Option<f32> {
+    let at = crate::rider_pose::drawn_pose(c, f).0;
+    let Some((o, d)) = ray else { return Some(at.distance(p)) };
+    let (o2, d2) = (SVec2::new(o.x, o.z), SVec2::new(d.x, d.z));
+    // Off the ray's line on the map by more than the reach: not them,
+    // whatever their height (the cheap test, before any height is read).
+    let len = d2.length();
+    if len > 1e-6 {
+        let u = d2 / len;
+        let rel = at - o2;
+        if rel.dot(u) < 0.0 || rel.perp_dot(u).abs() > reach {
+            return None;
+        }
+    }
+    let raised = w.walker_level(c, at) > 0.3 || w.walker_way_height(c, at).is_some();
+    if !raised || d.y.abs() < 1e-4 {
+        return Some(at.distance(p));
+    }
+    let h = crate::rider_pose::drawn_height(w, c, at) + 0.9;
+    let t = (h - o.y) / d.y;
+    if t <= 0.0 {
+        return Some(at.distance(p));
+    }
+    Some(at.distance(SVec2::new(o.x + d.x * t, o.z + d.z * t)))
+}
+
+fn pick_any(sim: &Sim, p: SVec2, ray: Option<(Vec3, Vec3)>, depth: Depth, reach: Reach) -> Selection {
     let w = &sim.world;
     let f = sim.frac();
     let under = depth == Depth::Underground;
@@ -257,7 +289,7 @@ fn pick_any(sim: &Sim, p: SVec2, depth: Depth, reach: Reach) -> Selection {
         .citizens
         .iter()
         .filter(|(_, c)| reach.small && c.is_visible() && !matches!(c.activity, Activity::Driving { .. }))
-        .map(|(id, c)| (c.prev_pos.lerp(c.pos, f).distance(p), id))
+        .filter_map(|(id, c)| person_distance(w, c, f, p, ray, reach.person_r).map(|d| (d, id)))
         .filter(|(d, _)| *d < reach.person_r)
         .min_by(|a, b| a.0.total_cmp(&b.0));
     // [camera] Pavement delivery robots: small, so a click must be close,
@@ -290,6 +322,10 @@ fn pick_any(sim: &Sim, p: SVec2, depth: Depth, reach: Reach) -> Selection {
     // [ferry-routes] A ferry or freighter, by its drawn hull.
     if let Some((_, id)) = crate::ferry_select::pick(w, p, f) {
         return Selection::Ship(id);
+    }
+    // [r18-water] A resident's boat, at its berth or out on the water.
+    if let Some(id) = crate::boat_select::pick(w, p, f) {
+        return Selection::Boat(id);
     }
     // [toll-inspect] A toll booth (a vehicle in it was picked above).
     if let Some(id) = crate::toll_select::pick(w, p) {

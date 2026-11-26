@@ -2,6 +2,7 @@
 //! crate renders it, drives it, and gives the player tools.
 
 mod air_select;
+mod rider_pose;
 mod assets;
 /// [sound] The synthesised sound: the mixer, UI cues, the ambience beds.
 mod audio;
@@ -51,6 +52,8 @@ mod road_select;
 mod rv_select;
 /// [r14-foodtrucks] Food trucks to select.
 mod truck_select;
+/// [r18-water] Private boats as things to select.
+mod boat_select;
 /// [K34] A shipping container selected.
 mod box_select;
 mod remote;
