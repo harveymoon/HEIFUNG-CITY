@@ -91,7 +91,10 @@ fn rider_spread(id: nd_sim::CitizenId, prev: SVec2, now: SVec2, heading: f32) ->
     let back = ((h >> 8) % 3) as f32 - 1.0;
     let (s, c) = heading.sin_cos();
     let fwd = SVec2::new(c, s);
-    (fwd.perp() * (lane * 0.55) + fwd * (back * 0.45)) * (1.0 - moved)
+    // [r18-bikes] A little to one side only: the sim queues riders a
+    // bike's length apart now, and the full spread (to 0.8 m) read as the
+    // bike stepping sideways as it set off.
+    (fwd.perp() * (lane * 0.22) + fwd * (back * 0.45)) * (1.0 - moved)
 }
 
 pub(super) fn sync_citizens(
@@ -259,8 +262,9 @@ pub(super) fn sync_citizens(
                 continue;
             }
         }
-        let pos = if c.prev_pos.distance(c.pos) < 30.0 { c.prev_pos.lerp(c.pos, f) } else { c.pos };
-        let heading = lerp_angle(c.prev_heading, c.heading, f);
+        // [r18-bikes] A rider along the path it rode this tick, facing
+        // along it (not the chord, which cut corners and slid sideways).
+        let (pos, heading) = crate::rider_pose::drawn_pose(c, f);
         // [clarity] Benches and kerbs sit; the hurt (and the homeless
         // sleeping rough) lie flat on the ground.
         let pose = w.pose_among(id, &down, &homeless);

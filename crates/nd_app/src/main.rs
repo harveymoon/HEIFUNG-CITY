@@ -2,6 +2,7 @@
 //! crate renders it, drives it, and gives the player tools.
 
 mod air_select;
+mod rider_pose;
 mod assets;
 /// [sound] The synthesised sound: the mixer, UI cues, the ambience beds.
 mod audio;

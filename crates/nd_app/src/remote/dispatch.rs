@@ -366,7 +366,8 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("from_junction", "path only: start on this grounds_junctions index"),
         ("to_junction", "path only: end on this index"),
         ("implement", "bool, default false (pending in the project)"),
-        ("returns", "gesture_id, joined (path ends on a grounds gate), project state"),
+        ("over_highway", "path only, bool, default true: a path at grade across a highway goes over it on a deck with ramps [r18-bikes]; a path at the tunnel level keeps its ends at grade (portals)"),
+        ("returns", "gesture_id, joined (path ends on a grounds gate), path_level (what was done to a path's levels, or null), project state"),
     ] },
     Cmd { name: "road_use", aliases: &["set_road", "road_edit"], effect: Game, run: planning::road_use, help: &[
         ("gesture", "the road's gesture id"),
