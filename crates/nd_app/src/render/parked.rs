@@ -48,7 +48,9 @@ pub(super) fn sync_parked_cars(mut commands: Commands, sim: Res<Sim>, assets: Re
     for (vid, car) in w.vehicles.cars.iter() {
         // [carlife] And a dealer's used stock, in rows on its forecourt.
         // [r8-parks] And the cars in a park's car park, out in the open.
-        let Some(spot) = car.spot().filter(|s| s.kind.on_street() || (s.kind == nd_sim::ParkKind::Dealer && car.dealer.is_some()) || w.in_park_car_park(s)) else { continue };
+        // [r18-ferries] And cars in a terminal's lanes for the car ferry
+        // (not those on a deck).
+        let Some(spot) = car.spot().filter(|s| s.kind.on_street() || (s.kind == nd_sim::ParkKind::Dealer && car.dealer.is_some()) || w.in_park_car_park(s) || (s.kind == nd_sim::ParkKind::Ferry && s.slot != nd_sim::world::car_ferry::ABOARD_SLOT)) else { continue };
         seen.insert(vid);
         let at = ((spot.pos.x * 10.0) as i32, (spot.pos.y * 10.0) as i32, spot.booted);
         if pr.cars.get(&vid).is_some_and(|(k, _, _)| *k == at) {

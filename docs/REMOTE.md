@@ -804,6 +804,8 @@ mural on that building's street face now (`group`: a street-art crew id, default
 | `set_fare` | `route`, `fare` (0..20) |
 | `problems` | `route`: what keeps the line from running or is worth a warning, each `{kind, leg, blocks, text}`; kinds `too_few_stops`, `no_road`, `long_way_round`, `no_buses`, `no_depot`, `depot_unreachable`, `fleet_short`, `depots_full`, `out_of_service` (`leg` i is stop i to the next) |
 | `check` | `points` [[x,y],...]: the problems a line through those stops would have, before it is built |
+| `health` | [r18-transit] `route` (omit: every line): how well it runs, `lines` [{route, name, grade good/fair/poor, stops, two_way, length_m, direct_m, span_m, round_trip_min, timed, buses (the most it runs), headway_min, wait_min, end_to_end {from, to, ride_min, drive_min, metres}, spacing_mean_m/min/max, homes, jobs (residents and workers within a walk of a stop), overlaps [{route, name, share}], retraced (share of a loop on streets it drives twice), riders_yesterday, suggestions [{kind, leg, text}]}]; kinds `add_buses`, `split`, `straighten`, `stuck`, `stops_close`, `gap`, `overlaps`, `retraces`, `slow_ride` (the Lines window's health block and row badge) |
+| `suggest` | [r18-transit] a line worth drawing: the k-th best (`k`, default 0) pair of busy places no bus or metro joins, `{from, to, commutes, metres, stops [[x,y],...]}`; `build: true` draws it as a two-way line with buses for a bus every 20 min and opens it for editing (`route`, `row`), as the Lines window's "Suggest a line" |
 | `remove_route` | `route` |
 | `rename` | `route`, `name` |
 | `recolour` (or `recolor`) | `route`, `color` (0..7, the line and its buses) |
@@ -1125,6 +1127,17 @@ loads_at_piers}. `connectivity` lists the same islands. Residents cross by ferry
 on. A boat sails to the terminal with the most people waiting for a crossing (8 or more) instead of
 its turn; a terminal serving an island keeps its boats in town in the rush hours. The timetable
 (`timetable`) sets the hours: after the last boat riders wait on the pier for the first.
+[r18-ferries] `today` also has cars_ferried, resident_cars_ferried, units_ferried, lanes_peak (most
+vehicles in a terminal's marshalling lanes at once), car_wait_mean_min, extra_sailings (sent before
+their headway was up: a crowd of 40, the last sweep, an emergency) and extra_sailing_cost (40 each,
+booked as transit upkeep), changed_boats (residents on a second crossing in one trip); `now` also has
+cars_in_lanes, units_in_lanes, vehicles_on_decks and units_to_ramps. Residents with a car drive it
+across on a car ferry when that beats walking on (the car queues in the lanes, is drawn there, goes
+aboard in turn, drives off and on); fire engines, ambulances and police with no road to a call (or
+back) drive to a car ferry's ramp, get a boat at once (day or night) and go aboard first. A trip may
+take two boats, changing on a network between. A terminal serves every walk network with a pavement
+or path within 90 m of its gate on dry land. The routes of `inspect {ship}` / a terminal give
+`next_why` (turn / called / extra / emergency), `waiting` and `cars_waiting` for each crossing.
 
 #### Walk networks: `walk_networks` [walk-networks]
 

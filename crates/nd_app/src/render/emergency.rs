@@ -316,7 +316,9 @@ pub(super) fn sync_emergency(
                 }
             }
         }
-        let shown = u.car.is_some_and(|c| w.traffic.cars.contains_key(c)) || matches!(u.state, UnitState::OnScene | UnitState::Patrol);
+        // [r18-ferries] And in a terminal's lanes for the car ferry.
+        let in_lanes = || w.ports.car_queue.iter().any(|q| !q.aboard && matches!(q.who, nd_sim::ports::Crossing::Unit { unit, .. } if unit == uid));
+        let shown = u.car.is_some_and(|c| w.traffic.cars.contains_key(c)) || matches!(u.state, UnitState::OnScene | UnitState::Patrol) || in_lanes();
         if shown && !es.units.contains_key(&uid) {
             let k = kind_index(u.kind);
             let body = commands.spawn((Mesh3d(a.bodies[k].clone()), MeshMaterial3d(a.paint[k].clone()), super::offstage(), NotShadowCaster, EmergencyTag, SelfLifted, InTunnel(false), super::focus::UnitTag)).id();

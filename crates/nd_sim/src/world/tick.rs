@@ -332,6 +332,10 @@ impl World {
             if self.airport_car_arrived(car_id) {
                 continue;
             }
+            // [r18-ferries] At a terminal's ramp for the car ferry across.
+            if self.car_reached_ramp(car_id) {
+                continue;
+            }
             // Fire engines, police cars and ambulances: services handle them.
             if self.services.unit_of_car(car_id).is_some() {
                 self.unit_car_arrived(car_id);

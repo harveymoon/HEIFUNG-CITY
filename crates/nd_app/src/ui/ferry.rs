@@ -51,6 +51,17 @@ pub fn dock_routes(ui: &mut egui::Ui, w: &World, id: BuildingId) {
         if pier > 0 || loads > 0 {
             hint(ui, &format!("{pier} on the pier for a crossing  ·  {loads} load{} waiting for the boat across", super::fmt::s(loads as u32)));
         }
+        // [r18-ferries] The marshalling lanes for the car ferry.
+        let cars = w.ports.car_queue.iter().filter(|q| q.at == id && !q.aboard && !q.is_unit()).count() as u32;
+        let units = w.ports.car_queue.iter().filter(|q| q.at == id && !q.aboard && q.is_unit()).count() as u32;
+        if cars > 0 || units > 0 {
+            let deck = w.ports.kind_of(id).map_or(0, |k| k.car_deck());
+            let mut t = format!("{cars} car{} in the lanes for the car ferry (a deck takes {deck})", super::fmt::s(cars));
+            if units > 0 {
+                t += &format!("  ·  {units} emergency unit{} waiting: boat at once", super::fmt::s(units));
+            }
+            hint(ui, &t);
+        }
     }
     if w.ports.port_of(id).is_some_and(|p| !p.works()) {
         let why = if w.ports.port_of(id).is_some_and(|p| !p.road_connected && !p.walk_connected) { "join its street stub to the city's roads" } else if w.ports.port_of(id).is_some_and(|p| !p.road_connected) { "goods need a road to its street stub (a path is not enough)" } else { "no ship can reach it from off the map" };
@@ -99,6 +110,16 @@ pub fn dock_routes(ui: &mut egui::Ui, w: &World, id: BuildingId) {
                 Some(t) => line += &format!("  ·  next boat {}", super::fmt::hhmm(t)),
                 None if i.kind == LineKind::Ferry => line += "  ·  no boat from here soon",
                 None => {}
+            }
+            // [r18-ferries] Called, extra or emergency, and who waits here.
+            if i.next_departure.is_some() && i.next_why != nd_sim::world::ferry_routes::Sailing::Turn {
+                line += &format!(" ({})", i.next_why.label());
+            }
+            if i.waiting + i.cars_waiting > 0 {
+                line += &format!("  ·  {} waiting", i.waiting);
+                if i.cars_waiting > 0 {
+                    line += &format!(", {} car{}", i.cars_waiting, super::fmt::s(i.cars_waiting));
+                }
             }
         }
         if i.kind == LineKind::Ferry {

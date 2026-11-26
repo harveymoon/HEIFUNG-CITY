@@ -80,6 +80,9 @@ pub const EXTRA_SAILING_GAP: u64 = 25;
 pub const LAST_SWEEP: u32 = 45;
 /// [ferry-islands] Why a trip across the water found no way: the boats.
 pub const NO_FERRY: &str = "no ferry is running across now";
+/// [r18-ferries] A walk network with a pavement or path this near a
+/// terminal's gate (on dry land) is served by it: across its forecourt.
+pub const SERVE_REACH: f32 = 90.0;
 
 /// [ferry-islands] A crossing as the planner sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -228,6 +231,58 @@ impl World {
         out
     }
 
+    /// [r18-ferries] Demand for each crossing (board, alight): residents on
+    /// the piers (`pier_queues`) and the vehicles in the lanes for the car
+    /// ferry, an emergency unit counting as a full call (`CALL_DEMAND`).
+    pub fn ferry_demand(&self) -> std::collections::BTreeMap<(BuildingId, BuildingId), u32> {
+        let mut out = self.pier_queues();
+        for q in self.ports.car_queue.iter().filter(|q| !q.aboard) {
+            *out.entry((q.at, q.to)).or_insert(0) += if q.is_unit() { CALL_DEMAND } else { 1 };
+        }
+        out
+    }
+
+    /// [r18-ferries] An emergency unit in terminal `b`'s lanes, waiting for
+    /// the car ferry across.
+    pub fn unit_in_lanes(&self, b: BuildingId) -> Option<BuildingId> {
+        self.ports.car_queue.iter().find(|q| q.is_unit() && !q.aboard && q.at == b).map(|q| q.to)
+    }
+
+    /// [r18-ferries] Terminal `port` (`b`) at minute `minute` with `queues`
+    /// waiting: the least gap since its last sailing before the next goes,
+    /// and its timetable's headway then (a sailing sooner is an extra one,
+    /// paid for: `FERRY_RUN_COST`). A crowded pier (or the last sweep of
+    /// the evening) brings `EXTRA_SAILING_GAP`; an emergency unit in the
+    /// lanes a boat at once, day or night. None while no boat goes.
+    pub(in crate::world) fn sailing_gap(&self, port: &crate::ports::Port, b: BuildingId, minute: u32, queues: &std::collections::BTreeMap<(BuildingId, BuildingId), u32>) -> Option<(u64, u64)> {
+        let regular = port.ferry_headway_at(minute);
+        if self.unit_in_lanes(b).is_some() {
+            return Some((0, regular.unwrap_or(u64::MAX)));
+        }
+        let h = regular?;
+        let closing = port.ferry_headway_at((minute + LAST_SWEEP) % 1440).is_none();
+        let crowded = queues.iter().any(|(&(x, y), &n)| (x == b || y == b) && (n >= EXTRA_SAILING_CROWD || closing));
+        Some((if crowded { h.min(EXTRA_SAILING_GAP) } else { h }, h))
+    }
+
+    /// [r18-ferries] Where terminal `b`'s next boat is called instead of its
+    /// turn: across for an emergency unit in its lanes first; else the
+    /// terminal among `others` with the most waiting for a crossing to or
+    /// from here, once `CALL_DEMAND` are (anyone at all for the last
+    /// sweep, `closing`) and more than are leaving for the towns off the map.
+    pub(in crate::world) fn called_to(&self, b: BuildingId, others: &[BuildingId], queues: &std::collections::BTreeMap<(BuildingId, BuildingId), u32>, closing: bool) -> Option<BuildingId> {
+        if let Some(t) = self.unit_in_lanes(b).filter(|t| others.contains(t)) {
+            return Some(t);
+        }
+        if queues.is_empty() {
+            return None;
+        }
+        let leaving = self.ports.boarding.get(&b).copied().unwrap_or(0);
+        let demand = |ob: BuildingId| queues.get(&(b, ob)).copied().unwrap_or(0) + queues.get(&(ob, b)).copied().unwrap_or(0);
+        let call = if closing { 1 } else { CALL_DEMAND };
+        others.iter().copied().filter(|&ob| demand(ob) >= call && demand(ob) > leaving).max_by_key(|&ob| (demand(ob), std::cmp::Reverse(ob)))
+    }
+
     /// [ferry-islands] Where to wait on a terminal's pier: along it, a
     /// little to one side, spread by the rider.
     pub(in crate::world) fn pier_spot(&self, b: BuildingId, who: u64) -> Option<Vec2> {
@@ -242,6 +297,12 @@ impl World {
     /// on different walk networks joined by a ferry: board where the walk
     /// there, the wait and the sailing are least. `arrive` gives the
     /// minute of the day a walk of so many metres reaches the pier.
+    /// [r18-ferries] Or two crossings, changing boats on a network between
+    /// (island to island by way of the mainland, or a boat on to where the
+    /// first one does not go): the plan is the first crossing, with the
+    /// wait, sailing and walking of both; off the first boat the rider
+    /// plans again and takes the second. A terminal serves the walk
+    /// networks within `SERVE_REACH` of its gate (`terminal_comps`).
     pub(in crate::world) fn plan_ferry_trip(&self, id: CitizenId, from: Vec2, to: Vec2, arrive: &dyn Fn(f32) -> u32) -> Option<FerryPlan> {
         if self.ports.links.is_empty() {
             return None;
@@ -251,32 +312,99 @@ impl World {
         if cf == ct {
             return None;
         }
+        let _ = arrive;
         let walk = self.config.walk_speed.max(0.1);
-        let comp_of = |b: BuildingId| self.building_entrance(b).and_then(|p| self.walk_comp_at(p));
         let works = |b: BuildingId| self.ports.port_of(b).is_some_and(|p| p.works());
-        let who = self.citizens.get(id).map_or(0, |c| c.seed);
-        let mut best: Option<(f32, FerryPlan)> = None;
+        // The networks each working terminal on a crossing serves.
+        let mut serves: Vec<(BuildingId, Vec<u32>)> = Vec::new();
         for l in &self.ports.links {
-            for (x, y) in [(l.a, l.b), (l.b, l.a)] {
-                if !works(x) || !works(y) || comp_of(x) != Some(cf) || comp_of(y) != Some(ct) {
-                    continue;
+            for b in [l.a, l.b] {
+                if works(b) && !serves.iter().any(|s| s.0 == b) {
+                    serves.push((b, self.terminal_comps(b)));
                 }
-                let (Some(stop), Some(exit)) = (self.pier_spot(x, who), self.building_entrance(y)) else { continue };
-                let metres = from.distance(stop) + exit.distance(to);
-                // Either end may be a ride (a bus, a car) when it is far.
-                let secs = self.config.traffic_seconds_per_tick;
-                let leg = |d: f32| if d <= PIER_WALK { d * 1.25 / walk } else { (d * 1.25 / walk).min(12.0 + d * 1.3 / (7.0 * secs)) };
-                let first = leg(from.distance(stop));
-                let Some(wait) = self.ferry_wait(x, y, self.clock.minute_of_day() as u32 + first.ceil() as u32) else { continue };
-                let _ = arrive;
+            }
+        }
+        let comps_of = |b: BuildingId| serves.iter().find(|s| s.0 == b).map(|s| s.1.as_slice()).unwrap_or(&[]);
+        let who = self.citizens.get(id).map_or(0, |c| c.seed);
+        let secs = self.config.traffic_seconds_per_tick;
+        // Either end may be a ride (a bus, a car) when it is far.
+        let leg = |d: f32| if d <= PIER_WALK { d * 1.25 / walk } else { (d * 1.25 / walk).min(12.0 + d * 1.3 / (7.0 * secs)) };
+        let now = self.clock.minute_of_day() as u32;
+        let mut best: Option<(f32, FerryPlan)> = None;
+        // Every crossing x -> y (either way along a link) and its sailing.
+        let mut hops: Vec<(BuildingId, BuildingId, f32)> = Vec::new();
+        for l in &self.ports.links {
+            if works(l.a) && works(l.b) {
                 let sail = self.sail_minutes(l.metres);
+                hops.push((l.a, l.b, sail));
+                hops.push((l.b, l.a, sail));
+            }
+        }
+        for &(x, y, sail) in &hops {
+            if !comps_of(x).contains(&cf) {
+                continue;
+            }
+            let (Some(stop), Some(exit)) = (self.pier_spot(x, who), self.building_entrance(y)) else { continue };
+            let first = leg(from.distance(stop));
+            let Some(wait) = self.ferry_wait(x, y, now + first.ceil() as u32) else { continue };
+            if comps_of(y).contains(&ct) {
                 let minutes = first + wait + sail + leg(exit.distance(to));
                 if best.as_ref().is_none_or(|(m, _)| minutes < *m) {
-                    best = Some((minutes, FerryPlan { board: x, alight: y, stop, exit, wait, sail, walk: metres, ends: minutes - wait - sail }));
+                    best = Some((minutes, FerryPlan { board: x, alight: y, stop, exit, wait, sail, walk: from.distance(stop) + exit.distance(to), ends: minutes - wait - sail }));
+                }
+                continue;
+            }
+            // [r18-ferries] A second boat on from a network y serves.
+            for &(x2, z, sail2) in &hops {
+                if x2 == y && z == x || !comps_of(z).contains(&ct) || comps_of(x2).contains(&cf) || !comps_of(x2).iter().any(|c| comps_of(y).contains(c)) {
+                    continue;
+                }
+                let (Some(stop2), Some(exit2)) = (self.pier_spot(x2, who), self.building_entrance(z)) else { continue };
+                let change = leg(exit.distance(stop2));
+                let at2 = now + (first + wait + sail + change).ceil() as u32;
+                let Some(wait2) = self.ferry_wait(x2, z, at2 % 1440) else { continue };
+                let minutes = first + wait + sail + change + wait2 + sail2 + leg(exit2.distance(to));
+                if best.as_ref().is_none_or(|(m, _)| minutes < *m) {
+                    let w = wait + wait2;
+                    let s = sail + sail2;
+                    best = Some((minutes, FerryPlan { board: x, alight: y, stop, exit, wait: w, sail: s, walk: from.distance(stop) + exit.distance(stop2) + exit2.distance(to), ends: minutes - w - s }));
                 }
             }
         }
         best.map(|b| b.1)
+    }
+
+    /// [r18-ferries] The walk networks terminal `b` serves: its gate's own,
+    /// and any other with a pavement or path within `SERVE_REACH` of the
+    /// gate on dry land (across its forecourt). A district beside a
+    /// terminal whose own stub is a network of its own was stranded on
+    /// foot (Harvey's Neo York "Ironbank" side).
+    pub fn terminal_comps(&self, b: BuildingId) -> Vec<u32> {
+        let Some(gate) = self.building_entrance(b) else { return Vec::new() };
+        let mut out: Vec<u32> = self.walk_comp_at(gate).into_iter().collect();
+        for (c, n) in self.walk.comps_within(gate, SERVE_REACH) {
+            if !out.contains(&c) && self.dry_way(gate, self.walk.nodes[n as usize].pos) {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// [r18-ferries] Where a rider crosses from terminal `b`'s forecourt to
+    /// walk network `comp` (one it serves): its gate, or the nearest point
+    /// of that network.
+    pub(in crate::world) fn gate_on(&self, b: BuildingId, comp: u32) -> Option<Vec2> {
+        let gate = self.building_entrance(b)?;
+        if self.walk_comp_at(gate) == Some(comp) {
+            return Some(gate);
+        }
+        self.walk.comps_within(gate, SERVE_REACH).into_iter().find(|(c, _)| *c == comp).map(|(_, n)| self.walk.nodes[n as usize].pos).filter(|p| self.dry_way(gate, *p))
+    }
+
+    /// No water on the straight way from `a` to `b` (every 4 m).
+    fn dry_way(&self, a: Vec2, b: Vec2) -> bool {
+        let n = (a.distance(b) / 4.0).ceil().max(1.0) as usize;
+        (0..=n).all(|k| !self.landscape.is_water(a.lerp(b, k as f32 / n as f32)))
     }
 
     /// [ferry-islands] The ferry as a mode: the walk to the pier, the wait,
@@ -316,7 +444,7 @@ impl World {
     pub(in crate::world) fn set_off_for_pier(&mut self, id: CitizenId, from: Vec2, board: BuildingId, alight: BuildingId, stop: Vec2, target: BuildingId, purpose: Purpose, fresh: bool) {
         let leg = TransitLeg::Ferry { board, alight };
         if from.distance(stop) <= PIER_WALK {
-            self.walk_to_transit(id, stop, leg, target, purpose, fresh);
+            self.walk_to_pier(id, from, stop, leg, target, purpose, fresh);
             return;
         }
         let since = self.clock.tick;
@@ -326,7 +454,26 @@ impl World {
         let going = self.citizens.get(id).is_some_and(|c| c.activity.is_traveling() || c.to_car.is_some() || c.transit.is_some());
         if !going {
             self.ports.to_pier.retain(|t| t.citizen != id);
-            self.walk_to_transit(id, stop, leg, target, purpose, fresh);
+            self.walk_to_pier(id, from, stop, leg, target, purpose, fresh);
+        }
+    }
+
+    /// [r18-ferries] Walk to a pier spot: from a network the terminal
+    /// serves across its forecourt (not its own), by way of the point
+    /// where that network meets it.
+    #[allow(clippy::too_many_arguments)]
+    fn walk_to_pier(&mut self, id: CitizenId, from: Vec2, stop: Vec2, leg: TransitLeg, target: BuildingId, purpose: Purpose, fresh: bool) {
+        let TransitLeg::Ferry { board, .. } = leg else { return self.walk_to_transit(id, stop, leg, target, purpose, fresh) };
+        let here = self.walk_comp_at(from);
+        let via = here.filter(|c| self.walk_comp_at(stop) != Some(*c)).and_then(|c| self.gate_on(board, c));
+        match via {
+            Some(v) => {
+                self.walk_to_transit(id, v, leg, target, purpose, fresh);
+                if let Some(Activity::Traveling { path, .. }) = self.citizens.get_mut(id).map(|c| &mut c.activity) {
+                    path.push(stop);
+                }
+            }
+            None => self.walk_to_transit(id, stop, leg, target, purpose, fresh),
         }
     }
 
@@ -410,9 +557,17 @@ impl World {
     }
 
     /// One rider off the boat at `at`'s gate, on to where they were going.
+    /// [r18-ferries] Across the forecourt onto the network the trip goes
+    /// on by, when the terminal serves it; a rider whose trip does not end
+    /// on a network this terminal serves changes boats here.
     pub(in crate::world) fn step_off_ferry(&mut self, p: CitizenId, at: BuildingId) {
         let Some(c) = self.citizens.get(p) else { return };
-        let pos = self.building_entrance(at).unwrap_or(c.pos);
+        let target = c.transit.map(|t| t.target);
+        let goal = target.and_then(|t| self.building_entrance(t)).and_then(|e| self.walk_comp_at(e));
+        let pos = goal.and_then(|g| self.gate_on(at, g)).or_else(|| self.building_entrance(at)).unwrap_or(c.pos);
+        if goal.is_some_and(|g| !self.terminal_comps(at).contains(&g)) {
+            self.ports.stats.changes_today += 1;
+        }
         let c = &mut self.citizens[p];
         c.pos = pos;
         c.prev_pos = pos;
@@ -425,10 +580,16 @@ impl World {
     /// Riders on a boat that is gone (pulled out of service, or a save
     /// that does not keep ships): set down at the pier they were sailing to.
     pub(in crate::world) fn ferries_after_load(&mut self) {
+        // [r18-ferries] (Drivers with their cars in the lanes or on a deck
+        // are the car queue's: `car_queue_after_load`.)
+        let in_cars: std::collections::BTreeSet<CitizenId> = self.ports.car_queue.iter().filter_map(|q| match q.who {
+            crate::ports::Crossing::Resident { citizen, .. } => Some(citizen),
+            _ => None,
+        }).collect();
         let aboard: Vec<(CitizenId, BuildingId)> = self.citizens.iter().filter_map(|(id, c)| match c.activity {
             Activity::OnFerry { to, .. } => Some((id, to)),
             _ => None,
-        }).filter(|(id, _)| !self.ports.ships.values().any(|s| s.riders.contains(id))).collect();
+        }).filter(|(id, _)| !in_cars.contains(id) && !self.ports.ships.values().any(|s| s.riders.contains(id))).collect();
         for (id, to) in aboard {
             if self.buildings.contains_key(to) {
                 self.step_off_ferry(id, to);
@@ -450,6 +611,7 @@ impl World {
         }
         if tick % 30 == 7 {
             self.ferries_after_load();
+            self.car_queue_after_load();
             // Trips to a pier that never got there.
             let citizens = &self.citizens;
             self.ports.to_pier.retain(|t| citizens.contains_key(t.citizen) && tick < t.since + 8 * 60);
@@ -652,6 +814,8 @@ impl World {
     /// stopped calling, the terminal went): delivered as it would have been
     /// with no way there at all.
     pub(in crate::world) fn daily_ferry_freight(&mut self) {
+        // [r18-ferries] And the car queues, whether or not boats still sail.
+        self.car_queue_after_load();
         let tick = self.clock.tick;
         let (stale, keep): (Vec<FerryLoad>, Vec<FerryLoad>) = std::mem::take(&mut self.ports.ferry_freight).into_iter().partition(|l| tick > l.since + 2 * 1440 || !self.buildings.contains_key(l.at) || !self.buildings.contains_key(l.to));
         self.ports.ferry_freight = keep;
@@ -843,7 +1007,19 @@ impl World {
         if self.ports.links.is_empty() {
             return out;
         }
-        let comps_of = |b: BuildingId| self.buildings.get(b).and_then(|x| comps.get(&x.lot)).cloned().unwrap_or_default();
+        // [r18-ferries] With the networks each terminal serves across its
+        // forecourt (`terminal_comps`): each one cut off from the main
+        // network is an island of its own.
+        let comps_of = |b: BuildingId| {
+            let mut v: Vec<u32> = self.buildings.get(b).and_then(|x| comps.get(&x.lot)).cloned().unwrap_or_default();
+            for c in self.terminal_comps(b) {
+                if !v.contains(&c) {
+                    v.push(c);
+                }
+            }
+            v.sort();
+            v
+        };
         let works = |b: BuildingId| self.ports.port_of(b).is_some_and(|p| p.works());
         for l in &self.ports.links {
             for (x, y) in [(l.a, l.b), (l.b, l.a)] {
@@ -851,18 +1027,19 @@ impl World {
                 if cx.is_empty() || cx.contains(&main) || !cy.contains(&main) || !works(x) || !works(y) {
                     continue;
                 }
-                let comp = *cx.iter().min().expect("not empty");
-                match out.iter_mut().find(|i| i.comp == comp) {
-                    Some(i) => {
-                        if !i.terminals.contains(&x) {
-                            i.terminals.push(x);
+                for &comp in &cx {
+                    match out.iter_mut().find(|i| i.comp == comp) {
+                        Some(i) => {
+                            if !i.terminals.contains(&x) {
+                                i.terminals.push(x);
+                            }
+                            if !i.mainland.contains(&y) {
+                                i.mainland.push(y);
+                            }
+                            i.car_ferry |= l.cars;
                         }
-                        if !i.mainland.contains(&y) {
-                            i.mainland.push(y);
-                        }
-                        i.car_ferry |= l.cars;
+                        None => out.push(Island { comp, terminals: vec![x], mainland: vec![y], car_ferry: l.cars, ..Default::default() }),
                     }
-                    None => out.push(Island { comp, terminals: vec![x], mainland: vec![y], car_ferry: l.cars, ..Default::default() }),
                 }
             }
         }

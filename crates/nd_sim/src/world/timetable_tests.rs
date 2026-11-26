@@ -153,6 +153,7 @@ fn trains_and_ferries_follow_their_timetables_and_pay_for_extra_runs() {
         moored: None,
         timetable: None,
         timeline: Default::default(),
+        extra_today: 0,
     };
     assert_eq!((p.ferry_headway_at(5 * 60 + 59), p.ferry_headway_at(6 * 60), p.ferry_headway_at(22 * 60)), (None, Some(crate::ports::FERRY_HEADWAY), None));
     p.timetable = Some(Preset::Hours24.timetable(Kind::Ferry, 60));

@@ -2513,7 +2513,17 @@ Citizens are rendered from their simulated positions every frame.
   businesses near the terminal short of staff (they count as staff, the business pays them 50, and
   they walk back to the pier after five); residents living near a terminal take day trips out
   (`Activity::Abroad`) and come back on an evening boat. Everyone leaving waits on the pier for the
-  next run out. One terminal is enough for all of it. Hydro (river current at
+  next run out. One terminal is enough for all of it. [r18-ferries] Islands (`world/islands.rs`)
+  carry their real traffic: a car ferry (large terminals at both ends) takes residents' own cars
+  and emergency units from its marshalling lanes (`Ports::car_queue`, rows beside the hall, drawn;
+  units first, then in turn, as many as the deck holds beside the lorries; `world/car_ferry.rs`),
+  and they drive off and on at the far side; an emergency unit in the lanes gets a boat at once,
+  day or night. A sailing sent before its headway is up (a crowd of 40, the last sweep, an
+  emergency) is an extra one and costs `FERRY_RUN_COST`. A trip may take two boats, changing on a
+  network between; a terminal serves every walk network within 90 m of its gate (across its
+  forecourt). Waits on the piers are timed (residents and cars from arriving, the other riders
+  from the last boat). The Lines window and the terminal's inspector say why the next boat goes
+  when it does (its turn, called, an extra sailing, an emergency) and who is waiting. Hydro (river current at
   least 0.8 m/s, output scales with current), tidal (sea shore, two tides a day) and geothermal (hot
   spot, scales with heat) plants extend `PowerPlantKind`.
 

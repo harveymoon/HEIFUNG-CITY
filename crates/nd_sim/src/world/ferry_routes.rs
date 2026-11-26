@@ -150,10 +150,44 @@ pub struct LineInfo {
     pub headway: Option<u64>,
     /// Tick of the next boat out from this dock on the line.
     pub next_departure: Option<u64>,
+    /// [r18-ferries] Why that boat goes then: on its turn, called here by
+    /// the people waiting, an extra sailing for a crowd, or an emergency.
+    pub next_why: Sailing,
+    /// [r18-ferries] Waiting now for this crossing at this dock: people on
+    /// the pier and vehicles in the lanes.
+    pub waiting: u32,
+    pub cars_waiting: u32,
     /// People carried on the line today (both ways), for a ferry.
     pub passengers_today: u32,
     /// Length of the water path in sight, in metres.
     pub length: f32,
+}
+
+/// [r18-ferries] Why a sailing goes when it does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sailing {
+    /// On the terminal's rotation, a headway after the last.
+    #[default]
+    Turn,
+    /// Sent to this crossing out of turn: enough people waiting for it
+    /// (`CALL_DEMAND`), or the last sweep of the evening.
+    Called,
+    /// Before its headway is up, for a crowd on the pier (paid for:
+    /// `FERRY_RUN_COST`).
+    Extra,
+    /// At once, day or night, for an emergency unit in the lanes.
+    Emergency,
+}
+
+impl Sailing {
+    pub fn label(self) -> &'static str {
+        match self {
+            Sailing::Turn => "",
+            Sailing::Called => "called",
+            Sailing::Extra => "extra sailing",
+            Sailing::Emergency => "emergency sailing",
+        }
+    }
 }
 
 /// Turns of the rotation replayed for a headway: enough for every
@@ -306,7 +340,10 @@ impl World {
 
     /// [ferry-routes] The next `turns` sailings from ferry terminal `b`, as
     /// `dispatch_ships` would pick them: (departure tick, where to).
-    fn ferry_rotation(&self, net: &WaterNet, b: BuildingId, turns: u32) -> Vec<(u64, LineEnd)> {
+    /// [r18-ferries] The first as the queues stand now: called to a busy
+    /// crossing, sooner for a crowd (an extra sailing) or at once for an
+    /// emergency unit in the lanes (`sailing_gap`, `called_to`).
+    fn ferry_rotation(&self, net: &WaterNet, b: BuildingId, turns: u32) -> Vec<(u64, LineEnd, Sailing)> {
         let Some((pid, port)) = self.ports.ports.iter().find(|(_, p)| p.building == Some(b)) else { return Vec::new() };
         // [sweep-sim] As `dispatch_ships` picks: a terminal's boats sail
         // (empty) even before people can reach it, to any terminal that sails.
@@ -320,13 +357,37 @@ impl World {
         let open = |t: u64| if port.timetable.is_some() { port.schedule().next_running(t, crate::timetable::Kind::Ferry) } else { Self::in_service(t) };
         let gap = |t: u64| port.ferry_headway_at((t % 1440) as u32).unwrap_or(ports::FERRY_HEADWAY);
         let mut t = Self::dispatch_tick(open((port.last_sailing + gap(port.last_sailing)).max(self.clock.tick).max(free)));
+        // [r18-ferries] The next boat as the queues stand now.
+        let queues = self.ferry_demand();
+        let now = self.clock.tick;
+        let mut why = Sailing::Turn;
+        if self.unit_in_lanes(b).is_some() {
+            t = Self::dispatch_tick(now.max(free));
+            why = Sailing::Emergency;
+        } else if let Some((g, h)) = self.sailing_gap(port, b, (now % 1440) as u32, &queues).filter(|(g, h)| g < h) {
+            let soon = Self::dispatch_tick(open((port.last_sailing + g).max(now).max(free)));
+            if soon < t {
+                t = soon;
+                why = Sailing::Extra;
+            }
+            let _ = h;
+        }
+        let m0 = (t % 1440) as u32;
+        let closing = port.ferry_headway_at(m0).is_some() && port.ferry_headway_at((m0 + super::islands::LAST_SWEEP) % 1440).is_none();
+        let called = self.called_to(b, &others, &queues, closing).map(LineEnd::Terminal).filter(|&e| has(e));
         let mut out = Vec::new();
         for k in 0..turns {
             let turn = port.sailings as usize + k as usize;
             // [ferry-islands] As `dispatch_ships` takes turns.
             let remote_turn = self.remote_turn(port, others.is_empty(), turn, (t % 1440) as u32);
             let mut dest = None;
-            if remote_turn {
+            if k == 0 && called.is_some() {
+                dest = called;
+                if why == Sailing::Turn {
+                    why = Sailing::Called;
+                }
+            }
+            if remote_turn && dest.is_none() {
                 let n = (turn / 2) % port.remote.len();
                 dest = Some(LineEnd::Town(n as u8)).filter(|&e| has(e));
             }
@@ -335,7 +396,7 @@ impl World {
                 dest = (0..others.len()).map(|i| LineEnd::Terminal(others[(start + i) % others.len()])).find(|&e| has(e));
             }
             if let Some(d) = dest {
-                out.push((t, d));
+                out.push((t, d, if k == 0 { why } else { Sailing::Turn }));
             }
             t = Self::dispatch_tick(open(t + gap(t)));
         }
@@ -422,23 +483,23 @@ impl World {
                     _ => vis.last().copied().unwrap_or(Vec2::ZERO),
                 };
                 let ships: Vec<ShipId> = self.ports.ships.iter().filter(|(_, s)| l.carries(s)).map(|(id, _)| id).collect();
-                let (headway, next_departure, passengers_today) = match l.kind {
+                let (headway, next, passengers_today) = match l.kind {
                     LineKind::Freight => {
                         let last = port.map_or(0, |p| p.last_sailing);
                         let waiting = self.ports.inbound.iter().any(|(p, _)| *p == b);
                         let due = last + if waiting { ports::FREIGHT_HEADWAY } else { ports::FREIGHT_HEADWAY * 2 };
-                        (l.running.then_some(ports::FREIGHT_HEADWAY), l.running.then(|| due.max(self.clock.tick)), 0)
+                        (l.running.then_some(ports::FREIGHT_HEADWAY), l.running.then(|| (due.max(self.clock.tick), Sailing::Turn)), 0)
                     }
                     LineKind::Ferry => {
                         let span = ROTATION_TURNS as u64 * ports::FERRY_HEADWAY;
                         // Boats a day of rotation puts on the line, from this
                         // end and (between two terminals) from the other.
-                        let mut runs = mine.iter().filter(|(_, d)| *d == end).count();
+                        let mut runs = mine.iter().filter(|(_, d, _)| *d == end).count();
                         if let LineEnd::Terminal(t) = end {
-                            runs += self.ferry_rotation(net, t, ROTATION_TURNS).iter().filter(|(_, d)| *d == LineEnd::Terminal(b)).count();
+                            runs += self.ferry_rotation(net, t, ROTATION_TURNS).iter().filter(|(_, d, _)| *d == LineEnd::Terminal(b)).count();
                         }
                         let headway = (runs > 0).then(|| span / runs as u64);
-                        let next = mine.iter().find(|(_, d)| *d == end).map(|(t, _)| *t);
+                        let next = mine.iter().find(|(_, d, _)| *d == end).map(|(t, _, w)| (*t, *w));
                         let riders = self
                             .ports
                             .line_riders
@@ -453,7 +514,12 @@ impl World {
                         (headway, next, riders)
                     }
                 };
-                LineInfo { line: i, kind: l.kind, end, end_name: self.line_end_name(b, end), end_at, running: l.running, ships, headway, next_departure, passengers_today, length: crate::geom::path_length(&vis) }
+                // [r18-ferries] Who is waiting for this crossing here now.
+                let (waiting, cars_waiting) = match end {
+                    LineEnd::Terminal(t) => (self.pier_queues().get(&(b, t)).copied().unwrap_or(0), self.ports.car_queue.iter().filter(|q| q.at == b && q.to == t && !q.aboard).count() as u32),
+                    _ => (0, 0),
+                };
+                LineInfo { line: i, kind: l.kind, end, end_name: self.line_end_name(b, end), end_at, running: l.running, ships, headway, next_departure: next.map(|n| n.0), next_why: next.map_or(Sailing::Turn, |n| n.1), waiting, cars_waiting, passengers_today, length: crate::geom::path_length(&vis) }
             })
             .collect()
     }
