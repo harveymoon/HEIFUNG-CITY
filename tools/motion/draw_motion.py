@@ -30,6 +30,7 @@ from matplotlib.patches import Polygon, Circle
 
 TICK_SECS = 4.0
 MISMATCH_DEG = 25.0
+MAX_RINGS = 400  # rings drawn at most of each kind (all are counted)
 OVERLAP = 0.6  # metres between two riders' drawn points (a bike is ~0.6 m wide)
 
 
@@ -188,11 +189,13 @@ def main():
                         seen_pairs.add(pair)
                         if (ma < 0.05) != (mb < 0.05):
                             stats["pass_through"] += 1
-                            ax.add_patch(Circle((fa[2], fa[3]), 0.9, fill=False, ec="#ff40ff", lw=1.4, zorder=10))
+                            if stats["pass_through"] <= MAX_RINGS:
+                                ax.add_patch(Circle((fa[2], fa[3]), 0.9, fill=False, ec="#ff40ff", lw=1.4, zorder=10))
                         elif ma < 0.05 and mb < 0.05:
                             stats["stacked"] += 1
-                            ax.add_patch(Circle((fa[2], fa[3]), 0.7, fill=False, ec="#a050ff", lw=1.0, zorder=10))
-    for (x, y, h, m) in mism_pts:
+                            if stats["stacked"] <= MAX_RINGS:
+                                ax.add_patch(Circle((fa[2], fa[3]), 0.7, fill=False, ec="#a050ff", lw=1.0, zorder=10))
+    for (x, y, h, m) in mism_pts[:1500]:
         L = 2.2
         ax.annotate("", xy=(x + L * math.cos(h), y + L * math.sin(h)), xytext=(x, y), arrowprops=dict(arrowstyle="->", color="#4aa8ff", lw=1.0), zorder=11)
         ax.annotate("", xy=(x + L * math.cos(m), y + L * math.sin(m)), xytext=(x, y), arrowprops=dict(arrowstyle="->", color="#ffa040", lw=1.0), zorder=11)
