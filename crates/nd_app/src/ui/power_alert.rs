@@ -121,7 +121,7 @@ pub fn fade(d: f32) -> f32 {
 /// The cell size in points for a camera `orbit` metres out: close up every
 /// building has its own icon; over the whole city they gather.
 pub fn cell_for(orbit: f32) -> f32 {
-    (30.0 + orbit * 0.025).clamp(30.0, 110.0)
+    (30.0 + orbit * 0.045).clamp(30.0, 140.0)
 }
 
 /// Paint one outage icon: a dark disc, a bolt, struck through when dark,
@@ -152,10 +152,11 @@ fn paint_icon(p: &egui::Painter, c: &Cluster, size: f32, alpha: f32) {
 
 /// The outage icons over the map.
 #[allow(clippy::too_many_arguments)]
-fn outage_icons(mut contexts: EguiContexts, sim: Res<Sim>, flags: Res<UiFlags>, mut outages: ResMut<Outages>, cams: Query<(&Camera, &GlobalTransform, &crate::camera::OrbitCamera)>) -> Result {
+fn outage_icons(mut contexts: EguiContexts, sim: Res<Sim>, flags: Res<UiFlags>, overlays: Res<Overlays>, mut outages: ResMut<Outages>, cams: Query<(&Camera, &GlobalTransform, &crate::camera::OrbitCamera)>) -> Result {
     let Some((camera, gt, orbit)) = cams.iter().next() else { return Ok(()) };
     let ctx = contexts.ctx_mut()?;
-    if crate::ui::city_data::is_open(ctx) || !super::theme::power_icons_on() {
+    // The Power layer rings every building itself: no icons over it.
+    if crate::ui::city_data::is_open(ctx) || !super::theme::power_icons_on() || overlays.power {
         set_drawn(0, 0);
         return Ok(());
     }
@@ -238,24 +239,31 @@ fn hh(h: u8) -> String {
 /// evening (or whenever the worst hour is), with how many it would take.
 pub fn build_hint(short_mw: f32, worst_hour: Option<u8>, fits: &[nd_sim::world::power_map::PlantFit]) -> String {
     let evening = worst_hour.is_none_or(|h| !(8..=16).contains(&h));
-    let mut good: Vec<String> = fits
+    let options: Vec<String> = fits
         .iter()
         .filter(|f| f.fits && (f.helps_evening || !evening))
         .map(|f| {
             let n = (short_mw / f.kind.capacity_mw()).ceil().max(1.0) as u32;
-            format!("{} ({}; ~{n} for {:.0} MW)", f.kind.label(), f.note, short_mw)
+            let what = match f.kind {
+                nd_sim::PowerPlantKind::Wind => " (when windy)",
+                nd_sim::PowerPlantKind::Hydro => " (by a fast river)",
+                nd_sim::PowerPlantKind::Geothermal => " (on hot ground)",
+                nd_sim::PowerPlantKind::Tidal => " (on the shore)",
+                _ => "",
+            };
+            format!("{n} {}{what}", f.kind.short())
         })
         .collect();
-    good.truncate(4);
-    let mut s = if good.is_empty() { "Build power plants (Buildings, Power).".to_string() } else { format!("Fits this map: {}.", good.join("; ")) };
-    if let Some(no) = fits.iter().filter(|f| !f.fits).map(|f| format!("{}: {}", f.kind.short(), f.note)).reduce(|a, b| format!("{a}; {b}")) {
-        s.push_str(&format!(" Not here: {no}."));
+    let mut s = if options.is_empty() { "Build power plants (Buildings, Power).".to_string() } else { format!("To cover {:.0} MW: {} plants (each, or a mix).", short_mw, options.join(", ")) };
+    let no: Vec<&str> = fits.iter().filter(|f| !f.fits).map(|f| f.kind.short()).collect();
+    if !no.is_empty() {
+        s.push_str(&format!(" Not on this map: {}.", no.join(", ")));
     }
     if evening && fits.iter().any(|f| f.kind == nd_sim::PowerPlantKind::Solar) {
         s.push_str(" Solar makes nothing after dark.");
     }
     let large = nd_sim::BatteryKind::Large;
-    s.push_str(&format!(" Batteries fill on cheap night power and give it back at the peak: a {} gives {:.0} MW for {:.0} hours.", large.label().to_lowercase(), large.max_mw(), large.capacity_mwh() / large.max_mw()));
+    s.push_str(&format!(" Batteries fill on cheap night power: a {} gives {:.0} MW for {:.0} h at the peak.", large.label().to_lowercase(), large.max_mw(), large.capacity_mwh() / large.max_mw()));
     s
 }
 
@@ -313,10 +321,10 @@ fn short_alert(mut contexts: EguiContexts, sim: Res<Sim>, mut flags: ResMut<UiFl
     let mut dismiss = false;
     egui::Area::new(egui::Id::new("power_short_alert"))
         .order(egui::Order::Middle)
-        .fixed_pos(egui::pos2(content.right() - 372.0, content.top() + 10.0))
+        .fixed_pos(egui::pos2(content.right() - if layer_on { 272.0 } else { 372.0 }, content.top() + 10.0))
         .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).fill(super::theme::PANEL_FILL).stroke(egui::Stroke::new(1.5, WARN)).show(ui, |ui| {
-                ui.set_width(350.0);
+            egui::Frame::popup(ui.style()).fill(egui::Color32::from_rgb(8, 10, 20)).stroke(egui::Stroke::new(1.5, WARN)).show(ui, |ui| {
+                ui.set_width(if layer_on { 250.0 } else { 350.0 });
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("⚡ POWER SHORT").strong().color(WARN));
                     ui.label(egui::RichText::new(format!("{:.0} MW", m.short_mw)).strong().color(IVORY));
@@ -326,20 +334,25 @@ fn short_alert(mut contexts: EguiContexts, sim: Res<Sim>, mut flags: ResMut<UiFl
                         }
                     });
                 });
-                ui.label(egui::RichText::new(format!("Demand {:.0} MW at {}; plants {:.0}, batteries {:.0}, imported {:.0} of the {:.0} MW line.", m.demand_mw, hh(m.hour), m.plants_mw, m.battery_out_mw, m.imported_mw, m.import_line_mw)).small());
-                let off = m.dark + m.cut;
-                let food = if m.food_off > 0 { format!(", {} of them feeding people", m.food_off) } else { String::new() };
-                ui.label(egui::RichText::new(format!("{off} building{} without full power{food}.", if off == 1 { "" } else { "s" })).small().color(IVORY));
-                if let Some(wh) = m.worst.as_ref() {
-                    ui.label(egui::RichText::new(format!("Worst in the last day: {:.0} MW short at {} ({} dark; {} of the last 24 hours short).", wh.short_mw, hh(wh.hour), wh.cut, m.short_hours)).small());
+                // With the layer on its legend has the numbers: the card
+                // keeps to its title and buttons, out of the legend's way.
+                if !layer_on {
+                    ui.label(egui::RichText::new(format!("Demand {:.0} MW at {}; plants {:.0}, batteries {:.0}, imported {:.0} of the {:.0} MW line.", m.demand_mw, hh(m.hour), m.plants_mw, m.battery_out_mw, m.imported_mw, m.import_line_mw)).small());
+                    let off = m.dark + m.cut;
+                    let food = if m.food_off > 0 { format!(", {} of them feeding people", m.food_off) } else { String::new() };
+                    ui.label(egui::RichText::new(format!("{off} building{} without full power{food}.", if off == 1 { "" } else { "s" })).small().color(IVORY));
+                    if let Some(wh) = m.worst.as_ref() {
+                        ui.label(egui::RichText::new(format!("Worst in the last day: {:.0} MW short at {} ({} dark; {} of the last 24 hours short).", wh.short_mw, hh(wh.hour), wh.cut, m.short_hours)).small());
+                    }
+                    if let Some((h, mw)) = m.peak_ahead {
+                        let when = if h < m.hour { "tomorrow " } else { "" };
+                        ui.label(egui::RichText::new(format!("Next peak: about {mw:.0} MW {when}at {}.", hh(h))).small().weak());
+                    }
+                    let need = m.worst.as_ref().map_or(m.short_mw, |w| w.short_mw.max(m.short_mw));
+                    ui.label(egui::RichText::new(build_hint(need, m.worst.as_ref().map(|w| w.hour), &st.fits)).small().weak());
                 }
-                if let Some((h, mw)) = m.peak_ahead {
-                    ui.label(egui::RichText::new(format!("Coming peak: about {mw:.0} MW at {}.", hh(h))).small().weak());
-                }
-                let need = m.worst.as_ref().map_or(m.short_mw, |w| w.short_mw.max(m.short_mw));
-                ui.label(egui::RichText::new(build_hint(need, m.worst.as_ref().map(|w| w.hour), &st.fits)).small().weak());
                 ui.horizontal(|ui| {
-                    let label = if layer_on { "Hide the power map" } else { "Show me" };
+                    let label = if layer_on { "Hide map" } else { "Show me" };
                     if ui.button(label).on_hover_text("The Power map layer: every building by its supply, who is cut first, the plants and what they give").clicked() {
                         crate::map_layers::set_active(&mut overlays, if layer_on { None } else { crate::map_layers::LayerId::parse("power") });
                     }
@@ -384,11 +397,11 @@ mod tests {
             nd_sim::world::power_map::PlantFit { kind: nd_sim::PowerPlantKind::Tidal, fits: false, helps_evening: true, note: "this map has no sea".into() },
         ];
         let s = build_hint(350.0, Some(19), &fits);
-        assert!(s.contains("coal plant (x; ~3 for 350 MW)"), "{s}");
-        assert!(!s.contains("solar farm ("), "{s}");
-        assert!(s.contains("tidal: this map has no sea"), "{s}");
+        assert!(s.contains("To cover 350 MW: 3 coal plants"), "{s}");
+        assert!(!s.contains("15 solar"), "{s}");
+        assert!(s.contains("Not on this map: tidal"), "{s}");
         assert!(s.contains("Solar makes nothing after dark"));
         let noon = build_hint(30.0, Some(12), &fits);
-        assert!(noon.contains("solar farm (y; ~2 for 30 MW)"), "{noon}");
+        assert!(noon.contains("1 coal, 2 solar plants"), "{noon}");
     }
 }

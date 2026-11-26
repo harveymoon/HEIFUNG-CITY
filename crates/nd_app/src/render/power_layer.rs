@@ -70,6 +70,51 @@ fn lot_ring(w: &World, l: &nd_sim::Lot, inset: f32, lift: f32) -> Vec<Vec3> {
         .collect()
 }
 
+/// A lot as the layer draws it: what its buildings ask for and get.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LotState {
+    pub need_mw: f32,
+    pub got_mw: f32,
+    /// Buildings on it, and how many of them are dark.
+    pub buildings: u32,
+    pub dark: u32,
+    pub food: bool,
+    pub cut_at_worst: bool,
+}
+
+impl LotState {
+    /// The lot's supply: its draw-weighted share; a lot with no draw now
+    /// (shut for the night) by its buildings' own shares.
+    pub fn supply(&self) -> Supply {
+        if self.need_mw > 1e-4 {
+            Supply::of(self.got_mw / self.need_mw)
+        } else if self.dark == self.buildings && self.buildings > 0 {
+            Supply::Dark
+        } else if self.dark > 0 {
+            Supply::Cut
+        } else {
+            Supply::Full
+        }
+    }
+}
+
+/// Fold the map's buildings by lot, in lot order.
+pub fn lot_states(map: &PowerMap) -> Vec<(nd_sim::LotId, LotState)> {
+    let mut by: std::collections::BTreeMap<nd_sim::LotId, LotState> = Default::default();
+    for s in &map.spots {
+        let e = by.entry(s.lot).or_default();
+        e.need_mw += s.need_mw;
+        e.got_mw += s.need_mw * s.share;
+        e.buildings += 1;
+        if s.supply() == Supply::Dark {
+            e.dark += 1;
+        }
+        e.food |= s.food;
+        e.cut_at_worst |= s.cut_at_worst;
+    }
+    by.into_iter().collect()
+}
+
 /// One plant's or battery's meter: where it stands, its post's height and
 /// the lit share, and its label.
 #[derive(Clone)]
@@ -79,6 +124,8 @@ struct Meter {
     share: f32,
     color: [f32; 3],
     label: String,
+    /// The label far out: just the figures.
+    short: String,
     lots: Vec<nd_sim::LotId>,
 }
 
@@ -102,11 +149,11 @@ fn meters(w: &World) -> Vec<Meter> {
             GridAsset::Battery(_) => {
                 let share = if r.capacity_mwh > 0.0 { r.charge_mwh / r.capacity_mwh } else { 0.0 };
                 let flow = if r.now_mw > 0.05 { format!("giving {:.0} MW", r.now_mw) } else if r.now_mw < -0.05 { format!("charging {:.0} MW", -r.now_mw) } else { "idle".to_string() };
-                out.push(Meter { at, full: post_height(r.capacity_mwh), share, color: BATTERY_COLOR, label: format!("{} · {:.0}/{:.0} MWh, {flow}{state}", r.name, r.charge_mwh, r.capacity_mwh), lots: r.lots.clone() });
+                out.push(Meter { at, full: post_height(r.capacity_mwh), share, color: BATTERY_COLOR, label: format!("{} · {:.0}/{:.0} MWh, {flow}{state}", r.name, r.charge_mwh, r.capacity_mwh), short: format!("{:.0}/{:.0} MWh", r.charge_mwh, r.capacity_mwh), lots: r.lots.clone() });
             }
             _ => {
                 let share = if r.capacity_mw > 0.0 { (r.now_mw / r.capacity_mw).clamp(0.0, 1.0) } else { 0.0 };
-                out.push(Meter { at, full: post_height(r.capacity_mw), share, color: PLANT_COLOR, label: format!("{} · {:.0} of {:.0} MW{state}", r.name, r.now_mw.max(0.0), r.capacity_mw), lots: r.lots.clone() });
+                out.push(Meter { at, full: post_height(r.capacity_mw), share, color: PLANT_COLOR, label: format!("{} · {:.0} of {:.0} MW{state}", r.name, r.now_mw.max(0.0), r.capacity_mw), short: format!("{:.0}/{:.0} MW", r.now_mw.max(0.0), r.capacity_mw), lots: r.lots.clone() });
             }
         }
     }
@@ -132,16 +179,20 @@ fn power_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res<super::Lig
         let map = w.power_map();
         let glow = |c: [f32; 3], k: f32| Color::linear_rgb(c[0] * k, c[1] * k, c[2] * k);
         let mut rings = Vec::with_capacity(map.spots.len() + 64);
-        for s in &map.spots {
-            let Some(l) = w.lots.get(s.lot) else { continue };
-            let sup = s.supply();
+        // One ring set per lot (a lot can hold several buildings: shops
+        // under flats, back lots): the lot's draw-weighted share, a second
+        // ring when something on it went dark in the worst hour though lit
+        // now, a third when the food chain works there.
+        for (lot, l) in lot_states(&map) {
+            let Some(poly) = w.lots.get(lot) else { continue };
+            let sup = l.supply();
             let k = if sup == Supply::Full { 1.1 } else { 2.2 };
-            rings.push((lot_ring(w, l, 1.2, 0.8), glow(supply_color(sup), k)));
-            if sup == Supply::Full && s.cut_at_worst {
-                rings.push((lot_ring(w, l, 3.0, 1.0), glow(CUT_AT_WORST_COLOR, 1.8)));
+            rings.push((lot_ring(w, poly, 1.2, 0.8), glow(supply_color(sup), k)));
+            if sup == Supply::Full && l.cut_at_worst {
+                rings.push((lot_ring(w, poly, 3.0, 1.0), glow(CUT_AT_WORST_COLOR, 1.8)));
             }
-            if s.food {
-                rings.push((lot_ring(w, l, 4.5, 1.2), glow(FOOD_COLOR, 1.6)));
+            if l.food {
+                rings.push((lot_ring(w, poly, 4.5, 1.2), glow(FOOD_COLOR, 1.2)));
             }
         }
         let meters = meters(w);
@@ -196,11 +247,13 @@ fn plant_labels(mut contexts: EguiContexts, sim: Res<Sim>, overlays: Res<Overlay
     let screen = flags.map_rect(ctx.viewport_rect());
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("power_labels"))).with_clip_rect(screen);
     let cam = gt.translation();
-    for m in &cache.1 {
+    // Nearest first; one that would cover another is left out, and far
+    // out a meter says only its MW.
+    let mut order: Vec<(f32, &Meter)> = cache.1.iter().map(|m| (m.at.distance(cam), m)).filter(|(d, _)| *d < 4000.0).collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut placed: Vec<egui::Rect> = Vec::new();
+    for (d, m) in order {
         let top = m.at + Vec3::Y * (m.full + 6.0);
-        if top.distance(cam) > 4000.0 {
-            continue;
-        }
         let Ok(v) = camera.world_to_viewport(gt, top) else { continue };
         let at = crate::ui::theme::to_points(ctx, v);
         if !screen.contains(at) {
@@ -208,8 +261,13 @@ fn plant_labels(mut contexts: EguiContexts, sim: Res<Sim>, overlays: Res<Overlay
         }
         let c = m.color;
         let col = egui::Color32::from(egui::Rgba::from_rgb(c[0], c[1], c[2]));
-        let galley = painter.layout_no_wrap(m.label.clone(), crate::ui::theme::small(), egui::Color32::WHITE);
+        let text = if d > 1200.0 { m.short.clone() } else { m.label.clone() };
+        let galley = painter.layout_no_wrap(text, crate::ui::theme::small(), egui::Color32::WHITE);
         let rect = egui::Rect::from_center_size(at - egui::vec2(0.0, 10.0), galley.size() + egui::vec2(10.0, 4.0));
+        if placed.iter().any(|p| p.expand(2.0).intersects(rect)) {
+            continue;
+        }
+        placed.push(rect);
         painter.rect_filled(rect, 3.0, egui::Color32::from_black_alpha(190));
         painter.rect_stroke(rect, 3.0, egui::Stroke::new(1.5, col), egui::StrokeKind::Outside);
         painter.galley(rect.min + egui::vec2(5.0, 2.0), galley, egui::Color32::WHITE);
@@ -228,5 +286,23 @@ mod tests {
         assert_eq!(post_height(0.0), 12.0);
         assert_eq!(post_height(10_000.0), 160.0);
         assert!(post_height(120.0) > post_height(25.0));
+    }
+
+    /// Shops under flats share a lot: one ring by the lot's weighted share.
+    #[test]
+    fn a_lot_is_coloured_by_its_draw_weighted_share() {
+        use nd_sim::world::power_map::PowerSpot;
+        let mut lots: slotmap::SlotMap<nd_sim::LotId, ()> = Default::default();
+        let mut bs: slotmap::SlotMap<nd_sim::BuildingId, ()> = Default::default();
+        let (a, b) = (lots.insert(()), lots.insert(()));
+        let mut spot = |lot, share: f32, need, food| PowerSpot { id: bs.insert(()), lot, share, need_mw: need, food, tier: nd_sim::Tier::Low, cut_at_worst: share < 1.0 };
+        let map = PowerMap { spots: vec![spot(a, 0.0, 3.0, false), spot(a, 1.0, 1.0, true), spot(b, 1.0, 2.0, false)], ..Default::default() };
+        let st = lot_states(&map);
+        assert_eq!(st.len(), 2);
+        let la = st.iter().find(|(l, _)| *l == a).unwrap().1;
+        assert_eq!(la.buildings, 2);
+        assert!(la.food && la.cut_at_worst);
+        assert_eq!(la.supply(), Supply::Cut, "a quarter of its draw lit");
+        assert_eq!(st.iter().find(|(l, _)| *l == b).unwrap().1.supply(), Supply::Full);
     }
 }
