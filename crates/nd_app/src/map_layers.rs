@@ -90,6 +90,8 @@ pub const MAP_LAYERS: &[MapLayer] = &[
     MapLayer { key: "park_access", label: "Park access", group: "People", hotkey: "", hint: "Walking minutes from every building to the nearest open park: green close, red far, homes with no park in reach ringed", flag: |o| &mut o.park_access, legend: legend_park_access },
     // [r18-hunger] (render/hunger_layer.rs)
     MapLayer { key: "hunger", label: "Hunger", group: "People", hotkey: "", hint: "Homes by how many of their residents are hungry (a second ring: someone hungry two nights running, who leaves at four); grocers, bakeries, cafés and kitchens by their shelves: stocked, sold out or shut", flag: |o| &mut o.hunger, legend: legend_hunger },
+    // [r18-power] (render/power_layer.rs)
+    MapLayer { key: "power", label: "Power", group: "City", hotkey: "", hint: "Every building by its power now: full, cut back or dark, who went dark in the worst hour and the food chain kept on first; plants and batteries with what they give against what they could", flag: |o| &mut o.power, legend: legend_power },
     // [w1] (render/sites_layer.rs)
     MapLayer { key: "construction", label: "Construction", group: "City", hotkey: "", hint: "Building sites: going up (with the planned height), coming down for a rebuild, or coming down for good", flag: |o| &mut o.construction, legend: legend_construction },
     MapLayer { key: "metro", label: "Metro", group: "Transit", hotkey: "M", hint: "The metro: tunnels and lines in their colours, every station a named marker, over a dimmed city", flag: |o| &mut o.metro, legend: legend_metro },
@@ -506,6 +508,19 @@ pub fn walk_networks_button(ui: &mut egui::Ui) {
     }
 }
 
+/// [r18-power] A "Power map" button after a line about power.
+pub fn power_button(ui: &mut egui::Ui) {
+    if ui.small_button("Power map").on_hover_text("Show the Power map layer: every building by its supply, who is cut first, the plants and what they give").clicked() {
+        request_layer(ui.ctx(), "power");
+    }
+}
+
+/// [r18-power] A line about the power supply.
+pub fn about_power(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    t.contains("power") && !t.contains("powered first")
+}
+
 /// [pt-ux] The Parking layer's key.
 fn legend_parking(ui: &mut egui::Ui, cx: &LegendCtx) {
     ramp(ui, |t| linear(crate::render::parking_color(t)), "no parking", "plenty");
@@ -604,6 +619,52 @@ fn legend_hunger(ui: &mut egui::Ui, _: &LegendCtx) {
         small(ui, &format!("{}: {} hungry of {} ({:.0}%), grocers {} with {:.1} jobs per 100", d.name, d.hungry, d.residents, d.share() * 100.0, d.grocers, d.grocer_jobs_per_100()));
     }
     small(ui, "a hungry district with few grocer jobs per 100 residents needs shops near its homes: zone neighbourhood commercial there");
+}
+
+/// [r18-power] The Power layer's key: the supply colours, the rings and
+/// meters, and the grid as last measured: demand against what came in, the
+/// shortfall now, the worst hour of the last day and who it cut, who is
+/// cut first, and the plant kinds this map has ground for.
+fn legend_power(ui: &mut egui::Ui, cx: &LegendCtx) {
+    use nd_sim::world::power_map::Supply;
+    swatches(
+        ui,
+        &[
+            (linear(crate::render::supply_color(Supply::Full)), "full power".to_string()),
+            (linear(crate::render::supply_color(Supply::Cut)), "cut back".to_string()),
+            (linear(crate::render::supply_color(Supply::Dark)), "blackout".to_string()),
+            (linear(crate::render::CUT_AT_WORST_COLOR), "lit now, dark in the worst hour".to_string()),
+            (linear(crate::render::FOOD_COLOR), "food chain: kept on first".to_string()),
+            (linear(crate::render::PLANT_COLOR), "plant: MW now of nameplate".to_string()),
+            (linear(crate::render::BATTERY_COLOR), "battery: MWh held of store".to_string()),
+        ],
+        false,
+    );
+    let Some(m) = crate::render::power_summary() else {
+        small(ui, "measuring...");
+        return;
+    };
+    small(ui, &format!("{:02}:00 demand {:.0} MW; in: plants {:.0}, batteries {:.0}, imported {:.0} (line {:.0})", m.hour, m.demand_mw, m.plants_mw, m.battery_out_mw, m.imported_mw, m.import_line_mw));
+    if m.short_mw > 0.5 {
+        let t = egui::RichText::new(format!("short {:.0} MW now: {} dark, {} cut back, {} full", m.short_mw, m.dark, m.cut, m.full)).small().color(crate::ui::WARN);
+        ui.label(t);
+    } else {
+        small(ui, &format!("every one of {} buildings has full power now", m.full));
+    }
+    match m.worst.as_ref() {
+        Some(w) => {
+            let [lo, mid, hi] = w.cut_by_tier;
+            small(ui, &format!("worst in the last day: {:.0} MW short at {:02}:00 (demand {:.0}); {} buildings went dark: {lo} cheap, {mid} mid, {hi} dear{}", w.short_mw, w.hour, w.demand_mw, w.cut, if w.food_cut > 0 { format!(", {} in the food chain", w.food_cut) } else { String::new() }));
+            small(ui, &format!("{} of the last 24 hours short", m.short_hours));
+        }
+        None => small(ui, "no hour short of power in the last day"),
+    }
+    if let Some((h, mw)) = m.peak_ahead {
+        small(ui, &format!("coming peak: about {mw:.0} MW at {h:02}:00"));
+    }
+    small(ui, "cut first: the cheap districts (low tier), then mid, then dear; the food chain (farms, grocers, bakeries, kitchens) last. One city grid: every building is on it");
+    let fits: Vec<&'static str> = cx.world.power_fits().into_iter().filter(|f| f.fits).map(|f| f.kind.short()).collect();
+    small(ui, &format!("this map has ground for: {}", fits.join(", ")));
 }
 
 /// [r5-trash] The Trashy streets layer's key.

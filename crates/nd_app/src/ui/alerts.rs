@@ -122,6 +122,10 @@ pub fn body(ui: &mut egui::Ui, p: &mut UiCtx) {
                 if on_foot_problem(&l.text) {
                     crate::map_layers::walk_networks_button(ui);
                 }
+                // [r18-power]
+                if crate::map_layers::about_power(&l.text) {
+                    crate::map_layers::power_button(ui);
+                }
                 let text = egui::RichText::new(&l.text);
                 ui.add(egui::Label::new(if fresh { text.color(IVORY) } else { text.weak() }).wrap());
             });
@@ -147,6 +151,9 @@ pub fn body(ui: &mut egui::Ui, p: &mut UiCtx) {
             let msg = if pr.message.is_empty() { format!("{} cases", pr.count) } else { pr.message.clone() };
             if on_foot_problem(&msg) {
                 crate::map_layers::walk_networks_button(ui);
+            }
+            if crate::map_layers::about_power(&msg) {
+                crate::map_layers::power_button(ui);
             }
             ui.add(egui::Label::new(egui::RichText::new(msg).color(if pr.severity >= 3 { WARN } else { IVORY })).wrap()).on_hover_text(pr.hint);
         });
