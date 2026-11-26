@@ -69,7 +69,7 @@ fn marinas_and_fishing_ports_only_on_the_shore() {
 }
 
 #[test]
-fn a_marina_lifts_the_land_and_its_boats_sail_on_the_water() {
+fn a_marina_lifts_the_land() {
     let (mut w, click, flow, road_at) = riverside();
     w.update_land_value();
     let probe = click + (road_at - click) * 0.5;
@@ -80,25 +80,7 @@ fn a_marina_lifts_the_land_and_its_boats_sail_on_the_water() {
     w.update_land_value();
     let after = w.land_value.at(probe);
     assert!(after > before + 0.03, "a marina lifts the land around it: {before} -> {after}");
-    // Workers for the operator, and a morning on the water.
-    let jobs = w.buildings[marina].jobs as usize;
-    w.buildings[marina].workers = vec![CitizenId::default(); jobs];
-    let mut minds = IdleMind;
-    while w.clock.hour() != 9 {
-        w.tick(&mut minds);
-    }
-    let mut seen = false;
-    for _ in 0..(5 * 60) {
-        w.tick(&mut minds);
-        for s in w.ports.ships.values().filter(|s| matches!(s.kind, ShipKind::Yacht | ShipKind::Sailboat)) {
-            seen = true;
-            assert_eq!(s.port, marina);
-            for p in &s.path {
-                assert!(w.landscape.is_water(*p), "boats keep to the water: {p:?}");
-            }
-        }
-    }
-    assert!(seen, "boats went out from the marina");
+    // [r18-water] Its boats are the residents' own now: `boats_tests`.
 }
 
 #[test]

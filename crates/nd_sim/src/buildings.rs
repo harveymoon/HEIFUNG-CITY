@@ -631,6 +631,26 @@ pub struct Building {
     /// is drawn as part of the host and goes when the host goes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit_of: Option<BuildingId>,
+    /// [r18-jobs] A busy works or shop short of room growing in place (an
+    /// extra floor, a bigger shed) while it keeps trading; kept after the
+    /// works for the cooldown and the count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension: Option<Extension>,
+}
+
+/// [r18-jobs] An extension of a business's building, built while it trades
+/// (`World::extend_busy_firms`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Extension {
+    /// When the works began and when they finish (sim ticks).
+    pub started_tick: u64,
+    pub done_tick: u64,
+    /// Floors the works add (when done they are on `floors`).
+    pub floors: u8,
+    /// Still building.
+    pub active: bool,
+    /// Extensions finished on this building.
+    pub done_total: u8,
 }
 
 /// [tenants] Who has a unit.
@@ -758,6 +778,7 @@ impl Building {
             metro: false,
             cable: false,
             annex: None,
+            extension: None,
             plot: Default::default(),
             units: Vec::new(),
             unit_of: None,

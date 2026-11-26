@@ -82,6 +82,8 @@ impl World {
         crate::prof!("step_ships", self.step_ships());
         // [economy] marina boats out on the water
         crate::prof!("step_boats", self.step_boats());
+        // [r18-water] residents' private boats out on trips and home
+        crate::prof!("step_private_boats", self.step_private_boats());
         // [fishing] trawlers out to the grounds and home
         crate::prof!("step_fishing", self.step_fishing());
         // [ferries] Day trips out, and anyone stranded abroad.

@@ -49,6 +49,11 @@ pub(super) fn target_of(cmd: &Value, ctx: &Ctx, what: &str) -> Result<Selection,
         let id = key_from(v)?;
         return w.vehicles.cars.get(id).is_some_and(|c| c.spot().is_some()).then_some(Selection::Parked(id)).ok_or_else(|| format!("{what}: no such parked vehicle"));
     }
+    // [r18-water] A resident's private boat.
+    if let Some(v) = field(cmd, "boat") {
+        let id = key_from::<nd_sim::boats::BoatId>(v)?;
+        return w.boats.boats.contains_key(id).then_some(Selection::Boat(id)).ok_or_else(|| format!("{what}: no such boat"));
+    }
     if let Some(v) = field(cmd, "id") {
         let cid: nd_sim::CitizenId = key_from(v)?;
         let car: nd_sim::CarId = key_from(v)?;

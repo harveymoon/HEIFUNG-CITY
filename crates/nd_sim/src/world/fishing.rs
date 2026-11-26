@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::fishing::{self as fish, Fleet, Trawler, TrawlerPhase};
-use crate::ports::{Port, PortKind, ShipKind};
+use crate::ports::{Port, PortKind};
 
 /// A trawler's day as the port sees it, for the inspector and the API.
 #[derive(Clone, Debug, PartialEq)]
@@ -330,8 +330,8 @@ impl World {
                 self.land_catch(b, landed);
             }
         }
-        let marina = self.ports.ships.values().filter(|s| matches!(s.kind, ShipKind::Yacht | ShipKind::Sailboat)).count();
-        self.scene.boats_out = (marina + at_sea) as u32;
+        // [r18-water] The residents' boats out, and the trawlers.
+        self.scene.boats_out = (self.boats.out() + at_sea) as u32;
     }
 
     /// Boxes of fish onto the quay: into the port's stock (no more than

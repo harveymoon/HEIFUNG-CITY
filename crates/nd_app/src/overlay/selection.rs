@@ -138,6 +138,9 @@ pub fn draw_selection(gizmos: &mut Gizmos, pens: &mut Pens, cx: &SelectionCx) {
         Selection::Rv(_) => {}
         Selection::FoodTruck(id) if outside && !cx.under => crate::truck_select::draw(gizmos, w, id, f),
         Selection::FoodTruck(_) => {}
+        // [r18-water] A private boat, from any camera above the water.
+        Selection::Boat(id) if outside => crate::boat_select::draw(gizmos, w, id, f),
+        Selection::Boat(_) => {}
         // [K34] A shipping container: an outline round it.
         Selection::Box(id) if outside => crate::box_select::draw(gizmos, sim, id),
         Selection::Box(_) => {}

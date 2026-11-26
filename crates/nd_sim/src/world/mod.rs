@@ -97,6 +97,11 @@ mod insight_tests;
 mod memory;
 mod copy;
 mod develop;
+// [r18-jobs] extensions while trading, the commute in job and home choice, locals first
+mod job_growth;
+pub use job_growth::JobGrowthStats;
+#[cfg(test)]
+mod job_growth_tests;
 mod districts;
 // [stories] District stories' policies in the sim.
 mod stories;
@@ -280,6 +285,10 @@ mod towers_tests;
 mod taxis;
 /// [r14-foodtrucks] Food trucks at work.
 mod food_trucks;
+/// [r18-water] Private boats at the marinas and their trips.
+pub mod boats;
+#[cfg(test)]
+mod boats_tests;
 #[cfg(test)]
 mod food_trucks_tests;
 #[cfg(test)]
@@ -465,6 +474,10 @@ pub struct WorldConfig {
     /// Physics substeps per tick; keeps each car step near half a second.
     pub traffic_substeps: usize,
     pub immigration_interval: u64,
+    /// [r18-jobs] People before job and home choice weigh the commute and
+    /// the town's jobless are hired before newcomers (`world/job_growth.rs`):
+    /// in a hamlet everything is near and every newcomer is needed.
+    pub commute_min_pop: u32,
     pub development_interval: u64,
     /// Upper bound on buildings started per development interval.
     pub max_builds_per_interval: usize,
@@ -513,6 +526,7 @@ impl Default for WorldConfig {
             traffic_seconds_per_tick: 4.0,
             traffic_substeps: 8,
             immigration_interval: 30,
+            commute_min_pop: 1000,
             development_interval: 20,
             max_builds_per_interval: 2,
             emergencies: true,
@@ -1015,6 +1029,15 @@ pub struct World {
     /// (`crate::goods`, `world/goods.rs`). Old saves load with none.
     #[serde(default)]
     pub goods: crate::goods::GoodsBook,
+    /// [r18-jobs] Job-side growth's tallies (`world/job_growth.rs`). Old
+    /// saves load with zeros.
+    #[serde(default)]
+    pub job_growth: JobGrowthStats,
+    /// [r18-water] The residents' private boats at the marinas and their
+    /// trips (`crate::boats`, `world/boats.rs`). Old saves load with none:
+    /// the marinas' let berths fill on the first step.
+    #[serde(default)]
+    pub boats: crate::boats::PrivateBoats,
     /// [r14-builders] Each contractor's sites under way, rebuilt on the hour
     /// and when a job is let (`World::refresh_builder_sites`): where its
     /// crews go to work. Not saved.
@@ -1158,6 +1181,8 @@ impl World {
             talks: Default::default(),
             builders: Default::default(),
             goods: Default::default(),
+            job_growth: Default::default(),
+            boats: Default::default(),
             builder_sites: BTreeMap::new(),
         };
         w.landscape.set(Landscape::new(&w.config.landscape));

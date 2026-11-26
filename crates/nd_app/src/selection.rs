@@ -47,6 +47,9 @@ pub enum Selection {
     /// [r14-foodtrucks] A food truck (`world.food_trucks`): at the kerb,
     /// on the road or at home.
     FoodTruck(nd_sim::food_trucks::TruckId),
+    /// [r18-water] A resident's private boat (`world.boats`): at its berth
+    /// or out on the water.
+    Boat(nd_sim::boats::BoatId),
 }
 
 /// [fix/review-app] What the selection should be now that the sim has
@@ -78,6 +81,7 @@ pub fn validated(sel: Selection, sim: &Sim) -> Selection {
         Selection::Rv(seed) => w.society.homeless.rv(seed).is_some(),
         Selection::Box(id) => w.containers.boxes.contains_key(id),
         Selection::FoodTruck(id) => w.food_trucks.trucks.contains_key(id),
+        Selection::Boat(id) => w.boats.boats.contains_key(id),
     };
     if alive { sel } else { Selection::None }
 }
