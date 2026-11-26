@@ -391,6 +391,9 @@ fn a_brownout_powers_the_food_chain_first() {
         if b.lot != ind[0] && b.lot != ind[1] {
             b.floors = 30;
             b.tier = crate::buildings::Tier::High;
+            // Towers of flats and offices: none of them feeds anyone (the
+            // market may have opened a farm on the other industrial lots).
+            b.business = None;
         }
     }
     let order: Vec<BuildingId> = w.power_order(18.0, 20.0).into_iter().map(|(id, _)| id).collect();
