@@ -445,18 +445,12 @@ fn buses_carry_four_bikes_and_the_rest_wait_for_the_next() {
     call(&mut w);
     let aboard = |w: &World| riders.iter().filter(|r| matches!(w.citizens[**r].activity, Activity::Riding { .. })).count();
     assert_eq!(aboard(&w), BUS_BIKE_RACK, "four bikes on the rack");
-    assert_eq!(riders.iter().filter(|r| matches!(w.citizens[**r].activity, Activity::Waiting { .. })).count(), 2, "two wait for the next bus");
+    // [r18-transit] The two left at the stop have their bikes: they ride on
+    // instead of waiting bus after bus for a place on the rack.
+    assert_eq!(riders.iter().filter(|r| matches!(w.citizens[**r].activity, Activity::Waiting { .. })).count(), 0, "nobody waits on for a rack");
+    assert_eq!(riders.iter().filter(|r| w.citizens[**r].transit.is_none() && !matches!(w.citizens[**r].activity, Activity::Riding { .. })).count(), 2, "the two left behind went on their way");
     assert_eq!(w.transit.bike_rack_full_total, 2);
-    // The next bus (the same one, come round again with its rack empty).
-    for r in &riders {
-        if matches!(w.citizens[*r].activity, Activity::Riding { .. }) {
-            w.citizens[*r].activity = Activity::Idle;
-            w.citizens[*r].transit = None;
-        }
-    }
-    call(&mut w);
-    assert_eq!(aboard(&w), 2, "the two left behind board the next bus");
-    assert_eq!(w.transit.bike_rack_rides_total, 6);
+    assert_eq!(w.transit.bike_rack_rides_total, 4);
 }
 
 /// A cyclist on a long ride may choose the bus with the bike on its rack.

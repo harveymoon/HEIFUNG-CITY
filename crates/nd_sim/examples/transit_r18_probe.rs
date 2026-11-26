@@ -533,6 +533,11 @@ fn main() {
         }
     }
     println!("== after {ticks} ticks ({:.0}s): population {} -> {} treasury {:.0} -> {:.0} ({:+.0})", started.elapsed().as_secs_f32(), pop0, w.citizens.len(), treas0, w.economy.treasury, w.economy.treasury - treas0);
+    {
+        let l = &w.economy.ledger;
+        let v: Vec<String> = nd_sim::economy::Flow::ALL.iter().enumerate().filter(|(i, _)| l.yesterday[*i].abs() > 1.0).map(|(i, f)| format!("{:?} {:.0}", f, l.yesterday[i])).collect();
+        println!("-- ledger yesterday: {}", v.join(", "));
+    }
     println!("-- trips finished, by first mode chosen (minutes per part are means per trip):");
     for (k, d) in by_mode.iter_mut() {
         d.line(k);

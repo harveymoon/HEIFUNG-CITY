@@ -330,7 +330,11 @@ impl World {
             // Buses out when they get there, and still out a headway later
             // (at the end of the evening the buses go home from their next
             // stop, so a rider just before the end would wait in vain).
+            let skip = self.transit.skip_route.and_then(|id| self.transit.routes.get(id));
             let runs = |r: &crate::transit::BusRoute, d: f32| {
+                if skip.is_some_and(|s| std::ptr::eq(s, r)) {
+                    return false;
+                }
                 let n = r.buses_at(arrive(d));
                 n > 0 && r.buses_at(arrive(d) + (r.headway_with(secs, n) as u32).min(transit::MAX_EXPECTED_WAIT as u32 * 2)) > 0
             };

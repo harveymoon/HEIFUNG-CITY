@@ -805,10 +805,9 @@ impl World {
             // city: not one change of bus in a day). The metro, cable cars
             // and trains already let riders on to their next ride. Not the
             // line just left (that would be waiting for the next bus of it).
+            self.transit.skip_route = Some(bus.route);
             self.travel_to_impl(p, Some(trip.target), trip.purpose, true, false);
-            if self.citizens.get(p).and_then(|c| c.transit).is_some_and(|t| matches!(t.leg, TransitLeg::Bus { route, .. } if route == bus.route)) {
-                self.travel_to_impl(p, Some(trip.target), trip.purpose, false, false);
-            }
+            self.transit.skip_route = None;
         }
         // On, up to the capacity.
         let memory = format!("Caught the {} bus.", self.transit.routes[bus.route].name);

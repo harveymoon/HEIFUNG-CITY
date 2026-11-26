@@ -662,6 +662,10 @@ pub struct Transit {
     /// rack is offered only while it has a place for them.
     #[serde(skip)]
     pub bike_queue: std::collections::BTreeMap<(RouteId, usize), u32>,
+    /// [r18-transit] While a rider who just got off a bus plans on: that
+    /// line is not offered again (they would wait for its next bus).
+    #[serde(skip)]
+    pub skip_route: Option<RouteId>,
 }
 
 impl Transit {
