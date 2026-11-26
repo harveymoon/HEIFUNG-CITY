@@ -155,9 +155,16 @@ fn main() {
     let mut why_still = [0u64; 4];
     let mut jam_ticks = 0u64;
     let end = start + hours * 60;
+    let (crash0, coll0) = (w.driving.crashes_total, w.peds.collisions_total);
+    let mut incidents = [0u32; 16];
     while w.clock.tick < end {
         w.tick(&mut minds);
         w.drain_events();
+        if w.clock.minute_of_day() == 1439 {
+            for (k, n) in w.services.stats.incidents_today.iter().enumerate().take(16) {
+                incidents[k] += n;
+            }
+        }
         let now = w.vehicles.stats.trips_today;
         for i in 0..now.len().min(16) {
             // The counts roll over at midnight (today -> yesterday).
@@ -200,6 +207,16 @@ fn main() {
     }
     let st = samples.1.max(1) as f64 / 100.0;
     println!("standing riders: at a stop {:.0}%, held by a bike ahead {:.0}%, queued behind a stop {:.0}%, other {:.0}%", why_still[0] as f64 / st, why_still[1] as f64 / st, why_still[2] as f64 / st, why_still[3] as f64 / st);
+    println!("car crashes {} | walkers/riders hit {} | emergency calls by kind (day's tallies at 23:59) {:?}", w.driving.crashes_total - crash0, w.peds.collisions_total - coll0, &incidents[..3]);
+    {
+        // The day's books (the run starts at midnight: yesterday is the run's day).
+        let l = &w.economy.ledger;
+        let v: Vec<String> = nd_sim::economy::Flow::ALL.iter().enumerate().filter(|(i, _)| l.yesterday[*i].abs() > 1.0).map(|(i, f)| format!("{:?} {:.0}", f, l.yesterday[i])).collect();
+        println!("ledger yesterday: {}", v.join(", "));
+        let mut items: Vec<String> = l.items_yesterday.iter().filter(|e| e.amount.abs() > 300.0).map(|e| format!("{:?}/{:?} {:.0} x{}", e.flow, e.item, e.amount, e.count)).collect();
+        items.sort();
+        println!("ledger items yesterday: {}", items.join(" | "));
+    }
     let bike_bit = nd_sim::travel_log::mode_bit(TripMode::Bike);
     let (mut n, mut mins) = (0u32, 0u64);
     for (id, _) in w.citizens.iter() {
