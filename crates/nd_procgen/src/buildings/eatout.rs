@@ -24,13 +24,38 @@ use rand::Rng;
 /// tall: letters drop out on a worn place. Returns its width.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn neon_word(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, d: f32, h: f32, text: &[u8], color: [f32; 3]) -> f32 {
+    // [r18-detail] Tubes of light in the logo font (`nd_procgen::logo_font`),
+    // in the room the pixel stencil took; a worn place has tubes out.
+    let text = String::from_utf8_lossy(text);
+    let drop = if c.wear > 0.6 { (c.wear - 0.6) * 0.5 } else { 0.0 };
+    face_words(g, c, face, t, y, d, word_w(text.chars().count(), h), h, &text, Glow, color, 0.13, drop)
+}
+
+/// [r18-detail] `text` in the logo font's strokes on `face` (`t` along,
+/// `y` up, `d` proud), centred, as large as fits `w` x `h` (letters at most
+/// `h` tall), on `surface` in `color`, strokes `weight` of the letter
+/// height; `drop` of the strokes left out (worn neon, a faded painted
+/// sign). Returns the width it took.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn face_words(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, d: f32, w: f32, h: f32, text: &str, surface: crate::surface::Surface, color: [f32; 3], weight: f32, drop: f32) -> f32 {
+    use crate::logo::{text_prims, text_w, Ink, Paint, Place, Prim, Tess, Type};
     let f = &c.frame;
-    let centre = f.at2(face.at(t, d), y);
-    let out = f.dir3(face.out);
+    let ty = Type { slant: 0.0, weight, underline: false };
+    let th = (w / text_w(text, 1.0, ty).max(0.01)).min(h);
+    if th < 0.05 {
+        return 0.0;
+    }
+    let tw = text_w(text, th, ty);
+    let (prims, _) = text_prims(text, -tw * 0.5, -th * 0.5, th, ty, Ink::Brand);
+    let seed = nd_sim::hash::mix(c.seed, (t.to_bits() as u64) ^ ((y.to_bits() as u64) << 21));
+    let prims: Vec<Prim> = prims.into_iter().enumerate().filter(|(k, _)| drop <= 0.0 || nd_sim::hash::unit(nd_sim::hash::mix(seed, *k as u64 ^ 0x5EED)) >= drop).map(|(_, p)| p).collect();
+    let mut tess = Tess::default();
+    tess.add(&prims);
+    let out = f.dir3(face.out).normalize_or_zero();
     let read = (-out).cross(Vec3::Y).normalize_or_zero();
-    let seed = c.seed;
-    let wear = c.wear;
-    stencil(g.part(Glow), centre, read, out, h, text, rgba(color), move |k| wear > 0.6 && nd_sim::hash::unit(nd_sim::hash::mix(seed, k as u64 ^ 0x5EED)) < (wear - 0.6) * 0.5)
+    let paint = Paint { brand: color, deep: color, accent: color, light: color, dark: color };
+    crate::logo::emit(g.part(surface), &tess, &Place { centre: f.at2(face.at(t, d), y), right: read, up: Vec3::Y, normal: out, lift: 0.004 }, &paint, 1.0);
+    tw
 }
 
 /// Width a word of `n` letters takes at height `h` (as `stencil` lays it).

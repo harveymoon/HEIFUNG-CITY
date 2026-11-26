@@ -1114,13 +1114,16 @@ impl World {
                 if !to_site && !long_haul {
                     // [companies] A local company's lorry in its own colours.
                     let base = self.traffic.cars[id].model.livery;
-                    if let Some(l) = self.fleet_livery(cargo.from, base) {
-                        self.traffic.cars[id].model.livery = l;
+                    let mut m = self.traffic.cars[id].model;
+                    if self.wear_fleet(&mut m, cargo.from, base) {
+                        self.traffic.cars[id].model = m;
                     } else if let Some(l) = self.corp_livery(cargo.to).filter(|_| self.buildings.get(cargo.to).and_then(|b| b.business.as_ref()).is_some_and(|z| z.kind.customers_per_job().is_some())) {
                         // [sweep-sim] A corp's shop is stocked by the corp's
                         // own vans, so a corp of shops alone has a fleet too.
+                        let name = self.fleet_name(cargo.to);
                         let m = &mut self.traffic.cars[id].model;
                         m.livery = l;
+                        m.name = name;
                         m.body = crate::vehicle::BodyType::DeliveryVan;
                     }
                 }
@@ -1135,8 +1138,10 @@ impl World {
                 if let Some(o) = own {
                     let base = crate::vehicle::Livery::Construction;
                     let l = self.fleet_livery(o, base).unwrap_or(base);
+                    let name = if l != base { self.fleet_name(o) } else { Default::default() };
                     let m = &mut self.traffic.cars[id].model;
                     m.livery = l;
+                    m.name = name;
                     // A builder's own runs go in its own lorry.
                     if self.buildings.get(o).and_then(|b| b.business.as_ref()).is_some_and(|z| z.kind == BusinessKind::Contractor) {
                         m.body = crate::vehicle::BodyType::PanelTruck;

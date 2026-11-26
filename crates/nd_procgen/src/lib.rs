@@ -108,7 +108,7 @@ pub fn install_sim_hooks() {
     nd_sim::world::set_yard_layout(yard_room);
 }
 pub use palette::Palette;
-pub use surface::{Geometry, Lod, Surface, WashLine};
+pub use surface::{Geometry, Lod, ParkedCar, Surface, WashLine};
 pub use detail::DetailBand;
 pub use terrain::{build_far_ground, build_terrain, flat_height, scatter_nature, terrain_height, TerrainConfig};
 pub use textures::{generate as generate_texture, mip_chain, roughness_map, Texture};

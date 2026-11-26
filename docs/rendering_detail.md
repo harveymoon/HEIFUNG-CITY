@@ -174,3 +174,38 @@ alloy; dirt low on the body by wear and class; a water film and beads in
 rain (and on melting snow); the street's neon reflected in glossy parts
 after dark (`ND_CAR_NEON` scales it). The heat, focus and ghost views swap
 the paint for a stand-in copy with the effects off (`swap.rs`).
+
+## Vehicles, round 18 [r18-detail]
+
+- **Turning wheels.** A near model's road wheels are built apart from its
+  body (`VehicleMesh::wheels`: each wheel's axle centre, radius, whether it
+  steers, and one of `wheel_meshes`, shared where alike). Vehicles on the
+  road wear the body without them (`spawn_body_rolling`) and
+  `render/vehicles.rs roll_wheels` lends wheel entities (children of the
+  far body, near range) to the ones within the near range plus 15 m of the
+  camera (dropped at plus 40 m): they spin by the distance driven along the
+  nose (backwards when reversing) and the front axle steers by the turn
+  rate (`atan(wheelbase * dyaw / ds)`, held to 0.6 rad, eased). Everything
+  that stands still (kerb parking, cab ranks, food trucks, lot cars, stunts)
+  wears `body_with_wheels`. Bikes keep their wheels in the body.
+- **Lorries, vans and buses near** (`vehicle_near_heavy.rs`): cabs get
+  windscreen pillars and rubber, wipers, a visor, roof marker lamps, door
+  shut lines, window rubber, handles, steps and grab rails, a bumper with
+  fog lamps, wheel arches and air horns; the chassis side guards, fuel and
+  air tanks, a battery box, mudguards and flaps, a rear under-run bar and
+  lamp clusters; box bodies corner posts, rails, seams, rear doors with lock
+  bars and hinges, marker lamps; tankers dished ends, rings, a ladder, a
+  hand rail and valves; flatbeds stake pockets and a headboard; buses window
+  pillars, glass doors on the right (+z), arches, bumpers, mirrors, a roof
+  air-conditioning pod and engine louvres. Near budgets: twice the step's
+  for bodies over 5 m (`NearDetail::budget_for`).
+- **Lot cars.** `draw_parked` leaves a car in `Geometry::parked` (not the
+  mesh) when the geometry is `live_parked` (the city sets
+  `Extras::live_parked`); the chunk spawns each as a `LotCar` entity
+  (`render/lot_cars.rs`) dressed with the shared far and near models like a
+  kerbside car. Previews, the viewer and the tests still bake them in.
+- **Fleet names.** `VehicleModel::name` (a `FleetName`, saved as a string,
+  empty by default) holds the company a fleet lorry or van belongs to
+  (`World::fleet_name`, set with its livery: `World::wear_fleet`); it is
+  out of the variant key, and `vehicles::fleet_name_mesh` writes the mark
+  and name on both sides (`name_strip`) as a child mesh in the car paint.

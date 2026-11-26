@@ -81,6 +81,9 @@ pub(super) fn cement_tanker(b: &mut B, col: [f32; 3]) {
         // The walkway rail and the company stripe.
         b.bx(((a.x + z.x) * 0.5, 3.05, 0.0), (a.x - z.x, 0.04, 0.6), [0.5, 0.5, 0.52]);
     }
+    if b.near.is_some() {
+        super::heavy::tank(b, a, z, 0.95, tank);
+    }
     let stripe = if m.livery == Livery::None { [0.1, 0.3, 0.6] } else { col };
     b.sides((a.x + z.x) * 0.5, 2.05, 0.96, a.x - z.x - 0.4, 0.25, stripe);
     b.wear_marks(rx + 0.3, cr - 0.3, 1.2, 2.9, 0.96);
@@ -135,6 +138,9 @@ pub(super) fn flask_carrier(b: &mut B, col: [f32; 3]) {
     b.lights.boxed(Vec3::new(rx + 0.2, 1.3, 0.0), Vec3::new(0.12, 0.12, 2.2), 0.0, c4(AMBER));
     b.lamps(rx, 1.0, hw - 0.15, 0.25, 0.14, -1.0, TAIL);
     b.wear_marks(rx + 0.3, cr - 0.3, deck, deck + 1.0, hw);
+    if b.near.is_some() {
+        super::heavy::chassis(b, fx - 0.95, &[rx + 0.8, rx + 1.7, rx + 2.6], 0.42, hw, Some((rx, 0.6)));
+    }
 }
 
 /// A convoy escort's marks on its car: a dark blue body, a white band, a

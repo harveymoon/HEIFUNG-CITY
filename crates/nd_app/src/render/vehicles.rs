@@ -26,9 +26,17 @@ pub(super) struct VariantMeshes {
 
 #[derive(Clone)]
 pub(super) struct NearMeshes {
+    /// [r18-detail] The body with its wheels in place (parked, standing).
     pub(super) body: Handle<Mesh>,
     pub(super) lights: Handle<Mesh>,
     pub(super) tris: (u32, u32),
+    /// [r18-detail] The body without its road wheels, for a vehicle on the
+    /// road whose wheels turn ([`roll_wheels`]), and its triangles.
+    pub(super) rolling: Handle<Mesh>,
+    pub(super) rolling_tris: u32,
+    /// [r18-detail] The road wheels: their meshes (shared where alike), each
+    /// one's place and triangles.
+    pub(super) wheels: std::sync::Arc<Vec<(Handle<Mesh>, nd_procgen::vehicles::WheelSpot, u32)>>,
 }
 
 // ── [r17-cars] level of detail ──────────────────────────────────────────────
@@ -87,6 +95,24 @@ pub(super) fn spawn_lod<M: Component + Clone>(commands: &mut Commands, far: (Han
 }
 
 impl VariantMeshes {
+    /// [r18-detail] Spawn this variant's body for a vehicle on the road: the
+    /// near model without its road wheels, which [`roll_wheels`] adds and
+    /// turns while it is near.
+    pub(super) fn spawn_body_rolling(&self, commands: &mut Commands, paint: Handle<super::car_paint::CarPaintMaterial>, bundle: impl Bundle) -> Entity {
+        spawn_lod(commands, (self.body.clone(), self.tris.0), self.near.as_ref().map(|n| (n.rolling.clone(), n.rolling_tris)), MeshMaterial3d(paint), true, bundle)
+    }
+
+    /// [r18-detail] Dress entity `e` (a parked car with its place) as this
+    /// variant's body, standing: the far mesh on it, the near model (wheels
+    /// in place) as its child.
+    pub(super) fn dress_body(&self, commands: &mut Commands, e: Entity, paint: Handle<super::car_paint::CarPaintMaterial>) {
+        commands.entity(e).insert((Mesh3d(self.body.clone()), MeshMaterial3d(paint.clone()), CarFar(self.tris.0), NotShadowCaster));
+        if let Some(n) = &self.near {
+            commands.entity(e).insert(far_visibility());
+            commands.spawn((Mesh3d(n.body.clone()), MeshMaterial3d(paint), Transform::IDENTITY, NotShadowCaster, near_visibility(), CarDetail(n.tris.0), ChildOf(e)));
+        }
+    }
+
     /// Spawn this variant's body in `paint` with `bundle`.
     pub(super) fn spawn_body(&self, commands: &mut Commands, paint: Handle<super::car_paint::CarPaintMaterial>, bundle: impl Bundle) -> Entity {
         spawn_lod(commands, (self.body.clone(), self.tris.0), self.near.as_ref().map(|n| (n.body.clone(), n.tris.0)), MeshMaterial3d(paint), true, bundle)
@@ -166,6 +192,9 @@ pub(super) struct VehicleRender {
     /// [r8] The real boxes drawn on each container lorry's chassis (as
     /// children of its body), and which.
     pub(super) truck_boxes: HashMap<CarId, (Vec<nd_sim::containers::BoxId>, Vec<Entity>)>,
+    /// [r18-detail] The fleet names on lorries and vans, a mesh per company
+    /// and body (`fleet_name_mesh`; `None` where the body has no place).
+    pub(super) names: HashMap<nd_sim::VehicleModel, Option<Handle<Mesh>>>,
 }
 
 impl VehicleRender {
@@ -212,7 +241,13 @@ impl VehicleRender {
                 let v = nd_procgen::vehicles::vehicle_mesh_with(&key, pal);
                 let tris = |m: &MeshData| (m.indices.len() / 3) as u32;
                 // [r17-cars] And its near model.
-                let near = nd_procgen::vehicles::vehicle_mesh_near(&key, pal, near_step()).map(|n| NearMeshes { body: meshes.add(shared_mesh(&n.body, false)), lights: meshes.add(shared_mesh(&n.lights, false)), tris: (tris(&n.body), tris(&n.lights)) });
+                let near = nd_procgen::vehicles::vehicle_mesh_near(&key, pal, near_step()).map(|n| {
+                    // [r18-detail] Standing (wheels in place) and rolling (wheels apart).
+                    let whole = n.body_with_wheels();
+                    let wm: Vec<(Handle<Mesh>, u32)> = n.wheel_meshes.iter().map(|w| (meshes.add(shared_mesh(w, false)), tris(w))).collect();
+                    let wheels = n.wheels.iter().map(|w| (wm[w.mesh].0.clone(), *w, wm[w.mesh].1)).collect();
+                    NearMeshes { body: meshes.add(shared_mesh(&whole, false)), lights: meshes.add(shared_mesh(&n.lights, false)), tris: (tris(&whole), tris(&n.lights)), rolling: meshes.add(shared_mesh(&n.body, false)), rolling_tris: tris(&n.body), wheels: std::sync::Arc::new(wheels) }
+                });
                 VariantMeshes { body: meshes.add(shared_mesh(&v.body, false)), lights: meshes.add(shared_mesh(&v.lights, false)), fx: (!v.fx.is_empty()).then(|| meshes.add(shared_mesh(&v.fx, false))), tris: (tris(&v.body), tris(&v.lights)), near }
             })
             .clone()
@@ -348,9 +383,18 @@ pub(super) fn sync_cars(
                 None => car_pose(car, f, &sim.world),
             };
             let tunnel = sim.world.car_in_tunnel(car);
-            let body = v.spawn_body(&mut commands, paint, (pose, NotShadowCaster, CarTag, SelfLifted, InTunnel(tunnel)));
+            let body = v.spawn_body_rolling(&mut commands, paint, (pose, NotShadowCaster, CarTag, SelfLifted, InTunnel(tunnel)));
             let lights = v.spawn_lights(&mut commands, mats.glow(), (pose, NotShadowCaster, NotShadowReceiver, CarTag, SelfLifted, InTunnel(tunnel)));
             state.cars.insert(id, [body, lights]);
+            // [r18-detail] The company's name on its side.
+            if !model.name.is_empty() {
+                let key = nd_sim::VehicleModel { name: model.name, ..nd_procgen::vehicles::variant_key(&model) };
+                let pal = &assets.palette;
+                let h = vr.names.entry(key).or_insert_with(|| nd_procgen::vehicles::fleet_name_mesh(&key, pal).map(|m| meshes.add(shared_mesh(&m, false)))).clone();
+                if let Some(h) = h {
+                    commands.spawn((Mesh3d(h), MeshMaterial3d(vr.paint()), Transform::IDENTITY, NotShadowCaster, ChildOf(body)));
+                }
+            }
             vr.models.insert(id, model);
             vr.truck_boxes.remove(&id);
             if let Some(fx) = v.fx {
@@ -624,5 +668,161 @@ pub(super) fn sync_bots(
                 tf.rotation = Quat::from_rotation_y(-heading);
             }
         }
+    }
+}
+
+// ── [r18-detail] turning wheels ────────────────────────────────────────────
+
+/// A vehicle on the road whose near model's wheels turn: its far body
+/// entity (the wheels are its children), the wheel entities while it is
+/// near the camera, how far round they are and the steering angle.
+pub(super) struct Rolling {
+    body: Entity,
+    wheels: std::sync::Arc<Vec<(Handle<Mesh>, nd_procgen::vehicles::WheelSpot, u32)>>,
+    spawned: Vec<Entity>,
+    last: Option<(Vec3, f32)>,
+    spin: f32,
+    steer: f32,
+}
+
+/// [r18-detail] The road vehicles' turning wheels.
+#[derive(Resource, Default)]
+pub(crate) struct WheelRender {
+    rolling: HashMap<CarId, Rolling>,
+    /// Wheel entities out now.
+    pub(crate) out: usize,
+}
+
+/// Steering angle from the turn rate: a wheelbase `l` turning `dyaw`
+/// radians over `ds` metres has its front wheels at `atan(l dyaw / ds)`,
+/// held to a real lock.
+pub(super) fn steer_angle(l: f32, dyaw: f32, ds: f32) -> f32 {
+    if ds.abs() < 1e-3 {
+        return 0.0;
+    }
+    (l * dyaw / ds).atan().clamp(-0.6, 0.6)
+}
+
+/// The yaw (about +Y) of a rotation, as `Quat::from_rotation_y` takes it.
+pub(super) fn yaw_of(q: Quat) -> f32 {
+    let f = q * Vec3::X;
+    (-f.z).atan2(f.x)
+}
+
+/// [r18-detail] Turn the near wheels of the vehicles on the road: they
+/// spin with the distance driven (backwards when reversing) and the front
+/// ones steer by the turn rate. Wheel entities exist only for vehicles
+/// within the near model's range (and a margin) of the camera; the near
+/// body on the road is drawn without its wheels (`spawn_body_rolling`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn roll_wheels(
+    mut commands: Commands,
+    sim: Res<Sim>,
+    state: Res<RenderState>,
+    vr: Res<VehicleRender>,
+    mut wr: ResMut<WheelRender>,
+    time: Res<Time>,
+    camera: Query<&GlobalTransform, With<Camera3d>>,
+    bodies: Query<&Transform, (With<CarTag>, Without<WheelTag>)>,
+    mut wheels: Query<&mut Transform, With<WheelTag>>,
+) {
+    let _t = crate::frame_stats::span("roll_wheels");
+    let paint = vr.paint();
+    let eye = camera.iter().next().map(|g| g.translation());
+    let range = near_range();
+    let (show, drop) = (range.end + 15.0, range.end + 40.0);
+    let traffic = &sim.world.traffic;
+    let st = &mut *wr;
+    // Keep the list to the vehicles drawn now, on the body they are drawn
+    // with (a redrawn lorry gets a new body; its wheels went with the old).
+    st.rolling.retain(|id, r| state.cars.get(id).is_some_and(|e| e[0] == r.body));
+    for (id, ents) in state.cars.iter() {
+        if st.rolling.contains_key(id) {
+            continue;
+        }
+        let Some(car) = traffic.cars.get(*id) else { continue };
+        let Some(v) = vr.variants.get(&nd_procgen::vehicles::variant_key(&car_model(car))) else { continue };
+        let Some(n) = &v.near else { continue };
+        if n.wheels.is_empty() {
+            continue;
+        }
+        st.rolling.insert(*id, Rolling { body: ents[0], wheels: n.wheels.clone(), spawned: Vec::new(), last: None, spin: 0.0, steer: 0.0 });
+    }
+    let dt = time.delta_secs().clamp(0.0, 0.1);
+    let mut out = 0;
+    for r in st.rolling.values_mut() {
+        let Ok(tf) = bodies.get(r.body) else { continue };
+        let dist = eye.map_or(f32::MAX, |e| e.distance(tf.translation));
+        if dist > drop {
+            for e in r.spawned.drain(..) {
+                commands.entity(e).despawn();
+            }
+            r.last = None;
+            continue;
+        }
+        // How far it went along its nose, and how much it turned.
+        let yaw = yaw_of(tf.rotation);
+        if let Some((p, y)) = r.last {
+            let d = tf.translation - p;
+            let fwd = tf.rotation * Vec3::X;
+            let ds = Vec2::new(d.x, d.z).dot(Vec2::new(fwd.x, fwd.z));
+            // A jump (a load, a move to a bay) is not a drive.
+            if d.length() < 8.0 {
+                let mut dyaw = yaw - y;
+                if dyaw > std::f32::consts::PI {
+                    dyaw -= std::f32::consts::TAU;
+                } else if dyaw < -std::f32::consts::PI {
+                    dyaw += std::f32::consts::TAU;
+                }
+                let (lo, hi) = r.wheels.iter().fold((f32::MAX, f32::MIN), |(lo, hi), w| (lo.min(w.1.centre.x), hi.max(w.1.centre.x)));
+                let rad = r.wheels.first().map_or(0.35, |w| w.1.radius).max(0.1);
+                r.spin = (r.spin - ds / rad).rem_euclid(std::f32::consts::TAU);
+                // Eased, so a jerky tick does not flick the wheels.
+                if ds.abs() > 1e-3 {
+                    let want = steer_angle((hi - lo).max(1.0), dyaw, ds);
+                    r.steer += (want - r.steer) * (dt * 6.0).min(1.0);
+                }
+            }
+        }
+        r.last = Some((tf.translation, yaw));
+        if r.spawned.is_empty() {
+            if dist > show {
+                continue;
+            }
+            for (mesh, spot, tris) in r.wheels.iter() {
+                let e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(paint.clone()), Transform::from_translation(spot.centre), NotShadowCaster, near_visibility(), CarDetail(*tris), WheelTag, ChildOf(r.body))).id();
+                r.spawned.push(e);
+            }
+        }
+        out += r.spawned.len();
+        let spin = Quat::from_rotation_z(r.spin);
+        let steer = Quat::from_rotation_y(r.steer) * spin;
+        for (e, (_, spot, _)) in r.spawned.iter().zip(r.wheels.iter()) {
+            if let Ok(mut t) = wheels.get_mut(*e) {
+                t.rotation = if spot.steer { steer } else { spin };
+            }
+        }
+    }
+    st.out = out;
+}
+
+/// [r18-detail] A turning road wheel (a child of its vehicle's body).
+#[derive(Component)]
+pub(crate) struct WheelTag;
+
+#[cfg(test)]
+mod wheel_tests {
+    use super::*;
+
+    #[test]
+    fn yaw_round_trips_and_the_wheels_steer_into_the_turn() {
+        for a in [-2.5f32, -0.4, 0.0, 0.7, 3.0] {
+            assert!((yaw_of(Quat::from_rotation_y(a)) - a).abs() < 1e-4, "{a}");
+        }
+        // Turning left (yaw up) going forward steers left; reversing, the other way.
+        assert!(steer_angle(2.6, 0.05, 1.0) > 0.0);
+        assert!(steer_angle(2.6, 0.05, -1.0) < 0.0);
+        assert_eq!(steer_angle(2.6, 0.05, 0.0), 0.0);
+        assert!(steer_angle(2.6, 3.0, 0.1) <= 0.6);
     }
 }

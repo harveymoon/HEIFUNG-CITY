@@ -156,6 +156,8 @@ mod airlift;
 mod reset;
 mod citizens;
 mod vehicles;
+// [r18-detail] Cars parked on lots and decks as vehicles.
+mod lot_cars;
 // [r17-cars] One paint material for every vehicle body.
 mod car_paint;
 /// [r5-drive] The player's car in Drive mode.
@@ -562,6 +564,10 @@ impl Plugin for RenderPlugin {
         // [r5-drive] The player's car, after the cars on the road.
         app.init_resource::<drive_car::DriveCarRender>().add_systems(Update, drive_car::sync_drive_car.after(sync_cars).in_set(SimSet::Sync));
         // [carlife] Cars parked at the kerb, after the cars on the road.
+        // [r18-detail] Cars parked on lots and decks stand as vehicles.
+        app.add_systems(Update, lot_cars::dress_lot_cars.after(sync_buildings).in_set(SimSet::Sync));
+        // [r18-detail] The road vehicles' near wheels turn.
+        app.init_resource::<vehicles::WheelRender>().add_systems(Update, vehicles::roll_wheels.after(sync_cars).in_set(SimSet::Sync));
         app.init_resource::<ParkedRender>().add_systems(Update, sync_parked_cars.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [taxis] Cabs standing in yards, at ranks and kerbs.
         app.init_resource::<taxis::TaxiRender>().add_systems(Update, taxis::sync_taxis.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));

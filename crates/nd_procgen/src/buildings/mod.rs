@@ -25,6 +25,8 @@ mod construction;
 mod builders;
 // [r17-goods] the new chains' looks
 mod goods;
+// [r18-detail] The goods works' working parts.
+mod goods_detail;
 mod dense;
 /// [r4-style] The Hong Kong detail pass (docs/STYLE_REFERENCE.md).
 pub mod hk;
@@ -205,7 +207,7 @@ pub fn generate_styled_extras(
     let ctx = Ctx::new(lot, style, land_use, floors, tier, condition, seed, finish, extras);
     if let Some(progress) = extras.demolition {
         // What stood there, cut down to what is left, in its site.
-        let mut g = generate_styled_extras(lot, land_use, floors, tier, condition, seed, style, rules, palette, &Extras { demolition: None, construction: None, ..*extras });
+        let mut g = generate_styled_extras(lot, land_use, floors, tier, condition, seed, style, rules, palette, &Extras { demolition: None, construction: None, live_parked: false, ..*extras });
         // [r4-style] Cut down as one: no AC unit left hanging in the air.
         g.flatten_detail();
         // [fix/buildings-ui] Stripped out first: the power is off.
@@ -262,6 +264,7 @@ fn building_site(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Ext
 /// the weathered materials if it is cheap or decaying.
 fn finished(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Extras) -> Geometry {
     let mut g = Geometry::default();
+    g.live_parked = extras.live_parked;
     (style.def().draw)(&mut g, ctx, rng, extras);
     // [w1-render] A landmark's neon follows the day like the signs.
     if style.is_attraction() {

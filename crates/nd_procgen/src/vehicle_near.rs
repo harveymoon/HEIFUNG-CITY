@@ -44,6 +44,16 @@ impl NearDetail {
     pub fn budget(self) -> usize {
         [2400, 3000, 3900, 4800][self.s()]
     }
+    /// [r18-detail] Most triangles a near variant of `body` may have: the
+    /// step's budget, twice it for lorries and buses (their cabs, chassis,
+    /// boxes and up to a dozen wheels).
+    pub fn budget_for(self, body: BodyType) -> usize {
+        if super::body_length(body) > 5.0 && !matches!(body, BodyType::Pickup | BodyType::CyberTruck) {
+            self.budget() * 2
+        } else {
+            self.budget()
+        }
+    }
     fn arch_steps(self) -> usize {
         [3, 4, 6, 8][self.s()]
     }
@@ -209,10 +219,17 @@ pub fn dirt_of(m: &VehicleModel) -> f32 {
 /// Tag a body mesh for the paint shader: `uv` = (kind, finish + dirt
 /// here), the second set a position on the body (flakes, beads). Dirt
 /// gathers low down: full at the sills, a quarter on the roof.
-pub fn tag_parts(mesh: &mut MeshData, model: &VehicleModel, pal: &Palette) {
+/// Returns the height the dirt was measured against (the body's top).
+pub fn tag_parts(mesh: &mut MeshData, model: &VehicleModel, pal: &Palette) -> f32 {
+    let top = mesh.positions.iter().map(|p| p[1]).fold(0.5f32, f32::max);
+    tag_parts_to(mesh, model, pal, top);
+    top
+}
+
+/// [`tag_parts`] with the dirt measured against `top`.
+fn tag_parts_to(mesh: &mut MeshData, model: &VehicleModel, pal: &Palette, top: f32) {
     let fin = paint_finish(model) as f32;
     let dirt = dirt_of(model);
-    let top = mesh.positions.iter().map(|p| p[1]).fold(0.5f32, f32::max);
     mesh.uvs.resize(mesh.positions.len(), [0.0, 0.0]);
     mesh.aux.clear();
     for i in 0..mesh.positions.len() {
@@ -583,6 +600,72 @@ impl Loft {
 
 // ── wheels ──────────────────────────────────────────────────────────────────
 
+/// [r18-detail] A road wheel of a near model, as the renderer turns it:
+/// its axle's middle in the vehicle's frame, its radius, whether it steers
+/// (the front axle) and which of `VehicleMesh::wheel_meshes` it wears.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WheelSpot {
+    pub centre: Vec3,
+    pub radius: f32,
+    pub steer: bool,
+    pub mesh: usize,
+}
+
+/// A wheel as built, before it is tagged and shared.
+pub(super) struct WheelPart {
+    centre: Vec3,
+    radius: f32,
+    mesh: MeshData,
+}
+
+impl B<'_> {
+    /// [r18-detail] A near road wheel ([`wheel`]) built round its own axle
+    /// and kept apart from the body so it can turn; the brake caliper (which
+    /// does not turn) goes on the body.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn near_wheel(&mut self, d: NearDetail, x: f32, r: f32, z_out: f32, w: f32, rim: Rim, caliper: Option<[f32; 3]>) {
+        let s = z_out.signum();
+        let mut m = MeshData::default();
+        wheel(&mut m, d, 0.0, r, s * w * 0.5, w, rim, None);
+        for p in &mut m.positions {
+            p[1] -= r;
+        }
+        if let (Some(cc), true) = (caliper, d.fine()) {
+            let rr = r * 0.66;
+            self.body.boxed(Vec3::new(x - rr * 0.45, r + rr * 0.45, z_out - s * 0.11), Vec3::new(0.12, 0.12, 0.05), 0.0, c4(cc));
+        }
+        self.wheels.push(WheelPart { centre: Vec3::new(x, r, z_out - s * w * 0.5), radius: r, mesh: m });
+    }
+}
+
+/// [r18-detail] Tag the wheels as the body (dirt against the body's `top`),
+/// share the meshes of alike wheels, and mark the front axle's as steering.
+pub(super) fn finish_wheels(parts: Vec<WheelPart>, model: &VehicleModel, pal: &Palette, top: f32) -> (Vec<WheelSpot>, Vec<MeshData>) {
+    let front = parts.iter().map(|w| w.centre.x).fold(f32::MIN, f32::max);
+    let back = parts.iter().map(|w| w.centre.x).fold(f32::MAX, f32::min);
+    let mut meshes: Vec<MeshData> = Vec::new();
+    let mut spots = Vec::with_capacity(parts.len());
+    for mut w in parts {
+        // Dirt as at the wheel's own height on the body.
+        let mut lifted = w.mesh.clone();
+        for p in &mut lifted.positions {
+            p[1] += w.centre.y;
+        }
+        tag_parts_to(&mut lifted, model, pal, top);
+        w.mesh.uvs = lifted.uvs;
+        w.mesh.aux = lifted.aux;
+        let k = match meshes.iter().position(|m| m.positions == w.mesh.positions && m.colors == w.mesh.colors && m.uvs == w.mesh.uvs) {
+            Some(k) => k,
+            None => {
+                meshes.push(w.mesh);
+                meshes.len() - 1
+            }
+        };
+        spots.push(WheelSpot { centre: w.centre, radius: w.radius, steer: front > 0.0 && front - back > 0.5 && w.centre.x > front - 0.3, mesh: k });
+    }
+    (spots, meshes)
+}
+
 /// How a wheel's face looks.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Rim {
@@ -920,7 +1003,7 @@ pub(super) fn car_near(b: &mut B, col: [f32; 3], d: NearDetail) {
     let caliper = (m.tuned || m.class == VehicleClass::Expensive).then(|| if m.tuned { at(&b.pal.vehicle_neon, m.paint as usize).map(|v| (v * 0.35).min(0.9)) } else { [0.6, 0.06, 0.04] });
     for &(ax, _) in &axles {
         for s in [1.0f32, -1.0] {
-            wheel(&mut b.body, d, ax, r, s * whw, ww, rim, caliper);
+            b.near_wheel(d, ax, r, s * whw, ww, rim, caliper);
         }
     }
     // ── the face: grille, lamps, plate ──

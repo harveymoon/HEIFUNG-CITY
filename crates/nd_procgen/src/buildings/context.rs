@@ -188,11 +188,15 @@ pub struct Extras<'a> {
     /// [r17-logos] The business in the building (its trading name and
     /// mark, `ads::ad_of`): its sign boards and hanging signs spell it.
     pub own: Option<&'a crate::ads::Ad>,
+    /// [r18-detail] The cars parked on the lot and its decks are left out
+    /// of the mesh as `Geometry::parked` (the city draws them as vehicles,
+    /// near model close up) rather than baked in (previews, the viewer).
+    pub live_parked: bool,
 }
 
 impl Default for Extras<'_> {
     fn default() -> Self {
-        Self { plant_scale: 1.0, parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None }
+        Self { plant_scale: 1.0, parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false }
     }
 }
 

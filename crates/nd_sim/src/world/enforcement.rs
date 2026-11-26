@@ -30,7 +30,7 @@ const FETCH_MAX: f32 = 3000.0;
 /// What a tow truck looks like (as the driving agent's wreck trucks do): a
 /// wrecker with a boom and a wheel lift.
 pub(super) fn tow_model() -> VehicleModel {
-    VehicleModel { class: VehicleClass::Mid, body: BodyType::TowTruck, wear: 1, tuned: false, livery: Livery::Utility, paint: 3, boxed: 0 }
+    VehicleModel { class: VehicleClass::Mid, body: BodyType::TowTruck, wear: 1, tuned: false, livery: Livery::Utility, paint: 3, boxed: 0, ..Default::default() }
 }
 
 /// [tow] The tow truck sent for a vehicle with this body: a heavy wrecker
@@ -45,7 +45,7 @@ pub(super) fn tow_model_for(towed: BodyType) -> VehicleModel {
 
 /// A parking officer's small car.
 fn patrol_model() -> VehicleModel {
-    VehicleModel { class: VehicleClass::Mid, body: BodyType::Hatchback, wear: 0, tuned: false, livery: Livery::Utility, paint: 6, boxed: 0 }
+    VehicleModel { class: VehicleClass::Mid, body: BodyType::Hatchback, wear: 0, tuned: false, livery: Livery::Utility, paint: 6, boxed: 0, ..Default::default() }
 }
 
 impl World {
@@ -479,11 +479,12 @@ impl World {
         let truck = self.traffic.spawn_car(CitizenId::default(), None, route, s0, s1, 3);
         let towed = self.vehicles.cars.get(job.car).map_or(BodyType::Sedan, |c| c.model.body);
         // [companies] A local yard's truck in its colours.
-        let livery = company.and_then(|c| self.fleet_livery(c, Livery::Utility));
+        let livery = company.and_then(|c| self.fleet_livery(c, Livery::Utility).map(|l| (l, self.fleet_name(c))));
         let t = &mut self.traffic.cars[truck];
         t.model = tow_model_for(towed);
-        if let Some(l) = livery {
+        if let Some((l, name)) = livery {
             t.model.livery = l;
+            t.model.name = name;
         }
         t.errand = Errand::Tow(job_id);
         if let Some(j) = self.enforcement.jobs.iter_mut().find(|j| j.id == job_id) {

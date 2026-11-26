@@ -278,10 +278,74 @@ pub struct VehicleModel {
     /// saves read as the twenty-foot chassis.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub boxed: u8,
+    /// [r18-detail] The company whose livery a lorry or van wears, written
+    /// on its side beside the mark (`World::fleet_name`); empty for
+    /// everything else and for vehicles from older saves.
+    #[serde(default, skip_serializing_if = "FleetName::is_empty")]
+    pub name: FleetName,
 }
 
 fn is_zero(x: &u8) -> bool {
     *x == 0
+}
+
+/// [r18-detail] A company's name as a vehicle's livery carries it: a short
+/// copyable string (the model is a cache key and is copied about), cut at
+/// a word to [`FleetName::MAX`] bytes. Saved as a plain string.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct FleetName {
+    len: u8,
+    bytes: [u8; FleetName::MAX],
+}
+
+impl FleetName {
+    pub const MAX: usize = 30;
+
+    /// `name`, cut at the last whole word that fits (or the last whole
+    /// character when one word is too long).
+    pub fn new(name: &str) -> FleetName {
+        let name = name.trim();
+        let mut cut = name.len();
+        if cut > Self::MAX {
+            cut = name[..=Self::MAX].rfind(' ').filter(|&i| i > 0).unwrap_or_else(|| {
+                let mut i = Self::MAX;
+                while !name.is_char_boundary(i) {
+                    i -= 1;
+                }
+                i
+            });
+        }
+        let s = name[..cut].trim_end();
+        let mut bytes = [0u8; Self::MAX];
+        bytes[..s.len()].copy_from_slice(s.as_bytes());
+        FleetName { len: s.len() as u8, bytes }
+    }
+
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or("")
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+impl std::fmt::Debug for FleetName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.as_str())
+    }
+}
+
+impl Serialize for FleetName {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for FleetName {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(FleetName::new(&String::deserialize(d)?))
+    }
 }
 
 /// [r8] `VehicleModel::boxed` of a container rig: a tractor with a
@@ -391,7 +455,7 @@ pub fn hedonism_of(seed: u64) -> f32 {
 
 impl VehicleModel {
     pub fn new(class: VehicleClass, body: BodyType) -> Self {
-        Self { class, body, wear: 0, tuned: false, livery: Livery::None, paint: 0, boxed: 0 }
+        Self { class, body, wear: 0, tuned: false, livery: Livery::None, paint: 0, boxed: 0, ..Default::default() }
     }
 
     /// What it costs to buy (and roughly a half back when sold).
@@ -533,13 +597,13 @@ impl VehicleModel {
             }
             _ => BodyType::DeliveryVan,
         };
-        Self { class: VehicleClass::Mid, body, wear: 0, tuned: false, livery, paint: rng.random_range(0..PAINTS), boxed: 0 }
+        Self { class: VehicleClass::Mid, body, wear: 0, tuned: false, livery, paint: rng.random_range(0..PAINTS), boxed: 0, ..Default::default() }
     }
 
     /// A bus for a line drawn in route colour `paint`.
     pub fn bus(paint: u8, rng: &mut impl Rng) -> Self {
         let body = if rng.random_bool(0.25) { BodyType::ArticulatedBus } else { BodyType::BubbleBus };
-        Self { class: VehicleClass::Expensive, body, wear: 0, tuned: false, livery: Livery::Transit, paint: paint % PAINTS, boxed: 0 }
+        Self { class: VehicleClass::Expensive, body, wear: 0, tuned: false, livery: Livery::Transit, paint: paint % PAINTS, boxed: 0, ..Default::default() }
     }
 
     /// Through traffic crossing the map: anybody's car, a few lorries, the

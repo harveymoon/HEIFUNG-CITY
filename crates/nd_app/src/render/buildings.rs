@@ -173,6 +173,8 @@ pub(crate) fn building_geometry(world: &World, kit: Kit, styles: &StyleBook, id:
         ads: Some(nd_procgen::ads::AdSource(&ad_source)),
         shop_marks: &shop_marks,
         own: own.as_ref(),
+        // [r18-detail] Its parked cars stand as vehicles (render/lot_cars.rs).
+        live_parked: true,
         ..nd_procgen::style_extras(world, id, styles.neighbours(id))
     };
     let g = match &b.demolition {
@@ -220,6 +222,9 @@ pub(crate) fn fit_under(g: &mut Geometry, room: f32) {
     for l in g.washing.iter_mut() {
         l.a.y *= k;
         l.b.y *= k;
+    }
+    for c in g.parked.iter_mut() {
+        c.at.y *= k;
     }
 }
 

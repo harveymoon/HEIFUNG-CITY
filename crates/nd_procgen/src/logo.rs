@@ -155,12 +155,7 @@ impl Mark {
 
 /// A name without its branch number or a leading "The ".
 pub fn trading_name(name: &str) -> &str {
-    let n = name.trim();
-    let n = match n.rfind(" #") {
-        Some(i) if n[i + 2..].chars().all(|c| c.is_ascii_digit()) => &n[..i],
-        _ => n,
-    };
-    n.strip_prefix("The ").unwrap_or(n)
+    nd_sim::names::trading_name(name)
 }
 
 // ── shapes ────────────────────────────────────────────────────────────────────
@@ -467,6 +462,23 @@ pub fn text_prims(text: &str, x0: f32, y0: f32, h: f32, ty: Type, ink: Ink) -> (
     (prims, logo_font::text_width(text) * k + ty.slant * h)
 }
 
+/// [r18-detail] How `text` is set in `room` x `h`: the letter height and the
+/// lines (one, or two split at the space nearest the middle when that sets
+/// the letters larger).
+pub fn fit_lines(text: &str, room: f32, h: f32, ty: Type) -> (f32, Vec<String>) {
+    let one = (room / text_w(text, 1.0, ty).max(0.01)).min(h * 0.72);
+    let mid = text.len() / 2;
+    let split = text.char_indices().filter(|(_, c)| *c == ' ').map(|(i, _)| i).min_by_key(|&i| (i as i64 - mid as i64).abs());
+    if let Some(i) = split.filter(|_| one < h * 0.4) {
+        let (a, b) = (text[..i].trim(), text[i..].trim());
+        let two = (room / text_w(a, 1.0, ty).max(text_w(b, 1.0, ty)).max(0.01)).min(h * 0.4);
+        if two > one * 1.15 {
+            return (two, vec![a.to_string(), b.to_string()]);
+        }
+    }
+    (one, vec![text.to_string()])
+}
+
 /// Width of `text` at letter height `h`.
 pub fn text_w(text: &str, h: f32, ty: Type) -> f32 {
     logo_font::text_width(text) * h / logo_font::GLYPH_H + ty.slant * h
@@ -484,9 +496,14 @@ pub fn sign_line(m: &mut MeshData, centre: Vec3, right: Vec3, normal: Vec3, w: f
     let side = if mark.is_some() { h * 0.9 } else { 0.0 };
     let gap = if mark.is_some() { h * 0.25 } else { 0.0 };
     let room = (w - side - gap).max(0.0);
-    let th = (room / text_w(text, 1.0, ty).max(0.01)).min(h * 0.72);
-    let tw = text_w(text, th, ty);
-    let total = side + gap + if th >= h * 0.25 { tw } else { 0.0 };
+    // [r18-detail] A long name on a short board goes on two lines (split at
+    // the space nearest its middle) when that sets it larger, and is set
+    // small rather than left off.
+    let lines = fit_lines(text, room, h, ty);
+    let th = lines.0;
+    let tw = lines.1.iter().map(|l| text_w(l, th, ty)).fold(0.0, f32::max);
+    let shown = th >= h * 0.12;
+    let total = side + gap + if shown { tw } else { 0.0 };
     let x0 = -total * 0.5;
     let mut t = Tess::default();
     if let Some(mk) = mark {
@@ -494,9 +511,14 @@ pub fn sign_line(m: &mut MeshData, centre: Vec3, right: Vec3, normal: Vec3, w: f
         lt.place(side * 0.5, Vec2::new(x0 + side * 0.5, 0.0));
         t.add_tess(lt);
     }
-    if th >= h * 0.25 {
-        let (p, _) = text_prims(text, x0 + side + gap, -th * 0.5, th, ty, ink);
-        t.add(&p);
+    if shown {
+        let n = lines.1.len() as f32;
+        for (k, l) in lines.1.iter().enumerate() {
+            // Baselines stacked down from the top line, the block centred.
+            let base = th * (0.6 * (n - 1.0) - 1.2 * k as f32) - th * 0.5;
+            let (p, _) = text_prims(l, x0 + side + gap, base, th, ty, ink);
+            t.add(&p);
+        }
     }
     emit(m, &t, &Place { centre, right: right.normalize_or_zero(), up: Vec3::Y, normal, lift: (h * 0.01).clamp(0.003, 0.01) }, paint, 1.0);
 }
