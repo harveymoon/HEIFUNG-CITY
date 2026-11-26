@@ -74,6 +74,42 @@ const ON_WALKWAY: f32 = 0.3;
 /// mouth reaches (`slip_mouth`), metres.
 const SLIP_MOUTH: f32 = 25.0;
 
+/// [r18-motion] Which of the two places abreast a rider keeps to on its
+/// line (0 or 1, by its id; the other one once it has gone round one
+/// stopped ahead, `Rider::lane`): riders keep
+/// the following gap only behind one in their own place. In single file a
+/// line carried at most one rider every `FOLLOW_GAP` (seven a tick), and at
+/// Harvey's junction (-445,381) fifteen a tick came through at midnight
+/// from three paths merging into one: the line jammed for good and the
+/// riders at its back ran out of patience and rode through it, in pulses.
+/// Two abreast, as cyclists ride, it carries twice as many and a rider
+/// going round one stopped does so beside it (drawn there,
+/// `rider_pose::lane_offset`).
+pub(crate) fn bike_slot(id: CitizenId, lane: u8) -> u8 {
+    let k = slotmap::Key::data(&id).as_ffi();
+    (crate::hash::finish(k ^ 0x51A7_AB1E) & 1) as u8 ^ (lane & 1)
+}
+
+impl Rider {
+    /// [r18-motion] Going round the rider ahead (out of patience behind one
+    /// stopped for no reason, `GAP_PATIENCE`).
+    pub fn overtaking(&self) -> bool {
+        self.queue == 0 && self.held >= GAP_PATIENCE
+    }
+}
+
+impl World {
+    /// [r18-motion] Whether a rider is going round the one ahead now.
+    pub fn rider_overtaking(&self, id: CitizenId) -> bool {
+        self.peds.riders.get(&id).is_some_and(|r| r.overtaking())
+    }
+
+    /// [r18-motion] The place abreast a rider rides in now (`bike_slot`).
+    pub fn rider_slot(&self, id: CitizenId) -> u8 {
+        bike_slot(id, self.peds.riders.get(&id).map_or(0, |r| r.lane))
+    }
+}
+
 /// What a rider found ahead: stop `at` metres along the ride, waiting at
 /// crossing `cr`.
 struct Stop {
@@ -560,13 +596,14 @@ impl World {
     ///
     /// [r18-bikes] Also the place in a queue at a stop the binding rider
     /// ahead has (`Feet::bikes`; 0: it is not in one).
-    pub(super) fn room_ahead(&self, id: CitizenId, pos: Vec2, target: Vec2, budget: f32, feet: &Feet) -> (f32, u16) {
+    pub(super) fn room_ahead(&self, id: CitizenId, pos: Vec2, target: Vec2, budget: f32, feet: &Feet) -> (f32, u16, Option<CitizenId>) {
         let d = pos.distance(target);
         if d < 1e-3 || feet.bikes.is_empty() {
-            return (budget, 0);
+            return (budget, 0, None);
         }
         let my_level = self.citizens.get(id).map_or(0.0, |c| self.rider_level(c));
         let my_seed = self.citizens.get(id).map_or(0, |c| c.seed);
+        let my_slot = self.rider_slot(id);
         // Wheeling the bike up a footbridge's stairs or over its deck (or
         // through a walk tunnel) the rider is one of the walkers there,
         // who keep no following gap: queued one behind another up a
@@ -574,7 +611,7 @@ impl World {
         // stood there for good (a ring of decks over a slip road held a
         // hundred riders all morning).
         if my_level.abs() > ON_WALKWAY {
-            return (budget, 0);
+            return (budget, 0, None);
         }
         let dir = (target - pos) / d;
         let reach = budget + FOLLOW_GAP;
@@ -582,10 +619,12 @@ impl World {
         let (cx, cy) = super::pedestrians::bike_cell(pos);
         let mut room = budget;
         let mut queue = 0u16;
+        let mut by = None;
         for x in cx - r..=cx + r {
             for y in cy - r..=cy + r {
                 let Some(ids) = feet.bikes.get(&(x, y)) else { continue };
-                for &(o, level, place) in ids {
+                for snap in ids {
+                    let (o, level, place) = (snap.id, snap.level, snap.place);
                     if o == id || level.abs() > ON_WALKWAY {
                         continue;
                     }
@@ -593,15 +632,32 @@ impl World {
                     if c.mode != TravelMode::Bike || !c.activity.is_traveling() {
                         continue;
                     }
-                    let rel = c.pos - pos;
-                    let along = rel.dot(dir);
-                    if along > reach || along < -0.01 || rel.perp_dot(dir).abs() > FOLLOW_LANE {
+                    // [r18-motion] Beside, not ahead: the other place abreast.
+                    if self.rider_slot(o) != my_slot {
+                        continue;
+                    }
+                    // [r18-motion] Where the rider ahead will be: where it is
+                    // now if it has ridden this tick already (`Feet::ridden`),
+                    // else where it
+                    // stood at the start plus the way it rode last tick
+                    // (along this rider's line). Measured from where it
+                    // stood, a column of riders a gap apart moved only
+                    // where the one in front happened to ride first: the
+                    // rest stood, "held", until the patience ran out, and
+                    // then all rode through each other for three ticks
+                    // (Harvey's bike jams, 2026-11-26: 80 of 100 riders on
+                    // one path standing at a time, in pulses).
+                    let ridden = feet.ridden.contains(&o);
+                    let rel = if ridden { c.pos - pos } else { snap.pos - pos };
+                    let ahead = if ridden { 0.0 } else { snap.moved.dot(dir).clamp(0.0, budget) };
+                    let along = rel.dot(dir) + ahead;
+                    if rel.dot(dir) > reach || rel.dot(dir) < -0.01 || rel.perp_dot(dir).abs() > FOLLOW_LANE {
                         continue;
                     }
                     // Two already all but inside each other (met at an
                     // angle, or on one point): the lower id goes first, so
                     // two can never hold each other up for good.
-                    if along < NEAR && o > id {
+                    if rel.dot(dir) < NEAR && o > id {
                         continue;
                     }
                     let (hs, hc) = c.heading.sin_cos();
@@ -614,15 +670,16 @@ impl World {
                     // so the stack strings out into a line in a tick or two.
                     // Held a bike's length back each, a stack of thirty at
                     // a light left it one a tick and never cleared.
-                    let here = if along < NEAR && place != 1 { budget * (0.25 + 0.6 * crate::hash::hash01(my_seed, 0, 0x57AC)) } else { (along - FOLLOW_GAP).max(0.0) };
+                    let here = if rel.dot(dir) < NEAR && place != 1 { budget * (0.25 + 0.6 * crate::hash::hash01(my_seed, 0, 0x57AC)) } else { (along - FOLLOW_GAP).max(0.0) };
                     if here < room {
                         room = here;
                         queue = place;
+                        by = Some(o);
                     }
                 }
             }
         }
-        (room, queue)
+        (room, queue, by)
     }
 
     /// [r18-bikes] The height a rider is at for the following gap: up a
@@ -656,7 +713,7 @@ impl World {
         };
         let mut r = self.peds.riders.get(&id).copied().unwrap_or_else(|| {
             let (caution, hedonism) = driver_traits(seed);
-            Rider { waiting: None, ran: None, caution, hedonism, bridges: 0, held: 0, queue: 0 }
+            Rider { waiting: None, ran: None, caution, hedonism, bridges: 0, held: 0, queue: 0, lane: 0 }
         });
         let mut pos = self.citizens[id].pos;
         let mut heading = self.citizens[id].heading;
@@ -701,13 +758,40 @@ impl World {
         // Harvey's riders stood at any moment, 95% of them behind another
         // bike, and a bike trip took 145 minutes.
         let patience = if r.queue > 0 { QUEUE_PATIENCE } else { GAP_PATIENCE };
+        let queue_before = r.queue;
         r.queue = 0;
         if *idx < path.len() {
             if r.held >= patience {
+                // [r18-motion] Round it: into the other place abreast, for good.
+                if r.held == patience {
+                    r.lane ^= 1;
+                }
                 r.held = if r.held >= patience + PASS_TICKS { 0 } else { r.held + 1 };
             } else {
-                let (room, place) = self.room_ahead(id, pos, path[*idx], budget, feet);
+                let (room, place, by) = self.room_ahead(id, pos, path[*idx], budget, feet);
+                // [r18-motion] Kept back by a rider that has not ridden yet
+                // this tick: ride after it (`Feet::deferred`), so a column
+                // moves off together, each a gap behind where the one ahead
+                // got to. One tick a rider, a column of fifty took fifty
+                // ticks to get going; those still standing ran out of
+                // patience and rode through the rest for three ticks, and
+                // the column stood and surged in pulses (the motion probe at
+                // Harvey's flag of 2026-11-26).
+                if feet.may_defer && room < budget - 1e-3 {
+                    if let Some(o) = by.filter(|o| !feet.ridden.contains(o) && self.citizens.get(*o).is_some_and(|c| c.mode == TravelMode::Bike && c.activity.is_traveling())) {
+                        feet.deferred.push((id, o));
+                        self.citizens[id].activity = act;
+                        // Kept as it was (with the ride fitted to the
+                        // footbridges, `bridges`) for the ride later on.
+                        r.queue = queue_before;
+                        self.peds.riders.insert(id, r);
+                        return false;
+                    }
+                }
                 let blocked = room < budget * 0.5;
+                if let Some(o) = by.filter(|_| blocked) {
+                    self.peds.held_by.insert(id, o);
+                }
                 if blocked && place > 0 && place < MAX_QUEUE {
                     r.queue = place;
                 }
@@ -773,6 +857,7 @@ impl World {
             }
         }
         let arrived = *idx >= path.len();
+        feet.ridden.insert(id);
         self.citizens[id].activity = act;
         {
             let c = &mut self.citizens[id];
@@ -971,12 +1056,15 @@ mod tests {
         for (n, &id) in ids.iter().enumerate() {
             rider(&mut w, id, cautious[n], path.clone());
         }
+        // [r18-motion] Of two in one place abreast (`bike_slot`).
         let apart = |w: &World| {
-            let riding: Vec<Vec2> = ids.iter().filter(|&&id| w.citizens[id].activity.is_traveling()).map(|&id| w.citizens[id].pos).collect();
+            let riding: Vec<(Vec2, u8)> = ids.iter().filter(|&&id| w.citizens[id].activity.is_traveling()).map(|&id| (w.citizens[id].pos, w.rider_slot(id))).collect();
             let mut least = f32::MAX;
             for i in 0..riding.len() {
                 for j in i + 1..riding.len() {
-                    least = least.min(riding[i].distance(riding[j]));
+                    if riding[i].1 == riding[j].1 {
+                        least = least.min(riding[i].0.distance(riding[j].0));
+                    }
                 }
             }
             least
@@ -1000,6 +1088,45 @@ mod tests {
         assert!(queued, "all three stood in a queue at the red");
         assert!(spread, "they pulled apart");
         assert!(ids.iter().all(|&id| !w.citizens[id].activity.is_traveling()), "all three got there");
+    }
+
+    /// [r18-motion] A column of riders a gap apart rides on together,
+    /// whichever of them the tick moves first. Measured from where the one
+    /// ahead stood, the riders behind one not yet moved stood "held" until
+    /// their patience ran out and then rode through each other: Harvey's
+    /// bike jams of 2026-11-26 (columns of a hundred standing in pulses).
+    #[test]
+    fn a_column_of_riders_rides_on_together_whoever_moves_first() {
+        let mut w = town();
+        let (_, _, _, centre, out) = arm(&w);
+        let ids: Vec<CitizenId> = w.citizens.keys().take(4).collect();
+        let path = shoulder(&w, centre, out, 60.0, 290.0);
+        let dir = (path[1] - path[0]).normalize();
+        let cautious = seeds(|c, _| c > 0.5, 4);
+        // The first id (moved first each tick) at the back.
+        for (n, &id) in ids.iter().enumerate() {
+            let start = path[0] + dir * (n as f32 * (FOLLOW_GAP + 0.2));
+            rider(&mut w, id, cautious[n], vec![start, path[1]]);
+        }
+        let speed = w.config.bike_speed;
+        run(&mut w, 1);
+        for t in 0..5 {
+            run(&mut w, 1);
+            for &id in &ids {
+                let c = &w.citizens[id];
+                let moved = c.pos.distance(c.prev_pos);
+                assert!(moved > speed * 0.8, "tick {t}: {id:?} rode only {moved} m of {speed}");
+            }
+        }
+        let mut least = f32::MAX;
+        for i in 0..ids.len() {
+            for j in i + 1..ids.len() {
+                if w.rider_slot(ids[i]) == w.rider_slot(ids[j]) {
+                    least = least.min(w.citizens[ids[i]].pos.distance(w.citizens[ids[j]].pos));
+                }
+            }
+        }
+        assert!(least >= FOLLOW_GAP - 0.05, "kept the gap: {least} m");
     }
 
     /// [r4-hunger] Coming into a signalised junction along a one-way

@@ -5,12 +5,17 @@ use super::*;
 impl World {
     /// The citizen's car, if it is parked within reach of `near`.
     pub(in crate::world) fn car_ready(&self, id: CitizenId, near: Vec2) -> Option<(VehicleId, Vec2)> {
+        self.car_ready_within(id, near, CAR_REACH)
+    }
+
+    /// [r18-motion] `car_ready` within `reach` of `near`.
+    pub(in crate::world) fn car_ready_within(&self, id: CitizenId, near: Vec2, reach: f32) -> Option<(VehicleId, Vec2)> {
         // `owns_car` mirrors `car`; a test or a tool clearing it means "no car".
         let c = self.citizens.get(id).filter(|c| c.owns_car)?;
         let vid = c.car?;
         let spot = self.vehicles.cars.get(vid)?.spot()?;
         // [boot] A clamped car goes nowhere.
-        (!matches!(spot.kind, ParkKind::Dealer | ParkKind::Hooked | ParkKind::Pound) && !spot.booted && spot.pos.distance(near) <= CAR_REACH).then_some((vid, spot.pos))
+        (!matches!(spot.kind, ParkKind::Dealer | ParkKind::Hooked | ParkKind::Pound) && !spot.booted && spot.pos.distance(near) <= reach).then_some((vid, spot.pos))
     }
 
     /// Get in and drive to `target`. False when the car cannot get there
@@ -76,7 +81,8 @@ impl World {
         let c = &mut self.citizens[id];
         c.pos = start;
         c.prev_pos = start;
-        c.mode = TravelMode::Walk;
+        // [r18-motion] A bike owner rides to a car parked well off.
+        c.mode = if c.owns_bike && start.distance(at) > RIDE_TO_CAR_OVER { TravelMode::Bike } else { TravelMode::Walk };
         c.to_car = Some(ToCar { car: vid, to: target, purpose });
         c.activity = Activity::Traveling { to: Some(target), purpose, path, idx: 0 };
     }

@@ -32,6 +32,9 @@ pub(super) struct FigureCache {
     /// The leg last asked about (its ends and the world's stamp) and
     /// whether it is plain (`World::leg_is_plain`).
     leg: Option<(([u32; 4], u64), bool)>,
+    /// [r18-motion] A standing rider's spread as drawn now and the game
+    /// time (seconds) it was drawn at (`rider_pose::ease_spread`).
+    spread: (SVec2, f64),
 }
 
 /// [r6-perf] The radius round a figure's spot that must be out of view
@@ -74,28 +77,6 @@ fn height_key(c: &nd_sim::Citizen, pos: SVec2, stamp: u64) -> HeightKey {
     ([b(pos.x), b(pos.y), b(c.pos.x), b(c.pos.y), b(from.x), b(from.y), b(to.x), b(to.y)], flags, stamp)
 }
 
-/// [r17-fixes] (photo 2026-11-24 F9) Riders standing at a red (or in any
-/// queue) are drawn spread across the stop box: each a little to one side
-/// and a little back or forward by its id, so a dozen waiting riders do
-/// not stand inside one another (the sim keeps them a bike apart along
-/// one line only). Draw-only; a moving rider (a metre or more a tick) is
-/// drawn on its line.
-fn rider_spread(id: nd_sim::CitizenId, prev: SVec2, now: SVec2, heading: f32) -> SVec2 {
-    let moved = prev.distance(now);
-    if moved >= 1.0 {
-        return SVec2::ZERO;
-    }
-    let k = slotmap::Key::data(&id).as_ffi();
-    let h = nd_sim::hash::finish(k ^ 0x5B1D_E5A7);
-    let lane = (h % 4) as f32 - 1.5;
-    let back = ((h >> 8) % 3) as f32 - 1.0;
-    let (s, c) = heading.sin_cos();
-    let fwd = SVec2::new(c, s);
-    // [r18-bikes] A little to one side only: the sim queues riders a
-    // bike's length apart now, and the full spread (to 0.8 m) read as the
-    // bike stepping sideways as it set off.
-    (fwd.perp() * (lane * 0.22) + fwd * (back * 0.45)) * (1.0 - moved)
-}
 
 pub(super) fn sync_citizens(
     mut commands: Commands,
@@ -221,18 +202,24 @@ pub(super) fn sync_citizens(
     // first), with their extras: what they carry, umbrellas and hoods
     // up in heavy rain or snow.
     if near_people::NearPeople::wanted(plain) {
-        let rain = climate::precip_now(w).is_some_and(|(_, i)| i > 0.3);
-        let reach2 = near_people::CANDIDATE_REACH * near_people::CANDIDATE_REACH;
+        let rain = climate::umbrella_weather(w, &lighting);
+        let reach2 = near_people::candidate_reach() * near_people::candidate_reach();
         for &(id, e, key, stature, d2) in &outdoors {
             if d2 > reach2 {
                 break;
             }
             let Some(c) = w.citizens.get(id) else { continue };
-            if c.spotlight || lifted.citizen == Some(id) {
-                continue;
-            }
+            // [r18-motion] The selected and spotlit keep the near figure,
+            // glowing (`near_people::GLOW_SELECTED`).
+            let glow = if lifted.citizen == Some(id) {
+                near_people::GLOW_SELECTED
+            } else if c.spotlight {
+                near_people::GLOW_SPOTLIGHT
+            } else {
+                0
+            };
             let extras = nd_procgen::people_near::near_extras(&key, c.seed, c.age, rain);
-            near.candidates.push(near_people::NearCandidate { src: e, rank: nd_procgen::hash::hash2(c.seed, 0x756D_6272) as u32, key: nd_procgen::people_near::NearKey { base: key, extras }, stature });
+            near.candidates.push(near_people::NearCandidate { src: e, rank: nd_procgen::hash::hash2(c.seed, 0x756D_6272) as u32, key: nd_procgen::people_near::NearKey { base: key, extras }, stature, glow });
         }
     }
     drop(sp);
@@ -272,7 +259,24 @@ pub(super) fn sync_citizens(
         let lying = pose == nd_sim::world::Pose::Lying;
         // Thrown clear of the wreck: beside it, not under it.
         let pos = if lying && down.contains(&id) { pos + SVec2::new(-c.heading.sin(), c.heading.cos()) * 2.6 } else { pos };
-        let pos = if key.ride { pos + rider_spread(id, c.prev_pos, c.pos, heading) } else { pos };
+        // [r18-motion] Eased in and out (it stepped sideways as the rider
+        // crept up a queue or set off), and in its place abreast.
+        let pos = if key.ride {
+            let target = crate::rider_pose::spread_target(id, c.prev_pos, c.pos, heading) + crate::rider_pose::lane_offset(w, id, heading);
+            let now = (w.clock.tick as f64 + f as f64) * w.config.traffic_seconds_per_tick as f64;
+            let spread = match cache.as_mut() {
+                Some(k) => {
+                    let (cur, at) = k.spread;
+                    let next = if at <= 0.0 || now < at || now - at > 60.0 { target } else { crate::rider_pose::ease_spread(cur, target, (now - at) as f32) };
+                    k.spread = (next, now);
+                    next
+                }
+                None => target,
+            };
+            pos + spread
+        } else {
+            pos
+        };
         // [r6-perf] The heights, worked out again only when what they are
         // read from changed (`FigureCache`).
         let hkey = height_key(c, pos, stamp);

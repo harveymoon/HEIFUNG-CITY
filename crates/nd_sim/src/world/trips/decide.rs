@@ -134,6 +134,8 @@ impl World {
                 None => self.citizens[id].next_decision_tick = tick + 5,
             }
         }
+        // [r18-motion] Riders put off until the one ahead had ridden.
+        self.ride_deferred(&mut feet);
         self.feet_end(feet);
     }
 

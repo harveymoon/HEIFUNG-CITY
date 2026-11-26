@@ -1101,6 +1101,19 @@ Citizens are rendered from their simulated positions every frame.
   footbridge over a slip road's mouth (`slip_mouth`), and are drawn along the path they rode
   that tick (`nd_app` `rider_pose.rs`). A path drawn at grade across a highway is laid over it
   on a deck with ramps, and a path tunnel keeps its ends at grade (`world/path_over.rs`).
+  [r18-motion] Riders ride two abreast: each keeps to one of two places on its line (by its
+  id, `bike_slot`; the other one for good once it has gone round a rider stopped ahead,
+  `Rider::lane`) and keeps the gap only behind a rider in its own place; the second place is
+  drawn 0.8 m to the rider's left (`rider_pose::lane_offset`). The gap is kept to where the
+  rider ahead will be: a rider whose leader has not ridden yet this tick is put off until it has
+  (`Feet::deferred`, `ride_deferred`, front of each column first), so a column moves off
+  together. Drawn: corners rounded (`rider_pose::round_corners`, up to 3 m), a rider off its path
+  faces the way it moves, and the standing spread and the place abreast are eased in and out
+  (`ease_spread`, 0.25 m a game second). `nd_sim` `rider_pose.rs` holds the drawn pose so the
+  headless `motion_probe` (and `tools/motion/draw_motion.py`) see exactly what is drawn.
+  Mode choice offers a car up to 1 km off (`CAR_WALK_REACH`, ridden to by bike owners past
+  150 m) and adds 20 to every other way when their car stands here away from home
+  (`LEAVE_CAR_COST`).
   [trip-review] A rider's line (`route_path`) keeps the shoulder of each street (bikes keep
   left on a footpath) and goes through a junction on a curve: the way in ends a junction radius
   out (the widest street's half width and a metre, inside the zebra, so the rider still stops at

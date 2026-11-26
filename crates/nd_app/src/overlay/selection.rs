@@ -388,7 +388,9 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
     // [r18-bikes] Where the figure is drawn (a rider along the path it
     // rode), and the box at the height the figure stands (flag 3: up on a
     // footbridge, not on the ground under it).
-    let here = crate::rider_pose::drawn_pose(c, f).0;
+    let (here, heading) = crate::rider_pose::drawn_pose(c, f);
+    // [r18-motion] In its place abreast.
+    let here = if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() && !w.wheeling_bike(c) { here + crate::rider_pose::lane_offset(w, id, heading) } else { here };
     let feet = Vec3::new(here.x, crate::rider_pose::drawn_height(w, c, here), here.y);
     // [pt-walk] The way so far, fading out towards its tail, with an "o"
     // at every stop along it (the trip under way began at the last one).

@@ -402,7 +402,8 @@ impl World {
         let drunk_drive = crate::citizens::wants_to_drive_drunk(c);
         let too_drunk = c.drunk >= crate::citizens::DRUNK && !drunk_drive;
         if q.allow_car && !too_drunk && (dist >= self.config.drive_threshold || drunk_drive) && self.building_lot(q.target).is_some_and(|l| l.car_segment.is_some()) {
-            if let Some((car, at)) = self.car_ready(id, q.from) {
+            // [r18-motion] Up to a walk of `CAR_WALK_REACH` to it.
+            if let Some((car, at)) = self.car_ready_within(id, q.from, crate::world::cars::CAR_WALK_REACH) {
                 let own_space = self.buildings.get(q.target).is_some_and(|b| !b.is_parking() && b.parking_free() > 0);
                 let fee = if own_space {
                     0.0
@@ -411,7 +412,10 @@ impl World {
                 };
                 let fee = if fee.is_finite() { fee * 0.5 } else { 0.0 };
                 let search = if own_space { 0.0 } else { 2.0 + c.commute.parking_pain * 10.0 };
-                let minutes = at.distance(q.from) / walk + dist * 1.3 / (9.0 * secs) + 3.0 + search;
+                // [r18-motion] Ridden to, when far and they have a bike.
+                let to_car = at.distance(q.from);
+                let to_car = if c.owns_bike && to_car > crate::world::cars::RIDE_TO_CAR_OVER { to_car * 1.2 / bike + 1.0 } else { to_car / walk };
+                let minutes = to_car + dist * 1.3 / (9.0 * secs) + 3.0 + search;
                 // [taxis] With a cab to be had, fewer drunks risk the wheel.
                 let bravado = if !drunk_drive {
                     0.0
@@ -438,6 +442,19 @@ impl World {
         if q.allow_transit {
             if let Some(o) = self.taxi_option(id, q, false) {
                 out.push(o);
+            }
+        }
+        // [r18-motion] Their own car stands here, away from home: any other
+        // way leaves it here, to be come back for.
+        if let Some(at) = out.iter().find_map(|o| match o.plan {
+            ModePlan::Car { at, .. } => Some(at),
+            _ => None,
+        }) {
+            let home = c.home.and_then(|h| self.building_entrance(h));
+            if home.is_some_and(|h| h.distance(at) > crate::world::cars::CAR_REACH) {
+                for o in out.iter_mut().filter(|o| !matches!(o.plan, ModePlan::Car { .. })) {
+                    o.cost += crate::world::cars::LEAVE_CAR_COST;
+                }
             }
         }
         // [cable] A gondola or aerial tramway; where one is on offer, the

@@ -66,6 +66,18 @@ pub fn precip_shown(w: &World, lighting: &Lighting) -> Option<(&'static str, f32
     precip_now(w).filter(|_| lighting.show_weather)
 }
 
+/// [r17-people] Heavier than this (0..1, [`precip_now`]) people put an
+/// umbrella (or a hood) up.
+pub const UMBRELLA_PRECIP: f32 = 0.3;
+
+/// [r18-motion] Umbrellas up: heavy rain or snow as drawn (Harvey's flag of
+/// 2026-11-26, an umbrella up at night with no rain to be seen: the figures
+/// read the sim's weather even with the weather turned off in the View
+/// window). Day or night alike.
+pub fn umbrella_weather(w: &World, lighting: &Lighting) -> bool {
+    precip_shown(w, lighting).is_some_and(|(_, i)| i > UMBRELLA_PRECIP)
+}
+
 /// [r17-fixes] Air temperature (°C) under which it snows, before the
 /// climate's lean: a sleet band of [`SLEET_BAND`] either side of it falls
 /// as one or the other, hour by hour.

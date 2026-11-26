@@ -216,12 +216,19 @@ pub(crate) fn ray_prism(o: Vec3, d: Vec3, poly: &[SVec2], base: f32, top: f32) -
 
 /// [r18-bikes] (flag 3) How far from a person, as drawn, a click along
 /// `ray` (the eye and the direction, Bevy coordinates) or at the ground
-/// point `p` lands: with a ray, where it passes their waist height, so
-/// someone up on a footbridge (or a viaduct's pavement) is picked where
-/// they stand and not on the ground under them. None when the ray (its
-/// line on the map) does not come within `reach` of them.
-fn person_distance(w: &World, c: &nd_sim::Citizen, f: f32, p: SVec2, ray: Option<(Vec3, Vec3)>, reach: f32) -> Option<f32> {
-    let at = crate::rider_pose::drawn_pose(c, f).0;
+/// point `p` lands. None when the ray (its line on the map) does not come
+/// within `reach` of them.
+///
+/// [r18-motion] Against the whole figure, feet to head, for everyone (not
+/// only the raised): Harvey, "it seems harder to select people now". A
+/// click on a figure's body from a low camera met the ground metres
+/// behind its feet (at a 20 degree pitch a click on the head lands 4.7 m
+/// back, past the reach of 2 m), so only a click at the feet picked.
+/// Where a standing rider is drawn spread aside of its sim point
+/// (`rider_spread`) the click looks there too.
+fn person_distance(w: &World, id: nd_sim::CitizenId, c: &nd_sim::Citizen, f: f32, p: SVec2, ray: Option<(Vec3, Vec3)>, reach: f32) -> Option<f32> {
+    let (at, heading) = crate::rider_pose::drawn_pose(c, f);
+    let at = if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() && !w.wheeling_bike(c) { at + crate::rider_pose::spread_target(id, c.prev_pos, c.pos, heading) + crate::rider_pose::lane_offset(w, id, heading) } else { at };
     let Some((o, d)) = ray else { return Some(at.distance(p)) };
     let (o2, d2) = (SVec2::new(o.x, o.z), SVec2::new(d.x, d.z));
     // Off the ray's line on the map by more than the reach: not them,
@@ -234,16 +241,31 @@ fn person_distance(w: &World, c: &nd_sim::Citizen, f: f32, p: SVec2, ray: Option
             return None;
         }
     }
-    let raised = w.walker_level(c, at) > 0.3 || w.walker_way_height(c, at).is_some();
-    if !raised || d.y.abs() < 1e-4 {
+    if d.y.abs() < 1e-4 {
         return Some(at.distance(p));
     }
-    let h = crate::rider_pose::drawn_height(w, c, at) + 0.9;
-    let t = (h - o.y) / d.y;
-    if t <= 0.0 {
-        return Some(at.distance(p));
-    }
-    Some(at.distance(SVec2::new(o.x + d.x * t, o.z + d.z * t)))
+    let feet = crate::rider_pose::drawn_height(w, c, at);
+    Some(ray_to_figure(o, d, at, feet, feet + FIGURE_HEIGHT))
+}
+
+/// [r18-motion] How tall a figure is picked, metres (a grown-up's head).
+const FIGURE_HEIGHT: f32 = 1.75;
+
+/// [r18-motion] A click this close to a figure (as drawn) is on it, metres.
+const PERSON_ON: f32 = 0.7;
+
+/// [r18-motion] How far (on the map) the ray `o + d t` passes from the
+/// upright figure at `at` between heights `lo` and `hi`: the nearest of
+/// the points where it crosses those heights' span.
+fn ray_to_figure(o: Vec3, d: Vec3, at: SVec2, lo: f32, hi: f32) -> f32 {
+    let at_y = |y: f32| {
+        let t = ((y - o.y) / d.y).max(0.0);
+        SVec2::new(o.x + d.x * t, o.z + d.z * t)
+    };
+    let (q0, q1) = (at_y(lo), at_y(hi));
+    let e = q1 - q0;
+    let k = if e.length_squared() > 1e-9 { ((at - q0).dot(e) / e.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+    (q0 + e * k).distance(at)
 }
 
 fn pick_any(sim: &Sim, p: SVec2, ray: Option<(Vec3, Vec3)>, depth: Depth, reach: Reach) -> Selection {
@@ -289,7 +311,7 @@ fn pick_any(sim: &Sim, p: SVec2, ray: Option<(Vec3, Vec3)>, depth: Depth, reach:
         .citizens
         .iter()
         .filter(|(_, c)| reach.small && c.is_visible() && !matches!(c.activity, Activity::Driving { .. }))
-        .filter_map(|(id, c)| person_distance(w, c, f, p, ray, reach.person_r).map(|d| (d, id)))
+        .filter_map(|(id, c)| person_distance(w, id, c, f, p, ray, reach.person_r).map(|d| (d, id)))
         .filter(|(d, _)| *d < reach.person_r)
         .min_by(|a, b| a.0.total_cmp(&b.0));
     // [camera] Pavement delivery robots: small, so a click must be close,
@@ -314,7 +336,9 @@ fn pick_any(sim: &Sim, p: SVec2, ray: Option<(Vec3, Vec3)>, depth: Depth, reach:
         }
     }
     match (car, person) {
-        (Some((dc, id, _)), Some((dp, _))) if dc <= dp + 1.0 => return Selection::Car(id),
+        // [r18-motion] A click right on a figure picks it, even beside a car
+        // (a rider in the traffic was picked as the car next to it).
+        (Some((dc, id, _)), Some((dp, _))) if dp > PERSON_ON && dc <= dp + 1.0 => return Selection::Car(id),
         (Some((_, id, _)), None) => return Selection::Car(id),
         (_, Some((_, id))) => return Selection::Citizen(id),
         _ => {}
