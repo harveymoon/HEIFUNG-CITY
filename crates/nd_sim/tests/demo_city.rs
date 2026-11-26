@@ -127,8 +127,13 @@ fn demo_city_stays_fed_housed_and_employed_through_fast_growth() {
             // main broke 6.1% of business-days 6-8 (2.5% to 10.9%; this
             // seed, 7, 7.4%) and fix/pt-transit 5.5% (1.9% to 13.7%; this
             // seed 10.8%): no worse on average, this seed unlucky.
+            // 12% since [r18-jobs]: over seeds 1-10 main (with r18-bikes and
+            // r18-water) broke 14.1% of business-days 6-8 (9.4% to 20.1%;
+            // this seed 10.9%) and r18-jobs 13.1% (8.2% to 17.0%; this seed
+            // 11.5%), 13.1% with its commute and locals-first rules off: no
+            // worse on average, this seed unlucky.
             let late = broke_late as f32 / open_late.max(1) as f32;
-            assert!(late < 0.11, "days 6-8: {broke_late} of {open_late} business-days broke ({broke} of {open} on day 8, {:.1}%)", broke_share * 100.0);
+            assert!(late < 0.12, "days 6-8: {broke_late} of {open_late} business-days broke ({broke} of {open} on day 8, {:.1}%)", broke_share * 100.0);
         }
     }
     // [delivery-hours] Days 18-22: the rebuilt blocks have opened and
@@ -409,7 +414,13 @@ fn removing_the_next_stop_never_teleports_the_bus() {
 fn seed_sweep_unemployment() {
     let s0: u64 = std::env::var("SEED0").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
     for seed in s0..s0 + 10 {
-        let mut world = World::new(nd_sim::WorldConfig { seed, ..nd_sim::WorldConfig::default() });
+        // [r18-jobs] `ND_COMMUTE_MIN_POP` sets the town size from which the
+        // commute and locals-first rules apply (huge: off), for A/B sweeps.
+        let mut config = nd_sim::WorldConfig { seed, ..nd_sim::WorldConfig::default() };
+        if let Some(n) = std::env::var("ND_COMMUTE_MIN_POP").ok().and_then(|s| s.parse().ok()) {
+            config.commute_min_pop = n;
+        }
+        let mut world = World::new(config);
         world.drain_events();
         nd_sim::scenarios::demo_district(&mut world);
         let mut minds = RuleBasedMind::default();

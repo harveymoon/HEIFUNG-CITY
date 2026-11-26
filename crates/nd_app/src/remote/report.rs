@@ -455,6 +455,8 @@ fn people(w: &World) -> Value {
             // Children and retirees do not look for work; these count adults of working age.
             "working_age_adults": e.working_age, "unemployed_adults": e.unemployed,
             "adult_unemployment_share": share(e.unemployed as usize, e.working_age as usize),
+            // [r18-jobs] growth in place, the commute in job and home choice, locals first
+            "job_growth": serde_json::to_value(&w.job_growth).unwrap_or(Value::Null),
         },
         "housing": { "housed": housed, "unhoused": n - housed, "waiting_immigrants": e.waiting_immigrants, "homes_free": e.homes_free },
         "households": households(w),

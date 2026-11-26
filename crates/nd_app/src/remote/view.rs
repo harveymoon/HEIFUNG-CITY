@@ -605,6 +605,8 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
     });
     // [free-placement] The building's own use (power, wages, venues); `land_use` is Civic for a city building.
     v["use"] = json!(b.land_use.label());
+    // [r18-jobs] growing in place while it trades
+    v["extension"] = b.extension.map_or(Value::Null, |x| json!({ "active": x.active, "floors": x.floors, "started_day": x.started_tick / 1440 + 1, "done_day": x.done_tick / 1440 + 1, "done_total": x.done_total }));
     // [tenants] the businesses renting units here, the units, and the building a tenant rents in
     v["tenants"] = w
         .tenants_of(id)

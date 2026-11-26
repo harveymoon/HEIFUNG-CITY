@@ -225,6 +225,10 @@ impl World {
         if self.island_move(hid, income) {
             return;
         }
+        // [r18-jobs] A long way from work: somewhere nearer.
+        if self.commute_home_move(hid, income) {
+            return;
+        }
         // The comfortable move up a tier.
         if money > 300.0 && self.rng.random::<f32>() < 0.2 {
             let ct = self.buildings[home].tier;
@@ -262,6 +266,13 @@ impl World {
 
     /// [ferry-islands] `choose_home` among the homes `keep` lets through.
     pub(in crate::world) fn choose_home_where(&mut self, income: f32, cheaper_than: Option<(BuildingId, f32)>, family: bool, keep: &dyn Fn(&World, BuildingId) -> bool) -> Option<BuildingId> {
+        self.choose_home_near(income, cheaper_than, family, None, keep)
+    }
+
+    /// [r18-jobs] `choose_home_where` for a household working at `near`:
+    /// of the homes of the best tier it can afford, one of the nearest
+    /// (a sixth of them, four at least) rather than any.
+    pub(in crate::world) fn choose_home_near(&mut self, income: f32, cheaper_than: Option<(BuildingId, f32)>, family: bool, near: Option<Vec2>, keep: &dyn Fn(&World, BuildingId) -> bool) -> Option<BuildingId> {
         // [stories] Rent as the household will feel it: net of a district's
         // rent support.
         let any_policy = self.any_district_policy();
@@ -278,6 +289,15 @@ impl World {
         if let Some(best) = comfortable.iter().map(|(_, t)| *t).max() {
             let choices: Vec<BuildingId> = comfortable.iter().filter(|(_, t)| *t == best).map(|(id, _)| *id).collect();
             let choices = if family { self.family_homes(choices) } else { choices };
+            let choices = match near {
+                Some(p) if choices.len() > 4 => {
+                    let mut by: Vec<(f32, BuildingId)> = choices.iter().map(|b| (self.job_spot(*b).map_or(f32::MAX, |s| s.distance(p)), *b)).collect();
+                    by.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                    by.truncate((by.len() / 6).max(4));
+                    by.into_iter().map(|x| x.1).collect()
+                }
+                _ => choices,
+            };
             return choices.choose(&mut self.rng).copied();
         }
         candidates.iter().min_by(|a, b| a.2.total_cmp(&b.2)).map(|(id, _, _)| *id)

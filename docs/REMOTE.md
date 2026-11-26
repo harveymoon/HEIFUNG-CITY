@@ -804,6 +804,8 @@ mural on that building's street face now (`group`: a street-art crew id, default
 | `set_fare` | `route`, `fare` (0..20) |
 | `problems` | `route`: what keeps the line from running or is worth a warning, each `{kind, leg, blocks, text}`; kinds `too_few_stops`, `no_road`, `long_way_round`, `no_buses`, `no_depot`, `depot_unreachable`, `fleet_short`, `depots_full`, `out_of_service` (`leg` i is stop i to the next) |
 | `check` | `points` [[x,y],...]: the problems a line through those stops would have, before it is built |
+| `health` | [r18-transit] `route` (omit: every line): how well it runs, `lines` [{route, name, grade good/fair/poor, stops, two_way, length_m, direct_m, span_m, round_trip_min, timed, buses (the most it runs), headway_min, wait_min, end_to_end {from, to, ride_min, drive_min, metres}, spacing_mean_m/min/max, homes, jobs (residents and workers within a walk of a stop), overlaps [{route, name, share}], retraced (share of a loop on streets it drives twice), riders_yesterday, suggestions [{kind, leg, text}]}]; kinds `add_buses`, `split`, `straighten`, `stuck`, `stops_close`, `gap`, `overlaps`, `retraces`, `slow_ride` (the Lines window's health block and row badge) |
+| `suggest` | [r18-transit] a line worth drawing: the k-th best (`k`, default 0) pair of busy places no bus or metro joins, `{from, to, commutes, metres, stops [[x,y],...]}`; `build: true` draws it as a two-way line with buses for a bus every 20 min and opens it for editing (`route`, `row`), as the Lines window's "Suggest a line" |
 | `remove_route` | `route` |
 | `rename` | `route`, `name` |
 | `recolour` (or `recolor`) | `route`, `color` (0..7, the line and its buses) |

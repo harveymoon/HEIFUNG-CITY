@@ -832,6 +832,8 @@ impl World {
         b.seed = seed;
         b.demolition = Some(old);
         b.construction = Some(Construction::new(Construction::days_for(b.floors, tier)));
+        // [r18-jobs] Any extension under way goes with the old building.
+        b.extension = None;
         b.recompute_capacity();
         b.update_rent(value);
         // The business that reopens in it: the same one only if it paid its
