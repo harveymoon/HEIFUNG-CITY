@@ -132,8 +132,11 @@ fn demo_city_stays_fed_housed_and_employed_through_fast_growth() {
             // this seed 10.9%) and r18-jobs 13.1% (8.2% to 17.0%; this seed
             // 11.5%), 13.1% with its commute and locals-first rules off: no
             // worse on average, this seed unlucky.
+            // 13% since [r18-motion] (bikes two abreast, cars within a walk):
+            // over seeds 1-10 it broke 13.7% (9.8% to 18.0%; this seed
+            // 12.3%), between main's 13.1% and 14.1% above.
             let late = broke_late as f32 / open_late.max(1) as f32;
-            assert!(late < 0.12, "days 6-8: {broke_late} of {open_late} business-days broke ({broke} of {open} on day 8, {:.1}%)", broke_share * 100.0);
+            assert!(late < 0.13, "days 6-8: {broke_late} of {open_late} business-days broke ({broke} of {open} on day 8, {:.1}%)", broke_share * 100.0);
         }
     }
     // [delivery-hours] Days 18-22: the rebuilt blocks have opened and

@@ -239,9 +239,9 @@ mod tests {
         c.activity = Activity::Traveling { to: None, purpose: crate::Purpose::Wander, path, idx: 2 };
         let (mid, h) = drawn_pose(&c, 0.5);
         // Halfway along the ride (18 m, a little less round the rounded
-        // corner): about 8.6 m along the first leg.
-        assert!(mid.y.abs() < 0.01 && (8.0..9.0).contains(&mid.x), "{mid}");
-        assert!(h.abs() < 0.3, "facing along the first leg: {h}");
+        // corner): about 8.4 m along, just into the curve (from 7 m).
+        assert!(mid.y.abs() < 0.5 && (8.0..9.0).contains(&mid.x), "{mid}");
+        assert!(h > -0.05 && h < 0.7, "facing along the first leg, turning: {h}");
         let (late, h2) = drawn_pose(&c, 0.9);
         assert!((late.x - 10.0).abs() < 0.01 && late.y > 5.0, "{late}");
         assert!((h2 - std::f32::consts::FRAC_PI_2).abs() < 0.3, "facing along the second leg: {h2}");

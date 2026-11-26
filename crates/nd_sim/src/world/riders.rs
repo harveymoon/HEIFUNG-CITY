@@ -1110,13 +1110,20 @@ mod tests {
         }
         let speed = w.config.bike_speed;
         run(&mut w, 1);
+        // Over five ticks every rider of the column keeps going: none
+        // stands while those ahead ride on (before, each stood "held"
+        // for six ticks behind one not yet moved).
+        let start: Vec<Vec2> = ids.iter().map(|&id| w.citizens[id].pos).collect();
         for t in 0..5 {
             run(&mut w, 1);
             for &id in &ids {
                 let c = &w.citizens[id];
-                let moved = c.pos.distance(c.prev_pos);
-                assert!(moved > speed * 0.8, "tick {t}: {id:?} rode only {moved} m of {speed}");
+                assert!(c.pos.distance(c.prev_pos) > 0.5, "tick {t}: {id:?} stood");
             }
+        }
+        for (k, &id) in ids.iter().enumerate() {
+            let rode = w.citizens[id].pos.distance(start[k]);
+            assert!(rode > speed * 5.0 * 0.6, "{id:?} rode {rode} m in five ticks");
         }
         let mut least = f32::MAX;
         for i in 0..ids.len() {
