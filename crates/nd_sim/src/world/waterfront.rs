@@ -19,7 +19,7 @@
 //! morning, home in the afternoon, their berths empty while they are out.
 
 use super::*;
-use crate::ports::{Port, PortKind, Ship, ShipKind};
+use crate::ports::{PortKind, ShipKind};
 
 /// Daily fee for a small boat's berth, and a yacht's at a large marina.
 pub const BERTH_FEE: f32 = 20.0;
@@ -28,8 +28,6 @@ pub const YACHT_FEE: f32 = 32.0;
 pub const MARINA_CATCHMENT: f32 = 1500.0;
 /// The float a new operator starts with: boats and nets to buy.
 pub const OPERATOR_FLOAT: f32 = 1500.0;
-/// Marina boats out on the water at once, all docks together.
-pub const MAX_BOATS: usize = 24;
 /// Land value a marina lends the streets around: (radius, lift).
 pub fn marina_lift(kind: PortKind) -> (f32, f32) {
     match kind {
@@ -49,12 +47,7 @@ pub fn boat_dwell(kind: ShipKind) -> u32 {
     }
 }
 
-use crate::hash::mix2 as hash;
 
-fn rotate(v: Vec2, a: f32) -> Vec2 {
-    let (s, c) = a.sin_cos();
-    Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
-}
 
 impl World {
     /// Put an operator on a dock: a fresh business of the dock's kind with
@@ -84,13 +77,6 @@ impl World {
                 self.lease_dock(b, kind, true);
             }
         }
-        // Rich households and where they live, in id order.
-        let rich: Vec<(crate::citizens::HouseholdId, Vec2)> = self
-            .households
-            .iter()
-            .filter(|(h, _)| self.household_class(*h) == Tier::High)
-            .filter_map(|(h, hh)| hh.home.and_then(|b| self.building_lot(b)).map(|l| (h, l.center)))
-            .collect();
         let mut fees_total = 0.0;
         // [pt-visual] Each billionaire keeps a superyacht at the large
         // marina nearest home (fictional people: the town's own elite).
@@ -106,8 +92,9 @@ impl World {
                 }
             }
         }
+        let owners_all = self.marina_owners();
         let mut moored: Vec<(BuildingId, crate::ports::Moored)> = Vec::new();
-        for (b, kind, at) in docks {
+        for (b, kind, _) in docks {
             if !kind.is_marina() || self.buildings.get(b).and_then(|x| x.business.as_ref()).is_none_or(|z| z.closed) {
                 if kind.is_marina() {
                     moored.push((b, crate::ports::Moored::default()));
@@ -115,17 +102,10 @@ impl World {
                 continue;
             }
             let berths = kind.berths() as usize;
-            // Owners near the water keep a small boat here; a large marina
-            // also draws yachts from the rich anywhere in town.
-            let mut near: Vec<(f32, crate::citizens::HouseholdId)> = rich.iter().map(|(h, p)| (p.distance(at), *h)).filter(|(d, _)| *d <= MARINA_CATCHMENT).collect();
-            near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            let mut owners: Vec<(crate::citizens::HouseholdId, f32)> = near.into_iter().take(berths).map(|(_, h)| (h, BERTH_FEE)).collect();
-            if kind == PortKind::MarinaLarge {
-                let yachts = (rich.len() / 12).min(berths.saturating_sub(owners.len()));
-                let mut far: Vec<crate::citizens::HouseholdId> = rich.iter().map(|(h, _)| *h).filter(|h| !owners.iter().any(|o| o.0 == *h)).collect();
-                far.sort_by_key(|h| hash(slotmap::Key::data(h).as_ffi(), slotmap::Key::data(&b).as_ffi()));
-                owners.extend(far.into_iter().take(yachts).map(|h| (h, YACHT_FEE)));
-            }
+            // [r18-water] Owners near the water keep a small boat here; a
+            // large marina also draws yachts from the rich anywhere in town
+            // (`World::marina_owners`, shared with the private boats).
+            let owners: Vec<(crate::citizens::HouseholdId, f32)> = owners_all.iter().find(|(x, _)| *x == b).map(|(_, o)| o.clone()).unwrap_or_default();
             moored.push((b, crate::ports::Moored { berths_let: owners.len().min(berths) as u16, superyachts: supers.get(&b).copied().unwrap_or(0) }));
             let mut fees = 0.0;
             let to = self.business_account(b).unwrap_or(Account::Outside);
@@ -147,107 +127,17 @@ impl World {
         }
     }
 
-    /// Every ten minutes: pleasure boats go out by day, a few from each
-    /// marina, never more than its berths.
+    /// Every ten minutes: the boats out on the water counted. [r18-water]
+    /// The marinas' pleasure boats are the residents' own now
+    /// (`world/boats.rs`), out on trips of their owners'; a marina no
+    /// longer sends out nameless sailing boats and yachts of its own.
     pub(super) fn step_boats(&mut self) {
         let tick = self.clock.tick;
-        if tick % 10 != 6 || self.ports.ports.is_empty() {
+        if tick % 10 != 6 {
             return;
         }
-        let hour = self.clock.hour();
-        let docks: Vec<(BuildingId, Port)> = self
-            .ports
-            .ports
-            .values()
-            .filter(|p| p.kind.is_marina() && p.works())
-            .filter_map(|p| p.building.map(|b| (b, p.clone())))
-            .filter(|(b, _)| self.buildings.get(*b).is_some_and(|x| x.operating() && x.business.as_ref().is_some_and(|z| !z.closed)))
-            .collect();
-        let boats = |w: &World| w.ports.ships.values().filter(|s| matches!(s.kind, ShipKind::Yacht | ShipKind::Sailboat)).count();
         // [fishing] Trawlers at sea count too.
-        self.scene.boats_out = (boats(self) + self.fishing.fleets.values().map(|f| f.at_sea()).sum::<usize>()) as u32;
-        for (b, port) in docks {
-            if boats(self) >= MAX_BOATS {
-                break;
-            }
-            let out = self.ports.ships.values().filter(|s| s.port == b).count() as u32;
-            let (window, most) = (9..18, port.kind.berths().div_ceil(4));
-            if !window.contains(&hour) || out >= most {
-                continue;
-            }
-            let h = hash(slotmap::Key::data(&b).as_ffi(), tick);
-            if h % 3 != 0 {
-                continue;
-            }
-            let kind = if port.kind == PortKind::MarinaLarge && h % 5 < 2 {
-                ShipKind::Yacht
-            } else {
-                ShipKind::Sailboat
-            };
-            let range = match kind {
-                ShipKind::FishingBoat => (250.0, 700.0),
-                ShipKind::Yacht => (200.0, 600.0),
-                _ => (80.0, 300.0),
-            };
-            let Some(out_leg) = self.boat_path(&port, h >> 3, range) else { continue };
-            let berth_s = crate::geom::path_length(&out_leg);
-            let mut path = out_leg.clone();
-            path.extend(out_leg.iter().rev().skip(1).copied());
-            let mps = match kind {
-                ShipKind::FishingBoat => 4.0,
-                ShipKind::Yacht => 6.0,
-                _ => 3.0,
-            };
-            let speed = self.config.metres_per_tick(mps);
-            self.ports.ships.insert(Ship { kind, path, s: 0.0, prev_s: 0.0, speed, dwell: 5, port: b, to: None, cargo: Vec::new(), passengers: 0, docked: false, berth_s, color: (h % 6) as u8, remote: None, home: false, quay: None, boxes_in: 0, boxes_out: 0, cars: 0, riders: Vec::new() });
-        }
-    }
-
-    /// A boat's way out from the berth onto open water, `range` metres
-    /// long at most, keeping clear of the banks: tried along a few
-    /// headings (out from the shore, then along a river). `None` when the
-    /// water is too cramped.
-    pub(super) fn boat_path(&self, port: &Port, h: u64, range: (f32, f32)) -> Option<Vec<Vec2>> {
-        let land = &self.landscape;
-        let start = port.berth;
-        let len = range.0 + (h % 1000) as f32 / 1000.0 * (range.1 - range.0);
-        let wet = |p: Vec2, dir: Vec2| {
-            let side = Vec2::new(-dir.y, dir.x) * 5.0;
-            land.is_water(p) && land.is_water(p + side) && land.is_water(p - side)
-        };
-        let flip = if (h >> 11) % 2 == 0 { 1.0 } else { -1.0 };
-        let headings = [0.0, 0.45 * flip, -0.45 * flip, 0.9 * flip, -0.9 * flip, 1.35 * flip, -1.35 * flip];
-        for (k, a) in headings.iter().enumerate() {
-            let dir = rotate(port.seaward, *a + ((h >> (k * 3)) % 7) as f32 * 0.02);
-            let step = 12.0;
-            let mut d = 0.0;
-            while d + step <= len && wet(start + dir * (d + step), dir) {
-                d += step;
-            }
-            if d < 36.0 {
-                continue;
-            }
-            let far = start + dir * d;
-            let mut pts = vec![start, start + dir * (d * 0.5), far];
-            // A dog-leg to one side when there is room: the trip is not a
-            // straight there and back.
-            let side = rotate(dir, std::f32::consts::FRAC_PI_2 * flip);
-            let off = (d * 0.35).min(120.0);
-            let mut ok = true;
-            let mut t = 0.0;
-            while t < off {
-                t += 10.0;
-                if !wet(far + side * t.min(off), side) {
-                    ok = false;
-                    break;
-                }
-            }
-            if ok && off >= 20.0 {
-                pts.push(far + side * off);
-            }
-            return Some(pts);
-        }
-        None
+        self.scene.boats_out = (self.boats.out() + self.fishing.fleets.values().map(|f| f.at_sea()).sum::<usize>()) as u32;
     }
 }
 

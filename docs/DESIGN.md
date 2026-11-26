@@ -597,11 +597,30 @@ Citizens are rendered from their simulated positions every frame.
   rich households, 32 a day) and has a clubhouse that is a place to go out. Marinas lift the
   land around them (+0.08 over 220 m, +0.14 over 320 m for a large one) and draw seafood
   restaurants. Fishing ports land fish (their own recipe; nuisance as fishing), draw gutting
-  sheds, fish-stick factories and fish markets. Boats are port ships, not saved: trawlers put
-  out between 04:00 and 07:00 (two thirds of the berths), fish for five hours and come home;
-  sailing boats and (large marinas) motor yachts go out 09:00-18:00, a quarter of the berths at
-  most, for a short loop on open water that keeps 5 m off the banks; 24 boats at most in all,
-  never counted against the freighters and ferries.
+  sheds, fish-stick factories and fish markets. Trawlers are the fishing fleets
+  (`world/fishing.rs`). [r18-water] A marina's boats are the residents' own (below).
+- **Private boats** (`nd_sim::boats`, `world/boats.rs`, [r18-water]). Saved in `World::boats`
+  (old saves start with none and fill on the first step). One boat on every marina berth let
+  (`World::marina_owners`, the households paying the berth fees; berths from
+  `boats::marina_layout`, which the dock drawing shares), and at their own small docks off
+  waterfront homes (`boats::home_berth`, a short jetty from `shore::plan_jetty`): every rich
+  household on the water, half the comfortable, one in six of the rest (a jet ski or a small
+  fishing boat), three a home at most. Kinds: runabout, sailing boat, jet ski, motor yacht (yacht
+  berths only), small fishing boat, each with a size, cruising speed and range. Kept in step at
+  midnight and when the marinas, restaurant piers or beaches change (`boats_key`). Every ten
+  minutes a boat at its berth may set out (`boat_outing_chance`: 2 trips a boat a day at
+  weekends, 0.7 on weekdays, peaking late morning, fewer in cloud, wind and cold, none in a storm,
+  below 3 °C or in a gale, none after 15:30; a rest of 90 minutes between trips; at most half a
+  marina's boats and 90 in town out at once). A trip has a purpose by kind (cruise, sail, fishing,
+  lunch at a restaurant pier, a swim at anchor off a beach, a visit to another marina, a jet ski
+  ride) and a way: out of the berth (backing out and round the pontoon's tip at a marina, bow out
+  from a home dock), then by the water router to the place, or a loop over open water clear of the
+  banks (tacks for a sail, weaves for a jet ski, a dog-leg at the far end); dead slow (2.2 m/s)
+  over its first 70 m, then at cruising speed; a stay, and home the same way, turning back in time
+  to be in by 17:40. All hash rolls, no world draws. The renderer draws every boat
+  (`render::boats`) and the marina's moored ones only where no resident's boat is
+  (`terrain::moored_boats`); boats are selectable like cars (`boat_select`, the inspector's boat
+  card, `boats` and `inspect {boat}` in the API).
 - **The shore** (`nd_sim::shore`, `world/shore.rs`, [waterfront]). *Waterfront lots*: where a
   street or path runs within 80 m (`zoning::SHORE_REACH`, from its corridor) of a river, lake or
   the sea, the land past the usual 60 m reach that runs down to the water (and borders the road's
@@ -2746,7 +2765,16 @@ trait MindProvider {
   normal (rivers' chop carried by their current, the sheet's UVs), depth from the depth prepass
   (else the shore distance in UV 2) for clear shallows, murky deeps and a lap of foam where water
   meets anything, the sky mirrored (zenith, horizon, glow band, sun glint) and at night neon-tinted
-  streaks broken by the ripples; ice stays flat. Low ground by the water is drawn darker (wet band).
+  streaks broken by the ripples; ice stays flat. [r18-water] Open water (the shore distance in UV 2
+  now runs out to 400 m; the far water counts as open sea) is choppier with distance from shore
+  (two short wave trains more, steeper waves, rougher chop, whitecaps on the wave crests where a
+  coarse noise says they break, all scaled by the wind), rivers and harbours stay calm; the night
+  smears weigh by the view angle (none looking straight down, where they had drawn spokes round
+  the point under the eye) and fade over open water, the sky's mirror is dimmer at night and the
+  lamps' highlights spread looking down; and every boat under way (ferries, freighters, trawlers,
+  private boats; the 48 nearest the camera, `render::boats::wakes`) leaves a wake in the shader:
+  the Kelvin wedge's arms with fine feathered lines and foam near the stern, transverse waves
+  inside, a churned wash astern, a bow wave, fading behind. Low ground by the water is drawn darker (wet band).
 - Ramps (`roads::is_ramp_spec`: one-way streets narrower than a highway): an end dropped on a
   highway gets a lead point `RAMP_LEAD` (40 m) before a merge or after a diverge, beside the
   carriageway (`roads::ease_ramp_ends`), so the ramp joins nearly tangent; the join is drawn as a

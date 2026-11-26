@@ -109,7 +109,7 @@ the replies back. So:
 Every example is the POST body; the reply always carries `"ok"`.
 
 **Other names.** Some commands answer to other names as well (`help` lists them under `aliases`):
-`add_interchange` (`interchange`); `airlift` (`chinook`); `audio` (`sound`); `building_notes` (`notes`); `cable` (`cable_car`, `gondola`, `cablecar`); `campus` (`university`); `city_name` (`city_identity`); `cleanup` (`clean_up`); `committee_meeting` (`meeting`); `connectivity` (`stranded`, `no_route`); `containers` (`boxes`); `corps` (`corp`, `megacorp`); `dirt_at` (`contamination_at`); `district` (`districts`); `estate` (`land_market`); `favourite` (`favorite`); `foot_wear` (`worn_paths`); `frame_stats` (`frames`); `get` (`dump`); `graphics` (`quality`); `grounds_junctions` (`park_junctions`); `heat_vision` (`heat`); `islands` (`ferry_islands`); `ledger` (`money`, `books`); `level_crossings` (`level_crossing`, `crossings`, `rail_crossings`); `lot_memory` (`what_stood_here`, `lot_history`); `megablock` (`megablocks`, `arcology`); `photo_mode` (`photo`); `pressure` (`pressures`); `pressure_where` (`show_where`); `replay` (`trip_replay`); `road_use` (`set_road`, `road_edit`); `roads` (`road_condition`, `road_budget`); `shore` (`waterfront`); `skyline` (`towers`, `height_limit`); `stadium_game` (`game_day`); `street_events` (`nights`); `subway` (`metro`); `talk` (`chat`); `taxes` (`tax`); `tiles` (`land_tiles`); `timetable` (`timetables`, `schedule`); `tolls` (`toll`); `tourism` (`tourists`); `tow_car` (`tow`, `boot`); `food_trucks` (`trucks`, `street_vendors`); `under_decks` (`undercroft`, `bays`); `walk_crossings` (`crossing_use`); `walk_networks` (`walknets`, `pedestrian_networks`); `widen_roundabout` (`widen_ring`); `yards` (`out_front`, `yard_props`); `zoom_to` (`zoom`).
+`add_interchange` (`interchange`); `airlift` (`chinook`); `audio` (`sound`); `building_notes` (`notes`); `cable` (`cable_car`, `gondola`, `cablecar`); `campus` (`university`); `city_name` (`city_identity`); `cleanup` (`clean_up`); `committee_meeting` (`meeting`); `connectivity` (`stranded`, `no_route`); `containers` (`boxes`); `corps` (`corp`, `megacorp`); `dirt_at` (`contamination_at`); `district` (`districts`); `estate` (`land_market`); `favourite` (`favorite`); `foot_wear` (`worn_paths`); `frame_stats` (`frames`); `get` (`dump`); `graphics` (`quality`); `grounds_junctions` (`park_junctions`); `heat_vision` (`heat`); `islands` (`ferry_islands`); `ledger` (`money`, `books`); `level_crossings` (`level_crossing`, `crossings`, `rail_crossings`); `lot_memory` (`what_stood_here`, `lot_history`); `megablock` (`megablocks`, `arcology`); `photo_mode` (`photo`); `pressure` (`pressures`); `pressure_where` (`show_where`); `replay` (`trip_replay`); `road_use` (`set_road`, `road_edit`); `roads` (`road_condition`, `road_budget`); `shore` (`waterfront`); `skyline` (`towers`, `height_limit`); `stadium_game` (`game_day`); `street_events` (`nights`); `subway` (`metro`); `talk` (`chat`); `taxes` (`tax`); `tiles` (`land_tiles`); `timetable` (`timetables`, `schedule`); `tolls` (`toll`); `tourism` (`tourists`); `tow_car` (`tow`, `boot`); `food_trucks` (`trucks`, `street_vendors`); `boats` (`private_boats`); `under_decks` (`undercroft`, `bays`); `walk_crossings` (`crossing_use`); `walk_networks` (`walknets`, `pedestrian_networks`); `widen_roundabout` (`widen_ring`); `yards` (`out_front`, `yard_props`); `zoom_to` (`zoom`).
 
 `help` is checked against the dispatcher by a unit test (`remote::dispatch_tests`): every command
 it runs is documented in `help` or named as an alias, and nothing else is. [r16-docs] And this file
@@ -2417,8 +2417,33 @@ A building's `inspect` (and `selected`) has `story`: `why` (why the business is 
 of its kind than the city needs, competitors, donations, an opening tonight), `struggling`,
 `wants_expand` (a thriving gallery: the hook for growing into a museum), `opened_by_pressure` (the
 pressure key when its kind is one a pressure opens), `donations`, `opening_now` {invited,
-visitors, donations}. Marina boats are port ships of kinds `Yacht` and `Sailboat` besides the
-freighters and ferries; trawlers are the fishing fleets below.
+visitors, donations}. [r18-water] A marina's boats are the residents' own (below, `boats`);
+trawlers are the fishing fleets below.
+
+### Private boats [r18-water]
+
+The residents keep boats: one on every marina berth let (the households paying its berth fees),
+and at their own small docks off waterfront homes (every rich household on the water, half the
+comfortable, a few of the rest; three a home at most). Kinds: runabout, sailing boat, jet ski,
+motor yacht (yacht berths only), small fishing boat. By day, more at weekends and in fine weather
+(none in a storm, below 3 °C or in a gale), owners take them out on trips: a cruise, a sail
+(tacking), fishing, lunch at a restaurant pier, a swim at anchor off a beach, a visit to another
+marina, a jet ski ride; out of the berth dead slow, then at cruising speed, a stay, and home the
+same way before 17:40 (the sun sets at 18:00). At most 90 out at once in town.
+
+`boats {list?, out?, limit?}` (also `private_boats`): `boats`, `at_marinas`, `at_home_docks`,
+`by_kind`, `out_now`, `most_out_today`, `trips_today`, `trips_yesterday`, `chance_per_round_now`
+(the chance a boat at its berth sets out in this ten-minute round), `places` (where trips go:
+`purpose` lunch / swim / visit, `name`, `at`), and `list` (`out: true` only those out; default
+limit 500), each as `inspect {boat: id}`: `id`, `name`, `kind` (runabout / sailboat / jet_ski /
+yacht / fishing_boat), `kind_label`, `length_m`, `title`, `doing`, `owner` {household, name,
+members}, `kept` {at (the marina or the home), name, mooring marina / home_dock, berth, text},
+`at`, `speed_knots`, `heading_deg` (compass, clockwise from north), `heading` (N, NE, ...),
+`out`, `trip` {purpose, purpose_label, to, place (a building: the restaurant, beach or marina),
+leg out / there / back, started, turns_home_by, length_m, along_m, stay_min_left, end},
+`trips_total`. `select {boat: id}`, `follow {boat: id}` and `camera {follow: {boat: id}}` pick
+and follow one as a car (the chase camera rides behind it; Walk view stands at the helm);
+`selected` gives the same detail.
 
 ### Fishing fleets [fishing]
 

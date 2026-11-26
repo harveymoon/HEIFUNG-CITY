@@ -89,6 +89,8 @@ mod cutaway;
 mod retaining;
 // [pt-visual] moored boats and beach boardwalks
 mod waterside;
+/// [r18-water] The residents' private boats and their home docks.
+mod boats;
 /// [look] Graphics quality, camera effects (SSAO, TAA, volumetric fog,
 /// reflections of the sky) and the frame-rate throttler.
 mod look;
@@ -304,7 +306,7 @@ pub(crate) fn lifts(sel: Selection) -> Lifts {
         Selection::Car(c) => Lifts { car: Some(c), ..Default::default() },
         Selection::Unit(u) => Lifts { unit: Some(u), ..Default::default() },
         // Outlined by their own gizmos or meshes, not lifted.
-        Selection::None | Selection::Building(_) | Selection::Parked(_) | Selection::Toll(_) | Selection::Bot(_) | Selection::Train(_) | Selection::Metro(_) | Selection::Road(_) | Selection::Ship(_) | Selection::Drone(_) | Selection::Rv(_) | Selection::Box(_) | Selection::FoodTruck(_) => Lifts::default(),
+        Selection::None | Selection::Building(_) | Selection::Parked(_) | Selection::Toll(_) | Selection::Bot(_) | Selection::Train(_) | Selection::Metro(_) | Selection::Road(_) | Selection::Ship(_) | Selection::Drone(_) | Selection::Rv(_) | Selection::Box(_) | Selection::FoodTruck(_) | Selection::Boat(_) => Lifts::default(),
     }
 }
 
@@ -548,6 +550,7 @@ impl Plugin for RenderPlugin {
         // orbit camera looks.
         app.add_systems(Update, sun_cascades_follow_camera);
         app.add_systems(Update, fishing::sync_trawlers.in_set(SimSet::Sync).after(sync_ships));
+        app.add_systems(Update, (boats::sync_private_boats.after(sync_ships), boats::sync_home_jetties.after(sync_landscape)).in_set(SimSet::Sync));
         // [berthing] The quay cranes working the freighters at the berth.
         app.add_systems(Update, landscape::sync_port_cranes.in_set(SimSet::Sync).after(sync_ships));
         // [r15-freight] Their booms, lowered over a freighter alongside, else raised.

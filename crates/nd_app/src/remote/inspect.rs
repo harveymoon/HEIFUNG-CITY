@@ -250,6 +250,11 @@ pub(super) fn inspect(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         }
         return Ok(json!({ "citizen": v }));
     }
+    if let Some(v) = field(cmd, "boat") {
+        // [r18-water] A resident's private boat.
+        let id = key_from::<nd_sim::boats::BoatId>(v)?;
+        return super::boats::boat_json(w, id, ctx.sim.frac()).map(|b| json!({ "boat": b })).ok_or_else(|| "no such boat".to_string());
+    }
     if let Some(v) = field(cmd, "box") {
         // [K34] A shipping container's life story.
         return Ok(json!({ "box": super::containers::box_json(w, super::containers::box_id(w, v)?) }));
@@ -408,6 +413,7 @@ pub(super) fn inspect(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         Selection::Drone(id) => Ok(drone_json(&ctx.sim.world, id)),
         Selection::Rv(seed) => Ok(rv_json(&ctx.sim.world, seed)),
         Selection::FoodTruck(id) => Ok(json!({ "food_truck": super::food_trucks::truck_json(&ctx.sim.world, id) })),
+        Selection::Boat(id) => Ok(json!({ "boat": super::boats::boat_json(&ctx.sim.world, id, ctx.sim.frac()) })),
         Selection::Box(id) => Ok(json!({ "box": super::containers::box_json(&ctx.sim.world, id) })),
         Selection::None => Err("inspect needs one of citizen, building, lot, car, bot, train, metro, toll, road, segment, route, gesture (an id), or a selection".into()),
     }
@@ -472,6 +478,7 @@ pub fn selected_detail(sim: &crate::sim::Sim, sel: Selection, route_sel: Option<
         Selection::Drone(id) => drone_json(w, id),
         Selection::Rv(seed) => rv_json(w, seed),
         Selection::FoodTruck(id) => super::food_trucks::truck_json(w, id),
+        Selection::Boat(id) => super::boats::boat_json(w, id, sim.frac()).unwrap_or(Value::Null),
         Selection::Box(id) => super::containers::box_json(w, id),
     };
     let bus_line = route_sel.and_then(|r| w.transit.routes.get(r).map(|route| {
@@ -577,6 +584,13 @@ pub(super) fn select(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     } else if let Some(v) = field(cmd, "box") {
         // [K34] A shipping container by its id or number.
         Selection::Box(super::containers::box_id(w, v)?)
+    } else if let Some(v) = field(cmd, "boat") {
+        // [r18-water] A resident's private boat, by its id (`boats`).
+        let id = key_from::<nd_sim::boats::BoatId>(v)?;
+        if !w.boats.boats.contains_key(id) {
+            return Err("no such boat".into());
+        }
+        Selection::Boat(id)
     } else if let Some(v) = field(cmd, "food_truck") {
         // [r14-foodtrucks] A food truck, by its id (`food_trucks`).
         let id = key_from::<nd_sim::food_trucks::TruckId>(v)?;

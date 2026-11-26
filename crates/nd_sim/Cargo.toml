@@ -25,5 +25,10 @@ profile = []
 name = "perf_probe"
 required-features = ["profile"]
 
+# [r18-water] The private boats on a saved city, with section timings.
+[[example]]
+name = "boats_probe"
+required-features = ["profile"]
+
 [dev-dependencies]
 nd_minds = { workspace = true }

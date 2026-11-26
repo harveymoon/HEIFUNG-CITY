@@ -17,6 +17,17 @@
 //!
 //! Frozen water (`uv_b.y`, or the ice's alpha) keeps its flat, still look.
 //! No texture is sampled: nothing repeats on a grid.
+//!
+//! [r18-water] Open water far from any shore (the sea, a wide lake; the
+//! far water past the map) is choppier: more and shorter waves, rougher,
+//! with whitecaps scattered over it, all the more in a wind; harbours,
+//! rivers and canals stay calm. The reflections are weighed by the view
+//! angle: looking straight down the water shows little of the sky and the
+//! neon smears fade out (they come with the grazing view, as on real
+//! water), and at night they are toned down. Every boat under way leaves
+//! a wake (`boats::wakes`, up to `MAX_WAKES` nearest the camera): the V of
+//! the Kelvin wedge with its feathered wave lines, the transverse waves
+//! inside it and a churned foam trail astern, fading with distance behind.
 
 use bevy::asset::uuid_handle;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -40,7 +51,7 @@ const WATER_SHADER_SRC: &str = r#"
 #import bevy_pbr::prepass_utils::prepass_depth
 #endif
 
-// x: seconds (wrapped), y: night 0..1, z: wave strength, w: unused.
+// x: seconds (wrapped), y: night 0..1, z: wave strength (wind), w: wakes.
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> water_clock: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> water_zenith: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> water_horizon: vec4<f32>;
@@ -49,6 +60,9 @@ const WATER_SHADER_SRC: &str = r#"
 // xyz: toward the sun or moon, w: daylight.
 @group(#{MATERIAL_BIND_GROUP}) @binding(104) var<uniform> water_sun: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(105) var<uniform> water_glare: vec4<f32>;
+// [r18-water] Two per boat under way: (x, z, dir x, dir z), (speed m/s,
+// length, beam, unused).
+@group(#{MATERIAL_BIND_GROUP}) @binding(106) var<uniform> water_wakes: array<vec4<f32>, 96>;
 
 fn wh(p: vec2<f32>) -> f32 {
     let q = vec2<u32>(vec2<i32>(p) + vec2<i32>(1048576));
@@ -74,23 +88,26 @@ fn vnoise(p: vec2<f32>) -> vec3<f32> {
     return vec3(v, du * vec2(b - a + k * u.y, c - a + k * u.x));
 }
 
-// The slope of the water surface (dh/dx, dh/dz) at p.
-fn water_slope(p: vec2<f32>, flow: vec2<f32>, t: f32, calm: f32) -> vec2<f32> {
+// The slope of the water surface (dh/dx, dh/dz) at p. `open` 0..1: how
+// far out on open water (choppier), 0 in a harbour or on a river.
+fn water_slope(p: vec2<f32>, flow: vec2<f32>, t: f32, calm: f32, open: f32) -> vec2<f32> {
     var g = vec2(0.0);
-    // Wind waves: a few trains of sines, each at its deep-water speed.
-    let dirs = array<vec2<f32>, 4>(vec2(0.8, 0.6), vec2(0.96, -0.28), vec2(0.34, 0.94), vec2(-0.55, 0.83));
-    let lens = array<f32, 4>(11.0, 6.3, 3.7, 2.1);
-    for (var i = 0; i < 4; i = i + 1) {
+    // Wind waves: a few trains of sines, each at its deep-water speed; out
+    // on open water higher, and two short trains more.
+    let dirs = array<vec2<f32>, 6>(vec2(0.8, 0.6), vec2(0.96, -0.28), vec2(0.34, 0.94), vec2(-0.55, 0.83), vec2(0.71, 0.71), vec2(0.99, 0.12));
+    let lens = array<f32, 6>(11.0, 6.3, 3.7, 2.1, 1.35, 0.85);
+    for (var i = 0; i < 6; i = i + 1) {
         let k = 6.2831853 / lens[i];
         let w = sqrt(9.81 * k);
-        let amp = lens[i] * 0.010 * calm;
+        let steep = select(1.0 + 0.9 * open, 2.4 * open, i >= 4);
+        let amp = lens[i] * 0.010 * calm * steep;
         g += dirs[i] * (amp * k * cos(dot(dirs[i], p) * k - w * t + f32(i) * 1.7));
     }
-    // Chop, carried by the current.
+    // Chop, carried by the current; rougher out on open water.
     let q = p - flow * t;
     let n1 = vnoise(q * 0.55 + vec2(t * 0.11, t * 0.07));
     let n2 = vnoise(q * 1.9 - vec2(t * 0.23, -t * 0.17));
-    g += n1.yz * 0.55 * 0.16 + n2.yz * 1.9 * 0.05;
+    g += n1.yz * 0.55 * 0.16 * (1.0 + 0.8 * open) + n2.yz * 1.9 * 0.05 * (1.0 + 1.6 * open * calm);
     // A river's ripples streak along its course.
     let speed = length(flow);
     if speed > 0.05 {
@@ -103,6 +120,71 @@ fn water_slope(p: vec2<f32>, flow: vec2<f32>, t: f32, calm: f32) -> vec2<f32> {
     return g;
 }
 
+// [r18-water] The wakes of the boats under way at p: (foam, slope x, slope z).
+fn wakes_at(p: vec2<f32>, t: f32) -> vec3<f32> {
+    var foam = 0.0;
+    var g = vec2(0.0);
+    let n = i32(water_clock.w);
+    for (var i = 0; i < n; i = i + 1) {
+        let a = water_wakes[2 * i];
+        let b = water_wakes[2 * i + 1];
+        let speed = b.x;
+        let len = b.y;
+        let beam = b.z;
+        let reach = clamp(speed * 9.0, 15.0, 180.0);
+        let rel = p - a.xy;
+        if dot(rel, rel) > (reach + len) * (reach + len) {
+            continue;
+        }
+        let dir = a.zw;
+        let side = vec2(-dir.y, dir.x);
+        // Metres astern of the stern, and out to the side.
+        let back = -dot(rel, dir) - len * 0.5;
+        let across = dot(rel, side);
+        let ax = abs(across);
+        if back < -len * 0.7 {
+            continue;
+        }
+        let age = clamp(back / reach, 0.0, 1.0);
+        let fade = (1.0 - age) * (1.0 - age);
+        let strength = clamp(speed / 7.0, 0.12, 1.0);
+        let bk = max(back, 0.0);
+        // The Kelvin wedge's arms, 19.5 degrees off the stern quarters,
+        // their wave lines feathered along them.
+        let arm_x = beam * 0.5 + bk * 0.354;
+        let d = ax - arm_x;
+        let wd = 0.45 + bk * 0.022;
+        let arm = exp(-d * d / (wd * wd)) * fade * smoothstep(-len * 0.7, -len * 0.3, back);
+        // Fine feathered wave lines along the arm (a metre or two apart),
+        // their foam only near the boat, broken by noise.
+        let k = 6.2831853 / clamp(0.4 + speed * 0.12, 1.0, 2.6);
+        let ph = (bk * 0.94 + ax * 0.34) * k - t * 2.6;
+        let brk = vnoise(p * 1.7 + dir * t).x;
+        let near_stern = exp(-bk / (6.0 + speed * 0.9));
+        foam += arm * strength * near_stern * (0.35 + 0.4 * (0.5 + 0.5 * sin(ph))) * (0.55 + 0.6 * brk);
+        g += side * sign(across) * arm * strength * cos(ph) * 0.35;
+        // The transverse waves inside the V.
+        if ax < arm_x && back > 0.0 {
+            let kt = 9.81 / max(speed * speed, 2.0);
+            g += dir * sin(bk * kt) * 0.16 * strength * fade * (1.0 - ax / max(arm_x, 0.1));
+        }
+        // The churned wash right astern: a turbulent strip of foam.
+        let ww = beam * 0.38 + bk * 0.04;
+        let tail = clamp(1.0 - back / (reach * 0.45), 0.0, 1.0);
+        let wash = exp(-across * across / (ww * ww)) * tail * tail * smoothstep(-len * 0.5, 0.0, back);
+        let nn = vnoise(p * 1.1 - dir * t * 1.4 + vec2(f32(i) * 7.1));
+        foam += wash * strength * (0.3 + 0.75 * nn.x);
+        g += nn.yz * wash * 0.12;
+        // The bow wave curling off either side of the stem.
+        let fwd = dot(rel, dir) - len * 0.5;
+        if fwd > -len * 0.35 && fwd < 2.0 {
+            let bw = exp(-(ax - beam * 0.55) * (ax - beam * 0.55) / 0.5);
+            foam += bw * strength * 0.5 * smoothstep(2.0, -len * 0.1, fwd);
+        }
+    }
+    return vec3(min(foam, 1.0), g);
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -111,7 +193,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let p = in.world_position.xz;
     let base = pbr_input.material.base_color;
     var flow = vec2(0.0);
-    var shore = -30.0;
+    // [r18-water] The far water (no shore distance) is the open sea.
+    var shore = -400.0;
     var frozen = base.a > 0.93;
 #ifdef VERTEX_UVS_B
     flow = in.uv;
@@ -134,11 +217,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 #endif
 
-    // The ripples, fading with distance so they never shimmer.
+    // [r18-water] How far out on open water: away from every shore and
+    // still (a river's or canal's current keeps it calm).
+    let open = smoothstep(35.0, 260.0, -shore) * (1.0 - smoothstep(0.05, 0.5, length(flow)));
+    // The ripples, fading with distance so they never shimmer (open water's
+    // further out: its waves are bigger); the wakes on top.
     var N = vec3(0.0, 1.0, 0.0);
+    var wake = vec3(0.0);
     if !frozen {
-        let fade = water_clock.z / (1.0 + dist / 220.0);
-        let g = water_slope(p, flow, t, 1.0) * fade;
+        let fade = 1.0 / (1.0 + dist / (220.0 + 380.0 * open));
+        var g = water_slope(p, flow, t, water_clock.z, open) * fade;
+        if water_clock.w > 0.5 && dist < 1400.0 {
+            wake = wakes_at(p, t);
+            g += wake.yz * (1.0 / (1.0 + dist / 400.0));
+        }
         N = normalize(vec3(-g.x, 1.0, -g.y));
     }
     pbr_input.N = N;
@@ -160,7 +252,38 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         foam = edge * (0.45 + 0.55 * lap) * smoothstep(0.25, 0.65, n + 0.3 * edge);
         rgb = mix(rgb, vec3(0.7, 0.75, 0.76), foam * 0.6);
         alpha = max(alpha, foam * 0.75);
+        // [r18-water] Whitecaps scattered over open water, more in a wind:
+        // short-lived flecks where two noises crest together.
+        let wind = clamp(water_clock.z - 0.6, 0.0, 1.0);
+        // On the crests of the wind waves (their height, not slope), where
+        // a slow, coarse noise says this patch is breaking; the foam torn
+        // into streaks by finer noise on rotated axes (no grid shows).
+        var h = 0.0;
+        let wd = array<vec2<f32>, 3>(vec2(0.8, 0.6), vec2(0.96, -0.28), vec2(0.34, 0.94));
+        let wl = array<f32, 3>(11.0, 6.3, 3.7);
+        for (var i = 0; i < 3; i = i + 1) {
+            let k = 6.2831853 / wl[i];
+            h += sin(dot(wd[i], p) * k - sqrt(9.81 * k) * t + f32(i) * 1.7) * (0.5 - 0.1 * f32(i));
+        }
+        let crest = smoothstep(0.45, 0.95, h);
+        let r1 = vec2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8);
+        let gate = smoothstep(0.6 - 0.1 * wind, 0.85, vnoise(r1 * 0.045 + vec2(t * 0.04, -t * 0.03)).x);
+        let r2 = vec2(p.x * 0.28 + p.y * 0.96, -p.x * 0.96 + p.y * 0.28);
+        let tear = vnoise(r2 * vec2(0.9, 2.6) + vec2(t * 0.35, 0.0)).x * 0.65 + vnoise(r1 * 3.3 - vec2(0.0, t * 0.5)).x * 0.35;
+        let cap = crest * gate * smoothstep(0.45, 0.8, tear) * open * (0.45 + 0.8 * wind) * (1.0 - smoothstep(300.0, 1100.0, dist));
+        // The wakes' foam.
+        let wf = wake.x * (1.0 - smoothstep(500.0, 1400.0, dist));
+        let white = clamp(cap + wf, 0.0, 1.0);
+        rgb = mix(rgb, vec3(0.82, 0.86, 0.88), white * 0.7);
+        alpha = max(alpha, white * 0.8);
+        foam = max(foam, white);
+        // Open water is less glassy.
+        pbr_input.material.perceptual_roughness = pbr_input.material.perceptual_roughness + 0.1 * open;
     }
+    // [r18-water] At night, looking down, the lamps' highlights spread and
+    // dim (a rougher sheen) rather than stand as hard mirrors.
+    let down = smoothstep(0.35, 0.9, V.y);
+    pbr_input.material.perceptual_roughness = pbr_input.material.perceptual_roughness + 0.14 * night * down;
     pbr_input.material.base_color = vec4(rgb, alpha);
     var color = apply_pbr_lighting(pbr_input);
 
@@ -172,7 +295,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     sky += water_glow.rgb * (1.0 - smoothstep(0.0, max(water_glow.w, 0.02), up));
     sky += water_glare.rgb * pow(max(dot(R, water_sun.xyz), 0.0), 220.0) * 4.0;
     let fres = 0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
-    var refl = sky * fres * select(0.5, 0.25, frozen);
+    // [r18-water] Toned down at night (the sky's glow mirrored less).
+    var refl = sky * fres * select(0.5, 0.25, frozen) * (1.0 - 0.35 * night);
     // At night, the city's neon smeared across the water: streaks toward
     // the eye, broken up by the ripples.
     if night > 0.02 && !frozen {
@@ -187,7 +311,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let hue = 0.5 + 0.5 * sin(a * 0.013 + 1.3);
         let neon = mix(vec3(1.0, 0.15, 0.6), vec3(0.1, 0.75, 1.0), hue);
         let near = 1.0 - smoothstep(250.0, 900.0, dist);
-        refl += mix(water_glow.rgb * 2.0, neon, 0.6) * streak * night * near * (0.2 + 0.8 * fres) * 0.4;
+        // [r18-water] By the view angle: a reflection is a grazing-angle
+        // thing. Looking straight down there are no smears (they were
+        // drawn as spokes round the point under the eye), at a low angle
+        // they shimmer as before; weaker over all.
+        // Far out on open water there is no city to mirror.
+        let graze = (1.0 - smoothstep(0.22, 0.62, V.y)) * (1.0 - 0.75 * open);
+        refl += mix(water_glow.rgb * 2.0, neon, 0.6) * streak * night * near * graze * mix(0.25, 1.0, fres) * 0.3;
     }
     color = vec4(color.rgb + refl * color.a, color.a);
     var out: FragmentOutput;
@@ -200,7 +330,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 /// the surface above.
 pub(super) type WaterMaterial = ExtendedMaterial<StandardMaterial, WaterSurface>;
 
-#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 pub(super) struct WaterSurface {
     /// x: seconds (wrapped); y: night 0..1; z: wave strength.
     #[uniform(100)]
@@ -217,6 +347,18 @@ pub(super) struct WaterSurface {
     pub sun: Vec4,
     #[uniform(105)]
     pub glare: Vec4,
+    /// [r18-water] The wakes: two vec4 per boat under way (see the shader).
+    #[uniform(106)]
+    pub wakes: [Vec4; MAX_WAKES * 2],
+}
+
+/// [r18-water] Boats whose wakes the water draws, the nearest the camera.
+pub(super) const MAX_WAKES: usize = 48;
+
+impl Default for WaterSurface {
+    fn default() -> Self {
+        Self { clock: Vec4::ZERO, zenith: Vec4::ZERO, horizon: Vec4::ZERO, glow: Vec4::ZERO, sun: Vec4::ZERO, glare: Vec4::ZERO, wakes: [Vec4::ZERO; MAX_WAKES * 2] }
+    }
 }
 
 impl MaterialExtension for WaterSurface {
@@ -258,13 +400,22 @@ impl WaterLook {
 }
 
 /// Every frame: the waves' clock, and the sky the water mirrors.
-pub(super) fn sync_water_look(time: Res<Time>, sky: Res<SkyLook>, look: Res<WaterLook>, mut materials: ResMut<Assets<WaterMaterial>>) {
+/// [r18-water] The wind's strength and the boats' wakes too.
+pub(super) fn sync_water_look(time: Res<Time>, sky: Res<SkyLook>, look: Res<WaterLook>, sim: Res<crate::sim::Sim>, cams: Query<&GlobalTransform, With<Camera3d>>, mut materials: ResMut<Assets<WaterMaterial>>) {
     let _t = crate::frame_stats::span("sync_water_look");
     let Some(h) = &look.mat else { return };
+    let eye = cams.iter().next().map_or(nd_sim::Vec2::ZERO, |g| nd_sim::Vec2::new(g.translation().x, g.translation().z));
+    let wakes = super::boats::wakes(&sim.world, sim.frac(), eye, MAX_WAKES);
     let Some(mut m) = materials.get_mut(h) else { return };
     let v3 = |c: [f32; 3], w: f32| Vec4::new(c[0], c[1], c[2], w);
     let e = &mut m.extension;
-    e.clock = Vec4::new(time.elapsed_secs_wrapped() % 3600.0, (1.0 - sky.daylight).clamp(0.0, 1.0), 1.0, 0.0);
+    // The waves stand higher in a wind (0.75 in a calm, 1.5 in a gale).
+    let wind = sim.world.weather.wind.clamp(0.0, 1.0);
+    for (i, k) in wakes.iter().enumerate() {
+        e.wakes[i * 2] = Vec4::new(k.at.x, k.at.y, k.dir.x, k.dir.y);
+        e.wakes[i * 2 + 1] = Vec4::new(k.speed, k.len, k.beam, 0.0);
+    }
+    e.clock = Vec4::new(time.elapsed_secs_wrapped() % 3600.0, (1.0 - sky.daylight).clamp(0.0, 1.0), 0.75 + 0.75 * wind, wakes.len() as f32);
     e.zenith = v3(sky.zenith, 0.0);
     e.horizon = v3(sky.horizon, 0.0);
     e.glow = v3(sky.glow, sky.glow_height);
