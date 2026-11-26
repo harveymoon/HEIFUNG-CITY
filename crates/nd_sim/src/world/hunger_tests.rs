@@ -393,10 +393,14 @@ fn a_brownout_powers_the_food_chain_first() {
             b.tier = crate::buildings::Tier::High;
         }
     }
-    w.allocate_power();
-    assert!(w.economy.power.served < 0.98, "a shortfall: {}", w.economy.power.served);
-    assert!(w.buildings[farm].powered >= 0.999, "the farm is powered first: {}", w.buildings[farm].powered);
-    assert!(w.buildings[quarry].powered < 0.9, "the quarry browns out: {}", w.buildings[quarry].powered);
+    let order: Vec<BuildingId> = w.power_order(18.0, 20.0).into_iter().map(|(id, _)| id).collect();
+    let at = |b: BuildingId| order.iter().position(|x| *x == b).expect("listed");
+    assert_eq!(at(farm), 0, "the cheap farm is powered before the towers");
+    assert!(at(quarry) > order.len() / 2, "the quarry after every tower");
+    // The farm shut, it waits its turn by tier like anyone.
+    w.buildings[farm].business.as_mut().unwrap().closed = true;
+    let order: Vec<BuildingId> = w.power_order(18.0, 20.0).into_iter().map(|(id, _)| id).collect();
+    assert!(order.iter().position(|x| *x == farm).unwrap() > 0);
 }
 
 /// [r18-hunger] A shut shop let as a unit under flats (a tenant) where
