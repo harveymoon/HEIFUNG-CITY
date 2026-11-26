@@ -12,7 +12,7 @@ fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
 }
 
 fn town() -> World {
-    World::new(WorldConfig { emergencies: false, society: false, half_extent: 1500.0, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() })
+    World::new(WorldConfig { emergencies: false, society: false, half_extent: 1500.0, commute_min_pop: 0, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() })
 }
 
 fn lot_near(w: &World, p: Vec2, lu: LandUse) -> LotId {

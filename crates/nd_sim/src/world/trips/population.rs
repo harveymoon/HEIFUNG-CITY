@@ -197,11 +197,11 @@ impl World {
         // [r18-jobs] The town's own jobless are hired first: newcomers take
         // only the jobs left over (the rest come on gig money and look
         // later), and none a mega-block holds for its residents.
-        let mut spare: i64 = if n > 0 {
+        let mut spare: i64 = if n > 0 && self.commute_counts() {
             let free: i64 = self.buildings.values().map(|b| b.free_jobs() as i64).sum();
             free - self.economy.unemployed as i64
         } else {
-            0
+            i64::MAX
         };
         let reserved = if n > 0 { self.megablock_reserved() } else { Default::default() };
         for _ in 0..n {
@@ -237,7 +237,7 @@ impl World {
             // others: those it does not suit look on the mainland (and take
             // the island home after all if there is nothing else).
             // [r18-jobs] Near the first job in the household, if any.
-            let near = people.iter().find_map(|p| p.2).and_then(|j| self.job_spot(j));
+            let near = people.iter().find_map(|p| p.2).and_then(|j| self.job_spot(j)).filter(|_| self.commute_counts());
             let home = self.choose_home_near(income, None, family, near, &|_, _| true);
             let home = match home {
                 Some(h) if !self.takes_island_home(&people, h) => self.choose_home_near(income, None, family, near, &|w, b| w.island_of(b).is_none()).or(Some(h)),
@@ -370,7 +370,7 @@ impl World {
             }
             // [r18-jobs] Near home first; not a job a mega-block holds for
             // its own (its residents had theirs above).
-            let near = self.citizens.get(id).and_then(|c| c.home).and_then(|h| self.job_spot(h));
+            let near = self.citizens.get(id).and_then(|c| c.home).and_then(|h| self.job_spot(h)).filter(|_| self.commute_counts());
             let Some(job) = self.pick_job_for(&[], near, Some(&reserved)) else { break };
             self.assign_job(id, job);
         }

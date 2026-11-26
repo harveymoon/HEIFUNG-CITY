@@ -752,7 +752,8 @@ Citizens are rendered from their simulated positions every frame.
   afford (a tier no worse) at half the distance (12% a day, settled 7 days). Locals
   first: newcomers take only the free jobs left over after the town's jobless (the rest
   arrive on gig money), and a mega-block's tenants hire only its residents while any of
-  them work outside (100 swap in a day). Busy firms grow in place: a shop or works with
+  them work outside (100 swap in a day). The commute rules and locals-first apply in a town of
+  1,000+ people (`WorldConfig::commute_min_pop`; in a hamlet everything is near). Busy firms grow in place: a shop or works with
   every post filled, open 5+ days and paying (its last three days took 5% more than it
   spent) while the town has jobless or wants more of its use (or it takes 30% more) adds
   a floor (works to 5 floors, shops to what the street allows or 3) over 2 days while it trades,

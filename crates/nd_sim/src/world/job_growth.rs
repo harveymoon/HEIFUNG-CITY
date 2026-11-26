@@ -77,6 +77,12 @@ pub struct JobGrowthStats {
 }
 
 impl World {
+    /// [r18-jobs] Is the town big enough for the commute to count
+    /// ([`WorldConfig::commute_min_pop`])?
+    pub(in crate::world) fn commute_counts(&self) -> bool {
+        self.citizens.len() as u32 >= self.config.commute_min_pop
+    }
+
     /// The middle of a building's lot.
     pub(in crate::world) fn job_spot(&self, b: BuildingId) -> Option<Vec2> {
         self.buildings.get(b).and_then(|x| self.lots.get(x.lot)).map(|l| l.center)
@@ -243,6 +249,10 @@ impl World {
     /// Up to a fortieth of the workforce a day (20 at least).
     pub(in crate::world) fn commute_job_moves(&mut self) {
         self.job_growth.job_moves_today = 0;
+        self.job_growth.home_moves_today = 0;
+        if !self.commute_counts() {
+            return;
+        }
         let day = self.clock.day() as u64;
         let reserved = self.megablock_reserved();
         // Free jobs: where, and the base wage.
@@ -321,6 +331,9 @@ impl World {
     pub(in crate::world) fn commute_home_move(&mut self, hid: HouseholdId, income: f32) -> bool {
         let Some(hh) = self.households.get(hid) else { return false };
         let Some(home) = hh.home else { return false };
+        if !self.commute_counts() {
+            return false;
+        }
         let today = self.clock.day();
         if today < hh.moved_day + MOVE_SETTLE_DAYS || unit(mix(hid.data().as_ffi() ^ 0xC0_3417, today)) >= MOVE_CHANCE {
             return false;

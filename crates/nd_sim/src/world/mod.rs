@@ -469,6 +469,10 @@ pub struct WorldConfig {
     /// Physics substeps per tick; keeps each car step near half a second.
     pub traffic_substeps: usize,
     pub immigration_interval: u64,
+    /// [r18-jobs] People before job and home choice weigh the commute and
+    /// the town's jobless are hired before newcomers (`world/job_growth.rs`):
+    /// in a hamlet everything is near and every newcomer is needed.
+    pub commute_min_pop: u32,
     pub development_interval: u64,
     /// Upper bound on buildings started per development interval.
     pub max_builds_per_interval: usize,
@@ -517,6 +521,7 @@ impl Default for WorldConfig {
             traffic_seconds_per_tick: 4.0,
             traffic_substeps: 8,
             immigration_interval: 30,
+            commute_min_pop: 1000,
             development_interval: 20,
             max_builds_per_interval: 2,
             emergencies: true,
