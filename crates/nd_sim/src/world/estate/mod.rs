@@ -62,6 +62,10 @@ impl World {
         self.foreclose_empty();
         self.densify();
         self.expand_firms();
+        // [r18-jobs] Busy firms short of room grow in place while they
+        // trade; workers far from work take nearer jobs.
+        self.extend_busy_firms();
+        self.commute_job_moves();
         // [land-assembly] Pits, oil fields, farms and car parks spread over
         // the plots behind them; [malls] a thriving mall grows into a mega-mall.
         self.assemble_sites();

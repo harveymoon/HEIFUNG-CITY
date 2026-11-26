@@ -97,6 +97,11 @@ mod insight_tests;
 mod memory;
 mod copy;
 mod develop;
+// [r18-jobs] extensions while trading, the commute in job and home choice, locals first
+mod job_growth;
+pub use job_growth::JobGrowthStats;
+#[cfg(test)]
+mod job_growth_tests;
 mod districts;
 // [stories] District stories' policies in the sim.
 mod stories;
@@ -1014,6 +1019,10 @@ pub struct World {
     /// (`crate::goods`, `world/goods.rs`). Old saves load with none.
     #[serde(default)]
     pub goods: crate::goods::GoodsBook,
+    /// [r18-jobs] Job-side growth's tallies (`world/job_growth.rs`). Old
+    /// saves load with zeros.
+    #[serde(default)]
+    pub job_growth: JobGrowthStats,
     /// [r14-builders] Each contractor's sites under way, rebuilt on the hour
     /// and when a job is let (`World::refresh_builder_sites`): where its
     /// crews go to work. Not saved.
@@ -1157,6 +1166,7 @@ impl World {
             talks: Default::default(),
             builders: Default::default(),
             goods: Default::default(),
+            job_growth: Default::default(),
             builder_sites: BTreeMap::new(),
         };
         w.landscape.set(Landscape::new(&w.config.landscape));

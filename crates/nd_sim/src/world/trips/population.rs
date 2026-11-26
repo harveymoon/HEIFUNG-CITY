@@ -25,7 +25,17 @@ impl World {
     /// goes hungry beside full warehouses. `taken` are jobs already promised
     /// to others in the same household. Ties are broken at random so the
     /// same firm is not always picked.
+    #[cfg(test)]
     pub(in crate::world) fn pick_job_except(&mut self, taken: &[BuildingId]) -> Option<BuildingId> {
+        self.pick_job_for(taken, None, None)
+    }
+
+    /// [r18-jobs] `pick_job_except` for someone living at `near`: a job's
+    /// score rises with the distance from home
+    /// ([`job_growth::COMMUTE_WEIGHT_PER_KM`]), so of the jobs going the
+    /// nearer ones are taken first. `reserved` jobs (a mega-block's, held
+    /// for its own residents) are passed over.
+    pub(in crate::world) fn pick_job_for(&mut self, taken: &[BuildingId], near: Option<Vec2>, reserved: Option<&std::collections::BTreeSet<BuildingId>>) -> Option<BuildingId> {
         // Upstream food businesses (farms, vats, mills) jump the queue only
         // while their output is short (under a day of it in stock): a farm
         // sitting on unsold grain needs no more hands.
@@ -53,13 +63,21 @@ impl World {
             // [sweep-sim] One people can walk to (a ferry terminal or a
             // station joined by a path) hires: its staff walk in too.
             .filter(|(id, b)| !((b.port.is_some() || b.rail.is_some()) && self.access_serves(*id) == Some(false)))
-            .map(|(id, b)| (b.staffing() - bonus(b), id))
+            .filter(|(id, _)| reserved.is_none_or(|r| !r.contains(id)))
+            .map(|(id, b)| {
+                let far = match (near, self.lots.get(b.lot)) {
+                    (Some(h), Some(l)) => h.distance(l.center) / 1000.0 * super::job_growth::COMMUTE_WEIGHT_PER_KM,
+                    _ => 0.0,
+                };
+                (b.staffing() - bonus(b) + far, id)
+            })
             .collect();
         let best = scored.iter().map(|(s, _)| *s).fold(f32::INFINITY, f32::min);
         let near_best: Vec<BuildingId> = scored.iter().filter(|(s, _)| *s <= best + 0.1).map(|(_, id)| *id).collect();
         near_best.choose(&mut self.rng).copied()
     }
 
+    #[cfg(test)]
     pub(in crate::world) fn pick_job(&mut self) -> Option<BuildingId> {
         self.pick_job_except(&[])
     }
@@ -176,6 +194,16 @@ impl World {
             return;
         }
         let n = self.arrivals(free_homes);
+        // [r18-jobs] The town's own jobless are hired first: newcomers take
+        // only the jobs left over (the rest come on gig money and look
+        // later), and none a mega-block holds for its residents.
+        let mut spare: i64 = if n > 0 {
+            let free: i64 = self.buildings.values().map(|b| b.free_jobs() as i64).sum();
+            free - self.economy.unemployed as i64
+        } else {
+            0
+        };
+        let reserved = if n > 0 { self.megablock_reserved() } else { Default::default() };
         for _ in 0..n {
             // Income first: a job for each adult if one is open, gig money
             // otherwise, pensions for the retired. Then a home they can
@@ -190,7 +218,13 @@ impl World {
                     LifeStage::Child => (None, 0.0),
                     LifeStage::Retiree => (None, PENSION),
                     LifeStage::Adult => {
-                        let job = self.pick_job_except(&taken);
+                        let job = if spare > 0 {
+                            spare -= 1;
+                            self.pick_job_for(&taken, None, Some(&reserved))
+                        } else {
+                            self.job_growth.newcomers_behind_locals_total += 1;
+                            None
+                        };
                         taken.extend(job);
                         (job, job.and_then(|j| self.buildings.get(j)).map(|b| b.wage() * skill).unwrap_or(GIG_INCOME * skill))
                     }
@@ -202,9 +236,11 @@ impl World {
             // [ferry-islands] An island home suits some households, not
             // others: those it does not suit look on the mainland (and take
             // the island home after all if there is nothing else).
-            let home = self.choose_home(income, None, family);
+            // [r18-jobs] Near the first job in the household, if any.
+            let near = people.iter().find_map(|p| p.2).and_then(|j| self.job_spot(j));
+            let home = self.choose_home_near(income, None, family, near, &|_, _| true);
             let home = match home {
-                Some(h) if !self.takes_island_home(&people, h) => self.choose_home_where(income, None, family, &|w, b| w.island_of(b).is_none()).or(Some(h)),
+                Some(h) if !self.takes_island_home(&people, h) => self.choose_home_near(income, None, family, near, &|w, b| w.island_of(b).is_none()).or(Some(h)),
                 h => h,
             };
             let Some(home) = home else {
@@ -320,6 +356,7 @@ impl World {
         // [r14-foodtrucks] Someone who runs a food truck has a job: the truck.
         let operators: std::collections::BTreeSet<CitizenId> = self.food_trucks.trucks.values().filter_map(|t| t.operator).collect();
         let jobless: Vec<CitizenId> = self.citizens.iter().filter(|(id, c)| c.work.is_none() && c.can_work() && !operators.contains(id)).map(|(id, _)| id).collect();
+        let reserved = self.megablock_reserved();
         for id in jobless {
             // [megablocks] Downstairs first, for those living in an arcology.
             if let Some(job) = self.megablock_job_for(id) {
@@ -331,7 +368,10 @@ impl World {
                 self.assign_job(id, job);
                 continue;
             }
-            let Some(job) = self.pick_job() else { break };
+            // [r18-jobs] Near home first; not a job a mega-block holds for
+            // its own (its residents had theirs above).
+            let near = self.citizens.get(id).and_then(|c| c.home).and_then(|h| self.job_spot(h));
+            let Some(job) = self.pick_job_for(&[], near, Some(&reserved)) else { break };
             self.assign_job(id, job);
         }
     }

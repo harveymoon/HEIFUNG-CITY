@@ -743,6 +743,21 @@ Citizens are rendered from their simulated positions every frame.
   best home they can afford (rent at most half their income) and are turned away if
   there is none. Three days of rent stress sends people looking for somewhere cheaper,
   or out of town once their savings are gone; the comfortable move up a tier.
+- **Job-side growth** [r18-jobs] (`world/job_growth.rs`): the commute counts. The job search
+  scores a job by staffing (the food chain first) plus 0.35 a km from home, so the nearer
+  of the jobs going are taken first; newcomers take a home among the nearest sixth of the
+  best tier they can afford to their job. Once a day up to a fortieth of the workforce
+  who live 0.8 km+ from work take a free job at half the distance or less paying 90%+ of
+  the wage; a household whose earners are 1 km+ from work moves to a free home it can
+  afford (a tier no worse) at half the distance (12% a day, settled 7 days). Locals
+  first: newcomers take only the free jobs left over after the town's jobless (the rest
+  arrive on gig money), and a mega-block's tenants hire only its residents while any of
+  them work outside (100 swap in a day). Busy firms grow in place: a shop or works with
+  every post filled, open 5+ days and paying (its last three days took 5% more than it
+  spent) while the town has jobless or wants more of its use (or it takes 30% more) adds
+  a floor (works to 5 floors, shops to what the street allows or 3) over 2 days while it trades,
+  paid from its money, then waits 6 days (`Building::extension`); a shop that would buy
+  next door to grow (closing to rebuild) adds a floor first.
 - **Resources and businesses**: fourteen resources (produce, grain, flour, baked goods,
   meat, dairy, groceries, parts, electronics, goods; crude, fuel, plastics, fish). Every non-residential building
   hosts a business with a recipe: farms, protein vats, dairies, mills, fabs and

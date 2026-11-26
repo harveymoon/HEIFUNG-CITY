@@ -60,7 +60,9 @@ pub const OFFICE_M2_PER_JOB: f32 = 18.0;
 /// Units let a day across the city's mega-blocks (on top of the streets').
 pub const LETS_PER_DAY: usize = 5;
 /// Residents working outside who take a free job inside, a day per block.
-pub const JOB_MOVES_PER_DAY: usize = 30;
+/// [r18-jobs] 30 -> 100: its jobs now wait for its residents (outsiders
+/// pass them over while any work outside), so they move in faster.
+pub const JOB_MOVES_PER_DAY: usize = 100;
 /// Chance a resident at home who fancies a park goes up to the sky garden
 /// instead of out.
 pub const GARDEN_CHANCE: f32 = 0.8;
