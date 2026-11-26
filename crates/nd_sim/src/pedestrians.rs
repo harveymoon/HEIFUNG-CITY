@@ -176,11 +176,15 @@ pub struct Rider {
     /// one waiting), 0 when not in one. Such a rider waits its turn
     /// longer before going round (`riders::QUEUE_PATIENCE`).
     pub queue: u16,
+    /// [r18-motion] 1 once the rider has gone round one stopped ahead: it
+    /// keeps to the other place abreast from then on (`riders::bike_slot`),
+    /// not cutting back in front of those it passed.
+    pub lane: u8,
 }
 
 impl Default for Rider {
     fn default() -> Self {
-        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0 }
+        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0 }
     }
 }
 
@@ -239,6 +243,10 @@ pub struct Pedestrians {
     /// [cyclists] Riders stopped at a light or for a walker this tick.
     #[serde(skip)]
     pub riders_waiting_now: u32,
+    /// [r18-motion] This tick, each rider held back by the following gap
+    /// and the rider it kept behind (for the motion probe and the card).
+    #[serde(skip)]
+    pub held_by: BTreeMap<CitizenId, CitizenId>,
     pub riders: BTreeMap<CitizenId, Rider>,
     /// Grid over the walk graph's crossings (their two ends), rebuilt with
     /// `crossings`, for a cyclist to find the ones ahead.
