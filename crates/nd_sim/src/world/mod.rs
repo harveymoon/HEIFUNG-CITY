@@ -122,6 +122,7 @@ use streams::Stream;
 mod floors_grid;
 // [interchange] The Road tool's Interchange preset: diamond interchanges.
 pub mod interchange;
+pub mod path_over;
 #[cfg(test)]
 mod interchange_tests;
 mod market;

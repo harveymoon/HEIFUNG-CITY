@@ -44,9 +44,22 @@ const RED_SALT: u64 = 0xb1cc;
 /// length and a little), metres.
 pub(super) const FOLLOW_GAP: f32 = 2.5;
 /// [r14-photofix] Ticks a rider waits behind the bike ahead before going
-/// round it (a long red is about this), and ticks it then rides on
-/// ignoring the gap.
-pub(super) const GAP_PATIENCE: u16 = 25;
+/// round it, and ticks it then rides on ignoring the gap. [r18-bikes] Not
+/// counted in a queue at a stop (`Rider::queue`), so shorter: 25 ticks (a
+/// long red) held every rider behind one stopped anywhere for 100 s.
+pub(super) const GAP_PATIENCE: u16 = 6;
+/// [r18-bikes] A queue longer than this (a ring of riders each queued
+/// behind the next, which would count up for good) is no queue: its riders
+/// go round as when held for no reason.
+const MAX_QUEUE: u16 = 120;
+/// [r18-bikes] Ticks a rider waits its turn in a queue at a stop before
+/// going round after all (a light that serves it, at last, is shorter;
+/// the queue's head may wait at a zebra or a light that never clears).
+const QUEUE_PATIENCE: u16 = 30;
+/// [r18-bikes] A rider waiting at a stop this long (a red no green
+/// follows, a zebra that never empties) heads no queue: those behind go
+/// round it, ticks (about three minutes).
+pub(super) const QUEUE_HEAD_TICKS: u64 = 45;
 const PASS_TICKS: u16 = 3;
 /// [r14-photofix] Riders within this of each other across the line are on
 /// the same line, metres.
@@ -54,6 +67,12 @@ const FOLLOW_LANE: f32 = 0.9;
 /// [r14-photofix] Closer than this ahead, a rider with a higher id is not
 /// waited for (`room_ahead`), metres.
 const NEAR: f32 = 1.5;
+/// [r18-bikes] A rider this far above (or below) the street is on a walk
+/// way's stairs, deck or tunnel, wheeling the bike among the walkers.
+const ON_WALKWAY: f32 = 0.3;
+/// [r18-bikes] How far from a slip road's junction with the streets its
+/// mouth reaches (`slip_mouth`), metres.
+const SLIP_MOUTH: f32 = 25.0;
 
 /// What a rider found ahead: stop `at` metres along the ride, waiting at
 /// crossing `cr`.
@@ -96,6 +115,25 @@ impl World {
             let (s0, s1) = self.roads.segment_points(s);
             let sd = (s1 - s0).normalize_or_zero();
             dir.dot(sd).abs() > 0.82 && crate::geom::project_on_segment(at, s0, s1).1.distance(at) < self.roads.segment(s).half_width() + 0.5
+        })
+    }
+
+    /// [r18-bikes] Is crossing `c` over a slip road (or other way for
+    /// traffic only) at its mouth, within `SLIP_MOUTH` of the junction it
+    /// meets the streets at? A rider riding along the street goes through
+    /// that junction as traffic, past the slip road's end. Harvey's flag 4:
+    /// the ring of footbridges over a slip road's last metres sent every
+    /// rider on the street by it past the stairs, back to their foot, up,
+    /// over the ring and down again behind, wheeling at a walk: 170 riders
+    /// queued there.
+    fn slip_mouth(&self, c: &crate::walk::Crossing) -> bool {
+        let Some(s) = self.roads.try_segment(c.segment) else { return false };
+        if s.walkable() || s.is_rail() {
+            return false;
+        }
+        [s.a, s.b].into_iter().any(|n| {
+            let node = self.roads.node(n);
+            node.pos.distance(c.mid) < SLIP_MOUTH && self.roads.streets_at(n).any(|o| self.roads.segment(o).walkable())
         })
     }
 
@@ -144,6 +182,9 @@ impl World {
                 continue;
             }
             if !c.closed || self.roads.try_segment(c.segment).is_none() {
+                continue;
+            }
+            if self.slip_mouth(c) {
                 continue;
             }
             let (s0, s1) = self.roads.segment_points(c.segment);
@@ -509,21 +550,43 @@ impl World {
     /// two and three riders on one exact point (photo report 2026-11-22,
     /// finding 2). Now they queue at a stop line a bike's length apart and
     /// leave it one after another.
-    pub(super) fn room_ahead(&self, id: CitizenId, pos: Vec2, target: Vec2, budget: f32, feet: &Feet) -> f32 {
+    ///
+    /// [r18-bikes] Only riders on the street (`ON_WALKWAY`):
+    /// Harvey's flag 4, a rider on the street under a footbridge waited
+    /// for one wheeling a bike up its stairs and over its deck, 6 m above,
+    /// whose own line ran the same way, and those on the stairs for the
+    /// ones under them: a queue of 170 riders stood behind them, moving
+    /// only when the patience ran out.
+    ///
+    /// [r18-bikes] Also the place in a queue at a stop the binding rider
+    /// ahead has (`Feet::bikes`; 0: it is not in one).
+    pub(super) fn room_ahead(&self, id: CitizenId, pos: Vec2, target: Vec2, budget: f32, feet: &Feet) -> (f32, u16) {
         let d = pos.distance(target);
         if d < 1e-3 || feet.bikes.is_empty() {
-            return budget;
+            return (budget, 0);
+        }
+        let my_level = self.citizens.get(id).map_or(0.0, |c| self.rider_level(c));
+        let my_seed = self.citizens.get(id).map_or(0, |c| c.seed);
+        // Wheeling the bike up a footbridge's stairs or over its deck (or
+        // through a walk tunnel) the rider is one of the walkers there,
+        // who keep no following gap: queued one behind another up a
+        // stairway, a rider stopped by another stopped by the first
+        // stood there for good (a ring of decks over a slip road held a
+        // hundred riders all morning).
+        if my_level.abs() > ON_WALKWAY {
+            return (budget, 0);
         }
         let dir = (target - pos) / d;
         let reach = budget + FOLLOW_GAP;
         let r = (reach / super::pedestrians::BIKE_CELL).ceil() as i32;
         let (cx, cy) = super::pedestrians::bike_cell(pos);
         let mut room = budget;
+        let mut queue = 0u16;
         for x in cx - r..=cx + r {
             for y in cy - r..=cy + r {
                 let Some(ids) = feet.bikes.get(&(x, y)) else { continue };
-                for &o in ids {
-                    if o == id {
+                for &(o, level, place) in ids {
+                    if o == id || level.abs() > ON_WALKWAY {
                         continue;
                     }
                     let Some(c) = self.citizens.get(o) else { continue };
@@ -545,11 +608,32 @@ impl World {
                     if Vec2::new(hc, hs).dot(dir) < 0.6 {
                         continue;
                     }
-                    room = room.min((along - FOLLOW_GAP).max(0.0));
+                    // [r18-bikes] On one point with a rider not waiting at
+                    // a stop (a stack at a stop line, leaving on the
+                    // green): each moves off at its own share of the pace,
+                    // so the stack strings out into a line in a tick or two.
+                    // Held a bike's length back each, a stack of thirty at
+                    // a light left it one a tick and never cleared.
+                    let here = if along < NEAR && place != 1 { budget * (0.25 + 0.6 * crate::hash::hash01(my_seed, 0, 0x57AC)) } else { (along - FOLLOW_GAP).max(0.0) };
+                    if here < room {
+                        room = here;
+                        queue = place;
+                    }
                 }
             }
         }
-        room
+        (room, queue)
+    }
+
+    /// [r18-bikes] The height a rider is at for the following gap: up a
+    /// footbridge's stairs or on its deck (above 0), down a walk tunnel
+    /// (below 0), else 0. Read from the walk nodes of the leg ridden, so
+    /// cheap enough for every rider every tick.
+    pub(super) fn rider_level(&self, c: &Citizen) -> f32 {
+        match &c.activity {
+            Activity::Traveling { path, idx, .. } if *idx > 0 && *idx < path.len() => self.walk.level_on_leg(path[*idx - 1], path[*idx], c.pos),
+            _ => 0.0,
+        }
     }
 
     pub(super) fn step_rider(&mut self, id: CitizenId, feet: &mut Feet) -> bool {
@@ -572,7 +656,7 @@ impl World {
         };
         let mut r = self.peds.riders.get(&id).copied().unwrap_or_else(|| {
             let (caution, hedonism) = driver_traits(seed);
-            Rider { waiting: None, ran: None, caution, hedonism, bridges: 0, held: 0 }
+            Rider { waiting: None, ran: None, caution, hedonism, bridges: 0, held: 0, queue: 0 }
         });
         let mut pos = self.citizens[id].pos;
         let mut heading = self.citizens[id].heading;
@@ -607,12 +691,27 @@ impl World {
         // rider goes round for `PASS_TICKS`, as cyclists do: with the gap
         // kept for good, a town's riders queued behind such a one and
         // starved.
+        // [r18-bikes] Behind a queue at a stop (a red light, a zebra:
+        // `Rider::queue`) the rider waits its turn (`QUEUE_PATIENCE`, two
+        // minutes); held up by a rider stopped for no such reason it goes
+        // round much sooner (`GAP_PATIENCE`). Every held rider counted toward going
+        // round, and every one that went round stacked onto the stop line
+        // (one point, one rider leaving it a tick), while a rider stopped
+        // anywhere held all behind it 25 ticks: over a day 61% of
+        // Harvey's riders stood at any moment, 95% of them behind another
+        // bike, and a bike trip took 145 minutes.
+        let patience = if r.queue > 0 { QUEUE_PATIENCE } else { GAP_PATIENCE };
+        r.queue = 0;
         if *idx < path.len() {
-            if r.held >= GAP_PATIENCE {
-                r.held = if r.held >= GAP_PATIENCE + PASS_TICKS { 0 } else { r.held + 1 };
+            if r.held >= patience {
+                r.held = if r.held >= patience + PASS_TICKS { 0 } else { r.held + 1 };
             } else {
-                let room = self.room_ahead(id, pos, path[*idx], budget, feet);
-                r.held = if room < budget * 0.5 { r.held + 1 } else { 0 };
+                let (room, place) = self.room_ahead(id, pos, path[*idx], budget, feet);
+                let blocked = room < budget * 0.5;
+                if blocked && place > 0 && place < MAX_QUEUE {
+                    r.queue = place;
+                }
+                r.held = if blocked { r.held + 1 } else { 0 };
                 budget = room;
             }
         }
@@ -683,6 +782,8 @@ impl World {
         if let Some(k) = rail_wait {
             self.note_rail_wait(k);
             feet.riders_waiting += 1;
+            // [r18-bikes] At the front of a queue at the level crossing.
+            r.queue = 1;
         }
         if stopped.is_some() {
             feet.riders_waiting += 1;
