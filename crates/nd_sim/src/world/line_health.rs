@@ -497,8 +497,8 @@ impl World {
     }
 
     /// [r18-transit] Draw suggestion `k` as a new two-way line with buses
-    /// for a bus every [`GOOD_HEADWAY`] (as many as one line runs). Its id,
-    /// or why not.
+    /// for a bus every [`GOOD_HEADWAY`] (as many as one line runs and the
+    /// depots have room for, one at least). Its id, or why not.
     pub fn build_suggested_line(&mut self, k: usize) -> Result<RouteId, String> {
         let s = self.suggest_bus_line(k).ok_or("no busy commute is left without a bus or metro")?;
         let id = self.add_bus_route();
@@ -516,7 +516,10 @@ impl World {
         let _ = self.set_bus_route_two_way(id, true);
         let secs = self.config.traffic_seconds_per_tick;
         let round = self.transit.routes.get(id).map_or(0.0, |r| r.loop_minutes(secs));
-        let buses = ((round / GOOD_HEADWAY).ceil() as u32).clamp(1, MAX_LINE_BUSES);
+        // As many as the depots have room for beside the other lines'.
+        self.set_route_buses(id, 0);
+        let (wanted, capacity) = self.fleet_balance();
+        let buses = ((round / GOOD_HEADWAY).ceil() as u32).min(capacity.saturating_sub(wanted)).clamp(1, MAX_LINE_BUSES);
         self.set_route_buses(id, buses as u8);
         Ok(id)
     }
