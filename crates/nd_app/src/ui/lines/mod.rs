@@ -14,6 +14,7 @@
 //! remote API's `bus {action: "line"}` reads the same.
 
 pub mod diagram;
+pub mod health;
 pub mod problems;
 pub mod timeline;
 
@@ -64,6 +65,8 @@ enum Act {
     Edit(RouteId),
     Finish,
     NewLine,
+    /// [r18-transit] Draw the suggested line (the k-th best) and edit it.
+    Suggest(usize),
     Slot(usize),
     Headway(MetroLineId, u32),
     DeleteMetro(MetroLineId),
@@ -158,6 +161,14 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
                     if ui.button("New bus line").on_hover_text("Start a line and edit it: click streets on the map for its stops").clicked() {
                         act = Some(Act::NewLine);
                     }
+                    // [r18-transit] A line between the two busiest places
+                    // no bus or metro joins.
+                    let k_id = egui::Id::new(("lines_suggest_k", p.sim.generation));
+                    let k: usize = ui.ctx().data(|d| d.get_temp(k_id)).unwrap_or(0);
+                    if ui.button("Suggest a line").on_hover_text("Draws a two-way line between the two busiest places that no bus or metro joins yet, with stops about 320 m apart and buses for one every 20 min. Edit it, or delete it; click again for the next suggestion.").clicked() {
+                        act = Some(Act::Suggest(k));
+                        ui.ctx().data_mut(|d| d.insert_temp(k_id, k + 1));
+                    }
                 }
             }
         });
@@ -186,8 +197,9 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
         let sel = p.tools.route_sel.filter(|r| w.transit.routes.contains_key(*r));
         if !w.transit.routes.is_empty() {
             section(ui, "BUS LINES");
-            header_row(ui, ["line", "stops", "buses", "today", "yday"]);
+            header_row(ui, ["line", "stops", "buses", "today", "yday", "every"]);
         }
+        let healths = health::cached(ui.ctx(), w, p.sim.generation);
         for (id, r) in &w.transit.routes {
             let probs = problems.get(&id).map_or(&[][..], |v| v.as_slice());
             let mark = if probs.iter().any(|p| p.blocks) { Some(WARN) } else if probs.iter().any(|p| !p.text.starts_with("night")) { Some(AMBER) } else { None };
@@ -196,19 +208,33 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
             let dimmed = editing.is_some_and(|e| e.route != id);
             let want = r.buses_at(w.clock.minute_of_day() as u32);
             let row = line_row(ui, line_color(r.color), &r.name, open, dimmed, mark, [format!("{}", r.stops.len()), format!("{out}/{want}"), format!("{}", r.riders_today), format!("{}", r.boardings_yesterday())]);
+            // [r18-transit] At a glance: a bus every so many minutes at the
+            // busiest hour, coloured by the line's health.
+            let row = match healths.get(&id) {
+                Some(h) => {
+                    let (text, col) = health::badge(h);
+                    let at = egui::pos2(row.rect.right() + 4.0, row.rect.center().y);
+                    ui.painter().text(at, egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(11.0), col);
+                    row.on_hover_text(health::summary(h))
+                }
+                None => row,
+            };
             if row.on_hover_text(if open { "Close this line" } else { "Open this line: its stops, buses and times" }).clicked() {
                 act = Some(Act::Pick(if open { None } else { Some(id) }));
             }
             if open {
                 egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 2, top: 4, bottom: 8 }).show(ui, |ui| {
                     bus_line(ui, p, id, probs, &mut act);
+                    if let Some(h) = healths.get(&id) {
+                        health::show(ui, h, editing.is_some_and(|e| e.route == id));
+                    }
                     day_section(ui, p, LineRef::Bus(id), &mut act);
                 });
             }
         }
         if !w.subway.lines.is_empty() {
             section(ui, "METRO LINES");
-            header_row(ui, ["line", "stations", "trains", "today", "yday"]);
+            header_row(ui, ["line", "stations", "trains", "today", "yday", ""]);
         }
         let msel = p.tools.metro_sel.filter(|l| w.subway.lines.contains_key(*l));
         for (id, l) in &w.subway.lines {
@@ -227,11 +253,16 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
         }
         // [r4-timetable] The railway's passenger trains and each ferry
         // terminal's boats, with their days and timetables too.
-        let other = other_open(ui.ctx());
+        // [r18-ferries] A selected ferry terminal's row opens by itself.
+        let picked = match *p.selection {
+            crate::tools::Selection::Building(b) if w.ports.kind_of(b).is_some_and(|k| k.is_ferry()) => Some(LineRef::Ferry(b)),
+            _ => None,
+        };
+        let other = other_open(ui.ctx()).or(picked);
         let lines = w.timetabled_lines();
         if lines.contains(&LineRef::Rail) {
             section(ui, "PASSENGER TRAINS");
-            header_row(ui, ["service", "stations", "trains", "today", "yday"]);
+            header_row(ui, ["service", "stations", "trains", "today", "yday", ""]);
             let open = other == Some(LineRef::Rail);
             let trains = w.rail.trains.values().filter(|t| t.kind == nd_sim::rail::TrainKind::Passenger).count();
             let row = line_row(ui, Color32::from_rgb(150, 200, 255), "Passenger trains", open, editing.is_some(), None, [format!("{}", w.rail.stats.stations), format!("{trains}"), format!("{}", w.rail.stats.riders_today), format!("{}", w.rail.timeline.totals(true).0)]);
@@ -249,7 +280,7 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
         let ferries: Vec<nd_sim::BuildingId> = lines.iter().filter_map(|l| if let LineRef::Ferry(b) = l { Some(*b) } else { None }).collect();
         if !ferries.is_empty() {
             section(ui, "FERRIES");
-            header_row(ui, ["terminal", "boats out", "sailings", "today", "yday"]);
+            header_row(ui, ["terminal", "boats out", "sailings", "today", "yday", ""]);
         }
         for b in ferries {
             let line = LineRef::Ferry(b);
@@ -263,7 +294,26 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
             }
             if open {
                 egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 2, top: 4, bottom: 8 }).show(ui, |ui| {
-                    hint(ui, "The terminal's boats take turns between its destinations, a headway apart; the timetable sets the headway and the hours. Riders turn up at the pier, so their wait is not timed.");
+                    hint(ui, "The terminal's boats take turns between its destinations, a headway apart; the timetable sets the headway and the hours. Enough waiting for a crossing call the next boat there; a crowd brings an extra sailing (paid for), an emergency unit a boat at once.");
+                    // [r18-ferries] The next boat on each crossing, knowing
+                    // called and extra sailings, and today's extras.
+                    let (_, net) = crate::ferry_select::net(w);
+                    let now = w.clock.tick;
+                    for i in w.line_infos(&net, b).iter().filter(|i| i.kind == nd_sim::world::ferry_routes::LineKind::Ferry && i.running) {
+                        let when = match i.next_departure {
+                            Some(t) if t <= now + 1 => "due now".to_string(),
+                            Some(t) if t / 1440 != now / 1440 => format!("tomorrow {}", super::fmt::hhmm(t)),
+                            Some(t) => super::fmt::hhmm(t),
+                            None => "none soon".to_string(),
+                        };
+                        let why = if i.next_why == nd_sim::world::ferry_routes::Sailing::Turn { String::new() } else { format!(" ({})", i.next_why.label()) };
+                        let cars = if i.cars_waiting > 0 { format!(", {} car{} in the lanes", i.cars_waiting, super::fmt::s(i.cars_waiting)) } else { String::new() };
+                        ui.label(egui::RichText::new(format!("to {}: next boat {when}{why}  ·  {} waiting{cars}", i.end_name, i.waiting)).small());
+                    }
+                    let extra = w.ports.port_of(b).map_or(0, |p| p.extra_today);
+                    if extra > 0 {
+                        hint(ui, &format!("{extra} extra sailing{} today, {:.0} each", super::fmt::s(extra), nd_sim::world::timetables::FERRY_RUN_COST));
+                    }
                     day_section(ui, p, line, &mut act);
                 });
             }
@@ -277,7 +327,7 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
 }
 
 /// The column heads over the list.
-fn header_row(ui: &mut egui::Ui, heads: [&str; 5]) {
+fn header_row(ui: &mut egui::Ui, heads: [&str; 6]) {
     ui.horizontal(|ui| {
         ui.add_space(18.0);
         ui.add_sized([150.0, 14.0], egui::Label::new(egui::RichText::new(heads[0]).small().weak()));
@@ -689,6 +739,13 @@ fn apply(p: &mut UiCtx, act: Option<Act>) {
             let r = w.add_bus_route();
             crate::tools::line_edit::start_new(p.tools, r);
         }
+        Act::Suggest(k) => match w.suggest_bus_line(k).map(|s| (s.commutes, s.metres)).ok_or_else(|| "No busy commute is left without a bus or metro.".to_string()).and_then(|x| w.build_suggested_line(k).map(|r| (r, x))) {
+            Ok((r, (commutes, metres))) => {
+                crate::tools::line_edit::start(p.tools, r);
+                p.flags.message = format!("Suggested: {} ({:.1} km, about {commutes} commutes a day with no transit now). Edit it, or delete it if it is not for you.", w.transit.routes[r].name, metres / 1000.0);
+            }
+            Err(e) => p.flags.message = e,
+        },
         Act::Slot(i) => {
             if let Some(e) = p.tools.line_edit.as_mut() {
                 e.toggle_slot(i);

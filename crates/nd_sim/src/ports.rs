@@ -359,6 +359,10 @@ pub struct Port {
     /// [r4-timetable] A ferry terminal's day hour by hour.
     #[serde(default)]
     pub timeline: Timeline,
+    /// [r18-ferries] Sailings today sent before their headway was up (paid
+    /// for as they go, `FERRY_RUN_COST` each, so not again at midnight).
+    #[serde(default)]
+    pub extra_today: u32,
 }
 
 /// [pt-visual] See [`Port::moored`].
@@ -487,7 +491,7 @@ impl Port {
         let root = shore.point - seaward * (back + 1.0);
         let tip = shore.point + seaward * reach;
         let berth = shore.point + seaward * (reach + if matches!(kind, PortKind::ShippingPort | PortKind::FishingPortLarge) { 9.0 } else { 5.0 }).min(if w.width.is_finite() { w.width * 0.5 } else { f32::MAX });
-        let port = Port { kind, center, along, seaward, pier: [root, tip], berth, water: w.kind, building: None, lot: None, road_connected: false, walk_connected: false, reaches_elsewhere: false, last_sailing: 0, remote: Vec::new(), sailings: 0, stub: None, moored: None, timetable: None, timeline: Timeline::default() };
+        let port = Port { kind, center, along, seaward, pier: [root, tip], berth, water: w.kind, building: None, lot: None, road_connected: false, walk_connected: false, reaches_elsewhere: false, last_sailing: 0, remote: Vec::new(), sailings: 0, stub: None, moored: None, timetable: None, timeline: Timeline::default(), extra_today: 0 };
         for c in port.corners().iter().chain(std::iter::once(&center)) {
             if land.is_water(*c) {
                 return Err("the shore is too ragged here: part of the dock would stand in the water".into());
@@ -825,6 +829,28 @@ pub struct PortStats {
     /// [ferry-islands] Mainlanders who gave up a job on an island today.
     #[serde(default)]
     pub island_jobs_quit_today: u32,
+    /// [r18-ferries] Residents' own cars and emergency units carried
+    /// across by the car ferries today (in `cars_ferried_today` too).
+    #[serde(default)]
+    pub resident_cars_ferried_today: u32,
+    #[serde(default)]
+    pub units_ferried_today: u32,
+    /// [r18-ferries] Most vehicles in the lanes at once today, and the
+    /// minutes the vehicles driven aboard today had waited, all told.
+    #[serde(default)]
+    pub car_queue_peak_today: u32,
+    #[serde(default)]
+    pub car_wait_min_today: u32,
+    /// [r18-ferries] Sailings sent before their headway was up (a crowded
+    /// pier, the last sweep, an emergency) today, and what they cost.
+    #[serde(default)]
+    pub extra_sailings_today: u32,
+    #[serde(default)]
+    pub extra_sailing_cost_today: f32,
+    /// [r18-ferries] Residents who changed boats on the way (a second
+    /// crossing in one trip) today.
+    #[serde(default)]
+    pub changes_today: u32,
 }
 
 /// Every dock and the ships on the water.
@@ -883,6 +909,77 @@ pub struct Ports {
     /// has gone (so it is said once a night).
     #[serde(skip)]
     pub missed: std::collections::BTreeSet<crate::citizens::CitizenId>,
+    /// [r18-ferries] Vehicles in the marshalling lanes of a terminal for
+    /// the car ferry across, and those on its deck now (`aboard`):
+    /// residents' own cars and emergency units. Lorries for the islands
+    /// wait in `ferry_freight`.
+    #[serde(default)]
+    pub car_queue: Vec<QueuedCar>,
+    /// [r18-ferries] Residents driving to a terminal to take their car
+    /// across: at the ramp the car joins `car_queue`.
+    #[serde(default)]
+    pub car_bound: Vec<CarBound>,
+    /// [r18-ferries] Emergency units driving to a terminal for the car
+    /// ferry across (to a call on an island, back from one, or with a
+    /// patient for the hospital over the water).
+    #[serde(default)]
+    pub ramp_units: Vec<RampUnit>,
+}
+
+/// [r18-ferries] Who is in a car ferry's queue (or on its deck).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Crossing {
+    /// A resident with their own car (`citizen` sits in it).
+    Resident { citizen: crate::citizens::CitizenId, car: crate::vehicle::VehicleId },
+    /// An emergency unit, for `dest` on the far side, lights on (`siren`)
+    /// or not.
+    Unit { unit: crate::services::UnitId, dest: (crate::roads::SegmentId, Vec2), siren: bool },
+}
+
+/// [r18-ferries] A vehicle at terminal `at` for the car ferry to `to`,
+/// in the lanes since `since`; `aboard` once it has driven onto a deck
+/// (the boat itself, `ship`, is not saved: a vehicle aboard when the city
+/// is loaded drives off at `to`).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct QueuedCar {
+    pub at: BuildingId,
+    pub to: BuildingId,
+    pub since: u64,
+    pub who: Crossing,
+    #[serde(default)]
+    pub aboard: bool,
+    #[serde(skip)]
+    pub ship: Option<ShipId>,
+}
+
+impl QueuedCar {
+    pub fn is_unit(&self) -> bool {
+        matches!(self.who, Crossing::Unit { .. })
+    }
+}
+
+/// [r18-ferries] A resident driving to terminal `board` to take the car
+/// ferry to `alight`, then on to `target`.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct CarBound {
+    pub citizen: crate::citizens::CitizenId,
+    pub board: BuildingId,
+    pub alight: BuildingId,
+    pub target: BuildingId,
+    pub purpose: crate::citizens::Purpose,
+    pub since: u64,
+}
+
+/// [r18-ferries] An emergency unit driving to terminal `board` for the car
+/// ferry to `alight`, then on to `dest`.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct RampUnit {
+    pub unit: crate::services::UnitId,
+    pub board: BuildingId,
+    pub alight: BuildingId,
+    pub dest: (crate::roads::SegmentId, Vec2),
+    pub siren: bool,
+    pub since: u64,
 }
 
 /// [ferry-islands] Someone on their way to terminal `board` (by bus, car or

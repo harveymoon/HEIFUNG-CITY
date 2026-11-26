@@ -666,6 +666,10 @@ pub enum ParkKind {
     /// [parking] In a tow company's pound (`building`; none: a company out
     /// of town), waiting for its owner to pay `fee` and fetch it.
     Pound,
+    /// [r18-ferries] In a terminal's marshalling lanes for the car ferry
+    /// (`building`), or on its deck (`slot` is `car_ferry::ABOARD_SLOT`,
+    /// `building` the terminal it sails for).
+    Ferry,
 }
 
 impl ParkKind {
@@ -679,6 +683,7 @@ impl ParkKind {
             ParkKind::Dealer => "dealer",
             ParkKind::Hooked => "on a tow truck",
             ParkKind::Pound => "impounded",
+            ParkKind::Ferry => "on the car ferry",
         }
     }
 

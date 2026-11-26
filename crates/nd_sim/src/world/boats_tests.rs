@@ -1,0 +1,135 @@
+//! [r18-water] Private boats: they lie at their marina's berths, go out on
+//! trips by day on water only, are home before dark, and the same city
+//! plays out the same way twice.
+
+use super::*;
+use crate::boats::*;
+use crate::landscape::{LandscapeParams, LandscapePreset};
+use crate::mind::IdleMind;
+use crate::ports::PortKind;
+
+/// A riverside street and a large marina on the bank, joined to it.
+fn marina_town() -> (World, BuildingId) {
+    let mut w = World::new(WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::RiverValley, 8), ..WorldConfig::default() });
+    w.economy.treasury = 500_000.0;
+    let r = &w.landscape.rivers[0];
+    let p = *r.points.iter().min_by(|a, b| a.y.abs().total_cmp(&b.y.abs())).unwrap();
+    let (seg, _, _) = r.nearest(p);
+    let flow = r.flow(seg);
+    let width = r.width;
+    let mut n = Vec2::new(-flow.y, flow.x);
+    if n.dot(-p) < 0.0 {
+        n = -n;
+    }
+    let road_at = p + n * (width * 0.5 + 110.0);
+    w.add_road(&[road_at - flow * 400.0, road_at + flow * 400.0], 1, 1);
+    let marina = w.place_port(PortKind::MarinaLarge, p + n * (width * 0.5 + 20.0)).expect("a marina on the bank");
+    let [s0, _] = w.ports.port_of(marina).unwrap().road_line();
+    w.add_road(&[s0, road_at - flow * 400.0], 1, 1);
+    assert!(w.ports.port_of(marina).unwrap().works());
+    (w, marina)
+}
+
+/// A boat on every berth, each with its own household, as the marina's
+/// owners would have it; the sync held off so the test's owners stay.
+fn fill_berths(w: &mut World, marina: BuildingId) -> usize {
+    let port = w.ports.port_of(marina).unwrap().clone();
+    let (_, berths) = marina_layout(&port, &w.landscape);
+    for (i, berth) in berths.iter().enumerate() {
+        let owner = w.households.insert(crate::citizens::Household { money: 1e6, ..Default::default() });
+        let seed = crate::hash::mix2(91, i as u64);
+        let kind = if berth.yacht { BoatKind::Yacht } else { BoatKind::ALL[i % 5] };
+        w.boats.boats.insert(Boat { kind, name: boat_name(seed, kind), owner, dock: marina, slot: i as u16, berth: berth.pos, berth_yaw: berth.yaw, seed, ..Default::default() });
+    }
+    w.boats.synced_day = Some(u64::MAX);
+    w.boats.key = w.boats_key();
+    berths.len()
+}
+
+/// A Saturday on the water: boats out from mid-morning, on water all the
+/// way, faster than walking, and every one home before dark.
+fn saturday(w: &mut World) -> (u32, usize, Vec<(BoatId, u64)>) {
+    w.clock = crate::clock::SimClock::starting_at(5, 6, 0);
+    w.weather.spell = crate::weather::Spell::Normal;
+    w.weather.cloud = 0.2;
+    w.weather.temp_c = 24.0;
+    let mut minds = IdleMind;
+    let mut most = 0;
+    let mut homes = Vec::new();
+    let mut was_out: BTreeMap<BoatId, bool> = BTreeMap::new();
+    while w.clock.hour() < 20 {
+        w.weather.cloud = 0.2;
+        w.weather.temp_c = 24.0;
+        w.weather.wind = 0.2;
+        w.tick(&mut minds);
+        most = most.max(w.boats.out());
+        for (id, b) in w.boats.boats.iter() {
+            if let Some(t) = &b.trip {
+                for p in &t.path {
+                    assert!(w.landscape.is_water(*p), "{} keeps to the water: {p:?}", b.name);
+                }
+                assert!(w.clock.minute_of_day() as u32 <= HOME_BY, "{} still out at {}", b.name, w.clock.format_hhmm());
+            } else if was_out.get(&id).copied().unwrap_or(false) {
+                homes.push((id, w.clock.tick));
+            }
+            was_out.insert(id, b.trip.is_some());
+        }
+    }
+    (w.boats.trips_today, most, homes)
+}
+
+#[test]
+fn boats_go_out_on_a_fine_saturday_and_are_home_before_dark() {
+    let (mut w, marina) = marina_town();
+    let n = fill_berths(&mut w, marina);
+    assert!(n >= 6, "a large marina has berths: {n}");
+    let (trips, most, homes) = saturday(&mut w);
+    assert!(trips >= 4, "a fine Saturday: {trips} trips from {n} boats");
+    assert!(most >= 1, "out on the water: {most}");
+    assert!(!homes.is_empty(), "and back");
+    assert_eq!(w.boats.out(), 0, "all home by dark");
+    for b in w.boats.boats.values() {
+        assert!(b.trips <= 3, "{} went out {} times", b.name, b.trips);
+    }
+}
+
+#[test]
+fn no_one_goes_out_in_a_storm() {
+    let (mut w, marina) = marina_town();
+    fill_berths(&mut w, marina);
+    w.clock = crate::clock::SimClock::starting_at(5, 9, 0);
+    w.weather.spell = crate::weather::Spell::Storm;
+    assert_eq!(w.boat_outing_chance(), 0.0);
+    w.weather.spell = crate::weather::Spell::Normal;
+    w.weather.cloud = 0.2;
+    w.weather.temp_c = 24.0;
+    w.weather.wind = 0.2;
+    let fine = w.boat_outing_chance();
+    assert!(fine > 0.0);
+    w.clock = crate::clock::SimClock::starting_at(2, 9, 0);
+    assert!(w.boat_outing_chance() < fine, "fewer on a weekday");
+    w.clock = crate::clock::SimClock::starting_at(5, 19, 0);
+    assert_eq!(w.boat_outing_chance(), 0.0, "none set out in the evening");
+}
+
+#[test]
+fn the_same_day_plays_out_the_same_way_twice() {
+    let run = || {
+        let (mut w, marina) = marina_town();
+        fill_berths(&mut w, marina);
+        let (trips, most, homes) = saturday(&mut w);
+        let names: Vec<String> = w.boats.boats.values().map(|b| format!("{} {} {}", b.name, b.trips, b.last_home)).collect();
+        (trips, most, homes.len(), names)
+    };
+    assert_eq!(run(), run());
+}
+
+#[test]
+fn a_berth_no_longer_let_loses_its_boat() {
+    let (mut w, marina) = marina_town();
+    fill_berths(&mut w, marina);
+    assert!(!w.boats.boats.is_empty());
+    // No rich households here: the marina lets no berths at all.
+    w.sync_private_boats();
+    assert!(w.boats.boats.is_empty(), "no owners, no boats");
+}

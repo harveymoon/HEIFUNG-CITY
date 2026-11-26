@@ -81,6 +81,9 @@ mod layers;
 mod pt_layers;
 /// [w1] The Construction layer.
 pub mod sites_layer;
+/// [r18-hunger] The Hunger layer.
+mod hunger_layer;
+pub use hunger_layer::{hunger_color, hunger_summary, seller_color, STARVING_COLOR};
 pub use pt_layers::{availability_color as parking_color, site_label as waste_site_label, trash_color, TRASH_SITE_COLOR, park_access_color, park_access_summary, Mover as TrailMover, PARK_ACCESS_FAR};
 mod lights;
 /// [chase-cam] What stands between the chase camera and its subject, cut away.
@@ -89,6 +92,8 @@ mod cutaway;
 mod retaining;
 // [pt-visual] moored boats and beach boardwalks
 mod waterside;
+/// [r18-water] The residents' private boats and their home docks.
+mod boats;
 /// [look] Graphics quality, camera effects (SSAO, TAA, volumetric fog,
 /// reflections of the sky) and the frame-rate throttler.
 mod look;
@@ -163,6 +168,8 @@ mod car_paint;
 /// [r5-drive] The player's car in Drive mode.
 mod drive_car;
 mod parked;
+/// [r18-ferries] Lorries in a terminal's lanes for the car ferry.
+mod ferry_lanes;
 mod overlays;
 mod trains;
 mod freight;
@@ -306,7 +313,7 @@ pub(crate) fn lifts(sel: Selection) -> Lifts {
         Selection::Car(c) => Lifts { car: Some(c), ..Default::default() },
         Selection::Unit(u) => Lifts { unit: Some(u), ..Default::default() },
         // Outlined by their own gizmos or meshes, not lifted.
-        Selection::None | Selection::Building(_) | Selection::Parked(_) | Selection::Toll(_) | Selection::Bot(_) | Selection::Train(_) | Selection::Metro(_) | Selection::Road(_) | Selection::Ship(_) | Selection::Drone(_) | Selection::Rv(_) | Selection::Box(_) | Selection::FoodTruck(_) => Lifts::default(),
+        Selection::None | Selection::Building(_) | Selection::Parked(_) | Selection::Toll(_) | Selection::Bot(_) | Selection::Train(_) | Selection::Metro(_) | Selection::Road(_) | Selection::Ship(_) | Selection::Drone(_) | Selection::Rv(_) | Selection::Box(_) | Selection::FoodTruck(_) | Selection::Boat(_) => Lifts::default(),
     }
 }
 
@@ -550,6 +557,7 @@ impl Plugin for RenderPlugin {
         // orbit camera looks.
         app.add_systems(Update, sun_cascades_follow_camera);
         app.add_systems(Update, fishing::sync_trawlers.in_set(SimSet::Sync).after(sync_ships));
+        app.add_systems(Update, (boats::sync_private_boats.after(sync_ships), boats::sync_home_jetties.after(sync_landscape)).in_set(SimSet::Sync));
         // [berthing] The quay cranes working the freighters at the berth.
         app.add_systems(Update, landscape::sync_port_cranes.in_set(SimSet::Sync).after(sync_ships));
         // [r15-freight] Their booms, lowered over a freighter alongside, else raised.
@@ -569,6 +577,8 @@ impl Plugin for RenderPlugin {
         // [r18-detail] The road vehicles' near wheels turn.
         app.init_resource::<vehicles::WheelRender>().add_systems(Update, vehicles::roll_wheels.after(sync_cars).in_set(SimSet::Sync));
         app.init_resource::<ParkedRender>().add_systems(Update, sync_parked_cars.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
+        // [r18-ferries] Lorries waiting in the lanes for the car ferry.
+        app.init_resource::<ferry_lanes::FerryLaneRender>().add_systems(Update, ferry_lanes::sync_ferry_lanes.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [taxis] Cabs standing in yards, at ranks and kerbs.
         app.init_resource::<taxis::TaxiRender>().add_systems(Update, taxis::sync_taxis.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [r14-foodtrucks] Food trucks at the kerb, open or not.
@@ -646,6 +656,7 @@ impl Plugin for RenderPlugin {
         app.init_resource::<land_tiles::PickedTile>().add_systems(Update, land_tiles::land_tile_gizmos.in_set(SimSet::Sync).after(lift_movers));
         app.add_systems(Update, walk_network_gizmos.in_set(SimSet::Sync).after(lift_movers));
         app.add_plugins(pt_layers::PtLayersPlugin);
+        app.add_plugins(hunger_layer::HungerLayerPlugin);
         app.add_plugins(sites_layer::SitesLayerPlugin);
         app.add_plugins(mapview::MapViewPlugin);
         // [r17-people] Near figures, posed on the far ones once those are

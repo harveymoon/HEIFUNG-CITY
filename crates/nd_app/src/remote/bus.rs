@@ -124,6 +124,48 @@ pub(super) fn bus(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             let v = line_detail(w, id);
             Ok(v)
         }
+        // [r18-transit] How well a line works (round trip, headway, the
+        // ride against driving, spacing, catchment, overlaps) and what
+        // would make it better; no route: every line.
+        "health" => {
+            let ids: Vec<nd_sim::RouteId> = match field(cmd, "route") {
+                Some(_) => vec![route_arg(w)?],
+                None => w.transit.routes.keys().collect(),
+            };
+            let rows: Vec<Value> = ids
+                .into_iter()
+                .filter_map(|id| {
+                    let h = w.line_health(id)?;
+                    let suggestions: Vec<Value> = h.suggestions.iter().map(|s| json!({ "kind": s.kind(), "leg": s.leg(), "text": s.to_string() })).collect();
+                    let mut v = serde_json::to_value(&h).unwrap_or(Value::Null);
+                    v["route"] = json!(key_str(id));
+                    v["name"] = json!(w.transit.routes[id].name);
+                    v["grade"] = json!(h.grade.key());
+                    v["suggestions"] = json!(suggestions);
+                    if !h.headway_min.is_finite() {
+                        v["headway_min"] = Value::Null;
+                        v["wait_min"] = Value::Null;
+                    }
+                    Some(v)
+                })
+                .collect();
+            Ok(json!({ "lines": rows }))
+        }
+        // [r18-transit] A new line worth drawing between two busy places no
+        // bus or metro joins (`k`: the k-th best); `build: true` draws it
+        // (two-way, buses for a bus every 20 min) and opens it for editing.
+        "suggest" => {
+            let k = opt_u64(cmd, "k")?.unwrap_or(0) as usize;
+            if cmd.get("build").and_then(Value::as_bool).unwrap_or(false) {
+                let id = w.build_suggested_line(k)?;
+                crate::tools::line_edit::start(&mut ctx.tools, id);
+                return Ok(json!({ "route": key_str(id), "row": route_row(id, &w.transit.routes[id]) }));
+            }
+            match w.suggest_bus_line(k) {
+                Some(s) => Ok(json!({ "from": s.from_name, "to": s.to_name, "commutes": s.commutes, "metres": s.metres, "stops": s.stops.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>() })),
+                None => Ok(json!({ "suggestion": Value::Null, "why": "no busy commute is left without a bus or metro" })),
+            }
+        }
         // [lines] Edit mode, as the Lines window's "Edit line" and "Finish
         // editing line" and the player's clicks on the map in it.
         "edit" => {
@@ -222,6 +264,6 @@ pub(super) fn bus(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             }
             Ok(json!({ "route": key_str(id), "index": idx, "pos": [pos.x, pos.y] }))
         }
-        _ => Err(format!("unknown bus action {action:?}; one of select, new_route, add_stop, insert_stop, move_stop, remove_stop, set_buses, set_fare, remove_route, rename, recolour, line, problems, check, select_stop, list, edit, finish_edit, click, slot, select_metro")),
+        _ => Err(format!("unknown bus action {action:?}; one of select, new_route, add_stop, insert_stop, move_stop, remove_stop, set_buses, set_fare, remove_route, rename, recolour, line, problems, check, select_stop, list, edit, finish_edit, click, slot, select_metro, health, suggest")),
     }
 }

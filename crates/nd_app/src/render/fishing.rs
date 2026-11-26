@@ -233,7 +233,9 @@ pub(super) fn sync_trawlers(
             TrawlerPhase::Fishing => Some(0.45),
             _ => None,
         };
-        set(e.wake, wake.map(|s| Transform::from_translation(at).with_rotation(rot).with_scale(Vec3::new(s, 1.0, s))));
+        // [r18-water] The water draws every boat's wake now (`water_look`).
+        let _ = wake;
+        set(e.wake, None);
         set(e.lights, (dark && boat.phase != TrawlerPhase::InPort).then_some(boat_tf));
         // Boxes on the quay while unloading.
         let unloading = boat.phase == TrawlerPhase::Unloading;

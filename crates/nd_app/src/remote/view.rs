@@ -253,6 +253,7 @@ pub fn selection(w: &World, sel: Selection) -> Value {
         Selection::Drone(id) => json!({ "kind": "drone", "id": key_str(id), "label": crate::air_select::title(w, id), "doing": crate::air_select::doing(w, id) }),
         Selection::Rv(seed) => json!({ "kind": "rv", "id": seed, "label": crate::rv_select::title(w, seed) }),
         Selection::FoodTruck(id) => json!({ "kind": "food_truck", "id": key_str(id), "label": crate::truck_select::title(w, id) }),
+        Selection::Boat(id) => json!({ "kind": "boat", "id": key_str(id), "label": crate::boat_select::title(w, id), "doing": crate::boat_select::doing(w, id) }),
         Selection::Box(id) => json!({ "kind": "box", "id": key_str(id), "label": crate::box_select::title(w, id) }),
         Selection::Metro(id) => json!({ "kind": "metro_train", "id": key_str(id), "headcode": crate::train_select::metro_code(id), "line": w.subway.trains.get(id).and_then(|t| w.subway.lines.get(t.line)).map(|l| l.name.clone()) }),
     }
@@ -604,6 +605,8 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
     });
     // [free-placement] The building's own use (power, wages, venues); `land_use` is Civic for a city building.
     v["use"] = json!(b.land_use.label());
+    // [r18-jobs] growing in place while it trades
+    v["extension"] = b.extension.map_or(Value::Null, |x| json!({ "active": x.active, "floors": x.floors, "started_day": x.started_tick / 1440 + 1, "done_day": x.done_tick / 1440 + 1, "done_total": x.done_total }));
     // [tenants] the businesses renting units here, the units, and the building a tenant rents in
     v["tenants"] = w
         .tenants_of(id)

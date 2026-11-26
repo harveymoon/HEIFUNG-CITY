@@ -210,6 +210,9 @@ impl World {
                 format!("in the pound at {at}: {:.0} to get it out now, {STORAGE_PER_DAY:.0} more each day it stays", self.release_fee(&spot))
             }
             ParkKind::Hooked => "on a tow truck, on its way to the pound".into(),
+            // [r18-ferries]
+            ParkKind::Ferry if spot.slot == crate::world::car_ferry::ABOARD_SLOT => format!("on the car deck of the ferry to {}", name(spot.building).unwrap_or_else(|| "the far side".into())),
+            ParkKind::Ferry => format!("in the lanes for the car ferry at {}", name(spot.building).unwrap_or_else(|| "the terminal".into())),
             ParkKind::Dealer => "on a dealer's forecourt".into(),
             ParkKind::Home => format!("parked in a space at home ({})", name(spot.building).unwrap_or_default()),
             ParkKind::Building => format!("parked off the street at {}", name(spot.building).unwrap_or_else(|| "a building".into())),

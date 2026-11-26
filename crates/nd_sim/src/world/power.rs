@@ -560,12 +560,7 @@ impl World {
         // megawatt keeps rounding from browning out the last building.
         let delivered = supply + d.discharge_mw + imported - d.grid_charge_mw;
         let mut remaining = delivered.min(demand + 1e-3);
-        let mut order: Vec<(BuildingId, f32)> = self.buildings.iter().map(|(id, b)| (id, crate::power::demand_at(b, hour, temp))).collect();
-        order.sort_by(|a, b| {
-            let ta = self.buildings[a.0].tier;
-            let tb = self.buildings[b.0].tier;
-            tb.cmp(&ta).then(b.1.total_cmp(&a.1))
-        });
+        let order = self.power_order(hour, temp);
         let mut unpowered = 0;
         for (id, need) in order {
             let b = &mut self.buildings[id];
@@ -622,6 +617,23 @@ impl World {
                 }
             }
         }
+    }
+
+    /// Who is powered first in a shortfall, with each one's draw this hour.
+    /// [r18-hunger] The food chain and the food sellers first, whatever
+    /// their tier: on Harvey's day-81 city the evening shortfall browned out
+    /// the grocers (shops under cheap flats) and took up to three quarters
+    /// of the groceries they could make while 7,000 were hungry. Then the
+    /// highest tier first, so cheap districts brown out first, the biggest
+    /// draw first within a tier.
+    pub(super) fn power_order(&self, hour: f32, temp: f32) -> Vec<(BuildingId, f32)> {
+        let mut order: Vec<(BuildingId, bool, crate::buildings::Tier, f32)> = self
+            .buildings
+            .iter()
+            .map(|(id, b)| (id, b.business.as_ref().is_some_and(|z| !z.closed && super::food_need::feeds_people(z.kind)), b.tier, crate::power::demand_at(b, hour, temp)))
+            .collect();
+        order.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.cmp(&a.2)).then(b.3.total_cmp(&a.3)));
+        order.into_iter().map(|(id, _, _, d)| (id, d)).collect()
     }
 
     /// The lots of the plant field `id` belongs to: `id`'s own lot plus every

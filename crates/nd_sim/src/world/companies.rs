@@ -385,6 +385,14 @@ impl World {
     pub fn grow_firm(&mut self, bid: BuildingId) -> bool {
         let Some(kind) = self.buildings.get(bid).and_then(|b| b.business.as_ref()).map(|z| z.kind) else { return false };
         if let Some(step) = self.shop_growth(bid) {
+            // [r18-jobs] A floor more while it trades, before buying next
+            // door and shutting for the rebuild.
+            if step == ShopGrowth::Neighbour && self.start_extension(bid) {
+                if let Some(o) = self.buildings.get(bid).and_then(|b| b.plot.owner) {
+                    self.note_owner(o, format!("is adding a floor to its {} while it trades", kind.label()));
+                }
+                return true;
+            }
             let grew = match step {
                 ShopGrowth::Neighbour => self.expand_into_neighbours(bid) || self.open_branch(bid).is_some(),
                 ShopGrowth::Branch => self.open_branch(bid).is_some(),

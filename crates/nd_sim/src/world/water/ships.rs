@@ -120,6 +120,8 @@ impl World {
         }
         for (id, at, to) in boarding {
             self.ferry_board(id, at, to);
+            // [r18-ferries] And cars come up the ramp while it stands there.
+            self.ferry_load_cars(id, at, to);
         }
         for id in done {
             // [ferry-islands] Home from a run across town: riders for here
@@ -127,8 +129,12 @@ impl World {
             let (port, ferry) = self.ports.ships.get(id).map_or((BuildingId::default(), false), |s| (s.port, s.kind.is_ferry() && s.to.is_some()));
             if ferry {
                 self.ferry_unload_freight(id, port);
+                self.ferry_unload_cars(id, port);
                 self.ferry_set_down(id, port);
             }
+            // [r18-ferries] Anything still on its deck (its terminal gone)
+            // drives off here.
+            self.ferry_deck_left(id, port);
             // Anyone left aboard (their pier has gone): off here.
             let left = self.ports.ships.get_mut(id).map(|s| std::mem::take(&mut s.riders)).unwrap_or_default();
             for p in left {
@@ -157,7 +163,8 @@ impl World {
         // [economy] Marina and fishing boats do not count against the ships.
         let big_ships = self.ports.ships.values().filter(|s| matches!(s.kind, ShipKind::Freighter | ShipKind::Ferry | ShipKind::CarFerry)).count();
         // [ferry-islands] Residents on the piers, by crossing.
-        let queues = self.pier_queues();
+        // [r18-ferries] And the vehicles in the lanes for the car ferry.
+        let queues = self.ferry_demand();
         for (pid, port) in &ports_now {
             if !matches!(port.kind, PortKind::ShippingPort | PortKind::FerryTerminal | PortKind::FerryTerminalLarge) {
                 continue;
@@ -231,12 +238,16 @@ impl World {
                     // `EXTRA_SAILING_GAP` minutes).
                     // And before the boats stop for the night, anyone left
                     // on either pier for a crossing gets the last boat.
+                    // [r18-ferries] (`sailing_gap`) And an emergency unit in
+                    // the lanes gets a boat at once, day or night. A sailing
+                    // before its headway is up is an extra one, and costs.
                     let closing = port.ferry_headway_at(minute).is_some() && port.ferry_headway_at((minute + super::islands::LAST_SWEEP) % 1440).is_none();
-                    let crowded = queues.iter().any(|(&(x, y), &n)| (x == b || y == b) && (n >= super::islands::EXTRA_SAILING_CROWD || closing));
-                    let gap = |h: u64| if crowded { h.min(super::islands::EXTRA_SAILING_GAP) } else { h };
-                    if port.ferry_headway_at(minute).is_none_or(|h| tick.saturating_sub(port.last_sailing) < gap(h)) {
+                    let Some((gap, regular)) = self.sailing_gap(port, b, minute, &queues) else { continue };
+                    let since = tick.saturating_sub(port.last_sailing);
+                    if since < gap {
                         continue;
                     }
+                    let extra = since < regular;
                     // [ferries] Take turns: a run to a town off the map,
                     // then one to the next terminal in town, and so on;
                     // with only one kind, that kind every time.
@@ -249,11 +260,10 @@ impl World {
                     // [ferry-islands] Boats go where the queue is: the
                     // terminal with the most residents waiting for a crossing
                     // to or from here, once enough are waiting.
-                    if !queues.is_empty() {
-                        let leaving = self.ports.boarding.get(&b).copied().unwrap_or(0);
-                        let demand = |ob: BuildingId| queues.get(&(b, ob)).copied().unwrap_or(0) + queues.get(&(ob, b)).copied().unwrap_or(0);
-                        let call = if closing { 1 } else { super::islands::CALL_DEMAND };
-                        if let Some(&(ob, ob_berth)) = others.iter().filter(|(ob, _)| demand(*ob) >= call && demand(*ob) > leaving).max_by_key(|(ob, _)| (demand(*ob), std::cmp::Reverse(*ob))) {
+                    // [r18-ferries] (`called_to`) An emergency unit's crossing first.
+                    let other_ids: Vec<BuildingId> = others.iter().map(|o| o.0).collect();
+                    if let Some(ob) = self.called_to(b, &other_ids, &queues, closing) {
+                        if let Some(&(_, ob_berth)) = others.iter().find(|o| o.0 == ob) {
                             if let Some(route) = self.landscape.water_route(port.berth, Some(ob_berth)) {
                                 chosen = Some((Some(ob), None, route));
                             }
@@ -310,7 +320,10 @@ impl World {
                     // a car ferry drives cars aboard too.
                     let locals = (locals * port.kind.ferry_capacity() / ports::FERRY_CAPACITY).min(port.kind.ferry_capacity() - out);
                     let riders = out + locals;
-                    let cars = if port.kind.car_deck() > 0 && reachable(b) && port.road_connected { self.ferry_cars(b, to, riders, port.kind.car_deck()) } else { 0 };
+                    // [r18-ferries] Between terminals in town the deck takes the
+                    // real queue (`ferry_load_cars` below); the estimate is
+                    // left for the runs to the towns off the map.
+                    let cars = if port.kind.car_deck() > 0 && reachable(b) && port.road_connected && to.is_none() { self.ferry_cars(b, to, riders, port.kind.car_deck()) } else { 0 };
                     let fares = (riders - out_prepaid) as f32 * ports::FERRY_FARE + cars as f32 * ports::CAR_FERRY_FARE;
                     self.ports.stats.cars_ferried_today += cars;
                     // Ferry fares are public transport income, booked with the bus fares.
@@ -318,9 +331,19 @@ impl World {
                     self.ports.stats.ferry_riders_today += riders;
                     self.ports.stats.ferry_fares_today += fares;
                     self.ports.count_line_riders(b, to, remote, riders);
+                    // [r18-ferries] Waits timed: the locals turned up at the pier
+                    // since the last boat (half that on average, at most half
+                    // a headway); those leaving for the towns off the map the same.
+                    let each = (since.min(regular.min(4 * 60)) / 2) as u32;
                     let tl = &mut self.ports.ports[*pid].timeline;
-                    tl.board_untimed(minute / 60, riders);
+                    tl.board(minute / 60, riders, riders * each);
                     tl.run(minute / 60, 1);
+                    if extra {
+                        self.ports.ports[*pid].extra_today += 1;
+                        self.ports.stats.extra_sailings_today += 1;
+                        self.ports.stats.extra_sailing_cost_today += super::timetables::FERRY_RUN_COST;
+                        self.economy.debit_item(Flow::TransitUpkeep, super::timetables::FERRY_RUN_COST, Item::Building(b));
+                    }
                     let kind = if port.kind.car_deck() > 0 { ShipKind::CarFerry } else { ShipKind::Ferry };
                     let sid = self.ports.ships.insert(Ship { kind, path, s: 0.0, prev_s: 0.0, speed, dwell: ports::FERRY_DWELL, port: b, to, cargo: Vec::new(), passengers: riders, docked: false, berth_s, color: 0, remote, home: false, quay: None, boxes_in: 0, boxes_out: 0, cars, riders: Vec::new() });
                     self.ports.ports[*pid].last_sailing = tick;
@@ -335,6 +358,7 @@ impl World {
                         let s = &mut self.ports.ships[sid];
                         s.passengers += locals.min(cap.saturating_sub(s.passengers));
                         self.ferry_load_freight(sid, b, t);
+                        self.ferry_load_cars(sid, b, t);
                     }
                 }
             }
@@ -429,8 +453,10 @@ impl World {
         if let Some((port, Some(to))) = self.ports.ships.get(id).filter(|s| s.kind.is_ferry()).map(|s| (s.port, s.to)) {
             self.ferry_unload_freight(id, to);
             self.ferry_set_down(id, to);
+            self.ferry_unload_cars(id, to);
             self.ferry_board(id, to, port);
             self.ferry_load_freight(id, to, port);
+            self.ferry_load_cars(id, to, port);
         }
         let Some(ship) = self.ports.ships.get_mut(id) else { return };
         if ship.kind == ShipKind::Freighter {

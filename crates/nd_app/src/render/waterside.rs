@@ -34,6 +34,10 @@ pub(super) fn sync_moored_boats(
         (p.center.x.to_bits(), p.center.y.to_bits(), p.pier[1].x.to_bits(), p.pier[1].y.to_bits(), p.moored).hash(&mut h);
     }
     w.landscape.version().hash(&mut h);
+    // [r18-water] The berths with a resident's boat (drawn apart, `boats`).
+    for b in w.boats.boats.values() {
+        (b.dock, b.slot).hash(&mut h);
+    }
     let key = h.finish();
     if *last == Some(key) && !assets.palette_changed && !sim.full_rebuild {
         return;

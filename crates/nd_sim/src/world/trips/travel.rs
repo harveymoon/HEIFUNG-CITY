@@ -197,6 +197,12 @@ impl World {
                 ModePlan::Taxi { segment, at, wait_at } => self.hail_taxi(id, segment, at, wait_at, target, purpose, fresh),
                 // [ferry-islands] To the pier, to wait for the boat.
                 ModePlan::Ferry { board, alight, stop } => self.set_off_for_pier(id, walk_from, board, alight, stop, target, purpose, fresh),
+                // [r18-ferries] The car to the ramp, and across on the car ferry.
+                ModePlan::CarFerry { car, at, board, alight } => {
+                    if !self.set_off_by_car_ferry(id, car, at, board, alight, target, purpose, walk_from) {
+                        continue;
+                    }
+                }
                 ModePlan::Walk | ModePlan::Bike => {
                     let mode = if matches!(opt.plan, ModePlan::Bike) { TravelMode::Bike } else { TravelMode::Walk };
                     if !self.walk_or_ride(id, target, purpose, mode, from_node, to_node, walk_from, entrance, fresh) {
@@ -330,7 +336,11 @@ impl World {
             // Buses out when they get there, and still out a headway later
             // (at the end of the evening the buses go home from their next
             // stop, so a rider just before the end would wait in vain).
+            let skip = self.transit.skip_route.and_then(|id| self.transit.routes.get(id));
             let runs = |r: &crate::transit::BusRoute, d: f32| {
+                if skip.is_some_and(|s| std::ptr::eq(s, r)) {
+                    return false;
+                }
                 let n = r.buses_at(arrive(d));
                 n > 0 && r.buses_at(arrive(d) + (r.headway_with(secs, n) as u32).min(transit::MAX_EXPECTED_WAIT as u32 * 2)) > 0
             };
@@ -341,16 +351,24 @@ impl World {
                 // buses, shorter waits), not a flat twelve minutes.
                 // [r4-timetable] With the buses out when the rider gets there.
                 let wait = (r.headway_with(secs, r.buses_at(arrive(q.from.distance(s0)))) as f32 * 0.5).clamp(transit::MIN_EXPECTED_WAIT, transit::MAX_EXPECTED_WAIT);
-                let minutes = (q.from.distance(s0) + s1.distance(q.to)) / walk + wait + r.ride_length(board, alight) / (7.0 * secs);
+                // [r18-transit] The ride as this line's buses really run it
+                // (timed legs), and the walks the way walking is reckoned.
+                let riding = r.ride_minutes(board, alight, secs);
+                let minutes = (q.from.distance(s0) + s1.distance(q.to)) * 1.25 / walk + wait + riding;
                 push(TripMode::Bus, minutes, r.fare, crowd, ModePlan::Bus { route, board, alight, stop: s0, bike: false });
                 // [bike-racks] A cyclist facing a long ride may put the bike
                 // on the bus's front rack for the long middle of it: quick
                 // rides to and from the stops, no slog in between. A rack
                 // may be full (another bus, then), so a little worse than a
                 // seat alone.
-                if c.owns_bike && q.allow_bike && dist >= self.config.bike_threshold {
+                // [r18-transit] Not when the rack's places are spoken for:
+                // as many bikes as it holds already wait at that stop (on
+                // Harvey's day-81 Red Line hundreds of cyclists a day stood
+                // at a stop while bus after bus came with a full rack, and
+                // gave up after three hours).
+                if c.owns_bike && q.allow_bike && dist >= self.config.bike_threshold && self.bikes_waiting_at(route, board) < transit::BUS_BIKE_RACK {
                     let ends = q.from.distance(s0) + s1.distance(q.to);
-                    let minutes = ends * 1.2 / bike + wait + 1.0 + r.ride_length(board, alight) / (7.0 * secs);
+                    let minutes = ends * 1.2 / bike + wait + 1.0 + riding;
                     let comfort = crowd + 3.0 + (ends * 1.2 / bike) * 0.25 * (0.5 + caution) * frail;
                     push(TripMode::Bus, minutes, r.fare, comfort, ModePlan::Bus { route, board, alight, stop: s0, bike: true });
                 }
@@ -361,8 +379,8 @@ impl World {
                 let (a, b) = (&self.transit.routes[ra], &self.transit.routes[rb]);
                 let wait = |r: &crate::transit::BusRoute| (r.headway_with(secs, r.buses_at(now).max(1)) as f32 * 0.5).clamp(transit::MIN_EXPECTED_WAIT, transit::MAX_EXPECTED_WAIT);
                 let walking = q.from.distance(a.stops[board].pos) + a.stops[x].pos.distance(b.stops[y].pos) + b.stops[alight].pos.distance(q.to);
-                let riding = (a.ride_length(board, x) + b.ride_length(y, alight)) / (7.0 * secs);
-                let minutes = walking / walk + wait(a) + wait(b) + transit::TRANSFER_PENALTY + riding;
+                let riding = a.ride_minutes(board, x, secs) + b.ride_minutes(y, alight, secs);
+                let minutes = walking * 1.25 / walk + wait(a) + wait(b) + transit::TRANSFER_PENALTY + riding;
                 push(TripMode::Bus, minutes, a.fare + b.fare, crowd, ModePlan::Bus { route: ra, board, alight: x, stop: a.stops[board].pos, bike: false });
             }
         }
@@ -455,6 +473,14 @@ impl World {
             if let Some(o) = self.ferry_option(id, q, &arrive) {
                 out.retain(|o| !matches!(o.mode, TripMode::Walk | TripMode::Bike | TripMode::Taxi) && !matches!(o.plan, ModePlan::Lift { .. }));
                 out.push(o);
+                // [r18-ferries] Or the car across on the car ferry.
+                if q.allow_car && !too_drunk {
+                    if let Some((car, at)) = self.car_ready(id, q.from) {
+                        if let Some(o) = self.car_ferry_option(id, q, car, at) {
+                            out.push(o);
+                        }
+                    }
+                }
             }
         }
         out

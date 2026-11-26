@@ -513,6 +513,12 @@ impl World {
                 // the food chain wants ahead of growth). The extra is only
                 // bought locally: ordering ahead never imports.
                 let factor = if bz.kind.is_food() { food_factor } else { 1.0 };
+                // [r18-hunger] A food seller orders sooner: lorries leave in
+                // working hours only, so an order placed in the evening comes
+                // the next morning, and at half its stock a grocer ran dry in
+                // the night (two fifths of the town's grocer-hours short of
+                // inputs between midnight and seven on Harvey's day 82).
+                let reorder = if super::food_need::sells_food(bz.kind) { FOOD_SELLER_REORDER } else { 0.5 };
                 let mut needs: Vec<(Resource, f32, f32)> = bz
                     .kind
                     .recipe()
@@ -521,7 +527,7 @@ impl World {
                     .filter_map(|(r, _)| {
                         let target = bz.target_input(*r, b.jobs);
                         let have = bz.stock_of(*r) + bz.inbound_of(*r);
-                        if have < target * factor * 0.5 {
+                        if have < target * factor * reorder {
                             let short = (target - have).max(0.0);
                             Some((*r, short, target * factor - have - short))
                         } else {
@@ -1413,6 +1419,10 @@ impl World {
         }
     }
 }
+
+/// [r18-hunger] Share of its input target below which a food seller
+/// orders (everyone else at half).
+pub(super) const FOOD_SELLER_REORDER: f32 = 0.75;
 
 /// A round at a venue, per hour spent there.
 pub(super) const VENUE_TAB: f32 = 5.0;

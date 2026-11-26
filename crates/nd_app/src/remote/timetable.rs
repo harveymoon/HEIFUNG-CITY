@@ -81,7 +81,7 @@ fn timeline_json(t: &Timetable, tl: &Timeline) -> Value {
             "hours": tl.day(yesterday).iter().enumerate().map(|(h, s)| slot_json(h, s)).collect::<Vec<_>>(),
         })
     };
-    json!({ "today": day(false), "yesterday": day(true), "note": "per hour: boarded, the mean wait of those boarding (from reaching the stop; ferries untimed), riders waiting and on board (averaged over quarter-hour samples), runs (departures; for a bus line buses out summed over the samples) and riders left waiting after the last run" })
+    json!({ "today": day(false), "yesterday": day(true), "note": "per hour: boarded, the mean wait of those boarding (from reaching the stop; [r18-ferries] ferries timed too: residents and cars from reaching the pier or the lanes, other riders from the last boat), riders waiting and on board (averaged over quarter-hour samples), runs (departures; for a bus line buses out summed over the samples) and riders left waiting after the last run" })
 }
 
 /// One line's timetable, with its timeline when `timeline` is set.
