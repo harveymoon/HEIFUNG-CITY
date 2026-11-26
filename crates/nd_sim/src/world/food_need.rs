@@ -120,6 +120,16 @@ impl FoodNeed {
 /// at most, a day.
 pub const FOOD_RETOOLS_PER_DAY: usize = 2;
 
+/// [r18-hunger] Retools allowed today: [`FOOD_RETOOLS_PER_DAY`], one more
+/// for each [`HUNGRY_PER_RETOOL`] hungry at the last count, at most
+/// [`FOOD_RETOOLS_MAX`]. Two a day was nothing to a town of 17,000 with
+/// 6,500 hungry.
+pub fn food_retools_today(hungry: u32) -> usize {
+    (FOOD_RETOOLS_PER_DAY + (hungry / HUNGRY_PER_RETOOL) as usize).min(FOOD_RETOOLS_MAX)
+}
+pub const HUNGRY_PER_RETOOL: u32 = 1000;
+pub const FOOD_RETOOLS_MAX: usize = 8;
+
 /// Kinds that feed the hungry: the grocer first, then the places that cook
 /// meals over the counter.
 pub const FOOD_KINDS: [BusinessKind; 7] = [
@@ -213,7 +223,11 @@ impl World {
         let mut picks: Vec<(u8, i64, BuildingId)> = self
             .buildings
             .iter()
-            .filter(|(_, b)| b.land_use == LandUse::Commercial && b.operating() && !b.is_derelict() && !b.is_tenant() && b.jobs >= 2 && b.plot.form.is_none_or(|f| !f.is_mall()))
+            // [r18-hunger] Shops under flats and offices too (tenants): in
+            // Harvey's city 9 grocers in 10 are tenants and the commercial
+            // land is offices, so with tenants left out only 2 food
+            // businesses had ever opened for hunger by day 81.
+            .filter(|(_, b)| (b.land_use == LandUse::Commercial || b.is_tenant()) && b.operating() && !b.is_derelict() && b.jobs >= 2 && b.plot.form.is_none_or(|f| !f.is_mall()))
             .filter_map(|(id, b)| {
                 let z = b.business.as_ref()?;
                 let shop = matches!(z.kind, BusinessKind::GadgetShop | BusinessKind::Bookshop | BusinessKind::BikeShop);
@@ -229,7 +243,7 @@ impl World {
             })
             .collect();
         picks.sort();
-        picks.truncate(FOOD_RETOOLS_PER_DAY);
+        picks.truncate(food_retools_today(self.food_need.hungry));
         let tick = self.clock.tick;
         for &(_, _, id) in &picks {
             let jobs = self.buildings[id].jobs;
@@ -242,9 +256,160 @@ impl World {
             }
             self.food_need.opened_total += 1;
             self.events.push(SimEvent::BuildingChanged(id));
+            // A tenant's sign is on its host's front.
+            if let Some(host) = self.buildings[id].unit_of {
+                self.events.push(SimEvent::BuildingChanged(host));
+            }
             let (name, at) = (self.buildings[id].name.clone(), self.building_lot(id).map(|l| l.center).unwrap_or_default());
             self.social.push_news(tick, format!("🏢 A {old} became {name}, a grocer for a hungry neighbourhood."), at, None);
         }
         picks.len()
+    }
+}
+
+/// [r18-hunger] A home on the hunger map: who lives there and how many of
+/// them are hungry now (satiety under [`HUNGRY_NOW`]) or have gone to bed
+/// hungry two nights running ([`STARVING_DAYS`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HungerHome {
+    pub lot: LotId,
+    pub residents: u32,
+    pub hungry: u32,
+    pub starving: u32,
+}
+
+/// [r18-hunger] A place that sells food on the hunger map, and how it
+/// stands now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SellerState {
+    /// Open, with food on the shelf.
+    Stocked,
+    /// Open (or due to open) and sold out.
+    Empty,
+    /// Out of its hours, or shut down.
+    Shut,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FoodSeller {
+    pub lot: LotId,
+    pub kind: BusinessKind,
+    pub state: SellerState,
+}
+
+/// [r18-hunger] One district's line on the hunger map.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HungerDistrict {
+    pub name: String,
+    pub residents: u32,
+    pub hungry: u32,
+    pub starving: u32,
+    /// Grocers in the district, and their jobs per 100 residents.
+    pub grocers: u32,
+    pub grocer_jobs: u32,
+}
+
+impl HungerDistrict {
+    pub fn share(&self) -> f32 {
+        if self.residents == 0 { 0.0 } else { self.hungry as f32 / self.residents as f32 }
+    }
+    pub fn grocer_jobs_per_100(&self) -> f32 {
+        if self.residents == 0 { 0.0 } else { self.grocer_jobs as f32 * 100.0 / self.residents as f32 }
+    }
+}
+
+/// [r18-hunger] Everything the hunger map layer and its key show.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HungerMap {
+    pub homes: Vec<HungerHome>,
+    pub sellers: Vec<FoodSeller>,
+    /// Districts by hungry residents, most first (homes outside any
+    /// district under "outside the districts").
+    pub districts: Vec<HungerDistrict>,
+    pub residents: u32,
+    pub hungry: u32,
+    pub starving: u32,
+    /// Hungry people with no home (on the street, in camps).
+    pub hungry_unhoused: u32,
+}
+
+/// Satiety under which someone counts as hungry on the map (as the status
+/// readout and the alerts count them).
+pub const HUNGRY_NOW: f32 = 0.3;
+/// Nights in a row gone to bed hungry from which someone is starving
+/// (they leave the city at four).
+pub const STARVING_DAYS: u8 = 2;
+
+/// Kinds that sell food to take home or eat there: the grocers, bakeries
+/// and cafés, and the kitchens cooking meals over the counter.
+pub fn sells_food(k: BusinessKind) -> bool {
+    matches!(k, BusinessKind::Grocery | BusinessKind::Bakery | BusinessKind::Cafe) || k.cooks_meals()
+}
+
+/// [r18-hunger] Kinds that put food on people's plates: the food chain
+/// (farms, mills, dairies, slaughterhouses, fish plants; not the drinks
+/// makers) and every food seller. The grid powers them first in a
+/// shortfall (`World::dispatch_power`).
+pub fn feeds_people(k: BusinessKind) -> bool {
+    sells_food(k) || (k.is_food() && !matches!(k, BusinessKind::Brewery | BusinessKind::Distillery | BusinessKind::Bottler))
+}
+
+impl World {
+    /// [r18-hunger] The hunger map now: every home with residents, every
+    /// food seller and how it stands this hour, and the districts.
+    pub fn hunger_map(&self) -> HungerMap {
+        let hour = self.clock.hour() as u8;
+        let mut m = HungerMap::default();
+        let mut by: BTreeMap<u16, HungerDistrict> = BTreeMap::new();
+        let district = |p: Vec2| self.districts.at(p).map(|d| d.id);
+        for (_, b) in self.buildings.iter() {
+            let Some(l) = self.lots.get(b.lot) else { continue };
+            if !b.residents.is_empty() {
+                let mut h = HungerHome { lot: b.lot, residents: 0, hungry: 0, starving: 0 };
+                for c in b.residents.iter().filter_map(|c| self.citizens.get(*c)) {
+                    h.residents += 1;
+                    h.hungry += (c.satiety < HUNGRY_NOW) as u32;
+                    h.starving += (c.hungry_days >= STARVING_DAYS) as u32;
+                }
+                let d = by.entry(district(l.center).unwrap_or(0)).or_default();
+                d.residents += h.residents;
+                d.hungry += h.hungry;
+                d.starving += h.starving;
+                m.residents += h.residents;
+                m.hungry += h.hungry;
+                m.starving += h.starving;
+                m.homes.push(h);
+            }
+            let Some(z) = &b.business else { continue };
+            if !sells_food(z.kind) || b.construction.is_some() {
+                continue;
+            }
+            if z.kind == BusinessKind::Grocery && !z.closed {
+                let d = by.entry(district(l.center).unwrap_or(0)).or_default();
+                d.grocers += 1;
+                d.grocer_jobs += b.jobs as u32;
+            }
+            let empty = z.kind.recipe().outputs.iter().all(|(r, _)| z.stock_of(*r) < 1.0);
+            let state = if z.closed || !b.operating() || b.is_derelict() || !b.opening_hours().contains(hour) {
+                SellerState::Shut
+            } else if empty {
+                SellerState::Empty
+            } else {
+                SellerState::Stocked
+            };
+            m.sellers.push(FoodSeller { lot: b.lot, kind: z.kind, state });
+        }
+        m.hungry_unhoused = self.citizens.values().filter(|c| c.home.is_none() && c.satiety < HUNGRY_NOW).count() as u32;
+        let names: BTreeMap<u16, String> = self.districts.list.iter().map(|d| (d.id, d.name.clone())).collect();
+        m.districts = by
+            .into_iter()
+            .filter(|(_, d)| d.residents > 0)
+            .map(|(id, mut d)| {
+                d.name = names.get(&id).cloned().unwrap_or_else(|| "outside the districts".to_string());
+                d
+            })
+            .collect();
+        m.districts.sort_by(|a, b| b.hungry.cmp(&a.hungry).then(a.name.cmp(&b.name)));
+        m
     }
 }

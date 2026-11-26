@@ -345,6 +345,18 @@ impl BusinessKind {
         Recipe { inputs: r.inputs, outputs: r.outputs }
     }
 
+    /// [r18-hunger] An input the business can trade without: drinks for a
+    /// grocer or a kitchen (a grocer out of beer still sells bread). Only a
+    /// kind that has other inputs too; a bar's drinks are its trade. Short
+    /// of a side line, production goes on and takes what there is of it
+    /// (`Business::produce`). Since r17-goods put drinks in the grocers' and
+    /// kitchens' recipes, a grocer with no drinks made no groceries at all:
+    /// Harvey's day-81 save (from before drinks) loaded with every grocer's
+    /// drinks at zero, and the town made 4,300 groceries that day, not 24,000.
+    pub fn side_input(self, r: Resource) -> bool {
+        r == Resource::Drinks && self.recipe().inputs.iter().any(|(x, _)| *x != Resource::Drinks)
+    }
+
     /// Candidate kinds for a land use, picked at construction.
     pub fn candidates(land_use: LandUse) -> &'static [BusinessKind] {
         crate::catalogue::candidates(land_use)

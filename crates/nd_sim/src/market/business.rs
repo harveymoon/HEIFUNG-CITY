@@ -214,7 +214,9 @@ impl Business {
         let mut scale = 1.0f32;
         for (r, per) in recipe.inputs {
             let need = per * cap;
-            if need > 0.0 {
+            // [r18-hunger] A side line (drinks at a grocer) never holds the
+            // rest of the work up.
+            if need > 0.0 && !self.kind.side_input(*r) {
                 scale = scale.min(self.stock_of(*r) / need);
             }
         }

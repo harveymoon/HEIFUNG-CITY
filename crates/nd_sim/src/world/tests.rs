@@ -1826,37 +1826,38 @@ fn brownouts_cut_production() {
         w.build_on(l);
     }
     finish_all(&mut w);
-    // A fully staffed grain farm (no inputs, so output depends on power alone).
+    // A fully staffed quarry (no inputs, so output depends on power alone;
+    // [r18-hunger] not a farm: the food chain is powered first now).
     let farm = w.lots[ind[0]].building.unwrap();
     {
         let b = &mut w.buildings[farm];
         b.tier = Tier::Low;
         b.jobs = 8;
-        b.business = Some(Business::new(BusinessKind::GrainFarm, 8));
+        b.business = Some(Business::new(BusinessKind::Quarry, 8));
         b.workers = vec![CitizenId::default(); 8];
     }
     let full = w.buildings[farm].business.clone().unwrap().produce(8, 1.0);
     assert!(full > 0.0);
     // Lights on: an hour makes the full amount.
-    let stock0 = w.buildings[farm].business.as_ref().unwrap().stock_of(Resource::Grain);
+    let stock0 = w.buildings[farm].business.as_ref().unwrap().stock_of(Resource::Limestone);
     w.hourly_economy();
     assert!(w.buildings[farm].powered >= 0.999, "powered {}", w.buildings[farm].powered);
-    let made_lit = w.buildings[farm].business.as_ref().unwrap().stock_of(Resource::Grain) - stock0;
+    let made_lit = w.buildings[farm].business.as_ref().unwrap().stock_of(Resource::Limestone) - stock0;
     assert!((made_lit - full).abs() < 1e-3, "lit: {made_lit} vs {full}");
     // Towers everywhere: demand outruns the grid and the cheap farm is
-    // served last, so it makes less.
+    // served last, so it makes less. A grain farm as cheap is powered first.
     for b in w.buildings.values_mut() {
         if b.lot != ind[0] {
             b.floors = 30;
             b.tier = Tier::High;
         }
     }
-    let stock1 = w.buildings[farm].business.as_ref().unwrap().stock_of(Resource::Grain);
+    let stock1 = w.buildings[farm].business.as_ref().unwrap().stock_of(Resource::Limestone);
     w.hourly_economy();
     let p = w.buildings[farm].powered;
-    assert!(p < 0.9, "the farm is browned out: {p}");
+    assert!(p < 0.9, "the quarry is browned out: {p}");
     assert!(w.economy.power.brownout_hours_today >= 1);
-    let made_dark = w.buildings[farm].business.as_ref().unwrap().stock_of(Resource::Grain) - stock1;
+    let made_dark = w.buildings[farm].business.as_ref().unwrap().stock_of(Resource::Limestone) - stock1;
     assert!(made_dark < made_lit * 0.9, "dark: {made_dark} vs lit {made_lit}");
     assert!((made_dark - full * p).abs() < 1e-3, "output scales with power: {made_dark} vs {}", full * p);
 }

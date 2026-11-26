@@ -561,10 +561,16 @@ impl World {
         let delivered = supply + d.discharge_mw + imported - d.grid_charge_mw;
         let mut remaining = delivered.min(demand + 1e-3);
         let mut order: Vec<(BuildingId, f32)> = self.buildings.iter().map(|(id, b)| (id, crate::power::demand_at(b, hour, temp))).collect();
+        // [r18-hunger] The food chain and the food sellers are fed first,
+        // whatever their tier: on Harvey's day-81 city the evening shortfall
+        // browned out the grocers (shops under cheap flats) and took up to
+        // three quarters of the groceries they could make, while 7,000 were
+        // hungry. Then by tier as before.
+        let feeds = |id: BuildingId| self.buildings[id].business.as_ref().is_some_and(|z| !z.closed && super::food_need::feeds_people(z.kind));
         order.sort_by(|a, b| {
             let ta = self.buildings[a.0].tier;
             let tb = self.buildings[b.0].tier;
-            tb.cmp(&ta).then(b.1.total_cmp(&a.1))
+            feeds(b.0).cmp(&feeds(a.0)).then(tb.cmp(&ta)).then(b.1.total_cmp(&a.1))
         });
         let mut unpowered = 0;
         for (id, need) in order {

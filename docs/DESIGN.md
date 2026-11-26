@@ -913,6 +913,27 @@ Citizens are rendered from their simulated positions every frame.
   hungry buys groceries in at wholesale (before, only when the whole town's
   stock was low, which it never was while the stock stood in a few full shops
   across town).
+  [r18-hunger] Shops let as units under flats and offices (tenants) are retooled
+  too (nine grocers in ten in Harvey's city are tenants, and only 2 food
+  businesses had opened for hunger by day 81), up to 2 a day plus one per 1,000
+  hungry (at most 8, `food_retools_today`).
+- **Food first on the grid** [r18-hunger] (`World::dispatch_power`): in a power
+  shortfall the food chain (farms, mills, dairies, slaughterhouses, fish plants;
+  not the drinks makers) and every food seller (grocers, bakeries, cafés,
+  kitchens) are powered first, then by tier as before. Grocers are mostly shops
+  under cheap flats, so the evening shortfall took up to three quarters of what
+  they could make while thousands were hungry.
+- **Side inputs** [r18-hunger] (`BusinessKind::side_input`, `Business::produce`):
+  drinks at a grocer or a kitchen are a side line: short of them, production
+  goes on (taking what drinks there are). A bar's drinks are its trade and still
+  hold it up.
+- **Hunger map layer** [r18-hunger] (`render/hunger_layer.rs`,
+  `World::hunger_map`): homes outlined by the share of their residents hungry
+  (satiety under 0.3), a second magenta ring where someone has gone to bed
+  hungry two nights running (they leave at four); food sellers ringed cyan
+  (stocked), orange (sold out) or grey (shut); the key lists the town's hungry
+  and starving, the sellers sold out and the hungriest districts with their
+  grocers' jobs per 100 residents.
 - **Food trucks and street vendors** [r14-foodtrucks] (`food_trucks.rs`,
   `world/food_trucks.rs`; the types in the catalogue's `FOOD_TRUCKS`): households
   run ice-cream vans, taco, noodle and kebab trucks and coffee, hot-dog and fruit
