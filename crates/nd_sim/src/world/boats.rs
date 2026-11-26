@@ -466,6 +466,16 @@ impl World {
                     if path.last().is_some_and(|p| p.distance(spot.at) > 2.0) {
                         path.push(spot.at);
                     }
+                    // Each boat its own patch of water there (no two
+                    // anchored on the same spot): up to 20 m off it.
+                    if purpose != Purpose::Lunch {
+                        let a = ((b.seed >> 9) % 628) as f32 / 100.0;
+                        let r = 6.0 + ((b.seed >> 19) % 14) as f32;
+                        let q = spot.at + Vec2::new(a.cos(), a.sin()) * r;
+                        if land.is_water(q) {
+                            path.push(q);
+                        }
+                    }
                     to = spot.name.clone();
                     place = spot.building;
                 }
