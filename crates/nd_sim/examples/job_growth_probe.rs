@@ -161,7 +161,7 @@ fn main() {
             let Some(x) = b.extension else { continue };
             let pos = w.lots.get(b.lot).map(|l| l.center).unwrap_or_default();
             println!(
-                "extension {:?} {:?} {:?} '{}' floors {} jobs {} workers {} active {} done {} at ({:.0}, {:.0})",
+                "extension {:?} {:?} {:?} '{}' floors {} jobs {} workers {} active {} done {} at ({:.0}, {:.0}) units {} form {:?} tier {:?} lots {} tenant_of {:?} recomputed {} special {} parking {} site {} demolition {:?}",
                 id,
                 b.land_use,
                 b.business.as_ref().map(|z| z.kind),
@@ -172,7 +172,21 @@ fn main() {
                 x.active,
                 x.done_total,
                 pos.x,
-                pos.y
+                pos.y,
+                b.units.len(),
+                b.plot.form,
+                b.tier,
+                1 + b.plot.extra_lots.len(),
+                b.unit_of,
+                {
+                    let mut g = b.clone();
+                    g.recompute_capacity();
+                    g.jobs
+                },
+                b.is_special(),
+                b.is_parking(),
+                b.construction.is_some(),
+                b.demolition.as_ref().map(|d| d.reason)
             );
         }
     }

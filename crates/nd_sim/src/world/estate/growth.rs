@@ -34,6 +34,12 @@ impl World {
             if tick.saturating_sub(b.built_tick) < 3 * 1440 || !self.buyable(id) {
                 continue;
             }
+            // [r18-jobs] A firm that has just grown in place is not sold
+            // to be pulled down (two groceries were, two days after their
+            // new floors).
+            if b.extension.is_some_and(|x| x.active || tick < x.done_tick + super::super::job_growth::EXTENSION_COOLDOWN_DAYS * 1440) {
+                continue;
+            }
             // [pt-growth] Only uses people want more of: a street of homes
             // nobody needs no longer crowds the shops the town is short of
             // out of the day's few tries.
