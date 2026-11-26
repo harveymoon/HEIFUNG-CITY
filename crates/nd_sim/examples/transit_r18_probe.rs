@@ -372,6 +372,7 @@ fn main() {
     let mut gave_up_line: BTreeMap<String, u32> = BTreeMap::new();
     let mut home_late: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
     let mut bikes_left: BTreeMap<String, u32> = BTreeMap::new();
+    let mut medical: BTreeMap<u32, (bool, u64)> = BTreeMap::new();
     let mut call_stats: BTreeMap<String, (u32, u32, u32, u32, u32, u32)> = BTreeMap::new();
     let mut give_ups: Vec<(String, usize, u32, u64)> = Vec::new();
     let mut held_spots: HashMap<(i32, i32), (u32, BTreeMap<String, u32>)> = HashMap::new();
@@ -379,6 +380,11 @@ fn main() {
         w.tick(&mut minds);
         let tick = w.clock.tick;
         let hour = w.clock.minute_of_day() as u32 / 60;
+        for i in w.services.active() {
+            if i.kind == nd_sim::services::IncidentKind::Medical {
+                medical.entry(i.id).or_insert((i.on_road, tick));
+            }
+        }
         for (car, (stop, t)) in &w.transit.departures {
             if *t == tick {
                 if let Some(b) = w.traffic.cars.get(*car).and_then(|c| c.bus.as_ref()) {
@@ -565,6 +571,12 @@ fn main() {
         println!("  {l:<14} {total:6} | {}", v.iter().map(|(k, n)| format!("{k} {:.0}%", 100.0 * **n as f32 / total as f32)).collect::<Vec<_>>().join(", "));
     }
     println!("-- gave up waiting, by line: {gave_up_line:?}");
+    {
+        let day2 = (w.clock.tick / 1440 - 1) * 1440;
+        let road = medical.values().filter(|(r, t)| *r && *t >= day2).count();
+        let ill = medical.values().filter(|(r, t)| !*r && *t >= day2).count();
+        println!("-- medical incidents on the last day: crash injuries {road}, taken ill {ill} (whole run: {})", medical.len());
+    }
     println!("-- of those left waiting, with bikes: {bikes_left:?}");
     println!("-- calls (n, retiring, to_depot, full, riders left waiting after the call, calls leaving someone): {call_stats:?}");
     println!("-- buses out / going home by hour: {home_late:?}");
