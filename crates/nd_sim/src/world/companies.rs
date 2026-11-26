@@ -456,6 +456,41 @@ impl World {
         self.corp_livery(bid).or_else(|| self.fleet_colour(bid).map(|c| Livery::fleet(base, c)))
     }
 
+    /// [r18-detail] The name a vehicle in the livery of the business at
+    /// `bid` carries on its side: the corp's brand, else the company that
+    /// holds its fleet colour (a firm, a company, a builder by its own name;
+    /// a person's business by the business's), else the business's trading
+    /// name (a chain's branch number and a leading "The" dropped).
+    pub fn fleet_name(&self, bid: BuildingId) -> crate::vehicle::FleetName {
+        use crate::vehicle::FleetName;
+        if let Some(c) = self.corp_of(bid) {
+            return FleetName::new(&c.brand.name);
+        }
+        let own = |b: BuildingId| self.buildings.get(b).filter(|x| x.business.is_some()).map(|x| FleetName::new(crate::names::trading_name(&x.name)));
+        match self.livery_holder(bid) {
+            Some(Ok(o)) => match self.estate.owners.get(o) {
+                Some(x) if matches!(x.kind, OwnerKind::Firm { .. } | OwnerKind::Company { .. } | OwnerKind::Builder { .. }) => FleetName::new(crate::names::trading_name(&x.name)),
+                _ => own(bid).unwrap_or_default(),
+            },
+            Some(Err(b)) => own(b).unwrap_or_default(),
+            None => FleetName::default(),
+        }
+    }
+
+    /// [r18-detail] Wear the fleet livery of the business at `bid` over
+    /// `base` on vehicle `model`, with its name; false (the model as it
+    /// was) when the business has none.
+    pub fn wear_fleet(&self, model: &mut crate::vehicle::VehicleModel, bid: BuildingId, base: Livery) -> bool {
+        match self.fleet_livery(bid, base) {
+            Some(l) => {
+                model.livery = l;
+                model.name = self.fleet_name(bid);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// [companies] A builder's colour for the lorries to its building site.
     pub fn builder_colour(&self, site: BuildingId) -> Option<u8> {
         let o = self.estate.owners.get(self.buildings.get(site)?.plot.owner?)?;

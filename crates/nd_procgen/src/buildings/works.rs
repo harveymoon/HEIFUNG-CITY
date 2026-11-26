@@ -117,7 +117,7 @@ pub fn workshops(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 
 // ── flatted factory ──────────────────────────────────────────────────────────
 
-pub fn flatted_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
+pub fn flatted_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, business: Option<nd_sim::BusinessKind>) {
     let f = &c.frame;
     let pal = c.palette;
     let poly = &c.poly;
@@ -175,6 +175,19 @@ pub fn flatted_factory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     canopy(g, c, &front, 0.0, 4.6, front.len * 0.9, 3.0, mul(pal.steel, 0.7));
+    // [r18-detail] A garment workshop: rails of clothes and rolls of cloth
+    // at the docks, dock shelters, its name in neon up the front.
+    if business == Some(nd_sim::BusinessKind::GarmentWorkshop) {
+        let loud = [[0.95, 0.2, 0.55], [0.15, 0.75, 0.9], [0.95, 0.8, 0.1], [0.6, 0.2, 0.9], [0.2, 0.85, 0.35]];
+        for i in 0..docks {
+            let t = -front.len * 0.5 + (i as f32 + 0.5) * front.len / docks as f32;
+            super::goods_detail::loading_bay(g, c, &front, t, 3.6, 3.8);
+            let p = front.at(t + 2.8, 2.6);
+            super::goods_detail::clothes_rail(g, c, p, front.yaw(), &loud[i as usize % 2..]);
+        }
+        super::goods_detail::bales(g, c, front.at(-front.len * 0.5 + 1.0, 4.0), 3, [0.7, 0.2, 0.45]);
+        super::goods_detail::name_sign(g, c, &front, 0.0, (h - 1.2).min(6.0), (front.len * 0.6).min(14.0), 1.2, "GARMENTS", [2.4, 0.5, 1.6]);
+    }
     if storeys > 1 {
         let room_p = front.at(front.len * 0.2, 2.5);
         let yaw = front.yaw();

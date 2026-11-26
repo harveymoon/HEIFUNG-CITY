@@ -10,9 +10,11 @@
 //! Layouts work in axis-aligned rectangles of the lot frame ([`R`]): `u`
 //! along the street, `v` in from it, so the street side is `v0`.
 
+use super::goods_detail as gd;
 use super::kit::{block, fit, heap, pane_row, R};
 use super::parts::*;
 use super::Ctx;
+use crate::surface::Lod;
 use crate::surface::{Geometry, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::Rng;
@@ -99,13 +101,48 @@ pub fn brewery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             g.part(Metal).cylinder_capped(w, 1.6, 0.4, h * 0.5, h * 0.72, 12, false, true, rgba(mul(COPPER, 0.9)));
             g.part(Glow).boxed(Vec3::new(w.x, h * 0.3, w.y), Vec3::new(0.4, 0.4, 0.4), 0.0, rgba([2.4, 1.3, 0.5]));
         }
-        // Fermenting tanks beside it.
-        let a = Vec2::new(r.u1 + 2.5, r.v0 + 2.5);
-        let b = Vec2::new((r.u1 + 2.5 + 12.0).min(area.u1 - 2.0), r.v0 + 2.5);
-        silos(g, c, a, b, 4, 1.4, h + 1.5, [0.82, 0.83, 0.84]);
+        // [r18-detail] Fermenting tanks beside it, conical on legs, a pipe
+        // bridge from the brewhouse along their tops, a catwalk.
+        let steel = [0.82, 0.83, 0.84];
+        let n = (((area.u1 - 2.0 - (r.u1 + 2.5)) / 3.4).floor() as i32).clamp(0, 4);
+        // The tanks in a row from the brewhouse; the pipe runs to the last
+        // one standing in an unbroken row.
+        let mut last = None;
+        for k in 0..n {
+            let drawn = gd::tank_on_legs(g, c, Vec2::new(r.u1 + 2.5 + k as f32 * 3.4, r.v0 + 2.5), 1.3, 2.2, h - 1.0, steel);
+            if drawn && (k == 0 || last == Some(k - 1)) {
+                last = Some(k);
+            }
+        }
+        if let Some(n) = last.map(|k| k + 1) {
+            let (a, b) = (f.at(r.u1 - 0.3, h - 0.8, r.v0 + 2.5), f.at(r.u1 + 2.5 + (n - 1) as f32 * 3.4, h + 1.0, r.v0 + 2.5));
+            gd::pipe_bridge(g, a, b, [0.75, 0.76, 0.78]);
+        }
+        // Loading bays on the side for the drinks lorries.
+        let side = r.right();
+        if side.len > 8.0 {
+            roller_door(g, c, &side, 0.0, 3.4, 3.8, mul(pal.steel, 0.7));
+            gd::loading_bay(g, c, &side, 0.0, 3.4, 3.8);
+        }
+        // The malt conveyor from the silos up to the brewhouse roof.
+        let (a, b) = (f.at(area.u0 + 7.5, 13.0, area.v1 - 3.5), f.at(r.c().x, h + 0.5, r.v1 - 0.6));
+        if r.v1 < area.v1 - 6.0 && gd::clear(c, Vec2::new(area.u0 + 7.5, area.v1 - 3.5), 2.5) && gd::clear(c, Vec2::new(area.u0 + 3.0, area.v1 - 3.5), 2.5) {
+            gd::conveyor(g, b, a, 0.8, mul(pal.steel, 0.55), [0.62, 0.5, 0.3]);
+        }
     }
-    // Grain silos at the back, kegs and crates in the yard.
-    silos(g, c, Vec2::new(area.u0 + 3.0, area.v1 - 3.5), Vec2::new(area.u0 + 12.0, area.v1 - 3.5), 3, 2.0, 14.0, [0.7, 0.7, 0.68]);
+    // Grain silos at the back (coned, laddered, a catwalk), kegs and crates.
+    gd::silo_row(g, c, Vec2::new(area.u0 + 3.0, area.v1 - 3.5), Vec2::new(area.u0 + 12.0, area.v1 - 3.5), 3, 2.0, 14.0, [0.7, 0.7, 0.68], false);
+    // Kegs stacked on their sides by the yard.
+    g.lod(Lod::Mid, |g| {
+        for k in 0..8 {
+            let p = Vec2::new(area.u1 - 4.0 - (k % 4) as f32 * 0.7, area.v0 + 3.0 + (k / 4) as f32 * 0.7);
+            if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 0.6 {
+                let w = f.to_world(p.x, p.y);
+                g.part(Metal).cylinder_capped(w, 0.28, 0.28, 0.0, 0.6, 8, false, true, rgba([0.72, 0.74, 0.76]));
+                g.part(Metal).cylinder_capped(w, 0.28, 0.28, 0.62, 1.22, 8, false, true, rgba([0.72, 0.74, 0.76]));
+            }
+        }
+    });
     pallets(g, c, rng, Vec2::new(area.u1 - 9.0, area.v1 - 7.0), 6, &[[0.72, 0.74, 0.76], [0.55, 0.12, 0.08], [0.18, 0.35, 0.14]]);
 }
 
@@ -145,6 +182,35 @@ pub fn distillery(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             f.bx(g, Metal, r.c().x, 6.8, r.c().y, Vec3::new(r.w() + 0.2, 0.5, r.d() + 0.2), [0.12, 0.12, 0.13]);
         }
     }
+    // [r18-detail] Spirit receivers on legs by the still house, a boiler
+    // stack, casks racked three high, the bond's name on the warehouse.
+    for k in 0..3 {
+        gd::tank_on_legs(g, c, Vec2::new(area.u0 + 3.0 + k as f32 * 2.6, area.v0 + 13.6), 1.0, 1.6, 3.2, [0.78, 0.79, 0.8]);
+    }
+    if gd::clear(c, Vec2::new(area.u1 - 3.0, area.v0 + 11.0), 1.2) {
+        chimney(g, f, Vec2::new(area.u1 - 3.0, area.v0 + 11.0), 0.7, 0.0, 16.0, mul(stone, 0.5), pal.aviation_light);
+    }
+    if let Some(r) = fit(c, R::new(area.u0 + 1.0, area.u1 - 1.0, area.v0 + 14.0, area.v0 + 14.0 + wd), 5.0).filter(|r| gd::clear(c, r.right().at(0.0, 1.0), 0.5) && gd::clear(c, r.right().at(r.d() * 0.4, 1.0), 0.5) && gd::clear(c, r.right().at(-r.d() * 0.4, 1.0), 0.5)) {
+        gd::name_sign(g, c, &r.right(), 0.0, 5.2, (r.d() * 0.7).min(10.0), 1.0, "BONDED WAREHOUSE", [1.6, 1.3, 0.7]);
+        let back = r.right();
+        roller_door(g, c, &back, r.d() * 0.25, 3.0, 3.6, [0.12, 0.12, 0.13]);
+    }
+    g.lod(Lod::Mid, |g| {
+        // A cask rack: three tiers of casks on their sides.
+        let p0 = Vec2::new(area.u1 - 9.0, area.v0 + 4.0);
+        for tier in 0..3 {
+            for k in 0..5 {
+                let p = p0 + Vec2::new(k as f32 * 0.95, 0.0);
+                if !(c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 1.0) {
+                    continue;
+                }
+                let y = 0.45 + tier as f32 * 0.9;
+                g.part(Wood).tube_capped(f.at(p.x, y, p.y - 0.55), f.at(p.x, y, p.y + 0.55), 0.42, 8, true, true, rgba([0.42, 0.26, 0.14]));
+                g.part(Metal).tube_capped(f.at(p.x, y, p.y - 0.3), f.at(p.x, y, p.y - 0.25), 0.44, 8, false, false, rgba([0.2, 0.2, 0.2]));
+                g.part(Metal).tube_capped(f.at(p.x, y, p.y + 0.25), f.at(p.x, y, p.y + 0.3), 0.44, 8, false, false, rgba([0.2, 0.2, 0.2]));
+            }
+        }
+    });
     // Casks by the yard gate.
     for k in 0..6 {
         let p = Vec2::new(area.u1 - 3.0 - (k % 3) as f32 * 1.2, area.v0 + 3.0 + (k / 3) as f32 * 1.2);
@@ -170,6 +236,33 @@ pub fn bottler(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let side = r.left();
         side.decal(g, f, Glass, 0.0, 4.5, 0.04, side.len * 0.7, 1.6, pal.glass_dark);
         side.decal(g, f, Glow, 0.0, 4.5, 0.06, side.len * 0.66, 0.15, [0.3, 1.4, 2.2]);
+        // [r18-detail] The bottles themselves: rows of green and amber
+        // glints on the line behind the glass.
+        g.lod(Lod::Mid, |g| {
+            let n = ((side.len * 0.6) / 0.35) as i32;
+            for k in 0..n {
+                let t = -side.len * 0.3 + k as f32 * 0.35;
+                side.decal(g, f, Glow, t, 4.05, 0.07, 0.1, 0.32, if k % 3 == 0 { [0.9, 0.5, 0.1] } else { [0.2, 0.8, 0.3] });
+            }
+        });
+        // Dock shelters on the roller doors at the front.
+        let front = r.front();
+        let nd = ((r.w() / 7.0).floor() as i32).clamp(1, 3);
+        let dw = r.w() / nd as f32;
+        for k in 0..nd {
+            let t = -r.w() * 0.5 + (k as f32 + 0.5) * dw;
+            gd::loading_bay(g, c, &front, t, (dw - 1.5).min(4.5), 4.5f32.min(7.0));
+        }
+        // A CO2 tank lying on saddles at the back, a roof vent row.
+        let tl = (r.w() * 0.35).min(8.0);
+        let tp = Vec2::new(r.c().x, r.v1 + 2.0);
+        if gd::clear(c, tp, 1.4) && gd::clear(c, tp + Vec2::new(tl * 0.5, 0.0), 1.4) && gd::clear(c, tp - Vec2::new(tl * 0.5, 0.0), 1.4) {
+            tank_horizontal(g, f, tp, 0.0, tl, 1.0, 1.4, [0.9, 0.9, 0.92]);
+        }
+        for k in 0..3 {
+            let u = r.u0 + r.w() * (0.25 + 0.25 * k as f32);
+            g.part(Metal).cylinder_capped(f.to_world(u, r.c().y), 0.5, 0.6, 8.4, 9.6, 8, false, true, rgba(mul(pal.steel, 0.8)));
+        }
     }
     silos(g, c, Vec2::new(area.u1 - 4.0, area.v0 + 4.0), Vec2::new(area.u1 - 4.0, area.v0 + 14.0), 3, 1.5, 7.0, [0.86, 0.86, 0.88]);
     pallets(g, c, rng, Vec2::new(area.u1 - 7.5, area.v1 - 8.0), 6, &[[0.85, 0.2, 0.15], [0.2, 0.45, 0.85], [0.95, 0.75, 0.15]]);
@@ -207,12 +300,35 @@ pub fn drug_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         front.decal(g, f, Glow, -r.w() * 0.3, y, 0.08, 2.2, 0.7, [0.2, 2.6, 0.8]);
         front.decal(g, f, Glow, -r.w() * 0.3, y, 0.09, 0.7, 2.2, [0.2, 2.6, 0.8]);
     }
-    // The tank compound at the back.
+    // The tank compound at the back. [r18-detail] Stainless tanks on legs
+    // inside a bunded, fenced compound; the name lit over the door, a
+    // loading bay, the roof's air handlers and their ducts.
     let tc = Vec2::new(area.u1 - 6.0, area.v1 - 5.0);
     for k in 0..3 {
         let p = tc - Vec2::new(k as f32 * 3.2, 0.0);
-        if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 1.6 {
-            tank_vertical(g, f, p, 1.2, 0.0, 4.5, Metal, [0.8, 0.82, 0.84]);
+        gd::tank_on_legs(g, c, p, 1.2, 1.4, 4.0, [0.8, 0.82, 0.84]);
+    }
+    let bund = R::new(tc.x - 8.6, tc.x + 1.8, tc.y - 1.8, tc.y + 1.8);
+    if [Vec2::new(bund.u0, bund.v0), Vec2::new(bund.u1, bund.v0), Vec2::new(bund.u0, bund.v1), Vec2::new(bund.u1, bund.v1)].iter().all(|&p| gd::clear(c, p, 0.4)) {
+        for face in bund.faces() {
+            face.bx(g, f, Concrete, 0.0, 0.3, -0.1, Vec3::new(face.len, 0.6, 0.2), [0.7, 0.7, 0.68]);
+            g.lod(Lod::Mid, |g| face.bx(g, f, Metal, 0.0, 1.6, -0.1, Vec3::new(face.len, 2.0, 0.04), mul([0.55, 0.56, 0.58], 0.8)));
+        }
+    }
+    if let Some(r) = fit(c, R::new(area.u0 + 2.0, area.u1 - 2.0, area.v0 + 3.0, area.v0 + (area.d() * 0.55).max(10.0)), 8.0) {
+        let h = (c.floors.clamp(2, 4)) as f32 * 4.0;
+        gd::name_sign(g, c, &r.front(), r.w() * 0.12, h - 1.6, (r.w() * 0.4).min(12.0), 1.1, "PHARMA", [0.4, 2.2, 1.0]);
+        let side = r.right();
+        if side.len > 8.0 {
+            // (A door panel proud of the ribbon windows it cuts across.)
+            side.decal(g, f, Metal, 0.0, 1.95, 0.075, 3.4, 3.8, [0.7, 0.72, 0.74]);
+            gd::loading_bay(g, c, &side, 0.0, 3.4, 3.8);
+        }
+        for k in 0..2 {
+            let u = r.u0 + r.w() * (0.2 + 0.6 * k as f32);
+            f.bx(g, Metal, u, h + 0.9, r.v1 - 2.5, Vec3::new(3.0, 1.8, 2.2), [0.7, 0.72, 0.74]);
+            let (a, b) = (f.at(u, h + 1.3, r.v1 - 3.6), f.at(r.c().x, h + 1.3, r.c().y));
+            g.lod(Lod::Mid, |g| g.part(Metal).slab(a, b, 0.7, 0.7, rgba([0.78, 0.79, 0.8])));
         }
     }
 }
@@ -272,8 +388,36 @@ pub fn cement_works(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     // Cement silos along the right, the limestone heap by the gate.
-    silos(g, c, Vec2::new(area.u1 - 4.0, area.v1 - 4.0), Vec2::new(area.u1 - 4.0, area.v1 - 16.0), 3, 2.6, 22.0, mul(DUST, 0.95));
-    heap(g, c, Vec2::new(area.u1 - 9.0, area.v0 + 8.0), 6.0, 4.0, mix(DUST, [0.8, 0.78, 0.7], 0.5));
+    // [r18-detail] Coned, laddered and walked; a conveyor up from the heap
+    // to the tower, the clinker dome, a bagging shed with its bay, the
+    // works' name.
+    gd::silo_row(g, c, Vec2::new(area.u1 - 4.0, area.v1 - 4.0), Vec2::new(area.u1 - 4.0, area.v1 - 16.0), 3, 2.6, 22.0, mul(DUST, 0.95), false);
+    let heap_at = Vec2::new(area.u1 - 9.0, area.v0 + 8.0);
+    heap(g, c, heap_at, 6.0, 4.0, mix(DUST, [0.8, 0.78, 0.7], 0.5));
+    let belt_from = Vec2::new(heap_at.x - 4.0, heap_at.y + 2.0);
+    if let Some(r) = fit(c, tower, 5.0).filter(|_| gd::clear(c, belt_from, 2.0)) {
+        let top = f.at(r.c().x, th * 0.5, r.v0 - 0.2);
+        gd::conveyor(g, f.at(heap_at.x - 4.0, 1.2, heap_at.y + 2.0), top, 1.0, mul(pal.steel, 0.5), mix(DUST, [0.8, 0.78, 0.7], 0.3));
+    }
+    let dome = Vec2::new(area.c().x, area.v1 - 8.0);
+    if c.inside_local(dome) && distance_to_boundary(dome, &c.lot_poly) > 6.5 {
+        g.part(Concrete).lathe(f.to_world(dome.x, dome.y), &[(6.0, 0.0), (5.8, 2.5), (5.0, 5.0), (3.5, 7.0), (1.6, 8.2), (0.5, 8.5)], 16, rgba(mix(grey, DUST, 0.3)));
+    }
+    if let Some(shed) = fit(c, R::new(area.u0 + 2.0, area.u0 + 12.0, area.v0 + 2.0, area.v0 + 8.0), 5.0) {
+        block(g, c, WornPanel, &shed, 0.0, 6.0, mul(grey, 0.95));
+        let front = shed.front();
+        roller_door(g, c, &front, 0.0, 3.6, 4.0, mul(pal.steel, 0.6));
+        gd::loading_bay(g, c, &front, 0.0, 3.6, 4.0);
+        gd::name_sign(g, c, &front, 0.0, 5.45, (shed.w() * 0.8).min(9.0), 0.7, "CEMENT", [1.8, 1.8, 1.7]);
+        // Pallets of bagged cement.
+        for k in 0..4 {
+            let p = Vec2::new(shed.u1 + 1.5, shed.v0 + 1.0 + k as f32 * 1.4);
+            if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 0.9 {
+                f.bx(g, Wood, p.x, 0.08, p.y, Vec3::new(1.2, 0.14, 1.2), pal.wood);
+                f.bx(g, Tarp, p.x, 0.6, p.y, Vec3::new(1.1, 0.9, 1.1), [0.78, 0.76, 0.7]);
+            }
+        }
+    }
     let _ = rng.random::<f32>();
 }
 
@@ -300,13 +444,37 @@ pub fn batching_plant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let w = f.to_world(p.x, p.y);
         g.part(Metal).cylinder_capped(w, 1.1, 0.6, 1.5, 3.4, 10, true, true, rgba([0.86, 0.86, 0.82]));
         f.bx(g, Matte, p.x, 0.8, p.y, Vec3::new(2.4, 1.0, 6.5), [0.85, 0.6, 0.04]);
-        silos(g, c, Vec2::new(r.u1 + 3.0, r.v0 + 1.0), Vec2::new(r.u1 + 3.0 + 6.5, r.v0 + 1.0), 3, 1.5, 15.0, [0.82, 0.82, 0.8]);
-        // The conveyor up from the bins.
+        // [r18-detail] The cement silos stand on legs, coned and laddered.
+        gd::silo_row(g, c, Vec2::new(r.u1 + 3.0, r.v0 + 1.0), Vec2::new(r.u1 + 3.0 + 6.5, r.v0 + 1.0), 3, 1.5, 15.0, [0.82, 0.82, 0.8], true);
+        // The conveyor up from the aggregate hoppers (open bins on legs)
+        // to the mixer house, a screw pipe from the silos.
         let bin = Vec2::new(r.u0 - 9.0, r.c().y);
-        if c.inside_local(bin) {
-            let (a, b) = (f.at(bin.x, 1.0, bin.y), f.at(r.u0, 10.0, r.c().y));
-            g.part(Metal).beam(a, b, 0.8, rgba(mul(pal.steel, 0.6)));
+        if gd::clear(c, bin, 2.0) && gd::clear(c, Vec2::new(r.u0 - 4.5, r.c().y), 2.0) {
+            let (a, b) = (f.at(bin.x, 1.6, bin.y), f.at(r.u0 + 0.2, 10.0, r.c().y));
+            gd::conveyor(g, a, b, 0.8, mul(pal.steel, 0.6), [0.6, 0.56, 0.5]);
+            for k in 0..3 {
+                let p = bin + Vec2::new(-1.0 + k as f32 * 0.01, -3.0 + k as f32 * 3.0);
+                if c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 1.6 {
+                    let w = f.to_world(p.x, p.y);
+                    g.part(Metal).cylinder_capped(w, 0.35, 1.4, 1.6, 3.4, 4, true, false, rgba(mul(pal.steel, 0.65)));
+                    for (du, dv) in [(1.0f32, 1.0f32), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+                        f.bx(g, Metal, p.x + du * 0.8, 0.9, p.y + dv * 0.8, Vec3::new(0.15, 1.8, 0.15), mul(pal.steel, 0.5));
+                    }
+                }
+            }
         }
+        if gd::clear(c, Vec2::new(r.u1 + 3.0, r.v0 + 1.0), 1.9) {
+            let (sa, sb) = (f.at(r.u1 + 3.0, 6.0, r.v0 + 1.0), f.at(r.u1 - 0.2, 9.5, r.c().y));
+            g.part(Metal).tube_capped(sa, sb, 0.2, 8, true, true, rgba([0.6, 0.6, 0.62]));
+        }
+        // The control cabin with its window on the yard, the plant's name.
+        let cab = R::new(r.u0 - 1.0, r.u0 + 2.6, r.v1 + 1.5, r.v1 + 4.0);
+        if let Some(cr) = fit(c, cab, 2.0) {
+            block(g, c, Panel, &cr, 0.0, 2.8, [0.9, 0.9, 0.88]);
+            let cf = cr.front();
+            cf.decal(g, f, Glass, 0.0, 1.7, 0.03, cr.w() * 0.7, 0.9, pal.glass_dark);
+        }
+        gd::name_sign(g, c, &r.front(), 0.0, 8.6, r.w() * 0.9, 0.9, "READY MIX", [1.8, 1.6, 0.4]);
     }
     // Aggregate bays: block walls and heaps of sand and gravel.
     for (k, col) in [[0.72, 0.62, 0.42], [0.55, 0.53, 0.5], [0.66, 0.6, 0.5]].iter().enumerate() {
@@ -399,9 +567,45 @@ pub fn saw_mill(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
     }
-    // Board packs and the sawdust heap at the far end.
-    pallets(g, c, rng, Vec2::new(area.u1 - 8.0, back + 2.0), 6, &[SAWN, mul(SAWN, 0.9)]);
-    heap(g, c, Vec2::new(area.u1 - 5.0, area.v1 - 5.0), 3.5, 3.0, [0.82, 0.66, 0.42]);
+    // [r18-detail] The sawn ends of the logs, pale, along the stacks' ends.
+    g.lod(Lod::Mid, |g| {
+        for row in 0..rows {
+            let v = back + 2.2 + row as f32 * 4.5;
+            let u0 = area.u0 + 3.0;
+            if area.u1 - 10.0 - u0 < 6.0 {
+                continue;
+            }
+            for layer in 0..3 {
+                let y = 0.4 + layer as f32 * 0.7;
+                for k in 0..(4 - layer) {
+                    let vv = v - 1.2 + k as f32 * 0.8 + layer as f32 * 0.4;
+                    let a = Vec2::new(u0, vv);
+                    if c.inside_local(a) && distance_to_boundary(a, &c.lot_poly) >= 0.5 {
+                        g.part(Wood).tube_capped(f.at(a.x - 0.02, y, a.y), f.at(a.x - 0.05, y, a.y), 0.33, 7, false, true, rgba(SAWN));
+                    }
+                }
+            }
+        }
+    });
+    // Packs of sawn boards, sticked and strapped, along the far side; the
+    // sawdust heap fed by a conveyor from the shed; the log loader in the
+    // yard and the debarker drum by the shed.
+    for k in 0..4 {
+        let p = Vec2::new(area.u1 - 4.5, back + 2.0 + k as f32 * 1.8);
+        gd::board_pack(g, c, p, 4.2, 3 + (k % 3), mul(SAWN, 1.0 - 0.05 * k as f32));
+    }
+    let dust = Vec2::new(area.u1 - 5.0, area.v1 - 5.0);
+    heap(g, c, dust, 3.5, 3.0, [0.82, 0.66, 0.42]);
+    if back > area.v0 + 6.0 && dust.y - back > 4.0 && gd::clear(c, Vec2::new(area.u1 - 6.0, back - 1.5), 1.6) && gd::clear(c, dust, 3.6) {
+        gd::conveyor(g, f.at(area.u1 - 6.0, 1.0, back - 1.5), f.at(dust.x, 3.6, dust.y - 1.0), 0.6, mul(pal.steel, 0.5), [0.8, 0.64, 0.4]);
+    }
+    if rows > 0 {
+        gd::log_loader(g, c, Vec2::new(area.u1 - 12.0, back + 3.0 + rows as f32 * 2.0), std::f32::consts::PI);
+        gd::drum(g, c, Vec2::new(area.u0 + 6.0, back + 0.2), 0.0, 6.0, 1.1, 1.8, [0.4, 0.3, 0.2]);
+    }
+    if let Some(r) = fit(c, R::new(area.u0 + 1.5, area.u1 - 1.5, area.v0 + 2.0, area.v0 + (area.d() * 0.35).clamp(8.0, 16.0)), 6.0) {
+        gd::name_sign(g, c, &r.front(), 0.0, 6.0, (r.w() * 0.45).min(12.0), 1.0, "TIMBER", [2.2, 1.5, 0.6]);
+    }
 }
 
 // ── textiles ─────────────────────────────────────────────────────────────────
@@ -435,9 +639,21 @@ pub fn textile_mill(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         chimney(g, f, Vec2::new(r.u1 - 2.0, r.v1 - 2.0), 1.1, h, 14.0, mul(brick, 0.8), pal.aviation_light);
         sign_board(g, c, rng, &r.front(), 0.0, h - 1.0, (r.w() * 0.4).clamp(3.0, 10.0), 0.9);
+        // [r18-detail] The mill's name painted big on the end wall, a water
+        // tank on the roof, the loading docks at the back.
+        gd::name_sign(g, c, &r.left(), 0.0, h * 0.7, (r.d() * 0.6).min(14.0), 1.4, "TEXTILES", [1.8, 1.5, 1.0]);
+        water_tank(g, f, Vec2::new(r.u0 + 3.0, r.v0 + 3.0), h, 1.6, 3.0, Wood, [0.42, 0.3, 0.2]);
+        let back = r.back();
+        let nd = ((r.w() / 9.0).floor() as i32).clamp(1, 3);
+        for k in 0..nd {
+            let t = -r.w() * 0.5 + (k as f32 + 0.5) * r.w() / nd as f32;
+            back.decal(g, f, Metal, t, 1.85, 0.075, 3.2, 3.6, mul(pal.steel, 0.6));
+            gd::loading_bay(g, c, &back, t, 3.2, 3.6);
+        }
     }
-    // Bales and bolts on the dock at the back.
-    pallets(g, c, rng, Vec2::new(area.u0 + 3.0, area.v1 - 4.5), 6, &[[0.92, 0.9, 0.85], [0.6, 0.15, 0.4], [0.15, 0.3, 0.6]]);
+    // Bales of cotton (strapped) and rolls of cloth on the dock.
+    gd::bales(g, c, Vec2::new(area.u0 + 3.0, area.v1 - 4.5), 6, [0.92, 0.9, 0.85]);
+    pallets(g, c, rng, Vec2::new(area.u1 - 8.0, area.v1 - 4.5), 3, &[[0.6, 0.15, 0.4], [0.15, 0.3, 0.6]]);
 }
 
 /// The fashion district's wholesaler: a two or three storey row of shop

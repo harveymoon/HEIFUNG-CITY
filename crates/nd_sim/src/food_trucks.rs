@@ -151,7 +151,7 @@ impl TruckKind {
 
     /// How it looks on the road and at the kerb.
     pub fn model(self, number: u16) -> VehicleModel {
-        VehicleModel { class: VehicleClass::Mid, body: BodyType::FoodTruck, wear: (number % 5 == 4) as u8, tuned: false, livery: Livery::FoodTruck(self as u8), paint: (number % crate::vehicle::PAINTS as u16) as u8, boxed: 0 }
+        VehicleModel { class: VehicleClass::Mid, body: BodyType::FoodTruck, wear: (number % 5 == 4) as u8, tuned: false, livery: Livery::FoodTruck(self as u8), paint: (number % crate::vehicle::PAINTS as u16) as u8, boxed: 0, ..Default::default() }
     }
 }
 

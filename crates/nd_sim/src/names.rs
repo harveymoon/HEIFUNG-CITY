@@ -368,3 +368,14 @@ mod business_name_tests {
         }
     }
 }
+
+/// [r18-detail] A business's trading name: a chain's branch number (" #12")
+/// and a leading "The" dropped (`nd_procgen::logo::trading_name`).
+pub fn trading_name(name: &str) -> &str {
+    let n = name.trim();
+    let n = match n.rfind(" #") {
+        Some(i) if n[i + 2..].chars().all(|c| c.is_ascii_digit()) => &n[..i],
+        _ => n,
+    };
+    n.strip_prefix("The ").unwrap_or(n)
+}

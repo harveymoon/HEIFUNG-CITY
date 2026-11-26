@@ -652,8 +652,9 @@ impl World {
                 self.traffic.cars[car].model = truck_model(hauler, number);
                 // [companies] A local company's truck in its colours.
                 if let Hauler::Company(b) = hauler {
-                    if let Some(l) = self.fleet_livery(b, Livery::Utility) {
-                        self.traffic.cars[car].model.livery = l;
+                    let mut m = self.traffic.cars[car].model;
+                    if self.wear_fleet(&mut m, b, Livery::Utility) {
+                        self.traffic.cars[car].model = m;
                     }
                 }
                 self.society.trash.trucks[id].car = Some(car);

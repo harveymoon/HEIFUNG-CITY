@@ -307,6 +307,17 @@ impl WashLine {
     }
 }
 
+/// [r18-detail] A vehicle parked on a lot or a deck, left out of the mesh
+/// for the renderer to stand there as a vehicle of its own (far and near
+/// model): world position (x, height, z), heading (`draw_parked`'s `yaw`)
+/// and look.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParkedCar {
+    pub at: glam::Vec3,
+    pub yaw: f32,
+    pub model: nd_sim::VehicleModel,
+}
+
 /// Mesh data split by surface. Empty surfaces are skipped by the renderer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Geometry {
@@ -339,13 +350,19 @@ pub struct Geometry {
     /// [`Geometry::lod`]). Never holds glow: lit windows and signs stay in
     /// the base mesh so the night city reads the same from afar.
     pub detail: [Vec<MeshData>; 2],
+    /// [r18-detail] Parked vehicles left out of the mesh (only while
+    /// [`Geometry::live_parked`]; otherwise they are drawn in).
+    pub parked: Vec<ParkedCar>,
+    /// [r18-detail] Whether `vehicles::draw_parked` leaves its vehicle in
+    /// [`Geometry::parked`] instead of drawing it into the mesh.
+    pub live_parked: bool,
     /// Where [`Geometry::part`] sends what is drawn now.
     lod: Lod,
 }
 
 impl Default for Geometry {
     fn default() -> Self {
-        Self { parts: (0..Surface::ALL.len()).map(|_| MeshData::default()).collect(), pads: Vec::new(), cranes: Vec::new(), lamps: Vec::new(), games: Vec::new(), box_slots: Vec::new(), washing: Vec::new(), detail: [Vec::new(), Vec::new()], lod: Lod::Base }
+        Self { parts: (0..Surface::ALL.len()).map(|_| MeshData::default()).collect(), pads: Vec::new(), cranes: Vec::new(), lamps: Vec::new(), games: Vec::new(), box_slots: Vec::new(), washing: Vec::new(), detail: [Vec::new(), Vec::new()], parked: Vec::new(), live_parked: false, lod: Lod::Base }
     }
 }
 
@@ -432,6 +449,7 @@ impl Geometry {
         self.games.extend(other.games.iter().cloned());
         self.box_slots.extend_from_slice(&other.box_slots);
         self.washing.extend_from_slice(&other.washing);
+        self.parked.extend_from_slice(&other.parked);
     }
 
     /// Move every surface that has a weathered variant onto it: the whole

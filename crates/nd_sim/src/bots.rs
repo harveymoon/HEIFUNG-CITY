@@ -251,8 +251,9 @@ impl World {
                 // [megacorp] A corp's shop sends its van in the corp's colours.
                 // [companies] A local shop's in its own.
                 let base = self.traffic.cars[id].model.livery;
-                if let Some(l) = self.fleet_livery(shop, base) {
-                    self.traffic.cars[id].model.livery = l;
+                let mut m = self.traffic.cars[id].model;
+                if self.wear_fleet(&mut m, shop, base) {
+                    self.traffic.cars[id].model = m;
                 }
                 // [carlife] The van drives back to the shop afterwards.
                 self.truck_dispatched(id, Some(shop));

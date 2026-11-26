@@ -320,20 +320,15 @@ pub(super) fn ghost_sign(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &F
     face.decal(g, f, Matte, t, (y0 + y1) * 0.5, LINTEL, w, h, ground_col);
     let ink = mix(pick(rng, &[[0.16, 0.12, 0.10], [0.42, 0.10, 0.08], [0.14, 0.20, 0.26]]), ground_col, 0.25);
     face.decal(g, f, Matte, t, y0 + h * 0.18, GHOST_INK, w * 0.92, h * 0.12, ink);
-    // Two lines of blocky letters.
-    for (line, ly) in [(0, y0 + h * 0.66), (1, y0 + h * 0.4)] {
-        let n = rng.random_range(4..9);
-        let lw = w * if line == 0 { 0.84 } else { 0.6 };
-        let lh = h * if line == 0 { 0.22 } else { 0.14 };
-        let step = lw / n as f32;
-        for i in 0..n {
-            if coin(rng, 0.12) {
-                continue;
-            }
-            let lt = t - lw * 0.5 + (i as f32 + 0.5) * step;
-            face.decal(g, f, Matte, lt, ly, GHOST_INK, step * 0.7, lh, ink);
-        }
-    }
+    // [r18-detail] Two lines of painted words in the logo font (they were
+    // blocks), faded: strokes gone where the paint has flaked.
+    const BIG: [&str; 12] = ["COCOA", "SOAP", "TOBACCO", "FURNITURE", "COAL & COKE", "TEA", "BOOTS", "ALES", "BISCUITS", "MOTOR OIL", "PIANOS", "LAUNDRY"];
+    const SMALL: [&str; 8] = ["SINCE 1921", "BEST IN TOWN", "ASK FOR IT", "FINEST QUALITY", "BY APPOINTMENT", "DRINK IT", "SOLD HERE", "EST. 1909"];
+    let big = BIG[rng.random_range(0..BIG.len())];
+    let small = SMALL[rng.random_range(0..SMALL.len())];
+    let fade = 0.12 + 0.25 * c.wear;
+    super::eatout::face_words(g, c, face, t, y0 + h * 0.66, GHOST_INK + 0.0025, w * 0.84, h * 0.24, big, Matte, ink, 0.16, fade);
+    super::eatout::face_words(g, c, face, t, y0 + h * 0.4, GHOST_INK + 0.0025, w * 0.6, h * 0.13, small, Matte, ink, 0.14, fade);
 }
 
 /// Shops along a ground floor `fh` high: per shop a wide steel shop
@@ -353,11 +348,11 @@ fn shop_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, fh: f32,
         steel_window(g, c, face, t - step * 0.12, fh * 0.4, step * 0.55, fh * 0.45, 4, 2, light(c, rng), &shop);
         door(g, c, face, t + step * 0.32, 0.9, 2.2, &shop, light(c, rng));
         let col = mul(pick(rng, &c.palette.sign_colors), 0.8);
-        let letters = ((step * 0.6 / 0.45) as i32).clamp(2, 9);
-        let lw = step * 0.6 / letters as f32;
-        for i in 0..letters {
-            face.decal(g, f, Glow, t - step * 0.3 + (i as f32 + 0.5) * lw, fh * 0.9, BAND + 0.004, lw * 0.7, 0.32, col);
-        }
+        // [r18-detail] Each shop's name in lit letters (they were blocks):
+        // the business's own on the first, trade words on the rest.
+        let own = c.own.filter(|_| k == 0).map(|a| a.name.to_uppercase());
+        let word = own.unwrap_or_else(|| sign_word(c, nd_sim::hash::mix(c.seed, k as u64 ^ 0xB51C), step * 0.6 / 0.4).to_string());
+        super::eatout::face_words(g, c, face, t, fh * 0.9, BAND + 0.004, step * 0.8, 0.34, &word, Glow, mul(col, 1.6), 0.14, 0.0);
     }
     mark_glow(g, from, NEON_MARK);
 }
@@ -836,17 +831,12 @@ pub fn corner_pub(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 let pane = if coin(rng, (c.lit_chance() + 0.3).min(1.0)) { Pane::Lit(mul(WARM[(k as usize) % 2], 1.1)) } else { Pane::Dark };
                 steel_window(g, c, face, t, fh * 0.5, step * 0.7, fh * 0.55, 2, 3, pane, &Paint { steel: mul(tiles, 0.6), ..pt });
             }
-            // The lettered fascia: gilt letters on the tile band.
+            // The lettered fascia: gilt letters on the tile band. [r18-detail]
+            // The pub's name (or a pub's words) in the logo font.
             let from = g.get(Glow).colors.len();
-            let lw = face.len * 0.6;
-            let letters = ((lw / 0.7) as i32).clamp(3, 14);
-            for i in 0..letters {
-                if coin(rng, 0.1) {
-                    continue;
-                }
-                let lt = -lw * 0.5 + (i as f32 + 0.5) * lw / letters as f32;
-                face.decal(g, f, Glow, lt, fh + 0.05, 0.22, lw / letters as f32 * 0.62, 0.38, [1.5, 1.15, 0.45]);
-            }
+            const PUB: [&str; 6] = ["ALES & SPIRITS", "PUBLIC HOUSE", "SALOON BAR", "FREE HOUSE", "WINES & ALES", "LOUNGE BAR"];
+            let name = c.own.map(|a| a.name.to_uppercase()).unwrap_or_else(|| PUB[rng.random_range(0..PUB.len())].to_string());
+            super::eatout::face_words(g, c, face, 0.0, fh + 0.05, 0.22, face.len * 0.6, 0.38, &name, Glow, [1.5, 1.15, 0.45], 0.15, 0.0);
             mark_glow(g, from, NEON_MARK);
         }
         if floors > 1 && face.len > 2.6 {
@@ -979,11 +969,10 @@ pub fn union_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // The carved name band over the door: stone, letters cut dark.
     let bw = (front.len * 0.7).min(14.0);
     front.decal(g, f, Stone, 0.0, h - 1.3, BAND, bw, 0.9, pt.trim);
-    let letters = ((bw / 0.75) as i32).clamp(4, 16);
-    for i in 0..letters {
-        let lt = -bw * 0.45 + (i as f32 + 0.5) * bw * 0.9 / letters as f32;
-        front.decal(g, f, Matte, lt, h - 1.3, BAND + 0.002, bw * 0.9 / letters as f32 * 0.6, 0.5, mul(pt.trim, 0.35));
-    }
+    // [r18-detail] Its name cut in the stone (the letters were blocks).
+    const HALL: [&str; 5] = ["UNION HALL", "WORKERS INSTITUTE", "MECHANICS HALL", "TRADES HALL", "LABOUR HALL"];
+    let name = c.own.map(|a| a.name.to_uppercase()).unwrap_or_else(|| HALL[(nd_sim::hash::mix(c.seed, 0x4A11) % HALL.len() as u64) as usize].to_string());
+    super::eatout::face_words(g, c, &front, 0.0, h - 1.3, BAND + 0.002, bw * 0.9, 0.5, &name, Matte, mul(pt.trim, 0.35), 0.16, 0.0);
     // Red banners down the front between the windows.
     let banner = pick(rng, &[[0.62, 0.06, 0.05], [0.55, 0.10, 0.06], [0.10, 0.18, 0.42]]);
     let n = ((front.len - 1.0) / 3.4).floor().max(1.0) as i32;

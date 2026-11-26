@@ -165,24 +165,56 @@ fn lot_lamps(g: &mut Geometry, c: &Ctx, r: &R, step: f32) {
 }
 
 /// A pylon sign by the street: a pole with a lit name box over a stack of
-/// tenant panels, the strip mall's one tall thing.
-fn pylon(g: &mut Geometry, c: &Ctx, p: Vec2, h: f32, panels: &[(bool, [f32; 3])]) {
+/// tenant panels, the strip mall's one tall thing. [r18-detail] The box
+/// spells the centre's name (its own business's mark and name, or a word)
+/// and each panel its tenant's mark and name (or a trade word, or TO LET),
+/// on both faces; they were lit blocks.
+fn pylon(g: &mut Geometry, c: &Ctx, p: Vec2, h: f32, panels: &[(bool, [f32; 3], Option<(crate::logo::Mark, String)>)]) {
     let f = &c.frame;
     if !c.inside_local(p) || distance_to_boundary(p, &c.lot_poly) < 1.2 {
         return;
     }
     f.bx(g, Metal, p.x, h * 0.5, p.y, Vec3::new(0.35, h, 0.35), mul(c.palette.steel, 0.7));
     let top = h + 1.0;
+    let head = c.palette.sign_colors.first().copied().unwrap_or([1.0, 0.4, 0.2]);
     f.bx(g, Matte, p.x, top, p.y, Vec3::new(3.2, 2.0, 0.5), DARK);
-    f.bx(g, Glow, p.x, top, p.y, Vec3::new(2.9, 1.6, 0.56), mul(c.palette.sign_colors.first().copied().unwrap_or([1.0, 0.4, 0.2]), 1.6));
-    for (k, (lit, col)) in panels.iter().take(6).enumerate() {
+    // A lit frame round the name box.
+    for (dy, sy) in [(0.93f32, 0.08f32), (-0.93, 0.08)] {
+        f.bx(g, Glow, p.x, top + dy, p.y, Vec3::new(3.2, sy, 0.54), mul(head, 1.6));
+    }
+    let own = c.own.map(|a| (a.mark.clone(), a.name.to_uppercase()));
+    let words = ["PLAZA", "SHOPS", "CENTER", "MALL", "OUTLETS"];
+    let word = words[(nd_sim::hash::mix(c.seed, 0x9E10) % words.len() as u64) as usize];
+    let faces = [Vec2::new(0.0, -1.0), Vec2::new(0.0, 1.0)];
+    let face_at = |out: Vec2| Face::new(p + Vec2::new(-1.6, out.y * 0.25), p + Vec2::new(1.6, out.y * 0.25), out);
+    for out in faces {
+        let face = face_at(out);
+        match &own {
+            Some(m) => mark_on_board(g, c, &face, 0.0, top, 0.04, 2.9, 1.5, m),
+            None => {
+                super::eatout::face_words(g, c, &face, 0.0, top, 0.04, 2.7, 1.0, word, Glow, mul(head, 1.8), 0.13, 0.0);
+            }
+        }
+    }
+    for (k, (lit, col, mark)) in panels.iter().take(6).enumerate() {
         let y = h - 0.6 - k as f32 * 0.75;
         if y < 2.0 {
             break;
         }
-        let colour = if *lit { mul(*col, 1.4) } else { TO_LET };
-        let s = if *lit { Glow } else { Matte };
-        f.bx(g, s, p.x, y, p.y, Vec3::new(2.4, 0.55, 0.44), colour);
+        f.bx(g, Matte, p.x, y, p.y, Vec3::new(2.4, 0.6, 0.44), if *lit { DARK } else { TO_LET });
+        for out in faces {
+            let face = Face::new(p + Vec2::new(-1.2, out.y * 0.22), p + Vec2::new(1.2, out.y * 0.22), out);
+            match (lit, mark) {
+                (true, Some(m)) => mark_on_board(g, c, &face, 0.0, y, 0.02, 2.2, 0.5, m),
+                (true, None) => {
+                    let w = super::parts::sign_word(c, nd_sim::hash::mix(c.seed, k as u64 + 77), 4.0);
+                    super::eatout::face_words(g, c, &face, 0.0, y, 0.02, 2.1, 0.34, w, Glow, mul(*col, 1.8), 0.14, 0.0);
+                }
+                (false, _) => {
+                    super::eatout::face_words(g, c, &face, 0.0, y, 0.02, 1.6, 0.28, "TO LET", Matte, [0.12, 0.12, 0.13], 0.12, 0.0);
+                }
+            }
+        }
     }
 }
 
@@ -302,7 +334,7 @@ pub fn strip_mall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     let mut prng = rng_for(c.seed, 0x5A11);
     bays_in(g, c, &mut prng, &park, 0.55 + 0.3 * (1.0 - c.wear), if park.d() > 2.0 * BAY_D + 6.0 { 2 } else { 1 });
     lot_lamps(g, c, &R::new(park.u0, park.u1, park.v0, park.v0 + 1.0), 16.0);
-    let panels: Vec<(bool, [f32; 3])> = units.iter().enumerate().map(|(i, u)| (u.lit, sign_colour(c, i))).collect();
+    let panels: Vec<(bool, [f32; 3], Option<(crate::logo::Mark, String)>)> = units.iter().enumerate().map(|(i, u)| (u.lit, sign_colour(c, i), u.mark.clone())).collect();
     pylon(g, c, Vec2::new(lot.u1 - 2.0, lot.v0 + 1.6), 8.5, &panels);
     if c.wear > 0.4 {
         weeds(g, c, rng, &c.lot_poly, 5);
@@ -651,7 +683,7 @@ pub fn mall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     }
     let park = R::new(lot.u0 + 1.0, lot.u1 - 1.0, lot.v0 + 1.0, block.v0 - 4.5);
     front_car_park(g, c, rng, park, 0x3A11);
-    let panels: Vec<(bool, [f32; 3])> = units.iter().enumerate().take(6).map(|(i, u)| (u.lit, sign_colour(c, i))).collect();
+    let panels: Vec<(bool, [f32; 3], Option<(crate::logo::Mark, String)>)> = units.iter().enumerate().take(6).map(|(i, u)| (u.lit, sign_colour(c, i), u.mark.clone())).collect();
     pylon(g, c, Vec2::new(if left { lot.u1 - 2.5 } else { lot.u0 + 2.5 }, lot.v0 + 2.0), 11.0, &panels);
 }
 
@@ -714,7 +746,7 @@ pub fn mega_mall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     // The surface car park in front, the pylon by the road.
     let park = R::new(lot.u0 + 1.0, lot.u1 - if wide { deck_w + 3.0 } else { 1.0 }, lot.v0 + 1.0, block.v0 - 5.5);
     front_car_park(g, c, rng, park, 0x3E6A);
-    let mut panels: Vec<(bool, [f32; 3])> = anchors.iter().map(|&i| (units[i].lit, sign_colour(c, i))).collect();
-    panels.extend(signs.iter().take(4).map(|s| (s.1, sign_colour(c, s.0))));
+    let mut panels: Vec<(bool, [f32; 3], Option<(crate::logo::Mark, String)>)> = anchors.iter().map(|&i| (units[i].lit, sign_colour(c, i), units[i].mark.clone())).collect();
+    panels.extend(signs.iter().take(4).map(|s| (s.1, sign_colour(c, s.0), units.get(s.0).and_then(|u| u.mark.clone()))));
     pylon(g, c, Vec2::new(lot.u0 + 2.5, lot.v0 + 2.0), 15.0, &panels);
 }

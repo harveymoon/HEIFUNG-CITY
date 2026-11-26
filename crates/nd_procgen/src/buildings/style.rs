@@ -129,7 +129,7 @@ styles! {
     /// Row of garage workshops and chop shops.
     Workshops { label: "workshops", family: Heavy, cluster: 0.9, draw: |g, c, r, _| works::workshops(g, c, r) },
     /// Hong Kong flatted factory: stacked industrial floors and a goods lift.
-    FlattedFactory { label: "flatted factory", family: Heavy, cluster: 0.5, draw: |g, c, r, _| works::flatted_factory(g, c, r) },
+    FlattedFactory { label: "flatted factory", family: Heavy, cluster: 0.5, draw: |g, c, r, e| works::flatted_factory(g, c, r, e.business) },
     /// Clean semiconductor fab: white boxes, exhaust stacks and pipe racks.
     FabPlant { label: "fab plant", family: Tech, cluster: -0.3, draw: |g, c, r, _| works::fab_plant(g, c, r) },
     // landscape: water and hot-ground plants, docks
