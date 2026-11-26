@@ -45,7 +45,7 @@ fn spot_dump(w: &World, at: Vec2, r: f32) {
             c.heading,
             idx,
             path.len(),
-            rider.map(|r| r.held),
+            rider.map(|r| (r.held, r.queue)),
             rider.and_then(|r| r.waiting),
             next.join(" "),
             blocker
@@ -151,7 +151,7 @@ fn main() {
         }
     }
     let riding = w.citizens.values().filter(|c| c.mode == TravelMode::Bike && c.activity.is_traveling()).count();
-    let (mut standing, mut held, mut at_stop) = (0, 0, 0);
+    let (mut standing, mut held, mut at_stop, mut queued) = (0, 0, 0, 0);
     for (id, c) in w.citizens.iter() {
         if c.mode == TravelMode::Bike && c.activity.is_traveling() && c.pos.distance(c.prev_pos) < 0.05 {
             standing += 1;
@@ -160,10 +160,12 @@ fn main() {
                 at_stop += 1;
             } else if r.is_some_and(|r| r.held > 0) {
                 held += 1;
+            } else if r.is_some_and(|r| r.queue > 0) {
+                queued += 1;
             }
         }
     }
-    println!("standing riders now {standing}: at a stop {at_stop}, held by a bike ahead {held}");
+    println!("standing riders now {standing}: at a stop {at_stop}, held by a bike ahead {held}, queued behind a stop {queued}");
     println!(
         "after {hours} h: day {} {:02}:{:02} people {} treasury {:.0} bike trips done {} mean {:.1} min, cut {} | riding now {} still for the last hour {} | waiting now {} | max still near spot {}",
         w.clock.day(),
