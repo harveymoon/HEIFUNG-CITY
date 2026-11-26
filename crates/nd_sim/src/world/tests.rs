@@ -348,7 +348,7 @@ fn buses_need_a_depot_run_a_loop_and_carry_riders() {
             break;
         }
     }
-    assert!(waited && rode && arrived, "waited {waited} rode {rode} arrived {arrived}: {}", w.citizens[c].activity.label());
+    assert!(waited && rode && arrived, "waited {waited} rode {rode} arrived {arrived}: {} ({}; at {:?}, transit {:?})", w.citizens[c].activity.label(), w.citizens[c].thought, w.citizens[c].pos, w.citizens[c].transit);
     assert!(w.citizens[c].savings < 50.0, "paid the fare");
     assert!(w.transit.routes[route].riders_today >= 1 && w.economy.transit.fares_today > 0.0);
     // [lines] Every boarding is counted at its stop, the rider's alighting

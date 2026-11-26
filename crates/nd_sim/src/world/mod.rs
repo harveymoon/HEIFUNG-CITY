@@ -35,6 +35,8 @@ pub mod benches;
 mod buses;
 /// [lines] Inserting and sharing bus stops.
 pub mod bus_edit;
+/// [r18-transit] Bus line health and suggested lines.
+pub mod line_health;
 mod cargo_hubs;
 /// [r8] Container lorries at the depots' bays, and the yards' carriers.
 mod box_lorries;
@@ -303,6 +305,8 @@ pub mod timetables;
 mod timetable_tests;
 #[cfg(test)]
 mod transit_tests;
+#[cfg(test)]
+mod line_health_tests;
 #[cfg(test)]
 mod metro_loop_tests;
 pub use transit_report::{CommuteChoice, CommuteOption, RidershipReport};
