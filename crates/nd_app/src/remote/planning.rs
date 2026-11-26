@@ -259,6 +259,26 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             }
         }
     }
+    // [r18-bikes] As the Road tool: a path at grade across the highway
+    // goes over it (`over_highway: false` keeps it at grade), one at the
+    // tunnel level keeps its ends at grade (portals).
+    let mut path_note: Option<String> = None;
+    if kind == RoadKind::Path && levels.iter().all(|l| *l == 0.0) && opt_bool(cmd, "over_highway")?.unwrap_or(true) {
+        match ctx.sim.world.path_over_highways(&pts, &levels) {
+            Ok(Some(over)) if ctx.sim.world.road_refusal(&over.points, &over.levels, kind, 0, 0).is_none() => {
+                path_note = Some(format!("over the highway on a deck {:.1} m up", over.deck));
+                pts = over.points;
+                levels = over.levels;
+            }
+            Err(why) => path_note = Some(format!("at grade under the highway: {why}")),
+            _ => {}
+        }
+    } else if kind == RoadKind::Path && levels.iter().all(|l| *l <= nd_sim::roads::TUNNEL_LEVEL) && !opt_bool(cmd, "curved")?.unwrap_or(false) {
+        let (p, l) = nd_sim::world::path_over::tunnel_with_portals(&pts);
+        pts = p;
+        levels = l;
+        path_note = Some("a tunnel with its ends at grade (portals)".into());
+    }
     let curved = opt_bool(cmd, "curved")?.unwrap_or(false) && pts.len() >= 3;
     let mut warnings = ctx.sim.world.road_grade_warnings(&pts, &levels, kind, lf, lb);
     if curved {
@@ -306,6 +326,7 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             .collect::<Vec<_>>());
     }
     v["grade_warnings"] = json!(warnings);
+    v["path_level"] = json!(path_note);
     // [r5-fixes] What implementing said (a pocket with no way out made).
     if implemented {
         v["plan_warnings"] = json!(ctx.sim.world.plan_warnings);

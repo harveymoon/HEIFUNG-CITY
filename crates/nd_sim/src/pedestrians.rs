@@ -171,11 +171,16 @@ pub struct Rider {
     /// [r14-photofix] Ticks held up behind the bike ahead (`room_ahead`);
     /// past `GAP_PATIENCE` the rider goes round it for a few ticks.
     pub held: u16,
+    /// [r18-bikes] Held in a queue behind a rider waiting at a stop (a
+    /// red light, a zebra): its place in the queue (1: right behind the
+    /// one waiting), 0 when not in one. Such a rider waits its turn
+    /// longer before going round (`riders::QUEUE_PATIENCE`).
+    pub queue: u16,
 }
 
 impl Default for Rider {
     fn default() -> Self {
-        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0 }
+        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0 }
     }
 }
 

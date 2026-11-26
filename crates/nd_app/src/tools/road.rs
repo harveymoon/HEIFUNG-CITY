@@ -131,21 +131,50 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _selection:
         if tools.points.len() >= 2 {
             let kind = tools.kind;
             let (lf, lb) = if kind != RoadKind::Street { (0, 0) } else { (tools.lanes_fwd, tools.lanes_bwd) };
-            let levels = tools.levels();
+            let mut levels = tools.levels();
+            // [r18-bikes] (flags 1, 2) A path drawn at grade across the
+            // highway goes over it on a footbridge deck with ramps (it
+            // used to be laid at grade and the highway lifted over it, the
+            // path down in a walled cut); one drawn at the tunnel level
+            // keeps its ends at grade with a ramp down to the bore at each
+            // (it used to end in the earth).
+            let mut path_note = String::new();
+            let mut points = tools.points.clone();
+            if kind == RoadKind::Path && !tools.circle {
+                if levels.iter().all(|l| *l == 0.0) {
+                    match sim.world.path_over_highways(&points, &levels) {
+                        Ok(Some(over)) => {
+                            if sim.world.road_refusal(&over.points, &over.levels, kind, 0, 0).is_none() {
+                                path_note = format!(" It crosses the highway, so it goes over on a footbridge deck {:.1} m up with a ramp each side (draw it at the Tunnel level to go under instead).", over.deck);
+                                points = over.points;
+                                levels = over.levels;
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(why) => path_note = format!(" Laid at grade under the highway: {why}."),
+                    }
+                } else if levels.iter().all(|l| *l <= nd_sim::roads::TUNNEL_LEVEL) && !tools.curved {
+                    let (p, l) = nd_sim::world::path_over::tunnel_with_portals(&points);
+                    points = p;
+                    levels = l;
+                    path_note = " Its ends come up to the ground on ramps (portals), so it joins the paths and pavements there.".into();
+                }
+            }
             let elevation = if levels.iter().any(|l| *l != 0.0) { levels.clone() } else { Vec::new() };
-            let curved = tools.curved && tools.points.len() >= 3;
+            let curved = tools.curved && points.len() >= 3;
             // A crossing with the railway that is neither at grade
             // nor clear of it is refused, not built as a crossing
             // the track would have to dip or climb to.
-            let built = if curved { nd_sim::plan::sample_curve(&tools.points) } else { tools.points.clone() };
-            let built_levels = if curved { nd_sim::plan::sample_curve_levels(&tools.points, &levels) } else { levels.clone() };
+            let built = if curved { nd_sim::plan::sample_curve(&points) } else { points.clone() };
+            let built_levels = if curved { nd_sim::plan::sample_curve_levels(&points, &levels) } else { levels.clone() };
             if let Some(why) = sim.world.road_refusal(&built, &built_levels, kind, lf, lb) {
                 tools.status = format!("Not added: {why}.");
             } else {
-                let g = Gesture::Road { points: tools.points.clone(), lanes_fwd: lf, lanes_bwd: lb, curved, kind, elevation, car_only: tools.car_only_flag() };
+                let n = points.len();
+                let g = Gesture::Road { points, lanes_fwd: lf, lanes_bwd: lb, curved, kind, elevation, car_only: tools.car_only_flag() };
                 sim.world.add_gesture(g);
                 let warn = if tools.grade_warnings.is_empty() { String::new() } else { format!(" Warning: {}.", tools.grade_warnings.join("; ")) };
-                tools.status = format!("{} {} added to project ({} points). Ctrl+Enter implements.{warn}", if tools.curved { "Curved" } else { "Straight" }, match kind { RoadKind::Path => "path", RoadKind::Rail => "track", RoadKind::Street if tools.tunnel => "tunnel", RoadKind::Street => "road" }, tools.points.len());
+                tools.status = format!("{} {} added to project ({n} points). Ctrl+Enter implements.{path_note}{warn}", if tools.curved { "Curved" } else { "Straight" }, match kind { RoadKind::Path => "path", RoadKind::Rail => "track", RoadKind::Street if tools.tunnel => "tunnel", RoadKind::Street => "road" });
             }
         }
         tools.points.clear();

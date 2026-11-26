@@ -56,7 +56,10 @@ pub(super) struct Feet {
     pub(super) riders_waiting: u32,
     /// [r14-photofix] Riders by `BIKE_CELL` grid cell of where they were
     /// at the start of the tick, for the following gap (`step_rider`).
-    pub(super) bikes: HashMap<(i32, i32), Vec<CitizenId>>,
+    /// [r18-bikes] With the height each rides at (`World::rider_level`)
+    /// and its place in a queue at a stop (0: none; 1 waiting at the stop
+    /// itself, n+1 behind the nth).
+    pub(super) bikes: HashMap<(i32, i32), Vec<(CitizenId, f32, u16)>>,
     /// Walkers already waiting at each end of each crossing this tick.
     queue: HashMap<(u32, u32), u32>,
     /// Crossings someone is on, stepping onto, or waiting at (a zebra).
@@ -113,12 +116,22 @@ impl World {
         self.refresh_crossings();
         self.handle_ped_conflicts();
         let mut grid: HashMap<(i32, i32), Vec<CitizenId>> = HashMap::new();
-        let mut bikes: HashMap<(i32, i32), Vec<CitizenId>> = HashMap::new();
+        let mut bikes: HashMap<(i32, i32), Vec<(CitizenId, f32, u16)>> = HashMap::new();
         for (id, c) in self.citizens.iter() {
             if walking(c) {
                 grid.entry(cell(c.pos)).or_default().push(id);
             } else if c.mode == TravelMode::Bike && matches!(c.activity, Activity::Traveling { .. }) {
-                bikes.entry(bike_cell(c.pos)).or_default().push(id);
+                // A rider waiting at a stop longer than any light keeps
+                // one waiting is no queue's head: those behind go round
+                // (as they did behind any stopped rider before).
+                let tick = self.clock.tick;
+                let queue = self.peds.riders.get(&id).map_or(0, |r| match r.waiting {
+                    Some((_, since)) if tick.saturating_sub(since) <= super::riders::QUEUE_HEAD_TICKS => 1,
+                    Some(_) => 0,
+                    None if r.queue > 0 => r.queue + 1,
+                    None => 0,
+                });
+                bikes.entry(bike_cell(c.pos)).or_default().push((id, self.rider_level(c), queue));
             }
         }
         let calls = self.traffic.net.intersections.iter().map(|i| vec![false; i.approaches]).collect();
