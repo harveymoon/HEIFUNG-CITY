@@ -88,6 +88,8 @@ pub const MAP_LAYERS: &[MapLayer] = &[
     MapLayer { key: "density", label: "Land density", group: "City", hotkey: "", hint: "Foot traffic and people per block, smoothed over days: quiet suburbs dark, busy main streets hot, where developers build taller", flag: |o| &mut o.density, legend: legend_density },
     // [park-access] (render/pt_layers.rs `park_access_gizmos`)
     MapLayer { key: "park_access", label: "Park access", group: "People", hotkey: "", hint: "Walking minutes from every building to the nearest open park: green close, red far, homes with no park in reach ringed", flag: |o| &mut o.park_access, legend: legend_park_access },
+    // [r18-hunger] (render/hunger_layer.rs)
+    MapLayer { key: "hunger", label: "Hunger", group: "People", hotkey: "", hint: "Homes by how many of their residents are hungry (a second ring: someone hungry two nights running, who leaves at four); grocers, bakeries, cafés and kitchens by their shelves: stocked, sold out or shut", flag: |o| &mut o.hunger, legend: legend_hunger },
     // [w1] (render/sites_layer.rs)
     MapLayer { key: "construction", label: "Construction", group: "City", hotkey: "", hint: "Building sites: going up (with the planned height), coming down for a rebuild, or coming down for good", flag: |o| &mut o.construction, legend: legend_construction },
     MapLayer { key: "metro", label: "Metro", group: "Transit", hotkey: "M", hint: "The metro: tunnels and lines in their colours, every station a named marker, over a dimmed city", flag: |o| &mut o.metro, legend: legend_metro },
@@ -565,6 +567,43 @@ fn legend_park_access(ui: &mut egui::Ui, _: &LegendCtx) {
         None => small(ui, "measuring..."),
     }
     small(ui, "a park counts once it is laid out and open; minutes are by the walking paths, updated every two game hours");
+}
+
+/// [r18-hunger] The Hunger layer's key: the share-hungry ramp, the rings,
+/// and the town as last measured: how many are hungry and starving, the
+/// food sellers sold out, and the hungriest districts with their grocers'
+/// jobs per 100 residents (the town makes do on about 7).
+fn legend_hunger(ui: &mut egui::Ui, _: &LegendCtx) {
+    ramp(ui, |t| linear(crate::render::hunger_color(t)), "nobody hungry", "all hungry");
+    swatches(
+        ui,
+        &[
+            (linear(crate::render::STARVING_COLOR), "someone hungry 2+ nights (leaves at 4)".to_string()),
+            (linear(crate::render::seller_color(nd_sim::world::food_need::SellerState::Stocked)), "food on the shelf".to_string()),
+            (linear(crate::render::seller_color(nd_sim::world::food_need::SellerState::Empty)), "sold out".to_string()),
+            (linear(crate::render::seller_color(nd_sim::world::food_need::SellerState::Shut)), "shut now".to_string()),
+        ],
+        false,
+    );
+    let Some(m) = crate::render::hunger_summary() else {
+        small(ui, "measuring...");
+        return;
+    };
+    if m.residents == 0 {
+        small(ui, "nobody lives here yet");
+        return;
+    }
+    let pct = |n: u32| (n as f32 * 100.0 / m.residents as f32).round();
+    let empty = m.sellers.iter().filter(|s| s.state == nd_sim::world::food_need::SellerState::Empty).count();
+    let open = m.sellers.iter().filter(|s| s.state != nd_sim::world::food_need::SellerState::Shut).count();
+    small(ui, &format!("{} hungry now ({}%), {} starving ({}%); {} of {} food sellers open are sold out", m.hungry, pct(m.hungry), m.starving, pct(m.starving), empty, open));
+    if m.hungry_unhoused > 0 {
+        small(ui, &format!("{} of the hungry have no home", m.hungry_unhoused));
+    }
+    for d in m.districts.iter().filter(|d| d.hungry > 0).take(4) {
+        small(ui, &format!("{}: {} hungry of {} ({:.0}%), grocers {} with {:.1} jobs per 100", d.name, d.hungry, d.residents, d.share() * 100.0, d.grocers, d.grocer_jobs_per_100()));
+    }
+    small(ui, "a hungry district with few grocer jobs per 100 residents needs shops near its homes: zone neighbourhood commercial there");
 }
 
 /// [r5-trash] The Trashy streets layer's key.

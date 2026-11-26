@@ -330,3 +330,133 @@ fn a_trading_shop_keeps_its_building_up() {
     w.keep_up_shop(shop);
     assert_eq!(w.buildings[shop].condition, 0.25);
 }
+
+/// [r18-hunger] A grocer with no drinks still makes groceries (drinks are a
+/// side line, taken when there are some); a bar with none pours nothing.
+/// Before, r17-goods' drinks in the grocer's recipe held every grocer of an
+/// old save at zero until its first drinks came.
+#[test]
+fn a_grocer_out_of_drinks_still_makes_groceries() {
+    let mut z = Business::new(BusinessKind::Grocery, 4);
+    for r in [Resource::Produce, Resource::Flour, Resource::Meat, Resource::Dairy] {
+        z.add(r, 100.0);
+    }
+    assert!(BusinessKind::Grocery.side_input(Resource::Drinks));
+    assert!(!BusinessKind::Grocery.side_input(Resource::Produce));
+    assert!(!BusinessKind::Bar.side_input(Resource::Drinks), "a bar's drinks are its trade");
+    let made = z.produce(4, 1.0);
+    assert!(made > 4.0, "groceries made without drinks: {made}");
+    z.add(Resource::Drinks, 100.0);
+    let before = z.stock_of(Resource::Drinks);
+    z.produce(4, 1.0);
+    assert!(z.stock_of(Resource::Drinks) < before, "drinks on hand are used");
+    let mut bar = Business::new(BusinessKind::Bar, 4);
+    assert_eq!(bar.produce(4, 1.0), 0.0, "no drinks, no bar");
+    // A kitchen likewise cooks without its drinks.
+    let mut diner = Business::new(BusinessKind::Diner, 4);
+    for r in [Resource::Meat, Resource::Dairy, Resource::Flour, Resource::Produce] {
+        diner.add(r, 100.0);
+    }
+    assert!(diner.produce(4, 1.0) > 0.0, "the diner cooks with no drinks in");
+}
+
+/// [r18-hunger] In a power shortfall the food chain is powered before
+/// homes and works of a higher tier: a cheap grain farm keeps going while a
+/// quarry as cheap browns out.
+#[test]
+fn a_brownout_powers_the_food_chain_first() {
+    let mut w = World::new(WorldConfig::test_town());
+    w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
+    w.add_zone(square(10.0, 10.0, 190.0), LandUse::Industrial);
+    w.add_zone(square(-200.0, 10.0, 190.0), LandUse::Residential);
+    let ind: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.usable() && l.land_use == LandUse::Industrial).map(|(id, _)| id).collect();
+    let res: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.usable() && l.land_use == LandUse::Residential).map(|(id, _)| id).collect();
+    assert!(ind.len() >= 2);
+    for &l in ind.iter().chain(res.iter()) {
+        w.build_on(l);
+    }
+    let sites: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
+    for id in sites {
+        w.finish_construction(id);
+    }
+    let (farm, quarry) = (w.lots[ind[0]].building.unwrap(), w.lots[ind[1]].building.unwrap());
+    for (b, k) in [(farm, BusinessKind::GrainFarm), (quarry, BusinessKind::Quarry)] {
+        let b = &mut w.buildings[b];
+        b.tier = crate::buildings::Tier::Low;
+        b.jobs = 8;
+        b.floors = 1;
+        b.business = Some(Business::new(k, 8));
+    }
+    for b in w.buildings.values_mut() {
+        if b.lot != ind[0] && b.lot != ind[1] {
+            b.floors = 30;
+            b.tier = crate::buildings::Tier::High;
+            // Towers of flats and offices: none of them feeds anyone (the
+            // market may have opened a farm on the other industrial lots).
+            b.business = None;
+        }
+    }
+    let order: Vec<BuildingId> = w.power_order(18.0, 20.0).into_iter().map(|(id, _)| id).collect();
+    let at = |b: BuildingId| order.iter().position(|x| *x == b).expect("listed");
+    assert_eq!(at(farm), 0, "the cheap farm is powered before the towers");
+    assert!(at(quarry) > order.len() / 2, "the quarry after every tower");
+    // The farm shut, it waits its turn by tier like anyone.
+    w.buildings[farm].business.as_mut().unwrap().closed = true;
+    let order: Vec<BuildingId> = w.power_order(18.0, 20.0).into_iter().map(|(id, _)| id).collect();
+    assert!(order.iter().position(|x| *x == farm).unwrap() > 0);
+}
+
+/// [r18-hunger] A shut shop let as a unit under flats (a tenant) where
+/// people are hungry becomes a grocer; and the town's hungry count sets how
+/// many can turn a day.
+#[test]
+fn a_shut_tenant_where_people_are_hungry_becomes_a_grocer() {
+    let (mut w, shop, other) = grocer_street();
+    let jobs = w.buildings[shop].jobs;
+    let mut z = Business::new(BusinessKind::NoodleBar, jobs);
+    z.closed = true;
+    w.buildings[shop].business = Some(z);
+    w.buildings[shop].unit_of = Some(other);
+    assert!(w.buildings[shop].is_tenant());
+    let c = FoodNeed::cell_of(w.lots[w.buildings[shop].lot].center);
+    let mut today = BTreeMap::new();
+    today.insert(c, 60.0);
+    w.food_need.blend(&today, 300, 1000);
+    assert_eq!(w.daily_food_retool(), 1, "the shut tenant turns grocer");
+    assert_eq!(w.buildings[shop].business.as_ref().map(|z| (z.kind, z.closed)), Some((BusinessKind::Grocery, false)));
+    use super::food_need::{food_retools_today, FOOD_RETOOLS_MAX, FOOD_RETOOLS_PER_DAY};
+    assert_eq!(food_retools_today(0), FOOD_RETOOLS_PER_DAY);
+    assert_eq!(food_retools_today(3_500), FOOD_RETOOLS_PER_DAY + 3);
+    assert_eq!(food_retools_today(100_000), FOOD_RETOOLS_MAX);
+}
+
+/// [r18-hunger] The hunger map counts the hungry by home and district and
+/// rings every food seller by its shelves.
+#[test]
+fn the_hunger_map_counts_homes_and_sellers() {
+    use super::food_need::SellerState;
+    let (mut w, shop, other) = grocer_street();
+    let ids: Vec<CitizenId> = w.citizens.keys().collect();
+    for (i, id) in ids.iter().enumerate() {
+        let c = &mut w.citizens[*id];
+        c.satiety = if i % 2 == 0 { 0.1 } else { 0.9 };
+        c.hungry_days = if i == 0 { 2 } else { 0 };
+    }
+    w.buildings[shop].business.as_mut().unwrap().stock.clear();
+    w.buildings[other].business.as_mut().unwrap().add(Resource::Groceries, 50.0);
+    let m = w.hunger_map();
+    let housed: u32 = m.homes.iter().map(|h| h.residents).sum();
+    assert_eq!(housed, m.residents);
+    let hungry_housed = w.citizens.values().filter(|c| c.home.is_some() && c.satiety < 0.3).count() as u32;
+    assert_eq!(m.hungry, hungry_housed);
+    assert!(m.starving <= 1);
+    let s = |b: BuildingId| m.sellers.iter().find(|s| s.lot == w.buildings[b].lot).map(|s| s.state);
+    let hour = w.clock.hour() as u8;
+    if w.buildings[shop].opening_hours().contains(hour) {
+        assert_eq!(s(shop), Some(SellerState::Empty));
+        assert_eq!(s(other), Some(SellerState::Stocked));
+    } else {
+        assert_eq!(s(shop), Some(SellerState::Shut));
+    }
+    assert_eq!(m.districts.iter().map(|d| d.residents).sum::<u32>(), m.residents);
+}
