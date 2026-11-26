@@ -422,7 +422,8 @@ impl World {
         if q.allow_car && !too_drunk && (dist >= self.config.drive_threshold || drunk_drive) && self.building_lot(q.target).is_some_and(|l| l.car_segment.is_some()) {
             // [r18-motion] Up to a walk of `CAR_WALK_REACH` to it.
             if let Some((car, at)) = self.car_ready_within(id, q.from, crate::world::cars::CAR_WALK_REACH) {
-                let own_space = self.buildings.get(q.target).is_some_and(|b| !b.is_parking() && b.parking_free() > 0);
+                // [r18-parking] Or its car park on the plot behind.
+                let own_space = self.own_space_at(q.target).is_some();
                 let fee = if own_space {
                     0.0
                 } else {
@@ -470,9 +471,28 @@ impl World {
         }) {
             let home = c.home.and_then(|h| self.building_entrance(h));
             if home.is_some_and(|h| h.distance(at) > crate::world::cars::CAR_REACH) {
+                // [r18-parking] Going home without it weighs more.
+                let cost = if q.purpose == Purpose::Home { crate::world::cars::LEAVE_CAR_HOME_COST } else { crate::world::cars::LEAVE_CAR_COST };
                 for o in out.iter_mut().filter(|o| !matches!(o.plan, ModePlan::Car { .. })) {
-                    o.cost += crate::world::cars::LEAVE_CAR_COST;
+                    o.cost += cost;
                 }
+            }
+        }
+        // [r18-parking] Car-light neighbourhoods (dense paths, transit, few
+        // car parks): their people walk, ride and take transit by habit,
+        // and driving there means hunting for one of the few spaces.
+        let light = {
+            let home = c.home.and_then(|h| self.building_entrance(h)).map_or(0.0, |p| self.car_light_at(p));
+            home * 0.6 + self.car_light_at(q.to) * 0.4
+        };
+        if light > 0.0 {
+            for o in out.iter_mut() {
+                o.cost += light
+                    * match o.mode {
+                        TripMode::Walk | TripMode::Bike => -LIGHT_FOOT_BONUS,
+                        TripMode::Bus | TripMode::Train | TripMode::Subway | TripMode::Cable | TripMode::Ferry => -LIGHT_TRANSIT_BONUS,
+                        TripMode::Car | TripMode::Taxi => LIGHT_CAR_COST,
+                    };
             }
         }
         // [cable] A gondola or aerial tramway; where one is on offer, the
@@ -768,3 +788,9 @@ impl World {
         }
     }
 }
+
+/// [r18-parking] What a fully car-light neighbourhood takes off a walk or a
+/// ride, off transit, and adds to a drive (cost points, about minutes).
+pub const LIGHT_FOOT_BONUS: f32 = 8.0;
+pub const LIGHT_TRANSIT_BONUS: f32 = 5.0;
+pub const LIGHT_CAR_COST: f32 = 12.0;

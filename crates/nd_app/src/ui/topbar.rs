@@ -290,7 +290,7 @@ impl Toggle {
                 let open = info.is_open(ui.ctx());
                 let r = ui.selectable_label(open, info.title());
                 // [r4-leisure]
-                let r = if info == Info::Demand { r.on_hover_text("Demand for new buildings: a small window to keep beside the city while you build") } else { r };
+                let r = if info == Info::Demand { r.on_hover_text("Demand for new buildings, and the businesses the city wants (parking included): a small window to keep beside the city while you build") } else { r };
                 if r.clicked() {
                     info.set_open(ui.ctx(), !open);
                 }

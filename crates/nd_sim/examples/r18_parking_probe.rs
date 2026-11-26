@@ -5,7 +5,7 @@
 //! and capacity by place (home and building spaces, paid lots by land-value
 //! tier, kerbs), lots opened, back lots bought and alleys cut.
 //!
-//! cargo run --profile fast -p nd_sim --example r18_parking_probe -- save.ron [hours]
+//! cargo run --profile fast -p nd_sim --example r18_parking_probe -- save.ron [hours] [out.ron]
 
 use nd_sim::citizens::TripMode;
 use nd_sim::vehicle::{CarPlace, Errand, ParkKind, VehicleId};
@@ -102,14 +102,14 @@ fn spaces(w: &World) -> String {
             own_c += b.parking_capacity as u32;
         }
     }
-    let (ku, kc) = w.kerb_occupancy();
+    let (kc, on_street) = w.kerb_occupancy();
     let over = w.vehicles.cars.values().filter(|c| c.spot().is_some_and(|s| s.kind == ParkKind::Overflow)).count();
     let tier = |i: usize, name: &str| {
         let (u, c, n, p) = paid[i];
         format!("{name} {n} lots {u}/{c} fee {:.1}", if n > 0 { p / n as f32 } else { 0.0 })
     };
     format!(
-        "spaces: homes and buildings {own_u}/{own_c} | paid: {}, {}, {} | city lots {city_n} {city_u}/{city_c} | kerbs {ku}/{kc} | squeezed in {over}",
+        "spaces: homes and buildings {own_u}/{own_c} | paid: {}, {}, {} | city lots {city_n} {city_u}/{city_c} | legal kerb slots {kc}, cars on the street {on_street} of which squeezed in {over}",
         tier(0, "cheap ground"),
         tier(1, "mid"),
         tier(2, "downtown")
@@ -128,9 +128,13 @@ fn main() {
     let mut parked_off: HashMap<VehicleId, f32> = HashMap::new();
     println!("  {}", far(&w, &parked_off));
     println!("  {}", spaces(&w));
+    homes(&w);
     let mut driving: HashSet<VehicleId> = w.vehicles.cars.iter().filter(|(_, c)| matches!(c.place, CarPlace::Driving(_))).map(|(id, _)| id).collect();
     let mut to_car: HashSet<CitizenId> = w.citizens.iter().filter(|(_, c)| c.to_car.is_some()).map(|(id, _)| id).collect();
     let mut park_d: Vec<f32> = Vec::new();
+    let mut left_seen: HashSet<VehicleId> = HashSet::new();
+    let mut left_why: HashMap<String, u32> = HashMap::new();
+    let mut left_pain = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
     let mut walk_d: Vec<f32> = Vec::new();
     let (mut searching_sum, mut searching_n, mut searching_max) = (0u64, 0u64, 0usize);
     let (mut circled, mut search_s, mut parked) = (0u32, 0.0f32, [0u32; 4]);
@@ -161,6 +165,7 @@ fn main() {
             match car.place {
                 CarPlace::Driving(_) => {
                     now_driving.insert(vid);
+                    left_seen.remove(&vid);
                 }
                 CarPlace::Parked(s) if driving.contains(&vid) => {
                     if matches!(s.kind, ParkKind::Pound | ParkKind::Hooked | ParkKind::Dealer | ParkKind::Ferry) {
@@ -191,6 +196,45 @@ fn main() {
             }
         }
         to_car = now_to;
+        // Cars parked near where the driver went, now left behind: how the
+        // owner is getting about when first seen 320 m off it.
+        if w.clock.tick % 5 == 0 {
+            for (id, c) in w.citizens.iter() {
+                let Some(vid) = c.car.filter(|_| c.owns_car) else { continue };
+                if !parked_off.get(&vid).is_some_and(|d| *d <= REACH) || left_seen.contains(&vid) {
+                    continue;
+                }
+                let Some(s) = w.vehicles.cars.get(vid).and_then(|v| v.spot()) else { continue };
+                let Some(door) = c.home.and_then(|h| w.building_entrance(h)) else { continue };
+                if s.pos.distance(door) <= REACH || s.pos.distance(c.pos) <= REACH {
+                    continue;
+                }
+                left_seen.insert(vid);
+                let what = match &c.activity {
+                    Activity::Traveling { to, purpose, .. } => {
+                        let home = *to == c.home;
+                        let access = to.and_then(|b| w.buildings.get(b)).and_then(|b| w.lots.get(b.lot)).is_some_and(|l| l.car_segment.is_some());
+                        format!("{:?} to {} {:?}{}{}", c.mode, if home { "home" } else { "elsewhere" }, purpose, if access { "" } else { " (no car access)" }, if c.drunk >= nd_sim::citizens::DRUNK { " drunk" } else { "" })
+                    }
+                    Activity::Riding { .. } | Activity::Waiting { .. } | Activity::OnTrain { .. } => "transit".to_string(),
+                    Activity::Driving { .. } => "driving (a lift or another car)".to_string(),
+                    a => format!("{a:?}").chars().take(12).collect(),
+                };
+                let what = if s.booted { format!("{what} [clamped]") } else { what };
+                if what.starts_with("Bike to home") || what.starts_with("Walk to home") {
+                    let p = &c.commute;
+                    left_pain.0 += 1.0;
+                    left_pain.1 += p.pain_of(TripMode::Car);
+                    left_pain.2 += p.pain_of(TripMode::Bike);
+                    left_pain.3 += p.parking_pain;
+                    left_pain.4 += s.pos.distance(door);
+                    left_pain.5 += c.drunk;
+                    left_pain.6 += p.toll_avg;
+                }
+                *left_why.entry(what).or_default() += 1;
+                let _ = id;
+            }
+        }
         if w.clock.tick % 10 == 0 {
             let n = w.traffic.cars.values().filter(|c| c.owned.is_some() && matches!(c.errand, Errand::Search { .. } | Errand::ToKerb | Errand::ToLot(_))).count();
             searching_sum += n as u64;
@@ -201,6 +245,7 @@ fn main() {
             println!("  +{:>2} h day {} {:02}:00 people {} treasury {:.0}", (w.clock.tick - start) / 60, w.clock.day(), w.clock.hour(), w.citizens.len(), w.economy.treasury);
             println!("        {}", far(&w, &parked_off));
             println!("        {}", spaces(&w));
+            extra(&w);
         }
     }
     let far_parks = park_d.iter().filter(|d| **d > REACH).count();
@@ -227,10 +272,73 @@ fn main() {
     println!("  drivers circling {circled}, search {:.0} h in all, cars searching mean {:.1} max {searching_max}", search_s / 3600.0, searching_sum as f64 / searching_n.max(1) as f64);
     println!("  lots opened {}", w.economy.parking_opened_total - opened0);
     extra(&w);
+    let mut lw: Vec<_> = left_why.into_iter().collect();
+    lw.sort_by(|a, b| b.1.cmp(&a.1));
+    println!("  cars left behind near where the driver went (owner first seen {REACH} m off): {}", lw.iter().take(14).map(|(k, n)| format!("{k}: {n}")).collect::<Vec<_>>().join(" | "));
+    let n = left_pain.0.max(1.0);
+    println!("  of those riding or walking home: {:.0}, mean car pain {:.2} bike pain {:.2} parking pain {:.2} car from home {:.0} m drunk {:.2} tolls {:.2}", left_pain.0, left_pain.1 / n, left_pain.2 / n, left_pain.3 / n, left_pain.4 / n, left_pain.5 / n, left_pain.6 / n);
     println!("end: day {} {:02}:{:02} people {} treasury {:.0}", w.clock.day(), w.clock.hour(), w.clock.minute_of_day() % 60, w.citizens.len(), w.economy.treasury);
     println!("  {}", far(&w, &parked_off));
     println!("  {}", spaces(&w));
+    // A save of the end, for screenshots (gzipped RON, as the game writes).
+    if let Some(out) = args.get(3) {
+        let f = std::fs::File::create(out).expect("save file");
+        w.write_ron_gz(std::io::BufWriter::new(f)).expect("saved");
+        println!("saved {out}");
+    }
 }
 
-/// What this branch adds (back lots, alleys); nothing on main.
-fn extra(_w: &World) {}
+/// What this branch adds: back lots, alleys, spaces let, the demand, and
+/// car ownership in car-light neighbourhoods.
+fn extra(w: &World) {
+    let m = &w.vehicles.market;
+    let s = &m.stats;
+    println!(
+        "  market: lots opened {} garages opened {} | back lots bought {} alleys cut {} | missed yesterday {} | spaces let yesterday {} for {:.0} | cars in back-lot car parks yesterday {} | hot cells (3+ misses a day) {}",
+        s.lots_opened_total, s.garages_opened_total, s.back_lots_total, s.alleys_total, s.missed_yesterday, s.let_yesterday, s.let_fees_yesterday, s.back_lot_parked_today, m.hot_cells(3.0).len()
+    );
+    let (mut cap, mut used) = (0u32, 0u32);
+    for p in m.serves.keys() {
+        if let Some(b) = w.buildings.get(*p) {
+            cap += b.parking_capacity as u32;
+            used += b.parking_used as u32;
+        }
+    }
+    println!("  back-lot car parks: {} with {used}/{cap} spaces used", m.serves.len());
+    // Adults and car owners by how car-light home is.
+    let mut by = [(0u32, 0u32, 0u32); 3];
+    for c in w.citizens.values() {
+        if c.age < 18 {
+            continue;
+        }
+        let Some(p) = c.home.and_then(|h| w.building_entrance(h)) else { continue };
+        let l = w.car_light_at(p);
+        let i = if l >= 0.5 { 2 } else if l >= 0.2 { 1 } else { 0 };
+        by[i].0 += 1;
+        by[i].1 += c.owns_car as u32;
+        by[i].2 += c.owns_bike as u32;
+    }
+    let pct = |a: u32, b: u32| a as f64 * 100.0 / b.max(1) as f64;
+    println!(
+        "  car-light: adults at home in neighbourhoods under 0.2 {} (cars {:.1}%, bikes {:.1}%), 0.2-0.5 {} (cars {:.1}%, bikes {:.1}%), 0.5+ {} (cars {:.1}%, bikes {:.1}%)",
+        by[0].0, pct(by[0].1, by[0].0), pct(by[0].2, by[0].0), by[1].0, pct(by[1].1, by[1].0), pct(by[1].2, by[1].0), by[2].0, pct(by[2].1, by[2].0), pct(by[2].2, by[2].0)
+    );
+}
+
+/// Car owners by their home: its tier, its own spaces (none, full, room),
+/// and where their car stands.
+fn homes(w: &World) {
+    let mut m: std::collections::BTreeMap<String, u32> = Default::default();
+    for (_, c) in w.citizens.iter() {
+        let Some(vid) = c.car.filter(|_| c.owns_car) else { continue };
+        let Some(h) = c.home.and_then(|h| w.buildings.get(h)) else { continue };
+        let Some(car) = w.vehicles.cars.get(vid) else { continue };
+        let kind = car.spot().map_or("driving", |s| s.kind.label());
+        let room = if h.parking_capacity == 0 { "no spaces" } else if h.parking_free() == 0 { "full" } else { "room" };
+        let access = w.lots.get(h.lot).is_some_and(|l| l.car_segment.is_some());
+        *m.entry(format!("{:?} {room}{} -> {kind}", h.tier, if access { "" } else { " (no car access)" })).or_default() += 1;
+    }
+    for (k, n) in m {
+        println!("    owners: {k}: {n}");
+    }
+}
