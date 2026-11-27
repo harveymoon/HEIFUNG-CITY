@@ -419,6 +419,10 @@
   - [ ] Flag 33 (171.3,903.6) an RV (camper home of Ilya "Static" Volkov): part of its mesh is stretched up onto the road overhead.
   - [ ] Flag 34 (486.4,602.4) Alder Circus 492 (roundabout): a floating ring, probably the sidewalk not following the ground.
 - [ ] 2026-11-27 [Harvey] Build window search: "do we have a search on the build menu? the options we have for structures is getting big". Add a search box at the top of the Build window that filters every placeable across all categories by name/kind/keywords as you type, Enter picks the top hit, Esc clears; show the category of each hit. (r19-buildsearch)
+- 2026-11-27 [Harvey flags, new city, 12:xx] (r19-walkways):
+  - [ ] W1 (-220.5,808.1) path 1649: street lamps of elevated footpaths are drawn on the ground under the deck, so the light looks like it comes from under the footbridge: put the lamps on the deck.
+  - [ ] W2 (-71.0,608.0) Monsoon Walk 1559 meets the roundabout: detached ground polygons (see-through ground) and odd stairs up to the walkway on hilly ground.
+  - [ ] W3 (-49.6,591.5) still lots of riff-raff under elevated walkways: make it depend on the deck's height and width and the area's land value (a plain raised path has little under it; a high deck leaves no usable land; rich areas clean up under overpasses). Also citizen Lux Okafor 1380:1's path jumps up and down the elevated path without using the steps.
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
