@@ -121,6 +121,41 @@ impl World {
         }
     }
 
+    /// [r19-port] (Harvey F13) Room left on each working shipping port's
+    /// quay (its room less what stands there): a freighter whose imports
+    /// do not fit lies at anchor (`step_ships`).
+    pub fn quay_free_room(&self) -> BTreeMap<BuildingId, usize> {
+        if !self.containers.live {
+            return BTreeMap::new();
+        }
+        self.ports
+            .ports
+            .values()
+            .filter_map(|p| p.building)
+            .filter(|&b| self.box_depot(b) == Some(DepotKind::Port))
+            .map(|b| (b, self.box_room(b, DepotKind::Port).saturating_sub(self.depot_stock(b))))
+            .collect()
+    }
+
+    /// [r19-port] (F13) Boxes the freighters for port `d` still have to land
+    /// (those at anchor and those alongside): room its lines clear for them.
+    pub fn quay_room_wanted(&self, d: BuildingId) -> usize {
+        self.ports
+            .ships
+            .iter()
+            .filter(|(id, s)| s.port == d && s.kind == crate::ports::ShipKind::Freighter && (s.docked || self.ports.anchored.contains_key(id)))
+            .map(|(id, s)| {
+                let done = if s.docked { self.containers.ships.get(&id).map_or(0, |b| b.done) } else { 0 };
+                s.boxes_in.saturating_sub(done) as usize
+            })
+            .sum()
+    }
+
+    /// [r19-port] Whether shipping port `d` has room for one more box.
+    pub fn quay_has_room(&self, d: BuildingId) -> bool {
+        self.box_depot(d) != Some(DepotKind::Port) || self.depot_stock(d) < self.box_room(d, DepotKind::Port)
+    }
+
     /// [r11-box-stock] Boxes standing in depot `b`'s stack.
     pub fn depot_stock(&self, b: BuildingId) -> usize {
         self.containers.boxes.values().filter(|r| r.at.stack() == Some(b)).count()
@@ -278,7 +313,9 @@ impl World {
         let mut free = cx::BACKLOG_LORRIES.saturating_sub(self.containers.haulers.len());
         let mut over_room: usize = depots.iter().map(|d| d.0).sum();
         for &(_, d, kind, pos) in &depots {
-            let room = self.box_room(d, kind);
+            // [r19-port] (F13) A port keeps room for the boxes its
+            // freighters still have to land.
+            let room = self.box_room(d, kind).saturating_sub(if kind == DepotKind::Port { self.quay_room_wanted(d) } else { 0 });
             let target = (room as f32 * cx::TERMINAL_FILL) as usize;
             // Boxes lorries are already sent to fetch from here.
             let leaving: usize = self.containers.lorries.values().filter(|j| j.depot == d && j.take_to.is_some()).map(|j| j.take.len()).sum();
@@ -358,7 +395,7 @@ impl World {
         let mut gone = 0;
         let depots: Vec<(BuildingId, DepotKind)> = self.box_depots().into_iter().filter(|d| d.1 != DepotKind::Scrap).map(|d| (d.0, d.1)).collect();
         for (d, kind) in depots {
-            let room = self.box_room(d, kind);
+            let room = self.box_room(d, kind).saturating_sub(if kind == DepotKind::Port { self.quay_room_wanted(d) } else { 0 });
             let over = self.depot_stock(d).saturating_sub(room);
             if over == 0 {
                 continue;
