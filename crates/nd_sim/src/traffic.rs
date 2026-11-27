@@ -215,6 +215,10 @@ const REROUTE_AFTER: f32 = 40.0;
 /// it came to (F18).
 const REROUTE_DETOUR_M: f32 = 350.0;
 const REROUTE_DETOUR_SHARE: f32 = 0.6;
+/// [r19-jams] Traffic seconds (two game hours) standing at the head of a
+/// lane, at a full exit, giving way, or behind a car in the junction that
+/// does not move, after which any way round is taken, however long.
+const STUCK_ANY_WAY: f32 = 480.0;
 const REROUTE_LANE_CHANGE_AFTER: f32 = 10.0;
 /// [r2-traffic] In a re-plan from a stall every vehicle on a lane weighs
 /// this many metres (a queue is time, not distance), and turning back (a
