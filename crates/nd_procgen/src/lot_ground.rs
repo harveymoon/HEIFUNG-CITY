@@ -334,6 +334,20 @@ pub fn lot_ground_for(world: &World, palette: &Palette, probe: &TerrainProbe, id
             }
             let d = (b - a) / len;
             let inward = if ccw { Vec2::new(-d.y, d.x) } else { Vec2::new(d.y, -d.x) };
+            // [r19-beach left, r19-fix3] A public beach lies at the water,
+            // under its street: along the street the drop is a straight
+            // promenade wall from the pavement's height, with steps down
+            // to the sand at intervals. Read off the coarse ground mesh
+            // beyond, it was an 8 m saw-tooth of earth.
+            if lot.shore.beach {
+                let (s0, s1) = (pavement_beyond(world, a - inward * 0.3), pavement_beyond(world, b - inward * 0.3));
+                if let (Some(z0), Some(z1)) = (s0, s1) {
+                    if z0.min(z1) > f + 0.3 {
+                        promenade_wall(&mut walls, a, b, f - 0.03, z0, z1, inward, wall_col);
+                        continue;
+                    }
+                }
+            }
             // Bends of the ground, and every 2 m to find what lies beyond.
             let mut ts = probe.breaks(a, b);
             let extra = (len / 2.0).floor() as usize;
@@ -362,6 +376,74 @@ pub fn lot_ground_for(world: &World, palette: &Palette, probe: &TerrainProbe, id
         }
     }
     (earth, walls)
+}
+
+/// [r19-fix3] The top of the pavement at `p` when `p` is on a street's
+/// corridor at grade (its road's height and the kerb), else `None`.
+fn pavement_beyond(world: &World, p: Vec2) -> Option<f32> {
+    let r = Vec2::splat(30.0);
+    world
+        .roads
+        .segments_in_box(p - r, p + r)
+        .filter_map(|sid| {
+            let s = world.roads.segment(sid);
+            if !s.alive || !s.is_street() || s.bridge || s.tunnel || s.viaduct {
+                return None;
+            }
+            let (a, b) = world.roads.segment_points(sid);
+            let (t, q) = nd_sim::roads::project_on_segment(p, a, b);
+            let d = q.distance(p);
+            (d <= s.corridor_half_width() + 0.6).then(|| (d, world.road_height(sid, t) + crate::depth::KERB_H))
+        })
+        .min_by(|x, y| x.0.total_cmp(&y.0))
+        .map(|(_, z)| z)
+}
+
+/// Promenade steps every this many metres along a beach's wall.
+const PROMENADE_STEPS_EVERY: f32 = 24.0;
+
+/// [r19-fix3] A beach's promenade wall along its street edge `a`-`b`: a
+/// straight face from the sand `f` up to the pavement (`z0` at `a`, `z1`
+/// at `b`), a coping along its top, and a flight of steps down onto the
+/// sand every [`PROMENADE_STEPS_EVERY`] (one at least on a short edge).
+#[allow(clippy::too_many_arguments)]
+fn promenade_wall(walls: &mut MeshData, a: Vec2, b: Vec2, f: f32, z0: f32, z1: f32, inward: Vec2, col: [f32; 4]) {
+    let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
+    let out = Vec3::new(inward.x, 0.0, inward.y);
+    let len = a.distance(b);
+    let dir = (b - a) / len.max(1e-3);
+    // The face, into the beach.
+    walls.quad_facing([v(a, f), v(b, f), v(b, z1), v(a, z0)], out, col);
+    // The coping: a lip a little proud of the pavement.
+    let (c0, c1) = (a + inward * 0.3, b + inward * 0.3);
+    walls.quad_facing([v(a, z0 + 0.1), v(b, z1 + 0.1), v(c1, z1 + 0.1), v(c0, z0 + 0.1)], Vec3::Y, col);
+    walls.quad_facing([v(c0, z0), v(c1, z1), v(c1, z1 + 0.1), v(c0, z0 + 0.1)], out, col);
+    // Steps: a flight down from the wall into the sand, 2.4 m wide.
+    if len < 6.0 {
+        return;
+    }
+    let n = ((len / PROMENADE_STEPS_EVERY).floor() as usize).max(1);
+    let step = |walls: &mut MeshData, at: Vec2, top: f32| {
+        let drop = top - f;
+        let k = ((drop / 0.18).ceil() as usize).clamp(2, 40);
+        let (rise, run, half) = (drop / k as f32, 0.3, 1.2);
+        for i in 0..k {
+            // Step i: its tread at top - (i + 1) * rise, from the wall out.
+            let y = top - (i as f32 + 1.0) * rise;
+            let (n0, n1) = (i as f32 * run, (i as f32 + 1.0) * run);
+            let (l, r) = (at - dir * half, at + dir * half);
+            let (l0, r0, l1, r1) = (l + inward * n0, r + inward * n0, l + inward * n1, r + inward * n1);
+            walls.quad_facing([v(l0, y), v(r0, y), v(r1, y), v(l1, y)], Vec3::Y, col);
+            walls.quad_facing([v(l1, f), v(r1, f), v(r1, y), v(l1, y)], out, col);
+            // The flight's two sides.
+            walls.quad_facing([v(l0, f), v(l1, f), v(l1, y), v(l0, y)], -Vec3::new(dir.x, 0.0, dir.y), col);
+            walls.quad_facing([v(r0, f), v(r1, f), v(r1, y), v(r0, y)], Vec3::new(dir.x, 0.0, dir.y), col);
+        }
+    };
+    for k in 0..n {
+        let s = (k as f32 + 0.5) / n as f32;
+        step(walls, a.lerp(b, s), z0 + (z1 - z0) * s);
+    }
 }
 
 /// One piece of a lot's side from `p0` to `p1` on its edge: between the
@@ -533,5 +615,27 @@ mod tests {
         let (mut earth, mut walls) = (MeshData::default(), MeshData::default());
         side(&mut earth, &mut walls, p0, p1, 10.0, 10.4, 10.6, inward, [1.0; 4], [0.5; 4], [0.1; 4], WallFace::Stone);
         assert!(walls.positions.is_empty() && !earth.positions.is_empty());
+    }
+
+    /// [r19-fix3] A beach's promenade wall is one straight face from the
+    /// sand to the pavement (no saw-tooth), with a flight of steps down
+    /// every 24 m, each step lower and further out onto the sand.
+    #[test]
+    fn a_beach_promenade_is_a_straight_wall_with_steps() {
+        let (a, b, inward) = (Vec2::new(0.0, 0.0), Vec2::new(60.0, 0.0), Vec2::new(0.0, -1.0));
+        let mut walls = MeshData::default();
+        promenade_wall(&mut walls, a, b, 1.2, 3.6, 3.8, inward, [0.5; 4]);
+        // The face: its four corners on the edge line, the sand to the pavement.
+        let face = &walls.positions[..4];
+        assert!(face.iter().all(|p| p[2].abs() < 1e-4), "{face:?}");
+        let tops: Vec<f32> = face.iter().map(|p| p[1]).collect();
+        assert!(tops.contains(&3.6) && tops.contains(&3.8) && tops.iter().filter(|&&y| (y - 1.2).abs() < 1e-4).count() == 2, "{tops:?}");
+        // Two flights on a 60 m edge, stepping down onto the sand.
+        let treads: Vec<[f32; 3]> = walls.positions.iter().copied().filter(|p| p[2] < -0.05 && p[1] > 1.2 + 1e-3 && p[1] < 3.55).collect();
+        let lowest = treads.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+        let furthest = treads.iter().map(|p| -p[2]).fold(0.0, f32::max);
+        assert!(lowest < 1.5 && furthest > 3.0, "steps reach the sand: lowest {lowest} furthest {furthest}");
+        let near = |x: f32| treads.iter().any(|p| (p[0] - x).abs() < 1.3);
+        assert!(near(15.0) && near(45.0) && !near(30.0), "a flight every 24 m");
     }
 }

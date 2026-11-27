@@ -1310,7 +1310,7 @@ pub fn vehicle_spot(w: &World, vid: nd_sim::VehicleId, s: &nd_sim::ParkSpot) -> 
         v["booted"] = json!(s.booted);
     }
     if s.kind == nd_sim::ParkKind::Pound {
-        v["impounded"] = json!({ "pound": s.building.map(key_str), "out_of_town": s.building.is_none(), "release_fee": round(w.release_fee(s)), "auction_in_min": (s.since + nd_sim::enforcement::AUCTION_AFTER).saturating_sub(w.clock.tick) });
+        v["impounded"] = json!({ "pound": s.building.map(key_str), "out_of_town": s.building.is_none(), "release_fee": round(w.release_fee(s)), "auction_in_min": (s.since + nd_sim::enforcement::AUCTION_AFTER).saturating_sub(w.clock.tick), "auction_day": nd_sim::World::auction_day(s), "owner_selling": w.done_with_car_in_pound(vid) });
     }
     if let Some(j) = w.enforcement.job_for(vid) {
         v["tow_job"] = json!({ "job": j.id, "state": format!("{:?}", j.state), "reason": j.reason.label(), "truck": j.truck.map(key_str) });

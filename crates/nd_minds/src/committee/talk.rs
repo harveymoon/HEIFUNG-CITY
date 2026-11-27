@@ -311,7 +311,10 @@ pub fn troubles_of(w: &World, id: CitizenId, car: Option<&str>) -> Vec<String> {
     if let Some(car) = car {
         if car.starts_with("in the pound") || car.starts_with("on a tow truck") {
             let when = last("pound").or_else(|| last("clamp")).or_else(|| last("tow")).map(|m| format!(" (towed {})", ago(m.tick))).unwrap_or_default();
-            out.push(format!("Your car was towed{when}: it is {car}."));
+            // [r19-fix3] Harvey's towed citizen "would sell it" but "didn't
+            // know how": they know the ways out of the pound.
+            let sell = if car.starts_with("in the pound") && !car.contains("selling it to") { " You could sell it as it stands to a used-car dealer, who pays the pound's fee out of the price, or leave it and let the pound auction it." } else { "" };
+            out.push(format!("Your car was towed{when}: it is {car}.{sell}"));
         } else if car.contains("clamped") {
             out.push(format!("Your car has been clamped: {car}."));
         } else if car.contains("ticketed") {

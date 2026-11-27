@@ -235,7 +235,13 @@ pub fn sign_board(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t:
     let centre = f.at2(face.at(t, 0.23), y);
     let out = f.dir3(face.out).normalize_or_zero();
     let read = (-out).cross(Vec3::Y).normalize_or_zero();
-    match c.own {
+    // [r19-fix3] (NF8) The owner's name on the first boards only.
+    let own = c.own.filter(|_| {
+        let n = c.own_signs.get();
+        c.own_signs.set(n.saturating_add(1));
+        n < crate::buildings::OWN_SIGNS
+    });
+    match own {
         Some(ad) => {
             let paint = crate::logo::Paint::lit(&ad.mark, 2.0 * k);
             crate::logo::sign_line(g.part(Glow), centre, read, out, w, h, Some(&ad.mark), &ad.name.to_uppercase(), &paint, crate::logo::Ink::Brand);

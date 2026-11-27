@@ -93,7 +93,9 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
             let kind = b.service.map(|s| s.kind.label()).or(b.plant.map(|k| k.label()));
             let style = style.map(|s| s.label()).filter(|s| !kind.is_some_and(|k| k.eq_ignore_ascii_case(s)));
             let style = style.map_or(String::new(), |s| format!("{s}  ·  "));
-            hint(ui, &format!("{style}{} floor{}  ·  {started} day {}", b.floors, crate::ui::fmt::s(b.floors), fmt::day(b.built_tick)));
+            // [r19-qa2] A beach or a park has no floors to count.
+            let floors = if b.floors == 0 { String::new() } else { format!("{} floor{}  ·  ", b.floors, crate::ui::fmt::s(b.floors)) };
+            hint(ui, &format!("{style}{floors}{started} day {}", fmt::day(b.built_tick)));
         }
     }
     // [pt-walk] Cut off from the rest of the city on foot or by road.
@@ -185,12 +187,17 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
         if let Some(k) = c.blocked {
             ui.label(egui::RichText::new(format!("! {}: the site waits until a road leads here", capitalise(k.text()))).strong().color(egui::Color32::from_rgb(255, 130, 80)));
         }
-        ui.add(egui::ProgressBar::new(c.progress).desired_height(18.0).fill(egui::Color32::from_rgb(200, 150, 60)).text(format!("UNDER CONSTRUCTION {:.0}%, {left}{status}", c.progress * 100.0)));
+        // [r19-qa2] The bar says only how far; when and why on the line
+        // under it (the whole sentence in the bar ran past the pane).
+        ui.add(egui::ProgressBar::new(c.progress).desired_height(18.0).fill(egui::Color32::from_rgb(200, 150, 60)).text(format!("UNDER CONSTRUCTION {:.0}%", c.progress * 100.0)));
+        ui.label(egui::RichText::new(format!("{}{status}", capitalise(&left))).small());
         // [w1] What it will be when it tops out.
         if let Some(n) = next.as_ref() {
-            ui.label(egui::RichText::new(format!("Planned: {} floor{}, about {:.0} m high when finished", n.floors, crate::ui::fmt::s(n.floors), n.height_m)).strong().color(egui::Color32::from_rgb(120, 220, 245)));
+            if n.floors > 0 {
+                ui.label(egui::RichText::new(format!("Planned: {} floor{}, about {:.0} m high when finished", n.floors, crate::ui::fmt::s(n.floors), n.height_m)).strong().color(egui::Color32::from_rgb(120, 220, 245)));
+            }
         }
-        ui.label(egui::RichText::new(format!("{} of {} deliveries in  ·  {:.1} days of work in all  ·  site crew {}/{}  ·  will have {} homes and {} jobs", c.deliveries, nd_sim::Construction::DELIVERIES, c.days, b.workers.len(), b.jobs, homes, jobs)).small());
+        ui.label(egui::RichText::new(format!("{} of {} deliveries in  ·  {:.1} days of work in all  ·  site crew {}/{}  ·  will have {} home{} and {} job{}", c.deliveries, nd_sim::Construction::DELIVERIES, c.days, b.workers.len(), b.jobs, homes, crate::ui::fmt::s(homes), jobs, crate::ui::fmt::s(jobs))).small());
         // [r19-civic] One of the city's own: it works once it opens; a rush
         // opens it now for a share of its price.
         if c.civic.is_some() {

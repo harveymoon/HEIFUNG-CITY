@@ -63,6 +63,15 @@ impl World {
             if d < s.half_width() - 0.4 && (0.02..=0.98).contains(&t) {
                 inside = true;
             }
+            // [r19-fix3] (flags 21-22) In the middle of a junction or a bend
+            // (a node two or more streets meet at): past the piece's end, but
+            // still in the lanes. A dead end's tip is left alone.
+            if d < s.half_width() - 0.4 && !(0.02..=0.98).contains(&t) {
+                let n = if t < 0.5 { s.a } else { s.b };
+                if self.roads.streets_at(n).count() >= 2 {
+                    inside = true;
+                }
+            }
         }
         inside
     }
@@ -82,12 +91,30 @@ impl World {
             .map(|(id, _)| id)
             .collect();
         for &id in &out {
-            let to = self.pavement_near(self.citizens[id].pos);
+            let to = self.pavement_spot(self.citizens[id].pos, self.citizens[id].seed);
             let c = &mut self.citizens[id];
             c.pos = to;
             c.prev_pos = to;
         }
         out.len()
+    }
+
+    /// [r19-fix3] (flags 21-22) [`World::pavement_near`], a metre or so off
+    /// the walk node by `seed` (kept when that is still off the lanes), so
+    /// the people moved off one junction do not all stand on one point.
+    pub fn pavement_spot(&self, p: Vec2, seed: u64) -> Vec2 {
+        let to = self.pavement_near(p);
+        if to == p {
+            return p;
+        }
+        let ang = crate::hash::hash01(seed, 0x9e11, 0x51) * std::f32::consts::TAU;
+        let r = 0.4 + crate::hash::hash01(seed, 0x9e12, 0x52) * 0.9;
+        let q = to + Vec2::new(ang.cos(), ang.sin()) * r;
+        if self.in_carriageway(q) || self.stranded_on_motorway(q) {
+            to
+        } else {
+            q
+        }
     }
 
     /// The nearest place on foot to `p`: a node of the walk graph at
