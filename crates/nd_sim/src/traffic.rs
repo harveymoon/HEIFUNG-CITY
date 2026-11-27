@@ -215,6 +215,10 @@ const REROUTE_AFTER: f32 = 40.0;
 /// it came to (F18).
 const REROUTE_DETOUR_M: f32 = 350.0;
 const REROUTE_DETOUR_SHARE: f32 = 0.6;
+/// [r19-jams] Traffic seconds (two game hours) standing at the head of a
+/// lane, at a full exit, giving way, or behind a car in the junction that
+/// does not move, after which any way round is taken, however long.
+const STUCK_ANY_WAY: f32 = 480.0;
 const REROUTE_LANE_CHANGE_AFTER: f32 = 10.0;
 /// [r2-traffic] In a re-plan from a stall every vehicle on a lane weighs
 /// this many metres (a queue is time, not distance), and turning back (a
@@ -250,6 +254,9 @@ const SOLID_RETRY: f32 = 2.0;
 /// long pulls out into the nearest real gap behind it instead.
 const KERB_SLIDE_AFTER: f32 = 90.0;
 const KERB_SLIDE_REACH: f32 = 80.0;
+/// [r19-jams] Traffic seconds (an hour of game time) at the kerb, not let
+/// in, before a vehicle pulls out the other way (`Traffic::kerb_turn_round`).
+const KERB_TURN_AFTER: f32 = 240.0;
 /// A stalled car tries another way at most this often, doubling the wait
 /// after every try that leaves it standing (from `REROUTE_LANE_CHANGE_AFTER`).
 const REROUTE_BACKOFF_MAX: f32 = 320.0;

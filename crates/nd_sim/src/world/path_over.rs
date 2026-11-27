@@ -91,16 +91,39 @@ fn with_levels(points: &[Vec2], at: &[f32], level_at: impl Fn(f32) -> f32) -> (V
 /// ramps reach the bore) and their levels. A tunnel too short for both
 /// ramps dips as deep as they meet.
 pub fn tunnel_with_portals(points: &[Vec2]) -> (Vec<Vec2>, Vec<f32>) {
+    tunnel_with_portals_keeping(points, &[], [true, true])
+}
+
+/// [RA2] As [`tunnel_with_portals`], but only the `free` ends (start, end)
+/// come up to grade: an end that snapped onto another road keeps the level
+/// it was given (a tunnel continuing a tunnel joins it at its depth), and
+/// the bore runs at the deepest level given, `TUNNEL_DEPTH` at least
+/// (`elevation: -16` to pass under the metro stays -16). Missing levels
+/// count as `TUNNEL_DEPTH`.
+pub fn tunnel_with_portals_keeping(points: &[Vec2], levels: &[f32], free: [bool; 2]) -> (Vec<Vec2>, Vec<f32>) {
     if points.len() < 2 {
         return (points.to_vec(), vec![0.0; points.len()]);
     }
     let total = *arcs(points).last().unwrap_or(&0.0);
-    let ramp = (-TUNNEL_DEPTH) / PORTAL_GRADE;
+    let level = |i: usize| levels.get(i).copied().unwrap_or(TUNNEL_DEPTH);
+    let depth = (0..points.len()).map(level).fold(TUNNEL_DEPTH, f32::min);
+    let start = if free[0] { 0.0 } else { level(0) };
+    let end = if free[1] { 0.0 } else { level(points.len() - 1) };
+    let (r0, r1) = ((start - depth).abs() / PORTAL_GRADE, (end - depth).abs() / PORTAL_GRADE);
+    // Each end's ramp to the bore; where they overlap (a short tunnel) the
+    // shallower holds, so it dips only as deep as they meet.
     let level_at = move |s: f32| -> f32 {
-        let from_end = s.min(total - s).max(0.0);
-        TUNNEL_DEPTH * (from_end / ramp).min(1.0)
+        let ramp = |from: f32, r: f32, d: f32| if r <= 1e-6 { depth } else { from + (depth - from) * (d.max(0.0) / r).min(1.0) };
+        ramp(start, r0, s).max(ramp(end, r1, total - s))
     };
-    with_levels(points, &[ramp, total - ramp], level_at)
+    let mut at = Vec::new();
+    if r0 > 1e-6 {
+        at.push(r0);
+    }
+    if r1 > 1e-6 {
+        at.push(total - r1);
+    }
+    with_levels(points, &at, level_at)
 }
 
 impl World {
@@ -237,6 +260,22 @@ mod tests {
         // Too short for both ramps: dips only as deep as they meet.
         let (_, lv) = tunnel_with_portals(&[Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0)]);
         assert!(lv.iter().all(|l| *l > TUNNEL_DEPTH && *l <= 0.0), "{lv:?}");
+    }
+
+    #[test]
+    fn a_path_tunnel_joining_a_tunnel_keeps_that_end_down() {
+        // [RA2] The end snapped onto another tunnel stays at its level; the
+        // free end comes up on a ramp; a deeper bore given stays deep.
+        let line = [Vec2::new(0.0, 0.0), Vec2::new(200.0, 0.0)];
+        let (pts, lv) = tunnel_with_portals_keeping(&line, &[TUNNEL_DEPTH, TUNNEL_DEPTH], [true, false]);
+        assert_eq!(lv.first(), Some(&0.0), "{lv:?}");
+        assert_eq!(lv.last(), Some(&TUNNEL_DEPTH), "joins the tunnel at its depth: {lv:?}");
+        assert_eq!(pts.len(), 3, "one portal point: {pts:?}");
+        let (_, lv) = tunnel_with_portals_keeping(&line, &[-16.0, -16.0], [true, true]);
+        assert!(lv.iter().any(|l| (*l + 16.0).abs() < 0.01), "the bore stays 16 m down: {lv:?}");
+        assert_eq!((lv.first(), lv.last()), (Some(&0.0), Some(&0.0)));
+        // Both ends free: the same as before.
+        assert_eq!(tunnel_with_portals_keeping(&line, &[-6.0, -6.0], [true, true]), tunnel_with_portals(&line));
     }
 
     fn highway_town() -> World {

@@ -606,6 +606,7 @@ impl Traffic {
             // `BUS_DETOUR_AFTER`, or round a crash.
             let bus_waits = c.bus.is_some() && c.stalled < BUS_DETOUR_AFTER;
             let mut full_exit = false;
+            let mut stuck = false;
             let (avoid_lane, avoid_step) = if lane.is_beside(next) {
                 if bus_waits {
                     continue;
@@ -631,6 +632,14 @@ impl Traffic {
                         full_exit = true;
                         (Some(exit), None)
                     }
+                    // [r19-jams] Two hours at the head of its lane giving
+                    // way, or behind a car in the junction that does not
+                    // move (a ring packed solid, a knot of cars waiting on
+                    // each other in the box): any way but this move.
+                    _ if c.stalled >= STUCK_ANY_WAY && nl.is_connector() && matches!(c.wait, Wait::Yield | Wait::Leader) => {
+                        stuck = true;
+                        (Some(next), None)
+                    }
                     _ => continue,
                 }
             };
@@ -646,7 +655,11 @@ impl Traffic {
             // [rage] Round a full exit only by a modest detour; otherwise it
             // waits its turn in the queue (the exit clears). [r2-traffic]
             // A turn it cannot get into likewise.
-            if full_exit {
+            // [r19-jams] Not for one stood there two hours already: a jam
+            // that long is not clearing, and any way out of it beats it
+            // (heads of queues on Harvey's day-81 save stood four to six
+            // hours at a full exit before the half-day replan moved them).
+            if full_exit && c.stalled < STUCK_ANY_WAY {
                 let left = self.net.route_length(&c.route[c.idx..], s);
                 let cap = REROUTE_DETOUR_M.max(left * REROUTE_DETOUR_SHARE);
                 if found.as_ref().is_some_and(|r| self.net.route_length(&r.0, s) > left + cap) {
@@ -659,7 +672,7 @@ impl Traffic {
             // much further the new way is (none found: it stays). A U-turn
             // given up counts as its exit being full.
             let uturn_off = avoid_lane.is_some_and(|l| self.net.lanes[l as usize].uturn);
-            let why = if full_exit || uturn_off { crate::insight::Why::FullExit } else if avoid_step.is_some() { crate::insight::Why::LaneChange } else { crate::insight::Why::Crash };
+            let why = if full_exit || uturn_off { crate::insight::Why::FullExit } else if stuck { crate::insight::Why::Stuck } else if avoid_step.is_some() { crate::insight::Why::LaneChange } else { crate::insight::Why::Crash };
             self.note_replan(id, why, gave_up, found.as_ref().map(|r| &r.0[..]));
             let c = &mut self.cars[id];
             // Back off: a car that keeps standing tries again ever more rarely.

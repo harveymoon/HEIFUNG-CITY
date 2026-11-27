@@ -132,6 +132,12 @@ pub(super) fn building_wear(world: &World, styles: &StyleBook, id: BuildingId) -
 /// One building's geometry as drawn, before it is raised onto its lot's
 /// pad (`World::lot_pad`); [social] murals read their wall off it.
 pub(crate) fn building_geometry(world: &World, kit: Kit, styles: &StyleBook, id: BuildingId) -> Option<Geometry> {
+    building_geometry_with(world, kit, styles, id, true)
+}
+
+/// [RA6] As [`building_geometry`]; `live_parked` false draws its parked
+/// cars into the mesh (the building viewer, which spawns no lot cars).
+pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook, id: BuildingId, live_parked: bool) -> Option<Geometry> {
     let b = world.buildings.get(id)?;
     // [airport] The whole field is drawn by `render/airport.rs`.
     if b.airport.is_some() {
@@ -174,7 +180,7 @@ pub(crate) fn building_geometry(world: &World, kit: Kit, styles: &StyleBook, id:
         shop_marks: &shop_marks,
         own: own.as_ref(),
         // [r18-detail] Its parked cars stand as vehicles (render/lot_cars.rs).
-        live_parked: true,
+        live_parked,
         ..nd_procgen::style_extras(world, id, styles.neighbours(id))
     };
     let g = match &b.demolition {

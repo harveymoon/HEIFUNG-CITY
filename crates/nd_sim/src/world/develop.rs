@@ -754,6 +754,10 @@ impl World {
         }
         crate::prof!("du_daily_citizens", self.daily_citizens());
         let hids: Vec<crate::citizens::HouseholdId> = self.households.keys().collect();
+        // [RS6] The day's count of commute home moves starts here, so the
+        // report reads it after the households' pass (it was zeroed later
+        // in the same tick by `commute_job_moves`).
+        self.job_growth.home_moves_today = 0;
         crate::prof!("du_households", for hid in hids {
             self.daily_household(hid);
         });
