@@ -209,6 +209,37 @@ fn samples(poly: &[Vec2], step: f32) -> Vec<Vec2> {
 /// Metres of sample spacing for overlaps and retracing.
 const SAMPLE: f32 = 20.0;
 
+/// [r19-ui2] (RS10) Sample points bucketed in square cells, so "is any
+/// point within `r` of p" looks at the 3x3 cells round p instead of every
+/// point (the overlap and retrace checks were O(n²) on 20 m samples). The
+/// answers are exactly those of the full scan: with `r` at most the cell
+/// size, every point within `r` is in those nine cells.
+struct PointGrid {
+    cell: f32,
+    cells: std::collections::HashMap<(i32, i32), Vec<(usize, Vec2)>>,
+}
+
+impl PointGrid {
+    fn new(points: &[Vec2], cell: f32) -> Self {
+        let mut cells: std::collections::HashMap<(i32, i32), Vec<(usize, Vec2)>> = std::collections::HashMap::new();
+        for (i, &p) in points.iter().enumerate() {
+            cells.entry(Self::key(p, cell)).or_default().push((i, p));
+        }
+        PointGrid { cell, cells }
+    }
+
+    fn key(p: Vec2, cell: f32) -> (i32, i32) {
+        ((p.x / cell).floor() as i32, (p.y / cell).floor() as i32)
+    }
+
+    /// Is a point `(index, q)` with `ok(index)` closer than `r` to `p`?
+    fn any_within(&self, p: Vec2, r: f32, ok: impl Fn(usize) -> bool) -> bool {
+        debug_assert!(r <= self.cell);
+        let (cx, cy) = Self::key(p, self.cell);
+        (cx - 1..=cx + 1).any(|x| (cy - 1..=cy + 1).any(|y| self.cells.get(&(x, y)).is_some_and(|v| v.iter().any(|&(i, q)| q.distance(p) < r && ok(i)))))
+    }
+}
+
 impl World {
     /// [r18-transit] The health of line `route` (`None`: no such line).
     pub fn line_health(&self, route: RouteId) -> Option<LineHealth> {
@@ -288,7 +319,8 @@ impl World {
                 }
                 let theirs: Vec<Vec2> = o.legs.iter().flat_map(|l| samples(l, SAMPLE)).collect();
                 let (olo, ohi) = theirs.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(a, b), p| (a.min(*p), b.max(*p)));
-                let near = mine.iter().filter(|p| p.cmpge(olo - OVERLAP_NEAR).all() && p.cmple(ohi + OVERLAP_NEAR).all() && theirs.iter().any(|q| q.distance(**p) < OVERLAP_NEAR)).count();
+                let grid = PointGrid::new(&theirs, OVERLAP_NEAR);
+                let near = mine.iter().filter(|p| p.cmpge(olo - OVERLAP_NEAR).all() && p.cmple(ohi + OVERLAP_NEAR).all() && grid.any_within(**p, OVERLAP_NEAR, |_| true)).count();
                 let share = near as f32 / mine.len() as f32;
                 if share >= 0.05 {
                     h.overlaps.push(Overlap { route: oid, name: o.name.clone(), share });
@@ -297,7 +329,8 @@ impl World {
             h.overlaps.sort_by(|a, b| b.share.total_cmp(&a.share).then(a.name.cmp(&b.name)));
             if !r.two_way {
                 let apart = (300.0 / SAMPLE) as usize;
-                let twice = mine.iter().enumerate().filter(|(i, p)| mine.iter().enumerate().any(|(j, q)| i.abs_diff(j) >= apart && q.distance(**p) < 15.0)).count();
+                let grid = PointGrid::new(&mine, 15.0);
+                let twice = mine.iter().enumerate().filter(|(i, p)| grid.any_within(**p, 15.0, |j| i.abs_diff(j) >= apart)).count();
                 h.retraced = twice as f32 / mine.len() as f32;
             }
         }
@@ -522,5 +555,34 @@ impl World {
         let buses = ((round / GOOD_HEADWAY).ceil() as u32).min(capacity.saturating_sub(wanted)).clamp(1, MAX_LINE_BUSES);
         self.set_route_buses(id, buses as u8);
         Ok(id)
+    }
+}
+
+#[cfg(test)]
+mod grid_tests {
+    use super::{PointGrid, Vec2};
+
+    /// [r19-ui2] (RS10) The grid answers exactly as the full scan did.
+    #[test]
+    fn the_point_grid_matches_the_full_scan() {
+        // A wiggly line of 20 m samples that comes back along itself, and
+        // a second one crossing it.
+        let mine: Vec<Vec2> = (0..400).map(|i| {
+            let t = i as f32 * 0.05;
+            Vec2::new(300.0 * t.sin() + (i % 7) as f32 * 3.1, 200.0 * (t * 1.7).cos() - (i % 5) as f32 * 4.3)
+        }).collect();
+        let theirs: Vec<Vec2> = (0..250).map(|i| Vec2::new(-400.0 + i as f32 * 3.3, 50.0 + (i % 11) as f32 * 2.9 - 120.0 * ((i as f32) * 0.02).sin())).collect();
+        for r in [25.0_f32, 15.0] {
+            let g = PointGrid::new(&theirs, r);
+            let full = mine.iter().filter(|p| theirs.iter().any(|q| q.distance(**p) < r)).count();
+            let fast = mine.iter().filter(|p| g.any_within(**p, r, |_| true)).count();
+            assert_eq!(full, fast, "overlap at {r} m");
+        }
+        let apart = 15;
+        let g = PointGrid::new(&mine, 15.0);
+        let full = mine.iter().enumerate().filter(|(i, p)| mine.iter().enumerate().any(|(j, q)| i.abs_diff(j) >= apart && q.distance(**p) < 15.0)).count();
+        let fast = mine.iter().enumerate().filter(|(i, p)| g.any_within(**p, 15.0, |j| i.abs_diff(j) >= apart)).count();
+        assert_eq!(full, fast, "retrace");
+        assert!(full > 0, "the test line does come back on itself");
     }
 }

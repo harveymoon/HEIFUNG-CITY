@@ -263,6 +263,16 @@ impl World {
                 let mean = lot.polygon.iter().map(|c| self.landscape.height(*c)).sum::<f32>() / lot.polygon.len().max(1) as f32;
                 pad_at.insert(l, mean.max(crate::landscape::BANK_HEIGHT));
             }
+            // [r19-beach] (BF4) A public beach lies at the water, at the bank's
+            // height: levelled to its street (metres up on a raised shore
+            // road) its sand stood over the sea on a quay wall. The step up
+            // to the street is at the back of the sand, where a promenade
+            // wall belongs.
+            for (id, lot) in self.lots.iter() {
+                if lot.shore.beach {
+                    pad_at.insert(id, crate::landscape::BANK_HEIGHT);
+                }
+            }
             // [airport] The field is levelled to the height it was planned at.
             for a in self.airports.airports.values() {
                 if let Some(l) = a.lot {

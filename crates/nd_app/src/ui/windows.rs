@@ -103,7 +103,9 @@ pub fn show_all(ctx: &egui::Context, p: &mut UiCtx, content: egui::Rect) {
         // [r4-leisure] The Demand window: where it was left, else the top
         // right of the map, clear of the Build pane at the bottom left.
         let cascade = if info == Info::Demand {
-            super::demand::prefs().pos.map_or(egui::pos2(content.right() - info.width() - 24.0, content.top() + 12.0), |p| egui::pos2(p[0], p[1]))
+            // [r19-ui2] (UI-09) Left of the inspector / person pane column
+            // (right - 392), so the two do not open on top of each other.
+            super::demand::prefs().pos.map_or(egui::pos2((content.right() - 392.0 - info.width() - 12.0).max(content.left() + 12.0), content.top() + 12.0), |p| egui::pos2(p[0], p[1]))
         } else {
             cascade
         };

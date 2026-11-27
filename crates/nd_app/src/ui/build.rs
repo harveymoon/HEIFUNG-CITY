@@ -951,7 +951,7 @@ fn info(ui: &mut egui::Ui, p: &mut UiCtx, item: Item, hovered: bool) {
         Item::BusLines => {
             let t = &p.sim.world.economy.transit;
             row(ui, "network", format!("{} lines · {} depots for {} buses", p.sim.world.transit.routes.len(), t.depots, t.depot_capacity));
-            hint(ui, help::tool_hint(Tool::Transit));
+            ui.label(egui::RichText::new(help::tool_short(Tool::Transit)).small().weak()).on_hover_text(help::tool_hint(Tool::Transit));
             if t.depots == 0 {
                 hint(ui, "Buses need a depot first: Transit, Buses, Bus depot.");
             }
@@ -1129,4 +1129,4 @@ mod tests {
 }
 
 /// [waterfront] What a public beach is, for the Build window.
-pub const BEACH_NOTE: &str = "Public beach: paint it on parcels that run down to the water. People walk to it from a street or path it fronts, or through a park next to it (without one it stays empty: no access). Warm, dry afternoons fill it; cold, rain and night empty it, and Arctic beaches stay deserted. Fouled water from dirty industry closes it. Open beaches lift land value and mood nearby, draw tourists and bring beach bars.";
+pub const BEACH_NOTE: &str = "Public beach: paint it on parcels that run down to the water (a sliver between two beaches too). The city starts it as a building site on the hour after it is built, like every beach, and it opens when the works are done. People walk to it from a street or path it fronts, or through a park next to it (without one it stays empty: no access). Warm, dry afternoons fill it; cold, rain and night empty it, and Arctic beaches stay deserted. Fouled water from dirty industry closes it. Open beaches lift land value and mood nearby, draw tourists and bring beach bars.";

@@ -19,6 +19,8 @@ gathering and the mappings, as pure functions with tests in `nav_tests.rs`), `ca
 - **Inspect tool**: a left-drag on the map pans; a click that does not move (6 px) still selects, on the
   button's release. Other tools keep the left button for themselves (Alt+drag and Shift+drag still
   move the camera there). Settings can turn the Inspect drag off.
+- **Zone tool** (brush and box): Shift+drag un-zones instead of panning; right-drag still turns the
+  camera (Harvey 2026-11-26: right-drag erasing took the orbit).
 - **The pad** sits at the bottom left of the map: pan arrows, turn (top corners), tilt (bottom corners:
   steeper / towards the horizon), zoom + and −, and a compass whose red needle points north; click it
   to face north. Click for a step, hold to keep moving. By default (Auto) it shows until a mouse wheel is
