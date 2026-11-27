@@ -65,7 +65,7 @@ pub fn show(ui: &mut egui::Ui, h: &LineHealth, editing: bool) {
     if let Some(e) = h.end_to_end {
         let ratio = if e.drive_min > 0.0 { e.ride_min / e.drive_min } else { 1.0 };
         let c = if ratio > 3.0 { WARN } else if ratio > 2.0 { AMBER } else { IVORY };
-        ui.label(egui::RichText::new(format!("End to end (stop {} to {}): {:.0} min on the bus, about {:.0} by car ({ratio:.1}×); plus a wait of about {:.0}", e.from + 1, e.to + 1, e.ride_min, e.drive_min, h.wait_min.min(999.0))).small().color(c));
+        ui.label(egui::RichText::new(format!("End to end (stop {} to {}): {:.0} min on the bus, about {:.0} by car ({ratio:.1}×); plus a wait of about {:.0} min", e.from + 1, e.to + 1, e.ride_min, e.drive_min, h.wait_min.min(999.0))).small().color(c));
     }
     hint(
         ui,
