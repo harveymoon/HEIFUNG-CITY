@@ -50,10 +50,10 @@ Open work: `todo.md` (sorted by area; tick items with "→ DONE [branch]: what")
 ## Building and testing
 - Drive C: is tight. Work files never go loose (`O:/nd_*` folders are not allowed). Since 2026-11-26 (Harvey) game homes/saves/probe output go on the NVMe in
   `Q:/BUILD_CACHE/Heifung_District/runs/<branch>`; screenshots go there too (Harvey 2026-11-26: game dev no longer uses O:), in
-  `O:/projects/Heifung_District/shots/<branch>`. Since round 15 agents build to the faster disk:
+  `Q:/BUILD_CACHE/Heifung_District/shots/<branch>` (older shots are archived on O:/projects/Heifung_District/shots). Since round 15 agents build to the faster disk:
   `CARGO_TARGET_DIR=Q:/BUILD_CACHE/Heifung_District/targets/<branch>`, which the coordinator copies from a warm build
   of main (`Q:/BUILD_CACHE/Heifung_District/targets/warm`) before the agent starts (only the workspace crates
-  rebuild); touch nothing else on Q:. The main-checkout test cache is `O:/projects/Heifung_District/targets/main-check`.
+  rebuild); touch nothing else on Q:. The main-checkout test cache is `Q:/BUILD_CACHE/Heifung_District/targets/main-check`.
   Delete a branch's target and run folder once it is merged.
 - Speed: `.cargo/config.toml` sets the rust-lld linker (sccache was dropped: ~0% hits, it serialised
   builds). Use `--profile fast` (release without LTO, 16 codegen units) for tests:
