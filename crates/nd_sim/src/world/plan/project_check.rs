@@ -23,11 +23,29 @@ impl World {
     /// the structure bulldozed. The tools outline those structures in red
     /// while the road is planned (`project_blockers`).
     pub fn try_implement(&mut self) -> Result<(), String> {
+        self.try_implement_with(true, false)
+    }
+
+    /// [r19-midnight] `implement` without the project check's trial
+    /// rebuild (a copy of the city and a rebuild on it): for works that
+    /// check the outcome themselves and undo it (`cut_alley`).
+    pub(in crate::world) fn implement_unchecked(&mut self) {
+        let _ = self.try_implement_with(false, false);
+    }
+
+    /// [r19-midnight] `implement_unchecked` only as far as the lots and
+    /// buildings (`rebuild_from_master_with(true)`): what a trial asks of
+    /// the works, on a world that is put back after (`cut_alley`).
+    pub(in crate::world) fn implement_trial(&mut self) {
+        let _ = self.try_implement_with(false, true);
+    }
+
+    fn try_implement_with(&mut self, check: bool, trial: bool) -> Result<(), String> {
         let Some(project) = self.project.take() else {
             self.implement_refused = None;
             return Ok(());
         };
-        if !project.is_empty() {
+        if check && !project.is_empty() {
             // One trial rebuild answers both: the structures the project
             // would take, and [tools] whether every raised road has room
             // for its columns. The plan view shows this same check.
@@ -38,7 +56,7 @@ impl World {
             }
         }
         self.implement_refused = None;
-        self.plan_warnings = self.conflict_warnings(&project);
+        self.plan_warnings = crate::prof!("impl.conflicts", self.conflict_warnings(&project));
         if project.is_empty() {
             self.plan_changed();
             return Ok(());
@@ -49,14 +67,18 @@ impl World {
         // point there before they are built.
         let touched: std::collections::BTreeSet<GestureId> = self.master.gestures.iter().filter(|(id, g)| before.gestures.get(*id) != Some(*g)).map(|(id, _)| *id).collect();
         drop(before);
-        self.mend_curves_through(&touched);
+        let (_, laid) = crate::prof!("impl.mend_curves", self.mend_curves_through_laid(&touched));
         // [r5-fixes] Pockets of streets with no way out the works make.
-        let traps_before = self.roads.traps();
-        self.rebuild_from_master();
+        let traps_before = crate::prof!("impl.traps", self.roads.traps());
+        // [r19-midnight] The roads mend_curves laid, if it changed nothing.
+        self.rebuild_from_master_laid(trial, laid);
+        if trial {
+            return Ok(());
+        }
         // [fix/roads-tools] Roads meeting at a junction share one point there.
-        self.mend_junctions();
-        self.apply_industry_strokes(&project);
-        let made = new_traps(&traps_before, &self.roads.traps());
+        crate::prof!("impl.mend_junctions", self.mend_junctions());
+        crate::prof!("impl.industry", self.apply_industry_strokes(&project));
+        let made = crate::prof!("impl.traps", new_traps(&traps_before, &self.roads.traps()));
         self.plan_warnings.extend(made.iter().map(|t| format!("Warning: {}.", crate::roads::trap_warning(t))));
         Ok(())
     }
@@ -115,7 +137,7 @@ impl World {
     /// say the same thing.
     /// Whether a stretch with no room for a column lies on or under one of
     /// `roads` (within a wide deck's width of it).
-    fn gap_touches(g: &crate::pillars::Gap, roads: &[&[Vec2]]) -> bool {
+    pub(in crate::world) fn gap_touches(g: &crate::pillars::Gap, roads: &[&[Vec2]]) -> bool {
         const NEAR: f32 = 16.0;
         roads.iter().any(|pts| {
             if pts.len() == 1 {

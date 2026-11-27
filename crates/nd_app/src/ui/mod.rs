@@ -10,6 +10,8 @@
 /// [r4-tiles] Buying land: the Land for sale labels and window.
 mod land;
 pub mod build;
+/// [r19-buildsearch] The Build window's search over every item.
+pub mod build_search;
 /// [pt-ux] The Alerts window: the toasts as they happened, the problems now.
 pub mod alerts;
 /// [r18-power] Outage icons over buildings losing power; the short-of-power alert.
@@ -227,6 +229,11 @@ pub(crate) fn read_input_flags(mut contexts: EguiContexts, mut flags: ResMut<UiF
     // Only a text field keeps focus across frames (see the surrender below),
     // so this is true exactly while one is being typed into.
     flags.keyboard_captured = ctx.egui_wants_keyboard_input();
+    // [r19-buildsearch] Esc that clears the Build window's search, and the
+    // Ctrl+F or / that focus it, are not the game's.
+    if build::search_takes_keys(ctx) {
+        flags.keyboard_captured = true;
+    }
 }
 
 /// Everything the HUD reads or writes, borrowed for one pass.
