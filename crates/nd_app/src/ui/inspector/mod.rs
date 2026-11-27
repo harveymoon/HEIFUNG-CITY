@@ -17,6 +17,8 @@ mod builders;
 mod boxes;
 mod building;
 mod site;
+/// [r19-staff] Staff by role; a lorry's owner and driver.
+mod staff;
 mod unit;
 mod vehicle;
 

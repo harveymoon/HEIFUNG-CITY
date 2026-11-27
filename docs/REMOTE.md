@@ -1055,6 +1055,35 @@ next turn, left turn wait, passing on the shoulder). `lane_use {junction: [x, y]
 lanes: ["L", "S+R"]}` sets the arrows of the street arriving nearest `approach`, leftmost lane first;
 `lanes: "reset"` goes back to the demand-chosen default.
 
+#### Job titles and truck drivers [r19-staff]
+
+Every worker holds a role at their workplace (`nd_sim::roles`: a grocer's cashiers, shelf stackers
+and store manager; a works' machine operators, truck drivers and engineers; a cargo hub's truck
+drivers, crane operators and dispatchers; a school's teachers and head ...). Each workplace has a
+staff mix by its kind and size; hiring fills its posts in order, the most experienced the senior ones.
+
+- A citizen's `inspect` (and `find` rows) carry `role` (a key: `truck_driver`, `cashier`, ...); the
+  detail also has `role_label` ("Truck driver"), `job_title` ("Truck driver at Vantage Freight")
+  and `driving_truck` (the lorry id they are at the wheel of, else null). `doing` reads "driving
+  the delivery truck for X, carrying Y to Z" while they drive.
+- A building's `inspect` carries `staff` (where it has jobs): `workplace` (its kind for the mix),
+  `roles` [{role, label, posts, filled, open}], `loads_waiting_for_driver`, `driver_shortage`
+  (why its loads wait at the yard, or null) and `trucks_out` [{car, driver, agency}].
+- A vehicle's `inspect` carries `crew` (lorries of a city firm, else null): `owner` {building,
+  name, kind, company, fleet_on_road, fleet_parked, driver_posts, drivers}, `driver` {id, name,
+  role} (null when nobody of the firm's drives it) and `agency_driver`; `journey.at_wheel` names
+  the driver as a citizen.
+- `report`'s `industry.drivers`: trucks_with_own_driver, trucks_with_agency_driver,
+  loads_waiting_for_driver, truck_drivers_employed, `today` and `yesterday` {crewed, covered, agency,
+  agency_waited, agency_unstaffed, agency_on_road, held}.
+
+A lorry leaving with a firm's load takes a driver on shift from that firm; with none on shift
+the load waits at the yard (tried every 10 minutes); after 30 minutes a colleague on shift covers
+the run (`covered`), and after two hours it goes with an agency driver from out of town (counted in
+`agency`: a staffing problem, not a stall; `agency_waited`, `agency_unstaffed` for a firm with no
+staff, `agency_on_road` for lorries other systems put on the road with nobody of the firm's on
+shift). Drivers of day-hours firms work the freight day, 05-13 or 12-20.
+
 #### Intersection editor: `intersection`
 
 `intersection {at: [x, y]}` reads what the Intersection editor edits at the junction (or lone

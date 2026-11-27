@@ -131,6 +131,10 @@ pub mod path_over;
 #[cfg(test)]
 mod interchange_tests;
 mod market;
+/// [r19-staff] Job titles kept in step with each workplace's staff mix.
+pub mod staff;
+/// [r19-staff] Trucks driven by their firm's drivers.
+pub mod crews;
 pub mod delivery_hours;
 // [r12-hunger] inbound bookings no load answers, written off
 mod inbound_audit;

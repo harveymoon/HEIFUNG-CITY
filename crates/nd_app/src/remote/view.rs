@@ -386,6 +386,7 @@ pub fn citizen_row(w: &World, id: CitizenId, c: &Citizen) -> Value {
         "id": key_str(id), "name": c.name, "activity": c.activity.label(), "pos": v2(c.pos),
         "home": opt_key(c.home), "home_name": building_name(w, c.home), "work": opt_key(c.work), "work_name": building_name(w, c.work),
         "class": c.class().label(), "mood": round(c.mood), "visible": c.is_visible(), "inside": opt_key(c.inside), "spotlight": c.spotlight,
+        "role": w.role_of(id).map(|r| r.key()),
     })
 }
 
@@ -428,7 +429,35 @@ pub fn citizen_detail(w: &World, id: CitizenId, c: &Citizen, favourite: bool) ->
     // [clarity] What they are doing in words, and their pose outdoors.
     v["doing"] = json!(w.activity_line(id));
     v["pose"] = json!(format!("{:?}", w.pose_of(id)).to_lowercase());
+    // [r19-staff] Their job title, and the lorry they are driving.
+    v["role"] = json!(w.role_of(id).map(|r| r.key()));
+    v["role_label"] = json!(w.role_of(id).map(|r| r.label()));
+    v["job_title"] = json!(w.job_title(id));
+    v["driving_truck"] = json!(w.truck_of_driver(id).map(key_str));
     v
+}
+
+/// [r19-staff] A workplace's staff by role: posts, filled, open, and the
+/// driver shortage holding its loads when there is one.
+pub fn staff_json(w: &World, id: BuildingId) -> Value {
+    let lines = w.staff_lines(id);
+    json!({
+        "workplace": w.workplace_of(id).map(|p| format!("{p:?}").to_lowercase()),
+        "roles": lines.iter().map(|l| json!({ "role": l.role.key(), "label": l.role.label(), "posts": l.posts, "filled": l.filled, "open": l.posts.saturating_sub(l.filled) })).collect::<Vec<_>>(),
+        "loads_waiting_for_driver": w.loads_waiting_for_driver(Some(id)),
+        "driver_shortage": w.driver_shortage(id),
+        "trucks_out": w.traffic.cars.iter().filter(|(_, c)| c.cargo.is_some_and(|g| g.from == id)).map(|(car, _)| json!({ "car": key_str(car), "driver": w.truck_driver(car).map(key_str), "agency": w.truck_has_agency_driver(car) })).collect::<Vec<_>>(),
+    })
+}
+
+/// [r19-staff] The firm a lorry works for and who drives it.
+pub fn truck_crew_json(w: &World, id: CarId) -> Value {
+    let Some(o) = w.truck_owner(id) else { return Value::Null };
+    json!({
+        "owner": { "building": key_str(o.firm), "name": o.name, "kind": o.kind, "company": o.company, "fleet_on_road": o.on_road, "fleet_parked": o.parked, "driver_posts": o.driver_posts, "drivers": o.drivers },
+        "driver": w.truck_driver(id).and_then(|c| w.citizens.get(c).map(|x| json!({ "id": key_str(c), "name": x.name, "role": w.role_of(c).map(|r| r.key()) }))),
+        "agency_driver": w.truck_has_agency_driver(id),
+    })
 }
 
 /// [looks] What the citizen looks like, as stored and as described.
@@ -671,6 +700,10 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
     if b.homes > 0 {
         v["out_front"] = super::yards::home_json(w, id);
     }
+    // [r19-staff] Its staff by role.
+    if b.jobs > 0 || !b.workers.is_empty() {
+        v["staff"] = staff_json(w, id);
+    }
     v
 }
 
@@ -850,6 +883,8 @@ pub fn car_detail(w: &World, id: CarId, c: &Car) -> Value {
     // [inspector] Everyone aboard, as the inspector lists them.
     m["occupants"] = json!(crate::ui::occupants(w, id).iter().filter_map(|&p| w.citizens.get(p).map(|x| json!({ "id": key_str(p), "name": x.name }))).collect::<Vec<_>>());
     m["journey"] = journey_json(w, id);
+    // [r19-staff] A lorry's owner, fleet and driver.
+    m["crew"] = truck_crew_json(w, id);
     m
 }
 

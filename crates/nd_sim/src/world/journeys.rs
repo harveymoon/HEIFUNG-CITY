@@ -242,6 +242,10 @@ impl World {
     /// Nova Foods".
     pub fn activity_line(&self, id: CitizenId) -> String {
         let Some(c) = self.citizens.get(id) else { return String::new() };
+        // [r19-staff] At the wheel of the firm's lorry.
+        if let Some(line) = self.driving_line(id) {
+            return line;
+        }
         let name = |b: BuildingId| self.buildings.get(b).map(|b| b.name.clone());
         // [r7-citizen-story] On the way to the pound for the car: say so
         // (the trip is a "wander" to the yard as far as the mode choice goes).
@@ -417,7 +421,18 @@ impl World {
         if let Some(c) = &car.cargo {
             let to = if self.buildings.contains_key(c.to) { self.place_of_building(c.to) } else { Place::text("out of town") };
             let purpose = if crate::world::is_return_trip(c) { "driving back empty".to_string() } else { format!("delivering {:.0} {}", c.amount, c.resource.label()) };
-            let driver = if self.buildings.contains_key(c.from) || self.buildings.contains_key(c.to) { Driver::Unknown("a delivery driver".into()) } else { stranger() };
+            // [r19-staff] The firm's own driver, an agency driver, or a
+            // haulier from out of town.
+            let driver = if let Some(d) = self.truck_driver(id) {
+                Driver::Citizen(d)
+            } else if self.truck_has_agency_driver(id) {
+                let firm = self.buildings.get(c.from).map_or("the firm".to_string(), |b| b.name.clone());
+                Driver::Unknown(format!("an agency driver ({firm} had no driver of its own on shift)"))
+            } else if self.buildings.contains_key(c.from) || self.buildings.contains_key(c.to) {
+                Driver::Unknown("a delivery driver".into())
+            } else {
+                stranger()
+            };
             return Some(Journey { purpose, from, to: Some(to), driver });
         }
         let car_place = |c: CarId| self.traffic.cars.get(c).map(|x| Place { label: self.car_label(c), building: None, car: Some(c), pos: Some(x.pos) });

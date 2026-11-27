@@ -597,6 +597,7 @@ mod tests {
             to_car: None,
             commute: Default::default(),
             look: None,
+            role: None,
         }
     }
 

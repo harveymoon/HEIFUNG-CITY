@@ -156,6 +156,8 @@ impl World {
         // [people] Saves from before households: one per citizen. Detected
         // per citizen (no household), so no version bump is needed.
         self.migrate_households();
+        // [r19-staff] Saves from before job titles: every worker's role.
+        self.staff_roles();
         // [stories] Districts from before stories take the story their
         // dials are (or stay custom).
         self.districts.adopt_stories();

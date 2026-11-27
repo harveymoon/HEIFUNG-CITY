@@ -51,6 +51,10 @@ pub struct QueuedTruck {
     pub from: Option<BuildingId>,
     pub cargo: Cargo,
     pub color: u8,
+    /// [r19-staff] Held at the yard for want of a driver since this tick
+    /// (0: never held; `world/crews.rs`).
+    #[serde(default)]
+    pub held: u64,
 }
 
 fn key(b: BuildingId) -> u64 {
@@ -98,7 +102,7 @@ impl World {
             TruckOrigin::Building(b) => Some(b),
             TruckOrigin::CityEdge => None,
         };
-        self.freight_queue.push(QueuedTruck { due, from, cargo, color });
+        self.freight_queue.push(QueuedTruck { due, from, cargo, color, held: 0 });
     }
 
     /// Send the lorries whose time has come, in the order they were queued.
@@ -119,7 +123,7 @@ impl World {
                 Some(b) => TruckOrigin::Building(b),
                 None => TruckOrigin::CityEdge,
             };
-            self.dispatch_truck(origin, q.cargo, q.color);
+            self.dispatch_truck_held(origin, q.cargo, q.color, q.held);
         }
     }
 
