@@ -72,21 +72,27 @@ impl World {
             let [a, b] = facility.road_line();
             self.add_gesture(Gesture::Road { points: vec![a, b], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None });
         }
-        if self.project.is_some() {
-            self.implement();
+        // [r19-qa2] Why the stubs' works were refused, if they were: that
+        // is the reason given (was "the facility lost its lot").
+        let refused = if self.project.is_some() {
+            self.try_implement().err()
         } else {
             self.rebuild_from_master();
-        }
+            None
+        };
         self.project = had_project;
         // [w1-roads] One that cannot stand after all is taken back, not left
         // as a building-less facility blocking the ground (and every later
         // station near it as "too close").
-        let built = self.facilities[fid].lot.ok_or_else(|| "the facility lost its lot".to_string()).and_then(|lot_id| self.attach_rail_building(lot_id, kind));
+        let built = self.facilities[fid].lot.ok_or_else(|| refused.map_or_else(|| "the facility lost its lot".to_string(), |why| format!("its street or rail stub cannot be laid: {why}"))).and_then(|lot_id| self.attach_rail_building(lot_id, kind));
         let id = match built {
             Ok(id) => id,
             Err(e) => {
                 self.facilities.remove(fid);
                 self.rebuild_from_master();
+                // [r19-qa2] Nothing was built: the price goes back (it
+                // was kept, 25,000 a refused station on Harvey's save).
+                self.economy.credit_item(Flow::Construction, cost, Item::Named(kind.label().to_string()));
                 return Err(e);
             }
         };

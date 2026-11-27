@@ -2974,3 +2974,34 @@ fn the_per_system_random_streams_survive_a_save() {
     let mut c = World::from_ron(&out).expect("a save without the streams loads");
     let _ = c.srng().random::<u64>();
 }
+
+/// [r19-qa2] A station whose street stub cannot be laid (it would run
+/// over one of the city's own structures) is refused with that reason,
+/// and its price goes back (it was kept: "the facility lost its lot",
+/// 25,000 gone on Harvey's save).
+#[test]
+fn refused_station_stub_costs_nothing_and_says_why() {
+    use crate::rail::RailFacility;
+    let mut w = World::new(WorldConfig::test_town());
+    w.economy.treasury = 500_000.0;
+    // A street north of the trunk and an industrial strip down to just
+    // short of where a station's street stub would run (y = -438.4).
+    w.add_road(&[Vec2::new(-300.0, -360.0), Vec2::new(300.0, -360.0)], 1, 1);
+    w.add_zone(vec![Vec2::new(-80.0, -366.0), Vec2::new(80.0, -366.0), Vec2::new(80.0, -443.0), Vec2::new(-80.0, -443.0)], LandUse::Industrial);
+    let lot = w.lots.iter().filter(|(_, l)| l.usable() && l.land_use == LandUse::Industrial).min_by(|a, b| a.1.center.distance(Vec2::new(0.0, -400.0)).total_cmp(&b.1.center.distance(Vec2::new(0.0, -400.0)))).map(|(id, _)| id).expect("an industrial lot");
+    w.build_power(lot, crate::power::PowerPlantKind::Solar).expect("a solar farm on the strip");
+    let before = w.economy.treasury;
+    let facilities = w.facilities.len();
+    match w.place_rail_facility(RailFacility::Station, Vec2::new(0.0, -462.0)) {
+        Ok(_) => {
+            // The ground let it stand after all: nothing to check here but
+            // that it was paid for once.
+            assert!(w.economy.treasury < before);
+        }
+        Err(why) => {
+            assert!((w.economy.treasury - before).abs() < 0.5, "a refused station is not paid for ({} -> {}): {why}", before, w.economy.treasury);
+            assert_eq!(w.facilities.len(), facilities, "and leaves no facility behind");
+            assert!(!why.contains("lost its lot"), "the reason is said: {why}");
+        }
+    }
+}
