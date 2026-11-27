@@ -49,10 +49,11 @@ pub fn seller_color(s: SellerState) -> [f32; 3] {
 
 /// The map as last measured, for the legend (it has only the world, and
 /// measuring every frame is too dear).
-static LAST: std::sync::Mutex<Option<HungerMap>> = std::sync::Mutex::new(None);
+/// [RA8] Shared, so a read each legend frame is a pointer copy.
+static LAST: std::sync::Mutex<Option<std::sync::Arc<HungerMap>>> = std::sync::Mutex::new(None);
 
 /// The hunger map as last measured; `None` until the layer has been on.
-pub fn hunger_summary() -> Option<HungerMap> {
+pub fn hunger_summary() -> Option<std::sync::Arc<HungerMap>> {
     LAST.lock().ok().and_then(|g| g.clone())
 }
 
@@ -92,7 +93,7 @@ fn hunger_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res<super::Li
             out.push((lot_ring(w, l, 4.5, 1.2), glow(seller_color(s.state), k)));
         }
         if let Ok(mut g) = LAST.lock() {
-            *g = Some(map);
+            *g = Some(std::sync::Arc::new(map));
         }
         *cache = Some((now, out));
     }

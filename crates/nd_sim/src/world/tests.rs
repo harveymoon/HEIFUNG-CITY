@@ -1151,6 +1151,33 @@ fn bulldozing_the_track_under_a_station_disconnects_it_without_panicking() {
     assert!(w.rail.trains.values().all(|t| t.stops.iter().all(|(s, _)| w.buildings.contains_key(*s))), "no train aims at a vanished stop");
 }
 
+/// [r19-port] (Harvey F17) A misplaced freight yard can be bulldozed: it
+/// goes with its facility, its ground goes back to the plan, the stats
+/// count it no more, and a yard can be put down there again.
+#[test]
+fn a_freight_yard_can_be_bulldozed_and_placed_again() {
+    use crate::rail::RailFacility;
+    let (mut w, _, _, _, yard) = rail_city();
+    let mut minds = crate::mind::IdleMind;
+    for _ in 0..120 {
+        w.tick(&mut minds);
+    }
+    assert_eq!(w.rail.stats.yards, 1, "a working yard is counted");
+    let spot = w.facilities.values().find(|f| f.building == Some(yard)).unwrap().center;
+    let facilities = w.facilities.len();
+    let msg = w.bulldoze_building(yard).expect("a yard can be bulldozed");
+    assert!(msg.contains("bulldozed"), "{msg}");
+    assert!(!w.buildings.contains_key(yard));
+    assert_eq!(w.facilities.len(), facilities - 1, "its facility goes with it");
+    assert!(w.containers.boxes.values().all(|r| r.at.stack() != Some(yard)), "no box is left in a stack that is gone");
+    for _ in 0..600 {
+        w.tick(&mut minds);
+    }
+    assert_eq!(w.rail.stats.yards, 0);
+    assert!(w.rail.trains.values().all(|t| t.stops.iter().all(|(s, _)| w.buildings.contains_key(*s))), "no train aims at the yard");
+    w.place_rail_facility(RailFacility::FreightYard, spot).expect("the ground is free for a yard again");
+}
+
 // ── review follow-ups ────────────────────────────────────────────────────
 
 /// The rail scenario of `trains_call_at_stations_and_yards_bring_freight`

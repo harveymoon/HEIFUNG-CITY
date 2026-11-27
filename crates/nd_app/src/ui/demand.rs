@@ -127,6 +127,15 @@ pub fn panel(ui: &mut egui::Ui, p: &UiCtx, compact: bool) {
     if include && !compact {
         hint(ui, "Dark: demand still open. Light: demand the sites going up already meet. Venues follow the population and whether they pay, so their sites add no light part.");
     }
+    // [r18-parking] What the businesses want (parking first), here where the
+    // player looks for demand: it was only in City Data, Economy, Overview.
+    if compact {
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new(egui::RichText::new("Businesses the city wants").small().strong()).id_salt("demand_businesses").default_open(true).show(ui, |ui| {
+            super::pressure::compact(ui, w, 8);
+            hint(ui, "Hover a bar for why. All of them: City Data, Economy, Overview.");
+        });
+    }
 }
 
 /// Commercial's sub-zones in a row of small bars under its bar.

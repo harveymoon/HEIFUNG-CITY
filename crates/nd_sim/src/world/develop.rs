@@ -644,6 +644,8 @@ impl World {
         self.transit.departures.retain(|id, _| cars.contains_key(*id));
         // [parking-market] Tomorrow's fees by today's busiest hour.
         crate::prof!("du_reprice_parking", self.reprice_parking());
+        // [r18-parking] The parking market's day (demand, back lots, car-light map).
+        crate::prof!("du_parking_market", self.daily_parking_market());
         self.economy.parking_street_today = 0;
         self.economy.parking_fees_today = 0.0;
         self.economy.materials_today = 0.0;
@@ -754,6 +756,10 @@ impl World {
         }
         crate::prof!("du_daily_citizens", self.daily_citizens());
         let hids: Vec<crate::citizens::HouseholdId> = self.households.keys().collect();
+        // [RS6] The day's count of commute home moves starts here, so the
+        // report reads it after the households' pass (it was zeroed later
+        // in the same tick by `commute_job_moves`).
+        self.job_growth.home_moves_today = 0;
         crate::prof!("du_households", for hid in hids {
             self.daily_household(hid);
         });

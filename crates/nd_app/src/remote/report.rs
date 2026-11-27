@@ -766,7 +766,7 @@ pub fn power_map_json(w: &World) -> Value {
         "short_hours_24h": m.short_hours,
         "worst_hour_24h": m.worst.as_ref().map(|x| json!({ "day": x.day, "hour": x.hour, "demand_mw": round(x.demand_mw), "delivered_mw": round(x.delivered_mw), "short_mw": round(x.short_mw), "cut": x.cut, "food_cut": x.food_cut, "cut_by_tier": { "low": x.cut_by_tier[0], "mid": x.cut_by_tier[1], "high": x.cut_by_tier[2] } })),
         "peak_ahead": m.peak_ahead.map(|(h, mw)| json!({ "hour": h, "demand_mw": round(mw) })),
-        "cut_first": "low tier first, then mid, then high, the biggest draw first within a tier; the food chain last",
+        "cut_first": "low tier first, then mid, then high, the smallest draw first within a tier; the food chain last",
         "fits": w.power_fits().iter().map(|f| json!({ "kind": f.kind.short(), "fits": f.fits, "helps_evening": f.helps_evening, "note": f.note })).collect::<Vec<_>>(),
     })
 }

@@ -256,7 +256,10 @@ impl World {
     /// lanes a boat at once, day or night. None while no boat goes.
     pub(in crate::world) fn sailing_gap(&self, port: &crate::ports::Port, b: BuildingId, minute: u32, queues: &std::collections::BTreeMap<(BuildingId, BuildingId), u32>) -> Option<(u64, u64)> {
         let regular = port.ferry_headway_at(minute);
-        if self.unit_in_lanes(b).is_some() {
+        // [RS2] Only for a crossing a car ferry can make: a unit waiting
+        // for one that no longer runs brought a paid boat every time the
+        // pier was free, round the clock.
+        if self.unit_in_lanes(b).is_some_and(|t| self.ports.links.iter().any(|l| l.cars && l.other(b) == Some(t))) {
             return Some((0, regular.unwrap_or(u64::MAX)));
         }
         let h = regular?;
@@ -606,7 +609,14 @@ impl World {
     /// night (said once); and nobody is left aboard a boat that is gone.
     pub(in crate::world) fn step_ferry_piers(&mut self) {
         let tick = self.clock.tick;
-        if tick % 10 != 7 || self.ports.links.is_empty() {
+        if tick % 10 != 7 {
+            return;
+        }
+        if self.ports.links.is_empty() {
+            // [RS2] The last crossing went: the car lanes still empty.
+            if tick % 30 == 7 && !self.ports.car_queue.is_empty() {
+                self.car_queue_after_load();
+            }
             return;
         }
         if tick % 30 == 7 {

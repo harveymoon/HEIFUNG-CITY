@@ -1,0 +1,233 @@
+//! [r18-parking] Tests of the parking market: parking near where the driver
+//! went, the demand opening lots, back-lot car parks and their alleys,
+//! prices by ground, car-light neighbourhoods.
+
+use super::*;
+use crate::mind::IdleMind;
+
+fn square(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
+    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
+}
+
+fn run(w: &mut World, ticks: usize) {
+    let mut minds = IdleMind;
+    for _ in 0..ticks {
+        w.tick(&mut minds);
+    }
+}
+
+/// A high street (shops north of it, a deep block so plots lie behind the
+/// ones on the street), homes south.
+fn town() -> World {
+    let mut w = World::new(WorldConfig { emergencies: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+    w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
+    w.add_zone(square(-280.0, 8.0, 560.0, 120.0), LandUse::Commercial);
+    w.add_zone(square(-280.0, -128.0, 560.0, 120.0), LandUse::Residential);
+    run(&mut w, 12 * 60);
+    let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
+    for id in ids {
+        w.finish_construction(id);
+    }
+    run(&mut w, 60);
+    w.economy.treasury = 500_000.0;
+    w
+}
+
+/// A shop on the street with an empty plot touching it (behind if there is
+/// one): the neighbours' buildings cleared to make one where needed.
+fn shop_with_plot(w: &mut World, behind: bool) -> (BuildingId, LotId) {
+    let shops: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.business.is_some() && !b.is_parking() && !b.is_special() && b.operating() && w.lots.get(b.lot).is_some_and(|l| l.car_segment.is_some() && !l.landlocked)).map(|(id, _)| id).collect();
+    for bid in shops {
+        let lot = w.buildings[bid].lot;
+        let touching: Vec<LotId> = w.lots.iter().filter(|(id, l)| *id != lot && l.landlocked == behind && l.area() >= 150.0 && crate::estate::lots_touch(&w.lots[lot], l)).map(|(id, _)| id).filter(|&p| !behind || w.alley_way(bid, p).is_some()).collect();
+        let Some(&plot) = touching.first() else { continue };
+        if let Some(b) = w.lots[plot].building {
+            w.buildings.remove(b);
+            w.lots[plot].building = None;
+        }
+        if let Some(z) = w.buildings[bid].business.as_mut() {
+            z.money = 50_000.0;
+        }
+        // Nothing of its own to park in.
+        w.buildings[bid].parking_capacity = 0;
+        return (bid, plot);
+    }
+    panic!("no shop with a plot {} it", if behind { "behind" } else { "beside" });
+}
+
+#[test]
+fn a_shop_whose_people_cannot_park_buys_the_plot_beside_it_for_a_car_park() {
+    let mut w = town();
+    let (shop, plot) = shop_with_plot(&mut w, false);
+    assert!(w.buy_back_lots_none_wanted(), "nobody missed yet: nothing bought");
+    // Its visitors keep missing: the next midnight it buys.
+    w.vehicles.market.missed_at.insert(shop, 5.0);
+    w.buy_back_lots();
+    let park = w.vehicles.market.car_park_of(shop).expect("bought a car park");
+    assert_eq!(w.buildings[park].lot, plot, "on the plot next to it");
+    assert!(w.buildings[park].is_parking() && w.buildings[park].parking_capacity >= 4);
+    assert_eq!(w.buildings[park].parking_price, 0.0, "its own people park free");
+    assert!(!w.lot_open(park), "not a lot for anyone");
+    assert_eq!(w.own_space_at(shop), Some(park), "its visitors park there");
+    assert_eq!(w.vehicles.market.stats.back_lots_total, 1);
+    // Only one.
+    w.vehicles.market.missed_at.insert(shop, 5.0);
+    w.buy_back_lots();
+    assert_eq!(w.vehicles.market.stats.back_lots_total, 1);
+}
+
+/// A block between two streets 300 m apart: shops on the plots along the
+/// south street, the backland behind them zoned too (landlocked plots).
+fn block_with_backland() -> World {
+    let mut w = World::new(WorldConfig { emergencies: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+    w.add_road(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 1, 1);
+    w.add_road(&[Vec2::new(-200.0, 300.0), Vec2::new(200.0, 300.0)], 1, 1);
+    w.add_zone(square(-200.0, -130.0, 400.0, 120.0), LandUse::Residential);
+    let ids: Vec<usize> = (0..w.parcels.len()).filter(|&i| { let c = w.parcels.parcels[i].center; c.y > 0.0 && c.y < 150.0 && c.x.abs() < 190.0 }).collect();
+    let (front, back): (Vec<usize>, Vec<usize>) = ids.iter().partition(|&&i| w.parcels.parcels[i].path_frontage);
+    let keys: Vec<_> = back.iter().map(|&i| w.parcels.parcels[i].key).collect();
+    w.project = None;
+    w.paint_parcels(&front, Some(LandUse::Commercial), None);
+    w.try_implement().expect("fronts zoned");
+    w.project = None;
+    w.add_gesture(Gesture::ParcelZone { parcels: keys, land_use: Some(LandUse::Commercial), industry: None });
+    w.try_implement().expect("backland zoned");
+    run(&mut w, 12 * 60);
+    let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
+    for id in ids {
+        w.finish_construction(id);
+    }
+    run(&mut w, 60);
+    w
+}
+
+#[test]
+fn a_car_park_on_the_plot_behind_gets_an_alley_cars_can_drive() {
+    let mut w = block_with_backland();
+    assert!(w.lots.values().any(|l| l.landlocked), "the block has plots behind");
+    let (shop, plot) = shop_with_plot(&mut w, true);
+    let at = w.lots[plot].center;
+    // A street of few buildings: an alley here re-cuts no one else's plot
+    // (on a full street the trial refuses it: see the next test).
+    let others: Vec<BuildingId> = w.buildings.iter().filter(|(id, b)| *id != shop && w.lots.get(b.lot).is_some_and(|l| l.center.distance(at) < 70.0)).map(|(id, _)| id).collect();
+    for b in others {
+        let l = w.buildings[b].lot;
+        w.buildings.remove(b);
+        if w.lots.get(l).is_some_and(|x| x.building == Some(b)) {
+            w.lots[l].building = None;
+        }
+    }
+    w.vehicles.market.missed_at.insert(shop, 5.0);
+    let segs = w.roads.alive_segments().count();
+    let standing: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.demolition.is_none() && b.construction.is_none()).map(|(id, _)| id).collect();
+    w.buy_back_lots();
+    assert!(w.buildings.contains_key(shop) && w.buildings[shop].demolition.is_none() && w.buildings[shop].construction.is_none(), "the shop still stands");
+    let next_door = w.vehicles.market.stats.alleys_total;
+    let gone = standing.iter().filter(|b| w.buildings.get(**b).is_none_or(|x| x.demolition.is_some() || x.construction.is_some())).count();
+    assert!(gone <= 1, "nothing else taken but the plot next door's building, if the alley went that way: {gone} gone ({next_door} alleys)");
+    let park = w.vehicles.market.car_park_of(shop).expect("bought the plot behind");
+    assert_eq!(w.vehicles.market.stats.alleys_total, 1, "an alley was cut");
+    assert!(w.roads.alive_segments().count() > segs);
+    // The car park now fronts a street a car can reach.
+    let l = w.building_lot(park).expect("its lot");
+    assert!(l.center.distance(at) < 40.0, "still where it was bought");
+    let seg = l.car_segment.expect("cars reach it");
+    let g = w.roads.segment(seg);
+    assert!(g.is_street() && g.lanes_fwd == 1 && g.lanes_bwd == 1, "on the alley");
+}
+
+#[test]
+fn misses_near_one_place_open_a_lot_there() {
+    let mut w = town();
+    let target = Vec2::new(100.0, 40.0);
+    for b in w.buildings.values_mut().filter(|b| b.is_parking()) {
+        b.parking_peak = b.parking_capacity;
+    }
+    for _ in 0..8 {
+        w.vehicles.market.note_miss(target, None, 1.0);
+    }
+    w.vehicles.market.roll_day();
+    w.vehicles.market.demand.insert(crate::parking_market::cell_of(target), 8.0);
+    let rich = w.citizens.iter().find(|(_, c)| c.can_work()).map(|(id, _)| id).unwrap();
+    match w.citizens[rich].household {
+        Some(h) => w.households[h].money = 50_000.0,
+        None => w.citizens[rich].savings = 50_000.0,
+    }
+    let k = w.config.development_interval;
+    w.clock.tick = (w.clock.tick / (3 * k) + 1) * 3 * k;
+    let vacant: Vec<LotId> = w.lots.iter().filter(|(id, l)| l.building.is_none() && w.site_clear(*id, SiteRule::STREET)).map(|(id, _)| id).collect();
+    if vacant.is_empty() {
+        return;
+    }
+    let before = w.vehicles.market.stats.lots_opened_total + w.vehicles.market.stats.garages_opened_total;
+    assert!(w.maybe_open_parking(&vacant), "drivers missing with no circling counted: a lot opens on the demand");
+    assert_eq!(w.vehicles.market.stats.lots_opened_total + w.vehicles.market.stats.garages_opened_total, before + 1);
+    assert!(w.vehicles.market.demand_at(target) == 0.0, "the demand it was opened for is met for now");
+}
+
+#[test]
+fn parking_is_dear_downtown_and_cheap_on_cheap_ground() {
+    let cheap = World::parking_base_price(Tier::Low, 0.2);
+    let mid = World::parking_base_price(Tier::Mid, 0.5);
+    let dear = World::parking_base_price(Tier::Mid, 0.9);
+    assert!(cheap < 3.0 && mid > 4.0 && dear > 15.0, "{cheap} {mid} {dear}");
+}
+
+#[test]
+fn a_driver_who_finds_no_space_leaves_the_car_near_where_they_were_going() {
+    let mut w = town();
+    let target = Vec2::new(200.0, 30.0);
+    let far = Vec2::new(-250.0, 0.0);
+    let s = w.overflow_spot_near(target, far).expect("somewhere");
+    assert!(s.pos.distance(target) < s.pos.distance(far), "near the destination, not where the circling ended: {:?}", s.pos);
+    assert!(s.pos.distance(target) <= 250.0);
+}
+
+#[test]
+fn going_home_without_the_car_weighs_more_than_leaving_it_elsewhere() {
+    use super::cars::{LEAVE_CAR_COST, LEAVE_CAR_HOME_COST};
+    assert!(LEAVE_CAR_HOME_COST > LEAVE_CAR_COST * 2.0);
+}
+
+#[test]
+fn a_neighbourhood_of_paths_with_few_spaces_is_car_light() {
+    let mut w = town();
+    let before = w.car_light_map();
+    let home = w.buildings.values().find(|b| b.homes > 0).and_then(|b| w.lots.get(b.lot)).map(|l| l.center).expect("homes");
+    let k = crate::parking_market::light_cell_of(home);
+    let was = before.get(&k).copied().unwrap_or(0.0);
+    // Paths through the homes every 30 m.
+    for i in 0..8 {
+        let x = -240.0 + i as f32 * 60.0;
+        w.add_path(&[Vec2::new(x, -10.0), Vec2::new(x, -125.0)]);
+    }
+    let after = w.car_light_map();
+    let now = after.get(&crate::parking_market::light_cell_of(home)).copied().unwrap_or(0.0);
+    assert!(now > was + 0.2, "{was} -> {now}");
+    w.vehicles.market.light = Some((w.clock.day(), after));
+    assert!(w.car_light_at(home) > 0.2);
+}
+
+
+impl World {
+    /// Test helper: the daily pass buys nothing while nobody missed.
+    fn buy_back_lots_none_wanted(&mut self) -> bool {
+        let before = self.vehicles.market.stats.back_lots_total;
+        self.buy_back_lots();
+        self.vehicles.market.stats.back_lots_total == before
+    }
+}
+
+#[test]
+fn an_alley_that_would_take_a_neighbour_is_not_cut() {
+    let mut w = block_with_backland();
+    let (shop, _) = shop_with_plot(&mut w, true);
+    w.vehicles.market.missed_at.insert(shop, 5.0);
+    let standing: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.demolition.is_none() && b.construction.is_none()).map(|(id, _)| id).collect();
+    w.buy_back_lots();
+    // Either cut harmlessly or refused; never anyone else's building taken
+    // beyond the plot next door bought for it.
+    let gone = standing.iter().filter(|b| w.buildings.get(**b).is_none_or(|x| x.demolition.is_some() || x.construction.is_some())).count();
+    assert!(gone <= w.vehicles.market.stats.alleys_total as usize, "{gone} taken for {} alleys", w.vehicles.market.stats.alleys_total);
+    assert!(w.vehicles.market.stats.alleys_total + w.vehicles.market.stats.alleys_refused_total >= 1, "an alley was tried");
+}
