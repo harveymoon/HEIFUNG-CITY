@@ -490,3 +490,37 @@ fn the_next_boat_knows_a_crowd_on_the_pier() {
     assert_eq!(info.waiting, crate::world::islands::EXTRA_SAILING_CROWD);
     assert_ne!(info.next_why, crate::world::ferry_routes::Sailing::Turn, "called or extra: {:?}", info.next_why);
 }
+
+#[test]
+fn a_unit_whose_ferry_terminal_goes_is_not_on_scene_at_the_ramp() {
+    // [RS5] The far terminal is bulldozed while an ambulance drives to the
+    // ramp for an island call: it must not "arrive" at the ramp.
+    let mut s = isle_with(PortKind::FerryTerminalLarge);
+    until(&mut s.w, 23 * 60);
+    let w = &mut s.w;
+    let start = w.building_entrance(s.shop).unwrap();
+    let uid = w.services.units.insert(crate::services::Unit { kind: crate::services::UnitKind::Ambulance, station: s.shop, number: 1, state: crate::services::UnitState::Responding, car: None, incident: None, pos: start, heading: 0.0, hospital: None, patrol_until: 0, leaving: false, packing_until: 0 });
+    let iid = w.open_incident(crate::services::IncidentKind::Medical, s.home, None, None, 0);
+    {
+        let i = w.services.incident_mut(iid).unwrap();
+        i.stage = crate::services::Stage::Dispatched;
+        i.unit = Some(uid);
+    }
+    w.services.units[uid].incident = Some(iid);
+    let lot = w.building_lot(s.home).unwrap();
+    let dest = w.lot_access(lot).expect("the island home's street");
+    assert!(w.drive_unit(uid, dest, true), "on the road to the ramp");
+    assert!(w.ports.ramp_units.iter().any(|r| r.unit == uid));
+    w.bulldoze_building(s.isle).expect("the island terminal bulldozed");
+    let mut minds = IdleMind;
+    for _ in 0..400 {
+        w.tick(&mut minds);
+        if !w.ports.ramp_units.iter().any(|r| r.unit == uid) {
+            break;
+        }
+    }
+    assert!(!w.ports.ramp_units.iter().any(|r| r.unit == uid), "it reached the ramp");
+    assert_ne!(w.services.units[uid].state, crate::services::UnitState::OnScene, "not on scene at the ramp");
+    let i = w.services.incident(iid).unwrap();
+    assert!(i.arrived.is_none() && i.stage != crate::services::Stage::OnScene, "no arrival booked: {:?}", i.stage);
+}

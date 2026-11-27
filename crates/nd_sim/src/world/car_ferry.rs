@@ -169,15 +169,21 @@ impl World {
         if let Some(uid) = self.services.unit_of_car(car_id) {
             let Some(k) = self.ports.ramp_units.iter().position(|r| r.unit == uid) else { return false };
             let r = self.ports.ramp_units.remove(k);
-            if !self.buildings.contains_key(r.board) || !self.buildings.contains_key(r.alight) {
-                return false;
-            }
             self.services.by_car.remove(&car_id);
             let Some(car) = self.traffic.remove_car(car_id) else { return true };
             if let Some(u) = self.services.units.get_mut(uid) {
                 u.car = None;
                 u.pos = car.pos;
                 u.heading = car.heading;
+            }
+            if !self.buildings.contains_key(r.board) || !self.buildings.contains_key(r.alight) {
+                // [RS5] A terminal went while it drove here: on to where it
+                // was going by another way, else home. Not "on scene" at
+                // the ramp, across the water from the call.
+                if !self.drive_unit(uid, r.dest, r.siren) {
+                    self.send_home(uid);
+                }
+                return true;
             }
             self.join_lanes(r.board, r.alight, Crossing::Unit { unit: uid, dest: r.dest, siren: r.siren });
             return true;
