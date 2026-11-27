@@ -863,9 +863,9 @@ impl World {
 
     /// [r19-fix3] Whether the owner of car `vid` in the pound is done with
     /// it and would sell it (to a dealer, who pays the fee out of the
-    /// price) rather than fetch it: they cannot pay to get it out, or the
-    /// fee has eaten most of what it is worth, or they get about by bike or
-    /// transit more than by car (Harvey's towed citizen, biking now, "would
+    /// price) rather than fetch it: they cannot pay to get it out, or (a
+    /// day on, not fetched) the fee has eaten most of what it is worth, or
+    /// they get about by bike or transit more than by car (Harvey's towed citizen, biking now, "would
     /// sell it" but did not know how).
     pub fn done_with_car_in_pound(&self, vid: VehicleId) -> bool {
         let Some(car) = self.vehicles.cars.get(vid) else { return false };
@@ -878,7 +878,10 @@ impl World {
         let p = &c.commute;
         let otherwise = p.trips[M::Bike.index()] + p.trips[M::Bus.index()] + p.trips[M::Train.index()] + p.trips[M::Subway.index()];
         let gets_about = (c.owns_bike || otherwise > 0.3) && p.trips[M::Car.index()] < otherwise;
-        purse < fee * 0.5 || fee >= worth * 0.6 || gets_about
+        // One who can pay gets a day to fetch it first (most do, the same
+        // day: `maybe_collect`).
+        let a_day = self.clock.tick >= spot.since + crate::clock::MINUTES_PER_DAY;
+        purse < fee * 0.5 || (a_day && (fee >= worth * 0.6 || gets_about))
     }
 
     /// [r19-fix3] The owner who sells car `vid` out of the pound this hour

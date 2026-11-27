@@ -1208,6 +1208,12 @@ fn a_biker_sells_the_car_out_of_the_pound_and_gets_the_money() {
     }
     into_pound(&mut w, vid);
     assert_eq!(w.vehicles.cars[vid].spot().unwrap().building, Some(yard));
+    assert!(!w.done_with_car_in_pound(vid), "a day to fetch it first");
+    let said = w.car_whereabouts(id).unwrap();
+    assert!(said.contains("the pound auctions it on day"), "{said}");
+    // A day on, not fetched.
+    let now = w.clock.tick;
+    set_since(&mut w, vid, now - 1440);
     assert!(w.done_with_car_in_pound(vid), "a biker is done with it");
     let said = w.car_whereabouts(id).unwrap();
     assert!(said.contains("in the pound") && said.contains("selling it to"), "{said}");
