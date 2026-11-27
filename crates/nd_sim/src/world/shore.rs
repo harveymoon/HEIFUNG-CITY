@@ -332,7 +332,18 @@ impl World {
         self.shore.beaches.retain(|b, _| keep.contains(b));
         for (b, others, lots) in anchors {
             if !self.shore.beaches.contains_key(&b) {
-                let name = shore::beach_name(self.buildings[b].seed);
+                // [r19-qa2] The name the site was given stays (it was
+                // renamed on opening: "Marigold Shore" opened as "Lantern
+                // Beach"), and no two beaches share one ("Sunset Sands" twice).
+                let seed = self.buildings[b].seed;
+                let given = self.buildings[b].name.clone();
+                let mut name = if shore::is_beach_name(&given) { given } else { shore::beach_name(seed) };
+                for k in 1..32u64 {
+                    if !self.shore.beaches.values().any(|s| s.name == name) {
+                        break;
+                    }
+                    name = shore::beach_name(seed.wrapping_add(k));
+                }
                 self.buildings[b].name = name.clone();
                 self.shore.beaches.insert(b, BeachState { name, open: true, ..Default::default() });
                 self.shore.access_version = 0;
