@@ -382,7 +382,7 @@ impl World {
         per_day / rounds * shape * fine
     }
 
-    fn boats_set_out(&mut self) {
+    pub(in crate::world) fn boats_set_out(&mut self) {
         let chance = self.boat_outing_chance();
         if chance <= 0.0 {
             return;
@@ -397,10 +397,14 @@ impl World {
         for b in self.boats.boats.values().filter(|b| b.trip.is_some()) {
             *per_dock.entry(b.dock).or_insert(0) += 1;
         }
+        // [RS4] A boat on fire at its berth stays there: a trip would make
+        // the fire "out on the water" (`afloat_out`), for a fireboat only.
+        let burning: Vec<BoatId> = self.services.active().filter_map(|i| i.afloat).collect();
         let ready: Vec<BoatId> = self
             .boats
             .boats
             .iter()
+            .filter(|(id, _)| !burning.contains(id))
             .filter(|(_, b)| b.mooring != Mooring::Station && b.trip.is_none() && (b.last_home / 1440 != today || tick >= b.last_home + REST))
             .filter(|(_, b)| self.households.contains_key(b.owner))
             .filter(|(_, b)| (crate::hash::mix2(b.seed, tick) % 100_000) as f32 / 100_000.0 < chance)

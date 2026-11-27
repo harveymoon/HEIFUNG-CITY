@@ -329,6 +329,7 @@ impl World {
             }
         }
         self.services.route_failed.remove(&id);
+        self.services.boat_failed.remove(&id);
         self.events.push(SimEvent::IncidentResolved(id));
     }
 }

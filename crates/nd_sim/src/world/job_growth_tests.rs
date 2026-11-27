@@ -198,6 +198,9 @@ fn a_household_moves_nearer_work_when_a_home_is_free() {
     assert_eq!(w.households[hid].home, Some(near_home));
     assert_eq!(w.citizens[c].home, Some(near_home));
     assert_eq!(w.job_growth.home_moves_total, 1);
+    // [RS6] The workers' pass later in the day leaves the count for the report.
+    w.commute_job_moves();
+    assert_eq!(w.job_growth.home_moves_today, 1);
 }
 
 #[test]

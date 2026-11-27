@@ -307,8 +307,14 @@ impl FleetName {
         let name = name.trim();
         let mut cut = name.len();
         if cut > Self::MAX {
-            cut = name[..=Self::MAX].rfind(' ').filter(|&i| i > 0).unwrap_or_else(|| {
-                let mut i = Self::MAX;
+            // [RS1] Walk back to a char boundary before slicing: byte MAX
+            // may sit inside a multi-byte character ("Café ...").
+            let mut end = Self::MAX + 1;
+            while !name.is_char_boundary(end) {
+                end -= 1;
+            }
+            cut = name[..end].rfind(' ').filter(|&i| i > 0).unwrap_or_else(|| {
+                let mut i = Self::MAX.min(end);
                 while !name.is_char_boundary(i) {
                     i -= 1;
                 }
@@ -1016,6 +1022,21 @@ pub const BIKE_PRICE: f32 = 45.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fleet_name_cuts_on_char_boundaries() {
+        // [RS1] A multi-byte char across byte 30/31 must not panic.
+        for pad in 0..8 {
+            let name = format!("{} Café Sōma Kitchen Supplies Ltd", "x".repeat(24 + pad));
+            let f = FleetName::new(&name);
+            assert!(f.as_str().len() <= FleetName::MAX);
+            assert!(name.starts_with(f.as_str()));
+        }
+        let long = "ō".repeat(40);
+        let f = FleetName::new(&long);
+        assert!(!f.is_empty() && f.as_str().len() <= FleetName::MAX);
+        assert_eq!(FleetName::new("Short Name").as_str(), "Short Name");
+    }
 
     #[test]
     fn hedonism_matches_the_personality() {

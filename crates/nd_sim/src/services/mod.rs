@@ -225,6 +225,12 @@ pub struct Services {
     /// are retried every five minutes rather than every tick).
     #[serde(skip)]
     pub route_failed: HashMap<u32, u64>,
+    /// [RS8] Queued calls only a boat might take (every road unit of the
+    /// kind out) that no boat could: the number of ready boats then. They
+    /// are retried every five minutes, or when that number changes, rather
+    /// than every tick.
+    #[serde(skip)]
+    pub boat_failed: HashMap<u32, usize>,
     /// The services' own random stream (see `World::srng`). Saved, so a
     /// loaded game rolls the same fires and crimes as one left running.
     #[serde(default, with = "crate::rng_save::opt")]
