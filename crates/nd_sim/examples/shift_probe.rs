@@ -28,6 +28,8 @@ fn main() {
         let mut standing_peak = 0usize;
         let mut waiting_peak = 0usize;
         let mut road_peak = 0usize;
+        // This hour's peaks: vehicles standing > 10 min, cars on the road.
+        let (mut hour_stand, mut hour_road) = (0usize, 0usize);
         let mut day_due = 0usize;
         let mut day_in = 0usize;
         let mut day_kinds: BTreeMap<String, (usize, usize)> = BTreeMap::new();
@@ -58,7 +60,10 @@ fn main() {
             if w.clock.tick % 10 == 0 {
                 let standing = w.traffic.cars.values().filter(|c| c.stalled > 600.0 && !c.bay).count();
                 standing_peak = standing_peak.max(standing);
-                road_peak = road_peak.max(w.traffic.cars.values().filter(|c| !c.bay).count());
+                let road = w.traffic.cars.values().filter(|c| !c.bay).count();
+                road_peak = road_peak.max(road);
+                hour_stand = hour_stand.max(standing);
+                hour_road = hour_road.max(road);
                 waiting_peak = waiting_peak.max(w.loads_waiting_for_driver(None));
             }
             if w.clock.minute_of_day() % 60 == 30 {
@@ -80,13 +85,15 @@ fn main() {
                 why.sort_by_key(|x| std::cmp::Reverse(x.1));
                 let top: Vec<String> = why.iter().take(6).map(|(k, n)| format!("{k} {n}")).collect();
                 println!(
-                    "{:02}:30 on shift {due:5} at work {inn:5} ({:4.1}%) | waiting {} road {} | away: {}",
+                    "{:02}:30 on shift {due:5} at work {inn:5} ({:4.1}%) | waiting {} road {} (hour peak {hour_road}) stuck>10min hour peak {hour_stand} | away: {}",
                     w.clock.hour(),
                     pct(inn, due),
                     w.loads_waiting_for_driver(None),
                     w.traffic.cars.values().filter(|c| !c.bay).count(),
                     top.join(", ")
                 );
+                hour_stand = 0;
+                hour_road = 0;
                 if all_kinds {
                     let line: Vec<String> = kinds.iter().map(|(k, (a, b))| format!("{k} {b}/{a}")).collect();
                     println!("        {}", line.join("  "));
