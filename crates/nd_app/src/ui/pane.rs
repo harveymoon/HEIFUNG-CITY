@@ -96,7 +96,7 @@ pub fn kpi(ui: &mut egui::Ui, caption: &str, value: egui::RichText) {
     egui::Frame::new().fill(CARD_BG).stroke(Stroke::new(1.0, CARD_EDGE)).corner_radius(4.0).inner_margin(egui::Margin::symmetric(12, 7)).show(ui, |ui| {
         ui.set_min_width(118.0);
         ui.vertical(|ui| {
-            ui.label(value.font(egui::FontId::proportional(crate::ui::theme::HEADING)).strong());
+            ui.label(grouped(ui, value.font(egui::FontId::proportional(crate::ui::theme::HEADING)).strong()));
             ui.label(egui::RichText::new(caption).small().color(CAPTION));
         });
     });
@@ -115,8 +115,24 @@ pub fn cards(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 pub fn row(ui: &mut egui::Ui, label: &str, value: impl Into<egui::RichText>) {
     let value = value.into();
     row_with(ui, label, |ui| {
+        let value = grouped(ui, value);
         ui.label(value);
     });
+}
+
+/// [r19-ui] A figure's text with thousands separators (`fmt::group_digits`),
+/// keeping its colour, font and weight.
+pub fn grouped(ui: &egui::Ui, value: egui::RichText) -> egui::WidgetText {
+    let text = super::fmt::group_digits(value.text());
+    if text == value.text() {
+        return value.into();
+    }
+    let mut job = egui::text::LayoutJob::default();
+    value.append_to(&mut job, ui.style(), egui::FontSelection::Default, egui::Align::Center);
+    match job.sections.first() {
+        Some(sec) => egui::text::LayoutJob::single_section(text, sec.format.clone()).into(),
+        None => egui::RichText::new(text).into(),
+    }
 }
 
 /// A labelled line whose right side `add` lays out (several coloured

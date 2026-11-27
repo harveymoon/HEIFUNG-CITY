@@ -17,7 +17,10 @@ pub fn sub_pane(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &
         Tool::Zone => zone(ui, sim, tools, assets),
         Tool::Edit => edit(ui, sim, tools, plan),
         Tool::Bulldoze => bulldoze(ui, sim, tools),
-        Tool::Inspect => hint(ui, help::tool_hint(Tool::Inspect)),
+        // [r19-ui] One line; the full how-to stays on hover (and on the tool button).
+        Tool::Inspect => {
+            ui.label(egui::RichText::new(help::INSPECT_SHORT).small().weak()).on_hover_text(help::tool_hint(Tool::Inspect));
+        }
         Tool::Transit => transit(ui, sim, tools),
         Tool::Rail => rail(ui, sim, tools),
         Tool::Buildings => buildings(ui, sim, tools),
@@ -295,11 +298,12 @@ fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState, assets: &GameAssets
                 tools.stroke = None;
             }
         }
-        if tools.zone_mode == ZoneMode::Brush {
-            ui.separator();
-            ui.add(egui::Slider::new(&mut tools.brush_radius, BRUSH_MIN..=BRUSH_MAX).text("brush m"));
-        }
     });
+    // [r19-ui] The brush size on its own line: beside the modes it pushed the
+    // column wider than the Build window and cut off the hint below.
+    if tools.zone_mode == ZoneMode::Brush {
+        ui.add(egui::Slider::new(&mut tools.brush_radius, BRUSH_MIN..=BRUSH_MAX).text("brush size (m)"));
+    }
     hint(ui, match tools.zone_mode {
         ZoneMode::Polygon => help::tool_hint(Tool::Zone),
         ZoneMode::Brush => help::ZONE_BRUSH,

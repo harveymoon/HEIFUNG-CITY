@@ -122,9 +122,9 @@ impl Slot {
         }
     }
 
-    /// "Day 12 · 340 people · $ 52000" from the sidecar, or "" for an old save.
+    /// "Day 12 · 340 people · $52,000" from the sidecar, or "" for an old save.
     pub fn figures(&self) -> String {
-        self.meta.as_ref().map_or_else(String::new, |m| format!("Day {} · {} people · $ {:.0}", m.day, m.population, m.treasury))
+        self.meta.as_ref().map_or_else(String::new, |m| format!("Day {} · {} people · {}", m.day, super::fmt::thousands(m.population as f64), super::fmt::dollars(m.treasury as f64)))
     }
 }
 
@@ -724,9 +724,9 @@ pub struct SaveState {
 }
 
 impl SaveState {
-    /// "Day 12 · 340 people · $ 52000", or "" without a sidecar.
+    /// "Day 12 · 340 people · $52,000", or "" without a sidecar.
     pub fn figures(&self) -> String {
-        self.meta.as_ref().map_or_else(String::new, |m| format!("Day {} · {} people · $ {:.0}", m.day, m.population, m.treasury))
+        self.meta.as_ref().map_or_else(String::new, |m| format!("Day {} · {} people · {}", m.day, super::fmt::thousands(m.population as f64), super::fmt::dollars(m.treasury as f64)))
     }
 }
 

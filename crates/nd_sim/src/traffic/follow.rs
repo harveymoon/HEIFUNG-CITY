@@ -122,7 +122,15 @@ impl Traffic {
                         // Merging traffic yields; the highway mainline does not.
                         let barging = run.is_some() || car.drive.profile.ignores_signals;
                         if !ring && !barging && !inter.signalized && inter.approaches >= 3 && !lane.highway {
-                            let busy = inter.connectors.iter().any(|&(lid, ap)| ap != approach && !self.net.lanes[lid as usize].cars.is_empty());
+                            // [r19-jams] Not for a car that has stood in
+                            // the box for minutes (its own exit full): it is
+                            // going nowhere, and giving way to it for good
+                            // locked two junctions 100 m apart by the ramp at
+                            // (70,430) on Harvey's day-81 save, each approach
+                            // yielding to a box car that waited for the other
+                            // approach's queue. Whoever's own exit has room
+                            // goes on past it (the exit check below).
+                            let busy = inter.connectors.iter().any(|&(lid, ap)| ap != approach && self.net.lanes[lid as usize].cars.iter().any(|&o| self.cars[o].v >= 0.5 || self.cars[o].stalled < WAIT_GRAPH_STALL));
                             if busy {
                                 return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::Yield, None);
                             }
