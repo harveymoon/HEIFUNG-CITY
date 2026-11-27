@@ -388,6 +388,11 @@ pub struct Port {
     /// for as they go, `FERRY_RUN_COST` each, so not again at midnight).
     #[serde(default)]
     pub extra_today: u32,
+    /// [r19-flags] Still a building site (flag 28: a dock clears what stood
+    /// there, then goes up like any city structure): no ships, ferries or
+    /// boats until it opens. Kept by `World::refresh_port_links`.
+    #[serde(default)]
+    pub site: bool,
 }
 
 /// [pt-visual] See [`Port::moored`].
@@ -421,7 +426,7 @@ impl Port {
 
     pub fn sails(&self) -> bool {
         match self.kind {
-            PortKind::FerryTerminal | PortKind::FerryTerminalLarge => true,
+            PortKind::FerryTerminal | PortKind::FerryTerminalLarge => !self.site,
             _ => self.works(),
         }
     }
@@ -430,6 +435,9 @@ impl Port {
     /// [sweep-sim] A ferry terminal carries people, so a path from the city
     /// to its gate is enough; a dock that lands goods needs a road.
     pub fn works(&self) -> bool {
+        if self.site {
+            return false;
+        }
         // [economy] Marinas and fishing ports work any water they are on.
         let reached = self.road_connected || (self.kind.is_ferry() && self.walk_connected);
         reached && (self.reaches_elsewhere || self.kind != PortKind::ShippingPort)
@@ -516,7 +524,7 @@ impl Port {
         let root = shore.point - seaward * (back + 1.0);
         let tip = shore.point + seaward * reach;
         let berth = shore.point + seaward * (reach + if matches!(kind, PortKind::ShippingPort | PortKind::FishingPortLarge) { 9.0 } else { 5.0 }).min(if w.width.is_finite() { w.width * 0.5 } else { f32::MAX });
-        let port = Port { kind, center, along, seaward, pier: [root, tip], berth, water: w.kind, building: None, lot: None, road_connected: false, walk_connected: false, reaches_elsewhere: false, last_sailing: 0, remote: Vec::new(), sailings: 0, stub: None, moored: None, timetable: None, timeline: Timeline::default(), extra_today: 0 };
+        let port = Port { kind, center, along, seaward, pier: [root, tip], berth, water: w.kind, building: None, lot: None, road_connected: false, walk_connected: false, reaches_elsewhere: false, last_sailing: 0, remote: Vec::new(), sailings: 0, stub: None, moored: None, timetable: None, timeline: Timeline::default(), extra_today: 0, site: false };
         for c in port.corners().iter().chain(std::iter::once(&center)) {
             if land.is_water(*c) {
                 return Err("the shore is too ragged here: part of the dock would stand in the water".into());

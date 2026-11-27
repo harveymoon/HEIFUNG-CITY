@@ -271,9 +271,8 @@ impl World {
             b.metro = central;
             b.depot = central;
         });
-        // [dock-access] Like a dock: on its own footprint and drawn as itself
-        // at once, not as the clearing of what grew there.
-        self.buildings[id].demolition = None;
+        // [r19-flags] Flag 28: what grew there comes down first (the
+        // clearing `place_special` took over), then the station's own site.
         // [r19-civic] It goes up as a building site first.
         self.start_civic_site(id);
         if central {

@@ -169,7 +169,10 @@ fn a_ferry_terminal_on_a_civic_zone_takes_its_ground_out_and_looks_like_itself()
     let id = w.place_port(PortKind::FerryTerminal, click).expect("placed over the civic zone");
     let b = &w.buildings[id];
     assert_eq!(b.port, Some(PortKind::FerryTerminal));
-    assert!(b.demolition.is_none(), "drawn as a ferry terminal at once, never as the civic building it replaced");
+    // [r19-flags] Flag 28: what grew there comes down first, on the
+    // terminal's own ground (it was dropped and the terminal stood at once).
+    assert!(b.demolition.as_ref().is_some_and(|d| !d.clear_lot), "the terminal clears what it bought out first");
+    assert!(w.ports.port_of(id).is_some_and(|p| p.site && !p.sails()), "no ferry sails from a terminal still clearing");
     let lot = &w.lots[b.lot];
     assert_eq!(lot.polygon, w.ports.port_of(id).unwrap().footprint(), "its own footprint, not the zone's lot");
     assert!(!w.zones.contains_key(lot.zone), "its ground is in no zone");
@@ -180,6 +183,10 @@ fn a_ferry_terminal_on_a_civic_zone_takes_its_ground_out_and_looks_like_itself()
         }
     }
     assert!(w.buildings.get(g).is_none_or(|x| x.lot != b.lot && !point_in_polygon(w.lots[x.lot].center, &fp)), "what grew there is gone");
+    // Cleared, it opens (nd_sim's tests place structures without a site).
+    w.finish_construction(id);
+    assert!(w.buildings[id].operating());
+    assert!(w.ports.port_of(id).is_some_and(|p| !p.site && p.sails()), "the terminal opens once cleared");
     // Bulldozed, the ground goes back to the civic plan.
     w.bulldoze_building(id).expect("a dock can be bulldozed");
     assert!(w.ports.port_of(id).is_none() && !w.buildings.contains_key(id));
