@@ -57,8 +57,7 @@ photo mode, paused, the light pinned to the hour given). Positions are sim metre
 | R7 | Board-formed concrete: the board lines do not meet round a column's corner | tiling | filed (PH7) | (work shot `a1_new_street.png`) |
 
 Snow flakes lying on the roads as big six-pointed stars are the open F12 of report 2026-11-24 (not filed
-again). Spiral and switchback stairs: neither save has one in view of a street I could reach; the new flight
-code draws their flights too (switchback) and was not shot.
+again). Spiral stairs (the caged towers by the metro entrance at about (-600, 600)) read well and were left as they are (work shot `work/after_spiral_try.png`); no switchback was found in view (its two flights now use the new flight).
 
 ## Findings
 
@@ -117,8 +116,38 @@ code draws their flights too (switchback) and was not shot.
 
 ## Cost
 
-FILLED IN BELOW (frame mean / p95 / p99, triangles, visible meshes; before and after, release exes).
+Release exes, Harvey's big city, paused, High, 1920 x 1080, light at 13:00, 15 s per view, two runs each,
+alternating (before, after; the machine was loaded by other agents' builds, so runs differ by 1-3 ms):
+
+| view | before frame mean / p95 / p99 (ms) | after frame mean / p95 / p99 (ms) | visible meshes before -> after |
+|---|---|---|---|
+| street (-700, 575), 45 m | 18.1 / 20.6 / 23.8; 16.8 / 18.8 / 20.4 | 17.6 / 20.2 / 22.4; 16.7 / 18.2 / 19.3 | 2,544 -> 2,613 (+2.7 %) |
+| park street (-395, 650), 30 m | 19.8 / 22.7 / 24.9; 20.7 / 23.3 / 25.8 | 20.6 / 23.2 / 25.9; 17.8 / 20.3 / 22.2 | 5,583 -> 5,650 (+1.2 %) |
+| city (0, 400), 1,400 m | 19.7 / 23.2 / 25.4; 19.0 / 21.8 / 23.5 | 19.8 / 22.4 / 24.3; 16.9 / 20.0 / 22.1 | 13,733 -> 13,796 (+0.5 %) |
+
+- Frame time: no change beyond the noise.
+- Triangles (`status.render.triangles`, buildings and streets): 6,127,705 -> 6,535,630 (+6.7 %); drawn at
+  the street view 4.95 M -> 5.26 M (+6.2 %), at the city view 4.84 M -> 5.14 M (+6.3 %). Mostly the trees
+  (smooth crowns and conifers in the base mesh), the lofted hedges and the stair flights. Parks and terrain
+  are not in that count; the park ground's subdivision to 6 m and the hedges were held inside the existing
+  triangle budget tests (`geometry_stays_near_its_lot`, `garden_styles_stay_low_within_budget`).
+- Visible meshes up by the weathered twins of the terrain tiles, asphalt and park ground (the twin is shown
+  and the plain mesh hidden, so no draw call is added per mesh; the count above is entities the camera kept).
+- Memory after load (after exe): 17,169 meshes, 406 materials, working set about 2.6 GB (no new textures).
 
 ## Report shots
 
-See the pair names in the table; `before_` and `after_` of each.
+Pairs (`before_<view>.png` / `after_<view>.png`): `stairs_a` (side of the flight, (-690, 585), 13:00),
+`stairs_b` (stair head from above), `stairs_c` (walk view to the foot, 11:00), `stairs_night` (same, 21:30),
+`road_bridge`, `overview_hedges`, `park_pond` (Harbor Commons), `park_low` (Saffron Garden), `park_hill`
+(the campus hill), `park_under_deck` (Aurora Yard), `new_park_close`, `new_park_wide` and `new_park_dusk`
+(Marrow Greenway, new city), `new_walkway` (palms by the walkway). Cameras in `runs/r19-photo/r19photo_pass.sh`.
+
+## Beautiful shots
+
+| File | Caption |
+|---|---|
+| `after_beauty_circus_dusk.png` | The capsule district round Halcyon Circus at dusk, snow in the air |
+| `after_beauty_city_night.png` | The big city at night |
+| `after_beauty_new_walkway_night.png` | The new city's walkway and Marrow Greenway at night |
+| `after_new_park_dusk.png` | Marrow Greenway at dusk |
