@@ -408,10 +408,12 @@ fn an_emergency_unit_crosses_by_car_ferry_at_once() {
     assert!(w.siren_route(here, dest).is_none(), "no road to the island");
     assert!(w.drive_unit(uid, dest, true), "on the road to the ramp");
     assert!(w.ports.ramp_units.iter().any(|r| r.unit == uid && r.board == s.town && r.alight == s.isle));
-    let (mut lanes, mut over) = (false, false);
+    let (mut lanes, mut over, mut extra) = (false, false, false);
     let mut minds = IdleMind;
     for _ in 0..400 {
         w.tick(&mut minds);
+        // (Seen as it happens: the day's counters start fresh at midnight, [RS3].)
+        extra |= w.ports.stats.extra_sailings_today >= 1 && w.ports.stats.extra_sailing_cost_today > 0.0;
         if w.ports.car_queue.iter().any(|q| !q.aboard && matches!(q.who, crate::ports::Crossing::Unit { unit, .. } if unit == uid)) {
             lanes = true;
         }
@@ -423,7 +425,7 @@ fn an_emergency_unit_crosses_by_car_ferry_at_once() {
         }
     }
     assert!(lanes && over, "in the lanes {lanes}, driving on the island {over}");
-    assert!(w.ports.stats.extra_sailings_today >= 1 && w.ports.stats.extra_sailing_cost_today > 0.0, "an extra sailing, paid for");
+    assert!(extra, "an extra sailing, paid for");
 }
 
 #[test]

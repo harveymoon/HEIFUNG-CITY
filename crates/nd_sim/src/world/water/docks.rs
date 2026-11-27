@@ -313,6 +313,15 @@ impl World {
         s.missed_last_boat_today = 0;
         s.islanders_moved_off_today = 0;
         s.island_jobs_quit_today = 0;
+        // [RS3] The car-ferry counters are daily too.
+        s.cars_ferried_today = 0;
+        s.resident_cars_ferried_today = 0;
+        s.units_ferried_today = 0;
+        s.car_queue_peak_today = 0;
+        s.car_wait_min_today = 0;
+        s.extra_sailings_today = 0;
+        s.extra_sailing_cost_today = 0.0;
+        s.changes_today = 0;
         // [ferry-islands] Loads stuck at a pier for days go the old way.
         self.daily_ferry_freight();
         self.ports.commuters_today.clear();
