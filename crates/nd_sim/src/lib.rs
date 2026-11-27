@@ -156,7 +156,7 @@ pub mod weather;
 pub mod world;
 pub mod zoning;
 
-pub use buildings::{Building, BuildingId, Construction, Demolition, DemolitionReason, Occupant, SiteBlock, SiteBuilder, SiteContract, Tier};
+pub use buildings::{Building, BuildingId, CivicPlan, Construction, Demolition, DemolitionReason, Occupant, SiteBlock, SiteBuilder, SiteContract, Tier};
 pub use land_value::LandValue;
 pub use market::{Business, BusinessKind, Hours, MarketStats, Resource};
 pub use citizens::{Activity, Citizen, CitizenId, Household, HouseholdId, LifeStage, Memory, Purpose};
@@ -182,6 +182,7 @@ pub use transit::{BusRoute, BusStop, DispatchProblem, LineProblem, RouteId, Tran
 pub use rail::{Facility, FacilityId, Rail, RailFacility, RailLink, RailStats, Train, TrainId, TrainKind};
 pub use services::{BuildCategory, Incident, IncidentKind, Placeable, ServiceKind, ServiceSite, Services, ServiceStats, Unit, UnitId, UnitKind};
 pub use world::{CableStop, SiteWant, StationSite};
+pub use world::HillRoute;
 pub use world::{GridAsset, PlacementSite, PlantGroup, PlantJoin, PlantPreview, PlantRow, World, WorldConfig, RIGHTING_MIN};
 pub use world::{ApproachView, Blocker, Joint, CrossingView, IntersectionView, LaneView, MoveView, PhaseView, ProjectCheck};
 /// [camera]

@@ -299,7 +299,16 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     // As the Road tool: a crossing with the railway off grade is refused.
     let (bp, bl) = if curved { (nd_sim::plan::sample_curve(&pts), nd_sim::plan::sample_curve_levels(&pts, &levels)) } else { (pts.clone(), levels.clone()) };
     if let Some(why) = ctx.sim.world.road_refusal(&bp, &bl, kind, lf, lb) {
-        return Err(why);
+        // [r19-hills] Said with the way up the hill, if one fits (send
+        // `hill_route` for its points).
+        let advice = if curved { None } else {
+            match ctx.sim.world.hill_route_along(&pts, &levels, kind, lf, lb) {
+                Some(Ok(r)) => Some(format!("a way up the hill fits: {} (hill_route gives its points)", r.summary())),
+                Some(Err(no)) => Some(no),
+                None => None,
+            }
+        };
+        return Err(match advice { Some(a) => format!("{why}; {a}"), None => why });
     }
     // [r5-fixes] As the Road tool: one-way streets into a pocket with no way out.
     warnings.extend(ctx.sim.world.road_trap_warnings(&bp, &bl, kind, lf, lb));
@@ -343,16 +352,67 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     if implemented {
         v["plan_warnings"] = json!(ctx.sim.world.plan_warnings);
     }
-    // [r4-hillside] A zig-zag up the slope for a one-leg way too steep for
-    // its kind (`World::switchback`): send these points to lay it.
+    // [r4-hillside] [r19-hills] A way up the hill for the legs at grade
+    // too steep for the kind (`World::hill_route_along`): send `switchback`
+    // as the points (with `hill_route.levels`) to lay it; `hill_route` has
+    // its numbers, or `why` none fits.
     if let Some(Gesture::Road { points, elevation, curved: false, .. }) = ctx.sim.world.gesture(id) {
-        if points.len() == 2 && elevation.iter().all(|l| *l == 0.0) {
-            if let Some(z) = ctx.sim.world.switchback(points[0], points[1], kind, lf, lb) {
-                v["switchback"] = json!(z.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>());
+        if let Some(r) = ctx.sim.world.hill_route_along(&points, &elevation, kind, lf, lb) {
+            if let Ok(r) = &r {
+                v["switchback"] = json!(r.points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>());
             }
+            v["hill_route"] = hill_json(&r);
         }
     }
     Ok(v)
+}
+
+/// [r19-hills] A way up the hill as JSON: points, levels, length, rise,
+/// steepest and grade (fractions), hairpins, earthwork, buildings, summary;
+/// or `{why}` when none fits.
+pub(super) fn hill_json(r: &Result<nd_sim::HillRoute, String>) -> Value {
+    match r {
+        Ok(r) => json!({
+            "points": r.points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>(), "levels": r.levels,
+            "length": r.length, "rise": r.rise, "steepest": r.steepest, "grade": r.grade, "hairpins": r.hairpins,
+            "earthwork": r.earthwork, "buildings": r.buildings, "summary": r.summary(),
+        }),
+        Err(why) => json!({ "why": why }),
+    }
+}
+
+/// [r19-hills] `hill_route {from, to, kind?, lanes_fwd?, lanes_bwd?}` (or
+/// `points` for a road of more legs, with levels as for add_road): the way
+/// up the hill the Road tool would offer, and a tunnel through it. Read
+/// only: nothing is drawn or planned.
+pub(super) fn hill_route(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
+    let (pts, levels): (Vec<nd_sim::Vec2>, Vec<f32>) = if field(cmd, "points").is_some() {
+        let (p, l) = req_points_levels(cmd, "points")?;
+        let l = l.into_iter().map(|x| x.unwrap_or(0.0)).collect();
+        (p, l)
+    } else {
+        let a = opt_vec2(cmd, "from")?.ok_or("from: [x, y] (or points)")?;
+        let b = opt_vec2(cmd, "to")?.ok_or("to: [x, y]")?;
+        (vec![a, b], vec![0.0, 0.0])
+    };
+    if pts.len() < 2 {
+        return Err("a road needs at least two points".into());
+    }
+    let kind = opt_str(cmd, "kind")?.map(road_kind_of).transpose()?.unwrap_or(RoadKind::Street);
+    let (lf, lb) = if kind == RoadKind::Street { (opt_u64(cmd, "lanes_fwd")?.unwrap_or(1).min(4) as u8, opt_u64(cmd, "lanes_bwd")?.unwrap_or(1).min(4) as u8) } else { (0, 0) };
+    let w = &ctx.sim.world;
+    let t0 = std::time::Instant::now();
+    let route = w.hill_route_along(&pts, &levels, kind, lf, lb);
+    let ms = t0.elapsed().as_secs_f32() * 1000.0;
+    let tunnel = if pts.len() == 2 { w.hill_tunnel(pts[0], pts[1], kind, lf, lb) } else { None };
+    Ok(json!({
+        "needed": route.is_some(),
+        "route": route.as_ref().map(hill_json),
+        "tunnel": tunnel.map(|(p, l)| json!({ "points": p.iter().map(|q| [q.x, q.y]).collect::<Vec<_>>(), "levels": l })),
+        "grade_warnings": w.road_grade_warnings(&pts, &levels, kind, lf, lb),
+        "refused": w.road_refusal(&pts, &levels, kind, lf, lb),
+        "search_ms": ms,
+    }))
 }
 
 /// [w1-roads] `road_use {gesture, use?, lanes_fwd?, lanes_bwd?, implement?}`:

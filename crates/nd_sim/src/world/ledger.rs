@@ -416,6 +416,12 @@ impl World {
     /// it while it holds more than its float, the bank out of town after.
     pub fn site_payer(&self, bid: BuildingId) -> Account {
         let Some(b) = self.buildings.get(bid) else { return Account::Outside };
+        // [r19-civic] One of the city's own structures: the treasury paid
+        // its price up front when it was placed; the builder is paid out of
+        // that, never from the treasury a second time.
+        if b.construction.as_ref().is_some_and(|c| c.civic.is_some()) {
+            return Account::Outside;
+        }
         match b.plot.owner.and_then(|o| self.estate.owners.get(o).map(|x| (o, &x.kind))) {
             Some((o, OwnerKind::Developer | OwnerKind::Company { .. } | OwnerKind::Builder { .. })) => Account::Owner(o),
             None if b.plot.owner.is_none() && self.economy.bank.balance(Account::Landlords) > OUT_OF_TOWN_FLOAT => Account::Landlords,

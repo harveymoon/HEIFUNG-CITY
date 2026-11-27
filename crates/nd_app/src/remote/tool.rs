@@ -18,6 +18,8 @@ pub(super) fn tool_state(t: &ToolState) -> Value {
         "elevation": t.elevation, "elevation_label": crate::tools::elevation_label(t.elevation), "point_levels": t.levels(), "tunnel": t.tunnel, "depth": t.depth.label(), "grade_warnings": t.grade_warnings,
         "interchange": t.interchange, "interchange_refusal": t.interchange_refusal.as_ref().map(|(why, at)| json!({ "why": why, "at": [at.x, at.y] })),
         "pillars": junction::pillars_json(&t.pillars), "intersection_editor": t.junction_editor.as_ref().map(|e| v2(e.at)),
+        "hill_route": t.hill.as_ref().map(super::planning::hill_json), "hill_tunnel": t.hill_tunnel.as_ref().map(|(p, l)| json!({ "points": points(p), "levels": l })),
+        "edit_point": t.edit_point.map(v2),
     })
 }
 
@@ -241,9 +243,36 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         let (what, roads) = crate::tools::edit_drag(&mut ctx.sim.world, t, from, to);
         dragged = json!({ "grabbed": what, "roads": roads });
     }
+    // [r19-hills] `point_level: {at, level?, step?}`: the Edit tool's
+    // picked point (a junction with every road meeting there) set to
+    // `level` m above the ground, or `step` m higher (negative lower).
+    let mut leveled = Value::Null;
+    if let Some(d) = field(cmd, "point_level") {
+        let at = opt_vec2(d, "at")?.ok_or("point_level needs at: [x, y]")?;
+        t.tool = Tool::Edit;
+        let joint = crate::tools::picked_joint(&ctx.sim.world, at).ok_or_else(|| format!("no road point within 1.5 m of ({:.1}, {:.1})", at.x, at.y))?;
+        t.edit_point = Some(joint.at);
+        let msg = match (opt_f32(d, "level")?, opt_f32(d, "step")?) {
+            (Some(l), _) => crate::tools::set_point_level(&mut ctx.sim.world, t, l),
+            (None, Some(s)) => crate::tools::step_point_level(&mut ctx.sim.world, t, s),
+            (None, None) => None,
+        };
+        if let Some(m) = &msg {
+            t.status = m.clone();
+        }
+        let after = crate::tools::picked_joint(&ctx.sim.world, joint.at);
+        let plan = ctx.sim.world.effective_plan();
+        leveled = json!({
+            "at": v2(joint.at), "level": after.as_ref().map(|j| j.level(plan)), "roads": after.as_ref().map(|j| j.gestures().iter().map(|g| g.0).collect::<Vec<_>>()),
+            "status": msg, "grade_warnings": crate::tools::point_grade_notes(&ctx.sim.world, joint.at),
+        });
+    }
     let mut v = json!({ "tool": tool_state(t) });
     if !dragged.is_null() {
         v["edit_drag"] = dragged;
+    }
+    if !leveled.is_null() {
+        v["point_level"] = leveled;
     }
     if let Some(p) = t.cursor_pin {
         v["hover"] = match crate::render::hover_site(&ctx.sim.world, t, p) {

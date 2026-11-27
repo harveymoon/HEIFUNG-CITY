@@ -97,6 +97,10 @@ impl World {
     pub(super) fn daily_campuses(&mut self) {
         self.prune_campuses();
         for ki in 0..self.corps.campuses.len() {
+            // [r19-civic] A university still being built enrols and grows nobody.
+            if self.buildings.get(self.corps.campuses[ki].building).is_some_and(|b| b.is_civic_site()) {
+                continue;
+            }
             self.claim_pending(ki);
             self.enrol(ki);
             self.tuition(ki);

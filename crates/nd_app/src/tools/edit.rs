@@ -127,6 +127,9 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
             joint_drag_frame(&mut sim.world, &mut jd, p);
         }
         if release {
+            if jd.moved {
+                tools.edit_point = ground.or(tools.edit_point);
+            }
             tools.status = if jd.moved { format!("Junction moved: {} road{} with it. Ctrl+Z undoes.", jd.roads(), if jd.roads() == 1 { "" } else { "s" }) } else { String::new() };
         } else {
             tools.joint_drag = Some(jd);
@@ -140,7 +143,10 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
                 drag_frame(&mut sim.world, id, &before, g, &mut tools.drag_moved);
                 if release {
                     tools.drag = None;
-                    tools.status = "Control point moved".into();
+                    if tools.drag_moved {
+                        tools.edit_point = Some(p);
+                        tools.status = "Control point moved".into();
+                    }
                 }
             } else {
                 tools.drag = None;
@@ -153,20 +159,27 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
         // hovered junction, not from a click on it.
         match press(tools.hover_joint.as_ref(), tools.selected_gesture, plan) {
             Press::Joint(jd) => {
-                tools.status = format!("Moving the junction: {} roads move with it. To take one road off it, click that road first, then drag its end.", jd.roads());
+                tools.edit_point = tools.hover_joint.as_ref().map(|j| j.at);
+                tools.status = format!("Moving the junction: {} roads move with it. To take one road off it, click that road first, then drag its end. Page Up / Page Down raise and lower it (every road here together).", jd.roads());
                 tools.joint_drag = Some(jd);
                 tools.selected_gesture = None;
             }
             Press::Own(jd) => {
+                tools.edit_point = None;
                 tools.status = "Moving the picked road's own point: it comes off the junction.".into();
                 tools.joint_drag = Some(jd);
             }
             Press::Point(hp) => {
+                tools.edit_point = plan.gestures.get(&hp.0).and_then(|g| g.points().get(hp.1).copied());
+                if let Some(l) = plan.gestures.get(&hp.0).map(|g| g.level(hp.1)) {
+                    tools.status = format!("Point picked, at {}: drag it to move it, Page Up / Page Down to raise or lower it (Shift: half a metre); the road is graded between its points.", super::elevation_label(l));
+                }
                 tools.drag = Some(hp);
                 tools.drag_moved = false;
                 tools.selected_gesture = Some(hp.0);
             }
             Press::Nothing => {
+                tools.edit_point = None;
                 tools.selected_gesture = tools.hover_gesture;
                 if tools.selected_gesture.is_some() {
                     tools.status = "Road picked: change lanes, direction or curve in the panel; drag its own points (even at a junction) to reshape or detach it.".into();
@@ -191,6 +204,17 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
                     tools.status = "Control point inserted".into();
                 }
             }
+        }
+    }
+    // [r19-hills] Page Up / Page Down raise and lower the picked point (a
+    // junction with every road meeting there), 2 m a press, half a metre
+    // with Shift.
+    if tools.edit_point.is_some() && (map_key(KeyCode::PageUp) || map_key(KeyCode::PageDown)) {
+        let shift = f.keys.pressed(KeyCode::ShiftLeft) || f.keys.pressed(KeyCode::ShiftRight);
+        let step = if shift { 0.5 } else { super::ELEVATION_STEP };
+        let d = if map_key(KeyCode::PageUp) { step } else { -step };
+        if let Some(msg) = step_point_level(&mut sim.world, tools, d) {
+            tools.status = msg;
         }
     }
     if map_key(KeyCode::Delete) {
@@ -495,6 +519,70 @@ mod drag_tests {
         assert!(w.undo());
         assert_eq!(w.gesture(id), Some(road(200.0)));
     }
+}
+
+/// [r19-hills] How near the picked point a road's control point (or a
+/// junction) must be to be the one whose height is set.
+const POINT_LEVEL_PICK: f32 = 1.5;
+
+/// [r19-hills] The junction (or lone control point) at the Edit tool's
+/// picked point, under the current plan.
+pub fn picked_joint(world: &nd_sim::World, at: SVec2) -> Option<nd_sim::Joint> {
+    let plan = world.effective_plan();
+    world.joint_at(plan, at, POINT_LEVEL_PICK)
+}
+
+/// [r19-hills] Set the picked point (`tools.edit_point`) to `level` above
+/// the ground: every road meeting there with it, each graded between its
+/// own points, so only the legs either side change. One undo step. What to
+/// tell the player, or None with no point there.
+pub fn set_point_level(world: &mut nd_sim::World, tools: &mut ToolState, level: f32) -> Option<String> {
+    let at = tools.edit_point?;
+    let joint = picked_joint(world, at)?;
+    let level = level.clamp(super::ELEVATION_MIN, super::ELEVATION_MAX);
+    let plan = world.effective_plan().clone();
+    let changes = joint.with_level(&plan, level);
+    let roads = changes.len();
+    if changes.iter().all(|(id, g)| plan.gestures.get(id) == Some(g)) {
+        return Some(format!("The point is at {} already.", super::elevation_label(level)));
+    }
+    world.set_gestures(changes, true);
+    tools.edit_point = Some(joint.at);
+    let steep = point_grade_notes(world, joint.at);
+    let what = if roads >= 2 { format!("Junction at {}: its {roads} roads with it", super::elevation_label(level)) } else { format!("Point at {}", super::elevation_label(level)) };
+    Some(if steep.is_empty() { format!("{what}; every leg within its grade. Ctrl+Z undoes, Ctrl+Enter implements.") } else { format!("{what}. Warning: {}.", steep.join("; ")) })
+}
+
+/// [r19-hills] The picked point `delta` metres higher (lower if negative).
+pub fn step_point_level(world: &mut nd_sim::World, tools: &mut ToolState, delta: f32) -> Option<String> {
+    let at = tools.edit_point?;
+    let joint = picked_joint(world, at)?;
+    let now = joint.level(world.effective_plan());
+    // Steps land on whole multiples of the step (a point at +3 m goes to
+    // +4 or +2 with a 2 m step), so the dial reads cleanly.
+    let step = delta.abs();
+    let next = if delta > 0.0 { ((now + 1e-3) / step).floor() * step + step } else { ((now - 1e-3) / step).ceil() * step - step };
+    set_point_level(world, tools, next)
+}
+
+/// [r19-hills] The grade warnings of every road meeting at `at`: the
+/// legs too steep for each, "road 2: too steep between points 1 and 2 ...".
+pub fn point_grade_notes(world: &nd_sim::World, at: SVec2) -> Vec<String> {
+    let Some(joint) = picked_joint(world, at) else { return Vec::new() };
+    let plan = world.effective_plan();
+    let many = joint.gestures().len() > 1;
+    let mut out = Vec::new();
+    for id in joint.gestures() {
+        let Some(Gesture::Road { points, elevation, kind, lanes_fwd, lanes_bwd, curved, .. }) = plan.gestures.get(&id) else { continue };
+        let levels: Vec<f32> = (0..points.len()).map(|i| elevation.get(i).copied().unwrap_or(0.0)).collect();
+        let (pts, levels) = if *curved { (nd_sim::plan::sample_curve(points), nd_sim::plan::sample_curve_levels(points, &levels)) } else { (points.clone(), levels) };
+        for w in world.road_grade_warnings(&pts, &levels, *kind, *lanes_fwd, *lanes_bwd) {
+            if w.starts_with("too steep") {
+                out.push(if many { format!("road {}: {w}", id.0) } else { w });
+            }
+        }
+    }
+    out
 }
 
 /// [fix/roads-tools] The remote API's `tool {edit_drag}`: press the left

@@ -261,6 +261,9 @@ pub fn furnish(w: &mut World, plan: &CityPlan) -> Furnished {
     districts(&mut cx);
     footbridges(&mut cx);
     let Ctx { w, out, .. } = cx;
+    // [r19-civic] A generated city starts with its own buildings standing,
+    // not as building sites.
+    w.open_civic_sites();
     w.economy.treasury = STARTING_TREASURY;
     out
 }

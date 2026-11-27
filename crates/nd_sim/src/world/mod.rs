@@ -73,6 +73,10 @@ mod enforcement;
 pub mod gifts;
 pub use gifts::{Gift, Holding, GIFT_AMOUNT};
 mod construction;
+/// [r19-civic] The city's own buildings go up as building sites.
+mod civic_sites;
+#[cfg(test)]
+mod civic_sites_tests;
 /// [r14-builders] Builder companies and the builders' merchant.
 mod builders;
 #[cfg(test)]
@@ -128,6 +132,11 @@ mod floors_grid;
 // [interchange] The Road tool's Interchange preset: diamond interchanges.
 pub mod interchange;
 pub mod path_over;
+/// [r19-hills] Roads up mountains: a grade-limited route search and the tunnel offer.
+pub mod hill_route;
+pub use hill_route::HillRoute;
+#[cfg(test)]
+mod hill_route_tests;
 #[cfg(test)]
 mod interchange_tests;
 mod market;
@@ -213,7 +222,7 @@ mod commercial;
 mod commercial_tests;
 #[cfg(test)]
 mod leisure_places_tests;
-pub use plan::{insert_on_leg, leg_near, Blocker, Joint, ProjectCheck, ProjectInfo, ProjectPreview, JOINT_SAME};
+pub use plan::{insert_on_leg, leg_near, set_point_level, Blocker, Joint, ProjectCheck, ProjectInfo, ProjectPreview, JOINT_SAME};
 mod power;
 pub use power::{GridAsset, GridHour, PlantRow};
 pub mod plant_groups;
@@ -525,6 +534,12 @@ pub struct WorldConfig {
     /// [r18-eboats] Stations on the water keep emergency boats
     /// (`world/eboats.rs`). Off, none (as before round 18).
     pub emergency_boats: bool,
+    /// [r19-civic] The city's own buildings go up as building sites
+    /// (`world/civic_sites.rs`). On in every game and old save; off by
+    /// default only in nd_sim's own unit tests, whose scenes about other
+    /// systems (a police chase, a container yard) want a station that
+    /// works from the start. The tests of the sites turn it on.
+    pub civic_sites: bool,
 }
 
 impl WorldConfig {
@@ -561,6 +576,7 @@ impl Default for WorldConfig {
             dead_ends_lead_elsewhere: false,
             social: true,
             emergency_boats: true,
+            civic_sites: !cfg!(test),
         };
         c.derive_speeds();
         c
