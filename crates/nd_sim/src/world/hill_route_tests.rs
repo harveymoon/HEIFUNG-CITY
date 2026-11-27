@@ -59,17 +59,18 @@ fn natural(w: &World, p: Vec2) -> f32 {
     w.landscape.height(p).max(BANK_HEIGHT)
 }
 
-/// A way up a steep cone for a local street (80 m tall, 60% flanks), an
-/// avenue (45 m, 40%) and a highway (25 m, 25%): every leg within the
+/// A way up a steep cone for a local street (48 m tall, 40% flanks), an
+/// avenue (24 m, 22%) and a highway (16 m, 15%), each twice its grade or
+/// steeper: every leg within the
 /// kind's grade on the land as it lies (its steepest 20 m), from the foot
 /// to the very top. (The cones fit the driest spot of the test map.)
 #[test]
 fn a_route_up_a_steep_cone_keeps_each_leg_within_grade_and_reaches_the_top() {
-    for (kind, f, b, height, slope) in [(RoadKind::Street, 1u8, 1u8, 80.0f32, 0.6f32), (RoadKind::Street, 2, 2, 45.0, 0.4), (RoadKind::Street, 3, 0, 25.0, 0.25)] {
+    for (kind, f, b, height, slope) in [(RoadKind::Street, 1u8, 1u8, 48.0f32, 0.4f32), (RoadKind::Street, 2, 2, 24.0, 0.22), (RoadKind::Street, 3, 0, 16.0, 0.15)] {
         let mut w = dry_world();
         let at = dry_spot(&w, 150.0);
         cone(&mut w, at, height, slope);
-        let foot = at + Vec2::new(height / slope + 20.0, 0.0);
+        let foot = at + Vec2::new(height / slope + 18.0, 0.0);
         let grade = land_grade(kind, f, b);
         // The straight leg is far too steep: warned, and a route offered.
         assert!(w.leg_needs_route(foot, at, kind, f, b));

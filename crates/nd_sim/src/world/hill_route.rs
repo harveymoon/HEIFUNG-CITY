@@ -328,6 +328,7 @@ impl World {
         let pin_cells = (pin_w / cell).ceil().max(1.0);
         let turn_toll = cell * 0.6 + if grade <= super::water::STREET_GRADE + 1e-4 { 25.0 } else { 6.0 };
         let pin_toll = 60.0 + 4.0 * pin_w;
+        let tight = grade > super::water::AVENUE_GRADE + 1e-4;
         // Earthwork: metres of cut or fill across the slope cost this many
         // metres of road per metre of height.
         let cross_toll = 1.5;
@@ -383,8 +384,16 @@ impl World {
                     open.push(Open { f: ng + heur(ni), g: ng, state: s as u32 });
                 }
             };
-            // Steps: straight on, or a 22.5° bend (any heading from the start).
-            let turns: &[i32] = if first { &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] } else { &[0, 1, -1] };
+            // Steps: straight on, or a 22.5° bend (any heading from the
+            // start); a town street or a path may bend 45° in a step (a
+            // tight turn up a knoll or round a summit), at twice the toll.
+            let turns: &[i32] = if first {
+                &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+            } else if tight {
+                &[0, 1, -1, 2, -2]
+            } else {
+                &[0, 1, -1]
+            };
             for &t in turns {
                 let nd = ((dir as i32 + t).rem_euclid(16)) as usize;
                 let (dx, dy) = DIRS[nd];
@@ -411,7 +420,7 @@ impl World {
                 let side = Vec2::new(-(dy as f32), dx as f32).normalize() * (hw + 2.0);
                 let c = grid.center(cx + dx, cy + dy);
                 let across = (self.landscape_h(&grid, c + side) - self.landscape_h(&grid, c - side)).abs();
-                let bend = if first || t == 0 { 0.0 } else { turn_toll };
+                let bend = if first || t == 0 { 0.0 } else { turn_toll * t.abs() as f32 };
                 let cost = len * (1.0 + grid.toll[ni]) + bend + across * cross_toll;
                 relax(ni, nd, cost, Move::Step, &mut open);
             }
