@@ -7,6 +7,8 @@
 use bevy_egui::egui::{self, Color32};
 use nd_sim::world::line_health::{Grade, LineHealth};
 use nd_sim::{RouteId, World};
+use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::ui::theme::{AMBER, GOOD, IVORY, WARN};
 use crate::ui::{hint, section};
@@ -35,23 +37,33 @@ pub fn summary(h: &LineHealth) -> String {
     s
 }
 
-/// Every line's health, worked out once per edit of the lines and every
-/// game quarter hour (the timed legs move), cached in egui's memory.
-pub fn cached(ctx: &egui::Context, w: &World, generation: u64) -> std::collections::HashMap<RouteId, LineHealth> {
+/// Every line's health, worked out once per edit of the lines and, while
+/// the clock runs, at most every `REFRESH_SECS` of real time (the timed
+/// legs move), cached in egui's memory. [r19-ui2] (RA7) It used to redo
+/// every line each 15 game minutes, many times a second at high speed, and
+/// cloned the whole map out of egui's memory every frame: now the map is
+/// shared (`Arc`) and the refresh goes by real time.
+pub fn cached(ctx: &egui::Context, w: &World, generation: u64) -> Arc<HashMap<RouteId, LineHealth>> {
     #[derive(Clone)]
     struct Cache {
-        key: (u64, u64, usize, u64),
-        lines: std::collections::HashMap<RouteId, LineHealth>,
+        key: (u64, u64, usize),
+        tick: u64,
+        at: f64,
+        lines: Arc<HashMap<RouteId, LineHealth>>,
     }
     let id = egui::Id::new("lines_health");
-    let key = (generation, w.transit.version, w.transit.routes.len(), w.clock.tick / 15);
-    if let Some(c) = ctx.data(|d| d.get_temp::<Cache>(id)).filter(|c| c.key == key) {
+    let now = ctx.input(|i| i.time);
+    let key = (generation, w.transit.version, w.transit.routes.len());
+    if let Some(c) = ctx.data(|d| d.get_temp::<Cache>(id)).filter(|c| c.key == key && (c.tick == w.clock.tick || now - c.at < REFRESH_SECS)) {
         return c.lines;
     }
-    let lines: std::collections::HashMap<RouteId, LineHealth> = w.transit.routes.keys().filter_map(|r| w.line_health(r).map(|h| (r, h))).collect();
-    ctx.data_mut(|d| d.insert_temp(id, Cache { key, lines: lines.clone() }));
+    let lines: Arc<HashMap<RouteId, LineHealth>> = Arc::new(w.transit.routes.keys().filter_map(|r| w.line_health(r).map(|h| (r, h))).collect());
+    ctx.data_mut(|d| d.insert_temp(id, Cache { key, tick: w.clock.tick, at: now, lines: lines.clone() }));
     lines
 }
+
+/// Real seconds between refreshes of the lines' health while the clock runs.
+const REFRESH_SECS: f64 = 2.0;
 
 /// The open line's health block.
 pub fn show(ui: &mut egui::Ui, h: &LineHealth, editing: bool) {
@@ -65,7 +77,7 @@ pub fn show(ui: &mut egui::Ui, h: &LineHealth, editing: bool) {
     if let Some(e) = h.end_to_end {
         let ratio = if e.drive_min > 0.0 { e.ride_min / e.drive_min } else { 1.0 };
         let c = if ratio > 3.0 { WARN } else if ratio > 2.0 { AMBER } else { IVORY };
-        ui.label(egui::RichText::new(format!("End to end (stop {} to {}): {:.0} min on the bus, about {:.0} by car ({ratio:.1}×); plus a wait of about {:.0}", e.from + 1, e.to + 1, e.ride_min, e.drive_min, h.wait_min.min(999.0))).small().color(c));
+        ui.label(egui::RichText::new(format!("End to end (stop {} to {}): {:.0} min on the bus, about {:.0} by car ({ratio:.1}×); plus a wait of about {:.0} min", e.from + 1, e.to + 1, e.ride_min, e.drive_min, h.wait_min.min(999.0))).small().color(c));
     }
     hint(
         ui,

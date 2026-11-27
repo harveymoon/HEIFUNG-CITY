@@ -164,7 +164,8 @@ pub fn start(tools: &mut ToolState, route: RouteId) {
     tools.route_sel = Some(route);
     tools.stop_sel = None;
     tools.stop_drag = None;
-    tools.status = "Editing the line: click streets to add stops (they go in where they belong along the loop), drag a stop to move it, right-click one to remove it, click another line's stop to share it.".into();
+    // [r19-ui2] (UI-08) Short: the how-to is in the Lines window / Buses panel.
+    tools.status = "Editing the line: Enter or Esc ends it.".into();
 }
 
 /// [fix/buildings-ui] Start drawing the new line `route`: clicks add its

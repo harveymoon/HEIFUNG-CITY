@@ -49,35 +49,45 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: egui::Rect) {
         .default_width(360.0)
         .constrain_to(content)
         .max_height(content.height() - 24.0)
-        .vscroll(true)
+        // [r19-ui2] (UI-03) Sized to its card, as the person pane is: the
+        // window's own vscroll opened it ~400 pt tall with most of a
+        // building's card behind the bar. The scroll is inside now, as tall
+        // as the map allows (a short card keeps a short window).
+        .resizable(false)
         .show(ctx, |ui| {
-            show(ui, p.sim, p.selection, p.assets);
-            // [parks] (D5) A park: how kept, a clean-up, leave it wild.
-            if let Selection::Building(id) = *p.selection {
-                if let Some(m) = super::parks::inspector(ui, p.sim, id) {
-                    p.flags.message = m;
-                }
-            }
-            // [dams] (H1) A hydro plant with no wall drawn: draw one.
-            if let Selection::Building(id) = *p.selection {
-                if p.sim.world.buildings.get(id).is_some_and(|b| b.plant == Some(nd_sim::PowerPlantKind::Hydro)) && p.sim.world.dams.wall_of(id).is_none() {
-                    let label = if p.sim.world.dams.is_pending(id) { "Draw its dam wall" } else { "Redraw its dam wall" };
-                    if ui.button(label).on_hover_text("Click the bank by the plant, then the far bank: the wall shows its size, cost and power as you go. A drawn wall takes the old dam's place.").clicked() {
-                        p.tools.tool = crate::tools::Tool::Buildings;
-                        p.tools.dam = Some(crate::tools::DamStep { plant: id, a: None });
+            // The window grows with its content only up to the room it has
+            // (its first ~400 pt): `min_scrolled_height` lets a long card
+            // take the map's height before it scrolls.
+            let tall = (content.height() - 80.0).max(200.0);
+            egui::ScrollArea::vertical().id_salt("inspector_scroll").max_height(tall).min_scrolled_height(tall).show(ui, |ui| {
+                show(ui, p.sim, p.selection, p.assets);
+                // [parks] (D5) A park: how kept, a clean-up, leave it wild.
+                if let Selection::Building(id) = *p.selection {
+                    if let Some(m) = super::parks::inspector(ui, p.sim, id) {
+                        p.flags.message = m;
                     }
                 }
-            }
-            // [ferry-routes] A click on a route flies to its far end.
-            if let Some(at) = super::ferry::take_fly(ui.ctx()) {
-                p.fly_to = Some(at);
-            }
-            ui.separator();
-            // [camera] Follow it, or fly to it.
-            super::follow::camera_buttons(ui, p.sim, *p.selection, p.follow, p.fly, p.mode);
-            if ui.button("Flag for Claude (F8)").on_hover_text("Bookmark this with a note; the remote API's `flags` command lists it").clicked() {
-                p.flags.want_flag = true;
-            }
+                // [dams] (H1) A hydro plant with no wall drawn: draw one.
+                if let Selection::Building(id) = *p.selection {
+                    if p.sim.world.buildings.get(id).is_some_and(|b| b.plant == Some(nd_sim::PowerPlantKind::Hydro)) && p.sim.world.dams.wall_of(id).is_none() {
+                        let label = if p.sim.world.dams.is_pending(id) { "Draw its dam wall" } else { "Redraw its dam wall" };
+                        if ui.button(label).on_hover_text("Click the bank by the plant, then the far bank: the wall shows its size, cost and power as you go. A drawn wall takes the old dam's place.").clicked() {
+                            p.tools.tool = crate::tools::Tool::Buildings;
+                            p.tools.dam = Some(crate::tools::DamStep { plant: id, a: None });
+                        }
+                    }
+                }
+                // [ferry-routes] A click on a route flies to its far end.
+                if let Some(at) = super::ferry::take_fly(ui.ctx()) {
+                    p.fly_to = Some(at);
+                }
+                ui.separator();
+                // [camera] Follow it, or fly to it.
+                super::follow::camera_buttons(ui, p.sim, *p.selection, p.follow, p.fly, p.mode);
+                if ui.button("Flag for Claude (F8)").on_hover_text("Bookmark this with a note; the remote API's `flags` command lists it").clicked() {
+                    p.flags.want_flag = true;
+                }
+            });
         });
     if !open {
         *p.selection = Selection::None;

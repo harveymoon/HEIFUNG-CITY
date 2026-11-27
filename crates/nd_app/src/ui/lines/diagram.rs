@@ -119,7 +119,21 @@ pub fn show(ui: &mut egui::Ui, t: &Track) -> Option<Clicked> {
     let boxes_y = track_y + 52.0;
     let height = if t.vehicles.is_empty() { track_y + 40.0 } else { boxes_y + box_h + 4.0 };
     let mut clicked = None;
-    egui::ScrollArea::horizontal().id_salt(t.id.with("scroll")).show(ui, |ui| {
+    // [r19-ui2] (UI-12) A line too long for the window scrolls sideways:
+    // the bar always shows then (the floating one hid until hovered, so the
+    // last stops and bus cards read as cut off at the window's edge).
+    let overflow = width > avail + 1.0;
+    let bar = if overflow { egui::scroll_area::ScrollBarVisibility::AlwaysVisible } else { egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded };
+    if overflow {
+        ui.label(egui::RichText::new("scroll sideways for the rest of the line, or drag the window wider →").small().weak());
+    }
+    // A solid bar, not the thin floating one, so it reads as a scroll bar.
+    let style = ui.spacing().scroll;
+    if overflow {
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+    }
+    egui::ScrollArea::horizontal().id_salt(t.id.with("scroll")).scroll_bar_visibility(bar).show(ui, |ui| {
+        ui.spacing_mut().scroll = style;
         let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
         let o = rect.min;
         let at = |x: f32, y: f32| Pos2::new(o.x + x, o.y + y);
@@ -215,6 +229,7 @@ pub fn show(ui: &mut egui::Ui, t: &Track) -> Option<Clicked> {
             }
         }
     });
+    ui.spacing_mut().scroll = style;
     clicked
 }
 
