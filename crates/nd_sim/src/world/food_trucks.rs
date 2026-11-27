@@ -411,7 +411,7 @@ impl World {
             if !free {
                 continue;
             }
-            let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_for(c.seed).contains(hour));
+            let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_of(c.seed, c.role).contains(hour));
             if on_shift {
                 continue;
             }

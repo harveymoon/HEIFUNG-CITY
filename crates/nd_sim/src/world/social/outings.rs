@@ -89,7 +89,7 @@ impl World {
     pub(super) fn free_for_outing(&self, cid: CitizenId) -> bool {
         let hour = self.clock.hour() as u8;
         let Some(c) = self.citizens.get(cid) else { return false };
-        let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_for(c.seed).contains(hour));
+        let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_of(c.seed, c.role).contains(hour));
         matches!(c.activity, Activity::AtHome | Activity::Idle)
             && !c.asleep
             && c.wakefulness > crate::citizens::TIRED + 0.15

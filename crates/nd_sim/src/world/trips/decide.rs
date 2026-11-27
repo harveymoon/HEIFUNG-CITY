@@ -6,6 +6,15 @@ use super::*;
 /// places are weighed for it.
 pub const WANDER_REACH: f32 = 450.0;
 pub const WANDER_CANDIDATES: u64 = 12;
+/// [r19-shift] Whether shift `sh` starts within `lead` minutes of minute
+/// `now` of the day (a round-the-clock place has no start).
+pub fn shift_starts_within(sh: crate::market::Hours, now: u64, lead: u64) -> bool {
+    if sh.always() {
+        return false;
+    }
+    let until = (sh.open as u64 * 60 + crate::clock::MINUTES_PER_DAY - now % crate::clock::MINUTES_PER_DAY) % crate::clock::MINUTES_PER_DAY;
+    until <= lead
+}
 
 impl World {
     pub(in crate::world) fn step_citizens(&mut self, minds: &mut dyn MindProvider) {
@@ -18,6 +27,7 @@ impl World {
         let groceries_for_sale = self.groceries_for_sale;
         let meals_for_sale = self.meals_for_sale;
         let hour = self.clock.hour() as u8;
+        let minute_of_day = self.clock.minute_of_day();
         let ids: Vec<CitizenId> = self.citizens.keys().collect();
         // [pedestrians] Walkers keep right, keep their distance and mind the
         // crossings (`world/pedestrians.rs`).
@@ -96,7 +106,14 @@ impl World {
             let decision = {
                 let c = &self.citizens[id];
                 let hh = c.household.and_then(|h| self.households.get(h));
-                let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.business.as_ref().is_none_or(|z| !z.closed) && b.shift_of(c.seed, c.role).contains(hour));
+                // [r19-shift] On shift from their commute's length before it
+                // starts (`Commute::shift_lead`): they set off in time, not
+                // when it has begun (on Harvey's day-82 city the morning
+                // shift filled up past noon).
+                let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| {
+                    let sh = b.shift_of(c.seed, c.role);
+                    b.business.as_ref().is_none_or(|z| !z.closed) && (sh.contains(hour) || shift_starts_within(sh, minute_of_day, c.commute.shift_lead() as u64))
+                });
                 let ctx = MindContext {
                     id,
                     citizen: c,

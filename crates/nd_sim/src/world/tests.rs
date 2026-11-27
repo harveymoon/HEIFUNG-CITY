@@ -2217,6 +2217,34 @@ fn sleep_restores_at_home_and_exhaustion_costs_output_and_mood() {
     assert!(w.citizens[sleeper].satiety > 0.6 && w.citizens[sleeper].packed_meal == 0.0);
 }
 
+/// [r19-shift] Someone with an early shift is up for it, not asleep until
+/// fully rested; someone whose shift is in the afternoon sleeps on. On
+/// Harvey's day-82 city a third of the morning shift was in bed at 08:30.
+#[test]
+fn an_early_shift_gets_up_for_work() {
+    let (mut w, shop) = family_street();
+    let ids: Vec<CitizenId> = w.citizens.keys().take(2).collect();
+    assert!(ids.len() == 2, "two people");
+    let day = w.clock.day();
+    w.clock = SimClock::starting_at(day + 1, 6, 0);
+    for (k, &id) in ids.iter().enumerate() {
+        let c = &mut w.citizens[id];
+        c.seed = k as u64 * 2 + if k == 0 { 0 } else { 1 };
+        c.work = Some(shop);
+        c.role = None;
+        c.inside = c.home;
+        c.activity = Activity::AtHome;
+        c.asleep = true;
+        c.wakefulness = 0.55;
+    }
+    let (early, late) = (ids[0], ids[1]);
+    assert_eq!(w.buildings[shop].shift_of(w.citizens[early].seed, None).open, 7);
+    assert_eq!(w.buildings[shop].shift_of(w.citizens[late].seed, None).open, 14);
+    w.sleep_and_eat();
+    assert!(!w.citizens[early].asleep, "the 07:00 shift is up at six");
+    assert!(w.citizens[late].asleep, "the 14:00 shift sleeps on");
+}
+
 /// [r4-hunger] A household that lost its home eats the groceries it has
 /// wherever it is; with a home, only at home (or the packed meal). On
 /// Harvey's day-62 city 1,100 people on the street with no camp bed went
