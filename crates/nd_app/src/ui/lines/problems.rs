@@ -24,22 +24,29 @@ pub fn bus_line(w: &World, rid: RouteId) -> Vec<Problem> {
 
 /// The problems of every line, worked out once per edit of the lines (the
 /// depot checks route a bus), cached in egui's memory.
-pub fn cached(ctx: &bevy_egui::egui::Context, w: &World, generation: u64) -> std::collections::HashMap<RouteId, Vec<Problem>> {
+/// [r19-fix4] (NR2) Shared (`Arc`), not cloned out of egui's memory every
+/// frame, and re-checked as the health is (`health::stale`: a game quarter
+/// hour and 2 real seconds), not each quarter hour (17 times a second at
+/// 1024x); the depots are counted at a refresh, not every frame (a depot
+/// placed or bulldozed changes the building count, which refreshes at once).
+pub fn cached(ctx: &bevy_egui::egui::Context, w: &World, generation: u64) -> std::sync::Arc<std::collections::HashMap<RouteId, Vec<Problem>>> {
     #[derive(Clone)]
     struct Cache {
-        key: (u64, u64, usize, usize, bool, u64),
-        problems: std::collections::HashMap<RouteId, Vec<Problem>>,
+        key: (u64, u64, usize, usize, bool),
+        tick: u64,
+        at: f64,
+        problems: std::sync::Arc<std::collections::HashMap<RouteId, Vec<Problem>>>,
     }
     let id = bevy_egui::egui::Id::new("lines_problems");
-    let depots = w.buildings.values().filter(|b| b.working_depot()).count();
+    let now = ctx.input(|i| i.time);
     let service = nd_sim::transit::Transit::in_service(w.clock.minute_of_day() as u32);
     // Re-checked every game quarter hour too (buses out, depots full, a
     // timetable part changing: [r4-timetable]).
-    let key = (generation, w.transit.version, w.transit.routes.len(), depots, service, w.clock.tick / 15);
-    if let Some(c) = ctx.data(|d| d.get_temp::<Cache>(id)).filter(|c| c.key == key) {
+    let key = (generation, w.transit.version, w.transit.routes.len(), w.buildings.len(), service);
+    if let Some(c) = ctx.data(|d| d.get_temp::<Cache>(id)).filter(|c| c.key == key && !super::health::stale(c.tick, c.at, w.clock.tick, now)) {
         return c.problems;
     }
-    let problems: std::collections::HashMap<RouteId, Vec<Problem>> = w.transit.routes.keys().map(|r| (r, bus_line(w, r))).collect();
-    ctx.data_mut(|d| d.insert_temp(id, Cache { key, problems: problems.clone() }));
+    let problems: std::sync::Arc<std::collections::HashMap<RouteId, Vec<Problem>>> = std::sync::Arc::new(w.transit.routes.keys().map(|r| (r, bus_line(w, r))).collect());
+    ctx.data_mut(|d| d.insert_temp(id, Cache { key, tick: w.clock.tick, at: now, problems: problems.clone() }));
     problems
 }

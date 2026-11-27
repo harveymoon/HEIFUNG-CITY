@@ -54,7 +54,10 @@ pub fn cached(ctx: &egui::Context, w: &World, generation: u64) -> Arc<HashMap<Ro
     let id = egui::Id::new("lines_health");
     let now = ctx.input(|i| i.time);
     let key = (generation, w.transit.version, w.transit.routes.len());
-    if let Some(c) = ctx.data(|d| d.get_temp::<Cache>(id)).filter(|c| c.key == key && (c.tick == w.clock.tick || now - c.at < REFRESH_SECS)) {
+    // [r19-fix4] (NR2) Refreshed only once both a game quarter hour and
+    // `REFRESH_SECS` of real time have passed (the rarer of the two): RA7's
+    // "tick moved and 2 s passed" redid every line each 2 s at 1x to 16x.
+    if let Some(c) = ctx.data(|d| d.get_temp::<Cache>(id)).filter(|c| c.key == key && !stale(c.tick, c.at, w.clock.tick, now)) {
         return c.lines;
     }
     let lines: Arc<HashMap<RouteId, LineHealth>> = Arc::new(w.transit.routes.keys().filter_map(|r| w.line_health(r).map(|h| (r, h))).collect());
@@ -63,7 +66,17 @@ pub fn cached(ctx: &egui::Context, w: &World, generation: u64) -> Arc<HashMap<Ro
 }
 
 /// Real seconds between refreshes of the lines' health while the clock runs.
-const REFRESH_SECS: f64 = 2.0;
+pub const REFRESH_SECS: f64 = 2.0;
+/// [r19-fix4] (NR2) Game minutes between refreshes, at the least.
+pub const REFRESH_TICKS: u64 = 15;
+
+/// [r19-fix4] (NR2) A cache of the Lines window worked out at game tick
+/// `tick` and real time `at` is due again at `now_tick` / `now`: once both
+/// a game quarter hour (its 15-minute slot changed) and `REFRESH_SECS` of
+/// real time have passed.
+pub fn stale(tick: u64, at: f64, now_tick: u64, now: f64) -> bool {
+    tick / REFRESH_TICKS != now_tick / REFRESH_TICKS && now - at >= REFRESH_SECS
+}
 
 /// The open line's health block.
 pub fn show(ui: &mut egui::Ui, h: &LineHealth, editing: bool) {
@@ -103,5 +116,20 @@ pub fn show(ui: &mut egui::Ui, h: &LineHealth, editing: bool) {
     }
     for s in h.suggestions.iter().take(if editing { 8 } else { 5 }) {
         ui.label(egui::RichText::new(format!("→ {s}")).small().color(AMBER));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [r19-fix4] (NR2) The Lines window's caches refresh only once both a
+    /// game quarter hour and 2 real seconds have passed.
+    #[test]
+    fn line_caches_refresh_on_the_rarer_of_game_and_real_time() {
+        assert!(!stale(30, 0.0, 44, 100.0), "same quarter hour: kept however long");
+        assert!(!stale(30, 0.0, 45, 1.9), "a new quarter hour within 2 s (64x and up): kept");
+        assert!(stale(30, 0.0, 45, 2.0), "both: refreshed");
+        assert!(stale(30, 0.0, 1000, 5.0));
     }
 }
