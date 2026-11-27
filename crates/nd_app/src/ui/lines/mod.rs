@@ -402,14 +402,14 @@ fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Probl
     // Edit, buses, delete.
     let buses_out: Vec<(nd_sim::CarId, &nd_sim::Car)> = w.traffic.cars.iter().filter(|(_, c)| c.bus.as_ref().is_some_and(|b| b.route == rid)).collect();
     ui.horizontal(|ui| {
-        if edit.is_some() {
-            if ui.button(egui::RichText::new("Finish editing line").color(GOLD).strong()).clicked() {
-                *act = Some(Act::Finish);
+        // [r19-ui2] (UI-08) While editing, "Finish editing line" is in the
+        // window's top bar only (it was here and in the Buses panel too).
+        if edit.is_none() {
+            if ui.button("Edit line").on_hover_text("Add, insert, drag and remove stops on the map").clicked() {
+                *act = Some(Act::Edit(rid));
             }
-        } else if ui.button("Edit line").on_hover_text("Add, insert, drag and remove stops on the map").clicked() {
-            *act = Some(Act::Edit(rid));
+            ui.add_space(6.0);
         }
-        ui.add_space(6.0);
         ui.label(egui::RichText::new(format!("buses {} out of {}", buses_out.len(), r.buses_at(w.clock.minute_of_day() as u32))).small()).on_hover_text("Out now, of what the timetable wants now; − and + set the day's buses (the timetable below sets each part)");
         if ui.small_button("−").on_hover_text("One bus fewer").clicked() && r.buses > 0 {
             *act = Some(Act::Buses(rid, r.buses - 1));
