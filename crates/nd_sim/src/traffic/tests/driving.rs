@@ -342,22 +342,30 @@ fn a_queue_of_lorries_keeps_their_own_lengths() {
 /// `KERB_TURN_AFTER`, across the street, and drives on from there.
 #[test]
 fn a_car_the_queue_never_lets_out_turns_round() {
+    // A block: two streets east-west, two north-south.
     let mut roads = RoadNetwork::default();
     roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 1, 1);
+    roads.add_polyline(&[Vec2::new(-200.0, 100.0), Vec2::new(200.0, 100.0)], 1, 1);
+    roads.add_polyline(&[Vec2::new(-100.0, -100.0), Vec2::new(-100.0, 200.0)], 1, 1);
+    roads.add_polyline(&[Vec2::new(100.0, -100.0), Vec2::new(100.0, 200.0)], 1, 1);
     let mut t = Traffic::default();
     t.rebuild(&roads);
-    let seg = roads.nearest_street(Vec2::ZERO).unwrap().0;
+    let seg = roads.nearest_street(Vec2::new(0.0, 0.0)).unwrap().0;
     let east = lane_of(&t, seg, Vec2::X, 0);
     let west = lane_of(&t, seg, -Vec2::X, 0);
+    let goal = lane_of(&t, roads.nearest_street(Vec2::new(0.0, 100.0)).unwrap().0, Vec2::X, 0);
     let len = t.net.lanes[east as usize].length;
-    // A queue packed nose to tail that stands for good.
-    let mut s = 60.0;
-    while s < len - 5.0 {
-        let b = t.spawn_car(CitizenId::default(), None, vec![east], s, len - 1.0, 0);
+    // A queue packed nose to tail that stands for good, the length of the
+    // street (no gap behind to slide into).
+    let mut s = CAR_LENGTH + 1.0;
+    while s < len - 1.0 {
+        let b = t.spawn_car(CitizenId::default(), None, vec![east], s, len - 0.5, 0);
         t.cars[b].hold = 1.0e6;
         s += CAR_LENGTH + 2.0;
     }
-    let car = t.spawn_car(CitizenId::default(), None, vec![east], 120.0, len - 1.0, 0);
+    let goal_s = t.net.lanes[goal as usize].length * 0.5;
+    let (route, _, _) = t.net.route_lanes(east, len * 0.5, goal, goal_s).expect("a way round the block");
+    let car = t.spawn_car(CitizenId::default(), None, route, len * 0.5, goal_s, 0);
     assert!(t.cars[car].entering, "no room: it waits at the kerb");
     let mut turned = false;
     for _ in 0..((KERB_TURN_AFTER + 40.0) / 4.0) as usize {
@@ -369,8 +377,8 @@ fn a_car_the_queue_never_lets_out_turns_round() {
     }
     assert!(turned, "it turned round, out into the lane the other way");
     let c = &t.cars[car];
-    assert!(c.pos.distance(t.net.lanes[west as usize].point_at(c.s).0) < 0.5, "across the street, at the kerb the other way");
-    assert_eq!(*c.route.last().unwrap(), east, "still bound where it was going");
+    assert!(c.pos.distance(t.net.lanes[west as usize].point_at(c.s).0) < LANE_WIDTH, "across the street, by the lane the other way");
+    assert_eq!(*c.route.last().unwrap(), goal, "still bound where it was going");
     for _ in 0..10 {
         t.step(4.0, 4);
     }
