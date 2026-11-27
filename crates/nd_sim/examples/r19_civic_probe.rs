@@ -52,10 +52,18 @@ fn main() {
     let mut w = World::read_save(&args[1]).expect("load");
     let days: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
     let none = std::env::var("ND_NO_PLACE").is_ok();
-    println!("{} day {} pop {} treasury {:.0}", if none { "BASELINE" } else { "PLACED" }, w.clock.day(), w.citizens.len(), w.economy.treasury);
+    println!("{} day {} pop {} treasury {:.0}", if none { "BASELINE" } else if std::env::var("ND_INSTANT").is_ok() { "PLACED, OPEN AT ONCE (old rule)" } else { "PLACED" }, w.clock.day(), w.citizens.len(), w.economy.treasury);
     let mut ids: Vec<BuildingId> = Vec::new();
+    // The same purse either way, so the runs compare (`ND_NO_TOPUP=1` keeps the save's).
+    if std::env::var("ND_NO_TOPUP").is_err() {
+        w.grant_treasury(400_000.0 - w.economy.treasury.min(400_000.0));
+    }
+    // `ND_INSTANT=1`: the old rule (everything placed opens at once), for
+    // the before/after comparison on the same placements.
+    if std::env::var("ND_INSTANT").is_ok() {
+        w.config.civic_sites = false;
+    }
     if !none {
-        w.economy.treasury = w.economy.treasury.max(400_000.0);
         let t0 = w.economy.treasury;
         let any = [LandUse::Civic, LandUse::Commercial, LandUse::Residential, LandUse::Industrial, LandUse::Entertainment];
         ids.extend(place(&mut w, Placeable::Service(ServiceKind::Health, Tier::Low), &any, 420.0));
@@ -76,6 +84,11 @@ fn main() {
         }
         let (mw, opens) = w.power_under_construction();
         println!("day {} pop {} treasury {:.0} (day {:+.0}) | grid supply {:.0} MW, {mw:.0} MW under construction{}", w.clock.day(), w.citizens.len(), w.economy.treasury, w.economy.treasury - t0, w.economy.power.supply_mw, opens.map_or(String::new(), |d| format!(", opens day {}", d + 1)));
+        let flows: Vec<String> = nd_sim::economy::Flow::ALL.iter().zip(w.economy.ledger.yesterday.iter()).filter(|(_, v)| v.abs() >= 1.0).map(|(f, v)| format!("{} {:+.0}", f.label(), v)).collect();
+        println!("    books: {}", flows.join(", "));
+        let (items, rest) = nd_sim::economy::Ledger::items_of(&w.economy.ledger.items_yesterday, &w.economy.ledger.yesterday, nd_sim::economy::Flow::ServiceUpkeep);
+        let top: Vec<String> = items.iter().take(8).map(|e| format!("{:?} {:+.0}", e.item, e.amount)).collect();
+        println!("    service upkeep items: {} (not itemised {rest:+.0})", top.join("; "));
         for &id in &ids {
             let Some(b) = w.buildings.get(id) else { continue };
             let state = match (&b.demolition, &b.construction) {
