@@ -521,8 +521,9 @@ impl World {
 
     /// Bulldoze a city building (the Bulldoze tool, the inspector, the
     /// remote API): it goes at once and its ground goes back to the plan.
-    /// Grown buildings are not the city's to pull down; stations, yards and
-    /// docks go with their track or pier.
+    /// Grown buildings are not the city's to pull down; docks go with their
+    /// pier; stations and yards with their platforms (their track and
+    /// street stubs stay).
     pub fn bulldoze_building(&mut self, bid: BuildingId) -> Result<String, String> {
         let b = self.buildings.get(bid).ok_or("no such building")?;
         // [dock-access] A dock goes with its pier: the ground under its
@@ -533,8 +534,10 @@ impl World {
         if b.airport.is_some() {
             return self.bulldoze_airport(bid);
         }
+        // [r19-port] (Harvey F17) A station or yard goes on its own too:
+        // a misplaced one was permanent.
         if b.rail.is_some() {
-            return Err(format!("{} is a station or yard: it is not bulldozed on its own", b.name));
+            return self.bulldoze_rail_facility(bid);
         }
         if !self.is_city_building(bid) {
             return Err(format!("{} is not the city's: place a city building over it to buy it out", b.name));
