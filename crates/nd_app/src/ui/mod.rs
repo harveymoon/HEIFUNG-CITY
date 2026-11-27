@@ -12,6 +12,8 @@ mod land;
 pub mod build;
 /// [pt-ux] The Alerts window: the toasts as they happened, the problems now.
 pub mod alerts;
+/// [r18-power] Outage icons over buildings losing power; the short-of-power alert.
+pub mod power_alert;
 /// [ferry-routes] A dock's routes and the ship card in the inspector.
 mod ferry;
 /// [waterfront] The inspector's waterfront and beach lines.
@@ -175,6 +177,7 @@ impl Plugin for UiPlugin {
         app.init_resource::<UiFlags>()
             .init_resource::<Saves>()
             .add_plugins(photo::PhotoPlugin)
+            .add_plugins(power_alert::PowerAlertPlugin)
             // [fonts] Before the pass begins, so the first pass already has them.
             .add_systems(PreUpdate, install_fonts.after(EguiPreUpdateSet::InitContexts).before(EguiPreUpdateSet::BeginPass))
             .add_systems(PreUpdate, read_input_flags.after(EguiPreUpdateSet::BeginPass))

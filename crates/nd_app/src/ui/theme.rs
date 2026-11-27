@@ -160,6 +160,10 @@ struct Settings {
     /// unless turned off.
     #[serde(default)]
     weathering: Option<bool>,
+    /// [r18-power] Outage icons over buildings losing power (View window);
+    /// on unless turned off.
+    #[serde(default)]
+    power_icons: Option<bool>,
 }
 
 fn load_settings() -> Settings {
@@ -185,6 +189,34 @@ pub fn bubbles_on() -> bool {
             on
         }
         v => v == 2,
+    }
+}
+
+/// [r18-power] 0 not read yet, 1 off, 2 on.
+static POWER_ICONS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// [r18-power] Whether the outage icons show over buildings losing power
+/// (saved; on by default).
+pub fn power_icons_on() -> bool {
+    use std::sync::atomic::Ordering;
+    match POWER_ICONS.load(Ordering::Relaxed) {
+        0 => {
+            let on = load_settings().power_icons.unwrap_or(true);
+            POWER_ICONS.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+            on
+        }
+        v => v == 2,
+    }
+}
+
+/// [r18-power] Show or hide the outage icons; `save` keeps it for the next
+/// run (the View window), else for this run only (the remote API).
+pub fn set_power_icons(on: bool, save: bool) {
+    POWER_ICONS.store(if on { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+    if save {
+        let mut settings = load_settings();
+        settings.power_icons = Some(on);
+        save_settings(&settings);
     }
 }
 
@@ -318,6 +350,11 @@ pub fn scale_setting(ui: &mut egui::Ui) {
     let mut on = bubbles_on();
     if ui.checkbox(&mut on, "Speech bubbles over people talking").clicked() {
         set_bubbles(on);
+    }
+    // [r18-power]
+    let mut icons = power_icons_on();
+    if ui.checkbox(&mut icons, "Outage icons over buildings losing power").clicked() {
+        set_power_icons(icons, true);
     }
 }
 
