@@ -9,7 +9,7 @@
 //! stream reads as one jet.
 
 use super::*;
-use crate::fire_scene::{engine_scenes, Stream};
+use crate::fire_scene::{engine_scenes, fireboat_scenes, Stream};
 use nd_procgen::people::{firefighter_mesh, FirePose};
 use nd_sim::UnitId;
 
@@ -40,6 +40,8 @@ pub(super) struct SceneEnts {
 #[derive(Default)]
 pub(super) struct FireSceneState {
     scenes: HashMap<UnitId, SceneEnts>,
+    /// [r18-eboats] Fireboats' monitors.
+    boats: HashMap<nd_sim::boats::BoatId, SceneEnts>,
 }
 
 /// Droplets in one stream by graphics tier.
@@ -91,14 +93,17 @@ pub(super) fn sync_fire_scene(
     let _t = crate::frame_stats::span("sync_fire_scene");
     let w = &sim.world;
     if sim.full_rebuild {
-        for (_, s) in st.scenes.drain() {
+        let mut all: Vec<SceneEnts> = st.scenes.drain().map(|x| x.1).collect();
+        all.extend(st.boats.drain().map(|x| x.1));
+        for s in all {
             for e in s.figures.into_iter().chain(s.hose).chain(s.drops).chain(s.mist).chain(s.windows) {
                 commands.entity(e).despawn();
             }
         }
     }
     let scenes = engine_scenes(w, sim.frac(), &game.rules, &sim.building_tops);
-    if scenes.is_empty() && st.scenes.is_empty() {
+    let boat_scenes = fireboat_scenes(w, sim.frac(), &game.rules, &sim.building_tops);
+    if scenes.is_empty() && st.scenes.is_empty() && boat_scenes.is_empty() && st.boats.is_empty() {
         return;
     }
     let a = assets.get_or_insert_with(|| {
@@ -140,6 +145,31 @@ pub(super) fn sync_fire_scene(
     let people_mat = people.material(&mut materials, &mut images);
     let t = time.elapsed_secs();
     let n_drops = drops_per_stream(stats.graphics.tier);
+    // [r18-eboats] Fireboats' monitors: the water alone (no crew, no hose).
+    let gone: Vec<nd_sim::boats::BoatId> = st.boats.keys().copied().filter(|b| !boat_scenes.iter().any(|s| s.boat == *b)).collect();
+    for b in gone {
+        if let Some(s) = st.boats.remove(&b) {
+            for e in s.figures.into_iter().chain(s.hose).chain(s.drops).chain(s.mist).chain(s.windows) {
+                commands.entity(e).despawn();
+            }
+        }
+    }
+    for scene in &boat_scenes {
+        let ents = st.boats.entry(scene.boat).or_default();
+        pool(&mut commands, &mut ents.drops, scene.streams.len() * n_drops, &a.drop, &a.water_mat);
+        pool(&mut commands, &mut ents.mist, scene.streams.len() * MIST_PUFFS, &a.drop, &a.mist_mat);
+        for (si, s) in scene.streams.iter().enumerate() {
+            stream(s, si + 7, n_drops, t, &ents.drops[si * n_drops..(si + 1) * n_drops], &mut q);
+            for k in 0..MIST_PUFFS {
+                let Ok((mut tf, mut vis, _)) = q.get_mut(ents.mist[si * MIST_PUFFS + k]) else { continue };
+                *vis = Visibility::Inherited;
+                let ph = (t * 0.7 + k as f32 / MIST_PUFFS as f32).fract();
+                let jit = Vec3::new(hash01(k as u64 * 3 + si as u64) - 0.5, 0.0, hash01(k as u64 * 7 + 1) - 0.5) * 3.0;
+                tf.translation = s.to + jit + Vec3::Y * (ph * 2.0 - 0.5);
+                tf.scale = Vec3::new(1.8, 1.0, 1.8) * (0.6 + ph * 1.8);
+            }
+        }
+    }
     for scene in &scenes {
         let ents = st.scenes.entry(scene.unit).or_default();
         // ── the crew ──

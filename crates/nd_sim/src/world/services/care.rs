@@ -48,6 +48,11 @@ impl World {
                 }
             }
             IncidentKind::Medical => {
+                // [r18-eboats] A water ambulance carries its patient down
+                // to the boat.
+                if self.boat_takes_patient(id) {
+                    return;
+                }
                 let hospital = self.hospital_with_bed(inc.pos);
                 let uid = inc.unit;
                 match (hospital, uid) {
@@ -106,7 +111,7 @@ impl World {
     }
 
     /// The nearest hospital with a free bed.
-    pub(super) fn hospital_with_bed(&self, p: Vec2) -> Option<BuildingId> {
+    pub(in crate::world) fn hospital_with_bed(&self, p: Vec2) -> Option<BuildingId> {
         self.buildings
             .iter()
             .filter_map(|(id, b)| b.service.filter(|s| s.kind == ServiceKind::Health).map(|s| (id, b, s)))
