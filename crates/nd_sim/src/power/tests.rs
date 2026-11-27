@@ -71,6 +71,28 @@ fn the_hour_rule_charges_holds_and_delivers() {
     assert!((s.battery_savings(2.0, 0.4) + 10.0 * 0.4).abs() < 1e-4);
 }
 
+/// [r19-fix1] The charge banked at night is kept through the morning and
+/// the day for the evening peak; the small hours and the evening give.
+#[test]
+fn the_peak_reserve_keeps_the_night_charge_for_the_evening() {
+    for h in [5.0, 7.0, 8.0, 12.0, 15.5] {
+        assert!(peak_reserve(h), "{h}");
+    }
+    for h in [0.0, 3.0, 4.9, 16.0, 18.0, 19.0, 23.5, 24.0] {
+        assert!(!peak_reserve(h), "{h}");
+    }
+    // In the evening peak the charge is spread over the hours left of it.
+    assert_eq!(peak_hours_left(16.0), Some(6.0));
+    assert_eq!(peak_hours_left(19.5), Some(3.0));
+    assert_eq!(peak_hours_left(21.0), Some(1.0));
+    assert_eq!(peak_hours_left(22.0), None);
+    assert_eq!(peak_hours_left(12.0), None);
+    // The evening peak of a city's demand falls outside the reserve.
+    let base = city();
+    let peak = (0..24).max_by(|a, b| base.at(*a as f32, 15.0).total_cmp(&base.at(*b as f32, 15.0))).unwrap();
+    assert!(!peak_reserve(peak as f32), "peak at {peak}");
+}
+
 #[test]
 fn a_battery_loses_a_tenth_on_the_round_trip_and_stays_in_bounds() {
     let mut b = Battery::new(BatteryKind::Medium);
