@@ -401,7 +401,8 @@ impl Subject {
         match self {
             Subject::None => None,
             Subject::City(id) => {
-                let mut g = crate::render::building_geometry(&sim.world, crate::render::Kit::of(assets), &sim.styles, id)?;
+                // [RA6] Its parked cars drawn in: the viewer spawns no lot cars.
+                let mut g = crate::render::building_geometry_with(&sim.world, crate::render::Kit::of(assets), &sim.styles, id, false)?;
                 nd_procgen::climate::snow_cover(&mut g, assets.palette.snow);
                 Some(g)
             }
