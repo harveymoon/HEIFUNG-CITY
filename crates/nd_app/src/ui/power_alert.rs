@@ -225,7 +225,8 @@ struct AlertState {
     /// The map and the plant fits as last read (every two seconds while
     /// short).
     read_at: f64,
-    map: Option<PowerMap>,
+    /// [RA8] Shared: the card reads it every frame.
+    map: Option<std::sync::Arc<PowerMap>>,
     fits: Vec<nd_sim::world::power_map::PlantFit>,
     generation: u64,
 }
@@ -291,7 +292,7 @@ fn short_alert(mut contexts: EguiContexts, sim: Res<Sim>, mut flags: ResMut<UiFl
         *st = AlertState { generation: sim.generation, ..Default::default() };
     }
     if short && (st.map.is_none() || now - st.read_at >= 2.0) {
-        st.map = Some(w.power_map());
+        st.map = Some(std::sync::Arc::new(w.power_map()));
         if st.fits.is_empty() || now - st.read_at >= 30.0 {
             st.fits = w.power_fits();
         }
