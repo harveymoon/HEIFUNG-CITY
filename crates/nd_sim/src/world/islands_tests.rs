@@ -408,22 +408,25 @@ fn an_emergency_unit_crosses_by_car_ferry_at_once() {
     assert!(w.siren_route(here, dest).is_none(), "no road to the island");
     assert!(w.drive_unit(uid, dest, true), "on the road to the ramp");
     assert!(w.ports.ramp_units.iter().any(|r| r.unit == uid && r.board == s.town && r.alight == s.isle));
-    let (mut lanes, mut over) = (false, false);
+    let (mut lanes, mut over, mut extra, mut ferried) = (false, false, false, false);
     let mut minds = IdleMind;
     for _ in 0..400 {
         w.tick(&mut minds);
+        // (Seen as it happens: the day's counters start fresh at midnight, [RS3].)
+        extra |= w.ports.stats.extra_sailings_today >= 1 && w.ports.stats.extra_sailing_cost_today > 0.0;
+        ferried |= w.ports.stats.units_ferried_today >= 1;
         if w.ports.car_queue.iter().any(|q| !q.aboard && matches!(q.who, crate::ports::Crossing::Unit { unit, .. } if unit == uid)) {
             lanes = true;
         }
         let u = &w.services.units[uid];
         let p = u.car.and_then(|c| w.traffic.cars.get(c)).map_or(u.pos, |c| c.pos);
-        if w.ports.stats.units_ferried_today >= 1 && p.distance(dest.1) < p.distance(start) && u.car.is_some() {
+        if ferried && p.distance(dest.1) < p.distance(start) && u.car.is_some() {
             over = true;
             break;
         }
     }
     assert!(lanes && over, "in the lanes {lanes}, driving on the island {over}");
-    assert!(w.ports.stats.extra_sailings_today >= 1 && w.ports.stats.extra_sailing_cost_today > 0.0, "an extra sailing, paid for");
+    assert!(extra, "an extra sailing, paid for");
 }
 
 #[test]
@@ -487,4 +490,71 @@ fn the_next_boat_knows_a_crowd_on_the_pier() {
     let info = w.line_infos(&net, s.isle).into_iter().find(|i| i.end == crate::world::ferry_routes::LineEnd::Terminal(s.town)).unwrap();
     assert_eq!(info.waiting, crate::world::islands::EXTRA_SAILING_CROWD);
     assert_ne!(info.next_why, crate::world::ferry_routes::Sailing::Turn, "called or extra: {:?}", info.next_why);
+}
+
+#[test]
+fn a_unit_whose_ferry_terminal_goes_is_not_on_scene_at_the_ramp() {
+    // [RS5] The far terminal is bulldozed while an ambulance drives to the
+    // ramp for an island call: it must not "arrive" at the ramp.
+    let mut s = isle_with(PortKind::FerryTerminalLarge);
+    until(&mut s.w, 23 * 60);
+    let w = &mut s.w;
+    let start = w.building_entrance(s.shop).unwrap();
+    let uid = w.services.units.insert(crate::services::Unit { kind: crate::services::UnitKind::Ambulance, station: s.shop, number: 1, state: crate::services::UnitState::Responding, car: None, incident: None, pos: start, heading: 0.0, hospital: None, patrol_until: 0, leaving: false, packing_until: 0 });
+    let iid = w.open_incident(crate::services::IncidentKind::Medical, s.home, None, None, 0);
+    {
+        let i = w.services.incident_mut(iid).unwrap();
+        i.stage = crate::services::Stage::Dispatched;
+        i.unit = Some(uid);
+    }
+    w.services.units[uid].incident = Some(iid);
+    let lot = w.building_lot(s.home).unwrap();
+    let dest = w.lot_access(lot).expect("the island home's street");
+    assert!(w.drive_unit(uid, dest, true), "on the road to the ramp");
+    assert!(w.ports.ramp_units.iter().any(|r| r.unit == uid));
+    w.bulldoze_building(s.isle).expect("the island terminal bulldozed");
+    let mut minds = IdleMind;
+    for _ in 0..400 {
+        w.tick(&mut minds);
+        if !w.ports.ramp_units.iter().any(|r| r.unit == uid) {
+            break;
+        }
+    }
+    assert!(!w.ports.ramp_units.iter().any(|r| r.unit == uid), "it reached the ramp");
+    assert_ne!(w.services.units[uid].state, crate::services::UnitState::OnScene, "not on scene at the ramp");
+    let i = w.services.incident(iid).unwrap();
+    assert!(i.arrived.is_none() && i.stage != crate::services::Stage::OnScene, "no arrival booked: {:?}", i.stage);
+}
+
+#[test]
+fn the_car_lanes_empty_when_the_crossing_stops_running() {
+    // [RS2] A unit in the lanes for a crossing with no car link (or waiting
+    // far too long) leaves them, and brings no endless extra sailings.
+    let mut s = isle_with(PortKind::FerryTerminalLarge);
+    until(&mut s.w, 23 * 60);
+    let w = &mut s.w;
+    let start = w.building_entrance(s.shop).unwrap();
+    let uid = w.services.units.insert(crate::services::Unit { kind: crate::services::UnitKind::Ambulance, station: s.shop, number: 1, state: crate::services::UnitState::Returning, car: None, incident: None, pos: start, heading: 0.0, hospital: None, patrol_until: 0, leaving: false, packing_until: 0 });
+    let lot = w.building_lot(s.home).unwrap();
+    let dest = w.lot_access(lot).expect("the island home's street");
+    let queued = |since: u64| crate::ports::QueuedCar { at: s.town, to: s.isle, since, who: crate::ports::Crossing::Unit { unit: uid, dest, siren: true }, aboard: false, ship: None };
+    let in_lanes = |w: &World| w.ports.car_queue.iter().any(|q| matches!(q.who, crate::ports::Crossing::Unit { unit, .. } if unit == uid));
+    let tick = w.clock.tick;
+    w.ports.car_queue.push(queued(tick));
+    let port = w.ports.port_of(s.town).unwrap().clone();
+    let queues = w.ferry_demand();
+    assert_eq!(w.sailing_gap(&port, s.town, 23 * 60, &queues).map(|g| g.0), Some(0), "a boat at once while the crossing runs");
+    w.car_queue_after_load();
+    assert!(in_lanes(w), "still waiting while the crossing runs");
+    // The water route goes (the link with it): no boat called, out of the lanes.
+    let links = std::mem::take(&mut w.ports.links);
+    assert_eq!(w.sailing_gap(&port, s.town, 23 * 60, &queues), None, "no boat out of hours for a crossing that does not run");
+    w.car_queue_after_load();
+    assert!(!in_lanes(w), "out of the lanes");
+    assert!(w.services.units.get(uid).is_none_or(|u| u.incident.is_none() && u.state != crate::services::UnitState::Responding), "off the call");
+    // With the link back, a unit waiting more than six hours gives up too.
+    w.ports.links = links;
+    w.ports.car_queue.push(queued(tick - 7 * 60));
+    w.car_queue_after_load();
+    assert!(!in_lanes(w), "gave up after hours in the lanes");
 }

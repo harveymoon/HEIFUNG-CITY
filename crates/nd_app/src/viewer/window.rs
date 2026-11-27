@@ -115,6 +115,7 @@ pub fn window(
     mut selection: ResMut<Selection>,
     (mut fly, mut follow, mut mode): (ResMut<CameraFly>, ResMut<CameraFollow>, ResMut<CameraMode>),
     mut local: Local<WindowState>,
+    tools: Res<crate::tools::ToolState>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     if let Some(want) = ctx.data_mut(|d| d.remove_temp::<bool>(want_id())) {
@@ -127,7 +128,10 @@ pub fn window(
             let k = |key| i.key_pressed(key) && i.modifiers.is_none();
             (k(egui::Key::X), k(egui::Key::Escape), k(egui::Key::ArrowLeft), k(egui::Key::ArrowRight), k(egui::Key::ArrowUp), k(egui::Key::ArrowDown))
         });
-        if x {
+        // Harvey 2026-11-26: with the Road tool, X lays the zig-zag up a
+        // slope (tools/input.rs), so it must not also open the viewer.
+        let road_tool = tools.tool == crate::tools::Tool::Road;
+        if x && !road_tool {
             viewer.open = !viewer.open;
         } else if viewer.open {
             let game = sim.world.identity.game_id.clone();
