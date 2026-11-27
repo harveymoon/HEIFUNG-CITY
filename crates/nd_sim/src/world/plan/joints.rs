@@ -217,8 +217,20 @@ impl World {
             }
         }
         // A built junction at that point (or, with none, under the pointer).
+        // [r19-qa] A road's end snaps onto a junction from as far as
+        // `END_SNAP_RADIUS` (an end dropped off a curve lands on the curve's
+        // nearest vertex), so the junction is looked for that far from an
+        // end: with `SNAP_RADIUS` an end 5-9 m off its junction was grabbed
+        // alone and the drag pulled that road off the junction, leaving
+        // the rest behind (todo: "Edit tool junction drag breaks some
+        // junctions", Harvey's save at (-724, 136)).
         let probe = best.map_or(p, |b| b.3);
-        let reach = if best.is_some() { SNAP_RADIUS } else { pick };
+        let is_end = best.is_some_and(|b| b.2 == 0 || b.2 + 1 == plan.gestures[&b.1].points().len());
+        let reach = match best {
+            Some(_) if is_end => END_SNAP_RADIUS,
+            Some(_) => SNAP_RADIUS,
+            None => pick,
+        };
         let node = self.roads.node_near(probe, reach).filter(|&n| self.roads.node(n).segments.iter().filter(|&&s| self.roads.try_segment(s).is_some()).count() >= 2);
         if let Some(n) = node {
             let j = self.joint_of_node(plan, n);
