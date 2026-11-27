@@ -35,6 +35,8 @@ fn main() {
         let mut day_kinds: BTreeMap<String, (usize, usize)> = BTreeMap::new();
         let mut day_why: BTreeMap<String, usize> = BTreeMap::new();
         let (mut hungry_sum, mut exhausted_sum, mut samples) = (0usize, 0usize, 0usize);
+        // The famished by situation: [employed, at work, at home, pantry empty, child/retiree, no home].
+        let mut fam = [0usize; 6];
         let mut since: BTreeMap<nd_sim::CitizenId, u64> = BTreeMap::new();
         let mut commutes: Vec<u64> = Vec::new();
         loop {
@@ -70,6 +72,14 @@ fn main() {
                 let (due, inn, kinds, why) = attendance(&w);
                 samples += 1;
                 hungry_sum += w.citizens.values().filter(|c| c.satiety < 0.25).count();
+                for c in w.citizens.values().filter(|c| c.satiety < 0.25) {
+                    fam[0] += c.work.is_some() as usize;
+                    fam[1] += (c.work.is_some() && c.inside == c.work) as usize;
+                    fam[2] += (c.home.is_some() && c.inside == c.home) as usize;
+                    fam[3] += (c.groceries < 1.0) as usize;
+                    fam[4] += (c.stage() != nd_sim::LifeStage::Adult) as usize;
+                    fam[5] += c.home.is_none() as usize;
+                }
                 exhausted_sum += w.citizens.values().filter(|c| matches!(c.activity, Activity::Working) && c.wakefulness < EXHAUSTED).count();
                 day_due += due;
                 day_in += inn;
@@ -121,6 +131,8 @@ fn main() {
             t0.elapsed().as_secs_f32()
         );
         println!("  people famished (satiety < 0.25) mean {:.0}, exhausted at work mean {:.0}, hunger days today {}", hungry_sum as f32 / samples.max(1) as f32, exhausted_sum as f32 / samples.max(1) as f32, w.citizens.values().filter(|c| c.satiety < 0.25).count());
+        let n = hungry_sum.max(1) as f32 / 100.0;
+        println!("  the famished: employed {:.0}%, at work {:.0}%, at home {:.0}%, pantry empty {:.0}%, child/retiree {:.0}%, no home {:.0}%", fam[0] as f32 / n, fam[1] as f32 / n, fam[2] as f32 / n, fam[3] as f32 / n, fam[4] as f32 / n, fam[5] as f32 / n);
         commutes.sort_unstable();
         let q = |f: f32| commutes.get(((commutes.len() as f32 * f) as usize).min(commutes.len().saturating_sub(1))).copied().unwrap_or(0);
         println!("  commutes to work arrived {}: median {} min, p75 {}, p90 {}, p99 {}; still under way {}", commutes.len(), q(0.5), q(0.75), q(0.9), q(0.99), since.len());
