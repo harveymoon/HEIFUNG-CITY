@@ -25,6 +25,11 @@ fn main() {
         w.drain_events();
     }
     let mut books: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
+    // Incidents by kind, out-of-town calls and their fees, summed by day.
+    let (mut incidents, mut ext_calls, mut ext_fees) = ([0u32; 3], 0u32, 0f64);
+    // Hungry people (satiety under 0.35), summed at each hour, and food trips.
+    let (mut hungry_hours, mut grocery_trips) = (0u64, 0u64);
+    let (coll0, crash0) = (w.peds.collisions_total, w.driving.crashes_total);
     let (pop0, cash0) = (w.citizens.len(), w.economy.treasury);
     println!("{src} (perturb {perturb}): day {} {:02}:00, people {pop0}, treasury {cash0:.0}, bike owners {}, bike parking {}", w.clock.day() + 1, w.clock.hour(), w.citizens.values().filter(|c| c.owns_bike).count(), if off { "OFF" } else { "on" });
     let mut total = [0u64; 16];
@@ -34,6 +39,12 @@ fn main() {
     let t0 = std::time::Instant::now();
     while w.clock.tick < end {
         if w.clock.minute_of_day() == 1439 {
+            let st = &w.services.stats;
+            for (k, kind) in nd_sim::services::IncidentKind::ALL.iter().enumerate() {
+                incidents[k] += st.incidents_today[kind.index()];
+            }
+            ext_calls += st.out_of_town_calls_today;
+            ext_fees += st.out_of_town_fees_today as f64;
             let d = w.vehicles.bikes.today;
             day.parked += d.parked;
             day.walked += d.walked;
@@ -47,6 +58,12 @@ fn main() {
             for (f, x) in w.economy.ledger.yesterday_sorted() {
                 *books.entry(f.label().to_string()).or_default() += x as f64;
             }
+        }
+        if w.clock.minute_of_day() % 60 == 0 {
+            hungry_hours += w.citizens.values().filter(|c| c.satiety < 0.35).count() as u64;
+        }
+        if w.clock.minute_of_day() == 1439 {
+            grocery_trips += w.economy.market.food.today.bought as u64;
         }
         let now = w.vehicles.stats.trips_today;
         for i in 0..now.len().min(16) {
@@ -75,6 +92,7 @@ fn main() {
     for (k, n, c, u) in bp.by_kind() {
         println!("    {:<16} racks {n:>5} places {c:>6} used {u:>5}", k.key());
     }
+    println!("  incidents (fire, crime, medical) {incidents:?}; out-of-town calls {ext_calls}, fees {ext_fees:.0}; pedestrians hit {}, crashes {}; hungry people (hourly mean) {:.0}; groceries bought {grocery_trips}", w.peds.collisions_total - coll0, w.driving.crashes_total - crash0, hungry_hours as f64 / hours as f64);
     let mut b: Vec<(String, f64)> = books.into_iter().collect();
     b.sort_by(|x, y| y.1.abs().total_cmp(&x.1.abs()));
     println!("  books (closed days, sum): {}", b.iter().map(|(k, v)| format!("{k} {v:.0}")).collect::<Vec<_>>().join("; "));

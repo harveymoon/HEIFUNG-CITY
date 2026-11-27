@@ -155,7 +155,9 @@ impl World {
                 return;
             }
         }
-        let q = TripQuery { from: walk_from, to: entrance, target, purpose, allow_transit: allow_bus, allow_car, allow_bike: !seated };
+        // [bike-parking] Off a bench to a bike left at the park gate: ridden
+        // home (it was left behind in the park, and the bike trips with it).
+        let q = TripQuery { from: walk_from, to: entrance, target, purpose, allow_transit: allow_bus, allow_car, allow_bike: !seated || self.bike_waiting_here(id, walk_from) };
         let ranked = self.choose_mode(id, &q);
         // [taxis] A trip that would have gone by cab had one been in reach
         // is the demand a taxi company opens on.

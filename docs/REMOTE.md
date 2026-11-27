@@ -2897,7 +2897,8 @@ Every owned bike is somewhere (Harvey 2026-11-26: "where do people put their bik
 building's bike room; the default, also for older saves), with its rider (ridden, wheeled, or on a bus's
 front rack), locked at a rack, or locked to a pole when no rack within 160 m of the door had room. A rider
 can only take the bike where it is: from home, or within 350 m of where it was left; a bike left away from
-home (at the station this morning, at work) is ridden on from there even for a short hop. Bike and ride:
+home (at the station this morning, at work, at a park's gate) is ridden on from there even for a short hop,
+also off a park bench, and its owner does not take a lift home and leave it there. Bike and ride:
 for a stop or station over 200 m away, a rider may ride there, lock the bike at its rack and take the
 bus, train or metro; the bike waits for the way back. A bike away from home three days is fetched home at
 midnight, and one left in town (not at a stop or station) comes home with an owner who is home for the
@@ -2908,7 +2909,9 @@ its staff (offices, works, schools, civic; 6-80 places by jobs), Sheffield loops
 strip in front of shops and cafes (6 places a group, two groups on a front over 16 m) and at street
 corners by the shops (6), a rack behind every bus stop (8, 4 more for each further line that calls, up to
 20), metro entrances (40), cable stations (12), rail stations (40; Central Station 90), and the public bike
-parks. A rider reaches home "from home" within 150 m of its door.
+parks. A rider reaches home "from home" within 150 m of its door. Street racks (loops, corners, bus stops) stand clear of footbridge stairs and
+bus stops: one in the way slides along the kerb up to 7.5 m, or is left out. Station and metro
+forecourts no longer draw decorative racks in their meshes; their racks are these.
 
 - `place` takes `bike_park` (open racks; also `bike_racks`, `bike_park_small`) and `bike_shelter` (a
   covered shelter; also `bike_park_large`, `covered_bike_park`, `bike_station`). It goes on any lot (park
