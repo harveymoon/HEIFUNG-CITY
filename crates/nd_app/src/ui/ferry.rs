@@ -82,7 +82,8 @@ pub fn dock_routes(ui: &mut egui::Ui, w: &World, id: BuildingId) {
             ui.painter().rect_filled(r.shrink(2.0), 3.0, col);
             let to = match i.end {
                 LineEnd::Town(_) => format!("{} (off the map)", i.end_name),
-                LineEnd::Elsewhere => "to the open sea".to_string(),
+                // [r19-qa2] The button adds the "to" ("to to the open sea").
+                LineEnd::Elsewhere => "the open sea".to_string(),
                 LineEnd::Terminal(_) => i.end_name.clone(),
             };
             let link = ui.add(egui::Button::new(egui::RichText::new(format!("to {to}")).color(col).strong()).frame(false)).on_hover_text("Fly the camera to the far end of this route");
