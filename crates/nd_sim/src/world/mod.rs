@@ -401,6 +401,8 @@ mod events_tests;
 mod economy_tests;
 #[cfg(test)]
 mod ledger_tests;
+#[cfg(test)]
+mod wander_kerb_tests;
 
 use crate::buildings::{Building, BuildingId, Construction, Tier};
 use crate::citizens::{Activity, Citizen, CitizenId, Household, HouseholdId, Purpose};
