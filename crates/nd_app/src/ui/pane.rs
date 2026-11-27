@@ -546,9 +546,19 @@ impl Series {
 
 /// A small rounded tag in a colour: the inspector's header (zone, business,
 /// district) and a train's kind.
+///
+/// [r19-qa2] A tag never wraps inside itself: in a wrapping row one that
+/// does not fit what is left of the line starts the next line (a long
+/// district name at the end of the header was squeezed to a column of
+/// single letters).
 pub fn tag(ui: &mut egui::Ui, text: &str, col: Color32) {
+    let galley = egui::WidgetText::from(egui::RichText::new(text).color(col).strong()).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
+    let need = galley.size().x + 14.0;
+    if ui.layout().main_wrap && need > ui.available_size_before_wrap().x && ui.cursor().min.x > ui.max_rect().min.x + 1.0 {
+        ui.end_row();
+    }
     egui::Frame::new().fill(col.gamma_multiply(0.22)).stroke(Stroke::new(1.0, col.gamma_multiply(0.8))).corner_radius(4.0).inner_margin(egui::Margin::symmetric(6, 1)).show(ui, |ui| {
-        ui.label(egui::RichText::new(text).color(col).strong());
+        ui.add(egui::Label::new(galley).wrap_mode(egui::TextWrapMode::Extend));
     });
 }
 

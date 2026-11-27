@@ -72,21 +72,27 @@ impl World {
             let [a, b] = facility.road_line();
             self.add_gesture(Gesture::Road { points: vec![a, b], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None });
         }
-        if self.project.is_some() {
-            self.implement();
+        // [r19-qa2] Why the stubs' works were refused, if they were: that
+        // is the reason given (was "the facility lost its lot").
+        let refused = if self.project.is_some() {
+            self.try_implement().err()
         } else {
             self.rebuild_from_master();
-        }
+            None
+        };
         self.project = had_project;
         // [w1-roads] One that cannot stand after all is taken back, not left
         // as a building-less facility blocking the ground (and every later
         // station near it as "too close").
-        let built = self.facilities[fid].lot.ok_or_else(|| "the facility lost its lot".to_string()).and_then(|lot_id| self.attach_rail_building(lot_id, kind));
+        let built = self.facilities[fid].lot.ok_or_else(|| refused.map_or_else(|| "the facility lost its lot".to_string(), |why| format!("its street or rail stub cannot be laid: {why}"))).and_then(|lot_id| self.attach_rail_building(lot_id, kind));
         let id = match built {
             Ok(id) => id,
             Err(e) => {
                 self.facilities.remove(fid);
                 self.rebuild_from_master();
+                // [r19-qa2] Nothing was built: the price goes back (it
+                // was kept, 25,000 a refused station on Harvey's save).
+                self.economy.credit_item(Flow::Construction, cost, Item::Named(kind.label().to_string()));
                 return Err(e);
             }
         };
@@ -244,10 +250,13 @@ impl World {
         let (jobs, length) = (kind.jobs(), kind.platform_length());
         let link = RailLink::beside(&self.roads, &lot.polygon, lot.center, lot.front_edge, kind, length).ok_or("the track stub did not get laid")?;
         let name = match kind {
-            RailFacility::Station => format!("{} Station", names::building_name(&mut self.rng, LandUse::Civic).split(' ').next().unwrap_or("Central")),
+            RailFacility::Station => format!("{} Station", station_word(names::building_name(&mut self.rng, LandUse::Civic).split(' ').next().unwrap_or("Central"))),
             RailFacility::FreightYard => format!("Yard {}", self.rng.random_range(1..30)),
             RailFacility::Central => "Central Station".to_string(),
         };
+        // [r19-qa2] Two stations of one name ("Ministry Station" twice on
+        // Harvey's save): the second gets a number (no new rng draws).
+        let name = if kind == RailFacility::Central { name } else { (1..).map(|n| if n == 1 { name.clone() } else { format!("{name} {n}") }).find(|n| !self.buildings.values().any(|b| b.rail.is_some() && &b.name == n)).unwrap_or(name) };
         let parking = match kind {
             RailFacility::Station => 12,
             RailFacility::FreightYard => 4,
@@ -934,5 +943,41 @@ impl World {
     pub(super) fn still_waiting(&self, pred: impl Fn(&TransitTrip) -> bool) -> usize {
         let Some((_, v)) = self.waiting_cache.as_ref().filter(|(t, _)| *t == self.clock.tick) else { return 0 };
         v.iter().filter(|&&id| self.citizens.get(id).is_some_and(|c| matches!(c.activity, Activity::Waiting { .. }) && c.transit.as_ref().is_some_and(&pred))).count()
+    }
+}
+
+/// [r19-qa2] The first word of a civic name, for a railway station's
+/// name: "Fire" became "Fire Station", which reads as the fire service's.
+fn station_word(word: &str) -> &str {
+    match word {
+        "Fire" => "Beacon",
+        w => w,
+    }
+}
+
+#[cfg(test)]
+mod station_name_tests {
+    #[test]
+    fn no_railway_station_is_called_fire_station() {
+        assert_eq!(super::station_word("Fire"), "Beacon");
+        assert_eq!(super::station_word("Library"), "Library");
+    }
+
+    /// [r19-qa2] Stations placed one after another never share a name.
+    #[test]
+    fn stations_never_share_a_name() {
+        let mut w = crate::World::new(crate::WorldConfig::test_town());
+        w.economy.treasury = 2_000_000.0;
+        let mut names = Vec::new();
+        for i in 0..8 {
+            if let Ok(id) = w.place_rail_facility(crate::rail::RailFacility::Station, crate::Vec2::new(-1400.0 + i as f32 * 300.0, -462.0)) {
+                names.push(w.buildings[id].name.clone());
+            }
+        }
+        assert!(names.len() >= 4, "stations placed: {names:?}");
+        let mut sorted = names.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), names.len(), "{names:?}");
     }
 }

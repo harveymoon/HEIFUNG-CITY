@@ -34,7 +34,11 @@ pub fn lines(ui: &mut egui::Ui, w: &World, id: BuildingId) {
             }
         }
         hint(ui, &format!("today: {} bather-hours, {} at most at once · yesterday: {}", s.visits_today, s.peak_today, s.visits_yesterday));
-        hint(ui, BEACH_RULE);
+        // [r19-qa2] How a beach is built, only while it is being built
+        // (an open beach repeated it under its figures).
+        if b.construction.is_some() {
+            hint(ui, BEACH_RULE);
+        }
         return;
     }
     // [r19-beach] (BF2) A building standing (or going up) on ground since

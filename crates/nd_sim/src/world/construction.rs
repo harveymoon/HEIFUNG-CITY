@@ -186,6 +186,12 @@ impl World {
         [s.a, s.b].into_iter().any(|n| self.drive_component(n).is_some_and(|c| nets.contains(&c)))
     }
 
+    /// [r19-qa2] Whether builders' trucks can drive to `bid`'s plot now
+    /// from the city's way in (what holds a site "builders can't reach").
+    pub fn builders_can_reach(&self, bid: BuildingId) -> bool {
+        self.builders_reach(bid, &self.supply_networks())
+    }
+
     /// [r2-traffic] Building sites held up because no truck can get to
     /// them: the site, its plot's centre and why (for the marks on the map).
     pub fn blocked_sites(&self) -> Vec<(BuildingId, Vec2, SiteBlock)> {

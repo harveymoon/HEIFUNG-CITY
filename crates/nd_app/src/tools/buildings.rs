@@ -104,7 +104,7 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
                     // [clarity] Solar and wind are sized to their lot;
                     // [plant-groups] the price is what was paid.
                     let paid = before - sim.world.economy.treasury;
-                    match sim.world.buildings.get(id).filter(|b| b.plant.is_some()) {
+                    let note = match sim.world.buildings.get(id).filter(|b| b.plant.is_some()) {
                         // [dams] (H1) A hydro plant: now its wall.
                         Some(b) if b.plant == Some(nd_sim::PowerPlantKind::Hydro) => {
                             let s = format!("{} built for {:.0}. Now its dam: click the bank by the plant, then the far bank (Esc: later).", b.name, paid);
@@ -129,7 +129,9 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
                         // [airport] Its forecourt road needs joining to the city.
                         None if sim.world.airports.by_building(id).is_some_and(|(_, a)| !a.road_connected) => format!("{} built for {:.0}. Not connected to the road network yet: draw a road to its forecourt road.", what.label(), paid),
                         None => format!("{} built for {:.0}; {:.0}/day to run.", what.label(), paid, what.upkeep()),
-                    }
+                    };
+                    // [r19-qa2] A site, not built yet ([r19-civic]).
+                    site_note(&sim.world, id, note)
                 }
                 Err(e) => format!("Cannot build: {e}."),
             };
@@ -352,4 +354,16 @@ fn airport_plan(w: &nd_sim::World, size: nd_sim::airport::AirportSize, p: SVec2)
     let r = w.plan_airport(size, p, None);
     *cache = Some((key, r.clone()));
     r
+}
+
+/// [r19-qa2] A placed city building starts as a building site
+/// ([r19-civic]): its status says so, not "built".
+pub(crate) fn site_note(world: &nd_sim::World, id: nd_sim::BuildingId, note: String) -> String {
+    match world.buildings.get(id).and_then(|b| b.construction.as_ref()) {
+        Some(c) => {
+            let held = if world.builders_can_reach(id) { "" } else { " But builders can't reach it: its street is cut off from the city's roads (connectivity layer), so the site waits." };
+            format!("{} Opens in about {:.1} days of work (Rush in the inspector).{held}", note.replacen(" built", " ordered, now a building site", 1), c.days)
+        }
+        None => note,
+    }
 }
