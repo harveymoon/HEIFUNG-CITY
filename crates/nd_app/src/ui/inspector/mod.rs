@@ -52,10 +52,14 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: egui::Rect) {
         // [r19-ui2] (UI-03) Sized to its card, as the person pane is: the
         // window's own vscroll opened it ~400 pt tall with most of a
         // building's card behind the bar. The scroll is inside now, as tall
-        // as the map allows.
+        // as the map allows (a short card keeps a short window).
         .resizable(false)
         .show(ctx, |ui| {
-            egui::ScrollArea::vertical().id_salt("inspector_scroll").max_height((content.height() - 80.0).max(200.0)).show(ui, |ui| {
+            // The window grows with its content only up to the room it has
+            // (its first ~400 pt): `min_scrolled_height` lets a long card
+            // take the map's height before it scrolls.
+            let tall = (content.height() - 80.0).max(200.0);
+            egui::ScrollArea::vertical().id_salt("inspector_scroll").max_height(tall).min_scrolled_height(tall).show(ui, |ui| {
                 show(ui, p.sim, p.selection, p.assets);
                 // [parks] (D5) A park: how kept, a clean-up, leave it wild.
                 if let Selection::Building(id) = *p.selection {
