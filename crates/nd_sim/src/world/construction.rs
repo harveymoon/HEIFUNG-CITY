@@ -406,6 +406,11 @@ impl World {
         }
         b.built_tick = tick;
         let name = b.name.clone();
+        // [r19-civic] A city structure opens with the staff and car park it
+        // was placed with.
+        if let Some(plan) = site.civic {
+            self.civic_site_opened(bid, plan, car_access);
+        }
         // [r14-builders] The builder's books, and its crew step out.
         self.site_finished(bid, &site);
         for cid in crew {
@@ -996,8 +1001,9 @@ mod tests {
     }
 
     #[test]
-    fn a_civic_take_over_works_at_once_and_shows_the_clearing_first() {
+    fn a_civic_take_over_shows_the_clearing_then_its_own_building_site() {
         let mut w = town();
+        w.config.civic_sites = true;
         w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
         w.add_zone(square(10.0, 10.0, 190.0), LandUse::Industrial);
         let lot = w.lots.iter().filter(|(_, l)| l.usable() && l.land_use == LandUse::Industrial && l.area() >= transit::DEPOT_MIN_AREA).map(|(id, _)| id).next().expect("a big lot");
@@ -1014,11 +1020,17 @@ mod tests {
         }
         let d = w.buildings[depot].demolition.clone().expect("the depot inherits the clearing");
         assert!(w.buildings[depot].depot && !d.clear_lot && d.floors == old_floors, "what is shown coming down is the old works");
-        assert!(w.buildings[depot].construction.is_none(), "a civic structure works from the start");
+        // [r19-civic] It goes up as a building site once the works is cleared
+        // (Harvey: "buildings we want also need to take time to build").
+        assert!(w.buildings[depot].construction.as_ref().is_some_and(|c| c.civic.is_some() && c.progress == 0.0), "a building site waits for the clearing");
+        assert!(!w.buildings[depot].working_depot(), "no buses from a site");
         assert_eq!(w.lots[lot].building, Some(depot));
         run_until(&mut w, 4 * 1440, |w| w.buildings[depot].demolition.is_none());
         let b = &w.buildings[depot];
-        assert!(b.demolition.is_none() && b.depot && b.jobs == transit::DEPOT_JOBS, "cleared, and the depot stands as placed");
+        assert!(b.demolition.is_none() && b.depot && b.construction.is_some(), "cleared, then the depot's own site");
+        run_until(&mut w, 20 * 1440, |w| w.buildings[depot].construction.is_none());
+        let b = &w.buildings[depot];
+        assert!(b.construction.is_none() && b.jobs == transit::DEPOT_JOBS && b.working_depot(), "built, and the depot works as placed");
     }
 
     #[test]

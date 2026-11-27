@@ -81,4 +81,6 @@ pub fn demo_district(world: &mut World) {
         }
         world.set_route_buses(line, 2);
     }
+    // [r19-civic] The demo district starts with its own buildings standing.
+    world.open_civic_sites();
 }

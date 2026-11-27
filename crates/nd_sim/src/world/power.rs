@@ -99,6 +99,8 @@ impl World {
             b.plant = Some(kind);
             b.plant_scale = kind.sized_when_built().then_some(scale);
         });
+        // [r19-civic] It goes up as a building site first.
+        self.start_civic_site(id);
         self.clear_for_light_works(id, kind.merges_with_neighbours());
         // [r17-goods] A nuclear plant waits for its fuel convoy.
         if kind == PowerPlantKind::Nuclear {
@@ -120,6 +122,8 @@ impl World {
         self.economy.debit_item(Flow::Construction, kind.build_cost(), Item::Named(kind.label().to_string()));
         let name = format!("{} {}", ["Ampere Cell", "Volta Bank", "Gridvault"][kind as usize], self.rng.random_range(1..9));
         let id = self.place_special(lot_id, name, kind.jobs(), 0, |b| b.battery = Some(Battery::new(kind)));
+        // [r19-civic] It goes up as a building site first.
+        self.start_civic_site(id);
         self.clear_for_light_works(id, true);
         self.refresh_power();
         Ok(id)

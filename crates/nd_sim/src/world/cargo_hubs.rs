@@ -31,6 +31,8 @@ impl World {
             b.business = Some(Business::new(BusinessKind::CargoHub, hub::HUB_JOBS));
         });
         self.cargo_hubs.hubs.insert(id, HubState::default());
+        // [r19-civic] It goes up as a building site first.
+        self.start_civic_site(id);
         Ok(id)
     }
 

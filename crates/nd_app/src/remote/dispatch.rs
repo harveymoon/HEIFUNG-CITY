@@ -340,6 +340,13 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("radius", "m, default 60"),
         ("note", "dev: [r5-hillside] every empty zoned lot whose centre is in the circle gets its building now, finished (test scenes)"),
     ] },
+    Cmd { name: "rush_site", aliases: &[], effect: Game, run: dev::rush_site, help: &[
+        ("building", "one of the city's own buildings still under construction"),
+        ("note", "[r19-civic] open it now for a quarter of its price still to build, paid from the treasury. Reply `paid`, `treasury`"),
+    ] },
+    Cmd { name: "open_city_sites", aliases: &[], effect: Dev, run: dev::open_city_sites, help: &[
+        ("note", "dev: [r19-civic] every city building still under construction opens now, free (test scenes). Reply `opened`"),
+    ] },
     Cmd { name: "grant", aliases: &[], effect: Dev, run: dev::grant, help: &[
         ("amount", "money added to the treasury (dev), default 100000"),
     ] },

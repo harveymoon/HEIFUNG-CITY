@@ -26,6 +26,11 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
             }
         }
     }
+    // [r19-civic] A rush clicked last frame: the site opens now.
+    let rush_id = egui::Id::new(("inspector_rush", sim.generation, id));
+    if ui.ctx().data_mut(|d| d.remove_temp::<bool>(rush_id)).unwrap_or(false) {
+        let _ = sim.world.rush_civic_site(id);
+    }
     let w = &sim.world;
     let b = &w.buildings[id];
     // ── Header ──
@@ -186,6 +191,18 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
             ui.label(egui::RichText::new(format!("Planned: {} floor{}, about {:.0} m high when finished", n.floors, crate::ui::fmt::s(n.floors), n.height_m)).strong().color(egui::Color32::from_rgb(120, 220, 245)));
         }
         ui.label(egui::RichText::new(format!("{} of {} deliveries in  ·  {:.1} days of work in all  ·  site crew {}/{}  ·  will have {} homes and {} jobs", c.deliveries, nd_sim::Construction::DELIVERIES, c.days, b.workers.len(), b.jobs, homes, jobs)).small());
+        // [r19-civic] One of the city's own: it works once it opens; a rush
+        // opens it now for a share of its price.
+        if c.civic.is_some() {
+            ui.label(egui::RichText::new("The city's own building: no service, power, staff or transit until it opens. Paid for when placed; the builder is paid out of that.").small().color(egui::Color32::from_rgb(120, 220, 245)));
+            if let Some(price) = w.rush_price(id) {
+                let afford = w.economy.treasury >= price;
+                let rush = ui.add_enabled(afford, egui::Button::new(format!("Rush: open it now for {price:.0}"))).on_hover_text("Double shifts and materials by courier: the site opens at once, paid from the treasury.");
+                if rush.clicked() {
+                    ui.ctx().data_mut(|d| d.insert_temp(rush_id, true));
+                }
+            }
+        }
         // [r14-builders] Who is building it ([r16-docs] above the long
         // materials table, so it shows at the default inspector height).
         if let Some(yard) = builders::site_builder(ui, w, id) {

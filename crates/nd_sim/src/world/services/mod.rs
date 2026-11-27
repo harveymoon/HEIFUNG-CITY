@@ -341,7 +341,7 @@ impl World {
         self.repair_civic();
         // [r18-eboats] The emergency boats' upkeep.
         self.daily_station_boats();
-        let sites: Vec<(BuildingId, f32)> = self.buildings.iter().filter_map(|(id, b)| b.service.map(|s| (id, s.kind.upkeep_per_day(s.tier)))).collect();
+        let sites: Vec<(BuildingId, f32)> = self.buildings.iter().filter(|(_, b)| !b.is_civic_site()).filter_map(|(id, b)| b.service.map(|s| (id, s.kind.upkeep_per_day(s.tier)))).collect();
         let upkeep: f32 = sites.iter().map(|(_, x)| x).sum();
         for (id, x) in sites {
             self.economy.debit_item(Flow::ServiceUpkeep, x, Item::Building(id));

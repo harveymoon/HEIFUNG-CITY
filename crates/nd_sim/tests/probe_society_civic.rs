@@ -30,6 +30,8 @@ fn civic_structures_never_decay_or_burn_down_and_fire_damage_is_repaired() {
     let mut minds = RuleBasedMind::default();
     let police = place(&mut w, ServiceKind::Police, Tier::Low, &[LandUse::Civic, LandUse::Commercial]);
     let health = place(&mut w, ServiceKind::Health, Tier::Mid, &[LandUse::Civic, LandUse::Commercial]);
+    // [r19-civic] Built at once (they go up as sites first).
+    w.open_civic_sites();
     let plant = w.buildings.iter().find(|(_, b)| b.plant.is_some()).map(|(id, _)| id);
     let stations = [("police (low)", police), ("hospital (mid)", health)];
     let start: Vec<f32> = stations.iter().map(|(_, b)| w.buildings[*b].condition).collect();
