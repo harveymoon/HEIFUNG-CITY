@@ -510,6 +510,9 @@ struct State {
     /// The options column's width, set by dragging the divider left of it
     /// (`None`: `INFO_WIDTH`).
     info_w: Option<f32>,
+    /// [r19-buildsearch] What is typed in the search box: while it holds a
+    /// word the grid shows the matches from every section.
+    query: String,
 }
 
 fn state_id() -> egui::Id {
@@ -533,6 +536,45 @@ pub fn show_sub(ctx: &egui::Context, cat: Cat, sub: Option<&'static str>) {
     st.sub = sub;
     ctx.data_mut(|d| d.insert_temp(state_id(), st));
     set_open(ctx, true);
+}
+
+/// [r19-buildsearch] Type into the search box (the remote API's `tool
+/// {build_search}`); opens the window.
+pub fn set_search(ctx: &egui::Context, q: &str) {
+    let mut st: State = ctx.data(|d| d.get_temp(state_id())).unwrap_or_default();
+    st.query = q.to_string();
+    ctx.data_mut(|d| d.insert_temp(state_id(), st));
+    set_open(ctx, true);
+}
+
+/// What the search box holds ("" when the window is closed).
+pub fn search_text(ctx: &egui::Context) -> String {
+    if !is_open(ctx) {
+        return String::new();
+    }
+    ctx.data(|d| d.get_temp::<State>(state_id())).map(|s| s.query).unwrap_or_default()
+}
+
+fn search_id() -> egui::Id {
+    egui::Id::new("build_search")
+}
+
+/// Esc, and Ctrl+F or / (the keys that focus the search box), this frame.
+fn search_keys(ctx: &egui::Context) -> (bool, bool) {
+    ctx.input(|i| (i.key_pressed(egui::Key::Escape), (i.modifiers.command_only() && i.key_pressed(egui::Key::F)) || (i.modifiers.is_none() && i.key_pressed(egui::Key::Slash))))
+}
+
+/// Keys the search box takes this frame, so the game's hotkeys stand down
+/// (read with the other input flags, before the tools run): Ctrl+F or /
+/// that focus it, and Esc while it holds a search (Esc clears it; the next
+/// Esc does what it always does). Typing into it is covered already: a
+/// focused text field holds `keyboard_captured`.
+pub fn search_takes_keys(ctx: &egui::Context) -> bool {
+    if !is_open(ctx) {
+        return false;
+    }
+    let (esc, focus_key) = search_keys(ctx);
+    (esc && !search_text(ctx).trim().is_empty()) || (focus_key && !ctx.text_edit_focused())
 }
 
 /// The section the window shows (for `status`).
@@ -596,6 +638,35 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: Rect) {
         .min_size(egui::vec2(560.0, 260.0))
         .show(ctx, |ui| {
             keep = pane::title_bar(ui, "Build", None);
+            // [r19-buildsearch] The search box, over all three columns.
+            let (esc, focus_key) = search_keys(ui.ctx());
+            let focus_key = focus_key && !ui.ctx().text_edit_focused();
+            let mut pick_top = false;
+            ui.horizontal(|ui| {
+                let field = egui::TextEdit::singleline(&mut st.query).id(search_id()).hint_text("Search everything: a name, a kind or a use (Ctrl+F or /)").desired_width((ui.available_width() - 40.0).clamp(160.0, 520.0));
+                let r = ui.add(field);
+                // Enter picks the best match, as a click on it would.
+                if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    pick_top = true;
+                }
+                // Focused after the field is drawn, so the / is not typed in.
+                if focus_key {
+                    r.request_focus();
+                }
+                if !st.query.is_empty() && ui.small_button("x").on_hover_text("Clear the search (Esc)").clicked() {
+                    st.query.clear();
+                }
+            });
+            // Esc clears a search (focused or not); with none, Esc is the game's.
+            if esc && !st.query.trim().is_empty() {
+                st.query.clear();
+            }
+            if pick_top {
+                if let Some(top) = super::build_search::search(&st.query).into_iter().find(|h| item_free(p, h.item)) {
+                    activate(top.item, p.tools);
+                }
+            }
+            ui.add_space(4.0);
             // Three columns in fixed rectangles, so a wide slider or a long
             // hint in the options never widens the window.
             let full = ui.available_rect_before_wrap();
@@ -629,7 +700,7 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: Rect) {
                 });
             };
             column(ui, tree_r, "build_tree", &mut |ui| tree(ui, &mut st));
-            column(ui, grid_r, "build_grid", &mut |ui| hovered = grid(ui, p, &st));
+            column(ui, grid_r, "build_grid", &mut |ui| hovered = if st.query.trim().is_empty() { grid(ui, p, &st) } else { results(ui, p, &st.query) });
             column(ui, info_r, "build_info", &mut |ui| {
                 // Sliders fit the column (their label beside them).
                 ui.spacing_mut().slider_width = (info_r.width() - 150.0).clamp(80.0, 260.0);
@@ -715,6 +786,7 @@ fn tree(ui: &mut egui::Ui, st: &mut State) {
         if ui.add(main).clicked() {
             st.cat = Some(cat);
             st.sub = None;
+            st.query.clear();
         }
         if on {
             let groups = groups(cat);
@@ -725,6 +797,7 @@ fn tree(ui: &mut egui::Ui, st: &mut State) {
                         let sub = egui::Button::selectable(st.sub == Some(g.name), egui::RichText::new(g.name).small()).right_text("").min_size(egui::vec2(TREE_WIDTH - 14.0 - SUB_INDENT, 22.0));
                         if ui.add(sub).clicked() {
                             st.sub = if st.sub == Some(g.name) { None } else { Some(g.name) };
+                            st.query.clear();
                         }
                     });
                 }
@@ -756,8 +829,8 @@ fn grid(ui: &mut egui::Ui, p: &mut UiCtx, st: &State) -> Option<Item> {
                     let on = current.is_some_and(|c| c.same(item));
                     // [K16] A one-per-city attraction already built: greyed,
                     // not pickable, its name on hover.
-                    let taken = item.placeable().and_then(|pl| p.sim.world.landmark_taken(pl)).and_then(|b| p.sim.world.buildings.get(b)).map(|b| b.name.clone());
-                    let resp = ui.add_enabled_ui(taken.is_none(), |ui| tile(ui, p, item, on)).inner;
+                    let taken = taken_by(p, item);
+                    let resp = ui.add_enabled_ui(taken.is_none(), |ui| tile(ui, p, item, on, None)).inner;
                     let resp = match &taken {
                         Some(name) => resp.on_disabled_hover_text(format!("One per city: {name} is already built.")),
                         None => resp,
@@ -779,8 +852,65 @@ fn grid(ui: &mut egui::Ui, p: &mut UiCtx, st: &State) -> Option<Item> {
     hovered
 }
 
-/// One tile: the thumbnail (or icon) and the name with its price.
-fn tile(ui: &mut egui::Ui, p: &UiCtx, item: Item, on: bool) -> egui::Response {
+/// [K16] The one-per-city attraction of this kind already built, by name.
+fn taken_by(p: &UiCtx, item: Item) -> Option<String> {
+    item.placeable().and_then(|pl| p.sim.world.landmark_taken(pl)).and_then(|b| p.sim.world.buildings.get(b)).map(|b| b.name.clone())
+}
+
+fn item_free(p: &UiCtx, item: Item) -> bool {
+    taken_by(p, item).is_none()
+}
+
+/// [r19-buildsearch] The search's matches from every section, best first,
+/// as the same tiles with their section as a tag. Returns the hovered item.
+fn results(ui: &mut egui::Ui, p: &mut UiCtx, query: &str) -> Option<Item> {
+    let hits = super::build_search::search(query);
+    if hits.is_empty() {
+        section(ui, "NO MATCHES");
+        hint(ui, "Nothing to build goes by that name. Try a kind or a use: power, bus, school, park, ferry.");
+        return None;
+    }
+    let top = hits.iter().find(|h| item_free(p, h.item)).map(|h| h.item);
+    let head = match top {
+        Some(t) => format!("{} MATCH{} · ENTER PICKS {}", hits.len(), if hits.len() == 1 { "" } else { "ES" }, t.label().to_uppercase()),
+        None => format!("{} MATCHES", hits.len()),
+    };
+    section(ui, &head);
+    let current = current_item(p.tools);
+    let mut hovered = None;
+    let mut picked = None;
+    let gap = 6.0;
+    let per_row = (((ui.available_width() + gap) / (TILE.x + gap)).floor() as usize).max(1);
+    for row in hits.chunks(per_row) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+            for h in row {
+                let on = current.is_some_and(|c| c.same(h.item));
+                let taken = taken_by(p, h.item);
+                let resp = ui.add_enabled_ui(taken.is_none(), |ui| tile(ui, p, h.item, on, Some(h.cat.label()))).inner;
+                let resp = match &taken {
+                    Some(name) => resp.on_disabled_hover_text(format!("One per city: {name} is already built.")),
+                    None => resp.on_hover_text(format!("{} > {}", h.cat.label(), h.group)),
+                };
+                if resp.hovered() {
+                    hovered = Some(h.item);
+                }
+                if resp.clicked() && taken.is_none() {
+                    picked = Some(h.item);
+                }
+            }
+        });
+        ui.add_space(gap);
+    }
+    if let Some(item) = picked {
+        activate(item, p.tools);
+    }
+    hovered
+}
+
+/// One tile: the thumbnail (or icon) and the name with its price; `tag`
+/// (search results) its section, small, over the thumbnail's top corner.
+fn tile(ui: &mut egui::Ui, p: &UiCtx, item: Item, on: bool, tag: Option<&str>) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(TILE, egui::Sense::click());
     // [K16] Greyed out when disabled (a landmark already built).
     let mut painter = ui.painter_at(rect);
@@ -806,6 +936,13 @@ fn tile(ui: &mut egui::Ui, p: &UiCtx, item: Item, on: bool) -> egui::Response {
             painter.rect_filled(img, 3.0, Color32::from_rgb(14, 16, 26));
             icon(&painter, img.shrink(18.0), item, p, if on { Color32::WHITE } else { GOLD });
         }
+    }
+    if let Some(tag) = tag {
+        let ink = Color32::from_rgb(20, 20, 28);
+        let galley = painter.layout_no_wrap(tag.to_string(), crate::ui::theme::small(), ink);
+        let r = Rect::from_min_size(egui::pos2(rect.left() + 3.0, rect.top() + 3.0), galley.size() + egui::vec2(6.0, 2.0));
+        painter.rect_filled(r, 3.0, GOLD);
+        painter.galley(r.min + egui::vec2(3.0, 1.0), galley, ink);
     }
     let name = item.label();
     // [plant-groups] Solar and wind: price and output per m² of lot.

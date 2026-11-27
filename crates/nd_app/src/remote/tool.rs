@@ -267,7 +267,31 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             "status": msg, "grade_warnings": crate::tools::point_grade_notes(&ctx.sim.world, joint.at),
         });
     }
+    // [r19-buildsearch] `build_search`: the Build window's search, typed
+    // into its box (the window opens); `pick: true` takes the best match as
+    // Enter does (a one-per-city attraction already built is skipped).
+    let mut found = Value::Null;
+    if let Some(q) = opt_str(cmd, "build_search")? {
+        let hits = crate::ui::build_search::search(q);
+        let free = |item: crate::ui::build::Item| item.placeable().and_then(|p| ctx.sim.world.landmark_taken(p)).is_none();
+        let picked = if opt_bool(cmd, "pick")?.unwrap_or(false) { hits.iter().find(|h| free(h.item)).map(|h| h.item) } else { None };
+        if let Some(item) = picked {
+            crate::ui::build::activate(item, t);
+        }
+        ctx.windows.build_search = Some(q.to_string());
+        found = json!({
+            "query": q,
+            "hits": hits.iter().map(|h| json!({
+                "label": h.item.label(), "category": h.cat.key(), "group": h.group, "score": h.score,
+                "building": h.item.placeable().map(placeable_key), "one_per_city_taken": !free(h.item),
+            })).collect::<Vec<_>>(),
+            "picked": picked.map(|i| i.label()),
+        });
+    }
     let mut v = json!({ "tool": tool_state(t) });
+    if !found.is_null() {
+        v["build_search"] = found;
+    }
     if !dragged.is_null() {
         v["edit_drag"] = dragged;
     }

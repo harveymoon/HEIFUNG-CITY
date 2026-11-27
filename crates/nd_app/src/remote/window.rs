@@ -64,6 +64,9 @@ pub struct WindowRequests {
     /// [r8-parks] Type into the View window's search box (`window {name:
     /// view, search}`): what the map shows only, never the world.
     pub view_search: Option<String>,
+    /// [r19-buildsearch] Type into the Build window's search box (`tool
+    /// {build_search}`); opens the window.
+    pub build_search: Option<String>,
 }
 
 /// A tool window by name. The View window was the Land window; its old name
@@ -156,6 +159,9 @@ pub fn apply_window_requests(mut contexts: EguiContexts, mut req: ResMut<WindowR
     let Ok(ctx) = contexts.ctx_mut() else { return };
     if let Some(q) = req.view_search.take() {
         crate::ui::windows::set_view_search(ctx, &q);
+    }
+    if let Some(q) = req.build_search.take() {
+        crate::ui::build::set_search(ctx, &q);
     }
     if let Some(open) = req.new_game.take() {
         crate::ui::newgame::set_open(ctx, open);
