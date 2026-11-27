@@ -951,7 +951,7 @@ fn info(ui: &mut egui::Ui, p: &mut UiCtx, item: Item, hovered: bool) {
         Item::BusLines => {
             let t = &p.sim.world.economy.transit;
             row(ui, "network", format!("{} lines · {} depots for {} buses", p.sim.world.transit.routes.len(), t.depots, t.depot_capacity));
-            hint(ui, help::tool_hint(Tool::Transit));
+            ui.label(egui::RichText::new(help::tool_short(Tool::Transit)).small().weak()).on_hover_text(help::tool_hint(Tool::Transit));
             if t.depots == 0 {
                 hint(ui, "Buses need a depot first: Transit, Buses, Bus depot.");
             }

@@ -59,6 +59,8 @@ impl Default for WalkState {
     }
 }
 
+/// [r19-ui2] The toast shown on getting into a car (taken down on getting out, UI-53).
+const DRIVE_TOAST: &str = "Driving: W/S go and brake, A/D steer, Esc or Tab gets out (all the keys at the top right).";
 const EYE_HEIGHT: f32 = 1.7;
 /// Walk mode moves in real time: a person's stroll and, with Shift, a jog.
 const WALK_SPEED: f32 = 1.5;
@@ -700,7 +702,7 @@ pub(crate) fn control_camera(
     let tilt_k = if settings.invert_tilt { -turn_k } else { turn_k };
     let alt = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
     let shift_held = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    let role = left_drag_role(nav.left_on_map && buttons.pressed(MouseButton::Left), alt, shift_held, tools.tool == crate::tools::Tool::Inspect, settings.left_drag_pan, nav.left_dragging);
+    let role = left_drag_role(nav.left_on_map && buttons.pressed(MouseButton::Left), alt, shift_held && !tools.captures_shift_drag(), tools.tool == crate::tools::Tool::Inspect, settings.left_drag_pan, nav.left_dragging);
     // Walk mode without mouselook: the pointer stays free and a drag turns
     // the head (asked for, or the raw motion is unusable here).
     let drag_look = settings.drag_look || !nav.raw_reliable;
@@ -754,6 +756,10 @@ pub(crate) fn control_camera(
         walk.last_mode = *mode;
         // [r5-drive] Out of the car: the orbit over where it stopped.
         let left_car = if prev == CameraMode::Drive { drive.end(&mut sim) } else { None };
+        // [r19-ui2] (UI-53) Out of the car: the driving keys toast goes too.
+        if prev == CameraMode::Drive {
+            flags.drop_toast(DRIVE_TOAST);
+        }
         match *mode {
             CameraMode::Walk => {
                 // Step onto the pavement nearest the orbit target, facing along the street.
@@ -807,7 +813,7 @@ pub(crate) fn control_camera(
                 match car {
                     Some(_) => {
                         *proj = Projection::Perspective(PerspectiveProjection { fov: DRIVE_FOV, near: 0.1, ..default() });
-                        flags.message = "Driving: W/S go and brake, A/D steer, Esc or Tab gets out (all the keys at the top right).".into();
+                        flags.message = DRIVE_TOAST.into();
                     }
                     None => {
                         flags.message = "No street to drive on here yet: build a road first.".into();
@@ -1025,7 +1031,8 @@ pub(crate) fn control_camera(
 
     // Rotate with the right mouse button (or Alt+left), pan with the
     // middle button, Shift+left or (Inspect tool) a plain left-drag.
-    // The zone brush and marquee erase with a right-drag: no orbit then.
+    // The District brush erases with a right-drag: no orbit then. [r19-ui2]
+    // The zone brush and marquee un-zone with Shift+drag (no Shift pan).
     if (buttons.pressed(MouseButton::Right) && !tools.captures_right_drag()) || role == LeftDrag::Orbit {
         cam.yaw -= drag.x * 0.005 * turn_k;
         cam.pitch = (cam.pitch + drag.y * 0.005 * tilt_k).clamp(min_pitch(tools.depth), MAX_PITCH);

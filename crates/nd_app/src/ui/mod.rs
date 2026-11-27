@@ -161,6 +161,17 @@ pub struct UiFlags {
 }
 
 impl UiFlags {
+    /// [r19-ui2] (UI-53) Take a toast down at once if it still says `text`
+    /// (the driving keys once the player is out of the car).
+    pub fn drop_toast(&mut self, text: &str) {
+        if self.message == text {
+            self.message.clear();
+        }
+        if self.toast.as_ref().is_some_and(|(t, _)| t == text) {
+            self.toast = None;
+        }
+    }
+
     /// [metro-ux] The map between the top bar and the bottom toolbar (with
     /// its sub-pane) as laid out last pass, for painting over the map only.
     pub fn map_rect(&self, full: egui::Rect) -> egui::Rect {
