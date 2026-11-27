@@ -287,9 +287,8 @@ fn short_alert(mut contexts: EguiContexts, sim: Res<Sim>, mut flags: ResMut<UiFl
     let now = ctx.input(|i| i.time);
     let day = w.clock.day() as u32;
     if st.generation != sim.generation {
-        // A new or loaded city: no toast for a shortfall it came with
-        // beyond the card itself.
-        *st = AlertState { generation: sim.generation, short, ..Default::default() };
+        // A new or loaded city starts over: one already short says so.
+        *st = AlertState { generation: sim.generation, ..Default::default() };
     }
     if short && (st.map.is_none() || now - st.read_at >= 2.0) {
         st.map = Some(w.power_map());

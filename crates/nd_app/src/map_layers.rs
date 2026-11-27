@@ -660,7 +660,8 @@ fn legend_power(ui: &mut egui::Ui, cx: &LegendCtx) {
         None => small(ui, "no hour short of power in the last day"),
     }
     if let Some((h, mw)) = m.peak_ahead {
-        small(ui, &format!("coming peak: about {mw:.0} MW at {h:02}:00"));
+        let when = if h < m.hour { "tomorrow " } else { "" };
+        small(ui, &format!("next peak: about {mw:.0} MW {when}at {h:02}:00"));
     }
     small(ui, "cut first: the cheap districts (low tier), then mid, then dear; the food chain (farms, grocers, bakeries, kitchens) last. One city grid: every building is on it");
     let fits: Vec<&'static str> = cx.world.power_fits().into_iter().filter(|f| f.fits).map(|f| f.kind.short()).collect();
