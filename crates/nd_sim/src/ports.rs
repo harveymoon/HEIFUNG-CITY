@@ -619,6 +619,11 @@ pub struct Ship {
     /// `TransitLeg::Ferry`): set down at the pier their leg ends at.
     #[serde(default)]
     pub riders: Vec<crate::citizens::CitizenId>,
+    /// [r19-flags] Flag 29: a ferry's place alongside its own pier (one
+    /// side or the other, `Port::ferry_quay`), where it lies at the start
+    /// and end of its path; None: at the pier head, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_quay: Option<Quay>,
 }
 
 /// [berthing] Where a freighter lies at the berth: its centre and the
@@ -737,6 +742,20 @@ impl Port {
         (hinge, hinge.distance(tip))
     }
 
+    /// [r19-flags] Flag 29 (Harvey: "ferry ports should allow boats to
+    /// come on both sides of its dock not just the top"): a ferry of
+    /// length `len` lying alongside the pier on `side` (+1 the `along`
+    /// side, -1 the other), bow out, its stern no further in than most of
+    /// the pier's length.
+    pub fn ferry_quay(&self, len: f32, side: f32) -> Quay {
+        let [root, tip] = self.pier;
+        let (_, pier_w) = self.kind.pier();
+        let beam = len * 0.28;
+        let overlap = (root.distance(tip) * 0.8).min(len);
+        let at = tip - self.seaward * overlap + self.seaward * (len * 0.5) + self.along * side.signum() * (pier_w * 0.5 + beam * 0.5 + 2.5);
+        Quay { at, dir: self.seaward }
+    }
+
     /// [berthing] A freighter's place alongside the pier head, arriving
     /// from `from` (the last point of its way in): broadside along the
     /// shore, its bow the way it was coming round.
@@ -816,7 +835,12 @@ pub fn crane_progress(ship: &Ship) -> Option<(u32, f32)> {
 
 impl Ship {
     pub fn length(&self) -> f32 {
-        match self.kind {
+        Self::length_of(self.kind)
+    }
+
+    /// The length of a ship of `kind`, metres.
+    pub fn length_of(kind: ShipKind) -> f32 {
+        match kind {
             ShipKind::Freighter => 70.0,
             ShipKind::Ferry => 28.0,
             ShipKind::CarFerry => 54.0,
@@ -829,29 +853,45 @@ impl Ship {
     /// Position and heading at distance `s`.
     pub fn pose_at(&self, s: f32) -> (Vec2, Vec2) {
         let (p, d) = crate::geom::point_along(&self.path, s);
+        // [r19-flags] Flag 29: a ferry at its own pier lies alongside it,
+        // easing over from its path within `BERTH_TURN` of either end.
+        let (p, d) = match self.home_quay {
+            Some(h) => {
+                let total = crate::geom::path_length(&self.path);
+                let off = s.min(total - s).max(0.0);
+                if off < BERTH_TURN { ease_to_quay(p, d, h, off) } else { (p, d) }
+            }
+            None => (p, d),
+        };
         // [berthing] Turning broadside to the quay near the berth.
         let Some(q) = self.quay else { return (p, d) };
         let off = (s - self.berth_s).abs();
         if off >= BERTH_TURN {
             return (p, d);
         }
-        let x = 1.0 - off / BERTH_TURN;
-        let t = x * x * (3.0 - 2.0 * x);
-        let (a0, a1) = (d.y.atan2(d.x), q.dir.y.atan2(q.dir.x));
-        let mut delta = a1 - a0;
-        while delta > std::f32::consts::PI {
-            delta -= std::f32::consts::TAU;
-        }
-        while delta < -std::f32::consts::PI {
-            delta += std::f32::consts::TAU;
-        }
-        let a = a0 + delta * t;
-        (p.lerp(q.at, t), Vec2::new(a.cos(), a.sin()))
+        ease_to_quay(p, d, q, off)
     }
 
     pub fn pose(&self) -> (Vec2, Vec2) {
         self.pose_at(self.s)
     }
+}
+
+/// [berthing] A ship `off` metres along its path from a berth, eased from
+/// its path (`p`, heading `d`) to lie at quay `q`.
+fn ease_to_quay(p: Vec2, d: Vec2, q: Quay, off: f32) -> (Vec2, Vec2) {
+    let x = 1.0 - off / BERTH_TURN;
+    let t = x * x * (3.0 - 2.0 * x);
+    let (a0, a1) = (d.y.atan2(d.x), q.dir.y.atan2(q.dir.x));
+    let mut delta = a1 - a0;
+    while delta > std::f32::consts::PI {
+        delta -= std::f32::consts::TAU;
+    }
+    while delta < -std::f32::consts::PI {
+        delta += std::f32::consts::TAU;
+    }
+    let a = a0 + delta * t;
+    (p.lerp(q.at, t), Vec2::new(a.cos(), a.sin()))
 }
 
 /// Port figures for the panel and the report.

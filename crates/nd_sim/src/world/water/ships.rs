@@ -83,7 +83,11 @@ impl World {
                 // to hold off for each other for good (two car ferries home
                 // at once, each within the other's room at the berth).
                 let mine = ship.pose().0.distance(goal);
-                let busy = lying.iter().any(|&(o, p, l)| o != id && p.distance(goal) < 0.5 * (len + l) + BERTH_CLEAR && (p.distance(goal), o) < (mine, id));
+                // [r19-flags] Flag 29: ferries lie alongside, either side of
+                // the pier: one on the far side leaves room (their beams, not
+                // their lengths, apart).
+                let room = |l: f32| if ship.home_quay.is_some() { 0.3 * 0.5 * (len + l) + BERTH_CLEAR } else { 0.5 * (len + l) + BERTH_CLEAR };
+                let busy = lying.iter().any(|&(o, p, l)| o != id && p.distance(goal) < room(l) && (p.distance(goal), o) < (mine, id));
                 if busy && to_go > 0.0 && to_go <= BERTH_HOLD + ship.speed {
                     continue;
                 }
@@ -264,7 +268,7 @@ impl World {
                     // [r8] What it takes on is chosen alongside (the boxes
                     // of exports and the empties there then): nothing leaves
                     // the quay until the crane lifts it aboard.
-                    let sid = self.ports.ships.insert(Ship { kind: ShipKind::Freighter, path, s: 0.0, prev_s: 0.0, speed, dwell: 0, port: b, to: None, cargo, passengers: 0, docked: false, berth_s, color, remote: None, home: false, quay, boxes_in, boxes_out: 0, cars: 0, riders: Vec::new() });
+                    let sid = self.ports.ships.insert(Ship { kind: ShipKind::Freighter, path, s: 0.0, prev_s: 0.0, speed, dwell: 0, port: b, to: None, cargo, passengers: 0, docked: false, berth_s, color, remote: None, home: false, quay, boxes_in, boxes_out: 0, cars: 0, riders: Vec::new(), home_quay: None });
                     // [r8] Its import boxes aboard, as records, in crane order.
                     let cargo = self.ports.ships[sid].cargo.clone();
                     let n = self.boxes_board_ship(sid, b, &cargo);
@@ -390,7 +394,22 @@ impl World {
                         self.economy.debit_item(Flow::TransitUpkeep, super::timetables::FERRY_RUN_COST, Item::Building(b));
                     }
                     let kind = if port.kind.car_deck() > 0 { ShipKind::CarFerry } else { ShipKind::Ferry };
-                    let sid = self.ports.ships.insert(Ship { kind, path, s: 0.0, prev_s: 0.0, speed, dwell: ports::FERRY_DWELL, port: b, to, cargo: Vec::new(), passengers: riders, docked: false, berth_s, color: 0, remote, home: false, quay: None, boxes_in: 0, boxes_out: 0, cars, riders: Vec::new() });
+                    // [r19-flags] Flag 29: alongside the pier, one side or the
+                    // other by turns at home (two boats in lie either side);
+                    // at a terminal in town on the side it comes in on.
+                    let len = Ship::length_of(kind);
+                    // A side another ferry lies at (or is bound for) is taken:
+                    // the other one, if that is free.
+                    let side_taken = |o: &Port, side: f32| {
+                        self.ports.ships.values().filter(|sh| sh.kind.is_ferry()).flat_map(|sh| [sh.home_quay, sh.quay]).flatten().any(|q| q.at.distance(o.berth) < 120.0 && (q.at - o.pier[0]).dot(o.along).signum() == side)
+                    };
+                    let pick = |o: &Port, want: f32| if side_taken(o, want) && !side_taken(o, -want) { -want } else { want };
+                    let home_quay = Some(port.ferry_quay(len, pick(port, if port.sailings % 2 == 0 { 1.0 } else { -1.0 })));
+                    let quay = to.and_then(|ob| ports_now.iter().find(|(_, o)| o.building == Some(ob))).map(|(_, o)| {
+                        let from = crate::geom::point_along(&path, (berth_s - ports::BERTH_TURN).max(0.0)).0;
+                        o.ferry_quay(len, pick(o, if (from - o.berth).dot(o.along) >= 0.0 { 1.0 } else { -1.0 }))
+                    });
+                    let sid = self.ports.ships.insert(Ship { kind, path, s: 0.0, prev_s: 0.0, speed, dwell: ports::FERRY_DWELL, port: b, to, cargo: Vec::new(), passengers: riders, docked: false, berth_s, color: 0, remote, home: false, quay, boxes_in: 0, boxes_out: 0, cars, riders: Vec::new(), home_quay });
                     self.ports.ports[*pid].last_sailing = tick;
                     self.ports.ports[*pid].sailings += 1;
                     // [ferry-islands] Residents waiting on the pier for the
