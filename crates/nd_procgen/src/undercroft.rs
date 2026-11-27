@@ -168,7 +168,10 @@ pub fn bay(b: &BayLook, pal: &Palette) -> Geometry {
 /// Worn concrete, oil stains, puddles under the drips, litter.
 fn floor(g: &mut Geometry, f: &Frame, hl: f32, hw: f32, b: &BayLook, pal: &Palette, rng: &mut impl Rng) {
     let slab = if b.park { mul(pick(rng, &pal.concrete), 0.75) } else { mul(pick(rng, &pal.concrete), 0.62) };
-    g.part(WornConcrete).ground_polygon(&f.rect(-hl, hl, -hw, hw), FLOOR_Y, rgba(slab));
+    // [r19-polish] (PH1) Worn paving, not worn concrete: the concrete's
+    // grit is a wall's, its drip streaks (stretched down `v`) lay across
+    // the floor as dark diagonal streaks every few metres.
+    g.part(WornPaving).ground_polygon(&f.rect(-hl, hl, -hw, hw), FLOOR_Y, rgba(slab));
     // [r19-polish] (PH3) No kerb along a park bay's sides: the floor is set
     // at the ground under the bay's middle, so on a slope (or where the
     // bay runs into a park's pond) it went under the lawn or the water and
