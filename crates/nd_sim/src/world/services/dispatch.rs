@@ -71,12 +71,19 @@ impl World {
             let first = self.services.incident(id).and_then(|i| i.dispatch_at) == Some(tick);
             // A call no free unit could reach is retried every five minutes.
             let retry = first || tick % 5 == 0 || !self.services.route_failed.contains_key(&id);
-            if (free[k] > 0 || boats[k] > 0 || first || !self.city_has(kind)) && retry {
+            // [RS8] Likewise a call only a boat could take that no boat could.
+            let boat_only = free[k] == 0 && boats[k] > 0;
+            let boat_retry = !boat_only || first || tick % 5 == 0 || self.services.boat_failed.get(&id) != Some(&boats[k]);
+            if (free[k] > 0 || boats[k] > 0 || first || !self.city_has(kind)) && retry && boat_retry {
                 if self.try_dispatch(id) {
                     self.services.route_failed.remove(&id);
+                    self.services.boat_failed.remove(&id);
                     free = self.free_units();
                     boats = self.free_boats();
                     continue;
+                }
+                if boat_only {
+                    self.services.boat_failed.insert(id, boats[k]);
                 }
                 // [r18-eboats] A boat burning out on the water: no road
                 // for the next town's units either; it burns.
@@ -310,6 +317,7 @@ impl World {
             d.remember(tick, if mutual { format!("Every {} we have was out. Asked the next town to cover {}.", uk.label(), inc.place) } else { format!("No {} of ours to send to {}. Called the next town over.", uk.label(), inc.place) });
         }
         self.services.route_failed.remove(&id);
+        self.services.boat_failed.remove(&id);
         let i = self.services.incident_mut(id).expect("the incident being dispatched");
         i.stage = Stage::Dispatched;
         i.dispatched = Some(tick);

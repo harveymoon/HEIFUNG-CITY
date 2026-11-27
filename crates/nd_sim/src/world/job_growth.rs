@@ -249,7 +249,6 @@ impl World {
     /// Up to a fortieth of the workforce a day (20 at least).
     pub(in crate::world) fn commute_job_moves(&mut self) {
         self.job_growth.job_moves_today = 0;
-        self.job_growth.home_moves_today = 0;
         if !self.commute_counts() {
             return;
         }
@@ -321,7 +320,6 @@ impl World {
         }
         self.job_growth.job_moves_today = moved as u32;
         self.job_growth.job_moves_total += moved as u32;
-        self.job_growth.home_moves_today = 0;
     }
 
     /// [r18-jobs] A household whose earners travel far moves to a free home
