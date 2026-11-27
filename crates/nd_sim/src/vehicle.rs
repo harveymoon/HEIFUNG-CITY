@@ -969,6 +969,36 @@ pub struct Vehicles {
     /// [r18-parking] The parking market: demand, back-lot car parks, alleys.
     #[serde(default)]
     pub market: crate::parking_market::ParkingMarket,
+    /// [r19-midnight] Cars the grown-ups chose to buy at midnight
+    /// (`World::wheels`), bought a few a tick from 00:01 in the order chosen
+    /// (`World::car_buys_due`): 200+ a night on a big city, each routed in
+    /// from the map edge, were a fifth of the midnight tick.
+    #[serde(default)]
+    pub buys_due: std::collections::VecDeque<CarBuy>,
+    /// [r19-midnight] The road ends cars come in from for `route_from_edge`
+    /// (highway entries; far road ends), for the (tick, roads version, lots
+    /// version, zones) they were found for: the same for every car bought
+    /// in one tick.
+    #[serde(skip)]
+    pub edge_ends: Option<((u64, u64, u64, usize), Vec<(crate::roads::NodeId, crate::roads::SegmentId)>, Vec<(crate::roads::NodeId, crate::roads::SegmentId)>)>,
+}
+
+/// [r19-midnight] A car chosen at midnight, bought shortly after
+/// (`Vehicles::buys_due`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CarBuy {
+    pub citizen: crate::citizens::CitizenId,
+    pub household: crate::citizens::HouseholdId,
+    pub model: VehicleModel,
+    pub price: f32,
+    /// The day it was chosen (its `wheels_day` is the next).
+    pub day: u64,
+    /// A trade-up after selling the old car: nothing more to it.
+    pub trade_up: bool,
+    /// Why, said once it is bought: transit (true) or the walks and rides.
+    pub fed_up: Option<bool>,
+    /// The bike goes once the car is bought (riding it is what hurt).
+    pub sell_bike: bool,
 }
 
 impl Vehicles {

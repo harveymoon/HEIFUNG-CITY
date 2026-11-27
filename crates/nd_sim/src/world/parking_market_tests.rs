@@ -274,3 +274,21 @@ fn a_loaded_city_knows_its_car_light_neighbourhoods_at_once() {
     assert!(back.vehicles.market.light.is_some(), "worked out on load");
     assert!((back.car_light_at(home) - light).abs() < 1e-4, "{} after the load", back.car_light_at(home));
 }
+
+/// [r19-midnight] The alley trial runs on the city itself, kept aside and
+/// put back (no second copy of the city, no full rebuild on it): a refused
+/// alley leaves the city exactly as it was, but for the count of refusals.
+#[test]
+fn a_refused_alley_leaves_the_city_exactly_as_it_was() {
+    let mut w = block_with_backland();
+    let (shop, plot) = shop_with_plot(&mut w, true);
+    let (before, _) = w.fingerprint().expect("save");
+    let segs = w.roads.alive_segments().count();
+    let roads_version = w.roads.version();
+    assert!(!w.cut_alley(shop, plot), "on a full street the trial refuses it");
+    assert_eq!(w.vehicles.market.stats.alleys_refused_total, 1);
+    w.vehicles.market.stats.alleys_refused_total = 0;
+    assert_eq!(w.roads.alive_segments().count(), segs, "no alley");
+    assert_eq!(w.roads.version(), roads_version, "the very roads it had");
+    assert_eq!(w.fingerprint().expect("save").0, before, "the city as it was");
+}

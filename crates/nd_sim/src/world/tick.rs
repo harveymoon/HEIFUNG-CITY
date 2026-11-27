@@ -16,9 +16,13 @@ impl World {
         // [ledger] Every move this tick is stamped with it.
         self.economy.bank.now = tick;
         if self.clock.minute_of_day() == 0 {
-            self.daily();
+            crate::prof!("daily", self.daily());
         }
         self.periodic(tick);
+        // [r19-midnight] The cars chosen at midnight, a few a tick after it.
+        if !self.vehicles.buys_due.is_empty() && self.clock.minute_of_day() != 0 {
+            crate::prof!("car_buys_due", self.car_buys_due());
+        }
         // [pt-walk] Stranded areas, when the networks changed (and hourly).
         crate::prof!("step_connectivity", self.step_connectivity());
         // [megacorp] Students to class and out at night.
@@ -156,46 +160,46 @@ impl World {
         // [events] Roads wear and the crews resurface, before the books close.
         crate::prof!("daily_roads", self.daily_roads());
         // [road-inspect] Each piece's wear a day and its repairs, read off.
-        self.note_road_day();
+        crate::prof!("note_road_day", self.note_road_day());
         // [society] crime, the street and the bins settle their day.
-        self.daily_society();
+        crate::prof!("daily_society", self.daily_society());
         // [clarity] Dangerous streets and far hospitals, complained of.
-        self.daily_dangerous_streets();
-        self.daily_healthcare();
+        crate::prof!("daily_dangerous_streets", self.daily_dangerous_streets());
+        crate::prof!("daily_healthcare", self.daily_healthcare());
         // [r12-hunger] Who went to bed hungry, and where: demand for food.
-        self.daily_food_need();
-        self.daily_food_retool();
-        self.daily_update();
+        crate::prof!("daily_food_need", self.daily_food_need());
+        crate::prof!("daily_food_retool", self.daily_food_retool());
+        crate::prof!("daily_update", self.daily_update());
         // [economy] the city's needs read and met, before the vehicles' day rolls
         crate::prof!("daily_pressure", self.daily_pressure());
-        self.daily_vehicles();
+        crate::prof!("daily_vehicles", self.daily_vehicles());
         // [K34] The scrap yards cut up, the box owners' round.
         crate::prof!("daily_containers", self.daily_containers());
-        self.industry_daily();
-        self.goods_daily();
-        self.daily_places();
+        crate::prof!("industry_daily", self.industry_daily());
+        crate::prof!("goods_daily", self.goods_daily());
+        crate::prof!("daily_places", self.daily_places());
         // [social] ties fade, friends help, groups form and make things
         crate::prof!("daily_social", self.daily_social());
         self.rides.stats.roll();
         // [r19-staff] the day's driving
-        self.daily_crews();
+        crate::prof!("daily_crews", self.daily_crews());
         // [benches] seats and bench-neighbour tallies
-        self.daily_benches();
+        crate::prof!("daily_benches", self.daily_benches());
         // [r5-layered] bays under the decks
-        self.daily_undercroft();
+        crate::prof!("daily_undercroft", self.daily_undercroft());
         // [districts] facelifts; [tourism] hotel nights and the books.
         crate::prof!("daily_districts", self.daily_districts());
         // [stories] late licences, noise, heritage grants
-        self.daily_stories();
+        crate::prof!("daily_stories", self.daily_stories());
         crate::prof!("daily_tourism", self.daily_tourism());
         crate::prof!("daily_airports", self.daily_airports());
         // [waterfront] beach tallies, and the households near a good one
-        self.daily_shore();
+        crate::prof!("daily_shore", self.daily_shore());
         // [parks] litter, campers, dealers: how kept each park is
-        self.daily_parks();
+        crate::prof!("daily_parks", self.daily_parks());
         crate::prof!("close_day_record", self.close_day_record(record));
         // [land] Buyouts, branches, merges, McMansions, billionaires.
-        self.daily_estate();
+        crate::prof!("daily_estate", self.daily_estate());
         // [supertall] Tower developers' money, and maybe a new project.
         crate::prof!("daily_towers", self.daily_towers());
         // [megacorp] Mega-corps and campuses grow.
