@@ -472,17 +472,26 @@ impl World {
                 // [r19-port] (F13) A box lands only where the quay has room
                 // for it: else the crane waits (its clock held at this move)
                 // while the port clears room, at most CRANE_HOLD_MAX_MINUTES.
-                if m < n_in && !self.quay_has_room(port) {
-                    let since = *self.ports.crane_held.entry(sid).or_insert(tick);
-                    if tick.saturating_sub(since) < crate::ports::CRANE_HOLD_MAX_MINUTES {
-                        if let Some(s) = self.ports.ships.get_mut(sid) {
-                            s.dwell = crate::ports::dwell_at_move(of as u32, m as u32);
-                        }
-                        n = m as u32;
-                        break;
+                // [r19-fix4] (NR1) The hold clock runs per call: a box landed
+                // because the hold timed out keeps it, so the next import does
+                // not wait another 6 h on the same full quay.
+                let room = m >= n_in || self.quay_has_room(port);
+                let (hold, keep) = crate::ports::crane_hold_step(self.ports.crane_held.get(&sid).copied(), room, tick);
+                match keep {
+                    Some(since) => {
+                        self.ports.crane_held.insert(sid, since);
+                    }
+                    None => {
+                        self.ports.crane_held.remove(&sid);
                     }
                 }
-                self.ports.crane_held.remove(&sid);
+                if hold {
+                    if let Some(s) = self.ports.ships.get_mut(sid) {
+                        s.dwell = crate::ports::dwell_at_move(of as u32, m as u32);
+                    }
+                    n = m as u32;
+                    break;
+                }
                 if let Some(id) = box_of(m) {
                     self.quay_move_done(sid, port, id, m < n_in);
                 }

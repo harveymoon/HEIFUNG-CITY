@@ -73,6 +73,20 @@ pub const ANCHOR_MAX_MINUTES: u64 = 16 * 60;
 /// quay before it lands the next box anyway (the last resort; the port's
 /// lines clear empties for a ship waiting on room).
 pub const CRANE_HOLD_MAX_MINUTES: u64 = 6 * 60;
+
+/// [r19-fix4] (NR1) One crane move against the quay: `held` is since when
+/// the crane has been holding for room on this call (if it is), `room`
+/// whether the quay has room for the box. Returns whether the crane holds
+/// at this move, and the hold clock to keep. The clock runs per call, not
+/// per box: once a hold has timed out the boxes after it land without a
+/// fresh 6 h wait each; it starts again only after a box landed on room.
+pub fn crane_hold_step(held: Option<u64>, room: bool, tick: u64) -> (bool, Option<u64>) {
+    if room {
+        return (false, None);
+    }
+    let since = held.unwrap_or(tick);
+    (tick.saturating_sub(since) < CRANE_HOLD_MAX_MINUTES, Some(since))
+}
 /// [ferries] Ferries a terminal runs at once (one can be away off the map
 /// while the next sails).
 pub const FERRIES_PER_TERMINAL: usize = 2;

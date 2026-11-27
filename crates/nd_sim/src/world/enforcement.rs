@@ -756,6 +756,8 @@ impl World {
         }
         let tick = self.clock.tick;
         let mut todo = Vec::new();
+        // [r19-fix4] (NR6) The open paid lots, gathered once for the pass.
+        let mut paid: Option<Vec<Vec2>> = None;
         for (id, c) in self.citizens.iter() {
             let Some(vid) = c.car else { continue };
             if c.asleep || c.to_car.is_some() || !matches!(c.activity, Activity::AtHome) || c.wakefulness < crate::citizens::TIRED + 0.1 {
@@ -789,7 +791,7 @@ impl World {
             // anyone ever went.
             let room = self.buildings.get(home).is_some_and(|b| !b.is_parking() && b.parking_free() > 0)
                 || self.free_kerb_near(door, RESIDENT_REACH - 50.0).is_some()
-                || self.paid_space_near(door, super::cars::NEAR_TARGET)
+                || paid.get_or_insert_with(|| self.open_paid_lots()).iter().any(|p| p.distance(door) <= super::cars::NEAR_TARGET)
                 || self.free_squeeze_near(door, super::cars::NEAR_TARGET).is_some();
             if !room {
                 continue;

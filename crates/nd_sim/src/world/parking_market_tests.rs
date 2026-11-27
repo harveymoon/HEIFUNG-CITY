@@ -231,3 +231,46 @@ fn an_alley_that_would_take_a_neighbour_is_not_cut() {
     assert!(gone <= w.vehicles.market.stats.alleys_total as usize, "{gone} taken for {} alleys", w.vehicles.market.stats.alleys_total);
     assert!(w.vehicles.market.stats.alleys_total + w.vehicles.market.stats.alleys_refused_total >= 1, "an alley was tried");
 }
+
+/// [r19-fix4] (NR3, night review 2026-11-27) A night tries at most
+/// `ALLEY_TRIALS_PER_NIGHT` alleys (each a copy of the whole city and two
+/// rebuilds), however many buildings want one and fail; the rest keep
+/// their misses for another night.
+#[test]
+fn a_night_tries_only_a_few_alleys() {
+    let mut w = block_with_backland();
+    let shops: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.business.is_some() && !b.is_parking() && !b.is_special() && b.operating() && w.lots.get(b.lot).is_some_and(|l| l.car_segment.is_some() && !l.landlocked)).map(|(id, _)| id).collect();
+    for &b in &shops {
+        w.buildings[b].parking_capacity = 0;
+        if let Some(z) = w.buildings[b].business.as_mut() {
+            z.money = 50_000.0;
+        }
+        w.vehicles.market.missed_at.insert(b, 5.0);
+    }
+    let alley_wanted = shops.iter().filter(|&&b| w.back_lot_for(b).is_some_and(|l| w.lots[l].landlocked)).count();
+    assert!(alley_wanted > super::parking_market::ALLEY_TRIALS_PER_NIGHT, "enough shops want an alley ({alley_wanted})");
+    w.buy_back_lots();
+    let s = &w.vehicles.market.stats;
+    let tried = (s.alleys_total + s.alleys_refused_total) as usize;
+    assert!(tried >= 1 && tried <= super::parking_market::ALLEY_TRIALS_PER_NIGHT, "{tried} alleys tried in a night");
+}
+
+/// [r19-fix4] (NR9, night review 2026-11-27) The car-light map is not
+/// saved: a city just loaded has it at once, the same as before the save,
+/// not empty until the next hour.
+#[test]
+fn a_loaded_city_knows_its_car_light_neighbourhoods_at_once() {
+    let mut w = town();
+    let home = w.buildings.values().find(|b| b.homes > 0).and_then(|b| w.lots.get(b.lot)).map(|l| l.center).expect("homes");
+    for i in 0..8 {
+        let x = -240.0 + i as f32 * 60.0;
+        w.add_path(&[Vec2::new(x, -10.0), Vec2::new(x, -125.0)]);
+    }
+    w.vehicles.market.light = None;
+    w.refresh_car_light();
+    let light = w.car_light_at(home);
+    assert!(light > 0.2, "car-light before the save: {light}");
+    let back = World::from_ron(&w.to_save_ron().expect("saves")).expect("loads");
+    assert!(back.vehicles.market.light.is_some(), "worked out on load");
+    assert!((back.car_light_at(home) - light).abs() < 1e-4, "{} after the load", back.car_light_at(home));
+}
