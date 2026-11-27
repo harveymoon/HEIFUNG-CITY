@@ -162,8 +162,10 @@ pub fn ships(w: &World) -> Value {
     let mut out: Vec<Value> = w
         .ports
         .ships
-        .values()
-        .map(|sh| json!({ "kind": format!("{:?}", sh.kind).to_lowercase(), "port": key_str(sh.port), "at": v2(sh.pose().0), "heading_deg": round(sh.pose().1.y.atan2(sh.pose().1.x).to_degrees()), "docked": sh.docked, "dwell": sh.dwell, "boxes_in": sh.boxes_in, "boxes_out": sh.boxes_out, "broadside": sh.quay.is_some(),
+        .iter()
+        .map(|(id, sh)| json!({ "kind": format!("{:?}", sh.kind).to_lowercase(), "port": key_str(sh.port), "at": v2(sh.pose().0), "heading_deg": round(sh.pose().1.y.atan2(sh.pose().1.x).to_degrees()), "docked": sh.docked, "dwell": sh.dwell, "boxes_in": sh.boxes_in, "boxes_out": sh.boxes_out, "broadside": sh.quay.is_some(),
+            // [r19-port] (F13) At anchor for room on the quay, since (tick); crane held for room.
+            "at_anchor_since": w.ports.anchored.get(&id), "crane_held_since": w.ports.crane_held.get(&id),
             "crane": w.ports.ports.values().find(|p| p.building == Some(sh.port)).and_then(|p| nd_sim::ports::crane_work(p, sh, 0.0)).map(|c| json!({ "move": c.n + 1, "of": c.of, "landing": c.landing, "carrying": c.carrying })) }))
         .collect();
     for (b, f) in &w.fishing.fleets {

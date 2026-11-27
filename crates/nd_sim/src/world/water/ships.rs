@@ -34,6 +34,11 @@ impl World {
         // until it is clear instead of sailing into it (Harvey: "boats are
         // overlapping, there should be a queue").
         let lying: Vec<(crate::ports::ShipId, Vec2, f32)> = self.ports.ships.iter().filter(|(_, s)| s.kind.is_big()).map(|(id, s)| (id, s.pose().0, s.length())).collect();
+        // [r19-port] (F13) Room left on each shipping port's quay for a
+        // freighter's imports.
+        let quay_free: BTreeMap<BuildingId, usize> = self.quay_free_room();
+        // [r19-port] Freighters on their way in: (ship, port, metres to the berth).
+        let waiting_for: Vec<(crate::ports::ShipId, BuildingId, f32)> = self.ports.ships.iter().filter(|(_, s)| s.kind == ShipKind::Freighter && !s.docked).map(|(id, s)| (id, s.port, s.berth_s - s.s)).collect();
         let mut docked = Vec::new();
         let mut done = Vec::new();
         let mut returned = Vec::new();
@@ -82,6 +87,25 @@ impl World {
                 if busy && to_go > 0.0 && to_go <= BERTH_HOLD + ship.speed {
                     continue;
                 }
+                // [r19-port] (F13) No room on the quay for its imports: it
+                // lies at anchor out at sea until there is.
+                if ship.kind == ShipKind::Freighter && !ship.docked {
+                    let need = ship.boxes_in as usize;
+                    let full = quay_free.get(&ship.port).is_some_and(|&free| need > free);
+                    let since = self.ports.anchored.get(&id).copied();
+                    let waited = since.map_or(0, |t| tick.saturating_sub(t));
+                    // Behind another freighter for the same port waiting
+                    // (or nearer in): a berth's length further out.
+                    let ahead = waiting_for.iter().filter(|&&(o, p, togo)| o != id && p == ship.port && (togo, o) < (to_go, id)).count();
+                    let anchor = ports::ANCHOR_SHORT + ports::ANCHOR_GAP * ahead as f32;
+                    if full && to_go > 0.0 && to_go <= anchor + ship.speed && waited < ports::ANCHOR_MAX_MINUTES {
+                        self.ports.anchored.entry(id).or_insert(tick);
+                        continue;
+                    }
+                    if since.is_some() && !full {
+                        self.ports.anchored.remove(&id);
+                    }
+                }
             }
             ship.s += ship.speed * if off_map { ports::OFF_MAP_SPEEDUP } else { 1.0 };
             if ship.remote.is_some() && ship.docked && ship.s >= total {
@@ -95,6 +119,7 @@ impl World {
             if !ship.docked && ship.s >= ship.berth_s {
                 ship.s = ship.berth_s;
                 ship.docked = true;
+                self.ports.anchored.remove(&id);
                 ship.dwell = match ship.kind {
                     ShipKind::Freighter => ports::FREIGHTER_DWELL,
                     ShipKind::Ferry | ShipKind::CarFerry => ports::FERRY_DWELL,
@@ -149,6 +174,8 @@ impl World {
             // [r8] Its boxes leave with it.
             self.boxes_ship_left(id);
             self.ports.ships.remove(id);
+            self.ports.anchored.remove(&id);
+            self.ports.crane_held.remove(&id);
         }
         self.ports.stats.ships_out = self.ports.ships.len() as u32;
     }
@@ -183,8 +210,12 @@ impl World {
             // [r4-flags-sim] Any big ship at the pier: a visitor from
             // another terminal lies there too.
             let at_pier = self.ports.ships.values().any(|s| s.kind.is_big() && s.pose().0.distance(port.berth) < 40.0);
+            // [r19-port] (F12) A shipping port with loads piling up gets a
+            // second freighter while the first is there (it waits its turn
+            // off the berth, in sight).
+            let backlog = self.ports.inbound.iter().filter(|(p, _)| *p == b).count() >= ports::SECOND_SHIP_LOADS;
             let busy = match port.kind {
-                PortKind::ShippingPort => !mine.is_empty(),
+                PortKind::ShippingPort => mine.len() >= 2 || (!mine.is_empty() && !backlog),
                 PortKind::FerryTerminal | PortKind::FerryTerminalLarge => at_pier || mine.len() >= ports::FERRIES_PER_TERMINAL,
                 _ => true,
             };
@@ -204,10 +235,24 @@ impl World {
                     let mut path = self.keep_to_starboard(&inbound, STARBOARD_FREIGHTER);
                     let berth_s = crate::geom::path_length(&path);
                     path.extend(self.keep_to_starboard(&out, STARBOARD_FREIGHTER).into_iter().skip(1));
+                    // [r19-port] (F12) As many of the port's loads as its
+                    // deck takes (`SHIP_BOXES`), oldest first; the rest wait
+                    // for the next freighter.
                     let cargo: Vec<Cargo> = {
-                        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.ports.inbound).into_iter().partition(|(p, _)| *p == b);
+                        let mut taken = Vec::new();
+                        let mut rest = Vec::new();
+                        let mut boxes = 0u32;
+                        for (p, c) in std::mem::take(&mut self.ports.inbound) {
+                            let n = crate::containers::boxes_for_load(c.amount) as u32;
+                            if p == b && (taken.is_empty() || boxes + n <= ports::SHIP_BOXES) {
+                                boxes += n;
+                                taken.push(c);
+                            } else {
+                                rest.push((p, c));
+                            }
+                        }
                         self.ports.inbound = rest;
-                        mine.into_iter().map(|(_, c)| c).collect()
+                        taken
                     };
                     let speed = self.config.metres_per_tick(ports::FREIGHTER_SPEED);
                     let color = self.rng.random_range(0..6);
@@ -466,6 +511,10 @@ impl World {
             // [K34] [r8] Its boxes come off by the crane, one by one; what
             // it takes on is chosen now.
             self.boxes_ship_docked(id, port, &cargo);
+            // [r19-port] (F12) It stays as long as the crane's work takes.
+            if let Some(s) = self.ports.ships.get_mut(id) {
+                s.dwell = ports::freighter_dwell(s.boxes_in + s.boxes_out);
+            }
             for c in cargo {
                 // Into a cargo hub on the quay, else a lorry (which waits in
                 // a bay for its box to come off).

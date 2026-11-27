@@ -155,10 +155,11 @@ impl World {
             if let Some(b) = dest {
                 // [r8-parks] A park's visitors leave the car in its car park.
                 let b = self.park_car_park_for(b).unwrap_or(b);
-                let own = self.buildings.get(b).is_some_and(|bld| !bld.is_parking() && bld.parking_free() > 0);
-                if own {
+                // [r18-parking] Or the car park it keeps on the plot behind.
+                if let Some(at) = self.own_space_at(b) {
                     let kind = if Some(b) == home { ParkKind::Home } else { ParkKind::Building };
-                    if let Some(spot) = self.building_spot(kind, b) {
+                    let spot = if at == b { self.building_spot(kind, b) } else { self.car_park_spot(kind, at) };
+                    if let Some(spot) = spot {
                         self.finish_park(car_id, vid, spot, 0);
                         return;
                     }
@@ -171,7 +172,7 @@ impl World {
             _ => 0,
         };
         if let Errand::ToLot(b) = errand {
-            if self.lot_open(b) {
+            if self.lot_open(b) || self.spaces_to_let(b) > 0 {
                 if let Some(spot) = self.building_spot(ParkKind::Lot, b) {
                     self.pay_lot(driver, b);
                     self.finish_park(car_id, vid, spot, tries);
@@ -225,8 +226,14 @@ impl World {
     /// turns in there instead of driving on past it (a player's city:
     /// "looking for parking" past three lots with room).
     pub(in crate::world) fn hunters_spot_lots(&mut self) {
+        // [r18-parking] Nobody hunting, nothing to do (the gates are many
+        // more now buildings let spaces).
+        if !self.traffic.cars.values().any(|c| matches!(c.errand, Errand::Search { .. } | Errand::ToKerb) && c.owned.is_some()) {
+            return;
+        }
         let mut gates: std::collections::HashMap<LaneId, Vec<(BuildingId, f32, Vec2)>> = std::collections::HashMap::new();
-        let open: Vec<BuildingId> = self.buildings.keys().filter(|&b| self.lot_open(b)).collect();
+        // [r18-parking] And buildings letting spaces.
+        let open: Vec<BuildingId> = self.buildings.keys().filter(|&b| self.lot_open(b) || self.spaces_to_let(b) > 0).collect();
         for b in open {
             let Some((seg, pt)) = self.truck_stop(b) else { continue };
             let Some((lane, s, _)) = self.traffic.net.nearest_lane_on(seg, pt) else { continue };
@@ -258,7 +265,7 @@ impl World {
             let money_w = self.money_weight(driver);
             let pick = gates[&lane].iter().filter(|(b, gate_s, center)| {
                 let ahead = *gate_s - s;
-                let fee = self.buildings[*b].parking_price * money_w;
+                let fee = self.parking_fee_at(*b) * money_w;
                 // Ahead within sight, near enough the destination, and (for
                 // a driver making for a free kerb) no further from it than
                 // that slot or not dear for this driver.
@@ -272,7 +279,7 @@ impl World {
     }
 
     pub(in crate::world) fn lot_open(&self, b: BuildingId) -> bool {
-        self.buildings.get(b).is_some_and(|bld| bld.is_parking() && bld.parking_free() > 0 && bld.business.as_ref().is_some_and(|z| !z.closed))
+        self.buildings.get(b).is_some_and(|bld| bld.is_parking() && bld.parking_free() > 0 && bld.business.as_ref().is_some_and(|z| !z.closed)) && !self.vehicles.market.is_private(b)
     }
 
     /// Money per minute of a citizen's time, as they see it: the poor count
@@ -334,8 +341,9 @@ impl World {
         let mut lots: Vec<(f32, BuildingId, f32)> = self
             .buildings
             .iter()
-            .filter(|(id, _)| self.lot_open(*id))
-            .filter_map(|(id, b)| self.lots.get(b.lot).map(|l| (l.center.distance(target), id, b.parking_price)))
+            // [r18-parking] And the spaces buildings let.
+            .filter(|(id, _)| self.lot_open(*id) || self.spaces_to_let(*id) > 0)
+            .filter_map(|(id, b)| self.lots.get(b.lot).map(|l| (l.center.distance(target), id, self.parking_fee_at(id))))
             // [parking] A driver who has been at it a while walks further
             // from a lot, and a lot still beats leaving the car anywhere.
             .filter(|(d, _, _)| *d <= if desperate { LOT_WALK * 2.0 } else { LOT_WALK })
@@ -402,7 +410,11 @@ impl World {
             self.economy.parking_street_today += 1;
             self.economy.parking_shortage_at = Some(target);
         }
-        match self.overflow_spot(pos) {
+        // [r18-parking] Near where the driver was going, not where the
+        // circling left the car: a hunter giving up up to 500 m off left
+        // the car there (on Harvey's day-81 save 1,338 of the 2,420 cars
+        // stranded beyond 320 m of owner and home stood in such places).
+        match self.overflow_spot_near(target, pos) {
             Some(spot) => self.finish_park(car_id, vid, spot, tries.max(1)),
             None if !worn_out => {
                 // Not one free slot within reach: keep driving round.
@@ -421,7 +433,7 @@ impl World {
                 // the highway, with no corner near, it drives on (a car given
                 // up in a roundabout's queue was left in the ring, and the
                 // traffic drove through it).
-                match self.free_squeeze_near(pos, SQUEEZE_REACH[0]) {
+                match self.free_squeeze_near(target, SQUEEZE_REACH[1]).or_else(|| self.free_squeeze_near(pos, SQUEEZE_REACH[0])) {
                     Some(k) => {
                         let spot = ParkSpot { kind: ParkKind::Overflow, segment: Some(k.segment), side: k.side, slot: k.slot, pos: k.pos, heading: k.heading, since: self.clock.tick, ..Default::default() };
                         self.finish_park(car_id, vid, spot, tries.max(1));
@@ -456,10 +468,7 @@ impl World {
     /// Pay a parking business for a space.
     pub(in crate::world) fn pay_lot(&mut self, driver: CitizenId, b: BuildingId) {
         let tick = self.clock.tick;
-        let (fee, name) = {
-            let bld = &self.buildings[b];
-            (bld.parking_price, bld.name.clone())
-        };
+        let (fee, name) = (self.parking_fee_at(b), self.buildings[b].name.clone());
         // [ledger] From the driver's pocket.
         let payer = if self.citizens.contains_key(driver) { Account::Person(driver) } else { Account::Outside };
         if self.vehicles.city_lots.contains_key(&b) {
@@ -477,6 +486,11 @@ impl World {
             self.transfer(payer, Account::Outside, fee, Kind::Fees);
         }
         self.economy.parking_fees_today += fee;
+        // [r18-parking] A space a building lets.
+        if !self.buildings[b].is_parking() {
+            self.vehicles.market.stats.let_today += 1;
+            self.vehicles.market.stats.let_fees_today += fee;
+        }
         let roll = self.rng.random_bool(0.05);
         if let Some(c) = self.citizens.get_mut(driver) {
             c.commute.fee += fee;
@@ -512,6 +526,8 @@ impl World {
             return;
         }
         let driver = car.citizen;
+        // [r18-parking] Parked far off or squeezed in: the parking fell short there.
+        self.note_parked(driver, &spot, tries);
         let secs = self.config.traffic_seconds_per_tick;
         let roll = self.rng.random_bool(0.15);
         let Some(c) = self.citizens.get_mut(driver) else { return };

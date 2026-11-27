@@ -146,8 +146,13 @@ impl World {
         let lot = self.lots.get(lot_id)?;
         let area = lot.area();
         let value = self.land_value.at(lot.center);
-        let tier = Tier::for_land_value(value).min(Tier::Mid);
-        let floors: u8 = if tier == Tier::Mid && area > 500.0 { self.rng.random_range(3..=5) } else { 0 };
+        // [r18-parking] Downtown too: a tall garage on the dearest ground.
+        let tier = Tier::for_land_value(value);
+        let floors: u8 = match tier {
+            Tier::High if area > 300.0 => self.rng.random_range(4..=7),
+            Tier::Mid if area > 500.0 => self.rng.random_range(3..=5),
+            _ => 0,
+        };
         // [r4-decks] Under a raised road a car park has the decks that fit.
         let floors = self.deck_cap(lot_id).map_or(floors, |cap| floors.min(cap));
         // [parking] A surface lot has the bays its parcel fits (as drawn).
@@ -169,9 +174,54 @@ impl World {
     }
 
     /// [parking-market] The fee a parking business starts at on its land:
-    /// by tier and land value.
-    pub fn parking_base_price(tier: Tier, value: f32) -> f32 {
-        3.0 * tier.wage_multiplier() * (0.6 + value)
+    /// by tier and land value. [r18-parking] Priced by location like LA's
+    /// lots: on cheap ground about 2.7, on middling ground about 6, on the
+    /// dearest downtown ground about 20 (it was 3.9 to 4.7 for any lot,
+    /// as a lot is never above the middle tier). The tier no longer
+    /// counts: the land says it all.
+    pub fn parking_base_price(_tier: Tier, value: f32) -> f32 {
+        3.0 * (0.6 + value) * (1.0 + PARKING_DOWNTOWN * ((value - Tier::MID_FROM) / (1.0 - Tier::MID_FROM)).max(0.0))
+    }
+
+    /// [r18-parking] A parking business open to anyone with a space free
+    /// within `r` of `at`.
+    pub(in crate::world) fn paid_space_near(&self, at: Vec2, r: f32) -> bool {
+        self.buildings.iter().any(|(id, b)| b.is_parking() && self.lot_open(id) && self.lots.get(b.lot).is_some_and(|l| l.center.distance(at) <= r))
+    }
+
+    /// [r18-parking] Spaces an office, shop or works lets to the public: its
+    /// own spaces beyond a quarter kept for its staff and visitors (a
+    /// business with a garage sells what stands idle, like the office
+    /// garages downtown that take anyone's car by the hour). On Harvey's
+    /// day-81 save buildings had 6,628 spaces of their own with 958 used,
+    /// while 2,710 cars stood squeezed in on the street.
+    pub fn spaces_to_let(&self, b: BuildingId) -> u16 {
+        let Some(bld) = self.buildings.get(b) else { return 0 };
+        if bld.is_parking() || bld.is_special() || !bld.operating() || bld.homes > 0 || bld.parking_capacity < LET_MIN_SPACES {
+            return 0;
+        }
+        if bld.business.as_ref().is_none_or(|z| z.closed) {
+            return 0;
+        }
+        let keep = bld.parking_capacity.div_ceil(4);
+        bld.parking_capacity.saturating_sub(keep).saturating_sub(bld.parking_used)
+    }
+
+    /// [r18-parking] What a space let by a building costs: a little under a
+    /// parking business's fee on the same ground.
+    pub fn let_price(&self, b: BuildingId) -> f32 {
+        let value = self.buildings.get(b).and_then(|x| self.lots.get(x.lot)).map_or(0.4, |l| self.land_value.at(l.center));
+        Self::parking_base_price(Tier::Mid, value) * 0.8
+    }
+
+    /// [r18-parking] What parking at `b` costs a driver who is not going
+    /// there: a parking business's fee or a building's let price.
+    pub fn parking_fee_at(&self, b: BuildingId) -> f32 {
+        match self.buildings.get(b) {
+            Some(x) if x.is_parking() => x.parking_price,
+            Some(_) => self.let_price(b),
+            None => 0.0,
+        }
     }
 
     /// [parking-market] At midnight every parking business (not the
@@ -183,8 +233,10 @@ impl World {
         let city: Vec<BuildingId> = self.vehicles.city_lots.keys().copied().collect();
         let lots = &self.lots;
         let lv = &self.land_value;
+        let private = &self.vehicles.market.serves;
         for (id, b) in self.buildings.iter_mut() {
-            if !b.is_parking() || b.parking_capacity == 0 || city.contains(&id) || !b.operating() {
+            // [r18-parking] A building's own car park charges nothing.
+            if !b.is_parking() || b.parking_capacity == 0 || city.contains(&id) || !b.operating() || private.contains_key(&id) {
                 b.parking_peak = 0;
                 continue;
             }
@@ -196,6 +248,9 @@ impl World {
             } else if full < PARKING_SLACK {
                 b.parking_price = (b.parking_price * 0.9).max(base * 0.6);
             }
+            // [r18-parking] Never far off what the ground asks (an old lot
+            // downtown priced as if anywhere comes up to it).
+            b.parking_price = b.parking_price.clamp(base * 0.6, base * 2.5);
             b.parking_peak = 0;
         }
     }
@@ -205,7 +260,7 @@ impl World {
     /// `r` m (`None` with none).
     pub fn parking_fill_near(&self, at: Vec2, r: f32) -> Option<f32> {
         let (mut peak, mut cap) = (0u32, 0u32);
-        for b in self.buildings.values().filter(|b| b.is_parking() && b.operating() && b.parking_capacity > 0) {
+        for (_, b) in self.buildings.iter().filter(|(id, b)| b.is_parking() && b.operating() && b.parking_capacity > 0 && !self.vehicles.market.is_private(*id)) {
             if self.lots.get(b.lot).is_some_and(|l| l.center.distance(at) <= r) {
                 peak += b.parking_peak.max(b.parking_used) as u32;
                 cap += b.parking_capacity as u32;
@@ -233,7 +288,7 @@ impl World {
         }
         let tick = self.clock.tick;
         // Every parking business, and whether it opened these two days.
-        let lots: Vec<(Vec2, bool)> = self.buildings.values().filter(|b| b.is_parking()).filter_map(|b| self.lots.get(b.lot).map(|l| (l.center, tick.saturating_sub(b.built_tick) < 2 * 1440))).collect();
+        let lots: Vec<(Vec2, bool)> = self.buildings.iter().filter(|(id, b)| b.is_parking() && !self.vehicles.market.is_private(*id)).filter_map(|(_, b)| self.lots.get(b.lot).map(|l| (l.center, tick.saturating_sub(b.built_tick) < 2 * 1440))).collect();
         if lots.iter().any(|(p, fresh)| *fresh && p.distance(at) < PARKING_SPACING) {
             return None;
         }
@@ -243,7 +298,6 @@ impl World {
             .iter()
             .copied()
             .filter(|&l| self.lots.get(l).is_some_and(|lot| lot.building.is_none() && !matches!(lot.land_use, LandUse::Park | LandUse::Civic) && !crowded(lot.center)))
-            .filter(|&l| Tier::for_land_value(self.land_value.at(self.lots[l].center)) != Tier::High)
             .map(|l| (self.lots[l].center.distance(at), l))
             .filter(|(d, _)| *d <= 220.0)
             // [r4-decks] Ground under a raised road suits a car park: it
@@ -272,24 +326,31 @@ impl World {
             Some(c) if c < 0.9 => PARKING_CIRCLING * 2 + 2,
             _ => PARKING_CIRCLING,
         };
-        if circling < need {
+        // [r18-parking] Or where drivers kept failing to park near where
+        // they went these days (`ParkingMarket::demand`).
+        let hot = self.vehicles.market.hot_cells(PARKING_DEMAND_CELL);
+        if circling < need && hot.is_empty() {
             return false;
         }
         // A few rounds a day look, not every one.
         if (self.clock.tick / self.config.development_interval.max(1)) % 3 != 0 {
             return false;
         }
-        let paid: u32 = self.buildings.values().filter(|b| b.is_parking()).map(|b| b.parking_capacity as u32).sum();
+        let paid: u32 = self.buildings.iter().filter(|(id, b)| b.is_parking() && !self.vehicles.market.is_private(*id)).map(|(_, b)| b.parking_capacity as u32).sum();
         if paid as usize >= self.vehicles.cars.len().max(PARKING_MIN_CAP) {
             return false;
         }
         // The worst spot of these days first, else where the last driver
         // gave up (the hotspot may be dear ground with nothing free).
         let hotspot = self.concerns.hotspot(crate::concerns::Concern::Parking, self.clock.day(), 3).map(|(p, _)| p);
-        let spots: Vec<Vec2> = hotspot.into_iter().chain(self.economy.parking_shortage_at).collect();
+        let spots: Vec<Vec2> = hotspot.into_iter().chain(self.economy.parking_shortage_at).chain(hot.iter().take(PARKING_HOT_TRIED).map(|(k, _)| crate::parking_market::cell_center(*k))).collect();
         let Some(lot_id) = spots.iter().find_map(|&at| self.parking_site_near(at, vacant)) else { return false };
         let lot_pos = self.lots[lot_id].center;
-        let car_park = Tier::for_land_value(self.land_value.at(lot_pos)) == Tier::Mid && self.lots[lot_id].area() > 500.0;
+        let car_park = match Tier::for_land_value(self.land_value.at(lot_pos)) {
+            Tier::High => self.lots[lot_id].area() > 300.0,
+            Tier::Mid => self.lots[lot_id].area() > 500.0,
+            Tier::Low => false,
+        };
         let cost = if car_park { PARKING_CAR_PARK_COST } else { PARKING_LOT_COST };
         // The founder: a grown-up who can pay for it, the nearer the better.
         let founder = self
@@ -302,7 +363,8 @@ impl World {
             .map(|(id, _, _)| id);
         // Without a local who can pay, an operator from out of town comes
         // only for real trouble.
-        if founder.is_none() && circling < need * 3 {
+        let worst = hot.first().map_or(0.0, |h| h.1);
+        if founder.is_none() && circling < need * 3 && worst < PARKING_DEMAND_CELL * 3.0 {
             return false;
         }
         let Some(bid) = self.build_parking(lot_id) else { return false };
@@ -331,6 +393,14 @@ impl World {
             }
         }
         self.economy.parking_opened_total += 1;
+        // [r18-parking] The demand it was opened for is met for now.
+        let at = crate::parking_market::cell_of(lot_pos);
+        self.vehicles.market.demand.retain(|k, _| (k.0 - at.0).abs() > 1 || (k.1 - at.1).abs() > 1);
+        if self.buildings[bid].floors > 0 {
+            self.vehicles.market.stats.garages_opened_total += 1;
+        } else {
+            self.vehicles.market.stats.lots_opened_total += 1;
+        }
         true
     }
 }
@@ -338,6 +408,15 @@ impl World {
 /// [parking-market] A lot at least this full at its busiest is full: its
 /// fee rises, and drivers circling near it may draw a new one.
 pub const PARKING_FULL: f32 = 0.85;
+/// [r18-parking] How much dearer than its land alone parking gets on the
+/// dearest ground (`parking_base_price`): 1 + this at the top.
+pub const PARKING_DOWNTOWN: f32 = 4.0;
+/// [r18-parking] A building lets spaces only with at least this many.
+pub const LET_MIN_SPACES: u16 = 8;
+/// [r18-parking] Misses a day (smoothed) in a demand cell that call for a
+/// lot near it, and how many of the worst cells a round tries.
+pub const PARKING_DEMAND_CELL: f32 = 3.0;
+pub const PARKING_HOT_TRIED: usize = 6;
 /// Under this full at its busiest, a lot cuts its fee.
 pub const PARKING_SLACK: f32 = 0.4;
 /// Drivers circling in a day before someone opens a lot.

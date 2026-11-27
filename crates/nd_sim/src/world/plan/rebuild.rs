@@ -192,6 +192,8 @@ impl World {
                 Some(new_lot)
                     if !lenient
                         && !civic
+                        // [r18-parking] Not the building cutting its own alley.
+                        && !self.vehicles.market.keep_through_works.contains(&bid)
                         && outlines_differ(&old.polygon, &self.lots[new_lot].polygon, EXPROPRIATE_AREA_TOL, EXPROPRIATE_DIST_TOL) =>
                 {
                     demolish.push((bid, old.center, true));

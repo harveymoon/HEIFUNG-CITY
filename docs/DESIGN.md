@@ -1119,6 +1119,37 @@ Citizens are rendered from their simulated positions every frame.
   tier and land value per car parked). Towers (high tier) bring their own spaces for about half
   their homes and jobs, middle-tier blocks a quarter, cheap buildings none. Parking lots render
   their occupancy; cars at the kerb are drawn there.
+- **The parking market** [r18-parking] (`parking_market.rs`, `world/parking_market.rs`):
+  - *Demand*: every car parked squeezed in on the street, or more than 180 m (`MISS_WALK`) from where
+    its driver went, is a miss at that place (150 m cells, smoothed over the days,
+    `ParkingMarket::demand`) and at that building (`missed_at`). The Demand window and City Data,
+    Economy, Overview show it as the Parking row of "Businesses the city wants" (`World::parking_demand`).
+  - *Lots and garages*: `maybe_open_parking` also opens where a cell misses 3 a day or more (the worst
+    six cells are tried), downtown too: on high ground a garage of four to seven decks. Fees go by the
+    ground (`parking_base_price`: about 2.7 on cheap ground, 6 on middling, 20 on the dearest), and a
+    lot's fee is kept within 0.6x to 2.5x of that every midnight.
+  - *Spaces let*: an office, shop or works with 8 or more spaces lets those beyond a quarter kept for
+    its own people (`spaces_to_let`), at 0.8x a lot's fee there; hunters weigh them like lots.
+  - *Back lots*: a building whose people miss 2.5 a day (smoothed) buys an empty plot touching its
+    own (the backland behind first) and paves it as its own car park: a staffless parking business
+    that charges nothing and is not open to all (`ParkingMarket::serves`); its visitors, staff and
+    residents park there first (`own_space_at`). When the plot has no street, an alley is cut first
+    (`cut_alley`: a one-lane-each-way street gesture from the building's street along the inside of
+    its side into the plot, when the plot is 33 m wide and on one plot of its own; else down the plot next door, bought;
+    never through an arcology, tower, mall or merged site); a trial rebuild on a copy of the city first: an alley
+    that would take any other building, set the owner rebuilding, or leave the re-cut plot too small for a car park is not cut. The car park goes on the
+    plot as re-cut along it. Four a day at most;
+    none in a car-light neighbourhood.
+  - *Parking near where they go*: a driver with nowhere legal leaves the car near the destination
+    (`overflow_spot_near`: a banned slot within 170 m, a legal one within 340 m, a squeeze place within
+    250 m) instead of where the circling ended; going home without one's own car, left away from
+    home, costs 45 (`LEAVE_CAR_HOME_COST`; 20 for other trips); owners fetch far cars 07-22 with a
+    lot or a corner near home to put them in.
+  - *Car-light neighbourhoods* (300 m cells, `car_light_map`, worked out each midnight): paths per
+    hectare (60 m a hectare is full marks), transit near (bus stops, metro and rail stations), and how
+    few spaces per home. Paths are the design: with none a place is at most a quarter car-light. There
+    walking and riding cost up to 8 less, transit 5 less, a drive or a cab 12 more; fewer cars are
+    bought, and a car standing idle a day may be sold.
 - **Pedestrian network** (`nd_sim::walk`): a second graph for people on foot. Pavements
   on both sides of every street, path centres, a crossing hub at every junction, a
   walkable setback loop inset into every usable lot with its front joined to the
