@@ -49,7 +49,7 @@ Open work: `todo.md` (sorted by area; tick items with "→ DONE [branch]: what")
 
 ## Building and testing
 - Drive C: is tight. Work files never go loose (`O:/nd_*` folders are not allowed). Since 2026-11-26 (Harvey) game homes/saves/probe output go on the NVMe in
-  `Q:/BUILD_CACHE/Heifung_District/runs/<branch>`; screenshots worth keeping stay in
+  `Q:/BUILD_CACHE/Heifung_District/runs/<branch>`; screenshots go there too (Harvey 2026-11-26: game dev no longer uses O:), in
   `O:/projects/Heifung_District/shots/<branch>`. Since round 15 agents build to the faster disk:
   `CARGO_TARGET_DIR=Q:/BUILD_CACHE/Heifung_District/targets/<branch>`, which the coordinator copies from a warm build
   of main (`Q:/BUILD_CACHE/Heifung_District/targets/warm`) before the agent starts (only the workspace crates
