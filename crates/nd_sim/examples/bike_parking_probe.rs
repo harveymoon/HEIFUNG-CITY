@@ -17,8 +17,16 @@ fn main() {
     let mut w = World::read_save(&src).expect("load");
     w.vehicles.bikes.disabled = off;
     let mut minds = nd_minds::RuleBasedMind::default();
+    // PERTURB=k: the first k ticks with the idle mind (as `r19_soak_probe`),
+    // to tell a run's fate from small nudges.
+    let perturb: u64 = std::env::var("PERTURB").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+    for _ in 0..perturb {
+        w.tick(&mut nd_sim::mind::IdleMind);
+        w.drain_events();
+    }
+    let mut books: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
     let (pop0, cash0) = (w.citizens.len(), w.economy.treasury);
-    println!("{src}: day {} {:02}:00, people {pop0}, treasury {cash0:.0}, bike owners {}, bike parking {}", w.clock.day() + 1, w.clock.hour(), w.citizens.values().filter(|c| c.owns_bike).count(), if off { "OFF" } else { "on" });
+    println!("{src} (perturb {perturb}): day {} {:02}:00, people {pop0}, treasury {cash0:.0}, bike owners {}, bike parking {}", w.clock.day() + 1, w.clock.hour(), w.citizens.values().filter(|c| c.owns_bike).count(), if off { "OFF" } else { "on" });
     let mut total = [0u64; 16];
     let mut last = w.vehicles.stats.trips_today;
     let mut day = nd_sim::bike_parking::BikeDay::default();
@@ -34,6 +42,12 @@ fn main() {
         }
         w.tick(&mut minds);
         w.drain_events();
+        // The day's books, as closed at midnight.
+        if w.clock.minute_of_day() == 1 {
+            for (f, x) in w.economy.ledger.yesterday_sorted() {
+                *books.entry(f.label().to_string()).or_default() += x as f64;
+            }
+        }
         let now = w.vehicles.stats.trips_today;
         for i in 0..now.len().min(16) {
             total[i] += if now[i] >= last[i] { now[i] - last[i] } else { now[i] } as u64;
@@ -61,6 +75,9 @@ fn main() {
     for (k, n, c, u) in bp.by_kind() {
         println!("    {:<16} racks {n:>5} places {c:>6} used {u:>5}", k.key());
     }
+    let mut b: Vec<(String, f64)> = books.into_iter().collect();
+    b.sort_by(|x, y| y.1.abs().total_cmp(&x.1.abs()));
+    println!("  books (closed days, sum): {}", b.iter().map(|(k, v)| format!("{k} {v:.0}")).collect::<Vec<_>>().join("; "));
     if let Some(out) = args.get(3) {
         let f = std::fs::File::create(out).expect("out file");
         w.write_ron(std::io::BufWriter::new(f)).expect("write");

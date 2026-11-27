@@ -8,6 +8,8 @@ use crate::ports::{self, Port, PortId, PortKind, Ship, ShipKind};
 use crate::zoning::WaterMask;
 
 mod heights;
+/// [r19-hills] The earthwork limits, for the hill route search.
+pub(crate) use heights::{TERRAIN_FIT_WARN, TERRAIN_REFUSE};
 mod bridges;
 mod highway;
 mod dock_access;

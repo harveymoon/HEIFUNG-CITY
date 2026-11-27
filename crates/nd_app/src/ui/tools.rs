@@ -196,12 +196,27 @@ fn road(ui: &mut egui::Ui, tools: &mut ToolState) {
     for w in &tools.grade_warnings {
         ui.label(egui::RichText::new(format!("! {w}")).color(WARN).small());
     }
-    // [r4-hillside] The zig-zag up a slope too steep for the road.
-    if let Some(z) = &tools.switchback {
-        let legs = z.len() - 1;
-        if ui.button(format!("Zig-zag up the slope ({legs} legs) [X]")).on_hover_text("Lay the road as a switchback: legs across the slope, each within this kind's grade (local street 25%, avenue 11%, highway 7%, path 60%), with hairpins between them.").clicked() {
-            tools.switchback_asked = true;
+    // [r4-hillside] [r19-hills] The way up a slope too steep for the road
+    // (found by a search over the land: hairpins where needed), a tunnel
+    // through the hill, or why neither fits.
+    match &tools.hill {
+        Some(Ok(r)) => {
+            let label = if r.hairpins > 0 { format!("Way up the hill: {} legs, {} hairpin{} [X]", r.points.len() - 1, r.hairpins, super::fmt::s(r.hairpins)) } else { format!("Way up the hill: {} legs [X]", r.points.len() - 1) };
+            if ui.button(egui::RichText::new(label).color(super::GOLD)).on_hover_text("Lay the road along the way shown faintly on the map: every leg within this kind's grade on the land (local street 25%, avenue 11%, highway 7%, path 60%), winding across the slope with hairpins where it must, round the city's buildings where it can, never over water.").clicked() {
+                tools.switchback_asked = true;
+            }
+            ui.label(egui::RichText::new(r.summary()).small());
         }
+        Some(Err(why)) => {
+            ui.label(egui::RichText::new(format!("! {why}")).color(WARN).small());
+        }
+        None => {}
+    }
+    if tools.hill_tunnel.is_some() && ui.button("Tunnel through the hill").on_hover_text("Lay it as a tunnel instead: a straight bore between the two ends (they are within a tunnel's grade of each other), with a portal ramp down to it at each end.").clicked() {
+        tools.hill_tunnel_asked = true;
+    }
+    if tools.kind != RoadKind::Rail {
+        hint(ui, help::ROAD_HILLS);
     }
     match tools.kind {
         RoadKind::Path => hint(ui, help::ROAD_PATH),
@@ -246,6 +261,23 @@ pub fn use_hint(u: nd_sim::roads::RoadUse) -> &'static str {
         nd_sim::roads::RoadUse::Mixed => "Cars and walkers: pavements, street speed, lots along it (any number of lanes, one-way or two-way)",
         nd_sim::roads::RoadUse::CarOnly => "Cars only: no walkers and no pavements, highway speed, nothing built along it; meets other roads by its ends or ramps",
     }
+}
+
+/// [r19-fix4] (NR4) Why the hovered parcel takes no beach, worked out once
+/// per parcel, plan and game quarter hour (the plan's beaches walk every gesture), not every
+/// frame while the pointer rests on it.
+fn hover_beach_refusal(ctx: &egui::Context, w: &nd_sim::World, i: usize) -> Option<&'static str> {
+    let id = egui::Id::new("zone_hover_beach");
+    // The game quarter hour too: what stands on the ground may change.
+    let key = (i, w.plan_version, w.parcels.parcels.len(), w.clock.tick / 15);
+    if let Some((k, why)) = ctx.data(|d| d.get_temp::<((usize, u64, usize, u64), Option<&'static str>)>(id)) {
+        if k == key {
+            return why;
+        }
+    }
+    let why = w.beach_refusal(i);
+    ctx.data_mut(|d| d.insert_temp(id, (key, why)));
+    why
 }
 
 fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState, assets: &GameAssets) {
@@ -328,7 +360,7 @@ fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState, assets: &GameAssets
         let verdict = if tools.unzone {
             String::new()
         } else if tools.painting_beach() {
-            match tools.hover_parcel.and_then(|i| sim.world.beach_refusal(i)) {
+            match tools.hover_parcel.and_then(|i| hover_beach_refusal(ui.ctx(), &sim.world, i)) {
                 None => " · takes a public beach".to_string(),
                 Some(why) => format!(" · no beach: {why}"),
             }
@@ -369,6 +401,7 @@ fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState, assets: &GameAssets
 
 fn edit(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut EffectivePlan) {
     hint(ui, help::tool_hint(Tool::Edit));
+    point_height(ui, sim, tools);
     let Some(id) = tools.selected_gesture else { return };
     match plan.sync(&sim.world).gestures.get(&id).cloned() {
         Some(Gesture::Road { mut points, lanes_fwd, lanes_bwd, curved, kind, mut elevation, car_only }) => {
@@ -526,6 +559,56 @@ fn edit(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut Effe
         Some(_) => hint(ui, help::EDIT_ZONE_SELECTED),
         None => tools.selected_gesture = None,
     }
+}
+
+/// [r19-hills] The Edit tool's picked point: its height above the ground,
+/// set on its own (a junction's with every road meeting there), and the
+/// legs either side too steep for their road.
+fn point_height(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState) {
+    let Some(at) = tools.edit_point else { return };
+    let Some(joint) = crate::tools::picked_joint(&sim.world, at) else {
+        tools.edit_point = None;
+        return;
+    };
+    let level = joint.level(sim.world.effective_plan());
+    let roads = joint.gestures().len();
+    section(ui, if roads >= 2 { "JUNCTION HEIGHT" } else { "POINT HEIGHT" });
+    let mut want: Option<f32> = None;
+    let mut step: Option<f32> = None;
+    ui.horizontal_wrapped(|ui| {
+        if ui.small_button("-2 m").on_hover_text("Page Down").clicked() {
+            step = Some(-crate::tools::ELEVATION_STEP);
+        }
+        if ui.small_button("-0.5").on_hover_text("Shift+Page Down").clicked() {
+            step = Some(-0.5);
+        }
+        let mut v = level;
+        if ui.add(egui::DragValue::new(&mut v).speed(0.1).range(crate::tools::ELEVATION_MIN..=crate::tools::ELEVATION_MAX).suffix(" m")).on_hover_text("Metres above the ground (negative: below it)").changed() {
+            want = Some((v * 2.0).round() * 0.5);
+        }
+        if ui.small_button("+0.5").on_hover_text("Shift+Page Up").clicked() {
+            step = Some(0.5);
+        }
+        if ui.small_button("+2 m").on_hover_text("Page Up").clicked() {
+            step = Some(crate::tools::ELEVATION_STEP);
+        }
+        if level != 0.0 && ui.small_button("ground").clicked() {
+            want = Some(0.0);
+        }
+    });
+    ui.label(egui::RichText::new(format!("{} at ({:.0}, {:.0}){}", crate::tools::elevation_label(level), joint.at.x, joint.at.y, if roads >= 2 { format!(": {roads} roads meet here and move together") } else { String::new() })).small());
+    let msg = match (want, step) {
+        (Some(l), _) => crate::tools::set_point_level(&mut sim.world, tools, l),
+        (None, Some(d)) => crate::tools::step_point_level(&mut sim.world, tools, d),
+        _ => None,
+    };
+    if let Some(m) = msg {
+        tools.status = m;
+    }
+    for w in crate::tools::point_grade_notes(&sim.world, joint.at) {
+        ui.label(egui::RichText::new(format!("! {w}")).color(WARN).small());
+    }
+    hint(ui, help::EDIT_POINT_HEIGHT);
 }
 
 fn transit(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState) {

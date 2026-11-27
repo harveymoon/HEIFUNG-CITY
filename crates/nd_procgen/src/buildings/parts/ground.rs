@@ -64,7 +64,20 @@ pub fn weeds(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], n: i3
             continue;
         }
         let s = rng.random_range(0.4..1.1);
-        f.bx_yaw(g, Foliage, p.x, s * 0.3, p.y, Vec3::new(s, s * 0.6, s * 0.8), mul(c.palette.foliage_dry, rng.random_range(0.7..1.1)), rng.random_range(0.0..1.5));
+        let (col, turn) = (mul(c.palette.foliage_dry, rng.random_range(0.7..1.1)), rng.random_range(0.0..1.5));
+        // [r19-photo] A low ragged tuft (a six-sided mound, its foot ring
+        // jagged), not a box: weeds read as scattered olive crates.
+        let w = f.to_world(p.x, p.y);
+        let foot: Vec<Vec3> = (0..6).map(|k| {
+            let a = turn + k as f32 * std::f32::consts::TAU / 6.0;
+            let r = s * 0.5 * if k % 2 == 0 { 1.0 } else { 0.72 };
+            Vec3::new(w.x + a.cos() * r, -0.02, w.y + a.sin() * r)
+        }).collect();
+        let top: Vec<Vec3> = (0..6).map(|k| {
+            let a = turn + 0.5 + k as f32 * std::f32::consts::TAU / 6.0;
+            Vec3::new(w.x + a.cos() * s * 0.16, s * 0.5, w.y + a.sin() * s * 0.16)
+        }).collect();
+        g.part(Foliage).frustum_capped(&foot, &top, false, true, rgba(col));
     }
 }
 

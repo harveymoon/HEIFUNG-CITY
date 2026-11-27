@@ -292,6 +292,9 @@ pub fn sync_draw_hologram(
     let Some((ctrl, ctrl_levels)) = drawn else {
         tools.grade_warnings.clear();
         tools.switchback = None;
+        tools.hill = None;
+        tools.hill_tunnel = None;
+        tools.hill_request = None;
         tools.pillars = Default::default();
         return;
     };
@@ -334,9 +337,22 @@ pub fn sync_draw_hologram(
         return;
     }
     tools.grade_warnings = w.road_grade_warnings(&ctrl, &ctrl_levels, kind, f, b);
-    // [r4-hillside] One leg on the ground, too steep for its kind: a
-    // zig-zag up the slope is offered (X).
-    tools.switchback = if ctrl.len() == 2 && ctrl_levels.iter().all(|l| *l == 0.0) && !tools.curved && !tools.circle { w.switchback(ctrl[0], ctrl[1], kind, f, b) } else { None };
+    // [r4-hillside] [r19-hills] Legs on the ground too steep for the
+    // kind: a way up the hill is offered (X), found once the pointer rests
+    // (`sync_hill_offer`). For the points clicked, or the first and the
+    // pointer while only one is down.
+    let want = if !tools.curved && !tools.circle && kind != RoadKind::Rail && !tools.interchange {
+        let (p, l) = if tools.points.len() >= 2 { (tools.points.clone(), tools.levels()) } else { (ctrl.clone(), ctrl_levels.clone()) };
+        Some(crate::tools::HillRequest { points: p, levels: l, kind, lanes_fwd: f, lanes_bwd: b })
+    } else {
+        None
+    };
+    if want != tools.hill_request {
+        tools.hill_request = want;
+        tools.switchback = None;
+        tools.hill = None;
+        tools.hill_tunnel = None;
+    }
     // [pt-visual] A curved road bends through its points: no sharp corners.
     let curved = tools.curved || tools.circle;
     if curved {
@@ -353,6 +369,121 @@ pub fn sync_draw_hologram(
     }
     if !red.is_empty() {
         spawn_glow(&mut commands, &mut meshes, &mats, &red, DrawHoloTag);
+    }
+}
+
+/// [r19-hills] Each control point's height above the ground, on the map:
+/// the Edit tool's picked road and the roads at its picked point (the
+/// picked point gold), and the Road tool's points while drawing once any
+/// is off the ground.
+pub fn point_level_labels(mut contexts: bevy_egui::EguiContexts, sim: Res<Sim>, tools: Res<ToolState>, cams: Query<(&Camera, &GlobalTransform), With<crate::camera::OrbitCamera>>) -> Result {
+    use bevy_egui::egui;
+    let w = &sim.world;
+    let mut marks: Vec<(SVec2, f32, bool)> = Vec::new();
+    match tools.tool {
+        Tool::Edit => {
+            let plan = w.effective_plan();
+            let mut ids: Vec<nd_sim::GestureId> = tools.selected_gesture.into_iter().collect();
+            let picked = tools.edit_point.and_then(|at| crate::tools::picked_joint(w, at));
+            if let Some(j) = &picked {
+                ids.extend(j.gestures());
+            }
+            ids.sort();
+            ids.dedup();
+            for id in ids {
+                let Some(g) = plan.gestures.get(&id).filter(|g| g.is_road()) else { continue };
+                for (i, &p) in g.points().iter().enumerate() {
+                    let hot = picked.as_ref().is_some_and(|j| j.at.distance(p) < 1.0);
+                    if !marks.iter().any(|m| m.0.distance(p) < 0.5) {
+                        marks.push((p, g.level(i), hot));
+                    }
+                }
+            }
+        }
+        Tool::Road if !tools.roundabout => {
+            let levels = tools.levels();
+            if levels.iter().any(|l| *l != 0.0) {
+                marks.extend(tools.points.iter().zip(&levels).map(|(&p, &l)| (p, l, false)));
+            }
+        }
+        _ => {}
+    }
+    if marks.is_empty() {
+        return Ok(());
+    }
+    let Some((camera, gt)) = cams.iter().next() else { return Ok(()) };
+    let ctx = contexts.ctx_mut()?;
+    if crate::ui::city_data::is_open(ctx) {
+        return Ok(());
+    }
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("point_level_labels")));
+    for (p, level, hot) in marks {
+        let top = w.ground_height(p) + level.max(0.0) + 5.0;
+        let Ok(v) = camera.world_to_viewport(gt, Vec3::new(p.x, top, p.y)) else { continue };
+        let v = crate::ui::theme::to_points(ctx, v);
+        let text = if level == 0.0 { "0 m".to_string() } else { format!("{:+.1} m", level) };
+        let galley = painter.layout_no_wrap(text, crate::ui::theme::small(), if hot { egui::Color32::BLACK } else { egui::Color32::WHITE });
+        let at = egui::pos2(v.x - galley.size().x * 0.5, v.y - galley.size().y - 4.0);
+        let r = egui::Rect::from_min_size(at, galley.size()).expand2(egui::vec2(4.0, 2.0));
+        let fill = if hot { egui::Color32::from_rgb(255, 200, 60) } else { egui::Color32::from_rgba_unmultiplied(10, 40, 60, 210) };
+        painter.rect_filled(r, 3.0, fill);
+        painter.galley(at, galley, if hot { egui::Color32::BLACK } else { egui::Color32::WHITE });
+    }
+    Ok(())
+}
+
+/// [r19-hills] The way up the hill offered for the road being drawn.
+#[derive(Component, Clone)]
+pub struct HillHoloTag;
+
+/// [r19-hills] When the road being drawn has legs too steep for its kind,
+/// look for a way up the hill (`World::hill_route_along`) and a tunnel
+/// through it (`World::hill_tunnel`) once the pointer has rested a moment
+/// (the search takes a few milliseconds to a few tens), and draw the way
+/// found as a faint hologram beside the road drawn.
+#[allow(clippy::too_many_arguments)]
+pub fn sync_hill_offer(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    sim: Res<Sim>,
+    mut tools: ResMut<ToolState>,
+    mut clock: Local<Option<std::time::Instant>>,
+    assets: Res<GameAssets>,
+    mats: Res<Materials>,
+    mut seen: Local<Option<(Option<crate::tools::HillRequest>, u64, f32)>>,
+    mut done: Local<Option<(Option<crate::tools::HillRequest>, u64)>>,
+    existing: Query<Entity, With<HillHoloTag>>,
+) {
+    let _t = crate::frame_stats::span("sync_hill_offer");
+    let w = &sim.world;
+    let now = clock.get_or_insert_with(std::time::Instant::now).elapsed().as_secs_f32();
+    let key = (tools.hill_request.clone(), w.roads.version);
+    if seen.as_ref().is_none_or(|s| (s.0.as_ref(), s.1) != (key.0.as_ref(), key.1)) {
+        *seen = Some((key.0.clone(), key.1, now));
+    }
+    let rested = seen.as_ref().is_some_and(|s| now - s.2 >= 0.18);
+    let fresh = done.as_ref().is_none_or(|d| (d.0.as_ref(), d.1) != (key.0.as_ref(), key.1));
+    if !fresh && !assets.palette_changed {
+        return;
+    }
+    if fresh && key.0.is_some() && !rested {
+        return;
+    }
+    despawn_all(&mut commands, &existing);
+    *done = Some(key.clone());
+    let Some(req) = key.0 else {
+        return;
+    };
+    if fresh {
+        tools.hill = w.hill_route_along(&req.points, &req.levels, req.kind, req.lanes_fwd, req.lanes_bwd);
+        tools.switchback = tools.hill.as_ref().and_then(|h| h.as_ref().ok()).map(|r| r.points.clone());
+        tools.hill_tunnel = if req.points.len() == 2 && req.levels.iter().all(|l| *l == 0.0) { w.hill_tunnel(req.points[0], req.points[1], req.kind, req.lanes_fwd, req.lanes_bwd) } else { None };
+    }
+    if let Some(Ok(r)) = &tools.hill {
+        let (mesh, _, _) = hologram(w, &assets.palette, &r.points, &r.levels, req.lanes_fwd, req.lanes_bwd, req.kind, tools.car_only_flag(), 0.3, &[]);
+        if !mesh.is_empty() {
+            spawn_overlay(&mut commands, &mut meshes, &mats, &mesh, HillHoloTag);
+        }
     }
 }
 

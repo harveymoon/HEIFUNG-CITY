@@ -545,6 +545,8 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, sync_tolls.in_set(SimSet::Sync).after(sync_roads).before(lift_spawned));
         app.add_systems(Update, sync_ring_preview.in_set(SimSet::Sync).after(sync_preview).before(lift_spawned));
         app.add_systems(Update, (holo::sync_draw_hologram, holo::sync_plan_holograms).in_set(SimSet::Sync).after(sync_preview).before(lift_spawned));
+        // [r19-hills] The way up a hill for the road being drawn.
+        app.add_systems(Update, holo::sync_hill_offer.in_set(SimSet::Sync).after(holo::sync_draw_hologram).before(lift_spawned));
         app.add_systems(Update, holo::apply_depth.in_set(SimSet::Sync).after(lift_movers));
         app.add_systems(Update, holo::sync_tunnel_hints.in_set(SimSet::Sync));
         // [pt-ux] The rest of the surface, after every owner (PostUpdate).
@@ -682,6 +684,8 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, clear_full_rebuild.after(SimSet::Sync));
         // [tools] A label at each spot with no room for a column.
         app.add_systems(bevy_egui::EguiPrimaryContextPass, holo::gap_labels);
+        // [r19-hills] Each road point's height while editing.
+        app.add_systems(bevy_egui::EguiPrimaryContextPass, holo::point_level_labels);
         // [plot-hover] The plot under the pointer while placing, and its verdict.
         app.init_resource::<plot_hover::PlotHover>().add_plugins(crate::overlay::mesh::MeshOverlayPlugin::<plot_hover::PlotHoverMesh>::default());
         app.add_systems(bevy_egui::EguiPrimaryContextPass, plot_hover::plot_hover_label);

@@ -12,6 +12,7 @@ mod bulldoze;
 pub(crate) use bulldoze::piece_at as road_piece_at;
 mod edit;
 pub(crate) use edit::remote_drag as edit_drag;
+pub use edit::{picked_joint, point_grade_notes, set_point_level, step_point_level};
 mod input;
 mod kinds;
 pub mod line_edit;
@@ -21,6 +22,8 @@ mod plan_cache;
 mod rail;
 #[cfg(test)]
 pub(crate) mod ramp_tests;
+#[cfg(test)]
+mod hill_tests;
 mod road;
 mod state;
 mod transit;

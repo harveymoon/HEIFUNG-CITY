@@ -208,10 +208,20 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
             header_row(ui, ["line", "stops", "buses", "today", "yday", "every"]);
         }
         let healths = health::cached(ui.ctx(), w, p.sim.generation);
+        // [r19-fix4] (NR2) Buses out per line, counted in one pass over the
+        // cars (was a pass per row).
+        let mut out_by_route: std::collections::HashMap<RouteId, usize> = std::collections::HashMap::new();
+        if !w.transit.routes.is_empty() {
+            for c in w.traffic.cars.values() {
+                if let Some(b) = c.bus.as_ref() {
+                    *out_by_route.entry(b.route).or_default() += 1;
+                }
+            }
+        }
         for (id, r) in &w.transit.routes {
             let probs = problems.get(&id).map_or(&[][..], |v| v.as_slice());
             let mark = if probs.iter().any(|p| p.blocks) { Some(WARN) } else if probs.iter().any(|p| !p.text.starts_with("night")) { Some(AMBER) } else { None };
-            let out = w.traffic.cars.values().filter(|c| c.bus.as_ref().is_some_and(|b| b.route == id)).count();
+            let out = out_by_route.get(&id).copied().unwrap_or(0);
             let open = sel == Some(id);
             let dimmed = editing.is_some_and(|e| e.route != id);
             let want = r.buses_at(w.clock.minute_of_day() as u32);
