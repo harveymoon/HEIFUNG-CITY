@@ -10,8 +10,8 @@ use super::{hint, section, WARN};
 const SAND: egui::Color32 = egui::Color32::from_rgb(240, 210, 140);
 const SEA: egui::Color32 = egui::Color32::from_rgb(110, 200, 240);
 
-/// [r19-beach] (BF2) The one rule for when a public beach opens.
-pub const BEACH_RULE: &str = "The city lays a public beach out itself, on the hour after the paint is built: no building site, and every beach the same.";
+/// [r19-beach] (BF2) The one rule for how a public beach is built.
+pub const BEACH_RULE: &str = "Every public beach is built the same way: on the hour after the paint is built the city starts it as a building site (a builder and crew on a street lot, the city's own crew behind one), and the umbrellas come out when it opens.";
 
 /// The WATERFRONT / PUBLIC BEACH section of a building's inspector.
 pub fn lines(ui: &mut egui::Ui, w: &World, id: BuildingId) {
@@ -39,9 +39,14 @@ pub fn lines(ui: &mut egui::Ui, w: &World, id: BuildingId) {
     }
     // [r19-beach] (BF2) A building standing (or going up) on ground since
     // painted as public beach: it stays until it is pulled down.
+    if lot.shore.beach && b.land_use == nd_sim::LandUse::Park && b.construction.is_some() {
+        section(ui, "PUBLIC BEACH (BEING BUILT)");
+        hint(ui, BEACH_RULE);
+        return;
+    }
     if lot.shore.beach && b.land_use != nd_sim::LandUse::Park {
         section(ui, "ON A PUBLIC BEACH");
-        hint(ui, "This ground is painted as public beach, but a building stood or was going up here first: it stays until it is bulldozed, then the city lays the sand out.");
+        hint(ui, "This ground is painted as public beach, but a building stood or was going up here first: it stays until it is bulldozed, then the city builds the beach.");
     }
     if lot.shore.is_waterfront() {
         section(ui, "WATERFRONT");

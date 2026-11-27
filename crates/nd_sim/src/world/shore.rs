@@ -271,12 +271,18 @@ impl World {
     /// The beaches as they stand: one per park building on a beach lot
     /// (named when it first opens as one); gone ones dropped.
     fn refresh_beach_list(&mut self) {
-        // A beach is never developed like a lot: the city lays it out, on
-        // the hour after it is painted. [r19-beach] (BF2) Every beach, not
-        // only one behind other ground: a beach on a street waited for the
-        // develop round's draw and then went up as a building site, while
-        // the one beside it opened at once (Harvey, "some public beaches
-        // are constructing and others just immediately show umbrellas").
+        // A beach is never developed like a lot: the city builds it, on the
+        // hour after it is painted. [r19-beach] (BF2, Harvey 2026-11-27:
+        // "buildings we want also need to take time to build") Every beach
+        // goes up as a building site: one on a street as a park's lead site
+        // (a builder, its crew, deliveries: `build_on_named`), one behind
+        // other ground as a park's share laid out by its own crew
+        // (`step_park_followers`), keeping pace with the lead site of its
+        // beach if it has one. Before, a beach on a street waited for the
+        // develop round's draw and went up as a site while the one beside
+        // it, behind the street, opened at once (Harvey, "some public
+        // beaches are constructing and others just immediately show
+        // umbrellas").
         let bare: Vec<LotId> = self
             .lots
             .iter()
@@ -287,8 +293,16 @@ impl World {
             let c = self.lots[lot].center;
             let seed = (c.x.round() as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (c.y.round() as i64 as u64) ^ 0xBEAC_4000;
             let tier = Tier::for_land_value(self.land_value.at(c));
+            if self.site_clear(lot, SiteRule::STREET) && self.build_on_named(lot, None, Some(shore::beach_name(seed))).is_some() {
+                continue;
+            }
             let value = self.lot_value(lot);
-            let b = Building::new(lot, LandUse::Park, 0, tier, seed, shore::beach_name(seed), self.clock.tick, value);
+            let mut b = Building::new(lot, LandUse::Park, 0, tier, seed, shore::beach_name(seed), self.clock.tick, value);
+            let mut site = Construction::new(self.park_build_days(lot, tier));
+            site.follows_park = true;
+            site.deliveries = Construction::DELIVERIES;
+            b.construction = Some(site);
+            b.recompute_capacity();
             let id = self.buildings.insert(b);
             self.lots[lot].building = Some(id);
             self.events.push(SimEvent::BuildingBuilt(id));

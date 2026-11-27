@@ -248,7 +248,18 @@ fn beach_behind(front_use: LandUse) -> (World, LotId, LotId) {
     w.weather.temp_c = 30.0;
     w.weather.cloud = 0.1;
     w.hourly_shore();
+    open_beach_sites(&mut w);
     (w, a, b)
+}
+
+/// [r19-beach] (BF2) Beaches go up as building sites (`refresh_beach_list`):
+/// finish them all now and read the beaches again.
+fn open_beach_sites(w: &mut World) {
+    let sites: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some() && w.lots.get(b.lot).is_some_and(|l| l.shore.beach)).map(|(id, _)| id).collect();
+    for b in sites {
+        w.finish_construction(b);
+    }
+    w.hourly_shore();
 }
 
 /// Can someone walk from the street to the beach's first towel spot?
@@ -452,6 +463,7 @@ fn beaches_side_by_side_merge_into_one() {
     let lone = beach(120.0, 150.0, &mut w);
     w.rebuild_walk();
     w.hourly_shore();
+    open_beach_sites(&mut w);
     assert_eq!(w.shore.beaches.len(), 2, "two beaches: the pair and the lone one");
     let (ba, sa) = w.beach_on(a).expect("a beach");
     let (bb, _) = w.beach_on(b).expect("a beach");
@@ -526,13 +538,14 @@ fn a_beach_lies_at_the_water_not_at_its_streets_height() {
     assert!(park.iter().any(|l| w.lot_pad(*l) > 3.0), "a plain park keeps its street's height");
 }
 
-/// [r19-beach] (BF2, Harvey 2026-11-26) One rule for every public beach:
-/// the city lays it out on the hour, street front or not, with no building
-/// site (a beach on a street used to wait for the develop round and go up
-/// as a site while the one behind it opened at once). [BF3] So every beach
-/// lot has its park building, and a click on the sand picks it.
+/// [r19-beach] (BF2, Harvey 2026-11-26/27) One rule for every public beach:
+/// the city starts it as a building site on the hour, street front or not
+/// (a beach on a street used to wait for the develop round and go up as a
+/// site while the one behind it opened at once; Harvey: "buildings we want
+/// also need to take time to build"). [BF3] Once open every beach lot has
+/// its park building, so a click on the sand picks it.
 #[test]
-fn every_beach_is_laid_out_on_the_hour_with_no_building_site() {
+fn every_beach_goes_up_as_a_building_site_on_the_hour() {
     let (mut w, p, inland, along, _) = coast_town(7, SHORE_GAP, true);
     let ids: Vec<usize> = w.parcels.parcels.iter().enumerate().filter(|(_, q)| seaside(p, inland, along, q.center) && q.water_frontage >= LotShore::MIN_FRONTAGE).map(|(i, _)| i).collect();
     w.paint_parcels_with(&ids, Some(LandUse::Park), Some(crate::shore::BEACH_SUBZONE), None);
@@ -541,14 +554,22 @@ fn every_beach_is_laid_out_on_the_hour_with_no_building_site() {
     assert!(beach.iter().any(|l| !w.lots[*l].landlocked), "beaches on the street");
     w.hourly_shore();
     for l in &beach {
-        let b = w.lots[*l].building.expect("every beach lot laid out on the hour");
-        assert!(w.buildings[b].operating() && w.buildings[b].construction.is_none(), "open at once, no site");
-        assert!(w.beach_on(*l).is_some(), "and part of a beach");
+        let b = w.lots[*l].building.expect("every beach lot a site on the hour");
+        let c = w.buildings[b].construction.as_ref().expect("a building site, not open at once");
+        assert!(!w.lots[*l].landlocked || c.follows_park, "one behind the street follows (laid out by its crew)");
+        assert!(w.beach_on(*l).is_none(), "not a beach until it opens");
     }
-    // The develop round never starts a site on one.
+    assert!(beach.iter().any(|l| w.lots[*l].building.and_then(|b| w.buildings[b].construction.as_ref()).is_some_and(|c| !c.follows_park)), "a street lot leads: a builder, its crew, deliveries");
+    // The develop round never starts a site of its own on one.
     let mut minds = IdleMind;
-    for _ in 0..600 {
+    for _ in 0..120 {
         w.tick(&mut minds);
     }
-    assert!(w.buildings.values().filter(|b| w.lots.get(b.lot).is_some_and(|l| l.shore.beach)).all(|b| b.construction.is_none()));
+    assert!(beach.iter().all(|l| w.lots[*l].building.is_some_and(|b| w.buildings[b].land_use == LandUse::Park)));
+    open_beach_sites(&mut w);
+    for l in &beach {
+        let b = w.lots[*l].building.unwrap();
+        assert!(w.buildings[b].operating(), "open once built");
+        assert!(w.beach_on(*l).is_some(), "and part of a beach");
+    }
 }
