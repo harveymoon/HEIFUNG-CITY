@@ -169,25 +169,44 @@ fn a_job_builds_what_the_main_thread_builds() {
 
 /// An edit while a job holds the world recalls the job, which stops and
 /// lets go: the edit writes the screen's own copy, never a copy of it.
+///
+/// [r19-fix3] Race-proof: the edit waits until the reader is running (it
+/// used to edit at once; on a loaded machine the reader thread first ran
+/// after the edit's 250 ms wait had ended and the recall was over, then
+/// spun forever waiting for a recall that never came: 35 minutes in
+/// r19-beach's suite). The reader also stops when told the edit is done,
+/// and a reader descheduled for the whole wait (the edit then copies, as
+/// it should) is not a failure of the recall.
 #[test]
 fn an_edit_recalls_a_job_instead_of_copying_the_city() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
     let (w, _, _) = city();
     let mut core = crate::sim_thread::SimCore::new(w);
     let lease = core.lend();
-    let reader = std::thread::spawn(move || {
-        let mut steps = 0u64;
-        while !lease.recalled() {
-            steps += lease.world().buildings.len() as u64;
-            std::thread::yield_now();
-        }
-        steps
-    });
+    let done = Arc::new(AtomicBool::new(false));
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let reader = {
+        let done = done.clone();
+        std::thread::spawn(move || {
+            let mut steps = 0u64;
+            started_tx.send(()).unwrap();
+            while !lease.recalled() && !done.load(Ordering::Acquire) {
+                steps += lease.world().buildings.len() as u64;
+                std::thread::yield_now();
+            }
+            steps
+        })
+    };
+    started_rx.recv().expect("the reader runs");
     let before: *const World = &*core;
     core.grant_treasury(1.0);
     let after: *const World = &*core;
-    // (The reader may have seen the recall before reading anything.)
+    done.store(true, Ordering::Release);
     let _ = reader.join().unwrap();
-    assert_eq!(before, after, "written in place, not copied");
-    assert_eq!(core.stats.recalls, 1);
+    assert_eq!(core.stats.recalls, 1, "the edit recalled the job");
+    if core.stats.waited_ms < 200.0 {
+        assert_eq!(before, after, "written in place, not copied");
+    }
     assert_eq!(core.leases_out(), 0);
 }

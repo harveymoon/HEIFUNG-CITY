@@ -160,6 +160,9 @@ fn park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [parks] (D5) A nature preserve: meadow, a trail, woodland.
     if layout.preserve {
         wild(g, c, rng, &park, &lawn);
+        for s in [Foliage, Dirt, Paving, Stone] {
+            g.part(s).subdivide_flat(6.0, 0.2);
+        }
         return;
     }
     park_ground(g, c, rng, &park, &inner, &lawn);
@@ -183,6 +186,11 @@ fn park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [parks] (D5) A park let go: its litter and its dealers.
     if let Some(look) = c.park_look {
         let_go(g, c, rng, &park, look);
+    }
+    // [r19-photo] The ground in pieces small enough to follow a hillside
+    // when it is lifted onto the ground (`MeshData::subdivide_flat`).
+    for s in [Foliage, Dirt, Paving, Stone] {
+        g.part(s).subdivide_flat(6.0, 0.2);
     }
 }
 
@@ -307,9 +315,12 @@ fn park_ground(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, inner
             }
             weeds(g, c, rng, inner, 24);
         }
-        Tier::Mid => ground(g, f, Foliage, lawn, 0.03, mul(pal.foliage, 0.9)),
+        // [r19-photo] A lawn a little toward the soil and darker: the pure
+        // foliage colour on the leaf texture read as bright plastic green
+        // beside the city's grass ("parks felt weird").
+        Tier::Mid => ground(g, f, Foliage, lawn, 0.03, lawn_colour(pal, 0.3, 0.72)),
         Tier::High => {
-            ground(g, f, Foliage, lawn, 0.03, mul(pal.foliage, 1.05));
+            ground(g, f, Foliage, lawn, 0.03, lawn_colour(pal, 0.2, 0.8));
             // A paved forecourt just inside the gate (of the park's main lot).
             let front = c.front_face(inner);
             if front.len > 6.0 && layout.anchor {
@@ -317,6 +328,16 @@ fn park_ground(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, inner
             }
         }
     }
+}
+
+/// [r19-photo] A park lawn: the climate's foliage taken `soil` of the way
+/// toward its dirt, a quarter of the way to grey, times `k`. Tropical and
+/// leafy palettes gave a saturated toy green (sRGB about 110, 180, 100 in
+/// sun on Harvey's new city).
+fn lawn_colour(pal: &Palette, soil: f32, k: f32) -> [f32; 3] {
+    let c = crate::color::mix(pal.foliage, pal.dirt, soil);
+    let lum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    mul(crate::color::mix(c, [lum, lum, lum], 0.25), k)
 }
 
 /// The paths, and the lamps and bins along them (one lamp by the gate of
@@ -342,6 +363,12 @@ fn park_paths(g: &mut Geometry, c: &Ctx, park: &Park) {
         if tier == Tier::High {
             for side in [-1.0f32, 1.0] {
                 g.part(Stone).path_strip(path, side * (park.path_width * 0.5 + 0.1), 0.2, y + 0.04, rgba(mul(pal.stone, 1.3)));
+            }
+        } else if tier == Tier::Mid {
+            // [r19-photo] A low concrete edging each side: the paving lay
+            // on the lawn as a flat ribbon with nothing at its edge.
+            for side in [-1.0f32, 1.0] {
+                g.part(Concrete).path_box(path, side * (park.path_width * 0.5 + 0.06), 0.12, y - 0.02, y + 0.05, rgba(mul(pal.curb, 1.05)));
             }
         }
     }
@@ -973,14 +1000,21 @@ fn water(g: &mut Geometry, rng: &mut impl Rng, w: Vec2, r: f32, tier: Tier, pal:
     } else {
         g.part(Stone).ground_polygon(&rim, 0.08, rgba(mul(pal.stone, 1.25)));
     }
-    g.part(Glow).ground_polygon(&water_poly, 0.1, rgba(mul(pal.water, if tier == Tier::High { 0.8 } else { 0.65 })));
-    // Reeds and lily pads.
+    // [r19-photo] Lit water (a plain lit surface, darker than the glow),
+    // not an unlit flat glow that read as cyan paint by day.
+    g.part(Matte).ground_polygon(&water_poly, 0.1, rgba(mul(crate::color::mix(pal.water, [0.1, 0.22, 0.16], 0.45), if tier == Tier::High { 0.34 } else { 0.28 })));
+    // Reeds and lily pads. [r19-photo] Reeds in leaning clumps of thin
+    // stems of mixed height (three upright 1.2 m sticks read as posts
+    // standing in the water).
     for i in 0..n {
         if rng.random_bool(0.45) {
             let p = w + Vec2::from_angle(rot + i as f32 / n as f32 * TAU) * (radii[i] * 0.88);
-            for _ in 0..3 {
-                let q = p + Vec2::new(rng.random_range(-0.4..0.4), rng.random_range(-0.4..0.4));
-                g.part(Foliage).boxed(Vec3::new(q.x, 0.6, q.y), Vec3::new(0.06, 1.2, 0.06), 0.0, rgba(mul(pal.foliage_dry, 1.1)));
+            for _ in 0..6 {
+                let q = p + Vec2::new(rng.random_range(-0.45..0.45), rng.random_range(-0.45..0.45));
+                let h = rng.random_range(0.6..1.4);
+                let lean = Vec2::from_angle(rng.random_range(0.0..TAU)) * h * rng.random_range(0.05..0.25);
+                let col = mul(if rng.random_bool(0.5) { pal.foliage_dry } else { pal.foliage }, rng.random_range(0.85..1.15));
+                g.part(Foliage).beam(Vec3::new(q.x, 0.05, q.y), Vec3::new(q.x + lean.x, h, q.y + lean.y), 0.035, rgba(col));
             }
         }
     }
@@ -1015,8 +1049,19 @@ fn fountain(g: &mut Geometry, park: &Park, w: Vec2, r: f32, pal: &Palette) {
     if apron > r {
         g.part(Paving).ground_polygon(&circle(w, apron, 20, 0.0), 0.045, rgba(mul(pal.paving, 1.2)));
     }
-    g.part(Stone).cylinder(w, r, r, 0.0, 0.7, 20, rgba(stone));
-    g.part(Glow).cylinder(w, r - 0.35, r - 0.35, 0.7, 0.74, 20, rgba(mul(pal.water, 0.8)));
+    // [r19-photo] A basin with a rim and water standing in it below the
+    // rim (lit like the ground, not glowing), not a solid stone drum with a glowing
+    // lid: by day the "water" glowed flat cyan.
+    g.part(Stone).cylinder_capped(w, r, r, 0.0, 0.7, 20, false, false, rgba(stone));
+    let ring = |rr: f32, y: f32| circle(w, rr, 20, 0.0).into_iter().map(|p| Vec3::new(p.x, y, p.y)).collect::<Vec<_>>();
+    let (outer, inner, low) = (ring(r, 0.7), ring(r - 0.3, 0.7), ring(r - 0.3, 0.5));
+    for k in 0..20 {
+        let j = (k + 1) % 20;
+        g.part(Stone).quad_facing([outer[k], outer[j], inner[j], inner[k]], Vec3::Y, rgba(mul(stone, 1.08)));
+        let inward = Vec3::new(w.x, 0.6, w.y) - (inner[k] + inner[j]) * 0.5;
+        g.part(Stone).quad_facing([low[k], low[j], inner[j], inner[k]], Vec3::new(inward.x, 0.0, inward.z), rgba(mul(stone, 0.8)));
+    }
+    g.part(Matte).ground_polygon(&circle(w, r - 0.3, 20, 0.0), 0.52, rgba(mul(crate::color::mix(pal.water, [0.1, 0.22, 0.16], 0.35), 0.32)));
     g.part(Stone).cylinder(w, r * 0.38, r * 0.32, 0.7, 1.7, 12, rgba(stone));
     g.part(Glow).cylinder(w, r * 0.3, r * 0.3, 1.7, 1.74, 12, rgba(mul(pal.water, 0.9)));
     g.part(Stone).cylinder(w, r * 0.16, r * 0.12, 1.7, 2.5, 10, rgba(stone));
