@@ -256,7 +256,33 @@ pub(crate) fn tool_input(
         };
     // [r4-hillside] X (or the Road pane's button) lays the zig-zag offered
     // for a leg too steep for its kind.
-    let zigzag = tools.tool == Tool::Road && !ctrl && (key(KeyCode::KeyX) || std::mem::take(&mut tools.switchback_asked)) && tools.take_switchback();
+    // [r19-hills] The way up is searched once the pointer rests; X pressed
+    // before that finds it at once. With none to be had, X says why.
+    let want_zigzag = tools.tool == Tool::Road && !ctrl && (key(KeyCode::KeyX) || std::mem::take(&mut tools.switchback_asked));
+    if want_zigzag {
+        tools.ensure_hill_offer(&sim.world);
+    }
+    let laid_route = tools.hill.as_ref().and_then(|h| h.as_ref().ok()).map(|r| (r.summary(), r.levels.clone()));
+    let mut zigzag = want_zigzag && tools.take_switchback();
+    if zigzag {
+        // A raised point of the road drawn keeps its level in the route.
+        if let Some((_, levels)) = &laid_route {
+            if levels.len() == tools.points.len() {
+                tools.point_levels = levels.clone();
+                for (c, l) in tools.point_clicks.iter_mut().zip(levels) {
+                    c.level = *l;
+                }
+            }
+        }
+    } else if want_zigzag {
+        tools.status = match &tools.hill {
+            Some(Err(why)) => format!("No way up: {why}."),
+            _ => "No way up is needed: the road drawn keeps within its grade (or draw the two ends first).".into(),
+        };
+    }
+    // [r19-hills] The pane's Tunnel button lays the tunnel offered.
+    let bore = tools.tool == Tool::Road && std::mem::take(&mut tools.hill_tunnel_asked) && tools.take_hill_tunnel();
+    zigzag |= bore;
     let finish = (map_key(KeyCode::Enter) && !ctrl) || right_click || zigzag;
     let right_down = buttons.just_pressed(MouseButton::Right) && !flags.pointer_over_ui;
     let click = buttons.just_pressed(MouseButton::Left) && !shift && !alt && !flags.pointer_over_ui;

@@ -74,7 +74,7 @@ impl Blocker {
 use crate::zoning::{inner_center, join_parcels, make_lot, Parcel, ParcelKey, ParcelMap};
 
 mod joints;
-pub use joints::{insert_on_leg, leg_near, Joint, JOINT_SAME};
+pub use joints::{insert_on_leg, leg_near, set_point_level, Joint, JOINT_SAME};
 mod projects;
 mod parcels;
 pub(in crate::world) use parcels::refresh_lot_roads;
@@ -213,3 +213,5 @@ mod piece_tests;
 mod trap_tests;
 #[cfg(test)]
 mod joint_tests;
+#[cfg(test)]
+mod point_level_tests;

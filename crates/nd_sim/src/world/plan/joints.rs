@@ -84,6 +84,46 @@ impl Joint {
     }
 }
 
+impl Joint {
+    /// [r19-hills] The gestures with the junction (or lone point) set to
+    /// `level` above the ground: every road meeting here takes it together
+    /// (a road running through gets a point here first, as for a drag), so
+    /// the junction stays one; each road is graded between its own points,
+    /// so only the legs either side of this point change.
+    pub fn with_level(&self, plan: &Plan, level: f32) -> Vec<(GestureId, Gesture)> {
+        let (mut gs, moving) = self.handles(plan);
+        for (id, i) in moving {
+            if let Some(g) = gs.get_mut(&id) {
+                set_point_level(g, i, level);
+            }
+        }
+        gs.into_iter().collect()
+    }
+
+    /// [r19-hills] The level of the junction's roads here (the first
+    /// road's point, else the level on the road running through).
+    pub fn level(&self, plan: &Plan) -> f32 {
+        if let Some(&(id, i)) = self.points.first() {
+            return plan.gestures.get(&id).map_or(0.0, |g| g.level(i));
+        }
+        self.through.first().and_then(|&(id, leg)| plan.gestures.get(&id).map(|g| level_on_leg(g, leg, self.at))).unwrap_or(0.0)
+    }
+}
+
+/// [r19-hills] Set control point `i` of road `g` to `level` above the
+/// ground, the others as they were (all at grade: no levels stored).
+pub fn set_point_level(g: &mut Gesture, i: usize, level: f32) {
+    let Gesture::Road { points, elevation, .. } = g else { return };
+    if i >= points.len() {
+        return;
+    }
+    elevation.resize(points.len(), 0.0);
+    elevation[i] = level;
+    if elevation.iter().all(|l| *l == 0.0) {
+        elevation.clear();
+    }
+}
+
 /// Put a control point at `q` on control leg `leg` of a road (after point
 /// `leg`), its level blended along the leg so a raised road keeps its
 /// profile. Returns the new point's index.

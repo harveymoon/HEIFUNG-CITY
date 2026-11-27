@@ -1,0 +1,187 @@
+//! [r19-hills] Roads up mountains: the route search (`World::hill_route`)
+//! up a steep cone keeps every leg within the kind's grade and reaches the
+//! top; it never runs over water; a short tunnel is offered through a
+//! ridge between ends at about the same height.
+
+use super::*;
+use super::water::land_grade;
+use crate::landscape::{LandscapeParams, LandscapePreset, BANK_HEIGHT};
+use crate::roads::RoadKind;
+
+fn hilly_world() -> World {
+    let mut w = World::new(WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::Plains, 7), ..WorldConfig::test_town() });
+    w.economy.treasury = 1e9;
+    w
+}
+
+/// A world with as little water as the generator makes (no highway): the
+/// cones and ridges are carved where the water is furthest.
+fn dry_world() -> World {
+    let land = LandscapeParams { water: 0.0, highway: false, ..LandscapeParams::preset(LandscapePreset::Plains, 7) };
+    let mut w = World::new(WorldConfig { landscape: land, ..WorldConfig::test_town() });
+    w.economy.treasury = 1e9;
+    w
+}
+
+/// The spot furthest from any water (at least `clear` m), 200..1200 m out.
+fn dry_spot(w: &World, clear: f32) -> Vec2 {
+    let mut best = (f32::MIN, Vec2::ZERO);
+    for yi in -30..=30 {
+        for xi in -30..=30 {
+            let p = Vec2::new(xi as f32 * 40.0, yi as f32 * 40.0);
+            if p.x.abs().max(p.y.abs()) < 200.0 {
+                continue;
+            }
+            let d = w.landscape.water_distance(p);
+            if d > best.0 {
+                best = (d, p);
+            }
+        }
+    }
+    assert!(best.0 >= clear, "no dry spot: the furthest from water is {} m", best.0);
+    best.1
+}
+
+/// The land round `at` replaced by a flat plain at 20 m with a cone
+/// `height` m tall rising at `slope` to a round summit 20 m across at `at`
+/// (a sharp point has no last stretch within any grade).
+fn cone(w: &mut World, at: Vec2, height: f32, slope: f32) {
+    w.landscape.reshape_for_test(move |p, h| {
+        let d = p - at;
+        if d.x.abs() > 900.0 || d.y.abs() > 900.0 {
+            return h;
+        }
+        20.0 + (height - slope * (d.length() - 10.0).max(0.0)).max(0.0)
+    });
+}
+
+fn natural(w: &World, p: Vec2) -> f32 {
+    w.landscape.height(p).max(BANK_HEIGHT)
+}
+
+/// A way up a steep cone for a local street (80 m tall, 60% flanks), an
+/// avenue (45 m, 40%) and a highway (25 m, 25%): every leg within the
+/// kind's grade on the land as it lies (its steepest 20 m), from the foot
+/// to the very top. (The cones fit the driest spot of the test map.)
+#[test]
+fn a_route_up_a_steep_cone_keeps_each_leg_within_grade_and_reaches_the_top() {
+    for (kind, f, b, height, slope) in [(RoadKind::Street, 1u8, 1u8, 80.0f32, 0.6f32), (RoadKind::Street, 2, 2, 45.0, 0.4), (RoadKind::Street, 3, 0, 25.0, 0.25)] {
+        let mut w = dry_world();
+        let at = dry_spot(&w, 150.0);
+        cone(&mut w, at, height, slope);
+        let foot = at + Vec2::new(height / slope + 20.0, 0.0);
+        let grade = land_grade(kind, f, b);
+        // The straight leg is far too steep: warned, and a route offered.
+        assert!(w.leg_needs_route(foot, at, kind, f, b));
+        let t0 = std::time::Instant::now();
+        let r = w.hill_route(foot, at, kind, f, b).expect("a route is needed").unwrap_or_else(|e| panic!("{kind:?} {f}+{b}: no route: {e}"));
+        let ms = t0.elapsed().as_millis();
+        assert_eq!(r.points[0], foot);
+        assert_eq!(*r.points.last().unwrap(), at, "it reaches the top");
+        for leg in r.points.windows(2) {
+            let g = w.land_climb(leg[0], leg[1]);
+            assert!(g <= grade + super::hill_route::LEG_TOLERANCE, "{f}+{b}: a leg climbs {:.1}% (at most {:.0}%)", g * 100.0, grade * 100.0);
+        }
+        assert!(r.steepest <= grade + super::hill_route::LEG_TOLERANCE);
+        assert!((r.rise - height).abs() < 2.0, "rise {}", r.rise);
+        assert!(r.length >= r.rise / grade * 0.95, "{f}+{b}: {:.0} m is long enough to climb {:.0} m at {:.0}%", r.length, r.rise, grade * 100.0);
+        // The warning the Road tool shows for the route: no leg steeper
+        // than the kind takes.
+        let warn = w.road_grade_warnings(&r.points, &[], kind, f, b);
+        assert!(!warn.iter().any(|m| m.contains("steeper than")), "{f}+{b}: {warn:?}");
+        assert!(w.road_refusal(&r.points, &[], kind, f, b).is_none(), "{f}+{b}: the route is not refused");
+        eprintln!("{kind:?} {f}+{b}: {} ({} points, {ms} ms)", r.summary(), r.points.len());
+        // The switchback offer (the API's `switchback`) is the same route.
+        assert_eq!(w.switchback(foot, at, kind, f, b), Some(r.points.clone()));
+    }
+}
+
+/// Along the contour, or for a path (which takes 60%), no route is needed.
+#[test]
+fn no_route_is_offered_where_the_straight_leg_will_do() {
+    let mut w = dry_world();
+    let at = dry_spot(&w, 150.0);
+    cone(&mut w, at, 24.0, 0.2);
+    let foot = at + Vec2::new(110.0, 0.0);
+    assert!(w.hill_route(foot, at, RoadKind::Street, 1, 1).is_none(), "20% is fine for a local street");
+    assert!(w.hill_route(foot, at, RoadKind::Path, 0, 0).is_none());
+    assert!(w.hill_route(foot, at, RoadKind::Street, 2, 2).is_some(), "but not for an avenue");
+}
+
+/// A route never runs over water: from the far side of the water, it goes
+/// round it on land, or none is offered (with the reason).
+#[test]
+fn no_route_runs_over_water() {
+    let mut w = hilly_world();
+    // A spot on land 40-90 m from the water, with the water between it
+    // and a point 300 m off on land.
+    let mut case = None;
+    'scan: for yi in -18..=18 {
+        for xi in -18..=18 {
+            let c = Vec2::new(xi as f32 * 40.0, yi as f32 * 40.0);
+            let dc = w.landscape.water_distance(c);
+            if !(40.0..90.0).contains(&dc) {
+                continue;
+            }
+            for k in 0..16 {
+                let ang = k as f32 * std::f32::consts::TAU / 16.0;
+                let a = c + Vec2::new(ang.cos(), ang.sin()) * 300.0;
+                if w.landscape.water_distance(a) < 30.0 {
+                    continue;
+                }
+                let crosses = (1..60).any(|s| w.landscape.is_water(a.lerp(c, s as f32 / 60.0)));
+                if crosses {
+                    case = Some((c, a));
+                    break 'scan;
+                }
+            }
+        }
+    }
+    let (c, a) = case.expect("a spot across the water");
+    // Make the far spot the top of a hill too steep to drive straight up.
+    cone(&mut w, c, 60.0, 0.5);
+    match w.hill_route(a, c, RoadKind::Street, 2, 2) {
+        Some(Ok(r)) => {
+            for leg in r.points.windows(2) {
+                let n = (leg[0].distance(leg[1]) / 2.0).ceil() as usize;
+                for s in 0..=n {
+                    let p = leg[0].lerp(leg[1], s as f32 / n.max(1) as f32);
+                    assert!(!w.landscape.is_water(p), "the route runs over the water at {p:?}");
+                }
+            }
+        }
+        Some(Err(why)) => assert!(why.contains("no way up fits") && why.contains("11%"), "{why}"),
+        None => panic!("the straight leg crosses water and climbs too steeply: a route or a reason is due"),
+    }
+}
+
+/// A ridge between two ends at the same height: a tunnel is offered, its
+/// bore straight and within a structure's grade, its portals at grade.
+#[test]
+fn a_tunnel_is_offered_through_a_ridge() {
+    let mut w = dry_world();
+    let at = dry_spot(&w, 150.0);
+    w.landscape.reshape_for_test(move |p, h| {
+        let d = p - at;
+        if d.x.abs() > 900.0 || d.y.abs() > 900.0 {
+            return h;
+        }
+        // A ridge 40 m tall along y, flanks of 80%.
+        20.0 + (40.0 - 0.8 * d.x.abs()).max(0.0)
+    });
+    let (a, b) = (at - Vec2::new(110.0, 0.0), at + Vec2::new(110.0, 0.0));
+    let (pts, levels) = w.hill_tunnel(a, b, RoadKind::Street, 2, 2).expect("a tunnel through the ridge");
+    assert_eq!(pts.len(), 4);
+    assert_eq!((pts[0], pts[3]), (a, b));
+    assert_eq!((levels[0], levels[3]), (0.0, 0.0));
+    assert!(levels[1] <= crate::roads::TUNNEL_DEPTH + 0.01 && levels[2] <= crate::roads::TUNNEL_DEPTH + 0.01, "{levels:?}");
+    assert!(w.steep_legs(&pts, &levels, RoadKind::Street).is_empty());
+    // No tunnel from the foot to a summit: the ends are too far apart in height.
+    let mut w2 = dry_world();
+    let at2 = dry_spot(&w2, 150.0);
+    cone(&mut w2, at2, 80.0, 0.6);
+    assert!(w2.hill_tunnel(at2 + Vec2::new(145.0, 0.0), at2, RoadKind::Street, 1, 1).is_none());
+    // And none where the straight leg will do (along the ridge's foot).
+    assert!(w.hill_tunnel(a, a + Vec2::new(0.0, 100.0), RoadKind::Street, 1, 1).is_none());
+    let _ = natural(&w, a);
+}

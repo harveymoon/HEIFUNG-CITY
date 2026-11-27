@@ -663,7 +663,20 @@ impl World {
     /// None when the straight way is gentle enough already (or the land is
     /// flat, or no zig-zag of reasonable width fits on dry land). The Road
     /// tool offers it (X) and the API returns it with the warnings.
+    ///
+    /// [r19-hills] The route search (`World::hill_route`: any reachable
+    /// hill, winding with hairpins, round the city's buildings) first; the
+    /// fixed zig-zag below only where that finds nothing.
     pub fn switchback(&self, a: Vec2, b: Vec2, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Option<Vec<Vec2>> {
+        match self.hill_route(a, b, kind, lanes_fwd, lanes_bwd) {
+            Some(Ok(r)) => Some(r.points),
+            _ => self.fixed_switchback(a, b, kind, lanes_fwd, lanes_bwd),
+        }
+    }
+
+    /// [r4-hillside] The fixed zig-zag: a straight two-point leg at most
+    /// 3 hairpin widths wide and 16 legs, every leg within the grade.
+    pub fn fixed_switchback(&self, a: Vec2, b: Vec2, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Option<Vec<Vec2>> {
         let land = &self.landscape;
         if land.is_flat() || kind == RoadKind::Rail {
             return None;

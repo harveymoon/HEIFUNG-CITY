@@ -172,6 +172,22 @@ pub struct ToolState {
     pub switchback: Option<Vec<SVec2>>,
     /// [r4-hillside] The pane's Zig-zag button was pressed.
     pub switchback_asked: bool,
+    /// [r19-hills] The way up the hill offered (`World::hill_route`) for
+    /// the steep legs of the road being drawn, with its numbers; or why
+    /// none fits. `switchback` holds the points X lays.
+    pub hill: Option<Result<nd_sim::HillRoute, String>>,
+    /// [r19-hills] A tunnel through the hill offered instead
+    /// (`World::hill_tunnel`): points and levels.
+    pub hill_tunnel: Option<(Vec<SVec2>, Vec<f32>)>,
+    /// [r19-hills] The pane's Tunnel button was pressed.
+    pub hill_tunnel_asked: bool,
+    /// [r19-hills] The road the way up is wanted for (points, levels, kind,
+    /// lanes), waiting for the pointer to rest (`render::holo::sync_hill_offer`).
+    pub hill_request: Option<HillRequest>,
+    /// [r19-hills] The Edit tool's picked point: its height is set on its
+    /// own (Page Up / Page Down, the pane's buttons), a junction's with
+    /// every road meeting there.
+    pub edit_point: Option<SVec2>,
     /// A point set by the remote API (`tool {cursor}`) that stands in for
     /// the pointer in the road preview until the mouse moves.
     pub cursor_pin: Option<SVec2>,
@@ -497,6 +513,33 @@ impl ToolState {
         true
     }
 
+    /// [r19-hills] Look for the way up (and the tunnel) now, when the
+    /// pointer has not rested long enough for `sync_hill_offer` to.
+    pub fn ensure_hill_offer(&mut self, w: &nd_sim::World) {
+        if self.hill.is_some() || self.switchback.is_some() {
+            return;
+        }
+        let Some(req) = self.hill_request.clone() else { return };
+        self.hill = w.hill_route_along(&req.points, &req.levels, req.kind, req.lanes_fwd, req.lanes_bwd);
+        self.switchback = self.hill.as_ref().and_then(|h| h.as_ref().ok()).map(|r| r.points.clone());
+        if self.hill_tunnel.is_none() && req.points.len() == 2 && req.levels.iter().all(|l| *l == 0.0) {
+            self.hill_tunnel = w.hill_tunnel(req.points[0], req.points[1], req.kind, req.lanes_fwd, req.lanes_bwd);
+        }
+    }
+
+    /// [r19-hills] Put the tunnel offered (`hill_tunnel`) in place of the
+    /// road being drawn. False when none is offered.
+    pub fn take_hill_tunnel(&mut self) -> bool {
+        let Some((pts, levels)) = self.hill_tunnel.take() else { return false };
+        if pts.len() < 2 {
+            return false;
+        }
+        self.points = pts.clone();
+        self.point_levels = levels.clone();
+        self.point_clicks = pts.iter().zip(&levels).map(|(&p, &l)| PointClick { at: p, level: l, snapped: false }).collect();
+        true
+    }
+
     /// The levels of `points`, one each.
     pub fn levels(&self) -> Vec<f32> {
         let mut l = self.point_levels.clone();
@@ -697,7 +740,8 @@ impl ToolState {
     /// [laptop-nav] Page Up / Page Down step the Road tool's level (not a
     /// roundabout's): no zoom on them then.
     pub fn captures_pages(&self) -> bool {
-        self.tool == Tool::Road && !self.roundabout
+        // [r19-hills] The Edit tool's picked point too: its height.
+        (self.tool == Tool::Road && !self.roundabout) || (self.tool == Tool::Edit && self.edit_point.is_some())
     }
 
     pub fn captures_brackets(&self) -> bool {
@@ -800,6 +844,11 @@ impl Default for ToolState {
             grade_warnings: Vec::new(),
             switchback: None,
             switchback_asked: false,
+            hill: None,
+            hill_tunnel: None,
+            hill_tunnel_asked: false,
+            hill_request: None,
+            edit_point: None,
             cursor_pin: None,
             pillars: Default::default(),
             junction_editor: None,
@@ -919,4 +968,15 @@ mod road_use_tests {
         assert_eq!(t.car_only_flag(), None);
         assert_eq!(road_type_of(RoadKind::Street, 2, 2, true), "Custom");
     }
+}
+
+/// [r19-hills] What a way up the hill is wanted for: the road drawn so far
+/// (the points clicked, or the first and the pointer), its kind and lanes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HillRequest {
+    pub points: Vec<SVec2>,
+    pub levels: Vec<f32>,
+    pub kind: nd_sim::roads::RoadKind,
+    pub lanes_fwd: u8,
+    pub lanes_bwd: u8,
 }
