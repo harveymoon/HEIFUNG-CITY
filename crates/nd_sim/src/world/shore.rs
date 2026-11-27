@@ -90,6 +90,15 @@ impl World {
 
     /// Why a parcel cannot be a public beach, or None.
     pub fn beach_refusal(&self, i: usize) -> Option<&'static str> {
+        self.beach_refusal_with(i, &mut None)
+    }
+
+    /// [r19-fix4] (NR4) [`World::beach_refusal`] for a batch of parcels (a
+    /// brush step, a stroke, a polygon): the plan's beaches are worked out
+    /// at most once for the batch, in `beaches` (pass `&mut None` at the
+    /// start, and keep it while the plan is unchanged), not once per
+    /// sliver parcel.
+    pub fn beach_refusal_with(&self, i: usize, beaches: &mut Option<Vec<bool>>) -> Option<&'static str> {
         let p = self.parcels.parcels.get(i)?;
         if let Some(why) = self.parcel_refusal(i, Some(LandUse::Park)) {
             return Some(why);
@@ -99,7 +108,7 @@ impl World {
             // plan is read only beside two parcels on the water).
             let wet = |j: usize| self.parcels.parcels[j].water_frontage > 0.0;
             if !self.beach_bridges(i, &wet) || !{
-                let beaches = self.planned_beaches();
+                let beaches = beaches.get_or_insert_with(|| self.planned_beaches());
                 self.beach_bridges(i, &|j| beaches.get(j).copied().unwrap_or(false))
             } {
                 return Some("a beach must run down to the water (or lie between two beaches)");

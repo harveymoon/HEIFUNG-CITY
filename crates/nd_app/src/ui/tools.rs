@@ -248,6 +248,23 @@ pub fn use_hint(u: nd_sim::roads::RoadUse) -> &'static str {
     }
 }
 
+/// [r19-fix4] (NR4) Why the hovered parcel takes no beach, worked out once
+/// per parcel, plan and game quarter hour (the plan's beaches walk every gesture), not every
+/// frame while the pointer rests on it.
+fn hover_beach_refusal(ctx: &egui::Context, w: &nd_sim::World, i: usize) -> Option<&'static str> {
+    let id = egui::Id::new("zone_hover_beach");
+    // The game quarter hour too: what stands on the ground may change.
+    let key = (i, w.plan_version, w.parcels.parcels.len(), w.clock.tick / 15);
+    if let Some((k, why)) = ctx.data(|d| d.get_temp::<((usize, u64, usize, u64), Option<&'static str>)>(id)) {
+        if k == key {
+            return why;
+        }
+    }
+    let why = w.beach_refusal(i);
+    ctx.data_mut(|d| d.insert_temp(id, (key, why)));
+    why
+}
+
 fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState, assets: &GameAssets) {
     // The land use is picked in the Build window (Zoning, Parks).
     ui.horizontal_wrapped(|ui| {
@@ -328,7 +345,7 @@ fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState, assets: &GameAssets
         let verdict = if tools.unzone {
             String::new()
         } else if tools.painting_beach() {
-            match tools.hover_parcel.and_then(|i| sim.world.beach_refusal(i)) {
+            match tools.hover_parcel.and_then(|i| hover_beach_refusal(ui.ctx(), &sim.world, i)) {
                 None => " · takes a public beach".to_string(),
                 Some(why) => format!(" · no beach: {why}"),
             }
