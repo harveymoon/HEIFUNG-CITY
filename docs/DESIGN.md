@@ -621,6 +621,32 @@ Citizens are rendered from their simulated positions every frame.
   (`render::boats`) and the marina's moored ones only where no resident's boat is
   (`terrain::moored_boats`); boats are selectable like cars (`boat_select`, the inspector's boat
   card, `boats` and `inspect {boat}` in the API).
+- **Emergency boats** (`world/eboats.rs`, [r18-eboats]). Police boats, fireboats and water
+  ambulances are kept in `World::boats` with `Mooring::Station` (no owner). Not a new placeable:
+  every police and fire station (any tier) and hospital (not a clinic) whose lot is on the water
+  keeps one at its own jetty (`boats::home_berth`); one a little inland keeps it at the nearest
+  working dock within 320 m (`sync_station_boats`, every ten minutes when the stations or docks
+  changed). Its crew is the station's (no crew, no boat out); upkeep 220 / 140 / 160 a day. The
+  dispatcher (`try_dispatch` -> `dispatch_by_water`) weighs, for every call with a ready boat of
+  the kind, the quickest of up to three free units by road (`road_offer`: the siren route at 0.8 of
+  the lanes' limits, or across on a car ferry: ramp, lanes, the boat over, the sailing, the drive
+  on) against the boat (`boat_offer`: two minutes to cast off, out from the berth, the water router
+  to the landing, dead slow over the first and last 30 m; then ashore at 3 m/s up to 150 m, beyond
+  on the small unit carried aboard at 7.5 m/s); the boat goes when it is 3 minutes quicker (or no
+  road unit has a way). Landings (`landings_near`): the nearest navigable shore or bank within
+  450 m of the call, ferry terminals, marinas and quays (their pier tips), and jetties off lots. A
+  fireboat at a fire within 45 m of the water stands off and fights it with its monitors (two
+  engines' worth); further inland its crew go ashore with a pump (0.6). It also joins a waterfront
+  fire burning past 0.25 that an engine has, when it can be there within 30 minutes
+  (`fireboat_support`). A water ambulance's crew carry the patient back aboard, and it is admitted
+  at the boat's own hospital (or the nearest with a bed). The residents' boats catch fire now and
+  then (an hourly hash, 6e-5 a boat, double out on the water): the boat stops, the fire grows over
+  about two hours; at its berth an engine can fight it from the quay, out on the water only a
+  fireboat reaches it; burned out, the boat is lost. `Incident::via` records how help went (road,
+  car ferry, boat, air, out of town); `ServiceStats::by_via_*` and `island_responses_*` count
+  calls answered and response minutes on the islands. `island_cover` (hourly, not saved) is each
+  island's quickest reach by kind (a station there, the car ferry, a boat); over 20 minutes raises
+  the `island_emergency_cover` alert. `WorldConfig::emergency_boats` off: none of it.
 - **The shore** (`nd_sim::shore`, `world/shore.rs`, [waterfront]). *Waterfront lots*: where a
   street or path runs within 80 m (`zoning::SHORE_REACH`, from its corridor) of a river, lake or
   the sea, the land past the usual 60 m reach that runs down to the water (and borders the road's

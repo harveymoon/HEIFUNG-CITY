@@ -117,6 +117,34 @@ fn an_unmended_tee_still_moves_as_one() {
     assert_eq!(moved[&ids[1]].points()[0], Vec2::new(0.0, 30.0));
 }
 
+/// [r19-qa] A road whose drawn end sits 5-9 m off the junction the network
+/// snapped it onto (an end dropped off a curve, a save from before the
+/// mending) is grabbed with that junction, not alone: dragging it moves
+/// every road there, so the junction is not split into dead ends.
+#[test]
+fn an_end_dropped_off_its_junction_moves_with_it() {
+    let mut w = flat();
+    let main = road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)]);
+    let ids = build(&mut w, &[main.clone(), road(&[Vec2::new(0.0, 0.0), Vec2::new(0.0, 250.0)])]);
+    // The plan as an unmended save has it: the tee's end 7 m off the
+    // junction it was snapped onto, the main road with no point there.
+    let tee = road(&[Vec2::new(0.0, 7.0), Vec2::new(0.0, 250.0)]);
+    w.master.gestures.insert(ids[0], main);
+    w.master.gestures.insert(ids[1], tee);
+    w.plan_changed();
+    let n = w.roads.node_near(Vec2::ZERO, 1.0).expect("the junction is built at the main road");
+    assert_eq!(w.roads.node(n).segments.iter().filter(|&&s| w.roads.try_segment(s).is_some()).count(), 3);
+    let plan = w.effective_plan().clone();
+    // The pointer on the tee's drawn end, as a click there.
+    let j = w.joint_at(&plan, Vec2::new(0.0, 7.0), 8.0).expect("a joint");
+    assert!(j.is_junction() && j.gestures().len() == 2, "both roads are grabbed: {j:?}");
+    let to = Vec2::new(20.0, 30.0);
+    w.set_gestures(j.moved(&plan, to), true);
+    w.try_implement().expect("implemented");
+    let m = w.roads.node_near(to, 1.0).expect("one junction where it was dropped");
+    assert_eq!(w.roads.node(m).segments.iter().filter(|&&s| w.roads.try_segment(s).is_some()).count(), 3, "still a tee");
+}
+
 /// A viaduct over a street meets it nowhere: no junction to drag there,
 /// and mending leaves both alone.
 #[test]

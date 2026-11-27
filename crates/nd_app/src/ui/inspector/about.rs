@@ -39,7 +39,7 @@ pub fn about(w: &World, id: BuildingId) -> Option<(String, String)> {
         return Some((format!("{} run by the city.", capitalise(&a(sv.kind.label()))), crate::ui::help::service_note(sv.kind).to_string()));
     }
     if let Some(k) = b.plant {
-        let what = format!("{} power plant: {:.0} of {:.0} MW now.", capitalise(&a(k.label())), w.plant_output_mw(b), w.plant_capacity_mw(b));
+        let what = format!("{} power plant: {:.0} of {:.0} MW now.", capitalise(&a(k.label().strip_suffix(" plant").unwrap_or(k.label()))), w.plant_output_mw(b), w.plant_capacity_mw(b));
         let note = crate::ui::help::power_note(k).trim_start_matches(['.', ' ']).to_string();
         return Some((what, format!("Feeds the grid every building draws on. {note}")));
     }

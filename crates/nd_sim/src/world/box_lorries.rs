@@ -484,7 +484,18 @@ impl World {
         if let Some(r) = j.round.as_ref() {
             if aboard > 0 && !r.stops.is_empty() {
                 let to = r.stops[0].firm;
-                self.depart(c, d, Some(to), None);
+                if !self.depart(c, d, Some(to), None) {
+                    // [r19-qa] The firm is gone (or no road leads to it): that
+                    // stop is dropped, else the lorry stood in its bay for
+                    // good (41 h at Iron Freight on Harvey's day-81 save).
+                    // With no stops left the carrier sets its box down here
+                    // and it goes home to the forwarder.
+                    if let Some(r) = self.containers.lorries.get_mut(&c).and_then(|j| j.round.as_mut()) {
+                        if !r.stops.is_empty() {
+                            r.stops.remove(0);
+                        }
+                    }
+                }
                 return;
             }
             if aboard == 0 {
@@ -500,7 +511,13 @@ impl World {
         if aboard > 0 {
             let to = self.containers.trucks.get(&c).and_then(|t| t.to);
             if to.is_some_and(|b| b != d) || j.take_to.is_some() {
-                self.depart(c, d, to.or(j.take_to), None);
+                // [r19-qa] Bound for a place it cannot reach (pulled down
+                // since: Harvey's day-81 save had a lorry 11 days in a bay
+                // at the port, its box for a building long gone): after a
+                // while it takes the box out of town by road instead.
+                if !self.depart(c, d, to.or(j.take_to), None) && waited > 120 {
+                    self.depart(c, d, None, None);
+                }
             } else if to.is_none() && j.take_to.is_none() && self.containers.lorries.get(&c).is_some_and(|j| j.round.is_none()) && self.containers.depots[&d].crane.is_none() && waited > 120 {
                 // A box it was to set down here and never was: out by road.
                 self.depart(c, d, None, None);

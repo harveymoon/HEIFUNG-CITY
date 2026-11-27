@@ -439,3 +439,39 @@ fn a_curved_planned_road_blocks_the_interchange() {
     let r = w.plan_diamond(Vec2::new(0.0, -220.0), Vec2::new(0.0, 220.0), (2, 2)).unwrap_err();
     assert!(r.why.contains("planned in this project"), "{}", r.why);
 }
+
+/// [r19-qa] The Edit tool's junction at a ramp terminal takes the ramps
+/// with it: the network eases a ramp into a curve, so its first piece
+/// strays off the straight line drawn, and the ramps were left out of the
+/// joint; dragging the terminal pulled the street off its ramps and split
+/// the junction (Harvey's flag 142 at (243, 489), his starting
+/// interchange's terminal).
+#[test]
+fn a_ramp_terminal_moves_with_its_ramps() {
+    let mut w = flat_world();
+    highway(&mut w);
+    let (plan, ids) = w.add_diamond(Vec2::new(0.0, -220.0), Vec2::new(0.0, 220.0), (2, 2)).expect("a diamond fits");
+    w.try_implement().expect("implemented");
+    assert!(!plan.terminals.is_empty());
+    let plan = w.effective_plan().clone();
+    for n in terminals(&w) {
+        let at = w.roads.node(n).pos;
+        let j = w.joint_of_node(&plan, n);
+        for id in &ids[1..] {
+            let ends = plan.gestures[id].points();
+            if ends.first().is_some_and(|p| p.distance(at) < 0.5) || ends.last().is_some_and(|p| p.distance(at) < 0.5) {
+                assert!(j.gestures().contains(id), "ramp {id:?} ending at the terminal {at} is part of its joint: {j:?}");
+            }
+        }
+    }
+    // Drag one terminal along the street: every leg comes along.
+    let n = terminals(&w)[0];
+    let at = w.roads.node(n).pos;
+    let legs = alive_at(&w, n).len();
+    let j = w.joint_at(&plan, at, 8.0).expect("the terminal");
+    let to = at + Vec2::new(0.0, at.y.signum() * 10.0);
+    w.set_gestures(j.moved(&plan, to), true);
+    w.try_implement().expect("implemented");
+    let m = w.roads.node_near(to, 1.0).expect("one junction where it was dropped");
+    assert_eq!(alive_at(&w, m).len(), legs, "every leg came along");
+}

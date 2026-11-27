@@ -83,7 +83,12 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
         Some(d) => hint(ui, &format!("coming down: {} floor{} {} {}  ·  then {}, {} floor{}, about {:.0} m", d.floors, crate::ui::fmt::s(d.floors), d.tier.label().to_lowercase(), d.land_use.label().to_lowercase(), style.map_or("a new building", |s| s.label()), b.floors, crate::ui::fmt::s(b.floors), w.building_height(id))),
         None => {
             let started = if b.construction.is_some() { "started" } else { "built" };
-            hint(ui, &format!("{}  ·  {} floor{}  ·  {started} day {}", style.map_or("unknown style", |s| s.label()), b.floors, crate::ui::fmt::s(b.floors), fmt::day(b.built_tick)));
+            // [r19-ui] The style only when it says more than the tag above
+            // (a police station's style is "police station").
+            let kind = b.service.map(|s| s.kind.label()).or(b.plant.map(|k| k.label()));
+            let style = style.map(|s| s.label()).filter(|s| !kind.is_some_and(|k| k.eq_ignore_ascii_case(s)));
+            let style = style.map_or(String::new(), |s| format!("{s}  ·  "));
+            hint(ui, &format!("{style}{} floor{}  ·  {started} day {}", b.floors, crate::ui::fmt::s(b.floors), fmt::day(b.built_tick)));
         }
     }
     // [pt-walk] Cut off from the rest of the city on foot or by road.
@@ -210,9 +215,11 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
         let site = b.construction.is_some();
         section(ui, if site { "BUSINESS  ·  OPENS WHEN BUILT" } else if bz.closed { "BUSINESS  ·  CLOSED" } else { "BUSINESS" });
         ui.horizontal_wrapped(|ui| {
-            figure(ui, "cash", format!("{:.0}", bz.money), if bz.money < 0.0 { WARN } else { IVORY });
-            figure(ui, "today in", format!("+{:.0}", bz.revenue_today), GOOD);
-            figure(ui, "today out", format!("-{:.0}", bz.spend_today), WARN);
+            // [r19-ui] Dollars, separators, and no "+0" / "-0" on a quiet day.
+            let flow = |sign: &str, v: f32| if v.round() == 0.0 { "0".to_string() } else { format!("{sign}{}", fmt::dollars(v as f64)) };
+            figure(ui, "cash", fmt::dollars(bz.money as f64), if bz.money < 0.0 { WARN } else { IVORY });
+            figure(ui, "today in", flow("+", bz.revenue_today), GOOD);
+            figure(ui, "today out", flow("-", bz.spend_today), WARN);
             figure(ui, if site { "site crew" } else { "staff" }, format!("{}/{}", b.workers.len(), b.jobs), IVORY);
         });
         cashflow(ui, &bz.books, (bz.revenue_today, bz.spend_today));
@@ -455,6 +462,16 @@ pub(super) fn service_and_transit(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_s
         }
         section(ui, "SERVICE");
         ui.label(egui::RichText::new(line).color(crate::ui::theme::SERVICE_BLUE));
+        // [r18-eboats] Its boat, or why it has none (on the water only).
+        let boat = w.boats.boats.iter().find(|(_, x)| x.mooring == nd_sim::boats::Mooring::Station && x.dock == id).map(|(bid, x)| (bid, x.name.clone()));
+        match boat {
+            Some((bid, name)) => hint(ui, &format!("{name}: {} (click it on the water for its pane).", crate::boat_select::doing(w, bid))),
+            None => {
+                if let Some(why) = w.station_boat_why(id).filter(|_| w.lots.get(b.lot).is_some_and(|l| l.shore.is_waterfront())) {
+                    hint(ui, &format!("No boat: {why}."));
+                }
+            }
+        }
         // [games] A stadium's game day.
         if s.kind == nd_sim::ServiceKind::Stadium {
             use nd_sim::world::games::{GATES_OPEN, KICKOFF};

@@ -300,6 +300,10 @@ mod taxis;
 mod food_trucks;
 /// [r18-water] Private boats at the marinas and their trips.
 pub mod boats;
+/// [r18-eboats] Police boats, fireboats and water ambulances.
+pub mod eboats;
+#[cfg(test)]
+mod eboats_tests;
 #[cfg(test)]
 mod boats_tests;
 #[cfg(test)]
@@ -514,6 +518,9 @@ pub struct WorldConfig {
     /// [social] People talking, friendships and feuds, groups
     /// (`world/social.rs`). Tests about other systems may turn it off.
     pub social: bool,
+    /// [r18-eboats] Stations on the water keep emergency boats
+    /// (`world/eboats.rs`). Off, none (as before round 18).
+    pub emergency_boats: bool,
 }
 
 impl WorldConfig {
@@ -549,6 +556,7 @@ impl Default for WorldConfig {
             society: true,
             dead_ends_lead_elsewhere: false,
             social: true,
+            emergency_boats: true,
         };
         c.derive_speeds();
         c

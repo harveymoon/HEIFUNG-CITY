@@ -54,9 +54,9 @@ impl Entry {
         self.meta.bookmark.as_deref().filter(|b| !b.trim().is_empty())
     }
 
-    /// "Day 12 · 340 people · $ 52000".
+    /// "Day 12 · 340 people · $52,000".
     pub fn figures(&self) -> String {
-        format!("Day {} · {} people · $ {:.0}", self.meta.day, self.meta.population, self.meta.treasury)
+        format!("Day {} · {} people · {}", self.meta.day, super::fmt::thousands(self.meta.population as f64), super::fmt::dollars(self.meta.treasury as f64))
     }
 }
 

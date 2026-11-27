@@ -30,8 +30,12 @@ pub fn show(ui: &mut egui::Ui, p: &mut UiCtx) {
         // Bulldoze, ...): everything that builds is picked in the Build
         // window.
         let quick: Vec<Tool> = Tool::ALL.into_iter().filter(|t| !build::is_build_tool(*t)).collect();
+        // [r19-fix1] The strip above shows the active quick tool's help
+        // unless City Data hides it.
+        let strip = !super::city_data::is_open(ui.ctx());
         for (i, tool) in quick.into_iter().enumerate() {
-            if tool_button(ui, tool, p.tools.tool == tool).clicked() {
+            let active = p.tools.tool == tool;
+            if tool_button(ui, tool, active, active && strip).clicked() {
                 pick(p, tool);
             }
             if i == 0 {
@@ -117,7 +121,11 @@ fn sub_pane(ui: &mut egui::Ui, p: &mut UiCtx) {
 
 /// A painted button: the tool's icon, then its name over its hotkey. egui's
 /// button lays its atoms out in a row, so the two sizes are drawn by hand.
-fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool) -> egui::Response {
+/// `help_shown`: [r19-fix1] the strip just above already shows this tool's
+/// help; the hover text then is not drawn again. A pointer resting on the
+/// active Inspect button (after a click, or an agent's `input`) put the same
+/// long help box over the strip, so it read twice at the bottom left.
+fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool, help_shown: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(BUTTON, egui::Sense::click());
     let fill = if active {
         egui::Color32::from_rgb(150, 105, 40)
@@ -136,6 +144,9 @@ fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool) -> egui::Response {
     let mid = egui::pos2((icon.right() + rect.right()) * 0.5, rect.center().y);
     painter.text(mid - egui::vec2(0.0, 7.0), egui::Align2::CENTER_CENTER, tool.label(), crate::ui::theme::button(), text);
     painter.text(mid + egui::vec2(0.0, 10.0), egui::Align2::CENTER_CENTER, tool.hotkey(), crate::ui::theme::small(), egui::Color32::from_rgb(170, 160, 140));
+    if help_shown {
+        return resp;
+    }
     resp.on_hover_text(help::tool_hint(tool))
 }
 
