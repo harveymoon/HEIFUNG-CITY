@@ -504,6 +504,28 @@ fn a_sliver_between_two_beaches_may_be_a_beach() {
     assert!(w3.beach_refusal(mid).is_some(), "one beach beside it is not enough");
 }
 
+/// [r19-beach] (BF4, Harvey 2026-11-26) A public beach lies at the water,
+/// not at its street's height over a quay wall: its pad is the bank's.
+#[test]
+fn a_beach_lies_at_the_water_not_at_its_streets_height() {
+    let (mut w, p, inland, along, _) = coast_town(7, SHORE_GAP, true);
+    // The shore land raised well over the water, as on a raised shore road.
+    w.landscape.reshape_for_test(move |q, h| if (q - p).length() > 600.0 { h } else { 4.5 + 0.01 * (q - p).dot(inland).max(0.0) });
+    let ids: Vec<usize> = w.parcels.parcels.iter().enumerate().filter(|(_, q)| seaside(p, inland, along, q.center) && q.water_frontage >= LotShore::MIN_FRONTAGE).map(|(i, _)| i).collect();
+    let half = ids.len() / 2;
+    w.paint_parcels_with(&ids[..half], Some(LandUse::Park), Some(crate::shore::BEACH_SUBZONE), None);
+    w.paint_parcels_with(&ids[half..], Some(LandUse::Park), None, None);
+    w.implement();
+    let beach: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.shore.beach).map(|(id, _)| id).collect();
+    let park: Vec<LotId> = w.lots.iter().filter(|(_, l)| !l.shore.beach && l.land_use == LandUse::Park && l.shore.is_waterfront()).map(|(id, _)| id).collect();
+    assert!(!beach.is_empty() && !park.is_empty());
+    for l in &beach {
+        let pad = w.lot_pad(*l);
+        assert!(pad < crate::landscape::BANK_HEIGHT + 0.01, "the sand at the bank's height ({pad:.2} m), not the street's");
+    }
+    assert!(park.iter().any(|l| w.lot_pad(*l) > 3.0), "a plain park keeps its street's height");
+}
+
 /// [r19-beach] (BF2, Harvey 2026-11-26) One rule for every public beach:
 /// the city lays it out on the hour, street front or not, with no building
 /// site (a beach on a street used to wait for the develop round and go up
