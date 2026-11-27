@@ -966,6 +966,10 @@ pub struct Vehicles {
     /// price.
     #[serde(default)]
     pub city_lots: std::collections::BTreeMap<crate::buildings::BuildingId, crate::enforcement::CityLot>,
+    /// [bike-parking] Racks, bike parks and every bike away from home
+    /// (`crate::bike_parking`, `world/bike_parking.rs`).
+    #[serde(default)]
+    pub bikes: crate::bike_parking::BikeParking,
 }
 
 impl Vehicles {

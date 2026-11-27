@@ -177,6 +177,7 @@ fn transit_group(p: Placeable) -> &'static str {
         Placeable::MetroStation => "Metro",
         Placeable::Service(ServiceKind::Vertiport, _) => "Air",
         Placeable::ParkingLot(_) => "Parking",
+        Placeable::BikePark(_) => "Parking",
         Placeable::Toll(_) => "Tolls",
         Placeable::CargoHub => "Freight",
         // [airport]

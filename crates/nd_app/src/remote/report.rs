@@ -980,6 +980,8 @@ fn services(w: &World) -> Value {
             "rule": format!("shops deliver to homes within {} m; by pavement robot where shop and home both have land value >= {}, else by van", nd_sim::bots::DELIVERY_RANGE, nd_sim::bots::BOT_LAND_VALUE),
         },
     });
+    // [bike-parking] (outside the literal: json!'s recursion limit)
+    out["bike_parking"] = super::view::bike_parking_json(w);
     // [cable] Cable cars (outside the macro: it is at its recursion limit).
     out["cable"] = crate::remote::cable::report(w);
     // [driving] Crashes, drink and takeovers, in the traffic section.

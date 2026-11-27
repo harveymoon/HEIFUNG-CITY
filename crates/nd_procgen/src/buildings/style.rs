@@ -96,6 +96,9 @@ styles! {
     // parking businesses
     ParkingLot { label: "parking lot", family: Special, cluster: 0.0, draw: |g, c, r, _| parking::parking_lot(g, c, r) },
     CarPark { label: "car park", family: Special, cluster: 0.0, draw: |g, c, r, _| parking::car_park(g, c, r) },
+    // [bike-parking] the city's bike parks
+    BikePark { label: "bike park", family: Special, cluster: 0.0, draw: |g, c, r, _| parking::bike_park(g, c, r, false) },
+    BikeShelter { label: "covered bike park", family: Special, cluster: 0.0, draw: |g, c, r, _| parking::bike_park(g, c, r, true) },
     // power plants
     PowerCoal { label: "coal plant", family: Special, cluster: 0.0, draw: |g, c, r, _| power::coal(g, c, r) },
     PowerSolar { label: "solar farm", family: Special, cluster: 0.0, draw: |g, c, r, _| power::solar(g, c, r) },

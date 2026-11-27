@@ -343,6 +343,13 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     if b.parking_capacity > 0 {
         ui.label(format!("parking {}/{} spaces{}", b.parking_used, b.parking_capacity, if b.is_parking() { format!("  ·  {:.1} per visit", b.parking_price) } else { "  ·  for residents and workers".to_string() }));
     }
+    // [bike-parking] Its racks (own, loops out front, station racks, a bike park).
+    let racks = w.bike_racks_of(id);
+    if !racks.is_empty() {
+        let (used, cap) = racks.iter().fold((0u32, 0u32), |(u, c), r| (u + r.used as u32, c + r.capacity as u32));
+        let kinds: Vec<&str> = racks.iter().map(|r| r.kind.label()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        ui.label(format!("bikes {used}/{cap} at the {}{}", kinds.join(", "), if used >= cap { "  ·  FULL" } else { "" }));
+    }
     crate::ui::places::building_place(ui, w, id);
     // [land] owner, price, plots and the owner's other properties
     crate::ui::estate::building_section(ui, w, id, selection);

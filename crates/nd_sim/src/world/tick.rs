@@ -114,6 +114,8 @@ impl World {
         crate::prof!("step_citizens", self.step_citizens(minds));
         // [passengers] With their drivers, in or out of the car.
         crate::prof!("step_passengers", self.step_passengers());
+        // [bike-parking] Bikes taken from their racks and locked up again.
+        crate::prof!("step_bikes", self.step_bikes());
         // [social] Who gets talking, and friends calling round.
         crate::prof!("step_social", self.step_social());
         // [concerns] Happiness on the hour and at midnight.
@@ -167,6 +169,8 @@ impl World {
         // [economy] the city's needs read and met, before the vehicles' day rolls
         crate::prof!("daily_pressure", self.daily_pressure());
         self.daily_vehicles();
+        // [bike-parking] Bikes left for days fetched home; bike parks' upkeep.
+        self.daily_bikes();
         // [K34] The scrap yards cut up, the box owners' round.
         crate::prof!("daily_containers", self.daily_containers());
         self.industry_daily();

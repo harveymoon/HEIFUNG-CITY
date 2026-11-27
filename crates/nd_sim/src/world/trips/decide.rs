@@ -281,8 +281,9 @@ impl World {
                 return;
             }
         }
-        let mode = if owns_bike && self.rng.random_bool(0.5) { TravelMode::Bike } else { TravelMode::Walk };
         let here = self.citizens[id].pos;
+        // [bike-parking] A ride round the block only with the bike to hand.
+        let mode = if owns_bike && self.rng.random_bool(0.5) && self.bike_here(id, here) { TravelMode::Bike } else { TravelMode::Walk };
         // [pt-walk] One draw, as before, seeds the choice of where to go
         // (`wander_target`): somewhere pleasant within a stroll, not any
         // node in town (which sent people across the city into the

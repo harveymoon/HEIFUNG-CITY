@@ -80,6 +80,8 @@ pub fn lot_use(used: u16, cap: u16) -> f32 {
 struct ParkingView {
     streets: Vec<(Vec3, Vec3, Color)>,
     lots: Vec<(Vec<Vec3>, Color)>,
+    /// [bike-parking] Every bike rack as a bar along it, green empty, red full.
+    bikes: Vec<(Vec3, Vec3, Color)>,
 }
 
 fn parking_view(w: &World) -> ParkingView {
@@ -117,7 +119,20 @@ fn parking_view(w: &World) -> ParkingView {
             (pts, Color::linear_rgb(c[0] * 2.2, c[1] * 2.2, c[2] * 2.2))
         })
         .collect();
-    ParkingView { streets, lots }
+    // [bike-parking] Bike racks and loops, coloured by how full they are.
+    let bikes = w
+        .vehicles
+        .bikes
+        .racks
+        .values()
+        .map(|r| {
+            let c = traffic_color(lot_use(r.used, r.capacity));
+            let half = r.along * (r.per_row().min(r.capacity) as f32 * 0.375 + 0.6);
+            let y = w.surface_height(r.pos) + 1.2;
+            (Vec3::new(r.pos.x - half.x, y, r.pos.y - half.y), Vec3::new(r.pos.x + half.x, y, r.pos.y + half.y), Color::linear_rgb(c[0] * 2.4, c[1] * 2.4, c[2] * 2.4))
+        })
+        .collect();
+    ParkingView { streets, lots, bikes }
 }
 
 /// The Parking layer's lines, over everything (`layers::LoadGizmos`).
@@ -136,6 +151,10 @@ fn parking_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res<super::L
     }
     for (pts, c) in &v.lots {
         gizmos.linestrip(pts.iter().copied(), *c);
+    }
+    for (a, b, c) in &v.bikes {
+        gizmos.line(*a, *b, *c);
+        gizmos.line(*a + Vec3::Y * 0.3, *b + Vec3::Y * 0.3, *c);
     }
 }
 
@@ -172,6 +191,26 @@ fn parking_labels(mut contexts: EguiContexts, sim: Res<Sim>, overlays: Res<Overl
         let city = w.vehicles.city_lots.contains_key(&id);
         let text = format!("P {}/{}{}", b.parking_used, b.parking_capacity, if city { " city" } else { "" });
         let galley = painter.layout_no_wrap(text, crate::ui::theme::small(), egui::Color32::WHITE);
+        let rect = egui::Rect::from_center_size(at, galley.size() + egui::vec2(10.0, 4.0));
+        painter.rect_filled(rect, 3.0, egui::Color32::from_black_alpha(190));
+        painter.rect_stroke(rect, 3.0, egui::Stroke::new(1.5, col), egui::StrokeKind::Outside);
+        painter.galley(rect.min + egui::vec2(5.0, 2.0), galley, egui::Color32::WHITE);
+    }
+    // [bike-parking] The big bike racks (stations, bike parks): "B used/capacity".
+    for r in w.vehicles.bikes.racks.values().filter(|r| r.capacity >= 20 && r.kind != nd_sim::bike_parking::RackKind::Building) {
+        let at3 = Vec3::new(r.pos.x, w.surface_height(r.pos) + 2.0, r.pos.y);
+        if at3.distance(cam) > 1000.0 || shown > 260 {
+            continue;
+        }
+        let Ok(v) = camera.world_to_viewport(gt, at3) else { continue };
+        let at = crate::ui::theme::to_points(ctx, v);
+        if !screen.contains(at) {
+            continue;
+        }
+        shown += 1;
+        let c = traffic_color(lot_use(r.used, r.capacity));
+        let col = egui::Color32::from(egui::Rgba::from_rgb(c[0].min(1.0), c[1].min(1.0), c[2].min(1.0)));
+        let galley = painter.layout_no_wrap(format!("B {}/{}", r.used, r.capacity), crate::ui::theme::small(), egui::Color32::WHITE);
         let rect = egui::Rect::from_center_size(at, galley.size() + egui::vec2(10.0, 4.0));
         painter.rect_filled(rect, 3.0, egui::Color32::from_black_alpha(190));
         painter.rect_stroke(rect, 3.0, egui::Stroke::new(1.5, col), egui::StrokeKind::Outside);

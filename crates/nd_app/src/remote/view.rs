@@ -424,6 +424,9 @@ pub fn citizen_detail(w: &World, id: CitizenId, c: &Citizen, favourite: bool) ->
     // [footbridge] On an elevated path, viaduct or bridge: the deck's height
     // they are drawn at (null at grade).
     v["way_height"] = json!(w.walker_way_height(c, c.pos).map(round));
+    // [bike-parking] where the bike is now
+    v["bike_at"] = json!(w.bike_whereabouts(id));
+    v["bike_pos"] = json!(w.vehicles.bikes.parked_pos(id).map(v2));
     v["appearance"] = appearance(c);
     // [clarity] What they are doing in words, and their pose outdoors.
     v["doing"] = json!(w.activity_line(id));
@@ -605,6 +608,8 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
     });
     // [free-placement] The building's own use (power, wages, venues); `land_use` is Civic for a city building.
     v["use"] = json!(b.land_use.label());
+    // [bike-parking] its racks, loops and bike park places
+    v["bike_racks"] = bike_racks_json(w, id);
     // [r18-jobs] growing in place while it trades
     v["extension"] = b.extension.map_or(Value::Null, |x| json!({ "active": x.active, "floors": x.floors, "started_day": x.started_tick / 1440 + 1, "done_day": x.done_tick / 1440 + 1, "done_total": x.done_total }));
     // [tenants] the businesses renting units here, the units, and the building a tenant rents in
@@ -1148,6 +1153,7 @@ pub fn placeable_key(p: nd_sim::Placeable) -> String {
         nd_sim::Placeable::Toll(s) => s.key().to_string(),
         nd_sim::Placeable::CargoHub => "cargo_hub".to_string(),
         nd_sim::Placeable::Airport(s) => s.key().to_string(),
+        nd_sim::Placeable::BikePark(s) => s.key().to_string(),
     }
 }
 
@@ -1157,6 +1163,34 @@ pub fn tier_key(t: nd_sim::Tier) -> &'static str {
         nd_sim::Tier::Mid => "mid",
         nd_sim::Tier::High => "high",
     }
+}
+
+/// [bike-parking] The racks of building `id` (its own, its loops out
+/// front, its station racks, the bike park): kind, place, used/capacity.
+pub fn bike_racks_json(w: &World, id: nd_sim::BuildingId) -> Value {
+    let racks = w.bike_racks_of(id);
+    if racks.is_empty() {
+        return Value::Null;
+    }
+    let (used, cap) = racks.iter().fold((0u32, 0u32), |(u, c), r| (u + r.used as u32, c + r.capacity as u32));
+    json!({ "used": used, "capacity": cap, "racks": racks.iter().map(|r| json!({ "kind": r.kind.key(), "pos": v2(r.pos), "used": r.used, "capacity": r.capacity })).collect::<Vec<_>>() })
+}
+
+/// [bike-parking] The city's bike parking: racks by kind, bikes at racks,
+/// on poles and along with their riders, and today's and yesterday's
+/// figures (`status.bike_parking`, `report.bike_parking`).
+pub fn bike_parking_json(w: &World) -> Value {
+    let bp = &w.vehicles.bikes;
+    let (at_racks, on_poles) = bp.parked_counts();
+    let day = |d: &nd_sim::bike_parking::BikeDay| json!({ "parked": d.parked, "walked_further": d.walked, "no_rack": d.no_rack, "park_ride": d.park_ride, "fetched_home": d.fetched, "left_overnight": d.left });
+    let owners = w.citizens.values().filter(|c| c.owns_bike).count();
+    json!({
+        "racks": bp.racks.len(), "capacity": bp.racks.values().map(|r| r.capacity as u32).sum::<u32>(), "bikes_owned": owners,
+        "at_racks": at_racks, "on_poles": on_poles, "along": bp.bikes.values().filter(|b| b.at == nd_sim::bike_parking::BikeSpot::Along).count(),
+        "bike_parks": bp.parks.len(),
+        "by_kind": bp.by_kind().iter().map(|(k, n, c, u)| json!({ "kind": k.key(), "racks": n, "capacity": c, "used": u })).collect::<Vec<_>>(),
+        "today": day(&bp.today), "yesterday": day(&bp.yesterday),
+    })
 }
 
 /// [carlife] A citizen's wheels: the bike, and the car with where it is.
