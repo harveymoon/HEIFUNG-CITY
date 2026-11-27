@@ -479,8 +479,13 @@ impl World {
         let takes_others = {
             let mut t = self.clone();
             t.project = None;
+            // [r19-fix4] (NR7) The trial clears the plot next door just as
+            // the real alley does (packed, bought out, tagged), so it tells
+            // truly whether the alley will build.
             if let (AlleyWay::NextDoor(n), Some(old)) = (way, next_door) {
+                t.pack_business(old, "");
                 t.buy_out(old, n, None, "");
+                t.tag_demolition(old, crate::buildings::DemolitionReason::CityTakeover);
             }
             t.vehicles.market.keep_through_works.insert(owner);
             t.add_road(&pts, 1, 1);
@@ -494,11 +499,12 @@ impl World {
             return false;
         }
         // The plot next door: bought, and what stood there pulled down.
+        // [r19-fix4] (NR7) Paid for only once the alley is built (below):
+        // the road needs the plot clear first, but an owner whose alley
+        // does not build pays nothing (the trial, run the same way, makes
+        // that all but never happen).
+        let cost = self.alley_cost(way);
         if let AlleyWay::NextDoor(n) = way {
-            let cost = self.alley_cost(way);
-            if self.business_account(owner).is_some() {
-                self.transfer(Account::Business(owner), Account::Outside, cost, Kind::PropertySale);
-            }
             if let Some(old) = self.lots[n].building {
                 let name = self.buildings[owner].name.clone();
                 self.pack_business(old, &format!("{name}'s new alley"));
@@ -515,6 +521,9 @@ impl World {
         if built {
             self.vehicles.market.alleys.insert(gid.0, owner);
             self.vehicles.market.stats.alleys_total += 1;
+            if matches!(way, AlleyWay::NextDoor(_)) && self.business_account(owner).is_some() {
+                self.transfer(Account::Business(owner), Account::Outside, cost, Kind::PropertySale);
+            }
         }
         built && self.buildings.contains_key(owner)
     }
