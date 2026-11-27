@@ -316,6 +316,8 @@
   - NF7 (day 9 19:13, (-400,668), Marrow Greenway 446:1) A park under the elevated walkway is interrupted by "stuff under the footbridge": what is it? (pillars/footings drawn over the park?) Bug: check and tidy.
   - NF8 (day 10 07:33, (-170,665), Fulcrum Logistics 106:1) The building has its name repeated over and over on it: show it once or twice.
   - Freight port flags F9-F17 (day 10-11): see the r19-port task (crane inside the containers, a parallel one-way truck road along the quay, slow realistic loading, several berths, ships waiting at sea, port capacity overflow 326/48, back-lot expansion, trucks vanishing instead of parking at a home yard, boxes changing colour, rail yards not removable).
+- 2026-11-26 [Harvey] Selling a towed car: Harvey towed a citizen's long-abandoned car; the citizen (now biking) said he'd sell it but "doesn't know how". Used-car selling exists ([carlife] World::sell_car, dealers fetch cars to their forecourt, hourly_dealers), but sell_car refuses a car in the pound (ParkKind::Pound/Hooked/booted), so a towed car can never be sold and the owner is stuck. Fix: let an owner who no longer drives sell a pounded car to a dealer (the dealer pays the pound fee out of the price and fetches it from the pound), or the pound auctions unclaimed cars after N days; make the citizen's chat/story say what happened. Also check the citizen chat knows selling to a dealer is possible.
+- 2026-11-26 [Harvey] High-detail bikers pedal backwards: "all high-res bikers are moving their legs backwards, its weird but otherwise correct". Flip the pedal/leg cycle direction in the near (high LOD) cyclist animation.
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
