@@ -230,3 +230,60 @@ mod tests {
         }
     }
 }
+
+/// [bike-parking] A public bike park: paving, rows of rack rails laid out
+/// where the sim counts its places (`nd_sim::bike_parking::BikeRack::slot`,
+/// a block of rows centred on the plot), lamps, and over a covered one a
+/// shelter roof on posts. The bikes are the city's to draw (live, at the
+/// places the sim fills).
+pub fn bike_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, covered: bool) {
+    use nd_sim::bike_parking::{BikeParkSize, BikeRack, RackKind, ROW, SLOT};
+    let f = &c.frame;
+    let pal = c.palette;
+    let yard = yard(g, c, 0.3, Paving, mul(pal.asphalt, 1.7 + 0.3 * c.wear));
+    let size = if covered { BikeParkSize::Large } else { BikeParkSize::Small };
+    // The same block the sim lays out (`World::refresh_bike_racks`).
+    let (row, cap, fits) = nd_sim::bike_parking::park_block(size, &c.lot_poly, Vec2::ZERO, Vec2::X, f.width, f.depth);
+    let front = c.front_face(&yard);
+    lamp_post_in(g, c, front.at(front.len * 0.08, -1.0), 5.0, pal.street_lamp);
+    lamp_post_in(g, c, front.at(front.len * 0.92, -1.0), 5.0, pal.street_lamp);
+    if !fits {
+        // An odd plot the block does not fit: paving and lamps only.
+        return;
+    }
+    let rack = BikeRack { kind: RackKind::Park(size), pos: Vec2::ZERO, along: Vec2::X, capacity: cap, used: 0, building: None, row };
+    let n_rows = rack.rows();
+    let rail = mul(c.palette.steel, 0.75);
+    let len = row.min(cap) as f32 * SLOT;
+    g.lod(crate::surface::Lod::Mid, |g| {
+        for r in 0..n_rows {
+            let p = rack.slot(r * row);
+            let q = rack.slot((r * row + row - 1).min(cap - 1));
+            let m = (p + q) * 0.5;
+            let ends = [m - Vec2::X * (len * 0.5 + 0.3), m + Vec2::X * (len * 0.5 + 0.3)];
+            if !ends.iter().all(|e| c.inside_local(*e) && distance_to_boundary(*e, &c.lot_poly) > 0.3) {
+                continue;
+            }
+            // A low rail and a hoop every second place.
+            f.bx(g, Matte, m.x, 0.42, m.y, Vec3::new(len, 0.05, 0.05), rail);
+            f.bx(g, Matte, m.x, 0.21, m.y, Vec3::new(len, 0.04, 0.04), rail);
+        }
+    });
+    let w = len + 1.0;
+    let d = n_rows as f32 * ROW + 0.6;
+    let roof_in = [(-0.5f32, -0.5f32), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)].iter().all(|(u, v)| {
+        let e = Vec2::new(u * (w + 0.6), v * (d + 0.6));
+        c.inside_local(e) && distance_to_boundary(e, &c.lot_poly) > 0.2
+    });
+    if covered && roof_in {
+        // Posts down the aisles and a light roof over the block.
+        let roof = mul(pick(rng, &pal.concrete), 0.9);
+        let h = 2.7;
+        for (u, v) in [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.0, -0.5), (0.0, 0.5)] {
+            f.bx(g, Matte, u * w, h * 0.5, v * d, Vec3::new(0.14, h, 0.14), rail);
+        }
+        f.bx(g, Metal, 0.0, h + 0.06, 0.0, Vec3::new(w + 0.6, 0.12, d + 0.6), roof);
+        // A green fascia so it reads as the city's.
+        f.bx(g, Matte, 0.0, h - 0.12, -d * 0.5 - 0.3, Vec3::new(w + 0.6, 0.3, 0.06), [0.15, 0.55, 0.32]);
+    }
+}

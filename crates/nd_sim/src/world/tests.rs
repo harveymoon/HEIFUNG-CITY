@@ -166,6 +166,8 @@ fn bike_owners_cycle_long_trips_and_motion_is_tracked() {
         cz.activity = Activity::Idle;
         cz.pos = Vec2::new(-150.0, 10.0);
     }
+    // [bike-parking] The bike is with them (not left at home).
+    w.vehicles.bikes.take(c, w.clock.tick);
     let far = w.buildings.iter().map(|(id, b)| (id, w.lots[b.lot].center)).max_by(|a, b| a.1.x.total_cmp(&b.1.x)).unwrap().0;
     w.travel_to(c, Some(far), Purpose::Work);
     assert_eq!(w.citizens[c].mode, TravelMode::Bike);

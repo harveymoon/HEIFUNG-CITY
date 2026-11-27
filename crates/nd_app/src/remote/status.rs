@@ -141,6 +141,8 @@ pub(super) fn status(ctx: &Ctx) -> Value {
     let ts = &w.tourism;
     v["districts"] = json!(w.districts.list.len());
     v["tourism"] = json!({ "tourists": ts.count(), "attractiveness": round(ts.attractiveness), "arrivals_today": ts.stats.arrivals_today, "turned_away_today": ts.stats.turned_away_today, "spend_today": round(ts.stats.spend_today()), "tourist_tax_yesterday": round(ts.stats.tax_yesterday), "hotels": w.hotels().len() });
+    // [bike-parking] racks, bikes locked up, bike and ride
+    v["bike_parking"] = bike_parking_json(w);
     v["review_hint"] = json!("for a whole-city review call report (then map, history, list)");
     v
 }

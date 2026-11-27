@@ -219,10 +219,11 @@ impl World {
         }
     }
 
-    /// Every tick: drivers off lorries that left the road (or that stand in
-    /// a depot's bay) are back at the firm; the rest ride along; lorries
-    /// put on the road elsewhere take a driver on shift (every few ticks).
-    pub(super) fn step_crews(&mut self) {
+    /// Drivers whose lorry left the road (or stands in a bay), or who are
+    /// no longer at work, are let go. [bike-parking] Also at the end of the
+    /// tick (`tick`), so a driver whom a later step took off work that tick
+    /// (a trip, a lift) is not left on the lorry.
+    pub(super) fn drop_drivers_off_work(&mut self) {
         let gone: Vec<(CarId, CitizenId)> = self
             .economy
             .crews
@@ -238,6 +239,13 @@ impl World {
         for (car, cid) in gone {
             self.release_driver(car, cid);
         }
+    }
+
+    /// Every tick: drivers off lorries that left the road (or that stand in
+    /// a depot's bay) are back at the firm; the rest ride along; lorries
+    /// put on the road elsewhere take a driver on shift (every few ticks).
+    pub(super) fn step_crews(&mut self) {
+        self.drop_drivers_off_work();
         for (car, cid) in &self.economy.crews.drivers {
             if let (Some(v), Some(c)) = (self.traffic.cars.get(*car), self.citizens.get_mut(*cid)) {
                 c.prev_pos = c.pos;

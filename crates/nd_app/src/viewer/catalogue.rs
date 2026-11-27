@@ -67,7 +67,7 @@ pub fn group(s: Style) -> &'static str {
         ShackBar | Club | Cinema | Casino | Arena | NightMarket | NeonTower => "Entertainment",
         Precinct | Ministry | Library | Courthouse | Monument | CivicBunker | CivicTower | Panopticon => "Civic",
         ScrubLot | Garden | Plaza | Beach => "Parks and beaches",
-        ParkingLot | CarPark => "Parking",
+        ParkingLot | CarPark | BikePark | BikeShelter => "Parking",
         PowerCoal | PowerSolar | PowerWind | PowerNuclear | PowerHydro | PowerTidal | PowerGeothermal | PowerBattery => "Power",
         BusDepot | Station | FreightYard | MetroEntrance | CentralStation | Vertiport | CableStation => "Transit and rail",
         ShippingPort | FerryTerminal | MarinaSmall | MarinaLarge | FishingPortSmall | FishingPortLarge => "Docks",
