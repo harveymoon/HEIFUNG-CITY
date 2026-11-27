@@ -7,6 +7,9 @@ use super::*;
 pub(in crate::world) const WHEELS_HOLD_DAYS: u64 = 14;
 /// [r7-citizen-story] Days a car may stand undriven before a poor owner sells it.
 pub(in crate::world) const UNUSED_CAR_DAYS: u64 = 4;
+/// [r19-midnight] Cars chosen at midnight bought per tick from 00:01
+/// (`World::car_buys_due`): 200+ a night take about half an hour.
+pub(in crate::world) const CAR_BUYS_PER_TICK: usize = 8;
 
 impl World {
     pub(in crate::world) fn daily_citizens(&mut self) {
@@ -94,7 +97,7 @@ impl World {
         let home = hh.home.filter(|h| self.buildings.contains_key(*h));
         let any_policy = self.any_district_policy();
         // [megacorp] Staff in company housing and students in dorms pay less.
-        let rent = home.map(|h| self.rent_due(hid, h)).unwrap_or(0.0);
+        let rent = crate::prof!("dh.rent_due", home.map(|h| self.rent_due(hid, h)).unwrap_or(0.0));
         let income = self.household_income(hid);
         let living: f32 = members.iter().map(|m| if self.citizens[*m].stage() == LifeStage::Child { 10.0 } else { 20.0 }).sum();
         // [ledger] [r15-money] Everyone's earnings from whoever pays them
@@ -106,7 +109,7 @@ impl World {
         let purse = Account::Household(hid);
         let mut pay = 0.0;
         for &m in &members {
-            pay += self.pay_earnings(m, purse);
+            pay += crate::prof!("dh.pay", self.pay_earnings(m, purse));
         }
         if let Some(h) = home {
             self.collect_rent(purse, h, rent, Kind::Rent);
@@ -119,14 +122,14 @@ impl World {
         let rent = rent - support;
         // [r15-money] Part at the town's shops and places, the rest away.
         let local = living * super::market::LIVING_LOCAL;
-        self.spend_in_town(purse, local, slotmap::Key::data(&hid).as_ffi(), Kind::Living);
+        crate::prof!("dh.spend", self.spend_in_town(purse, local, slotmap::Key::data(&hid).as_ffi(), Kind::Living));
         self.transfer(purse, Account::Outside, living - local, Kind::Living);
         // [r15-money] Out and about: a share of what the day's pay leaves
         // after rent and living costs goes at the town's shops and places,
         // while the purse holds a few days of living costs.
         let spare = (pay - rent - living).max(0.0) * super::market::SPARE_SPEND;
         if spare > 0.0 && self.households[hid].money > living * 3.0 + spare {
-            self.spend_in_town(purse, spare, slotmap::Key::data(&hid).as_ffi() ^ 0x5BE7D, Kind::Shopping);
+            crate::prof!("dh.spend", self.spend_in_town(purse, spare, slotmap::Key::data(&hid).as_ffi() ^ 0x5BE7D, Kind::Shopping));
         }
         // Pockets come back to the shared purse (with any debts run up on
         // them), then the grown-ups draw pocket money again if there is some.
@@ -148,7 +151,7 @@ impl World {
         // sell a car they cannot keep. Cars come from a dealer and are
         // delivered; sold ones are driven away.
         for &m in &grown {
-            self.wheels(m, hid, today);
+            crate::prof!("dh.wheels", self.wheels(m, hid, today));
             // [ferry-islands] A job across the water that wore them down.
             self.island_job_quit(m);
         }
@@ -175,7 +178,7 @@ impl World {
         }
         // Somewhere to live for those who lost theirs.
         let Some(home) = home else {
-            match self.choose_home(income, None, self.has_children(hid)) {
+            match crate::prof!("dh.choose_home", self.choose_home(income, None, self.has_children(hid))) {
                 Some(b) => self.move_household(hid, b, "Found a place at {}."),
                 None => self.economy.housing_demand_by_tier[Self::tier_affordable(income).index()] += 1.0,
             }
@@ -184,7 +187,7 @@ impl World {
         // Stressed: somewhere cheaper first, leaving town only when there is
         // nowhere cheaper and the money has run out.
         if stressed {
-            match self.choose_home(income, Some((home, rent)), self.has_children(hid)) {
+            match crate::prof!("dh.choose_home", self.choose_home(income, Some((home, rent)), self.has_children(hid))) {
                 Some(b) => {
                     self.move_household(hid, b, "Rent got too steep. Moved to {}.");
                     self.economy.displaced_total += members.len() as u32;
@@ -471,6 +474,34 @@ impl World {
         }
     }
 
+    /// [r19-midnight] The cars chosen at midnight (`Vehicles::buys_due`),
+    /// [`CAR_BUYS_PER_TICK`] a tick in the order chosen, each as `wheels`
+    /// bought it before: the car (from a dealer, or driven in from out of
+    /// town), the wheels day, why, and the bike sold if riding it hurt.
+    pub(in crate::world) fn car_buys_due(&mut self) {
+        for _ in 0..CAR_BUYS_PER_TICK {
+            let Some(b) = self.vehicles.buys_due.pop_front() else { return };
+            let tick = self.clock.tick;
+            if self.buy_car(b.citizen, b.model, b.price).is_none() || b.trade_up {
+                continue;
+            }
+            let c = &mut self.citizens[b.citizen];
+            c.commute.wheels_day = b.day + 1;
+            if let Some(transit) = b.fed_up {
+                c.remember(tick, if transit { "Transit let me down once too often. Got a car." } else { "Too far to walk, too far to ride. Got a car." });
+            }
+            // The bike goes if riding it is what hurt.
+            if c.owns_bike && b.sell_bike {
+                c.owns_bike = false;
+                c.remember(tick, "Sold the bike.");
+                self.vehicles.stats.bikes_sold_today += 1;
+                if self.households.contains_key(b.household) {
+                    self.transfer(Account::Outside, Account::Household(b.household), 15.0, Kind::Cars);
+                }
+            }
+        }
+    }
+
     /// [carlife] Once a day per grown-up: buy or sell wheels by how
     /// travelling has felt (`Commute`) and what the household can afford.
     pub(in crate::world) fn wheels(&mut self, m: CitizenId, hid: HouseholdId, today: u64) {
@@ -519,7 +550,8 @@ impl World {
         if has_car && !settled && class == Tier::High && *money > 1500.0 && cheap_car && self.rng.random_bool(0.05) {
             if self.sell_car(m, "Traded the old wreck in.", f32::MAX).is_some() {
                 self.citizens[m].commute.wheels_day = today + 1;
-                self.buy_car(m, wants, wants.price().min(800.0));
+                // [r19-midnight] Bought a few minutes on (`car_buys_due`).
+                self.vehicles.buys_due.push_back(crate::vehicle::CarBuy { citizen: m, household: hid, model: wants, price: wants.price().min(800.0), day: today, trade_up: true, fed_up: None, sell_bike: false });
             }
             return;
         }
@@ -553,20 +585,9 @@ impl World {
             let chance = chance * (1.0 - 0.85 * light) as f64;
             if afford && self.rng.random_bool(chance) {
                 let price = wants.price().min(if class == Tier::Low { 150.0 } else { 300.0 });
-                if self.buy_car(m, wants, price).is_some() {
-                    let c = &mut self.citizens[m];
-                    c.commute.wheels_day = today + 1;
-                    if fed_up {
-                        c.remember(tick, if transit_p > 1.2 { "Transit let me down once too often. Got a car." } else { "Too far to walk, too far to ride. Got a car." });
-                    }
-                    // The bike goes if riding it is what hurt.
-                    if c.owns_bike && bike_p > 1.5 {
-                        c.owns_bike = false;
-                        c.remember(tick, "Sold the bike.");
-                        self.vehicles.stats.bikes_sold_today += 1;
-                        self.transfer(Account::Outside, Account::Household(hid), 15.0, Kind::Cars);
-                    }
-                }
+                // [r19-midnight] Bought a few minutes on (`car_buys_due`).
+                let fed_up = fed_up.then_some(transit_p > 1.2);
+                self.vehicles.buys_due.push_back(crate::vehicle::CarBuy { citizen: m, household: hid, model: wants, price, day: today, trade_up: false, fed_up, sell_bike: bike_p > 1.5 });
             }
         }
     }

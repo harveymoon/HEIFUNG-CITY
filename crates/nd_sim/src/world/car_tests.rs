@@ -431,6 +431,8 @@ fn transit_that_fails_buys_a_car_that_is_delivered_home() {
     w.households[hid].money = 2000.0;
     for day in 0..30 {
         w.wheels(c, hid, day);
+        // [r19-midnight] Bought just after the midnight it was chosen.
+        w.car_buys_due();
         if w.citizens[c].car.is_some() {
             break;
         }
@@ -600,4 +602,57 @@ fn a_surface_lot_has_the_spaces_it_is_drawn_with() {
     for (p, _) in &bays {
         assert!(crate::geom::point_in_polygon(*p, &w.lots[b.lot].polygon));
     }
+}
+
+/// [r19-midnight] Cars chosen at midnight are bought a few a tick after it,
+/// in the order chosen, not all in the midnight tick: 200+ a night on
+/// Harvey's day-82 city, each routed in from the map edge.
+#[test]
+fn cars_chosen_at_midnight_are_bought_a_few_a_tick_after_it() {
+    let (mut w, _shop, _lot) = town();
+    let c = resident(&mut w);
+    let hid = w.citizens[c].household.expect("a household");
+    w.households[hid].money = 5000.0;
+    w.citizens[c].owns_bike = true;
+    for _ in 0..4 {
+        w.transit_failed(c);
+    }
+    // Chosen at midnight (the chance is 0.4 a night when fed up).
+    let mut day = 0;
+    while w.vehicles.buys_due.is_empty() && day < 60 {
+        w.wheels(c, hid, day);
+        day += 1;
+    }
+    assert_eq!(w.vehicles.buys_due.len(), 1, "a car chosen");
+    assert!(w.citizens[c].car.is_none(), "not bought yet");
+    // Others in the queue behind it: more than one tick's worth.
+    let model = w.vehicles.buys_due[0].model;
+    for _ in 0..super::trips::CAR_BUYS_PER_TICK + 3 {
+        w.vehicles.buys_due.push_back(crate::vehicle::CarBuy { citizen: CitizenId::default(), household: hid, model, price: 100.0, day, trade_up: false, fed_up: None, sell_bike: false });
+    }
+    let queued = w.vehicles.buys_due.len();
+    assert!(queued > super::trips::CAR_BUYS_PER_TICK, "more than one tick's worth");
+    // (Clear of midnight, which buys none.)
+    while w.clock.minute_of_day() >= 1430 {
+        w.clock.advance();
+    }
+    run(&mut w, 1);
+    assert_eq!(w.vehicles.buys_due.len(), queued - super::trips::CAR_BUYS_PER_TICK, "a few a tick, the first chosen first");
+    run(&mut w, 1);
+    assert!(w.vehicles.buys_due.is_empty(), "the rest the tick after");
+    let vid = w.citizens[c].car.expect("bought the car");
+    assert!(w.vehicles.cars.contains_key(vid));
+    assert_eq!(w.citizens[c].commute.wheels_day, day, "kept a while (the day after it was chosen)");
+    assert!(w.citizens[c].memories.iter().any(|m| m.text.contains("Transit let me down")), "and remembers why");
+    // A midnight tick itself buys none: queue one and run up to midnight.
+    w.vehicles.buys_due.push_back(crate::vehicle::CarBuy { citizen: CitizenId::default(), household: hid, model, price: 100.0, day, trade_up: false, fed_up: None, sell_bike: false });
+    while w.clock.minute_of_day() != 1439 {
+        w.clock.advance();
+    }
+    run(&mut w, 1);
+    assert_eq!(w.clock.minute_of_day(), 0);
+    assert_eq!(w.vehicles.buys_due.len(), 1, "not in the midnight tick");
+    run(&mut w, 1);
+    assert!(w.vehicles.buys_due.is_empty(), "the tick after");
+    assert_consistent(&w);
 }

@@ -352,12 +352,17 @@ impl World {
     /// no more than `CURVE_MEND_TOL` from the curve drawn (else it is left
     /// as drawn). Only junctions of the roads in `touched` (the project's).
     /// How many roads were mended.
-    pub(in crate::world) fn mend_curves_through(&mut self, touched: &BTreeSet<GestureId>) -> usize {
+    ///
+    /// [r19-midnight] Also hands back the roads it laid from the plan when
+    /// it mended nothing: the plan is then the one about to be built, so the
+    /// rebuild need not lay them again (`lay_roads`, ~0.3 s on Harvey's
+    /// day-82 city, depends only on the plan and the landscape).
+    pub(in crate::world) fn mend_curves_through_laid(&mut self, touched: &BTreeSet<GestureId>) -> (usize, Option<super::rebuild::LaidRoads>) {
         let curved = |g: &Gesture| matches!(g, Gesture::Road { curved: true, .. });
         if touched.is_empty() || !self.master.gestures.values().any(curved) {
-            return 0;
+            return (0, None);
         }
-        let (roads, _) = self.lay_roads(&self.master);
+        let (roads, raised) = self.lay_roads(&self.master);
         let mut out: BTreeMap<GestureId, Gesture> = BTreeMap::new();
         let mut done: Vec<(Vec2, BTreeSet<GestureId>)> = Vec::new();
         for i in 0..roads.nodes.len() {
@@ -421,10 +426,13 @@ impl World {
             }
         }
         let n = out.len();
+        if n == 0 {
+            return (0, Some((roads, raised)));
+        }
         for (id, g) in out {
             self.master.gestures.insert(id, g);
         }
-        n
+        (n, None)
     }
 
     /// The gestures of `plan` with their junctions mended (see
