@@ -254,6 +254,9 @@ impl World {
             RailFacility::FreightYard => format!("Yard {}", self.rng.random_range(1..30)),
             RailFacility::Central => "Central Station".to_string(),
         };
+        // [r19-qa2] Two stations of one name ("Ministry Station" twice on
+        // Harvey's save): the second gets a number (no new rng draws).
+        let name = if kind == RailFacility::Central { name } else { (1..).map(|n| if n == 1 { name.clone() } else { format!("{name} {n}") }).find(|n| !self.buildings.values().any(|b| b.rail.is_some() && &b.name == n)).unwrap_or(name) };
         let parking = match kind {
             RailFacility::Station => 12,
             RailFacility::FreightYard => 4,
@@ -958,5 +961,23 @@ mod station_name_tests {
     fn no_railway_station_is_called_fire_station() {
         assert_eq!(super::station_word("Fire"), "Beacon");
         assert_eq!(super::station_word("Library"), "Library");
+    }
+
+    /// [r19-qa2] Stations placed one after another never share a name.
+    #[test]
+    fn stations_never_share_a_name() {
+        let mut w = crate::World::new(crate::WorldConfig::test_town());
+        w.economy.treasury = 2_000_000.0;
+        let mut names = Vec::new();
+        for i in 0..8 {
+            if let Ok(id) = w.place_rail_facility(crate::rail::RailFacility::Station, crate::Vec2::new(-1400.0 + i as f32 * 300.0, -462.0)) {
+                names.push(w.buildings[id].name.clone());
+            }
+        }
+        assert!(names.len() >= 4, "stations placed: {names:?}");
+        let mut sorted = names.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), names.len(), "{names:?}");
     }
 }
