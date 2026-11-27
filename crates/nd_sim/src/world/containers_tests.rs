@@ -814,3 +814,16 @@ fn a_round_to_a_firm_gone_drops_that_stop() {
     }
     assert!(set_down, "the box is set down at the yard: {:?}, {:?}", w.containers.boxes[id].at, w.lorry_status(car));
 }
+
+/// [r19-qa] One firm puts no more than `FIRM_TRUCKS_MAX` lorries on the
+/// road; the loads past that are handed over on the spot (a generated Old
+/// Town's builders' merchant had 94 on its own street and locked it solid).
+#[test]
+fn one_firm_puts_no_more_than_its_share_of_lorries_on_the_road() {
+    let (mut w, yard, shop) = town();
+    let cargo = Cargo { from: shop, to: yard, resource: Resource::Parts, amount: 1.0, price: 0.0 };
+    for _ in 0..(super::market::FIRM_TRUCKS_MAX + 10) {
+        w.dispatch_truck(super::market::TruckOrigin::Building(shop), cargo, 3);
+    }
+    assert_eq!(w.firm_truck_count(shop), super::market::FIRM_TRUCKS_MAX);
+}
