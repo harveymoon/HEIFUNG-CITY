@@ -208,10 +208,20 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
             header_row(ui, ["line", "stops", "buses", "today", "yday", "every"]);
         }
         let healths = health::cached(ui.ctx(), w, p.sim.generation);
+        // [r19-fix4] (NR2) Buses out per line, counted in one pass over the
+        // cars (was a pass per row).
+        let mut out_by_route: std::collections::HashMap<RouteId, usize> = std::collections::HashMap::new();
+        if !w.transit.routes.is_empty() {
+            for c in w.traffic.cars.values() {
+                if let Some(b) = c.bus.as_ref() {
+                    *out_by_route.entry(b.route).or_default() += 1;
+                }
+            }
+        }
         for (id, r) in &w.transit.routes {
             let probs = problems.get(&id).map_or(&[][..], |v| v.as_slice());
             let mark = if probs.iter().any(|p| p.blocks) { Some(WARN) } else if probs.iter().any(|p| !p.text.starts_with("night")) { Some(AMBER) } else { None };
-            let out = w.traffic.cars.values().filter(|c| c.bus.as_ref().is_some_and(|b| b.route == id)).count();
+            let out = out_by_route.get(&id).copied().unwrap_or(0);
             let open = sel == Some(id);
             let dimmed = editing.is_some_and(|e| e.route != id);
             let want = r.buses_at(w.clock.minute_of_day() as u32);
@@ -773,7 +783,8 @@ fn apply(p: &mut UiCtx, act: Option<Act>) {
             let r = w.add_bus_route();
             crate::tools::line_edit::start_new(p.tools, r);
         }
-        Act::Suggest(k) => match w.suggest_bus_line(k).map(|s| (s.commutes, s.metres)).ok_or_else(|| "No busy commute is left without a bus or metro.".to_string()).and_then(|x| w.build_suggested_line(k).map(|r| (r, x))) {
+        // [r19-fix3] (RA1) Worked out once, then built from.
+        Act::Suggest(k) => match w.suggest_bus_line(k).ok_or_else(|| "No busy commute is left without a bus or metro.".to_string()).and_then(|s| w.build_line_from(&s).map(|r| (r, (s.commutes, s.metres)))) {
             Ok((r, (commutes, metres))) => {
                 crate::tools::line_edit::start(p.tools, r);
                 p.flags.message = format!("Suggested: {} ({:.1} km, about {commutes} commutes a day with no transit now). Edit it, or delete it if it is not for you.", w.transit.routes[r].name, metres / 1000.0);

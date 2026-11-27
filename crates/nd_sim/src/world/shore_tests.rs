@@ -501,6 +501,13 @@ fn a_sliver_between_two_beaches_may_be_a_beach() {
     let (_, n) = w.paint_parcels_with(&sides, Some(LandUse::Park), Some(crate::shore::BEACH_SUBZONE), None);
     assert_eq!(n, 2);
     assert_eq!(w.beach_refusal(mid), None, "between two beaches it may be one");
+    // [r19-fix4] (NR4) The batch form (the plan's beaches worked out once
+    // for a brush step) answers as the one-parcel form, parcel for parcel.
+    let mut once = None;
+    for i in 0..w.parcels.parcels.len() {
+        assert_eq!(w.beach_refusal_with(i, &mut once), w.beach_refusal(i), "parcel {i}");
+    }
+    assert_eq!(once.as_ref().map(Vec::len), Some(w.parcels.parcels.len()), "worked out once, for the sliver");
     let (_, n) = w.paint_parcels_with(&[mid], Some(LandUse::Park), Some(crate::shore::BEACH_SUBZONE), None);
     assert_eq!(n, 1);
     assert!(w.planned_beaches()[mid], "the plan paints it as beach");

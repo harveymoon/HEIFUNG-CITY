@@ -231,14 +231,40 @@ impl World {
         if !self.traffic.cars.values().any(|c| matches!(c.errand, Errand::Search { .. } | Errand::ToKerb) && c.owned.is_some()) {
             return;
         }
+        // [r19-fix4] (NR5) The gates' places, from the cache (built again
+        // when the lanes change, a building comes or goes, or hourly), and
+        // which are open asked now: the same gates, in the same order, as
+        // working them all out every second tick.
+        let key: crate::parking_market::HuntGateKey = (self.traffic.net.version, self.buildings.len(), self.clock.tick / 60);
+        if self.vehicles.market.hunt_gates.as_ref().is_none_or(|(k, _)| *k != key) {
+            let map = self.hunt_gate_map();
+            self.vehicles.market.hunt_gates = Some((key, map));
+        }
+        let all = self.vehicles.market.hunt_gates.take().map(|(_, m)| m).unwrap_or_default();
+        self.hunters_turn_in(&all);
+        self.vehicles.market.hunt_gates = Some((key, all));
+    }
+
+    /// [parking] The hunters passing an open gate (of `all`, the gate map)
+    /// ahead of them turn in there.
+    fn hunters_turn_in(&mut self, all: &std::collections::HashMap<LaneId, Vec<(BuildingId, f32, Vec2)>>) {
+        let is_open = |w: &World, b: BuildingId| w.lot_open(b) || w.spaces_to_let(b) > 0;
+        // Only the lanes the hunters are on are asked which gates are open.
         let mut gates: std::collections::HashMap<LaneId, Vec<(BuildingId, f32, Vec2)>> = std::collections::HashMap::new();
-        // [r18-parking] And buildings letting spaces.
-        let open: Vec<BuildingId> = self.buildings.keys().filter(|&b| self.lot_open(b) || self.spaces_to_let(b) > 0).collect();
-        for b in open {
-            let Some((seg, pt)) = self.truck_stop(b) else { continue };
-            let Some((lane, s, _)) = self.traffic.net.nearest_lane_on(seg, pt) else { continue };
-            let Some(center) = self.building_lot(b).map(|l| l.center) else { continue };
-            gates.entry(lane).or_default().push((b, s, center));
+        for c in self.traffic.cars.values() {
+            if !(matches!(c.errand, Errand::Search { .. } | Errand::ToKerb) && c.owned.is_some()) {
+                continue;
+            }
+            let Some(&lane) = c.route.get(c.idx) else { continue };
+            if gates.contains_key(&lane) {
+                continue;
+            }
+            if let Some(list) = all.get(&lane) {
+                let open: Vec<(BuildingId, f32, Vec2)> = list.iter().filter(|(b, _, _)| is_open(self, *b)).copied().collect();
+                if !open.is_empty() {
+                    gates.insert(lane, open);
+                }
+            }
         }
         if gates.is_empty() {
             return;
@@ -276,6 +302,24 @@ impl World {
                 self.traffic.cars[id].errand = Errand::ToLot(b);
             }
         }
+    }
+
+    /// [r19-fix4] (NR5) Every gate a hunting driver might turn in at: the
+    /// buildings that could be open to them (a parking business, or one
+    /// with enough spaces to let some), by the lane their gate is on.
+    pub(in crate::world) fn hunt_gate_map(&self) -> std::collections::HashMap<LaneId, Vec<(BuildingId, f32, Vec2)>> {
+        let mut gates: std::collections::HashMap<LaneId, Vec<(BuildingId, f32, Vec2)>> = std::collections::HashMap::new();
+        for (b, bld) in self.buildings.iter() {
+            let may_open = bld.is_parking() || (!bld.is_special() && bld.homes == 0 && bld.parking_capacity >= crate::world::parking::LET_MIN_SPACES);
+            if !may_open {
+                continue;
+            }
+            let Some((seg, pt)) = self.truck_stop(b) else { continue };
+            let Some((lane, s, _)) = self.traffic.net.nearest_lane_on(seg, pt) else { continue };
+            let Some(center) = self.building_lot(b).map(|l| l.center) else { continue };
+            gates.entry(lane).or_default().push((b, s, center));
+        }
+        gates
     }
 
     pub(in crate::world) fn lot_open(&self, b: BuildingId) -> bool {

@@ -12,8 +12,9 @@ use glam::{Vec2, Vec3};
 use nd_sim::walk::{Stair, StairKind};
 use nd_sim::World;
 
-/// Rise of one step, metres.
-const STEP_RISE: f32 = 0.3;
+/// Rise of one step, metres (about: a flight takes a whole number of
+/// steps). [r19-photo] Was 0.3 m, half again a real riser.
+const STEP_RISE: f32 = 0.175;
 /// Depth of the walkway deck.
 const DECK_DEPTH: f32 = 0.45;
 /// Balustrade height.
@@ -30,10 +31,11 @@ pub fn footbridges(world: &World, palette: &Palette) -> Geometry {
     // reads as one continuous deck with unbroken rails (G14) rather than
     // slabs crossing at every corner.
     let mut run_z: std::collections::HashMap<(u32, u32), f32> = std::collections::HashMap::new();
+    let heads = stair_heads(world);
     for (pts, closed) in deck_runs(world) {
         let w = nd_sim::junctions::FOOTBRIDGE_WIDTH;
         let z = pts.iter().map(|&p| ground(p)).fold(f32::MIN, f32::max) + nd_sim::junctions::FOOTBRIDGE_LEVEL;
-        walkway(&mut g, &pts, closed, z, w, palette);
+        walkway(&mut g, &pts, closed, z, w, palette, &heads);
         for p in &pts {
             run_z.insert((p.x.to_bits(), p.y.to_bits()), z);
         }
@@ -61,7 +63,14 @@ pub fn footbridges(world: &World, palette: &Palette) -> Geometry {
                     }
                     let along = (foot - top) / run;
                     let yaw = along.y.atan2(along.x);
-                    flight(&mut g, top, z, foot, gz, w, DECK_DEPTH, palette);
+                    // [r19-photo] From the deck's edge (half its width on
+                    // from the top node), not from under the deck: the first
+                    // steps were inside the slab and the flight came out
+                    // under it a metre below the deck's top.
+                    // (`WalkGraph::level_on_leg` holds walkers at the deck's
+                    // level over the same stretch.)
+                    let head = nd_sim::walk::STRAIGHT_HEAD.min(run * 0.5);
+                    flight(&mut g, top + along * head, z, foot, gz, w, DECK_DEPTH, palette);
                     // A column under the stair head, on the pavement.
                     let col = top + along * 0.6;
                     let cz = ground(col);
@@ -83,9 +92,20 @@ pub fn footbridges(world: &World, palette: &Palette) -> Geometry {
     g
 }
 
-/// One flight of stairs from `a` (its top step's tread at `za`) down to
-/// `b` on `zb`, `w` wide: the steps, the stringer slab under them (from
-/// `head` under the top), and a handrail, posts and a neon strip each side.
+/// One flight of stairs from `a` (the deck's edge, its top at `za`) down to
+/// `b` on `zb`, `w` wide: solid concrete steps on a sloping soffit slab
+/// (from `head` under the top), a steel stringer plate along each side,
+/// and on each side a glass balustrade with a steel handrail, a mid rail,
+/// posts standing on the stringer and a neon strip under it.
+///
+/// [r19-photo] Harvey: "all stairways off elevated walk platforms look
+/// weird". The steps were 0.3 m risers floating up to 0.3 m over their
+/// slab near the top (light under every step from the side), the rail posts
+/// stood on the slab so at the top they stopped 0.45 m short of the rail,
+/// and nothing closed the sides. Now: risers of about 0.17 m, each step
+/// solid down to the soffit, stringers that meet the deck and the ground,
+/// posts from the stringer to the rail, and the rail runs on level for a
+/// stride past the foot to a newel post on the ground.
 #[allow(clippy::too_many_arguments)]
 fn flight(g: &mut Geometry, a: Vec2, za: f32, b: Vec2, zb: f32, w: f32, head: f32, palette: &Palette) {
     let concrete = mul(palette.concrete(0), 0.9);
@@ -96,29 +116,80 @@ fn flight(g: &mut Geometry, a: Vec2, za: f32, b: Vec2, zb: f32, w: f32, head: f3
     }
     let along = (b - a) / run;
     let yaw = along.y.atan2(along.x);
-    let steps = (rise / STEP_RISE).ceil().max(1.0) as usize;
-    let tread = run / steps as f32;
-    for k in 0..steps {
-        // Step k counted down from the top.
-        let c = a + along * (tread * (k as f32 + 0.5));
-        let h = za - rise * (k as f32 + 1.0) / steps as f32;
-        g.part(Surface::Concrete).boxed(Vec3::new(c.x, h + STEP_RISE * 0.5 - 0.02, c.y), Vec3::new(tread + 0.02, STEP_RISE, w - 0.2), yaw, rgba(mul(concrete, 1.05)));
+    let side = Vec2::new(-along.y, along.x);
+    let steps = (rise / STEP_RISE).round().max(1.0) as usize;
+    let (r, t) = (rise / steps as f32, run / steps as f32);
+    // The soffit under the flight: from under the deck's edge to the foot.
+    let soffit = |s: f32| za - head - (rise - head) * (s / run);
+    // The nosing line (the front edges of the treads).
+    let nose = |s: f32| za - rise * (s / run);
+    let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
+    let inner = (w - 2.0 * STRINGER).max(0.4);
+    let tread_c = rgba(mul(concrete, 1.08));
+    let nosing_c = rgba(mul(palette.steel, 0.55));
+    // The last tread is the ground at the foot: not drawn.
+    for k in 0..steps.saturating_sub(1) {
+        let (s0, s1) = (t * k as f32, t * (k + 1) as f32);
+        let top = za - r * (k + 1) as f32;
+        let bot = soffit(s1).min(top - 0.06) - 0.02;
+        let c = a + along * ((s0 + s1) * 0.5);
+        g.part(Surface::Concrete).boxed(v(c, (top + bot) * 0.5), Vec3::new(t + 0.01, top - bot, inner), yaw, tread_c);
+        // A dark anti-slip strip along the front of the tread.
+        let (f0, f1) = (a + along * s0, a + along * (s0 + 0.06));
+        let hw = side * (inner * 0.5);
+        g.part(Surface::Metal).quad_facing([v(f0 - hw, top + 0.004), v(f1 - hw, top + 0.004), v(f1 + hw, top + 0.004), v(f0 + hw, top + 0.004)], Vec3::Y, nosing_c);
     }
-    // The stringer slab under the steps.
-    let top3 = Vec3::new(a.x, za - head, a.y);
-    let foot3 = Vec3::new(b.x, zb, b.y);
-    g.part(Surface::Concrete).slab(top3, foot3, w, 0.35, rgba(concrete));
-    let sd = Vec3::new(-along.y, 0.0, along.x) * (w * 0.5 - 0.05);
+    // The soffit slab under the steps, meeting the deck's underside.
+    g.part(Surface::Concrete).slab(v(a, za - head), v(b, zb), inner, 0.3, rgba(concrete));
+    let steel = rgba(palette.steel);
     for s in [1.0f32, -1.0] {
-        let o = sd * s;
-        g.part(Surface::Metal).beam(top3 + o + Vec3::Y * (RAIL + head), foot3 + o + Vec3::Y * RAIL, 0.07, rgba(palette.steel));
-        g.part(Surface::Glow).beam(top3 + o + Vec3::Y * 0.05, foot3 + o + Vec3::Y * 0.05, 0.05, rgba(palette.footbridge_neon));
-        for k in 0..=4 {
-            let p = top3.lerp(foot3, k as f32 / 4.0) + o;
-            g.part(Surface::Metal).beam(p, p + Vec3::Y * RAIL, 0.05, rgba(palette.steel));
+        let o = side * s * (w * 0.5 - STRINGER * 0.5);
+        let (p0, p1) = (a + o, b + o);
+        // The stringer: a steel plate from over the nosings to under the
+        // soffit, from the deck's edge to the ground.
+        let (top0, top1) = (nose(0.0) + 0.12, nose(run) + 0.12);
+        let (bot0, bot1) = (soffit(0.0) - 0.05, zb - 0.08);
+        sheared_plate(g, p0, p1, (top0, bot0), (top1, bot1), side * s, STRINGER, rgba(mul(palette.steel, 0.7)));
+        g.part(Surface::Glow).beam(v(p0, bot0 + 0.06) + v(side * s * (STRINGER * 0.5 + 0.02), 0.0), v(p1, bot1 + 0.14) + v(side * s * (STRINGER * 0.5 + 0.02), 0.0), 0.04, rgba(palette.footbridge_neon));
+        // The balustrade: glass, a handrail, a mid rail, posts.
+        let rail = |s_: f32| nose(s_.min(run)) + RAIL;
+        let (r0, r1) = (v(p0, rail(0.0)), v(p1, rail(run)));
+        g.part(Surface::Glass).slab(v(p0, rail(0.0) - 0.12), v(p1, rail(run) - 0.12), 0.03, RAIL - 0.3, rgba(palette.footbridge_glass));
+        g.part(Surface::Metal).beam(r0, r1, 0.07, steel);
+        g.part(Surface::Metal).beam(v(p0, nose(0.0) + 0.55), v(p1, nose(run) + 0.55), 0.035, steel);
+        // On level a stride past the foot, down to a newel post.
+        let end = p1 + along * 0.3;
+        g.part(Surface::Metal).beam(r1, v(end, zb + RAIL), 0.07, steel);
+        g.part(Surface::Metal).beam(v(end, zb), v(end, zb + RAIL + 0.03), 0.07, steel);
+        let posts = (run / 1.2).ceil().max(1.0) as usize;
+        for k in 0..posts {
+            let sk = run * k as f32 / posts as f32;
+            let p = p0 + along * sk;
+            g.part(Surface::Metal).beam(v(p, nose(sk) + 0.1), v(p, nose(sk) + RAIL), 0.05, steel);
         }
     }
 }
+
+/// [r19-photo] A plate `thick` thick standing on the line `p0`-`p1`, its
+/// top and bottom edges at `(top, bottom)` at each end (a stair stringer),
+/// `out` its outward side.
+fn sheared_plate(g: &mut Geometry, p0: Vec2, p1: Vec2, e0: (f32, f32), e1: (f32, f32), out: Vec2, thick: f32, c: [f32; 4]) {
+    let h = out.normalize_or_zero() * (thick * 0.5);
+    let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
+    let (o0, o1, i0, i1) = (p0 + h, p1 + h, p0 - h, p1 - h);
+    let n = Vec3::new(out.x, 0.0, out.y);
+    let m = g.part(Surface::Metal);
+    m.quad_facing([v(o0, e0.1), v(o1, e1.1), v(o1, e1.0), v(o0, e0.0)], n, c);
+    m.quad_facing([v(i0, e0.1), v(i1, e1.1), v(i1, e1.0), v(i0, e0.0)], -n, c);
+    m.quad_facing([v(o0, e0.0), v(o1, e1.0), v(i1, e1.0), v(i0, e0.0)], Vec3::Y, c);
+    m.quad_facing([v(o0, e0.1), v(o1, e1.1), v(i1, e1.1), v(i0, e0.1)], -Vec3::Y, c);
+    let d = (p1 - p0).normalize_or_zero();
+    m.quad_facing([v(o0, e0.1), v(i0, e0.1), v(i0, e0.0), v(o0, e0.0)], Vec3::new(-d.x, 0.0, -d.y), c);
+    m.quad_facing([v(o1, e1.1), v(i1, e1.1), v(i1, e1.0), v(o1, e1.0)], Vec3::new(d.x, 0.0, d.y), c);
+}
+
+/// [r19-photo] Thickness of a flight's side stringers.
+const STRINGER: f32 = 0.12;
 
 /// [r5-stairs] A switchback (`StairKind::Switchback`): the first flight
 /// down the road-side half of the pavement from the deck's edge, a landing
@@ -290,10 +361,56 @@ pub fn deck_runs(world: &World) -> Vec<(Vec<Vec2>, bool)> {
     runs
 }
 
+/// [r19-photo] Where a flight leaves a deck: the bridge end's top node,
+/// the way the stairs go (`along`), the bridge's way out at that end, and
+/// the stretch of the deck's side (offsets from the top along the bridge's
+/// way out) that is open for the flight.
+#[derive(Clone, Copy, Debug)]
+struct StairHead {
+    top: Vec2,
+    along: Vec2,
+    out: Vec2,
+    open: (f32, f32),
+}
+
+/// [r19-photo] Every stair head of every footbridge. The flights leave the
+/// deck through its side (they run along the pavement, the deck across the
+/// road), where the glass balustrade ran on unbroken: people walked
+/// through the glass, and the deck's end had no rail at all.
+fn stair_heads(world: &World) -> Vec<StairHead> {
+    let half = nd_sim::junctions::FOOTBRIDGE_WIDTH * 0.5;
+    let mut v = Vec::new();
+    for fb in &world.walk.footbridges {
+        for i in 0..2 {
+            let (top, other) = (fb.top[i], fb.top[1 - i]);
+            let out = (top - other).normalize_or_zero();
+            let st = &fb.stairs[i];
+            let (along, open) = match st.kind {
+                StairKind::Switchback => {
+                    let o = (nd_sim::walk::SWITCHBACK_FLIGHT + nd_sim::walk::SWITCHBACK_GAP) * 0.5;
+                    (st.along, (-o - nd_sim::walk::SWITCHBACK_FLIGHT * 0.5 - 0.05, -o + nd_sim::walk::SWITCHBACK_FLIGHT * 0.5 + 0.05))
+                }
+                StairKind::Spiral => (st.along, (-0.9, half)),
+                StairKind::Straight | StairKind::None => {
+                    let d = fb.foot[i] - top;
+                    if d.length() < 0.5 || fb.joined[i] || fb.path_join.is_some_and(|pj| pj.0 == i) {
+                        continue;
+                    }
+                    (d.normalize(), (-fb.width * 0.5, half + 0.1))
+                }
+            };
+            v.push(StairHead { top, along, out, open });
+        }
+    }
+    v
+}
+
 /// [walk-crossings] One walkway along `pts` at height `z`: the deck, its
 /// paving, glass balustrades with a steel top rail and posts, and a neon
 /// strip under each edge, all following the line round its corners.
-fn walkway(g: &mut Geometry, pts: &[Vec2], closed: bool, z: f32, w: f32, palette: &Palette) {
+/// [r19-photo] The balustrade opens where a flight leaves (`heads`), and a
+/// free end at a stair head is railed across.
+fn walkway(g: &mut Geometry, pts: &[Vec2], closed: bool, z: f32, w: f32, palette: &Palette, heads: &[StairHead]) {
     if pts.len() < 2 {
         return;
     }
@@ -347,19 +464,59 @@ fn walkway(g: &mut Geometry, pts: &[Vec2], closed: bool, z: f32, w: f32, palette
         g.part(Surface::Paving).quad_facing([up(pave_l[i], z + 0.02), up(pave_l[i + 1], z + 0.02), up(pave_r[i + 1], z + 0.02), up(pave_r[i], z + 0.02)], Vec3::Y, rgba(mul(concrete, 1.15)));
     }
     // Each edge: glass, the top rail, posts, the neon strip below.
+    let balustrade = |g: &mut Geometry, a: Vec2, b: Vec2, end_post: bool| {
+        let mid_y = z + RAIL * 0.5 + 0.05;
+        g.part(Surface::Glass).slab(up(a, mid_y), up(b, mid_y), 0.04, RAIL * 0.5, rgba(palette.footbridge_glass));
+        g.part(Surface::Metal).beam(up(a, z + RAIL), up(b, z + RAIL), 0.08, rgba(palette.steel));
+        let len = a.distance(b);
+        let posts = (len / 2.5).ceil().max(1.0) as usize;
+        for k in 0..posts + usize::from(end_post) {
+            let p = a.lerp(b, k as f32 / posts as f32);
+            g.part(Surface::Metal).beam(up(p, z), up(p, z + RAIL), 0.06, rgba(palette.steel));
+        }
+    };
     for s in [-1.0f32, 1.0] {
         let edge = off_line(s * (w * 0.5 - 0.06));
         for i in 0..edge.len().saturating_sub(1) {
             let (a, b) = (edge[i], edge[i + 1]);
-            let mid_y = z + RAIL * 0.5 + 0.05;
-            g.part(Surface::Glass).slab(up(a, mid_y), up(b, mid_y), 0.04, RAIL * 0.5, rgba(palette.footbridge_glass));
-            g.part(Surface::Metal).beam(up(a, z + RAIL), up(b, z + RAIL), 0.08, rgba(palette.steel));
             g.part(Surface::Glow).beam(up(a, z - DECK_DEPTH + 0.05), up(b, z - DECK_DEPTH + 0.05), 0.07, rgba(palette.footbridge_neon));
+            // [r19-photo] The stretch a flight leaves through stays open.
             let len = a.distance(b);
-            let posts = (len / 2.5).ceil().max(1.0) as usize;
-            for k in 0..posts {
-                let p = a.lerp(b, k as f32 / posts as f32);
-                g.part(Surface::Metal).beam(up(p, z), up(p, z + RAIL), 0.06, rgba(palette.steel));
+            let dir = if len > 1e-3 { (b - a) / len } else { Vec2::X };
+            let mut cut: Option<(f32, f32)> = None;
+            for h in heads {
+                let m = (a + b) * 0.5 - h.top;
+                let side = m.dot(h.along);
+                if dir.dot(h.out).abs() < 0.9 || side <= 0.0 || side > w {
+                    continue;
+                }
+                let u = |o: f32| (h.top + h.out * o - a).dot(dir);
+                let (u0, u1) = (u(h.open.0), u(h.open.1));
+                cut = Some((u0.min(u1), u0.max(u1)));
+            }
+            match cut {
+                Some((u0, u1)) if u1 > 0.0 && u0 < len => {
+                    if u0 > 0.3 {
+                        balustrade(g, a, a + dir * u0, true);
+                    }
+                    if u1 < len - 0.3 {
+                        balustrade(g, a + dir * u1, b, false);
+                    }
+                }
+                _ => balustrade(g, a, b, false),
+            }
+        }
+    }
+    // [r19-photo] A free end at a stair head is railed across (people
+    // stood at the open end of a deck six metres up).
+    if !closed {
+        let (el, er) = (off_line(-(w * 0.5 - 0.06)), off_line(w * 0.5 - 0.06));
+        let n = el.len();
+        for (end, top, inward) in [(0usize, pts[0], (pts[1] - pts[0]).normalize_or_zero()), (n - 1, pts[pts.len() - 1], (pts[pts.len() - 2] - pts[pts.len() - 1]).normalize_or_zero())] {
+            let half = w * 0.5;
+            if heads.iter().any(|h| h.top.distance(top + inward * half) < 0.05) {
+                let (l, r) = (el[end] + inward * 0.06, er[end] + inward * 0.06);
+                balustrade(g, l, r, true);
             }
         }
     }
@@ -426,8 +583,29 @@ mod tests {
             let width = 3.0;
             w.walk.footbridges.push(nd_sim::walk::Footbridge { crossing: 0, top: [t0, t1], foot: [t0 + along * 9.0, t1 + along * 9.0], level: 5.4, width, nodes: [0; 4], joined: [false; 2], path_join: None, stairs: Default::default() });
             let g = footbridges(&w, &Palette::default());
-            let steps = crate::terrain::upright_faces(g.get(Surface::Concrete), STEP_RISE);
-            crate::terrain::faces_along_are(&steps, along, width - 0.2).map_err(|e| format!("steps at {deg}: {e}")).unwrap();
+            // [r19-photo] The steps' risers (solid steps, each its own
+            // height down to the soffit): every upright concrete face
+            // square to the stair is the width between the stringers.
+            let m = g.get(Surface::Concrete);
+            let mut faces = Vec::new();
+            for t in m.indices.chunks_exact(3) {
+                let v = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+                let n = (v[1] - v[0]).cross(v[2] - v[0]).normalize_or_zero();
+                if n.y.abs() > 0.05 || n == Vec3::ZERO || Vec2::new(n.x, n.z).dot(along).abs() < 0.95 {
+                    continue;
+                }
+                let across = Vec2::new(-n.z, n.x);
+                let (a, b) = v.iter().fold((f32::MAX, f32::MIN), |(a, b), p| {
+                    let s = Vec2::new(p.x, p.z).dot(across);
+                    (a.min(s), b.max(s))
+                });
+                faces.push(b - a);
+            }
+            let want = width - 2.0 * STRINGER;
+            assert!(faces.iter().filter(|f| (**f - want).abs() < 0.05).count() >= 20, "steps at {deg}: {faces:?}");
+            // The stair-head column (0.7 m) and the deck's long sides are
+            // the only other faces: nothing turned askew.
+            assert!(faces.iter().all(|f| (*f - want).abs() < 0.05 || (*f - 0.7).abs() < 0.05 || *f > 3.0), "steps at {deg}: {faces:?}");
         }
     }
 }

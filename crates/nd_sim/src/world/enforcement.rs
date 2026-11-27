@@ -62,6 +62,8 @@ impl World {
             s.released_today = 0;
             s.release_fees_today = 0.0;
             s.auctioned_today = 0;
+            s.pound_sales_today = 0;
+            s.pound_sale_money_today = 0.0;
             s.city_lot_fees_today = 0.0;
             s.boots_today = 0;
             s.clamps_today = 0;
@@ -732,8 +734,15 @@ impl World {
                     s.building = None;
                 }
             }
+            // [r19-fix3] A car its dealer bought out of the pound waits
+            // for the dealer's driver (`hourly_dealers`), not the auction.
+            if self.vehicles.cars.get(vid).is_some_and(|c| c.dealer.is_some()) {
+                continue;
+            }
             if tick >= spot.since + AUCTION_AFTER {
                 self.auction(vid);
+            } else if let Some(owner) = self.done_with_pounded_car(vid) {
+                self.sell_from_pound(owner);
             } else {
                 self.maybe_collect(vid);
             }
@@ -756,6 +765,8 @@ impl World {
         }
         let tick = self.clock.tick;
         let mut todo = Vec::new();
+        // [r19-fix4] (NR6) The open paid lots, gathered once for the pass.
+        let mut paid: Option<Vec<Vec2>> = None;
         for (id, c) in self.citizens.iter() {
             let Some(vid) = c.car else { continue };
             if c.asleep || c.to_car.is_some() || !matches!(c.activity, Activity::AtHome) || c.wakefulness < crate::citizens::TIRED + 0.1 {
@@ -789,7 +800,7 @@ impl World {
             // anyone ever went.
             let room = self.buildings.get(home).is_some_and(|b| !b.is_parking() && b.parking_free() > 0)
                 || self.free_kerb_near(door, RESIDENT_REACH - 50.0).is_some()
-                || self.paid_space_near(door, super::cars::NEAR_TARGET)
+                || paid.get_or_insert_with(|| self.open_paid_lots()).iter().any(|p| p.distance(door) <= super::cars::NEAR_TARGET)
                 || self.free_squeeze_near(door, super::cars::NEAR_TARGET).is_some();
             if !room {
                 continue;
@@ -852,24 +863,87 @@ impl World {
         }
     }
 
-    /// Unclaimed: sold at auction (the money to the tow company); the car
-    /// drives off to its buyer out of town.
+    /// [r19-fix3] Whether the owner of car `vid` in the pound is done with
+    /// it and would sell it (to a dealer, who pays the fee out of the
+    /// price) rather than fetch it: they cannot pay to get it out, or (a
+    /// day on, not fetched) the fee has eaten most of what it is worth, or
+    /// they get about by bike or transit more than by car (Harvey's towed citizen, biking now, "would
+    /// sell it" but did not know how).
+    pub fn done_with_car_in_pound(&self, vid: VehicleId) -> bool {
+        let Some(car) = self.vehicles.cars.get(vid) else { return false };
+        let Some(spot) = car.spot().filter(|s| s.kind == ParkKind::Pound) else { return false };
+        let Some(c) = self.citizens.get(car.owner).filter(|c| c.car == Some(vid)) else { return false };
+        let purse = c.household.and_then(|h| self.households.get(h)).map_or(c.savings, |h| h.money);
+        let fee = self.release_fee(spot);
+        let worth = super::cars::used_car_worth(car.model);
+        use crate::citizens::TripMode as M;
+        let p = &c.commute;
+        let otherwise = p.trips[M::Bike.index()] + p.trips[M::Bus.index()] + p.trips[M::Train.index()] + p.trips[M::Subway.index()];
+        let gets_about = (c.owns_bike || otherwise > 0.3) && p.trips[M::Car.index()] < otherwise;
+        // One who can pay gets a day to fetch it first (most do, the same
+        // day: `maybe_collect`).
+        let a_day = self.clock.tick >= spot.since + crate::clock::MINUTES_PER_DAY;
+        purse < fee * 0.5 || (a_day && (fee >= worth * 0.6 || gets_about))
+    }
+
+    /// [r19-fix3] The owner who sells car `vid` out of the pound this hour
+    /// (`done_with_car_in_pound`): in dealers' hours, awake, not on the way
+    /// to it, each at an hour of their own (a hash, not the world's dice).
+    pub(in crate::world) fn done_with_pounded_car(&self, vid: VehicleId) -> Option<CitizenId> {
+        if !(8..19).contains(&self.clock.hour()) {
+            return None;
+        }
+        let owner = self.vehicles.cars.get(vid)?.owner;
+        let c = self.citizens.get(owner)?;
+        if c.asleep || c.to_car.is_some() || c.activity.is_traveling() {
+            return None;
+        }
+        if crate::hash::hash01(slotmap::Key::data(&vid).as_ffi(), self.clock.tick / 60, 0x5a1e_9d) >= 0.35 {
+            return None;
+        }
+        self.done_with_car_in_pound(vid).then_some(owner)
+    }
+
+    /// [r19-fix3] When the pound auctions a car nobody fetches (day number
+    /// as shown, 1-based).
+    pub fn auction_day(spot: &ParkSpot) -> u64 {
+        (spot.since + AUCTION_AFTER) / crate::clock::MINUTES_PER_DAY + 1
+    }
+
+    /// Unclaimed: sold at auction; the car drives off to its buyer out of
+    /// town. [r19-fix3] The tow company keeps its fee and the storage out
+    /// of the price; the owner gets the rest (they got nothing before).
     fn auction(&mut self, vid: VehicleId) {
         let tick = self.clock.tick;
         let Some(car) = self.vehicles.cars.get(vid) else { return };
         let Some(spot) = car.spot().copied() else { return };
         let (owner, price) = (car.owner, car.model.price() * 0.3);
+        let fee = self.release_fee(&spot).min(price);
+        let rest = price - fee;
+        let owned = self.citizens.get(owner).is_some_and(|c| c.car == Some(vid));
+        let kept = if owned { fee } else { price };
         if let Some(bz) = spot.building.and_then(|b| self.buildings.get_mut(b)).and_then(|b| b.business.as_mut()) {
-            bz.revenue_today += price;
+            bz.revenue_today += kept;
             // [ledger] The buyer is out of town.
-            self.transfer(Account::Outside, Account::Business(spot.building.expect("found above")), price, Kind::Cars);
+            self.transfer(Account::Outside, Account::Business(spot.building.expect("found above")), kept, Kind::Cars);
+        }
+        if owned && rest > 0.0 {
+            let purse = self.purse_of(owner);
+            self.transfer(Account::Outside, purse, rest, Kind::Cars);
         }
         if let Some(c) = self.citizens.get_mut(owner).filter(|c| c.car == Some(vid)) {
             c.car = None;
             c.owns_car = false;
             c.vehicle = None;
             c.parked_at = None;
-            c.remember(tick, "Never fetched the car from the pound. They auctioned it off.");
+            c.remember(
+                tick,
+                if rest >= 1.0 {
+                    format!("Never fetched the car from the pound. They auctioned it off and sent me {rest:.0} after their fees.")
+                } else {
+                    "Never fetched the car from the pound. They auctioned it off; the fees ate the lot.".to_string()
+                },
+            );
         }
         let s = &mut self.enforcement.stats;
         s.auctioned_today += 1;

@@ -339,6 +339,24 @@ pub fn rv_kept(p: Vec2, heading: f32, camper: bool, seed: u64, abandoned: bool, 
 }
 
 
+/// [r19-photo] A bin bag standing at `foot` (its base centre), `size` across
+/// (x, z) and tall (y), turned `yaw`: a soft lump with a pinched, tied neck,
+/// smooth-shaded (bags were boxes: piles of black crates on the pavement).
+fn bag(g: &mut Geometry, foot: Vec3, size: Vec3, yaw: f32, c: [f32; 4]) {
+    let (sn, cs) = yaw.sin_cos();
+    let ring = |r: f32, y: f32, turn: f32| -> Vec<Vec3> {
+        (0..6)
+            .map(|k| {
+                let a = turn + k as f32 * TAU / 6.0;
+                let (x, z) = (a.cos() * size.x * 0.5 * r, a.sin() * size.z * 0.5 * r);
+                foot + Vec3::new(x * cs - z * sn, y * size.y, x * sn + z * cs)
+            })
+            .collect()
+    };
+    let rings = vec![ring(0.8, 0.0, 0.0), ring(1.0, 0.4, 0.2), ring(0.75, 0.75, 0.1), ring(0.2, 0.95, 0.3), ring(0.12, 1.12, 0.3)];
+    g.part(Tarp).strip(&rings, c);
+}
+
 /// Bins on the pavement at a building's front, overflowing by `level` (0
 /// = full to the lid, 1 = as much again on the ground, 2+ a heap):
 /// wheelie bins for homes, a dumpster for shops and industry; lids forced
@@ -377,7 +395,8 @@ pub fn trash_pile(p: Vec2, along: Vec2, out: Vec2, level: f32, dumpster: bool, s
         let v = rng.random_range(-0.6..(0.0 + level.min(2.0) * 0.18));
         let tier = (k / 6) as f32;
         let col = if rng.random_bool(0.7) { [0.05, 0.05, 0.06] } else if rng.random_bool(0.5) { [0.1, 0.18, 0.45] } else { [0.55, 0.5, 0.42] };
-        g.part(Tarp).boxed(f.v3(u, v, 0.2 + tier * 0.3), Vec3::new(rng.random_range(0.4..0.6), 0.4, rng.random_range(0.35..0.5)), yaw + rng.random_range(0.0..TAU), rgba(col));
+        let (sx, sz) = (rng.random_range(0.4..0.6), rng.random_range(0.35..0.5));
+        bag(&mut g, f.v3(u, v, tier * 0.3), Vec3::new(sx, 0.45, sz), yaw + rng.random_range(0.0..TAU), rgba(col));
     }
     // Loose litter: cups, boxes, a split bag.
     for _ in 0..((level * 5.0) as usize).min(10) {

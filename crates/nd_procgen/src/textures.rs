@@ -286,10 +286,12 @@ fn sample(surface: Surface, u: f32, v: f32, px: i32, py: i32) -> Sample {
         Surface::Asphalt => {
             let g = grain(px, py, 107);
             let patch = fbm(u, v, 3, 3, 109);
-            let crack_field = fbm(u, v, 2, 3, 113);
-            let crack = if (crack_field - 0.5).abs() < 0.004 { 0.6 } else { 1.0 };
-            let value = (0.72 + 0.25 * g) * (0.9 + 0.14 * patch) * crack;
-            Sample { value, tint: 0.0, height: 0.5 * g + if crack < 1.0 { -0.7 } else { 0.0 } }
+            // [r19-photo] No crack line: it was the contour of a two-cell
+            // noise, so it closed into the same dark teardrop loops in
+            // every 4 m tile, and every road in the city wore a grid of
+            // them. Cracks come from the neglect pass and the weathering.
+            let value = (0.72 + 0.25 * g) * (0.9 + 0.14 * patch);
+            Sample { value, tint: 0.0, height: 0.5 * g }
         }
         Surface::Paving => {
             // 2 m tile: 4 x 4 slabs.

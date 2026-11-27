@@ -81,7 +81,7 @@ impl WeatherParams {
         let v = |rgb: [f32; 3], a: f32| Vec4::new(rgb[0], rgb[1], rgb[2], a);
         // Ground surfaces carry their own wear in the channel: full take.
         let take = if matches!(s, Surface::Paving | Surface::WornPaving | Surface::Dirt) { 1.0 } else { takes_grime(s) };
-        Self { grime: v(c.grime, strength()), moss: v(c.moss, c.damp), weeds: v(c.weeds, c.growth), surface: Vec4::new(take, STOREY, green_in(temp_c), 0.0) }
+        Self { grime: v(c.grime, strength()), moss: v(c.moss, c.damp), weeds: v(c.weeds, c.growth), surface: Vec4::new(take, STOREY, green_in(temp_c), macro_strength(s)) }
     }
 }
 
@@ -91,6 +91,29 @@ impl WeatherParams {
 pub(super) fn green_in(temp_c: f32) -> f32 {
     let t = ((temp_c + 4.0) / 12.0).clamp(0.0, 1.0);
     0.33 + 0.67 * t * t * (3.0 - 2.0 * t)
+}
+
+/// [r19-photo] How strongly a surface takes the macro variation (broad
+/// world-space light and dark patches and a faint warm/cool drift over its
+/// tiling texture, so a lawn, a field or a road does not show its 1-6 m
+/// tile repeating): most on the ground, a little on walls, none on glass.
+/// `ND_MACRO_VARY=0` turns it off (for before/after shots).
+pub(super) fn macro_strength(s: Surface) -> f32 {
+    if std::env::var("ND_MACRO_VARY").is_ok_and(|v| v == "0") {
+        return 0.0;
+    }
+    use Surface::*;
+    match s.base() {
+        Dirt | Foliage => 0.34,
+        Asphalt => 0.22,
+        Paving => 0.18,
+        Concrete | Stone | Rust => 0.14,
+        Plaster | Brick | Wood => 0.11,
+        Tarp | Container => 0.08,
+        Metal | Panel => 0.06,
+        Matte => 0.04,
+        _ => 0.0,
+    }
 }
 
 /// Storey height the sill streaks repeat at (the styles' usual floor).
@@ -268,6 +291,28 @@ fn weather_ground(base: vec3<f32>, world: vec3<f32>, wear_in: f32, packed: f32, 
     return c;
 }
 
+// [r19-photo] Macro variation over the tiling textures: three octaves of
+// world-space value noise (about 3, 9 and 32 m) as broad light and dark
+// patches with a faint warm/cool drift, on the ground in plan and on walls
+// along the wall and up it. The repeat of a 1-6 m texture tile is what
+// the eye caught on lawns, fields and long roads; this hides it. Costs
+// three noise lookups a pixel, no texture.
+fn weather_macro(base: vec3<f32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let k = weather.surface.w;
+    if k <= 0.0 {
+        return base;
+    }
+    let t = normalize(vec2(-n.z, n.x) + vec2(1e-4, 0.0));
+    let q = select(vec2(dot(world.xz, t), world.y), world.xz, abs(n.y) > 0.6);
+    let a = w_noise(q * 0.031 + vec2(5.5, 2.2));
+    let b = w_noise(q * 0.11 + vec2(3.1, 7.7));
+    let c = w_noise(q * 0.33 + vec2(9.2, 1.3));
+    let v = (a - 0.5) * 0.9 + (b - 0.5) * 0.6 + (c - 0.5) * 0.35;
+    let lum = 1.0 + v * k;
+    let drift = (w_noise(q * 0.047 + vec2(1.7, 8.3)) - 0.5) * k * 0.35;
+    return base * lum * vec3(1.0 + drift, 1.0, 1.0 - drift);
+}
+
 fn weather_color(base: vec3<f32>, world: vec3<f32>, n: vec3<f32>, aux: vec2<f32>, ao: f32, eye: vec3<f32>) -> vec3<f32> {
     if aux.x == 0.0 {
         return base;
@@ -288,6 +333,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
+    pbr_input.material.base_color = vec4(weather_macro(pbr_input.material.base_color.rgb, in.world_position.xyz, normalize(in.world_normal)), pbr_input.material.base_color.a);
 #ifdef VERTEX_UVS_B
     let ao = pbr_input.diffuse_occlusion.g;
     let rgb = weather_color(pbr_input.material.base_color.rgb, in.world_position.xyz, normalize(in.world_normal), in.uv_b, ao, view.world_position);
@@ -474,7 +520,8 @@ mod tests {
 @fragment fn main(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {{
     let a = weather_color(vec3(0.5), p.xyz, vec3(0.0, 0.0, -1.0), vec2(0.6, 1.0), 0.8, vec3(0.0));
     let b = weather_color(a, p.xyz, vec3(0.0, 1.0, 0.0), vec2(-0.5, 37.2), 1.0, vec3(0.0));
-    return vec4(b, 1.0);
+    let c = weather_macro(b, p.xyz, vec3(0.0, 1.0, 0.0));
+    return vec4(c, 1.0);
 }}",
             WEATHER_FN_SRC.replace("#{MATERIAL_BIND_GROUP}", "2")
         );

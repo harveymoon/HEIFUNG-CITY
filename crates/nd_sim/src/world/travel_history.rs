@@ -207,7 +207,14 @@ impl World {
         Some(match spot.kind {
             ParkKind::Pound => {
                 let at = name(spot.building).unwrap_or_else(|| "a pound out of town".into());
-                format!("in the pound at {at}: {:.0} to get it out now, {STORAGE_PER_DAY:.0} more each day it stays", self.release_fee(&spot))
+                // [r19-fix3] And what happens to it: sold by an owner done
+                // with it, or the pound's auction.
+                let plan = if self.done_with_car_in_pound(vid) {
+                    format!("; selling it to {} (a dealer pays the fee out of the price)", self.dealer_near(spot.pos).filter(|_| spot.building.is_some()).and_then(|d| self.buildings.get(d)).map_or_else(|| "the trade out of town".to_string(), |b| b.name.clone()))
+                } else {
+                    format!("; the pound auctions it on day {} if nobody fetches it", Self::auction_day(&spot))
+                };
+                format!("in the pound at {at}: {:.0} to get it out now, {STORAGE_PER_DAY:.0} more each day it stays{plan}", self.release_fee(&spot))
             }
             ParkKind::Hooked => "on a tow truck, on its way to the pound".into(),
             // [r18-ferries]

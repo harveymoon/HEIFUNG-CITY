@@ -1173,3 +1173,128 @@ fn a_park_has_no_hidden_parking_spaces() {
     let bays = |b: &crate::buildings::Building| w.lots.get(b.lot).and_then(|l| l.park.as_ref()).and_then(|p| p.car_park.as_ref()).filter(|c| c.own).map_or(0, |c| c.spaces.len());
     assert!(parks.iter().all(|b| b.parking_capacity as usize == bays(b)), "{:?}", parks.iter().map(|b| (b.parking_capacity, bays(b))).collect::<Vec<_>>());
 }
+
+/// Tow car `vid` to `yard` and wait until it is in the pound.
+fn into_pound(w: &mut World, vid: VehicleId) {
+    w.call_tow(vid, TowReason::Overstay);
+    for _ in 0..900 {
+        run(w, 1);
+        if w.vehicles.cars[vid].spot().is_some_and(|s| s.kind == ParkKind::Pound) {
+            return;
+        }
+    }
+    panic!("never reached the pound");
+}
+
+/// [r19-fix3] Harvey towed a citizen's long-abandoned car; the citizen, who
+/// bikes now, would sell it but could not (`sell_car` refused a car in the
+/// pound). An owner who gets about by bike sells it out of the pound to a
+/// dealer within a few days, gets the price less the fee, and the dealer's
+/// driver fetches it from the yard.
+#[test]
+fn a_biker_sells_the_car_out_of_the_pound_and_gets_the_money() {
+    let mut w = town();
+    let yard = tow_yard(&mut w);
+    let (id, vid) = parked_far(&mut w);
+    w.vehicles.cars[vid].model.body = crate::vehicle::BodyType::Coupe;
+    {
+        let c = &mut w.citizens[id];
+        c.owns_bike = true;
+        c.commute.trips = Default::default();
+        c.commute.trips[crate::citizens::TripMode::Bike.index()] = 2.0;
+    }
+    if let Some(h) = w.citizens[id].household {
+        w.households[h].money = 2000.0;
+    }
+    into_pound(&mut w, vid);
+    assert_eq!(w.vehicles.cars[vid].spot().unwrap().building, Some(yard));
+    assert!(!w.done_with_car_in_pound(vid), "a day to fetch it first");
+    let said = w.car_whereabouts(id).unwrap();
+    assert!(said.contains("the pound auctions it on day"), "{said}");
+    // A day on, not fetched.
+    let now = w.clock.tick;
+    set_since(&mut w, vid, now - 1440);
+    assert!(w.done_with_car_in_pound(vid), "a biker is done with it");
+    let said = w.car_whereabouts(id).unwrap();
+    assert!(said.contains("in the pound") && said.contains("selling it to"), "{said}");
+    let worth = super::cars::used_car_worth(w.vehicles.cars[vid].model);
+    let yard_deals = w.buildings[yard].business.as_ref().map_or(0, |b| b.deals);
+    let mut before = purse(&w, id);
+    let mut got = None;
+    for _ in 0..3 * 1440 {
+        before = purse(&w, id);
+        run(&mut w, 1);
+        if w.citizens[id].car.is_none() {
+            got = Some(purse(&w, id) - before);
+            break;
+        }
+    }
+    let got = got.expect("sold within three days");
+    assert!(got > 1.0 && got <= worth, "the owner got the price less the fee: {got} of {worth}");
+    assert_eq!(w.enforcement.stats.pound_sales_total, 1);
+    assert_eq!(w.enforcement.stats.auctioned_total, 0);
+    assert!(w.buildings[yard].business.as_ref().map_or(0, |b| b.deals) > yard_deals, "the pound was paid its fee");
+    assert!(w.citizens[id].memories.iter().any(|m| m.text.contains("in the pound") && m.text.contains("left for me")), "they remember selling it");
+    // The dealer's driver fetches it out of the yard (or the trade does).
+    let mut out = false;
+    for _ in 0..3 * 1440 {
+        run(&mut w, 1);
+        if w.vehicles.cars.get(vid).is_none_or(|c| c.spot().is_none_or(|s| s.kind != ParkKind::Pound)) {
+            out = true;
+            break;
+        }
+    }
+    assert!(out, "fetched from the pound");
+    let _ = before;
+    assert_no_car_lost(&w);
+}
+
+/// [r19-fix3] Nobody fetches it and the owner does not sell: the pound
+/// auctions it on the day the pane says, keeps its fees and pays the
+/// owner the rest.
+#[test]
+fn an_auctioned_car_pays_its_owner_what_is_left_after_the_fees() {
+    let mut w = town();
+    let _yard = tow_yard(&mut w);
+    let (id, vid) = parked_far(&mut w);
+    w.vehicles.cars[vid].model.body = crate::vehicle::BodyType::CyberTruck;
+    {
+        let c = &mut w.citizens[id];
+        c.owns_bike = false;
+        c.commute.trips = Default::default();
+        c.commute.trips[crate::citizens::TripMode::Car.index()] = 2.0;
+        // Moved away without it: nobody comes to fetch it.
+        c.home = None;
+    }
+    if let Some(h) = w.citizens[id].household {
+        w.households[h].money = 5000.0;
+    }
+    into_pound(&mut w, vid);
+    assert!(!w.done_with_car_in_pound(vid), "not selling a dear car they drive");
+    let spot = *w.vehicles.cars[vid].spot().unwrap();
+    let said = w.car_whereabouts(id).unwrap();
+    assert!(said.contains(&format!("auctions it on day {}", World::auction_day(&spot))), "{said}");
+    let now = w.clock.tick;
+    set_since(&mut w, vid, now - AUCTION_AFTER - 1);
+    // A cheap tow (the fee alone ate a cheap car's price).
+    if let CarPlace::Parked(s) = &mut w.vehicles.cars[vid].place {
+        s.fee = 5.0;
+    }
+    let spot = *w.vehicles.cars[vid].spot().unwrap();
+    let rest = w.vehicles.cars[vid].model.price() * 0.3 - w.release_fee(&spot);
+    assert!(rest > 10.0, "{rest}");
+    let mut got = None;
+    for _ in 0..70 {
+        let before = purse(&w, id);
+        run(&mut w, 1);
+        if w.citizens[id].car.is_none() {
+            got = Some(purse(&w, id) - before);
+            break;
+        }
+    }
+    let got = got.expect("auctioned");
+    assert_eq!(w.enforcement.stats.auctioned_total, 1);
+    assert!((got - rest).abs() < rest * 0.5, "the owner got what was left: {got} vs {rest}");
+    assert!(w.citizens[id].memories.iter().any(|m| m.text.contains("auctioned") && m.text.contains("after their fees")));
+    assert_no_car_lost(&w);
+}

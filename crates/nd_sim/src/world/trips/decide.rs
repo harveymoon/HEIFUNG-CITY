@@ -328,7 +328,16 @@ impl World {
                 let Some(end) = self.wander_road_end(start, target.unwrap_or(here), draw) else { return };
                 let Some(nodes) = self.roads.foot_path(start, end) else { return };
                 self.leave_building(id);
-                self.route_path(&nodes, mode)
+                let mut pts = self.route_path(&nodes, mode);
+                // [r19-fix3] (flags 21-22) Off at the kerb, not in the junction.
+                let seed = self.citizens[id].seed;
+                if let Some(kerb) = self.wander_kerb_end(&nodes, seed) {
+                    match pts.len() {
+                        n if n >= 2 && (kerb - pts[n - 2]).dot(pts[n - 1] - pts[n - 2]) > 0.0 => pts[n - 1] = kerb,
+                        _ => pts.push(kerb),
+                    }
+                }
+                pts
             }
         };
         let c = &mut self.citizens[id];
@@ -388,6 +397,39 @@ impl World {
             };
         }
         s - 6.0 * self.land_value.nuisance_at(n.pos)
+    }
+
+    /// [r19-fix3] (Harvey's flags 21-22) Where a ride or a walk by the
+    /// streets that ends at road node `nodes.last()` stops: on the pavement
+    /// of the last street, short of the junction, spread along and across
+    /// it by the person's `seed`. The route itself ends on the road
+    /// shoulder at the node, and every rider who came in along the same
+    /// street got off there, in the junction, on one exact point: Harvey
+    /// saw a stack of "loiterers" standing in the middle of the road. None
+    /// when the last piece is no street with pavements (a footpath: its
+    /// end is fine; a highway).
+    pub(in crate::world) fn wander_kerb_end(&self, nodes: &[NodeId], seed: u64) -> Option<Vec2> {
+        let [.., a, b] = nodes else { return None };
+        let sid = self.roads.neighbors(*a).find(|(n, _)| n == b).map(|(_, s)| s)?;
+        let s = self.roads.segment(sid);
+        if !s.is_street() || s.fronts_nothing() {
+            return None;
+        }
+        let (pa, pb) = (self.roads.node(*a).pos, self.roads.node(*b).pos);
+        let len = pa.distance(pb);
+        if len < 2.0 {
+            return None;
+        }
+        let d = (pb - pa) / len;
+        let right = Vec2::new(-d.y, d.x);
+        // Back out of the junction (its widest street's half width and a
+        // metre, where the crossings are) and a few metres more, per person.
+        let radius = self.roads.streets_at(*b).map(|x| self.roads.segment(x).half_width()).fold(0.0, f32::max) + 1.0;
+        let along = crate::hash::hash01(seed, b.0 as u64, 0x6b_e7d1);
+        let across = crate::hash::hash01(seed, b.0 as u64, 0x6b_e7d2);
+        let back = (radius + 1.5 + along * 7.0).min(len * 0.45);
+        let out = s.half_width() + crate::zoning::SIDEWALK * (0.3 + 0.45 * across);
+        Some(pb - d * back + right * out)
     }
 
     /// [pt-walk] A road node for a ride or a walk by the streets: near
