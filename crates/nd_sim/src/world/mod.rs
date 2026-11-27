@@ -136,6 +136,8 @@ pub mod delivery_hours;
 mod inbound_audit;
 // [r12-hunger] hunger as demand for grocers and places cooking meals
 pub mod food_need;
+/// [r18-power] The Power map: who has power, who is cut first, what fits the map.
+pub mod power_map;
 #[cfg(test)]
 mod hunger_tests;
 pub mod games;

@@ -84,6 +84,9 @@ pub mod sites_layer;
 /// [r18-hunger] The Hunger layer.
 mod hunger_layer;
 pub use hunger_layer::{hunger_color, hunger_summary, seller_color, STARVING_COLOR};
+/// [r18-power] The Power layer.
+mod power_layer;
+pub use power_layer::{power_summary, supply_color, BATTERY_COLOR, CUT_AT_WORST_COLOR, FOOD_COLOR, PLANT_COLOR};
 pub use pt_layers::{availability_color as parking_color, site_label as waste_site_label, trash_color, TRASH_SITE_COLOR, park_access_color, park_access_summary, Mover as TrailMover, PARK_ACCESS_FAR};
 mod lights;
 /// [chase-cam] What stands between the chase camera and its subject, cut away.
@@ -657,6 +660,7 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, walk_network_gizmos.in_set(SimSet::Sync).after(lift_movers));
         app.add_plugins(pt_layers::PtLayersPlugin);
         app.add_plugins(hunger_layer::HungerLayerPlugin);
+        app.add_plugins(power_layer::PowerLayerPlugin);
         app.add_plugins(sites_layer::SitesLayerPlugin);
         app.add_plugins(mapview::MapViewPlugin);
         // [r17-people] Near figures, posed on the far ones once those are
