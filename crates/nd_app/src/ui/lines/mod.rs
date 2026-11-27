@@ -163,11 +163,19 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
                     }
                     // [r18-transit] A line between the two busiest places
                     // no bus or metro joins.
+                    // [RA1] The rank asked for, and the line it built. A
+                    // kept line's pair drops out of the ranking by itself,
+                    // so the same rank is the next pair; a deleted (or
+                    // failed) one's comes back, so the rank after it.
                     let k_id = egui::Id::new(("lines_suggest_k", p.sim.generation));
-                    let k: usize = ui.ctx().data(|d| d.get_temp(k_id)).unwrap_or(0);
+                    let (k, last): (usize, Option<RouteId>) = ui.ctx().data(|d| d.get_temp(k_id)).unwrap_or((0, None));
                     if ui.button("Suggest a line").on_hover_text("Draws a two-way line between the two busiest places that no bus or metro joins yet, with stops about 320 m apart and buses for one every 20 min. Edit it, or delete it; click again for the next suggestion.").clicked() {
-                        act = Some(Act::Suggest(k));
-                        ui.ctx().data_mut(|d| d.insert_temp(k_id, k + 1));
+                        let next = match last {
+                            Some(r) if w.transit.routes.contains_key(r) => k,
+                            Some(_) => k + 1,
+                            None => k,
+                        };
+                        act = Some(Act::Suggest(next));
                     }
                 }
             }
@@ -323,7 +331,16 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
         let l = *l;
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("lines_other_open"), l));
     }
+    let suggest = if let Some(Act::Suggest(k)) = &act { Some(*k) } else { None };
     apply(p, act);
+    // [RA1] What the suggestion built (it opens the line for editing), for
+    // the next click.
+    if let Some(k) = suggest {
+        let built = p.tools.line_edit.as_ref().map(|e| e.route);
+        let k_id = egui::Id::new(("lines_suggest_k", p.sim.generation));
+        let next = if built.is_some() { (k, built) } else { (k + 1, None) };
+        ui.ctx().data_mut(|d| d.insert_temp(k_id, next));
+    }
 }
 
 /// The column heads over the list.
