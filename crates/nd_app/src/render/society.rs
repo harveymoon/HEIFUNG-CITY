@@ -156,16 +156,21 @@ pub(super) fn society_items(w: &World) -> Vec<(ChunkKey, u64, Piece)> {
 /// Build a piece and set it on the ground: by `surface_height` (onto a
 /// deck where there is one), or by the ground alone.
 pub(super) fn build_piece(w: &World, piece: &Piece, pal: &nd_procgen::Palette) -> Geometry {
-    let (mut g, deck) = match *piece {
-        Piece::Camp { pos, dir, out, tents, sidewalk, seed, deck } => (camp(pos, dir, out, tents, sidewalk, seed, pal), deck),
-        Piece::Rv { pos, heading, camper, seed, abandoned } => (nd_procgen::society::rv_kept(pos, heading, camper, seed, abandoned, pal), true),
-        Piece::Pile { p, along, front, step, dumpster, seed } => (trash_pile(p, along, front, step as f32 / 3.0, dumpster, seed, pal), true),
+    let (mut g, deck, anchor) = match *piece {
+        Piece::Camp { pos, dir, out, tents, sidewalk, seed, deck } => (camp(pos, dir, out, tents, sidewalk, seed, pal), deck, pos),
+        Piece::Rv { pos, heading, camper, seed, abandoned } => (nd_procgen::society::rv_kept(pos, heading, camper, seed, abandoned, pal), true, pos),
+        Piece::Pile { p, along, front, step, dumpster, seed } => (trash_pile(p, along, front, step as f32 / 3.0, dumpster, seed, pal), true, p),
     };
     if w.landscape.is_flat() {
     } else if deck {
+        // [r19-flags] Flag 33: every vertex on the surface nearest the
+        // level the piece stands on (the ground under a viaduct, a bridge
+        // deck over the water), not on the topmost surface: an RV at the
+        // kerb under a raised road had its far side pulled up to the deck.
+        let level = deck_level(w, anchor);
         for part in g.parts.iter_mut() {
             for p in part.positions.iter_mut() {
-                p[1] += w.surface_height(SVec2::new(p[0], p[2]));
+                p[1] += w.surface_height_near(SVec2::new(p[0], p[2]), level);
             }
         }
     } else {
@@ -176,6 +181,13 @@ pub(super) fn build_piece(w: &World, piece: &Piece, pal: &nd_procgen::Palette) -
         }
     }
     g
+}
+
+/// [r19-flags] The level a street piece (camp, RV, pile) stands on at
+/// `anchor`: the ground as laid (under a viaduct it stays down; over the
+/// water, a bridge deck is the nearest surface).
+pub(super) fn deck_level(w: &World, anchor: SVec2) -> f32 {
+    nd_procgen::drawn_ground::lie(w, anchor)
 }
 
 /// [r11-adopt-frames] A cell to draw: its hash and its pieces in order,
