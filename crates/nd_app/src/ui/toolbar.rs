@@ -239,18 +239,24 @@ fn project(ui: &mut egui::Ui, p: &mut UiCtx) {
         tools.status = "Project parked: it stays pending, drawn dim.".into();
     }
     let Some(i) = active else { return };
+    // [r19-ui2] (UI-14) A project with changes has Implement / Discard on
+    // the plan bar at the top (`plan_bar`), where the eye is: they are not
+    // repeated here then (the bar hides under City Data: here they are).
+    let bar_shows = !super::city_data::is_open(ui.ctx()) && sim.world.project.as_ref().is_some_and(|pr| !pr.is_empty());
     // Two rows of buttons, so the bar stays narrow beside the tool buttons.
     ui.vertical(|ui| {
-        ui.horizontal(|ui| {
-            if ui.add(egui::Button::new(egui::RichText::new("Implement").strong()).min_size(egui::vec2(78.0, 0.0))).on_hover_text("Ctrl+Enter").clicked() {
-                implement_active(sim, tools, p.selection, i.id, &i.name);
-            }
-            if ui.add(egui::Button::new("Discard").min_size(egui::vec2(60.0, 0.0))).on_hover_text("Throw the active project away").clicked() {
-                sim.world.discard_project();
-                tools.points.clear();
-                tools.status = format!("{} discarded.", i.name);
-            }
-        });
+        if !bar_shows {
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new(egui::RichText::new("Implement").strong()).min_size(egui::vec2(78.0, 0.0))).on_hover_text("Ctrl+Enter").clicked() {
+                    implement_active(sim, tools, p.selection, i.id, &i.name);
+                }
+                if ui.add(egui::Button::new("Discard").min_size(egui::vec2(60.0, 0.0))).on_hover_text("Throw the active project away").clicked() {
+                    sim.world.discard_project();
+                    tools.points.clear();
+                    tools.status = format!("{} discarded.", i.name);
+                }
+            });
+        }
         // [tools] What implementing would refuse on, before it is tried
         // (the plan view marks the spot red with a pin).
         if let Some(check) = tools.plan_check.as_ref() {
