@@ -197,6 +197,11 @@ pub struct EnforcementStats {
     pub tows_declined_today: u32,
     pub tows_declined_total: u32,
     pub tows_lapsed_total: u32,
+    /// [r19-fix3] Cars their owners sold out of the pound (a dealer paid
+    /// the fee out of the price), and what the owners got after it.
+    pub pound_sales_today: u32,
+    pub pound_sales_total: u32,
+    pub pound_sale_money_today: f32,
 }
 
 /// Officers on patrol, tow jobs, and the counts.
