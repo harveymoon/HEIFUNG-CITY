@@ -376,16 +376,36 @@ impl World {
     /// [w1-roads] Has a driver stood at crossing `cr` (just before it, on
     /// one of its lanes) for `secs` or more?
     pub(super) fn driver_waiting(&self, cr: u32, secs: f32) -> bool {
+        self.driver_waiting_where(cr, secs, |_| true)
+    }
+
+    /// [r19-jams] Is a driver standing at crossing `cr` held up by that
+    /// crossing itself (people on it), not by a jam beyond it? Then the
+    /// walkers coming up are what keeps it there, and walking through
+    /// "between the standing cars" (`JAM_WALK_THROUGH`) only keeps it there
+    /// for good: on Harvey's day-81 save a steady evening stream of walkers
+    /// at the zebra by (662,676), each holding back four ticks and then
+    /// stepping out, kept the cars there standing for three hours and more
+    /// (40 vehicles queued back over the junction behind).
+    pub(super) fn driver_held_by_crossing(&self, cr: u32) -> bool {
+        use crate::traffic::StopReason;
+        self.driver_waiting_where(cr, crate::pedestrians::GREEN_WAIT, |id| {
+            matches!(self.traffic.stop_reason(id), StopReason::Pedestrians { crossing: Some(x) } | StopReason::Jaywalker { crossing: Some(x) } if x == cr)
+        })
+    }
+
+    /// `driver_waiting`, counting only drivers for which `keep` holds.
+    fn driver_waiting_where(&self, cr: u32, secs: f32, keep: impl Fn(crate::traffic::CarId) -> bool) -> bool {
         let Some(info) = self.peds.crossings.get(cr as usize) else { return false };
         let t = &self.traffic;
         let reach = crate::pedestrians::ZEBRA_WAIT_REACH;
-        let standing = |c: &crate::traffic::Car| c.v < 0.5 && c.stalled >= secs;
+        let standing = |id: crate::traffic::CarId| t.cars.get(id).is_some_and(|c| c.v < 0.5 && c.stalled >= secs) && keep(id);
         info.lanes.iter().any(|&(l, s)| {
             t.net.lanes.get(l as usize).is_some_and(|lane| {
-                lane.cars.iter().filter_map(|&c| t.cars.get(c)).any(|c| c.s <= s + 0.5 && s - c.s < reach && standing(c))
+                lane.cars.iter().any(|&id| t.cars.get(id).is_some_and(|c| c.s <= s + 0.5 && s - c.s < reach) && standing(id))
                     // [r2-traffic] Or at the end of a lane leading onto it
                     // (a crossing over a junction's or a dead end's turn).
-                    || (s < reach && lane.prev.iter().filter_map(|&p| t.net.lanes.get(p as usize)).any(|pl| pl.cars.last().and_then(|&c| t.cars.get(c)).is_some_and(|c| pl.length - c.s + s < reach && standing(c))))
+                    || (s < reach && lane.prev.iter().filter_map(|&p| t.net.lanes.get(p as usize)).any(|pl| pl.cars.last().is_some_and(|&id| t.cars.get(id).is_some_and(|c| pl.length - c.s + s < reach) && standing(id))))
             })
         })
     }
@@ -532,7 +552,9 @@ impl World {
         // the cars (the gap still counts every moving one). Without this a
         // jam that never cleared held 900 walkers at two crossings of
         // Harvey's day-62 city for a day and more, until they starved.
-        let jammed = self.clock.tick.saturating_sub(since) >= crate::pedestrians::JAM_WALK_THROUGH;
+        // [r19-jams] Not when the crossing itself is what holds that
+        // driver: then it goes as soon as the walkers on it are over.
+        let jammed = self.clock.tick.saturating_sub(since) >= crate::pedestrians::JAM_WALK_THROUGH && !self.driver_held_by_crossing(cr);
         if lawful && crossing.marked() {
             // [w1-roads] At a zebra with no lights, a driver kept waiting
             // gets to go: the walkers coming up hold back.
