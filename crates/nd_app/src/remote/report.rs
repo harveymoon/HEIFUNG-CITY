@@ -1595,8 +1595,7 @@ fn industry(w: &World) -> Value {
             "trucks_with_own_driver": w.economy.crews.drivers.len(), "trucks_with_agency_driver": w.economy.crews.agency.len(),
             "loads_waiting_for_driver": w.loads_waiting_for_driver(None),
             "truck_drivers_employed": w.citizens.values().filter(|c| c.work.is_some() && c.role.is_some_and(|r| r.drives_trucks())).count(),
-            "today": { "crewed": w.economy.crews.today.crewed, "agency": w.economy.crews.today.agency, "held": w.economy.crews.today.held },
-            "yesterday": { "crewed": w.economy.crews.yesterday.crewed, "agency": w.economy.crews.yesterday.agency, "held": w.economy.crews.yesterday.held },
+            "today": crew_day(&w.economy.crews.today), "yesterday": crew_day(&w.economy.crews.yesterday),
         },
         "biases": { "count": w.industry_bias.len(), "newest_first": biases },
         "plant_land_value": plants,
@@ -1896,4 +1895,9 @@ mod tests {
         assert_eq!(memory_reason("Rolled into Kowloon Bay on day 9 at 07:15."), "Rolled into");
         assert_eq!(memory_reason("Rolled into town on day 1 at 00:15."), "Rolled into");
     }
+}
+
+/// [r19-staff] One day's driving for `report.industry.drivers`.
+fn crew_day(d: &nd_sim::world::crews::CrewDay) -> Value {
+    json!({ "crewed": d.crewed, "covered": d.covered, "agency": d.agency, "agency_waited": d.agency_waited, "agency_unstaffed": d.agency_unstaffed, "agency_on_road": d.agency_on_road, "held": d.held })
 }

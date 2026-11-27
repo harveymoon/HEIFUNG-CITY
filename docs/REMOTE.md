@@ -1072,11 +1072,15 @@ staff mix by its kind and size; hiring fills its posts in order, the most experi
   role} (null when nobody of the firm's drives it) and `agency_driver`; `journey.at_wheel` names
   the driver as a citizen.
 - `report`'s `industry.drivers`: trucks_with_own_driver, trucks_with_agency_driver,
-  loads_waiting_for_driver, truck_drivers_employed, `today` and `yesterday` {crewed, agency, held}.
+  loads_waiting_for_driver, truck_drivers_employed, `today` and `yesterday` {crewed, covered, agency,
+  agency_waited, agency_unstaffed, agency_on_road, held}.
 
 A lorry leaving with a firm's load takes a driver on shift from that firm; with none on shift
-the load waits at the yard (tried every 10 minutes) and after two hours goes with an agency
-driver from out of town (counted in `agency`: a staffing problem, not a stall).
+the load waits at the yard (tried every 10 minutes); after 30 minutes a colleague on shift covers
+the run (`covered`), and after two hours it goes with an agency driver from out of town (counted in
+`agency`: a staffing problem, not a stall; `agency_waited`, `agency_unstaffed` for a firm with no
+staff, `agency_on_road` for lorries other systems put on the road with nobody of the firm's on
+shift). Drivers of day-hours firms work the freight day, 05-13 or 12-20.
 
 #### Intersection editor: `intersection`
 

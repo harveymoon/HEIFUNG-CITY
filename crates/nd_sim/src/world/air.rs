@@ -1243,6 +1243,7 @@ mod tests {
             car: None,
             commute: Default::default(),
             look: None,
+            role: None,
             to_car: None,
             drunk: Default::default(),
             owns_car: true,

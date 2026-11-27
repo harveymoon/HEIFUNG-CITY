@@ -21,6 +21,7 @@ fn walker(w: &mut World, pos: Vec2) -> CitizenId {
         car: None,
         commute: Default::default(),
         look: None,
+            role: None,
         to_car: None,
         drunk: Default::default(),
         owns_car: false,
