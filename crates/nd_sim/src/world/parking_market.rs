@@ -139,7 +139,7 @@ impl World {
         let Some(o) = on else { return true };
         let Some(x) = self.buildings.get(o) else { return false };
         let owner = self.buildings.get(bid).and_then(|b| b.plot.owner);
-        o != bid && self.buyable(o) && x.floors <= ALLEY_MAX_FLOORS_BOUGHT && x.homes == 0 && !x.is_parking() && (owner.is_none() || x.plot.owner != owner)
+        o != bid && self.buyable(o) && self.simple_plot(o) && x.floors <= ALLEY_MAX_FLOORS_BOUGHT && x.homes == 0 && !x.is_parking() && (owner.is_none() || x.plot.owner != owner)
     }
 
     /// [r18-parking] What a plot costs to buy: its land, or what stands on it.
@@ -399,7 +399,7 @@ impl World {
                 None => Some((self.land_price(id), id)),
                 Some(b) => {
                     let x = self.buildings.get(b)?;
-                    (self.buyable(b) && x.floors <= ALLEY_MAX_FLOORS_BOUGHT && x.homes == 0 && !x.is_parking() && (owned.is_none() || x.plot.owner != owned)).then(|| (self.sale_price(b), id))
+                    (self.buyable(b) && self.simple_plot(b) && x.floors <= ALLEY_MAX_FLOORS_BOUGHT && x.homes == 0 && !x.is_parking() && (owned.is_none() || x.plot.owner != owned)).then(|| (self.sale_price(b), id))
                 }
             })
             .collect();
@@ -528,6 +528,15 @@ impl World {
     }
 }
 
+impl World {
+    /// [r18-parking] A building on one plot of its own: not over merged or
+    /// pending plots, no arcology, tower or mall, nothing special.
+    pub fn simple_plot(&self, bid: BuildingId) -> bool {
+        let Some(b) = self.buildings.get(bid) else { return false };
+        b.plot.extra_lots.is_empty() && b.plot.pending_lots.is_empty() && b.plot.megablock.is_none() && b.plot.tower.is_none() && !b.is_special() && !matches!(b.plot.form, Some(crate::estate::Form::Mall | crate::estate::Form::MegaMall | crate::estate::Form::MegaBlock | crate::estate::Form::Tower))
+    }
+}
+
 /// [r18-parking] How far inside the owner's plot an alley's centre line
 /// runs: its carriageway and pavement stay on the owner's ground.
 pub fn alley_inset() -> f32 {
@@ -538,6 +547,13 @@ impl World {
     /// [r18-parking] Is `bid`'s plot wide enough for an alley beside its
     /// building (and reached from a street, not a highway)?
     pub fn alley_room(&self, bid: BuildingId) -> bool {
+        // Never through a building over several plots (an arcology, a
+        // tower's podium, a mall, a works spread over the plots round it):
+        // the road works re-cut all of them, and on Harvey's save an alley
+        // through an arcology's plot pulled its whole block down to rebuild.
+        if !self.simple_plot(bid) {
+            return false;
+        }
         let Some(l) = self.building_lot(bid) else { return false };
         l.car_segment.is_some_and(|s| self.roads.try_segment(s).is_some_and(|g| g.is_street() && !g.is_highway())) && l.corners[0].distance(l.corners[1]) >= alley_inset() * 2.0 + ALLEY_MIN_BUILDING
     }
