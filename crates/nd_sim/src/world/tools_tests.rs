@@ -917,3 +917,29 @@ fn walkers_held_back_for_a_driver_stuck_in_a_jam_walk_through() {
     let since = tick - crate::pedestrians::JAM_WALK_THROUGH;
     assert_eq!(w.may_cross(id, &walker, cr, since, false), Some(false), "minutes later: walks through between the standing cars");
 }
+
+/// [r19-jams] A driver held at a zebra by the people on it (not by a jam
+/// beyond it) is let go even by walkers who have waited there a while:
+/// walking through "between the standing cars" kept such a driver standing
+/// for good under a steady stream of walkers (Harvey's day-81 save, three
+/// hours and 40 vehicles at (662,676)).
+#[test]
+fn walkers_hold_back_for_a_driver_the_zebra_itself_holds() {
+    let (mut w, cr) = zebra_town();
+    let (l, s) = w.peds.crossings[cr as usize].lanes[0];
+    let citizen = w.citizens.keys().next().unwrap();
+    let car = w.traffic.spawn_car(citizen, None, vec![l], (s - 5.0).max(0.0), s + 20.0, 0);
+    let c = &mut w.traffic.cars[car];
+    c.v = 0.0;
+    c.stalled = 900.0;
+    // Stopped for someone on the zebra.
+    c.wait = crate::traffic::Wait::Yield;
+    let mut holds = std::collections::BTreeMap::new();
+    holds.insert(l, vec![crate::traffic::Hold { s: s - 1.0, depth: 4.0, crossing: cr }]);
+    w.traffic.peds.holds = holds;
+    assert!(matches!(w.traffic.stop_reason(car), crate::traffic::StopReason::Pedestrians { crossing: Some(x) } if x == cr));
+    let id = w.citizens.keys().next().unwrap();
+    let walker = crate::pedestrians::Walker { caution: 0.5, ..Default::default() };
+    let since = w.clock.tick - crate::pedestrians::JAM_WALK_THROUGH;
+    assert_eq!(w.may_cross(id, &walker, cr, since, false), None, "the zebra holds the driver: the walkers coming up let it go");
+}
