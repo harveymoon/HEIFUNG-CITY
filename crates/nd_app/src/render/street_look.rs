@@ -286,8 +286,11 @@ const POOL_RINGS: [(f32, f32); 3] = [(0.3, 0.55), (0.62, 0.18), (1.0, 0.0)];
 const POOL_SIDES: usize = 10;
 /// Pool brightness at full night, against the lamp's tint.
 const POOL_STRENGTH: f32 = 0.2;
-/// Lantern over the street's datum, for the ground under it (7 m posts).
-const LANTERN_UP: f32 = 6.8;
+/// [r19-polish] (W1) How far under a lamp's head its pool looks for the
+/// surface it stands on (a park or footpath lamp is 4 m tall), and the most
+/// a pool's ring may rise or fall from it before it folds in.
+const POST_PROBE: f32 = 4.2;
+const POOL_STEP: f32 = 2.0;
 
 /// The pools of `lamps`, each vertex set on the ground at `ground(p,
 /// lantern)` (the surface under the lamp nearest its lantern: the deck of
@@ -297,10 +300,19 @@ pub(super) fn pool_mesh(lamps: &[Vec3], ground: impl Fn(Vec2, f32) -> f32) -> Me
     let lift = nd_procgen::depth::KERB_H + 0.04;
     for l in lamps {
         let c = Vec2::new(l.x, l.z);
-        let hint = l.y - LANTERN_UP;
+        // [r19-polish] (W1) The surface the lamp stands on: looked for just
+        // under a low path lamp's head (4 m) rather than a street lamp's
+        // (6.8 m), which on a raised footpath found the ground under the
+        // deck, and the pool lit the ground beneath the walkway. Its rings
+        // keep to that surface: a point over the deck's edge (the ground
+        // far below, or a deck above) folds into the middle, so a raised
+        // path's pool lies along its deck instead of spilling off it.
+        let h0 = ground(c, l.y - POST_PROBE);
         let base = m.positions.len() as u32;
         let push = |p: Vec2, k: f32, m: &mut MeshData| {
-            m.positions.push([p.x, ground(p, hint) + lift, p.y]);
+            let h = ground(p, h0);
+            let (p, h) = if (h - h0).abs() > POOL_STEP { (c, h0) } else { (p, h) };
+            m.positions.push([p.x, h + lift, p.y]);
             m.normals.push([0.0, 1.0, 0.0]);
             m.colors.push([LAMP_RGB[0] * k, LAMP_RGB[1] * k, LAMP_RGB[2] * k, 1.0]);
             m.uvs.push([0.0, 0.0]);
