@@ -1111,7 +1111,7 @@ Citizens are rendered from their simulated positions every frame.
     (`cut_alley`: a one-lane-each-way street gesture from the building's street along the inside of
     its side into the plot, when the plot is 33 m wide and on one plot of its own; else down the plot next door, bought;
     never through an arcology, tower, mall or merged site); a trial rebuild on a copy of the city first: an alley
-    that would take any other building or set the owner rebuilding is not cut. The car park goes on the
+    that would take any other building, set the owner rebuilding, or leave the re-cut plot too small for a car park is not cut. The car park goes on the
     plot as re-cut along it. Four a day at most;
     none in a car-light neighbourhood.
   - *Parking near where they go*: a driver with nowhere legal leaves the car near the destination
