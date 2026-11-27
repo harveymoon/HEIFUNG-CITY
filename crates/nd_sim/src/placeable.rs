@@ -36,6 +36,8 @@ pub enum Placeable {
     /// [airport] An airfield or an international airport (not on a lot:
     /// fitted to the ground where clicked, `World::place_airport`).
     Airport(crate::airport::AirportSize),
+    /// [bike-parking] A public bike park: open racks, or a covered shelter.
+    BikePark(crate::bike_parking::BikeParkSize),
 }
 
 /// The Buildings tool's sub-categories.
@@ -84,6 +86,7 @@ impl BuildCategory {
             BuildCategory::Transit => {
                 let mut v = vec![Placeable::BusDepot, Placeable::MetroStation, Placeable::Service(ServiceKind::Vertiport, Tier::Mid)];
                 v.extend(crate::enforcement::LotSize::OFFERED.iter().map(|&s| Placeable::ParkingLot(s)));
+                v.extend(crate::bike_parking::BikeParkSize::ALL.iter().map(|&s| Placeable::BikePark(s)));
                 v.extend(crate::tolls::TollSize::OFFERED.iter().map(|&s| Placeable::Toll(s)));
                 v.extend(crate::airport::AirportSize::ALL.iter().map(|&s| Placeable::Airport(s)));
                 v
@@ -111,6 +114,7 @@ impl Placeable {
             Placeable::Toll(_) => BuildCategory::Transit,
             Placeable::CargoHub => BuildCategory::Rail,
             Placeable::Airport(_) => BuildCategory::Transit,
+            Placeable::BikePark(_) => BuildCategory::Transit,
         }
     }
 
@@ -141,6 +145,7 @@ impl Placeable {
             Placeable::Toll(s) => s.label().to_string(),
             Placeable::CargoHub => "cargo hub".into(),
             Placeable::Airport(s) => s.label().into(),
+            Placeable::BikePark(s) => s.label().into(),
         }
     }
 
@@ -205,6 +210,7 @@ impl Placeable {
             Placeable::Dock(PortKind::FishingPortLarge) => "Fishing port, large",
             Placeable::CargoHub => "Cargo hub",
             Placeable::Airport(s) => s.menu_label(),
+            Placeable::BikePark(s) => s.menu_label(),
         }
     }
 
@@ -221,6 +227,7 @@ impl Placeable {
             Placeable::Toll(s) => s.cost(),
             Placeable::CargoHub => crate::cargo_hub::HUB_COST,
             Placeable::Airport(s) => s.cost(),
+            Placeable::BikePark(s) => s.cost(),
         }
     }
 
@@ -237,6 +244,7 @@ impl Placeable {
             Placeable::Toll(s) => s.upkeep_per_day(),
             Placeable::CargoHub => crate::cargo_hub::HUB_UPKEEP_PER_DAY,
             Placeable::Airport(s) => s.upkeep_per_day(),
+            Placeable::BikePark(s) => s.upkeep_per_day(),
         }
     }
 
@@ -254,6 +262,8 @@ impl Placeable {
             Placeable::Toll(_) => 0,
             Placeable::CargoHub => crate::cargo_hub::HUB_JOBS,
             Placeable::Airport(s) => s.jobs(),
+            // [bike-parking] An attendant who keeps it tidy and clears the wrecks.
+            Placeable::BikePark(_) => 1,
         }
     }
 
@@ -276,6 +286,7 @@ impl Placeable {
             Placeable::ParkingLot(s) => s.min_area(),
             Placeable::MetroStation => crate::subway::STATION_MIN_AREA,
             Placeable::CargoHub => crate::cargo_hub::HUB_MIN_AREA,
+            Placeable::BikePark(s) => s.min_area(),
         }
     }
 
@@ -322,7 +333,7 @@ impl Placeable {
     /// out front, the lot's size, the site (river, coast, hot spot).
     pub fn allowed_on(self, lu: LandUse) -> bool {
         match self {
-            Placeable::Rail(_) | Placeable::Dock(_) | Placeable::Toll(_) | Placeable::MetroStation | Placeable::Airport(_) => true,
+            Placeable::Rail(_) | Placeable::Dock(_) | Placeable::Toll(_) | Placeable::MetroStation | Placeable::Airport(_) | Placeable::BikePark(_) => true,
             _ => lu != LandUse::Park,
         }
     }
@@ -363,6 +374,7 @@ impl Placeable {
             other if crate::airport::AirportSize::from_key(other).is_some() => crate::airport::AirportSize::from_key(other).map(Placeable::Airport),
             "clinic" => Some(Placeable::Service(ServiceKind::Health, tier.unwrap_or(Tier::Low))),
             other if crate::enforcement::LotSize::from_key(other).is_some() => crate::enforcement::LotSize::from_key(other).map(Placeable::ParkingLot),
+            other if crate::bike_parking::BikeParkSize::from_key(other).is_some() => crate::bike_parking::BikeParkSize::from_key(other).map(Placeable::BikePark),
             other if crate::tolls::TollSize::from_key(other).is_some() => crate::tolls::TollSize::from_key(other).map(Placeable::Toll),
             other => ServiceKind::from_key(other).map(|k| Placeable::Service(k, tier.unwrap_or(Tier::Mid))).map(|p| p.with_tier(tier.unwrap_or(Tier::Mid))),
         }

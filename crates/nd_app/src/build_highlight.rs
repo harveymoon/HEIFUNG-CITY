@@ -94,6 +94,8 @@ impl Family {
             Placeable::BusDepot => Family::Buses,
             Placeable::MetroStation => Family::Metro,
             Placeable::ParkingLot(_) => Family::Parking,
+            // [bike-parking]
+            Placeable::BikePark(_) => Family::Parking,
             Placeable::CargoHub => Family::Freight,
             Placeable::Rail(_) => Family::Rail,
             Placeable::Dock(_) => Family::Water,
@@ -522,6 +524,7 @@ fn compute_from(w: &World, sel: &HighlightSel, all: &[Placeable], area_kinds: &[
             Placeable::Plant(_) => Some(format!("{:.0} / {:.0} MW", w.plant_output_mw(b), w.plant_capacity_mw(b))),
             Placeable::Battery(_) => b.battery.as_ref().map(|bat| format!("{:.0} MWh", bat.charge_mwh)),
             Placeable::ParkingLot(_) => Some(format!("{} / {} spaces", b.parking_used, b.parking_capacity)),
+            Placeable::BikePark(_) => w.bike_racks_of(id).first().map(|r| format!("{} / {} bikes", r.used, r.capacity)),
             _ => None,
         };
         view.marked.push(Marked { id, lot: b.lot, at: lot.center, roof: b.floors as f32 * 3.6 + 4.0, family, level, name: b.name.clone(), label });

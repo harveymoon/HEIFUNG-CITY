@@ -5,22 +5,26 @@ use super::*;
 impl World {
     /// Pay for bridge deck laid since the last rebuild.
     pub(in crate::world) fn charge_bridges(&mut self) {
-        // Only deck on the map is paid for: the ways run on elsewhere at
-        // elsewhere's expense.
+        let metres = self.bridge_metres_now();
+        let new = metres - self.bridge_metres;
+        if new > 1.0 {
+            self.economy.debit_item(Flow::Construction, new * BRIDGE_COST_PER_M, Item::Named("bridges".into()));
+        }
+        self.bridge_metres = metres;
+    }
+
+    /// Metres of bridge deck on the map now. Only deck on the map is paid
+    /// for: the ways run on elsewhere at elsewhere's expense.
+    pub(in crate::world) fn bridge_metres_now(&self) -> f32 {
         let edge = crate::landscape::LAND_HALF;
-        let metres: f32 = self.roads.alive_segments().filter(|(_, s)| s.bridge).map(|(id, _)| {
+        self.roads.alive_segments().filter(|(_, s)| s.bridge).map(|(id, _)| {
             let (a, b) = self.roads.segment_points(id);
             let inside = (0..8).filter(|k| {
                 let p = a.lerp(b, (*k as f32 + 0.5) / 8.0);
                 p.x.abs() <= edge && p.y.abs() <= edge
             }).count();
             a.distance(b) * inside as f32 / 8.0
-        }).sum();
-        let new = metres - self.bridge_metres;
-        if new > 1.0 {
-            self.economy.debit_item(Flow::Construction, new * BRIDGE_COST_PER_M, Item::Named("bridges".into()));
-        }
-        self.bridge_metres = metres;
+        }).sum()
     }
 
     /// Metres of bridge a road along `points` would need, and the cost.

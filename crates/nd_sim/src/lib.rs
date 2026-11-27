@@ -9,6 +9,8 @@ pub mod air;
 /// the zoo, the observatory and the rest, one of each per city.
 pub mod attractions;
 pub mod bank;
+/// [bike-parking] Racks, bike parks and where every bike is.
+pub mod bike_parking;
 pub mod bots;
 pub mod buildings;
 /// Cargo hubs: freight terminals that consolidate imports and exports.

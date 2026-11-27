@@ -83,7 +83,7 @@ pub const MAP_LAYERS: &[MapLayer] = &[
     MapLayer { key: "map", label: "Map view", group: "City", hotkey: "L", hint: "A street map: roads, street names, zones and pins, buildings and people hidden", flag: |o| &mut o.map, legend: legend_map },
     // [metro-ux] (metro_ux.rs, render/focus.rs) The metro line tool shows it.
     // [pt-ux] (render/pt_layers.rs)
-    MapLayer { key: "parking", label: "Parking", group: "Traffic", hotkey: "", hint: "Streets by the legal parking a driver finds (kerbs and public lots in walking reach); every public lot with how full it is", flag: |o| &mut o.parking, legend: legend_parking },
+    MapLayer { key: "parking", label: "Parking", group: "Traffic", hotkey: "", hint: "Streets by the legal parking a driver finds (kerbs and public lots in walking reach); every public lot with how full it is; bike racks and loops by how full they are", flag: |o| &mut o.parking, legend: legend_parking },
     MapLayer { key: "trails", label: "Trails", group: "People", hotkey: "", hint: "A long exposure: everything that moves leaves a fading streak over a darkened city", flag: |o| &mut o.trails, legend: legend_trails },
     MapLayer { key: "density", label: "Land density", group: "City", hotkey: "", hint: "Foot traffic and people per block, smoothed over days: quiet suburbs dark, busy main streets hot, where developers build taller", flag: |o| &mut o.density, legend: legend_density },
     // [park-access] (render/pt_layers.rs `park_access_gizmos`)
@@ -538,6 +538,11 @@ fn legend_parking(ui: &mut egui::Ui, cx: &LegendCtx) {
     small(ui, &format!("{n} public lots: {used}/{cap} spaces used"));
     small(ui, &format!("kerbs: {ku}/{kt} slots taken"));
     small(ui, "lot outlines: green empty, red full");
+    // [bike-parking]
+    let bp = &w.vehicles.bikes;
+    let (cap, used) = bp.racks.values().fold((0u32, 0u32), |(c, u), r| (c + r.capacity as u32, u + r.used as u32));
+    let (_, poles) = bp.parked_counts();
+    small(ui, &format!("bike racks (short bars; B labels at stations and bike parks): {used}/{cap} places used, {poles} bikes on poles"));
 }
 
 /// [pt-ux] The Trails layer's key.
