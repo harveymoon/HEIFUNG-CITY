@@ -181,3 +181,19 @@ fn a_roundabout_leaves_its_middle_open_and_has_no_signals() {
     assert!(plain.2 > 0 && ring.2 == 0, "the signals went with the junction: {plain:?} {ring:?}");
     assert_eq!(ring.1, plain.1, "no sculpture: the middle is open land");
 }
+
+/// [r19-flags] Flag 34 (Alder Circus): round a ring on a hillside the
+/// apron follows the ring's nodes by angle (it was set at their mean, a
+/// ring floating over the low side), wrapping past the half turn.
+#[test]
+fn a_ring_apron_follows_the_ring_round_a_hillside() {
+    use std::f32::consts::PI;
+    let nodes = [(0.0, 5.0), (PI * 0.5, 10.0), (PI, 18.0), (-PI * 0.5, 10.0)];
+    assert!((super::draw::ring_height_at(&nodes, 0.0) - 5.0).abs() < 1e-4);
+    assert!((super::draw::ring_height_at(&nodes, PI * 0.25) - 7.5).abs() < 1e-3);
+    assert!((super::draw::ring_height_at(&nodes, PI * 0.99) - 17.84).abs() < 0.05);
+    assert!((super::draw::ring_height_at(&nodes, -PI * 0.99) - 17.84).abs() < 0.05, "across the wrap at the half turn");
+    assert!((super::draw::ring_height_at(&nodes, -PI * 0.25) - 7.5).abs() < 1e-3);
+    assert_eq!(super::draw::ring_height_at(&[(1.0, 4.0)], 3.0), 4.0);
+    assert_eq!(super::draw::ring_height_at(&[], 3.0), 0.0);
+}
