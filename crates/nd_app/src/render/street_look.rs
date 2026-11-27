@@ -587,15 +587,14 @@ mod tests {
 
     #[test]
     fn lamp_pools_lie_on_the_ground_and_face_up() {
-        let lamps = [Vec3::new(0.0, 6.8, 0.0), Vec3::new(40.0, 16.8, 0.0)];
+        let lamps = [Vec3::new(0.0, 6.8, 0.0), Vec3::new(40.0, 10.8, 0.0)];
         // A slope: the pool follows it vertex by vertex.
-        let m = pool_mesh(&lamps, |p, hint| hint + p.x * 0.1);
+        let m = pool_mesh(&lamps, |p, _| p.x * 0.1);
         let per = 1 + POOL_RINGS.len() * POOL_SIDES;
         assert_eq!(m.positions.len(), 2 * per);
         let lift = nd_procgen::depth::KERB_H + 0.04;
         for (i, p) in m.positions.iter().enumerate() {
-            let hint = if i < per { 0.0 } else { 10.0 };
-            assert!((p[1] - (hint + p[0] * 0.1 + lift)).abs() < 1e-4, "{p:?}");
+            assert!((p[1] - (p[0] * 0.1 + lift)).abs() < 1e-4, "{p:?}");
             let c = if i < per { 0.0 } else { 40.0 };
             assert!(((p[0] - c).powi(2) + p[2].powi(2)).sqrt() <= POOL_R + 1e-3);
         }
@@ -605,6 +604,19 @@ mod tests {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
             assert!((b - a).cross(c - a).y > 0.0, "a triangle faces down");
         }
+    }
+
+    /// [r19-polish] (W1) A 4 m lamp on a raised footpath's narrow deck:
+    /// its pool lies on the deck, the rings that would fall to the ground
+    /// beside it folded into the middle, none under the walkway.
+    #[test]
+    fn a_raised_path_lamps_pool_stays_on_its_deck() {
+        let deck = 20.0;
+        let lamps = [Vec3::new(0.0, deck + 3.8, 0.0)];
+        // The deck runs along x, 4 m wide; beside it the ground is 20 m down.
+        let m = pool_mesh(&lamps, |p, hint| if p.y.abs() <= 2.0 && (hint - deck).abs() < 6.0 { deck } else { 0.0 });
+        let lift = nd_procgen::depth::KERB_H + 0.04;
+        assert!(m.positions.iter().all(|p| (p[1] - (deck + lift)).abs() < 1e-4 && p[2].abs() <= 2.0 + 1e-4), "a pool point off the deck");
     }
 
     #[test]
