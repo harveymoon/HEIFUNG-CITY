@@ -468,6 +468,10 @@ impl World {
                     continue;
                 }
                 let (Some(sx), Some(sy)) = (self.truck_stop(x), self.truck_stop(y)) else { continue };
+                // [RS9] Streets apart (the far bank): no search.
+                if !self.may_drive_between(from.0, sx.0) || !self.may_drive_between(sy.0, to.0) {
+                    continue;
+                }
                 let Some(there) = self.route_any_lane(from.0, from.1, sx.0, sx.1) else { continue };
                 if self.route_any_lane(sy.0, sy.1, to.0, to.1).is_none() {
                     continue;
@@ -477,6 +481,17 @@ impl World {
         }
         out.sort_by(|a, b| a.3 .0.len().cmp(&b.3 .0.len()));
         out
+    }
+
+    /// [RS9] False only when the two street pieces lie on street networks
+    /// that do not join (`drive_component`), so no route search between
+    /// them can succeed: a whole-network failing search saved.
+    fn may_drive_between(&self, a: SegmentId, b: SegmentId) -> bool {
+        let comp = |s: SegmentId| self.roads.try_segment(s).filter(|x| x.is_street()).and_then(|x| self.drive_component(x.a));
+        match (comp(a), comp(b)) {
+            (Some(x), Some(y)) => x == y,
+            _ => true,
+        }
     }
 
     /// [r18-ferries] Minutes of a sailing of `metres`.
@@ -498,7 +513,7 @@ impl World {
         let lot = self.building_lot(q.target)?;
         let to = (lot.car_segment?, lot.car_point);
         // A road there: no ferry wanted.
-        if self.route_any_lane(from.0, from.1, to.0, to.1).is_some() {
+        if self.may_drive_between(from.0, to.0) && self.route_any_lane(from.0, from.1, to.0, to.1).is_some() {
             return None;
         }
         let secs = self.config.traffic_seconds_per_tick;
