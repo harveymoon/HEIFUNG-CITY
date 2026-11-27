@@ -31,7 +31,11 @@ fn citizen_summary(ui: &mut egui::Ui, w: &World, c: &Citizen) {
     ui.label(egui::RichText::new(Personality::from_seed(c.seed).summary()).small());
     look_line(ui, c);
     let _ = (destination, how);
-    ui.label(format!("home: {home}  ·  work: {work}"));
+    // [r19-ui] Home and work are buttons at the top of the pane when they
+    // exist; the line says only what is missing.
+    if c.home.is_none() || c.work.is_none() {
+        ui.label(format!("home: {home}  ·  work: {work}"));
+    }
     // [economy] the art scene's people
     if nd_sim::world::is_artist(c) {
         let studio = c.work.and_then(|b| w.buildings.get(b)).and_then(|b| b.business.as_ref()).is_some_and(|z| matches!(z.kind, nd_sim::BusinessKind::ArtStudio | nd_sim::BusinessKind::Gallery));
@@ -45,7 +49,7 @@ fn citizen_summary(ui: &mut egui::Ui, w: &World, c: &Citizen) {
         super::fmt::day(c.arrived_tick)
     ));
     ui.label(format!(
-        "income {:.0}/day  ·  rent {:.0}/day  ·  savings {:.0}{}",
+        "income ${:.0}/day  ·  rent ${:.0}/day  ·  savings ${:.0}{}",
         c.income,
         rent,
         c.savings,
@@ -338,9 +342,23 @@ fn places_row(ui: &mut egui::Ui, w: &World, id: CitizenId) -> Option<nd_sim::Bui
         return None;
     }
     let mut pick = None;
+    // [r19-ui] A landlord's dozen "Owns" buttons pushed what they are doing
+    // below the fold: show home and work and the first three owned, the rest
+    // behind "+N more".
+    const OWNS_SHOWN: usize = 3;
+    let more_id = egui::Id::new(("person_owns_more", id));
+    let show_all = ui.ctx().data(|d| d.get_temp::<bool>(more_id)).unwrap_or(false);
+    let owned_total = holdings.iter().filter(|(_, h)| *h == nd_sim::Holding::Owns).count();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
+        let mut owned_seen = 0;
         for (b, h) in holdings {
+            if h == nd_sim::Holding::Owns {
+                owned_seen += 1;
+                if !show_all && owned_seen > OWNS_SHOWN {
+                    continue;
+                }
+            }
             let Some(name) = w.buildings.get(b).map(|x| x.name.as_str()) else { continue };
             let [r, g, bl] = crate::marks::holding_rgb(h);
             let col = egui::Color32::from_rgb(r, g, bl);
@@ -348,6 +366,12 @@ fn places_row(ui: &mut egui::Ui, w: &World, id: CitizenId) -> Option<nd_sim::Bui
             let text = egui::RichText::new(format!("{icon}{}: {name}", capitalise(h.label()))).small().color(col);
             if ui.add(egui::Button::new(text).stroke(egui::Stroke::new(1.0, col.gamma_multiply(0.6)))).on_hover_text("Select this building (its pin is on the map)").clicked() {
                 pick = Some(b);
+            }
+        }
+        if owned_total > OWNS_SHOWN {
+            let label = if show_all { "fewer".to_string() } else { format!("+{} more", owned_total - OWNS_SHOWN) };
+            if ui.small_button(label).clicked() {
+                ui.ctx().data_mut(|d| d.insert_temp(more_id, !show_all));
             }
         }
     });
