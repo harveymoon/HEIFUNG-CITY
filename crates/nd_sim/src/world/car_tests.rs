@@ -578,6 +578,17 @@ fn hunters_ask_a_cached_gate_whether_it_is_open_as_they_pass() {
     assert_eq!(w.traffic.cars[car].errand, Errand::ToLot(lot), "with room again it turns in, from the same map");
 }
 
+/// [r19-fix4] (NR6) The open paid lots, gathered once for the far-car
+/// pass: an open lot is listed at its plot, a full one is not.
+#[test]
+fn the_open_paid_lots_are_listed_once_for_a_pass() {
+    let (mut w, _shop, lot) = town();
+    let at = w.lots[w.buildings[lot].lot].center;
+    assert!(w.open_paid_lots().contains(&at), "the open lot is listed");
+    w.buildings[lot].parking_used = w.buildings[lot].parking_capacity;
+    assert!(!w.open_paid_lots().contains(&at), "a full one is not");
+}
+
 #[test]
 fn a_surface_lot_has_the_spaces_it_is_drawn_with() {
     // [parking] F35: "13 of 30 spaces but I only see 3 cars". The lot's

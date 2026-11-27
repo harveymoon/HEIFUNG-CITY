@@ -181,10 +181,12 @@ impl World {
         3.0 * (0.6 + value) * (1.0 + PARKING_DOWNTOWN * ((value - Tier::MID_FROM) / (1.0 - Tier::MID_FROM)).max(0.0))
     }
 
-    /// [r18-parking] A parking business open to anyone with a space free
-    /// within `r` of `at`.
-    pub(in crate::world) fn paid_space_near(&self, at: Vec2, r: f32) -> bool {
-        self.buildings.iter().any(|(id, b)| b.is_parking() && self.lot_open(id) && self.lots.get(b.lot).is_some_and(|l| l.center.distance(at) <= r))
+    /// [r18-parking] Where the parking businesses open to anyone with a
+    /// space free are (their plot centres). [r19-fix4] (NR6) Gathered once
+    /// for a pass that asks for many places (`fetch_far_cars`), instead of
+    /// a scan of every building for each car (was `paid_space_near`).
+    pub(in crate::world) fn open_paid_lots(&self) -> Vec<Vec2> {
+        self.buildings.iter().filter(|(id, b)| b.is_parking() && self.lot_open(*id)).filter_map(|(_, b)| self.lots.get(b.lot).map(|l| l.center)).collect()
     }
 
     /// [r18-parking] Spaces an office, shop or works lets to the public: its
