@@ -12,6 +12,12 @@ const REFRESH_EVERY: u64 = 60;
 /// A bike parked this close to where a trip starts can be taken (a few
 /// minutes' walk back to it, as a driver walks to the car).
 const BIKE_REACH: f32 = 350.0;
+/// [bike-parking] A bike at home is to hand this close to home: the owner
+/// pops back for it on the way (out to the shop round the corner on foot,
+/// then off across town: 7,700 of 10,400 ride-length walks a day on
+/// Harvey's city were bikes left at home, and the long walks left people
+/// hungry, away from the kitchen, and some left town).
+const HOME_REACH: f32 = 600.0;
 
 impl World {
     /// [bike-parking] Work the racks out from the city: a building's own
@@ -377,7 +383,7 @@ impl World {
         match self.vehicles.bikes.bikes.get(&id).map(|b| b.at) {
             None => {
                 let Some(h) = c.home else { return true };
-                c.inside == Some(h) || matches!(c.activity, Activity::AtHome) || self.building_entrance(h).is_none_or(|e| e.distance(from) < 150.0)
+                c.inside == Some(h) || matches!(c.activity, Activity::AtHome) || self.building_entrance(h).is_none_or(|e| e.distance(from) < HOME_REACH)
             }
             Some(BikeSpot::Along) => true,
             Some(BikeSpot::Rack(k)) => self.vehicles.bikes.racks.get(&k).is_none_or(|r| r.pos.distance(from) < BIKE_REACH),

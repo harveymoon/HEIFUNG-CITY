@@ -167,6 +167,17 @@ impl World {
         let dist = walk_from.distance(entrance);
         // [insight] The ranking, for the citizen's history.
         let modes: Vec<(u8, f32)> = ranked.iter().map(|o| (o.mode.index() as u8, o.minutes)).collect();
+        // [bike-parking] A bike owner setting off on a ride-length trip
+        // with the bike somewhere else: where it is (for the day's figures).
+        let bike_missing = if fresh && self.citizens[id].owns_bike && !self.vehicles.bikes.disabled && dist >= self.config.bike_threshold && !self.bike_here(id, walk_from) {
+            Some(match self.vehicles.bikes.bikes.get(&id).map(|b| b.at) {
+                None => 0u8,
+                Some(crate::bike_parking::BikeSpot::Rack(k)) if self.vehicles.bikes.racks.get(&k).is_some_and(|r| r.kind.transit()) => 1,
+                _ => 2,
+            })
+        } else {
+            None
+        };
         for (k, opt) in ranked.into_iter().enumerate() {
             match opt.plan {
                 ModePlan::Car { car, at } => {
@@ -219,6 +230,15 @@ impl World {
             self.log_leg(id, log_from, target, purpose, bits, fresh);
             if fresh {
                 self.begin_trip(id, opt.mode, dist);
+            }
+            if let (Some(at), TripMode::Walk) = (bike_missing, opt.mode) {
+                let d = &mut self.vehicles.bikes.today;
+                d.walked_no_bike += 1;
+                match at {
+                    0 => d.no_bike_home += 1,
+                    1 => d.no_bike_station += 1,
+                    _ => d.no_bike_town += 1,
+                }
             }
             return;
         }
