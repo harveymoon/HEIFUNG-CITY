@@ -130,6 +130,12 @@ impl World {
                 let (f, rail_fused, road_fused) = rail::Facility::plan(kind, p, &self.roads);
                 Some(afford(match self.rail_piece_problem(&f) {
                     Some(why) => Err(why),
+                    // [QA11] (r19-fix5) A street the builders cannot drive
+                    // to (a pocket cut off from the city's roads) is no
+                    // frontage: the station would be "not connected".
+                    None if road_fused && self.roads.nearest_street(f.front_mid() - f.inward() * rail::ROAD_GAP).is_some_and(|(seg, _, _)| !self.builders_reach_street(seg)) => {
+                        Ok(format!("{}by a street cut off from the city's roads: builders can't reach it (the site waits) and it is not on the road network until that street joins the city", if rail_fused { "on the track, " } else { "" }))
+                    }
                     None => Ok(match (rail_fused, road_fused) {
                         (true, true) => "on the track, fronting the street".to_string(),
                         (true, false) => "on the track; no road needed: it lays a street stub. Draw a road to its marked end to connect it (trains call meanwhile; nobody gets on or off)".to_string(),
