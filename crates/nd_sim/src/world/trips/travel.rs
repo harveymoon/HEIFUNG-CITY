@@ -421,7 +421,13 @@ impl World {
         let too_drunk = c.drunk >= crate::citizens::DRUNK && !drunk_drive;
         if q.allow_car && !too_drunk && (dist >= self.config.drive_threshold || drunk_drive) && self.building_lot(q.target).is_some_and(|l| l.car_segment.is_some()) {
             // [r18-motion] Up to a walk of `CAR_WALK_REACH` to it.
-            if let Some((car, at)) = self.car_ready_within(id, q.from, crate::world::cars::CAR_WALK_REACH) {
+            // [r18-parking] That far only setting off from home (the rescue
+            // for a car left away from home); from anywhere else a car
+            // within `CAR_REACH`, as before: a shopper 800 m from home no
+            // longer walks back past home to fetch the car.
+            let from_home = c.home.and_then(|h| self.building_entrance(h)).is_some_and(|h| h.distance(q.from) < 60.0);
+            let reach = if from_home { crate::world::cars::CAR_WALK_REACH } else { crate::world::cars::CAR_REACH };
+            if let Some((car, at)) = self.car_ready_within(id, q.from, reach) {
                 // [r18-parking] Or its car park on the plot behind.
                 let own_space = self.own_space_at(q.target).is_some();
                 let fee = if own_space {
@@ -471,8 +477,20 @@ impl World {
         }) {
             let home = c.home.and_then(|h| self.building_entrance(h));
             if home.is_some_and(|h| h.distance(at) > crate::world::cars::CAR_REACH) {
-                // [r18-parking] Going home without it weighs more.
-                let cost = if q.purpose == Purpose::Home { crate::world::cars::LEAVE_CAR_HOME_COST } else { crate::world::cars::LEAVE_CAR_COST };
+                // [r18-parking] Going home without it weighs more, and the
+                // drive it will take some day anyway weighs as much as this
+                // one: how bad driving has felt counts on both sides. On
+                // Harvey's day-81 save the owners who rode or walked home
+                // from their car felt the car at 11.6 (the bike at 1.8),
+                // which at 20 a point outweighed any cost of leaving it.
+                // Only for a car at hand (where the trip starts): one left
+                // far off is fetched when it suits, not on the way home.
+                let at_hand = at.distance(q.from) <= crate::world::cars::CAR_REACH;
+                let cost = match (q.purpose == Purpose::Home, at_hand) {
+                    (true, true) => crate::world::cars::LEAVE_CAR_HOME_COST + PAIN_WEIGHT * c.commute.pain_of(TripMode::Car),
+                    (true, false) => crate::world::cars::LEAVE_CAR_HOME_COST,
+                    _ => crate::world::cars::LEAVE_CAR_COST,
+                };
                 for o in out.iter_mut().filter(|o| !matches!(o.plan, ModePlan::Car { .. })) {
                     o.cost += cost;
                 }

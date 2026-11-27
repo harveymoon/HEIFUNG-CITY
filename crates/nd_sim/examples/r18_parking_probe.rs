@@ -136,6 +136,7 @@ fn main() {
     let mut left_why: HashMap<String, u32> = HashMap::new();
     let mut left_pain = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
     let mut walk_d: Vec<f32> = Vec::new();
+    let mut far_from_home = 0u32;
     let (mut searching_sum, mut searching_n, mut searching_max) = (0u64, 0u64, 0usize);
     let (mut circled, mut search_s, mut parked) = (0u32, 0.0f32, [0u32; 4]);
     let mut total = [0u32; 16];
@@ -191,7 +192,14 @@ fn main() {
             now_to.insert(id);
             if !to_car.contains(&id) {
                 if let Some(s) = w.vehicles.cars.get(tc.car).and_then(|v| v.spot()) {
-                    walk_d.push(s.pos.distance(c.pos));
+                    let d = s.pos.distance(c.pos);
+                    walk_d.push(d);
+                    if d > REACH {
+                        let from_home = c.home.and_then(|h| w.building_entrance(h)).is_some_and(|h| h.distance(c.pos) < 60.0);
+                        if from_home {
+                            far_from_home += 1;
+                        }
+                    }
                 }
             }
         }
@@ -269,6 +277,7 @@ fn main() {
         q(&mut walk_d, 0.9),
         far_walks as f64 * 100.0 / walk_d.len().max(1) as f64
     );
+    println!("    of those beyond {REACH} m: setting off from home {far_from_home}, from elsewhere {}", far_walks as u32 - far_from_home.min(far_walks as u32));
     println!("  drivers circling {circled}, search {:.0} h in all, cars searching mean {:.1} max {searching_max}", search_s / 3600.0, searching_sum as f64 / searching_n.max(1) as f64);
     println!("  lots opened {}", w.economy.parking_opened_total - opened0);
     extra(&w);
@@ -294,8 +303,8 @@ fn extra(w: &World) {
     let m = &w.vehicles.market;
     let s = &m.stats;
     println!(
-        "  market: lots opened {} garages opened {} | back lots bought {} alleys cut {} | missed yesterday {} | spaces let yesterday {} for {:.0} | cars in back-lot car parks yesterday {} | hot cells (3+ misses a day) {}",
-        s.lots_opened_total, s.garages_opened_total, s.back_lots_total, s.alleys_total, s.missed_yesterday, s.let_yesterday, s.let_fees_yesterday, s.back_lot_parked_today, m.hot_cells(3.0).len()
+        "  market: lots opened {} garages opened {} | back lots bought {} (on a bought-out plot {}) alleys cut {} | missed yesterday {} | spaces let yesterday {} for {:.0} | cars in back-lot car parks yesterday {} | hot cells (3+ misses a day) {}",
+        s.lots_opened_total, s.garages_opened_total, s.back_lots_total, s.plots_bought_out_total, s.alleys_total, s.missed_yesterday, s.let_yesterday, s.let_fees_yesterday, s.back_lot_parked_yesterday, m.hot_cells(3.0).len()
     );
     let (mut cap, mut used) = (0u32, 0u32);
     for p in m.serves.keys() {
@@ -305,6 +314,25 @@ fn extra(w: &World) {
         }
     }
     println!("  back-lot car parks: {} with {used}/{cap} spaces used", m.serves.len());
+    // Why the demand opens no more: the worst cells' nearby fill and sites;
+    // and the buildings missing enough for a back lot.
+    let vacant: Vec<nd_sim::zoning::LotId> = w.lots.iter().filter(|(_, l)| l.building.is_none() && !l.landlocked).map(|(id, _)| id).collect();
+    let hot = m.hot_cells(3.0);
+    let (mut roomy, mut no_site, mut site) = (0, 0, 0);
+    for (k, _) in hot.iter().take(20) {
+        let at = nd_sim::parking_market::cell_center(*k);
+        if w.parking_fill_near(at, 220.0).is_some_and(|f| f < 0.85) {
+            roomy += 1;
+        } else if w.parking_site_near(at, &vacant).is_none() {
+            no_site += 1;
+        } else {
+            site += 1;
+        }
+    }
+    let want: Vec<_> = m.missed_at.iter().filter(|(_, v)| **v >= 2.5).map(|(b, _)| *b).collect();
+    let with_plot = want.iter().filter(|b| w.back_lot_for(**b).is_some()).count();
+    let homes = want.iter().filter(|b| w.buildings.get(**b).is_some_and(|x| x.homes > 0)).count();
+    println!("  demand: worst 20 cells: lots near with room {roomy}, no site {no_site}, a site {site} | buildings missing 2.5+ a day {} (homes {homes}), with a plot to buy {with_plot}", want.len());
     // Adults and car owners by how car-light home is.
     let mut by = [(0u32, 0u32, 0u32); 3];
     for c in w.citizens.values() {

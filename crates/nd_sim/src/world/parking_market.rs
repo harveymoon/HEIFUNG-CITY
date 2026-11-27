@@ -20,7 +20,7 @@ use crate::vehicle::{ParkKind, ParkSpot};
 /// A driver who parked further than this from where they were going missed.
 pub const MISS_WALK: f32 = 180.0;
 /// Misses a day (smoothed) at one building before it buys a car park.
-pub const BACK_LOT_MISSES: f32 = 2.5;
+pub const BACK_LOT_MISSES: f32 = 2.0;
 /// Car parks bought across the town in a day, at most.
 pub const BACK_LOTS_PER_DAY: usize = 4;
 /// A plot smaller than this makes no car park, m².
@@ -107,26 +107,47 @@ impl World {
         }
     }
 
-    /// [r18-parking] The empty plot `bid` would make its car park: touching
-    /// its plot(s), clear to build on (backland too), not a park or the
-    /// city's, big enough; the plot behind (no street of its own) first,
-    /// then the larger.
+    /// [r18-parking] The plot `bid` would make its car park: touching its
+    /// plot(s), clear to build on (backland too), not a park or the city's,
+    /// big enough; empty, or (Harvey: "they can buy adjacent plots of land
+    /// around them to turn into parking lots") holding a low building that
+    /// is no home and the market may buy. Empty first, the plot behind (no
+    /// street of its own) first among those, then the larger.
     pub fn back_lot_for(&self, bid: BuildingId) -> Option<LotId> {
         let b = self.buildings.get(bid)?;
         let ours: Vec<&Lot> = b.plot.lots(b.lot).iter().filter_map(|l| self.lots.get(*l)).collect();
         let home = ours.first()?;
-        let mut cands: Vec<(bool, f32, LotId)> = self
+        let mut cands: Vec<(bool, bool, f32, LotId)> = self
             .lots
             .iter()
-            .filter(|(id, l)| l.building.is_none() && !matches!(l.land_use, LandUse::Park | LandUse::Civic) && self.site_clear(*id, SiteRule::ANY) && !self.under_a_deck(*id))
+            .filter(|(id, l)| self.plot_for_car_park(bid, l.building) && !matches!(l.land_use, LandUse::Park | LandUse::Civic) && self.site_clear(*id, SiteRule::ANY) && !self.under_a_deck(*id))
             .filter(|(_, l)| l.center.distance(home.center) < 150.0 && l.area() >= BACK_LOT_MIN_AREA)
             .filter(|(_, l)| ours.iter().any(|m| crate::estate::lots_touch(m, l)))
             // A plot behind only with a way for an alley to it.
             .filter(|(id, l)| !l.landlocked || self.alley_way(bid, *id).is_some())
-            .map(|(id, l)| (!l.landlocked, -l.area(), id))
+            .map(|(id, l)| (l.building.is_some(), !l.landlocked, -l.area(), id))
             .collect();
-        cands.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
-        cands.first().map(|c| c.2)
+        cands.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.total_cmp(&b.2)).then(a.3.cmp(&b.3)));
+        cands.first().map(|c| c.3)
+    }
+
+    /// [r18-parking] May `bid` take a plot holding `on` for its car park:
+    /// empty, or a low building (at most [`ALLEY_MAX_FLOORS_BOUGHT`]
+    /// floors) that is no home, no car park, not its own owner's, and the
+    /// market may buy.
+    fn plot_for_car_park(&self, bid: BuildingId, on: Option<BuildingId>) -> bool {
+        let Some(o) = on else { return true };
+        let Some(x) = self.buildings.get(o) else { return false };
+        let owner = self.buildings.get(bid).and_then(|b| b.plot.owner);
+        o != bid && self.buyable(o) && x.floors <= ALLEY_MAX_FLOORS_BOUGHT && x.homes == 0 && !x.is_parking() && (owner.is_none() || x.plot.owner != owner)
+    }
+
+    /// [r18-parking] What a plot costs to buy: its land, or what stands on it.
+    fn plot_price(&self, lot: LotId) -> f64 {
+        match self.lots.get(lot).and_then(|l| l.building) {
+            Some(b) => self.sale_price(b),
+            None => self.land_price(lot),
+        }
     }
 
     /// [r18-parking] Does `bid` want (and may it have) a car park of its
@@ -162,7 +183,7 @@ impl World {
             return None;
         }
         let has_till = self.business_account(bid).is_some();
-        let cost = (self.land_price(lot_id) * super::land_assembly::LAND_DEPOSIT) as f32 + crate::parking_layout::surface_capacity(&self.lots[lot_id]) as f32 * PAVE_PER_SPACE;
+        let cost = (self.plot_price(lot_id) * super::land_assembly::LAND_DEPOSIT) as f32 + crate::parking_layout::surface_capacity(&self.lots[lot_id]) as f32 * PAVE_PER_SPACE;
         let alley = if self.lots[lot_id].landlocked { self.alley_way(bid, lot_id).map_or(0.0, |w| self.alley_cost(w)) } else { 0.0 };
         if has_till && self.buildings[bid].business.as_ref().map_or(0.0, |z| z.money) < cost + alley + 200.0 {
             return None;
@@ -188,6 +209,20 @@ impl World {
         }
         if has_till {
             self.transfer(Account::Business(bid), Account::Outside, cost, Kind::PropertySale);
+        }
+        // What stood there is bought out and cleared.
+        if let Some(old) = self.lots[lot_id].building {
+            let by = self.buildings[bid].name.clone();
+            self.pack_business(old, &format!("{by}'s new car park"));
+            self.buy_out(old, lot_id, None, &format!("Sold up to {by}: they wanted the plot for a car park."));
+            self.tag_demolition(old, crate::buildings::DemolitionReason::CityTakeover);
+            if self.buildings.get(old).is_some_and(|x| x.demolition.is_some()) {
+                self.finish_demolition(old);
+            }
+            if self.lots.get(lot_id).is_some_and(|l| l.building.is_some()) {
+                return None;
+            }
+            self.vehicles.market.stats.plots_bought_out_total += 1;
         }
         let name = format!("{} car park", self.buildings[bid].name);
         let owner = self.buildings[bid].plot.owner;

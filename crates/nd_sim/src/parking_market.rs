@@ -54,8 +54,12 @@ pub struct ParkingStats {
     /// and alleys cut to reach one.
     pub back_lots_total: u32,
     pub alleys_total: u32,
-    /// Cars parked today in a building's own car park on the plot behind.
+    /// Of the back lots, plots whose low building was bought out for it.
+    pub plots_bought_out_total: u32,
+    /// Cars parked today (and yesterday) in a building's own car park on
+    /// the plot behind.
     pub back_lot_parked_today: u32,
+    pub back_lot_parked_yesterday: u32,
 }
 
 /// The parking market's state (kept in `Vehicles::market`).
@@ -108,7 +112,7 @@ impl ParkingMarket {
         s.missed_yesterday = std::mem::take(&mut s.missed_today);
         s.let_yesterday = std::mem::take(&mut s.let_today);
         s.let_fees_yesterday = std::mem::take(&mut s.let_fees_today);
-        s.back_lot_parked_today = 0;
+        s.back_lot_parked_yesterday = std::mem::take(&mut s.back_lot_parked_today);
     }
 
     /// Smoothed misses a day at the demand cell of `p`.
