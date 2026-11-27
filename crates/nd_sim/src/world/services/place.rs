@@ -77,6 +77,7 @@ impl World {
                 self.place_port(k, c)
             }
             Placeable::ParkingLot(size) => self.build_city_parking(lot, size),
+            Placeable::BikePark(size) => self.build_bike_park(lot, size),
             Placeable::MetroStation => self.build_metro_station(lot),
             Placeable::Toll(_) => Err("a toll booth goes on a road, not a lot (World::place_toll)".into()),
             Placeable::CargoHub => self.build_cargo_hub(lot),
@@ -191,7 +192,7 @@ impl World {
         let storeys = match what {
             Placeable::ParkingLot(size) => size.floors(),
             Placeable::Service(k, t) => service_floors(k, t),
-            Placeable::BusDepot | Placeable::CargoHub | Placeable::MetroStation | Placeable::Battery(_) => 1,
+            Placeable::BusDepot | Placeable::CargoHub | Placeable::MetroStation | Placeable::Battery(_) | Placeable::BikePark(_) => 1,
             _ => u8::MAX,
         };
         (storeys > cap).then(|| match cap {
@@ -306,6 +307,9 @@ impl World {
         }
         if b.depot {
             return Some(Placeable::BusDepot);
+        }
+        if let Some(&s) = self.vehicles.bikes.parks.get(&id) {
+            return Some(Placeable::BikePark(s));
         }
         if let Some(c) = self.vehicles.city_lots.get(&id) {
             return Some(Placeable::ParkingLot(c.size));

@@ -324,6 +324,10 @@ impl Sim {
         // [r16-speed] What a load costs on the frame, beside what the
         // renderers' rebuild costs on the next (`frame_stats`).
         bevy::log::info!("load: {path} read, parsed and set up in {:.0} ms", t.elapsed().as_secs_f32() * 1000.0);
+        let mut world = world;
+        // [bike-parking] `ND_BIKE_PARKING=0`: bike parking off (every bike
+        // to hand, no racks), for before/after comparisons.
+        world.vehicles.bikes.disabled = std::env::var("ND_BIKE_PARKING").is_ok_and(|v| v == "0");
         self.world.replace(world);
         crate::crash::note_io("loaded", Path::new(path));
         self.city_replaced();

@@ -273,7 +273,10 @@ impl World {
                     }
                     let family = household.is_some() && x.household == household && matches!(x.activity, Activity::Visiting(_) | Activity::Working);
                     let mate = work == Some(o) && x.work == Some(o) && matches!(x.activity, Activity::Working) && self.buildings.get(o).is_some_and(|b| !b.shift_for(x.seed).contains(hour)) && to_near(self, x.home);
-                    if let (true, Some(h)) = (family || mate, x.home) {
+                    // [bike-parking] Not someone whose bike is locked up
+                    // outside: they ride it home rather than leave it.
+                    let own_bike = self.bike_waiting_here(m, x.pos);
+                    if let (true, false, Some(h)) = (family || mate, own_bike, x.home) {
                         pool.push((m, h, Purpose::Home, if family { RideKind::Outing } else { RideKind::Carpool }));
                     }
                 }

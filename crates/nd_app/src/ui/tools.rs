@@ -899,6 +899,8 @@ pub fn placeable_info(ui: &mut egui::Ui, sim: &mut Sim, what: Placeable) {
         Placeable::Dock(_) => {}
         Placeable::MetroStation => line += &format!(". An entrance on its plaza, the platform underground; join stations into lines with Transit, Metro lines (tunnel {:.0}/m). Lifts land value round it.", nd_sim::subway::TUNNEL_COST_PER_M),
         Placeable::ParkingLot(s) => line += &format!(": it fills the plot it is put on, about {:.0} m² a space{}, priced by the plot's area; one next to the city's own lot joins it. Run by the city: drivers pay {:.1} a visit to the treasury (set the fee in the inspector or with the API).", if s.surface() { nd_sim::enforcement::SURFACE_M2_PER_SPACE } else { nd_sim::enforcement::DECK_M2_PER_SPACE }, if s.surface() { "" } else { " on each of its decks" }, s.default_price()),
+        // [bike-parking]
+        Placeable::BikePark(s) => line += &format!(": racks fill the plot it is put on (about {} bikes on {:.0} m²){}. Free to use: cyclists lock up here when the racks and loops at the door are full, and bike and ride to the stops nearby. {:.0} a day upkeep.", s.capacity_for(s.min_area() * 3.0), s.min_area() * 3.0, if s.covered() { ", under a roof" } else { "" }, s.upkeep_per_day()),
         // [tolls]
         Placeable::Toll(s) => {
             line += &format!(

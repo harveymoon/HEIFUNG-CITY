@@ -672,7 +672,12 @@ pub(super) fn sync_near_people(
         let k = &l.key.base;
         if k.ride {
             // A turn of the cranks carries a city bike about 4 m.
-            l.phase = (l.phase + (moved / 4.0).min(1.6 * dt)).fract();
+            // [bike-parking] Backwards round: the rig's crank angle runs
+            // anticlockwise seen from the left (+x ahead, +y up), front to
+            // top, which is back-pedalling (Harvey 2026-11-26: "all
+            // high-res bikers are moving their legs backwards"). Pedalling
+            // forward is top to front to bottom: the angle falls.
+            l.phase = (l.phase - (moved / 4.0).min(1.6 * dt)).rem_euclid(1.0);
             l.amp = 0.0;
         } else if k.sit != 0 {
             l.amp = 0.0;

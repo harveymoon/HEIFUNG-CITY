@@ -71,6 +71,9 @@ pub enum ModePlan {
     /// [cable] A cable car ride on one line, walking to `stop` (the
     /// station's entrance).
     Cable { line: crate::cable::CableLineId, board: crate::cable::CableStationId, alight: crate::cable::CableStationId, stop: Vec2 },
+    /// [bike-parking] Bike and ride: ride to `stop`, lock the bike at its
+    /// rack and take `leg` from there; the bike waits for the way back.
+    ParkRide { stop: Vec2, leg: TransitLeg },
 }
 
 /// One way to make a trip and what it would cost the traveller, in

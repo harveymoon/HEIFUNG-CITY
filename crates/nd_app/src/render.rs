@@ -171,6 +171,8 @@ mod car_paint;
 /// [r5-drive] The player's car in Drive mode.
 mod drive_car;
 mod parked;
+// [bike-parking] Racks, loops and parked bikes.
+mod bike_racks;
 /// [r18-ferries] Lorries in a terminal's lanes for the car ferry.
 mod ferry_lanes;
 mod overlays;
@@ -198,6 +200,7 @@ use self::reset::*;
 use self::citizens::*;
 pub(crate) use self::vehicles::*;
 use self::parked::*;
+use self::bike_racks::*;
 pub(crate) use self::overlays::*;
 use self::trains::*;
 use self::landscape::*;
@@ -582,6 +585,8 @@ impl Plugin for RenderPlugin {
         // [r18-detail] The road vehicles' near wheels turn.
         app.init_resource::<vehicles::WheelRender>().add_systems(Update, vehicles::roll_wheels.after(sync_cars).in_set(SimSet::Sync));
         app.init_resource::<ParkedRender>().add_systems(Update, sync_parked_cars.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
+        // [bike-parking] Bikes at their racks and loops.
+        app.init_resource::<BikeRackRender>().add_systems(Update, sync_bike_racks.in_set(SimSet::Sync));
         // [r18-ferries] Lorries waiting in the lanes for the car ferry.
         app.init_resource::<ferry_lanes::FerryLaneRender>().add_systems(Update, ferry_lanes::sync_ferry_lanes.after(sync_cars).before(lift_movers).in_set(SimSet::Sync));
         // [taxis] Cabs standing in yards, at ranks and kerbs.

@@ -42,7 +42,7 @@ pub fn station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     platform(g, c, rng, poly_center(&hall));
-    // Forecourt: taxi rank, bike racks, bins, bollards, a lamp.
+    // Forecourt: taxi rank, bins, bollards, a lamp.
     let gate = c.front_face(&offset_poly(&c.lot_poly, 0.3));
     for s in [-1.0f32, 1.0] {
         let p = gate.at(s * gate.len * 0.3, -4.0);
@@ -51,12 +51,8 @@ pub fn station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             vehicle(g, f, pal, rng, p, 0.0, 0.0, Vehicle::Car, col);
         }
     }
-    for k in 0..4 {
-        let p = gate.at(-gate.len * 0.42 + k as f32 * 1.0, -2.0);
-        if c.inside_local(p) {
-            f.bx(g, Matte, p.x, 0.45, p.y, Vec3::new(0.05, 0.9, 0.8), mul(pal.steel, 0.8));
-        }
-    }
+    // [bike-parking] The bike racks are the city's (`render/bike_racks.rs`,
+    // live, with the bikes the sim parks there), not drawn into the mesh.
     bollards(g, c, &gate, 6, -1.0);
     lamp_post(g, f, gate.at(gate.len * 0.42, -1.6), 5.0, pal.lamp);
 }
