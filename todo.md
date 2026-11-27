@@ -330,6 +330,7 @@
 - [ ] 2026-11-27 [Harvey] Roads up mountains: the zig-zag offer never appears on his tall hill, the straight leg is refused (red) and Enter clears the plan. World::switchback only tries a fixed zig-zag (<=3 hairpin widths, <=16 legs). Full fix queued as r19-hills: grade-limited route search up any hill, tunnel alternative, never clear the plan on refusal, say why. (X also opened the building viewer while using the Road tool: fixed on main.)
 - [ ] 2026-11-27 [Harvey] The city's own buildings take time to build: "buildings we want also need to take time to build currently they just pop in." Civic structures work from the start by design today (construction None). Full feature queued as r19-civic (construction phase, build time by size and cost, no service until open, old saves keep built buildings).
 - [ ] 2026-11-27 [Harvey] Edit road heights per point, not per whole segment, so a two-leg connector between roads at different heights can have its middle point raised/lowered. Folded into r19-hills (item 6).
+- [ ] 2026-11-27 [Harvey] Realism pass: "much of the game still feels blocky and weird closeup. textures look repetitive and weird." Queued with the r19 photographer (r19-photo): close-up survey, top offenders, texture variation, near-LOD detail, stairways off elevated walkways, tour PDF.
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
