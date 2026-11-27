@@ -32,6 +32,20 @@ pub const TOOL_HINTS: [(Tool, &str); 9] = [
 /// [r19-ui] The Inspect tool's line under the toolbar (the full text is its hover).
 pub const INSPECT_SHORT: &str = "Click a person, vehicle, building or road to see it; hover a parcel for a quick read-out. Hover here for more.";
 
+/// [r19-ui2] (UI-19) The other tools' one line under the toolbar, as Inspect's
+/// (the full `TOOL_HINTS` text is its hover and the tool button's).
+pub const TOOL_SHORT: [(Tool, &str); 4] = [
+    (Tool::Road, "Click points to draw a road; Enter or right-click adds it, Backspace undoes a point. Hover here for more."),
+    (Tool::Bulldoze, "Click a road piece or a zone to mark it for removal, or a city building to bulldoze it now. Hover here for more."),
+    (Tool::Buildings, "Pick an item in the Build window, then click a lot or unzoned ground by a road. Hover here for more."),
+    (Tool::Transit, "Click streets to add stops in order; drag a stop to move it, right-click removes it, Enter ends. Hover here for more."),
+];
+
+/// The one-line hint of `tool` (its full hint when it has no short one).
+pub fn tool_short(tool: Tool) -> &'static str {
+    TOOL_SHORT.iter().find(|(t, _)| *t == tool).map_or_else(|| tool_hint(tool), |(_, h)| h)
+}
+
 pub fn tool_hint(tool: Tool) -> &'static str {
     TOOL_HINTS.iter().find(|(t, _)| *t == tool).map_or("", |(_, h)| h)
 }

@@ -40,7 +40,7 @@ fn bulldoze(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState) {
         }
     });
     if !tools.cleanup {
-        hint(ui, help::tool_hint(Tool::Bulldoze));
+        short_hint(ui, Tool::Bulldoze);
         return;
     }
     ui.add(egui::Slider::new(&mut tools.cleanup_radius, nd_sim::world::CLEANUP_MIN_RADIUS..=nd_sim::world::CLEANUP_MAX_RADIUS).step_by(5.0).suffix(" m").text("radius"));
@@ -208,7 +208,7 @@ fn road(ui: &mut egui::Ui, tools: &mut ToolState) {
         RoadKind::Rail => hint(ui, help::ROAD_RAIL),
         RoadKind::Street => {}
     }
-    hint(ui, help::tool_hint(Tool::Road));
+    short_hint(ui, Tool::Road);
 }
 
 /// [w1-roads] The lanes forward and back, each 0 to 4 (one at least):
@@ -555,7 +555,7 @@ fn transit(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState) {
                 }
             }
             if !(lines_open && tools.line_edit.is_some()) {
-                hint(ui, help::tool_hint(Tool::Transit));
+                short_hint(ui, Tool::Transit);
             }
             let ids: Vec<nd_sim::RouteId> = sim.world.transit.routes.keys().collect();
             let mut remove: Option<nd_sim::RouteId> = None;
@@ -737,7 +737,7 @@ fn buildings(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState) {
         let s = &sim.world.services.stats;
         hint(ui, &format!("Coverage of homes: police {:.0}% · fire {:.0}% · health {:.0}% · schools {:.0}% · {} incidents today · avg response {:.0} min · {}/{} units out · {} fires burning", s.coverage[0] * 100.0, s.coverage[1] * 100.0, s.coverage[2] * 100.0, s.coverage[3] * 100.0, s.incidents_today.iter().sum::<u32>(), s.avg_response(), s.units_busy, s.units, s.fires_burning));
     }
-    hint(ui, help::tool_hint(Tool::Buildings));
+    short_hint(ui, Tool::Buildings);
 }
 
 /// [grid-weather] The wind or sun a plant of `k` would get at `p`: the site
@@ -945,4 +945,10 @@ pub fn preset_hint(label: &str) -> &'static str {
 pub fn warn_if(cond: bool, text: String) -> egui::RichText {
     let t = egui::RichText::new(text);
     if cond { t.color(WARN) } else { t }
+}
+
+/// [r19-ui2] (UI-19) A tool's one-line hint, the full how-to on hover (as
+/// the Inspect tool's).
+fn short_hint(ui: &mut egui::Ui, tool: Tool) {
+    ui.label(egui::RichText::new(help::tool_short(tool)).small().weak()).on_hover_text(help::tool_hint(tool));
 }
