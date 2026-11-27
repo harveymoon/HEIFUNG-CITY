@@ -773,7 +773,8 @@ fn apply(p: &mut UiCtx, act: Option<Act>) {
             let r = w.add_bus_route();
             crate::tools::line_edit::start_new(p.tools, r);
         }
-        Act::Suggest(k) => match w.suggest_bus_line(k).map(|s| (s.commutes, s.metres)).ok_or_else(|| "No busy commute is left without a bus or metro.".to_string()).and_then(|x| w.build_suggested_line(k).map(|r| (r, x))) {
+        // [r19-fix3] (RA1) Worked out once, then built from.
+        Act::Suggest(k) => match w.suggest_bus_line(k).ok_or_else(|| "No busy commute is left without a bus or metro.".to_string()).and_then(|s| w.build_line_from(&s).map(|r| (r, (s.commutes, s.metres)))) {
             Ok((r, (commutes, metres))) => {
                 crate::tools::line_edit::start(p.tools, r);
                 p.flags.message = format!("Suggested: {} ({:.1} km, about {commutes} commutes a day with no transit now). Edit it, or delete it if it is not for you.", w.transit.routes[r].name, metres / 1000.0);
