@@ -612,3 +612,30 @@ fn a_freighter_waits_at_anchor_while_the_quay_is_full() {
     assert!(docked, "it berths once the quay has room");
     assert!(!w.ports.anchored.contains_key(&sid));
 }
+
+/// [r19-fix4] (NR1, night review 2026-11-27) The crane's hold for room
+/// runs per call, not per box: on a quay that never clears, a deck of 14
+/// imports waits out one 6 h hold and then lands the rest, instead of
+/// waiting 6 h before every box (3.5 days alongside, blocking the berth).
+#[test]
+fn the_crane_hold_runs_per_call_not_per_box() {
+    use crate::ports::{crane_hold_step, CRANE_HOLD_MAX_MINUTES};
+    let mut held = None;
+    let mut tick = 0u64;
+    let mut landed = 0;
+    while landed < 14 && tick < 10 * 24 * 60 {
+        let (hold, keep) = crane_hold_step(held, false, tick);
+        held = keep;
+        if !hold {
+            landed += 1;
+        }
+        tick += 1;
+    }
+    assert_eq!(landed, 14);
+    assert!(tick <= CRANE_HOLD_MAX_MINUTES + 14, "all 14 boxes landed after {tick} minutes");
+    // A box landed on room restarts the clock for the next hold.
+    let (hold, keep) = crane_hold_step(held, true, tick);
+    assert!(!hold && keep.is_none());
+    let (hold, keep) = crane_hold_step(None, false, tick + 5);
+    assert!(hold && keep == Some(tick + 5));
+}
