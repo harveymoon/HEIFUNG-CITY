@@ -35,13 +35,16 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
                     // `place_rail_facility` sets the link; should a sim change
                     // ever leave it off, say so rather than panic mid-click.
                     let link = sim.world.buildings.get(id).and_then(|b| b.rail.as_ref()).map(|l| (l.rail_connected, l.road_connected));
-                    match link {
+                    let note = match link {
                         Some((true, true)) => format!("{} placed and connected. Trains call from the next headway.", kind.label()),
                         Some((true, false)) => format!("{} placed on the track; trains call. Not connected to the road network yet: draw a road to the marked end.", kind.label()),
                         Some((false, true)) => format!("{} placed by the street. Lay track onto its rail stub and it opens.", kind.label()),
                         Some((false, false)) => format!("{} placed. Lay track to its rail stub and a road to its street stub.", kind.label()),
                         None => format!("{} placed, but it reports no rail link; select it to check.", kind.label()),
-                    }
+                    };
+                    // [r19-qa2] A building site first ([r19-civic]); and one
+                    // whose street is cut off waits for its builders.
+                    super::buildings::site_note(&sim.world, id, note)
                 }
                 Err(e) => format!("Cannot build: {e}."),
             };
