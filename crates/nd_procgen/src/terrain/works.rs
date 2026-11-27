@@ -166,6 +166,7 @@ pub fn viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f32
     // rather than two slabs whose rails cross.
     path_viaducts(world, g, concrete, steel);
     street_viaducts(world, g, concrete, steel);
+    let in_park = parks_at(world);
     for p in &world.pillars {
         // The deck over it: the raised way it carries, nearest first.
         let deck = roads
@@ -182,7 +183,36 @@ pub fn viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f32
         let top = world.road_height(sid, t) - 1.2;
         let foot = world.ground_height(p.at);
         pillar_column(g, p.at, p.dir, top, foot, p.half_width, concrete);
+        if top - foot >= 1.0 && in_park(p.at) {
+            park_footing(g, p.at, p.dir.y.atan2(p.dir.x), (p.half_width * 0.35).clamp(1.2, 3.0), foot, concrete);
+        }
     }
+}
+
+/// [r19-polish] (NF7) Whether a point lies on a park's lot: a column
+/// standing there gets a paved footing (`park_footing`) instead of rising
+/// bare out of the lawn. Lots binned by their bounds once per call.
+fn parks_at(world: &World) -> impl Fn(Vec2) -> bool + '_ {
+    let parks: Vec<(Vec2, Vec2, &[Vec2])> = world
+        .lots
+        .iter()
+        .filter(|(_, l)| l.park.is_some() && l.polygon.len() >= 3)
+        .map(|(_, l)| {
+            let (lo, hi) = nd_sim::geom::bounds(&l.polygon);
+            (lo, hi, l.polygon.as_slice())
+        })
+        .collect();
+    move |p: Vec2| parks.iter().any(|(lo, hi, poly)| p.x >= lo.x && p.y >= lo.y && p.x <= hi.x && p.y <= hi.y && nd_sim::zoning::point_in_polygon(p, poly))
+}
+
+/// [r19-polish] (NF7) A square of paving round a column's foot where it
+/// stands in a park, with a low concrete kerb: the walkway's square piers
+/// rose bare out of the lawn ("stuff under the footbridge").
+fn park_footing(g: &mut Geometry, at: Vec2, yaw: f32, w: f32, foot: f32, concrete: [f32; 3]) {
+    use glam::Vec3;
+    let (along, across) = (1.6 + 2.4, w + 2.4);
+    g.part(Surface::Paving).boxed(Vec3::new(at.x, foot + 0.05, at.y), Vec3::new(along, 0.18, across), yaw, rgba(mul(concrete, 1.08)));
+    g.part(Surface::Concrete).boxed(Vec3::new(at.x, foot + 0.04, at.y), Vec3::new(along + 0.3, 0.16, across + 0.3), yaw, rgba(mul(concrete, 0.72)));
 }
 
 /// The deck's half width for a raised street or highway piece: a street's
@@ -217,6 +247,7 @@ fn street_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [
         (raised(next) && (street_deck_half_width(a) - street_deck_half_width(b)).abs() < 0.05).then_some(next)
     };
     let mut done: std::collections::HashSet<SegmentId> = std::collections::HashSet::new();
+    let in_park = parks_at(world);
     let pieces: Vec<SegmentId> = roads.alive_segments().filter(|(s, _)| raised(*s)).map(|(s, _)| s).collect();
     for &first in &pieces {
         if done.contains(&first) {
@@ -268,7 +299,7 @@ fn street_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [
             let planned = roads.node(sg.a).level.max(roads.node(sg.b).level) >= nd_sim::roads::VIADUCT_LEVEL && !world.pillars.is_empty();
             if !planned {
                 let (a, b) = roads.segment_points(s);
-                columns_under(g, a, b, z_of(sg.a), z_of(sg.b), hw, &|p| world.ground_height(p), concrete);
+                columns_under(g, a, b, z_of(sg.a), z_of(sg.b), hw, &|p| world.ground_height(p), &in_park, concrete);
             }
         }
     }
@@ -295,6 +326,7 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f3
     let through = |n: NodeId| -> Vec<SegmentId> { roads.node(n).segments.iter().copied().filter(|&s| raised_path(s) && long(s)).collect() };
     let z_of = |n: NodeId| world.road_z.get(n.0 as usize).copied().unwrap_or(0.0);
     let mut done: std::collections::HashSet<SegmentId> = std::collections::HashSet::new();
+    let in_park = parks_at(world);
     let pieces: Vec<SegmentId> = roads.alive_segments().filter(|(s, _)| raised_path(*s)).map(|(s, _)| s).collect();
     for &first in &pieces {
         if done.contains(&first) {
@@ -386,7 +418,7 @@ fn path_viaducts(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f3
             // Columns as `viaduct_span` stands them, piece by piece.
             for w in pts.windows(2).zip(zs.windows(2)) {
                 let ((a, b), (za, zb)) = ((w.0[0], w.0[1]), (w.1[0], w.1[1]));
-                columns_under(g, a, b, za, zb, hw, &|p| world.ground_height(p), concrete);
+                columns_under(g, a, b, za, zb, hw, &|p| world.ground_height(p), &in_park, concrete);
             }
         }
     }
@@ -484,7 +516,7 @@ fn deck_run(g: &mut Geometry, pts: &[Vec2], zs: &[f32], closed: bool, hw: f32, s
 /// Columns under a deck from `a` to `b` where it stands clear of the
 /// ground, about every 24 m (as `viaduct_span` does).
 #[allow(clippy::too_many_arguments)]
-fn columns_under(g: &mut Geometry, a: Vec2, b: Vec2, za: f32, zb: f32, hw: f32, ground: &dyn Fn(Vec2) -> f32, concrete: [f32; 3]) {
+fn columns_under(g: &mut Geometry, a: Vec2, b: Vec2, za: f32, zb: f32, hw: f32, ground: &dyn Fn(Vec2) -> f32, park: &dyn Fn(Vec2) -> bool, concrete: [f32; 3]) {
     use glam::Vec3;
     let len = a.distance(b);
     if len < 0.3 {
@@ -504,6 +536,9 @@ fn columns_under(g: &mut Geometry, a: Vec2, b: Vec2, za: f32, zb: f32, hw: f32, 
         let w = (hw * 0.35).clamp(1.2, 3.0);
         g.part(Surface::Concrete).boxed(Vec3::new(p.x, (top + foot) * 0.5, p.y), Vec3::new(1.6, top - foot, w), yaw, rgba(mul(concrete, 0.8)));
         g.part(Surface::Concrete).boxed(Vec3::new(p.x, top - 0.35, p.y), Vec3::new(1.9, 0.7, hw * 1.7), yaw, rgba(mul(concrete, 0.85)));
+        if park(p) {
+            park_footing(g, p, yaw, w, foot, concrete);
+        }
     }
 }
 
