@@ -985,6 +985,8 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("curved", ""),
         ("show_routes", ""),
         ("route", "id"),
+        ("build_search", "text: [r19-buildsearch] the Build window's search (name, kind or use, word starts, any case), typed into its box (the window opens); reply build_search {query, hits: [{label, category, group, score, building, one_per_city_taken}], picked}, best first"),
+        ("pick", "bool, with build_search: pick the best match as Enter does (that item's tool and preset)"),
     ] },
     Cmd { name: "camera", aliases: &[], effect: View, run: camera::camera, help: &[
         ("look_at", "[x,y]"),

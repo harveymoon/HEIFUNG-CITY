@@ -15,7 +15,7 @@ use crate::tools::{Selection, ToolState};
 /// Who they are, what they are doing and where they are going, their means
 /// and their current thought: the block both the inspector and the person
 /// pane open with.
-fn citizen_summary(ui: &mut egui::Ui, w: &World, c: &Citizen) {
+fn citizen_summary(ui: &mut egui::Ui, w: &World, id: nd_sim::CitizenId, c: &Citizen) {
     let name_of = |b: Option<nd_sim::BuildingId>| b.and_then(|b| w.buildings.get(b)).map(|b| b.name.as_str());
     let home = name_of(c.home).unwrap_or("none");
     let work = name_of(c.work).unwrap_or("unemployed");
@@ -69,6 +69,10 @@ fn citizen_summary(ui: &mut egui::Ui, w: &World, c: &Citizen) {
         if c.owns_car { "owns a car" } else { "no car" },
         if c.owns_bike { "owns a bike" } else { "no bike" }
     ));
+    // [bike-parking] Where the bike is.
+    if let Some(at) = w.bike_whereabouts(id) {
+        ui.label(egui::RichText::new(format!("bike: {at}")).small());
+    }
     ui.add_space(4.0);
     ui.label(egui::RichText::new(format!("“{}”", c.thought)).italics().color(egui::Color32::from_rgb(220, 190, 140)));
 }
@@ -236,7 +240,7 @@ pub fn pane(ctx: &egui::Context, sim: &mut Sim, tools: &mut ToolState, selection
             if let Some(b) = activity_heading(ui, w, id) {
                 go_to = Some(b);
             }
-            citizen_summary(ui, w, &w.citizens[id]);
+            citizen_summary(ui, w, id, &w.citizens[id]);
             super::estate::citizen_line(ui, w, id);
             // [ledger] The household's purse and their own pocket.
             if let Some(h) = w.citizens[id].household.filter(|h| w.households.contains_key(*h)) {

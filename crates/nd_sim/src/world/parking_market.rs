@@ -92,9 +92,9 @@ impl World {
         let buildings = &self.buildings;
         self.vehicles.market.serves.retain(|p, o| buildings.get(*p).is_some_and(|x| x.is_parking()) && buildings.contains_key(*o));
         self.vehicles.market.missed_at.retain(|b, _| buildings.contains_key(*b));
-        self.buy_back_lots();
+        crate::prof!("pm.back_lots", self.buy_back_lots());
         self.vehicles.market.light = None;
-        self.refresh_car_light();
+        crate::prof!("pm.car_light", self.refresh_car_light());
     }
 
     /// [r18-parking] Buildings whose visitors, staff or residents keep
@@ -131,9 +131,12 @@ impl World {
         let mut cands: Vec<(bool, bool, f32, LotId)> = self
             .lots
             .iter()
-            .filter(|(id, l)| self.plot_for_car_park(bid, l.building) && !matches!(l.land_use, LandUse::Park | LandUse::Civic) && self.site_clear(*id, SiteRule::ANY) && !self.under_a_deck(*id))
+            // [r19-midnight] The cheap tests first (near, big enough,
+            // touching), the costly ones only for those: 16 looks a night
+            // over every lot were ~110 ms of Harvey's day-82 midnight.
             .filter(|(_, l)| l.center.distance(home.center) < 150.0 && l.area() >= BACK_LOT_MIN_AREA)
             .filter(|(_, l)| ours.iter().any(|m| crate::estate::lots_touch(m, l)))
+            .filter(|(id, l)| self.plot_for_car_park(bid, l.building) && !matches!(l.land_use, LandUse::Park | LandUse::Civic) && self.site_clear(*id, SiteRule::ANY) && !self.under_a_deck(*id))
             // A plot behind only with a way for an alley to it.
             .filter(|(id, l)| !l.landlocked || self.alley_way(bid, *id).is_some())
             .map(|(id, l)| (l.building.is_some(), !l.landlocked, -l.area(), id))
@@ -196,7 +199,7 @@ impl World {
             return None;
         }
         budget.looks = budget.looks.saturating_sub(1);
-        let mut lot_id = self.back_lot_for(bid)?;
+        let mut lot_id = crate::prof!("pm.back_lot_for", self.back_lot_for(bid))?;
         if crate::parking_layout::surface_capacity(&self.lots[lot_id]) < 4 {
             return None;
         }
@@ -469,53 +472,50 @@ impl World {
         let edge = (0..poly.len()).map(|i| crate::geom::project_on_segment(back, poly[i], poly[(i + 1) % poly.len()]).1).min_by(|a, b| a.distance(back).total_cmp(&b.distance(back))).unwrap_or(back);
         let entry = edge + (to - edge).normalize_or_zero() * ALLEY_INTO_PLOT.min(edge.distance(to));
         let pts = if back.distance(entry) > 6.0 { vec![start, back, entry] } else { vec![start, entry] };
-        // A trial first, on a copy of the city: a new street re-cuts the
-        // plots along both its sides, and an alley that would take anyone
-        // else's building (or set the owner rebuilding) is not cut. On
-        // Harvey's save the first alleys pulled whole blocks down.
+        // A trial first: a new street re-cuts the plots along both its
+        // sides, and an alley that would take anyone else's building (or
+        // set the owner rebuilding) is not cut. On Harvey's save the first
+        // alleys pulled whole blocks down.
+        // [r19-midnight] The trial runs on the city itself, kept aside first
+        // (an exact copy, on four threads) and put back after: the plot next
+        // door cleared and the alley laid only as far as the lots and
+        // buildings (`add_road_unchecked`, trial). It used to be a whole copy
+        // of the city with the alley laid in full on it (`add_road`: the
+        // project check's own copy and trial rebuild, then the rebuild, the
+        // ground, the walks, the lanes), then the same again for real: ~2.3 s
+        // of a 2.6 s midnight on Harvey's day-82 city. The check is the
+        // project check's own (a structure of the city's taken is a building
+        // lost; a column with no room is a gap on the alley), so a refused
+        // alley leaves the city exactly as before, and a cut one is built
+        // just as before.
         let next_door = match way {
             AlleyWay::NextDoor(n) => self.lots[n].building,
             AlleyWay::Own(..) => None,
         };
-        let takes_others = {
-            let mut t = self.clone();
-            t.project = None;
-            // [r19-fix4] (NR7) The trial clears the plot next door just as
-            // the real alley does (packed, bought out, tagged), so it tells
-            // truly whether the alley will build.
-            if let (AlleyWay::NextDoor(n), Some(old)) = (way, next_door) {
-                t.pack_business(old, "");
-                t.buy_out(old, n, None, "");
-                t.tag_demolition(old, crate::buildings::DemolitionReason::CityTakeover);
-            }
-            t.vehicles.market.keep_through_works.insert(owner);
-            t.add_road(&pts, 1, 1);
-            let lost: Vec<BuildingId> = self.buildings.iter().filter(|(id, b)| Some(*id) != next_door && b.demolition.is_none() && b.construction.is_none()).filter(|(id, _)| t.buildings.get(*id).is_none_or(|x| x.demolition.is_some() || x.construction.is_some())).map(|(id, _)| id).collect();
-            // And the plot, re-cut along the alley, must still hold a car
-            // park (else the alley would lead to nothing).
-            !lost.is_empty() || t.recut_car_park_lot(to).is_none_or(|l| crate::parking_layout::surface_capacity(&t.lots[l]) < 4)
-        };
+        let before = crate::prof!("alley.keep", self.exact_copy());
+        self.clear_for_alley(owner, way);
+        self.vehicles.market.keep_through_works.insert(owner);
+        crate::prof!("alley.trial", self.add_road_unchecked(&pts, 1, 1, true));
+        let gap = self.pillar_gaps.iter().any(|g| Self::gap_touches(g, &[&pts[..]]) && !before.pillar_gaps.iter().any(|o| o.a.distance(g.a) < 3.0 && o.b.distance(g.b) < 3.0));
+        let lost = gap || before.buildings.iter().filter(|(id, b)| Some(*id) != next_door && b.demolition.is_none() && b.construction.is_none()).any(|(id, _)| self.buildings.get(id).is_none_or(|x| x.demolition.is_some() || x.construction.is_some()));
+        // And the plot, re-cut along the alley, must still hold a car park
+        // (else the alley would lead to nothing).
+        let takes_others = lost || self.recut_car_park_lot(to).is_none_or(|l| crate::parking_layout::surface_capacity(&self.lots[l]) < 4);
+        let tried = std::mem::replace(self, before);
+        drop_elsewhere(tried);
         if takes_others {
             self.vehicles.market.stats.alleys_refused_total += 1;
             return false;
         }
-        // The plot next door: bought, and what stood there pulled down.
         // [r19-fix4] (NR7) Paid for only once the alley is built (below):
         // the road needs the plot clear first, but an owner whose alley
         // does not build pays nothing (the trial, run the same way, makes
         // that all but never happen).
         let cost = self.alley_cost(way);
-        if let AlleyWay::NextDoor(n) = way {
-            if let Some(old) = self.lots[n].building {
-                let name = self.buildings[owner].name.clone();
-                self.pack_business(old, &format!("{name}'s new alley"));
-                self.buy_out(old, n, None, &format!("Sold up to {name}: they wanted the plot for an alley to their car park."));
-                self.tag_demolition(old, crate::buildings::DemolitionReason::CityTakeover);
-            }
-        }
+        self.clear_for_alley(owner, way);
         let segs_before = self.roads.alive_segments().count();
         self.vehicles.market.keep_through_works.insert(owner);
-        let gid = self.add_road(&pts, 1, 1);
+        let gid = crate::prof!("alley.build", self.add_road_unchecked(&pts, 1, 1, false));
         self.vehicles.market.keep_through_works.clear();
         // Built: there are more ways than before.
         let built = self.roads.alive_segments().count() > segs_before;
@@ -528,6 +528,27 @@ impl World {
         }
         built && self.buildings.contains_key(owner)
     }
+
+    /// [r18-parking] The plot next door an alley runs over: bought, and what
+    /// stood there pulled down (`cut_alley`, its trial the same).
+    fn clear_for_alley(&mut self, owner: BuildingId, way: AlleyWay) {
+        if let AlleyWay::NextDoor(n) = way {
+            if let Some(old) = self.lots[n].building {
+                let name = self.buildings[owner].name.clone();
+                self.pack_business(old, &format!("{name}'s new alley"));
+                self.buy_out(old, n, None, &format!("Sold up to {name}: they wanted the plot for an alley to their car park."));
+                self.tag_demolition(old, crate::buildings::DemolitionReason::CityTakeover);
+            }
+        }
+    }
+}
+
+/// [r19-midnight] Let a whole city copy go on a thread of its own (freeing
+/// one is ~100 ms on Harvey's city); here if no thread can start. Freeing
+/// memory changes nothing the sim reads, so this stays deterministic.
+fn drop_elsewhere(w: World) {
+    // On failure the closure, and the world in it, is dropped right here.
+    let _ = std::thread::Builder::new().name("nd-drop-world".into()).spawn(move || drop(w));
 }
 
 /// [r19-fix4] (NR3) What a night's back-lot buying may still spend:

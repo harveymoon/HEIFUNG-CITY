@@ -4,6 +4,10 @@
 
 use super::*;
 
+/// [r19-midnight] What `lay_roads` gives: the network, and the raised ways
+/// (key, built polyline, levels, deck half width).
+pub(in crate::world) type LaidRoads = (RoadNetwork, Vec<(u64, Vec<Vec2>, Vec<f32>, f32)>);
+
 impl World {
     /// [interchange] Rebuild roads, lots and lanes from the master plan as
     /// implementing does, with nothing changed in the plan: the network is
@@ -23,11 +27,20 @@ impl World {
     /// known by then, and the ground, lanes, walks and coverage after it
     /// were most of its cost.
     pub(in crate::world) fn rebuild_from_master_with(&mut self, trial: bool) {
+        self.rebuild_from_master_laid(trial, None);
+    }
+
+    /// [r19-midnight] `rebuild_from_master_with`, with the roads already
+    /// laid from this very plan (`lay_roads(&self.master)`) when given.
+    pub(in crate::world) fn rebuild_from_master_laid(&mut self, trial: bool, laid: Option<LaidRoads>) {
         crate::prof_scope!("rebuild");
         crate::prof!("rb.plan_changed", self.plan_changed());
 
         // Roads.
-        let (mut roads, raised) = self.lay_roads(&self.master);
+        let (mut roads, raised) = match laid {
+            Some(l) => l,
+            None => crate::prof!("rb.lay_roads", self.lay_roads(&self.master)),
+        };
         // A zoning edit, or a facility fused onto what is there, gives back
         // exactly the roads that are built. Then the network, its ids and
         // everything hanging off them (lanes, vehicles, trains, bus stops,
@@ -341,7 +354,7 @@ impl World {
         if same_layout(&self.roads, &roads) {
             return false;
         }
-        self.rebuild_from_master();
+        self.rebuild_on_load();
         // The player's crossing upgrades (footbridges, buttons) are kept by
         // the crossing's middle: one whose crossing moved with the street's
         // nodes (a stub's crosswalk is set back from the junction now) goes
@@ -350,6 +363,23 @@ impl World {
             self.build_walk_graph();
         }
         true
+    }
+
+    /// [r19-compat] The rebuild a load makes (`relay_roads_after_load`):
+    /// the player's roads laid again by today's rules, at no cost. The
+    /// save's bridges were paid for when they were built; deck the relay
+    /// lays a little longer (an abutment moved, a piece split differently)
+    /// is not new work, and was charged before (Harvey's day-9 and day-16
+    /// saves of city 1a18056a832 lost $3,173 on every load, his day-75
+    /// city $2,727). The deck as laid now is the deck paid for.
+    pub(in crate::world) fn rebuild_on_load(&mut self) {
+        self.bridge_metres = f32::INFINITY;
+        self.rebuild_from_master();
+        // `charge_bridges` sets it to the deck laid; a rebuild that left
+        // before it (nothing to lay) must not leave it unbounded.
+        if !self.bridge_metres.is_finite() {
+            self.bridge_metres = self.bridge_metres_now();
+        }
     }
 
     /// [r4-crossings] Crossing rules that match no crossing now
@@ -393,7 +423,7 @@ impl World {
         moved
     }
 
-    pub(in crate::world) fn lay_roads(&self, plan: &Plan) -> (RoadNetwork, Vec<(u64, Vec<Vec2>, Vec<f32>, f32)>) {
+    pub(in crate::world) fn lay_roads(&self, plan: &Plan) -> LaidRoads {
         let mut roads = RoadNetwork::default();
         // Roundabouts cut the roads entering them and join them to their
         // rings; the rings go down first so the arms snap onto them.

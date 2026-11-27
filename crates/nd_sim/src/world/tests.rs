@@ -166,6 +166,8 @@ fn bike_owners_cycle_long_trips_and_motion_is_tracked() {
         cz.activity = Activity::Idle;
         cz.pos = Vec2::new(-150.0, 10.0);
     }
+    // [bike-parking] The bike is with them (not left at home).
+    w.vehicles.bikes.take(c, w.clock.tick);
     let far = w.buildings.iter().map(|(id, b)| (id, w.lots[b.lot].center)).max_by(|a, b| a.1.x.total_cmp(&b.1.x)).unwrap().0;
     w.travel_to(c, Some(far), Purpose::Work);
     assert_eq!(w.citizens[c].mode, TravelMode::Bike);
@@ -3001,4 +3003,43 @@ fn the_per_system_random_streams_survive_a_save() {
     }
     let mut c = World::from_ron(&out).expect("a save without the streams loads");
     let _ = c.srng().random::<u64>();
+}
+
+/// [r19-qa2] A station whose street stub cannot be laid (it would run
+/// over one of the city's own structures) is refused with that reason,
+/// and its price goes back (it was kept: "the facility lost its lot",
+/// 25,000 gone on Harvey's save).
+#[test]
+fn refused_station_stub_costs_nothing_and_says_why() {
+    use crate::rail::RailFacility;
+    let mut w = World::new(WorldConfig::test_town());
+    w.economy.treasury = 500_000.0;
+    // A street north of the trunk and an industrial strip down to just
+    // short of where a station's street stub would run (y = -438.4).
+    w.add_road(&[Vec2::new(-300.0, -405.0), Vec2::new(300.0, -405.0)], 1, 1);
+    w.add_zone(vec![Vec2::new(-80.0, -410.0), Vec2::new(80.0, -410.0), Vec2::new(80.0, -444.0), Vec2::new(-80.0, -444.0)], LandUse::Industrial);
+    // The lot reaching furthest south near x = 0, across the stub's line.
+    let lot = w
+        .lots
+        .iter()
+        .filter(|(_, l)| l.usable() && l.land_use == LandUse::Industrial && l.center.x.abs() < 40.0)
+        .min_by(|a, b| {
+            let low = |l: &crate::zoning::Lot| l.polygon.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+            low(a.1).total_cmp(&low(b.1))
+        })
+        .map(|(id, _)| id)
+        .expect("an industrial lot");
+    let reach = w.lots[lot].polygon.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+    assert!(reach < -440.0, "the lot reaches the stub's line: {reach}");
+    w.build_power(lot, crate::power::PowerPlantKind::Solar).expect("a solar farm on the strip");
+    let before = w.economy.treasury;
+    let facilities = w.facilities.len();
+    match w.place_rail_facility(RailFacility::Station, Vec2::new(0.0, -462.0)) {
+        Ok(_) => panic!("the station's street stub runs over the solar farm: it should be refused"),
+        Err(why) => {
+            assert!((w.economy.treasury - before).abs() < 0.5, "a refused station is not paid for ({} -> {}): {why}", before, w.economy.treasury);
+            assert_eq!(w.facilities.len(), facilities, "and leaves no facility behind");
+            assert!(!why.contains("lost its lot"), "the reason is said: {why}");
+        }
+    }
 }

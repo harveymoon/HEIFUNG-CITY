@@ -126,6 +126,8 @@ mod save;
 /// [saves] Compressed saves: reading either form.
 pub use save::{is_compressed, save_text, GZIP_MAGIC};
 mod tick;
+// [bike-parking] Where bikes are left.
+mod bike_parking;
 mod streams;
 use streams::Stream;
 mod floors_grid;
@@ -272,6 +274,8 @@ mod ramp_tests;
 mod ramp_draw_tests;
 #[cfg(test)]
 mod parking_tests;
+#[cfg(test)]
+mod bike_parking_tests;
 #[cfg(test)]
 mod parking_market_tests;
 #[cfg(test)]

@@ -474,6 +474,8 @@ pub fn style_extras<'a>(world: &'a World, id: BuildingId, neighbours: &'a [Neigh
         port: b.port,
         neighbours,
         rooftop_pad: world.air.has_rooftop(id),
+        // [bike-parking] a bike park the city placed
+        bike_park: world.vehicles.bikes.parks.get(&id).copied(),
         // [K34] a home built of real boxes; a depot whose boxes are real
         boxes_of: world.containers.homes.get(&id).filter(|h| h.done && !h.boxes.is_empty()).map(|_| (&world.containers, id, world.clock.day() as i64)),
         real_boxes: world.containers.live && world.box_depot(id).is_some(),
