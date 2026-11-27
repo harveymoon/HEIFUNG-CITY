@@ -158,6 +158,67 @@ impl MeshData {
         self.indices.is_empty()
     }
 
+    /// [r19-photo] Split every flat-lying triangle (all three corners
+    /// under `max_y`, facing up) into four at its edge midpoints until no
+    /// edge is longer than `max_edge`, every attribute interpolated. A
+    /// park's lawn, paths and paving are drawn on a flat datum and lifted
+    /// onto the ground vertex by vertex; a 30 m lawn triangle on a hillside
+    /// became one tilted plane, its middle floating over the slope or sunk
+    /// into it. Uprights (kerbs, posts, walls) are left alone.
+    pub fn subdivide_flat(&mut self, max_edge: f32, max_y: f32) {
+        let has_aux = !self.aux.is_empty();
+        if has_aux {
+            self.aux.resize(self.positions.len(), [0.0, 0.0]);
+        }
+        let tris: Vec<[u32; 3]> = self.indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
+        let mut out: Vec<u32> = Vec::with_capacity(self.indices.len());
+        let mut stack: Vec<[u32; 3]> = Vec::new();
+        for t in tris {
+            stack.push(t);
+            while let Some(t) = stack.pop() {
+                let p = t.map(|i| Vec3::from(self.positions[i as usize]));
+                let flat = p.iter().all(|q| q.y < max_y) && self.normals.get(t[0] as usize).is_some_and(|n| n[1] > 0.9);
+                let long = (0..3).map(|k| p[k].distance(p[(k + 1) % 3])).fold(0.0f32, f32::max);
+                if !flat || long <= max_edge || self.positions.len() > 4_000_000 {
+                    out.extend_from_slice(&t);
+                    continue;
+                }
+                let m = [self.midpoint(t[0], t[1], has_aux), self.midpoint(t[1], t[2], has_aux), self.midpoint(t[2], t[0], has_aux)];
+                stack.push([t[0], m[0], m[2]]);
+                stack.push([m[0], t[1], m[1]]);
+                stack.push([m[2], m[1], t[2]]);
+                stack.push([m[0], m[1], m[2]]);
+            }
+        }
+        self.indices = out;
+    }
+
+    /// A new vertex halfway between `a` and `b`.
+    fn midpoint(&mut self, a: u32, b: u32, aux: bool) -> u32 {
+        let (a, b) = (a as usize, b as usize);
+        let mix3 = |x: [f32; 3], y: [f32; 3]| [(x[0] + y[0]) * 0.5, (x[1] + y[1]) * 0.5, (x[2] + y[2]) * 0.5];
+        let mix4 = |x: [f32; 4], y: [f32; 4]| [(x[0] + y[0]) * 0.5, (x[1] + y[1]) * 0.5, (x[2] + y[2]) * 0.5, (x[3] + y[3]) * 0.5];
+        let mix2 = |x: [f32; 2], y: [f32; 2]| [(x[0] + y[0]) * 0.5, (x[1] + y[1]) * 0.5];
+        let i = self.positions.len() as u32;
+        self.positions.push(mix3(self.positions[a], self.positions[b]));
+        if self.normals.len() > b.max(a) {
+            self.normals.push(self.normals[a]);
+        }
+        if self.colors.len() > b.max(a) {
+            self.colors.push(mix4(self.colors[a], self.colors[b]));
+        }
+        if self.uvs.len() > b.max(a) {
+            self.uvs.push(mix2(self.uvs[a], self.uvs[b]));
+        }
+        if self.tangents.len() > b.max(a) {
+            self.tangents.push(self.tangents[a]);
+        }
+        if aux {
+            self.aux.push(mix2(self.aux[a], self.aux[b]));
+        }
+        i
+    }
+
     pub fn append(&mut self, other: &MeshData) {
         let base = self.positions.len() as u32;
         self.positions.extend_from_slice(&other.positions);
@@ -1054,5 +1115,40 @@ mod wire_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod subdivide_tests {
+    use super::*;
+
+    /// [r19-photo] A big flat lawn is cut into pieces no longer than asked,
+    /// covering the same area; an upright face is left whole.
+    #[test]
+    fn flat_ground_is_cut_small_and_keeps_its_area() {
+        let mut m = MeshData::default();
+        m.ground_polygon(&[Vec2::new(0.0, 0.0), Vec2::new(30.0, 0.0), Vec2::new(30.0, 20.0), Vec2::new(0.0, 20.0)], 0.03, [0.2, 0.5, 0.2, 1.0]);
+        m.quad_facing([Vec3::new(0.0, 0.0, 0.0), Vec3::new(30.0, 0.0, 0.0), Vec3::new(30.0, 3.0, 0.0), Vec3::new(0.0, 3.0, 0.0)], Vec3::Z, [1.0; 4]);
+        let area = |m: &MeshData, up: bool| -> f32 {
+            m.indices.chunks_exact(3).map(|t| {
+                let p = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+                let c = (p[1] - p[0]).cross(p[2] - p[0]);
+                if (c.y.abs() > 0.5 * c.length()) == up { c.length() * 0.5 } else { 0.0 }
+            }).sum()
+        };
+        let (flat0, wall0) = (area(&m, true), area(&m, false));
+        m.subdivide_flat(4.0, 0.2);
+        assert!((area(&m, true) - flat0).abs() < 0.5 && (area(&m, false) - wall0).abs() < 1e-3);
+        for t in m.indices.chunks_exact(3) {
+            let p = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+            if p.iter().all(|q| q.y < 0.2) {
+                for k in 0..3 {
+                    assert!(p[k].distance(p[(k + 1) % 3]) <= 4.0 + 1e-3);
+                }
+            }
+        }
+        assert_eq!(m.positions.len(), m.colors.len());
+        assert_eq!(m.positions.len(), m.uvs.len());
+        assert_eq!(m.positions.len(), m.tangents.len());
     }
 }

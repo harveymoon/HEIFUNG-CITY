@@ -509,7 +509,7 @@ pub(super) fn sync_parks(
         let extras = Extras { park: Some(layout), overhead: &overhead, ..Extras::default() };
         let mut geo = generate_building(lot, nd_sim::LandUse::Park, 1, layout.tier, 1.0, seed, &assets.rules, &assets.palette, &extras);
         nd_procgen::climate::snow_cover(&mut geo, assets.palette.snow);
-        let ents = spawn_geometry(&mut commands, &mut meshes, &mats, &geo, ParkTag);
+        let ents = super::mesh_util::spawn_geometry_varied(&mut commands, &mut meshes, &mats, &geo, ParkTag);
         state.parks.insert(id, (key, ents));
     }
 }

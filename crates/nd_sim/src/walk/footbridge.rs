@@ -537,6 +537,22 @@ impl WalkGraph {
             return 0.0;
         }
         let (t, _) = geom::project_on_segment(pos, a, b);
+        // [r19-photo] A straight flight (a leg the length of one, from a
+        // deck level down to the pavement) is drawn from the deck's edge,
+        // `STRAIGHT_HEAD` on from its top node: walkers keep to the deck's
+        // level over that stretch, then go down the steps. Drawing only:
+        // nothing in the sim reads a walker's level.
+        let len = a.distance(b);
+        if (len - crate::junctions::FOOTBRIDGE_RUN).abs() < 0.05 && (la == 0.0) != (lb == 0.0) {
+            let h = STRAIGHT_HEAD / len;
+            // `u`: the share of the way down from the top end.
+            let (top, u) = if la > 0.0 { (la, t) } else { (lb, 1.0 - t) };
+            return top * (1.0 - ((u - h) / (1.0 - h)).clamp(0.0, 1.0));
+        }
         la + (lb - la) * t
     }
 }
+
+/// [r19-photo] How far on from its top node a straight footbridge flight
+/// starts: the deck's half width (the deck runs on that far past the top).
+pub const STRAIGHT_HEAD: f32 = crate::junctions::FOOTBRIDGE_WIDTH * 0.5;
