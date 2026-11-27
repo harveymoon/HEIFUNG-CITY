@@ -77,11 +77,14 @@ pub struct Overlays {
     /// [r18-hunger] Hunger: homes by their hungry, food sellers by their
     /// shelves (`hunger_layer`).
     pub hunger: bool,
+    /// [r18-power] Power: buildings by their supply, plants and batteries
+    /// with their output (`power_layer`).
+    pub power: bool,
 }
 
 impl Default for Overlays {
     fn default() -> Self {
-        Self { land_value: false, paths: false, zoning: false, projects: true, traffic: false, traffic_types: false, people: false, pollution: false, land: None, districts: false, crime: false, map: false, danger: false, road_condition: false, metro: false, parking: false, trails: false, density: false, park_access: false, construction: false, walk_networks: false, land_tiles: false, trash: false, foot_wear: false, hunger: false }
+        Self { land_value: false, paths: false, zoning: false, projects: true, traffic: false, traffic_types: false, people: false, pollution: false, land: None, districts: false, crime: false, map: false, danger: false, road_condition: false, metro: false, parking: false, trails: false, density: false, park_access: false, construction: false, walk_networks: false, land_tiles: false, trash: false, foot_wear: false, hunger: false, power: false }
     }
 }
 
