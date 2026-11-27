@@ -165,6 +165,49 @@ impl World {
         for ((x, y), (pos, dir, cap)) in stops {
             racks.insert(rack_key(4, x as u32 as u64, y as u32 as u64), BikeRack { kind: RackKind::BusStop, pos, along: dir, capacity: cap, used: 0, building: None, row: 0 });
         }
+        // [bike-parking] Street racks stand clear of what else is on the
+        // pavement: footbridge stairs (and their landings) and bus stops.
+        // One that would stand in the way slides along the kerb, or goes.
+        let mut blocks: Vec<(Vec2, Vec2, f32, bool)> = Vec::new();
+        for fb in &self.walk.footbridges {
+            for i in 0..2 {
+                blocks.push((fb.top[i], fb.foot[i], fb.width * 0.5 + 1.2, false));
+                blocks.push((fb.foot[i], fb.foot[i], 2.5, false));
+            }
+        }
+        for r in self.transit.routes.values() {
+            for st in &r.stops {
+                blocks.push((st.pos, st.pos, 3.5, true));
+            }
+        }
+        if !blocks.is_empty() {
+            // A bus stop's own rack stands behind its stop: only the stairs count.
+            let clear = |pos: Vec2, along: Vec2, cap: u16, stop_rack: bool| {
+                let half = cap as f32 * crate::bike_parking::SLOT * 0.5 + 0.4;
+                let out = Vec2::new(-along.y, along.x);
+                (-2..=2).all(|i| {
+                    (-1..=1).all(|j| {
+                        let q = pos + along * (half * i as f32 * 0.5) + out * (j as f32 * 0.9);
+                        blocks.iter().filter(|x| !(stop_rack && x.3)).all(|(a, b, r, _)| crate::geom::project_on_segment(q, *a, *b).1.distance(q) > *r)
+                    })
+                })
+            };
+            let keys: Vec<u64> = racks.iter().filter(|(_, r)| matches!(r.kind, RackKind::Loop | RackKind::Corner | RackKind::BusStop)).map(|(k, _)| *k).collect();
+            for k in keys {
+                let r = racks[&k];
+                let sr = r.kind == RackKind::BusStop;
+                if clear(r.pos, r.along, r.capacity, sr) {
+                    continue;
+                }
+                let moved = [2.5f32, -2.5, 5.0, -5.0, 7.5, -7.5].iter().map(|d| r.pos + r.along * *d).find(|p| clear(*p, r.along, r.capacity, sr));
+                match moved {
+                    Some(p) => racks.get_mut(&k).unwrap().pos = p,
+                    None => {
+                        racks.remove(&k);
+                    }
+                }
+            }
+        }
         let bp = &mut self.vehicles.bikes;
         let old = std::mem::replace(&mut bp.racks, racks);
         bp.recount(&old);

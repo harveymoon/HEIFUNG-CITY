@@ -214,3 +214,22 @@ fn bikes_left_for_days_are_fetched_home_and_the_parking_saves() {
     w.daily_bikes();
     assert!(!w.vehicles.bikes.bikes.contains_key(&id), "home with its owner for the night");
 }
+
+#[test]
+fn street_loops_keep_clear_of_footbridge_stairs() {
+    let mut w = town();
+    let (k, r) = w.vehicles.bikes.racks.iter().find(|(_, r)| r.kind == RackKind::Loop).map(|(k, r)| (*k, *r)).expect("a loop");
+    // A stair coming down onto the pavement right where the loop stands.
+    let out = Vec2::new(-r.along.y, r.along.x);
+    let (top, foot) = (r.pos + out * 9.0, r.pos);
+    w.walk.footbridges.push(crate::walk::Footbridge { crossing: 0, top: [top, top + r.along * 40.0], foot: [foot, top + r.along * 40.0 + out * 9.0], level: 5.4, width: 2.4, nodes: [0; 4], joined: [false; 2], path_join: None, stairs: Default::default() });
+    w.refresh_bike_racks();
+    match w.vehicles.bikes.racks.get(&k) {
+        None => {}
+        Some(moved) => {
+            assert!(moved.pos.distance(r.pos) > 2.0, "slid along the kerb");
+            let d = crate::geom::project_on_segment(moved.pos, top, foot).1.distance(moved.pos);
+            assert!(d > 2.4, "clear of the stair: {d}");
+        }
+    }
+}
