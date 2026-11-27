@@ -32,6 +32,20 @@ pub const TOOL_HINTS: [(Tool, &str); 9] = [
 /// [r19-ui] The Inspect tool's line under the toolbar (the full text is its hover).
 pub const INSPECT_SHORT: &str = "Click a person, vehicle, building or road to see it; hover a parcel for a quick read-out. Hover here for more.";
 
+/// [r19-ui2] (UI-19) The other tools' one line under the toolbar, as Inspect's
+/// (the full `TOOL_HINTS` text is its hover and the tool button's).
+pub const TOOL_SHORT: [(Tool, &str); 4] = [
+    (Tool::Road, "Click points to draw a road; Enter or right-click adds it, Backspace undoes a point. Hover here for more."),
+    (Tool::Bulldoze, "Click a road piece or a zone to mark it for removal, or a city building to bulldoze it now. Hover here for more."),
+    (Tool::Buildings, "Pick an item in the Build window, then click a lot or unzoned ground by a road. Hover here for more."),
+    (Tool::Transit, "Click streets to add stops in order; drag a stop to move it, right-click removes it, Enter ends. Hover here for more."),
+];
+
+/// The one-line hint of `tool` (its full hint when it has no short one).
+pub fn tool_short(tool: Tool) -> &'static str {
+    TOOL_SHORT.iter().find(|(t, _)| *t == tool).map_or_else(|| tool_hint(tool), |(_, h)| h)
+}
+
 pub fn tool_hint(tool: Tool) -> &'static str {
     TOOL_HINTS.iter().find(|(t, _)| *t == tool).map_or("", |(_, h)| h)
 }
@@ -43,8 +57,8 @@ pub const ROAD_INTERCHANGE: &str = "A diamond interchange in two clicks: click o
 pub const ROAD_ROUNDABOUT: &str = "Hover to see the roundabout land: the ring, where roads are cut back and joined (dots), the road it takes up (dashed red) and the buildings that would come down (red lots). Click to stamp it into the project; it snaps onto a junction (whose signals go) or a road. Ctrl+wheel or the slider sizes it, 24 to 240 m across. The middle stays open land to zone, build or draw roads in (they join the ring), even another roundabout. Traffic goes round anticlockwise; entering cars give way to the ring. On two lanes the first exit is taken from the outer lane, later exits and U-turns from the inner, and inner-lane cars give way to the outer as they leave. From 50 m across a new ring has two lanes unless you pick. Click an existing ring's island with another lane count to widen it (the outer edge stays, the island gives the room). Ctrl+Z undoes, Ctrl+Enter builds.";
 pub const ROAD_PATH: &str = "Path: 3 m wide, for walkers and bikes only. Cars never use it; it joins streets at junctions and crosses them with a zebra.";
 pub const ROAD_RAIL: &str = "Rail: single track. Ends snap to other track only, so branch off the trunk line that already crosses the map; crossing a street makes a level crossing. Stations and freight yards go beside the track (Build window, Rail).";
-pub const ZONE_BRUSH: &str = "Parcels are cut along every road already; drag over them to give them the selected use (right-drag erases to unzoned). Only parcels the use may go on take it: parks anywhere, homes on a street or path, the rest on a street. One stroke is one undo.";
-pub const ZONE_MARQUEE: &str = "Drag a box: on release every parcel whose centre is inside takes the selected use (right-drag erases). Parcels that refuse the use keep theirs.";
+pub const ZONE_BRUSH: &str = "Parcels are cut along every road already; drag over them to give them the selected use (Shift+drag erases to unzoned; right-drag turns the camera). Only parcels the use may go on take it: parks anywhere, homes on a street or path, the rest on a street. One stroke is one undo.";
+pub const ZONE_MARQUEE: &str = "Drag a box: on release every parcel whose centre is inside takes the selected use (Shift+drag erases). Parcels that refuse the use keep theirs.";
 pub const PROJECTS: &str = "Several projects can be planned side by side: the active one is edited and drawn bright, the others are drawn dim (Show others). Implement builds one at a time; where two projects change the same road or parcels, the one implemented later wins and you are warned.";
 pub const EDIT_ZONE_SELECTED: &str = "Selected a zone; use the Zone tool with Ctrl-click to repaint it.";
 pub const TRANSIT_DEPOT: &str = "Click a lot or unzoned ground by a street (not a park). Buses park here overnight and leave at 05:30; each bus costs its upkeep per day and riders pay a fare.";

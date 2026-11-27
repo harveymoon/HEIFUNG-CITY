@@ -52,10 +52,11 @@ pub const BATTERY_COLOR: [f32; 3] = [0.3, 1.0, 0.55];
 
 /// The map as last measured, for the legend and the alert (measuring every
 /// frame is too dear).
-static LAST: std::sync::Mutex<Option<PowerMap>> = std::sync::Mutex::new(None);
+/// [RA8] Shared, so a read each legend frame is a pointer copy.
+static LAST: std::sync::Mutex<Option<std::sync::Arc<PowerMap>>> = std::sync::Mutex::new(None);
 
 /// The power map as last measured by the layer; `None` until it has been on.
-pub fn power_summary() -> Option<PowerMap> {
+pub fn power_summary() -> Option<std::sync::Arc<PowerMap>> {
     LAST.lock().ok().and_then(|g| g.clone())
 }
 
@@ -203,7 +204,7 @@ fn power_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res<super::Lig
             }
         }
         if let Ok(mut g) = LAST.lock() {
-            *g = Some(map);
+            *g = Some(std::sync::Arc::new(map));
         }
         *cache = Some(Drawn { at: now, rings, meters });
     }

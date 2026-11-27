@@ -260,7 +260,13 @@ impl World {
 
     /// The working shipping port nearest a building, for imports by sea.
     pub(in crate::world) fn nearest_port(&self, to: BuildingId) -> Option<BuildingId> {
-        self.nearest_by_entrance(to, self.ports.working(PortKind::ShippingPort))
+        // [r19-port] (F12/F13) Not a port whose quay already has more loads
+        // waiting than its next freighters can bring in: the goods come by
+        // rail or road instead (and the ships waiting off it tell the
+        // player the city needs another port).
+        let busy = |p: &BuildingId| self.ports.inbound.iter().filter(|(q, _)| q == p).map(|(_, c)| crate::containers::boxes_for_load(c.amount) as u32).sum::<u32>() >= ports::SEA_BACKLOG_BOXES;
+        let open: Vec<BuildingId> = self.ports.working(PortKind::ShippingPort).into_iter().filter(|p| !busy(p)).collect();
+        self.nearest_by_entrance(to, open)
     }
 
     /// [review] An import cheaper than the road price (by sea, rail, quay or
@@ -313,6 +319,15 @@ impl World {
         s.missed_last_boat_today = 0;
         s.islanders_moved_off_today = 0;
         s.island_jobs_quit_today = 0;
+        // [RS3] The car-ferry counters are daily too.
+        s.cars_ferried_today = 0;
+        s.resident_cars_ferried_today = 0;
+        s.units_ferried_today = 0;
+        s.car_queue_peak_today = 0;
+        s.car_wait_min_today = 0;
+        s.extra_sailings_today = 0;
+        s.extra_sailing_cost_today = 0.0;
+        s.changes_today = 0;
         // [ferry-islands] Loads stuck at a pier for days go the old way.
         self.daily_ferry_freight();
         self.ports.commuters_today.clear();

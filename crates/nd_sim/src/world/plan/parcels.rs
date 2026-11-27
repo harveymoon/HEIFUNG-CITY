@@ -47,6 +47,7 @@ impl World {
         let beaches_now = if land_use == Some(LandUse::Park) && !beach { self.planned_beaches() } else { Vec::new() };
         let planned = self.planned_zoning();
         let mut keys: Vec<ParcelKey> = Vec::new();
+        let mut short: Vec<usize> = Vec::new();
         for &i in ids {
             let Some(p) = self.parcels.parcels.get(i) else { continue };
             let now = planned.get(i).copied().flatten();
@@ -58,6 +59,20 @@ impl World {
                 };
             if wanted {
                 keys.push(p.key);
+            } else if beach && !allowed {
+                short.push(i);
+            }
+        }
+        // [r19-beach] (BF1) A sliver between two beaches painted in the
+        // same stroke: a beach too.
+        if beach && !short.is_empty() && !keys.is_empty() {
+            let planned_b = self.planned_beaches();
+            let painted: std::collections::HashSet<ParcelKey> = keys.iter().copied().collect();
+            for i in short {
+                let p = &self.parcels.parcels[i];
+                if self.parcel_refusal(i, land_use).is_none() && self.beach_bridges(i, &|j| planned_b.get(j).copied().unwrap_or(false) || painted.contains(&self.parcels.parcels[j].key)) {
+                    keys.push(p.key);
+                }
             }
         }
         keys.sort();

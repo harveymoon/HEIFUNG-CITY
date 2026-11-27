@@ -141,7 +141,9 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _selection:
             let mut path_note = String::new();
             let mut points = tools.points.clone();
             if kind == RoadKind::Path && !tools.circle {
-                if levels.iter().all(|l| *l == 0.0) {
+                // [RA3] Not for a curved path: the deck would be placed for
+                // the straight control line, not the curve that is built.
+                if levels.iter().all(|l| *l == 0.0) && !tools.curved {
                     match sim.world.path_over_highways(&points, &levels) {
                         Ok(Some(over)) => {
                             if sim.world.road_refusal(&over.points, &over.levels, kind, 0, 0).is_none() {
@@ -154,7 +156,11 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _selection:
                         Err(why) => path_note = format!(" Laid at grade under the highway: {why}."),
                     }
                 } else if levels.iter().all(|l| *l <= nd_sim::roads::TUNNEL_LEVEL) && !tools.curved {
-                    let (p, l) = nd_sim::world::path_over::tunnel_with_portals(&points);
+                    // [RA2] An end snapped onto another road (a tunnel it
+                    // continues) keeps its level; only free ends ramp up.
+                    let n = points.len();
+                    let snapped = |i: usize| tools.point_clicks.get(i).is_some_and(|c| c.snapped) && tools.point_clicks.len() == n;
+                    let (p, l) = nd_sim::world::path_over::tunnel_with_portals_keeping(&points, &levels, [!snapped(0), !snapped(n - 1)]);
                     points = p;
                     levels = l;
                     path_note = " Its ends come up to the ground on ramps (portals), so it joins the paths and pavements there.".into();

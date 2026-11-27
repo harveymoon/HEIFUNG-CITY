@@ -862,6 +862,13 @@ impl World {
                 if fights {
                     d.phase = DutyPhase::Fighting;
                     if inc.as_ref().is_some_and(|i| i.stage == Stage::Dispatched) {
+                        // [RS11] A support fireboat there before the engine:
+                        // the call was answered by water, not by road.
+                        if duty.support {
+                            if let Some(i) = self.services.incident_mut(duty.incident) {
+                                i.via = Via::Boat;
+                            }
+                        }
                         self.on_scene(duty.incident);
                     }
                 } else {
@@ -873,6 +880,11 @@ impl World {
                 let d = self.boats.boats[id].duty.as_mut().expect("on a call");
                 d.phase = DutyPhase::OnScene;
                 if inc.as_ref().is_some_and(|i| i.stage == Stage::Dispatched) {
+                    if duty.support {
+                        if let Some(i) = self.services.incident_mut(duty.incident) {
+                            i.via = Via::Boat;
+                        }
+                    }
                     self.on_scene(duty.incident);
                 }
             }

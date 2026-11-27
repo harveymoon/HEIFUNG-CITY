@@ -62,6 +62,17 @@ pub const SHIP_IMPORT_FACTOR: f32 = 0.7;
 /// Export income multiplier for towns with a working shipping port.
 pub const SHIP_EXPORT_BONUS: f32 = 1.25;
 pub const MAX_SHIPS: usize = 12;
+/// [r19-port] (Harvey F13: "a freight port can never take more then it can
+/// handle ... if we have a backlog the boats can just wait") A freighter
+/// whose imports the quay has no room for lies at anchor this far short of
+/// its berth, in sight, until there is room (at most
+/// `ANCHOR_MAX_MINUTES`).
+pub const ANCHOR_SHORT: f32 = 260.0;
+pub const ANCHOR_MAX_MINUTES: u64 = 16 * 60;
+/// [r19-port] A crane alongside waits at most this long for room on the
+/// quay before it lands the next box anyway (the last resort; the port's
+/// lines clear empties for a ship waiting on room).
+pub const CRANE_HOLD_MAX_MINUTES: u64 = 6 * 60;
 /// [ferries] Ferries a terminal runs at once (one can be away off the map
 /// while the next sails).
 pub const FERRIES_PER_TERMINAL: usize = 2;
@@ -603,8 +614,44 @@ pub const BERTH_TURN: f32 = 90.0;
 pub const CONTAINER_UNITS: f32 = 40.0;
 pub const MAX_BOXES: u32 = 14;
 /// [berthing] Minutes of the dwell the crane works (the rest is mooring
-/// and casting off).
+/// and casting off). [r19-port] Before Harvey's F12 ("it seems like its
+/// moving way too fast") every call's moves were squeezed into these 50
+/// minutes, 1.6 minutes a move for a full ship (two seconds on screen);
+/// now each move takes `CRANE_MOVE_MINUTES` and the stay is as long as
+/// the work (`freighter_dwell`).
 pub const CRANE_MINUTES: f32 = 50.0;
+/// [r19-port] (F12) Minutes one crane move takes (down, lift, across, set
+/// down, back: about six seconds on screen), and the minutes moored before
+/// the crane starts and after it is done.
+pub const CRANE_MOVE_MINUTES: f32 = 4.0;
+pub const MOOR_MINUTES: u32 = 8;
+pub const CAST_OFF_MINUTES: u32 = 6;
+/// [r19-port] (F12) Boxes a freighter brings in at most (its deck's 24
+/// forty-foot slots): the rest of the port's waiting loads go on the next.
+pub const SHIP_BOXES: u32 = 24;
+/// [r19-port] (F12) Loads waiting at a port that send a second freighter
+/// while the first is still there (it waits off the berth, in sight).
+pub const SECOND_SHIP_LOADS: usize = 6;
+/// [r19-port] (F12) Boxes of loads waiting at a port beyond which new
+/// imports go by rail or road instead: what its next three freighters bring.
+pub const SEA_BACKLOG_BOXES: u32 = 3 * SHIP_BOXES;
+/// [r19-port] Gap between freighters waiting at anchor for one port.
+pub const ANCHOR_GAP: f32 = 120.0;
+
+/// [r19-port] (F12) Minutes a freighter stands at the berth for `moves`
+/// crane moves: mooring, the moves, casting off.
+pub fn freighter_dwell(moves: u32) -> u32 {
+    if moves == 0 {
+        return FREIGHTER_DWELL;
+    }
+    MOOR_MINUTES + (moves as f32 * CRANE_MOVE_MINUTES).ceil() as u32 + CAST_OFF_MINUTES
+}
+
+/// [r19-port] The dwell left at the start of crane move `m` of `moves`
+/// (`World::step_ship_boxes` holds the crane there while the quay is full).
+pub fn dwell_at_move(moves: u32, m: u32) -> u32 {
+    freighter_dwell(moves).saturating_sub(MOOR_MINUTES + (m as f32 * CRANE_MOVE_MINUTES).ceil() as u32).max(1)
+}
 
 /// [berthing] Containers for a load of `amount` units.
 pub fn boxes_for(amount: f32) -> u32 {
@@ -729,8 +776,13 @@ pub fn crane_progress_at(ship: &Ship, frac: f32) -> Option<(u32, f32)> {
     if ship.dwell == 0 {
         return Some((of, 0.0));
     }
-    let elapsed = (FREIGHTER_DWELL - ship.dwell.min(FREIGHTER_DWELL)) as f32 + frac.clamp(0.0, 1.0);
-    let per = CRANE_MINUTES / of as f32;
+    // [r19-port] (F12) Moored, then a move every `CRANE_MOVE_MINUTES`.
+    let total = freighter_dwell(of);
+    let elapsed = (total - ship.dwell.min(total)) as f32 + frac.clamp(0.0, 1.0) - MOOR_MINUTES as f32;
+    if elapsed <= 0.0 {
+        return Some((0, 0.0));
+    }
+    let per = CRANE_MOVE_MINUTES;
     let n = ((elapsed / per) as u32).min(of);
     Some((n, (elapsed / per - n as f32).clamp(0.0, 1.0)))
 }
@@ -892,6 +944,15 @@ pub struct Ports {
     /// works, taken by the containerful when one calls.
     #[serde(default)]
     pub outbound: f32,
+    /// [r19-port] (Harvey F13) Freighters lying at anchor out at sea for
+    /// room on their port's quay, and since when (tick). Ships are not
+    /// saved, so neither is this.
+    #[serde(skip)]
+    pub anchored: std::collections::BTreeMap<ShipId, u64>,
+    /// [r19-port] Freighters alongside whose crane waits for room on the
+    /// quay before landing its next box, and since when (tick).
+    #[serde(skip)]
+    pub crane_held: std::collections::BTreeMap<ShipId, u64>,
     /// [ferry-islands] Loads for an island with no road from the city,
     /// waiting at the mainland terminal for the next boat across (a car
     /// ferry drives the lorry aboard; a passenger boat takes a few

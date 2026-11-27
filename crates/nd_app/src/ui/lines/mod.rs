@@ -163,11 +163,19 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
                     }
                     // [r18-transit] A line between the two busiest places
                     // no bus or metro joins.
+                    // [RA1] The rank asked for, and the line it built. A
+                    // kept line's pair drops out of the ranking by itself,
+                    // so the same rank is the next pair; a deleted (or
+                    // failed) one's comes back, so the rank after it.
                     let k_id = egui::Id::new(("lines_suggest_k", p.sim.generation));
-                    let k: usize = ui.ctx().data(|d| d.get_temp(k_id)).unwrap_or(0);
+                    let (k, last): (usize, Option<RouteId>) = ui.ctx().data(|d| d.get_temp(k_id)).unwrap_or((0, None));
                     if ui.button("Suggest a line").on_hover_text("Draws a two-way line between the two busiest places that no bus or metro joins yet, with stops about 320 m apart and buses for one every 20 min. Edit it, or delete it; click again for the next suggestion.").clicked() {
-                        act = Some(Act::Suggest(k));
-                        ui.ctx().data_mut(|d| d.insert_temp(k_id, k + 1));
+                        let next = match last {
+                            Some(r) if w.transit.routes.contains_key(r) => k,
+                            Some(_) => k + 1,
+                            None => k,
+                        };
+                        act = Some(Act::Suggest(next));
                     }
                 }
             }
@@ -258,6 +266,14 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
             crate::tools::Selection::Building(b) if w.ports.kind_of(b).is_some_and(|k| k.is_ferry()) => Some(LineRef::Ferry(b)),
             _ => None,
         };
+        // [r19-ui2] (RA4) A ferry row opened by its selected terminal can be
+        // closed: the close is remembered until the selection changes.
+        let closed_id = egui::Id::new("lines_ferry_closed");
+        let closed: Option<LineRef> = ui.ctx().data(|d| d.get_temp::<Option<LineRef>>(closed_id)).flatten();
+        if closed.is_some() && picked != closed {
+            ui.ctx().data_mut(|d| d.remove::<Option<LineRef>>(closed_id));
+        }
+        let picked = picked.filter(|l| Some(*l) != closed);
         let other = other_open(ui.ctx()).or(picked);
         let lines = w.timetabled_lines();
         if lines.contains(&LineRef::Rail) {
@@ -291,6 +307,9 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
             let row = line_row(ui, Color32::from_rgb(70, 200, 190), &w.line_name(line).unwrap_or_default(), open, editing.is_some(), None, [format!("{out}"), format!("{sailings}"), format!("{today}"), format!("{}", tl.totals(true).0)]);
             if row.on_hover_text(if open { "Close" } else { "Open: this terminal's day and sailing timetable" }).clicked() {
                 act = Some(Act::PickOther(if open { None } else { Some(line) }));
+                if open && picked == Some(line) {
+                    ui.ctx().data_mut(|d| d.insert_temp(closed_id, Some(line)));
+                }
             }
             if open {
                 egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 2, top: 4, bottom: 8 }).show(ui, |ui| {
@@ -323,7 +342,16 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
         let l = *l;
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("lines_other_open"), l));
     }
+    let suggest = if let Some(Act::Suggest(k)) = &act { Some(*k) } else { None };
     apply(p, act);
+    // [RA1] What the suggestion built (it opens the line for editing), for
+    // the next click.
+    if let Some(k) = suggest {
+        let built = p.tools.line_edit.as_ref().map(|e| e.route);
+        let k_id = egui::Id::new(("lines_suggest_k", p.sim.generation));
+        let next = if built.is_some() { (k, built) } else { (k + 1, None) };
+        ui.ctx().data_mut(|d| d.insert_temp(k_id, next));
+    }
 }
 
 /// The column heads over the list.
@@ -402,14 +430,14 @@ fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Probl
     // Edit, buses, delete.
     let buses_out: Vec<(nd_sim::CarId, &nd_sim::Car)> = w.traffic.cars.iter().filter(|(_, c)| c.bus.as_ref().is_some_and(|b| b.route == rid)).collect();
     ui.horizontal(|ui| {
-        if edit.is_some() {
-            if ui.button(egui::RichText::new("Finish editing line").color(GOLD).strong()).clicked() {
-                *act = Some(Act::Finish);
+        // [r19-ui2] (UI-08) While editing, "Finish editing line" is in the
+        // window's top bar only (it was here and in the Buses panel too).
+        if edit.is_none() {
+            if ui.button("Edit line").on_hover_text("Add, insert, drag and remove stops on the map").clicked() {
+                *act = Some(Act::Edit(rid));
             }
-        } else if ui.button("Edit line").on_hover_text("Add, insert, drag and remove stops on the map").clicked() {
-            *act = Some(Act::Edit(rid));
+            ui.add_space(6.0);
         }
-        ui.add_space(6.0);
         ui.label(egui::RichText::new(format!("buses {} out of {}", buses_out.len(), r.buses_at(w.clock.minute_of_day() as u32))).small()).on_hover_text("Out now, of what the timetable wants now; − and + set the day's buses (the timetable below sets each part)");
         if ui.small_button("−").on_hover_text("One bus fewer").clicked() && r.buses > 0 {
             *act = Some(Act::Buses(rid, r.buses - 1));

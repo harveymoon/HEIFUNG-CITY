@@ -935,6 +935,15 @@ pub fn container_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let mut v = lane_v + 6.0;
     let mut rows = 0;
     let mut stood = 0;
+    // [r19-port] (Harvey F9) The ground the stacks cover, so the gantry
+    // straddles them instead of standing in them.
+    let mut cover: Option<(Vec2, Vec2)> = None;
+    let covers = |cover: &mut Option<(Vec2, Vec2)>, a: Vec2, b: Vec2| {
+        *cover = Some(match *cover {
+            Some((lo, hi)) => (lo.min(a), hi.max(b)),
+            None => (a, b),
+        });
+    };
     while v + 2.6 < hi.y && rows < 12 {
         let mut u = lo.x + 6.5;
         while u + 6.1 < hi.x {
@@ -942,6 +951,7 @@ pub fn container_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let fits = c.inside_local(p + Vec2::new(-6.2, -1.3)) && c.inside_local(p + Vec2::new(6.2, 1.3)) && c.inside_local(p + Vec2::new(6.2, -1.3)) && c.inside_local(p + Vec2::new(-6.2, 1.3));
             if fits {
                 stood += 1;
+                covers(&mut cover, p - Vec2::new(6.2, 1.3), p + Vec2::new(6.2, 1.3));
             }
             if fits && c.real_boxes {
                 // [K34] The yard's real boxes, four high at most.
@@ -972,6 +982,9 @@ pub fn container_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             while v + 6.2 < hi.y {
                 let p = Vec2::new(u, v);
                 let fits = [Vec2::new(-1.3, -6.2), Vec2::new(1.3, 6.2), Vec2::new(1.3, -6.2), Vec2::new(-1.3, 6.2)].iter().all(|d| c.inside_local(p + *d));
+                if fits {
+                    covers(&mut cover, p - Vec2::new(1.3, 6.2), p + Vec2::new(1.3, 6.2));
+                }
                 if fits && c.real_boxes {
                     for k in 0..3 {
                         box_slot(g, c, u, v, half, 0.0, k, true);
@@ -987,11 +1000,21 @@ pub fn container_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             u += if ((u - lo.x) / 2.8) as i32 % 2 == 0 { 2.8 } else { 5.0 };
         }
     }
-    // A rail-mounted gantry over the stacks.
-    let (gu, gv0, gv1) = ((lo.x + hi.x) * 0.5, lane_v + 4.0, hi.y - 1.0);
-    let posts = [Vec2::new(gu - 2.0, gv0), Vec2::new(gu + 2.0, gv0), Vec2::new(gu - 2.0, gv1 + 1.0), Vec2::new(gu + 2.0, gv1 + 1.0), Vec2::new(gu, gv0 - 1.0)];
-    if hi.y - lane_v > 14.0 && hi.x - lo.x > 14.0 && c.all_inside(&posts) {
-        gantry_crane(g, c, gu, gv0, gv1, 14.0);
+    // A rail-mounted gantry over the stacks: [r19-port] (Harvey F9: "the
+    // crane is sitting inside the containers") its legs run on rails
+    // either side of the block, clear of every stack, and its girder spans
+    // the block high over the top tier.
+    if let Some((blo, bhi)) = cover {
+        // Rows across the lot (boxes along u): the girder spans the rows
+        // (along v), its rails along u at the block's front and back.
+        // Rows down the depth (boxes along v): the girder spans along u.
+        let across_v = stood > 0;
+        let (a0, a1, cross) = if across_v { (blo.y - 0.6, bhi.y + 0.6, (blo.x + bhi.x) * 0.5) } else { (blo.x - 0.9, bhi.x + 0.9, (blo.y + bhi.y) * 0.5) };
+        let at = |a: f32, x: f32| if across_v { Vec2::new(cross + x, a) } else { Vec2::new(a, cross + x) };
+        let posts = [at(a0, -1.8), at(a0, 1.8), at(a1, -1.8), at(a1, 1.8)];
+        if a1 - a0 > 12.0 && c.all_inside(&posts) {
+            yard_gantry(g, c, a0, a1, cross, 14.0, across_v);
+        }
     }
     // Gatehouse and lights.
     let gate = front.at(front.len * 0.42, -2.5);
@@ -1001,6 +1024,48 @@ pub fn container_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for p in [front.at(-front.len * 0.45, -1.5), Vec2::new(lo.x + 1.5, hi.y - 1.5), Vec2::new(hi.x - 1.5, hi.y - 1.5)] {
         floodlight(g, c, p, 14.0);
     }
+}
+
+/// [r19-port] A rail-mounted gantry crane straddling a container block:
+/// legs at `a0` and `a1` along the girder (on rails either side of the
+/// block), the girder at height `h` along u at v = `cross` (or, with
+/// `across_v`, along v at u = `cross`), a trolley and spreader hanging
+/// over the top tier, the spreader along the boxes (across the girder).
+fn yard_gantry(g: &mut Geometry, c: &Ctx, a0: f32, a1: f32, cross: f32, h: f32, across_v: bool) {
+    let f = &c.frame;
+    let steel = mul(c.palette.metal_paint(0), 1.1);
+    // A box at (along, cross offset) with size (along, up, across).
+    let bx = |g: &mut Geometry, s: crate::surface::Surface, a: f32, x: f32, y: f32, size: Vec3, col: [f32; 3]| {
+        if across_v {
+            f.bx(g, s, cross + x, y, a, Vec3::new(size.z, size.y, size.x), col);
+        } else {
+            f.bx(g, s, a, y, cross + x, size, col);
+        }
+    };
+    for a in [a0, a1] {
+        // The rail it runs on, and two legs on their bogies.
+        bx(g, Matte, a, 0.0, 0.08, Vec3::new(0.3, 0.16, 7.0), DARK);
+        for x in [-1.8f32, 1.8] {
+            bx(g, Matte, a, x, 0.4, Vec3::new(0.7, 0.8, 1.2), CHARCOAL);
+            bx(g, Matte, a, x, h * 0.5, Vec3::new(0.45, h, 0.45), steel);
+        }
+        bx(g, Matte, a, 0.0, h * 0.55, Vec3::new(0.3, 0.3, 3.6), steel);
+    }
+    // Twin girders, and the trolley with its spreader above the top tier.
+    let span = a1 - a0;
+    for x in [-1.5f32, 1.5] {
+        bx(g, Metal, (a0 + a1) * 0.5, x, h + 0.5, Vec3::new(span + 0.6, 1.0, 0.5), steel);
+    }
+    let t = a0 + span * 0.38;
+    bx(g, Matte, t, 0.0, h + 1.3, Vec3::new(2.6, 0.7, 3.6), CHARCOAL);
+    bx(g, Matte, t - 1.0, 1.2, h + 1.9, Vec3::new(1.2, 1.0, 1.0), steel);
+    let low = 4.0 * crate::CONTAINER_H + 1.2;
+    for x in [-0.8f32, 0.8] {
+        bx(g, Matte, t, x, (h + low) * 0.5, Vec3::new(0.05, h - low, 0.05), DARK);
+    }
+    bx(g, Matte, t, 0.0, low, Vec3::new(2.3, 0.3, 12.0), mul(steel, 0.8));
+    let light = if across_v { Vec2::new(cross, a0) } else { Vec2::new(a0, cross) };
+    aviation_light_local(g, f, c.palette, light.x, h + 1.1, light.y, 0.3);
 }
 
 // ── fish processing ──────────────────────────────────────────────────────────

@@ -305,3 +305,35 @@ fn without_emergency_boats_nothing_changes() {
     assert!(w.boats.boats.values().all(|b| b.mooring != Mooring::Station), "no boats when they are off");
 }
 
+
+#[test]
+fn a_support_fireboat_there_first_counts_as_answered_by_water() {
+    // [RS11] An engine is on its way (Dispatched, by road); a support
+    // fireboat that reaches the fire first books the arrival by boat.
+    let mut t = town();
+    station(&mut t, ServiceKind::Fire);
+    let front = t.island_front;
+    let w = &mut t.w;
+    let id = w.start_fire(front).expect("a fire on the waterfront");
+    {
+        let i = w.services.incident_mut(id).unwrap();
+        i.stage = Stage::Dispatched;
+        i.dispatched = Some(w.clock.tick);
+        i.reported = Some(w.clock.tick);
+        i.via = Via::Road;
+    }
+    let o = w.boat_offer(id, None).expect("the fireboat can reach it");
+    let boat = o.boat;
+    w.send_boat(id, o, None, true);
+    assert!(w.boats.boats[boat].duty.as_ref().is_some_and(|d| d.support));
+    let mut minds = IdleMind;
+    for _ in 0..300 {
+        w.tick(&mut minds);
+        if w.services.incident(id).is_some_and(|i| i.arrived.is_some()) {
+            break;
+        }
+    }
+    let i = w.services.incident(id).unwrap();
+    assert!(i.arrived.is_some(), "the boat got there");
+    assert_eq!(i.via, Via::Boat, "answered by water");
+}

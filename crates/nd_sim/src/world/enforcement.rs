@@ -722,6 +722,8 @@ impl World {
         self.settle_clamps();
         self.rebook_booted();
         self.fetch_far_cars();
+        // [r18-parking] The car-light map after a load (else at midnight).
+        self.refresh_car_light();
         let impounded: Vec<(VehicleId, ParkSpot)> = self.vehicles.cars.iter().filter_map(|(id, c)| c.spot().filter(|s| s.kind == ParkKind::Pound).map(|s| (id, *s))).collect();
         for (vid, spot) in impounded {
             // A yard that closed: its pound went to a company out of town.
@@ -748,7 +750,8 @@ impl World {
     /// everywhere. Spread over the day by a hash of person and hour.
     pub(super) fn fetch_far_cars(&mut self) {
         let hour = self.clock.hour();
-        if !(8..20).contains(&hour) {
+        // [r18-parking] Into the evening too (was 08-20).
+        if !(7..22).contains(&hour) {
             return;
         }
         let tick = self.clock.tick;
@@ -780,7 +783,14 @@ impl World {
             // Only with somewhere to put it by home: a space of the home's
             // own, or a free kerb the permit covers (else the drive home ends
             // as far off again, and they would go back and forth).
-            let room = self.buildings.get(home).is_some_and(|b| !b.is_parking() && b.parking_free() > 0) || self.free_kerb_near(door, RESIDENT_REACH - 50.0).is_some();
+            // [r18-parking] Or a lot with room, or a corner to squeeze into,
+            // near home: it was a home space or a kerb only, and on Harvey's
+            // day-81 save the town has 290 legal kerb slots, so hardly
+            // anyone ever went.
+            let room = self.buildings.get(home).is_some_and(|b| !b.is_parking() && b.parking_free() > 0)
+                || self.free_kerb_near(door, RESIDENT_REACH - 50.0).is_some()
+                || self.paid_space_near(door, super::cars::NEAR_TARGET)
+                || self.free_squeeze_near(door, super::cars::NEAR_TARGET).is_some();
             if !room {
                 continue;
             }

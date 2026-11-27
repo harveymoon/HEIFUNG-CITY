@@ -192,6 +192,8 @@ impl World {
                 Some(new_lot)
                     if !lenient
                         && !civic
+                        // [r18-parking] Not the building cutting its own alley.
+                        && !self.vehicles.market.keep_through_works.contains(&bid)
                         && outlines_differ(&old.polygon, &self.lots[new_lot].polygon, EXPROPRIATE_AREA_TOL, EXPROPRIATE_DIST_TOL) =>
                 {
                     demolish.push((bid, old.center, true));
@@ -280,6 +282,53 @@ impl World {
     /// key, built polyline, levels, deck half width), as the rebuild lays
     /// it; nothing in the world changes.
     #[allow(clippy::type_complexity)]
+    /// [r19-ramp] On load, before the roads are laid again: a street the
+    /// player set to Car-only with pieces built open that lots front keeps
+    /// them open, its setting back to Mixed. Two bugs let a road's pieces
+    /// disagree with its setting: a way ending on a road gave the split
+    /// pieces its own use, and a use change alone never rebuilt the roads.
+    /// Laid again from its setting, such a road would front nothing at once
+    /// and pull down everything along it (in Harvey's day-82 city a fire
+    /// station, a precinct, a medical centre and three schools on Neon
+    /// Parade, set Car-only, whose pieces past a Mixed junction were built
+    /// open). Open pieces no lot fronts close as set; pieces built car-only
+    /// under a Mixed road (the ramp bug) open again, which only gives land
+    /// back. Whether any setting changed.
+    pub(in crate::world) fn keep_built_road_use_after_load(&mut self) -> bool {
+        let (built, _) = self.master.built_roads_levels();
+        let fronted: std::collections::HashSet<SegmentId> = self.lots.values().flat_map(|l| [Some(l.front_segment), l.car_segment]).flatten().collect();
+        let mut open: Vec<GestureId> = Vec::new();
+        for (gid, drawn, _, fwd, bwd, kind) in built {
+            if kind != RoadKind::Street || drawn.len() < 2 || !matches!(self.master.gestures.get(&gid), Some(Gesture::Road { car_only: Some(true), .. })) {
+                continue;
+            }
+            let (fwd, bwd) = if fwd == 0 && bwd == 0 { (1, 1) } else { (fwd, bwd) };
+            let on = |p: Vec2| drawn.windows(2).any(|w| crate::geom::project_on_segment(p, w[0], w[1]).1.distance(p) < 1.5);
+            let (lo, hi) = crate::geom::bounds(&drawn);
+            let mut fronted_open = false;
+            for sid in self.roads.segments_in_box(lo - Vec2::splat(2.0), hi + Vec2::splat(2.0)) {
+                let s = self.roads.segment(sid);
+                if !s.alive || !s.is_street() || ((s.lanes_fwd, s.lanes_bwd) != (fwd, bwd) && (s.lanes_fwd, s.lanes_bwd) != (bwd, fwd)) {
+                    continue;
+                }
+                let (a, b) = self.roads.segment_points(sid);
+                if on(a) && on(b) && !s.is_motorway() && fronted.contains(&sid) {
+                    fronted_open = true;
+                    break;
+                }
+            }
+            if fronted_open {
+                open.push(gid);
+            }
+        }
+        for gid in &open {
+            if let Some(Gesture::Road { car_only, .. }) = self.master.gestures.get_mut(gid) {
+                *car_only = Some(false);
+            }
+        }
+        !open.is_empty()
+    }
+
     /// [r4-crossings] On load: when the plan lays roads other than the
     /// save's (the laying rules changed since: `roads::MIN_PIECE`,
     /// `roads::PATH_MEETS`), rebuild from it now, traffic carried across,
