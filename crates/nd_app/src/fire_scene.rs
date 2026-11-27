@@ -477,6 +477,47 @@ pub fn engine_scenes(w: &World, frac: f32, rules: &BuildingRules, tops: &Buildin
     w.services.units.iter().filter(|(_, u)| u.kind == UnitKind::FireEngine && u.state == UnitState::OnScene && u.car.is_none()).filter_map(|(id, _)| engine_scene(w, id, frac, rules, tops)).collect()
 }
 
+/// [r18-eboats] A fireboat at work from the water: the streams from its
+/// tower and bow monitors onto the fire.
+#[derive(Clone, Debug)]
+pub struct BoatScene {
+    pub boat: nd_sim::boats::BoatId,
+    pub streams: Vec<Stream>,
+}
+
+/// [r18-eboats] Every fireboat fighting a fire from the water this frame:
+/// the tower monitor high onto the building (or the burning boat), the
+/// two bow monitors lower, all at full flow while the fire burns.
+pub fn fireboat_scenes(w: &World, frac: f32, rules: &BuildingRules, tops: &BuildingTops) -> Vec<BoatScene> {
+    use nd_sim::boats::{BoatKind, DutyPhase};
+    let water = nd_sim::landscape::WATER_LEVEL;
+    let mut out = Vec::new();
+    for (id, b) in w.boats.boats.iter() {
+        let Some(d) = b.duty.as_ref().filter(|d| b.kind == BoatKind::Fireboat && d.phase == DutyPhase::Fighting) else { continue };
+        let Some(inc) = w.services.incident(d.incident).filter(|i| i.active()) else { continue };
+        let (p, dir) = b.pose(frac);
+        let side = SVec2::new(-dir.y, dir.x);
+        let to3 = |q: SVec2, y: f32| Vec3::new(q.x, y, q.y);
+        let (aim, top) = match inc.afloat.and_then(|x| w.boats.boats.get(x)) {
+            Some(burning) => (burning.pose(frac).0, water + 1.5),
+            None => match facade(w, inc.building, p, rules, tops) {
+                Some((f, _, h)) => (f, ground_at(w, f) + (h * 0.7).clamp(3.0, 28.0)),
+                None => (inc.pos, ground_at(w, inc.pos) + 6.0),
+            },
+        };
+        let len = b.kind.size().0;
+        let tower = p - dir * 2.2;
+        let mut streams = vec![Stream { from: to3(tower, water + 9.2), to: to3(aim, top), arc: tower.distance(aim) * 0.12 + 1.5, flow: 1.0 }];
+        for s in [-1.2f32, 1.2] {
+            let bow = p + dir * (len * 0.5 - 3.2) + side * s;
+            let hit = aim + side * s * 2.5;
+            streams.push(Stream { from: to3(bow, water + 2.4), to: to3(hit, (top - 4.0).max(water + 1.0)), arc: bow.distance(hit) * 0.16 + 1.0, flow: 1.0 });
+        }
+        out.push(BoatScene { boat: id, streams });
+    }
+    out
+}
+
 // ── units as things to click ───────────────────────────────────────────────
 
 /// Where a unit is drawn this frame: on the road (its car), or standing

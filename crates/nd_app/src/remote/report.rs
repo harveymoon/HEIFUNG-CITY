@@ -1085,6 +1085,28 @@ fn emergency(w: &World) -> Value {
     v
 }
 
+/// [r18-eboats] One alert for the islands with no quick emergency reach:
+/// each island named with its quickest fire, police and ambulance help
+/// (a station there, a unit across on the car ferry, a boat), and what
+/// would fix it.
+fn island_cover_alerts(w: &World) -> Vec<Alert> {
+    let slow: Vec<&nd_sim::world::eboats::IslandCover> = w.boats.island_cover.iter().filter(|c| c.buildings > 0 && !c.slow().is_empty()).collect();
+    if slow.is_empty() {
+        return Vec::new();
+    }
+    let mut a = Alert::new(
+        "island_emergency_cover",
+        if slow.iter().any(|c| c.slow().iter().any(|k| c.best[*k].is_none_or(|(m, _)| m > 2.0 * nd_sim::world::eboats::ISLAND_QUICK))) { 3 } else { 2 },
+        "an island whose quickest fire, police or ambulance help takes over 20 minutes: a station of the kind on the island, or one on the waterfront (it keeps a police boat, fireboat or water ambulance at its own jetty; a station within 320 m of a dock keeps it there), or a car ferry for the units",
+    );
+    for c in &slow {
+        a.add(format!("island {}", c.island), Some(c.center));
+    }
+    let worst = slow.iter().map(|c| format!("{} ({} people): {}", c.name, c.residents, c.text())).collect::<Vec<_>>();
+    a.message = format!("{} island{} without quick emergency reach: {}", slow.len(), if slow.len() == 1 { "" } else { "s" }, worst.join("; "));
+    vec![a]
+}
+
 /// One alert per emergency service whose every unit was busy for
 /// `SATURATED_ALERT_MIN` or more today (or yesterday, just after midnight),
 /// naming the bottleneck: too few crews for the vehicles, or too few
@@ -1449,6 +1471,7 @@ pub fn alerts(w: &World) -> Vec<Alert> {
         uncovered.push(a);
     }
     uncovered.extend(saturated_alerts(w));
+    uncovered.extend(island_cover_alerts(w));
     if w.services.incidents.iter().any(|i| i.reported.is_some()) && w.dispatcher().0.is_none() {
         let mut a = Alert::new("no_dispatcher", 2, "911 calls go to the slow regional line: place a 911 dispatch centre and let it hire");
         a.count = 1;

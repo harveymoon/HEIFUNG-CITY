@@ -89,6 +89,22 @@ pub struct ServiceStats {
     /// [fire-scene] Second alarms answered by a second engine.
     pub second_alarms_today: u32,
     pub second_alarms_total: u32,
+    /// [r18-eboats] Calls answered (help got there) today and yesterday,
+    /// by the way it went (`Via` order: road, car ferry, boat, air, the
+    /// next town).
+    pub by_via_today: [u32; 5],
+    pub by_via_yesterday: [u32; 5],
+    /// [r18-eboats] Each call answered on an island today and yesterday:
+    /// (slot: fire, police, ambulance; `Via` index; minutes from the call).
+    pub island_responses_today: Vec<(u8, u8, u16)>,
+    pub island_responses_yesterday: Vec<(u8, u8, u16)>,
+    /// [r18-eboats] Emergency boats sent today on their own calls and to
+    /// help at fires; fires aboard the residents' boats today, and boats
+    /// lost to fire ever.
+    pub boat_calls_today: u32,
+    pub fireboat_support_today: u32,
+    pub boat_fires_today: u32,
+    pub boats_burned_total: u32,
 }
 
 /// Why calls went unanswered.

@@ -85,7 +85,7 @@ impl World {
     pub(super) fn maybe_second_alarm(&mut self, id: u32) {
         let tick = self.clock.tick;
         let Some(inc) = self.services.incident(id) else { return };
-        if inc.kind != IncidentKind::Fire || inc.outside || inc.second_alarm.is_some() || inc.intensity < SECOND_ALARM || !matches!(inc.stage, Stage::Dispatched | Stage::OnScene) {
+        if inc.kind != IncidentKind::Fire || inc.outside || inc.afloat.is_some() || inc.second_alarm.is_some() || inc.intensity < SECOND_ALARM || !matches!(inc.stage, Stage::Dispatched | Stage::OnScene) {
             return;
         }
         let (first, at, b) = (inc.unit, inc.pos, inc.building);

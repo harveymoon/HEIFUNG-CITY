@@ -482,6 +482,7 @@ impl World {
                 i.stage = Stage::Dispatched;
                 i.dispatched = Some(tick);
                 i.unit_name = Some(call.clone());
+                i.via = crate::services::Via::Air;
             }
             if let Some(d) = inc.dispatcher.and_then(|d| self.citizens.get_mut(d)) {
                 d.remember(tick, format!("Critical patient at {}, too far for the road. Sent {call}.", inc.place));

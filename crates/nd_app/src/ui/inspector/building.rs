@@ -462,6 +462,16 @@ pub(super) fn service_and_transit(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_s
         }
         section(ui, "SERVICE");
         ui.label(egui::RichText::new(line).color(crate::ui::theme::SERVICE_BLUE));
+        // [r18-eboats] Its boat, or why it has none (on the water only).
+        let boat = w.boats.boats.iter().find(|(_, x)| x.mooring == nd_sim::boats::Mooring::Station && x.dock == id).map(|(bid, x)| (bid, x.name.clone()));
+        match boat {
+            Some((bid, name)) => hint(ui, &format!("{name}: {} (click it on the water for its pane).", crate::boat_select::doing(w, bid))),
+            None => {
+                if let Some(why) = w.station_boat_why(id).filter(|_| w.lots.get(b.lot).is_some_and(|l| l.shore.is_waterfront())) {
+                    hint(ui, &format!("No boat: {why}."));
+                }
+            }
+        }
         // [games] A stadium's game day.
         if s.kind == nd_sim::ServiceKind::Stadium {
             use nd_sim::world::games::{GATES_OPEN, KICKOFF};

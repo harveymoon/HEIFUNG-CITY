@@ -252,6 +252,9 @@ impl World {
         i.arrived = None;
         i.unit_name = None;
         i.dispatch_at = Some(tick);
+        // [r18-eboats] The boat on it is called off too.
+        i.boat = None;
+        i.via = Via::Road;
         if i.work_left == f32::MAX {
             i.work_left = match i.kind {
                 IncidentKind::Medical => MEDICAL_WORK,
@@ -266,7 +269,7 @@ impl World {
     /// an air ambulance has it.
     pub(super) fn incident_served(&self, inc: &Incident) -> bool {
         let by_unit = inc.unit.and_then(|u| self.services.units.get(u)).is_some_and(|u| u.incident == Some(inc.id) && !u.leaving);
-        by_unit || self.air.drones.values().any(|d| matches!(d.job, crate::air::Job::Medic { incident, .. } if incident == inc.id))
+        by_unit || self.air.drones.values().any(|d| matches!(d.job, crate::air::Job::Medic { incident, .. } if incident == inc.id)) || self.boat_on(inc)
     }
 
     /// [fire-scene] Fire `id` lost its first engine: its second (on scene
@@ -439,6 +442,13 @@ impl World {
             self.services.stats.response_ticks_today += r;
             self.services.stats.responses_today += 1;
             self.services.stats.response_min_today[kind.slot()].push(r.min(u16::MAX as u64) as u16);
+            // [r18-eboats] By the way it went, and on the islands.
+            let (via, on_island) = self.services.incident(id).map_or((Via::Road, false), |i| (i.via, !i.on_road && self.island_of(i.building).is_some()));
+            let st = &mut self.services.stats;
+            st.by_via_today[via as usize] += 1;
+            if on_island {
+                st.island_responses_today.push((kind.slot() as u8, via as u8, r.min(u16::MAX as u64) as u16));
+            }
         }
         let bname = self.buildings.get(bid).map(|b| b.name.clone()).unwrap_or_default();
         let note = match kind {

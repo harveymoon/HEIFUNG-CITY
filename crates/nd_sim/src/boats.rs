@@ -30,6 +30,10 @@ slotmap::new_key_type! {
     pub struct BoatId;
 }
 
+/// [r18-eboats] An emergency boat's crew go further ashore than this on
+/// the small unit carried aboard (an e-bike, a cart); nearer, they run.
+pub const SMALL_UNIT_FROM: f32 = 150.0;
+
 /// Metres per second in a knot.
 pub const KNOT: f32 = 0.514_444;
 
@@ -60,10 +64,58 @@ pub enum BoatKind {
     Yacht,
     /// A small centre-console boat with rod holders.
     FishingBoat,
+    // [r18-eboats] The city's emergency boats, kept at a station on the
+    // water or a dock near one (`Mooring::Station`, `world/eboats.rs`).
+    // Appended so saved kinds keep their order.
+    /// A harbour police launch.
+    PoliceBoat,
+    /// A fireboat with water monitors.
+    Fireboat,
+    /// A fast water ambulance.
+    WaterAmbulance,
 }
 
 impl BoatKind {
+    /// The residents' kinds.
     pub const ALL: [BoatKind; 5] = [BoatKind::Runabout, BoatKind::Sailboat, BoatKind::JetSki, BoatKind::Yacht, BoatKind::FishingBoat];
+    /// [r18-eboats] The emergency kinds.
+    pub const EMERGENCY: [BoatKind; 3] = [BoatKind::PoliceBoat, BoatKind::Fireboat, BoatKind::WaterAmbulance];
+
+    /// [r18-eboats] One of the city's emergency boats.
+    pub fn is_emergency(self) -> bool {
+        matches!(self, BoatKind::PoliceBoat | BoatKind::Fireboat | BoatKind::WaterAmbulance)
+    }
+
+    /// [r18-eboats] The emergency boat that answers a kind of call.
+    pub fn for_incident(kind: crate::services::IncidentKind) -> BoatKind {
+        use crate::services::IncidentKind;
+        match kind {
+            IncidentKind::Fire => BoatKind::Fireboat,
+            IncidentKind::Crime | IncidentKind::Crash => BoatKind::PoliceBoat,
+            IncidentKind::Medical => BoatKind::WaterAmbulance,
+        }
+    }
+
+    /// [r18-eboats] The slot of the per-service figures it counts in
+    /// (`IncidentKind::slot`: fire, police, ambulance).
+    pub fn slot(self) -> Option<usize> {
+        match self {
+            BoatKind::Fireboat => Some(0),
+            BoatKind::PoliceBoat => Some(1),
+            BoatKind::WaterAmbulance => Some(2),
+            _ => None,
+        }
+    }
+
+    /// [r18-eboats] Its call sign ("Marine 1").
+    pub fn call_sign(self) -> &'static str {
+        match self {
+            BoatKind::PoliceBoat => "Marine",
+            BoatKind::Fireboat => "Fireboat",
+            BoatKind::WaterAmbulance => "Water Medic",
+            _ => "Boat",
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -72,6 +124,9 @@ impl BoatKind {
             BoatKind::JetSki => "jet ski",
             BoatKind::Yacht => "motor yacht",
             BoatKind::FishingBoat => "fishing boat",
+            BoatKind::PoliceBoat => "police boat",
+            BoatKind::Fireboat => "fireboat",
+            BoatKind::WaterAmbulance => "water ambulance",
         }
     }
 
@@ -83,6 +138,9 @@ impl BoatKind {
             BoatKind::JetSki => "jet_ski",
             BoatKind::Yacht => "yacht",
             BoatKind::FishingBoat => "fishing_boat",
+            BoatKind::PoliceBoat => "police_boat",
+            BoatKind::Fireboat => "fireboat",
+            BoatKind::WaterAmbulance => "water_ambulance",
         }
     }
 
@@ -94,6 +152,9 @@ impl BoatKind {
             BoatKind::JetSki => (3.4, 1.3),
             BoatKind::Yacht => (22.0, 6.0),
             BoatKind::FishingBoat => (7.5, 2.6),
+            BoatKind::PoliceBoat => (11.0, 3.6),
+            BoatKind::Fireboat => (17.0, 5.4),
+            BoatKind::WaterAmbulance => (12.0, 3.8),
         }
     }
 
@@ -105,6 +166,11 @@ impl BoatKind {
             BoatKind::JetSki => 14.0,
             BoatKind::Yacht => 8.5,
             BoatKind::FishingBoat => 8.0,
+            // [r18-eboats] Flat out on a call: a police launch at 30 knots,
+            // the water ambulance at 27, the heavy fireboat at 18.
+            BoatKind::PoliceBoat => 15.5,
+            BoatKind::Fireboat => 9.5,
+            BoatKind::WaterAmbulance => 14.0,
         }
     }
 
@@ -116,6 +182,7 @@ impl BoatKind {
             BoatKind::JetSki => (250.0, 1100.0),
             BoatKind::Yacht => (800.0, 2800.0),
             BoatKind::FishingBoat => (700.0, 2400.0),
+            _ => (0.0, 8000.0),
         }
     }
 
@@ -127,6 +194,7 @@ impl BoatKind {
             BoatKind::JetSki => &[(Purpose::JoyRide, 6), (Purpose::Swim, 1)],
             BoatKind::Yacht => &[(Purpose::Cruise, 4), (Purpose::Lunch, 3), (Purpose::Swim, 3), (Purpose::Visit, 1)],
             BoatKind::FishingBoat => &[(Purpose::Fishing, 8), (Purpose::Cruise, 1)],
+            _ => &[(Purpose::Call, 1)],
         }
     }
 }
@@ -149,6 +217,8 @@ pub enum Purpose {
     Visit,
     /// Fast loops on a jet ski.
     JoyRide,
+    /// [r18-eboats] An emergency boat out on a call.
+    Call,
 }
 
 impl Purpose {
@@ -161,6 +231,7 @@ impl Purpose {
             Purpose::Swim => "a swim",
             Purpose::Visit => "a visit",
             Purpose::JoyRide => "a ride",
+            Purpose::Call => "a call",
         }
     }
 
@@ -173,6 +244,7 @@ impl Purpose {
             Purpose::Swim => "swim",
             Purpose::Visit => "visit",
             Purpose::JoyRide => "joyride",
+            Purpose::Call => "call",
         }
     }
 
@@ -186,6 +258,7 @@ impl Purpose {
             Purpose::Swim => (40, 120),
             Purpose::Visit => (30, 75),
             Purpose::JoyRide => (5, 30),
+            Purpose::Call => (0, 0),
         }
     }
 }
@@ -249,6 +322,10 @@ pub enum Mooring {
     /// The owner's own small dock off their waterfront home (`dock` is
     /// the home): a timber jetty from the bank, the boat alongside.
     Home,
+    /// [r18-eboats] One of the city's emergency boats (`dock` is its
+    /// station): at the station's own jetty, or at a dock near it
+    /// (`Boat::port`). No owner household.
+    Station,
 }
 
 /// One private boat.
@@ -278,6 +355,125 @@ pub struct Boat {
     /// Tick it last came home.
     #[serde(default)]
     pub last_home: u64,
+    /// [r18-eboats] An emergency boat kept at a dock near its station,
+    /// not its own jetty: the dock's building.
+    #[serde(default)]
+    pub port: Option<BuildingId>,
+    /// [r18-eboats] An emergency boat on a call.
+    #[serde(default)]
+    pub duty: Option<Duty>,
+}
+
+/// [r18-eboats] Where an emergency boat puts its crew ashore (or stands
+/// off to fight a fire from the water).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LandingKind {
+    /// Any stretch of coast or bank.
+    #[default]
+    Shore,
+    /// A ferry terminal's pier.
+    Terminal,
+    /// A marina's pontoons.
+    Marina,
+    /// A fishing port's or the shipping port's quay.
+    Quay,
+    /// A jetty or pier off a lot (a restaurant's, a home's).
+    Jetty,
+    /// Off a waterfront building, fighting its fire from the water.
+    OffBuilding,
+    /// Alongside a burning boat.
+    Alongside,
+}
+
+impl LandingKind {
+    pub fn key(self) -> &'static str {
+        match self {
+            LandingKind::Shore => "shore",
+            LandingKind::Terminal => "ferry_terminal",
+            LandingKind::Marina => "marina",
+            LandingKind::Quay => "quay",
+            LandingKind::Jetty => "jetty",
+            LandingKind::OffBuilding => "off_building",
+            LandingKind::Alongside => "alongside",
+        }
+    }
+}
+
+/// [r18-eboats] A landing: where the boat stops on the water, where its
+/// crew steps ashore, and how far they go on from there to the call.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Landing {
+    pub kind: LandingKind,
+    /// Where the boat stops (on the water).
+    pub at: Vec2,
+    /// Where the crew steps ashore.
+    pub shore: Vec2,
+    /// "the shore by Ironbank Grocers", "Wharfside ferry terminal".
+    pub name: String,
+    /// Metres from the shore to the call, on foot or by the small unit
+    /// carried aboard (0 when the boat works from the water).
+    pub ashore: f32,
+    #[serde(default)]
+    pub building: Option<BuildingId>,
+}
+
+/// [r18-eboats] What an emergency boat on a call is doing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DutyPhase {
+    /// Under way to the landing, lights on.
+    #[default]
+    Sailing,
+    /// The crew ashore, on their way to the call.
+    Ashore,
+    /// The crew at the call.
+    OnScene,
+    /// Fighting a fire from the water.
+    Fighting,
+    /// The crew back from the call to the boat (with a patient, if
+    /// `Duty::patient`).
+    Rejoining,
+    /// Heading home: with a patient for the hospital, or done.
+    Returning,
+}
+
+impl DutyPhase {
+    pub fn key(self) -> &'static str {
+        match self {
+            DutyPhase::Sailing => "sailing",
+            DutyPhase::Ashore => "crew_ashore",
+            DutyPhase::OnScene => "on_scene",
+            DutyPhase::Fighting => "fighting_fire",
+            DutyPhase::Rejoining => "crew_rejoining",
+            DutyPhase::Returning => "returning",
+        }
+    }
+}
+
+/// [r18-eboats] An emergency boat's call.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Duty {
+    pub incident: u32,
+    pub phase: DutyPhase,
+    pub landing: Landing,
+    /// Tick it was sent, and the tick its crew was expected at the call.
+    pub sent: u64,
+    pub eta: u64,
+    /// Minutes the quickest way by road or car ferry would have taken
+    /// (None: no way at all), as the dispatcher reckoned it.
+    #[serde(default)]
+    pub road_minutes: Option<f32>,
+    /// "by road", "by car ferry".
+    #[serde(default)]
+    pub road_way: String,
+    /// Tick the crew reaches the call (ashore) or gets back aboard.
+    #[serde(default)]
+    pub until: u64,
+    /// A patient aboard for the hospital.
+    #[serde(default)]
+    pub patient: Option<crate::citizens::CitizenId>,
+    /// Sent to help at a fire another unit has (not its own call).
+    #[serde(default)]
+    pub support: bool,
 }
 
 impl Boat {
@@ -331,12 +527,22 @@ pub struct PrivateBoats {
     pub trips_yesterday: u32,
     #[serde(default)]
     pub most_out_today: u32,
+    /// [r18-eboats] What the stations and docks were when the emergency
+    /// boats were last placed (`World::sync_station_boats`).
+    #[serde(default)]
+    pub station_key: u64,
+    /// [r18-eboats] Each island's quickest emergency reach, worked out
+    /// hourly (`World::island_cover`), and when. Not saved.
+    #[serde(skip)]
+    pub island_cover: Vec<crate::world::eboats::IslandCover>,
+    #[serde(skip)]
+    pub island_cover_at: Option<u64>,
 }
 
 impl PrivateBoats {
-    /// Boats out on a trip now.
+    /// Boats out on a trip now (the residents'; not the emergency boats).
     pub fn out(&self) -> usize {
-        self.boats.values().filter(|b| b.trip.is_some()).count()
+        self.boats.values().filter(|b| b.trip.is_some() && b.mooring != Mooring::Station).count()
     }
 
     /// The boat kept at berth `slot` of `dock`.

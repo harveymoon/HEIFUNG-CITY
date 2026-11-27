@@ -80,6 +80,11 @@ pub(super) fn islands_json(w: &nd_sim::World) -> Vec<Value> {
                 "buildings": i.buildings, "residents": i.residents, "workers": i.workers,
                 "sail_minutes": round(i.sail_minutes), "wait_minutes_now": i.wait_minutes.map(round),
                 "police": i.police, "fire": i.fire, "health": i.health, "loads_waiting": i.loads_waiting,
+                // [r18-eboats] The quickest help of each kind, and the way.
+                "emergency_reach": w.boats.island_cover.iter().find(|c| c.center.distance(i.center) < 1.0).map(|c| {
+                    let one = |k: usize| c.best[k].map_or(Value::Null, |(m, via)| json!({ "minutes": round(m), "via": via.key() }));
+                    json!({ "fire": one(0), "police": one(1), "ambulance": one(2), "quick": c.slow().is_empty(), "text": c.text() })
+                }),
             })
         })
         .collect()
