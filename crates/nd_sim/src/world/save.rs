@@ -301,6 +301,9 @@ impl World {
         // [ledger] Every balance into its account (an older save's money
         // fields become the opening balances).
         self.open_ledger();
+        // [r19-fix4] (NR9) The car-light map (not saved) now, not at the
+        // next hour: mode choice and car buying read it from the first tick.
+        self.refresh_car_light();
     }
 
     /// Drop every reference to something that is not there: a hand-edited
