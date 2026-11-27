@@ -136,7 +136,7 @@ impl World {
         }
         // [free-placement] Zoning is no bar: only a park is kept.
         if !what.allowed_on(lot.land_use) {
-            return Some(format!("that is park land: unzone it before putting {} there", crate::names::a(what.label())));
+            return Some(format!("that is park land: rezone it for building first (an unzoned park stays a park) before putting {} there", crate::names::a(what.label())));
         }
         // [plant-groups] A small lot may join the solar or wind farm next door.
         // [plant-scale] A site on unzoned ground (no lot yet) too.

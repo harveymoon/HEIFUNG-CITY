@@ -819,7 +819,7 @@ fn tile(ui: &mut egui::Ui, p: &UiCtx, item: Item, on: bool) -> egui::Response {
     let font = crate::ui::theme::small();
     painter.text(egui::pos2(rect.center().x, img.bottom() + 3.0), egui::Align2::CENTER_TOP, super::fmt::elide(&name, 14), font.clone(), if on { Color32::WHITE } else { IVORY });
     if let Some(price) = price {
-        painter.text(egui::pos2(rect.center().x, img.bottom() + 20.0), egui::Align2::CENTER_TOP, format!("$ {price}"), crate::ui::theme::small(), Color32::from_rgb(170, 160, 140));
+        painter.text(egui::pos2(rect.center().x, img.bottom() + 20.0), egui::Align2::CENTER_TOP, crate::ui::fmt::group_digits(&format!("${price}")), crate::ui::theme::small(), Color32::from_rgb(170, 160, 140));
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -992,12 +992,12 @@ fn figures(ui: &mut egui::Ui, what: Placeable) {
         };
         match per {
             Some(f) => {
-                r("cost", format!("$ {:.0} per 1000 m²", what.cost() * f));
-                r("upkeep", format!("$ {:.0} a day per 1000 m²", what.upkeep() * f));
+                r("cost", format!("{} per 1,000 m²", crate::ui::fmt::dollars((what.cost() * f) as f64)));
+                r("upkeep", format!("{} a day per 1,000 m²", crate::ui::fmt::dollars((what.upkeep() * f) as f64)));
             }
             None => {
-                r("cost", format!("$ {:.0}", what.cost()));
-                r("upkeep", format!("$ {:.0} a day", what.upkeep()));
+                r("cost", crate::ui::fmt::dollars(what.cost() as f64));
+                r("upkeep", format!("{} a day", crate::ui::fmt::dollars(what.upkeep() as f64)));
             }
         }
         if what.jobs() > 0 {

@@ -130,10 +130,18 @@ fn flag_box(
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -80.0))
         .show(ctx, |ui| {
             ui.label(format!("Flagging {what}"));
-            ui.label(egui::RichText::new("What should Claude look at? (Enter saves, Esc cancels)").small().weak());
-            let r = ui.add(egui::TextEdit::singleline(&mut note).desired_width(320.0).hint_text("e.g. this car has been stuck for ages"));
+            ui.label(egui::RichText::new("What should Claude look at? (Enter saves, Shift+Enter new line, Esc cancels)").small().weak());
+            // Harvey 2026-11-26: a bigger box for longer notes. Multiline, with
+            // Shift+Enter for a new line so plain Enter still saves.
+            let r = ui.add(
+                egui::TextEdit::multiline(&mut note)
+                    .desired_width(560.0)
+                    .desired_rows(5)
+                    .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter))
+                    .hint_text("e.g. this car has been stuck for ages"),
+            );
             r.request_focus();
-            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift) {
                 save = true;
             }
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
