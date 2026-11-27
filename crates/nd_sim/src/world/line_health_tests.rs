@@ -137,3 +137,33 @@ fn a_ride_is_reckoned_at_the_lines_own_speed() {
     assert!((r.ride_minutes(0, 2, secs) - 100.0).abs() < 1e-3, "timed: {}", r.ride_minutes(0, 2, secs));
     assert_eq!(r.ride_minutes(3, 3, secs), 0.0);
 }
+
+#[test]
+fn bus_stops_keep_their_figures_and_way_back_through_a_road_edit_and_a_load() {
+    // [QA13] (r19-fix5) Every rebuild of the roads (each road edit, and
+    // every load) snapped the stops afresh: yesterday's riders went to 0
+    // on every bus line, and a two-way line's way back became stops out.
+    let mut w = block_town();
+    let route = line(&mut w, &[Vec2::new(-260.0, 4.0), Vec2::new(-100.0, 4.0), Vec2::new(100.0, 4.0), Vec2::new(260.0, 4.0)]);
+    w.set_bus_route_two_way(route, true).unwrap();
+    let backs = w.transit.routes[route].stops.iter().filter(|s| s.back).count();
+    assert!(backs >= 1, "a way back");
+    for (k, s) in w.transit.routes[route].stops.iter_mut().enumerate() {
+        s.stats.on_yesterday = 10 + k as u32;
+        s.stats.off_yesterday = 3;
+        s.stats.on_today = 2;
+    }
+    let yday = w.transit.routes[route].boardings_yesterday();
+    // A road somewhere else: the roads are rebuilt.
+    w.add_road(&[Vec2::new(-400.0, 400.0), Vec2::new(400.0, 400.0)], 1, 1);
+    let r = &w.transit.routes[route];
+    assert_eq!(r.boardings_yesterday(), yday, "kept through a road edit");
+    assert_eq!(r.stops.iter().filter(|s| s.back).count(), backs, "the way back is still the way back");
+    // Saved and loaded.
+    let bytes = w.to_save_ron().unwrap();
+    let w2 = World::from_save_bytes(bytes.as_bytes()).unwrap();
+    let r2 = w2.transit.routes.values().next().expect("the line");
+    assert_eq!(r2.boardings_yesterday(), yday, "kept through a load");
+    assert_eq!(r2.stops.iter().filter(|s| s.back).count(), backs);
+    assert!(r2.stops.iter().all(|s| s.stats.on_today == 2));
+}

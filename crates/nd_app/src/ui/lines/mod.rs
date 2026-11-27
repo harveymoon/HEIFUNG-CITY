@@ -225,7 +225,7 @@ pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
             let open = sel == Some(id);
             let dimmed = editing.is_some_and(|e| e.route != id);
             let want = r.buses_at(w.clock.minute_of_day() as u32);
-            let row = line_row(ui, line_color(r.color), &r.name, open, dimmed, mark, [format!("{}", r.stops.len()), format!("{out}/{want}"), format!("{}", r.riders_today), format!("{}", r.boardings_yesterday())]);
+            let row = line_row(ui, line_color(r.color), &r.name, open, dimmed, mark, [format!("{}", r.stops.len()), format!("{out}/{want}"), format!("{}", r.riders_today), format!("{}", r.riders_yesterday)]);
             // [r18-transit] At a glance: a bus every so many minutes at the
             // busiest hour, coloured by the line's health.
             let row = match healths.get(&id) {
@@ -472,7 +472,7 @@ fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Probl
     let lap: f32 = (0..n).map(|i| r.leg_minutes(i, tsp).0).sum();
     let shape = if r.two_way { "out and back" } else { "loop" };
     let waiting = w.citizens.values().filter(|c| matches!(c.activity, nd_sim::Activity::Waiting { .. }) && matches!(c.transit.map(|t| t.leg), Some(nd_sim::transit::TransitLeg::Bus { route, .. }) if route == rid)).count();
-    hint(ui, &format!("{} riders today · {} yesterday · {waiting} waiting now · {shape} {:.2} km, about {:.0} min round", r.riders_today, r.boardings_yesterday(), length / 1000.0, lap));
+    hint(ui, &format!("{} riders today · {} yesterday · {waiting} waiting now · {shape} {:.2} km, about {:.0} min round", r.riders_today, r.riders_yesterday, length / 1000.0, lap));
     // [pt-transit] The line's books and its fare.
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(format!("fare {:.2} · yesterday {:.0} in fares, {:.0} running costs, {} riders", r.fare, r.fares_yesterday, r.upkeep_yesterday, r.riders_yesterday)).small());

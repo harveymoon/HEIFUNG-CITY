@@ -482,7 +482,19 @@ impl World {
             let snapped: Vec<Option<BusStop>> = self.transit.routes[rid].stops.iter().map(|s| BusStop::snap(&self.roads, s.pos)).collect();
             for (k, s) in snapped.iter().enumerate() {
                 if let Some(s) = s {
-                    self.transit.routes[rid].stops[k] = *s;
+                    // [QA13] (r19-fix5) The stop keeps its figures and its
+                    // place on the way back: snapping afresh made every
+                    // stop's counts zero after each road edit and every
+                    // load (the Lines window's "yday" 0 on every bus line)
+                    // and turned a two-way line's way back into stops out.
+                    let old = self.transit.routes[rid].stops[k];
+                    let mut s = *s;
+                    s.stats = old.stats;
+                    s.back = old.back;
+                    if s.pos.distance(old.pos) > 1.0 {
+                        s.stats.forget_leg();
+                    }
+                    self.transit.routes[rid].stops[k] = s;
                 }
             }
             for k in (0..snapped.len()).rev() {
