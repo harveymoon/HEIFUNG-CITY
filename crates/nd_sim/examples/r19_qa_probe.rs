@@ -18,6 +18,13 @@ fn main() {
     let start = w.clock.tick;
     println!("loaded: day {} {:02}:{:02} tick {start} people {} treasury {:.0}", w.clock.day(), w.clock.hour(), w.clock.minute_of_day() % 60, w.citizens.len(), w.economy.treasury);
     let end = start + hours * 60;
+    // PERTURB=k: the first k ticks with the idle mind (nobody decides
+    // anything new for k minutes), a harmless nudge to measure how far the
+    // day's outcome swings from small differences.
+    let perturb: u64 = std::env::var("PERTURB").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+    for _ in 0..perturb {
+        w.tick(&mut nd_sim::mind::IdleMind);
+    }
     // car -> (pos, tick it was last seen moving)
     let mut still: HashMap<CarId, (nd_sim::Vec2, u64)> = HashMap::new();
     let t0 = std::time::Instant::now();
@@ -63,6 +70,8 @@ fn main() {
     let mut rows: Vec<_> = still.iter().filter(|(_, (_, t))| tick - t >= 120).collect();
     rows.sort_by_key(|(_, (_, t))| *t);
     println!("stuck >= 2 h at the end: {}", rows.len());
+    let near_ramp = rows.iter().filter(|(_, (p, _))| p.distance(nd_sim::Vec2::new(70.0, 430.0)) < 150.0).count();
+    println!("of them within 150 m of (70,430): {near_ramp}");
     for (id, (p, t)) in rows.iter().take(40) {
         let c = &w.traffic.cars[**id];
         let lane = c.route.get(c.idx).copied();
