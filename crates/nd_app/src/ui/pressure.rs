@@ -92,10 +92,67 @@ fn row(ui: &mut egui::Ui, w: &World, p: &Pressure, full: bool, show: &mut Option
     }
 }
 
+/// [r18-parking] Parking as a business the city wants: how many drivers
+/// could not park near where they went, the paid spaces, what opened.
+pub fn parking_row(ui: &mut egui::Ui, w: &World, full: bool) {
+    let d = w.parking_demand();
+    let col = if d.hot_cells > 0 { WARN } else if d.strength > 0.0 { GOLD } else { Color32::from_gray(110) };
+    let status = if d.hot_cells > 0 { "opening lots" } else if d.missed_yesterday > 0 { "some short" } else { "met" };
+    let resp = ui
+        .horizontal(|ui| {
+            ui.add_sized(egui::vec2(130.0, 14.0), egui::Label::new(egui::RichText::new("Parking").small().color(IVORY)));
+            bar(ui, d.strength, col);
+            ui.label(egui::RichText::new(format!("{} paid lots, {}/{} spaces used  ·  {status}", d.paid_lots, d.paid_used, d.paid_capacity)).small());
+        })
+        .response;
+    let why = format!(
+        "{} drivers yesterday could not park near where they went (squeezed in on the street, or left the car more than 180 m off). {} neighbourhood{} short enough to open a lot (worst {:.1} a day). Paid lots and garages open where drivers miss, priced by their ground (dear downtown). Buildings let {} spaces yesterday. Businesses and landlords bought {} plots behind them for car parks of their own ({} with an alley cut to reach them). Opened on the demand: {} lots, {} garages.",
+        d.missed_yesterday,
+        d.hot_cells,
+        if d.hot_cells == 1 { " is" } else { "s are" },
+        d.worst,
+        d.let_yesterday,
+        d.back_lots,
+        d.alleys,
+        d.lots_opened,
+        d.garages_opened
+    );
+    if full {
+        ui.label(egui::RichText::new(format!("    {why}")).small().weak());
+    } else {
+        resp.on_hover_text(why);
+    }
+}
+
+/// [r18-parking] The Demand window's short list: parking, then the
+/// strongest pressures, each a bar with its reason on hover.
+pub fn compact(ui: &mut egui::Ui, w: &World, n: usize) {
+    parking_row(ui, w, false);
+    if w.pressure.readings.is_empty() {
+        hint(ui, "No reading of the other trades yet: the first comes at midnight.");
+        return;
+    }
+    for p in sorted(w).into_iter().filter(|p| p.wanted >= 0.05 || p.have > 0).take(n) {
+        let resp = ui
+            .horizontal(|ui| {
+                ui.add_sized(egui::vec2(130.0, 14.0), egui::Label::new(egui::RichText::new(capitalise(p.kind.label())).small().color(IVORY)));
+                bar(ui, p.strength, heat(p));
+                ui.label(egui::RichText::new(format!("{} in town, {:.1} wanted", p.have, p.wanted)).small());
+            })
+            .response;
+        resp.on_hover_text(match &p.held {
+            Some(h) => format!("{} Held: {h}", p.why),
+            None => p.why.clone(),
+        });
+    }
+}
+
 /// Economy, Overview: every pressure, why, and the scene around it.
 pub fn wanted(ui: &mut egui::Ui, w: &World, show: &mut Option<PressureKind>, fly_to: &mut Option<bevy::math::Vec2>) {
     heading(ui, "What the city's businesses want");
     hint(ui, "Each trade is opened by a cause in the city. Strength is the unmet need: a full bar is one business more than stands. One opens when a pressure holds two days and a lot suits it; one that cannot pay its way closes like any other, and its kind waits a while.");
+    // [r18-parking] Parking first: its own market (lots, garages, back lots).
+    parking_row(ui, w, true);
     if w.pressure.readings.is_empty() {
         hint(ui, "No reading yet: the first comes at midnight.");
         return;

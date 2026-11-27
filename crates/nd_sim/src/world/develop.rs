@@ -644,6 +644,8 @@ impl World {
         self.transit.departures.retain(|id, _| cars.contains_key(*id));
         // [parking-market] Tomorrow's fees by today's busiest hour.
         crate::prof!("du_reprice_parking", self.reprice_parking());
+        // [r18-parking] The parking market's day (demand, back lots, car-light map).
+        crate::prof!("du_parking_market", self.daily_parking_market());
         self.economy.parking_street_today = 0;
         self.economy.parking_fees_today = 0.0;
         self.economy.materials_today = 0.0;

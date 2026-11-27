@@ -144,6 +144,9 @@ pub mod games;
 pub mod airlift;
 pub mod watchdog;
 mod parking;
+// [r18-parking] the parking market, back-lot car parks, car-light districts
+mod parking_market;
+pub use parking_market::ParkingDemand;
 mod pedestrians;
 mod plan;
 /// [free-placement] City buildings on any usable parcel; their ground out of the zoning.
@@ -256,6 +259,8 @@ mod ramp_tests;
 mod ramp_draw_tests;
 #[cfg(test)]
 mod parking_tests;
+#[cfg(test)]
+mod parking_market_tests;
 #[cfg(test)]
 mod edge_tests;
 #[cfg(test)]
