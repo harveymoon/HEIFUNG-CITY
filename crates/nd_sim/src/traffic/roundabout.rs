@@ -65,6 +65,18 @@ const RING_EXIT_FORCE: f32 = 0.7;
 /// Seconds a ring car stands behind a ring that does not move before it
 /// gets off at the arm it is at (`Traffic::bail_off_ring`).
 const RING_BAIL_AFTER: f32 = 20.0;
+/// [r19-jams2] After standing this many seconds (a quarter of a game hour)
+/// at the give-way line of an entry a driver judges the ring by how fast
+/// its cars really go: one standing or crawling round (`RING_CREEP`) is
+/// not about to arrive, and the entry zips in ahead of it (the ring car
+/// then follows it in, see the through-connector case of `ring_wait`).
+/// Judging every ring car as doing at least 2 m/s starved entries for days
+/// on Harvey's day-82 save: two rings joined both ways by one-way streets
+/// (ring 6 -> seg 2032 -> ring 7 -> seg 2033 -> ring 6, by (-330,640) and
+/// (-160,650)) crawled with cars standing at the exits to the full
+/// streets, and the streets' heads stood up to 97 h at the entries.
+const RING_ENTRY_PATIENCE: f32 = 60.0;
+const RING_CREEP: f32 = 0.5;
 
 /// The lanes of every roundabout, found when the lane network is rebuilt.
 #[derive(Clone, Debug, Default)]
@@ -286,16 +298,13 @@ impl Traffic {
         if rn.entries.contains(&conn) {
             // The lane joined is stopped right at its start: entering would
             // leave this car across the ring.
-            let jammed = exit.and_then(|x| lanes[x as usize].cars.first()).is_some_and(|&f| {
-                let c = &self.cars[f];
-                c.v < 0.5 && c.s < c.length() + IDM_MIN_GAP + 1.0
-            });
-            if jammed {
+            if self.ring_lane_jammed(exit) {
                 return RingCall::Wait(dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::ExitFull);
             }
             // Gap acceptance, judged from when this car reaches the line.
             let reach = dist / car.v.max(1.5);
-            return if self.ring_blocks_entry(rn, reach) { stop } else { RingCall::Go };
+            let impatient = car.stalled >= RING_ENTRY_PATIENCE;
+            return if self.ring_blocks_entry(rn, reach, impatient.then_some(exit).flatten()) { stop } else { RingCall::Go };
         }
         if rn.exits.contains(&conn) {
             // Leaving: only into room on the arm, as at any junction.
@@ -313,6 +322,15 @@ impl Traffic {
             return RingCall::Go;
         }
         if rn.through.contains(&conn) && !rn.entries.is_empty() {
+            // [r19-jams2] Courtesy: an entry whose head has stood at the line
+            // past `RING_ENTRY_PATIENCE` for the lane this one joins, and that
+            // lane has room: the first ring car still short of the junction
+            // holds back (if it can stop) and lets it in, then follows it.
+            if let Some(x) = exit {
+                if lanes[conn as usize].cars.is_empty() && car.v * car.v <= 2.0 * IDM_BRAKE * dist.max(0.0) && self.entry_waiting_long(rn, x) {
+                    return stop;
+                }
+            }
             // Follow a car that merged ahead onto the lane this one joins.
             let ours = dist + lanes[conn as usize].length;
             let mut best: Option<(f32, f32)> = None;
@@ -344,6 +362,38 @@ impl Traffic {
             }
         }
         RingCall::Go
+    }
+
+    /// The ring lane an entry joins (`exit`, the entry connector's next) is
+    /// stopped right at its start: entering would leave the car across the
+    /// ring.
+    fn ring_lane_jammed(&self, exit: Option<LaneId>) -> bool {
+        exit.and_then(|x| self.net.lanes[x as usize].cars.first()).is_some_and(|&f| {
+            let c = &self.cars[f];
+            c.v < 0.5 && c.s < c.length() + IDM_MIN_GAP + 1.0
+        })
+    }
+
+    /// [r19-jams2] Does an entry into ring lane `exit` at this node have a
+    /// head standing at the give-way line for `RING_ENTRY_PATIENCE` or more,
+    /// with room for it on `exit` (its entry connector empty)?
+    fn entry_waiting_long(&self, rn: &RingNode, exit: LaneId) -> bool {
+        let lanes = &self.net.lanes;
+        if self.ring_lane_jammed(Some(exit)) {
+            return false;
+        }
+        rn.entries.iter().any(|&e| {
+            let el = &lanes[e as usize];
+            el.next.first() == Some(&exit)
+                && el.cars.is_empty()
+                && el.prev.iter().any(|&a| {
+                    let al = &lanes[a as usize];
+                    al.cars.last().is_some_and(|&h| {
+                        let c = &self.cars[h];
+                        c.route.get(c.idx + 1) == Some(&e) && c.route.get(c.idx) == Some(&a) && c.v < 0.5 && c.stalled >= RING_ENTRY_PATIENCE && !c.entering && al.length - c.s < 6.0
+                    })
+                })
+        })
     }
 
     /// A ring car standing at the end of a ring lane behind a ring that
@@ -490,13 +540,18 @@ impl Traffic {
         false
     }
 
-    fn ring_blocks_entry(&self, rn: &RingNode, reach: f32) -> bool {
+    /// [r19-jams2] `impatient` (the ring lane joined, after standing
+    /// `RING_ENTRY_PATIENCE` at the line): by the ring cars' real speed, not
+    /// at least 2 m/s; a ring car standing (under `RING_CREEP`) does not
+    /// count, nor one in or bound for a through connector to another lane.
+    fn ring_blocks_entry(&self, rn: &RingNode, reach: f32, impatient: Option<LaneId>) -> bool {
         let lanes = &self.net.lanes;
         // Too far off to judge: decide nearer the line.
         if reach > 2.0 * RING_CRITICAL_GAP {
             return false;
         }
-        if reach < RING_CRITICAL_GAP && rn.through.iter().any(|&t| !lanes[t as usize].cars.is_empty()) {
+        let joins = |t: LaneId| impatient.is_none_or(|x| lanes[t as usize].next.first() == Some(&x));
+        if reach < RING_CRITICAL_GAP && rn.through.iter().any(|&t| joins(t) && !lanes[t as usize].cars.is_empty()) {
             return true;
         }
         let mut stack: Vec<(LaneId, f32)> = rn.ring_in.iter().map(|&l| (l, 0.0)).collect();
@@ -509,13 +564,16 @@ impl Traffic {
             for &c in &lane.cars {
                 let car = &self.cars[c];
                 let d = off + lane.length - car.s;
-                let arrive = d / car.v.max(2.0);
+                if impatient.is_some() && car.v < RING_CREEP {
+                    continue;
+                }
+                let arrive = d / car.v.max(if impatient.is_some() { RING_CREEP } else { 2.0 });
                 // Past the line before this car gets there, or far enough
                 // behind to leave a gap: no conflict.
                 if arrive + 1.0 < reach || arrive > reach + RING_CRITICAL_GAP {
                     continue;
                 }
-                let passes = car.route.iter().skip(car.idx).take(64).any(|x| rn.through.contains(x));
+                let passes = car.route.iter().skip(car.idx).take(64).any(|&x| rn.through.contains(&x) && joins(x));
                 if passes {
                     return true;
                 }
@@ -867,6 +925,56 @@ mod tests {
         t2.cars[o].v = 6.0;
         let car = t2.cars[me].clone();
         assert!(!matches!(t2.ring_wait(&car, x_out, 3.0), RingCall::Wait(_, _, Wait::Yield)), "outer lane leaves freely");
+    }
+
+    /// [r19-jams2] A driver new at the give-way line waits for a ring car
+    /// crawling up to the entry; one that has stood there a quarter of an
+    /// hour (`RING_ENTRY_PATIENCE`) goes in ahead of it. A ring car really
+    /// coming at speed holds both.
+    #[test]
+    fn an_entry_left_standing_zips_in_ahead_of_a_crawling_ring() {
+        let roads = city(1, Some((26.0, 1)));
+        let mut t = Traffic::default();
+        t.rebuild(&roads);
+        let rn = t.net.rings.nodes.values().find(|n| !n.entries.is_empty() && !n.ring_in.is_empty()).unwrap().clone();
+        let conn = rn.entries[0];
+        let arm = t.net.lanes[conn as usize].prev[0];
+        let after = t.net.lanes[conn as usize].next[0];
+        let ring_lane = rn.ring_in[0];
+        let through = *rn.through.iter().find(|&&x| t.net.lanes[x as usize].prev.contains(&ring_lane)).unwrap();
+        let on = t.net.lanes[through as usize].next[0];
+        let (len_arm, len_ring) = (t.net.lanes[arm as usize].length, t.net.lanes[ring_lane as usize].length);
+        let call = |stalled: f32, back: f32, ring_v: f32| {
+            let mut t = t.clone();
+            let me = t.spawn_car(CitizenId::default(), None, vec![arm, conn, after], len_arm - 3.0, 10.0, 0);
+            t.cars[me].v = 0.0;
+            t.cars[me].stalled = stalled;
+            let o = t.spawn_car(CitizenId::default(), None, vec![ring_lane, through, on], len_ring - back, 10.0, 0);
+            t.cars[o].v = ring_v;
+            let car = t.cars[me].clone();
+            matches!(t.ring_wait(&car, conn, 3.0), RingCall::Wait(_, _, Wait::Yield))
+        };
+        assert!(call(0.0, 5.0, 0.3), "just arrived: waits for the crawling ring car");
+        assert!(!call(RING_ENTRY_PATIENCE + 1.0, 5.0, 0.3), "stood a quarter hour: zips in ahead of it");
+        assert!(!call(RING_ENTRY_PATIENCE + 1.0, 5.0, 0.0), "nor waits for one standing");
+        assert!(call(0.0, 12.0, 6.0) && call(RING_ENTRY_PATIENCE + 1.0, 12.0, 6.0), "a ring car coming at speed holds it either way");
+        // Courtesy: the first ring car short of the junction holds back for
+        // an entry head left standing, not for one just arrived, and not
+        // when it is too close to stop.
+        let held = |stalled: f32, back: f32, v: f32| {
+            let mut t = t.clone();
+            let me = t.spawn_car(CitizenId::default(), None, vec![arm, conn, after], len_arm - 1.0, 10.0, 0);
+            t.cars[me].v = 0.0;
+            t.cars[me].stalled = stalled;
+            t.cars[me].entering = false;
+            let o = t.spawn_car(CitizenId::default(), None, vec![ring_lane, through, on], len_ring - back, 10.0, 0);
+            t.cars[o].v = v;
+            let ring_car = t.cars[o].clone();
+            matches!(t.ring_wait(&ring_car, through, back), RingCall::Wait(_, _, Wait::Yield))
+        };
+        assert!(!held(0.0, 8.0, 3.0), "an entry just arrived: the ring goes on");
+        assert!(held(RING_ENTRY_PATIENCE + 1.0, 8.0, 3.0), "an entry left standing: the ring car lets it in");
+        assert!(!held(RING_ENTRY_PATIENCE + 1.0, 0.5, 6.0), "too close to stop: it goes on");
     }
 
     #[test]
