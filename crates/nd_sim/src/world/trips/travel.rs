@@ -115,6 +115,8 @@ impl World {
         self.citizens[id].transit = None;
         self.citizens[id].to_car = None;
         if fresh && purpose != Purpose::Home {
+            // [lunch] Breakfast first, then a meal packed for later.
+            self.breakfast(id);
             self.pack_meal(id);
         }
         if fresh {

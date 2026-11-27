@@ -21,6 +21,8 @@ fn main() {
     let text = std::fs::read(path).expect("read save");
     let mut w = World::from_save_bytes(&text).expect("load");
     let mut minds = HybridMind::new(Box::new(MockBackend::default()));
+    // [lunch] `ND_LUNCH=0`: no breakfast before leaving, no lunch breaks.
+    w.economy.market.lunch_off = std::env::var("ND_LUNCH").is_ok_and(|v| v == "0");
     println!("loaded: day {} {} pop {} treasury {:.0}", w.clock.day(), w.clock.format_hhmm(), w.citizens.len(), w.economy.treasury);
     let all_kinds = std::env::var("SHIFT_KINDS").is_ok();
     let t0 = std::time::Instant::now();
