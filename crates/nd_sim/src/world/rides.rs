@@ -236,6 +236,11 @@ impl World {
 
     /// Free to come along now: at home or idle, awake, not held or in a ward.
     fn free_to_ride(&self, id: CitizenId) -> bool {
+        // [r19-shift] Not a driver at the wheel of the firm's lorry (still
+        // "at work" there): a colleague's lift home took them out of it.
+        if self.economy.crews.drivers.values().any(|d| *d == id) {
+            return false;
+        }
         self.citizens.get(id).is_some_and(|c| matches!(c.activity, Activity::AtHome | Activity::Idle | Activity::Working | Activity::Visiting(_)) && !c.asleep && c.wakefulness > crate::citizens::TIRED) && !self.services.in_custody(id) && !self.is_patient(id)
     }
 
