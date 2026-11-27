@@ -757,3 +757,73 @@ fn a_shut_industrial_business_becomes_a_storage_yard() {
     assert_eq!(w.box_depot(b), Some(DepotKind::Yard), "a working container yard now");
     assert!(w.buildings[b].business.as_ref().unwrap().origin.as_deref().unwrap_or("").contains("container yard"));
 }
+
+/// A lorry standing in a bay at the yard, idle (as one waiting for a box).
+fn lorry_in_bay(w: &mut World, yard: BuildingId) -> CarId {
+    let car = w.spawn_box_lorry(yard, yard, yard).expect("a lorry at the gate");
+    for _ in 0..300 {
+        tick(w, 1);
+        if w.lorry_bay(car).is_some() {
+            break;
+        }
+    }
+    assert!(w.lorry_bay(car).is_some(), "in a bay: {:?}", w.lorry_status(car));
+    car
+}
+
+/// [r19-qa] A lorry in a bay with a box for a building pulled down since
+/// does not stand there for good (11 days at the port on Harvey's day-81
+/// save): it takes the box out of town by road.
+#[test]
+fn a_lorry_with_a_box_for_a_building_gone_leaves_its_bay() {
+    let (mut w, yard, buyer) = town();
+    let car = lorry_in_bay(&mut w, yard);
+    let id = young_box(&mut w, yard, true, None);
+    w.containers.boxes[id].at = Where::Truck(car);
+    w.containers.trucks.insert(car, cx::TruckBoxes { boxes: vec![id], to: Some(buyer) });
+    w.buildings.remove(buyer);
+    for _ in 0..400 {
+        tick(&mut w, 1);
+        if w.lorry_bay(car).is_none() {
+            break;
+        }
+    }
+    assert!(w.lorry_bay(car).is_none(), "it left its bay: {:?}", w.lorry_status(car));
+}
+
+/// [r19-qa] A forwarder's lorry whose next firm on the round is gone drops
+/// that stop instead of standing in its bay for good (41 h at Iron Freight
+/// on Harvey's save): the carrier sets its box down and it goes home.
+#[test]
+fn a_round_to_a_firm_gone_drops_that_stop() {
+    let (mut w, yard, buyer) = town();
+    let car = lorry_in_bay(&mut w, yard);
+    let id = young_box(&mut w, yard, true, None);
+    w.containers.boxes[id].at = Where::Truck(car);
+    w.containers.trucks.insert(car, cx::TruckBoxes { boxes: vec![id], to: None });
+    let stop = cx::ExportLoad { firm: buyer, resource: Resource::Parts, amount: 5.0 };
+    w.containers.lorries.get_mut(&car).unwrap().round = Some(cx::Round { forwarder: yard, stops: vec![stop], to: yard });
+    w.buildings.remove(buyer);
+    let mut set_down = false;
+    for _ in 0..200 {
+        tick(&mut w, 1);
+        if w.containers.boxes[id].at == Where::Stored(yard) {
+            set_down = true;
+            break;
+        }
+    }
+    assert!(set_down, "the box is set down at the yard: {:?}, {:?}", w.containers.boxes[id].at, w.lorry_status(car));
+}
+
+/// [r19-qa] One firm puts no more than `FIRM_TRUCKS_MAX` lorries on the
+/// road; the loads past that are handed over on the spot (a generated Old
+/// Town's builders' merchant had 94 on its own street and locked it solid).
+#[test]
+fn one_firm_puts_no_more_than_its_share_of_lorries_on_the_road() {
+    let (mut w, yard, shop) = town();
+    let cargo = Cargo { from: shop, to: yard, resource: Resource::Parts, amount: 1.0, price: 0.0 };
+    for _ in 0..(super::market::FIRM_TRUCKS_MAX + 10) {
+        w.dispatch_truck(super::market::TruckOrigin::Building(shop), cargo, 3);
+    }
+    assert_eq!(w.firm_truck_count(shop), super::market::FIRM_TRUCKS_MAX);
+}

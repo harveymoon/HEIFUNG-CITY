@@ -7,6 +7,13 @@ use super::*;
 /// [r2-traffic] Site lorries allowed on the road past `MAX_TRUCKS`, and
 /// minutes before a site no lorry could reach is tried again.
 const SITE_TRUCKS_EXTRA: usize = 40;
+/// [r19-qa] Lorries of one firm on the road at once (going out or
+/// driving back empty); past that its loads are handed over on the spot,
+/// as past the town-wide cap. A generated Old Town's one builders' merchant
+/// sent a lorry for every material of every site and had 94 on the road by
+/// day 5, all on its own street: they locked solid there (140 vehicles
+/// standing for 13 h). The busiest firm on Harvey's day-81 save has 13.
+pub(super) const FIRM_TRUCKS_MAX: usize = 24;
 /// [K34] Room for this many lorries past the cap for loads that leave a
 /// yard or the port in their shipping containers: the boxes go out on the
 /// road to the buyer (in a city whose building sites fill the cap, every
@@ -965,6 +972,12 @@ impl World {
         self.traffic.cars.iter().filter(|(id, c)| c.cargo.is_some() && !c.bay && !haulers.contains(id)).count()
     }
 
+    /// [r19-qa] Lorries of firm `b` on the road (out with a load or back
+    /// empty), not those standing in a depot's bays.
+    pub(super) fn firm_truck_count(&self, b: BuildingId) -> usize {
+        self.traffic.cars.values().filter(|c| !c.bay && c.cargo.is_some_and(|g| g.from == b)).count()
+    }
+
     /// [r15-freight] How many lorries the roads take before loads are
     /// handed over on the spot (`dispatch_truck`): `MAX_TRUCKS`, and one
     /// per `TRUCK_PEOPLE` residents in a bigger town. A flat 60 in a city
@@ -1060,7 +1073,8 @@ impl World {
         // generated city opened 17 businesses by day 4 instead of 20+.)
         let boxed = !to_site && self.has_full_boxes(cargo.from, cargo.resource, cargo.to);
         let cap = self.truck_cap() + if to_site { SITE_TRUCKS_EXTRA } else if boxed { BOX_TRUCKS_EXTRA } else { 0 };
-        if self.truck_count() >= cap {
+        let firm_full = matches!(origin, TruckOrigin::Building(b) if self.firm_truck_count(b) >= FIRM_TRUCKS_MAX);
+        if firm_full || self.truck_count() >= cap {
             // [K34] Its boxes go with it.
             self.boxes_follow(&cargo);
             self.deliver(cargo);
