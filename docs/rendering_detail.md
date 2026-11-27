@@ -209,3 +209,29 @@ the paint for a stand-in copy with the effects off (`swap.rs`).
   (`World::fleet_name`, set with its livery: `World::wear_fleet`); it is
   out of the variant key, and `vehicles::fleet_name_mesh` writes the mark
   and name on both sides (`name_strip`) as a child mesh in the car paint.
+
+## Close-up realism, round 19 [r19-photo]
+
+- **Macro variation** (`render/weathering.rs weather_macro`): every mesh
+  that wears a weathering material also gets broad world-space light and
+  dark patches (about 3, 9 and 32 m) and a faint warm/cool drift over its
+  tiling texture, strength by surface (`macro_strength`: most on dirt,
+  lawns and asphalt, a little on walls, none on glass). The terrain tiles,
+  the street asphalt and parks' lawns, dirt, paving and stone now wear
+  their weathering material for this alone (no channel, no grime), so the
+  1-6 m texture tiles stop showing as a grid. Three noise lookups a pixel,
+  no texture, no draw call. `ND_MACRO_VARY=0` turns it off.
+- **Asphalt texture**: no crack contour in the clean tile (it closed into
+  the same dark teardrop in every 4 m tile on every road).
+- **Footbridge stairs** (`nd_procgen::footbridge`): flights start at the
+  deck's edge (walkers hold the deck level over that stretch:
+  `WalkGraph::level_on_leg`, `STRAIGHT_HEAD`), risers of about 0.17 m,
+  solid steps down to the soffit, steel stringers, glass balustrades with a
+  handrail and mid rail on posts that meet them, a level rail end and newel
+  post at the foot; the deck's balustrade opens where a flight leaves and a
+  stair-head end is railed across (`stair_heads`).
+- **Props**: round trees have a lumpy smooth-shaded crown and limbs
+  (`props::round_tree`, ~110 triangles), benches slats and frames, hedges
+  a lofted rounded section with a little variation every metre, weeds low
+  ragged tufts, park ponds and fountains lit water (not glow) and reeds in
+  leaning clumps, mid-tier park paths a concrete edging.

@@ -184,18 +184,32 @@ pub enum TreeKind {
 #[allow(clippy::too_many_arguments)]
 pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: TreeKind, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
     match kind {
-        TreeKind::Round => {
-            g.part(Wood).cylinder(w, 0.22, 0.16, y, y + h, 7, rgba(bark));
-            let c = g.part(Foliage);
-            c.frustum(&MeshData::ngon(w, canopy * 0.5, 7, 0.0, y + h), &MeshData::ngon(w, canopy * 0.2, 7, 0.4, y + h + canopy * 0.8), rgba(leaf));
-            c.frustum(&MeshData::ngon(w, canopy * 0.35, 7, 0.3, y + h - canopy * 0.3), &MeshData::ngon(w, canopy * 0.5, 7, 0.0, y + h), rgba(mul(leaf, 0.85)));
-        }
+        TreeKind::Round => round_tree(g, w, y, h, canopy, bark, leaf),
         TreeKind::Conifer => {
             g.part(Wood).cylinder(w, 0.22, 0.12, y, y + h * 0.3, 6, rgba(bark));
+            // [r19-photo] Each tier a smooth-shaded cone whose skirt hangs
+            // in points (alternate rim points lower and further in), not a
+            // flat-faceted eight-sided cone.
             for k in 0..3 {
                 let y0 = y + h * (0.25 + 0.22 * k as f32);
                 let rr = canopy * (1.0 - 0.22 * k as f32);
-                g.part(Foliage).frustum(&MeshData::ngon(w, rr, 8, 0.3 * k as f32, y0), &MeshData::ngon(w, rr * 0.12, 8, 0.3 * k as f32, y0 + h * 0.32), rgba(mul(leaf, 1.0 - 0.06 * k as f32)));
+                let rot = 0.3 * k as f32 + w.x * 0.21;
+                let skirt: Vec<Vec3> = (0..10)
+                    .map(|i| {
+                        let a = rot + i as f32 * TAU / 10.0;
+                        let (r, dy) = if i % 2 == 0 { (rr, -0.12 * rr) } else { (rr * 0.78, 0.05 * rr) };
+                        Vec3::new(w.x + a.cos() * r, y0 + dy, w.y + a.sin() * r)
+                    })
+                    .collect();
+                let mid: Vec<Vec3> = (0..10).map(|i| {
+                    let a = rot + i as f32 * TAU / 10.0;
+                    Vec3::new(w.x + a.cos() * rr * 0.5, y0 + h * 0.15, w.y + a.sin() * rr * 0.5)
+                }).collect();
+                let tip: Vec<Vec3> = (0..10).map(|i| {
+                    let a = rot + i as f32 * TAU / 10.0;
+                    Vec3::new(w.x + a.cos() * rr * 0.06, y0 + h * 0.32, w.y + a.sin() * rr * 0.06)
+                }).collect();
+                g.part(Foliage).strip(&[skirt, mid, tip], rgba(mul(leaf, 1.0 - 0.06 * k as f32)));
             }
         }
         TreeKind::Palm => {
@@ -204,13 +218,12 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: TreeKind, h: f32, canopy: f
             let mid = Vec3::new(w.x + lean.x * 0.5, y + h * 0.55, w.y + lean.y * 0.5);
             g.part(Wood).beam(Vec3::new(w.x, y, w.y), mid, 0.34, rgba(bark));
             g.part(Wood).beam(mid, top, 0.26, rgba(bark));
+            // [r19-photo] Fronds as arched, drooping blades (a V-shaped
+            // leaf widening and narrowing along its length, both faces),
+            // not two square bars each: the bars read as green planks.
             for k in 0..7 {
-                let a = k as f32 / 7.0 * TAU;
-                let dir = Vec3::new(a.cos(), 0.35, a.sin()).normalize();
-                let m = top + dir * 1.6;
-                let tip = m + Vec3::new(dir.x, -0.5, dir.z).normalize() * 1.8;
-                g.part(Foliage).beam(top, m, 0.5, rgba(leaf));
-                g.part(Foliage).beam(m, tip, 0.32, rgba(mul(leaf, 0.9)));
+                let a = k as f32 / 7.0 * TAU + w.x * 0.37;
+                frond(g, top, a, 3.3 + 0.4 * ((k * 5 % 7) as f32 / 7.0), rgba(mul(leaf, 0.88 + 0.04 * (k % 3) as f32)));
             }
             g.part(Foliage).cylinder(Vec2::new(top.x, top.z), 0.5, 0.5, y + h - 0.4, y + h + 0.3, 6, rgba(mul(leaf, 0.8)));
         }
@@ -230,6 +243,79 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: TreeKind, h: f32, canopy: f
             let ax = Axis::vertical(&Frame::world(), w, y);
             revolve(g.part(Wood), &ax, &[(0.2, 0.0), (0.13, h - canopy * 0.5)], 6, None, rgba(bark));
             revolve(g.part(Foliage), &ax, &ball_profile(canopy, canopy * 0.92, h, 6), 10, None, rgba(leaf));
+        }
+    }
+}
+
+/// [r19-photo] A round-crowned tree: a tapering trunk forking into two or
+/// three limbs under a lumpy, smooth-shaded crown (rings of seven points
+/// pushed in and out by a hash of the tree's place, so no two crowns are
+/// alike), the crown leaning a little off the trunk. It was a seven-sided
+/// spinning top of two flat-shaded cones, the same on every street ("blocky
+/// close up"). About 110 triangles (was 42).
+fn round_tree(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
+    let seed = hmix(w.x.to_bits() as u64, w.y.to_bits() as u64);
+    let r = |k: u64| h01(seed, k);
+    let lean = Vec2::from_angle(r(1) * TAU) * canopy * 0.12 * r(2);
+    let fork = y + h * (0.55 + 0.12 * r(3));
+    let trunk_top = Vec3::new(w.x + lean.x * 0.5, fork, w.y + lean.y * 0.5);
+    let b = rgba(bark);
+    g.part(Wood).tube(Vec3::new(w.x, y - 0.05, w.y), trunk_top, 0.2, 6, b);
+    // The crown: centre a little over the old cone's middle.
+    let c = Vec2::new(w.x, w.y) + lean;
+    let rx = canopy * 0.56;
+    let ry = canopy * 0.5 + 0.15;
+    let cy = y + h + canopy * 0.12;
+    // Limbs from the fork up into the crown.
+    let limbs = 2 + (r(4) * 1.99) as usize;
+    for k in 0..limbs {
+        let a = r(5) * TAU + k as f32 * TAU / limbs as f32;
+        let tip = Vec3::new(c.x + a.cos() * rx * 0.55, cy - ry * 0.1, c.y + a.sin() * rx * 0.55);
+        g.part(Wood).beam(trunk_top, tip, 0.13, b);
+    }
+    const SIDES: usize = 7;
+    // (height share up the crown -1..1, radius share).
+    let rings: [(f32, f32); 5] = [(-0.92, 0.42), (-0.5, 0.9), (0.05, 1.0), (0.55, 0.8), (0.9, 0.36)];
+    let turn = r(6) * TAU;
+    let pts: Vec<Vec<Vec3>> = rings
+        .iter()
+        .enumerate()
+        .map(|(j, &(fy, fr))| {
+            (0..SIDES)
+                .map(|i| {
+                    let a = turn + (i as f32 + 0.5 * (j % 2) as f32) * TAU / SIDES as f32;
+                    let bump = 0.78 + 0.44 * r(10 + (j * SIDES + i) as u64);
+                    let rr = rx * fr * bump;
+                    Vec3::new(c.x + a.cos() * rr, cy + fy * ry * (0.92 + 0.16 * r(60 + i as u64)), c.y + a.sin() * rr)
+                })
+                .collect()
+        })
+        .collect();
+    // Upward: the bottom ring first.
+    g.part(Foliage).strip(&pts, rgba(mul(leaf, 0.92 + 0.12 * r(7))));
+}
+
+/// [r19-photo] One palm frond from `top`, heading `a` (radians), `len` long:
+/// four stations along an arch that rises a little and droops, a rib with
+/// a blade either side folded down into a shallow V.
+fn frond(g: &mut Geometry, top: Vec3, a: f32, len: f32, c: [f32; 4]) {
+    let dir = Vec3::new(a.cos(), 0.0, a.sin());
+    let side = Vec3::new(-a.sin(), 0.0, a.cos());
+    let st: Vec<(Vec3, f32)> = (0..4)
+        .map(|i| {
+            let t = i as f32 / 3.0;
+            let p = top + dir * (len * t) + Vec3::Y * (len * (0.28 * t - 0.62 * t * t));
+            (p, 0.08 + 0.5 * (std::f32::consts::PI * t.min(0.92)).sin())
+        })
+        .collect();
+    let m = g.part(Foliage);
+    for i in 0..3 {
+        let ((p0, w0), (p1, w1)) = (st[i], st[i + 1]);
+        for s in [1.0f32, -1.0] {
+            let (e0, e1) = (p0 + side * (s * w0) - Vec3::Y * (w0 * 0.35), p1 + side * (s * w1) - Vec3::Y * (w1 * 0.35));
+            let q = [p0, p1, e1, e0];
+            m.quad_facing(q, Vec3::Y, c);
+            m.quad_facing(q, -Vec3::Y, c);
         }
     }
 }
@@ -312,14 +398,28 @@ fn bench_in(g: &mut Geometry, w: Vec2, yaw: f32, wood: [f32; 3], metal: [f32; 3]
         g.part(Matte).boxed(Vec3::new(w.x - o.x, 0.12, w.y - o.y), Vec3::new(0.08, 0.24, 0.5), yaw + 0.5, rgba(metal));
         return;
     }
+    // [r19-photo] Slats with gaps on cast frames with armrests (was a
+    // solid seat slab and a solid back board: a crate close up).
+    let across = Vec2::new(-s, c);
+    let at = |o: f32, y: f32| Vec3::new(w.x + across.x * o, y, w.y + across.y * o);
     let m = g.part(Wood);
-    m.boxed(Vec3::new(w.x, 0.45, w.y), Vec3::new(1.8, 0.08, 0.5), yaw, rgba(wood));
-    let back = Vec2::new(-s, c) * 0.22;
-    m.boxed(Vec3::new(w.x + back.x, 0.8, w.y + back.y), Vec3::new(1.8, 0.45, 0.06), yaw, rgba(wood));
+    for k in 0..3 {
+        let o = -0.16 + 0.16 * k as f32;
+        m.boxed(at(o, 0.45), Vec3::new(1.8, 0.05, 0.12), yaw, rgba(mul(wood, 0.95 + 0.05 * k as f32)));
+    }
+    for (o, y) in [(0.25f32, 0.68), (0.28, 0.86)] {
+        m.boxed(at(o, y), Vec3::new(1.8, 0.12, 0.04), yaw, rgba(wood));
+    }
     let mm = g.part(Matte);
-    for side in [-0.8f32, 0.8] {
+    for side in [-0.75f32, 0.75] {
         let o = Vec2::new(c, s) * side;
-        mm.boxed(Vec3::new(w.x + o.x, 0.22, w.y + o.y), Vec3::new(0.08, 0.44, 0.5), yaw, rgba(metal));
+        let foot = |off: f32, y: f32, h: f32| Vec3::new(w.x + o.x + across.x * off, y + h * 0.5, w.y + o.y + across.y * off);
+        // Front leg, back leg running up into the back rest, the seat
+        // bearer and an armrest.
+        mm.boxed(foot(-0.2, 0.0, 0.66), Vec3::new(0.06, 0.66, 0.06), yaw, rgba(metal));
+        mm.boxed(foot(0.27, 0.0, 0.95), Vec3::new(0.06, 0.95, 0.06), yaw, rgba(metal));
+        mm.boxed(foot(0.03, 0.39, 0.04), Vec3::new(0.06, 0.04, 0.52), yaw, rgba(metal));
+        mm.boxed(foot(0.02, 0.62, 0.05), Vec3::new(0.07, 0.05, 0.5), yaw, rgba(metal));
     }
 }
 

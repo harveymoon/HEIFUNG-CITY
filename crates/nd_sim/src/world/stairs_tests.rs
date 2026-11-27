@@ -188,3 +188,23 @@ fn two_bridges_on_one_block_share_its_pavement() {
     }
 }
 
+
+/// [r19-photo] A straight flight is drawn from the deck's edge: a walker on
+/// its leg keeps the deck's level for the deck's half width past the top
+/// node, then goes down evenly to the foot.
+#[test]
+fn walkers_keep_the_deck_level_to_a_straight_flight_head() {
+    let w = bridged_block(160.0);
+    let f = &w.walk.footbridges[0];
+    let Some(i) = (0..2).find(|&i| f.stairs[i].kind == StairKind::Straight) else { panic!("a straight flight on a long block") };
+    let (top, foot) = (f.top[i], f.foot[i]);
+    let level = |p: Vec2| w.walk.level_on_leg(top, foot, p);
+    let along = (foot - top).normalize();
+    assert!((level(top) - FOOTBRIDGE_LEVEL).abs() < 1e-3);
+    assert!((level(top + along * (crate::walk::STRAIGHT_HEAD - 0.05)) - FOOTBRIDGE_LEVEL).abs() < 1e-3, "still on the deck");
+    assert!(level(foot).abs() < 1e-3);
+    let mid = top + along * ((crate::walk::STRAIGHT_HEAD + top.distance(foot)) * 0.5);
+    assert!((level(mid) - FOOTBRIDGE_LEVEL * 0.5).abs() < 0.05, "half way down the flight: {}", level(mid));
+    // The other way along the leg gives the same.
+    assert!((w.walk.level_on_leg(foot, top, mid) - level(mid)).abs() < 1e-4);
+}

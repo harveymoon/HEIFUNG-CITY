@@ -185,7 +185,7 @@ pub(super) fn sync_landscape(
     let spawn_tiles = |commands: &mut Commands, meshes: &mut Assets<Mesh>, tiles: &nd_procgen::terrain::LandscapeTiles, which: &[usize]| -> Vec<Option<Entity>> {
         let data: Vec<&nd_procgen::MeshData> = which.iter().map(|&t| tiles.mesh(t)).filter(|m| !m.is_empty()).collect();
         let mut made = super::mesh_util::to_meshes(&data, true).into_iter();
-        which.iter().map(|&t| (!tiles.mesh(t).is_empty()).then(|| commands.spawn((Mesh3d(meshes.add(made.next().expect("one mesh a tile"))), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, TerrainTag)).id())).collect()
+        which.iter().map(|&t| (!tiles.mesh(t).is_empty()).then(|| commands.spawn((Mesh3d(meshes.add(made.next().expect("one mesh a tile"))), MeshMaterial3d(dirt.clone()), Transform::IDENTITY, TerrainTag, super::weathering::Weathered(Surface::Dirt))).id())).collect()
     };
     let reuse = !fresh && state.water_signature == Some(map);
     match state.tiles.as_mut().filter(|_| reuse) {

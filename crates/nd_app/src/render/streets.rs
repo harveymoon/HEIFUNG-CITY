@@ -62,7 +62,9 @@ pub(super) fn sync_roads(
         let mut e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, RoadsTag));
         // [r12-grime] The pavements, marked with their distance from the
         // back edge, wear the weathering (weeds, patches, kerb grime).
-        if weathering::has_channel(data) {
+        // [r19-photo] The asphalt too, for the macro variation alone (no
+        // channel: no grime), so a long road does not show its tile.
+        if weathering::has_channel(data) || matches!(s.base(), Surface::Asphalt) {
             e.insert(weathering::Weathered(s));
         }
         if s.is_glow() {

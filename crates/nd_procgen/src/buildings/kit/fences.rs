@@ -94,9 +94,35 @@ pub fn gate(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, h: f32) {
     face.bx(g, f, Matte, -face.len * 0.2, h * 0.5, 0.15, Vec3::new(face.len * 0.55, h * 0.9, 0.05), mul(c.palette.steel, 0.5));
 }
 
+///
+/// [r19-photo] Lofted through a rounded cross-section (bellied sides,
+/// rounded shoulders, a flat clipped top) every metre or so, each station a
+/// little taller or fuller than the last by a hash of where it stands, with
+/// smooth shading: it was one sharp green box ("blocky close up").
 pub fn hedge(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, h: f32, w: f32, color: [f32; 3]) {
-    let face = Face::from_edge(a, b);
-    face.bx(g, &c.frame, Foliage, 0.0, h * 0.5, 0.0, Vec3::new(face.len, h, w), color);
+    let (wa, wb) = (c.frame.to_world(a.x, a.y), c.frame.to_world(b.x, b.y));
+    let len = wa.distance(wb);
+    if len < 0.3 {
+        return;
+    }
+    let d = (wb - wa) / len;
+    let side = Vec2::new(-d.y, d.x);
+    let n = (len / 1.1).ceil().max(1.0) as usize;
+    // (across share of the half width, up share of the height).
+    const PROFILE: [(f32, f32); 6] = [(-0.92, 0.0), (-1.0, 0.5), (-0.82, 0.93), (0.82, 0.93), (1.0, 0.5), (0.92, 0.0)];
+    let rings: Vec<Vec<Vec3>> = (0..=n)
+        .map(|k| {
+            let p = wa + d * (len * k as f32 / n as f32);
+            let q = ((p.x * 4.0).round() as i64 as u64, (p.y * 4.0).round() as i64 as u64);
+            let hs = nd_sim::hash::mix01(crate::hash::hash2(q.0, q.1), 1);
+            let ws = nd_sim::hash::mix01(crate::hash::hash2(q.0, q.1), 2);
+            // The ends taper a touch, as clipped hedges do.
+            let end = if k == 0 || k == n { 0.9 } else { 1.0 };
+            let (hh, hw) = (h * (0.93 + 0.12 * hs) * end, w * 0.5 * (0.9 + 0.2 * ws) * end);
+            PROFILE.iter().map(|&(x, y)| Vec3::new(p.x + side.x * x * hw, hh * y - 0.02, p.y + side.y * x * hw)).collect()
+        })
+        .collect();
+    g.part(Foliage).strip(&rings, rgba(color));
 }
 
 /// Height of a building site's hoarding.
