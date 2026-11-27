@@ -2456,6 +2456,23 @@ leg out / there / back, started, turns_home_by, length_m, along_m, stay_min_left
 and follow one as a car (the chase camera rides behind it; Walk view stands at the helm);
 `selected` gives the same detail.
 
+[r18-eboats] The city's emergency boats are in the same list: `kind` police_boat / fireboat /
+water_ambulance, `kept.mooring` station, `emergency: true`, and `duty` {unit ("Marine 1, Harbour
+Police Station"), station, ready (at its berth with a crew), call {incident, what, support (a
+fireboat helping at a fire an engine has)}, phase (sailing / crew_ashore / on_scene /
+fighting_fire / crew_rejoining / returning), sent, eta, eta_text, landing {kind shore /
+ferry_terminal / marina / quay / jetty / off_building / alongside, name, at, shore, ashore_m,
+building}, road_minutes (what the dispatcher reckoned the road or car ferry would take; null: no
+way), road_way, patient}. `boats` adds `at_stations`, the emergency kinds in `by_kind`, and
+`emergency` {boats, on_calls_now, calls_today, fire_support_today, boat_fires_today,
+boats_burned_total, answered_today_by / answered_yesterday_by (calls answered by road / car_ferry /
+boat / air / out_of_town)}. `incidents` adds the same `answered_*_by`, `boat_calls_today`,
+`fireboat_support_today`, `boat_fires_today`, `boats_burned_total`; each incident row `via`,
+`boat`, `afloat` (a fire aboard that resident's boat) and `fireboats_on_scene` (engines' worth).
+`islands` gives each island `emergency_reach` {fire, police, ambulance: {minutes, via} or null,
+quick, text}; the report's `island_emergency_cover` alert names the islands whose quickest help of a
+kind takes over 20 minutes.
+
 ### Fishing fleets [fishing]
 
 A fishing port keeps one trawler per berth on its quay. On a working day each crewed boat

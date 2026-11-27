@@ -125,6 +125,9 @@ pub(super) fn sync_private_boats(
                 BoatKind::Runabout | BoatKind::JetSki | BoatKind::FishingBoat => (speed / 12.0).min(1.0) * 0.08,
                 BoatKind::Yacht => (speed / 9.0).min(1.0) * 0.03,
                 BoatKind::Sailboat => 0.0,
+                // [r18-eboats] The launches plane; the fireboat ploughs.
+                BoatKind::PoliceBoat | BoatKind::WaterAmbulance => (speed / 15.0).min(1.0) * 0.07,
+                BoatKind::Fireboat => (speed / 10.0).min(1.0) * 0.025,
             };
             tilt *= Quat::from_rotation_z(bow);
             if b.kind == BoatKind::Sailboat {
@@ -140,7 +143,13 @@ pub(super) fn sync_private_boats(
         };
         show(&mut q, e.body, true);
         show(&mut q, e.glow, dark && (out || b.kind == BoatKind::Yacht));
-        show(&mut q, e.rider, out && b.kind == BoatKind::JetSki);
+        if b.kind.is_emergency() {
+            // [r18-eboats] The light bar on a call, flashing.
+            let flash = ((t * 4.0 + ph) as i64) % 2 == 0;
+            show(&mut q, e.rider, b.duty.is_some() && flash);
+        } else {
+            show(&mut q, e.rider, out && b.kind == BoatKind::JetSki);
+        }
     }
 }
 
