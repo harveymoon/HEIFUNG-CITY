@@ -182,6 +182,7 @@ pub use transit::{BusRoute, BusStop, DispatchProblem, LineProblem, RouteId, Tran
 pub use rail::{Facility, FacilityId, Rail, RailFacility, RailLink, RailStats, Train, TrainId, TrainKind};
 pub use services::{BuildCategory, Incident, IncidentKind, Placeable, ServiceKind, ServiceSite, Services, ServiceStats, Unit, UnitId, UnitKind};
 pub use world::{CableStop, SiteWant, StationSite};
+pub use world::HillRoute;
 pub use world::{GridAsset, PlacementSite, PlantGroup, PlantJoin, PlantPreview, PlantRow, World, WorldConfig, RIGHTING_MIN};
 pub use world::{ApproachView, Blocker, Joint, CrossingView, IntersectionView, LaneView, MoveView, PhaseView, ProjectCheck};
 /// [camera]

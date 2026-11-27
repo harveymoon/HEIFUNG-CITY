@@ -132,6 +132,11 @@ mod floors_grid;
 // [interchange] The Road tool's Interchange preset: diamond interchanges.
 pub mod interchange;
 pub mod path_over;
+/// [r19-hills] Roads up mountains: a grade-limited route search and the tunnel offer.
+pub mod hill_route;
+pub use hill_route::HillRoute;
+#[cfg(test)]
+mod hill_route_tests;
 #[cfg(test)]
 mod interchange_tests;
 mod market;
@@ -217,7 +222,7 @@ mod commercial;
 mod commercial_tests;
 #[cfg(test)]
 mod leisure_places_tests;
-pub use plan::{insert_on_leg, leg_near, Blocker, Joint, ProjectCheck, ProjectInfo, ProjectPreview, JOINT_SAME};
+pub use plan::{insert_on_leg, leg_near, set_point_level, Blocker, Joint, ProjectCheck, ProjectInfo, ProjectPreview, JOINT_SAME};
 mod power;
 pub use power::{GridAsset, GridHour, PlantRow};
 pub mod plant_groups;

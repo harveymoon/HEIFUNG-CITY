@@ -128,6 +128,16 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _selection:
         }
     }
     if finish && !tools.interchange {
+        finish_road(sim, tools);
+    }
+}
+
+/// Enter (or a right-click, or X) in the Road tool: lay the road drawn
+/// into the project, or say why not. [r19-hills] A refused road keeps its
+/// points (the player's plan is never just cleared).
+pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
+    {
+        let mut keep = false;
         if tools.points.len() >= 2 {
             let kind = tools.kind;
             let (lf, lb) = if kind != RoadKind::Street { (0, 0) } else { (tools.lanes_fwd, tools.lanes_bwd) };
@@ -174,17 +184,41 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _selection:
             let built = if curved { nd_sim::plan::sample_curve(&points) } else { points.clone() };
             let built_levels = if curved { nd_sim::plan::sample_curve_levels(&points, &levels) } else { levels.clone() };
             if let Some(why) = sim.world.road_refusal(&built, &built_levels, kind, lf, lb) {
-                tools.status = format!("Not added: {why}.");
+                // [r19-hills] The road drawn is kept (it used to be cleared,
+                // so the player lost the plan): what would work is said.
+                keep = true;
+                tools.ensure_hill_offer(&sim.world);
+                tools.status = format!("Not added: {why}. {} Your points are kept: move them (Backspace drops the last), or Esc clears.", hill_advice(tools));
             } else {
                 let n = points.len();
                 let g = Gesture::Road { points, lanes_fwd: lf, lanes_bwd: lb, curved, kind, elevation, car_only: tools.car_only_flag() };
                 sim.world.add_gesture(g);
-                let warn = if tools.grade_warnings.is_empty() { String::new() } else { format!(" Warning: {}.", tools.grade_warnings.join("; ")) };
+                // [r19-hills] The warnings of the road laid (a way up the hill
+                // put in by X replaces the road the preview warned about).
+                let laid = sim.world.road_grade_warnings(&built, &built_levels, kind, lf, lb);
+                let mut laid: Vec<String> = if tools.curved { laid.into_iter().filter(|m| !m.starts_with("turns ")).collect() } else { laid };
+                laid.extend(sim.world.road_trap_warnings(&built, &built_levels, kind, lf, lb));
+                let warn = if laid.is_empty() { String::new() } else { format!(" Warning: {}.", laid.join("; ")) };
                 tools.status = format!("{} {} added to project ({n} points). Ctrl+Enter implements.{path_note}{warn}", if tools.curved { "Curved" } else { "Straight" }, match kind { RoadKind::Path => "path", RoadKind::Rail => "track", RoadKind::Street if tools.tunnel => "tunnel", RoadKind::Street => "road" });
             }
         }
-        tools.points.clear();
-        tools.point_levels.clear();
+        if !keep {
+            tools.points.clear();
+            tools.point_levels.clear();
+        }
+    }
+}
+
+/// [r19-hills] What would get the road drawn up its hill, for the status
+/// when it is refused: the way up offered (X), the tunnel offered, or why
+/// no way fits and what to try.
+pub(crate) fn hill_advice(tools: &ToolState) -> String {
+    match (&tools.hill, &tools.hill_tunnel) {
+        (Some(Ok(r)), Some(_)) => format!("A way up the hill is offered: X lays it ({}); or the pane's Tunnel button bores through.", r.summary()),
+        (Some(Ok(r)), None) => format!("A way up the hill is offered: X lays it ({}).", r.summary()),
+        (_, Some(_)) => "A tunnel through the hill is offered: the pane's Tunnel button lays it.".into(),
+        (Some(Err(why)), None) => format!("No way up: {why}."),
+        (None, None) => "Follow the slope (a longer way across it), or raise or lower the road there.".into(),
     }
 }
 
