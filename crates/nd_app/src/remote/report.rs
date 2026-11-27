@@ -1770,7 +1770,7 @@ pub fn parking_enforcement(w: &World) -> Value {
         "boots_today": s.boots_today, "boots_total": s.boots_total,
         "clamps": { "today": s.clamps_today, "total": s.clamps_total, "paid_today": s.clamps_paid_today, "paid_total": s.clamps_paid_total, "fines_today": round(s.clamp_fines_today), "towed_unpaid_total": s.clamps_towed_total, "clamped_now": w.enforcement.jobs.iter().filter(|j| j.reason == nd_sim::enforcement::TowReason::Unpaid && matches!(j.state, nd_sim::enforcement::TowState::Waiting { .. })).count() },
         "tow_jobs_open": w.enforcement.jobs.len(), "tow_trucks_on_road": w.enforcement.jobs.iter().filter(|j| j.truck.is_some()).count(), "wrecks_towed_total": s.wrecks_towed_total,
-        "pound": { "cars": impounded, "in_town": in_town, "out_of_town": impounded - in_town, "released_today": s.released_today, "release_fees_today": round(s.release_fees_today), "released_total": s.released_total, "auctioned_today": s.auctioned_today, "auctioned_total": s.auctioned_total },
+        "pound": { "cars": impounded, "in_town": in_town, "out_of_town": impounded - in_town, "released_today": s.released_today, "release_fees_today": round(s.release_fees_today), "released_total": s.released_total, "auctioned_today": s.auctioned_today, "auctioned_total": s.auctioned_total, "sold_by_owner_today": s.pound_sales_today, "sold_by_owner_total": s.pound_sales_total, "sale_money_to_owners_today": round(s.pound_sale_money_today) },
         "tow_companies": companies,
         "city_lots": city_lots, "city_lot_fees_today": round(s.city_lot_fees_today),
         "parked_by_place": kinds,

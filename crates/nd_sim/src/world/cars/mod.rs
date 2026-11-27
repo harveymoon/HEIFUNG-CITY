@@ -34,6 +34,7 @@ pub(in crate::world) use parking::parking_band;
 mod vehicle_routes;
 mod parking_hunt;
 mod car_market;
+pub(in crate::world) use car_market::used_car_worth;
 mod commute;
 
 /// A parked car this close to where a trip starts is walked to and driven.

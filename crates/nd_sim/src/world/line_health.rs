@@ -534,6 +534,13 @@ impl World {
     /// depots have room for, one at least). Its id, or why not.
     pub fn build_suggested_line(&mut self, k: usize) -> Result<RouteId, String> {
         let s = self.suggest_bus_line(k).ok_or("no busy commute is left without a bus or metro")?;
+        self.build_line_from(&s)
+    }
+
+    /// [r19-fix3] (RA1) Build the line of a suggestion already made (the
+    /// Lines window's "Suggest a line" worked the suggestion out twice per
+    /// click: once for its message, once to build it).
+    pub fn build_line_from(&mut self, s: &LineSuggestion) -> Result<RouteId, String> {
         let id = self.add_bus_route();
         for p in &s.stops {
             // A stop that will not go in (the line stops there already) is

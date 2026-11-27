@@ -16,6 +16,12 @@ const FETCH_PER_HOUR: u32 = 3;
 const DELIVER_PER_HOUR: u32 = 4;
 const TRADE_PER_HOUR: u32 = 12;
 
+/// [r19-fix3] What a dealer pays for a used car: half its price, at most
+/// 400 (as `World::sell_car` always paid).
+pub(in crate::world) fn used_car_worth(model: VehicleModel) -> f32 {
+    (model.price() * 0.5).min(400.0)
+}
+
 impl World {
     pub(in crate::world) fn new_car(&mut self, owner: CitizenId, model: VehicleModel, place: CarPlace, event: CarEvent) -> VehicleId {
         let color = self.rng.random_range(0..8u8);
@@ -208,7 +214,7 @@ impl World {
         if matches!(spot.kind, ParkKind::Hooked | ParkKind::Pound) || spot.booted {
             return None;
         }
-        let worth = (car.model.price() * 0.5).min(400.0).min(cap);
+        let worth = used_car_worth(car.model).min(cap);
         let tick = self.clock.tick;
         let dealer = self.dealer_near(spot.pos);
         if let Some(bz) = dealer.and_then(|d| self.buildings.get_mut(d)).and_then(|b| b.business.as_mut()) {
@@ -232,6 +238,65 @@ impl World {
         let purse = self.purse_of(id);
         self.transfer(Account::Outside, purse, worth, Kind::Cars);
         Some(worth)
+    }
+
+    /// [r19-fix3] Sell the citizen's car out of the pound (Harvey: a towed
+    /// car could never be sold, `sell_car` refuses it, and its owner was
+    /// stuck with it). A dealer near the pound buys it as it stands: the
+    /// price ([`used_car_worth`]) pays the pound's fee and storage first,
+    /// the owner gets the rest; the dealer's driver fetches it from the
+    /// yard in working hours (`hourly_dealers`). A pound out of town sells
+    /// it on to the trade there (the car leaves the record). Returns what
+    /// the owner got, `None` when their car is not in a pound.
+    pub(in crate::world) fn sell_from_pound(&mut self, id: CitizenId) -> Option<f32> {
+        let vid = self.citizens.get(id)?.car?;
+        let car = self.vehicles.cars.get(vid).filter(|c| c.owner == id)?;
+        let spot = *car.spot().filter(|s| s.kind == ParkKind::Pound && !s.booted)?;
+        let price = used_car_worth(car.model);
+        let model = car.model;
+        let fee = self.release_fee(&spot).min(price);
+        let net = price - fee;
+        let tick = self.clock.tick;
+        let dealer = if spot.building.is_some() { self.dealer_near(spot.pos) } else { None };
+        let pound_name = spot.building.and_then(|b| self.buildings.get(b)).map_or_else(|| "the pound out of town".to_string(), |b| b.name.clone());
+        let dealer_name = dealer.and_then(|d| self.buildings.get(d)).map_or_else(|| "the trade out of town".to_string(), |b| b.name.clone());
+        // [ledger] The dealer's money (from out of town, as `sell_car`'s):
+        // the fee to the pound, the rest to the owner.
+        let pound_acc = spot.building.and_then(|b| self.business_account(b)).unwrap_or(Account::Outside);
+        self.transfer(Account::Outside, pound_acc, fee, Kind::Fees);
+        if let Some(bz) = spot.building.and_then(|b| self.buildings.get_mut(b)).and_then(|b| b.business.as_mut()) {
+            bz.revenue_today += fee;
+            bz.deals += 1;
+        }
+        if let Some(bz) = dealer.and_then(|d| self.buildings.get_mut(d)).and_then(|b| b.business.as_mut()) {
+            bz.deals += 1;
+        }
+        let purse = self.purse_of(id);
+        self.transfer(Account::Outside, purse, net, Kind::Cars);
+        let c = &mut self.citizens[id];
+        c.car = None;
+        c.owns_car = false;
+        c.vehicle = None;
+        c.parked_at = None;
+        c.remember(tick, format!("Sold the {} in the pound at {pound_name} to {dealer_name}. They paid the {fee:.0} fee out of the price; {net:.0} left for me.", model_label(&model)));
+        c.thought = "Sold the car out of the pound. Good riddance.".to_string();
+        self.vehicles.stats.sold_today += 1;
+        let s = &mut self.enforcement.stats;
+        s.pound_sales_today += 1;
+        s.pound_sales_total += 1;
+        s.pound_sale_money_today += net;
+        let car = &mut self.vehicles.cars[vid];
+        car.owner = CitizenId::default();
+        car.dealer = Some(dealer.unwrap_or_default());
+        car.since = tick;
+        car.spare = false;
+        car.usual = false;
+        // Out of town the trade takes it there; from a yard in town with no
+        // dealer in reach the trade's drivers fetch it (`hourly_dealers`).
+        if spot.building.is_none() {
+            self.drop_car(vid, CarEvent::Sold);
+        }
+        Some(net)
     }
 
     /// [carlife] Cars the used-car line along dealer `d`'s frontage holds
@@ -359,7 +424,9 @@ impl World {
         let mut traded = 0u32;
         let jobs: Vec<(VehicleId, BuildingId, ParkSpot)> = self.vehicles.cars.iter().filter_map(|(id, c)| Some((id, c.dealer?, *c.spot()?))).collect();
         for (vid, d, spot) in jobs {
-            if matches!(spot.kind, ParkKind::Hooked | ParkKind::Pound) || spot.booted {
+            // [r19-fix3] A car bought out of a pound in town is fetched from
+            // the yard (the fee is paid); one on a tow truck is not.
+            if spot.kind == ParkKind::Hooked || (spot.kind == ParkKind::Pound && spot.building.is_none()) || spot.booted {
                 continue;
             }
             let h = crate::hash::mix2(slotmap::Key::data(&vid).as_ffi(), day);
