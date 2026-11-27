@@ -93,7 +93,7 @@ pub fn truck_look(forty: bool) -> u8 {
 pub const MAX_SHIP_OUT: usize = 18;
 /// [r11-box-stock] ... and at a port over its room, its lines sending
 /// their surplus empties home.
-pub const MAX_SHIP_OUT_SURPLUS: usize = 32;
+pub const MAX_SHIP_OUT_SURPLUS: usize = 24;
 /// [r8] Lorries a day a yard or hub sends with boxes going out of town.
 const OUT_HAULS_PER_DAY: usize = 4;
 
@@ -466,7 +466,23 @@ impl World {
             let of = (ship.boxes_in + ship.boxes_out) as usize;
             let box_of = |m: usize| if m < n_in { sb.inbound.get(m).copied() } else { sb.outbound.get(m - n_in).copied() };
             let port = sb.port;
+            let mut n = n;
+            let tick = self.clock.tick;
             for m in sb.done as usize..(n as usize).min(of) {
+                // [r19-port] (F13) A box lands only where the quay has room
+                // for it: else the crane waits (its clock held at this move)
+                // while the port clears room, at most CRANE_HOLD_MAX_MINUTES.
+                if m < n_in && !self.quay_has_room(port) {
+                    let since = *self.ports.crane_held.entry(sid).or_insert(tick);
+                    if tick.saturating_sub(since) < crate::ports::CRANE_HOLD_MAX_MINUTES {
+                        if let Some(s) = self.ports.ships.get_mut(sid) {
+                            s.dwell = crate::ports::dwell_at_move(of as u32, m as u32);
+                        }
+                        n = m as u32;
+                        break;
+                    }
+                }
+                self.ports.crane_held.remove(&sid);
                 if let Some(id) = box_of(m) {
                     self.quay_move_done(sid, port, id, m < n_in);
                 }
@@ -519,6 +535,14 @@ impl World {
         for id in sb.inbound.iter().copied() {
             if self.containers.boxes.get(id).is_some_and(|r| matches!(r.at, Where::Ship(s) if s == sid) || r.at == Where::Lifting(sb.port)) {
                 self.quay_move_done(sid, sb.port, id, true);
+                // [r19-port] (F13) Not over the quay's room (a save loaded
+                // with a freighter in: ships are not saved, and the one in
+                // Harvey's day-10 city had 330 boxes aboard, landed at once
+                // as "326 out of 48"): the rest go on to a yard with room.
+                if self.box_depot(sb.port) == Some(DepotKind::Port) && self.depot_stock(sb.port) > self.box_room(sb.port, DepotKind::Port) {
+                    let p = self.place_pos(sb.port).unwrap_or_default();
+                    self.box_to_storage(id, p);
+                }
             }
         }
         for id in sb.outbound.iter().copied() {
@@ -537,6 +561,16 @@ impl World {
     pub fn ship_deck(&self, sid: crate::ports::ShipId) -> Vec<BoxId> {
         let Some(sb) = self.containers.ships.get(&sid) else { return Vec::new() };
         sb.inbound.iter().chain(sb.outbound.iter()).copied().filter(|id| self.containers.boxes.get(*id).is_some_and(|r| r.at == Where::Ship(sid))).collect()
+    }
+
+    /// [r19-port] (F16) The list of boxes freighter `sid`'s deck is laid out
+    /// for: its imports while any is still aboard, then the boxes it takes
+    /// on (the crane lands every import before it loads), so a box keeps
+    /// its slot from the moment it is aboard until it is lifted off.
+    pub fn ship_manifest(&self, sid: crate::ports::ShipId) -> Vec<BoxId> {
+        let Some(sb) = self.containers.ships.get(&sid) else { return Vec::new() };
+        let aboard = |id: &BoxId| self.containers.boxes.get(*id).is_some_and(|r| r.at == Where::Ship(sid));
+        if sb.inbound.iter().any(aboard) { sb.inbound.clone() } else { sb.outbound.clone() }
     }
 
     /// [r8] The box the quay crane at freighter `sid` lifts on move `n`.
@@ -755,6 +789,10 @@ impl World {
             for id in tb.boxes {
                 if tb.to == Some(at) {
                     self.box_lands(id, at);
+                } else if !self.quay_has_room(at) {
+                    // [r19-port] (F13) Not onto a full quay.
+                    let p = self.place_pos(at).unwrap_or_default();
+                    self.box_to_storage(id, p);
                 } else {
                     self.box_to(id, Where::Stored(at), Event::Stored, at);
                 }
@@ -803,9 +841,11 @@ impl World {
                 r.owner = Owner::Line;
             }
         }
-        // [r11-box-stock] The nearest with room for it, else the nearest.
+        // [r11-box-stock] The nearest with room for it, else the nearest
+        // (not a shipping port: [r19-port] F13, a port never takes more
+        // than its room; the line takes it back out of town instead).
         let with_room = self.box_depots().into_iter().filter(|d| d.1 != DepotKind::Scrap && self.depot_stock(d.0) < self.box_room(d.0, d.1)).min_by(|a, b| a.2.distance_squared(near).total_cmp(&b.2.distance_squared(near)).then(a.0.cmp(&b.0))).map(|d| d.0);
-        match with_room.or_else(|| self.nearest_depot(near, |k| k != DepotKind::Scrap)) {
+        match with_room.or_else(|| self.nearest_depot(near, |k| k != DepotKind::Scrap && k != DepotKind::Port)) {
             Some(d) => self.box_to(id, Where::Stored(d), Event::Stored, d),
             None => self.box_gone(id, Event::SentOut),
         }

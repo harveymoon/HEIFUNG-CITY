@@ -260,7 +260,13 @@ impl World {
 
     /// The working shipping port nearest a building, for imports by sea.
     pub(in crate::world) fn nearest_port(&self, to: BuildingId) -> Option<BuildingId> {
-        self.nearest_by_entrance(to, self.ports.working(PortKind::ShippingPort))
+        // [r19-port] (F12/F13) Not a port whose quay already has more loads
+        // waiting than its next freighters can bring in: the goods come by
+        // rail or road instead (and the ships waiting off it tell the
+        // player the city needs another port).
+        let busy = |p: &BuildingId| self.ports.inbound.iter().filter(|(q, _)| q == p).map(|(_, c)| crate::containers::boxes_for_load(c.amount) as u32).sum::<u32>() >= ports::SEA_BACKLOG_BOXES;
+        let open: Vec<BuildingId> = self.ports.working(PortKind::ShippingPort).into_iter().filter(|p| !busy(p)).collect();
+        self.nearest_by_entrance(to, open)
     }
 
     /// [review] An import cheaper than the road price (by sea, rail, quay or
