@@ -254,6 +254,9 @@ const SOLID_RETRY: f32 = 2.0;
 /// long pulls out into the nearest real gap behind it instead.
 const KERB_SLIDE_AFTER: f32 = 90.0;
 const KERB_SLIDE_REACH: f32 = 80.0;
+/// [r19-jams] Traffic seconds (an hour of game time) at the kerb, not let
+/// in, before a vehicle pulls out the other way (`Traffic::kerb_turn_round`).
+const KERB_TURN_AFTER: f32 = 240.0;
 /// A stalled car tries another way at most this often, doubling the wait
 /// after every try that leaves it standing (from `REROUTE_LANE_CHANGE_AFTER`).
 const REROUTE_BACKOFF_MAX: f32 = 320.0;

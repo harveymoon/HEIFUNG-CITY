@@ -279,6 +279,9 @@ impl Traffic {
                 let c = &mut self.cars[id];
                 c.stalled += dt;
                 c.wait = Wait::Entering;
+                if c.stalled >= KERB_TURN_AFTER {
+                    self.kerb_turn_round(id);
+                }
             }
         }
     }
