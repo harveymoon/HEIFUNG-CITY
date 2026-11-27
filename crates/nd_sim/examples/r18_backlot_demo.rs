@@ -29,7 +29,14 @@ fn main() {
         if tries >= max {
             break;
         }
+        if !w.buildings.contains_key(bid) {
+            continue;
+        }
         tries += 1;
+        // A demonstration: the business can pay (most on this save could not).
+        if let Some(z) = w.buildings[bid].business.as_mut() {
+            z.money = z.money.max(20_000.0);
+        }
         let before = w.vehicles.market.stats.alleys_refused_total;
         let name = w.buildings[bid].name.clone();
         let at = w.building_lot(bid).map(|l| l.center).unwrap_or_default();
@@ -46,5 +53,5 @@ fn main() {
     }
     let f = std::fs::File::create(out).expect("out file");
     w.write_ron_gz(std::io::BufWriter::new(f)).expect("saved");
-    println!("saved {out}: back lots {} alleys {} refused {}", w.vehicles.market.stats.back_lots_total, w.vehicles.market.stats.alleys_total, w.vehicles.market.stats.alleys_refused_total);
+    println!("saved {out}: back lots {} (on bought-out plots {}) alleys {} refused {}", w.vehicles.market.stats.back_lots_total, w.vehicles.market.stats.plots_bought_out_total, w.vehicles.market.stats.alleys_total, w.vehicles.market.stats.alleys_refused_total);
 }

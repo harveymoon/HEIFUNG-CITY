@@ -199,12 +199,7 @@ impl World {
                 self.vehicles.market.missed_at.remove(&bid);
                 return None;
             }
-            lot_id = self
-                .lots
-                .iter()
-                .filter(|(_, l)| l.building.is_none() && l.car_segment.is_some() && (l.contains(at) || l.center.distance(at) < 35.0))
-                .max_by(|a, b| crate::parking_layout::surface_capacity(a.1).cmp(&crate::parking_layout::surface_capacity(b.1)).then(b.1.center.distance(at).total_cmp(&a.1.center.distance(at))).then(b.0.cmp(&a.0)))
-                .map(|(id, _)| id)?;
+            lot_id = self.recut_car_park_lot(at)?;
         }
         let spaces = crate::parking_layout::surface_capacity(&self.lots[lot_id]);
         if spaces < 4 {
@@ -467,7 +462,9 @@ impl World {
             t.vehicles.market.keep_through_works.insert(owner);
             t.add_road(&pts, 1, 1);
             let lost: Vec<BuildingId> = self.buildings.iter().filter(|(id, b)| Some(*id) != next_door && b.demolition.is_none() && b.construction.is_none()).filter(|(id, _)| t.buildings.get(*id).is_none_or(|x| x.demolition.is_some() || x.construction.is_some())).map(|(id, _)| id).collect();
-            !lost.is_empty()
+            // And the plot, re-cut along the alley, must still hold a car
+            // park (else the alley would lead to nothing).
+            !lost.is_empty() || t.recut_car_park_lot(to).is_none_or(|l| crate::parking_layout::surface_capacity(&t.lots[l]) < 4)
         };
         if takes_others {
             self.vehicles.market.stats.alleys_refused_total += 1;
@@ -582,5 +579,17 @@ impl World {
         }
         let Some(l) = self.building_lot(bid) else { return false };
         l.car_segment.is_some_and(|s| self.roads.try_segment(s).is_some_and(|g| g.is_street() && !g.is_highway())) && l.corners[0].distance(l.corners[1]) >= alley_inset() * 2.0 + ALLEY_MIN_BUILDING
+    }
+}
+
+impl World {
+    /// [r18-parking] The empty plot with a street that the plot behind
+    /// became, at `at`, once an alley re-cut it: the biggest within 35 m.
+    pub(super) fn recut_car_park_lot(&self, at: Vec2) -> Option<LotId> {
+        self.lots
+            .iter()
+            .filter(|(_, l)| l.building.is_none() && l.car_segment.is_some() && (l.contains(at) || l.center.distance(at) < 35.0))
+            .max_by(|a, b| crate::parking_layout::surface_capacity(a.1).cmp(&crate::parking_layout::surface_capacity(b.1)).then(b.1.center.distance(at).total_cmp(&a.1.center.distance(at))).then(b.0.cmp(&a.0)))
+            .map(|(id, _)| id)
     }
 }
