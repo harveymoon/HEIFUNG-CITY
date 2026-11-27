@@ -318,12 +318,19 @@ fn short_alert(mut contexts: EguiContexts, sim: Res<Sim>, mut flags: ResMut<UiFl
     let content = flags.map_rect(ctx.content_rect());
     let layer_on = overlays.power;
     let mut dismiss = false;
+    // [r19-ui2] (UI-09) The card's home is the bottom right of the map,
+    // stacked above the map legend (or a toast) there: the top right is
+    // where the inspector, person pane, Demand window and drive HUD open,
+    // and the drive HUD was drawn right over it.
+    let width = if layer_on { 250.0 } else { 350.0 };
+    let bottom = stack_bottom(ctx, content, width + 22.0);
     egui::Area::new(egui::Id::new("power_short_alert"))
         .order(egui::Order::Middle)
-        .fixed_pos(egui::pos2(content.right() - if layer_on { 272.0 } else { 372.0 }, content.top() + 10.0))
+        .fixed_pos(egui::pos2(content.right() - 12.0, bottom))
+        .pivot(egui::Align2::RIGHT_BOTTOM)
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style()).fill(egui::Color32::from_rgb(8, 10, 20)).stroke(egui::Stroke::new(1.5, WARN)).show(ui, |ui| {
-                ui.set_width(if layer_on { 250.0 } else { 350.0 });
+                ui.set_width(width);
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("⚡ POWER SHORT").strong().color(WARN));
                     ui.label(egui::RichText::new(format!("{:.0} MW", m.short_mw)).strong().color(IVORY));
@@ -367,9 +374,54 @@ fn short_alert(mut contexts: EguiContexts, sim: Res<Sim>, mut flags: ResMut<UiFl
     Ok(())
 }
 
+/// [r19-ui2] (UI-09) The bottom edge for a card of `width` at the bottom
+/// right of the map: above whatever else sat there last frame (the map
+/// legend, the Edit tool's road card, a toast) where it would overlap.
+fn stack_bottom(ctx: &egui::Context, content: egui::Rect, width: f32) -> f32 {
+    let others = [
+        egui::LayerId::new(egui::Order::Middle, egui::Id::new("map_legend")),
+        egui::LayerId::new(egui::Order::Middle, egui::Id::new("road_card_edit")),
+        egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("toast")),
+    ];
+    let rects: Vec<egui::Rect> = ctx.memory(|m| others.iter().filter(|l| m.areas().visible_last_frame(l)).filter_map(|l| m.area_rect(l.id)).collect());
+    stack_above(content, width, &rects)
+}
+
+/// The bottom edge for a `width`-wide card at the map's bottom right, moved
+/// up past each of `rects` that it would overlap (bottom-most first).
+fn stack_above(content: egui::Rect, width: f32, rects: &[egui::Rect]) -> f32 {
+    let (left, right) = (content.right() - 12.0 - width, content.right() - 12.0);
+    let mut rects: Vec<egui::Rect> = rects.iter().copied().filter(|r| r.right() > left && r.left() < right).collect();
+    rects.sort_by(|a, b| b.bottom().total_cmp(&a.bottom()));
+    let mut bottom = content.bottom() - 12.0;
+    for r in rects {
+        if r.top() < bottom && r.bottom() > bottom - 40.0 {
+            bottom = bottom.min(r.top() - 8.0);
+        }
+    }
+    bottom.max(content.top() + 120.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_power_card_stacks_above_the_legend_at_the_bottom_right() {
+        let content = egui::Rect::from_min_max(egui::pos2(0.0, 60.0), egui::pos2(1200.0, 1000.0));
+        // Nothing there: the corner.
+        assert_eq!(stack_above(content, 372.0, &[]), 988.0);
+        // The legend (bottom right, 234 wide, 300 tall): above it.
+        let legend = egui::Rect::from_min_max(egui::pos2(954.0, 688.0), egui::pos2(1188.0, 988.0));
+        assert_eq!(stack_above(content, 372.0, &[legend]), 680.0);
+        // A toast in the middle of the bottom that does not reach the card's column: ignored.
+        let toast = egui::Rect::from_min_max(egui::pos2(400.0, 950.0), egui::pos2(700.0, 980.0));
+        assert_eq!(stack_above(content, 372.0, &[toast]), 988.0);
+        // A window high up the right side is not in the way.
+        let high = egui::Rect::from_min_max(egui::pos2(900.0, 80.0), egui::pos2(1188.0, 400.0));
+        assert_eq!(stack_above(content, 372.0, &[high, legend]), 680.0);
+    }
+
 
     #[test]
     fn icons_cluster_by_cell_and_fade_with_distance() {

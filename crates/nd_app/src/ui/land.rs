@@ -102,11 +102,12 @@ pub fn land_window(
                 });
         }
     }
-    // The window.
+    // The window. [r19-ui2] (UI-09) At the top left: the top right is the
+    // inspector's, the Demand window's and the drive HUD's.
     let mut open = true;
     let mut buy: Option<Tile> = None;
     let mut go: Option<Tile> = None;
-    egui::Window::new("Land for sale").id(egui::Id::new("land_for_sale")).open(&mut open).default_width(360.0).anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 120.0)).resizable(false).show(ctx, |ui| {
+    egui::Window::new("Land for sale").id(egui::Id::new("land_for_sale")).open(&mut open).default_width(360.0).anchor(egui::Align2::LEFT_TOP, egui::vec2(12.0, 120.0)).resizable(false).show(ctx, |ui| {
         let bought = sim.world.landscape.tiles.len();
         ui.label(egui::RichText::new(format!("Treasury {}", money(treasury))).strong());
         ui.label(
