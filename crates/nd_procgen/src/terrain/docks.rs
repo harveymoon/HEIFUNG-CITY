@@ -291,6 +291,60 @@ pub fn freighter_hull_mesh(palette: &Palette) -> MeshData {
     m
 }
 
+/// [r19-port2] (Harvey F12: "nicer freighter hulls") What a freighter shows
+/// close up, on top of [`freighter_hull_mesh`] (same frame: bow along +x,
+/// waterline at 0), drawn only within the near band: the red antifouling
+/// at the waterline and a white sheer line, a raised forecastle with its
+/// bulwark, the bridge's window band and wings, a funnel in the line's
+/// colour band, a mast with a radar, lifeboats either side, and deck rails.
+pub fn freighter_detail_mesh(palette: &Palette) -> MeshData {
+    use glam::Vec3;
+    let _ = palette;
+    let mut m = MeshData::default();
+    let (len, beam) = (70.0f32, 12.0f32);
+    let half = len * 0.5;
+    let ring = |y: f32, grow: f32| {
+        let b = beam * 0.5 + grow;
+        vec![Vec3::new(-half - grow, y, -b), Vec3::new(half - beam, y, -b), Vec3::new(half + grow, y, 0.0), Vec3::new(half - beam, y, b), Vec3::new(-half - grow, y, b)]
+    };
+    // Antifouling red from just under the water to a little above it, and
+    // a white line along the top of the hull.
+    m.frustum_capped(&ring(-0.3, 0.04), &ring(0.7, 0.04), false, false, rgba([0.5, 0.1, 0.08]));
+    m.frustum_capped(&ring(2.05, 0.04), &ring(2.35, 0.04), false, false, rgba([0.85, 0.85, 0.82]));
+    let hull = [0.18, 0.2, 0.24];
+    // Forecastle: a raised deck over the bow and a bulwark round it.
+    let fo = half - beam - 4.0;
+    m.boxed(Vec3::new(fo + 2.0, 3.0, 0.0), Vec3::new(4.0, 1.0, beam * 0.98), 0.0, rgba(mul(hull, 1.1)));
+    for s in [-1.0f32, 1.0] {
+        m.beam(Vec3::new(fo, 3.6, s * beam * 0.49), Vec3::new(half - 0.3, 3.6, s * 0.4), 0.35, rgba(mul(hull, 1.15)));
+    }
+    // The bridge (the white house of `freighter_hull_mesh`, 7 x 7 at
+    // -half + 6): a band of windows near the top, wings out to the ship's
+    // sides, a funnel aft with a coloured band, a mast with a radar.
+    let bx = -half + 6.0;
+    m.boxed(Vec3::new(bx + 0.02, 8.9, 0.0), Vec3::new(7.08, 0.9, beam * 0.8 + 0.08), 0.0, rgba(palette.glass_dark));
+    m.boxed(Vec3::new(bx + 2.5, 9.6, 0.0), Vec3::new(2.2, 0.25, beam * 1.04), 0.0, rgba([0.9, 0.9, 0.88]));
+    m.boxed(Vec3::new(bx, 10.12, 0.0), Vec3::new(7.4, 0.25, beam * 0.84), 0.0, rgba([0.8, 0.8, 0.78]));
+    m.boxed(Vec3::new(bx - 2.2, 11.6, 0.0), Vec3::new(2.4, 3.0, 2.6), 0.0, rgba([0.2, 0.2, 0.22]));
+    m.boxed(Vec3::new(bx - 2.2, 12.2, 0.0), Vec3::new(2.45, 0.8, 2.65), 0.0, rgba([0.75, 0.18, 0.12]));
+    m.boxed(Vec3::new(bx + 1.5, 12.0, 0.0), Vec3::new(0.25, 3.6, 0.25), 0.0, rgba([0.85, 0.85, 0.82]));
+    m.boxed(Vec3::new(bx + 1.5, 13.3, 0.0), Vec3::new(0.3, 0.2, 2.6), 0.0, rgba([0.85, 0.85, 0.82]));
+    m.boxed(Vec3::new(bx + 1.5, 12.6, 0.0), Vec3::new(0.8, 0.25, 0.4), 0.0, rgba([0.2, 0.2, 0.22]));
+    // Lifeboats either side of the house, in their orange.
+    for s in [-1.0f32, 1.0] {
+        m.boxed(Vec3::new(bx - 1.0, 5.4, s * (beam * 0.4 + 0.9)), Vec3::new(4.2, 1.3, 1.5), 0.0, rgba([0.95, 0.45, 0.08]));
+        m.boxed(Vec3::new(bx - 1.0, 6.2, s * (beam * 0.4 + 0.9)), Vec3::new(4.4, 0.15, 1.6), 0.0, rgba([0.85, 0.85, 0.82]));
+    }
+    // Rails along the deck edges between the house and the forecastle.
+    for s in [-1.0f32, 1.0] {
+        let z = s * (beam * 0.5 - 0.1);
+        m.boxed(Vec3::new((bx + 3.5 + fo) * 0.5, 3.6, z), Vec3::new(fo - bx - 3.5, 0.06, 0.06), 0.0, rgba([0.75, 0.75, 0.72]));
+    }
+    // A white name board on the stern.
+    m.boxed(Vec3::new(-half - 0.06, 1.5, 0.0), Vec3::new(0.1, 0.7, beam * 0.45), 0.0, rgba([0.85, 0.85, 0.82]));
+    m
+}
+
 /// [r8] The deck places for real boxes on a freighter (ship frame: bow
 /// along +x, deck at 2.56 m): the two forward bays, four rows across,
 /// three high, forty-foot slots.

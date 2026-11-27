@@ -827,3 +827,88 @@ fn one_firm_puts_no_more_than_its_share_of_lorries_on_the_road() {
     }
     assert_eq!(w.firm_truck_count(shop), super::market::FIRM_TRUCKS_MAX);
 }
+
+// ── [r19-port2] (Harvey F15) the depots' own fleets park in depot bays ──────
+
+/// [r19-port2] (F15) A container yard's own lorry with nothing to do parks
+/// in one of its depot bays (on the road's books, drawn there, its driver
+/// off the road) instead of standing in a loading bay and then leaving
+/// town; the next load takes it from there; the parked fleet is exactly
+/// the lorries in its depot bays, never more than the bays.
+#[test]
+fn a_depots_own_lorries_park_in_its_depot_bays_and_go_out_from_there() {
+    let (mut w, _rail, buyer) = town();
+    let yard = storage_yard(&mut w);
+    assert_eq!(w.park_bays(yard), DepotKind::Yard.park_bays());
+    let n = w.park_bays(yard);
+    assert!(n >= 1);
+    // More lorries than depot bays pull up at the gate, all idle.
+    let cars: Vec<CarId> = (0..n + 2).map(|_| w.spawn_box_lorry(yard, yard, yard).expect("a lorry at the gate")).collect();
+    for _ in 0..60 {
+        tick(&mut w, 1);
+    }
+    let parked: Vec<CarId> = cars.iter().copied().filter(|c| w.lorry_park(*c).is_some()).collect();
+    assert_eq!(parked.len(), n, "every depot bay taken by one of its own: {:?}", cars.iter().map(|c| w.lorry_status(*c)).collect::<Vec<_>>());
+    assert_eq!(w.parked_fleet(yard), n, "the fleet count is the lorries in the depot bays");
+    for c in &parked {
+        assert!(w.traffic.cars.contains_key(*c), "still on the map");
+        assert!(w.traffic.cars[*c].bay, "drawn in its bay, off the carriageway");
+        let st = w.lorry_status(*c).unwrap();
+        assert!(st.contains("depot bay"), "{st}");
+        assert!(w.truck_driver(*c).is_none(), "its driver is back at the firm");
+    }
+    // The ones that found no depot bay stand in a loading bay or queue as before.
+    for c in cars.iter().filter(|c| !parked.contains(c)) {
+        assert!(w.traffic.cars.contains_key(*c), "never vanishes in town");
+    }
+    // Days later they are still there.
+    for _ in 0..(2 * 24 * 60) {
+        tick(&mut w, 1);
+    }
+    assert_eq!(parked.iter().filter(|c| w.lorry_park(**c).is_some()).count(), n, "a parked lorry stays parked until a job comes");
+    // A load goes out in a box: one of the parked fleet fetches it.
+    let id = young_box(&mut w, yard, true, Some(cx::Goods { resource: Resource::Parts, buyer, amount: 0.0 }));
+    w.containers.boxes[id].since = 0;
+    w.note_inbound(buyer, Resource::Parts, 20.0);
+    w.dispatch_truck(super::market::TruckOrigin::Building(yard), Cargo { from: yard, to: buyer, resource: Resource::Parts, amount: 20.0, price: 0.0 }, 6);
+    let mut onto = None;
+    for _ in 0..240 {
+        tick(&mut w, 1);
+        if let Where::Truck(c) = w.containers.boxes[id].at {
+            onto = Some(c);
+            break;
+        }
+    }
+    let onto = onto.expect("the box went onto a lorry");
+    assert!(cars.contains(&onto), "one of the yard's own lorries took it, not a new one");
+    // It delivers and comes home to park again.
+    let mut back = false;
+    for _ in 0..4000 {
+        tick(&mut w, 1);
+        assert!(w.traffic.cars.contains_key(onto), "never vanishes in town: {:?}", w.lorry_note(onto));
+        if w.containers.boxes[id].log.iter().any(|s| s.1 == Event::Delivered) && w.lorry_park(onto).is_some() {
+            back = true;
+            break;
+        }
+    }
+    assert!(back, "back in a depot bay: {:?}", w.lorry_status(onto));
+    assert!(w.parked_fleet(yard) <= n);
+}
+
+/// [r19-port2] (F15) Depot bays survive a save; an older save (no depot
+/// bays) loads with none taken.
+#[test]
+fn depot_bays_survive_a_save() {
+    let (mut w, _rail, _buyer) = town();
+    let yard = storage_yard(&mut w);
+    let car = w.spawn_box_lorry(yard, yard, yard).expect("a lorry");
+    for _ in 0..30 {
+        tick(&mut w, 1);
+    }
+    assert!(w.lorry_park(car).is_some(), "{:?}", w.lorry_status(car));
+    let w2 = World::from_ron(&w.to_ron().unwrap()).unwrap();
+    assert_eq!(w2.lorry_park(car), w.lorry_park(car));
+    assert_eq!(w2.containers.depots, w.containers.depots);
+    let old: cx::DepotYard = ron::from_str("(bays: [None, None, None], queue: [], moves: 4)").unwrap();
+    assert!(old.parks.is_empty());
+}

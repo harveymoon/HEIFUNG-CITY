@@ -5,7 +5,7 @@
 //! it within what its stacks hold, and lays it out again only when its lot
 //! or look changes. Its own test binary: the layout is installed once for
 //! the whole process.
-use nd_procgen::{BoxSlot, BuildingRules, Extras, Palette, BAY_TIER};
+use nd_procgen::{is_stack_tier, BoxSlot, BuildingRules, Extras, Palette};
 use nd_sim::world::DepotKind;
 use nd_sim::{BusinessKind, LandUse, Vec2, World, WorldConfig};
 
@@ -39,7 +39,7 @@ fn a_container_yard_takes_its_room_from_its_layout_in_the_sim() {
     let extras = Extras { ..nd_procgen::style_extras(&w, y, &[]) };
     assert!(extras.real_boxes, "a live depot draws real boxes");
     let g = nd_procgen::generate_building(&lot, bld.land_use, bld.floors, bld.tier, bld.condition, bld.seed, &BuildingRules::default(), &Palette::default(), &extras);
-    let slots: Vec<BoxSlot> = g.box_slots.iter().copied().filter(|s| s.tier != BAY_TIER).collect();
+    let slots: Vec<BoxSlot> = g.box_slots.iter().copied().filter(|s| is_stack_tier(s.tier)).collect();
     assert!(!slots.is_empty(), "a container yard draws stacks");
     assert_eq!(room, nd_procgen::buildings::parts::stack_room(&slots), "the room is what its drawn stacks hold");
     assert_eq!(w.box_room(y, DepotKind::Yard), ground.min(room));

@@ -568,7 +568,7 @@ fn swap_in(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials,
             commands.entity(e).despawn();
         }
     }
-    for d in r.drawn.drain(..) {
+    for mut d in r.drawn.drain(..) {
         let id = d.id;
         // [r16-tidy] The room its stacks hold is the sim's own now, from the
         // yard layout (`World::refresh_yard_rooms`); say so if what is drawn
@@ -582,7 +582,18 @@ fn swap_in(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials,
         if d.bays.is_empty() {
             sim.depot_bays.remove(&id);
         } else {
-            sim.depot_bays.insert(id, d.bays);
+            sim.depot_bays.insert(id, std::mem::take(&mut d.bays));
+        }
+        // [r19-port2] Its depot bays and truck road.
+        if d.parks.is_empty() {
+            sim.depot_parks.remove(&id);
+        } else {
+            sim.depot_parks.insert(id, std::mem::take(&mut d.parks));
+        }
+        if d.road.is_empty() {
+            sim.depot_roads.remove(&id);
+        } else {
+            sim.depot_roads.insert(id, std::mem::take(&mut d.road));
         }
         if d.slots.is_empty() {
             if sim.depot_slots.remove(&id).is_some() {
