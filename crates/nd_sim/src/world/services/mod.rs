@@ -148,6 +148,8 @@ impl World {
                 self.fall_ill(cid);
             }
         }
+        // [r18-eboats] Fires aboard the residents' boats.
+        self.roll_boat_fires();
         // Discharged or wandered off: free the bed.
         let tick = self.clock.tick;
         let citizens = &self.citizens;
@@ -170,6 +172,10 @@ impl World {
             for s in stations {
                 self.ensure_units(s);
             }
+            // [r18-eboats] Boats at the stations on the water.
+            if self.config.emergency_boats || self.boats.station_key != 0 {
+                self.sync_station_boats();
+            }
             if self.services.coverage_key != Some(self.coverage_signature()) {
                 self.refresh_coverage();
             }
@@ -177,6 +183,8 @@ impl World {
         // [emergency] Car chases before lost units are looked for.
         self.step_chases();
         self.recover_lost_units();
+        // [r18-eboats] Emergency boats under way, crews ashore.
+        self.step_station_boats();
         // Lights and sirens pull up short of the kerb and the crew is out
         // while the car is still rolling to a stop: on scene within
         // `PULL_UP` metres of the stop (the last stretch of braking took a
@@ -331,6 +339,8 @@ impl World {
     /// day's counters roll over. Runs before `daily_update` closes the books.
     pub(super) fn daily_services(&mut self) {
         self.repair_civic();
+        // [r18-eboats] The emergency boats' upkeep.
+        self.daily_station_boats();
         let sites: Vec<(BuildingId, f32)> = self.buildings.iter().filter_map(|(id, b)| b.service.map(|s| (id, s.kind.upkeep_per_day(s.tier)))).collect();
         let upkeep: f32 = sites.iter().map(|(_, x)| x).sum();
         for (id, x) in sites {
@@ -390,6 +400,11 @@ impl World {
         st.stadium_crowd_today = 0;
         st.upkeep_today = upkeep;
         st.education_bonus_today = bonus;
+        st.by_via_yesterday = std::mem::take(&mut st.by_via_today);
+        st.island_responses_yesterday = std::mem::take(&mut st.island_responses_today);
+        st.boat_calls_today = 0;
+        st.fireboat_support_today = 0;
+        st.boat_fires_today = 0;
     }
 }
 

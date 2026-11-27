@@ -176,11 +176,32 @@ impl World {
                 .min_by(|a, b| a.1.total_cmp(&b.1));
             let line = g.road_polyline();
             if let Some((i, d)) = near {
-                if Self::node_on_road(roads, n, &line, (d * 0.6).max(1.0)) {
+                // [r19-qa] A control point right on the node (at its level)
+                // is the road meeting it, whatever line its first piece takes:
+                // a slip road the network eases into a curve strayed more
+                // than a metre off its straight line drawn and was left out,
+                // so dragging the terminal pulled the street off its ramp
+                // (Harvey's flag 142 at (243, 489)).
+                if d <= JOINT_SAME || Self::node_on_road(roads, n, &line, (d * 0.6).max(1.0)) {
                     j.points.push((*id, i));
                     // Both ends of a closed loop meet here.
                     if (i == 0 || i == last) && points[0].distance(points[last]) <= JOINT_SAME {
                         j.points.push((*id, if i == 0 { last } else { 0 }));
+                    }
+                    // [r19-qa] A road that comes back through the same
+                    // junction later on (a loop ending where it once
+                    // passed: Harvey's flag 142 at (243, 489)) has a point
+                    // there each time; all of them move, else the drag
+                    // left the other pass behind and split the junction.
+                    for k in 0..points.len() {
+                        if k.abs_diff(i) <= 1 || j.points.contains(&(*id, k)) {
+                            continue;
+                        }
+                        let dk = points[k].distance(q);
+                        let reach = if k == 0 || k == last { END_SNAP_RADIUS } else { SNAP_RADIUS };
+                        if dk <= reach && (g.level(k) - level).abs() < GRADE_SEPARATION && (dk <= JOINT_SAME || Self::node_on_road(roads, n, &line, (dk * 0.6).max(1.0))) {
+                            j.points.push((*id, k));
+                        }
                     }
                     continue;
                 }
@@ -217,8 +238,20 @@ impl World {
             }
         }
         // A built junction at that point (or, with none, under the pointer).
+        // [r19-qa] A road's end snaps onto a junction from as far as
+        // `END_SNAP_RADIUS` (an end dropped off a curve lands on the curve's
+        // nearest vertex), so the junction is looked for that far from an
+        // end: with `SNAP_RADIUS` an end 5-9 m off its junction was grabbed
+        // alone and the drag pulled that road off the junction, leaving
+        // the rest behind (todo: "Edit tool junction drag breaks some
+        // junctions", Harvey's save at (-724, 136)).
         let probe = best.map_or(p, |b| b.3);
-        let reach = if best.is_some() { SNAP_RADIUS } else { pick };
+        let is_end = best.is_some_and(|b| b.2 == 0 || b.2 + 1 == plan.gestures[&b.1].points().len());
+        let reach = match best {
+            Some(_) if is_end => END_SNAP_RADIUS,
+            Some(_) => SNAP_RADIUS,
+            None => pick,
+        };
         let node = self.roads.node_near(probe, reach).filter(|&n| self.roads.node(n).segments.iter().filter(|&&s| self.roads.try_segment(s).is_some()).count() >= 2);
         if let Some(n) = node {
             let j = self.joint_of_node(plan, n);

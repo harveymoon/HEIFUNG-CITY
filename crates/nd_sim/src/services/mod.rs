@@ -251,13 +251,20 @@ impl Services {
         self.by_car.get(&car).copied()
     }
 
-    /// Burning buildings and how hard they burn.
+    /// Burning buildings and how hard they burn ([r18-eboats] not the
+    /// boats on fire: `boat_fires`).
     pub fn fires(&self) -> impl Iterator<Item = (BuildingId, f32)> + '_ {
-        self.active().filter(|i| i.kind == IncidentKind::Fire && i.intensity > 0.0).map(|i| (i.building, i.intensity))
+        self.active().filter(|i| i.kind == IncidentKind::Fire && i.intensity > 0.0 && i.afloat.is_none()).map(|i| (i.building, i.intensity))
     }
 
     pub fn is_burning(&self, b: BuildingId) -> bool {
-        self.active().any(|i| i.kind == IncidentKind::Fire && i.building == b)
+        self.active().any(|i| i.kind == IncidentKind::Fire && i.building == b && i.afloat.is_none())
+    }
+
+    /// [r18-eboats] The residents' boats on fire: the boat, the incident
+    /// and how hard it burns.
+    pub fn boat_fires(&self) -> impl Iterator<Item = (crate::boats::BoatId, u32, f32)> + '_ {
+        self.active().filter(|i| i.kind == IncidentKind::Fire && i.intensity > 0.0).filter_map(|i| i.afloat.map(|b| (b, i.id, i.intensity)))
     }
 
     /// Arrests on a citizen's record.

@@ -3,7 +3,7 @@
 use super::*;
 
 impl World {
-    pub(super) fn open_incident(&mut self, kind: IncidentKind, building: BuildingId, citizen: Option<CitizenId>, suspect: Option<CitizenId>, report_delay: u64) -> u32 {
+    pub(in crate::world) fn open_incident(&mut self, kind: IncidentKind, building: BuildingId, citizen: Option<CitizenId>, suspect: Option<CitizenId>, report_delay: u64) -> u32 {
         let tick = self.clock.tick;
         let id = self.services.next_id;
         self.services.next_id += 1;
@@ -48,6 +48,9 @@ impl World {
             second: None,
             second_alarm: None,
             known_suspect: false,
+            via: Via::Road,
+            boat: None,
+            afloat: None,
         });
         // [review] By `slot()`: a crash (index 3) fell off the end of the
         // three counters; it counts with the police, who clear it.

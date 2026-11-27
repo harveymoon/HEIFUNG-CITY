@@ -552,13 +552,16 @@ pub fn superyacht_berths(port: &nd_sim::ports::Port, land: &nd_sim::landscape::L
 pub fn private_boat_variants(kind: nd_sim::boats::BoatKind) -> u8 {
     match kind {
         nd_sim::boats::BoatKind::Yacht => 2,
+        // [r18-eboats] The city's boats all look alike.
+        k if k.is_emergency() => 1,
         _ => 3,
     }
 }
 
 /// A private boat's meshes, bow along +x, waterline at 0: the lit body,
 /// its glow (navigation lights) and, for a jet ski, its rider apart (drawn
-/// only out on the water).
+/// only out on the water). [r18-eboats] For an emergency boat the third is
+/// its light bar (shown, flashing, on a call).
 pub fn private_boat_mesh(kind: nd_sim::boats::BoatKind, variant: u8, palette: &Palette) -> (MeshData, MeshData, MeshData) {
     use glam::Vec3;
     use nd_sim::boats::BoatKind;
@@ -642,6 +645,91 @@ pub fn private_boat_mesh(kind: nd_sim::boats::BoatKind, variant: u8, palette: &P
             m.boxed(Vec3::new(-len * 0.5 - 0.3, 0.4, 0.0), Vec3::new(0.6, 1.0, 0.45), 0.0, rgba([0.12, 0.12, 0.14]));
             lights(&mut glow, len, beam, 0.8);
             glow.boxed(Vec3::new(0.2, 2.6, 0.0), Vec3::new(0.12, 0.12, 0.12), 0.0, rgba([2.0, 2.0, 1.8]));
+        }
+        // [r18-eboats] The city's emergency boats.
+        BoatKind::PoliceBoat => {
+            // A dark-blue launch: a white band with a chequered stripe
+            // along the sheer, a cabin forward, twin outboards, a blue
+            // light bar and a searchlight on the cabin roof.
+            let (len, beam) = kind.size();
+            let navy = [0.06, 0.1, 0.24];
+            hull(&mut m, len, beam, 3.0, -0.7, 0.9, navy, [0.55, 0.56, 0.58]);
+            m.boxed(Vec3::new(-0.3, 0.72, 0.0), Vec3::new(len - 3.4, 0.28, beam * 1.005), 0.0, rgba(white));
+            for k in 0..8 {
+                let x = -len * 0.5 + 1.6 + k as f32 * 0.9;
+                m.boxed(Vec3::new(x, 0.72, 0.0), Vec3::new(0.45, 0.14, beam * 1.012), 0.0, rgba(if k % 2 == 0 { [0.1, 0.25, 0.75] } else { white }));
+            }
+            m.boxed(Vec3::new(0.9, 1.7, 0.0), Vec3::new(3.6, 1.6, beam * 0.78), 0.0, rgba(white));
+            m.boxed(Vec3::new(1.0, 2.05, 0.0), Vec3::new(3.65, 0.7, beam * 0.8), 0.0, rgba(glass));
+            m.boxed(Vec3::new(0.9, 2.58, 0.0), Vec3::new(3.9, 0.12, beam * 0.86), 0.0, rgba([0.2, 0.22, 0.26]));
+            m.beam(Vec3::new(0.0, 2.6, 0.0), Vec3::new(0.0, 3.8, 0.0), 0.05, rgba([0.75, 0.75, 0.75]));
+            m.boxed(Vec3::new(1.9, 2.8, 0.0), Vec3::new(0.35, 0.3, 0.35), 0.0, rgba([0.25, 0.25, 0.27]));
+            // The fenders round the hull, black.
+            m.boxed(Vec3::new(-0.3, 0.95, 0.0), Vec3::new(len - 2.6, 0.18, beam * 1.04), 0.0, rgba([0.08, 0.08, 0.09]));
+            for s in [-0.6f32, 0.6] {
+                m.boxed(Vec3::new(-len * 0.5 - 0.3, 0.45, s), Vec3::new(0.6, 1.1, 0.45), 0.0, rgba([0.12, 0.12, 0.14]));
+            }
+            lights(&mut glow, len, beam, 1.0);
+            glow.boxed(Vec3::new(0.0, 3.85, 0.0), Vec3::new(0.12, 0.12, 0.12), 0.0, rgba([2.0, 2.0, 1.8]));
+            glow.boxed(Vec3::new(2.1, 2.8, 0.0), Vec3::new(0.06, 0.2, 0.2), 0.0, rgba([2.4, 2.4, 2.2]));
+            rider.boxed(Vec3::new(0.9, 2.75, -beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([0.2, 0.45, 3.2]));
+            rider.boxed(Vec3::new(0.9, 2.75, beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([0.25, 0.5, 3.0]));
+        }
+        BoatKind::Fireboat => {
+            // A red fireboat: a white deckhouse, a tower with a monitor at
+            // its top and two more at the bow, hose reels, a red light bar.
+            let (len, beam) = kind.size();
+            let red = [0.62, 0.06, 0.05];
+            hull(&mut m, len, beam, 4.0, -1.3, 1.5, red, [0.4, 0.4, 0.42]);
+            m.boxed(Vec3::new(-0.5, 1.3, 0.0), Vec3::new(len - 4.5, 0.3, beam * 1.005), 0.0, rgba(white));
+            m.boxed(Vec3::new(-1.2, 2.8, 0.0), Vec3::new(6.0, 2.6, beam * 0.74), 0.0, rgba(white));
+            m.boxed(Vec3::new(0.6, 3.5, 0.0), Vec3::new(2.2, 0.8, beam * 0.76), 0.0, rgba(glass));
+            m.boxed(Vec3::new(-1.0, 4.25, 0.0), Vec3::new(6.4, 0.16, beam * 0.8), 0.0, rgba([0.25, 0.25, 0.27]));
+            // The tower and its monitor.
+            let steel = rgba([0.8, 0.12, 0.08]);
+            for (dz, dx) in [(-0.7f32, -0.7f32), (0.7, -0.7), (-0.7, 0.7), (0.7, 0.7)] {
+                m.beam(Vec3::new(-2.2 + dx, 4.3, dz), Vec3::new(-2.2 + dx * 0.4, 8.6, dz * 0.4), 0.09, steel);
+            }
+            m.boxed(Vec3::new(-2.2, 8.7, 0.0), Vec3::new(1.4, 0.3, 1.4), 0.0, steel);
+            m.boxed(Vec3::new(-1.8, 9.1, 0.0), Vec3::new(1.2, 0.35, 0.35), 0.0, rgba([0.82, 0.78, 0.7]));
+            // Bow monitors.
+            for z in [-1.2f32, 1.2] {
+                m.beam(Vec3::new(len * 0.5 - 3.6, 1.5, z), Vec3::new(len * 0.5 - 3.6, 2.3, z), 0.12, steel);
+                m.boxed(Vec3::new(len * 0.5 - 3.2, 2.4, z), Vec3::new(1.0, 0.25, 0.25), 0.0, rgba([0.82, 0.78, 0.7]));
+            }
+            // Hose reels aft.
+            for z in [-1.4f32, 1.4] {
+                m.boxed(Vec3::new(-len * 0.5 + 2.0, 1.9, z), Vec3::new(1.0, 0.8, 0.6), 0.0, rgba([0.9, 0.75, 0.1]));
+            }
+            lights(&mut glow, len, beam, 1.7);
+            glow.boxed(Vec3::new(-2.2, 9.5, 0.0), Vec3::new(0.15, 0.15, 0.15), 0.0, rgba([2.0, 2.0, 1.8]));
+            rider.boxed(Vec3::new(0.2, 4.45, -beam * 0.2), Vec3::new(0.4, 0.2, beam * 0.3), 0.0, rgba([3.2, 0.2, 0.15]));
+            rider.boxed(Vec3::new(0.2, 4.45, beam * 0.2), Vec3::new(0.4, 0.2, beam * 0.3), 0.0, rgba([3.0, 0.35, 0.1]));
+        }
+        BoatKind::WaterAmbulance => {
+            // A white rescue boat: a yellow and green chequered band, a
+            // cabin with a stretcher bay aft, blue and red lights.
+            let (len, beam) = kind.size();
+            hull(&mut m, len, beam, 3.2, -0.75, 0.95, white, [0.6, 0.62, 0.64]);
+            for k in 0..10 {
+                let x = -len * 0.5 + 1.3 + k as f32 * 0.95;
+                m.boxed(Vec3::new(x, 0.75, 0.0), Vec3::new(0.48, 0.3, beam * 1.012), 0.0, rgba(if k % 2 == 0 { [0.95, 0.85, 0.05] } else { [0.1, 0.55, 0.2] }));
+            }
+            m.boxed(Vec3::new(0.4, 1.8, 0.0), Vec3::new(4.6, 1.7, beam * 0.8), 0.0, rgba(white));
+            m.boxed(Vec3::new(1.6, 2.15, 0.0), Vec3::new(2.0, 0.7, beam * 0.82), 0.0, rgba(glass));
+            // A red cross each side of the cabin.
+            for z in [-1.0f32, 1.0] {
+                let zz = z * beam * 0.405;
+                m.boxed(Vec3::new(-0.6, 1.9, zz), Vec3::new(1.0, 0.3, 0.04), 0.0, rgba([0.8, 0.05, 0.05]));
+                m.boxed(Vec3::new(-0.6, 1.9, zz), Vec3::new(0.3, 1.0, 0.04), 0.0, rgba([0.8, 0.05, 0.05]));
+            }
+            m.boxed(Vec3::new(0.4, 2.72, 0.0), Vec3::new(4.9, 0.12, beam * 0.86), 0.0, rgba([0.3, 0.3, 0.32]));
+            for s in [-0.6f32, 0.6] {
+                m.boxed(Vec3::new(-len * 0.5 - 0.3, 0.45, s), Vec3::new(0.6, 1.1, 0.45), 0.0, rgba([0.12, 0.12, 0.14]));
+            }
+            lights(&mut glow, len, beam, 1.0);
+            rider.boxed(Vec3::new(1.2, 2.9, -beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([0.2, 0.45, 3.2]));
+            rider.boxed(Vec3::new(1.2, 2.9, beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([3.2, 0.2, 0.15]));
         }
     }
     (m, glow, rider)

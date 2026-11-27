@@ -50,9 +50,14 @@ impl World {
     /// damage, spread and burning down. True when the incident ended.
     pub(super) fn step_fire(&mut self, id: u32) -> bool {
         let tick = self.clock.tick;
+        // [r18-eboats] Aboard a boat.
+        if let Some(b) = self.services.incident(id).and_then(|i| i.afloat) {
+            return self.step_boat_fire(id, b);
+        }
         // [fire-scene] Each engine at work knocks it down (a fire from out
-        // of town has its one engine).
-        let engines = self.engines_on_scene(id).max(1) as f32;
+        // of town has its one engine); [r18-eboats] a fireboat's monitors
+        // count for two, its crew ashore with a pump for less than one.
+        let engines = (self.engines_on_scene(id) as f32 + self.fireboats_on_scene(id)).max(1.0);
         self.maybe_second_alarm(id);
         let (bid, fighting, intensity) = {
             let i = self.services.incident_mut(id).expect("the fire being stepped");
