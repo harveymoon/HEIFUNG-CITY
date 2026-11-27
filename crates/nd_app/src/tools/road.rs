@@ -193,7 +193,12 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
                 let n = points.len();
                 let g = Gesture::Road { points, lanes_fwd: lf, lanes_bwd: lb, curved, kind, elevation, car_only: tools.car_only_flag() };
                 sim.world.add_gesture(g);
-                let warn = if tools.grade_warnings.is_empty() { String::new() } else { format!(" Warning: {}.", tools.grade_warnings.join("; ")) };
+                // [r19-hills] The warnings of the road laid (a way up the hill
+                // put in by X replaces the road the preview warned about).
+                let laid = sim.world.road_grade_warnings(&built, &built_levels, kind, lf, lb);
+                let mut laid: Vec<String> = if tools.curved { laid.into_iter().filter(|m| !m.starts_with("turns ")).collect() } else { laid };
+                laid.extend(sim.world.road_trap_warnings(&built, &built_levels, kind, lf, lb));
+                let warn = if laid.is_empty() { String::new() } else { format!(" Warning: {}.", laid.join("; ")) };
                 tools.status = format!("{} {} added to project ({n} points). Ctrl+Enter implements.{path_note}{warn}", if tools.curved { "Curved" } else { "Straight" }, match kind { RoadKind::Path => "path", RoadKind::Rail => "track", RoadKind::Street if tools.tunnel => "tunnel", RoadKind::Street => "road" });
             }
         }
