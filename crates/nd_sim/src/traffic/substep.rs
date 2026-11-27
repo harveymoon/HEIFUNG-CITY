@@ -279,6 +279,9 @@ impl Traffic {
                 let c = &mut self.cars[id];
                 c.stalled += dt;
                 c.wait = Wait::Entering;
+                if c.stalled >= KERB_TURN_AFTER {
+                    self.kerb_turn_round(id);
+                }
             }
         }
     }
@@ -295,7 +298,11 @@ impl Traffic {
             // [carlife] A trip this long is stuck somewhere: look for
             // another way from where it stands. Nobody is taken off
             // the road; a jam is part of the city and its drivers feel it.
-            if self.cars[cid].age > REPLAN_AFTER {
+            // [r19-jams] Or one standing two hours, once per two hours:
+            // rings left locked solid in Harvey's day-81 save (six of
+            // them, 150 vehicles) stood until the half-day replan at 07:30.
+            let stuck = self.cars[cid].stalled >= STUCK_ANY_WAY && self.cars[cid].age > STUCK_ANY_WAY;
+            if self.cars[cid].age > REPLAN_AFTER || stuck {
                 self.cars[cid].age = 0.0;
                 if !self.cars[cid].entering && self.cars[cid].idx + 1 < self.cars[cid].route.len() {
                     self.replan_from_here(cid);

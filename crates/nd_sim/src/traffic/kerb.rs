@@ -167,6 +167,55 @@ impl Traffic {
         room
     }
 
+    /// [r19-jams] A vehicle at the kerb that the queue beside it has not
+    /// let in for `KERB_TURN_AFTER` (a queue standing for hours: the kerb
+    /// courtesy and the slide into a gap behind need it to move) pulls out
+    /// the other way instead, from the kerb across the street, and finds
+    /// its way from there. On Harvey's day-81 save cars stood at the kerb
+    /// of Monsoon Drive and the streets by it for 10-17 h. True when it
+    /// turned round; with no kerb lane the other way, or no way on from
+    /// there, it waits on (and tries again after as long).
+    pub(super) fn kerb_turn_round(&mut self, id: CarId) -> bool {
+        let c = &self.cars[id];
+        if !c.entering || c.hold > 0.0 || c.stalled < KERB_TURN_AFTER || c.siren || c.bus.is_some() || c.bay || c.in_stunt() {
+            return false;
+        }
+        let here = c.route[c.idx];
+        let (goal, s_end) = (*c.route.last().expect("route[idx] is there"), c.s_end);
+        let lane = &self.net.lanes[here as usize];
+        let LaneKind::Road { segment, forward, .. } = lane.kind else { return false };
+        let along = (c.s / lane.length.max(0.1)).clamp(0.0, 1.0);
+        let opposite = self.net.segment_lanes.get(&segment).and_then(|ls| {
+            ls.iter().copied().find(|&l| {
+                let o = &self.net.lanes[l as usize];
+                matches!(o.kind, LaneKind::Road { forward: f, .. } if f != forward) && o.right.is_none()
+            })
+        });
+        // Its own kerb queue counts too: it waits there no longer for a
+        // way that went on along this lane.
+        self.cars[id].stalled = 0.0;
+        let Some(opp) = opposite else { return false };
+        let s_opp = self.net.lanes[opp as usize].length * (1.0 - along);
+        let avoid: Vec<LaneId> = if here == goal { Vec::new() } else { vec![here] };
+        let found = self.net.route_replan(opp, s_opp, goal, s_end, &avoid, None).or_else(|| self.net.route_lanes(opp, s_opp, goal, s_end));
+        self.note_replan(id, crate::insight::Why::Stuck, Some(here), found.as_ref().map(|r| &r.0[..]));
+        let Some((route, _, _)) = found else { return false };
+        let (p, d) = self.net.lanes[opp as usize].point_at(s_opp);
+        let c = &mut self.cars[id];
+        c.route = route;
+        c.idx = 0;
+        c.s = s_opp;
+        if c.route.len() == 1 && c.s_end < s_opp {
+            c.s_end = s_opp;
+        }
+        c.pos = p;
+        c.heading = d.y.atan2(d.x);
+        c.blocked_by = None;
+        c.replans = c.replans.saturating_add(1).min(8);
+        c.age = 0.0;
+        true
+    }
+
     /// [r4-flags-look] Where on `lane` vehicle `id` can stand pulled in at
     /// the kerb (the position of its front) without overlapping the others
     /// already standing there: where it is if that is clear, else the
