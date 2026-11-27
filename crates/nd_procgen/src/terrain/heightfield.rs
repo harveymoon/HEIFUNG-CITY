@@ -553,6 +553,10 @@ mod tile_tests {
                 let t = k as f32 / 20.0;
                 for sgn in [-1.0f32, 1.0] {
                     let p = a.lerp(b, t) + side * sgn * (s.half_width() + nd_sim::zoning::SIDEWALK * 0.8);
+                    // On the drawn landscape, not a road out of town.
+                    if p.abs().max_element() > 700.0 {
+                        continue;
+                    }
                     let over = probe.height(p) - w.road_height(sid, t);
                     if over > worst.0 {
                         worst = (over, p);
