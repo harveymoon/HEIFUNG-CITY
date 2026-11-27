@@ -9,6 +9,95 @@ use super::*;
 /// open cut's floor is its ground) is in a tunnel: drawn only in the Underground view.
 const UNDERGROUND_WALK: f32 = -1.5;
 
+/// [r19-polish] (PH5) The straight flights of the footbridges' stairs,
+/// binned by `FLIGHT_BIN` metre cell: a walker at grade whose way runs
+/// along the pavement under a flight's low end (the walk graph's pavement
+/// line passes where the stairs stand) is drawn beside the flight, not
+/// through its steps with only the head showing.
+#[derive(Default)]
+pub(super) struct StairFlights {
+    key: Option<(u64, u64)>,
+    bins: HashMap<(i32, i32), Vec<Flight>>,
+}
+
+#[derive(Clone, Copy)]
+struct Flight {
+    /// Where the flight leaves the deck's edge, on its centre line.
+    a: SVec2,
+    along: SVec2,
+    run: f32,
+    half: f32,
+    /// The deck's height over the foot.
+    rise: f32,
+}
+
+const FLIGHT_BIN: f32 = 32.0;
+
+impl StairFlights {
+    fn refresh(&mut self, w: &nd_sim::World, generation: u64) {
+        let key = (generation, w.walk.version);
+        if self.key == Some(key) {
+            return;
+        }
+        self.key = Some(key);
+        self.bins.clear();
+        for fb in &w.walk.footbridges {
+            for i in 0..2 {
+                let st = &fb.stairs[i];
+                if st.kind != nd_sim::walk::StairKind::Straight {
+                    continue;
+                }
+                let (top, foot) = (fb.top[i], fb.foot[i]);
+                let run = top.distance(foot);
+                if run < 1.0 || fb.level <= 0.5 {
+                    continue;
+                }
+                let along = (foot - top) / run;
+                let head = nd_sim::walk::STRAIGHT_HEAD.min(run * 0.5);
+                let fl = Flight { a: top + along * head, along, run: run - head, half: fb.width * 0.5, rise: fb.level };
+                let reach = SVec2::splat(fb.width);
+                let (lo, hi) = (fl.a.min(foot) - reach, fl.a.max(foot) + reach);
+                let b = |v: f32| (v / FLIGHT_BIN).floor() as i32;
+                for y in b(lo.y)..=b(hi.y) {
+                    for x in b(lo.x)..=b(hi.x) {
+                        self.bins.entry((x, y)).or_default().push(fl);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `p` moved out to the side of any flight whose steps it stands in
+    /// (where they are too low to walk under).
+    fn nudge(&self, p: SVec2) -> SVec2 {
+        let Some(fls) = self.bins.get(&((p.x / FLIGHT_BIN).floor() as i32, (p.y / FLIGHT_BIN).floor() as i32)) else { return p };
+        let mut p = p;
+        for fl in fls {
+            let rel = p - fl.a;
+            let s = rel.dot(fl.along);
+            if s < 0.0 || s > fl.run {
+                continue;
+            }
+            let side = fl.along.perp();
+            let x = rel.dot(side);
+            let clear = fl.half + 0.3;
+            if x.abs() >= clear {
+                continue;
+            }
+            // The flight's top over the pavement here: under 2.4 m a
+            // walker's head is in the steps; under 0.2 m they are at the
+            // foot, where they step onto it.
+            let h = fl.rise * (1.0 - s / fl.run);
+            if !(0.2..2.4).contains(&h) {
+                continue;
+            }
+            let sign = if x >= 0.0 { 1.0 } else { -1.0 };
+            p += side * (sign * (clear + 0.05) - x);
+        }
+        p
+    }
+}
+
 /// The ground at `p`, or the water's surface over it (an open cut's
 /// floor is its ground; a bridge deck above does not count).
 fn under_floor(w: &nd_sim::World, p: SVec2) -> f32 {
@@ -85,7 +174,7 @@ pub(super) fn sync_citizens(
     selection: Res<Selection>,
     lighting: Res<Lighting>,
     mut state: ResMut<RenderState>,
-    (mut people, mut near): (ResMut<people::PeopleRender>, ResMut<near_people::NearPeople>),
+    (mut people, mut near, mut flights): (ResMut<people::PeopleRender>, ResMut<near_people::NearPeople>, Local<StairFlights>),
     mut stats: ResMut<RenderStats>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -104,6 +193,7 @@ pub(super) fn sync_citizens(
     let w = &sim.world;
     let f = sim.frac();
     let plain = people::plain();
+    flights.refresh(w, sim.generation);
     // [looks] One lit material for every figure; its trim glows at night.
     let look_mat = people.material(&mut materials, &mut images);
     people.set_night(night_strength(&sim, &lighting), &mut materials);
@@ -313,6 +403,30 @@ pub(super) fn sync_citizens(
         if let Some(k) = cache.as_mut().filter(|_| cached.is_none()) {
             (k.key, k.below, k.way, k.raised) = (Some(hkey), below, way_h, raised);
         }
+        // [r19-polish] (PH5) Drawn between last tick's place and this
+        // one's, a walker who came off a flight of stairs this tick is
+        // still on the flight on screen, but its height was read from the
+        // leg it is on now (the pavement): it showed sunk to the head in
+        // the steps. Where the drawn place is off the leg it is on now, its
+        // level is that of the leg behind it that the place lies on (a few
+        // legs back at most; the same at the top, coming off the deck).
+        let raised = match &c.activity {
+            nd_sim::Activity::Traveling { path, idx, .. } if *idx >= 2 && *idx < path.len() && !w.walk.raised.is_empty() => {
+                let off = |a: SVec2, b: SVec2| pos.distance(nd_sim::roads::project_on_segment(pos, a, b).1);
+                let d_now = off(path[*idx - 1], path[*idx]);
+                if d_now > 0.05 {
+                    let back = (idx.saturating_sub(6).max(1)..*idx).map(|j| (j, off(path[j - 1], path[j]))).min_by(|x, y| x.1.total_cmp(&y.1));
+                    match back {
+                        Some((j, d)) if d < d_now => w.walk.level_on_leg(path[j - 1], path[j], pos).max(0.0),
+                        _ => raised,
+                    }
+                } else {
+                    raised
+                }
+            }
+            _ => raised,
+        };
+        let pos = if raised < 0.05 && !below && !flights.bins.is_empty() { flights.nudge(pos) } else { pos };
         if platform != below {
             if platform {
                 commands.entity(e).try_remove::<PlatformTag>();
