@@ -110,3 +110,29 @@ fn a_ramp_between_a_viaduct_and_a_street_is_built_at_both_heights() {
     }
     assert!(w.pillar_gaps.is_empty(), "{:?}", w.pillar_gaps);
 }
+
+/// [r19-flags] Flag 31 (Circuit Parade onto the Circuit ring): a ramp from
+/// the viaduct down to a roundabout at grade is laid with its end where the
+/// preview put it (`as_built`: the ring's node by the point drawn), within
+/// a few metres of the point drawn, joined to the ring; the ramp's legs are
+/// judged at the documented 7% for a ramp off a deck.
+#[test]
+fn a_ramp_down_to_a_ring_lands_where_the_preview_put_it() {
+    let mut w = ramp_town();
+    w.project = None;
+    w.add_roundabout(Vec2::new(0.0, 60.0), 40.0, 1).expect("a ring between the streets");
+    w.try_implement().expect("built");
+    // From the deck at x = 200 down to the ring's east side.
+    let aim = Vec2::new(40.0 * (0.3f32).cos(), 60.0 + 40.0 * (0.3f32).sin());
+    let pts = [Vec2::new(250.0, 200.0), Vec2::new(150.0, 120.0 + 30.0), aim];
+    let levels = [0.0, 6.0, 0.0];
+    let (shown, shown_lv) = w.roads.as_built(&pts, &levels, RoadKind::Street);
+    assert!(shown[2].distance(aim) < 6.0, "the preview lands by the point drawn: {:?} for {aim:?}", shown[2]);
+    assert!(shown_lv[0] > DECK - 0.5, "it starts on the deck");
+    build(&mut w, road(&pts, &levels));
+    let ring = w.roads.rings.first().copied().expect("the ring");
+    let landed: Vec<Vec2> = w.roads.nodes.iter().filter(|n| n.pos.distance(shown[2]) < 0.5 && n.segments.iter().any(|&s| w.roads.segment(s).alive && w.roads.segment(s).ring)).map(|n| n.pos).collect();
+    assert!(!landed.is_empty(), "built where the preview showed it, on the ring ({:?}, radius {})", shown[2], ring.radius);
+    assert!(w.roads.segments.iter().any(|s| s.alive && !s.ring && [s.a, s.b].iter().any(|&n| w.roads.node(n).pos.distance(shown[2]) < 0.5)), "the ramp joins the ring there");
+    assert!((super::water::way_grade(RoadKind::Street) - STREET_GRADE).abs() < 1e-6 && (STREET_GRADE - 0.07).abs() < 1e-6, "a ramp off a deck is held to 7%");
+}
