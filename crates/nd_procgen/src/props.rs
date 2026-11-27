@@ -223,7 +223,7 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: TreeKind, h: f32, canopy: f
             // not two square bars each: the bars read as green planks.
             for k in 0..7 {
                 let a = k as f32 / 7.0 * TAU + w.x * 0.37;
-                frond(g, top, a, 3.3 + 0.4 * ((k * 5 % 7) as f32 / 7.0), rgba(mul(leaf, 0.88 + 0.04 * (k % 3) as f32)));
+                frond(g, top, a, 2.9 + 0.3 * ((k * 5 % 7) as f32 / 7.0), rgba(mul(leaf, 0.88 + 0.04 * (k % 3) as f32)));
             }
             g.part(Foliage).cylinder(Vec2::new(top.x, top.z), 0.5, 0.5, y + h - 0.4, y + h + 0.3, 6, rgba(mul(leaf, 0.8)));
         }
@@ -242,7 +242,24 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: TreeKind, h: f32, canopy: f
         TreeKind::Ball => {
             let ax = Axis::vertical(&Frame::world(), w, y);
             revolve(g.part(Wood), &ax, &[(0.2, 0.0), (0.13, h - canopy * 0.5)], 6, None, rgba(bark));
-            revolve(g.part(Foliage), &ax, &ball_profile(canopy, canopy * 0.92, h, 6), 10, None, rgba(leaf));
+            // [r19-photo] Smooth-shaded (a ring strip, not flat facets),
+            // the rings nudged in and out a little so the ball is clipped
+            // by hand, not turned on a lathe.
+            let prof = ball_profile(canopy, canopy * 0.92, h, 6);
+            let rings: Vec<Vec<Vec3>> = prof[1..prof.len() - 1]
+                .iter()
+                .enumerate()
+                .map(|(j, &(r, yy))| {
+                    (0..10)
+                        .map(|i| {
+                            let a = i as f32 * TAU / 10.0 + 0.3 * j as f32;
+                            let bump = 0.94 + 0.12 * h01(hmix(w.x.to_bits() as u64, w.y.to_bits() as u64), (j * 10 + i) as u64);
+                            Vec3::new(w.x + a.cos() * r * bump, y + yy, w.y + a.sin() * r * bump)
+                        })
+                        .collect()
+                })
+                .collect();
+            g.part(Foliage).strip(&rings, rgba(leaf));
         }
     }
 }
@@ -252,30 +269,35 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: TreeKind, h: f32, canopy: f
 /// pushed in and out by a hash of the tree's place, so no two crowns are
 /// alike), the crown leaning a little off the trunk. It was a seven-sided
 /// spinning top of two flat-shaded cones, the same on every street ("blocky
-/// close up"). About 110 triangles (was 42).
+/// close up"). About 70 triangles in the base mesh (was 42), the limbs
+/// near detail.
 fn round_tree(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
     let seed = hmix(w.x.to_bits() as u64, w.y.to_bits() as u64);
     let r = |k: u64| h01(seed, k);
-    let lean = Vec2::from_angle(r(1) * TAU) * canopy * 0.12 * r(2);
+    let lean = Vec2::from_angle(r(1) * TAU) * canopy * 0.03 * r(2);
     let fork = y + h * (0.55 + 0.12 * r(3));
     let trunk_top = Vec3::new(w.x + lean.x * 0.5, fork, w.y + lean.y * 0.5);
     let b = rgba(bark);
     g.part(Wood).tube(Vec3::new(w.x, y - 0.05, w.y), trunk_top, 0.2, 6, b);
     // The crown: centre a little over the old cone's middle.
     let c = Vec2::new(w.x, w.y) + lean;
-    let rx = canopy * 0.56;
+    // Within the old cone's reach (half the canopy) whatever the bumps.
+    let rx = canopy * 0.44;
     let ry = canopy * 0.5 + 0.15;
     let cy = y + h + canopy * 0.12;
-    // Limbs from the fork up into the crown.
+    // Limbs from the fork up into the crown: near detail (seen under the
+    // crown from close by only).
     let limbs = 2 + (r(4) * 1.99) as usize;
-    for k in 0..limbs {
-        let a = r(5) * TAU + k as f32 * TAU / limbs as f32;
-        let tip = Vec3::new(c.x + a.cos() * rx * 0.55, cy - ry * 0.1, c.y + a.sin() * rx * 0.55);
-        g.part(Wood).beam(trunk_top, tip, 0.13, b);
-    }
+    g.lod(Lod::Near, |g| {
+        for k in 0..limbs {
+            let a = r(5) * TAU + k as f32 * TAU / limbs as f32;
+            let tip = Vec3::new(c.x + a.cos() * rx * 0.55, cy - ry * 0.1, c.y + a.sin() * rx * 0.55);
+            g.part(Wood).beam(trunk_top, tip, 0.13, b);
+        }
+    });
     const SIDES: usize = 7;
     // (height share up the crown -1..1, radius share).
-    let rings: [(f32, f32); 5] = [(-0.92, 0.42), (-0.5, 0.9), (0.05, 1.0), (0.55, 0.8), (0.9, 0.36)];
+    let rings: [(f32, f32); 4] = [(-0.9, 0.48), (-0.32, 0.98), (0.32, 0.92), (0.86, 0.42)];
     let turn = r(6) * TAU;
     let pts: Vec<Vec<Vec3>> = rings
         .iter()
@@ -284,7 +306,7 @@ fn round_tree(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32
             (0..SIDES)
                 .map(|i| {
                     let a = turn + (i as f32 + 0.5 * (j % 2) as f32) * TAU / SIDES as f32;
-                    let bump = 0.78 + 0.44 * r(10 + (j * SIDES + i) as u64);
+                    let bump = 0.86 + 0.22 * r(10 + (j * SIDES + i) as u64);
                     let rr = rx * fr * bump;
                     Vec3::new(c.x + a.cos() * rr, cy + fy * ry * (0.92 + 0.16 * r(60 + i as u64)), c.y + a.sin() * rr)
                 })

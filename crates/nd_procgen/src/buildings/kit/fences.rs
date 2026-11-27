@@ -96,7 +96,7 @@ pub fn gate(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, h: f32) {
 
 ///
 /// [r19-photo] Lofted through a rounded cross-section (bellied sides,
-/// rounded shoulders, a flat clipped top) every metre or so, each station a
+/// rounded shoulders, a flat clipped top) every metre and a half or so, each station a
 /// little taller or fuller than the last by a hash of where it stands, with
 /// smooth shading: it was one sharp green box ("blocky close up").
 pub fn hedge(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, h: f32, w: f32, color: [f32; 3]) {
@@ -107,7 +107,7 @@ pub fn hedge(g: &mut Geometry, c: &Ctx, a: Vec2, b: Vec2, h: f32, w: f32, color:
     }
     let d = (wb - wa) / len;
     let side = Vec2::new(-d.y, d.x);
-    let n = (len / 1.1).ceil().max(1.0) as usize;
+    let n = (len / 1.6).ceil().max(1.0) as usize;
     // (across share of the half width, up share of the height).
     const PROFILE: [(f32, f32); 6] = [(-0.92, 0.0), (-1.0, 0.5), (-0.82, 0.93), (0.82, 0.93), (1.0, 0.5), (0.92, 0.0)];
     let rings: Vec<Vec<Vec3>> = (0..=n)

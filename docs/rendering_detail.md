@@ -231,7 +231,7 @@ the paint for a stand-in copy with the effects off (`swap.rs`).
   post at the foot; the deck's balustrade opens where a flight leaves and a
   stair-head end is railed across (`stair_heads`).
 - **Props**: round trees have a lumpy smooth-shaded crown and limbs
-  (`props::round_tree`, ~110 triangles), benches slats and frames, hedges
-  a lofted rounded section with a little variation every metre, weeds low
+  (`props::round_tree`, ~70 triangles in the base mesh, the limbs near detail), benches slats and frames, hedges
+  a lofted rounded section with a little variation every 1.6 m, weeds low
   ragged tufts, park ponds and fountains lit water (not glow) and reeds in
   leaning clumps, mid-tier park paths a concrete edging.

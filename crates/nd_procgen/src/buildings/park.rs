@@ -161,7 +161,7 @@ fn park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if layout.preserve {
         wild(g, c, rng, &park, &lawn);
         for s in [Foliage, Dirt, Paving, Stone] {
-            g.part(s).subdivide_flat(4.0, 0.2);
+            g.part(s).subdivide_flat(6.0, 0.2);
         }
         return;
     }
@@ -190,7 +190,7 @@ fn park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [r19-photo] The ground in pieces small enough to follow a hillside
     // when it is lifted onto the ground (`MeshData::subdivide_flat`).
     for s in [Foliage, Dirt, Paving, Stone] {
-        g.part(s).subdivide_flat(4.0, 0.2);
+        g.part(s).subdivide_flat(6.0, 0.2);
     }
 }
 
