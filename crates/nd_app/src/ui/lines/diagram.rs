@@ -127,7 +127,13 @@ pub fn show(ui: &mut egui::Ui, t: &Track) -> Option<Clicked> {
     if overflow {
         ui.label(egui::RichText::new("scroll sideways for the rest of the line, or drag the window wider →").small().weak());
     }
+    // A solid bar, not the thin floating one, so it reads as a scroll bar.
+    let style = ui.spacing().scroll;
+    if overflow {
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+    }
     egui::ScrollArea::horizontal().id_salt(t.id.with("scroll")).scroll_bar_visibility(bar).show(ui, |ui| {
+        ui.spacing_mut().scroll = style;
         let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
         let o = rect.min;
         let at = |x: f32, y: f32| Pos2::new(o.x + x, o.y + y);
@@ -223,6 +229,7 @@ pub fn show(ui: &mut egui::Ui, t: &Track) -> Option<Clicked> {
             }
         }
     });
+    ui.spacing_mut().scroll = style;
     clicked
 }
 
