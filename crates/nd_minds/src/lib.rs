@@ -153,6 +153,12 @@ const NO_HOME_THOUGHTS: &[&str] = &[
     "Someone's gotta have a free bunk.",
 ];
 
+/// [r19-shift] Satiety under which someone on shift leaves work for food:
+/// above the 0.25 a day counts as a hungry one, so waiting for the end of
+/// the shift never makes a hunger day (at 0.2 the day-82 city had a third
+/// more of them).
+pub const SHIFT_FAMISHED: f32 = 0.3;
+
 impl RuleBasedMind {
     fn pick(&mut self, list: &[&str]) -> String {
         list.choose(&mut self.rng).unwrap().to_string()
@@ -212,7 +218,11 @@ impl MindProvider for RuleBasedMind {
         // Food next: an empty pantry means a shop; a hungry stomach with
         // food at home means dinner at home.
         let grown = ctx.stage != LifeStage::Child;
-        let hungry = ctx.satiety < 0.45 && ctx.groceries < 1.0;
+        // [r19-shift] On shift, work comes before the shops: a hungry
+        // worker eats the meal they packed or takes the lunch break below,
+        // and leaves the job for food only when really famished. Hunger
+        // and the pantry sent a fifth of every shift out shopping.
+        let hungry = ctx.satiety < if ctx.on_shift { SHIFT_FAMISHED } else { 0.45 } && ctx.groceries < 1.0;
         // [r12-hunger] Nothing in: now and then (always, with no grocer
         // selling) a meal where meals are cooked, so the hungry are custom
         // for the diners and noodle bars too.
@@ -233,7 +243,7 @@ impl MindProvider for RuleBasedMind {
             let t = self.pick(DINNER_THOUGHTS);
             return decide(Intent::GoHome, t);
         }
-        if !ctx.at_home && (12..14).contains(&clock.hour()) && ctx.satiety < 0.6 && ctx.meals_for_sale && self.rng.random_bool((0.3 + p.hedonism * 0.4) as f64) {
+        if !ctx.at_home && (12..14).contains(&clock.hour()) && ctx.satiety < if ctx.on_shift { 0.45 } else { 0.6 } && ctx.meals_for_sale && self.rng.random_bool((0.3 + p.hedonism * 0.4) as f64) {
             let t = self.pick(LUNCH_THOUGHTS);
             return decide(Intent::Shop(Resource::BakedGoods), t);
         }
@@ -689,6 +699,24 @@ mod tests {
         assert!(night.iter().all(|i| *i == Intent::Wander), "not at night");
         let kid = intents(Case { homeless: true, stage_age: 9, satiety: 0.3, groceries: 0.0, ..Default::default() });
         assert!(kid.iter().all(|i| *i == Intent::Wander), "children do not do the shopping");
+    }
+
+    /// [r19-shift] Someone on shift goes to work, not shopping: not for
+    /// an empty pantry, not hungry with nothing at home, not for a lunch
+    /// while still fed; only the famished leave for food. Off shift the
+    /// same person shops.
+    #[test]
+    fn a_shift_comes_before_the_shops() {
+        let hungry = Case { hour: 10, on_shift: true, satiety: 0.35, groceries: 0.0, pantry_low: true, ..Default::default() };
+        assert!(intents(hungry).iter().all(|i| *i == Intent::GoWork), "hungry on shift: work first");
+        let pantry = Case { hour: 16, on_shift: true, pantry_low: true, at_home: true, ..Default::default() };
+        assert!(intents(pantry).iter().all(|i| *i == Intent::GoWork), "pantry low on shift: work first");
+        let lunch = Case { hour: 12, on_shift: true, satiety: 0.55, ..Default::default() };
+        assert!(intents(lunch).iter().all(|i| *i == Intent::GoWork), "not hungry yet at noon: stays at work");
+        let famished = Case { hour: 10, on_shift: true, satiety: 0.1, groceries: 0.0, ..Default::default() };
+        assert!(intents(famished).iter().filter(|i| matches!(i, Intent::Shop(_))).count() > 30, "famished: food even on shift");
+        let off = Case { hour: 10, on_shift: false, satiety: 0.35, groceries: 0.0, ..Default::default() };
+        assert!(intents(off).iter().filter(|i| matches!(i, Intent::Shop(_))).count() > 30, "off shift and hungry: shopping");
     }
 
     #[test]

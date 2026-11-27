@@ -189,24 +189,32 @@ impl World {
 
     /// `route_from_edge` to a given lane: `s_end` metres along `goal`.
     pub(in crate::world) fn route_from_edge_to(&mut self, goal: LaneId, s_end: f32) -> Option<(Vec<LaneId>, f32, f32)> {
-        let (mut highway, _) = self.highway_ends();
+        // [r19-midnight] The road ends, found once a tick (a night's 200+
+        // cars bought out of town each looked them all up).
+        let key = (self.clock.tick, self.roads.version(), self.lots.version(), self.zones.len());
+        if self.vehicles.edge_ends.as_ref().is_none_or(|(k, ..)| *k != key) {
+            let (highway, _) = crate::prof!("rfe_highway_ends", self.highway_ends());
+            let mut leaves: Vec<(NodeId, SegmentId)> = crate::prof!("rfe_city_leaves", self.city_leaves())
+                .into_iter()
+                .filter_map(|n| self.roads.node(n).segments.iter().copied().find(|&s| self.roads.segment(s).alive && self.roads.segment(s).is_street()).map(|s| (n, s)))
+                .collect();
+            // The far ends of the city's roads, as people walking in use.
+            let max = leaves.iter().map(|(n, _)| self.roads.node(*n).pos.length()).fold(0.0, f32::max);
+            leaves.retain(|(n, _)| self.roads.node(*n).pos.length() >= max * 0.6);
+            self.vehicles.edge_ends = Some((key, highway, leaves));
+        }
+        let (_, highway, leaves) = self.vehicles.edge_ends.as_ref().expect("just set");
+        let (mut highway, mut leaves) = (highway.clone(), leaves.clone());
         highway.shuffle(&mut self.rng);
-        let mut leaves: Vec<(NodeId, SegmentId)> = self
-            .city_leaves()
-            .into_iter()
-            .filter_map(|n| self.roads.node(n).segments.iter().copied().find(|&s| self.roads.segment(s).alive && self.roads.segment(s).is_street()).map(|s| (n, s)))
-            .collect();
-        // The far ends of the city's roads, as people walking in use.
-        let max = leaves.iter().map(|(n, _)| self.roads.node(*n).pos.length()).fold(0.0, f32::max);
-        leaves.retain(|(n, _)| self.roads.node(*n).pos.length() >= max * 0.6);
         leaves.shuffle(&mut self.rng);
         for (n, sid) in highway.into_iter().take(3).chain(leaves.into_iter().take(3)) {
-            if let Some(r) = self.route_in_from(n, sid, goal, s_end) {
+            if let Some(r) = crate::prof!("rfe_route_in_from", self.route_in_from(n, sid, goal, s_end)) {
                 return Some(r);
             }
         }
         // [services] Then any road end leading off the map, nearest first:
         // a recovery truck must get to a wreck however it can.
+        crate::prof_scope!("rfe_fallback");
         let to = self.traffic.net.lanes.get(goal as usize)?.point_at(s_end).0;
         let mut all: Vec<(NodeId, SegmentId)> = self
             .city_leaves()

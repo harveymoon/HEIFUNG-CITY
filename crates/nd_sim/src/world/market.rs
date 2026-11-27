@@ -27,6 +27,9 @@ const SHOP_RENT_PROFIT_CAP: f32 = 0.5;
 /// town's own shops, eateries and places (`World::spend_in_town`); the rest
 /// (power, phone, insurance, things bought from away) goes out of town.
 pub const LIVING_LOCAL: f32 = 0.5;
+/// [r19-shift] Rested enough to get up for a day shift due within the hour
+/// (a night crew's is 0.6: `sleep_and_eat`).
+pub const DUTY_WAKE: f32 = 0.5;
 /// [r15-money] Share of what a household's day's pay leaves over rent and
 /// living costs that it spends at the town's shops and places (while it
 /// has a few days' living in the purse). With the wage now paid in full by
@@ -736,21 +739,33 @@ impl World {
             // hours: up for a shift that is on or about to start, a sleep
             // in the day before it. Without this nightfall sent them to bed
             // like everyone else and the 911 desk stood empty until morning.
-            let shift = c.work.and_then(|w| buildings.get(w)).filter(|b| b.service.is_some_and(|s| s.kind.hours().always())).map(|b| b.shift_for(c.seed));
+            // [r19-shift] So does everyone else with a shift: the early crew
+            // (a works' 06:00, a driver's 05:00) is up for it, a night shift
+            // at a round-the-clock yard sleeps in the day, and nobody sleeps
+            // on past the start of their shift. Only the emergency posts kept
+            // these hours; at every other workplace people slept until fully
+            // rested, and on Harvey's day-82 city a third of a shift was
+            // still in bed at 08:30 (attendance 38% over the day).
+            let shift = c.work.and_then(|w| buildings.get(w)).filter(|b| b.business.as_ref().is_none_or(|z| !z.closed)).map(|b| b.shift_of(c.seed, c.role));
             let duty_in = |k: u32| shift.is_some_and(|sh| sh.contains(((hour as u32 + k) % 24) as u8));
-            let night_duty = night && (duty_in(0) || duty_in(1));
+            // Up for a shift that is on or starts within their commute's
+            // lead (`Commute::shift_lead`, an hour at least).
+            let lead_h = c.commute.shift_lead().div_ceil(60);
+            let due = (0..=lead_h).any(duty_in);
+            let night_duty = night && due;
             let night_worker = shift.is_some_and(|sh| sh.contains(2));
             let day_sleep = night_worker && !night && !duty_in(0) && (1..=10).any(duty_in) && c.wakefulness < 0.75;
+            let day_duty = !night && due;
             if !at_home {
                 c.asleep = false;
-            } else if !c.asleep && (night || c.wakefulness < crate::citizens::TIRED || day_sleep) && !(night_duty && c.wakefulness >= crate::citizens::TIRED) {
+            } else if !c.asleep && (night || c.wakefulness < crate::citizens::TIRED || day_sleep) && !((night_duty || day_duty) && c.wakefulness >= crate::citizens::TIRED) {
                 c.asleep = true;
             }
             if c.asleep {
                 c.wakefulness = (c.wakefulness + 0.12).min(1.0);
                 // A night crew due on shift gets up rested enough, not fully
                 // slept (at 0.94 one more hour in bed made the desk an hour late).
-                if (c.wakefulness >= 0.95 && !night) || (night_duty && c.wakefulness >= 0.6) {
+                if (c.wakefulness >= 0.95 && !night) || (night_duty && c.wakefulness >= 0.6) || (day_duty && c.wakefulness >= DUTY_WAKE) {
                     c.asleep = false;
                     c.next_decision_tick = c.next_decision_tick.min(tick + 1);
                 }

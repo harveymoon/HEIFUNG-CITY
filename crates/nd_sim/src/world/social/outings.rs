@@ -89,7 +89,7 @@ impl World {
     pub(super) fn free_for_outing(&self, cid: CitizenId) -> bool {
         let hour = self.clock.hour() as u8;
         let Some(c) = self.citizens.get(cid) else { return false };
-        let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_for(c.seed).contains(hour));
+        let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_of(c.seed, c.role).contains(hour));
         matches!(c.activity, Activity::AtHome | Activity::Idle)
             && !c.asleep
             && c.wakefulness > crate::citizens::TIRED + 0.15
@@ -130,7 +130,8 @@ impl World {
                 continue;
             }
             let Some(bld) = self.buildings.get(p.place) else { continue };
-            if !bld.serves_at(hour) || (p.land_use == LandUse::Park && self.park_full(bld.lot)) {
+            // [QA12] (r19-fix5) Nor a beach the weather has emptied (2 °C in snow).
+            if !bld.serves_at(hour) || (p.land_use == LandUse::Park && (self.park_full(bld.lot) || !self.park_open_for_visits(bld.lot))) {
                 continue;
             }
             best = Some((score, p.place, p.land_use));

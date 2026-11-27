@@ -6,6 +6,8 @@ use crate::citizens::{Household, HouseholdId, LifeStage, TripMode, GROCERIES_PER
 use crate::vehicle::{VehicleClass, VehicleModel};
 
 mod household;
+#[cfg(test)]
+pub(in crate::world) use household::CAR_BUYS_PER_TICK;
 mod population;
 mod decide;
 #[cfg(test)]

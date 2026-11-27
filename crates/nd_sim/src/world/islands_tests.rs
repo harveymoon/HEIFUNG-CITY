@@ -558,3 +558,33 @@ fn the_car_lanes_empty_when_the_crossing_stops_running() {
     w.car_queue_after_load();
     assert!(!in_lanes(w), "gave up after hours in the lanes");
 }
+
+#[test]
+fn a_unit_eight_hours_on_the_road_to_a_ramp_sets_off_again() {
+    // [RS5] (r19-fix5) Its ramp entry is dropped after 8 h: the unit gives
+    // the crossing up and is routed afresh, instead of driving on to the
+    // ramp with no entry and being "on scene" there.
+    let mut s = isle_with(PortKind::FerryTerminalLarge);
+    until(&mut s.w, 23 * 60);
+    let w = &mut s.w;
+    let start = w.building_entrance(s.shop).unwrap();
+    let uid = w.services.units.insert(crate::services::Unit { kind: crate::services::UnitKind::Ambulance, station: s.shop, number: 1, state: crate::services::UnitState::Responding, car: None, incident: None, pos: start, heading: 0.0, hospital: None, patrol_until: 0, leaving: false, packing_until: 0 });
+    let lot = w.building_lot(s.home).unwrap();
+    let dest = w.lot_access(lot).expect("the island home's street");
+    assert!(w.drive_unit(uid, dest, true), "on the road to the ramp");
+    let old_car = w.services.units[uid].car.expect("driving");
+    // Eight hours and more on the way.
+    let tick = w.clock.tick;
+    for r in w.ports.ramp_units.iter_mut().filter(|r| r.unit == uid) {
+        r.since = tick - 8 * 60 - 1;
+    }
+    w.car_queue_after_load();
+    assert!(!w.traffic.cars.contains_key(old_car), "the old drive is over");
+    let u = &w.services.units[uid];
+    assert!(u.car.is_some_and(|c| c != old_car) || u.state != crate::services::UnitState::Responding, "set off again, or home: {:?}", u.state);
+    // If it heads for the ramp again, it is a fresh entry: the ramp knows it.
+    if let Some(c) = u.car {
+        assert!(w.services.unit_of_car(c) == Some(uid));
+        assert!(w.ports.ramp_units.iter().filter(|r| r.unit == uid).all(|r| r.since == tick), "a fresh ramp entry, not the stale one");
+    }
+}

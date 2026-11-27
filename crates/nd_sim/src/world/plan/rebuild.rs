@@ -4,6 +4,10 @@
 
 use super::*;
 
+/// [r19-midnight] What `lay_roads` gives: the network, and the raised ways
+/// (key, built polyline, levels, deck half width).
+pub(in crate::world) type LaidRoads = (RoadNetwork, Vec<(u64, Vec<Vec2>, Vec<f32>, f32)>);
+
 impl World {
     /// [interchange] Rebuild roads, lots and lanes from the master plan as
     /// implementing does, with nothing changed in the plan: the network is
@@ -23,11 +27,20 @@ impl World {
     /// known by then, and the ground, lanes, walks and coverage after it
     /// were most of its cost.
     pub(in crate::world) fn rebuild_from_master_with(&mut self, trial: bool) {
+        self.rebuild_from_master_laid(trial, None);
+    }
+
+    /// [r19-midnight] `rebuild_from_master_with`, with the roads already
+    /// laid from this very plan (`lay_roads(&self.master)`) when given.
+    pub(in crate::world) fn rebuild_from_master_laid(&mut self, trial: bool, laid: Option<LaidRoads>) {
         crate::prof_scope!("rebuild");
         crate::prof!("rb.plan_changed", self.plan_changed());
 
         // Roads.
-        let (mut roads, raised) = self.lay_roads(&self.master);
+        let (mut roads, raised) = match laid {
+            Some(l) => l,
+            None => crate::prof!("rb.lay_roads", self.lay_roads(&self.master)),
+        };
         // A zoning edit, or a facility fused onto what is there, gives back
         // exactly the roads that are built. Then the network, its ids and
         // everything hanging off them (lanes, vehicles, trains, bus stops,
@@ -410,7 +423,7 @@ impl World {
         moved
     }
 
-    pub(in crate::world) fn lay_roads(&self, plan: &Plan) -> (RoadNetwork, Vec<(u64, Vec<Vec2>, Vec<f32>, f32)>) {
+    pub(in crate::world) fn lay_roads(&self, plan: &Plan) -> LaidRoads {
         let mut roads = RoadNetwork::default();
         // Roundabouts cut the roads entering them and join them to their
         // rings; the rings go down first so the arms snap onto them.
@@ -499,7 +512,19 @@ impl World {
             let snapped: Vec<Option<BusStop>> = self.transit.routes[rid].stops.iter().map(|s| BusStop::snap(&self.roads, s.pos)).collect();
             for (k, s) in snapped.iter().enumerate() {
                 if let Some(s) = s {
-                    self.transit.routes[rid].stops[k] = *s;
+                    // [QA13] (r19-fix5) The stop keeps its figures and its
+                    // place on the way back: snapping afresh made every
+                    // stop's counts zero after each road edit and every
+                    // load (the Lines window's "yday" 0 on every bus line)
+                    // and turned a two-way line's way back into stops out.
+                    let old = self.transit.routes[rid].stops[k];
+                    let mut s = *s;
+                    s.stats = old.stats;
+                    s.back = old.back;
+                    if s.pos.distance(old.pos) > 1.0 {
+                        s.stats.forget_leg();
+                    }
+                    self.transit.routes[rid].stops[k] = s;
                 }
             }
             for k in (0..snapped.len()).rev() {
