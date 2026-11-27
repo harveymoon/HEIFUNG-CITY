@@ -51,9 +51,11 @@ const STEP_ASHORE: f32 = 1.0;
 const ASHORE_DETOUR: f32 = 1.25;
 /// The boat goes when it beats the road by this many minutes.
 pub const BOAT_EDGE: f32 = 3.0;
-/// Share of the speed limit a unit under lights averages (junctions,
-/// traffic).
-const SIREN_SHARE: f32 = 0.8;
+/// The speed limit a unit under lights averages, as a share of it: over
+/// it (others pull aside, it goes through reds), checked against engines
+/// on the isl2 test city (the route at 0.8 of the limits said 24 min, the
+/// engine took 16).
+const SIREN_SHARE: f32 = 1.15;
 /// Average speed (m/s) of a unit where only the straight line is known.
 const SIREN_MPS: f32 = 11.0;
 /// Metres off a building's lot edge a fireboat's monitors reach.

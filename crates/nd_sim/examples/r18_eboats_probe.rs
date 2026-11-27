@@ -155,6 +155,7 @@ fn main() {
             let _ = road;
             println!("  boat calls reckoned {:.1} min, took {:.1} min (mean over {})", est.iter().map(|e| e.0 as f32).sum::<f32>() / n, est.iter().map(|e| e.1 as f32).sum::<f32>() / n, est.len());
         }
+        println!("  incidents today {:?} resolved {:?} active now {}", s.incidents_today, s.resolved_today, w.services.active().count());
         for (k, name) in ["fire", "police", "ambulance"].iter().enumerate() {
             let mut all: Vec<u16> = s.response_min_today[k].clone();
             let mut isl: Vec<u16> = s.island_responses_today.iter().filter(|r| r.0 as usize == k).map(|r| r.2).collect();
