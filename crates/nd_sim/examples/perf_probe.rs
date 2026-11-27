@@ -112,6 +112,8 @@ fn main() {
             let mut table: std::collections::BTreeMap<&'static str, nd_sim::prof::Entry> = Default::default();
             let mut events: std::collections::BTreeMap<String, u64> = Default::default();
             let slow_ms: f64 = std::env::var("ND_SLOW_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(100.0);
+            // [r19-midnight] `ND_SLOW_TOP=n`: how many sections a slow tick lists (5).
+            let slow_top: usize = std::env::var("ND_SLOW_TOP").ok().and_then(|s| s.parse().ok()).unwrap_or(5);
             for _ in 0..ticks {
                 let t = Instant::now();
                 w.tick(minds);
@@ -126,7 +128,7 @@ fn main() {
                 if dt > slow_ms {
                     let mut top: Vec<_> = this.iter().map(|(n, e)| (*n, e.total * 1000.0)).collect();
                     top.sort_by(|a, b| b.1.total_cmp(&a.1));
-                    let top: Vec<String> = top.iter().take(5).map(|(n, ms)| format!("{n} {ms:.0}")).collect();
+                    let top: Vec<String> = top.iter().take(slow_top).map(|(n, ms)| format!("{n} {ms:.0}")).collect();
                     println!("slow tick {} (day {} {}): {dt:.0} ms: {}", w.clock.tick, w.clock.day() + 1, w.clock.format_hhmm(), top.join(", "));
                 }
                 for (n, e) in this {
@@ -153,6 +155,9 @@ fn main() {
             println!("ticks {ticks}: mean {:.2} ms, p50 {:.2}, p99 {:.2}, max {:.2} ms; pop now {}", total / ticks as f64, pct(0.5), pct(0.99), pct(1.0), w.citizens.len());
             println!("events: {events:?}");
             println!("parks found full {} | bench meetings {} | cyclists ran reds {}", w.seats.full_total, w.seats.met_total, w.peds.red_lights_run_total);
+            // [r19-midnight] The night's back-lot buying (alley trials).
+            let ms = &w.vehicles.market.stats;
+            println!("alleys cut {} refused {} | car parks bought {}", ms.alleys_total, ms.alleys_refused_total, ms.back_lots_total);
             let mut rows: Vec<_> = table.into_iter().collect();
             rows.sort_by(|a, b| b.1.total.total_cmp(&a.1.total));
             println!("{:<26} {:>8} {:>10} {:>10} {:>9}", "section", "calls", "total ms", "ms/tick", "max ms");
@@ -228,6 +233,20 @@ fn main() {
                     }
                 }
             }
+        }
+        // [r19-midnight] `snap <city.ron> <ticks> <out.ron>`: run on a few
+        // ticks and save (a city just before midnight, for quick reruns).
+        Some("snap") => {
+            let path = args.get(2).expect("save path");
+            let ticks: u64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1);
+            let out = args.get(4).expect("out path");
+            let mut w = World::read_save(path).expect("load");
+            for _ in 0..ticks {
+                w.tick(minds);
+            }
+            let f = std::io::BufWriter::new(std::fs::File::create(out).expect("create"));
+            w.write_ron_gz(f).expect("save");
+            println!("saved {out} at day {} {}", w.clock.day() + 1, w.clock.format_hhmm());
         }
         // [r6-perf] What drawing the people costs per frame: each world
         // query the renderer's `sync_citizens` makes, over everyone outdoors.

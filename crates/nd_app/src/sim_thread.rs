@@ -273,6 +273,9 @@ impl SimCore {
         self.touch(Location::caller());
         let old = std::mem::replace(&mut self.world, Arc::new(world));
         self.drop_later(Garbage::Shared(old));
+        // [r19-qa2] The worst tick is the new city's (a big city's midnight
+        // 4,981 ms showed on the next city loaded).
+        self.stats.max_tick_ms = 0.0;
     }
 
     /// A copy of the world itself (tests).

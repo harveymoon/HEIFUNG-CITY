@@ -419,6 +419,22 @@ impl World {
         id
     }
 
+    /// [r19-midnight] `add_road` without the project check's trial rebuild:
+    /// for works that check what the road took themselves (`cut_alley`).
+    /// A `trial` stops once the lots and buildings are settled (the world
+    /// is then only fit to be read and put back).
+    pub(in crate::world) fn add_road_unchecked(&mut self, points: &[Vec2], lanes_fwd: u8, lanes_bwd: u8, trial: bool) -> GestureId {
+        let had_project = self.project.take();
+        let id = self.add_gesture(Gesture::Road { points: points.to_vec(), lanes_fwd, lanes_bwd, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None });
+        if trial {
+            self.implement_trial();
+        } else {
+            self.implement_unchecked();
+        }
+        self.project = had_project;
+        id
+    }
+
     /// Convenience for scripts and tests: a walking and cycling path right away.
     pub fn add_path(&mut self, points: &[Vec2]) -> GestureId {
         let had_project = self.project.take();

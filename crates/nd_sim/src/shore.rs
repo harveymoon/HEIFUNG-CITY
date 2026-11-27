@@ -114,6 +114,11 @@ pub fn beach_name(seed: u64) -> String {
     format!("{} {}", FIRST[(h % 16) as usize], LAST[((h >> 8) % 6) as usize])
 }
 
+/// [r19-qa2] Whether `name` is one `beach_name` makes.
+pub fn is_beach_name(name: &str) -> bool {
+    name.split_once(' ').is_some_and(|(_, last)| ["Beach", "Sands", "Strand", "Cove", "Shore"].contains(&last))
+}
+
 /// A waterfront trade's name from its seed (fictional, like every name in
 /// the city), or None for any other business.
 pub fn trade_name(kind: crate::market::BusinessKind, seed: u64) -> Option<String> {
@@ -480,5 +485,8 @@ mod tests {
     fn beach_names_are_stable() {
         assert_eq!(beach_name(7), beach_name(7));
         assert!(beach_name(7).contains(' '));
+        // [r19-qa2] Every name it makes reads as a beach name.
+        assert!((0..200).all(|s| is_beach_name(&beach_name(s))));
+        assert!(!is_beach_name("Neon Commons"));
     }
 }
