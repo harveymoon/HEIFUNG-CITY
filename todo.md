@@ -311,6 +311,11 @@
 - [ ] Low polish (UI-16..18, 20, 21, 24, 29, 34, 36, 38, 42-46, 50-52, 54): see the review doc.
 
 - [ ] 2026-11-26 [Harvey] Freight ports: "lets take a real look at the freight ports we need to add some more reality and stop cutting corners". More notes coming from Harvey; collect them here before starting the agent.
+- 2026-11-26 [Harvey flags, new city day 9-11] more:
+  - NF6 (day 9 10:21, (-524,698)) Zone under raised paths: "pillar runs here cannot zone"; Harvey wants buildings allowed to zone/build under and around elevated paths and overpasses where the architecture allows ("when land is high-value a city never lets empty plots stand around"). Feature: after delivery unless small.
+  - NF7 (day 9 19:13, (-400,668), Marrow Greenway 446:1) A park under the elevated walkway is interrupted by "stuff under the footbridge": what is it? (pillars/footings drawn over the park?) Bug: check and tidy.
+  - NF8 (day 10 07:33, (-170,665), Fulcrum Logistics 106:1) The building has its name repeated over and over on it: show it once or twice.
+  - Freight port flags F9-F17 (day 10-11): see the r19-port task (crane inside the containers, a parallel one-way truck road along the quay, slow realistic loading, several berths, ships waiting at sea, port capacity overflow 326/48, back-lot expansion, trucks vanishing instead of parking at a home yard, boxes changing colour, rail yards not removable).
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
