@@ -238,10 +238,13 @@ impl World {
         }
         try_.push("ends further apart, or a stop part way up and a second leg from there".to_string());
         format!(
-            "no way up fits: the land climbs {:.0}% ({:.0} m over {:.0} m), {what} takes {:.0}% at most, and no route within that grade was found on dry land near the line; try {}",
-            climb * 100.0,
+            // [r19-qa2] Both figures named: "climbs 119% (95 m over 447 m)"
+            // read as a sum gone wrong (that is 21% end to end).
+            "no way up fits: the land rises {:.0} m over {:.0} m ({:.0}% end to end, {:.0}% at the steepest), {what} takes {:.0}% at most, and no route within that grade was found on dry land near the line; try {}",
             rise,
             d,
+            rise / d.max(1.0) * 100.0,
+            climb * 100.0,
             grade * 100.0,
             try_.join(", or ")
         )

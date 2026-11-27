@@ -443,8 +443,10 @@ entertainment for a stadium, ...) and lot rows carry `city_ground: true`, zone t
 {building}` gives it back to the plan. The reply's `message` ends with what happened to the
 zoning ("unzoned parcel: fine, a lot is made for it", "takes this lot out of the residential
 zone"). With `check: true` nothing is built: the reply is `{ok, note, lot, parcels,
-leaves_zone, outline}` or `{ok: false, reason}`. Off any lot or parcel the nearest vacant lot
-within 80 m is used, as before.
+leaves_zone, outline}` or `{ok: false, reason}`. [r19-qa2] For a station, freight yard,
+Central Station or dock `check: true` gives the Build tool's verdict (`{ok, note}` or `{ok: false,
+reason}`); for parking and tolls it is refused (`ok: false`); it never places anything (it used
+to place a station). Off any lot or parcel the nearest vacant lot within 80 m is used, as before.
 
 
 - [airport] `airfield` (also `regional_airport`, `airstrip`) and `airport` (also
