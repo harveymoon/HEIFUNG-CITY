@@ -119,7 +119,8 @@ pub(super) fn place(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
                 }
                 None => format!("{} built for {:.0}; {:.0}/day ({here})", what.label(), paid, what.upkeep()),
             };
-            (id, note)
+            // [r19-qa2] A site, not built yet ([r19-civic]).
+            (id, crate::tools::buildings::site_note(w, id, note))
         }
     };
     *ctx.selection = Selection::Building(id);
