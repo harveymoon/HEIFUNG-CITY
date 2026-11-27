@@ -258,6 +258,18 @@
   - RA6 (low) Building viewer shows car parks empty (render/buildings.rs:177 live_parked true for viewer).
   - RA7 (perf) Lines window recomputes all line health every 15 game minutes (ui/lines/health.rs:292-306) and clones the map every frame; refresh on real time/transit change, Arc.
   - RA8 (perf, low) power map / hunger summaries cloned every frame (ui/power_alert.rs:317, render/power_layer.rs:59, render/hunger_layer.rs:56); Arc; stale numbers for ~2 s after load.
+- 2026-11-26 [review-sim] Code review of rounds 18-19 nd_sim changes (no likely crash or save bug; old saves safe; full report Q:/BUILD_CACHE/Heifung_District/review/review_sim.md). For bug-fix batch 2:
+  - RS1 Latent panic: FleetName::new cuts at byte 31 without a char boundary check (vehicle.rs:310).
+  - RS2 Car-ferry lanes never empty when the crossing stops running (car_ferry.rs:409-428, islands.rs:259-261, ships.rs:243-250, 341-346): residents on the ferry forever, emergency unit unavailable forever, endless 40/sailing extra sailings. Drop queued entries with no car link or older than ~6 h; sail at once only if reachable.
+  - RS3 Ferry "today" counters (7 new + cars_ferried_today) never reset at midnight (water/docks.rs:299-316 daily_ports).
+  - RS4 A burning boat at its berth can "set out" (boats.rs:404), then only a fireboat may answer; skip burning boats in boats_set_out.
+  - RS5 Emergency unit "arrives on scene" at the ferry ramp if a terminal is bulldozed en route (car_ferry.rs:170-175).
+  - RS6 report.job_growth.home_moves_today always 0 (job_growth.rs:252, 324: reset twice in the same tick).
+  - RS7 outage.cut_first API text says biggest draw is cut first; code cuts smallest first (nd_app/src/remote/report.rs:769).
+  - RS8 (perf) Calls re-dispatched every tick when road units are busy and a boat is ready (dispatch.rs:73-95); use the 5-min retry.
+  - RS9 (perf) Car-ferry trip choice runs whole-network failing road searches (car_ferry.rs:484, 441-458); compare road components first.
+  - RS10 (perf) line_health overlap/retrace O(n^2) on 20 m samples (line_health.rs:291, 300).
+  - RS11 (minor) Response counted "by road" when a support fireboat arrives first (eboats.rs:862-866).
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
