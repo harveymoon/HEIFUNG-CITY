@@ -23,6 +23,14 @@ pub const MISS_WALK: f32 = 180.0;
 pub const BACK_LOT_MISSES: f32 = 2.0;
 /// Car parks bought across the town in a day, at most.
 pub const BACK_LOTS_PER_DAY: usize = 4;
+/// [r19-fix4] (NR3) Buildings that may look for a back lot in a night, at
+/// most (each look scans the plots round it), whether or not they buy.
+pub const BACK_LOT_LOOKS_PER_NIGHT: usize = 16;
+/// [r19-fix4] (NR3) Alleys tried in a night, at most: each trial is a
+/// copy of the whole city and two rebuilds of its roads (`cut_alley`),
+/// about 2.4 s on Harvey's day-82 city. A building whose alley waits
+/// keeps its misses and tries another night.
+pub const ALLEY_TRIALS_PER_NIGHT: usize = 1;
 /// A plot smaller than this makes no car park, m².
 pub const BACK_LOT_MIN_AREA: f32 = 120.0;
 /// What a business pays to pave a space.
@@ -97,11 +105,14 @@ impl World {
         let mut want: Vec<(BuildingId, f32)> = self.vehicles.market.missed_at.iter().filter(|(_, m)| **m >= BACK_LOT_MISSES).map(|(b, m)| (*b, *m)).collect();
         want.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         let mut bought = 0;
+        // [r19-fix4] (NR3) Failed tries count too: a night once ran a trial
+        // alley (a copy of the city) for every building wanting one.
+        let mut budget = BackLotBudget { looks: BACK_LOT_LOOKS_PER_NIGHT, alleys: ALLEY_TRIALS_PER_NIGHT };
         for (bid, _) in want {
-            if bought >= BACK_LOTS_PER_DAY {
+            if bought >= BACK_LOTS_PER_DAY || budget.looks == 0 {
                 break;
             }
-            if self.buy_back_lot(bid).is_some() {
+            if self.buy_back_lot_within(bid, &mut budget).is_some() {
                 bought += 1;
             }
         }
@@ -175,9 +186,16 @@ impl World {
     /// rest, as for any plot it buys); a landlord's from out of town. When
     /// the plot has no street, an alley is cut to it (`cut_alley`).
     pub fn buy_back_lot(&mut self, bid: BuildingId) -> Option<BuildingId> {
+        self.buy_back_lot_within(bid, &mut BackLotBudget { looks: usize::MAX, alleys: usize::MAX })
+    }
+
+    /// [r19-fix4] (NR3) [`World::buy_back_lot`] within the night's
+    /// `budget` of looks and alley trials.
+    fn buy_back_lot_within(&mut self, bid: BuildingId, budget: &mut BackLotBudget) -> Option<BuildingId> {
         if !self.may_buy_back_lot(bid) {
             return None;
         }
+        budget.looks = budget.looks.saturating_sub(1);
         let mut lot_id = self.back_lot_for(bid)?;
         if crate::parking_layout::surface_capacity(&self.lots[lot_id]) < 4 {
             return None;
@@ -192,6 +210,12 @@ impl World {
         // re-cut along it), then the car park on what the plot became.
         let landlocked = self.lots[lot_id].landlocked;
         if landlocked {
+            // [r19-fix4] (NR3) No trials left tonight: another night (the
+            // misses kept).
+            if budget.alleys == 0 {
+                return None;
+            }
+            budget.alleys -= 1;
             let at = self.lots[lot_id].center;
             if !self.cut_alley(bid, lot_id) || !self.buildings.contains_key(bid) {
                 // Not again tomorrow (each try is a trial rebuild): the
@@ -456,8 +480,13 @@ impl World {
         let takes_others = {
             let mut t = self.clone();
             t.project = None;
+            // [r19-fix4] (NR7) The trial clears the plot next door just as
+            // the real alley does (packed, bought out, tagged), so it tells
+            // truly whether the alley will build.
             if let (AlleyWay::NextDoor(n), Some(old)) = (way, next_door) {
+                t.pack_business(old, "");
                 t.buy_out(old, n, None, "");
+                t.tag_demolition(old, crate::buildings::DemolitionReason::CityTakeover);
             }
             t.vehicles.market.keep_through_works.insert(owner);
             t.add_road(&pts, 1, 1);
@@ -471,11 +500,12 @@ impl World {
             return false;
         }
         // The plot next door: bought, and what stood there pulled down.
+        // [r19-fix4] (NR7) Paid for only once the alley is built (below):
+        // the road needs the plot clear first, but an owner whose alley
+        // does not build pays nothing (the trial, run the same way, makes
+        // that all but never happen).
+        let cost = self.alley_cost(way);
         if let AlleyWay::NextDoor(n) = way {
-            let cost = self.alley_cost(way);
-            if self.business_account(owner).is_some() {
-                self.transfer(Account::Business(owner), Account::Outside, cost, Kind::PropertySale);
-            }
             if let Some(old) = self.lots[n].building {
                 let name = self.buildings[owner].name.clone();
                 self.pack_business(old, &format!("{name}'s new alley"));
@@ -492,9 +522,20 @@ impl World {
         if built {
             self.vehicles.market.alleys.insert(gid.0, owner);
             self.vehicles.market.stats.alleys_total += 1;
+            if matches!(way, AlleyWay::NextDoor(_)) && self.business_account(owner).is_some() {
+                self.transfer(Account::Business(owner), Account::Outside, cost, Kind::PropertySale);
+            }
         }
         built && self.buildings.contains_key(owner)
     }
+}
+
+/// [r19-fix4] (NR3) What a night's back-lot buying may still spend:
+/// buildings that may look for a plot, and alley trials.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct BackLotBudget {
+    pub looks: usize,
+    pub alleys: usize,
 }
 
 /// [r18-parking] Parking demand in a line, for the Demand window and the

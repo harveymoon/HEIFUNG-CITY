@@ -29,8 +29,10 @@ pub(super) fn paint_step(sim: &mut Sim, tools: &mut ToolState, ids: &[usize]) {
     let Some(mut stroke) = tools.stroke.take() else { return };
     let lu = tools.paint_use(stroke.erase);
     if let Some(lu) = lu {
+        // [r19-fix4] (NR4) The plan's beaches worked out once for the step.
+        let mut beaches: Option<Vec<bool>> = None;
         for &i in ids {
-            let refusal = if tools.painting_beach() && !stroke.erase { sim.world.beach_refusal(i) } else { sim.world.parcel_refusal(i, Some(lu)) };
+            let refusal = if tools.painting_beach() && !stroke.erase { sim.world.beach_refusal_with(i, &mut beaches) } else { sim.world.parcel_refusal(i, Some(lu)) };
             if let Some(why) = refusal {
                 stroke.refused.insert(i, why);
             }

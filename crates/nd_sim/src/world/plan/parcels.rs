@@ -48,10 +48,12 @@ impl World {
         let planned = self.planned_zoning();
         let mut keys: Vec<ParcelKey> = Vec::new();
         let mut short: Vec<usize> = Vec::new();
+        // [r19-fix4] (NR4) The plan's beaches, worked out once for the step.
+        let mut beaches_b: Option<Vec<bool>> = None;
         for &i in ids {
             let Some(p) = self.parcels.parcels.get(i) else { continue };
             let now = planned.get(i).copied().flatten();
-            let allowed = if beach { self.beach_refusal(i).is_none() } else { self.parcel_refusal(i, land_use).is_none() };
+            let allowed = if beach { self.beach_refusal_with(i, &mut beaches_b).is_none() } else { self.parcel_refusal(i, land_use).is_none() };
             let wanted = allowed
                 && match land_use {
                     Some(lu) => now != Some(lu) || industry.is_some() || beaches_now.get(i).copied().unwrap_or(false),
@@ -66,7 +68,7 @@ impl World {
         // [r19-beach] (BF1) A sliver between two beaches painted in the
         // same stroke: a beach too.
         if beach && !short.is_empty() && !keys.is_empty() {
-            let planned_b = self.planned_beaches();
+            let planned_b = beaches_b.take().unwrap_or_else(|| self.planned_beaches());
             let painted: std::collections::HashSet<ParcelKey> = keys.iter().copied().collect();
             for i in short {
                 let p = &self.parcels.parcels[i];
@@ -122,7 +124,8 @@ impl World {
         }
         // [waterfront] A beach drawn as a polygon: its parcels on the water.
         if land_use == LandUse::Park && industry == Some(crate::shore::BEACH_SUBZONE) {
-            let mut keys: Vec<ParcelKey> = self.parcels.in_polygon(&polygon).into_iter().filter(|&i| self.beach_refusal(i).is_none()).map(|i| self.parcels.parcels[i].key).collect();
+            let mut beaches_p: Option<Vec<bool>> = None;
+            let mut keys: Vec<ParcelKey> = self.parcels.in_polygon(&polygon).into_iter().filter(|&i| self.beach_refusal_with(i, &mut beaches_p).is_none()).map(|i| self.parcels.parcels[i].key).collect();
             keys.sort();
             if !keys.is_empty() {
                 let id = GestureId(self.next_gesture);
