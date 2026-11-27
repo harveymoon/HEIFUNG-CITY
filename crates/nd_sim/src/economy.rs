@@ -433,6 +433,10 @@ pub struct Economy {
     pub priced_out_total: u32,
     /// Market statistics: their only home (rail's are `Rail::stats`).
     pub market: crate::market::MarketStats,
+    /// [r19-staff] Who drives which lorry, and the day's driving
+    /// (`world/crews.rs`).
+    #[serde(default)]
+    pub crews: crate::world::crews::Crews,
     #[serde(default)]
     pub parking_capacity: u32,
     #[serde(default)]

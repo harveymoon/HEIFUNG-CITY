@@ -62,7 +62,11 @@ pub fn about(w: &World, id: BuildingId) -> Option<(String, String)> {
         };
         let what = format!("{}, {jobs}.", capitalise(&a(&noun)));
         let gives = match z.kind {
-            BusinessKind::Parking => format!("{} parking spaces ({} taken now): drivers coming to this street pay to park here instead of circling the block.", b.parking_capacity, b.parking_used),
+            // [r18-parking] A building's own car park on the plot it bought.
+            BusinessKind::Parking => match w.vehicles.market.serves.get(&id).and_then(|o| w.buildings.get(*o)) {
+                Some(o) => format!("{} parking spaces ({} taken now), kept by {} for its own visitors, staff and residents: free for them, not open to all.", b.parking_capacity, b.parking_used, o.name),
+                None => format!("{} parking spaces ({} taken now, {:.1} a visit): drivers coming to this street pay to park here instead of circling the block.", b.parking_capacity, b.parking_used, b.parking_price),
+            },
             k => business_note(k),
         };
         return Some((what, gives));

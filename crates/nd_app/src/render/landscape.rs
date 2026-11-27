@@ -284,9 +284,19 @@ pub(super) fn sync_ships(
                     commands.entity(e).despawn();
                 }
             }
-            let faces: Vec<nd_sim::containers::BoxFace> = aboard.iter().filter_map(|b| w.containers.boxes.get(*b).map(|r| r.face(*b, day))).collect();
+            // [r19-port] (Harvey F16: "all of the containers switch colors
+            // without anything happening") Each box keeps its place on the
+            // deck while the crane works: the deck is laid out for the whole
+            // list it is working (the imports, then the exports), and a box
+            // lifted off leaves its slot empty instead of every box behind
+            // it moving up one (which repainted the deck at every move).
+            let manifest = w.ship_manifest(*id);
+            let faces: Vec<nd_sim::containers::BoxFace> = manifest.iter().filter_map(|b| w.containers.boxes.get(*b).map(|r| r.face(*b, day))).collect();
             let mut ents = Vec::new();
             for (k, at, yaw) in super::boxes::lay_out(&faces, &slots) {
+                if !aboard.contains(&faces[k].id) {
+                    continue;
+                }
                 let parts = bm.get(&mut meshes, &assets.palette, &faces[k]);
                 let tf = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(-yaw));
                 ents.push(super::boxes::spawn_real_box(&mut commands, &mats, &parts, tf, super::boxes::BoxTag { id: faces[k].id, face: faces[k], offset: Vec3::ZERO }, ChildOf(*hull), ShipBoxTag));
@@ -362,7 +372,9 @@ pub(super) fn sync_port_cranes(
     let day = w.clock.day() as i64;
     let mut keep: std::collections::HashSet<nd_sim::ports::PortId> = std::collections::HashSet::new();
     for (pid, port) in w.ports.ports.iter().filter(|(_, p)| p.kind == nd_sim::ports::PortKind::ShippingPort) {
-        let ship = port.building.and_then(|b| w.ports.ships.iter().find(|(_, s)| s.port == b && s.kind == nd_sim::ShipKind::Freighter));
+        // [r19-port] (F12) The freighter alongside (a second one may be
+        // waiting off the berth).
+        let ship = port.building.and_then(|b| w.ports.ships.iter().filter(|(_, s)| s.port == b && s.kind == nd_sim::ShipKind::Freighter).max_by_key(|(_, s)| s.docked));
         let work = ship.and_then(|(_, s)| nd_sim::ports::crane_work(port, s, f));
         // [r8] The box on the spreader is the record the sim is moving.
         let real = ship.zip(work).and_then(|((sid, _), c)| w.quay_crane_box(sid, c.n)).filter(|b| w.containers.boxes.contains_key(*b));

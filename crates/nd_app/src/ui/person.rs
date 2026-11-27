@@ -36,6 +36,13 @@ fn citizen_summary(ui: &mut egui::Ui, w: &World, id: nd_sim::CitizenId, c: &Citi
     if c.home.is_none() || c.work.is_none() {
         ui.label(format!("home: {home}  ·  work: {work}"));
     }
+    // [r19-staff] What they do there: "Truck driver at Vantage Freight".
+    if let Some(job) = c.work.and_then(|b| w.buildings.get(b)).map(|b| match c.role {
+        Some(r) => format!("{} at {}", r.label(), b.name),
+        None => format!("Works at {}", b.name),
+    }) {
+        ui.label(egui::RichText::new(job).color(super::IVORY));
+    }
     // [economy] the art scene's people
     if nd_sim::world::is_artist(c) {
         let studio = c.work.and_then(|b| w.buildings.get(b)).and_then(|b| b.business.as_ref()).is_some_and(|z| matches!(z.kind, nd_sim::BusinessKind::ArtStudio | nd_sim::BusinessKind::Gallery));

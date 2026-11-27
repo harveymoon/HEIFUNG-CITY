@@ -29,6 +29,8 @@ impl World {
         self.economy.debit(Flow::Construction, what.cost());
         let name = self.metro_station_name(at);
         let id = self.place_special(lot_id, name, metro::STATION_JOBS, 0, |b| b.metro = true);
+        // [r19-civic] It goes up as a building site first.
+        self.start_civic_site(id);
         self.subway.version += 1;
         Ok(id)
     }
@@ -496,6 +498,7 @@ mod tests {
             car: None,
             commute: Default::default(),
             look: None,
+            role: None,
             to_car: None,
             drunk: Default::default(),
             owns_car: false,

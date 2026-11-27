@@ -20,7 +20,7 @@ impl World {
         self.halts = self
             .buildings
             .iter()
-            .filter(|(_, b)| b.rail.as_ref().is_some_and(|l| l.kind.is_passenger() && l.rail_connected && !l.works()) && !b.is_derelict())
+            .filter(|(_, b)| b.rail.as_ref().is_some_and(|l| l.kind.is_passenger() && l.rail_connected && !l.works()) && !b.is_derelict() && b.operating())
             .map(|(id, _)| id)
             .collect();
     }
@@ -93,6 +93,38 @@ impl World {
         self.facilities[fid].building = Some(id);
         self.refresh_rail_links();
         Ok(id)
+    }
+
+    /// [r19-port] (Harvey F17: "i built this in the wrong place and I cant
+    /// remove it now") Bulldoze a station or freight yard: the facility and
+    /// its building go at once and its ground goes back to the plan; its
+    /// track and street stubs stay as track and street. Boxes stacked there
+    /// go to the nearest other depot; trains skip the stop (they drop stops
+    /// whose building is gone).
+    pub(in crate::world) fn bulldoze_rail_facility(&mut self, bid: BuildingId) -> Result<String, String> {
+        let b = self.buildings.get(bid).ok_or("no such building")?;
+        let name = b.name.clone();
+        let metro = b.metro || b.rail.as_ref().is_some_and(|l| l.kind == RailFacility::Central);
+        let near = self.building_lot(bid).map(|l| l.center).unwrap_or_default();
+        let fids: Vec<FacilityId> = self.facilities.iter().filter(|(_, f)| f.building == Some(bid)).map(|(id, _)| id).collect();
+        // Its boxes: off to another depot (or out of town when there is none).
+        let stacked: Vec<crate::containers::BoxId> = self.containers.boxes.iter().filter(|(_, r)| r.at.stack() == Some(bid) || r.at == crate::containers::Where::Lifting(bid)).map(|(id, _)| id).collect();
+        for id in fids {
+            self.facilities.remove(id);
+        }
+        self.demolish(bid);
+        for id in stacked {
+            self.box_to_storage(id, near);
+        }
+        let had_project = self.project.take();
+        self.rebuild_from_master();
+        self.project = had_project;
+        self.refresh_rail_links();
+        if metro {
+            self.subway.version += 1;
+        }
+        self.events.push(SimEvent::LotsChanged);
+        Ok(format!("{name} bulldozed"))
     }
 
     /// Why a station or yard planned as `facility` cannot go where it is
@@ -233,6 +265,8 @@ impl World {
         // [dock-access] Like a dock: on its own footprint and drawn as itself
         // at once, not as the clearing of what grew there.
         self.buildings[id].demolition = None;
+        // [r19-civic] It goes up as a building site first.
+        self.start_civic_site(id);
         if central {
             self.subway.version += 1;
         }

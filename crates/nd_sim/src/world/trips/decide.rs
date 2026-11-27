@@ -22,6 +22,9 @@ impl World {
         // [pedestrians] Walkers keep right, keep their distance and mind the
         // crossings (`world/pedestrians.rs`).
         let mut feet = self.feet_begin();
+        // [r19-staff] Drivers at the wheel of a firm's lorry stay at work
+        // until it is back (`world/crews.rs`).
+        let driving: std::collections::BTreeSet<CitizenId> = self.economy.crews.drivers.values().copied().collect();
 
         for id in ids {
             // Walking.
@@ -72,6 +75,10 @@ impl World {
             if self.citizens[id].next_decision_tick > tick || self.citizens[id].activity.is_traveling() || self.citizens[id].waiting_for_ride() {
                 continue;
             }
+            if driving.contains(&id) {
+                self.citizens[id].next_decision_tick = tick + 5;
+                continue;
+            }
             // A late answer that came while they were on their way.
             if let Some((intent, at)) = self.deferred_intents.remove(&id) {
                 if tick.saturating_sub(at) <= DEFERRED_INTENT_TTL {
@@ -89,7 +96,7 @@ impl World {
             let decision = {
                 let c = &self.citizens[id];
                 let hh = c.household.and_then(|h| self.households.get(h));
-                let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.business.as_ref().is_none_or(|z| !z.closed) && b.shift_for(c.seed).contains(hour));
+                let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.business.as_ref().is_none_or(|z| !z.closed) && b.shift_of(c.seed, c.role).contains(hour));
                 let ctx = MindContext {
                     id,
                     citizen: c,

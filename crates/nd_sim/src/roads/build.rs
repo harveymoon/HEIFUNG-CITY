@@ -438,6 +438,12 @@ impl RoadNetwork {
             self.segments[id.0 as usize].tunnel = s.tunnel;
             self.segments[id.0 as usize].ring = s.ring;
             self.segments[id.0 as usize].ramp = s.ramp;
+            // [r19-ramp] The pieces keep the split way's own use. `link`
+            // gives a new piece the use of the way being laid, so a car-only
+            // slip road ending on a Mixed avenue made the avenue's pieces
+            // car-only: they fronted nothing and every lot, zone and site
+            // along them went (Harvey's Zenith Esplanade, flag day 7).
+            self.segments[id.0 as usize].car_only = s.car_only;
         }
     }
 

@@ -36,6 +36,10 @@ pub(super) fn car(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, i
         neon(ui, &if site { format!("Site lorry  ·  {body}") } else { format!("Delivery truck  ·  {body}") });
         let name = |b| w.buildings.get(b).map(|b| b.name.as_str()).unwrap_or("out of town");
         ui.label(format!("{} from {} to {}  ·  worth {:.0}  ·  {:.0} km/h", nd_sim::catalogue::describe_load(&w.load_manifest(cargo)), name(cargo.from), name(cargo.to), cargo.price, car.v * 3.6));
+        // [r19-staff] Whose lorry it is, and who drives it.
+        if super::staff::truck_card(ui, w, id, selection) {
+            return;
+        }
     } else {
         // [clarity] A city vehicle says what it is and whose it is.
         let unit = w.services.unit_of_car(id).and_then(|u| w.services.units.get(u));

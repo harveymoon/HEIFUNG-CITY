@@ -249,6 +249,8 @@ while paused do not count as play time.
 | `weather` | | `label`, `cloud` 0..1, `wind` (the 0..1 drift), `wind_ms` (over open ground), `temp_c`, `spell` (normal / heat wave / cold snap / storm), `spell_hours_left`, `climate`, `turbine {cut_in_ms, rated_ms, cut_out_ms}` |
 | `grid` | | the time-of-use grid: `hour`, `import_price` and `export_price` now (per MWh), `mean_import_price`, `demand_mw` now, `full_draw_mw` (every building flat out, the old figure), `demand_factor_now`, `weather`, `day_ahead` (24 rows from this hour: `hour`, `temp_c`, `demand_mw`, `import_price`, `export_price`, if the weather holds), `last_24h` (recorded `day`, `hour`, `demand_mw`, `supply_mw`, `imported_mw`, `exported_mw`, `import_price`, `temp_c`) |
 | `grant` | `amount` (default 100000) | dev: adds money to the treasury |
+| `rush_site` | `building` | [r19-civic] one of the city's own buildings still under construction opens now, for a quarter of its price still to build (from the treasury). Reply `paid`, `treasury` |
+| `open_city_sites` | | dev: [r19-civic] every city building under construction opens now, free (test scenes). Reply `opened` |
 | `build_now` | `x`, `y`, `radius` (default 60) | dev: [r5-hillside] every empty zoned lot whose centre is in the circle gets its building now, finished (for test scenes). Reply `built` |
 | `set_weather` | `cloud` 0..1, `wind` 0.05..1, `temp_c`, `spell` (`normal`, `storm`, `heat_wave`, `cold_snap`) | dev: sets the sky now (it drifts back toward the climate's hour by hour); a cloud of 0.45 or less with no `spell` ends a storm; reply `cloud`, `wind`, `temp_c`, `spell`, `label`, `climate`, `weather_climate`, `precipitation` |
 
@@ -1054,6 +1056,35 @@ the mean and max left turn wait there. A car's `inspect` carries `traffic` (wait
 next turn, left turn wait, passing on the shoulder). `lane_use {junction: [x, y], approach: [x, y],
 lanes: ["L", "S+R"]}` sets the arrows of the street arriving nearest `approach`, leftmost lane first;
 `lanes: "reset"` goes back to the demand-chosen default.
+
+#### Job titles and truck drivers [r19-staff]
+
+Every worker holds a role at their workplace (`nd_sim::roles`: a grocer's cashiers, shelf stackers
+and store manager; a works' machine operators, truck drivers and engineers; a cargo hub's truck
+drivers, crane operators and dispatchers; a school's teachers and head ...). Each workplace has a
+staff mix by its kind and size; hiring fills its posts in order, the most experienced the senior ones.
+
+- A citizen's `inspect` (and `find` rows) carry `role` (a key: `truck_driver`, `cashier`, ...); the
+  detail also has `role_label` ("Truck driver"), `job_title` ("Truck driver at Vantage Freight")
+  and `driving_truck` (the lorry id they are at the wheel of, else null). `doing` reads "driving
+  the delivery truck for X, carrying Y to Z" while they drive.
+- A building's `inspect` carries `staff` (where it has jobs): `workplace` (its kind for the mix),
+  `roles` [{role, label, posts, filled, open}], `loads_waiting_for_driver`, `driver_shortage`
+  (why its loads wait at the yard, or null) and `trucks_out` [{car, driver, agency}].
+- A vehicle's `inspect` carries `crew` (lorries of a city firm, else null): `owner` {building,
+  name, kind, company, fleet_on_road, fleet_parked, driver_posts, drivers}, `driver` {id, name,
+  role} (null when nobody of the firm's drives it) and `agency_driver`; `journey.at_wheel` names
+  the driver as a citizen.
+- `report`'s `industry.drivers`: trucks_with_own_driver, trucks_with_agency_driver,
+  loads_waiting_for_driver, truck_drivers_employed, `today` and `yesterday` {crewed, covered, agency,
+  agency_waited, agency_unstaffed, agency_on_road, held}.
+
+A lorry leaving with a firm's load takes a driver on shift from that firm; with none on shift
+the load waits at the yard (tried every 10 minutes); after 30 minutes a colleague on shift covers
+the run (`covered`), and after two hours it goes with an agency driver from out of town (counted in
+`agency`: a staffing problem, not a stall; `agency_waited`, `agency_unstaffed` for a firm with no
+staff, `agency_on_road` for lorries other systems put on the road with nobody of the firm's on
+shift). Drivers of day-hours firms work the freight day, 05-13 or 12-20.
 
 #### Intersection editor: `intersection`
 

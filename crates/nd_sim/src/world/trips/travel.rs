@@ -450,8 +450,15 @@ impl World {
         let too_drunk = c.drunk >= crate::citizens::DRUNK && !drunk_drive;
         if q.allow_car && !too_drunk && (dist >= self.config.drive_threshold || drunk_drive) && self.building_lot(q.target).is_some_and(|l| l.car_segment.is_some()) {
             // [r18-motion] Up to a walk of `CAR_WALK_REACH` to it.
-            if let Some((car, at)) = self.car_ready_within(id, q.from, crate::world::cars::CAR_WALK_REACH) {
-                let own_space = self.buildings.get(q.target).is_some_and(|b| !b.is_parking() && b.parking_free() > 0);
+            // [r18-parking] That far only setting off from home (the rescue
+            // for a car left away from home); from anywhere else a car
+            // within `CAR_REACH`, as before: a shopper 800 m from home no
+            // longer walks back past home to fetch the car.
+            let from_home = c.home.and_then(|h| self.building_entrance(h)).is_some_and(|h| h.distance(q.from) < 60.0);
+            let reach = if from_home { crate::world::cars::CAR_WALK_REACH } else { crate::world::cars::CAR_REACH };
+            if let Some((car, at)) = self.car_ready_within(id, q.from, reach) {
+                // [r18-parking] Or its car park on the plot behind.
+                let own_space = self.own_space_at(q.target).is_some();
                 let fee = if own_space {
                     0.0
                 } else {
@@ -499,9 +506,40 @@ impl World {
         }) {
             let home = c.home.and_then(|h| self.building_entrance(h));
             if home.is_some_and(|h| h.distance(at) > crate::world::cars::CAR_REACH) {
+                // [r18-parking] Going home without it weighs more, and the
+                // drive it will take some day anyway weighs as much as this
+                // one: how bad driving has felt counts on both sides. On
+                // Harvey's day-81 save the owners who rode or walked home
+                // from their car felt the car at 11.6 (the bike at 1.8),
+                // which at 20 a point outweighed any cost of leaving it.
+                // Only for a car at hand (where the trip starts): one left
+                // far off is fetched when it suits, not on the way home.
+                let at_hand = at.distance(q.from) <= crate::world::cars::CAR_REACH;
+                let cost = match (q.purpose == Purpose::Home, at_hand) {
+                    (true, true) => crate::world::cars::LEAVE_CAR_HOME_COST + PAIN_WEIGHT * c.commute.pain_of(TripMode::Car),
+                    (true, false) => crate::world::cars::LEAVE_CAR_HOME_COST,
+                    _ => crate::world::cars::LEAVE_CAR_COST,
+                };
                 for o in out.iter_mut().filter(|o| !matches!(o.plan, ModePlan::Car { .. })) {
-                    o.cost += crate::world::cars::LEAVE_CAR_COST;
+                    o.cost += cost;
                 }
+            }
+        }
+        // [r18-parking] Car-light neighbourhoods (dense paths, transit, few
+        // car parks): their people walk, ride and take transit by habit,
+        // and driving there means hunting for one of the few spaces.
+        let light = {
+            let home = c.home.and_then(|h| self.building_entrance(h)).map_or(0.0, |p| self.car_light_at(p));
+            home * 0.6 + self.car_light_at(q.to) * 0.4
+        };
+        if light > 0.0 {
+            for o in out.iter_mut() {
+                o.cost += light
+                    * match o.mode {
+                        TripMode::Walk | TripMode::Bike => -LIGHT_FOOT_BONUS,
+                        TripMode::Bus | TripMode::Train | TripMode::Subway | TripMode::Cable | TripMode::Ferry => -LIGHT_TRANSIT_BONUS,
+                        TripMode::Car | TripMode::Taxi => LIGHT_CAR_COST,
+                    };
             }
         }
         // [cable] A gondola or aerial tramway; where one is on offer, the
@@ -797,3 +835,9 @@ impl World {
         }
     }
 }
+
+/// [r18-parking] What a fully car-light neighbourhood takes off a walk or a
+/// ride, off transit, and adds to a drive (cost points, about minutes).
+pub const LIGHT_FOOT_BONUS: f32 = 8.0;
+pub const LIGHT_TRANSIT_BONUS: f32 = 5.0;
+pub const LIGHT_CAR_COST: f32 = 12.0;

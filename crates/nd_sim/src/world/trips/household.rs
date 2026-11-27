@@ -533,6 +533,15 @@ impl World {
                 self.buy_bike(m, "The city just got smaller.");
             }
         }
+        // [r18-parking] How car-light home is: fewer cars there, and a car
+        // that stands idle in a car-light place is sold.
+        let light = self.citizens[m].home.and_then(|h| self.building_entrance(h)).map_or(0.0, |p| self.car_light_at(p));
+        if has_car && !settled && light >= 0.4 && idle_since.is_some_and(|t| tick >= t + 1440) && crate::pedestrians::hash01(slotmap::Key::data(&m).as_ffi(), today, 0x11_6E) < light * 0.3 {
+            if self.sell_car(m, "Round here you walk, ride or take the train. Sold the car.", f32::MAX).is_some() {
+                self.citizens[m].commute.wheels_day = today + 1;
+            }
+            return;
+        }
         // A car: when buses and trains keep failing, or the walks and rides
         // are too long, and it can be afforded; now and then regardless.
         if !has_car && !settled {
@@ -540,6 +549,8 @@ impl World {
             let afford = (class != Tier::Low && *money > 400.0) || (class == Tier::Low && *money > 150.0);
             let fed_up = transit_p > 1.2 || (walk_p > 1.5 && (!self.citizens[m].owns_bike || bike_p > 1.2));
             let chance = if fed_up { 0.4 } else if class != Tier::Low { 0.04 } else { 0.02 };
+            // [r18-parking] Fewer in a car-light neighbourhood.
+            let chance = chance * (1.0 - 0.85 * light) as f64;
             if afford && self.rng.random_bool(chance) {
                 let price = wants.price().min(if class == Tier::Low { 150.0 } else { 300.0 });
                 if self.buy_car(m, wants, price).is_some() {

@@ -970,6 +970,9 @@ pub struct Vehicles {
     /// (`crate::bike_parking`, `world/bike_parking.rs`).
     #[serde(default)]
     pub bikes: crate::bike_parking::BikeParking,
+    /// [r18-parking] The parking market: demand, back-lot car parks, alleys.
+    #[serde(default)]
+    pub market: crate::parking_market::ParkingMarket,
 }
 
 impl Vehicles {

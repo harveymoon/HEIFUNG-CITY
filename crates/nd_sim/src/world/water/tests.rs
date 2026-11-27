@@ -269,7 +269,7 @@ fn freighters_berth_broadside_and_the_crane_works_their_cargo() {
     ship.docked = true;
     let mut seen = Vec::new();
     let mut carried = false;
-    for left in (1..=crate::ports::FREIGHTER_DWELL).rev() {
+    for left in (1..=crate::ports::freighter_dwell(5)).rev() {
         ship.dwell = left;
         for f in [0.0, 0.25, 0.5, 0.75] {
             if let Some(c) = crate::ports::crane_work(&dock, &ship, f) {
@@ -535,4 +535,80 @@ fn quay_crane_boom_reaches_the_berth_not_the_far_bank() {
     // The boom's tip is the crane's, the trolley runs under it.
     let (base, tip) = far.crane_boom();
     assert!(base.distance(tip) <= crate::ports::CRANE_HINGE + CRANE_MAX_OUTREACH + 0.01);
+}
+
+/// [r19-port] (Harvey F13: "326 out of 48 containers in the dock ... a
+/// freight port can never take more then it can handle") A freighter whose
+/// imports the full quay has no room for lies at anchor out at sea, the
+/// quay never holds more than its room, and it comes in once there is room.
+#[test]
+fn a_freighter_waits_at_anchor_while_the_quay_is_full() {
+    use crate::containers::{Event, Owner, Where};
+    let mut w = valley(8);
+    w.economy.treasury = 500_000.0;
+    let (p, flow, n, width) = river_spot(&w);
+    let road_at = p + n * (width * 0.5 + 110.0);
+    w.add_road(&[road_at - flow * 300.0, road_at + flow * 300.0], 1, 1);
+    w.add_zone(vec![road_at + n * 10.0 - flow * 100.0, road_at + n * 10.0 + flow * 100.0, road_at + n * 80.0 + flow * 100.0, road_at + n * 80.0 - flow * 100.0], LandUse::Commercial);
+    let click = p + n * (width * 0.5 + 20.0);
+    let id = w.place_port(PortKind::ShippingPort, click).expect("a port on the river bank");
+    let [s0, _] = w.ports.port_of(id).unwrap().road_line();
+    w.add_road(&[s0, road_at - flow * 300.0], 1, 1);
+    let mut minds = IdleMind;
+    for _ in 0..3 {
+        w.tick(&mut minds);
+    }
+    let shop = w.lots.iter().filter(|(_, l)| l.usable() && l.land_use == LandUse::Commercial && l.car_access() && l.building.is_none()).map(|(id, _)| id).next().expect("a shop lot");
+    w.build_on(shop);
+    let buyer = w.lots[shop].building.unwrap();
+    w.finish_construction(buyer);
+    let jobs = w.buildings[buyer].jobs;
+    w.buildings[buyer].business = Some(Business::new(BusinessKind::Office, jobs));
+    let port_b = w.ports.port_of(id).unwrap().building.unwrap();
+    let room = w.box_room(port_b, crate::world::containers::DepotKind::Port);
+    // The quay full of boxes nobody may move off it.
+    let stock = w.depot_stock(port_b);
+    let fill: Vec<crate::containers::BoxId> = (stock..room)
+        .map(|_| {
+            let b = w.make_box(crate::rail::BoxKind::Dry, true, Where::Stored(port_b), None, Event::Counted, port_b);
+            w.containers.boxes[b].owner = Owner::Yard(port_b);
+            b
+        })
+        .collect();
+    assert_eq!(w.depot_stock(port_b), room);
+    w.ports.inbound.push((port_b, Cargo { from: port_b, to: buyer, resource: Resource::Parts, amount: 80.0, price: 0.0 }));
+    w.note_inbound(buyer, Resource::Parts, 80.0);
+    let mut sid = None;
+    let mut anchored = false;
+    for _ in 0..3000 {
+        w.tick(&mut minds);
+        assert!(w.depot_stock(port_b) <= room, "the quay holds {} of {room}", w.depot_stock(port_b));
+        sid = sid.or_else(|| w.ports.ships.iter().find(|(_, s)| s.kind == ShipKind::Freighter && s.port == port_b).map(|(k, _)| k));
+        if let Some(s) = sid {
+            assert!(!w.ports.ships[s].docked, "it does not come in to a full quay");
+            if w.ports.anchored.contains_key(&s) {
+                anchored = true;
+                break;
+            }
+        }
+    }
+    let sid = sid.expect("a freighter sails");
+    assert!(anchored, "it lies at anchor");
+    let ship = &w.ports.ships[sid];
+    assert!(ship.berth_s - ship.s >= crate::ports::ANCHOR_SHORT - 10.0, "out at sea, short of the berth");
+    // Room again: it comes in and lands its boxes, the quay still within its room.
+    for b in fill {
+        w.box_gone(b, Event::SentOut);
+    }
+    let mut docked = false;
+    for _ in 0..3000 {
+        w.tick(&mut minds);
+        assert!(w.depot_stock(port_b) <= room);
+        if w.ports.ships.get(sid).is_some_and(|s| s.docked) {
+            docked = true;
+            break;
+        }
+    }
+    assert!(docked, "it berths once the quay has room");
+    assert!(!w.ports.anchored.contains_key(&sid));
 }

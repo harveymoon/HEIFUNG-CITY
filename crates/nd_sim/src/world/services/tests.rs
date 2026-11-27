@@ -64,6 +64,10 @@ fn people(w: &mut World, n: usize) -> Vec<CitizenId> {
 
 /// Put people on a building's payroll, at work if `inside`.
 fn staff(w: &mut World, b: BuildingId, who: &[CitizenId], inside: bool) {
+    // [r19-civic] A station placed goes up as a site: these tests staff it built.
+    if w.is_civic_site(b) {
+        w.finish_construction(b);
+    }
     for &c in who {
         if let Some(old) = w.citizens[c].work {
             w.buildings[old].workers.retain(|x| *x != c);

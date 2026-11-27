@@ -35,6 +35,21 @@ pub(super) fn build_now(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     Ok(json!({ "built": built }))
 }
 
+/// [r19-civic] Open one of the city's own buildings under construction now,
+/// for its rush price.
+pub(super) fn rush_site(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
+    let bid: nd_sim::BuildingId = key_from(field(cmd, "building").ok_or("missing building")?)?;
+    let paid = ctx.sim.world.rush_civic_site(bid)?;
+    Ok(json!({ "paid": round(paid), "treasury": round(ctx.sim.world.economy.treasury) }))
+}
+
+/// [r19-civic] Testing: every city building under construction opens now.
+pub(super) fn open_city_sites(_cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
+    let n = ctx.sim.world.civic_sites().len();
+    ctx.sim.world.open_civic_sites();
+    Ok(json!({ "opened": n }))
+}
+
 /// [dirty-industry] Testing: pour contamination onto the ground.
 pub(super) fn contaminate(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let p = req_point(cmd)?;

@@ -73,6 +73,10 @@ mod enforcement;
 pub mod gifts;
 pub use gifts::{Gift, Holding, GIFT_AMOUNT};
 mod construction;
+/// [r19-civic] The city's own buildings go up as building sites.
+mod civic_sites;
+#[cfg(test)]
+mod civic_sites_tests;
 /// [r14-builders] Builder companies and the builders' merchant.
 mod builders;
 #[cfg(test)]
@@ -133,6 +137,10 @@ pub mod path_over;
 #[cfg(test)]
 mod interchange_tests;
 mod market;
+/// [r19-staff] Job titles kept in step with each workplace's staff mix.
+pub mod staff;
+/// [r19-staff] Trucks driven by their firm's drivers.
+pub mod crews;
 pub mod delivery_hours;
 // [r12-hunger] inbound bookings no load answers, written off
 mod inbound_audit;
@@ -146,6 +154,9 @@ pub mod games;
 pub mod airlift;
 pub mod watchdog;
 mod parking;
+// [r18-parking] the parking market, back-lot car parks, car-light districts
+mod parking_market;
+pub use parking_market::ParkingDemand;
 mod pedestrians;
 mod plan;
 /// [free-placement] City buildings on any usable parcel; their ground out of the zoning.
@@ -260,6 +271,8 @@ mod ramp_draw_tests;
 mod parking_tests;
 #[cfg(test)]
 mod bike_parking_tests;
+#[cfg(test)]
+mod parking_market_tests;
 #[cfg(test)]
 mod edge_tests;
 #[cfg(test)]
@@ -520,6 +533,12 @@ pub struct WorldConfig {
     /// [r18-eboats] Stations on the water keep emergency boats
     /// (`world/eboats.rs`). Off, none (as before round 18).
     pub emergency_boats: bool,
+    /// [r19-civic] The city's own buildings go up as building sites
+    /// (`world/civic_sites.rs`). On in every game and old save; off by
+    /// default only in nd_sim's own unit tests, whose scenes about other
+    /// systems (a police chase, a container yard) want a station that
+    /// works from the start. The tests of the sites turn it on.
+    pub civic_sites: bool,
 }
 
 impl WorldConfig {
@@ -556,6 +575,7 @@ impl Default for WorldConfig {
             dead_ends_lead_elsewhere: false,
             social: true,
             emergency_boats: true,
+            civic_sites: !cfg!(test),
         };
         c.derive_speeds();
         c

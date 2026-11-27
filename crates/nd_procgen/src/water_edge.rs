@@ -32,6 +32,8 @@ pub const STRIP: f32 = 12.0;
 pub const PIECE: f32 = 6.0;
 /// A bank standing this far over the water gets a quay wall, not an earth bank.
 pub const WALL_FROM: f32 = 1.4;
+/// [r19-beach] A beach's sand at the water (the beaches' own sand colour).
+const SHORE_SAND: [f32; 3] = [0.74, 0.66, 0.48];
 /// The bed along a cut shore, and a wall's foot.
 pub const EDGE_BED: f32 = WATER_LEVEL - 1.5;
 
@@ -259,6 +261,9 @@ pub fn water_edges_with(world: &World, palette: &Palette, probe: &TerrainProbe, 
     let earth = mul(mix(palette.ground, [0.3, 0.26, 0.2], 0.5), 0.8);
     let mud = mul(mix(palette.ground, [0.25, 0.22, 0.16], 0.6), 0.6);
     let v = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
+    // [r19-beach] (BF4) The public beaches' sand: their shore shelves into
+    // the water as wet sand, never behind a quay wall.
+    let beaches: Vec<&Vec<Vec2>> = world.lots.values().filter(|l| l.shore.beach && l.polygon.len() >= 3).map(|l| &l.polygon).collect();
     for pc in cut {
         let into = pc.na.lerp(pc.nb, 0.5).normalize_or_zero();
         let into3 = Vec3::new(into.x, 0.0, into.y);
@@ -270,11 +275,15 @@ pub fn water_edges_with(world: &World, palette: &Palette, probe: &TerrainProbe, 
             (p, probe.height(p))
         }).collect();
         let high = top.iter().map(|x| x.1).fold(f32::MIN, f32::max);
-        let walled = high > WALL_FROM;
+        let mid = pc.a.lerp(pc.b, 0.5);
+        let beach = beaches.iter().any(|poly| nd_sim::geom::point_in_polygon(mid, poly) || nd_sim::geom::distance_to_outline(mid, poly) < 4.0);
+        let walled = high > WALL_FROM && !beach;
         // The bed: from the foot of the bank (at the line for a wall, a
-        // metre out for an earth bank) to the strip's far edge, where it
-        // meets the ground left beyond (or the other bank's strip).
-        let foot = if walled { 0.0 } else { 1.0 };
+        // metre out for an earth bank, a few for a beach's sand) to the
+        // strip's far edge, where it meets the ground left beyond (or the
+        // other bank's strip).
+        let foot = if walled { 0.0 } else if beach { 5.0 } else { 1.0 };
+        let (earth, mud) = if beach { (mul(SHORE_SAND, 0.78), mul(SHORE_SAND, 0.5)) } else { (earth, mud) };
         let far = |s: f32| {
             let p = pc.at(s, pc.width);
             (p, probe.height(p).min(bed_at(pc.width)))

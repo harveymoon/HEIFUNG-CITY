@@ -79,6 +79,8 @@ pub mod park;
 /// [parks] (D5) Parks kept or let go, clean-ups, nature preserves.
 pub mod parks;
 pub mod parking_layout;
+/// [r18-parking] Parking demand, lots and garages, back-lot car parks, car-light districts.
+pub mod parking_market;
 pub mod pedestrians;
 pub mod rider_pose;
 pub mod pillars;
@@ -98,6 +100,8 @@ pub mod pressure;
 pub mod prof;
 pub mod rail;
 pub mod rides;
+/// [r19-staff] Job titles and each workplace's staff mix.
+pub mod roles;
 /// [events] Road wear, the maintenance budget and its bias.
 pub mod road_wear;
 /// [road-inspect] Hourly traffic and wear history per street piece.
@@ -154,7 +158,7 @@ pub mod weather;
 pub mod world;
 pub mod zoning;
 
-pub use buildings::{Building, BuildingId, Construction, Demolition, DemolitionReason, Occupant, SiteBlock, SiteBuilder, SiteContract, Tier};
+pub use buildings::{Building, BuildingId, CivicPlan, Construction, Demolition, DemolitionReason, Occupant, SiteBlock, SiteBuilder, SiteContract, Tier};
 pub use land_value::LandValue;
 pub use market::{Business, BusinessKind, Hours, MarketStats, Resource};
 pub use citizens::{Activity, Citizen, CitizenId, Household, HouseholdId, LifeStage, Memory, Purpose};

@@ -95,6 +95,8 @@ impl World {
         crate::prof!("step_freight_queue", self.step_freight_queue());
         // [r8] Container lorries in the depots' bays, the carriers' moves.
         crate::prof!("step_box_yards", self.step_box_yards());
+        // [r19-staff] Drivers in their lorries, and back at the firm.
+        crate::prof!("step_crews", self.step_crews());
         // [games] Away fans driving in to a game, and home after.
         crate::prof!("step_games", self.step_games());
         // [airlift] Stuck vehicles lifted off the road.
@@ -179,6 +181,8 @@ impl World {
         // [social] ties fade, friends help, groups form and make things
         crate::prof!("daily_social", self.daily_social());
         self.rides.stats.roll();
+        // [r19-staff] the day's driving
+        self.daily_crews();
         // [benches] seats and bench-neighbour tallies
         self.daily_benches();
         // [r5-layered] bays under the decks
@@ -271,6 +275,10 @@ impl World {
     }
     if tick % 120 == 90 {
         crate::prof!("job_search", self.job_search());
+    }
+    // [r19-staff] Job titles in step with who works where, at :53.
+    if tick % 60 == 53 {
+        crate::prof!("staff_roles", self.staff_roles());
     }
     // Fires, crimes and illness roll hourly at :50, clear of the rest.
     if tick % 60 == 50 {

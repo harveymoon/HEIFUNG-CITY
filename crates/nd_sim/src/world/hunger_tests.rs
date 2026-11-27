@@ -80,7 +80,7 @@ fn a_lost_order_is_written_off_and_the_grocer_orders_again() {
     }
     w.buildings[lost].business.as_mut().unwrap().inbound.insert(Resource::Produce, 50.0);
     w.note_inbound(real, Resource::Produce, 40.0);
-    let q = super::delivery_hours::QueuedTruck { due: u64::MAX, from: None, cargo: Cargo { from: BuildingId::default(), to: real, resource: Resource::Produce, amount: 40.0, price: 0.0 }, color: 0 };
+    let q = super::delivery_hours::QueuedTruck { due: u64::MAX, from: None, cargo: Cargo { from: BuildingId::default(), to: real, resource: Resource::Produce, amount: 40.0, price: 0.0 }, color: 0, held: 0 };
     w.freight_queue.push(q);
     assert_eq!(w.audit_inbound(), 0.0, "the first audit only takes note");
     assert!(w.inbound_unanswered.iter().any(|(b, r, a)| *b == lost && *r == Resource::Produce && (*a - 50.0).abs() < 0.01));
@@ -102,7 +102,7 @@ fn a_booking_unanswered_once_is_kept() {
     let (mut w, g, _) = grocer_street();
     clear_freight(&mut w);
     w.note_inbound(g, Resource::Dairy, 30.0);
-    let q = super::delivery_hours::QueuedTruck { due: u64::MAX, from: None, cargo: Cargo { from: BuildingId::default(), to: g, resource: Resource::Dairy, amount: 30.0, price: 0.0 }, color: 0 };
+    let q = super::delivery_hours::QueuedTruck { due: u64::MAX, from: None, cargo: Cargo { from: BuildingId::default(), to: g, resource: Resource::Dairy, amount: 30.0, price: 0.0 }, color: 0, held: 0 };
     w.freight_queue.push(q);
     w.audit_inbound();
     w.freight_queue.clear();

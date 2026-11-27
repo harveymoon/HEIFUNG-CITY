@@ -135,3 +135,71 @@ fn the_ledger_balances_to_the_unit_and_nothing_moves_outside_the_door() {
     assert_eq!(back.economy.bank.history, w.economy.bank.history, "the day totals are saved");
     assert_eq!(back.economy.bank.balance(Account::Landlords), w.economy.bank.balance(Account::Landlords), "the landlords' pool is saved");
 }
+
+/// [r19-staff] Harvey: "do trucks have drivers? is that a job? ... can the
+/// people inspector say what their job title is". Every worker holds a role
+/// from their workplace's staff mix, firms that ship hire drivers, and a
+/// firm's lorry is driven by one of its drivers on shift (riding along,
+/// back at work after), or waits; roles survive a save, and a save from
+/// before roles gets them on load.
+#[test]
+fn workers_hold_job_titles_and_firms_lorries_have_their_own_drivers() {
+    let mut w = common::demo_world();
+    let mut minds = RuleBasedMind::default();
+    let mut seen_driver = false;
+    let mut followed = 0;
+    for t in 0..1440 * 4 {
+        w.tick(&mut minds);
+        if t % 7 != 0 {
+            continue;
+        }
+        for (&car, &cid) in &w.economy.crews.drivers {
+            let (Some(v), Some(c)) = (w.traffic.cars.get(car), w.citizens.get(cid)) else { continue };
+            seen_driver = true;
+            assert!(v.cargo.is_some(), "a driver rides a lorry");
+            assert!(matches!(c.activity, Activity::Working), "the driver is at work");
+            if c.pos.distance(v.pos) < 1.0 {
+                followed += 1;
+            }
+            let line = w.activity_line(cid);
+            assert!(line.starts_with("driving the"), "{line}");
+            assert!(w.truck_owner(car).is_some());
+        }
+        // Nobody drives two lorries.
+        let mut ds: Vec<_> = w.economy.crews.drivers.values().copied().collect();
+        let n = ds.len();
+        ds.sort();
+        ds.dedup();
+        assert_eq!(ds.len(), n, "one lorry per driver");
+    }
+    let workers: Vec<_> = w.citizens.iter().filter(|(_, c)| c.work.is_some()).map(|(id, _)| id).collect();
+    assert!(workers.len() > 20, "a working town: {}", workers.len());
+    // Roles are set on the hour (and on hiring): all but the last hour's hires.
+    let roleless = workers.iter().filter(|id| w.citizens[**id].role.is_none()).count();
+    assert!(roleless * 20 <= workers.len(), "nearly every worker has a role: {roleless} of {}", workers.len());
+    assert!(w.citizens.values().filter(|c| c.work.is_none()).all(|c| c.role.is_none()), "no job, no role");
+    for (b, bld) in w.buildings.iter().filter(|(_, b)| !b.workers.is_empty() && b.workers.len() <= b.jobs as usize) {
+        let lines = w.staff_lines(b);
+        assert!(lines.iter().all(|l| l.filled <= l.posts), "{}: {lines:?}", bld.name);
+    }
+    let drivers = w.citizens.values().filter(|c| c.work.is_some() && c.role.is_some_and(|r| r.drives_trucks())).count();
+    assert!(drivers > 0, "firms hire drivers");
+    let d = w.economy.crews.today.crewed + w.economy.crews.yesterday.crewed;
+    println!("drivers employed {drivers}, crewed lorries today+yesterday {d}, agency {} held {}, rode along {followed}", w.economy.crews.today.agency + w.economy.crews.yesterday.agency, w.economy.crews.today.held + w.economy.crews.yesterday.held);
+    assert!(seen_driver && d > 0, "lorries went out with the firm's own driver");
+    assert!(followed > 0, "the driver rides in the cab");
+    let some = workers.iter().copied().find(|id| w.citizens[*id].role.is_some()).unwrap();
+    let title = w.job_title(some).unwrap();
+    assert!(title.contains(" at "), "{title}");
+    // Through a save; and a save from before roles gets them on load.
+    let text = w.to_ron().unwrap();
+    let back = World::from_ron(&text).unwrap();
+    assert_eq!(back.citizens[some].role, w.citizens[some].role, "roles are saved");
+    let mut old = w.clone();
+    for c in old.citizens.values_mut() {
+        c.role = None;
+    }
+    let back = World::from_ron(&old.to_ron().unwrap()).unwrap();
+    let roleless = back.citizens.values().filter(|c| c.work.is_some() && c.role.is_none()).count();
+    assert_eq!(roleless, 0, "every worker has a role after loading an old save");
+}

@@ -89,3 +89,74 @@ fn road_use_is_read_as_before_when_unset() {
     assert_eq!(RoadUse::parse("Mixed"), Some(RoadUse::Mixed));
     assert_eq!(RoadUse::parse("pedestrian"), Some(RoadUse::Pedestrian));
 }
+
+/// [r19-ramp] A car-only slip road ending on a Mixed avenue leaves the
+/// avenue Mixed: its zoning, lots and the right to zone it again stay; only
+/// the lots under the ramp go. The ramp's end splits the avenue, and the
+/// split pieces took the use of the ramp being laid (Harvey's Zenith
+/// Esplanade, flag day 7: "it just erased the whole industrial zoning").
+#[test]
+fn a_car_only_ramp_onto_a_zoned_avenue_keeps_the_avenue_and_its_lots() {
+    let mut w = flat();
+    build(&mut w, Gesture::Road { points: vec![Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], lanes_fwd: 2, lanes_bwd: 2, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: Some(false) });
+    build(&mut w, Gesture::Road { points: vec![Vec2::new(-400.0, 160.0), Vec2::new(400.0, 160.0)], lanes_fwd: 3, lanes_bwd: 0, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: Some(true) });
+    w.add_zone(vec![Vec2::new(-380.0, 8.0), Vec2::new(380.0, 8.0), Vec2::new(380.0, 60.0), Vec2::new(-380.0, 60.0)], LandUse::Industrial);
+    w.add_zone(vec![Vec2::new(-380.0, -8.0), Vec2::new(380.0, -8.0), Vec2::new(380.0, -60.0), Vec2::new(-380.0, -60.0)], LandUse::Industrial);
+    let count = |w: &World, f: &dyn Fn(Vec2) -> bool| w.lots.values().filter(|l| l.land_use == LandUse::Industrial && l.usable() && f(l.center)).count();
+    let south = |p: Vec2| p.y < 0.0;
+    let far_north = |p: Vec2| p.y > 0.0 && p.x < -80.0;
+    let (s0, n0) = (count(&w, &south), count(&w, &far_north));
+    assert!(s0 > 4 && n0 > 2, "lots along the avenue first: south {s0}, north {n0}");
+    // An off-ramp, cars only (the Ramp tool's use), from the highway down
+    // onto the avenue.
+    build(&mut w, Gesture::Road { points: vec![Vec2::new(120.0, 160.0), Vec2::new(60.0, 90.0), Vec2::new(20.0, 0.0)], lanes_fwd: 1, lanes_bwd: 0, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: Some(true) });
+    let ramp_end = w.roads.node_near(Vec2::new(20.0, 0.0), 3.0).expect("the ramp meets the avenue");
+    assert!(w.roads.node(ramp_end).segments.iter().any(|&s| w.roads.try_segment(s).is_some_and(|g| g.ramp)), "a slip road ends there");
+    for (_, s) in w.roads.alive_segments().filter(|(_, s)| s.lanes_fwd == 2 && s.lanes_bwd == 2) {
+        assert_eq!(s.road_use(), RoadUse::Mixed, "the avenue stays Mixed");
+        assert!(!s.fronts_nothing());
+    }
+    let (s1, n1) = (count(&w, &south), count(&w, &far_north));
+    assert_eq!(s1, s0, "the far side of the avenue keeps every lot ({s0} -> {s1}; north {n0} -> {n1})");
+    // (The new junction re-slices the block beside it: a lot may split.)
+    assert!(n1 >= n0, "lots away from the ramp stay ({n0} -> {n1})");
+    // And the avenue can be zoned again past the zone's end.
+    let p = w.parcels.at(Vec2::new(-200.0, 30.0)).expect("a parcel along the avenue");
+    assert!(w.parcel_refusal(p, Some(LandUse::Industrial)).is_none(), "zoning along it is allowed");
+    // A save the bug already hit: the avenue's pieces car-only though the
+    // road is set to Mixed (the Edit panel read "Mixed" and could not set
+    // it back, Harvey's second flag). Loading lays the roads from the plan
+    // again, so the avenue fronts its lots once more.
+    let mut hit = w;
+    for s in hit.roads.segments.iter_mut().filter(|s| s.alive && s.lanes_fwd == 2 && s.lanes_bwd == 2) {
+        s.car_only = Some(true);
+    }
+    let fixed = World::from_ron(&hit.to_ron().expect("saved")).expect("loaded");
+    for (_, s) in fixed.roads.alive_segments().filter(|(_, s)| s.lanes_fwd == 2 && s.lanes_bwd == 2) {
+        assert_eq!(s.road_use(), RoadUse::Mixed, "the avenue is Mixed again after loading");
+    }
+    assert_eq!(count(&fixed, &south), s0, "and keeps its lots");
+}
+
+/// [r19-ramp] A road set to Car-only whose pieces were all built open (the
+/// setting never reached them) keeps what was built when a save is loaded:
+/// laid again from its setting it would front nothing and pull down every
+/// building along it (Harvey's day-82 Neon Parade: a fire station, a
+/// precinct, a medical centre and three schools). Its setting goes back to
+/// Mixed.
+#[test]
+fn a_car_only_setting_that_never_reached_its_pieces_keeps_the_road_open_on_load() {
+    let mut w = flat();
+    let id = build(&mut w, Gesture::Road { points: vec![Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], lanes_fwd: 2, lanes_bwd: 2, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: Some(false) });
+    w.add_zone(vec![Vec2::new(-380.0, 8.0), Vec2::new(380.0, 8.0), Vec2::new(380.0, 60.0), Vec2::new(-380.0, 60.0)], LandUse::Industrial);
+    let lots = w.lots.values().filter(|l| l.land_use == LandUse::Industrial && l.usable()).count();
+    assert!(lots > 4);
+    // The setting says Car-only, the built pieces are open (an old save).
+    if let Some(Gesture::Road { car_only, .. }) = w.master.gestures.get_mut(&id) {
+        *car_only = Some(true);
+    }
+    let loaded = World::from_ron(&w.to_ron().expect("saved")).expect("loaded");
+    assert_eq!(the_street(&loaded).road_use(), RoadUse::Mixed, "the road stays as built");
+    assert!(matches!(loaded.gesture(id), Some(Gesture::Road { car_only: Some(false), .. })), "its setting reads Mixed");
+    assert_eq!(loaded.lots.values().filter(|l| l.land_use == LandUse::Industrial && l.usable()).count(), lots, "every lot along it stays");
+}

@@ -340,6 +340,10 @@ pub fn power(ui: &mut egui::Ui, p: &mut UiCtx) {
             pane::kpi(ui, "served", warn_if(pw.served < 0.98, format!("{:.0}%", pw.served * 100.0)).color(if pw.served < 0.98 { WARN } else { GOOD }));
             pane::kpi(ui, "supply now", egui::RichText::new(format!("{:.0} MW", pw.supply_mw)).color(GOLD));
             pane::kpi(ui, "demand now", egui::RichText::new(format!("{:.0} MW", pw.demand_mw)));
+            // [r19-civic] Plants still being built give nothing yet.
+            if let (mw, Some(day)) = w.power_under_construction() {
+                pane::kpi(ui, "under construction", egui::RichText::new(format!("{mw:.0} MW, opens day {}", day + 1)));
+            }
             pane::kpi(ui, "imported now", egui::RichText::new(format!("{:.0} MW", pw.imported_mw)).color(IMPORT));
             pane::kpi(ui, "exported now", egui::RichText::new(format!("{:.0} MW", pw.exported_mw)).color(EXPORT));
             if pw.batteries > 0 {
@@ -724,6 +728,10 @@ fn power_figures(ui: &mut egui::Ui, p: &mut UiCtx) {
     ui.add(egui::ProgressBar::new(pw.served).text(format!("served {:.0}%", pw.served * 100.0)).fill(if pw.served < 0.98 { WARN.gamma_multiply(0.8) } else { super::theme::GOOD.gamma_multiply(0.8) }).desired_height(18.0).desired_width(BAR_WIDTH));
     row(ui, "supply", format!("{:.0} MW from {} plant{}", pw.supply_mw, pw.plants, super::fmt::s(pw.plants)));
     row(ui, "demand", format!("{:.0} MW", pw.demand_mw));
+    // [r19-civic] Plants still being built give nothing yet.
+    if let (mw, Some(day)) = w.power_under_construction() {
+        row(ui, "being built", format!("{mw:.0} MW under construction, opens day {}", day + 1));
+    }
     // Where the balance went this hour: the merit order of `power::dispatch`.
     let mut balance = Vec::new();
     if pw.battery_out_mw > 0.0 {

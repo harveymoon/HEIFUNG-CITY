@@ -546,6 +546,7 @@ impl World {
         let plants: Vec<(BuildingId, f32)> = self
             .buildings
             .iter()
+            .filter(|(_, b)| !b.is_civic_site())
             .filter_map(|(id, b)| b.plant.map(|_| (id, self.plant_upkeep(b))).or(b.battery.as_ref().map(|bat| (id, bat.kind.upkeep_per_day()))))
             .collect();
         let upkeep: f32 = plants.iter().map(|(_, x)| x).sum();
@@ -592,7 +593,7 @@ impl World {
             }
             line_upkeep.push((rid, cost));
         }
-        let depots: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.depot).map(|(id, _)| id).collect();
+        let depots: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.depot && !b.is_civic_site()).map(|(id, _)| id).collect();
         let transit_upkeep = bus_days * transit::BUS_UPKEEP_PER_DAY + depots.len() as f32 * transit::DEPOT_UPKEEP_PER_DAY;
         for id in depots {
             self.economy.debit_item(Flow::TransitUpkeep, transit::DEPOT_UPKEEP_PER_DAY, Item::Building(id));
@@ -601,6 +602,7 @@ impl World {
         let rail_sites: Vec<(BuildingId, f32)> = self
             .buildings
             .iter()
+            .filter(|(_, b)| !b.is_civic_site())
             .filter_map(|(id, b)| b.rail.as_ref().map(|l| (id, l.kind.upkeep_per_day())))
             .collect();
         let rail_upkeep: f32 = rail_sites.iter().map(|(_, x)| x).sum();
@@ -644,6 +646,8 @@ impl World {
         self.transit.departures.retain(|id, _| cars.contains_key(*id));
         // [parking-market] Tomorrow's fees by today's busiest hour.
         crate::prof!("du_reprice_parking", self.reprice_parking());
+        // [r18-parking] The parking market's day (demand, back lots, car-light map).
+        crate::prof!("du_parking_market", self.daily_parking_market());
         self.economy.parking_street_today = 0;
         self.economy.parking_fees_today = 0.0;
         self.economy.materials_today = 0.0;
@@ -793,7 +797,9 @@ impl World {
         // [r8-parks] A park's new lots (a zone grown onto it, its
         // backland) join it as the park's own works.
         self.extend_parks();
-        let vacant: Vec<LotId> = self.lots.iter().filter(|(id, l)| (l.building.is_none() || self.rezoned_park(l).is_some()) && self.site_clear(*id, SiteRule::STREET)).map(|(id, _)| id).collect();
+        // [r19-beach] (BF2) Not a public beach: the city lays those out
+        // itself (`refresh_beach_list`), with no building site.
+        let vacant: Vec<LotId> = self.lots.iter().filter(|(id, l)| (l.building.is_none() || self.rezoned_park(l).is_some()) && !l.shore.beach && self.site_clear(*id, SiteRule::STREET)).map(|(id, _)| id).collect();
         if vacant.is_empty() {
             return;
         }

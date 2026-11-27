@@ -156,6 +156,8 @@ impl World {
         // [people] Saves from before households: one per citizen. Detected
         // per citizen (no household), so no version bump is needed.
         self.migrate_households();
+        // [r19-staff] Saves from before job titles: every worker's role.
+        self.staff_roles();
         // [stories] Districts from before stories take the story their
         // dials are (or stay custom).
         self.districts.adopt_stories();
@@ -295,6 +297,7 @@ impl World {
         // [r4-crossings] Roads laid by older rules are laid again from the
         // plan: a path end that cut a stub off a street, or a way passing
         // under one a metre from its junction, leaves the street whole.
+        self.keep_built_road_use_after_load();
         self.relay_roads_after_load();
         self.plan_changed();
         self.events.push(SimEvent::PlanChanged);

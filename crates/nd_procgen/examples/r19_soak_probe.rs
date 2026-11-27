@@ -156,6 +156,13 @@ fn main() {
     std::fs::create_dir_all(&out).unwrap();
     let fields_every: u64 = std::env::var("ND_FIELDS_EVERY").ok().and_then(|s| s.parse().ok()).unwrap_or(6);
     let mut minds = HybridMind::new(Box::new(MockBackend::default()));
+    // [r19-jams2] PERTURB=k: the first k ticks with the idle mind (as
+    // `r19_jams_probe`), to see whether a run's fate depends on small nudges.
+    let perturb: u64 = std::env::var("PERTURB").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+    for _ in 0..perturb {
+        w.tick(&mut nd_sim::mind::IdleMind);
+        w.drain_events();
+    }
     let start = w.clock.tick;
     let end = start + days * 1440;
     println!("start: day {} {} tick {start} pop {} treasury {:.0} buildings {} cars {}", w.clock.day() + 1, w.clock.format_hhmm(), w.citizens.len(), w.economy.treasury, w.buildings.len(), w.traffic.cars.len());

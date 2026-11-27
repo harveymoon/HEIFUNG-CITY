@@ -239,6 +239,8 @@ impl World {
             b.tier = tier;
             b.floors = floors;
         });
+        // [r19-civic] It goes up as a building site first.
+        self.start_civic_site(id);
         self.services.rubble.retain(|r| r.0 != lot_id);
         // [megacorp] A university founds its campus: an owner, a brand.
         if kind == ServiceKind::University {

@@ -154,6 +154,20 @@ pub struct Construction {
     /// until the job is put out to tender (old saves: at the next order).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contract: Option<SiteContract>,
+    /// [r19-civic] One of the city's own structures going up (placed with
+    /// the Build window: a service, plant, depot, station...): the staff
+    /// and parking it opens with (`World::start_civic_site`). `None` for
+    /// every site the market builds, and in older saves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub civic: Option<CivicPlan>,
+}
+
+/// [r19-civic] What a city structure opens with once its site is done:
+/// its staff and its car park (the site has only its crew meanwhile).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CivicPlan {
+    pub jobs: u16,
+    pub parking: u16,
 }
 
 /// [r14-materials] So much of a material for one stage of a site, and the
@@ -230,9 +244,31 @@ impl SiteBlock {
 impl Construction {
     /// Deliveries a site needs before it can start each quarter.
     pub const DELIVERIES: u8 = 4;
+    /// [r19-civic] The pace of an out-of-town firm on a city site.
+    pub const OUT_OF_TOWN_PACE: f32 = 0.75;
+    /// [r19-civic] Shortest and longest build of a city structure, in days.
+    pub const CIVIC_DAYS: (f32, f32) = (0.5, 40.0);
+
+    /// [r19-civic] A city structure's build time from its price: a clinic
+    /// (9,000) about two and a half days, a coal plant (20,000) four and a
+    /// half, a stadium or a nuclear plant (100,000-150,000) two to three
+    /// weeks, the dearest landmarks the five-week cap; a small battery or a
+    /// police post about two days.
+    pub fn civic_days(cost: f32) -> f32 {
+        (2.5 * (cost.max(0.0) / 9_000.0).powf(0.7)).clamp(Self::CIVIC_DAYS.0, Self::CIVIC_DAYS.1)
+    }
+
+    /// [r19-civic] A site for one of the city's own structures: `days` not
+    /// held to a market building's twelve.
+    pub fn civic(days: f32, plan: CivicPlan) -> Self {
+        let mut c = Self::new(1.0);
+        c.days = days.clamp(Self::CIVIC_DAYS.0, Self::CIVIC_DAYS.1);
+        c.civic = Some(plan);
+        c
+    }
 
     pub fn new(days: f32) -> Self {
-        Self { progress: 0.0, days: days.clamp(1.0, 12.0), deliveries: 0, ordered: false, blocked: None, retry_at: 0, follows_park: false, due: Vec::new(), delivered: Vec::new(), contract: None }
+        Self { progress: 0.0, days: days.clamp(1.0, 12.0), deliveries: 0, ordered: false, blocked: None, retry_at: 0, follows_park: false, due: Vec::new(), delivered: Vec::new(), contract: None, civic: None }
     }
 
     /// Build time for a building of this size and quality.
@@ -278,7 +314,16 @@ impl Construction {
     /// only those hours, so a day's work is done in them and `days` stays
     /// the calendar time.
     pub fn work_hour_step(&self) -> f32 {
-        1.0 / (self.days * crate::clock::WORK_HOURS_PER_DAY)
+        1.0 / (self.days * crate::clock::WORK_HOURS_PER_DAY) * self.pace()
+    }
+
+    /// [r19-civic] How fast its crew works, `1.0` as a rule: a firm from
+    /// out of town on one of the city's own sites (no contractor in town
+    /// had a crew free) drives its crew in and works at
+    /// [`Construction::OUT_OF_TOWN_PACE`].
+    pub fn pace(&self) -> f32 {
+        let outside = self.contract.as_ref().is_some_and(|k| k.local().is_none());
+        if self.civic.is_some() && outside { Self::OUT_OF_TOWN_PACE } else { 1.0 }
     }
 
     /// Days of work left, counting stalls as if the truck came now.
@@ -1019,6 +1064,10 @@ impl Building {
         if self.construction.is_none() {
             return (self.homes, self.jobs);
         }
+        // [r19-civic] A city structure opens with the staff it was placed with.
+        if let Some(plan) = self.construction.as_ref().and_then(|c| c.civic) {
+            return (0, plan.jobs);
+        }
         let mut done = self.clone();
         done.construction = None;
         done.demolition = None;
@@ -1074,6 +1123,24 @@ impl Building {
     }
 
     /// Hours a worker with `seed` works here. Building sites work days.
+    /// [r19-staff] The shift of a worker holding `role` here: a driver of
+    /// a place that keeps day hours works the freight day (lorries leave
+    /// from five until eight, `world/delivery_hours.rs`), the early half
+    /// (05-13) or the late (12-20) by the person; everyone else (and
+    /// drivers of a place open round the clock) `shift_for`.
+    pub fn shift_of(&self, seed: u64, role: Option<crate::roles::Role>) -> Hours {
+        let base = self.shift_for(seed);
+        let open = match (&self.service, &self.business) {
+            (Some(s), _) => s.kind.hours(),
+            (None, Some(z)) => z.kind.hours(),
+            _ => Hours::new(8, 17),
+        };
+        if !role.is_some_and(|r| r.drives_trucks()) || open.always() || self.construction.is_some() {
+            return base;
+        }
+        if crate::hash::mix(seed, 0xD12_7E55) % 2 == 0 { Hours::new(5, 13) } else { Hours::new(12, 20) }
+    }
+
     pub fn shift_for(&self, seed: u64) -> Hours {
         if self.construction.is_some() {
             return Hours::new(7, 17);

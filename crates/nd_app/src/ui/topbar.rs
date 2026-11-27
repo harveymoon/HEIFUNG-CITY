@@ -231,8 +231,10 @@ impl Toggle {
         // [committee] The Committee sits by City Data: both are about running
         // the city, not tools for the map; it stays its own floating window.
         let mut out = vec![Toggle::CityData, Toggle::Committee, Toggle::Viewer];
+        // [r19-ui2] (UI-15) New game… after Saves, Settings and Help (it sat
+        // among the everyday toggles and pushed Settings and Help into More).
         for info in Info::ALL {
-            if info == Info::Saves {
+            if info == Info::Dev {
                 out.push(Toggle::NewGame);
             }
             out.push(Toggle::Window(info));
@@ -241,7 +243,7 @@ impl Toggle {
     }
 
     fn separated(self) -> bool {
-        matches!(self, Toggle::NewGame | Toggle::Window(Info::Dev) | Toggle::Window(Info::Lines))
+        matches!(self, Toggle::NewGame | Toggle::Window(Info::Saves) | Toggle::Window(Info::Dev) | Toggle::Window(Info::Lines))
     }
 
     fn label(self) -> &'static str {
@@ -290,7 +292,7 @@ impl Toggle {
                 let open = info.is_open(ui.ctx());
                 let r = ui.selectable_label(open, info.title());
                 // [r4-leisure]
-                let r = if info == Info::Demand { r.on_hover_text("Demand for new buildings: a small window to keep beside the city while you build") } else { r };
+                let r = if info == Info::Demand { r.on_hover_text("Demand for new buildings, and the businesses the city wants (parking included): a small window to keep beside the city while you build") } else { r };
                 if r.clicked() {
                     info.set_open(ui.ctx(), !open);
                 }

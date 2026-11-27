@@ -346,6 +346,8 @@ impl World {
         self.citizens[id].work = Some(job);
         self.citizens[id].income = Self::base_income(&self.buildings[job], self.citizens[id].seed);
         self.buildings[job].workers.push(id);
+        // [r19-staff] Their post at the new place.
+        self.staff_roles_of(job);
         let name = self.buildings[job].name.clone();
         let tick = self.clock.tick;
         self.citizens[id].remember(tick, format!("Got hired at {name}."));

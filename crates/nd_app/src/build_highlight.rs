@@ -1111,6 +1111,8 @@ mod tests {
         let hosp = w.build_service(lot, ServiceKind::Health, Tier::High).expect("hospital");
         let lot2 = civic(&w, 1200.0);
         let school = w.build_service(lot2, ServiceKind::School, Tier::Mid).expect("school");
+        // [r19-civic] Built (they go up as sites first and cover nothing yet).
+        w.open_civic_sites();
         let v = compute(&w, &sel(Some(Placeable::Service(ServiceKind::Health, Tier::Mid))));
         let m = |id| v.marked.iter().find(|m| m.id == id).map(|m| m.level);
         assert_eq!(m(hosp), Some(Level::Focus));
@@ -1129,6 +1131,7 @@ mod tests {
         // A second hospital next to it: overlap counts two.
         let lot3 = civic(&w, -1100.0);
         w.build_service(lot3, ServiceKind::Health, Tier::Low).expect("clinic");
+        w.open_civic_sites();
         let v2 = compute(&w, &sel(Some(Placeable::Service(ServiceKind::Health, Tier::Mid))));
         assert!(v2.tints.iter().any(|t| t.count == 2), "overlap shows");
         assert!(v2.homes_covered.unwrap() >= share);
