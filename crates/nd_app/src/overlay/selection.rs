@@ -187,6 +187,20 @@ fn at(w: &World, p: SVec2, y: f32) -> Vec3 {
     Vec3::new(p.x, y + w.surface_height(p), p.y)
 }
 
+/// [r19-polish] (W3) A walker's way point `q`, reached along the leg from
+/// `from`, at the height they walk it: up on the raised way or the
+/// footbridge that leg runs along, else on the ground (under a deck, not on
+/// it). Drawn at the topmost surface, a route along the pavement under an
+/// elevated path jumped up onto the deck and down again at every node.
+fn walk_at(w: &World, from: Option<SVec2>, q: SVec2, y: f32) -> Vec3 {
+    let ground = w.surface_height_near(q, w.ground_height(q));
+    let z = match from {
+        Some(a) if a.distance(q) > 1e-3 => w.way_height_on_leg(a, q, q).unwrap_or(ground) + w.walk.level_on_leg(a, q, q).max(0.0),
+        _ => ground,
+    };
+    Vec3::new(q.x, y + z, q.y)
+}
+
 /// The same blend as the renderer, so the ring sits under the figure.
 fn blend(f: f32, a: SVec2, b: SVec2) -> SVec2 {
     if a.distance(b) < 30.0 { a.lerp(b, f) } else { b }
@@ -408,8 +422,8 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
     // at every stop along it (the trip under way began at the last one).
     if !c.trail.is_empty() {
         let n = c.trail.len();
-        let mut pts: Vec<(Vec3, Color)> = c.trail.iter().enumerate().map(|(i, &q)| (at(q, 0.7), trail_colour(i as f32 / n as f32))).collect();
-        pts.push((at(here, 0.7), trail_colour(1.0)));
+        let mut pts: Vec<(Vec3, Color)> = c.trail.iter().enumerate().map(|(i, &q)| (walk_at(w, i.checked_sub(1).map(|j| c.trail[j]), q, 0.7), trail_colour(i as f32 / n as f32))).collect();
+        pts.push((Vec3::new(here.x, feet.y + 0.7, here.y), trail_colour(1.0)));
         if pts.len() >= 2 {
             gizmos.linestrip_gradient(pts);
         }
@@ -421,8 +435,8 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
     match &c.activity {
         Activity::Traveling { to, path, idx, .. } => {
             destination = to.or(destination);
-            let mut pts = vec![at(here, 1.0)];
-            pts.extend(path.iter().skip(*idx).map(|&q| at(q, 1.0)));
+            let mut pts = vec![Vec3::new(here.x, feet.y + 1.0, here.y)];
+            pts.extend(path.iter().enumerate().skip(*idx).map(|(k, &q)| walk_at(w, k.checked_sub(1).map(|j| path[j]), q, 1.0)));
             if pts.len() >= 2 {
                 gizmos.linestrip(pts.iter().map(|p| *p + Vec3::Y * 0.4), ROUTE);
                 // [pt-walk] Dashed over whatever it passes behind.
