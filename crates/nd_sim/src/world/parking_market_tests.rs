@@ -248,11 +248,11 @@ fn a_night_tries_only_a_few_alleys() {
         w.vehicles.market.missed_at.insert(b, 5.0);
     }
     let alley_wanted = shops.iter().filter(|&&b| w.back_lot_for(b).is_some_and(|l| w.lots[l].landlocked)).count();
-    assert!(alley_wanted > ALLEY_TRIALS_PER_NIGHT, "enough shops want an alley ({alley_wanted})");
+    assert!(alley_wanted > super::parking_market::ALLEY_TRIALS_PER_NIGHT, "enough shops want an alley ({alley_wanted})");
     w.buy_back_lots();
     let s = &w.vehicles.market.stats;
     let tried = (s.alleys_total + s.alleys_refused_total) as usize;
-    assert!(tried >= 1 && tried <= ALLEY_TRIALS_PER_NIGHT, "{tried} alleys tried in a night");
+    assert!(tried >= 1 && tried <= super::parking_market::ALLEY_TRIALS_PER_NIGHT, "{tried} alleys tried in a night");
 }
 
 /// [r19-fix4] (NR9, night review 2026-11-27) The car-light map is not
