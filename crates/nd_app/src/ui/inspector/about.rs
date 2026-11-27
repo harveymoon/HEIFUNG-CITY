@@ -98,6 +98,8 @@ fn placed_note(parking: (u16, u16), p: nd_sim::Placeable) -> Option<(String, Str
         P::Dock(K::FishingPortSmall | K::FishingPortLarge) => "Adds to the local fishing economy and provides a dock for the fishing fleet: its trawlers put out before dawn and land fish for the gutting sheds, the fish-stick factory and the fish markets nearby.".into(),
         P::CargoHub => "Freight terminal: businesses nearby import through it in shared trucks instead of one lorry each.".into(),
         P::ParkingLot(_) => format!("A car park the city runs: {} spaces ({} taken now). Drivers pay to park here instead of circling the block.", parking.0, parking.1),
+        // [bike-parking]
+        P::BikePark(s) => format!("A public {} the city runs: racks for anyone's bike, free. Riders lock up here when the racks at the door are full, and bike and ride from here.", s.label()),
         P::BusDepot => return Some(("A bus depot.".into(), "Buses on the lines park here overnight and leave at 05:30; without a depot a line sends no buses.".into())),
         // [airport]
         P::Airport(_) => return Some((what, "Planes to and from towns off the map: visitors fly in to the hotels, residents and business travellers fly out, and dear goods come and go by air cargo. Landing and passenger fees pay for it; the flight paths are loud and cheapen the land under them.".into())),

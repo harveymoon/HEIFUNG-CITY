@@ -84,8 +84,7 @@ pub fn metro_entrance(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // The pylon by the kerb: the M that says "metro" from down the street.
     let pylon = clamp_into(&c.poly, Vec2::new(lo.x + w * 0.2, lo.y + 1.2));
     metro_pylon(g, f, pylon, 5.6, pal);
-    // Benches, a bin, bike racks and trees where there is room.
-    let face = c.front_face(&offset_poly(&c.lot_poly, 0.3));
+    // Benches, a bin and trees where there is room.
     for s in [-1.0f32, 1.0] {
         let p = clamp_into(&c.poly, at + Vec2::new(s * (w * 0.32).max(2.5), 0.5));
         if c.inside_local(p) && p.distance(at) > 2.4 {
@@ -102,12 +101,8 @@ pub fn metro_entrance(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
     }
-    for k in 0..4 {
-        let p = face.at(face.len * 0.25 + k as f32 * 0.9 - 1.4, -2.2);
-        if c.inside_local(p) && p.distance(at) > 3.0 {
-            f.bx(g, Matte, p.x, 0.45, p.y, Vec3::new(0.05, 0.9, 0.8), mul(pal.steel, 0.8));
-        }
-    }
+    // [bike-parking] The bike racks are the city's (`render/bike_racks.rs`,
+    // live, with the bikes the sim parks there), not drawn into the mesh.
     lamp_post(g, f, clamp_into(&c.poly, Vec2::new(hi.x - 1.0, lo.y + 1.0)), 5.0, pal.lamp);
 }
 
