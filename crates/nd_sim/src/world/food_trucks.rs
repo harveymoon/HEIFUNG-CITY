@@ -400,7 +400,7 @@ impl World {
         let mut best: Option<(u8, CitizenId)> = None;
         for &m in &hh.members {
             let Some(c) = self.citizens.get(m) else { continue };
-            if c.age < crate::citizens::ADULT_AGE || c.age >= 75 || self.food_trucks.crewed_by(m).is_some() {
+            if c.age < crate::citizens::ADULT_AGE || c.age >= 75 || self.food_trucks.crewed_by(m).is_some() || self.economy.crews.drivers.values().any(|d| *d == m) {
                 continue;
             }
             // Not on the move (in a car, on a bus or a train) and not at a
@@ -411,7 +411,7 @@ impl World {
             if !free {
                 continue;
             }
-            let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_for(c.seed).contains(hour));
+            let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_of(c.seed, c.role).contains(hour));
             if on_shift {
                 continue;
             }

@@ -358,7 +358,9 @@ impl World {
             .collect();
         for (gid, base, members) in meets {
             let Some(bld) = self.buildings.get(base) else { continue };
-            if !bld.serves_at(18) {
+            // [QA12] (r19-fix5) A club that meets on a beach stays in when
+            // the weather has emptied it.
+            if !bld.serves_at(18) || (bld.land_use == LandUse::Park && !self.park_open_for_visits(bld.lot)) {
                 continue;
             }
             let lu = if bld.land_use == LandUse::Park { LandUse::Park } else { LandUse::Entertainment };

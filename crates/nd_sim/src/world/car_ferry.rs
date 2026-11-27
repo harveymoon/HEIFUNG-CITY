@@ -442,7 +442,28 @@ impl World {
         self.ports.car_bound.retain(|t| tick < t.since + 8 * 60 && citizens.get(t.citizen).is_some_and(|c| matches!(c.activity, Activity::Driving { .. } | Activity::Traveling { .. })));
         let units = &self.services.units;
         let traffic = &self.traffic;
-        self.ports.ramp_units.retain(|r| tick < r.since + 8 * 60 && units.get(r.unit).is_some_and(|u| u.car.is_some_and(|c| traffic.cars.contains_key(c))));
+        let driving = |r: &crate::ports::RampUnit| units.get(r.unit).is_some_and(|u| u.car.is_some_and(|c| traffic.cars.contains_key(c)));
+        // [RS5] (r19-fix5) A unit still on the road to the ramp after 8 h
+        // gives the crossing up and sets off again (on to its call another
+        // way, else home): with its entry simply forgotten it drove on to
+        // the ramp and was "on scene" there, across the water from the call.
+        let late: Vec<crate::ports::RampUnit> = self.ports.ramp_units.iter().filter(|r| tick >= r.since + 8 * 60 && driving(r)).copied().collect();
+        self.ports.ramp_units.retain(|r| tick < r.since + 8 * 60 && driving(r));
+        for r in late {
+            let Some(car_id) = self.services.units.get(r.unit).and_then(|u| u.car) else { continue };
+            self.services.by_car.remove(&car_id);
+            let car = self.traffic.remove_car(car_id);
+            if let Some(u) = self.services.units.get_mut(r.unit) {
+                u.car = None;
+                if let Some(car) = car {
+                    u.pos = car.pos;
+                    u.heading = car.heading;
+                }
+            }
+            if !self.drive_unit(r.unit, r.dest, r.siren) {
+                self.send_home(r.unit);
+            }
+        }
     }
 
     /// [r18-ferries] Is unit `u` in a car ferry's lanes or on its deck (not

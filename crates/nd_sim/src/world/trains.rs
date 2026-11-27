@@ -201,6 +201,16 @@ impl World {
         let trunk_ends: Vec<NodeId> = self.roads.rail_leaf_nodes().into_iter().filter(|&n| (self.roads.node(n).pos.y - TRUNK_Y).abs() < 1.0).collect();
         // [dock-access] Or reaches off the map (the highway, a road out).
         let (city_walk, city) = self.network_components();
+        // [QA11] (r19-fix5) And the network the builders and lorries use
+        // (`supply_networks`, from the city's ways in): a street pocket cut
+        // off from the city's roads holds zoned lots too, but no truck gets
+        // there, so a station on it is not on the roads (nor reached on
+        // foot unless a path joins it to the city). An island the ferries
+        // serve is supplied over the water and keeps the old rule; so does
+        // a city with no way in by road.
+        let leaves = self.city_leaves();
+        let supply: std::collections::HashSet<u32> = leaves.iter().filter_map(|&n| self.drive_component(n)).collect();
+        let supply_walk: std::collections::HashSet<u32> = leaves.iter().filter_map(|&n| self.road_component(n)).collect();
         let ids: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.rail.is_some()).map(|(id, _)| id).collect();
         for id in ids {
             // The track beside the facility may have been split, re-laid or
@@ -219,9 +229,10 @@ impl World {
                 trunk_ends.iter().any(|&l| self.roads.rail_path(node, l).is_some_and(|p| p.len() > 1))
             });
             let node = self.lots.get(self.buildings[id].lot).map(|l| l.access_node);
-            let road_ok = node.and_then(|n| self.drive_component(n)).is_some_and(|c| city.contains(&c));
+            let ferried = supply.is_empty() || self.island_supplied(id);
+            let road_ok = node.and_then(|n| self.drive_component(n)).is_some_and(|c| city.contains(&c) && (ferried || supply.contains(&c)));
             // [sweep-sim] On foot: a path to the street stub will do for passengers.
-            let walk_ok = node.and_then(|n| self.road_component(n)).is_some_and(|c| city_walk.contains(&c));
+            let walk_ok = node.and_then(|n| self.road_component(n)).is_some_and(|c| city_walk.contains(&c) && (ferried || supply_walk.contains(&c)));
             if let Some(mut fresh) = fresh {
                 fresh.rail_connected = rail_ok;
                 fresh.road_connected = road_ok;
