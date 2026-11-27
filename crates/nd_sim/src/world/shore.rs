@@ -29,12 +29,15 @@ impl World {
     /// parcel wins (a later zone or stroke of anything else clears it).
     pub(super) fn parcel_beaches(&self, plan: &Plan) -> Vec<bool> {
         let mut out = vec![false; self.parcels.len()];
+        // [r19-beach] (BF1) Painted beach, whatever its frontage.
+        let mut painted = vec![false; self.parcels.len()];
         for g in plan.gestures.values() {
             match g {
                 Gesture::Zone { polygon, .. } => {
                     if polygon.len() >= 3 && !crate::geom::self_intersects(polygon) {
                         for i in self.parcels.in_polygon(polygon) {
                             out[i] = false;
+                            painted[i] = false;
                         }
                     }
                 }
@@ -43,13 +46,40 @@ impl World {
                     for k in parcels {
                         if let Some(i) = self.parcels.find(k) {
                             out[i] = beach && self.parcels.parcels[i].water_frontage >= crate::zoning::LotShore::MIN_FRONTAGE;
+                            painted[i] = beach;
                         }
                     }
                 }
                 Gesture::Road { .. } | Gesture::Roundabout { .. } => {}
             }
         }
+        // [r19-beach] (BF1) A scrap of ground between two beaches (a corner
+        // sliver the parcel cut left with little or no frontage) is sand
+        // too: a private sliver splitting one beach in two made no sense.
+        let bridged: Vec<usize> = (0..out.len()).filter(|&i| painted[i] && !out[i] && self.beach_bridges(i, &|j| out[j])).collect();
+        for i in bridged {
+            out[i] = true;
+        }
         out
+    }
+
+    /// [r19-beach] (BF1) Does parcel `i` share a side (2 m or more) with at
+    /// least two parcels that are beaches (`is_beach`)? Then it may be a
+    /// beach though it hardly reaches the water itself.
+    pub(super) fn beach_bridges(&self, i: usize, is_beach: &dyn Fn(usize) -> bool) -> bool {
+        let Some(p) = self.parcels.parcels.get(i) else { return false };
+        let (lo, hi) = crate::geom::bounds(&p.polygon);
+        let reach = (hi - lo).length() * 0.5 + 4.0;
+        let mut n = 0;
+        for j in self.parcels.in_circle(p.center, reach) {
+            if j != i && is_beach(j) && shore::touching(&p.polygon, &self.parcels.parcels[j].polygon) {
+                n += 1;
+                if n >= 2 {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Parcels the effective plan (with the active project) paints as beach,
@@ -65,7 +95,15 @@ impl World {
             return Some(why);
         }
         if p.water_frontage < crate::zoning::LotShore::MIN_FRONTAGE {
-            return Some("a beach must run down to the water");
+            // [r19-beach] (BF1) Unless it lies between two beaches (the
+            // plan is read only beside two parcels on the water).
+            let wet = |j: usize| self.parcels.parcels[j].water_frontage > 0.0;
+            if !self.beach_bridges(i, &wet) || !{
+                let beaches = self.planned_beaches();
+                self.beach_bridges(i, &|j| beaches.get(j).copied().unwrap_or(false))
+            } {
+                return Some("a beach must run down to the water (or lie between two beaches)");
+            }
         }
         None
     }
@@ -76,10 +114,15 @@ impl World {
         let water = self.water_mask();
         let beaches = self.parcel_beaches(&self.master);
         let mut beach_lots: std::collections::HashSet<LotId> = Default::default();
+        // [r19-beach] (BF1) Lots of slivers between beaches, short of frontage.
+        let mut bridging: std::collections::HashSet<LotId> = Default::default();
         for (i, p) in self.parcels.parcels.iter().enumerate() {
             if beaches.get(i).copied().unwrap_or(false) {
                 if let Some(l) = p.lot {
                     beach_lots.insert(l);
+                    if p.water_frontage < crate::zoning::LotShore::MIN_FRONTAGE {
+                        bridging.insert(l);
+                    }
                 }
             }
         }
@@ -87,7 +130,7 @@ impl World {
             let (frontage, seaward) = if water.is_empty() { (0.0, Vec2::ZERO) } else { water.shoreline(&l.polygon) };
             l.shore.frontage = frontage;
             l.shore.seaward = seaward;
-            l.shore.beach = l.land_use == LandUse::Park && beach_lots.contains(&id) && l.shore.is_waterfront();
+            l.shore.beach = l.land_use == LandUse::Park && beach_lots.contains(&id) && (l.shore.is_waterfront() || bridging.contains(&id));
         }
     }
 

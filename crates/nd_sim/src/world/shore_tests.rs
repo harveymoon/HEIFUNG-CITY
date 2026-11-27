@@ -467,3 +467,39 @@ fn beaches_side_by_side_merge_into_one() {
     assert!(pa.anchor != pb.anchor, "one anchor");
     assert!(!pa.seams.is_empty() && !pb.seams.is_empty());
 }
+
+/// [r19-beach] (BF1, Harvey 2026-11-26) A sliver short of frontage between
+/// two public beaches may be a beach too (it no longer splits them with a
+/// private scrap); one with no beach either side is still refused.
+#[test]
+fn a_sliver_between_two_beaches_may_be_a_beach() {
+    let (mut w, p, inland, along, _) = coast_town(7, SHORE_GAP, true);
+    let wet: Vec<usize> = w.parcels.parcels.iter().enumerate().filter(|(_, q)| seaside(p, inland, along, q.center) && q.water_frontage >= LotShore::MIN_FRONTAGE).map(|(i, _)| i).collect();
+    // A seaside parcel touching two others on the water: made a sliver.
+    let touch = |w: &World, a: usize, b: usize| crate::shore::touching(&w.parcels.parcels[a].polygon, &w.parcels.parcels[b].polygon);
+    let (mid, sides) = wet
+        .iter()
+        .find_map(|&i| {
+            let n: Vec<usize> = wet.iter().copied().filter(|&j| j != i && touch(&w, i, j)).collect();
+            (n.len() >= 2).then(|| (i, [n[0], n[1]]))
+        })
+        .expect("three parcels side by side on the water");
+    w.parcels.parcels[mid].water_frontage = 1.0;
+    assert!(w.beach_refusal(mid).is_some(), "alone it does not reach the water");
+    let (_, n) = w.paint_parcels_with(&sides, Some(LandUse::Park), Some(crate::shore::BEACH_SUBZONE), None);
+    assert_eq!(n, 2);
+    assert_eq!(w.beach_refusal(mid), None, "between two beaches it may be one");
+    let (_, n) = w.paint_parcels_with(&[mid], Some(LandUse::Park), Some(crate::shore::BEACH_SUBZONE), None);
+    assert_eq!(n, 1);
+    assert!(w.planned_beaches()[mid], "the plan paints it as beach");
+    // Painted in one stroke with its neighbours, too.
+    let (mut w2, ..) = coast_town(7, SHORE_GAP, true);
+    w2.parcels.parcels[mid].water_frontage = 1.0;
+    let (_, n) = w2.paint_parcels_with(&[sides[0], mid, sides[1]], Some(LandUse::Park), Some(crate::shore::BEACH_SUBZONE), None);
+    assert_eq!(n, 3, "the sliver joins the stroke");
+    // A sliver with one beach beside it stays refused.
+    let (mut w3, ..) = coast_town(7, SHORE_GAP, true);
+    w3.parcels.parcels[mid].water_frontage = 1.0;
+    w3.paint_parcels_with(&sides[..1], Some(LandUse::Park), Some(crate::shore::BEACH_SUBZONE), None);
+    assert!(w3.beach_refusal(mid).is_some(), "one beach beside it is not enough");
+}
