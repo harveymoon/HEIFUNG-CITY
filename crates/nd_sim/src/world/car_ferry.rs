@@ -408,6 +408,12 @@ impl World {
         }
     }
 
+    /// [RS2] The longest an emergency unit (boats sail for it at once) and
+    /// a resident (overnight, from the last boat to the first) wait in the
+    /// lanes before they give up.
+    pub(in crate::world) const LANES_UNIT_MAX: u64 = 6 * 60;
+    pub(in crate::world) const LANES_RESIDENT_MAX: u64 = 12 * 60;
+
     /// [r18-ferries] After a load (the boats are not saved) and every half
     /// hour: vehicles on a deck whose boat is gone drive off at the far
     /// terminal; those for a terminal that is gone leave the lanes; trips
@@ -417,7 +423,12 @@ impl World {
         if !self.ports.car_queue.is_empty() {
             let ships = &self.ports.ships;
             let buildings = &self.buildings;
-            let (land, keep): (Vec<QueuedCar>, Vec<QueuedCar>) = std::mem::take(&mut self.ports.car_queue).into_iter().partition(|q| q.aboard && q.ship.is_none_or(|s| !ships.contains_key(s)) || !buildings.contains_key(q.at) || !buildings.contains_key(q.to));
+            // [RS2] And those in the lanes for a crossing that no longer
+            // runs (no car link between the two terminals now), or that
+            // have waited far too long: they would wait for ever.
+            let links = &self.ports.links;
+            let stale = |q: &QueuedCar| !q.aboard && (!links.iter().any(|l| l.cars && l.other(q.at) == Some(q.to)) || tick > q.since + if q.is_unit() { Self::LANES_UNIT_MAX } else { Self::LANES_RESIDENT_MAX });
+            let (land, keep): (Vec<QueuedCar>, Vec<QueuedCar>) = std::mem::take(&mut self.ports.car_queue).into_iter().partition(|q| q.aboard && q.ship.is_none_or(|s| !ships.contains_key(s)) || !buildings.contains_key(q.at) || !buildings.contains_key(q.to) || stale(q));
             self.ports.car_queue = keep;
             for q in land {
                 if q.aboard && self.buildings.contains_key(q.to) {
