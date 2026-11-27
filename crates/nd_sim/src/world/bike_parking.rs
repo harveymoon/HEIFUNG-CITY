@@ -9,8 +9,9 @@ use crate::bike_parking::{rack_key, BikeParkSize, BikeRack, BikeSpot, RackKind, 
 
 /// How often the racks are worked out again from the city, minutes.
 const REFRESH_EVERY: u64 = 60;
-/// A bike parked this close to where a trip starts can be taken.
-const BIKE_REACH: f32 = 150.0;
+/// A bike parked this close to where a trip starts can be taken (a few
+/// minutes' walk back to it, as a driver walks to the car).
+const BIKE_REACH: f32 = 350.0;
 
 impl World {
     /// [bike-parking] Work the racks out from the city: a building's own
@@ -59,7 +60,7 @@ impl World {
                 }
             }
             if b.metro {
-                racks.insert(rack_key(5, id, 1), BikeRack { kind: RackKind::Metro, pos: kerb(width.min(30.0) * 0.3), along, capacity: 24, used: 0, building: Some(bid), row: 0 });
+                racks.insert(rack_key(5, id, 1), BikeRack { kind: RackKind::Metro, pos: kerb(width.min(30.0) * 0.3), along, capacity: 40, used: 0, building: Some(bid), row: 0 });
                 continue;
             }
             if b.cable {
@@ -157,8 +158,8 @@ impl World {
                 let on_line = a + dir * (s.pos - a).dot(dir);
                 let pos = on_line + n * side * (seg.half_width() + crate::zoning::SIDEWALK * 0.6) + dir * 6.0;
                 let key = ((pos.x / 6.0).round() as i32, (pos.y / 6.0).round() as i32);
-                let e = stops.entry(key).or_insert((pos, dir, 2));
-                e.2 = (e.2 + 4).min(16);
+                let e = stops.entry(key).or_insert((pos, dir, 4));
+                e.2 = (e.2 + 4).min(20);
             }
         }
         for ((x, y), (pos, dir, cap)) in stops {
@@ -333,7 +334,7 @@ impl World {
         match self.vehicles.bikes.bikes.get(&id).map(|b| b.at) {
             None => {
                 let Some(h) = c.home else { return true };
-                c.inside == Some(h) || matches!(c.activity, Activity::AtHome) || self.building_entrance(h).is_none_or(|e| e.distance(from) < 60.0)
+                c.inside == Some(h) || matches!(c.activity, Activity::AtHome) || self.building_entrance(h).is_none_or(|e| e.distance(from) < 150.0)
             }
             Some(BikeSpot::Along) => true,
             Some(BikeSpot::Rack(k)) => self.vehicles.bikes.racks.get(&k).is_none_or(|r| r.pos.distance(from) < BIKE_REACH),
