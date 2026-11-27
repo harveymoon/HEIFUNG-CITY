@@ -137,3 +137,26 @@ fn a_car_only_ramp_onto_a_zoned_avenue_keeps_the_avenue_and_its_lots() {
     }
     assert_eq!(count(&fixed, &south), s0, "and keeps its lots");
 }
+
+/// [r19-ramp] A road set to Car-only whose pieces were all built open (the
+/// setting never reached them) keeps what was built when a save is loaded:
+/// laid again from its setting it would front nothing and pull down every
+/// building along it (Harvey's day-82 Neon Parade: a fire station, a
+/// precinct, a medical centre and three schools). Its setting goes back to
+/// Mixed.
+#[test]
+fn a_car_only_setting_that_never_reached_its_pieces_keeps_the_road_open_on_load() {
+    let mut w = flat();
+    let id = build(&mut w, Gesture::Road { points: vec![Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], lanes_fwd: 2, lanes_bwd: 2, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: Some(false) });
+    w.add_zone(vec![Vec2::new(-380.0, 8.0), Vec2::new(380.0, 8.0), Vec2::new(380.0, 60.0), Vec2::new(-380.0, 60.0)], LandUse::Industrial);
+    let lots = w.lots.values().filter(|l| l.land_use == LandUse::Industrial && l.usable()).count();
+    assert!(lots > 4);
+    // The setting says Car-only, the built pieces are open (an old save).
+    if let Some(Gesture::Road { car_only, .. }) = w.master.gestures.get_mut(&id) {
+        *car_only = Some(true);
+    }
+    let loaded = World::from_ron(&w.to_ron().expect("saved")).expect("loaded");
+    assert_eq!(the_street(&loaded).road_use(), RoadUse::Mixed, "the road stays as built");
+    assert!(matches!(loaded.gesture(id), Some(Gesture::Road { car_only: Some(false), .. })), "its setting reads Mixed");
+    assert_eq!(loaded.lots.values().filter(|l| l.land_use == LandUse::Industrial && l.usable()).count(), lots, "every lot along it stays");
+}
