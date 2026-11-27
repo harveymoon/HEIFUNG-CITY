@@ -29,6 +29,11 @@ pub(super) struct UndercroftRender {
 const UNDER_LUMENS: f32 = 2.2e5;
 const UNDER_RANGE: f32 = 11.0;
 const UNDER_RGB: [f32; 3] = [1.0, 0.62, 0.3];
+/// [r19-polish] (W3) Headroom over which the ground under a deck is left
+/// clean (no room under it worth using), and the land value over which a
+/// district keeps the ground under its decks clean.
+const TIDY_HEADROOM: f32 = 9.0;
+const TIDY_LAND_VALUE: f32 = 0.65;
 
 /// What a bay is drawn from: the deck's columns at its ends and whether it
 /// is open now.
@@ -55,6 +60,10 @@ fn look(w: &World, b: &Bay, hour: u8) -> BayLook {
         park: b.park,
         columns,
         seed: w.config.seed ^ b.id,
+        // [r19-polish] (W3) Clean under a plain raised footpath, under a
+        // deck too high to roof a room (over 9 m of headroom) and where the
+        // land is dear.
+        tidy: b.walkway || b.clearance > TIDY_HEADROOM || w.land_value.at(b.pos) > TIDY_LAND_VALUE,
     }
 }
 
