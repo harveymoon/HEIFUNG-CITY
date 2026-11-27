@@ -2986,18 +2986,26 @@ fn refused_station_stub_costs_nothing_and_says_why() {
     w.economy.treasury = 500_000.0;
     // A street north of the trunk and an industrial strip down to just
     // short of where a station's street stub would run (y = -438.4).
-    w.add_road(&[Vec2::new(-300.0, -360.0), Vec2::new(300.0, -360.0)], 1, 1);
-    w.add_zone(vec![Vec2::new(-80.0, -366.0), Vec2::new(80.0, -366.0), Vec2::new(80.0, -443.0), Vec2::new(-80.0, -443.0)], LandUse::Industrial);
-    let lot = w.lots.iter().filter(|(_, l)| l.usable() && l.land_use == LandUse::Industrial).min_by(|a, b| a.1.center.distance(Vec2::new(0.0, -400.0)).total_cmp(&b.1.center.distance(Vec2::new(0.0, -400.0)))).map(|(id, _)| id).expect("an industrial lot");
+    w.add_road(&[Vec2::new(-300.0, -405.0), Vec2::new(300.0, -405.0)], 1, 1);
+    w.add_zone(vec![Vec2::new(-80.0, -410.0), Vec2::new(80.0, -410.0), Vec2::new(80.0, -444.0), Vec2::new(-80.0, -444.0)], LandUse::Industrial);
+    // The lot reaching furthest south near x = 0, across the stub's line.
+    let lot = w
+        .lots
+        .iter()
+        .filter(|(_, l)| l.usable() && l.land_use == LandUse::Industrial && l.center.x.abs() < 40.0)
+        .min_by(|a, b| {
+            let low = |l: &crate::zoning::Lot| l.polygon.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+            low(a.1).total_cmp(&low(b.1))
+        })
+        .map(|(id, _)| id)
+        .expect("an industrial lot");
+    let reach = w.lots[lot].polygon.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+    assert!(reach < -440.0, "the lot reaches the stub's line: {reach}");
     w.build_power(lot, crate::power::PowerPlantKind::Solar).expect("a solar farm on the strip");
     let before = w.economy.treasury;
     let facilities = w.facilities.len();
     match w.place_rail_facility(RailFacility::Station, Vec2::new(0.0, -462.0)) {
-        Ok(_) => {
-            // The ground let it stand after all: nothing to check here but
-            // that it was paid for once.
-            assert!(w.economy.treasury < before);
-        }
+        Ok(_) => panic!("the station's street stub runs over the solar farm: it should be refused"),
         Err(why) => {
             assert!((w.economy.treasury - before).abs() < 0.5, "a refused station is not paid for ({} -> {}): {why}", before, w.economy.treasury);
             assert_eq!(w.facilities.len(), facilities, "and leaves no facility behind");
