@@ -1057,6 +1057,12 @@ impl World {
     /// edge. Delivered on the spot when there is no route or the road is
     /// full of trucks already: the buyer counts the load as inbound.
     pub(super) fn dispatch_truck(&mut self, origin: TruckOrigin, cargo: Cargo, color: u8) {
+        self.dispatch_truck_held(origin, cargo, color, 0);
+    }
+
+    /// `dispatch_truck` for a load held at the yard for a driver since
+    /// `held` (0: never held).
+    pub(super) fn dispatch_truck_held(&mut self, origin: TruckOrigin, cargo: Cargo, color: u8, held: u64) {
         // [r8] A load in boxes at a depot: a container lorry comes for it,
         // waits in a bay and has its box lifted onto its chassis.
         if let TruckOrigin::Building(b) = origin {
@@ -1080,6 +1086,9 @@ impl World {
             self.deliver(cargo);
             return;
         }
+        // [r19-staff] A driver on shift from the firm whose load it is, or
+        // the load waits at the yard (`world/crews.rs`).
+        let Some(crew) = self.crew_for_load(origin, cargo, color, held) else { return };
         let mut route = (|| {
             let (from_seg, from_pt) = match origin {
                 TruckOrigin::Building(b) => self.truck_stop(b)?,
@@ -1173,6 +1182,8 @@ impl World {
                 }
                 // [K34] The boxes the load is in ride with it.
                 self.boxes_on_dispatch(id, matches!(origin, TruckOrigin::CityEdge), &cargo, to_site);
+                // [r19-staff] Its driver climbs in.
+                self.crew_truck(id, crew);
             }
             None => {
                 self.boxes_follow(&cargo);

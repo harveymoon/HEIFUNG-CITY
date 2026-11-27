@@ -96,6 +96,8 @@ pub mod pressure;
 pub mod prof;
 pub mod rail;
 pub mod rides;
+/// [r19-staff] Job titles and each workplace's staff mix.
+pub mod roles;
 /// [events] Road wear, the maintenance budget and its bias.
 pub mod road_wear;
 /// [road-inspect] Hourly traffic and wear history per street piece.

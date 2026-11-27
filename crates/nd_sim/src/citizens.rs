@@ -519,6 +519,10 @@ pub struct Citizen {
     /// filled on load.
     #[serde(default)]
     pub look: Option<crate::looks::Appearance>,
+    /// [r19-staff] Their job title at `work` (`crate::roles`); `None` while
+    /// unemployed, and on saves from before roles until the load assigns it.
+    #[serde(default)]
+    pub role: Option<crate::roles::Role>,
 }
 
 /// [driving] Drunk enough that driving is a bad idea.
@@ -642,6 +646,7 @@ impl Citizen {
             to_car: None,
             commute: Default::default(),
             look: None,
+            role: None,
         }
     }
 
@@ -811,6 +816,7 @@ mod tests {
             to_car: None,
             commute: Default::default(),
             look: None,
+            role: None,
         }
     }
 

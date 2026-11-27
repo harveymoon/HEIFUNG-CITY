@@ -1074,6 +1074,24 @@ impl Building {
     }
 
     /// Hours a worker with `seed` works here. Building sites work days.
+    /// [r19-staff] The shift of a worker holding `role` here: a driver of
+    /// a place that keeps day hours works the freight day (lorries leave
+    /// from five until eight, `world/delivery_hours.rs`), the early half
+    /// (05-13) or the late (12-20) by the person; everyone else (and
+    /// drivers of a place open round the clock) `shift_for`.
+    pub fn shift_of(&self, seed: u64, role: Option<crate::roles::Role>) -> Hours {
+        let base = self.shift_for(seed);
+        let open = match (&self.service, &self.business) {
+            (Some(s), _) => s.kind.hours(),
+            (None, Some(z)) => z.kind.hours(),
+            _ => Hours::new(8, 17),
+        };
+        if !role.is_some_and(|r| r.drives_trucks()) || open.always() || self.construction.is_some() {
+            return base;
+        }
+        if crate::hash::mix(seed, 0xD12_7E55) % 2 == 0 { Hours::new(5, 13) } else { Hours::new(12, 20) }
+    }
+
     pub fn shift_for(&self, seed: u64) -> Hours {
         if self.construction.is_some() {
             return Hours::new(7, 17);
