@@ -27,9 +27,10 @@ pub const BACK_LOTS_PER_DAY: usize = 4;
 /// most (each look scans the plots round it), whether or not they buy.
 pub const BACK_LOT_LOOKS_PER_NIGHT: usize = 16;
 /// [r19-fix4] (NR3) Alleys tried in a night, at most: each trial is a
-/// copy of the whole city and two rebuilds of its roads (`cut_alley`). A
-/// building whose alley waits keeps its misses and tries another night.
-pub const ALLEY_TRIALS_PER_NIGHT: usize = 2;
+/// copy of the whole city and two rebuilds of its roads (`cut_alley`),
+/// about 2.4 s on Harvey's day-82 city. A building whose alley waits
+/// keeps its misses and tries another night.
+pub const ALLEY_TRIALS_PER_NIGHT: usize = 1;
 /// A plot smaller than this makes no car park, m².
 pub const BACK_LOT_MIN_AREA: f32 = 120.0;
 /// What a business pays to pave a space.
