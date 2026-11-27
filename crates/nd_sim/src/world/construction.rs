@@ -192,6 +192,24 @@ impl World {
         self.builders_reach(bid, &self.supply_networks())
     }
 
+    /// [QA11] (r19-fix5) Can builders' trucks drive to street `seg` from
+    /// the city's ways in, or is it on an island the ferries supply? For
+    /// the Build tool's verdict on a station fronting that street. True
+    /// when the city has no way in by road (nothing to measure against).
+    pub fn builders_reach_street(&self, seg: SegmentId) -> bool {
+        let nets = self.supply_networks();
+        if nets.is_empty() {
+            return true;
+        }
+        let Some(s) = self.roads.try_segment(seg).filter(|s| s.alive) else { return false };
+        let comps: Vec<u32> = [s.a, s.b].into_iter().filter_map(|n| self.drive_component(n)).collect();
+        if comps.iter().any(|c| nets.contains(c)) {
+            return true;
+        }
+        let islands = &self.connectivity;
+        self.lots.iter().any(|(lid, l)| islands.island_lots.get(&lid).is_some_and(|&k| islands.islands.get(k).is_some_and(|i| !i.mainland.is_empty())) && self.drive_component(l.access_node).is_some_and(|c| comps.contains(&c)))
+    }
+
     /// [r2-traffic] Building sites held up because no truck can get to
     /// them: the site, its plot's centre and why (for the marks on the map).
     pub fn blocked_sites(&self) -> Vec<(BuildingId, Vec2, SiteBlock)> {

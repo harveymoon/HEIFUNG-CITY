@@ -130,7 +130,8 @@ impl World {
                 continue;
             }
             let Some(bld) = self.buildings.get(p.place) else { continue };
-            if !bld.serves_at(hour) || (p.land_use == LandUse::Park && self.park_full(bld.lot)) {
+            // [QA12] (r19-fix5) Nor a beach the weather has emptied (2 °C in snow).
+            if !bld.serves_at(hour) || (p.land_use == LandUse::Park && (self.park_full(bld.lot) || !self.park_open_for_visits(bld.lot))) {
                 continue;
             }
             best = Some((score, p.place, p.land_use));
