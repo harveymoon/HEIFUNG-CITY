@@ -29,6 +29,9 @@ pub const TOOL_HINTS: [(Tool, &str); 9] = [
     (Tool::Buildings, "Pick an item in the Build window, then click any lot or unzoned ground along a road: no zoning needed (rail pieces go anywhere). On unzoned ground a lot is made for it, joining neighbouring parcels if one is too small. Its ground leaves the zone it was in and becomes city ground (Civic), so nothing grows there and the zone tools leave it alone until you bulldoze it. Whatever grew there is bought out and pulled down; another city building must be bulldozed first; parks are kept. Green outline: it fits (the panel says what it does to the zoning); the blue ring is the coverage radius by road."),
 ];
 
+/// [r19-ui] The Inspect tool's line under the toolbar (the full text is its hover).
+pub const INSPECT_SHORT: &str = "Click a person, vehicle, building or road to see it; hover a parcel for a quick read-out. Hover here for more.";
+
 pub fn tool_hint(tool: Tool) -> &'static str {
     TOOL_HINTS.iter().find(|(t, _)| *t == tool).map_or("", |(_, h)| h)
 }

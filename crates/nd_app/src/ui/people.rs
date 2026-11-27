@@ -76,7 +76,7 @@ pub fn population(ui: &mut egui::Ui, p: &mut UiCtx) {
         let mut why: Vec<(u32, &str)> = nd_sim::economy::LeaveReason::ALL.iter().map(|r| (e.emigrated_by[r.index()], r.key())).filter(|(n, _)| *n > 0).collect();
         why.sort_by(|a, b| b.0.cmp(&a.0));
         if !why.is_empty() {
-            row(ui, "left over", why.iter().map(|(n, k)| format!("{k} {n}")).collect::<Vec<_>>().join("   "));
+            row(ui, "left town because", why.iter().map(|(n, k)| format!("{k} {n}")).collect::<Vec<_>>().join("   "));
             hint(ui, "People who left town, by reason (since this was counted).");
         }
     }

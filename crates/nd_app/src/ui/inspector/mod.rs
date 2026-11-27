@@ -49,6 +49,9 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: egui::Rect) {
         .default_width(360.0)
         .constrain_to(content)
         .max_height(content.height() - 24.0)
+        // [r19-ui] Sized to its card (up to the screen) rather than a fixed
+        // ~400 pt box that hid most of a building's card behind a scroll bar.
+        .resizable(false)
         .vscroll(true)
         .show(ctx, |ui| {
             show(ui, p.sim, p.selection, p.assets);
