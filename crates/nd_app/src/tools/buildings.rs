@@ -360,7 +360,10 @@ fn airport_plan(w: &nd_sim::World, size: nd_sim::airport::AirportSize, p: SVec2)
 /// ([r19-civic]): its status says so, not "built".
 pub(crate) fn site_note(world: &nd_sim::World, id: nd_sim::BuildingId, note: String) -> String {
     match world.buildings.get(id).and_then(|b| b.construction.as_ref()) {
-        Some(c) => format!("{} Opens in about {:.1} days of work (Rush in the inspector).", note.replacen(" built", " ordered, now a building site", 1), c.days),
+        Some(c) => {
+            let held = if world.builders_can_reach(id) { "" } else { " But builders can't reach it: its street is cut off from the city's roads (connectivity layer), so the site waits." };
+            format!("{} Opens in about {:.1} days of work (Rush in the inspector).{held}", note.replacen(" built", " ordered, now a building site", 1), c.days)
+        }
         None => note,
     }
 }

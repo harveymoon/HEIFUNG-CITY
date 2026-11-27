@@ -123,6 +123,13 @@ pub(super) fn place(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             (id, crate::tools::buildings::site_note(w, id, note))
         }
     };
+    // [r19-qa2] A site the builders cannot drive to waits: say so at once
+    // (a station on Harvey's save said "placed and connected" and then
+    // stood at 0%, its stub joined to streets cut off from the city).
+    let mut note = note;
+    if ctx.sim.world.buildings.get(id).is_some_and(|b| b.construction.is_some()) && !note.contains("can't reach") && !ctx.sim.world.builders_can_reach(id) {
+        note += "; but builders can't reach it: its street is cut off from the city's roads (connectivity layer), so the site waits";
+    }
     *ctx.selection = Selection::Building(id);
     ctx.tools.status = note.clone();
     let b = ctx.sim.world.buildings.get(id).map(|b| building_row(&ctx.sim.world, id, b)).unwrap_or(Value::Null);
