@@ -68,7 +68,14 @@ pub struct Ctx<'a> {
     pub ads: Option<crate::ads::AdSource<'a>>,
     /// [r17-logos] See [`Extras::own`].
     pub own: Option<&'a crate::ads::Ad>,
+    /// [r19-fix3] (NF8) Boards with the owner's name drawn so far: after
+    /// [`OWN_SIGNS`] the rest carry trade words (a neon tower stacked its
+    /// front with "FULCRUM LOGISTICS" a dozen times).
+    pub own_signs: std::cell::Cell<u8>,
 }
+
+/// [r19-fix3] (NF8) Boards on one building that carry its owner's name.
+pub const OWN_SIGNS: u8 = 2;
 
 /// Per-building state that changes the look beyond style and condition.
 #[derive(Clone, Copy, Debug)]
@@ -264,6 +271,7 @@ impl<'a> Ctx<'a> {
             pile: extras.site_pile.to_vec(),
             ads: extras.ads,
             own: extras.own,
+            own_signs: Default::default(),
         }
     }
 }
