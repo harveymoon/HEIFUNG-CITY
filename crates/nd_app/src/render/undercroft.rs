@@ -60,6 +60,10 @@ fn look(w: &World, b: &Bay, hour: u8) -> BayLook {
 
 pub(super) fn sync_undercroft(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, sim: Res<Sim>, assets: Res<GameAssets>, mats: Res<Materials>, mut state: ResMut<UndercroftRender>) {
     let _t = crate::frame_stats::span("sync_undercroft");
+    // `ND_UNDERCROFT=0` draws no bays (to tell what under a deck is theirs).
+    if std::env::var("ND_UNDERCROFT").is_ok_and(|v| v == "0") {
+        return;
+    }
     let w = &sim.world;
     let hour = w.clock.hour() as u8;
     let mut h = DefaultHasher::new();

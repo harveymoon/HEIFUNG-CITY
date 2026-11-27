@@ -169,12 +169,11 @@ pub fn bay(b: &BayLook, pal: &Palette) -> Geometry {
 fn floor(g: &mut Geometry, f: &Frame, hl: f32, hw: f32, b: &BayLook, pal: &Palette, rng: &mut impl Rng) {
     let slab = if b.park { mul(pick(rng, &pal.concrete), 0.75) } else { mul(pick(rng, &pal.concrete), 0.62) };
     g.part(WornConcrete).ground_polygon(&f.rect(-hl, hl, -hw, hw), FLOOR_Y, rgba(slab));
-    // A kerb of darker concrete round a bay in a park.
-    if b.park {
-        for s in [-1.0f32, 1.0] {
-            g.part(Concrete).boxed(f.v3(0.0, s * (hw - 0.1), FLOOR_Y + 0.06), Vec3::new(b.len, 0.12, 0.2), f.yaw(), rgba(mul(slab, 0.8)));
-        }
-    }
+    // [r19-polish] (PH3) No kerb along a park bay's sides: the floor is set
+    // at the ground under the bay's middle, so on a slope (or where the
+    // bay runs into a park's pond) it went under the lawn or the water and
+    // the two 0.12 m kerbs, the bay's length each, lay alone in the grass
+    // and across the pond like fallen steel rails.
     let y = FLOOR_Y + 0.004;
     // Oil, rust and the damp where the deck drips.
     for _ in 0..rng.random_range(3..7) {
