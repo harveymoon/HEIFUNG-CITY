@@ -344,11 +344,17 @@ fn line_row(ui: &mut egui::Ui, col: Color32, name: &str, open: bool, dimmed: boo
         let alpha = if dimmed { 0.4 } else { 1.0 };
         let (dot, _) = ui.allocate_exact_size(egui::vec2(12.0, 14.0), egui::Sense::hover());
         ui.painter().circle_filled(dot.center(), 5.0, col.gamma_multiply(alpha));
-        let text = egui::RichText::new(name).color(if open { GOLD } else { IVORY.gamma_multiply(alpha) });
+        // [r19-ui] A long name ("Static Gardens to Eastside bus line") is cut
+        // to the column, so the figures stay under their headings; hover shows it whole.
+        let shown = crate::ui::fmt::elide(name, 19);
+        let cut = shown != name;
+        let text = egui::RichText::new(shown).color(if open { GOLD } else { IVORY.gamma_multiply(alpha) });
         let r = ui.allocate_ui_with_layout(egui::vec2(150.0, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.set_min_width(150.0);
+            ui.set_max_width(150.0);
             ui.selectable_label(open, text)
         }).inner;
+        let r = if cut { r.on_hover_text(name) } else { r };
         if let Some(m) = mark {
             ui.painter().circle_filled(egui::pos2(r.rect.right() + 7.0, r.rect.center().y), 4.0, m);
         }

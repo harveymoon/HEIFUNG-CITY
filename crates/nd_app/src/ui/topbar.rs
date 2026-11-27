@@ -384,12 +384,12 @@ fn slot(ui: &mut egui::Ui, width: f32, text: egui::RichText) -> egui::Response {
 fn treasury_and_population(ui: &mut egui::Ui, p: &mut UiCtx) {
     let w = &p.sim.world;
     let e = &w.economy;
-    let treasury = egui::RichText::new(format!("$ {:.0}", e.treasury)).strong();
+    let treasury = egui::RichText::new(super::fmt::dollars(e.treasury as f64)).strong();
     let treasury = if e.treasury < 0.0 { treasury.color(WARN) } else { treasury.color(GOLD) };
     let resp = ui
-        .add_sized(egui::vec2(80.0, ui.spacing().interact_size.y), egui::Label::new(treasury).wrap_mode(egui::TextWrapMode::Extend).sense(egui::Sense::click()))
-        .on_hover_text(format!("treasury · taxes so far today {:.0}
-Click: City Data, Economy, Cash flow", e.tax_today));
+        .add_sized(egui::vec2(92.0, ui.spacing().interact_size.y), egui::Label::new(treasury).wrap_mode(egui::TextWrapMode::Extend).sense(egui::Sense::click()))
+        .on_hover_text(format!("treasury · taxes so far today {}
+Click: City Data, Economy, Cash flow", super::fmt::dollars(e.tax_today as f64)));
     if resp.clicked() {
         super::city_data::open_at(ui.ctx(), super::city_data::Page::EconomyCashFlow);
     }
@@ -397,7 +397,7 @@ Click: City Data, Economy, Cash flow", e.tax_today));
     let w = &p.sim.world;
     let e = &w.economy;
     let pop = ui
-        .add_sized(egui::vec2(64.0, ui.spacing().interact_size.y), egui::Label::new(egui::RichText::new(format!("pop {}", w.citizens.len())).strong()).wrap_mode(egui::TextWrapMode::Extend).sense(egui::Sense::click()))
+        .add_sized(egui::vec2(70.0, ui.spacing().interact_size.y), egui::Label::new(egui::RichText::new(format!("pop {}", super::fmt::thousands(w.citizens.len() as f64))).strong()).wrap_mode(egui::TextWrapMode::Extend).sense(egui::Sense::click()))
         .on_hover_text(format!("{} homes · {} jobs · {} waiting to move in
 Click: City Data, People, Population", e.homes_total, e.jobs_total, e.waiting_immigrants));
     if pop.clicked() {

@@ -222,7 +222,7 @@ fn game_card(ui: &mut egui::Ui, g: &Game, side: f32, width: f32, picked: bool, p
     y += if big { 30.0 } else { 22.0 };
     let meta = newest.and_then(|s| s.meta.as_ref());
     let lines: Vec<String> = if big {
-        let mut v: Vec<String> = meta.map_or_else(Vec::new, |m| vec![format!("Day {}", m.day), format!("{} people", m.population), format!("$ {:.0}", m.treasury), m.landscape.clone()]);
+        let mut v: Vec<String> = meta.map_or_else(Vec::new, |m| vec![format!("Day {}", m.day), format!("{} people", m.population), super::fmt::dollars(m.treasury as f64), m.landscape.clone()]);
         v.retain(|l| !l.is_empty());
         v.push(format!("saved {when}"));
         v.push(count);

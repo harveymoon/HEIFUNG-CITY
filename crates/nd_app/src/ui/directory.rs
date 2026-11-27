@@ -173,7 +173,7 @@ pub fn businesses(ui: &mut egui::Ui, p: &mut UiCtx) {
         pane::kpi(ui, "open now", egui::RichText::new(format!("{}", count(BizState::Open))).color(GOOD));
         pane::kpi(ui, "broke or out of business", egui::RichText::new(format!("{}", count(BizState::Broke) + count(BizState::Shut))).color(if count(BizState::Broke) + count(BizState::Shut) > 0 { WARN } else { IVORY }));
         pane::kpi(ui, "under construction", egui::RichText::new(format!("{}", count(BizState::Building))));
-        pane::kpi(ui, "staff of jobs", egui::RichText::new(format!("{} / {}", super::fmt::compact(staff as f32), super::fmt::compact(jobs as f32))));
+        pane::kpi(ui, "staff of jobs", egui::RichText::new(format!("{} / {}", super::fmt::thousands(staff as f64), super::fmt::thousands(jobs as f64))));
         pane::kpi(ui, "takings today", egui::RichText::new(super::fmt::compact(takings)).color(GOOD));
     });
     ui.add_space(8.0);
@@ -318,9 +318,9 @@ pub fn people(ui: &mut egui::Ui, p: &mut UiCtx) {
     let ill = rows.iter().filter(|r| r.ill).count();
     let mood = if rows.is_empty() { 0.0 } else { rows.iter().map(|r| r.mood).sum::<f32>() / rows.len() as f32 };
     pane::cards(ui, |ui| {
-        pane::kpi(ui, "people", egui::RichText::new(super::fmt::compact(rows.len() as f32)).color(GOLD));
-        pane::kpi(ui, "adults in work", egui::RichText::new(super::fmt::compact(working as f32)).color(GOOD));
-        pane::kpi(ui, "adults out of work", egui::RichText::new(super::fmt::compact(jobless as f32)).color(if jobless > 0 { WARN } else { IVORY }));
+        pane::kpi(ui, "people", egui::RichText::new(super::fmt::thousands(rows.len() as f64)).color(GOLD));
+        pane::kpi(ui, "adults in work", egui::RichText::new(super::fmt::thousands(working as f64)).color(GOOD));
+        pane::kpi(ui, "adults out of work", egui::RichText::new(super::fmt::thousands(jobless as f64)).color(if jobless > 0 { WARN } else { IVORY }));
         pane::kpi(ui, "without a home", egui::RichText::new(format!("{homeless}")).color(if homeless > 0 { WARN } else { IVORY }));
         pane::kpi(ui, "ill", egui::RichText::new(format!("{ill}")));
         pane::kpi(ui, "average mood", egui::RichText::new(format!("{:.0}%", mood * 100.0)).color(mood_color(mood)));

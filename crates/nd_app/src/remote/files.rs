@@ -29,7 +29,8 @@ pub(super) fn save(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             crate::ui::saves::ensure_game_id(&mut ctx.sim.world);
             ctx.sim.save(&path)?;
             ctx.saves.mark_dirty();
-            ctx.flags.message = format!("saved {shown}");
+            // [r19-ui] The player sees the file's name, not the full path (the reply keeps it).
+            ctx.flags.message = format!("saved {}", path.file_name().map_or(shown.clone(), |f| f.to_string_lossy().into_owned()));
             Ok(json!({ "path": shown }))
         }
         None => {
