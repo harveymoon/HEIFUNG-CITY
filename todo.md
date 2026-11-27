@@ -418,6 +418,7 @@
   - [ ] Flag 32 (39.0,934.7) Nguyen Street 1897: straight streets with tight corners look odd; they should auto-curve.
   - [ ] Flag 33 (171.3,903.6) an RV (camper home of Ilya "Static" Volkov): part of its mesh is stretched up onto the road overhead.
   - [ ] Flag 34 (486.4,602.4) Alder Circus 492 (roundabout): a floating ring, probably the sidewalk not following the ground.
+- [ ] 2026-11-27 [Harvey] Build window search: "do we have a search on the build menu? the options we have for structures is getting big". Add a search box at the top of the Build window that filters every placeable across all categories by name/kind/keywords as you type, Enter picks the top hit, Esc clears; show the category of each hit. (r19-buildsearch)
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
