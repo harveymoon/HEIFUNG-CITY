@@ -323,6 +323,8 @@ fn short_alert(mut contexts: EguiContexts, sim: Res<Sim>, mut flags: ResMut<UiFl
     // where the inspector, person pane, Demand window and drive HUD open,
     // and the drive HUD was drawn right over it.
     let width = if layer_on { 250.0 } else { 350.0 };
+    // A tall inspector or person pane down the right side: beside it.
+    let content = beside_right_panes(ctx, content, width + 22.0);
     let bottom = stack_bottom(ctx, content, width + 22.0);
     egui::Area::new(egui::Id::new("power_short_alert"))
         .order(egui::Order::Middle)
@@ -385,6 +387,27 @@ fn stack_bottom(ctx: &egui::Context, content: egui::Rect, width: f32) -> f32 {
     ];
     let rects: Vec<egui::Rect> = ctx.memory(|m| others.iter().filter(|l| m.areas().visible_last_frame(l)).filter_map(|l| m.area_rect(l.id)).collect());
     stack_above(content, width, &rects)
+}
+
+/// [r19-ui2] (UI-09) The map rect with its right edge moved left of the
+/// inspector or person pane when one reaches down into the bottom right
+/// corner (the inspector now grows to the map's height).
+fn beside_right_panes(ctx: &egui::Context, content: egui::Rect, width: f32) -> egui::Rect {
+    let panes = [egui::Id::new("inspector_window"), egui::Id::new("person_pane")];
+    let mut right = content.right();
+    ctx.memory(|m| {
+        for id in panes {
+            if !m.areas().visible_last_frame(&egui::LayerId::new(egui::Order::Middle, id)) {
+                continue;
+            }
+            if let Some(r) = m.area_rect(id) {
+                if r.right() > right - 12.0 - width && r.bottom() > content.bottom() - 200.0 && r.left() - 8.0 - width > content.left() {
+                    right = right.min(r.left() - 8.0 + 12.0);
+                }
+            }
+        }
+    });
+    egui::Rect::from_min_max(content.min, egui::pos2(right, content.max.y))
 }
 
 /// The bottom edge for a `width`-wide card at the map's bottom right, moved
