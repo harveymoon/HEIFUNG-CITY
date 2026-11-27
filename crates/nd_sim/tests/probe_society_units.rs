@@ -19,8 +19,8 @@ mod common;
 fn place(w: &mut World, kind: ServiceKind, tier: Tier, uses: &[LandUse]) -> BuildingId {
     let id = common::place(w, kind, tier, uses);
     // [under-construction] A station works once what stood on its lot is
-    // cleared: skip the wait.
-    w.finish_demolition(id);
+    // cleared and [r19-civic] its own site is done: skip the wait.
+    w.finish_construction(id);
     id
 }
 

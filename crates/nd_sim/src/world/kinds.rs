@@ -8,6 +8,12 @@ use crate::buildings::Building;
 use crate::zoning::LandUse;
 
 impl Building {
+    /// [r19-civic] One of the city's own structures still going up
+    /// (`world/civic_sites.rs`): no upkeep until it opens.
+    pub fn is_civic_site(&self) -> bool {
+        self.construction.as_ref().is_some_and(|c| c.civic.is_some())
+    }
+
     /// An ordinary grown building: none of the city's own structures, no
     /// campus annex, no car park.
     pub fn is_grown(&self) -> bool {

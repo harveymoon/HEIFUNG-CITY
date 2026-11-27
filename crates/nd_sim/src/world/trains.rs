@@ -20,7 +20,7 @@ impl World {
         self.halts = self
             .buildings
             .iter()
-            .filter(|(_, b)| b.rail.as_ref().is_some_and(|l| l.kind.is_passenger() && l.rail_connected && !l.works()) && !b.is_derelict())
+            .filter(|(_, b)| b.rail.as_ref().is_some_and(|l| l.kind.is_passenger() && l.rail_connected && !l.works()) && !b.is_derelict() && b.operating())
             .map(|(id, _)| id)
             .collect();
     }
@@ -233,6 +233,8 @@ impl World {
         // [dock-access] Like a dock: on its own footprint and drawn as itself
         // at once, not as the clearing of what grew there.
         self.buildings[id].demolition = None;
+        // [r19-civic] It goes up as a building site first.
+        self.start_civic_site(id);
         if central {
             self.subway.version += 1;
         }

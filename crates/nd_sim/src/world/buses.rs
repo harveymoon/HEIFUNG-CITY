@@ -36,7 +36,10 @@ impl World {
         self.take_over_lot(lot_id, "bus depot")?;
         self.economy.debit_item(Flow::Construction, transit::DEPOT_COST, Item::Named("bus depot".into()));
         let name = format!("Depot {}", self.rng.random_range(1..20));
-        Ok(self.place_special(lot_id, name, transit::DEPOT_JOBS, 0, |b| b.depot = true))
+        let id = self.place_special(lot_id, name, transit::DEPOT_JOBS, 0, |b| b.depot = true);
+        // [r19-civic] It goes up as a building site first.
+        self.start_civic_site(id);
+        Ok(id)
     }
 
     pub fn add_bus_route(&mut self) -> RouteId {

@@ -50,6 +50,8 @@ impl World {
             b.land_use = LandUse::Commercial;
         });
         self.vehicles.city_lots.insert(id, crate::enforcement::CityLot { size, price, area });
+        // [r19-civic] It goes up as a building site first.
+        self.start_civic_site(id);
         Ok(id)
     }
 

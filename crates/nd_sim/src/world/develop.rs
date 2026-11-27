@@ -546,6 +546,7 @@ impl World {
         let plants: Vec<(BuildingId, f32)> = self
             .buildings
             .iter()
+            .filter(|(_, b)| !b.is_civic_site())
             .filter_map(|(id, b)| b.plant.map(|_| (id, self.plant_upkeep(b))).or(b.battery.as_ref().map(|bat| (id, bat.kind.upkeep_per_day()))))
             .collect();
         let upkeep: f32 = plants.iter().map(|(_, x)| x).sum();
@@ -592,7 +593,7 @@ impl World {
             }
             line_upkeep.push((rid, cost));
         }
-        let depots: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.depot).map(|(id, _)| id).collect();
+        let depots: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.depot && !b.is_civic_site()).map(|(id, _)| id).collect();
         let transit_upkeep = bus_days * transit::BUS_UPKEEP_PER_DAY + depots.len() as f32 * transit::DEPOT_UPKEEP_PER_DAY;
         for id in depots {
             self.economy.debit_item(Flow::TransitUpkeep, transit::DEPOT_UPKEEP_PER_DAY, Item::Building(id));
@@ -601,6 +602,7 @@ impl World {
         let rail_sites: Vec<(BuildingId, f32)> = self
             .buildings
             .iter()
+            .filter(|(_, b)| !b.is_civic_site())
             .filter_map(|(id, b)| b.rail.as_ref().map(|l| (id, l.kind.upkeep_per_day())))
             .collect();
         let rail_upkeep: f32 = rail_sites.iter().map(|(_, x)| x).sum();

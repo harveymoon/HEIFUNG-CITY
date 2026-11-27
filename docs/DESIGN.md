@@ -1300,6 +1300,23 @@ Citizens are rendered from their simulated positions every frame.
   merchant's trade counter; the API has `under_construction.builder`, `business.builder` /
   `business.trade` and `economy.builders` (the day's books: jobs let local / out of town,
   loads by source, money, busts).
+- **The city's own buildings go up as sites** [r19-civic] (`world/civic_sites.rs`, Harvey
+  2026-11-27 "buildings we want also need to take time to build"): a service or attraction,
+  plant, battery, bus depot, rail station or yard, metro station, city car park or cargo hub put
+  down with the Build window starts as a building site (`World::start_civic_site`): fenced and
+  scaffolded as a zoned site, let to a contractor in town or to an out-of-town firm (which works
+  at `Construction::OUT_OF_TOWN_PACE` 0.75), four deliveries. Build time by price
+  (`Construction::civic_days`, 2.5 x (cost/9000)^0.7 days, 0.5 to 40): a clinic about 2.5 days,
+  coal about 4.4, a high stadium or nuclear 13-18. What it was placed with (staff, car park) waits
+  in `Construction.civic` (`CivicPlan`) and is restored when it opens. Until then it is not
+  `operating()`: no coverage, MW, units, buses, trains or metro, and no upkeep
+  (`Building::is_civic_site`). Money: the treasury pays the price once, up front, as before; the
+  builder's instalments and materials are paid out of it (`site_payer` is Outside for a city
+  site), never from the treasury again. Rush (`World::rush_civic_site`, inspector button) opens
+  it now for 25% of the price still to build. Generated cities (`citygen::furnish`, the demo
+  district) open their sites at once (`World::open_civic_sites`); old saves' buildings stay
+  built. The power pane says "N MW under construction, opens day X". Airports, docks and cable
+  stations still open at once.
 - **Demolition** (`buildings::Demolition`): nothing vanishes either. Whatever pulls a
   building down (a bulldozed zone, road works, a shop shut for a week, a take-over, a
   redevelopment) turns it into a demolition site. [pt-growth] It says why
