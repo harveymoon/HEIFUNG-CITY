@@ -15,11 +15,13 @@ fn main() {
         let (Some(p), Some(o)) = (w.buildings.get(*park), w.buildings.get(*owner)) else { continue };
         let pc = w.lots.get(p.lot).map(|l| l.center).unwrap_or_default();
         let oc = w.lots.get(o.lot).map(|l| l.center).unwrap_or_default();
+        println!("  owner plot: form {:?} extra {} megablock {} tower {} floors {} jobs {} homes {} units {} construction {} tenant {}", o.plot.form, o.plot.extra_lots.len(), o.plot.megablock.is_some(), o.plot.tower.is_some(), o.floors, o.jobs, o.homes, o.units.len(), o.construction.is_some(), o.is_tenant());
         println!("car park {:?} '{}' at ({:.0},{:.0}) {}/{} spaces | owner {:?} '{}' at ({:.0},{:.0}) homes {} kind {:?}", park, p.name, pc.x, pc.y, p.parking_used, p.parking_capacity, owner, o.name, oc.x, oc.y, o.homes, o.business.as_ref().map(|z| z.kind));
     }
     for (g, owner) in &m.alleys {
         if let Some(nd_sim::Gesture::Road { points, .. }) = w.master.gestures.get(&nd_sim::plan::GestureId(*g)) {
-            println!("alley gesture {g} for {:?}: {:?}", owner, points);
+            let o = w.buildings.get(*owner);
+            println!("alley gesture {g} for {:?} ({:?}): {:?}", owner, o.map(|b| (b.name.clone(), b.plot.form, b.construction.is_some())), points);
         }
     }
     let mut paid: Vec<_> = w

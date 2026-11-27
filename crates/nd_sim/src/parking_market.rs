@@ -54,6 +54,8 @@ pub struct ParkingStats {
     /// and alleys cut to reach one.
     pub back_lots_total: u32,
     pub alleys_total: u32,
+    /// Alleys not cut: the trial showed they would take other buildings.
+    pub alleys_refused_total: u32,
     /// Of the back lots, plots whose low building was bought out for it.
     pub plots_bought_out_total: u32,
     /// Cars parked today (and yesterday) in a building's own car park on

@@ -194,6 +194,9 @@ impl World {
         if landlocked {
             let at = self.lots[lot_id].center;
             if !self.cut_alley(bid, lot_id) || !self.buildings.contains_key(bid) {
+                // Not again tomorrow (each try is a trial rebuild): the
+                // misses build up again first.
+                self.vehicles.market.missed_at.remove(&bid);
                 return None;
             }
             lot_id = self
@@ -447,6 +450,28 @@ impl World {
         let edge = (0..poly.len()).map(|i| crate::geom::project_on_segment(back, poly[i], poly[(i + 1) % poly.len()]).1).min_by(|a, b| a.distance(back).total_cmp(&b.distance(back))).unwrap_or(back);
         let entry = edge + (to - edge).normalize_or_zero() * ALLEY_INTO_PLOT.min(edge.distance(to));
         let pts = if back.distance(entry) > 6.0 { vec![start, back, entry] } else { vec![start, entry] };
+        // A trial first, on a copy of the city: a new street re-cuts the
+        // plots along both its sides, and an alley that would take anyone
+        // else's building (or set the owner rebuilding) is not cut. On
+        // Harvey's save the first alleys pulled whole blocks down.
+        let next_door = match way {
+            AlleyWay::NextDoor(n) => self.lots[n].building,
+            AlleyWay::Own(..) => None,
+        };
+        let takes_others = {
+            let mut t = self.clone();
+            t.project = None;
+            if let (AlleyWay::NextDoor(n), Some(old)) = (way, next_door) {
+                t.buy_out(old, n, None, "");
+            }
+            t.vehicles.market.keep_through_works.insert(owner);
+            t.add_road(&pts, 1, 1);
+            self.buildings.iter().filter(|(id, b)| Some(*id) != next_door && b.demolition.is_none() && b.construction.is_none()).any(|(id, _)| t.buildings.get(id).is_none_or(|x| x.demolition.is_some() || x.construction.is_some()))
+        };
+        if takes_others {
+            self.vehicles.market.stats.alleys_refused_total += 1;
+            return false;
+        }
         // The plot next door: bought, and what stood there pulled down.
         if let AlleyWay::NextDoor(n) = way {
             let cost = self.alley_cost(way);

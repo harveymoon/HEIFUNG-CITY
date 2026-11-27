@@ -303,8 +303,8 @@ fn extra(w: &World) {
     let m = &w.vehicles.market;
     let s = &m.stats;
     println!(
-        "  market: lots opened {} garages opened {} | back lots bought {} (on a bought-out plot {}) alleys cut {} | missed yesterday {} | spaces let yesterday {} for {:.0} | cars in back-lot car parks yesterday {} | hot cells (3+ misses a day) {}",
-        s.lots_opened_total, s.garages_opened_total, s.back_lots_total, s.plots_bought_out_total, s.alleys_total, s.missed_yesterday, s.let_yesterday, s.let_fees_yesterday, s.back_lot_parked_yesterday, m.hot_cells(3.0).len()
+        "  market: lots opened {} garages opened {} | back lots bought {} (on a bought-out plot {}) alleys cut {} (refused, would take others: {}) | missed yesterday {} | spaces let yesterday {} for {:.0} | cars in back-lot car parks yesterday {} | hot cells (3+ misses a day) {}",
+        s.lots_opened_total, s.garages_opened_total, s.back_lots_total, s.plots_bought_out_total, s.alleys_total, s.alleys_refused_total, s.missed_yesterday, s.let_yesterday, s.let_fees_yesterday, s.back_lot_parked_yesterday, m.hot_cells(3.0).len()
     );
     let (mut cap, mut used) = (0u32, 0u32);
     for p in m.serves.keys() {

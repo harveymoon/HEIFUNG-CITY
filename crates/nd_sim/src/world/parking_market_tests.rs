@@ -109,8 +109,12 @@ fn a_car_park_on_the_plot_behind_gets_an_alley_cars_can_drive() {
     let at = w.lots[plot].center;
     w.vehicles.market.missed_at.insert(shop, 5.0);
     let segs = w.roads.alive_segments().count();
+    let standing: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.demolition.is_none() && b.construction.is_none()).map(|(id, _)| id).collect();
     w.buy_back_lots();
-    assert!(w.buildings.contains_key(shop) && w.buildings[shop].demolition.is_none(), "the shop still stands");
+    assert!(w.buildings.contains_key(shop) && w.buildings[shop].demolition.is_none() && w.buildings[shop].construction.is_none(), "the shop still stands");
+    let next_door = w.vehicles.market.stats.alleys_total;
+    let gone = standing.iter().filter(|b| w.buildings.get(**b).is_none_or(|x| x.demolition.is_some() || x.construction.is_some())).count();
+    assert!(gone <= 1, "nothing else taken but the plot next door's building, if the alley went that way: {gone} gone ({next_door} alleys)");
     let park = w.vehicles.market.car_park_of(shop).expect("bought the plot behind");
     assert_eq!(w.vehicles.market.stats.alleys_total, 1, "an alley was cut");
     assert!(w.roads.alive_segments().count() > segs);
