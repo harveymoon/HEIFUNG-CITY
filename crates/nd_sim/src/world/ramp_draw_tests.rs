@@ -120,12 +120,14 @@ fn a_ramp_between_a_viaduct_and_a_street_is_built_at_both_heights() {
 fn a_ramp_down_to_a_ring_lands_where_the_preview_put_it() {
     let mut w = ramp_town();
     w.project = None;
-    w.add_roundabout(Vec2::new(0.0, 60.0), 40.0, 1).expect("a ring between the streets");
+    // A ring at grade in the open between the viaducts (nothing crosses it).
+    let c = Vec2::new(150.0, 300.0);
+    w.add_roundabout(c, 40.0, 1).expect("a ring between the viaducts");
     w.try_implement().expect("built");
-    // From the deck at x = 200 down to the ring's east side.
-    let aim = Vec2::new(40.0 * (0.3f32).cos(), 60.0 + 40.0 * (0.3f32).sin());
-    let pts = [Vec2::new(250.0, 200.0), Vec2::new(150.0, 120.0 + 30.0), aim];
-    let levels = [0.0, 6.0, 0.0];
+    // From the 12 m deck down round to the ring's east side.
+    let aim = c + Vec2::new(40.0 * (0.3f32).cos(), 40.0 * (0.3f32).sin());
+    let pts = [Vec2::new(250.0, 200.0), Vec2::new(330.0, 300.0), aim];
+    let levels = [0.0, 4.0, 0.0];
     let (shown, shown_lv) = w.roads.as_built(&pts, &levels, RoadKind::Street);
     assert!(shown[2].distance(aim) < 6.0, "the preview lands by the point drawn: {:?} for {aim:?}", shown[2]);
     assert!(shown_lv[0] > DECK - 0.5, "it starts on the deck");

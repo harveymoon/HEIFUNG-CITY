@@ -26,6 +26,9 @@ fn a_port_is_never_retiered_by_the_daily_update() {
     w.add_road(&[road_at - flow * 300.0, road_at + flow * 300.0], 1, 1);
     w.add_zone(vec![road_at + n * 10.0 - flow * 100.0, road_at + n * 10.0 + flow * 100.0, road_at + n * 80.0 + flow * 100.0, road_at + n * 80.0 - flow * 100.0], LandUse::Residential);
     let id = w.place_port(PortKind::ShippingPort, p + n * (width * 0.5 + 20.0)).expect("a port");
+    // [r19-flags] A dock goes up as a city building site now (flag 28):
+    // opened at once here, this checks the market update on a working dock.
+    w.open_civic_sites();
     let b = &w.buildings[id];
     assert!(b.is_special(), "a dock is special");
     println!("placed: tier {:?} jobs {} special {} lv {:.2}", b.tier, b.jobs, b.is_special(), w.land_value.at(w.lots[b.lot].center));
