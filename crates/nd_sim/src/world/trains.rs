@@ -250,7 +250,7 @@ impl World {
         let (jobs, length) = (kind.jobs(), kind.platform_length());
         let link = RailLink::beside(&self.roads, &lot.polygon, lot.center, lot.front_edge, kind, length).ok_or("the track stub did not get laid")?;
         let name = match kind {
-            RailFacility::Station => format!("{} Station", names::building_name(&mut self.rng, LandUse::Civic).split(' ').next().unwrap_or("Central")),
+            RailFacility::Station => format!("{} Station", station_word(names::building_name(&mut self.rng, LandUse::Civic).split(' ').next().unwrap_or("Central"))),
             RailFacility::FreightYard => format!("Yard {}", self.rng.random_range(1..30)),
             RailFacility::Central => "Central Station".to_string(),
         };
@@ -940,5 +940,23 @@ impl World {
     pub(super) fn still_waiting(&self, pred: impl Fn(&TransitTrip) -> bool) -> usize {
         let Some((_, v)) = self.waiting_cache.as_ref().filter(|(t, _)| *t == self.clock.tick) else { return 0 };
         v.iter().filter(|&&id| self.citizens.get(id).is_some_and(|c| matches!(c.activity, Activity::Waiting { .. }) && c.transit.as_ref().is_some_and(&pred))).count()
+    }
+}
+
+/// [r19-qa2] The first word of a civic name, for a railway station's
+/// name: "Fire" became "Fire Station", which reads as the fire service's.
+fn station_word(word: &str) -> &str {
+    match word {
+        "Fire" => "Beacon",
+        w => w,
+    }
+}
+
+#[cfg(test)]
+mod station_name_tests {
+    #[test]
+    fn no_railway_station_is_called_fire_station() {
+        assert_eq!(super::station_word("Fire"), "Beacon");
+        assert_eq!(super::station_word("Library"), "Library");
     }
 }
