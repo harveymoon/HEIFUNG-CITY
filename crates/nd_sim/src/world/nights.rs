@@ -779,7 +779,7 @@ impl World {
             .iter()
             .filter(|(id, c)| !rave.guests.contains(id) && (night_owl(c) || (super::pressure::is_artist(c) && c.age <= 50)))
             .filter(|(_, c)| matches!(c.activity, Activity::AtHome | Activity::Idle))
-            .filter(|(_, c)| c.work.and_then(|w| self.buildings.get(w)).is_none_or(|b| !b.shift_for(c.seed).contains(hour)))
+            .filter(|(_, c)| c.work.and_then(|w| self.buildings.get(w)).is_none_or(|b| !b.shift_of(c.seed, c.role).contains(hour)))
             .filter(|(id, _)| !self.services.in_custody(*id) && !self.is_patient(*id))
             .filter_map(|(id, c)| {
                 let d = c.pos.distance(rave.centre);

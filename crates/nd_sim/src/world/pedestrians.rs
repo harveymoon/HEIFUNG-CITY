@@ -491,7 +491,7 @@ impl World {
         }
         let c = &self.citizens[id];
         let hour = self.clock.hour() as u8;
-        c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_for(c.seed).contains(hour))
+        c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_of(c.seed, c.role).contains(hour))
     }
 
     /// How likely this citizen is to jaywalk right now.

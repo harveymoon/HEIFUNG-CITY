@@ -278,6 +278,9 @@ impl TripMode {
     }
 }
 
+/// [r19-shift] The longest a worker sets off ahead of a shift (minutes).
+pub const SHIFT_LEAD_MAX: u32 = 150;
+
 /// Slots in `Commute::pain` (more than there are modes, so new ones fit).
 pub const PAIN_SLOTS: usize = crate::vehicle::MODE_SLOTS;
 
@@ -317,6 +320,9 @@ pub struct Commute {
     pub last_mode: Option<TripMode>,
     /// Ticks of the last trip.
     pub last_minutes: u32,
+    /// [r19-shift] Minutes the last trip to work took: how long before a
+    /// shift its worker sets off (`shift_lead`).
+    pub work_minutes: u32,
     /// [tolls] Tolls paid on the trip under way, and what a car trip has
     /// cost in tolls lately (a running average the mode choice weighs).
     pub toll: f32,
@@ -335,6 +341,15 @@ pub struct Commute {
 }
 
 impl Commute {
+    /// [r19-shift] Minutes before a shift starts that this worker sets off
+    /// (and is up for it): the last trip to work and a margin, at least an
+    /// hour, at most `SHIFT_LEAD_MAX`. On Harvey's day-82 city half the
+    /// trips to work took over 55 minutes and a quarter over two hours, so
+    /// leaving when the shift began filled it by noon.
+    pub fn shift_lead(&self) -> u32 {
+        (self.work_minutes + 15).clamp(60, SHIFT_LEAD_MAX)
+    }
+
     /// Fold one trip's pain into the memory of its mode.
     pub fn feel(&mut self, mode: TripMode, pain: f32) {
         let i = mode.index();
