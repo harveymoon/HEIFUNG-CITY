@@ -247,7 +247,14 @@ impl World {
         )
     }
 
+    /// The search, with hairpins; where the way found does not hold on the
+    /// land as it lies (a bend too steep between grid points), again
+    /// winding round the hill without them.
     fn search_hill_route(&self, a: Vec2, b: Vec2, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Option<HillRoute> {
+        self.search_hill_route_with(a, b, kind, lanes_fwd, lanes_bwd, true).or_else(|| self.search_hill_route_with(a, b, kind, lanes_fwd, lanes_bwd, false))
+    }
+
+    fn search_hill_route_with(&self, a: Vec2, b: Vec2, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8, pins: bool) -> Option<HillRoute> {
         let land = &self.landscape;
         let floor = crate::landscape::BANK_HEIGHT;
         if land.is_water(a) || land.is_water(b) {
@@ -408,7 +415,7 @@ impl World {
                 let cost = len * (1.0 + grid.toll[ni]) + bend + across * cross_toll;
                 relax(ni, nd, cost, Move::Step, &mut open);
             }
-            if first {
+            if first || !pins {
                 continue;
             }
             // Hairpins: back the other way, a road's width or more to the side.
@@ -432,7 +439,7 @@ impl World {
                 // straight across a slope climbs 0.64 of it: hairpins hold
                 // on slopes to about 1.5 times the grade, as on a spur).
                 let arc = std::f32::consts::PI * 0.5 * pin_w;
-                if (grid.h[ni] - grid.h[ci]).abs() > grade * arc || (grid.h[ai] - grid.h[ci]).abs() > grade * arc * 0.75 {
+                if (grid.h[ni] - grid.h[ci]).abs() > target * arc * 0.6 || (grid.h[ai] - grid.h[ci]).abs() > target * arc * 0.5 {
                     continue;
                 }
                 let nd = (dir + 8) % 16;
