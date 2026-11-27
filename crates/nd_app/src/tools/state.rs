@@ -829,11 +829,20 @@ impl ToolState {
         ctrl && self.tool == Tool::Road && self.roundabout
     }
 
-    /// Does the active tool use right-drags itself (the zone brush erases
-    /// with them), so the camera must not orbit?
+    /// Does the active tool use right-drags itself (the District brush
+    /// erases with them), so the camera must not orbit?
     pub fn captures_right_drag(&self) -> bool {
-        // [fix/review-app] The District brush erases with a right-drag too.
-        (self.tool == Tool::Zone && matches!(self.zone_mode, ZoneMode::Brush | ZoneMode::Marquee)) || (self.tool == Tool::District && self.district.mode == crate::district_tool::DistrictMode::Brush)
+        // [fix/review-app] The District brush erases with a right-drag.
+        // [r19-ui2] The Zone tool no longer does (Harvey 2026-11-26: it
+        // took the orbit): it un-zones with Shift+drag instead.
+        self.tool == Tool::District && self.district.mode == crate::district_tool::DistrictMode::Brush
+    }
+
+    /// [r19-ui2] Does the active tool use Shift+left drags itself (the
+    /// zone brush and marquee un-zone with them), so the camera must not
+    /// pan on Shift+drag?
+    pub fn captures_shift_drag(&self) -> bool {
+        self.tool == Tool::Zone && matches!(self.zone_mode, ZoneMode::Brush | ZoneMode::Marquee)
     }
 
     /// The land use a paint stroke gives: the selected one, or none when

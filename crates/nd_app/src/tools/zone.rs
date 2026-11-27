@@ -61,7 +61,7 @@ pub(super) fn stroke_status(stroke: &PaintStroke, lu: Option<LandUse>) -> String
 
 /// Polygon points, or a brush or marquee stroke.
 pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _selection: &mut Selection) {
-    let Frame { ctrl, click, ground, finish, right_down, yaw, buttons, plan, .. } = *f;
+    let Frame { ctrl, click, shift_click, ground, finish, yaw, buttons, plan, .. } = *f;
     tools.hover_parcel = ground.and_then(|p| sim.world.parcels.at(p));
     tools.hover_gesture = ground.and_then(|p| nearest_gesture(plan, p)).and_then(|(id, _)| match plan.gestures.get(&id) {
         Some(Gesture::Zone { .. }) => Some(id),
@@ -91,9 +91,10 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _selection:
         }
         ZoneMode::Brush | ZoneMode::Marquee => {
             // Left paints the selected use (or unzones with Unzone
-            // picked), right always erases back to unzoned.
+            // picked), Shift+left always erases back to unzoned. [r19-ui2]
+            // Right-drag is the camera's orbit again (Harvey 2026-11-26).
             if tools.stroke.is_none() {
-                let start = if click { Some((MouseButton::Left, tools.unzone)) } else if right_down { Some((MouseButton::Right, true)) } else { None };
+                let start = if click { Some((MouseButton::Left, tools.unzone)) } else if shift_click { Some((MouseButton::Left, true)) } else { None };
                 if let (Some((button, erase)), Some(p)) = (start, ground) {
                     tools.stroke = Some(PaintStroke { button, erase, gesture: None, painted: 0, refused: Default::default(), from: Some(p) });
                 }
@@ -234,5 +235,23 @@ mod layer_tests {
         let (r, set) = zone_layer_step(true, None, Some(0), 0);
         assert_eq!(set, None);
         assert_eq!(zone_layer_step(false, r, Some(0), 0), (None, None));
+    }
+
+    /// [r19-ui2] Harvey 2026-11-26: the zone brush and box un-zone with
+    /// Shift+drag and leave right-drag to the camera's orbit.
+    #[test]
+    fn zone_brush_leaves_the_right_drag_to_the_camera() {
+        use super::super::{Tool, ToolState, ZoneMode};
+        let mut t = ToolState::default();
+        t.tool = Tool::Zone;
+        for mode in [ZoneMode::Brush, ZoneMode::Marquee] {
+            t.zone_mode = mode;
+            assert!(!t.captures_right_drag(), "right-drag orbits in {mode:?}");
+            assert!(t.captures_shift_drag(), "Shift+drag un-zones in {mode:?}");
+        }
+        t.zone_mode = ZoneMode::Polygon;
+        assert!(!t.captures_shift_drag());
+        t.tool = Tool::Inspect;
+        assert!(!t.captures_shift_drag() && !t.captures_right_drag());
     }
 }

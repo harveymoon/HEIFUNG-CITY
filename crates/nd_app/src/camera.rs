@@ -700,7 +700,7 @@ pub(crate) fn control_camera(
     let tilt_k = if settings.invert_tilt { -turn_k } else { turn_k };
     let alt = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
     let shift_held = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    let role = left_drag_role(nav.left_on_map && buttons.pressed(MouseButton::Left), alt, shift_held, tools.tool == crate::tools::Tool::Inspect, settings.left_drag_pan, nav.left_dragging);
+    let role = left_drag_role(nav.left_on_map && buttons.pressed(MouseButton::Left), alt, shift_held && !tools.captures_shift_drag(), tools.tool == crate::tools::Tool::Inspect, settings.left_drag_pan, nav.left_dragging);
     // Walk mode without mouselook: the pointer stays free and a drag turns
     // the head (asked for, or the raw motion is unusable here).
     let drag_look = settings.drag_look || !nav.raw_reliable;
@@ -1025,7 +1025,8 @@ pub(crate) fn control_camera(
 
     // Rotate with the right mouse button (or Alt+left), pan with the
     // middle button, Shift+left or (Inspect tool) a plain left-drag.
-    // The zone brush and marquee erase with a right-drag: no orbit then.
+    // The District brush erases with a right-drag: no orbit then. [r19-ui2]
+    // The zone brush and marquee un-zone with Shift+drag (no Shift pan).
     if (buttons.pressed(MouseButton::Right) && !tools.captures_right_drag()) || role == LeftDrag::Orbit {
         cam.yaw -= drag.x * 0.005 * turn_k;
         cam.pitch = (cam.pitch + drag.y * 0.005 * tilt_k).clamp(min_pitch(tools.depth), MAX_PITCH);
