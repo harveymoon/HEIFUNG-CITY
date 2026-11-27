@@ -176,6 +176,8 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
                     path_note = " Its ends come up to the ground on ramps (portals), so it joins the paths and pavements there.".into();
                 }
             }
+            // [r19-flags] Flag 32: sharp bends of a straight street rounded.
+            let (points, levels) = tools.round_corners(&points, &levels);
             let elevation = if levels.iter().any(|l| *l != 0.0) { levels.clone() } else { Vec::new() };
             let curved = tools.curved && points.len() >= 3;
             // A crossing with the railway that is neither at grade

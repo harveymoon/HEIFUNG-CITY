@@ -158,3 +158,31 @@ fn raising_the_whole_road_leaves_the_points_on_roads_alone() {
     let l = t.levels();
     assert!(near(l[0], DECK) && l[1] > 6.0 && near(l[2], 0.0), "{l:?}");
 }
+
+/// [r19-flags] Flag 32 (Nguyen Street): a straight street drawn with a
+/// right-angle bend on open ground is laid with the bend rounded (its
+/// ends where clicked); with Hard corners on it is laid as clicked.
+#[test]
+fn a_straight_street_rounds_its_sharp_bend_unless_kept_hard() {
+    for hard in [false, true] {
+        let mut sim = ramp_town();
+        let mut t = tools_at(0.0);
+        t.hard_corners = hard;
+        for (x, y) in [(-260.0, 30.0), (-160.0, 30.0), (-160.0, 100.0)] {
+            click(&mut t, &sim, x, y);
+        }
+        super::road::finish_road(&mut sim, &mut t);
+        assert!(t.status.contains("added to project"), "{}", t.status);
+        let pts = sim.world.effective_plan().gestures.values().find_map(|g| match g {
+            Gesture::Road { points, .. } if points[0].distance(SVec2::new(-260.0, 30.0)) < 0.5 => Some(points.clone()),
+            _ => None,
+        });
+        let pts = pts.expect("the street was laid");
+        assert_eq!(*pts.last().unwrap(), SVec2::new(-160.0, 100.0), "its end where clicked");
+        if hard {
+            assert_eq!(pts.len(), 3, "kept as clicked: {pts:?}");
+        } else {
+            assert!(pts.len() > 4 && pts.iter().all(|p| p.distance(SVec2::new(-160.0, 30.0)) > 4.0), "the bend rounded: {pts:?}");
+        }
+    }
+}

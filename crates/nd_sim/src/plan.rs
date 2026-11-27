@@ -74,6 +74,72 @@ pub enum Gesture {
     },
 }
 
+/// [r19-flags] Flag 32: bends sharper than this between two straight legs
+/// are rounded (radians, about 20 degrees).
+pub const FILLET_MIN_TURN: f32 = 0.35;
+
+/// [r19-flags] Flag 32: the radius a straight road's sharp bend is rounded
+/// to, by what it is: a path 5 m, a two-lane street 16 m, an avenue 24 m,
+/// up to 40 m for the widest. Track keeps its own easing (`rail::track`).
+pub fn fillet_radius(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> f32 {
+    match kind {
+        RoadKind::Path => 5.0,
+        RoadKind::Rail => 0.0,
+        RoadKind::Street => (8.0 + 4.0 * (lanes_fwd + lanes_bwd) as f32).clamp(14.0, 40.0),
+    }
+}
+
+/// [r19-flags] Flag 32: round each sharp bend of a straight road drawn
+/// point to point (Harvey: "straight streets that have tight corners are
+/// weird. they should always auto-curve") with an arc of `radius`, cut
+/// short where a leg is too short for it (at most half of either leg). A
+/// point with `keep[i]` (an end snapped onto another road, or a corner
+/// the player keeps hard) stays where it is, as do both ends. Levels
+/// (empty: at grade) follow the legs. Returns the points and levels.
+pub fn fillet_corners(pts: &[Vec2], levels: &[f32], radius: f32, keep: &[bool]) -> (Vec<Vec2>, Vec<f32>) {
+    let lv = |i: usize| levels.get(i).copied().unwrap_or(0.0);
+    if pts.len() < 3 || radius <= 0.0 || is_loop(pts) {
+        return (pts.to_vec(), levels.to_vec());
+    }
+    let mut out = vec![pts[0]];
+    let mut out_l = vec![lv(0)];
+    for i in 1..pts.len() - 1 {
+        let (a, b, c) = (pts[i - 1], pts[i], pts[i + 1]);
+        let (l1, l2) = (a.distance(b), b.distance(c));
+        let d1 = (b - a).normalize_or_zero();
+        let d2 = (c - b).normalize_or_zero();
+        let turn = d1.dot(d2).clamp(-1.0, 1.0).acos();
+        // A hairpin (nearly back on itself) is left to the player.
+        if keep.get(i).copied().unwrap_or(false) || turn < FILLET_MIN_TURN || turn > 2.6 || l1 < 1.0 || l2 < 1.0 {
+            out.push(b);
+            out_l.push(lv(i));
+            continue;
+        }
+        let t = (radius * (turn * 0.5).tan()).min(l1 * 0.5).min(l2 * 0.5);
+        let (p0, p2) = (b - d1 * t, b + d2 * t);
+        let (h0, h2) = (lv(i) + (lv(i - 1) - lv(i)) * (t / l1), lv(i) + (lv(i + 1) - lv(i)) * (t / l2));
+        // A quadratic Bezier with the corner as its control point: tangent
+        // to both legs, a piece every 15 degrees or so.
+        let n = ((turn / 0.26).ceil() as usize).max(2);
+        for k in 0..=n {
+            let u = k as f32 / n as f32;
+            let q = p0 * (1.0 - u) * (1.0 - u) + b * 2.0 * u * (1.0 - u) + p2 * u * u;
+            let h = h0 * (1.0 - u) * (1.0 - u) + lv(i) * 2.0 * u * (1.0 - u) + h2 * u * u;
+            if out.last().is_some_and(|l: &Vec2| l.distance(q) < 0.5) {
+                continue;
+            }
+            out.push(q);
+            out_l.push(h);
+        }
+    }
+    out.push(pts[pts.len() - 1]);
+    out_l.push(lv(pts.len() - 1));
+    if levels.is_empty() {
+        out_l.clear();
+    }
+    (out, out_l)
+}
+
 /// Spacing of the straight pieces a curved road is built from, in metres.
 pub const CURVE_STEP: f32 = 7.0;
 
@@ -856,6 +922,39 @@ mod tests {
 
     fn road(x: f32) -> Gesture {
         Gesture::Road { points: vec![Vec2::new(x, 0.0), Vec2::new(x, 100.0)], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None }
+    }
+
+    /// [r19-flags] Flag 32: a right-angle bend of a two-lane street is
+    /// rounded to its radius (tangent to both legs, every point off the
+    /// corner); a kept corner and a gentle bend stay; ends never move.
+    #[test]
+    fn a_sharp_bend_is_rounded_and_a_kept_one_is_not() {
+        let pts = [Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0), Vec2::new(100.0, 100.0)];
+        let r = fillet_radius(RoadKind::Street, 1, 1);
+        assert!((r - 16.0).abs() < 1e-3);
+        let (out, lv) = fillet_corners(&pts, &[], r, &[]);
+        assert!(lv.is_empty());
+        assert_eq!((out[0], *out.last().unwrap()), (pts[0], pts[2]), "the ends stay");
+        assert!(out.len() > 5, "the corner became an arc: {out:?}");
+        assert!(out.iter().all(|p| p.distance(pts[1]) > 4.0), "nothing at the corner itself");
+        // The arc starts and ends a tangent's length (r for 90 degrees) from it.
+        assert!(out.iter().any(|p| p.distance(Vec2::new(100.0 - r, 0.0)) < 0.01));
+        assert!(out.iter().any(|p| p.distance(Vec2::new(100.0, r)) < 0.01));
+        // No turn between pieces sharper than ~20 degrees.
+        for w in out.windows(3) {
+            let (d1, d2) = ((w[1] - w[0]).normalize(), (w[2] - w[1]).normalize());
+            assert!(d1.dot(d2) > 0.93, "a kink at {:?}", w[1]);
+        }
+        // Kept hard, or barely bending: as drawn.
+        assert_eq!(fillet_corners(&pts, &[], r, &[false, true, false]).0, pts.to_vec());
+        let gentle = [Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0), Vec2::new(200.0, 20.0)];
+        assert_eq!(fillet_corners(&gentle, &[], r, &[]).0, gentle.to_vec());
+        // Short legs: the arc is cut to half of each; levels follow.
+        let short = [Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0)];
+        let (s, sl) = fillet_corners(&short, &[0.0, 4.0, 8.0], r, &[]);
+        assert!(s.iter().all(|p| p.x >= -0.01 && p.y >= -0.01 && p.x <= 10.01 && p.y <= 10.01));
+        assert_eq!(s.len(), sl.len());
+        assert!(sl.windows(2).all(|w| w[1] >= w[0] - 1e-4), "levels climb along: {sl:?}");
     }
 
     #[test]

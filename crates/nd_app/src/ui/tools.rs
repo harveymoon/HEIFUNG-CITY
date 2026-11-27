@@ -177,6 +177,10 @@ fn road(ui: &mut egui::Ui, tools: &mut ToolState) {
                 tools.set_draw(m);
             }
         }
+        // [r19-flags] Flag 32: straight streets round their sharp bends.
+        if tools.draw_method() == crate::tools::DrawMethod::Straight && tools.kind == RoadKind::Street {
+            ui.checkbox(&mut tools.hard_corners, "Hard corners").on_hover_text("Off: a sharp bend between two straight legs is rounded to the road's turning radius (points on another road stay put). On: the corners as clicked.");
+        }
     });
     // [tools] The raised road's columns.
     if tools.pillars.count > 0 || tools.pillars.refusal.is_some() {
