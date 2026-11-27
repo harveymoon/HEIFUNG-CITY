@@ -456,7 +456,9 @@ impl World {
                 Some(if self.weather.spell == crate::weather::Spell::Storm {
                     "empty: a storm".to_string()
                 } else if self.weather.temp_c < 12.0 {
-                    format!("empty: too cold ({:.0} °C)", self.weather.temp_c)
+                    // [r19-qa2] People of the sim's own may still walk
+                    // there ("empty" with 26 on the sand, 4 swimming at 2 °C).
+                    if s.people_here > 0 { format!("too cold to swim ({:.0} °C)", self.weather.temp_c) } else { format!("empty: too cold ({:.0} °C)", self.weather.temp_c) }
                 } else {
                     "empty at this hour".to_string()
                 })
@@ -479,7 +481,8 @@ impl World {
             let total = (crowd.round() as u32).max(s.people_here).min((area / 4.0) as u32);
             s.visitors = total;
             let warm = ((self.weather.temp_c - 18.0) / 14.0).clamp(0.0, 1.0);
-            s.swimmers = (total as f32 * (0.15 + 0.35 * warm)).round() as u32;
+            // [r19-qa2] Nobody swims when the beach has no appeal (cold, storm, night).
+            s.swimmers = if appeal < 0.02 { 0 } else { (total as f32 * (0.15 + 0.35 * warm)).round() as u32 };
             s.visits_today += total;
             s.peak_today = s.peak_today.max(total);
         }
