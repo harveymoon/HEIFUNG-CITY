@@ -22,6 +22,14 @@ pub(super) fn place(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let kind = req_str(cmd, "kind")?.trim().to_ascii_lowercase();
     let p = req_point(cmd)?;
     let w = &mut ctx.sim.world;
+    // [r19-qa2] `check: true` never builds: stations, yards and docks get
+    // the Build tool's verdict; kinds with no check say so (a check on a
+    // station used to place it, 25,000 a time).
+    if opt_bool(cmd, "check")?.unwrap_or(false) {
+        if let Some(verdict) = check_piece(w, &kind, p) {
+            return Ok(verdict);
+        }
+    }
     let (id, note) = match kind.as_str() {
         "station" | "freight_yard" | "yard" | "central_station" | "central" | "main_station" => {
             let fac = match kind.as_str() {
@@ -123,6 +131,29 @@ pub(super) fn place(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         out["road_access"] = access_json(&ctx.sim.world, id, connected);
     }
     Ok(out)
+}
+
+/// [r19-qa2] `place {check: true}` for the kinds with no lot check of
+/// their own: a station, yard or dock gets `piece_verdict` (the Build
+/// tool's), parking and tolls a refusal. None: the kind checks itself
+/// (buildings, airports).
+fn check_piece(w: &nd_sim::World, kind: &str, p: SVec2) -> Option<Value> {
+    let rail = match kind {
+        "station" => Some(RailFacility::Station),
+        "freight_yard" | "yard" => Some(RailFacility::FreightYard),
+        "central_station" | "central" | "main_station" => Some(RailFacility::Central),
+        _ => None,
+    };
+    let what = rail.map(nd_sim::Placeable::Rail).or_else(|| land::dock_of(kind).map(nd_sim::Placeable::Dock));
+    if let Some(what) = what {
+        return Some(match w.piece_verdict(what, p) {
+            Some(Ok(note)) => json!({ "ok": true, "note": note }),
+            Some(Err(why)) => json!({ "ok": false, "reason": why }),
+            None => json!({ "ok": false, "reason": format!("no check for {kind}; nothing was placed") }),
+        });
+    }
+    let unchecked = kind == "parking" || nd_sim::tolls::TollSize::from_key(kind).is_some();
+    unchecked.then(|| json!({ "ok": false, "reason": format!("check: true is not supported for {kind}; nothing was placed") }))
 }
 
 /// [plant-groups] What a plant `kind` would be on the lot at `x`,`y`
