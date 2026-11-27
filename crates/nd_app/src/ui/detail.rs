@@ -31,7 +31,9 @@ pub fn city_overview(ui: &mut egui::Ui, p: &mut UiCtx) {
         pane::kpi(ui, "people", egui::RichText::new(format!("{}", w.citizens.len())).color(GOLD));
         pane::kpi(ui, "homes filled", egui::RichText::new(format!("{}/{}", e.homes_total - e.homes_free, e.homes_total)));
         pane::kpi(ui, "jobs filled", egui::RichText::new(format!("{}/{}", e.jobs_total - e.jobs_free, e.jobs_total)));
-        pane::kpi(ui, "buildings", egui::RichText::new(format!("{}", w.buildings.len())));
+        // [r19-ui] Standing buildings, as the figures below count them (sites apart).
+        let sites = w.buildings.values().filter(|b| b.construction.is_some()).count();
+        pane::kpi(ui, "buildings standing", egui::RichText::new(format!("{}", w.buildings.len() - sites)));
         pane::kpi(ui, "cars on the road", egui::RichText::new(format!("{}", w.traffic.cars.len())));
     });
     let days = pane::days(h, span);
@@ -703,9 +705,10 @@ fn city_figures(ui: &mut egui::Ui, p: &mut UiCtx) {
     if sites > 0 {
         row(ui, "sites will add", format!("{} homes and {} jobs", e.homes_building, e.jobs_building));
     }
+    // [r19-ui] Filled/total is the cards' figure above; here what is free.
     heading(ui, "Homes and jobs now");
-    row(ui, "homes", format!("{}/{}", e.homes_total - e.homes_free, e.homes_total));
-    row(ui, "jobs", format!("{}/{}", e.jobs_total - e.jobs_free, e.jobs_total));
+    row(ui, "empty homes", format!("{}", e.homes_free));
+    row(ui, "open jobs", format!("{}", e.jobs_free));
     row(ui, "waiting to move in", format!("{}", e.waiting_immigrants));
     heading(ui, "Streets now");
     row(ui, "cars on the road", format!("{}   lanes {}   signalled junctions {}", w.traffic.cars.len(), w.traffic.net.lanes.len(), w.traffic.net.intersections.iter().filter(|i| i.signalized).count()));

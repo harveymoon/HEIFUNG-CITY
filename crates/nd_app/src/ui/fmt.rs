@@ -67,6 +67,64 @@ pub fn money(v: f64) -> String {
     }
 }
 
+/// [r19-ui] A whole number with thousands separators: 5373744 → "5,373,744".
+pub fn thousands(x: f64) -> String {
+    let n = x.round() as i64;
+    let digits = n.unsigned_abs().to_string();
+    let grouped = group_run(&digits);
+    if n < 0 { format!("-{grouped}") } else { grouped }
+}
+
+/// [r19-ui] Money in whole dollars with separators: "$5,373,744", "-$1,200".
+pub fn dollars(x: f64) -> String {
+    let t = thousands(x);
+    match t.strip_prefix('-') {
+        Some(rest) => format!("-${rest}"),
+        None => format!("${t}"),
+    }
+}
+
+fn group_run(digits: &str) -> String {
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// [r19-ui] Separators in every run of four or more digits of a figure's
+/// text ("8574/10266" → "8,574/10,266", "+165613" → "+165,613"), leaving
+/// decimals ("1234.56" → "1,234.56"), clock times and ids ("42:1") alone.
+/// For the City Data cards and rows, whose texts are built in many places.
+pub fn group_digits(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = String::with_capacity(s.len() + 4);
+    let mut i = 0;
+    while i < s.len() {
+        if b[i].is_ascii_digit() {
+            let start = i;
+            while i < s.len() && b[i].is_ascii_digit() {
+                i += 1;
+            }
+            let run = &s[start..i];
+            let after_point = start > 0 && matches!(b[start - 1], b'.' | b',' | b':');
+            if run.len() >= 4 && !after_point {
+                out.push_str(&group_run(run));
+            } else {
+                out.push_str(run);
+            }
+        } else {
+            let ch = s[i..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
 /// The 1-based day a tick falls on, as the top bar counts days.
 pub fn day(tick: u64) -> u64 {
     tick / 1440 + 1
@@ -161,6 +219,21 @@ pub fn age_since(modified: Option<SystemTime>, now: SystemTime) -> String {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn group_digits_puts_separators_in_long_runs_only() {
+        assert_eq!(group_digits("5373744"), "5,373,744");
+        assert_eq!(group_digits("8574/10266"), "8,574/10,266");
+        assert_eq!(group_digits("+165613"), "+165,613");
+        assert_eq!(group_digits("-148555"), "-148,555");
+        assert_eq!(group_digits("1234.5678 MW"), "1,234.5678 MW");
+        assert_eq!(group_digits("day 82 10:00 · 42:1"), "day 82 10:00 · 42:1");
+        assert_eq!(group_digits("12768/12909 jobs · 37%"), "12,768/12,909 jobs · 37%");
+        assert_eq!(group_digits("café 2405"), "café 2,405");
+        assert_eq!(thousands(-1200.4), "-1,200");
+        assert_eq!(dollars(5373744.0), "$5,373,744");
+        assert_eq!(dollars(-950.0), "-$950");
+    }
 
     #[test]
     fn capitalise_handles_empty_and_multibyte() {
