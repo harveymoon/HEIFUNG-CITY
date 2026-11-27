@@ -692,6 +692,7 @@ fn a_lorry_drives_the_ports_truck_road_before_the_carrier_loads_it() {
     }
     assert!(w.lorry_park(idle).is_some(), "{:?}", w.lorry_status(idle));
     assert_eq!(w.parked_fleet(id), w.containers.depots[&id].parks.iter().flatten().count());
+}
 
 /// [r19-compat] The roads a load lays again (`relay_roads_after_load`) cost
 /// nothing: a save whose deck comes out longer than it paid for (older
