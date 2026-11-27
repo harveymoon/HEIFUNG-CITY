@@ -153,8 +153,11 @@ const NO_HOME_THOUGHTS: &[&str] = &[
     "Someone's gotta have a free bunk.",
 ];
 
-/// [r19-shift] Satiety under which someone on shift leaves work for food.
-pub const SHIFT_FAMISHED: f32 = 0.2;
+/// [r19-shift] Satiety under which someone on shift leaves work for food:
+/// above the 0.25 a day counts as a hungry one, so waiting for the end of
+/// the shift never makes a hunger day (at 0.2 the day-82 city had a third
+/// more of them).
+pub const SHIFT_FAMISHED: f32 = 0.3;
 
 impl RuleBasedMind {
     fn pick(&mut self, list: &[&str]) -> String {
