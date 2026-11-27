@@ -466,7 +466,8 @@ impl World {
             }
             t.vehicles.market.keep_through_works.insert(owner);
             t.add_road(&pts, 1, 1);
-            self.buildings.iter().filter(|(id, b)| Some(*id) != next_door && b.demolition.is_none() && b.construction.is_none()).any(|(id, _)| t.buildings.get(id).is_none_or(|x| x.demolition.is_some() || x.construction.is_some()))
+            let lost: Vec<BuildingId> = self.buildings.iter().filter(|(id, b)| Some(*id) != next_door && b.demolition.is_none() && b.construction.is_none()).filter(|(id, _)| t.buildings.get(*id).is_none_or(|x| x.demolition.is_some() || x.construction.is_some())).map(|(id, _)| id).collect();
+            !lost.is_empty()
         };
         if takes_others {
             self.vehicles.market.stats.alleys_refused_total += 1;

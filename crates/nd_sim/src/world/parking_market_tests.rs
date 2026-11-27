@@ -107,6 +107,16 @@ fn a_car_park_on_the_plot_behind_gets_an_alley_cars_can_drive() {
     assert!(w.lots.values().any(|l| l.landlocked), "the block has plots behind");
     let (shop, plot) = shop_with_plot(&mut w, true);
     let at = w.lots[plot].center;
+    // A street of few buildings: an alley here re-cuts no one else's plot
+    // (on a full street the trial refuses it: see the next test).
+    let others: Vec<BuildingId> = w.buildings.iter().filter(|(id, b)| *id != shop && w.lots.get(b.lot).is_some_and(|l| l.center.distance(at) < 70.0)).map(|(id, _)| id).collect();
+    for b in others {
+        let l = w.buildings[b].lot;
+        w.buildings.remove(b);
+        if w.lots.get(l).is_some_and(|x| x.building == Some(b)) {
+            w.lots[l].building = None;
+        }
+    }
     w.vehicles.market.missed_at.insert(shop, 5.0);
     let segs = w.roads.alive_segments().count();
     let standing: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.demolition.is_none() && b.construction.is_none()).map(|(id, _)| id).collect();
@@ -206,4 +216,18 @@ impl World {
         self.buy_back_lots();
         self.vehicles.market.stats.back_lots_total == before
     }
+}
+
+#[test]
+fn an_alley_that_would_take_a_neighbour_is_not_cut() {
+    let mut w = block_with_backland();
+    let (shop, _) = shop_with_plot(&mut w, true);
+    w.vehicles.market.missed_at.insert(shop, 5.0);
+    let standing: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.demolition.is_none() && b.construction.is_none()).map(|(id, _)| id).collect();
+    w.buy_back_lots();
+    // Either cut harmlessly or refused; never anyone else's building taken
+    // beyond the plot next door bought for it.
+    let gone = standing.iter().filter(|b| w.buildings.get(**b).is_none_or(|x| x.demolition.is_some() || x.construction.is_some())).count();
+    assert!(gone <= w.vehicles.market.stats.alleys_total as usize, "{gone} taken for {} alleys", w.vehicles.market.stats.alleys_total);
+    assert!(w.vehicles.market.stats.alleys_total + w.vehicles.market.stats.alleys_refused_total >= 1, "an alley was tried");
 }
