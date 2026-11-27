@@ -505,9 +505,14 @@ pub(crate) fn street_hold_reach(world: &World, sid: nd_sim::roads::SegmentId, s:
         return None;
     }
     // A vertex reaches a point at most a cell's diagonal from it.
+    // [r19-fix3] (Harvey's flag 20) Out to the back of the pavements, not
+    // only the carriageway: a street in a shallow cutting (Lotus Way on his
+    // new city, a metre or two under the slope beside it) had the grass of
+    // the bank drawn over both pavements up to the kerb, and looked sunk
+    // into the ground.
     Some(match hold {
         Some(h) => nd_sim::landscape::held_band(s, h).1,
-        None => s.half_width() + cell * std::f32::consts::SQRT_2,
+        None => s.corridor_half_width() + cell * std::f32::consts::SQRT_2,
     })
 }
 
@@ -523,6 +528,39 @@ mod tile_tests {
         w.add_gesture(Gesture::Road { points: vec![Vec2::new(-300.0, -200.0), Vec2::new(250.0, -150.0)], lanes_fwd: 2, lanes_bwd: 2, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None });
         w.implement();
         w
+    }
+
+    /// [r19-fix3] (flag 20) The drawn ground never rises over a street's
+    /// pavements (it was held down over the carriageway only, and the bank
+    /// of a shallow cutting covered the pavements up to the kerb).
+    #[test]
+    fn the_ground_mesh_stays_under_the_pavements() {
+        let mut w = World::new(WorldConfig { landscape: nd_sim::landscape::LandscapeParams { relief: 1.0, ..nd_sim::landscape::LandscapeParams::default() }, ..WorldConfig::default() });
+        w.economy.treasury = 1.0e9;
+        // Across the hills, so somewhere it runs in a cutting.
+        w.add_gesture(Gesture::Road { points: vec![Vec2::new(-600.0, 300.0), Vec2::new(600.0, 420.0)], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None });
+        w.implement();
+        let probe = crate::lot_ground::TerrainProbe::new(&w);
+        let mut worst = (f32::MIN, Vec2::ZERO);
+        for (sid, s) in w.roads.alive_segments() {
+            if street_hold_reach(&w, sid, s, crate::lot_ground::LAND_CELL).is_none() {
+                continue;
+            }
+            let (a, b) = w.roads.segment_points(sid);
+            let d = (b - a).normalize_or_zero();
+            let side = Vec2::new(-d.y, d.x);
+            for k in 1..20 {
+                let t = k as f32 / 20.0;
+                for sgn in [-1.0f32, 1.0] {
+                    let p = a.lerp(b, t) + side * sgn * (s.half_width() + nd_sim::zoning::SIDEWALK * 0.8);
+                    let over = probe.height(p) - w.road_height(sid, t);
+                    if over > worst.0 {
+                        worst = (over, p);
+                    }
+                }
+            }
+        }
+        assert!(worst.0 < 0.12, "the ground over a pavement by {:.2} m at {}", worst.0, worst.1);
     }
 
     /// The tiles hold the whole mesh's triangles, and after an edit the
