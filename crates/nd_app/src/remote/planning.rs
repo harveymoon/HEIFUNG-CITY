@@ -248,6 +248,7 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     // Points snap onto a road at about their level; an end takes the level
     // of the road it snaps onto (a ramp or portal), [r4-ramp] whatever level
     // it was given, as the network lays it (`RoadNetwork::as_built`).
+    let mut end_snapped = [false; 2];
     if opt_bool(cmd, "snap")?.unwrap_or(true) {
         let last = pts.len() - 1;
         for (i, p) in pts.iter_mut().enumerate() {
@@ -256,6 +257,12 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             *p = q;
             if snapped {
                 levels[i] = l;
+                if i == 0 {
+                    end_snapped[0] = true;
+                }
+                if i == last {
+                    end_snapped[1] = true;
+                }
             }
         }
     }
@@ -263,7 +270,10 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     // goes over it (`over_highway: false` keeps it at grade), one at the
     // tunnel level keeps its ends at grade (portals).
     let mut path_note: Option<String> = None;
-    if kind == RoadKind::Path && levels.iter().all(|l| *l == 0.0) && opt_bool(cmd, "over_highway")?.unwrap_or(true) {
+    // [RA3] Not for a curved path (the deck would sit on the straight
+    // control line, beside the curve that is built).
+    let curved_path = opt_bool(cmd, "curved")?.unwrap_or(false) && pts.len() >= 3;
+    if kind == RoadKind::Path && levels.iter().all(|l| *l == 0.0) && !curved_path && opt_bool(cmd, "over_highway")?.unwrap_or(true) {
         match ctx.sim.world.path_over_highways(&pts, &levels) {
             Ok(Some(over)) if ctx.sim.world.road_refusal(&over.points, &over.levels, kind, 0, 0).is_none() => {
                 path_note = Some(format!("over the highway on a deck {:.1} m up", over.deck));
@@ -274,7 +284,9 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             _ => {}
         }
     } else if kind == RoadKind::Path && levels.iter().all(|l| *l <= nd_sim::roads::TUNNEL_LEVEL) && !opt_bool(cmd, "curved")?.unwrap_or(false) {
-        let (p, l) = nd_sim::world::path_over::tunnel_with_portals(&pts);
+        // [RA2] Snapped ends keep their level (a tunnel joined at its depth);
+        // the bore keeps a deeper level given.
+        let (p, l) = nd_sim::world::path_over::tunnel_with_portals_keeping(&pts, &levels, [!end_snapped[0], !end_snapped[1]]);
         pts = p;
         levels = l;
         path_note = Some("a tunnel with its ends at grade (portals)".into());

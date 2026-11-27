@@ -133,3 +133,31 @@ fn a_berth_no_longer_let_loses_its_boat() {
     w.sync_private_boats();
     assert!(w.boats.boats.is_empty(), "no owners, no boats");
 }
+
+#[test]
+fn a_boat_on_fire_at_its_berth_does_not_set_out() {
+    // [RS4] Only the boat that is not burning goes out on a trip.
+    let (mut w, marina) = marina_town();
+    fill_berths(&mut w, marina);
+    let ids: Vec<BoatId> = w.boats.boats.keys().collect();
+    let (fire, other) = (ids[0], ids[1]);
+    for id in ids.iter().skip(2) {
+        w.boats.boats.remove(*id);
+    }
+    w.boats.key = w.boats_key();
+    w.clock = crate::clock::SimClock::starting_at(5, 10, 0);
+    w.weather.spell = crate::weather::Spell::Normal;
+    w.weather.cloud = 0.2;
+    w.weather.temp_c = 24.0;
+    w.weather.wind = 0.2;
+    w.start_boat_fire(fire).expect("a fire aboard");
+    for _ in 0..3000 {
+        w.clock.tick += 1;
+        w.boats_set_out();
+        if w.boats.boats[other].trip.is_some() && w.clock.minute_of_day() > 13 * 60 {
+            break;
+        }
+    }
+    assert!(w.boats.boats[other].trip.is_some(), "the other boat went out");
+    assert!(w.boats.boats[fire].trip.is_none(), "the burning boat stays at its berth");
+}
