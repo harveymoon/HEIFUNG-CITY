@@ -393,6 +393,9 @@
 
 - [ ] [r19-fix3] Left from bug-fix batch 3: NF7 (park paths round the walkway's piers); flag 20's cutting look (a kerb wall or banks graded back, with r19-hills); RS5's ramp-entry case. The nd_app test `an_edit_recalls_a_job_instead_of_copying_the_city` was made race-proof (it waits for the reader to run; the reader also stops when told; it hung forever when the reader first ran after the edit's 250 ms recall window).
 
+## Old-save compatibility sweep (r19-compat, 2026-11-27; probe `crates/nd_sim/examples/r19_compat_probe.rs`, results Q:/BUILD_CACHE/Heifung_District/runs/r19-compat/compat.csv)
+[x] - sweep 39 of Harvey's saves (newest and oldest of all 14 city folders, middles, his day-82 and new city, the loose saves) for load failures, losses and money jumps   → DONE [r19-compat]: all 39 load, no panic or sim_fault in the load or the first hour; load 0.2-5.5 s (day-82: 5.0 s). No person lost on load anywhere; buildings 0-5 fewer (at most 0.4%, the known relay/recut), usable lots never fewer (up to +100 as rejudged), road length within 0.2%. One finding fixed: five older saves (cities 1a18056a832 day 9/16, 1a183446025 day 75, loose city day 36/79) lost $551-4,158 on EVERY load: the load's road relay (`relay_roads_after_load`) rebuilt through `rebuild_from_master`, whose `charge_bridges` billed deck laid a little longer than the save had paid for. Now `rebuild_on_load` counts the relaid deck as paid (test `relaying_roads_on_load_does_not_charge_for_bridges`); treasury on load now equals the file's in all 39. Harvey's day-82 and new city were not affected (no relay). Left: none found; the meta.json day is clock day + 1 (by design).
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
