@@ -480,18 +480,34 @@ impl World {
         // Batteries, in slot order (deterministic); each takes or gives the
         // same share of its own headroom.
         let mut batteries = 0;
-        let (mut room, mut available, mut capacity) = (0.0f32, 0.0f32, 0.0f32);
+        let (mut room, mut available, mut capacity, mut stored_out) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
         for b in self.buildings.values().filter(|b| Self::battery_online(b)) {
             let bat = b.battery.as_ref().expect("battery_online: a battery");
             room += bat.room_mw();
             available += bat.available_mw();
+            stored_out += bat.charge_mwh.max(0.0) * crate::power::BATTERY_DISCHARGE_EFF;
             capacity += bat.kind.capacity_mwh();
             batteries += 1;
         }
         // [batteries] The day's price curve sets the rule for the hour.
         let bands = self.price_bands_today();
         let mode = bands.mode(import_price);
+        // [r19-fix1] Morning and day: the charge is kept for the evening
+        // peak (`power::peak_reserve`); charging goes on. In the evening
+        // peak it is spread over the hours left of it
+        // (`power::peak_hours_left`), not poured out in its first hour.
+        let reserved = crate::power::peak_reserve(hour);
+        let all_available = available;
+        let available = if reserved {
+            0.0
+        } else if let Some(left) = crate::power::peak_hours_left(hour) {
+            available.min(stored_out / left)
+        } else {
+            available
+        };
         let d = crate::power::dispatch_tou(supply, demand, room, available, mode);
+        // Every battery gives the same share of what it could give.
+        let give_share = if all_available > 0.0 { (d.discharge_mw / all_available).min(1.0) } else { 0.0 };
         let savings = d.battery_savings(import_price, export_price);
         let total_flow = d.charge_mw + d.discharge_mw;
         let mut stored = 0.0f32;
@@ -511,7 +527,7 @@ impl World {
             let flow = if d.charge_mw > 0.0 {
                 -bat.room_mw() * d.charge_share
             } else {
-                bat.available_mw() * d.discharge_share
+                bat.available_mw() * give_share
             };
             if hourly {
                 bat.run_hour(flow);
@@ -725,9 +741,10 @@ mod tests {
         // The plant runs down: in a dear hour the battery carries the load
         // before any import ([batteries]: the evening peak).
         w.buildings[coal].condition = 0.1;
+        // [r19-fix1] An evening one: the morning keeps the charge for the peak.
         let dear = (0..24u64).find(|h| {
             let t = w.weather.temp_at(*h as f32);
-            crate::power::import_price(*h as f32, t) >= w.price_bands_today().dear
+            !crate::power::peak_reserve(*h as f32) && crate::power::import_price(*h as f32, t) >= w.price_bands_today().dear
         });
         let dear = dear.expect("a dear hour");
         w.clock.tick = (w.clock.day() * 24 + dear) * 60;
@@ -797,6 +814,11 @@ mod tests {
             w.allocate_power();
             let p = w.economy.power.clone();
             modes.push(p.battery_mode);
+            // [r19-fix1] The morning and the day keep the charge for the
+            // evening peak.
+            if crate::power::peak_reserve(h as f32) {
+                assert_eq!(p.battery_out_mw, 0.0, "hour {h}: held for the peak: {p:?}");
+            }
             match p.battery_mode {
                 crate::power::BatteryMode::Charge => {
                     assert!(p.import_price <= bands.cheap + 1e-4);

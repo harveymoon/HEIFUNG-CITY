@@ -174,6 +174,43 @@ impl Battery {
     }
 }
 
+/// [r19-fix1] The peak reserve: from this hour of the morning until
+/// [`EVENING_PEAK_FROM`] the batteries keep what they banked overnight for
+/// the evening peak and give nothing, even in a shortfall or a dear morning
+/// hour (the import line and the plants carry the morning). On Harvey's
+/// day-82 save the four battery farms banked ~300 MWh between 02:00 and
+/// 05:00 and poured it all into the 07:00-08:00 morning bump, so they stood
+/// empty at the 18:00-19:00 peak, 300 MW short. They still charge in these
+/// hours (surplus, and the cheap hours' buying).
+pub const PEAK_RESERVE_FROM: f32 = 5.0;
+
+/// [r19-fix1] From this hour to midnight (and through the small hours,
+/// before [`PEAK_RESERVE_FROM`]) the batteries give as before: first in a
+/// dear hour, and past the import line in any hour; until
+/// [`EVENING_PEAK_UNTIL`] at most their charge spread over the peak's hours.
+pub const EVENING_PEAK_FROM: f32 = 16.0;
+
+/// [r19-fix1] The evening peak's end: from [`EVENING_PEAK_FROM`] to here
+/// the batteries spread what they hold evenly over the hours left
+/// ([`peak_hours_left`]), so the charge shaves the whole peak instead of
+/// emptying in its first hour (on Harvey's save 250 MW at 16:00, nothing
+/// left for 18:00).
+pub const EVENING_PEAK_UNTIL: f32 = 22.0;
+
+/// [r19-fix1] Whether the batteries hold their charge for the evening peak
+/// at `hour` (`0..24`).
+pub fn peak_reserve(hour: f32) -> bool {
+    (PEAK_RESERVE_FROM..EVENING_PEAK_FROM).contains(&hour.rem_euclid(24.0))
+}
+
+/// [r19-fix1] Hours left of the evening peak at `hour`, counting this one
+/// (`1..=6`), or None outside it: the batteries give at most what they hold
+/// over this many hours.
+pub fn peak_hours_left(hour: f32) -> Option<f32> {
+    let h = hour.rem_euclid(24.0);
+    (EVENING_PEAK_FROM..EVENING_PEAK_UNTIL).contains(&h).then(|| (EVENING_PEAK_UNTIL - h.floor()).max(1.0))
+}
+
 /// [batteries] How many of the day's hours count as cheap (the batteries
 /// buy from the regional grid) and as dear (they deliver first).
 pub const ARBITRAGE_HOURS: usize = 6;

@@ -107,7 +107,7 @@ pub fn draw_selection(gizmos: &mut Gizmos, pens: &mut Pens, cx: &SelectionCx) {
         }
         Selection::Building(b) if outside => building(gizmos, sim, b, cx.t),
         Selection::Building(_) => {}
-        Selection::Car(id) if outside => car(gizmos, pens, w, f, id),
+        Selection::Car(id) if outside => car(gizmos, pens, w, f, id, sim.bay_pose(id)),
         Selection::Car(_) => {}
         Selection::Parked(vid) if outside => {
             let Some(spot) = w.vehicles.cars.get(vid).and_then(|c| c.spot()) else { return };
@@ -197,7 +197,7 @@ fn blend(f: f32, a: SVec2, b: SVec2) -> SVec2 {
 fn unit(gizmos: &mut Gizmos, pens: &mut Pens, w: &World, f: f32, uid: nd_sim::UnitId) {
     let Some(u) = w.services.units.get(uid) else { return };
     if let Some(c) = u.car.filter(|c| w.traffic.cars.contains_key(*c)) {
-        car(gizmos, pens, w, f, c);
+        car(gizmos, pens, w, f, c, None);
     } else if let Some((p, h)) = crate::fire_scene::unit_pose(w, uid, f) {
         let (len, wid, tall) = match u.kind {
             nd_sim::UnitKind::FireEngine => (8.4, 2.9, 3.2),
@@ -327,11 +327,20 @@ fn building_pulse(gizmos: &mut Gizmos, sim: &Sim, b: BuildingId, t: f32) {
     super::shapes::outline(gizmos, &poly, |p| at(p, sweep), Color::linear_rgb(4.0, 3.2, 1.2));
 }
 
-fn car(gizmos: &mut Gizmos, pens: &mut Pens, w: &World, f: f32, id: CarId) {
+/// `bay`: [r19-fix1] where a lorry standing in a depot's bay is drawn
+/// (`Sim::bay_pose`); the sim holds it at the kerb, so the box went round an
+/// empty kerb.
+fn car(gizmos: &mut Gizmos, pens: &mut Pens, w: &World, f: f32, id: CarId, bay: Option<(SVec2, f32, f32)>) {
     let Some(car) = w.traffic.cars.get(id) else { return };
-    let (p, heading) = car.pose_at(f);
+    let (p, heading, y) = match bay {
+        Some((p, h, y)) => (p, h, y),
+        None => {
+            let (p, h) = car.pose_at(f);
+            (p, h, w.car_height(car))
+        }
+    };
     let width = if car.bus.is_some() || car.cargo.is_some() { 2.7 } else { 2.1 };
-    vehicle_box(gizmos, p, heading, car.length() + 0.6, width + 0.5, w.car_height(car) + 0.35, GOLD);
+    vehicle_box(gizmos, p, heading, car.length() + 0.6, width + 0.5, y + 0.35, GOLD);
     car_route(gizmos, pens, w, car, ROUTE);
     // [pt-walk] Where it came from: the road behind it, thin and dim.
     car_past(pens, w, id, car, f);
@@ -422,14 +431,20 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
             }
             person_box(gizmos, feet, GOLD);
         }
-        Activity::Driving { car, to, .. } => {
+        Activity::Driving { car: cid, to, .. } => {
             destination = to.or(destination);
-            if let Some(car) = w.traffic.cars.get(*car) {
+            if let Some(car) = w.traffic.cars.get(*cid) {
                 // At the wheel: the car's outline and its route, as a
-                // selected car shows.
-                let (p, heading) = car.pose_at(f);
+                // selected car shows ([r19-fix1] in its depot bay if drawn there).
+                let (p, heading, y) = match sim.bay_pose(*cid) {
+                    Some(b) => b,
+                    None => {
+                        let (p, h) = car.pose_at(f);
+                        (p, h, w.car_height(car))
+                    }
+                };
                 let width = if car.bus.is_some() || car.cargo.is_some() { 2.7 } else { 2.1 };
-                vehicle_box(gizmos, p, heading, car.length() + 0.6, width + 0.5, w.car_height(car) + 0.35, GOLD);
+                vehicle_box(gizmos, p, heading, car.length() + 0.6, width + 0.5, y + 0.35, GOLD);
                 car_route(gizmos, pens, w, car, ROUTE);
             }
         }

@@ -576,7 +576,10 @@ pub(super) fn check_car_bodies(
             Ok((vis, mesh, tf)) => {
                 let h = *vis == Visibility::Hidden && !units.contains(&id);
                 let m = meshes.get(&mesh.0).is_none_or(|m| m.count_vertices() < 4);
-                let (p, _) = car.pose_at(sim.frac());
+                // [r19-fix1] A lorry in a depot's bay is drawn in the bay
+                // (`sync_cars`), not at the kerb where the sim holds it:
+                // that was "1 away from their car" every 5 s.
+                let p = sim.bay_pose(id).map_or_else(|| car.pose_at(sim.frac()).0, |b| b.0);
                 let f = SVec2::new(tf.translation.x, tf.translation.z).distance(p) > 20.0;
                 hidden += h as usize;
                 no_mesh += m as usize;
