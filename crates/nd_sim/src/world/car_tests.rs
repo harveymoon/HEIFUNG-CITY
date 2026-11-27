@@ -545,6 +545,39 @@ fn a_driver_hunting_for_a_space_turns_into_a_lot_with_room_it_passes() {
     assert_consistent(&w);
 }
 
+/// [r19-fix4] (NR5) The hunters' gate map is cached (not worked out every
+/// second tick), and whether a gate is open is asked as they pass: a full
+/// lot in the map is passed by, the same lot with room again is turned into.
+#[test]
+fn hunters_ask_a_cached_gate_whether_it_is_open_as_they_pass() {
+    let (mut w, shop, lot) = town();
+    let c = resident(&mut w);
+    let home = w.citizens[c].home.unwrap();
+    let vid = w.give_car_parked(c, w.building_entrance(home).unwrap());
+    let (seg, pt) = w.truck_stop(lot).unwrap();
+    let (lane, s_gate, _) = w.traffic.net.nearest_lane_on(seg, pt).unwrap();
+    let len = w.traffic.net.lanes[lane as usize].length;
+    let s0 = (s_gate - 50.0).max(0.0);
+    let spot = *w.vehicles.cars[vid].spot().unwrap();
+    let car = w.launch(vid, spot, vec![lane], s0, len - 0.5, c, Errand::Search { tries: 1 }).expect("on the road");
+    if w.traffic.cars[car].entering {
+        w.traffic.cars[car].entering = false;
+        w.traffic.insert_sorted(lane, car);
+    }
+    w.citizens[c].activity = Activity::Driving { car, to: Some(shop), purpose: Purpose::Shop(Resource::Goods) };
+    w.citizens[c].inside = None;
+    let (cap, used) = (w.buildings[lot].parking_capacity, w.buildings[lot].parking_used);
+    w.buildings[lot].parking_used = cap;
+    assert!(!w.lot_open(lot));
+    w.hunters_spot_lots();
+    assert!(matches!(w.traffic.cars[car].errand, Errand::Search { .. }), "a full lot is passed by");
+    let cached = w.vehicles.market.hunt_gates.as_ref().expect("the gate map is kept");
+    assert!(cached.1.get(&lane).is_some_and(|g| g.iter().any(|(b, s, _)| *b == lot && (*s - s_gate).abs() < 0.01)), "the full lot's gate is in it");
+    w.buildings[lot].parking_used = used;
+    w.hunters_spot_lots();
+    assert_eq!(w.traffic.cars[car].errand, Errand::ToLot(lot), "with room again it turns in, from the same map");
+}
+
 #[test]
 fn a_surface_lot_has_the_spaces_it_is_drawn_with() {
     // [parking] F35: "13 of 30 spaces but I only see 3 cars". The lot's

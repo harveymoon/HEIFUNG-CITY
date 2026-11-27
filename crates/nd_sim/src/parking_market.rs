@@ -90,7 +90,19 @@ pub struct ParkingMarket {
     /// worked out again each day, and on first use after a load.
     #[serde(skip)]
     pub light: Option<(u64, BTreeMap<(i32, i32), f32>)>,
+    /// [r19-fix4] (NR5) Where hunting drivers may turn in: every building
+    /// that could open its gate (a parking business, or one with spaces it
+    /// may let), by the lane its gate is on (building, distance along the
+    /// lane, plot centre), in building order. Built again when the lanes
+    /// change, a building comes or goes, or each game hour; whether a gate
+    /// is open is asked when a driver passes (`World::hunters_spot_lots`).
+    #[serde(skip)]
+    pub hunt_gates: Option<(HuntGateKey, std::collections::HashMap<crate::traffic::LaneId, Vec<(BuildingId, f32, Vec2)>>)>,
 }
+
+/// [r19-fix4] (NR5) What the hunters' gate map was built for: the lane
+/// network's version, the number of buildings and the game hour.
+pub type HuntGateKey = (u64, usize, u64);
 
 impl ParkingMarket {
     /// A driver going to `at` (building `to`, if any) could not park near
