@@ -310,6 +310,7 @@
 - [ ] UI-53 (M) "Driving: W/S ..." toast stays after leaving drive mode.
 - [ ] Low polish (UI-16..18, 20, 21, 24, 29, 34, 36, 38, 42-46, 50-52, 54): see the review doc.
 
+- [ ] 2026-11-26 [Harvey] Freight ports: "lets take a real look at the freight ports we need to add some more reality and stop cutting corners". More notes coming from Harvey; collect them here before starting the agent.
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
