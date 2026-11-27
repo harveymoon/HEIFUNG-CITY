@@ -639,3 +639,27 @@ fn the_crane_hold_runs_per_call_not_per_box() {
     let (hold, keep) = crane_hold_step(None, false, tick + 5);
     assert!(hold && keep == Some(tick + 5));
 }
+
+/// [r19-compat] The roads a load lays again (`relay_roads_after_load`) cost
+/// nothing: a save whose deck comes out longer than it paid for (older
+/// laying rules) loaded $2,700-3,200 poorer on every load before. A rebuild
+/// the player makes still pays for new deck.
+#[test]
+fn relaying_roads_on_load_does_not_charge_for_bridges() {
+    let mut w = valley(3);
+    let (p, _, n, width) = river_spot(&w);
+    w.add_road(&[p + n * 160.0, p - n * 160.0], 1, 1);
+    let deck = w.bridge_metres_now();
+    assert!(deck >= width, "a bridge over the river: {deck} m");
+    assert!((w.bridge_metres - deck).abs() < 0.01, "the deck built is the deck paid for");
+    // A save that paid for less deck than today's rules lay.
+    w.bridge_metres = deck - 50.0;
+    let treasury = w.economy.treasury;
+    w.rebuild_on_load();
+    assert_eq!(w.economy.treasury, treasury, "the load's relay charged the treasury");
+    assert!((w.bridge_metres - deck).abs() < 0.01, "the relaid deck counts as paid: {} vs {deck}", w.bridge_metres);
+    // The player's own rebuild still pays for deck not yet paid for.
+    w.bridge_metres = deck - 50.0;
+    w.rebuild_from_master();
+    assert!(w.economy.treasury < treasury - 50.0 * BRIDGE_COST_PER_M * 0.9, "new deck is paid for");
+}
