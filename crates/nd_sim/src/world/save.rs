@@ -295,6 +295,7 @@ impl World {
         // [r4-crossings] Roads laid by older rules are laid again from the
         // plan: a path end that cut a stub off a street, or a way passing
         // under one a metre from its junction, leaves the street whole.
+        self.keep_built_road_use_after_load();
         self.relay_roads_after_load();
         self.plan_changed();
         self.events.push(SimEvent::PlanChanged);
