@@ -4,7 +4,8 @@
 //! home before setting off, and a lunch break that really feeds: a bite
 //! from a bakery or cafe near work (its stock, its price), else a
 //! sandwich from a grocer near work (bought for the household, one eaten
-//! there and then). Paid and stocked through the market (`World::buy`).
+//! there and then), and groceries for an empty pantry at home bought in
+//! the lunch hour. Paid and stocked through the market (`World::buy`).
 
 use super::*;
 
@@ -47,17 +48,22 @@ impl World {
             return;
         }
         let hour = self.clock.hour() as u8;
+        // At work and hungry, or with nothing in the pantry at home (the
+        // famished are mostly at home with an empty pantry: shopping that
+        // the working day left no time for is done in the lunch hour).
+        let households = &self.households;
         let hungry: Vec<(CitizenId, BuildingId)> = self
             .citizens
             .iter()
-            .filter(|(_, c)| c.satiety < LUNCH_BELOW && matches!(c.activity, Activity::Working) && c.inside.is_some() && c.inside == c.work)
+            .filter(|(_, c)| matches!(c.activity, Activity::Working) && c.inside.is_some() && c.inside == c.work)
+            .filter(|(_, c)| c.satiety < LUNCH_BELOW || c.household.and_then(|h| households.get(h)).is_some_and(|h| h.groceries < 1.0))
             .map(|(id, c)| (id, c.inside.unwrap()))
             .collect();
         if hungry.is_empty() {
             return;
         }
         // Who sells a bite now, and where (by 200 m cell).
-        let mut sellers: HashMap<(i32, i32), Vec<(BuildingId, Vec2, bool)>> = HashMap::new();
+        let mut sellers: HashMap<(i32, i32), Vec<(BuildingId, Vec2, bool, bool)>> = HashMap::new();
         for (id, b) in &self.buildings {
             let Some(bz) = &b.business else { continue };
             if !b.operating() || bz.closed || !b.serves_at(hour) {
@@ -69,42 +75,63 @@ impl World {
                 continue;
             }
             let Some(p) = self.building_entrance(id) else { continue };
-            sellers.entry(((p.x / 200.0).floor() as i32, (p.y / 200.0).floor() as i32)).or_default().push((id, p, baked));
+            sellers.entry(((p.x / 200.0).floor() as i32, (p.y / 200.0).floor() as i32)).or_default().push((id, p, baked, grocer));
         }
         for (cid, work) in hungry {
             let Some(at) = self.building_entrance(work) else { continue };
             let (cx, cy) = ((at.x / 200.0).floor() as i32, (at.y / 200.0).floor() as i32);
-            let mut best: Option<(f32, BuildingId, bool)> = None;
-            for x in cx - 2..=cx + 2 {
-                for y in cy - 2..=cy + 2 {
-                    for &(id, p, baked) in sellers.get(&(x, y)).into_iter().flatten() {
-                        let d = if id == work { 0.0 } else { p.distance(at) };
-                        if d > LUNCH_REACH {
-                            continue;
+            // The nearest seller within reach (the workplace itself first)
+            // passing `ok`; `extra` metres added for grocers when a bite is wanted.
+            let pick = |want_bite: bool| -> Option<(BuildingId, bool)> {
+                let mut best: Option<(f32, BuildingId, bool)> = None;
+                for x in cx - 2..=cx + 2 {
+                    for y in cy - 2..=cy + 2 {
+                        for &(id, p, baked, grocer) in sellers.get(&(x, y)).into_iter().flatten() {
+                            if !want_bite && !grocer {
+                                continue;
+                            }
+                            let d = if id == work { 0.0 } else { p.distance(at) };
+                            if d > LUNCH_REACH {
+                                continue;
+                            }
+                            // A bite beats a grocer's sandwich at up to 150 m further.
+                            let bite = want_bite && baked;
+                            let score = d + if want_bite && !bite { 150.0 } else { 0.0 };
+                            if best.is_none_or(|b| score < b.0 || (score == b.0 && id < b.1)) {
+                                best = Some((score, id, bite));
+                            }
                         }
-                        // A bite beats a grocer's sandwich at up to 150 m further.
-                        let score = d + if baked { 0.0 } else { 150.0 };
-                        if best.is_none_or(|b| score < b.0 || (score == b.0 && id < b.1)) {
-                            best = Some((score, id, baked));
+                    }
+                }
+                best.map(|(_, id, bite)| (id, bite))
+            };
+            let before = self.citizens.get(cid).map_or(0.0, |c| c.satiety);
+            let hid = self.citizens.get(cid).and_then(|c| c.household);
+            if before < LUNCH_BELOW {
+                if let Some((shop, bite)) = pick(true) {
+                    if bite {
+                        self.buy(cid, shop, Resource::BakedGoods);
+                    } else {
+                        self.buy(cid, shop, Resource::Groceries);
+                        // One of what was bought for home, eaten there and then.
+                        if let Some(hh) = hid.and_then(|h| self.households.get_mut(h)) {
+                            if hh.groceries >= 1.0 {
+                                hh.groceries -= 1.0;
+                                let left = hh.groceries;
+                                let c = &mut self.citizens[cid];
+                                c.satiety = (c.satiety + 0.45).min(1.0);
+                                c.groceries = left;
+                            }
                         }
                     }
                 }
             }
-            let Some((_, shop, baked)) = best else { continue };
-            let before = self.citizens.get(cid).map_or(0.0, |c| c.satiety);
-            if baked {
-                self.buy(cid, shop, Resource::BakedGoods);
-            } else {
-                self.buy(cid, shop, Resource::Groceries);
-                // One of what was bought for home, eaten there and then.
-                let hid = self.citizens.get(cid).and_then(|c| c.household);
-                if let Some(hh) = hid.and_then(|h| self.households.get_mut(h)) {
-                    if hh.groceries >= 1.0 {
-                        hh.groceries -= 1.0;
-                        let left = hh.groceries;
-                        let c = &mut self.citizens[cid];
-                        c.satiety = (c.satiety + 0.45).min(1.0);
-                        c.groceries = left;
+            // The pantry at home empty: groceries from a grocer near work.
+            if hid.and_then(|h| self.households.get(h)).is_some_and(|h| h.groceries < 1.0) {
+                if let Some((shop, _)) = pick(false) {
+                    self.buy(cid, shop, Resource::Groceries);
+                    if hid.and_then(|h| self.households.get(h)).is_some_and(|h| h.groceries >= 1.0) {
+                        self.economy.market.food.today.lunch_shopping += 1;
                     }
                 }
             }

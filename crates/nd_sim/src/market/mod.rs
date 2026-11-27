@@ -121,6 +121,8 @@ pub struct FoodDay {
     pub shops_repaired: u32,
     /// [lunch] Lunch breaks that fed someone at work.
     pub lunches: u32,
+    /// [lunch] Groceries bought for an empty pantry in the lunch hour.
+    pub lunch_shopping: u32,
 }
 
 /// [r12-hunger] Today's [`FoodDay`] and yesterday's.
