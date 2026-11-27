@@ -6,7 +6,7 @@ use super::*;
 impl World {
     /// Units free for a call, per unit kind (`u.kind as usize`): in
     /// the station with a crew to spare, on patrol or standby, or driving home.
-    pub(super) fn free_units(&self) -> [usize; 3] {
+    pub(in crate::world) fn free_units(&self) -> [usize; 3] {
         let out = self.units_out();
         let mut n = [0; 3];
         for u in self.services.units.values().filter(|u| self.unit_available(u, &out)) {
@@ -63,19 +63,25 @@ impl World {
             .collect();
         queue.sort_by_key(|q| (q.0, q.1, q.2));
         let mut free = self.free_units();
+        // [r18-eboats] Emergency boats ready, too.
+        let mut boats = self.free_boats();
         let mut queued = [0u32; 3];
         for (prio, reported, id, kind) in queue {
             let k = kind.slot();
             let first = self.services.incident(id).and_then(|i| i.dispatch_at) == Some(tick);
             // A call no free unit could reach is retried every five minutes.
             let retry = first || tick % 5 == 0 || !self.services.route_failed.contains_key(&id);
-            if (free[k] > 0 || first || !self.city_has(kind)) && retry {
+            if (free[k] > 0 || boats[k] > 0 || first || !self.city_has(kind)) && retry {
                 if self.try_dispatch(id) {
                     self.services.route_failed.remove(&id);
                     free = self.free_units();
+                    boats = self.free_boats();
                     continue;
                 }
-                if free[k] > 0 {
+                // [r18-eboats] A boat burning out on the water: no road
+                // for the next town's units either; it burns.
+                let afloat = self.services.incident(id).is_some_and(|i| self.afloat_out(i));
+                if free[k] > 0 && !afloat {
                     // Free units, but no road from any of them: a crash on
                     // the highway beyond the city's streets, a cut-off block.
                     // The next town's (or the highway patrol's) units take it.
@@ -237,7 +243,17 @@ impl World {
             }
             return false;
         }
-        let Some(to) = self.incident_access(id) else { return false };
+        // [r18-eboats] A boat burning out on the water: a fireboat or nobody.
+        if self.afloat_out(&inc) {
+            return self.dispatch_by_water(id, None);
+        }
+        let to = self.incident_access(id);
+        // [r18-eboats] By water when a boat would beat the road (or the car
+        // ferry) there.
+        if self.dispatch_by_water(id, to) {
+            return true;
+        }
+        let Some(to) = to else { return false };
         let uk = inc.kind.unit();
         let out = self.units_out();
         let mut free: Vec<(f32, UnitId)> = self
@@ -298,6 +314,7 @@ impl World {
         i.stage = Stage::Dispatched;
         i.dispatched = Some(tick);
         i.outside = true;
+        i.via = Via::Outside;
         i.fee = fee;
         i.arrive_at = Some(tick + travel);
         i.unit_name = Some(if mutual { format!("{} from the next town (mutual aid)", uk.label()) } else { format!("{} from out of town", uk.label()) });
@@ -348,6 +365,7 @@ impl World {
         let (kind, bid, dispatcher) = {
             let i = self.services.incident_mut(id).expect("the incident being dispatched");
             i.stage = Stage::Dispatched;
+            i.via = if crossing.is_some() { Via::Ferry } else { Via::Road };
             i.dispatched = Some(tick);
             i.unit = Some(uid);
             i.unit_name = Some(format!("{call} {number}, {sname}"));

@@ -3,7 +3,7 @@
 //! the outline, its title, what it is doing, its speed and heading.
 
 use bevy::prelude::*;
-use nd_sim::boats::{BoatId, Leg, Mooring, KNOT};
+use nd_sim::boats::{BoatId, DutyPhase, Leg, Mooring, KNOT};
 use nd_sim::{Vec2 as SVec2, World};
 
 use crate::overlay::shapes::{vehicle_box, GOLD};
@@ -39,9 +39,42 @@ pub fn owner_name(w: &World, id: BoatId) -> Option<String> {
     hh.members.iter().filter_map(|m| w.citizens.get(*m)).max_by_key(|c| c.age).map(|c| c.name.clone())
 }
 
-/// "Sea Breeze  ·  runabout".
+/// "Sea Breeze  ·  runabout"; [r18-eboats] "Fireboat 1  ·  Harbour Fire
+/// Station".
 pub fn title(w: &World, id: BoatId) -> String {
-    w.boats.boats.get(id).map_or_else(|| "a boat".into(), |b| format!("{}  ·  {}", b.name, b.kind.label()))
+    let Some(b) = w.boats.boats.get(id) else { return "a boat".into() };
+    if b.mooring == Mooring::Station {
+        return format!("{}  ·  {}", b.name, w.buildings.get(b.dock).map_or_else(|| b.kind.label().to_string(), |x| x.name.clone()));
+    }
+    format!("{}  ·  {}", b.name, b.kind.label())
+}
+
+/// [r18-eboats] An emergency boat's call: what and where, as the
+/// Emergencies window names it.
+pub fn duty_call(w: &World, id: BoatId) -> Option<String> {
+    let d = w.boats.boats.get(id)?.duty.as_ref()?;
+    let i = w.services.incident(d.incident)?;
+    Some(format!("{} at {}", i.title(), i.place))
+}
+
+/// [r18-eboats] "ETA 09:41 (in 6 min)", or "on scene since 09:41".
+pub fn duty_eta(w: &World, id: BoatId) -> Option<String> {
+    let d = w.boats.boats.get(id)?.duty.as_ref()?;
+    let now = w.clock.tick;
+    let hhmm = |t: u64| {
+        let m = t % nd_sim::clock::MINUTES_PER_DAY;
+        format!("{:02}:{:02}", m / 60, m % 60)
+    };
+    Some(match d.phase {
+        DutyPhase::Sailing | DutyPhase::Ashore if d.eta > now => format!("ETA {} (in {} min)", hhmm(d.eta), d.eta - now),
+        DutyPhase::Sailing | DutyPhase::Ashore => format!("ETA {} (running {} min late)", hhmm(d.eta), now - d.eta),
+        DutyPhase::OnScene | DutyPhase::Fighting => match w.services.incident(d.incident).and_then(|i| i.arrived) {
+            Some(a) => format!("on scene since {}, {} min after the call", hhmm(a), a.saturating_sub(w.services.incident(d.incident).and_then(|i| i.reported).unwrap_or(a))),
+            None => "on scene".into(),
+        },
+        DutyPhase::Rejoining => format!("crew back aboard by {}", hhmm(d.until)),
+        DutyPhase::Returning => "heading back to its berth".into(),
+    })
 }
 
 /// Where it is kept, in words.
@@ -51,12 +84,39 @@ pub fn home_berth(w: &World, id: BoatId) -> String {
     match b.mooring {
         Mooring::Marina => format!("berth {} at {place}", b.slot + 1),
         Mooring::Home => format!("its owner's own dock at {place}"),
+        Mooring::Station => match b.port.and_then(|p| w.buildings.get(p)) {
+            Some(d) => format!("{place}'s berth at {}", d.name),
+            None => format!("{place}'s own jetty"),
+        },
     }
 }
 
 /// What it is doing, in a few words.
 pub fn doing(w: &World, id: BoatId) -> String {
     let Some(b) = w.boats.boats.get(id) else { return String::new() };
+    // [r18-eboats] An emergency boat: on a call, or ready.
+    if b.mooring == Mooring::Station {
+        let Some(d) = &b.duty else {
+            return match &b.trip {
+                Some(_) => "heading back to its berth".into(),
+                None if w.crewed_units(b.dock) > 0 => "at its berth, crewed and ready".into(),
+                None => "at its berth, no crew on duty".into(),
+            };
+        };
+        let call = duty_call(w, id).unwrap_or_else(|| "a call".into());
+        return match d.phase {
+            DutyPhase::Sailing if d.support => format!("lights on, to help at {call}"),
+            DutyPhase::Sailing => format!("lights on, to {call}: landing at {}", d.landing.name),
+            DutyPhase::Ashore => format!("tied up at {}, the crew on their way to {call}", d.landing.name),
+            DutyPhase::OnScene if b.kind == nd_sim::boats::BoatKind::Fireboat => format!("its crew ashore fighting {call} with a portable pump"),
+            DutyPhase::OnScene => format!("its crew at {call}"),
+            DutyPhase::Fighting => format!("monitors on {call}, from the water"),
+            DutyPhase::Rejoining if d.patient.is_some() => "the crew carrying the patient down to the boat".into(),
+            DutyPhase::Rejoining => format!("the crew walking back to the boat at {}", d.landing.name),
+            DutyPhase::Returning if d.patient.is_some() => "patient aboard, heading for the hospital".into(),
+            DutyPhase::Returning => "done, heading back to its berth".into(),
+        };
+    }
     match &b.trip {
         None => {
             if b.last_home / 1440 == w.clock.day() && b.last_home > 0 {

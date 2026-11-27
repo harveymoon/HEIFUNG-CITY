@@ -264,6 +264,57 @@ pub struct Incident {
     /// a homicide arrest is likelier.
     #[serde(default)]
     pub known_suspect: bool,
+    /// [r18-eboats] How help went out: by road, across on a car ferry, by
+    /// boat, by air, or from out of town.
+    #[serde(default)]
+    pub via: Via,
+    /// [r18-eboats] The emergency boat on it (its own call, or a fireboat
+    /// helping at a waterfront fire).
+    #[serde(default)]
+    pub boat: Option<crate::boats::BoatId>,
+    /// [r18-eboats] A fire aboard one of the residents' boats (`building`
+    /// is where it is kept, `pos` where it burns).
+    #[serde(default)]
+    pub afloat: Option<crate::boats::BoatId>,
+}
+
+/// [r18-eboats] The way help went out to a call.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Via {
+    #[default]
+    Road,
+    /// Across on a car ferry (`World::unit_ferry_route`).
+    Ferry,
+    /// An emergency boat.
+    Boat,
+    /// An air ambulance.
+    Air,
+    /// A unit from the next town.
+    Outside,
+}
+
+impl Via {
+    pub const ALL: [Via; 5] = [Via::Road, Via::Ferry, Via::Boat, Via::Air, Via::Outside];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Via::Road => "road",
+            Via::Ferry => "car_ferry",
+            Via::Boat => "boat",
+            Via::Air => "air",
+            Via::Outside => "out_of_town",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Via::Road => "by road",
+            Via::Ferry => "by car ferry",
+            Via::Boat => "by boat",
+            Via::Air => "by air",
+            Via::Outside => "from the next town",
+        }
+    }
 }
 
 impl Incident {

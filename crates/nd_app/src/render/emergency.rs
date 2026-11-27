@@ -62,6 +62,8 @@ const ROOF: f32 = 2.8;
 pub(super) struct EmergencyState {
     units: HashMap<UnitId, [Entity; 3]>,
     fires: HashMap<BuildingId, [Entity; 3]>,
+    /// [r18-eboats] Fires aboard boats.
+    boat_fires: HashMap<nd_sim::boats::BoatId, [Entity; 3]>,
     rigs: HashMap<UnitId, Rig>,
     rubble: HashMap<LotId, Entity>,
 }
@@ -297,6 +299,11 @@ pub(super) fn sync_emergency(
         for (_, e) in es.rubble.drain() {
             commands.entity(e).despawn();
         }
+        for (_, ents) in es.boat_fires.drain() {
+            for e in ents {
+                commands.entity(e).despawn();
+            }
+        }
     }
     if s.units.is_empty() && es.units.is_empty() && es.fires.is_empty() && s.incidents.is_empty() && s.rubble.is_empty() && es.rubble.is_empty() {
         return;
@@ -443,6 +450,54 @@ pub(super) fn sync_emergency(
             tf.translation = Vec3::new(lot.center.x, height, lot.center.y);
             tf.scale = Vec3::new(s, s * 1.2, s);
             tf.rotation = Quat::from_rotation_y(-t * 0.2 + seed);
+        }
+    }
+
+    // [r18-eboats] Fires aboard the residents' boats: the flames and smoke
+    // on the boat where it lies.
+    let afloat: Vec<(nd_sim::boats::BoatId, SVec2, f32, bool, f32)> = s
+        .boat_fires()
+        .filter_map(|(bt, iid, k)| {
+            let b = w.boats.boats.get(bt)?;
+            let fought = s.incident(iid).is_some_and(|i| i.stage == nd_sim::services::Stage::OnScene);
+            Some((bt, b.pose(f).0, k, fought, b.kind.size().0))
+        })
+        .collect();
+    let out: Vec<nd_sim::boats::BoatId> = es.boat_fires.keys().copied().filter(|b| !afloat.iter().any(|a| a.0 == *b)).collect();
+    for b in out {
+        if let Some(ents) = es.boat_fires.remove(&b) {
+            for e in ents {
+                commands.entity(e).despawn();
+            }
+        }
+    }
+    for &(bt, at, intensity, fought, len) in &afloat {
+        let ents = *es.boat_fires.entry(bt).or_insert_with(|| {
+            let fl = commands.spawn((Mesh3d(a.flame.clone()), MeshMaterial3d(a.flame_mat.clone()), super::offstage(), NotShadowCaster, NotShadowReceiver, EmergencyTag)).id();
+            let sm = commands.spawn((Mesh3d(a.smoke.clone()), MeshMaterial3d(mats.overlay.clone()), super::offstage(), NotShadowCaster, NotShadowReceiver, EmergencyTag)).id();
+            let st = commands.spawn((Mesh3d(a.steam.clone()), MeshMaterial3d(mats.overlay.clone()), super::offstage(), NotShadowCaster, NotShadowReceiver, EmergencyTag)).id();
+            [fl, sm, st]
+        });
+        let size = (len * 0.55).clamp(3.0, 12.0);
+        let seed = phase_of(bt) * 10.0;
+        let flicker = 0.8 + 0.25 * (t * 9.0 + seed).sin() + 0.12 * (t * 23.0 + seed * 2.0).sin();
+        let k = intensity.clamp(0.1, 1.0);
+        let y = nd_sim::landscape::WATER_LEVEL + 1.0;
+        if let Ok((mut tf, _, _)) = q.get_mut(ents[0]) {
+            tf.translation = Vec3::new(at.x, y, at.y);
+            tf.scale = Vec3::new(size * (0.6 + 0.5 * k), size * (0.35 + 0.8 * k) * flicker, size * (0.6 + 0.5 * k));
+            tf.rotation = Quat::from_rotation_y(t * 0.3 + seed);
+        }
+        if let Ok((mut tf, _, _)) = q.get_mut(ents[1]) {
+            let s = if fought { 0.45 + 0.55 * k } else { 1.0 };
+            tf.translation = Vec3::new(at.x, y + size * 0.2, at.y);
+            tf.scale = Vec3::new(size * (0.5 + 0.6 * k), size * (0.5 + 0.8 * k), size * (0.5 + 0.6 * k)) * s;
+        }
+        if let Ok((mut tf, mut vis, _)) = q.get_mut(ents[2]) {
+            *vis = if fought { Visibility::Inherited } else { Visibility::Hidden };
+            let s = size * (0.45 + 0.7 * (1.0 - k));
+            tf.translation = Vec3::new(at.x, y, at.y);
+            tf.scale = Vec3::new(s, s * 1.2, s);
         }
     }
 
