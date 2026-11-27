@@ -23,6 +23,13 @@ pub const MISS_WALK: f32 = 180.0;
 pub const BACK_LOT_MISSES: f32 = 2.0;
 /// Car parks bought across the town in a day, at most.
 pub const BACK_LOTS_PER_DAY: usize = 4;
+/// [r19-fix4] (NR3) Buildings that may look for a back lot in a night, at
+/// most (each look scans the plots round it), whether or not they buy.
+pub const BACK_LOT_LOOKS_PER_NIGHT: usize = 16;
+/// [r19-fix4] (NR3) Alleys tried in a night, at most: each trial is a
+/// copy of the whole city and two rebuilds of its roads (`cut_alley`). A
+/// building whose alley waits keeps its misses and tries another night.
+pub const ALLEY_TRIALS_PER_NIGHT: usize = 2;
 /// A plot smaller than this makes no car park, m².
 pub const BACK_LOT_MIN_AREA: f32 = 120.0;
 /// What a business pays to pave a space.
@@ -97,11 +104,14 @@ impl World {
         let mut want: Vec<(BuildingId, f32)> = self.vehicles.market.missed_at.iter().filter(|(_, m)| **m >= BACK_LOT_MISSES).map(|(b, m)| (*b, *m)).collect();
         want.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
         let mut bought = 0;
+        // [r19-fix4] (NR3) Failed tries count too: a night once ran a trial
+        // alley (a copy of the city) for every building wanting one.
+        let mut budget = BackLotBudget { looks: BACK_LOT_LOOKS_PER_NIGHT, alleys: ALLEY_TRIALS_PER_NIGHT };
         for (bid, _) in want {
-            if bought >= BACK_LOTS_PER_DAY {
+            if bought >= BACK_LOTS_PER_DAY || budget.looks == 0 {
                 break;
             }
-            if self.buy_back_lot(bid).is_some() {
+            if self.buy_back_lot_within(bid, &mut budget).is_some() {
                 bought += 1;
             }
         }
@@ -175,9 +185,16 @@ impl World {
     /// rest, as for any plot it buys); a landlord's from out of town. When
     /// the plot has no street, an alley is cut to it (`cut_alley`).
     pub fn buy_back_lot(&mut self, bid: BuildingId) -> Option<BuildingId> {
+        self.buy_back_lot_within(bid, &mut BackLotBudget { looks: usize::MAX, alleys: usize::MAX })
+    }
+
+    /// [r19-fix4] (NR3) [`World::buy_back_lot`] within the night's
+    /// `budget` of looks and alley trials.
+    fn buy_back_lot_within(&mut self, bid: BuildingId, budget: &mut BackLotBudget) -> Option<BuildingId> {
         if !self.may_buy_back_lot(bid) {
             return None;
         }
+        budget.looks = budget.looks.saturating_sub(1);
         let mut lot_id = self.back_lot_for(bid)?;
         if crate::parking_layout::surface_capacity(&self.lots[lot_id]) < 4 {
             return None;
@@ -192,6 +209,12 @@ impl World {
         // re-cut along it), then the car park on what the plot became.
         let landlocked = self.lots[lot_id].landlocked;
         if landlocked {
+            // [r19-fix4] (NR3) No trials left tonight: another night (the
+            // misses kept).
+            if budget.alleys == 0 {
+                return None;
+            }
+            budget.alleys -= 1;
             let at = self.lots[lot_id].center;
             if !self.cut_alley(bid, lot_id) || !self.buildings.contains_key(bid) {
                 // Not again tomorrow (each try is a trial rebuild): the
@@ -495,6 +518,14 @@ impl World {
         }
         built && self.buildings.contains_key(owner)
     }
+}
+
+/// [r19-fix4] (NR3) What a night's back-lot buying may still spend:
+/// buildings that may look for a plot, and alley trials.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct BackLotBudget {
+    pub looks: usize,
+    pub alleys: usize,
 }
 
 /// [r18-parking] Parking demand in a line, for the Demand window and the
