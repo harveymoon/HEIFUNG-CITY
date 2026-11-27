@@ -10,6 +10,9 @@ use super::{hint, section, WARN};
 const SAND: egui::Color32 = egui::Color32::from_rgb(240, 210, 140);
 const SEA: egui::Color32 = egui::Color32::from_rgb(110, 200, 240);
 
+/// [r19-beach] (BF2) The one rule for when a public beach opens.
+pub const BEACH_RULE: &str = "The city lays a public beach out itself, on the hour after the paint is built: no building site, and every beach the same.";
+
 /// The WATERFRONT / PUBLIC BEACH section of a building's inspector.
 pub fn lines(ui: &mut egui::Ui, w: &World, id: BuildingId) {
     let Some(b) = w.buildings.get(id) else { return };
@@ -31,7 +34,14 @@ pub fn lines(ui: &mut egui::Ui, w: &World, id: BuildingId) {
             }
         }
         hint(ui, &format!("today: {} bather-hours, {} at most at once · yesterday: {}", s.visits_today, s.peak_today, s.visits_yesterday));
+        hint(ui, BEACH_RULE);
         return;
+    }
+    // [r19-beach] (BF2) A building standing (or going up) on ground since
+    // painted as public beach: it stays until it is pulled down.
+    if lot.shore.beach && b.land_use != nd_sim::LandUse::Park {
+        section(ui, "ON A PUBLIC BEACH");
+        hint(ui, "This ground is painted as public beach, but a building stood or was going up here first: it stays until it is bulldozed, then the city lays the sand out.");
     }
     if lot.shore.is_waterfront() {
         section(ui, "WATERFRONT");

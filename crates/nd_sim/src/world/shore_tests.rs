@@ -503,3 +503,30 @@ fn a_sliver_between_two_beaches_may_be_a_beach() {
     w3.paint_parcels_with(&sides[..1], Some(LandUse::Park), Some(crate::shore::BEACH_SUBZONE), None);
     assert!(w3.beach_refusal(mid).is_some(), "one beach beside it is not enough");
 }
+
+/// [r19-beach] (BF2, Harvey 2026-11-26) One rule for every public beach:
+/// the city lays it out on the hour, street front or not, with no building
+/// site (a beach on a street used to wait for the develop round and go up
+/// as a site while the one behind it opened at once). [BF3] So every beach
+/// lot has its park building, and a click on the sand picks it.
+#[test]
+fn every_beach_is_laid_out_on_the_hour_with_no_building_site() {
+    let (mut w, p, inland, along, _) = coast_town(7, SHORE_GAP, true);
+    let ids: Vec<usize> = w.parcels.parcels.iter().enumerate().filter(|(_, q)| seaside(p, inland, along, q.center) && q.water_frontage >= LotShore::MIN_FRONTAGE).map(|(i, _)| i).collect();
+    w.paint_parcels_with(&ids, Some(LandUse::Park), Some(crate::shore::BEACH_SUBZONE), None);
+    w.implement();
+    let beach: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.shore.beach).map(|(id, _)| id).collect();
+    assert!(beach.iter().any(|l| !w.lots[*l].landlocked), "beaches on the street");
+    w.hourly_shore();
+    for l in &beach {
+        let b = w.lots[*l].building.expect("every beach lot laid out on the hour");
+        assert!(w.buildings[b].operating() && w.buildings[b].construction.is_none(), "open at once, no site");
+        assert!(w.beach_on(*l).is_some(), "and part of a beach");
+    }
+    // The develop round never starts a site on one.
+    let mut minds = IdleMind;
+    for _ in 0..600 {
+        w.tick(&mut minds);
+    }
+    assert!(w.buildings.values().filter(|b| w.lots.get(b.lot).is_some_and(|l| l.shore.beach)).all(|b| b.construction.is_none()));
+}

@@ -271,12 +271,16 @@ impl World {
     /// The beaches as they stand: one per park building on a beach lot
     /// (named when it first opens as one); gone ones dropped.
     fn refresh_beach_list(&mut self) {
-        // A beach behind other ground (reached, if at all, through a park)
-        // is never developed like a lot on a street: the city lays it out.
+        // A beach is never developed like a lot: the city lays it out, on
+        // the hour after it is painted. [r19-beach] (BF2) Every beach, not
+        // only one behind other ground: a beach on a street waited for the
+        // develop round's draw and then went up as a building site, while
+        // the one beside it opened at once (Harvey, "some public beaches
+        // are constructing and others just immediately show umbrellas").
         let bare: Vec<LotId> = self
             .lots
             .iter()
-            .filter(|(id, l)| l.shore.beach && l.land_use == LandUse::Park && l.landlocked && self.lot_free_for(*id, SiteRule::ANY))
+            .filter(|(id, l)| l.shore.beach && l.land_use == LandUse::Park && self.lot_free_for(*id, SiteRule::ANY))
             .map(|(id, _)| id)
             .collect();
         for lot in bare {

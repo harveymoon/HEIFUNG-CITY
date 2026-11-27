@@ -1129,4 +1129,4 @@ mod tests {
 }
 
 /// [waterfront] What a public beach is, for the Build window.
-pub const BEACH_NOTE: &str = "Public beach: paint it on parcels that run down to the water. People walk to it from a street or path it fronts, or through a park next to it (without one it stays empty: no access). Warm, dry afternoons fill it; cold, rain and night empty it, and Arctic beaches stay deserted. Fouled water from dirty industry closes it. Open beaches lift land value and mood nearby, draw tourists and bring beach bars.";
+pub const BEACH_NOTE: &str = "Public beach: paint it on parcels that run down to the water (a sliver between two beaches too). The city lays it out on the hour after it is built: no building site. People walk to it from a street or path it fronts, or through a park next to it (without one it stays empty: no access). Warm, dry afternoons fill it; cold, rain and night empty it, and Arctic beaches stay deserted. Fouled water from dirty industry closes it. Open beaches lift land value and mood nearby, draw tourists and bring beach bars.";
