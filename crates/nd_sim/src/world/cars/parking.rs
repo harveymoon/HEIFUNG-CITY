@@ -100,6 +100,24 @@ impl World {
         Some(self.kerb_spot(k))
     }
 
+    /// [r18-parking] Nowhere legal near `target` (where the driver is
+    /// going): a banned slot within a kerb's walk of it, a legal one within
+    /// twice that, a squeeze place within [`NEAR_TARGET`]; only then
+    /// [`overflow_spot`] round `pos`, where the car is.
+    pub(in crate::world) fn overflow_spot_near(&self, target: Vec2, pos: Vec2) -> Option<ParkSpot> {
+        let k = self
+            .free_illegal_slots_near(target, KERB_WALK, 1)
+            .into_iter()
+            .next()
+            .or_else(|| self.free_kerbs_near(target, KERB_WALK * 2.0, 1).into_iter().next())
+            .or_else(|| self.free_squeeze_near(target, NEAR_TARGET));
+        match k {
+            Some(k) if k.slot >= SQUEEZE_SLOT => Some(ParkSpot { kind: ParkKind::Overflow, segment: Some(k.segment), side: k.side, slot: k.slot, pos: k.pos, heading: k.heading, since: self.clock.tick, ..Default::default() }),
+            Some(k) => Some(self.kerb_spot(k)),
+            None => self.overflow_spot(pos),
+        }
+    }
+
     /// The best place to leave a car near `p` with nobody to pay: the
     /// owner's home if `home` has room, a kerb slot, else the street.
     pub(in crate::world) fn place_near(&self, p: Vec2, home: Option<BuildingId>) -> Option<ParkSpot> {

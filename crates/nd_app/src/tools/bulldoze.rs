@@ -53,7 +53,8 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _selection:
     tools.hover_city_building = hover.and_then(|p| {
         let w = &sim.world;
         let l = w.lots.values().find(|l| l.contains(p))?;
-        l.building.filter(|&b| w.is_city_building(b) && w.buildings.get(b).is_some_and(|b| b.rail.is_none()))
+        // [r19-port] Stations and yards too (F17).
+        l.building.filter(|&b| w.is_city_building(b))
     });
     if tools.hover_city_building.is_some() {
         tools.hover_gesture = None;

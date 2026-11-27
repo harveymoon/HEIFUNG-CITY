@@ -222,9 +222,12 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // Container stacks in rows.
     let colors = &pal.container_colors;
+    // [r19-port] (Harvey F13: "enlarge these ports a little so that it can
+    // handle at least 60 containers") With real boxes the rows run on past
+    // the shed (they stand behind it), so the stacks hold at least 60.
     for row in 0..3 {
         let v = lo.y + d * (0.42 + row as f32 * 0.12);
-        let mut u = lo.x + w * 0.42;
+        let mut u = if c.real_boxes { lo.x + 8.0 } else { lo.x + w * 0.42 };
         while u < hi.x - 8.0 {
             if c.real_boxes {
                 // [K34] The port's real boxes, three high.

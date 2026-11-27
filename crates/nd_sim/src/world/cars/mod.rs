@@ -54,6 +54,16 @@ pub(super) const LEAVE_CAR_COST: f32 = 20.0;
 /// it (and back to it, to fetch it home): on foot a car 760 m off was a
 /// 135-minute walk.
 pub(super) const RIDE_TO_CAR_OVER: f32 = 150.0;
+/// [r18-parking] Leaving one's own car where it stands, away from home, on
+/// the way home: the next trip out starts from a car not there. Weighs more
+/// than [`LEAVE_CAR_COST`] (any other trip): on Harvey's day-81 save 476 of
+/// the cars stranded over a day had been parked near where the driver went,
+/// and then not driven back.
+pub(super) const LEAVE_CAR_HOME_COST: f32 = 45.0;
+/// [r18-parking] A driver with nowhere legal to park leaves the car within
+/// this of where they are going (a corner squeeze place) before anywhere
+/// near where the circling left it.
+pub(super) const NEAR_TARGET: f32 = 250.0;
 /// No kerb parking this close to either end of a street (the junction).
 const KERB_MARGIN: f32 = 12.0;
 /// [services] Seconds a vehicle with no road off the map waits at the kerb

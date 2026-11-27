@@ -29,12 +29,15 @@ impl World {
     /// parcel wins (a later zone or stroke of anything else clears it).
     pub(super) fn parcel_beaches(&self, plan: &Plan) -> Vec<bool> {
         let mut out = vec![false; self.parcels.len()];
+        // [r19-beach] (BF1) Painted beach, whatever its frontage.
+        let mut painted = vec![false; self.parcels.len()];
         for g in plan.gestures.values() {
             match g {
                 Gesture::Zone { polygon, .. } => {
                     if polygon.len() >= 3 && !crate::geom::self_intersects(polygon) {
                         for i in self.parcels.in_polygon(polygon) {
                             out[i] = false;
+                            painted[i] = false;
                         }
                     }
                 }
@@ -43,13 +46,40 @@ impl World {
                     for k in parcels {
                         if let Some(i) = self.parcels.find(k) {
                             out[i] = beach && self.parcels.parcels[i].water_frontage >= crate::zoning::LotShore::MIN_FRONTAGE;
+                            painted[i] = beach;
                         }
                     }
                 }
                 Gesture::Road { .. } | Gesture::Roundabout { .. } => {}
             }
         }
+        // [r19-beach] (BF1) A scrap of ground between two beaches (a corner
+        // sliver the parcel cut left with little or no frontage) is sand
+        // too: a private sliver splitting one beach in two made no sense.
+        let bridged: Vec<usize> = (0..out.len()).filter(|&i| painted[i] && !out[i] && self.beach_bridges(i, &|j| out[j])).collect();
+        for i in bridged {
+            out[i] = true;
+        }
         out
+    }
+
+    /// [r19-beach] (BF1) Does parcel `i` share a side (2 m or more) with at
+    /// least two parcels that are beaches (`is_beach`)? Then it may be a
+    /// beach though it hardly reaches the water itself.
+    pub(super) fn beach_bridges(&self, i: usize, is_beach: &dyn Fn(usize) -> bool) -> bool {
+        let Some(p) = self.parcels.parcels.get(i) else { return false };
+        let (lo, hi) = crate::geom::bounds(&p.polygon);
+        let reach = (hi - lo).length() * 0.5 + 4.0;
+        let mut n = 0;
+        for j in self.parcels.in_circle(p.center, reach) {
+            if j != i && is_beach(j) && shore::touching(&p.polygon, &self.parcels.parcels[j].polygon) {
+                n += 1;
+                if n >= 2 {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Parcels the effective plan (with the active project) paints as beach,
@@ -65,7 +95,15 @@ impl World {
             return Some(why);
         }
         if p.water_frontage < crate::zoning::LotShore::MIN_FRONTAGE {
-            return Some("a beach must run down to the water");
+            // [r19-beach] (BF1) Unless it lies between two beaches (the
+            // plan is read only beside two parcels on the water).
+            let wet = |j: usize| self.parcels.parcels[j].water_frontage > 0.0;
+            if !self.beach_bridges(i, &wet) || !{
+                let beaches = self.planned_beaches();
+                self.beach_bridges(i, &|j| beaches.get(j).copied().unwrap_or(false))
+            } {
+                return Some("a beach must run down to the water (or lie between two beaches)");
+            }
         }
         None
     }
@@ -76,10 +114,15 @@ impl World {
         let water = self.water_mask();
         let beaches = self.parcel_beaches(&self.master);
         let mut beach_lots: std::collections::HashSet<LotId> = Default::default();
+        // [r19-beach] (BF1) Lots of slivers between beaches, short of frontage.
+        let mut bridging: std::collections::HashSet<LotId> = Default::default();
         for (i, p) in self.parcels.parcels.iter().enumerate() {
             if beaches.get(i).copied().unwrap_or(false) {
                 if let Some(l) = p.lot {
                     beach_lots.insert(l);
+                    if p.water_frontage < crate::zoning::LotShore::MIN_FRONTAGE {
+                        bridging.insert(l);
+                    }
                 }
             }
         }
@@ -87,7 +130,7 @@ impl World {
             let (frontage, seaward) = if water.is_empty() { (0.0, Vec2::ZERO) } else { water.shoreline(&l.polygon) };
             l.shore.frontage = frontage;
             l.shore.seaward = seaward;
-            l.shore.beach = l.land_use == LandUse::Park && beach_lots.contains(&id) && l.shore.is_waterfront();
+            l.shore.beach = l.land_use == LandUse::Park && beach_lots.contains(&id) && (l.shore.is_waterfront() || bridging.contains(&id));
         }
     }
 
@@ -228,20 +271,38 @@ impl World {
     /// The beaches as they stand: one per park building on a beach lot
     /// (named when it first opens as one); gone ones dropped.
     fn refresh_beach_list(&mut self) {
-        // A beach behind other ground (reached, if at all, through a park)
-        // is never developed like a lot on a street: the city lays it out.
+        // A beach is never developed like a lot: the city builds it, on the
+        // hour after it is painted. [r19-beach] (BF2, Harvey 2026-11-27:
+        // "buildings we want also need to take time to build") Every beach
+        // goes up as a building site: one on a street as a park's lead site
+        // (a builder, its crew, deliveries: `build_on_named`), one behind
+        // other ground as a park's share laid out by its own crew
+        // (`step_park_followers`), keeping pace with the lead site of its
+        // beach if it has one. Before, a beach on a street waited for the
+        // develop round's draw and went up as a site while the one beside
+        // it, behind the street, opened at once (Harvey, "some public
+        // beaches are constructing and others just immediately show
+        // umbrellas").
         let bare: Vec<LotId> = self
             .lots
             .iter()
-            .filter(|(id, l)| l.shore.beach && l.land_use == LandUse::Park && l.landlocked && self.lot_free_for(*id, SiteRule::ANY))
+            .filter(|(id, l)| l.shore.beach && l.land_use == LandUse::Park && self.lot_free_for(*id, SiteRule::ANY))
             .map(|(id, _)| id)
             .collect();
         for lot in bare {
             let c = self.lots[lot].center;
             let seed = (c.x.round() as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (c.y.round() as i64 as u64) ^ 0xBEAC_4000;
             let tier = Tier::for_land_value(self.land_value.at(c));
+            if self.site_clear(lot, SiteRule::STREET) && self.build_on_named(lot, None, Some(shore::beach_name(seed))).is_some() {
+                continue;
+            }
             let value = self.lot_value(lot);
-            let b = Building::new(lot, LandUse::Park, 0, tier, seed, shore::beach_name(seed), self.clock.tick, value);
+            let mut b = Building::new(lot, LandUse::Park, 0, tier, seed, shore::beach_name(seed), self.clock.tick, value);
+            let mut site = Construction::new(self.park_build_days(lot, tier));
+            site.follows_park = true;
+            site.deliveries = Construction::DELIVERIES;
+            b.construction = Some(site);
+            b.recompute_capacity();
             let id = self.buildings.insert(b);
             self.lots[lot].building = Some(id);
             self.events.push(SimEvent::BuildingBuilt(id));
