@@ -107,10 +107,12 @@ fn a_rider_locks_up_at_the_shop_and_rides_home_from_there() {
     // From the shop the bike is to hand; from home it is not.
     let at_shop = w.building_entrance(shop).unwrap();
     assert!(w.bike_here(id, at_shop) && w.bike_waiting_here(id, at_shop));
+    // Further than a short walk back to it (the town is small: from a
+    // point 400 m off), it is not to hand.
     w.citizens[id].inside = None;
     w.citizens[id].activity = Activity::Idle;
-    w.citizens[id].pos = w.building_entrance(home).unwrap();
-    assert!(!w.bike_here(id, w.citizens[id].pos), "the bike is at the shop, not at home");
+    w.citizens[id].pos = rack.pos + Vec2::new(0.0, 400.0);
+    assert!(!w.bike_here(id, w.citizens[id].pos), "the bike is at the shop, not here");
     // Back at the shop, the ride home takes it from the rack and leaves it home.
     w.citizens[id].pos = at_shop;
     w.citizens[id].inside = Some(shop);

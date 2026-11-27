@@ -118,6 +118,9 @@ impl World {
         crate::prof!("step_passengers", self.step_passengers());
         // [bike-parking] Bikes taken from their racks and locked up again.
         crate::prof!("step_bikes", self.step_bikes());
+        // [r19-staff] A driver taken off work by a later step this tick
+        // leaves the lorry now, not next tick.
+        self.drop_drivers_off_work();
         // [social] Who gets talking, and friends calling round.
         crate::prof!("step_social", self.step_social());
         // [concerns] Happiness on the hour and at midnight.
