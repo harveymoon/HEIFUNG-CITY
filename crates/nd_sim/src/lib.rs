@@ -78,6 +78,7 @@ pub mod park;
 pub mod parks;
 pub mod parking_layout;
 pub mod pedestrians;
+pub mod rider_pose;
 pub mod pillars;
 /// [r5-layered] Life under the raised roads: bays, markets, camps.
 pub mod undercroft;

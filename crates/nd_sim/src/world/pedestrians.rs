@@ -48,6 +48,17 @@ const SIREN_HURRY: f32 = 2.5;
 /// gap in the traffic gives up and goes round by a crossing.
 const JAY_GIVE_UP: u64 = 5;
 
+/// [r18-motion] A rider as it was at the start of the tick (`Feet::bikes`).
+#[derive(Clone, Copy)]
+pub(super) struct BikeSnap {
+    pub id: CitizenId,
+    pub level: f32,
+    pub place: u16,
+    pub pos: Vec2,
+    /// The way it rode last tick (zero waiting at a stop).
+    pub moved: Vec2,
+}
+
 /// Scratch for one tick of walking.
 pub(super) struct Feet {
     /// Walkers by grid cell of where they stand now.
@@ -59,7 +70,17 @@ pub(super) struct Feet {
     /// [r18-bikes] With the height each rides at (`World::rider_level`)
     /// and its place in a queue at a stop (0: none; 1 waiting at the stop
     /// itself, n+1 behind the nth).
-    pub(super) bikes: HashMap<(i32, i32), Vec<(CitizenId, f32, u16)>>,
+    /// [r18-motion] And where it stood at the start of the tick and how far
+    /// it rode the tick before (`BikeSnap`), for the gap to be kept to
+    /// where the rider ahead will be, whichever of the two moves first.
+    pub(super) bikes: HashMap<(i32, i32), Vec<BikeSnap>>,
+    /// [r18-motion] Riders who have ridden this tick already.
+    pub(super) ridden: std::collections::HashSet<CitizenId>,
+    /// [r18-motion] Riders put off this tick until the rider ahead has
+    /// ridden (rider, the one ahead), and whether a rider may still be put
+    /// off (the last pass rides everyone).
+    pub(super) deferred: Vec<(CitizenId, CitizenId)>,
+    pub(super) may_defer: bool,
     /// Walkers already waiting at each end of each crossing this tick.
     queue: HashMap<(u32, u32), u32>,
     /// Crossings someone is on, stepping onto, or waiting at (a zebra).
@@ -99,6 +120,38 @@ fn walking(c: &Citizen) -> bool {
 }
 
 impl World {
+    /// [r18-motion] The riders put off until the one ahead had ridden
+    /// (`Feet::deferred`), front of each column first; a second pass for
+    /// those put off again, then everyone left rides as things stand.
+    pub(super) fn ride_deferred(&mut self, feet: &mut Feet) {
+        let mut pass = 0;
+        while !feet.deferred.is_empty() {
+            let mut list = std::mem::take(&mut feet.deferred);
+            let lead: HashMap<CitizenId, CitizenId> = list.iter().copied().collect();
+            let depth = |mut id: CitizenId| {
+                let mut d = 0usize;
+                while let Some(&l) = lead.get(&id) {
+                    d += 1;
+                    id = l;
+                    if d > lead.len() {
+                        break;
+                    }
+                }
+                d
+            };
+            list.sort_by_key(|&(id, _)| (depth(id), id));
+            feet.may_defer = pass < 2;
+            for (id, _) in list {
+                let riding = self.citizens.get(id).is_some_and(|c| c.mode == TravelMode::Bike && matches!(c.activity, Activity::Traveling { .. }));
+                if riding && self.step_rider(id, feet) {
+                    self.arrive(id);
+                }
+            }
+            pass += 1;
+        }
+        feet.may_defer = true;
+    }
+
     /// Before the walkers move: the day's counts, crossings matched to the
     /// lane network, last tick's conflicts, and the spatial grid.
     pub(super) fn feet_begin(&mut self) -> Feet {
@@ -115,8 +168,9 @@ impl World {
         }
         self.refresh_crossings();
         self.handle_ped_conflicts();
+        self.peds.held_by.clear();
         let mut grid: HashMap<(i32, i32), Vec<CitizenId>> = HashMap::new();
-        let mut bikes: HashMap<(i32, i32), Vec<(CitizenId, f32, u16)>> = HashMap::new();
+        let mut bikes: HashMap<(i32, i32), Vec<BikeSnap>> = HashMap::new();
         for (id, c) in self.citizens.iter() {
             if walking(c) {
                 grid.entry(cell(c.pos)).or_default().push(id);
@@ -131,7 +185,8 @@ impl World {
                     None if r.queue > 0 => r.queue + 1,
                     None => 0,
                 });
-                bikes.entry(bike_cell(c.pos)).or_default().push((id, self.rider_level(c), queue));
+                let moved = if queue == 1 { Vec2::ZERO } else { c.pos - c.prev_pos };
+                bikes.entry(bike_cell(c.pos)).or_default().push(BikeSnap { id, level: self.rider_level(c), place: queue, pos: c.pos, moved });
             }
         }
         let calls = self.traffic.net.intersections.iter().map(|i| vec![false; i.approaches]).collect();
@@ -145,7 +200,7 @@ impl World {
             self.peds.uses.clear();
             self.peds.uses_key = self.walk.version;
         }
-        Feet { grid, riders_waiting: 0, bikes, queue: HashMap::new(), occupied: Vec::new(), calls, waiting: 0, presses: Vec::new() }
+        Feet { grid, riders_waiting: 0, bikes, ridden: Default::default(), deferred: Vec::new(), may_defer: true, queue: HashMap::new(), occupied: Vec::new(), calls, waiting: 0, presses: Vec::new() }
     }
 
     /// After the walkers moved: the crossings in use become stop points for

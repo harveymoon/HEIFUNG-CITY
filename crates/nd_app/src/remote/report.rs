@@ -756,6 +756,21 @@ fn land(w: &World) -> Value {
 /// (without the per-plant hours) `status.power`: supply, demand, imports
 /// and exports, the batteries, and a row per plant and battery with its
 /// output, cost per MWh, CO2, smog and noise (`World::plant_rows`).
+/// [r18-power] The Power map layer's numbers: the shortfall now, who has
+/// power, the worst hour of the last day and who it cut, the coming peak,
+/// and the plant kinds this map has ground for.
+pub fn power_map_json(w: &World) -> Value {
+    let m = w.power_map();
+    json!({
+        "short_mw": round(m.short_mw), "delivered_mw": round(m.delivered_mw), "buildings": { "full": m.full, "cut_back": m.cut, "dark": m.dark, "food_chain_without_full_power": m.food_off },
+        "short_hours_24h": m.short_hours,
+        "worst_hour_24h": m.worst.as_ref().map(|x| json!({ "day": x.day, "hour": x.hour, "demand_mw": round(x.demand_mw), "delivered_mw": round(x.delivered_mw), "short_mw": round(x.short_mw), "cut": x.cut, "food_cut": x.food_cut, "cut_by_tier": { "low": x.cut_by_tier[0], "mid": x.cut_by_tier[1], "high": x.cut_by_tier[2] } })),
+        "peak_ahead": m.peak_ahead.map(|(h, mw)| json!({ "hour": h, "demand_mw": round(mw) })),
+        "cut_first": "low tier first, then mid, then high, the biggest draw first within a tier; the food chain last",
+        "fits": w.power_fits().iter().map(|f| json!({ "kind": f.kind.short(), "fits": f.fits, "helps_evening": f.helps_evening, "note": f.note })).collect::<Vec<_>>(),
+    })
+}
+
 pub fn power_json(w: &World, with_hours: bool) -> Value {
     let p = &w.economy.power;
     let mut plants = Vec::new();
@@ -833,6 +848,8 @@ pub fn power_json(w: &World, with_hours: bool) -> Value {
                             "savings_yesterday": round(w.economy.history.days.back().map_or(0.0, |d| d.battery_savings)) },
         "weather": super::land::weather_json(w),
         "grid": super::land::grid_json(w),
+        // [r18-power] The Power map's readout (`World::power_map`).
+        "outage": power_map_json(w),
         "plants": plants,
         "batteries": batteries,
     })

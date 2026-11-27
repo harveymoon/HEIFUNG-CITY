@@ -49,7 +49,20 @@ pub(super) const NEAR_MESH_CAP: usize = 640;
 /// New near looks built a frame at most.
 pub(super) const BUILDS_PER_FRAME: usize = 10;
 /// How far the candidates reach (the street band's end and the keep).
+#[cfg(test)]
 pub(super) const CANDIDATE_REACH: f32 = STREET_BAND.1 + KEEP_PAST + 2.0;
+
+/// [r18-motion] `ND_NEAR_SCALE=x` stretches both bands by `x` (for
+/// measuring what a longer near distance costs; 1 by default).
+pub(super) fn band_scale() -> f32 {
+    static S: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ND_NEAR_SCALE").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| (0.5..=4.0).contains(v)).unwrap_or(1.0))
+}
+
+/// [`CANDIDATE_REACH`] with the bands as scaled (`band_scale`).
+pub(super) fn candidate_reach() -> f32 {
+    STREET_BAND.1 * band_scale() + KEEP_PAST + 2.0
+}
 
 pub(super) const RIG_SHADER: Handle<Shader> = uuid_handle!("6b1f2d0e-93c4-4a57-8e21-5d0c7a9e4f36");
 pub(super) const RIG_PREPASS_SHADER: Handle<Shader> = uuid_handle!("0c4e8a71-2f5b-4d93-a6e8-91b7d3c5f024");
@@ -361,7 +374,17 @@ pub(super) struct NearCandidate {
     /// A fixed rank from the citizen's seed: who keeps their umbrella in a
     /// tight crowd ([`spread_umbrellas`]).
     pub rank: u32,
+    /// [r18-motion] Glowing as the far figure does: 0 none, [`GLOW_SELECTED`]
+    /// or [`GLOW_SPOTLIGHT`].
+    pub glow: u8,
 }
+
+/// [r18-motion] The selected citizen keeps the near figure, glowing (Harvey,
+/// 2026-11-26: "when I click on a person they revert back to their blocky
+/// version"; the selected and spotlit were left to their far figure for
+/// its glow material).
+pub(super) const GLOW_SELECTED: u8 = 1;
+pub(super) const GLOW_SPOTLIGHT: u8 = 2;
 
 /// A near figure lent to a far one.
 struct Lent {
@@ -372,6 +395,7 @@ struct Lent {
     amp: f32,
     last: Option<Vec3>,
     tag: u32,
+    glow: u8,
 }
 
 #[derive(Resource, Default)]
@@ -379,6 +403,8 @@ pub(super) struct NearPeople {
     /// Filled by `sync_citizens` and `sync_tourists` each frame.
     pub candidates: Vec<NearCandidate>,
     mat: Option<Handle<RigMaterial>>,
+    /// [r18-motion] The rig material glowing: selected, spotlit.
+    glow_mats: [Option<Handle<RigMaterial>>; 2],
     meshes: std::collections::BTreeMap<NearKey, (Handle<Mesh>, u64, usize)>,
     frame: u64,
     free: Vec<Entity>,
@@ -486,6 +512,7 @@ pub(super) fn sync_near_people(
     camera: Query<&GlobalTransform, With<Camera3d>>,
     sources: Query<(&Transform, &Visibility), Without<NearProxy>>,
     mut proxies: Query<(&mut Transform, &mut Visibility, &mut Mesh3d, &mut MeshTag), With<NearProxy>>,
+    (mats, mut proxy_mats): (Res<Materials>, Query<&mut MeshMaterial3d<RigMaterial>, With<NearProxy>>),
 ) {
     let _t = crate::frame_stats::span("sync_near_people");
     let st = &mut *near_state;
@@ -530,8 +557,29 @@ pub(super) fn sync_near_people(
             m.base.emissive = far_mat.emissive;
         }
     }
+    // [r18-motion] The glowing ones: the far figures' glow (an unlit white,
+    // the spotlight's colour) as emission over the look.
+    for (i, src) in [&mats.citizen_selected, &mats.citizen_spotlight].into_iter().enumerate() {
+        if st.glow_mats[i].is_none() {
+            let glow = std_mats.get(src).map_or(LinearRgba::rgb(2.0, 2.0, 2.0), |m| m.base_color.to_linear());
+            let k = if i == 0 { 0.35 } else { 0.5 };
+            let mut base = far_mat.clone();
+            base.emissive = LinearRgba::rgb(glow.red * k, glow.green * k, glow.blue * k);
+            st.glow_mats[i] = Some(rig_mats.add(RigMaterial { base, extension: PeopleRig::default() }));
+        }
+    }
+    let (glow_sel, glow_spot) = (st.glow_mats[0].clone(), st.glow_mats[1].clone());
+    let mat_for = |glow: u8| -> Handle<RigMaterial> {
+        match glow {
+            GLOW_SELECTED => glow_sel.clone(),
+            GLOW_SPOTLIGHT => glow_spot.clone(),
+            _ => None,
+        }
+        .unwrap_or_else(|| mat.clone())
+    };
     let street = mode.street() || follow.target.is_some();
     let band = if street { STREET_BAND } else { NEAR_BAND };
+    let band = (band.0 * band_scale(), band.1 * band_scale());
     let band_moved = st.band != Some(band);
     st.band = Some(band);
     let eye = camera.iter().next().map_or(Vec3::ZERO, |t| t.translation());
@@ -573,10 +621,10 @@ pub(super) fn sync_near_people(
                 commands.entity(p).insert(proxy_range(band));
                 p
             }
-            None => commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat.clone()), Transform::from_translation(t.translation), Visibility::Hidden, NotShadowCaster, NotShadowReceiver, MeshTag(0), proxy_range(band), NearProxy)).id(),
+            None => commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat_for(c.glow)), Transform::from_translation(t.translation), Visibility::Hidden, NotShadowCaster, NotShadowReceiver, MeshTag(0), proxy_range(band), NearProxy)).id(),
         };
         commands.entity(c.src).try_insert(far_range(band));
-        st.lent.insert(c.src, Lent { proxy, key: c.key, stature: c.stature, phase: (c.src.to_bits() % 97) as f32 / 97.0, amp: 0.0, last: None, tag: u32::MAX });
+        st.lent.insert(c.src, Lent { proxy, key: c.key, stature: c.stature, phase: (c.src.to_bits() % 97) as f32 / 97.0, amp: 0.0, last: None, tag: u32::MAX, glow: u8::MAX });
     }
     if band_moved {
         for (src, l) in st.lent.iter() {
@@ -596,6 +644,12 @@ pub(super) fn sync_near_people(
         let mesh_tris = st.meshes.get(&st.lent[&src].key).map_or(0, |e| e.2);
         let l = st.lent.get_mut(&src).unwrap();
         l.stature = c.stature;
+        if l.glow != c.glow {
+            l.glow = c.glow;
+            if let Ok(mut m) = proxy_mats.get_mut(l.proxy) {
+                m.0 = mat_for(c.glow);
+            }
+        }
         if let Some((m, _)) = &new_mesh {
             l.key = c.key;
             if let Ok((_, _, mut pm, _)) = proxies.get_mut(l.proxy) {

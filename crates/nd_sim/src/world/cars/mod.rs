@@ -38,6 +38,22 @@ mod commute;
 
 /// A parked car this close to where a trip starts is walked to and driven.
 pub(super) const CAR_REACH: f32 = 320.0;
+/// [r18-motion] How far a citizen weighing a trip will walk to their own
+/// car (the walk counted in the trip's time). Only cars within
+/// `CAR_REACH` were offered: on Harvey's day-81 save 2,420 of 5,334 owners'
+/// cars stood beyond it (a squeeze place or a car park a median 760 m from
+/// home, for a median 42 hours), so 45% of the owners biked and walked
+/// everywhere and the roads emptied.
+pub(super) const CAR_WALK_REACH: f32 = 1000.0;
+/// [r18-motion] What leaving one's own car where it stands, away from
+/// home, adds to every other way of making the trip (cost points, about
+/// minutes): coming back for it. A car driven to work and left there for
+/// the bike home stood there, out of reach of home, until fetched.
+pub(super) const LEAVE_CAR_COST: f32 = 20.0;
+/// [r18-motion] A bike owner whose car stands farther than this rides to
+/// it (and back to it, to fetch it home): on foot a car 760 m off was a
+/// 135-minute walk.
+pub(super) const RIDE_TO_CAR_OVER: f32 = 150.0;
 /// No kerb parking this close to either end of a street (the junction).
 const KERB_MARGIN: f32 = 12.0;
 /// [services] Seconds a vehicle with no road off the map waits at the kerb

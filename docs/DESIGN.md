@@ -1184,6 +1184,19 @@ Citizens are rendered from their simulated positions every frame.
   footbridge over a slip road's mouth (`slip_mouth`), and are drawn along the path they rode
   that tick (`nd_app` `rider_pose.rs`). A path drawn at grade across a highway is laid over it
   on a deck with ramps, and a path tunnel keeps its ends at grade (`world/path_over.rs`).
+  [r18-motion] Riders ride two abreast: each keeps to one of two places on its line (by its
+  id, `bike_slot`; the other one for good once it has gone round a rider stopped ahead,
+  `Rider::lane`) and keeps the gap only behind a rider in its own place; the second place is
+  drawn 0.8 m to the rider's left (`rider_pose::lane_offset`). The gap is kept to where the
+  rider ahead will be: a rider whose leader has not ridden yet this tick is put off until it has
+  (`Feet::deferred`, `ride_deferred`, front of each column first), so a column moves off
+  together. Drawn: corners rounded (`rider_pose::round_corners`, up to 3 m), a rider off its path
+  faces the way it moves, and the standing spread and the place abreast are eased in and out
+  (`ease_spread`, 0.25 m a game second). `nd_sim` `rider_pose.rs` holds the drawn pose so the
+  headless `motion_probe` (and `tools/motion/draw_motion.py`) see exactly what is drawn.
+  Mode choice offers a car up to 1 km off (`CAR_WALK_REACH`, ridden to by bike owners past
+  150 m) and adds 20 to every other way when their car stands here away from home
+  (`LEAVE_CAR_COST`).
   [trip-review] A rider's line (`route_path`) keeps the shoulder of each street (bikes keep
   left on a footpath) and goes through a junction on a curve: the way in ends a junction radius
   out (the widest street's half width and a metre, inside the zebra, so the rider still stops at
@@ -1837,6 +1850,28 @@ Citizens are rendered from their simulated positions every frame.
   hours of output, a battery's charge, 90 days of energy). The treasury starts at 60,000, takes 12% of
   incomes and 5% of business revenue each day (the standard rates; see Taxes), and pays plant upkeep
   and imported power.
+- **Power map, outage icons and the short-of-power alert** [r18-power] (`nd_sim::world::power_map`,
+  `render/power_layer.rs`, `ui/power_alert.rs`; render and UI only, the sim is unchanged).
+  `World::power_map` reads the grid without touching it: every building drawing power with its
+  share now (`Supply`: full at 98%+, cut back, dark under 5%), the food chain, and whether it went
+  dark in the worst hour of the last 24 on the record (that hour's delivered share replayed down
+  the sim's own cut-first order, `World::power_order` / `power_cut_order`: food chain first, then
+  the dearest tier, the biggest draw first); demand, plants, batteries, import and the shortfall
+  now; how many of the last 24 hours were short; the day ahead's peak. `World::power_fits` says
+  which plant kinds the map has ground for (a fast river, the sea, a free hot spot) and whether
+  each helps in the evening (solar does not). The **Power** map layer (`overlay {layer: "power"}`)
+  dims the city and rings every building green / amber / red by supply, a magenta second ring
+  where a lit building went dark in the worst hour, a cyan ring on the food chain; every plant
+  and battery stands a meter (dim post the nameplate, bright part the output now; a battery its
+  charge) with a label "name · MW of MW"; the legend has the numbers. The city is one grid: every
+  building is on it, so there is no reach to draw beyond the 60 MW regional line. In the main view,
+  with no layer, a bolt icon (amber cut back, red struck through dark) floats over every building
+  without full power, clustered in screen cells that grow as the camera pulls out (30 to 110
+  points) and fading with distance (full to 700 m, half at 3.5 km, none past 6 km); hovering one
+  names what it stands for; the View window's setting turns them off. When the city goes short a
+  toast says how many MW and buildings, and a card at the top right stays (dismissed: until the
+  city recovers or the day turns) with the worst hour, the coming peak, "Show me" (the layer),
+  "Build power" (the Buildings tool) and what fits this map, with how many of each it would take.
 - **Services and emergencies** (`nd_sim::services`, `world/services/`): police, fire, health,
   schools and a 911 dispatch centre, plus monuments and stadiums, placed by the player in three
   tiers (cost x0.5 / 1 / 2.2, upkeep x0.6 / 1 / 1.8, jobs half / base / double, radius x0.7 / 1 / 1.4,
