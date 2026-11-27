@@ -383,8 +383,8 @@ impl World {
                 // bike at its rack, take the bus; the bike waits there.
                 let to_stop = q.from.distance(s0);
                 if has_bike && q.allow_bike && self.park_ride_on() && to_stop > crate::world::bike_parking::PARK_RIDE_MIN && self.vehicles.bikes.free_near(s0, 40.0) > 0 {
-                    let minutes = to_stop * 1.2 / bike + 1.5 + wait + riding + s1.distance(q.to) * 1.25 / walk;
-                    let comfort = crowd + 2.0 + (to_stop * 1.2 / bike) * 0.25 * (0.5 + caution) * frail;
+                    let minutes = to_stop * 1.2 / bike + 1.0 + wait + riding + s1.distance(q.to) * 1.25 / walk;
+                    let comfort = crowd + (to_stop * 1.2 / bike) * 0.25 * (0.5 + caution) * frail;
                     push(TripMode::Bus, minutes, r.fare, comfort, ModePlan::ParkRide { stop: s0, leg: TransitLeg::Bus { route, board, alight } });
                 }
             } else if let Some((ra, board, x, rb, y, alight)) = self.transit.plan_transfer_when(q.from, q.to, &runs) {
@@ -413,8 +413,8 @@ impl World {
                 // [bike-parking] Bike and ride to the station's racks.
                 let to_stop = q.from.distance(stop);
                 if has_bike && q.allow_bike && self.park_ride_on() && to_stop > crate::world::bike_parking::PARK_RIDE_MIN && self.vehicles.bikes.free_near(stop, 60.0) > 0 {
-                    let minutes = to_stop * 1.2 / bike + 1.5 + end.distance(q.to) / walk + wait + dist / (15.0 * secs);
-                    let comfort = crowd + 2.0 + (to_stop * 1.2 / bike) * 0.25 * (0.5 + caution) * frail;
+                    let minutes = to_stop * 1.2 / bike + 1.0 + end.distance(q.to) / walk + wait + dist / (15.0 * secs);
+                    let comfort = crowd + (to_stop * 1.2 / bike) * 0.25 * (0.5 + caution) * frail;
                     push(TripMode::Train, minutes, rail::RAIL_FARE, comfort, ModePlan::ParkRide { stop, leg: TransitLeg::Rail { board, alight } });
                 }
             }
@@ -433,8 +433,8 @@ impl World {
                 // [bike-parking] Bike and ride to the metro's racks.
                 let to_stop = q.from.distance(p.entrance);
                 if has_bike && q.allow_bike && self.park_ride_on() && to_stop > crate::world::bike_parking::PARK_RIDE_MIN && self.vehicles.bikes.free_near(p.entrance, 50.0) > 0 {
-                    let minutes = to_stop * 1.2 / bike + 1.5 + p.exit.distance(q.to) / walk + 2.0 + headway * 0.5 + p.minutes_riding;
-                    let comfort = crowd * 0.8 + 2.0 + (to_stop * 1.2 / bike) * 0.25 * (0.5 + caution) * frail;
+                    let minutes = to_stop * 1.2 / bike + 1.0 + p.exit.distance(q.to) / walk + 2.0 + headway * 0.5 + p.minutes_riding;
+                    let comfort = crowd * 0.8 + (to_stop * 1.2 / bike) * 0.25 * (0.5 + caution) * frail;
                     push(TripMode::Subway, minutes, crate::subway::FARE, comfort, ModePlan::ParkRide { stop: p.entrance, leg: TransitLeg::Subway { line: p.line, board: p.board, alight: p.alight } });
                 }
             }

@@ -3,7 +3,8 @@
 //! before): trips by mode, transit riders, bikes parked, cyclists who
 //! found no rack, bike and ride, population, treasury, sim time.
 //!
-//! cargo run --profile fast -p nd_sim --example bike_parking_probe -- save.ron [hours]
+//! cargo run --profile fast -p nd_sim --example bike_parking_probe -- save.ron [hours] [out.ron]
+//! (`out.ron`: the city at the end, for screenshots)
 
 use nd_sim::citizens::TripMode;
 use nd_sim::World;
@@ -59,6 +60,11 @@ fn main() {
     println!("  now: racks {} places {} at racks {at_racks} on poles {poles} along {}", bp.racks.len(), bp.racks.values().map(|r| r.capacity as u32).sum::<u32>(), bp.bikes.values().filter(|b| b.at == nd_sim::bike_parking::BikeSpot::Along).count());
     for (k, n, c, u) in bp.by_kind() {
         println!("    {:<16} racks {n:>5} places {c:>6} used {u:>5}", k.key());
+    }
+    if let Some(out) = args.get(3) {
+        let f = std::fs::File::create(out).expect("out file");
+        w.write_ron(std::io::BufWriter::new(f)).expect("write");
+        println!("  saved {out}");
     }
     println!("  people {} ({:+}), treasury {:.0} ({:+.0}), sim {:.1} s ({:.0} ms a sim hour)", w.citizens.len(), w.citizens.len() as i64 - pop0 as i64, w.economy.treasury, w.economy.treasury - cash0, secs, secs * 1000.0 / hours as f64);
 }

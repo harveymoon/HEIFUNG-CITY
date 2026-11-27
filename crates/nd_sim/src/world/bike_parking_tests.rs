@@ -200,4 +200,15 @@ fn bikes_left_for_days_are_fetched_home_and_the_parking_saves() {
     assert_eq!(w.vehicles.bikes.yesterday.fetched, 1);
     assert!(!w.vehicles.bikes.bikes.contains_key(&id));
     assert!(w.vehicles.bikes.racks.values().all(|r| r.used == 0));
+    // Left at the shop and home for the night on foot: it comes home too.
+    let home = w.citizens[id].home.unwrap();
+    w.citizens[id].inside = Some(shop);
+    w.citizens[id].activity = Activity::Visiting(shop);
+    w.citizens[id].pos = w.building_entrance(shop).unwrap();
+    ride_to(&mut w, id, shop);
+    w.vehicles.bikes.lock_at(id, *w.vehicles.bikes.racks.keys().next().unwrap(), w.clock.tick);
+    w.citizens[id].inside = Some(home);
+    w.citizens[id].activity = Activity::AtHome;
+    w.daily_bikes();
+    assert!(!w.vehicles.bikes.bikes.contains_key(&id), "home with its owner for the night");
 }

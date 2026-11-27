@@ -262,7 +262,8 @@ impl Placeable {
             Placeable::Toll(_) => 0,
             Placeable::CargoHub => crate::cargo_hub::HUB_JOBS,
             Placeable::Airport(s) => s.jobs(),
-            Placeable::BikePark(_) => 0,
+            // [bike-parking] An attendant who keeps it tidy and clears the wrecks.
+            Placeable::BikePark(_) => 1,
         }
     }
 

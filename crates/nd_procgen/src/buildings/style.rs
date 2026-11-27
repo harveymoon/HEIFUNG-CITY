@@ -96,9 +96,6 @@ styles! {
     // parking businesses
     ParkingLot { label: "parking lot", family: Special, cluster: 0.0, draw: |g, c, r, _| parking::parking_lot(g, c, r) },
     CarPark { label: "car park", family: Special, cluster: 0.0, draw: |g, c, r, _| parking::car_park(g, c, r) },
-    // [bike-parking] the city's bike parks
-    BikePark { label: "bike park", family: Special, cluster: 0.0, draw: |g, c, r, _| parking::bike_park(g, c, r, false) },
-    BikeShelter { label: "covered bike park", family: Special, cluster: 0.0, draw: |g, c, r, _| parking::bike_park(g, c, r, true) },
     // power plants
     PowerCoal { label: "coal plant", family: Special, cluster: 0.0, draw: |g, c, r, _| power::coal(g, c, r) },
     PowerSolar { label: "solar farm", family: Special, cluster: 0.0, draw: |g, c, r, _| power::solar(g, c, r) },
@@ -630,6 +627,9 @@ styles! {
     TextileMill { label: "textile mill", family: Heavy, cluster: 0.2, draw: |g, c, r, _| goods::textile_mill(g, c, r) },
     /// Shop units with racks, mannequins and stalls out on the pavement.
     FashionWholesale { label: "fashion wholesaler", family: Retail, cluster: 1.2, draw: |g, c, r, _| goods::fashion_wholesale(g, c, r) },
+    /// [bike-parking] The city's bike parks: open racks, and a covered shelter (at the end: older styles keep their indices).
+    BikePark { label: "bike park", family: Special, cluster: 0.0, draw: |g, c, r, _| parking::bike_park(g, c, r, false) },
+    BikeShelter { label: "covered bike park", family: Special, cluster: 0.0, draw: |g, c, r, _| parking::bike_park(g, c, r, true) },
 }
 
 impl Style {

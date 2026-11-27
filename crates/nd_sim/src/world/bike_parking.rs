@@ -40,12 +40,10 @@ impl World {
             // On the pavement's kerb side (the furniture strip).
             let kerb = |off: f32| door + front * (crate::zoning::SIDEWALK - 0.9) + along * off;
             if let Some(&size) = parks.get(&bid) {
-                // A block of rows that fits the plot, a metre in from its edges.
-                let row = ((lot.width() - 2.0) / crate::bike_parking::SLOT).floor().max(4.0) as u16;
-                let rows = ((lot.depth() - 2.0) / crate::bike_parking::ROW).floor().max(1.0) as u16;
-                let cap = size.capacity_for(lot.area()).min(row * rows).max(8);
+                // A block of rows that fits the plot.
                 let mid = (lot.corners[0] + lot.corners[1] + lot.corners[2] + lot.corners[3]) * 0.25;
                 let axis = (lot.corners[1] - lot.corners[0]).normalize_or(along);
+                let (row, cap, _) = crate::bike_parking::park_block(size, &lot.polygon, mid, axis, lot.width(), lot.depth());
                 racks.insert(rack_key(6, id, 0), BikeRack { kind: RackKind::Park(size), pos: mid, along: axis, capacity: cap, used: 0, building: Some(bid), row });
                 continue;
             }
@@ -73,17 +71,17 @@ impl World {
             }
             let shop = b.business.as_ref().is_some_and(|z| !z.closed && z.kind.customers_per_job().is_some()) && b.land_use == LandUse::Commercial;
             if shop && lot.usable() {
-                // Two loops (four bikes) a group; a wide front has two groups.
-                let groups: &[f32] = if width > 22.0 { &[-0.3, 0.3] } else { &[0.3] };
+                // Three loops (six bikes) a group; a wide front has two groups.
+                let groups: &[f32] = if width > 16.0 { &[-0.3, 0.3] } else { &[0.3] };
                 for (k, off) in groups.iter().enumerate() {
-                    racks.insert(rack_key(2, id, k as u64), BikeRack { kind: RackKind::Loop, pos: kerb(width * off), along, capacity: 4, used: 0, building: Some(bid), row: 0 });
+                    racks.insert(rack_key(2, id, k as u64), BikeRack { kind: RackKind::Loop, pos: kerb(width * off), along, capacity: 6, used: 0, building: Some(bid), row: 0 });
                 }
                 shop_fronts.entry(((door.x / 64.0).floor() as i32, (door.y / 64.0).floor() as i32)).or_default().push(door);
             }
             // Staff racks: offices, works, schools and the city's buildings.
-            let staff = b.jobs >= 6 && (!shop || b.jobs >= 40) && b.parking_capacity < 200;
+            let staff = b.jobs >= 4 && (!shop || b.jobs >= 30);
             if staff {
-                let cap = (2 + b.jobs / 5).clamp(4, 40);
+                let cap = (4 + b.jobs / 3).clamp(6, 80);
                 racks.insert(rack_key(1, id, 0), BikeRack { kind: RackKind::Building, pos: inside(-width * 0.3), along, capacity: cap, used: 0, building: Some(bid), row: 0 });
             }
         }
@@ -141,7 +139,7 @@ impl World {
             let Some((d, r)) = corner else { continue };
             // Back from the very corner, along the side of the shop.
             let pos = node.pos + d * r;
-            racks.insert(rack_key(3, i as u64, 0), BikeRack { kind: RackKind::Corner, pos, along: Vec2::new(-d.y, d.x), capacity: 4, used: 0, building: None, row: 0 });
+            racks.insert(rack_key(3, i as u64, 0), BikeRack { kind: RackKind::Corner, pos, along: Vec2::new(-d.y, d.x), capacity: 6, used: 0, building: None, row: 0 });
         }
         // Bus stops: a rack on the pavement behind each stop (shared by the
         // lines that call there: bigger for more of them).
@@ -295,12 +293,19 @@ impl World {
         }
         let mut left = 0;
         let mut fetch = Vec::new();
+        let citizens = &self.citizens;
         for (id, b) in &bp.bikes {
             if b.at == BikeSpot::Along {
                 continue;
             }
             let age = tick.saturating_sub(b.since);
-            if age >= FETCH_AFTER_DAYS * 1440 {
+            // Home for the night with the bike left in town (at work, at
+            // the shops): it came home with them on foot, wheeled or on
+            // the bus's rack, as people do (only a bike and ride rider's
+            // bike waits at the station for the way back).
+            let at_transit = matches!(b.at, BikeSpot::Rack(k) if bp.racks.get(&k).is_some_and(|r| r.kind.transit()));
+            let home_tonight = citizens.get(*id).is_some_and(|c| c.home.is_some() && (c.inside == c.home || matches!(c.activity, Activity::AtHome)));
+            if age >= FETCH_AFTER_DAYS * 1440 || (home_tonight && !at_transit) {
                 fetch.push(*id);
             } else if age >= LEFT_AFTER {
                 left += 1;
@@ -398,7 +403,7 @@ impl World {
             BikeParkSize::Small => format!("Bike Park {n}"),
             BikeParkSize::Large => format!("Bike Station {n}"),
         };
-        let id = self.place_special(lot_id, name, 0, 0, |b| {
+        let id = self.place_special(lot_id, name, 1, 0, |b| {
             b.tier = Tier::Mid;
             b.floors = 0;
             // The city's own ground (a road does not buy it out).
@@ -413,7 +418,7 @@ impl World {
 
 /// [bike-parking] Bike and ride only when the stop is further than this
 /// (a shorter way is walked).
-pub(crate) const PARK_RIDE_MIN: f32 = 350.0;
+pub(crate) const PARK_RIDE_MIN: f32 = 200.0;
 
 impl World {
     /// [bike-parking] Bike and ride is on offer (not with bike parking off).

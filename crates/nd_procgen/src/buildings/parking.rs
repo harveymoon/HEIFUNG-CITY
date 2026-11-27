@@ -243,10 +243,14 @@ pub fn bike_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, covered: bool) {
     let yard = yard(g, c, 0.3, Paving, mul(pal.asphalt, 1.7 + 0.3 * c.wear));
     let size = if covered { BikeParkSize::Large } else { BikeParkSize::Small };
     // The same block the sim lays out (`World::refresh_bike_racks`).
-    let area = nd_sim::geom::polygon_area(&c.lot_poly).abs();
-    let row = ((f.width - 2.0) / SLOT).floor().max(4.0) as u16;
-    let rows = ((f.depth - 2.0) / ROW).floor().max(1.0) as u16;
-    let cap = size.capacity_for(area).min(row * rows).max(8);
+    let (row, cap, fits) = nd_sim::bike_parking::park_block(size, &c.lot_poly, Vec2::ZERO, Vec2::X, f.width, f.depth);
+    let front = c.front_face(&yard);
+    lamp_post_in(g, c, front.at(front.len * 0.08, -1.0), 5.0, pal.street_lamp);
+    lamp_post_in(g, c, front.at(front.len * 0.92, -1.0), 5.0, pal.street_lamp);
+    if !fits {
+        // An odd plot the block does not fit: paving and lamps only.
+        return;
+    }
     let rack = BikeRack { kind: RackKind::Park(size), pos: Vec2::ZERO, along: Vec2::X, capacity: cap, used: 0, building: None, row };
     let n_rows = rack.rows();
     let rail = mul(c.palette.steel, 0.75);
@@ -256,15 +260,23 @@ pub fn bike_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, covered: bool) {
             let p = rack.slot(r * row);
             let q = rack.slot((r * row + row - 1).min(cap - 1));
             let m = (p + q) * 0.5;
+            let ends = [m - Vec2::X * (len * 0.5 + 0.3), m + Vec2::X * (len * 0.5 + 0.3)];
+            if !ends.iter().all(|e| c.inside_local(*e) && distance_to_boundary(*e, &c.lot_poly) > 0.3) {
+                continue;
+            }
             // A low rail and a hoop every second place.
             f.bx(g, Matte, m.x, 0.42, m.y, Vec3::new(len, 0.05, 0.05), rail);
             f.bx(g, Matte, m.x, 0.21, m.y, Vec3::new(len, 0.04, 0.04), rail);
         }
     });
-    if covered {
+    let w = len + 1.0;
+    let d = n_rows as f32 * ROW + 0.6;
+    let roof_in = [(-0.5f32, -0.5f32), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)].iter().all(|(u, v)| {
+        let e = Vec2::new(u * (w + 0.6), v * (d + 0.6));
+        c.inside_local(e) && distance_to_boundary(e, &c.lot_poly) > 0.2
+    });
+    if covered && roof_in {
         // Posts down the aisles and a light roof over the block.
-        let w = len + 1.0;
-        let d = n_rows as f32 * ROW + 0.6;
         let roof = mul(pick(rng, &pal.concrete), 0.9);
         let h = 2.7;
         for (u, v) in [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.0, -0.5), (0.0, 0.5)] {
@@ -274,7 +286,4 @@ pub fn bike_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, covered: bool) {
         // A green fascia so it reads as the city's.
         f.bx(g, Matte, 0.0, h - 0.12, -d * 0.5 - 0.3, Vec3::new(w + 0.6, 0.3, 0.06), [0.15, 0.55, 0.32]);
     }
-    let front = c.front_face(&yard);
-    lamp_post_in(g, c, front.at(front.len * 0.08, -1.0), 5.0, pal.street_lamp);
-    lamp_post_in(g, c, front.at(front.len * 0.92, -1.0), 5.0, pal.street_lamp);
 }

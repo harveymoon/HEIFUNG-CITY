@@ -175,6 +175,39 @@ impl BikeParkSize {
     }
 }
 
+/// [bike-parking] A bike park's block of racks on its plot: bikes a row and
+/// places, for a plot `poly` whose frame is centred on `centre` with rows
+/// along `along`, `width` by `depth` (the frame's). The block shrinks until
+/// it (and a shelter roof's overhang) stands inside the outline; the last
+/// value says whether it does (an odd plot may hold none: draw no racks). The sim
+/// and the mesh call this with the same plot, in world and lot coordinates.
+pub fn park_block(size: BikeParkSize, poly: &[Vec2], centre: Vec2, along: Vec2, width: f32, depth: f32) -> (u16, u16, bool) {
+    let area = crate::geom::polygon_area(poly).abs();
+    let mut row = ((width - 2.0) / SLOT).floor().max(2.0) as u16;
+    let mut rows = ((depth - 2.0) / ROW).floor().max(1.0) as u16;
+    let back = Vec2::new(-along.y, along.x);
+    // Points every metre or so round and across the block (an L-shaped plot
+    // can hold the corners and not the middle).
+    let fits = |row: u16, rows: u16| {
+        let hu = row as f32 * SLOT * 0.5 + 0.9;
+        let hv = rows as f32 * ROW * 0.5 + 0.9;
+        let (nu, nv) = ((hu * 2.0).ceil() as i32, (hv * 2.0).ceil() as i32);
+        (0..=nu).all(|i| (0..=nv).all(|j| {
+            let (u, v) = (-hu + 2.0 * hu * i as f32 / nu as f32, -hv + 2.0 * hv * j as f32 / nv as f32);
+            crate::geom::point_in_polygon(centre + along * u + back * v, poly)
+        }))
+    };
+    while !fits(row, rows) && (row > 2 || rows > 1) {
+        if (row as f32 * SLOT >= rows as f32 * ROW && row > 2) || rows <= 1 {
+            row -= 1;
+        } else {
+            rows -= 1;
+        }
+    }
+    let cap = size.capacity_for(area).min(row * rows).max(2);
+    (row, cap, fits(row, rows))
+}
+
 /// One rack (or a row of loops) and the bikes locked at it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BikeRack {

@@ -2866,7 +2866,7 @@ building's bike room; the default, also for older saves), with its rider (ridden
 front rack), locked at a rack, or locked to a pole when no rack within 160 m of the door had room. A rider
 can only take the bike where it is: from home, or within 150 m of where it was left; a bike left away from
 home (at the station this morning, at work) is ridden on from there even for a short hop. Bike and ride:
-for a stop or station over 350 m away, a rider may ride there, lock the bike at its rack and take the
+for a stop or station over 200 m away, a rider may ride there, lock the bike at its rack and take the
 bus, train or metro; the bike waits for the way back. A bike away from home three days is fetched home at
 midnight; one left over a day counts as left (untidy).
 
@@ -2880,7 +2880,7 @@ the shops (4), a rack behind every bus stop (6, more where several lines call, u
   covered shelter; also `bike_park_large`, `covered_bike_park`, `bike_station`). It goes on any lot (park
   land too), buying out what grew there; its racks fill the plot (a block of rows, 0.75 m a place, rows
   2.2 m apart, up to two thirds (open) or four fifths (covered) of the plot). Cost 1,200 / 5,500, upkeep
-  6 / 25 a day (`ServiceUpkeep`), no jobs. In the Build window under Transit, Parking.
+  6 / 25 a day (`ServiceUpkeep`), one attendant. In the Build window under Transit, Parking.
 - `inspect citizen` adds `bike_at` (in words: "at home", "riding it", "on the bus's front rack",
   "with them", "locked at the station bike racks at Elm Street Station (2 h ago)", "locked to a lamp post
   (no rack free, ...)"; null without a bike) and `bike_pos` ([x, y] of a parked bike away from home, or null).
