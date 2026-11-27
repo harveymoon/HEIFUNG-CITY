@@ -292,6 +292,7 @@
 - [ ] **Buses unused beside the metro**: 3-5 bus lines (16-20 buses, health "fair", "slow_ride 2.3-2.7x the drive") carried 18-71 riders a day all game while the metro carried 5-10k; `bus suggest` offered one pair (11-21 commutes).
 - [x] Grand park on a park: refused "unzone it first", but unzoning a built park keeps it a park (d18bdeb8) and bulldoze refuses it → DONE [r19-aicity]: the refusal (place and bus depot) now says to rezone the park for building; the play worked that way (grand park, day 24).
 
+- 2026-11-26 [Harvey] Zone tool: un-zone with Shift+click instead of right-click (Harvey: "shift-click to un-zone instead of right-click it replaces the orbit and i accidently do it often"). Right-drag should stay camera orbit while the Zone tool is active; update the tool help line and any hints.
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
