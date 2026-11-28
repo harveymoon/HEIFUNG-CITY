@@ -551,11 +551,15 @@ mod notify_tests {
     }
 
     fn frame(ctx: &egui::Context, flags: &mut UiFlags) -> (egui::FullOutput, Option<(Vec2, Option<nd_sim::street_events::EventKind>)>) {
+        // egui lays a new area out unseen on its first pass: the third is drawn.
         let mut clicked = None;
-        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            clicked = toast(ui.ctx(), flags, 40.0, 100);
-        });
-        (out, clicked)
+        let mut out = None;
+        for _ in 0..3 {
+            out = Some(ctx.run_ui(egui::RawInput::default(), |ui| {
+                clicked = toast(ui.ctx(), flags, 40.0, 100);
+            }));
+        }
+        (out.unwrap(), clicked)
     }
 
     /// [r19-notify] A street event's toast (a moto pack, with its place)
