@@ -205,6 +205,23 @@ fn boat_meshes_are_sound() {
     assert_eq!(boat_mesh(ShipKind::Ferry, &pal).indices, ship_mesh(false, &pal).indices);
 }
 
+/// [r19-flagsR] (FL12) The ferry's close-up dressing is sound, stays on and
+/// around its hull (no bits off in the water or the sky), and affordable.
+#[test]
+fn the_ferry_close_up_dressing_fits_its_hull() {
+    let pal = Palette::default();
+    let m = crate::terrain::ferry_detail_mesh(&pal);
+    assert!(m.positions.iter().flatten().all(|v| v.is_finite()));
+    assert!(m.normals.iter().flatten().all(|v| v.is_finite()));
+    assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
+    let (len, beam) = crate::terrain::boat_size(ShipKind::Ferry);
+    for p in &m.positions {
+        assert!(p[0].abs() <= len * 0.5 + 1.2 && p[2].abs() <= beam * 0.5 + 0.3 && p[1] > -0.5 && p[1] < 11.0, "a bit off the ferry at {p:?}");
+    }
+    let tris = m.indices.len() / 3;
+    assert!(tris > 300 && tris < 2500, "ferry dressing {tris} triangles");
+}
+
 /// Marinas and fishing ports on a river bank: drawn in their land style,
 /// with boats moored on the water side.
 #[test]
