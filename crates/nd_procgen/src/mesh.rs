@@ -193,6 +193,82 @@ impl MeshData {
         self.indices = out;
     }
 
+    /// [r19-flagsR] (FL16/FL14) Cut every triangle from index `first` on
+    /// that crosses the line through `a` across `dir` (x, z) in two, so no
+    /// triangle spans it: the new corners on the line are made twice, one
+    /// for each side, nudged `eps` off it to that side. A lot's fill is
+    /// set on its pads corner by corner; a fill triangle straddling a
+    /// stepped lot's step became a tilted sheet from one pad to the other,
+    /// a slope of gravel across the buildings on hillside lots.
+    pub fn split_by_line(&mut self, first: usize, a: glam::Vec2, dir: glam::Vec2, eps: f32) {
+        let side = |m: &Self, i: u32| {
+            let p = m.positions[i as usize];
+            (glam::Vec2::new(p[0], p[2]) - a).dot(dir)
+        };
+        let tris: Vec<[u32; 3]> = self.indices[first.min(self.indices.len())..].chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
+        self.indices.truncate(first.min(self.indices.len()));
+        let aux = !self.aux.is_empty();
+        if aux {
+            self.aux.resize(self.positions.len(), [0.0, 0.0]);
+        }
+        for t in tris {
+            let d = t.map(|i| side(self, i));
+            if d.iter().all(|&x| x >= -1e-4) || d.iter().all(|&x| x <= 1e-4) {
+                self.indices.extend_from_slice(&t);
+                continue;
+            }
+            for sign in [1.0f32, -1.0] {
+                let mut poly: Vec<u32> = Vec::with_capacity(4);
+                for k in 0..3 {
+                    let (i, j) = (t[k], t[(k + 1) % 3]);
+                    let (di, dj) = (d[k] * sign, d[(k + 1) % 3] * sign);
+                    if di >= 0.0 {
+                        poly.push(i);
+                    }
+                    if (di >= 0.0) != (dj >= 0.0) {
+                        let f = di / (di - dj);
+                        let v = self.lerp_vertex(i, j, f, aux);
+                        let p = &mut self.positions[v as usize];
+                        p[0] += dir.x * eps * sign;
+                        p[2] += dir.y * eps * sign;
+                        poly.push(v);
+                    }
+                }
+                for k in 1..poly.len().saturating_sub(1) {
+                    self.indices.extend_from_slice(&[poly[0], poly[k], poly[k + 1]]);
+                }
+            }
+        }
+    }
+
+    /// A new vertex `f` of the way from `a` to `b`.
+    fn lerp_vertex(&mut self, a: u32, b: u32, f: f32, aux: bool) -> u32 {
+        let (a, b) = (a as usize, b as usize);
+        let l = |x: f32, y: f32| x + (y - x) * f;
+        let i = self.positions.len() as u32;
+        let (pa, pb) = (self.positions[a], self.positions[b]);
+        self.positions.push([l(pa[0], pb[0]), l(pa[1], pb[1]), l(pa[2], pb[2])]);
+        if self.normals.len() > b.max(a) {
+            self.normals.push(self.normals[a]);
+        }
+        if self.colors.len() > b.max(a) {
+            let (x, y) = (self.colors[a], self.colors[b]);
+            self.colors.push([l(x[0], y[0]), l(x[1], y[1]), l(x[2], y[2]), l(x[3], y[3])]);
+        }
+        if self.uvs.len() > b.max(a) {
+            let (x, y) = (self.uvs[a], self.uvs[b]);
+            self.uvs.push([l(x[0], y[0]), l(x[1], y[1])]);
+        }
+        if self.tangents.len() > b.max(a) {
+            self.tangents.push(self.tangents[a]);
+        }
+        if aux {
+            let (x, y) = (self.aux[a], self.aux[b]);
+            self.aux.push([l(x[0], y[0]), l(x[1], y[1])]);
+        }
+        i
+    }
+
     /// A new vertex halfway between `a` and `b`.
     fn midpoint(&mut self, a: u32, b: u32, aux: bool) -> u32 {
         let (a, b) = (a as usize, b as usize);
@@ -1150,5 +1226,38 @@ mod subdivide_tests {
         assert_eq!(m.positions.len(), m.colors.len());
         assert_eq!(m.positions.len(), m.uvs.len());
         assert_eq!(m.positions.len(), m.tangents.len());
+    }
+
+    /// [r19-flagsR] A lot's fill cut along a step: no triangle has corners
+    /// on both sides of the line, the area is kept, and every attribute
+    /// stays one per vertex.
+    #[test]
+    fn a_fill_cut_along_a_line_has_no_triangle_across_it() {
+        let mut m = MeshData::default();
+        m.ground_polygon(&[Vec2::new(0.0, 0.0), Vec2::new(30.0, 0.0), Vec2::new(30.0, 20.0), Vec2::new(0.0, 20.0)], 0.03, [0.2, 0.5, 0.2, 1.0]);
+        let area = |m: &MeshData| -> f32 {
+            m.indices.chunks_exact(3).map(|t| {
+                let p = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+                (p[1] - p[0]).cross(p[2] - p[0]).length() * 0.5
+            }).sum()
+        };
+        let a0 = area(&m);
+        let (a, dir) = (Vec2::new(12.0, 0.0), Vec2::new(1.0, 0.2).normalize());
+        m.split_by_line(0, a, dir, 0.002);
+        assert!((area(&m) - a0).abs() < 0.2, "area {} -> {}", a0, area(&m));
+        let mut sides = (0, 0);
+        for t in m.indices.chunks_exact(3) {
+            let d: Vec<f32> = t.iter().map(|&i| (Vec2::new(m.positions[i as usize][0], m.positions[i as usize][2]) - a).dot(dir)).collect();
+            assert!(d.iter().all(|&x| x >= -1e-4) || d.iter().all(|&x| x <= 1e-4), "a triangle across the line: {d:?}");
+            if d.iter().all(|&x| x > 0.0) {
+                sides.0 += 1;
+            } else {
+                sides.1 += 1;
+            }
+        }
+        assert!(sides.0 > 0 && sides.1 > 0);
+        assert_eq!(m.positions.len(), m.colors.len());
+        assert_eq!(m.positions.len(), m.uvs.len());
+        assert_eq!(m.positions.len(), m.normals.len());
     }
 }

@@ -128,7 +128,7 @@ pub fn build_landscape_terrain(world: &World, palette: &Palette, cell: f32) -> M
         for i in 0..n {
             let k = j * n + i;
             let (x, z) = grid_xz(half, cell, i, j);
-            let rgb = colours.rgb(spots[k], raw[k]);
+            let rgb = colours.rgb_on(spots[k], raw[k], grid_normal(&raw, n, cell, i, j)[1]);
             mesh.positions.push([x, kept[k], z]);
             mesh.normals.push(grid_normal(&kept, n, cell, i, j));
             mesh.colors.push([rgb[0], rgb[1], rgb[2], 1.0]);
@@ -243,6 +243,11 @@ impl LandColours {
     /// held under the streets): hills up high, sand along the water, mud
     /// under it, sulphur at the hot spots.
     pub(crate) fn rgb(&self, s: GroundSpot, h: f32) -> [f32; 3] {
+        self.rgb_on(s, h, 1.0)
+    }
+
+    /// [`rgb`](Self::rgb) on ground whose normal points `up` (its y).
+    pub(crate) fn rgb_on(&self, s: GroundSpot, h: f32, up: f32) -> [f32; 3] {
         let hill_t = ((h - 12.0) / 120.0).clamp(0.0, 1.0);
         let mut flat = [0.0f32; 3];
         for k in 0..3 {
@@ -258,7 +263,9 @@ impl LandColours {
             // [r19-flagsR] (FL9) Sand only low by the water: a bank cut
             // steep by a road or a lot (metres up, within 14 m of the
             // water) was drawn as a mound of sand beside a marina.
-            let high = smoothstep(2.5, 5.0, h - nd_sim::landscape::WATER_LEVEL);
+            // Nor on a steep bank (a cut down to a lower lot or the water).
+            let steep = 1.0 - smoothstep(0.75, 0.92, up);
+            let high = smoothstep(2.5, 5.0, h - nd_sim::landscape::WATER_LEVEL).max(steep);
             mul(mix(self.sand, flat, (s.d / 14.0).max(high)), 1.0 - 0.42 * wet)
         } else {
             flat
@@ -446,7 +453,7 @@ impl LandscapeTiles {
             for i in i0..=i1 {
                 let k = j * n + i;
                 let (x, z) = grid_xz(self.half, cell, i, j);
-                let rgb = self.colours.rgb(self.spots[k], self.raw[k]);
+                let rgb = self.colours.rgb_on(self.spots[k], self.raw[k], grid_normal(&self.raw, n, cell, i, j)[1]);
                 mesh.positions.push([x, self.kept[k], z]);
                 mesh.normals.push(grid_normal(&self.kept, n, cell, i, j));
                 mesh.colors.push([rgb[0], rgb[1], rgb[2], 1.0]);
