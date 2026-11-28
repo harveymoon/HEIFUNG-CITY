@@ -3,11 +3,12 @@
 //! show big numbers over them indicating what stop each one is").
 //!
 //! Each stop of the line gets a round badge at the top of its marker post:
-//! the number in route order (1, 2, 3 ...), in the line's colour with a
-//! dark outline so it reads over any ground. A two-way line's way-back
+//! a disc in the line's colour, ringed white and dark, with the number in
+//! route order (1, 2, 3 ...) in white with a dark outline, so it reads over
+//! any ground and apart from the map's alert markers. A two-way line's way-back
 //! stops (`BusStop::back`, which come after the way out) count again as
 //! "B1", "B2" ... A metro line's stations are numbered in order. The badge
-//! grows and shrinks with the zoom (an 8 m disc, clamped to stay readable)
+//! grows and shrinks with the zoom (a 14 m disc, clamped to 34-64 points across)
 //! and is gone once the line is closed or editing ends. The Lines window's
 //! diagram labels its stops with the same numbers ([`stop_labels`]).
 //!
@@ -47,9 +48,9 @@ pub fn bus_stop_label(r: &nd_sim::transit::BusRoute, i: usize) -> String {
 
 /// The world size of a badge (metres across) and its clamp on screen
 /// (points across), so it scales with the zoom but stays readable.
-const BADGE_WORLD: f32 = 8.0;
-const BADGE_MIN: f32 = 22.0;
-const BADGE_MAX: f32 = 46.0;
+const BADGE_WORLD: f32 = 14.0;
+const BADGE_MIN: f32 = 34.0;
+const BADGE_MAX: f32 = 64.0;
 /// How high over the road the badge sits: the top of the selected line's
 /// marker post (`overlay::routes::bus_lines`, 1.2 + 9 m).
 const BADGE_LIFT: f32 = 10.2;
@@ -128,15 +129,18 @@ pub fn stop_numbers(mut contexts: EguiContexts, sim: Res<Sim>, tools: Res<ToolSt
             continue;
         }
         placed.push(pos);
-        painter.circle_filled(pos, rad, egui::Color32::from_rgba_unmultiplied(10, 12, 20, 225));
-        painter.circle_stroke(pos, rad, egui::Stroke::new((rad * 0.14).max(2.0), col));
+        // A disc filled with the line's colour, ringed white then dark, so
+        // it stands out from the map's own red and amber alert markers.
+        painter.circle_filled(pos, rad + 2.0, egui::Color32::from_black_alpha(200));
+        painter.circle_filled(pos, rad, col);
+        painter.circle_stroke(pos, rad - 1.0, egui::Stroke::new((rad * 0.1).max(2.0), egui::Color32::WHITE));
         let size = if label.len() >= 3 { rad * 0.82 } else if label.len() == 2 { rad * 0.98 } else { rad * 1.25 };
-        let font = egui::FontId::proportional(size);
-        let o = (size * 0.06).max(1.2);
+        let font = crate::ui::theme::display(size);
+        let o = (size * 0.07).max(1.5);
         for off in [egui::vec2(o, o), egui::vec2(-o, o), egui::vec2(o, -o), egui::vec2(-o, -o), egui::vec2(o, 0.0), egui::vec2(-o, 0.0), egui::vec2(0.0, o), egui::vec2(0.0, -o)] {
             painter.text(pos + off, egui::Align2::CENTER_CENTER, label, font.clone(), halo);
         }
-        painter.text(pos, egui::Align2::CENTER_CENTER, label, font, col);
+        painter.text(pos, egui::Align2::CENTER_CENTER, label, font, egui::Color32::WHITE);
     }
     Ok(())
 }
