@@ -451,8 +451,37 @@
 
 - r19-fix6 also fixed (coordinator review_day_app.md / review_day_sim.md): AR1 Backspace keeps `point_clicks` in step (test `backspace_keeps_a_snapped_corner_unrounded`), AR2 bike racks per-tick work, AR3 hologram key has Hard corners, AR4 REMOTE.md `report.services.bike_parking`, AR5 an Esc that clears the Build search is used up (`UiFlags::search_esc`, ButtonInput cleared; clears only from the search field or with no other field focused), AR6 undercroft key has the tidy line and ND_UNDERCROFT is read once, SR3 `park_block` starts no bigger than its capacity and multiplies in u32. Left: QA3-5 loops vs trees/lamps/bins.
 
-- [ ] 2026-11-27 [Harvey] Top bar QA: "do qa review of all the top bar items do they all make sense and are still useful?" (r19-ui3)
-- [ ] 2026-11-27 [Harvey] New Game wizard: "if you click any of the preset cities it clears out all the settings you made for landscape before then." Picking a preset should keep the landscape choices (or ask), not reset them. (r19-ui3)
+- [x] 2026-11-27 [Harvey] Top bar QA: "do qa review of all the top bar items do they all make sense and are still useful?" (r19-ui3) → DONE [r19-ui3]: every item reviewed at 1268 x 800 and 1920 x 1080 (table below). Fixed now: Viewer and Dev (developer windows) always sit in the More menu, last (at 1268 the bar had pushed Help and New game… into More while Viewer and Dev took bar room); every window toggle has a tooltip saying what it opens (only Demand had one); the depth switch's label "View [U]" is now "Depth [U]" (it sat in the same bar as the View window toggle) with tooltips; Sky (a placeholder, "air routes: coming soon") is off the bar and out of the U cycle (U now toggles Underground / Ground; `tool {depth: "sky"}` from the remote still works and shows the button while on); Help's window list names Committee, Demand, New game and the More menu. Shots: Q:/BUILD_CACHE/Heifung_District/shots/r19-ui3 (before-*/after-* topbar-1268, topbar-1920).
+  | Item | What it does | Works | Verdict |
+  |---|---|---|---|
+  | HEIFUNG://CITY | title | - | keep (branding; 130 px at 1268, proposal: drop it below ~1300 px) |
+  | Day / clock | day and time | yes | keep |
+  | ▶ / ⏸ | pause [Space] | yes | keep |
+  | 1× … 1024× | speeds [- / =] | yes | keep |
+  | "paused" / 63% slot | effective speed | yes | keep |
+  | $ treasury | click: Cash flow; hold 10 s: dev +$1M | yes | keep; proposal: the hidden dev grant should live in Dev (a player can trigger it by accident) |
+  | pop | click: Population | yes | keep |
+  | ⚡ % | only below 98% served; click: Power | yes | keep |
+  | "Connect a road to the highway…" | status while nobody can move in | yes | keep |
+  | Layer: … | map layer dropdown | yes | keep; overlaps the View window's layer list (on purpose: quick pick vs search) |
+  | City Data | full-screen reports [J] | yes | keep |
+  | Committee | AI committee window | yes | keep |
+  | Viewer | building viewer, notes for Claude | yes | developer tool → moved into More (fixed) |
+  | Demand | demand window | yes | keep |
+  | Lines | bus line editor | yes | keep (also opened by the Lines tool); tooltip added |
+  | View | layer search, "also drawn", lighting | yes | keep; tooltip added. Proposal: rename "Map view", or fold the Layer dropdown into it |
+  | Alerts | problems and the toast log | yes | keep; tooltip added |
+  | Saves | save / load / rename | yes | keep; tooltip added |
+  | Settings | graphics, text size, sound, controls | yes | keep; tooltip added. Proposal: its CONTROLS section repeats Help's camera and keys word for word: drop it there |
+  | Help | how to play | yes | keep (was folded into More at 1268; now on the bar) |
+  | New game… | the wizard | yes | keep (at 1268 still in More) |
+  | Dev | fps, meshes, minds backend, demo district | yes | developer → always in More (fixed) |
+  | View [U] Underground / Ground / Sky | depth | yes; Sky did nothing | label → "Depth [U]", tooltips; Sky hidden (fixed) |
+  | Heat | drone heat vision [H] | yes | keep (also a View checkbox: fine) |
+  | Drive / Walk / Orbit | camera mode | yes | keep |
+  Left (proposals for Harvey): the dev grant on the treasury; Settings' duplicate CONTROLS; "View" → "Map view" or merging the Layer dropdown into it; dropping the title below ~1300 px so New game… fits at 1268.
+- [x] 2026-11-27 [Harvey] New Game wizard: "if you click any of the preset cities it clears out all the settings you made for landscape before then." Picking a preset should keep the landscape choices (or ask), not reset them. (r19-ui3) → DONE [r19-ui3]: cause: picking a city on step 2 replaced the land with the preset's own (`city.landscape(seed)`, keeping only the climate), and Perfect AI City replaced the seed too. Fix (`ui/newgame.rs` `Draft::pick_city`): the four street-layout presets now lay out on the player's land unchanged (the generator already follows any land's rivers and shores; a test lays three of them on land they were not designed for); only Perfect AI City needs its own site, its card says "(own site)", and the player's land is kept aside and comes back when anything else is picked (step 1 then edits the kept land and says so). Wording: steps "1 Land › 2 City › 3 Name › 4 Review", "LAND: TERRAIN AND WATER", "LAND LEVERS", "land seed", "STARTING CITY, ON YOUR LAND", each card's tooltip says it is laid on your land (and what it was designed on). The step column scrolls (step 1 ran under the bottom panel at 1268 x 800). Remote: `window {name: "new_game", step, city}` picks as by hand (for shots). Test `picking_a_city_keeps_the_players_land` (every landscape preset x every city, in sequence, and back from the own-site city). Shots: Q:/BUILD_CACHE/Heifung_District/shots/r19-ui3 (before-ng1-land; after-ng1..ng7). Left: none.
+- [x] 2026-11-27 Numbers review (Q:/BUILD_CACHE/Heifung_District/review/review_numbers.md), UI labels and formats only, no sim numbers changed → DONE [r19-ui3]: Economy Overview / Cash flow / Taxes cards in dollars with separators and signs (`fmt::dollars`, new `fmt::signed_dollars`); `fmt::money` prints a negative as "-$5.0M" (was "$-5000000"); taxes: the top bar tooltip and Overview now show "taxes yesterday" (one shared sum, `economy::tax_flows_yesterday`, same as the Taxes page) since taxes post at midnight, and the Taxes card reads "taxes posted today"; People "homes by tier" → "residential buildings by tier"; Taxes "other (air-taxi levy)" → "other (air-taxi and mega-corp levies)"; commercial demand tooltip says the bar is the leading sub-zone and the chart draws shops and offices alone (Demand window and City Data); ledger notes no longer hardcode 12% / 5% / 12% (they point at the Taxes page). Also: treasury and cash-flow chart axes and ledger flow rows in dollars; Transit "fares/upkeep yesterday", Power "saved today", Land "rent/home/day" in dollars; the ledger shows the live tourist tax and import duty rate, and the income and business notes say "12% / 5% unless changed" (those are set per tier and kind). Yesterday's books and the ledger item rows in signed dollars. Left: the market imports/exports figures and the toll window still print plain numbers.
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)

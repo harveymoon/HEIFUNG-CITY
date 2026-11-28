@@ -962,9 +962,20 @@ fn dock_hint(ui: &mut egui::Ui, sim: &mut Sim, k: nd_sim::PortKind) {
 /// The view's layer: Underground, Ground, Sky [U cycles].
 pub fn depth_switch(ui: &mut egui::Ui, tools: &mut ToolState) {
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("View [U]").small());
+        // [r19-ui3] (top bar QA) "Depth", not "View": the View window's
+        // toggle sits in the same bar. Sky (a placeholder: no air routes
+        // yet) shows only while it is on, as the remote may set it.
+        ui.label(egui::RichText::new("Depth [U]").small()).on_hover_text("Which level the map shows and the tools build on: Underground (metro, tunnels) or Ground. U switches.");
         for d in crate::tools::Depth::ALL {
-            if ui.selectable_label(tools.depth == d, d.label()).clicked() {
+            if d == crate::tools::Depth::Sky && tools.depth != d {
+                continue;
+            }
+            let tip = match d {
+                crate::tools::Depth::Underground => "Underground: the metro, tunnels and what runs in them [U]",
+                crate::tools::Depth::Ground => "Ground: the streets and the city [U]",
+                crate::tools::Depth::Sky => "Sky: nothing here yet (air routes are not built)",
+            };
+            if ui.selectable_label(tools.depth == d, d.label()).on_hover_text(tip).clicked() {
                 tools.depth = d;
             }
         }

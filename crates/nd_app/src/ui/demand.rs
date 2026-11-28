@@ -178,7 +178,10 @@ fn commercial_reason(p: &UiCtx, subs: &[f32; 4]) -> String {
     let w = &p.sim.world;
     let shops = w.economy.demand_for(LandUse::Commercial);
     let closed: Vec<&str> = [CommercialSub::Neighbourhood, CommercialSub::Retail, CommercialSub::Offices].into_iter().filter(|s| subs[s.index()] <= 0.0).map(|s| s.label()).collect();
-    let mut t = format!("Shops and offices {:.0}%: they follow the jobs the town needs.", shops * 100.0);
+    // [r19-ui3] Say which figure the bar is: the leading sub-zone, not
+    // the shops' own demand the chart in City Data draws.
+    let lead = subs.iter().copied().fold(0.0, f32::max);
+    let mut t = format!("The bar is the leading sub-zone, {:.0}% (the small bars below). Shops and offices on their own {:.0}% (City Data's demand chart draws this one): they follow the jobs the town needs.", lead * 100.0, shops * 100.0);
     if !closed.is_empty() {
         t.push_str(&format!(" The market would open nothing new in {} now; lots zoned for them wait.", closed.join(" or ")));
     }

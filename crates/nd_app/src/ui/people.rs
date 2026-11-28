@@ -63,7 +63,7 @@ pub fn population(ui: &mut egui::Ui, p: &mut UiCtx) {
     heading(ui, "Who lives here");
     row(ui, "people", format!("{}   {} waiting to move in   {} unhoused   {} unemployed", w.citizens.len(), e.waiting_immigrants, e.unhoused, e.unemployed));
     class_row(ui, "by income class", e.class_counts);
-    class_row(ui, "homes by tier", e.tier_counts);
+    class_row(ui, "residential buildings by tier", e.tier_counts);
     pane::row_with(ui, "rent per home per day", |ui| {
         for (i, t) in Tier::ALL.iter().enumerate() {
             ui.label(egui::RichText::new(format!("{} {:.0}", t.label(), e.avg_rent[i])).color(tier_color(*t)));
