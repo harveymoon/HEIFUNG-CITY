@@ -262,7 +262,14 @@ pub(super) fn sync_citizens(
                 let (look, new) = people::kept_look(c, kept.get(&id));
                 fresh = new;
                 let (k, s) = wheeled(c, people::figure_with(c, look));
-                (id, e, nd_procgen::people::PersonKey { sit: sit_of(id, k.ride), outfit: swim_outfit(c, &k), ..k }, s, c.pos)
+                // On the sand they sit on their towels, not on a bench seat
+                // in the air.
+                let outfit = swim_outfit(c, &k);
+                let sit = match sit_of(id, k.ride) {
+                    nd_procgen::people::SIT_BENCH if outfit == nd_procgen::people::OUTFIT_SWIM => nd_procgen::people::SIT_GROUND,
+                    other => other,
+                };
+                (id, e, nd_procgen::people::PersonKey { sit, outfit, ..k }, s, c.pos)
             });
             Some(((id, e, flags), out, fresh))
         }).collect();
