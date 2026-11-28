@@ -65,8 +65,8 @@ pub fn flow_color(f: Flow) -> Color32 {
 /// service upkeep".
 fn flow_note(f: Flow) -> &'static str {
     match f {
-        Flow::IncomeTax => "The income tax (its rates are on City Data, Economy, Taxes) on every citizen's daily income, held back from the pay by whoever pays it (the employer, the city for its own staff, the pension or gig money from out of town) at midnight; by the payer's income class.",
-        Flow::BusinessTax => "The business tax (rates on the Taxes page) on every open business's takings, at midnight, by the land use it stands on; plus the levy on air-taxi fares.",
+        Flow::IncomeTax => "The income tax (12% unless changed; set by tier on City Data, Economy, Taxes) on every citizen's daily income, held back from the pay by whoever pays it (the employer, the city for its own staff, the pension or gig money from out of town) at midnight; by the payer's income class.",
+        Flow::BusinessTax => "The business tax (5% unless changed; set by kind on the Taxes page) on every open business's takings, at midnight, by the land use it stands on; plus the levy on air-taxi fares.",
         Flow::BusFares => "Fares on each bus line as riders board, and ferry fares by terminal.",
         Flow::RailFares => "Train fares, by the station the rider boarded at.",
         Flow::Tickets => "Stadium game-night tickets and admissions to the landmark attractions (museums, the zoo, the pier...), by building.",
@@ -248,10 +248,10 @@ fn treasury(ui: &mut egui::Ui, w: &World, days: &[&DayRecord], span: Span) {
     let h = &w.economy.history;
     if span == Span::Hours {
         let hours = pane::hours(h);
-        pane::line_chart(ui, &pane::hour_labels(&hours), &[Series::new("treasury", GOLD, pane::hcol(&hours, |r| r.treasury))], 110.0, &|x| format!("{x:.0}"));
+        pane::line_chart(ui, &pane::hour_labels(&hours), &[Series::new("treasury", GOLD, pane::hcol(&hours, |r| r.treasury))], 110.0, &|x| fmt::dollars(x as f64));
     } else {
         let series = [Series::new("treasury at midnight", GOLD, pane::col(days, |d| d.treasury))];
-        pane::line_chart(ui, &pane::day_labels(days), &series, 110.0, &|x| format!("{x:.0}"));
+        pane::line_chart(ui, &pane::day_labels(days), &series, 110.0, &|x| fmt::dollars(x as f64));
     }
 }
 
@@ -261,7 +261,7 @@ fn flows_over_time(ui: &mut egui::Ui, days: &[&DayRecord]) {
     heading(ui, "Income and spending by flow, per day");
     let used: Vec<Flow> = Flow::ALL.into_iter().filter(|f| days.iter().any(|d| d.flow(*f) != 0.0)).collect();
     let series: Vec<Series> = used.iter().map(|f| Series::new(f.label(), flow_color(*f), pane::col(days, |d| d.flow(*f)))).collect();
-    pane::stacked_bars(ui, &pane::day_labels(days), &series, 170.0, true, None, &|x| format!("{x:+.0}"));
+    pane::stacked_bars(ui, &pane::day_labels(days), &series, 170.0, true, None, &|x| fmt::signed_dollars(x as f64));
     let legend: Vec<(&str, Color32)> = used.iter().map(|f| (f.label(), flow_color(*f))).collect();
     pane::legend(ui, &legend);
     hint(ui, "Bars above the line are income, below are spending; the light line is the day's net. Hover a day for every figure.");
@@ -301,9 +301,15 @@ fn ledger_drill(ui: &mut egui::Ui, w: &World, days: &[&DayRecord], act: &mut Act
     for f in flows {
         let v = row[f.index()];
         let avg = days.iter().map(|d| d.flow(f)).sum::<f32>() / n;
-        let title = egui::RichText::new(format!("{}   {:+.0}   (avg {:+.0}/day over {} d)", f.label(), v, avg, days.len())).color(if v < 0.0 { WARN } else { flow_color(f) });
+        let title = egui::RichText::new(format!("{}   {}   (avg {}/day over {} d)", f.label(), fmt::signed_dollars(v as f64), fmt::signed_dollars(avg as f64), days.len())).color(if v < 0.0 { WARN } else { flow_color(f) });
         egui::CollapsingHeader::new(title).id_salt(("ledger_flow", f.index())).show(ui, |ui| {
             hint(ui, flow_note(f));
+            // [r19-ui3] The live rate where it is one figure.
+            match f {
+                Flow::TouristTax => hint(ui, &format!("Rate now {:.0}%.", w.economy.taxes.tourist_tax() * 100.0)),
+                Flow::ImportDuty => hint(ui, &format!("Rate now {:.0}%.", w.economy.taxes.import_duty * 100.0)),
+                _ => {}
+            }
             let (lines, rest) = Ledger::items_of(items, row, f);
             item_table(ui, w, f, &lines, rest, v, act);
         });
