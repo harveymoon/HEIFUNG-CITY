@@ -95,6 +95,17 @@ impl World {
             return;
         }
         let home = hh.home.filter(|h| self.buildings.contains_key(*h));
+        // [r19-audit] Children left with no grown-up (the parents left town
+        // hungry, or were killed) do not keep house alone: family out of town
+        // takes them in. Harvey's day-82 city had 92 such households (110
+        // children; a baby living alone, a 7-year-old with $397k).
+        if members.iter().all(|m| self.citizens[*m].stage() == LifeStage::Child) {
+            for m in members {
+                self.remove_citizen(m);
+            }
+            self.remove_household(hid);
+            return;
+        }
         let any_policy = self.any_district_policy();
         // [megacorp] Staff in company housing and students in dorms pay less.
         let rent = crate::prof!("dh.rent_due", home.map(|h| self.rent_due(hid, h)).unwrap_or(0.0));
