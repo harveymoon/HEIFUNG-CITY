@@ -182,7 +182,8 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     if let Some(c) = b.construction.as_ref().filter(|_| b.demolition.is_none()) {
         let (homes, jobs) = b.planned_capacity();
         // [pt-growth] Sites work the working day only: when it should be done.
-        let ready = w.clock.after_work_hours(c.work_hours_left());
+        let carry = if w.site_carried(id) { nd_sim::world::CARRY_PACE } else { 1.0 };
+        let ready = w.clock.after_work_hours(c.work_hours_left() / carry);
         let left = format!("done about day {} {}", fmt::day(ready), fmt::hhmm(ready));
         let status = if c.blocked.is_some() { ", on hold" } else if c.waiting_for_materials() { if c.ordered { ", waiting for materials (truck on its way)" } else { ", waiting for materials" } } else { "" };
         // [r2-traffic] A site no truck can get to says so (K6).
@@ -193,6 +194,11 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
         // under it (the whole sentence in the bar ran past the pane).
         ui.add(egui::ProgressBar::new(c.progress).desired_height(18.0).fill(egui::Color32::from_rgb(200, 150, 60)).text(format!("UNDER CONSTRUCTION {:.0}%", c.progress * 100.0)));
         ui.label(egui::RichText::new(format!("{}{status}", capitalise(&left))).small());
+        // [r19-flagsS] (Harvey FL15) No road to the door: carried up by hand.
+        if let Some(k) = w.carried_site(id) {
+            let up = if k.climb_m >= 1.0 { format!(", {:.0} m up", k.climb_m) } else { String::new() };
+            ui.label(egui::RichText::new(format!("No road to the door: the lorries stop on {} and the crew carries everything up the path and steps by hand ({:.0} m{up}). Slower and dearer: the work takes a quarter longer and the labour costs a quarter more.", k.street, k.metres)).small().color(egui::Color32::from_rgb(120, 220, 245)));
+        }
         // [w1] What it will be when it tops out.
         if let Some(n) = next.as_ref() {
             if n.floors > 0 {

@@ -536,6 +536,8 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
             "waiting_for_materials": c.waiting_for_materials(), "ordered": c.ordered,
             "blocked": c.blocked.map(|k| k.key()), "blocked_text": c.blocked.map(|k| k.text()),
             "crew": b.workers.len(), "crew_wanted": b.jobs, "planned_homes": homes, "planned_jobs": jobs,
+            // [r19-flagsS] (FL15) no road to the door: carried up by hand
+            "carried": w.carried_site(id).map(|k| json!({ "from_street": k.street, "metres": round(k.metres), "climb_m": round(k.climb_m), "pace": nd_sim::world::CARRY_PACE })),
             // [r14-builders] who was hired to build it
             "builder": c.contract.as_ref().map(|k| {
                 let (name, yard) = w.site_builder(id).unwrap_or_default();
@@ -812,6 +814,8 @@ pub fn car_kind(w: &World, c: &Car) -> &'static str {
         match c.errand {
             // [carlife] A work van out on (or back from) a job, empty.
             Errand::Haul { .. } | Errand::Return(_) => "van",
+            // [r19-flagsS] (Harvey FL13) A cab is a taxi, not through traffic.
+            Errand::Taxi(_) => "taxi",
             // A private car moving without its owner aboard: to or from a
             // dealer, parking itself, leaving town.
             _ if c.owned.is_some() => "car",
@@ -833,6 +837,16 @@ pub fn car_row(w: &World, id: CarId, c: &Car) -> Value {
         // [passengers] Everyone riding along besides the driver.
         m["occupants"] = json!(c.occupants.iter().filter_map(|&p| w.citizens.get(p).map(|x| json!({ "id": key_str(p), "name": x.name }))).collect::<Vec<_>>());
         m["vehicle"] = json!(c.owned.map(key_str));
+    }
+    // [r19-flagsS] (Harvey FL13) A cab: its company, its number, its driver.
+    if let nd_sim::vehicle::Errand::Taxi(cab) = c.errand {
+        let k = w.taxis.cabs.get(cab);
+        let driver = w.truck_driver(id);
+        m["taxi"] = json!({
+            "company": k.map(|k| key_str(k.company)), "company_name": building_name(w, k.map(|k| k.company)), "cab": k.map(|k| k.number),
+            "job": k.map(|k| k.job.label()), "driver": driver.map(key_str), "driver_name": driver.and_then(|d| w.citizens.get(d)).map(|x| x.name.as_str()),
+            "contract_driver": driver.is_none(),
+        });
     }
     if let Some(bus) = &c.bus {
         m["route"] = json!(key_str(bus.route));
