@@ -382,7 +382,8 @@ fn wild(g: &mut Geometry, site: &Site, rng: &mut impl Rng, pal: &Palette) {
 // ── high value: a tidy parklet ───────────────────────────────────────────────
 
 fn parklet(g: &mut Geometry, site: &Site, rng: &mut impl Rng, pal: &Palette) {
-    g.part(Foliage).ground_polygon(&site.inner, 0.03, rgba(mul(pal.foliage, 1.05)));
+    // [r20-scene] (PD11) Toned like the lots' lawns.
+    g.part(Foliage).ground_polygon(&site.inner, 0.03, rgba(crate::buildings::parts::lot_lawn(mul(pal.foliage, 1.05), site.front[0])));
     // Low hedge along the front with a gap in the middle for the path.
     let (a, b) = site.front_line(0.5);
     let len = a.distance(b);

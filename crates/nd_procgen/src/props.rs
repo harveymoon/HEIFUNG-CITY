@@ -217,26 +217,43 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: TreeKind, h: f32, canopy: f
             // [r19-photo] Each tier a smooth-shaded cone whose skirt hangs
             // in points (alternate rim points lower and further in), not a
             // flat-faceted eight-sided cone.
-            for k in 0..3 {
-                let y0 = y + h * (0.25 + 0.22 * k as f32);
-                let rr = canopy * (1.0 - 0.22 * k as f32);
-                let rot = 0.3 * k as f32 + w.x * 0.21;
-                let skirt: Vec<Vec3> = (0..10)
-                    .map(|i| {
-                        let a = rot + i as f32 * TAU / 10.0;
-                        let (r, dy) = if i % 2 == 0 { (rr, -0.12 * rr) } else { (rr * 0.78, 0.05 * rr) };
-                        Vec3::new(w.x + a.cos() * r, y0 + dy, w.y + a.sin() * r)
-                    })
-                    .collect();
-                let mid: Vec<Vec3> = (0..10).map(|i| {
-                    let a = rot + i as f32 * TAU / 10.0;
-                    Vec3::new(w.x + a.cos() * rr * 0.5, y0 + h * 0.15, w.y + a.sin() * rr * 0.5)
-                }).collect();
-                let tip: Vec<Vec3> = (0..10).map(|i| {
-                    let a = rot + i as f32 * TAU / 10.0;
-                    Vec3::new(w.x + a.cos() * rr * 0.06, y0 + h * 0.32, w.y + a.sin() * rr * 0.06)
-                }).collect();
-                g.part(Foliage).strip(&[skirt, mid, tip], rgba(mul(leaf, 1.0 - 0.06 * k as f32)));
+            // [r20-scene] (PD1) Three to six tiers by height, each standing well out past the
+            // one above, its skirt drooping, with a shaded underside back to
+            // the trunk: three tiers overlapping by two thirds read from a
+            // few storeys up as one tall, flat-faceted cone (the
+            // photographer's "single-cone trees" by the Hong Kong towers'
+            // park). A tier's points turn with the tree's place, so no RNG.
+            // A tier every 3 m or so of height (three on a small tree, six
+            // on a tall one), so the steps stay a branch's size.
+            let tiers = ((h / 3.0).round() as i32).clamp(3, 6);
+            let gap = 0.74 / tiers as f32;
+            for k in 0..tiers {
+                let kf = k as f32;
+                let y0 = y + h * (0.24 + gap * kf);
+                let rr = canopy * (1.0 - 0.72 * kf / tiers as f32);
+                let th = h * gap * if k == tiers - 1 { 1.75 } else { 1.45 };
+                let rot = 0.3 * kf + w.x * 0.21;
+                let ring = |r_even: f32, r_odd: f32, dy_even: f32, dy_odd: f32| -> Vec<Vec3> {
+                    (0..10)
+                        .map(|i| {
+                            let a = rot + i as f32 * TAU / 10.0;
+                            let (r, dy) = if i % 2 == 0 { (r_even, dy_even) } else { (r_odd, dy_odd) };
+                            Vec3::new(w.x + a.cos() * r, y0 + dy, w.y + a.sin() * r)
+                        })
+                        .collect()
+                };
+                let skirt = ring(rr, rr * 0.78, -0.2 * rr, 0.0);
+                let under = ring(rr * 0.3, rr * 0.3, h * 0.07, h * 0.07);
+                let mid = ring(rr * 0.48, rr * 0.46, th * 0.4, th * 0.4);
+                let tip = ring(rr * 0.05, rr * 0.05, th, th);
+                let leaf_k = rgba(mul(leaf, 1.0 - 0.15 * kf / tiers as f32));
+                let m = g.part(Foliage);
+                // The underside, in the tier's shade: from the trunk out to
+                // the skirt, facing down and out.
+                bands(m, &[under, skirt.clone()], |r| (r * 0.35 - Vec3::Y).normalize_or(Vec3::NEG_Y), rgba(mul(leaf, 0.6)));
+                // The cone, lit as a cone (the tube strip's normals were
+                // flat out from the axis: every tier lit like a column).
+                bands(m, &[skirt, mid, tip], |r| (r * th + Vec3::Y * rr).normalize_or(Vec3::Y), leaf_k);
             }
         }
         TreeKind::Palm => {
@@ -365,6 +382,45 @@ pub fn crown_normals(m: &mut crate::mesh::MeshData, from: usize, centre: Vec3, r
         let d = Vec3::from(m.positions[i]) - centre;
         let n = Vec3::new(d.x * ix, d.y * iy, d.z * ix).normalize_or(Vec3::Y);
         m.normals[i] = n.to_array();
+    }
+}
+
+/// [r20-scene] Bands between rings of equal length, no caps, each vertex's
+/// normal from its horizontal direction out from the rings' axis
+/// (`normal(radial)`), wound to face the way the normals do.
+fn bands(m: &mut MeshData, rings: &[Vec<Vec3>], normal: impl Fn(Vec3) -> Vec3, color: [f32; 4]) {
+    let n = rings.iter().map(|r| r.len()).min().unwrap_or(0);
+    if rings.len() < 2 || n < 3 {
+        return;
+    }
+    let base = m.positions.len() as u32;
+    for ring in rings {
+        let c = ring[..n].iter().copied().sum::<Vec3>() / n as f32;
+        for i in 0..n {
+            let radial = Vec3::new(ring[i].x - c.x, 0.0, ring[i].z - c.z).normalize_or(Vec3::X);
+            let nrm = normal(radial);
+            let tangent = (ring[(i + 1) % n] - ring[i]).normalize_or(Vec3::X);
+            m.positions.push(ring[i].to_array());
+            m.normals.push(nrm.to_array());
+            m.colors.push(color);
+            m.uvs.push([ring[i].y, i as f32 / n as f32]);
+            m.tangents.push([tangent.x, tangent.y, tangent.z, 1.0]);
+        }
+    }
+    // Winding from the first quad against its vertices' normals.
+    let (p0, p1, p2) = (Vec3::from(rings[0][0]), Vec3::from(rings[0][1]), Vec3::from(rings[1][1]));
+    let flip = (p1 - p0).cross(p2 - p0).dot(Vec3::from(m.normals[base as usize])) < 0.0;
+    for r in 0..rings.len() - 1 {
+        let a = base + (r * n) as u32;
+        let b = base + ((r + 1) * n) as u32;
+        for i in 0..n as u32 {
+            let j = (i + 1) % n as u32;
+            if flip {
+                m.indices.extend_from_slice(&[a + i, b + j, a + j, a + i, b + i, b + j]);
+            } else {
+                m.indices.extend_from_slice(&[a + i, a + j, b + j, a + i, b + j, b + i]);
+            }
+        }
     }
 }
 

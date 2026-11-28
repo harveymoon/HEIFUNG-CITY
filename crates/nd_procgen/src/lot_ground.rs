@@ -484,10 +484,25 @@ fn side(earth: &mut MeshData, walls: &mut MeshData, p0: Vec2, p1: Vec2, f: f32, 
         (true, false) => (g0 - 0.3, g1 - 0.3),
         _ => (g0, g1),
     };
-    m.quad_facing([v(p0, f), v(p1, f), v(p1, e1), v(p0, e0)], out, col);
     if !tall {
+        // [r20-scene] (PD2) A step between pads over 5 cm is a cast kerb,
+        // not a bank of earth: its face in the walls' concrete a shade
+        // paler, and a coping 22 cm wide along its top, on the higher side,
+        // 4 cm proud. The earth-coloured face (the ground's colour x 0.7)
+        // read as a dark trench cut between the lots wherever two pads met
+        // a few centimetres apart (the photographer's pastel-terrace backs).
+        if d0.abs().max(d1.abs()) >= 0.05 {
+            let kerb = [(wall[0] * 1.12).min(1.0), (wall[1] * 1.12).min(1.0), (wall[2] * 1.1).min(1.0), wall[3]];
+            let (t0, t1) = (f.max(e0) + 0.04, f.max(e1) + 0.04);
+            walls.quad_facing([v(p0, f.min(e0) - 0.02), v(p1, f.min(e1) - 0.02), v(p1, t1), v(p0, t0)], out, kerb);
+            let (c0, c1) = (p0 - out2 * 0.22, p1 - out2 * 0.22);
+            walls.quad_facing([v(p0, t0), v(p1, t1), v(c1, t1), v(c0, t0)], Vec3::Y, kerb);
+            return;
+        }
+        m.quad_facing([v(p0, f), v(p1, f), v(p1, e1), v(p0, e0)], out, col);
         return;
     }
+    m.quad_facing([v(p0, f), v(p1, f), v(p1, e1), v(p0, e0)], out, col);
     // The coping along the wall's top, the wall's thickness behind its
     // face: over the hill side, or as a lip on the lot's edge.
     let (top0, top1) = if hill { (e0, e1) } else { (f, f) };
@@ -615,10 +630,18 @@ mod tests {
         // the wall's lip over the ground and its coping).
         let (lo_m, hi_m) = span(4.0);
         assert!(lo_m >= 9.6 && hi_m <= 10.5, "at the crossing: {lo_m}..{hi_m}");
-        // A small step is an earth face.
+        // [r20-scene] (PD2) A small step is a kerb with a coping on its
+        // higher side (it was an earth face, read as a dark trench); a
+        // step of a few centimetres stays an earth face.
         let (mut earth, mut walls) = (MeshData::default(), MeshData::default());
         side(&mut earth, &mut walls, p0, p1, 10.0, 10.4, 10.6, inward, [1.0; 4], [0.5; 4], [0.1; 4], WallFace::Stone);
-        assert!(walls.positions.is_empty() && !earth.positions.is_empty());
+        assert!(earth.positions.is_empty() && !walls.positions.is_empty(), "a 0.4-0.6 m step is a kerb");
+        let top = walls.positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+        assert!((top - 10.64).abs() < 1e-3, "the coping stands 4 cm over the higher side: {top}");
+        assert!(walls.positions.iter().any(|p| p[2] < -0.2), "the coping lies on the higher ground beyond the lot");
+        let (mut earth, mut walls) = (MeshData::default(), MeshData::default());
+        side(&mut earth, &mut walls, p0, p1, 10.0, 10.03, 10.04, inward, [1.0; 4], [0.5; 4], [0.1; 4], WallFace::Stone);
+        assert!(walls.positions.is_empty() && !earth.positions.is_empty(), "a 3 cm step stays earth");
     }
 
     /// [r19-fix3] A beach's promenade wall is one straight face from the

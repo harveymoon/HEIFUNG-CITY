@@ -276,3 +276,56 @@ frame was a decal a few centimetres proud of a flat wall. Now (report
   (timestamp queries round each render pass) and `frame_stats.gpu` reports
   the per-frame sum of the top-level passes and each pass. Bevy 0.19 does
   not time the shadow passes on the GPU, so the total is a lower bound.
+
+## Around the buildings, round 20 [r20-scene]
+
+The leftovers of the round-20 photographer's report (PD1, PD2, PD4-PD6,
+PD8, PD11, PD14), all procedural, render side only (no sim change, no
+draws from the sim's random streams):
+
+- **Night windows** (`nd_procgen::lights::lit_share`): a lit room in every
+  home with somebody awake (`1 - e^(-awake / homes)` of the homes, not people
+  over `homes x 1.6`), homes with only sleepers glowing by the hour
+  (`sleeper_glow`: 0.5 at 21:00 falling to 0.12 at midnight and 0.07 in the
+  small hours: a TV, a hall lamp, someone else up), and a closed, empty
+  workplace keeping its shop windows and stairs lit in the evening
+  (`after_hours`: 0.16 to 22:00, easing to the security lights' 0.05 by
+  midnight). The sim sends half a town to bed between 21:00 and 23:00 and
+  has half its people out of their homes at night, so the old share was
+  barely over the daytime one at 22:00. Note for shots: the window share
+  follows the **sim clock**, not a pinned `lighting` hour; step the sim to
+  the hour for a night shot (r20-photo's night survey pinned 22:00 on a
+  save at 00:00, which showed the city asleep).
+- **Lawns** (`parts::lot_lawn`, in `parts::ground` for every `Foliage`
+  ground): a lot's lawn about a quarter of the way to grey, drifted to straw
+  by 4-20 % and lit 0.86-1.0 by a hash of the lot's centre; parks keep their
+  own `lawn_colour` (`ground_plain`). The open ground and verges where the
+  palette's ground is grass green are toned the same way
+  (`terrain::heightfield::open_grass`, shared with the far ground).
+- **Scaffold sheeting** (`construction.rs netting`): drops a bay wide, each
+  its own shade, every other one 2.5 cm out and overlapping at a seam,
+  billowing between tie rows every two lifts (a 3 x 3 vertex grid a row), a
+  drop in seven torn or rolled up a row or two short, the top lift open;
+  building sites and demolition siding. Was one flat sheet a side.
+- **Pad steps** (`lot_ground::side`): a step between pads over 5 cm is a
+  cast kerb (the walls' concrete, a shade paler) with a 22 cm coping on its
+  higher side, not a dark earth face. **Terrace back land**
+  (`harbour::back_land`): a rendered yard wall with a coping across the
+  paved yards' end, low walls between the yards, and beyond, worn grass with
+  a beaten path and a bare patch by the gate (hash of the lot's seed).
+- **Conifers** (`props::tree` `Conifer`): a tier every 3 m of height (3-6),
+  each standing well out past the next, its skirt drooping, a shaded
+  underside back to the trunk, and cone normals (`props::bands`; the tube
+  strip's normals were flat out from the axis, so tiers lit as one column).
+- **Kiosks** (`skyline.rs kiosk`, the luxe towers' fallback on a small lot):
+  plinth, painted steel body with sheet seams (near), serving hatch with a
+  counter shelf, a roller shutter part way down from a round shutter box,
+  a canopy on brackets, the sign panel, a lid with a drip edge, a vending
+  machine at a side with room.
+- **Skid-row RVs** (`society::rv_kept`): a shell lofted from rounded
+  cross-sections (`shell_ring`), a raked windscreen with cardboard on it, a
+  camper's bunk over the cab, turned tyres with rims and hubs in dark
+  arches, bumpers and lamps; same draws from its stream as before.
+- **Shadow cost** (PD14): `ND_SHADOWS=0` starts the game with the sun's
+  shadow maps off, for an A/B of the shadow passes (Bevy 0.19 puts no GPU
+  timestamp round them). Numbers in todo.md (PD14).

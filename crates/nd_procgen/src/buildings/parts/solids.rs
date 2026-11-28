@@ -43,7 +43,34 @@ pub fn band(g: &mut Geometry, f: &Frame, s: Surface, bottom: &[Vec2], top: &[Vec
 
 pub fn ground(g: &mut Geometry, f: &Frame, s: Surface, poly: &[Vec2], y: f32, color: [f32; 3]) {
     let world: Vec<Vec2> = poly.iter().map(|p| f.to_world(p.x, p.y)).collect();
+    let color = if s == Surface::Foliage { lot_lawn(color, f.center) } else { color };
     g.part(s).ground_polygon(&world, y, rgba(color));
+}
+
+/// [`ground`] without the lawn toning: parks, whose lawns are already
+/// toned by `park.rs lawn_colour`.
+pub fn ground_plain(g: &mut Geometry, f: &Frame, s: Surface, poly: &[Vec2], y: f32, color: [f32; 3]) {
+    let world: Vec<Vec2> = poly.iter().map(|p| f.to_world(p.x, p.y)).collect();
+    g.part(s).ground_polygon(&world, y, rgba(color));
+}
+
+/// [r20-scene] (PD11) A lot's lawn, toned the way round 19 toned the parks'
+/// (`park.rs lawn_colour`): about a quarter of the way to grey, then drifted
+/// towards straw by 4-20 % and lit 0.86-1.0 by a hash of the lot's centre,
+/// so neighbouring lawns differ a little and none is the saturated toy green
+/// the styles' palettes gave (capsule and garden lawns read sRGB ~110, 180,
+/// 100 in sun). Only greens are touched (a coloured mat or plaza laid as
+/// `Foliage` keeps its colour). Deterministic: a hash, no RNG.
+pub fn lot_lawn(color: [f32; 3], at: Vec2) -> [f32; 3] {
+    if !(color[1] > color[0] && color[1] > color[2]) {
+        return color;
+    }
+    let lum = 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2];
+    let grey = mix(color, [lum, lum, lum], 0.28);
+    let h = crate::hash::hash2((at.x * 4.0).round() as i64 as u64, (at.y * 4.0).round() as i64 as u64);
+    let (h1, h2) = ((h & 0xFFFF) as f32 / 65535.0, ((h >> 16) & 0xFFFF) as f32 / 65535.0);
+    let straw = [lum * 1.22, lum * 1.08, lum * 0.62];
+    mul(mix(grey, straw, 0.04 + 0.16 * h1), 0.86 + 0.14 * h2)
 }
 
 /// The parcel inset by `inset`, floored with `s` at ground level: the yard
