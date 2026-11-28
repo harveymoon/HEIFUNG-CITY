@@ -568,7 +568,7 @@ impl World {
 
     /// A cab drives to `pt` on `seg` for `job`: from where it is parked
     /// (pulling out of its bay or off the kerb) or rerouted on the road.
-    fn send_cab(&mut self, id: CabId, seg: SegmentId, pt: Vec2, job: CabJob) -> bool {
+    pub(super) fn send_cab(&mut self, id: CabId, seg: SegmentId, pt: Vec2, job: CabJob) -> bool {
         let Some(cab) = self.taxis.cabs.get(id).copied() else { return false };
         let tick = self.clock.tick;
         match cab.place {
@@ -594,6 +594,8 @@ impl World {
                 let off = parked.street_pose().map_or(2.0, |(p, _)| p.distance(c.pos).min(2.6));
                 c.lateral = c.lateral.max(off);
                 self.taxis.cabs[id].place = CabPlace::Road(car);
+                // [r19-flagsS] (Harvey FL13) Someone drives it.
+                self.crew_cab(car, cab.company);
             }
         }
         let c = &mut self.taxis.cabs[id];

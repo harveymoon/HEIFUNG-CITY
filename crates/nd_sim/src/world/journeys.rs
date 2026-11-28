@@ -539,7 +539,15 @@ impl World {
         }
         if let Some((purpose, to)) = errand_story {
             let driver = match car.errand {
-                Errand::Taxi(_) if !self.citizens.contains_key(car.citizen) => Driver::Unknown("a cab driver".into()),
+                // [r19-flagsS] (Harvey FL13) One of its company's cab
+                // drivers, or a contract driver from out of town.
+                Errand::Taxi(cab) if !self.citizens.contains_key(car.citizen) => match self.cab_driver(id) {
+                    Some(d) => Driver::Citizen(d),
+                    None => {
+                        let firm = self.taxis.cabs.get(cab).and_then(|c| self.buildings.get(c.company)).map_or("the cab company".to_string(), |b| b.name.clone());
+                        Driver::Unknown(format!("a contract driver from out of town, driving for {firm} (none of its own cab drivers was free)"))
+                    }
+                },
                 Errand::Sale(_) if !self.citizens.contains_key(car.citizen) => Driver::Unknown("a car dealer's driver".into()),
                 _ => driver,
             };

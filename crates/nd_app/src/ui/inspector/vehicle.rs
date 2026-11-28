@@ -43,9 +43,28 @@ pub(super) fn car(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, i
     } else {
         // [clarity] A city vehicle says what it is and whose it is.
         let unit = w.services.unit_of_car(id).and_then(|u| w.services.units.get(u));
-        match unit {
-            Some(u) => neon(ui, &format!("{} {} {}  ·  {}", capitalise(u.kind.label()), u.kind.call_sign(), u.number, w.buildings.get(u.station).map_or("", |b| b.name.as_str()))),
-            None => neon(ui, &format!("Car  ·  {}", car.model.body.label().replace('_', " "))),
+        // [r19-flagsS] (Harvey FL13) A cab: "Taxi", its company and number.
+        let cab = match car.errand {
+            nd_sim::vehicle::Errand::Taxi(k) => w.taxis.cabs.get(k).copied(),
+            _ => None,
+        };
+        match (unit, cab) {
+            (Some(u), _) => neon(ui, &format!("{} {} {}  ·  {}", capitalise(u.kind.label()), u.kind.call_sign(), u.number, w.buildings.get(u.station).map_or("", |b| b.name.as_str()))),
+            (None, Some(k)) => neon(ui, &format!("Taxi  ·  cab {}  ·  {}", k.number, car.model.body.label().replace('_', " "))),
+            (None, None) => neon(ui, &format!("Car  ·  {}", car.model.body.label().replace('_', " "))),
+        }
+        if let Some(k) = cab {
+            if let Some(firm) = w.buildings.get(k.company) {
+                if ui.small_button(format!("Works for {}", firm.name)).on_hover_text("The taxi company that runs this cab").clicked() {
+                    *selection = Selection::Building(k.company);
+                    return;
+                }
+            }
+            // (A contract driver is named by the journey card below.)
+            if let Some(d) = w.cab_driver(id) {
+                section(ui, "DRIVER");
+                crate::ui::portrait::grid(ui, w, &[d], 24, selection);
+            }
         }
         ui.label(format!("{:.0} km/h", car.v * 3.6));
         // [events] A street racer: the race and their place.

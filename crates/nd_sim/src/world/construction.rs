@@ -5,6 +5,20 @@ use super::*;
 use super::market::TruckOrigin;
 use crate::buildings::{Demolition, SiteBlock, SiteLoad};
 
+/// [r19-flagsS] (Harvey FL15) How fast a crew works a site reached only by a
+/// footpath or steps (no road to the door: everything carried up by hand
+/// from the nearest street): a quarter longer than on the street.
+pub const CARRY_PACE: f32 = 0.8;
+
+/// [r19-flagsS] A site reached only on foot: how far and how high its crew
+/// carries everything from the nearest street.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CarriedSite {
+    pub street: String,
+    pub metres: f32,
+    pub climb_m: f32,
+}
+
 /// A site this far into its build is only groundworks: a bulldozed one is
 /// cleared at once rather than demolished.
 const GROUNDWORKS: f32 = 0.08;
@@ -127,6 +141,8 @@ impl World {
             if self.needs_tender(bid) {
                 self.tender_site(bid);
             }
+            // [r19-flagsS] (FL15) Carried up the steps: slower.
+            let pace = if self.site_carried(bid) { CARRY_PACE } else { 1.0 };
             let (order, waiting, before, after) = {
                 let Some(c) = self.buildings.get_mut(bid).and_then(|b| b.construction.as_mut()) else { continue };
                 let before = c.progress;
@@ -137,7 +153,7 @@ impl World {
                     (order, true, before, before)
                 } else {
                     let ceiling = (c.stage() as f32 + 1.0) * 0.25;
-                    c.progress = (c.progress + c.work_hour_step()).min(ceiling);
+                    c.progress = (c.progress + c.work_hour_step() * pace).min(ceiling);
                     (order, false, before, c.progress)
                 }
             };
@@ -194,6 +210,30 @@ impl World {
         let Some((seg, _)) = self.truck_stop(bid) else { return false };
         let Some(s) = self.roads.try_segment(seg).filter(|s| s.alive && s.is_street()) else { return false };
         [s.a, s.b].into_iter().any(|n| self.drive_component(n).is_some_and(|c| nets.contains(&c)))
+    }
+
+    /// [r19-flagsS] (Harvey FL15: "do our build teams bring up supplies on
+    /// pathways when there is no road?") A plot with no street to its door,
+    /// only a footpath or steps: the lorries stop at the nearest street and
+    /// the crew carries everything up by hand (`CARRY_PACE`, and the labour
+    /// that costs in `job_estimate`). A plot a car reaches from a side
+    /// street is not carried.
+    pub fn site_carried(&self, bid: BuildingId) -> bool {
+        let Some(l) = self.buildings.get(bid).and_then(|b| self.lots.get(b.lot)) else { return false };
+        l.car_segment.is_none() && !self.roads.try_segment(l.front_segment).is_some_and(|s| s.is_street())
+    }
+
+    /// [r19-flagsS] For the site card: the street the materials are carried
+    /// from, how far and how high.
+    pub fn carried_site(&self, bid: BuildingId) -> Option<CarriedSite> {
+        if !self.site_carried(bid) {
+            return None;
+        }
+        let l = self.building_lot(bid)?;
+        let door = l.entrance();
+        let (sid, _, p) = self.roads.nearest_street(door)?;
+        let street = self.streets.of(sid).map_or_else(|| "the nearest street".to_string(), |s| s.name.clone());
+        Some(CarriedSite { street, metres: p.distance(door), climb_m: (self.ground_height(l.center) - self.ground_height(p)).max(0.0) })
     }
 
     /// [r19-qa2] Whether builders' trucks can drive to `bid`'s plot now

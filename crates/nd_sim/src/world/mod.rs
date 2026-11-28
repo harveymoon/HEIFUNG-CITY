@@ -29,6 +29,8 @@ mod foot_wear;
 /// [r11-lot-memory] Recording what stood on each lot (`crate::lot_memory`).
 mod lot_memory;
 #[cfg(test)]
+mod flags_s_tests;
+#[cfg(test)]
 mod lot_memory_tests;
 /// [benches] Seats on park benches.
 pub mod benches;
@@ -471,6 +473,8 @@ pub use industry_bridge::INDUSTRY_CHOICES;
 pub use districts::{DistrictStats, PolicyChange};
 pub use poses::Pose;
 pub use journeys::{Driver, Journey, Place};
+// [r19-flagsS] (FL15) sites carried up the steps
+pub use construction::{CarriedSite, CARRY_PACE};
 pub use pressure::{artist_seed, is_artist, BusinessStory, LotFit, LotNeed};
 
 /// A parcel that loses or gains more than this share of its area under a

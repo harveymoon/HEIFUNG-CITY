@@ -1255,7 +1255,7 @@ impl World {
                 BusinessKind::Parking => "Opened where drivers were circling for a space.".to_string(),
                 BusinessKind::TaxiCompany => "A local put their savings into it when trips wanted cabs and found none.".to_string(),
                 BusinessKind::Hotel => "Opened when visitors were being turned away for want of a bed.".to_string(),
-                BusinessKind::Office => "Publicly funded offices take on the town's jobless.".to_string(),
+                BusinessKind::Office => "An office doing paperwork for firms and agencies out of town: it takes on the town's jobless.".to_string(),
                 BusinessKind::CargoHub => "The city built it to bring in freight in bulk.".to_string(),
                 BusinessKind::Grocery => "The town needs grocers for everyone's groceries.".to_string(),
                 k if k.industry().is_some() => {
@@ -1280,9 +1280,29 @@ impl World {
             format!("In trouble: {} days deep in debt (closes at five). Takes {:.0} a day against {:.0} paid out.", z.broke_days, rev / days, spend / days)
         } else if losing >= 4 {
             format!("Struggling: lost money {losing} of the last {} days ({:.0} a day in, {:.0} out).", week.len(), rev / days, spend / days)
+        } else if self.publicly_funded(bid) && (kind == BusinessKind::Office || rev + spend < 0.5) {
+            // [r19-flagsS] (Harvey FL17: "paying its way 0 a day, 0 out: is
+            // this place a front?") An office's wages come from its clients'
+            // fees, paid straight through, and the city's own places are paid
+            // by the city: neither shows in its own books.
+            let bill: f32 = b.workers.iter().map(|c| self.pay_bill(*c).0).sum();
+            let n = b.workers.len();
+            let staff = if n == 1 { "1 worker".to_string() } else { format!("{n} staff") };
+            if kind == BusinessKind::Office {
+                format!("Not a front: clients out of town pay its fees, about {bill:.0} a day, and every bit goes straight out as wages to its {staff} (so its own books show 0 in, 0 out).")
+            } else {
+                format!("Run by the city: wages for its {staff}, about {bill:.0} a day, come out of the city budget (so its own books show 0 in, 0 out).")
+            }
         } else {
             format!("Paying its way: {:.0} a day in, {:.0} out.", rev / days, spend / days)
         };
+        // [r19-flagsS] (Harvey FL21) Where its lorries park.
+        if let Some(y) = self.truck_yard_of(bid).and_then(|y| self.buildings.get(y)) {
+            let own = y.business.as_ref().and_then(|z| z.origin.as_deref()).is_some_and(|o| o.starts_with("Opened by "));
+            doing.push_str(&format!(" Its lorries park at {}{}.", y.name, if own { ", the truck yard it opened for them" } else { ", where it rents truck bays" }));
+        } else if let Some(n) = self.economy.crews.home_yesterday.get(&bid).filter(|n| **n > 0) {
+            doing.push_str(&format!(" {n} of its lorries drove into its own yard yesterday (no truck lot with room nearby); it opens a truck yard once {} a day do.", super::crews::TRUCK_YARD_AFTER));
+        }
         // What it is up against or short of.
         if !z.closed && b.operating() {
             let staff = if b.jobs > 0 { b.workers.len() as f32 / b.jobs as f32 } else { 1.0 };

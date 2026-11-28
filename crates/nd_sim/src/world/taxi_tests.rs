@@ -289,3 +289,70 @@ fn a_cab_at_a_full_rank_is_free_for_the_rota() {
     assert!(!matches!(w.taxis.cabs[id].place, CabPlace::Rank { .. } | CabPlace::Road(_)), "waits at the kerb");
     assert_eq!(w.taxis.cabs[id].job, CabJob::Idle, "and the rota may send it on");
 }
+
+/// [r19-flagsS] (Harvey FL13) A cab on the road has one of its company's
+/// cab drivers at the wheel (or a contract driver from out of town when
+/// none is free), and says whose it is.
+#[test]
+fn a_cab_on_the_road_has_a_driver_and_says_whose_it_is() {
+    let (mut w, shop) = town();
+    let lot = yard_lot(&w);
+    let company = w.build_taxi_company(lot, "Test Cabs".into()).expect("company opens");
+    finish_all(&mut w);
+    run(&mut w, 15);
+    // Nobody of the company's is free: a contract driver.
+    let busy: Vec<CitizenId> = w.buildings[company].workers.clone();
+    for c in busy {
+        w.citizens[c].activity = Activity::AtHome;
+    }
+    let cabs: Vec<taxi::CabId> = w.taxis.cabs.iter().filter(|(_, k)| k.company == company && !matches!(k.place, CabPlace::Road(_))).map(|(id, _)| id).collect();
+    assert!(cabs.len() >= 2, "two cabs off the road");
+    let (seg, pt) = w.truck_stop(shop).expect("a kerb at the shop");
+    let contract0 = w.economy.crews.today.cabs_contract;
+    assert!(w.send_cab(cabs[0], seg, pt, CabJob::Idle));
+    let CabPlace::Road(car0) = w.taxis.cabs[cabs[0]].place else { panic!("on the road") };
+    assert_eq!(w.cab_driver(car0), None);
+    assert_eq!(w.economy.crews.today.cabs_contract, contract0 + 1);
+    let label = w.car_label(car0);
+    assert!(label.starts_with("Test Cabs taxi (cab "), "{label}");
+    match w.car_journey(car0).map(|j| j.driver) {
+        Some(super::journeys::Driver::Unknown(who)) => assert!(who.contains("contract driver") && who.contains("Test Cabs"), "{who}"),
+        other => panic!("a contract driver: {other:?}"),
+    }
+    // A grown-up of the town works there as a cab driver, on shift.
+    // (One whose cab-driver shift there covers this hour.)
+    let hour = w.clock.hour() as u8;
+    let d = w
+        .citizens
+        .iter()
+        .find(|(id, c)| c.can_work() && !w.economy.crews.drivers.values().any(|x| x == id) && w.buildings[company].shift_of(c.seed, Some(crate::roles::Role::CabDriver)).contains(hour))
+        .map(|(id, _)| id)
+        .expect("a grown-up on shift");
+    if let Some(old) = w.citizens[d].work {
+        w.buildings[old].workers.retain(|x| *x != d);
+    }
+    w.buildings[company].workers.push(d);
+    {
+        let c = &mut w.citizens[d];
+        c.work = Some(company);
+        c.inside = Some(company);
+        c.activity = Activity::Working;
+        c.asleep = false;
+        c.role = Some(crate::roles::Role::CabDriver);
+        c.next_decision_tick = u64::MAX;
+    }
+    assert!(w.send_cab(cabs[1], seg, pt, CabJob::Idle));
+    let CabPlace::Road(car1) = w.taxis.cabs[cabs[1]].place else { panic!("on the road") };
+    assert_eq!(w.cab_driver(car1), Some(d), "its own cab driver drives it");
+    assert_eq!(w.car_journey(car1).map(|j| j.driver), Some(super::journeys::Driver::Citizen(d)));
+    let line = w.driving_line(d).expect("the driver's pane says so");
+    assert!(line.starts_with("driving cab ") && line.contains("for Test Cabs"), "{line}");
+    // The driver stays with the cab while it is on the road and their
+    // shift lasts; then hands it over.
+    run(&mut w, 1);
+    if w.traffic.cars.contains_key(car1) {
+        let hour = w.clock.hour() as u8;
+        let on_shift = w.buildings[company].shift_of(w.citizens[d].seed, w.citizens[d].role).contains(hour);
+        assert_eq!(w.cab_driver(car1), on_shift.then_some(d), "at the wheel while on shift");
+    }
+}

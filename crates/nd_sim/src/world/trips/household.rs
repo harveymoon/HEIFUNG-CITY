@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// [r19-flagsS] (Harvey FL14b) A home this far above its street (m: about
+/// three storeys of steps) is a hard climb: households that can afford
+/// only cheap homes do not choose it while a flatter one is free.
+pub const STEEP_HOME_CLIMB: f32 = 8.0;
+/// [r19-flagsS] (FL14b) The rich take the higher half of the homes they can
+/// choose from only where those stand this much apart in height (m).
+pub const VIEW_SPREAD_M: f32 = 3.0;
+
 /// [carlife] Days a car bought or sold is kept (or done without) before
 /// its owner trades again.
 pub(in crate::world) const WHEELS_HOLD_DAYS: u64 = 14;
@@ -344,6 +352,7 @@ impl World {
         if let Some(best) = comfortable.iter().map(|(_, t)| *t).max() {
             let choices: Vec<BuildingId> = comfortable.iter().filter(|(_, t)| *t == best).map(|(id, _)| *id).collect();
             let choices = if family { self.family_homes(choices) } else { choices };
+            let choices = self.hill_homes(best, choices);
             let choices = match near {
                 Some(p) if choices.len() > 4 => {
                     let mut by: Vec<(f32, BuildingId)> = choices.iter().map(|b| (self.job_spot(*b).map_or(f32::MAX, |s| s.distance(p)), *b)).collect();
@@ -356,6 +365,58 @@ impl World {
             return choices.choose(&mut self.rng).copied();
         }
         candidates.iter().min_by(|a, b| a.2.total_cmp(&b.2)).map(|(id, _, _)| *id)
+    }
+
+    /// [r19-flagsS] (Harvey FL14b: "hills are usually not a place poor
+    /// people live, it's hard to get up there; rich people pay for the nice
+    /// views") Of the homes of the tier a household can best afford: one that
+    /// can afford no better than a cheap home leaves out the walk-ups high
+    /// above their street (`STEEP_HOME_CLIMB`; all of them when nothing
+    /// else is free), one that can afford the best homes takes the higher
+    /// half (the views).
+    pub(in crate::world) fn hill_homes(&self, best: Tier, choices: Vec<BuildingId>) -> Vec<BuildingId> {
+        match best {
+            Tier::Low => {
+                let flat: Vec<BuildingId> = choices.iter().copied().filter(|b| self.home_climb(*b) < STEEP_HOME_CLIMB).collect();
+                if flat.is_empty() {
+                    choices
+                } else {
+                    flat
+                }
+            }
+            Tier::High if choices.len() > 4 => {
+                let mut by: Vec<(f32, BuildingId)> = choices.iter().map(|b| (self.building_lot(*b).map_or(0.0, |l| self.ground_height(l.center)), *b)).collect();
+                // On level ground there is no view to pay for: as before.
+                let (lo, hi) = by.iter().fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x.0), b.max(x.0)));
+                if hi - lo < VIEW_SPREAD_M {
+                    return choices;
+                }
+                by.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+                by.truncate((by.len() / 2).max(4));
+                by.into_iter().map(|x| x.1).collect()
+            }
+            _ => choices,
+        }
+    }
+
+    /// [r19-flagsS] (FL14b) Metres a home stands above the street its people
+    /// arrive on (where a car stops for it, else the nearest street to its
+    /// door): the climb up the drive or the steps.
+    pub fn home_climb(&self, bid: BuildingId) -> f32 {
+        let Some(l) = self.building_lot(bid) else { return 0.0 };
+        let street = match l.car_segment {
+            Some(_) => l.car_point,
+            None => match self.roads.nearest_street(l.entrance()) {
+                Some((_, _, p)) => p,
+                None => return 0.0,
+            },
+        };
+        (self.ground_height(l.center) - self.ground_height(street)).max(0.0)
+    }
+
+    /// [r19-flagsS] (FL14b) A household's class (for the probes and cards).
+    pub fn household_tier(&self, hid: HouseholdId) -> Tier {
+        self.household_class(hid)
     }
 
     /// Move a whole household into `new_home`.

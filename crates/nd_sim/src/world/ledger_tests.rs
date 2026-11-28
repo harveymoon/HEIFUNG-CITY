@@ -194,6 +194,16 @@ fn the_city_pays_its_staff_and_offices_their_clients_fees() {
         let fees = w.economy.bank.today_cells().iter().filter(|x| x.kind == Kind::Services).map(|x| x.dollars()).sum::<f64>() - before;
         assert!((fees - w.pay_bill(c).0 as f64).abs() < 0.01, "the clients paid the office the wage bill: {fees}");
         assert!((w.buildings[o].business.as_ref().unwrap().money - till).abs() < 0.01, "and it paid it on");
+        // [r19-flagsS] (Harvey FL17) Its card says where the money goes,
+        // not "paying its way: 0 a day in, 0 out".
+        {
+            let z = w.buildings[o].business.as_mut().unwrap();
+            z.broke_days = 0;
+            z.books = vec![crate::market::DayBook { revenue: 0.0, spend: 0.0 }; 3];
+        }
+        let s = w.business_story(o).expect("a story");
+        assert!(s.doing.starts_with("Not a front: clients out of town pay its fees"), "{}", s.doing);
+        assert!(!s.doing.contains("Paying its way"), "{}", s.doing);
     }
     assert_eq!(w.ledger_sum(), 0);
 }
