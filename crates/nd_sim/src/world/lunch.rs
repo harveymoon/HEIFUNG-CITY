@@ -59,6 +59,11 @@ impl World {
             .filter(|(_, c)| c.satiety < LUNCH_BELOW || c.household.and_then(|h| households.get(h)).is_some_and(|h| h.groceries < 1.0))
             .map(|(id, c)| (id, c.inside.unwrap()))
             .collect();
+        // [r19-feat2] Lunch breaks that ended some other way.
+        {
+            let citizens = &self.citizens;
+            self.economy.market.lunch_out.retain(|(id, b)| citizens.get(*id).is_some_and(|c| c.activity.is_traveling() || matches!(c.activity, Activity::Visiting(x) if x == *b)));
+        }
         if hungry.is_empty() {
             return;
         }
@@ -111,6 +116,11 @@ impl World {
                 if let Some((shop, bite)) = pick(true) {
                     if bite {
                         self.buy(cid, shop, Resource::BakedGoods);
+                        // [r19-feat2] Paid and eaten as before (the numbers
+                        // stay), but out of the door to the shop and back.
+                        if shop != work {
+                            self.go_to_lunch(cid, shop);
+                        }
                     } else {
                         self.buy(cid, shop, Resource::Groceries);
                         // One of what was bought for home, eaten there and then.
@@ -144,5 +154,65 @@ impl World {
                 }
             }
         }
+    }
+
+    /// [r19-feat2] Where `id` is out to lunch, if they are.
+    pub fn lunch_place(&self, id: CitizenId) -> Option<BuildingId> {
+        self.economy.market.lunch_out.iter().find(|(c, _)| *c == id).map(|x| x.1)
+    }
+
+    /// [r19-feat2] Off to the bakery or cafe on foot (or by bike), not on
+    /// a bus or in the car; a firm's lorry driver stays with the lorry.
+    pub(in crate::world) fn go_to_lunch(&mut self, id: CitizenId, shop: BuildingId) {
+        if self.economy.market.lunch_walk_off || self.economy.crews.drivers.values().any(|d| *d == id) || self.lunch_place(id).is_some() {
+            return;
+        }
+        self.travel_with(id, Some(shop), Purpose::Shop(Resource::BakedGoods), false, true, false);
+        if !self.citizens.get(id).is_some_and(|c| c.activity.is_traveling()) {
+            return;
+        }
+        self.economy.market.lunch_out.push((id, shop));
+        self.economy.market.food.today.lunch_walks += 1;
+        if let Some(n) = self.buildings.get(shop).map(|b| b.name.clone()) {
+            self.citizens[id].thought = format!("Lunch at {n}.");
+        }
+    }
+
+    /// [r19-feat2] Arrived for lunch: a table out front or a place in the
+    /// queue at the door (drawn there, not inside), for 20-30 minutes.
+    pub(in crate::world) fn sit_down_to_lunch(&mut self, id: CitizenId, shop: BuildingId) {
+        let tick = self.clock.tick;
+        let at = self.building_entrance(shop);
+        let mid = self.buildings.get(shop).and_then(|b| self.lots.get(b.lot)).map(|l| l.center);
+        let c = &mut self.citizens[id];
+        let h = crate::hash::mix(c.seed, tick);
+        if let (Some(e), Some(m)) = (at, mid) {
+            let d = (m - e).normalize_or_zero();
+            let side = Vec2::new(-d.y, d.x);
+            let p = e + d * (1.2 + (h % 5) as f32 * 0.4) + side * (((h >> 8) % 9) as f32 - 4.0) * 0.6;
+            c.pos = p;
+            c.prev_pos = p;
+            if d != Vec2::ZERO {
+                c.heading = d.y.atan2(d.x);
+                c.prev_heading = c.heading;
+            }
+        }
+        c.activity = Activity::Visiting(shop);
+        c.inside = None;
+        c.next_decision_tick = tick + 20 + (h >> 16) % 11;
+    }
+
+    /// [r19-feat2] Lunch over: back to work (the business still trading),
+    /// else free to go. True when they set off.
+    pub(in crate::world) fn back_from_lunch(&mut self, id: CitizenId) -> bool {
+        let Some(shop) = self.lunch_place(id) else { return false };
+        self.economy.market.lunch_out.retain(|(c, _)| *c != id);
+        let Some(c) = self.citizens.get(id) else { return false };
+        if !matches!(c.activity, Activity::Visiting(b) if b == shop) {
+            return false;
+        }
+        let Some(work) = c.work.filter(|w| self.buildings.get(*w).is_some_and(|b| b.operating() && b.business.as_ref().is_none_or(|z| !z.closed))) else { return false };
+        self.travel_with(id, Some(work), Purpose::Work, false, true, false);
+        self.citizens.get(id).is_some_and(|c| c.activity.is_traveling())
     }
 }

@@ -65,6 +65,14 @@ pub struct MarketStats {
     /// leaving and no lunch breaks. Not saved.
     #[serde(skip)]
     pub lunch_off: bool,
+    /// [r19-feat2] Probes' "before" runs (`ND_LUNCH_WALK=0`): lunch bought
+    /// in place, nobody walks out. Not saved.
+    #[serde(skip)]
+    pub lunch_walk_off: bool,
+    /// [r19-feat2] Workers out on a lunch break and where they went
+    /// (`World::lunch_breaks`); back to work from there.
+    #[serde(default)]
+    pub lunch_out: Vec<(crate::citizens::CitizenId, BuildingId)>,
     pub avg_price: BTreeMap<Resource, f32>,
     pub stock: BTreeMap<Resource, f32>,
     pub deals_today: u32,
@@ -123,6 +131,8 @@ pub struct FoodDay {
     pub lunches: u32,
     /// [lunch] Groceries bought for an empty pantry in the lunch hour.
     pub lunch_shopping: u32,
+    /// [r19-feat2] Lunch breaks taken out at a bakery or cafe (walked there).
+    pub lunch_walks: u32,
 }
 
 /// [r12-hunger] Today's [`FoodDay`] and yesterday's.

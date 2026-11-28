@@ -252,7 +252,7 @@ impl CityReport {
                 v.iter().map(|d| f(d)).sum::<f32>() / v.len() as f32
             }
         };
-        let riders = |d: &crate::history::DayRecord| (d.bus_riders + d.rail_riders + d.ferry_riders + d.air_riders) as f32;
+        let riders = |d: &crate::history::DayRecord| (d.bus_riders + d.rail_riders + d.ferry_riders + d.air_riders + d.metro_riders) as f32;
         let population = w.citizens.len() as u32;
         let population_week_ago = days.get(n.saturating_sub(8)).map_or(population, |d| d.population);
         let latest = days.last();

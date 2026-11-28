@@ -89,6 +89,10 @@ impl World {
                 self.citizens[id].next_decision_tick = tick + 5;
                 continue;
             }
+            // [r19-feat2] Lunch over: back to work.
+            if !self.economy.market.lunch_out.is_empty() && self.back_from_lunch(id) {
+                continue;
+            }
             // A late answer that came while they were on their way.
             if let Some((intent, at)) = self.deferred_intents.remove(&id) {
                 if tick.saturating_sub(at) <= DEFERRED_INTENT_TTL {
