@@ -672,6 +672,13 @@ impl World {
             TouristState::InHotel => {
                 if day >= t.leave_day && hour >= 9 {
                     self.tourist_depart(id);
+                } else if day >= t.leave_day && t.commuter.is_none() {
+                    // [r19-rf] RF11 Leaving today: no outing before the
+                    // 09:00 check-out (one who decided at 08:58 went
+                    // sightseeing and was still out at midnight). Wait in
+                    // the hotel and go at nine.
+                    let nine = (9 * 60u64).saturating_sub(self.clock.minute_of_day()).max(1);
+                    self.tourism.tourists[id].next_tick = tick + nine;
                 } else if !(8..23).contains(&hour) || t.money < 5.0 {
                     // Asleep (or broke): out again after breakfast.
                     let wake = if hour >= 8 { (24 - hour as u64 + 8) * 60 } else { (8 - hour as u64) * 60 };
@@ -697,7 +704,10 @@ impl World {
                     }
                 }
                 let late = !(8..22).contains(&hour);
-                if late || rng.random_bool(0.4) || t.money < 5.0 {
+                // [r19-rf] RF11 Due to leave today (an outing that began the
+                // day before): back to the hotel to check out at nine.
+                let due = day >= t.leave_day && t.commuter.is_none();
+                if due || late || rng.random_bool(0.4) || t.money < 5.0 {
                     let to = self.building_entrance(t.hotel).unwrap_or(t.pos);
                     self.tourist_leg(id, Goal::Hotel, to);
                 } else {

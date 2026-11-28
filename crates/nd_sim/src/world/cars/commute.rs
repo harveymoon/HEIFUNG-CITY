@@ -92,10 +92,9 @@ impl World {
 
     /// [r19-follow] Whether a bike owner setting off from `from` to fetch the
     /// car has the bike with them: riding it, locked up within a short walk,
-    /// or at home while they set off from home. (`bike_here`'s 600 m reach
-    /// round home is for a trip that passes home; the walk to the car goes
-    /// straight there, so a bike at home across the road would appear from
-    /// nowhere.) With bike parking off, every owner has it, as before.
+    /// or at home while they set off from home (the home door, as
+    /// `bike_here` since [r19-rf] RF5). With bike parking off, every owner
+    /// has it, as before.
     pub(in crate::world) fn bike_to_hand_for_car(&self, id: CitizenId, from: Vec2) -> bool {
         let Some(c) = self.citizens.get(id).filter(|c| c.owns_bike) else { return false };
         if self.vehicles.bikes.disabled {

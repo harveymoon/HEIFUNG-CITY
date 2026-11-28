@@ -220,6 +220,34 @@ fn visitors_stay_spend_pay_the_tourist_tax_and_leave() {
     assert_eq!(back.districts.list.len(), w.districts.list.len());
 }
 
+/// [r19-rf] RF11 A visitor due to leave goes at the next allowed hour: no
+/// outing on the leave day (one who decided at 08:58 went sightseeing and
+/// was still out at midnight), and an outing under way ends at the hotel.
+#[test]
+fn visitors_leave_on_their_leave_day() {
+    let mut w = tourist_town();
+    let lot = vacant(&w, LandUse::Commercial)[0];
+    w.build_on(lot);
+    let hotel = w.lots[lot].building.unwrap();
+    w.buildings[hotel].business = Some(Business::new(BusinessKind::Hotel, w.buildings[hotel].jobs));
+    w.finish_construction(hotel);
+    let mut minds = IdleMind;
+    let mut checked = 0;
+    for _ in 0..(5 * 1440) {
+        w.tick(&mut minds);
+        let (day, hour) = (w.clock.day(), w.clock.hour());
+        for t in w.tourism.tourists.values().filter(|t| t.commuter.is_none() && day >= t.leave_day) {
+            checked += 1;
+            let out = matches!(t.state, crate::tourism::TouristState::Sightseeing { .. } | crate::tourism::TouristState::Inside { .. });
+            let heading_out = matches!(t.state, crate::tourism::TouristState::Walking { goal: crate::tourism::Goal::Sight(_) | crate::tourism::Goal::Shop(_), .. } | crate::tourism::TouristState::Riding { goal: crate::tourism::Goal::Sight(_) | crate::tourism::Goal::Shop(_), .. });
+            // From noon nobody due is still out (or setting out).
+            assert!(!(hour >= 12 && (out || heading_out)), "a visitor due to leave on day {} still out at {day}:{hour:02} ({:?})", t.leave_day, t.state);
+            assert!(!(hour >= 12 && matches!(t.state, crate::tourism::TouristState::InHotel)), "checked out by noon (day {day} {hour:02}:00, leave day {})", t.leave_day);
+        }
+    }
+    assert!(checked > 0, "some visitors reached their leave day");
+}
+
 #[test]
 fn tourism_is_deterministic() {
     let run = || {

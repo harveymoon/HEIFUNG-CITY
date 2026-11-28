@@ -12,12 +12,14 @@ const REFRESH_EVERY: u64 = 60;
 /// A bike parked this close to where a trip starts can be taken (a few
 /// minutes' walk back to it, as a driver walks to the car).
 const BIKE_REACH: f32 = 350.0;
-/// [bike-parking] A bike at home is to hand this close to home: the owner
-/// pops back for it on the way (out to the shop round the corner on foot,
-/// then off across town: 7,700 of 10,400 ride-length walks a day on
-/// Harvey's city were bikes left at home, and the long walks left people
-/// hungry, away from the kitchen, and some left town).
-const HOME_REACH: f32 = 600.0;
+/// [bike-parking] A bike at home is to hand this close to home. It was
+/// 600 m ("the owner pops back for it on the way": 7,700 of 10,400
+/// ride-length walks a day on Harvey's city were bikes left at home), but
+/// nobody popped back: the ride began where they stood, the bike appearing
+/// from nowhere up to 600 m from home ([r19-rf] RF5, Theo Haddad cycling
+/// home from Starlite Diner with the bike at home). Now the home door, as
+/// for the ride to the car (`cars::BIKE_AT_HOME_DOOR`).
+const HOME_REACH: f32 = super::cars::BIKE_AT_HOME_DOOR;
 /// [QA3-5] A corner loop keeps this far from any other loop (a loop of six
 /// is 4.5 m long).
 const CORNER_CLEAR: f32 = 6.0;
@@ -271,6 +273,23 @@ impl World {
                 continue;
             }
             if !along {
+                // [r19-rf] RF6 Home with the bike left in town (at work,
+                // at a venue, at a park after a lift or a ride home by
+                // metro or taxi): it comes home with them now, as the
+                // midnight round does (`daily_bikes`), not a day later.
+                // People did the next day on foot with the bike "locked at
+                // Lounge Voltage (18 h ago)". A bike and ride bike at a
+                // station's rack waits there for the way back, as before.
+                let home_now = c.home.is_some() && (c.inside == c.home || matches!(c.activity, Activity::AtHome));
+                if home_now {
+                    if let Some(e) = entry {
+                        let at_transit = matches!(e.at, BikeSpot::Rack(k) if bp.racks.get(&k).is_some_and(|r| r.kind.transit()));
+                        if !at_transit {
+                            bp.home(id);
+                            bp.today.fetched += 1;
+                        }
+                    }
+                }
                 continue;
             }
             // With the bike and not moving on: lock it up, unless still on

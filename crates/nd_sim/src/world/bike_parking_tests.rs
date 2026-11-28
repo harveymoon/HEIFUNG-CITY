@@ -259,3 +259,48 @@ fn a_bike_park_site_has_no_racks_until_it_opens() {
     w.refresh_bike_racks();
     assert_eq!(w.bike_racks_of(id).len(), 1, "racks once open");
 }
+
+/// [r19-rf] RF5 A bike kept at home is to hand at the home door, not 600 m
+/// off: the ride began where they stood (cycling home from a diner 420 m
+/// away with the bike at home, appearing from nowhere).
+#[test]
+fn a_bike_at_home_is_only_to_hand_at_home() {
+    let mut w = town();
+    let id = rider(&mut w);
+    let home = w.citizens[id].home.unwrap();
+    let door = w.building_entrance(home).unwrap();
+    assert!(w.vehicles.bikes.bikes.get(&id).is_none(), "the bike is at home");
+    assert!(w.bike_here(id, door), "at home: to hand");
+    w.citizens[id].inside = None;
+    w.citizens[id].activity = Activity::Idle;
+    w.citizens[id].pos = door + Vec2::new(20.0, 0.0);
+    assert!(w.bike_here(id, w.citizens[id].pos), "by the door: to hand");
+    w.citizens[id].pos = door + Vec2::new(-300.0, 0.0);
+    assert!(!w.bike_here(id, w.citizens[id].pos), "300 m off: the bike is at home, not here");
+}
+
+/// [r19-rf] RF6 Home again with the bike left in town (a lift, the metro,
+/// a walk): it comes home with them then, not at a midnight round a day
+/// later; a bike and ride bike at a station rack waits for the way back.
+#[test]
+fn a_bike_left_in_town_comes_home_when_they_do() {
+    let mut w = town();
+    let id = rider(&mut w);
+    let shop = far_shop(&w);
+    let home = w.citizens[id].home.unwrap();
+    ride_to(&mut w, id, shop);
+    let Some(BikeSpot::Rack(k)) = w.vehicles.bikes.bikes.get(&id).map(|b| b.at) else { panic!("locked at the shop") };
+    assert_eq!(w.vehicles.bikes.racks[&k].used, 1);
+    // Home some other way (a lift): at home, the bike still at the shop.
+    let fetched = w.vehicles.bikes.today.fetched;
+    let door = w.building_entrance(home).unwrap();
+    let c = &mut w.citizens[id];
+    c.inside = Some(home);
+    c.activity = Activity::AtHome;
+    c.pos = door;
+    run(&mut w, 1);
+    assert!(w.vehicles.bikes.bikes.get(&id).is_none(), "the bike came home with them: {:?}", w.bike_whereabouts(id));
+    assert_eq!(w.vehicles.bikes.racks[&k].used, 0, "the rack place is free again");
+    assert_eq!(w.vehicles.bikes.today.fetched, fetched + 1);
+    assert!(w.bike_here(id, w.building_entrance(home).unwrap()));
+}

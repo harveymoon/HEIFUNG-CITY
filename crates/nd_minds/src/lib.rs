@@ -193,9 +193,16 @@ impl MindProvider for RuleBasedMind {
             // [r4-hunger] No roof, but food first: a grown-up with nothing
             // left in the bag buys groceries (eaten wherever they are). They
             // only ever wandered, looking for a bunk, and starved.
-            if ctx.satiety < 0.45 && ctx.groceries < 1.0 && ctx.stage != LifeStage::Child && ctx.groceries_for_sale && !clock.is_night() {
+            if ctx.satiety < if ctx.on_shift && ctx.has_work { SHIFT_FAMISHED } else { 0.45 } && ctx.groceries < 1.0 && ctx.stage != LifeStage::Child && ctx.groceries_for_sale && !clock.is_night() {
                 let t = self.pick(HUNGRY_THOUGHTS);
                 return decide(Intent::Shop(Resource::Groceries), t);
+            }
+            // [r19-rf] RF8 A job is a job, roof or not: a homeless worker
+            // goes to their shift from wherever they are (they sat on park
+            // benches all day while the shift ran).
+            if ctx.on_shift && ctx.has_work {
+                let t = commute_thought(ctx.citizen).map(str::to_string).unwrap_or_else(|| self.pick(WORK_THOUGHTS));
+                return decide(Intent::GoWork, t);
             }
             let t = self.pick(NO_HOME_THOUGHTS);
             return decide(Intent::Wander, t);
@@ -699,6 +706,20 @@ mod tests {
         assert!(night.iter().all(|i| *i == Intent::Wander), "not at night");
         let kid = intents(Case { homeless: true, stage_age: 9, satiety: 0.3, groceries: 0.0, ..Default::default() });
         assert!(kid.iter().all(|i| *i == Intent::Wander), "children do not do the shopping");
+    }
+
+    /// [r19-rf] RF8 A homeless person with a job goes to the shift (they
+    /// sat on park benches all day); off shift they wander as before.
+    #[test]
+    fn a_homeless_worker_goes_to_the_shift() {
+        let shift = intents(Case { homeless: true, on_shift: true, ..Default::default() });
+        assert!(shift.iter().all(|i| *i == Intent::GoWork), "on shift: off to work");
+        let off = intents(Case { homeless: true, on_shift: false, ..Default::default() });
+        assert!(off.iter().all(|i| *i == Intent::Wander), "off shift: wandering");
+        let starving = intents(Case { homeless: true, on_shift: true, satiety: 0.2, groceries: 0.0, ..Default::default() });
+        assert!(starving.iter().all(|i| *i == Intent::Shop(Resource::Groceries)), "famished: food first");
+        let peckish = intents(Case { homeless: true, on_shift: true, satiety: 0.4, groceries: 0.0, ..Default::default() });
+        assert!(peckish.iter().all(|i| *i == Intent::GoWork), "peckish on shift: work first, like the housed (SHIFT_FAMISHED)");
     }
 
     /// [r19-shift] Someone on shift goes to work, not shopping: not for
