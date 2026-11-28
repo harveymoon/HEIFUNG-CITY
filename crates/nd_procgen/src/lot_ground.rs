@@ -178,35 +178,39 @@ pub fn cut_lots_with(world: &World, probe: &TerrainProbe) -> Vec<LotId> {
         return Vec::new();
     }
     let pits = crate::holes::holed_lots(world);
-    let mut out: Vec<LotId> = world
-        .lots
-        .iter()
-        .filter(|(id, l)| l.polygon.len() >= 3 && !(l.building.is_none() && l.park.is_some()) && !l.shore.nature && !pits.contains(id))
-        .filter_map(|(id, l)| {
-            let floor = lot_floor(world, id)?;
-            let (lo_f, hi_f) = match floor.1 {
-                Some(s) => (floor.0.min(s.back), floor.0.max(s.back)),
-                None => (floor.0, floor.0),
-            };
-            let (lo, hi) = nd_sim::geom::bounds(&l.polygon);
-            let c = probe.cell;
-            let i0 = ((lo.x + probe.half) / c).floor() as i32;
-            let i1 = ((hi.x + probe.half) / c).floor() as i32 + 1;
-            let j0 = ((lo.y + probe.half) / c).floor() as i32;
-            let j1 = ((hi.y + probe.half) / c).floor() as i32 + 1;
-            for j in j0..=j1 {
-                for i in i0..=i1 {
-                    let v = probe.vertex(i, j) + 0.08;
-                    if v > hi_f + CUT_FROM || v < lo_f - CUT_FROM {
-                        return Some(id);
-                    }
-                }
-            }
-            None
-        })
-        .collect();
+    let mut out: Vec<LotId> = world.lots.iter().filter(|(id, _)| !pits.contains(id) && lot_cut_with(world, probe, *id)).map(|(id, _)| id).collect();
     out.sort();
     out
+}
+
+/// [r19-hillground] Whether `cut_lots` cuts the lot `id` out of the ground
+/// mesh (its own floor and sides drawn), the strip mines' pits aside.
+pub fn lot_cut_with(world: &World, probe: &TerrainProbe, id: LotId) -> bool {
+    let Some(l) = world.lots.get(id) else { return false };
+    // [r19 merge] A nature park keeps its ground: never cut out (r19-nature).
+    if l.polygon.len() < 3 || (l.building.is_none() && l.park.is_some()) || l.shore.nature {
+        return false;
+    }
+    let Some(floor) = lot_floor(world, id) else { return false };
+    let (lo_f, hi_f) = match floor.1 {
+        Some(s) => (floor.0.min(s.back), floor.0.max(s.back)),
+        None => (floor.0, floor.0),
+    };
+    let (lo, hi) = nd_sim::geom::bounds(&l.polygon);
+    let c = probe.cell;
+    let i0 = ((lo.x + probe.half) / c).floor() as i32;
+    let i1 = ((hi.x + probe.half) / c).floor() as i32 + 1;
+    let j0 = ((lo.y + probe.half) / c).floor() as i32;
+    let j1 = ((hi.y + probe.half) / c).floor() as i32 + 1;
+    for j in j0..=j1 {
+        for i in i0..=i1 {
+            let v = probe.vertex(i, j) + 0.08;
+            if v > hi_f + CUT_FROM || v < lo_f - CUT_FROM {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// The holes `cut_lots` leaves in the ground mesh: each lot's outline in
