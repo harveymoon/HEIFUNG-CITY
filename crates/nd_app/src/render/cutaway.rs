@@ -277,7 +277,7 @@ pub(super) struct CutState {
 /// (and their cranes), streets (decks, lamps, poles, street trees), trees
 /// and park and vacant-lot dressing. Not the terrain (the camera keeps
 /// above it) nor vehicles and people.
-type Scenery = Or<(With<BuildingTag>, With<RoadsTag>, With<ScatterTag>, With<ParkTag>, With<VacantTag>)>;
+type Scenery = Or<(With<BuildingTag>, With<RoadsTag>, With<ScatterTag>, With<ParkTag>, With<VacantTag>, With<super::ground::ForestTile>)>;
 
 /// Beyond the reach that picks a mesh, how much further it may drift
 /// before it gets its own material back (so meshes at the edge do not

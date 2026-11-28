@@ -97,6 +97,8 @@ pub(super) fn sync_scatter(
     mats: Res<Materials>,
     mut state: ResMut<RenderState>,
     existing: Query<Entity, With<ScatterTag>>,
+    mut stats: ResMut<RenderStats>,
+    tiles: Query<(Entity, &ForestTile)>,
 ) {
     let _t = crate::frame_stats::span("sync_scatter");
     let w = &sim.world;
@@ -135,4 +137,124 @@ pub(super) fn sync_scatter(
     let mut geo = scatter_nature(&cfg, &assets.palette, w.config.seed, &clear);
     nd_procgen::climate::snow_cover(&mut geo, assets.palette.snow);
     spawn_geometry(&mut commands, &mut meshes, &mats, &geo, ScatterTag);
+    // [r19-wild] The forests, groves and lone trees over the same open land.
+    let redo_all = assets.palette_changed || sim.full_rebuild;
+    stats.forest = spawn_forest(&mut commands, &mut meshes, &mats, w, &assets.palette, &cfg, &zones, &clear, &tiles, redo_all);
+}
+
+/// [r19-wild] Forest tiles: each tile's plants in full detail within
+/// [`FOREST_NEAR`] of the camera and as a few-triangle silhouette beyond.
+const FOREST_TILE: f32 = 240.0;
+const FOREST_NEAR: f32 = 300.0;
+const FOREST_FADE: f32 = 80.0;
+/// The forest thins within this of a road or a zone.
+const FOREST_CITY: f32 = 110.0;
+
+/// [r19-wild] A forest tile's mesh: its tile and a hash of its plants, so
+/// a road that clears a few trees rebuilds only the tiles it touched. Not a
+/// `ScatterTag`: its plants are drawn at their ground height already.
+#[derive(Component)]
+pub(super) struct ForestTile {
+    key: (i32, i32),
+    hash: u64,
+}
+
+/// [r19-wild] Plant the open land's forests (`nd_procgen::terrain::forest`)
+/// and spawn them by tile, near and far; tiles whose plants are unchanged
+/// are kept. Returns (plants, near triangles, far triangles, tiles).
+#[allow(clippy::too_many_arguments)]
+fn spawn_forest(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    mats: &Materials,
+    w: &World,
+    palette: &nd_procgen::palette::Palette,
+    cfg: &TerrainConfig,
+    zones: &[(SVec2, SVec2, &[SVec2])],
+    clear: &dyn Fn(SVec2) -> bool,
+    existing: &Query<(Entity, &ForestTile)>,
+    redo_all: bool,
+) -> [usize; 4] {
+    use nd_procgen::terrain::forest::{draw_tree, draw_tree_far, forest_spots, ForestField, ForestInput, TreeSpot};
+    let _t = crate::frame_stats::span("sync_forest");
+    let field = ForestField::new(w.config.seed, palette.flora).with_preserves(super::wildlife::preserve_outlines(w));
+    let near_ways = NearWays::new(&w.roads, FOREST_CITY, cfg.half_size, |_| true);
+    let near_city = |p: SVec2| near_ways.near(p) || zones.iter().any(|(lo, hi, _)| p.x >= lo.x - FOREST_CITY * 0.5 && p.x <= hi.x + FOREST_CITY * 0.5 && p.y >= lo.y - FOREST_CITY * 0.5 && p.y <= hi.y + FOREST_CITY * 0.5);
+    let flat = w.landscape.is_flat();
+    let hills = nd_procgen::flat_height(cfg);
+    let ground = |p: SVec2| if flat { (hills(p), 1e4) } else { (w.landscape.height(p), w.landscape.water_distance(p)) };
+    // Each plant stands at its own ground height (not lifted vertex by
+    // vertex afterwards like the scatter: the tiles' bounds must be right
+    // for culling and the distance bands, and a trunk stays upright).
+    let draw_y = |p: SVec2| if flat { hills(p) } else { w.ground_height(p) };
+    let inp = ForestInput { half: cfg.half_size - 20.0, ground: &ground, draw_y: &draw_y, clear, near_city: &near_city };
+    let spots = forest_spots(&field, w.config.seed, &inp);
+    let mut tiles: HashMap<(i32, i32), Vec<TreeSpot>> = HashMap::new();
+    for s in &spots {
+        tiles.entry(((s.p.x / FOREST_TILE).floor() as i32, (s.p.y / FOREST_TILE).floor() as i32)).or_default().push(*s);
+    }
+    let tile_hash = |v: &[TreeSpot]| {
+        let mut h = DefaultHasher::new();
+        for s in v {
+            (s.p.x.to_bits(), s.p.y.to_bits(), s.y.to_bits(), s.h.to_bits()).hash(&mut h);
+        }
+        h.finish()
+    };
+    let hashes: HashMap<(i32, i32), u64> = tiles.iter().map(|(k, v)| (*k, tile_hash(v))).collect();
+    // Keep the tiles that are unchanged; drop the rest.
+    let mut kept: HashSet<(i32, i32)> = HashSet::new();
+    for (e, t) in existing.iter() {
+        if !redo_all && hashes.get(&t.key) == Some(&t.hash) {
+            kept.insert(t.key);
+        } else {
+            commands.entity(e).despawn();
+        }
+    }
+    let mut todo: Vec<(i32, i32)> = tiles.keys().copied().filter(|k| !kept.contains(k)).collect();
+    todo.sort_unstable();
+    // Build the tiles' meshes on a few threads.
+    let threads = std::thread::available_parallelism().map_or(1, |t| t.get()).clamp(1, 6);
+    let build = |keys: &[(i32, i32)]| -> Vec<((i32, i32), Geometry, Geometry)> {
+        keys.iter()
+            .map(|k| {
+                let (mut near, mut far) = (Geometry::default(), Geometry::default());
+                for s in &tiles[k] {
+                    draw_tree(&mut near, palette, s);
+                    draw_tree_far(&mut far, palette, s);
+                }
+                nd_procgen::climate::snow_cover(&mut near, palette.snow);
+                nd_procgen::climate::snow_cover(&mut far, palette.snow);
+                (*k, near, far)
+            })
+            .collect()
+    };
+    let built: Vec<((i32, i32), Geometry, Geometry)> = if todo.len() < 4 || threads == 1 {
+        build(&todo)
+    } else {
+        let per = todo.len().div_ceil(threads);
+        std::thread::scope(|sc| {
+            let parts: Vec<_> = todo.chunks(per).map(|c| sc.spawn(move || build(c))).collect();
+            parts.into_iter().flat_map(|h| h.join().expect("forest tiles")).collect()
+        })
+    };
+    let near_band = VisibilityRange { start_margin: 0.0..0.0, end_margin: FOREST_NEAR..FOREST_NEAR + FOREST_FADE, use_aabb: true };
+    let far_band = VisibilityRange { start_margin: FOREST_NEAR..FOREST_NEAR + FOREST_FADE, end_margin: 1.0e6..1.0e6 + 1.0, use_aabb: true };
+    for (key, near, far) in &built {
+        let tag = || ForestTile { key: *key, hash: hashes[key] };
+        for (lod, s, data) in geometry_layers(near) {
+            let band = if lod == nd_procgen::Lod::Base { near_band.clone() } else { detail_range(lod) };
+            commands.spawn((Mesh3d(meshes.add(to_mesh(data, true))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag(), band));
+        }
+        for (_, s, data) in geometry_layers(far) {
+            commands.spawn((Mesh3d(meshes.add(to_mesh(data, false))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag(), far_band.clone(), NotShadowCaster));
+        }
+    }
+    // Triangles: an estimate from the plants (the kept tiles are not rebuilt).
+    let (mut near_tris, mut far_tris) = (0, 0);
+    for s in &spots {
+        let (n, f) = nd_procgen::terrain::forest::triangles_of(s.species);
+        near_tris += n;
+        far_tris += f;
+    }
+    [spots.len(), near_tris, far_tris, tiles.len()]
 }
