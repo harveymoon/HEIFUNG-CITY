@@ -209,10 +209,12 @@ impl World {
     /// [r19-housing] A housing crisis: more than 2% of the town (and over
     /// 20 people) on the street. They stay there because nothing free is
     /// cheap enough (the daily search houses anyone who can pay), so new
-    /// homes are built cheap until the camps empty (AUD-4).
+    /// homes are built cheap until the camps empty (AUD-4). Not while work
+    /// is short (`HOUSING_CRISIS_MAX_JOBLESS`): cheap homes then only bring
+    /// more people for the jobs there are not.
     pub fn cheap_homes_crisis(&self) -> bool {
         let homeless = self.homeless_people();
-        homeless > HOUSING_CRISIS_MIN && homeless as f32 > self.citizens.len() as f32 * HOUSING_CRISIS_SHARE
+        homeless > HOUSING_CRISIS_MIN && homeless as f32 > self.citizens.len() as f32 * HOUSING_CRISIS_SHARE && self.economy.unemployment_share() < HOUSING_CRISIS_MAX_JOBLESS
     }
 
     /// [pt-growth] Owners can lose their buildings: a block of homes left

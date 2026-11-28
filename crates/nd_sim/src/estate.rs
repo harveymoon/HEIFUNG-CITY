@@ -88,6 +88,8 @@ pub const FORECLOSE_PER_DAY_CRISIS: u32 = 6;
 pub const HOUSING_CRISIS_MIN: usize = 20;
 /// ... and over this share of the town.
 pub const HOUSING_CRISIS_SHARE: f32 = 0.02;
+/// ... while under this share of the working-age adults are out of work.
+pub const HOUSING_CRISIS_MAX_JOBLESS: f32 = 0.08;
 
 /// Most properties merged into one building (the primary lot included).
 pub const MAX_MERGED_LOTS: usize = 4;
