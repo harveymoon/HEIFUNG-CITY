@@ -117,8 +117,11 @@ impl World {
                     if bite {
                         self.buy(cid, shop, Resource::BakedGoods);
                         // [r19-feat2] Paid and eaten as before (the numbers
-                        // stay), but out of the door to the shop and back.
-                        if shop != work {
+                        // stay), but out of the door to the shop and back;
+                        // only when it fed them (a skint worker who could
+                        // not pay walked out again every hour).
+                        let fed = self.citizens.get(cid).is_some_and(|c| c.satiety > before);
+                        if fed && shop != work {
                             self.go_to_lunch(cid, shop);
                         }
                     } else {
