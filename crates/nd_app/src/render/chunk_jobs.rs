@@ -80,6 +80,10 @@ pub(super) struct Drawn {
     pub top: Option<f32>,
     /// [r8] A depot's painted lorry bays; [K34] its box stacks.
     pub bays: Vec<(Vec3, f32)>,
+    /// [r19-port2] (F15) Its depot bays for its own parked lorries, and
+    /// (F10/F11) the port's one-way truck road, point by point.
+    pub parks: Vec<(Vec3, f32)>,
+    pub road: Vec<Vec3>,
     pub slots: Vec<nd_procgen::BoxSlot>,
     /// A solar or wind plant merging with its neighbours: its lot centre.
     pub plant: Option<SVec2>,
@@ -116,7 +120,11 @@ pub(super) fn generate_layer(world: &World, kit: Kit, styles: &StyleBook, key: L
         let yard = drew.and_then(|d| d.2);
         // [K34] A depot's stacks are where its real boxes stand; [r8] its
         // painted lorry bays, where the real lorries stand.
-        let (bays, slots): (Vec<nd_procgen::BoxSlot>, Vec<nd_procgen::BoxSlot>) = geo.box_slots.drain(slots_before..).partition(|s| s.tier == nd_procgen::BAY_TIER);
+        let (marks, slots): (Vec<nd_procgen::BoxSlot>, Vec<nd_procgen::BoxSlot>) = geo.box_slots.drain(slots_before..).partition(|s| !nd_procgen::is_stack_tier(s.tier));
+        let of = |t: u8| marks.iter().filter(move |s| s.tier == t);
+        let bays: Vec<(Vec3, f32)> = of(nd_procgen::BAY_TIER).map(|s| (s.at, s.yaw)).collect();
+        let parks: Vec<(Vec3, f32)> = of(nd_procgen::PARK_TIER).map(|s| (s.at, s.yaw)).collect();
+        let road: Vec<Vec3> = of(nd_procgen::QUAY_TIER).map(|s| s.at).collect();
         if top.is_some() {
             // [games] A stadium's game-day dressing knows its building.
             for rig in geo.games[rigs_before..].iter_mut() {
@@ -124,7 +132,7 @@ pub(super) fn generate_layer(world: &World, kit: Kit, styles: &StyleBook, key: L
             }
         }
         let plant = world.buildings.get(id).filter(|b| b.plant.is_some_and(|k| k.merges_with_neighbours())).and_then(|b| world.lots.get(b.lot)).map(|l| l.center);
-        drawn.push(Drawn { id, top, bays: bays.iter().map(|s| (s.at, s.yaw)).collect(), slots, plant, ghosts, yard });
+        drawn.push(Drawn { id, top, bays, parks, road, slots, plant, ghosts, yard });
     }
     Some(LayerGeo { key, geo, cells, drawn })
 }

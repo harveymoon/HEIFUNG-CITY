@@ -211,8 +211,14 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             f.bx(g, Metal, u, 0.8, hi.y - 1.0, Vec3::new(0.6, 0.6, 0.6), mul(pal.steel, 0.4));
         }
     }
-    // Shed by the gate.
-    let shed = fit_inside(c, &rect(lo.x + w * 0.2, lo.y + d * 0.2, w * 0.16, d * 0.13));
+    // [r19-port2] (Harvey F10/F11/F15) With real boxes the port is laid
+    // out round a one-way truck road: in at the left gate, up the left side
+    // to the quay, along it under the crane, down the right side and out
+    // at the right gate; the depot bays for the port's own lorries sit
+    // between the office and the loading bays.
+    let road = c.real_boxes.then(|| quay_road(c, lo, hi));
+    // Shed by the gate (a narrow office beside the in-lane with the road).
+    let shed = if road.is_some() { fit_inside(c, &rect(lo.x + 9.0, lo.y + d * 0.2, 2.5, d * 0.13)) } else { fit_inside(c, &rect(lo.x + w * 0.2, lo.y + d * 0.2, w * 0.16, d * 0.13)) };
     let shed_h = 9.0;
     extrude(g, f, Metal, &shed, 0.0, shed_h, mul(pick(rng, &pal.metal_paint), 0.8));
     for face in c.faces(&shed) {
@@ -225,10 +231,12 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [r19-port] (Harvey F13: "enlarge these ports a little so that it can
     // handle at least 60 containers") With real boxes the rows run on past
     // the shed (they stand behind it), so the stacks hold at least 60.
-    for row in 0..3 {
-        let v = lo.y + d * (0.42 + row as f32 * 0.12);
-        let mut u = if c.real_boxes { lo.x + 8.0 } else { lo.x + w * 0.42 };
-        while u < hi.x - 8.0 {
+    // [r19-port2] With the truck road: four rows of six between the lanes
+    // (72 places, as before), clear of the quay lane.
+    for row in 0..if road.is_some() { 4 } else { 3 } {
+        let v = if road.is_some() { lo.y + d * 0.41 + row as f32 * 5.0 } else { lo.y + d * (0.42 + row as f32 * 0.12) };
+        let mut u = if road.is_some() { lo.x + 13.0 } else if c.real_boxes { lo.x + 8.0 } else { lo.x + w * 0.42 };
+        while if road.is_some() { u + 6.4 < hi.x - 6.0 } else { u < hi.x - 8.0 } {
             if c.real_boxes {
                 // [K34] The port's real boxes, three high.
                 if poly_inside(c, &rect(u, v, 6.4, 1.4)) {
@@ -267,7 +275,19 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // for their boxes (the renderer drives the real straddle carrier and
     // stands the real lorries); else the old dressing.
     if c.real_boxes {
-        lorry_bays(g, c, Vec2::new(lo.x + w * 0.42, lo.y + 3.0), Vec2::new(hi.x - 4.0, (lo.y + d * 0.42 - 2.2).min(lo.y + 3.0 + BAY_LEN + 0.5)), 8, 0.03);
+        if road.is_some() {
+            // [r19-port2] Four rows of two up to the stacks (all eight the
+            // sim has; three rows fitted before), and (F15) the depot bays
+            // where the port's own lorries park, between the office and
+            // the loading bays.
+            lorry_bays(g, c, Vec2::new(lo.x + w * 0.42, lo.y + 1.5), Vec2::new(hi.x - 6.0, lo.y + d * 0.41 - 1.5), 8, 0.03);
+            bay_row(g, c, Vec2::new(lo.x + 12.0, lo.y + 1.0), Vec2::new(lo.x + w * 0.42 - 0.5, lo.y + 1.1 + BAY_LEN), 0, 6, 0.03);
+        } else {
+            lorry_bays(g, c, Vec2::new(lo.x + w * 0.42, lo.y + 3.0), Vec2::new(hi.x - 4.0, (lo.y + d * 0.42 - 2.2).min(lo.y + 3.0 + BAY_LEN + 0.5)), 8, 0.03);
+        }
+    }
+    if let Some(path) = road {
+        paint_quay_road(g, c, &path);
     }
     // Straddle carriers and a lorry at the gate.
     for k in 0..if c.real_boxes { 0 } else { 2 } {
@@ -290,6 +310,65 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     floodlight(g, c, front.at(front.len * 0.4, -1.5), 14.0);
     floodlight(g, c, Vec2::new(lo.x + w * 0.35, hi.y - 6.0), 16.0);
     sign_board(g, c, rng, &front, -front.len * 0.15, 3.0, (front.len * 0.3).min(12.0), 1.0);
+}
+
+/// [r19-port2] (Harvey F10/F11) The port's one-way truck road, lot-local:
+/// the in-gate at the front left, up the left side to the quay, the stop
+/// under the crane, along the quay to the right side and down it to the
+/// out-gate at the front right.
+pub fn quay_road(c: &Ctx, lo: Vec2, hi: Vec2) -> [Vec2; 5] {
+    let w = hi.x - lo.x;
+    let _ = c;
+    let (x_in, x_out, y_q) = (lo.x + 3.5, hi.x - 3.5, hi.y - 9.0);
+    [Vec2::new(x_in, lo.y + 0.5), Vec2::new(x_in, y_q), Vec2::new(lo.x + w * 0.62, y_q), Vec2::new(x_out, y_q), Vec2::new(x_out, lo.y + 0.5)]
+}
+
+/// [r19-port2] Paint the truck road (edge lines, a dashed centre on the
+/// quay, arrows the way it runs) and hand its points to the renderer as
+/// marker slots of tier [`QUAY_TIER`], in order, so the lorries drive it.
+fn paint_quay_road(g: &mut Geometry, c: &Ctx, path: &[Vec2; 5]) {
+    let f = &c.frame;
+    let y = 0.045;
+    let white = [0.62, 0.62, 0.58];
+    let line = |g: &mut Geometry, a: Vec2, b: Vec2, wid: f32, col: [f32; 3]| {
+        if !(c.inside_local(a) && c.inside_local(b)) {
+            return;
+        }
+        let dir = (b - a).normalize_or_zero();
+        let side = Vec2::new(-dir.y, dir.x) * wid * 0.5;
+        let q = [f.at2(a - side, y), f.at2(b - side, y), f.at2(b + side, y), f.at2(a + side, y)];
+        g.part(Matte).quad_facing(q, Vec3::Y, rgba(col));
+    };
+    const HALF: f32 = 2.0;
+    for k in 0..path.len() - 1 {
+        let (a, b) = (path[k], path[k + 1]);
+        if a.distance(b) < 1.0 {
+            continue;
+        }
+        let dir = (b - a).normalize_or_zero();
+        let side = Vec2::new(-dir.y, dir.x);
+        // Solid edges, stopping short of the corners.
+        for s in [-HALF, HALF] {
+            line(g, a + dir * HALF + side * s, b - dir * HALF + side * s, 0.12, white);
+        }
+        // Arrows every 14 m the way the lorries go.
+        let len = a.distance(b);
+        let mut t = 6.0;
+        while t + 3.0 < len {
+            let p = a + dir * t;
+            line(g, p - dir * 1.4, p + dir * 0.6, 0.18, white);
+            line(g, p + dir * 1.2, p + dir * 0.2 + side * 0.7, 0.16, white);
+            line(g, p + dir * 1.2, p + dir * 0.2 - side * 0.7, 0.16, white);
+            t += 14.0;
+        }
+    }
+    // The stop line under the crane, across the quay lane.
+    let (cr, dir) = (path[2], (path[3] - path[2]).normalize_or_zero());
+    let side = Vec2::new(-dir.y, dir.x);
+    line(g, cr + side * HALF, cr - side * HALF, 0.35, [0.5, 0.43, 0.16]);
+    for p in path {
+        g.box_slots.push(BoxSlot { at: f.at2(*p, 0.03), yaw: 0.0, tier: QUAY_TIER, forty: true });
+    }
 }
 
 /// A glazed waiting hall with a curved roof, a canopy to the gangway, a

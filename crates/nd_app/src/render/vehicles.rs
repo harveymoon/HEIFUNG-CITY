@@ -195,6 +195,10 @@ pub(super) struct VehicleRender {
     /// [r18-detail] The fleet names on lorries and vans, a mesh per company
     /// and body (`fleet_name_mesh`; `None` where the body has no place).
     pub(super) names: HashMap<nd_sim::VehicleModel, Option<Handle<Mesh>>>,
+    /// [r19-port2] (F10/F11) Lorries last drawn in a loading bay at the
+    /// port (its bay pose and depot), and for one pulling out the hold it
+    /// started with: drawn driving out along the truck road.
+    pub(super) quay_bays: HashMap<CarId, ((Vec3, f32), nd_sim::BuildingId, Option<f32>)>,
 }
 
 impl VehicleRender {
@@ -482,6 +486,9 @@ pub(super) fn sync_cars(
             vr.spare_trails.push((e, h));
         }
     }
+    // [r19-port2] Lorries at the port's bays this frame (see `quay_bays`).
+    let mut quay_seen: Vec<(CarId, Option<((Vec3, f32), nd_sim::BuildingId)>)> = Vec::new();
+    let mut quay_hold: Vec<(CarId, f32)> = Vec::new();
     for (id, ents) in state.cars.iter() {
         let Some(car) = traffic.cars.get(*id) else { continue };
         // [driving] Along the substep poses, not a chord across the turn.
@@ -501,6 +508,30 @@ pub(super) fn sync_cars(
                 pos = p;
                 heading = h;
                 lift = y;
+                // [r19-port2] (F10/F11) At the port, on its way round the
+                // truck road first; remembered for the drive out.
+                if let Some((d, _)) = sim.world.lorry_bay(*id).filter(|(d, _)| sim.depot_roads.contains_key(d)) {
+                    quay_seen.push((*id, Some(((Vec3::new(p.x, y, p.y), h), d))));
+                }
+                if let Some((p, h, y)) = sim.quay_entry_pose(*id, f) {
+                    pos = p;
+                    heading = h;
+                    lift = y;
+                }
+            }
+        } else if let Some(&(from, d, hold0)) = vr.quay_bays.get(id) {
+            // [r19-port2] Pulled out of its bay at the port: out along the
+            // truck road while it stands at the gate on the road's books.
+            let hold0 = hold0.unwrap_or(car.hold);
+            match sim.quay_exit_pose(d, from, pos, car.hold, hold0) {
+                Some((p, h, y)) => {
+                    pos = p;
+                    heading = h;
+                    lift = y;
+                    quay_seen.push((*id, Some((from, d))));
+                    quay_hold.push((*id, hold0));
+                }
+                None => quay_seen.push((*id, None)),
             }
         }
         let tunnel = sim.world.car_in_tunnel(car);
@@ -513,6 +544,18 @@ pub(super) fn sync_cars(
                 }
             }
         }
+    }
+    // [r19-port2] Remember this frame's lorries at the port's bays (a car
+    // not seen this frame is dropped).
+    {
+        let mut next: HashMap<CarId, ((Vec3, f32), nd_sim::BuildingId, Option<f32>)> = HashMap::new();
+        for (id, seen) in quay_seen {
+            if let Some((from, d)) = seen {
+                let hold0 = quay_hold.iter().find(|(c, _)| *c == id).map(|x| x.1);
+                next.insert(id, (from, d, hold0));
+            }
+        }
+        vr.quay_bays = next;
     }
     // Akira light trails: the tail lamp's recent path, in world space.
     if !vr.trails.is_empty() {

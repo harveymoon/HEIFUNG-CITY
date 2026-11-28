@@ -2889,6 +2889,22 @@ build, origin port, age, wear and marks, owner and where it is, and a short hist
   `sent_to_storage_yards`, `called_back_from_yards`, `cleared_by_road`, `overflow_yesterday` and
   `storage_fees_total`, and each `depots` row `kept_at_yards`. A box kept at a yard says so in `now`
   ("kept at X for Kestrel Ocean Lines (the overflow of Port of ...)").
+- [r19-port2] (Harvey F15) A depot's `yard` (in `containers {building}` and a building's `inspect`)
+  adds `depot_bays` (each of its depot bays for its own parked lorries: null, or {car, status}),
+  `parked_fleet` (lorries parked in them: exactly the lorries drawn there) and `depot_bay_count`. The
+  port has six depot bays, a container yard or cargo hub as many as its front row has room for after
+  its three loading bays (the layout's say, `Containers::layout_parks`). A lorry of the depot's own
+  (homed there, or its business gone) with nothing to do parks in a free depot bay instead of standing
+  in a loading bay and then leaving town; the next load at the depot takes a parked lorry first (it
+  pulls round into a loading bay when one is free); a lorry of the depot's back from a delivery drives
+  home to park when a depot bay is free. Its status reads "parked at the port in depot bay 3, waiting
+  for its next job". The town's `containers` `depots` rows add `parked_fleet` and `depot_bays`.
+- [r19-port2] (Harvey F10/F11) A lorry given a loading bay at the shipping port drives the port's
+  one-way truck road first (`QUAY_DRIVE_MINUTES`, 5): in at the left gate, up to the quay, a stop under
+  the crane, along the quay and down the right side to its bay; the carrier starts on it only once it
+  is there (`status` "driving the truck road at the port to its loading bay"). Pulling out it drives
+  down the right side and out at the right gate. The road is painted on the port's lot (edge lines,
+  arrows, a stop line under the crane).
 - `pressure` has `scrap_yard`: old boxes a day with no scrap yard to cut them up, and
   [r11-box-stock] `container_storage`: boxes a day over the terminals' room that no container yard
   had room to keep (one more yard per 40 a day).

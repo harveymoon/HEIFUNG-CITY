@@ -668,6 +668,60 @@ fn ferries_lie_alongside_either_side_of_the_pier() {
     assert!(ship.pose_at(200.0).0.distance(port.berth + port.seaward * 200.0) < 0.01, "on its path out in the river");
 }
 
+/// [r19-port2] (Harvey F10/F11) A lorry given a loading bay at the port
+/// drives the truck road round to it first: for `QUAY_DRIVE_MINUTES` it is
+/// "driving the truck road" and the carrier leaves it alone; then the box
+/// goes onto its chassis. An idle lorry of the port's own parks in one of
+/// its depot bays instead of leaving town.
+#[test]
+fn a_lorry_drives_the_ports_truck_road_before_the_carrier_loads_it() {
+    let mut w = valley(8);
+    w.economy.treasury = 500_000.0;
+    let (p, flow, n, width) = river_spot(&w);
+    let road_at = p + n * (width * 0.5 + 110.0);
+    w.add_road(&[road_at - flow * 300.0, road_at + flow * 300.0], 1, 1);
+    let click = p + n * (width * 0.5 + 20.0);
+    let id = w.place_port(PortKind::ShippingPort, click).expect("a port on the river bank");
+    let [s0, _] = w.ports.port_of(id).unwrap().road_line();
+    w.add_road(&[s0, road_at - flow * 300.0], 1, 1);
+    let mut minds = IdleMind;
+    for _ in 0..3 {
+        w.tick(&mut minds);
+    }
+    assert_eq!(w.box_depot(id), Some(crate::world::DepotKind::Port));
+    let goods = crate::containers::Goods { resource: crate::market::Resource::Parts, buyer: BuildingId::default(), amount: 20.0 };
+    let bx = w.make_box(crate::rail::BoxKind::Dry, true, crate::containers::Where::Stored(id), Some(goods), crate::containers::Event::Counted, id);
+    w.containers.boxes[bx].since = 0;
+    let car = w.spawn_box_lorry(id, id, id).expect("a lorry at the gate");
+    w.containers.lorries.get_mut(&car).unwrap().cargo = Some(Cargo { from: id, to: id, resource: crate::market::Resource::Parts, amount: 20.0, price: 0.0 });
+    let mut arriving = 0;
+    let mut lifted_while_arriving = false;
+    let mut loaded = false;
+    for _ in 0..120 {
+        w.tick(&mut minds);
+        if w.lorry_arriving(car) {
+            arriving += 1;
+            assert!(w.lorry_bay(car).is_some(), "it has its bay already");
+            assert!(w.lorry_status(car).unwrap().contains("truck road"), "{:?}", w.lorry_status(car));
+            lifted_while_arriving |= w.containers.boxes[bx].at != crate::containers::Where::Stored(id);
+        }
+        if w.containers.boxes.get(bx).is_some_and(|r| matches!(r.at, crate::containers::Where::Truck(c) if c == car)) {
+            loaded = true;
+            break;
+        }
+    }
+    assert!(arriving >= crate::containers::QUAY_DRIVE_MINUTES as usize - 1, "it drove the road for {arriving} minutes");
+    assert!(!lifted_while_arriving, "the carrier waited for it");
+    assert!(loaded, "then the box went onto its chassis: {:?}", w.lorry_status(car));
+    // An idle lorry of the port's own parks in a depot bay.
+    let idle = w.spawn_box_lorry(id, id, id).expect("another lorry");
+    for _ in 0..5 {
+        w.tick(&mut minds);
+    }
+    assert!(w.lorry_park(idle).is_some(), "{:?}", w.lorry_status(idle));
+    assert_eq!(w.parked_fleet(id), w.containers.depots[&id].parks.iter().flatten().count());
+}
+
 /// [r19-compat] The roads a load lays again (`relay_roads_after_load`) cost
 /// nothing: a save whose deck comes out longer than it paid for (older
 /// laying rules) loaded $2,700-3,200 poorer on every load before. A rebuild

@@ -81,7 +81,7 @@ pub use buildings::dirty;
 pub use toll::{toll_booths, TollDraw};
 pub use buildings::rail::{box_number_mesh, container_geometry, freighter_cargo, real_box_geometry, yard_layout, YardLayout, YARD_RUNWAY_Y};
 pub use buildings::BoxSlot;
-pub use buildings::parts::{BAY_TIER, BAY_LEN, BAY_W};
+pub use buildings::parts::{bay_row, is_stack_tier, BAY_LEN, BAY_TIER, BAY_W, PARK_TIER, QUAY_TIER};
 pub use buildings::parts::{BoxLook, ShippingLine, SHIPPING_LINES, shipping_line, CONTAINER_20, CONTAINER_40, CONTAINER_W, CONTAINER_H};
 pub use buildings::strip_mine_hole;
 pub use buildings::{battery_lights, solar_head, solar_trackers, SolarTracker, SOLAR_HUB, SOLAR_MAX_TILT, building_style, style_extras, coal_vents, incinerator_vents, CoalVent, generate_building, wind_rotor, wind_turbines, BuildingRules, PlantField, CraneRig, crane_slew, GameRig, Extras, LandUseRules, Neighbour, Style, StyleBook, Turbine, NEON_MARK, NIGHT_MARK, WINDOW_LIGHT_MARK};
@@ -97,15 +97,28 @@ pub fn yard_room(w: &nd_sim::World, b: nd_sim::BuildingId) -> Option<usize> {
     let lot = w.footprint(b)?;
     let extras = style_extras(w, b, &[]);
     let g = generate_building(&lot, bld.land_use, bld.floors, bld.tier, bld.condition, bld.seed, &BuildingRules::default(), &Palette::default(), &extras);
-    let slots: Vec<BoxSlot> = g.box_slots.iter().copied().filter(|s| s.tier != BAY_TIER).collect();
+    let slots: Vec<BoxSlot> = g.box_slots.iter().copied().filter(|s| is_stack_tier(s.tier)).collect();
     Some(buildings::parts::stack_room(&slots))
 }
 
+/// [r19-port2] (Harvey F15) How many depot bays for its own parked fleet
+/// depot `b`'s layout draws (slots of tier [`PARK_TIER`]), generated as
+/// [`yard_room`] does.
+pub fn yard_parks(w: &nd_sim::World, b: nd_sim::BuildingId) -> Option<usize> {
+    let bld = w.buildings.get(b)?;
+    let lot = w.footprint(b)?;
+    let extras = style_extras(w, b, &[]);
+    let g = generate_building(&lot, bld.land_use, bld.floors, bld.tier, bld.condition, bld.seed, &BuildingRules::default(), &Palette::default(), &extras);
+    Some(g.box_slots.iter().filter(|s| s.tier == PARK_TIER).count())
+}
+
 /// [r16-tidy] Hand the sim what it needs from this crate: the yard layout
-/// a depot's room comes from ([`yard_room`], `nd_sim::world::set_yard_layout`).
+/// a depot's room comes from ([`yard_room`], `nd_sim::world::set_yard_layout`),
+/// [r19-port2] and the depot bays it parks its fleet in ([`yard_parks`]).
 /// The game calls it at start-up; so do probes that want the game's stock.
 pub fn install_sim_hooks() {
     nd_sim::world::set_yard_layout(yard_room);
+    nd_sim::world::set_park_layout(yard_parks);
 }
 pub use palette::Palette;
 pub use surface::{Geometry, Lod, ParkedCar, Surface, WashLine};

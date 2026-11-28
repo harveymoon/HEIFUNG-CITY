@@ -45,6 +45,17 @@ impl DepotKind {
             DepotKind::Scrap => 0,
         }
     }
+
+    /// [r19-port2] (Harvey F15) Depot bays for its own parked fleet when
+    /// its layout is not known (`Containers::layout_parks`): the port and
+    /// the yards and hubs keep their lorries on the lot.
+    pub fn park_bays(self) -> usize {
+        match self {
+            DepotKind::Port => 6,
+            DepotKind::Yard | DepotKind::Hub => 3,
+            DepotKind::Rail | DepotKind::Scrap => 0,
+        }
+    }
 }
 
 /// TEU a box takes on a chassis.
@@ -60,11 +71,89 @@ impl World {
 
     fn yard_entry(&mut self, d: BuildingId) -> &mut DepotYard {
         let n = self.bay_depot(d).map_or(0, |k| k.bays());
+        let parks = self.park_bays(d);
         let y = self.containers.depots.entry(d).or_default();
         if y.bays.len() < n {
             y.bays.resize(n, None);
         }
+        if y.parks.len() < parks {
+            y.parks.resize(parks, None);
+        }
         y
+    }
+
+    /// [r19-port2] (Harvey F15) How many depot bays depot `d` has for its
+    /// own parked fleet: what its layout draws, else its kind's default.
+    pub fn park_bays(&self, d: BuildingId) -> usize {
+        let Some(k) = self.bay_depot(d) else { return 0 };
+        if k.park_bays() == 0 {
+            return 0;
+        }
+        self.containers.layout_parks.get(&d).map_or(k.park_bays(), |n| *n as usize)
+    }
+
+    /// [r19-port2] The depot bay a parked lorry stands in: its depot and
+    /// the bay's number.
+    pub fn lorry_park(&self, car: CarId) -> Option<(BuildingId, usize)> {
+        let d = self.containers.lorries.get(&car)?.depot;
+        let y = self.containers.depots.get(&d)?;
+        y.parks.iter().position(|b| *b == Some(car)).map(|k| (d, k))
+    }
+
+    /// [r19-port2] Lorries of depot `d`'s fleet parked in its depot bays
+    /// (each drawn in its bay).
+    pub fn parked_fleet(&self, d: BuildingId) -> usize {
+        self.containers.depots.get(&d).map_or(0, |y| y.parks.iter().flatten().count())
+    }
+
+    /// [r19-port2] Is lorry `car` one of depot `d`'s own: homed there, or
+    /// its business gone (the depot takes it on)?
+    fn homed_at(&self, car: CarId, d: BuildingId) -> bool {
+        let Some(home) = self.traffic.cars.get(car).and_then(|c| c.cargo).map(|g| g.from) else { return false };
+        home == d || !self.buildings.get(home).is_some_and(|h| h.operating() && !h.is_derelict())
+    }
+
+    /// [r19-port2] A free depot bay at `d` for a lorry of its fleet.
+    pub(super) fn park_free(&self, d: BuildingId) -> bool {
+        let n = self.park_bays(d);
+        n > 0 && self.containers.depots.get(&d).is_none_or(|y| y.parks.len() < n || y.parks.iter().take(n).any(|b| b.is_none()))
+    }
+
+    /// [r19-port2] (Harvey F15) Idle lorry `car` parks in a free depot bay
+    /// of `d`'s (out of a loading bay or the queue, or in from the gate):
+    /// drawn there, off the road's books, its driver back at the firm.
+    /// False when every depot bay is taken or it has boxes aboard.
+    fn park_here(&mut self, car: CarId, d: BuildingId) -> bool {
+        if !self.traffic.cars.contains_key(car) || self.containers.trucks.get(&car).is_some_and(|t| !t.boxes.is_empty()) {
+            return false;
+        }
+        let n = self.park_bays(d);
+        if n == 0 {
+            return false;
+        }
+        let y = self.yard_entry(d);
+        let Some(k) = y.parks.iter().take(n).position(|b| b.is_none()) else { return false };
+        self.leave_place(car, d);
+        let tick = self.clock.tick;
+        let y = self.containers.depots.get_mut(&d).expect("the depot is listed");
+        y.parks[k] = Some(car);
+        let j = self.containers.lorries.entry(car).or_default();
+        j.depot = d;
+        j.since = tick;
+        j.cargo = None;
+        j.take.clear();
+        j.take_to = None;
+        self.traffic.pull_in(car, BAY_HOLD);
+        if let Some(c) = self.traffic.cars.get_mut(car) {
+            c.bay = true;
+            c.stranded = false;
+            if crate::vehicle::chassis_of(c.model.boxed).is_none() {
+                c.model.body = crate::vehicle::BodyType::Semi;
+                c.model.boxed = crate::vehicle::CHASSIS_20;
+            }
+        }
+        self.dress_truck(car);
+        true
     }
 
     /// [r8] The bay a lorry stands in: its depot and the bay's number.
@@ -153,6 +242,12 @@ impl World {
             if found.is_some() {
                 return found;
             }
+            // [r19-port2] One of its own fleet in a depot bay: it pulls
+            // round into a loading bay as soon as one is free.
+            let parked = y.parks.iter().flatten().copied().find(|c| idle(self, *c));
+            if parked.is_some() {
+                return parked;
+            }
         }
         if self.truck_count() >= self.truck_cap() + super::market::BOX_TRUCKS_EXTRA {
             return None;
@@ -224,6 +319,12 @@ impl World {
     fn into_depot(&mut self, car: CarId, d: BuildingId) -> bool {
         let tick = self.clock.tick;
         let busy = self.containers.lorries.get(&car).is_some_and(|j| j.cargo.is_some() || !j.take.is_empty() || j.round.is_some()) || self.containers.trucks.contains_key(&car);
+        // [r19-port2] (F15) One of its own back with nothing to do parks in
+        // a depot bay.
+        if !busy && self.homed_at(car, d) && self.park_here(car, d) {
+            self.note_lorry_parked(car, d);
+            return true;
+        }
         let y = self.yard_entry(d);
         let free = y.bays.iter().position(|b| b.is_none());
         let queue_room = y.queue.len() < cx::GATE_QUEUE;
@@ -246,6 +347,7 @@ impl World {
         match free {
             Some(k) => {
                 y.bays[k] = Some(car);
+                self.quay_drive(car, d);
                 self.traffic.pull_in(car, BAY_HOLD);
                 if let Some(c) = self.traffic.cars.get_mut(car) {
                     c.bay = true;
@@ -280,7 +382,7 @@ impl World {
             if let Some(job) = y.crane {
                 self.crane_abort(d, job);
             }
-            for c in y.bays.into_iter().flatten().chain(y.queue) {
+            for c in y.bays.into_iter().flatten().chain(y.queue).chain(y.parks.into_iter().flatten()) {
                 self.release_lorry(c, d);
             }
             return;
@@ -295,6 +397,11 @@ impl World {
                 }
             }
             y.queue.retain(|c| cars.contains_key(*c));
+            for b in y.parks.iter_mut() {
+                if b.is_some_and(|c| !cars.contains_key(c)) {
+                    *b = None;
+                }
+            }
             if y.crane.is_some_and(|j| !cars.contains_key(j.car)) {
                 let job = y.crane.take().expect("checked is_some");
                 self.crane_abort(d, job);
@@ -312,6 +419,31 @@ impl World {
             if let Some(car) = self.traffic.cars.get_mut(c) {
                 car.bay = true;
             }
+            self.quay_drive(c, d);
+        }
+        // [r19-port2] Parked lorries given a job pull round into the free
+        // loading bays; depot bays the layout no longer draws send theirs
+        // away.
+        let n_parks = self.park_bays(d);
+        loop {
+            let lorries = &self.containers.lorries;
+            let y = self.containers.depots.get_mut(&d).expect("the depot is listed");
+            let Some(k) = y.bays.iter().position(|b| b.is_none()) else { break };
+            let busy = |c: &CarId| lorries.get(c).is_some_and(|j| j.cargo.is_some() || !j.take.is_empty() || j.round.is_some());
+            let Some(p) = y.parks.iter().position(|b| b.as_ref().is_some_and(busy)) else { break };
+            let c = y.parks[p].take().expect("checked is_some");
+            y.bays[k] = Some(c);
+            if let Some(j) = self.containers.lorries.get_mut(&c) {
+                j.since = tick;
+            }
+            self.quay_drive(c, d);
+        }
+        let extra: Vec<CarId> = {
+            let y = self.containers.depots.get_mut(&d).expect("the depot is listed");
+            if y.parks.len() > n_parks { y.parks.drain(n_parks..).flatten().collect() } else { Vec::new() }
+        };
+        for c in extra {
+            self.release_lorry(c, d);
         }
         // The carrier's move.
         let mut finished = false;
@@ -337,11 +469,27 @@ impl World {
         let crane_car = self.containers.depots[&d].crane.map(|j| j.car);
         let waiting = !self.containers.depots[&d].queue.is_empty();
         for c in bays {
-            if crane_car == Some(c) {
+            if crane_car == Some(c) || self.lorry_arriving(c) {
                 continue;
             }
             self.maybe_depart(c, d, waiting);
         }
+    }
+
+    /// [r19-port2] (F10/F11) A lorry given a loading bay at the port drives
+    /// the truck road round to it first (`LorryJob::arrive`).
+    fn quay_drive(&mut self, car: CarId, d: BuildingId) {
+        let tick = self.clock.tick;
+        let port = self.bay_depot(d) == Some(DepotKind::Port);
+        if let Some(j) = self.containers.lorries.get_mut(&car) {
+            j.arrive = if port { tick + cx::QUAY_DRIVE_MINUTES } else { 0 };
+        }
+    }
+
+    /// [r19-port2] Is lorry `car` still on the port's truck road on its way
+    /// to its bay?
+    pub fn lorry_arriving(&self, car: CarId) -> bool {
+        self.containers.lorries.get(&car).is_some_and(|j| j.arrive > self.clock.tick)
     }
 
     /// [r8] The next move for depot `d`'s carrier: the first lorry in bay
@@ -351,6 +499,9 @@ impl World {
         let y = self.containers.depots.get(&d)?;
         for (k, c) in y.bays.iter().enumerate() {
             let Some(c) = *c else { continue };
+            if self.lorry_arriving(c) {
+                continue;
+            }
             let j = self.containers.lorries.get(&c);
             // A box aboard for here: off into the stack (not one it fetched,
             // nor one a round is still filling).
@@ -524,6 +675,12 @@ impl World {
             }
             return;
         }
+        // [r19-port2] (F15) Idle and one of the depot's own: into a depot
+        // bay, out of the loading bay.
+        if self.homed_at(c, d) && self.park_here(c, d) {
+            self.note_lorry_parked(c, d);
+            return;
+        }
         // Idle: stands a while, then goes home (or out of town).
         let limit = if others_waiting { 30 } else { cx::IDLE_MINUTES };
         if waited >= limit {
@@ -612,6 +769,11 @@ impl World {
                 }
             }
             y.queue.retain(|x| *x != c);
+            for b in y.parks.iter_mut() {
+                if *b == Some(c) {
+                    *b = None;
+                }
+            }
         }
     }
 
@@ -704,6 +866,9 @@ impl World {
             let n = self.containers.boxes.get(c.boxid).map(|r| r.number()).unwrap_or_default();
             return Some(if c.onto_truck { format!("in a bay at {}: box {n} being lifted onto its chassis", place(j.depot)) } else { format!("in a bay at {}: box {n} being lifted off", place(j.depot)) });
         }
+        if let Some((d, _)) = self.lorry_bay(car).filter(|_| self.lorry_arriving(car)) {
+            return Some(format!("driving the truck road at {} to its loading bay", place(d)));
+        }
         if let Some((d, k)) = self.lorry_bay(car) {
             let what = if j.cargo.is_some() || !j.take.is_empty() {
                 "waiting for its box"
@@ -713,6 +878,10 @@ impl World {
                 "waiting for a box"
             };
             return Some(format!("parked at {} in bay {}, {what}", place(d), k + 1));
+        }
+        if let Some((d, k)) = self.lorry_park(car) {
+            let what = if j.cargo.is_some() || !j.take.is_empty() { "waiting for a loading bay" } else { "waiting for its next job" };
+            return Some(format!("parked at {} in depot bay {}, {what}", place(d), k + 1));
         }
         if let Some((d, k)) = self.lorry_queued(car) {
             return Some(format!("queued at the gate of {} ({} ahead)", place(d), k));
@@ -751,7 +920,20 @@ impl World {
                 }
             }
             y.queue.retain(|x| *x != car);
+            for b in y.parks.iter_mut() {
+                if *b == Some(car) {
+                    *b = None;
+                }
+            }
         }
+    }
+
+    /// [r19-port2] Note a lorry parked in a depot bay, for the follow
+    /// camera (it stays on the map).
+    fn note_lorry_parked(&mut self, car: CarId, d: BuildingId) {
+        let k = self.lorry_park(car).map_or(0, |x| x.1);
+        let text = format!("parked at {} in depot bay {}", self.place_label(d), k + 1);
+        self.containers.lorry_notes.insert(car, (self.clock.tick, text));
     }
 
     /// [r8] A place's name for a note.

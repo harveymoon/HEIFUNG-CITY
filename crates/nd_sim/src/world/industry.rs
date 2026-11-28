@@ -644,7 +644,9 @@ impl World {
         let home_ok = home != at && self.buildings.get(home).is_some_and(|h| h.operating() && !h.is_derelict());
         // [r8] A container lorry homed at a depot goes back to its bays
         // (with the empty it carries, or to wait for the next box).
-        let to_bays = home_ok && self.containers.live && self.bay_depot(home).is_some() && (self.containers.trucks.contains_key(&car_id) || crate::vehicle::chassis_of(model.boxed).is_some());
+        // [r19-port2] (Harvey F15) So does any lorry of a depot's own with
+        // a free depot bay there: it parks on the lot, in sight.
+        let to_bays = home_ok && self.containers.live && self.bay_depot(home).is_some() && (self.containers.trucks.contains_key(&car_id) || crate::vehicle::chassis_of(model.boxed).is_some() || self.park_free(home));
         let dest = if to_bays {
             home
         } else {
