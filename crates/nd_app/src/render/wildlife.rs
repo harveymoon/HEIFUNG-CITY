@@ -193,8 +193,9 @@ pub(super) fn preserve_outlines(w: &World) -> Vec<Vec<SVec2>> {
 /// can call `nd_procgen::terrain::forest::preserve_spots`), and the animals
 /// favour them most (the big ones even near roads). A change of the flag
 /// shows on the next road or zone edit (both fields rebuild then).
-pub(super) fn is_preserve(_w: &World, _id: nd_sim::LotId, _l: &nd_sim::zoning::Lot) -> bool {
-    false
+pub(super) fn is_preserve(_w: &World, _id: nd_sim::LotId, l: &nd_sim::zoning::Lot) -> bool {
+    // [r19 merge] Wired: r19-nature's nature parks are the preserves.
+    l.shore.nature
 }
 
 fn is_park(l: &nd_sim::zoning::Lot) -> bool {
