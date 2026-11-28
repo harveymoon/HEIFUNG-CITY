@@ -31,3 +31,127 @@ fn a_refused_road_keeps_its_points() {
     assert!(t.status.contains("added to project"), "{}", t.status);
     assert!(t.points.is_empty());
 }
+
+/// A way up offered for a road drawn from (0, -900) to (0, -700): a zig-zag
+/// with two sharp hairpins, as `World::hill_route_along` gives one.
+fn offered(t: &mut ToolState) -> Vec<SVec2> {
+    let v = |x: f32, y: f32| SVec2::new(x, y);
+    let pts = vec![v(0.0, -900.0), v(160.0, -860.0), v(-160.0, -800.0), v(160.0, -740.0), v(0.0, -700.0)];
+    let route = nd_sim::HillRoute { points: pts.clone(), levels: vec![0.0; pts.len()], length: 1000.0, rise: 40.0, steepest: 0.2, grade: 0.25, hairpins: 2, earthwork: 0.0, buildings: 0 };
+    t.hill_request = Some(HillRequest { points: vec![v(0.0, -900.0), v(0.0, -700.0)], levels: vec![0.0, 0.0], kind: RoadKind::Street, lanes_fwd: 1, lanes_bwd: 1 });
+    t.switchback = Some(pts.clone());
+    t.hill = Some(Ok(route));
+    pts
+}
+
+/// [r19-hillx] X lays the way up offered as it was found: its hairpins
+/// are not rounded off by auto-curve (the fillets changed its legs, so
+/// the laid road was refused or steeper than the offer), and the pane's
+/// button does the same as the key.
+#[test]
+fn x_lays_the_way_up_as_found_and_the_button_does_the_same() {
+    for by_key in [true, false] {
+        let mut sim = super::ramp_tests::ramp_town();
+        let mut t = ToolState::default();
+        t.tool = Tool::Road;
+        t.kind = RoadKind::Street;
+        (t.lanes_fwd, t.lanes_bwd) = (1, 1);
+        assert!(!t.hard_corners, "auto-curve is on");
+        t.click_road_point(&sim, SVec2::new(0.0, -900.0), 0.0);
+        t.click_road_point(&sim, SVec2::new(0.0, -700.0), 0.0);
+        let route = offered(&mut t);
+        if !by_key {
+            t.switchback_asked = true;
+        }
+        assert!(super::road::zigzag_asked(&sim.world, &mut t, by_key, false), "X / the button takes the way up");
+        assert_eq!(t.points, route);
+        let (rp, _) = t.round_corners(&t.points.clone(), &t.levels());
+        assert_eq!(rp, route, "the way up is not rounded");
+        let before = sim.world.effective_plan().gestures.len();
+        super::road::finish_road(&mut sim, &mut t);
+        assert!(t.status.contains("added to project"), "{}", t.status);
+        let plan = sim.world.effective_plan();
+        assert_eq!(plan.gestures.len(), before + 1);
+        match plan.gestures.last_key_value().map(|(_, g)| g) {
+            Some(nd_sim::Gesture::Road { points, .. }) => assert_eq!(*points, route, "laid as found"),
+            g => panic!("not a road: {g:?}"),
+        }
+        assert!(!t.status.contains("X: switchback"), "the way up is not told to zig-zag again: {}", t.status);
+    }
+    // A road drawn by hand still has its sharp bends rounded.
+    let mut t = ToolState::default();
+    t.tool = Tool::Road;
+    t.kind = RoadKind::Street;
+    (t.lanes_fwd, t.lanes_bwd) = (1, 1);
+    let v = |x: f32, y: f32| SVec2::new(x, y);
+    t.points = vec![v(0.0, 0.0), v(200.0, 0.0), v(200.0, 200.0)];
+    t.point_levels = vec![0.0; 3];
+    let (rp, _) = t.round_corners(&t.points.clone(), &t.levels());
+    assert!(rp.len() > 3, "a hand-drawn corner is rounded");
+}
+
+/// [r19-hillx] X with no steep leg says so; Ctrl+X or another tool does nothing.
+#[test]
+fn x_without_an_offer_says_why_and_ctrl_x_is_not_it() {
+    let sim = super::ramp_tests::ramp_town();
+    let mut t = ToolState::default();
+    t.tool = Tool::Road;
+    t.click_road_point(&sim, SVec2::new(0.0, -900.0), 0.0);
+    t.click_road_point(&sim, SVec2::new(0.0, -700.0), 0.0);
+    assert!(!super::road::zigzag_asked(&sim.world, &mut t, true, false));
+    assert!(t.status.starts_with("No way up is needed"), "{}", t.status);
+    offered(&mut t);
+    assert!(!super::road::zigzag_asked(&sim.world, &mut t, true, true), "Ctrl+X is not the zig-zag");
+    t.tool = Tool::Inspect;
+    assert!(!super::road::zigzag_asked(&sim.world, &mut t, true, false));
+    t.tool = Tool::Road;
+    assert!(super::road::zigzag_asked(&sim.world, &mut t, true, false));
+}
+
+/// [r19-hillx] One steep leg gives one clear message in the Road pane (the
+/// grade, the land's climb, the cutting and the refusal used to be four
+/// lines with contradicting advice), and a refusal with a way up offered
+/// says only to press X.
+#[test]
+fn a_steep_leg_gives_one_message() {
+    let mut t = ToolState::default();
+    t.tool = Tool::Road;
+    t.grade_warnings = vec![
+        "too steep between points 1 and 2: 40% over 200 m (at most 25%): a ramp needs 320 m for 80 m at 25%".into(),
+        "between points 1 and 2 it cuts into the land up to 9 m: it will run in a walled cutting; follow the slope, or use a tunnel there".into(),
+        "between points 1 and 2 the land climbs 40%: steeper than a local street takes (25% at most); it will be eased onto cuttings and fills; zig-zag up the slope (X: switchback)".into(),
+        "between points 1 and 2 the land rises above it by 30 m: too much to cut at grade (at most 24 m); follow the slope, or raise or lower the road there (a tunnel)".into(),
+        "meets a road 2 m below or above it at grade: raise or lower it 3 m more to pass over or under".into(),
+    ];
+    let rest: Vec<&String> = t.grade_warnings.iter().filter(|m| !super::road::is_steep_warning(m)).collect();
+    assert_eq!(rest.len(), 1, "only the crossing is left beside the steep line: {rest:?}");
+    // No offer and none asked for (a curve): the first steep message, once.
+    let (line, offer) = super::road::steep_line(&t).expect("a steep line");
+    assert!(!offer && line.starts_with("Too steep ("), "{line}");
+    // Straight, waiting for the pointer to rest: X finds it.
+    offered(&mut t);
+    let (line, offer) = super::road::steep_line(&t).unwrap();
+    assert!(offer);
+    assert_eq!(line, "Too steep: press X (or click) to lay a zig-zag up the hill");
+    let mut all = t.grade_warnings.clone();
+    super::road::fold_steep(&mut all);
+    assert_eq!(all.len(), 2, "{all:?}");
+    // None fits: why, once, not clickable.
+    t.hill = Some(Err("the hill is ringed by water".into()));
+    let (line, offer) = super::road::steep_line(&t).unwrap();
+    assert!(!offer && line.contains("no zig-zag fits: the hill is ringed by water"), "{line}");
+}
+
+/// [r19-hillx] The offer stays while the pointer drifts a few metres (the
+/// request used to change, and the offer go, every frame the mouse moved).
+#[test]
+fn the_hill_request_holds_while_the_pointer_drifts() {
+    let v = |x: f32, y: f32| SVec2::new(x, y);
+    let r = |end: SVec2| HillRequest { points: vec![v(0.0, 0.0), end], levels: vec![0.0, 0.0], kind: RoadKind::Street, lanes_fwd: 1, lanes_bwd: 1 };
+    let a = r(v(0.0, 300.0));
+    assert!(a.near(&r(v(2.0, 301.5))), "a small drift keeps it");
+    assert!(!a.near(&r(v(0.0, 340.0))), "a real move looks again");
+    let mut avenue = r(v(0.0, 300.0));
+    avenue.lanes_fwd = 2;
+    assert!(!a.near(&avenue), "another kind of road looks again");
+}

@@ -184,6 +184,10 @@ pub struct ToolState {
     /// [r19-hills] The road the way up is wanted for (points, levels, kind,
     /// lanes), waiting for the pointer to rest (`render::holo::sync_hill_offer`).
     pub hill_request: Option<HillRequest>,
+    /// [r19-hillx] The way up (or tunnel) X or the pane's button put in
+    /// place of the road drawn: laid as found, its corners not rounded
+    /// (auto-curve fillets broke its hairpins and its grade).
+    pub laid_route: Option<Vec<SVec2>>,
     /// [r19-hills] The Edit tool's picked point: its height is set on its
     /// own (Page Up / Page Down, the pane's buttons), a junction's with
     /// every road meeting there.
@@ -522,6 +526,7 @@ impl ToolState {
             return false;
         }
         self.points = z.clone();
+        self.laid_route = Some(z.clone());
         self.point_levels = vec![0.0; z.len()];
         self.point_clicks = z.iter().map(|&p| PointClick { at: p, level: 0.0, snapped: false }).collect();
         true
@@ -549,6 +554,7 @@ impl ToolState {
             return false;
         }
         self.points = pts.clone();
+        self.laid_route = Some(pts.clone());
         self.point_levels = levels.clone();
         self.point_clicks = pts.iter().zip(&levels).map(|(&p, &l)| PointClick { at: p, level: l, snapped: false }).collect();
         true
@@ -685,13 +691,18 @@ impl ToolState {
     /// stay put. Curved, circles, paths, track, the interchange preset and
     /// Hard corners are left as drawn.
     pub fn round_corners(&self, pts: &[SVec2], levels: &[f32]) -> (Vec<SVec2>, Vec<f32>) {
-        if self.kind != RoadKind::Street || self.curved || self.circle || self.interchange || self.hard_corners || pts.len() < 3 {
+        if self.kind != RoadKind::Street || self.curved || self.circle || self.interchange || self.hard_corners || pts.len() < 3 || self.is_laid_route(pts) {
             return (pts.to_vec(), levels.to_vec());
         }
         let clicks = self.point_clicks.len() == self.points.len();
         let keep: Vec<bool> = (0..pts.len()).map(|i| clicks && self.point_clicks.get(i).is_some_and(|c| c.snapped)).collect();
         let r = nd_sim::plan::fillet_radius(self.kind, self.lanes_fwd, self.lanes_bwd);
         nd_sim::plan::fillet_corners(pts, levels, r, &keep)
+    }
+
+    /// [r19-hillx] `pts` is (or starts with) the way up X laid.
+    pub fn is_laid_route(&self, pts: &[SVec2]) -> bool {
+        self.laid_route.as_ref().is_some_and(|r| r.len() >= 2 && pts.len() >= r.len() && pts[..r.len()] == r[..] && self.points.len() >= r.len() && self.points[..r.len()] == r[..])
     }
 
     pub fn draw_method(&self) -> super::DrawMethod {
@@ -877,6 +888,7 @@ impl Default for ToolState {
             hill_tunnel: None,
             hill_tunnel_asked: false,
             hill_request: None,
+            laid_route: None,
             edit_point: None,
             cursor_pin: None,
             pillars: Default::default(),
@@ -1035,4 +1047,18 @@ pub struct HillRequest {
     pub kind: nd_sim::roads::RoadKind,
     pub lanes_fwd: u8,
     pub lanes_bwd: u8,
+}
+
+impl HillRequest {
+    /// [r19-hillx] The same road up to a small move of the pointer: the
+    /// offer is kept (and its rest timer runs on) while the mouse drifts a
+    /// few metres, instead of being thrown away every frame.
+    pub fn near(&self, o: &HillRequest) -> bool {
+        if self.kind != o.kind || self.lanes_fwd != o.lanes_fwd || self.lanes_bwd != o.lanes_bwd || self.points.len() != o.points.len() || self.levels != o.levels {
+            return false;
+        }
+        let span = self.points.first().zip(self.points.last()).map_or(0.0, |(a, b)| a.distance(*b));
+        let tol = (span * 0.03).clamp(3.0, 12.0);
+        self.points.iter().zip(&o.points).all(|(a, b)| a.distance(*b) <= tol)
+    }
 }

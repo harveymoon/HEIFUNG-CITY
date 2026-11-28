@@ -24,7 +24,7 @@ mod rail;
 pub(crate) mod ramp_tests;
 #[cfg(test)]
 mod hill_tests;
-mod road;
+pub(crate) mod road;
 mod state;
 mod transit;
 mod zone;

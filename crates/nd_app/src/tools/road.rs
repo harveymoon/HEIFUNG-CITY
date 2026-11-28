@@ -8,7 +8,7 @@ use nd_sim::roads::RoadKind;
 use nd_sim::{Gesture, Vec2 as SVec2};
 
 use super::input::Frame;
-use super::{elevation_label, Preview, ToolState};
+use super::{elevation_label, Preview, Tool, ToolState};
 use crate::overlay::shapes::flat_at;
 use crate::selection::Selection;
 use crate::sim::Sim;
@@ -190,15 +190,32 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
                 // so the player lost the plan): what would work is said.
                 keep = true;
                 tools.ensure_hill_offer(&sim.world);
-                tools.status = format!("Not added: {why}. {} Your points are kept: move them (Backspace drops the last), or Esc clears.", hill_advice(tools));
+                // [r19-hillx] One message: a steep refusal with a way up
+                // offered says only that (its own advice to raise the road
+                // contradicted the offer); the way up laid as found and
+                // still refused says so (X again would lay the same).
+                let laid_route = tools.is_laid_route(&points);
+                tools.status = if laid_route {
+                    format!("Not added: {why}. The way up was laid as found but this stretch is still refused: move a point, or use the Tunnel level there.")
+                } else if is_steep_warning(&why) && matches!(tools.hill, Some(Ok(_))) {
+                    format!("Not added: this road is too steep for the hill. {} Your points are kept: move them (Backspace drops the last), or Esc clears.", hill_advice(tools))
+                } else {
+                    format!("Not added: {why}. {} Your points are kept: move them (Backspace drops the last), or Esc clears.", hill_advice(tools))
+                };
             } else {
                 let n = points.len();
+                let was_laid = tools.is_laid_route(&points);
                 let g = Gesture::Road { points, lanes_fwd: lf, lanes_bwd: lb, curved, kind, elevation, car_only: tools.car_only_flag() };
                 sim.world.add_gesture(g);
                 // [r19-hills] The warnings of the road laid (a way up the hill
                 // put in by X replaces the road the preview warned about).
                 let laid = sim.world.road_grade_warnings(&built, &built_levels, kind, lf, lb);
                 let mut laid: Vec<String> = if tools.curved { laid.into_iter().filter(|m| !m.starts_with("turns ")).collect() } else { laid };
+                // [r19-hillx] The way up laid by X is not told to zig-zag again.
+                if was_laid {
+                    laid.retain(|m| !m.contains("(X: switchback)"));
+                }
+                fold_steep(&mut laid);
                 laid.extend(sim.world.road_trap_warnings(&built, &built_levels, kind, lf, lb));
                 let warn = if laid.is_empty() { String::new() } else { format!(" Warning: {}.", laid.join("; ")) };
                 tools.status = format!("{} {} added to project ({n} points). Ctrl+Enter implements.{path_note}{warn}", if tools.curved { "Curved" } else { "Straight" }, match kind { RoadKind::Path => "path", RoadKind::Rail => "track", RoadKind::Street if tools.tunnel => "tunnel", RoadKind::Street => "road" });
@@ -211,13 +228,87 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
     }
 }
 
+/// [r4-hillside] [r19-hills] [r19-hillx] X (`x`) or the Road pane's way-up
+/// button: put the way up offered in place of the road drawn (searching
+/// for it now if the pointer has not rested), or say why there is none.
+/// True when the road drawn is now the way up, to be laid (`finish_road`).
+pub(crate) fn zigzag_asked(w: &nd_sim::World, t: &mut ToolState, x: bool, ctrl: bool) -> bool {
+    let asked = std::mem::take(&mut t.switchback_asked);
+    let want_zigzag = t.tool == Tool::Road && !ctrl && (x || asked);
+    if want_zigzag {
+        t.ensure_hill_offer(w);
+    }
+    let laid_route = t.hill.as_ref().and_then(|h| h.as_ref().ok()).map(|r| (r.summary(), r.levels.clone()));
+    let zigzag = want_zigzag && t.take_switchback();
+    if zigzag {
+        // A raised point of the road drawn keeps its level in the route.
+        if let Some((_, levels)) = &laid_route {
+            if levels.len() == t.points.len() {
+                t.point_levels = levels.clone();
+                for (c, l) in t.point_clicks.iter_mut().zip(levels) {
+                    c.level = *l;
+                }
+            }
+        }
+    } else if want_zigzag {
+        t.status = match &t.hill {
+            Some(Err(why)) => format!("No way up: {why}."),
+            _ => "No way up is needed: the road drawn keeps within its grade (or draw the two ends first).".into(),
+        };
+    }
+    zigzag
+}
+
+/// [r19-hillx] The one line the Road pane and the status give for a road
+/// too steep for its hill when a way up is offered (or can be looked for).
+pub(crate) const TOO_STEEP_X: &str = "Too steep: press X (or click) to lay a zig-zag up the hill";
+
+/// [r19-hillx] The grade checks that each say "this leg is too steep for
+/// the land" in their own words (the network's grade, the land's climb,
+/// the cutting or fill it would need, the refusal for too deep a cut): one
+/// steep leg used to give three or four of these, with advice that
+/// contradicted each other and the way up offered.
+pub(crate) fn is_steep_warning(m: &str) -> bool {
+    m.starts_with("too steep between points")
+        || m.contains(" the land climbs ")
+        || m.contains("cuts into the land")
+        || m.contains("stands above the land")
+        || m.contains("the land rises above it by")
+        || m.contains("the land falls below it by")
+}
+
+/// [r19-hillx] Keep only the first steep message of `warnings`.
+pub(crate) fn fold_steep(warnings: &mut Vec<String>) {
+    let mut seen = false;
+    warnings.retain(|m| {
+        if !is_steep_warning(m) {
+            return true;
+        }
+        !std::mem::replace(&mut seen, true)
+    });
+}
+
+/// [r19-hillx] The single steep line for the Road pane, and whether it is
+/// the clickable way up: every steep warning folds into it.
+pub(crate) fn steep_line(tools: &ToolState) -> Option<(String, bool)> {
+    let steep = tools.grade_warnings.iter().find(|m| is_steep_warning(m));
+    match &tools.hill {
+        Some(Ok(_)) => Some((TOO_STEEP_X.into(), true)),
+        Some(Err(why)) => Some((format!("Too steep, and no zig-zag fits: {why}"), false)),
+        None => {
+            let m = steep?;
+            Some(if tools.hill_request.is_some() { (TOO_STEEP_X.into(), true) } else { (format!("Too steep ({m}): draw it straight for a zig-zag up the hill"), false) })
+        }
+    }
+}
+
 /// [r19-hills] What would get the road drawn up its hill, for the status
 /// when it is refused: the way up offered (X), the tunnel offered, or why
 /// no way fits and what to try.
 pub(crate) fn hill_advice(tools: &ToolState) -> String {
     match (&tools.hill, &tools.hill_tunnel) {
-        (Some(Ok(r)), Some(_)) => format!("A way up the hill is offered: X lays it ({}); or the pane's Tunnel button bores through.", r.summary()),
-        (Some(Ok(r)), None) => format!("A way up the hill is offered: X lays it ({}).", r.summary()),
+        (Some(Ok(r)), Some(_)) => format!("{TOO_STEEP_X} ({}); or the pane's Tunnel button bores through.", r.summary()),
+        (Some(Ok(r)), None) => format!("{TOO_STEEP_X} ({}).", r.summary()),
         (_, Some(_)) => "A tunnel through the hill is offered: the pane's Tunnel button lays it.".into(),
         (Some(Err(why)), None) => format!("No way up: {why}."),
         (None, None) => "Follow the slope (a longer way across it), or raise or lower the road there.".into(),

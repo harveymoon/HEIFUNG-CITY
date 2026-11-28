@@ -197,24 +197,27 @@ fn road(ui: &mut egui::Ui, tools: &mut ToolState) {
             ui.label(egui::RichText::new(format!("! Cannot be built: {why}.")).color(WARN).small());
         }
     }
-    for w in &tools.grade_warnings {
+    // [r19-hillx] Every grade check that says "too steep" folds into one
+    // line: the way up (a button, the same as X) or why none fits.
+    let steep = crate::tools::road::steep_line(tools);
+    for w in tools.grade_warnings.iter().filter(|m| !crate::tools::road::is_steep_warning(m)) {
         ui.label(egui::RichText::new(format!("! {w}")).color(WARN).small());
     }
     // [r4-hillside] [r19-hills] The way up a slope too steep for the road
     // (found by a search over the land: hairpins where needed), a tunnel
     // through the hill, or why neither fits.
-    match &tools.hill {
-        Some(Ok(r)) => {
-            let label = if r.hairpins > 0 { format!("Way up the hill: {} legs, {} hairpin{} [X]", r.points.len() - 1, r.hairpins, super::fmt::s(r.hairpins)) } else { format!("Way up the hill: {} legs [X]", r.points.len() - 1) };
-            if ui.button(egui::RichText::new(label).color(super::GOLD)).on_hover_text("Lay the road along the way shown faintly on the map: every leg within this kind's grade on the land (local street 25%, avenue 11%, highway 7%, path 60%), winding across the slope with hairpins where it must, round the city's buildings where it can, never over water.").clicked() {
+    if let Some((line, offer)) = steep {
+        if offer {
+            if ui.button(egui::RichText::new(line).color(super::GOLD).strong()).on_hover_text("Lay the road along the way shown faintly on the map: every leg within this kind's grade on the land (local street 25%, avenue 11%, highway 7%, path 60%), winding across the slope with hairpins where it must, round the city's buildings where it can, never over water.").clicked() {
                 tools.switchback_asked = true;
             }
-            ui.label(egui::RichText::new(r.summary()).small());
+        } else {
+            ui.label(egui::RichText::new(format!("! {line}")).color(WARN).small());
         }
-        Some(Err(why)) => {
-            ui.label(egui::RichText::new(format!("! {why}")).color(WARN).small());
+        if let Some(Ok(r)) = &tools.hill {
+            let legs = if r.hairpins > 0 { format!("{} legs, {} hairpin{}", r.points.len() - 1, r.hairpins, super::fmt::s(r.hairpins)) } else { format!("{} legs", r.points.len() - 1) };
+            ui.label(egui::RichText::new(format!("Way up the hill: {legs}; {}", r.summary())).small());
         }
-        None => {}
     }
     if tools.hill_tunnel.is_some() && ui.button("Tunnel through the hill").on_hover_text("Lay it as a tunnel instead: a straight bore between the two ends (they are within a tunnel's grade of each other), with a portal ramp down to it at each end.").clicked() {
         tools.hill_tunnel_asked = true;
