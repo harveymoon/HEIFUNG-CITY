@@ -576,10 +576,14 @@ impl World {
     /// for: its imports while any is still aboard, then the boxes it takes
     /// on (the crane lands every import before it loads), so a box keeps
     /// its slot from the moment it is aboard until it is lifted off.
+    /// [r19-parkfix] (Harvey PF7: boxes left floating) The list is in deck
+    /// order, bottom tier first: the imports run backwards (the crane lifts
+    /// `inbound[0]` first, so it stands on top), the exports forwards (the
+    /// first one loaded goes at the bottom).
     pub fn ship_manifest(&self, sid: crate::ports::ShipId) -> Vec<BoxId> {
         let Some(sb) = self.containers.ships.get(&sid) else { return Vec::new() };
         let aboard = |id: &BoxId| self.containers.boxes.get(*id).is_some_and(|r| r.at == Where::Ship(sid));
-        if sb.inbound.iter().any(aboard) { sb.inbound.clone() } else { sb.outbound.clone() }
+        if sb.inbound.iter().any(aboard) { sb.inbound.iter().rev().copied().collect() } else { sb.outbound.clone() }
     }
 
     /// [r8] The box the quay crane at freighter `sid` lifts on move `n`.
