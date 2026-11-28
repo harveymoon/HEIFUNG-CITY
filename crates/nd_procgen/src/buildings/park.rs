@@ -189,7 +189,11 @@ fn park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // [r19-photo] The ground in pieces small enough to follow a hillside
     // when it is lifted onto the ground (`MeshData::subdivide_flat`).
-    for s in [Foliage, Dirt, Paving, Stone] {
+    // [r19-flagsR] (PF2/PF3) The car park's asphalt too: one flat polygon
+    // lifted at its four corners stood half a metre proud of the slope (or
+    // under it) mid-lot, and the people and cars on it, set on the ground
+    // as drawn, sank into it or hovered.
+    for s in [Foliage, Dirt, Paving, Stone, Asphalt] {
         g.part(s).subdivide_flat(6.0, 0.2);
     }
 }
@@ -1579,9 +1583,15 @@ fn car_park(g: &mut Geometry, park: &Park, y: &ParkCarPark, pal: &Palette) {
     // A kerb round the back and sides (the street side is open).
     for i in 1..4 {
         let (a, b) = (o[i], o[(i + 1) % 4]);
-        let (m, len) = ((a + b) * 0.5, a.distance(b));
+        let len = a.distance(b);
         let dir = (b - a).normalize_or_zero();
-        g.part(Concrete).boxed(Vec3::new(m.x, 0.12, m.y), Vec3::new(len, 0.24, 0.3), dir.to_angle(), rgba(mul(pal.curb, 1.0)));
+        // [r19-flagsR] In pieces of 6 m at most, each lifted onto the
+        // ground at its own ends, so the kerb follows a sloping lot.
+        let n = (len / 6.0).ceil().max(1.0) as usize;
+        for k in 0..n {
+            let m = a + (b - a) * ((k as f32 + 0.5) / n as f32);
+            g.part(Concrete).boxed(Vec3::new(m.x, 0.12, m.y), Vec3::new(len / n as f32, 0.24, 0.3), dir.to_angle(), rgba(mul(pal.curb, 1.0)));
+        }
     }
     // Lamps at the back corners and the middle of the back.
     let inward = (o[3] - o[0]).normalize_or_zero();

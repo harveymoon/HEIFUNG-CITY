@@ -91,20 +91,32 @@ fn bike_mesh(frame: [f32; 3]) -> Mesh {
 /// [QA3-3] The level a rack (or a bike locked to a pole) stands on: the
 /// surface nearest the built ground, so a raised road over it does not lift
 /// it onto the deck (a deck at ground level, a quay or a plaza, still counts).
+/// [r19-flagsR] (PF2/PF6) The ground as drawn (`drawn_ground`), not the
+/// sim's 4 m raster (bikes in a park sank into the slope or hovered), and
+/// on a street's pavement its top (`KERB_H` over the street's height):
+/// at the sim's ground a pavement's bikes stood in it to the hubs, the
+/// more where the raster ran down to a lower lot.
 pub(super) fn rack_ground(w: &nd_sim::World, p: SVec2) -> f32 {
+    let kerb = |p: SVec2| nd_procgen::drawn_ground::street_surface(w, p).filter(|(_, pave)| *pave);
     if !w.relief {
-        return 0.0;
+        return if kerb(p).is_some() { nd_procgen::depth::KERB_H } else { 0.0 };
     }
-    w.surface_height_near(p, w.ground_height(p))
+    match kerb(p) {
+        Some((z, _)) => z + nd_procgen::depth::KERB_H,
+        None => nd_procgen::drawn_ground::lie(w, p),
+    }
 }
 
 /// A bike's slot at a rack whose stand is at `y`: the surface there nearest
 /// the stand's level (one deck search per bike spawned, none per frame).
 fn rack_slot_ground(w: &nd_sim::World, p: SVec2, y: f32) -> f32 {
+    let g = rack_ground(w, p);
     if !w.relief {
-        return 0.0;
+        return g;
     }
-    w.surface_height_near(p, y)
+    // A deck nearer the stand's level than the ground (a quay, a plaza).
+    let deck = w.surface_height_near(p, y);
+    if (deck - y).abs() + 0.3 < (g - y).abs() { deck } else { g }
 }
 
 /// [r19-feat3] (QA3-5) Where each rack is drawn, as an offset from where

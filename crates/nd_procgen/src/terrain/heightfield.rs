@@ -255,7 +255,11 @@ impl LandColours {
             // [r15-water] The wet band: low ground right by the water is
             // darker, soaked by the lap of the water.
             let wet = (1.0 - smoothstep(0.25, 1.1, h)) * (1.0 - smoothstep(3.0, 11.0, s.d));
-            mul(mix(self.sand, flat, s.d / 14.0), 1.0 - 0.42 * wet)
+            // [r19-flagsR] (FL9) Sand only low by the water: a bank cut
+            // steep by a road or a lot (metres up, within 14 m of the
+            // water) was drawn as a mound of sand beside a marina.
+            let high = smoothstep(2.5, 5.0, h - nd_sim::landscape::WATER_LEVEL);
+            mul(mix(self.sand, flat, (s.d / 14.0).max(high)), 1.0 - 0.42 * wet)
         } else {
             flat
         };

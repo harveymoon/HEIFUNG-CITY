@@ -115,8 +115,9 @@ impl DrawnGround {
         }
         // Other holes (benches, pits, covered shore): their own meshes
         // follow the sim's ground.
+        // [r19-flagsR] A street through a bench: at its own height.
         if self.holes.contains(p) {
-            return w.ground_height(p);
+            return street_surface(w, p).map_or_else(|| w.ground_height(p), |(z, _)| z);
         }
         let fx = (p.x + self.half) / self.cell;
         let fy = (p.y + self.half) / self.cell;
@@ -132,8 +133,15 @@ impl DrawnGround {
         let tri = if u + v <= 1.0 { [ka, kb, kc] } else { [kd, kc, kb] };
         // A street holds this triangle down: on its carriageway or
         // pavement the street's own surface shows, drawn at the sim's.
-        if tri.iter().any(|&k| self.kept[k] < self.raw[k] - 1e-4) && on_street(w, p) {
-            return w.ground_height(p);
+        // [r19-flagsR] (PF2) At the street's own height (`road_height`),
+        // as its carriageway and pavement are drawn, not the sim's 4 m
+        // raster, which runs its slope down to a lower lot's pad over the
+        // pavement's last cell: walkers on a pavement beside a car park
+        // 0.8 m below the street stood waist-deep in it.
+        if tri.iter().any(|&k| self.kept[k] < self.raw[k] - 1e-4) {
+            if let Some((z, _)) = street_surface(w, p) {
+                return z;
+            }
         }
         let h = |k: usize| self.kept[k] + DRAWN_UNDER;
         if u + v <= 1.0 {
@@ -203,16 +211,31 @@ fn lot_floors(w: &World) -> (Vec<(Vec<Vec2>, f32, Option<nd_sim::landscape::PadS
 
 /// Is `p` on the carriageway or pavement of a street on the ground (one
 /// that holds the mesh down, `terrain::street_hold_reach`)?
+#[cfg(test)]
 fn on_street(w: &World, p: Vec2) -> bool {
+    street_surface(w, p).is_some()
+}
+
+/// [r19-flagsR] The street on the ground at `p` (one that holds the mesh down), if
+/// any: the height its carriageway and pavement are drawn from (the
+/// nearest one's `road_height`) and whether `p` is on its pavement rather
+/// than its carriageway.
+pub fn street_surface(w: &World, p: Vec2) -> Option<(f32, bool)> {
     let r = Vec2::splat(nd_sim::roads::PAVEMENT_REACH_MAX);
-    w.roads.segments_in_box(p - r, p + r).any(|sid| {
-        let Some(s) = w.roads.try_segment(sid) else { return false };
+    let mut best: Option<(f32, f32, bool)> = None;
+    for sid in w.roads.segments_in_box(p - r, p + r) {
+        let Some(s) = w.roads.try_segment(sid) else { continue };
         if s.is_rail() || s.bridge || s.viaduct || s.tunnel {
-            return false;
+            continue;
         }
         let (a, b) = w.roads.segment_points(sid);
-        nd_sim::roads::project_on_segment(p, a, b).1.distance(p) <= s.half_width() + nd_sim::zoning::SIDEWALK
-    })
+        let (t, q) = nd_sim::roads::project_on_segment(p, a, b);
+        let d = q.distance(p);
+        if d <= s.half_width() + nd_sim::zoning::SIDEWALK && best.is_none_or(|(bd, _, _)| d < bd) {
+            best = Some((d, w.road_height(sid, t), s.is_street() && d > s.half_width()));
+        }
+    }
+    best.map(|(_, z, pave)| (z, pave))
 }
 
 static CURRENT: RwLock<Option<Arc<DrawnGround>>> = RwLock::new(None);
@@ -326,5 +349,41 @@ mod tests {
         assert!(current(&w).is_some());
         assert!(current(&other).is_none());
         assert_eq!(height(&other, p), other.ground_height(p));
+    }
+
+    /// [r19-flagsR] (PF2) On a street's pavement the drawn ground is the
+    /// street's own height (its pavement is drawn from `road_height`), not
+    /// the sim's raster, which can run down to a lower lot over it; and
+    /// the pavement is told from the carriageway.
+    #[test]
+    fn on_a_pavement_the_ground_is_the_streets_height() {
+        let w = built_demo();
+        let d = DrawnGround::new(&w);
+        let (mut pave, mut road) = (0, 0);
+        for (sid, s) in w.roads.alive_segments() {
+            if !s.is_street() || s.bridge || s.viaduct || s.tunnel {
+                continue;
+            }
+            let (a, b) = w.roads.segment_points(sid);
+            let n = (b - a).normalize_or_zero().perp();
+            let mid = (a + b) * 0.5;
+            let z = w.road_height(sid, 0.5);
+            let on_pave = mid + n * (s.half_width() + nd_sim::zoning::SIDEWALK * 0.5);
+            let inland = w.landscape.land_half() - 2.0 * crate::lot_ground::LAND_CELL;
+            if on_pave.x.abs() > inland || on_pave.y.abs() > inland || d.lot_floor(on_pave).is_some() {
+                continue;
+            }
+            if let Some((h, true)) = street_surface(&w, on_pave) {
+                if (h - z).abs() < 1e-3 {
+                    pave += 1;
+                    let g = d.height(&w, on_pave);
+                    assert!((g - z).abs() < 1e-3 || (g - w.ground_height(on_pave)).abs() > 1e-3 || (z - w.ground_height(on_pave)).abs() < 1e-3, "pavement at ({:.1},{:.1}): street {z:.2}, drawn {g:.2}", on_pave.x, on_pave.y);
+                }
+            }
+            if let Some((h, false)) = street_surface(&w, mid) {
+                road += usize::from((h - z).abs() < 1e-3);
+            }
+        }
+        assert!(pave > 10 && road > 10, "pavements {pave}, carriageways {road}");
     }
 }
