@@ -75,6 +75,34 @@ pub struct StreetInput<'a> {
     /// footbridge took over (`Footbridge::path_join`: the last raised node,
     /// the node at the street): not drawn, the deck runs on into the bridge.
     pub joined_ramps: &'a [(nd_sim::roads::NodeId, nd_sim::roads::NodeId)],
+    /// [r19-feat3] (QA3-5) Ground the street furniture keeps clear of: bike
+    /// racks and their parked bikes on the pavement, each a line `a`-`b`
+    /// with its reach `r` either side. No tree, lamp, pole, bin, bench,
+    /// kiosk or phone box stands in one. Empty for none.
+    pub keep_clear: &'a [KeepClear],
+}
+
+/// [r19-feat3] A strip of pavement kept clear of street furniture (a row of
+/// bike loops and the bikes locked at them): the line `a`-`b`, `r` either side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeepClear {
+    pub a: Vec2,
+    pub b: Vec2,
+    pub r: f32,
+}
+
+impl KeepClear {
+    /// How far `p` is from the strip's edge (negative inside it).
+    pub fn gap(&self, p: Vec2) -> f32 {
+        let ab = self.b - self.a;
+        let t = if ab.length_squared() > 1e-6 { ((p - self.a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+        p.distance(self.a + ab * t) - self.r
+    }
+}
+
+/// [r19-feat3] Is `p` at least `margin` from every strip in `keep`?
+pub fn clear_of(keep: &[KeepClear], p: Vec2, margin: f32) -> bool {
+    keep.iter().all(|k| k.gap(p) >= margin)
 }
 
 /// [footbridge] Is the crosswalk with its middle at `mid` one a footbridge

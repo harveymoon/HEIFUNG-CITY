@@ -292,3 +292,43 @@ fn strip_field(text: &str, key: &str) -> String {
     }
     format!("{}{}", &text[..start], &text[i..])
 }
+
+/// [r19-feat1] An airport placed goes up as a city building site like any
+/// other structure: no flight lands or leaves, no fees, until it opens;
+/// then the timetable runs.
+#[test]
+fn an_airport_site_takes_no_flights_until_open() {
+    let mut w = town(8);
+    w.config.civic_sites = true;
+    let b = w.place_airport(AirportSize::International, Vec2::new(0.0, 520.0), Some(180.0)).expect("an airport north of town");
+    let (aid, a) = w.airports.by_building(b).unwrap();
+    let end = a.forecourt()[1];
+    w.add_road(&[end, Vec2::new(end.x, 120.0)], 1, 1);
+    assert!(w.is_civic_site(b), "a building site first");
+    assert!(w.airports.airports[aid].road_connected, "joined to the avenue");
+    assert!(!w.airport_works(aid), "not working while a site");
+    let mut minds = IdleMind;
+    let fees0 = w.economy.ledger.today_of(Flow::AirportFees);
+    for _ in 0..720 {
+        w.tick(&mut minds);
+        assert!(w.airports.airports[aid].planes.is_empty() || !w.is_civic_site(b), "no plane on a site");
+    }
+    assert!(w.is_civic_site(b), "half a day is not enough to build an airport");
+    let a = &w.airports.airports[aid];
+    assert_eq!((a.stats.today.arrivals, a.stats.today.departures), (0, 0), "no flights on a site");
+    assert_eq!(w.economy.ledger.today_of(Flow::AirportFees), fees0, "no fees on a site");
+    // Opened, it flies.
+    w.open_civic_sites();
+    assert!(w.airport_works(aid), "open and working");
+    let tick = w.clock.tick;
+    w.airport_timetable(aid, tick);
+    let mut flew = false;
+    for _ in 0..1440 {
+        w.tick(&mut minds);
+        if !w.airports.airports[aid].planes.is_empty() {
+            flew = true;
+            break;
+        }
+    }
+    assert!(flew, "planes come once it opens");
+}

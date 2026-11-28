@@ -22,6 +22,10 @@ pub(super) struct BikeRackRender {
     bikes: Vec<Handle<Mesh>>,
     /// [AR2] Pole bikes seen this tick (kept to save an allocation a tick).
     seen: std::collections::HashSet<nd_sim::CitizenId>,
+    /// [r19-feat3] Racks drawn slid clear of another (`rack_shifts`), and
+    /// the rack refresh they were worked out for.
+    shifts: HashMap<u64, SVec2>,
+    shifts_for: Option<u64>,
 }
 
 struct Drawn {
@@ -103,6 +107,52 @@ fn rack_slot_ground(w: &nd_sim::World, p: SVec2, y: f32) -> f32 {
     w.surface_height_near(p, y)
 }
 
+/// [r19-feat3] (QA3-5) Where each rack is drawn, as an offset from where
+/// the sim keeps it: racks whose bikes would stand in another's (two shops'
+/// loops at one spot of kerb, a corner's loops on a shop's) are slid along
+/// their row, a rack's length at a time, until clear; the lower key keeps
+/// its place. Render only: the sim counts the places where they are.
+pub(super) fn rack_shifts(bp: &nd_sim::bike_parking::BikeParking) -> HashMap<u64, SVec2> {
+    let mut out = HashMap::new();
+    // Placed racks by 16 m cell, for the neighbours.
+    let mut grid: HashMap<(i32, i32), Vec<(SVec2, Vec<SVec2>)>> = HashMap::new();
+    let cell = |p: SVec2| ((p.x / 16.0).floor() as i32, (p.y / 16.0).floor() as i32);
+    let slots = |r: &BikeRack, shift: SVec2| -> Vec<SVec2> { (0..r.capacity.min(MAX_DRAWN)).map(|i| r.slot(i) + shift).collect() };
+    for (k, r) in &bp.racks {
+        if matches!(r.kind, RackKind::Park(_)) || r.capacity == 0 {
+            continue;
+        }
+        let clash = |ps: &[SVec2]| {
+            let (cx, cy) = cell(r.pos);
+            // Side by side in one line a place apart is fine; across each
+            // other (a corner's loops on a shop's) a bike's length.
+            (cx - 2..=cx + 2).any(|x| (cy - 2..=cy + 2).any(|y| grid.get(&(x, y)).is_some_and(|v| v.iter().any(|(along, qs)| {
+                let near = if along.dot(r.along).abs() > 0.9 { 0.7f32 } else { 1.6 };
+                ps.iter().any(|p| qs.iter().any(|q| p.distance_squared(*q) < near * near))
+            }))))
+        };
+        let len = r.per_row().min(r.capacity.max(1)) as f32 * SLOT + 0.4;
+        let mut shift = SVec2::ZERO;
+        let mut ps = slots(r, shift);
+        if clash(&ps) {
+            // Either way along the row, nearer first.
+            for n in 1..=4 {
+                let found = [1.0f32, -1.0].into_iter().map(|sg| r.along * (len * n as f32 * sg)).find(|s| !clash(&slots(r, *s)));
+                if let Some(s) = found {
+                    shift = s;
+                    break;
+                }
+            }
+            ps = slots(r, shift);
+        }
+        if shift != SVec2::ZERO {
+            out.insert(*k, shift);
+        }
+        grid.entry(cell(r.pos)).or_default().push((r.along, ps));
+    }
+    out
+}
+
 /// Turn local +z (a bike's length) to the world direction `d`.
 fn yaw_to(d: SVec2) -> Quat {
     Quat::from_rotation_y(d.x.atan2(d.y))
@@ -131,6 +181,12 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
             commands.entity(e).despawn();
         }
     }
+    // [r19-feat3] Racks slid clear of each other, worked out when the sim
+    // refreshes them (hourly), not every tick.
+    if st.shifts_for != Some(bp.refreshed) || sim.full_rebuild {
+        st.shifts_for = Some(bp.refreshed);
+        st.shifts = rack_shifts(bp);
+    }
     if st.bikes.is_empty() {
         st.bikes = FRAMES.iter().map(|f| meshes.add(bike_mesh(*f))).collect();
     }
@@ -155,6 +211,16 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
         }
     }
     for (k, r) in &bp.racks {
+        // [r19-feat3] Drawn where it is slid to, if another rack's bikes
+        // stand where it is.
+        let shifted;
+        let r = match st.shifts.get(k) {
+            Some(d) => {
+                shifted = BikeRack { pos: r.pos + *d, ..*r };
+                &shifted
+            }
+            None => r,
+        };
         let sig = ((r.pos.x * 10.0) as i32, (r.pos.y * 10.0) as i32, r.capacity, r.row, kind_tag(r.kind));
         let fresh = st.racks.get(k).is_none_or(|d| d.sig != sig);
         if fresh {
@@ -229,4 +295,39 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
     }
     st.seen = seen;
     let _ = SLOT;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nd_sim::bike_parking::BikeParking;
+
+    fn rack(pos: SVec2) -> BikeRack {
+        BikeRack { kind: RackKind::Loop, pos, along: SVec2::X, capacity: 6, used: 6, building: None, row: 0 }
+    }
+
+    /// [r19-feat3] (QA3-5) Two shops' loops on one spot of kerb: the second
+    /// is drawn slid along the kerb, so no bike stands in another; racks
+    /// apart stay where the sim has them.
+    #[test]
+    fn racks_on_one_spot_are_drawn_apart() {
+        let mut bp = BikeParking::default();
+        bp.racks.insert(1, rack(SVec2::new(10.0, 5.0)));
+        bp.racks.insert(2, rack(SVec2::new(11.0, 5.0)));
+        bp.racks.insert(3, rack(SVec2::new(40.0, 5.0)));
+        let sh = rack_shifts(&bp);
+        assert!(!sh.contains_key(&1) && !sh.contains_key(&3), "{sh:?}");
+        let d = sh.get(&2).copied().expect("the second rack slides");
+        assert!(d.y.abs() < 1e-4, "along its row");
+        let a: Vec<SVec2> = (0..6).map(|i| bp.racks[&1].slot(i)).collect();
+        let b: Vec<SVec2> = (0..6).map(|i| bp.racks[&2].slot(i) + d).collect();
+        assert!(a.iter().all(|p| b.iter().all(|q| p.distance(*q) >= 0.7)), "bikes still overlap");
+        // Across each other (a corner's loops over a shop's): slid too.
+        let mut bp2 = BikeParking::default();
+        bp2.racks.insert(1, rack(SVec2::new(10.0, 5.0)));
+        bp2.racks.insert(2, BikeRack { along: SVec2::Y, ..rack(SVec2::new(10.5, 5.8)) });
+        assert!(rack_shifts(&bp2).contains_key(&2));
+        // Bikes in one rack stand a place apart.
+        assert!(a.windows(2).all(|w| (w[0].distance(w[1]) - SLOT).abs() < 1e-4));
+    }
 }

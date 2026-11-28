@@ -892,7 +892,7 @@ impl World {
     /// partly under the footprint): it waits, as for its own clearing.
     pub(super) fn site_waits_for_neighbours(&self, id: BuildingId) -> bool {
         let Some(b) = self.buildings.get(id) else { return false };
-        if !b.construction.as_ref().is_some_and(|c| c.civic.is_some()) || (b.port.is_none() && b.rail.is_none()) {
+        if !b.construction.as_ref().is_some_and(|c| c.civic.is_some()) || (b.port.is_none() && b.rail.is_none() && b.airport.is_none() && !b.cable) {
             return false;
         }
         let Some(fp) = self.lots.get(b.lot).map(|l| l.polygon.clone()) else { return false };

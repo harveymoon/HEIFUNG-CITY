@@ -722,6 +722,18 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
         (p + right * side * off, d, right)
     };
     let free = |p: Vec2| !cx.on_carriageway(p, cx.run_z(ri, p));
+    // [r19-feat3] (QA3-5) Bike racks near this run: no furniture in them
+    // (a lamp, tree or bin among the parked bikes).
+    let keep: Vec<super::KeepClear> = {
+        let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+        for p in walk {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+        let reach = hw + SIDEWALK + 6.0;
+        cx.inp.keep_clear.iter().copied().filter(|k| k.a.min(k.b).cmpge(lo - reach).all() && k.a.max(k.b).cmple(hi + reach).all()).collect()
+    };
+    let clear = |p: Vec2, margin: f32| super::clear_of(&keep, p, margin);
     // On that side's pavement, not out on a junction's asphalt where
     // the kerb starts further along (a fork's wedge).
     let run_len = path_length(pts);
@@ -734,7 +746,7 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
     let mut side = 1.0;
     while s < len - 4.0 {
         let (p, _, _) = at(s, side, lamp_off);
-        if free(p) && kerbed(s, side) && !cx.under_deck(ri, p, 0.8, 9.0) {
+        if free(p) && kerbed(s, side) && clear(p, 0.4) && !cx.under_deck(ri, p, 0.8, 9.0) {
             lamp_post_world(g, p, 7.0, pal.street_lamp);
             lamp_ts.push((s, side));
         }
@@ -761,7 +773,7 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
                 }
                 let (p, d, _) = at(s, side, back_off);
                 // No tree under another way's deck: it would grow through it.
-                if !free(p) || !kerbed(s, side) || cx.under_deck(ri, p, 6.0, 14.0) || raised_at(p) {
+                if !free(p) || !kerbed(s, side) || !clear(p, 1.2) || cx.under_deck(ri, p, 6.0, 14.0) || raised_at(p) {
                     continue;
                 }
                 g.part(Concrete).boxed(Vec3::new(p.x, KERB_H + 0.2, p.y), Vec3::new(1.3, 0.4, 1.3), d.y.atan2(d.x), rgba(mul(pal.paving, 1.1)));
@@ -782,7 +794,7 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
                 let (a, b) = roads.segment_points(sid);
                 (sg.bridge || sg.viaduct) && nd_sim::roads::project_on_segment(p, a, b).1.distance(p) < hw + SIDEWALK + 0.5
             });
-            if !free(p) || !kerbed(s, -1.0) || on_deck || cx.under_deck(ri, p, 1.0, 10.0) {
+            if !free(p) || !kerbed(s, -1.0) || !clear(p, 0.4) || on_deck || cx.under_deck(ri, p, 1.0, 10.0) {
                 s += 32.0;
                 continue;
             }
@@ -811,7 +823,10 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
         let side = if rng.random_bool(0.5) { 1.0 } else { -1.0 };
         let (p, d, right) = at(s, side, hw + 1.2);
         let pick = rng.random_range(0..6);
-        if !free(p) || !free(at(s, side, back_off).0) || !kerbed(s, side) {
+        // [r19-feat3] Clear of racks wherever the piece would stand (the
+        // kerb strip, mid-footway or the back).
+        let racked = !clear(p, 0.8) || !clear(at(s, side, back_off).0, 1.0) || !clear(at(s, side, kerb_strip).0, 1.0);
+        if !free(p) || !free(at(s, side, back_off).0) || !kerbed(s, side) || racked {
             s += 22.0 + rng.random_range(0.0..20.0);
             continue;
         }

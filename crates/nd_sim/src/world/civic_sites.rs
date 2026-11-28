@@ -26,8 +26,8 @@
 //! the price still to build, paid from the treasury.
 //!
 //! Old saves: everything already standing has no site and stays built.
-//! Airports and cable-car stations still open at once (see todo.md); docks
-//! go up as sites since r19-flags (flag 28).
+//! Docks go up as sites since r19-flags (flag 28); airports and cable-car
+//! stations since r19-feat1 (no flights, no cabins until they open).
 
 use super::*;
 use crate::buildings::CivicPlan;
@@ -46,15 +46,28 @@ impl World {
             return;
         }
         let Some(what) = self.placed_as(id) else { return };
-        // [r19-flags] Docks go up as sites too (flag 28).
-        if matches!(what, Placeable::Airport(_) | Placeable::Toll(_)) {
+        // [r19-flags] Docks go up as sites too (flag 28); [r19-feat1]
+        // airports too.
+        if matches!(what, Placeable::Toll(_)) {
+            return;
+        }
+        let Some(b) = self.buildings.get(id) else { return };
+        let price = Self::civic_price(what, b);
+        self.start_civic_site_priced(id, price);
+    }
+
+    /// [r19-feat1] [`World::start_civic_site`] for a structure the Build
+    /// window does not list (a cable-car station's own building), at
+    /// `price`.
+    pub(super) fn start_civic_site_priced(&mut self, id: BuildingId, price: f32) {
+        if !self.config.civic_sites {
             return;
         }
         let Some(b) = self.buildings.get(id) else { return };
         if b.construction.is_some() {
             return;
         }
-        let days = Construction::civic_days(Self::civic_price(what, b));
+        let days = Construction::civic_days(price);
         let b = &mut self.buildings[id];
         let plan = CivicPlan { jobs: b.jobs, parking: b.parking_capacity };
         b.construction = Some(Construction::civic(days, plan));

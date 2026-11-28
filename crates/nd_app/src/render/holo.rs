@@ -271,6 +271,12 @@ pub fn sync_draw_hologram(
 ) {
     let _t = crate::frame_stats::span("sync_draw_hologram");
     let w = &sim.world;
+    // [r19-hillx] The pointer gone onto the Road pane (to click the way
+    // up) with one point down: keep the road drawn to where it was, and
+    // its offer. It used to vanish, so the pane's button did too.
+    if tools.tool == Tool::Road && cursor.ground.is_none() && tools.cursor_pin.is_none() && tools.points.len() == 1 && tools.hill_request.is_some() {
+        return;
+    }
     let drawn = drawn_road(&tools, &sim, cursor.ground);
     let key = drawn.as_ref().map(|(pts, levels)| {
         let mut h = DefaultHasher::new();
@@ -352,7 +358,14 @@ pub fn sync_draw_hologram(
     } else {
         None
     };
-    if want != tools.hill_request {
+    // [r19-hillx] A pointer drifting a few metres keeps the request (and
+    // the offer found for it): it used to change every frame the mouse moved.
+    let same = match (&want, &tools.hill_request) {
+        (Some(a), Some(b)) => a.near(b),
+        (None, None) => true,
+        _ => false,
+    };
+    if !same {
         tools.hill_request = want;
         tools.switchback = None;
         tools.hill = None;

@@ -336,6 +336,11 @@ impl World {
         if let Some(lot) = site.lot {
             self.take_over_lot(lot, "cable car station")?;
             let id = self.place_special(lot, name.clone(), spec.staff, 0, |b| b.cable = true);
+            // [r19-feat1] What stood there comes down first, then the
+            // station goes up as a city building site; its line runs no
+            // cabins until every station of its own is open
+            // (`cable_line_sited`).
+            self.start_civic_site_priced(id, spec.station_cost);
             building = Some(id);
             entrance = self.lots[lot].entrance();
         }
@@ -609,6 +614,10 @@ impl World {
             secs,
             walk,
             |l, d| {
+                // [r19-feat1] Not while a station of its own is a site.
+                if l.stations.iter().any(|s| self.cable_station_sited(*s)) {
+                    return false;
+                }
                 let at = now + (d * 1.25 / walk).ceil() as u32 + CABLE_STAIRS as u32;
                 l.open_at(at) && l.open_at(at + l.ride_minutes(0, l.stations.len() - 1, secs) as u32 + 5)
             },
@@ -783,6 +792,18 @@ impl World {
         self.rebuild_cable_corridor();
     }
 
+    /// [r19-feat1] Is station `s` on a lot of its own whose building is
+    /// still a site (clearing or going up)? A rooftop station's host
+    /// building is not its own.
+    pub fn cable_station_sited(&self, s: CableStationId) -> bool {
+        self.cable.stations.get(s).and_then(|st| st.building).and_then(|b| self.buildings.get(b)).is_some_and(|b| b.cable && !b.operating())
+    }
+
+    /// [r19-feat1] Does line `id` wait for a station of its own to open?
+    pub fn cable_line_sited(&self, id: CableLineId) -> bool {
+        self.cable.lines.get(id).is_some_and(|l| l.stations.iter().any(|s| self.cable_station_sited(*s)))
+    }
+
     /// Every tick: run the ropes, set riders down and take them on as
     /// cabins pass through stations.
     pub(super) fn step_cable(&mut self) {
@@ -805,6 +826,15 @@ impl World {
         }
         let ids: Vec<CableLineId> = self.cable.lines.keys().collect();
         for id in ids {
+            // [r19-feat1] A line with a station still going up runs no
+            // cabins (nobody can be aboard: no one boards a line not running).
+            if self.cable_line_sited(id) {
+                let l = &mut self.cable.lines[id];
+                if l.aboard.is_empty() {
+                    l.running = false;
+                    continue;
+                }
+            }
             let (events, open) = {
                 let l = &mut self.cable.lines[id];
                 let open = l.open_at(minute);
