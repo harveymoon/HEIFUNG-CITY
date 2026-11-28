@@ -71,7 +71,7 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         t.tool = Tool::Road;
     }
     if let Some(m) = opt_str(cmd, "draw_method")? {
-        t.set_draw(crate::tools::DrawMethod::parse(m).ok_or_else(|| format!("unknown draw_method {m:?}; straight, curved or circle"))?);
+        t.set_draw(crate::tools::DrawMethod::parse(m).ok_or_else(|| format!("unknown draw_method {m:?}; straight, curved, circle or topology"))?);
     }
     // [r19-flags] Flag 32: `hard_corners`: keep a straight road's corners
     // as drawn (default false: sharp bends are rounded).

@@ -188,21 +188,29 @@ pub enum DrawMethod {
     Straight,
     Curved,
     Circle,
+    /// [r19-hillx] Straight legs, but a leg too steep for its kind is laid
+    /// along the way up the hill (`World::hill_route_along`) by itself.
+    Topology,
 }
 
 impl DrawMethod {
-    pub const ALL: [DrawMethod; 3] = [DrawMethod::Straight, DrawMethod::Curved, DrawMethod::Circle];
+    pub const ALL: [DrawMethod; 4] = [DrawMethod::Straight, DrawMethod::Curved, DrawMethod::Circle, DrawMethod::Topology];
 
     pub fn label(self) -> &'static str {
         match self {
             DrawMethod::Straight => "Straight",
             DrawMethod::Curved => "Curved",
             DrawMethod::Circle => "Circle",
+            DrawMethod::Topology => "Topology aware",
         }
     }
 
     pub fn parse(s: &str) -> Option<DrawMethod> {
-        DrawMethod::ALL.into_iter().find(|m| m.label().eq_ignore_ascii_case(s.trim()))
+        let s = s.trim();
+        if s.eq_ignore_ascii_case("topology") || s.eq_ignore_ascii_case("topology_aware") {
+            return Some(DrawMethod::Topology);
+        }
+        DrawMethod::ALL.into_iter().find(|m| m.label().eq_ignore_ascii_case(s))
     }
 }
 

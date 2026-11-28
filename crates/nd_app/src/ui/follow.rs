@@ -172,3 +172,20 @@ pub fn banner(ctx: &egui::Context, sim: &Sim, follow: &mut CameraFollow, fly: &m
                 });
         });
 }
+
+/// [r19-notify] A notification's "Zoom to": a race or moto pack still on
+/// the move is followed (its lead car, selected); anything else is a smooth
+/// flight to the spot, returned for the caller's `fly_to`.
+pub fn zoom_to_place(sim: &Sim, at: bevy::math::Vec2, street: Option<nd_sim::street_events::EventKind>, selection: &mut Selection, follow: &mut CameraFollow, fly: &mut CameraFly, mode: &mut CameraMode) -> Option<bevy::math::Vec2> {
+    let car = street.and_then(|k| super::nights::pack_cars(&sim.world, k).into_iter().find(|&c| thing_pose(sim, Selection::Car(c)).is_some()));
+    match car {
+        Some(c) => {
+            let sel = Selection::Car(c);
+            *selection = sel;
+            *mode = CameraMode::Orbit;
+            start_follow(sim, sel, follow, fly, None);
+            None
+        }
+        None => Some(at),
+    }
+}
