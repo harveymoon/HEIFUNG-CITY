@@ -6,6 +6,9 @@ use super::*;
 /// three storeys of steps) is a hard climb: households that can afford
 /// only cheap homes do not choose it while a flatter one is free.
 pub const STEEP_HOME_CLIMB: f32 = 8.0;
+/// [r19-flagsS] (FL14b) The rich take the higher half of the homes they can
+/// choose from only where those stand this much apart in height (m).
+pub const VIEW_SPREAD_M: f32 = 3.0;
 
 /// [carlife] Days a car bought or sold is kept (or done without) before
 /// its owner trades again.
@@ -331,6 +334,11 @@ impl World {
             }
             Tier::High if choices.len() > 4 => {
                 let mut by: Vec<(f32, BuildingId)> = choices.iter().map(|b| (self.building_lot(*b).map_or(0.0, |l| self.ground_height(l.center)), *b)).collect();
+                // On level ground there is no view to pay for: as before.
+                let (lo, hi) = by.iter().fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x.0), b.max(x.0)));
+                if hi - lo < VIEW_SPREAD_M {
+                    return choices;
+                }
                 by.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
                 by.truncate((by.len() / 2).max(4));
                 by.into_iter().map(|x| x.1).collect()

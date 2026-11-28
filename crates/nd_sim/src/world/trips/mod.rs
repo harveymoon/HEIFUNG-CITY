@@ -9,7 +9,7 @@ mod household;
 #[cfg(test)]
 pub(in crate::world) use household::CAR_BUYS_PER_TICK;
 #[cfg(test)]
-pub(in crate::world) use household::STEEP_HOME_CLIMB;
+pub(in crate::world) use household::{STEEP_HOME_CLIMB, VIEW_SPREAD_M};
 mod population;
 mod decide;
 #[cfg(test)]

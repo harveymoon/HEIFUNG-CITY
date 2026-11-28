@@ -71,10 +71,15 @@ fn the_poor_skip_steep_walk_ups_and_the_rich_take_the_views() {
         assert_eq!(low, homes, "all steep: they take what there is");
     }
     let high = w.hill_homes(Tier::High, homes.clone());
-    assert_eq!(high.len(), (homes.len() / 2).max(4));
     let h = |b: &BuildingId| w.building_lot(*b).map_or(0.0, |l| w.ground_height(l.center));
-    let lowest_kept = high.iter().map(h).fold(f32::INFINITY, f32::min);
-    assert!(homes.iter().filter(|b| !high.contains(b)).all(|b| h(b) <= lowest_kept), "the higher half");
+    let (lo, hi) = homes.iter().map(h).fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
+    if hi - lo >= super::trips::VIEW_SPREAD_M {
+        assert_eq!(high.len(), (homes.len() / 2).max(4));
+        let lowest_kept = high.iter().map(h).fold(f32::INFINITY, f32::min);
+        assert!(homes.iter().filter(|b| !high.contains(b)).all(|b| h(b) <= lowest_kept), "the higher half");
+    } else {
+        assert_eq!(high, homes, "level ground: no view to pay for");
+    }
     assert_eq!(w.hill_homes(Tier::Mid, homes.clone()), homes, "the middle is as before");
 }
 
