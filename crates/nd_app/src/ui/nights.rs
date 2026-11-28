@@ -36,6 +36,7 @@ pub fn news_toast(w: &nd_sim::World, flags: &mut UiFlags) {
     if w.clock.tick.saturating_sub(n.tick) <= 30 {
         flags.message = n.headline.clone();
         flags.message_at = Some(bevy::math::Vec2::new(n.pos.x, n.pos.y));
+        flags.message_street = Some(n.kind);
     }
 }
 
@@ -166,4 +167,25 @@ pub fn road_card(ctx: &egui::Context, w: &nd_sim::World, ground: nd_sim::Vec2, p
             ui.label(egui::RichText::new(format!("{queued} · land value {lv:.2}")).small().weak());
         });
     });
+}
+
+/// [r19-notify] The car a street-event notification's "Zoom to" follows:
+/// the race's first car still racing (else its first car), a moto pack's
+/// first rider out riding (else its first). None for a rave (it stays put)
+/// or once the event is over.
+pub fn pack_cars(w: &nd_sim::World, kind: EventKind) -> Vec<nd_sim::CarId> {
+    let e = &w.street_events;
+    match kind {
+        EventKind::Race => e.race.as_ref().map_or_else(Vec::new, |r| {
+            let mut v: Vec<_> = r.cars.iter().copied().filter(|c| !r.finished.contains(c)).collect();
+            v.extend(r.cars.iter().copied().filter(|c| r.finished.contains(c)));
+            v
+        }),
+        EventKind::MotoPack => e.moto.as_ref().map_or_else(Vec::new, |m| {
+            let mut v: Vec<_> = m.riders.iter().filter(|r| r.riding).map(|r| r.car).collect();
+            v.extend(m.riders.iter().filter(|r| !r.riding).map(|r| r.car));
+            v
+        }),
+        EventKind::Rave => Vec::new(),
+    }
 }

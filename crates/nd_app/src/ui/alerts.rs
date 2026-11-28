@@ -25,6 +25,9 @@ pub struct Logged {
     pub tick: u64,
     /// Where it happened, when the writer said (city news does).
     pub at: Option<Vec2>,
+    /// [r19-notify] The street event it was about (its "go" follows a
+    /// race or moto pack still riding).
+    pub street: Option<nd_sim::street_events::EventKind>,
 }
 
 /// Add a toast to the log: a repeat of the newest line is not logged again,
@@ -32,6 +35,14 @@ pub struct Logged {
 pub fn push(log: &mut Vec<Logged>, entry: Logged) {
     if log.last().is_some_and(|l| l.text == entry.text) {
         return;
+    }
+    // [r19-notify] A committee alert phrased a moment later replaces its
+    // plain first wording rather than logging the same alert twice.
+    if let Some(last) = log.last_mut() {
+        if last.text.starts_with("Committee alert") && entry.text.starts_with("Committee alert") && entry.tick.saturating_sub(last.tick) <= 120 {
+            *last = entry;
+            return;
+        }
     }
     log.push(entry);
     if log.len() > LOG_CAP {
@@ -102,6 +113,7 @@ pub fn body(ui: &mut egui::Ui, p: &mut UiCtx) {
         ui.data_mut(|d| d.insert_temp(problems_id(), problems.clone()));
     }
     let mut fly = None;
+    let mut zoom: Option<(Vec2, Option<nd_sim::street_events::EventKind>)> = None;
     let mut widen: Option<nd_sim::roads::Ring> = None;
     section(ui, "AS IT HAPPENS");
     if p.flags.log.is_empty() {
@@ -113,8 +125,9 @@ pub fn body(ui: &mut egui::Ui, p: &mut UiCtx) {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(super::fmt::day_time(l.tick)).small().color(super::pane::CAPTION));
                 if let Some(at) = l.at {
-                    if ui.small_button("go").on_hover_text("Fly there").clicked() {
-                        fly = Some(at);
+                    let follows = l.street.is_some_and(|k| k != nd_sim::street_events::EventKind::Rave);
+                    if ui.small_button("go").on_hover_text(if follows { "Fly there (and follow the pack if it is still riding)" } else { "Fly there" }).clicked() {
+                        zoom = Some((at, l.street));
                     }
                 }
                 // [walk-networks] Trips that found no way on foot, a place
@@ -184,6 +197,9 @@ pub fn body(ui: &mut egui::Ui, p: &mut UiCtx) {
     if let Some(at) = fly {
         p.fly_to = Some(at);
     }
+    if let Some((at, street)) = zoom {
+        p.fly_to = super::follow::zoom_to_place(p.sim, at, street, p.selection, p.follow, p.fly, p.mode);
+    }
     if let Some(r) = widen {
         p.tools.status = widen_now(&mut p.sim.world, r);
         // Read the problems again next frame.
@@ -217,7 +233,7 @@ mod tests {
     #[test]
     fn the_log_skips_repeats_and_keeps_the_newest() {
         let mut log = Vec::new();
-        let e = |t: &str, tick| Logged { text: t.into(), tick, at: None };
+        let e = |t: &str, tick| Logged { text: t.into(), tick, at: None, street: None };
         push(&mut log, e("a", 1));
         push(&mut log, e("a", 2));
         push(&mut log, e("b", 3));
