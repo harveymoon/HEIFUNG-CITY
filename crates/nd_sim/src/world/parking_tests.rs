@@ -1394,3 +1394,29 @@ fn a_homeless_owners_bike_is_with_them_not_at_home() {
     w.citizens[id].home = None;
     assert_eq!(w.bike_whereabouts(id).as_deref(), Some("with them"));
 }
+
+/// [r19-follow] Laid off on the way to work (the place shut at midnight):
+/// arriving there starts no shift. On Harvey's day-82 city a kitchen
+/// porter (5176:3) rode three hours to a closed cabaret and "worked" there.
+#[test]
+fn laid_off_on_the_way_starts_no_shift_on_arrival() {
+    let mut w = town();
+    let shop = w.buildings.iter().find(|(_, b)| b.business.is_some()).map(|(id, _)| id).expect("a shop");
+    let id = w.citizens.iter().find(|(_, c)| c.home.is_some()).map(|(id, _)| id).expect("someone moved in");
+    let door = w.building_entrance(shop).unwrap();
+    let go = |w: &mut World, work: Option<BuildingId>| {
+        let c = &mut w.citizens[id];
+        c.work = work;
+        c.to_car = None;
+        c.inside = None;
+        c.pos = door;
+        c.activity = Activity::Traveling { to: Some(shop), purpose: Purpose::Work, path: vec![door], idx: 1 };
+    };
+    go(&mut w, Some(shop));
+    w.arrive(id);
+    assert!(matches!(w.citizens[id].activity, Activity::Working), "with the job: a shift");
+    go(&mut w, None);
+    w.arrive(id);
+    assert!(!matches!(w.citizens[id].activity, Activity::Working), "laid off: no shift");
+    assert_eq!(w.citizens[id].inside, None);
+}

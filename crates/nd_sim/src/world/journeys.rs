@@ -232,8 +232,15 @@ impl World {
 
     /// [fire-scene] The unit a citizen is out with: on its crew
     /// (`unit_crew`) while it is out of the station.
+    /// [r19-follow] Only while on duty (working, or in the station): the crew
+    /// is the station's payroll by slot, so a medic at home, in the park or
+    /// riding home read "out with Medic 1" (and was drawn on the unit too).
     pub fn crew_unit_of(&self, id: CitizenId) -> Option<UnitId> {
-        let work = self.citizens.get(id)?.work?;
+        let c = self.citizens.get(id)?;
+        let work = c.work?;
+        if !matches!(c.activity, Activity::Working) && c.inside != Some(work) {
+            return None;
+        }
         self.services.units.iter().filter(|(_, u)| u.station == work && u.out()).map(|(uid, _)| uid).find(|uid| self.unit_crew(*uid).contains(&id))
     }
 

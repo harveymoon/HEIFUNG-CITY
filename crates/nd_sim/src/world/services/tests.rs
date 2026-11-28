@@ -117,7 +117,8 @@ fn a_fire_engine_packs_up_before_it_leaves() {
     let crew = people(&mut w, 8);
     let station = w.build_service(civic_lot(&w, -350.0), ServiceKind::Fire, Tier::Mid).unwrap();
     let desk = w.build_service(civic_lot(&w, -150.0), ServiceKind::Dispatch, Tier::Mid).unwrap();
-    staff(&mut w, station, &crew[..6], false);
+    // [r19-follow] On duty in the station (an off-duty hand is not "out with" it).
+    staff(&mut w, station, &crew[..6], true);
     staff(&mut w, desk, &crew[6..7], true);
     let target = building_at(&mut w, 100.0);
     let id = w.start_fire(target).unwrap();
@@ -134,6 +135,15 @@ fn a_fire_engine_packs_up_before_it_leaves() {
     let hand = w.unit_crew(uid)[0];
     assert_eq!(w.crew_unit_of(hand), Some(uid));
     assert!(w.activity_line(hand).starts_with("out with Engine"), "{}", w.activity_line(hand));
+    // [r19-follow] An off-duty hand (at home) is not out with it.
+    let other = w.unit_crew(uid)[1];
+    if let Some(h) = w.citizens[other].home {
+        let c = &mut w.citizens[other];
+        c.activity = Activity::AtHome;
+        c.inside = Some(h);
+        assert_eq!(w.crew_unit_of(other), None);
+        assert!(!w.activity_line(other).starts_with("out with"), "{}", w.activity_line(other));
+    }
     run_until(&mut w, 20, |w| !w.services.units[uid].packing());
     let u = &w.services.units[uid];
     assert_eq!(w.clock.tick, out_at + PACK_UP_TICKS, "left on time");
