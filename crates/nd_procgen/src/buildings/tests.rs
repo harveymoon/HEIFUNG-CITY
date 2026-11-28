@@ -1043,7 +1043,7 @@ fn depots_with_real_boxes_paint_lorry_bays() {
             assert!(b.at.is_finite() && b.yaw.is_finite());
         }
         let plain = generate_styled(lot, LandUse::Industrial, 1, Tier::Mid, 0.8, 5, style, &rules, &pal);
-        assert!(plain.box_slots.iter().all(|s| s.tier != crate::BAY_TIER), "{style:?}: none without real boxes");
+        assert!(plain.box_slots.iter().all(|s| crate::buildings::parts::is_stack_tier(s.tier)), "{style:?}: none without real boxes");
     }
 }
 
@@ -1148,7 +1148,7 @@ fn boxes_stood_in_their_places_never_overlap() {
         for style in [Style::ContainerYard, Style::Depot, Style::Junkyard, Style::ShippingPort] {
             let real = Extras { real_boxes: true, ..Extras::default() };
             let g = generate_styled_extras(lot, LandUse::Industrial, 1, Tier::Mid, 0.8, 5, style, &rules, &pal, &real);
-            cases.push((format!("{style:?} on {:.0} m2", lot.area()), g.box_slots.iter().copied().filter(|s| s.tier != crate::BAY_TIER).collect()));
+            cases.push((format!("{style:?} on {:.0} m2", lot.area()), g.box_slots.iter().copied().filter(|s| crate::buildings::parts::is_stack_tier(s.tier)).collect()));
         }
     }
     // A freight yard's twenty-foot slots, two high.
@@ -1246,7 +1246,7 @@ fn depot_stacks_stay_under_the_cranes() {
         for style in [Style::ContainerYard, Style::Depot, Style::Junkyard, Style::ShippingPort] {
             let real = Extras { real_boxes: true, ..Extras::default() };
             let g = generate_styled_extras(lot, LandUse::Industrial, 1, Tier::Mid, 0.8, 5, style, &rules, &pal, &real);
-            let slots: Vec<BoxSlot> = g.box_slots.iter().copied().filter(|s| s.tier != crate::BAY_TIER).collect();
+            let slots: Vec<BoxSlot> = g.box_slots.iter().copied().filter(|s| crate::buildings::parts::is_stack_tier(s.tier)).collect();
             if slots.is_empty() {
                 continue;
             }
@@ -1293,4 +1293,54 @@ fn styles_leave_wash_lines_not_washing() {
         }
     }
     assert!(with_lines.len() >= 3, "styles leave lines for the washing: {with_lines:?}");
+}
+
+/// [r19-port2] (Harvey F15, F10/F11) A port with real boxes lays out its
+/// eight loading bays, five or six depot bays for its own lorries and its one-way
+/// truck road (five points: in-gate, up to the quay, under the crane,
+/// along the quay, out-gate), none of them over the stacks, which still
+/// hold at least 60; a container yard lays three loading bays, then depot
+/// bays where its front row has room.
+#[test]
+fn a_port_lays_out_depot_bays_and_a_truck_road_round_its_stacks() {
+    let rules = BuildingRules::default();
+    let pal = Palette::default();
+    let real = Extras { real_boxes: true, ..Extras::default() };
+    // A shipping port's footprint, 96 x 56, fronting the street at low v.
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-300.0, -40.0), Vec2::new(300.0, -40.0)], 1, 1);
+    let poly = vec![Vec2::new(-48.0, -38.0), Vec2::new(48.0, -38.0), Vec2::new(48.0, 18.0), Vec2::new(-48.0, 18.0)];
+    let lot = nd_sim::zoning::make_lot(ZoneId::default(), LandUse::Industrial, poly, Vec2::new(0.0, -10.0), &roads).expect("a port lot");
+    let g = generate_styled_extras(&lot, LandUse::Industrial, 1, Tier::Mid, 0.8, 5, Style::ShippingPort, &rules, &pal, &real);
+    let of = |t: u8| g.box_slots.iter().filter(|s| s.tier == t).count();
+    assert_eq!(of(crate::BAY_TIER), 8, "loading bays (depot bays {}, road {}, lot {:?})", of(crate::PARK_TIER), of(crate::QUAY_TIER), lot.polygon);
+    assert!((5..=6).contains(&of(crate::PARK_TIER)), "depot bays: {}", of(crate::PARK_TIER));
+    assert_eq!(of(crate::QUAY_TIER), 5, "the truck road's points");
+    let stacks: Vec<BoxSlot> = g.box_slots.iter().copied().filter(|s| crate::is_stack_tier(s.tier)).collect();
+    assert!(crate::buildings::parts::stack_room(&stacks) >= 60, "room {}", crate::buildings::parts::stack_room(&stacks));
+    // No bay stands on a stack, and the road keeps clear of both.
+    let bays: Vec<&BoxSlot> = g.box_slots.iter().filter(|s| s.tier == crate::BAY_TIER || s.tier == crate::PARK_TIER).collect();
+    for b in &bays {
+        for s in &stacks {
+            let d = glam::Vec2::new(b.at.x - s.at.x, b.at.z - s.at.z).length();
+            assert!(d > 3.0, "a bay at {:?} on a stack at {:?}", b.at, s.at);
+        }
+    }
+    let road: Vec<glam::Vec2> = g.box_slots.iter().filter(|s| s.tier == crate::QUAY_TIER).map(|s| glam::Vec2::new(s.at.x, s.at.z)).collect();
+    for w in road.windows(2) {
+        for k in 0..=20 {
+            let p = w[0].lerp(w[1], k as f32 / 20.0);
+            for s in &stacks {
+                assert!((glam::Vec2::new(s.at.x, s.at.z) - p).length() > 2.5, "the road at {p:?} runs through a stack at {:?}", s.at);
+            }
+        }
+    }
+    // A container yard: three loading bays first, then depot bays.
+    let zone = vec![glam::Vec2::new(-100.0, -20.0), glam::Vec2::new(100.0, -20.0), glam::Vec2::new(100.0, 120.0), glam::Vec2::new(-100.0, 120.0)];
+    let all = lots(zone, LandUse::Industrial);
+    let big = all.iter().max_by(|a, b| a.area().total_cmp(&b.area())).unwrap();
+    let g = generate_styled_extras(big, LandUse::Industrial, 1, Tier::Mid, 0.8, 5, Style::ContainerYard, &rules, &pal, &real);
+    let n = |t: u8| g.box_slots.iter().filter(|s| s.tier == t).count();
+    assert!(n(crate::BAY_TIER) <= 3);
+    assert!(n(crate::BAY_TIER) == 3 || n(crate::PARK_TIER) == 0, "depot bays only after the loading bays");
 }

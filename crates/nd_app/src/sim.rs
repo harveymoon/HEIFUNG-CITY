@@ -101,6 +101,12 @@ pub struct Sim {
     /// [r8] Each depot's painted lorry bays (from its drawn style): the
     /// middle of each bay on the ground and the way a lorry in it faces.
     pub depot_bays: std::collections::HashMap<nd_sim::BuildingId, Vec<(bevy::math::Vec3, f32)>>,
+    /// [r19-port2] (Harvey F15) Each depot's painted depot bays for its own
+    /// parked lorries, as `depot_bays`.
+    pub depot_parks: std::collections::HashMap<nd_sim::BuildingId, Vec<(bevy::math::Vec3, f32)>>,
+    /// [r19-port2] (Harvey F10/F11) The port's one-way truck road as drawn:
+    /// in-gate, up to the quay, under the crane, along the quay, out-gate.
+    pub depot_roads: std::collections::HashMap<nd_sim::BuildingId, Vec<bevy::math::Vec3>>,
     /// [K34] The real boxes on screen (depots and trains), for picking:
     /// record, floor centre, rotation, forty-footer.
     pub box_spots: Vec<(nd_sim::containers::BoxId, bevy::math::Vec3, bevy::math::Quat, bool)>,
@@ -128,9 +134,66 @@ impl Sim {
         if !self.world.traffic.cars.get(car).is_some_and(|c| c.bay) {
             return None;
         }
-        let (d, k) = self.world.lorry_bay(car)?;
-        let &(at, yaw) = self.depot_bays.get(&d)?.get(k)?;
+        // [r19-port2] Or one of a depot's own, parked in a depot bay.
+        let &(at, yaw) = match self.world.lorry_bay(car) {
+            Some((d, k)) => self.depot_bays.get(&d)?.get(k)?,
+            None => {
+                let (d, k) = self.world.lorry_park(car)?;
+                self.depot_parks.get(&d)?.get(k)?
+            }
+        };
         Some((bevy::math::Vec2::new(at.x, at.z), yaw, at.y))
+    }
+
+    /// [r19-port2] (Harvey F10/F11) Where a lorry given a loading bay at
+    /// the port is drawn while it drives the one-way truck road there
+    /// (`LorryJob::arrive`): from the kerb in at the left gate, up to the
+    /// quay, a stop under the crane, along the quay, down the right side
+    /// and backed into its bay. None once it is in the bay, or at a depot
+    /// with no road drawn.
+    pub fn quay_entry_pose(&self, car: nd_sim::CarId, f: f32) -> Option<(bevy::math::Vec2, f32, f32)> {
+        let w = &self.world;
+        let j = w.containers.lorries.get(&car)?;
+        if j.arrive <= w.clock.tick {
+            return None;
+        }
+        let (d, k) = w.lorry_bay(car)?;
+        let road = self.depot_roads.get(&d).filter(|r| r.len() >= 5)?;
+        let &(bay, yaw) = self.depot_bays.get(&d)?.get(k)?;
+        let left = (j.arrive - w.clock.tick) as f32 - f;
+        let t = (1.0 - left / nd_sim::containers::QUAY_DRIVE_MINUTES as f32).clamp(0.0, 1.0);
+        let kerb = w.traffic.cars.get(car)?.pos;
+        let flat = |p: Vec3| bevy::math::Vec2::new(p.x, p.z);
+        let nose = bevy::math::Vec2::new(yaw.cos(), yaw.sin());
+        let b = flat(bay);
+        let front = b + nose * 12.0;
+        let out = closest_on(flat(road[3]), flat(road[4]), front);
+        let pts = [bevy::math::Vec2::new(kerb.x, kerb.y), flat(road[0]), flat(road[1]), flat(road[2]), flat(road[3]), out, front, b];
+        // A stop under the crane (point 3) a fifth of the way's time; the
+        // last leg backed in (it faces the way the bay does).
+        let (p, h) = along_path(&pts, t, Some(3), 0.2);
+        let h = if t > 0.0 && path_leg(&pts, t, Some(3), 0.2) == pts.len() - 2 { yaw } else { h };
+        Some((p, h, bay.y))
+    }
+
+    /// [r19-port2] (F10/F11) Where a lorry pulling out of its loading bay
+    /// at the port is drawn while it stands out of the bay on the road's
+    /// books (`hold` of `hold0` seconds left): forward out of the bay, down
+    /// the right side and out at the right gate to where it stands.
+    pub fn quay_exit_pose(&self, d: nd_sim::BuildingId, from: (Vec3, f32), at: bevy::math::Vec2, hold: f32, hold0: f32) -> Option<(bevy::math::Vec2, f32, f32)> {
+        let road = self.depot_roads.get(&d).filter(|r| r.len() >= 5)?;
+        if hold0 <= 0.0 || hold <= 0.0 {
+            return None;
+        }
+        let t = (1.0 - hold / hold0).clamp(0.0, 1.0);
+        let flat = |p: Vec3| bevy::math::Vec2::new(p.x, p.z);
+        let (bay, yaw) = from;
+        let b = flat(bay);
+        let front = b + bevy::math::Vec2::new(yaw.cos(), yaw.sin()) * 12.0;
+        let out = closest_on(flat(road[3]), flat(road[4]), front);
+        let pts = [b, front, out, flat(road[4]), at];
+        let (p, h) = along_path(&pts, t, None, 0.0);
+        Some((p, h, bay.y))
     }
 
     pub fn new() -> Self {
@@ -162,6 +225,8 @@ impl Sim {
             depot_slots: Default::default(),
             depot_slots_version: 0,
             depot_bays: Default::default(),
+            depot_parks: Default::default(),
+            depot_roads: Default::default(),
             box_spots: Vec::new(),
             yard_spots: Default::default(),
             yard_version: 0,
@@ -623,4 +688,64 @@ fn sim_hotkeys(keys: Res<ButtonInput<KeyCode>>, mut flags: ResMut<UiFlags>, mode
 
 fn step_sim(time: Res<Time>, mut sim: ResMut<Sim>) {
     sim.advance(time.delta_secs());
+}
+
+/// [r19-port2] The point of segment `a`-`b` closest to `p`.
+fn closest_on(a: bevy::math::Vec2, b: bevy::math::Vec2, p: bevy::math::Vec2) -> bevy::math::Vec2 {
+    let ab = b - a;
+    let l2 = ab.length_squared();
+    if l2 < 1e-6 {
+        return a;
+    }
+    a + ab * ((p - a).dot(ab) / l2).clamp(0.0, 1.0)
+}
+
+/// [r19-port2] Arc length at which the way along `pts` stands at `t`
+/// (0..1) of its time, with a stop at point `stop` taking `stop_share` of
+/// the time.
+fn path_s(pts: &[bevy::math::Vec2], t: f32, stop: Option<usize>, stop_share: f32) -> f32 {
+    let lens: Vec<f32> = pts.windows(2).map(|w| w[0].distance(w[1])).collect();
+    let total: f32 = lens.iter().sum();
+    let at_stop: f32 = stop.map_or(0.0, |k| lens.iter().take(k).sum());
+    let share = if stop.is_some() { stop_share.clamp(0.0, 0.9) } else { 0.0 };
+    // Time: driving to the stop, standing, driving on.
+    let drive = 1.0 - share;
+    let t_stop = if total > 0.0 { drive * at_stop / total } else { 0.0 };
+    if t <= t_stop {
+        t / drive * total
+    } else if t <= t_stop + share {
+        at_stop
+    } else {
+        (t - share) / drive * total
+    }
+}
+
+/// [r19-port2] Which leg of `pts` the way stands on at `t`.
+fn path_leg(pts: &[bevy::math::Vec2], t: f32, stop: Option<usize>, stop_share: f32) -> usize {
+    let mut s = path_s(pts, t, stop, stop_share);
+    for (k, w) in pts.windows(2).enumerate() {
+        let l = w[0].distance(w[1]);
+        if s <= l {
+            return k;
+        }
+        s -= l;
+    }
+    pts.len().saturating_sub(2)
+}
+
+/// [r19-port2] Position and heading along `pts` at `t` (0..1) of the time.
+fn along_path(pts: &[bevy::math::Vec2], t: f32, stop: Option<usize>, stop_share: f32) -> (bevy::math::Vec2, f32) {
+    let mut s = path_s(pts, t, stop, stop_share);
+    let mut last = (pts[0], 0.0);
+    for w in pts.windows(2) {
+        let l = w[0].distance(w[1]);
+        let dir = w[1] - w[0];
+        let h = if l > 1e-3 { dir.y.atan2(dir.x) } else { last.1 };
+        if s <= l && l > 1e-3 {
+            return (w[0] + dir * (s / l), h);
+        }
+        s -= l;
+        last = (w[1], h);
+    }
+    last
 }

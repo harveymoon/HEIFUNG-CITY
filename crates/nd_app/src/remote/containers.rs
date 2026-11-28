@@ -66,6 +66,10 @@ pub fn building_boxes(w: &World, b: nd_sim::BuildingId) -> Value {
         "queue": y.queue.iter().map(|c| key_str(*c)).collect::<Vec<_>>(),
         "carrier": y.crane.map(|j| json!({ "box": key_str(j.boxid), "number": w.containers.boxes.get(j.boxid).map(|r| r.number()), "onto_lorry": j.onto_truck, "bay": j.bay + 1, "car": key_str(j.car) })),
         "moves": y.moves,
+        // [r19-port2] (F15) The depot bays its own lorries park in.
+        "depot_bays": y.parks.iter().map(|c| c.map(|c| json!({ "car": key_str(c), "status": w.lorry_status(c) }))).collect::<Vec<_>>(),
+        "parked_fleet": w.parked_fleet(b),
+        "depot_bay_count": w.park_bays(b),
     }));
     // [r11-box-stock] Its room (no more than its stacks draw), the boxes
     // kept for it at the yards, and a yard's storage books.
@@ -90,7 +94,7 @@ pub fn truck_boxes(w: &World, car: nd_sim::CarId) -> Value {
 pub fn containers_json(w: &World) -> Value {
     let c = w.box_counts();
     let s = &w.containers.stats;
-    let depots: Vec<Value> = w.box_depots().into_iter().map(|(b, k, _)| json!({ "building": key_str(b), "name": w.buildings.get(b).map(|x| x.name.clone()), "kind": k.label(), "stored": w.containers.stored_at(b).len(), "capacity": w.box_room(b, k), "kept_at_yards": w.kept_away(b) })).collect();
+    let depots: Vec<Value> = w.box_depots().into_iter().map(|(b, k, _)| json!({ "building": key_str(b), "name": w.buildings.get(b).map(|x| x.name.clone()), "kind": k.label(), "stored": w.containers.stored_at(b).len(), "capacity": w.box_room(b, k), "kept_at_yards": w.kept_away(b), "parked_fleet": w.parked_fleet(b), "depot_bays": w.park_bays(b) })).collect();
     let homes: Vec<Value> = w.containers.homes.iter().map(|(b, h)| json!({ "building": key_str(*b), "name": w.buildings.get(*b).map(|x| x.name.clone()), "boxes": h.boxes.len(), "wants": h.want, "finished": h.done })).collect();
     json!({
         "live": w.containers.live,

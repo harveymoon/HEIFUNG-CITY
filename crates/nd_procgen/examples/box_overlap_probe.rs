@@ -5,7 +5,7 @@
 //!
 //! cargo run --profile fast -p nd_procgen --example box_overlap_probe -- save.ron [days=0]
 use glam::{Vec2, Vec3};
-use nd_procgen::{BoxSlot, BuildingRules, Extras, Palette, BAY_TIER, CONTAINER_20, CONTAINER_40, CONTAINER_H, CONTAINER_W};
+use nd_procgen::{is_stack_tier, BoxSlot, BuildingRules, Extras, Palette, CONTAINER_20, CONTAINER_40, CONTAINER_H, CONTAINER_W};
 use nd_sim::mind::IdleMind;
 use nd_sim::World;
 
@@ -22,7 +22,7 @@ fn main() {
         let Some(lot) = w.footprint(b) else { continue };
         let extras = Extras { ..nd_procgen::style_extras(&w, b, &[]) };
         let g = nd_procgen::generate_building(&lot, bld.land_use, bld.floors, bld.tier, bld.condition, bld.seed, &rules, &pal, &extras);
-        let slots: Vec<BoxSlot> = g.box_slots.iter().copied().filter(|s| s.tier != BAY_TIER).collect();
+        let slots: Vec<BoxSlot> = g.box_slots.iter().copied().filter(|s| is_stack_tier(s.tier)).collect();
         slots_of.insert(b, (kind, slots));
     }
     let mut minds = IdleMind;
