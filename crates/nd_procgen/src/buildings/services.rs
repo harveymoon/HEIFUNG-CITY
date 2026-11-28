@@ -148,6 +148,7 @@ pub fn fire_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let fh = c.fh().max(4.5);
     let h = floors as f32 * fh;
     extrude(g, f, s, &main, 0.0, h, brick);
+    base_course(g, c, &main, brick);
     parapet(g, c, &main, h, 1.0, 0.35, s, mul(brick, 0.8));
     let front = c.front_face(&main);
     // Apparatus bays: tall red doors across the front, lit when open.
@@ -314,6 +315,7 @@ pub fn dispatch_center(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let fh = c.fh();
     let h = floors as f32 * fh;
     extrude(g, f, Panel, &main, 0.0, h, wall);
+    base_course(g, c, &main, wall);
     parapet(g, c, &main, h, 0.8, 0.3, Panel, mul(wall, 0.8));
     // The ops room: a continuous band of screen-lit glass on every floor.
     for face in c.faces(&main) {

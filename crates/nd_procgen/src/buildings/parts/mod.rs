@@ -13,7 +13,7 @@ use super::{Ctx, Face, Frame};
 use crate::mesh::MeshData;
 use crate::depth::{FRAME, PANE};
 use crate::palette::Palette;
-use crate::surface::{Geometry, Surface};
+use crate::surface::{Geometry, Lod, Surface};
 use glam::{Vec2, Vec3};
 use nd_sim::zoning::{point_in_polygon, polygon_area, polygon_centroid};
 use rand::Rng;
@@ -88,6 +88,47 @@ impl Face {
     pub fn window_frame(&self, g: &mut Geometry, c: &Ctx, t: f32, y: f32, w: f32, h: f32, pad: f32, color: [f32; 3]) {
         self.decal(g, &c.frame, Matte, t, y, crate::depth::FRAME, w + pad, h + pad, color);
     }
+
+    /// [r20-photo] A window's reveal: a surround `border` wide standing
+    /// `depth` proud of the wall round a `w` by `h` opening, with its inner
+    /// returns (the jambs, head and sill board, a shade darker) running back
+    /// to just behind the glass, so the pane (at [`PANE`]) reads as set into
+    /// the wall instead of stuck on it. 16 triangles (the outer edges, a
+    /// sliver at this depth, are left out), drawn in the current detail
+    /// layer (callers put it in `Lod::Near`; the flat [`Face::window_frame`]
+    /// stays in the base mesh for distance). Not drawn on a face that already
+    /// stands more than 0.25 m past its lot's edge (nothing more may lean
+    /// out there: the AC units and cages keep off it too).
+    #[allow(clippy::too_many_arguments)]
+    pub fn reveal(&self, g: &mut Geometry, c: &Ctx, t: f32, y: f32, w: f32, h: f32, border: f32, depth: f32, color: [f32; 3]) {
+        if w <= 0.05 || h <= 0.05 || border <= 0.0 || depth <= PANE || c.reach_out(self) < -0.25 {
+            return;
+        }
+        let f = &c.frame;
+        let along = f.dir3(self.tangent);
+        let out = f.dir3(self.out);
+        let p = |u: f32, v: f32, d: f32| f.at2(self.at(t + u, d), y + v);
+        let (hw, hh) = (w * 0.5, h * 0.5);
+        let (ow, oh) = (hw + border, hh + border);
+        let face_col = rgba(color);
+        let inner = rgba(mul(color, 0.72));
+        let back = PANE - 0.012;
+        let m = g.part(Matte);
+        // The surround's front: head, sill board, then the two jambs between.
+        m.quad_facing([p(-ow, hh, depth), p(ow, hh, depth), p(ow, oh, depth), p(-ow, oh, depth)], out, face_col);
+        m.quad_facing([p(-ow, -oh, depth), p(ow, -oh, depth), p(ow, -hh, depth), p(-ow, -hh, depth)], out, face_col);
+        m.quad_facing([p(-ow, -hh, depth), p(-hw, -hh, depth), p(-hw, hh, depth), p(-ow, hh, depth)], out, face_col);
+        m.quad_facing([p(hw, -hh, depth), p(ow, -hh, depth), p(ow, hh, depth), p(hw, hh, depth)], out, face_col);
+        // The returns into the opening, back to the glass.
+        m.quad_facing([p(-hw, hh, back), p(hw, hh, back), p(hw, hh, depth), p(-hw, hh, depth)], -Vec3::Y, inner);
+        m.quad_facing([p(-hw, -hh, back), p(hw, -hh, back), p(hw, -hh, depth), p(-hw, -hh, depth)], Vec3::Y, mul4(inner, 1.2));
+        m.quad_facing([p(-hw, -hh, back), p(-hw, hh, back), p(-hw, hh, depth), p(-hw, -hh, depth)], along, inner);
+        m.quad_facing([p(hw, -hh, back), p(hw, hh, back), p(hw, hh, depth), p(hw, -hh, depth)], -along, inner);
+    }
+}
+
+fn mul4(c: [f32; 4], k: f32) -> [f32; 4] {
+    [(c[0] * k).min(1.0), (c[1] * k).min(1.0), (c[2] * k).min(1.0), c[3]]
 }
 
 /// Draw a window light with `emit` (which adds Glow). With

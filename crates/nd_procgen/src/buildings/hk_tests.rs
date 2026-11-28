@@ -3,7 +3,7 @@
 
 use super::coplanar_tests::{clash_list, test_lots};
 use super::*;
-use crate::surface::Lod;
+use crate::surface::{Lod, Surface};
 
 const HK: [Style; 2] = [Style::WalledCity, Style::PencilTower];
 
@@ -34,14 +34,19 @@ fn hong_kong_styles_draw_detail_layers_deterministically() {
     }
 }
 
-/// The styles that do not dress themselves draw no detail layers: their
-/// meshes are what they were.
+/// The styles that do not dress themselves draw no detail layers but the
+/// shared windows' depth ([r20-photo]: reveals in Matte, sills in
+/// Concrete): their base meshes are what they were.
 #[test]
 fn other_styles_draw_no_detail() {
     let lots = test_lots(LandUse::Residential);
     for style in [Style::Tenement, Style::TwinSlab, Style::Stacks, Style::CapsuleHotel] {
         let g = draw(&lots[0], style, 8, Tier::Mid, 0.6, 3);
-        assert!(!g.has_detail(), "{style:?} drew detail");
+        for l in Lod::DETAIL {
+            for (s, _) in g.detail_iter(l) {
+                assert!(matches!(s, Surface::Matte | Surface::Concrete), "{style:?} drew {s:?} detail");
+            }
+        }
     }
 }
 

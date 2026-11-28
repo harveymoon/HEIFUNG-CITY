@@ -44,10 +44,19 @@ pub fn lamp_post_in(g: &mut Geometry, c: &Ctx, p: Vec2, h: f32, glow: [f32; 3]) 
     }
 }
 
+/// [r20-photo] A post-top street light: a tapered pole on a cast base
+/// collar (near), a round hooded lantern on a short neck, its lit bowl
+/// underneath. The lantern was a square box on a square box.
 pub fn lamp_post_world(g: &mut Geometry, w: Vec2, h: f32, glow: [f32; 3]) {
-    g.part(Matte).cylinder(w, 0.12, 0.08, 0.0, h, 8, rgba(CHARCOAL));
-    g.part(Matte).boxed(Vec3::new(w.x, h + 0.15, w.y), Vec3::new(0.6, 0.3, 0.6), 0.0, rgba(CHARCOAL));
-    g.part(Glow).boxed(Vec3::new(w.x, h - 0.05, w.y), Vec3::new(0.5, 0.15, 0.5), 0.0, rgba(glow));
+    let col = rgba(CHARCOAL);
+    g.part(Matte).cylinder(w, 0.12, 0.07, 0.0, h - 0.05, 8, col);
+    // The hood: a shallow cone from its rim up to the neck.
+    g.part(Matte).cylinder_capped(w, 0.33, 0.08, h, h + 0.22, 10, true, false, col);
+    g.part(Glow).cylinder_capped(w, 0.28, 0.3, h - 0.07, h, 10, true, false, rgba(glow));
+    g.lod(Lod::Near, |g| {
+        g.part(Matte).cylinder_capped(w, 0.2, 0.17, 0.0, 0.55, 8, false, true, col);
+        g.part(Matte).cylinder(w, 0.1, 0.1, h - 0.6, h - 0.45, 8, col);
+    });
     g.lamps.push(Vec3::new(w.x, h - 0.2, w.y));
 }
 

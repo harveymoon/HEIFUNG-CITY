@@ -46,7 +46,7 @@ pub fn walled_city(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let ledge_col = mul(pick(&mut d, &c.palette.concrete), 0.78 - 0.2 * c.wear);
     let ledge_depth = 1.4;
     let tone = hk::tile_tone(c, &mut d);
-    let dress = hk::FlatDress { more_ac: if c.tier == Tier::High { 0.25 } else { 0.45 }, ledge_below: false };
+    let dress = hk::FlatDress { more_ac: if c.tier == Tier::High { 0.25 } else { 0.45 }, ledge_below: false, deep: true };
     for cell in &cells {
         let floors = (base + rng.random_range(-2..=2)).max(2);
         let h = floors as f32 * fh;
@@ -72,7 +72,7 @@ pub fn walled_city(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             if banded && floors > 3 {
                 hk::tile_bands(g, c, &face, fh, floors - 2, fh, tone);
             }
-            hk::flat_windows(g, c, rng, &face, fh, floors - 1, fh, 1.7, 0.16 + 0.15 * c.style.clutter, cages, hk::FlatDress { ledge_below: ledge.is_some(), ..dress });
+            hk::flat_windows(g, c, rng, &face, fh, floors - 1, fh, 1.7, 0.16 + 0.15 * c.style.clutter, cages, hk::FlatDress { ledge_below: ledge.is_some(), deep: false, ..dress });
             grime(g, c, rng, &face, 0.0, h, 2.5);
             g.lod(Lod::Near, |g| laundry_poles(g, c, rng, &face, fh, floors - 1, fh, 0.2));
             graffiti(g, c, rng, &face, 0.0, fh * 1.2, 1.0 + c.wear);
@@ -93,7 +93,7 @@ pub fn walled_city(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
         // Each roof is a different height: a step of parapets and junk.
-        parapet(g, c, cell, h, 0.7, 0.2, s, mul(col, 0.9));
+        parapet_bare(g, c, cell, h, 0.7, 0.2, s, mul(col, 0.9));
         g.lod(Lod::Mid, |g| antenna_forest(g, c, rng, &offset_poly(cell, 0.4), h, 1.0));
         hk::roof_clutter(g, c, &mut d, cell, h, 0.7);
     }

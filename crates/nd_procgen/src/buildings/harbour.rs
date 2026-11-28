@@ -121,6 +121,7 @@ fn sash(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y: f
         face.bx(g, f, Concrete, t, y - h * 0.5 - 0.13, 0.08, Vec3::new(w + 0.3, 0.08, 0.16), tr);
     });
     g.lod(Lod::Near, |g| {
+        face.reveal(g, c, t, y, w, h, 0.09, REVEAL, tr);
         face.decal(g, f, Matte, t, y, PANE + 0.008, 0.05, h, tr);
         face.decal(g, f, Matte, t, y + h * 0.12, PANE + 0.008, w, 0.05, tr);
     });
@@ -211,10 +212,34 @@ pub(super) fn gabled(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_
         g.part(s).quad_facing([p(va, ye, be), p(vb, ye, be), p(vb, y + rise, bm), p(va, y + rise, bm)], n, col);
         // The underside of the eave, so the roof has a thickness from below.
         g.part(s).quad_facing([p(va, ye - 0.08, be), p(va, y + rise - 0.08, bm), p(vb, y + rise - 0.08, bm), p(vb, ye - 0.08, be)], -n, rgba(mul(roof, 0.6)));
+        // [r20-photo] A fascia board closing the eave's edge and a gutter on it.
+        g.lod(Lod::Mid, |g| eave_trim(g, &|a, yy, b| p(a, yy, b), d(0.0, sd), va, vb, be, ye, sd, mix(wall, [0.9, 0.9, 0.88], 0.6)));
     }
     for (a, sg) in [(a0, -1.0f32), (a1, 1.0)] {
         g.part(wall_s).tri_facing(p(a, y, b0), p(a, y, b1), p(a, y + rise, bm), d(sg, 0.0), rgba(wall));
     }
+}
+
+/// [r20-photo] The trim along an eave at height `ye`, `b` = `be` across the
+/// roof (the side `sd` outward along `out`), from `a0` to `a1`: a 20 cm
+/// fascia board under the slope's edge and a dark gutter on its face.
+/// `p(a, y, b)` turns the roof's own coordinates into world points.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn eave_trim(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, out: Vec3, a0: f32, a1: f32, be: f32, ye: f32, sd: f32, fascia: [f32; 3]) {
+    let m = g.part(Matte);
+    // 13 mm out from the slope's edge, off any wall that stands under it.
+    let be = be + sd * 0.013;
+    m.quad_facing([p(a0, ye - 0.2, be), p(a1, ye - 0.2, be), p(a1, ye + 0.01, be), p(a0, ye + 0.01, be)], out, rgba(fascia));
+    // The gutter: a box hung on the fascia (top, outer face, bottom, ends).
+    let (g0, g1) = (be + sd * 0.01, be + sd * 0.13);
+    let (y0, y1) = (ye - 0.14, ye - 0.03);
+    let col = rgba([0.17, 0.17, 0.18]);
+    m.quad_facing([p(a0, y1, g0), p(a1, y1, g0), p(a1, y1, g1), p(a0, y1, g1)], Vec3::Y, col);
+    m.quad_facing([p(a0, y0, g1), p(a1, y0, g1), p(a1, y1, g1), p(a0, y1, g1)], out, col);
+    m.quad_facing([p(a0, y0, g0), p(a1, y0, g0), p(a1, y0, g1), p(a0, y0, g1)], -Vec3::Y, col);
+    let along = (p(a1, ye, be) - p(a0, ye, be)).normalize_or_zero();
+    m.quad_facing([p(a0, y0, g0), p(a0, y0, g1), p(a0, y1, g1), p(a0, y1, g0)], -along, col);
+    m.quad_facing([p(a1, y0, g0), p(a1, y0, g1), p(a1, y1, g1), p(a1, y1, g0)], along, col);
 }
 
 /// A hipped roof on a rectangle: eaves `over` out at `y`, a short ridge

@@ -46,11 +46,16 @@ pub fn windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f
     }
     let step = usable / count as f32;
     let w = spec.w.min(step * 0.8);
+    // [r20-photo] Set into the wall: a reveal round each opening (near) and
+    // a sill under it (mid), no longer a frame and a pane stuck on the wall.
+    let border = (0.12f32).min((step - w) * 0.35).max(0.04);
+    let sill_col = mix(spec.frame, SILL_STONE, 0.55);
     for k in 0..floors {
         let y = y0 + k as f32 * fh + spec.sill + spec.h * 0.5;
         for i in 0..count {
             let t = -usable * 0.5 + (i as f32 + 0.5) * step;
             face.window_frame(g, c, t, y, w, spec.h, 0.24, spec.frame);
+            set_in(g, c, face, t, y, w, spec.h, border, spec.frame, sill_col);
             let r: f32 = rng.random();
             if r < spec.boarded {
                 face.glaze(g, c, t, y, PANE, w, spec.h, Pane::Boarded);
@@ -68,6 +73,34 @@ pub fn windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f
     }
 }
 
+/// [r20-photo] How far a window's reveal stands proud of its wall: 9.3 cm,
+/// off the round depths the styles' own boxes use.
+pub const REVEAL: f32 = 0.093;
+
+/// [r20-photo] The dense window rows (`hk::flat_windows`, `dense_windows`,
+/// hundreds to a tower) set their windows in reveals only below this height
+/// (the first four floors or so): the street sees those, and a tower's
+/// detail stays in budget.
+pub const REVEAL_UP_TO: f32 = 12.5;
+
+/// [r20-photo] The colour a window sill is mixed toward: a pale cast stone.
+pub const SILL_STONE: [f32; 3] = [0.6, 0.58, 0.55];
+
+/// [r20-photo] A punched window's depth: the reveal round its opening
+/// (`Lod::Near`, 24 triangles) and a projecting sill under it (`Lod::Mid`,
+/// a 7 cm slab 18 cm proud, wider than the surround), for the generic
+/// [`windows`] and the styles' own window helpers.
+#[allow(clippy::too_many_arguments)]
+pub fn set_in(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, border: f32, frame: [f32; 3], sill: [f32; 3]) {
+    let hh = h * 0.5;
+    // Depths off the round centimetres the styles' boxes use, the sill's back
+    // a centimetre into the wall (no shared planes).
+    g.lod(Lod::Near, |g| face.reveal(g, c, t, y, w, h, border, REVEAL, frame));
+    if c.reach_out(face) > -0.25 {
+        g.lod(Lod::Mid, |g| face.bx(g, &c.frame, Concrete, t, y - hh - border + 0.03, 0.079, Vec3::new(w + 2.0 * border + 0.094, 0.07, 0.182), sill));
+    }
+}
+
 /// Continuous recessed window band per floor with lit segments.
 pub fn band_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, floors: i32, fh: f32) {
     let f = &c.frame;
@@ -79,6 +112,8 @@ pub fn band_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, 
         let y = y0 + k as f32 * fh + fh * 0.55;
         face.glaze(g, c, 0.0, y, FRAME, len, fh * 0.46, Pane::Dark);
         face.bx(g, f, Matte, 0.0, y - fh * 0.26, 0.05, Vec3::new(len, 0.12, 0.12), c.style.trim_color);
+        // [r20-photo] The band set into the wall: a reveal round it (near).
+        g.lod(Lod::Near, |g| face.reveal(g, c, 0.0, y, len, fh * 0.46, 0.06, 0.117, mul(c.style.trim_color, 0.85)));
         for i in 0..segs {
             if !coin(rng, lit) {
                 continue;
@@ -146,6 +181,8 @@ pub fn storefront(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0
             grime(g, c, rng, face, y0, y0 + h, 2.0);
         } else {
             face.glaze(g, c, t, y0 + h * 0.45, 0.04, unit * 0.9, h * 0.8, Pane::Dark);
+            // [r20-photo] Shopfront glass set back in its opening (near).
+            g.lod(Lod::Near, |g| face.reveal(g, c, t, y0 + h * 0.45, unit * 0.9, h * 0.8, 0.08, 0.157, mul(c.style.trim_color, 0.7)));
             if coin(rng, 0.5 + 0.4 * c.lit_chance()) {
                 let wc = pick(rng, &c.palette.glow_colors);
                 face.glaze(g, c, t, y0 + h * 0.45, 0.06, unit * 0.86, h * 0.72, Pane::Lit(mul(wc, 0.6)));

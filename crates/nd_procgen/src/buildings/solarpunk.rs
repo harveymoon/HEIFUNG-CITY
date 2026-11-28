@@ -140,6 +140,7 @@ fn window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y:
     }
     g.lod(Lod::Mid, |g| face.window_frame(g, c, t, y, w, h, 0.16, fc));
     g.lod(Lod::Near, |g| face.decal(g, f, Matte, t, y, PANE + 0.008, 0.05, h, fc));
+    g.lod(Lod::Near, |g| face.reveal(g, c, t, y, w, h, 0.08, REVEAL, fc));
     if coin(rng, boxes) {
         window_box(g, c, rng, face, t, y - h * 0.5 - 0.16, w + 0.1);
     }

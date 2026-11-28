@@ -89,7 +89,7 @@ pub fn pencil_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let cages = if c.tier == nd_sim::Tier::Low { 0.08 } else { 0.02 };
     // Some towers are faced in tile bands between the window rows.
     let bands = coin(&mut d, 0.45).then(|| hk::tile_tone(c, &mut d));
-    let dress = hk::FlatDress { more_ac: if c.tier == nd_sim::Tier::High { 0.2 } else { 0.4 }, ledge_below: form == Form::Low };
+    let dress = hk::FlatDress { more_ac: if c.tier == nd_sim::Tier::High { 0.2 } else { 0.4 }, ledge_below: form == Form::Low, deep: true };
     for face in &faces {
         if face.len < 2.5 {
             continue;
@@ -125,7 +125,7 @@ pub fn pencil_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         extrude(g, f, wall_s, &upper, top, top + set_floors as f32 * fh, mul(wall, 1.08));
         for face in c.faces(&upper) {
             if face.len > 2.5 {
-                hk::flat_windows(g, c, rng, &face, top, set_floors, fh, 2.0, 0.0, 0.0, hk::FlatDress { more_ac: 0.2, ledge_below: false });
+                hk::flat_windows(g, c, rng, &face, top, set_floors, fh, 2.0, 0.0, 0.0, hk::FlatDress { more_ac: 0.2, ledge_below: false, deep: true });
             }
         }
         g.lod(Lod::Mid, |g| roof_gear(g, c, rng, &tower, top, 0.6));
@@ -190,6 +190,7 @@ pub fn twin_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             for cell in split_cells(rng, row, 1, units) {
                 let h = floors as f32 * fh;
                 extrude(g, f, Brick, &cell, 0.0, h, brick);
+                base_course(g, c, &cell, brick);
                 cornice(g, c, &cell, h - 0.2, 0.3, 0.15, Concrete, trim);
                 super::kit::ridge_roof(g, c, &cell, h, 1.8, Vec2::new(0.0, 1.0), 0.94, 0.35, Brick, mul(pal.rust, 0.7));
                 for face in c.faces(&cell) {
@@ -245,6 +246,7 @@ pub fn twin_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let fl = if i == 0 { floors } else { (floors - rng.random_range(0..=3)).max(5) };
         let h = fl as f32 * fh;
         extrude(g, f, Plaster, slab, 0.0, h, wall);
+        base_course(g, c, slab, wall);
         for face in c.faces(slab) {
             if face.len < 3.0 {
                 continue;

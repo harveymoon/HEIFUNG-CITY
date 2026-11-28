@@ -235,3 +235,44 @@ the paint for a stand-in copy with the effects off (`swap.rs`).
   a lofted rounded section with a little variation every 1.6 m, weeds low
   ragged tufts, park ponds and fountains lit water (not glow) and reeds in
   leaning clumps, mid-tier park paths a concrete edging.
+
+## Building depth, round 20 [r20-photo]
+
+Windows, roof edges and the foot of the wall had no depth: every pane and
+frame was a decal a few centimetres proud of a flat wall. Now (report
+`docs/playtest/photo_report_2026-11-28.md`):
+
+- **Window reveals** (`Face::reveal`, `parts/mod.rs`): a surround standing
+  9.3 cm proud of the wall (`REVEAL`) round the opening, with its returns
+  (head, jambs and sill board, a shade darker) running back to just behind
+  the glass, so the pane sits *in* the wall. 16 triangles, in `Lod::Near`;
+  the flat frame stays in the base mesh for distance. Skipped on a face
+  that already stands more than 0.25 m past its lot. Depths are kept off
+  the round centimetres the styles' own boxes use (the coplanar guards).
+- **Sills** (`set_in`, `parts/facades.rs`): a cast sill 7 cm thick, 17 cm
+  proud, in `Lod::Mid`, under every generic punched window (`windows`, the
+  layout kit's `pane`) and on about a third of the Hong Kong flats; the styles
+  with their own sills (harbour, brick, oldstone, garden, solarpunk) keep
+  theirs and gain the reveal. Ribbon windows (`band_windows`) and
+  shopfront glass (`storefront`) get a reveal too.
+- **Dense rows** (`hk::flat_windows`, `kit::dense_windows`: hundreds of
+  windows to a tower) set their windows in reveals only below
+  `REVEAL_UP_TO` (12.5 m, about four floors): the street sees those, and
+  the detail stays inside `geometry_stays_near_its_lot`'s budget. Above it
+  the flat frame stays; the walled city's rough cells keep flat frames
+  throughout (`FlatDress::deep` false; their detail was at its budget).
+- **Roof edges**: every `parapet` wears a coping (a pale slab 5 cm wider
+  each side, `Lod::Mid`; `parapet_bare` for the walled city's rough
+  cells); pitched roofs in harbour, brick and garden styles get a fascia
+  board and a gutter along the eaves (`harbour::eave_trim`, `Lod::Mid`).
+- **Base course** (`base_course`, `parts/solids.rs`): a darker cast band
+  0.55 m high, 3.5 cm proud, round the foot of the common walk-up,
+  courtyard, slab, clinic and service masses (`Lod::Mid`).
+- **Props**: street lamps a round hooded lantern on a tapered pole (cast
+  collar near), round and ball tree crowns with ellipsoid normals and
+  rounder rings (they lit as faceted drums with flat lids), rack bikes'
+  wheels 12 segments and parked bikes' 18 (were 8 and 10).
+- **GPU time**: `ND_GPU_TIMING=1` adds Bevy's `RenderDiagnosticsPlugin`
+  (timestamp queries round each render pass) and `frame_stats.gpu` reports
+  the per-frame sum of the top-level passes and each pass. Bevy 0.19 does
+  not time the shadow passes on the GPU, so the total is a lower bound.

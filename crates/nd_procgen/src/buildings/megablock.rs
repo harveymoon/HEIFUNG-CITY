@@ -327,7 +327,7 @@ fn tower(g: &mut Geometry, c: &Ctx, _rng: &mut impl Rng, m: &MegaBlock, i: usize
             if face.len < 3.0 {
                 continue;
             }
-            hk::flat_windows(g, c, &mut detail, &face, y, run, fh, 1.9, ac, 0.12, hk::FlatDress { more_ac: 0.15, ledge_below: false });
+            hk::flat_windows(g, c, &mut detail, &face, y, run, fh, 1.9, ac, 0.12, hk::FlatDress { more_ac: 0.15, ledge_below: false, deep: true });
             hk::tile_bands(g, c, &face, y, run, fh, mul(wall, 1.12));
             if (section + i) % 3 == 0 {
                 g.lod(Lod::Mid, |g| laundry_poles(g, c, &mut detail, &face, y, run.min(6), fh, 0.25));

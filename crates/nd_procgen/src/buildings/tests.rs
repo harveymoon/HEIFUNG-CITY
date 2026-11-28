@@ -351,8 +351,14 @@ fn demolition_sites_stay_on_their_lot() {
                     assert!(g.triangle_count() > 0, "{what} drew nothing");
                     check_mesh(&g, &what);
                     let (over, top, low, culprit) = extent(&g, lot, None);
-                    if over > 1.0 || top > (60.0 + floors as f32 * 5.0).max(90.0) || low < -0.3 || g.triangle_count() > budget(floors, lot) * 2 {
-                        worst.push(format!("{what}: overshoots {over:.1} m, top {top:.0} m, low {low:.1}, {} tris: {culprit}", g.triangle_count()));
+                    // [r20-photo] The site flattens the building's detail
+                    // layers into its base (cut down as one), so it gets the
+                    // detail's allowance (two and a half budgets, as in
+                    // `geometry_stays_near_its_lot`) on top of the twice the
+                    // budget it had for the building and the site's machines.
+                    let (base, detail) = (g.base_triangle_count(), g.triangle_count() - g.base_triangle_count());
+                    if over > 1.0 || top > (60.0 + floors as f32 * 5.0).max(90.0) || low < -0.3 || 2 * g.triangle_count() > 9 * budget(floors, lot) {
+                        worst.push(format!("{what}: overshoots {over:.1} m, top {top:.0} m, low {low:.1}, {} tris ({base} base, {detail} detail, budget {}): {culprit}", g.triangle_count(), budget(floors, lot)));
                     }
                     // Machines and cranes come and go, but once the
                     // structure is down only the site is left.
@@ -496,7 +502,11 @@ fn rooftop_pads_sit_on_tower_roofs_and_stay_on_the_lot() {
                 check_mesh(&padded, "rooftop pad");
                 tried += 1;
                 let (over, top, low, culprit) = extent(&padded, lot, None);
-                if over > 1.0 || low < -0.3 || top > (60.0 + floors as f32 * 5.0).max(90.0) || padded.triangle_count() > budget(floors, lot) {
+                // [r20-photo] Base against the budget, detail against two
+                // and a half times it (as `geometry_stays_near_its_lot`).
+                let base = padded.base_triangle_count();
+                let detail = padded.triangle_count() - base;
+                if over > 1.0 || low < -0.3 || top > (60.0 + floors as f32 * 5.0).max(90.0) || base > budget(floors, lot) || detail * 2 > 5 * budget(floors, lot) {
                     bad.push(format!("{style:?} lot {li}: over {over:.1} top {top:.0} low {low:.1} tris {}: {culprit}", padded.triangle_count()));
                 }
                 assert!(padded.pads.len() <= built_in + 1, "{style:?}: one deck at most");
