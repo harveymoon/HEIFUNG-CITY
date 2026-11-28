@@ -89,7 +89,10 @@ impl World {
         self.step_demolition(slot, working);
         // A site still clearing what stood before waits for the wrecking
         // crew; its materials are ordered when the lot is clear.
-        let ids: Vec<BuildingId> = self.buildings.iter().filter(|(id, b)| b.construction.as_ref().is_some_and(|c| !c.follows_park) && b.demolition.is_none() && site_slot(*id) == slot).map(|(id, _)| id).collect();
+        let mut ids: Vec<BuildingId> = self.buildings.iter().filter(|(id, b)| b.construction.as_ref().is_some_and(|c| !c.follows_park) && b.demolition.is_none() && site_slot(*id) == slot).map(|(id, _)| id).collect();
+        // [r19-flags] Flag 28: a dock or station over several lots also
+        // waits for the buildings it bought out on the lots round it.
+        ids.retain(|&id| !self.site_waits_for_neighbours(id));
         // [r8-parks] A park's other lots keep pace with its lead site.
         self.step_park_followers(slot, working);
         // [r2-traffic] The street networks a truck from out of town can
@@ -478,8 +481,12 @@ impl World {
     /// rather than at their next refresh.
     fn building_opened(&mut self, bid: BuildingId) {
         let Some(b) = self.buildings.get(bid).filter(|b| b.operating()) else { return };
-        let (rail, power) = (b.rail.is_some() || b.metro, b.is_power());
+        let (rail, power, port) = (b.rail.is_some() || b.metro, b.is_power(), b.port.is_some());
         self.refresh_closed_grounds();
+        // [r19-flags] A dock cleared and open: its ships and ferries start.
+        if port {
+            self.refresh_port_links();
+        }
         if rail {
             self.refresh_facility_cache();
         }
@@ -873,6 +880,18 @@ impl World {
         self.events.push(SimEvent::BuildingChanged(bid));
     }
 
+    /// [r19-flags] A city dock or station site whose ground still has a
+    /// building it bought out coming down on a lot of its own (one only
+    /// partly under the footprint): it waits, as for its own clearing.
+    pub(super) fn site_waits_for_neighbours(&self, id: BuildingId) -> bool {
+        let Some(b) = self.buildings.get(id) else { return false };
+        if !b.construction.as_ref().is_some_and(|c| c.civic.is_some()) || (b.port.is_none() && b.rail.is_none()) {
+            return false;
+        }
+        let Some(fp) = self.lots.get(b.lot).map(|l| l.polygon.clone()) else { return false };
+        self.buildings_under(&fp).into_iter().any(|(other, _)| other != id && self.buildings.get(other).is_some_and(|o| o.demolition.as_ref().is_some_and(|d| d.reason == crate::buildings::DemolitionReason::CityTakeover)))
+    }
+
     /// A civic structure is being set down on `lot_id`. If a demolition site
     /// stands there (the take-over just started it), the structure inherits
     /// the clearing: the site building goes, the structure works from the
@@ -1129,9 +1148,9 @@ mod tests {
         }
         let station = w.place_rail_facility(crate::rail::RailFacility::Station, Vec2::new(240.0, 40.0)).expect("station");
         let fp = w.facilities.values().find(|f| f.building == Some(station)).unwrap().footprint();
-        // [dock-access] Drawn as itself at once: the shops are cleared away,
-        // the station never shows as their demolition.
-        assert!(w.buildings[station].demolition.is_none(), "the station stands at once on its own footprint");
+        // [r19-flags] Flag 28: the shops come down first, as the station's
+        // clearing on its own ground (it used to stand at once).
+        assert!(w.buildings[station].demolition.as_ref().is_some_and(|d| !d.clear_lot), "the station clears the shops first");
         // Every building and lot agree, and nothing else stands on the
         // station's ground: the shops under it went into its clearing.
         for (id, b) in w.buildings.iter() {

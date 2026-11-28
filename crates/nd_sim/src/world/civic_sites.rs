@@ -26,7 +26,8 @@
 //! the price still to build, paid from the treasury.
 //!
 //! Old saves: everything already standing has no site and stays built.
-//! Airports, docks and cable-car stations still open at once (see todo.md).
+//! Airports and cable-car stations still open at once (see todo.md); docks
+//! go up as sites since r19-flags (flag 28).
 
 use super::*;
 use crate::buildings::CivicPlan;
@@ -45,7 +46,8 @@ impl World {
             return;
         }
         let Some(what) = self.placed_as(id) else { return };
-        if matches!(what, Placeable::Airport(_) | Placeable::Dock(_) | Placeable::Toll(_)) {
+        // [r19-flags] Docks go up as sites too (flag 28).
+        if matches!(what, Placeable::Airport(_) | Placeable::Toll(_)) {
             return;
         }
         let Some(b) = self.buildings.get(id) else { return };

@@ -741,6 +741,17 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
         s += 28.0;
         side = -side;
     }
+    // [r19-flags] Flag 30: a raised way (viaduct, bridge, the raised end
+    // of a ramp) has no soil: no street trees on it.
+    let raised_at = |p: Vec2| {
+        run.nodes.windows(2).filter_map(|w| segment_between(roads, w[0], w[1])).any(|sid| {
+            let sg = roads.segment(sid);
+            let (a, b) = roads.segment_points(sid);
+            let (t, q) = nd_sim::roads::project_on_segment(p, a, b);
+            let level = roads.node(sg.a).level * (1.0 - t) + roads.node(sg.b).level * t;
+            q.distance(p) < hw + SIDEWALK + 0.5 && (sg.bridge || sg.viaduct || level > 1.5)
+        })
+    };
     if lv_mid > 0.42 {
         let mut s = 4.0;
         while s < len - 3.0 {
@@ -750,7 +761,7 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
                 }
                 let (p, d, _) = at(s, side, back_off);
                 // No tree under another way's deck: it would grow through it.
-                if !free(p) || !kerbed(s, side) || cx.under_deck(ri, p, 6.0, 14.0) {
+                if !free(p) || !kerbed(s, side) || cx.under_deck(ri, p, 6.0, 14.0) || raised_at(p) {
                     continue;
                 }
                 g.part(Concrete).boxed(Vec3::new(p.x, KERB_H + 0.2, p.y), Vec3::new(1.3, 0.4, 1.3), d.y.atan2(d.x), rgba(mul(pal.paving, 1.1)));
@@ -855,10 +866,38 @@ pub(super) fn draw_roundabout_aprons(cx: &StreetCtx, g: &mut Geometry) {
         let from = marks(g);
         roundabout_apron(g, cx.pal, ring);
         if !cx.heights.is_empty() {
-            let on: Vec<f32> = roads.nodes.iter().enumerate().filter(|(_, n)| ring.on_circle(n.pos)).map(|(i, _)| cx.node_z(NodeId(i as u32))).collect();
-            let z = if on.is_empty() { 0.0 } else { on.iter().sum::<f32>() / on.len() as f32 };
-            lift_since(g, &from, |_| z);
+            // [r19-flags] Flag 34 (Alder Circus, 13 m round its ring on a
+            // hillside): each piece of the apron at the height of the ring
+            // beside it, between the ring's nodes either side by angle. At
+            // their mean height it floated over the low side as a ring in
+            // the air and sank into the high side.
+            let on: Vec<(f32, f32)> = roads.nodes.iter().enumerate().filter(|(_, n)| ring.on_circle(n.pos)).map(|(i, n)| ((n.pos - ring.center).to_angle(), cx.node_z(NodeId(i as u32)))).collect();
+            lift_since(g, &from, |p| ring_height_at(&on, (p - ring.center).to_angle()));
         }
+    }
+}
+
+/// [r19-flags] The height round a ring at angle `a` (radians), from its
+/// nodes' `(angle, height)`: between the two either side, by angle (0 with
+/// none, the one height with one).
+pub(super) fn ring_height_at(nodes: &[(f32, f32)], a: f32) -> f32 {
+    use std::f32::consts::TAU;
+    let fwd = |from: f32, to: f32| (to - from).rem_euclid(TAU);
+    let (mut before, mut after) = (None::<(f32, f32)>, None::<(f32, f32)>);
+    for &(na, z) in nodes {
+        let back = fwd(na, a);
+        let ahead = fwd(a, na);
+        if before.is_none_or(|(d, _)| back < d) {
+            before = Some((back, z));
+        }
+        if after.is_none_or(|(d, _)| ahead < d) {
+            after = Some((ahead, z));
+        }
+    }
+    match (before, after) {
+        (Some((db, zb)), Some((da, za))) if db + da > 1e-6 => zb + (za - zb) * db / (db + da),
+        (Some((_, z)), _) => z,
+        _ => 0.0,
     }
 }
 

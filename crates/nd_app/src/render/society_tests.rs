@@ -149,3 +149,39 @@ fn a_recalled_job_gives_up() {
     }
     assert!(job.take().is_none(), "an edit recalls the job");
 }
+
+/// [r19-flags] Flag 33: an RV at the kerb under a raised road stays on
+/// the ground; its side under the deck was pulled up to the deck (each
+/// vertex went on the topmost surface).
+#[test]
+fn an_rv_under_a_viaduct_stays_on_the_ground() {
+    use nd_sim::{roads::RoadKind, Gesture};
+    let mut w = World::new(nd_sim::WorldConfig { society: false, emergencies: false, ..nd_sim::WorldConfig::default() });
+    assert!(!w.landscape.is_flat());
+    // A dry stretch of land near the middle for a viaduct 9 m up.
+    let y = (-30..30)
+        .map(|k| k as f32 * 20.0)
+        .find(|&y| (-14..=14).all(|k| !w.landscape.is_water(SVec2::new(k as f32 * 40.0, y))))
+        .expect("dry land");
+    let mut pts = vec![SVec2::new(-560.0, y)];
+    let mut levels = vec![0.0];
+    for k in -10..=10 {
+        pts.push(SVec2::new(k as f32 * 40.0, y));
+        levels.push(9.0);
+    }
+    pts.push(SVec2::new(560.0, y));
+    levels.push(0.0);
+    w.project = None;
+    w.add_gesture(Gesture::Road { points: pts, lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: levels, car_only: None });
+    w.implement();
+    // Half under the deck's edge, parked along it.
+    let sid = w.roads.nearest_where(SVec2::new(0.0, y), |s| s.viaduct).expect("the viaduct").0;
+    let edge = w.roads.segment(sid).half_width();
+    let pos = SVec2::new(0.0, y + edge + 0.3);
+    let ground = w.ground_height(pos);
+    let deck = w.surface_height(SVec2::new(0.0, y));
+    assert!(deck > ground + 6.0, "a raised deck: {deck} over {ground}");
+    let g = build_piece(&w, &Piece::Rv { pos, heading: 0.0, camper: true, seed: 3, abandoned: false }, &nd_procgen::Palette::default());
+    let top = g.parts.iter().flat_map(|p| p.positions.iter()).map(|p| p[1]).fold(f32::MIN, f32::max);
+    assert!(top < ground + 4.5, "the camper stands on the ground ({ground}), its top at {top} (deck {deck})");
+}

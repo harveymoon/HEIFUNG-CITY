@@ -374,7 +374,7 @@ fn a_ferry_holds_off_a_busy_berth_until_it_is_clear() {
     let mut w = valley(8);
     let (p, flow, _, _) = river_spot(&w);
     let speed = w.config.metres_per_tick(ports::FERRY_SPEED);
-    let ship = |path: Vec<Vec2>, berth_s: f32, s: f32, docked: bool, dwell: u32| Ship { kind: ShipKind::Ferry, berth_s, path, s, prev_s: s, speed, dwell, port: BuildingId::default(), to: None, cargo: Vec::new(), passengers: 0, docked, color: 0, remote: None, home: false, quay: None, boxes_in: 0, boxes_out: 0, cars: 0, riders: Vec::new() };
+    let ship = |path: Vec<Vec2>, berth_s: f32, s: f32, docked: bool, dwell: u32| Ship { kind: ShipKind::Ferry, berth_s, path, s, prev_s: s, speed, dwell, port: BuildingId::default(), to: None, cargo: Vec::new(), passengers: 0, docked, color: 0, remote: None, home: false, quay: None, boxes_in: 0, boxes_out: 0, cars: 0, riders: Vec::new(), home_quay: None };
     // One lying at the berth for 30 minutes; one coming in along the river.
     w.ports.ships.insert(ship(vec![p, p + flow * 400.0], 0.0, 0.0, true, 30));
     let coming = w.ports.ships.insert(ship(vec![p - flow * 600.0, p, p - flow * 600.0], 600.0, 300.0, false, 0));
@@ -403,7 +403,7 @@ fn two_ferries_coming_in_to_one_pier_take_turns() {
     let mut w = valley(8);
     let (p, flow, n, _) = river_spot(&w);
     let speed = w.config.metres_per_tick(ports::FERRY_SPEED);
-    let ship = |path: Vec<Vec2>, berth_s: f32, s: f32| Ship { kind: ShipKind::CarFerry, berth_s, path, s, prev_s: s, speed, dwell: 0, port: BuildingId::default(), to: None, cargo: Vec::new(), passengers: 0, docked: false, color: 0, remote: None, home: false, quay: None, boxes_in: 0, boxes_out: 0, cars: 0, riders: Vec::new() };
+    let ship = |path: Vec<Vec2>, berth_s: f32, s: f32| Ship { kind: ShipKind::CarFerry, berth_s, path, s, prev_s: s, speed, dwell: 0, port: BuildingId::default(), to: None, cargo: Vec::new(), passengers: 0, docked: false, color: 0, remote: None, home: false, quay: None, boxes_in: 0, boxes_out: 0, cars: 0, riders: Vec::new(), home_quay: None };
     let a = w.ports.ships.insert(ship(vec![p - flow * 300.0, p, p - flow * 300.0], 300.0, 250.0));
     let b = w.ports.ships.insert(ship(vec![p - flow * 300.0 + n * 4.0, p, p - flow * 300.0], 300.0, 252.0));
     let mut docked = (false, false);
@@ -638,6 +638,34 @@ fn the_crane_hold_runs_per_call_not_per_box() {
     assert!(!hold && keep.is_none());
     let (hold, keep) = crane_hold_step(None, false, tick + 5);
     assert!(hold && keep == Some(tick + 5));
+}
+
+/// [r19-flags] Flag 29 (Driftmoor Ferry Port): a ferry lies alongside the
+/// pier, either side of it, not only off its head: the two sides' places
+/// are across the pier from each other, clear of it, and a ferry setting
+/// out starts at its side's place.
+#[test]
+fn ferries_lie_alongside_either_side_of_the_pier() {
+    let mut w = valley(8);
+    let (p, _, n, width) = river_spot(&w);
+    let id = w.place_port(PortKind::FerryTerminal, p + n * (width * 0.5 + 18.0)).expect("terminal");
+    let port = w.ports.port_of(id).unwrap().clone();
+    let len = Ship::length_of(ShipKind::Ferry);
+    let (a, b) = (port.ferry_quay(len, 1.0), port.ferry_quay(len, -1.0));
+    let [root, tip] = port.pier;
+    let off_pier = |q: Vec2| (q - root).dot(port.along);
+    assert!(off_pier(a.at) > 0.0 && off_pier(b.at) < 0.0, "one each side: {a:?} {b:?}");
+    let (_, pier_w) = PortKind::FerryTerminal.pier();
+    for q in [a, b] {
+        assert!(off_pier(q.at).abs() >= pier_w * 0.5 + len * 0.14, "clear of the pier: {q:?}");
+        assert!((q.at - root).dot(port.seaward) > 0.0, "off the bank, along the pier");
+    }
+    assert!(a.at.distance(tip) < len, "by the pier head");
+    // A ferry setting out lies at its place, then eases onto its path.
+    let path = vec![port.berth, port.berth + port.seaward * 400.0];
+    let ship = Ship { kind: ShipKind::Ferry, berth_s: 400.0, path, s: 0.0, prev_s: 0.0, speed: 1.0, dwell: 0, port: id, to: None, cargo: Vec::new(), passengers: 0, docked: false, color: 0, remote: None, home: false, quay: None, boxes_in: 0, boxes_out: 0, cars: 0, riders: Vec::new(), home_quay: Some(b) };
+    assert!(ship.pose_at(0.0).0.distance(b.at) < 0.01);
+    assert!(ship.pose_at(200.0).0.distance(port.berth + port.seaward * 200.0) < 0.01, "on its path out in the river");
 }
 
 /// [r19-compat] The roads a load lays again (`relay_roads_after_load`) cost

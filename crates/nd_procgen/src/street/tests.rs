@@ -181,3 +181,41 @@ fn a_roundabout_leaves_its_middle_open_and_has_no_signals() {
     assert!(plain.2 > 0 && ring.2 == 0, "the signals went with the junction: {plain:?} {ring:?}");
     assert_eq!(ring.1, plain.1, "no sculpture: the middle is open land");
 }
+
+/// [r19-flags] Flag 30 (Cobalt Boulevard): a dear avenue on the ground
+/// has street trees; the same avenue raised 8 m (a viaduct) has none.
+#[test]
+fn no_street_trees_on_a_raised_road() {
+    let foliage = |level: f32| {
+        let mut roads = RoadNetwork::default();
+        let pts: Vec<Vec2> = (0..=8).map(|k| Vec2::new(-200.0 + 50.0 * k as f32, 0.0)).collect();
+        roads.add_polyline_levels(&pts, &[level; 9], 2, 2, RoadKind::Street);
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let mut lv = LandValue::new(400.0, 50.0);
+        for v in &mut lv.values {
+            *v = 0.9;
+        }
+        let pal = Palette::default();
+        let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[] });
+        g.get(Foliage).positions.len()
+    };
+    assert!(foliage(0.0) > 0, "a dear avenue on the ground has trees");
+    assert_eq!(foliage(8.0), 0, "a raised avenue has none");
+}
+
+/// [r19-flags] Flag 34 (Alder Circus): round a ring on a hillside the
+/// apron follows the ring's nodes by angle (it was set at their mean, a
+/// ring floating over the low side), wrapping past the half turn.
+#[test]
+fn a_ring_apron_follows_the_ring_round_a_hillside() {
+    use std::f32::consts::PI;
+    let nodes = [(0.0, 5.0), (PI * 0.5, 10.0), (PI, 18.0), (-PI * 0.5, 10.0)];
+    assert!((super::draw::ring_height_at(&nodes, 0.0) - 5.0).abs() < 1e-4);
+    assert!((super::draw::ring_height_at(&nodes, PI * 0.25) - 7.5).abs() < 1e-3);
+    assert!((super::draw::ring_height_at(&nodes, PI * 0.99) - 17.84).abs() < 0.05);
+    assert!((super::draw::ring_height_at(&nodes, -PI * 0.99) - 17.84).abs() < 0.05, "across the wrap at the half turn");
+    assert!((super::draw::ring_height_at(&nodes, -PI * 0.25) - 7.5).abs() < 1e-3);
+    assert_eq!(super::draw::ring_height_at(&[(1.0, 4.0)], 3.0), 4.0);
+    assert_eq!(super::draw::ring_height_at(&[], 3.0), 0.0);
+}

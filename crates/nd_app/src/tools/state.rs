@@ -209,6 +209,10 @@ pub struct ToolState {
     pub joint_drag: Option<JointDrag>,
     /// [fix/roads-tools] Road tool: draw a circle (centre, then radius).
     pub circle: bool,
+    /// [r19-flags] Flag 32: Road tool, Straight: keep the corners hard as
+    /// clicked (off: a sharp bend between two legs is rounded,
+    /// `round_corners`).
+    pub hard_corners: bool,
     /// [tools] What implementing the active project would refuse on,
     /// refreshed with the plan view (None: nothing).
     pub plan_check: Option<nd_sim::ProjectCheck>,
@@ -665,6 +669,21 @@ impl ToolState {
         self.circle = m == super::DrawMethod::Circle;
     }
 
+    /// [r19-flags] Flag 32: a straight street's sharp bends rounded to its
+    /// kind's radius (`nd_sim::plan::fillet_corners`), as the preview shows
+    /// and the road is laid; points snapped onto another road and the ends
+    /// stay put. Curved, circles, paths, track, the interchange preset and
+    /// Hard corners are left as drawn.
+    pub fn round_corners(&self, pts: &[SVec2], levels: &[f32]) -> (Vec<SVec2>, Vec<f32>) {
+        if self.kind != RoadKind::Street || self.curved || self.circle || self.interchange || self.hard_corners || pts.len() < 3 {
+            return (pts.to_vec(), levels.to_vec());
+        }
+        let clicks = self.point_clicks.len() == self.points.len();
+        let keep: Vec<bool> = (0..pts.len()).map(|i| clicks && self.point_clicks.get(i).is_some_and(|c| c.snapped)).collect();
+        let r = nd_sim::plan::fillet_radius(self.kind, self.lanes_fwd, self.lanes_bwd);
+        nd_sim::plan::fillet_corners(pts, levels, r, &keep)
+    }
+
     pub fn draw_method(&self) -> super::DrawMethod {
         if self.circle {
             super::DrawMethod::Circle
@@ -856,6 +875,7 @@ impl Default for ToolState {
             hover_joint: None,
             joint_drag: None,
             circle: false,
+            hard_corners: false,
             plan_check: None,
             dam: None,
             dam_note: None,

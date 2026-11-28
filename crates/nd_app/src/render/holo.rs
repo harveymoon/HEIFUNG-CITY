@@ -336,7 +336,11 @@ pub fn sync_draw_hologram(
         }
         return;
     }
-    tools.grade_warnings = w.road_grade_warnings(&ctrl, &ctrl_levels, kind, f, b);
+    // [r19-flags] Flag 32: judged as laid (sharp bends rounded).
+    tools.grade_warnings = {
+        let (rp, rl) = tools.round_corners(&ctrl, &ctrl_levels);
+        w.road_grade_warnings(&rp, &rl, kind, f, b)
+    };
     // [r4-hillside] [r19-hills] Legs on the ground too steep for the
     // kind: a way up the hill is offered (X), found once the pointer rests
     // (`sync_hill_offer`). For the points clicked, or the first and the
@@ -359,6 +363,8 @@ pub fn sync_draw_hologram(
         tools.grade_warnings.retain(|m| !m.starts_with("turns "));
     }
     let (pts, levels) = built(&ctrl, &ctrl_levels, curved);
+    // [r19-flags] Flag 32: as it will be laid, its sharp bends rounded.
+    let (pts, levels) = tools.round_corners(&pts, &levels);
     // [r5-fixes] One-way streets into a pocket with no way out.
     tools.grade_warnings.extend(w.road_trap_warnings(&pts, &levels, kind, f, b));
     let (mesh, red, plan) = hologram(w, &assets.palette, &pts, &levels, f, b, kind, tools.car_only_flag(), 0.55, &[]);

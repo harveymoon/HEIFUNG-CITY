@@ -80,10 +80,15 @@ impl World {
             }
         };
         let id = self.place_special(lot_id, name, kind.jobs(), kind.jobs() / 3, |b| b.port = Some(kind));
-        // [dock-access] A dock stands on its own footprint and is drawn as
-        // itself from the start: what it bought out is cleared at once,
-        // never shown as the old building (in the zone's lot shape) coming down.
-        self.buildings[id].demolition = None;
+        // [r19-flags] Flag 28: what it bought out comes down first (the
+        // clearing `place_special` took over, on the dock's own ground; the
+        // buildings only partly on it on their own lots), then the dock
+        // goes up as a building site (`start_civic_site`) and opens; until
+        // then no ship, ferry or boat uses it (`Port::site`). It used to
+        // drop the clearing and stand at once, the neighbours it had bought
+        // coming down round the finished dock.
+        self.start_civic_site(id);
+        self.ports.ports[pid].site = !self.buildings[id].operating();
         // [economy] A marina or fishing port is run by an operator on the
         // city's quay (`world/waterfront.rs`).
         self.lease_dock(id, kind, false);
@@ -186,6 +191,17 @@ impl World {
         Ok(format!("{name} bulldozed with its pier"))
     }
 
+    /// [r19-flags] The buildings standing on ground under or across a
+    /// footprint (probes and tests).
+    pub fn buildings_under_footprint(&self, fp: &[Vec2]) -> Vec<BuildingId> {
+        self.buildings_under(fp).into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// [r19-flags] Does the dock in building `bid` work (ships, ferries)?
+    pub fn port_works(&self, bid: BuildingId) -> bool {
+        self.ports.ports.values().any(|p| p.building == Some(bid) && p.works())
+    }
+
     /// Buildings whose lots lie under or across a footprint.
     pub(in crate::world) fn buildings_under(&self, fp: &[Vec2]) -> Vec<(BuildingId, LotId)> {
         self.buildings.iter().filter(|(_, b)| self.lots.get(b.lot).is_some_and(|l| point_in_polygon(l.center, fp) || polygons_overlap(fp, &l.polygon))).map(|(id, b)| (id, b.lot)).collect()
@@ -234,7 +250,10 @@ impl World {
             let road = node.and_then(|n| self.drive_component(n)).is_some_and(|c| drive_comps.contains(&c));
             let walk = node.and_then(|n| self.road_component(n)).is_some_and(|c| walk_comps.contains(&c));
             let out = self.landscape.water_route(berth, None).is_some();
+            // [r19-flags] Its building still clearing or going up.
+            let site = self.ports.ports[id].building.and_then(|b| self.buildings.get(b)).is_some_and(|b| !b.operating());
             let p = &mut self.ports.ports[id];
+            p.site = site;
             p.road_connected = road;
             p.walk_connected = walk;
             p.reaches_elsewhere = out;
