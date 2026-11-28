@@ -104,6 +104,53 @@ fn cut_away(world: vec3<f32>, frag: vec2<f32>, view_pos: vec3<f32>) -> bool {{
     }}
     return clamp(edge / {soft:.3}, 0.0, 1.0) > cut_noise(frag);
 }}
+
+// [r19-wild] A whole plant at once: every fragment of a forest tree tests
+// the point of the sight line over the tree's own axis (`plant`, its x and
+// z, from the mesh's second UV set), so the crown and the trunk go
+// together (a crown cut alone left a bare trunk standing in the view). Only
+// where the sight line runs lower over the ground than a tree is tall; the
+// cone is a crown's width wider; the stump under the floor line stays.
+fn cut_plant(world: vec3<f32>, plant: vec2<f32>, frag: vec2<f32>) -> bool {{
+    let axis = cut_params.aim.xyz - cut_params.eye.xyz;
+    let len = length(axis);
+    let hh = dot(axis.xz, axis.xz);
+    if len < 0.01 || hh < 0.0001 {{
+        return false;
+    }}
+    let t = dot(plant - cut_params.eye.xz, axis.xz) / hh;
+    let p = vec3<f32>(plant.x, cut_params.eye.y + axis.y * t, plant.y);
+    let d = axis / len;
+    let rel = p - cut_params.eye.xyz;
+    let s = dot(rel, d);
+    let end = len - cut_params.aim.w;
+    if s <= 0.0 || s >= end {{
+        return false;
+    }}
+    let f = s / len;
+    let floor_y = mix(cut_params.shape.z, cut_params.shape.w, f);
+    if world.y < floor_y + {floor:.3} || p.y - floor_y > 24.0 {{
+        return false;
+    }}
+    let r = mix(cut_params.shape.x, cut_params.shape.y, f) + 2.5;
+    let edge = min(r - length(rel - d * s), end - s);
+    if edge <= 0.0 {{
+        return false;
+    }}
+    return clamp(edge / {soft:.3}, 0.0, 1.0) > cut_noise(frag);
+}}
+
+// The cut for a fragment: the whole-plant test on the forest's copies
+// (eye.w 2), the plain one otherwise.
+fn cut_at(world: vec3<f32>, plant: vec2<f32>, frag: vec2<f32>, view_pos: vec3<f32>) -> bool {{
+    if cut_params.eye.w > 1.5 {{
+        if distance(view_pos, cut_params.eye.xyz) > 1.0 {{
+            return false;
+        }}
+        return cut_plant(world, plant, frag);
+    }}
+    return cut_away(world, frag, view_pos);
+}}
 "#,
         floor = CUT_FLOOR,
         soft = CUT_SOFT,
@@ -126,7 +173,12 @@ const CUT_MAIN_SRC: &str = r#"
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
-    if cut_away(in.world_position.xyz, in.position.xy, view.world_position) {
+#ifdef VERTEX_UVS_B
+    let plant = in.uv_b;
+#else
+    let plant = in.world_position.xz;
+#endif
+    if cut_at(in.world_position.xyz, plant, in.position.xy, view.world_position) {
         discard;
     }
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -164,7 +216,12 @@ const CUT_PREPASS_SRC: &str = r#"
 #ifdef PREPASS_FRAGMENT
 @fragment
 fn fragment(in: prepass_io::VertexOutput, @builtin(front_facing) is_front: bool) -> prepass_io::FragmentOutput {
-    if cut_away(in.world_position.xyz, in.position.xy, view.world_position) {
+#ifdef VERTEX_UVS_B
+    let plant = in.uv_b;
+#else
+    let plant = in.world_position.xz;
+#endif
+    if cut_at(in.world_position.xyz, plant, in.position.xy, view.world_position) {
         discard;
     }
 #ifdef BINDLESS
@@ -228,7 +285,12 @@ fn fragment(in: prepass_io::VertexOutput, @builtin(front_facing) is_front: bool)
 #else
 @fragment
 fn fragment(in: prepass_io::VertexOutput) {
-    if cut_away(in.world_position.xyz, in.position.xy, view.world_position) {
+#ifdef VERTEX_UVS_B
+    let plant = in.uv_b;
+#else
+    let plant = in.world_position.xz;
+#endif
+    if cut_at(in.world_position.xyz, plant, in.position.xy, view.world_position) {
         discard;
     }
     pbr_prepass_functions::prepass_alpha_discard(in);
@@ -267,8 +329,9 @@ pub(super) struct CutOriginal(Handle<StandardMaterial>);
 
 #[derive(Resource, Default)]
 pub(super) struct CutState {
-    /// Cutting copies by original material.
-    cuts: HashMap<AssetId<StandardMaterial>, (Handle<StandardMaterial>, Handle<CutMaterial>)>,
+    /// Cutting copies by original material (and [r19-wild] whether the copy
+    /// cuts whole plants: the forest's meshes).
+    cuts: HashMap<(AssetId<StandardMaterial>, bool), (Handle<StandardMaterial>, Handle<CutMaterial>)>,
     /// What the window glow was last given.
     windows: CutParams,
 }
@@ -302,7 +365,7 @@ pub(super) fn apply_cutaway(
     mut cut_mats: ResMut<Assets<CutMaterial>>,
     mut win_mats: ResMut<Assets<WindowMaterial>>,
     mut weather_mats: ResMut<Assets<super::weathering::WeatherMaterial>>,
-    plain: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &Aabb, &GlobalTransform), (Scenery, Without<CutOriginal>, Without<SwapOriginal>)>,
+    plain: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &Aabb, &GlobalTransform, Has<super::ground::ForestTile>), (Scenery, Without<CutOriginal>, Without<SwapOriginal>)>,
     worn: Query<(Entity, &CutOriginal, &Aabb, &GlobalTransform), Scenery>,
 ) {
     let normal = View::wanted(&overlays, &lighting, tools.as_deref().and_then(Ghost::wanted)) == View::Normal;
@@ -331,18 +394,20 @@ pub(super) fn apply_cutaway(
         stats.cut_meshes = 0;
         return;
     }
-    for (e, mat, aabb, gt) in &plain {
+    // [r19-wild] The forest's copies cut whole plants (`cut_plant`).
+    let plant_params = CutParams { eye: params.eye.truncate().extend(2.0), ..params };
+    for (e, mat, aabb, gt, plant) in &plain {
         let (center, r) = reach(aabb, gt);
         if !c.touches(center, r) {
             continue;
         }
         // Only opaque surfaces: the see-through ones (overlays) stay.
         let Some(o) = std_mats.get(&mat.0).filter(|o| matches!(o.alpha_mode, AlphaMode::Opaque)) else { continue };
-        let handle = match state.cuts.get(&mat.0.id()) {
+        let handle = match state.cuts.get(&(mat.0.id(), plant)) {
             Some((_, h)) => h.clone(),
             None => {
-                let h = cut_mats.add(CutMaterial { base: o.clone(), extension: CutAway { cut: params } });
-                state.cuts.insert(mat.0.id(), (mat.0.clone(), h.clone()));
+                let h = cut_mats.add(CutMaterial { base: o.clone(), extension: CutAway { cut: if plant { plant_params } else { params } } });
+                state.cuts.insert((mat.0.id(), plant), (mat.0.clone(), h.clone()));
                 h
             }
         };
@@ -351,11 +416,11 @@ pub(super) fn apply_cutaway(
     }
     stats.cut_meshes = wearing;
     // The cone moves every frame; the originals' look may have changed.
-    for (orig, handle) in state.cuts.values() {
+    for (&(_, plant), (orig, handle)) in &state.cuts {
         let Some(o) = std_mats.get(orig) else { continue };
         if let Some(mut m) = cut_mats.get_mut(handle) {
             m.base = o.clone();
-            m.extension.cut = params;
+            m.extension.cut = if plant { plant_params } else { params };
         }
     }
 }

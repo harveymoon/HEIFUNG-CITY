@@ -22,7 +22,7 @@ use std::collections::HashMap;
 
 use super::ground::NearWays;
 use super::mesh_util::shared_mesh;
-use super::RenderStats;
+use super::{Lighting, NatureDetail, RenderStats};
 use crate::assets::GameAssets;
 use crate::sim::Sim;
 
@@ -180,8 +180,19 @@ pub(super) fn preserve_outlines(w: &World) -> Vec<Vec<SVec2>> {
     w.lots.iter().filter(|(id, l)| l.polygon.len() >= 3 && is_preserve(w, *id, l)).map(|(_, l)| l.polygon.clone()).collect()
 }
 
-/// [r19-wild] Is a lot a preserve (a nature park)? MERGE r19-nature: return
-/// `w.is_nature_park(id)` (or `l.shore.nature`) here.
+/// [r19-wild] Is a lot a preserve (a nature park)? The one hook for
+/// r19-nature's nature parks: everything else is wired already
+/// ([`preserve_outlines`] feeds `ForestField::with_preserves` in
+/// `ground::spawn_forest` and in [`sync_wildlife`], and the animals' spot
+/// test asks this per lot).
+///
+/// MERGE r19-nature (one line): replace the body with `_l.shore.nature`
+/// (and drop the underscores). Nothing else changes: the forest field then
+/// reads `PRESERVE_DENSITY` over those lots (it plants it where the land
+/// is open; a park lot inside a zone is planted by its own renderer, which
+/// can call `nd_procgen::terrain::forest::preserve_spots`), and the animals
+/// favour them most (the big ones even near roads). A change of the flag
+/// shows on the next road or zone edit (both fields rebuild then).
 pub(super) fn is_preserve(_w: &World, _id: nd_sim::LotId, _l: &nd_sim::zoning::Lot) -> bool {
     false
 }
@@ -404,6 +415,8 @@ struct Group {
 #[derive(Default)]
 pub(super) struct WildState {
     meshes: HashMap<Beast, Handle<Mesh>>,
+    /// Triangles of each beast's mesh (for the render stats).
+    tris: HashMap<Beast, usize>,
     mat: Option<Handle<StandardMaterial>>,
     anchor: Option<SVec2>,
     /// What the cached field and road bins were made for.
@@ -411,7 +424,13 @@ pub(super) struct WildState {
     field: Option<ForestField>,
     ways: Option<NearWays>,
     groups: HashMap<u64, Group>,
+    /// [r19-wild] The Nature detail the groups were planned at.
+    detail: NatureDetail,
 }
+
+/// [r19-wild] At Nature detail Low, about this share of the planned groups
+/// is kept (picked by the group's own hash, so the same ones stay).
+const LOW_SHARE: f32 = 0.35;
 
 /// Where the camera looks at the ground, and its height over it.
 fn camera_ground(w: &World, cam: &GlobalTransform) -> (SVec2, f32) {
@@ -435,8 +454,9 @@ pub(super) fn sync_wildlife(
     time: Res<Time>,
     mut stats: ResMut<RenderStats>,
     mut st: Local<WildState>,
+    lighting: Res<Lighting>,
     camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>,
-    mut critters: Query<(&Critter, &mut Transform)>,
+    mut critters: Query<(&Critter, &mut Transform, &ViewVisibility)>,
 ) {
     let _t = crate::frame_stats::span("sync_wildlife");
     let w = &sim.world;
@@ -451,18 +471,34 @@ pub(super) fn sync_wildlife(
         st.anchor = None;
     };
     let Some(cam) = cam else { return };
+    // [r19-wild] Nature detail: Off draws no animals; a change replans.
+    let detail = lighting.nature;
+    if detail != st.detail {
+        st.detail = detail;
+        despawn_all(&mut commands, &mut *st);
+    }
+    if detail == NatureDetail::Off {
+        stats.wildlife = 0;
+        stats.nature_drawn[2] = 0;
+        stats.nature_drawn[3] = 0;
+        return;
+    }
     let (at, height) = camera_ground(w, &cam);
     if height > MAX_HEIGHT || sim.full_rebuild {
         despawn_all(&mut commands, &mut *st);
         stats.wildlife = 0;
         if height > MAX_HEIGHT {
+            stats.nature_drawn[2] = 0;
+            stats.nature_drawn[3] = 0;
             return;
         }
     }
     if st.mat.is_none() {
         st.mat = Some(materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.95, ..default() }));
         for b in Beast::ALL {
-            st.meshes.insert(b, meshes.add(shared_mesh(&beast_mesh(b), false)));
+            let m = beast_mesh(b);
+            st.tris.insert(b, m.indices.len() / 3);
+            st.meshes.insert(b, meshes.add(shared_mesh(&m, false)));
         }
     }
     // The field and the road bins, remade when the roads, zones, seed or climate change.
@@ -502,7 +538,10 @@ pub(super) fn sync_wildlife(
             let density = if wild { field.density(p, &site) } else { 0.0 };
             Spot { density, water, wild: wild || water < -10.0 && !zoned, preserve, park, quiet: quiet || preserve }
         };
-        let plans = plan_groups(at, w.config.seed, flora, &spot);
+        let mut plans = plan_groups(at, w.config.seed, flora, &spot);
+        if detail == NatureDetail::Low {
+            plans.retain(|p| h01(p.key, 77) < LOW_SHARE);
+        }
         let keep: std::collections::HashSet<u64> = plans.iter().map(|p| p.key).collect();
         let gone: Vec<u64> = st.groups.keys().copied().filter(|k| !keep.contains(k)).collect();
         for k in gone {
@@ -526,12 +565,19 @@ pub(super) fn sync_wildlife(
         stats.wildlife = st.groups.values().map(|g| g.ents.len()).sum();
     }
     let t = time.elapsed_secs();
-    for (c, mut tf) in critters.iter_mut() {
+    let (mut items, mut tris) = (0, 0);
+    for (c, mut tf, seen) in critters.iter_mut() {
         let Some(g) = st.groups.get(&c.key) else { continue };
+        if seen.get() {
+            items += 1;
+            tris += st.tris.get(&g.plan.beast).copied().unwrap_or(0);
+        }
         let (pos, rot) = pose(w, &g.plan, c.k, t);
         tf.translation = pos;
         tf.rotation = rot;
     }
+    stats.nature_drawn[2] = items;
+    stats.nature_drawn[3] = tris;
 }
 
 fn near_road(ways: &NearWays, p: SVec2, reach: f32) -> bool {

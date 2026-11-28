@@ -503,6 +503,10 @@ pub struct RenderStats {
     /// tiles; and the wild animals drawn now.
     pub forest: [usize; 4],
     pub wildlife: usize,
+    /// [r19-wild] Forest and animal mesh entities the main camera drew last
+    /// frame (draw items before Bevy's batching) and their triangles:
+    /// [forest items, forest triangles, animal items, animal triangles].
+    pub nature_drawn: [usize; 4],
 }
 
 /// [r10-chunk-hitch] What redrew building chunks and what it cost, counted
