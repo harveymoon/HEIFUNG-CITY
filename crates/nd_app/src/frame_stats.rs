@@ -56,6 +56,20 @@ pub struct FrameStats {
     systems: std::collections::HashMap<&'static str, [SysTime; 2]>,
     /// Frames of each kind (batch taken in, not) in the window.
     kinds: [u32; 2],
+    /// [r20-photo] GPU (and render-thread CPU) time per render pass over the
+    /// window, from Bevy's render diagnostics (`ND_GPU_TIMING=1`).
+    gpu: GpuWindow,
+}
+
+/// [r20-photo] Each render pass's samples since the window began: path ->
+/// (sum ms, samples, max ms); `frames` the per-frame totals of the top-level
+/// passes' GPU time (for percentiles).
+#[derive(Default)]
+struct GpuWindow {
+    passes: std::collections::BTreeMap<String, (f64, u32, f32)>,
+    frames: Vec<f32>,
+    /// The last measurement's time per path, so a value is counted once.
+    seen: std::collections::HashMap<String, std::time::Instant>,
 }
 
 /// [r11-adopt-frames] A named system's time over the `frame_stats` window.
@@ -72,6 +86,8 @@ impl FrameStats {
         self.slow.clear();
         self.systems.clear();
         self.kinds = [0; 2];
+        self.gpu.passes.clear();
+        self.gpu.frames.clear();
     }
 
     /// [r11-adopt-frames] File one frame's named systems: `adopted` when it
@@ -101,6 +117,42 @@ impl FrameStats {
         json!({ "adopt_frames": self.kinds[1], "other_frames": self.kinds[0], "by_system": rows })
     }
 
+    /// [r20-photo] The render passes' GPU time: `total_ms` {mean, p50, p95,
+    /// p99, max} of each frame's top-level passes summed (nested spans left
+    /// out of the sum), and `passes` [{pass, gpu_ms, gpu_max, cpu_ms}] by GPU
+    /// time. `enabled` false unless the game was started with
+    /// `ND_GPU_TIMING=1` (timestamp queries need DX12 or Vulkan).
+    fn gpu_json(&self) -> Value {
+        let g = &self.gpu;
+        if g.passes.is_empty() {
+            return json!({ "enabled": gpu_timing_on(), "frames": 0 });
+        }
+        let mut rows: Vec<(&String, f32, f32, f32)> = g
+            .passes
+            .iter()
+            .filter(|(k, _)| k.ends_with("/elapsed_gpu"))
+            .map(|(k, &(sum, n, max))| {
+                let base = k.trim_end_matches("/elapsed_gpu");
+                let cpu = g.passes.get(&format!("{base}/elapsed_cpu")).map(|&(s, n, _)| (s / n.max(1) as f64) as f32).unwrap_or(0.0);
+                (k, (sum / n.max(1) as f64) as f32, max, cpu)
+            })
+            .collect();
+        rows.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut f = g.frames.clone();
+        f.sort_by(f32::total_cmp);
+        let total = if f.is_empty() {
+            json!(null)
+        } else {
+            let pct = |q: f32| f[((f.len() - 1) as f32 * q) as usize];
+            json!({ "frames": f.len(), "mean": round(f.iter().sum::<f32>() / f.len() as f32), "p50": round(pct(0.5)), "p95": round(pct(0.95)), "p99": round(pct(0.99)), "max": round(pct(1.0)) })
+        };
+        json!({
+            "enabled": true,
+            "total_ms": total,
+            "passes": rows.iter().map(|(k, ms, max, cpu)| json!({ "pass": k.trim_end_matches("/elapsed_gpu"), "gpu_ms": round(*ms), "gpu_max": round(*max), "cpu_ms": round(*cpu) })).collect::<Vec<_>>(),
+        })
+    }
+
     /// Mean, percentiles and spike counts of the frames kept.
     pub fn json(&self) -> Value {
         let n = self.frames.len();
@@ -127,6 +179,7 @@ impl FrameStats {
             "over_33ms": over(33.3), "over_50ms": over(50.0), "over_100ms": over(100.0),
             "ticks": ticks, "ticks_per_second": round(ticks as f32 / total_s.max(1e-3)),
             "systems": self.systems_json(),
+            "gpu": self.gpu_json(),
             "slow": self.slow.iter().map(|l| {
                 let phases: Vec<&str> = [(1, "ticking"), (2, "copying"), (4, "freeing")].into_iter().filter(|(b, _)| l.phases & b != 0).map(|(_, n)| n).collect();
                 json!({ "ms": round(l.ms), "main_ms": round(l.main_ms), "ticks": l.ticks, "events": l.events, "sim_thread": phases, "render_prep_ms": round(l.prep_ms), "render_draw_ms": round(l.draw_ms), "wait_ms": round(l.wait_ms), "gap_ms": round(l.gap_ms), "systems": l.spans.iter().map(|(n, ms)| format!("{n} {ms:.0}")).collect::<Vec<_>>() })
@@ -263,6 +316,60 @@ impl Plugin for FrameStatsPlugin {
         if let Some(r) = app.get_sub_app_mut(RenderApp) {
             r.add_systems(bevy::render::ExtractSchedule, extract_mark);
             r.add_systems(Render, (render_begin.in_set(RenderSystems::ExtractCommands), render_drawing.after(RenderSystems::PrepareBindGroups).before(RenderSystems::Render), render_done.in_set(RenderSystems::Cleanup)));
+        }
+    }
+}
+
+/// [r20-photo] `ND_GPU_TIMING=1` turns on Bevy's render diagnostics.
+pub fn gpu_timing_on() -> bool {
+    std::env::var("ND_GPU_TIMING").is_ok_and(|v| v == "1")
+}
+
+/// [r20-photo] GPU frame time: with `ND_GPU_TIMING=1`, Bevy's
+/// `RenderDiagnosticsPlugin` (timestamp queries around each render pass,
+/// read back a few frames late) and a system that files each new value into
+/// the `frame_stats` window.
+pub struct GpuTimingPlugin;
+
+impl Plugin for GpuTimingPlugin {
+    fn build(&self, app: &mut App) {
+        if !gpu_timing_on() {
+            return;
+        }
+        app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin).add_systems(Last, record_gpu);
+    }
+}
+
+fn record_gpu(store: Res<bevy::diagnostic::DiagnosticsStore>, mut stats: ResMut<FrameStats>) {
+    let g = &mut stats.gpu;
+    let mut frame_total = 0.0f32;
+    let mut any = false;
+    for d in store.iter() {
+        let path = d.path().as_str();
+        if !path.starts_with("render/") || !(path.ends_with("/elapsed_gpu") || path.ends_with("/elapsed_cpu")) {
+            continue;
+        }
+        let Some(m) = d.measurement() else { continue };
+        if g.seen.get(path) == Some(&m.time) {
+            continue;
+        }
+        g.seen.insert(path.to_string(), m.time);
+        let v = m.value as f32;
+        let e = g.passes.entry(path.to_string()).or_insert((0.0, 0, 0.0));
+        e.0 += v as f64;
+        e.1 += 1;
+        e.2 = e.2.max(v);
+        // Top-level passes only ("render/<pass>/elapsed_gpu"): nested spans
+        // are inside their parent's time.
+        if path.ends_with("/elapsed_gpu") && path.matches('/').count() == 2 {
+            frame_total += v;
+            any = true;
+        }
+    }
+    if any {
+        g.frames.push(frame_total);
+        if g.frames.len() > KEPT {
+            g.frames.remove(0);
         }
     }
 }

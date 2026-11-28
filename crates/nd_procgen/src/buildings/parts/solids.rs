@@ -70,7 +70,33 @@ pub fn decal(g: &mut Geometry, f: &Frame, s: Surface, face: &Face, t: f32, y: f3
 }
 
 /// Low wall along every edge of a footprint, on the inside of the edge.
+/// [r20-photo] Capped with a coping (mid detail): a pale slab 5 cm wider than the wall
+/// each side (so it throws a drip shadow down the face), set 2 cm into the
+/// wall's top so the two never share a plane. A roof edge used to end in
+/// the wall's own square top.
 pub fn parapet(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, h: f32, thick: f32, s: Surface, color: [f32; 3]) {
+    let coping = mix(mul(color, 1.1), super::SILL_STONE, 0.45);
+    for face in c.faces(poly) {
+        face.bx(g, &c.frame, s, 0.0, y + h * 0.5, -thick * 0.5, Vec3::new(face.len + thick, h, thick), color);
+        if h >= 0.25 && thick >= 0.08 {
+            g.lod(Lod::Mid, |g| face.bx(g, &c.frame, Concrete, 0.0, y + h + 0.027, -thick * 0.5, Vec3::new(face.len + thick + 0.094, 0.093, thick + 0.094), coping));
+        }
+    }
+}
+
+/// [r20-photo] A base course (mid detail) round a mass's foot: a darker band of cast
+/// stone 0.55 m high standing 3.5 cm proud of the wall, so the building
+/// meets its paving with a plinth instead of a wall cut off at the ground.
+/// Behind shopfront glass (4 cm), roller doors (5 cm) and the entrances'
+/// porches; in front of the frames and grime (2-3 cm).
+pub fn base_course(g: &mut Geometry, c: &Ctx, poly: &[Vec2], wall: [f32; 3]) {
+    let col = mix(mul(wall, 0.62), [0.33, 0.32, 0.3], 0.45);
+    g.lod(Lod::Mid, |g| cornice(g, c, poly, 0.275, 0.55, 0.025, Concrete, col));
+}
+
+/// [`parapet`] without the coping: the walled city's rough cells, whose
+/// roofs are a jumble of bare wall tops (and whose detail is at its budget).
+pub fn parapet_bare(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, h: f32, thick: f32, s: Surface, color: [f32; 3]) {
     for face in c.faces(poly) {
         face.bx(g, &c.frame, s, 0.0, y + h * 0.5, -thick * 0.5, Vec3::new(face.len + thick, h, thick), color);
     }

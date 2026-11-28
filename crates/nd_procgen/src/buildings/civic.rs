@@ -18,6 +18,7 @@ pub fn precinct(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let poly = &c.poly;
     let concrete = mul(pick(rng, &pal.concrete), 0.8);
     extrude(g, f, Concrete, poly, 0.0, h, concrete);
+    base_course(g, c, poly, concrete);
     cornice(g, c, poly, h - 0.4, 0.8, 0.5, Concrete, mul(concrete, 1.1));
     parapet(g, c, poly, h, 1.2, 0.4, Concrete, concrete);
     let mut spec = WindowSpec::from_ctx(c);

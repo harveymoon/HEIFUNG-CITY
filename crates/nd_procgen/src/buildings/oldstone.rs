@@ -144,6 +144,7 @@ pub(super) fn window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: 
         }
     });
     g.lod(Lod::Near, |g| {
+        face.reveal(g, c, t, y, w, h, 0.13, 0.107, col);
         let n = if w > 1.0 { 1 + (hash % 2) as i32 } else { 1 };
         for i in 1..=n {
             let bt = t - w * 0.5 + w * i as f32 / (n + 1) as f32;

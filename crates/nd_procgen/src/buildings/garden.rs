@@ -246,6 +246,9 @@ fn pitched(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_u: bool, h
         for side in [-1.0f32, 1.0] {
             let eave = f.at2(cen + sx * side * (s + over), y - over * slope);
             g.part(roof.0).slab(eave, f.at2(cen, y + rise), 2.0 * (l + 0.3), 0.12, rgba(roof.1));
+            // [r20-photo] A gutter along the eave (and the fascia under it).
+            let p = |a: f32, yy: f32, b: f32| f.at2(cen + ax * a + sx * b, yy);
+            g.lod(Lod::Mid, |g| super::harbour::eave_trim(g, &p, f.dir3(sx * side), -(l + 0.3), l + 0.3, side * (s + over), y - over * slope - 0.04, side, mix(wall.1, [0.9, 0.9, 0.88], 0.5)));
         }
         // Ridge tiles.
         let yaw = if along_u { 0.0 } else { FRAC_PI_2 };
@@ -280,6 +283,7 @@ fn window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y:
     let f = &c.frame;
     g.lod(Lod::Near, |g| {
         face.window_frame(g, c, t, y, w, h, 0.16, trim);
+        face.reveal(g, c, t, y, w, h, 0.08, REVEAL, trim);
         face.decal(g, f, Matte, t, y, BAR_D, 0.05, h, trim);
         face.decal(g, f, Matte, t, y + h * 0.12, BAR_D + 0.004, w, 0.05, trim);
         face.bx(g, f, Concrete, t, y - h * 0.5 - 0.08, 0.06, Vec3::new(w + 0.2, 0.08, 0.14), mul(trim, 0.9));

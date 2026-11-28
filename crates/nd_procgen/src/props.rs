@@ -118,7 +118,9 @@ pub fn wheel(m: &mut MeshData, c: Vec3, a: Vec3, b: Vec3, r: f32, tyre: f32, seg
 /// `b` span the wheel's plane, `x` is its axle.
 #[allow(clippy::too_many_arguments)]
 fn wheel_coarse(m: &mut MeshData, c: Vec3, a: Vec3, b: Vec3, x: Vec3, r: f32, tyre: f32, col: [f32; 4], hub: [f32; 4]) {
-    let segs = 8;
+    // [r20-photo] 12 segments (was 8): a rack bike stands a pace from the
+    // pavement and its octagon wheels read as stop signs.
+    let segs = 12;
     let dir = |k: usize| a * (k as f32 / segs as f32 * TAU).cos() + b * (k as f32 / segs as f32 * TAU).sin();
     let (ro, ri) = (r + tyre * 0.5, r - tyre * 1.5);
     for side in [-1.0f32, 1.0] {
@@ -149,7 +151,7 @@ pub fn bicycle_local(g: &mut Geometry, look: Bike) {
     let m = g.part(Matte);
     for c in [rear, front] {
         if look.fine {
-            wheel(m, c, Vec3::Z, Vec3::Y, r * s, 0.022 * s.max(0.8), 10, rgba(DARK), steel);
+            wheel(m, c, Vec3::Z, Vec3::Y, r * s, 0.022 * s.max(0.8), 18, rgba(DARK), steel); // [r20-photo] 18 (was 10): a parked bike is seen from a pace away
         } else {
             // [r19-flagsR] (Harvey's flag FL10: parked bikes had solid disc
             // wheels, ridden ones open spoked ones) An open tyre ring with
@@ -284,7 +286,12 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: TreeKind, h: f32, canopy: f
                         .collect()
                 })
                 .collect();
-            g.part(Foliage).strip(&rings, rgba(leaf));
+            let m = g.part(Foliage);
+            let from = m.positions.len();
+            m.strip(&rings, rgba(leaf));
+            let (_, top) = prof[prof.len() - 1];
+            let (_, bot) = prof[0];
+            crown_normals(m, from, Vec3::new(w.x, y + (top + bot) * 0.5, w.y), canopy, (top - bot) * 0.5);
         }
     }
 }
@@ -320,9 +327,13 @@ fn round_tree(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32
             g.part(Wood).beam(trunk_top, tip, 0.13, b);
         }
     });
+    // [r20-photo] Five rings closing in small top and bottom (were four
+    // rings and wide flat heptagon caps), its
+    // normals off the crown's ellipsoid (they were flat out from each ring's
+    // centre, so the crown lit like a faceted drum with a lid).
     const SIDES: usize = 7;
     // (height share up the crown -1..1, radius share).
-    let rings: [(f32, f32); 4] = [(-0.9, 0.48), (-0.32, 0.98), (0.32, 0.92), (0.86, 0.42)];
+    let rings: [(f32, f32); 5] = [(-0.95, 0.3), (-0.45, 0.93), (0.15, 0.99), (0.62, 0.76), (0.95, 0.22)];
     let turn = r(6) * TAU;
     let pts: Vec<Vec<Vec3>> = rings
         .iter()
@@ -339,7 +350,22 @@ fn round_tree(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32
         })
         .collect();
     // Upward: the bottom ring first.
-    g.part(Foliage).strip(&pts, rgba(mul(leaf, 0.92 + 0.12 * r(7))));
+    let m = g.part(Foliage);
+    let from = m.positions.len();
+    m.strip(&pts, rgba(mul(leaf, 0.92 + 0.12 * r(7))));
+    crown_normals(m, from, Vec3::new(c.x, cy, c.y), rx, ry);
+}
+
+/// [r20-photo] Point the normals of vertices `from..` out of an ellipsoid
+/// crown (centre, radius `rx` round, `ry` half-height), so a lumpy crown of
+/// few rings shades round instead of in flat bands.
+pub fn crown_normals(m: &mut crate::mesh::MeshData, from: usize, centre: Vec3, rx: f32, ry: f32) {
+    let (ix, iy) = (1.0 / (rx * rx).max(1e-4), 1.0 / (ry * ry).max(1e-4));
+    for i in from..m.positions.len() {
+        let d = Vec3::from(m.positions[i]) - centre;
+        let n = Vec3::new(d.x * ix, d.y * iy, d.z * ix).normalize_or(Vec3::Y);
+        m.normals[i] = n.to_array();
+    }
 }
 
 /// [r19-photo] One palm frond from `top`, heading `a` (radians), `len` long:
@@ -548,7 +574,9 @@ mod tests {
         let mut coarse = Geometry::default();
         bicycle_local(&mut coarse, Bike::plain([0.4, 0.1, 0.1]));
         assert!(tris(&coarse) * 2 < tris(&fine), "coarse {} fine {}", tris(&coarse), tris(&fine));
-        assert!(tris(&coarse) < 200, "a rack bike stays cheap: {}", tris(&coarse));
+        // [r20-photo] 240 (was 200): twelve-segment wheels (were eight,
+        // octagons a pace from the pavement); racks are Near detail.
+        assert!(tris(&coarse) < 240, "a rack bike stays cheap: {}", tris(&coarse));
         // [r19-flagsR] FL10: a rack bike's wheels are open rings, not discs:
         // nothing of the wheel near its hub but the two spokes.
         let r = 0.34;

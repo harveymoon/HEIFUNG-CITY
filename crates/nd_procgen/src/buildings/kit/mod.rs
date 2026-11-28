@@ -16,7 +16,7 @@ pub(crate) use roofs::*;
 
 use super::parts::*;
 use super::{Ctx, Face};
-use crate::surface::{Geometry, Surface, Surface::*};
+use crate::surface::{Geometry, Lod, Surface, Surface::*};
 use glam::{Vec2, Vec3};
 use nd_sim::zoning::{point_in_polygon, polygon_area};
 use rand::Rng;
@@ -119,6 +119,11 @@ pub fn dense_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face,
                 face.glaze(g, c, t, y, 0.04, w, h, Pane::Lit(col));
             } else {
                 face.glaze(g, c, t, y, 0.04, w, h, Pane::Dark);
+            }
+            // [r20-photo] Set into the wall: a reveal (near) in the trim, up
+            // to where the street sees it (see `REVEAL_UP_TO`).
+            if y < REVEAL_UP_TO {
+                g.lod(Lod::Near, |g| face.reveal(g, c, t, y, w, h, 0.07, 0.087, mul(c.style.trim_color, 0.8)));
             }
             if room > -0.3 && coin(rng, cages) {
                 // Birdcage over the window: a steel box proud of the wall.

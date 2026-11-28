@@ -362,7 +362,7 @@ pub fn shophouses(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let (a, b) = (front.at(t0 + 0.3, 0.45), front.at(t1 - 0.3, 0.45));
             lantern_string(g, c, rng, p3(a.x, fh + 0.35, a.y), p3(b.x, fh + 0.35, b.y), 0.3, 1.0);
         }
-        hk::flat_windows(g, c, rng, &upper, fh, floors - 1, fh, 1.8, 0.3, 0.06 + 0.15 * c.wear, FlatDress { more_ac: 0.3, ledge_below: true });
+        hk::flat_windows(g, c, rng, &upper, fh, floors - 1, fh, 1.8, 0.3, 0.06 + 0.15 * c.wear, FlatDress { more_ac: 0.3, ledge_below: true, deep: true });
         g.lod(Lod::Near, |g| laundry_poles(g, c, rng, &upper, fh, floors - 1, fh, 0.3));
         if floors >= 3 && coin(rng, 0.45) {
             let side = if coin(rng, 0.5) { 1.0 } else { -1.0 };
@@ -371,7 +371,7 @@ pub fn shophouses(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         grime(g, c, rng, &upper, fh, h, 1.0 + c.wear);
         // The back of the flats.
         let back = Face::from_edge(front.at(t1, -d), front.at(t0, -d));
-        hk::flat_windows(g, c, rng, &back, fh, floors - 1, fh, 2.2, 0.35, 0.05, FlatDress { more_ac: 0.2, ledge_below: false });
+        hk::flat_windows(g, c, rng, &back, fh, floors - 1, fh, 2.2, 0.35, 0.05, FlatDress { more_ac: 0.2, ledge_below: false, deep: true });
         // An end wall: pipes and stains.
         for (end, edge) in [(i == 0, t0), (i == units - 1, t1)] {
             if !end {
@@ -462,14 +462,14 @@ pub fn alley_walkups(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                     shop(g, c, rng, &sub, fh, false);
                 }
                 hk::ledge(g, c, &face, fh, 0.8, (0.0, 0.0), mul(col, 0.7));
-                hk::flat_windows(g, c, rng, &face, fh, floors - 1, fh, 1.9, 0.35, 0.1 + 0.2 * c.wear, FlatDress { more_ac: 0.3, ledge_below: true });
+                hk::flat_windows(g, c, rng, &face, fh, floors - 1, fh, 1.9, 0.35, 0.1 + 0.2 * c.wear, FlatDress { more_ac: 0.3, ledge_below: true, deep: true });
                 if coin(rng, 0.6) {
                     // On the block's outer corner.
                     let end = if face.mid().x < mid { -1.0 } else { 1.0 };
                     hk::corner_neon(g, c, rng, &face, end, fh + 0.8, h - fh - 1.4);
                 }
             } else {
-                hk::flat_windows(g, c, rng, &face, fh, floors - 1, fh, if alley { 1.7 } else { 2.2 }, 0.4, if alley { 0.12 + 0.2 * c.wear } else { 0.04 + 0.08 * c.wear }, FlatDress { more_ac: 0.2, ledge_below: false });
+                hk::flat_windows(g, c, rng, &face, fh, floors - 1, fh, if alley { 1.7 } else { 2.2 }, 0.4, if alley { 0.12 + 0.2 * c.wear } else { 0.04 + 0.08 * c.wear }, FlatDress { more_ac: 0.2, ledge_below: false, deep: true });
                 if alley {
                     hk::pipe_run(g, c, rng, &face, face.len * 0.3, 0.2, h, fh, 3);
                     // Back doors onto the alley, a bulb over each.
@@ -1125,7 +1125,7 @@ pub fn back_kitchens(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         });
     }
     if two {
-        hk::flat_windows(g, c, rng, &kf, gh, 1, 3.0, 2.0, 0.4, 0.1, FlatDress { more_ac: 0.3, ledge_below: true });
+        hk::flat_windows(g, c, rng, &kf, gh, 1, 3.0, 2.0, 0.4, 0.1, FlatDress { more_ac: 0.3, ledge_below: true, deep: true });
         g.lod(Lod::Near, |g| laundry_poles(g, c, rng, &kf, gh - 3.0, 2, 3.0, 0.6));
     }
     grime(g, c, rng, &kf, 0.0, h, 1.4 + c.wear);
@@ -1200,7 +1200,7 @@ pub fn compound(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let sub = Face::from_edge(front.at(t - w * 0.5 + 0.05, 0.0), front.at(t + w * 0.5 - 0.05, 0.0));
             shop(g, c, rng, &sub, fh, false);
         }
-        hk::flat_windows(g, c, rng, &front, fh, 1, fh, 2.0, 0.2, 0.0, FlatDress { more_ac: 0.1, ledge_below: true });
+        hk::flat_windows(g, c, rng, &front, fh, 1, fh, 2.0, 0.2, 0.0, FlatDress { more_ac: 0.1, ledge_below: true, deep: true });
         pane_row(g, c, rng, &b.back(), 0.0, 2, fh, 2.4, 1.2, 1.5, true);
         ridge_roof(g, c, &b.poly(), fh * 2.0, (rd * 0.22).clamp(1.0, 1.8), Vec2::Y, 0.96, 0.35, Brick, tile);
     }

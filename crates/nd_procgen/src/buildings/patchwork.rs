@@ -156,6 +156,7 @@ fn hole_window(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f3
     }
     g.lod(Lod::Mid, |g| {
         face.window_frame(g, c, t, y, w, h, 0.12, mul(c.palette.wood, 0.6));
+        g.lod(Lod::Near, |g| face.reveal(g, c, t, y, w, h, 0.06, 0.087, mul(c.palette.wood, 0.6)));
         if coin(rng, 0.4) {
             face.decal(g, f, Tarp, t - w * 0.3, y + h * 0.05, PANE + 0.024, w * 0.35, h * 0.85, any(rng, &CLOTHES));
         }

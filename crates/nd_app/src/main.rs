@@ -118,6 +118,9 @@ fn main() {
         .add_plugins((gamepad::SafeGamepadPlugin, swapchain::SwapchainGuardPlugin))
         .add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default())
         .add_plugins(frame_stats::FrameStatsPlugin)
+        // [r20-photo] `ND_GPU_TIMING=1`: Bevy's render diagnostics (GPU timestamp
+        // queries per render pass, DX12/Vulkan); `frame_stats` reports them as `gpu`.
+        .add_plugins(frame_stats::GpuTimingPlugin)
         .add_systems(Update, window_icon)
         .add_plugins(bevy_egui::EguiPlugin::default())
         .add_plugins((CorePlugins, WorldViewPlugins, PlayerPlugins, remote::RemotePlugin))

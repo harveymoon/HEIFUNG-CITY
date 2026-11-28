@@ -86,6 +86,9 @@ pub struct FlatDress {
     pub more_ac: f32,
     /// Leave the bottom floor's AC units out: a ledge runs under it.
     pub ledge_below: bool,
+    /// [r20-photo] Set the lower windows in reveals with sills (below
+    /// `REVEAL_UP_TO`); the walled city's rough cells keep flat frames.
+    pub deep: bool,
 }
 
 /// [`dense_windows`] in the Hong Kong way: the same glazing, cages and AC
@@ -135,8 +138,23 @@ pub fn flat_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, 
             let win = hash2_salted(flat, i as u64, FLAT_SALT + 1);
             let fc = mul(FRAMES[(flat % FRAMES.len() as u64) as usize], 1.0 - 0.35 * wear * unit(flat, 40));
             let kind = (flat >> 8) % 5;
+            // [r20-photo] Set into the wall (near), and on about a third of the
+            // flats a cast sill under the opening (mid).
+            // (The reveal's face covers the old flat frame.) Only up to the
+            // fourth floor or so (`REVEAL_UP_TO`), where the street sees it:
+            // a tower of these is hundreds of windows, and its detail stays
+            // in budget; higher up the flat frame stays.
+            let deep = dress.deep && y < REVEAL_UP_TO && room > -0.25;
+            if deep {
+                g.lod(Lod::Near, |g| face.reveal(g, c, t, y, w, h, 0.08, 0.087, fc));
+            }
+            if deep && kind != 4 && (flat >> 12) % 3 == 0 {
+                g.lod(Lod::Mid, |g| face.bx(g, &c.frame, Concrete, t, y - h * 0.5 - 0.05, 0.071, Vec3::new(w + 0.26, 0.07, 0.166), mix(fc, SILL_STONE, 0.6)));
+            }
             g.lod(Lod::Near, |g| {
-                face.decal(g, &c.frame, Matte, t, y, FRAME, w + 0.16, h + 0.16, fc);
+                if !deep {
+                    face.decal(g, &c.frame, Matte, t, y, FRAME, w + 0.16, h + 0.16, fc);
+                }
                 if kind == 1 || kind == 3 {
                     face.decal(g, &c.frame, Matte, t, y, MULLION, 0.05, h, fc);
                 }

@@ -139,6 +139,8 @@ pub(crate) fn block(g: &mut Geometry, c: &Ctx, s: Surface, r: &R, y0: f32, y1: f
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y: f32, w: f32, h: f32, warm: bool) {
     face.window_frame(g, c, t, y, w, h, 0.2, c.style.trim_color);
+    // [r20-photo] Set into the wall: reveal (near) and sill (mid).
+    set_in(g, c, face, t, y, w, h, 0.1, c.style.trim_color, mix(c.style.trim_color, SILL_STONE, 0.55));
     if coin(rng, c.lit_chance()) {
         let col = if warm { mul(c.palette.window_warm, rng.random_range(0.6..1.0)) } else { mul(pick(rng, &c.style.window_colors), rng.random_range(0.55..0.95)) };
         face.glaze(g, c, t, y, PANE, w, h, Pane::Lit(col));

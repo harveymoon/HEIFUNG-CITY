@@ -117,6 +117,7 @@ pub(super) fn steel_window(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f3
         super::hk::wall_box(g, c, Stone, face, t, y - h * 0.5 - 0.12, 0.0, Vec3::new(w + 0.3, 0.12, 0.14), pt.trim);
     });
     g.lod(Lod::Near, |g| {
+        face.reveal(g, c, t, y, w, h, 0.08, REVEAL, pt.steel);
         for i in 1..nu {
             let bt = t - w * 0.5 + w * i as f32 / nu as f32;
             face.decal(g, f, Matte, bt, y, BAR, 0.06, h, pt.steel);
@@ -197,6 +198,10 @@ pub(super) fn pitched(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along
         let be = bm + s * (half + eave);
         let n = (d(0.0, s) * rise + Vec3::Y * half).normalize();
         g.part(Panel).quad_facing([p(a0, ye, be), p(a1, ye, be), p(a1, y + rise, bm), p(a0, y + rise, bm)], n, col);
+        // [r20-photo] Fascia and gutter along the eave.
+        if eave > 0.05 {
+            g.lod(Lod::Mid, |g| super::harbour::eave_trim(g, &|a, yy, b| p(a, yy, b), d(0.0, s), a0, a1, be, ye, s, mul(gable, 0.55)));
+        }
     }
     for (a, s) in [(a0, -1.0f32), (a1, 1.0)] {
         g.part(Brick).tri_facing(p(a, y, b0), p(a, y, b1), p(a, y + rise, bm), d(s, 0.0), rgba(gable));
