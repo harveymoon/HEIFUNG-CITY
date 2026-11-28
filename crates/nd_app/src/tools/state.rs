@@ -439,6 +439,16 @@ impl ToolState {
         self.push_resolved(PointClick { at: p, level, snapped: false }, p, level);
     }
 
+    /// [AR1] Backspace: drop the last point, with its level and its click
+    /// (the clicks fell out of step, so `round_corners` took every point as
+    /// put and rounded a corner snapped onto a road: the junction was lost).
+    pub fn pop_point(&mut self) {
+        self.points.pop();
+        let n = self.points.len();
+        self.point_levels.truncate(n);
+        self.point_clicks.truncate(n);
+    }
+
     fn push_resolved(&mut self, click: PointClick, p: SVec2, level: f32) {
         self.sync_clicks();
         self.points.push(p);
@@ -996,6 +1006,23 @@ mod road_use_tests {
         assert_eq!((t.kind, t.road_type()), (RoadKind::Path, "Path"));
         assert_eq!(t.car_only_flag(), None);
         assert_eq!(road_type_of(RoadKind::Street, 2, 2, true), "Custom");
+    }
+
+    /// [AR1] Backspace keeps the clicks in step with the points, so a
+    /// corner snapped onto a road stays put (is not rounded off it).
+    #[test]
+    fn backspace_keeps_a_snapped_corner_unrounded() {
+        let mut t = ToolState::default();
+        assert!(t.pick_type("Street"));
+        t.push_point(SVec2::new(0.0, 0.0), 0.0);
+        t.push_point(SVec2::new(100.0, 0.0), 0.0);
+        t.point_clicks[1].snapped = true;
+        t.push_point(SVec2::new(100.0, 100.0), 0.0);
+        t.push_point(SVec2::new(200.0, 100.0), 0.0);
+        t.pop_point();
+        assert_eq!((t.points.len(), t.point_levels.len(), t.point_clicks.len()), (3, 3, 3));
+        let (pts, _) = t.round_corners(&t.points.clone(), &t.point_levels.clone());
+        assert!(pts.iter().any(|p| p.distance(SVec2::new(100.0, 0.0)) < 0.01), "the snapped corner kept: {pts:?}");
     }
 }
 

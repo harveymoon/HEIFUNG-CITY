@@ -119,6 +119,9 @@ pub use inspector::occupants;
 /// What the UI wants the rest of the app to know about input this frame.
 #[derive(Resource, Default)]
 pub struct UiFlags {
+    /// [AR5] This frame's Esc cleared the Build window's search: it is used
+    /// up (no camera follow, flight, Walk or junction editor ends with it).
+    pub search_esc: bool,
     /// The pointer is over a bar, a window, or a widget egui is dragging:
     /// clicks, the wheel and click-like keys belong to egui, not the map.
     pub pointer_over_ui: bool,
@@ -217,8 +220,14 @@ fn install_fonts(mut contexts: EguiContexts, mut done: Local<bool>) {
 /// holds this frame's pointer position, tested against the areas laid out
 /// in the previous pass: the same-frame answer the tools need, rather than
 /// a flag written at the end of the previous frame's pass.
-pub(crate) fn read_input_flags(mut contexts: EguiContexts, mut flags: ResMut<UiFlags>) {
+pub(crate) fn read_input_flags(mut contexts: EguiContexts, mut flags: ResMut<UiFlags>, mut keys: ResMut<ButtonInput<KeyCode>>) {
     let Ok(ctx) = contexts.ctx_mut() else { return };
+    // [AR5] An Esc that clears the Build search is used up here, before the
+    // camera and the other windows read it.
+    flags.search_esc = build::search_takes_esc(ctx);
+    if flags.search_esc {
+        keys.clear_just_pressed(KeyCode::Escape);
+    }
     let over_bars = ctx.pointer_latest_pos().is_some_and(|p| flags.panel_rects.iter().any(|r| r.contains(p)));
     flags.pointer_over_ui = over_bars || ctx.is_pointer_over_egui() || ctx.egui_wants_pointer_input();
     // [photo] Panes that are not drawn do not hold the pointer: the map's

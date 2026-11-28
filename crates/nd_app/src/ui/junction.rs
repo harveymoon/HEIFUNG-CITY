@@ -294,10 +294,12 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx) {
                 ui.label(egui::RichText::new(msg).color(if *ok { egui::Color32::from_rgb(140, 230, 160) } else { WARN }));
             }
         });
-    if !open || (st.lane_menu.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
+    // [AR5] Not on an Esc that cleared the Build search.
+    let esc = !p.flags.search_esc && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    if !open || (st.lane_menu.is_none() && esc) {
         close = true;
     }
-    if st.lane_menu.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if st.lane_menu.is_some() && esc {
         st.lane_menu = None;
     }
     p.tools.junction_editor = if close { None } else { Some(st) };

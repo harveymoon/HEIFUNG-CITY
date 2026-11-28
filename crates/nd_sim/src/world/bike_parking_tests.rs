@@ -159,6 +159,12 @@ fn bike_parks_go_on_a_lot_hold_bikes_and_cost_upkeep() {
     let id = w.place_on_lot(Placeable::BikePark(BikeParkSize::Large), lot).expect("placed");
     assert!(w.economy.treasury < before, "paid for");
     assert_eq!(w.placed_as(id), Some(Placeable::BikePark(BikeParkSize::Large)));
+    // [QA3-4] No racks while what stood on the lot is still coming down.
+    if w.buildings[id].demolition.is_some() {
+        assert!(w.bike_racks_of(id).is_empty(), "no racks in a building being demolished");
+        w.finish_demolition(id);
+        w.refresh_bike_racks();
+    }
     let racks = w.bike_racks_of(id);
     assert_eq!(racks.len(), 1);
     let r = racks[0];
@@ -232,4 +238,24 @@ fn street_loops_keep_clear_of_footbridge_stairs() {
             assert!(d > 2.4, "clear of the stair: {d}");
         }
     }
+}
+
+#[test]
+fn a_bike_park_site_has_no_racks_until_it_opens() {
+    // [QA3-4] With civic sites on (as in every game), a bike park is a
+    // building site first: no racks until it opens.
+    let mut w = town();
+    w.config.civic_sites = true;
+    let lot = w.lots.iter().filter(|(_, l)| l.land_use == LandUse::Commercial && l.usable() && l.area() > 300.0).map(|(id, _)| id).next().expect("a lot");
+    let id = w.place_on_lot(Placeable::BikePark(BikeParkSize::Small), lot).expect("placed");
+    assert!(w.buildings[id].construction.is_some() || w.buildings[id].demolition.is_some(), "a site");
+    assert!(w.bike_racks_of(id).is_empty(), "no racks on a site");
+    if w.buildings[id].demolition.is_some() {
+        w.finish_demolition(id);
+    }
+    if w.buildings[id].construction.is_some() {
+        w.finish_construction(id);
+    }
+    w.refresh_bike_racks();
+    assert_eq!(w.bike_racks_of(id).len(), 1, "racks once open");
 }
