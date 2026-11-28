@@ -1353,6 +1353,11 @@ mod tests {
         assert!(w.air.has_rooftop(home) && w.air.has_rooftop(office), "dear towers full of the rich grow pads");
         vertiport(&mut w, 0.0, Tier::Mid);
         let rich = resident(&mut w, home, 260.0);
+        // [r19-airfix] The rider commutes (`plan` sends them with
+        // `Purpose::Work`), so they hold a job at the far tower: since
+        // r19-follow RF14 someone arriving for work with no job (laid off on
+        // the way) starts no shift and stays out in the street.
+        w.citizens[rich].work = Some(office);
         (w, rich, home, office)
     }
 
