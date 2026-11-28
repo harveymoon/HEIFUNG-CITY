@@ -76,7 +76,7 @@ fn one_way_roads_show_their_direction_and_ramps_get_a_gore() {
     net.rebuild(&roads);
     let lv = LandValue::new(400.0, 50.0);
     let pal = Palette::default();
-    let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 3, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[] });
+    let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 3, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[] });
     for (_, m) in g.iter() {
         assert!(m.positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
     }
@@ -101,7 +101,7 @@ fn motorway_barriers_never_stand_on_another_motorways_lanes() {
     net.rebuild(&roads);
     let lv = LandValue::new(400.0, 50.0);
     let pal = Palette::default();
-    let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 3, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[] });
+    let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 3, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[] });
     let lanes = |p: Vec2| {
         roads.alive_segments().any(|(sid, s)| {
             let (a, b) = roads.segment_points(sid);
@@ -121,7 +121,7 @@ fn streets_are_finite_low_and_deterministic() {
     let (roads, net) = network();
     let lv = LandValue::new(400.0, 50.0);
     let pal = Palette::default();
-    let inp = StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[] };
+    let inp = StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[] };
     let a = generate_street(&inp);
     assert!(a.triangle_count() > 1000, "{} triangles is not a street network", a.triangle_count());
     for (s, m) in a.iter() {
@@ -171,7 +171,7 @@ fn a_roundabout_leaves_its_middle_open_and_has_no_signals() {
         }
         let mut net = LaneNetwork::default();
         net.rebuild(&roads);
-        let geo = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 9, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[] });
+        let geo = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 9, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[] });
         for (s, m) in geo.iter() {
             assert!(m.positions.iter().all(|p| p.iter().all(|v| v.is_finite()) && p[1] < 20.0), "{s:?}");
         }
@@ -197,7 +197,7 @@ fn no_street_trees_on_a_raised_road() {
             *v = 0.9;
         }
         let pal = Palette::default();
-        let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[] });
+        let g = generate_street(&StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[] });
         g.get(Foliage).positions.len()
     };
     assert!(foliage(0.0) > 0, "a dear avenue on the ground has trees");
@@ -218,4 +218,41 @@ fn a_ring_apron_follows_the_ring_round_a_hillside() {
     assert!((super::draw::ring_height_at(&nodes, -PI * 0.25) - 7.5).abs() < 1e-3);
     assert_eq!(super::draw::ring_height_at(&[(1.0, 4.0)], 3.0), 4.0);
     assert_eq!(super::draw::ring_height_at(&[], 3.0), 0.0);
+}
+
+/// [r19-feat3] (QA3-5) Street furniture keeps clear of the bike racks it is
+/// told about: a strip along one pavement holds no tree, lamp, bin, bench
+/// or kiosk, and without it the same stretch has some.
+#[test]
+fn street_furniture_keeps_clear_of_bike_racks() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 1, 1);
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    let mut lv = LandValue::new(400.0, 50.0);
+    for v in &mut lv.values {
+        *v = 0.6;
+    }
+    let pal = Palette::default();
+    let hw = roads.alive_segments().next().map(|(_, s)| s.half_width()).unwrap_or(4.0);
+    // Both pavements, x -80..80: one strip a side.
+    let strips: Vec<KeepClear> = [-1.0f32, 1.0].iter().map(|side| {
+        let y = side * (hw + SIDEWALK * 0.5);
+        KeepClear { a: Vec2::new(-80.0, y), b: Vec2::new(80.0, y), r: SIDEWALK * 0.5 }
+    }).collect();
+    // A mid-block zebra's beacon posts mark the crossing: they stay.
+    let zebras: Vec<f32> = nd_sim::walk::midblock_crossings(&roads).into_iter().map(|(sid, t)| { let (a, b) = roads.segment_points(sid); a.lerp(b, t).x }).collect();
+    let furniture_in = |g: &Geometry| -> usize {
+        g.iter().map(|(_, m)| m.positions.iter().filter(|p| p[1] > 0.6 && p[0].abs() < 79.0 && zebras.iter().all(|z| (p[0] - z).abs() > 4.0) && (p[2].abs() - (hw + SIDEWALK * 0.5)).abs() < SIDEWALK * 0.5 - 0.1).count()).sum()
+    };
+    let base = StreetInput { roads: &roads, net: &net, land_value: &lv, palette: &pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[] };
+    let without = generate_street(&base);
+    assert!(furniture_in(&without) > 50, "the stretch has furniture to move: {}", furniture_in(&without));
+    let with = generate_street(&StreetInput { keep_clear: &strips, ..base });
+    assert_eq!(furniture_in(&with), 0, "furniture left on the racks");
+    // Outside the strips the street still has its lamps.
+    assert!(!with.lamps.is_empty());
+    // A strip's gap: inside negative, outside the distance to its edge.
+    assert!(strips[0].gap(strips[0].a) < 0.0);
+    assert!((strips[1].gap(Vec2::new(0.0, strips[1].a.y + strips[1].r + 2.0)) - 2.0).abs() < 1e-4);
 }
