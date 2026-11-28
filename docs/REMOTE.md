@@ -1950,7 +1950,10 @@ vacant_lots_with_high_demand, high_unemployment, treasury_losing_money, parking_
 scarce_resources, fires_burning, no_police_coverage, no_fire_coverage, no_health_coverage,
 no_school_coverage (residential buildings outside a service's road reach, once there are 10+),
 slow_emergency_response (average over 45 minutes from call to arrival), no_dispatcher (calls go to
-the regional line), emergency_units_saturated (every police car, engine or ambulance was out on
+the regional line; [r19-fix7] raised only once the city has a crewed station), out_of_town_emergency_fees
+([r19-fix7] one per kind: "N ambulance calls answered by the next town today cost $X: build or staff a clinic or
+hospital"; the fee is full with no crewed station of the kind, a third for mutual aid, capped per kind per day at three
+full calls), emergency_units_saturated (every police car, engine or ambulance was out on
 calls for an hour or more today; the message names the bottleneck, e.g. "all 2 police cars busy for
 3.0 h today (up to 4 calls waiting at once, 1 unanswered calls today because every unit was out):
 build another police station or upgrade the tier", or that only some vehicles have a crew),
