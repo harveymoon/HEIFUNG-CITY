@@ -36,6 +36,9 @@ const PED_EMERGENCY_BRAKE: f32 = 8.0;
 pub const CONFLICT_SPEED: f32 = 3.0;
 /// How far ahead (metres) a driver looks for someone on a crossing.
 const PED_LOOKAHEAD: f32 = 60.0;
+/// [r19-crash] Most lanes a driver looks ahead (and a walker looks back)
+/// for that: short pieces of street are many lanes to `PED_LOOKAHEAD`.
+const FEEDER_DEPTH: usize = 16;
 /// [services] Walkers hear and see lights and sirens this far up the road
 /// (along the lanes leading to the crossing) and keep the crossing clear.
 pub const SIREN_WARNING: f32 = 90.0;
@@ -166,7 +169,11 @@ impl Traffic {
                 best = Some(best.map_or(g, |b: f32| b.min(g)));
             }
         };
-        for k in car.idx..(car.idx + 3).min(car.route.len()) {
+        // [r19-crash] Out to `PED_LOOKAHEAD` metres along the route, however
+        // many lanes that is: three lanes of a street drawn in short pieces
+        // was 10-25 m, and drivers saw a walker on the zebra too late to stop
+        // (most of the people hit in Harvey's 9.5k city).
+        for k in car.idx..(car.idx + FEEDER_DEPTH).min(car.route.len()) {
             let l = car.route[k];
             if k > car.idx && self.net.lanes[car.route[k - 1] as usize].is_beside(l) {
                 break;
@@ -255,8 +262,9 @@ impl Traffic {
     }
 
     /// Seconds before the first moving vehicle reaches the stretch
-    /// `[s, s + depth]` of `lane`, looking back up to two lanes along the
-    /// routes that lead onto it; 0 when one is on it. Standing vehicles
+    /// `[s, s + depth]` of `lane`, looking back along the routes that lead
+    /// onto it (`PED_LOOKAHEAD * 1.5` metres, up to `FEEDER_DEPTH` lanes);
+    /// 0 when one is on it. Standing vehicles
     /// (at a red, giving way) do not count. Lights and sirens count as four
     /// times nearer: walkers keep out of their way.
     pub fn time_to_crossing(&self, lane: LaneId, s: f32, depth: f32) -> f32 {
@@ -278,31 +286,35 @@ impl Traffic {
             let t = if c.s >= s - 0.3 { 0.0 } else { (s - c.s) / c.v };
             best = best.min(t * siren(c));
         }
-        // Feeders: cars whose route runs onto this lane next (or the one after).
-        for &p in &l.prev {
+        // Feeders: cars whose route runs onto this lane from up to
+        // `FEEDER_DEPTH` lanes back, out to `PED_LOOKAHEAD * 1.5` metres.
+        // [r19-crash] By distance, not by lanes: it looked two lanes back,
+        // and a street drawn in short pieces (8.9 m, 3.4 m lanes at Harvey's
+        // zebras) hid a car 20 m off at 13 m/s, so walkers stepped out in
+        // front of it with a "clear" road.
+        let reach = PED_LOOKAHEAD * 1.5;
+        // (upstream lane, the lane after it on the way, metres from the
+        // upstream lane's start to the crossing, lanes back)
+        let mut stack: Vec<(LaneId, LaneId, f32, usize)> = l.prev.iter().map(|&p| (p, lane, self.net.lanes[p as usize].length + s, 1)).collect();
+        let mut seen: Vec<LaneId> = vec![lane];
+        while let Some((p, after, to_crossing, back)) = stack.pop() {
+            if seen.contains(&p) {
+                continue;
+            }
+            seen.push(p);
             let pl = &self.net.lanes[p as usize];
             for &cid in &pl.cars {
                 let Some(c) = self.cars.get(cid) else { continue };
-                if c.v < min_v || c.route.get(c.idx + 1) != Some(&lane) {
+                if c.v < min_v || c.route.get(c.idx + 1) != Some(&after) || c.route.get(c.idx + back) != Some(&lane) {
                     continue;
                 }
-                best = best.min((pl.length - c.s + s) / c.v * siren(c));
-            }
-            if pl.length > PED_LOOKAHEAD {
-                continue;
-            }
-            for &pp in &pl.prev {
-                let ppl = &self.net.lanes[pp as usize];
-                for &cid in &ppl.cars {
-                    let Some(c) = self.cars.get(cid) else { continue };
-                    if c.v < min_v || c.route.get(c.idx + 1) != Some(&p) || c.route.get(c.idx + 2) != Some(&lane) {
-                        continue;
-                    }
-                    let d = ppl.length - c.s + pl.length + s;
-                    if d < PED_LOOKAHEAD * 1.5 {
-                        best = best.min(d / c.v * siren(c));
-                    }
+                let d = to_crossing - c.s;
+                if back == 1 || d < reach {
+                    best = best.min(d / c.v * siren(c));
                 }
+            }
+            if back < FEEDER_DEPTH && to_crossing < reach && (back > 1 || pl.length <= PED_LOOKAHEAD) {
+                stack.extend(pl.prev.iter().map(|&q| (q, p, self.net.lanes[q as usize].length + to_crossing, back + 1)));
             }
         }
         best
@@ -388,6 +400,48 @@ mod tests {
             gone |= !t.step(1.0, 4).is_empty() || t.cars[car].s > hold + 5.0;
         }
         assert!(gone, "drives on once the crossing is clear");
+    }
+
+    /// [r19-crash] A street drawn in short pieces (a curve, a hill: 9 m
+    /// lanes) is many lanes to the zebra. The driver looked three lanes
+    /// ahead and the walker two lanes back, so a car 20-40 m off at city
+    /// speed was unseen by both: the walker stepped out, the driver saw them
+    /// too late to stop, and most people hit in Harvey's city were hit so.
+    #[test]
+    fn on_a_street_of_short_pieces_walker_and_driver_see_each_other_in_time() {
+        let mut roads = RoadNetwork::default();
+        let pts: Vec<Vec2> = (0..=60).map(|i| Vec2::new(-300.0 + 10.0 * i as f32, 0.0)).collect();
+        roads.add_polyline(&pts, 1, 1);
+        let mut t = Traffic::default();
+        t.rebuild(&roads);
+        let w = LANE_WIDTH;
+        let car = send(&mut t, &roads, Vec2::new(-290.0, 0.5 * w), Vec2::new(290.0, 0.5 * w));
+        t.cars[car].drive.profile = DriverProfile::professional(0.3);
+        let at = Vec2::new(4.0, 0.5 * w);
+        let zebra = t.cars[car].route.iter().copied().find(|&l| t.net.lanes[l as usize].project(at).1 < 1.0).expect("a lane over the zebra");
+        let hold = t.net.lanes[zebra as usize].project(at).0;
+        assert!(t.net.lanes[zebra as usize].length < 12.0, "short pieces");
+        // Up to speed, 40 m short of the zebra.
+        for _ in 0..400 {
+            t.step(0.5, 1);
+            if t.cars[car].pos.x > at.x - 40.0 {
+                break;
+            }
+        }
+        let v = t.cars[car].v;
+        assert!(v > 9.0 && t.cars[car].pos.x < at.x - 30.0, "coming at speed: v {v} x {}", t.cars[car].pos.x);
+        // The walker at the kerb sees it coming, about 3-4 s off.
+        let gap = t.time_to_crossing(zebra, hold, 3.0);
+        assert!(gap < 5.0, "the walker sees the car: {gap}");
+        // Someone on the zebra anyway: the driver stops short of them.
+        let holds: BTreeMap<LaneId, Vec<Hold>> = [(zebra, vec![Hold { s: hold, depth: 3.0, crossing: 3 }])].into_iter().collect();
+        for _ in 0..40 {
+            t.set_pedestrians(holds.clone(), Vec::new());
+            t.step(0.5, 1);
+        }
+        assert!(t.peds.conflicts.is_empty(), "nobody run over: {:?}", t.peds.conflicts);
+        let c = &t.cars[car];
+        assert!(c.v < 0.1 && c.pos.x < at.x, "stopped short: x {} v {}", c.pos.x, c.v);
     }
 
     #[test]
