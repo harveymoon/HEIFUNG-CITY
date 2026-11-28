@@ -577,6 +577,9 @@ pub fn tunnel_works(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: 
         let sid = nd_sim::roads::SegmentId(k as u32);
         roads.segment(sid).alive.then(|| nd_sim::landscape::earthwork_hold(&world.landscape, roads, &world.road_z, &world.road_inner, sid)).flatten()
     }).collect();
+    // [r19-hillground] The drawn ground, for the benches' walls (made once
+    // a bench needs it).
+    let mut drawn: Option<crate::lot_ground::TerrainProbe> = None;
     for (sid, seg) in roads.alive_segments() {
         let (a, b) = roads.segment_points(sid);
         let (za, zb) = (z_of(seg.a), z_of(seg.b));
@@ -698,6 +701,13 @@ pub fn tunnel_works(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: 
                         // a narrow coping; the ground mesh is cut out to its
                         // face (`holes::bench_holes`).
                         let (t0, t1) = (g0.min(natural(q0)).clamp(r0, r0 + cap) + 0.35, g1.min(natural(q1)).clamp(r1, r1 + cap) + 0.35);
+                        // [r19-hillground] (PF8) Never under the drawn
+                        // ground at the cut's edge: the 8 m mesh there can
+                        // stand over the capped wall (a hill cut back past
+                        // `BENCH_WALL_MAX`), and over the coping one saw
+                        // into the hill (the see-through mountain).
+                        let drawn = drawn.get_or_insert_with(|| crate::lot_ground::TerrainProbe::new(world));
+                        let (t0, t1) = (t0.max(drawn.height(q0) + 0.15), t1.max(drawn.height(q1) + 0.15));
                         let (c0, c1) = (q0 + out2 * 0.45, q1 + out2 * 0.45);
                         m.quad_facing([Vec3::new(q0.x, r0 - 0.5, q0.y), Vec3::new(q1.x, r1 - 0.5, q1.y), Vec3::new(q1.x, t1, q1.y), Vec3::new(q0.x, t0, q0.y)], -out, wall);
                         m.quad_facing([Vec3::new(q0.x, t0, q0.y), Vec3::new(q1.x, t1, q1.y), Vec3::new(c1.x, t1, c1.y), Vec3::new(c0.x, t0, c0.y)], Vec3::Y, coping);
@@ -770,8 +780,20 @@ pub fn bench_verges(world: &World, g: &mut Geometry, concrete: [f32; 3]) {
     use nd_sim::landscape::Hold;
     let roads = &world.roads;
     let col = rgba(mul(concrete, 0.7));
+    // [r19-hillground] The skirts closing the hole's edge: the walls' face.
+    let skirt = rgba(mul(concrete, 0.75));
+    let mut probe: Option<crate::lot_ground::TerrainProbe> = None;
+    let mut benches: Option<crate::holes::HoleSet> = None;
+    let mut pits: Option<Vec<nd_sim::LotId>> = None;
+    let mut cut: std::collections::HashMap<nd_sim::LotId, bool> = std::collections::HashMap::new();
+    let bench: Vec<bool> = (0..roads.segments.len())
+        .map(|k| {
+            let sid = nd_sim::roads::SegmentId(k as u32);
+            roads.segment(sid).alive && nd_sim::landscape::earthwork_hold(&world.landscape, roads, &world.road_z, &world.road_inner, sid) == Some(Hold::Bench)
+        })
+        .collect();
     for (sid, seg) in roads.alive_segments() {
-        if nd_sim::landscape::earthwork_hold(&world.landscape, roads, &world.road_z, &world.road_inner, sid) != Some(Hold::Bench) {
+        if !bench[sid.0 as usize] {
             continue;
         }
         let (a, b) = roads.segment_points(sid);
@@ -797,15 +819,89 @@ pub fn bench_verges(world: &World, g: &mut Geometry, concrete: [f32; 3]) {
                 m.quad_facing([v(p0 + o * from, r0), v(p1 + o * from, r1), v(p1 + o * face, r1), v(p0 + o * face, r0)], Vec3::Y, col);
             }
         }
+        // [r19-hillground] (W2, PF8) The hole's edge closed down (or up) to
+        // the drawn ground, wherever a wall does not: the 8 m ground mesh
+        // cut at the wall's face stands metres off the verge there (where
+        // the land under the walls' sample points did not call for a wall,
+        // a wall piece was left out at a bend or junction, or a fill's
+        // parapet stops at the verge), and the verge showed as a pale
+        // sheet hanging over the slope with the sky or the hill's inside
+        // seen through the gap under it.
+        let probe = probe.get_or_insert_with(|| crate::lot_ground::TerrainProbe::new(world));
+        let benches = benches.get_or_insert_with(|| crate::holes::HoleSet::new(crate::holes::bench_holes(world)));
+        let pits = pits.get_or_insert_with(|| crate::holes::holed_lots(world));
+        let mut edges: Vec<(Vec2, Vec2, f32, f32, Vec2)> = Vec::new();
+        for k in 0..steps {
+            let (t0, t1) = (k as f32 / steps as f32, (k + 1) as f32 / steps as f32);
+            let (p0, p1) = (a.lerp(b, t0) - dir * if k == 0 { 0.3 } else { 0.0 }, a.lerp(b, t1) + dir * if k + 1 == steps { 0.3 } else { 0.0 });
+            let (r0, r1) = (world.road_height(sid, t0), world.road_height(sid, t1));
+            // In quarters (half a metre or less), so one left out where
+            // the ground beyond is another's leaves little open.
+            for sgn in [-1.0f32, 1.0] {
+                let o = side * sgn;
+                for h in 0..4 {
+                    let (u0, u1) = (h as f32 / 4.0, (h + 1) as f32 / 4.0);
+                    edges.push((p0.lerp(p1, u0) + o * face, p0.lerp(p1, u1) + o * face, r0 + (r1 - r0) * u0, r0 + (r1 - r0) * u1, o));
+                }
+            }
+        }
+        // Across each end, 0.3 m past it, in pieces of half a metre or less.
+        let across = (4.0 * face).ceil().max(1.0) as usize;
+        for (end, out, r) in [(a - dir * 0.3, -dir, world.road_height(sid, 0.0)), (b + dir * 0.3, dir, world.road_height(sid, 1.0))] {
+            for k in 0..across {
+                let (s0, s1) = (-face + 2.0 * face * k as f32 / across as f32, -face + 2.0 * face * (k + 1) as f32 / across as f32);
+                edges.push((end + side * s0, end + side * s1, r, r, out));
+            }
+        }
+        for (e0, e1, r0, r1, out) in edges {
+            // Not where the ground beyond is another bench's cut (its verge
+            // carries on), a lot's (its own floor and sides are drawn) or
+            // another way's.
+            let beyond = |p: Vec2| p + out * 0.1;
+            // (Another bench's band is not its way: the next piece round a
+            // bend reaches past this one's face, and its cut is checked.)
+            if [e0, e1].iter().any(|&p| benches.contains(beyond(p)) || cut_lot(world, probe, pits, &mut cut, beyond(p)) || on_other_way_but(roads, sid, &bench, beyond(p))) {
+                continue;
+            }
+            let (m0, m1) = (probe.height(e0), probe.height(e1));
+            if (m0 - r0).abs() <= 0.1 && (m1 - r1).abs() <= 0.1 {
+                continue;
+            }
+            // Just behind the face, so a wall standing there hides it; both
+            // sides, seen from the way and from the slope.
+            let (f0, f1) = (e0 + out * 0.03, e1 + out * 0.03);
+            let (lo0, hi0) = (r0.min(m0) - 0.3, (r0 + 0.03).max(m0 + 0.05));
+            let (lo1, hi1) = (r1.min(m1) - 0.3, (r1 + 0.03).max(m1 + 0.05));
+            let q = [Vec3::new(f0.x, lo0, f0.y), Vec3::new(f1.x, lo1, f1.y), Vec3::new(f1.x, hi1, f1.y), Vec3::new(f0.x, hi0, f0.y)];
+            let o3 = Vec3::new(out.x, 0.0, out.y);
+            m.quad_facing(q, -o3, skirt);
+            m.quad_facing(q, o3, skirt);
+        }
     }
+}
+
+/// [r19-hillground] Is `p` on a lot cut out of the ground mesh (it draws its
+/// own floor and sides: `lot_ground::cut_lots`), or a strip mine's pit?
+/// `cut` remembers each lot's answer.
+fn cut_lot(world: &World, probe: &crate::lot_ground::TerrainProbe, pits: &[nd_sim::LotId], cut: &mut std::collections::HashMap<nd_sim::LotId, bool>, p: Vec2) -> bool {
+    let Some(id) = world.parcels.at(p).and_then(|i| world.parcels.parcels.get(i)).and_then(|q| q.lot) else { return false };
+    if world.lots.get(id).is_none_or(|l| !nd_sim::geom::point_in_polygon(p, &l.polygon)) {
+        return false;
+    }
+    *cut.entry(id).or_insert_with(|| pits.contains(&id) || crate::lot_ground::lot_cut_with(world, probe, id))
 }
 
 /// [sweep-visual] Does `p` stand on a way other than `sid` (its lanes, its
 /// pavements, a little margin): no cutting wall goes there.
 fn on_other_way(roads: &nd_sim::roads::RoadNetwork, sid: nd_sim::roads::SegmentId, p: Vec2) -> bool {
+    on_other_way_but(roads, sid, &[], p)
+}
+
+/// [`on_other_way`], the ways flagged in `skip` (by segment index) left out.
+fn on_other_way_but(roads: &nd_sim::roads::RoadNetwork, sid: nd_sim::roads::SegmentId, skip: &[bool], p: Vec2) -> bool {
     roads.segments_in_box(p - Vec2::splat(25.0), p + Vec2::splat(25.0)).any(|o| {
         let os = roads.segment(o);
-        if o == sid || !os.alive || os.tunnel {
+        if o == sid || !os.alive || os.tunnel || skip.get(o.0 as usize).copied().unwrap_or(false) {
             return false;
         }
         let (oa, ob) = roads.segment_points(o);
@@ -1457,5 +1553,138 @@ mod street_viaduct_tests {
                 assert!(on.distance(q) > road_hw - 0.3, "a rail at {q:?} stands {:.2} m from a leg's centreline (carriageway half {road_hw:.2})", on.distance(q));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod hillground_tests {
+    use super::*;
+    use glam::Vec3;
+    use nd_sim::landscape::Hold;
+    use nd_sim::roads::RoadKind;
+    use nd_sim::{Gesture, WorldConfig};
+
+    fn dist_to_tri(p: Vec3, t: &[Vec3; 3]) -> f32 {
+        // Distance to the triangle's plane if `p` projects inside it, else
+        // to its nearest edge.
+        let (a, b, c) = (t[0], t[1], t[2]);
+        let n = (b - a).cross(c - a);
+        let len = n.length();
+        if len < 1e-6 {
+            return f32::MAX;
+        }
+        let n = n / len;
+        let d = (p - a).dot(n);
+        let q = p - n * d;
+        let inside = [(a, b), (b, c), (c, a)].iter().all(|&(u, v)| (v - u).cross(q - u).dot(n) >= -1e-4);
+        if inside {
+            return d.abs();
+        }
+        [(a, b), (b, c), (c, a)]
+            .iter()
+            .map(|&(u, v)| {
+                let e = v - u;
+                let s = ((p - u).dot(e) / e.length_squared().max(1e-9)).clamp(0.0, 1.0);
+                (u + e * s).distance(p)
+            })
+            .fold(f32::MAX, f32::min)
+    }
+
+    /// [r19-hillground] (W2, PF8) Wherever the ground mesh is cut out for a
+    /// way in a bench on a hillside, the gap between the way's verge and
+    /// the cut edge of the drawn ground is closed by a wall or a skirt:
+    /// nowhere along the cut can one see under the ground. The verges stood
+    /// as pale sheets over the slope (W2) and capped walls left the hill
+    /// open over their coping (PF8).
+    #[test]
+    fn a_benchs_cut_in_the_ground_is_closed_all_round() {
+        let mut w = World::new(WorldConfig { landscape: nd_sim::landscape::LandscapeParams { relief: 1.0, ..nd_sim::landscape::LandscapeParams::default() }, ..WorldConfig::default() });
+        w.economy.treasury = 1.0e9;
+        // Across the hills every way, so somewhere they climb across a slope.
+        let ways = [
+            (Vec2::new(-650.0, 300.0), Vec2::new(650.0, 420.0), RoadKind::Street),
+            (Vec2::new(-650.0, -380.0), Vec2::new(650.0, -260.0), RoadKind::Path),
+            (Vec2::new(-420.0, -650.0), Vec2::new(-300.0, 650.0), RoadKind::Street),
+            (Vec2::new(380.0, -650.0), Vec2::new(500.0, 650.0), RoadKind::Path),
+        ];
+        for (a, b, kind) in ways {
+            let lanes = if kind == RoadKind::Path { 0 } else { 1 };
+            let pts: Vec<Vec2> = (0..=6).map(|k| a.lerp(b, k as f32 / 6.0) + Vec2::new(0.0, if k % 2 == 1 { 40.0 } else { 0.0 })).collect();
+            w.add_gesture(Gesture::Road { points: pts, lanes_fwd: lanes, lanes_bwd: lanes, curved: false, kind, elevation: Vec::new(), car_only: None });
+        }
+        w.implement();
+        let c = [0.6; 3];
+        let mut g = Geometry::default();
+        tunnel_works(&w, &mut g, c, c);
+        bench_verges(&w, &mut g, c);
+        let tris: Vec<[Vec3; 3]> = g.iter().flat_map(|(_, m)| m.indices.chunks_exact(3).map(|t| [0, 1, 2].map(|k| Vec3::from(m.positions[t[k] as usize]))).collect::<Vec<_>>()).collect();
+        let mut bins: std::collections::HashMap<(i32, i32), Vec<usize>> = std::collections::HashMap::new();
+        for (k, t) in tris.iter().enumerate() {
+            let (lo, hi) = (t[0].min(t[1]).min(t[2]) - Vec3::splat(0.3), t[0].max(t[1]).max(t[2]) + Vec3::splat(0.3));
+            for j in (lo.z / 4.0).floor() as i32..=(hi.z / 4.0).floor() as i32 {
+                for i in (lo.x / 4.0).floor() as i32..=(hi.x / 4.0).floor() as i32 {
+                    bins.entry((i, j)).or_default().push(k);
+                }
+            }
+        }
+        let covered = |q: Vec3| bins.get(&((q.x / 4.0).floor() as i32, (q.z / 4.0).floor() as i32)).is_some_and(|v| v.iter().any(|&k| dist_to_tri(q, &tris[k]) < 0.2));
+        let probe = crate::lot_ground::TerrainProbe::new(&w);
+        let benches = crate::holes::HoleSet::new(crate::holes::bench_holes(&w));
+        let shore = crate::holes::HoleSet::new(crate::water_edge::water_holes(&w));
+        let lots = crate::holes::HoleSet::new(crate::lot_ground::lot_holes(&w));
+        let roads = &w.roads;
+        let bench: Vec<bool> = (0..roads.segments.len())
+            .map(|k| {
+                let sid = nd_sim::roads::SegmentId(k as u32);
+                roads.segment(sid).alive && nd_sim::landscape::earthwork_hold(&w.landscape, roads, &w.road_z, &w.road_inner, sid) == Some(Hold::Bench)
+            })
+            .collect();
+        let (mut seen, mut gapped, mut open) = (0, 0, Vec::new());
+        for (sid, seg) in roads.alive_segments() {
+            if nd_sim::landscape::earthwork_hold(&w.landscape, roads, &w.road_z, &w.road_inner, sid) != Some(Hold::Bench) {
+                continue;
+            }
+            seen += 1;
+            let (a, b) = roads.segment_points(sid);
+            let len = a.distance(b);
+            let d = (b - a) / len;
+            let side = Vec2::new(-d.y, d.x);
+            let (face, _) = nd_sim::landscape::held_band(seg, Hold::Bench);
+            let n = (len / 0.5).ceil() as usize;
+            for k in 0..=n {
+                let t = k as f32 / n as f32;
+                let r = w.road_height(sid, t);
+                for sgn in [-1.0f32, 1.0] {
+                    let o = side * sgn;
+                    let p = a.lerp(b, t) + o * face;
+                    // Within a metre of ground beyond that is another's.
+                    let left_out = (-2..=2).any(|s| {
+                        let q = p + d * (s as f32 * 0.5) + o * 0.1;
+                        benches.contains(q) || shore.contains(q) || lots.contains(q) || on_other_way_but(roads, sid, &bench, q)
+                    });
+                    if left_out {
+                        continue;
+                    }
+                    let m = probe.height(p);
+                    if (m - r).abs() <= 0.15 {
+                        continue;
+                    }
+                    gapped += 1;
+                    let (lo, hi) = (r.min(m), r.max(m));
+                    let mut y = lo + 0.1;
+                    while y < hi - 0.1 {
+                        let q = Vec3::new(p.x, y, p.y);
+                        if !covered(q) {
+                            open.push((p, y, m - r));
+                            break;
+                        }
+                        y += 0.25;
+                    }
+                }
+            }
+        }
+        assert!(seen > 0, "no way lies in a bench: the test needs a hillside");
+        assert!(gapped > 0, "no cut edge stands off the drawn ground: the test checks nothing");
+        assert!(open.is_empty(), "{} of {gapped} cut-edge points open under the ground, e.g. {:?}", open.len(), &open[..open.len().min(5)]);
     }
 }
