@@ -44,6 +44,13 @@ fn readings(w: &World) {
         }
     }
     println!("FL13 cabs on the road {cabs}: driven by a named citizen {named}, by nobody known {contract}");
+    for co in w.taxi_companies() {
+        let b = &w.buildings[co];
+        let drivers: Vec<_> = b.workers.iter().filter_map(|c| w.citizens.get(*c)).filter(|c| c.role == Some(nd_sim::roles::Role::CabDriver)).collect();
+        let working = drivers.iter().filter(|c| matches!(c.activity, nd_sim::Activity::Working)).count();
+        let inside = drivers.iter().filter(|c| matches!(c.activity, nd_sim::Activity::Working) && c.inside == Some(co)).count();
+        println!("FL13 company {}: jobs {} workers {} cab drivers {} working {} inside {} cabs {}", b.name, b.jobs, b.workers.len(), drivers.len(), working, inside, w.taxis.fleet_size(co));
+    }
     // FL14b / FL15: homes by how far they climb from the street.
     let mut by: std::collections::BTreeMap<(&str, u8), (u32, u32)> = Default::default();
     let mut path_sites = 0;
@@ -75,15 +82,19 @@ fn readings(w: &World) {
         println!("FL14b {band:<10} {:<4} households {n:>5} people {p:>6}", ["low", "mid", "high"][*t as usize]);
     }
     println!("FL15 homes on a footpath (no road to the door) {path_homes}, of them sites {path_sites}");
-    for name in ["Cinder Terrace", "Umbra Block"] {
+    let mut hs: Vec<f32> = w.lots.values().map(|l| w.ground_height(l.center)).collect();
+    hs.sort_by(|a, b| a.total_cmp(b));
+    let median = hs.get(hs.len() / 2).copied().unwrap_or(0.0);
+    for name in ["Cinder Terrace", "Umbra Block", "Aurora Block"] {
         if let Some((id, b)) = w.buildings.iter().find(|(_, b)| b.name == name) {
             let l = w.building_lot(id);
-            println!("FL14b/15 {name}: tier {:?} car_access {:?} climb {:.1} m lv {:.2} households {}", b.tier, l.map(|l| l.car_access()), w.home_climb(id), l.map_or(0.0, |l| w.land_value.at(l.center)), b.households.len());
+            let (lo, hi) = l.map_or((0.0, 0.0), |l| l.polygon.iter().map(|p| w.ground_height(*p)).fold((f32::MAX, f32::MIN), |(a, b), h| (a.min(h), b.max(h))));
+            println!("FL14b/15 {name}: tier {:?} car_access {:?} climb {:.1} m lv {:.2} households {} ground {:.1} (median {:.1}) lot fall {:.1} m car_point h {:.1}", b.tier, l.map(|l| l.car_access()), w.home_climb(id), l.map_or(0.0, |l| w.land_value.at(l.center)), b.households.len(), l.map_or(0.0, |l| w.ground_height(l.center)), median, hi - lo, l.map_or(0.0, |l| w.ground_height(l.car_point)));
         }
     }
     // FL21: lorries home in their yard (gone) vs in sight.
     let parked_home = w.traffic.cars.values().filter(|c| c.bay && c.cargo.is_some()).count();
-    println!("FL21 lorries standing in bays now {parked_home}");
+    println!("FL21 lorries standing in bays now {parked_home}; truck yards (firm, yard) {:?}; home today {} firms ({} lorries), yesterday {} firms ({} lorries), max {:?}", w.economy.crews.truck_yards.iter().map(|(f, y)| (w.buildings.get(*f).map(|b| b.name.clone()), w.buildings.get(*y).map(|b| b.name.clone()))).collect::<Vec<_>>(), w.economy.crews.home_today.len(), w.economy.crews.home_today.values().map(|n| *n as u32).sum::<u32>(), w.economy.crews.home_yesterday.len(), w.economy.crews.home_yesterday.values().map(|n| *n as u32).sum::<u32>(), w.economy.crews.home_yesterday.iter().max_by_key(|(_, n)| **n).map(|(b, n)| (w.buildings.get(*b).map(|x| x.name.clone()), *n)));
 }
 
 fn main() {

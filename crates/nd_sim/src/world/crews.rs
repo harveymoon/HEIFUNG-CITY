@@ -79,13 +79,18 @@ pub struct Crews {
     /// by firm.
     pub home_today: BTreeMap<BuildingId, u16>,
     pub home_yesterday: BTreeMap<BuildingId, u16>,
-    /// Truck yards firms opened for their fleets: the yard and its firm.
+    /// The truck yard each firm parks its fleet at: one it opened, or a
+    /// truck lot near it whose bays it rents (firm -> yard).
     pub truck_yards: BTreeMap<BuildingId, BuildingId>,
 }
 
 /// [r19-flagsS] (FL21) Lorries a firm sends into its own yard in a day
 /// before it opens a truck yard for them nearby.
 pub const TRUCK_YARD_AFTER: u16 = 4;
+/// [r19-flagsS] (FL21) How far from the firm its truck yard may be (an
+/// industrial plot first, else a commercial one): its lorries drive there
+/// instead of home (`drive_lorry_on`).
+pub const TRUCK_YARD_REACH: f32 = 1200.0;
 
 /// A driver for a firm's load.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -322,35 +327,40 @@ impl World {
         c.yesterday = std::mem::take(&mut c.today);
         c.home_yesterday = std::mem::take(&mut c.home_today);
         let buildings = &self.buildings;
-        c.truck_yards.retain(|y, f| buildings.contains_key(*y) && buildings.contains_key(*f));
+        c.truck_yards.retain(|f, y| buildings.contains_key(*y) && buildings.contains_key(*f));
     }
 
     /// [r19-flagsS] (Harvey FL21: "if it has a bunch of trucks why didn't it
     /// buy out the land behind it and make a parking lot, or buy another
-    /// part of town to park its trucks") At midnight the firm that sent the
-    /// most lorries into its own yard today (`TRUCK_YARD_AFTER` or more),
-    /// with no truck lot with room within `FLEET_REACH`, opens a truck yard
-    /// (a fleet lot) on the nearest free industrial plot within reach: its
-    /// lorries park there in sight from then on (`drive_lorry_on` sends
-    /// them to the nearest lot with room before their firm). One a night.
+    /// part of town to park its trucks") At midnight every firm that sent
+    /// `TRUCK_YARD_AFTER` or more lorries into its own yard today rents the
+    /// bays of a truck lot with room within `FLEET_REACH` of it; the one
+    /// that sent the most with no such lot opens a truck yard
+    /// (a fleet lot) on the nearest free industrial plot within
+    /// `TRUCK_YARD_REACH` (else a commercial one): its lorries park there in
+    /// sight from then on (`drive_lorry_on` sends them to it before any
+    /// other lot or their firm). One a night.
     fn open_truck_yards(&mut self) {
         let mut firms: Vec<(u16, BuildingId)> = self.economy.crews.home_today.iter().filter(|(_, n)| **n >= TRUCK_YARD_AFTER).map(|(b, n)| (*n, *b)).collect();
         firms.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         for (n, firm) in firms {
-            if self.economy.crews.truck_yards.values().any(|f| *f == firm) {
+            if self.economy.crews.truck_yards.contains_key(&firm) {
                 continue;
             }
             let Some(at) = self.building_lot(firm).map(|l| l.center) else { continue };
-            if self.fleet_lot_with_room(at, super::industry::FLEET_REACH).is_some() {
+            // A truck lot with room near the firm (its lorries came home
+            // from deliveries too far from it): it rents bays there.
+            if let Some(lot) = self.fleet_lot_with_room(at, super::industry::FLEET_REACH) {
+                self.economy.crews.truck_yards.insert(firm, lot);
                 continue;
             }
             let lot = self
                 .lots
                 .iter()
-                .filter(|(id, l)| l.land_use == LandUse::Industrial && l.building.is_none() && l.usable() && l.car_access() && l.area() >= crate::taxi::YARD_MIN_AREA && l.center.distance(at) <= super::industry::FLEET_REACH && self.lot_free_for(*id, super::SiteRule::STREET))
-                .map(|(id, l)| (l.center.distance(at), id))
-                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
-                .map(|x| x.1);
+                .filter(|(id, l)| matches!(l.land_use, LandUse::Industrial | LandUse::Commercial) && l.building.is_none() && l.usable() && l.car_access() && l.area() >= crate::taxi::YARD_MIN_AREA && l.center.distance(at) <= TRUCK_YARD_REACH && self.lot_free_for(*id, super::SiteRule::STREET))
+                .map(|(id, l)| (l.land_use != LandUse::Industrial, l.center.distance(at), id))
+                .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)))
+                .map(|x| x.2);
             let Some(lot) = lot else { continue };
             let firm_name = self.buildings.get(firm).map_or(String::new(), |b| crate::names::trading_name(&b.name).to_string());
             let Some(yard) = self.build_on_named(lot, Some(BusinessKind::FleetLot), Some(format!("{firm_name} Truck Yard"))) else { continue };
@@ -360,7 +370,7 @@ impl World {
             if let Some(z) = self.buildings.get_mut(yard).and_then(|b| b.business.as_mut()) {
                 z.origin = Some(format!("Opened by {firm_name} for its lorries: {n} of them drove into its own yard in a day, with no truck lot near."));
             }
-            self.economy.crews.truck_yards.insert(yard, firm);
+            self.economy.crews.truck_yards.insert(firm, yard);
             break;
         }
     }
@@ -373,7 +383,7 @@ impl World {
 
     /// [r19-flagsS] (FL21) The truck yard a firm opened for its lorries.
     pub fn truck_yard_of(&self, firm: BuildingId) -> Option<BuildingId> {
-        self.economy.crews.truck_yards.iter().find(|(_, f)| **f == firm).map(|(y, _)| *y)
+        self.economy.crews.truck_yards.get(&firm).copied()
     }
 
     /// [r19-flagsS] (Harvey FL13: "taxis need a business they are working

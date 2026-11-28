@@ -652,8 +652,12 @@ impl World {
         // [r19-port2] (Harvey F15) So does any lorry of a depot's own with
         // a free depot bay there: it parks on the lot, in sight.
         let to_bays = home_ok && self.containers.live && self.bay_depot(home).is_some() && (self.containers.trucks.contains_key(&car_id) || crate::vehicle::chassis_of(model.boxed).is_some() || self.park_free(home));
+        // [r19-flagsS] (Harvey FL21) A firm's own truck yard, with room.
+        let yard = if home_ok { self.truck_yard_of(home).filter(|y| self.fleet_parked(*y) < self.fleet_capacity(*y)) } else { None };
         let dest = if to_bays {
             home
+        } else if let Some(y) = yard {
+            y
         } else {
             self.fleet_lot_with_room(pos, FLEET_REACH)
                 .or_else(|| home_ok.then_some(home))

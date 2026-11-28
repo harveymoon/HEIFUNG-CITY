@@ -105,7 +105,7 @@ fn a_firm_whose_lorries_vanish_home_opens_a_truck_yard() {
     let y = &w.buildings[yard];
     assert_eq!(y.business.as_ref().map(|z| z.kind), Some(BusinessKind::FleetLot));
     assert!(y.name.ends_with("Truck Yard"), "{}", y.name);
-    assert!(w.building_lot(yard).unwrap().center.distance(w.building_lot(firm).unwrap().center) <= super::industry::FLEET_REACH);
+    assert!(w.building_lot(yard).unwrap().center.distance(w.building_lot(firm).unwrap().center) <= super::crews::TRUCK_YARD_REACH);
     // Once.
     w.economy.crews.home_today.insert(firm, 9);
     let before = w.buildings.len();

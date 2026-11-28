@@ -1287,7 +1287,7 @@ impl World {
             // by the city: neither shows in its own books.
             let bill: f32 = b.workers.iter().map(|c| self.pay_bill(*c).0).sum();
             let n = b.workers.len();
-            let staff = format!("{n} staff{}", if n == 1 { "" } else { "'s" });
+            let staff = if n == 1 { "1 worker".to_string() } else { format!("{n} staff") };
             if kind == BusinessKind::Office {
                 format!("Not a front: clients out of town pay its fees, about {bill:.0} a day, and every bit goes straight out as wages to its {staff} (so its own books show 0 in, 0 out).")
             } else {
@@ -1298,7 +1298,8 @@ impl World {
         };
         // [r19-flagsS] (Harvey FL21) Where its lorries park.
         if let Some(y) = self.truck_yard_of(bid).and_then(|y| self.buildings.get(y)) {
-            doing.push_str(&format!(" Its lorries park at {}, the truck yard it opened for them.", y.name));
+            let own = y.business.as_ref().and_then(|z| z.origin.as_deref()).is_some_and(|o| o.starts_with("Opened by "));
+            doing.push_str(&format!(" Its lorries park at {}{}.", y.name, if own { ", the truck yard it opened for them" } else { ", where it rents truck bays" }));
         } else if let Some(n) = self.economy.crews.home_yesterday.get(&bid).filter(|n| **n > 0) {
             doing.push_str(&format!(" {n} of its lorries drove into its own yard yesterday (no truck lot with room nearby); it opens a truck yard once {} a day do.", super::crews::TRUCK_YARD_AFTER));
         }
