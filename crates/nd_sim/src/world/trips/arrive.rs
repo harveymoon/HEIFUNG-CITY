@@ -239,6 +239,10 @@ impl World {
             (Purpose::Work, Some(b)) => {
                 c.activity = Activity::Working;
                 c.inside = Some(b);
+                // [r19-shift] How long getting to work takes, for next time.
+                if c.work == Some(b) {
+                    c.commute.work_minutes = c.commute.last_minutes;
+                }
             }
             (Purpose::Visit(_), Some(b)) => {
                 // Venues charge at the door, and turn away anyone whose

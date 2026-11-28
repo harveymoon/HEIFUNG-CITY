@@ -280,3 +280,36 @@ fn a_station_joined_by_a_path_takes_passengers() {
     assert!(w.stations.contains(&id) && !w.halts.contains(&id), "a station people walk to");
     assert!(w.access_problem(id).is_none() && w.access_note(id).is_some());
 }
+
+#[test]
+fn a_station_on_a_street_pocket_cut_off_from_the_city_is_not_on_the_roads() {
+    // [QA11] (r19-fix5) A pocket of zoned streets joined to nothing: its
+    // lots made it count as "the city" for a station's road and walk
+    // flags, though no builder's truck gets there.
+    let mut w = World::new(WorldConfig { landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::default() });
+    w.economy.treasury = 1_000_000.0;
+    // The city, with its road out of town.
+    let edge = crate::landscape::MAP_EDGE;
+    w.add_road(&[Vec2::new(edge, 200.0), Vec2::new(300.0, 200.0)], 1, 1);
+    w.add_zone(vec![Vec2::new(400.0, 210.0), Vec2::new(700.0, 210.0), Vec2::new(700.0, 280.0), Vec2::new(400.0, 280.0)], LandUse::Residential);
+    // A station in open ground by the trunk, its stub joined to a pocket.
+    let id = w.place_rail_facility(RailFacility::Station, Vec2::new(-600.0, TRUNK_Y + 30.0)).expect("a station needs only its track");
+    let ends = w.stub_ends_of(id);
+    let f = w.facilities.values().find(|f| f.building == Some(id)).unwrap().clone();
+    let start = ends[0] - f.inward() * 100.0;
+    w.add_road(&[ends[0], start], 1, 1);
+    town_from(&mut w, start, -f.inward());
+    assert!(w.lots.values().any(|l| l.center.distance(start) < 400.0 && w.zones.contains_key(l.zone)), "the pocket has zoned lots");
+    let link = w.buildings[id].rail.clone().unwrap();
+    assert!(link.rail_connected && !link.road_connected && !link.walk_connected && !link.works(), "cut off: {link:?}");
+    let seg = w.roads.nearest_street(start).unwrap().0;
+    assert!(!w.builders_reach_street(seg), "no truck gets to the pocket");
+    assert!(w.access_problem(id).is_some_and(|s| s.contains("not connected")), "{:?}", w.access_problem(id));
+    // A road from the pocket to the city: on the roads now.
+    let far = start - f.inward() * 260.0;
+    w.add_road(&[far, Vec2::new(300.0, 200.0)], 1, 1);
+    let link = w.buildings[id].rail.clone().unwrap();
+    assert!(link.road_connected && link.works(), "joined: {link:?}");
+    let seg = w.roads.nearest_street(start).unwrap().0;
+    assert!(w.builders_reach_street(seg));
+}
