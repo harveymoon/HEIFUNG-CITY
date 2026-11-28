@@ -54,8 +54,11 @@ pub fn signed(v: f32) -> String {
 }
 
 /// Money with a unit: "$950", "$12k", "$3.4M", "$1.2B" (the land and
-/// estate lines). Not sign-aware: a negative sum prints as plain dollars.
+/// estate lines). [r19-ui3] A negative sum: "-$2.5M" (was "$-2500000").
 pub fn money(v: f64) -> String {
+    if v < 0.0 {
+        return format!("-{}", money(-v));
+    }
     if v >= 1e9 {
         format!("${:.1}B", v / 1e9)
     } else if v >= 1e6 {
@@ -81,6 +84,15 @@ pub fn dollars(x: f64) -> String {
     match t.strip_prefix('-') {
         Some(rest) => format!("-${rest}"),
         None => format!("${t}"),
+    }
+}
+
+/// [r19-ui3] [`dollars`] with a sign: "+$1,250", "-$40", "$0".
+pub fn signed_dollars(x: f64) -> String {
+    if x.round() > 0.0 {
+        format!("+{}", dollars(x))
+    } else {
+        dollars(x)
     }
 }
 
@@ -292,7 +304,11 @@ mod tests {
         assert_eq!(money(12_300.0), "$12k");
         assert_eq!(money(3.4e6), "$3.4M");
         assert_eq!(money(1.25e9), "$1.2B");
-        assert_eq!(money(-5e6), "$-5000000");
+        assert_eq!(money(-5e6), "-$5.0M", "[r19-ui3] the sign before the unit");
+        assert_eq!(money(-2600.0), "-$3k");
+        assert_eq!(signed_dollars(1250.0), "+$1,250");
+        assert_eq!(signed_dollars(-40.0), "-$40");
+        assert_eq!(signed_dollars(0.2), "$0");
     }
 
     #[test]

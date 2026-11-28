@@ -356,9 +356,13 @@ rain (Temperate, Tropical) or snow (Arctic, Volcanic) round the camera when `clo
   mild day averaging the old 2.5/MWh. Exports earn a fifth of the import price at the hour.
 - The land survey has `wind` and `solar` layers (`overlay {land: "wind"}`).
 
-`window {name: "new_game"}` opens the New Game window, [wizard] step by step: 1 landscape (preset
-list, climate, levers, mini-map), 2 starting town (an empty map or one of the generated cities,
-drawn on the mini-map), 3 the city's name (required), 4 review and Start.
+`window {name: "new_game"}` opens the New Game window, [wizard] step by step: 1 land (preset
+list, climate, levers, mini-map), 2 starting city (an empty map or one of the generated cities,
+drawn on the mini-map, laid on the land from step 1; [r19-ui3] only the Perfect AI City, marked
+"own site", swaps in its own land and hands the player's back when anything else is picked),
+3 the city's name (required), 4 review and Start. [r19-ui3] `step` land / city / name / review
+and `city` empty / grid_plaza / coastal_river / old_town / twin_centres / perfect_city pick as by
+hand (for screenshots).
 
 **Generated cities** (`nd_procgen::citygen`, after Chen et al. 2008, "Interactive Procedural
 Street Modeling", the method ProbableTrain's MapGenerator uses). Streets are traced through a

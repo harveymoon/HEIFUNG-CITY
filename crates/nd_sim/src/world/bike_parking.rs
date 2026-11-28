@@ -421,6 +421,8 @@ impl World {
             if m < 90 { format!("{m} min") } else if m < 2880 { format!("{} h", m / 60) } else { format!("{} days", m / 1440) }
         };
         Some(match bp.bikes.get(&id) {
+            // [r19-follow] Without a home it goes where they go.
+            None if c.home.is_none() => "with them".to_string(),
             None => "at home".to_string(),
             Some(b) => match b.at {
                 BikeSpot::Along if c.transit.is_some_and(|t| t.bike) => "on the bus's front rack".to_string(),

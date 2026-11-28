@@ -243,7 +243,7 @@ fn purpose(p: &nd_sim::citizens::Purpose) -> String {
         P::Home => "going home".into(),
         P::Work => "going to work".into(),
         P::Visit(lu) => format!("out to the {}", lu.label().to_lowercase()),
-        P::Shop(r) => format!("shopping for {}", r.label()),
+        P::Shop(r) => nd_sim::world::journeys::shop_phrase(*r),
         P::Wander => "out for a wander".into(),
         P::Sit => "off to sit in a park".into(),
         P::ToStop => "changing to another line".into(),

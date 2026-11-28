@@ -139,12 +139,12 @@ impl Depth {
         Depth::ALL.iter().copied().find(|d| d.label().eq_ignore_ascii_case(s.trim()))
     }
 
-    /// The next layer for the cycle key.
+    /// The next layer for the cycle key. [r19-ui3] (top bar QA) Sky is a
+    /// placeholder with nothing in it yet, so the key skips it.
     pub fn next(self) -> Depth {
         match self {
             Depth::Underground => Depth::Ground,
-            Depth::Ground => Depth::Sky,
-            Depth::Sky => Depth::Underground,
+            Depth::Ground | Depth::Sky => Depth::Underground,
         }
     }
 }
