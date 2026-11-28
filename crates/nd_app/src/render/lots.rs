@@ -287,10 +287,16 @@ pub(super) fn fill_mesh_in(w: &World, fills: &[(ChunkKey, LotId, LotFill)], chun
         }
         let lot = &w.lots[*id];
         let from = fill.positions.len();
+        let from_index = fill.indices.len();
         fill_lot(&mut fill, lot, *f, pal, lot_wear(w, lot, *f));
         // [r15-hillside] Earth too: a hillside lot is cut out of the
         // ground mesh to its pad (`nd_procgen::lot_ground`).
         if *f != LotFill::None {
+            // [r19-flagsR] (FL16/FL14) Cut along a stepped lot's step first,
+            // so no fill triangle runs from one pad to the other.
+            if let Some(st) = lot_step(w, *id) {
+                fill.split_by_line(from_index, st.a, st.back_dir, 0.002);
+            }
             set_on_pad(w, *id, &mut fill.positions[from..]);
         }
     }
@@ -343,13 +349,26 @@ pub(super) fn apron(lot: &nd_sim::Lot) -> Vec<SVec2> {
 /// (Harvey's "large triangular cut through it in a diagonal" on Null
 /// Pointer Karaoke; 1,092 lots of his day-81 city rose over their yard,
 /// 407 by over half a metre, up the hill tens of metres).
+fn fill_pad(w: &World, lot: LotId) -> f32 {
+    w.lots.get(lot).and_then(|l| l.building).and_then(|b| w.buildings.get(b)).map_or_else(|| w.lot_pad(lot), |b| w.lot_pad(b.lot))
+}
+
+/// [r19-flagsR] The step a lot's fill is set across (`set_on_pad`).
+fn lot_step(w: &World, lot: LotId) -> Option<nd_sim::landscape::PadStep> {
+    if !w.relief {
+        return None;
+    }
+    let pad = fill_pad(w, lot);
+    nd_procgen::lot_ground::lot_floor(w, lot).filter(|f| f.0 == pad).and_then(|f| f.1)
+}
+
 pub(super) fn set_on_pad(w: &World, lot: LotId, verts: &mut [[f32; 3]]) {
     if !w.relief {
         return;
     }
-    let pad = w.lots.get(lot).and_then(|l| l.building).and_then(|b| w.buildings.get(b)).map_or_else(|| w.lot_pad(lot), |b| w.lot_pad(b.lot));
+    let pad = fill_pad(w, lot);
     // [r15-hillside] Behind a step, on the back pad.
-    let floor = nd_procgen::lot_ground::lot_floor(w, lot).filter(|f| f.0 == pad).and_then(|f| f.1);
+    let floor = lot_step(w, lot);
     for p in verts {
         let q = SVec2::new(p[0], p[2]);
         p[1] += floor.map_or(pad, |st| st.pad_at(q, pad)) - super::lift::lie_height(w, q);
@@ -640,8 +659,12 @@ mod lot_fill_tests {
             }
             let f = fill_of(&w, id, lot, &holed);
             let from = whole.positions.len();
+            let from_index = whole.indices.len();
             fill_lot(&mut whole, lot, f, &pal, lot_wear(&w, lot, f));
             if f != LotFill::None {
+                if let Some(st) = lot_step(&w, id) {
+                    whole.split_by_line(from_index, st.a, st.back_dir, 0.002);
+                }
                 set_on_pad(&w, id, &mut whole.positions[from..]);
             }
         }

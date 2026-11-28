@@ -345,6 +345,115 @@ pub fn freighter_detail_mesh(palette: &Palette) -> MeshData {
     m
 }
 
+/// [r19-flagsR] (Harvey's flag FL12: "this boat is blocky looking, make it
+/// more realistic") What a passenger ferry shows close up, on top of its
+/// [`ship_mesh`] (same frame: bow along +x, waterline at 0), drawn only
+/// within the near band: antifouling red at the waterline, a black rubbing
+/// strake and a blue sheer line round the hull, a bulwark sweeping up to a
+/// raised bow, a stern platform, the saloon's windows as a row of panes
+/// with mullions, a raked wheelhouse front and a roof overhang, rails round
+/// the upper deck, a mast with radar and lights, twin exhausts aft,
+/// life-raft canisters and lifebuoys.
+pub fn ferry_detail_mesh(palette: &Palette) -> MeshData {
+    use glam::{Vec2, Vec3};
+    let mut m = MeshData::default();
+    let (len, beam) = (28.0f32, 8.0f32);
+    let half = len * 0.5;
+    let white = [0.92, 0.92, 0.9];
+    let rail = [0.78, 0.78, 0.76];
+    let ring = |y: f32, grow: f32| {
+        let b = beam * 0.5 + grow;
+        vec![Vec3::new(-half - grow, y, -b), Vec3::new(half - beam, y, -b), Vec3::new(half + grow * 2.0, y, 0.0), Vec3::new(half - beam, y, b), Vec3::new(-half - grow, y, b)]
+    };
+    // Bands round the hull: antifouling, the rubbing strake, the sheer line.
+    m.frustum_capped(&ring(-0.3, 0.03), &ring(0.45, 0.03), false, false, rgba([0.55, 0.1, 0.08]));
+    m.frustum_capped(&ring(1.05, 0.14), &ring(1.4, 0.14), true, true, rgba([0.08, 0.08, 0.09]));
+    m.frustum_capped(&ring(2.05, 0.03), &ring(2.35, 0.03), false, false, rgba([0.1, 0.25, 0.55]));
+    // A bulwark along the foredeck, rising to the stem: the bow reads
+    // sharp and raised instead of a flat-topped wedge.
+    let fo = half - beam - 1.0;
+    for sd in [-1.0f32, 1.0] {
+        let a = Vec3::new(fo, 2.95, sd * (beam * 0.5 - 0.08));
+        let b = Vec3::new(half - beam, 3.0, sd * (beam * 0.5 - 0.08));
+        let c = Vec3::new(half - 0.25, 3.55, sd * 0.12);
+        m.beam(a, b, 0.22, rgba(white));
+        m.beam(b, c, 0.22, rgba(white));
+    }
+    // A raised foredeck plating to the stem, so the bow climbs.
+    let fd = [Vec3::new(half - beam, 2.6, -beam * 0.45), Vec3::new(half - 0.4, 2.6, -0.1), Vec3::new(half - 0.4, 2.6, 0.1), Vec3::new(half - beam, 2.6, beam * 0.45)];
+    let fdt = [Vec3::new(half - beam, 2.75, -beam * 0.45), Vec3::new(half - 0.4, 3.3, -0.1), Vec3::new(half - 0.4, 3.3, 0.1), Vec3::new(half - beam, 2.75, beam * 0.45)];
+    m.frustum_capped(&fd, &fdt, false, true, rgba(mul(white, 0.85)));
+    // A stern platform for the lines, a step above the water.
+    m.boxed(Vec3::new(-half - 0.55, 0.75, 0.0), Vec3::new(1.1, 0.18, beam * 0.86), 0.0, rgba(mul(white, 0.8)));
+    // The saloon (`ship_mesh`'s white house, 16.8 x 6.4 at x -1, y 2.5..5.5):
+    // a row of windows down each side and across the front, mullions
+    // between the panes.
+    let (sx0, sx1) = (-1.0 - len * 0.3, -1.0 + len * 0.3);
+    let sz = beam * 0.4 + 0.03;
+    let n = 11;
+    let pitch = (sx1 - sx0 - 0.8) / n as f32;
+    for sd in [-1.0f32, 1.0] {
+        for k in 0..n {
+            let x = sx0 + 0.4 + pitch * (k as f32 + 0.5);
+            m.boxed(Vec3::new(x, 4.85, sd * sz), Vec3::new(pitch - 0.22, 0.95, 0.06), 0.0, rgba(palette.glass_dark));
+        }
+    }
+    for k in 0..4 {
+        let z = -beam * 0.3 + k as f32 * beam * 0.2;
+        m.boxed(Vec3::new(sx1 + 0.03, 4.85, z), Vec3::new(0.06, 0.95, beam * 0.17), 0.0, rgba(palette.glass_dark));
+    }
+    // Rails round the saloon roof (the upper deck): a top rail and posts.
+    let ry = 5.5 + 0.95;
+    let (rx0, rx1, rz) = (sx0 + 0.2, sx1 - 0.2, beam * 0.4 - 0.12);
+    for sd in [-1.0f32, 1.0] {
+        m.boxed(Vec3::new((rx0 + rx1) * 0.5, ry, sd * rz), Vec3::new(rx1 - rx0, 0.06, 0.06), 0.0, rgba(rail));
+        m.boxed(Vec3::new((rx0 + rx1) * 0.5, ry - 0.45, sd * rz), Vec3::new(rx1 - rx0, 0.04, 0.04), 0.0, rgba(rail));
+        let posts = 9;
+        for k in 0..=posts {
+            let x = rx0 + (rx1 - rx0) * k as f32 / posts as f32;
+            m.boxed(Vec3::new(x, ry - 0.47, sd * rz), Vec3::new(0.05, 0.95, 0.05), 0.0, rgba(rail));
+        }
+    }
+    m.boxed(Vec3::new(rx0, ry, 0.0), Vec3::new(0.06, 0.06, rz * 2.0), 0.0, rgba(rail));
+    // The wheelhouse (the dark glass house, x -6.9..2.9, y 5.3..7.1): a
+    // raked windscreen ahead of it, a white roof with an overhang, and
+    // white posts between the side windows.
+    let (wx, wz) = (2.9f32, beam * 0.3);
+    let rake_b = [Vec3::new(wx, 5.5, -wz), Vec3::new(wx + 0.9, 5.5, -wz * 0.8), Vec3::new(wx + 0.9, 5.5, wz * 0.8), Vec3::new(wx, 5.5, wz)];
+    let rake_t = [Vec3::new(wx - 0.05, 7.1, -wz), Vec3::new(wx + 0.05, 7.1, -wz * 0.8), Vec3::new(wx + 0.05, 7.1, wz * 0.8), Vec3::new(wx - 0.05, 7.1, wz)];
+    m.frustum_capped(&rake_b, &rake_t, false, false, rgba(palette.glass_dark));
+    m.boxed(Vec3::new(-2.0 + 0.3, 7.22, 0.0), Vec3::new(len * 0.35 + 1.6, 0.22, beam * 0.6 + 0.5), 0.0, rgba(white));
+    for k in 0..5 {
+        let x = -6.9 + 0.2 + k as f32 * 2.35;
+        for sd in [-1.0f32, 1.0] {
+            m.boxed(Vec3::new(x, 6.2, sd * (beam * 0.3 + 0.02)), Vec3::new(0.18, 1.8, 0.05), 0.0, rgba(white));
+        }
+    }
+    // Mast with a radar bar and lights on the wheelhouse roof.
+    m.boxed(Vec3::new(-1.0, 8.6, 0.0), Vec3::new(0.16, 2.6, 0.16), 0.0, rgba(white));
+    m.boxed(Vec3::new(-1.0, 8.4, 0.0), Vec3::new(0.25, 0.12, 1.8), 0.0, rgba([0.2, 0.2, 0.22]));
+    m.boxed(Vec3::new(-1.0, 9.95, 0.0), Vec3::new(0.2, 0.2, 0.2), 0.0, rgba([1.0, 0.95, 0.8]));
+    // Twin exhausts aft of the wheelhouse, black-topped.
+    for sd in [-1.0f32, 1.0] {
+        let c = Vec2::new(-8.0, sd * 1.4);
+        m.cylinder_capped(c, 0.32, 0.28, 5.5, 7.6, 8, false, true, rgba(white));
+        m.cylinder_capped(c, 0.29, 0.29, 7.6, 7.95, 8, false, true, rgba([0.1, 0.1, 0.1]));
+    }
+    // Life-raft canisters on the upper deck and lifebuoys on the rails.
+    for k in 0..3 {
+        for sd in [-1.0f32, 1.0] {
+            let x = -10.0 + k as f32 * 0.9;
+            m.tube_capped(Vec3::new(x, 5.85, sd * 2.2), Vec3::new(x, 5.85, sd * 2.8), 0.3, 8, true, true, rgba(white));
+        }
+    }
+    for sd in [-1.0f32, 1.0] {
+        for x in [rx0 + 2.0, rx1 - 2.0] {
+            m.boxed(Vec3::new(x, ry - 0.3, sd * (rz + 0.06)), Vec3::new(0.6, 0.6, 0.08), 0.0, rgba([0.95, 0.42, 0.08]));
+        }
+    }
+    m
+}
+
 /// [r8] The deck places for real boxes on a freighter (ship frame: bow
 /// along +x, deck at 2.56 m): the two forward bays, four rows across,
 /// three high, forty-foot slots.

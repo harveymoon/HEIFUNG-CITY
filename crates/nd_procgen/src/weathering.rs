@@ -91,6 +91,19 @@ pub fn mark_building(g: &mut Geometry, wear: f32, ground: f32) {
     }
 }
 
+/// [r19-flagsR] (FL16) [`mark_building`] with the ground each wall vertex
+/// stands on given by `ground` (its world x, z): a hillside building's
+/// storeys stepping down to a lower back pad measure their grime from that
+/// pad, not from the front one high above (they all read as "below
+/// ground" and wore the full grime and dust band: "covered in sand").
+pub fn mark_building_with(g: &mut Geometry, wear: f32, ground: impl Fn(f32, f32) -> f32) {
+    for (s, part) in g.meshes_mut() {
+        if takes_grime(s) > 0.0 && !part.positions.is_empty() {
+            part.set_aux_with(0, |p| wall_aux(wear, ground(p[0], p[2])));
+        }
+    }
+}
+
 /// How dirty a building looks, `0..=1`: the weather of its years (half
 /// its grime in its first [`HALF_GRIME_DAYS`] days), more as its condition
 /// falls, more on cheap land and in industry, less where the rich keep it

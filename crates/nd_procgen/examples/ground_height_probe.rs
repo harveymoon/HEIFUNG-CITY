@@ -228,6 +228,19 @@ fn main() {
     let drawn = nd_procgen::drawn_ground::DrawnGround::new(&w);
     let lie_at = |p: Vec2| if old { w.surface_height_near(p, w.ground_height(p)) } else { drawn.lie(&w, p) };
     let bare_at = |p: Vec2| if old { w.ground_height(p) } else { drawn.height(&w, p) };
+    // [r19-flagsR] `line x0 y0 x1 y1 n`: the drawn and the sim's ground
+    // along a line, with the lot each point is in.
+    if a.get(2).map(String::as_str) == Some("line") {
+        let f = |k: usize| a[k].parse::<f32>().unwrap();
+        let (p0, p1, n) = (Vec2::new(f(3), f(4)), Vec2::new(f(5), f(6)), a[7].parse::<usize>().unwrap());
+        for k in 0..=n {
+            let p = p0 + (p1 - p0) * (k as f32 / n as f32);
+            let lot = s.lots.at(&w, p);
+            let park = w.lots.iter().find(|(_, l)| l.polygon.len() >= 3 && nd_sim::geom::point_in_polygon(p, &l.polygon)).map(|(id, l)| (id, l.park.is_some(), l.building.is_some(), w.lot_pad(id)));
+            println!("({:7.2},{:7.2}) drawn {:6.2} lie {:6.2} sim {:6.2} lot {lot:?} in {park:?}", p.x, p.y, drawn.height(&w, p), drawn.lie(&w, p), w.ground_height(p));
+        }
+        return;
+    }
     // `at x y`: everything about one point.
     if a.get(2).map(String::as_str) == Some("at") {
         let p = Vec2::new(a[3].parse().unwrap(), a[4].parse().unwrap());

@@ -1007,19 +1007,32 @@ fn curtainsider(b: &mut B, col: [f32; 3]) {
 /// middle along the rig, for boxes `forty` (in loading order). A forty on
 /// the deck's middle; twenties end to end on a forty-foot chassis, or one
 /// alone on the twenty.
+///
+/// [r19-flagsR] (Harvey's flag FL18: two boxes z-fighting on one trailer)
+/// Each slot holds one box: a twenty-foot chassis one box, a forty-foot one
+/// a forty or two twenties. Boxes past what the deck holds get no place
+/// (the list is shorter than `forty`), so they are not drawn rather than
+/// drawn inside one another.
 pub fn boxes_on_chassis(boxed: u8, forty: &[bool]) -> Vec<f32> {
     let Some((mid, _)) = chassis_deck(boxed) else { return Vec::new() };
     let long = nd_sim::vehicle::chassis_of(boxed) == Some(true);
+    let cap = if long { 2 } else { 1 };
+    let half = crate::CONTAINER_20 * 0.5 + 0.03;
     let mut out = Vec::new();
-    let mut twenties = 0;
+    let mut used = 0;
     for &f in forty {
-        if f || !long {
-            out.push(mid);
-        } else {
-            let half = crate::CONTAINER_20 * 0.5 + 0.03;
-            out.push(if twenties == 0 { mid + half } else { mid - half });
-            twenties += 1;
+        let need = if f && long { 2 } else { 1 };
+        if used + need > cap {
+            break;
         }
+        out.push(if !long || f {
+            mid
+        } else if used == 0 {
+            mid + half
+        } else {
+            mid - half
+        });
+        used += need;
     }
     out
 }
@@ -2303,6 +2316,21 @@ mod tests {
         assert_eq!(xs.len(), 2);
         assert!((xs[0] - xs[1]).abs() >= crate::CONTAINER_20);
         assert_eq!(boxes_on_chassis(CHASSIS_40, &[true]), vec![chassis_deck(CHASSIS_40).unwrap().0]);
+        // [r19-flagsR] FL18: never two boxes in one slot.
+        assert_eq!(boxes_on_chassis(CHASSIS_20, &[false, false]).len(), 1, "a twenty-foot chassis holds one box");
+        assert_eq!(boxes_on_chassis(CHASSIS_40, &[true, true]).len(), 1, "a forty-foot chassis holds one forty");
+        assert_eq!(boxes_on_chassis(CHASSIS_40, &[true, false]).len(), 1);
+        assert_eq!(boxes_on_chassis(CHASSIS_40, &[false, false, false]).len(), 2);
+        for code in [CHASSIS_20, CHASSIS_40] {
+            for load in [&[false, false][..], &[true, true], &[false, true, false], &[true, false]] {
+                let xs = boxes_on_chassis(code, load);
+                for i in 0..xs.len() {
+                    for j in 0..i {
+                        assert!((xs[i] - xs[j]).abs() >= crate::CONTAINER_20, "{code} {load:?}: two boxes drawn in one slot");
+                    }
+                }
+            }
+        }
         // A plain semi keeps a trailer of its own.
         assert!(chassis_deck(0).is_none());
     }

@@ -247,6 +247,12 @@ pub(super) fn sync_citizens(
     // [r4-crossings] A cyclist on a footbridge's stairs or deck walks the
     // bike over: drawn on foot there, not riding up the steps into the air.
     let wheeled = |c: &nd_sim::Citizen, (k, s): (nd_procgen::people::PersonKey, f32)| (nd_procgen::people::PersonKey { ride: k.ride && !w.wheeling_bike(c), ..k }, s);
+    // [r19-flagsR] (Harvey's flag FL11: "most people are fully dressed" on
+    // the beach) Someone sitting out on a beach is in swimwear.
+    let swim_outfit = |c: &nd_sim::Citizen, k: &nd_procgen::people::PersonKey| match c.activity {
+        nd_sim::Activity::Sitting { park, .. } if !k.ride && w.buildings.get(park).and_then(|b| w.lots.get(b.lot)).is_some_and(|l| l.shore.beach) => nd_procgen::people::OUTFIT_SWIM,
+        _ => k.outfit,
+    };
     if rescan {
         // Everyone's looks pass flags (shown, in the spotlight) and, for
         // those shown, their figure.
@@ -261,7 +267,14 @@ pub(super) fn sync_citizens(
                 let (look, new) = people::kept_look(c, kept.get(&id));
                 fresh = new;
                 let (k, s) = wheeled(c, people::figure_with(c, look));
-                (id, e, nd_procgen::people::PersonKey { sit: sit_of(id, k.ride), ..k }, s, c.pos)
+                // On the sand they sit on their towels, not on a bench seat
+                // in the air.
+                let outfit = swim_outfit(c, &k);
+                let sit = match sit_of(id, k.ride) {
+                    nd_procgen::people::SIT_BENCH if outfit == nd_procgen::people::OUTFIT_SWIM => nd_procgen::people::SIT_GROUND,
+                    other => other,
+                };
+                (id, e, nd_procgen::people::PersonKey { sit, outfit, ..k }, s, c.pos)
             });
             Some(((id, e, flags), out, fresh))
         }).collect();

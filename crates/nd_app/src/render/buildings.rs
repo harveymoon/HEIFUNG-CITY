@@ -110,7 +110,14 @@ pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world:
     lights::tag_windows(&mut g, lights::slot_of(id));
     // [r12-grime] Its walls carry its grime and the ground they stand on,
     // for the weathering shader (no vertex added).
-    nd_procgen::weathering::mark_building(&mut g, building_wear(world, styles, id), world.lot_pad(b.lot));
+    // [r19-flagsR] (FL16) Over a lower back pad, from that pad.
+    match world.ground.steps.get(&b.lot).filter(|s| s.back < world.lot_pad(b.lot) - 1.0) {
+        Some(step) => {
+            let pad = world.lot_pad(b.lot);
+            nd_procgen::weathering::mark_building_with(&mut g, building_wear(world, styles, id), |x, z| if step.in_back(SVec2::new(x, z)) { step.back } else { pad });
+        }
+        None => nd_procgen::weathering::mark_building(&mut g, building_wear(world, styles, id), world.lot_pad(b.lot)),
+    }
     let top = mass_top(&g);
     // Every building stands on its lot's levelled pad.
     nd_procgen::terrain::raise_geometry(&mut g, world.lot_pad(b.lot));

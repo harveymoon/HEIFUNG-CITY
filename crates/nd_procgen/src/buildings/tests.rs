@@ -1068,6 +1068,38 @@ fn a_real_box_carries_its_number_and_its_wear() {
     assert!(!crate::buildings::rail::box_number_mesh(&fy).positions.is_empty());
 }
 
+/// [r19-flagsR] (Harvey's flag FL20: a box close up had detached bits) A
+/// real box's corner posts are solid: every corner of the box, seen from
+/// any side, has steel standing out to its outer corner (no flat card
+/// floating off the sheet with nothing behind it), within the budget.
+#[test]
+fn a_real_box_has_solid_corner_posts() {
+    let pal = Palette::default();
+    let mut c = nd_sim::containers::Containers::default();
+    for (serial, forty) in [(11u32, false), (12, true)] {
+        let id = test_box(&mut c, 2, serial, forty, 4);
+        let face = c.boxes[id].face(id, 0);
+        let g = crate::buildings::rail::real_box_geometry(&face, false, &pal);
+        check_mesh(&g, "real box");
+        assert!(g.triangle_count() <= 260, "a real box stays affordable: {}", g.triangle_count());
+        let (mut lo, mut hi) = (glam::Vec3::splat(f32::MAX), glam::Vec3::splat(f32::MIN));
+        for (_, m) in g.iter() {
+            for p in &m.positions {
+                lo = lo.min(glam::Vec3::from(*p));
+                hi = hi.max(glam::Vec3::from(*p));
+            }
+        }
+        // At each outer corner, a face of a post looking out along x and
+        // one looking out along z (both sides of the corner closed).
+        let m = g.get(Surface::Matte);
+        for (cx, cz) in [(lo.x, lo.z), (lo.x, hi.z), (hi.x, lo.z), (hi.x, hi.z)] {
+            let near = |p: &[f32; 3]| (p[0] - cx).abs() < 0.012 && (p[2] - cz).abs() < 0.012;
+            let n = m.positions.iter().zip(&m.normals).filter(|(p, _)| near(p)).map(|(_, n)| (n[0].abs() > 0.9, n[2].abs() > 0.9)).fold((false, false), |a, b| (a.0 || b.0, a.1 || b.1));
+            assert!(n.0 && n.1, "forty {forty}: corner ({cx}, {cz}) has a solid post");
+        }
+    }
+}
+
 /// [K34] A Stacks home a stack developer built is drawn as the Stacks, from
 /// its own boxes: every unit is one of them (no trailers, no stand-ins).
 #[test]

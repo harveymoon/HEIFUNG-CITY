@@ -243,6 +243,7 @@ pub(super) fn sync_ships(
     mut bm: ResMut<super::boxes::BoxMeshes>,
     mut decks: Local<HashMap<nd_sim::ports::ShipId, (Vec<nd_sim::containers::BoxId>, Vec<Entity>)>>,
     mut detail: Local<Option<Handle<Mesh>>>,
+    mut ferry_detail: Local<Option<Handle<Mesh>>>,
     mut q: Query<&mut Transform, With<ShipTag>>,
 ) {
     let _t = crate::frame_stats::span("sync_ships");
@@ -268,6 +269,12 @@ pub(super) fn sync_ships(
         // bridge windows, funnel, lifeboats, rails), only within the near band.
         if kind == nd_sim::ShipKind::Freighter {
             let d = detail.get_or_insert_with(|| meshes.add(shared_mesh(&nd_procgen::terrain::freighter_detail_mesh(&assets.palette), true))).clone();
+            commands.spawn((Mesh3d(d), MeshMaterial3d(mats.surface(Surface::Panel)), Transform::IDENTITY, super::mesh_util::band_range(nd_procgen::DetailBand::Near, false), ChildOf(e)));
+        }
+        // [r19-flagsR] (Harvey's flag FL12: the ferry looked blocky) A
+        // passenger ferry's close-up dressing, near band only.
+        if kind == nd_sim::ShipKind::Ferry {
+            let d = ferry_detail.get_or_insert_with(|| meshes.add(shared_mesh(&nd_procgen::terrain::ferry_detail_mesh(&assets.palette), true))).clone();
             commands.spawn((Mesh3d(d), MeshMaterial3d(mats.surface(Surface::Panel)), Transform::IDENTITY, super::mesh_util::band_range(nd_procgen::DetailBand::Near, false), ChildOf(e)));
         }
         state.ships.insert(id, (e, kind));
