@@ -204,7 +204,37 @@ impl BusStop {
         let right = Vec2::new(-d.y, d.x);
         let side = if (p - q).dot(right) >= 0.0 { 1.0 } else { -1.0 };
         let hw = roads.segment(segment).half_width();
+        let q = Self::off_junctions(roads, segment, q);
         Some(BusStop { segment, pos: q + right * side * (hw - 1.4).max(1.5), stats: StopStats::default(), back: false })
+    }
+
+    /// [QA3-9] Slide a point on `segment` along it out of the junction box at
+    /// either end (the crossing streets' half width plus room for the
+    /// shelter), so a stop clicked on a junction stands at the kerb of the
+    /// nearest leg, not with its shelter in the carriageway at the corner.
+    /// A leg too short for that takes its middle.
+    pub(crate) fn off_junctions(roads: &RoadNetwork, segment: SegmentId, q: Vec2) -> Vec2 {
+        let seg = roads.segment(segment);
+        let (a, b) = roads.segment_points(segment);
+        let len = a.distance(b);
+        if len < 0.5 {
+            return q;
+        }
+        let d = (b - a) / len;
+        // The box at a node where three or more ways meet: the widest other
+        // way's half width, and the shelter's half length past it.
+        let clear = |n: crate::roads::NodeId| -> f32 {
+            let node = roads.node(n);
+            if node.segments.len() < 3 {
+                return 0.0;
+            }
+            let widest = node.segments.iter().filter(|o| **o != segment).filter_map(|o| roads.try_segment(*o)).filter(|o| o.alive).map(|o| o.half_width()).fold(0.0f32, f32::max);
+            widest + 3.5
+        };
+        let (ca, cb) = (clear(seg.a), clear(seg.b));
+        let along = (q - a).dot(d);
+        let along = if ca + cb >= len { len * 0.5 } else { along.clamp(ca, len - cb) };
+        a + d * along
     }
 
     /// [w1] The same spot on the far kerb, served by buses driving the other
