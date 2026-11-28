@@ -73,6 +73,10 @@ pub struct MarketStats {
     /// (`World::lunch_breaks`); back to work from there.
     #[serde(default)]
     pub lunch_out: Vec<(crate::citizens::CitizenId, BuildingId)>,
+    /// [r19-feat2] Who walked out to lunch today (once a day each);
+    /// cleared at midnight.
+    #[serde(default)]
+    pub lunch_walked: std::collections::BTreeSet<crate::citizens::CitizenId>,
     pub avg_price: BTreeMap<Resource, f32>,
     pub stock: BTreeMap<Resource, f32>,
     pub deals_today: u32,

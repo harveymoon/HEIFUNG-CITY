@@ -237,6 +237,7 @@ impl World {
         self.economy.market.turned_away_today = 0;
         self.economy.market.leisure.roll();
         self.economy.market.food.roll();
+        self.economy.market.lunch_walked.clear();
         self.wages_paid.clear();
     }
 

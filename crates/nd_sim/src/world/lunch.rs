@@ -15,6 +15,13 @@ pub const LUNCH_REACH: f32 = 350.0;
 pub const LUNCH_BELOW: f32 = 0.5;
 /// Below this satiety a citizen eats breakfast before leaving home.
 pub const BREAKFAST_BELOW: f32 = 0.7;
+/// [r19-feat2] A lunch break is taken out at the shop only this close to
+/// work (a couple of minutes on foot); further off it is eaten in place.
+pub const LUNCH_WALK_REACH: f32 = 200.0;
+/// [r19-feat2] No walk out to a shop with this many already out there.
+pub const LUNCH_WALK_BUSY: usize = 6;
+/// [r19-feat2] Lunch walks only in the lunch hours (11:00-14:59).
+pub const LUNCH_WALK_HOURS: std::ops::RangeInclusive<u8> = 11..=14;
 
 impl World {
     /// [lunch] Breakfast: someone leaving home hungry eats from the pantry
@@ -171,10 +178,26 @@ impl World {
 
     /// [r19-feat2] Off to the bakery or cafe on foot (or by bike), not on
     /// a bus or in the car; a firm's lorry driver stays with the lorry.
+    /// Once a day, in the lunch hours, only to a shop close to work
+    /// (`LUNCH_WALK_REACH`) and not crowded (`LUNCH_WALK_BUSY`); else the
+    /// bite is eaten in place (it is paid and eaten either way).
     pub(in crate::world) fn go_to_lunch(&mut self, id: CitizenId, shop: BuildingId) {
-        if self.economy.market.lunch_walk_off || self.economy.crews.drivers.values().any(|d| *d == id) || self.lunch_place(id).is_some() {
+        let m = &self.economy.market;
+        if m.lunch_walk_off || !LUNCH_WALK_HOURS.contains(&(self.clock.hour() as u8)) || m.lunch_walked.contains(&id) || self.lunch_place(id).is_some() {
             return;
         }
+        if m.lunch_out.iter().filter(|(_, b)| *b == shop).count() >= LUNCH_WALK_BUSY {
+            return;
+        }
+        let Some(work) = self.citizens.get(id).and_then(|c| c.work) else { return };
+        let near = match (self.building_entrance(work), self.building_entrance(shop)) {
+            (Some(a), Some(b)) => a.distance(b) <= LUNCH_WALK_REACH,
+            _ => false,
+        };
+        if !near || self.economy.crews.drivers.values().any(|d| *d == id) {
+            return;
+        }
+        self.economy.market.lunch_walked.insert(id);
         self.travel_with(id, Some(shop), Purpose::Shop(Resource::BakedGoods), false, true, false);
         if !self.citizens.get(id).is_some_and(|c| c.activity.is_traveling()) {
             return;
@@ -187,7 +210,7 @@ impl World {
     }
 
     /// [r19-feat2] Arrived for lunch: a table out front or a place in the
-    /// queue at the door (drawn there, not inside), for 20-30 minutes.
+    /// queue at the door (drawn there, not inside), for 10-15 minutes.
     pub(in crate::world) fn sit_down_to_lunch(&mut self, id: CitizenId, shop: BuildingId) {
         let tick = self.clock.tick;
         let at = self.building_entrance(shop);
@@ -207,7 +230,7 @@ impl World {
         }
         c.activity = Activity::Visiting(shop);
         c.inside = None;
-        c.next_decision_tick = tick + 20 + (h >> 16) % 11;
+        c.next_decision_tick = tick + 10 + (h >> 16) % 6;
     }
 
     /// [r19-feat2] Lunch over: back to work (the business still trading),

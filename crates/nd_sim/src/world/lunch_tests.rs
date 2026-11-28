@@ -92,7 +92,11 @@ fn a_worker_walks_out_to_lunch_sits_at_the_shop_and_goes_back_to_work() {
     let mut w = town();
     let shops: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Commercial).map(|(id, _)| id).collect();
     assert!(shops.len() >= 2, "two commercial buildings");
-    let (bakery, work) = (shops[0], shops[1]);
+    // [r19-feat2] Work next door (lunch walks only to a shop close to work).
+    let bakery = shops[0];
+    let bd = w.building_entrance(bakery).unwrap();
+    let work = *shops[1..].iter().min_by(|a, b| w.building_entrance(**a).unwrap().distance(bd).total_cmp(&w.building_entrance(**b).unwrap().distance(bd))).unwrap();
+    assert!(w.building_entrance(work).unwrap().distance(bd) <= lunch::LUNCH_WALK_REACH, "a shop near the bakery");
     {
         let b = &mut w.buildings[bakery];
         let mut bz = Business::new(BusinessKind::Bakery, b.jobs.max(4));
@@ -137,9 +141,16 @@ fn a_worker_walks_out_to_lunch_sits_at_the_shop_and_goes_back_to_work() {
         }
     }
     let (s, b) = (at_shop.expect("reached the bakery"), back.expect("back at work"));
-    // 20-30 minutes at the shop, plus the walk back.
-    assert!(b - s >= 20, "stayed {} min", b - s);
+    // 10-15 minutes at the shop, plus the walk back.
+    assert!(b - s >= 10, "stayed {} min", b - s);
     assert_eq!(w.lunch_place(id), None);
+    // [r19-feat2] Once a day: hungry again within the day, the bite is
+    // eaten at work (no second walk; a skint worker walked out every hour).
+    w.citizens[id].satiety = 0.2;
+    w.lunch_breaks();
+    assert!(w.citizens[id].satiety > 0.2, "fed again");
+    assert_eq!(w.lunch_place(id), None, "no second walk today");
+    assert!(matches!(w.citizens[id].activity, Activity::Working));
 }
 
 /// [r19-fix7] SR2: a broke worker skips the bakery quietly: no hourly
