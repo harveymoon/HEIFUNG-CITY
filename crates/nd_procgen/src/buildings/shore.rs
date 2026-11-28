@@ -793,10 +793,35 @@ fn beach_water(g: &mut Geometry, shore: bool, state: &BeachLook, seed: u64, drop
         let p = across * s + sea * (v1 + out);
         let skin = SKIN[((h >> 24) % 4) as usize];
         let y = -drop;
-        g.part(Matte).boxed(Vec3::new(p.x, y + 0.08, p.y), Vec3::new(0.32, 0.18, 0.32), 0.0, rgba(skin));
+        // [r19-flagsR] (Harvey's flag FL11: "trash or some boxes out at sea")
+        // A swimmer was a skin-coloured cube on the water. Now a round head
+        // with dark hair over the shoulders, a ripple of foam round them,
+        // and a float ring an open torus, not a solid disc.
+        let m = g.part(Matte);
+        m.cylinder_capped(p, 0.2, 0.14, y - 0.04, y + 0.06, 6, false, true, rgba(skin));
+        m.cylinder_capped(p, 0.11, 0.1, y + 0.06, y + 0.24, 6, false, true, rgba(skin));
+        // Close up: their hair, and the foam they kick up.
+        let hair = [[0.05, 0.04, 0.03], [0.25, 0.15, 0.07], [0.55, 0.42, 0.22], [0.1, 0.08, 0.06]][((h >> 40) % 4) as usize];
+        g.lod(crate::surface::Lod::Near, |g| {
+            let m = g.part(Matte);
+            m.cylinder_capped(p, 0.115, 0.08, y + 0.19, y + 0.28, 6, false, true, rgba(hair));
+            let foam = rgba([0.85, 0.88, 0.9]);
+            for k in 0..6 {
+                let a = k as f32 / 6.0 * std::f32::consts::TAU + (h % 7) as f32;
+                let (q0, q1) = (p + Vec2::from_angle(a) * 0.36, p + Vec2::from_angle(a + 0.6) * 0.36);
+                m.tube_capped(Vec3::new(q0.x, y + 0.005, q0.y), Vec3::new(q1.x, y + 0.005, q1.y), 0.025, 3, false, false, foam);
+            }
+        });
         if h % 3 == 0 {
-            // A float ring.
-            g.part(Paint).cylinder(p, 0.55, 0.55, y - 0.05, y + 0.08, 10, rgba(BRIGHT[((h >> 30) % BRIGHT.len() as u64) as usize]));
+            // A float ring round them.
+            let col = rgba(BRIGHT[((h >> 30) % BRIGHT.len() as u64) as usize]);
+            let r = 0.42;
+            for k in 0..8 {
+                let a0 = k as f32 / 8.0 * std::f32::consts::TAU;
+                let a1 = (k + 1) as f32 / 8.0 * std::f32::consts::TAU;
+                let (q0, q1) = (p + Vec2::from_angle(a0) * r, p + Vec2::from_angle(a1) * r);
+                g.part(Paint).tube_capped(Vec3::new(q0.x, y + 0.04, q0.y), Vec3::new(q1.x, y + 0.04, q1.y), 0.09, 3, false, false, col);
+            }
         }
     }
     // Buoys marking the swimming area.
@@ -1269,4 +1294,28 @@ pub fn boardwalks(world: &nd_sim::World, palette: &crate::palette::Palette) -> G
         }
     }
     g
+}
+
+#[cfg(test)]
+mod swimmer_tests {
+    use super::*;
+
+    /// [r19-flagsR] (FL11) Swimmers are round heads over shoulders, not
+    /// cubes floating on the sea: no swimmer vertex sits at a cube's corner
+    /// (the old 0.32 m box), and each has a head above the water.
+    #[test]
+    fn swimmers_are_not_boxes_on_the_water() {
+        let mut g = Geometry::default();
+        let state = BeachLook { bathers: 0, swimmers: 12, closed: false, night: false };
+        beach_water(&mut g, true, &state, 7, 1.0, Vec2::Y, Vec2::X, (0.0, 60.0), 10.0);
+        let skin: Vec<[f32; 4]> = SKIN.iter().map(|c| rgba(*c)).collect();
+        let m = g.get(Matte);
+        let pts: Vec<[f32; 3]> = m.positions.iter().zip(&m.colors).filter(|(_, c)| skin.contains(c)).map(|(p, _)| *p).collect();
+        assert!(!pts.is_empty());
+        let top = pts.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+        assert!(top > -1.0 + 0.2, "a head above the water: {top}");
+        // The old cube's top was 0.17 m over the water, its corners square.
+        let cube_tops = pts.iter().filter(|p| (p[1] - (-1.0 + 0.17)).abs() < 1e-3).count();
+        assert_eq!(cube_tops, 0, "no cube tops");
+    }
 }
