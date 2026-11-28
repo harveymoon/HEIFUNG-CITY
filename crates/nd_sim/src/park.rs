@@ -230,6 +230,20 @@ fn anchor_default() -> bool {
 }
 
 impl ParkLayout {
+    /// [r19-parkfix] (Harvey PF1/PF4: "lying on the grass" on a path and in
+    /// a park's car park) Is `p` on this lot's grass: not on a path (within
+    /// 1.8 m of one), in the car park, or on a feature other than a lawn?
+    pub fn on_grass(&self, p: Vec2) -> bool {
+        if self.car_park.as_ref().is_some_and(|c| c.distance(p) < 0.3) {
+            return false;
+        }
+        let near_path = self.paths.iter().any(|path| path.windows(2).any(|s| crate::geom::project_on_segment(p, s[0], s[1]).1.distance(p) < 1.8));
+        if near_path {
+            return false;
+        }
+        !self.features.iter().any(|f| !matches!(f.kind, ParkFeature::Lawn | ParkFeature::DogRun) && f.pos.distance(p) < f.radius)
+    }
+
     pub fn has(&self, kind: ParkFeature) -> bool {
         self.features.iter().any(|f| f.kind == kind)
     }

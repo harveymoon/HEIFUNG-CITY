@@ -84,7 +84,9 @@ impl World {
     pub fn ground_word(&self, p: Vec2) -> (&'static str, &'static str) {
         match self.lots.values().find(|l| l.contains(p)) {
             Some(l) if l.shore.beach => ("on the beach", "on the sand"),
-            Some(l) if l.land_use == crate::zoning::LandUse::Park => ("on the grass", "on the grass"),
+            // [r19-parkfix] (PF1/PF4) Only on the park's grass, not its
+            // paths or car park.
+            Some(l) if l.land_use == crate::zoning::LandUse::Park && l.park.as_ref().is_none_or(|k| k.on_grass(p)) => ("on the grass", "on the grass"),
             _ => ("on the pavement", "on the kerb"),
         }
     }
@@ -135,6 +137,20 @@ mod tests {
         w.lots[lot].shore.beach = false;
         w.lots[lot].land_use = crate::zoning::LandUse::Park;
         assert_eq!(w.ground_word(at).0, "on the grass");
+        // [r19-parkfix] (PF1/PF4) A park's path and car park are pavement.
+        let mut k = crate::park::ParkLayout::bare(crate::buildings::Tier::Mid, Vec::new(), 100.0);
+        k.paths.push(vec![at + Vec2::new(-5.0, 0.0), at + Vec2::new(5.0, 0.0)]);
+        k.car_park = Some(crate::park::ParkCarPark { outline: [at + Vec2::new(20.0, 20.0), at + Vec2::new(30.0, 20.0), at + Vec2::new(30.0, 30.0), at + Vec2::new(20.0, 30.0)], spaces: Vec::new(), entry: at, own: true });
+        w.lots[lot].park = Some(k);
+        let lawn = at + Vec2::new(0.0, 6.0);
+        let yard = at + Vec2::new(25.0, 25.0);
+        assert!(w.lots[lot].contains(lawn), "the test's lawn spot is in the lot");
+        assert_eq!(w.ground_word(at).0, "on the pavement", "on the park's path");
+        assert_eq!(w.ground_word(lawn).0, "on the grass", "off the path");
+        if w.lots[lot].contains(yard) {
+            assert_eq!(w.ground_word(yard).0, "on the pavement", "in the park's car park");
+        }
+        assert!(!w.lots[lot].park.as_ref().unwrap().on_grass(yard), "the car park is not grass");
     }
 }
 
