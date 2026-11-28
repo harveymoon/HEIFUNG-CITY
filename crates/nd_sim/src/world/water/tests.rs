@@ -486,6 +486,9 @@ fn the_crane_lands_the_ships_own_boxes_and_a_lorry_takes_the_same_one() {
     assert!(!inbound.is_empty(), "its imports are real boxes aboard");
     assert!(inbound.iter().all(|b| w.containers.boxes[*b].at == Where::Ship(sid)));
     assert_eq!(w.ship_deck(sid).len(), inbound.len(), "drawn on its deck");
+    // [r19-parkfix] (PF7) The deck is stacked bottom first from the
+    // manifest, so the crane's first lift must be its last entry (the top).
+    assert_eq!(w.ship_manifest(sid).last().copied(), w.quay_crane_box(sid, 0), "the crane lifts the top tier first");
     let first = inbound[0];
     let mut seen: Vec<Where> = vec![Where::Ship(sid)];
     for _ in 0..6000 {
