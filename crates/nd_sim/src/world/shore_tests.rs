@@ -580,3 +580,24 @@ fn every_beach_goes_up_as_a_building_site_on_the_hour() {
         assert!(w.beach_on(*l).is_some(), "and part of a beach");
     }
 }
+
+/// [QA3-7] One painted strip of beach is one beach: one state, one name on
+/// every lot, the sites named once while they go up.
+#[test]
+fn a_painted_strip_of_beach_is_one_beach_with_one_name() {
+    let (mut w, p, inland, along, _) = coast_town(7, SHORE_GAP, true);
+    let ids: Vec<usize> = w.parcels.parcels.iter().enumerate().filter(|(_, q)| seaside(p, inland, along, q.center) && q.water_frontage >= LotShore::MIN_FRONTAGE).map(|(i, _)| i).collect();
+    w.paint_parcels_with(&ids, Some(LandUse::Park), Some(crate::shore::BEACH_SUBZONE), None);
+    w.implement();
+    let beach: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.shore.beach).map(|(id, _)| id).collect();
+    assert!(beach.len() >= 3, "a strip of lots: {}", beach.len());
+    let groups = crate::shore::beach_groups(&w.lots);
+    let strict = crate::shore::groups_of(&beach, |a, b| crate::shore::touching(&w.lots[a].polygon, &w.lots[b].polygon)).len();
+    eprintln!("{} beach lots: {} runs sharing an edge, {} runs", beach.len(), strict, groups.len());
+    w.hourly_shore();
+    open_beach_sites(&mut w);
+    let names: std::collections::BTreeSet<String> = beach.iter().filter_map(|l| w.lots[*l].building).map(|b| w.buildings[b].name.clone()).collect();
+    assert_eq!(names.len(), groups.len(), "one name a run once open: {names:?}");
+    assert_eq!(w.shore.beaches.len(), groups.len(), "one beach a run");
+    assert_eq!(groups.len(), 1, "the strip is one run");
+}

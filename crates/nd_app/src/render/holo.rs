@@ -281,7 +281,8 @@ pub fn sync_draw_hologram(
         for l in levels {
             l.to_bits().hash(&mut h);
         }
-        (tools.lanes_fwd, tools.lanes_bwd, format!("{:?}", tools.kind), tools.curved, tools.circle, w.plan_version, w.roads.version).hash(&mut h);
+        // [AR3] Hard corners too: its toggle redraws (and the grade warnings follow).
+        (tools.lanes_fwd, tools.lanes_bwd, format!("{:?}", tools.kind), tools.curved, tools.circle, tools.hard_corners, w.plan_version, w.roads.version).hash(&mut h);
         h.finish()
     });
     if key == *last && !assets.palette_changed {
