@@ -112,9 +112,31 @@ pub fn wheel(m: &mut MeshData, c: Vec3, a: Vec3, b: Vec3, r: f32, tyre: f32, seg
     m.tube_capped(c - b * r * 0.92, c + b * r * 0.92, 0.006, 3, false, false, hub);
 }
 
+/// [r19-flagsR] A rack bike's wheel: an open tyre ring and two spokes
+/// across, as flat two-faced bands in the wheel's plane (seen side on,
+/// which is how a parked bike shows its wheels; no solid disc). `a` and
+/// `b` span the wheel's plane, `x` is its axle.
+#[allow(clippy::too_many_arguments)]
+fn wheel_coarse(m: &mut MeshData, c: Vec3, a: Vec3, b: Vec3, x: Vec3, r: f32, tyre: f32, col: [f32; 4], hub: [f32; 4]) {
+    let segs = 8;
+    let dir = |k: usize| a * (k as f32 / segs as f32 * TAU).cos() + b * (k as f32 / segs as f32 * TAU).sin();
+    let (ro, ri) = (r + tyre * 0.5, r - tyre * 1.5);
+    for side in [-1.0f32, 1.0] {
+        let o = x * side * 0.012;
+        for k in 0..segs {
+            let (d0, d1) = (dir(k), dir(k + 1));
+            m.quad_facing([c + o + d0 * ro, c + o + d1 * ro, c + o + d1 * ri, c + o + d0 * ri], x * side, col);
+        }
+        for d in [a, b] {
+            let w = (if d == a { b } else { a }) * 0.012;
+            m.quad_facing([c + o - d * ri - w, c + o + d * ri - w, c + o + d * ri + w, c + o - d * ri + w], x * side, hub);
+        }
+    }
+}
+
 /// The one bicycle, upright along local z (wheels at z ±0.525 × scale), on
-/// the ground at x 0. Fine: tyre rings and spokes; else solid wheels and
-/// thinner tubes (a rack of twenty).
+/// the ground at x 0. Fine: tyre rings and spokes; else coarse open rings
+/// and thinner tubes (a rack of twenty).
 pub fn bicycle_local(g: &mut Geometry, look: Bike) {
     let s = look.scale;
     let f = rgba(look.frame);
@@ -129,7 +151,10 @@ pub fn bicycle_local(g: &mut Geometry, look: Bike) {
         if look.fine {
             wheel(m, c, Vec3::Z, Vec3::Y, r * s, 0.022 * s.max(0.8), 10, rgba(DARK), steel);
         } else {
-            m.tube_capped(c - Vec3::X * 0.025, c + Vec3::X * 0.025, r * s, 8, true, true, rgba(DARK));
+            // [r19-flagsR] (Harvey's flag FL10: parked bikes had solid disc
+            // wheels, ridden ones open spoked ones) An open tyre ring with
+            // two spokes across, like the fine bike's, only coarser.
+            wheel_coarse(m, c, Vec3::Z, Vec3::Y, Vec3::X, r * s, 0.03 * s.max(0.8), rgba(DARK), steel);
         }
     }
     let (bb, seat, head, head_lo) = (at(-0.05, 0.28), at(-0.18, 0.82), at(0.38, 0.86), at(0.42, 0.7));
@@ -524,6 +549,23 @@ mod tests {
         bicycle_local(&mut coarse, Bike::plain([0.4, 0.1, 0.1]));
         assert!(tris(&coarse) * 2 < tris(&fine), "coarse {} fine {}", tris(&coarse), tris(&fine));
         assert!(tris(&coarse) < 200, "a rack bike stays cheap: {}", tris(&coarse));
+        // [r19-flagsR] FL10: a rack bike's wheels are open rings, not discs:
+        // nothing of the wheel near its hub but the two spokes.
+        let r = 0.34;
+        let mut solid = 0;
+        for (_, m) in coarse.iter() {
+            for t in m.indices.chunks(3) {
+                let c = t.iter().fold(Vec3::ZERO, |a, &i| a + Vec3::from(m.positions[i as usize])) / 3.0;
+                let (dz, dy) = (c.z + 0.525, c.y - r);
+                let d = (dz * dz + dy * dy).sqrt();
+                // Inside the ring, off the spokes and the frame tubes (which
+                // leave the hub up and forward).
+                if d > 0.06 && d < r * 0.75 && dz.abs() > 0.03 && dy.abs() > 0.03 && dz < 0.0 {
+                    solid += 1;
+                }
+            }
+        }
+        assert_eq!(solid, 0, "a rack bike's rear wheel is open");
         // Placed along +x the bike runs along x.
         let mut g = Geometry::default();
         bicycle(&mut g, Pose::along(Vec3::new(10.0, 0.0, 5.0), Vec2::X), Bike::plain([0.4, 0.1, 0.1]));
