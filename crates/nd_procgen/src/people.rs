@@ -56,6 +56,12 @@ pub struct PersonKey {
     pub sit: u8,
 }
 
+/// [r19-flagsR] (Harvey's flag FL11: people on the beach fully dressed)
+/// [`PersonKey::outfit`] for swimwear: bare arms and legs, the torso in a
+/// swimsuit of their favourite colour. Not one of the sim's outfits (the
+/// renderer sets it for people on a beach).
+pub const OUTFIT_SWIM: u8 = 64;
+
 /// [`PersonKey::sit`]: on a bench, the seat 0.46 m up.
 pub const SIT_BENCH: u8 = 1;
 /// [`PersonKey::sit`]: on the ground (the kerb, the pavement), knees up.
@@ -293,11 +299,13 @@ pub fn person_mesh(k: &PersonKey) -> MeshData {
         _ => 1.0,
     };
     let head_scale = if k.child { 1.28 } else { 1.0 };
-    let outfit = Outfit::ALL[(k.outfit as usize).min(Outfit::ALL.len() - 1)];
+    let swim = k.outfit == OUTFIT_SWIM;
+    let outfit = if swim { Outfit::Tee } else { Outfit::ALL[(k.outfit as usize).min(Outfit::ALL.len() - 1)] };
     let (tw, td) = (0.44 * bw, 0.25 * bw);
     let bare_arms = matches!(outfit, Outfit::Tee | Outfit::Dress);
     let (sleeve, sleeve_cell) = if bare_arms { (skin, 0) } else { (main, main_cell) };
     let (legs, legs_cell) = match outfit {
+        _ if swim => (skin, 0),
         Outfit::Suit => (main, main_cell),
         Outfit::Dress => (skin, 0),
         _ => (accent, accent_cell),
@@ -707,6 +715,20 @@ mod tests {
                 let lit = m.uvs.iter().filter(|uv| (uv[0] * EMISSIVE_CELLS as f32) as usize == bright_cell(5)).count();
                 assert!(lit > 0, "the stripes glow");
             }
+        }
+    }
+
+    /// [r19-flagsR] FL11: a figure in swimwear shows bare legs (skin below
+    /// the hips), standing or sitting, near or far.
+    #[test]
+    fn swimwear_shows_bare_legs() {
+        for sit in [0, SIT_BENCH, SIT_GROUND] {
+            let dressed = PersonKey { style: 0, outfit: 2, build: 1, child: false, skin: 3, hair: 0, fav: [4, 9], wear: 1, ride: false, tourist: false, sit };
+            let swim = PersonKey { outfit: OUTFIT_SWIM, ..dressed };
+            let skin = rgba(linear(skin_srgb((3.0 + 0.5) / SKIN_STEPS as f32)));
+            let bare = |m: &MeshData| m.positions.iter().zip(&m.colors).filter(|(p, c)| p[1] < 0.5 && (c[0] - skin[0]).abs() < 1e-3 && (c[1] - skin[1]).abs() < 1e-3).count();
+            let (d, s) = (bare(&person_mesh(&dressed)), bare(&person_mesh(&swim)));
+            assert!(s > d + 8, "sit {sit}: swimwear bares the legs ({d} -> {s})");
         }
     }
 

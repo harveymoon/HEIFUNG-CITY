@@ -413,10 +413,13 @@ fn look_of(k: &PersonKey) -> Look {
     let trim_idx = if COLORS[fav[1] as usize].neon || !COLORS[fav[0] as usize].neon { fav[1] } else { fav[0] };
     let trim = (linear(COLORS[trim_idx as usize].srgb), bright_cell(trim_idx));
     let (main, accent) = ((main, dim_cell(fav[0])), (accent, dim_cell(fav[1])));
-    let outfit = Outfit::ALL[(k.outfit as usize).min(Outfit::ALL.len() - 1)];
+    // [r19-flagsR] Swimwear (FL11): as a tee with bare legs.
+    let swim = k.outfit == crate::people::OUTFIT_SWIM;
+    let outfit = if swim { Outfit::Tee } else { Outfit::ALL[(k.outfit as usize).min(Outfit::ALL.len() - 1)] };
     let bare_arms = matches!(outfit, Outfit::Tee | Outfit::Dress);
     let sleeve = if bare_arms { (skin, 0) } else { main };
     let legs = match outfit {
+        _ if swim => (skin, 0),
         Outfit::Suit => main,
         Outfit::Dress => (skin, 0),
         _ => accent,
