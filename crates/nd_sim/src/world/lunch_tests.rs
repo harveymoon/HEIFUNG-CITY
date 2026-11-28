@@ -21,6 +21,10 @@ fn town() -> World {
     for id in ids {
         w.finish_construction(id);
     }
+    // Households move into the finished homes.
+    for _ in 0..120 {
+        w.tick(&mut minds);
+    }
     w
 }
 
