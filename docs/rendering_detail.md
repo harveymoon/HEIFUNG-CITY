@@ -296,12 +296,13 @@ building seed (hashes, no RNG draws).
   towers and the rest all have it.
 - **Corner beads and quoins** (`footing.rs`, PD10): every outside corner
   of two such walls of one foot height: render, concrete and panel masses
-  a bead (`Lod::Mid`, 10 triangles: an 11.5 cm arm along each face meeting
-  in a 4 cm chamfer, a shade paler, with its returns), stacked into one run
-  up a tower drawn floor by floor; stone masses and half the brick ones
-  (by seed) quoins up to 16 m (`Lod::Near`, 4 triangles a 31 cm block,
-  alternating 44/24 cm arms, a shade's hash per block).
-- **Blank walls** (`flank.rs`, `Lod::Mid`, PD3): a wall 7 m+ tall and 5 m+
+  a painted bead (`Lod::Mid`, Matte, 10 triangles: an 11.5 cm arm along
+  each face meeting in a 4 cm chamfer, a shade paler, with its returns),
+  stacked into one run up a tower drawn floor by floor; stone masses and
+  half the brick ones (by seed) cast-stone quoins up to 10 m (`Lod::Mid`,
+  Concrete, 4 triangles a 31 cm block, alternating 44/24 cm arms, a
+  shade's hash per block).
+- **Blank walls** (`flank.rs`, base mesh, PD3): a wall 7 m+ tall and 5 m+
   long with under 2 % of its face covered by anything in front (windows,
   signs, pipes) and not backed by a facing wall within a metre (cells of
   one block); the four biggest of a building get patched repairs (a grid
@@ -309,10 +310,12 @@ building seed (hashes, no RNG draws).
   4-6 m (render and concrete), rain streaks fading down from the top
   (per-vertex colour), and either the scar of a demolished neighbour's
   gable (cleaner render under a flashing line) or a faded painted sign.
-  All in the wall's own surface 5-13 mm proud.
-- **Roof gear** (`rooftop.rs`, `Lod::Mid`, PD7): a flat roof 7.5 m+ up of
-  30 m2+ with fewer than 24 triangles standing on it away from its edge,
-  and no rooftop deck: blocks of flats (slum, walk-up families) get one or
+  All in the wall's own surface 5-13 mm proud, in the base mesh (no
+  mesh of its own: it reads from afar as weathering does).
+- **Roof gear** (`rooftop.rs`, `Lod::Mid`, Matte and Concrete, PD7): a
+  flat roof 7.5 m+ up of 30 m2+ (one connected piece) with fewer than 24
+  triangles standing on it away from its edge, open to the sky (no
+  pitched roof or canopy over the spot), and no rooftop deck: blocks of flats (slum, walk-up families) get one or
   two water tanks on legs with hoops and a ladder, and a stair overrun;
   offices, slabs, towers, shops and night spots a plant room with louvres,
   a door and a vent hood, one or two chillers on plinths with the pipe run
@@ -328,6 +331,11 @@ building seed (hashes, no RNG draws).
   a gutter along every eave and a flashing board up every verge
   (`kit::roof_trim`, `Lod::Mid`; eaves and verges told apart by how far
   the ridge stands in from each edge).
+- **Draw calls.** Each surface a detail layer uses is a mesh (a draw)
+  per detail cell, so the new detail keeps to the surfaces the Mid layer
+  already had (Concrete, Matte); a first cut in the walls' own surfaces
+  doubled the visible meshes. Blank-wall dressing goes in the base mesh
+  for the same reason.
 - **A close band for buildings** (PD12): `Lod::Close` is a third detail
   layer, drawn within `DetailBand::Close` (140 m). The dense HK rows above
   `REVEAL_UP_TO` and the walled city's cells set their windows in reveals
