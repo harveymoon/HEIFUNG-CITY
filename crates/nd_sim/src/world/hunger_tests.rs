@@ -460,3 +460,36 @@ fn the_hunger_map_counts_homes_and_sellers() {
     }
     assert_eq!(m.districts.iter().map(|d| d.residents).sum::<u32>(), m.residents);
 }
+
+/// [r19-audit] Parents who leave town hungry (or are killed) left their
+/// children keeping house alone: Harvey's day-82 city had 92 households of
+/// children only (a baby alone, a 7-year-old with $397k). The next daily
+/// round sends them to family out of town.
+#[test]
+fn children_left_with_no_grown_up_go_to_family_out_of_town() {
+    let text = super::legacy_save_text();
+    let mut w = World::from_ron(&text).expect("loads");
+    let child = |w: &World, c: crate::citizens::CitizenId| w.citizens[c].stage() == crate::citizens::LifeStage::Child;
+    let hid = w
+        .households
+        .iter()
+        .find(|(_, h)| h.members.iter().any(|m| child(&w, *m)) && h.members.iter().any(|m| !child(&w, *m)))
+        .map(|(id, _)| id)
+        .expect("a family with children");
+    let members = w.households[hid].members.clone();
+    let (kids, grown): (Vec<_>, Vec<_>) = members.iter().copied().partition(|m| child(&w, *m));
+    for g in grown {
+        w.emigrate(g, crate::economy::LeaveReason::Hunger);
+    }
+    assert!(w.households.contains_key(hid) && kids.iter().all(|k| w.citizens.contains_key(*k)), "the children are still there, alone");
+    let pop = w.citizens.len();
+    w.daily_household(hid);
+    assert!(!w.households.contains_key(hid), "the household is gone");
+    assert!(kids.iter().all(|k| !w.citizens.contains_key(*k)), "the children went with it");
+    assert_eq!(w.citizens.len(), pop - kids.len());
+    assert!(w.buildings.values().all(|b| kids.iter().all(|k| !b.residents.contains(k))), "no home still lists them");
+    // A family with a grown-up keeps going as before.
+    let other = w.households.iter().find(|(_, h)| h.members.iter().any(|m| !child(&w, *m))).map(|(id, _)| id).expect("another household");
+    w.daily_household(other);
+    assert!(w.households.contains_key(other));
+}
