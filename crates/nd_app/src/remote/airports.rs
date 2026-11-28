@@ -64,7 +64,11 @@ pub(super) fn place(cmd: &Value, ctx: &mut Ctx, size: AirportSize, p: SVec2) -> 
     let id = w.place_airport_with(size, p, heading, clear)?;
     let paid = before - w.economy.treasury;
     let connected = w.airports.by_building(id).is_some_and(|(_, a)| a.road_connected);
-    let note = if connected {
+    // [r19-feat1] It goes up as a building site first: no flights until open.
+    let site = w.is_civic_site(id);
+    let note = if site {
+        format!("{} placed for {:.0}: a building site now (opens about day {}); no flights until it opens{}", size.label(), paid, w.site_opens_day(id).unwrap_or(0), if connected { "" } else { "; draw a road to its forecourt road (forecourt_road)" })
+    } else if connected {
         format!("{} built for {:.0}; {:.0}/day to run; flights from the next timetabled arrival", size.label(), paid, size.upkeep_per_day())
     } else {
         format!("{} built for {:.0}; not connected to the road network yet: draw a road to its forecourt road (forecourt_road)", size.label(), paid)

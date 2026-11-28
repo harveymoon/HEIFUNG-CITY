@@ -1093,6 +1093,24 @@ fn bridges(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: [f32; 3])
     }
 }
 
+/// [r19-feat1] How far a dock still being built has got: `None` once it
+/// is open (or for a dock with no building), else the quarters of its
+/// site done, `0..=4` (0 while what stood there is still coming down).
+pub fn dock_site_stage(world: &World, port: &nd_sim::ports::Port) -> Option<u8> {
+    let b = port.building.and_then(|b| world.buildings.get(b))?;
+    if b.operating() {
+        return None;
+    }
+    let progress = if b.demolition.is_some() { 0.0 } else { b.construction.as_ref().map_or(1.0, |c| c.progress) };
+    Some(((progress * 4.0).floor() as u8).min(4))
+}
+
+/// [r19-feat1] A key that changes when a dock site's pier grows a stage
+/// (the works are redrawn then).
+pub fn dock_sites_key(world: &World) -> u64 {
+    world.ports.ports.values().fold(0u64, |h, p| h.wrapping_mul(31).wrapping_add(dock_site_stage(world, p).map_or(7, |s| s as u64 + 1)))
+}
+
 /// Dock piers on their piles: the shipping port's crane boom, the ferry
 /// pontoon, and the marinas' and fishing ports' pontoons, quays and boats.
 fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32; 3]) {
@@ -1102,6 +1120,40 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
     for port in world.ports.ports.values() {
         let (_, width) = port.kind.pier();
         let [root, tip] = port.pier;
+        // [r19-feat1] A dock still a building site: its piles driven along
+        // the whole pier, the deck laid out from the shore a quarter at a
+        // time as the site goes on; no crane, pontoon, quays or lamps
+        // until it opens. It used to stand whole from the first tick.
+        if let Some(stage) = dock_site_stage(world, port) {
+            let along = (tip - root).normalize_or_zero();
+            let across = Vec2::new(-along.y, along.x);
+            let len = root.distance(tip);
+            let laid = len * stage as f32 / 4.0;
+            let deck = BANK_HEIGHT + 0.6;
+            if laid > 0.5 {
+                let end = root + along * laid;
+                g.part(Surface::Concrete).slab(Vec3::new(root.x, deck, root.y), Vec3::new(end.x, deck, end.y), width, 0.8, rgba(mul(concrete, 0.8)));
+            }
+            let piles = (len / 6.0) as i32;
+            for k in 0..=piles {
+                let at = k as f32 * 6.0;
+                let p = root + along * at;
+                // Piles under the laid deck reach it; the rest stand just
+                // out of the water, waiting for theirs.
+                let top = if at <= laid { deck - 0.6 } else { WATER_LEVEL + 1.2 };
+                for s in [-0.45f32, 0.45] {
+                    let q = p + across * width * s;
+                    g.part(Surface::Wood).cylinder(q, 0.35, 0.35, WATER_LEVEL - 3.0, top, 6, rgba(mul(palette.wood, 0.6)));
+                }
+            }
+            // A piling rig at the head of the work: a mast and its arm.
+            let head = root + along * laid.max(2.0).min(len);
+            let base = if laid > 0.5 { deck } else { BANK_HEIGHT };
+            g.part(Surface::Metal).cylinder(head, 0.3, 0.3, base, base + 14.0, 6, rgba(palette.metal_paint(1)));
+            let arm = head + along * 4.0;
+            g.part(Surface::Metal).beam(Vec3::new(head.x, base + 13.5, head.y), Vec3::new(arm.x, base + 13.5, arm.y), 0.4, rgba(palette.metal_paint(1)));
+            continue;
+        }
         // [economy] A marina's pontoons float just off the water.
         let floating = port.kind.is_marina();
         let deck = if floating { WATER_LEVEL + PONTOON_DECK } else { BANK_HEIGHT + 0.6 };
