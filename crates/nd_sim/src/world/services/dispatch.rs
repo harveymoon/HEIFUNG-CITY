@@ -309,10 +309,21 @@ impl World {
         let tick = self.clock.tick;
         let Some(inc) = self.services.incident(id).cloned() else { return };
         let uk = inc.kind.unit();
-        let fee = OUT_OF_TOWN_FEE[inc.kind.slot()];
-        self.economy.debit_item(Flow::ServiceUpkeep, fee, Item::Named(format!("{} from the next town", uk.label())));
-        self.services.stats.out_of_town_calls_today += 1;
-        self.services.stats.out_of_town_fees_today += fee;
+        let k = inc.kind.slot();
+        // [r19-fix7] Mutual aid at a third; at most the day's cap per kind.
+        let full = OUT_OF_TOWN_FEE[k] * if mutual { MUTUAL_AID_SHARE } else { 1.0 };
+        let st = &mut self.services.stats;
+        let fee = full.min((OUT_OF_TOWN_CAP[k] - st.out_of_town_fees_by_kind[k]).max(0.0)).round();
+        st.out_of_town_calls_today += 1;
+        st.out_of_town_fees_today += fee;
+        st.out_of_town_calls_by_kind[k] += 1;
+        st.out_of_town_fees_by_kind[k] += fee;
+        if mutual {
+            st.mutual_aid_fees_today += fee;
+        }
+        if fee > 0.0 {
+            self.economy.debit_item(Flow::ServiceUpkeep, fee, Item::Named(format!("{} from the next town", uk.label())));
+        }
         if let Some(d) = inc.dispatcher.and_then(|d| self.citizens.get_mut(d)) {
             d.remember(tick, if mutual { format!("Every {} we have was out. Asked the next town to cover {}.", uk.label(), inc.place) } else { format!("No {} of ours to send to {}. Called the next town over.", uk.label(), inc.place) });
         }

@@ -108,7 +108,12 @@ impl World {
             let before = self.citizens.get(cid).map_or(0.0, |c| c.satiety);
             let hid = self.citizens.get(cid).and_then(|c| c.household);
             if before < LUNCH_BELOW {
-                if let Some((shop, bite)) = pick(true) {
+                // [r19-fix7] SR2: only what they can pay for (a bite from the
+                // pocket, else a grocer's from the household purse); a broke
+                // worker skips lunch quietly instead of an hourly "Skint".
+                let bite_ok = |(shop, bite): &(BuildingId, bool)| self.can_afford(cid, *shop, if *bite { Resource::BakedGoods } else { Resource::Groceries });
+                let lunch = pick(true).filter(bite_ok).or_else(|| pick(false).filter(bite_ok));
+                if let Some((shop, bite)) = lunch {
                     if bite {
                         self.buy(cid, shop, Resource::BakedGoods);
                     } else {
@@ -128,7 +133,7 @@ impl World {
             }
             // The pantry at home empty: groceries from a grocer near work.
             if hid.and_then(|h| self.households.get(h)).is_some_and(|h| h.groceries < 1.0) {
-                if let Some((shop, _)) = pick(false) {
+                if let Some((shop, _)) = pick(false).filter(|(shop, _)| self.can_afford(cid, *shop, Resource::Groceries)) {
                     self.buy(cid, shop, Resource::Groceries);
                     if hid.and_then(|h| self.households.get(h)).is_some_and(|h| h.groceries >= 1.0) {
                         self.economy.market.food.today.lunch_shopping += 1;

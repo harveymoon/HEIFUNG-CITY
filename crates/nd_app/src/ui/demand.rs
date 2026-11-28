@@ -98,7 +98,7 @@ pub fn panel(ui: &mut egui::Ui, p: &UiCtx, compact: bool) {
     let (under, sites) = if include { (w.demand_under_way(), w.sites_by_use()) } else { ([0.0; 6], [(0, 0, 0); 6]) };
     let subs = w.commercial_demand();
     for lu in LandUse::ZONED {
-        let col = super::theme::rgb_f(p.assets.palette.zone_color(lu));
+        let col = super::theme::rgb_f(crate::map_layers::zone_hue(lu));
         let i = lu.index();
         // [r4-leisure] Commercial: the highest of its sub-zones, with
         // leisure's sites when it is leisure that leads.

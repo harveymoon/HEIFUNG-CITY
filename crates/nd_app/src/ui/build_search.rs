@@ -105,30 +105,81 @@ fn words(s: &str) -> Vec<String> {
     s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| w.to_lowercase()).collect()
 }
 
-/// How well one query word matches a field's words: 0 none, 1 a word
-/// starts with it, 2 a whole word, or (for two letters or more) the
-/// initials of consecutive words, or the words run together.
+/// How well one query word matches a field's words: 0 none, 1 (for query
+/// words of five letters or more) a word one wrong letter away
+/// ([r19-feat3]: a letter swapped, missing, extra or two side by side
+/// switched, "hosptal", "hopsital"), 2 a word starts with it, 3 a whole
+/// word, or (for two letters or more) the initials of consecutive words, or
+/// the words run together (2).
 fn match_word(q: &str, ws: &[String]) -> u32 {
     let mut best = 0;
     for (i, w) in ws.iter().enumerate() {
         if w == q {
-            return 2;
+            return 3;
         }
         if w.starts_with(q) {
-            best = 1;
+            best = 2;
             continue;
         }
-        if best == 0 && q.chars().count() >= 2 && w.starts_with(q.chars().next().unwrap_or(' ')) {
+        if best < 2 && q.chars().count() >= 2 && w.starts_with(q.chars().next().unwrap_or(' ')) {
             // Initials ("ps": passenger station) or the words run together
             // ("busdep": bus depot).
             let initials: String = ws[i..].iter().filter_map(|w| w.chars().next()).collect();
             let run: String = ws[i..].concat();
             if initials.starts_with(q) || run.starts_with(q) {
-                best = 1;
+                best = 2;
             }
         }
     }
+    if best == 0 && q.chars().count() >= TYPO_MIN && ws.iter().any(|w| one_typo(q, w)) {
+        best = 1;
+    }
     best
+}
+
+/// [r19-feat3] Query words this long or longer may have one wrong letter.
+const TYPO_MIN: usize = 5;
+
+/// [r19-feat3] `q` is one wrong letter from `w`, or from the start of `w`
+/// (a word still being typed): one letter swapped, missing, extra, or two
+/// side by side switched. Words shorter than `TYPO_MIN` letters never
+/// match this way.
+fn one_typo(q: &str, w: &str) -> bool {
+    let q: Vec<char> = q.chars().collect();
+    let w: Vec<char> = w.chars().collect();
+    if w.len() < TYPO_MIN {
+        return false;
+    }
+    // The whole word, or its start as long as the query, one either side.
+    let lens = [q.len().saturating_sub(1), q.len(), q.len() + 1, w.len()];
+    lens.iter().any(|&l| l >= TYPO_MIN - 1 && l <= w.len() && edits(&q, &w[..l]) <= 1)
+}
+
+/// Edits between two short words (optimal string alignment: swap, insert,
+/// delete, or switch two side by side), capped at 2.
+fn edits(a: &[char], b: &[char]) -> usize {
+    if a.len().abs_diff(b.len()) > 1 {
+        return 2;
+    }
+    let (n, m) = (a.len(), b.len());
+    let mut d = vec![vec![0usize; m + 1]; n + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for j in 0..=m {
+        d[0][j] = j;
+    }
+    for i in 1..=n {
+        for j in 1..=m {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut v = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                v = v.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = v;
+        }
+    }
+    d[n][m].min(2)
 }
 
 /// An item's score for the query's words (0: not every word matches).
@@ -143,7 +194,9 @@ fn score(qs: &[String], item: Item, cat: Cat, group: &'static str) -> u32 {
         let fields: [(&[String], u32); 5] = [(&name, W_NAME), (&alias, W_ALIAS), (&keys, W_KEYWORD), (&grp, W_GROUP), (&sec, W_CAT)];
         let best = fields.iter().map(|(ws, w)| match match_word(q, ws) {
             0 => 0,
-            1 => *w,
+            // One wrong letter counts less than a right start.
+            1 => *w - 3,
+            2 => *w,
             _ => *w + 2,
         }).max().unwrap_or(0);
         if best == 0 {
@@ -179,6 +232,40 @@ pub fn search(query: &str) -> Vec<Hit> {
     // Stable: equal scores keep the menu's order.
     hits.sort_by(|a, b| b.score.cmp(&a.score));
     hits
+}
+
+/// [r19-feat3] The highlighted hit after an arrow key: `delta` hits on
+/// (down +1, up -1), skipping the ones `free` says can't be picked (a
+/// landmark already built), stopping at the first and last. With no free
+/// hit, `sel` as it was.
+pub fn step_sel(hits: &[Hit], sel: usize, delta: i32, free: impl Fn(Item) -> bool) -> usize {
+    let mut i = sel.min(hits.len().saturating_sub(1));
+    let mut steps = delta.unsigned_abs();
+    let mut at = i;
+    while steps > 0 {
+        let next = if delta > 0 { at + 1 } else { match at.checked_sub(1) { Some(n) => n, None => break } };
+        if next >= hits.len() {
+            break;
+        }
+        at = next;
+        if free(hits[at].item) {
+            i = at;
+            steps -= 1;
+        }
+    }
+    i
+}
+
+/// [r19-feat3] What Enter picks: the highlighted hit if it can be picked,
+/// else the best one that can.
+pub fn pick(hits: &[Hit], sel: usize, free: impl Fn(Item) -> bool) -> Option<Item> {
+    hits.get(sel).filter(|h| free(h.item)).or_else(|| hits.iter().find(|h| free(h.item))).map(|h| h.item)
+}
+
+/// [r19-feat3] The hit highlighted when a search starts (or changes): the
+/// best one that can be picked.
+pub fn first_free(hits: &[Hit], free: impl Fn(Item) -> bool) -> usize {
+    hits.iter().position(|h| free(h.item)).unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -262,5 +349,49 @@ mod tests {
         super::super::build::activate(top.item, &mut t);
         assert_eq!(t.tool, crate::tools::Tool::Transit);
         assert_eq!(t.transit_mode, crate::tools::TransitMode::Route);
+    }
+
+    #[test]
+    fn one_wrong_letter_in_a_long_word_still_finds_it() {
+        // Swapped, missing, extra, switched.
+        for q in ["hospitel", "hosptal", "hosspital", "hopsital", "schol", "unversity", "batery"] {
+            assert!(!search(q).is_empty(), "{q} found nothing");
+        }
+        assert!(places("hosptal").contains(&Placeable::Service(ServiceKind::Health, Tier::Mid)));
+        assert!(places("universty").contains(&Placeable::Service(ServiceKind::University, Tier::Mid)));
+        // A word still being typed, with a slip.
+        assert!(places("hosoit").contains(&Placeable::Service(ServiceKind::Health, Tier::Mid)));
+        // Short words must be right: "bux" is not "bus".
+        assert!(search("bux").is_empty());
+        // Two wrong letters is too many.
+        assert!(search("hoxpitxl").is_empty());
+        // A right start still beats a slip: "power" finds the plants first.
+        assert!(search("power").first().is_some_and(|h| h.cat == Cat::Power));
+    }
+
+    #[test]
+    fn arrow_keys_walk_the_hits_and_enter_picks_the_highlighted_one() {
+        let hits = search("power");
+        assert!(hits.len() > 3);
+        let all = |_: Item| true;
+        let s0 = first_free(&hits, all);
+        assert_eq!(s0, 0);
+        let s1 = step_sel(&hits, s0, 1, all);
+        assert_eq!(s1, 1);
+        assert_eq!(step_sel(&hits, s1, -1, all), 0);
+        // Stops at the ends.
+        assert_eq!(step_sel(&hits, 0, -1, all), 0);
+        assert_eq!(step_sel(&hits, hits.len() - 1, 1, all), hits.len() - 1);
+        assert_eq!(pick(&hits, s1, all), Some(hits[1].item));
+        // Taken ones are skipped, and Enter on one falls back to the best free.
+        let second = hits[1].item;
+        let free = |i: Item| i != second;
+        assert_eq!(step_sel(&hits, 0, 1, free), 2);
+        assert_eq!(pick(&hits, 1, free), Some(hits[0].item));
+        // Picking selects that tool.
+        let mut t = ToolState::default();
+        super::super::build::activate(pick(&hits, 2, all).unwrap(), &mut t);
+        let mid = |i: Option<Item>| i.and_then(|i| i.placeable()).map(|p| p.with_tier(Tier::Mid));
+        assert_eq!(mid(super::super::build::current_item(&t)), mid(Some(hits[2].item)));
     }
 }

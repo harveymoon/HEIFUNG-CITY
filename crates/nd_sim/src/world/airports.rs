@@ -458,8 +458,13 @@ impl World {
             b.airport = Some(size);
             b.floors = 2;
         });
-        // Drawn as itself from the start (what it bought out is cleared).
-        self.buildings[id].demolition = None;
+        // [r19-feat1] What it bought out comes down first (any clearing
+        // `place_special` took over on its own ground; the buildings on lots
+        // of their own across the field are waited for,
+        // `site_waits_for_neighbours`), then it goes up as a city building
+        // site; no flight lands or leaves until it opens (`airport_works`
+        // asks `operating`). It used to stand and fly at once.
+        self.start_civic_site(id);
         self.airports.airports[aid].building = Some(id);
         self.clear_field_of_people(aid);
         self.refresh_airport_links();

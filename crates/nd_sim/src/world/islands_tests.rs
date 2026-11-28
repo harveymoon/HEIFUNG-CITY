@@ -588,3 +588,26 @@ fn a_unit_eight_hours_on_the_road_to_a_ramp_sets_off_again() {
         assert!(w.ports.ramp_units.iter().filter(|r| r.unit == uid).all(|r| r.since == tick), "a fresh ramp entry, not the stale one");
     }
 }
+
+/// [r19-fix7] SR1: with civic sites on, a terminal placed on an island is a
+/// building site that does not yet link the island; its builders come by
+/// water, so it is never held as "builders can't reach".
+#[test]
+fn a_ferry_terminal_site_on_an_island_is_not_held_for_want_of_a_road() {
+    let mut w = World::new(WorldConfig { emergencies: false, civic_sites: true, landscape: LandscapeParams::preset(LandscapePreset::RiverValley, 8), ..WorldConfig::default() });
+    w.economy.treasury = 1_000_000.0;
+    let (p, flow, n, width) = river_spot(&w);
+    let town = bank(&mut w, p, flow, n, width, PortKind::FerryTerminal, [LandUse::Residential, LandUse::Commercial]);
+    let isle = bank(&mut w, p, flow, -n, width, PortKind::FerryTerminal, [LandUse::Residential, LandUse::Residential]);
+    w.refresh_port_links();
+    w.refresh_connectivity();
+    assert!(w.buildings[isle].is_civic_site(), "a terminal opens as a building site");
+    assert!(!w.island_supplied(isle), "the island is not linked while its terminal is a site");
+    // The city's way in: the town bank's street.
+    let (seg, _) = w.truck_stop(town).expect("the town terminal is on a street");
+    let node = w.roads.segment(seg).a;
+    let nets: std::collections::HashSet<u32> = w.drive_component(node).into_iter().collect();
+    assert!(!nets.is_empty());
+    assert!(w.builders_reach(town, &nets), "the town terminal is on the city's streets");
+    assert!(w.builders_reach(isle, &nets), "the island terminal is built from the water");
+}
