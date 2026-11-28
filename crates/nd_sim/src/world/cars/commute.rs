@@ -71,6 +71,7 @@ impl World {
     /// Walk to the parked car first, then drive (`arrive` picks it up).
     pub(in crate::world) fn walk_to_car(&mut self, id: CitizenId, vid: VehicleId, at: Vec2, target: BuildingId, purpose: Purpose, from: Vec2) {
         crate::prof_scope!("walk_to_car");
+        let bike_to_hand = self.bike_to_hand_for_car(id, from);
         let exit = self.leave_building(id);
         let start = exit.unwrap_or(from);
         let mut path = match self.walk.route(start, at) {
@@ -82,9 +83,29 @@ impl World {
         c.pos = start;
         c.prev_pos = start;
         // [r18-motion] A bike owner rides to a car parked well off.
-        c.mode = if c.owns_bike && start.distance(at) > RIDE_TO_CAR_OVER { TravelMode::Bike } else { TravelMode::Walk };
+        // [r19-follow] Only with the bike to hand (it was ridden from a diner
+        // with the bike locked at home, or from a shop with it left at work).
+        c.mode = if bike_to_hand && start.distance(at) > RIDE_TO_CAR_OVER { TravelMode::Bike } else { TravelMode::Walk };
         c.to_car = Some(ToCar { car: vid, to: target, purpose });
         c.activity = Activity::Traveling { to: Some(target), purpose, path, idx: 0 };
+    }
+
+    /// [r19-follow] Whether a bike owner setting off from `from` to fetch the
+    /// car has the bike with them: riding it, locked up within a short walk,
+    /// or at home while they set off from home. (`bike_here`'s 600 m reach
+    /// round home is for a trip that passes home; the walk to the car goes
+    /// straight there, so a bike at home across the road would appear from
+    /// nowhere.) With bike parking off, every owner has it, as before.
+    pub(in crate::world) fn bike_to_hand_for_car(&self, id: CitizenId, from: Vec2) -> bool {
+        let Some(c) = self.citizens.get(id).filter(|c| c.owns_bike) else { return false };
+        if self.vehicles.bikes.disabled {
+            return true;
+        }
+        match self.vehicles.bikes.bikes.get(&id).map(|b| b.at) {
+            Some(crate::bike_parking::BikeSpot::Along) => true,
+            Some(_) => self.bike_waiting_here(id, from),
+            None => c.home.is_some_and(|h| c.inside == Some(h) || matches!(c.activity, Activity::AtHome) || self.building_entrance(h).is_some_and(|e| e.distance(from) < BIKE_AT_HOME_DOOR)),
+        }
     }
 
     /// The trip under way began: note its mode and when.

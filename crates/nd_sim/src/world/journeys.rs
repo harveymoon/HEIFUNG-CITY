@@ -97,13 +97,24 @@ pub struct Journeys {
     pub last_crash: u32,
 }
 
+/// [r19-follow] "shopping for groceries", ...; a meal out (the eateries
+/// sell their meals as baked goods, `catalogue.rs`) reads "getting something
+/// to eat", not "shopping for baked goods" at a ramen bar or a diner.
+pub fn shop_phrase(r: crate::market::Resource) -> String {
+    if r == crate::market::Resource::BakedGoods {
+        "getting something to eat".into()
+    } else {
+        format!("shopping for {}", r.label())
+    }
+}
+
 /// "going home", "going to work", ... for a purpose.
 pub fn purpose_phrase(p: &Purpose) -> String {
     match p {
         Purpose::Home => "going home".into(),
         Purpose::Work => "going to work".into(),
         Purpose::Visit(lu) => format!("out to the {}", lu.label().to_lowercase()),
-        Purpose::Shop(r) => format!("shopping for {}", r.label()),
+        Purpose::Shop(r) => shop_phrase(*r),
         Purpose::Wander => "out for a wander".into(),
         Purpose::Sit => "off to sit in a park".into(),
         Purpose::ToStop => "heading for a stop".into(),
@@ -221,8 +232,15 @@ impl World {
 
     /// [fire-scene] The unit a citizen is out with: on its crew
     /// (`unit_crew`) while it is out of the station.
+    /// [r19-follow] Only while on duty (working, or in the station): the crew
+    /// is the station's payroll by slot, so a medic at home, in the park or
+    /// riding home read "out with Medic 1" (and was drawn on the unit too).
     pub fn crew_unit_of(&self, id: CitizenId) -> Option<UnitId> {
-        let work = self.citizens.get(id)?.work?;
+        let c = self.citizens.get(id)?;
+        let work = c.work?;
+        if !matches!(c.activity, Activity::Working) && c.inside != Some(work) {
+            return None;
+        }
         self.services.units.iter().filter(|(_, u)| u.station == work && u.out()).map(|(uid, _)| uid).find(|uid| self.unit_crew(*uid).contains(&id))
     }
 
