@@ -435,13 +435,13 @@ pub(super) fn sync_wildlife(
     time: Res<Time>,
     mut stats: ResMut<RenderStats>,
     mut st: Local<WildState>,
-    camera: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>,
     mut critters: Query<(&Critter, &mut Transform)>,
 ) {
     let _t = crate::frame_stats::span("sync_wildlife");
     let w = &sim.world;
     let flora = assets.palette.flora;
-    let cam = camera.iter().filter(|(c, _)| c.is_active).max_by_key(|(c, _)| c.order).map(|(_, t)| *t);
+    let cam = camera.iter().next().copied();
     let despawn_all = |commands: &mut Commands, st: &mut WildState| {
         for (_, g) in st.groups.drain() {
             for e in g.ents {

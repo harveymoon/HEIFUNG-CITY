@@ -357,7 +357,7 @@ impl Coarse {
 fn size_of(sp: Species, cover: Cover, a: f32, b: f32) -> (f32, f32) {
     // Forest trees grow taller and narrower; lone trees spread.
     let (tall, wide) = match cover {
-        Cover::Forest => (1.15, 0.9),
+        Cover::Forest => (1.1, 1.1),
         Cover::Grove => (1.0, 1.0),
         _ => (0.9, 1.15),
     };

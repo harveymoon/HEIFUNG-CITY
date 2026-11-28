@@ -157,6 +157,27 @@ const FOREST_CITY: f32 = 110.0;
 pub(super) struct ForestTile {
     key: (i32, i32),
     hash: u64,
+    /// The full-detail mesh (else the far silhouettes).
+    near: bool,
+}
+
+/// [r19-wild] Each forest tile shows its full trees within [`FOREST_NEAR`]
+/// of the camera (measured to the tile's square, with a little hysteresis)
+/// and its silhouettes beyond. (Done here rather than with a
+/// `VisibilityRange`: the near tiles under one were dropped from the main
+/// pass while still casting shadows.)
+pub(super) fn forest_lod(camera: Query<&GlobalTransform, With<crate::camera::OrbitCamera>>, mut tiles: Query<(&ForestTile, &mut Visibility)>) {
+    let Some(cam) = camera.iter().next().map(|t| t.translation()) else { return };
+    for (t, mut vis) in tiles.iter_mut() {
+        let lo = SVec2::new(t.key.0 as f32, t.key.1 as f32) * FOREST_TILE;
+        let q = SVec2::new(cam.x, cam.z).clamp(lo, lo + SVec2::splat(FOREST_TILE));
+        let d = (SVec2::new(cam.x, cam.z).distance(q).powi(2) + (cam.y.max(0.0) * 0.8).powi(2)).sqrt();
+        // A near tile stays shown out to NEAR + FADE once shown (no flicker
+        // at the edge); the silhouettes show from NEAR out.
+        let shown = *vis != Visibility::Hidden;
+        let show = if t.near { d < if shown { FOREST_NEAR + FOREST_FADE } else { FOREST_NEAR } } else { d >= FOREST_NEAR };
+        vis.set_if_neq(if show { Visibility::Inherited } else { Visibility::Hidden });
+    }
 }
 
 /// [r19-wild] Plant the open land's forests (`nd_procgen::terrain::forest`)
@@ -237,16 +258,17 @@ fn spawn_forest(
             parts.into_iter().flat_map(|h| h.join().expect("forest tiles")).collect()
         })
     };
-    let near_band = VisibilityRange { start_margin: 0.0..0.0, end_margin: FOREST_NEAR..FOREST_NEAR + FOREST_FADE, use_aabb: true };
-    let far_band = VisibilityRange { start_margin: FOREST_NEAR..FOREST_NEAR + FOREST_FADE, end_margin: 1.0e6..1.0e6 + 1.0, use_aabb: true };
     for (key, near, far) in &built {
-        let tag = || ForestTile { key: *key, hash: hashes[key] };
+        let tag = |near: bool| ForestTile { key: *key, hash: hashes[key], near };
         for (lod, s, data) in geometry_layers(near) {
-            let band = if lod == nd_procgen::Lod::Base { near_band.clone() } else { detail_range(lod) };
-            commands.spawn((Mesh3d(meshes.add(to_mesh(data, true))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag(), band));
+            // The limbs (near detail) only under the crowns' own band.
+            let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(data, true))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag(true), Visibility::Hidden));
+            if lod != nd_procgen::Lod::Base {
+                e.insert(detail_range(lod));
+            }
         }
         for (_, s, data) in geometry_layers(far) {
-            commands.spawn((Mesh3d(meshes.add(to_mesh(data, false))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag(), far_band.clone(), NotShadowCaster));
+            commands.spawn((Mesh3d(meshes.add(to_mesh(data, false))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, tag(false), Visibility::Inherited, NotShadowCaster));
         }
     }
     // Triangles: an estimate from the plants (the kept tiles are not rebuilt).
