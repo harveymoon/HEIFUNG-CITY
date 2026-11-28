@@ -565,6 +565,11 @@ impl World {
             let at_home = cargo.to == home && self.buildings.contains_key(home) && self.fleet_capacity(home) == 0;
             if at_home || !self.buildings.contains_key(cargo.to) && self.at_map_edge(car_id) {
                 let note = if at_home { format!("back in the yard of {}", self.place_label(home)) } else { "left town by road".to_string() };
+                // [r19-flagsS] (FL21) Counted: a firm whose lorries keep
+                // driving into its own yard opens a truck yard for them.
+                if at_home {
+                    self.lorry_home(home);
+                }
                 self.note_lorry(car_id, note);
                 self.traffic.remove_car(car_id);
                 return;

@@ -208,6 +208,15 @@ impl World {
                 None => format!("a {what} {body}"),
             };
         }
+        // [r19-flagsS] (Harvey FL13: a cab read "a sedan passing through")
+        // A taxi says whose it is.
+        if let crate::vehicle::Errand::Taxi(cab) = c.errand {
+            if let Some(k) = self.taxis.cabs.get(cab) {
+                let firm = self.buildings.get(k.company).map_or("a cab company".to_string(), |b| b.name.clone());
+                return format!("{firm} taxi (cab {})", k.number);
+            }
+            return format!("a taxi {body}");
+        }
         match self.citizens.get(c.citizen) {
             Some(p) => format!("{}'s {body}", p.name),
             None if c.siren || self.services.unit_of_car(id).is_some() => format!("emergency {body}"),

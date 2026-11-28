@@ -57,6 +57,11 @@ pub struct CrewDay {
     /// Of `crewed`: runs a colleague on shift covered (no driver of the
     /// firm's on shift).
     pub covered: u32,
+    /// [r19-flagsS] (Harvey FL13) Cabs that left with one of their
+    /// company's cab drivers at the wheel, and with a contract driver from
+    /// out of town (no cab driver of the company's on shift and free).
+    pub cabs_crewed: u32,
+    pub cabs_contract: u32,
 }
 
 /// Who drives what.
@@ -69,7 +74,18 @@ pub struct Crews {
     pub agency: BTreeSet<CarId>,
     pub today: CrewDay,
     pub yesterday: CrewDay,
+    /// [r19-flagsS] (Harvey FL21) Lorries that drove into their firm's own
+    /// yard today and yesterday (off the map: no truck lot with room near),
+    /// by firm.
+    pub home_today: BTreeMap<BuildingId, u16>,
+    pub home_yesterday: BTreeMap<BuildingId, u16>,
+    /// Truck yards firms opened for their fleets: the yard and its firm.
+    pub truck_yards: BTreeMap<BuildingId, BuildingId>,
 }
+
+/// [r19-flagsS] (FL21) Lorries a firm sends into its own yard in a day
+/// before it opens a truck yard for them nearby.
+pub const TRUCK_YARD_AFTER: u16 = 4;
 
 /// A driver for a firm's load.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -230,9 +246,15 @@ impl World {
             .drivers
             .iter()
             .filter(|(car, cid)| {
-                let on_road = self.traffic.cars.get(**car).is_some_and(|c| c.cargo.is_some() && !c.bay);
+                // [r19-flagsS] A cab's driver rides with it too.
+                let on_road = self.traffic.cars.get(**car).is_some_and(|c| (c.cargo.is_some() || matches!(c.errand, crate::vehicle::Errand::Taxi(_))) && !c.bay);
                 let at_work = self.citizens.get(**cid).is_some_and(|c| c.work.is_some() && matches!(c.activity, Activity::Working));
-                !(on_road && at_work)
+                // [r19-flagsS] A cab cruises all day: its driver hands it
+                // over at the end of their shift.
+                let cab = self.traffic.cars.get(**car).is_some_and(|c| matches!(c.errand, crate::vehicle::Errand::Taxi(_)));
+                let hour = self.clock.hour() as u8;
+                let shift_on = !cab || self.citizens.get(**cid).is_some_and(|c| c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_of(c.seed, c.role).contains(hour)));
+                !(on_road && at_work && shift_on)
             })
             .map(|(a, b)| (*a, *b))
             .collect();
@@ -295,8 +317,106 @@ impl World {
 
     /// Midnight: the day's driving rolls over.
     pub(super) fn daily_crews(&mut self) {
+        self.open_truck_yards();
         let c = &mut self.economy.crews;
         c.yesterday = std::mem::take(&mut c.today);
+        c.home_yesterday = std::mem::take(&mut c.home_today);
+        let buildings = &self.buildings;
+        c.truck_yards.retain(|y, f| buildings.contains_key(*y) && buildings.contains_key(*f));
+    }
+
+    /// [r19-flagsS] (Harvey FL21: "if it has a bunch of trucks why didn't it
+    /// buy out the land behind it and make a parking lot, or buy another
+    /// part of town to park its trucks") At midnight the firm that sent the
+    /// most lorries into its own yard today (`TRUCK_YARD_AFTER` or more),
+    /// with no truck lot with room within `FLEET_REACH`, opens a truck yard
+    /// (a fleet lot) on the nearest free industrial plot within reach: its
+    /// lorries park there in sight from then on (`drive_lorry_on` sends
+    /// them to the nearest lot with room before their firm). One a night.
+    fn open_truck_yards(&mut self) {
+        let mut firms: Vec<(u16, BuildingId)> = self.economy.crews.home_today.iter().filter(|(_, n)| **n >= TRUCK_YARD_AFTER).map(|(b, n)| (*n, *b)).collect();
+        firms.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        for (n, firm) in firms {
+            if self.economy.crews.truck_yards.values().any(|f| *f == firm) {
+                continue;
+            }
+            let Some(at) = self.building_lot(firm).map(|l| l.center) else { continue };
+            if self.fleet_lot_with_room(at, super::industry::FLEET_REACH).is_some() {
+                continue;
+            }
+            let lot = self
+                .lots
+                .iter()
+                .filter(|(id, l)| l.land_use == LandUse::Industrial && l.building.is_none() && l.usable() && l.car_access() && l.area() >= crate::taxi::YARD_MIN_AREA && l.center.distance(at) <= super::industry::FLEET_REACH && self.lot_free_for(*id, super::SiteRule::STREET))
+                .map(|(id, l)| (l.center.distance(at), id))
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+                .map(|x| x.1);
+            let Some(lot) = lot else { continue };
+            let firm_name = self.buildings.get(firm).map_or(String::new(), |b| crate::names::trading_name(&b.name).to_string());
+            let Some(yard) = self.build_on_named(lot, Some(BusinessKind::FleetLot), Some(format!("{firm_name} Truck Yard"))) else { continue };
+            if self.buildings.get(yard).and_then(|b| b.business.as_ref()).is_none_or(|z| z.kind != BusinessKind::FleetLot) {
+                continue;
+            }
+            if let Some(z) = self.buildings.get_mut(yard).and_then(|b| b.business.as_mut()) {
+                z.origin = Some(format!("Opened by {firm_name} for its lorries: {n} of them drove into its own yard in a day, with no truck lot near."));
+            }
+            self.economy.crews.truck_yards.insert(yard, firm);
+            break;
+        }
+    }
+
+    /// [r19-flagsS] (FL21) A lorry drove into its firm's own yard (off the
+    /// map).
+    pub(super) fn lorry_home(&mut self, firm: BuildingId) {
+        *self.economy.crews.home_today.entry(firm).or_default() += 1;
+    }
+
+    /// [r19-flagsS] (FL21) The truck yard a firm opened for its lorries.
+    pub fn truck_yard_of(&self, firm: BuildingId) -> Option<BuildingId> {
+        self.economy.crews.truck_yards.iter().find(|(_, f)| **f == firm).map(|(y, _)| *y)
+    }
+
+    /// [r19-flagsS] (Harvey FL13: "taxis need a business they are working
+    /// for and a person who works driving it") A cab just on the road takes
+    /// one of its company's cab drivers on shift and free; with none, a
+    /// contract driver from out of town drives it (counted).
+    pub(super) fn crew_cab(&mut self, car: CarId, company: BuildingId) {
+        let driving = self.driving_set();
+        let pick = self.buildings.get(company).and_then(|b| {
+            b.workers.iter().copied().find(|&cid| {
+                self.citizens.get(cid).is_some_and(|c| c.work == Some(company) && c.inside == Some(company) && matches!(c.activity, Activity::Working) && !c.asleep && !driving.contains(&cid) && c.role == Some(roles::Role::CabDriver))
+            })
+        });
+        match pick {
+            Some(cid) => {
+                let Some(pos) = self.traffic.cars.get(car).map(|c| (c.pos, c.heading)) else { return };
+                self.economy.crews.drivers.insert(car, cid);
+                self.economy.crews.today.cabs_crewed += 1;
+                if let Some(c) = self.citizens.get_mut(cid) {
+                    c.pos = pos.0;
+                    c.prev_pos = pos.0;
+                    c.heading = pos.1;
+                }
+            }
+            None => self.economy.crews.today.cabs_contract += 1,
+        }
+    }
+
+    /// [r19-flagsS] "driving cab 3 for Neon Cabs, picking up Mira Diallo",
+    /// for a cab driver at the wheel.
+    fn cab_driving_line(&self, car: CarId) -> Option<String> {
+        let crate::vehicle::Errand::Taxi(cab) = self.traffic.cars.get(car)?.errand else { return None };
+        let c = self.taxis.cabs.get(cab)?;
+        let firm = self.buildings.get(c.company).map_or("the cab company".to_string(), |b| b.name.clone());
+        let name = |r: CitizenId| self.citizens.get(r).map_or("a fare".to_string(), |p| p.name.clone());
+        let doing = match c.job {
+            crate::taxi::CabJob::Pickup { rider } => format!("picking up {}", name(rider)),
+            crate::taxi::CabJob::Fare { rider, .. } => format!("carrying {}", name(rider)),
+            crate::taxi::CabJob::ToYard => "going back to the yard".to_string(),
+            crate::taxi::CabJob::Leaving => "taking it out of town, sold".to_string(),
+            _ => "looking for a fare".to_string(),
+        };
+        Some(format!("driving cab {} for {firm}, {doing}", c.number))
     }
 
     /// The driver at the wheel of lorry `car`.
@@ -368,6 +488,9 @@ impl World {
     /// of parts to Nova Foods", for a driver at the wheel.
     pub fn driving_line(&self, id: CitizenId) -> Option<String> {
         let car = self.truck_of_driver(id)?;
+        if let Some(line) = self.cab_driving_line(car) {
+            return Some(line);
+        }
         let v = self.traffic.cars.get(car)?;
         let cargo = v.cargo?;
         let firm = self.buildings.get(cargo.from).map_or("the firm".to_string(), |b| b.name.clone());

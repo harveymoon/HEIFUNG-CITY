@@ -104,6 +104,9 @@ impl World {
         // The whole bill (every stage) at the estimate's price.
         let materials = crate::catalogue::bill_value(&self.site_bill(bid)) * bld::MATERIAL_ESTIMATE;
         let labour = Construction::crew(b.floors) as f32 * c.days * Building::SITE_WAGE * bld::LABOUR_SHARE;
+        // [r19-flagsS] (FL15) Carried up the steps by hand: the crew is on
+        // it a quarter longer.
+        let labour = if self.site_carried(bid) { labour / super::construction::CARRY_PACE } else { labour };
         (materials, labour)
     }
 
