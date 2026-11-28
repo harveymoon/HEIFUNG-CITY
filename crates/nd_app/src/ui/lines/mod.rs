@@ -517,7 +517,8 @@ fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Probl
         .map(|i| {
             let s = &r.stops[i].stats;
             Node {
-                name: format!("{} {}{}", labels[i], if r.stops[i].back { "↩ " } else { "" }, names.names.get(&(rid, i)).cloned().unwrap_or_default()),
+                name: format!("{}{}", if r.stops[i].back { "↩ " } else { "" }, names.names.get(&(rid, i)).cloned().unwrap_or_default()),
+                num: labels[i].clone(),
                 on: s.on_today,
                 off: s.off_today,
                 tip: format!("Stop {}{}: {} on, {} off today · {} on, {} off yesterday. Click to mark it on the map.", labels[i], if r.stops[i].back { " (on the way back)" } else { "" }, s.on_today, s.off_today, s.on_yesterday, s.off_yesterday),
@@ -686,7 +687,7 @@ fn metro_line(ui: &mut egui::Ui, p: &UiCtx, id: MetroLineId, act: &mut Option<Ac
         .map(|(k, &s)| {
             let (today, yesterday) = w.subway.boardings_at(s);
             // [r19-busnums] Numbered as the badges over the map.
-            Node { name: format!("{} {}", k + 1, name(s)), on: today, off: 0, tip: format!("{}: {today} boarded today, {yesterday} yesterday. Click to select the station.", name(s)), picked: *p.selection == crate::tools::Selection::Building(s) }
+            Node { name: name(s), num: format!("{}", k + 1), on: today, off: 0, tip: format!("{}: {today} boarded today, {yesterday} yesterday. Click to select the station.", name(s)), picked: *p.selection == crate::tools::Selection::Building(s) }
         })
         .collect();
     let legs_n = if l.looped { n } else { n.saturating_sub(1) };

@@ -18,6 +18,9 @@ use crate::ui::theme::{GOLD, IVORY, PLOT_BG, WARN};
 /// One stop.
 pub struct Node {
     pub name: String,
+    /// [r19-busnums] The number in the node: the same as the stop's badge
+    /// over the map ("1", "2" ..., "B1" on a two-way line's way back).
+    pub num: String,
     /// Boarded and alighted today.
     pub on: u32,
     pub off: u32,
@@ -159,7 +162,7 @@ pub fn show(ui: &mut egui::Ui, t: &Track) -> Option<Clicked> {
             let resp = ui.interact(Rect::from_center_size(p, egui::vec2(20.0, 20.0)), t.id.with(("stop", i)), Sense::click());
             let ring = if s.picked { IVORY } else if resp.hovered() { GOLD } else { t.color };
             painter.circle(p, r, Color32::from_rgb(12, 14, 24), Stroke::new(2.5, ring));
-            painter.text(p, egui::Align2::CENTER_CENTER, format!("{}", i + 1), crate::ui::theme::display(9.5), IVORY);
+            painter.text(p, egui::Align2::CENTER_CENTER, &s.num, crate::ui::theme::display(if s.num.len() >= 3 { 7.0 } else if s.num.len() == 2 { 8.0 } else { 9.5 }), IVORY);
             // The name, slanted up to the right.
             let name: String = if s.name.chars().count() > 22 { s.name.chars().take(21).chain(std::iter::once('…')).collect() } else { s.name.clone() };
             let galley = painter.layout_no_wrap(name, small.clone(), if s.picked { GOLD } else { IVORY });
