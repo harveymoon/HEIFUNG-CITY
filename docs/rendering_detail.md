@@ -276,3 +276,61 @@ frame was a decal a few centimetres proud of a flat wall. Now (report
   (timestamp queries round each render pass) and `frame_stats.gpu` reports
   the per-frame sum of the top-level passes and each pass. Bevy 0.19 does
   not time the shadow passes on the GPU, so the total is a lower bound.
+
+## Architecture detail, round 20 [r20-arch]
+
+Two passes run on every finished building (`buildings::finished`, before
+weathering), working from the base mesh so every style gets them without
+each generator drawing its own: `footing::dress` (and from it
+`flank::dress` and `rooftop::dress`). Pure functions of the mesh and the
+building seed (hashes, no RNG draws).
+
+- **Base course** (`footing.rs`, `Lod::Mid`, PD13): every vertical wall
+  quad 2.2 m or taller whose foot is on the ground gets a darker cast band
+  0.553 m high (0.453 m on metal and timber sheds), 3.38 cm proud, with its
+  top. It is cut round anything coming down to the paving in front of it
+  (shopfront glass, roller doors, porches, and doors at frame depth that
+  reach the ground; not graffiti or grime), and the cut ends are closed.
+  Replaces r20-photo's per-style `base_course` (removed), so harbour,
+  brick, old stone, garden, solarpunk, patchwork, lantern, HK, megablock,
+  towers and the rest all have it.
+- **Corner beads and quoins** (`footing.rs`, PD10): every outside corner
+  of two such walls of one foot height: render, concrete and panel masses
+  a bead (`Lod::Mid`, 10 triangles: an 11.5 cm arm along each face meeting
+  in a 4 cm chamfer, a shade paler, with its returns), stacked into one run
+  up a tower drawn floor by floor; stone masses and half the brick ones
+  (by seed) quoins up to 16 m (`Lod::Near`, 4 triangles a 31 cm block,
+  alternating 44/24 cm arms, a shade's hash per block).
+- **Blank walls** (`flank.rs`, `Lod::Mid`, PD3): a wall 7 m+ tall and 5 m+
+  long with under 2 % of its face covered by anything in front (windows,
+  signs, pipes) and not backed by a facing wall within a metre (cells of
+  one block); the four biggest of a building get patched repairs (a grid
+  cell each, so none overlap), render joints at the floor lines and every
+  4-6 m (render and concrete), rain streaks fading down from the top
+  (per-vertex colour), and either the scar of a demolished neighbour's
+  gable (cleaner render under a flashing line) or a faded painted sign.
+  All in the wall's own surface 5-13 mm proud.
+- **Roof gear** (`rooftop.rs`, `Lod::Mid`, PD7): a flat roof 7.5 m+ up of
+  30 m2+ with fewer than 24 triangles standing on it away from its edge,
+  and no rooftop deck: blocks of flats (slum, walk-up families) get one or
+  two water tanks on legs with hoops and a ladder, and a stair overrun;
+  offices, slabs, towers, shops and night spots a plant room with louvres,
+  a door and a vent hood, one or two chillers on plinths with the pipe run
+  to the plant room on stands, and condensers; an edge with no parapet a
+  railing. At most 3 m tall (a deck's stilts clear it), placed on a 1 m
+  grid in hash order clear of edges, walls rising through and each other.
+  The shared `roof_gear` condenser and `chiller` gained fan guards,
+  louvres and pipes (`Lod::Near`).
+- **Roof trim** (PD9): barge boards up the verges of the harbour, brick,
+  garden and old-stone (render and timber gables) pitched roofs
+  (`harbour::verge_board`, `Lod::Mid`); the kit's lofted roofs
+  (`kit::ridge_roof`, `kit::gable_on`: metal halls, lantern tile roofs)
+  a gutter along every eave and a flashing board up every verge
+  (`kit::roof_trim`, `Lod::Mid`; eaves and verges told apart by how far
+  the ridge stands in from each edge).
+- **A close band for buildings** (PD12): `Lod::Close` is a third detail
+  layer, drawn within `DetailBand::Close` (140 m). The dense HK rows above
+  `REVEAL_UP_TO` and the walled city's cells set their windows in reveals
+  (and a third of the flats a sill) in it; `kit::dense_windows` too. The
+  budget tests give it its own allowance (two and a half times the base
+  budget, like Mid and Near together); a demolition site drops it.

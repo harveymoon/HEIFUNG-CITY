@@ -249,6 +249,12 @@ fn pitched(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_u: bool, h
             // [r20-photo] A gutter along the eave (and the fascia under it).
             let p = |a: f32, yy: f32, b: f32| f.at2(cen + ax * a + sx * b, yy);
             g.lod(Lod::Mid, |g| super::harbour::eave_trim(g, &p, f.dir3(sx * side), -(l + 0.3), l + 0.3, side * (s + over), y - over * slope - 0.04, side, mix(wall.1, [0.9, 0.9, 0.88], 0.5)));
+            // [r20-arch] Barge boards up the verges, at the slab's ends.
+            g.lod(Lod::Mid, |g| {
+                for sa in [-1.0f32, 1.0] {
+                    super::harbour::verge_board(g, &p, f.dir3(ax * sa), sa * (l + 0.3), sa, side * (s + over), y - over * slope - 0.04, 0.0, y + rise - 0.04, mix(wall.1, [0.9, 0.9, 0.88], 0.5));
+                }
+            });
         }
         // Ridge tiles.
         let yaw = if along_u { 0.0 } else { FRAC_PI_2 };

@@ -12,7 +12,9 @@
 //!   near layers of parks, vacant lots and community gardens.
 //! - [`DetailBand::Close`]: what says who lives there or what the weather
 //!   is (washing, toys, bikes by the door, pots, grills): the household
-//!   layer (`nd_procgen::yards`, drawn by `render/yards.rs`).
+//!   layer (`nd_procgen::yards`, drawn by `render/yards.rs`), and
+//!   [r20-arch] building styles' [`Lod::Close`] layer (the dense rows'
+//!   upper window reveals).
 //!
 //! Every band fades out over its last [`FADE_FROM`] .. 100 % (a Bevy
 //! `VisibilityRange`). The household layer is also not placed at all past
@@ -64,6 +66,7 @@ impl DetailBand {
             Lod::Base => None,
             Lod::Mid => Some(DetailBand::Mid),
             Lod::Near => Some(DetailBand::Near),
+            Lod::Close => Some(DetailBand::Close),
         }
     }
 

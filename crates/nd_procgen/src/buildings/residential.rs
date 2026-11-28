@@ -26,7 +26,6 @@ pub fn tenement(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let brick = mul(pick(rng, &pal.brick), 1.0 - 0.25 * c.wear);
     let poly = &c.poly;
     extrude(g, f, Brick, poly, 0.0, h, brick);
-    base_course(g, c, poly, brick);
     // string courses and a cornice
     for k in 1..floors {
         cornice(g, c, poly, k as f32 * fh, 0.18, 0.08, Concrete, mul(c.style.trim_color, 1.2));
@@ -203,7 +202,6 @@ pub fn balcony_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let wall = mul(pick(rng, &pal.plaster), 1.0 - 0.25 * c.wear);
     let poly = &c.poly;
     extrude(g, f, Plaster, poly, 0.0, h, wall);
-    base_course(g, c, poly, wall);
     let slab = mul(pick(rng, &pal.concrete), 1.1);
     let rail = mul(c.style.trim_color, 0.8);
     for face in c.faces(poly) {
@@ -284,7 +282,6 @@ fn courtyard_with(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, luxe: bool) {
     // small or too twisted for a ring is one solid block.
     let Some((inner, depth)) = courtyard_ring(poly) else {
         extrude(g, f, skin, poly, 0.0, h, wall);
-        base_course(g, c, poly, wall);
         for face in c.faces(poly) {
             if face.len >= 4.0 {
                 windows(g, c, rng, &face, 0.0, floors, fh, &spec);
@@ -306,7 +303,6 @@ fn courtyard_with(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, luxe: bool) {
     let wings: Vec<Vec<Vec2>> = (0..n).map(|i| vec![poly[i], poly[(i + 1) % n], inner[(i + 1) % n], inner[i]]).collect();
     for wing in &wings {
         extrude(g, f, skin, wing, 0.0, h, wall);
-        base_course(g, c, wing, wall);
     }
     for face in c.faces(poly) {
         if face.len < 4.0 {
@@ -617,7 +613,6 @@ pub fn villas(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let house = rect_yaw(p.x, p.y, w * 0.5, d * 0.5, yaw);
         let house = fit_inside(c, &house);
         extrude(g, f, Plaster, &house, 0.0, h1, wall);
-        base_course(g, c, &house, wall);
         extrude(g, f, Concrete, &offset_poly(&house, -0.3), h1, h1 + 0.3, mul(wall, 0.9));
         let mut spec = WindowSpec::from_ctx(c);
         spec.w = 2.6;

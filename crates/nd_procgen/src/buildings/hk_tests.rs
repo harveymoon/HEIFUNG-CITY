@@ -44,7 +44,9 @@ fn other_styles_draw_no_detail() {
         let g = draw(&lots[0], style, 8, Tier::Mid, 0.6, 3);
         for l in Lod::DETAIL {
             for (s, _) in g.detail_iter(l) {
-                assert!(matches!(s, Surface::Matte | Surface::Concrete), "{style:?} drew {s:?} detail");
+                // [r20-arch] Every style now has the shared footing, blank
+                // wall and roof gear passes' detail too: only never glow.
+                assert!(!s.is_glow(), "{style:?} drew {s:?} detail");
             }
         }
     }
@@ -80,7 +82,7 @@ fn hong_kong_detail_adds_no_coplanar_faces() {
                 for tier in [Tier::Low, Tier::High] {
                     let g = draw(lot, style, floors, tier, 0.5, 42 + floors as u64);
                     let mut bare = g.clone();
-                    bare.detail = [Vec::new(), Vec::new()];
+                    bare.detail = Default::default();
                     let walls = |g: &Geometry| clash_list(g).into_iter().filter(|c| c.normal[1].abs() < 0.5).collect::<Vec<_>>();
                     let (all, base) = (walls(&g), walls(&bare));
                     assert!(all.len() == base.len(), "{style:?} {floors} {tier:?}: {} new clashes, e.g. {}", all.len() - base.len(), all.iter().find(|c| !base.iter().any(|b| b.what == c.what)).map_or(String::new(), |c| c.what.clone()));

@@ -18,6 +18,11 @@ mod ghost_signs;
 mod malls;
 // [megablocks] mega-corps' arcologies
 mod megablock;
+mod footing;
+mod flank;
+mod rooftop;
+#[cfg(test)]
+mod footing_tests;
 mod civic;
 mod commercial;
 mod construction;
@@ -209,6 +214,9 @@ pub fn generate_styled_extras(
         // What stood there, cut down to what is left, in its site.
         let mut g = generate_styled_extras(lot, land_use, floors, tier, condition, seed, style, rules, palette, &Extras { demolition: None, construction: None, live_parked: false, ..*extras });
         // [r4-style] Cut down as one: no AC unit left hanging in the air.
+        // [r20-arch] The close layer's fine trim (reveals up a tower) goes
+        // with the glazing; the rest folds into the base.
+        g.detail[2] = Vec::new();
         g.flatten_detail();
         // [fix/buildings-ui] Stripped out first: the power is off.
         construction::lights_out(&mut g);
@@ -289,6 +297,9 @@ fn finished(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Extras) 
     if !extras.ghost_signs.is_empty() && !style.is_mall() && style != Style::MegaBlock {
         ghost_signs::draw(&mut g, ctx, extras.ghost_signs, extras.units);
     }
+    // [r20-arch] Base courses where walls meet the ground, corner beads and
+    // quoins (found from the finished mesh, so every style has them).
+    footing::dress(&mut g, ctx, style);
     // [capsule] The dome district is spotless whatever its tier or age.
     if weathered(ctx.tier, ctx.wear) && !Style::CAPSULE.contains(&style) {
         g.weather();

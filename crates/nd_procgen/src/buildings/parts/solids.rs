@@ -84,15 +84,9 @@ pub fn parapet(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y: f32, h: f32, thick: 
     }
 }
 
-/// [r20-photo] A base course (mid detail) round a mass's foot: a darker band of cast
-/// stone 0.55 m high standing 3.5 cm proud of the wall, so the building
-/// meets its paving with a plinth instead of a wall cut off at the ground.
-/// Behind shopfront glass (4 cm), roller doors (5 cm) and the entrances'
-/// porches; in front of the frames and grime (2-3 cm).
-pub fn base_course(g: &mut Geometry, c: &Ctx, poly: &[Vec2], wall: [f32; 3]) {
-    let col = mix(mul(wall, 0.62), [0.33, 0.32, 0.3], 0.45);
-    g.lod(Lod::Mid, |g| cornice(g, c, poly, 0.275, 0.55, 0.025, Concrete, col));
-}
+// [r20-arch] The base course is no longer drawn per style: `footing::dress`
+// finds every wall that meets the ground in the finished mesh and runs one
+// round it (and corner beads and quoins up its corners).
 
 /// [`parapet`] without the coping: the walled city's rough cells, whose
 /// roofs are a jumble of bare wall tops (and whose detail is at its budget).
