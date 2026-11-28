@@ -82,10 +82,10 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     let next = w.site_plan(id).and_then(|p| p.next);
     match &b.demolition {
         Some(d) if d.clear_lot => {
-            let then = next.as_ref().map_or(String::new(), |n| format!("  ·  then {}{}, {} floor{}, about {:.0} m", if n.joins { "part of " } else { "" }, n.name, n.floors, crate::ui::fmt::s(n.floors), n.height_m));
+            let then = next.as_ref().map_or(String::new(), |n| format!("  ·  then {}{}{}", if n.joins { "part of " } else { "" }, n.name, size_after(", ", n.floors, n.height_m)));
             hint(ui, &format!("coming down: {} floor{} {} {}{then}", d.floors, crate::ui::fmt::s(d.floors), d.tier.label().to_lowercase(), d.land_use.label().to_lowercase()));
         }
-        Some(d) => hint(ui, &format!("coming down: {} floor{} {} {}  ·  then {}, {} floor{}, about {:.0} m", d.floors, crate::ui::fmt::s(d.floors), d.tier.label().to_lowercase(), d.land_use.label().to_lowercase(), style.map_or("a new building", |s| s.label()), b.floors, crate::ui::fmt::s(b.floors), w.building_height(id))),
+        Some(d) => hint(ui, &format!("coming down: {} floor{} {} {}  ·  then {}{}", d.floors, crate::ui::fmt::s(d.floors), d.tier.label().to_lowercase(), d.land_use.label().to_lowercase(), style.map_or("a new building", |s| s.label()), size_after(", ", b.floors, w.building_height(id)))),
         None => {
             let started = if b.construction.is_some() { "started" } else { "built" };
             // [r19-ui] The style only when it says more than the tag above
@@ -168,14 +168,16 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     // [pt-growth] A demolition: why, how far, and when the lot is clear.
     if let Some(d) = &b.demolition {
         let ready = w.clock.after_work_hours(d.work_hours_left());
-        ui.add(egui::ProgressBar::new(d.progress).desired_height(18.0).fill(egui::Color32::from_rgb(190, 90, 60)).text(format!("BEING DEMOLISHED {:.0}%, clear about day {} {}", d.progress * 100.0, fmt::day(ready), fmt::hhmm(ready))));
+        // [r19-qa3] The bar says only how far (the clear time ran past the
+        // pane, as the construction bar's did: r19-qa2 QA5).
+        ui.add(egui::ProgressBar::new(d.progress).desired_height(18.0).fill(egui::Color32::from_rgb(190, 90, 60)).text(format!("BEING DEMOLISHED {:.0}%", d.progress * 100.0)));
         let then = match next.as_ref() {
-            _ if !d.clear_lot => format!("then the new building goes up: {} floor{}, about {:.0} m", b.floors, crate::ui::fmt::s(b.floors), w.building_height(id)),
-            Some(n) if n.joins => format!("then part of {}: {} floor{}, about {:.0} m", n.name, n.floors, crate::ui::fmt::s(n.floors), n.height_m),
-            Some(n) => format!("then {}: {} floor{}, about {:.0} m", n.name, n.floors, crate::ui::fmt::s(n.floors), n.height_m),
+            _ if !d.clear_lot => format!("then the new building goes up{}", size_after(": ", b.floors, w.building_height(id))),
+            Some(n) if n.joins => format!("then part of {}{}", n.name, size_after(": ", n.floors, n.height_m)),
+            Some(n) => format!("then {}{}", n.name, size_after(": ", n.floors, n.height_m)),
             None => "then a vacant lot (nothing planned yet)".to_string(),
         };
-        ui.label(egui::RichText::new(format!("{}  ·  {then}  ·  wrecking crew {}/{}  ·  rubble {} of {} loads hauled  ·  crews work 08:00-17:00", capitalise(d.reason.label()), b.workers.len(), b.jobs, d.loads, nd_sim::Demolition::loads_for(d.floors))).small());
+        ui.label(egui::RichText::new(format!("Clear about day {} {}  ·  {}  ·  {then}  ·  wrecking crew {}/{}  ·  rubble {} of {} loads hauled  ·  crews work 08:00-17:00", fmt::day(ready), fmt::hhmm(ready), capitalise(d.reason.label()), b.workers.len(), b.jobs, d.loads, nd_sim::Demolition::loads_for(d.floors))).small());
     }
     if let Some(c) = b.construction.as_ref().filter(|_| b.demolition.is_none()) {
         let (homes, jobs) = b.planned_capacity();
@@ -443,6 +445,16 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
 /// [attractions] A landmark's card: open now or when, who came, what the
 /// door took, how it lifts the land round it and draws tourists, and
 /// (the pier, the observatory) its site.
+/// [r19-qa3] "<sep>N floors, about H m" for what goes up next; nothing for
+/// a thing with no floors (a bike park, a beach, a park: "0 floors, about
+/// 0 m" read as a broken number).
+fn size_after(sep: &str, floors: u8, height_m: f32) -> String {
+    if floors == 0 {
+        return String::new();
+    }
+    format!("{sep}{floors} floor{}, about {height_m:.0} m", crate::ui::fmt::s(floors))
+}
+
 fn attraction_lines(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::BuildingId, b: &nd_sim::Building, k: nd_sim::ServiceKind) {
     section(ui, "ATTRACTION");
     let hour = w.clock.hour() as u8;
@@ -862,5 +874,19 @@ fn materials_section(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::BuildingI
             nd_sim::world::SiteStageState::ToOrder => IVORY,
         };
         ui.label(egui::RichText::new(format!("{} ({}): {what}", capitalise(s.stage.label()), s.state.label())).small().color(col));
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::size_after;
+
+    #[test]
+    fn a_thing_without_floors_says_no_size() {
+        // [r19-qa3] A bike park going up over a demolished block read "then
+        // Bike Station 32, 0 floors, about 0 m".
+        assert_eq!(size_after(", ", 0, 0.0), "");
+        assert_eq!(size_after(": ", 1, 3.6), ": 1 floor, about 4 m");
+        assert_eq!(size_after(", ", 7, 24.4), ", 7 floors, about 24 m");
     }
 }

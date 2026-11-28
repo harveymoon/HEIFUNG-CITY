@@ -483,6 +483,21 @@ pub fn is_open(ctx: &egui::Context) -> bool {
 
 pub fn set_open(ctx: &egui::Context, open: bool) {
     ctx.data_mut(|d| d.insert_temp(open_id(), open));
+    // [r19-qa3] A search is for this visit: closed, the window forgets it,
+    // so the next opening (R, Z, a section) shows that section, not the
+    // last search's matches (or "NO MATCHES").
+    if !open {
+        clear_search(ctx);
+    }
+}
+
+/// [r19-qa3] Empty the search box.
+fn clear_search(ctx: &egui::Context) {
+    let st: Option<State> = ctx.data(|d| d.get_temp(state_id()));
+    if let Some(mut st) = st.filter(|s| !s.query.is_empty()) {
+        st.query.clear();
+        ctx.data_mut(|d| d.insert_temp(state_id(), st));
+    }
 }
 
 /// Close the window; a building tool in hand goes back to Inspect, so
@@ -523,6 +538,8 @@ fn state_id() -> egui::Id {
 /// Open the window on a section (the remote API's `window {name: build, section}`).
 pub fn show_section(ctx: &egui::Context, cat: Cat) {
     let mut st: State = ctx.data(|d| d.get_temp(state_id())).unwrap_or_default();
+    // [r19-qa3] A section asked for shows that section.
+    st.query.clear();
     st.cat = Some(cat);
     st.sub = None;
     ctx.data_mut(|d| d.insert_temp(state_id(), st));
@@ -533,6 +550,8 @@ pub fn show_section(ctx: &egui::Context, cat: Cat) {
 /// sub-sections (None for all of it).
 pub fn show_sub(ctx: &egui::Context, cat: Cat, sub: Option<&'static str>) {
     let mut st: State = ctx.data(|d| d.get_temp(state_id())).unwrap_or_default();
+    // [r19-qa3] A section asked for shows that section.
+    st.query.clear();
     st.cat = Some(cat);
     st.sub = sub;
     ctx.data_mut(|d| d.insert_temp(state_id(), st));
@@ -602,6 +621,12 @@ fn follow_tools(ctx: &egui::Context, tools: &ToolState) {
             let cat = cat_of(item);
             if st.cat != Some(cat) {
                 st.sub = None;
+                // [r19-qa3] A tool of another section picked by key or the
+                // API while a search is up (R for roads after "power") shows
+                // its section; a pick from the matches keeps them.
+                if !st.query.trim().is_empty() && !super::build_search::search(&st.query).iter().any(|h| h.item.same(item)) {
+                    st.query.clear();
+                }
             }
             st.cat = Some(cat);
         }
@@ -1207,6 +1232,32 @@ fn zone_note(lu: LandUse) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [r19-qa3] A search left in the box hid the sections: after a load or
+    /// a closed window, R or a section showed "NO MATCHES" for the old word.
+    #[test]
+    fn a_closed_window_or_another_section_forgets_the_search() {
+        let ctx = egui::Context::default();
+        set_search(&ctx, "zzqx");
+        assert_eq!(search_text(&ctx), "zzqx");
+        set_open(&ctx, false);
+        set_open(&ctx, true);
+        assert_eq!(search_text(&ctx), "", "closing forgets it");
+        set_search(&ctx, "zzqx");
+        show_section(&ctx, Cat::Roads);
+        assert_eq!(search_text(&ctx), "", "a section asked for shows that section");
+        // A tool of another section picked by key while a search is up.
+        let mut t = ToolState::default();
+        follow_tools(&ctx, &t);
+        set_search(&ctx, "power");
+        let top = crate::ui::build_search::search("power")[0];
+        activate(top.item, &mut t);
+        follow_tools(&ctx, &t);
+        assert_eq!(search_text(&ctx), "power", "a pick from the matches keeps them");
+        activate(Item::Road("Street"), &mut t);
+        follow_tools(&ctx, &t);
+        assert_eq!(search_text(&ctx), "", "R for roads shows the roads");
+    }
 
     #[test]
     fn every_placeable_is_in_exactly_one_section() {
