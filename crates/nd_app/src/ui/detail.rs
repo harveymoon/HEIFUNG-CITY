@@ -186,7 +186,7 @@ pub fn market_businesses(ui: &mut egui::Ui, p: &mut UiCtx) {
             super::city_data::set_open(ui.ctx(), false);
         }
     });
-    hint(ui, "How quickly vacant lots of each land use develop: now, and over the range. Commercial is the highest of its sub-zones (the small bars: neighbourhood, retail, offices, leisure).");
+    hint(ui, "How quickly vacant lots of each land use develop: now, and over the range. Commercial's bar is the highest of its sub-zones (the small bars: neighbourhood, retail, offices, leisure); the chart below draws shops and offices on their own.");
     super::demand::panel(ui, p, false);
     ui.add_space(6.0);
     let series: Vec<Series> = LandUse::ALL.iter().map(|&lu| Series::new(lu.label(), super::theme::rgb_f(p.assets.palette.zone_color(lu)), pane::col(&days, |d| d.demand[lu.index()] * 100.0))).collect();

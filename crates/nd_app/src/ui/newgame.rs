@@ -4,9 +4,12 @@
 //! starting town may be picked too: a whole example city generated on the
 //! landscape (`nd_procgen::citygen`), drawn on the mini-map.
 //!
-//! [wizard] Step by step, none skipped: 1 landscape, 2 starting city (or the
-//! empty map), 3 the city's name (required; the dice suggests one), 4 a
-//! review, then Start. Back and Next move between them; Next waits until the
+//! [wizard] Step by step, none skipped: 1 the land (terrain, water,
+//! climate), 2 the starting city laid on it (or the empty map), 3 the city's
+//! name (required; the dice suggests one), 4 a review, then Start.
+//! [r19-ui3] Picking a starting city keeps the land chosen on step 1: only
+//! the Perfect AI City needs its own site, and then the player's land is
+//! kept aside and comes back when another choice is picked. Back and Next move between them; Next waits until the
 //! step is done ([`step_done`]). The mini-map shows on every step.
 
 use bevy_egui::egui;
@@ -53,8 +56,8 @@ impl Step {
 
     pub fn label(self) -> &'static str {
         match self {
-            Step::Landscape => "Landscape",
-            Step::Town => "Starting city",
+            Step::Landscape => "Land",
+            Step::Town => "City",
             Step::Name => "Name",
             Step::Review => "Review",
         }
@@ -87,11 +90,62 @@ struct Draft {
     step: Step,
     /// [wizard] A starting city (or the empty map) was picked on its step.
     town_picked: bool,
+    /// [r19-ui3] The player's own land, kept aside while a starting city
+    /// that needs its own site (the Perfect AI City) is picked.
+    kept_land: Option<LandscapeParams>,
 }
 
 impl Draft {
     fn new(params: LandscapeParams) -> Self {
-        Self { params, city: None, drawn: None, confirm: false, name: String::new(), step: Step::Landscape, town_picked: false }
+        Self { params, city: None, drawn: None, confirm: false, name: String::new(), step: Step::Landscape, town_picked: false, kept_land: None }
+    }
+
+    /// [r19-ui3] The land the player chose on step 1 (kept aside while a
+    /// starting city with its own site is picked).
+    fn own_land(&mut self) -> &mut LandscapeParams {
+        match &mut self.kept_land {
+            Some(l) => l,
+            None => &mut self.params,
+        }
+    }
+
+    /// [r19-ui3] Pick a starting city (or the empty map). The land is left
+    /// as the player set it, unless the city needs its own site: then the
+    /// player's land is kept aside, to come back with any other choice.
+    fn pick_city(&mut self, city: Option<CityPreset>) {
+        match city.filter(|c| needs_own_site(*c)) {
+            Some(c) => {
+                if self.kept_land.is_none() {
+                    self.kept_land = Some(self.params.clone());
+                }
+                self.params = c.landscape(c.default_seed());
+            }
+            None => {
+                if let Some(l) = self.kept_land.take() {
+                    self.params = l;
+                }
+            }
+        }
+        self.city = city;
+        self.town_picked = true;
+    }
+}
+
+/// [r19-ui3] Whether a starting city is built for one site only: the
+/// Perfect AI City's planned services, transit and districts are placed for
+/// its own coast. The others are traced over whatever land they get.
+fn needs_own_site(city: CityPreset) -> bool {
+    city.furnished()
+}
+
+/// [r19-ui3] The kind of land a starting city was designed on, for its card.
+fn made_for(city: CityPreset) -> String {
+    let l = city.landscape(city.default_seed());
+    if city.furnished() {
+        format!("{} {}", l.climate.label().to_lowercase(), l.preset.label().to_lowercase())
+    } else {
+        // Climate is the player's whatever the layout: only the terrain.
+        l.preset.label().to_lowercase()
     }
 }
 
@@ -113,19 +167,69 @@ pub fn suggest_name() -> String {
     nd_sim::names::city_name(&mut rand::rngs::StdRng::seed_from_u64(seed))
 }
 
+/// [r19-ui3] A wizard step and starting-city pick asked by the remote
+/// `window {name: "new_game", step, city}`, applied as if clicked.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RemotePick {
+    pub step: Option<Step>,
+    /// `Some(None)`: the empty map.
+    pub city: Option<Option<CityPreset>>,
+}
+
+impl RemotePick {
+    pub fn parse(step: Option<&str>, city: Option<&str>) -> Result<Self, String> {
+        let step = match step {
+            None => None,
+            Some(s) => Some(match s.to_ascii_lowercase().as_str() {
+                "land" | "landscape" | "1" => Step::Landscape,
+                "city" | "town" | "starting_city" | "2" => Step::Town,
+                "name" | "3" => Step::Name,
+                "review" | "4" => Step::Review,
+                _ => return Err(format!("unknown step {s:?}; one of land, city, name, review")),
+            }),
+        };
+        let city = match city {
+            None => None,
+            Some("empty" | "none" | "empty_map") => Some(None),
+            Some(c) => Some(Some(CityPreset::parse(c).ok_or_else(|| format!("unknown city {c:?}; empty or one of {}", CityPreset::ALL.iter().map(|c| c.key()).collect::<Vec<_>>().join(", ")))?)),
+        };
+        Ok(Self { step, city })
+    }
+}
+
+fn remote_id() -> egui::Id {
+    egui::Id::new("new_game_remote_pick")
+}
+
+/// [r19-ui3] Queue a remote pick for the next drawing of the window.
+pub fn remote_pick(ctx: &egui::Context, pick: RemotePick) {
+    ctx.data_mut(|d| d.insert_temp(remote_id(), pick));
+}
+
 pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: egui::Rect) {
     if !is_open(ctx) {
         return;
     }
     let id = egui::Id::new("new_game_draft");
     let mut draft: Draft = ctx.data(|d| d.get_temp(id)).unwrap_or_else(|| Draft::new(p.sim.world.landscape.params.clone()));
+    if let Some(pick) = ctx.data_mut(|d| d.remove_temp::<RemotePick>(remote_id())) {
+        if let Some(c) = pick.city {
+            draft.pick_city(c);
+        }
+        if let Some(s) = pick.step {
+            draft.step = s;
+        }
+    }
     let mut open = true;
     egui::Window::new(egui::RichText::new("New game").color(GOLD))
         .open(&mut open)
         .constrain_to(content)
         .default_pos(content.center() - egui::vec2(260.0, 220.0))
         .resizable(false)
-        .show(ctx, |ui| body(ui, p, &mut draft));
+        // [r19-ui3] Room for the bar, the step row and the buttons: the
+        // steps scroll in what is left (step 1 ran under the bottom panel
+        // at 1268 x 800).
+        .show(ctx, |ui| body(ui, p, &mut draft, (content.height() - 190.0).max(240.0)));
     if !open {
         set_open(ctx, false);
     }
@@ -159,17 +263,17 @@ fn steps_row(ui: &mut egui::Ui, at: Step) {
     ui.separator();
 }
 
-fn body(ui: &mut egui::Ui, p: &mut UiCtx, draft: &mut Draft) {
+fn body(ui: &mut egui::Ui, p: &mut UiCtx, draft: &mut Draft, max_h: f32) {
     steps_row(ui, draft.step);
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.set_width(270.0);
-            match draft.step {
+            egui::ScrollArea::vertical().id_salt("new_game_step").max_height(max_h).auto_shrink([false, true]).show(ui, |ui| match draft.step {
                 Step::Landscape => landscape_step(ui, draft),
                 Step::Town => town_step(ui, draft),
                 Step::Name => name_step(ui, draft),
                 Step::Review => review_step(ui, draft),
-            }
+            });
         });
         // The mini-map of what would be made, on every step.
         ui.vertical(|ui| {
@@ -187,7 +291,7 @@ fn body(ui: &mut egui::Ui, p: &mut UiCtx, draft: &mut Draft) {
         ui.horizontal(|ui| {
             if ui.button("Start the new city").clicked() {
                 start(p, draft.params.clone(), draft.city, &draft.name);
-                *draft = Draft::new(draft.params.clone());
+                *draft = Draft::new(draft.own_land().clone());
                 set_open(ui.ctx(), false);
             }
             if ui.button("Cancel").clicked() {
@@ -204,7 +308,7 @@ fn body(ui: &mut egui::Ui, p: &mut UiCtx, draft: &mut Draft) {
             if ui.button(egui::RichText::new("Start").strong()).on_hover_text("Start the new city").clicked() {
                 if p.sim.world.buildings.is_empty() && p.sim.world.citizens.is_empty() {
                     start(p, draft.params.clone(), draft.city, &draft.name);
-                    *draft = Draft::new(draft.params.clone());
+                    *draft = Draft::new(draft.own_land().clone());
                     set_open(ui.ctx(), false);
                 } else {
                     draft.confirm = true;
@@ -223,77 +327,81 @@ fn body(ui: &mut egui::Ui, p: &mut UiCtx, draft: &mut Draft) {
     });
 }
 
-/// [wizard] Step 1: the landscape preset, the climate, the levers and the seed.
+/// [wizard] Step 1: the land: the landscape preset, the climate, the
+/// levers and the seed. [r19-ui3] The starting city comes on step 2 and
+/// leaves all of this as set (bar the Perfect AI City, which has its own site).
 fn landscape_step(ui: &mut egui::Ui, draft: &mut Draft) {
-    section(ui, "LANDSCAPE");
+    hint(ui, "Step 1 shapes the land: terrain, water and climate. Step 2 lays a starting city on it, or leaves it empty.");
+    if let Some(c) = draft.city.filter(|c| draft.town_picked && needs_own_site(*c)) {
+        ui.colored_label(WARN, format!("{} is picked on step 2: it builds on its own site, so the land below is kept for when you pick another starting city.", c.label()));
+    }
+    let land = draft.own_land();
+    section(ui, "LAND: TERRAIN AND WATER");
     for preset in LandscapePreset::ALL {
-        let on = draft.params.preset == preset;
+        let on = land.preset == preset;
         if ui.selectable_label(on, preset.label()).on_hover_text(preset.blurb()).clicked() && !on {
             // A preset sets its own levers; the seed and the climate stay.
-            draft.params = LandscapeParams { climate: draft.params.climate, ..LandscapeParams::preset(preset, draft.params.seed) };
+            *land = LandscapeParams { climate: land.climate, ..LandscapeParams::preset(preset, land.seed) };
         }
     }
-    hint(ui, draft.params.preset.blurb());
+    hint(ui, land.preset.blurb());
     section(ui, "CLIMATE");
     ui.horizontal_wrapped(|ui| {
         for climate in Climate::ALL {
-            let on = draft.params.climate == climate;
+            let on = land.climate == climate;
             if ui.selectable_label(on, climate.label()).on_hover_text(climate.blurb()).clicked() {
-                draft.params.climate = climate;
+                land.climate = climate;
             }
         }
     });
-    hint(ui, draft.params.climate.blurb());
-    levers(ui, draft);
+    hint(ui, land.climate.blurb());
+    levers(ui, land);
 }
 
-/// The landscape's levers and seed.
-fn levers(ui: &mut egui::Ui, draft: &mut Draft) {
-    if draft.params.preset != LandscapePreset::Flat {
-        section(ui, "LEVERS");
-        ui.add(egui::Slider::new(&mut draft.params.water, 0.0..=1.0).text("water"));
-        ui.add(egui::Slider::new(&mut draft.params.relief, 0.0..=1.0).text("height variation"));
-        ui.add(egui::Slider::new(&mut draft.params.branching, 0.0..=1.0).text("river branching"));
-        if matches!(draft.params.preset, LandscapePreset::Islands | LandscapePreset::Coast | LandscapePreset::Delta) {
-            ui.add(egui::Slider::new(&mut draft.params.islands, 0..=8).text("islands"));
+/// The land's levers and seed.
+fn levers(ui: &mut egui::Ui, land: &mut LandscapeParams) {
+    if land.preset != LandscapePreset::Flat {
+        section(ui, "LAND LEVERS");
+        ui.add(egui::Slider::new(&mut land.water, 0.0..=1.0).text("water"));
+        ui.add(egui::Slider::new(&mut land.relief, 0.0..=1.0).text("height variation"));
+        ui.add(egui::Slider::new(&mut land.branching, 0.0..=1.0).text("river branching"));
+        if matches!(land.preset, LandscapePreset::Islands | LandscapePreset::Coast | LandscapePreset::Delta) {
+            ui.add(egui::Slider::new(&mut land.islands, 0..=8).text("islands"));
         }
     }
     ui.horizontal(|ui| {
-        ui.label("seed");
-        let mut s = draft.params.seed as i64;
+        ui.label("land seed");
+        let mut s = land.seed as i64;
         if ui.add(egui::DragValue::new(&mut s).range(0..=999_999)).changed() {
-            draft.params.seed = s.max(0) as u64;
+            land.seed = s.max(0) as u64;
         }
-        if ui.small_button("🎲").on_hover_text("another seed").clicked() {
-            draft.params.seed = (draft.params.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) >> 20) % 1_000_000;
+        if ui.small_button("🎲").on_hover_text("another seed: the same kind of land, laid out differently").clicked() {
+            land.seed = (land.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) >> 20) % 1_000_000;
         }
     });
 }
 
-/// [wizard] Step 2: the empty map or a starting city. A town comes with the
-/// landscape it was made for; its levers may still be changed here.
+/// [wizard] Step 2: the empty map or a starting city, laid on the land
+/// from step 1. [r19-ui3] Picking one never changes that land, bar the
+/// Perfect AI City (its card says so), which has its own site.
 fn town_step(ui: &mut egui::Ui, draft: &mut Draft) {
-    section(ui, "STARTING CITY");
-    if ui.selectable_label(draft.town_picked && draft.city.is_none(), "Empty map").on_hover_text("Nothing but the highway and the trunk line").clicked() {
-        draft.city = None;
-        draft.town_picked = true;
+    section(ui, "STARTING CITY, ON YOUR LAND");
+    if ui.selectable_label(draft.town_picked && draft.city.is_none(), "Empty map").on_hover_text("Nothing but the highway and the trunk line, on your land").clicked() {
+        draft.pick_city(None);
     }
     for city in CityPreset::ALL {
         let on = draft.town_picked && draft.city == Some(city);
-        if ui.selectable_label(on, city.label()).on_hover_text(city.blurb()).clicked() && !on {
-            draft.city = Some(city);
-            draft.town_picked = true;
-            draft.params = if city.furnished() {
-                // [perfect-city] The planned city comes with its own site
-                // and climate (the seed may still be changed).
-                city.landscape(city.default_seed())
-            } else {
-                LandscapeParams { climate: draft.params.climate, ..city.landscape(draft.params.seed) }
-            };
+        let (label, tip) = if needs_own_site(city) {
+            (format!("{} (own site)", city.label()), format!("{} Built on its own site ({}): your land from step 1 is kept for any other choice.", city.blurb(), made_for(city)))
+        } else {
+            (city.label().to_string(), format!("{} Laid on your land from step 1 (designed for {}).", city.blurb(), made_for(city)))
+        };
+        if ui.selectable_label(on, label).on_hover_text(tip).clicked() && !on {
+            draft.pick_city(Some(city));
         }
     }
     if !draft.town_picked {
-        hint(ui, "Pick one to go on.");
+        hint(ui, "Pick one to go on. Your land from step 1 stays as it is.");
         return;
     }
     match draft.city {
@@ -301,9 +409,13 @@ fn town_step(ui: &mut egui::Ui, draft: &mut Draft) {
         Some(city) => hint(ui, &format!("{} Streets, zoning, interchanges and a power plant are laid out; it grows from there.", city.blurb())),
         None => hint(ui, "Every map starts with the highway and the trunk line, edge to edge; the rest is yours to build."),
     }
-    if draft.city.is_some() {
-        hint(ui, &format!("It brings its own landscape: {} {}.", draft.params.climate.label().to_lowercase(), draft.params.preset.label().to_lowercase()));
-        levers(ui, draft);
+    let land = format!("{} {}", draft.params.climate.label().to_lowercase(), draft.params.preset.label().to_lowercase());
+    match draft.city {
+        Some(c) if needs_own_site(c) => {
+            ui.colored_label(WARN, format!("Needs its own site: {} (land seed {}). Your land from step 1 is kept and comes back if you pick another starting city.", land, draft.params.seed));
+        }
+        Some(c) => hint(ui, &format!("Laid on your land: {} (land seed {}). It was designed for {}; on other land its streets follow your rivers and shores. Back changes the land.", land, draft.params.seed, made_for(c))),
+        None => hint(ui, &format!("On your land: {} (land seed {}). Back changes the land.", land, draft.params.seed)),
     }
 }
 
@@ -332,8 +444,9 @@ fn review_step(ui: &mut egui::Ui, draft: &mut Draft) {
         });
     };
     row(ui, "City", nd_sim::identity::clean_name(&draft.name));
-    row(ui, "Landscape", format!("{} {}", draft.params.climate.label(), draft.params.preset.label().to_lowercase()));
-    row(ui, "Seed", draft.params.seed.to_string());
+    let site = if draft.city.is_some_and(needs_own_site) { " (the city's own site)" } else { "" };
+    row(ui, "Land", format!("{} {}{site}", draft.params.climate.label(), draft.params.preset.label().to_lowercase()));
+    row(ui, "Land seed", draft.params.seed.to_string());
     row(ui, "Starting city", draft.city.map_or_else(|| "empty map".to_string(), |c| c.label().to_string()));
     hint(ui, "Start makes it; Back changes anything.");
 }
@@ -470,5 +583,53 @@ mod tests {
         assert_eq!(Step::Review.next(), Step::Review);
         assert_eq!(Step::Landscape.back(), Step::Landscape);
         assert_eq!(Step::Review.back(), Step::Name);
+    }
+
+    /// [r19-ui3] Harvey: picking a preset city cleared the landscape set on
+    /// step 1. Now every starting city but the one with its own site keeps
+    /// the player's land exactly; that one keeps it aside and hands it back
+    /// when anything else is picked, in any order.
+    #[test]
+    fn picking_a_city_keeps_the_players_land() {
+        for preset in LandscapePreset::ALL {
+            let mine = LandscapeParams { climate: Climate::Desert, water: 0.37, relief: 0.61, branching: 0.29, islands: 3, ..LandscapeParams::preset(preset, 4242) };
+            let mut d = Draft::new(mine.clone());
+            for city in CityPreset::ALL {
+                d.pick_city(Some(city));
+                assert_eq!(d.city, Some(city));
+                assert!(d.town_picked);
+                if needs_own_site(city) {
+                    assert_eq!(d.params, city.landscape(city.default_seed()), "{city:?} builds on its own site");
+                    assert_eq!(d.kept_land.as_ref(), Some(&mine), "the player's land is kept aside");
+                    assert_eq!(*d.own_land(), mine);
+                } else {
+                    assert_eq!(d.params, mine, "{city:?} on {preset:?} changed the land");
+                }
+            }
+            // Back from the own-site city to the empty map: the land returns.
+            d.pick_city(Some(CityPreset::PerfectCity));
+            d.pick_city(Some(CityPreset::PerfectCity));
+            d.pick_city(None);
+            assert_eq!(d.params, mine);
+            assert!(d.kept_land.is_none());
+            // Changing the land on step 1 while the own-site city is picked
+            // edits the kept land, not the site.
+            d.pick_city(Some(CityPreset::PerfectCity));
+            d.own_land().water = 0.11;
+            d.pick_city(Some(CityPreset::GridPlaza));
+            assert_eq!(d.params.water, 0.11);
+        }
+        assert!(CityPreset::ALL.iter().filter(|c| needs_own_site(**c)).count() == 1, "only the Perfect AI City needs its own site");
+    }
+
+    /// [r19-ui3] The layouts that now land on the player's own land still
+    /// make a town where they were not designed to (no sea, no river).
+    #[test]
+    fn city_presets_lay_out_on_other_land() {
+        for (city, preset) in [(CityPreset::CoastalRiver, LandscapePreset::Plains), (CityPreset::OldTown, LandscapePreset::Islands), (CityPreset::GridPlaza, LandscapePreset::Flat)] {
+            let params = LandscapeParams::preset(preset, 7);
+            let plan = nd_procgen::citygen::generate(city, params.seed, &Landscape::new(&params));
+            assert!(plan.roads.len() > 20, "{city:?} on {preset:?}: only {} roads", plan.roads.len());
+        }
     }
 }

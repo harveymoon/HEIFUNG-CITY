@@ -449,8 +449,36 @@
 - [ ] QA3-9 A bus stop put on a junction (Demo Bay, Lines stop at (0,-250)) stands with its shelter in the carriageway at the corner (shot demo_shelter.png, top): snap a stop off the junction box.
 - Checked and fine: build search (remote `tool {build_search}`, Enter = pick): power → every plant and battery first, bus → Bus lines + depot, clin → Health, ferry → both terminals, bike → bike park, shelter, Path, park → Park zone first, then parking; nonsense → "NO MATCHES" hint; hotkeys gated by `keyboard_captured` (map layers, sim keys, M, H, F8, F10, J, tools); Ctrl+F / / / typing itself could not be driven (the remote's synthetic keys carry no logical key/text, egui never sees them). Bike parking: loops with bikes at shops, metro racks full (40/40), bike park 223 places and shelter 144 placed (Build > Transit > Parking), inspector "bikes 25/144 at the covered bike park", person pane "bike: riding it" / "locked at the pavement bike loops at Mama Chen's Market (4 h ago)", parking layer bars. Midnight (fast profile, machine at 99% CPU from other agents): big city max tick 545 ms (day 83) and 1,178 ms (day 84, the alley-trial night) vs main's release exe 3,204 ms (day 83); frame max at the midnight 547 ms vs 360 ms (noise of a loaded machine); new city 524 ms. 256x two days: big city day 83 00:25 → day 85 00:00 pop 17,186 → 18,159, treasury 5.352M → 5.343M, cars 1,160-2,275, stuck 62-199 (no run-away), no sim_fault; new city day 16 → 17 pop 5,785 → 5,964, stuck 0-5. Save/load just after midnight: big city at 00:15 with 226 car buys queued and 2,924 bikes at racks, 142 on poles, 2 bike parks: all equal after load, treasury to the cent (no bridge re-charge), the queue drains 8 a tick after (146 at 00:25); new city 1 buy queued, same. Demo Bay walk-through: interchange, avenue, 8 streets, zones, solar, police, fire, hospital, school, depot, bike park and shelter (all sites, open on day 7-9), beach, a 624 m hill road from `hill_route` (22% at most), a 6-stop bus line (72 riders on its first day), every window, City Data tab and Build section opened (shots demo_*.png): nothing broken but QA3-1, QA3-7, QA3-9. Log: 48-72 "Entity despawned" warnings on each load (main's exe has the same 48).
 
-- [ ] 2026-11-27 [Harvey] Top bar QA: "do qa review of all the top bar items do they all make sense and are still useful?" (r19-ui3)
-- [ ] 2026-11-27 [Harvey] New Game wizard: "if you click any of the preset cities it clears out all the settings you made for landscape before then." Picking a preset should keep the landscape choices (or ask), not reset them. (r19-ui3)
+- [x] 2026-11-27 [Harvey] Top bar QA: "do qa review of all the top bar items do they all make sense and are still useful?" (r19-ui3) → DONE [r19-ui3]: every item reviewed at 1268 x 800 and 1920 x 1080 (table below). Fixed now: Viewer and Dev (developer windows) always sit in the More menu, last (at 1268 the bar had pushed Help and New game… into More while Viewer and Dev took bar room); every window toggle has a tooltip saying what it opens (only Demand had one); the depth switch's label "View [U]" is now "Depth [U]" (it sat in the same bar as the View window toggle) with tooltips; Sky (a placeholder, "air routes: coming soon") is off the bar and out of the U cycle (U now toggles Underground / Ground; `tool {depth: "sky"}` from the remote still works and shows the button while on); Help's window list names Committee, Demand, New game and the More menu. Shots: Q:/BUILD_CACHE/Heifung_District/shots/r19-ui3 (before-*/after-* topbar-1268, topbar-1920).
+  | Item | What it does | Works | Verdict |
+  |---|---|---|---|
+  | HEIFUNG://CITY | title | - | keep (branding; 130 px at 1268, proposal: drop it below ~1300 px) |
+  | Day / clock | day and time | yes | keep |
+  | ▶ / ⏸ | pause [Space] | yes | keep |
+  | 1× … 1024× | speeds [- / =] | yes | keep |
+  | "paused" / 63% slot | effective speed | yes | keep |
+  | $ treasury | click: Cash flow; hold 10 s: dev +$1M | yes | keep; proposal: the hidden dev grant should live in Dev (a player can trigger it by accident) |
+  | pop | click: Population | yes | keep |
+  | ⚡ % | only below 98% served; click: Power | yes | keep |
+  | "Connect a road to the highway…" | status while nobody can move in | yes | keep |
+  | Layer: … | map layer dropdown | yes | keep; overlaps the View window's layer list (on purpose: quick pick vs search) |
+  | City Data | full-screen reports [J] | yes | keep |
+  | Committee | AI committee window | yes | keep |
+  | Viewer | building viewer, notes for Claude | yes | developer tool → moved into More (fixed) |
+  | Demand | demand window | yes | keep |
+  | Lines | bus line editor | yes | keep (also opened by the Lines tool); tooltip added |
+  | View | layer search, "also drawn", lighting | yes | keep; tooltip added. Proposal: rename "Map view", or fold the Layer dropdown into it |
+  | Alerts | problems and the toast log | yes | keep; tooltip added |
+  | Saves | save / load / rename | yes | keep; tooltip added |
+  | Settings | graphics, text size, sound, controls | yes | keep; tooltip added. Proposal: its CONTROLS section repeats Help's camera and keys word for word: drop it there |
+  | Help | how to play | yes | keep (was folded into More at 1268; now on the bar) |
+  | New game… | the wizard | yes | keep (at 1268 still in More) |
+  | Dev | fps, meshes, minds backend, demo district | yes | developer → always in More (fixed) |
+  | View [U] Underground / Ground / Sky | depth | yes; Sky did nothing | label → "Depth [U]", tooltips; Sky hidden (fixed) |
+  | Heat | drone heat vision [H] | yes | keep (also a View checkbox: fine) |
+  | Drive / Walk / Orbit | camera mode | yes | keep |
+  Left (proposals for Harvey): the dev grant on the treasury; Settings' duplicate CONTROLS; "View" → "Map view" or merging the Layer dropdown into it; dropping the title below ~1300 px so New game… fits at 1268.
+- [x] 2026-11-27 [Harvey] New Game wizard: "if you click any of the preset cities it clears out all the settings you made for landscape before then." Picking a preset should keep the landscape choices (or ask), not reset them. (r19-ui3) → DONE [r19-ui3]: cause: picking a city on step 2 replaced the land with the preset's own (`city.landscape(seed)`, keeping only the climate), and Perfect AI City replaced the seed too. Fix (`ui/newgame.rs` `Draft::pick_city`): the four street-layout presets now lay out on the player's land unchanged (the generator already follows any land's rivers and shores; a test lays three of them on land they were not designed for); only Perfect AI City needs its own site, its card says "(own site)", and the player's land is kept aside and comes back when anything else is picked (step 1 then edits the kept land and says so). Wording: steps "1 Land › 2 City › 3 Name › 4 Review", "LAND: TERRAIN AND WATER", "LAND LEVERS", "land seed", "STARTING CITY, ON YOUR LAND", each card's tooltip says it is laid on your land (and what it was designed on). The step column scrolls (step 1 ran under the bottom panel at 1268 x 800). Remote: `window {name: "new_game", step, city}` picks as by hand (for shots). Test `picking_a_city_keeps_the_players_land` (every landscape preset x every city, in sequence, and back from the own-site city). Shots: Q:/BUILD_CACHE/Heifung_District/shots/r19-ui3 (before-ng1-land; after-ng1..ng7). Left: none.
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)

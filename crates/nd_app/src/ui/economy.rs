@@ -16,6 +16,7 @@ use nd_sim::{Building, LandUse, Tier, World};
 
 use super::pane::{self, Series, Span};
 use super::tools::warn_if;
+use super::fmt;
 use super::pane::{heading, row};
 use super::{hint, UiCtx, GOLD, WARN};
 use crate::tools::Selection;
@@ -64,8 +65,8 @@ pub fn flow_color(f: Flow) -> Color32 {
 /// service upkeep".
 fn flow_note(f: Flow) -> &'static str {
     match f {
-        Flow::IncomeTax => "12% of every citizen's daily income, held back from the pay by whoever pays it (the employer, the city for its own staff, the pension or gig money from out of town) at midnight; by the payer's income class.",
-        Flow::BusinessTax => "5% of every open business's takings, at midnight, by the land use it stands on; plus the levy on air-taxi fares.",
+        Flow::IncomeTax => "The income tax (its rates are on City Data, Economy, Taxes) on every citizen's daily income, held back from the pay by whoever pays it (the employer, the city for its own staff, the pension or gig money from out of town) at midnight; by the payer's income class.",
+        Flow::BusinessTax => "The business tax (rates on the Taxes page) on every open business's takings, at midnight, by the land use it stands on; plus the levy on air-taxi fares.",
         Flow::BusFares => "Fares on each bus line as riders board, and ferry fares by terminal.",
         Flow::RailFares => "Train fares, by the station the rider boarded at.",
         Flow::Tickets => "Stadium game-night tickets and admissions to the landmark attractions (museums, the zoo, the pier...), by building.",
@@ -77,7 +78,7 @@ fn flow_note(f: Flow) -> &'static str {
         Flow::RailUpkeep => "Each station and freight yard, paid at midnight.",
         Flow::Construction => "One-off costs of what the city builds: plants, services, depots, stations, ports, car parks, bridges.",
         Flow::ServiceUpkeep => "Each police, fire, health, school, dispatch, jail, trash, vertiport, monument and stadium building; the city's car parks; help called from the next town when ours were busy; less hospital bills the patients paid.",
-        Flow::TouristTax => "12% on every hotel night visitors pay, by hotel.",
+        Flow::TouristTax => "The tourist tax (rate on the Taxes page) on every hotel night visitors pay, by hotel.",
         Flow::SubwayFares => "Metro fares as riders board, by station.",
         Flow::SubwayUpkeep => "Each metro station and its tunnels, and every train run, paid at midnight.",
         Flow::ImportDuty => "The duty on every import from outside (the rate is in City Data, Economy, Taxes).",
@@ -109,9 +110,10 @@ pub fn overview(ui: &mut egui::Ui, p: &mut UiCtx) {
     treasury(ui, w, &days, span);
     heading(ui, "Today so far");
     let today: f32 = e.ledger.today.iter().sum();
-    row(ui, "net", warn_if(today < 0.0, format!("{today:+.0}")));
-    row(ui, "taxes", format!("{:.0}", e.tax_today));
-    row(ui, "power", format!("plant upkeep {:.0}/day · imported {:.0} · exported {:.0}", e.power.upkeep_today, e.power.import_cost_today, e.power.export_income_today));
+    row(ui, "net", warn_if(today < 0.0, fmt::signed_dollars(today as f64)));
+    // [r19-ui3] Taxes post at midnight: yesterday's take, by its name.
+    row(ui, "taxes yesterday", fmt::dollars(tax_flows_yesterday(w) as f64));
+    row(ui, "power", format!("plant upkeep {}/day · imported {} · exported {}", fmt::dollars(e.power.upkeep_today as f64), fmt::dollars(e.power.import_cost_today as f64), fmt::dollars(e.power.export_income_today as f64)));
     hint(ui, "Cash flow has every flow day by day; Ledger opens each line onto what made it.");
     // [economy] what the city's businesses want, and why
     super::pressure::wanted(ui, w, &mut p.flags.pressure_where, &mut p.fly_to);
@@ -127,11 +129,11 @@ pub fn cash_flow(ui: &mut egui::Ui, p: &mut UiCtx) {
     let spending: f32 = e.ledger.yesterday.iter().filter(|x| **x < 0.0).sum();
     let today: f32 = e.ledger.today.iter().sum();
     pane::cards(ui, |ui| {
-        pane::kpi(ui, "treasury", warn_if(e.treasury < 0.0, format!("{:.0}", e.treasury)).color(if e.treasury < 0.0 { WARN } else { GOLD }));
-        pane::kpi(ui, "income yesterday", egui::RichText::new(format!("{income:.0}")).color(INCOME));
-        pane::kpi(ui, "spending yesterday", egui::RichText::new(format!("{spending:.0}")).color(WARN));
-        pane::kpi(ui, "net yesterday", warn_if(income + spending < 0.0, format!("{:+.0}", income + spending)));
-        pane::kpi(ui, "net today so far", warn_if(today < 0.0, format!("{today:+.0}")));
+        pane::kpi(ui, "treasury", warn_if(e.treasury < 0.0, fmt::dollars(e.treasury as f64)).color(if e.treasury < 0.0 { WARN } else { GOLD }));
+        pane::kpi(ui, "income yesterday", egui::RichText::new(fmt::dollars(income as f64)).color(INCOME));
+        pane::kpi(ui, "spending yesterday", egui::RichText::new(fmt::dollars(spending as f64)).color(WARN));
+        pane::kpi(ui, "net yesterday", warn_if(income + spending < 0.0, fmt::signed_dollars((income + spending) as f64)));
+        pane::kpi(ui, "net today so far", warn_if(today < 0.0, fmt::signed_dollars(today as f64)));
     });
     flows_over_time(ui, &days);
     heading(ui, "Yesterday's books");
@@ -205,8 +207,9 @@ pub fn taxes(ui: &mut egui::Ui, p: &mut UiCtx) {
         let today: f32 = taxes.iter().map(|f| l.today_of(*f)).sum();
         let all: f32 = l.yesterday.iter().filter(|x| **x > 0.0).sum();
         pane::cards(ui, |ui| {
-            pane::kpi(ui, "taxes yesterday", egui::RichText::new(format!("{yesterday:.0}")).color(GOLD));
-            pane::kpi(ui, "taxes today so far", egui::RichText::new(format!("{today:.0}")));
+            pane::kpi(ui, "taxes yesterday", egui::RichText::new(fmt::dollars(yesterday as f64)).color(GOLD));
+            // [r19-ui3] Most taxes post at midnight; tolls and duty as they come.
+            pane::kpi(ui, "taxes posted today", egui::RichText::new(fmt::dollars(today as f64)));
             pane::kpi(ui, "share of yesterday's income", egui::RichText::new(if all > 0.0 { format!("{:.0}%", yesterday / all * 100.0) } else { "-".into() }));
             pane::kpi(ui, "import duty rate", egui::RichText::new(format!("{:.0}%", w.economy.taxes.import_duty * 100.0)));
         });
@@ -229,11 +232,11 @@ fn headline(ui: &mut egui::Ui, w: &World, days: &[&DayRecord]) {
     let spending = days.iter().map(|d| d.spending()).sum::<f32>() / n + 0.0;
     let yesterday: f32 = e.ledger.yesterday.iter().sum::<f32>() + 0.0;
     pane::cards(ui, |ui| {
-        pane::kpi(ui, "treasury", warn_if(e.treasury < 0.0, format!("{:.0}", e.treasury)).color(if e.treasury < 0.0 { WARN } else { GOLD }));
-        pane::kpi(ui, "net yesterday", warn_if(yesterday < 0.0, format!("{yesterday:+.0}")));
-        pane::kpi(ui, &format!("avg net/day over {} d", days.len()), warn_if(avg_net < 0.0, format!("{avg_net:+.0}")));
-        pane::kpi(ui, "avg income/day", egui::RichText::new(format!("{income:.0}")).color(INCOME));
-        pane::kpi(ui, "avg spending/day", egui::RichText::new(format!("{spending:.0}")).color(WARN));
+        pane::kpi(ui, "treasury", warn_if(e.treasury < 0.0, fmt::dollars(e.treasury as f64)).color(if e.treasury < 0.0 { WARN } else { GOLD }));
+        pane::kpi(ui, "net yesterday", warn_if(yesterday < 0.0, fmt::signed_dollars(yesterday as f64)));
+        pane::kpi(ui, &format!("avg net/day over {} d", days.len()), warn_if(avg_net < 0.0, fmt::signed_dollars(avg_net as f64)));
+        pane::kpi(ui, "avg income/day", egui::RichText::new(fmt::dollars(income as f64)).color(INCOME));
+        pane::kpi(ui, "avg spending/day", egui::RichText::new(fmt::dollars(spending as f64)).color(WARN));
         if avg_net < 0.0 && e.treasury > 0.0 {
             pane::kpi(ui, "days of money left at that rate", egui::RichText::new(format!("{:.0}", e.treasury / -avg_net)).color(WARN));
         }
@@ -443,7 +446,15 @@ fn tax_take(ui: &mut egui::Ui, w: &World, days: &[&DayRecord], zone: &dyn Fn(Lan
         }
         let other = l.yesterday_of(Flow::BusinessTax) - l.items_yesterday.iter().filter(|e| e.flow == Flow::BusinessTax && matches!(e.item, Item::LandUse(_))).map(|e| e.amount).sum::<f32>();
         if other.abs() >= 0.5 {
-            ui.label(egui::RichText::new(format!("other (air-taxi levy) {other:.0}")).small());
+            ui.label(egui::RichText::new(format!("other (air-taxi and mega-corp levies) {other:.0}")).small());
         }
     });
+}
+
+/// [r19-ui3] Yesterday's take of the tax flows (income, business, tourist,
+/// import duty, tolls): the Taxes page's "taxes yesterday", shared with the
+/// overview and the top bar so all three say the same.
+pub fn tax_flows_yesterday(w: &World) -> f32 {
+    let l = &w.economy.ledger;
+    [Flow::IncomeTax, Flow::BusinessTax, Flow::TouristTax, Flow::ImportDuty, Flow::Tolls].iter().map(|f| l.yesterday_of(*f)).sum()
 }
