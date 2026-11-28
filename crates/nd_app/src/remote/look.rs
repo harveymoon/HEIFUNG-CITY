@@ -19,6 +19,7 @@ pub(super) fn graphics_json(ctx: &Ctx) -> Value {
         "quality": ctx.lighting.quality.label().to_lowercase(), "tier": tier.label().to_lowercase(),
         "frame_ms": round(g.frame_ms), "sim_ms": round(g.sim_ms), "long_frames": g.long_frames.iter().map(|&(ms, sim_ms, tick)| json!({ "ms": round(ms), "sim_ms": round(sim_ms), "tick": tick })).collect::<Vec<_>>(), "auto_steps": g.steps, "reason": g.reason, "effects": g.effects,
         "weathering": ctx.lighting.weathering,
+        "nature": ctx.lighting.nature.label(),
         "power_icons": crate::ui::theme::power_icons_on(),
     })
 }
@@ -176,6 +177,10 @@ pub(super) fn graphics(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     // Settings checkbox saves; this does not).
     if let Some(on) = opt_bool(cmd, "weathering")? {
         ctx.lighting.weathering = on;
+    }
+    // [r19-wild] Nature detail for this run (the Settings window saves).
+    if let Some(n) = opt_str(cmd, "nature")? {
+        ctx.lighting.nature = crate::render::NatureDetail::parse(n).ok_or_else(|| format!("unknown nature detail {n:?}; off, low or full"))?;
     }
     // [r18-power] The outage icons, for this run.
     if let Some(on) = opt_bool(cmd, "power_icons")? {

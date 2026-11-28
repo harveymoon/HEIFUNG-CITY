@@ -127,6 +127,8 @@ pub(super) fn status(ctx: &Ctx) -> Value {
     // [looks] The figure cache: meshes alive, people outdoors and their distinct looks.
     let st = &ctx.stats;
     v["render"]["cut_meshes"] = json!(st.cut_meshes);
+    // [r19-wild] Forests and wild animals.
+    v["render"]["forest"] = json!({ "plants": st.forest[0], "near_triangles": st.forest[1], "far_triangles": st.forest[2], "tiles": st.forest[3], "animals": st.wildlife, "drawn": { "forest_meshes": st.nature_drawn[0], "forest_triangles": st.nature_drawn[1], "animal_meshes": st.nature_drawn[2], "animal_triangles": st.nature_drawn[3] } });
     // [r18-power] The outage icons drawn last frame.
     v["render"]["outage_icons"] = crate::ui::power_alert::icons_json();
     v["render"]["people"] = json!({ "meshes": st.people_meshes, "mesh_cap": crate::render::PEOPLE_MESH_CAP, "visible": st.people_visible, "distinct_looks_visible": st.people_looks_visible, "built_total": st.people_built, "borrowed": st.people_borrowed, "materials": 1, "near": { "drawn": st.people_near, "triangles": st.people_near_tris, "lent": st.people_near_lent, "meshes": st.people_near_meshes, "built_total": st.people_near_built } });

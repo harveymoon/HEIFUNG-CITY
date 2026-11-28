@@ -16,6 +16,7 @@ use nd_sim::ShipKind;
 use nd_sim::{PowerPlantKind, World};
 
 mod docks;
+pub mod forest;
 mod heightfield;
 mod retaining;
 mod water;
@@ -127,6 +128,30 @@ fn scatter_cells(cfg: &TerrainConfig, seed: u64, growth: f32, clear: &dyn Fn(Vec
 }
 
 const SCATTER_STEP: f32 = 18.0;
+
+/// [r19-wild] The old scatter's pieces and how many of them are trees, over
+/// all-clear land (the forest survey's "before").
+#[cfg(test)]
+pub(crate) fn scatter_cells_for_survey(cfg: &TerrainConfig, seed: u64, growth: f32) -> (usize, usize) {
+    let cells = scatter_cells(cfg, seed, growth, &|_| true);
+    let mut trees = 0;
+    for &(i, j) in &cells {
+        let mut rng = scatter_rng(seed, i, j);
+        let _ = scatter_spot(cfg, &mut rng, i, j);
+        let _: u64 = rng.random();
+        let kind = rng.random_range(0..10);
+        // The tree picks of `scatter_nature` per flora (Dry 8, Leafy 5..=8, Palms 3..=7, Conifers 0..=4 and 7, Moss 8).
+        let g = (growth * 10.0).round() as i32;
+        let tree = match g {
+            15 => (5..=8).contains(&kind),
+            18 => (3..=7).contains(&kind),
+            11 => kind <= 4 || kind == 7,
+            _ => kind == 8,
+        };
+        trees += tree as usize;
+    }
+    (cells.len(), trees)
+}
 
 fn scatter_rng(seed: u64, i: i32, j: i32) -> nd_sim::SimRng {
     rng_for(seed, 41 + ((i as u64) << 20 | j as u64) * 0x9E37)

@@ -296,6 +296,16 @@ fn graphics_setting(ui: &mut egui::Ui, p: &mut UiCtx) {
         p.lighting.weathering = on;
         super::theme::save_weathering(on);
     }
+    // [r19-wild] Nature detail: the forests and the wild animals.
+    ui.horizontal(|ui| {
+        ui.label("Nature detail").on_hover_text("The forests, groves and lone trees on the open land and the wild animals. Low draws full trees only close by (silhouettes beyond) and fewer animals; Off hides both. Drawing only: nothing in the city changes.");
+        for n in crate::render::NatureDetail::ALL {
+            if ui.selectable_label(p.lighting.nature == n, n.label()).clicked() {
+                p.lighting.nature = n;
+                super::theme::save_nature(n.label());
+            }
+        }
+    });
     let g = &p.stats.graphics;
     let now = if p.lighting.quality == crate::render::QualitySetting::Auto { format!("Auto, at {} now", g.tier.label()) } else { g.tier.label().to_string() };
     hint(ui, &format!("{now} · {:.1} ms a frame. Auto steps ambient occlusion, volumetric fog, anti-aliasing and shadow detail down to hold 60 fps, and back up when there is room.", g.frame_ms));

@@ -164,6 +164,10 @@ struct Settings {
     /// on unless turned off.
     #[serde(default)]
     power_icons: Option<bool>,
+    /// [r19-wild] Nature detail: "Off", "Low" or "Full" (Settings,
+    /// Graphics); Full unless set.
+    #[serde(default)]
+    nature: Option<String>,
 }
 
 fn load_settings() -> Settings {
@@ -248,6 +252,18 @@ pub fn saved_weathering() -> Option<bool> {
 pub fn save_weathering(on: bool) {
     let mut settings = load_settings();
     settings.weathering = Some(on);
+    save_settings(&settings);
+}
+
+/// [r19-wild] The Nature detail saved last run, if any.
+pub fn saved_nature() -> Option<String> {
+    load_settings().nature
+}
+
+/// [r19-wild] Save the Nature detail for the next run.
+pub fn save_nature(label: &str) {
+    let mut settings = load_settings();
+    settings.nature = Some(label.to_string());
     save_settings(&settings);
 }
 

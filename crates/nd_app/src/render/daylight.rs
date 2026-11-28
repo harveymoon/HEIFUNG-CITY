@@ -4,6 +4,33 @@
 
 use super::*;
 
+/// [r19-wild] Nature detail (Settings, Graphics): how much of the open
+/// land's forests and wild animals is drawn. Render only: the sim never sees
+/// it. Full: everything; Low: full trees only within 160 m (silhouettes
+/// beyond) and about a third of the animal groups; Off: no forest and no
+/// animals (the old lone-tree scatter stays). Saved in `settings.ron`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum NatureDetail {
+    Off,
+    Low,
+    #[default]
+    Full,
+}
+
+impl NatureDetail {
+    pub const ALL: [NatureDetail; 3] = [NatureDetail::Off, NatureDetail::Low, NatureDetail::Full];
+    pub fn label(self) -> &'static str {
+        match self {
+            NatureDetail::Off => "Off",
+            NatureDetail::Low => "Low",
+            NatureDetail::Full => "Full",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|n| n.label().eq_ignore_ascii_case(s.trim()))
+    }
+}
+
 /// Sun and sky control. By default the lighting follows the sim clock; the
 /// player can pin the time of day instead.
 #[derive(Resource)]
@@ -24,11 +51,14 @@ pub struct Lighting {
     /// [r12-grime] Draw the grime and soft edges (`weathering`): Settings,
     /// Graphics; saved. `ND_WEATHERING=0` turns it off for a run.
     pub weathering: bool,
+    /// [r19-wild] Nature detail (forests and wild animals): Settings,
+    /// Graphics; saved.
+    pub nature: NatureDetail,
 }
 
 impl Default for Lighting {
     fn default() -> Self {
-        Self { follow_clock: true, hour: 14.0, heat: false, quality: QualitySetting::from_env(), show_weather: true, weathering: super::weathering::env_allows() && crate::ui::theme::saved_weathering().unwrap_or(true) }
+        Self { follow_clock: true, hour: 14.0, heat: false, quality: QualitySetting::from_env(), show_weather: true, weathering: super::weathering::env_allows() && crate::ui::theme::saved_weathering().unwrap_or(true), nature: crate::ui::theme::saved_nature().and_then(|s| NatureDetail::parse(&s)).unwrap_or_default() }
     }
 }
 impl Lighting {
