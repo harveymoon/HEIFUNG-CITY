@@ -302,7 +302,9 @@ impl World {
         // [bike-parking] Only with the bike to hand: without it the "joy
         // ride" was a long walk across town to a park and back, hours
         // away from the kitchen at home.
-        let bike_at_hand = self.bike_here(id, self.citizens[id].pos);
+        // [r19-rf] RF5 A ride from where they stand: a bike kept at home
+        // only at the home door.
+        let bike_at_hand = self.bike_here(id, self.citizens[id].pos) && !self.home_bike_away(id, self.citizens[id].pos);
         if owns_bike && (class == Tier::High || self.rng.random_bool(0.35)) && bike_at_hand {
             if let Some(park) = self.choose_place(id, LandUse::Park, false) {
                 self.travel_to(id, Some(park), Purpose::Visit(LandUse::Park));
@@ -311,7 +313,7 @@ impl World {
         }
         let here = self.citizens[id].pos;
         // [bike-parking] A ride round the block only with the bike to hand.
-        let mode = if owns_bike && self.rng.random_bool(0.5) && self.bike_here(id, here) { TravelMode::Bike } else { TravelMode::Walk };
+        let mode = if owns_bike && self.rng.random_bool(0.5) && self.bike_here(id, here) && !self.home_bike_away(id, here) { TravelMode::Bike } else { TravelMode::Walk };
         // [pt-walk] One draw, as before, seeds the choice of where to go
         // (`wander_target`): somewhere pleasant within a stroll, not any
         // node in town (which sent people across the city into the

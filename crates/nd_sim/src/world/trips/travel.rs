@@ -347,7 +347,10 @@ impl World {
         // [bike-parking] Only where the bike is: at home, with them, or
         // locked up within reach. Left at the station or at work this
         // morning, it is ridden on from there, even a short way.
-        let has_bike = c.owns_bike && self.bike_here(id, q.from);
+        // [r19-rf] RF5 Not on the way home with the bike at home: it is
+        // where they are going ("going home (cycling)" from a diner 420 m
+        // off, the bike appearing from nowhere).
+        let has_bike = c.owns_bike && self.bike_here(id, q.from) && !(q.purpose == Purpose::Home && self.home_bike_away(id, q.from));
         let bike_waiting = has_bike && self.bike_waiting_here(id, q.from);
         if has_bike && q.allow_bike && (park_ride || bike_waiting || dist >= self.config.bike_threshold) {
             let minutes = dist * 1.2 / bike + 2.0;

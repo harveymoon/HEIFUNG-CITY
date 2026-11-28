@@ -260,23 +260,30 @@ fn a_bike_park_site_has_no_racks_until_it_opens() {
     assert_eq!(w.bike_racks_of(id).len(), 1, "racks once open");
 }
 
-/// [r19-rf] RF5 A bike kept at home is to hand at the home door, not 600 m
-/// off: the ride began where they stood (cycling home from a diner 420 m
-/// away with the bike at home, appearing from nowhere).
+/// [r19-rf] RF5 A bike kept at home is not ridden home from 600 m off (it
+/// is at home: "going home (cycling)" from a diner 420 m away, the bike
+/// appearing from nowhere); by the door it is to hand.
 #[test]
-fn a_bike_at_home_is_only_to_hand_at_home() {
+fn nobody_rides_home_on_the_bike_kept_at_home() {
     let mut w = town();
     let id = rider(&mut w);
     let home = w.citizens[id].home.unwrap();
     let door = w.building_entrance(home).unwrap();
     assert!(w.vehicles.bikes.bikes.get(&id).is_none(), "the bike is at home");
-    assert!(w.bike_here(id, door), "at home: to hand");
+    assert!(!w.home_bike_away(id, door), "at home");
     w.citizens[id].inside = None;
     w.citizens[id].activity = Activity::Idle;
     w.citizens[id].pos = door + Vec2::new(20.0, 0.0);
-    assert!(w.bike_here(id, w.citizens[id].pos), "by the door: to hand");
-    w.citizens[id].pos = door + Vec2::new(-300.0, 0.0);
-    assert!(!w.bike_here(id, w.citizens[id].pos), "300 m off: the bike is at home, not here");
+    assert!(!w.home_bike_away(id, w.citizens[id].pos), "by the door: to hand");
+    // At the far shop, a ride's length from home.
+    let shop = far_shop(&w);
+    let at_shop = w.building_entrance(shop).unwrap();
+    assert!(at_shop.distance(door) > 150.0, "a ride away: {}", at_shop.distance(door));
+    w.citizens[id].pos = at_shop;
+    assert!(w.home_bike_away(id, at_shop), "the bike is at home, not here");
+    w.travel_to(id, Some(home), Purpose::Home);
+    assert!(w.citizens[id].activity.is_traveling(), "set off home");
+    assert_ne!(w.citizens[id].mode, TravelMode::Bike, "not on the bike kept at home");
 }
 
 /// [r19-rf] RF6 Home again with the bike left in town (a lift, the metro,

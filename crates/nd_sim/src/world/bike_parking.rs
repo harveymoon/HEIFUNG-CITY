@@ -12,14 +12,16 @@ const REFRESH_EVERY: u64 = 60;
 /// A bike parked this close to where a trip starts can be taken (a few
 /// minutes' walk back to it, as a driver walks to the car).
 const BIKE_REACH: f32 = 350.0;
-/// [bike-parking] A bike at home is to hand this close to home. It was
-/// 600 m ("the owner pops back for it on the way": 7,700 of 10,400
-/// ride-length walks a day on Harvey's city were bikes left at home), but
-/// nobody popped back: the ride began where they stood, the bike appearing
-/// from nowhere up to 600 m from home ([r19-rf] RF5, Theo Haddad cycling
-/// home from Starlite Diner with the bike at home). Now the home door, as
-/// for the ride to the car (`cars::BIKE_AT_HOME_DOOR`).
-const HOME_REACH: f32 = super::cars::BIKE_AT_HOME_DOOR;
+/// [bike-parking] A bike at home is to hand this close to home: the owner
+/// pops back for it on the way (out to the shop round the corner on foot,
+/// then off across town: 7,700 of 10,400 ride-length walks a day on
+/// Harvey's city were bikes left at home, and the long walks left people
+/// hungry, away from the kitchen, and some left town). [r19-rf] RF5 Not
+/// for a trip home or a ride from where they stand (`home_bike_away`):
+/// the bike appeared from nowhere. The door-only reach for every trip
+/// cost attendance (54.0% -> 52.1%) and hunger (+13%) on Harvey's day-82
+/// city, so trips out keep it until a trip can go by home for the bike.
+const HOME_REACH: f32 = 600.0;
 /// [QA3-5] A corner loop keeps this far from any other loop (a loop of six
 /// is 4.5 m long).
 const CORNER_CLEAR: f32 = 6.0;
@@ -418,6 +420,22 @@ impl World {
             Some(BikeSpot::Rack(k)) => self.vehicles.bikes.racks.get(&k).is_none_or(|r| r.pos.distance(from) < BIKE_REACH),
             Some(BikeSpot::Pole(p)) => p.distance(from) < BIKE_REACH,
         }
+    }
+
+    /// [r19-rf] RF5 The bike is at home and the owner is away from it,
+    /// further than the home door from `from`: `bike_here` counts it (the
+    /// owner pops back for it on a trip out), but a trip home or a ride
+    /// from where they stand cannot have it.
+    pub fn home_bike_away(&self, id: CitizenId, from: Vec2) -> bool {
+        let Some(c) = self.citizens.get(id).filter(|c| c.owns_bike) else { return false };
+        if self.vehicles.bikes.disabled || self.vehicles.bikes.bikes.contains_key(&id) {
+            return false;
+        }
+        let Some(h) = c.home else { return false };
+        if c.inside == Some(h) || matches!(c.activity, Activity::AtHome) {
+            return false;
+        }
+        self.building_entrance(h).is_some_and(|e| e.distance(from) >= super::cars::BIKE_AT_HOME_DOOR)
     }
 
     /// [bike-parking] The bike is locked up near `from`, away from home
