@@ -79,7 +79,9 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
             tools.status = match sim.world.place_airport_with(size, p, None, true) {
                 Ok(id) => {
                     *selection = Selection::Building(id);
-                    format!("{} built for {:.0}, the streets across its site cleared. Draw a road to its forecourt road if it is not joined up.", size.label(), before - sim.world.economy.treasury)
+                    // [r19-feat1] A building site first.
+                    let what = if sim.world.is_civic_site(id) { "placed as a building site" } else { "built" };
+                    format!("{} {what} for {:.0}, the streets across its site cleared. Draw a road to its forecourt road if it is not joined up.", size.label(), before - sim.world.economy.treasury)
                 }
                 Err(e) => format!("Cannot build: {e}."),
             };

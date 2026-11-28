@@ -412,3 +412,47 @@ fn stations_lift_land_value_and_scenic_lines_draw_visitors() {
     w.refresh_attractions();
     assert!(w.tourism.attractions.iter().any(|a| a.kind == crate::tourism::AttractionKind::CableCar));
 }
+
+/// [r19-feat1] A new station on a lot of its own goes up as a city
+/// building site: its line runs no cabins (no one boards, no fares) until
+/// the station opens; then the cabins run and take riders.
+#[test]
+fn a_cable_station_site_runs_no_cabins_until_open() {
+    let mut w = town();
+    w.config.civic_sites = true;
+    let mut mind = IdleMind;
+    w.clock = SimClock::starting_at(0, 9, 0);
+    let line = gondola(&mut w, Vec2::new(-900.0, 30.0), Vec2::new(700.0, 30.0));
+    let sts = w.cable.lines[line].stations.clone();
+    assert!(sts.iter().any(|s| w.cable_station_sited(*s)), "its stations are sites");
+    assert!(w.cable_line_sited(line));
+    let r = waiting_rider(&mut w, line);
+    let phase0 = w.cable.lines[line].phase;
+    let fares = w.economy.ledger.today[Flow::BusFares.index()];
+    for _ in 0..140 {
+        w.tick(&mut mind);
+        assert!(!matches!(w.citizens[r].activity, Activity::OnCable { .. }), "no one rides a line still building");
+    }
+    let l = &w.cable.lines[line];
+    assert!(!l.running && l.phase == phase0, "the rope stands still");
+    assert_eq!(l.riders_today, 0);
+    assert!(w.economy.ledger.today[Flow::BusFares.index()] <= fares + 0.01, "no fares");
+    assert!(w.plan_cable_trip_now(Vec2::new(-900.0, 30.0), Vec2::new(700.0, 30.0)).is_none(), "no one plans a ride on it");
+    // Opened, the cabins run.
+    for s in &sts {
+        if let Some(b) = w.cable.stations[*s].building {
+            if w.buildings[b].cable {
+                w.finish_construction(b);
+            }
+        }
+    }
+    assert!(!w.cable_line_sited(line));
+    let r = waiting_rider(&mut w, line);
+    let mut rode = false;
+    for _ in 0..200 {
+        w.tick(&mut mind);
+        rode |= matches!(w.citizens[r].activity, Activity::OnCable { .. });
+    }
+    assert!(rode, "boarded once open");
+    assert!(w.cable.lines[line].phase != phase0, "the rope runs");
+}
