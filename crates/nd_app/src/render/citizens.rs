@@ -189,7 +189,10 @@ pub(super) fn sync_citizens(
     // [pt-transit] Metro riders wait on the platform below the street:
     // drawn there in the Underground view only.
     let under = tools.depth == crate::tools::Depth::Underground;
-    let shown = |c: &nd_sim::Citizen| c.is_visible() || (under && c.on_platform());
+    // [r19-feat2] A worker out on a lunch break stands at the bakery's or
+    // cafe's door (`Visiting` with no building: only lunch leaves them
+    // outside), drawn there.
+    let shown = |c: &nd_sim::Citizen| c.is_visible() || (under && c.on_platform()) || (matches!(c.activity, nd_sim::citizens::Activity::Visiting(_)) && c.inside.is_none());
     let w = &sim.world;
     let f = sim.frac();
     let plain = people::plain();
