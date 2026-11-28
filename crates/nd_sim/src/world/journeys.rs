@@ -271,6 +271,15 @@ impl World {
             let how = if c.mode == TravelMode::Bike { " (cycling)" } else { "" };
             return format!("going to get the car out of the pound at {}{how}", spot.building.and_then(name).unwrap_or_else(|| "the yard".into()));
         }
+        // [r19-feat2] Out on a lunch break.
+        if let Some(b) = self.lunch_place(id) {
+            if matches!(c.activity, Activity::Visiting(x) if x == b) {
+                return name(b).map_or("on lunch".into(), |n| format!("on lunch at {n}"));
+            }
+            if c.activity.is_traveling() {
+                return name(b).map_or("off to lunch".into(), |n| format!("off to lunch at {n}"));
+            }
+        }
         if let Some((to, purpose)) = self.citizen_target(id) {
             let how = match (&c.activity, c.mode) {
                 (Activity::Driving { .. }, _) => " (driving)",

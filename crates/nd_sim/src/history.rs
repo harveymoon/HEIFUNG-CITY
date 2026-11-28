@@ -104,6 +104,9 @@ pub struct DayRecord {
     pub rail_riders: u32,
     pub ferry_riders: u32,
     pub air_riders: u32,
+    /// [r19-feat2] Metro riders (saves before r19 have none: 0).
+    #[serde(default)]
+    pub metro_riders: u32,
     /// Riders per bus line.
     pub route_riders: Vec<(RouteId, u32)>,
     /// 911 calls by kind (fire, crime, medical), and those resolved.

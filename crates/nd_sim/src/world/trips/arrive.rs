@@ -196,6 +196,17 @@ impl World {
         } else {
             None
         };
+        // [r19-feat2] Out for lunch (paid and eaten when they set off): a
+        // table or the queue at the door, then back to work.
+        if let (Purpose::Shop(_), Some(b)) = (purpose, to) {
+            if self.lunch_place(id) == Some(b) {
+                if let Some(bld) = self.buildings.get_mut(b) {
+                    bld.visitors += 1;
+                }
+                self.sit_down_to_lunch(id, b);
+                return;
+            }
+        }
         let c = &mut self.citizens[id];
         // [ledger] A venue's cover, paid once the citizen is let go of below.
         let mut covers: Vec<(BuildingId, f32)> = Vec::new();

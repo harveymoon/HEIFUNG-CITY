@@ -419,6 +419,11 @@ pub fn citizen_detail(w: &World, id: CitizenId, c: &Citizen, favourite: bool) ->
         "thought": c.thought, "spotlight": c.spotlight, "favourite": favourite,
         "memories": c.memories.iter().rev().map(|m| { let mut t = tick_time(m.tick); t["text"] = json!(&*m.text); t }).collect::<Vec<_>>(),
     });
+    // [r19-feat2] Out to lunch: the shop, where the figure is drawn and the
+    // shop's drawn door (null: a shop with no shopfront drawn).
+    if let Some(shop) = w.lunch_place(id) {
+        v["lunch"] = json!({ "shop": key_str(shop), "drawn_at": crate::render::lunch_pose(w, id).map(|p| v2(p.0)), "door": crate::render::drawn_shop_door(w, shop).map(|d| v2(d.0)) });
+    }
     // [tools] On a raised walkway (a footbridge), how high (outside the
     // literal above: it is at the json! macro's recursion limit).
     v["raised_level"] = json!(round(w.walker_level(c, c.pos)));

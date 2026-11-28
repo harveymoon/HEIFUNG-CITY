@@ -293,6 +293,40 @@ impl World {
             .find(|n| shore::is_beach_name(n))
     }
 
+    /// [r19-feat2] (QA3-7) One name for each run of bare beach lots about
+    /// to go up, the runs joined through beach lots already built on: the
+    /// name a built lot of the run already has, else the name of the run's
+    /// first lot (by id, so the same on every machine).
+    fn run_names_for(&self, bare: &[LotId]) -> HashMap<LotId, String> {
+        let mut out = HashMap::new();
+        if bare.is_empty() {
+            return out;
+        }
+        let near = |l: &crate::zoning::Lot| bare.iter().any(|b| self.lots[*b].center.distance(l.center) < 1200.0);
+        let mut lots: Vec<LotId> = self.lots.iter().filter(|(_, l)| l.shore.beach && l.land_use == LandUse::Park && near(l)).map(|(id, _)| id).collect();
+        lots.sort();
+        let groups = shore::groups_of(&lots, |a, b| self.lots[a].center.distance(self.lots[b].center) < 400.0 && shore::abutting(&self.lots[a].polygon, &self.lots[b].polygon));
+        for g in groups {
+            let named = g
+                .iter()
+                .filter_map(|l| self.lots[*l].building.and_then(|b| self.buildings.get(b)))
+                .filter(|b| b.land_use == LandUse::Park && shore::is_beach_name(&b.name))
+                .min_by_key(|b| b.built_tick)
+                .map(|b| b.name.clone());
+            let name = named.unwrap_or_else(|| {
+                let first = g.iter().copied().filter(|l| bare.contains(l)).min().unwrap_or(g[0]);
+                let c = self.lots[first].center;
+                shore::beach_name((c.x.round() as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (c.y.round() as i64 as u64) ^ 0xBEAC_4000)
+            });
+            for l in g {
+                if bare.contains(&l) {
+                    out.insert(l, name.clone());
+                }
+            }
+        }
+        out
+    }
+
     /// The beaches as they stand: one per park building on a beach lot
     /// (named when it first opens as one); gone ones dropped.
     fn refresh_beach_list(&mut self) {
@@ -314,13 +348,17 @@ impl World {
             .filter(|(id, l)| l.shore.beach && l.land_use == LandUse::Park && self.lot_free_for(*id, SiteRule::ANY))
             .map(|(id, _)| id)
             .collect();
+        let run_names = self.run_names_for(&bare);
         for lot in bare {
             let c = self.lots[lot].center;
             let seed = (c.x.round() as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (c.y.round() as i64 as u64) ^ 0xBEAC_4000;
             let tier = Tier::for_land_value(self.land_value.at(c));
             // [QA3-7] A lot of a run already started takes its beach's name
             // (the sites of one painted strip had a name each).
-            let name = self.run_beach_name(lot).unwrap_or_else(|| shore::beach_name(seed));
+            // [r19-feat2] Named by the whole run at once (`run_names_for`):
+            // lots taken one by one only saw neighbours already started, so
+            // a strip met in the wrong order got a name per stretch.
+            let name = run_names.get(&lot).cloned().or_else(|| self.run_beach_name(lot)).unwrap_or_else(|| shore::beach_name(seed));
             if self.site_clear(lot, SiteRule::STREET) && self.build_on_named(lot, None, Some(name.clone())).is_some() {
                 continue;
             }

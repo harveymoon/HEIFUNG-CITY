@@ -30,6 +30,7 @@ impl World {
             rail_riders: self.rail.stats.riders_today,
             ferry_riders: self.ports.stats.ferry_riders_today,
             air_riders: self.air.stats.riders_today,
+            metro_riders: self.subway.stats.riders_today,
             route_riders: self.transit.routes.iter().map(|(id, r)| (id, r.riders_today)).collect(),
             incidents: st.incidents_today,
             resolved: st.resolved_today,
@@ -64,7 +65,10 @@ impl World {
         d.homes = e.homes_total;
         d.homes_filled = e.homes_total.saturating_sub(e.homes_free);
         d.jobs = e.jobs_total;
-        d.jobs_filled = e.jobs_total.saturating_sub(e.jobs_free);
+        // [r19-feat2] Filled = people actually on the payroll (a shut
+        // business's posts have no free jobs, so `jobs_total - jobs_free`
+        // counted them as filled).
+        d.jobs_filled = self.buildings.values().map(|b| b.workers.len().min(b.jobs as usize) as u32).sum();
         d.sites = self.buildings.values().filter(|b| b.construction.is_some()).count() as u32;
         d.buildings = self.buildings.len() as u32 - d.sites;
         d.avg_land_value = e.avg_land_value;

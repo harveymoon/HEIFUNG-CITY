@@ -163,6 +163,8 @@ mod games;
 mod airlift;
 mod reset;
 mod citizens;
+// [r19-feat2] Where a lunch-goer is drawn (the selection box and clicks follow).
+pub(crate) use citizens::{drawn_shop_door, lunch_pose};
 mod vehicles;
 // [r18-detail] Cars parked on lots and decks as vehicles.
 mod lot_cars;

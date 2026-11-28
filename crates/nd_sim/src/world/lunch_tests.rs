@@ -87,6 +87,72 @@ fn breakfast_comes_from_the_pantry_before_leaving_hungry() {
     assert!((w.households[hid].groceries - 2.0).abs() < 1e-6);
 }
 
+#[test]
+fn a_worker_walks_out_to_lunch_sits_at_the_shop_and_goes_back_to_work() {
+    let mut w = town();
+    let shops: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Commercial).map(|(id, _)| id).collect();
+    assert!(shops.len() >= 2, "two commercial buildings");
+    // [r19-feat2] Work next door (lunch walks only to a shop close to work).
+    let bakery = shops[0];
+    let bd = w.building_entrance(bakery).unwrap();
+    let work = *shops[1..].iter().min_by(|a, b| w.building_entrance(**a).unwrap().distance(bd).total_cmp(&w.building_entrance(**b).unwrap().distance(bd))).unwrap();
+    assert!(w.building_entrance(work).unwrap().distance(bd) <= lunch::LUNCH_WALK_REACH, "a shop near the bakery");
+    {
+        let b = &mut w.buildings[bakery];
+        let mut bz = Business::new(BusinessKind::Bakery, b.jobs.max(4));
+        bz.add(Resource::BakedGoods, 20.0);
+        b.business = Some(bz);
+    }
+    w.clock.tick = (w.clock.tick / 1440 + 1) * 1440 + 12 * 60;
+    let hour = w.clock.hour() as u8;
+    if !w.buildings[bakery].serves_at(hour) {
+        return;
+    }
+    let id = w.citizens.keys().next().expect("someone moved in");
+    let door = w.building_entrance(work).unwrap();
+    {
+        let c = &mut w.citizens[id];
+        c.work = Some(work);
+        c.inside = Some(work);
+        c.activity = Activity::Working;
+        c.satiety = 0.2;
+        c.savings = 500.0;
+        c.pos = door;
+    }
+    w.lunch_breaks();
+    assert!(w.citizens[id].satiety > 0.2, "fed");
+    assert_eq!(w.lunch_place(id), Some(bakery), "out to lunch");
+    assert!(w.citizens[id].activity.is_traveling(), "left work: {:?}", w.citizens[id].activity);
+    assert!(w.activity_line(id).starts_with("off to lunch at"), "{}", w.activity_line(id));
+    let mut minds = IdleMind;
+    let mut at_shop = None;
+    let mut back = None;
+    for t in 0..240u64 {
+        w.tick(&mut minds);
+        let c = &w.citizens[id];
+        if at_shop.is_none() && matches!(c.activity, Activity::Visiting(b) if b == bakery) {
+            assert!(c.inside.is_none(), "drawn at the door, not inside");
+            assert!(w.activity_line(id).starts_with("on lunch at"), "{}", w.activity_line(id));
+            at_shop = Some(t);
+        }
+        if at_shop.is_some() && matches!(c.activity, Activity::Working) && c.inside == Some(work) {
+            back = Some(t);
+            break;
+        }
+    }
+    let (s, b) = (at_shop.expect("reached the bakery"), back.expect("back at work"));
+    // 10-15 minutes at the shop, plus the walk back.
+    assert!(b - s >= 10, "stayed {} min", b - s);
+    assert_eq!(w.lunch_place(id), None);
+    // [r19-feat2] Once a day: hungry again within the day, the bite is
+    // eaten at work (no second walk; a skint worker walked out every hour).
+    w.citizens[id].satiety = 0.2;
+    w.lunch_breaks();
+    assert!(w.citizens[id].satiety > 0.2, "fed again");
+    assert_eq!(w.lunch_place(id), None, "no second walk today");
+    assert!(matches!(w.citizens[id].activity, Activity::Working));
+}
+
 /// [r19-fix7] SR2: a broke worker skips the bakery quietly: no hourly
 /// "Couldn't afford anything" and no mood hit.
 #[test]

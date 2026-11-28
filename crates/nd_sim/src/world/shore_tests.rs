@@ -595,6 +595,9 @@ fn a_painted_strip_of_beach_is_one_beach_with_one_name() {
     let strict = crate::shore::groups_of(&beach, |a, b| crate::shore::touching(&w.lots[a].polygon, &w.lots[b].polygon)).len();
     eprintln!("{} beach lots: {} runs sharing an edge, {} runs", beach.len(), strict, groups.len());
     w.hourly_shore();
+    // [r19-feat2] One name from the start, while still building sites.
+    let site_names: std::collections::BTreeSet<String> = beach.iter().filter_map(|l| w.lots[*l].building).map(|b| w.buildings[b].name.clone()).collect();
+    assert_eq!(site_names.len(), groups.len(), "one name a run while sites: {site_names:?}");
     open_beach_sites(&mut w);
     let names: std::collections::BTreeSet<String> = beach.iter().filter_map(|l| w.lots[*l].building).map(|b| w.buildings[b].name.clone()).collect();
     assert_eq!(names.len(), groups.len(), "one name a run once open: {names:?}");

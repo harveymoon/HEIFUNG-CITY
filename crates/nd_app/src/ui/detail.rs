@@ -30,7 +30,10 @@ pub fn city_overview(ui: &mut egui::Ui, p: &mut UiCtx) {
     pane::cards(ui, |ui| {
         pane::kpi(ui, "people", egui::RichText::new(format!("{}", w.citizens.len())).color(GOLD));
         pane::kpi(ui, "homes filled", egui::RichText::new(format!("{}/{}", e.homes_total - e.homes_free, e.homes_total)));
-        pane::kpi(ui, "jobs filled", egui::RichText::new(format!("{}/{}", e.jobs_total - e.jobs_free, e.jobs_total)));
+        // [r19-feat2] Filled = workers on the payroll (a shut business has
+        // no free jobs, so `jobs_total - jobs_free` counted its posts filled).
+        let filled: u32 = w.buildings.values().map(|b| b.workers.len().min(b.jobs as usize) as u32).sum();
+        pane::kpi(ui, "jobs filled", egui::RichText::new(format!("{}/{}", filled, e.jobs_total)));
         // [r19-ui] Standing buildings, as the figures below count them (sites apart).
         let sites = w.buildings.values().filter(|b| b.construction.is_some()).count();
         pane::kpi(ui, "buildings standing", egui::RichText::new(format!("{}", w.buildings.len() - sites)));
@@ -516,12 +519,13 @@ pub fn transit(ui: &mut egui::Ui, p: &mut UiCtx) {
         let h = &e.history;
         let l = &e.ledger;
         use nd_sim::economy::Flow;
-        let fares = l.yesterday_of(Flow::BusFares) + l.yesterday_of(Flow::RailFares);
-        let upkeep = l.yesterday_of(Flow::TransitUpkeep) + l.yesterday_of(Flow::RailUpkeep);
+        // [r19-feat2] The metro too (ferries and cable are booked as bus fares).
+        let fares = l.yesterday_of(Flow::BusFares) + l.yesterday_of(Flow::RailFares) + l.yesterday_of(Flow::SubwayFares);
+        let upkeep = l.yesterday_of(Flow::TransitUpkeep) + l.yesterday_of(Flow::RailUpkeep) + l.yesterday_of(Flow::SubwayUpkeep);
         pane::cards(ui, |ui| {
             pane::kpi(ui, "bus lines", egui::RichText::new(format!("{}", w.transit.routes.len())).color(GOLD));
             pane::kpi(ui, "buses out", egui::RichText::new(format!("{}", e.transit.buses)));
-            pane::kpi(ui, "riders today", egui::RichText::new(format!("{}", e.transit.riders_today + w.rail.stats.riders_today)));
+            pane::kpi(ui, "riders today", egui::RichText::new(format!("{}", e.transit.riders_today + w.rail.stats.riders_today + w.subway.stats.riders_today)));
             pane::kpi(ui, "fares yesterday", egui::RichText::new(super::fmt::dollars(fares as f64)).color(GOOD));
             pane::kpi(ui, "upkeep yesterday", egui::RichText::new(super::fmt::dollars(upkeep as f64)).color(WARN));
         });
@@ -533,6 +537,7 @@ pub fn transit(ui: &mut egui::Ui, p: &mut UiCtx) {
             Series::new("rail", Color32::from_rgb(150, 200, 255), pane::col(&days, |d| d.rail_riders as f32)),
             Series::new("ferry", Color32::from_rgb(70, 200, 190), pane::col(&days, |d| d.ferry_riders as f32)),
             Series::new("air taxi", Color32::from_rgb(200, 120, 230), pane::col(&days, |d| d.air_riders as f32)),
+            Series::new("metro", Color32::from_rgb(240, 90, 120), pane::col(&days, |d| d.metro_riders as f32)),
         ];
         pane::stacked_bars(ui, &labels, &series, 120.0, false, None, &|x| format!("{x:.0}"));
         legend(ui, &series);
