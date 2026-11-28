@@ -15,6 +15,7 @@
 
 pub mod diagram;
 pub mod health;
+pub mod map_numbers;
 pub mod problems;
 pub mod timeline;
 
@@ -510,14 +511,16 @@ fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Probl
         return;
     }
     let names = stop_names(ui.ctx(), w, p.sim.generation);
+    // [r19-busnums] The same numbers as the badges over the map.
+    let labels = map_numbers::stop_labels(r.stops.iter().map(|s| s.back));
     let nodes: Vec<Node> = (0..n)
         .map(|i| {
             let s = &r.stops[i].stats;
             Node {
-                name: format!("{}{}", if r.stops[i].back { "↩ " } else { "" }, names.names.get(&(rid, i)).cloned().unwrap_or_default()),
+                name: format!("{} {}{}", labels[i], if r.stops[i].back { "↩ " } else { "" }, names.names.get(&(rid, i)).cloned().unwrap_or_default()),
                 on: s.on_today,
                 off: s.off_today,
-                tip: format!("Stop {}: {} on, {} off today · {} on, {} off yesterday. Click to mark it on the map.", i + 1, s.on_today, s.off_today, s.on_yesterday, s.off_yesterday),
+                tip: format!("Stop {}{}: {} on, {} off today · {} on, {} off yesterday. Click to mark it on the map.", labels[i], if r.stops[i].back { " (on the way back)" } else { "" }, s.on_today, s.off_today, s.on_yesterday, s.off_yesterday),
                 picked: p.tools.stop_sel == Some((rid, i)),
             }
         })
@@ -596,7 +599,7 @@ fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Probl
     if let Some((_, i)) = p.tools.stop_sel.filter(|(sr, i)| *sr == rid && *i < n) {
         let s = &r.stops[i];
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(format!("Stop {} {}", i + 1, names.names.get(&(rid, i)).map_or("", |s| s.as_str()))).color(GOLD));
+            ui.label(egui::RichText::new(format!("Stop {} {}", labels[i], names.names.get(&(rid, i)).map_or("", |s| s.as_str()))).color(GOLD));
             ui.label(egui::RichText::new(format!("+{} −{} today", s.stats.on_today, s.stats.off_today)).small());
             if ui.small_button("show").on_hover_text("Fly to this stop").clicked() {
                 *act = Some(Act::SelectStop(rid, i, Vec2::new(s.pos.x, s.pos.y)));
@@ -679,9 +682,11 @@ fn metro_line(ui: &mut egui::Ui, p: &UiCtx, id: MetroLineId, act: &mut Option<Ac
     let nodes: Vec<Node> = l
         .stations
         .iter()
-        .map(|&s| {
+        .enumerate()
+        .map(|(k, &s)| {
             let (today, yesterday) = w.subway.boardings_at(s);
-            Node { name: name(s), on: today, off: 0, tip: format!("{}: {today} boarded today, {yesterday} yesterday. Click to select the station.", name(s)), picked: *p.selection == crate::tools::Selection::Building(s) }
+            // [r19-busnums] Numbered as the badges over the map.
+            Node { name: format!("{} {}", k + 1, name(s)), on: today, off: 0, tip: format!("{}: {today} boarded today, {yesterday} yesterday. Click to select the station.", name(s)), picked: *p.selection == crate::tools::Selection::Building(s) }
         })
         .collect();
     let legs_n = if l.looped { n } else { n.saturating_sub(1) };

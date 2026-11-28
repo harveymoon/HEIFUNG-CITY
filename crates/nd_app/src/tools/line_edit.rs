@@ -213,7 +213,10 @@ pub fn input(w: &mut nd_sim::World, tools: &mut ToolState, ground: Option<SVec2>
             EditOp::Grab(i) => {
                 tools.stop_drag = Some((edit.route, i));
                 tools.stop_sel = Some((edit.route, i));
-                format!("Stop {} picked: drag it along the streets to move it; right-click or Delete removes it.", i + 1)
+                {
+                    let num = w.transit.routes.get(edit.route).map_or_else(|| format!("{}", i + 1), |r| crate::ui::lines::map_numbers::bus_stop_label(r, i));
+                    format!("Stop {num} picked: drag it along the streets to move it; right-click or Delete removes it.")
+                }
             }
             EditOp::Share { from, at } => match w.share_bus_stop(edit.route, from, at) {
                 Ok(i) => {
