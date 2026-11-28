@@ -29,6 +29,12 @@ pub const AFFORDABLE_SHARE: f32 = 0.35;
 /// Rent over this share of income is stress: they move somewhere cheaper,
 /// or leave once the money is gone.
 pub const RENT_STRESS_SHARE: f32 = 0.5;
+/// [r19-housing] A household this deep in debt a head, with the rent not
+/// to blame (`RENT_STRESS_SHARE`), takes a cheaper home when one is free.
+pub const DEBT_MOVE_PER_HEAD: f32 = 80.0;
+/// [r19-housing] This deep a head, with nowhere cheaper, they give up on
+/// the town (family elsewhere takes them in) instead of sinking for ever.
+pub const DEBT_LEAVE_PER_HEAD: f32 = 250.0;
 
 /// Cover charge at a venue's door.
 pub(super) const VENUE_COVER: f32 = 15.0;

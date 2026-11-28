@@ -81,6 +81,13 @@ pub const FORECLOSE_OCCUPANCY: f32 = 0.35;
 pub const FORECLOSE_DAYS: u8 = 5;
 /// What a foreclosed building sells for, against its price.
 pub const FORECLOSE_DISCOUNT: f64 = 0.6;
+/// [r19-housing] Foreclosures a day in a housing crisis
+/// (`World::cheap_homes_crisis`; 2 otherwise).
+pub const FORECLOSE_PER_DAY_CRISIS: u32 = 6;
+/// [r19-housing] A housing crisis: over this many people on the street ...
+pub const HOUSING_CRISIS_MIN: usize = 20;
+/// ... and over this share of the town.
+pub const HOUSING_CRISIS_SHARE: f32 = 0.02;
 
 /// Most properties merged into one building (the primary lot included).
 pub const MAX_MERGED_LOTS: usize = 4;

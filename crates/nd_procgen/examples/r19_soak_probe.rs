@@ -167,7 +167,10 @@ fn main() {
     let end = start + days * 1440;
     println!("start: day {} {} tick {start} pop {} treasury {:.0} buildings {} cars {}", w.clock.day() + 1, w.clock.format_hhmm(), w.citizens.len(), w.economy.treasury, w.buildings.len(), w.traffic.cars.len());
     let mut hours = std::fs::File::create(format!("{out}/hours.csv")).unwrap();
-    writeln!(hours, "day,hour,tick,pop,households,buildings,treasury,cars,stuck2h,stuck6h,unhoused,homeless,hungry,tick_mean_ms,tick_max_ms,ws_mb,peak_ws_mb,commit_mb,ships,boats_n,freight_queue,inbound_unanswered,cleanups,airlifts,events,nan_citizens,nan_cars,nan_households,neg_households,wall_s").unwrap();
+    writeln!(hours, "day,hour,tick,pop,households,buildings,treasury,cars,stuck2h,stuck6h,unhoused,homeless,hungry,tick_mean_ms,tick_max_ms,ws_mb,peak_ws_mb,commit_mb,ships,boats_n,freight_queue,inbound_unanswered,cleanups,airlifts,events,nan_citizens,nan_cars,nan_households,neg_households,wall_s,dem0,dem1,dem2,dem3,dem4,dem5,unemployed,homes_free,jobs_free,waiting_imm,emigrated_total,businesses,closed_total,deals_today,sites,bus_riders_today,bus_waiting,tax_today,rent_stressed,ooc_calls,ooc_fees,mutual_aid,unreachable,waiting_amb,in_hospital,ambulances,queued_med,unanswered").unwrap();
+    // [r19-audit] the ledger of every day (rows and itemised lines), written at 01:00.
+    let mut daily = std::fs::File::create(format!("{out}/daily.csv")).unwrap();
+    writeln!(daily, "day,flow,item,amount,count").unwrap();
     let mut fields = std::fs::File::create(format!("{out}/fields.csv")).unwrap();
     writeln!(fields, "day,hour,field,bytes,nan_inf").unwrap();
     let mut still: HashMap<CarId, (nd_sim::Vec2, u64)> = HashMap::new();
@@ -230,7 +233,7 @@ fn main() {
             let (ws, peak, commit) = process_memory_mb();
             let e = &w.economy;
             let mean = sum_ms / n_ticks.max(1) as f64;
-            writeln!(
+            write!(
                 hours,
                 "{},{},{},{},{},{},{:.0},{},{},{},{},{},{},{:.2},{:.1},{:.0},{:.0},{:.0},{},{},{},{},{},{},{},{},{},{},{},{:.0}",
                 w.clock.day() + 1,
@@ -265,6 +268,39 @@ fn main() {
                 t0.elapsed().as_secs_f64()
             )
             .unwrap();
+            write!(
+                hours,
+                ",{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{},{},{},{},{},{},{},{},{},{},{},{:.0},{}",
+                e.demand[0], e.demand[1], e.demand[2], e.demand[3], e.demand[4], e.demand[5],
+                e.unemployed, e.homes_free, e.jobs_free, e.waiting_immigrants, e.emigrated_total,
+                e.market.businesses, e.market.closed_total, e.market.deals_today, e.sites,
+                e.transit.riders_today, e.transit.waiting, e.tax_today, e.rent_stressed_households
+            )
+            .unwrap();
+            let st = &w.services.stats;
+            writeln!(
+                hours,
+                ",{},{:.0},{},{},{},{},{},{},{}",
+                st.out_of_town_calls_today, st.out_of_town_fees_today, st.mutual_aid_today, st.unreachable_today,
+                st.waiting_for_ambulance, st.in_hospital,
+                w.services.units.values().filter(|u| u.kind == nd_sim::services::UnitKind::Ambulance).count(),
+                st.queued[2], st.unanswered_today
+            )
+            .unwrap();
+            if tick % 1440 == 60 {
+                let d = w.clock.day(); // the day just ended is `d` (1-based)
+                for (i, f) in nd_sim::economy::Flow::ALL.iter().enumerate() {
+                    let a = e.ledger.yesterday[i];
+                    if a != 0.0 {
+                        writeln!(daily, "{d},{f:?},ROW,{a:.0},").unwrap();
+                    }
+                }
+                for it in &e.ledger.items_yesterday {
+                    let name = format!("{:?}", it.item).replace(',', ";");
+                    writeln!(daily, "{d},{:?},{name},{:.0},{}", it.flow, it.amount, it.count).unwrap();
+                }
+                daily.flush().unwrap();
+            }
             hours.flush().unwrap();
             if w.clock.hour() % 6 == 0 {
                 println!(

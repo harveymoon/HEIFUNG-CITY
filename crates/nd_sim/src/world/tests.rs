@@ -1,7 +1,7 @@
 //! World-level tests: cities built by hand, run for a while and checked.
 
 use super::*;
-use super::trips::VENUE_COVER;
+use super::trips::{DEBT_LEAVE_PER_HEAD, DEBT_MOVE_PER_HEAD, VENUE_COVER};
 use crate::market::Resource;
 use crate::mind::IdleMind;
 
@@ -2330,6 +2330,87 @@ fn low_income_demand_builds_low_tier_homes() {
     let low = picks(&mut w);
     assert!(low > 120, "low-income demand pulls dear land down to cheap housing ({low}/200)");
     assert_eq!(w.residential_tier(Tier::Low), Tier::Low);
+}
+
+#[test]
+fn a_housing_crisis_builds_cheap_homes_whatever_the_land_or_the_look() {
+    // [r19-housing] AUD-4: people on the street while every free home is dear.
+    let (mut w, _) = family_street();
+    assert!(!w.cheap_homes_crisis());
+    assert!((0..50).all(|_| w.residential_tier(Tier::High) == Tier::High), "no crisis, no demand: the land's tier");
+    let suburb = crate::districts::Look::Suburban;
+    assert_eq!(w.look_tier(suburb, LandUse::Residential, Tier::Low), Tier::Mid, "suburbs are never slums ... ");
+    // Everyone in town on the street (well over 2% and 20 people).
+    let hids: Vec<_> = w.households.keys().collect();
+    let pop = w.citizens.len();
+    for (i, h) in hids.iter().enumerate() {
+        w.society.homeless.since.push((*h, i as u64));
+    }
+    if w.homeless_people() <= crate::estate::HOUSING_CRISIS_MIN {
+        // A small street: count the same households again to pass the floor.
+        let extra: Vec<_> = (0..(crate::estate::HOUSING_CRISIS_MIN / pop.max(1) + 1)).flat_map(|_| hids.clone()).map(|h| (h, 0)).collect();
+        w.society.homeless.since.extend(extra);
+    }
+    assert!(w.cheap_homes_crisis(), "{} homeless of {pop}", w.homeless_people());
+    assert!((0..50).all(|_| w.residential_tier(Tier::High) == Tier::Low), "every new site cheap");
+    assert_eq!(w.look_tier(suburb, LandUse::Residential, Tier::Low), Tier::Low, "... but starter homes in a crisis");
+    assert_eq!(w.look_tier(suburb, LandUse::Commercial, Tier::Low), Tier::Mid, "shops keep the look's tier");
+    assert_eq!(w.look_tier(crate::districts::Look::Kowloon, LandUse::Residential, Tier::High), Tier::Mid, "a cheap look still lowers it");
+}
+
+#[test]
+fn households_that_cannot_make_ends_meet_move_cheaper_or_leave() {
+    // [r19-housing] AUD-3: in debt with the rent under half the income, the
+    // rent-stress path never fired and the debt only deepened.
+    let (mut w, _) = family_street();
+    let homes: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Residential).map(|(id, _)| id).collect();
+    let hid = w.households.keys().next().unwrap();
+    let home = w.households[hid].home.unwrap();
+    let cheap = *homes.iter().find(|&&h| h != home).unwrap();
+    for &m in &w.households[hid].members.clone() {
+        let c = &mut w.citizens[m];
+        c.income = if c.stage() == crate::citizens::LifeStage::Adult { 50.0 } else { 0.0 };
+    }
+    let income = w.household_income(hid);
+    let heads = w.households[hid].members.len() as f32;
+    for &h in &homes {
+        w.buildings[h].rent = income * 0.3;
+    }
+    w.buildings[cheap].rent = income * 0.1;
+    w.buildings[cheap].homes = w.buildings[cheap].households.len() as u16 + 2;
+    w.households[hid].moved_day = u64::MAX;
+    // A little short: nothing happens.
+    w.households[hid].money = -10.0;
+    w.daily_household(hid);
+    assert_eq!(w.households[hid].home, Some(home), "a small debt is ridden out");
+    // Deep in debt: somewhere cheaper.
+    w.households[hid].money = -(DEBT_MOVE_PER_HEAD + 400.0) * heads;
+    w.households[hid].moved_day = u64::MAX;
+    w.daily_household(hid);
+    assert_eq!(w.households[hid].home, Some(cheap), "moved somewhere cheaper");
+    let m = w.households[hid].members[0];
+    assert!(w.citizens[m].memories.iter().any(|x| x.text.contains("make ends meet")));
+    // Nowhere cheaper and deeper still: family out of town.
+    for &h in &homes {
+        w.buildings[h].rent = income * 0.3;
+    }
+    w.buildings[cheap].rent = income * 0.05;
+    w.households[hid].money = -(DEBT_LEAVE_PER_HEAD + 400.0) * heads;
+    w.households[hid].moved_day = u64::MAX;
+    w.daily_household(hid);
+    assert!(!w.households.contains_key(hid), "left town");
+}
+
+#[test]
+fn retirees_draw_the_new_pension() {
+    // [r19-housing] A retiree from an older save on the old $45.
+    let (mut w, _) = family_street();
+    let cid = w.citizens.keys().next().unwrap();
+    w.citizens[cid].age = 80;
+    w.citizens[cid].work = None;
+    w.citizens[cid].income = 45.0;
+    w.daily_citizen(cid);
+    assert_eq!(w.citizens[cid].income, crate::citizens::PENSION);
 }
 
 

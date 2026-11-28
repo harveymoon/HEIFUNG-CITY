@@ -147,7 +147,7 @@ impl World {
             }
         }
         if let Some(l) = self.buildings[bid].look {
-            tier = l.tier(tier);
+            tier = self.look_tier(l, lu, tier);
         }
         let floors = self.pick_floors(lot, lu, tier).max(want.min(ASSEMBLY_MIN_FLOORS + 2)).clamp(ASSEMBLY_MIN_FLOORS, cap.max(ASSEMBLY_MIN_FLOORS));
         // The sum must pay: every plot at its price against the new block
@@ -206,6 +206,15 @@ impl World {
         self.economy.housing_demand_by_tier[Tier::Low.index()] > 2.0 || self.homeless_people() > 20
     }
 
+    /// [r19-housing] A housing crisis: more than 2% of the town (and over
+    /// 20 people) on the street. They stay there because nothing free is
+    /// cheap enough (the daily search houses anyone who can pay), so new
+    /// homes are built cheap until the camps empty (AUD-4).
+    pub fn cheap_homes_crisis(&self) -> bool {
+        let homeless = self.homeless_people();
+        homeless > HOUSING_CRISIS_MIN && homeless as f32 > self.citizens.len() as f32 * HOUSING_CRISIS_SHARE
+    }
+
     /// [pt-growth] Owners can lose their buildings: a block of homes left
     /// mostly empty for `FORECLOSE_DAYS` (the rents too dear for the street,
     /// the tenants gone elsewhere) while people in town wait for a home
@@ -217,6 +226,8 @@ impl World {
         let waiting = self.economy.waiting_immigrants > 0 || self.homeless_people() > 0;
         let ids: Vec<BuildingId> = self.buildings.keys().collect();
         let mut sold = 0;
+        // [r19-housing] In a housing crisis more empty dear blocks go a day.
+        let max_sold = if self.cheap_homes_crisis() { FORECLOSE_PER_DAY_CRISIS } else { 2 };
         for bid in ids {
             let b = &self.buildings[bid];
             if b.land_use != LandUse::Residential || b.homes < 4 || !b.operating() || !b.is_grown() || b.plot.form.is_some_and(|f| f.owner_occupied()) {
@@ -226,7 +237,7 @@ impl World {
             let empty = full <= FORECLOSE_OCCUPANCY && b.tier > Tier::Low;
             let days = if empty { b.empty_days.saturating_add(1) } else { 0 };
             self.buildings[bid].empty_days = days;
-            if days < FORECLOSE_DAYS || !waiting || sold >= 2 || !self.buyable(bid) {
+            if days < FORECLOSE_DAYS || !waiting || sold >= max_sold || !self.buyable(bid) {
                 continue;
             }
             let developers = self.buildings[bid].plot.owner.and_then(|o| self.estate.owners.get(o)).is_some_and(|o| o.kind.builds());
@@ -282,7 +293,7 @@ impl World {
             }
         }
         if let Some(l) = self.buildings[bid].look {
-            tier = l.tier(tier);
+            tier = self.look_tier(l, lu, tier);
         }
         // [pt-growth] Built towards the land density a step at a time: up
         // to three times as tall (and two floors) as what stood, never past
