@@ -108,6 +108,8 @@ fn society_key(w: &World) -> u64 {
         }
     }
     w.landscape.is_flat().hash(&mut h);
+    // [r19-feat3] Piles keep clear of the racks, which move hourly.
+    w.vehicles.bikes.refreshed.hash(&mut h);
     h.finish()
 }
 
@@ -132,6 +134,16 @@ pub(super) fn society_items(w: &World) -> Vec<(ChunkKey, u64, Piece)> {
         let key = piece_key(("rv", [r.pos.x, r.pos.y, r.heading].map(f32::to_bits), r.camper, r.seed, r.abandoned.is_some()));
         items.push((cell_of(r.pos), key, Piece::Rv { pos: r.pos, heading: r.heading, camper: r.camper, seed: r.seed, abandoned: r.abandoned.is_some() }));
     }
+    // [r19-feat3] (QA3-5) Each building's pavement racks, so its bins and
+    // bags go where no bikes are locked (the dumpster stood in the shop's
+    // loops at Midnight Ramen: both a third of the front along).
+    let mut racks_of: HashMap<BuildingId, Vec<(SVec2, SVec2, f32)>> = HashMap::new();
+    for r in w.vehicles.bikes.racks.values() {
+        if let (Some(b), true) = (r.building, r.kind.on_pavement() || r.kind == nd_sim::bike_parking::RackKind::Metro) {
+            let half = (r.per_row().min(r.capacity.max(1)) as f32 - 1.0).max(0.0) * 0.5 * nd_sim::bike_parking::SLOT + 0.4;
+            racks_of.entry(b).or_default().push((r.pos - r.along * half, r.pos + r.along * half, 0.0));
+        }
+    }
     for (id, bin) in &s.trash.bins {
         let step = overflow_step(bin.overflow());
         if step == 0 {
@@ -144,7 +156,13 @@ pub(super) fn society_items(w: &World) -> Vec<(ChunkKey, u64, Piece)> {
         // On the pavement, off to one side of the door, the bins against
         // the lot's front line ([r14-photofix] they stood 0.65 m out, the
         // bags and litter to 2.4 m: across the footway, `trash_pile`).
-        let p = lot.entrance() + along * (len * 0.28).min(5.0) + lot.front_dir.normalize_or_zero() * 0.95;
+        let base = lot.entrance() + lot.front_dir.normalize_or_zero() * 0.95;
+        let off = (len * 0.28).min(5.0);
+        // [r19-feat3] The first spot along the front 2.6 m from its racks
+        // (bags reach 2.4 m out, bikes 1.8 m long), else the usual one.
+        let racks = racks_of.get(id).map(Vec::as_slice).unwrap_or(&[]);
+        let clear = |q: SVec2| racks.iter().all(|&(a, b, _)| nd_sim::roads::project_on_segment(q, a, b).1.distance(q) > 2.6);
+        let p = [off, -off, len * 0.5 - 1.0, -(len * 0.5 - 1.0)].into_iter().map(|o| base + along * o).find(|q| clear(*q)).unwrap_or(base + along * off);
         let dumpster = b.homes == 0 || b.business.is_some();
         let seed = w.config.seed ^ (lot.center.x.to_bits() as u64).wrapping_mul(31) ^ lot.center.y.to_bits() as u64;
         let key = piece_key(("pile", [p.x, p.y, along.x, along.y, lot.front_dir.x, lot.front_dir.y].map(f32::to_bits), step, dumpster, seed));

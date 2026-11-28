@@ -115,7 +115,7 @@ fn rack_slot_ground(w: &nd_sim::World, p: SVec2, y: f32) -> f32 {
 pub(super) fn rack_shifts(bp: &nd_sim::bike_parking::BikeParking) -> HashMap<u64, SVec2> {
     let mut out = HashMap::new();
     // Placed racks by 16 m cell, for the neighbours.
-    let mut grid: HashMap<(i32, i32), Vec<(u64, Vec<SVec2>)>> = HashMap::new();
+    let mut grid: HashMap<(i32, i32), Vec<(SVec2, Vec<SVec2>)>> = HashMap::new();
     let cell = |p: SVec2| ((p.x / 16.0).floor() as i32, (p.y / 16.0).floor() as i32);
     let slots = |r: &BikeRack, shift: SVec2| -> Vec<SVec2> { (0..r.capacity.min(MAX_DRAWN)).map(|i| r.slot(i) + shift).collect() };
     for (k, r) in &bp.racks {
@@ -124,7 +124,12 @@ pub(super) fn rack_shifts(bp: &nd_sim::bike_parking::BikeParking) -> HashMap<u64
         }
         let clash = |ps: &[SVec2]| {
             let (cx, cy) = cell(r.pos);
-            (cx - 2..=cx + 2).any(|x| (cy - 2..=cy + 2).any(|y| grid.get(&(x, y)).is_some_and(|v| v.iter().any(|(_, qs)| ps.iter().any(|p| qs.iter().any(|q| p.distance_squared(*q) < 0.7 * 0.7))))))
+            // Side by side in one line a place apart is fine; across each
+            // other (a corner's loops on a shop's) a bike's length.
+            (cx - 2..=cx + 2).any(|x| (cy - 2..=cy + 2).any(|y| grid.get(&(x, y)).is_some_and(|v| v.iter().any(|(along, qs)| {
+                let near = if along.dot(r.along).abs() > 0.9 { 0.7f32 } else { 1.6 };
+                ps.iter().any(|p| qs.iter().any(|q| p.distance_squared(*q) < near * near))
+            }))))
         };
         let len = r.per_row().min(r.capacity.max(1)) as f32 * SLOT + 0.4;
         let mut shift = SVec2::ZERO;
@@ -143,7 +148,7 @@ pub(super) fn rack_shifts(bp: &nd_sim::bike_parking::BikeParking) -> HashMap<u64
         if shift != SVec2::ZERO {
             out.insert(*k, shift);
         }
-        grid.entry(cell(r.pos)).or_default().push((*k, ps));
+        grid.entry(cell(r.pos)).or_default().push((r.along, ps));
     }
     out
 }
@@ -317,6 +322,11 @@ mod tests {
         let a: Vec<SVec2> = (0..6).map(|i| bp.racks[&1].slot(i)).collect();
         let b: Vec<SVec2> = (0..6).map(|i| bp.racks[&2].slot(i) + d).collect();
         assert!(a.iter().all(|p| b.iter().all(|q| p.distance(*q) >= 0.7)), "bikes still overlap");
+        // Across each other (a corner's loops over a shop's): slid too.
+        let mut bp2 = BikeParking::default();
+        bp2.racks.insert(1, rack(SVec2::new(10.0, 5.0)));
+        bp2.racks.insert(2, BikeRack { along: SVec2::Y, ..rack(SVec2::new(10.5, 5.8)) });
+        assert!(rack_shifts(&bp2).contains_key(&2));
         // Bikes in one rack stand a place apart.
         assert!(a.windows(2).all(|w| (w[0].distance(w[1]) - SLOT).abs() < 1e-4));
     }
