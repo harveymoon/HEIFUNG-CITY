@@ -529,6 +529,11 @@ struct State {
     /// [r19-buildsearch] What is typed in the search box: while it holds a
     /// word the grid shows the matches from every section.
     query: String,
+    /// [r19-feat3] The highlighted match (an index into the matches), moved
+    /// with the arrow keys, picked with Enter; and the query it is for (a
+    /// new query highlights the best match again).
+    sel: usize,
+    sel_query: String,
 }
 
 fn state_id() -> egui::Id {
@@ -683,10 +688,25 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: Rect) {
             let (esc, focus_key) = search_keys(ui.ctx());
             let focus_key = focus_key && !ui.ctx().text_edit_focused();
             let mut pick_top = false;
+            // [r19-feat3] Up and Down move the highlight through the
+            // matches while the box has focus (taken before the field
+            // sees them, so the cursor stays put); Enter picks it.
+            let focused = ui.ctx().memory(|m| m.has_focus(search_id()));
+            let mut delta = 0;
+            if focused && !st.query.trim().is_empty() {
+                ui.ctx().input_mut(|i| {
+                    if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
+                        delta += 1;
+                    }
+                    if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                        delta -= 1;
+                    }
+                });
+            }
             ui.horizontal(|ui| {
-                let field = egui::TextEdit::singleline(&mut st.query).id(search_id()).hint_text("Search everything: a name, a kind or a use (Ctrl+F or /)").desired_width((ui.available_width() - 40.0).clamp(160.0, 520.0));
+                let field = egui::TextEdit::singleline(&mut st.query).id(search_id()).hint_text("Search everything: a name, a kind or a use (Ctrl+F or /; arrows and Enter pick)").desired_width((ui.available_width() - 40.0).clamp(160.0, 520.0));
                 let r = ui.add(field);
-                // Enter picks the best match, as a click on it would.
+                // Enter picks the highlighted match, as a click on it would.
                 if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     pick_top = true;
                 }
@@ -705,9 +725,18 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: Rect) {
             if p.flags.search_esc && !st.query.trim().is_empty() {
                 st.query.clear();
             }
+            let hits = super::build_search::search(&st.query);
+            if st.sel_query != st.query {
+                st.sel_query = st.query.clone();
+                st.sel = super::build_search::first_free(&hits, |i| item_free(p, i));
+            }
+            if delta != 0 {
+                st.sel = super::build_search::step_sel(&hits, st.sel, delta, |i| item_free(p, i));
+            }
+            let scroll_to_sel = delta != 0;
             if pick_top {
-                if let Some(top) = super::build_search::search(&st.query).into_iter().find(|h| item_free(p, h.item)) {
-                    activate(top.item, p.tools);
+                if let Some(item) = super::build_search::pick(&hits, st.sel, |i| item_free(p, i)) {
+                    activate(item, p.tools);
                 }
             }
             ui.add_space(4.0);
@@ -744,7 +773,7 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: Rect) {
                 });
             };
             column(ui, tree_r, "build_tree", &mut |ui| tree(ui, &mut st));
-            column(ui, grid_r, "build_grid", &mut |ui| hovered = if st.query.trim().is_empty() { grid(ui, p, &st) } else { results(ui, p, &st.query) });
+            column(ui, grid_r, "build_grid", &mut |ui| hovered = if st.query.trim().is_empty() { grid(ui, p, &st) } else { results(ui, p, &hits, st.sel, scroll_to_sel) });
             column(ui, info_r, "build_info", &mut |ui| {
                 // Sliders fit the column (their label beside them).
                 ui.spacing_mut().slider_width = (info_r.width() - 150.0).clamp(80.0, 260.0);
@@ -907,16 +936,17 @@ fn item_free(p: &UiCtx, item: Item) -> bool {
 
 /// [r19-buildsearch] The search's matches from every section, best first,
 /// as the same tiles with their section as a tag. Returns the hovered item.
-fn results(ui: &mut egui::Ui, p: &mut UiCtx, query: &str) -> Option<Item> {
-    let hits = super::build_search::search(query);
+/// [r19-feat3] `sel` is the highlighted match (arrow keys), outlined, what
+/// Enter picks; `scroll` brings it into view.
+fn results(ui: &mut egui::Ui, p: &mut UiCtx, hits: &[super::build_search::Hit], sel: usize, scroll: bool) -> Option<Item> {
     if hits.is_empty() {
         section(ui, "NO MATCHES");
         hint(ui, "Nothing to build goes by that name. Try a kind or a use: power, bus, school, park, ferry.");
         return None;
     }
-    let top = hits.iter().find(|h| item_free(p, h.item)).map(|h| h.item);
+    let top = super::build_search::pick(hits, sel, |i| item_free(p, i));
     let head = match top {
-        Some(t) => format!("{} MATCH{} · ENTER PICKS {}", hits.len(), if hits.len() == 1 { "" } else { "ES" }, t.label().to_uppercase()),
+        Some(t) => format!("{} MATCH{} · ENTER PICKS {}", hits.len(), if hits.len() == 1 { "" } else { "ES" }, t.label().to_uppercase()) + " (UP/DOWN MOVES)",
         None => format!("{} MATCHES", hits.len()),
     };
     section(ui, &head);
@@ -925,13 +955,23 @@ fn results(ui: &mut egui::Ui, p: &mut UiCtx, query: &str) -> Option<Item> {
     let mut picked = None;
     let gap = 6.0;
     let per_row = (((ui.available_width() + gap) / (TILE.x + gap)).floor() as usize).max(1);
+    let mut index = 0usize;
     for row in hits.chunks(per_row) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
             for h in row {
+                let idx = index;
+                index += 1;
                 let on = current.is_some_and(|c| c.same(h.item));
                 let taken = taken_by(p, h.item);
                 let resp = ui.add_enabled_ui(taken.is_none(), |ui| tile(ui, p, h.item, on, Some(h.cat.label()))).inner;
+                if idx == sel && taken.is_none() {
+                    // The highlighted match: a bright ring Enter picks.
+                    ui.painter().rect_stroke(resp.rect.expand(2.0), 5.0, egui::Stroke::new(2.5, Color32::from_rgb(90, 230, 255)), egui::StrokeKind::Outside);
+                    if scroll {
+                        resp.scroll_to_me(None);
+                    }
+                }
                 let resp = match &taken {
                     Some(name) => resp.on_disabled_hover_text(format!("One per city: {name} is already built.")),
                     None => resp.on_hover_text(format!("{} > {}", h.cat.label(), h.group)),
