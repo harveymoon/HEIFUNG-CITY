@@ -351,22 +351,50 @@ pub(crate) fn container_core(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, u: f
         if y0 > 0.05 {
             m.quad_facing([at(-rl, y0, -rw), at(-rl, y0, rw), at(rl, y0, rw), at(rl, y0, -rw)], Vec3::NEG_Y, rgba(mul(frame_col, 0.5)));
         }
+        // [r19-flagsR] (Harvey's flag FL20: a real box close up had bits
+        // standing off it) A real box's corner posts are solid steel posts
+        // at its four corners, and the slits between the sheet and the
+        // rails standing proud of it are closed, so nothing floats free of
+        // the box seen close and at a slant. Generic yard boxes keep their
+        // flat posts (their budget is `CONTAINER_TRIS`).
+        let solid = life.is_some();
+        if solid {
+            let ya = f.yaw() + yaw;
+            let p = 0.22;
+            for side in [-1.0f32, 1.0] {
+                for end in [-1.0f32, 1.0] {
+                    m.boxed_open(at(end * (hl + post_out - p * 0.5), (y0 + top) * 0.5, side * (hw + post_out - p * 0.5)), Vec3::new(p, h, p), ya, rgba(frame_col));
+                }
+            }
+            for (y, n, col) in [(wall_b, Vec3::NEG_Y, mul(frame_col, 0.6)), (wall_a, Vec3::Y, mul(frame_col, 0.8))] {
+                for side in [-1.0f32, 1.0] {
+                    m.quad_facing([at(-hl, y, side * hw), at(hl, y, side * hw), at(hl, y, side * rw), at(-hl, y, side * rw)], n, rgba(col));
+                    m.quad_facing([at(side * hl, y, -hw), at(side * hl, y, hw), at(side * rl, y, hw), at(side * rl, y, -hw)], n, rgba(col));
+                }
+            }
+        }
         // Corner posts on the long sides, with a casting at the top of each.
         for side in [-1.0f32, 1.0] {
             for end in [-1.0f32, 1.0] {
-                m.decal(at(end * (hl - 0.09), (y0 + top) * 0.5, side * (hw + post_out)), long, Vec3::Y, 0.18, h, across * side, rgba(frame_col));
+                if !solid {
+                    m.decal(at(end * (hl - 0.09), (y0 + top) * 0.5, side * (hw + post_out)), long, Vec3::Y, 0.18, h, across * side, rgba(frame_col));
+                }
                 m.decal(at(end * (hl - 0.09), top - 0.09, side * (hw + post_out + 0.006)), long, Vec3::Y, 0.2, 0.18, across * side, rgba(mul(frame_col, 0.75)));
             }
         }
         // Front end: two posts framing the recessed wall.
         for side in [-1.0f32, 1.0] {
-            m.decal(at(-door * (hl + post_out), (y0 + top) * 0.5, side * (hw - 0.09)), across, Vec3::Y, 0.18, h, long * -door, rgba(frame_col));
+            if !solid {
+                m.decal(at(-door * (hl + post_out), (y0 + top) * 0.5, side * (hw - 0.09)), across, Vec3::Y, 0.18, h, long * -door, rgba(frame_col));
+            }
         }
         // Door end: hinge posts at the outer edges, four locking bars, the
         // seam between the leaves.
         let dx = door * (hl + post_out);
         for side in [-1.0f32, 1.0] {
-            m.decal(at(dx, (y0 + top) * 0.5, side * (hw - 0.11)), across, Vec3::Y, 0.22, h, long * door, rgba(mul(frame_col, 0.8)));
+            if !solid {
+                m.decal(at(dx, (y0 + top) * 0.5, side * (hw - 0.11)), across, Vec3::Y, 0.22, h, long * door, rgba(mul(frame_col, 0.8)));
+            }
             for k in [0.3f32, 0.72] {
                 m.decal(at(door * (hl + 0.03), wall_mid, side * hw * k), across, Vec3::Y, 0.05, wall_h + 0.1, long * door, rgba(mix(mul(paint, 0.6), pal.steel, 0.25)));
             }
