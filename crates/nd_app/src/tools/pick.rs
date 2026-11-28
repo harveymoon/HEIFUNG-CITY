@@ -563,7 +563,7 @@ mod park_pick_tests {
     /// no building of its own too (backland behind the street plot).
     #[test]
     fn a_click_anywhere_on_a_park_picks_it() {
-        let mut cfg = WorldConfig::test_town();
+        let mut cfg = WorldConfig { landscape: nd_sim::LandscapeParams::flat(), ..WorldConfig::default() };
         cfg.emergencies = false;
         cfg.social = false;
         let mut w = World::new(cfg);
@@ -583,10 +583,7 @@ mod park_pick_tests {
         sim.world.replace(w);
         let w = &sim.world;
         let at = w.lots[back].center;
-        match pick(&sim, at, Depth::Ground) {
-            Selection::Building(b) => assert_eq!(w.buildings[b].land_use, LandUse::Park, "the park"),
-            other => panic!("a click on the park picked {other:?}"),
-        }
+        assert!(matches!(pick(&sim, at, Depth::Ground), Selection::Building(b) if w.buildings[b].land_use == LandUse::Park), "a click on the park's plot without a building picks the park");
         // And every plot of it.
         for l in &lots {
             let c = w.lots[*l].center;
