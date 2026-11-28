@@ -166,7 +166,7 @@ fn signed_bar(ui: &mut egui::Ui, label: &str, value: f32, scale: f32, col: Color
         let len = (value.abs() / scale * half).max(if value == 0.0 { 0.0 } else { 1.0 }).min(half);
         let (x0, x1) = if value >= 0.0 { (mid, mid + len) } else { (mid - len, mid) };
         painter.rect_filled(egui::Rect::from_min_max(egui::pos2(x0, rect.top() + 2.0), egui::pos2(x1, rect.bottom() - 2.0)), 1.0, col);
-        ui.label(warn_if(value < 0.0, format!("{value:+.0}")));
+        ui.label(warn_if(value < 0.0, fmt::signed_dollars(value as f64)));
     });
 }
 
@@ -354,7 +354,7 @@ fn item_table(ui: &mut egui::Ui, w: &World, f: Flow, lines: &[&ItemEntry], rest:
             }
             ui.label(egui::RichText::new(what).small().weak());
             ui.label(egui::RichText::new(if e.count > 1 { format!("×{}", e.count) } else { String::new() }).small().weak());
-            ui.label(warn_if(e.amount < 0.0, format!("{:+.0}", e.amount)).small());
+            ui.label(warn_if(e.amount < 0.0, fmt::signed_dollars(e.amount as f64)).small());
             share_bar(ui, e.amount, scale, flow_color(f));
         },
         |ui| {
@@ -362,7 +362,7 @@ fn item_table(ui: &mut egui::Ui, w: &World, f: Flow, lines: &[&ItemEntry], rest:
                 ui.label(egui::RichText::new("not itemised").small().italics());
                 ui.label(egui::RichText::new("postings that named no item").small().weak());
                 ui.label("");
-                ui.label(warn_if(rest < 0.0, format!("{rest:+.0}")).small());
+                ui.label(warn_if(rest < 0.0, fmt::signed_dollars(rest as f64)).small());
                 share_bar(ui, rest, scale, Color32::from_gray(120));
                 ui.end_row();
             }
