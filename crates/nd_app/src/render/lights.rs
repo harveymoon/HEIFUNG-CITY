@@ -325,9 +325,17 @@ pub(super) fn update_window_lights(
     let first = last.is_none() || sim.full_rebuild || jumped;
     *last = Some(key);
     let n = (LIGHT_TEX * LIGHT_TEX) as usize;
-    // awake at home, asleep at home, staff in
-    let mut counts: Vec<[u16; 3]> = vec![[0; 3]; n];
+    // awake at home, asleep at home, staff in, [r20-scene] residents out
+    let mut counts: Vec<[u16; 4]> = vec![[0; 4]; n];
     for c in w.citizens.values() {
+        if let Some(h) = c.home {
+            if c.inside != Some(h) {
+                if let Some(slot) = slot_of(h) {
+                    let e = &mut counts[slot as usize][3];
+                    *e = e.saturating_add(1);
+                }
+            }
+        }
         let Some(b) = c.inside else { continue };
         let Some(slot) = slot_of(b) else { continue };
         let k = if c.home == Some(b) {
@@ -350,12 +358,13 @@ pub(super) fn update_window_lights(
         if !first && (step + bh) % STAGGER != 0 {
             continue;
         }
-        let [awake, asleep, staff] = counts[slot as usize];
+        let [awake, asleep, staff, away] = counts[slot as usize];
         let o = Occupancy {
             homes: b.homes,
             jobs: b.jobs,
             awake_home: awake,
             asleep_home: asleep,
+            away_home: away,
             staff_in: staff,
             visitors: b.visitors,
             open: b.opening_hours().contains(hour as u8),

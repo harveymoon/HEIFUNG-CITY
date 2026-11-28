@@ -250,10 +250,14 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: TreeKind, h: f32, canopy: f
                 let m = g.part(Foliage);
                 // The underside, in the tier's shade: from the trunk out to
                 // the skirt, facing down and out.
-                bands(m, &[under, skirt.clone()], |r| (r * 0.35 - Vec3::Y).normalize_or(Vec3::NEG_Y), rgba(mul(leaf, 0.6)));
+                let shade = rgba(mul(leaf, 0.6));
+                bands(m, &[under, skirt.clone()], |r| (r * 0.35 - Vec3::Y).normalize_or(Vec3::NEG_Y), &[shade, shade]);
                 // The cone, lit as a cone (the tube strip's normals were
                 // flat out from the axis: every tier lit like a column).
-                bands(m, &[skirt, mid, tip], |r| (r * th + Vec3::Y * rr).normalize_or(Vec3::Y), leaf_k);
+                // The skirt's rim darker than the tier's top, so each tier reads
+                // against the one below it even from above.
+                let (rim, top) = (rgba(mul(leaf, 0.74)), rgba(mul(leaf, 1.08 - 0.15 * kf / tiers as f32)));
+                bands(m, &[skirt, mid, tip], |r| (r * th + Vec3::Y * rr).normalize_or(Vec3::Y), &[rim, leaf_k, top]);
             }
         }
         TreeKind::Palm => {
@@ -387,14 +391,16 @@ pub fn crown_normals(m: &mut crate::mesh::MeshData, from: usize, centre: Vec3, r
 
 /// [r20-scene] Bands between rings of equal length, no caps, each vertex's
 /// normal from its horizontal direction out from the rings' axis
-/// (`normal(radial)`), wound to face the way the normals do.
-fn bands(m: &mut MeshData, rings: &[Vec<Vec3>], normal: impl Fn(Vec3) -> Vec3, color: [f32; 4]) {
+/// (`normal(radial)`), each ring its colour (`colors`, the last repeated),
+/// wound to face the way the normals do.
+fn bands(m: &mut MeshData, rings: &[Vec<Vec3>], normal: impl Fn(Vec3) -> Vec3, colors: &[[f32; 4]]) {
     let n = rings.iter().map(|r| r.len()).min().unwrap_or(0);
     if rings.len() < 2 || n < 3 {
         return;
     }
     let base = m.positions.len() as u32;
-    for ring in rings {
+    for (ri, ring) in rings.iter().enumerate() {
+        let color = colors[ri.min(colors.len() - 1)];
         let c = ring[..n].iter().copied().sum::<Vec3>() / n as f32;
         for i in 0..n {
             let radial = Vec3::new(ring[i].x - c.x, 0.0, ring[i].z - c.z).normalize_or(Vec3::X);

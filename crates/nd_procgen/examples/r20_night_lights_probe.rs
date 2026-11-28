@@ -25,7 +25,15 @@ fn main() {
 
 fn report(w: &World) {
     let hour = w.clock.day_fraction() * 24.0;
-    let mut counts: std::collections::HashMap<_, [u16; 3]> = Default::default();
+    let mut counts: std::collections::HashMap<_, [u16; 4]> = Default::default();
+    for c in w.citizens.values() {
+        if let Some(h) = c.home {
+            if c.inside != Some(h) {
+                let e = counts.entry(h).or_insert([0; 4]);
+                e[3] = e[3].saturating_add(1);
+            }
+        }
+    }
     let (mut aw, mut sl, mut out) = (0, 0, 0);
     let (mut nohome, mut outdoors, mut visiting) = (0, 0, 0);
     for c in w.citizens.values() {
@@ -53,14 +61,14 @@ fn report(w: &World) {
             visiting += 1;
             continue;
         };
-        let e = counts.entry(b).or_insert([0; 3]);
+        let e = counts.entry(b).or_insert([0; 4]);
         e[k] = e[k].saturating_add(1);
     }
     let (mut n, mut sum, mut wsum, mut wt, mut dark, mut homes_cap) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0, 0.0f32);
     let (mut rn, mut rsum) = (0.0f32, 0.0f32);
     for (id, b) in w.buildings.iter() {
-        let [awake, asleep, staff] = counts.get(&id).copied().unwrap_or([0; 3]);
-        let o = Occupancy { homes: b.homes, jobs: b.jobs, awake_home: awake, asleep_home: asleep, staff_in: staff, visitors: b.visitors, open: b.opening_hours().contains(hour as u8), hour, powered: b.powered };
+        let [awake, asleep, staff, away] = counts.get(&id).copied().unwrap_or([0; 4]);
+        let o = Occupancy { homes: b.homes, jobs: b.jobs, awake_home: awake, asleep_home: asleep, away_home: away, staff_in: staff, visitors: b.visitors, open: b.opening_hours().contains(hour as u8), hour, powered: b.powered };
         let s = if b.operating() { lit_share(&o) } else { 0.0 };
         let size = (b.homes as f32 + b.jobs as f32).max(1.0);
         n += 1.0;
