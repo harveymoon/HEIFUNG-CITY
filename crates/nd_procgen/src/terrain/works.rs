@@ -855,15 +855,20 @@ pub fn bench_verges(world: &World, g: &mut Geometry, concrete: [f32; 3]) {
         }
         for (e0, e1, r0, r1, out) in edges {
             // Not where the ground beyond is another bench's cut (its verge
-            // carries on), a lot's (its own floor and sides are drawn) or
-            // another way's.
+            // carries on) or another way's. (Another bench's band is not its
+            // way: the next piece round a bend reaches past this one's face,
+            // and its cut is checked.)
             let beyond = |p: Vec2| p + out * 0.1;
-            // (Another bench's band is not its way: the next piece round a
-            // bend reaches past this one's face, and its cut is checked.)
-            if [e0, e1].iter().any(|&p| benches.contains(beyond(p)) || cut_lot(world, probe, pits, &mut cut, beyond(p)) || on_other_way_but(roads, sid, &bench, beyond(p))) {
+            if [e0, e1].iter().any(|&p| benches.contains(beyond(p)) || on_other_way_but(roads, sid, &bench, beyond(p))) {
                 continue;
             }
-            let (m0, m1) = (probe.height(e0), probe.height(e1));
+            // The ground there: a cut-out lot's floor (a lot under a fill
+            // walls its back only up to the drawn ground, metres under the
+            // verge), else the drawn mesh.
+            let (m0, m1) = (
+                cut_lot(world, probe, pits, &mut cut, beyond(e0)).unwrap_or_else(|| probe.height(e0)),
+                cut_lot(world, probe, pits, &mut cut, beyond(e1)).unwrap_or_else(|| probe.height(e1)),
+            );
             if (m0 - r0).abs() <= 0.1 && (m1 - r1).abs() <= 0.1 {
                 continue;
             }
@@ -880,15 +885,20 @@ pub fn bench_verges(world: &World, g: &mut Geometry, concrete: [f32; 3]) {
     }
 }
 
-/// [r19-hillground] Is `p` on a lot cut out of the ground mesh (it draws its
-/// own floor and sides: `lot_ground::cut_lots`), or a strip mine's pit?
-/// `cut` remembers each lot's answer.
-fn cut_lot(world: &World, probe: &crate::lot_ground::TerrainProbe, pits: &[nd_sim::LotId], cut: &mut std::collections::HashMap<nd_sim::LotId, bool>, p: Vec2) -> bool {
-    let Some(id) = world.parcels.at(p).and_then(|i| world.parcels.parcels.get(i)).and_then(|q| q.lot) else { return false };
+/// [r19-hillground] The floor at `p` of the lot it is on when that lot is
+/// cut out of the ground mesh (it draws its own floor and sides:
+/// `lot_ground::cut_lots`); `None` off one (a strip mine's pit counts as on
+/// none: its hole is its own). `cut` remembers each lot's answer.
+fn cut_lot(world: &World, probe: &crate::lot_ground::TerrainProbe, pits: &[nd_sim::LotId], cut: &mut std::collections::HashMap<nd_sim::LotId, bool>, p: Vec2) -> Option<f32> {
+    let id = world.parcels.at(p).and_then(|i| world.parcels.parcels.get(i)).and_then(|q| q.lot)?;
     if world.lots.get(id).is_none_or(|l| !nd_sim::geom::point_in_polygon(p, &l.polygon)) {
-        return false;
+        return None;
     }
-    *cut.entry(id).or_insert_with(|| pits.contains(&id) || crate::lot_ground::lot_cut_with(world, probe, id))
+    if !*cut.entry(id).or_insert_with(|| !pits.contains(&id) && crate::lot_ground::lot_cut_with(world, probe, id)) {
+        return None;
+    }
+    let (pad, step) = crate::lot_ground::lot_floor(world, id)?;
+    Some(step.map_or(pad, |s| s.pad_at(p, pad)))
 }
 
 /// [sweep-visual] Does `p` stand on a way other than `sid` (its lanes, its
