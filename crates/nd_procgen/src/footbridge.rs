@@ -52,7 +52,7 @@ pub fn footbridges(world: &World, palette: &Palette) -> Geometry {
             let gz = ground(foot);
             match st.kind {
                 // [r5-stairs] Down and back in two flights round a landing.
-                StairKind::Switchback => switchback(&mut g, st, z, gz, fb.level, palette),
+                StairKind::Switchback => switchback(&mut g, st, z, gz, fb.level, palette, &|q: Vec2| world.surface_height_near(q, world.ground_height(q))),
                 // [r5-stairs] Round a column in a steel cage.
                 StairKind::Spiral => spiral(&mut g, st, z, gz, palette),
                 StairKind::Straight | StairKind::None => {
@@ -196,7 +196,7 @@ const STRINGER: f32 = 0.12;
 /// on steel posts, and the second flight back down the inner half to its
 /// foot beside the deck's end. `z` is the deck's height, `gz` the foot's
 /// ground, `level` the bridge's height above the street.
-fn switchback(g: &mut Geometry, st: &Stair, z: f32, gz: f32, level: f32, palette: &Palette) {
+fn switchback(g: &mut Geometry, st: &Stair, z: f32, gz: f32, level: f32, palette: &Palette, ground: &dyn Fn(Vec2) -> f32) {
     use nd_sim::walk::{SWITCHBACK_FLIGHT, SWITCHBACK_GAP, SWITCHBACK_LANDING};
     let p = &st.path;
     if p.len() < 7 {
@@ -231,13 +231,22 @@ fn switchback(g: &mut Geometry, st: &Stair, z: f32, gz: f32, level: f32, palette
         }
     }
     let (b0, b1) = (far - half * 0.9 - st.along * 0.25, far + half * 0.9 - st.along * 0.25);
+    // [r19-feat3] (W2) Each post down to the ground under it, on a
+    // concrete footing: on a hill the ground under the landing can lie
+    // metres below the stair's foot, and posts cut off at the foot's level
+    // left the landing hanging over the dip.
+    let foot_of = |q: Vec2| ground(q).min(zm - 0.6);
+    let footing = rgba(mul(palette.concrete(0), 0.72));
     for q in [b0, b1] {
-        g.part(Surface::Metal).boxed(v(q, (gz + zm - 0.35) * 0.5), Vec3::new(0.3, zm - 0.35 - gz, 0.3), yaw, steel);
+        let gq = foot_of(q);
+        g.part(Surface::Metal).boxed(v(q, (gq + zm - 0.35) * 0.5), Vec3::new(0.3, zm - 0.35 - gq, 0.3), yaw, steel);
+        g.part(Surface::Concrete).boxed(v(q, gq - 0.1), Vec3::new(0.6, 0.5, 0.6), yaw, footing);
     }
-    g.part(Surface::Metal).beam(v(b0, gz + 0.4), v(b1, zm - 0.6), 0.08, steel);
+    g.part(Surface::Metal).beam(v(b0, foot_of(b0) + 0.4), v(b1, zm - 0.6), 0.08, steel);
     // A post under the deck's end where the first flight leaves it.
     let col = p[0].0 + st.along * 0.6;
-    g.part(Surface::Concrete).boxed(v(col, (z - DECK_DEPTH + gz) * 0.5), Vec3::new(0.6, z - DECK_DEPTH - gz, 0.6), yaw, rgba(mul(palette.concrete(0), 0.72)));
+    let gc = ground(col).min(z - DECK_DEPTH - 0.5);
+    g.part(Surface::Concrete).boxed(v(col, (z - DECK_DEPTH + gc - 0.3) * 0.5), Vec3::new(0.6, z - DECK_DEPTH - gc + 0.3, 0.6), yaw, footing);
 }
 
 /// [r5-stairs] A spiral (`StairKind::Spiral`): open steel treads round a
@@ -558,7 +567,7 @@ mod tests {
         assert_eq!(closed, vec![mid]);
         let pal = Palette::default();
         let paint_near = |closed: &[Vec2]| {
-            let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: 1, heights: &[], inner: &[], layer: StreetLayer::Surface, closed, joined_ramps: &[] });
+            let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: 1, heights: &[], inner: &[], layer: StreetLayer::Surface, closed, joined_ramps: &[], keep_clear: &[] });
             // The street runs along x: the zebra's stripes lie across it.
             let paint = g.get(Surface::Paint).positions.iter().filter(|p| (p[0] - mid.x).abs() < 1.4 && (p[2] - mid.y).abs() < 9.0).count();
             let beacons = g.get(Surface::Glow).positions.iter().filter(|p| Vec2::new(p[0], p[2]).distance(mid) < 12.0).count();

@@ -15,6 +15,33 @@ pub(super) fn closed_hash(closed: &[SVec2]) -> u64 {
     h.finish()
 }
 
+/// [r19-feat3] (QA3-5) The ground every bike rack (but a bike park's, inside
+/// its plot) takes with its bikes: the row of stands, half a bike's length
+/// either side and its rows behind, for the street furniture to keep clear of.
+pub(crate) fn rack_strips(bp: &nd_sim::bike_parking::BikeParking) -> Vec<nd_procgen::street::KeepClear> {
+    use nd_sim::bike_parking::{RackKind, ROW, SLOT};
+    // Where the racks are drawn (slid clear of each other).
+    let shifts = super::bike_racks::rack_shifts(bp);
+    bp.racks.iter().filter(|(_, r)| !matches!(r.kind, RackKind::Park(_)) && r.capacity > 0).map(|(k, r)| {
+        let pos = r.pos + shifts.get(k).copied().unwrap_or_default();
+        let per_row = r.per_row().min(r.capacity.max(1)) as f32;
+        let half = (per_row - 1.0).max(0.0) * 0.5 * SLOT + 0.35;
+        // The rows' middle is the rack's; the strip covers them all.
+        let rows = (r.rows() as f32 - 1.0).max(0.0) * 0.5 * ROW;
+        nd_procgen::street::KeepClear { a: pos - r.along * half, b: pos + r.along * half, r: rows + 0.95 }
+    }).collect()
+}
+
+/// [r19-feat3] A key for where the racks stand (not how full they are).
+pub(crate) fn racks_key(bp: &nd_sim::bike_parking::BikeParking) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for (k, r) in &bp.racks {
+        (k, r.pos.x.to_bits(), r.pos.y.to_bits(), r.capacity).hash(&mut h);
+    }
+    h.finish()
+}
+
 /// [fix/roads-tools] The crosswalk key with the signal switches folded in:
 /// turning a junction's signals on or off changes no road and no lane, so
 /// without this the new heads were never drawn (todo 2026-10-11).
@@ -32,8 +59,16 @@ pub(super) fn sync_roads(
     mut stats: ResMut<RenderStats>,
     mut lamps: ResMut<street_look::StreetLamps>,
     existing: Query<Entity, Or<(With<RoadsTag>, With<holo::TunnelTag>, With<holo::GhostRoadTag>)>>,
+    mut racks: Local<(Option<u64>, u64)>,
 ) {
     let _t = crate::frame_stats::span("sync_roads");
+    // [r19-feat3] Racks moved (a shop opened or shut: the hourly refresh)
+    // redraw the streets' furniture clear of them.
+    let refreshed = sim.world.vehicles.bikes.refreshed;
+    if racks.0 != Some(refreshed) {
+        racks.0 = Some(refreshed);
+        racks.1 = racks_key(&sim.world.vehicles.bikes);
+    }
     let version = sim.world.roads.version;
     // [footbridge] A footbridge built (or its crosswalk kept) repaints the
     // streets: its zebra goes or comes back.
@@ -42,7 +77,7 @@ pub(super) fn sync_roads(
     let joined: Vec<(nd_sim::roads::NodeId, nd_sim::roads::NodeId)> = sim.world.walk.footbridges.iter().filter_map(|f| f.path_join.map(|(_, r, n)| (r, n))).collect();
     // [fix/roads-tools] Signals switched on in the Intersection editor
     // repaint them too: their poles are part of the street mesh.
-    let closed_key = signals_key(closed_hash(&closed), sim.world.traffic.net.signals_version);
+    let closed_key = signals_key(closed_hash(&closed), sim.world.traffic.net.signals_version) ^ racks.1.rotate_left(17);
     if version == state.roads_version && closed_key == state.closed_roads && !existing.is_empty() && !assets.palette_changed && !sim.full_rebuild {
         return;
     }
@@ -53,7 +88,11 @@ pub(super) fn sync_roads(
     // Each run is set on its own height profile here (a viaduct over a
     // street, the street under it), so the roads are not lifted again.
     let heights: &[f32] = if w.relief { &w.road_z } else { &[] };
-    let geo = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &assets.palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: nd_procgen::street::StreetLayer::Surface, closed: &closed, joined_ramps: &joined });
+    // [r19-feat3] (QA3-5) The bike racks as they are now: trees, lamps and
+    // bins keep clear of them (racks change with the shops, hourly; the
+    // streets take them in whenever they are drawn).
+    let keep_clear = rack_strips(&w.vehicles.bikes);
+    let geo = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &assets.palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: nd_procgen::street::StreetLayer::Surface, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear });
     stats.street_triangles = geo.triangle_count();
     lamps.lamps.clone_from(&geo.lamps);
     lamps.version += 1;
@@ -78,7 +117,7 @@ pub(super) fn sync_roads(
     }
     // The tunnels on their own, shown in the underground view.
     if w.roads.alive_segments().any(|(_, s)| s.tunnel) {
-        let geo = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &assets.palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: nd_procgen::street::StreetLayer::Underground, closed: &closed, joined_ramps: &joined });
+        let geo = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &assets.palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: nd_procgen::street::StreetLayer::Underground, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear });
         stats.street_triangles += geo.triangle_count();
         for (s, data) in geo.iter() {
             commands.spawn((Mesh3d(meshes.add(to_mesh(data, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, holo::TunnelTag, Visibility::Hidden, NotShadowCaster));

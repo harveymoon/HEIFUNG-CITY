@@ -76,8 +76,8 @@ fn flow_note(f: Flow) -> &'static str {
         Flow::GridImport => "Electricity bought from the regional grid when the plants and batteries fall short; Services, Power in City Data shows when.",
         Flow::TransitUpkeep => "The buses on the lines and each depot, and each port or ferry terminal, paid at midnight.",
         Flow::RailUpkeep => "Each station and freight yard, paid at midnight.",
-        Flow::Construction => "One-off costs of what the city builds: plants, services, depots, stations, ports, car parks, bridges.",
-        Flow::ServiceUpkeep => "Each police, fire, health, school, dispatch, jail, trash, vertiport, monument and stadium building; the city's car parks; help called from the next town when ours were busy; less hospital bills the patients paid.",
+        Flow::Construction => "One-off costs of what the city builds: plants, services, depots, stations, ports, car parks, bridges; and rushes (paying to open a building site early).",
+        Flow::ServiceUpkeep => "Each police, fire, health, school, dispatch, jail, trash, vertiport, monument and stadium building; the city's car parks; the next town's fire engines, police cars and ambulances when the city has none of its own crewed (full fee) or all of ours are out (a third), capped per day; less hospital bills the patients paid.",
         Flow::TouristTax => "The tourist tax (rate on the Taxes page) on every hotel night visitors pay, by hotel.",
         Flow::SubwayFares => "Metro fares as riders board, by station.",
         Flow::SubwayUpkeep => "Each metro station and its tunnels, and every train run, paid at midnight.",
@@ -214,7 +214,7 @@ pub fn taxes(ui: &mut egui::Ui, p: &mut UiCtx) {
             pane::kpi(ui, "import duty rate", egui::RichText::new(format!("{:.0}%", w.economy.taxes.import_duty * 100.0)));
         });
         let assets = p.assets;
-        let zone = |lu: LandUse| super::theme::rgb_f(assets.palette.zone_color(lu));
+        let zone = |lu: LandUse| super::theme::rgb_f(crate::map_layers::zone_hue(lu));
         let days = pane::days(&w.economy.history, span);
         tax_take(ui, w, &days, &zone);
     }

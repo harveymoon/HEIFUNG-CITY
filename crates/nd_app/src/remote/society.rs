@@ -127,7 +127,7 @@ pub fn society(w: &World) -> Value {
 pub fn alerts(w: &World) -> Vec<Alert> {
     let s = &w.society;
     let mut out = Vec::new();
-    let mut hot = Alert::new("crime_hotspot", 2, "offences pile up here: police coverage (Buildings > Services) deters and arrests; jobs and housing nearby stop people turning to crime");
+    let mut hot = Alert::new("crime_hotspot", 2, "offences pile up here: police coverage (Build > Services) deters and arrests; jobs and housing nearby stop people turning to crime");
     let mut hottest = 0.0f32;
     for h in s.crime.hotspots.iter().filter(|h| h.heat >= HOTSPOT_HEAT) {
         hot.add(format!("[{:.0}, {:.0}]", h.pos.x, h.pos.y), Some(h.pos));
@@ -137,7 +137,7 @@ pub fn alerts(w: &World) -> Vec<Alert> {
     out.push(hot);
     let jails = w.buildings.values().any(|b| b.service.is_some_and(|x| x.kind == ServiceKind::Jail));
     if !jails && s.crime.offenders.len() >= 5 {
-        let mut a = Alert::new("no_jail", 2, "place a jail (Buildings > Services): a sentence ends more criminal careers; without one arrests are let go after a few hours and offend again");
+        let mut a = Alert::new("no_jail", 2, "place a jail (Build > Services): a sentence ends more criminal careers; without one arrests are let go after a few hours and offend again");
         for o in s.crime.offenders.iter().take(200) {
             a.add(key_str(o.citizen), w.citizens.get(o.citizen).map(|c| c.pos));
         }
@@ -158,7 +158,7 @@ pub fn alerts(w: &World) -> Vec<Alert> {
     let over: Vec<_> = bins.iter().filter(|(_, b)| b.overflow() > 0.0).collect();
     if !over.is_empty() {
         let share = over.len() as f32 / bins.len().max(1) as f32;
-        let mut a = Alert::new("overflowing_trash", if share > 0.25 { 3 } else { 2 }, "place a trash depot (Buildings > Services) and let it hire two crew per truck; a truck makes forty to seventy stops a day, so big cities need several");
+        let mut a = Alert::new("overflowing_trash", if share > 0.25 { 3 } else { 2 }, "place a trash depot (Build > Services) and let it hire two crew per truck; a truck makes forty to seventy stops a day, so big cities need several");
         for (id, _) in &over {
             a.add(key_str(**id), w.buildings.get(**id).and_then(|b| building_pos(w, b)));
         }
@@ -168,7 +168,7 @@ pub fn alerts(w: &World) -> Vec<Alert> {
     // [r5-trash] Depots that cannot unload, landfills filling up.
     let d = &s.trash.disposal;
     if d.blocked_yesterday > 0 {
-        let mut a = Alert::new("trash_yards_full", 3, "build a landfill, incinerator, recycling plant or transfer station within 3 km of the depots (Buildings > Services > Sanitation), or get the treasury out of the red so the contractor hauls in full");
+        let mut a = Alert::new("trash_yards_full", 3, "build a landfill, incinerator, recycling plant or transfer station within 3 km of the depots (Build > Services > Sanitation), or get the treasury out of the red so the contractor hauls in full");
         for (id, _) in d.yards.iter().filter(|(_, t)| **t > 0.0) {
             a.add(key_str(*id), w.buildings.get(*id).and_then(|b| building_pos(w, b)));
         }

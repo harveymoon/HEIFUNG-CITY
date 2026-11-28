@@ -34,6 +34,14 @@ pub struct ServiceStats {
     pub released_early_total: u32,
     pub out_of_town_calls_today: u32,
     pub out_of_town_fees_today: f32,
+    /// [r19-fix7] Out-of-town calls and fees today per kind (fire, crime,
+    /// medical), for the daily cap and the Problems alert.
+    #[serde(deserialize_with = "crate::economy::padded")]
+    pub out_of_town_calls_by_kind: [u32; IncidentKind::SLOTS],
+    #[serde(deserialize_with = "crate::economy::padded")]
+    pub out_of_town_fees_by_kind: [f32; IncidentKind::SLOTS],
+    /// [r19-fix7] Mutual-aid fees today (part of the out-of-town fees).
+    pub mutual_aid_fees_today: f32,
     /// Children who went to school today.
     pub pupils_today: u32,
     /// Hospital bills paid by households today, and what the city covered.

@@ -395,6 +395,9 @@ impl World {
         st.chases_lost_today = 0;
         st.unreachable_today = 0;
         st.out_of_town_fees_today = 0.0;
+        st.out_of_town_calls_by_kind = Default::default();
+        st.out_of_town_fees_by_kind = Default::default();
+        st.mutual_aid_fees_today = 0.0;
         st.bills_paid_today = 0.0;
         st.bills_covered_today = 0.0;
         st.stadium_crowd_today = 0;

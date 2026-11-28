@@ -287,7 +287,7 @@ fn hover_beach_refusal(ctx: &egui::Context, w: &nd_sim::World, i: usize) -> Opti
 fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState, assets: &GameAssets) {
     // The land use is picked in the Build window (Zoning, Parks).
     ui.horizontal_wrapped(|ui| {
-        let colour = super::theme::rgb_f(assets.palette.zone_color(tools.land_use));
+        let colour = super::theme::rgb_f(crate::map_layers::zone_hue(tools.land_use));
         let what = if tools.painting_beach() {
             "Public beach".to_string()
         } else if tools.land_use == LandUse::Commercial {

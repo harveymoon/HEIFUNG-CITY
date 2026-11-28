@@ -122,10 +122,66 @@ impl Frame<'_> {
 
 // ── the field ──────────────────────────────────────────────────────────────
 
-fn field_key(a: &Airport, base: f32) -> u64 {
+fn field_key(a: &Airport, base: f32, stage: Option<u8>) -> u64 {
     let mut h = DefaultHasher::new();
-    (a.size, a.center.x.to_bits(), a.center.y.to_bits(), a.along.x.to_bits(), a.along.y.to_bits(), base.to_bits(), a.building).hash(&mut h);
+    (a.size, a.center.x.to_bits(), a.center.y.to_bits(), a.along.x.to_bits(), a.along.y.to_bits(), base.to_bits(), a.building, stage).hash(&mut h);
     h.finish()
+}
+
+/// [r19-feat1] An airport still a building site: the quarters of its
+/// site done, `0..=4` (0 while what stood there comes down); `None` open.
+fn site_stage(w: &World, a: &Airport) -> Option<u8> {
+    let b = a.building.and_then(|b| w.buildings.get(b))?;
+    if b.operating() {
+        return None;
+    }
+    let progress = if b.demolition.is_some() { 0.0 } else { b.construction.as_ref().map_or(1.0, |c| c.progress) };
+    Some(((progress * 4.0).floor() as u8).min(4))
+}
+
+/// [r19-feat1] The field while it is a building site: graded earth where
+/// the runways, taxiways and apron will be, the runways paved from one end
+/// a quarter at a time, the terminal's frame rising with cranes over it,
+/// the fence up; no lights, paint or planes until it opens.
+fn site_geometry(f: &Frame, g: &mut Geometry, lay: &ap::Layout, stage: u8) {
+    const EARTH: [f32; 4] = [0.33, 0.27, 0.2, 1.0];
+    const FRAME: [f32; 4] = [0.55, 0.56, 0.58, 1.0];
+    const CRANE: [f32; 4] = [0.95, 0.7, 0.1, 1.0];
+    let done = stage as f32 / 4.0;
+    for r in &lay.runways {
+        let (hl, hw) = (r.length * 0.5, r.width * 0.5);
+        f.flat(g.part(Surface::Dirt), Rect::new(-hl - 30.0, r.y - hw - 6.0, hl + 30.0, r.y + hw + 6.0), 0.05, EARTH);
+        if done > 0.0 {
+            f.flat(g.part(Surface::Asphalt), Rect::new(-hl, r.y - hw, -hl + 2.0 * hl * done, r.y + hw), 0.07, RUNWAY);
+        }
+    }
+    for &(y, x0, x1, wd) in &lay.taxiways {
+        f.flat(g.part(Surface::Dirt), Rect::new(x0, y - wd * 0.5, x1, y + wd * 0.5), 0.06, EARTH);
+    }
+    f.flat(g.part(Surface::Dirt), lay.apron, 0.06, EARTH);
+    // The terminal's frame: its slab and columns, up to the height done.
+    let t = lay.terminal;
+    f.flat(g.part(Surface::Concrete), t, 0.3, APRON);
+    let h = (lay.terminal_height * done).max(1.0);
+    let mut x = t.x0;
+    while x <= t.x1 + 0.1 {
+        for y in [t.y0, t.y1] {
+            f.bx(g.part(Surface::Metal), x, y, 0.0, 0.6, 0.6, h, FRAME);
+        }
+        x += 15.0;
+    }
+    if stage >= 2 {
+        f.bx(g.part(Surface::Concrete), (t.x0 + t.x1) * 0.5, (t.y0 + t.y1) * 0.5, h - 0.4, t.x1 - t.x0, t.y1 - t.y0, 0.4, APRON);
+    }
+    // Tower cranes over the terminal.
+    let n = ((t.x1 - t.x0) / 160.0).ceil().max(1.0) as i32;
+    for k in 0..n {
+        let cx = t.x0 + (k as f32 + 0.5) * (t.x1 - t.x0) / n as f32;
+        let cy = t.y1 + 8.0;
+        let top = lay.terminal_height + 18.0;
+        f.bx(g.part(Surface::Metal), cx, cy, 0.0, 1.6, 1.6, top, CRANE);
+        f.bx(g.part(Surface::Metal), cx - 10.0, cy, top, 40.0, 1.2, 1.2, CRANE);
+    }
 }
 
 /// Everything static on the field, in world coordinates.
@@ -137,6 +193,10 @@ fn field_geometry(w: &World, a: &Airport, base: f32, grass: [f32; 4]) -> Geometr
     // The infield: rough grass over the levelled ground.
     let (fw, fd) = a.size.size();
     f.flat(g.part(Surface::Foliage), Rect::new(-fw * 0.5, -fd * 0.5, fw * 0.5, fd * 0.5), 0.03, grass);
+    if let Some(stage) = site_stage(w, a) {
+        site_geometry(&f, &mut g, &lay, stage);
+        return g;
+    }
     // Runways, their markings and lights.
     for r in &lay.runways {
         let (hl, hw) = (r.length * 0.5, r.width * 0.5);
@@ -784,7 +844,7 @@ pub(super) fn sync_airports(
     for &id in &ids {
         let a = &w.airports.airports[id];
         let base = a.lot.map(|l| w.lot_pad(l)).unwrap_or(a.level);
-        let key = field_key(a, base);
+        let key = field_key(a, base, site_stage(w, a));
         if st.fields.get(&id).is_some_and(|f| f.key == key) {
             continue;
         }
@@ -841,6 +901,8 @@ pub(super) fn sync_airports(
     }
     let lit = night > 0.35;
     for (id, f) in st.fields.iter_mut() {
+        // [r19-feat1] No beacon or flashers on a site.
+        let lit = lit && w.airports.airports.get(*id).is_some_and(|a| site_stage(w, a).is_none());
         for (k, e) in f.beacon.iter().enumerate() {
             if let Ok((mut tf, mut vis)) = q.get_mut(*e) {
                 tf.rotation = Quat::from_rotation_y(st.spin + k as f32 * 0.0);
