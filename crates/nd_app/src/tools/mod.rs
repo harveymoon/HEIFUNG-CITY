@@ -88,8 +88,10 @@ fn path_trim_toasts(sim: Res<Sim>, mut flags: ResMut<UiFlags>) {
             flags.message = format!("The {what} over {over} was taken down: that street no longer meets the junction.");
         }
         // [r5-fixes] Why a free airlift is in the air.
-        if let nd_sim::SimEvent::Airlift { text, .. } = e {
+        if let nd_sim::SimEvent::Airlift { text, at } = e {
             flags.message = text.clone();
+            // [r19-notify] Where it lands: the toast's "Zoom to".
+            flags.message_at = Some(bevy::math::Vec2::new(at.x, at.y));
         }
     }
 }
@@ -105,6 +107,8 @@ fn connectivity_toasts(sim: Res<Sim>, mut flags: ResMut<UiFlags>, mut seen: Loca
         Some((g, s)) if *g == game => {
             if let Some(a) = k.alerts.iter().filter(|a| a.seq >= *s).last() {
                 flags.message = a.text.clone();
+                // [r19-notify] Where to look: the toast's "Zoom to".
+                flags.message_at = Some(bevy::math::Vec2::new(a.pos.x, a.pos.y));
             }
         }
         _ => {}

@@ -153,6 +153,12 @@ pub struct UiFlags {
     /// [pt-ux] Where the thing `message` is about happened, when its writer
     /// knows (city news): the Alerts window's "go". Taken with the message.
     pub message_at: Option<bevy::math::Vec2>,
+    /// [r19-notify] The street event (race, moto pack, rave) `message` is
+    /// about: its "Zoom to" follows the moving pack. Taken with the message.
+    pub message_street: Option<nd_sim::street_events::EventKind>,
+    /// [r19-notify] Where the toast showing now happened (and its street
+    /// event): the toast's "Zoom to" button.
+    toast_place: Option<(bevy::math::Vec2, Option<nd_sim::street_events::EventKind>)>,
     /// [pt-ux] Every toast as it showed, the newest last (the Alerts window).
     pub log: Vec<alerts::Logged>,
     /// [fix/roads-tools] The plan bar's Discard was pressed once: it asks.
@@ -370,7 +376,7 @@ pub(crate) fn side_panel(
     social::news_toast(&sim.world, &mut flags);
     skyline::news_toast(&sim.world, &mut flags);
     let tick = sim.world.clock.tick;
-    toast(ctx, &mut flags, bottom_rect.height(), tick);
+    let toast_zoom = toast(ctx, &mut flags, bottom_rect.height(), tick);
     // The land layer's reading under the pointer, for the legend.
     let here = overlays.land.zip(cursor.ground).map(|(l, p)| legend::land_here(&sim.world, l, p));
     if data_rect.is_none() {
@@ -382,6 +388,16 @@ pub(crate) fn side_panel(
         *mode = CameraMode::Orbit;
         let d = cams.iter().next().map_or(70.0, |c| c.distance.min(70.0));
         fly.to(FlyGoal::Point(p), Some(d), Some(0.7));
+    }
+    // [r19-notify] The toast's "Zoom to": a race or moto pack is followed,
+    // anything else flown to.
+    if let Some((at, street)) = toast_zoom {
+        if let Some(p) = follow::zoom_to_place(&sim, at, street, &mut selection, &mut follow, &mut fly, &mut mode) {
+            follow.stop();
+            *mode = CameraMode::Orbit;
+            let d = cams.iter().next().map_or(70.0, |c| c.distance.min(70.0));
+            fly.to(FlyGoal::Point(p), Some(d), Some(0.7));
+        }
     }
 
     person::pane(ctx, &mut sim, &mut tools, &mut selection, &mut flags, content, (&mut follow, &mut fly, &mut mode), committee.as_deref_mut());
@@ -423,36 +439,60 @@ const TOAST_FADE: f64 = 1.5;
 /// `UiFlags::message` as a toast centred above the toolbar. The message is
 /// never cleared by its writers (saves, hotkeys), so the toast keeps its own
 /// clock: a changed text restarts it, the same text fades out once.
-fn toast(ctx: &egui::Context, flags: &mut UiFlags, above: f32, tick: u64) {
+/// [r19-notify] A toast that knows where it happened carries a "Zoom to"
+/// button; its place (and street event) is returned when it is clicked.
+fn toast(ctx: &egui::Context, flags: &mut UiFlags, above: f32, tick: u64) -> Option<(Vec2, Option<nd_sim::street_events::EventKind>)> {
     if flags.message.is_empty() {
-        return;
+        return None;
     }
     let now = ctx.input(|i| i.time);
     if flags.toast.as_ref().is_none_or(|(text, _)| *text != flags.message) {
         flags.toast = Some((flags.message.clone(), now));
         // [pt-ux] Logged for the Alerts window.
         let at = flags.message_at.take();
-        alerts::push(&mut flags.log, alerts::Logged { text: flags.message.clone(), tick, at });
+        let street = flags.message_street.take();
+        flags.toast_place = at.map(|a| (a, street));
+        alerts::push(&mut flags.log, alerts::Logged { text: flags.message.clone(), tick, at, street });
     }
-    let Some((text, at)) = &flags.toast else { return };
+    let Some((text, at)) = &flags.toast else { return None };
     let age = now - at;
     if age > TOAST_HOLD + TOAST_FADE {
-        return;
+        return None;
     }
     let alpha = ((TOAST_HOLD + TOAST_FADE - age) / TOAST_FADE).clamp(0.0, 1.0) as f32;
     let text = text.clone();
+    let place = flags.toast_place;
+    let mut clicked = None;
     egui::Area::new(egui::Id::new("toast"))
         .order(egui::Order::Tooltip)
-        .interactable(false)
+        .interactable(place.is_some())
         .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -(above + 10.0)))
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style())
                 .fill(theme::PANEL_FILL.gamma_multiply(alpha))
                 .stroke(egui::Stroke::new(1.0, GOLD.gamma_multiply(alpha)))
                 .show(ui, |ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(text).color(IVORY.gamma_multiply(alpha))).wrap_mode(egui::TextWrapMode::Extend));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(text).color(IVORY.gamma_multiply(alpha))).wrap_mode(egui::TextWrapMode::Extend));
+                        if let Some(pl) = place {
+                            let hover = if pl.1.is_some_and(|k| k != nd_sim::street_events::EventKind::Rave) { "Fly there and follow the pack while it rides" } else { "Fly the camera there" };
+                            if ui.small_button(TOAST_ZOOM).on_hover_text(hover).clicked() {
+                                clicked = Some(pl);
+                            }
+                        }
+                    });
                 });
         });
+    clicked
+}
+
+/// [r19-notify] The toast's button for a notification with a place.
+pub const TOAST_ZOOM: &str = "Zoom to";
+
+/// [r19-notify] What the toast showing now offers: its place and street
+/// event when it has one (the toast's "Zoom to").
+pub fn toast_place(flags: &UiFlags) -> Option<(Vec2, Option<nd_sim::street_events::EventKind>)> {
+    flags.toast.as_ref().and(flags.toast_place)
 }
 
 /// The bars' frame: the panel fill, a little tighter than egui's default.
@@ -490,4 +530,51 @@ fn style(ctx: &egui::Context) {
     visuals.widgets.active.bg_fill = egui::Color32::from_rgb(150, 105, 40);
     visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(70, 55, 35);
     ctx.set_visuals(visuals);
+}
+
+#[cfg(test)]
+mod notify_tests {
+    use super::*;
+
+    /// Every text egui laid out in a frame.
+    fn texts(out: &egui::FullOutput) -> Vec<String> {
+        fn walk(s: &egui::Shape, v: &mut Vec<String>) {
+            match s {
+                egui::Shape::Text(t) => v.push(t.galley.job.text.clone()),
+                egui::Shape::Vec(xs) => xs.iter().for_each(|x| walk(x, v)),
+                _ => {}
+            }
+        }
+        let mut v = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut v));
+        v
+    }
+
+    fn frame(ctx: &egui::Context, flags: &mut UiFlags) -> (egui::FullOutput, Option<(Vec2, Option<nd_sim::street_events::EventKind>)>) {
+        let mut clicked = None;
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            clicked = toast(ui.ctx(), flags, 40.0, 100);
+        });
+        (out, clicked)
+    }
+
+    /// [r19-notify] A street event's toast (a moto pack, with its place)
+    /// carries a "Zoom to"; a message with no place has none.
+    #[test]
+    fn an_event_toast_with_a_place_has_a_zoom_to_button() {
+        let ctx = egui::Context::default();
+        let mut flags = UiFlags::default();
+        flags.message = "A moto pack is riding down Neon Avenue".into();
+        flags.message_at = Some(Vec2::new(120.0, -40.0));
+        flags.message_street = Some(nd_sim::street_events::EventKind::MotoPack);
+        let (out, _) = frame(&ctx, &mut flags);
+        assert!(texts(&out).iter().any(|t| t == TOAST_ZOOM), "the toast shows Zoom to: {:?}", texts(&out));
+        assert_eq!(toast_place(&flags), Some((Vec2::new(120.0, -40.0), Some(nd_sim::street_events::EventKind::MotoPack))));
+        assert_eq!(flags.log.last().map(|l| (l.at, l.street)), Some((Some(Vec2::new(120.0, -40.0)), Some(nd_sim::street_events::EventKind::MotoPack))), "the Alerts log keeps the place and the event");
+        // A plain message next: no place, no button.
+        flags.message = "Saved.".into();
+        let (out, _) = frame(&ctx, &mut flags);
+        assert!(!texts(&out).iter().any(|t| t == TOAST_ZOOM));
+        assert_eq!(toast_place(&flags), None);
+    }
 }
