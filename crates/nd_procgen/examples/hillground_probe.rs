@@ -103,7 +103,22 @@ fn main() {
     let steel = nd_procgen::color::mul(pal.steel, 0.8);
     let mut g = Geometry::default();
     nd_procgen::terrain::tunnel_works(&w, &mut g, concrete, steel);
+    let walls = g.triangle_count();
+    let t0 = std::time::Instant::now();
     nd_procgen::terrain::bench_verges(&w, &mut g, concrete);
+    let verge_ms = t0.elapsed().as_secs_f32() * 1000.0;
+    // The verge alone: two quads a side every 2 m or less of each bench.
+    let verge_only: usize = w
+        .roads
+        .alive_segments()
+        .filter(|(sid, _)| nd_sim::landscape::earthwork_hold(&w.landscape, &w.roads, &w.road_z, &w.road_inner, *sid) == Some(Hold::Bench))
+        .map(|(sid, _)| {
+            let (a, b) = w.roads.segment_points(sid);
+            let len = a.distance(b);
+            if len < 0.5 { 0 } else { 4 * (len / 2.0).ceil().max(1.0) as usize }
+        })
+        .sum();
+    println!("works triangles: walls {walls}, verges {verge_only}, skirts {} (bench_verges {verge_ms:.0} ms)", g.triangle_count() - walls - verge_only);
     let tris = Tris::new(&g);
     let probe = TerrainProbe::new(&w);
     // Every hole but the benches': an edge running into a lot's hole or the
