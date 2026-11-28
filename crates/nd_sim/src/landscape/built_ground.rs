@@ -251,7 +251,8 @@ pub const TERRACE_WALL_FROM: f32 = 1.5;
 /// [r4-hillside] Is `lot`, levelled to `pad`, a walled terrace
 /// (`TERRACE_WALL_FROM`)?
 pub fn walled_terrace(land: &Landscape, lot: &Lot, pad: f32) -> bool {
-    if land.is_flat() || lot.polygon.len() < 3 {
+    // [r19-nature] A nature park lies on the hillside as it is.
+    if land.is_flat() || lot.polygon.len() < 3 || lot.shore.nature {
         return false;
     }
     let n = lot.polygon.len();
@@ -890,8 +891,17 @@ impl Ground {
                 }
             }
         }
+        // [r19-nature] The nature parks, whose ground no neighbour's
+        // margin takes.
+        let nature: Vec<(&[Vec2], (Vec2, Vec2))> = lots.values().filter(|l| l.shore.nature && l.polygon.len() >= 3).map(|l| (l.polygon.as_slice(), crate::geom::bounds(&l.polygon))).collect();
+        let in_nature = |p: Vec2| nature.iter().any(|(poly, (lo, hi))| p.x >= lo.x && p.y >= lo.y && p.x <= hi.x && p.y <= hi.y && point_in_polygon(p, poly));
         let order = lots.iter().filter(|(id, _)| !last.contains(id)).chain(last.iter().filter_map(|id| lots.get(*id).map(|l| (*id, l))));
         for (id, lot) in order {
+            // [r19-nature] A nature park's ground is left as it lies: no
+            // pad held over it, nothing graded round it.
+            if lot.shore.nature {
+                continue;
+            }
             let pad = pads[&id];
             let terraced = walled_terrace(land, lot, pad);
             // [r5-hillside] A stepped lot's back part stands on its own pad.
@@ -909,7 +919,8 @@ impl Ground {
                     let p = at(i, j);
                     let inside_poly = point_in_polygon(p, &lot.polygon);
                     let edge = if inside_poly { 0.0 } else { distance_to_outline(p, &lot.polygon) };
-                    let inside = inside_poly || edge < 2.0;
+                    // [r19-nature] A lot's margin stops at a nature park.
+                    let inside = inside_poly || (edge < 2.0 && !in_nature(p));
                     let k = j * n + i;
                     if !inside {
                         if terraced && edge <= margin && fix[k] == Fix::Free {
@@ -1082,6 +1093,10 @@ impl Ground {
         const SAMPLES: [f32; 5] = [0.1, 0.3, 0.5, 0.7, 0.9];
         for (id, lot) in lots.iter() {
             let Some(&front_pad) = self.pads.get(&id) else { continue };
+            // [r19-nature] No walls round a nature park.
+            if lot.shore.nature {
+                continue;
+            }
             let m = lot.polygon.len();
             if m < 3 {
                 continue;

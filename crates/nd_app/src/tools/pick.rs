@@ -392,7 +392,8 @@ fn pick_any(sim: &Sim, p: SVec2, ray: Option<(Vec3, Vec3)>, depth: Depth, reach:
     }
     // [feat/pt-ux] F28: a park plot of its own has no building (a park of
     // several plots is one building, on the plot by the street): the park
-    // it is part of.
+    // it is part of. [r19-nature] A plot whose building is no park's (a
+    // ruin or a site on it) is picked above; this is any plot without one.
     if let Some((id, _)) = w.lots.iter().find(|(_, l)| l.building.is_none() && l.land_use == LandUse::Park && point_in_polygon(p, &l.polygon)) {
         if let Some(b) = park_of_plot(w, id) {
             return Selection::Building(b);
@@ -416,9 +417,24 @@ fn pick_any(sim: &Sim, p: SVec2, ray: Option<(Vec3, Vec3)>, depth: Depth, reach:
 
 /// [feat/pt-ux] The park building of the park the plot `start` belongs to:
 /// over touching park plots to the first with a building.
+/// [r19-nature] First the park the city keeps the plot in (its state lists
+/// it), then any built plot of the ground the sim plans as one park with
+/// it (`World::park_key`: plots facing each other across a footpath too),
+/// then the walk over neighbouring park plots, which now also crosses a
+/// footpath (`park::PATH_GAP`): a hillside park's plots behind a path
+/// picked nothing.
 pub(crate) fn park_of_plot(w: &World, start: nd_sim::LotId) -> Option<BuildingId> {
+    let park_building = |b: BuildingId| w.buildings.get(b).is_some_and(|x| x.land_use == LandUse::Park);
+    if let Some(b) = w.parks.parks.iter().filter(|(_, s)| s.lots.contains(&start)).map(|(b, _)| *b).min() {
+        return Some(b);
+    }
+    let key = w.park_key(start);
+    let keyed = w.lots.iter().filter(|(id, l)| l.land_use == LandUse::Park && w.park_key(*id) == key).filter_map(|(id, l)| l.building.filter(|b| park_building(*b)).map(|b| (id != key, b))).min();
+    if let Some((_, b)) = keyed {
+        return Some(b);
+    }
     let parks: Vec<(nd_sim::LotId, &nd_sim::Lot)> = w.lots.iter().filter(|(_, l)| l.land_use == LandUse::Park && l.polygon.len() >= 3).collect();
-    let touch = |a: &nd_sim::Lot, b: &nd_sim::Lot| a.polygon.iter().any(|&p| edge_distance(p, &b.polygon) < 1.0) || b.polygon.iter().any(|&p| edge_distance(p, &a.polygon) < 1.0);
+    let touch = |a: &nd_sim::Lot, b: &nd_sim::Lot| a.polygon.iter().any(|&p| edge_distance(p, &b.polygon) < nd_sim::park::PATH_GAP) || b.polygon.iter().any(|&p| edge_distance(p, &a.polygon) < nd_sim::park::PATH_GAP);
     let mut seen = vec![start];
     let mut queue = std::collections::VecDeque::from([start]);
     while let Some(id) = queue.pop_front() {
@@ -534,5 +550,44 @@ mod edge_tests {
         assert!((edge_distance(SVec2::new(5.0, -3.0), &sq) - 3.0).abs() < 1e-4);
         assert!((edge_distance(SVec2::new(5.0, 2.0), &sq) - 2.0).abs() < 1e-4);
         assert!((edge_distance(SVec2::new(13.0, 14.0), &sq) - 5.0).abs() < 1e-4);
+    }
+}
+
+#[cfg(test)]
+mod park_pick_tests {
+    use super::*;
+    use nd_sim::WorldConfig;
+
+    /// [r19-nature] Harvey: "tried to select a park but it wouldn't click".
+    /// A click anywhere on a park's ground picks the park, on a plot with
+    /// no building of its own too (backland behind the street plot).
+    #[test]
+    fn a_click_anywhere_on_a_park_picks_it() {
+        let mut cfg = WorldConfig { landscape: nd_sim::LandscapeParams::flat(), ..WorldConfig::default() };
+        cfg.emergencies = false;
+        cfg.social = false;
+        let mut w = World::new(cfg);
+        w.economy.treasury = 1.0e6;
+        w.add_road(&[SVec2::new(-200.0, 0.0), SVec2::new(200.0, 0.0)], 1, 1);
+        w.add_zone(vec![SVec2::new(-70.0, 6.0), SVec2::new(70.0, 6.0), SVec2::new(70.0, 96.0), SVec2::new(-70.0, 96.0)], LandUse::Park);
+        let lots: Vec<nd_sim::LotId> = w.lots.iter().filter(|(_, l)| l.land_use == LandUse::Park).map(|(id, _)| id).collect();
+        let first = *lots.iter().find(|l| !w.lots[**l].landlocked).expect("a street plot");
+        let lead = w.build_park(first).expect("built");
+        w.finish_construction(lead);
+        // A plot of it with no building (as a re-cut plot has until the
+        // park takes it back in).
+        let back = *lots.iter().find(|l| w.lots[**l].landlocked).expect("backland");
+        let gone = w.lots[back].building.take().unwrap();
+        w.buildings.remove(gone);
+        let mut sim = Sim::new();
+        sim.world.replace(w);
+        let w = &sim.world;
+        let at = w.lots[back].center;
+        assert!(matches!(pick(&sim, at, Depth::Ground), Selection::Building(b) if w.buildings[b].land_use == LandUse::Park), "a click on the park's plot without a building picks the park");
+        // And every plot of it.
+        for l in &lots {
+            let c = w.lots[*l].center;
+            assert!(matches!(pick(&sim, c, Depth::Ground), Selection::Building(b) if w.buildings[b].land_use == LandUse::Park), "plot at {c}");
+        }
     }
 }

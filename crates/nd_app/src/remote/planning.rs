@@ -125,6 +125,8 @@ pub(super) fn paint(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         "none" | "unzoned" | "erase" => None,
         // [waterfront] a public beach: a park on parcels down to the water
         "beach" | "public_beach" | "public beach" => Some(nd_sim::LandUse::Park),
+        // [r19-nature] a nature park: the ground left as it lies
+        other if super::tool::is_nature(other) => Some(nd_sim::LandUse::Park),
         other => Some(land_use_of(other)?),
     };
     let w = &mut ctx.sim.world;
@@ -148,8 +150,10 @@ pub(super) fn paint(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     // [island-lots] Nothing under the brush: why (water, too far from a
     // road, past the buildable land), as the hover says at the cursor.
     let none_why = if ids.is_empty() { opt_vec2(cmd, "at")?.and_then(|at| w.no_parcel_why(at)) } else { None };
+    let nature = super::tool::is_nature(lu_s);
     let industry = match opt_str(cmd, "industry")? {
         _ if beach => Some(nd_sim::shore::BEACH_SUBZONE),
+        _ if nature => Some(nd_sim::nature_park::NATURE_SUBZONE),
         // [r4-leisure] commercial land's sub-zone: auto, neighbourhood,
         // retail, offices or leisure
         _ if land_use.is_some_and(|l| l.is_commercial()) => match opt_str(cmd, "sub_zone")? {

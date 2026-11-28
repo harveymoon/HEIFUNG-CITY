@@ -167,8 +167,8 @@ fn floor_at(floor: (f32, Option<nd_sim::landscape::PadStep>), p: Vec2) -> f32 {
 }
 
 /// The lots cut out of the ground mesh: on a landscape with relief, every
-/// lot with a pad (not a park, which lies on the ground, nor a strip mine's
-/// pit) whose drawn ground near it stands `CUT_FROM` or more off its floor.
+/// lot with a pad (not a park, which lies on the ground, nor a nature park
+/// [r19-nature], nor a strip mine's pit) whose drawn ground near it stands `CUT_FROM` or more off its floor.
 pub fn cut_lots(world: &World) -> Vec<LotId> {
     cut_lots_with(world, &TerrainProbe::new(world))
 }
@@ -181,7 +181,7 @@ pub fn cut_lots_with(world: &World, probe: &TerrainProbe) -> Vec<LotId> {
     let mut out: Vec<LotId> = world
         .lots
         .iter()
-        .filter(|(id, l)| l.polygon.len() >= 3 && !(l.building.is_none() && l.park.is_some()) && !pits.contains(id))
+        .filter(|(id, l)| l.polygon.len() >= 3 && !(l.building.is_none() && l.park.is_some()) && !l.shore.nature && !pits.contains(id))
         .filter_map(|(id, l)| {
             let floor = lot_floor(world, id)?;
             let (lo_f, hi_f) = match floor.1 {

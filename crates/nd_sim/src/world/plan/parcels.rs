@@ -40,11 +40,21 @@ impl World {
         // [waterfront] A park may be painted as a public beach (its
         // sub-zone), on parcels that run down to the water.
         let beach = land_use == Some(LandUse::Park) && industry == Some(crate::shore::BEACH_SUBZONE);
+        // [r19-nature] Or as a nature park, on any park ground.
+        let nature = land_use == Some(LandUse::Park) && industry == Some(crate::nature_park::NATURE_SUBZONE);
         let industry = industry
-            .filter(|k| land_use == Some(LandUse::Industrial) || (beach && *k == crate::shore::BEACH_SUBZONE) || (land_use == Some(LandUse::Commercial) && crate::commercial::CommercialSub::is_choice(k)))
+            .filter(|k| land_use == Some(LandUse::Industrial) || (beach && *k == crate::shore::BEACH_SUBZONE) || (nature && *k == crate::nature_park::NATURE_SUBZONE) || (land_use == Some(LandUse::Commercial) && crate::commercial::CommercialSub::is_choice(k)))
             .map(str::to_string);
         // Plain park over a beach turns it back into a park.
-        let beaches_now = if land_use == Some(LandUse::Park) && !beach { self.planned_beaches() } else { Vec::new() };
+        let mut beaches_now = if land_use == Some(LandUse::Park) && !beach { self.planned_beaches() } else { Vec::new() };
+        // [r19-nature] (and over a nature park; a nature park over a park)
+        if land_use == Some(LandUse::Park) && !nature {
+            let natures = self.planned_natures();
+            beaches_now.resize(natures.len().max(beaches_now.len()), false);
+            for (b, n) in beaches_now.iter_mut().zip(natures) {
+                *b |= n;
+            }
+        }
         let planned = self.planned_zoning();
         let mut keys: Vec<ParcelKey> = Vec::new();
         let mut short: Vec<usize> = Vec::new();
@@ -120,6 +130,16 @@ impl World {
                 let id = GestureId(self.next_gesture);
                 self.next_gesture += 1;
                 changes.push((id, Some(Gesture::ParcelZone { parcels: keys, land_use: Some(land_use), industry: Some(ind.to_string()) })));
+            }
+        }
+        // [r19-nature] A nature park drawn as a polygon: its parcels.
+        if land_use == LandUse::Park && industry == Some(crate::nature_park::NATURE_SUBZONE) {
+            let mut keys: Vec<ParcelKey> = self.parcels.in_polygon(&polygon).into_iter().filter(|&i| self.parcel_refusal(i, Some(LandUse::Park)).is_none()).map(|i| self.parcels.parcels[i].key).collect();
+            keys.sort();
+            if !keys.is_empty() {
+                let id = GestureId(self.next_gesture);
+                self.next_gesture += 1;
+                changes.push((id, Some(Gesture::ParcelZone { parcels: keys, land_use: Some(land_use), industry: Some(crate::nature_park::NATURE_SUBZONE.to_string()) })));
             }
         }
         // [waterfront] A beach drawn as a polygon: its parcels on the water.
@@ -295,12 +315,15 @@ impl World {
     /// way at its edge loses the car access it never had. Rough ground
     /// stays rough. Returns how many came back to use.
     pub(in crate::world) fn rejudge_lots(&mut self) -> usize {
-        let ids: Vec<LotId> = self.lots.iter().filter(|(_, l)| l.landlocked && l.building.is_none() && l.park.is_none() && l.polygon.len() >= 3).map(|(id, _)| id).collect();
+        // [r19-nature] A park lot too steep to level is a nature park now:
+        // judged again too (it lies on the hillside as it is).
+        let steep_park = |l: &Lot| l.land_use == LandUse::Park && !l.shore.beach && super::super::nature_park::too_steep_to_level(&self.landscape, l);
+        let ids: Vec<LotId> = self.lots.iter().filter(|(_, l)| l.landlocked && l.building.is_none() && (l.park.is_none() || steep_park(l)) && l.polygon.len() >= 3).map(|(id, _)| id).collect();
         let mut freed = 0;
         for id in ids {
             let l = &self.lots[id];
             let Some(fresh) = make_lot(l.zone, l.land_use, l.polygon.clone(), l.center, &self.roads) else { continue };
-            let rough = self.parcels.parcels.iter().any(|p| p.lot == Some(id) && p.rough) || self.landscape.lot_ground_problem(&l.polygon, l.center).is_some();
+            let rough = !steep_park(l) && (self.parcels.parcels.iter().any(|p| p.lot == Some(id) && p.rough) || self.landscape.lot_ground_problem(&l.polygon, l.center).is_some());
             let lot = &mut self.lots[id];
             if fresh.landlocked || rough {
                 if fresh.car_segment.is_none() {

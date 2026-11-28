@@ -223,6 +223,11 @@ pub struct ParkLayout {
     /// the park, where no fence or hedge goes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inner_edges: Vec<(Vec2, Vec2)>,
+    /// [r19-nature] A nature park's plan (`crate::nature_park`): its
+    /// viewpoint and trailhead. Its paths are trails on the hillside as
+    /// it lies; None for every other park.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nature: Option<crate::nature_park::NatureSpots>,
 }
 
 fn anchor_default() -> bool {
@@ -266,6 +271,7 @@ impl ParkLayout {
             nearby: Vec::new(),
             car_park: None,
             inner_edges: Vec::new(),
+            nature: None,
         }
     }
 

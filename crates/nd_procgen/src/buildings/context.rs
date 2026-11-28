@@ -72,6 +72,20 @@ pub struct Ctx<'a> {
     /// [`OWN_SIGNS`] the rest carry trade words (a neon tower stacked its
     /// front with "FULCRUM LOGISTICS" a dozen times).
     pub own_signs: std::cell::Cell<u8>,
+    /// [r19-nature] See [`Extras::ground`].
+    pub ground: Option<GroundSource<'a>>,
+}
+
+/// [r19-nature] The ground under a world point, metres over the pad the
+/// building is raised to (`World::lot_pad`): a nature park lies on the
+/// hillside as it is, so its meadow, trails and trees follow it.
+#[derive(Clone, Copy)]
+pub struct GroundSource<'a>(pub &'a (dyn Fn(Vec2) -> f32 + 'a));
+
+impl std::fmt::Debug for GroundSource<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GroundSource")
+    }
 }
 
 /// [r19-fix3] (NF8) Boards on one building that carry its owner's name.
@@ -201,11 +215,14 @@ pub struct Extras<'a> {
     pub live_parked: bool,
     /// [bike-parking] A public bike park the player placed, and its size.
     pub bike_park: Option<nd_sim::bike_parking::BikeParkSize>,
+    /// [r19-nature] The ground under the lot over its pad, for a nature
+    /// park (None: level at the pad, as previews draw it).
+    pub ground: Option<GroundSource<'a>>,
 }
 
 impl Default for Extras<'_> {
     fn default() -> Self {
-        Self { plant_scale: 1.0, parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None }
+        Self { plant_scale: 1.0, parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, ground: None }
     }
 }
 
@@ -274,6 +291,7 @@ impl<'a> Ctx<'a> {
             ads: extras.ads,
             own: extras.own,
             own_signs: Default::default(),
+            ground: extras.ground,
         }
     }
 }

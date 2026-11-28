@@ -323,6 +323,7 @@ fn draw_free(seed: u64, wear: f32, pal: &Palette, draw: impl FnOnce(&mut Geometr
         ads: None,
         own: None,
         own_signs: Default::default(),
+        ground: None,
     };
     let mut g = Geometry::default();
     draw(&mut g, &c);

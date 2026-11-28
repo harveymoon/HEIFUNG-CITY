@@ -157,6 +157,11 @@ fn park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // park's other lots, so their ground meets without a seam; it keeps the
     // usual inset from the street and the neighbours.
     let lawn = if layout.shared_edges.is_empty() { inner.clone() } else { inset_edges(&c.lot_poly, |i| if layout.shared_edges.contains(&i) { -0.05 } else { 0.3 }) };
+    // [r19-nature] A nature park: on the hillside as it lies.
+    if layout.nature.is_some() {
+        nature(g, c, rng, &park, &lawn);
+        return;
+    }
     // [parks] (D5) A nature preserve: meadow, a trail, woodland.
     if layout.preserve {
         wild(g, c, rng, &park, &lawn);
@@ -295,6 +300,207 @@ fn wild(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Vec2
                 g.part(Wood).boxed(Vec3::new(q.x, 0.7, q.y), Vec3::new(0.12, 1.4, 0.12), 0.0, rgba(mul(pal.wood, 0.7)));
             }
             g.part(Wood).boxed(Vec3::new(w.x, 1.3, w.y), Vec3::new(1.5, 0.6, 0.08), dir.perp().to_angle(), rgba(mul(pal.wood, 0.9)));
+        }
+    }
+}
+
+/// [r19-nature] A nature park, lying on the hillside as it is (heights from
+/// `Ctx::ground`, over the pad the building is raised to): long meadow
+/// grass, its trails beaten earth with timber water bars where they climb,
+/// dense native woodland and shrubs clear of the trails, boulders on the
+/// steep ground, benches looking down the slope, a timber viewpoint deck
+/// with a rail and a viewfinder at the top, and a trailhead board with a
+/// bin by the street gate. Shrubs, tufts, water bars and boulders are near
+/// detail.
+fn nature(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Vec2]) {
+    let (f, pal) = (&c.frame, c.palette);
+    let gh = |p: Vec2| c.ground.map_or(0.0, |s| (s.0)(p));
+    let spots = park.layout.nature.clone().unwrap_or_default();
+    let area = nd_sim::zoning::polygon_area(&park.lot).abs();
+    // ── the ground: meadow and trails, draped on the hillside ────────────
+    let start: Vec<usize> = [Foliage, Dirt].iter().map(|s| g.part(*s).positions.len()).collect();
+    ground(g, f, Foliage, lawn, 0.0, lawn_colour(pal, 0.45, 0.66));
+    let trail = rgba(mul(pal.dirt, 0.85));
+    for path in &park.layout.paths {
+        if path.len() >= 2 {
+            g.part(Dirt).path_strip(path, 0.0, 1.4, 0.02, trail);
+        }
+    }
+    // A gravel apron inside the street gate.
+    if let (Some((board, _)), Some(gate)) = (spots.trailhead, park.layout.entrances.first()) {
+        let at = gate.lerp(board, 0.5);
+        let blob: Vec<Vec2> = ngon(at.x, at.y, 2.6, 8, 0.0);
+        if blob.iter().all(|q| nd_sim::zoning::point_in_polygon(*q, &park.lot)) {
+            g.part(Dirt).ground_polygon(&blob, 0.03, rgba(mul(pal.gravel, 0.9)));
+        }
+    }
+    for (k, s) in [Foliage, Dirt].into_iter().enumerate() {
+        let m = g.part(s);
+        m.subdivide_flat(2.5, 0.2);
+        for p in m.positions[start[k]..].iter_mut() {
+            p[1] += gh(Vec2::new(p[0], p[2])) + 0.07;
+        }
+    }
+    // ── trail furniture ─────────────────────────────────────────────────
+    let wood = mul(pal.wood, 0.72);
+    g.lod(crate::surface::Lod::Near, |g| {
+        for path in &park.layout.paths {
+            for seg in path.windows(2) {
+                let (a, b) = (seg[0], seg[1]);
+                let len = a.distance(b);
+                if len < 2.0 {
+                    continue;
+                }
+                let grade = (gh(b) - gh(a)).abs() / len;
+                if grade < 0.06 {
+                    continue;
+                }
+                // Timber water bars across a climbing trail, every 3 m;
+                // where it is steeper than a walk takes, steps.
+                let every = if grade > nd_sim::nature_park::WALKABLE_GRADE { 1.0 } else { 3.0 };
+                let d = (b - a) / len;
+                let mut s = 1.5;
+                while s < len - 1.0 {
+                    let q = a + d * s;
+                    if park.inside_world(q, 0.6) {
+                        g.part(Wood).boxed(Vec3::new(q.x, gh(q) + 0.09, q.y), Vec3::new(1.5, 0.12, 0.16), d.perp().to_angle(), rgba(wood));
+                    }
+                    s += every;
+                }
+            }
+        }
+    });
+    g.lod(crate::surface::Lod::Near, |g| {
+        for (w, facing) in &park.layout.benches {
+            let y = gh(*w);
+            lifted(g, y + 0.05, |g| bench_world(g, *w, facing + FRAC_PI_2, mul(pal.wood, 0.8), CHARCOAL));
+        }
+    });
+    // ── the viewpoint: a timber deck on posts, a rail on the view side ───
+    if let Some((vp, look)) = spots.viewpoint {
+        let fwd = Vec2::from_angle(look);
+        let side = fwd.perp();
+        let corners = [vp + fwd * 1.6 + side * 2.0, vp + fwd * 1.6 - side * 2.0, vp - fwd * 1.0 - side * 2.0, vp - fwd * 1.0 + side * 2.0];
+        let top = corners.iter().map(|q| gh(*q)).fold(gh(vp), f32::max) + 0.35;
+        let mid = vp + fwd * 0.3;
+        g.part(Wood).boxed(Vec3::new(mid.x, top - 0.08, mid.y), Vec3::new(4.0, 0.16, 2.6), side.to_angle(), rgba(mul(pal.wood, 0.85)));
+        for q in corners {
+            let foot = gh(q) - 0.2;
+            g.part(Wood).boxed(Vec3::new(q.x, (foot + top) * 0.5, q.y), Vec3::new(0.16, (top - foot).max(0.2), 0.16), 0.0, rgba(wood));
+        }
+        // The rail along the front and down the sides.
+        for k in 0..=4 {
+            let q = corners[0].lerp(corners[1], k as f32 / 4.0);
+            g.part(Wood).boxed(Vec3::new(q.x, top + 0.5, q.y), Vec3::new(0.1, 1.0, 0.1), 0.0, rgba(wood));
+        }
+        let rail_mid = corners[0].lerp(corners[1], 0.5);
+        g.part(Wood).boxed(Vec3::new(rail_mid.x, top + 1.02, rail_mid.y), Vec3::new(4.0, 0.08, 0.14), side.to_angle(), rgba(wood));
+        for (a, b) in [(corners[0], corners[3]), (corners[1], corners[2])] {
+            let m = a.lerp(b, 0.5);
+            g.part(Wood).boxed(Vec3::new(m.x, top + 1.02, m.y), Vec3::new(0.14, 0.08, 2.6), side.to_angle(), rgba(wood));
+        }
+        // A coin viewfinder on its post at the front.
+        let vf = rail_mid - fwd * 0.6 + side * 1.2;
+        g.part(Matte).cylinder(vf, 0.07, 0.06, top, top + 1.1, 6, rgba(mul(pal.steel, 0.6)));
+        g.part(Matte).boxed(Vec3::new(vf.x, top + 1.25, vf.y), Vec3::new(0.22, 0.24, 0.5), look + FRAC_PI_2, rgba([0.2, 0.32, 0.26]));
+    }
+    // ── the trailhead: a map board under a little roof, and a bin ────────
+    if let Some((board, facing)) = spots.trailhead {
+        let y = gh(board);
+        let d = Vec2::from_angle(facing);
+        for s in [-0.75f32, 0.75] {
+            let q = board + d.perp() * s;
+            g.part(Wood).boxed(Vec3::new(q.x, y + 1.05, q.y), Vec3::new(0.14, 2.1, 0.14), 0.0, rgba(wood));
+        }
+        g.part(Wood).boxed(Vec3::new(board.x, y + 1.35, board.y), Vec3::new(1.5, 0.95, 0.07), d.perp().to_angle(), rgba(mul(pal.wood, 0.9)));
+        let face = board + d * 0.05;
+        g.part(Matte).boxed(Vec3::new(face.x, y + 1.38, face.y), Vec3::new(1.3, 0.78, 0.02), d.perp().to_angle(), rgba([0.36, 0.5, 0.34]));
+        g.part(Wood).boxed(Vec3::new(board.x, y + 2.15, board.y), Vec3::new(1.9, 0.08, 0.6), d.perp().to_angle(), rgba(mul(pal.wood, 0.6)));
+        let bin = board + d.perp() * 1.5;
+        lifted(g, gh(bin), |g| bin_world(g, bin, mul(pal.wood, 0.55)));
+    }
+    // ── woodland: dense native trees clear of the trails ────────────────
+    let clear_vp = |w: Vec2| {
+        spots.viewpoint.is_none_or(|(vp, look)| {
+            let rel = w - vp;
+            // The view: nothing in a wedge in front of the deck for 14 m.
+            let ahead = rel.dot(Vec2::from_angle(look));
+            rel.length() > 4.5 && !(ahead > 0.0 && ahead < 14.0 && rel.perp_dot(Vec2::from_angle(look)).abs() < 2.5 + ahead * 0.5)
+        })
+    };
+    let clear_board = |w: Vec2| spots.trailhead.is_none_or(|(b, _)| b.distance(w) > 3.5);
+    let mut placed: Vec<Vec2> = Vec::new();
+    let leafy = matches!(pal.flora, crate::climate::Flora::Leafy | crate::climate::Flora::Dry);
+    for _ in 0..((area / 24.0) as usize + 4).min(240) {
+        let Some(p) = c.random_inside(rng, 1.6) else { continue };
+        let w = f.to_world(p.x, p.y);
+        if park.path_distance(w) < 2.6 || placed.iter().any(|q| q.distance(w) < 3.8) || !park.inside_world(w, 1.4) || !clear_vp(w) || !clear_board(w) || park.covered(w, 2.0) || !park.clear_of_benches(w, 2.0) {
+            continue;
+        }
+        placed.push(w);
+        let y = gh(w);
+        let leaf = mul(pal.foliage, rng.random_range(0.62..0.95));
+        let r = rng.random::<f32>();
+        match pal.flora {
+            crate::climate::Flora::Palms if r < 0.4 => tree_kind(g, w, y, TreeKind::Palm, rng.random_range(8.0..12.0), 2.4, mul(pal.bark, 1.3), leaf),
+            crate::climate::Flora::Conifers | crate::climate::Flora::Moss => tree_kind(g, w, y, TreeKind::Conifer, rng.random_range(8.0..14.0), rng.random_range(1.8..2.6), pal.bark, leaf),
+            _ if r < if leafy { 0.3 } else { 0.15 } => tree_kind(g, w, y, TreeKind::Conifer, rng.random_range(8.0..13.0), rng.random_range(1.9..2.7), pal.bark, leaf),
+            _ => tree_kind(g, w, y, TreeKind::Round, rng.random_range(6.0..10.0), rng.random_range(2.2..3.4), pal.bark, leaf),
+        }
+    }
+    // ── near detail: shrubs, tufts and flowers, boulders on the steep ────
+    g.lod(crate::surface::Lod::Near, |g| {
+        let flowers = [[0.9, 0.85, 0.3], [0.8, 0.35, 0.6], [0.95, 0.95, 0.92], [0.55, 0.45, 0.9]];
+        for _ in 0..((area / 16.0) as usize).min(260) {
+            let Some(p) = c.random_inside(rng, 0.8) else { continue };
+            let w = f.to_world(p.x, p.y);
+            if park.path_distance(w) < 1.3 || !clear_board(w) || spots.viewpoint.is_some_and(|(vp, _)| vp.distance(w) < 3.0) {
+                continue;
+            }
+            let y = gh(w);
+            let k = rng.random::<f32>();
+            if k < 0.35 {
+                let r = rng.random_range(0.5..1.1);
+                let col = mul(pal.foliage, rng.random_range(0.55..0.85));
+                scrub_world(g, rng, w, y, r, col);
+            } else if k < 0.5 {
+                let col = flowers[rng.random_range(0..flowers.len())];
+                g.part(Foliage).boxed(Vec3::new(w.x, y + 0.14, w.y), Vec3::new(0.22, 0.26, 0.22), 0.0, rgba(col));
+            } else {
+                let top = y + rng.random_range(0.35..0.75);
+                let col = mul(pal.foliage_dry, rng.random_range(0.75..1.05));
+                g.part(Foliage).cylinder_capped(w, 0.45, 0.12, y, top, 5, false, true, rgba(col));
+            }
+        }
+        if spots.relief > 4.0 {
+            for _ in 0..((area / 260.0) as usize).min(24) {
+                let Some(p) = c.random_inside(rng, 1.5) else { continue };
+                let w = f.to_world(p.x, p.y);
+                let fall = (gh(w + Vec2::X * 2.0) - gh(w - Vec2::X * 2.0)).abs().max((gh(w + Vec2::Y * 2.0) - gh(w - Vec2::Y * 2.0)).abs()) / 4.0;
+                if fall < 0.25 || park.path_distance(w) < 1.8 || placed.iter().any(|q| q.distance(w) < 1.5) {
+                    continue;
+                }
+                let r = rng.random_range(0.5..1.3);
+                let col = mul(pal.stone, rng.random_range(0.75..1.0));
+                rock_world(g, rng, w, gh(w), r, col);
+            }
+        }
+    });
+}
+
+/// [r19-nature] Draw `body` (things standing on the ground at height 0)
+/// raised by `dy`: a bench or a bin on the hillside.
+fn lifted(g: &mut Geometry, dy: f32, body: impl FnOnce(&mut Geometry)) {
+    for layer in g.detail.iter_mut() {
+        if layer.is_empty() {
+            layer.resize_with(crate::surface::Surface::ALL.len(), MeshData::default);
+        }
+    }
+    let before: Vec<usize> = g.meshes_mut().map(|(_, m)| m.positions.len()).collect();
+    body(g);
+    for ((_, m), b) in g.meshes_mut().zip(before) {
+        for p in m.positions[b..].iter_mut() {
+            p[1] += dy;
         }
     }
 }

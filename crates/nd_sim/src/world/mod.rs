@@ -64,6 +64,10 @@ mod cargo_hub_tests;
 mod island_lots_tests;
 #[cfg(test)]
 mod hillside_tests;
+/// [r19-nature] Nature parks: the plan's sub-zone and the lots.
+mod nature_park;
+#[cfg(test)]
+mod nature_park_tests;
 #[cfg(test)]
 mod stairs_tests;
 mod cars;
@@ -1268,6 +1272,8 @@ impl World {
         self.note_path_links();
         let links: Vec<Vec2> = self.path_links.links.iter().map(|l| l.pos).collect();
         crate::park::plan_parks_wild(&mut self.lots, &self.land_value, &links, &self.parks.preserves);
+        // [r19-nature] Nature parks: trails on the hillside as it lies.
+        crate::nature_park::plan_nature_parks(&mut self.lots, &self.landscape);
         // [r8-parks] The parks' car parks: their bays are the spaces.
         self.sync_park_bays();
         // [attractions] The park clears every non-park lot's plan: the

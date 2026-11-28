@@ -256,6 +256,11 @@ pub struct LotShore {
     pub seaward: Vec2,
     /// A public beach (a park painted as one with the Zone tool).
     pub beach: bool,
+    /// [r19-nature] A nature park (a park painted as one with the Zone
+    /// tool, `nature_park::NATURE_SUBZONE`): its ground is left as it lies,
+    /// never levelled or walled (`landscape::Ground::build_with`). Kept
+    /// here with the beach flag, the other park sub-zone.
+    pub nature: bool,
 }
 
 impl LotShore {
