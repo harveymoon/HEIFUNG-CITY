@@ -172,6 +172,7 @@ fn road(ui: &mut egui::Ui, tools: &mut ToolState) {
                 crate::tools::DrawMethod::Straight => "Click points; straight legs between them. Enter or right-click lays the road.",
                 crate::tools::DrawMethod::Curved => "Click points; a smooth curve through them. Enter or right-click lays the road.",
                 crate::tools::DrawMethod::Circle => "Click the centre, then the edge: a closed circular road of this type (for a give-way ring with entries, use the Roundabout).",
+                crate::tools::DrawMethod::Topology => "Click points as for Straight; a leg too steep for this road is laid up the hill by itself, winding with hairpins along the way shown faintly (no X needed). Enter or right-click lays it.",
             };
             if ui.selectable_label(tools.draw_method() == m, label).on_hover_text(tip).clicked() {
                 tools.set_draw(m);

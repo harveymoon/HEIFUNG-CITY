@@ -188,6 +188,9 @@ pub struct ToolState {
     /// place of the road drawn: laid as found, its corners not rounded
     /// (auto-curve fillets broke its hairpins and its grade).
     pub laid_route: Option<Vec<SVec2>>,
+    /// [r19-hillx] The Topology aware draw method: legs too steep are laid
+    /// along the way up the hill without X.
+    pub topology: bool,
     /// [r19-hills] The Edit tool's picked point: its height is set on its
     /// own (Page Up / Page Down, the pane's buttons), a junction's with
     /// every road meeting there.
@@ -683,6 +686,7 @@ impl ToolState {
         }
         self.curved = m == super::DrawMethod::Curved;
         self.circle = m == super::DrawMethod::Circle;
+        self.topology = m == super::DrawMethod::Topology;
     }
 
     /// [r19-flags] Flag 32: a straight street's sharp bends rounded to its
@@ -708,6 +712,8 @@ impl ToolState {
     pub fn draw_method(&self) -> super::DrawMethod {
         if self.circle {
             super::DrawMethod::Circle
+        } else if self.topology && !self.curved {
+            super::DrawMethod::Topology
         } else if self.curved {
             super::DrawMethod::Curved
         } else {
@@ -889,6 +895,7 @@ impl Default for ToolState {
             hill_tunnel_asked: false,
             hill_request: None,
             laid_route: None,
+            topology: false,
             edit_point: None,
             cursor_pin: None,
             pillars: Default::default(),

@@ -155,3 +155,49 @@ fn the_hill_request_holds_while_the_pointer_drifts() {
     avenue.lanes_fwd = 2;
     assert!(!a.near(&avenue), "another kind of road looks again");
 }
+
+/// [r19-hillx] The Topology aware draw method lays a leg too steep for a
+/// local street up the hill by itself (no X): on a generated river valley
+/// (relief 1, seed 11) the straight 400 m leg from (-1000, 0) to
+/// (-1400, 0) climbs ~99 m at 39%; laid, it is the way up, every leg within
+/// the street's grade on the land. Straight keeps the leg as drawn.
+#[test]
+fn topology_aware_lays_a_steep_leg_up_the_hill() {
+    let mut land = nd_sim::LandscapeParams::preset(nd_sim::LandscapePreset::RiverValley, 11);
+    land.relief = 1.0;
+    let (a, b) = (SVec2::new(-1000.0, 0.0), SVec2::new(-1400.0, 0.0));
+    for topology in [true, false] {
+        let mut sim = Sim::new();
+        let mut w = nd_sim::World::new(nd_sim::WorldConfig { landscape: land.clone(), ..Default::default() });
+        w.economy.treasury = 1e9;
+        sim.world.replace(w);
+        let mut t = ToolState::default();
+        t.tool = Tool::Road;
+        t.kind = RoadKind::Street;
+        (t.lanes_fwd, t.lanes_bwd) = (1, 1);
+        t.set_draw(if topology { DrawMethod::Topology } else { DrawMethod::Straight });
+        assert_eq!(t.draw_method() == DrawMethod::Topology, topology);
+        t.points = vec![a, b];
+        t.point_levels = vec![0.0, 0.0];
+        let route = sim.world.hill_route_along(&t.points, &t.levels(), RoadKind::Street, 1, 1);
+        let Some(Ok(route)) = route else { panic!("no way up the valley side: {route:?}") };
+        let before = sim.world.effective_plan().gestures.len();
+        super::road::finish_road(&mut sim, &mut t);
+        let plan = sim.world.effective_plan();
+        if topology {
+            assert!(t.status.contains("added to project"), "{}", t.status);
+            assert_eq!(plan.gestures.len(), before + 1);
+            let Some(nd_sim::Gesture::Road { points, .. }) = plan.gestures.last_key_value().map(|(_, g)| g) else { panic!("no road laid") };
+            assert_eq!(*points, route.points, "laid along the way up, as found");
+            assert!(points.len() > 2);
+            assert!(route.steepest <= route.grade + 1e-3, "every leg within grade: {} > {}", route.steepest, route.grade);
+        } else {
+            // Straight: the steep leg itself (refused or warned), never the route.
+            if let Some((_, nd_sim::Gesture::Road { points, .. })) = plan.gestures.last_key_value() {
+                assert!(plan.gestures.len() == before || points.len() == 2, "straight keeps the leg as drawn");
+            }
+        }
+    }
+    assert_eq!(DrawMethod::parse("topology"), Some(DrawMethod::Topology));
+    assert_eq!(DrawMethod::parse("Topology aware"), Some(DrawMethod::Topology));
+}

@@ -136,6 +136,7 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _selection:
 /// into the project, or say why not. [r19-hills] A refused road keeps its
 /// points (the player's plan is never just cleared).
 pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
+    topology_route(&sim.world, tools);
     {
         let mut keep = false;
         if tools.points.len() >= 2 {
@@ -259,6 +260,31 @@ pub(crate) fn zigzag_asked(w: &nd_sim::World, t: &mut ToolState, x: bool, ctrl: 
     zigzag
 }
 
+/// [r19-hillx] The Topology aware draw method: the road drawn, its steep
+/// legs replaced by the way up the hill (`World::hill_route_along`), as X
+/// would; nothing when no leg is too steep or no way fits (then the usual
+/// refusal or warning says why). True when the road is now the way up.
+pub(crate) fn topology_route(w: &nd_sim::World, t: &mut ToolState) -> bool {
+    if !t.topology || t.curved || t.circle || t.interchange || t.kind == RoadKind::Rail || t.points.len() < 2 || t.is_laid_route(&t.points.clone()) {
+        return false;
+    }
+    let (lf, lb) = if t.kind != RoadKind::Street { (0, 0) } else { (t.lanes_fwd, t.lanes_bwd) };
+    let Some(Ok(r)) = w.hill_route_along(&t.points, &t.levels(), t.kind, lf, lb) else { return false };
+    let levels = r.levels.clone();
+    t.switchback = Some(r.points.clone());
+    t.hill = Some(Ok(r));
+    if !t.take_switchback() {
+        return false;
+    }
+    if levels.len() == t.points.len() {
+        t.point_levels = levels.clone();
+        for (c, l) in t.point_clicks.iter_mut().zip(&levels) {
+            c.level = *l;
+        }
+    }
+    true
+}
+
 /// [r19-hillx] The one line the Road pane and the status give for a road
 /// too steep for its hill when a way up is offered (or can be looked for).
 pub(crate) const TOO_STEEP_X: &str = "Too steep: press X (or click) to lay a zig-zag up the hill";
@@ -293,6 +319,7 @@ pub(crate) fn fold_steep(warnings: &mut Vec<String>) {
 pub(crate) fn steep_line(tools: &ToolState) -> Option<(String, bool)> {
     let steep = tools.grade_warnings.iter().find(|m| is_steep_warning(m));
     match &tools.hill {
+        Some(Ok(_)) if tools.topology => Some(("Too steep: Topology aware lays it up the hill (the faint way), Enter or right-click".into(), false)),
         Some(Ok(_)) => Some((TOO_STEEP_X.into(), true)),
         Some(Err(why)) => Some((format!("Too steep, and no zig-zag fits: {why}"), false)),
         None => {
