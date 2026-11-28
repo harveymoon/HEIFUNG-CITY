@@ -299,7 +299,11 @@ impl World {
             let c = &self.citizens[id];
             (c.owns_bike, c.class())
         };
-        if owns_bike && (class == Tier::High || self.rng.random_bool(0.35)) {
+        // [bike-parking] Only with the bike to hand: without it the "joy
+        // ride" was a long walk across town to a park and back, hours
+        // away from the kitchen at home.
+        let bike_at_hand = self.bike_here(id, self.citizens[id].pos);
+        if owns_bike && (class == Tier::High || self.rng.random_bool(0.35)) && bike_at_hand {
             if let Some(park) = self.choose_place(id, LandUse::Park, false) {
                 self.travel_to(id, Some(park), Purpose::Visit(LandUse::Park));
                 return;

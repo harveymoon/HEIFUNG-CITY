@@ -294,6 +294,13 @@ pub struct BikeDay {
     pub fetched: u32,
     /// Bikes left at racks or poles over a day by midnight (untidy).
     pub left: u32,
+    /// Ride-length trips its owner walked because the bike was elsewhere:
+    /// all, and with the bike at home, at a stop or station's rack, or
+    /// locked up elsewhere in town.
+    pub walked_no_bike: u32,
+    pub no_bike_home: u32,
+    pub no_bike_station: u32,
+    pub no_bike_town: u32,
 }
 
 /// [bike-parking] Every bike away from home and every rack in town.

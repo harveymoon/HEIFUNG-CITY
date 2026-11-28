@@ -315,6 +315,10 @@ mod towers_tests;
 mod taxis;
 /// [r14-foodtrucks] Food trucks at work.
 mod food_trucks;
+// [lunch] Breakfast before leaving, lunch breaks near work.
+mod lunch;
+#[cfg(test)]
+mod lunch_tests;
 /// [r18-water] Private boats at the marinas and their trips.
 pub mod boats;
 /// [r18-eboats] Police boats, fireboats and water ambulances.

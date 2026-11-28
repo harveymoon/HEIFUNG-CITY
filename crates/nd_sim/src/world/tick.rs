@@ -249,6 +249,10 @@ impl World {
     if tick % 10 == 0 {
         crate::prof!("step_construction", self.step_construction());
     }
+    // [lunch] the hungry at work take a lunch break near by
+    if tick % 60 == 12 {
+        crate::prof!("lunch_breaks", self.lunch_breaks());
+    }
     // [waterfront] beaches (access, weather, crowds), private jetties
     if tick % 60 == 33 {
         crate::prof!("hourly_shore", self.hourly_shore());

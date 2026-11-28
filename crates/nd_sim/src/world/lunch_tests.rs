@@ -1,0 +1,88 @@
+//! [lunch] Breakfast before leaving home and a lunch break near work.
+
+use super::*;
+use crate::market::{Business, BusinessKind, Resource};
+use crate::mind::IdleMind;
+
+fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
+    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
+}
+
+fn town() -> World {
+    let mut w = World::new(WorldConfig { emergencies: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+    w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
+    w.add_zone(square(-200.0, 10.0, 190.0), LandUse::Commercial);
+    w.add_zone(square(10.0, 10.0, 190.0), LandUse::Residential);
+    let mut minds = IdleMind;
+    for _ in 0..12 * 60 {
+        w.tick(&mut minds);
+    }
+    let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
+    for id in ids {
+        w.finish_construction(id);
+    }
+    // Households move into the finished homes.
+    for _ in 0..120 {
+        w.tick(&mut minds);
+    }
+    w
+}
+
+#[test]
+fn a_hungry_worker_buys_lunch_near_work_and_eats() {
+    let mut w = town();
+    // A bakery with bread in the shop zone, and someone at work next door.
+    let shops: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Commercial).map(|(id, _)| id).collect();
+    assert!(shops.len() >= 2, "two commercial buildings");
+    let (bakery, work) = (shops[0], shops[1]);
+    {
+        let b = &mut w.buildings[bakery];
+        let mut bz = Business::new(BusinessKind::Bakery, b.jobs.max(4));
+        bz.add(Resource::BakedGoods, 20.0);
+        b.business = Some(bz);
+    }
+    w.clock.tick = (w.clock.tick / 1440 + 1) * 1440 + 12 * 60;
+    let hour = w.clock.hour() as u8;
+    if !w.buildings[bakery].serves_at(hour) {
+        return; // its hours do not cover noon (the look decides): nothing to test
+    }
+    let id = w.citizens.keys().next().expect("someone moved in");
+    {
+        let c = &mut w.citizens[id];
+        c.work = Some(work);
+        c.inside = Some(work);
+        c.activity = Activity::Working;
+        c.satiety = 0.2;
+        c.savings = 500.0;
+    }
+    let stock = w.buildings[bakery].business.as_ref().unwrap().stock_of(Resource::BakedGoods);
+    w.lunch_breaks();
+    assert!(w.citizens[id].satiety > 0.2, "fed: {}", w.citizens[id].satiety);
+    assert!(w.buildings[bakery].business.as_ref().unwrap().stock_of(Resource::BakedGoods) < stock, "from the bakery's shelf");
+    assert_eq!(w.economy.market.food.today.lunches, 1);
+    // Off for the probes' "before" runs.
+    w.citizens[id].satiety = 0.2;
+    w.economy.market.lunch_off = true;
+    w.lunch_breaks();
+    assert!((w.citizens[id].satiety - 0.2).abs() < 1e-6);
+}
+
+#[test]
+fn breakfast_comes_from_the_pantry_before_leaving_hungry() {
+    let mut w = town();
+    let id = w.citizens.iter().find(|(_, c)| c.home.is_some() && c.household.is_some()).map(|(id, _)| id).expect("a resident");
+    let (home, hid) = (w.citizens[id].home.unwrap(), w.citizens[id].household.unwrap());
+    w.households[hid].groceries = 3.0;
+    {
+        let c = &mut w.citizens[id];
+        c.inside = Some(home);
+        c.activity = Activity::AtHome;
+        c.satiety = 0.3;
+    }
+    w.breakfast(id);
+    assert!(w.citizens[id].satiety > 0.7, "ate: {}", w.citizens[id].satiety);
+    assert!((w.households[hid].groceries - 2.0).abs() < 1e-6);
+    // Not hungry: no second breakfast.
+    w.breakfast(id);
+    assert!((w.households[hid].groceries - 2.0).abs() < 1e-6);
+}

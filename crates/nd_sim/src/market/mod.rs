@@ -61,6 +61,10 @@ pub fn best_seller<'a>(sellers: impl Iterator<Item = (BuildingId, &'a Business, 
 /// Per-resource market statistics for the UI.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct MarketStats {
+    /// [lunch] Probes' "before" runs (`ND_LUNCH=0`): no breakfast before
+    /// leaving and no lunch breaks. Not saved.
+    #[serde(skip)]
+    pub lunch_off: bool,
     pub avg_price: BTreeMap<Resource, f32>,
     pub stock: BTreeMap<Resource, f32>,
     pub deals_today: u32,
@@ -115,6 +119,10 @@ pub struct FoodDay {
     pub written_off: f32,
     /// Shops (any taking customers) that repaired their run-down building.
     pub shops_repaired: u32,
+    /// [lunch] Lunch breaks that fed someone at work.
+    pub lunches: u32,
+    /// [lunch] Groceries bought for an empty pantry in the lunch hour.
+    pub lunch_shopping: u32,
 }
 
 /// [r12-hunger] Today's [`FoodDay`] and yesterday's.

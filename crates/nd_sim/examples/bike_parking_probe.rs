@@ -16,6 +16,7 @@ fn main() {
     let off = std::env::var("ND_BIKE_PARKING").is_ok_and(|v| v == "0");
     let mut w = World::read_save(&src).expect("load");
     w.vehicles.bikes.disabled = off;
+    w.economy.market.lunch_off = std::env::var("ND_LUNCH").is_ok_and(|v| v == "0");
     let mut minds = nd_minds::RuleBasedMind::default();
     // PERTURB=k: the first k ticks with the idle mind (as `r19_soak_probe`),
     // to tell a run's fate from small nudges.
@@ -29,6 +30,10 @@ fn main() {
     let (mut incidents, mut ext_calls, mut ext_fees) = ([0u32; 3], 0u32, 0f64);
     // Hungry people (satiety under 0.35), summed at each hour, and food trips.
     let (mut hungry_hours, mut grocery_trips) = (0u64, 0u64);
+    let (mut famished_hours, mut lunches) = (0u64, 0u64);
+    // Wheels bought and sold (cars, bikes), moves out, and pains.
+    let (mut cars_bought, mut cars_sold, mut bikes_bought, mut bikes_sold) = (0u32, 0u32, 0u32, 0u32);
+    let (emig0, disp0) = (w.economy.emigrated_total, w.economy.displaced_total);
     let (coll0, crash0) = (w.peds.collisions_total, w.driving.crashes_total);
     let (pop0, cash0) = (w.citizens.len(), w.economy.treasury);
     println!("{src} (perturb {perturb}): day {} {:02}:00, people {pop0}, treasury {cash0:.0}, bike owners {}, bike parking {}", w.clock.day() + 1, w.clock.hour(), w.citizens.values().filter(|c| c.owns_bike).count(), if off { "OFF" } else { "on" });
@@ -50,6 +55,10 @@ fn main() {
             day.walked += d.walked;
             day.no_rack += d.no_rack;
             day.park_ride += d.park_ride;
+            day.walked_no_bike += d.walked_no_bike;
+            day.no_bike_home += d.no_bike_home;
+            day.no_bike_station += d.no_bike_station;
+            day.no_bike_town += d.no_bike_town;
         }
         w.tick(&mut minds);
         w.drain_events();
@@ -61,9 +70,16 @@ fn main() {
         }
         if w.clock.minute_of_day() % 60 == 0 {
             hungry_hours += w.citizens.values().filter(|c| c.satiety < 0.35).count() as u64;
+            famished_hours += w.citizens.values().filter(|c| c.satiety < 0.25).count() as u64;
         }
         if w.clock.minute_of_day() == 1439 {
+            let st = &w.vehicles.stats;
+            cars_bought += st.bought_today;
+            cars_sold += st.sold_today;
+            bikes_bought += st.bikes_bought_today;
+            bikes_sold += st.bikes_sold_today;
             grocery_trips += w.economy.market.food.today.bought as u64;
+            lunches += w.economy.market.food.today.lunches as u64;
         }
         let now = w.vehicles.stats.trips_today;
         for i in 0..now.len().min(16) {
@@ -77,6 +93,11 @@ fn main() {
     day.walked += d.walked;
     day.no_rack += d.no_rack;
     day.park_ride += d.park_ride;
+    day.walked_no_bike += d.walked_no_bike;
+    day.no_bike_home += d.no_bike_home;
+    day.no_bike_station += d.no_bike_station;
+    day.no_bike_town += d.no_bike_town;
+    println!("  walked a ride-length trip with the bike elsewhere: {} (bike at home {}, at a stop or station {}, elsewhere in town {})", day.walked_no_bike, day.no_bike_home, day.no_bike_station, day.no_bike_town);
     let all: u64 = TripMode::ALL.iter().map(|m| total[m.index()]).sum();
     let mut s = String::new();
     for m in TripMode::ALL {
@@ -93,6 +114,16 @@ fn main() {
         println!("    {:<16} racks {n:>5} places {c:>6} used {u:>5}", k.key());
     }
     println!("  incidents (fire, crime, medical) {incidents:?}; out-of-town calls {ext_calls}, fees {ext_fees:.0}; pedestrians hit {}, crashes {}; hungry people (hourly mean) {:.0}; groceries bought {grocery_trips}", w.peds.collisions_total - coll0, w.driving.crashes_total - crash0, hungry_hours as f64 / hours as f64);
+    {
+        use nd_sim::citizens::TripMode;
+        let n = w.citizens.len().max(1) as f32;
+        let pain = |m: TripMode| w.citizens.values().map(|c| c.commute.pain_of(m)).sum::<f32>() / n;
+        let hungry2 = w.citizens.values().filter(|c| c.hungry_days >= 2).count();
+        let money: f64 = w.households.values().map(|h| h.money as f64).sum();
+        let no_food = w.households.values().filter(|h| h.groceries < 0.5).count();
+        println!("  lunch: famished (hourly mean) {:.0}; lunch breaks {lunches}; lunch {}", famished_hours as f64 / hours as f64, if w.economy.market.lunch_off { "OFF" } else { "on" });
+        println!("  wheels: cars bought {cars_bought} sold {cars_sold}, bikes bought {bikes_bought} sold {bikes_sold}; emigrated {}, displaced {}; hungry 2+ days {hungry2}; households with no groceries {no_food}, money {money:.0}; mean pain walk {:.3} bike {:.3} bus {:.3}", w.economy.emigrated_total - emig0, w.economy.displaced_total - disp0, pain(TripMode::Walk), pain(TripMode::Bike), pain(TripMode::Bus));
+    }
     let mut b: Vec<(String, f64)> = books.into_iter().collect();
     b.sort_by(|x, y| y.1.abs().total_cmp(&x.1.abs()));
     println!("  books (closed days, sum): {}", b.iter().map(|(k, v)| format!("{k} {v:.0}")).collect::<Vec<_>>().join("; "));
