@@ -41,7 +41,7 @@ fn main() {
         flush(&w);
     }
     let new: f64 = fees.iter().sum();
-    let cash1 = w.economy.treasury;
+    let cash1 = w.economy.treasury as f64;
     for (k, kind) in ["fire", "crime", "medical"].into_iter().enumerate() {
         println!("  {}: {} calls by the next town, billed {:.0} (old billing {:.0})", kind, calls[k], fees[k], calls[k] as f64 * OUT_OF_TOWN_FEE[k] as f64);
     }
