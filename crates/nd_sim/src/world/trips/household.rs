@@ -32,6 +32,11 @@ impl World {
         let rate = self.economy.taxes.rate(cat);
         let surcharge = self.economy.taxes.surcharge(cat);
         let Some(c) = self.citizens.get_mut(cid) else { return };
+        // [r19-housing] Pensions rose (`PENSION`): retirees from an older
+        // save draw the new rate.
+        if c.stage() == LifeStage::Retiree && c.work.is_none() && (0.0..PENSION).contains(&c.income) {
+            c.income = PENSION;
+        }
         // [tax] A rate well over the standard is felt: a little mood a day,
         // and now and then a word about it.
         if surcharge > 0.02 && c.income > 0.0 {
@@ -219,6 +224,13 @@ impl World {
             }
             return;
         }
+        // [r19-housing] Can't make ends meet with the rent not to blame
+        // (retirees on a pension, gig money): a cheaper home if one is free,
+        // and at the last, family out of town, instead of sinking for ever
+        // (AUD-3: Harvey's big city gained ~105 households in debt a day).
+        if self.ends_meet_move(hid, home, rent, income, money, members.len()) {
+            return;
+        }
         // Burdened but not yet stressed: take a cheaper place when one is free.
         if rent > income * AFFORDABLE_SHARE {
             if self.rng.random::<f32>() < 0.25 {
@@ -253,6 +265,35 @@ impl World {
                 }
             }
         }
+    }
+
+    /// [r19-housing] A housed household deep in debt that the rent-stress
+    /// path never reaches (its rent is under half its income): below
+    /// `DEBT_MOVE_PER_HEAD` a head it moves to a cheaper free home, below
+    /// `DEBT_LEAVE_PER_HEAD` with nowhere cheaper it leaves town. True if
+    /// it moved or left.
+    pub(in crate::world) fn ends_meet_move(&mut self, hid: HouseholdId, home: BuildingId, rent: f32, income: f32, money: f32, heads: usize) -> bool {
+        let heads = heads.max(1) as f32;
+        if money >= -DEBT_MOVE_PER_HEAD * heads {
+            return false;
+        }
+        let family = self.has_children(hid);
+        if let Some(b) = self.choose_home(income, Some((home, rent)), family) {
+            self.move_household(hid, b, "Couldn't make ends meet. Moved somewhere cheaper: {}.");
+            return true;
+        }
+        if money >= -DEBT_LEAVE_PER_HEAD * heads {
+            return false;
+        }
+        let tick = self.clock.tick;
+        let members = self.households.get(hid).map(|h| h.members.clone()).unwrap_or_default();
+        for &m in &members {
+            if let Some(c) = self.citizens.get_mut(m) {
+                c.remember(tick, "The money never stretched to the end of the week here. Moving in with family out of town.");
+            }
+        }
+        self.emigrate_household(hid, crate::economy::LeaveReason::Rent);
+        true
     }
 
     /// The tier whose ordinary rent fits in `AFFORDABLE_SHARE` of `income`.

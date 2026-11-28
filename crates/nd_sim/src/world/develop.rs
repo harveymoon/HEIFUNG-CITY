@@ -658,6 +658,9 @@ impl World {
         }
         let ids: Vec<BuildingId> = self.buildings.keys().collect();
         crate::prof_scope!("du_buildings_and_rest");
+        // [r19-housing] In a housing crisis cheap homes on dear land are not
+        // torn down for dear ones (their tenants would join the camps).
+        let crisis = self.cheap_homes_crisis();
         for bid in ids {
             if self.buildings[bid].construction.is_some() {
                 continue;
@@ -715,7 +718,7 @@ impl World {
             let redevelop = if lu != LandUse::Park && !special {
                 let b = &mut self.buildings[bid];
                 b.high_land_days = if tier == Tier::Low && target == Tier::High { b.high_land_days.saturating_add(1) } else { 0 };
-                b.high_land_days >= REDEVELOP_DAYS
+                b.high_land_days >= REDEVELOP_DAYS && !(crisis && lu == LandUse::Residential)
             } else {
                 false
             };
@@ -1084,8 +1087,11 @@ impl World {
     /// more of them there are; a queue of newcomers pulls it down one tier.
     pub(super) fn residential_tier(&mut self, land_tier: Tier) -> Tier {
         let mut tier = land_tier;
-        if tier == Tier::Low {
-            return tier;
+        // [r19-housing] A housing crisis builds cheap homes on every new
+        // site until the camps empty (AUD-4: Harvey's new city had 676 free
+        // homes, all but 21 High, and 415 homeless households on $73).
+        if tier == Tier::Low || self.cheap_homes_crisis() {
+            return Tier::Low;
         }
         let d = self.economy.housing_demand_by_tier;
         let want = Tier::ALL.into_iter().filter(|t| *t < tier).max_by(|a, b| d[a.index()].total_cmp(&d[b.index()]));
@@ -1099,6 +1105,19 @@ impl World {
             tier = tier.down();
         }
         tier
+    }
+
+    /// [r19-housing] The tier a district's look builds at; in a housing
+    /// crisis its homes are never built dearer than the demand asked for
+    /// (a suburb or a capsule district puts up starter homes), though a
+    /// cheap look still lowers it.
+    pub(super) fn look_tier(&self, look: crate::districts::Look, lu: LandUse, tier: Tier) -> Tier {
+        let t = look.tier(tier);
+        if lu == LandUse::Residential && self.cheap_homes_crisis() {
+            t.min(tier)
+        } else {
+            t
+        }
     }
 
     pub fn build_on(&mut self, lot_id: LotId) {
@@ -1155,7 +1174,7 @@ impl World {
         // tier and height that go with it.
         let look = self.district_look_for(lot_id, lu);
         if let Some(l) = look {
-            tier = l.tier(tier);
+            tier = self.look_tier(l, lu, tier);
         }
         let mut floors = self.pick_floors(lot_id, lu, tier);
         if let Some(l) = look {

@@ -17,8 +17,10 @@ pub const RETIRE_AGE: u8 = 67;
 /// School years. Nothing uses them yet: when schools exist, children of this
 /// age go to one during the day (see `Citizen::goes_to_school`).
 pub const SCHOOL_AGES: std::ops::Range<u8> = 6..ADULT_AGE;
-/// Daily pension of a retiree.
-pub const PENSION: f32 = 45.0;
+/// Daily pension of a retiree. [r19-housing] 45 → 60: after the 12% tax,
+/// living ($20), groceries (2 x $6) and a Low rent ($7-20) 45 left every
+/// retiree a few dollars short each day, so they all sank into debt (AUD-3).
+pub const PENSION: f32 = 60.0;
 /// Groceries one person eats in a day (a unit restores 0.45 satiety, and
 /// satiety drains about 0.8 a day).
 pub const GROCERIES_PER_PERSON_DAY: f32 = 2.0;
