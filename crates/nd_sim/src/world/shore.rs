@@ -277,6 +277,20 @@ impl World {
         false
     }
 
+    /// [QA3-7] The name of a beach (or beach site) on a lot of the same run
+    /// as `lot` (`shore::abutting`), if one stands there.
+    fn run_beach_name(&self, lot: LotId) -> Option<String> {
+        let me = self.lots.get(lot)?;
+        let c = me.center;
+        self.lots
+            .iter()
+            .filter(|(id, l)| *id != lot && l.shore.beach && l.land_use == LandUse::Park && l.center.distance(c) < 400.0)
+            .filter(|(_, l)| shore::abutting(&me.polygon, &l.polygon))
+            .filter_map(|(_, l)| l.building.and_then(|b| self.buildings.get(b)).filter(|b| b.land_use == LandUse::Park))
+            .map(|b| b.name.clone())
+            .find(|n| shore::is_beach_name(n))
+    }
+
     /// The beaches as they stand: one per park building on a beach lot
     /// (named when it first opens as one); gone ones dropped.
     fn refresh_beach_list(&mut self) {
@@ -302,11 +316,14 @@ impl World {
             let c = self.lots[lot].center;
             let seed = (c.x.round() as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (c.y.round() as i64 as u64) ^ 0xBEAC_4000;
             let tier = Tier::for_land_value(self.land_value.at(c));
-            if self.site_clear(lot, SiteRule::STREET) && self.build_on_named(lot, None, Some(shore::beach_name(seed))).is_some() {
+            // [QA3-7] A lot of a run already started takes its beach's name
+            // (the sites of one painted strip had a name each).
+            let name = self.run_beach_name(lot).unwrap_or_else(|| shore::beach_name(seed));
+            if self.site_clear(lot, SiteRule::STREET) && self.build_on_named(lot, None, Some(name.clone())).is_some() {
                 continue;
             }
             let value = self.lot_value(lot);
-            let mut b = Building::new(lot, LandUse::Park, 0, tier, seed, shore::beach_name(seed), self.clock.tick, value);
+            let mut b = Building::new(lot, LandUse::Park, 0, tier, seed, name, self.clock.tick, value);
             let mut site = Construction::new(self.park_build_days(lot, tier));
             site.follows_park = true;
             site.deliveries = Construction::DELIVERIES;
@@ -328,7 +345,7 @@ impl World {
         // so a beach keeps its name as lots are added to it).
         let by_lot: HashMap<LotId, BuildingId> = now.iter().map(|(b, l)| (*l, *b)).collect();
         let lot_ids: Vec<LotId> = now.iter().map(|x| x.1).collect();
-        let groups = shore::groups_of(&lot_ids, |a, b| shore::touching(&self.lots[a].polygon, &self.lots[b].polygon));
+        let groups = shore::groups_of(&lot_ids, |a, b| shore::abutting(&self.lots[a].polygon, &self.lots[b].polygon));
         let mut anchors: Vec<(BuildingId, Vec<BuildingId>, Vec<LotId>)> = Vec::new();
         for lots in groups {
             let mut members: Vec<BuildingId> = lots.iter().map(|l| by_lot[l]).collect();

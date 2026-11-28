@@ -20,11 +20,16 @@ pub(super) struct BikeRackRender {
     poles: HashMap<nd_sim::CitizenId, ((i32, i32), Entity)>,
     stands: HashMap<(u8, u16, u16), Handle<Mesh>>,
     bikes: Vec<Handle<Mesh>>,
+    /// [AR2] Pole bikes seen this tick (kept to save an allocation a tick).
+    seen: std::collections::HashSet<nd_sim::CitizenId>,
 }
 
 struct Drawn {
     /// Where and how big the rack was when its stand was drawn.
     sig: (i32, i32, u16, u16, u8),
+    /// [QA3-6] The height the stand was set at (only changes with `sig`),
+    /// so a frame adopting a new tick does no deck search per rack.
+    y: f32,
     stand: Option<Entity>,
     bikes: Vec<Entity>,
 }
@@ -79,6 +84,25 @@ fn bike_mesh(frame: [f32; 3]) -> Mesh {
     mesh_with_usage(&all, false, RenderAssetUsages::default())
 }
 
+/// [QA3-3] The level a rack (or a bike locked to a pole) stands on: the
+/// surface nearest the built ground, so a raised road over it does not lift
+/// it onto the deck (a deck at ground level, a quay or a plaza, still counts).
+pub(super) fn rack_ground(w: &nd_sim::World, p: SVec2) -> f32 {
+    if !w.relief {
+        return 0.0;
+    }
+    w.surface_height_near(p, w.ground_height(p))
+}
+
+/// A bike's slot at a rack whose stand is at `y`: the surface there nearest
+/// the stand's level (one deck search per bike spawned, none per frame).
+fn rack_slot_ground(w: &nd_sim::World, p: SVec2, y: f32) -> f32 {
+    if !w.relief {
+        return 0.0;
+    }
+    w.surface_height_near(p, y)
+}
+
 /// Turn local +z (a bike's length) to the world direction `d`.
 fn yaw_to(d: SVec2) -> Quat {
     Quat::from_rotation_y(d.x.atan2(d.y))
@@ -111,7 +135,11 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
         st.bikes = FRAMES.iter().map(|f| meshes.add(bike_mesh(*f))).collect();
     }
     let mat = mats.surface(Surface::Matte);
-    let ground = |p: SVec2| if w.relief { w.surface_height(p) } else { 0.0 };
+    // [QA3-3] The level a rack stands on: the ground (or a deck at the
+    // ground's height), never a raised road over it. `surface_height` gave
+    // the deck over the point, so a drive-thru's loops under a viaduct
+    // stood in its traffic lane 12 m up.
+    let ground = |p: SVec2| rack_ground(w, p);
     let near = band_range(nd_procgen::DetailBand::Near, false);
     let mid = band_range(nd_procgen::DetailBand::Mid, false);
     // Racks gone.
@@ -128,11 +156,11 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
     }
     for (k, r) in &bp.racks {
         let sig = ((r.pos.x * 10.0) as i32, (r.pos.y * 10.0) as i32, r.capacity, r.row, kind_tag(r.kind));
-        let y = ground(r.pos);
-        let out = SVec2::new(-r.along.y, r.along.x);
-        let turn = Quat::from_rotation_y((-r.along.y).atan2(r.along.x));
         let fresh = st.racks.get(k).is_none_or(|d| d.sig != sig);
         if fresh {
+            // [AR2] Height and turn only for a rack (re)drawn, not every tick.
+            let y = ground(r.pos);
+            let turn = Quat::from_rotation_y((-r.along.y).atan2(r.along.x));
             if let Some(d) = st.racks.remove(k) {
                 if let Some(e) = d.stand {
                     commands.entity(e).despawn();
@@ -146,7 +174,7 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
                 let mesh = st.stands.entry((sig.4, r.capacity, r.row)).or_insert_with(|| meshes.add(mesh_with_usage(&stand_mesh(r), false, RenderAssetUsages::default()))).clone();
                 commands.spawn((Mesh3d(mesh), MeshMaterial3d(mat.clone()), Transform::from_translation(Vec3::new(r.pos.x, y, r.pos.y)).with_rotation(turn), NotShadowCaster, mid.clone(), BikeRackTag)).id()
             });
-            st.racks.insert(*k, Drawn { sig, stand, bikes: Vec::new() });
+            st.racks.insert(*k, Drawn { sig, y, stand, bikes: Vec::new() });
         }
         let want = r.used.min(r.capacity).min(MAX_DRAWN) as usize;
         let have = st.racks[k].bikes.len();
@@ -156,6 +184,8 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
                 commands.entity(e).despawn();
             }
         } else if want > have {
+            let y = st.racks[k].y;
+            let out = SVec2::new(-r.along.y, r.along.x);
             let mut add = Vec::new();
             for i in have..want {
                 let p = r.slot(i as u16);
@@ -163,14 +193,16 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
                 // A hand's width either way, so a row is not a parade.
                 let skew = (nd_sim::hash::mix01(*k, i as u64 + 99) - 0.5) * 0.25;
                 let rot = yaw_to(out) * Quat::from_rotation_y(skew);
-                let e = commands.spawn((Mesh3d(st.bikes[colour].clone()), MeshMaterial3d(mat.clone()), Transform::from_translation(Vec3::new(p.x, ground(p), p.y)).with_rotation(rot), NotShadowCaster, near.clone(), BikeRackTag)).id();
+                let e = commands.spawn((Mesh3d(st.bikes[colour].clone()), MeshMaterial3d(mat.clone()), Transform::from_translation(Vec3::new(p.x, rack_slot_ground(w, p, y), p.y)).with_rotation(rot), NotShadowCaster, near.clone(), BikeRackTag)).id();
                 add.push(e);
             }
             st.racks.get_mut(k).unwrap().bikes.extend(add);
         }
     }
     // Bikes locked to poles, leaning a little.
-    let mut seen = std::collections::HashSet::new();
+    // [AR2] The set is kept between ticks (cleared, not rebuilt).
+    let mut seen = std::mem::take(&mut st.seen);
+    seen.clear();
     for (id, p) in bp.poles() {
         seen.insert(id);
         let at = ((p.x * 10.0) as i32, (p.y * 10.0) as i32);
@@ -187,11 +219,14 @@ pub(super) fn sync_bike_racks(mut commands: Commands, sim: Res<Sim>, mats: Res<M
         let e = commands.spawn((Mesh3d(st.bikes[colour].clone()), MeshMaterial3d(mat.clone()), Transform::from_translation(Vec3::new(p.x, ground(p), p.y)).with_rotation(rot), NotShadowCaster, near.clone(), BikeRackTag)).id();
         st.poles.insert(id, (at, e));
     }
-    let stale: Vec<nd_sim::CitizenId> = st.poles.keys().copied().filter(|id| !seen.contains(id)).collect();
-    for id in stale {
-        if let Some((_, e)) = st.poles.remove(&id) {
-            commands.entity(e).despawn();
+    if st.poles.len() > seen.len() {
+        let stale: Vec<nd_sim::CitizenId> = st.poles.keys().copied().filter(|id| !seen.contains(id)).collect();
+        for id in stale {
+            if let Some((_, e)) = st.poles.remove(&id) {
+                commands.entity(e).despawn();
+            }
         }
     }
+    st.seen = seen;
     let _ = SLOT;
 }

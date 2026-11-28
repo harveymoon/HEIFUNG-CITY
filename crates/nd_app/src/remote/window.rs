@@ -37,6 +37,8 @@ pub struct WindowRequests {
     pub open: Vec<&'static str>,
     /// The New Game window (not an `Info` window).
     pub new_game: Option<bool>,
+    /// [r19-ui3] The New Game wizard's step and starting-city pick, as by hand.
+    pub new_game_pick: Option<crate::ui::newgame::RemotePick>,
     /// Open (true) or close the Build window, optionally at a section.
     pub build: Option<(bool, Option<crate::ui::build::Cat>)>,
     /// Whether the Build window was open at the end of the last egui pass,
@@ -166,6 +168,9 @@ pub fn apply_window_requests(mut contexts: EguiContexts, mut req: ResMut<WindowR
     if let Some(open) = req.new_game.take() {
         crate::ui::newgame::set_open(ctx, open);
     }
+    if let Some(pick) = req.new_game_pick.take() {
+        crate::ui::newgame::remote_pick(ctx, pick);
+    }
     for (info, open) in std::mem::take(&mut req.queue) {
         let open = open.unwrap_or(!info.is_open(ctx));
         info.set_open(ctx, open);
@@ -243,6 +248,12 @@ pub(super) fn window(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         Ok(Named::NewGame) => {
             let open = opt_bool(cmd, "open")?.unwrap_or(true);
             ctx.windows.new_game = Some(open);
+            // [r19-ui3] `step` land / city / name / review and `city`
+            // empty / a citygen preset: picked as by hand.
+            let pick = crate::ui::newgame::RemotePick::parse(opt_str(cmd, "step")?, opt_str(cmd, "city")?)?;
+            if pick.step.is_some() || pick.city.is_some() {
+                ctx.windows.new_game_pick = Some(pick);
+            }
             Ok(json!({ "window": "new game", "open": open }))
         }
         Ok(Named::Build) => {

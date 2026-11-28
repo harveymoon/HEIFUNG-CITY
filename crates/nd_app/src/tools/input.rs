@@ -167,9 +167,8 @@ pub(crate) fn tool_input(
         }
     }
     if map_key(KeyCode::Backspace) && matches!(tools.tool, Tool::Road | Tool::Zone) {
-        tools.points.pop();
-        let n = tools.points.len();
-        tools.point_levels.truncate(n);
+        // [AR1] Its level and its click go with it.
+        tools.pop_point();
     }
     // Depth view: cycles Underground -> Ground -> Sky.
     if key(KeyCode::KeyU) && !ctrl {
