@@ -558,7 +558,9 @@ pub fn depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [r8] Lorry bays along the front, beside the office, where the real
     // lorries wait for the carrier.
     if c.real_boxes {
-        lorry_bays(g, c, Vec2::new(lo.x + 11.0, lo.y + 0.8), Vec2::new(hi.x - 2.0, lo.y + 9.4), 4, 0.03);
+        // [r19-port2] (F15) Three loading bays, then depot bays for the
+        // yard's own lorries where the row has room.
+        bay_row(g, c, Vec2::new(lo.x + 11.0, lo.y + 0.8), Vec2::new(hi.x - 2.0, lo.y + 9.4), 3, 4, 0.03);
     }
     // Container rows in the yard with a gantry crane over them.
     let yard_lo = Vec2::new(lo.x + 1.0, lo.y + 10.0);
@@ -918,7 +920,9 @@ pub fn container_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // [r8] With real boxes, painted bays along the loading lane where the
     // real lorries stand (the renderer draws them and the carrier).
     if c.real_boxes {
-        lorry_bays(g, c, Vec2::new(lo.x + 0.5, lo.y + 0.2), Vec2::new(hi.x - 0.5, lane_v + 4.7), 4, 0.03);
+        // [r19-port2] (F15) Three loading bays, then depot bays for the
+        // yard's (or hub's) own lorries where the row has room.
+        bay_row(g, c, Vec2::new(lo.x + 0.5, lo.y + 0.2), Vec2::new(hi.x - 0.5, lane_v + 4.7), 3, 4, 0.03);
     }
     for k in 0..if c.real_boxes { 0 } else { 3 } {
         let p = Vec2::new(lo.x + 7.0 + k as f32 * 13.0, lane_v);

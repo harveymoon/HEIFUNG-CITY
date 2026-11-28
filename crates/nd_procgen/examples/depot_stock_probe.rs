@@ -7,7 +7,7 @@
 //! day's flows and trade. Not part of the game.
 //!
 //! cargo run --profile fast -p nd_procgen --example depot_stock_probe -- save.ron [days=4] [out.ron]
-use nd_procgen::{BoxSlot, BuildingRules, Extras, Palette, BAY_TIER};
+use nd_procgen::{is_stack_tier, BoxSlot, BuildingRules, Extras, Palette};
 use nd_sim::containers::Owner;
 use nd_sim::mind::IdleMind;
 use nd_sim::World;
@@ -119,7 +119,7 @@ fn draw(w: &mut World, slots_of: &mut HashMap<nd_sim::BuildingId, Vec<BoxSlot>>)
         let Some(lot) = w.footprint(b) else { continue };
         let extras = Extras { ..nd_procgen::style_extras(w, b, &[]) };
         let g = nd_procgen::generate_building(&lot, bld.land_use, bld.floors, bld.tier, bld.condition, bld.seed, &rules, &pal, &extras);
-        let slots: Vec<BoxSlot> = g.box_slots.iter().copied().filter(|s| s.tier != BAY_TIER).collect();
+        let slots: Vec<BoxSlot> = g.box_slots.iter().copied().filter(|s| is_stack_tier(s.tier)).collect();
         slots_of.insert(b, slots);
     }
 }
@@ -198,7 +198,7 @@ fn candidates(w: &World) {
         let Some(fp) = w.footprint(id) else { continue };
         let extras = Extras { business: Some(nd_sim::BusinessKind::ContainerYard), real_boxes: true, ..nd_procgen::style_extras(w, id, &[]) };
         let g = nd_procgen::generate_building(&fp, b.land_use, b.floors, b.tier, b.condition, b.seed, &rules, &pal, &extras);
-        let slots: Vec<BoxSlot> = g.box_slots.iter().copied().filter(|s| s.tier != BAY_TIER).collect();
+        let slots: Vec<BoxSlot> = g.box_slots.iter().copied().filter(|s| is_stack_tier(s.tier)).collect();
         println!("   candidate {:?} {} ({:?}, closed {}, broke {}, losing {}): form {:?}, floors {}, area {:.0}, {:.0} m from a terminal, room as a yard {}", id, b.name, z.kind, z.closed, z.broke_days, z.losing_days(5), b.plot.form, b.floors, lot.area(), d, nd_procgen::buildings::parts::stack_room(&slots));
     }
 }

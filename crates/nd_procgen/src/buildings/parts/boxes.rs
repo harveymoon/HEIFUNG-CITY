@@ -222,6 +222,20 @@ pub fn stand_boxes(boxes: &[(bool, Option<u16>)], slots: &[BoxSlot]) -> Vec<(usi
 /// its stacks: `at` the middle of the bay on the ground, `yaw` the way a
 /// lorry standing in it faces (world), `forty` whether a forty-foot rig fits.
 pub const BAY_TIER: u8 = 250;
+/// [r19-port2] (Harvey F15) A box slot with this tier is a depot bay where
+/// one of the depot's own lorries parks (white lines, no stop bar). Every
+/// tier from [`BAY_TIER`] up is a bay or a marker, never a stack place.
+pub const PARK_TIER: u8 = 251;
+
+/// [r19-port2] (Harvey F10/F11) A marker, not a place: a point of the
+/// port's one-way truck road, in order (in-gate, up to the quay, under the
+/// crane, along the quay, out-gate).
+pub const QUAY_TIER: u8 = 252;
+
+/// [r19-port2] Is this slot tier a stack place (not a bay or a marker)?
+pub fn is_stack_tier(tier: u8) -> bool {
+    tier < BAY_TIER
+}
 /// [r8] A lorry bay: wide enough to walk round a rig, long enough for a
 /// tractor and a forty-foot chassis.
 pub const BAY_W: f32 = 4.4;
@@ -233,9 +247,17 @@ pub const BAY_LEN: f32 = 18.5;
 /// rows. Each is painted (two side lines and a stop bar, worn yellow) and
 /// handed to the renderer as a slot of tier [`BAY_TIER`]. Returns how many.
 pub fn lorry_bays(g: &mut Geometry, c: &Ctx, lo: Vec2, hi: Vec2, n: usize, y0: f32) -> usize {
+    bay_row(g, c, lo, hi, n, 0, y0).0
+}
+
+/// [r19-port2] (Harvey F15) As [`lorry_bays`]: the first `n` places are
+/// loading bays ([`BAY_TIER`]), the next up to `parks` depot bays for the
+/// depot's own parked fleet ([`PARK_TIER`], painted white). Returns how
+/// many of each it laid out.
+pub fn bay_row(g: &mut Geometry, c: &Ctx, lo: Vec2, hi: Vec2, n: usize, parks: usize, y0: f32) -> (usize, usize) {
     let (w, d) = (hi.x - lo.x, hi.y - lo.y);
-    if w <= 0.0 || d <= 0.0 || n == 0 {
-        return 0;
+    if w <= 0.0 || d <= 0.0 || n + parks == 0 {
+        return (0, 0);
     }
     let deep = d >= BAY_LEN;
     // Bay centres, and the lorry's heading in lot terms.
@@ -255,12 +277,14 @@ pub fn lorry_bays(g: &mut Geometry, c: &Ctx, lo: Vec2, hi: Vec2, n: usize, y0: f
         }
     }
     let f = &c.frame;
-    let paint = [0.5, 0.43, 0.16];
     let mut made = 0;
+    let mut parked = 0;
     for (p, yaw) in spots {
-        if made >= n {
+        if made >= n && parked >= parks {
             break;
         }
+        let park = made >= n;
+        let paint = if park { [0.62, 0.62, 0.58] } else { [0.5, 0.43, 0.16] };
         let (s, co) = yaw.sin_cos();
         let along = Vec2::new(co, s);
         let across = Vec2::new(-s, co);
@@ -279,15 +303,21 @@ pub fn lorry_bays(g: &mut Geometry, c: &Ctx, lo: Vec2, hi: Vec2, n: usize, y0: f
             let o = across * BAY_W * 0.5 * sgn;
             line(g, p - along * BAY_LEN * 0.5 + o, p + along * BAY_LEN * 0.5 + o, 0.14, paint);
         }
-        // The stop bar where the cab pulls up, and a worn patch of oil
-        // where the rigs stand.
-        line(g, p + along * (BAY_LEN * 0.5 - 0.3) - across * BAY_W * 0.4, p + along * (BAY_LEN * 0.5 - 0.3) + across * BAY_W * 0.4, 0.3, mul(paint, 1.1));
+        // The stop bar where the cab pulls up (a loading bay), and a worn
+        // patch of oil where the rigs stand.
+        if !park {
+            line(g, p + along * (BAY_LEN * 0.5 - 0.3) - across * BAY_W * 0.4, p + along * (BAY_LEN * 0.5 - 0.3) + across * BAY_W * 0.4, 0.3, mul(paint, 1.1));
+        }
         line(g, p - along * 3.0, p + along * 4.0, 1.6, [0.05, 0.05, 0.05]);
         let d3 = f.dir3(along);
-        g.box_slots.push(BoxSlot { at: f.at2(p, y0), yaw: d3.z.atan2(d3.x), tier: BAY_TIER, forty: true });
-        made += 1;
+        g.box_slots.push(BoxSlot { at: f.at2(p, y0), yaw: d3.z.atan2(d3.x), tier: if park { PARK_TIER } else { BAY_TIER }, forty: true });
+        if park {
+            parked += 1;
+        } else {
+            made += 1;
+        }
     }
-    made
+    (made, parked)
 }
 
 /// Rows of a 3 x 5 stencil glyph, top first; bit 2 is the left column.

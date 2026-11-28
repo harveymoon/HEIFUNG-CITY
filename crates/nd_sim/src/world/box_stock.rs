@@ -39,6 +39,18 @@ pub fn set_yard_layout(f: YardLayoutFn) {
     let _ = YARD_LAYOUT.set(f);
 }
 
+/// [r19-port2] How many depot bays for its parked fleet a depot's layout
+/// draws (`None`: it lays out none); installed like [`YardLayoutFn`].
+pub type ParkLayoutFn = fn(&World, BuildingId) -> Option<usize>;
+
+static PARK_LAYOUT: std::sync::OnceLock<ParkLayoutFn> = std::sync::OnceLock::new();
+
+/// [r19-port2] Install the park layout ([`ParkLayoutFn`]); the first one
+/// set stays.
+pub fn set_park_layout(f: ParkLayoutFn) {
+    let _ = PARK_LAYOUT.set(f);
+}
+
 /// [r16-tidy] Whether a yard layout is installed.
 pub fn yard_layout_installed() -> bool {
     YARD_LAYOUT.get().is_some()
@@ -107,7 +119,9 @@ impl World {
         let keep: std::collections::BTreeSet<BuildingId> = depots.iter().copied().collect();
         self.containers.layout_room.retain(|b, _| keep.contains(b));
         self.containers.layout_keys.retain(|b, _| keep.contains(b));
+        self.containers.layout_parks.retain(|b, _| keep.contains(b));
         let Some(layout) = YARD_LAYOUT.get().copied() else { return };
+        let parks = PARK_LAYOUT.get().copied();
         for b in depots {
             let key = self.layout_key(b);
             if self.containers.layout_keys.get(&b) == Some(&key) {
@@ -117,6 +131,10 @@ impl World {
                 Some(n) => self.containers.layout_room.insert(b, n.min(u16::MAX as usize) as u16),
                 None => self.containers.layout_room.remove(&b),
             };
+            if let Some(parks) = parks {
+                let n = parks(self, b).unwrap_or(0).min(u8::MAX as usize) as u8;
+                self.containers.layout_parks.insert(b, n);
+            }
             self.containers.layout_keys.insert(b, key);
         }
     }

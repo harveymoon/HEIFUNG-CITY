@@ -600,6 +600,12 @@ pub struct Containers {
     /// changes. Not saved: after a load the first round lays them all out.
     #[serde(skip)]
     pub layout_keys: BTreeMap<BuildingId, u64>,
+    /// [r19-port2] Depot bays for the parked fleet each depot's layout
+    /// draws (`World::refresh_yard_rooms`, through the park hook
+    /// `nd_procgen::install_sim_hooks` sets); unknown, the kind's default
+    /// (`DepotKind::park_bays`).
+    #[serde(default)]
+    pub layout_parks: BTreeMap<BuildingId, u8>,
     /// [r11-box-stock] The container yards' storage books.
     #[serde(default)]
     pub storage: BTreeMap<BuildingId, StorageBook>,
@@ -620,6 +626,10 @@ pub struct Containers {
 /// [r8] Minutes the yard's carrier takes over one box between the stack
 /// and a lorry's chassis (drive over, lift, carry, set down).
 pub const CARRIER_MINUTES: u64 = 4;
+/// [r19-port2] (Harvey F10/F11) Minutes a lorry takes from the port's
+/// gate round its one-way truck road (up to the quay, under the crane) to
+/// a loading bay.
+pub const QUAY_DRIVE_MINUTES: u64 = 5;
 /// [r8] Lorries that queue at a depot's gate beyond its bays.
 pub const GATE_QUEUE: usize = 6;
 /// [r8] Minutes a lorry waits in a bay for the box it came for (still
@@ -703,6 +713,12 @@ pub struct DepotYard {
     /// Moves done (for the inspector).
     #[serde(default)]
     pub moves: u32,
+    /// [r19-port2] (Harvey F15) The depot's own fleet parked in its depot
+    /// bays (drawn there, apart from the loading bays): lorries homed here
+    /// with no work stand in a bay of their own until the next load instead
+    /// of leaving town or going off the road.
+    #[serde(default)]
+    pub parks: Vec<Option<CarId>>,
 }
 
 /// [r8] One move of a yard's carrier: box `boxid` from the stack onto
@@ -741,6 +757,12 @@ pub struct LorryJob {
     /// Tick it got to the depot (0: not yet).
     #[serde(default)]
     pub since: u64,
+    /// [r19-port2] (Harvey F10/F11) Tick it reaches its loading bay at the
+    /// port after driving the one-way truck road from the gate (in, up to
+    /// the quay, under the crane, round to the bays): until then the
+    /// carrier does not start on it and it cannot leave. 0: there.
+    #[serde(default)]
+    pub arrive: u64,
     /// [r8] A forwarder's round: the firms still to call at, and the depot
     /// the filled box goes to.
     #[serde(default)]
