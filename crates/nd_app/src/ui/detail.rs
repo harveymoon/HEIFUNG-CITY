@@ -189,7 +189,7 @@ pub fn market_businesses(ui: &mut egui::Ui, p: &mut UiCtx) {
             super::city_data::set_open(ui.ctx(), false);
         }
     });
-    hint(ui, "How quickly vacant lots of each land use develop: now, and over the range. Commercial is the highest of its sub-zones (the small bars: neighbourhood, retail, offices, leisure).");
+    hint(ui, "How quickly vacant lots of each land use develop: now, and over the range. Commercial's bar is the highest of its sub-zones (the small bars: neighbourhood, retail, offices, leisure); the chart below draws shops and offices on their own.");
     super::demand::panel(ui, p, false);
     ui.add_space(6.0);
     let series: Vec<Series> = LandUse::ALL.iter().map(|&lu| Series::new(lu.label(), super::theme::rgb_f(p.assets.palette.zone_color(lu)), pane::col(&days, |d| d.demand[lu.index()] * 100.0))).collect();
@@ -359,7 +359,7 @@ pub fn power(ui: &mut egui::Ui, p: &mut UiCtx) {
                     nd_sim::power::BatteryMode::Deliver => "delivering (dear)",
                 };
                 pane::kpi(ui, "battery rule", egui::RichText::new(rule).color(BATTERY));
-                pane::kpi(ui, "saved today", egui::RichText::new(format!("{:.0}", pw.battery_savings_today)).color(if pw.battery_savings_today >= 0.0 { GOOD } else { WARN }));
+                pane::kpi(ui, "saved today", egui::RichText::new(super::fmt::dollars(pw.battery_savings_today as f64)).color(if pw.battery_savings_today >= 0.0 { GOOD } else { WARN }));
             }
             pane::kpi(ui, "in the dark", warn_if(pw.unpowered_buildings > 0, format!("{}", pw.unpowered_buildings)));
         });
@@ -526,8 +526,8 @@ pub fn transit(ui: &mut egui::Ui, p: &mut UiCtx) {
             pane::kpi(ui, "bus lines", egui::RichText::new(format!("{}", w.transit.routes.len())).color(GOLD));
             pane::kpi(ui, "buses out", egui::RichText::new(format!("{}", e.transit.buses)));
             pane::kpi(ui, "riders today", egui::RichText::new(format!("{}", e.transit.riders_today + w.rail.stats.riders_today + w.subway.stats.riders_today)));
-            pane::kpi(ui, "fares yesterday", egui::RichText::new(format!("{fares:.0}")).color(GOOD));
-            pane::kpi(ui, "upkeep yesterday", egui::RichText::new(format!("{upkeep:.0}")).color(WARN));
+            pane::kpi(ui, "fares yesterday", egui::RichText::new(super::fmt::dollars(fares as f64)).color(GOOD));
+            pane::kpi(ui, "upkeep yesterday", egui::RichText::new(super::fmt::dollars(upkeep as f64)).color(WARN));
         });
         let days = pane::days(h, if span == Span::Hours { Span::Week } else { span });
         let labels = pane::day_labels(&days);
@@ -646,7 +646,7 @@ pub fn city_land(ui: &mut egui::Ui, p: &mut UiCtx) {
         pane::cards(ui, |ui| {
             pane::kpi(ui, "average land value", egui::RichText::new(format!("{:.2}", e.avg_land_value)).color(GOLD));
             for (i, t) in Tier::ALL.iter().enumerate() {
-                pane::kpi(ui, &format!("{} rent/home/day", t.label()), egui::RichText::new(format!("{:.0}", e.avg_rent[i])).color(super::people::tier_color(*t)));
+                pane::kpi(ui, &format!("{} rent/home/day", t.label()), egui::RichText::new(super::fmt::dollars(e.avg_rent[i] as f64)).color(super::people::tier_color(*t)));
             }
             pane::kpi(ui, "vacant lots", egui::RichText::new(format!("{vacant}")));
         });

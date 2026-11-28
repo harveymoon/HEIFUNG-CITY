@@ -247,6 +247,17 @@ impl World {
                 c.activity = Activity::AtHome;
                 c.inside = Some(b);
             }
+            // [r19-follow] Laid off on the way (the place shut at midnight,
+            // they were already riding in): no shift to start there. On
+            // Harvey's day-82 city a kitchen porter rode three hours to a
+            // cabaret that had closed and "worked" there 45 minutes.
+            (Purpose::Work, Some(_)) if c.work.is_none() => {
+                c.activity = Activity::Idle;
+                c.inside = None;
+                c.thought = "Nothing to go in for. Out of a job.".to_string();
+                c.next_decision_tick = tick + 5;
+                return;
+            }
             (Purpose::Work, Some(b)) => {
                 c.activity = Activity::Working;
                 c.inside = Some(b);

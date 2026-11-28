@@ -1,6 +1,7 @@
 //! The top bar: title, clock and speed, treasury and population (each a
 //! link into City Data), the City Data button and the toggles that open the
-//! tool windows (Dev among them), and the camera mode.
+//! tool windows, and the camera mode. [r19-ui3] The developer windows
+//! (Viewer, Dev) always sit in the More menu.
 //! Two lines, read left to right like a city builder's status strip: the
 //! city's figures (the map layer at the right), then the window toggles
 //! (view and camera at the right).
@@ -106,7 +107,9 @@ pub fn show(ui: &mut egui::Ui, p: &mut UiCtx) {
         first.push(Item { group: Group::Status, want, min: want.min(STATUS_MIN), right: false });
     }
     let toggles = toggle_widths(ui);
-    let all: f32 = toggles.iter().map(|t| t.1).sum();
+    // [r19-ui3] The developer toggles always fold into More.
+    let dev = toggles.iter().any(|t| t.0.dev_only());
+    let all: f32 = toggles.iter().filter(|t| !t.0.dev_only()).map(|t| t.1).sum::<f32>() + if dev { more_width(ui) } else { 0.0 };
     let least = toggles.iter().take(TOGGLES_MIN).map(|t| t.1).sum::<f32>() + more_width(ui);
     let second = [Item { group: Group::Windows, want: all, min: least.min(all), right: false }, Item { right: true, ..fixed(ui, Group::Camera, 420.0) }];
     for row in flow(&first, width).into_iter().chain(flow(&second, width)) {
@@ -230,12 +233,14 @@ impl Toggle {
     fn all() -> Vec<Toggle> {
         // [committee] The Committee sits by City Data: both are about running
         // the city, not tools for the map; it stays its own floating window.
-        let mut out = vec![Toggle::CityData, Toggle::Committee, Toggle::Viewer];
+        let mut out = vec![Toggle::CityData, Toggle::Committee];
         // [r19-ui2] (UI-15) New game… after Saves, Settings and Help (it sat
         // among the everyday toggles and pushed Settings and Help into More).
         for info in Info::ALL {
             if info == Info::Dev {
                 out.push(Toggle::NewGame);
+                // [r19-ui3] The developer windows last, always in More.
+                out.push(Toggle::Viewer);
             }
             out.push(Toggle::Window(info));
         }
@@ -243,7 +248,15 @@ impl Toggle {
     }
 
     fn separated(self) -> bool {
-        matches!(self, Toggle::NewGame | Toggle::Window(Info::Saves) | Toggle::Window(Info::Dev) | Toggle::Window(Info::Lines))
+        matches!(self, Toggle::NewGame | Toggle::Window(Info::Saves) | Toggle::Viewer | Toggle::Window(Info::Lines))
+    }
+
+    /// [r19-ui3] (top bar QA) The developer windows: the building viewer
+    /// (notes for Claude on the styles) and Dev (frame figures, the demo
+    /// district). They sit last and always in the More menu, so the bar
+    /// keeps its room for play.
+    fn dev_only(self) -> bool {
+        matches!(self, Toggle::Viewer | Toggle::Window(Info::Dev))
     }
 
     fn label(self) -> &'static str {
@@ -290,14 +303,28 @@ impl Toggle {
             Toggle::Viewer => crate::viewer::toggle(ui),
             Toggle::Window(info) => {
                 let open = info.is_open(ui.ctx());
-                let r = ui.selectable_label(open, info.title());
-                // [r4-leisure]
-                let r = if info == Info::Demand { r.on_hover_text("Demand for new buildings, and the businesses the city wants (parking included): a small window to keep beside the city while you build") } else { r };
+                // [r19-ui3] (top bar QA) Every toggle says what it opens.
+                let r = ui.selectable_label(open, info.title()).on_hover_text(window_tip(info));
                 if r.clicked() {
                     info.set_open(ui.ctx(), !open);
                 }
             }
         }
+    }
+}
+
+/// [r19-ui3] (top bar QA) What each window toggle opens, for its tooltip.
+fn window_tip(info: Info) -> &'static str {
+    match info {
+        // [r4-leisure]
+        Info::Demand => "Demand for new buildings, and the businesses the city wants (parking included): a small window to keep beside the city while you build",
+        Info::Lines => "Bus lines one by one: the picked line's stops, legs and buses, and its editing controls",
+        Info::Land => "The map layers with search (the Layer button picks one too), what else is drawn (bus lines, weather, heat vision) and the lighting and time of day",
+        Info::Alerts => "The city's standing problems and the news as it happened (what the pop-ups said), each with a go that flies the camera there",
+        Info::Saves => "Save, load and rename: named saves with a map picture, the quick slots and the daily autosaves",
+        Info::Settings => "Graphics, text size, sound, the mouse, touchpad and laptop controls",
+        Info::Help => "How to play: the windows, camera, keys and every tool",
+        Info::Dev => "Developer figures: frame time, graphics tier, meshes, the minds backend, asset errors; and the demo district",
     }
 }
 
@@ -311,13 +338,17 @@ fn toggle_widths(ui: &egui::Ui) -> Vec<(Toggle, f32)> {
 /// them is open.
 fn window_toggles(ui: &mut egui::Ui, width: f32) {
     let toggles = toggle_widths(ui);
-    let all: f32 = toggles.iter().map(|t| t.1).sum();
-    let shown = if all <= width + 0.5 {
+    // [r19-ui3] The developer toggles (last) never take a place in the bar.
+    let bar = toggles.iter().filter(|t| !t.0.dev_only()).count();
+    let all: f32 = toggles[..bar].iter().map(|t| t.1).sum();
+    let shown = if bar == toggles.len() && all <= width + 0.5 {
         toggles.len()
+    } else if all + more_width(ui) <= width + 0.5 {
+        bar
     } else {
         let room = width - more_width(ui);
         let mut used = 0.0;
-        toggles
+        toggles[..bar]
             .iter()
             .take_while(|t| {
                 used += t.1;
@@ -325,6 +356,7 @@ fn window_toggles(ui: &mut egui::Ui, width: f32) {
             })
             .count()
             .max(TOGGLES_MIN)
+            .min(bar)
     };
     ui.horizontal(|ui| {
         for (t, _) in &toggles[..shown] {
@@ -347,7 +379,7 @@ fn window_toggles(ui: &mut egui::Ui, width: f32) {
                 t.show(ui);
             }
         });
-        resp.on_hover_text("The windows the bar has no room for");
+        resp.on_hover_text("The windows the bar has no room for, and the developer ones (Viewer, Dev)");
     });
 }
 
@@ -390,8 +422,8 @@ fn treasury_and_population(ui: &mut egui::Ui, p: &mut UiCtx) {
     let treasury = if e.treasury < 0.0 { treasury.color(WARN) } else { treasury.color(GOLD) };
     let resp = ui
         .add_sized(egui::vec2(92.0, ui.spacing().interact_size.y), egui::Label::new(treasury).wrap_mode(egui::TextWrapMode::Extend).sense(egui::Sense::click()))
-        .on_hover_text(format!("treasury · taxes so far today {}
-Click: City Data, Economy, Cash flow", super::fmt::dollars(e.tax_today as f64)));
+        .on_hover_text(format!("treasury · taxes yesterday {} (they post at midnight)
+Click: City Data, Economy, Cash flow", super::fmt::dollars(super::economy::tax_flows_yesterday(w) as f64)));
     if resp.clicked() {
         super::city_data::open_at(ui.ctx(), super::city_data::Page::EconomyCashFlow);
     }

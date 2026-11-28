@@ -831,6 +831,12 @@ impl World {
         if c.car != Some(vid) || c.asleep || c.to_car.is_some() || c.activity.is_traveling() || !(8..20).contains(&hour) {
             return;
         }
+        // [r19-follow] Not off the job: an analyst on Harvey's day-82 city
+        // reached work at 12:40 and left at 12:50 for the pound. They go
+        // once the shift is over (home, out, on a bench).
+        if matches!(c.activity, Activity::Working) {
+            return;
+        }
         let Some(home) = c.home else { return };
         let purse = c.household.and_then(|h| self.households.get(h)).map_or(c.savings, |h| h.money);
         let fee = self.release_fee(&spot);
