@@ -167,3 +167,24 @@ fn bus_stops_keep_their_figures_and_way_back_through_a_road_edit_and_a_load() {
     assert_eq!(r2.stops.iter().filter(|s| s.back).count(), backs);
     assert!(r2.stops.iter().all(|s| s.stats.on_today == 2));
 }
+
+/// [QA3-9] A stop clicked on a junction stands at the kerb of the nearest
+/// leg, out of the junction box (its shelter stood in the carriageway at
+/// the corner in Demo Bay).
+#[test]
+fn a_stop_clicked_on_a_junction_stands_off_the_junction_box() {
+    let mut w = World::new(WorldConfig::test_town());
+    w.add_road(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 1, 1);
+    w.add_road(&[Vec2::new(0.0, -200.0), Vec2::new(0.0, 200.0)], 1, 1);
+    let route = w.add_bus_route();
+    w.add_bus_stop(route, Vec2::new(1.0, 2.0)).expect("a stop near the junction");
+    let s = &w.transit.routes[route].stops[0];
+    let hw = w.roads.segment(s.segment).half_width();
+    // Out of the crossing street's carriageway along both axes: past its
+    // half width and the shelter's half length.
+    assert!(s.pos.x.abs() > hw + 2.0 || s.pos.y.abs() > hw + 2.0, "off the junction box: {:?} (half width {hw})", s.pos);
+    assert!(s.pos.x.abs().min(s.pos.y.abs()) > hw - 2.0, "at a kerb, not in the carriageway: {:?}", s.pos);
+    // A click mid-block stays where it was clicked.
+    w.add_bus_stop(route, Vec2::new(100.0, 3.0)).expect("a stop mid-block");
+    assert!((w.transit.routes[route].stops[1].pos.x - 100.0).abs() < 0.5);
+}

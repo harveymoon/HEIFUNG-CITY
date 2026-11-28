@@ -593,8 +593,23 @@ pub fn search_takes_keys(ctx: &egui::Context) -> bool {
     if !is_open(ctx) {
         return false;
     }
-    let (esc, focus_key) = search_keys(ctx);
-    (esc && !search_text(ctx).trim().is_empty()) || (focus_key && !ctx.text_edit_focused())
+    let (_, focus_key) = search_keys(ctx);
+    search_takes_esc(ctx) || (focus_key && !ctx.text_edit_focused())
+}
+
+/// [AR5] This frame's Esc is the search's: the window is open with a search
+/// in the box, and the search field has focus or no other text field does
+/// (an Esc meant for another field is that field's). Read before the
+/// window is drawn (`read_input_flags`), so the focus is last frame's.
+/// When it is, the Esc is consumed for the rest of the frame
+/// (`consume_search_esc`).
+pub fn search_takes_esc(ctx: &egui::Context) -> bool {
+    if !is_open(ctx) || search_text(ctx).trim().is_empty() {
+        return false;
+    }
+    let (esc, _) = search_keys(ctx);
+    let mine = ctx.memory(|m| m.has_focus(search_id()));
+    esc && (mine || !ctx.text_edit_focused())
 }
 
 /// The section the window shows (for `status`).
@@ -683,8 +698,11 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: Rect) {
                     st.query.clear();
                 }
             });
-            // Esc clears a search (focused or not); with none, Esc is the game's.
-            if esc && !st.query.trim().is_empty() {
+            // Esc clears a search (focused, or with no other field typed
+            // in); with none, Esc is the game's. [AR5] Decided before the
+            // frame (`search_takes_esc`), where the Esc was used up.
+            let _ = esc;
+            if p.flags.search_esc && !st.query.trim().is_empty() {
                 st.query.clear();
             }
             if pick_top {
