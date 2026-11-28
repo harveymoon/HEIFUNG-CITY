@@ -152,13 +152,53 @@ pub fn plan_beach(lot: &Lot, tier: Tier) -> ParkLayout {
 /// group (a lone lot is a group of one); groups and their lots sorted.
 pub fn beach_groups(lots: &slotmap::SlotMap<crate::zoning::LotId, Lot>) -> Vec<Vec<crate::zoning::LotId>> {
     let ids: Vec<crate::zoning::LotId> = lots.iter().filter(|(_, l)| l.shore.beach && l.land_use == crate::zoning::LandUse::Park && l.polygon.len() >= 3).map(|(id, _)| id).collect();
-    groups_of(&ids, |a, b| touching(&lots[a].polygon, &lots[b].polygon))
+    groups_of(&ids, |a, b| abutting(&lots[a].polygon, &lots[b].polygon))
 }
 
 /// Do two outlines share 2 m or more of edge?
 pub fn touching(a: &[Vec2], b: &[Vec2]) -> bool {
     let (na, nb) = (a.len(), b.len());
     (0..na).any(|i| (0..nb).any(|j| crate::geom::shared_stretch(a[i], a[(i + 1) % na], b[j], b[(j + 1) % nb]).is_some_and(|(lo, hi)| hi - lo >= 2.0)))
+}
+
+/// [QA3-7] The widest gap between two beach lots that are still one beach:
+/// a footpath or the strip between parcels of one painted run, never a
+/// street (a street and its pavements are 13 m or more).
+pub const BEACH_JOIN_GAP: f32 = 8.0;
+
+/// [QA3-7] Two beach outlines of one run: touching, or with sides facing
+/// each other across a gap of at most [`BEACH_JOIN_GAP`] along 2 m or more.
+/// A 400 m strip painted in Demo Bay became nine beaches, nine names and
+/// nine alert lines: its parcels lie a few metres apart, never sharing an
+/// edge.
+pub fn abutting(a: &[Vec2], b: &[Vec2]) -> bool {
+    if touching(a, b) {
+        return true;
+    }
+    let (na, nb) = (a.len(), b.len());
+    (0..na).any(|i| {
+        let (p0, p1) = (a[i], a[(i + 1) % na]);
+        let len = p0.distance(p1);
+        if len < 2.0 {
+            return false;
+        }
+        let d = (p1 - p0) / len;
+        let n = Vec2::new(-d.y, d.x);
+        (0..nb).any(|j| {
+            let (q0, q1) = (b[j], b[(j + 1) % nb]);
+            let e = q1 - q0;
+            if e.length() < 2.0 || d.perp_dot(e.normalize()).abs() > 0.1 {
+                return false;
+            }
+            let (g0, g1) = ((q0 - p0).dot(n), (q1 - p0).dot(n));
+            if g0.abs() > BEACH_JOIN_GAP || g1.abs() > BEACH_JOIN_GAP {
+                return false;
+            }
+            let (t0, t1) = ((q0 - p0).dot(d), (q1 - p0).dot(d));
+            let (lo, hi) = (t0.min(t1).max(0.0), t0.max(t1).min(len));
+            hi - lo >= 2.0
+        })
+    })
 }
 
 /// The connected groups of `ids` under `joined`, each sorted, sorted.
@@ -459,6 +499,17 @@ impl ShoreState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn beach_lots_a_path_apart_are_one_beach_but_not_across_a_street() {
+        // [QA3-7]
+        let sq = |x0: f32, x1: f32| vec![Vec2::new(x0, 0.0), Vec2::new(x1, 0.0), Vec2::new(x1, 40.0), Vec2::new(x0, 40.0)];
+        assert!(abutting(&sq(0.0, 40.0), &sq(40.0, 80.0)), "sharing a side");
+        assert!(abutting(&sq(0.0, 40.0), &sq(44.0, 84.0)), "a 4 m path apart");
+        assert!(!abutting(&sq(0.0, 40.0), &sq(55.0, 95.0)), "a street apart");
+        let corner = vec![Vec2::new(44.0, 41.0), Vec2::new(84.0, 41.0), Vec2::new(84.0, 80.0), Vec2::new(44.0, 80.0)];
+        assert!(!abutting(&sq(0.0, 40.0), &corner), "corner to corner only");
+    }
 
     #[test]
     fn beach_weather_wants_warmth_sun_and_daylight() {

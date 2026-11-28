@@ -128,7 +128,7 @@ fn parking_view(w: &World) -> ParkingView {
         .map(|r| {
             let c = traffic_color(lot_use(r.used, r.capacity));
             let half = r.along * (r.per_row().min(r.capacity) as f32 * 0.375 + 0.6);
-            let y = w.surface_height(r.pos) + 1.2;
+            let y = super::bike_racks::rack_ground(w, r.pos) + 1.2;
             (Vec3::new(r.pos.x - half.x, y, r.pos.y - half.y), Vec3::new(r.pos.x + half.x, y, r.pos.y + half.y), Color::linear_rgb(c[0] * 2.4, c[1] * 2.4, c[2] * 2.4))
         })
         .collect();
@@ -198,7 +198,7 @@ fn parking_labels(mut contexts: EguiContexts, sim: Res<Sim>, overlays: Res<Overl
     }
     // [bike-parking] The big bike racks (stations, bike parks): "B used/capacity".
     for r in w.vehicles.bikes.racks.values().filter(|r| r.capacity >= 20 && r.kind != nd_sim::bike_parking::RackKind::Building) {
-        let at3 = Vec3::new(r.pos.x, w.surface_height(r.pos) + 2.0, r.pos.y);
+        let at3 = Vec3::new(r.pos.x, super::bike_racks::rack_ground(w, r.pos) + 2.0, r.pos.y);
         if at3.distance(cam) > 1000.0 || shown > 260 {
             continue;
         }

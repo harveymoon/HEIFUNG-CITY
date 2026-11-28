@@ -185,6 +185,12 @@ pub fn park_block(size: BikeParkSize, poly: &[Vec2], centre: Vec2, along: Vec2, 
     let area = crate::geom::polygon_area(poly).abs();
     let mut row = ((width - 2.0) / SLOT).floor().max(2.0) as u16;
     let mut rows = ((depth - 2.0) / ROW).floor().max(1.0) as u16;
+    // [SR3] No bigger than the places it is to hold: a big plot started
+    // from hundreds of rows and shrank one at a time, each try sampling
+    // the block every half metre (a million point tests an hour on a big L).
+    let need = size.capacity_for(area).max(2) as u32;
+    row = row.min(need.min(u16::MAX as u32) as u16).max(2);
+    rows = rows.min(need.div_ceil(row as u32).min(u16::MAX as u32) as u16).max(1);
     let back = Vec2::new(-along.y, along.x);
     // Points every metre or so round and across the block (an L-shaped plot
     // can hold the corners and not the middle).
@@ -204,7 +210,8 @@ pub fn park_block(size: BikeParkSize, poly: &[Vec2], centre: Vec2, along: Vec2, 
             rows -= 1;
         }
     }
-    let cap = size.capacity_for(area).min(row * rows).max(2);
+    // [SR3] In u32: `row * rows` wrapped in u16 on a huge plot.
+    let cap = (size.capacity_for(area) as u32).min(row as u32 * rows as u32).max(2) as u16;
     (row, cap, fits(row, rows))
 }
 
