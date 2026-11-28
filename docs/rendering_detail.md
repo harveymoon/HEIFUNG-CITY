@@ -138,7 +138,7 @@ places.
 
 ## Measuring
 
-`status.render` carries `detail_triangles` / `detail_in_range` (building
+`status.render` carries `detail_triangles` / `detail_in_range` (mid, near and [r20-arch] close; building
 detail generated and within its band now), `visible_meshes` and
 `visible_detail_meshes` (mesh entities the camera drew last frame, before
 Bevy's batching, and those under a band) and `yards` (household things

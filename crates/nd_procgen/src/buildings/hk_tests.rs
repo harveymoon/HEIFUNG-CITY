@@ -3,7 +3,7 @@
 
 use super::coplanar_tests::{clash_list, test_lots};
 use super::*;
-use crate::surface::{Lod, Surface};
+use crate::surface::Lod;
 
 const HK: [Style; 2] = [Style::WalledCity, Style::PencilTower];
 

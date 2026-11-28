@@ -65,9 +65,9 @@ fn walled_styles_stand_on_a_base_course() {
     assert!(missing.is_empty(), "no base course on: {}", missing.join(", "));
 }
 
-/// The footing is all detail: the base mesh (drawn from anywhere) is the
-/// same with or without it, and it adds no face that z-fights with the
-/// building's own.
+/// The footing adds no face that z-fights with the building's own (its
+/// base mesh changes only by the blank-wall dressing, in the walls' own
+/// surfaces).
 #[test]
 fn footing_is_detail_only_and_adds_no_coplanar_faces() {
     let res = test_lots(LandUse::Residential);
@@ -76,7 +76,9 @@ fn footing_is_detail_only_and_adds_no_coplanar_faces() {
             for floors in [3u8, 8] {
                 let seed = 21 + i as u64 + floors as u64;
                 let (on, off) = (draw(lot, LandUse::Residential, style, floors, Tier::Mid, seed, true), draw(lot, LandUse::Residential, style, floors, Tier::Mid, seed, false));
-                assert!(on.parts == off.parts, "{style:?}: the footing changed the base mesh");
+                for s in [Surface::Glow, Surface::Glass, Surface::Matte] {
+                    assert!(on.get(s) == off.get(s), "{style:?}: the footing changed the base {s:?}");
+                }
                 let (a, b) = (clash_list(&on), clash_list(&off));
                 assert!(a.len() <= b.len(), "{style:?} lot {i} {floors}: {} new clashes, e.g. {}", a.len() - b.len(), a.iter().find(|c| !b.iter().any(|x| x.what == c.what)).map_or(String::new(), |c| c.what.clone()));
             }
@@ -84,13 +86,14 @@ fn footing_is_detail_only_and_adds_no_coplanar_faces() {
     }
 }
 
-/// Render and concrete masses have corner beads (tall mid-detail strips),
-/// stone masses quoins (near-detail Stone blocks), drawn the same twice.
+/// Render and concrete masses have corner beads (tall mid-detail Matte
+/// strips), stone masses quoins (more mid-detail Concrete), drawn the same
+/// twice.
 #[test]
 fn corners_wear_beads_and_quoins() {
     let res = test_lots(LandUse::Residential);
     let tall = |g: &Geometry| {
-        g.detail_iter(Lod::Mid).filter(|(s, _)| matches!(s, Surface::Concrete | Surface::WornConcrete)).map(|(_, m)| m.indices.chunks_exact(3).filter(|t| {
+        g.detail_iter(Lod::Mid).filter(|(s, _)| matches!(s, Surface::Matte)).map(|(_, m)| m.indices.chunks_exact(3).filter(|t| {
             let ys = [t[0], t[1], t[2]].map(|i| m.positions[i as usize][1]);
             let (lo, hi) = (ys.iter().cloned().fold(f32::MAX, f32::min), ys.iter().cloned().fold(f32::MIN, f32::max));
             m.normals[t[0] as usize][1].abs() < 0.05 && hi - lo > 2.0
@@ -98,8 +101,8 @@ fn corners_wear_beads_and_quoins() {
     };
     let beads = res.iter().take(4).enumerate().map(|(i, lot)| tall(&draw(lot, LandUse::Residential, Style::Brutalist, 6, Tier::Mid, 5 + i as u64, true))).sum::<usize>();
     assert!(beads > 0, "brutalist blocks have no corner beads");
-    let quoins = res.iter().take(4).enumerate().map(|(i, lot)| draw(lot, LandUse::Residential, Style::GabledRow, 3, Tier::Mid, 5 + i as u64, true).detail_iter(Lod::Near).filter(|(s, _)| *s == Surface::Stone).map(|(_, m)| m.indices.len() / 3).sum::<usize>()).sum::<usize>();
-    let plain = res.iter().take(4).enumerate().map(|(i, lot)| draw(lot, LandUse::Residential, Style::GabledRow, 3, Tier::Mid, 5 + i as u64, false).detail_iter(Lod::Near).filter(|(s, _)| *s == Surface::Stone).map(|(_, m)| m.indices.len() / 3).sum::<usize>()).sum::<usize>();
+    let quoins = res.iter().take(4).enumerate().map(|(i, lot)| draw(lot, LandUse::Residential, Style::GabledRow, 3, Tier::Mid, 5 + i as u64, true).detail_iter(Lod::Mid).filter(|(s, _)| matches!(s, Surface::Concrete | Surface::WornConcrete)).map(|(_, m)| m.indices.len() / 3).sum::<usize>()).sum::<usize>();
+    let plain = res.iter().take(4).enumerate().map(|(i, lot)| draw(lot, LandUse::Residential, Style::GabledRow, 3, Tier::Mid, 5 + i as u64, false).detail_iter(Lod::Mid).filter(|(s, _)| matches!(s, Surface::Concrete | Surface::WornConcrete)).map(|(_, m)| m.indices.len() / 3).sum::<usize>()).sum::<usize>();
     assert!(quoins > plain, "old stone rows have no quoins ({quoins} vs {plain})");
     let a = draw(&res[0], LandUse::Residential, Style::Brutalist, 6, Tier::Mid, 9, true);
     assert!(a == draw(&res[0], LandUse::Residential, Style::Brutalist, 6, Tier::Mid, 9, true), "not the same twice");
@@ -129,5 +132,21 @@ fn footing_cost_probe() {
                 eprintln!("  {l:?} {s:?} {}", m.indices.len() / 3);
             }
         }
+    }
+}
+
+/// Probe: base course tops per lot for one style (`ND_FOOT_STYLE`).
+#[test]
+#[ignore]
+fn footing_style_probe() {
+    let name = std::env::var("ND_FOOT_STYLE").unwrap_or_else(|_| "PastelTerrace".into());
+    let style = Style::ALL.into_iter().find(|s| format!("{s:?}") == name).expect("style");
+    let lots = super::tests::many_lots(LandUse::Residential);
+    for (i, lot) in lots.iter().enumerate().take(12) {
+        let g = draw(lot, LandUse::Residential, style, 3, Tier::Mid, 3 + i as u64, true);
+        let walls = footing::walls_for_test(&g);
+        let ground = walls.iter().filter(|w| w.y.abs() < 0.03).count();
+        let ymin = walls.iter().map(|w| w.y).fold(f32::MAX, f32::min);
+        eprintln!("lot {i}: walls {} ground {ground} ymin {ymin:.2} tops {}", walls.len(), course_tops(&g));
     }
 }

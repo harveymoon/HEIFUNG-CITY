@@ -10,7 +10,7 @@
 //!   concrete or panel mass: a narrow paler pilaster wrapping the corner
 //!   with a chamfer, so the edge catches the light instead of ending in a
 //!   perfect knife edge;
-//! - **quoins** (near detail) up the outside corners of stone masses and
+//! - **quoins** (mid detail, cast stone) up the outside corners of stone masses and
 //!   about half the brick ones: alternating long and short blocks.
 //!
 //! Everything is a pure function of the base mesh (and the building seed
@@ -120,13 +120,9 @@ fn walls(g: &Geometry) -> Vec<Wall> {
             if a.distance(b) < 0.8 {
                 continue;
             }
-            // Facing: the stored normal (quads are wound to face out).
-            let sn = m.normals[tri[0] as usize];
-            let mut o = Vec2::new(sn[0], sn[2]);
-            if o.length_squared() < 0.25 {
-                o = Vec2::new(n.x, n.z);
-            }
-            let o = o.normalize_or_zero();
+            // Facing: the winding (the side drawn, as back faces are
+            // culled); a footprint wound either way is drawn outward.
+            let o = Vec2::new(n.x, n.z).normalize_or_zero();
             let t = (b - a).normalize_or_zero();
             // Order the ends so the outside is on the right of travel
             // (t.perp_dot(out) < 0), as the corner test below expects.
@@ -138,6 +134,11 @@ fn walls(g: &Geometry) -> Vec<Wall> {
         }
     }
     out
+}
+
+#[cfg(test)]
+pub(super) fn walls_for_test(g: &Geometry) -> Vec<Wall> {
+    walls(g)
 }
 
 /// Things in front of a wall that come down to its foot: an interval
@@ -258,7 +259,7 @@ pub fn dress(g: &mut Geometry, c: &Ctx, style: super::Style) {
         }
     });
     // Corners: two walls meeting at an outside corner, same foot height.
-    let mut corners: Vec<(Vec2, Vec2, Vec2, Vec2, Vec2, f32, f32, [f32; 3], Corner)> = Vec::new();
+    let mut corners: Vec<(Vec2, Vec2, Vec2, Vec2, Vec2, f32, f32, [f32; 3], Corner, Surface)> = Vec::new();
     for wi in &walls {
         let Some(kind) = wall_kind(wi.surface) else { continue };
         if kind == Corner::None {
@@ -278,13 +279,13 @@ pub fn dress(g: &mut Geometry, c: &Ctx, style: super::Style) {
             if y1 - y0 < 1.0 {
                 continue;
             }
-            corners.push((wi.b, ti, wi.out, tj, wj.out, y0, y1, wi.col, kind));
+            corners.push((wi.b, ti, wi.out, tj, wj.out, y0, y1, wi.col, kind, wi.surface));
         }
     }
     // Stack corners one above another (a tower drawn floor by floor) into
     // one run, so a bead is one piece up the whole height.
     corners.sort_by(|a, b| (a.0.x, a.0.y, a.5).partial_cmp(&(b.0.x, b.0.y, b.5)).unwrap_or(std::cmp::Ordering::Equal));
-    let mut runs: Vec<(Vec2, Vec2, Vec2, Vec2, Vec2, f32, f32, [f32; 3], Corner)> = Vec::new();
+    let mut runs: Vec<(Vec2, Vec2, Vec2, Vec2, Vec2, f32, f32, [f32; 3], Corner, Surface)> = Vec::new();
     for k in corners {
         if let Some(last) = runs.last_mut() {
             if last.0.distance(k.0) < 0.03 && last.1.dot(k.1) > 0.99 && last.3.dot(k.3) > 0.99 && k.5 <= last.6 + 0.05 {
@@ -297,16 +298,16 @@ pub fn dress(g: &mut Geometry, c: &Ctx, style: super::Style) {
     // About half the brick masses wear stone quoins; the rest a plain brick
     // corner. Stone always does.
     let brick_quoins = crate::hash::rank01([(c.seed % 100_003) as f32, 7.31, 0.0]) < 0.5;
-    for (v, ti, oi, tj, oj, y0, y1, col, kind) in runs {
+    for (v, ti, oi, tj, oj, y0, y1, col, kind, surf) in runs {
         match kind {
-            Corner::Bead => g.lod(Lod::Mid, |g| bead(g, v, ti, oi, tj, oj, y0, y1, col)),
+            Corner::Bead => g.lod(Lod::Mid, |g| bead(g, surf, v, ti, oi, tj, oj, y0, y1, col)),
             Corner::Quoin => {
                 let brickish = col[0] > col[2] * 1.25 && col[0] > col[1] * 1.1;
                 if brickish && !brick_quoins {
                     continue;
                 }
                 let stone = if brickish { mix([0.74, 0.71, 0.64], col, 0.2) } else { mul(col, 1.14) };
-                g.lod(Lod::Near, |g| quoins(g, v, ti, oi, tj, oj, y0, y1.min(QUOIN_TOP), stone));
+                g.lod(Lod::Mid, |g| quoins(g, v, ti, oi, tj, oj, y0, y1.min(QUOIN_TOP), stone));
             }
             Corner::None => {}
         }
@@ -365,7 +366,7 @@ fn d3(p: Vec2) -> Vec3 {
 /// A corner bead from `y0` to `y1`: an arm along each face meeting in a
 /// chamfer, and the arms' returns back to the wall. Ten triangles.
 #[allow(clippy::too_many_arguments)]
-fn bead(g: &mut Geometry, v: Vec2, ti: Vec2, oi: Vec2, tj: Vec2, oj: Vec2, y0: f32, y1: f32, wall: [f32; 3]) {
+fn bead(g: &mut Geometry, s: Surface, v: Vec2, ti: Vec2, oi: Vec2, tj: Vec2, oj: Vec2, y0: f32, y1: f32, wall: [f32; 3]) {
     let d = CORNER_PROUD;
     let x = mitre(v, oi, oj, d);
     let (q1, q2) = (x - ti * BEAD_CHAMFER, x + tj * BEAD_CHAMFER);
@@ -374,7 +375,10 @@ fn bead(g: &mut Geometry, v: Vec2, ti: Vec2, oi: Vec2, tj: Vec2, oj: Vec2, y0: f
     let col = rgba(mix(mul(wall, 1.1), [0.82, 0.8, 0.76], 0.25));
     let edge = rgba(mix(mul(wall, 1.18), [0.86, 0.84, 0.8], 0.3));
     let side = rgba(mul(wall, 0.92));
-    let m = g.part(Concrete);
+    // Painted (Matte): the layer's few surfaces are each a draw call per
+    // detail cell, so the footing keeps to Matte and Concrete.
+    let _ = s;
+    let m = g.part(Matte);
     let quad = |m: &mut crate::mesh::MeshData, a: Vec2, b: Vec2, n: Vec2, c: [f32; 4]| m.quad_facing([w3(a, y0), w3(b, y0), w3(b, y1), w3(a, y1)], d3(n), c);
     quad(m, e1, q1, oi, col);
     quad(m, q1, q2, (oi + oj).normalize_or_zero(), edge);
@@ -391,7 +395,7 @@ fn quoins(g: &mut Geometry, v: Vec2, ti: Vec2, oi: Vec2, tj: Vec2, oj: Vec2, y0:
     let x = mitre(v, oi, oj, d);
     let (block, gap) = (0.31f32, 0.024f32);
     let n = ((y1 - y0) / block).floor() as i32;
-    let m = g.part(Stone);
+    let m = g.part(Concrete);
     for k in 0..n {
         let (ya, yb) = (y0 + k as f32 * block + gap * 0.5, y0 + (k + 1) as f32 * block - gap * 0.5);
         let (li, lj) = if k % 2 == 0 { (0.44, 0.24) } else { (0.24, 0.44) };

@@ -4,11 +4,12 @@
 //! of its kind carries: a block's water tanks on legs and a stair overrun;
 //! an office or slab's plant room with louvres, chillers and the pipe run
 //! between; a railing round an edge with no parapet. All mid detail (a
-//! roof's gear is not seen from past 700 m), at most 3 m tall (a rooftop
+//! roof's gear is not seen from past 700 m; Matte and Concrete only, the
+//! surfaces the layer has already, as each is a draw call per detail cell), at most 3 m tall (a rooftop
 //! deck's stilts clear it), placed from a hash of the building's seed.
 
 use super::footing::Wall;
-use super::parts::{chiller, louvres, pipe_pair};
+use super::parts::{louvres, pipe_pair};
 use super::adjacency::Family;
 use super::{Ctx, Style};
 use crate::hash::rank01;
@@ -37,6 +38,9 @@ struct Roof {
     tris: Vec<[Vec2; 3]>,
     edges: Vec<(Vec2, Vec2)>,
     area: f32,
+    /// Sloped or flat faces over it (a pitched roof over a wall's top cap,
+    /// a canopy): nothing goes where these are.
+    cover: Vec<[Vec2; 3]>,
 }
 
 impl Roof {
@@ -144,7 +148,7 @@ fn roofs(g: &Geometry) -> Vec<Roof> {
             }
             let mut edges: Vec<(Vec2, Vec2)> = count.into_values().filter(|e| e.0 == 1).map(|e| (e.1, e.2)).collect();
             edges.sort_by(|a, b| (a.0.x, a.0.y, a.1.x).partial_cmp(&(b.0.x, b.0.y, b.1.x)).unwrap_or(std::cmp::Ordering::Equal));
-            Some(Roof { y: key as f32 / 20.0, tris, edges, area })
+            Some(Roof { y: key as f32 / 20.0, tris, edges, area, cover: Vec::new() })
         })
         .collect()
 }
@@ -180,6 +184,42 @@ fn clutter(g: &Geometry, r: &Roof) -> usize {
     n
 }
 
+/// Faces over a roof (not upright walls) within 15 m above it.
+fn cover(g: &Geometry, r: &Roof) -> Vec<[Vec2; 3]> {
+    let mut out = Vec::new();
+    for (_, m) in g.iter() {
+        for t in m.indices.chunks_exact(3) {
+            let p = [t[0], t[1], t[2]].map(|i| Vec3::from_array(m.positions[i as usize]));
+            let n = (p[1] - p[0]).cross(p[2] - p[0]);
+            let l = n.length();
+            if l < 1e-5 || (n.y / l).abs() < 0.2 {
+                continue;
+            }
+            let hi = p[0].y.max(p[1].y).max(p[2].y);
+            if hi < r.y + 0.1 || hi > r.y + 15.0 {
+                continue;
+            }
+            let tri = p.map(|q| Vec2::new(q.x, q.z));
+            let c = (tri[0] + tri[1] + tri[2]) / 3.0;
+            if r.inside(c) || tri.iter().any(|q| r.inside(*q)) {
+                out.push(tri);
+            }
+        }
+    }
+    out
+}
+
+fn in_tri(t: &[Vec2; 3], p: Vec2) -> bool {
+    let (a, b, c) = (t[0], t[1], t[2]);
+    let d = (b - a).perp_dot(c - a);
+    if d.abs() < 1e-6 {
+        return false;
+    }
+    let w0 = (b - p).perp_dot(c - p) / d;
+    let w1 = (c - p).perp_dot(a - p) / d;
+    w0 >= 0.0 && w1 >= 0.0 && 1.0 - w0 - w1 >= 0.0
+}
+
 /// What a roof of this kind carries.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kit {
@@ -206,6 +246,9 @@ pub(super) fn dress(g: &mut Geometry, c: &Ctx, style: Style, walls: &[Wall]) {
     }
     let Some(kit) = kit(style) else { return };
     let mut bare: Vec<Roof> = roofs(g).into_iter().filter(|r| clutter(g, r) < BARE).collect();
+    for r in bare.iter_mut() {
+        r.cover = cover(g, r);
+    }
     // A roof carrying a rooftop deck keeps its stilts clear.
     bare.retain(|r| !g.pads.iter().any(|p| p.y > r.y && p.y < r.y + 14.0 && r.inside(Vec2::new(p.x, p.z))));
     // The biggest two roofs at most.
@@ -246,6 +289,10 @@ fn spot(c: &Ctx, r: &Roof, walls: &[Wall], taken: &[(Vec2, f32, f32)], hx: f32, 
         if !corners.iter().chain(std::iter::once(&centre)).all(|q| r.inside(*q) && r.edge_distance(*q) >= margin) {
             continue;
         }
+        // Open to the sky (not under a pitched roof or a canopy).
+        if corners.iter().chain(std::iter::once(&centre)).any(|q| r.cover.iter().any(|t| in_tri(t, *q))) {
+            continue;
+        }
         // Clear of walls standing up through this roof (a tower over its
         // podium), by half a metre.
         let reach = hx.hypot(hz) + 0.5;
@@ -275,8 +322,8 @@ fn roof(g: &mut Geometry, c: &Ctx, kit: Kit, r: &Roof, walls: &[Wall], i: usize)
                 if let Some(p) = spot(c, r, walls, &taken, rad, rad, 0.9, 11.0 + k as f32) {
                     taken.push((p, rad, rad));
                     let rust = h(5 + k) < 0.4 + 0.4 * c.wear;
-                    let (s, col) = if rust { (Rust, pal.rust) } else { (Metal, mul(pal.steel, 0.8)) };
-                    tank(g, c, p, y, rad, s, col);
+                    let col = if rust { pal.rust } else { mul(pal.steel, 0.8) };
+                    tank(g, c, p, y, rad, Matte, col);
                 }
             }
             if let Some(p) = spot(c, r, walls, &taken, 1.3, 1.1, 0.8, 21.0) {
@@ -295,7 +342,7 @@ fn roof(g: &mut Geometry, c: &Ctx, kit: Kit, r: &Roof, walls: &[Wall], i: usize)
                 let w = 2.6 + 1.2 * h(40 + k);
                 if let Some(p) = spot(c, r, walls, &taken, w * 0.5, 0.9, 1.0, 41.0 + k as f32) {
                     taken.push((p, w * 0.5, 0.9));
-                    chiller(g, c, p, y + 0.137, w, 1.7, 0.0, mul(pal.steel, 0.88));
+                    chiller_unit(g, c, p, y + 0.137, w, 1.7, mul(pal.steel, 0.88));
                     // The plinth it stands on.
                     f.bx(g, Concrete, p.x, y + 0.0685, p.y, Vec3::new(w + 0.3, 0.137, 2.0), mul(pal.concrete(0), 0.85));
                     // The pipe run to the plant room on low stands.
@@ -329,7 +376,7 @@ fn roof(g: &mut Geometry, c: &Ctx, kit: Kit, r: &Roof, walls: &[Wall], i: usize)
     // A railing round an edge with no parapet: posts and two rails, 30 cm
     // in from it.
     let perimeter: f32 = r.edges.iter().map(|(a, b)| a.distance(*b)).sum();
-    if i == 0 && perimeter < 160.0 && !parapeted(g, r) {
+    if i == 0 && perimeter < 160.0 && r.cover.is_empty() && !parapeted(g, r) {
         railing(g, r, y, mul(pal.steel, 0.55));
     }
 }
@@ -421,7 +468,7 @@ fn overrun(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, col: [f32; 3]) {
     // The door on the -v side (towards the street) and a louvre over it.
     let door = [Vec2::new(p.x - 0.45, p.y - d * 0.5 - 0.012), Vec2::new(p.x + 0.45, p.y - d * 0.5 - 0.012)];
     let out = f.dir3(Vec2::new(0.0, -1.0));
-    let m = g.part(Metal);
+    let m = g.part(Matte);
     m.quad_facing([f.at(door[0].x, y + 0.02, door[0].y), f.at(door[1].x, y + 0.02, door[1].y), f.at(door[1].x, y + 2.0, door[1].y), f.at(door[0].x, y + 2.0, door[0].y)], out, rgba([0.3, 0.32, 0.33]));
 }
 
@@ -429,21 +476,21 @@ fn overrun(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, col: [f32; 3]) {
 fn plant_room(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, w: f32, d: f32, col: [f32; 3]) {
     let f = &c.frame;
     let h = 2.8f32;
-    f.bx(g, Panel, p.x, y + h * 0.5, p.y, Vec3::new(w, h, d), col);
+    f.bx(g, Concrete, p.x, y + h * 0.5, p.y, Vec3::new(w, h, d), col);
     f.bx(g, Concrete, p.x, y + h + 0.07, p.y, Vec3::new(w + 0.2, 0.14, d + 0.2), mul(col, 1.08));
     louvres(g, f, p, y + 0.9, w * 0.8, 1.5, d, 0.0, mul(col, 0.45));
     let out = f.dir3(Vec2::new(-1.0, 0.0));
     let x = p.x - w * 0.5 - 0.012;
-    g.part(Metal).quad_facing([f.at(x, y + 0.02, p.y - 0.5), f.at(x, y + 0.02, p.y + 0.5), f.at(x, y + 2.1, p.y + 0.5), f.at(x, y + 2.1, p.y - 0.5)], out, rgba([0.28, 0.3, 0.31]));
+    g.part(Matte).quad_facing([f.at(x, y + 0.02, p.y - 0.5), f.at(x, y + 0.02, p.y + 0.5), f.at(x, y + 2.1, p.y + 0.5), f.at(x, y + 2.1, p.y - 0.5)], out, rgba([0.28, 0.3, 0.31]));
     // A vent hood on top.
-    f.bx(g, Metal, p.x + w * 0.25, y + h + 0.35, p.y, Vec3::new(0.7, 0.4, 0.7), mul(c.palette.steel, 0.75));
+    f.bx(g, Matte, p.x + w * 0.25, y + h + 0.35, p.y, Vec3::new(0.7, 0.4, 0.7), mul(c.palette.steel, 0.75));
 }
 
 /// A packaged condenser on sleepers with its fan guard and louvres.
 fn condenser(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, s: f32) {
     let f = &c.frame;
     let steel = c.palette.steel;
-    f.bx(g, Metal, p.x, y + 0.083 + s * 0.45, p.y, Vec3::new(s * 1.3, s * 0.9, s), mul(steel, 0.85));
+    f.bx(g, Matte, p.x, y + 0.083 + s * 0.45, p.y, Vec3::new(s * 1.3, s * 0.9, s), mul(steel, 0.85));
     for dv in [-0.3f32, 0.3] {
         f.bx(g, Matte, p.x, y + 0.0415, p.y + dv * s, Vec3::new(s * 1.45, 0.083, 0.12), mul(steel, 0.4));
     }
@@ -453,4 +500,21 @@ fn condenser(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, s: f32) {
     super::parts::fan_guard(g, w, top + 0.045, s * 0.34, f.yaw(), steel);
     louvres(g, f, p, y + 0.083, s * 1.3, s * 0.9, s, 0.0, mul(steel, 0.55));
     pipe_pair(g, f, Vec2::new(p.x + s * 0.65, p.y + s * 0.25), y, y + 0.083 + s * 0.3, 0.6, mul(steel, 0.5));
+}
+
+/// A chiller in the layer's own surfaces: a casing, fans in guards on top,
+/// louvred sides (cf. `parts::chiller`, which draws in panel and metal).
+fn chiller_unit(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, w: f32, d: f32, col: [f32; 3]) {
+    let f = &c.frame;
+    let h = 2.1;
+    f.bx(g, Matte, p.x, y + h * 0.5, p.y, Vec3::new(w, h, d), col);
+    let fans = (w / 2.0).floor().max(1.0) as i32;
+    for i in 0..fans {
+        let u = p.x - w * 0.5 + (i as f32 + 0.5) * (w / fans as f32);
+        let wq = f.to_world(u, p.y);
+        let fr = (0.85f32).min(d * 0.42);
+        g.part(Matte).cylinder(wq, fr, fr, y + h, y + h + 0.25, 12, rgba(mul(col, 0.25)));
+        super::parts::fan_guard(g, wq, y + h + 0.263, fr * 0.96, f.yaw(), mul(col, 0.8));
+    }
+    louvres(g, f, p, y, w, h * 0.8, d, 0.0, mul(col, 0.6));
 }

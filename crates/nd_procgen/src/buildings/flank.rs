@@ -1,7 +1,8 @@
 //! [r20-arch] Big blank walls (PD3 in `todo.md`): the party and flank walls
 //! a building turns to its neighbours, which stand over lower roofs as one
 //! flat colour. Found from the finished mesh (a tall wall with nothing in
-//! front of it: no window, sign or pipe), and dressed in mid detail with
+//! front of it: no window, sign or pipe), and dressed (in the base mesh,
+//! in the wall's own surface: no extra draw) with
 //! what such a wall collects: render joints at the floor lines and panel
 //! joints, patched repairs a shade off, rain staining down from the top,
 //! the scar of a demolished neighbour's gable, or a faded painted sign.
@@ -146,11 +147,11 @@ pub(super) fn dress(g: &mut Geometry, flanks: &[Flank], seed: u64) {
     if flanks.is_empty() {
         return;
     }
-    g.lod(Lod::Mid, |g| {
-        for (i, f) in flanks.iter().enumerate() {
-            wall(g, f, seed, i);
-        }
-    });
+    // In the base mesh, in the wall's own surface: no mesh (draw call) of
+    // its own, and it reads from afar as a wall's weathering does.
+    for (i, f) in flanks.iter().enumerate() {
+        wall(g, f, seed, i);
+    }
 }
 
 /// One wall's dressing.
