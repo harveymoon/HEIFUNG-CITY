@@ -297,9 +297,24 @@ pub fn swatches(ui: &mut egui::Ui, items: &[(Color32, String)], round: bool) {
     });
 }
 
+/// [r19 coordinator] The zone colours, one source for the zoning layer,
+/// its legend, the Zone tool's preview, the Build icons and the demand
+/// bars (Harvey: the map showed homes green while the key said red).
+/// City-builder hues, saturated and far apart.
+pub(crate) fn zone_hue(lu: LandUse) -> [f32; 3] {
+    match lu {
+        LandUse::Residential => [0.13, 0.96, 0.21],
+        LandUse::Commercial => [0.16, 0.44, 1.0],
+        LandUse::Industrial => [1.0, 0.79, 0.04],
+        LandUse::Entertainment => [0.42, 0.27, 1.0],
+        LandUse::Civic => [0.04, 0.91, 1.0],
+        LandUse::Park => [0.08, 0.46, 0.12],
+    }
+}
+
 fn legend_zoning(ui: &mut egui::Ui, cx: &LegendCtx) {
     // [r4-leisure] leisure is commercial land's sub-zone
-    let items: Vec<(Color32, String)> = LandUse::ALL.iter().map(|lu| (linear(cx.assets.palette.zone_color(*lu)), if *lu == LandUse::Entertainment { "Commercial · leisure".to_string() } else { lu.label().to_string() })).collect();
+    let items: Vec<(Color32, String)> = LandUse::ALL.iter().map(|lu| (linear(zone_hue(*lu)), if *lu == LandUse::Entertainment { "Commercial · leisure".to_string() } else { lu.label().to_string() })).collect();
     swatches(ui, &items, false);
     small(ui, "glowing outlines: zoned lots by use; plain outlines: vacant lots; pale steel outlines: docks and stations (their own ground, no zone)");
 }

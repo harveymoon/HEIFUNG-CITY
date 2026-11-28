@@ -121,7 +121,7 @@ pub(super) fn sync_lots(
             if polygon.len() < 3 {
                 continue;
             }
-            let c = pal.zone_color(lu);
+            let c = crate::map_layers::zone_hue(lu);
             let mut outline = polygon.to_vec();
             if let Some(&first) = polygon.first() { outline.push(first); }
             glow.ground_strip(&outline, 0.5, 0.04, scale(c, 1.0));
@@ -420,16 +420,8 @@ pub(super) const TRANSPORT_TINT: [f32; 3] = [0.75, 0.8, 0.95];
 /// builders use them), not the palette's subdued tints, so zones read at a
 /// glance over any ground. Values just above 1 glow a touch at night.
 pub(super) fn zone_layer_color(lu: nd_sim::LandUse) -> [f32; 3] {
-    match lu {
-        nd_sim::LandUse::Residential => [0.15, 1.15, 0.25],
-        nd_sim::LandUse::Commercial => [0.2, 0.55, 1.25],
-        nd_sim::LandUse::Industrial => [1.2, 0.95, 0.05],
-        // [r4-leisure] commercial land of the leisure sub-zone: commercial's
-        // blue leaning violet, one family on the map
-        nd_sim::LandUse::Entertainment => [0.55, 0.35, 1.3],
-        nd_sim::LandUse::Civic => [0.05, 1.05, 1.15],
-        nd_sim::LandUse::Park => [0.1, 0.55, 0.15],
-    }
+    // Values just above 1 glow a touch at night.
+    crate::map_layers::zone_hue(lu).map(|c| c * 1.2)
 }
 
 /// What a park lot's drawing depends on: its tier and feature set, its
