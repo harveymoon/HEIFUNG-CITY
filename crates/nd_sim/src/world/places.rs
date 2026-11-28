@@ -189,6 +189,13 @@ impl World {
             if lu == LandUse::Park && !landmark && (self.park_full(b.lot) || !self.park_open_for_visits(b.lot)) {
                 continue;
             }
+            // [r19-rf] RF9 Not the park they are standing in: idle and
+            // homeless people re-picked it ("Jade Plaza -> Jade Plaza, to
+            // the park, bike, 7 min", 3-4 times a day each). With no other
+            // park they stay put.
+            if lu == LandUse::Park && (self.citizens[id].inside == Some(bid) || in_park(lot, here)) {
+                continue;
+            }
             let d = lot.center.distance(here);
             let memory = self.citizens[id].places.get(bid);
             if memory.is_some_and(|m| m.never) {
@@ -593,3 +600,12 @@ fn softmax_pick(pool: &[(BuildingId, f32, f32)], rng: &mut impl Rng) -> Option<B
     }
     pool.last().map(|x| x.0)
 }
+
+/// [r19-rf] RF9 Whether someone at `here` is in (or at the gate of) the
+/// park on `lot`: on the lot, by its entrance, or near its middle.
+pub(super) fn in_park(lot: &crate::zoning::Lot, here: Vec2) -> bool {
+    lot.contains(here) || lot.entrance().distance(here) < PARK_HERE || lot.center.distance(here) < PARK_HERE
+}
+
+/// [r19-rf] RF9 How close to a park's gate or middle counts as being there.
+pub const PARK_HERE: f32 = 40.0;

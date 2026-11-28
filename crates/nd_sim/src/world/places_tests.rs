@@ -337,3 +337,41 @@ fn friends_and_family_sometimes_come_along() {
     assert!(together, "a very sociable person brings their household along now and then");
     assert!(t.w.places.outings_together_total >= 1);
 }
+
+/// [r19-rf] RF9 Someone standing in a park does not pick that park again
+/// ("Jade Plaza -> Jade Plaza"): another park, or none (they stay).
+#[test]
+fn nobody_picks_the_park_they_stand_in() {
+    let mut t = night_town();
+    t.w.add_zone(square(-200.0, -200.0, 190.0), LandUse::Park);
+    let a = lot_near(&t.w, Vec2::new(-60.0, -20.0), LandUse::Park);
+    t.w.build_on(a);
+    finish_all(&mut t.w);
+    let park_a = t.w.lots[a].building.expect("a park");
+    let c = t.person(staid(), 40, 30.0);
+    t.w.citizens[c].pos = t.w.lots[a].center;
+    let mut picks = Vec::new();
+    for i in 0..40u64 {
+        t.w.clock = SimClock::starting_at(3 + i / 20, 11, i % 20);
+        picks.push(t.w.choose_place(c, LandUse::Park, false));
+    }
+    assert!(picks.iter().all(|p| p.is_none()), "the only park is the one they stand in: none ({picks:?})");
+    // A second park: that one, never the one they are in.
+    let b = lot_near(&t.w, Vec2::new(-150.0, -150.0), LandUse::Park);
+    t.w.build_on(b);
+    finish_all(&mut t.w);
+    let park_b = t.w.lots[b].building.expect("a second park");
+    let mut picks = Vec::new();
+    for i in 0..40u64 {
+        t.w.clock = SimClock::starting_at(5 + i / 20, 11, i % 20);
+        picks.push(t.w.choose_place(c, LandUse::Park, false));
+    }
+    assert!(picks.iter().all(|p| *p != Some(park_a)), "never the park they stand in");
+    assert!(picks.contains(&Some(park_b)), "the other park ({picks:?})");
+    // Away from both parks, either may be picked (the check is local).
+    t.w.citizens[c].pos = Vec2::new(150.0, 100.0);
+    assert!((0..40u64).any(|i| {
+        t.w.clock = SimClock::starting_at(7 + i / 20, 11, i % 20);
+        t.w.choose_place(c, LandUse::Park, false) == Some(park_a)
+    }), "from elsewhere the first park is still a choice");
+}
