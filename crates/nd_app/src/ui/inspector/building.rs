@@ -47,7 +47,7 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     }
     // [free-placement] A city building reads Civic (its ground is out of the zoning).
     let shown = w.shown_use(id);
-    let zone_col = crate::ui::theme::rgb_f(assets.palette.zone_color(shown));
+    let zone_col = crate::ui::theme::rgb_f(crate::map_layers::zone_hue(shown));
     let style = nd_procgen::building_style(w, id, &assets.rules, Some(&sim.styles));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;

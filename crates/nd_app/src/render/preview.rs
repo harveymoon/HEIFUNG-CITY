@@ -71,7 +71,7 @@ pub(super) fn sync_preview(
         if let Some(&first) = p.polygon.first() { outline.push(first); }
         match want {
             Some(lu) => {
-                let c = if beach_want { BEACH_TINT } else { pal.zone_color(lu) };
+                let c = if beach_want { BEACH_TINT } else { crate::map_layers::zone_hue(lu) };
                 raised_zone(&mut glow, &mut fills, &p.polygon, c);
             }
             None => glow.ground_strip(&outline, 0.45, 0.21, scale(unzoned, 0.9)),
@@ -90,13 +90,13 @@ pub(super) fn sync_preview(
             for (_, poly, lu) in &other.preview.planned_zones {
                 let mut outline = poly.clone();
                 if let Some(&first) = poly.first() { outline.push(first); }
-                glow.ground_strip(&outline, 0.6, 0.2, scale(pal.zone_color(*lu), 1.3 * dim));
+                glow.ground_strip(&outline, 0.6, 0.2, scale(crate::map_layers::zone_hue(*lu), 1.3 * dim));
             }
             for &(i, want) in &other.zoning {
                 let Some(p) = w.parcels.parcels.get(i) else { continue };
                 let mut outline = p.polygon.clone();
                 if let Some(&first) = p.polygon.first() { outline.push(first); }
-                let c = want.map_or(unzoned, |lu| pal.zone_color(lu));
+                let c = want.map_or(unzoned, |lu| crate::map_layers::zone_hue(lu));
                 glow.ground_strip(&outline, 0.35, 0.2, scale(c, dim));
             }
         }
@@ -111,7 +111,7 @@ pub(super) fn sync_preview(
         }
     }
     for (_, poly, lu) in &pv.planned_zones {
-        let c = pal.zone_color(*lu);
+        let c = crate::map_layers::zone_hue(*lu);
         let mut outline = poly.clone();
         if let Some(&first) = poly.first() { outline.push(first); }
         glow.ground_strip(&outline, 0.8, 0.22, scale(c, 1.3));

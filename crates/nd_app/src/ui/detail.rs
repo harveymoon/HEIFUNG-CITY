@@ -189,7 +189,7 @@ pub fn market_businesses(ui: &mut egui::Ui, p: &mut UiCtx) {
     hint(ui, "How quickly vacant lots of each land use develop: now, and over the range. Commercial's bar is the highest of its sub-zones (the small bars: neighbourhood, retail, offices, leisure); the chart below draws shops and offices on their own.");
     super::demand::panel(ui, p, false);
     ui.add_space(6.0);
-    let series: Vec<Series> = LandUse::ALL.iter().map(|&lu| Series::new(lu.label(), super::theme::rgb_f(p.assets.palette.zone_color(lu)), pane::col(&days, |d| d.demand[lu.index()] * 100.0))).collect();
+    let series: Vec<Series> = LandUse::ALL.iter().map(|&lu| Series::new(lu.label(), super::theme::rgb_f(crate::map_layers::zone_hue(lu)), pane::col(&days, |d| d.demand[lu.index()] * 100.0))).collect();
     pane::line_chart(ui, &labels, &series, 120.0, &|x| format!("{x:.0}%"));
     legend(ui, &series);
 }
@@ -664,11 +664,11 @@ pub fn city_land(ui: &mut egui::Ui, p: &mut UiCtx) {
             }
             let built = lots.iter().filter(|l| l.building.is_some()).count();
             let vacant = lots.iter().filter(|l| l.building.is_none() && l.usable()).count();
-            rows.push((lu.label(), super::theme::rgb_f(p.assets.palette.zone_color(lu)), lots.len(), built, vacant));
+            rows.push((lu.label(), super::theme::rgb_f(crate::map_layers::zone_hue(lu)), lots.len(), built, vacant));
         }
         let city = w.lots.values().filter(|l| w.is_city_ground(l)).count();
         if city > 0 {
-            rows.push(("City buildings", super::theme::rgb_f(p.assets.palette.zone_color(LandUse::Civic)), city, city, 0));
+            rows.push(("City buildings", super::theme::rgb_f(crate::map_layers::zone_hue(LandUse::Civic)), city, city, 0));
         }
         let key = |r: &(&str, Color32, usize, usize, usize), c: usize| match c {
             0 => SortKey::text(r.0),

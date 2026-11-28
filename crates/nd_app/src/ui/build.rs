@@ -1022,7 +1022,7 @@ fn icon(painter: &egui::Painter, r: Rect, item: Item, p: &UiCtx, col: Color32) {
             }
         }
         Item::Track => icons::road(painter, r, RoadKind::Rail, 0, 0, col),
-        Item::Zone(lu) => icons::land_use(painter, r, lu, super::theme::rgb_f(p.assets.palette.zone_color(lu))),
+        Item::Zone(lu) => icons::land_use(painter, r, lu, super::theme::rgb_f(crate::map_layers::zone_hue(lu))),
         Item::Beach => {
             // Sand down to a blue sea, a red and white umbrella.
             let sand = Color32::from_rgb(222, 196, 140);
@@ -1120,7 +1120,7 @@ fn info(ui: &mut egui::Ui, p: &mut UiCtx, item: Item, hovered: bool) {
         Item::Zone(lu) => {
             // [r4-leisure] Commercial: the highest of its sub-zones'.
             let demand = if lu == LandUse::Commercial { p.sim.world.commercial_demand_overall() } else { p.sim.world.economy.demand_for(lu) };
-            let col = super::theme::rgb_f(p.assets.palette.zone_color(lu));
+            let col = super::theme::rgb_f(crate::map_layers::zone_hue(lu));
             ui.add(egui::ProgressBar::new(demand).text(format!("demand {:.0}%", demand * 100.0)).fill(col.gamma_multiply(0.7)).desired_height(18.0));
             // [civic-demand] What the city is short of, for civic and parks.
             if let Some(r) = p.sim.world.economy.demand_reason(lu) {
