@@ -61,7 +61,7 @@ pub(super) fn car(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, i
                 }
             }
             // (A contract driver is named by the journey card below.)
-            if let Some(d) = w.truck_driver(id) {
+            if let Some(d) = w.cab_driver(id) {
                 section(ui, "DRIVER");
                 crate::ui::portrait::grid(ui, w, &[d], 24, selection);
             }

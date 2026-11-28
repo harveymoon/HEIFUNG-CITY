@@ -74,6 +74,11 @@ pub struct Crews {
     pub agency: BTreeSet<CarId>,
     pub today: CrewDay,
     pub yesterday: CrewDay,
+    /// [r19-flagsS] (Harvey FL13) The cab driver named for each cab on the
+    /// road: one of its company's cab drivers on shift. Kept apart from
+    /// `drivers` (they stay at the yard on the sim's books: a ride-along
+    /// changed the society demo's numbers), for the cards only.
+    pub cabs: BTreeMap<CarId, CitizenId>,
     /// [r19-flagsS] (Harvey FL21) Lorries that drove into their firm's own
     /// yard today and yesterday (off the map: no truck lot with room near),
     /// by firm.
@@ -251,15 +256,9 @@ impl World {
             .drivers
             .iter()
             .filter(|(car, cid)| {
-                // [r19-flagsS] A cab's driver rides with it too.
-                let on_road = self.traffic.cars.get(**car).is_some_and(|c| (c.cargo.is_some() || matches!(c.errand, crate::vehicle::Errand::Taxi(_))) && !c.bay);
+                let on_road = self.traffic.cars.get(**car).is_some_and(|c| c.cargo.is_some() && !c.bay);
                 let at_work = self.citizens.get(**cid).is_some_and(|c| c.work.is_some() && matches!(c.activity, Activity::Working));
-                // [r19-flagsS] A cab cruises all day: its driver hands it
-                // over at the end of their shift.
-                let cab = self.traffic.cars.get(**car).is_some_and(|c| matches!(c.errand, crate::vehicle::Errand::Taxi(_)));
-                let hour = self.clock.hour() as u8;
-                let shift_on = !cab || self.citizens.get(**cid).is_some_and(|c| c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_of(c.seed, c.role).contains(hour)));
-                !(on_road && at_work && shift_on)
+                !(on_road && at_work)
             })
             .map(|(a, b)| (*a, *b))
             .collect();
@@ -273,6 +272,7 @@ impl World {
     /// put on the road elsewhere take a driver on shift (every few ticks).
     pub(super) fn step_crews(&mut self) {
         self.drop_drivers_off_work();
+        self.release_cab_drivers();
         for (car, cid) in &self.economy.crews.drivers {
             if let (Some(v), Some(c)) = (self.traffic.cars.get(*car), self.citizens.get_mut(*cid)) {
                 c.prev_pos = c.pos;
@@ -387,29 +387,53 @@ impl World {
     }
 
     /// [r19-flagsS] (Harvey FL13: "taxis need a business they are working
-    /// for and a person who works driving it") A cab just on the road takes
-    /// one of its company's cab drivers on shift and free; with none, a
-    /// contract driver from out of town drives it (counted).
+    /// for and a person who works driving it") A cab just on the road is
+    /// named to one of its company's cab drivers on shift and free (in
+    /// `Crews::cabs`, for the cards: they stay at the yard on the sim's
+    /// books); with none, a contract driver from out of town drives it
+    /// (counted).
     pub(super) fn crew_cab(&mut self, car: CarId, company: BuildingId) {
-        let driving = self.driving_set();
+        let taken: BTreeSet<CitizenId> = self.economy.crews.cabs.values().chain(self.economy.crews.drivers.values()).copied().collect();
+        let hour = self.clock.hour() as u8;
         let pick = self.buildings.get(company).and_then(|b| {
             b.workers.iter().copied().find(|&cid| {
-                self.citizens.get(cid).is_some_and(|c| c.work == Some(company) && c.inside == Some(company) && matches!(c.activity, Activity::Working) && !c.asleep && !driving.contains(&cid) && c.role == Some(roles::Role::CabDriver))
+                self.citizens.get(cid).is_some_and(|c| {
+                    c.work == Some(company) && c.inside == Some(company) && matches!(c.activity, Activity::Working) && !c.asleep && !taken.contains(&cid) && c.role == Some(roles::Role::CabDriver) && b.shift_of(c.seed, c.role).contains(hour)
+                })
             })
         });
         match pick {
             Some(cid) => {
-                let Some(pos) = self.traffic.cars.get(car).map(|c| (c.pos, c.heading)) else { return };
-                self.economy.crews.drivers.insert(car, cid);
+                self.economy.crews.cabs.insert(car, cid);
                 self.economy.crews.today.cabs_crewed += 1;
-                if let Some(c) = self.citizens.get_mut(cid) {
-                    c.pos = pos.0;
-                    c.prev_pos = pos.0;
-                    c.heading = pos.1;
-                }
             }
             None => self.economy.crews.today.cabs_contract += 1,
         }
+    }
+
+    /// [r19-flagsS] A cab's named driver goes off it when the cab leaves
+    /// the road, or their shift (or their job) ends: a contract driver
+    /// from out of town takes the wheel for the rest of its run.
+    fn release_cab_drivers(&mut self) {
+        if self.economy.crews.cabs.is_empty() {
+            return;
+        }
+        let hour = self.clock.hour() as u8;
+        let (cars, citizens, buildings) = (&self.traffic.cars, &self.citizens, &self.buildings);
+        self.economy.crews.cabs.retain(|car, cid| {
+            let on_road = cars.get(*car).is_some_and(|c| matches!(c.errand, crate::vehicle::Errand::Taxi(_)));
+            on_road && citizens.get(*cid).is_some_and(|c| matches!(c.activity, Activity::Working) && c.work.and_then(|w| buildings.get(w)).is_some_and(|b| b.shift_of(c.seed, c.role).contains(hour)))
+        });
+    }
+
+    /// [r19-flagsS] The cab driver named for cab `car`.
+    pub fn cab_driver(&self, car: CarId) -> Option<CitizenId> {
+        self.economy.crews.cabs.get(&car).copied().filter(|c| self.citizens.contains_key(*c))
+    }
+
+    /// [r19-flagsS] The cab citizen `id` is named as driving.
+    pub fn cab_of_driver(&self, id: CitizenId) -> Option<CarId> {
+        self.economy.crews.cabs.iter().find(|(_, c)| **c == id).map(|(car, _)| *car)
     }
 
     /// [r19-flagsS] "driving cab 3 for Neon Cabs, picking up Mira Diallo",
@@ -497,10 +521,10 @@ impl World {
     /// "driving the delivery truck for Vantage Freight, carrying 12 pallets
     /// of parts to Nova Foods", for a driver at the wheel.
     pub fn driving_line(&self, id: CitizenId) -> Option<String> {
-        let car = self.truck_of_driver(id)?;
-        if let Some(line) = self.cab_driving_line(car) {
-            return Some(line);
+        if let Some(cab) = self.cab_of_driver(id) {
+            return self.cab_driving_line(cab);
         }
+        let car = self.truck_of_driver(id)?;
         let v = self.traffic.cars.get(car)?;
         let cargo = v.cargo?;
         let firm = self.buildings.get(cargo.from).map_or("the firm".to_string(), |b| b.name.clone());

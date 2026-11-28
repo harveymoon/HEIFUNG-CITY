@@ -841,7 +841,7 @@ pub fn car_row(w: &World, id: CarId, c: &Car) -> Value {
     // [r19-flagsS] (Harvey FL13) A cab: its company, its number, its driver.
     if let nd_sim::vehicle::Errand::Taxi(cab) = c.errand {
         let k = w.taxis.cabs.get(cab);
-        let driver = w.truck_driver(id);
+        let driver = w.cab_driver(id);
         m["taxi"] = json!({
             "company": k.map(|k| key_str(k.company)), "company_name": building_name(w, k.map(|k| k.company)), "cab": k.map(|k| k.number),
             "job": k.map(|k| k.job.label()), "driver": driver.map(key_str), "driver_name": driver.and_then(|d| w.citizens.get(d)).map(|x| x.name.as_str()),

@@ -155,12 +155,6 @@ fn workers_hold_job_titles_and_firms_lorries_have_their_own_drivers() {
         }
         for (&car, &cid) in &w.economy.crews.drivers {
             let (Some(v), Some(c)) = (w.traffic.cars.get(car), w.citizens.get(cid)) else { continue };
-            // [r19-flagsS] (FL13) A cab's driver rides with it too.
-            if matches!(v.errand, nd_sim::vehicle::Errand::Taxi(_)) {
-                assert!(matches!(c.activity, Activity::Working), "the cab driver is at work");
-                assert!(w.activity_line(cid).starts_with("driving cab "), "{}", w.activity_line(cid));
-                continue;
-            }
             seen_driver = true;
             assert!(v.cargo.is_some(), "a driver rides a lorry");
             assert!(matches!(c.activity, Activity::Working), "the driver is at work");
