@@ -16,6 +16,7 @@ use nd_sim::citizens::TravelMode;
 use nd_sim::economy::{Flow, OVERDRAFT};
 use nd_sim::market::JOB_RATE;
 use nd_sim::rail::RailFacility;
+use nd_sim::services::ServiceKind;
 use nd_sim::transit::TransitLeg;
 use nd_sim::{Activity, Building, BuildingId, BusinessKind, LandUse, Resource, Tier, TrainKind, Vec2 as SVec2, World};
 use serde_json::{json, Map, Value};
@@ -1137,7 +1138,7 @@ fn saturated_alerts(w: &World) -> Vec<Alert> {
         let mut a = Alert::new(
             "emergency_units_saturated",
             if busy_min >= 180 { 3 } else { 2 },
-            "every unit of the kind was out on calls while more came in: calls wait in the queue (most urgent first) and go to the next town as mutual aid after a while; another station or a higher tier adds units, and a fully staffed station crews all of them",
+            "every unit of the kind was out on calls while more came in: calls wait in the queue (most urgent first) and go to the next town as mutual aid after a while, billed at a third of its fee; another station or a higher tier adds units, and a fully staffed station crews all of them",
         );
         for (id, b) in &stations {
             a.add(key_str(*id), building_pos(w, b));
@@ -1149,6 +1150,10 @@ fn saturated_alerts(w: &World) -> Vec<Alert> {
         };
         let (waited, gave_up, when) = if yday { (st.queue_max_yesterday[k], st.unanswered_why_yesterday[k].all_units_busy, "yesterday") } else { (st.queue_max_today[k], st.unanswered_why_today[k].all_units_busy, "today") };
         a.message = format!("all {crewed} {label}s busy for {span} {when} (up to {waited} calls waiting at once, {gave_up} unanswered calls {when} because every unit was out): {fix}");
+        // [r19-fix7] GR6: what the mutual aid cost (all kinds, today).
+        if st.mutual_aid_today > 0 {
+            a.message += &format!("; {} mutual-aid calls today cost ${:.0}", st.mutual_aid_today, st.mutual_aid_fees_today);
+        }
         out.push(a);
     }
     let no_route: u32 = st.unanswered_why_today.iter().map(|u| u.no_route).sum::<u32>() + st.unreachable_today;
@@ -1256,26 +1261,58 @@ pub fn alerts_json(alerts: &[Alert], limit: usize) -> Value {
     Value::Array(alerts.iter().take(limit).enumerate().map(|(i, a)| a.to_json(i + 1)).collect())
 }
 
+/// [r19-fix7] GR3: the day the first city site matching `of` opens, if one
+/// is being built.
+fn site_opening(w: &World, of: impl Fn(&Building) -> bool) -> Option<u64> {
+    w.civic_sites().into_iter().filter(|id| w.buildings.get(*id).is_some_and(&of)).filter_map(|id| w.site_opens_day(id)).min()
+}
+
+/// [r19-fix7] GR1: calls the next town answered today, per kind, and what
+/// they cost: the bills were otherwise only visible in Service upkeep.
+fn out_of_town_alerts(w: &World) -> Vec<Alert> {
+    let st = &w.services.stats;
+    let mut out = Vec::new();
+    for (k, (kind, what)) in [("fire", "fire station"), ("police", "police station"), ("ambulance", "clinic or hospital")].into_iter().enumerate() {
+        let calls = st.out_of_town_calls_by_kind[k];
+        if calls == 0 {
+            continue;
+        }
+        let fees = st.out_of_town_fees_by_kind[k];
+        let service = [ServiceKind::Fire, ServiceKind::Police, ServiceKind::Health][k];
+        let has = w.buildings.iter().any(|(id, b)| b.service.is_some_and(|s| s.kind == service) && w.crewed_units(id) > 0);
+        let fix = if has { format!("build another {what} or let yours hire") } else { format!("build or staff a {what}") };
+        let mut a = Alert::new(
+            "out_of_town_emergency_fees",
+            if w.economy.treasury < 0.0 || fees >= 3_000.0 { 3 } else { 2 },
+            "with no crewed station of a kind (or every unit out), a dispatcher asks the next town, which sends its units and bills the city: the full fee when we have none, a third when ours are all busy, capped per day; build the station or let it hire (Build > Services)",
+        );
+        a.count = calls as usize;
+        a.message = format!("{calls} {kind} calls answered by the next town today cost ${fees:.0}: {fix}");
+        out.push(a);
+    }
+    out
+}
+
 /// Every alert with a non-zero count, most urgent first.
 pub fn alerts(w: &World) -> Vec<Alert> {
     let e = &w.economy;
-    let mut hungry = Alert::new("hungry_citizens", 2, "food sellers need stock and staff near homes: check economy.resources groceries and grocery staffing; zone commercial near housing");
-    let mut starving = Alert::new("starving_citizens", 3, "these leave the city at 4 hungry days; see food_sellers_* alerts and map layer=hunger");
+    let mut hungry = Alert::new("hungry_citizens", 2, "food sellers need stock and staff near homes: check the groceries and their staff (City Data > Economy); zone commercial near housing");
+    let mut starving = Alert::new("starving_citizens", 3, "these leave the city at 4 hungry days; see the food seller problems and the Hunger map layer");
     let mut unhoused = Alert::new("unhoused_citizens", 3, "zone residential (cheap land builds low-tier homes) or wait for sites to finish");
     let mut rent = Alert::new("rent_stressed_residents", 2, "rent above half of income; more low-tier housing or jobs with better wages");
     let mut food_staff = Alert::new("food_sellers_understaffed", 3, "groceries and bakeries short of workers cannot produce; more housing nearby or better transit");
-    let mut food_empty = Alert::new("food_sellers_empty", 3, "retail food out of stock: check the supply chain inputs (produce, flour, meat, dairy) in economy.businesses.by_kind");
+    let mut food_empty = Alert::new("food_sellers_empty", 3, "retail food out of stock: check the supply chain inputs (produce, flour, meat, dairy) in City Data > Economy");
     let mut closed = Alert::new("closed_businesses", 1, "closed businesses run down to dilapidated and are cleared; usually short of staff or customers");
     let mut broke = Alert::new("broke_businesses", 2, "businesses losing money; they close after several broke days");
-    let mut unpowered = Alert::new("unpowered_buildings", 3, "build power plants (status.power, report services.power)");
+    let mut unpowered = Alert::new("unpowered_buildings", 3, "build power plants (Build > Power); the Power map layer shows who goes short");
     let mut crowded = Alert::new("overcrowded_homes", 1, "more residents than homes");
     let mut rail_broken = Alert::new("rail_facility_not_connected", 3, "a station or yard needs its rail stub joined to the track and its street stub joined to a road (draw one to the marked end; a station on the track alone sees trains call but serves nobody)");
     // [dock-access] Docks off the roads (ferries still sail; nothing lands).
-    let mut dock_off = Alert::new("dock_not_connected", 2, "not connected to the road network: draw a road to the marked end of the dock's access road (inspect road_access.stub_ends)");
+    let mut dock_off = Alert::new("dock_not_connected", 2, "not connected to the road network: draw a road to the marked end of the dock's access road (click the dock to see it)");
     let mut route_broken = Alert::new("bus_route_broken", 2, "a leg of the line has no road between its stops, or it has fewer than two stops; move or remove stops");
-    let mut sites = Alert::new("construction_waiting_for_materials", 1, "sites wait for parts deliveries each quarter; many waiting means parts are short (economy.resources parts)");
+    let mut sites = Alert::new("construction_waiting_for_materials", 1, "sites wait for parts deliveries each quarter; many waiting means parts are short (City Data > Economy; zone industry to make them)");
     // [r2-traffic] Sites no truck can get to (K6).
-    let mut sites_cut = Alert::new("construction_unreachable", 2, "building sites no delivery truck or builder can drive to: join their street to the roads that lead out of town (inspect building under_construction.blocked)");
+    let mut sites_cut = Alert::new("construction_unreachable", 2, "building sites no delivery truck or builder can drive to: join their street to the roads that lead out of town (the Construction map layer shows the sites)");
     let mut stuck = Alert::new("stuck_vehicles", 2, "vehicles standing still for minutes: a gridlock ring (listed with its junctions) or a street over capacity; add lanes, another route or transit there");
     let mut derelict = Alert::new("dilapidated_buildings", 1, "condition below 0.3 (worn, not empty): nobody new moves in, opens or shops there, but people already living or working there stay; refitted or rebuilt as land values rise");
     let mut vacant_demand = Alert::new("vacant_lots_with_high_demand", 1, "demand is high but lots stand empty: they may lack road access or the area may be unattractive");
@@ -1405,7 +1442,7 @@ pub fn alerts(w: &World) -> Vec<Alert> {
     }
 
     let n = w.citizens.len();
-    hungry.message = format!("{} of {} citizens are hungry (satiety < {HUNGRY_SATIETY})", hungry.count, n);
+    hungry.message = format!("{} of {} citizens are hungry", hungry.count, n);
     starving.message = format!("{} citizens have gone {STARVING_DAYS}+ days without a proper meal", starving.count);
     unhoused.message = format!("{} citizens have no home ({} more immigrants waiting, {} homes free)", unhoused.count, e.waiting_immigrants, e.homes_free);
     rent.message = format!("{} residents pay more than {:.0}% of their income in rent", rent.count, RENT_STRESS_SHARE * 100.0);
@@ -1415,6 +1452,11 @@ pub fn alerts(w: &World) -> Vec<Alert> {
     let open_businesses = w.buildings.values().filter(|b| b.construction.is_none() && b.business.as_ref().is_some_and(|z| !z.closed)).count();
     broke.message = format!("{} of {open_businesses} open businesses are in the red past their overdraft (they close after 5 such days)", broke.count);
     unpowered.message = format!("{} buildings get less than {:.0}% of their power (served {:.0}% of demand)", unpowered.count, UNPOWERED_BELOW * 100.0, e.power.served * 100.0);
+    // [r19-fix7] GR3: a plant being built.
+    if let (mw, Some(day)) = w.power_under_construction() {
+        unpowered.message += &format!(" ({mw:.0} MW being built, opens about day {day})");
+        unpowered.severity = 2;
+    }
     crowded.message = format!("{} buildings house more people than they have homes", crowded.count);
     dock_off.message = format!("{} docks are not connected to the road network", dock_off.count);
     rail_broken.message = format!("{} stations/yards do not work: {} lack a track connection, {} a street connection", rail_broken.count, rail_missing.0, rail_missing.1);
@@ -1435,17 +1477,17 @@ pub fn alerts(w: &World) -> Vec<Alert> {
         stuck.message += &format!("; {} gridlock(s): {}", gridlocks.len(), rings.join("; "));
     }
     derelict.message = format!("{} buildings are dilapidated", derelict.count);
-    vacant_demand.message = format!("{} vacant lots of high-demand land use ({}) stand empty", vacant_demand.count, high.iter().map(|lu| lu_key(*lu)).collect::<Vec<_>>().join(", "));
+    vacant_demand.message = format!("{} empty lots where {} is in high demand", vacant_demand.count, high.iter().map(|lu| lu_key(*lu).replace('_', " ")).collect::<Vec<_>>().join(", "));
 
     // Services: homes outside each service's road reach, fires, slow responses.
     let mut uncovered: Vec<Alert> = Vec::new();
     let homes: Vec<(BuildingId, &Building)> = w.buildings.iter().filter(|(_, b)| b.homes > 0 && b.construction.is_none()).collect();
     if homes.len() >= 10 {
         for (k, (kind, sev, hint)) in [
-            ("no_police_coverage", 2u8, "place a police station (Buildings > Services) near these homes; crime falls and arrests come quicker"),
-            ("no_fire_coverage", 2, "place a fire station (Buildings > Services); fires nobody fights spread and burn buildings down"),
-            ("no_health_coverage", 1, "place a clinic or hospital (Buildings > Services); the sick wait for an ambulance that may not come"),
-            ("no_school_coverage", 1, "place a school (Buildings > Services); workers near one earn more"),
+            ("no_police_coverage", 2u8, "place a police station (Build > Services) near these homes; crime falls and arrests come quicker"),
+            ("no_fire_coverage", 2, "place a fire station (Build > Services); fires nobody fights spread and burn buildings down"),
+            ("no_health_coverage", 1, "place a clinic or hospital (Build > Services); without one the sick wait, or with a dispatcher the next town's ambulance comes and bills $2,400 a call"),
+            ("no_school_coverage", 1, "place a school (Build > Services); workers near one earn more"),
         ]
         .into_iter()
         .enumerate()
@@ -1457,10 +1499,16 @@ pub fn alerts(w: &World) -> Vec<Alert> {
                 }
             }
             a.message = format!("{} of {} residential buildings are outside {} coverage", a.count, homes.len(), ["police", "fire", "health", "school"][k]);
+            // [r19-fix7] GR3: a station of the kind being built.
+            let service = [ServiceKind::Police, ServiceKind::Fire, ServiceKind::Health, ServiceKind::School][k];
+            if let Some(day) = site_opening(w, |b| b.service.is_some_and(|s| s.kind == service)) {
+                a.message += &format!(" (one being built, opens about day {day})");
+                a.severity = a.severity.saturating_sub(1).max(1);
+            }
             uncovered.push(a);
         }
     }
-    let mut fires = Alert::new("fires_burning", 3, "fire engines on the way show in services.emergency.active_incidents; with no fire station in reach they burn until the building is gone");
+    let mut fires = Alert::new("fires_burning", 3, "fire engines on the way show in City Data > Emergencies; with no fire station in reach they burn until the building is gone");
     for i in w.services.active().filter(|i| i.kind == nd_sim::IncidentKind::Fire) {
         fires.add_id(i.building, Some(i.pos));
     }
@@ -1474,12 +1522,20 @@ pub fn alerts(w: &World) -> Vec<Alert> {
     }
     uncovered.extend(saturated_alerts(w));
     uncovered.extend(island_cover_alerts(w));
-    if w.services.incidents.iter().any(|i| i.reported.is_some()) && w.dispatcher().0.is_none() {
-        let mut a = Alert::new("no_dispatcher", 2, "911 calls go to the slow regional line: place a 911 dispatch centre and let it hire");
+    // [r19-fix7] GR2: only once the city has a crewed station of its own:
+    // before that a dispatcher just hands every call to the next town, billed.
+    let own_units = w.services.units.values().any(|u| w.crewed_units(u.station) > 0);
+    if own_units && w.services.incidents.iter().any(|i| i.reported.is_some()) && w.dispatcher().0.is_none() {
+        let mut a = Alert::new("no_dispatcher", 2, "911 calls go to the slow regional line: place a 911 dispatch centre (Build > Services) and let it hire. Your own stations come first: with a dispatcher and no station of a kind, the next town sends its units and bills $600-2,400 a call");
         a.count = 1;
         a.message = format!("no dispatcher on duty: jobs go out {} minutes after the call", w.dispatcher().1);
+        if let Some(day) = site_opening(w, |b| b.service.is_some_and(|s| s.kind == ServiceKind::Dispatch)) {
+            a.message += &format!(" (a dispatch centre is being built, opens about day {day})");
+            a.severity = 1;
+        }
         uncovered.push(a);
     }
+    uncovered.extend(out_of_town_alerts(w));
     let mut out = vec![fires, hungry, starving, unhoused, rent, food_staff, food_empty, closed, broke, unpowered, crowded, rail_broken, dock_off, route_broken, no_buses, fleet_short, sites_cut, sites, stuck, rings_over, derelict, vacant_demand];
     // City-wide conditions with no single place.
     // Only working-age adults look for work: children and retirees are not
@@ -1487,14 +1543,14 @@ pub fn alerts(w: &World) -> Vec<Alert> {
     let adults = w.citizens.values().filter(|c| c.can_work()).count();
     let unemployed = w.citizens.values().filter(|c| c.can_work() && c.work.is_none()).count();
     if adults > 0 && unemployed as f32 / adults as f32 >= UNEMPLOYMENT_ALERT {
-        let mut a = Alert::new("high_unemployment", 2, "zone commercial or industrial; jobs_free shows whether jobs exist but are out of reach");
+        let mut a = Alert::new("high_unemployment", 2, "zone commercial or industrial; the jobs free figure shows whether jobs exist but are out of reach");
         a.count = unemployed;
         a.message = format!("{:.0}% of working-age adults have no job ({unemployed} of {adults}; {} jobs free)", unemployed as f32 / adults as f32 * 100.0, e.jobs_free);
         out.push(a);
     }
     let net = e.ledger.yesterday.iter().sum::<f32>();
     if e.treasury < 0.0 || net < 0.0 {
-        let mut a = Alert::new("treasury_losing_money", if e.treasury < 0.0 { 3 } else { 2 }, "see economy.ledger: plant and transit upkeep against taxes");
+        let mut a = Alert::new("treasury_losing_money", if e.treasury < 0.0 { 3 } else { 2 }, "open City Data > Economy: the ledger shows what costs most against taxes (service upkeep includes the next town's emergency fees)");
         a.count = 1;
         a.message = format!("treasury {:.0}, net yesterday {:.0}", e.treasury, net);
         out.push(a);
@@ -1517,7 +1573,7 @@ pub fn alerts(w: &World) -> Vec<Alert> {
         .collect();
     if !scarce.is_empty() {
         let retail = Resource::ALL.iter().any(|r| r.is_retail() && e.market.avg_price.get(r).is_some_and(|p| p / r.base_price() >= SCARCE_PRICE_RATIO));
-        let mut a = Alert::new("scarce_resources", if retail { 2 } else { 1 }, "prices well above base: few local producers for the chain (see economy.resources local_supply_per_day vs business_demand_per_day); zone industry");
+        let mut a = Alert::new("scarce_resources", if retail { 2 } else { 1 }, "prices well above base: few local producers for the chain (City Data > Economy shows local supply against demand); zone industry");
         a.count = scarce.len();
         a.message = format!("{} resources are scarce: {}", scarce.len(), scarce.join(", "));
         out.push(a);

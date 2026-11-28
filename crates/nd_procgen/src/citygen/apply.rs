@@ -83,6 +83,10 @@ pub fn lay_city(world: &mut World, plan: &CityPlan) -> LaidCity {
         if let Some(lot) = lot {
             let _ = world.build_power(lot, PowerPlantKind::Coal);
         }
+        // [r19-fix7] GR5: New Game says the plant is laid out; open it now
+        // rather than leave it a building site for the first week (as the
+        // furnished path does).
+        world.open_civic_sites();
     }
     out.lots = world.lots.len();
     out.way_in = world.has_way_in();

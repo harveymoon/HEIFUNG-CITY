@@ -148,6 +148,8 @@ fn stalled(w: &World) -> usize {
 pub fn check_city(preset: CityPreset, seed: u64) {
     let t0 = std::time::Instant::now();
     let (mut world, plan, laid) = citygen::generate_world(preset, seed);
+    // [r19-fix7] GR5: the starting plant is open on day 1, not a site.
+    assert!(world.buildings.values().filter(|b| b.plant.is_some()).all(|b| !b.is_civic_site()), "{preset:?} {seed}: the starting power plant opens at once");
     let tag = format!("{preset:?} seed {seed}");
     println!("{tag}: {} roads, {} zones -> {laid:?} in {:.1}s", plan.roads.len(), plan.zones.len(), t0.elapsed().as_secs_f32());
 

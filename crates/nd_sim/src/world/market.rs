@@ -1376,6 +1376,18 @@ impl World {
         best.map(|(_, id)| id)
     }
 
+    /// [r19-fix7] SR2: could `cid` pay for one `r` at `shop` (the purse
+    /// `buy` draws on: the household's for groceries, else the pocket)?
+    pub(super) fn can_afford(&self, cid: CitizenId, shop: BuildingId, r: Resource) -> bool {
+        let Some(b) = self.buildings.get(shop) else { return false };
+        let Some(bz) = b.business.as_ref() else { return false };
+        let Some(c) = self.citizens.get(cid) else { return false };
+        let price = bz.sell_price(r, b.jobs);
+        let hh = if r == Resource::Groceries { c.household.and_then(|h| self.households.get(h)) } else { None };
+        let purse = hh.map_or(c.savings, |h| h.money + c.savings.max(0.0));
+        purse - OVERDRAFT >= price
+    }
+
     /// A citizen buys at a shop they have reached.
     pub(super) fn buy(&mut self, cid: CitizenId, shop: BuildingId, r: Resource) {
         let tick = self.clock.tick;

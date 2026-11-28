@@ -184,6 +184,13 @@ impl World {
         if self.island_supplied(bid) {
             return true;
         }
+        // [r19-fix7] A ferry terminal or dock is built from the water: crews
+        // and materials come by boat. (A terminal on an island is still a
+        // site, so it does not yet link the island: without this it waited
+        // for a road forever, and held every other site there with it.)
+        if b.port.is_some() {
+            return true;
+        }
         let Some((seg, _)) = self.truck_stop(bid) else { return false };
         let Some(s) = self.roads.try_segment(seg).filter(|s| s.alive && s.is_street()) else { return false };
         [s.a, s.b].into_iter().any(|n| self.drive_component(n).is_some_and(|c| nets.contains(&c)))
