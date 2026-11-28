@@ -18,6 +18,9 @@ const BIKE_REACH: f32 = 350.0;
 /// Harvey's city were bikes left at home, and the long walks left people
 /// hungry, away from the kitchen, and some left town).
 const HOME_REACH: f32 = 600.0;
+/// [QA3-5] A corner loop keeps this far from any other loop (a loop of six
+/// is 4.5 m long).
+const CORNER_CLEAR: f32 = 6.0;
 
 impl World {
     /// [bike-parking] Work the racks out from the city: a building's own
@@ -31,9 +34,11 @@ impl World {
         // Shop fronts, for the corner loops.
         let mut shop_fronts: HashMap<(i32, i32), Vec<Vec2>> = HashMap::new();
         for (bid, b) in &self.buildings {
-            // A bike park is racks from the day it is placed (clearing the
-            // plot or not); anything else once it is open.
-            if !b.operating() && !parks.contains_key(&bid) {
+            // [QA3-4] Racks once it is open: a bike park too, so none stand
+            // in a tower still being pulled down or on a fenced site (it
+            // used to have racks from the day it was placed, and 25 bikes
+            // stood inside a 7-floor block under the wrecking ball).
+            if !b.operating() {
                 continue;
             }
             let Some(lot) = self.lots.get(b.lot) else { continue };
@@ -146,6 +151,11 @@ impl World {
             let Some((d, r)) = corner else { continue };
             // Back from the very corner, along the side of the shop.
             let pos = node.pos + d * r;
+            // [QA3-5] Not on a shop's own loops (a corner loop by the
+            // door of Midnight Ramen stood in them: twelve bikes in a heap).
+            if racks.values().any(|o| matches!(o.kind, RackKind::Loop | RackKind::Corner) && o.pos.distance(pos) < CORNER_CLEAR) {
+                continue;
+            }
             racks.insert(rack_key(3, i as u64, 0), BikeRack { kind: RackKind::Corner, pos, along: Vec2::new(-d.y, d.x), capacity: 6, used: 0, building: None, row: 0 });
         }
         // Bus stops: a rack on the pavement behind each stop (shared by the
@@ -461,6 +471,9 @@ impl World {
             b.land_use = LandUse::Commercial;
         });
         self.vehicles.bikes.parks.insert(id, size);
+        // [QA3-4] It goes up as a building site, after what stood is
+        // cleared ([r19-civic]); its racks come with its opening.
+        self.start_civic_site(id);
         self.refresh_bike_racks();
         Ok(id)
     }
