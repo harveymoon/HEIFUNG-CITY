@@ -520,6 +520,12 @@
 - [ ] GR1b (sim, not started) Crash victims far too many: r19-fix6's probe on Harvey's new city (day 14-15, 5.7k people) had 86 medical calls in a day, 75 of them crash victims; the hospital's 2 ambulances busy 1,184 of 1,440 min, 28 mutual-aid calls. Every bad crash (severity >= `BAD_CRASH` 0.4, `traffic/driver.rs:351`) hurts each driver with chance `(severity - 0.3) * 1.3` (+0.25 on a bike), `world/driving/wrecks.rs:68`, and each hurt one is a medical call (`report_crash`, `world/services/incidents.rs:171`). A real 5-6k town sees a few injury crashes a week. Look at how often bad crashes happen (driver profiles, red lights, off-road) before damping the injury roll; not changed in r19-fix7 (no time for a safe change and a second suite run before 20:00).
 - Left (r19-fix7): no before/after screenshots (time box: the deadline left no room for a fast nd_app exe and a game run; the changes are alert text, numbers above and tests); the out-of-town cap is a fixed three-calls-a-day per kind, not tied to the city's size; mutual aid past the cap is silent in the incident's fee (0) but not called out in its card; GR4's hints still name some City Data pages by path and the `no_dispatcher` hint is long.
 
+- 2026-11-27 [Harvey flags 22:00, new city] (r19-parkfix):
+  - [ ] PF1 (-30.9,607.7) Theo Nakamura 3264:1 "lying on grass" but on a sidewalk; PF4 (-18.8,595.6) Vesper Nakamura 3075:1 "lying down on the grass" in a park's parking lot: only lie down on actual lawn.
+  - [ ] PF2 (-25.6,607.1) Ezra Quon 1977:1: two people on top of each other, both waist-deep underground; a bike nearby sunk into the sidewalk. PF3 (-25.7,593.9) Ezra Moreau 1319:1 sunk into the parking lot, others hovering above the pavement.
+  - [ ] PF5 (-21.7,586.6) Yuki Sato 1282:1 sitting with a bike through their chest: parked bikes off paths and never on people. PF6 (-33.4,587.2) a bike beside Zara Moreau 1482:1 sunk into the ground; bikes can't be clicked: make parked/ridden bikes selectable like vehicles (owner etc.).
+  - [ ] PF7 (-1101.0,252.1) Freighter 6:21 at Port of Halcyon unloads from the bottom of the stacks, leaving boxes floating: lift the top tier first.
+  - [ ] PF8 (-1504.3,840.1) Monsoon Boulevard 1856 (avenue): polygon errors, see-through mountain in places.
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
