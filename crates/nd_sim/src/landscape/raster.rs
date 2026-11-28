@@ -489,3 +489,90 @@ pub enum LotGround {
     /// Not to be built on, and why.
     Problem(&'static str),
 }
+
+/// [r19-island] The dry land reached on foot over the ground from some
+/// points (`Landscape::land_reach`): raster cells at least half a cell from
+/// any water, joined side to side, so no step between two of them touches
+/// water. Bounded by the raster (the water runs on past it).
+pub struct LandReach {
+    half: f32,
+    n: usize,
+    reached: Vec<bool>,
+}
+
+impl LandReach {
+    /// Is `p` on the land reached? None off the raster or with no dry cell
+    /// near it (a lot right on the waterline).
+    pub fn reaches(&self, land: &Landscape, p: Vec2) -> Option<bool> {
+        land.dry_cell_near(self.half, self.n, p).map(|k| self.reached[k])
+    }
+}
+
+impl Landscape {
+    /// The nearest dry cell (a raster point half a cell or more from any
+    /// water) within three cells of `p`.
+    fn dry_cell_near(&self, half: f32, n: usize, p: Vec2) -> Option<usize> {
+        let r = self.raster();
+        let (fx, fy) = ((p.x + half) / CELL, (p.y + half) / CELL);
+        if fx < 0.0 || fy < 0.0 || fx > (n - 1) as f32 || fy > (n - 1) as f32 {
+            return None;
+        }
+        let (ci, cj) = (fx.round() as i64, fy.round() as i64);
+        let mut best: Option<(f32, usize)> = None;
+        for j in (cj - 3).max(0)..=(cj + 3).min(n as i64 - 1) {
+            for i in (ci - 3).max(0)..=(ci + 3).min(n as i64 - 1) {
+                let k = j as usize * n + i as usize;
+                if r.d[k] < CELL * 0.5 {
+                    continue;
+                }
+                let e = (i as f32 - fx).powi(2) + (j as f32 - fy).powi(2);
+                if best.is_none_or(|(b, _)| e < b) {
+                    best = Some((e, k));
+                }
+            }
+        }
+        best.map(|(_, k)| k)
+    }
+
+    /// [r19-island] Flood the dry land from `from` (see [`LandReach`]).
+    /// None on a map with no water.
+    pub fn land_reach(&self, from: &[Vec2]) -> Option<LandReach> {
+        if self.is_flat() {
+            return None;
+        }
+        let r = self.raster();
+        let (half, n) = (r.half, r.n);
+        let mut reached = vec![false; n * n];
+        let mut stack: Vec<usize> = Vec::new();
+        for p in from {
+            if let Some(k) = self.dry_cell_near(half, n, *p) {
+                if !reached[k] {
+                    reached[k] = true;
+                    stack.push(k);
+                }
+            }
+        }
+        while let Some(k) = stack.pop() {
+            let (i, j) = (k % n, k / n);
+            let mut visit = |q: usize| {
+                if !reached[q] && r.d[q] >= CELL * 0.5 {
+                    reached[q] = true;
+                    stack.push(q);
+                }
+            };
+            if i > 0 {
+                visit(k - 1);
+            }
+            if i + 1 < n {
+                visit(k + 1);
+            }
+            if j > 0 {
+                visit(k - n);
+            }
+            if j + 1 < n {
+                visit(k + n);
+            }
+        }
+        Some(LandReach { half, n, reached })
+    }
+}

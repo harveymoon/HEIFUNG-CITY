@@ -38,7 +38,7 @@ pub use features::*;
 pub use noise::*;
 pub use params::*;
 use raster::*;
-pub use raster::LotGround;
+pub use raster::{LandReach, LotGround};
 pub use routing::*;
 pub use tiles::*;
 

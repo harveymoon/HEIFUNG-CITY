@@ -415,8 +415,16 @@ impl World {
         // [r19-island] Walk areas on other land across the water.
         let main_pts: Vec<Vec2> = walk_main.map_or(Vec::new(), |m| built.iter().filter(|(l, _)| walk_comps.get(l).is_some_and(|cs| cs.contains(&m))).map(|(l, _)| self.lots[*l].center).collect());
         let mut across_water = std::collections::BTreeSet::new();
+        // [r19-island] The dry land the main network stands on, flooded
+        // only when some area looks across water (a bay can hide land
+        // joining it further round).
+        let mut main_land: Option<Option<crate::landscape::LandReach>> = None;
         for a in areas.iter_mut().filter(|a| a.net == Net::Walk) {
             a.across_water = self.lots_across_water(&a.lots, &main_pts);
+            if a.across_water {
+                let reach = main_land.get_or_insert_with(|| self.landscape.land_reach(&main_pts));
+                a.across_water = !self.lots_on_land(&a.lots, reach.as_ref());
+            }
             if a.across_water {
                 across_water.extend(a.lots.iter().copied());
             }
@@ -480,7 +488,7 @@ impl World {
     /// them), the straight line to the nearest lot on the main walk network
     /// crosses water? A pocket on the same land (a tunnel, a fenced estate)
     /// is not.
-    fn lots_across_water(&self, lots: &[LotId], main_pts: &[Vec2]) -> bool {
+    pub fn lots_across_water(&self, lots: &[LotId], main_pts: &[Vec2]) -> bool {
         if main_pts.is_empty() || lots.is_empty() {
             return false;
         }
@@ -491,6 +499,14 @@ impl World {
             let n = (p.distance(q) / 4.0).ceil().max(1.0) as u32;
             (1..n).any(|i| self.landscape.is_water(p.lerp(q, i as f32 / n as f32)))
         })
+    }
+
+    /// [r19-island] Do any of these lots stand on the land `reach` covers
+    /// (joined over dry ground to the main network)? With no flood (no
+    /// water map) or no lot on the raster, the straight-line test stands.
+    fn lots_on_land(&self, lots: &[LotId], reach: Option<&crate::landscape::LandReach>) -> bool {
+        let Some(reach) = reach else { return false };
+        lots.iter().any(|l| reach.reaches(&self.landscape, self.lots[*l].center) == Some(true))
     }
 
     /// [r19-island] Is lot `l` cut off on foot only by the water (other land)?

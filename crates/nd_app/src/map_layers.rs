@@ -465,10 +465,12 @@ fn legend_walk_networks(ui: &mut egui::Ui, cx: &LegendCtx) {
     small(ui, &if others == 0 { "one walk network: everywhere on it is in walking reach".to_string() } else { format!("{} walk networks: places in different colours are not joined on foot", nets.list.len()) });
     const ROWS: usize = 12;
     for (k, n) in nets.list.iter().enumerate().take(ROWS) {
-        let c = n.color();
         // [ferry-islands] An island the ferries join to the rest.
         let island = cx.world.connectivity.islands.iter().any(|i| i.comp == n.comp);
-        let label = format!("{}{}: {} walkways, {} building{}, {} resident{}", if k == 0 { "main, " } else if island { "island by ferry, " } else { "" }, n.name, n.edges, n.buildings.len(), crate::ui::fmt::s(n.buildings.len() as u32), n.residents, crate::ui::fmt::s(n.residents));
+        // [r19-island] Its own land across the water: no path needed.
+        let across = !island && cx.world.connectivity.areas.iter().any(|a| a.across_water && a.comp == n.comp);
+        let c = if across { [0.16, 0.34, 0.55] } else { n.color() };
+        let label = format!("{}{}: {} walkways, {} building{}, {} resident{}", if k == 0 { "main, " } else if island { "island by ferry, " } else if across { "across the water, " } else { "" }, n.name, n.edges, n.buildings.len(), crate::ui::fmt::s(n.buildings.len() as u32), n.residents, crate::ui::fmt::s(n.residents));
         let r = ui
             .horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
@@ -490,7 +492,7 @@ fn legend_walk_networks(ui: &mut egui::Ui, cx: &LegendCtx) {
     if nets.list.len() > ROWS {
         small(ui, &format!("and {} smaller", nets.list.len() - ROWS));
     }
-    small(ui, "outlined: buildings off the main network; dim: tunnels");
+    small(ui, "outlined: buildings off the main network; dashed blue: on their own land across the water (no path needed); dim: tunnels");
 }
 
 /// [walk-networks] Ask for a layer to be shown from somewhere without the
