@@ -78,7 +78,7 @@ fn why_words(t: &TripEntry) -> String {
         Purpose::Work => "to work".into(),
         Purpose::Visit(LandUse::Park) => "to the park".into(),
         Purpose::Visit(lu) => format!("out ({})", lu.label().to_lowercase()),
-        Purpose::Shop(r) => format!("shopping for {}", r.label()),
+        Purpose::Shop(r) => super::journeys::shop_phrase(r),
         Purpose::Wander => "a wander".into(),
         Purpose::Sit => "to sit on a bench".into(),
         Purpose::ToStop => "to a stop".into(),

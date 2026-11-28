@@ -1298,3 +1298,99 @@ fn an_auctioned_car_pays_its_owner_what_is_left_after_the_fees() {
     assert!(w.citizens[id].memories.iter().any(|m| m.text.contains("auctioned") && m.text.contains("after their fees")));
     assert_no_car_lost(&w);
 }
+
+/// [r19-follow] Following people through a day on Harvey's day-82 city: an
+/// analyst reached work at 12:40 and left at 12:50 to get the car out of
+/// the pound. Nobody walks off the job for it; once the shift is over
+/// (at home here) they go.
+#[test]
+fn nobody_leaves_work_to_fetch_the_car_from_the_pound() {
+    let mut w = town();
+    let _yard = tow_yard(&mut w);
+    let (id, vid) = parked_far(&mut w);
+    if let Some(h) = w.citizens[id].household {
+        w.households[h].money = 2000.0;
+    }
+    let shop = w.buildings.iter().find(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind != BusinessKind::TowYard)).map(|(id, _)| id).expect("a shop");
+    let pin_at_work = |w: &mut World| {
+        let c = &mut w.citizens[id];
+        c.work = Some(shop);
+        c.activity = Activity::Working;
+        c.inside = Some(shop);
+        c.asleep = false;
+        c.wakefulness = 1.0;
+        c.next_decision_tick = u64::MAX;
+    };
+    pin_at_work(&mut w);
+    into_pound(&mut w, vid);
+    // Through the pound's hours (08-20) at work: never sent off.
+    let mut open_hours = 0;
+    for _ in 0..1440 {
+        pin_at_work(&mut w);
+        run(&mut w, 1);
+        assert!(w.citizens[id].to_car.is_none(), "left work for the pound at {}", w.clock.hour());
+        if (8..20).contains(&w.clock.hour()) {
+            open_hours += 1;
+        }
+    }
+    assert!(open_hours >= 11 * 60, "the pound's hours went by");
+    assert_eq!(w.vehicles.cars[vid].spot().map(|s| s.kind), Some(ParkKind::Pound), "still in the pound");
+    // Home after the shift, in the pound's hours: off to get it.
+    while !(9..18).contains(&w.clock.hour()) {
+        pin_at_work(&mut w);
+        run(&mut w, 1);
+    }
+    let home = w.citizens[id].home.unwrap();
+    {
+        let c = &mut w.citizens[id];
+        c.activity = Activity::AtHome;
+        c.inside = Some(home);
+    }
+    w.hourly_pound();
+    assert!(w.citizens[id].to_car.is_some(), "goes to the pound from home");
+}
+
+/// [r19-follow] A bike owner fetching the car rides to it only with the bike
+/// to hand: from a shop 300 m from home with the bike at home they walk
+/// (it rode out of nowhere on Harvey's city); from home they ride.
+#[test]
+fn the_ride_to_the_car_needs_the_bike_to_hand() {
+    let mut w = town();
+    let (id, vid) = parked_far(&mut w);
+    w.citizens[id].owns_bike = true;
+    assert!(!w.vehicles.bikes.bikes.contains_key(&id), "the bike is at home");
+    let home = w.citizens[id].home.unwrap();
+    let at = w.vehicles.cars[vid].spot().unwrap().pos;
+    let shop = w.buildings.iter().filter(|(_, b)| b.business.is_some()).map(|(id, _)| id).find(|&b| w.building_entrance(b).is_some_and(|d| d.distance(at) > 200.0 && d.distance(w.building_entrance(home).unwrap()) > 100.0)).expect("a shop away from home and the car");
+    let door = w.building_entrance(shop).unwrap();
+    {
+        let c = &mut w.citizens[id];
+        c.activity = Activity::Visiting(shop);
+        c.inside = Some(shop);
+    }
+    w.walk_to_car(id, vid, at, home, Purpose::Home, door);
+    assert!(w.citizens[id].to_car.is_some());
+    assert_eq!(w.citizens[id].mode, crate::citizens::TravelMode::Walk, "walks: the bike is at home");
+    // From home, with the bike there, the same car is ridden to.
+    let door = w.building_entrance(home).unwrap();
+    {
+        let c = &mut w.citizens[id];
+        c.to_car = None;
+        c.activity = Activity::AtHome;
+        c.inside = Some(home);
+    }
+    assert!(door.distance(at) > super::cars::RIDE_TO_CAR_OVER, "the car stands well off home");
+    w.walk_to_car(id, vid, at, home, Purpose::Home, door);
+    assert_eq!(w.citizens[id].mode, crate::citizens::TravelMode::Bike, "rides from home");
+}
+
+/// [r19-follow] The person pane said "bike: at home" for homeless people.
+#[test]
+fn a_homeless_owners_bike_is_with_them_not_at_home() {
+    let mut w = town();
+    let id = w.citizens.iter().find(|(_, c)| c.home.is_some()).map(|(id, _)| id).expect("someone moved in");
+    w.citizens[id].owns_bike = true;
+    assert_eq!(w.bike_whereabouts(id).as_deref(), Some("at home"));
+    w.citizens[id].home = None;
+    assert_eq!(w.bike_whereabouts(id).as_deref(), Some("with them"));
+}

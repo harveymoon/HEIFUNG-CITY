@@ -55,6 +55,9 @@ pub(super) const LEAVE_CAR_COST: f32 = 20.0;
 /// it (and back to it, to fetch it home): on foot a car 760 m off was a
 /// 135-minute walk.
 pub(super) const RIDE_TO_CAR_OVER: f32 = 150.0;
+/// [r19-follow] A bike kept at home is to hand for the ride to the car only
+/// when setting off this close to the home's door.
+pub(super) const BIKE_AT_HOME_DOOR: f32 = 60.0;
 /// [r18-parking] Leaving one's own car where it stands, away from home, on
 /// the way home: the next trip out starts from a car not there. Weighs more
 /// than [`LEAVE_CAR_COST`] (any other trip): on Harvey's day-81 save 476 of
