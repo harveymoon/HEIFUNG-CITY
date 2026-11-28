@@ -72,6 +72,10 @@ pub struct StrandedArea {
     pub residents: u32,
     pub workers: u32,
     pub here_now: u32,
+    /// [r19-island] A walk area on its own land across the water from the
+    /// main network (an island, the far bank): people chose that life, so
+    /// no alert asks for a path over the water.
+    pub across_water: bool,
 }
 
 impl StrandedArea {
@@ -176,6 +180,10 @@ pub struct Connectivity {
     pub islands: Vec<Island>,
     #[serde(skip)]
     pub island_lots: HashMap<LotId, usize>,
+    /// [r19-island] Lots cut off on foot only by water (on other land):
+    /// no alerts for them.
+    #[serde(skip)]
+    pub across_water: std::collections::BTreeSet<LotId>,
     /// [pt-walk] Who is standing about because their last trip found no
     /// way, to which building and since when (for "doing").
     #[serde(skip)]
@@ -402,7 +410,24 @@ impl World {
                 workers += bld.workers.len() as u32;
             }
             let bs: Vec<BuildingId> = members.iter().map(|m| m.1).collect();
-            areas.push(StrandedArea { net, comp, center: sum / members.len() as f32, lo, hi, lots: members.iter().map(|m| m.0).collect(), buildings: bs, residents, workers, here_now });
+            areas.push(StrandedArea { net, comp, center: sum / members.len() as f32, lo, hi, lots: members.iter().map(|m| m.0).collect(), buildings: bs, residents, workers, here_now, across_water: false });
+        }
+        // [r19-island] Walk areas on other land across the water.
+        let main_pts: Vec<Vec2> = walk_main.map_or(Vec::new(), |m| built.iter().filter(|(l, _)| walk_comps.get(l).is_some_and(|cs| cs.contains(&m))).map(|(l, _)| self.lots[*l].center).collect());
+        let mut across_water = std::collections::BTreeSet::new();
+        // [r19-island] The dry land the main network stands on, flooded
+        // only when some area looks across water (a bay can hide land
+        // joining it further round).
+        let mut main_land: Option<Option<crate::landscape::LandReach>> = None;
+        for a in areas.iter_mut().filter(|a| a.net == Net::Walk) {
+            a.across_water = self.lots_across_water(&a.lots, &main_pts);
+            if a.across_water {
+                let reach = main_land.get_or_insert_with(|| self.landscape.land_reach(&main_pts));
+                a.across_water = !self.lots_on_land(&a.lots, reach.as_ref());
+            }
+            if a.across_water {
+                across_water.extend(a.lots.iter().copied());
+            }
         }
         // Who is in there now: inside its buildings, or (cut off on foot)
         // standing about in it.
@@ -437,7 +462,7 @@ impl World {
         for a in &areas {
             let Some(&first) = a.buildings.iter().min() else { continue };
             let people = a.residents + a.workers + a.here_now;
-            if people == 0 || self.connectivity.alerted.iter().any(|(n, b)| *n == a.net && a.buildings.contains(b)) {
+            if people == 0 || a.across_water || self.connectivity.alerted.iter().any(|(n, b)| *n == a.net && a.buildings.contains(b)) {
                 continue;
             }
             self.connectivity.alerted.push((a.net, first));
@@ -456,6 +481,37 @@ impl World {
         k.road_cut = road_cut;
         k.islands = islands;
         k.island_lots = island_lots;
+        k.across_water = across_water;
+    }
+
+    /// [r19-island] Are these lots on other land: from each (up to 8 of
+    /// them), the straight line to the nearest lot on the main walk network
+    /// crosses water? A pocket on the same land (a tunnel, a fenced estate)
+    /// is not.
+    pub fn lots_across_water(&self, lots: &[LotId], main_pts: &[Vec2]) -> bool {
+        if main_pts.is_empty() || lots.is_empty() {
+            return false;
+        }
+        let step = (lots.len() / 8).max(1);
+        lots.iter().step_by(step).take(8).all(|l| {
+            let p = self.lots[*l].center;
+            let Some(q) = main_pts.iter().copied().min_by(|a, b| a.distance_squared(p).total_cmp(&b.distance_squared(p))) else { return false };
+            let n = (p.distance(q) / 4.0).ceil().max(1.0) as u32;
+            (1..n).any(|i| self.landscape.is_water(p.lerp(q, i as f32 / n as f32)))
+        })
+    }
+
+    /// [r19-island] Do any of these lots stand on the land `reach` covers
+    /// (joined over dry ground to the main network)? With no flood (no
+    /// water map) or no lot on the raster, the straight-line test stands.
+    fn lots_on_land(&self, lots: &[LotId], reach: Option<&crate::landscape::LandReach>) -> bool {
+        let Some(reach) = reach else { return false };
+        lots.iter().any(|l| reach.reaches(&self.landscape, self.lots[*l].center) == Some(true))
+    }
+
+    /// [r19-island] Is lot `l` cut off on foot only by the water (other land)?
+    pub fn lot_across_water(&self, l: LotId) -> bool {
+        self.connectivity.across_water.contains(&l)
     }
 
     /// The areas cut off from the main networks (as last computed).
@@ -474,7 +530,11 @@ impl World {
     /// The inspector's warning lines for a building's lot ("! not connected
     /// to the rest of the pedestrian grid").
     pub fn lot_link_warnings(&self, l: LotId) -> Vec<String> {
-        let mut out: Vec<String> = [Net::Walk, Net::Road].into_iter().filter(|&n| self.lot_cut_off(l, n)).map(Net::warning).collect();
+        let mut out: Vec<String> = [Net::Walk, Net::Road].into_iter().filter(|&n| self.lot_cut_off(l, n) && !self.lot_across_water(l)).map(Net::warning).collect();
+        // [r19-island] Other land across the water: a choice, not a fault.
+        if self.lot_across_water(l) && !self.connectivity.island_lots.contains_key(&l) {
+            out.push("~ on its own land across the water: no path needed (a ferry, boat or bridge joins it if you want)".to_string());
+        }
         // [ferry-islands] On an island: how it is reached.
         if let Some(i) = self.connectivity.island_lots.get(&l).and_then(|&k| self.connectivity.islands.get(k)) {
             let to: Vec<String> = i.mainland.iter().filter_map(|b| self.buildings.get(*b).map(|x| x.name.clone())).collect();
@@ -574,7 +634,9 @@ impl World {
             }
         };
         // The 3rd and 30th failure today, then every 300th.
-        if n == 3 || n == 30 || n % 300 == 0 {
+        // [r19-island] Not for homes across the water (or trips from there).
+        let island = self.buildings.get(target).is_some_and(|b| self.connectivity.across_water.contains(&b.lot)) || self.walk.nearest_within(from, 20.0).and_then(|k| self.walk.component(k)).is_some_and(|c| self.connectivity.areas.iter().any(|a| a.across_water && a.comp == c));
+        if !island && (n == 3 || n == 30 || n % 300 == 0) {
             let (name, pos) = self.buildings.get(target).map_or(("somewhere".to_string(), from), |b| (b.name.clone(), self.lots.get(b.lot).map_or(from, |l| l.center)));
             let text = format!("No route found: {n} trips to {name} failed today ({why}).");
             self.connectivity.push_alert(tick, AlertKind::NoRoute, pos, Some(target), n, text);

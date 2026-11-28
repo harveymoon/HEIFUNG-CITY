@@ -238,7 +238,7 @@ pub(super) fn sync_walk_networks(
     let _t = crate::frame_stats::span("sync_walk_networks");
     let w = &sim.world;
     let nets = &w.walk_networks;
-    let key = (w.walk.version, nets.list.iter().map(|n| n.id as u64).sum::<u64>() ^ (nets.list.len() as u64) << 32);
+    let key = (w.walk.version, nets.list.iter().map(|n| n.id as u64).sum::<u64>() ^ (nets.list.len() as u64) << 32 ^ (w.connectivity.across_water.len() as u64) << 48);
     if overlays.walk_networks == state.walknet_shown && key == state.walknet_key && !sim.full_rebuild {
         return;
     }
@@ -250,9 +250,13 @@ pub(super) fn sync_walk_networks(
     }
     let walk = &w.walk;
     let mut mesh = MeshData::default();
+    let calm_comps: Vec<u32> = w.connectivity.areas.iter().filter(|a| a.across_water).map(|a| a.comp).collect();
     for (i, edges) in walk.adj.iter().enumerate() {
         let Some(net) = nets.of_node(walk, i as u32) else { continue };
-        let c = net.color();
+        // [r19-island] A network on its own land across the water: calm
+        // sea blue at a low glow, not its alarm-bright colour.
+        let calm = calm_comps.contains(&net.comp);
+        let c = if calm { [0.16, 0.34, 0.55] } else { net.color() };
         for e in edges {
             if (i as u32) >= e.to {
                 continue;
@@ -278,14 +282,30 @@ pub(super) fn walk_network_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighti
     }
     let w = &sim.world;
     let nets = &w.walk_networks;
+    // [r19-island] Homes on their own land across the water (or on a
+    // ferry island) are a choice, not a fault: a calm dashed sea-blue
+    // outline, no bloom, instead of the bright network colour.
+    let calm = Color::linear_rgb(0.22, 0.48, 0.75);
     for net in nets.list.iter().skip(1) {
         let c = net.color();
         let col = Color::linear_rgb(c[0] * 2.2, c[1] * 2.2, c[2] * 2.2);
         for &b in &net.buildings {
             let Some(lot) = w.building_lot(b) else { continue };
+            let Some(lot_id) = w.buildings.get(b).map(|x| x.lot) else { continue };
             let ground = w.surface_height(lot.center) + 1.0;
             let ring: Vec<Vec3> = lot.polygon.iter().map(|p| Vec3::new(p.x, ground, p.y)).collect();
-            if ring.len() >= 3 {
+            if ring.len() < 3 {
+                continue;
+            }
+            if w.lot_across_water(lot_id) || w.connectivity.island_lots.contains_key(&lot_id) {
+                for (k, &a) in ring.iter().enumerate() {
+                    let z = ring[(k + 1) % ring.len()];
+                    let n = ((a.distance(z) / 3.0).ceil() as usize).max(1);
+                    for d in (0..n).step_by(2) {
+                        gizmos.line(a.lerp(z, d as f32 / n as f32), a.lerp(z, ((d + 1) as f32 / n as f32).min(1.0)), calm);
+                    }
+                }
+            } else {
                 gizmos.linestrip(ring.iter().copied().chain(ring.first().copied()), col);
             }
         }

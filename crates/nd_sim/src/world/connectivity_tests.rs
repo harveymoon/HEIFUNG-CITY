@@ -58,6 +58,7 @@ fn an_estate_reached_only_by_tunnel_is_stranded_on_foot_not_by_road() {
     assert_eq!(w.lot_link_warnings(north), vec!["! not connected to the rest of the pedestrian grid".to_string()]);
     let area = w.stranded_areas().iter().find(|a| a.net == Net::Walk).expect("a stranded area");
     assert!(area.lots.contains(&north) && area.center.y > 300.0);
+    assert!(!area.across_water, "a pocket on the same land is still a fault");
     assert!(area.describe(&w).contains("not connected to the rest of the pedestrian grid"));
     // The streets: the north one is cut off on foot, both are on the road network.
     let seg_at = |w: &World, p: Vec2| w.roads.nearest_where(p, |s| s.is_street() && !s.tunnel).unwrap().0;
@@ -195,4 +196,86 @@ fn park_access_summary_counts_residents_by_walk() {
     assert_eq!(s.homes_without, 1, "an empty lot is not a home");
     assert!((s.share(s.within_15) - 0.6).abs() < 1e-6);
     assert_eq!(ParkAccessSummary::default().share(0), 0.0);
+}
+
+/// [r19-island] Homes on the far bank of a river with no ferry or bridge:
+/// people chose that life. No alert asks for a path over the water, and
+/// the inspector says so quietly; the pocket on the same land (the tunnel
+/// town above) still alerts.
+#[test]
+fn homes_across_the_water_raise_no_walk_alert() {
+    use crate::landscape::{LandscapeParams, LandscapePreset};
+    let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: LandscapeParams::preset(LandscapePreset::RiverValley, 8), ..WorldConfig::default() });
+    w.economy.treasury = 1_000_000.0;
+    let r = &w.landscape.rivers[0];
+    let p = *r.points.iter().min_by(|a, b| a.y.abs().total_cmp(&b.y.abs())).unwrap();
+    let (seg, _, _) = r.nearest(p);
+    let flow = r.flow(seg);
+    let mut n = Vec2::new(-flow.y, flow.x);
+    if n.dot(-p) < 0.0 {
+        n = -n;
+    }
+    let width = r.width;
+    // A bigger town on the near bank, a few homes on the far one.
+    for (side, len) in [(n, 300.0), (-n, 150.0)] {
+        let road_at = p + side * (width * 0.5 + 110.0);
+        w.add_road(&[road_at - flow * len, road_at + flow * len], 1, 1);
+        w.add_zone(vec![road_at + side * 10.0 - flow * (len - 20.0), road_at + side * 10.0 + flow * (len - 20.0), road_at + side * 90.0 + flow * (len - 20.0), road_at + side * 90.0 - flow * (len - 20.0)], LandUse::Residential);
+    }
+    settle(&mut w);
+    w.refresh_connectivity();
+    let far: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.building.is_some() && (l.center - p).dot(n) < 0.0).map(|(id, _)| id).collect();
+    assert!(!far.is_empty(), "homes went up across the river");
+    let area = w.stranded_areas().iter().find(|a| a.net == Net::Walk && a.lots.contains(&far[0])).expect("still a separate walk network");
+    assert!(area.across_water, "{}", area.describe(&w));
+    assert!(w.lot_across_water(far[0]));
+    assert_eq!(w.connectivity.alerts.iter().filter(|a| a.kind == AlertKind::Stranded(Net::Walk)).count(), 0, "no alert for the far bank");
+    let warn = w.lot_link_warnings(far[0]);
+    assert!(warn.iter().all(|x| !x.starts_with('!') || !x.contains("pedestrian")), "{warn:?}");
+    assert!(warn.iter().any(|x| x.contains("across the water")), "{warn:?}");
+}
+
+/// [r19-island] A pocket across a bay from the nearest homes of the main
+/// network, though joined to them by land round the end of the lake: the
+/// straight line crosses water, but the ground does not need it, so the
+/// pocket is still a fault and still alerts.
+#[test]
+fn a_pocket_across_a_bay_but_joined_by_land_still_alerts() {
+    use crate::landscape::{Lake, Landscape, LandscapeParams, LandscapePreset};
+    let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+    // Low plains with one lake (the bay) and nothing else.
+    let mut land = Landscape::default();
+    land.params = LandscapeParams::preset(LandscapePreset::Plains, 8);
+    land.params.relief = 0.0;
+    let outline = vec![Vec2::new(-220.0, -90.0), Vec2::new(220.0, -90.0), Vec2::new(220.0, -10.0), Vec2::new(-220.0, -10.0)];
+    land.lakes = vec![Lake { outline, center: Vec2::new(0.0, -50.0) }];
+    *w.landscape = land;
+    assert!(w.landscape.is_water(Vec2::new(0.0, -50.0)) && !w.landscape.is_flat());
+    w.economy.treasury = 1_000_000.0;
+    // The main town south of the lake, the pocket north of it, joined by
+    // road only through a tunnel round the east end (no pavement in a bore).
+    w.add_road(&[Vec2::new(-350.0, -150.0), Vec2::new(350.0, -150.0)], 1, 1);
+    w.add_road(&[Vec2::new(-150.0, 50.0), Vec2::new(150.0, 50.0)], 1, 1);
+    let pts = [Vec2::new(350.0, -150.0), Vec2::new(500.0, -150.0), Vec2::new(500.0, 50.0), Vec2::new(300.0, 50.0), Vec2::new(150.0, 50.0)];
+    let had = w.project.take();
+    w.add_gesture(Gesture::Road { points: pts.to_vec(), lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: vec![0.0, T, T, T, 0.0], car_only: None });
+    w.implement();
+    w.project = had;
+    w.add_zone(vec![Vec2::new(-330.0, -160.0), Vec2::new(330.0, -160.0), Vec2::new(330.0, -260.0), Vec2::new(-330.0, -260.0)], LandUse::Residential);
+    w.add_zone(vec![Vec2::new(-130.0, 60.0), Vec2::new(130.0, 60.0), Vec2::new(130.0, 150.0), Vec2::new(-130.0, 150.0)], LandUse::Residential);
+    settle(&mut w);
+    w.refresh_connectivity();
+    let north = w.lots.iter().filter(|(_, l)| l.building.is_some() && l.center.y > 0.0).map(|(id, _)| id).next().expect("homes went up north of the bay");
+    let area = w.stranded_areas().iter().find(|a| a.net == Net::Walk && a.lots.contains(&north)).expect("the pocket is its own walk network");
+    // The straight line from it to the main homes does cross the water...
+    let main_pts: Vec<Vec2> = w.lots.iter().filter(|(l, x)| x.building.is_some() && x.center.y < -100.0 && !w.lot_cut_off(*l, Net::Walk)).map(|(_, x)| x.center).collect();
+    assert!(!main_pts.is_empty());
+    assert!(w.lots_across_water(&area.lots, &main_pts), "the bay is in the way of the straight line");
+    // ...but the land joins round it, so it is a fault.
+    assert!(!area.across_water, "joined by land round the bay: {}", area.describe(&w));
+    assert!(!w.lot_across_water(north));
+    assert!(w.lot_link_warnings(north).iter().any(|x| x.starts_with('!') && x.contains("pedestrian")));
+    if area.residents + area.workers + area.here_now > 0 {
+        assert!(w.connectivity.alerts.iter().any(|a| a.kind == AlertKind::Stranded(Net::Walk)), "the pocket alerts");
+    }
 }
