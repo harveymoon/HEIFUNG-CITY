@@ -154,6 +154,13 @@ pub const OUT_OF_TOWN_TRAVEL: u64 = 45;
 /// ambulance from the next town is dear: a few calls cost more than a
 /// clinic's upkeep for a week, so a town without one feels it.
 pub const OUT_OF_TOWN_FEE: [f32; 3] = [1_500.0, 600.0, 2_400.0];
+/// [r19-fix7] Mutual aid (our units all busy, or none with a road there)
+/// is billed at this share of the fee: their units are already out.
+pub const MUTUAL_AID_SHARE: f32 = 1.0 / 3.0;
+/// [r19-fix7] The most the next town bills per kind per day (fire, crime,
+/// medical): three full calls. Past it, the county covers the rest, so a
+/// run of bad luck cannot bankrupt a small town that has no station yet.
+pub const OUT_OF_TOWN_CAP: [f32; 3] = [4_500.0, 1_800.0, 7_200.0];
 /// Police cars between calls patrol their station's district: they drive
 /// to a beat (a busy or crime-hit block) and park there this many ticks, a
 /// range, before moving on; ambulances post at a standby point near where

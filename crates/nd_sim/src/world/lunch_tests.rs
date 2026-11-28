@@ -141,3 +141,41 @@ fn a_worker_walks_out_to_lunch_sits_at_the_shop_and_goes_back_to_work() {
     assert!(b - s >= 20, "stayed {} min", b - s);
     assert_eq!(w.lunch_place(id), None);
 }
+
+/// [r19-fix7] SR2: a broke worker skips the bakery quietly: no hourly
+/// "Couldn't afford anything" and no mood hit.
+#[test]
+fn a_broke_worker_skips_lunch_without_feeling_skint_every_hour() {
+    let mut w = town();
+    let shops: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Commercial).map(|(id, _)| id).collect();
+    let (bakery, work) = (shops[0], shops[1]);
+    {
+        let b = &mut w.buildings[bakery];
+        let mut bz = Business::new(BusinessKind::Bakery, b.jobs.max(4));
+        bz.add(Resource::BakedGoods, 20.0);
+        b.business = Some(bz);
+    }
+    w.clock.tick = (w.clock.tick / 1440 + 1) * 1440 + 12 * 60;
+    if !w.buildings[bakery].serves_at(w.clock.hour() as u8) {
+        return;
+    }
+    let id = w.citizens.keys().next().expect("someone moved in");
+    {
+        let c = &mut w.citizens[id];
+        c.work = Some(work);
+        c.inside = Some(work);
+        c.activity = Activity::Working;
+        c.satiety = 0.2;
+        c.savings = crate::economy::OVERDRAFT - 10.0;
+        c.mood = 0.5;
+    }
+    if let Some(h) = w.citizens[id].household {
+        w.households[h].money = crate::economy::OVERDRAFT - 10.0;
+    }
+    for _ in 0..3 {
+        w.lunch_breaks();
+    }
+    let c = &w.citizens[id];
+    assert!((c.mood - 0.5).abs() < 1e-6, "no mood hit: {}", c.mood);
+    assert!(!c.thought.contains("Skint"), "{}", c.thought);
+}

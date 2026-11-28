@@ -79,7 +79,9 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
             tools.status = match sim.world.place_airport_with(size, p, None, true) {
                 Ok(id) => {
                     *selection = Selection::Building(id);
-                    format!("{} built for {:.0}, the streets across its site cleared. Draw a road to its forecourt road if it is not joined up.", size.label(), before - sim.world.economy.treasury)
+                    // [r19-feat1] A building site first.
+                    let what = if sim.world.is_civic_site(id) { "placed as a building site" } else { "built" };
+                    format!("{} {what} for {:.0}, the streets across its site cleared. Draw a road to its forecourt road if it is not joined up.", size.label(), before - sim.world.economy.treasury)
                 }
                 Err(e) => format!("Cannot build: {e}."),
             };
@@ -362,7 +364,15 @@ pub(crate) fn site_note(world: &nd_sim::World, id: nd_sim::BuildingId, note: Str
     match world.buildings.get(id).and_then(|b| b.construction.as_ref()) {
         Some(c) => {
             let held = if world.builders_can_reach(id) { "" } else { " But builders can't reach it: its street is cut off from the city's roads (connectivity layer), so the site waits." };
-            format!("{} Opens in about {:.1} days of work (Rush in the inspector).{held}", note.replacen(" built", " ordered, now a building site", 1), c.days)
+            // [r19-fix7] GR7: an out-of-town firm works at 0.75 pace; with
+            // no contract let yet, quote that pace when no builder is in town.
+            let outside = match &c.contract {
+                Some(_) => c.pace() < 1.0,
+                None => c.civic.is_some() && !world.buildings.keys().any(|b| world.is_contractor(b)),
+            };
+            let days = c.days / if outside { nd_sim::buildings::Construction::OUT_OF_TOWN_PACE } else { 1.0 };
+            let slow = if outside { ", slower as no builder is in town" } else { "" };
+            format!("{} Opens in about {:.1} days of work{slow} (Rush in the inspector).{held}", note.replacen(" built", " ordered, now a building site", 1), days)
         }
         None => note,
     }

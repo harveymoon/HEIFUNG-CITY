@@ -15,7 +15,7 @@ fn hint(c: Concern) -> &'static str {
         Concern::Housing => "rent above half of income: zone residential on cheap land (low-tier homes) and add jobs that pay",
         Concern::Food => "people go hungry: food sellers need stock and staff near homes (economy.resources groceries, map layer=hunger)",
         Concern::Jobs => "no work or too skint: zone commercial and industry for jobs near homes",
-        Concern::Safety => "crime and fires: police and fire coverage (Buildings > Services), jobs and housing stop people turning to crime",
+        Concern::Safety => "crime and fires: police and fire coverage (Build > Services), jobs and housing stop people turning to crime",
         Concern::Trash => "overflowing bins: a trash depot with crews in range (society.trash)",
         Concern::Noise => "drones and street takeovers: keep pads and flight paths off homes, police coverage stops takeovers",
         Concern::Commute => "long trips and failed transit: more routes, buses, stops or roads where trips are slow",
@@ -26,7 +26,7 @@ fn hint(c: Concern) -> &'static str {
         Concern::Displacement => "homes demolished, expropriated or evicted: careful with road works through housing",
         Concern::Other => "see the quotes",
         Concern::DangerousStreets => "crashes keep happening on the same streets: slow them down, add signals or roundabouts (map layer=danger)",
-        Concern::Healthcare => "no hospital nearby: build a clinic or hospital in reach of homes (Buildings > Services)",
+        Concern::Healthcare => "no hospital nearby: build a clinic or hospital in reach of homes (Build > Services)",
     }
 }
 

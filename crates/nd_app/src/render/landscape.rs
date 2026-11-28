@@ -23,7 +23,7 @@ pub(super) struct LandscapeRender {
     pub(super) tiles: Option<nd_procgen::terrain::LandscapeTiles>,
     pub(super) tile_ents: Vec<Option<Entity>>,
     /// [refactor/app] The counters `signature` was hashed under.
-    pub(super) gate: Gate<(u64, u64, u64, usize, usize, u64, bool, u64)>,
+    pub(super) gate: Gate<(u64, u64, u64, usize, usize, u64, bool, u64, u64)>,
     /// [economy] One mesh per `ShipKind` (freighter, ferry, trawler, yacht, sailboat).
     pub(super) ship_meshes: Option<[Handle<Mesh>; 6]>,
     /// Each drawn ship and the kind its mesh shows.
@@ -126,6 +126,8 @@ pub(super) fn landscape_signature(w: &World) -> u64 {
     w.dams.version.hash(&mut h);
     // [p2-look] A strip mine's pit is cut out of the ground.
     nd_procgen::holes::holes_key(w).hash(&mut h);
+    // [r19-feat1] A dock site's pier grows a stage.
+    nd_procgen::terrain::dock_sites_key(w).hash(&mut h);
     h.finish()
 }
 
@@ -151,7 +153,7 @@ pub(super) fn sync_landscape(
     let _t = crate::frame_stats::span("sync_landscape");
     let w = &sim.world;
     let fresh = !assets.palette_changed && !sim.full_rebuild;
-    if state.gate.same((sim.generation, w.landscape.version(), w.roads.version, w.lots.len(), w.ports.ports.len(), w.buildings.version(), w.relief, w.dams.version)) && state.signature.is_some() && fresh {
+    if state.gate.same((sim.generation, w.landscape.version(), w.roads.version, w.lots.len(), w.ports.ports.len(), w.buildings.version(), w.relief, w.dams.version, nd_procgen::terrain::dock_sites_key(w))) && state.signature.is_some() && fresh {
         return;
     }
     let sig = landscape_signature(w);
@@ -354,7 +356,7 @@ pub(super) fn sync_port_cranes(
             }
         }
     }
-    let gone: Vec<nd_sim::ports::PortId> = state.cranes.keys().copied().filter(|p| w.ports.ports.get(*p).is_none_or(|p| p.kind != nd_sim::ports::PortKind::ShippingPort)).collect();
+    let gone: Vec<nd_sim::ports::PortId> = state.cranes.keys().copied().filter(|p| w.ports.ports.get(*p).is_none_or(|p| p.kind != nd_sim::ports::PortKind::ShippingPort || p.site)).collect();
     for p in gone {
         if let Some(ents) = state.cranes.remove(&p) {
             for e in ents {
@@ -539,7 +541,7 @@ pub(super) fn sync_port_booms(mut commands: Commands, mut meshes: ResMut<Assets<
             }
         }
     }
-    let gone: Vec<nd_sim::ports::PortId> = state.booms.keys().copied().filter(|p| w.ports.ports.get(*p).is_none_or(|p| p.kind != nd_sim::ports::PortKind::ShippingPort)).collect();
+    let gone: Vec<nd_sim::ports::PortId> = state.booms.keys().copied().filter(|p| w.ports.ports.get(*p).is_none_or(|p| p.kind != nd_sim::ports::PortKind::ShippingPort || p.site)).collect();
     for p in gone {
         if let Some((ents, _)) = state.booms.remove(&p) {
             for e in ents {
@@ -562,7 +564,8 @@ pub(super) fn sync_port_booms(mut commands: Commands, mut meshes: ResMut<Assets<
     }
     let [boom_mesh, light_mesh] = state.meshes.clone().unwrap();
     let dt = time.delta_secs().min(0.25);
-    for (pid, port) in w.ports.ports.iter().filter(|(_, p)| p.kind == nd_sim::ports::PortKind::ShippingPort) {
+    // [r19-feat1] No boom on a port still a building site.
+    for (pid, port) in w.ports.ports.iter().filter(|(_, p)| p.kind == nd_sim::ports::PortKind::ShippingPort && !p.site) {
         let alongside = port.building.is_some_and(|b| w.ports.ships.values().any(|s| s.port == b && s.kind == nd_sim::ShipKind::Freighter && s.docked));
         let target = if alongside { 0.0 } else { BOOM_RAISED };
         let entry = state.booms.entry(pid).or_insert_with(|| {
