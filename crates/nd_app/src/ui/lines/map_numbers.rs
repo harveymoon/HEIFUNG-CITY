@@ -159,7 +159,7 @@ mod tests {
 
     #[test]
     fn the_diagram_and_the_map_share_the_numbers() {
-        let mk = |back: bool| nd_sim::transit::BusStop { segment: Default::default(), pos: SVec2::ZERO, stats: Default::default(), back };
+        let mk = |back: bool| nd_sim::transit::BusStop { segment: nd_sim::roads::SegmentId(0), pos: SVec2::ZERO, stats: Default::default(), back };
         let mut r = nd_sim::transit::BusRoute::new("Red Line".into(), 1);
         r.stops = vec![mk(false), mk(false), mk(false), mk(true)];
         assert_eq!(bus_stop_label(&r, 0), "1");
