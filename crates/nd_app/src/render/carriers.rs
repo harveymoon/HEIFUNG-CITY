@@ -65,7 +65,8 @@ fn on_chassis(sim: &Sim, d: nd_sim::BuildingId, bay: u8, car: nd_sim::CarId, id:
     let teu: u32 = forties.iter().map(|f| if *f { 2 } else { 1 }).sum();
     let code = if teu >= 2 { nd_sim::vehicle::CHASSIS_40 } else { nd_sim::vehicle::CHASSIS_20 };
     let xs = nd_procgen::vehicles::boxes_on_chassis(code, &forties);
-    let x = *xs.last()?;
+    // [r19-flagsR] None when the deck has no room left for it (FL18).
+    let x = *xs.get(forties.len() - 1)?;
     let deck = nd_procgen::vehicles::chassis_deck(code)?.1;
     let along = Vec3::new(yaw.cos(), 0.0, yaw.sin());
     Some((at + along * x + Vec3::Y * deck, yaw))
