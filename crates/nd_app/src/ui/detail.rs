@@ -591,7 +591,8 @@ pub fn transit(ui: &mut egui::Ui, p: &mut UiCtx) {
         if !w.transit.routes.is_empty() {
             heading(ui, "Bus lines");
             hint(ui, "Click a line to pick it: it shows on the map when the view closes. The Lines window (top bar) edits it stop by stop.");
-            let fares_of = |id: nd_sim::RouteId| l.items_yesterday.iter().filter(|e| e.item == nd_sim::economy::Item::Route(id)).map(|e| e.amount).sum::<f32>();
+            // [NR-1] Fares only: the line's midnight upkeep is booked on the same item.
+            let fares_of = |id: nd_sim::RouteId| l.items_yesterday.iter().filter(|e| e.flow == nd_sim::economy::Flow::BusFares && e.item == nd_sim::economy::Item::Route(id)).map(|e| e.amount).sum::<f32>();
             // [pt-ux] Sortable: (id, name, stops, buses, today, yesterday, avg/day, fares).
             let rows: Vec<(nd_sim::RouteId, &str, usize, u32, u32, u32, f32, f32)> = w
                 .transit
