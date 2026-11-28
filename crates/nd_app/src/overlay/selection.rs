@@ -414,7 +414,8 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
     // [r18-bikes] Where the figure is drawn (a rider along the path it
     // rode), and the box at the height the figure stands (flag 3: up on a
     // footbridge, not on the ground under it).
-    let (here, heading) = crate::rider_pose::drawn_pose(c, f);
+    // [r19-feat2] A lunch-goer in the knot at their shop's door.
+    let (here, heading) = crate::render::lunch_pose(w, id).unwrap_or_else(|| crate::rider_pose::drawn_pose(c, f));
     // [r18-motion] In its place abreast.
     let here = if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() && !w.wheeling_bike(c) { here + crate::rider_pose::lane_offset(w, id, heading) } else { here };
     let feet = Vec3::new(here.x, crate::rider_pose::drawn_height(w, c, here), here.y);

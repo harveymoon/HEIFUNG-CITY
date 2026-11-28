@@ -76,6 +76,8 @@ impl<'a> Kit<'a> {
 pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world: &World, kit: Kit, styles: &StyleBook, id: BuildingId) -> Option<(f32, u32, Option<nd_procgen::yards::Spots>)> {
     let b = world.buildings.get(id)?;
     let mut g = building_geometry(world, kit, styles, id)?;
+    // [r19-feat2] Its shop doors as drawn, for the lunch-goers.
+    super::citizens::keep_shop_doors(id, &g.shop_doors);
     // [r5-hillside] On a lot stepped down the hill, storeys under its back
     // part down to the lower pad (lit with the building's own windows).
     if let Some(step) = world.ground.steps.get(&b.lot) {

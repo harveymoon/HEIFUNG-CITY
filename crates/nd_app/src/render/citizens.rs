@@ -194,6 +194,8 @@ pub(super) fn sync_citizens(
     // outside), drawn there.
     let shown = |c: &nd_sim::Citizen| c.is_visible() || (under && c.on_platform()) || (matches!(c.activity, nd_sim::citizens::Activity::Visiting(_)) && c.inside.is_none());
     let w = &sim.world;
+    // [r19-feat2] Where each of them stands: at their shop's own door.
+    let lunch = lunch_spots(w);
     let f = sim.frac();
     let plain = people::plain();
     flights.refresh(w, sim.generation);
@@ -344,7 +346,7 @@ pub(super) fn sync_citizens(
         }
         // [r18-bikes] A rider along the path it rode this tick, facing
         // along it (not the chord, which cut corners and slid sideways).
-        let (pos, heading) = crate::rider_pose::drawn_pose(c, f);
+        let (pos, heading) = lunch.get(&id).copied().unwrap_or_else(|| crate::rider_pose::drawn_pose(c, f));
         // [clarity] Benches and kerbs sit; the hurt (and the homeless
         // sleeping rough) lie flat on the ground.
         let pose = w.pose_among(id, &down, &homeless);
@@ -576,4 +578,102 @@ mod crowd_tests {
             assert_eq!(people::figure_with(c, older), people::figure_of(c));
         }
     }
+}
+
+/// [r19-feat2] The shop doors of each building as drawn (`append_building`
+/// keeps them as it meshes the building): by host building, the unit and
+/// the foot of its sign on the facade with the way out.
+static SHOP_DOORS: std::sync::LazyLock<std::sync::Mutex<HashMap<BuildingId, Vec<nd_procgen::surface::ShopDoor>>>> = std::sync::LazyLock::new(Default::default);
+
+/// [r19-feat2] Keep building `id`'s drawn shop doors (none: forget it).
+pub(super) fn keep_shop_doors(id: BuildingId, doors: &[nd_procgen::surface::ShopDoor]) {
+    let Ok(mut m) = SHOP_DOORS.lock() else { return };
+    if doors.is_empty() {
+        m.remove(&id);
+    } else {
+        m.insert(id, doors.to_vec());
+    }
+}
+
+/// [r19-feat2] Places round a shop door for those out to lunch there:
+/// across the door and out from it (m), so a few stand in a small knot,
+/// none on another's spot.
+const LUNCH_SLOTS: [(f32, f32); 8] = [(0.0, 0.9), (0.9, 0.8), (-0.9, 0.8), (0.45, 1.7), (-0.45, 1.7), (1.5, 1.5), (-1.5, 1.5), (0.0, 2.5)];
+
+/// [r19-feat2] Where the workers out on a lunch break are drawn, and which
+/// way they face: in a knot at the door of the shop they are at, facing
+/// it. A shop let in a bigger building (a tenant) stands under its own
+/// sign on the facade, not at the building's main door: the sim puts
+/// them at the lot's entrance, which a tenant shares with its host (a
+/// bakery in the ground floor of an office block drew its customers at
+/// the office door). A shop of its own: a few steps in from the lot's
+/// entrance, as before. Drawing only; the sim is untouched.
+pub(super) fn lunch_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
+    let _t = crate::frame_stats::span("lunch_spots");
+    let mut out = HashMap::new();
+    let lo = &w.economy.market.lunch_out;
+    if lo.is_empty() {
+        return out;
+    }
+    let mut by_shop: std::collections::BTreeMap<BuildingId, Vec<CitizenId>> = std::collections::BTreeMap::new();
+    for &(id, shop) in lo {
+        if w.citizens.get(id).is_some_and(|c| c.inside.is_none() && matches!(c.activity, nd_sim::Activity::Visiting(b) if b == shop)) {
+            by_shop.entry(shop).or_default().push(id);
+        }
+    }
+    let doors = SHOP_DOORS.lock().ok();
+    for (shop, mut ids) in by_shop {
+        let host = w.host_of(shop);
+        let me = if host == shop { nd_sim::buildings::Occupant::Main } else { nd_sim::buildings::Occupant::Tenant(shop) };
+        let unit = w.buildings.get(host).and_then(|b| b.units.iter().position(|u| u.shopfront && u.occupant == me));
+        let drawn = unit.and_then(|u| doors.as_ref()?.get(&host)?.iter().find(|d| d.unit == u).map(|d| (d.at, d.out)));
+        let Some((at, way_out)) = drawn.or_else(|| w.building_lot(shop).map(|l| {
+            let o = l.front_dir.normalize_or_zero();
+            (l.entrance() - o * 3.2, o)
+        })) else {
+            continue;
+        };
+        let side = SVec2::new(-way_out.y, way_out.x);
+        ids.sort();
+        let mut taken = [false; LUNCH_SLOTS.len()];
+        for (n, id) in ids.into_iter().enumerate() {
+            let Some(c) = w.citizens.get(id) else { continue };
+            let h = nd_sim::hash::mix(c.seed, 0x4C55_4E43);
+            let start = (h % LUNCH_SLOTS.len() as u64) as usize;
+            let k = (0..LUNCH_SLOTS.len()).map(|i| (start + i) % LUNCH_SLOTS.len()).find(|k| !taken[*k]);
+            let (s, d) = match k {
+                Some(k) => {
+                    taken[k] = true;
+                    LUNCH_SLOTS[k]
+                }
+                // More than the slots: a second ring further out.
+                None => (((n % 5) as f32 - 2.0) * 0.8, 3.2),
+            };
+            // A hand's width either way, so the knot is not a grid.
+            let jit = |b: u64| (((h >> b) & 0xFF) as f32 / 255.0 - 0.5) * 0.25;
+            let p = at + way_out * (d + jit(8)) + side * (s + jit(16));
+            let face = (at - p).normalize_or_zero();
+            out.insert(id, (p, face.y.atan2(face.x)));
+        }
+    }
+    out
+}
+
+/// [r19-feat2] Where lunch-goer `id` is drawn and faces, if out to lunch
+/// at a shop (`lunch_spots`).
+pub(crate) fn lunch_pose(w: &World, id: CitizenId) -> Option<(SVec2, f32)> {
+    if !w.economy.market.lunch_out.iter().any(|(c, _)| *c == id) {
+        return None;
+    }
+    lunch_spots(w).get(&id).copied()
+}
+
+/// [r19-feat2] The drawn door of `shop` if its building drew one (a
+/// shopfront), for the remote API.
+pub(crate) fn drawn_shop_door(w: &World, shop: BuildingId) -> Option<(SVec2, SVec2)> {
+    let host = w.host_of(shop);
+    let me = if host == shop { nd_sim::buildings::Occupant::Main } else { nd_sim::buildings::Occupant::Tenant(shop) };
+    let unit = w.buildings.get(host)?.units.iter().position(|u| u.shopfront && u.occupant == me)?;
+    let m = SHOP_DOORS.lock().ok()?;
+    m.get(&host)?.iter().find(|d| d.unit == unit).map(|d| (d.at, d.out))
 }
