@@ -58,6 +58,11 @@ pub struct BayLook {
     /// Columns at the bay's ends: where each stands and the way its deck runs.
     pub columns: Vec<(Vec2, Vec2, f32)>,
     pub seed: u64,
+    /// [r19-polish] (W3) Kept clean: under a plain raised footpath, a deck
+    /// too high to make a room of, or in a dear district. A bare bay there
+    /// is not drawn at all (the ground runs on under the deck); a bay in
+    /// use is drawn without the oil, puddles and litter.
+    pub tidy: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -103,6 +108,9 @@ fn night(c: [f32; 3]) -> [f32; 4] {
 /// The lamps hung under a bay's deck (the centre under each), for the
 /// renderer's real lights: y over the bay's ground.
 pub fn bay_lamps(b: &BayLook) -> Vec<Vec3> {
+    if b.tidy && b.use_ == UnderUse::Bare {
+        return Vec::new();
+    }
     let f = Frame { p: b.pos, along: b.dir.normalize_or_zero(), across: b.dir.normalize_or_zero().perp() };
     let n = lamp_count(b);
     let y = b.headroom - 0.32;
@@ -149,6 +157,9 @@ pub fn bay(b: &BayLook, pal: &Palette) -> Geometry {
     let f = Frame { p: b.pos, along, across: along.perp() };
     let (hl, hw) = (b.len * 0.5, b.width * 0.5);
     let head = b.headroom.max(2.6);
+    if b.tidy && b.use_ == UnderUse::Bare {
+        return g;
+    }
     floor(&mut g, &f, hl, hw, b, pal, &mut rng);
     soffit(&mut g, &f, hl, b, head, pal);
     for &(at, dir, w) in &b.columns {
@@ -168,12 +179,17 @@ pub fn bay(b: &BayLook, pal: &Palette) -> Geometry {
 /// Worn concrete, oil stains, puddles under the drips, litter.
 fn floor(g: &mut Geometry, f: &Frame, hl: f32, hw: f32, b: &BayLook, pal: &Palette, rng: &mut impl Rng) {
     let slab = if b.park { mul(pick(rng, &pal.concrete), 0.75) } else { mul(pick(rng, &pal.concrete), 0.62) };
-    g.part(WornConcrete).ground_polygon(&f.rect(-hl, hl, -hw, hw), FLOOR_Y, rgba(slab));
-    // A kerb of darker concrete round a bay in a park.
-    if b.park {
-        for s in [-1.0f32, 1.0] {
-            g.part(Concrete).boxed(f.v3(0.0, s * (hw - 0.1), FLOOR_Y + 0.06), Vec3::new(b.len, 0.12, 0.2), f.yaw(), rgba(mul(slab, 0.8)));
-        }
+    // [r19-polish] (PH1) Worn paving, not worn concrete: the concrete's
+    // grit is a wall's, its drip streaks (stretched down `v`) lay across
+    // the floor as dark diagonal streaks every few metres.
+    g.part(WornPaving).ground_polygon(&f.rect(-hl, hl, -hw, hw), FLOOR_Y, rgba(slab));
+    // [r19-polish] (PH3) No kerb along a park bay's sides: the floor is set
+    // at the ground under the bay's middle, so on a slope (or where the
+    // bay runs into a park's pond) it went under the lawn or the water and
+    // the two 0.12 m kerbs, the bay's length each, lay alone in the grass
+    // and across the pond like fallen steel rails.
+    if b.tidy {
+        return;
     }
     let y = FLOOR_Y + 0.004;
     // Oil, rust and the damp where the deck drips.
@@ -589,7 +605,7 @@ mod tests {
     use super::*;
 
     fn look(u: UnderUse, headroom: f32, width: f32, open: bool) -> BayLook {
-        BayLook { pos: Vec2::new(10.0, -4.0), dir: Vec2::new(0.6, 0.8), len: 18.0, width, headroom, use_: u, units: u.units(18.0), open, park: false, columns: vec![(Vec2::new(10.0, -4.0) - Vec2::new(0.6, 0.8) * 11.0, Vec2::new(0.6, 0.8), 2.0)], seed: 7 }
+        BayLook { pos: Vec2::new(10.0, -4.0), dir: Vec2::new(0.6, 0.8), len: 18.0, width, headroom, use_: u, units: u.units(18.0), open, park: false, columns: vec![(Vec2::new(10.0, -4.0) - Vec2::new(0.6, 0.8) * 11.0, Vec2::new(0.6, 0.8), 2.0)], seed: 7, tidy: false }
     }
 
     /// [r5-layered] Nothing in a bay stands taller than the headroom under

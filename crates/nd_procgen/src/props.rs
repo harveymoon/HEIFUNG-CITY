@@ -370,8 +370,10 @@ pub fn planter(g: &mut Geometry, w: Vec2, y: f32, kind: Planter, r: f32, tub: [f
     match kind {
         Planter::Tub => {
             let ax = Axis::vertical(&Frame::world(), w, y);
-            revolve(g.part(Matte), &ax, &[(r * 0.85, 0.0), (r, 0.5), (r * 0.82, 0.62), (0.0, 0.62)], sides_for(r).min(12), None, rgba(tub));
-            revolve(g.part(Foliage), &ax, &dome_profile(r * 0.78, 0.55, r * 0.75, 3), 10, None, rgba(leaf));
+            // [r19-polish] (PH6) Rounder: an eight-sided tub and a ten-sided
+            // ball read as octagons close up.
+            revolve(g.part(Matte), &ax, &[(r * 0.85, 0.0), (r, 0.5), (r * 0.82, 0.62), (0.0, 0.62)], (sides_for(r) + 6).min(16), None, rgba(tub));
+            revolve(g.part(Foliage), &ax, &dome_profile(r * 0.78, 0.55, r * 0.75, 4), 14, None, rgba(leaf));
         }
         Planter::Trough { yaw } => {
             g.part(Surface::Concrete).boxed(Vec3::new(w.x, y + 0.3, w.y), Vec3::new(r * 2.0, 0.6, r * 2.0), yaw, rgba(tub));

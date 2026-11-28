@@ -1203,13 +1203,29 @@ fn kiosk(g: &mut Geometry, rng: &mut impl Rng, park: &Park, w: Vec2, r: f32, yaw
 }
 
 fn flower_bed(g: &mut Geometry, rng: &mut impl Rng, w: Vec2, r: f32, pal: &Palette) {
-    g.part(Stone).cylinder(w, r, r, 0.0, 0.35, 12, rgba(mul(pal.stone, 1.3)));
-    g.part(Dirt).cylinder(w, r - 0.2, r - 0.2, 0.35, 0.42, 12, rgba(mul(pal.dirt, 0.8)));
-    g.part(Foliage).cylinder(w, r - 0.35, r - 0.35, 0.42, 0.62, 12, rgba(mul(pal.foliage, 0.95)));
+    // [r19-polish] (PH6) A round bed (it showed as a twelve-sided drum) of
+    // low planting with leafy clumps and small flower heads, not a flat
+    // green disc strewn with 22 cm coloured cubes ("playground toys"). The
+    // same draws as the cubes took (a clump where each cube stood), so the
+    // rest of the park (its trees, benches) lands where it did.
+    let n = 24;
+    g.part(Stone).cylinder(w, r, r, 0.0, 0.35, n, rgba(mul(pal.stone, 1.3)));
+    g.part(Dirt).cylinder(w, r - 0.2, r - 0.2, 0.35, 0.42, n, rgba(mul(pal.dirt, 0.8)));
+    g.part(Foliage).cylinder(w, r - 0.35, r - 0.35, 0.42, 0.48, n, rgba(mul(pal.foliage, 0.8)));
     let colors: Vec<[f32; 3]> = pal.awning_colors.iter().chain(pal.led_colors.iter()).copied().collect();
     for _ in 0..(r * 6.0) as i32 {
         let p = w + Vec2::from_angle(rng.random_range(0.0..TAU)) * rng.random_range(0.0..r - 0.5);
-        g.part(Matte).boxed(Vec3::new(p.x, 0.72, p.y), Vec3::new(0.22, 0.2, 0.22), rng.random_range(0.0..TAU), rgba(mul(pick(rng, &colors), 1.2)));
+        let a: f32 = rng.random_range(0.0..TAU);
+        let col = mul(pick(rng, &colors), 1.1);
+        // Size and shape from the angle the cube was turned by.
+        let k = (a / TAU).fract();
+        let (cr, ch) = (0.22 + 0.18 * k, 0.16 + 0.14 * (1.0 - k));
+        let leaf = mul(pal.foliage, 0.78 + 0.25 * k);
+        let ax = super::kit::Axis::vertical(&Frame::world(), p, 0.0);
+        super::kit::revolve(g.part(Foliage), &ax, &super::kit::dome_profile(cr, 0.44, ch, 2), 6, None, rgba(leaf));
+        let q = p + Vec2::from_angle(a) * cr * 0.35;
+        let fr = 0.06 + 0.03 * k;
+        g.part(Matte).cylinder(q, fr, fr * 1.25, 0.44 + ch * 0.85, 0.44 + ch * 0.85 + 0.05, 5, rgba(col));
     }
 }
 

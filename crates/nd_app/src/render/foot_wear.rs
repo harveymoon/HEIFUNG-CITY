@@ -105,8 +105,10 @@ fn earth(climate: Climate, pal_dirt: [f32; 3]) -> ([f32; 3], f32) {
         // It has to stand off the ground it is worn into (often the
         // climate's own dirt): pale dust in the desert, dark elsewhere.
         Climate::Desert => ([pal_dirt[0] * 1.45, pal_dirt[1] * 1.38, pal_dirt[2] * 1.28], -0.6),
-        Climate::Temperate => ([0.062, 0.045, 0.028], 1.0),
-        Climate::Tropical => ([0.11, 0.052, 0.028], 0.9),
+        // [r19-polish] (PH2) Toned down from a saturated orange-brown
+        // that read as smears of paint on the toned-down lawns.
+        Climate::Temperate => ([0.058, 0.046, 0.032], 1.0),
+        Climate::Tropical => ([0.082, 0.054, 0.035], 0.9),
         Climate::Arctic => ([0.11, 0.10, 0.092], 0.4),
         Climate::Volcanic => ([0.024, 0.021, 0.019], 0.3),
     }
@@ -357,7 +359,7 @@ fn tile_textures(w: &World, key: (i32, i32), lots: &[LotId], climate: Climate, p
     let mut need = vec![false; n * n];
     for j in 0..n {
         for i in 0..n {
-            if heat[j * n + i] < warm_min {
+            if heat[j * n + i] < warm_min * 0.5 {
                 continue;
             }
             for dj in j.saturating_sub(1)..=(j + 1).min(n - 1) {
@@ -383,7 +385,10 @@ fn tile_textures(w: &World, key: (i32, i32), lots: &[LotId], climate: Climate, p
     // `ND_FOOT_WEAR_DEBUG=1`: soft ground solid magenta, paving solid cyan
     // wherever they show any wear, to check what the ground was read as.
     let debug = std::env::var("ND_FOOT_WEAR_DEBUG").is_ok_and(|v| v == "1");
-    let mut soft = vec![0u8; TEX * TEX * 4];
+    // [r19-polish] (PH2) The clear texels carry the earth's colour, not
+    // black: filtered and mipmapped against black, the faint rim of a worn
+    // patch went dark and the lawn showed through it as a deep green halo.
+    let mut soft: Vec<u8> = [to_srgb(rgb[0]), to_srgb(rgb[1]), to_srgb(rgb[2]), 0].repeat(TEX * TEX);
     let mut hard = vec![0u8; TEX * TEX * 4];
     let (mut any_soft, mut any_hard) = (false, false);
     let origin = FootWear::chunk_origin(key);
@@ -408,17 +413,35 @@ fn tile_textures(w: &World, key: (i32, i32), lots: &[LotId], climate: Climate, p
             let ci = (((p.x - base.x) / CELL) as usize).min(n - 1);
             let cj = (((p.y - base.y) / CELL) as usize).min(n - 1);
             let kind = ground[cj * n + ci];
+            // [r19-polish] (PH2) How much of the ground round the texel is
+            // soft, blended between the four cell middles as the heat is
+            // and broken up with noise: the worn earth faded out over a
+            // ragged metre at the edge of the grass, not along the 2 m
+            // cells' straight sides (only where the ground beside is not a
+            // carriageway or water: the sheet lies under paths and
+            // pavements, which hide what runs on under them).
+            let soft_at = |i: usize, j: usize| if ground[j * n + i] == Ground::Soft { 1.0 } else { 0.0 };
+            let soft_w = {
+                let top = soft_at(x0, y0) + (soft_at(x0 + 1, y0) - soft_at(x0, y0)) * fx;
+                let bot = soft_at(x0, y0 + 1) + (soft_at(x0 + 1, y0 + 1) - soft_at(x0, y0 + 1)) * fx;
+                top + (bot - top) * fy
+            };
             let i = (ty * TEX + tx) * 4;
-            match kind {
-                Ground::Soft => {
+            if kind == Ground::Soft || (kind == Ground::Paving && soft_w > 0.0) {
+                'soft: {
                     let wear = foot_wear::wear(h);
                     if wear <= 0.0 {
-                        continue;
+                        break 'soft;
                     }
                     let n1 = 0.65 * vnoise(p, 2.6, 11) + 0.35 * vnoise(p, 0.9, 12);
-                    let edge = smooth01(0.22, 0.62, wear + (n1 - 0.5) * 0.6);
+                    let rim = smooth01(0.25, 0.75, soft_w + (vnoise(p, 1.3, 15) - 0.5) * 0.7);
+                    // Grass worn thin first (a broken scatter of earth through
+                    // the lawn), bare earth only well into a busy track.
+                    let speck = vnoise(p, 0.45, 16);
+                    let thin = smooth01(0.15, 0.55, wear + (n1 - 0.5) * 0.7) * (0.45 + 0.55 * smooth01(0.3, 0.7, speck + wear * 0.6));
+                    let edge = thin * rim;
                     if edge <= 0.004 {
-                        continue;
+                        break 'soft;
                     }
                     // Patchy earth; the trodden middle of a busy track
                     // darker (mud) or paler (dust); a few stones.
@@ -429,18 +452,20 @@ fn tile_textures(w: &World, key: (i32, i32), lots: &[LotId], climate: Climate, p
                     soft[i] = to_srgb(c[0]);
                     soft[i + 1] = to_srgb(c[1]);
                     soft[i + 2] = to_srgb(c[2]);
-                    soft[i + 3] = if debug { 255 } else { (edge * 0.92 * 255.0) as u8 };
+                    soft[i + 3] = if debug { 255 } else { (edge * 0.78 * 255.0) as u8 };
                     any_soft = true;
                 }
-                Ground::Paving => {
+            }
+            if kind == Ground::Paving {
+                'hard: {
                     let d = pave_wear(h);
                     if d <= 0.0 {
-                        continue;
+                        break 'hard;
                     }
                     let blot = 0.55 + 0.7 * vnoise(p, 1.4, 21) * (0.6 + 0.4 * vnoise(p, 0.5, 22));
                     let a = (smooth01(0.0, 0.08, d) * (0.12 + 0.45 * d) * blot).clamp(0.0, 0.62);
                     if a < 0.01 {
-                        continue;
+                        break 'hard;
                     }
                     let c = if debug { [0.0, 1.0, 1.0] } else { GRIME };
                     hard[i] = to_srgb(c[0]);
@@ -449,7 +474,6 @@ fn tile_textures(w: &World, key: (i32, i32), lots: &[LotId], climate: Climate, p
                     hard[i + 3] = if debug { 255 } else { (a * 255.0) as u8 };
                     any_hard = true;
                 }
-                _ => {}
             }
         }
     }
