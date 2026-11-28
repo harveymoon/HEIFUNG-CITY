@@ -81,8 +81,18 @@ impl World {
         if self.landscape.is_flat() {
             return;
         }
+        // [r19-nature] A nature park is not levelled: any slope will do
+        // (not the water); and a park too steep to level is one.
+        // Its rough parcels made it landlocked when the lots were cut: it
+        // is judged again by its outline and ways alone.
+        let nature = self.nature_lots_planned();
         let land = &self.landscape;
-        for l in self.lots.values_mut() {
+        let roads = &self.roads;
+        for (id, l) in self.lots.iter_mut() {
+            if l.land_use == LandUse::Park && !l.shore.beach && (nature.contains(&id) || super::nature_park::too_steep_to_level(land, l)) {
+                l.landlocked = land.is_water(l.center) || crate::zoning::landlocked_why(l.land_use, &l.polygon, roads).is_some();
+                continue;
+            }
             if l.landlocked {
                 continue;
             }

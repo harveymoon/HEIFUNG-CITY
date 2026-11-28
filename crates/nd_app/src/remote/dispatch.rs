@@ -452,7 +452,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("implement", "bool"),
     ] },
     Cmd { name: "paint", aliases: &[], effect: Game, run: planning::paint, help: &[
-        ("land_use", "residential|...|park, beach (a public beach: a park on parcels that run down to the water), or none to unzone"),
+        ("land_use", "residential|...|park, beach (a public beach: a park on parcels that run down to the water), nature (a nature park: the ground left as it lies, trails and woodland), or none to unzone"),
         ("at", "[x,y] brush centre"),
         ("radius", "m (default the tool's)"),
         ("industry", "industrial only: auto|farming|oil|refinery|manufacturing|logistics|fishing|tech|mining|smelting|factory_farming, the sub-zone set on implement"),

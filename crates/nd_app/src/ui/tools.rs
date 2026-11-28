@@ -290,6 +290,8 @@ fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState, assets: &GameAssets
         let colour = super::theme::rgb_f(crate::map_layers::zone_hue(tools.land_use));
         let what = if tools.painting_beach() {
             "Public beach".to_string()
+        } else if tools.painting_nature() {
+            "Nature park".to_string()
         } else if tools.land_use == LandUse::Commercial {
             // [r4-leisure] with its sub-zone
             format!("Commercial · {}", nd_sim::commercial::COMMERCIAL_CHOICES.iter().find(|c| c.0 == tools.commercial).map_or("auto", |c| c.1))

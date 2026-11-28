@@ -189,6 +189,7 @@ impl World {
         if self.lots.values().any(|l| l.land_use == LandUse::Park && l.polygon.len() >= 3 && l.park.as_ref().is_none_or(|p| p.cluster.is_none())) {
             let links: Vec<Vec2> = self.path_links.links.iter().map(|l| l.pos).collect();
             crate::park::plan_parks_wild(&mut self.lots, &self.land_value, &links, &self.parks.preserves);
+            crate::nature_park::plan_nature_parks(&mut self.lots, &self.landscape);
             self.plan_attraction_grounds();
             self.refresh_parks();
         }
@@ -293,7 +294,11 @@ impl World {
         // [r15-lots] (F1) Lots dead for their outline's crumbs come back.
         self.rejudge_lots();
         // [waterfront] frontage on the water, for a save from before
+        // [r19-nature] (and the nature parks: a save whose park lots are
+        // too steep to level has them laid out and left as they lie now)
+        let nature_before = self.nature_lots_now();
         self.mark_shore_lots();
+        self.nature_changed_on_load(&nature_before);
         // [r4-crossings] Roads laid by older rules are laid again from the
         // plan: a path end that cut a stub off a street, or a way passing
         // under one a metre from its junction, leaves the street whole.

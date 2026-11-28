@@ -76,6 +76,8 @@ pub mod megablock;
 pub mod mind;
 pub mod names;
 pub mod park;
+/// [r19-nature] Nature parks: trails on the hillside as it lies.
+pub mod nature_park;
 /// [parks] (D5) Parks kept or let go, clean-ups, nature preserves.
 pub mod parks;
 pub mod parking_layout;

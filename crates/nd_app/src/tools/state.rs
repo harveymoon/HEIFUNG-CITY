@@ -127,6 +127,9 @@ pub struct ToolState {
     /// [waterfront] Zone tool, parks: paint public beaches (parcels that
     /// run down to the water) instead of green parks.
     pub beach: bool,
+    /// [r19-nature] Zone tool, parks: paint nature parks (the ground left
+    /// as it lies: trails, woodland, a viewpoint) instead of green parks.
+    pub nature: bool,
     /// Road tool: stamp roundabouts instead of drawing roads.
     pub roundabout: bool,
     /// [interchange] Road tool, Interchange preset: two clicks across the
@@ -656,6 +659,7 @@ impl ToolState {
             industry: self.industry,
             commercial: self.commercial,
             beach: self.beach,
+            nature: self.nature,
             roundabout: self.roundabout,
             interchange: self.interchange,
             interchange_layout: self.interchange_layout,
@@ -857,6 +861,7 @@ impl Default for ToolState {
             industry: "auto",
             commercial: "auto",
             beach: false,
+            nature: false,
             roundabout: false,
             interchange: false,
             interchange_layout: Default::default(),
@@ -941,6 +946,8 @@ impl ToolState {
             LandUse::Commercial | LandUse::Entertainment => Some(self.commercial),
             // [waterfront] a park painted as a public beach
             LandUse::Park if self.beach => Some(nd_sim::shore::BEACH_SUBZONE),
+            // [r19-nature] a park painted as a nature park
+            LandUse::Park if self.nature => Some(nd_sim::nature_park::NATURE_SUBZONE),
             _ => None,
         }
     }
@@ -970,6 +977,11 @@ impl ToolState {
     /// [waterfront] Painting public beaches.
     pub fn painting_beach(&self) -> bool {
         self.land_use == LandUse::Park && self.beach && !self.unzone
+    }
+
+    /// [r19-nature] Painting nature parks.
+    pub fn painting_nature(&self) -> bool {
+        self.land_use == LandUse::Park && self.nature && !self.beach && !self.unzone
     }
 }
 

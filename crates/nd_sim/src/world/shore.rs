@@ -141,6 +141,8 @@ impl World {
             l.shore.seaward = seaward;
             l.shore.beach = l.land_use == LandUse::Park && beach_lots.contains(&id) && (l.shore.is_waterfront() || bridging.contains(&id));
         }
+        // [r19-nature] and the nature parks
+        self.mark_nature_lots();
     }
 
     /// [waterfront] Cut parcels down to the water along roads near it (on

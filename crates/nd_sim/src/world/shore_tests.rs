@@ -239,7 +239,7 @@ fn beach_behind(front_use: LandUse) -> (World, LotId, LotId) {
     assert!(!a.landlocked, "the front lot is on the street");
     let mut b = make_lot(zone, LandUse::Park, b_poly, Vec2::new(15.0, 60.0), &w.roads).unwrap();
     b.landlocked = true;
-    b.shore = LotShore { frontage: 30.0, seaward: Vec2::Y, beach: true };
+    b.shore = LotShore { frontage: 30.0, seaward: Vec2::Y, beach: true, nature: false };
     let a = w.lots.insert(a);
     let b = w.lots.insert(b);
     w.rebuild_walk();
@@ -455,7 +455,7 @@ fn beaches_side_by_side_merge_into_one() {
         let poly = vec![Vec2::new(x0, 40.0), Vec2::new(x1, 40.0), Vec2::new(x1, 80.0), Vec2::new(x0, 80.0)];
         let mut l = make_lot(zone, LandUse::Park, poly, Vec2::new((x0 + x1) * 0.5, 60.0), &w.roads).unwrap();
         l.landlocked = true;
-        l.shore = LotShore { frontage: x1 - x0, seaward: Vec2::Y, beach: true };
+        l.shore = LotShore { frontage: x1 - x0, seaward: Vec2::Y, beach: true, nature: false };
         w.lots.insert(l)
     };
     let a = beach(0.0, 30.0, &mut w);

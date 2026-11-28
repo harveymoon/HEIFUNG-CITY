@@ -159,6 +159,11 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
     let ad_source = |salt: u64| nd_procgen::ads::ads_for(world, id, salt);
     let shop_marks = if b.units.iter().any(|u| u.shopfront) { nd_procgen::ads::shop_marks(world, id) } else { Vec::new() };
     let own = nd_procgen::ads::ad_of(world, id, 0);
+    // [r19-nature] A nature park lies on the ground as drawn (heights over
+    // the pad the building is raised to below).
+    let probe = (lot.shore.nature && world.relief).then(|| nd_procgen::lot_ground::TerrainProbe::new(world));
+    let pad = world.lot_pad(b.lot);
+    let ground_at = |p: nd_sim::Vec2| probe.as_ref().map_or(0.0, |pr| pr.height(p) - pad);
     // What decides the style comes from `style_extras`, the same inputs the
     // style book and the inspector's label use (a taxi company's yard is a
     // surface lot whose cabs `render/taxis.rs` stands in the bays); only
@@ -181,6 +186,7 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
         own: own.as_ref(),
         // [r18-detail] Its parked cars stand as vehicles (render/lot_cars.rs).
         live_parked,
+        ground: probe.as_ref().map(|_| nd_procgen::buildings::GroundSource(&ground_at)),
         ..nd_procgen::style_extras(world, id, styles.neighbours(id))
     };
     let g = match &b.demolition {
