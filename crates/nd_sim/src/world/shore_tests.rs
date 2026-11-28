@@ -595,9 +595,9 @@ fn a_painted_strip_of_beach_is_one_beach_with_one_name() {
     let strict = crate::shore::groups_of(&beach, |a, b| crate::shore::touching(&w.lots[a].polygon, &w.lots[b].polygon)).len();
     eprintln!("{} beach lots: {} runs sharing an edge, {} runs", beach.len(), strict, groups.len());
     w.hourly_shore();
-    let names: std::collections::BTreeSet<String> = beach.iter().filter_map(|l| w.lots[*l].building).map(|b| w.buildings[b].name.clone()).collect();
-    assert_eq!(names.len(), groups.len(), "the sites of one run share a name: {names:?}");
     open_beach_sites(&mut w);
+    let names: std::collections::BTreeSet<String> = beach.iter().filter_map(|l| w.lots[*l].building).map(|b| w.buildings[b].name.clone()).collect();
+    assert_eq!(names.len(), groups.len(), "one name a run once open: {names:?}");
     assert_eq!(w.shore.beaches.len(), groups.len(), "one beach a run");
     assert_eq!(groups.len(), 1, "the strip is one run");
 }
