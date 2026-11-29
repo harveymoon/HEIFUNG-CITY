@@ -99,11 +99,6 @@ impl Rider {
 }
 
 impl World {
-    /// [r18-motion] Whether a rider is going round the one ahead now.
-    pub fn rider_overtaking(&self, id: CitizenId) -> bool {
-        self.peds.riders.get(&id).is_some_and(|r| r.overtaking())
-    }
-
     /// [r18-motion] The place abreast a rider rides in now (`bike_slot`).
     pub fn rider_slot(&self, id: CitizenId) -> u8 {
         bike_slot(id, self.peds.riders.get(&id).map_or(0, |r| r.lane))

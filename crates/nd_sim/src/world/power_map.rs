@@ -133,13 +133,6 @@ pub struct PowerMap {
 }
 
 impl World {
-    /// [r18-power] Who is powered first in a shortfall (the sim's own order,
-    /// [`World::power_order`]) at `hour` and `temp_c`, with each building's
-    /// draw. The first in the list are the last to lose power.
-    pub fn power_cut_order(&self, hour: f32, temp_c: f32) -> Vec<(BuildingId, f32)> {
-        self.power_order(hour, temp_c)
-    }
-
     /// [r18-power] The Power map now (see the module docs).
     pub fn power_map(&self) -> PowerMap {
         let p = &self.economy.power;

@@ -593,14 +593,4 @@ impl World {
         }
         None
     }
-
-    /// [r18-water] The private boats in sight for the renderer and the
-    /// API: id, centre, bow heading (unit), speed m/s (0 at rest).
-    pub fn boat_poses(&self, f: f32) -> impl Iterator<Item = (BoatId, Vec2, Vec2, f32)> + '_ {
-        let mpt = self.config.traffic_seconds_per_tick.max(1e-3);
-        self.boats.boats.iter().map(move |(id, b)| {
-            let (p, d) = b.pose(f);
-            (id, p, d, b.speed_per_tick() / mpt)
-        })
-    }
 }
