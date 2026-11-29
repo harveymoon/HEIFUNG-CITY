@@ -7,20 +7,10 @@ use super::*;
 use crate::estate::{Form, OwnerKind};
 use crate::mind::IdleMind;
 use crate::towers::*;
-
-fn rect(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
-}
+use crate::world::test_util::{built, rect};
 
 fn town() -> World {
     World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() })
-}
-
-fn built(w: &mut World, lot: LotId) -> Option<BuildingId> {
-    w.build_on(lot);
-    let b = w.lots[lot].building?;
-    w.finish_construction(b);
-    Some(b)
 }
 
 /// A downtown in the west (offices both sides of the avenue, ten floors,

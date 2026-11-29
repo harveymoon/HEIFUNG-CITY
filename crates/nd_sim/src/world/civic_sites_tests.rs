@@ -5,10 +5,7 @@ use super::*;
 use crate::mind::IdleMind;
 use crate::power::PowerPlantKind;
 use crate::services::{Placeable, ServiceKind};
-
-fn square(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
-}
+use crate::world::test_util::rect as square;
 
 /// An avenue with civic land north and industry south, a flat map.
 fn town() -> World {

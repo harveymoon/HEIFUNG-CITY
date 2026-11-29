@@ -5,10 +5,7 @@
 use super::*;
 use crate::airport::{AirportSize, PlanePhase};
 use crate::mind::IdleMind;
-
-fn rect(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
-}
+use crate::world::test_util::rect;
 
 /// A long avenue with homes to the south and civic land to the north, on
 /// flat ground, rich enough to build an airport.

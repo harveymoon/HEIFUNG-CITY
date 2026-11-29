@@ -5,17 +5,7 @@ use super::*;
 use crate::insight::{Ev, Happened, Life, Note, Why, BUILDING_BYTES, DONE_TRIP_BYTES, LIFE_BYTES, PERSON_BYTES, TRIP_BYTES};
 use crate::mind::IdleMind;
 use crate::vehicle::Errand;
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
-}
-
-fn run(w: &mut World, ticks: usize) {
-    let mut minds = IdleMind;
-    for _ in 0..ticks {
-        w.tick(&mut minds);
-    }
-}
+use crate::world::test_util::{run, square};
 
 /// A main road, a cross street, shops and homes; a day of life.
 fn town() -> (World, BuildingId) {

@@ -4,18 +4,7 @@
 
 use super::*;
 use super::connectivity::AlertKind;
-use crate::mind::IdleMind;
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
-}
-
-fn run(w: &mut World, ticks: usize) {
-    let mut minds = IdleMind;
-    for _ in 0..ticks {
-        w.tick(&mut minds);
-    }
-}
+use crate::world::test_util::{run, square};
 
 #[test]
 fn a_site_no_truck_can_reach_waits_says_so_and_builds_once_a_road_leads_there() {

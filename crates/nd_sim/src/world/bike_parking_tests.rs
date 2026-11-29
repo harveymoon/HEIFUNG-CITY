@@ -3,20 +3,9 @@
 
 use super::*;
 use crate::bike_parking::{BikeParkSize, BikeSpot, RackKind};
-use crate::mind::IdleMind;
 use crate::citizens::TripMode;
 use crate::services::Placeable;
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
-}
-
-fn run(w: &mut World, ticks: usize) {
-    let mut minds = IdleMind;
-    for _ in 0..ticks {
-        w.tick(&mut minds);
-    }
-}
+use crate::world::test_util::{run, square};
 
 /// Shops west of a cross street, homes east.
 fn town() -> World {

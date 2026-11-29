@@ -7,10 +7,7 @@ use super::*;
 use crate::districts::{CommercialSpec, District, ResidentialSpec};
 use crate::mind::IdleMind;
 use crate::stories::{Policy, Story};
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
-}
+use crate::world::test_util::square;
 
 /// A district over the whole of a loaded city.
 fn district_over_all(w: &mut World, name: &str) -> u16 {

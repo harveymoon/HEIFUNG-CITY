@@ -4,10 +4,7 @@
 
 use super::*;
 use crate::walk::GroundsKind;
-
-fn square(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
-}
+use crate::world::test_util::rect as square;
 
 /// An avenue along y = 0 with a park north of it, and a second street
 /// along y = 220 that no street joins to the avenue.

@@ -9,10 +9,7 @@ use crate::landscape::{LandscapeParams, LandscapePreset, WaterKind};
 use crate::mind::IdleMind;
 use crate::services::{BuildCategory, Placeable, ServiceKind};
 use crate::tourism::{AttractionKind, Goal};
-
-fn square(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
-}
+use crate::world::test_util::{finish_all, rect as square};
 
 fn landmark(k: ServiceKind) -> Placeable {
     Placeable::Service(k, Tier::Mid)
@@ -39,13 +36,6 @@ fn home_lot(w: &World, p: Vec2) -> LotId {
         .min_by(|a, b| a.1.center.distance(p).total_cmp(&b.1.center.distance(p)))
         .map(|(id, _)| id)
         .expect("a residential lot")
-}
-
-fn finish_all(w: &mut World) {
-    let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
-    for id in ids {
-        w.finish_construction(id);
-    }
 }
 
 #[test]

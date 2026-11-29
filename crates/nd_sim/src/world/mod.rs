@@ -28,6 +28,9 @@ mod air;
 mod foot_wear;
 /// [r11-lot-memory] Recording what stood on each lot (`crate::lot_memory`).
 mod lot_memory;
+/// [rf-simworld] Fixtures shared by the world's test files.
+#[cfg(test)]
+mod test_util;
 #[cfg(test)]
 mod flags_s_tests;
 #[cfg(test)]

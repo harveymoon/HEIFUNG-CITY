@@ -3,13 +3,7 @@
 use super::connectivity::{AlertKind, Net};
 use super::*;
 use crate::mind::IdleMind;
-
-fn finish_all(w: &mut World) {
-    let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
-    for id in ids {
-        w.finish_construction(id);
-    }
-}
+use crate::world::test_util::finish_all;
 
 /// A day for the sites to go up, opened, and another for people to move in.
 fn settle(w: &mut World) {

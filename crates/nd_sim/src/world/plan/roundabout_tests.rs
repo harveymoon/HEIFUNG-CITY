@@ -3,13 +3,10 @@
 
 use super::*;
 use crate::roads::Ring;
+use crate::world::test_util::square;
 
 fn flat() -> World {
     World::new(WorldConfig { landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() })
-}
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
 }
 
 /// Two streets crossing at the origin: a signalled four-way junction.

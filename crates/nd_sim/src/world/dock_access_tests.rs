@@ -5,35 +5,14 @@
 
 use super::*;
 use crate::landscape::{LandscapeParams, LandscapePreset};
-use crate::mind::IdleMind;
 use crate::ports::PortKind;
 use crate::rail::{RailFacility, TRUNK_Y};
+use crate::world::test_util::{river_spot, tick};
 
 fn valley(seed: u64) -> World {
     let mut w = World::new(WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::RiverValley, seed), ..WorldConfig::default() });
     w.economy.treasury = 1_000_000.0;
     w
-}
-
-/// A point on the main river nearest the middle of the map, its flow, the
-/// unit vector from it towards the middle, and the river's width.
-fn river_spot(w: &World) -> (Vec2, Vec2, Vec2, f32) {
-    let r = &w.landscape.rivers[0];
-    let p = *r.points.iter().min_by(|a, b| a.y.abs().total_cmp(&b.y.abs())).unwrap();
-    let (seg, _, _) = r.nearest(p);
-    let flow = r.flow(seg);
-    let mut n = Vec2::new(-flow.y, flow.x);
-    if n.dot(-p) < 0.0 {
-        n = -n;
-    }
-    (p, flow, n, r.width)
-}
-
-fn tick(w: &mut World, n: u32) {
-    let mut minds = IdleMind;
-    for _ in 0..n {
-        w.tick(&mut minds);
-    }
 }
 
 /// A city to join: a street inland from `from` and homes along it.

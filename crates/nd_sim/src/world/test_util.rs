@@ -1,0 +1,66 @@
+//! [rf-simworld] Fixtures the world's test files share. Each of these was
+//! pasted into up to 28 `*_tests.rs` files; one copy now.
+
+use super::*;
+use crate::mind::IdleMind;
+
+/// A square outline, corner (`x0`, `y0`), side `size`.
+pub(super) fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
+    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
+}
+
+/// A rectangle outline, corner (`x0`, `y0`), `w` by `h`.
+pub(super) fn rect(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
+    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
+}
+
+/// `ticks` ticks with the idle mind.
+pub(super) fn run(w: &mut World, ticks: usize) {
+    let mut minds = IdleMind;
+    for _ in 0..ticks {
+        w.tick(&mut minds);
+    }
+}
+
+/// `n` ticks with the idle mind.
+pub(super) fn tick(w: &mut World, n: u32) {
+    let mut minds = IdleMind;
+    for _ in 0..n {
+        w.tick(&mut minds);
+    }
+}
+
+/// Every building site finished at once.
+pub(super) fn finish_all(w: &mut World) {
+    let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
+    for id in ids {
+        w.finish_construction(id);
+    }
+}
+
+/// The vacant usable lot of `lu` nearest `p`.
+pub(super) fn lot_near(w: &World, p: Vec2, lu: LandUse) -> LotId {
+    w.lots.iter().filter(|(_, l)| l.usable() && l.building.is_none() && l.land_use == lu).min_by(|a, b| a.1.center.distance(p).total_cmp(&b.1.center.distance(p))).map(|(id, _)| id).expect("a vacant lot")
+}
+
+/// A building put up on `lot` and finished.
+pub(super) fn built(w: &mut World, lot: LotId) -> Option<BuildingId> {
+    w.build_on(lot);
+    let b = w.lots[lot].building?;
+    w.finish_construction(b);
+    Some(b)
+}
+
+/// The first river's point nearest y = 0: where, its flow, the normal
+/// towards the map's middle, and its width.
+pub(super) fn river_spot(w: &World) -> (Vec2, Vec2, Vec2, f32) {
+    let r = &w.landscape.rivers[0];
+    let p = *r.points.iter().min_by(|a, b| a.y.abs().total_cmp(&b.y.abs())).unwrap();
+    let (seg, _, _) = r.nearest(p);
+    let flow = r.flow(seg);
+    let mut n = Vec2::new(-flow.y, flow.x);
+    if n.dot(-p) < 0.0 {
+        n = -n;
+    }
+    (p, flow, n, r.width)
+}

@@ -7,14 +7,7 @@ use crate::cargo_hub::{HubLoad, HubState, Via};
 use crate::market::{Business, BusinessKind, Resource};
 use crate::mind::IdleMind;
 use super::food_need::{FoodNeed, FOOD_PULL, NEED_CELL};
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
-}
-
-fn lot_near(w: &World, p: Vec2, lu: LandUse) -> LotId {
-    w.lots.iter().filter(|(_, l)| l.usable() && l.building.is_none() && l.land_use == lu).min_by(|a, b| a.1.center.distance(p).total_cmp(&b.1.center.distance(p))).map(|(id, _)| id).expect("a vacant lot")
-}
+use crate::world::test_util::{lot_near, square};
 
 /// Nothing on its way anywhere and nothing booked: a test's own loads only.
 fn clear_freight(w: &mut World) {

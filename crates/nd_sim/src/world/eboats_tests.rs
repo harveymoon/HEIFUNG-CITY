@@ -11,20 +11,7 @@ use crate::mind::IdleMind;
 use crate::ports::PortKind;
 use crate::services::{ServiceKind, Stage, Via};
 use super::eboats::ISLAND_QUICK;
-
-/// A point on the main river near the middle, its flow, the unit vector
-/// towards the middle, and its width.
-fn river_spot(w: &World) -> (Vec2, Vec2, Vec2, f32) {
-    let r = &w.landscape.rivers[0];
-    let p = *r.points.iter().min_by(|a, b| a.y.abs().total_cmp(&b.y.abs())).unwrap();
-    let (seg, _, _) = r.nearest(p);
-    let flow = r.flow(seg);
-    let mut n = Vec2::new(-flow.y, flow.x);
-    if n.dot(-p) < 0.0 {
-        n = -n;
-    }
-    (p, flow, n, r.width)
-}
+use crate::world::test_util::{river_spot, tick};
 
 struct Town {
     w: World,
@@ -116,13 +103,6 @@ fn station(t: &mut Town, kind: ServiceKind) -> BuildingId {
     }
     tick(w, 12);
     s
-}
-
-fn tick(w: &mut World, n: u32) {
-    let mut minds = IdleMind;
-    for _ in 0..n {
-        w.tick(&mut minds);
-    }
 }
 
 fn station_boat(w: &World, s: BuildingId) -> Option<BoatId> {

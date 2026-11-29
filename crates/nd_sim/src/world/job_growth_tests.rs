@@ -6,17 +6,10 @@ use super::job_growth::*;
 use super::*;
 use crate::citizens::Citizen;
 use crate::market::{Business, BusinessKind, DayBook};
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
-}
+use crate::world::test_util::{lot_near, square};
 
 fn town() -> World {
     World::new(WorldConfig { emergencies: false, society: false, half_extent: 1500.0, commute_min_pop: 0, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() })
-}
-
-fn lot_near(w: &World, p: Vec2, lu: LandUse) -> LotId {
-    w.lots.iter().filter(|(_, l)| l.usable() && l.building.is_none() && l.land_use == lu).min_by(|a, b| a.1.center.distance(p).total_cmp(&b.1.center.distance(p))).map(|(id, _)| id).expect("a vacant lot")
 }
 
 /// A long street: homes and shops at the east end, shops at the west.

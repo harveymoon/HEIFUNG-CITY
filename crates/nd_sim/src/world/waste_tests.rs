@@ -6,10 +6,7 @@ use crate::economy::Item;
 use crate::mind::IdleMind;
 use crate::services::{Placeable, ServiceKind};
 use crate::waste::*;
-
-fn square(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
-}
+use crate::world::test_util::rect as square;
 
 /// The society tests' town: an avenue with civic land to the north and
 /// housing to the south, on flat ground.

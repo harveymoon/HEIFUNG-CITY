@@ -8,22 +8,12 @@ use crate::buildings::Construction;
 use crate::mind::IdleMind;
 use crate::power::PowerPlantKind;
 use crate::services::ServiceKind;
-
-fn square(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
-}
+use crate::world::test_util::{finish_all, rect as square};
 
 fn run(w: &mut World, n: usize) {
     let mut minds = IdleMind;
     for _ in 0..n {
         w.tick(&mut minds);
-    }
-}
-
-fn finish_all(w: &mut World) {
-    let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
-    for id in ids {
-        w.finish_construction(id);
     }
 }
 

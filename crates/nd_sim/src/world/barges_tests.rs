@@ -7,18 +7,7 @@ use crate::landscape::{LandscapeParams, LandscapePreset};
 use crate::mind::IdleMind;
 use crate::ports::PortKind;
 use crate::world::barges::BargePhase;
-
-fn river_spot(w: &World) -> (Vec2, Vec2, Vec2, f32) {
-    let r = &w.landscape.rivers[0];
-    let p = *r.points.iter().min_by(|a, b| a.y.abs().total_cmp(&b.y.abs())).unwrap();
-    let (seg, _, _) = r.nearest(p);
-    let flow = r.flow(seg);
-    let mut n = Vec2::new(-flow.y, flow.x);
-    if n.dot(-p) < 0.0 {
-        n = -n;
-    }
-    (p, flow, n, r.width)
-}
+use crate::world::test_util::river_spot;
 
 /// A street along the bank with zones behind it and a terminal in front.
 fn bank(w: &mut World, p: Vec2, flow: Vec2, side: Vec2, width: f32, lu: [LandUse; 2]) -> BuildingId {

@@ -7,27 +7,10 @@ use crate::buildings::DemolitionReason;
 use crate::estate::*;
 use crate::land_value::{compress, Channel, COMPRESS_KNEE};
 use crate::mind::IdleMind;
-
-fn rect(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
-}
+use crate::world::test_util::{built, rect, run};
 
 fn town() -> World {
     World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() })
-}
-
-fn run(w: &mut World, ticks: usize) {
-    let mut minds = IdleMind;
-    for _ in 0..ticks {
-        w.tick(&mut minds);
-    }
-}
-
-fn built(w: &mut World, lot: LotId) -> Option<BuildingId> {
-    w.build_on(lot);
-    let b = w.lots[lot].building?;
-    w.finish_construction(b);
-    Some(b)
 }
 
 /// Pressure of `value` everywhere within 200 m of `at`, as if sampled for days.
