@@ -65,10 +65,7 @@ pub fn duty_call(w: &World, id: BoatId) -> Option<String> {
 pub fn duty_eta(w: &World, id: BoatId) -> Option<String> {
     let d = w.boats.boats.get(id)?.duty.as_ref()?;
     let now = w.clock.tick;
-    let hhmm = |t: u64| {
-        let m = t % nd_sim::clock::MINUTES_PER_DAY;
-        format!("{:02}:{:02}", m / 60, m % 60)
-    };
+    let hhmm = crate::ui::fmt::hhmm;
     Some(match d.phase {
         DutyPhase::Sailing | DutyPhase::Ashore if d.eta > now => format!("ETA {} (in {} min)", hhmm(d.eta), d.eta - now),
         DutyPhase::Sailing | DutyPhase::Ashore => format!("ETA {} (running {} min late)", hhmm(d.eta), now - d.eta),

@@ -6,14 +6,10 @@ use nd_sim::world::ferry_routes::{LineEnd, LineKind, Sailing};
 use nd_sim::{BuildingId, World};
 use serde_json::{json, Value};
 
-use super::view::key_str;
+use super::view::{key_str, tick_time as clock};
 
 fn hex(c: bevy_egui::egui::Color32) -> String {
     format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
-}
-
-fn clock(tick: u64) -> Value {
-    super::view::tick_time(tick)
 }
 
 /// A dock's routes for `inspect {building}` (null for anything else).
