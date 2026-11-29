@@ -129,6 +129,7 @@ pub mod land_tiles;
 mod land_tiles_tests;
 mod ledger;
 mod save;
+mod save_parallel;
 /// [saves] Compressed saves: reading either form.
 pub use save::{is_compressed, save_text, GZIP_MAGIC};
 mod tick;
@@ -702,6 +703,9 @@ pub struct World {
     pub zones: SlotMap<ZoneId, Zone>,
     pub lots: crate::versioned::Versioned<SlotMap<LotId, Lot>>,
     pub buildings: crate::versioned::Versioned<SlotMap<BuildingId, Building>>,
+    /// [r21-speed] `default` only so a save can be parsed with it cut out
+    /// (`save_parallel`); every save has it.
+    #[serde(default)]
     pub citizens: SlotMap<CitizenId, Citizen>,
     /// [people] Households: who lives together and shares money and a
     /// pantry. Saves before version 2 get one per citizen in `after_load`.

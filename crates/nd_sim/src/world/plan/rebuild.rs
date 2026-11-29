@@ -350,11 +350,11 @@ impl World {
         if self.master.gestures.is_empty() {
             return false;
         }
-        let (roads, _) = self.lay_roads(&self.master);
-        if same_layout(&self.roads, &roads) {
+        let (roads, _) = crate::prof!("rr_lay_roads", self.lay_roads(&self.master));
+        if crate::prof!("rr_same_layout", same_layout(&self.roads, &roads)) {
             return false;
         }
-        self.rebuild_on_load();
+        crate::prof!("rr_rebuild_on_load", self.rebuild_on_load());
         // The player's crossing upgrades (footbridges, buttons) are kept by
         // the crossing's middle: one whose crossing moved with the street's
         // nodes (a stub's crosswalk is set back from the junction now) goes
@@ -427,7 +427,7 @@ impl World {
         let mut roads = RoadNetwork::default();
         // Roundabouts cut the roads entering them and join them to their
         // rings; the rings go down first so the arms snap onto them.
-        let (built, rings) = plan.built_roads_levels();
+        let (built, rings) = crate::prof!("lr_built", plan.built_roads_levels());
         roads.rings = rings;
         // [tools] The raised ways, for their columns: key, built polyline,
         // levels, deck half width.
@@ -440,18 +440,18 @@ impl World {
             };
             let way = crate::pillars::is_raised(&levels).then(|| crate::pillars::way_key(&drawn, &levels));
             // Track is eased into smooth curves and tangential switches.
-            let points = if kind == RoadKind::Rail { rail::smooth_track(&drawn, &roads) } else { drawn.clone() };
+            let points = crate::prof!("lr_smooth", if kind == RoadKind::Rail { rail::smooth_track(&drawn, &roads) } else { drawn.clone() });
             // An end at the map edge runs on out of sight: a way to elsewhere.
             // [r4-tiles] An end inside a bought tile stays; one at the
             // edge of the land bought runs on.
-            let points = self.landscape.reach_elsewhere(&points);
+            let points = crate::prof!("lr_reach", self.landscape.reach_elsewhere(&points));
             // Ramps meet the highway tangentially: a lead point before a
             // merge (after a diverge) brings the last piece alongside.
             // (A roundabout's ring is a one-way street too, but no ramp.)
-            let ring = roads.is_ring_way(&points, fwd, bwd, kind);
-            let points = if crate::roads::is_ramp_use(kind, fwd, bwd, car_only) && !ring { crate::roads::ease_ramp_ends(&points, fwd > 0, &roads) } else { points };
+            let ring = crate::prof!("lr_ring", roads.is_ring_way(&points, fwd, bwd, kind));
+            let points = crate::prof!("lr_ramp", if crate::roads::is_ramp_use(kind, fwd, bwd, car_only) && !ring { crate::roads::ease_ramp_ends(&points, fwd > 0, &roads) } else { points });
             // Breaks at every waterline, so a bridge is exactly the span.
-            let points = self.split_at_water(&points);
+            let points = crate::prof!("lr_water", self.split_at_water(&points));
             // A height sample every so often, so a long straight way follows
             // the land instead of running dead straight between its ends.
             // Only ways that front nothing (highways, track): a street's
@@ -468,14 +468,14 @@ impl World {
             // [tools] Its ends as the network lays them (an end dropped on a
             // road takes that road's level: a raised road ramps down to it),
             // for its columns, before it is laid.
-            let landed = way.map(|_| roads.as_built(&points, &levels, kind));
-            roads.add_polyline_use(&points, &levels, fwd, bwd, kind, car_only);
+            let landed = crate::prof!("lr_as_built", way.map(|_| roads.as_built(&points, &levels, kind)));
+            crate::prof!("lr_add_polyline", roads.add_polyline_use(&points, &levels, fwd, bwd, kind, car_only));
             if let (Some(key), Some((pts, lv))) = (way, landed) {
                 raised.push((key, pts, lv, super::deck_half_width_use(kind, fwd, bwd, car_only)));
             }
         }
         // [r4-flags-sim] Street ends left a few metres off a junction join it.
-        if roads.weld_close_street_nodes() {
+        if crate::prof!("lr_weld", roads.weld_close_street_nodes()) {
             roads.classify();
         }
         (roads, raised)
