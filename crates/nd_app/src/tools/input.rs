@@ -253,12 +253,10 @@ pub(crate) fn tool_input(
             (Some(down), Some(up)) => down.distance(up) < 6.0,
             _ => false,
         };
-    // [r4-hillside] X (or the Road pane's button) lays the zig-zag offered
-    // for a leg too steep for its kind.
-    // [r19-hills] The way up is searched once the pointer rests; X pressed
-    // before that finds it at once. With none to be had, X says why.
-    let x = key(KeyCode::KeyX);
-    let mut zigzag = super::road::zigzag_asked(&sim.world, &mut tools, x, ctrl);
+    // [r4-hillside] The Road pane's button lays the zig-zag offered for a
+    // leg too steep for its kind. Harvey 2026-11-29: the X key for it is
+    // gone (confusing); the button and Topology aware remain.
+    let mut zigzag = super::road::zigzag_asked(&sim.world, &mut tools);
     // [r19-hills] The pane's Tunnel button lays the tunnel offered.
     let bore = tools.tool == Tool::Road && std::mem::take(&mut tools.hill_tunnel_asked) && tools.take_hill_tunnel();
     zigzag |= bore;
