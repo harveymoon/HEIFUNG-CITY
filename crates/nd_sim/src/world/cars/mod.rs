@@ -36,6 +36,7 @@ mod parking_hunt;
 mod car_market;
 pub(in crate::world) use car_market::used_car_worth;
 mod commute;
+mod jam;
 
 /// A parked car this close to where a trip starts is walked to and driven.
 pub(super) const CAR_REACH: f32 = 320.0;
@@ -46,6 +47,10 @@ pub(super) const CAR_REACH: f32 = 320.0;
 /// home, for a median 42 hours), so 45% of the owners biked and walked
 /// everywhere and the roads emptied.
 pub(super) const CAR_WALK_REACH: f32 = 1000.0;
+/// [r22-traffic] (CL15) What pulling out across a quiet street, or
+/// stopping on its far side, counts as against a longer drive (metres):
+/// a turn across the oncoming lane, and the walk over at the far end.
+pub(super) const CROSS_STREET_COST: f32 = 40.0;
 /// [r18-motion] What leaving one's own car where it stands, away from
 /// home, adds to every other way of making the trip (cost points, about
 /// minutes): coming back for it. A car driven to work and left there for

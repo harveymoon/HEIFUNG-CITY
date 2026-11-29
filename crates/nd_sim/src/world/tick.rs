@@ -13,6 +13,9 @@ impl World {
         crate::prof!("refresh_closed_grounds", self.refresh_closed_grounds());
         self.clock.advance();
         let tick = self.clock.tick;
+        // [r22-traffic] (CL14) The roads' fill as everyone deciding this
+        // tick sees it.
+        crate::prof!("refresh_jam_grid", self.refresh_jam_grid());
         // [ledger] Every move this tick is stamped with it.
         self.economy.bank.now = tick;
         if self.clock.minute_of_day() == 0 {

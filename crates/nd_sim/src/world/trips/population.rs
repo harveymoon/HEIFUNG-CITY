@@ -265,6 +265,10 @@ impl World {
                 Tier::Mid => (0.6, 0.35),
                 Tier::High => (0.92, 0.35),
             };
+            // [r22-traffic] (CL16) Fewer come with a car to a dense,
+            // well-served, car-light home (`car_light_at`); the same draw
+            // either way, so the world's dice roll as before.
+            let car_chance = car_chance * (1.0 - 0.6 * self.building_entrance(home).map_or(0.0, |p| self.car_light_at(p))) as f64;
             // A few days of groceries in the boot, and some money.
             let size = people.len() as f32;
             let money = self.rng.random_range(40.0..160.0) * size.sqrt();

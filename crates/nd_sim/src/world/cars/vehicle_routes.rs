@@ -21,8 +21,77 @@ impl World {
     pub(in crate::world) fn drive_from_spot(&mut self, vid: VehicleId, to_seg: SegmentId, to_pt: Vec2, driver: CitizenId, errand: Errand) -> Option<CarId> {
         let spot = *self.vehicles.cars.get(vid)?.spot()?;
         let (fseg, fpt) = self.spot_exit(&spot)?;
-        let (route, s0, s1) = self.route_any_lane(fseg, fpt, to_seg, to_pt)?;
-        self.launch(vid, spot, route, s0, s1, driver, errand)
+        // [r22-traffic] A trip takes the shorter way off either side of a
+        // quiet two-way street, to either side at the far end.
+        let best = if errand == Errand::Trip { self.route_either_side(fseg, fpt, to_seg, to_pt) } else { None };
+        let (route, s0, s1) = match best {
+            Some(r) => r,
+            None => self.route_any_lane(fseg, fpt, to_seg, to_pt)?,
+        };
+        let across = self.traffic.net.nearest_lane_on(fseg, fpt).is_some_and(|(l, _, _)| l != route[0]);
+        let car = self.launch(vid, spot, route, s0, s1, driver, errand)?;
+        // Pulling out across the street: drawn coming from the kerb on the
+        // car's left (the near lane has it on the right).
+        if across {
+            if let Some(c) = self.traffic.cars.get_mut(car) {
+                c.lateral = -c.lateral.abs();
+            }
+        }
+        Some(car)
+    }
+
+    /// [r22-traffic] (CL15) A private car's route that may pull out into
+    /// the far side of a two-way street (up to two lanes each way, not a
+    /// highway: a turn across from a driveway or a kerb) and stop on either
+    /// side of the street it is going to, whichever is the shortest drive.
+    /// The plain route always set off the near way and stopped on the
+    /// destination's side: on Harvey's day-82 city a drive under 500 m
+    /// crow went 3.9 times that far, round the block at both ends.
+    /// `None` when the streets offer no choice (the caller routes as before).
+    pub(in crate::world) fn route_either_side(&self, fseg: SegmentId, fpt: Vec2, to_seg: SegmentId, to_pt: Vec2) -> Option<(Vec<LaneId>, f32, f32)> {
+        let net = &self.traffic.net;
+        let sides = |seg: SegmentId, p: Vec2| -> Vec<(LaneId, f32, f32)> {
+            let near = net.nearest_lane_on(seg, p);
+            let two_way = self.roads.try_segment(seg).is_some_and(|s| s.is_street() && !s.is_highway() && !s.ring && (1..=2).contains(&s.lanes_fwd) && (1..=2).contains(&s.lanes_bwd));
+            let mut out: Vec<(LaneId, f32, f32)> = near.into_iter().map(|(l, s, _)| (l, s, 0.0)).collect();
+            if let (true, Some(n), Some(lanes)) = (two_way, near, net.segment_lanes.get(&seg)) {
+                // The near lane's own direction (it and the lanes beside it)...
+                let mut same = vec![n.0];
+                for step in [true, false] {
+                    let mut cur = n.0;
+                    while let Some(x) = if step { net.lanes[cur as usize].left } else { net.lanes[cur as usize].right } {
+                        if same.contains(&x) {
+                            break;
+                        }
+                        same.push(x);
+                        cur = x;
+                    }
+                }
+                // ...and the nearest lane the other way, across the street.
+                let far = lanes.iter().filter(|l| !same.contains(l) && net.lanes[**l as usize].permitted).map(|&l| (l, net.lanes[l as usize].project(p))).min_by(|a, b| a.1 .1.total_cmp(&b.1 .1));
+                if let Some((l, (s, _))) = far {
+                    out.push((l, s, CROSS_STREET_COST * same.len() as f32));
+                }
+            }
+            out
+        };
+        let starts = sides(fseg, fpt);
+        let goals = sides(to_seg, to_pt);
+        if starts.len() < 2 && goals.len() < 2 {
+            return None;
+        }
+        let mut best: Option<(f32, (Vec<LaneId>, f32, f32))> = None;
+        for &(start, s0, c0) in &starts {
+            for &(goal, s1, c1) in &goals {
+                let Some(r) = net.route_lanes(start, s0, goal, s1) else { continue };
+                let last = net.lanes[*r.0.last().expect("a route has lanes") as usize].length;
+                let metres = net.route_length(&r.0, s0) - (last - s1).max(0.0) + c0 + c1;
+                if best.as_ref().is_none_or(|(m, _)| metres < *m) {
+                    best = Some((metres, r));
+                }
+            }
+        }
+        best.map(|(_, r)| r)
     }
 
     /// [parking] A route from a point beside a street: from the nearest

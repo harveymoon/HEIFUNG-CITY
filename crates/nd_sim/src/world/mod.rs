@@ -266,6 +266,8 @@ pub mod metro_edit;
 #[cfg(test)]
 mod car_tests;
 #[cfg(test)]
+mod r22_traffic_tests;
+#[cfg(test)]
 mod elevation_tests;
 #[cfg(test)]
 mod tools_tests;

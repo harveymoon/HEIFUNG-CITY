@@ -390,6 +390,9 @@ pub struct Commute {
     /// crawling through the jam to and from the dealer (the vehicle
     /// build-up past ~10k people).
     pub wheels_day: u64,
+    /// [r22-traffic] (CL16) The home and job (`World::wheels_key`) the
+    /// last decision to own a car or not was made for; 0: none yet.
+    pub wheels_key: u64,
 }
 
 impl Commute {

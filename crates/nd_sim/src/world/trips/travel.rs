@@ -483,7 +483,16 @@ impl World {
             // longer walks back past home to fetch the car.
             let from_home = c.home.and_then(|h| self.building_entrance(h)).is_some_and(|h| h.distance(q.from) < 60.0);
             let reach = if from_home { crate::world::cars::CAR_WALK_REACH } else { crate::world::cars::CAR_REACH };
-            if let Some((car, at)) = self.car_ready_within(id, q.from, reach) {
+            // [r22-traffic] (CL15) Only a car on a road that joins the
+            // destination's: on Harvey's island city 80-90 trips a day walked
+            // to a car on another island, found no way to drive and set off
+            // again some other way (233 min door to door).
+            let ready = self.car_ready_within(id, q.from, reach).filter(|(car, _)| {
+                let from = self.vehicles.cars.get(*car).and_then(|v| v.spot()).and_then(|s| self.spot_exit(s));
+                let to = self.building_lot(q.target).and_then(|l| l.car_segment);
+                matches!((from, to), (Some((a, _)), Some(b)) if self.may_drive_between(a, b))
+            });
+            if let Some((car, at)) = ready {
                 // [r18-parking] Or its car park on the plot behind.
                 let own_space = self.own_space_at(q.target).is_some();
                 let fee = if own_space {
@@ -492,7 +501,9 @@ impl World {
                     self.buildings.values().filter(|b| b.is_parking() && b.parking_free() > 0).filter_map(|b| self.lots.get(b.lot).map(|l| (l.center.distance(q.to), b.parking_price))).filter(|(d, _)| *d < 180.0).map(|(_, p)| p).fold(f32::INFINITY, f32::min)
                 };
                 let fee = if fee.is_finite() { fee * 0.5 } else { 0.0 };
-                let search = if own_space { 0.0 } else { 2.0 + c.commute.parking_pain * 10.0 };
+                // [r22-traffic] (CL14) What parking has cost drivers there
+                // lately (the hunt and the walk back), with their own memory.
+                let search = if own_space { 0.0 } else { self.expected_parking(q.to, 2.0 + c.commute.parking_pain * 10.0) };
                 // [r18-motion] Ridden to, when far and they have a bike.
                 let to_car = at.distance(q.from);
                 let to_car = if c.owns_bike && to_car > crate::world::cars::RIDE_TO_CAR_OVER { to_car * 1.2 / bike + 1.0 } else { to_car / walk };
@@ -501,7 +512,10 @@ impl World {
                 // city a 285 m drive took 100 minutes against the 14
                 // reckoned, so short hops went by car and took 212 minutes
                 // door to door where walking takes 64.
-                let minutes = to_car + dist * 1.3 / (9.0 * secs) + 3.0 + search + self.vehicles.stats.drive_overhead;
+                // [r22-traffic] (CL14) Not one town-wide figure any more: the
+                // overhead drives have had at this hour, scaled by the jams
+                // between here and there now (`expected_drive_overhead`).
+                let minutes = to_car + dist * 1.3 / (9.0 * secs) + 3.0 + search + self.expected_drive_overhead(q.from, q.to);
                 // [taxis] With a cab to be had, fewer drunks risk the wheel.
                 let bravado = if !drunk_drive {
                     0.0
@@ -520,7 +534,7 @@ impl World {
         // jams and the walk from wherever they park are the same.
         if q.allow_car && dist >= self.config.drive_threshold * 0.5 {
             if let Some((driver, dest)) = self.lift_on_offer(id, q) {
-                let minutes = dist * 1.3 / (9.0 * secs) + 3.0 + self.vehicles.stats.drive_overhead + dest.distance(q.to) / walk;
+                let minutes = dist * 1.3 / (9.0 * secs) + 3.0 + self.expected_drive_overhead(q.from, q.to) + dest.distance(q.to) / walk;
                 push(TripMode::Car, minutes, 0.0, -6.0 - 6.0 * sociable, ModePlan::Lift { driver });
             }
         }

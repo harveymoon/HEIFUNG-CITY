@@ -922,6 +922,15 @@ pub struct CarStats {
     /// Drives that went into `drive_overhead` (to 500; a plain mean until
     /// then, so the first few do not set it alone).
     pub drive_overhead_n: u32,
+    /// [r22-traffic] (CL14) `drive_overhead` by the hour of the day the
+    /// drive set off, and the drives behind each (to 200): rush hour as
+    /// the town's drivers know it from experience.
+    pub overhead_by_hour: [f32; 24],
+    pub overhead_by_hour_n: [u16; 24],
+    /// [r22-traffic] (CL14) Minutes lost parking at the end of a drive (the
+    /// hunt for a space and the walk from it to the door), a running
+    /// average by the destination's 200 m cell (`JamGrid::cell`).
+    pub parking_by_cell: std::collections::BTreeMap<(i32, i32), f32>,
     /// Private cars created and destroyed since the city began.
     pub created_total: u32,
     pub destroyed_total: u32,
@@ -992,6 +1001,10 @@ pub struct Vehicles {
     /// (highway entries; far road ends), for the (tick, roads version, lots
     /// version, zones) they were found for: the same for every car bought
     /// in one tick.
+    /// [r22-traffic] (CL14) The vehicles on the roads now, cell by cell
+    /// (rebuilt at the start of every tick from the traffic).
+    #[serde(skip)]
+    pub jam: JamGrid,
     #[serde(skip)]
     pub edge_ends: Option<((u64, u64, u64, usize), Vec<(crate::roads::NodeId, crate::roads::SegmentId)>, Vec<(crate::roads::NodeId, crate::roads::SegmentId)>)>,
 }
@@ -1147,5 +1160,43 @@ mod tests {
         let m2 = VehicleModel { tuned: true, livery: Livery::Pizza, ..Default::default() };
         let back: VehicleModel = ron::from_str(&ron::to_string(&m2).unwrap()).unwrap();
         assert_eq!(back, m2);
+    }
+}
+
+/// [r22-traffic] (CL14) How full the roads are right now: per 200 m cell,
+/// the vehicles on the lanes there and how many of them are crawling or
+/// standing in traffic (not parked at the kerb, unloading or at a stop),
+/// and what the average vehicle sees around it. What a driver deciding
+/// whether to take the car reads of the roads ahead.
+#[derive(Clone, Debug, Default)]
+pub struct JamGrid {
+    pub cells: std::collections::HashMap<(i32, i32), (u16, u16)>,
+    /// Slow vehicles in the cell of the average vehicle on the road.
+    pub town_slow: f32,
+}
+
+impl JamGrid {
+    pub const CELL: f32 = 200.0;
+
+    pub fn cell(p: glam::Vec2) -> (i32, i32) {
+        ((p.x / Self::CELL).floor() as i32, (p.y / Self::CELL).floor() as i32)
+    }
+
+    /// Slow vehicles per cell along the straight line from `a` to `b`
+    /// (sampled every half cell), against what the average vehicle on the
+    /// road has around it: 1 on a typical route, near 0 through empty
+    /// streets, above 1 through the jams (at most 3). 1 with no traffic.
+    pub fn route_factor(&self, a: glam::Vec2, b: glam::Vec2) -> f32 {
+        if self.cells.is_empty() {
+            return 1.0;
+        }
+        let n = ((a.distance(b) / (Self::CELL * 0.5)).ceil() as usize).clamp(1, 60);
+        let mut slow = 0.0;
+        for k in 0..=n {
+            let p = a.lerp(b, k as f32 / n as f32);
+            slow += self.cells.get(&Self::cell(p)).map_or(0, |c| c.1) as f32;
+        }
+        let route = slow / (n + 1) as f32;
+        ((1.0 + route) / (1.0 + self.town_slow)).clamp(0.0, 3.0)
     }
 }

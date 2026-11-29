@@ -127,7 +127,14 @@ impl World {
         c.commute.search_since = 0;
         c.commute.fee = 0.0;
         c.commute.toll = 0.0;
-        c.commute.drive_since = 0;
+        // [r22-traffic] (CL15) A drive begun from the car at the door was
+        // already under way (`start_drive` ran first): its start was wiped
+        // here, so its time was never measured (the whole trip counted as
+        // the drive, the walk from the car included) and the town's drive
+        // overhead learned only from drives fetched from a car further off.
+        if !matches!(c.activity, Activity::Driving { .. }) {
+            c.commute.drive_since = 0;
+        }
         c.commute.drive_minutes = 0.0;
         c.commute.walk_after = 0.0;
         c.commute.rage = 0.0;
@@ -162,6 +169,7 @@ impl World {
         let Some(c) = self.citizens.get_mut(id) else { return };
         let Some(mode) = c.commute.mode.take() else { return };
         let mut overhead: Option<f32> = None;
+        let started = c.commute.started;
         let minutes = tick.saturating_sub(c.commute.started) as f32;
         let d = c.commute.distance;
         let frail = matches!(c.stage(), crate::citizens::LifeStage::Child | crate::citizens::LifeStage::Retiree);
@@ -212,6 +220,7 @@ impl World {
             st.drive_overhead_n = (st.drive_overhead_n + 1).min(500);
             let k = (1.0 / st.drive_overhead_n as f32).max(DRIVE_OVERHEAD_RATE);
             st.drive_overhead += (x - st.drive_overhead) * k;
+            self.learn_drive_hour(started, x);
         }
         // [economy] A long walk: a bike would have helped (bike shops).
         if mode == TripMode::Walk && minutes >= 25.0 {

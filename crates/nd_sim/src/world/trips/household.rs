@@ -720,6 +720,32 @@ impl World {
             }
             return;
         }
+        // [r22-traffic] (CL16) Moved home or changed jobs: whether a car is
+        // worth owning from here (`car_need`), decided once for this home
+        // and job: kept, sold, or bought.
+        let key = self.wheels_key(m);
+        let old_key = self.citizens[m].commute.wheels_key;
+        let need = self.car_need(m);
+        if key != old_key {
+            self.citizens[m].commute.wheels_key = key;
+            // A save from before: the car people have is the one they chose.
+            if old_key != 0 && key != 0 && !settled {
+                let keep = crate::pedestrians::hash01(self.citizens[m].seed, key, 0xC4_16) < need;
+                if has_car && !keep {
+                    if self.sell_car(m, "New home, new job: round here I don't need a car. Sold it.", f32::MAX).is_some() {
+                        self.citizens[m].commute.wheels_day = today + 1;
+                    }
+                    return;
+                }
+                let money = self.households[hid].money;
+                let afford = (class != Tier::Low && money > 400.0) || (class == Tier::Low && money > 150.0);
+                if !has_car && keep && afford {
+                    let price = wants.price().min(if class == Tier::Low { 150.0 } else { 300.0 });
+                    self.vehicles.buys_due.push_back(crate::vehicle::CarBuy { citizen: m, household: hid, model: wants, price, day: today, trade_up: false, fed_up: None, sell_bike: false });
+                    return;
+                }
+            }
+        }
         // A car: when buses and trains keep failing, or the walks and rides
         // are too long, and it can be afforded; now and then regardless.
         if !has_car && !settled {
@@ -729,6 +755,9 @@ impl World {
             let chance = if fed_up { 0.4 } else if class != Tier::Low { 0.04 } else { 0.02 };
             // [r18-parking] Fewer in a car-light neighbourhood.
             let chance = chance * (1.0 - 0.85 * light) as f64;
+            // [r22-traffic] (CL16) And by how much a car is worth from this
+            // home to this job (the draw is made either way: same dice).
+            let chance = chance * (0.5 + need) as f64;
             if afford && self.rng.random_bool(chance) {
                 let price = wants.price().min(if class == Tier::Low { 150.0 } else { 300.0 });
                 // [r19-midnight] Bought a few minutes on (`car_buys_due`).
