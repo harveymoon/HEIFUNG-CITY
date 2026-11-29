@@ -173,3 +173,24 @@ fn capsule_menus() {
         assert!(!Style::CAPSULE.contains(&w.style), "{:?} {:?} menu has {:?}", w.land_use, w.tier, w.style);
     }
 }
+
+/// [r21-detail] A shop in a capsule building wears its name in lit letters
+/// (a collar sign bent round a drum or the lobby's canopy ring): the same
+/// building as a shop has many more glow triangles than as homes.
+#[test]
+fn capsule_shops_wear_their_names() {
+    let rules = BuildingRules::default();
+    let pal = Palette::default();
+    let lots = test_lots(LandUse::Commercial);
+    let mut missing = Vec::new();
+    for style in [Style::DomeHouse, Style::CapsuleTower, Style::SaucerStack, Style::DomeHall, Style::DomeCampus] {
+        let found = lots.iter().take(4).enumerate().any(|(i, lot)| {
+            let glow = |lu| generate_styled_extras(lot, lu, 6, Tier::Mid, 0.3, 40 + i as u64, style, &rules, &pal, &capsule(true)).get(Surface::Glow).indices.len() / 3;
+            glow(LandUse::Commercial) > glow(LandUse::Residential) + 60
+        });
+        if !found {
+            missing.push(format!("{style:?}"));
+        }
+    }
+    assert!(missing.is_empty(), "no lettered sign on: {}", missing.join(", "));
+}

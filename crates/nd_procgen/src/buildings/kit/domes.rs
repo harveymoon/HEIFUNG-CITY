@@ -331,10 +331,21 @@ pub fn porthole_on(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, at: Vec3, n: V
     let centre = move |x: f32| at + t1 * x + n * (PANE_OFF - x * x / (2.0 * bend.0.max(0.5)));
     let fan = move |m: &mut crate::mesh::MeshData, col: [f32; 4]| {
         let k = pane.len();
+        let first = m.positions.len();
+        // One texture projection for the whole pane (each triangle took
+        // its own, and the glass's pattern broke at the seams).
+        let fix = |m: &mut crate::mesh::MeshData| {
+            for v in first..m.positions.len() {
+                let q = Vec3::from(m.positions[v]);
+                m.uvs[v] = [q.dot(t1), q.dot(t2)];
+                m.tangents[v] = [t1.x, t1.y, t1.z, 1.0];
+            }
+        };
         if half < 0.01 {
             for i in 0..k {
                 m.tri_facing(centre(0.0), pane[i], pane[(i + 1) % k], n, col);
             }
+            fix(m);
             return;
         }
         // A slot: a fan in each round end, the straight middle between.
@@ -345,6 +356,7 @@ pub fn porthole_on(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, at: Vec3, n: V
         }
         m.quad_facing([c1, pane[4], pane[5], c2], n, col);
         m.quad_facing([c2, pane[9], pane[0], c1], n, col);
+        fix(m);
     };
     if coin(rng, lit) {
         let col = mul(pick(rng, &c.style.window_colors), rng.random_range(0.6..1.0));

@@ -1006,6 +1006,11 @@ pub fn dome_campus(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     drum_stripe(g, f, Matte, p, r, h - 0.42, 0.3, pt.accent);
+    // [r21-detail] The campus's name round the top stripe, over its door.
+    if trades(c) {
+        let a = skip_door.map(|d| d.0).unwrap_or(-FRAC_PI_2);
+        collar_sign(g, c, p, r + 0.05, h - 0.27, a, 0.24, mix(pt.accent, [1.0, 1.0, 1.0], 0.5));
+    }
     night_ring(g, f, p, r, h - 0.54, 0.08, mul(pt.accent, 1.2));
     let crown = h + roof;
     radar_ball(g, c, p, crown - 0.25, (r * 0.17).clamp(1.3, 3.0), WHITES[1], RIM);
