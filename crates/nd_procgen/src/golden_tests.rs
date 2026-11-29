@@ -635,6 +635,72 @@ fn misc(out: &Out) {
     }
 }
 
+/// [rf-procgen] Generators the first sets leave out: near vehicles and
+/// people, logos and ads, forest density, depot yards.
+fn extra(out: &Out) {
+    let pal = Palette::default();
+    let mut models = crate::vehicles::catalogue();
+    for c in 0..12u8 {
+        models.push(nd_sim::vehicle::VehicleModel { body: nd_sim::vehicle::BodyType::ALL[c as usize % nd_sim::vehicle::BodyType::ALL.len()], livery: nd_sim::vehicle::Livery::Corp(c, c * 11), paint: c % 5, ..Default::default() });
+    }
+    for (i, m) in models.iter().enumerate() {
+        if i >= crate::vehicles::catalogue().len() {
+            let v = crate::vehicles::vehicle_mesh(m);
+            out.mesh(format!("corp vehicle {i} body"), &v.body);
+            out.mesh(format!("corp vehicle {i} lights"), &v.lights);
+        }
+        for d in 1..=crate::vehicles::NearDetail::MAX {
+            if let Some(v) = crate::vehicles::vehicle_mesh_near(m, &pal, crate::vehicles::NearDetail(d)) {
+                out.mesh(format!("near vehicle {i} {d} body"), &v.body);
+                out.mesh(format!("near vehicle {i} {d} lights"), &v.lights);
+                out.mesh(format!("near vehicle {i} {d} fx"), &v.fx);
+            }
+        }
+    }
+    use crate::people_near::{near_person_mesh, Carry, NearExtras, NearKey};
+    for style in 0..7u8 {
+        for outfit in 0..7u8 {
+            for hair in [0u8, 3, 6, 7, 9, 13] {
+                let base = crate::people::PersonKey { style, outfit, build: hair % 3, child: (style + outfit) % 5 == 0, skin: (style * 3 + outfit) % 8, hair, fav: [outfit, style + 2], wear: hair % 3, ride: outfit == 2, tourist: style == 3, sit: 0 };
+                let carry = [Carry::None, Carry::ShoulderBag, Carry::Backpack, Carry::Tote, Carry::Briefcase][(style as usize + hair as usize) % 5];
+                let extras = NearExtras { carry, umbrella: hair == 9, hood_up: hair == 13, old: style == 1 };
+                out.mesh(format!("near person {style} {outfit} {hair}"), &near_person_mesh(&NearKey { base, extras }));
+            }
+        }
+    }
+    use nd_sim::corp::LogoShape;
+    for colour in 0..16u8 {
+        for (k, shape) in [LogoShape::Circle, LogoShape::Ring, LogoShape::Hexagon, LogoShape::Diamond, LogoShape::Triangle, LogoShape::Square, LogoShape::Chevron, LogoShape::Shield].into_iter().enumerate() {
+            let m = crate::logo::Mark::corp(colour, shape, (b'A' + (colour * 3 + k as u8) % 26) as char);
+            out.debug(format!("logo {colour} {k}"), &(&m, crate::logo::tessellate(&m)));
+            let mut mesh = MeshData::default();
+            crate::logo::sign_line(&mut mesh, glam::Vec3::new(1.0, 2.0, 3.0), glam::Vec3::X, glam::Vec3::Z, 4.0, 0.8, Some(&m), "NEON NOODLE BAR", &crate::logo::Paint::lit(&m, 2.0), crate::logo::Ink::Brand);
+            out.mesh(format!("logo sign {colour} {k}"), &mesh);
+        }
+    }
+    for seed in 0..6u64 {
+        let ads = crate::ads::fallback_ads(seed);
+        out.debug(format!("ads frames {seed}"), &crate::ads::frames(&ads, 6.0, 3.0));
+        let mut mesh = MeshData::default();
+        let n = crate::ads::draw_screen(&mut mesh, glam::Vec3::ZERO, glam::Vec3::X, glam::Vec3::Z, 6.0, 3.0, &ads, seed % 2 == 0, seed as u8);
+        out.mesh(format!("ads screen {seed} {n}"), &mesh);
+    }
+    for flora in [crate::climate::Flora::Dry, crate::climate::Flora::Leafy, crate::climate::Flora::Palms, crate::climate::Flora::Conifers, crate::climate::Flora::Moss] {
+        let f = crate::terrain::forest::ForestField::new(11, flora);
+        let mut v = Vec::new();
+        for i in 0..40 {
+            for j in 0..40 {
+                let site = crate::terrain::forest::Site { height: i as f32 * 4.0, water: j as f32 * 3.0 - 10.0, slope: (i * j) as f32 / 1600.0, relief: j as f32 - 20.0 };
+                v.push(f.density(Vec2::new(i as f32 * 37.0, j as f32 * 29.0), &site).to_bits());
+            }
+        }
+        out.debug(format!("forest density {flora:?}"), &v);
+    }
+    let (w, _, _) = crate::citygen::generate_world(crate::citygen::CityPreset::PerfectCity, 1);
+    let ids: Vec<_> = w.buildings.keys().collect();
+    par(&ids, |&id| out.debug(format!("yard {id:?}"), &(crate::yard_room(&w, id), crate::yard_parks(&w, id))));
+}
+
 #[test]
 #[ignore]
 fn golden_hashes() {
@@ -649,6 +715,10 @@ fn golden_hashes() {
     if only.is_empty() || only.contains('m') {
         misc(&out);
         eprintln!("misc {:.1}s", t0.elapsed().as_secs_f32());
+    }
+    if only.is_empty() || only.contains('x') {
+        extra(&out);
+        eprintln!("extra {:.1}s", t0.elapsed().as_secs_f32());
     }
     if only.is_empty() || only.contains('w') {
         let w = scene();
