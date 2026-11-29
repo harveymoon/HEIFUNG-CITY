@@ -658,16 +658,6 @@ impl MeshData {
         }
     }
 
-    /// A flat sign or awning seen from both sides: two decals back to back,
-    /// `gap` either side of `center` along `facing`, the back one turned
-    /// round (its `along` reversed) so both read the right way, each in its
-    /// own colour.
-    #[allow(clippy::too_many_arguments)]
-    pub fn decal2(&mut self, center: Vec3, along: Vec3, up: Vec3, w: f32, h: f32, facing: Vec3, gap: f32, colors: [[f32; 4]; 2]) {
-        self.decal(center + facing * gap, along, up, w, h, facing, colors[0]);
-        self.decal(center - facing * gap, -along, up, w, h, -facing, colors[1]);
-    }
-
     /// Copy `src` in turned by `yaw` about the vertical (its +x along
     /// `(cos yaw, sin yaw)` in world x, z) and moved to `at`: a boat at its
     /// mooring, a part built once and stamped many times.

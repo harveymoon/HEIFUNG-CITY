@@ -312,10 +312,6 @@ pub fn default_palette() -> &'static Palette {
 }
 
 impl Palette {
-    pub fn zone_color(&self, land_use: nd_sim::LandUse) -> [f32; 3] {
-        self.zone_colors[land_use.index()]
-    }
-
     /// Refill any list a palette file left empty, so `pick` and the
     /// accessors always have something to choose from. Call after loading.
     pub fn validate(&mut self) {
@@ -394,9 +390,6 @@ impl Palette {
     /// Metro line `i`'s colour (wrapping).
     pub fn metro_line(&self, i: u8) -> [f32; 3] {
         at(&self.metro_lines, i as usize)
-    }
-    pub fn container_mark(&self, i: usize) -> [f32; 3] {
-        at(&self.container_marks, i)
     }
 }
 
