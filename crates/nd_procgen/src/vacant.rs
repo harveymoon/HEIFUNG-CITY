@@ -13,7 +13,7 @@
 //! rectangle without spilling onto the street.
 
 use crate::buildings::kit::{fence_run, hedge_run};
-use crate::buildings::parts::{bench_world, bin_world, distance_to_boundary, graffiti_world, mix, mul, ngon, offset_poly, pick, random_in_poly, rgba, rock_world, scrub_world, CHARCOAL, DARK};
+use crate::buildings::parts::{bench_world, bin_world, distance_to_boundary, graffiti_world, mix, mul, ragged_blob, offset_poly, pick, random_in_poly, rgba, rock_world, scrub_world, CHARCOAL, DARK};
 use crate::palette::Palette;
 use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
@@ -198,7 +198,8 @@ fn patch(g: &mut Geometry, site: &Site, s: crate::surface::Surface, p: Vec2, r: 
     if r < 0.4 {
         return;
     }
-    g.part(s).ground_polygon(&ngon(p.x, p.y, r, 7, rng.random_range(0.0..TAU)), y, rgba(col));
+    // [r22-photo] Ragged, not a heptagon (same draw).
+    g.part(s).ground_polygon(&ragged_blob(p.x, p.y, r, rng.random_range(0.0..TAU)), y, rgba(col));
 }
 
 /// Estate agent's board on a post, facing the road just inside the frontage.

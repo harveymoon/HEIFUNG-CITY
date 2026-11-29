@@ -177,7 +177,16 @@ fn ground_spots(world: &World, cell: f32, n: usize) -> Vec<GroundSpot> {
         let p = Vec2::new(x, z);
         let v = detail.get([x as f64 * 0.02, z as f64 * 0.02]) as f32 * 0.5 + 0.5;
         let d = land.water_distance(p);
-        let hot = land.hot_spots.iter().find(|s| s.pos.distance(p) < s.radius).map(|s| (1.0 - s.pos.distance(p) / s.radius) * 0.7);
+        // [r22-photo] A lobed, patchy crust, not a soft yellow disc: the
+        // straight radial fade to 0.7 of the pale sulphur read as a lamp's
+        // pool glowing through the haze by day.
+        let hot = land.hot_spots.iter().find(|s| s.pos.distance(p) < s.radius).and_then(|s| {
+            let q = p - s.pos;
+            let a = q.y.atan2(q.x);
+            let lobe = 0.78 + 0.16 * (3.0 * a + s.pos.x * 0.37).sin() + 0.08 * (5.0 * a + s.pos.y * 0.21).sin();
+            let t = smoothstep(0.0, 0.8, 1.0 - q.length() / (s.radius * lobe));
+            (t > 0.0).then_some(t * (0.25 + 0.35 * v))
+        });
         GroundSpot { v, d, hot }
     })
 }

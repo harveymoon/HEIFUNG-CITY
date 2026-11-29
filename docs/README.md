@@ -20,6 +20,7 @@ Where to look. One line each; newest facts win over older notes.
   - `playtest/photo_report_2026-11-24.md` (round 16, 14 findings for round 17; the tour PDF and the beautiful shots are in `O:/projects/Heifung_District/shots/r16-photographer/`).
   - `playtest/photo_report_2026-11-27.md` (round 19, the close-up realism pass: stairs, textures, parks; P1-P13 fixed, PH1-PH7 filed; before/after pairs and the tour PDF in `Q:/BUILD_CACHE/Heifung_District/shots/r19-photo/`).
   - `playtest/photo_report_2026-11-28.md` (round 20, the detail pass: windows set into the wall, copings, gutters, base courses, lamps, crowns; D1-D7 fixed, PD1-PD14 filed; GPU frame time method and the LOD/meshlet notes; pairs and the tour PDF in `Q:/BUILD_CACHE/Heifung_District/shots/r20-photo/`).
+  - `playtest/photo_report_2026-11-29.md` (round 22, a cleanup round: ground grading worst (ramp embankments, hillside pads, PH22-1..8 filed); capsule slot portholes, heptagon patches and hot spots fixed; tour PDF in `Q:/BUILD_CACHE/Heifung_District/shots/r22-photo/tour.pdf`).
 - `playtest/leftovers_sweep_<date>.md`: the cleanup round's sweep of agents' LEFT notes and the shallow-systems audit (CLOSED / FIXED / FILE / DROP per note). Round 16's sweep is the "Round 16 sweep" section of `todo.md` itself.
 - `playtest/trip_review_2026-11-21.md`: the trip review (following people and bikes; its open items are in `todo.md`).
 - `playtest/flags_2026-10-15.md`: Harvey's flags K1-K52, still referenced by the open "J. Flags" section of `todo.md`.

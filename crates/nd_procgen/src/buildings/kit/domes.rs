@@ -342,13 +342,22 @@ pub fn porthole_on(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, at: Vec3, n: V
                 m.tri_facing(centre(0.0), rim_pts[i], rim_pts[(i + 1) % k], n, col);
             }
         } else {
-            let (c1, c2) = (centre(half), centre(-half));
+            let (c1, c2, c0) = (centre(half), centre(-half), centre(0.0));
             for i in 0..hh - 1 {
                 m.tri_facing(c1, rim_pts[i], rim_pts[i + 1], n, col);
                 m.tri_facing(c2, rim_pts[hh + i], rim_pts[hh + i + 1], n, col);
             }
-            m.quad_facing([c1, rim_pts[hh - 1], rim_pts[hh], c2], n, col);
-            m.quad_facing([c2, rim_pts[2 * hh - 1], rim_pts[0], c1], n, col);
+            // [r22-photo] The straight middle split at its centre line: one
+            // quad end to end ran a chord the slot's whole width under the
+            // drum's curve (a 3 m slot on a 6 m drum sags 19 cm, the pane
+            // stands 5 cm off), and the shell showed through the glass as a
+            // white wedge in every wide porthole.
+            let mid = |y: f32| at + t2 * y + n * (off - drop(0.0, y));
+            let (top, bot) = (mid(rad), mid(-rad));
+            m.quad_facing([c1, rim_pts[hh - 1], top, c0], n, col);
+            m.quad_facing([c0, top, rim_pts[hh], c2], n, col);
+            m.quad_facing([c2, rim_pts[2 * hh - 1], bot, c0], n, col);
+            m.quad_facing([c0, bot, rim_pts[0], c1], n, col);
         }
         for v in first..m.positions.len() {
             let q = Vec3::from(m.positions[v]);
