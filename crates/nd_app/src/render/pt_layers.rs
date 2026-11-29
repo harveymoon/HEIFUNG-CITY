@@ -440,11 +440,6 @@ pub fn plot_density(w: &World, lot: &nd_sim::Lot) -> Option<f32> {
     Some(((1.0 + d.max(0.0)).ln() / (1.0f32 + 200.0).ln()).clamp(0.0, 1.0))
 }
 
-/// Floor area over plot area, as 0..1 of a ratio of 8.
-pub fn floor_area_ratio(footprint: f32, floors: f32, plot: f32) -> f32 {
-    (footprint * floors.max(0.0) / plot.max(1.0) / 8.0).clamp(0.0, 1.0)
-}
-
 /// The Land density layer: every built plot outlined in its density's
 /// colour over everything (the ground wash would hide under the buildings),
 /// over a dimmed city (`focus::Focus::Density`); rebuilt every few seconds.
@@ -608,14 +603,6 @@ mod tests {
         sample(&mut t, vec![(1, Mover::Car, Vec3::new(3.0, 0.0, 0.0)), (2, Mover::Car, Vec3::new(300.0, 0.0, 0.0))]);
         let m = trail_mesh(&t);
         assert_eq!(m.count_vertices(), 4);
-    }
-
-    #[test]
-    fn floor_area_ratio_reads_built_density() {
-        assert_eq!(floor_area_ratio(100.0, 1.0, 400.0), 0.25 / 8.0);
-        assert_eq!(floor_area_ratio(400.0, 40.0, 400.0), 1.0);
-        assert_eq!(floor_area_ratio(0.0, 3.0, 400.0), 0.0);
-        assert!(floor_area_ratio(200.0, 10.0, 400.0) > floor_area_ratio(200.0, 2.0, 400.0));
     }
 }
 
