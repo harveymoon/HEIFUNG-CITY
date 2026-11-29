@@ -29,7 +29,7 @@ pub fn boat_json(w: &World, id: BoatId, f: f32) -> Option<Value> {
         "id": key_str(id), "name": b.name, "kind": b.kind.key(), "kind_label": b.kind.label(), "length_m": b.kind.size().0,
         "title": crate::boat_select::title(w, id), "doing": crate::boat_select::doing(w, id),
         "owner": { "household": key_str(b.owner), "name": crate::boat_select::owner_name(w, id), "members": w.households.get(b.owner).map_or(0, |h| h.members.len()) },
-        "kept": { "at": key_str(b.dock), "name": w.buildings.get(b.dock).map(|x| x.name.clone()), "mooring": match b.mooring { Mooring::Marina => "marina", Mooring::Home => "home_dock", Mooring::Station => "station" }, "berth": b.slot + 1, "text": crate::boat_select::home_berth(w, id) },
+        "kept": { "at": key_str(b.dock), "name": w.buildings.get(b.dock).map(|x| x.name.clone()), "mooring": match b.mooring { Mooring::Marina => "marina", Mooring::Home => "home_dock", Mooring::Station => "station", Mooring::Works => "works_barge" }, "berth": b.slot.saturating_add(1), "text": crate::boat_select::home_berth(w, id) },
         "at": [p.x.round(), p.y.round()], "speed_knots": (kn * 10.0).round() / 10.0, "heading_deg": deg.round(), "heading": point,
         "out": b.trip.is_some(), "trip": trip, "trips_total": b.trips,
         "emergency": b.kind.is_emergency(), "duty": duty_json(w, id),
@@ -67,21 +67,24 @@ pub(super) fn command(cmd: &Value, ctx: &mut super::ctx::Ctx) -> Result<Value, S
     let only_out = opt_bool(cmd, "out")?.unwrap_or(false);
     let limit = opt_u64(cmd, "limit")?.unwrap_or(500) as usize;
     let mut by_kind = serde_json::Map::new();
-    for k in nd_sim::boats::BoatKind::ALL.into_iter().chain(nd_sim::boats::BoatKind::EMERGENCY) {
+    for k in nd_sim::boats::BoatKind::ALL.into_iter().chain(nd_sim::boats::BoatKind::EMERGENCY).chain([nd_sim::boats::BoatKind::WorksBarge]) {
         by_kind.insert(k.key().to_string(), json!(w.boats.boats.values().filter(|b| b.kind == k).count()));
     }
     let homes = w.boats.boats.values().filter(|b| b.mooring == Mooring::Home).count();
     let stations = w.boats.boats.values().filter(|b| b.mooring == Mooring::Station).count();
+    let barges = w.boats.boats.values().filter(|b| b.mooring == Mooring::Works).count();
     let st = &w.services.stats;
     let rows: Vec<Value> = if list { w.boats.boats.keys().filter(|id| !only_out || w.boats.boats[*id].trip.is_some()).take(limit).filter_map(|id| boat_json(w, id, f)).collect() } else { Vec::new() };
     Ok(json!({
-        "boats": w.boats.boats.len(), "at_marinas": w.boats.boats.len() - homes - stations, "at_home_docks": homes, "at_stations": stations, "by_kind": by_kind,
+        "boats": w.boats.boats.len(), "at_marinas": w.boats.boats.len() - homes - stations - barges, "at_home_docks": homes, "at_stations": stations, "by_kind": by_kind,
         "emergency": {
             "boats": stations, "on_calls_now": w.boats.boats.values().filter(|b| b.duty.is_some()).count(), "calls_today": st.boat_calls_today, "fire_support_today": st.fireboat_support_today,
             "boat_fires_today": st.boat_fires_today, "boats_burned_total": st.boats_burned_total,
             "answered_today_by": nd_sim::services::Via::ALL.iter().map(|v| (v.key().to_string(), json!(st.by_via_today[*v as usize]))).collect::<serde_json::Map<_, _>>(),
             "answered_yesterday_by": nd_sim::services::Via::ALL.iter().map(|v| (v.key().to_string(), json!(st.by_via_yesterday[*v as usize]))).collect::<serde_json::Map<_, _>>(),
         },
+        // [r22-islands] works barges to sites no road reaches
+        "works_barges": { "out_now": barges, "runs_today": w.boats.barges.runs_today, "runs_yesterday": w.boats.barges.runs_yesterday, "runs_total": w.boats.barges.runs_total, "loads_today": w.boats.barges.loads_today, "loads_total": w.boats.barges.loads_total, "hire_today": w.boats.barges.hire_today.round(), "hire_total": w.boats.barges.hire_total.round() },
         "out_now": w.boats.out(), "most_out_today": w.boats.most_out_today, "trips_today": w.boats.trips_today, "trips_yesterday": w.boats.trips_yesterday,
         "chance_per_round_now": (w.boat_outing_chance() * 10000.0).round() / 10000.0, "places": w.boats.spots.iter().map(|s| json!({ "purpose": s.purpose.key(), "name": s.name, "at": [s.at.x.round(), s.at.y.round()] })).collect::<Vec<_>>(),
         "list": rows,

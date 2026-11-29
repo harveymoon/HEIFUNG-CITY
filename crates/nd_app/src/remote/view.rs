@@ -547,6 +547,9 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
             "crew": b.workers.len(), "crew_wanted": b.jobs, "planned_homes": homes, "planned_jobs": jobs,
             // [r19-flagsS] (FL15) no road to the door: carried up by hand
             "carried": w.carried_site(id).map(|k| json!({ "from_street": k.street, "metres": round(k.metres), "climb_m": round(k.climb_m), "pace": nd_sim::world::CARRY_PACE })),
+            // [r22-islands] no road at all: loads by works barge
+            "barge": w.site_barge_note(id),
+            "barge_phase": w.site_barge(id).and_then(|(_, b)| b.barge.as_ref()).map(|r| r.phase.key()),
             // [r14-builders] who was hired to build it
             "builder": c.contract.as_ref().map(|k| {
                 let (name, yard) = w.site_builder(id).unwrap_or_default();

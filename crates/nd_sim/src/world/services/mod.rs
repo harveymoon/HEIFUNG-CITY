@@ -185,6 +185,8 @@ impl World {
         self.recover_lost_units();
         // [r18-eboats] Emergency boats under way, crews ashore.
         self.step_station_boats();
+        // [r22-islands] Works barges to the sites no road reaches.
+        self.step_barges();
         // Lights and sirens pull up short of the kerb and the crew is out
         // while the car is still rolling to a stop: on scene within
         // `PULL_UP` metres of the stop (the last stretch of braking took a
@@ -341,6 +343,7 @@ impl World {
         self.repair_civic();
         // [r18-eboats] The emergency boats' upkeep.
         self.daily_station_boats();
+        self.daily_barges();
         let sites: Vec<(BuildingId, f32)> = self.buildings.iter().filter(|(_, b)| !b.is_civic_site()).filter_map(|(id, b)| b.service.map(|s| (id, s.kind.upkeep_per_day(s.tier)))).collect();
         let upkeep: f32 = sites.iter().map(|(_, x)| x).sum();
         for (id, x) in sites {

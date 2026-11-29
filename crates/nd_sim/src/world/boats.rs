@@ -229,7 +229,7 @@ impl World {
         for id in ids {
             let b = &self.boats.boats[id];
             // [r18-eboats] The emergency boats are kept by `sync_station_boats`.
-            if b.mooring == Mooring::Station {
+            if !b.mooring.is_private() {
                 continue;
             }
             let keep = match wanted.get(&(b.dock, b.slot)) {
@@ -255,7 +255,7 @@ impl World {
                     let seed = crate::hash::mix2(crate::hash::mix2(bkey(dock), slot as u64), hkey(owner));
                     let kind = kind.unwrap_or_else(|| kind_for_berth(seed, berth.yacht));
                     let name = boat_name(seed, kind);
-                    self.boats.boats.insert(Boat { kind, name, owner, dock, slot, mooring, jetty, berth: berth.pos, berth_yaw: berth.yaw, seed, trip: None, trips: 0, last_home: 0, port: None, duty: None });
+                    self.boats.boats.insert(Boat { kind, name, owner, dock, slot, mooring, jetty, berth: berth.pos, berth_yaw: berth.yaw, seed, trip: None, trips: 0, last_home: 0, port: None, duty: None, barge: None });
                 }
             }
         }
@@ -293,7 +293,7 @@ impl World {
         let burning: Vec<BoatId> = self.services.active().filter_map(|i| i.afloat).collect();
         for (id, b) in self.boats.boats.iter_mut() {
             let kind = b.kind;
-            if b.mooring == Mooring::Station || (!burning.is_empty() && burning.contains(&id)) {
+            if !b.mooring.is_private() || (!burning.is_empty() && burning.contains(&id)) {
                 continue;
             }
             let Some(t) = b.trip.as_mut() else { continue };
@@ -405,7 +405,7 @@ impl World {
             .boats
             .iter()
             .filter(|(id, _)| !burning.contains(id))
-            .filter(|(_, b)| b.mooring != Mooring::Station && b.trip.is_none() && (b.last_home / 1440 != today || tick >= b.last_home + REST))
+            .filter(|(_, b)| b.mooring.is_private() && b.trip.is_none() && (b.last_home / 1440 != today || tick >= b.last_home + REST))
             .filter(|(_, b)| self.households.contains_key(b.owner))
             .filter(|(_, b)| (crate::hash::mix2(b.seed, tick) % 100_000) as f32 / 100_000.0 < chance)
             .map(|(id, _)| id)
@@ -428,7 +428,7 @@ impl World {
                     Some(port)
                 }
                 Mooring::Home => None,
-                Mooring::Station => continue,
+                Mooring::Station | Mooring::Works => continue,
             };
             let h = crate::hash::mix2(seed ^ 0x7219, tick);
             let Some(trip) = self.plan_boat_trip(id, port.as_ref(), h) else { continue };
@@ -503,7 +503,7 @@ impl World {
             let mid = path[path.len() / 2..].iter().fold(Vec2::ZERO, |a, p| a + *p) / (path.len() - path.len() / 2) as f32;
             let name = match b.mooring {
                 Mooring::Marina => self.buildings.get(b.dock).map_or("the marina".to_string(), |x| x.name.clone()),
-                Mooring::Home | Mooring::Station => "home".to_string(),
+                Mooring::Home | Mooring::Station | Mooring::Works => "home".to_string(),
             };
             to = match purpose {
                 Purpose::Fishing => format!("fishing grounds {} of {name}", compass_word(mid - centre)),

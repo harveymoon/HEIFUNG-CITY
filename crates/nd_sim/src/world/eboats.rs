@@ -323,6 +323,7 @@ impl World {
                 last_home: 0,
                 port,
                 duty: None,
+                barge: None,
             });
         }
     }
@@ -598,7 +599,7 @@ impl World {
 
     /// A way over the water pulled taut: from each corner straight on to
     /// the furthest point still in clear water.
-    fn taut(&self, pts: &[Vec2]) -> Vec<Vec2> {
+    pub(in crate::world) fn taut(&self, pts: &[Vec2]) -> Vec<Vec2> {
         if pts.len() < 3 {
             return pts.to_vec();
         }
