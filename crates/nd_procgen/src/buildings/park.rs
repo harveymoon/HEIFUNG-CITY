@@ -254,7 +254,7 @@ fn hooded_figure(g: &mut Geometry, w: Vec2, yaw: f32, rng: &mut impl Rng) {
 /// the way in.
 fn wild(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Vec2]) {
     let (f, pal) = (&c.frame, c.palette);
-    ground(g, f, Foliage, lawn, 0.03, mul(pal.foliage, 0.8));
+    ground_plain(g, f, Foliage, lawn, 0.03, mul(pal.foliage, 0.8));
     // Tussocks and flowers.
     let area = nd_sim::zoning::polygon_area(&park.lot).abs();
     let flowers = [[0.9, 0.85, 0.3], [0.8, 0.35, 0.6], [0.95, 0.95, 0.92], [0.55, 0.45, 0.9]];
@@ -323,7 +323,7 @@ fn nature(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Ve
     let area = nd_sim::zoning::polygon_area(&park.lot).abs();
     // ── the ground: meadow and trails, draped on the hillside ────────────
     let start: Vec<usize> = [Foliage, Dirt].iter().map(|s| g.part(*s).positions.len()).collect();
-    ground(g, f, Foliage, lawn, 0.0, lawn_colour(pal, 0.45, 0.66));
+    ground_plain(g, f, Foliage, lawn, 0.0, lawn_colour(pal, 0.45, 0.66));
     let trail = rgba(mul(pal.dirt, 0.85));
     for path in &park.layout.paths {
         if path.len() >= 2 {
@@ -528,9 +528,9 @@ fn park_ground(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, inner
         // [r19-photo] A lawn a little toward the soil and darker: the pure
         // foliage colour on the leaf texture read as bright plastic green
         // beside the city's grass ("parks felt weird").
-        Tier::Mid => ground(g, f, Foliage, lawn, 0.03, lawn_colour(pal, 0.3, 0.72)),
+        Tier::Mid => ground_plain(g, f, Foliage, lawn, 0.03, lawn_colour(pal, 0.3, 0.72)),
         Tier::High => {
-            ground(g, f, Foliage, lawn, 0.03, lawn_colour(pal, 0.2, 0.8));
+            ground_plain(g, f, Foliage, lawn, 0.03, lawn_colour(pal, 0.2, 0.8));
             // A paved forecourt just inside the gate (of the park's main lot).
             let front = c.front_face(inner);
             if front.len > 6.0 && layout.anchor {
@@ -1024,7 +1024,7 @@ fn feature(g: &mut Geometry, rng: &mut impl Rng, park: &Park, s: &ParkFeatureSlo
         ParkFeature::FlowerBed => flower_bed(g, rng, w, r, pal),
         ParkFeature::Statue => statue(g, park, w, r, yaw, pal),
         ParkFeature::DogRun => dog_run(g, w, r, yaw, pal),
-        ParkFeature::Lawn => g.part(Foliage).ground_polygon(&circle(w, r, 16, 0.0), 0.045, rgba(mul(pal.foliage, 1.15))),
+        ParkFeature::Lawn => g.part(Foliage).ground_polygon(&circle(w, r, 16, 0.0), 0.045, rgba(super::parts::lot_lawn(mul(pal.foliage, 1.15), w))),
         ParkFeature::CommunityCentre => community_centre(g, rng, park, w, r, yaw, pal),
         ParkFeature::Cafe => cafe(g, rng, park, w, r, yaw, pal),
         ParkFeature::Toilets => toilets(g, park, w, r, yaw, pal),

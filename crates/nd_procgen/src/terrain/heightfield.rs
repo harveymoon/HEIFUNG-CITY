@@ -221,6 +221,20 @@ pub(crate) struct LandColours {
     sulphur: [f32; 3],
 }
 
+/// [r20-scene] (PD11) The open ground and verges where the palette's
+/// ground is a grass green: a fifth of the way to grey and a little towards
+/// straw, as round 19 toned the parks' lawns (tropical and leafy palettes
+/// laid a saturated toy green between the lots: the new city's verges read
+/// sRGB ~70, 150, 50). Other grounds (earth, sand, snow) are left alone; the
+/// far ground uses the same colours.
+fn open_grass(c: [f32; 3]) -> [f32; 3] {
+    if !(c[1] > c[0] * 1.15 && c[1] > c[2] * 1.15) {
+        return c;
+    }
+    let lum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    mix(mix(c, [lum, lum, lum], 0.22), [lum * 1.22, lum * 1.08, lum * 0.62], 0.1)
+}
+
 impl LandColours {
     fn new(world: &World, palette: &Palette) -> Self {
         Self::for_climate(world.landscape.params.climate, palette)
@@ -230,7 +244,7 @@ impl LandColours {
     pub(crate) fn for_climate(climate: nd_sim::Climate, palette: &Palette) -> Self {
         let look = climate::look(climate);
         Self {
-            ground: palette.ground,
+            ground: open_grass(palette.ground),
             variation: palette.ground_variation,
             hills: palette.hills,
             sand: look.shore.unwrap_or_else(|| mix(palette.ground, [0.62, 0.56, 0.42], 0.6)),

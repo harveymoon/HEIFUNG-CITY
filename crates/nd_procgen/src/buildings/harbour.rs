@@ -451,6 +451,7 @@ pub fn pastel_terrace(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras)
     if back_room > 3.0 {
         let wall_v = row.v1 + back_room.min(10.0) - 0.3;
         ground(g, f, Paving, &clip_box(&c.poly, row.u0, row.u1, row.v1 + 0.05, wall_v), 0.04, mul(pal.paving, 0.8));
+        back_land(g, c, &row, n, hw, wall_v, area.v1);
         for i in 0..n {
             let p = Vec2::new(row.u0 + (i as f32 + 0.3) * hw, row.v1 + 1.6);
             if coin(rng, 0.4) {
@@ -461,6 +462,47 @@ pub fn pastel_terrace(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras)
     if water_behind(c) {
         small_pier(g, c, rng, e, Some(Vec2::new(row.c().x, row.v1 + 0.5)));
     }
+}
+
+/// [r20-scene] (PD2) The terrace's back land: a rendered yard wall 1.5 m
+/// high with a coping across the end of the paved yards (at `wall_v`), low
+/// walls between the houses' yards, and past the end wall, where the lot
+/// runs on (to `v_end`), worn grass with a beaten path down the middle and
+/// a bare patch by the gate. Was the lot's plain gravel floor, metres deep
+/// behind every terrace. All from the lot's seed by hash (the style's random
+/// stream is left as it was).
+fn back_land(g: &mut Geometry, c: &Ctx, row: &R, n: i32, hw: f32, wall_v: f32, v_end: f32) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let h = crate::hash::hash2(c.seed, 0xBAC4_1A2D);
+    let render = mul(mix(pal.plaster(h as usize % 4), [0.62, 0.6, 0.56], 0.4), 0.92 - 0.2 * c.wear);
+    let cope = mul(trim(c), 0.92);
+    let len = row.w() - 0.3;
+    let mid = Vec2::new(row.c().x, wall_v + 0.1);
+    if len > 2.0 && c.spans_lot(Vec2::new(row.u0 + 0.1, mid.y - 0.2), Vec2::new(row.u1 - 0.1, mid.y - 0.2)) && c.spans_lot(Vec2::new(row.u0 + 0.1, mid.y + 0.3), Vec2::new(row.u1 - 0.1, mid.y + 0.3)) {
+        f.bx(g, Plaster, mid.x, 0.75, mid.y, Vec3::new(len, 1.5, 0.22), render);
+        g.lod(Lod::Mid, |g| f.bx(g, Concrete, mid.x, 1.527, mid.y, Vec3::new(len + 0.06, 0.07, 0.32), cope));
+    }
+    // Low walls between the yards, a hand's breadth off the houses' backs.
+    for i in 1..n {
+        let u = row.u0 + i as f32 * hw;
+        let (v0, v1) = (row.v1 + 0.12, wall_v + 0.05);
+        if v1 - v0 > 1.0 && c.spans_lot(Vec2::new(u - 0.15, v0), Vec2::new(u - 0.15, v1)) && c.spans_lot(Vec2::new(u + 0.15, v0), Vec2::new(u + 0.15, v1)) {
+            f.bx(g, Plaster, u, 0.55, (v0 + v1) * 0.5, Vec3::new(0.16, 1.1, v1 - v0), mul(render, 0.96));
+            g.lod(Lod::Near, |g| f.bx(g, Concrete, u, 1.123, (v0 + v1) * 0.5, Vec3::new(0.22, 0.06, v1 - v0), cope));
+        }
+    }
+    // The land beyond the wall: worn grass, a beaten path to a gate gap.
+    let (b0, b1) = (wall_v + 0.25, v_end - 0.2);
+    if b1 - b0 < 2.0 {
+        return;
+    }
+    let grass = mix(pal.foliage, pal.foliage_dry, 0.35 + 0.3 * ((h >> 8) & 0xFF) as f32 / 255.0);
+    ground(g, f, Foliage, &clip_box(&c.poly, row.u0, row.u1, b0, b1), 0.036, grass);
+    let pu = row.u0 + row.w() * (0.3 + 0.4 * ((h >> 16) & 0xFF) as f32 / 255.0);
+    ground(g, f, Dirt, &clip_box(&c.poly, pu - 0.45, pu + 0.45, b0, b1), 0.042, mul(pal.dirt, 0.85));
+    let patch = Vec2::new(pu, b0 + 1.2);
+    ground(g, f, Dirt, &clip_box(&c.poly, patch.x - 1.4, patch.x + 1.4, b0, b0 + 2.0), 0.039, mul(mix(pal.dirt, pal.foliage_dry, 0.4), 0.9));
 }
 
 /// One boathouse: clapboard walls, its gable to the street and the water,

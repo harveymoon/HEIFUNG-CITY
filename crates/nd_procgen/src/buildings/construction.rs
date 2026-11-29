@@ -361,7 +361,7 @@ fn scaffolding(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], top
         let b = f.at2(face.at((face.len * 0.5).min(-face.len * 0.5 + lift * 2.5), d_out), top.min(lift * 2.5));
         g.part(Metal).tube(a, b, 0.04, 5, rgba(steel));
         if let Some(tarp) = net {
-            face.bx(g, f, Tarp, 0.0, (top + 0.25) * 0.5, d_out + 0.08, Vec3::new(face.len, top - 0.25, 0.02), tarp);
+            netting(g, c, &face, d_out + 0.08, 0.25, top - lift, step, tarp);
         }
     }
 }
@@ -394,7 +394,63 @@ fn siding(g: &mut Geometry, c: &Ctx, poly: &[Vec2], top: f32, steel: [f32; 3], o
             face.bx(g, f, Metal, 0.0, y, d - 0.1, Vec3::new(face.len, 0.08, 0.08), steel);
             y += 6.0;
         }
-        face.bx(g, f, Tarp, 0.0, (top + 0.25) * 0.5, d + 0.02, Vec3::new(face.len, top - 0.25, 0.02), net);
+        netting(g, c, &face, d + 0.02, 0.25, top, face.len / bays as f32, net);
+    }
+}
+
+/// [r20-scene] (PD4) Scaffold sheeting on one side, `d` out from `face`,
+/// from `y0` up to `y1`: hung in drops a bay wide (`bay`, about 2.2 m), each
+/// a shade of its own, every other one 2.5 cm further out and 6 cm wider so
+/// the drops overlap at a seam; each drop billows between its ties (its
+/// middle 5 cm proud of its edges, its rows bellying out between the tie
+/// rows every two lifts), and here and there a drop is torn or rolled up a
+/// row or two short of the top, showing the frame behind. The top lift is
+/// left open. Was one flat sheet of a single colour the height of the
+/// building (photographer's "flat single-colour sheets"). The picks are
+/// hashes of the site and the drop: no draws from the site's random stream.
+#[allow(clippy::too_many_arguments)]
+fn netting(g: &mut Geometry, c: &Ctx, face: &Face, d: f32, y0: f32, y1: f32, bay: f32, col: [f32; 3]) {
+    if y1 - y0 < 1.0 || face.len < 1.0 {
+        return;
+    }
+    let f = &c.frame;
+    let out = f.dir3(face.out);
+    let drops = (face.len / bay.max(1.0)).round().max(1.0) as i32;
+    let w = face.len / drops as f32;
+    // Rows between tie lines: two lifts high, at most eight up a side.
+    let rows = ((y1 - y0) / 4.0).ceil().clamp(1.0, 8.0) as i32;
+    let rh = (y1 - y0) / rows as f32;
+    let key = crate::hash::hash2(c.seed ^ 0x4E77, (face.mid().x * 8.0) as i64 as u64 ^ ((face.mid().y * 8.0) as i64 as u64).rotate_left(29));
+    let sheet = g.part(Tarp);
+    for k in 0..drops {
+        let h = crate::hash::hash2(key, k as u64);
+        let shade = if k % 2 == 0 { 1.0 } else { 0.88 } * (0.94 + 0.1 * ((h & 0xFF) as f32 / 255.0));
+        let colr = rgba(mul(col, shade));
+        let lip = if k % 2 == 1 { 0.025 } else { 0.0 };
+        let (t0, t1) = (-face.len * 0.5 + k as f32 * w - lip * 2.4, -face.len * 0.5 + (k + 1) as f32 * w + lip * 2.4);
+        let (t0, t1) = (t0.max(-face.len * 0.5), t1.min(face.len * 0.5));
+        let tm = (t0 + t1) * 0.5;
+        // One drop in seven torn or rolled up a row or two short.
+        let short = if (h >> 8) % 7 == 0 { 1 + ((h >> 12) % 2) as i32 } else { 0 };
+        let top_row = (rows - short).max(1);
+        let p = |t: f32, y: f32, bulge: f32| f.at2(face.at(t, d + lip + bulge), y);
+        for r in 0..top_row {
+            let (ya, yb) = (y0 + r as f32 * rh, y0 + (r + 1) as f32 * rh);
+            let ym = (ya + yb) * 0.5;
+            // Edges at the ties, the middle of the drop and of the row
+            // bellied out.
+            let (b_edge, b_mid) = (0.015, 0.05);
+            let grid = [
+                [p(t0, ya, 0.0), p(tm, ya, b_edge), p(t1, ya, 0.0)],
+                [p(t0, ym, b_edge), p(tm, ym, b_mid), p(t1, ym, b_edge)],
+                [p(t0, yb, 0.0), p(tm, yb, b_edge), p(t1, yb, 0.0)],
+            ];
+            for i in 0..2 {
+                for j in 0..2 {
+                    sheet.quad_facing([grid[i][j], grid[i][j + 1], grid[i + 1][j + 1], grid[i + 1][j]], out, colr);
+                }
+            }
+        }
     }
 }
 

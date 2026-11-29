@@ -264,6 +264,33 @@ pub fn camp(p: Vec2, along: Vec2, out: Vec2, tents: u8, sidewalk: bool, seed: u6
     g
 }
 
+/// [r20-scene] (PD6) One cross-section of an RV's shell at `u` along it:
+/// a rectangle `hw` half wide from `y0` to `y1`, its top corners rounded by
+/// `rt` and its bottom ones by `rb` (three points a corner).
+fn shell_ring(f: &Frame, u: f32, hw: f32, y0: f32, y1: f32, rt: f32, rb: f32) -> Vec<Vec3> {
+    let (rt, rb) = (rt.min((y1 - y0) * 0.45).min(hw * 0.9), rb.min((y1 - y0) * 0.3).min(hw * 0.9));
+    let corners = [(hw - rb, y0 + rb, rb, -0.5f32), (hw - rt, y1 - rt, rt, 0.0), (-hw + rt, y1 - rt, rt, 0.5), (-hw + rb, y0 + rb, rb, 1.0)];
+    let mut out = Vec::with_capacity(12);
+    for (cx, cy, r, a0) in corners {
+        for k in 0..3 {
+            let a = (a0 + k as f32 * 0.25) * std::f32::consts::PI;
+            out.push(f.v3(u, cx + a.cos() * r, cy + a.sin() * r));
+        }
+    }
+    out
+}
+
+/// [r20-scene] The world direction of the RV's side `s` (+1 its `out`).
+fn f3(f: &Frame, s: f32) -> Vec3 {
+    Vec3::new(f.out.x * s, 0.0, f.out.y * s)
+}
+
+/// [r20-scene] A quad flat on the RV's side plane `v` across, from `u0` to
+/// `u1` along and `y0` to `y1` up.
+fn side_quad(f: &Frame, v: f32, u0: f32, u1: f32, y0: f32, y1: f32) -> [Vec3; 4] {
+    [f.v3(u0, v, y0), f.v3(u1, v, y0), f.v3(u1, v, y1), f.v3(u0, v, y1)]
+}
+
 /// An RV (camper) or an old van someone lives in, parked at `p` facing
 /// `heading`: rust, a cracked windscreen covered in cardboard, curtains,
 /// a blue tarp over the roof and a chair on the pavement side.
@@ -284,24 +311,92 @@ pub fn rv_kept(p: Vec2, heading: f32, camper: bool, seed: u64, abandoned: bool, 
     let body = mix(pick(&mut rng, &pal.car_colors), [0.75, 0.72, 0.66], if camper { 0.75 } else { 0.35 });
     let body = if abandoned { mul(mix(body, [0.35, 0.3, 0.25], 0.4), 0.7) } else { body };
     let (len, w, h) = if camper { (7.0, 2.4, 2.9) } else { (5.2, 2.0, 2.2) };
-    // Body and cab.
+    // [r20-scene] (PD6) A rounded shell lofted from cross-sections (round
+    // roof edges, a rounded tail, a raked windscreen down to a short
+    // bonnet; on a camper the bunk over the cab), turned tyres with rims in
+    // dark wheel arches, bumpers and lamps: the near vehicles' treatment.
+    // It was built of grid-panel boxes. The draws from its stream are the
+    // same as before, in the same order, so every RV keeps its colours.
     let cab = if camper { 1.4 } else { 1.0 };
-    g.part(Panel).boxed(f.v3(-cab * 0.5, 0.0, 0.35 + (h - 0.35) * 0.5), Vec3::new(len - cab, h - 0.35, w), yaw, rgba(body));
-    g.part(Panel).boxed(f.v3(len * 0.5 - cab * 0.5, 0.0, 0.35 + (h * 0.62 - 0.35) * 0.5), Vec3::new(cab, h * 0.62 - 0.35, w * 0.98), yaw, rgba(mul(body, 0.95)));
+    let floor = 0.38;
+    let paint = rgba(body);
+    let fr = len * 0.5;
     if camper {
-        // The over-cab bunk.
-        g.part(Panel).boxed(f.v3(len * 0.5 - cab * 0.55, 0.0, h - 0.4), Vec3::new(cab * 1.1, 0.8, w * 0.98), yaw, rgba(mul(body, 1.05)));
+        // The living box, its front running on over the cab as the bunk.
+        let stations = [(-fr, 0.94, 0.9), (-fr + 0.18, 1.0, 1.0), (fr - cab - 0.2, 1.0, 1.0), (fr - cab + 0.02, 1.0, 1.0), (fr - 0.35, 0.98, 0.97), (fr - 0.05, 0.9, 0.9)];
+        let rings: Vec<Vec<Vec3>> = stations
+            .iter()
+            .map(|&(u, ws, hs)| {
+                let y0 = if u > fr - cab + 0.01 { h * 0.62 } else { floor };
+                shell_ring(&f, u, w * 0.5 * ws, y0, h * hs, 0.32, 0.12)
+            })
+            .collect();
+        g.part(Matte).strip(&rings, paint);
+        // The cab under the bunk: its roof tucked under, the windscreen
+        // raked down to the bonnet.
+        let cab_st = [(fr - cab - 0.02, 0.98, h * 0.62 + 0.02), (fr - 0.75, 0.98, h * 0.62 + 0.02), (fr - 0.2, 0.94, h * 0.4), (fr, 0.86, h * 0.33)];
+        let rings: Vec<Vec<Vec3>> = cab_st.iter().map(|&(u, ws, top)| shell_ring(&f, u, w * 0.5 * ws, floor, top, 0.16, 0.12)).collect();
+        g.part(Matte).strip(&rings, rgba(mul(body, 0.95)));
         // A stripe along the side.
-        g.part(Matte).boxed(f.v3(-cab * 0.5, 0.0, h * 0.55), Vec3::new(len - cab - 0.1, 0.18, w + 0.02), yaw, rgba(pick(&mut rng, &pal.awning_colors)));
+        let stripe = pick(&mut rng, &pal.awning_colors);
+        for s in [-1.0f32, 1.0] {
+            g.part(Matte).quad_facing(side_quad(&f, s * (w * 0.5 + 0.006), -fr + 0.25, fr - cab - 0.1, h * 0.55 - 0.09, h * 0.55 + 0.09), f3(&f, s), rgba(stripe));
+        }
+    } else {
+        // A van: one shell, high roof to a raked windscreen and a short nose.
+        let stations = [(-fr, 0.93, h * 0.94), (-fr + 0.15, 1.0, h), (fr - 1.05, 1.0, h), (fr - 0.55, 0.97, h * 0.66), (fr - 0.12, 0.92, h * 0.5), (fr, 0.86, h * 0.44)];
+        let rings: Vec<Vec<Vec3>> = stations.iter().map(|&(u, ws, top)| shell_ring(&f, u, w * 0.5 * ws, floor, top, 0.24, 0.1)).collect();
+        g.part(Matte).strip(&rings, paint);
     }
-    // Windscreen covered in cardboard, side windows with curtains.
-    let fwd = len * 0.5 + 0.01;
-    g.part(Wood).boxed(f.v3(fwd, 0.0, h * 0.5), Vec3::new(0.04, h * 0.25, w * 0.85), yaw, rgba(mul(pal.plywood, 0.9)));
+    // The windscreen, covered in cardboard: on the rake from the cab's roof
+    // line (`ua`, `ya`) down to the bonnet (`ub`, `yb`).
+    let (ua, ya, ub, yb) = if camper { (fr - 0.75, h * 0.62 + 0.02, fr - 0.2, h * 0.4) } else { (fr - 1.05, h, fr - 0.55, h * 0.66) };
+    let fwd = Vec3::new(f.along.x, 0.0, f.along.y);
+    let n_ws = (fwd * (ya - yb) + Vec3::Y * (ub - ua)).normalize_or(fwd);
+    let hw = if camper { w * 0.4 } else { w * 0.36 };
+    let on_rake = |t: f32, v: f32, k: f32| f.v3(ua + (ub - ua) * t, v, ya + (yb - ya) * t) + n_ws * k;
+    g.part(Glass).quad_facing([on_rake(0.1, -hw, 0.012), on_rake(0.1, hw, 0.012), on_rake(0.88, hw * 0.95, 0.012), on_rake(0.88, -hw * 0.95, 0.012)], n_ws, rgba(pal.glass_dark));
+    g.part(Wood).quad_facing([on_rake(0.2, -hw * 0.8, 0.027), on_rake(0.2, hw * 0.75, 0.027), on_rake(0.8, hw * 0.75, 0.027), on_rake(0.8, -hw * 0.8, 0.027)], n_ws, rgba(mul(pal.plywood, 0.9)));
+    // Side windows with curtains.
     for k in 0..if camper { 3 } else { 1 } {
         let u = -len * 0.35 + k as f32 * 1.6;
         for s in [-1.0f32, 1.0] {
-            g.part(Glass).boxed(f.v3(u, s * (w * 0.5 + 0.01), h * 0.62), Vec3::new(0.9, 0.55, 0.03), yaw, rgba(pal.glass_dark));
-            g.part(Matte).boxed(f.v3(u - 0.2, s * (w * 0.5 + 0.02), h * 0.64), Vec3::new(0.4, 0.5, 0.03), yaw, rgba(pick(&mut rng, &pal.tarp_colors)));
+            let side = s * (w * 0.5 + 0.008);
+            g.part(Glass).quad_facing(side_quad(&f, side, u - 0.45, u + 0.45, h * 0.62 - 0.275, h * 0.62 + 0.275), f3(&f, s), rgba(pal.glass_dark));
+            let side = s * (w * 0.5 + 0.016);
+            g.part(Matte).quad_facing(side_quad(&f, side, u - 0.4, u, h * 0.64 - 0.25, h * 0.64 + 0.25), f3(&f, s), rgba(pick(&mut rng, &pal.tarp_colors)));
+        }
+    }
+    // Bumpers, lamps and the dark wheel arches; the wheels come after the
+    // stream's other draws (below).
+    for (u, d) in [(fr + 0.04, 1.0f32), (-fr - 0.04, -1.0)] {
+        g.part(Matte).boxed(f.v3(u, 0.0, 0.48), Vec3::new(0.14, 0.2, w * 0.96), yaw, rgba(mul(pal.steel, 0.45)));
+        for s in [-1.0f32, 1.0] {
+            let lamp = if d > 0.0 { [0.85, 0.82, 0.7] } else { [0.6, 0.06, 0.04] };
+            g.part(Matte).boxed(f.v3(u - d * 0.04, s * (w * 0.5 - 0.22), if d > 0.0 { h * 0.33 - 0.12 } else { 0.9 }), Vec3::new(0.06, 0.14, 0.26), yaw, rgba(lamp));
+        }
+    }
+    for u in [len * 0.32, -len * 0.32] {
+        for s in [-1.0f32, 1.0] {
+            let c = f.v3(u, s * (w * 0.5 + 0.004), 0.38);
+            let rim: Vec<Vec3> = (0..=8)
+                .map(|i| {
+                    let a = std::f32::consts::PI * i as f32 / 8.0;
+                    c + fwd * (a.cos() * 0.5) + Vec3::Y * (a.sin() * 0.5)
+                })
+                .collect();
+            let m = g.part(Matte);
+            for i in 0..8 {
+                m.tri_facing(c, rim[i], rim[i + 1], f3(&f, s), rgba(DARK));
+            }
+        }
+    }
+    // Turned tyres with steel rims and hubs, flush with the body's sides.
+    for u in [len * 0.32, -len * 0.32] {
+        for s in [-1.0f32, 1.0] {
+            g.part(Matte).pipe(f.at(u, s * (w * 0.5 - 0.12)), right, 0.27, 0.38, 0.38, 14, rgba([0.06, 0.06, 0.065]));
+            g.part(Metal).pipe(f.at(u, s * (w * 0.5 + 0.012)), right, 0.03, 0.22, 0.38, 12, rgba(mul(pal.steel, 0.75)));
+            g.part(Matte).pipe(f.at(u, s * (w * 0.5 + 0.03)), right, 0.02, 0.07, 0.38, 8, rgba(mul(pal.steel, 0.4)));
         }
     }
     if abandoned {
@@ -324,11 +419,6 @@ pub fn rv_kept(p: Vec2, heading: f32, camper: bool, seed: u64, abandoned: bool, 
     }
     // A blue tarp over a leak.
     g.part(Tarp).boxed(f.v3(rng.random_range(-1.0..0.5), 0.0, h + 0.02), Vec3::new(rng.random_range(1.4..2.4), 0.04, w * 1.05), yaw + rng.random_range(-0.1..0.1), rgba([0.12, 0.3, 0.75]));
-    // Wheels across the body.
-    for u in [len * 0.32, -len * 0.32] {
-        let c = f.at(u, 0.0);
-        g.part(Matte).pipe(c, right, w + 0.1, 0.38, 0.38, 8, rgba(DARK));
-    }
     // On the pavement side (the right, parked with the traffic): a chair, a generator.
     let side = 1.0;
     g.part(Tarp).boxed(f.v3(-0.5, side * (w * 0.5 + 1.0), 0.45), Vec3::new(0.5, 0.06, 0.5), yaw, rgba(pick(&mut rng, &pal.tarp_colors)));

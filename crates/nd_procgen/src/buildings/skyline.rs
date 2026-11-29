@@ -454,10 +454,80 @@ fn kiosk(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         c.frame.bx(g, Metal, p.x, 1.0, p.y, Vec3::new(0.9, 2.0, 0.7), mul(c.palette.steel, 0.6));
         return;
     };
-    block(g, c, Panel, &r, 0.0, 2.8, podium_wall(c, rng));
+    // [r20-scene] (PD5) A real kiosk, not a box of cladding panels with a
+    // shopfront: a cast plinth, a painted steel body with its sheet seams,
+    // a serving hatch with a counter shelf out front and a roller shutter
+    // half down from a round shutter box, a canopy over the counter on two
+    // brackets with the sign panel standing on it, a lid with a drip edge,
+    // and a vending machine at one side where there is room.
+    let f = &c.frame;
+    let pal = c.palette;
+    let wall = podium_wall(c, rng);
+    let body = mul(mix(wall, pick(rng, &pal.metal_paint), 0.6), 0.95 - 0.2 * c.wear);
+    let trim_c = mul(pal.steel, 0.55);
+    block(g, c, Concrete, &r.inset(-0.06), 0.0, 0.16, mul(SPANDRELS[0], 1.1));
+    block(g, c, Matte, &r, 0.16, 2.7, body);
+    // The lid, a little wider than the body all round.
+    block(g, c, Metal, &r.inset(-0.12), 2.7, 2.83, mul(pal.steel, 0.8));
     let fr = r.front();
-    shop_units(g, c, rng, &fr, -fr.len * 0.5 + 0.1, fr.len * 0.5 - 0.1, 3.3);
-    block(g, c, Concrete, &r.inset(-0.15), 2.8, 3.05, mul(SPANDRELS[0], 1.2));
+    let cw = (fr.len - 0.6).max(1.0);
+    // The hatch: the shop inside (lit or dark) behind the opening, framed.
+    face_glazing(g, c, rng, &fr, cw);
+    // The roller shutter part way down, its box round over the opening.
+    let down = rng.random_range(0.15..0.55);
+    let shutter = mul(pick(rng, &pal.metal_paint), 0.75 - 0.2 * c.wear);
+    fr.decal(g, f, Metal, 0.0, 2.32 - down * 0.5, 0.07, cw + 0.06, down, shutter);
+    g.lod(Lod::Near, |g| {
+        for j in 1..((down / 0.2).floor() as i32).min(4) {
+            fr.decal(g, f, Matte, 0.0, 2.32 - j as f32 * 0.2, 0.075, cw + 0.06, 0.025, mul(shutter, 0.6));
+        }
+    });
+    let (sa, sb) = (f.at2(fr.at(-cw * 0.5 - 0.05, 0.13), 2.43), f.at2(fr.at(cw * 0.5 + 0.05, 0.13), 2.43));
+    g.part(Metal).tube(sa, sb, 0.13, 8, rgba(mul(shutter, 0.9)));
+    // The counter: a shelf out over the pavement, a closed panel under it.
+    fr.bx(g, f, Metal, 0.0, 1.07, 0.225, Vec3::new(cw + 0.22, 0.05, 0.41), mul(pal.steel, 0.95));
+    fr.decal(g, f, Matte, 0.0, 0.62, 0.012, cw, 0.86, mul(body, 0.82));
+    // The canopy over the counter and its brackets; the sign on its front.
+    let canopy = mul(pick(rng, &pal.awning_colors), 0.85 - 0.25 * c.wear);
+    if c.inside_local(fr.at(-fr.len * 0.5, 1.2)) && c.inside_local(fr.at(fr.len * 0.5, 1.2)) {
+        fr.bx(g, f, Metal, 0.0, 2.6, 0.635, Vec3::new(fr.len + 0.2, 0.07, 1.23), canopy);
+        g.lod(Lod::Mid, |g| {
+            for s in [-1.0f32, 1.0] {
+                let (a, b) = (f.at2(fr.at(s * (fr.len * 0.5 - 0.15), 0.02), 2.1), f.at2(fr.at(s * (fr.len * 0.5 - 0.15), 1.1), 2.56));
+                g.part(Metal).tube(a, b, 0.035, 5, rgba(trim_c));
+            }
+            fr.bx(g, f, Metal, 0.0, 2.555, 1.22, Vec3::new(fr.len + 0.2, 0.16, 0.04), mul(canopy, 0.8));
+        });
+    }
+    sign_board(g, c, rng, &fr, 0.0, 3.08, (fr.len * 0.8).min(3.4), 0.46);
+    // Sheet seams up the sides and back, and a drip edge under the lid.
+    g.lod(Lod::Near, |g| {
+        for face in [r.left(), r.right(), r.back()] {
+            let n = (face.len / 0.9).floor() as i32;
+            for k in 1..n {
+                let t = -face.len * 0.5 + k as f32 * face.len / n as f32;
+                face.decal(g, f, Matte, t, 1.43, 0.008, 0.035, 2.5, mul(body, 0.72));
+            }
+        }
+    });
+    // A vending machine against whichever side has room.
+    for side in [r.right(), r.left()] {
+        if c.reach_out(&side) >= 1.0 {
+            vending(g, c, rng, &side, 0.0);
+            break;
+        }
+    }
+}
+
+/// [r20-scene] (PD5) A kiosk's serving hatch, `w` wide over the counter:
+/// the dark inside behind the opening, a warm light when the kiosk is lit,
+/// a frame round it (near).
+fn face_glazing(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, fr: &Face, w: f32) {
+    fr.glaze(g, c, 0.0, 1.72, 0.04, w, 1.2, Pane::Dark);
+    if coin(rng, 0.6 + 0.35 * c.lit_chance()) {
+        fr.glaze(g, c, 0.0, 1.72, 0.06, w * 0.92, 1.05, Pane::Lit(mul(c.palette.window_warm, 0.85)));
+    }
+    g.lod(Lod::Near, |g| fr.window_frame(g, c, 0.0, 1.72, w, 1.2, 0.07, CHARCOAL));
 }
 
 /// How many of a tower's floors go to its podium of shops.

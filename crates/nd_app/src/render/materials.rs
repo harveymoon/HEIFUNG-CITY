@@ -248,9 +248,16 @@ pub(super) fn setup(
 
     commands.insert_resource(GlobalAmbientLight { color: Color::linear_rgb(0.35, 0.45, 0.9), brightness: 70.0, ..default() });
     commands.spawn((
-        DirectionalLight { color: Color::linear_rgb(0.45, 0.55, 1.0), illuminance: 700.0, shadow_maps_enabled: true, ..default() },
+        DirectionalLight { color: Color::linear_rgb(0.45, 0.55, 1.0), illuminance: 700.0, shadow_maps_enabled: sun_shadows(), ..default() },
         CascadeShadowConfigBuilder { num_cascades: 3, minimum_distance: 0.5, maximum_distance: SHADOW_FAR, first_cascade_far_bound: SHADOW_FIRST, ..default() }.build(),
         Transform::from_xyz(300.0, 500.0, -200.0).looking_at(Vec3::ZERO, Vec3::Y),
         SunTag,
     ));
+}
+
+/// [r20-scene] (PD14) `ND_SHADOWS=0` starts the game with the sun's shadow
+/// maps off, for an A/B of the shadow passes' GPU cost (Bevy 0.19 puts no
+/// GPU timestamp round them, so `frame_stats.gpu` cannot see them).
+fn sun_shadows() -> bool {
+    std::env::var("ND_SHADOWS").map_or(true, |v| v != "0")
 }
