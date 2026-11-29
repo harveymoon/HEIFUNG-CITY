@@ -1,0 +1,522 @@
+//! [r22-islands] Works barges: building sites no road reaches (an island
+//! with no bridge or ferry yet, a street pocket cut off by the water) get
+//! their loads over the water, as real island jobs do (Harvey's flag 1 of
+//! 2026-11-29: the island's ferry port could not be built because it was
+//! not connected).
+//!
+//! A load for such a site that finds no road (`dispatch_truck_held`) goes
+//! to the nearest working quay, pier, ferry terminal or marina the city's
+//! lorries reach (or, with none, to the builder's own landing on the
+//! mainland shore: slower and dearer) and onto a works barge: a deck barge
+//! with its wheelhouse aft and a bow ramp, a real boat on the water
+//! (`Boat` with `Mooring::Works`). It loads for a while (other loads for
+//! the same site join it), sails by day, beaches at the shore by the site
+//! (or ties up at a jetty or dock there), unloads, and the loads are
+//! delivered as a lorry's would be: the site's stages show them "on the
+//! way" until then. The crew rides out with it. The hire is paid by
+//! whoever pays for the site's materials (the treasury for the city's own
+//! structures). The barge goes back and is gone.
+//!
+//! Nothing here draws from the world's random stream.
+
+use super::*;
+use crate::boats::{Boat, BoatId, BoatKind, Landing, Leg, Mooring, Trip};
+use crate::traffic::Cargo;
+use serde::{Deserialize, Serialize};
+
+/// Minutes a barge loads at a quay after its first load comes (others for
+/// the same site join it), and at the builder's own landing (no crane:
+/// slower).
+pub const LOAD_MINUTES: u64 = 45;
+pub const YARD_LOAD_MINUTES: u64 = 100;
+/// Minutes to unload at the landing, and more for every metre the loads go
+/// on ashore to the site (a telehandler up the beach).
+pub const UNLOAD_MINUTES: u64 = 30;
+pub const UNLOAD_PER_METRE: f32 = 0.06;
+/// Barges sail between these hours (works boats by day).
+pub const FIRST_SAILING: u64 = 6;
+pub const LAST_SAILING: u64 = 19;
+/// The hire of a barge for one run from a quay, and of a landing craft
+/// from the builder's own landing (dearer).
+pub const BARGE_HIRE: f32 = 650.0;
+pub const YARD_HIRE: f32 = 1_400.0;
+/// A site is served by barge when the shore is this near (metres, the way
+/// the loads go on ashore).
+pub const ASHORE_MAX: f32 = 400.0;
+/// Works barges on the water at once, the whole town.
+pub const MAX_BARGES: usize = 16;
+/// A sailing longer than this is not offered (metres).
+const SAIL_MAX: f32 = 12_000.0;
+
+/// What a works barge is doing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BargePhase {
+    /// Alongside at the quay, loading.
+    #[default]
+    Loading,
+    /// Under way to the landing by the site.
+    Sailing,
+    /// Beached (or alongside) at the landing, unloading.
+    Unloading,
+    /// Back to the quay, empty.
+    Returning,
+}
+
+impl BargePhase {
+    pub fn key(self) -> &'static str {
+        match self {
+            BargePhase::Loading => "loading",
+            BargePhase::Sailing => "sailing",
+            BargePhase::Unloading => "unloading",
+            BargePhase::Returning => "returning",
+        }
+    }
+}
+
+/// A works barge's run: the site it serves, where it loads, where it
+/// lands and what it carries.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct BargeRun {
+    pub site: BuildingId,
+    /// The quay's building (None: the builder's own landing).
+    #[serde(default)]
+    pub from: Option<BuildingId>,
+    /// "Harbourside Marina", "the builder's landing by Kowloon Grocers".
+    pub from_name: String,
+    pub landing: Landing,
+    /// The way from the quay to the landing.
+    pub path: Vec<Vec2>,
+    pub loads: Vec<Cargo>,
+    pub phase: BargePhase,
+    /// Tick the phase ends (loading, unloading).
+    pub until: u64,
+    /// Site crew aboard.
+    #[serde(default)]
+    pub crew: u16,
+    /// What its hire cost.
+    #[serde(default)]
+    pub hire: f32,
+}
+
+impl PartialEq for BargeRun {
+    fn eq(&self, o: &Self) -> bool {
+        let same_loads = self.loads.len() == o.loads.len() && self.loads.iter().zip(&o.loads).all(|(a, b)| a.from == b.from && a.to == b.to && a.resource == b.resource && a.amount == b.amount && a.price == b.price);
+        self.site == o.site && self.from == o.from && self.from_name == o.from_name && self.landing == o.landing && self.path == o.path && same_loads && self.phase == o.phase && self.until == o.until && self.crew == o.crew && self.hire == o.hire
+    }
+}
+
+/// The town's works barges, today and all time (`PrivateBoats::barges`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct BargeStats {
+    pub runs_today: u32,
+    pub loads_today: u32,
+    pub hire_today: f32,
+    pub runs_yesterday: u32,
+    pub loads_yesterday: u32,
+    pub hire_yesterday: f32,
+    pub runs_total: u32,
+    pub loads_total: u32,
+    pub hire_total: f32,
+}
+
+/// Where a barge for a site would load and land, and the way.
+#[derive(Clone, Debug)]
+pub struct BargePlan {
+    pub from: Option<BuildingId>,
+    pub from_name: String,
+    pub start: Vec2,
+    pub start_yaw: f32,
+    pub landing: Landing,
+    pub path: Vec<Vec2>,
+}
+
+fn bkey(b: BuildingId) -> u64 {
+    slotmap::Key::data(&b).as_ffi()
+}
+
+impl World {
+    /// [r22-islands] Where a works barge would land for site `bid`: the
+    /// shore nearest it (or a jetty or working dock near it), when the
+    /// loads would go no more than `ASHORE_MAX` on from there. Cheap (no
+    /// sailing worked out): for the builders' check.
+    pub fn barge_landing(&self, bid: BuildingId) -> Option<Landing> {
+        let lot = self.building_lot(bid)?;
+        let r = lot.polygon.iter().map(|q| q.distance(lot.center)).fold(0.0f32, f32::max);
+        self.landings_near(lot.center, BoatKind::WorksBarge, None)
+            .into_iter()
+            // Not at another dock still being built (its pier is not there).
+            .filter(|l| l.building.is_none_or(|b| b == bid || self.ports.port_of(b).is_none_or(|p| !p.site)))
+            .find(|l| l.ashore <= ASHORE_MAX + r)
+    }
+
+    /// [r22-islands] Is `bid` a site no road from the city reaches (its
+    /// stop is on no street network a lorry from the city's ways in can
+    /// drive)? False when the city has no way in by road at all.
+    pub fn site_off_the_roads(&self, bid: BuildingId) -> bool {
+        let nets = self.supply_networks();
+        if nets.is_empty() {
+            return false;
+        }
+        let Some((seg, _)) = self.truck_stop(bid) else { return true };
+        let Some(s) = self.roads.try_segment(seg).filter(|s| s.alive && s.is_street()) else { return true };
+        ![s.a, s.b].into_iter().any(|n| self.drive_component(n).is_some_and(|c| nets.contains(&c)))
+    }
+
+    /// [r22-islands] For probes: a site no road reaches that is on an
+    /// island (a walk network of its own with or without boats).
+    pub fn island_site(&self, bid: BuildingId) -> bool {
+        self.buildings.get(bid).is_some_and(|b| b.construction.is_some()) && (self.island_of(bid).is_some() || self.site_off_the_roads(bid))
+    }
+
+    /// [r22-islands] The best barge run for site `bid`: from the nearest
+    /// working dock the city's lorries reach with a way over the water to
+    /// the landing, else from the builder's own landing on the shore of
+    /// the city's streets. None when no landing or no water way.
+    pub fn barge_plan(&self, bid: BuildingId) -> Option<BargePlan> {
+        let landing = self.barge_landing(bid)?;
+        let (_, beam) = BoatKind::WorksBarge.size();
+        // A dock on the site's own streets is no help: a lorry would drive.
+        let own = self.site_drive_comp(bid);
+        let mut docks: Vec<(f32, BuildingId, Vec2, Vec2)> = self
+            .ports
+            .ports
+            .values()
+            .filter(|p| p.works() && p.road_connected && !p.site)
+            .filter_map(|p| {
+                let b = p.building.filter(|b| *b != bid)?;
+                // Not a dock on the site's own island.
+                if self.island_of(b).is_some() && self.island_of(b) == self.island_of(bid) {
+                    return None;
+                }
+                if own.is_some() && self.site_drive_comp(b) == own {
+                    return None;
+                }
+                let start = [beam * 0.5 + 4.0, beam * 0.5 + 10.0, beam + 18.0].into_iter().map(|o| p.pier[1] + p.seaward * o).find(|q| self.landscape.is_water(*q))?;
+                Some((start.distance(landing.at), b, start, p.seaward))
+            })
+            .collect();
+        docks.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut best: Option<(f32, BargePlan)> = None;
+        for (crow, b, start, sea) in docks.into_iter().take(4) {
+            if best.as_ref().is_some_and(|(m, _)| crow >= *m) {
+                break;
+            }
+            let Some(path) = self.barge_way(start, landing.at) else { continue };
+            let metres = crate::geom::path_length(&path);
+            if best.as_ref().is_none_or(|(m, _)| metres < *m) {
+                let name = self.buildings.get(b).map_or_else(|| "the quay".to_string(), |x| x.name.clone());
+                best = Some((metres, BargePlan { from: Some(b), from_name: name, start, start_yaw: sea.y.atan2(sea.x), landing: landing.clone(), path }));
+            }
+        }
+        if let Some((_, p)) = best {
+            return Some(p);
+        }
+        self.yard_plan(bid, landing)
+    }
+
+    /// The builder's own landing: the shore of a lot on the city's streets
+    /// nearest the site's landing, a landing craft loaded off the bank.
+    fn yard_plan(&self, bid: BuildingId, landing: Landing) -> Option<BargePlan> {
+        let nets = self.supply_networks();
+        // With no way in by road there is no mainland to load on.
+        if nets.is_empty() {
+            return None;
+        }
+        let own = self.site_drive_comp(bid);
+        let (_, beam) = BoatKind::WorksBarge.size();
+        let mut lots: Vec<(f32, LotId)> = self
+            .lots
+            .iter()
+            .filter(|(_, l)| l.shore.is_waterfront())
+            .filter(|(_, l)| {
+                let c = self.drive_component(l.access_node);
+                c.is_some() && c != own && c.is_some_and(|c| nets.contains(&c))
+            })
+            .map(|(id, l)| (l.center.distance(landing.at), id))
+            .collect();
+        lots.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        for (_, lid) in lots.into_iter().take(4) {
+            let l = &self.lots[lid];
+            let r = l.polygon.iter().map(|q| q.distance(l.center)).fold(0.0f32, f32::max);
+            let Some(s) = self.landscape.nearest_shore(l.center, r + 30.0).filter(|s| crate::shore::navigable(s.water.kind, s.water.width)) else { continue };
+            let Some(start) = [beam * 0.5 + 3.0, beam * 0.5 + 8.0, beam + 14.0].into_iter().map(|o| s.point + s.seaward * o).find(|q| self.landscape.is_water(*q)) else { continue };
+            let Some(path) = self.barge_way(start, landing.at) else { continue };
+            let by = l.building.and_then(|b| self.buildings.get(b)).map(|b| b.name.clone()).or_else(|| self.roads.nearest_street(l.center).and_then(|(sid, _, _)| self.streets.of(sid).map(|s| s.name.clone()))).unwrap_or_else(|| "the shore".to_string());
+            return Some(BargePlan { from: None, from_name: format!("the builder's own landing by {by}"), start, start_yaw: s.seaward.y.atan2(s.seaward.x), landing, path });
+        }
+        None
+    }
+
+    /// The street network a building's lorries stop on.
+    fn site_drive_comp(&self, bid: BuildingId) -> Option<u32> {
+        let (seg, _) = self.truck_stop(bid)?;
+        let s = self.roads.try_segment(seg).filter(|s| s.alive)?;
+        self.drive_component(s.a).or_else(|| self.drive_component(s.b))
+    }
+
+    /// The way over the water from `a` to `b`, pulled taut.
+    fn barge_way(&self, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
+        let mut way = vec![a];
+        if !self.barge_clear(a, b) {
+            let route = self.landscape.water_route(a, Some(b))?;
+            way.extend(route.into_iter().skip(1));
+        }
+        if way.last().is_none_or(|q| q.distance(b) > 1.0) {
+            way.push(b);
+        }
+        let mut path = self.taut(&way);
+        path.dedup_by(|x, y| x.distance(*y) < 0.5);
+        let metres = crate::geom::path_length(&path);
+        (path.len() >= 2 && metres <= SAIL_MAX).then_some(path)
+    }
+
+    fn barge_clear(&self, a: Vec2, b: Vec2) -> bool {
+        let n = (a.distance(b) / 4.0).ceil().max(1.0) as usize;
+        (0..=n).all(|i| self.landscape.is_water(a.lerp(b, i as f32 / n as f32)))
+    }
+
+    /// [r22-islands] A load for site `cargo.to` that no road reaches: onto
+    /// the works barge loading for it, or a new barge. True when it went
+    /// (the site's stages show it on the way); false when no barge can
+    /// serve the site (no landing, no water way, too many out).
+    pub(in crate::world) fn queue_barge_load(&mut self, cargo: Cargo) -> bool {
+        let site = cargo.to;
+        if self.buildings.get(site).and_then(|b| b.construction.as_ref()).is_none() {
+            return false;
+        }
+        // The barge loading for this site takes it.
+        let loading = self.boats.boats.iter().find(|(_, b)| b.barge.as_ref().is_some_and(|r| r.site == site && r.phase == BargePhase::Loading)).map(|(id, _)| id);
+        if let Some(id) = loading {
+            if let Some(r) = self.boats.boats[id].barge.as_mut() {
+                r.loads.push(cargo);
+            }
+            self.barge_accepted(site);
+            return true;
+        }
+        if self.boats.boats.values().filter(|b| b.mooring == Mooring::Works).count() >= MAX_BARGES {
+            return false;
+        }
+        let Some(plan) = self.barge_plan(site) else { return false };
+        let tick = self.clock.tick;
+        let wait = if plan.from.is_some() { LOAD_MINUTES } else { YARD_LOAD_MINUTES };
+        let seed = crate::hash::mix2(bkey(site), tick ^ 0xBA26E);
+        let n = self.boats.barges.runs_total + 1;
+        let name = format!("Works Barge {}", n % 90 + 10);
+        self.boats.boats.insert(Boat {
+            kind: BoatKind::WorksBarge,
+            name,
+            owner: Default::default(),
+            dock: plan.from.unwrap_or(site),
+            // Never a marina's berth number.
+            slot: u16::MAX,
+            mooring: Mooring::Works,
+            jetty: None,
+            berth: plan.start,
+            berth_yaw: plan.start_yaw,
+            seed,
+            trip: None,
+            trips: 0,
+            last_home: 0,
+            port: plan.from,
+            duty: None,
+            barge: Some(BargeRun { site, from: plan.from, from_name: plan.from_name, landing: plan.landing, path: plan.path, loads: vec![cargo], phase: BargePhase::Loading, until: tick + wait, crew: 0, hire: 0.0 }),
+        });
+        self.barge_accepted(site);
+        true
+    }
+
+    /// The site's load went to a barge: not held for want of deliveries.
+    fn barge_accepted(&mut self, site: BuildingId) {
+        if let Some(c) = self.buildings.get_mut(site).and_then(|b| b.construction.as_mut()) {
+            if c.blocked == Some(crate::buildings::SiteBlock::Deliveries) {
+                c.blocked = None;
+            }
+        }
+    }
+
+    /// [r22-islands] Every tick: the works barges load, sail, unload and
+    /// go back.
+    pub(in crate::world) fn step_barges(&mut self) {
+        let ids: Vec<BoatId> = self.boats.boats.iter().filter(|(_, b)| b.mooring == Mooring::Works).map(|(id, _)| id).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let tick = self.clock.tick;
+        let hour = self.clock.hour();
+        let tps = self.config.traffic_seconds_per_tick.max(0.01);
+        for id in ids {
+            let Some(run) = self.boats.boats.get(id).and_then(|b| b.barge.clone()) else {
+                self.boats.boats.remove(id);
+                continue;
+            };
+            // The site gone (bulldozed, opened another way): its loads go
+            // where they would have gone, and the barge home.
+            let live = self.buildings.get(run.site).is_some_and(|b| b.construction.is_some());
+            match run.phase {
+                BargePhase::Loading => {
+                    if !live {
+                        self.barge_drop_loads(id);
+                        self.boats.boats.remove(id);
+                        continue;
+                    }
+                    if tick >= run.until && (FIRST_SAILING..LAST_SAILING).contains(&hour) {
+                        self.barge_sails(id);
+                    }
+                }
+                BargePhase::Sailing | BargePhase::Returning => {
+                    let (arrived, home) = {
+                        let b = &mut self.boats.boats[id];
+                        let kind = b.kind;
+                        let Some(t) = b.trip.as_mut() else { continue };
+                        t.prev_s = t.s;
+                        let len = t.length();
+                        let slow = t.s < 30.0 || len - t.s < 40.0;
+                        let v = if slow { 1.8 } else { kind.cruise_mps() } * tps;
+                        if t.leg == Leg::Back {
+                            t.s = (t.s - v).max(0.0);
+                            (false, t.s <= 0.0)
+                        } else {
+                            t.s = (t.s + v).min(len);
+                            (t.s >= len - 1e-3, false)
+                        }
+                    };
+                    if home {
+                        self.boats.boats.remove(id);
+                    } else if arrived {
+                        let ashore = run.landing.ashore;
+                        let b = &mut self.boats.boats[id];
+                        if let Some(t) = b.trip.as_mut() {
+                            t.leg = Leg::Stay;
+                        }
+                        if let Some(r) = b.barge.as_mut() {
+                            r.phase = BargePhase::Unloading;
+                            r.until = tick + UNLOAD_MINUTES + (ashore * UNLOAD_PER_METRE).ceil() as u64;
+                        }
+                    }
+                }
+                BargePhase::Unloading => {
+                    if tick < run.until {
+                        continue;
+                    }
+                    self.barge_drop_loads(id);
+                    let b = &mut self.boats.boats[id];
+                    if let Some(t) = b.trip.as_mut() {
+                        t.leg = Leg::Back;
+                        t.prev_s = t.s;
+                    }
+                    if let Some(r) = b.barge.as_mut() {
+                        r.phase = BargePhase::Returning;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Cast off: the hire paid, the crew aboard, under way.
+    fn barge_sails(&mut self, id: BoatId) {
+        let tick = self.clock.tick;
+        let Some(run) = self.boats.boats.get(id).and_then(|b| b.barge.clone()) else { return };
+        let hire = if run.from.is_some() { BARGE_HIRE } else { YARD_HIRE };
+        let civic = self.buildings.get(run.site).and_then(|b| b.construction.as_ref()).is_some_and(|c| c.civic.is_some());
+        let yard = self.buildings.get(run.site).and_then(|b| b.construction.as_ref()).and_then(|c| c.contract.as_ref()).and_then(|k| k.local()).filter(|y| self.is_contractor(*y));
+        let payer = if civic {
+            crate::bank::Account::Treasury
+        } else {
+            match yard {
+                Some(y) => crate::bank::Account::Business(y),
+                None => self.site_payer(run.site),
+            }
+        };
+        self.transfer(payer, crate::bank::Account::Outside, hire, crate::bank::Kind::Building);
+        if let Some(z) = yard.and_then(|y| self.buildings.get_mut(y)).and_then(|b| b.business.as_mut()) {
+            z.spend_today += hire;
+        }
+        let crew = self.buildings.get(run.site).map_or(0, |b| b.workers.len() as u16);
+        let (name, site_name) = (self.boats.boats[id].name.clone(), self.buildings.get(run.site).map(|b| b.name.clone()).unwrap_or_default());
+        let b = &mut self.boats.boats[id];
+        b.trip = Some(Trip { purpose: crate::boats::Purpose::Call, to: run.landing.name.clone(), place: Some(run.site), path: run.path.clone(), s: 0.0, prev_s: 0.0, leg: Leg::Out, stay: 0, started: tick, turn_by: u64::MAX });
+        b.trips += 1;
+        if let Some(r) = b.barge.as_mut() {
+            r.phase = BargePhase::Sailing;
+            r.crew = crew;
+            r.hire = hire;
+        }
+        let st = &mut self.boats.barges;
+        st.runs_today += 1;
+        st.runs_total += 1;
+        st.loads_today += run.loads.len() as u32;
+        st.loads_total += run.loads.len() as u32;
+        st.hire_today += hire;
+        st.hire_total += hire;
+        // The crew remember the ride out.
+        let workers = self.buildings.get(run.site).map(|b| b.workers.clone()).unwrap_or_default();
+        for w in workers.into_iter().take(4) {
+            if let Some(c) = self.citizens.get_mut(w) {
+                c.remember(tick, format!("Rode the {name} out from {} to the {site_name} site with the materials.", run.from_name));
+            }
+        }
+    }
+
+    /// The barge's loads come ashore: delivered to the site as a lorry's
+    /// would be (or, the site gone, where any load goes then).
+    fn barge_drop_loads(&mut self, id: BoatId) {
+        let loads = match self.boats.boats.get_mut(id).and_then(|b| b.barge.as_mut()) {
+            Some(r) => std::mem::take(&mut r.loads),
+            None => return,
+        };
+        for cargo in loads {
+            self.deliver(cargo);
+        }
+    }
+
+    /// [r22-islands] Midnight: the day's barge figures roll over.
+    pub(in crate::world) fn daily_barges(&mut self) {
+        let st = &mut self.boats.barges;
+        st.runs_yesterday = std::mem::take(&mut st.runs_today);
+        st.loads_yesterday = std::mem::take(&mut st.loads_today);
+        st.hire_yesterday = std::mem::take(&mut st.hire_today);
+    }
+
+    /// [r22-islands] The works barge serving site `bid` now, if any.
+    pub fn site_barge(&self, bid: BuildingId) -> Option<(BoatId, &Boat)> {
+        self.boats.boats.iter().filter(|(_, b)| b.barge.as_ref().is_some_and(|r| r.site == bid)).min_by_key(|(_, b)| b.barge.as_ref().map_or(9, |r| match r.phase {
+            BargePhase::Sailing => 0,
+            BargePhase::Unloading => 1,
+            BargePhase::Loading => 2,
+            BargePhase::Returning => 3,
+        }))
+    }
+
+    /// [r22-islands] For the site card: how its loads come over the water
+    /// ("By works barge from Harbourside Marina: under way to the shore by
+    /// ..."), or that they will (no road reaches it); None for a site on
+    /// the roads.
+    pub fn site_barge_note(&self, bid: BuildingId) -> Option<String> {
+        if let Some((_, b)) = self.site_barge(bid) {
+            let r = b.barge.as_ref()?;
+            let n = r.loads.len();
+            let loads = format!("{n} load{}", if n == 1 { "" } else { "s" });
+            let crew = if r.crew > 0 { format!(", {} of the crew aboard", r.crew) } else { String::new() };
+            let hhmm = |t: u64| format!("{:02}:{:02}", (t / 60) % 24, t % 60);
+            return Some(match r.phase {
+                BargePhase::Loading => format!("By works barge from {}: {} loading {loads} there, sails about {}", r.from_name, b.name, hhmm(r.until.max(self.clock.tick))),
+                BargePhase::Sailing => format!("By works barge from {}: {} under way with {loads} to {}{crew}", r.from_name, b.name, r.landing.name),
+                BargePhase::Unloading => format!("By works barge from {}: {} unloading {loads} at {}, done about {}", r.from_name, b.name, r.landing.name, hhmm(r.until)),
+                BargePhase::Returning => format!("By works barge from {}: {} has landed its loads and is on its way back", r.from_name, b.name),
+            });
+        }
+        self.buildings.get(bid)?.construction.as_ref()?;
+        if !self.site_off_the_roads(bid) || self.island_supplied(bid) {
+            return None;
+        }
+        let l = self.barge_landing(bid)?;
+        Some(format!("No road here: its loads come by works barge to {} from the nearest quay the lorries reach (dearer, and only by day)", l.name))
+    }
+
+    /// [r22-islands] For probes: the works barges out and the day's runs.
+    pub fn barge_summary(&self) -> String {
+        let st = &self.boats.barges;
+        let out: Vec<String> = self.boats.boats.values().filter_map(|b| b.barge.as_ref().map(|r| format!("{} {} {}->{} ({} loads)", b.name, r.phase.key(), r.from_name, self.buildings.get(r.site).map_or("?".into(), |x| x.name.clone()), r.loads.len()))).collect();
+        format!("barges: runs today {} (yesterday {}, all {}), loads today {} (all {}), hire today {:.0} (all {:.0}); out: [{}]", st.runs_today, st.runs_yesterday, st.runs_total, st.loads_today, st.loads_total, st.hire_today, st.hire_total, out.join("; "))
+    }
+}

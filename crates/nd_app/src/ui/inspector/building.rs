@@ -194,6 +194,10 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
         // under it (the whole sentence in the bar ran past the pane).
         ui.add(egui::ProgressBar::new(c.progress).desired_height(18.0).fill(egui::Color32::from_rgb(200, 150, 60)).text(format!("UNDER CONSTRUCTION {:.0}%", c.progress * 100.0)));
         ui.label(egui::RichText::new(format!("{}{status}", capitalise(&left))).small());
+        // [r22-islands] No road at all: by works barge.
+        if let Some(n) = w.site_barge_note(id) {
+            ui.label(egui::RichText::new(n).small().color(egui::Color32::from_rgb(120, 220, 245)));
+        }
         // [r19-flagsS] (Harvey FL15) No road to the door: carried up by hand.
         if let Some(k) = w.carried_site(id) {
             let up = if k.climb_m >= 1.0 { format!(", {:.0} m up", k.climb_m) } else { String::new() };

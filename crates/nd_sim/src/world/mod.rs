@@ -330,6 +330,10 @@ mod lunch_tests;
 pub mod boats;
 /// [r18-eboats] Police boats, fireboats and water ambulances.
 pub mod eboats;
+/// [r22-islands] Works barges: loads by water for sites no road reaches.
+pub mod barges;
+#[cfg(test)]
+mod barges_tests;
 #[cfg(test)]
 mod eboats_tests;
 #[cfg(test)]

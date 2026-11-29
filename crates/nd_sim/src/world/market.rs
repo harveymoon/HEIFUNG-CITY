@@ -1141,6 +1141,11 @@ impl World {
         // nothing is dropped on the site by magic: it waits and says so.
         if route.is_none() && to_site {
             route = self.site_route_from_edge(cargo.to);
+            // [r22-islands] No road at all: by works barge from the
+            // nearest quay, when the site is near the shore.
+            if route.is_none() && self.queue_barge_load(cargo) {
+                return;
+            }
             if route.is_none() {
                 self.site_unsupplied(cargo, origin, color);
                 return;

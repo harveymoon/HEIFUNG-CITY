@@ -894,6 +894,68 @@ pub fn private_boat_mesh(kind: nd_sim::boats::BoatKind, variant: u8, palette: &P
             rider.boxed(Vec3::new(1.2, 2.9, -beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([0.2, 0.45, 3.2]));
             rider.boxed(Vec3::new(1.2, 2.9, beam * 0.22), Vec3::new(0.35, 0.18, beam * 0.36), 0.0, rgba([3.2, 0.2, 0.15]));
         }
+        BoatKind::WorksBarge => {
+            // [r22-islands] A self-propelled deck barge (a landing craft):
+            // a flat steel box hull, low bulwarks, the wheelhouse aft and
+            // the bow ramp raised forward. The third mesh is its deck
+            // cargo (shown while laden): pallets of blocks, rebar bundles,
+            // bagged cement and a gravel skip, and a small excavator.
+            let (len, beam) = kind.size();
+            let hullc = [[0.75, 0.42, 0.08], [0.18, 0.3, 0.42], [0.3, 0.32, 0.3]][variant as usize % 3];
+            let steel = [0.36, 0.37, 0.38];
+            let deck_y = 1.2;
+            m.boxed(Vec3::new(0.0, 0.1, 0.0), Vec3::new(len, 2.2, beam), 0.0, rgba(hullc));
+            m.boxed(Vec3::new(0.0, deck_y + 0.02, 0.0), Vec3::new(len - 0.6, 0.06, beam - 0.6), 0.0, rgba(steel));
+            // Bulwarks either side, black rubbing strake.
+            for z in [-1.0f32, 1.0] {
+                m.boxed(Vec3::new(-0.5, deck_y + 0.45, z * (beam * 0.5 - 0.15)), Vec3::new(len - 3.0, 0.9, 0.3), 0.0, rgba(hullc));
+                m.boxed(Vec3::new(0.0, 0.85, z * beam * 0.5), Vec3::new(len, 0.3, 0.2), 0.0, rgba([0.08, 0.08, 0.09]));
+            }
+            // The bow ramp, raised and tilted back a little, its hinges.
+            let ramp_x = len * 0.5 - 0.2;
+            m.boxed(Vec3::new(ramp_x, deck_y + 1.6, 0.0), Vec3::new(0.35, 3.2, beam - 0.8), -0.12, rgba(steel));
+            for z in [-1.0f32, 1.0] {
+                m.beam(Vec3::new(ramp_x - 2.5, deck_y + 0.2, z * (beam * 0.5 - 0.5)), Vec3::new(ramp_x, deck_y + 3.0, z * (beam * 0.5 - 0.5)), 0.06, rgba([0.2, 0.2, 0.2]));
+            }
+            // The wheelhouse aft on its deckhouse, a mast with the lights.
+            let wx = -len * 0.5 + 2.6;
+            m.boxed(Vec3::new(wx, deck_y + 1.1, 0.0), Vec3::new(4.2, 2.2, beam - 1.2), 0.0, rgba(white));
+            m.boxed(Vec3::new(wx + 0.2, deck_y + 3.1, 0.0), Vec3::new(2.6, 1.8, 3.2), 0.0, rgba(white));
+            m.boxed(Vec3::new(wx + 0.25, deck_y + 3.4, 0.0), Vec3::new(2.65, 0.7, 3.25), 0.0, rgba(glass));
+            m.boxed(Vec3::new(wx + 0.2, deck_y + 4.05, 0.0), Vec3::new(3.0, 0.12, 3.6), 0.0, rgba([0.25, 0.25, 0.27]));
+            m.beam(Vec3::new(wx, deck_y + 4.1, 0.0), Vec3::new(wx, deck_y + 6.3, 0.0), 0.06, rgba([0.8, 0.8, 0.78]));
+            // Bollards along the deck.
+            for k in 0..3 {
+                for z in [-1.0f32, 1.0] {
+                    m.boxed(Vec3::new(-len * 0.25 + k as f32 * len * 0.3, deck_y + 0.25, z * (beam * 0.5 - 0.6)), Vec3::new(0.35, 0.5, 0.35), 0.0, rgba([0.12, 0.12, 0.13]));
+                }
+            }
+            lights(&mut glow, len, beam, deck_y + 1.0);
+            glow.boxed(Vec3::new(wx, deck_y + 6.35, 0.0), Vec3::new(0.15, 0.15, 0.15), 0.0, rgba([2.0, 2.0, 1.8]));
+            // Deck cargo.
+            let wood = rgba([0.55, 0.42, 0.26]);
+            for (i, x) in [-4.5f32, -1.8, 0.9].into_iter().enumerate() {
+                for z in [-1.6f32, 1.6] {
+                    rider.boxed(Vec3::new(x, deck_y + 0.12, z), Vec3::new(2.2, 0.24, 2.2), 0.0, wood);
+                    let blocks = if i == 1 { [0.82, 0.8, 0.74] } else { [0.6, 0.6, 0.62] };
+                    rider.boxed(Vec3::new(x, deck_y + 0.85, z), Vec3::new(2.0, 1.2, 2.0), 0.0, rgba(blocks));
+                }
+            }
+            // Rebar bundles, rust red.
+            for z in [-2.4f32, -1.6, 1.6, 2.4] {
+                rider.boxed(Vec3::new(4.6, deck_y + 0.3, z), Vec3::new(6.0, 0.35, 0.5), 0.0, rgba([0.45, 0.2, 0.1]));
+            }
+            // A gravel skip.
+            rider.boxed(Vec3::new(4.4, deck_y + 0.75, 0.0), Vec3::new(3.0, 1.5, 2.0), 0.0, rgba([0.85, 0.65, 0.1]));
+            rider.boxed(Vec3::new(4.4, deck_y + 1.55, 0.0), Vec3::new(2.6, 0.3, 1.7), 0.0, rgba([0.55, 0.52, 0.48]));
+            // A small excavator by the ramp.
+            let yellow = rgba([0.95, 0.72, 0.08]);
+            rider.boxed(Vec3::new(8.6, deck_y + 0.35, 0.0), Vec3::new(2.4, 0.7, 2.2), 0.0, rgba([0.12, 0.12, 0.12]));
+            rider.boxed(Vec3::new(8.4, deck_y + 1.3, 0.0), Vec3::new(2.0, 1.2, 1.9), 0.0, yellow);
+            rider.boxed(Vec3::new(8.0, deck_y + 2.3, -0.45), Vec3::new(1.0, 1.0, 0.9), 0.0, rgba(glass));
+            rider.beam(Vec3::new(9.2, deck_y + 1.8, 0.4), Vec3::new(10.6, deck_y + 3.2, 0.4), 0.18, yellow);
+            rider.beam(Vec3::new(10.6, deck_y + 3.2, 0.4), Vec3::new(11.4, deck_y + 0.9, 0.4), 0.14, yellow);
+        }
     }
     (m, glow, rider)
 }

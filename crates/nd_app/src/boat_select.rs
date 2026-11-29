@@ -46,6 +46,10 @@ pub fn title(w: &World, id: BoatId) -> String {
     if b.mooring == Mooring::Station {
         return format!("{}  ·  {}", b.name, w.buildings.get(b.dock).map_or_else(|| b.kind.label().to_string(), |x| x.name.clone()));
     }
+    // [r22-islands] A works barge: for which site.
+    if let Some(r) = b.barge.as_ref() {
+        return format!("{}  ·  works barge for {}", b.name, w.buildings.get(r.site).map_or("a site".to_string(), |x| x.name.clone()));
+    }
     format!("{}  ·  {}", b.name, b.kind.label())
 }
 
@@ -88,6 +92,10 @@ pub fn home_berth(w: &World, id: BoatId) -> String {
             Some(d) => format!("{place}'s berth at {}", d.name),
             None => format!("{place}'s own jetty"),
         },
+        Mooring::Works => match b.barge.as_ref() {
+            Some(r) => format!("hired for the run from {}", r.from_name),
+            None => "hired for a run".into(),
+        },
     }
 }
 
@@ -116,6 +124,10 @@ pub fn doing(w: &World, id: BoatId) -> String {
             DutyPhase::Returning if d.patient.is_some() => "patient aboard, heading for the hospital".into(),
             DutyPhase::Returning => "done, heading back to its berth".into(),
         };
+    }
+    // [r22-islands] A works barge: the site card's words.
+    if let Some(r) = b.barge.as_ref() {
+        return w.site_barge_note(r.site).unwrap_or_else(|| format!("a works barge, {}", r.phase.key()));
     }
     match &b.trip {
         None => {

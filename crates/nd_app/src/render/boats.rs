@@ -128,6 +128,8 @@ pub(super) fn sync_private_boats(
                 // [r18-eboats] The launches plane; the fireboat ploughs.
                 BoatKind::PoliceBoat | BoatKind::WaterAmbulance => (speed / 15.0).min(1.0) * 0.07,
                 BoatKind::Fireboat => (speed / 10.0).min(1.0) * 0.025,
+                // [r22-islands] A laden barge sits flat.
+                BoatKind::WorksBarge => 0.0,
             };
             tilt *= Quat::from_rotation_z(bow);
             if b.kind == BoatKind::Sailboat {
@@ -147,6 +149,9 @@ pub(super) fn sync_private_boats(
             // [r18-eboats] The light bar on a call, flashing.
             let flash = ((t * 4.0 + ph) as i64) % 2 == 0;
             show(&mut q, e.rider, b.duty.is_some() && flash);
+        } else if b.kind == BoatKind::WorksBarge {
+            // [r22-islands] A works barge's deck cargo while laden.
+            show(&mut q, e.rider, b.barge.as_ref().is_some_and(|r| !r.loads.is_empty()));
         } else {
             show(&mut q, e.rider, out && b.kind == BoatKind::JetSki);
         }

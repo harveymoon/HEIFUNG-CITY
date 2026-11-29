@@ -73,6 +73,10 @@ pub enum BoatKind {
     Fireboat,
     /// A fast water ambulance.
     WaterAmbulance,
+    /// [r22-islands] A works barge: a self-propelled deck barge with its
+    /// wheelhouse aft and a bow ramp, carrying a building site's loads
+    /// where no road goes (`world/barges.rs`).
+    WorksBarge,
 }
 
 impl BoatKind {
@@ -127,6 +131,7 @@ impl BoatKind {
             BoatKind::PoliceBoat => "police boat",
             BoatKind::Fireboat => "fireboat",
             BoatKind::WaterAmbulance => "water ambulance",
+            BoatKind::WorksBarge => "works barge",
         }
     }
 
@@ -141,6 +146,7 @@ impl BoatKind {
             BoatKind::PoliceBoat => "police_boat",
             BoatKind::Fireboat => "fireboat",
             BoatKind::WaterAmbulance => "water_ambulance",
+            BoatKind::WorksBarge => "works_barge",
         }
     }
 
@@ -155,6 +161,7 @@ impl BoatKind {
             BoatKind::PoliceBoat => (11.0, 3.6),
             BoatKind::Fireboat => (17.0, 5.4),
             BoatKind::WaterAmbulance => (12.0, 3.8),
+            BoatKind::WorksBarge => (26.0, 8.0),
         }
     }
 
@@ -171,6 +178,8 @@ impl BoatKind {
             BoatKind::PoliceBoat => 15.5,
             BoatKind::Fireboat => 9.5,
             BoatKind::WaterAmbulance => 14.0,
+            // [r22-islands] Laden, at 8 knots.
+            BoatKind::WorksBarge => 4.1,
         }
     }
 
@@ -326,6 +335,9 @@ pub enum Mooring {
     /// station): at the station's own jetty, or at a dock near it
     /// (`Boat::port`). No owner household.
     Station,
+    /// [r22-islands] A works barge on a run to a building site (`dock` is
+    /// the quay it loads at, or the site): no owner; gone when back.
+    Works,
 }
 
 /// One private boat.
@@ -362,6 +374,9 @@ pub struct Boat {
     /// [r18-eboats] An emergency boat on a call.
     #[serde(default)]
     pub duty: Option<Duty>,
+    /// [r22-islands] A works barge's run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub barge: Option<crate::world::barges::BargeRun>,
 }
 
 /// [r18-eboats] Where an emergency boat puts its crew ashore (or stands
@@ -383,6 +398,14 @@ pub enum LandingKind {
     OffBuilding,
     /// Alongside a burning boat.
     Alongside,
+}
+
+impl Mooring {
+    /// [r22-islands] A resident's boat (not the city's emergency boats nor
+    /// a works barge).
+    pub fn is_private(self) -> bool {
+        matches!(self, Mooring::Marina | Mooring::Home)
+    }
 }
 
 impl LandingKind {
@@ -537,17 +560,20 @@ pub struct PrivateBoats {
     pub island_cover: Vec<crate::world::eboats::IslandCover>,
     #[serde(skip)]
     pub island_cover_at: Option<u64>,
+    /// [r22-islands] The works barges' runs, today and all time.
+    #[serde(default)]
+    pub barges: crate::world::barges::BargeStats,
 }
 
 impl PrivateBoats {
     /// Boats out on a trip now (the residents'; not the emergency boats).
     pub fn out(&self) -> usize {
-        self.boats.values().filter(|b| b.trip.is_some() && b.mooring != Mooring::Station).count()
+        self.boats.values().filter(|b| b.trip.is_some() && b.mooring.is_private()).count()
     }
 
     /// The boat kept at berth `slot` of `dock`.
     pub fn at_berth(&self, dock: BuildingId, slot: u16) -> Option<BoatId> {
-        self.boats.iter().find(|(_, b)| b.dock == dock && b.slot == slot).map(|(id, _)| id)
+        self.boats.iter().find(|(_, b)| b.dock == dock && b.slot == slot && b.mooring.is_private()).map(|(id, _)| id)
     }
 }
 

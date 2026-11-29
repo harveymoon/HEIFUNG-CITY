@@ -207,9 +207,10 @@ impl World {
         if b.port.is_some() {
             return true;
         }
-        let Some((seg, _)) = self.truck_stop(bid) else { return false };
-        let Some(s) = self.roads.try_segment(seg).filter(|s| s.alive && s.is_street()) else { return false };
-        [s.a, s.b].into_iter().any(|n| self.drive_component(n).is_some_and(|c| nets.contains(&c)))
+        let by_road = self.truck_stop(bid).and_then(|(seg, _)| self.roads.try_segment(seg).filter(|s| s.alive && s.is_street())).is_some_and(|s| [s.a, s.b].into_iter().any(|n| self.drive_component(n).is_some_and(|c| nets.contains(&c))));
+        // [r22-islands] No road, but the shore near: its loads come by
+        // works barge (`world/barges.rs`), its crew with them.
+        by_road || self.barge_landing(bid).is_some()
     }
 
     /// [r19-flagsS] (Harvey FL15: "do our build teams bring up supplies on
