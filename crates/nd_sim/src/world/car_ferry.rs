@@ -507,7 +507,7 @@ impl World {
     /// [RS9] False only when the two street pieces lie on street networks
     /// that do not join (`drive_component`), so no route search between
     /// them can succeed: a whole-network failing search saved.
-    fn may_drive_between(&self, a: SegmentId, b: SegmentId) -> bool {
+    pub(in crate::world) fn may_drive_between(&self, a: SegmentId, b: SegmentId) -> bool {
         let comp = |s: SegmentId| self.roads.try_segment(s).filter(|x| x.is_street()).and_then(|x| self.drive_component(x.a));
         match (comp(a), comp(b)) {
             (Some(x), Some(y)) => x == y,

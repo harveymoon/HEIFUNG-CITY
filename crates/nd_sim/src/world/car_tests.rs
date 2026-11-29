@@ -198,7 +198,9 @@ fn a_car_parks_at_the_kerb_where_it_stops_and_pulls_out_from_there() {
         }
     }
     let first = first.expect("it drove off");
-    assert!(first.distance(spot.pos) < 4.0, "from its spot ({first} vs {})", spot.pos);
+    // [r22-traffic] Into the near lane, or across into the far one when
+    // that is the shorter way (one lane over).
+    assert!(first.distance(spot.pos) < 4.0 + crate::roads::LANE_WIDTH, "from its spot ({first} vs {})", spot.pos);
     assert_consistent(&w);
 }
 

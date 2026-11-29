@@ -574,6 +574,13 @@ impl World {
         self.note_parked(driver, &spot, tries);
         let secs = self.config.traffic_seconds_per_tick;
         let roll = self.rng.random_bool(0.15);
+        // [r22-traffic] (CL14) Where the trip was going, for what parking
+        // costs there.
+        let dest = match self.citizens.get(driver).map(|c| &c.activity) {
+            Some(Activity::Driving { to: Some(b), .. }) => self.building_entrance(*b),
+            _ => None,
+        };
+        let walk = self.config.walk_speed.max(0.1);
         let Some(c) = self.citizens.get_mut(driver) else { return };
         if c.commute.search_since > 0 {
             let s = tick.saturating_sub(c.commute.search_since) as f32 * secs;
@@ -581,6 +588,11 @@ impl World {
             c.commute.search_since = 0;
             self.vehicles.stats.search_seconds_today += s;
         }
+        if let Some(d) = dest {
+            let lost = c.commute.searched / secs + spot.pos.distance(d) / walk;
+            self.learn_parking(d, lost);
+        }
+        let Some(c) = self.citizens.get_mut(driver) else { return };
         if c.commute.drive_since > 0 {
             c.commute.drive_minutes = tick.saturating_sub(c.commute.drive_since) as f32;
             c.commute.drive_since = 0;
