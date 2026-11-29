@@ -394,3 +394,51 @@ building seed (hashes, no RNG draws).
   (and a third of the flats a sill) in it; `kit::dense_windows` too. The
   budget tests give it its own allowance (two and a half times the base
   budget, like Mid and Near together); a demolition site drops it.
+
+## Distance detail: the far LOD [r21-lod]
+
+The first step toward our own "Nanite" (`render/far_lod.rs`). Past the detail
+bands, the building base meshes themselves get a far version:
+
+- **What is dropped.** Each chunk layer's base mesh without triangles smaller
+  than `MIN_AREA` (0.2 m²: trim, rails, rooftop gear, small box edges) and
+  without window frames behind a pane (a Matte decal 1-8 cm behind a Glass,
+  Glow or boarded pane, found by a 2 m hash of the panes). Walls, roofs,
+  panes, trees (`Foliage`, kept whole: thinned canopies go see-through) and
+  every glow stay; the glow keeps one mesh at every distance, so the night
+  city is unchanged. Big city: 2.19 M base triangles (non-glow) -> 1.05 M before the
+  trees were kept, ~1.17 M after (`far.triangles`).
+- **Merged.** The settled layers' far meshes are merged per surface over a
+  512 m cell (`CELL_CHUNKS` = 4 chunks a side) on the async pool when a chunk
+  in it changes (all at once after a load). Live layers (sites, car parks)
+  keep a far mesh of their own per chunk (they change too often to merge).
+- **Switched.** Near base and far meshes of a cell are placed at the cell's
+  centre and carry abrupt `VisibilityRange`s meeting at the same distance
+  from it: to far past `SWITCH_OUT` (900 m), back to near inside
+  `SWITCH_IN` (860 m); `switch_cells` moves both ranges when a cell flips,
+  so the shown side stays shown (no flicker at the edge). The nearest
+  building of a cell is then at least ~500 m off, where what was dropped is
+  below a pixel. A dithered crossfade was tried first and dropped: its
+  shader variants (discard in the prepass and opaque pass for every
+  building material) cost ~30 s of 100+ ms frames after the first load and
+  gave the GPU nothing back.
+- **Shadows.** Detail-layer meshes (`DetailShadow`) stop casting shadows
+  past 280 m from the camera (back on inside 250 m); far cells cast from the
+  simplified mesh. Weathered twins (`weathering.rs`) copy the marks
+  (`copy_marks`), since the twin is the mesh drawn.
+- `ND_FAR_LOD=0` draws every chunk at full detail at every distance (for
+  A/B runs in one exe).
+- `status.render.building_triangles_drawn` (building triangles in the meshes
+  the camera drew last frame, after culling), `building_drawn` (meshes and
+  triangles drawn by kind: `near_base`, `far`, `glow`, `detail`, `other`) and
+  `far` (`cells`, `meshes`, `triangles`).
+
+**Bevy meshlets (feasibility only).** Bevy 0.19's virtual geometry needs
+`MeshletMesh` assets preprocessed offline (meshoptimizer clustering and a
+DAG of simplified clusters), its own material path (no vertex colours, our
+weathering and window-light extensions would need porting) and storage
+buffers. Our chunk meshes are rebuilt at run time on every edit and lean on
+vertex colours and two material extensions. It would need run-time meshlet
+building per chunk on the pool (seconds per chunk at 512 m) and a material
+port; the frame is CPU-bound on draw preparation, which meshlets only help
+once everything is in them. Not now: the cheaper levers (a far glow, per-chunk culling inside a cell) are filed in todo.md.

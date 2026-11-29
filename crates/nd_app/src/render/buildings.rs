@@ -348,6 +348,8 @@ pub(super) fn sync_buildings(
                 commands.entity(e).despawn();
             }
         }
+        // [r21-lod] And the far cells, merged again below.
+        state.far.clear(&mut commands);
         state.building_chunks.clear();
         state.plant_sites.clear();
         if sim.full_rebuild {
@@ -465,6 +467,9 @@ pub(super) fn sync_buildings(
         for r in ready.iter_mut() {
             swap_in(&mut commands, &mut meshes, &mats, &mut sim, &mut state, &mut stats, r, work);
         }
+        // [r21-lod] Every far cell now too, so no far chunk is missing on
+        // the first frames.
+        state.far.build_all_now(&mut commands, &mut meshes, &mats);
         stats.chunks.full_ms = frame_began.elapsed().as_secs_f32() * 1000.0;
     } else {
         for k in &dirty {
@@ -649,7 +654,17 @@ fn swap_in(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials,
             None => state.plant_sites.remove(&id),
         };
     }
-    let chunk = spawn_layer(commands, meshes, mats, r, work);
+    let cell = super::far_lod::cell_of(r.key.0);
+    let near = r.near_at.map(|_| state.far.range_for(cell, false));
+    let far = r.near_at.map(|_| state.far.range_for(cell, true));
+    // [r21-lod] A settled layer's far mesh goes to its far cell (merged by
+    // `far_lod::sync_far_cells`); a live one's is its own.
+    if r.key.1 == super::chunk_jobs::Layer::Settled {
+        state.far.set(r.key.0, r.far.take());
+    } else {
+        state.far.set_live(r.key.0, r.near_at.is_some() && !r.base.is_empty());
+    }
+    let chunk = spawn_layer(commands, meshes, mats, r, work, near, far);
     if !chunk.entities.is_empty() {
         state.chunks.insert(r.key, chunk);
     }
@@ -684,16 +699,36 @@ pub(super) fn detail_stats(state: Res<RenderState>, cams: Query<&GlobalTransform
 
 /// [r13-detail] Count the mesh entities the camera drew last frame, and
 /// those under a distance band, for `status.render`.
-pub(super) fn mesh_stats(q: Query<(&ViewVisibility, Has<bevy::camera::visibility::VisibilityRange>), With<Mesh3d>>, mut stats: ResMut<RenderStats>) {
-    let (mut all, mut banded) = (0, 0);
-    for (v, ranged) in &q {
+/// [r21-lod] The near base meshes and far cells carry a range too but are
+/// not detail: counted apart, with the building triangles drawn.
+#[allow(clippy::type_complexity)]
+pub(super) fn mesh_stats(
+    q: Query<(&ViewVisibility, Has<bevy::camera::visibility::VisibilityRange>, Option<&super::far_lod::DrawnTris>, Option<&super::far_lod::LodCell>, Has<super::far_lod::DetailShadow>, Has<BuildingTag>, Has<NotShadowReceiver>), With<Mesh3d>>,
+    mut stats: ResMut<RenderStats>,
+) {
+    let (mut all, mut banded, mut tris) = (0, 0, 0);
+    // Building meshes drawn by kind: near base, far cell, glow, detail,
+    // the rest (live layers' walls, cranes, rigs); meshes and triangles.
+    let mut kinds = [[0usize; 2]; 5];
+    for (v, ranged, t, cell, det, bld, glow) in &q {
         if v.get() {
             all += 1;
-            banded += ranged as usize;
+            let (nb, fc) = (cell.is_some_and(|c| !c.far), cell.is_some_and(|c| c.far));
+            banded += (ranged && cell.is_none()) as usize;
+            let n = t.map_or(0, |t| t.0 as usize);
+            tris += n;
+            // Weathered twins carry the marks, not the tag.
+            if bld || t.is_some() {
+                let k = if nb { 0 } else if fc { 1 } else if glow { 2 } else if det { 3 } else { 4 };
+                kinds[k][0] += 1;
+                kinds[k][1] += n;
+            }
         }
     }
     stats.visible_meshes = all;
     stats.visible_detail_meshes = banded;
+    stats.building_tris_drawn = tris;
+    stats.building_drawn = kinds;
 }
 
 /// A tower crane's head, turned about its mast by [`animate_cranes`]. Each

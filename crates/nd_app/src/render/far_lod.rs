@@ -1,0 +1,482 @@
+//! [r21-lod] Distance detail for building chunks: a simplified far version
+//! of the settled buildings, merged over [`CELL_CHUNKS`]² chunks, swapped
+//! in by distance with Bevy's dithered crossfade.
+//!
+//! - **Far mesh.** Each settled layer's base mesh without the triangles
+//!   that are below a pixel from afar: anything smaller than
+//!   [`MIN_AREA`] (trim, rails, rooftop gear, edges of small boxes) and the
+//!   window frames behind a pane (a Matte decal just behind a Glass, Glow
+//!   or boarded pane, which shows only as a 12 cm rim). Walls, roofs, panes,
+//!   trees (leaves are small triangles; thinned, a canopy goes see-through)
+//!   and every glow (lit windows, signs) stay, so the city keeps its look
+//!   by day and by night. The detail layers (Mid, Near, Close) have their
+//!   own ranges and are never part of it.
+//! - **Merged.** The far meshes of a cell's chunks are one mesh per surface
+//!   (a 512 m cell instead of sixteen chunks),
+//!   merged on the async pool when a chunk in it changes.
+//! - **Switched.** A settled chunk's base meshes are placed at their cell's
+//!   centre; near and far meshes of a cell carry abrupt `VisibilityRange`s
+//!   meeting at the same distance from that same point, so exactly one of
+//!   them is drawn. The switch is [`SWITCH_OUT`] going out and
+//!   [`SWITCH_IN`] coming back ([`switch_cells`] moves both ranges when a
+//!   cell flips), so a camera resting at the edge never flickers. What
+//!   changes is below a pixel there (the nearest building of a 512 m cell
+//!   is ~540 m off). A dithered crossfade was tried first: its shader
+//!   variants (discard in the prepass and opaque pass, for every building
+//!   material) cost ~30 s of 100+ ms frames compiling after the first load
+//!   and gave the GPU nothing back. A live layer (sites, car parks, which
+//!   change too often to merge) has its own far meshes, switched with its
+//!   cell. The glow keeps one mesh at every distance.
+//! - **Shadows.** The detail layers stop casting shadows past
+//!   [`DETAIL_SHADOW_OFF`] (back on inside [`DETAIL_SHADOW_ON`]); far cells
+//!   cast from the simplified mesh.
+//!
+//! `ND_FAR_LOD=0` turns it off (every chunk drawn as before).
+
+use super::*;
+use bevy::tasks::{block_on, AsyncComputeTaskPool, Task};
+use std::sync::Arc;
+
+/// Chunks per far cell side.
+pub(super) const CELL_CHUNKS: i32 = 4;
+/// The switch, metres from the camera to the cell's centre: to far going
+/// out past `SWITCH_OUT`, back to near coming in past `SWITCH_IN`. A
+/// 512 m cell's nearest building is then at least ~500 m off.
+pub(super) const SWITCH_OUT: f32 = 900.0;
+pub(super) const SWITCH_IN: f32 = 860.0;
+/// Triangles smaller than this (m²) are left out of the far mesh.
+pub(super) const MIN_AREA: f32 = 0.2;
+/// Detail layers cast shadows only within this of the camera (hysteresis).
+pub(super) const DETAIL_SHADOW_OFF: f32 = 280.0;
+pub(super) const DETAIL_SHADOW_ON: f32 = 250.0;
+/// Far cells merged at once on the pool.
+const MAX_JOBS: usize = 3;
+
+/// `ND_FAR_LOD=0` draws every chunk at full detail at every distance.
+pub(super) fn far_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("ND_FAR_LOD").map_or(true, |v| v != "0"))
+}
+
+pub(super) type CellKey = (i32, i32);
+
+pub(super) fn cell_of(c: ChunkKey) -> CellKey {
+    (c.0.div_euclid(CELL_CHUNKS), c.1.div_euclid(CELL_CHUNKS))
+}
+
+/// The point both the near and far meshes of a cell are measured from.
+pub(super) fn cell_centre(k: CellKey) -> Vec3 {
+    let s = CHUNK * CELL_CHUNKS as f32;
+    Vec3::new((k.0 as f32 + 0.5) * s, 0.0, (k.1 as f32 + 0.5) * s)
+}
+
+/// The range of a cell's near (`far` false) or far meshes while the
+/// switch is at `at` metres: abrupt (no dither), meeting there.
+pub(super) fn range(far: bool, at: f32) -> VisibilityRange {
+    if far {
+        VisibilityRange { start_margin: at..at, end_margin: 1.0e7..1.0e7, use_aabb: false }
+    } else {
+        VisibilityRange { start_margin: 0.0..0.0, end_margin: at..at, use_aabb: false }
+    }
+}
+
+/// Where a cell switches now: a cell showing far comes back at
+/// `SWITCH_IN`, one showing near goes far at `SWITCH_OUT`.
+fn switch_at(showing_far: bool) -> f32 {
+    if showing_far { SWITCH_IN } else { SWITCH_OUT }
+}
+
+/// A mesh of a far cell: its near (a settled chunk's base) or far side.
+#[derive(Component, Clone, Copy)]
+pub(super) struct LodCell {
+    pub cell: CellKey,
+    pub far: bool,
+}
+
+/// [`apply_weathering`](super::weathering) spawns the drawn twin of a
+/// weathered mesh: it gets these marks too.
+pub(super) fn copy_marks(t: &mut EntityCommands, (tris, cell, shadow): (Option<&DrawnTris>, Option<&LodCell>, Option<&DetailShadow>)) {
+    if let Some(x) = tris {
+        t.insert(*x);
+    }
+    if let Some(x) = cell {
+        t.insert(*x);
+    }
+    if let Some(x) = shadow {
+        t.insert(x.clone());
+    }
+}
+
+/// A building mesh's triangles, for the drawn-triangle count.
+#[derive(Component, Clone, Copy)]
+pub(super) struct DrawnTris(pub u32);
+
+/// A detail layer mesh and the centre its shadow distance is measured from.
+#[derive(Component, Clone)]
+pub(super) struct DetailShadow(pub Vec3);
+
+/// A chunk's far mesh: per surface, world positions.
+pub(super) type FarParts = Arc<Vec<(Surface, MeshData)>>;
+
+/// The panes (Glass, Glow, boarded Wood) of a geometry, by 2 m cell of
+/// their triangles' centroids, for finding the frames behind them.
+struct Panes {
+    cells: HashMap<(i32, i32, i32), Vec<(Vec3, Vec3)>>,
+}
+
+const PANE_CELL: f32 = 2.0;
+
+fn cell3(p: Vec3) -> (i32, i32, i32) {
+    ((p.x / PANE_CELL).floor() as i32, (p.y / PANE_CELL).floor() as i32, (p.z / PANE_CELL).floor() as i32)
+}
+
+impl Panes {
+    fn of(geo: &Geometry) -> Self {
+        let mut cells: HashMap<(i32, i32, i32), Vec<(Vec3, Vec3)>> = HashMap::new();
+        for (s, m) in geo.iter() {
+            if !matches!(s.base(), Surface::Glass | Surface::Glow | Surface::Wood) {
+                continue;
+            }
+            for t in m.indices.chunks_exact(3) {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+                let n = (b - a).cross(c - a);
+                let len = n.length();
+                if len < 1e-6 {
+                    continue;
+                }
+                let n = n / len;
+                if n.y.abs() > 0.3 {
+                    continue;
+                }
+                let mid = (a + b + c) / 3.0;
+                cells.entry(cell3(mid)).or_default().push((mid, n));
+            }
+        }
+        Panes { cells }
+    }
+
+    /// Whether triangle `abc` (unit normal `n`) is a window frame: a wall
+    /// decal with a pane just in front of it, inside it.
+    fn behind_pane(&self, a: Vec3, b: Vec3, c: Vec3, n: Vec3) -> bool {
+        if n.y.abs() > 0.3 || self.cells.is_empty() {
+            return false;
+        }
+        let lo = cell3(a.min(b).min(c) - Vec3::splat(0.1));
+        let hi = cell3(a.max(b).max(c) + Vec3::splat(0.1));
+        if (hi.0 - lo.0) * (hi.1 - lo.1) * (hi.2 - lo.2) > 64 {
+            return false;
+        }
+        for x in lo.0..=hi.0 {
+            for y in lo.1..=hi.1 {
+                for z in lo.2..=hi.2 {
+                    let Some(v) = self.cells.get(&(x, y, z)) else { continue };
+                    for &(p, pn) in v {
+                        let d = (p - a).dot(n);
+                        if pn.dot(n) > 0.98 && (0.003..0.08).contains(&d) && inside(p - n * d, a, b, c) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
+/// Whether `p` (in the triangle's plane) is inside triangle `abc`.
+fn inside(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> bool {
+    let n = (b - a).cross(c - a);
+    let s1 = (b - a).cross(p - a).dot(n);
+    let s2 = (c - b).cross(p - b).dot(n);
+    let s3 = (a - c).cross(p - c).dot(n);
+    s1 >= 0.0 && s2 >= 0.0 && s3 >= 0.0
+}
+
+/// Why a triangle stayed out of the far mesh (for the probe).
+#[derive(Default, Debug, Clone, Copy)]
+pub(super) struct FarCount {
+    pub kept: usize,
+    pub small: usize,
+    pub frames: usize,
+}
+
+/// The far version of a layer's base mesh (glow left out: it stays in the
+/// layer's own glow mesh at every distance).
+pub(super) fn simplify(geo: &Geometry) -> (Vec<(Surface, MeshData)>, FarCount) {
+    let panes = Panes::of(geo);
+    let mut out = Vec::new();
+    let mut count = FarCount::default();
+    for (s, m) in geo.iter() {
+        if s.is_glow() {
+            continue;
+        }
+        let frames_here = s.base() == Surface::Matte;
+        // Trees are made of small leaves: thinned, a canopy would go
+        // see-through and paler from afar. Kept whole.
+        let min_area = if s.base() == Surface::Foliage { 0.0 } else { MIN_AREA };
+        let mut far = MeshData::default();
+        let mut remap = vec![u32::MAX; m.positions.len()];
+        let has_aux = !m.aux.is_empty();
+        let aux = if has_aux { m.aux_full() } else { Vec::new() };
+        let tangents = m.tangents.len() == m.positions.len();
+        for t in m.indices.chunks_exact(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+            let cr = (b - a).cross(c - a);
+            let len = cr.length();
+            if len * 0.5 < min_area {
+                count.small += 1;
+                continue;
+            }
+            if frames_here && panes.behind_pane(a, b, c, cr / len) {
+                count.frames += 1;
+                continue;
+            }
+            count.kept += 1;
+            for &i in t {
+                let i = i as usize;
+                if remap[i] == u32::MAX {
+                    remap[i] = far.positions.len() as u32;
+                    far.positions.push(m.positions[i]);
+                    far.normals.push(m.normals[i]);
+                    far.colors.push(m.colors.get(i).copied().unwrap_or([1.0; 4]));
+                    far.uvs.push(m.uvs.get(i).copied().unwrap_or([0.0; 2]));
+                    if tangents {
+                        far.tangents.push(m.tangents[i]);
+                    }
+                    if has_aux {
+                        far.aux.push(aux[i]);
+                    }
+                }
+                far.indices.push(remap[i]);
+            }
+        }
+        if !far.indices.is_empty() {
+            out.push((s, far));
+        }
+    }
+    (out, count)
+}
+
+/// Move a mesh's positions by `-at` (a chunk's base mesh placed at its
+/// cell's centre).
+pub(super) fn offset(m: &mut MeshData, at: Vec3) {
+    for p in m.positions.iter_mut() {
+        p[0] -= at.x;
+        p[1] -= at.y;
+        p[2] -= at.z;
+    }
+}
+
+/// One far cell's merged meshes (local to its centre) and their triangles.
+type Merged = Vec<(Surface, Mesh, usize)>;
+
+/// Merge a cell's chunks' far meshes, surface by surface.
+fn merge(parts: &[FarParts], at: Vec3) -> Merged {
+    let mut by: Vec<MeshData> = (0..Surface::ALL.len()).map(|_| MeshData::default()).collect();
+    let mut tangents_ok = vec![true; Surface::ALL.len()];
+    for p in parts {
+        for (s, m) in p.iter() {
+            let k = s.index();
+            tangents_ok[k] &= m.tangents.len() == m.positions.len();
+            by[k].append(m);
+        }
+    }
+    let mut out = Vec::new();
+    for (k, mut m) in by.into_iter().enumerate() {
+        if m.indices.is_empty() {
+            continue;
+        }
+        if !tangents_ok[k] {
+            m.tangents.clear();
+        }
+        offset(&mut m, at);
+        let tris = m.indices.len() / 3;
+        out.push((Surface::ALL[k], to_mesh(&m, true), tris));
+    }
+    out
+}
+
+#[derive(Default)]
+struct Cell {
+    entities: Vec<Entity>,
+    triangles: usize,
+    dirty: bool,
+}
+
+/// Far cells and the far mesh of every settled chunk.
+#[derive(Default)]
+pub(super) struct FarCells {
+    chunks: HashMap<ChunkKey, FarParts>,
+    cells: HashMap<CellKey, Cell>,
+    jobs: HashMap<CellKey, Task<Merged>>,
+    /// The cells showing their far side now (the rest show near).
+    showing_far: HashSet<CellKey>,
+    /// Live layers drawn with a far side of their own.
+    live: HashSet<ChunkKey>,
+}
+
+impl FarCells {
+    /// The range a new near or far mesh of cell `k` takes now.
+    pub(super) fn range_for(&self, k: CellKey, far: bool) -> VisibilityRange {
+        range(far, switch_at(self.showing_far.contains(&k)))
+    }
+
+    /// A settled chunk drawn again: its far mesh (None or empty: nothing).
+    pub(super) fn set(&mut self, chunk: ChunkKey, far: Option<FarParts>) {
+        match far.filter(|f| !f.is_empty()) {
+            Some(f) => {
+                self.chunks.insert(chunk, f);
+            }
+            None => {
+                if self.chunks.remove(&chunk).is_none() {
+                    return;
+                }
+            }
+        }
+        self.cells.entry(cell_of(chunk)).or_default().dirty = true;
+    }
+
+    /// A live layer drawn again: whether it has a near and far side.
+    pub(super) fn set_live(&mut self, chunk: ChunkKey, on: bool) {
+        if on {
+            self.live.insert(chunk);
+        } else {
+            self.live.remove(&chunk);
+        }
+    }
+
+    /// Everything goes (a load, a new look).
+    pub(super) fn clear(&mut self, commands: &mut Commands) {
+        self.jobs.clear();
+        self.chunks.clear();
+        self.showing_far.clear();
+        self.live.clear();
+        for (_, c) in self.cells.drain() {
+            for e in c.entities {
+                commands.entity(e).despawn();
+            }
+        }
+    }
+
+    fn parts_of(&self, k: CellKey) -> Vec<FarParts> {
+        let mut keys: Vec<ChunkKey> = self.chunks.keys().copied().filter(|c| cell_of(*c) == k).collect();
+        keys.sort_unstable();
+        keys.into_iter().map(|c| self.chunks[&c].clone()).collect()
+    }
+
+    fn put(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, k: CellKey, merged: Merged) {
+        let showing_far = self.showing_far.contains(&k);
+        let cell = self.cells.entry(k).or_default();
+        for e in cell.entities.drain(..) {
+            commands.entity(e).despawn();
+        }
+        let at = cell_centre(k);
+        cell.triangles = 0;
+        for (s, mesh, tris) in merged {
+            let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
+            let r = range(true, switch_at(showing_far));
+            let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::from_translation(at), BuildingTag, LodCell { cell: k, far: true }, r, DrawnTris(tris as u32)));
+            if weathered {
+                e.insert(super::weathering::Weathered(s));
+            }
+            cell.triangles += tris;
+            cell.entities.push(e.id());
+        }
+    }
+
+    /// Merge every dirty cell now, on every core (after a load).
+    pub(super) fn build_all_now(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials) {
+        let keys: Vec<CellKey> = self.cells.iter().filter(|(_, c)| c.dirty).map(|(k, _)| *k).collect();
+        let work: Vec<(CellKey, Vec<FarParts>)> = keys.iter().map(|k| (*k, self.parts_of(*k))).collect();
+        let done: Vec<(CellKey, Merged)> = bevy::tasks::ComputeTaskPool::get().scope(|s| {
+            for (k, parts) in &work {
+                s.spawn(async move { (*k, merge(parts, cell_centre(*k))) });
+            }
+        });
+        for (k, m) in done {
+            self.cells.get_mut(&k).expect("listed").dirty = false;
+            self.put(commands, meshes, mats, k, m);
+        }
+    }
+
+    /// Take in finished merges and start the dirty cells' (a few at once).
+    pub(super) fn step(&mut self, commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials) {
+        let done: Vec<CellKey> = self.jobs.iter().filter(|(_, t)| t.is_finished()).map(|(k, _)| *k).collect();
+        for k in done {
+            let task = self.jobs.remove(&k).expect("listed");
+            let m = block_on(task);
+            self.put(commands, meshes, mats, k, m);
+        }
+        let mut dirty: Vec<CellKey> = self.cells.iter().filter(|(k, c)| c.dirty && !self.jobs.contains_key(k)).map(|(k, _)| *k).collect();
+        dirty.sort_unstable();
+        for k in dirty.into_iter().take(MAX_JOBS.saturating_sub(self.jobs.len())) {
+            let parts = self.parts_of(k);
+            self.cells.get_mut(&k).expect("listed").dirty = false;
+            let at = cell_centre(k);
+            self.jobs.insert(k, AsyncComputeTaskPool::get().spawn(async move { merge(&parts, at) }));
+        }
+        // Cells left with no chunk and no meshes.
+        self.cells.retain(|k, c| !c.entities.is_empty() || c.dirty || self.jobs.contains_key(k));
+    }
+
+    /// Cells, their mesh entities and triangles.
+    pub(super) fn stats(&self) -> [usize; 3] {
+        [self.cells.len(), self.cells.values().map(|c| c.entities.len()).sum(), self.cells.values().map(|c| c.triangles).sum()]
+    }
+}
+
+/// Merge the far cells whose chunks changed (on the pool, a few at once).
+pub(super) fn sync_far_cells(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mats: Res<Materials>, mut state: ResMut<RenderState>, mut stats: ResMut<RenderStats>) {
+    let _t = crate::frame_stats::span("sync_far_cells");
+    state.far.step(&mut commands, &mut meshes, &mats);
+    stats.far = state.far.stats();
+}
+
+/// Flip the cells the camera crossed a switch distance of: both sides'
+/// ranges move to the other distance (the side shown stays shown).
+pub(super) fn switch_cells(cams: Query<&GlobalTransform, With<Camera3d>>, mut state: ResMut<RenderState>, mut q: Query<(&LodCell, &mut VisibilityRange)>) {
+    let Some(eye) = cams.iter().next().map(|t| t.translation()) else { return };
+    let far = &mut state.far;
+    let mut flipped: HashSet<CellKey> = HashSet::new();
+    let live: HashSet<CellKey> = far.live.iter().map(|c| cell_of(*c)).collect();
+    for &k in far.cells.keys().chain(live.iter()) {
+        let d = eye.distance(cell_centre(k));
+        let showing = far.showing_far.contains(&k);
+        if showing != (d > switch_at(showing)) {
+            flipped.insert(k);
+        }
+    }
+    if flipped.is_empty() {
+        return;
+    }
+    for k in &flipped {
+        if !far.showing_far.remove(k) {
+            far.showing_far.insert(*k);
+        }
+    }
+    for (c, mut r) in &mut q {
+        if flipped.contains(&c.cell) {
+            *r = range(c.far, switch_at(far.showing_far.contains(&c.cell)));
+        }
+    }
+}
+
+/// The detail layers cast shadows only near the camera: a sill or an AC
+/// unit 300 m off throws a shadow smaller than a texel of the far cascades
+/// but costs the shadow passes its triangles.
+pub(super) fn detail_shadows(mut commands: Commands, cams: Query<&GlobalTransform, With<Camera3d>>, q: Query<(Entity, &DetailShadow, Has<NotShadowCaster>)>) {
+    let Some(eye) = cams.iter().next().map(|t| t.translation()) else { return };
+    let (off2, on2) = (DETAIL_SHADOW_OFF * DETAIL_SHADOW_OFF, DETAIL_SHADOW_ON * DETAIL_SHADOW_ON);
+    for (e, d, none) in &q {
+        let d2 = eye.distance_squared(d.0);
+        if !none && d2 > off2 {
+            commands.entity(e).try_insert(NotShadowCaster);
+        } else if none && d2 < on2 {
+            commands.entity(e).try_remove::<NotShadowCaster>();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "far_lod_tests.rs"]
+mod tests;
