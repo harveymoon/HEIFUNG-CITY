@@ -913,6 +913,15 @@ where
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CarStats {
+    /// [r21-trips] Minutes a drive in this town takes over the free-flow
+    /// reckoning (jams, the detours of one-way streets, pulling out; not the
+    /// hunt for a space, which each driver weighs from their own): a running
+    /// average over the drives lately finished, 0 until one is. The mode
+    /// choice adds it to every drive it prices.
+    pub drive_overhead: f32,
+    /// Drives that went into `drive_overhead` (to 500; a plain mean until
+    /// then, so the first few do not set it alone).
+    pub drive_overhead_n: u32,
     /// Private cars created and destroyed since the city began.
     pub created_total: u32,
     pub destroyed_total: u32,
