@@ -116,28 +116,28 @@ impl World {
         self.citizens[id].to_car = None;
         if fresh && purpose != Purpose::Home {
             // [lunch] Breakfast first, then a meal packed for later.
-            self.breakfast(id);
-            self.pack_meal(id);
+            crate::prof!("tt_breakfast", self.breakfast(id));
+            crate::prof!("tt_pack_meal", self.pack_meal(id));
         }
         if fresh {
             self.citizens[id].pending_footfall.clear();
         }
         // [megablocks] Within one arcology: a lift ride, not the streets.
-        if self.trip_inside_megablock(id, origin, target, purpose) {
+        if crate::prof!("tt_megablock", self.trip_inside_megablock(id, origin, target, purpose)) {
             return;
         }
         // [ped-highway] Someone out on a highway or ramp steps onto the
         // pavement before setting off.
         if self.citizens[id].inside.is_none() {
             let p = self.citizens[id].pos;
-            let to = self.kerbside(p);
+            let to = crate::prof!("tt_kerbside", self.kerbside(p));
             if to != p {
                 let c = &mut self.citizens[id];
                 c.pos = to;
                 c.prev_pos = to;
             }
         }
-        let Some((_from_seg, from_pt, from_node)) = self.origin_for(id) else {
+        let Some((_from_seg, from_pt, from_node)) = crate::prof!("tt_origin_for", self.origin_for(id)) else {
             self.citizens[id].activity = Activity::Idle;
             return;
         };
@@ -150,7 +150,7 @@ impl World {
         // the drive (`world/air.rs` decides); everyone else ranks the
         // ground modes below. Drone trips keep their own statistics.
         if allow_bus {
-            if let Some(plan) = self.consider_air(id, target, purpose, walk_from, entrance) {
+            if let Some(plan) = crate::prof!("tt_consider_air", self.consider_air(id, target, purpose, walk_from, entrance)) {
                 self.note_trip(id, &[(crate::insight::AIR, 0.0)], 0, purpose, target, fresh);
                 self.log_leg(id, log_from, target, purpose, crate::travel_log::MODE_AIR, fresh);
                 self.start_air_trip(id, plan, target, purpose, fresh);
@@ -160,11 +160,11 @@ impl World {
         // [bike-parking] Off a bench to a bike left at the park gate: ridden
         // home (it was left behind in the park, and the bike trips with it).
         let q = TripQuery { from: walk_from, to: entrance, target, purpose, allow_transit: allow_bus, allow_car, allow_bike: !seated || self.bike_waiting_here(id, walk_from) };
-        let ranked = self.choose_mode(id, &q);
+        let ranked = crate::prof!("tt_choose_mode", self.choose_mode(id, &q));
         // [taxis] A trip that would have gone by cab had one been in reach
         // is the demand a taxi company opens on.
         if fresh {
-            self.note_taxi_demand(id, &q, &ranked);
+            crate::prof!("tt_taxi_demand", self.note_taxi_demand(id, &q, &ranked));
         }
         let dist = walk_from.distance(entrance);
         // [insight] The ranking, for the citizen's history.
@@ -194,7 +194,7 @@ impl World {
                         self.begin_trip(id, opt.mode, dist);
                         // [passengers] Coworkers and family setting off
                         // from here the same way come along.
-                        self.pick_up(id, origin, target, purpose);
+                        crate::prof!("tt_pick_up", self.pick_up(id, origin, target, purpose));
                     }
                     return;
                 }

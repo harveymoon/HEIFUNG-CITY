@@ -60,11 +60,13 @@ impl World {
     /// `begin` starts the passenger's trip record (the mode choice does it
     /// itself).
     pub(super) fn join_ride(&mut self, p: CitizenId, driver: CitizenId, to: BuildingId, purpose: Purpose, kind: RideKind, begin: bool) -> bool {
-        if p == driver || self.seats_left(driver) == 0 || self.citizens.get(p).is_none_or(|c| c.activity.is_traveling()) {
+        if p == driver || self.citizens.get(p).is_none_or(|c| c.activity.is_traveling()) {
             return false;
         }
         let (Some(here), Some(dpos)) = (self.standing_at(p), self.citizens.get(driver).map(|d| d.pos)) else { return false };
-        if here.distance(dpos) > rides::TOGETHER {
+        // [r21-speed] The seats (a walk over every citizen) after the cheap
+        // tests: all of them only refuse, so the order changes nothing.
+        if here.distance(dpos) > rides::TOGETHER || self.seats_left(driver) == 0 {
             return false;
         }
         let Some(entrance) = self.building_entrance(to) else { return false };
@@ -290,14 +292,21 @@ impl World {
         }
         let tick = self.clock.tick;
         let name = self.citizens[driver].name.clone();
+        // [r21-speed] The seats counted once (`seats_left` walks every
+        // citizen) and one off for each who joins: only a join changes it
+        // here (the one joining was free, so no passenger of anyone before).
+        // At 07:01 on Harvey's day-82 city this loop asked 40 coworkers each
+        // twice over 17,000 people: 200 of the tick's 640 ms.
+        let mut seats = if pool.is_empty() { 0 } else { self.seats_left(driver) };
         for (m, to, why, kind) in pool {
-            if self.seats_left(driver) == 0 {
+            if seats == 0 {
                 break;
             }
             if !self.free_to_ride(m) {
                 continue;
             }
             if self.join_ride(m, driver, to, why, kind, true) {
+                seats -= 1;
                 let c = &mut self.citizens[m];
                 c.thought = format!("Getting a lift with {name}.");
                 c.next_decision_tick = tick + 60;

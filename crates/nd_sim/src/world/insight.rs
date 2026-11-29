@@ -308,6 +308,7 @@ impl World {
     /// `(mode, minutes)`; those before it could not be done), the runner-up,
     /// what for and where. `fresh` false: a later leg of the same trip.
     pub(super) fn note_trip(&mut self, id: CitizenId, modes: &[(u8, f32)], k: usize, purpose: Purpose, target: BuildingId, fresh: bool) {
+        crate::prof_scope!("tt_note_trip");
         let Some(&(mode, minutes)) = modes.get(k) else { return };
         let Some(c) = self.citizens.get(id) else { return };
         let failed = modes[..k].iter().fold(0u8, |m, (md, _)| m | 1u8.checked_shl(*md as u32).unwrap_or(0));
