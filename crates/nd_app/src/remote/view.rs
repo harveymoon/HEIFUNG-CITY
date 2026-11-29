@@ -392,6 +392,8 @@ pub fn citizen_row(w: &World, id: CitizenId, c: &Citizen) -> Value {
 
 pub fn citizen_detail(w: &World, id: CitizenId, c: &Citizen, favourite: bool) -> Value {
     let rent = c.home.and_then(|h| w.buildings.get(h)).map_or(0.0, |b| b.rent);
+    // [r21-homeless] Built outside the big object (json! recursion limit).
+    let notice_json = c.household.and_then(|h| w.households.get(h)).and_then(|hh| hh.notice).map(|n| json!({ "days_left": n.days_left(w.clock.day()), "reason": n.reason.label(), "given_day": n.given_day + 1, "ends_day": n.ends_day + 1 }));
     let mut v = json!({
         "id": key_str(id), "name": c.name, "personality": Personality::from_seed(c.seed).summary(),
         "activity": activity(w, c), "pos": v2(c.pos), "heading": round(c.heading), "visible": c.is_visible(),
@@ -410,7 +412,7 @@ pub fn citizen_detail(w: &World, id: CitizenId, c: &Citizen, favourite: bool) ->
             "id": key_str(h), "members": hh.members.iter().map(|m| key_str(*m)).collect::<Vec<_>>(), "money": round(hh.money),
             "groceries": round(hh.groceries), "income": round(w.household_income(h)), "rent_share": w.household_rent_share(h).filter(|s| s.is_finite()).map(round),
             // [r21-homeless]
-            "eviction_notice": hh.notice.map(|n| json!({ "days_left": n.days_left(w.clock.day()), "reason": n.reason.label(), "given_day": n.given_day + 1, "ends_day": n.ends_day + 1 })),
+            "eviction_notice": notice_json,
         }))),
         "vehicles": citizen_vehicles(w, c),
         "commute": {
