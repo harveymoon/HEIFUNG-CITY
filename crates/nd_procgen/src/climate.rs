@@ -214,7 +214,7 @@ fn snow_mesh(m: &mut MeshData, amount: f32) {
 /// streams stay as they were.
 pub fn climate_tree(g: &mut Geometry, pal: &Palette, w: Vec2, h: f32, canopy: f32, leaf: [f32; 3]) {
     let y = 0.0;
-    let r = hash01(w);
+    let r = crate::hash::hash01_sin(w);
     match pal.flora {
         Flora::Dry | Flora::Leafy => tree_kind(g, w, y, TreeKind::Round, h, canopy, pal.bark, leaf),
         Flora::Palms => {
@@ -247,9 +247,6 @@ pub fn vent_clear(world: &nd_sim::World, p: Vec2) -> bool {
     }
     !world.lots.values().any(|l| l.building.is_some() && nd_sim::geom::point_in_polygon(p, &l.polygon))
 }
-
-/// 0..1 from a position, for picks that must not draw from an RNG.
-pub use crate::hash::hash01_sin as hash01;
 
 #[cfg(test)]
 mod tests {
