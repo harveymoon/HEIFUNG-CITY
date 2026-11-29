@@ -272,8 +272,9 @@ impl Throttle {
     }
 }
 
-/// Effects switched off for profiling: `ND_LOOK_OFF=env,haze,ssao,taa,volumetric`.
-fn off(name: &str) -> bool {
+/// Effects switched off for profiling: `ND_LOOK_OFF=env,haze,ssao,taa,volumetric`
+/// (and `clouds,mist`, read by `clouds`).
+pub(super) fn off(name: &str) -> bool {
     use std::sync::OnceLock;
     static OFF: OnceLock<Vec<String>> = OnceLock::new();
     OFF.get_or_init(|| std::env::var("ND_LOOK_OFF").unwrap_or_default().split(',').map(|s| s.trim().to_ascii_lowercase()).collect()).iter().any(|s| s == name)

@@ -188,16 +188,7 @@ fn mw(x: f32) -> String {
 
 /// A whole number with thousands separators: 21,600.
 pub fn thousands(x: f32) -> String {
-    let n = x.round() as i64;
-    let digits = n.unsigned_abs().to_string();
-    let mut out = String::new();
-    for (i, ch) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    if n < 0 { format!("-{out}") } else { out }
+    crate::ui::fmt::thousands(x as f64)
 }
 
 fn capitalised(s: &str) -> String {

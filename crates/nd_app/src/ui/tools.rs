@@ -7,14 +7,13 @@ use nd_sim::{BuildCategory, Gesture, LandUse, Placeable, RailFacility, ServiceKi
 
 use super::help;
 use super::{hint, icons, section, WARN};
-use crate::assets::GameAssets;
 use crate::sim::Sim;
 use crate::tools::{EffectivePlan, Tool, ToolState, TransitMode, ZoneMode, BRUSH_MAX, BRUSH_MIN};
 
-pub fn sub_pane(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut EffectivePlan, assets: &GameAssets) {
+pub fn sub_pane(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut EffectivePlan) {
     match tools.tool {
         Tool::Road => road(ui, tools),
-        Tool::Zone => zone(ui, sim, tools, assets),
+        Tool::Zone => zone(ui, sim, tools),
         Tool::Edit => edit(ui, sim, tools, plan),
         Tool::Bulldoze => bulldoze(ui, sim, tools),
         // [r19-ui] One line; the full how-to stays on hover (and on the tool button).
@@ -288,7 +287,7 @@ fn hover_beach_refusal(ctx: &egui::Context, w: &nd_sim::World, i: usize) -> Opti
     why
 }
 
-fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState, assets: &GameAssets) {
+fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState) {
     // The land use is picked in the Build window (Zoning, Parks).
     ui.horizontal_wrapped(|ui| {
         let colour = super::theme::rgb_f(crate::map_layers::zone_hue(tools.land_use));

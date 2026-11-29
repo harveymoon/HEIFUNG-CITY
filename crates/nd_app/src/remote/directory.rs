@@ -82,7 +82,7 @@ pub fn directory(w: &nd_sim::World, windows: &mut WindowRequests, cmd: &Value) -
                 })
                 .collect();
             if show {
-                windows.directory_companies = Some(TableState { filter: filter.clone(), col, desc });
+                windows.directory_companies = Some(TableState { filter, col, desc });
                 windows.request_data(Some(Target::Page(Page::DirectoryCompanies)), Some(true));
             }
             let mut v = json!({ "kind": "companies", "read_ms": round(read_ms), "sort": col.key(), "desc": desc, "total": rows.len(), "matched": order.len(), "offset": offset, "rows": out });
@@ -123,7 +123,7 @@ pub fn directory(w: &nd_sim::World, windows: &mut WindowRequests, cmd: &Value) -
             })
             .collect();
         if show {
-            windows.directory_people = Some(TableState { filter: filter.clone(), col, desc });
+            windows.directory_people = Some(TableState { filter, col, desc });
             windows.request_data(Some(Target::Page(Page::DirectoryPeople)), Some(true));
         }
         json!({ "kind": "people", "read_ms": round(read_ms), "sort": col.key(), "desc": desc, "total": rows.len(), "matched": order.len(), "offset": offset, "rows": out })
@@ -156,7 +156,7 @@ pub fn directory(w: &nd_sim::World, windows: &mut WindowRequests, cmd: &Value) -
             })
             .collect();
         if show {
-            windows.directory_biz = Some(TableState { filter: filter.clone(), col, desc });
+            windows.directory_biz = Some(TableState { filter, col, desc });
             windows.request_data(Some(Target::Page(Page::DirectoryBusinesses)), Some(true));
         }
         json!({ "kind": "businesses", "read_ms": round(read_ms), "sort": col.key(), "desc": desc, "total": rows.len(), "matched": order.len(), "offset": offset, "rows": out })

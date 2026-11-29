@@ -490,7 +490,8 @@ fn toast(ctx: &egui::Context, flags: &mut UiFlags, above: f32, tick: u64) -> Opt
 pub const TOAST_ZOOM: &str = "Zoom to";
 
 /// [r19-notify] What the toast showing now offers: its place and street
-/// event when it has one (the toast's "Zoom to").
+/// event when it has one (the toast's "Zoom to"; tests).
+#[cfg(test)]
 pub fn toast_place(flags: &UiFlags) -> Option<(Vec2, Option<nd_sim::street_events::EventKind>)> {
     flags.toast.as_ref().and(flags.toast_place)
 }

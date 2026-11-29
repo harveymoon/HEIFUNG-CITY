@@ -228,7 +228,7 @@ pub(super) struct Spot {
     pub quiet: bool,
 }
 
-fn h01(a: u64, b: u64) -> f32 {
+pub(super) fn h01(a: u64, b: u64) -> f32 {
     use nd_sim::hash::{tenk01, K2, PHI};
     tenk01(a.wrapping_mul(PHI) ^ b.wrapping_mul(K2))
 }

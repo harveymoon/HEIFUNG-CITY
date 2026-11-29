@@ -22,17 +22,9 @@ fn rgb(c: [f32; 3]) -> egui::Color32 {
 #[derive(Default, Clone)]
 pub struct Said(String);
 
+/// Whole dollars with separators: "$12,500".
 fn money(v: f32) -> String {
-    let n = v.round() as i64;
-    let s = n.abs().to_string();
-    let mut out = String::new();
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    if n < 0 { format!("-${out}") } else { format!("${out}") }
+    super::fmt::dollars(v as f64)
 }
 
 #[allow(clippy::too_many_arguments)]

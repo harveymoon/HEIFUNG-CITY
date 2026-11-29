@@ -11,10 +11,7 @@ use serde_json::{json, Value};
 
 use super::view::{field, key_from, key_str, round, v2};
 
-fn hhmm(tick: u64) -> String {
-    let m = tick % nd_sim::clock::MINUTES_PER_DAY;
-    format!("{:02}:{:02}", m / 60, m % 60)
-}
+use crate::ui::fmt::hhmm;
 
 /// One truck in full.
 pub fn truck_json(w: &World, id: TruckId) -> Value {

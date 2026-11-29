@@ -279,6 +279,7 @@ impl SimCore {
     }
 
     /// A copy of the world itself (tests).
+    #[cfg(test)]
     pub fn to_world(&self) -> World {
         (*self.world).clone()
     }
@@ -514,8 +515,9 @@ impl SimCore {
         self.run_out == Some(self.epoch)
     }
 
-    /// Wait for the batch out, if any (tests, and the remote API's
-    /// `wait`): it is then [`Self::has_ready`].
+    /// Wait for the batch out, if any (tests): it is then
+    /// [`Self::has_ready`].
+    #[cfg(test)]
     pub fn wait_batch(&mut self, timeout: Duration) -> bool {
         let t = Instant::now();
         while self.running() && self.ready.is_none() {
@@ -662,7 +664,7 @@ impl Worker {
 }
 
 /// One tick of `w`. [r16-crash] Tests can make the tick from a given clock
-/// panic ([`fail_tick_at`]) to check the game survives one.
+/// panic ([`plant_failure`]) to check the game survives one.
 pub(crate) fn tick_once(w: &mut World, minds: &mut HybridMind) {
     #[cfg(test)]
     if FAIL_AT.lock().is_ok_and(|f| f.contains(&w.clock.tick)) {

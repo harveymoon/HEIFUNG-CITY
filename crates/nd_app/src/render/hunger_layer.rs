@@ -14,9 +14,8 @@
 
 use bevy::prelude::*;
 use nd_sim::world::food_need::{HungerMap, SellerState};
-use nd_sim::World;
 
-use super::Overlays;
+use super::{layers::lot_ring, Overlays};
 use crate::sim::{Sim, SimSet};
 
 pub(super) struct HungerLayerPlugin;
@@ -55,17 +54,6 @@ static LAST: std::sync::Mutex<Option<std::sync::Arc<HungerMap>>> = std::sync::Mu
 /// The hunger map as last measured; `None` until the layer has been on.
 pub fn hunger_summary() -> Option<std::sync::Arc<HungerMap>> {
     LAST.lock().ok().and_then(|g| g.clone())
-}
-
-fn lot_ring(w: &World, l: &nd_sim::Lot, inset: f32, lift: f32) -> Vec<Vec3> {
-    l.polygon
-        .iter()
-        .chain(l.polygon.first())
-        .map(|p| {
-            let q = *p + (l.center - *p).normalize_or_zero() * inset;
-            Vec3::new(q.x, w.surface_height(q) + lift, q.y)
-        })
-        .collect()
 }
 
 fn hunger_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res<super::Lighting>, time: Res<Time>, mut cache: Local<Option<(f32, Vec<(Vec<Vec3>, Color)>)>>, mut gizmos: Gizmos<super::layers::LoadGizmos>) {

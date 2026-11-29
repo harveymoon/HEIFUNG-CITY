@@ -127,7 +127,8 @@ pub(super) fn plain() -> bool {
     *PLAIN.get_or_init(|| std::env::var("ND_PLAIN_PEOPLE").is_ok_and(|v| v == "1"))
 }
 
-/// The key and size of a citizen's figure as they are now.
+/// The key and size of a citizen's figure as they are now (tests).
+#[cfg(test)]
 pub(super) fn figure_of(c: &nd_sim::Citizen) -> (PersonKey, f32) {
     figure_with(c, c.appearance())
 }

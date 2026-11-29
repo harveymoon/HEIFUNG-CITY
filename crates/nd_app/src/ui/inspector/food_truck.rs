@@ -5,10 +5,7 @@
 use super::*;
 use nd_sim::food_trucks::{TruckJob, TruckPlace};
 
-fn hhmm(tick: u64) -> String {
-    let m = tick % nd_sim::clock::MINUTES_PER_DAY;
-    format!("{:02}:{:02}", m / 60, m % 60)
-}
+use crate::ui::fmt::hhmm;
 
 fn hours(from: u8, to: u8) -> String {
     format!("{:02}:00–{:02}:00", from % 24, to % 24)

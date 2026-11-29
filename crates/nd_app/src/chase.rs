@@ -191,6 +191,7 @@ impl Chase {
     }
 
     /// The smoothed heading the camera is behind (sim radians), if any yet.
+    #[cfg(test)]
     pub fn yaw(&self) -> Option<f32> {
         self.yaw
     }

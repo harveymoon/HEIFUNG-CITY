@@ -213,7 +213,6 @@ pub fn taxes(ui: &mut egui::Ui, p: &mut UiCtx) {
             pane::kpi(ui, "share of yesterday's income", egui::RichText::new(if all > 0.0 { format!("{:.0}%", yesterday / all * 100.0) } else { "-".into() }));
             pane::kpi(ui, "import duty rate", egui::RichText::new(format!("{:.0}%", w.economy.taxes.import_duty * 100.0)));
         });
-        let assets = p.assets;
         let zone = |lu: LandUse| super::theme::rgb_f(crate::map_layers::zone_hue(lu));
         let days = pane::days(&w.economy.history, span);
         tax_take(ui, w, &days, &zone);

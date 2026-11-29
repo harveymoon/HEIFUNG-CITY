@@ -9,7 +9,7 @@ use nd_minds::committee::settings::BackendChoice;
 use nd_minds::committee::{cast_mayor_vote, CommitteeSettings};
 use nd_sim::committee::{CommitteeProject, Line, LineKind, MayorVote, Meeting, Politician, ProjectStatus, Speaker, Stage, SEATS};
 
-use super::{pane, theme, UiFlags, GOLD, IVORY, WARN};
+use super::{hint, pane, theme, UiFlags, GOLD, IVORY, WARN};
 use crate::camera::{CameraFly, CameraFollow, CameraMode, FlyGoal};
 use crate::committee::CommitteeRt;
 use crate::sim::Sim;
@@ -174,10 +174,6 @@ pub fn window_system(mut contexts: EguiContexts, mut sim: ResMut<Sim>, mut rt: R
 fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(4.0);
     ui.label(egui::RichText::new(text).font(theme::lead()).color(GOLD));
-}
-
-fn hint(ui: &mut egui::Ui, text: &str) {
-    ui.label(egui::RichText::new(text).small().weak());
 }
 
 fn speaker_color(s: Speaker) -> egui::Color32 {

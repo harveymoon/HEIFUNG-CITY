@@ -31,7 +31,6 @@ fn group_label(lu: LandUse) -> &'static str {
 
 pub fn window(ui: &mut egui::Ui, p: &mut UiCtx) {
     let rows = p.sim.world.tax_breakdown();
-    let palette = &p.assets.palette;
     let groups = [LandUse::Residential, LandUse::Commercial, LandUse::Entertainment, LandUse::Industrial];
     let total_today: f32 = rows.iter().map(|r| r.today).sum();
     let (duty_today, duty_yesterday, duty) = {

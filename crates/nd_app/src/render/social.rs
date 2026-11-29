@@ -35,7 +35,7 @@ pub(super) type Paint = Arc<(Geometry, Geometry)>;
 #[derive(Resource, Default)]
 pub(super) struct SocialRender {
     key: Option<u64>,
-    /// [r11-adopt-frames] The drawing by map cell ([`CELL`]): its pieces'
+    /// [r11-adopt-frames] The drawing by map cell (`society::CELL`): its pieces'
     /// keys hashed (None: to draw again; the old drawing stays meanwhile),
     /// its day and its night meshes.
     cells: HashMap<ChunkKey, (Option<u64>, Vec<Entity>, Vec<Entity>)>,
@@ -82,12 +82,8 @@ pub(super) fn draw_cells(cells: Vec<(ChunkKey, u64, Vec<(bool, Paint)>)>, halt: 
 /// Below this daylight the floodlit paint is on.
 const NIGHT_BELOW: f32 = 0.35;
 
-/// [r11-adopt-frames] Cells of four building chunks a side, as skid row's.
-const CELL: f32 = CHUNK * 4.0;
-
-fn cell_of(p: SVec2) -> ChunkKey {
-    ((p.x / CELL).floor() as i32, (p.y / CELL).floor() as i32)
-}
+// [r11-adopt-frames] Cells of four building chunks a side: skid row's.
+use super::society::cell_of;
 
 /// [r6-perf] The paint reads the quality only against `paint_mural`'s
 /// thresholds (-0.2, 0.1, 0.35): its band is the key.

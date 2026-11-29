@@ -48,9 +48,9 @@ pub(super) struct SocietyRender {
 }
 
 /// [r7-sim-thread] Cells of four building chunks a side.
-const CELL: f32 = CHUNK * 4.0;
+pub(super) const CELL: f32 = CHUNK * 4.0;
 
-fn cell_of(p: SVec2) -> ChunkKey {
+pub(super) fn cell_of(p: SVec2) -> ChunkKey {
     ((p.x / CELL).floor() as i32, (p.y / CELL).floor() as i32)
 }
 

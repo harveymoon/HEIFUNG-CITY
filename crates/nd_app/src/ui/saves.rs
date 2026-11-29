@@ -68,6 +68,11 @@ pub struct SaveMeta {
 }
 
 impl SaveMeta {
+    /// "Day 12 · 340 people · $52,000".
+    pub fn figures(&self) -> String {
+        format!("Day {} · {} people · {}", self.day, super::fmt::thousands(self.population as f64), super::fmt::dollars(self.treasury as f64))
+    }
+
     /// The city's name to show and group by.
     pub fn city_name(&self) -> &str {
         if self.city.trim().is_empty() {
@@ -124,7 +129,7 @@ impl Slot {
 
     /// "Day 12 · 340 people · $52,000" from the sidecar, or "" for an old save.
     pub fn figures(&self) -> String {
-        self.meta.as_ref().map_or_else(String::new, |m| format!("Day {} · {} people · {}", m.day, super::fmt::thousands(m.population as f64), super::fmt::dollars(m.treasury as f64)))
+        self.meta.as_ref().map_or_else(String::new, SaveMeta::figures)
     }
 }
 
@@ -726,7 +731,7 @@ pub struct SaveState {
 impl SaveState {
     /// "Day 12 · 340 people · $52,000", or "" without a sidecar.
     pub fn figures(&self) -> String {
-        self.meta.as_ref().map_or_else(String::new, |m| format!("Day {} · {} people · {}", m.day, super::fmt::thousands(m.population as f64), super::fmt::dollars(m.treasury as f64)))
+        self.meta.as_ref().map_or_else(String::new, SaveMeta::figures)
     }
 }
 

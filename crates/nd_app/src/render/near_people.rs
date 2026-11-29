@@ -205,6 +205,7 @@ fn pose(p_in: vec3<f32>, n_in: vec3<f32>, uv_b: vec2<f32>, instance_index: u32) 
     )
 }
 
+#[cfg(test)]
 fn rig_shader_src() -> String {
     rig_shader_src_for(false)
 }

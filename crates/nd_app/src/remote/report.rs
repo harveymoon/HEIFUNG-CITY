@@ -101,7 +101,7 @@ fn hungriest_cells(w: &World) -> Vec<Value> {
         .collect()
 }
 
-fn r3(x: f32) -> f64 {
+pub(super) fn r3(x: f32) -> f64 {
     (x as f64 * 1000.0).round() / 1000.0
 }
 

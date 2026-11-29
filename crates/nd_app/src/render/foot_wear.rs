@@ -199,12 +199,6 @@ fn ways_near(w: &World, lo: SVec2, hi: SVec2) -> Vec<(SVec2, SVec2, nd_sim::road
     out
 }
 
-fn seg_distance(p: SVec2, a: SVec2, b: SVec2) -> f32 {
-    let ab = b - a;
-    let l2 = ab.length_squared();
-    let t = if l2 < 1e-6 { 0.0 } else { ((p - a).dot(ab) / l2).clamp(0.0, 1.0) };
-    p.distance(a + ab * t)
-}
 
 /// What the ground at `p` is.
 fn classify(w: &World, p: SVec2, ways: &[(SVec2, SVec2, nd_sim::roads::RoadKind, f32)], lots: &[LotId]) -> Ground {
@@ -213,7 +207,7 @@ fn classify(w: &World, p: SVec2, ways: &[(SVec2, SVec2, nd_sim::roads::RoadKind,
     // Beside a street but on no lot: the pavement runs on to the lot line.
     let mut by_street = false;
     for &(a, b, kind, hw) in ways {
-        let d = seg_distance(p, a, b);
+        let d = seg_dist(p, a, b);
         match kind {
             RoadKind::Street => {
                 if d <= hw {
@@ -250,7 +244,7 @@ fn classify(w: &World, p: SVec2, ways: &[(SVec2, SVec2, nd_sim::roads::RoadKind,
             // A paved walk (a run-down park's are dirt: they wear too).
             if park.tier != nd_sim::Tier::Low {
                 let half = if park.tier == nd_sim::Tier::High { 1.2 } else { 1.0 };
-                let on_walk = park.paths.iter().any(|path| path.windows(2).any(|s| seg_distance(p, s[0], s[1]) <= half + 0.15));
+                let on_walk = park.paths.iter().any(|path| path.windows(2).any(|s| seg_dist(p, s[0], s[1]) <= half + 0.15));
                 if on_walk {
                     return Ground::Paving;
                 }

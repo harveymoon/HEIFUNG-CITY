@@ -78,7 +78,8 @@ fn metro_layer() -> Option<LayerId> {
     LayerId::parse("metro")
 }
 
-fn name(w: &World, b: BuildingId) -> String {
+/// A station's name for the status line ("that station" when it is gone).
+pub(crate) fn name(w: &World, b: BuildingId) -> String {
     w.buildings.get(b).map_or_else(|| "that station".to_string(), |b| b.name.clone())
 }
 

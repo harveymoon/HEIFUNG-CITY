@@ -255,9 +255,7 @@ fn linear(c: [f32; 3]) -> Color32 {
     Color32::from(egui::Rgba::from_rgb(c[0].clamp(0.0, 1.0), c[1].clamp(0.0, 1.0), c[2].clamp(0.0, 1.0)))
 }
 
-fn small(ui: &mut egui::Ui, text: &str) {
-    ui.label(egui::RichText::new(text).small().weak());
-}
+use crate::ui::hint as small;
 
 /// A horizontal colour ramp with its end labels.
 pub fn ramp(ui: &mut egui::Ui, color: impl Fn(f32) -> Color32, lo: &str, hi: &str) {
@@ -312,7 +310,7 @@ pub(crate) fn zone_hue(lu: LandUse) -> [f32; 3] {
     }
 }
 
-fn legend_zoning(ui: &mut egui::Ui, cx: &LegendCtx) {
+fn legend_zoning(ui: &mut egui::Ui, _cx: &LegendCtx) {
     // [r4-leisure] leisure is commercial land's sub-zone
     let items: Vec<(Color32, String)> = LandUse::ALL.iter().map(|lu| (linear(zone_hue(*lu)), if *lu == LandUse::Entertainment { "Commercial · leisure".to_string() } else { lu.label().to_string() })).collect();
     swatches(ui, &items, false);

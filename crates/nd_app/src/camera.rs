@@ -522,7 +522,7 @@ pub fn chase_subject(sim: &Sim, sel: Selection) -> Option<Subject> {
 /// [chase-cam] The ground the chase camera stays above: the built ground,
 /// or the water's surface (not decks: under a viaduct the camera stays
 /// under it, and what is in the way is cut away instead).
-fn chase_ground(w: &nd_sim::World, p: Vec2) -> f32 {
+pub(crate) fn chase_ground(w: &nd_sim::World, p: Vec2) -> f32 {
     if !w.relief {
         return 0.0;
     }

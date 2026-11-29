@@ -388,11 +388,9 @@ pub(super) fn lot_wear(w: &World, lot: &nd_sim::Lot, f: LotFill) -> f32 {
     }
 }
 
-fn seg_dist(p: SVec2, a: SVec2, b: SVec2) -> f32 {
-    let ab = b - a;
-    let l2 = ab.length_squared();
-    let t = if l2 < 1e-6 { 0.0 } else { ((p - a).dot(ab) / l2).clamp(0.0, 1.0) };
-    p.distance(a + ab * t)
+/// How far `p` is from the segment `a`-`b`.
+pub(super) fn seg_dist(p: SVec2, a: SVec2, b: SVec2) -> f32 {
+    p.distance(nd_sim::geom::project_on_segment(p, a, b).1)
 }
 
 /// One lot's floor. [r12-grime] A convex lot is laid as a fan from its

@@ -5,11 +5,7 @@ use nd_sim::boats::{BoatId, Leg, Mooring};
 use nd_sim::World;
 use serde_json::{json, Value};
 
-use super::view::{key_str, opt_bool, opt_u64};
-
-fn hhmm(tick: u64) -> Value {
-    super::view::tick_time(tick)
-}
+use super::view::{key_str, opt_bool, opt_u64, tick_time as hhmm};
 
 /// One boat: what, whose, where kept, what it is doing, its trip, speed in
 /// knots and heading.

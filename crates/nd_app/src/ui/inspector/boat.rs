@@ -5,10 +5,7 @@
 use super::*;
 use nd_sim::boats::BoatId;
 
-fn hhmm(tick: u64) -> String {
-    let m = tick % nd_sim::clock::MINUTES_PER_DAY;
-    format!("{:02}:{:02}", m / 60, m % 60)
-}
+use crate::ui::fmt::hhmm;
 
 pub(super) fn card(ui: &mut egui::Ui, sim: &Sim, selection: &mut Selection, id: BoatId) {
     let w = &sim.world;
