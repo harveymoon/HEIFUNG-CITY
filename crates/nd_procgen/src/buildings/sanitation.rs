@@ -139,10 +139,6 @@ const LEACHATE: [f32; 3] = [0.06, 0.08, 0.03];
 const FURNACE: [f32; 3] = [2.4, 0.9, 0.2];
 const SOOT: [f32; 3] = [0.13, 0.13, 0.14];
 
-fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
-}
-
 /// A rough ring of `n` points round `centre` (half sizes `h`), its radii
 /// jittered, pulled in until every point lies inside the lot.
 fn blob(c: &Ctx, rng: &mut impl Rng, centre: Vec2, h: Vec2, n: usize, jitter: f32) -> Vec<Vec2> {
@@ -252,7 +248,7 @@ pub fn landfill(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let y1 = 1.0 + height * f1;
             // Old lifts are capped and greening; the top one is raw trash.
             let raw = k + 1 == lifts;
-            let col = if raw { mul(RAW_TRASH, rng.random_range(0.9..1.1)) } else { lerp3(COVER_SOIL, [0.19, 0.25, 0.1], (1.0 - f1) * 0.7) };
+            let col = if raw { mul(RAW_TRASH, rng.random_range(0.9..1.1)) } else { mix(COVER_SOIL, [0.19, 0.25, 0.1], (1.0 - f1) * 0.7) };
             loft(g, f, Dirt, &ring, &next, y, y1, col);
             if !raw {
                 // A bench: the next lift starts a little in.

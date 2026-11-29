@@ -11,7 +11,8 @@
 //! them), a centimetre proud (behind grime, graffiti and frames), placed
 //! from a hash of the wall: no RNG draws, the same from every camera.
 
-use super::footing::Wall;
+use super::footing::{rgba, Wall};
+use crate::color::{mix, mul};
 use crate::hash::rank01;
 use crate::surface::{Geometry, Lod, Surface};
 use glam::{Vec2, Vec3};
@@ -29,18 +30,6 @@ const STAIN: f32 = 0.0083;
 const JOINT: f32 = 0.0104;
 const SIGN: f32 = 0.0117;
 const SIGN_TEXT: f32 = 0.0131;
-
-fn mul(c: [f32; 3], k: f32) -> [f32; 3] {
-    [c[0] * k, c[1] * k, c[2] * k]
-}
-
-fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
-}
-
-fn rgba(c: [f32; 3]) -> [f32; 4] {
-    [c[0].clamp(0.0, 1.0), c[1].clamp(0.0, 1.0), c[2].clamp(0.0, 1.0), 1.0]
-}
 
 /// A tall wall with its full height: stacked quads of one face (a tower
 /// drawn floor by floor) merged into one.

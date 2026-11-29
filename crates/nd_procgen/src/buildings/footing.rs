@@ -17,6 +17,7 @@
 //! for the brick quoins): no RNG draws, the same from every camera.
 
 use super::Ctx;
+use crate::color::{mix, mul};
 use crate::surface::{Geometry, Lod, Surface};
 use glam::{Vec2, Vec3};
 use Surface::*;
@@ -205,16 +206,9 @@ fn keep(len: f32, cuts: &[(f32, f32)]) -> Vec<(f32, f32)> {
     out
 }
 
-fn rgba(c: [f32; 3]) -> [f32; 4] {
+/// An opaque vertex colour, clamped to `0..=1`.
+pub(super) fn rgba(c: [f32; 3]) -> [f32; 4] {
     [c[0].clamp(0.0, 1.0), c[1].clamp(0.0, 1.0), c[2].clamp(0.0, 1.0), 1.0]
-}
-
-fn mul(c: [f32; 3], k: f32) -> [f32; 3] {
-    [c[0] * k, c[1] * k, c[2] * k]
-}
-
-fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
 
 /// The base course's colour under a wall of colour `wall`.
