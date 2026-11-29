@@ -289,6 +289,14 @@ pub fn sync_draw_hologram(
         }
         // [AR3] Hard corners too: its toggle redraws (and the grade warnings follow).
         (tools.lanes_fwd, tools.lanes_bwd, format!("{:?}", tools.kind), tools.curved, tools.circle, tools.hard_corners, w.plan_version, w.roads.version).hash(&mut h);
+        // [r22-hills] Topology aware: the way up found (a moment after the
+        // pointer rests) redraws the hologram as that road.
+        tools.topology.hash(&mut h);
+        if let Some(r) = topology_way(&tools) {
+            for p in &r.points {
+                ((p.x * 4.0).round() as i64, (p.y * 4.0).round() as i64).hash(&mut h);
+            }
+        }
         h.finish()
     });
     if key == *last && !assets.palette_changed {
@@ -352,8 +360,11 @@ pub fn sync_draw_hologram(
     // kind: a way up the hill is offered (the pane's button), found once the pointer rests
     // (`sync_hill_offer`). For the points clicked, or the first and the
     // pointer while only one is down.
+    // [r22-hills] Topology aware looks for the way up along the road to the
+    // pointer too, as the hologram draws it (the pointer's leg is the one
+    // being placed).
     let want = if !tools.curved && !tools.circle && kind != RoadKind::Rail && !tools.interchange {
-        let (p, l) = if tools.points.len() >= 2 { (tools.points.clone(), tools.levels()) } else { (ctrl.clone(), ctrl_levels.clone()) };
+        let (p, l) = if tools.points.len() >= 2 && !tools.topology { (tools.points.clone(), tools.levels()) } else { (ctrl.clone(), ctrl_levels.clone()) };
         Some(crate::tools::HillRequest { points: p, levels: l, kind, lanes_fwd: f, lanes_bwd: b })
     } else {
         None
@@ -379,6 +390,19 @@ pub fn sync_draw_hologram(
     let (pts, levels) = built(&ctrl, &ctrl_levels, curved);
     // [r19-flags] Flag 32: as it will be laid, its sharp bends rounded.
     let (pts, levels) = tools.round_corners(&pts, &levels);
+    // [r22-hills] Topology aware: the road as Enter lays it, winding up the
+    // hill with its hairpins (laid as found, not rounded), judged as that
+    // road; it used to draw the straight leg, the way up only faint beside it.
+    let (pts, levels) = match topology_way(&tools) {
+        Some(r) => {
+            let (p, l) = (r.points.clone(), r.levels.clone());
+            let mut warn = w.road_grade_warnings(&p, &l, kind, f, b);
+            crate::tools::road::fold_steep(&mut warn);
+            tools.grade_warnings = warn;
+            (p, l)
+        }
+        None => (pts, levels),
+    };
     // [r5-fixes] One-way streets into a pocket with no way out.
     tools.grade_warnings.extend(w.road_trap_warnings(&pts, &levels, kind, f, b));
     let (mesh, red, plan) = hologram(w, &assets.palette, &pts, &levels, f, b, kind, tools.car_only_flag(), 0.55, &[]);
@@ -452,6 +476,15 @@ pub fn point_level_labels(mut contexts: bevy_egui::EguiContexts, sim: Res<Sim>, 
     Ok(())
 }
 
+/// [r22-hills] With Topology aware, the way up found for the road being
+/// drawn (to the pointer): the road Enter lays, which the hologram shows.
+pub(crate) fn topology_way(tools: &ToolState) -> Option<&nd_sim::HillRoute> {
+    if !tools.topology || tools.curved || tools.circle || tools.interchange || tools.hill_request.is_none() {
+        return None;
+    }
+    tools.hill.as_ref()?.as_ref().ok()
+}
+
 /// [r19-hills] The way up the hill offered for the road being drawn.
 #[derive(Component, Clone)]
 pub struct HillHoloTag;
@@ -498,6 +531,11 @@ pub fn sync_hill_offer(
         tools.hill = w.hill_route_along(&req.points, &req.levels, req.kind, req.lanes_fwd, req.lanes_bwd);
         tools.switchback = tools.hill.as_ref().and_then(|h| h.as_ref().ok()).map(|r| r.points.clone());
         tools.hill_tunnel = if req.points.len() == 2 && req.levels.iter().all(|l| *l == 0.0) { w.hill_tunnel(req.points[0], req.points[1], req.kind, req.lanes_fwd, req.lanes_bwd) } else { None };
+    }
+    // [r22-hills] Topology aware draws the way up as the road itself
+    // (`sync_draw_hologram`), not faint beside it.
+    if tools.topology {
+        return;
     }
     if let Some(Ok(r)) = &tools.hill {
         let (mesh, _, _) = hologram(w, &assets.palette, &r.points, &r.levels, req.lanes_fwd, req.lanes_bwd, req.kind, tools.car_only_flag(), 0.3, &[]);

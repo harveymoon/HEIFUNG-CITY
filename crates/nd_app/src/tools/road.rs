@@ -319,7 +319,7 @@ pub(crate) fn fold_steep(warnings: &mut Vec<String>) {
 pub(crate) fn steep_line(tools: &ToolState) -> Option<(String, bool)> {
     let steep = tools.grade_warnings.iter().find(|m| is_steep_warning(m));
     match &tools.hill {
-        Some(Ok(_)) if tools.topology => Some(("Too steep: Topology aware lays it up the hill (the faint way), Enter or right-click".into(), false)),
+        Some(Ok(_)) if tools.topology => Some(("Too steep: Topology aware lays it up the hill as the hologram shows, Enter or right-click".into(), false)),
         Some(Ok(_)) => Some((TOO_STEEP_X.into(), true)),
         Some(Err(why)) => Some((format!("Too steep, and no zig-zag fits: {why}"), false)),
         None => {
