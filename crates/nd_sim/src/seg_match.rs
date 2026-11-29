@@ -8,6 +8,7 @@
 //! `MID_REACH`. Deterministic: ties go to the lowest old index.
 
 use crate::geom::project_on_segment;
+use crate::roads::RoadNetwork;
 use glam::Vec2;
 use std::collections::HashMap;
 
@@ -21,6 +22,12 @@ const CELL: f32 = 16.0;
 
 fn cell(p: Vec2) -> (i32, i32) {
     ((p.x / CELL).floor() as i32, (p.y / CELL).floor() as i32)
+}
+
+/// The two end points of segment `i` (`road_wear`, `road_traffic`).
+pub(crate) fn ends_of(roads: &RoadNetwork, i: usize) -> (Vec2, Vec2) {
+    let s = &roads.segments[i];
+    (roads.node(s.a).pos, roads.node(s.b).pos)
 }
 
 /// An old piece: its midpoint and, when known, its two ends.

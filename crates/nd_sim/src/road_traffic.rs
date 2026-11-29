@@ -11,7 +11,7 @@
 //! traffic or the wear. No random numbers.
 
 use crate::roads::RoadNetwork;
-use crate::seg_match::{Matcher, OldPiece};
+use crate::seg_match::{ends_of, Matcher, OldPiece};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
@@ -126,11 +126,6 @@ impl Default for RoadLog {
     fn default() -> Self {
         Self { segs: Vec::new(), roads_version: u64::MAX }
     }
-}
-
-fn ends_of(roads: &RoadNetwork, i: usize) -> (Vec2, Vec2) {
-    let s = &roads.segments[i];
-    (roads.node(s.a).pos, roads.node(s.b).pos)
 }
 
 impl RoadLog {

@@ -87,8 +87,6 @@ pub const MIN_CROWD: f32 = 6.0;
 /// evening (a gig or a rave booked since the morning).
 pub const PLAN_HOUR: u8 = 5;
 pub const REPLAN_HOUR: u8 = 15;
-/// A truck holds the kerb slot it is heading for (no car takes it).
-pub const SLOT_HOLD: bool = true;
 /// Warm and dry enough for ice cream: degrees from which people want it.
 pub const ICE_CREAM_TEMP: f32 = 15.0;
 

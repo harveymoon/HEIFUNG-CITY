@@ -745,6 +745,16 @@ Found in `crates/nd_sim/src/world/` but left alone (too wide, other lanes, or st
 - Clippy style hits in world (none change behaviour, all left): 48 `% n == 0` that could be `is_multiple_of`, 17 complex types, `develop.rs:1498` `drop` of a non-Drop closure ref, needless borrows in `cars/car_market.rs:172,187`.
 - Pub `World` readers used only by tests (kept as test-covered API, may be wanted by the app later): `car_occupants`, `corp_specialty`, `elite_site`, `hospital_medicine`, `parking_trouble_spot`, `plan_pillars`, `small_plant_lot_joins`.
 
+## Refactor pass 2026-11-29 (rf-simcore)
+Found in nd_sim (outside world/), nd_minds and nd_audio but left alone (too big, a judgement call, or another lane's files):
+- Probe sprawl: `crates/nd_sim/examples/` holds about 160 probes, and about 100 of them are named nowhere outside their own file (not in todo.md, docs, tests or another probe). Examples: r1_probe, r4_probe, r8_prep, r19_fix3/5/6_probe, g2_g5_probe, box_probe, carlife_probe. All still compile, and every one is built and linked by `cargo test --workspace`, which slows the suite. Someone who knows which features each probe watched should decide which to archive.
+- Copy of one function across lanes: `World::building_nearest` (`crates/nd_sim/src/concerns.rs:486`, pub) has the same body as `ped_building_near` (`crates/nd_sim/src/world/pedestrians.rs:999`) and `building_near` (`crates/nd_sim/src/world/driving/wrecks.rs:8`). The two world/ copies could call the concerns one. Left for the world lane.
+- Two `lerp_angle`s that differ: `geom::lerp_angle` (`crates/nd_sim/src/geom.rs:469`, `%` with branches, which traffic uses) and `rider_pose::lerp_angle` (`crates/nd_sim/src/rider_pose.rs:246`, `rem_euclid`). They give slightly different floats, so merging them would change rider headings. Not merged.
+- `zoning/poly.rs:291` has a local `seg_dist` with a 1e-9 degenerate-segment threshold. `geom::project_on_segment` uses 1e-6, so they are not bit-identical. Not merged.
+- Shallow system: `Citizen::productivity` and `Citizen::is_tired` (`crates/nd_sim/src/citizens.rs:790-803`) are read only by tests. A tired worker's shift does not actually produce less. Either wire it into wages or output, or drop it together with its tests.
+- Small duplicate helpers in probes (`demo_world` copied into carlife/freight/land/parking probes instead of `tests/common`, `seed` in jam/peak/traffic probes). Not worth touching unless the probes are kept.
+- Clippy (perf lints only) found nothing hot in the lane: a few `needless_collect` (`traffic.rs:378`, `roads/ramps.rs:166`), `unused_self` on helpers (`traffic/hazard.rs:99`, `landscape/built_ground.rs:1294`, `nd_minds/src/committee/driver.rs`), one redundant `Arc` clone (`nd_audio/src/output.rs:118`). Left as is.
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)

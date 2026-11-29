@@ -15,7 +15,7 @@
 //! Nothing here draws a random number.
 
 use crate::roads::RoadNetwork;
-use crate::seg_match::{Matcher, OldPiece};
+use crate::seg_match::{ends_of, Matcher, OldPiece};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
@@ -182,11 +182,6 @@ pub fn lane_metres(roads: &RoadNetwork, i: usize) -> f32 {
     let s = &roads.segments[i];
     let (a, b) = (roads.node(s.a).pos, roads.node(s.b).pos);
     a.distance(b) * (s.lanes_fwd + s.lanes_bwd).max(1) as f32
-}
-
-fn ends_of(roads: &RoadNetwork, i: usize) -> (Vec2, Vec2) {
-    let s = &roads.segments[i];
-    (roads.node(s.a).pos, roads.node(s.b).pos)
 }
 
 impl RoadCondition {

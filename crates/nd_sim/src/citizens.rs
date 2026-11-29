@@ -14,8 +14,8 @@ new_key_type! {
 pub const ADULT_AGE: u8 = 18;
 /// Age at which an adult retires and lives on a pension.
 pub const RETIRE_AGE: u8 = 67;
-/// School years. Nothing uses them yet: when schools exist, children of this
-/// age go to one during the day (see `Citizen::goes_to_school`).
+/// School years: children of this age go to school in the morning when one
+/// is open (see `Citizen::goes_to_school`, `world/services`).
 pub const SCHOOL_AGES: std::ops::Range<u8> = 6..ADULT_AGE;
 /// Daily pension of a retiree. [r19-housing] 45 → 60: after the 12% tax,
 /// living ($20), groceries (2 x $6) and a Low rent ($7-20) 45 left every
@@ -782,8 +782,8 @@ impl Citizen {
         self.stage() == LifeStage::Adult
     }
 
-    /// Hook for schools: children of school age would spend the day there.
-    /// Nothing reads it yet beyond the minds keeping children near home.
+    /// Of school age: the services send these children to a school with
+    /// room in the morning (`world/services/events.rs`) and count pupils.
     pub fn goes_to_school(&self) -> bool {
         SCHOOL_AGES.contains(&self.age)
     }

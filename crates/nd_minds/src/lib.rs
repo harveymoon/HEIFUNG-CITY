@@ -270,8 +270,8 @@ impl MindProvider for RuleBasedMind {
             return decide(Intent::GoWork, t);
         }
 
-        // Children and retirees have their days to themselves. (Schools
-        // would go here: `Citizen::goes_to_school` marks who would attend.)
+        // Children and retirees have their days to themselves. (The sim
+        // sends school-age children to school itself, `world/services`.)
         if ctx.stage != LifeStage::Adult && !clock.is_night() && !clock.is_evening() && clock.hour() >= 8 {
             let roll: f32 = self.rng.random();
             if roll < 0.25 && ctx.available[LandUse::Park.index()] {

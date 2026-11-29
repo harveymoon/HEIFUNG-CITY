@@ -227,20 +227,6 @@ impl FootWear {
         self.cell(x, y)
     }
 
-    /// The heat at `p` blended between cell middles.
-    pub fn smooth_at(&self, p: Vec2) -> f32 {
-        let f = p / CELL - Vec2::splat(0.5);
-        let (x0, y0) = (f.x.floor() as i32, f.y.floor() as i32);
-        let (tx, ty) = (f.x - x0 as f32, f.y - y0 as f32);
-        let a = self.cell(x0, y0);
-        let b = self.cell(x0 + 1, y0);
-        let c = self.cell(x0, y0 + 1);
-        let d = self.cell(x0 + 1, y0 + 1);
-        let top = a + (b - a) * tx;
-        let bot = c + (d - c) * tx;
-        top + (bot - top) * ty
-    }
-
     /// Everything fades by `keep` (what is left of each cell); cells too
     /// faint to matter are forgotten and empty chunks dropped.
     pub fn fade(&mut self, keep: f32) {

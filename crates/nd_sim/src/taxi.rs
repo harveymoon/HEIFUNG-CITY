@@ -341,11 +341,6 @@ impl Taxis {
         self.cabs.iter().find(|(_, c)| c.job.rider() == Some(rider)).map(|(id, _)| id)
     }
 
-    /// The cab driving the traffic car `car`.
-    pub fn cab_of_car(&self, car: CarId) -> Option<CabId> {
-        self.cabs.iter().find(|(_, c)| c.place == CabPlace::Road(car)).map(|(id, _)| id)
-    }
-
     /// Cabs parked at `rank` (and on their way to it).
     pub fn at_rank(&self, rank: BuildingId) -> usize {
         self.cabs.values().filter(|c| matches!(c.place, CabPlace::Rank { rank: r, .. } if r == rank) || c.job == CabJob::ToRank { rank }).count()
