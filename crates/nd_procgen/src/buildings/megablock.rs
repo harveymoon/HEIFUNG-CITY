@@ -157,7 +157,7 @@ pub fn megablock(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
     // The corp's colour (else a sign colour) ringing every crown in neon.
     let neon = e.brand.map(|b| mul(b.colour, 2.2)).unwrap_or_else(|| mul(pick(rng, &c.palette.sign_colors), 1.4));
     for (i, t) in pl.towers.iter().enumerate() {
-        let top = tower(g, c, rng, &m, i, t, pl.podium_h, fh);
+        let top = tower(g, c, &m, i, t, pl.podium_h, fh);
         glow_outline(g, c, &offset_poly(&t.poly(), -0.08), top - 1.4, 0.35, neon);
         glow_outline(g, c, &offset_poly(&t.poly(), -0.08), top - fh * 3.0, 0.2, neon);
         tops.push((i, top));
@@ -300,8 +300,7 @@ fn podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras, m: &MegaBlo
 
 /// One tower from the podium roof at `y0`: sections of its own tones
 /// between sky gardens, a side core, a roof of clutter. Returns its top.
-#[allow(clippy::too_many_arguments)]
-fn tower(g: &mut Geometry, c: &Ctx, _rng: &mut impl Rng, m: &MegaBlock, i: usize, t: &TowerSpot, y0: f32, fh: f32) -> f32 {
+fn tower(g: &mut Geometry, c: &Ctx, m: &MegaBlock, i: usize, t: &TowerSpot, y0: f32, fh: f32) -> f32 {
     let f = &c.frame;
     let pal = c.palette;
     let mut detail = nd_sim::rng_for(m.seed ^ 0x70E5, i as u64 + 1);
