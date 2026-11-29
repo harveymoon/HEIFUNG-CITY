@@ -191,11 +191,6 @@ fn doorway(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y
     face.decal(g, f, s, t, y0 + 0.95, 0.036, 0.8, 1.9, mul(col, 0.85));
 }
 
-/// Is the rectangle on the lot, clear of the street side's setback?
-fn on_lot(c: &Ctx, r: &R) -> bool {
-    poly_inside(c, &r.poly())
-}
-
 /// Is lot-local `p` on the lot at least `m` in?
 fn spot(c: &Ctx, p: Vec2, m: f32) -> bool {
     c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) >= m
