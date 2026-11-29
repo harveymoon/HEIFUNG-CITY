@@ -32,7 +32,7 @@ fn w3(p: Vec2, y: f32) -> Vec3 {
 fn wall_under<'a>(walls: &'a [Wall], q: Vec2, out: Vec2, ye: f32) -> Option<(&'a Wall, f32)> {
     let mut best: Option<(&Wall, f32)> = None;
     for w in walls {
-        if w.out.dot(out) < 0.95 || w.top < ye - 1.6 || w.top > ye + 0.4 {
+        if w.out.dot(out) < 0.95 || w.top < ye - 1.6 || w.top > ye + 1.2 {
             continue;
         }
         let t = (w.b - w.a).normalize_or_zero();

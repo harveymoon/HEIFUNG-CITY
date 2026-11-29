@@ -176,3 +176,41 @@ fn gutters_get_downpipes_to_the_ground() {
     }
     assert!(missing.is_empty(), "no downpipe to the ground on: {}", missing.join(", "));
 }
+
+
+/// [r21-detail] The faded painted sign on a blank wall carries words (PD3's
+/// Left): somewhere among a few seeds a big blank brick wall gets the sign,
+/// and its lettering adds many small triangles in the wall's own surface,
+/// all on the wall's face inside the wall. `ND_DUMP_SIGN=<path>` writes the
+/// wall's mesh (x along the wall, y, colour) for a look.
+#[test]
+fn blank_wall_signs_have_lettering() {
+    use super::footing::Wall;
+    let w = Wall { a: glam::Vec2::new(0.0, 0.0), b: glam::Vec2::new(12.0, 0.0), out: glam::Vec2::new(0.0, -1.0), y: 0.0, top: 16.0, col: [0.55, 0.3, 0.24], surface: Surface::Brick };
+    let flank = flank::Flank { w, y1: 16.0 };
+    let mut best = (0usize, 0u64);
+    for seed in 0..64u64 {
+        let mut g = Geometry::default();
+        flank::dress(&mut g, &[flank], seed);
+        let m = g.get(Surface::Brick);
+        for p in &m.positions {
+            assert!(p[0] > -0.01 && p[0] < 12.01 && p[1] > -0.01 && p[1] < 16.01 && p[2] < 0.0 && p[2] > -0.05, "dressing off the wall: {p:?}");
+        }
+        let n = m.indices.len() / 3;
+        if n > best.0 {
+            best = (n, seed);
+        }
+    }
+    let mut g = Geometry::default();
+    flank::dress(&mut g, &[flank], best.1);
+    assert!(best.0 > 150, "no lettered sign on a blank wall in 64 seeds (most {} triangles)", best.0);
+    if let Ok(path) = std::env::var("ND_DUMP_SIGN") {
+        let m = g.get(Surface::Brick);
+        let tris: Vec<String> = m.indices.chunks_exact(3).map(|t| {
+            let p = |i: u32| m.positions[i as usize];
+            let c = m.colors[t[0] as usize];
+            format!("[{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4}]", p(t[0])[0], p(t[0])[1], p(t[1])[0], p(t[1])[1], p(t[2])[0], p(t[2])[1], c[0], c[1], c[2], -p(t[0])[2])
+        }).collect();
+        std::fs::write(path, format!("[{}]", tris.join(","))).unwrap();
+    }
+}

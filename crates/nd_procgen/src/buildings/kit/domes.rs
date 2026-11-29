@@ -13,7 +13,7 @@ use super::super::parts::*;
 use super::super::{Ctx, Frame};
 use crate::depth::{FRAME, PANE};
 use crate::mesh::MeshData;
-use crate::surface::{Geometry, Surface, Surface::*};
+use crate::surface::{Geometry, Lod, Surface, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::Rng;
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -265,13 +265,24 @@ pub fn night_ring(g: &mut Geometry, f: &Frame, p: Vec2, r: f32, y: f32, h: f32, 
 
 /// A round window (or a slot with round ends) on a curved wall: `at` a
 /// world point on the true surface, `n` its outward unit normal, `win` the
-/// opening's half-width and half-height (equal: a porthole), and
-/// `bend` the surface's radius of curvature there. The frame and the pane
-/// stand clear of the curve by the sag of the frame's rim, so neither dips
-/// into the wall; the pane is a switchable light ([`window_light`]) or dark
-/// glass.
+/// opening's half-width and half-height (equal: a porthole).
+///
+/// How far a porthole's pane stands off the true curve: clear of the
+/// faceted shell's flats with depth to spare from afar (1.6 cm z-fought
+/// where a facet's edge runs under the pane).
+const PANE_OFF: f32 = 0.04;
+
+/// [r21-detail] (Harvey: the capsule windows looked flat and stuck on) A
+/// porthole made part of the shell: every ring is bent onto the curved
+/// surface (`bend` = the radius of curvature across, level, and up the
+/// wall; `f32::INFINITY` for straight), not a flat disc standing off it.
+/// The base mesh holds a thin frame annulus lying on the shell and the pane
+/// just inside it; the mid layer adds a rounded lip standing 10 cm proud
+/// round the opening with its inner face (the reveal) running back down to
+/// the pane, so the glass reads as set in behind the lip. Matte (the mid
+/// layer's surface already).
 #[allow(clippy::too_many_arguments)]
-pub fn porthole(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, at: Vec3, n: Vec3, win: Vec2, bend: f32, rim: [f32; 3], lit: f32) {
+pub fn porthole_on(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, at: Vec3, n: Vec3, win: Vec2, bend: (f32, f32), rim: [f32; 3], lit: f32) {
     let n = n.normalize_or_zero();
     let t1 = Vec3::Y.cross(n);
     if t1.length() < 0.3 {
@@ -282,37 +293,75 @@ pub fn porthole(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, at: Vec3, n: Vec3
     let r = win.y.max(0.05);
     let half = (win.x - r).max(0.0);
     let pad = r * 0.3;
-    let rf = half + r + pad;
-    let sag = rf * rf / (2.0 * bend.max(rf * 1.2));
-    // A stadium: two half circles `half` either side of the middle (one
-    // circle when `half` is 0).
+    // The shell's drop below the tangent plane at (x across, y up).
+    let drop = |x: f32, y: f32| x * x / (2.0 * bend.0.max(0.5)) + y * y / (2.0 * bend.1.max(0.5));
+    // A stadium ring `rad` round, `off` off the shell (following it).
     let ring = |rad: f32, off: f32| -> Vec<Vec3> {
-        let o = at + n * off;
-        if half < 0.01 {
-            return (0..10)
-                .map(|i| {
-                    let a = i as f32 / 10.0 * TAU;
-                    o + (t1 * a.cos() + t2 * a.sin()) * rad
-                })
-                .collect();
-        }
-        let mut v = Vec::with_capacity(10);
-        for (side, a0) in [(1.0f32, -FRAC_PI_2), (-1.0, FRAC_PI_2)] {
-            for i in 0..5 {
-                let a = a0 + i as f32 / 4.0 * std::f32::consts::PI;
-                v.push(o + t1 * (side * half + a.cos() * rad) + t2 * (a.sin() * rad));
+        let pts: Vec<(f32, f32)> = if half < 0.01 {
+            (0..10).map(|i| {
+                let a = i as f32 / 10.0 * TAU;
+                (a.cos() * rad, a.sin() * rad)
+            }).collect()
+        } else {
+            let mut v = Vec::with_capacity(10);
+            for (side, a0) in [(1.0f32, -FRAC_PI_2), (-1.0, FRAC_PI_2)] {
+                for i in 0..5 {
+                    let a = a0 + i as f32 / 4.0 * std::f32::consts::PI;
+                    v.push((side * half + a.cos() * rad, a.sin() * rad));
+                }
             }
-        }
-        v
+            v
+        };
+        pts.into_iter().map(|(x, y)| at + t1 * x + t2 * y + n * (off - drop(x, y))).collect()
     };
-    g.part(Matte).cap(&ring(r + pad, sag + FRAME), n, rgba(rim));
-    let pane = ring(r, sag + PANE);
+    let band = |m: &mut crate::mesh::MeshData, lo: &[Vec3], hi: &[Vec3], col: [f32; 4]| {
+        let k = lo.len();
+        for i in 0..k {
+            let j = (i + 1) % k;
+            m.quad_facing([lo[i], lo[j], hi[j], hi[i]], n, col);
+        }
+    };
+    // Base: the frame lying on the shell (an annulus, not a cap under the
+    // pane) and the pane in it.
+    let (outer, inner) = (ring(r + pad, 0.03), ring(r, 0.046));
+    band(g.part(Matte), &outer, &inner, rgba(rim));
+    // The pane: a fan from its middle (a bent ring is not flat, and a cap
+    // of it folds), the stadium's middle line for a slot.
+    let pane = ring(r, PANE_OFF);
+    let centre = move |x: f32| at + t1 * x + n * (PANE_OFF - x * x / (2.0 * bend.0.max(0.5)));
+    let fan = move |m: &mut crate::mesh::MeshData, col: [f32; 4]| {
+        let k = pane.len();
+        if half < 0.01 {
+            for i in 0..k {
+                m.tri_facing(centre(0.0), pane[i], pane[(i + 1) % k], n, col);
+            }
+            return;
+        }
+        // A slot: a fan in each round end, the straight middle between.
+        let (c1, c2) = (centre(half), centre(-half));
+        for i in 0..4 {
+            m.tri_facing(c1, pane[i], pane[i + 1], n, col);
+            m.tri_facing(c2, pane[5 + i], pane[6 + i], n, col);
+        }
+        m.quad_facing([c1, pane[4], pane[5], c2], n, col);
+        m.quad_facing([c2, pane[9], pane[0], c1], n, col);
+    };
     if coin(rng, lit) {
         let col = mul(pick(rng, &c.style.window_colors), rng.random_range(0.6..1.0));
-        window_light(g, c, |g| g.part(Glow).cap(&pane, n, rgba(col)));
+        window_light(g, c, |g| fan(g.part(Glow), rgba(col)));
     } else {
-        g.part(Glass).cap(&pane, n, rgba(c.palette.glass_dark));
+        fan(g.part(Glass), rgba(c.palette.glass_dark));
     }
+    // Mid: the lip, out from the frame's foot to its crest and back down
+    // its reveal (a shade darker) to the pane's edge.
+    g.lod(Lod::Mid, |g| {
+        let foot = ring(r + pad * 1.05, 0.032);
+        let crest = ring(r + pad * 0.45, 0.105);
+        let lip_in = ring(r * 0.985, 0.055);
+        let m = g.part(Matte);
+        band(m, &foot, &crest, rgba(mul(rim, 1.04)));
+        band(m, &crest, &lip_in, rgba(mul(rim, 0.62)));
+    });
 }
 
 /// Whether the angle `a` lies within any `(angle, half-width)` of `skip`.
@@ -347,7 +396,7 @@ pub fn porthole_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f
         }
         let dir = Vec2::from_angle(a);
         let at = c.frame.at2(p + dir * r, y);
-        porthole(g, c, rng, at, c.frame.dir3(dir), win, r, rim, lit);
+        porthole_on(g, c, rng, at, c.frame.dir3(dir), win, (r, f32::INFINITY), rim, lit);
     }
 }
 
@@ -365,8 +414,13 @@ pub fn porthole_row_ball(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2,
     let count = ((TAU * ring_r / spacing).floor() as usize).clamp(3, 40);
     let lit = c.lit_chance();
     let n2 = Vec2::new(ry * phi.cos(), r * phi.sin()).normalize_or(Vec2::X);
-    // The tighter of the two curvatures there.
-    let bend = (ry * ry / r).min(r * r / ry).min(ring_r / n2.x.max(0.2)).max(0.5);
+    // The curvatures there: round the ring (level) and up the meridian.
+    let across = (ring_r / n2.x.max(0.2)).max(0.5);
+    let up = {
+        // An ellipse's radius of curvature at parametric latitude `phi`.
+        let (sx, sy) = (r * phi.sin(), ry * phi.cos());
+        ((sx * sx + sy * sy).powf(1.5) / (r * ry).max(1e-3)).max(0.5)
+    };
     let y = cy + ry * phi.sin();
     for i in 0..count {
         let a = (phi * 1.3).fract() + i as f32 / count as f32 * TAU;
@@ -376,7 +430,7 @@ pub fn porthole_row_ball(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2,
         let dir = Vec2::from_angle(a);
         let at = c.frame.at2(p + dir * ring_r, y);
         let n = c.frame.dir3(dir) * n2.x + Vec3::Y * n2.y;
-        porthole(g, c, rng, at, n, win, bend, rim, lit);
+        porthole_on(g, c, rng, at, n, win, (across, up), rim, lit);
     }
 }
 

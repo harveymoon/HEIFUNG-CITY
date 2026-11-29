@@ -436,3 +436,16 @@ up to the new pieces:
   facets and showed as white wedges after dark); the tidal plant's land
   side (`waterworks::tidal_pad`: switchyard, control block and car park,
   roadway, grass margins on the free pad).
+- **Capsule windows and signs** (Harvey 2026-11-28: flat, stuck on):
+  `kit::domes::porthole_on` bends every ring of a porthole or slot onto the
+  curved shell (a drum's curvature across, none up; a ball's both ways,
+  the meridian's own radius) instead of a flat disc standing off it by the
+  sag. Base mesh: a thin frame annulus lying on the shell and the pane in
+  it (was a frame cap under a pane cap); mid layer: a rounded lip 10 cm
+  proud round the opening whose inner face (the reveal, a shade darker)
+  runs back down to the pane, so the glass reads as set in. Signs: the
+  emblem disc carries the shop's name (`capsule_name`, fictional) in lit
+  letters (was a dot); a shop's drum wears its name in raised lit letters
+  bent round the springing stripe over the street door
+  (`capsule::collar_sign`, each letter square to the drum where it
+  stands); a capsule tower's or saucer stack's on the lobby's canopy ring.
