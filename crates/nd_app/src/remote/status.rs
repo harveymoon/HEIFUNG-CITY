@@ -83,6 +83,12 @@ pub(super) fn status(ctx: &Ctx) -> Value {
     // [r13-detail] Mesh entities drawn last frame, and those under a detail band.
     v["render"]["visible_meshes"] = json!(ctx.stats.visible_meshes);
     v["render"]["visible_detail_meshes"] = json!(ctx.stats.visible_detail_meshes);
+    // [r21-lod] Building triangles drawn last frame and the far LOD.
+    v["render"]["building_triangles_drawn"] = json!(ctx.stats.building_tris_drawn);
+    let f = ctx.stats.far;
+    let k = ctx.stats.building_drawn;
+    v["render"]["far"] = json!({ "cells": f[0], "meshes": f[1], "triangles": f[2] });
+    v["render"]["building_drawn"] = json!({ "near_base": k[0], "far": k[1], "glow": k[2], "detail": k[3], "other": k[4] });
     // [r17-cars] Vehicle models drawn last frame (near detail step, far and
     // near entities, their triangles, distinct meshes).
     let vs = ctx.stats.vehicles;

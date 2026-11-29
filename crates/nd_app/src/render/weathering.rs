@@ -443,7 +443,7 @@ pub(super) fn apply_weathering(
     tools: Option<Res<crate::tools::ToolState>>,
     mats: Res<Materials>,
     meshes: Res<Assets<Mesh>>,
-    mut new: Query<(Entity, &Weathered, &Mesh3d, &Transform, &mut Visibility, Option<&Aabb>, Option<&VisibilityRange>), Without<Twin>>,
+    mut new: Query<(Entity, &Weathered, &Mesh3d, &Transform, &mut Visibility, Option<&Aabb>, Option<&VisibilityRange>, (Option<&super::far_lod::DrawnTris>, Option<&super::far_lod::LodCell>, Option<&super::far_lod::DetailShadow>)), Without<Twin>>,
     mut plain: Query<(&Twin, &mut Visibility, Option<&RenderLayers>), (With<Weathered>, Without<TwinOf>)>,
     mut twins: Query<(Entity, &TwinOf, &mut Visibility, Has<RenderLayers>), Without<Weathered>>,
 ) {
@@ -451,7 +451,7 @@ pub(super) fn apply_weathering(
     let normal = View::wanted(&overlays, &lighting, tools.as_deref().and_then(Ghost::wanted)) == View::Normal;
     let want = lighting.weathering && normal && !under && !overlays.map;
     let (show, hide) = (Visibility::Inherited, Visibility::Hidden);
-    for (e, w, mesh, tf, mut vis, aabb, range) in &mut new {
+    for (e, w, mesh, tf, mut vis, aabb, range, marks) in &mut new {
         let Some(Some(h)) = mats.weather.get(w.0.index()) else { continue };
         let mut t = commands.spawn((Mesh3d(mesh.0.clone()), MeshMaterial3d(h.clone()), *tf, TwinOf(e), if want { show } else { hide }));
         // Its bounds: the mesh's own (render-world meshes keep their data
@@ -462,6 +462,9 @@ pub(super) fn apply_weathering(
         if let Some(r) = range {
             t.insert(r.clone());
         }
+        // [r21-lod] Its triangles, far cell and detail shadow distance:
+        // the twin is the mesh drawn.
+        super::far_lod::copy_marks(&mut t, marks);
         let id = t.id();
         commands.entity(e).insert(Twin(id));
         if want {

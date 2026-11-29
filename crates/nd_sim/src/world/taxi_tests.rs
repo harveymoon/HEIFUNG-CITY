@@ -356,3 +356,30 @@ fn a_cab_on_the_road_has_a_driver_and_says_whose_it_is() {
         assert_eq!(w.cab_driver(car1), on_shift.then_some(d), "at the wheel while on shift");
     }
 }
+
+/// [r21-trips] Cabs that crawl across town: the rider's estimate and the
+/// dispatcher's reach follow the pace fares really make, and a rider whose
+/// cab is on its way keeps waiting past the old hour.
+#[test]
+fn the_wait_is_reckoned_at_the_pace_cabs_really_make() {
+    let (mut w, shop) = town();
+    let lot = yard_lot(&w);
+    w.build_taxi_company(lot, "Test Cabs".into()).unwrap();
+    finish_all(&mut w);
+    run(&mut w, 15);
+    let c = resident(&mut w);
+    w.citizens[c].drunk = 0.8;
+    let from = w.building_entrance(w.citizens[c].home.unwrap()).unwrap();
+    let to = w.building_entrance(shop).unwrap();
+    let q = TripQuery { from, to, target: shop, purpose: Purpose::Visit(LandUse::Commercial), allow_transit: true, allow_car: true, allow_bike: true };
+    let quick = w.mode_options(c, &q).into_iter().find(|o| o.mode == TripMode::Taxi).expect("a taxi option at free-flow pace");
+    // Fares lately crawled at 2 m a tick: the cabs in the yard 500 m off
+    // are out of reach and the ride is reckoned slow.
+    for _ in 0..60 {
+        w.taxis.time_fare(600.0, 300);
+    }
+    assert!((w.taxis.pace - 2.0).abs() < 0.2, "pace follows the fares: {}", w.taxis.pace);
+    let slow = w.mode_options(c, &q).into_iter().find(|o| o.mode == TripMode::Taxi);
+    assert!(slow.is_none_or(|o| o.minutes > quick.minutes * 2.0), "no promise of a quick cab: {:?} vs {}", slow.map(|o| o.minutes), quick.minutes);
+    assert!(w.cab_reach() <= 2.0 * taxi::MAX_PICKUP_ETA + 1.0, "cabs sent only as far as they get in time: {}", w.cab_reach());
+}
