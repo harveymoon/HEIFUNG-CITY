@@ -308,7 +308,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("returns", "time-of-use import/export price now, demand now vs the full draw, weather, day_ahead (24 h: hour, temp_c, demand_mw, import_price, export_price if the weather holds), last_24h (recorded demand, supply, imports, exports, price, temperature)"),
     ] },
     Cmd { name: "weather", aliases: &[], effect: Read, run: |_, ctx| Ok(land::weather_json(&ctx.sim.world)), help: &[
-        ("returns", "label, cloud, wind (0..1), wind_ms, temp_c, spell (normal|heat wave|cold snap|storm), spell_hours_left, climate, turbine cut-in/rated/cut-out m/s"),
+        ("returns", "label, cloud, wind (0..1), wind_ms, temp_c, spell (normal|heat wave|cold snap|storm), spell_hours_left, climate, turbine cut-in/rated/cut-out m/s, fog (the weather's: kind mist|fog, visibility_m, depth_m; null when clear)"),
     ] },
     Cmd { name: "landscape", aliases: &[], effect: Read, run: |_, ctx| Ok(land::summary(&ctx.sim.world)), help: &[
         ("returns", "preset and levers, rivers (width, current, hydro_ok), lakes, sea, hot spots, highway ends and through cars, bridges, docks, ships"),
@@ -332,6 +332,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("wind", "0.05..1"),
         ("temp_c", "-50..55"),
         ("spell", "normal|storm|heat_wave|cold_snap (optional); a cloud of 0.45 or less with no spell ends a storm"),
+        ("fog", "[r22-sky] auto|none|mist|fog: force the drawn fog layer for this run (auto follows the weather; render only)"),
         ("note", "dev: sets the sky now; it drifts again hour by hour"),
     ] },
     Cmd { name: "build_now", aliases: &[], effect: Dev, run: dev::build_now, help: &[

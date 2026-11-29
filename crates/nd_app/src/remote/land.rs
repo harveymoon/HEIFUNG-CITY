@@ -127,6 +127,8 @@ pub fn weather_json(w: &World) -> Value {
         "label": x.label(), "cloud": round(x.cloud), "wind": round(x.wind), "wind_ms": round(x.wind_ms()), "temp_c": round(x.temp_c),
         "spell": x.spell.label(), "spell_hours_left": x.spell_hours, "climate": x.climate.label(),
         "turbine": { "cut_in_ms": nd_sim::weather::CUT_IN_MS, "rated_ms": nd_sim::weather::RATED_MS, "cut_out_ms": nd_sim::weather::CUT_OUT_MS },
+        // [r22-sky] The fog or mist the weather lays now (drawn as a low fog layer).
+        "fog": x.fog(w.clock.tick, w.landscape.params.seed).map(|f| json!({ "kind": if f.fog_day { "fog" } else { "mist" }, "visibility_m": f.visibility_m.round(), "depth_m": round(f.depth_m) })),
     })
 }
 

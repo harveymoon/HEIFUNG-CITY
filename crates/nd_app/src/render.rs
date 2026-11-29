@@ -114,6 +114,8 @@ pub use foot_wear::{pave_wear as foot_pave_wear, PAVE_FULL as FOOT_PAVE_FULL, PA
 pub use mapview::{zone_tint as map_zone_tint, PIN_KEY as MAP_PIN_KEY, ROAD_KEY as MAP_ROAD_KEY};
 /// The sky dome: light pollution at night, glare round the sun by day.
 mod sky;
+/// [r22-sky] Clouds, their shadows and the fog layer.
+pub mod clouds;
 mod street_look;
 /// [looks] Citizens drawn with their own look.
 mod people;
@@ -654,6 +656,13 @@ impl Plugin for RenderPlugin {
         // [pt-visual] The crossings' red light on the road at night.
         app.add_systems(Update, crossings::sync_crossing_lights.after(update_daylight).in_set(SimSet::Sync));
         app.add_systems(Update, sky::sync_sky.after(update_daylight).in_set(SimSet::Sync));
+        // [r22-sky] Clouds over the city and the fog layer (the fog's packing
+        // is written by `sync_fog_reach` in PostUpdate).
+        clouds::register_pbr_functions(app);
+        app.init_resource::<clouds::CloudSky>()
+            .add_plugins(MaterialPlugin::<clouds::CloudMaterial>::default())
+            .add_systems(Startup, clouds::add_cloud_shader)
+            .add_systems(Update, clouds::sync_clouds.after(update_daylight).after(climate::tick_scene_clock).in_set(SimSet::Sync));
         // [look] Street lamps that light the road at night, wet roads in
         // the rain, and the fog's reach by climate and weather.
         app.init_resource::<street_look::StreetLamps>()

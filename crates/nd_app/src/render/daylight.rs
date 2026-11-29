@@ -54,11 +54,15 @@ pub struct Lighting {
     /// [r19-wild] Nature detail (forests and wild animals): Settings,
     /// Graphics; saved.
     pub nature: NatureDetail,
+    /// [r22-sky] A fog forced for a look (`set_weather {fog}`): `None`
+    /// follows the sim's weather; `Some(None)` no fog; `Some(Some(f))` that
+    /// fog. For this run only.
+    pub fog_override: Option<Option<nd_sim::weather::Fog>>,
 }
 
 impl Default for Lighting {
     fn default() -> Self {
-        Self { follow_clock: true, hour: 14.0, heat: false, quality: QualitySetting::from_env(), show_weather: true, weathering: super::weathering::env_allows() && crate::ui::theme::saved_weathering().unwrap_or(true), nature: crate::ui::theme::saved_nature().and_then(|s| NatureDetail::parse(&s)).unwrap_or_default() }
+        Self { follow_clock: true, hour: 14.0, heat: false, quality: QualitySetting::from_env(), show_weather: true, weathering: super::weathering::env_allows() && crate::ui::theme::saved_weathering().unwrap_or(true), nature: crate::ui::theme::saved_nature().and_then(|s| NatureDetail::parse(&s)).unwrap_or_default(), fog_override: None }
     }
 }
 impl Lighting {
