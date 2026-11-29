@@ -214,6 +214,22 @@ pub fn ngon(cu: f32, cv: f32, r: f32, sides: usize, rot: f32) -> Vec<Vec2> {
         .collect()
 }
 
+/// [r22-photo] A ragged ground patch `r` across at most: 7 points (as many
+/// triangles as the old heptagon), each in to 0.58-1.0 of `r` and nudged
+/// round by a hash of the spot and the point (no RNG draw), so a patch of
+/// grass or gravel no longer reads as a stamped heptagon.
+pub fn ragged_blob(cu: f32, cv: f32, r: f32, rot: f32) -> Vec<Vec2> {
+    let seed = crate::hash::hash2((cu * 8.0).round() as i64 as u64, (cv * 8.0).round() as i64 as u64);
+    (0..7u64)
+        .map(|i| {
+            let h = crate::hash::hash2(seed, i);
+            let k = 0.58 + 0.42 * ((h & 0xFFFF) as f32 / 65535.0);
+            let a = rot + (i as f32 + 0.5 * (((h >> 16) & 0xFF) as f32 / 255.0 - 0.5)) / 7.0 * std::f32::consts::TAU;
+            Vec2::new(cu + a.cos() * r * k, cv + a.sin() * r * k)
+        })
+        .collect()
+}
+
 /// Keep a lot-local polygon inside the parcel. A polygon whose centre is off
 /// the lot (odd lots are triangles and slivers, and generators lay things out
 /// in the lot's bounding box) is first moved onto it, then the polygon is

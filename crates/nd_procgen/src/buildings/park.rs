@@ -519,7 +519,7 @@ fn park_ground(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, inner
             for _ in 0..rng.random_range(6..14) {
                 if let Some(p) = c.random_inside(rng, 2.0) {
                     let r = rng.random_range(1.5f32..4.0).min(distance_to_boundary(p, &c.lot_poly) - 0.3);
-                    let blob = ngon(p.x, p.y, r, 7, rng.random_range(0.0..TAU));
+                    let blob = super::parts::ragged_blob(p.x, p.y, r, rng.random_range(0.0..TAU));
                     ground(g, f, Foliage, &blob, 0.04, mul(pal.foliage_dry, rng.random_range(0.8..1.1)));
                 }
             }
