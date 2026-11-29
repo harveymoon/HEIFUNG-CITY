@@ -387,7 +387,15 @@ impl RoadNetwork {
 
     pub(super) fn node_near_kind_where(&self, p: Vec2, radius: f32, kind: RoadKind, keep: impl Fn(&Self, NodeId) -> bool) -> Option<NodeId> {
         let mut best: Option<(f32, NodeId)> = None;
+        // [r21-speed] Nodes far off on either axis are passed over without
+        // the square root (every road laid scans every node, twice per
+        // vertex: a third of laying a big city's roads). The margin keeps
+        // it exact: anything it skips is surely further than `radius`.
+        let reach = radius * 1.001 + 0.01;
         for (i, n) in self.nodes.iter().enumerate() {
+            if (n.pos.x - p.x).abs() > reach || (n.pos.y - p.y).abs() > reach {
+                continue;
+            }
             let d = n.pos.distance(p);
             if d > radius {
                 continue;
@@ -528,7 +536,7 @@ impl RoadNetwork {
     pub fn add_polyline_levels(&mut self, points: &[Vec2], levels: &[f32], lanes_fwd: u8, lanes_bwd: u8, kind: RoadKind) -> Vec<SegmentId> {
         let mut out = Vec::new();
         let last = points.len().saturating_sub(1);
-        self.laying_ring = self.is_ring_way(points, lanes_fwd, lanes_bwd, kind);
+        self.laying_ring = crate::prof!("ap_ring_way", self.is_ring_way(points, lanes_fwd, lanes_bwd, kind));
         let class = WayClass::laying_use(kind, lanes_fwd, lanes_bwd, self.laying_ring, self.laying_use);
         let level = |i: usize| levels.get(i).copied().filter(|l| l.is_finite()).unwrap_or(0.0);
         for (i, w) in points.windows(2).enumerate() {
@@ -537,17 +545,17 @@ impl RoadNetwork {
             }
             // Road ends snap onto whatever road they were dropped near so a
             // T-junction forms; interior points only split roads they cross.
-            let a = if i == 0 { self.end_node(w[0], END_SNAP_RADIUS, kind, level(0), &[]) } else { self.get_or_add_node_kind(w[0], kind, level(i), class) };
+            let a = crate::prof!("ap_nodes", if i == 0 { self.end_node(w[0], END_SNAP_RADIUS, kind, level(0), &[]) } else { self.get_or_add_node_kind(w[0], kind, level(i), class) });
             let b = if i + 1 == last { self.end_node(w[1], END_SNAP_RADIUS, kind, level(i + 1), &out) } else { self.get_or_add_node_kind(w[1], kind, level(i + 1), class) };
-            out.extend(self.add_segment_between(a, b, lanes_fwd, lanes_bwd, kind));
+            out.extend(crate::prof!("ap_add_segment", self.add_segment_between(a, b, lanes_fwd, lanes_bwd, kind)));
         }
         if kind != RoadKind::Rail {
-            self.weld_own_ends(&mut out);
+            crate::prof!("ap_weld_own", self.weld_own_ends(&mut out));
         }
         self.laying_ring = false;
         if !out.is_empty() {
             self.version += 1;
-            self.classify();
+            crate::prof!("ap_classify", self.classify());
         }
         out
     }

@@ -89,6 +89,7 @@ impl World {
     /// [r7-citizen-story] A trip (`fresh`) or a leg of one set off by
     /// `modes` (`travel_log::mode_bit`) from `origin` to `target`.
     pub(in crate::world) fn log_leg(&mut self, id: CitizenId, origin: Option<BuildingId>, target: BuildingId, purpose: Purpose, modes: u16, fresh: bool) {
+        crate::prof_scope!("tt_log_leg");
         if fresh {
             // Not inside anything (at home but stepped out, on a bench):
             // where the last trip ended (`TravelBook::start`).
