@@ -796,6 +796,19 @@ fn site_cab(b: &mut B, fx: f32, hw: f32, col: [f32; 3]) -> f32 {
     cr
 }
 
+/// The start of a site lorry: its cab (the body colour, or pale grey on
+/// a plain lorry) and running gear, the deck at `deck`. Returns the rear
+/// and the back of the cab.
+fn site_lorry(b: &mut B, col: [f32; 3], hw: f32, deck: f32) -> (f32, f32) {
+    let m = *b.m;
+    let len = body_length(m.body);
+    let (fx, rx) = (len * 0.5, -len * 0.5);
+    let cab_col = if m.livery == Livery::None { mix(col, [0.8, 0.8, 0.82], 0.5) } else { col };
+    let cr = site_cab(b, fx, hw, cab_col);
+    site_running_gear(b, fx, rx, hw, deck);
+    (rx, cr)
+}
+
 /// Wheels, chassis rail and tail lamps shared by the site lorries.
 fn site_running_gear(b: &mut B, fx: f32, rx: f32, hw: f32, deck: f32) {
     b.bx(((rx + fx) * 0.5, 0.6, 0.0), (fx - rx - 0.4, 0.25, hw * 1.4), TRIM);
@@ -1022,12 +1035,8 @@ const STEEL_NEAR: [f32; 3] = [0.30, 0.30, 0.31];
 /// A tipper: the cab and an open steel body, a heap of sand showing.
 fn tipper(b: &mut B, col: [f32; 3]) {
     let m = *b.m;
-    let len = body_length(m.body);
-    let (fx, rx) = (len * 0.5, -len * 0.5);
     let hw = 1.2;
-    let cab_col = if m.livery == Livery::None { mix(col, [0.8, 0.8, 0.82], 0.5) } else { col };
-    let cr = site_cab(b, fx, hw, cab_col);
-    site_running_gear(b, fx, rx, hw, 1.2);
+    let (rx, cr) = site_lorry(b, col, hw, 1.2);
     let body = if m.livery == Livery::None { mul(col, 0.8) } else { col };
     let (x0, x1, y0, y1) = (rx + 0.05, cr - 0.25, 1.0, 2.3);
     // Floor, sides, front wall (a cab guard) and tailgate.
@@ -1047,12 +1056,8 @@ fn tipper(b: &mut B, col: [f32; 3]) {
 /// the strap buckles down the sides; pallets of roofing and insulation.
 fn curtainsider(b: &mut B, col: [f32; 3]) {
     let m = *b.m;
-    let len = body_length(m.body);
-    let (fx, rx) = (len * 0.5, -len * 0.5);
     let hw = 1.22;
-    let cab_col = if m.livery == Livery::None { mix(col, [0.8, 0.8, 0.82], 0.5) } else { col };
-    let cr = site_cab(b, fx, hw, cab_col);
-    site_running_gear(b, fx, rx, hw, 1.1);
+    let (rx, cr) = site_lorry(b, col, hw, 1.1);
     let top = 3.5;
     let tarp = if m.livery == Livery::None { [0.25, 0.32, 0.42] } else { mix(col, [0.2, 0.2, 0.22], 0.3) };
     b.ext(&[(rx, 0.9), (cr - 0.1, 0.9), (cr - 0.1, top), (rx, top)], hw, tarp);

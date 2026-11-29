@@ -3,7 +3,7 @@
 //! log lorry's deck. A child of `vehicles` so it shares its builder (`B`)
 //! and the site lorries' cab and running gear.
 
-use super::{body_length, site_cab, site_running_gear, B, AMBER, TAIL, TRIM};
+use super::{body_length, site_cab, site_lorry, B, AMBER, TAIL, TRIM};
 use crate::color::{mix, mul, rgba as c4};
 use glam::Vec3;
 use nd_sim::vehicle::Livery;
@@ -12,12 +12,8 @@ use nd_sim::vehicle::Livery;
 /// shutters, two of them up to show the kegs and crates stacked inside.
 pub(super) fn drinks_truck(b: &mut B, col: [f32; 3]) {
     let m = *b.m;
-    let len = body_length(m.body);
-    let (fx, rx) = (len * 0.5, -len * 0.5);
     let hw = 1.22;
-    let cab_col = if m.livery == Livery::None { mix(col, [0.8, 0.8, 0.82], 0.5) } else { col };
-    let cr = site_cab(b, fx, hw, cab_col);
-    site_running_gear(b, fx, rx, hw, 1.1);
+    let (rx, cr) = site_lorry(b, col, hw, 1.1);
     let (x0, x1, y0, top) = (rx, cr - 0.12, 0.95, 3.1);
     let body = if m.livery == Livery::None { [0.62, 0.08, 0.07] } else { col };
     // The frame: floor, roof, the posts between the bays, front and back walls.
@@ -59,12 +55,8 @@ pub(super) fn drinks_truck(b: &mut B, col: [f32; 3]) {
 /// behind the cab.
 pub(super) fn cement_tanker(b: &mut B, col: [f32; 3]) {
     let m = *b.m;
-    let len = body_length(m.body);
-    let (fx, rx) = (len * 0.5, -len * 0.5);
     let hw = 1.22;
-    let cab_col = if m.livery == Livery::None { mix(col, [0.8, 0.8, 0.82], 0.5) } else { col };
-    let cr = site_cab(b, fx, hw, cab_col);
-    site_running_gear(b, fx, rx, hw, 1.2);
+    let (rx, cr) = site_lorry(b, col, hw, 1.2);
     let tank = [0.84, 0.84, 0.82];
     b.bx(((rx + cr) * 0.5, 0.95, 0.0), (cr - rx - 0.3, 0.25, hw * 1.4), TRIM);
     // The blower and its pipe behind the cab.
