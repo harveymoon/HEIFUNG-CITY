@@ -651,6 +651,8 @@
 
 - [ ] 2026-11-28 [Harvey] Capsule buildings: "review the windows and signs on capsule buildings, they look flat, and stuck on and not really a part of the shape." Cause (coordinator, read-only): `kit/domes.rs porthole()` draws a flat frame cap plus a flat pane cap pushed out along the normal by the sag (no recess, no frame depth, the flat edge stands off the curve); `capsule.rs emblem()` is a disc on a post with no lettering. Wanted: frames bent onto the shell with a rounded lip, panes set in with a reveal; lettered signs mounted to or curved with the building. Given to r21-detail.
 
+- [ ] 2026-11-28 [Harvey] 30-day eviction notice: "homeless, evictions need like 30 days warning in LA i think that should be true in the game too". Every eviction (arrears, redevelopment, closing/condemned building) gives the household 30 game days of notice; it stays and looks for a home meanwhile and becomes homeless only when notice runs out. Shown on the household/inspector card; notifications say "notice given". Given to r21-homeless.
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
