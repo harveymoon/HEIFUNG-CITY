@@ -214,6 +214,12 @@ pub(super) fn gabled(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_
         g.part(s).quad_facing([p(va, ye - 0.08, be), p(va, y + rise - 0.08, bm), p(vb, y + rise - 0.08, bm), p(vb, ye - 0.08, be)], -n, rgba(mul(roof, 0.6)));
         // [r20-photo] A fascia board closing the eave's edge and a gutter on it.
         g.lod(Lod::Mid, |g| eave_trim(g, &|a, yy, b| p(a, yy, b), d(0.0, sd), va, vb, be, ye, sd, mix(wall, [0.9, 0.9, 0.88], 0.6)));
+        // [r20-arch] Barge boards up both verges, under the slope's edge.
+        g.lod(Lod::Mid, |g| {
+            for (a, sa) in [(va, -1.0f32), (vb, 1.0)] {
+                verge_board(g, &|a, yy, b| p(a, yy, b), d(sa, 0.0), a, sa, be, ye - 0.04, bm, y + rise - 0.04, mix(wall, [0.9, 0.9, 0.88], 0.6));
+            }
+        });
     }
     for (a, sg) in [(a0, -1.0f32), (a1, 1.0)] {
         g.part(wall_s).tri_facing(p(a, y, b0), p(a, y, b1), p(a, y + rise, bm), d(sg, 0.0), rgba(wall));
@@ -240,6 +246,23 @@ pub(super) fn eave_trim(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, out
     let along = (p(a1, ye, be) - p(a0, ye, be)).normalize_or_zero();
     m.quad_facing([p(a0, y0, g0), p(a0, y0, g1), p(a0, y1, g1), p(a0, y1, g0)], -along, col);
     m.quad_facing([p(a1, y0, g0), p(a1, y0, g1), p(a1, y1, g1), p(a1, y1, g0)], along, col);
+}
+
+/// [r20-arch] A barge board up one verge of a pitched roof (PD9): a board
+/// 21 cm deep under the slope's edge from the eave (`be`, `ye`) to the
+/// ridge (`bm`, `yr`), standing 2.2 cm out past `a` along `out` (the way
+/// the gable faces), with its underside. `p(a, y, b)` turns the roof's own
+/// coordinates into world points; `sa` is +1 or -1, the side of `a` the
+/// gable faces. Four triangles.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn verge_board(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, out: Vec3, a: f32, sa: f32, be: f32, ye: f32, bm: f32, yr: f32, col: [f32; 3]) {
+    let m = g.part(Matte);
+    let a1 = a + sa * 0.022;
+    let (top, drop) = (0.012, 0.21);
+    m.quad_facing([p(a1, ye + top, be), p(a1, yr + top, bm), p(a1, yr - drop, bm), p(a1, ye - drop, be)], out, rgba(col));
+    let down = (p(a, ye - drop, be) - p(a, yr - drop, bm)).cross(out).normalize_or_zero();
+    let down = if down.y > 0.0 { -down } else { down };
+    m.quad_facing([p(a, ye - drop, be), p(a1, ye - drop, be), p(a1, yr - drop, bm), p(a, yr - drop, bm)], down, rgba(mul(col, 0.7)));
 }
 
 /// A hipped roof on a rectangle: eaves `over` out at `y`, a short ridge

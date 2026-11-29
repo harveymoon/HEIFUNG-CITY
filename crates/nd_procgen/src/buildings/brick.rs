@@ -202,6 +202,12 @@ pub(super) fn pitched(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along
         if eave > 0.05 {
             g.lod(Lod::Mid, |g| super::harbour::eave_trim(g, &|a, yy, b| p(a, yy, b), d(0.0, s), a0, a1, be, ye, s, mul(gable, 0.55)));
         }
+        // [r20-arch] Barge boards up the verges, over the brick gables.
+        g.lod(Lod::Mid, |g| {
+            for (a, sa) in [(a0, -1.0f32), (a1, 1.0)] {
+                super::harbour::verge_board(g, &|a, yy, b| p(a, yy, b), d(sa, 0.0), a, sa, be, ye - 0.02, bm, y + rise - 0.02, mul(gable, 0.55));
+            }
+        });
     }
     for (a, s) in [(a0, -1.0f32), (a1, 1.0)] {
         g.part(Brick).tri_facing(p(a, y, b0), p(a, y, b1), p(a, y + rise, bm), d(s, 0.0), rgba(gable));

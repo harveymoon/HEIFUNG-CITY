@@ -122,9 +122,8 @@ pub fn dense_windows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face,
             }
             // [r20-photo] Set into the wall: a reveal (near) in the trim, up
             // to where the street sees it (see `REVEAL_UP_TO`).
-            if y < REVEAL_UP_TO {
-                g.lod(Lod::Near, |g| face.reveal(g, c, t, y, w, h, 0.07, 0.087, mul(c.style.trim_color, 0.8)));
-            }
+            // [r20-arch] Higher up within 140 m (`Lod::Close`, PD12).
+            g.lod(if y < REVEAL_UP_TO { Lod::Near } else { Lod::Close }, |g| face.reveal(g, c, t, y, w, h, 0.07, 0.087, mul(c.style.trim_color, 0.8)));
             if room > -0.3 && coin(rng, cages) {
                 // Birdcage over the window: a steel box proud of the wall.
                 face.bx(g, f, cage_s, t, y - 0.1, 0.3, Vec3::new(w + 0.3, h + 0.5, 0.6), cage_c);

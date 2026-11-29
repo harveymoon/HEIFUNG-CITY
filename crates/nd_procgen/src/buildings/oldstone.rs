@@ -391,6 +391,15 @@ pub(super) fn roof(g: &mut Geometry, c: &Ctx, r: &R, y: f32, rise: f32, along_u:
         let be = bm + s * (half + eave);
         let n = (d(0.0, s) * rise + Vec3::Y * half).normalize();
         g.part(Panel).quad_facing([p(a0, ye, be), p(a1, ye, be), p(a1, y + rise, bm), p(a0, y + rise, bm)], n, rgba(col));
+        // [r20-arch] Barge boards on render and timber gables (masonry
+        // gables keep their own copings and crow steps).
+        if !matches!(gable.0, Stone | Brick) {
+            g.lod(Lod::Mid, |g| {
+                for (a, sa) in [(a0, -1.0f32), (a1, 1.0)] {
+                    super::harbour::verge_board(g, &|a, yy, b| p(a, yy, b), d(sa, 0.0), a, sa, be, ye - 0.02, bm, y + rise - 0.02, mul(gable.1, 0.5));
+                }
+            });
+        }
     }
     for (a, s) in [(a0, -1.0f32), (a1, 1.0)] {
         g.part(gable.0).tri_facing(p(a, y, b0), p(a, y, b1), p(a, y + rise, bm), d(s, 0.0), rgba(gable.1));

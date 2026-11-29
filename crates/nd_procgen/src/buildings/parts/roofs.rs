@@ -29,8 +29,21 @@ pub fn roof_gear(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], y
         match rng.random_range(0..9) {
             0 | 1 => {
                 let s = rng.random_range(0.8..1.6);
-                f.bx(g, Metal, p.x, y + s * 0.45, p.y, Vec3::new(s * 1.3, s * 0.9, s), mul(c.palette.steel, 0.85));
-                f.bx(g, Matte, p.x, y + s * 0.92, p.y, Vec3::new(s * 1.1, 0.04, s * 0.8), DARK);
+                // [r20-arch] A packaged condenser (PD7): the casing on two
+                // sleepers, a fan in a guard on top, louvres down its sides
+                // and the refrigerant pipes into the roof (near detail; the
+                // base keeps the casing and a dark fan well).
+                f.bx(g, Metal, p.x, y + 0.08 + s * 0.45, p.y, Vec3::new(s * 1.3, s * 0.9, s), mul(c.palette.steel, 0.85));
+                let top = y + 0.08 + s * 0.9;
+                g.part(Matte).quad_facing([f.at(p.x - s * 0.38, top + 0.012, p.y - s * 0.38), f.at(p.x + s * 0.38, top + 0.012, p.y - s * 0.38), f.at(p.x + s * 0.38, top + 0.012, p.y + s * 0.38), f.at(p.x - s * 0.38, top + 0.012, p.y + s * 0.38)], Vec3::Y, rgba(DARK));
+                g.lod(Lod::Near, |g| {
+                    for dv in [-0.3f32, 0.3] {
+                        f.bx(g, Matte, p.x, y + 0.04, p.y + dv * s, Vec3::new(s * 1.45, 0.08, 0.12), CHARCOAL);
+                    }
+                    fan_guard(g, f.to_world(p.x, p.y), top + 0.013, s * 0.34, f.yaw(), c.palette.steel);
+                    louvres(g, f, Vec2::new(p.x, p.y), y + 0.08, s * 1.3, s * 0.9, s, 0.0, mul(c.palette.steel, 0.55));
+                    pipe_pair(g, f, Vec2::new(p.x + s * 0.65, p.y + s * 0.25), y, y + 0.08 + s * 0.3, 0.9, mul(c.palette.steel, 0.5));
+                });
             }
             2 => {
                 let (s, col) = if rng.random_bool(0.5) { (Rust, c.palette.rust) } else { (Metal, mul(c.palette.steel, 0.8)) };
@@ -112,6 +125,86 @@ pub fn chiller(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, w: f32, d: f32, yaw: 
         let wq = f.to_world(q.x, q.y);
         let fr = (0.9f32).min(d * 0.4);
         g.part(Matte).cylinder(wq, fr, fr, y + h, y + h + 0.3, 12, rgba(DARK));
+        // [r20-arch] A guard over the fan (near detail).
+        g.lod(Lod::Near, |g| fan_guard(g, wq, y + h + 0.323, fr * 0.96, f.yaw() + yaw, mul(color, 0.8)));
+    }
+    // [r20-arch] Louvred coil panels down the long sides and the chilled
+    // water pipes out of one end into the roof (near detail; PD7).
+    g.lod(Lod::Near, |g| {
+        louvres(g, f, p, y, w, h * 0.8, d, yaw, mul(color, 0.6));
+        // Out of whichever end has roof (lot) beyond it, else none.
+        for side in [1.0f32, -1.0] {
+            let end = Vec2::new(p.x + side * (w * 0.5 + 0.05) * co, p.y + side * (w * 0.5 + 0.05) * s);
+            let reach = 1.1 * side;
+            let tip = end + Vec2::new(reach, 0.16);
+            if c.inside_local(end) && c.inside_local(tip) && c.inside_local(Vec2::new(tip.x, end.y)) {
+                pipe_pair(g, f, end, y, y + 0.7, reach, mul(color, 0.7));
+                break;
+            }
+        }
+    });
+}
+
+/// [r20-arch] A fan guard lying on a unit's top at world `w`, height `y`:
+/// a ring and two crossed bars over the dark fan well, turned by `yaw`.
+pub fn fan_guard(g: &mut Geometry, w: Vec2, y: f32, r: f32, yaw: f32, color: [f32; 3]) {
+    let m = g.part(Matte);
+    let col = rgba(color);
+    let ring: Vec<Vec3> = MeshData::ngon(w, r, 12, 0.0, y);
+    let inner: Vec<Vec3> = MeshData::ngon(w, r * 0.86, 12, 0.0, y);
+    for i in 0..12 {
+        let j = (i + 1) % 12;
+        m.quad_facing([inner[i], inner[j], ring[j], ring[i]], Vec3::Y, col);
+    }
+    // The hub and the bars across it.
+    let (sn, cs) = yaw.sin_cos();
+    for (ax, az) in [(cs, sn), (-sn, cs)] {
+        let a = Vec3::new(ax, 0.0, az);
+        let b = Vec3::new(-az, 0.0, ax) * 0.025;
+        let o = Vec3::new(w.x, y + 0.004, w.y);
+        m.quad_facing([o - a * r - b, o + a * r - b, o + a * r + b, o - a * r + b], Vec3::Y, col);
+    }
+    let hub: Vec<Vec3> = MeshData::ngon(w, r * 0.16, 6, 0.0, y + 0.008);
+    m.quad_facing([hub[0], hub[1], hub[2], hub[3]], Vec3::Y, col);
+    m.quad_facing([hub[3], hub[4], hub[5], hub[0]], Vec3::Y, col);
+}
+
+/// [r20-arch] Louvre slats down the two long sides of a unit `w` long,
+/// `h` high, `d` deep standing at lot-local `p` on `y`, turned `yaw` from
+/// the frame: a dark slat decal every 12 cm, 1 cm proud.
+#[allow(clippy::too_many_arguments)]
+pub fn louvres(g: &mut Geometry, f: &Frame, p: Vec2, y: f32, w: f32, h: f32, d: f32, yaw: f32, color: [f32; 3]) {
+    let (sn, cs) = yaw.sin_cos();
+    let along = Vec2::new(cs, sn);
+    let across = Vec2::new(-sn, cs);
+    let n = ((h - 0.2) / 0.12).floor().clamp(1.0, 14.0) as i32;
+    let m = g.part(Matte);
+    let col = rgba(color);
+    for side in [-1.0f32, 1.0] {
+        let out = across * side;
+        let o3 = f.dir3(out);
+        let base = p + out * (d * 0.5 + 0.011);
+        for k in 0..n {
+            let yy = y + 0.12 + k as f32 * 0.12;
+            let (a, b) = (base - along * (w * 0.5 - 0.1), base + along * (w * 0.5 - 0.1));
+            m.quad_facing([f.at(a.x, yy, a.y), f.at(b.x, yy, b.y), f.at(b.x, yy + 0.05, b.y), f.at(a.x, yy + 0.05, a.y)], o3, col);
+        }
+    }
+}
+
+/// [r20-arch] Two insulated pipes from a unit's side at lot-local `p`,
+/// height `y1`, out `reach` m along the frame's u and down into the roof
+/// at `y0`.
+pub fn pipe_pair(g: &mut Geometry, f: &Frame, p: Vec2, y0: f32, y1: f32, reach: f32, color: [f32; 3]) {
+    let m = g.part(Matte);
+    let col = rgba(color);
+    for (k, dv) in [0.0f32, 0.16].into_iter().enumerate() {
+        let yy = y1 - k as f32 * 0.14;
+        let a = f.at(p.x, yy, p.y + dv);
+        let b = f.at(p.x + reach, yy, p.y + dv);
+        let c = f.at(p.x + reach, y0, p.y + dv);
+        m.beam(a, b, 0.07, col);
+        m.beam(b + Vec3::Y * 0.035, c, 0.07, col);
     }
 }
 

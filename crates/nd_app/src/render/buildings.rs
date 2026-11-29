@@ -667,7 +667,7 @@ fn swap_in(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials,
 /// its distance range of the camera now, for `status.render`.
 pub(super) fn detail_stats(state: Res<RenderState>, cams: Query<&GlobalTransform, With<Camera3d>>, mut stats: ResMut<RenderStats>) {
     let eye = cams.iter().next().map(|t| t.translation());
-    let (mut all, mut near) = ([0usize; 2], [0usize; 2]);
+    let (mut all, mut near) = ([0usize; 3], [0usize; 3]);
     for c in state.chunks.values() {
         for d in &c.detail {
             let Some(k) = d.lod.layer() else { continue };

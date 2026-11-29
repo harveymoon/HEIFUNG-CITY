@@ -190,7 +190,6 @@ pub fn twin_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             for cell in split_cells(rng, row, 1, units) {
                 let h = floors as f32 * fh;
                 extrude(g, f, Brick, &cell, 0.0, h, brick);
-                base_course(g, c, &cell, brick);
                 cornice(g, c, &cell, h - 0.2, 0.3, 0.15, Concrete, trim);
                 super::kit::ridge_roof(g, c, &cell, h, 1.8, Vec2::new(0.0, 1.0), 0.94, 0.35, Brick, mul(pal.rust, 0.7));
                 for face in c.faces(&cell) {
@@ -246,7 +245,6 @@ pub fn twin_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let fl = if i == 0 { floors } else { (floors - rng.random_range(0..=3)).max(5) };
         let h = fl as f32 * fh;
         extrude(g, f, Plaster, slab, 0.0, h, wall);
-        base_course(g, c, slab, wall);
         for face in c.faces(slab) {
             if face.len < 3.0 {
                 continue;

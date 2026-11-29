@@ -486,8 +486,8 @@ pub struct RenderStats {
     /// [r4-style] Building detail triangles generated per layer (mid,
     /// near), and those within their layer's distance range of the camera
     /// now (the rest are not drawn).
-    pub detail_triangles: [usize; 2],
-    pub detail_in_range: [usize; 2],
+    pub detail_triangles: [usize; 3],
+    pub detail_in_range: [usize; 3],
     /// [r10-chunk-hitch] Building chunk regeneration since the start.
     pub chunks: ChunkStats,
     /// [r12-yards] Households' things on screen, and the homes they are at.

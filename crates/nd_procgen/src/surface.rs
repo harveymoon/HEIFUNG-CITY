@@ -262,17 +262,24 @@ pub enum Lod {
     /// The grain seen up close: AC units, frames, laundry, pipes, railings,
     /// streaks. Drawn to [`Lod::NEAR_RANGE`].
     Near,
+    /// [r20-arch] What only reads from across the street: the window
+    /// reveals and sills of the dense rows above the street floors (a tower
+    /// of them is hundreds of windows). Drawn to [`Lod::CLOSE_RANGE`] (the
+    /// shared `DetailBand::Close`, 140 m).
+    Close,
 }
 
 impl Lod {
     /// The detail layers, in [`Geometry::detail`] order.
-    pub const DETAIL: [Lod; 2] = [Lod::Mid, Lod::Near];
+    pub const DETAIL: [Lod; 3] = [Lod::Mid, Lod::Near, Lod::Close];
     /// Camera distance (m, to the middle of the chunk's detail) past which
     /// mid detail is dropped.
     /// ([r13-detail] the shared band, `crate::detail::DetailBand::Mid`.)
     pub const MID_RANGE: f32 = crate::detail::DetailBand::Mid.range();
     /// Camera distance past which near detail is dropped.
     pub const NEAR_RANGE: f32 = crate::detail::DetailBand::Near.range();
+    /// Camera distance past which close detail is dropped.
+    pub const CLOSE_RANGE: f32 = crate::detail::DetailBand::Close.range();
 
     /// Index into [`Geometry::detail`], or `None` for the base mesh.
     pub fn layer(self) -> Option<usize> {
@@ -280,6 +287,7 @@ impl Lod {
             Lod::Base => None,
             Lod::Mid => Some(0),
             Lod::Near => Some(1),
+            Lod::Close => Some(2),
         }
     }
 }
@@ -349,7 +357,7 @@ pub struct Geometry {
     /// surface like `parts`; empty until a generator draws into one (with
     /// [`Geometry::lod`]). Never holds glow: lit windows and signs stay in
     /// the base mesh so the night city reads the same from afar.
-    pub detail: [Vec<MeshData>; 2],
+    pub detail: [Vec<MeshData>; 3],
     /// [r18-detail] Parked vehicles left out of the mesh (only while
     /// [`Geometry::live_parked`]; otherwise they are drawn in).
     pub parked: Vec<ParkedCar>,
@@ -376,7 +384,7 @@ pub struct ShopDoor {
 
 impl Default for Geometry {
     fn default() -> Self {
-        Self { parts: (0..Surface::ALL.len()).map(|_| MeshData::default()).collect(), pads: Vec::new(), cranes: Vec::new(), lamps: Vec::new(), games: Vec::new(), box_slots: Vec::new(), washing: Vec::new(), detail: [Vec::new(), Vec::new()], parked: Vec::new(), live_parked: false, shop_doors: Vec::new(), lod: Lod::Base }
+        Self { parts: (0..Surface::ALL.len()).map(|_| MeshData::default()).collect(), pads: Vec::new(), cranes: Vec::new(), lamps: Vec::new(), games: Vec::new(), box_slots: Vec::new(), washing: Vec::new(), detail: [Vec::new(), Vec::new(), Vec::new()], parked: Vec::new(), live_parked: false, shop_doors: Vec::new(), lod: Lod::Base }
     }
 }
 
@@ -430,8 +438,8 @@ impl Geometry {
     /// them (raising onto a pad, snow).
     pub fn meshes_mut(&mut self) -> impl Iterator<Item = (Surface, &mut MeshData)> {
         let base = Surface::ALL.iter().copied().zip(self.parts.iter_mut());
-        let [mid, near] = &mut self.detail;
-        base.chain(Surface::ALL.iter().copied().zip(mid.iter_mut())).chain(Surface::ALL.iter().copied().zip(near.iter_mut()))
+        let [mid, near, close] = &mut self.detail;
+        base.chain(Surface::ALL.iter().copied().zip(mid.iter_mut())).chain(Surface::ALL.iter().copied().zip(near.iter_mut())).chain(Surface::ALL.iter().copied().zip(close.iter_mut()))
     }
 
     pub fn get(&self, s: Surface) -> &MeshData {
