@@ -39,11 +39,6 @@ const LACQUER: [[f32; 3]; 3] = [[0.52, 0.09, 0.06], [0.10, 0.26, 0.18], [0.11, 0
 /// Shop light behind the counter: warm, amber, a kitchen's orange.
 const SHOP_LIGHT: [[f32; 3]; 3] = [[1.5, 0.95, 0.5], [1.45, 1.1, 0.62], [1.4, 0.62, 0.32]];
 
-/// Lot-local (u, y, v).
-fn p3(u: f32, y: f32, v: f32) -> Vec3 {
-    Vec3::new(u, y, v)
-}
-
 /// A paper colour index.
 fn paper(rng: &mut impl Rng) -> usize {
     PAPER_ODDS[rng.random_range(0..PAPER_ODDS.len())]

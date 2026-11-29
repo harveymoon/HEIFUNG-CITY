@@ -22,6 +22,11 @@ use Surface::*;
 
 // ── colours and chance ───────────────────────────────────────────────────────
 
+/// Lot-local (u, y, v).
+pub fn p3(u: f32, y: f32, v: f32) -> Vec3 {
+    Vec3::new(u, y, v)
+}
+
 /// `random_bool` with the probability clamped: rule files and wear
 /// arithmetic can produce chances a little over one, and `random_bool`
 /// panics on them.

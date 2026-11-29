@@ -780,9 +780,7 @@ fn clip_off(path: &[Vec2], cut: impl Fn(Vec2) -> bool) -> Vec<Vec<Vec2>> {
                 run.clear();
             } else if run.last().is_none_or(|q| q.distance(p) > 1e-3) {
                 // Only the corners and the ends of a run need keeping.
-                if k == 0 || k == n || run.is_empty() {
-                    run.push(p);
-                } else if cut(a.lerp(b, (k + 1) as f32 / n as f32)) {
+                if k == 0 || k == n || run.is_empty() || cut(a.lerp(b, (k + 1) as f32 / n as f32)) {
                     run.push(p);
                 }
             }

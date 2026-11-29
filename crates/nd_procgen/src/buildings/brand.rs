@@ -11,6 +11,7 @@
 //! Everything is placed off the geometry already drawn (its top and the
 //! extent of its upper half), so it works on any style.
 
+use super::construction::mass_top;
 use super::parts::*;
 use super::{Ctx, Face};
 use crate::surface::{Geometry, Surface, Surface::*};
@@ -28,11 +29,6 @@ fn lit(m: &BrandMark, k: f32) -> [f32; 3] {
 
 /// Surfaces that make a building's mass (walls, glass, roofs; not masts).
 const MASS: [Surface; 10] = [Concrete, Plaster, Brick, Stone, Panel, Glass, WornConcrete, WornPlaster, WornBrick, WornPanel];
-
-/// The top of the building's mass.
-fn mass_top(g: &Geometry) -> f32 {
-    MASS.iter().filter_map(|s| g.parts.get(s.index())).flat_map(|m| m.positions.iter().map(|p| p[1])).fold(0.0, f32::max)
-}
 
 /// The extent (lot-local) of the mass between heights `y0` and `y1`.
 pub(super) fn extent(g: &Geometry, c: &Ctx, y0: f32, y1: f32) -> Option<(Vec2, Vec2)> {

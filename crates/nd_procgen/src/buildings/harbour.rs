@@ -55,11 +55,6 @@ const BEAM: [f32; 3] = [2.6, 2.2, 1.3];
 /// A café or shack lit inside.
 const INSIDE: [f32; 3] = [1.5, 1.05, 0.6];
 
-/// Lot-local (u, y, v).
-fn p3(u: f32, y: f32, v: f32) -> Vec3 {
-    Vec3::new(u, y, v)
-}
-
 /// A pastel, salt-faded and darkened with wear.
 fn pastel(c: &Ctx, rng: &mut impl Rng) -> [f32; 3] {
     let base = PASTELS[rng.random_range(0..PASTELS.len())];
@@ -98,7 +93,7 @@ fn uses_the_water(c: &Ctx, e: &Extras) -> bool {
 }
 
 /// Whether the water lies behind the lot (the usual waterfront lot).
-fn water_behind(c: &Ctx) -> bool {
+pub(super) fn water_behind(c: &Ctx) -> bool {
     c.shore.is_some_and(|s| s.seaward != Vec2::ZERO) && sea_local(c, c.shore).y > 0.6
 }
 

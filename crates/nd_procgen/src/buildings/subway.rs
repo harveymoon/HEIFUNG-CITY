@@ -312,7 +312,7 @@ pub fn central_station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // The hall takes the left three fifths, the bus terminal the rest.
     let (u0, u1) = (lo.x + w * 0.04, lo.x + w * 0.6);
     let (v0, v1) = (lo.y + d * 0.2, lo.y + d * 0.72);
-    let hall = fit_inside(c, &vec![Vec2::new(u0, v0), Vec2::new(u1, v0), Vec2::new(u1, v1), Vec2::new(u0, v1)]);
+    let hall = fit_inside(c, &[Vec2::new(u0, v0), Vec2::new(u1, v0), Vec2::new(u1, v1), Vec2::new(u0, v1)]);
     let (hlo, hhi) = bounds(&hall);
     let hd = hhi.y - hlo.y;
     let wall = (hd * 0.28).clamp(5.0, 11.0);

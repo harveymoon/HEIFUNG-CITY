@@ -101,7 +101,7 @@ fn stack_order(slots: &[BoxSlot], real: usize) -> Vec<usize> {
 /// [r11-box-stock] How many boxes depot stacks `slots` hold, so that every
 /// one is drawn: one per forty-foot place (two twenty-footers share one),
 /// the overflow tiers counted. The sim keeps a depot's stock within it
-/// (`nd_sim::containers::Containers::drawn_room`).
+/// (`nd_sim::containers::Containers::layout_room`).
 pub fn stack_room(slots: &[BoxSlot]) -> usize {
     let all = with_overflow(slots);
     stack_order(&all, slots.len()).len()

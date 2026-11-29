@@ -207,11 +207,6 @@ impl Plot {
     }
 }
 
-/// Whether a rectangle stands wholly on the lot.
-fn on_lot(c: &Ctx, r: &R) -> bool {
-    poly_inside(c, &r.poly())
-}
-
 // ── roofs ────────────────────────────────────────────────────────────────────
 
 /// The four corners of a rectangle about `cen`, `hl` along `ax` and `hs`

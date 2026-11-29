@@ -64,6 +64,11 @@ impl R {
     }
 }
 
+/// Whether a rectangle stands wholly on the lot.
+pub(crate) fn on_lot(c: &Ctx, r: &R) -> bool {
+    poly_inside(c, &r.poly())
+}
+
 /// The largest version of a wanted rectangle that stands on the parcel:
 /// shrunk about its centre and nudged inward (see [`fit_inside`]); `None`
 /// when less than `min` across is left.

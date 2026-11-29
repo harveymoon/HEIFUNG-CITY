@@ -10,7 +10,7 @@
 //! function of the mesh and the building seed: the same from every camera.
 //! Mid detail, Matte (a surface the Mid layer already has: no new draw).
 
-use super::footing::Wall;
+use super::footing::{w3, Wall};
 use crate::surface::{Geometry, Gutter, Lod, Surface};
 use glam::{Vec2, Vec3};
 
@@ -22,10 +22,6 @@ const OFF: f32 = 0.088;
 /// How far in from its wall's end the pipe stands (past a bead's or a
 /// quoin's arm).
 const IN_FROM_END: f32 = 0.5;
-
-fn w3(p: Vec2, y: f32) -> Vec3 {
-    Vec3::new(p.x, y, p.y)
-}
 
 /// A wall under the gutter at `q` (world x/z), facing `out`, its top near
 /// the gutter's height `ye`: the closest behind the gutter line.

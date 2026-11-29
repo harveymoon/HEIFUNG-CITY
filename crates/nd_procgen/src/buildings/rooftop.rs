@@ -8,7 +8,8 @@
 //! surfaces the layer has already, as each is a draw call per detail cell), at most 3 m tall (a rooftop
 //! deck's stilts clear it), placed from a hash of the building's seed.
 
-use super::footing::Wall;
+use super::footing::{rgba, Wall};
+use crate::color::mul;
 use super::parts::{louvres, pipe_pair};
 use super::adjacency::Family;
 use super::{Ctx, Style};
@@ -23,14 +24,6 @@ const MIN_Y: f32 = 7.5;
 const MIN_AREA: f32 = 30.0;
 /// Fewer triangles than this standing on it, away from its edge: bare.
 const BARE: usize = 24;
-
-fn rgba(c: [f32; 3]) -> [f32; 4] {
-    [c[0].clamp(0.0, 1.0), c[1].clamp(0.0, 1.0), c[2].clamp(0.0, 1.0), 1.0]
-}
-
-fn mul(c: [f32; 3], k: f32) -> [f32; 3] {
-    [c[0] * k, c[1] * k, c[2] * k]
-}
 
 /// One flat roof: its triangles (world xz), height and outline edges.
 struct Roof {

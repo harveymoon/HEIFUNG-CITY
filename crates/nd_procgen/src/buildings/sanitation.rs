@@ -44,7 +44,7 @@ pub fn trash_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         // The yard side: bays, half shut, the tipping floor dark inside.
         let front = c.front_face(&hall);
-        let bays = ([1, 2, 3][t] as i32).min(((front.len - 2.0) / 5.0).floor().max(1.0) as i32);
+        let bays = [1, 2, 3][t].min(((front.len - 2.0) / 5.0).floor().max(1.0) as i32);
         let bw = ((front.len - 1.0) / bays as f32).min(5.2);
         for k in 0..bays {
             let tt = -front.len * 0.5 + 0.5 + (k as f32 + 0.5) * bw;
@@ -138,10 +138,6 @@ const RAW_TRASH: [f32; 3] = [0.2, 0.18, 0.15];
 const LEACHATE: [f32; 3] = [0.06, 0.08, 0.03];
 const FURNACE: [f32; 3] = [2.4, 0.9, 0.2];
 const SOOT: [f32; 3] = [0.13, 0.13, 0.14];
-
-fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
-}
 
 /// A rough ring of `n` points round `centre` (half sizes `h`), its radii
 /// jittered, pulled in until every point lies inside the lot.
@@ -252,7 +248,7 @@ pub fn landfill(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let y1 = 1.0 + height * f1;
             // Old lifts are capped and greening; the top one is raw trash.
             let raw = k + 1 == lifts;
-            let col = if raw { mul(RAW_TRASH, rng.random_range(0.9..1.1)) } else { lerp3(COVER_SOIL, [0.19, 0.25, 0.1], (1.0 - f1) * 0.7) };
+            let col = if raw { mul(RAW_TRASH, rng.random_range(0.9..1.1)) } else { mix(COVER_SOIL, [0.19, 0.25, 0.1], (1.0 - f1) * 0.7) };
             loft(g, f, Dirt, &ring, &next, y, y1, col);
             if !raw {
                 // A bench: the next lift starts a little in.
