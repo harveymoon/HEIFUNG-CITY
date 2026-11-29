@@ -481,3 +481,45 @@ fn no_trees_under_a_viaduct() {
     assert!(under.is_empty(), "foliage under the viaduct at {:?}", &under[..under.len().min(4)]);
     assert!(leaves.positions.iter().any(|p| p[0].abs() > 40.0 && p[2].abs() < 15.0), "the street keeps its trees away from the viaduct");
 }
+
+/// [r22-hills] Diagnostic (ignored): the corners found at the nodes of a
+/// save. `ND_SAVE=<save> ND_NODES=1872,629 cargo test -p nd_procgen corners_of_a_save -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn corners_of_a_save() {
+    let Ok(path) = std::env::var("ND_SAVE") else { return };
+    let w = nd_sim::World::read_save(&path).expect("load");
+    let nodes: Vec<u32> = std::env::var("ND_NODES").unwrap_or_default().split(',').filter_map(|s| s.trim().parse().ok()).collect();
+    let runs = build_runs(&w.roads);
+    let corners = junction_corners(&w.roads, &w.traffic.net, &runs);
+    for n in nodes {
+        let node = w.roads.node(NodeId(n));
+        println!("node {n} at {:?} radius {:.1}", node.pos, w.traffic.net.node_radius.get(n as usize).copied().unwrap_or(-1.0));
+        for &s in &node.segments {
+            let sg = w.roads.segment(s);
+            if !sg.alive {
+                continue;
+            }
+            let (a, b) = w.roads.segment_points(s);
+            let d = if sg.a == NodeId(n) { b - a } else { a - b };
+            let run = runs.iter().position(|r| (r.start_node == NodeId(n) && r.nodes.get(1).is_some_and(|&x| x == if sg.a == NodeId(n) { sg.b } else { sg.a })) || (r.end_node == NodeId(n) && r.nodes.len() >= 2 && r.nodes[r.nodes.len() - 2] == if sg.a == NodeId(n) { sg.b } else { sg.a }));
+            let len = run.map(|r| path_length(&runs[r].points)).unwrap_or(-1.0);
+            println!("  s{} {}/{} hw {:.1} ang {:.0} run {:?} len {:.0} via {} ramp {}", s.0, sg.lanes_fwd, sg.lanes_bwd, sg.half_width(), d.y.atan2(d.x).to_degrees(), run, len, sg.viaduct, sg.ramp);
+        }
+        for c in corners.by_node.get(&n).into_iter().flatten() {
+            println!("  corner s{}-s{} turn {:.0} kerb {} pts, fill {} pts, stub {}", c.arms[0].2 .0, c.arms[1].2 .0, c.turn.to_degrees(), c.kerb.len(), c.fill.len(), c.stub);
+            if std::env::var("ND_POINTS").is_ok() {
+                let f = |v: &[Vec2]| v.iter().map(|p| format!("({:.1},{:.1})", p.x, p.y)).collect::<Vec<_>>().join(" ");
+                println!("    kerb {}
+    normals {}
+    fill {}
+    apron {}", f(&c.kerb), f(&c.normals), f(&c.fill), f(&c.apron));
+            }
+        }
+        for (k, v) in corners.trims.iter() {
+            if runs[k.0].start_node == NodeId(n) && k.1 || runs[k.0].end_node == NodeId(n) && !k.1 {
+                println!("  trim run {} start {} side+ {} at {:.1}", k.0, k.1, k.2, v);
+            }
+        }
+    }
+}
