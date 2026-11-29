@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// [r21-trips] Weight of each finished drive in the town's running drive
+/// overhead (`CarStats::drive_overhead`): some 4,600 drives a day on
+/// Harvey's day-82 city, so about a day's worth sets it.
+const DRIVE_OVERHEAD_RATE: f32 = 0.002;
+
 impl World {
     /// The citizen's car, if it is parked within reach of `near`.
     pub(in crate::world) fn car_ready(&self, id: CitizenId, near: Vec2) -> Option<(VehicleId, Vec2)> {
@@ -155,6 +160,7 @@ impl World {
         let (walk, bike) = (self.config.walk_speed.max(0.1), self.config.bike_speed.max(0.1));
         let Some(c) = self.citizens.get_mut(id) else { return };
         let Some(mode) = c.commute.mode.take() else { return };
+        let mut overhead: Option<f32> = None;
         let minutes = tick.saturating_sub(c.commute.started) as f32;
         let d = c.commute.distance;
         let frail = matches!(c.stage(), crate::citizens::LifeStage::Child | crate::citizens::LifeStage::Retiree);
@@ -178,6 +184,13 @@ impl World {
                 // are the parking's share.
                 let free = d * 1.3 / (9.0 * secs) + 4.0;
                 let driving = if c.commute.drive_minutes > 0.0 { c.commute.drive_minutes - c.commute.searched / secs } else { minutes };
+                // [r21-trips] How much longer than free flow drives here
+                // take, for the next driver's estimate (a drive actually
+                // timed only).
+                if c.commute.drive_minutes > 0.0 {
+                    let o = &mut overhead;
+                    *o = Some((driving - free).clamp(0.0, 600.0));
+                }
                 let jam = (driving - free * 2.0 - 5.0).max(0.0) / 30.0;
                 let search = c.commute.searched / secs / 20.0;
                 let fee = c.commute.fee / 6.0;
@@ -193,6 +206,12 @@ impl World {
         };
         c.commute.feel(mode, pain);
         c.commute.last_minutes = minutes as u32;
+        if let Some(x) = overhead {
+            let st = &mut self.vehicles.stats;
+            st.drive_overhead_n = (st.drive_overhead_n + 1).min(500);
+            let k = (1.0 / st.drive_overhead_n as f32).max(DRIVE_OVERHEAD_RATE);
+            st.drive_overhead += (x - st.drive_overhead) * k;
+        }
         // [economy] A long walk: a bike would have helped (bike shops).
         if mode == TripMode::Walk && minutes >= 25.0 {
             self.pressure.long_walks_today += 1;

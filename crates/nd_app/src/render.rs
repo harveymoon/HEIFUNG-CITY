@@ -150,6 +150,8 @@ mod shore;
 // [refactor/app] render.rs split into these modules (review 3.1).
 mod mesh_util;
 mod chunk_jobs;
+/// [r21-lod] Building chunks' far version, merged per cell, by distance.
+mod far_lod;
 /// [r11-adopt-frames] Merged map cells (skid row, the trash) drawn on the async pool.
 mod cell_jobs;
 mod materials;
@@ -409,6 +411,8 @@ struct RenderState {
     memory_gate: Gate<(u64, u64, u64)>,
     memory_drawn: HashMap<u32, lot_memory::Mark>,
     chunks: HashMap<chunk_jobs::LayerKey, ChunkMeshes>,
+    /// [r21-lod] The settled chunks' far meshes, merged per far cell.
+    far: far_lod::FarCells,
     /// [r7-sim-thread] Building chunks waiting to be regenerated: a few a
     /// frame (`CHUNK_BUDGET`), so a batch of sim ticks that touched a dozen
     /// blocks costs a dozen short frames, not one long one.
@@ -498,6 +502,12 @@ pub struct RenderStats {
     /// distance band (`VisibilityRange`: the close-up detail).
     pub visible_meshes: usize,
     pub visible_detail_meshes: usize,
+    /// [r21-lod] Building triangles in the meshes drawn last frame (both
+    /// sides of a crossfade count), the near base meshes and far cell
+    /// meshes drawn, and the far cells: [cells, meshes, triangles].
+    pub building_tris_drawn: usize,
+    pub building_drawn: [[usize; 2]; 5],
+    pub far: [usize; 3],
     /// [r17-cars] Vehicles drawn last frame: far and near models,
     /// their triangles, and the distinct meshes among them (batches).
     pub vehicles: vehicles::VehicleDrawStats,
@@ -654,6 +664,7 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, animate_cranes.after(sync_buildings).in_set(SimSet::Sync));
         app.add_systems(Update, buildings::detail_stats.after(sync_buildings).in_set(SimSet::Sync));
         app.add_systems(Update, buildings::mesh_stats);
+        app.add_systems(Update, (far_lod::sync_far_cells, far_lod::switch_cells, far_lod::detail_shadows).chain().after(sync_buildings).in_set(SimSet::Sync));
         // [r17-cars] The car paint, its night and rain, and the vehicles' draw counts.
         app.add_plugins(MaterialPlugin::<car_paint::CarPaintMaterial>::default());
         app.add_systems(Startup, (car_paint::add_shader, car_paint::setup_car_paint));

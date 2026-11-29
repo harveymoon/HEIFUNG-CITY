@@ -496,7 +496,12 @@ impl World {
                 // [r18-motion] Ridden to, when far and they have a bike.
                 let to_car = at.distance(q.from);
                 let to_car = if c.owns_bike && to_car > crate::world::cars::RIDE_TO_CAR_OVER { to_car * 1.2 / bike + 1.0 } else { to_car / walk };
-                let minutes = to_car + dist * 1.3 / (9.0 * secs) + 3.0 + search;
+                // [r21-trips] Plus what drives in this town really take over
+                // free flow (`CarStats::drive_overhead`): on Harvey's day-82
+                // city a 285 m drive took 100 minutes against the 14
+                // reckoned, so short hops went by car and took 212 minutes
+                // door to door where walking takes 64.
+                let minutes = to_car + dist * 1.3 / (9.0 * secs) + 3.0 + search + self.vehicles.stats.drive_overhead;
                 // [taxis] With a cab to be had, fewer drunks risk the wheel.
                 let bravado = if !drunk_drive {
                     0.0
@@ -515,7 +520,7 @@ impl World {
         // jams and the walk from wherever they park are the same.
         if q.allow_car && dist >= self.config.drive_threshold * 0.5 {
             if let Some((driver, dest)) = self.lift_on_offer(id, q) {
-                let minutes = dist * 1.3 / (9.0 * secs) + 3.0 + dest.distance(q.to) / walk;
+                let minutes = dist * 1.3 / (9.0 * secs) + 3.0 + self.vehicles.stats.drive_overhead + dest.distance(q.to) / walk;
                 push(TripMode::Car, minutes, 0.0, -6.0 - 6.0 * sociable, ModePlan::Lift { driver });
             }
         }

@@ -2171,6 +2171,14 @@ Citizens are rendered from their simulated positions every frame.
   and waits for them if they are not there yet; they get in (`Activity::Riding`), are driven to the
   kerb of their destination, pay and walk in. No cab in 30 minutes (60 with one on its way): they
   give up, remember it, the nearest company counts a missed rider, and the trip goes another way.
+  [r21-trips] The wait and the ride are reckoned at the pace cabs really make (`Taxis::pace`:
+  straight-line metres per tick over the fares lately driven, a 5% running average; free flow
+  until the first fare is timed) and a busy fleet frees up at the ticks a pickup and a fare really
+  take (`fare_ticks`, `pickup_ticks`); the dispatcher sends a cab only as far as it gets in 60
+  ticks at that pace (at most 1.1 km), and a rider whose cab is on its way waits up to 100 ticks
+  from setting off (`WAIT_ON_WAY`). Drives in general: the mode choice adds the town's
+  `CarStats::drive_overhead` (a running average of what finished drives took over free flow,
+  the hunt for a space left out) to every car and lift it prices.
   A cab done with a fare takes the nearest unserved rider, else waits at a rank with room (4 cabs
   each: station forecourts, the six busiest open venues, its own gate), else goes home. The rota
   puts a share of each fleet on duty by the hour (all from 20:00 to 03:00, 80% in the evening rush,

@@ -40,8 +40,19 @@ pub const MIN_TRIP: f32 = 250.0;
 /// city speeds it would be most of an hour coming.
 pub const PICKUP_REACH: f32 = 1100.0;
 /// Ticks a rider waits at the kerb for a cab that has not been assigned
-/// before giving up; one on its way is waited for twice as long.
+/// before giving up; one on its way is waited for longer (`WAIT_ON_WAY`).
 pub const WAIT_GIVE_UP: u64 = 30;
+/// [r21-trips] Ticks (from setting off) a rider waits for a cab that is on
+/// its way before giving up on it. Was twice `WAIT_GIVE_UP` (60): on
+/// Harvey's day-82 city 596 cabs set off for a pickup in a day and only 89
+/// riders were still there when they came (cabs cross town in the jams at
+/// a quarter of free-flow speed); every abandoned pickup was a cab's half
+/// hour wasted while the next rider gave up too.
+pub const WAIT_ON_WAY: u64 = 100;
+/// [r21-trips] The longest a dispatcher's estimate may put a cab's drive to
+/// a rider before it is sent (ticks): a cab further off than that, at the
+/// pace cabs really drive, would arrive after the rider gave up.
+pub const MAX_PICKUP_ETA: f32 = 60.0;
 /// [ped-highway] Ticks a rider who gave up on a cab books no other: they
 /// walk, ride or take the bus instead of standing at the kerb again.
 pub const GAVE_UP_SHY: u64 = 240;
@@ -289,6 +300,30 @@ pub struct Taxis {
     /// they would book one again (`GAVE_UP_SHY`).
     #[serde(default)]
     pub shy: std::collections::BTreeMap<CitizenId, u64>,
+    /// [r21-trips] The pace cabs really make across town: straight-line
+    /// metres per tick over the fares lately driven (a running average; 0
+    /// until the first fare is timed). The rider's estimate of the wait and
+    /// the ride and the dispatcher's reach use it, not free-flow speed.
+    #[serde(default)]
+    pub pace: f32,
+    /// [r21-trips] Ticks a fare takes, and a rider waits at the kerb for the
+    /// cab sent, lately (running averages; 0 until timed): how fast a busy
+    /// fleet frees up.
+    #[serde(default)]
+    pub fare_ticks: f32,
+    #[serde(default)]
+    pub pickup_ticks: f32,
+}
+
+/// [r21-trips] A running average (5% a sample), seeded by the first.
+fn ema(old: f32, x: f32) -> f32 {
+    if old > 0.0 { old + (x - old) * 0.05 } else { x }
+}
+
+/// [r21-trips] The pace assumed before any fare is timed: about 9 m/s on a
+/// road 1.3 times the straight line (the old free-flow reckoning).
+pub fn free_pace(secs_per_tick: f32) -> f32 {
+    9.0 * secs_per_tick / 1.3
 }
 
 impl Taxis {
@@ -314,6 +349,32 @@ impl Taxis {
     /// Cabs parked at `rank` (and on their way to it).
     pub fn at_rank(&self, rank: BuildingId) -> usize {
         self.cabs.values().filter(|c| matches!(c.place, CabPlace::Rank { rank: r, .. } if r == rank) || c.job == CabJob::ToRank { rank }).count()
+    }
+
+    /// [r21-trips] Straight-line metres per tick cabs make (`pace`, or the
+    /// free-flow reckoning before any fare was timed).
+    pub fn pace_or(&self, secs_per_tick: f32) -> f32 {
+        if self.pace > 0.5 { self.pace } else { free_pace(secs_per_tick) }
+    }
+
+    /// [r21-trips] Ticks a cab is tied up per ride (the pickup and the
+    /// fare lately, or a rough half hour before any was timed).
+    pub fn busy_or(&self) -> f32 {
+        if self.fare_ticks > 1.0 { self.fare_ticks + self.pickup_ticks } else { 30.0 }
+    }
+
+    /// [r21-trips] A fare done: `crow` metres in `ticks`. Short hops (under
+    /// 150 m) say little about the pace and are left out of it.
+    pub fn time_fare(&mut self, crow: f32, ticks: u64) {
+        if crow >= 150.0 && ticks > 0 {
+            self.pace = ema(self.pace, (crow / ticks as f32).clamp(0.5, 60.0));
+        }
+        self.fare_ticks = ema(self.fare_ticks, ticks as f32);
+    }
+
+    /// [r21-trips] A rider got in after waiting `ticks` at the kerb.
+    pub fn time_pickup(&mut self, ticks: u64) {
+        self.pickup_ticks = ema(self.pickup_ticks, ticks as f32);
     }
 
     pub fn note_missed(&mut self, company: BuildingId) {
