@@ -3,6 +3,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::buildings::Board;
 
 // ── facades ──────────────────────────────────────────────────────────────────
 
@@ -252,50 +253,84 @@ pub fn awning(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32
 }
 
 /// Sign: dark backing with glowing lettering. [r17-logos] Real letters
-/// in the stroke font (`crate::logo_font`): the business's own logo and
-/// trading name when the building has one (`Ctx::own`), else a trade word
-/// in neon (`sign_word`); they were blocks of light standing for letters.
+/// in the stroke font (`crate::logo_font`); they were blocks of light
+/// standing for letters. [r22-signs] What it says is the building's sign
+/// plan (`Ctx::signs`): a business in it in that business's own logo and
+/// lettering, an empty shop's TO LET, a framed ad, an old word painted
+/// over, or no board at all (it put a random trade word on any board: LOANS
+/// over a block of flats).
 pub fn sign_board(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y: f32, w: f32, h: f32) {
     let f = &c.frame;
-    let sc = pick(rng, &c.palette.sign_colors);
+    let _ = pick(rng, &c.palette.sign_colors);
     let k = 1.0 - 0.6 * c.wear * rng.random::<f32>();
-    face.bx(g, f, Matte, t, y, 0.16, Vec3::new(w + 0.2, h + 0.2, 0.12), DARK);
     let letters = ((w / (h * 0.8)).floor() as i32).clamp(2, 12);
     // The old letter blocks' draws, so the stream after is as before.
-    let mut dead = 0;
-    for i in 0..letters {
-        if coin(rng, 0.15 + 0.5 * c.wear) && i % 3 == 1 {
-            dead += 1;
-        }
+    for _ in 0..letters {
+        let _ = coin(rng, 0.15 + 0.5 * c.wear);
     }
     let salt = nd_sim::hash::mix(c.seed, (t.to_bits() as u64) << 32 | y.to_bits() as u64);
     let centre = f.at2(face.at(t, 0.23), y);
     let out = f.dir3(face.out).normalize_or_zero();
     let read = (-out).cross(Vec3::Y).normalize_or_zero();
-    // [r19-fix3] (NF8) The owner's name on the first boards only.
-    let own = c.own.filter(|_| {
-        let n = c.own_signs.get();
-        c.own_signs.set(n.saturating_add(1));
-        n < crate::buildings::OWN_SIGNS
-    });
-    match own {
-        Some(ad) => {
-            let paint = crate::logo::Paint::lit(&ad.mark, 2.0 * k);
-            crate::logo::sign_line(g.part(Glow), centre, read, out, w, h, Some(&ad.mark), &ad.name.to_uppercase(), &paint, crate::logo::Ink::Brand);
+    match c.signs.take() {
+        Board::Name(mark, name) => {
+            face.bx(g, f, Matte, t, y, 0.16, Vec3::new(w + 0.2, h + 0.2, 0.12), DARK);
+            let paint = crate::logo::Paint::lit(mark, 2.0 * k);
+            crate::logo::sign_line(g.part(Glow), centre, read, out, w, h, Some(mark), &name.to_uppercase(), &paint, crate::logo::Ink::Brand);
         }
-        None => {
-            let word = sign_word(c, salt, w / h.max(0.1));
-            let mut paint = crate::logo::Paint::lit(&crate::logo::Mark::local(word), 1.0);
-            paint.light = mul(sc, k * 1.15);
-            // A worn sign has a dead letter or two (a gap in the word).
-            let shown: String = word.chars().enumerate().map(|(i, ch)| if dead > 0 && i % 3 == 1 && nd_sim::hash::unit(nd_sim::hash::mix(salt, i as u64)) < c.wear { ' ' } else { ch }).collect();
-            crate::logo::sign_line(g.part(Glow), centre, read, out, w, h, None, &shown, &paint, crate::logo::Ink::Light);
+        Board::ToLet => to_let_board(g, c, face, t, y, 0.16, w, h, salt),
+        Board::Ad => {
+            // A billboard's steel frame round a screen of the town's ads.
+            face.bx(g, f, Matte, t, y, 0.16, Vec3::new(w + 0.2, h + 0.2, 0.12), DARK);
+            let rim = (h * 0.08).clamp(0.04, 0.12);
+            let steel = mul(c.palette.steel, 1.1);
+            for dy in [-1.0f32, 1.0] {
+                face.bx(g, f, Metal, t, y + dy * (h * 0.5 + 0.1), 0.2, Vec3::new(w + 0.2 + rim * 2.0, rim, 0.16), steel);
+            }
+            for dx in [-1.0f32, 1.0] {
+                face.bx(g, f, Metal, t + dx * (w * 0.5 + 0.1), y, 0.2, Vec3::new(rim, h + 0.2, 0.16), steel);
+            }
+            let ads = c.ads.map(|s| (s.0)(salt)).filter(|v| !v.is_empty()).unwrap_or_else(|| crate::ads::fallback_ads(nd_sim::hash::mix(c.seed, salt)));
+            crate::ads::draw_screen(g.part(Glow), centre, read, out, w * 0.95, h * 0.9, &ads, c.dynamic_lights, (salt % 16) as u8);
         }
+        Board::Ghost => ghost_word(g, c, face, t, y, w, h, sign_word(c, salt, w / h.max(0.1)), salt),
+        Board::Nothing => {}
     }
 }
 
-/// [r17-logos] A trade word for a sign with no business behind it, short
-/// enough for a board `aspect` times as wide as it is tall.
+/// Fresh paint over an old sign, and the old lettering through it.
+const GHOST_PAINTS: [[f32; 3]; 3] = [[0.58, 0.56, 0.52], [0.42, 0.43, 0.42], [0.50, 0.44, 0.37]];
+const GHOST_INKS: [[f32; 3]; 3] = [[0.08, 0.07, 0.07], [0.32, 0.07, 0.06], [0.07, 0.20, 0.12]];
+
+/// [r22-signs] An old shop word painted over: a patch of fresh paint on the
+/// wall with the old letters faint through it, unlit (a trade long gone,
+/// not a business there now).
+#[allow(clippy::too_many_arguments)]
+pub fn ghost_word(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, h: f32, word: &str, salt: u64) {
+    let f = &c.frame;
+    let paint = GHOST_PAINTS[(nd_sim::hash::mix(salt, 2) % 3) as usize];
+    let ink = GHOST_INKS[(nd_sim::hash::mix(salt, 3) % 3) as usize];
+    face.decal(g, f, Matte, t, y, 0.03, w + 0.2, h + 0.2, mul(paint, 0.9));
+    super::super::eatout::face_words(g, c, face, t, y, 0.035, w * 0.9, h * 0.7, word, Matte, mix(paint, ink, 0.4), 0.13, 0.2);
+}
+
+/// [r22-signs] An empty shop's board: pale, unlit, TO LET or FOR LEASE in
+/// dark letters, `d` out from `face`.
+#[allow(clippy::too_many_arguments)]
+pub fn to_let_board(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, d: f32, w: f32, h: f32, salt: u64) {
+    let f = &c.frame;
+    let (bw, bh) = ((w * 0.6).max(1.2).min(w + 0.2), (h + 0.2).max(0.5));
+    face.bx(g, f, Matte, t, y, d, Vec3::new(bw, bh, 0.12), TO_LET_BOARD);
+    let word = if nd_sim::hash::mix(salt, 0x7E7) % 3 == 0 { "FOR LEASE" } else { "TO LET" };
+    super::super::eatout::face_words(g, c, face, t, y, d + 0.065, bw * 0.86, bh * 0.55, word, Matte, [0.10, 0.10, 0.12], 0.13, 0.0);
+}
+
+/// A to-let board's paint.
+pub const TO_LET_BOARD: [f32; 3] = [0.62, 0.60, 0.55];
+
+/// [r17-logos] A trade word, short enough for a board `aspect` times as
+/// wide as it is tall. [r22-signs] Only ever an old sign painted over
+/// (`ghost_word`): no live board spells a trade nobody runs there.
 pub fn sign_word(c: &Ctx, salt: u64, aspect: f32) -> &'static str {
     const SHOP: &[&str] = &["NOODLES", "RAMEN", "PHARMACY", "HOTEL", "KARAOKE", "BAR", "CAFE", "OPEN 24H", "LIQUOR", "PAWN", "TATTOO", "NAILS", "DINER", "MARKET", "ARCADE", "CYBER", "REPAIRS", "DUMPLINGS", "MAHJONG", "TAXI", "HOSTEL", "LOANS", "CHROME", "TEA", "SUSHI", "LOUNGE", "MOTEL", "PHONES", "BOBA", "CLINIC"];
     const WORKS: &[&str] = &["DEPOT", "PARTS", "TOOLS", "FREIGHT", "STEEL", "WELDING", "SCRAP", "DIESEL", "STORAGE", "MOTORS", "CARGO", "FUEL"];
@@ -308,46 +343,41 @@ pub fn sign_word(c: &Ctx, salt: u64, aspect: f32) -> &'static str {
 }
 
 /// Tall narrow sign hung off the facade. [r17-logos] Its word stacked a
-/// letter a cell, in neon (the business's name or a trade word); it was a
-/// column of lit squares.
+/// letter a cell, in neon; it was a column of lit squares. [r22-signs] A
+/// business's name (its first word, or its initials) in its own colour and
+/// lettering, from the sign plan (`Ctx::signs`); no business left to name,
+/// no sign.
 pub fn vertical_sign(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y0: f32, h: f32) {
     let f = &c.frame;
-    let sc = pick(rng, &c.palette.sign_colors);
+    let _ = pick(rng, &c.palette.sign_colors);
     let w = 1.1;
-    face.bx(g, f, Matte, t, y0 + h * 0.5, 0.8, Vec3::new(w + 0.2, h + 0.2, 0.3), DARK);
-    for k in 0..2 {
-        face.bx(g, f, Matte, t, y0 + h * (0.25 + 0.5 * k as f32), 0.35, Vec3::new(0.08, 0.08, 0.7), CHARCOAL);
-    }
     let cells = (h / (w * 0.9)).floor().max(1.0) as i32;
     let mut dead = Vec::with_capacity(cells as usize);
     for _ in 0..cells {
         dead.push(coin(rng, c.wear * 0.4));
     }
-    let salt = nd_sim::hash::mix(c.seed ^ 0x7E57, (t.to_bits() as u64) << 32 | y0.to_bits() as u64);
-    // The business's first word, or a trade word, as long as there are cells.
-    let own: Option<String> = c.own.map(|a| {
-        let up = a.name.to_uppercase();
-        up.split(' ').find(|w| w.len() >= 3).unwrap_or(&up).to_string()
-    });
-    let word: String = own.filter(|w| w.chars().count() as i32 <= cells).unwrap_or_else(|| {
-        let pool = ["HOTEL", "BAR", "RAMEN", "KARAOKE", "NOODLES", "OPEN", "CAFE", "TAXI", "LIQUOR", "PAWN", "TATTOO", "SUSHI", "MOTEL", "CYBER", "NEON", "DINER", "TEA", "BOBA"];
-        let fit: Vec<&str> = pool.iter().copied().filter(|p| p.len() as i32 <= cells).collect();
-        if fit.is_empty() {
-            "OPEN"[..cells.clamp(1, 4) as usize].to_string()
-        } else {
-            fit[(nd_sim::hash::mix(salt, 3) % fit.len() as u64) as usize].to_string()
-        }
-    });
+    let Board::Name(mark, name) = c.signs.take() else { return };
+    let up = name.to_uppercase();
+    let first = up.split(' ').find(|w| w.len() >= 3).unwrap_or(&up).to_string();
+    let initials: String = up.split(' ').filter_map(|w| w.chars().next()).collect();
+    let word = if first.chars().count() as i32 <= cells {
+        first
+    } else if initials.chars().count() >= 2 && initials.chars().count() as i32 <= cells {
+        initials
+    } else {
+        return;
+    };
+    face.bx(g, f, Matte, t, y0 + h * 0.5, 0.8, Vec3::new(w + 0.2, h + 0.2, 0.3), DARK);
+    for k in 0..2 {
+        face.bx(g, f, Matte, t, y0 + h * (0.25 + 0.5 * k as f32), 0.35, Vec3::new(0.08, 0.08, 0.7), CHARCOAL);
+    }
     let n = word.chars().count().max(1) as f32;
     let cell = h / n;
     let lh = (cell * 0.72).min(w * 0.7 * crate::logo_font::GLYPH_H / crate::logo_font::GLYPH_W);
     let out = f.dir3(face.out).normalize_or_zero();
     let read = (-out).cross(Vec3::Y).normalize_or_zero();
-    let colour = match c.own {
-        Some(a) => crate::logo::Paint::lit(&a.mark, 1.9).brand,
-        None => mul(sc, 0.9),
-    };
-    let ty = crate::logo::Type { slant: 0.0, weight: 0.15, underline: false };
+    let colour = crate::logo::Paint::lit(mark, 1.9).brand;
+    let ty = crate::logo::Type { underline: false, ..crate::logo::type_of(mark) };
     let mut tess = crate::logo::Tess::default();
     for (i, ch) in word.chars().enumerate() {
         if dead.get(i).copied().unwrap_or(false) {
@@ -359,7 +389,7 @@ pub fn vertical_sign(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face,
         let (p, _) = crate::logo::text_prims(&s, -lw * 0.5, cy - lh * 0.5, lh, ty, crate::logo::Ink::Light);
         tess.add(&p);
     }
-    let paint = crate::logo::Paint { light: colour, ..crate::logo::Paint::lit(&crate::logo::Mark::local(&word), 1.0) };
+    let paint = crate::logo::Paint { light: colour, ..crate::logo::Paint::lit(mark, 1.0) };
     let place = crate::logo::Place { centre: f.at2(face.at(t, 0.96), y0 + h * 0.5), right: read, up: Vec3::Y, normal: out, lift: 0.004 };
     crate::logo::emit(g.part(Glow), &tess, &place, &paint, 1.0);
 }

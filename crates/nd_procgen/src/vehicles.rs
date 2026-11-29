@@ -922,33 +922,108 @@ fn flatbed(b: &mut B, col: [f32; 3]) {
     b.wear_marks(rx + 0.3, cr - 0.3, 0.7, 1.1, hw);
 }
 
-/// A concrete mixer: the cab and a big tilted drum with spiral fins.
+/// A concrete mixer: the cab, the water tank behind it, and the drum: a
+/// long barrel tapered to a hub at the front and to its mouth at the back,
+/// its axis tilted up toward the back, spiral fins round it, the loading
+/// hopper over the mouth and the chute under it. [r22-signs] (Harvey's
+/// flag of 11-28, "our cement trucks should have it too") It was a fat
+/// ten-sided tube sloping down to the back with a cone on its end: it read
+/// as a seed, not a mixer drum.
 fn mixer(b: &mut B, col: [f32; 3]) {
     let m = *b.m;
     let len = body_length(m.body);
     let (fx, rx) = (len * 0.5, -len * 0.5);
     let hw = 1.2;
+    let near = b.near.is_some();
     let cab_col = if m.livery == Livery::None { mix(col, [0.8, 0.8, 0.82], 0.5) } else { col };
     let cr = site_cab(b, fx, hw, cab_col);
     site_running_gear(b, fx, rx, hw, 1.2);
     // Frame under the drum.
     b.bx(((rx + cr) * 0.5, 0.95, 0.0), (cr - rx - 0.3, 0.3, hw * 1.5), TRIM);
     let drum = if m.livery == Livery::None { [0.86, 0.86, 0.82] } else { col };
-    // Tilted drum: low at the back (the chute end), high at the front.
-    let (a, z) = (Vec3::new(cr - 0.4, 2.05, 0.0), Vec3::new(rx + 0.9, 1.75, 0.0));
-    b.body.tube_capped(a, z, 1.05, 10, true, false, c4(drum));
-    b.body.tube_capped(z, Vec3::new(rx + 0.25, 2.25, 0.0), 0.55, 8, false, true, c4(mul(drum, 0.9)));
+    let fin = if m.livery == Livery::None { [0.78, 0.42, 0.10] } else { mix(col, [0.1, 0.1, 0.1], 0.45) };
+    let steel = [0.32, 0.32, 0.34];
+    // The water tank across the frame behind the cab.
+    let wt = cr - 0.32;
+    b.body.tube_capped(Vec3::new(wt, 1.52, -0.9), Vec3::new(wt, 1.52, 0.9), 0.3, if near { 14 } else { 8 }, true, true, c4(mix(cab_col, [0.7, 0.72, 0.75], 0.5)));
+    // The drum: front hub low behind the tank, mouth high at the back.
+    let (a, z) = (Vec3::new(cr - 0.7, 2.0, 0.0), Vec3::new(rx + 0.5, 2.62, 0.0));
+    let profile: [(f32, f32); 7] = [(0.0, 0.32), (0.07, 0.72), (0.2, 1.0), (0.4, 1.1), (0.62, 1.0), (0.85, 0.72), (1.0, 0.5)];
+    let sides = if near { 20 } else { 10 };
+    let axis = (z - a).normalize();
+    let p1 = axis.cross(Vec3::Y).normalize();
+    let p2 = axis.cross(p1).normalize();
+    let ring = |t: f32, r: f32| -> Vec<Vec3> {
+        let c = a.lerp(z, t);
+        (0..sides).map(|i| c + (p1 * (i as f32 / sides as f32 * std::f32::consts::TAU).cos() + p2 * (i as f32 / sides as f32 * std::f32::consts::TAU).sin()) * r).collect()
+    };
+    for w in profile.windows(2) {
+        let (ta, ra) = w[0];
+        let (tb, rb) = w[1];
+        b.body.frustum_capped(&ring(ta, ra), &ring(tb, rb), ta == 0.0, false, c4(drum));
+    }
+    // The mouth: dark inside the rim.
+    let rim = profile[6].1;
+    b.body.tube_capped(z - axis * 0.35, z - axis * 0.12, rim * 0.92, sides, false, true, c4([0.08, 0.08, 0.08]));
+    // The radius of the drum's skin at `t` along it.
+    let radius = |t: f32| -> f32 {
+        let k = profile.windows(2).position(|w| t <= w[1].0).unwrap_or(5);
+        let ((ta, ra), (tb, rb)) = (profile[k], profile[k + 1]);
+        ra + (rb - ra) * ((t - ta) / (tb - ta)).clamp(0.0, 1.0)
+    };
+    // Spiral fins round it, two starts of a turn and a half: painted
+    // ribbons standing proud of the skin (bars close up), what says it
+    // turns.
     if b.detail {
-        // Two fin bands on the drum.
-        for t in [0.3f32, 0.65] {
-            let p = a.lerp(z, t);
-            b.body.tube_capped(p - Vec3::X * 0.06, p + Vec3::X * 0.06, 1.1, 10, false, false, c4(mul(drum, 0.7)));
+        let segs = if near { 26 } else { 9 };
+        for start in 0..2 {
+            let at = |s: usize, lift: f32| -> Vec3 {
+                let t = 0.1 + 0.8 * s as f32 / segs as f32;
+                let th = start as f32 * std::f32::consts::PI + t * 1.5 * std::f32::consts::TAU;
+                a.lerp(z, t) + (p1 * th.cos() + p2 * th.sin()) * (radius(t) + lift)
+            };
+            for s in 0..segs {
+                if near {
+                    b.body.beam(at(s, 0.04), at(s + 1, 0.04), 0.08, c4(fin));
+                } else {
+                    // A ribbon a hand wide along the helix, facing out.
+                    let (p, q) = (at(s, 0.03), at(s + 1, 0.03));
+                    let mid = (p + q) * 0.5;
+                    let out = (mid - a.lerp(z, (mid - a).dot(axis) / (z - a).length())).normalize_or_zero();
+                    let wide = (q - p).cross(out).normalize_or_zero() * 0.09;
+                    b.body.quad_facing([p - wide, q - wide, q + wide, p + wide], out, c4(fin));
+                }
+            }
         }
-        // The chute.
-        b.bx((rx + 0.1, 1.3, 0.0), (0.5, 0.12, 0.4), [0.3, 0.3, 0.3]);
+        // The rollers' frame at the back and the pedestal at the front.
+        for s in [-1.0f32, 1.0] {
+            b.body.beam(Vec3::new(rx + 0.75, 1.1, s * 0.85), Vec3::new(rx + 1.05, 2.1, s * 0.5), 0.12, c4(steel));
+        }
+        b.bx((a.x - 0.3, 1.45, 0.0), (0.35, 0.7, 0.6), steel);
+        // The hopper over the mouth and the chute under it.
+        let top = z + Vec3::Y * (rim + 0.12);
+        b.body.lathe(Vec2::new(top.x - 0.1, 0.0), &[(0.2, top.y - 0.15), (0.5, top.y + 0.4)], 8, c4(steel));
+        b.body.beam(Vec3::new(z.x + 0.1, z.y - rim - 0.05, 0.0), Vec3::new(rx + 0.05, 1.35, 0.0), 0.3, c4(steel));
+    }
+    if near {
+        // The ladder up the back to the hopper, the tank's straps.
+        for s in [-1.0f32, 1.0] {
+            b.body.beam(Vec3::new(rx + 0.12, 0.7, -0.75 + s * 0.2), Vec3::new(rx + 0.45, 3.1, -0.75 + s * 0.2), 0.04, c4(STEEL_NEAR));
+        }
+        for i in 0..7 {
+            let k = i as f32 / 7.0;
+            let (x, y) = (rx + 0.12 + 0.33 * k, 0.85 + 2.2 * k);
+            b.body.beam(Vec3::new(x, y, -0.95), Vec3::new(x, y, -0.55), 0.035, c4(STEEL_NEAR));
+        }
+        for zz in [-0.5f32, 0.5] {
+            b.body.tube_capped(Vec3::new(wt, 1.52, zz - 0.03), Vec3::new(wt, 1.52, zz + 0.03), 0.32, 14, false, false, c4(steel));
+        }
     }
     b.wear_marks(rx + 0.3, cr - 0.3, 1.0, 2.4, hw);
 }
+
+/// Steel of the near model's ladders.
+const STEEL_NEAR: [f32; 3] = [0.30, 0.30, 0.31];
 
 /// A tipper: the cab and an open steel body, a heap of sand showing.
 fn tipper(b: &mut B, col: [f32; 3]) {

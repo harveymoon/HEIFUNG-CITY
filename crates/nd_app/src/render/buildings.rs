@@ -166,7 +166,7 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
     // [r17-logos] Its screens' ads (asked for only by a screen) and its
     // shops' own marks.
     let ad_source = |salt: u64| nd_procgen::ads::ads_for(world, id, salt);
-    let shop_marks = if b.units.iter().any(|u| u.shopfront) { nd_procgen::ads::shop_marks(world, id) } else { Vec::new() };
+    let shop_marks = if !b.units.is_empty() { nd_procgen::ads::shop_marks(world, id) } else { Vec::new() };
     let own = nd_procgen::ads::ad_of(world, id, 0);
     // [r19-nature] A nature park lies on the ground as drawn (heights over
     // the pad the building is raised to below).
