@@ -585,6 +585,7 @@ fn main() {
         println!("-- taxis over the run: rides {} gave up {} (success {:.0}%), mean wait of riders who got a cab {:.1} min, mean fare ride {:.0} m | cabs {} -> {} (on duty now {}), companies {}, waiting now {}", t.0, t.1, 100.0 * t.0 as f32 / (t.0 + t.1).max(1) as f32, t.2 / t.0.max(1) as f32, t.3 / t.0.max(1) as f32, cabs0, w.taxis.cabs.len(), on_duty, w.taxi_companies().len(), w.taxis.requests.len());
         println!("   request-ticks with a cab sent {} / with none {}; cab-ticks by state {:?}", taxi_req.0, taxi_req.1, cab_state);
     }
+    println!("-- drive overhead (reckoned over free flow) {:.1} min over {} drives", w.vehicles.stats.drive_overhead, w.vehicles.stats.drive_overhead_n);
     for (b, e) in &car_parts {
         let n = e.0.max(1) as f64;
         println!("-- car trips {}-{} m: n {} door to door {:.0} min, drive {:.0} (of it hunting {:.0}), walk from the car {:.0} m, expected drive {:.0}", b * 500, b * 500 + 500, e.0, e.1 / n, e.2 / n, e.3 / n, e.4 / n, e.5 / n);
