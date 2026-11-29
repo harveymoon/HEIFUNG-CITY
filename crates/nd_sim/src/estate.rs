@@ -679,11 +679,6 @@ impl Pressure {
         self.at(p) + FOOT_WEIGHT * self.foot_at(p)
     }
 
-    /// The density score of cell `i` (unblended), for the map layer.
-    pub fn density_cell(&self, i: usize) -> f32 {
-        self.value.get(i).copied().unwrap_or(0.0) + FOOT_WEIGHT * self.foot.get(i).copied().unwrap_or(0.0)
-    }
-
     /// Smoothed pressure at `p`: the cell blended with its eight
     /// neighbours, so a block and the street beside it agree.
     pub fn at(&self, p: Vec2) -> f32 {

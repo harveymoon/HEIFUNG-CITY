@@ -51,8 +51,6 @@ impl Intersection {
         self.greens.get(k).copied().filter(|g| *g > 0.0).unwrap_or(GREEN_SECONDS)
     }
 
-    /// The default green, for the editor.
-    pub const DEFAULT_GREEN: f32 = GREEN_SECONDS;
     /// The default protected arrow, for the editor.
     pub const DEFAULT_ARROW: f32 = ARROW_SECONDS;
 }

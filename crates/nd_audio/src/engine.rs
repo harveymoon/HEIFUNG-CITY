@@ -198,11 +198,6 @@ impl Engine {
         }
     }
 
-    /// The beds' parameters as eased now.
-    pub fn beds_now(&self) -> &BedParams {
-        self.beds.current()
-    }
-
     /// The callback's share of its time budget, as last measured.
     pub fn note_cpu(&mut self, used: f32) {
         self.cpu += 0.05 * (used - self.cpu);

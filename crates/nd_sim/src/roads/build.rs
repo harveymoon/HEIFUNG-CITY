@@ -364,16 +364,6 @@ impl RoadNetwork {
         Some((a + dir * along + right * side * (hw + crate::zoning::SIDEWALK * 0.55), self.segment_level(sid, along / len.max(1e-3))))
     }
 
-    /// The level a road end dropped at `p` would take: the level of the
-    /// node or road it snaps onto, if any.
-    pub fn snap_level(&self, p: Vec2, radius: f32, kind: RoadKind) -> Option<f32> {
-        if let Some(id) = self.node_near_kind(p, radius, kind) {
-            return Some(self.node(id).level);
-        }
-        let (sid, t, q) = self.nearest_of_kind(p, kind)?;
-        (q.distance(p) <= self.segment(sid).half_width() + radius).then(|| self.segment_level(sid, t))
-    }
-
     /// Whether ways of two kinds may share an end node.
     pub fn joins(a: RoadKind, b: RoadKind) -> bool {
         (a == RoadKind::Rail) == (b == RoadKind::Rail)

@@ -164,17 +164,4 @@ impl WalkGraph {
     pub fn junction_near(&self, p: Vec2, r: f32) -> Option<&GroundsJunction> {
         self.junctions.iter().filter(|j| j.pos.distance(p) <= r).min_by(|a, b| a.pos.distance(p).total_cmp(&b.pos.distance(p)))
     }
-
-    /// Interior edges (alleys, loops, gates) for drawing.
-    pub fn interior_edges(&self) -> Vec<(Vec2, Vec2)> {
-        let mut out = Vec::new();
-        for (i, edges) in self.adj.iter().enumerate() {
-            for e in edges {
-                if e.interior && (i as u32) < e.to {
-                    out.push((self.nodes[i].pos, self.nodes[e.to as usize].pos));
-                }
-            }
-        }
-        out
-    }
 }

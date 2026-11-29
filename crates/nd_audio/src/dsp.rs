@@ -339,10 +339,6 @@ pub fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-pub fn db_to_gain(db: f32) -> f32 {
-    10f32.powf(db / 20.0)
-}
-
 pub fn gain_to_db(g: f32) -> f32 {
     20.0 * g.max(1e-9).log10()
 }

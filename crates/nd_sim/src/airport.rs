@@ -825,14 +825,6 @@ impl Airport {
     pub fn approach_limit(&self, p: Vec2) -> Option<f32> {
         approach_limit(self.size, self.center, self.along, p)
     }
-
-    /// The line it flies on final, and out: the runway end, the far point
-    /// out along the centreline (`len` metres out) for runway `r` landing
-    /// (or taking off) along `dir`.
-    pub fn final_line(&self, r: &Runway, dir: f32, len: f32) -> (Vec2, Vec2) {
-        let th = self.world(Vec2::new(-dir * r.length * 0.5, r.y));
-        (th, th - self.along * dir * len)
-    }
 }
 
 /// The approach-surface limit for an airport of `size` at `center` along

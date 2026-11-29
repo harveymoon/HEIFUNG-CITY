@@ -523,13 +523,6 @@ impl Timeline {
         s.wait_min += wait_min;
     }
 
-    /// `n` riders boarded in `hour`, their wait not known.
-    pub fn board_untimed(&mut self, hour: u32, n: u32) {
-        if n > 0 {
-            self.slot_mut(hour).boarded += n;
-        }
-    }
-
     pub fn sample(&mut self, hour: u32, waiting: u32, riding: u32) {
         let s = self.slot_mut(hour);
         s.waiting += waiting;

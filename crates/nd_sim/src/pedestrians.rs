@@ -38,14 +38,11 @@ pub const CHILD: u8 = 13;
 pub const PERSONAL_SPACE: f32 = 0.75;
 pub const CROWD_SPACE: f32 = 0.5;
 pub const CROWD: usize = 8;
-/// How far right of a path's centre line people walk, metres, and the most
-/// they step aside to pass someone.
-pub const KEEP_RIGHT_MIN: f32 = 0.35;
-pub const KEEP_RIGHT_MAX: f32 = 0.75;
+/// The most people step aside to pass someone, metres.
 pub const SIDESTEP_MAX: f32 = 1.2;
 /// [emergency] Where people like to walk, right of the centre line, spread
-/// wider than `KEEP_RIGHT_*` so a crowd walks abreast rather than in single
-/// file; scaled up on wide paths and plazas.
+/// wide (wider than the old 0.35-0.75 m keep-right band) so a crowd walks
+/// abreast rather than in single file; scaled up on wide paths and plazas.
 pub const KEEP_SPREAD: (f32, f32) = (-0.2, 1.05);
 /// Walking pace as a share of the standard, by person.
 pub const PACE: (f32, f32) = (0.86, 1.14);
