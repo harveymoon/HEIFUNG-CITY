@@ -30,7 +30,7 @@ terrace yards, kiosks, the twist tower, the music hall, the tidal plant).
    the music hall's back has its piers and exits, the tidal plant's land side is dressed, and the capsule
    district is one of the best-looking places in either city. Weak spots: the music hall's brick texture
    (PH22-5) and twelve identical tidal plants in a grid (PH22-4).
-4. The sim is unchanged: no world fields, and no RNG draws added or removed (the patch rotation draw is kept).
+4. The sim is unchanged: no world fields, and no RNG draws added or removed (the patch rotation draw is kept), and no triangles added.
 
 ## Ranked findings (worst first)
 
@@ -38,7 +38,7 @@ terrace yards, kiosks, the twist tower, the music hall, the tidal plant).
 |---|---|---|---|---|
 | PH22-1 | Ramp embankments: grass pyramids between towers downtown | ground | filed | `survey/i_down_street.png`, `pairs/before_island_night_street.png` |
 | PH22-2 | Hillside lots: plateaus on bare walls, pads overhanging the slope | ground | filed | `survey/i_hill.png`, `i_hill_close.png`, `b_music_back.png`, `b_kiosk.png` |
-| F1 | Capsule slot portholes: the shell showing through the glass as a white wedge | facades | **fixed** | `pairs/cmp_capsule_porthole.jpg` |
+| F1 | Capsule slot portholes: the shell showing through the glass as a white wedge | facades | **fixed** | `pairs/cmp_capsule_porthole.jpg`, `cmp_capsule_mid.jpg` |
 | PH22-3 | Black triangles on the ground at lot corners beside roads | ground | filed | `survey/b_dome_house.png`, `b_capsule_tower.png` |
 | F2 | Lot and park patches as regular heptagons | ground | **fixed** | `pairs/cmp_lawn_island.jpg`, `cmp_lawn_twist.jpg` |
 | F3 | Hot spots: a yellow disc glowing through the haze by day | ground | **fixed** | `pairs/cmp_hot_spots.jpg`, `before_hot_wide.png` / `after_hot_wide.png` |
@@ -70,8 +70,11 @@ terrace yards, kiosks, the twist tower, the music hall, the tidal plant).
 - **Cause:** `kit::domes::porthole_on` drew a slot's straight middle as one quad from end to end. Its chords
   ran the slot's width under the drum's curve (a 3 m slot on a 6 m drum sags about 19 cm, and the pane stands
   5.2 cm off), so the shell poked through the glass.
-- **Fix:** the middle is split at its centre line (a centre point and top and bottom mid points on the curve).
-  +4 triangles per slot disc (frame and pane); round portholes are unchanged.
+- **Fix:** each slot disc (frame and pane) is one fan from its middle over the rim and the mid points of its
+  straight sides: the same 8 triangles, but the longest chord reaches only the middle (a quarter of the sag).
+  A first cut that split the middle into four quads (+4 triangles a disc, even pane-only) put the capsule tower
+  over `geometry_stays_near_its_lot`'s base budget (17,432 of 15,926), so it was dropped. The widest slots can
+  still show a small pale diamond at the centre.
 
 ### PH22-3. Black triangles at lot corners
 - **Where:** beside the roads at (-643, 695) and (-700, 647) (big city capsule district).
@@ -83,8 +86,9 @@ terrace yards, kiosks, the twist tower, the music hall, the tidal plant).
   tower (-119, 687).
 - **Cause:** `vacant::patch` and `park::park_ground` (Tier::Low) laid each patch of grass or gravel as a regular
   7-gon, up to 8 m across.
-- **Fix:** `parts::ragged_blob`: 11 points, each at 0.62-1.0 of the radius by a hash of the spot (no RNG draw;
-  the rotation draw is kept, so nothing else on the lot moves).
+- **Fix:** `parts::ragged_blob`: still 7 points (the park lots sit at their triangle budget), each at
+  0.58-1.0 of the radius and nudged round by a hash of the spot (no RNG draw; the rotation draw is kept, so
+  nothing else on the lot moves).
 
 ### F3. Hot spots (fixed)
 - **Where:** the big city's countryside, about (-150, -600), visible from the whole city by day.
@@ -121,8 +125,8 @@ terrace yards, kiosks, the twist tower, the music hall, the tidal plant).
 
 ## Cost
 
-Fast profile, big city day 82, capsule district (-620, 680) at 220 m, 1080p High, paused, 11:00, main's
-round-21 exe against this branch: scene triangles 8,575,096 -> 8,599,751 (+0.3 %, the porthole splits); building
-near base drawn in that view 768,640 -> 785,656 (+2.2 %); far cells unchanged (268,766). The patches add 4 triangles
-each (a few hundred in a city) and the hot spots none. Frame time was not measured (seven agents and Harvey's game
-share the machine).
+None. Fast profile, big city day 82, capsule district (-620, 680) at 220 m, 1080p High, paused, 11:00, main's
+round-21 exe against this branch: scene triangles 8,575,096 -> 8,574,982; building near base drawn in that view
+768,640 -> 768,640. The fixes reshape existing triangles (porthole fans, patch outlines) or recolour the ground
+(hot spots). The dropped first cut of the porthole fix cost +24,655 scene triangles (+0.3 %) and +17,016 near
+base in that view. Frame time was not measured (seven agents and Harvey's game share the machine).
