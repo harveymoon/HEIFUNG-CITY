@@ -142,13 +142,23 @@ pub(super) struct ReadyDetail {
     pub lod: nd_procgen::Lod,
     pub at: Vec3,
     pub triangles: usize,
-    pub meshes: Vec<(Surface, Mesh)>,
+    /// Each surface's mesh and its triangles.
+    pub meshes: Vec<(Surface, Mesh, usize)>,
 }
 
 /// A layer turned into meshes, ready to add and spawn.
 pub(super) struct ReadyLayer {
     pub key: LayerKey,
-    pub base: Vec<(Surface, Mesh)>,
+    /// Each surface's mesh and its triangles.
+    pub base: Vec<(Surface, Mesh, usize)>,
+    /// [r21-lod] A settled layer's far mesh (`far_lod`, merged per far
+    /// cell), a live layer's own far meshes (local to the cell centre, it
+    /// changes too often to merge), and the cell centre its base meshes
+    /// are placed at (switched by distance from it); None: drawn at every
+    /// distance (`ND_FAR_LOD=0`).
+    pub far: Option<super::far_lod::FarParts>,
+    pub far_meshes: Vec<(Surface, Mesh, usize)>,
+    pub near_at: Option<Vec3>,
     pub detail: Vec<ReadyDetail>,
     pub cranes: Vec<nd_procgen::CraneRig>,
     pub games: Vec<nd_procgen::GameRig>,
@@ -163,9 +173,28 @@ pub(super) struct ReadyLayer {
 /// Turn a generated layer into meshes (lit ones with tangents; each detail
 /// cell's layer with the middle its distance range is measured from), so
 /// the main thread only adds them.
-pub(super) fn ready(l: LayerGeo, gen_ms: f32) -> ReadyLayer {
+pub(super) fn ready(mut l: LayerGeo, gen_ms: f32) -> ReadyLayer {
     let t = Instant::now();
-    let base: Vec<(Surface, Mesh)> = l.geo.iter().map(|(s, data)| (s, to_mesh(data, !s.is_glow()))).collect();
+    // [r21-lod] The layer's far version, and its base meshes placed at its
+    // far cell's centre (the switch is measured from there).
+    let near_at = super::far_lod::far_on().then(|| super::far_lod::cell_centre(super::far_lod::cell_of(l.key.0)));
+    let mut far = near_at.map(|_| std::sync::Arc::new(super::far_lod::simplify(&l.geo).0));
+    let mut far_meshes = Vec::new();
+    if let (Layer::Live, Some(parts), Some(at)) = (l.key.1, far.take(), near_at) {
+        for (s, m) in parts.iter() {
+            let mut m = m.clone();
+            super::far_lod::offset(&mut m, at);
+            far_meshes.push((*s, to_mesh(&m, true), m.indices.len() / 3));
+        }
+    }
+    if let Some(at) = near_at {
+        for (k, m) in l.geo.parts.iter_mut().enumerate() {
+            if !Surface::ALL[k].is_glow() {
+                super::far_lod::offset(m, at);
+            }
+        }
+    }
+    let base: Vec<(Surface, Mesh, usize)> = l.geo.iter().map(|(s, data)| (s, to_mesh(data, !s.is_glow()), data.indices.len() / 3)).collect();
     let mut detail = Vec::new();
     for cell in &l.cells {
         for lod in nd_procgen::Lod::DETAIL {
@@ -181,12 +210,12 @@ pub(super) fn ready(l: LayerGeo, gen_ms: f32) -> ReadyLayer {
             if tris == 0 {
                 continue;
             }
-            let meshes = cell.detail_iter(lod).map(|(s, data)| (s, to_mesh(data, true))).collect();
+            let meshes = cell.detail_iter(lod).map(|(s, data)| (s, to_mesh(data, true), data.indices.len() / 3)).collect();
             detail.push(ReadyDetail { lod, at: (lo + hi) * 0.5, triangles: tris, meshes });
         }
     }
     let triangles = l.geo.triangle_count() + detail.iter().map(|d| d.triangles).sum::<usize>();
-    ReadyLayer { key: l.key, base, detail, cranes: l.geo.cranes, games: l.geo.games, parked: l.geo.parked, triangles, drawn: l.drawn, ms: gen_ms + t.elapsed().as_secs_f32() * 1000.0 }
+    ReadyLayer { key: l.key, base, far, far_meshes, near_at, detail, cranes: l.geo.cranes, games: l.geo.games, parked: l.geo.parked, triangles, drawn: l.drawn, ms: gen_ms + t.elapsed().as_secs_f32() * 1000.0 }
 }
 
 /// Generate a chunk's layers and turn them into meshes, building by
@@ -248,15 +277,22 @@ impl Drop for Job {
 /// material, so lights follow occupancy, and no shadows), the detail cells
 /// with their distance ranges (`detail_range`), and the crane heads and
 /// game-day rigs.
-pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, r: &mut ReadyLayer, work_minutes: u64) -> ChunkMeshes {
+/// [r21-lod] `near`: the range a settled layer's base meshes take now
+/// (`FarCells::range_for`).
+pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, r: &mut ReadyLayer, work_minutes: u64, near: Option<VisibilityRange>, far: Option<VisibilityRange>) -> ChunkMeshes {
     let mut entities = Vec::new();
-    for (s, mesh) in r.base.drain(..) {
+    use super::far_lod::{DetailShadow, DrawnTris, LodCell};
+    for (s, mesh, tris) in r.base.drain(..) {
         let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
         let mesh = Mesh3d(meshes.add(mesh));
         let e = if s.is_glow() {
-            commands.spawn((mesh, MeshMaterial3d(mats.windows.clone()), Transform::IDENTITY, BuildingTag, NotShadowCaster, NotShadowReceiver)).id()
+            commands.spawn((mesh, MeshMaterial3d(mats.windows.clone()), Transform::IDENTITY, BuildingTag, NotShadowCaster, NotShadowReceiver, DrawnTris(tris as u32))).id()
         } else {
-            let mut e = commands.spawn((mesh, MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, BuildingTag));
+            let mut e = commands.spawn((mesh, MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, BuildingTag, DrawnTris(tris as u32)));
+            // [r21-lod] Fades out where its far cell fades in.
+            if let (Some(at), Some(range)) = (r.near_at, near.clone()) {
+                e.insert((Transform::from_translation(at), range, LodCell { cell: super::far_lod::cell_of(r.key.0), far: false }));
+            }
             // [r12-grime] Walls with the weathering channel wear it
             // (`weathering::apply_weathering`).
             if weathered {
@@ -266,12 +302,23 @@ pub(super) fn spawn_layer(commands: &mut Commands, meshes: &mut Assets<Mesh>, ma
         };
         entities.push(e);
     }
+    // [r21-lod] A live layer's far meshes, switched with its cell.
+    if let (Some(at), Some(range)) = (r.near_at, far) {
+        for (s, mesh, tris) in r.far_meshes.drain(..) {
+            let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
+            let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::from_translation(at), BuildingTag, DrawnTris(tris as u32), range.clone(), LodCell { cell: super::far_lod::cell_of(r.key.0), far: true }));
+            if weathered {
+                e.insert(super::weathering::Weathered(s));
+            }
+            entities.push(e.id());
+        }
+    }
     let mut detail = Vec::new();
     for d in r.detail.iter_mut() {
         let vis = detail_range(d.lod);
-        for (s, mesh) in d.meshes.drain(..) {
+        for (s, mesh, tris) in d.meshes.drain(..) {
             let weathered = mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some();
-            let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, BuildingTag, vis.clone()));
+            let mut e = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, BuildingTag, vis.clone(), DrawnTris(tris as u32), DetailShadow(d.at)));
             if weathered {
                 e.insert(super::weathering::Weathered(s));
             }
