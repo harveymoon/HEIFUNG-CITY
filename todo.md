@@ -722,6 +722,10 @@ Today (coordinator read): `nd_sim/src/weather.rs` has cloud cover (`Weather::clo
 - [ ] PH22-7 Long single-file lines of people on the pavements and cyclists nose to tail on footbridges (big city (-305, 319) kerb, island beach walkway (-250, 915); `survey/b_plaza_park.png`, `i_beach.png`): sim queueing that reads as a parade; worth a look by the traffic agents (waiting walkers could spread out).
 - [ ] PH22-8 Night wide views read dim and fog-bound: at 22:00 from 1,200 m the big city is a purple haze with only the supertall lit (`survey/b_night_wide.png`); the island at 500 m is fine (`i_night_aerial.png`). For r22-sky (fog density at night) more than for window light (PD8 done).
 
+- 2026-11-29 Round 22 (cleanup round, Harvey: "lets do the next round") started from main 29253af4: r22-islands (island sites by barge, flag 1), r22-hills (Topology aware on hills, Ferry Broadway flag 3), r22-traffic (CL15/CL14/CL16), r22-signs (signs match tenants, flags 2a/24; cement truck), r22-sky (SK1-SK3 clouds and fog), r22-fix (route lines flags 22/23, tower too small flag 2b, load stutter), r22-photo (photographer + PDF). X key for the hill zig-zag removed (fix-no-x, merged 06e397f3).
+
+- [ ] 2026-11-29 [Harvey] After round 22 merges: a refactor and review pass over the whole workspace for old, redundant and duplicate code (dead code and unused paths left by earlier rounds, two systems doing the same job, copy-pasted helpers, stale comments and hints, the 7 known warnings in nd_app), refactored WITHOUT changing results (same fingerprints/golden tests, same look). Run it after the r22 merges, before round 23.
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
