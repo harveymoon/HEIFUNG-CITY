@@ -9,7 +9,7 @@ use crate::zoning::WaterMask;
 
 mod heights;
 /// [r19-hills] The earthwork limits, for the hill route search.
-pub(crate) use heights::{TERRAIN_FIT_WARN, TERRAIN_REFUSE};
+pub(crate) use heights::{BENCH_EARTHWORK, TERRAIN_FIT_WARN, TERRAIN_REFUSE};
 mod bridges;
 mod highway;
 mod dock_access;

@@ -6,7 +6,7 @@ use nd_sim::World;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let mut w = World::from_ron(&std::fs::read_to_string(&args[1]).unwrap()).expect("load");
+    let mut w = World::read_save(&args[1]).expect("load");
     if std::env::var("REBUILD").is_ok() {
         w.rebuild_from_plan();
     }

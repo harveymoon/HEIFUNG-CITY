@@ -82,8 +82,11 @@ fn a_route_up_a_steep_cone_keeps_each_leg_within_grade_and_reaches_the_top() {
         let ms = t0.elapsed().as_millis();
         assert_eq!(r.points[0], foot);
         assert_eq!(*r.points.last().unwrap(), at, "it reaches the top");
-        for leg in r.points.windows(2) {
-            let g = w.land_climb(leg[0], leg[1]);
+        // [r22-hills] A hairpin's short bend is judged at the grade the
+        // network eases it to on its bench (`benched_climb`).
+        let eased = w.eased_profile(&r.points, &r.levels, kind, f, b);
+        for (i, leg) in r.points.windows(2).enumerate() {
+            let g = w.benched_climb(&r.points, eased.as_deref(), i, kind, f, b).unwrap_or_else(|| w.land_climb(leg[0], leg[1]));
             assert!(g <= grade + super::hill_route::LEG_TOLERANCE, "{f}+{b}: a leg climbs {:.1}% (at most {:.0}%)", g * 100.0, grade * 100.0);
         }
         assert!(r.steepest <= grade + super::hill_route::LEG_TOLERANCE);
@@ -97,6 +100,37 @@ fn a_route_up_a_steep_cone_keeps_each_leg_within_grade_and_reaches_the_top() {
         eprintln!("{kind:?} {f}+{b}: {} ({} points, {ms} ms)", r.summary(), r.points.len());
         // The switchback offer (the API's `switchback`) is the same route.
         assert_eq!(w.switchback(foot, at, kind, f, b), Some(r.points.clone()));
+    }
+}
+
+/// [r22-hills] Harvey's hills (2026-11-29: "cant get topology aware
+/// streets to work on a hill at all"): flanks of 40-150%, far steeper than
+/// 1.5 times the grade, where no hairpin held on the land as it lies and
+/// no way up was found for any street. Now the bends sit on benches (cut
+/// and fill within `BENCH_EARTHWORK`): a local street winds up a cone of
+/// 100% flanks and an avenue (the Street preset, two lanes each way) up
+/// one of 40%, every leg within the grade the network eases it to, and not
+/// refused.
+#[test]
+fn a_route_winds_up_flanks_far_steeper_than_the_grade_on_benches() {
+    for (kind, f, b, height, slope) in [(RoadKind::Street, 1u8, 1u8, 50.0f32, 1.0f32), (RoadKind::Street, 2, 2, 24.0, 0.4)] {
+        let mut w = dry_world();
+        let at = dry_spot(&w, 150.0);
+        cone(&mut w, at, height, slope);
+        let foot = at + Vec2::new(height / slope + 25.0, 0.0);
+        let grade = land_grade(kind, f, b);
+        let r = w.hill_route(foot, at, kind, f, b).expect("a route is needed").unwrap_or_else(|e| panic!("{f}+{b} on {:.0}%: no route: {e}", slope * 100.0));
+        assert_eq!(*r.points.last().unwrap(), at, "it reaches the top");
+        assert!(r.steepest <= grade + super::hill_route::LEG_TOLERANCE, "{f}+{b}: {}", r.summary());
+        let z = w.eased_profile(&r.points, &r.levels, kind, f, b).expect("the network can ease it within its bench");
+        for i in 0..r.points.len() - 1 {
+            let g = (z[i + 1] - z[i]).abs() / r.points[i].distance(r.points[i + 1]);
+            assert!(g <= grade + super::hill_route::LEG_TOLERANCE, "{f}+{b}: leg {i} eased to {:.0}%", g * 100.0);
+        }
+        let warn = w.road_grade_warnings(&r.points, &r.levels, kind, f, b);
+        assert!(!warn.iter().any(|m| m.contains("steeper than")), "{f}+{b}: {warn:?}");
+        assert!(w.road_refusal(&r.points, &r.levels, kind, f, b).is_none(), "{f}+{b}: the route is not refused");
+        eprintln!("{f}+{b} on {:.0}%: {}", slope * 100.0, r.summary());
     }
 }
 

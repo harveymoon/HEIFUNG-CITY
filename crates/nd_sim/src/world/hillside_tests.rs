@@ -158,8 +158,11 @@ fn the_tool_warns_past_each_kinds_limit_and_offers_a_switchback() {
     assert!(!along.iter().any(|m| m.contains("steeper than")), "{along:?}");
     let z = w.switchback(a, b, RoadKind::Street, 1, 1).expect("a zig-zag is offered");
     assert!(z.len() >= 3 && z[0] == a && z[z.len() - 1] == b, "{z:?}");
-    for leg in z.windows(2) {
-        let g = (natural(&w, leg[1]) - natural(&w, leg[0])).abs() / leg[0].distance(leg[1]);
+    // [r22-hills] At the heights the network eases it to (a hairpin's bend
+    // on a bench a few metres off the 35% slope).
+    let eased = w.eased_profile(&z, &[], RoadKind::Street, 1, 1).expect("it fits within its benches");
+    for (i, leg) in z.windows(2).enumerate() {
+        let g = (eased[i + 1] - eased[i]).abs() / leg[0].distance(leg[1]);
         assert!(g <= LOCAL_STREET_GRADE + 0.01, "a leg climbs {g}");
     }
     assert!(w.switchback(at - Vec2::new(60.0, 0.0), at + Vec2::new(60.0, 0.0), RoadKind::Street, 1, 1).is_none(), "none needed along the contour");

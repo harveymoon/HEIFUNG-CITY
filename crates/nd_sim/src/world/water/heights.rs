@@ -397,12 +397,14 @@ impl World {
         // as cuttings and fills.
         if !land.is_flat() && kind != RoadKind::Rail {
             let limit = land_grade(kind, lanes_fwd, lanes_bwd);
+            let eased = self.eased_profile(points, levels, kind, lanes_fwd, lanes_bwd);
             for i in 0..points.len() - 1 {
                 if lv(i) != 0.0 || lv(i + 1) != 0.0 {
                     continue;
                 }
                 let g = self.land_climb(points[i], points[i + 1]);
-                if g > limit + 0.005 {
+                // [r22-hills] A hairpin's short bend eased onto a bench within the grade.
+                if g > limit + 0.005 && self.benched_climb(points, eased.as_deref(), i, kind, lanes_fwd, lanes_bwd).is_none() {
                     let what = land_grade_label(kind, lanes_fwd, lanes_bwd);
                     let tail = match kind {
                         RoadKind::Path => "it will run on a bench cut into the slope; zig-zag up it (the Road pane's way up)".to_string(),
@@ -659,6 +661,63 @@ impl World {
         worst
     }
 
+    /// [r22-hills] The heights the network would ease the points of an
+    /// at-grade way to (`ease_heights`): each point within
+    /// `BENCH_EARTHWORK` of the land (cut or fill, under the network's
+    /// `STREET_EARTHWORK_MAX` band), each at-grade leg within `land_grade`
+    /// where that fits, kept as close to the land as it can. A point the
+    /// player set at a level stays at it. None where no such heights fit.
+    pub fn eased_profile(&self, points: &[Vec2], levels: &[f32], kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Option<Vec<f32>> {
+        let land = &self.landscape;
+        let floor = if land.is_flat() { 0.0 } else { crate::landscape::BANK_HEIGHT };
+        let n = points.len();
+        if n == 0 {
+            return Some(Vec::new());
+        }
+        let lv = |i: usize| levels.get(i).copied().filter(|l| l.is_finite()).unwrap_or(0.0);
+        let nat: Vec<f32> = points.iter().map(|p| land.height(*p).max(floor)).collect();
+        let grade = land_grade(kind, lanes_fwd, lanes_bwd);
+        let mut lo: Vec<f32> = (0..n).map(|i| if lv(i) != 0.0 { nat[i] + lv(i) } else { nat[i] - BENCH_EARTHWORK }).collect();
+        let mut hi: Vec<f32> = (0..n).map(|i| if lv(i) != 0.0 { nat[i] + lv(i) } else { nat[i] + BENCH_EARTHWORK }).collect();
+        let step = |i: usize| -> f32 {
+            let g = if lv(i) == 0.0 && lv(i + 1) == 0.0 { grade } else { way_grade(kind) };
+            points[i].distance(points[i + 1]) * g
+        };
+        for i in 0..n - 1 {
+            lo[i + 1] = lo[i + 1].max(lo[i] - step(i));
+            hi[i + 1] = hi[i + 1].min(hi[i] + step(i));
+        }
+        for i in (0..n - 1).rev() {
+            lo[i] = lo[i].max(lo[i + 1] - step(i));
+            hi[i] = hi[i].min(hi[i + 1] + step(i));
+        }
+        if (0..n).any(|i| lo[i] > hi[i] + 1e-3) {
+            return None;
+        }
+        let mut z = vec![0.0; n];
+        z[0] = nat[0].clamp(lo[0], hi[0]);
+        for i in 1..n {
+            let (a, b) = (lo[i].max(z[i - 1] - step(i - 1)), hi[i].min(z[i - 1] + step(i - 1)));
+            z[i] = if a <= b { nat[i].clamp(a, b) } else { 0.5 * (a + b) };
+        }
+        Some(z)
+    }
+
+    /// [r22-hills] A short at-grade leg (a hairpin's bend) the land climbs
+    /// steeper than the kind takes over, which the network still lays within
+    /// the grade by easing its ends onto a small bench (`eased_profile`):
+    /// the way's grade there. None for a long leg or one that does not fit.
+    pub fn benched_climb(&self, points: &[Vec2], z: Option<&[f32]>, i: usize, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Option<f32> {
+        let z = z?;
+        let len = points[i].distance(points[i + 1]);
+        if !(1.0..=BENCH_LEG).contains(&len) || z.len() != points.len() {
+            return None;
+        }
+        let g = (z[i + 1] - z[i]).abs() / len;
+        let ok = g <= land_grade(kind, lanes_fwd, lanes_bwd) + 0.005 && self.leg_earthwork(points[i], points[i + 1], z[i], z[i + 1], kind, lanes_fwd, lanes_bwd).abs() < TERRAIN_FIT_WARN;
+        ok.then_some(g)
+    }
+
     /// [r4-hillside] The steepest the land climbs along the leg `a`-`b`,
     /// over any 20 m of it (the whole leg if shorter): what a way laid on
     /// the land there would have to climb.
@@ -874,6 +933,15 @@ pub const TERRAIN_FIT_WARN: f32 = 6.0;
 /// [pt-visual] Metres of cut or fill on an at-grade leg from which the
 /// Road tool refuses it (`road_refusal`).
 pub const TERRAIN_REFUSE: f32 = 15.0;
+
+/// [r22-hills] How far a hairpin's bend may be cut into the hill or built
+/// out over it (a bench), m: under `STREET_EARTHWORK_MAX`, which the
+/// network eases a town street's nodes within.
+pub const BENCH_EARTHWORK: f32 = 4.5;
+
+/// [r22-hills] A leg this short or shorter is judged by the grade the
+/// network eases it to (`benched_climb`), not the land's climb under it.
+pub const BENCH_LEG: f32 = 40.0;
 /// [r1-roads] Metres two ways may differ in level where they cross and
 /// still meet at a junction (`crossing_refusal`): the junction is laid at
 /// one level, so a way drawn further off it would be bent to meet it.

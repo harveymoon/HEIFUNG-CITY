@@ -20,7 +20,7 @@
 //! a structure's grade of each other and only the hill between is in the
 //! way, a bored tunnel with a portal ramp at each end.
 
-use super::water::{land_grade, land_grade_label, way_grade, LOCAL_STREET_GRADE, TERRAIN_FIT_WARN, TERRAIN_REFUSE};
+use super::water::{land_grade, land_grade_label, way_grade, BENCH_EARTHWORK, LOCAL_STREET_GRADE, TERRAIN_FIT_WARN, TERRAIN_REFUSE};
 use super::*;
 use crate::roads::RoadKind;
 use std::cmp::Ordering;
@@ -354,10 +354,18 @@ impl World {
         let mut g = vec![f32::INFINITY; states];
         let mut came: Vec<u32> = vec![u32::MAX; states];
         let mut how: Vec<Move> = vec![Move::Start; states];
+        // [r22-hills] The road's own height along the way to each state: it
+        // climbs within the grade and may sit up to `bench` off the land (cut
+        // into the slope on a bench, or built out over it), as the network
+        // eases a town street. Steps used to have to climb within the grade
+        // on the land itself, so on Harvey's steep hills no way up was found.
+        let bench = if kind == RoadKind::Path { 1.0 } else { BENCH_EARTHWORK };
+        let mut zs: Vec<f32> = vec![0.0; states];
         let mut open = BinaryHeap::new();
         for dir in 0..16 {
             let s = (ia * 16 + dir) as u32;
             g[s as usize] = 0.0;
+            zs[s as usize] = land.height(a).max(floor);
             open.push(Open { f: heur(ia), g: 0.0, state: s });
         }
         let mut found: Option<u32> = None;
@@ -367,7 +375,9 @@ impl World {
                 continue;
             }
             let (ci, dir) = ((state / 16) as usize, (state % 16) as usize);
-            if ci == ib || near_goal(ci) {
+            let zc = zs[state as usize];
+            let at_goal = (ci == ib && (zc - goal_h).abs() <= bench) || (near_goal(ci) && (zc - grid.h[ci]).abs() <= 0.5);
+            if at_goal {
                 found = Some(state);
                 break;
             }
@@ -377,11 +387,12 @@ impl World {
             }
             let (cx, cy) = ((ci as i32) % nx, (ci as i32) / nx);
             let first = how[state as usize] == Move::Start;
-            let mut relax = |ni: usize, nd: usize, cost: f32, mv: Move, open: &mut BinaryHeap<Open>| {
+            let mut relax = |ni: usize, nd: usize, cost: f32, mv: Move, z: f32, open: &mut BinaryHeap<Open>| {
                 let s = ni * 16 + nd;
                 let ng = gs + cost;
                 if ng < g[s] {
                     g[s] = ng;
+                    zs[s] = z;
                     came[s] = state;
                     how[s] = mv;
                     open.push(Open { f: ng + heur(ni), g: ng, state: s as u32 });
@@ -406,8 +417,15 @@ impl World {
                     continue;
                 }
                 let len = ((dx * dx + dy * dy) as f32).sqrt() * cell;
-                let dh = (grid.h[ni] - grid.h[ci]).abs();
-                if dh > target * len {
+                let zn = grid.h[ni].clamp(zc - target * len, zc + target * len);
+                let off = (zn - grid.h[ni]).abs();
+                if off > bench {
+                    continue;
+                }
+                // Nor a gully or a knoll between the two cells deeper than
+                // the bench (the cells' heights alone missed them).
+                let mid = grid.center(cx, cy).lerp(grid.center(cx + dx, cy + dy), 0.5);
+                if kind != RoadKind::Path && (land.height(mid).max(floor) - 0.5 * (zc + zn)).abs() > bench + 0.25 * target * len {
                     continue;
                 }
                 // A long step's middle (between two cells) is checked too.
@@ -425,8 +443,8 @@ impl World {
                 let c = grid.center(cx + dx, cy + dy);
                 let across = (self.landscape_h(&grid, c + side) - self.landscape_h(&grid, c - side)).abs();
                 let bend = if first || t == 0 { 0.0 } else { turn_toll * t.abs() as f32 };
-                let cost = len * (1.0 + grid.toll[ni]) + bend + across * cross_toll;
-                relax(ni, nd, cost, Move::Step, &mut open);
+                let cost = len * (1.0 + grid.toll[ni]) + bend + across * cross_toll + off * cross_toll * 2.0;
+                relax(ni, nd, cost, Move::Step, zn, &mut open);
             }
             if first || !pins {
                 continue;
@@ -451,13 +469,21 @@ impl World {
                 // The turn climbs within the grade round its arc (a turn
                 // straight across a slope climbs 0.64 of it: hairpins hold
                 // on slopes to about 1.5 times the grade, as on a spur).
+                // [r22-hills] On a slope steeper than that the bend sits on a
+                // bench: cut into the hill on the upper leg and built out on
+                // the lower, each at most `BENCH_EARTHWORK` (the network eases a
+                // street's nodes within its earthwork band). Without it no
+                // hairpin held on Harvey's hills (40-150% flanks): no way up.
                 let arc = std::f32::consts::PI * 0.5 * pin_w;
-                if (grid.h[ni] - grid.h[ci]).abs() > target * arc * 0.6 || (grid.h[ai] - grid.h[ci]).abs() > target * arc * 0.5 {
+                let rise = target * arc * 0.6;
+                let zn = grid.h[ni].clamp(zc - rise, zc + rise);
+                let off = (zn - grid.h[ni]).abs();
+                if off > bench || (grid.h[ai] - 0.5 * (zc + zn)).abs() > bench + 0.5 * rise {
                     continue;
                 }
                 let nd = (dir + 8) % 16;
-                let cost = arc * (1.0 + grid.toll[ni].max(grid.toll[ai])) + pin_toll;
-                relax(ni, nd, cost, Move::Hairpin(side), &mut open);
+                let cost = arc * (1.0 + grid.toll[ni].max(grid.toll[ai])) + pin_toll + off * cross_toll * 2.0;
+                relax(ni, nd, cost, Move::Hairpin(side), zn, &mut open);
             }
         }
         let end = found?;
@@ -498,8 +524,11 @@ impl World {
         }
         raw.dedup_by(|x, y| x.distance(*y) < 0.5);
         let points = self.merge_route_legs(&raw, grade, kind, lanes_fwd, lanes_bwd, cell * 0.6);
-        // Checked on the land as it lies.
-        let steepest = points.windows(2).map(|w| self.land_climb(w[0], w[1])).fold(0.0f32, f32::max);
+        // Checked on the land as it lies; [r22-hills] a hairpin's short bend
+        // at the grade the network eases it to on its bench.
+        let flat_levels = vec![0.0; points.len()];
+        let eased = self.eased_profile(&points, &flat_levels, kind, lanes_fwd, lanes_bwd);
+        let steepest = (0..points.len().saturating_sub(1)).map(|i| self.benched_climb(&points, eased.as_deref(), i, kind, lanes_fwd, lanes_bwd).unwrap_or_else(|| self.land_climb(points[i], points[i + 1]))).fold(0.0f32, f32::max);
         if steepest > grade + LEG_TOLERANCE {
             return None;
         }
