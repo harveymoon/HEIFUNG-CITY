@@ -1915,7 +1915,7 @@ Citizens are rendered from their simulated positions every frame.
   `World::power_map` reads the grid without touching it: every building drawing power with its
   share now (`Supply`: full at 98%+, cut back, dark under 5%), the food chain, and whether it went
   dark in the worst hour of the last 24 on the record (that hour's delivered share replayed down
-  the sim's own cut-first order, `World::power_order` / `power_cut_order`: food chain first, then
+  the sim's own cut-first order, `World::power_order`: food chain first, then
   the dearest tier, the biggest draw first); demand, plants, batteries, import and the shortfall
   now; how many of the last 24 hours were short; the day ahead's peak. `World::power_fits` says
   which plant kinds the map has ground for (a fast river, the sea, a free hot spot) and whether
