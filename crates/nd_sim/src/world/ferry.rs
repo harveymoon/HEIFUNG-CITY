@@ -1,5 +1,5 @@
 //! [ferries] People on the boats to towns off the map (data and the
-//! sailings themselves are in `crate::ports` and `world/water.rs`).
+//! sailings themselves are in `crate::ports` and `world/water/`).
 //!
 //! A ferry terminal whose water reaches the edge of the map gets one or two
 //! remote terminals in towns beyond that edge when it is built

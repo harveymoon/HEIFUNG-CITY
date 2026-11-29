@@ -1,7 +1,7 @@
 //! [tax] The tax schedule as the city sees it: every line with its rate,
 //! the buildings and people under it and what it brought in. The rates
 //! live in `Economy::taxes` (`crate::tax`); where each one acts is marked
-//! `[tax]` in `develop.rs`, `market.rs`, `trips.rs` and `industry.rs`.
+//! `[tax]` in `develop.rs`, `market.rs`, `trips/` and `industry.rs`.
 
 use super::*;
 use crate::tax::TaxCategory;

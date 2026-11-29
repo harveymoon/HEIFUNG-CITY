@@ -6,10 +6,10 @@
 //! is and how it is doing, for the inspector and the API.
 //!
 //! Hooks elsewhere (one line each): `develop.rs` asks
-//! [`World::open_by_pressure`] for a business a round; `mod.rs` runs
+//! [`World::open_by_pressure`] for a business a round; `tick.rs` runs
 //! [`World::daily_pressure`] after the daily update and
-//! [`World::trades_hourly`] on the hour; `cars.rs` counts long walks
-//! ([`World::note_long_walk`]) and sends car and bike buyers to dealers and
+//! [`World::trades_hourly`] on the hour; `cars/commute.rs` counts long walks
+//! (`pressure.long_walks_today`) and sends car and bike buyers to dealers and
 //! bike shops first; `market.rs` (`venue_tabs`) charges at every place to
 //! go out; `places.rs` draws people to an opening.
 //!

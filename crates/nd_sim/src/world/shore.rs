@@ -11,7 +11,7 @@
 //! at :33 and [`World::daily_shore`] at midnight; `develop.rs` splats the
 //! premiums into the land value; `market.rs` imports through a private
 //! quay first; `places.rs` keeps people off shut beaches and draws them to
-//! open ones in the heat; `tourism.rs` lists beaches as sights; `walk.rs`
+//! open ones in the heat; `tourism.rs` lists beaches as sights; `crate::walk`
 //! lets a beach gate only into a park.
 //!
 //! Deterministic: no draw from the world's RNG; ties go to the lower id.
@@ -221,7 +221,7 @@ impl World {
 
     /// Re-read which beaches can be walked to, when the walk graph changed:
     /// from the beach's own nodes over the graph to a pavement or path
-    /// node. A beach gates only into parks (`walk.rs`), so that is a
+    /// node. A beach gates only into parks (`crate::walk`), so that is a
     /// street or path it fronts, or a park that is reached.
     fn refresh_beach_access(&mut self) {
         if self.shore.access_version == self.walk.version && self.shore.beaches.values().all(|b| b.capacity > 0) {
