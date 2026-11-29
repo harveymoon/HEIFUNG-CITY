@@ -22,6 +22,7 @@ use crate::mesh::MeshData;
 use crate::palette::Palette;
 use crate::surface::{Geometry, Surface};
 use glam::{Vec2, Vec3};
+use nd_sim::geom::smoothstep;
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 
 /// The density inside a preserve (nature park): the top of the scale.
@@ -150,11 +151,6 @@ pub fn h01(seed: u64, i: i32, j: i32, salt: u64) -> f32 {
     ((h >> 40) as f32 / (1u64 << 24) as f32).min(0.999_999)
 }
 
-fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 impl ForestField {
     pub fn new(seed: u64, flora: Flora) -> Self {
         let s = (seed ^ (seed >> 32)) as u32;
@@ -223,10 +219,10 @@ impl ForestField {
             d -= (site.relief - 2.5).min(8.0) * 0.03;
         }
         // Steep slopes are rock and thin soil.
-        d *= 1.0 - 0.5 * smooth(0.45, 0.9, site.slope);
+        d *= 1.0 - 0.5 * smoothstep(0.45, 0.9, site.slope);
         // A treeline on high ground (not for the taiga).
         if self.flora != Flora::Conifers {
-            d *= 1.0 - 0.45 * smooth(70.0, 130.0, site.height);
+            d *= 1.0 - 0.45 * smoothstep(70.0, 130.0, site.height);
         }
         d.clamp(0.0, 1.0)
     }
