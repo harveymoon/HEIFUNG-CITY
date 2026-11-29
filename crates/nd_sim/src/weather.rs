@@ -17,6 +17,7 @@
 //! (`World::plant_output_mw`), and the land survey shows them as map
 //! layers (`crate::survey::LandLayer::Wind`, `Solar`).
 
+use crate::geom::smoothstep;
 use crate::landscape::{fbm, Climate, Landscape};
 use crate::pedestrians::hash01;
 use glam::Vec2;
@@ -315,11 +316,6 @@ pub fn fog_day_chance(c: Climate) -> f32 {
     }
 }
 
-fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 impl Weather {
     /// [r22-sky] The fog or mist at sim minute `tick` (seed: the landscape's).
     /// A pure function of the weather, the hour and hashes of the seed and
@@ -334,23 +330,23 @@ impl Weather {
         // The night and the morning after it share one hash (days turn at 18:00).
         let night = (tick + 360) / 1440;
         let since_dusk = (hour - 18.0).rem_euclid(24.0);
-        let gather = smooth(3.0, 9.0, since_dusk);
-        let mist_lift = 1.0 - smooth(13.5, 16.0, since_dusk);
-        let fog_lift = 1.0 - smooth(15.0, 18.5, since_dusk);
+        let gather = smoothstep(3.0, 9.0, since_dusk);
+        let mist_lift = 1.0 - smoothstep(13.5, 16.0, since_dusk);
+        let fog_lift = 1.0 - smoothstep(15.0, 18.5, since_dusk);
         let spell = match self.spell {
             Spell::Storm => 0.0,
             Spell::HeatWave => 0.3,
             _ => 1.0,
         };
         // Rain clears it (heavy cloud is rain, `render/climate.rs`).
-        let dry = 1.0 - smooth(0.62, 0.85, self.cloud);
+        let dry = 1.0 - smoothstep(0.62, 0.85, self.cloud);
         let c = self.climate;
         let v = hash01(seed ^ 0xF06_F06, night, 2);
         // Damp climates are misty most still nights, dry ones seldom.
         let misty = hash01(seed ^ 0xF06_F06, night, 3) < humidity(c);
-        let mist = (if misty { 0.4 + 0.6 * v } else { 0.0 }) * gather * mist_lift * (1.0 - smooth(0.5, 0.72, self.wind)) * dry * spell;
+        let mist = (if misty { 0.4 + 0.6 * v } else { 0.0 }) * gather * mist_lift * (1.0 - smoothstep(0.5, 0.72, self.wind)) * dry * spell;
         let foggy = hash01(seed ^ 0xF06_F06, night, 1) < fog_day_chance(c);
-        let thick = if foggy { (0.6 + 0.4 * v) * gather * fog_lift * (1.0 - smooth(0.6, 0.85, self.wind)) * dry * spell } else { 0.0 };
+        let thick = if foggy { (0.6 + 0.4 * v) * gather * fog_lift * (1.0 - smoothstep(0.6, 0.85, self.wind)) * dry * spell } else { 0.0 };
         if thick > 0.05 && thick >= mist {
             Some(Fog { visibility_m: 2500.0 + (300.0 - 2500.0) * thick, depth_m: 25.0 + 45.0 * thick, fog_day: true })
         } else if mist > 0.05 {

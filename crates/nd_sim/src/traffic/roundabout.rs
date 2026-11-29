@@ -596,6 +596,7 @@ impl Traffic {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::traffic::tests::send;
     use crate::citizens::CitizenId;
     use crate::plan::{Gesture, GestureId, Plan};
     use crate::roads::{RoadKind, Ring};
@@ -628,13 +629,6 @@ mod tests {
         let inbound_right = Vec2::new(u.y, -u.x);
         let from_centre = (k as f32 + 0.5) * LANE_WIDTH;
         (u * 280.0 + inbound_right * from_centre, u * 260.0 - inbound_right * (lanes as f32 - 0.5) * LANE_WIDTH)
-    }
-
-    fn send(t: &mut Traffic, roads: &RoadNetwork, from: Vec2, to: Vec2) -> CarId {
-        let (fs, _, _) = roads.nearest_street(from).unwrap();
-        let (ts, _, _) = roads.nearest_street(to).unwrap();
-        let (route, s0, s1) = t.net.find_route(fs, from, ts, to).expect("route");
-        t.spawn_car(CitizenId::default(), None, route, s0, s1, 0)
     }
 
     #[test]

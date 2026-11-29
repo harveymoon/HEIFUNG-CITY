@@ -245,15 +245,8 @@ impl Traffic {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::citizens::CitizenId;
+    use crate::traffic::tests::send;
     use crate::vehicle::BodyType;
-
-    fn send(t: &mut Traffic, roads: &RoadNetwork, from: Vec2, to: Vec2) -> CarId {
-        let (fs, _, _) = roads.nearest_street(from).unwrap();
-        let (ts, _, _) = roads.nearest_street(to).unwrap();
-        let (route, s0, s1) = t.net.find_route(fs, from, ts, to).expect("route");
-        t.spawn_car(CitizenId::default(), None, route, s0, s1, 0)
-    }
 
     /// A two-way street with one lane each way, a wreck of `body` in the
     /// eastbound lane at x = 0 and a stream of eastbound cars behind it.
