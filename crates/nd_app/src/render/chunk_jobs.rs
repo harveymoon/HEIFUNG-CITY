@@ -180,7 +180,8 @@ pub(super) fn ready(mut l: LayerGeo, gen_ms: f32) -> ReadyLayer {
     let near_at = super::far_lod::far_on().then(|| super::far_lod::cell_centre(super::far_lod::cell_of(l.key.0)));
     let mut far = near_at.map(|_| std::sync::Arc::new(super::far_lod::simplify(&l.geo).0));
     let mut far_meshes = Vec::new();
-    if let (Layer::Live, Some(parts), Some(at)) = (l.key.1, far.take(), near_at) {
+    if let (Layer::Live, Some(at)) = (l.key.1, near_at) {
+        let parts = far.take().unwrap_or_default();
         for (s, m) in parts.iter() {
             let mut m = m.clone();
             super::far_lod::offset(&mut m, at);

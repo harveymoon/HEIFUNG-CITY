@@ -122,6 +122,32 @@ fn the_demo_districts_far_mesh_is_smaller_and_keeps_its_panes() {
     assert_eq!(tris(&far, Surface::Glass), l.geo.parts[Surface::Glass.index()].indices.len() / 3 - count_small(&l.geo.parts[Surface::Glass.index()]), "every pane bigger than the cut stays");
 }
 
+/// A settled layer hands its far mesh to its cell; a live layer keeps its
+/// own far meshes; both put their base at the cell centre.
+#[test]
+fn a_settled_layer_gives_its_far_mesh_to_the_cell_and_a_live_layer_keeps_its_own() {
+    if !far_on() {
+        return;
+    }
+    let mut g = Geometry::default();
+    quad(part(&mut g, Surface::Brick), 10.0, 5.0, 0.0, 10.0, 10.0);
+    for layer in [chunk_jobs::Layer::Settled, chunk_jobs::Layer::Live] {
+        let l = chunk_jobs::LayerGeo { key: ((0, 0), layer), geo: g.clone(), cells: Vec::new(), drawn: Vec::new() };
+        let r = chunk_jobs::ready(l, 0.0);
+        assert_eq!(r.near_at, Some(cell_centre((0, 0))));
+        match layer {
+            chunk_jobs::Layer::Settled => {
+                assert!(r.far.as_ref().is_some_and(|f| tris(f, Surface::Brick) == 2), "settled: far mesh for the cell");
+                assert!(r.far_meshes.is_empty());
+            }
+            chunk_jobs::Layer::Live => {
+                assert!(r.far.is_none());
+                assert_eq!(r.far_meshes.len(), 1, "live: its own far mesh");
+            }
+        }
+    }
+}
+
 fn count_small(m: &MeshData) -> usize {
     m.indices
         .chunks_exact(3)
