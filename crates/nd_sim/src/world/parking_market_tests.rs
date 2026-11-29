@@ -175,7 +175,7 @@ fn parking_is_dear_downtown_and_cheap_on_cheap_ground() {
 
 #[test]
 fn a_driver_who_finds_no_space_leaves_the_car_near_where_they_were_going() {
-    let mut w = town();
+    let w = town();
     let target = Vec2::new(200.0, 30.0);
     let far = Vec2::new(-250.0, 0.0);
     let s = w.overflow_spot_near(target, far).expect("somewhere");

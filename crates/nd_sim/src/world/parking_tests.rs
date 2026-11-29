@@ -704,7 +704,7 @@ fn the_watchdog_clears_a_service_vehicle_standing_in_the_road() {
     let truck = w.traffic.spawn_car(CitizenId::default(), None, vec![lane], s, s + 2.0, 0);
     w.traffic.cars[truck].errand = Errand::Out;
     // Broken down for good: whatever it is told, it stays where it stands.
-    let mut held = |w: &mut World, n: u64| {
+    let held = |w: &mut World, n: u64| {
         for _ in 0..n {
             if w.traffic.cars.contains_key(truck) {
                 w.traffic.pull_in(truck, 1.0e9);
