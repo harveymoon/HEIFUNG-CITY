@@ -734,6 +734,17 @@ Today (coordinator read): `nd_sim/src/weather.rs` has cloud cover (`Weather::clo
 - [ ] 2026-11-29 [r22-hills] An acute fork (~27°, Ferry Broadway into the curved one-way viaduct at n629): the kerbs meet ~30 m out and the nose is a long pavement wedge over the deck, the avenue's lane markings stop at a far mouth; draw a taper and gore as for ramps.
 - [ ] 2026-11-29 [r22-hills] Topology aware leftovers: hairpins laid as sharp bends (pavements notch where two legs meet), routes not steered off existing roads, avenues rarely fit up a cliff (say so with the Lane advice first), the pane's steep line stays red while a good route is shown.
 
+## Refactor pass 2026-11-29 (rf-simworld)
+
+Found in `crates/nd_sim/src/world/` but left alone (too wide, other lanes, or style only):
+- Test fixtures still copied inside the in-file `mod tests` of non-test files: `square`/`run`/`town` in `benches.rs:249`, `construction.rs:981`, `foot_wear.rs:67`, `pedestrians.rs:1025`, `riders.rs:888`, `sites.rs:183`, `chases.rs:410`, `power.rs:697`, `power_map.rs:258`, `air.rs:1192`, `society.rs:97`; they could import `world::test_util` like the `*_tests.rs` files now do. Left: each needs its own `use` inside a nested module.
+- Near-identical test world builders not merged (signatures or configs differ slightly): `flat()` in 10 test files (`bridge_riders_tests.rs:21`, `deck_ground_tests.rs:9`, `tools_tests.rs:11`, ...), `flat_world()` x4 (`elevation_tests.rs:9`, `ramp_tests.rs:8`, ...), `civic_lot` x3 (`events_tests.rs:67`, `driving/tests.rs:40`, `services/tests.rs:28`), `hilly_world`/`natural` x3 (`hillside_tests.rs`, `hill_route_tests.rs`, `nature_park_tests.rs`), `v()` x6, `try_build` x3, `block_town`/`depot`/`buses_on`/`run_to` (`line_health_tests.rs` and `transit_tests.rs`), `crossing_towards`/`flat` (`crossing_anchor_tests.rs`, `stairs_tests.rs`), `seeds` (`pedestrians.rs:1057`, `riders.rs:941`). Could go into `world/test_util.rs` with a config parameter.
+- About 80 more inline `slotmap::Key::data(&x).as_ffi()` / `x.data().as_ffi()` calls across world files could call the new `world::key64`; left to keep the diff small (pure style, no effect). `crate::insight::ffi` and `crate::social::to_ffi` (rf-simcore lane) are the same helper outside `world/`.
+- `crate::zoning::backland_joins_any` (`crates/nd_sim/src/zoning/join.rs:334`, rf-simcore lane) lost its only caller with `World::backland_has_a_front` (unused, removed); check whether the zoning tests still need it.
+- `world/copy.rs:27` clones Copy fields with `.clone()` (14 clippy hits) in one generated-looking destructuring line; harmless, left as is.
+- Clippy style hits in world (none change behaviour, all left): 48 `% n == 0` that could be `is_multiple_of`, 17 complex types, `develop.rs:1498` `drop` of a non-Drop closure ref, needless borrows in `cars/car_market.rs:172,187`.
+- Pub `World` readers used only by tests (kept as test-covered API, may be wanted by the app later): `car_occupants`, `corp_specialty`, `elite_site`, `hospital_medicine`, `parking_trouble_spot`, `plan_pillars`, `small_plant_lot_joins`.
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
