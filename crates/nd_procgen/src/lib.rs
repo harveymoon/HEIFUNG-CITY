@@ -93,10 +93,7 @@ pub use mesh::MeshData;
 /// draws the building (default rules and palette; neighbours do not move
 /// the stacks). `None` for a building that is not there.
 pub fn yard_room(w: &nd_sim::World, b: nd_sim::BuildingId) -> Option<usize> {
-    let bld = w.buildings.get(b)?;
-    let lot = w.footprint(b)?;
-    let extras = style_extras(w, b, &[]);
-    let g = generate_building(&lot, bld.land_use, bld.floors, bld.tier, bld.condition, bld.seed, &BuildingRules::default(), &Palette::default(), &extras);
+    let g = depot_layout(w, b)?;
     let slots: Vec<BoxSlot> = g.box_slots.iter().copied().filter(|s| is_stack_tier(s.tier)).collect();
     Some(buildings::parts::stack_room(&slots))
 }
@@ -105,11 +102,16 @@ pub fn yard_room(w: &nd_sim::World, b: nd_sim::BuildingId) -> Option<usize> {
 /// depot `b`'s layout draws (slots of tier [`PARK_TIER`]), generated as
 /// [`yard_room`] does.
 pub fn yard_parks(w: &nd_sim::World, b: nd_sim::BuildingId) -> Option<usize> {
+    let g = depot_layout(w, b)?;
+    Some(g.box_slots.iter().filter(|s| s.tier == PARK_TIER).count())
+}
+
+/// Building `b` generated as [`yard_room`] and [`yard_parks`] read it.
+fn depot_layout(w: &nd_sim::World, b: nd_sim::BuildingId) -> Option<Geometry> {
     let bld = w.buildings.get(b)?;
     let lot = w.footprint(b)?;
     let extras = style_extras(w, b, &[]);
-    let g = generate_building(&lot, bld.land_use, bld.floors, bld.tier, bld.condition, bld.seed, &BuildingRules::default(), &Palette::default(), &extras);
-    Some(g.box_slots.iter().filter(|s| s.tier == PARK_TIER).count())
+    Some(generate_building(&lot, bld.land_use, bld.floors, bld.tier, bld.condition, bld.seed, &BuildingRules::default(), &Palette::default(), &extras))
 }
 
 /// [r16-tidy] Hand the sim what it needs from this crate: the yard layout
