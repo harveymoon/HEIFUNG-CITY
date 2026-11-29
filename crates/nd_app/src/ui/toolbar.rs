@@ -111,7 +111,7 @@ fn sub_pane(ui: &mut egui::Ui, p: &mut UiCtx) {
                 }
             });
             if !in_window {
-                super::tools::sub_pane(ui, p.sim, p.tools, p.plan, p.assets);
+                super::tools::sub_pane(ui, p.sim, p.tools, p.plan);
             }
             if !p.tools.status.is_empty() {
                 ui.label(egui::RichText::new(&p.tools.status).small().color(IVORY));

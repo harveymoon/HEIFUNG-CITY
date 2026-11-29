@@ -312,7 +312,7 @@ pub(crate) fn zone_hue(lu: LandUse) -> [f32; 3] {
     }
 }
 
-fn legend_zoning(ui: &mut egui::Ui, cx: &LegendCtx) {
+fn legend_zoning(ui: &mut egui::Ui, _cx: &LegendCtx) {
     // [r4-leisure] leisure is commercial land's sub-zone
     let items: Vec<(Color32, String)> = LandUse::ALL.iter().map(|lu| (linear(zone_hue(*lu)), if *lu == LandUse::Entertainment { "Commercial · leisure".to_string() } else { lu.label().to_string() })).collect();
     swatches(ui, &items, false);

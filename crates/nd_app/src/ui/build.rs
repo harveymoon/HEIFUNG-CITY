@@ -805,7 +805,7 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: Rect) {
                 if is_build_tool(p.tools.tool) {
                     ui.add_space(6.0);
                     section(ui, "OPTIONS");
-                    super::tools::sub_pane(ui, p.sim, p.tools, p.plan, p.assets);
+                    super::tools::sub_pane(ui, p.sim, p.tools, p.plan);
                     if !p.tools.status.is_empty() {
                         ui.label(egui::RichText::new(&p.tools.status).small().color(IVORY));
                     }
@@ -1037,7 +1037,7 @@ fn tile(ui: &mut egui::Ui, p: &UiCtx, item: Item, on: bool, tag: Option<&str>) -
         }
         None => {
             painter.rect_filled(img, 3.0, Color32::from_rgb(14, 16, 26));
-            icon(&painter, img.shrink(18.0), item, p, if on { Color32::WHITE } else { GOLD });
+            icon(&painter, img.shrink(18.0), item, if on { Color32::WHITE } else { GOLD });
         }
     }
     if let Some(tag) = tag {
@@ -1065,7 +1065,7 @@ fn tile(ui: &mut egui::Ui, p: &UiCtx, item: Item, on: bool, tag: Option<&str>) -
 }
 
 /// An icon for items with no building to show (and while thumbnails render).
-fn icon(painter: &egui::Painter, r: Rect, item: Item, p: &UiCtx, col: Color32) {
+fn icon(painter: &egui::Painter, r: Rect, item: Item, col: Color32) {
     match item {
         Item::Road("Roundabout") => icons::roundabout(painter, r, col),
         Item::Road("Interchange") => icons::interchange(painter, r, col),

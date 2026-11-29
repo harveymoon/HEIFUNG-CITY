@@ -5,7 +5,7 @@
 //! once. Nothing here blocks the frame.
 
 use bevy_egui::egui;
-use nd_sim::{CitizenId, World};
+use nd_sim::CitizenId;
 
 use super::{hint, theme, GOLD, IVORY, WARN};
 use crate::committee::CommitteeRt;

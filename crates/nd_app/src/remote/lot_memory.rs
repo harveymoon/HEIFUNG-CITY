@@ -4,7 +4,6 @@
 //! changes a trade or ages the history to see the ghosts fade.
 
 use nd_sim::lot_memory::TraceKind;
-use nd_sim::World;
 use serde_json::{json, Value};
 
 use super::view::{field, key_from, lot_memory_json, opt_str, opt_u64, opt_vec2, v2};
