@@ -734,6 +734,15 @@ Today (coordinator read): `nd_sim/src/weather.rs` has cloud cover (`Weather::clo
 - [ ] 2026-11-29 [r22-hills] An acute fork (~27°, Ferry Broadway into the curved one-way viaduct at n629): the kerbs meet ~30 m out and the nose is a long pavement wedge over the deck, the avenue's lane markings stop at a far mouth; draw a taper and gore as for ramps.
 - [ ] 2026-11-29 [r22-hills] Topology aware leftovers: hairpins laid as sharp bends (pavements notch where two legs meet), routes not steered off existing roads, avenues rarely fit up a cliff (say so with the Lane advice first), the pane's steep line stays red while a good route is shown.
 
+## Refactor pass 2026-11-29 (rf-buildings)
+Found in `crates/nd_procgen/src/buildings/` and judged too risky or too big for a no-change pass.
+- [ ] Three near-copies of a gabled roof on a kit rectangle: `brick::pitched` (brick.rs:185), `harbour::gabled` (harbour.rs:190), `oldstone::roof` (oldstone.rs:379). Same skeleton (axis swap, eave drop, two slopes, gable triangles); they differ in verge overhang, eave underside, fascia/barge rules and ridge tiles. One parameterised roof is possible but must keep the triangle order, or every terrace's mesh changes.
+- [ ] `seg_dist` twice: rooftop.rs:57 (own projection, degenerate below 1e-8) and grounds.rs:88 (`nd_sim::geom::project_on_segment`, degenerate below 1e-6); a third in `crates/nd_procgen/src/yards.rs:179` (rf-procgen lane). Merging changes results on segments under a millimetre long; needs a decision on which threshold wins.
+- [ ] Brick & Steel and Old Stone keep parallel window helpers: `face_key`, `light`, `window_rows` (brick.rs:93-140, oldstone.rs:105-165), with their own salts and palettes. A shared helper taking the salt would remove ~30 lines; the draws must stay in the same order.
+- [ ] Cross-lane colour helpers: `crate::color::rgba` does not clamp, `buildings::footing::rgba` (used by footing, flank, rooftop) does; `people_near.rs:389` has its own `mul` and `holes.rs:97` a generic `mix` (rf-procgen lane). Pick one clamped/unclamped pair in `crate::color`.
+- [ ] `cargo clippy -p nd_procgen` stops on three deny-level `approx_constant` errors outside this lane (`lot_memory.rs:465`, `lot_memory.rs:472`, `terrain/works.rs:1531`: a literal 6.283 for TAU), so the crate's other clippy warnings are only seen with `--no-deps` after those are fixed. In buildings: 46 `% n == 0` (`is_multiple_of`), ~16 `#[allow(clippy::too_many_arguments)]` left on functions that now take 7 or fewer arguments; cosmetic, left alone.
+- [ ] Note for refactor agents: a geometry fingerprint in the fast profile can move by one ulp with no source change in the function, because a change elsewhere in the crate shifts codegen units and inlining, and `sin`/`cos` in `parts::ngon` are then constant-folded at compile time instead of called (seen on the McMansion fountain: 6 vertices, 1.5e-7 relative). Compare with a tolerance or a quantised hash, and check any diff by dumping the meshes.
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
