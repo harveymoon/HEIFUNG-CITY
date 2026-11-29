@@ -734,6 +734,17 @@ Today (coordinator read): `nd_sim/src/weather.rs` has cloud cover (`Weather::clo
 - [ ] 2026-11-29 [r22-hills] An acute fork (~27°, Ferry Broadway into the curved one-way viaduct at n629): the kerbs meet ~30 m out and the nose is a long pavement wedge over the deck, the avenue's lane markings stop at a far mouth; draw a taper and gore as for ramps.
 - [ ] 2026-11-29 [r22-hills] Topology aware leftovers: hairpins laid as sharp bends (pavements notch where two legs meet), routes not steered off existing roads, avenues rarely fit up a cliff (say so with the Lane advice first), the pane's steep line stays red while a good route is shown.
 
+## Refactor pass 2026-11-29 (rf-procgen)
+Found in nd_procgen outside `src/buildings/` and judged too risky or too big for a pass where nothing in the game may change.
+- [ ] Golden hashes depend on the build, not only the code: `p Coal 2.4 24x150` in `golden_hashes` (`crates/nd_procgen/src/golden_tests.rs:288`) changes hash when only test code in the crate changes (seen when cases were added to golden_tests.rs; the same code on 73df9a05 and on 54718057 gives 926cac29... and 0845c9eb..., same 8184 triangles). Likely LLVM folding `sin`/`cos` of constant angles in an unrolled loop in `buildings/power/coal.rs` (lines 189, 217, 220, 325) differently from the runtime `sinf`. Harmless on screen, but golden diffs must be taken with golden_tests.rs unchanged (rf-buildings lane to look at).
+- [ ] Approximate TAU `6.28` in `crates/nd_procgen/src/terrain/works.rs:1531` and `crates/nd_procgen/src/lot_memory.rs:465,472` (clippy denies `approx_constant`, so `cargo clippy -p nd_procgen` stops with errors). Switching to `TAU` moves the scattered pieces a hair: a look change, so not done here.
+- [ ] Three copies of point-to-segment distance: `crates/nd_procgen/src/yards.rs:179` (epsilon 1e-9) and `buildings/grounds.rs:88`, `buildings/rooftop.rs:64` (via `nd_sim::geom::project_on_segment`, epsilon 1e-6); also `crates/nd_app/src/render/lots.rs:391`. Merging yards' copy changes results for near-zero segments; spans lanes.
+- [ ] `Palette::zone_colors` (`crates/nd_procgen/src/palette.rs:37`) is no longer read anywhere (its accessor `zone_color` was the last user and is gone); kept because `assets/palette.ron` names it. Drop it together with the palette.ron line if palette files may lose a field.
+- [ ] Probes in `crates/nd_procgen/examples/` named nowhere in docs or todo: `citygen_probe`, `geo_box_probe`, `lot_bays_probe`, `mixer_probe`, `plant_site_probe`, `r19_jams_city`, `r19_port_probe`, `w1_port_probe`, `w1_stall_probe` (38 examples in all, each built by `cargo test --workspace`). All still compile and work; delete the ones Harvey no longer wants. Sim probes (`r19_*`, `r21_*`, `w1_stall_probe`, ...) live here only for `citygen`; they could move to an `nd_tools` crate.
+- [ ] `memory_probe.rs:55,80` (`working_set`) and `r19_soak_probe.rs:26,57` (`process_memory_mb`) each read the process memory with their own Windows FFI; a shared example module would hold one copy.
+- [ ] `people.rs:285` (`person_mesh`) and `people_near.rs` (`look_of`) compute the same base colours (skin, favourites, worn main/accent, trim index) line for line; a shared helper would keep the far and near figures from drifting.
+- [ ] `examples/street_scene.rs:25` and `src/golden_tests.rs:375` hold the same test scene (golden says so); an example cannot share lib test code, so it stays copied.
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
