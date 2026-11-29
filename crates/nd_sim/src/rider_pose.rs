@@ -158,7 +158,88 @@ fn ride_pose(c: &Citizen, f: f32) -> Option<(SVec2, f32)> {
 /// Harvey's people on a footbridge 6 m up were picked (and ringed) by a box
 /// on the ground under the bridge.
 pub fn drawn_height(w: &World, c: &Citizen, pos: SVec2) -> f32 {
-    w.walker_way_height(c, pos).unwrap_or_else(|| w.surface_height(pos)) + w.walker_level(c, pos)
+    let Activity::Traveling { path, idx, .. } = &c.activity else { return w.surface_height(pos) };
+    match path.get(*idx) {
+        Some(&to) => leg_height(w, c.mode, idx.checked_sub(1).map(|k| path[k]), to, pos, None).0,
+        None => w.surface_height(pos),
+    }
+}
+
+/// [r22-fix] Is the walk leg from `a` to `b` laid on the ground (a node at
+/// grade at one end, the other not along a raised way either), as
+/// `World::way_height_on_leg` reads it?
+fn leg_at_grade(w: &World, a: SVec2, b: SVec2) -> bool {
+    let (la, lb) = (w.walk.lifted_at_node(a), w.walk.lifted_at_node(b));
+    (la == Some(false) && lb != Some(true)) || (lb == Some(false) && la != Some(true))
+}
+
+/// [r22-fix] The height someone travelling in `mode` is drawn at at `pos`
+/// on the leg of their path from `from` (None on the first leg, which
+/// starts where they stood) to `to`: the way they are on, plus the climb
+/// up a footbridge's stairs and deck (`drawn_height` for any leg). Also
+/// returns the way's height alone (before the climb), the `hint` for the
+/// next point along. Off any raised way they stand on the ground: on a leg
+/// laid on the ground, the ground (or water) even under a bridge's deck
+/// (it was the topmost surface: the box, the click and the route ahead of
+/// a walker under a bridge went up onto the deck); elsewhere the surface
+/// nearest `hint` (the level they were at, as the renderer lifts them,
+/// `render::lift`), or with no hint the topmost.
+pub fn leg_height(w: &World, mode: TravelMode, from: Option<SVec2>, to: SVec2, pos: SVec2, hint: Option<f32>) -> (f32, f32) {
+    let a = from.unwrap_or(pos);
+    let way = w.mode_way_height_on_leg(mode, a, to, pos).unwrap_or_else(|| {
+        if from.is_some_and(|a| leg_at_grade(w, a, to)) {
+            w.surface_height_near(pos, w.ground_height(pos))
+        } else {
+            match hint {
+                Some(h) => w.surface_height_near(pos, h),
+                None => w.surface_height(pos),
+            }
+        }
+    });
+    let level = match from {
+        Some(a) if !w.walk.raised.is_empty() => w.walk.level_on_leg(a, to, pos).max(0.0),
+        _ => 0.0,
+    };
+    (way + level, way)
+}
+
+/// [r22-fix] Spacing of the points a route ahead is drawn through, metres:
+/// close enough that it follows a ramp, a flight of stairs or a bridge's
+/// hump as the figure will, not straight from node to node.
+pub const ROUTE_STEP: f32 = 2.0;
+
+/// [r22-fix] Harvey's flags 22-23 of 2026-11-28: the route a walker or
+/// rider still has to go, from where they are drawn (`here`) along the
+/// rest of their path, as points with the height they will be drawn at
+/// there (`leg_height`, the figure's own sum), every `ROUTE_STEP` metres.
+/// The line was drawn through the path's nodes only, each at a height
+/// worked out its own way (the deck, the ground), so it jumped on and off
+/// an elevated path the person walked level along. Empty when they are not
+/// travelling.
+pub fn route_ahead(w: &World, c: &Citizen, here: SVec2) -> Vec<(SVec2, f32)> {
+    let Activity::Traveling { path, idx, .. } = &c.activity else { return Vec::new() };
+    let idx = *idx;
+    if idx >= path.len() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut hint: Option<f32> = None;
+    let mut leg = |out: &mut Vec<(SVec2, f32)>, from: Option<SVec2>, start: SVec2, to: SVec2, first: bool| {
+        let len = start.distance(to);
+        let n = ((len / ROUTE_STEP).ceil() as usize).max(1);
+        for i in (if first { 0 } else { 1 })..=n {
+            let p = start.lerp(to, i as f32 / n as f32);
+            let (z, way) = leg_height(w, c.mode, from, to, p, hint);
+            hint = Some(way);
+            out.push((p, z));
+        }
+    };
+    let prev = idx.checked_sub(1).map(|k| path[k]);
+    leg(&mut out, prev, here, path[idx], true);
+    for k in idx + 1..path.len() {
+        leg(&mut out, Some(path[k - 1]), path[k - 1], path[k], false);
+    }
+    out
 }
 
 /// The angle `t` of the way from `a` to `b`, the short way round.

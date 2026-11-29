@@ -440,9 +440,35 @@ fn tower_rect(c: &Ctx, pod: &R, share: f32) -> R {
 
 /// The podium for a lot: the lot's own rectangle a metre in from the
 /// street, as deep as a tower wants.
+/// [r22-fix] Harvey's flag 2 of 2026-11-29: on a lot that narrows away
+/// from the street (a wedge on a curve, Habitat 19-E: 13 m at the front,
+/// 7 at the back) the full-depth rectangle, trimmed to the narrowest span,
+/// came out under `min` wide and the tower was drawn as a corner kiosk
+/// (63 of 864 buildings on the island city, 58 on the big city, all
+/// skyline towers). Shallower podiums are tried before giving up, then a
+/// slimmer one (5 m): a tower on a smaller podium, not a kiosk.
 fn podium_rect(c: &Ctx, min: f32) -> Option<R> {
+    let want = |depth: f32| podium_want(c, depth);
+    for m in [min, min.min(5.0)] {
+        for depth in [26.0, 18.0, 13.0, 9.0] {
+            // Only a rectangle wholly on the lot (`fit`'s last resort is
+            // the bounds of a shrunk outline, which can poke past a slanted
+            // edge; the tower kiosk never met it).
+            // A fallback podium is kept 0.6 m in from the lot's edge: the
+            // terrace planters and rails stand right at a podium's rim.
+            let first = depth == 26.0 && m == min;
+            if let Some(r) = fit(c, want(depth), m).map(|r| if first { r } else { r.inset(0.6) }).filter(|r| first || (r.w() >= m && r.d() >= m && poly_inside(c, &r.poly()))) {
+                return Some(r);
+            }
+        }
+    }
+    None
+}
+
+/// The lot's rectangle a metre in from the street, `depth` deep at most.
+fn podium_want(c: &Ctx, depth: f32) -> R {
     let area = R::of(&c.poly);
-    fit(c, R::new(area.u0 + 0.4, area.u1 - 0.4, area.v0 + 1.4, area.v0 + 1.4 + (area.d() - 1.8).min(26.0)), min)
+    R::new(area.u0 + 0.4, area.u1 - 0.4, area.v0 + 1.4, area.v0 + 1.4 + (area.d() - 1.8).min(depth))
 }
 
 /// A street corner kiosk with a vending machine, for a lot too small for
@@ -761,7 +787,9 @@ fn roof_pool(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y: f32) {
 /// a helipad on steel legs over the roof (its lights after dark).
 pub fn helipad_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, _e: &Extras) {
     let fh = c.fh().clamp(3.4, 3.8);
-    let Some(pod) = podium_rect(c, 7.0) else { return kiosk(g, c, rng) };
+    // [r22-fix] Its deck needs the full podium; on a lot too narrow for
+    // it, a glass residence tower on a smaller one (was a kiosk).
+    let Some(pod) = fit(c, podium_want(c, 26.0), 7.0) else { return luxe_tower(g, c, rng, _e) };
     let floors = (c.floors as i32).clamp(2, 80);
     let pf = podium_floors(floors);
     let ph = street_podium(g, c, rng, &pod, pf, fh + 0.4);

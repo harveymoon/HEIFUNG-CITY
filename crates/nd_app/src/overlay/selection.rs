@@ -43,12 +43,21 @@ pub struct RouteTopGizmos;
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct RouteThinGizmos;
 
+/// [r22-fix] A selected person's route ahead: one solid line, a little
+/// wider than the default pen (it was drawn twice, 0.4 m apart, to read
+/// as a band, and from the side the two read as two lines).
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct RouteGizmos;
+
 /// The extra pens a selection draws with besides the default gizmos.
 pub struct Pens<'a, 'w, 's> {
     pub top: &'a mut Gizmos<'w, 's, RouteTopGizmos>,
     pub thin: &'a mut Gizmos<'w, 's, RouteThinGizmos>,
+    pub route: &'a mut Gizmos<'w, 's, RouteGizmos>,
     /// Where each car has been (`overlay::trails`).
     pub trails: &'a super::trails::CarTrails,
+    /// [r22-fix] Where the selected person's figure has been drawn.
+    pub walked: &'a mut super::trails::WalkedTrail,
 }
 
 /// Dash length and gap of an on-top route line, metres.
@@ -199,6 +208,43 @@ fn walk_at(w: &World, from: Option<SVec2>, q: SVec2, y: f32) -> Vec3 {
         _ => ground,
     };
     Vec3::new(q.x, y + z, q.y)
+}
+
+/// [r22-fix] How high over the feet a person's route ahead and the way
+/// behind are drawn.
+const ROUTE_LIFT: f32 = 0.9;
+const TRAIL_LIFT: f32 = 0.5;
+
+/// [r22-fix] The way behind a person, ending at the figure: the sim's
+/// trail (`walk_at` heights) up to where the figure's own drawn path
+/// (`walked`, laid since the selection, at the heights it was drawn)
+/// begins, then that, then the figure at `here` (`feet_y`). The sim's last
+/// point is left out when it is `pos`, where they end this tick (ahead of
+/// the figure, drawn part way there).
+pub fn trail_points(w: &World, trail: &[SVec2], pos: SVec2, here: SVec2, feet_y: f32, walked: &[Vec3]) -> Vec<Vec3> {
+    let trail = match trail.split_last() {
+        Some((&last, rest)) if last == pos && here.distance(pos) > 0.05 => rest,
+        _ => trail,
+    };
+    let old_end = match walked.first() {
+        Some(w0) => {
+            let p0 = SVec2::new(w0.x, w0.z);
+            // The sim's points up to the one nearest where the drawn path
+            // starts (none when it starts more than a block from any).
+            match trail.iter().enumerate().min_by(|a, b| a.1.distance(p0).total_cmp(&b.1.distance(p0))) {
+                Some((k, q)) if q.distance(p0) < 30.0 => k,
+                _ => 0,
+            }
+        }
+        None => trail.len(),
+    };
+    let mut out: Vec<Vec3> = trail[..old_end].iter().enumerate().map(|(i, &q)| walk_at(w, i.checked_sub(1).map(|j| trail[j]), q, 0.0)).collect();
+    out.extend(walked.iter().copied());
+    let end = Vec3::new(here.x, feet_y, here.y);
+    if out.last().is_none_or(|p| p.distance(end) > 0.05) {
+        out.push(end);
+    }
+    out
 }
 
 /// The same blend as the renderer, so the ring sits under the figure.
@@ -419,30 +465,45 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
     // [r18-motion] In its place abreast.
     let here = if c.mode == nd_sim::citizens::TravelMode::Bike && c.activity.is_traveling() && !w.wheeling_bike(c) { here + crate::rider_pose::lane_offset(w, id, heading) } else { here };
     let feet = Vec3::new(here.x, crate::rider_pose::drawn_height(w, c, here), here.y);
+    // [r22-fix] Where the figure is drawn now, for the way behind.
+    let outdoors = c.inside.is_none() && !matches!(c.activity, Activity::AtHome | Activity::Working | Activity::Visiting(_) | Activity::Arriving | Activity::Abroad { .. });
+    if outdoors {
+        pens.walked.lay(id, feet);
+    }
     // [pt-walk] The way so far, fading out towards its tail, with an "o"
     // at every stop along it (the trip under way began at the last one).
+    // [r22-fix] Thin, dim and below the route ahead, so it reads as the
+    // way behind; it ends at the figure (the sim's last point is where
+    // they end the tick, up to a tick's walk ahead of the figure, so the
+    // trail stuck out in front of them), and where the figure has been
+    // drawn since the selection it follows those heights (the sim's points
+    // are not walk nodes: on a footbridge they were drawn on the ground).
     if !c.trail.is_empty() {
         let n = c.trail.len();
-        let mut pts: Vec<(Vec3, Color)> = c.trail.iter().enumerate().map(|(i, &q)| (walk_at(w, i.checked_sub(1).map(|j| c.trail[j]), q, 0.7), trail_colour(i as f32 / n as f32))).collect();
-        pts.push((Vec3::new(here.x, feet.y + 0.7, here.y), trail_colour(1.0)));
+        let pts = trail_points(w, &c.trail, c.pos, here, feet.y, pens.walked.pts_of(id));
+        let m = pts.len();
+        let pts: Vec<(Vec3, Color)> = pts.into_iter().enumerate().map(|(i, p)| (p + Vec3::Y * TRAIL_LIFT, trail_colour(i as f32 / m.max(1) as f32))).collect();
         if pts.len() >= 2 {
-            gizmos.linestrip_gradient(pts);
+            pens.thin.linestrip_gradient(pts);
         }
         for (i, p) in c.trail_stops.on_trail(n) {
             stop_mark(gizmos, w, p, trail_fade(i as f32 / n as f32));
         }
     }
     let mut destination = c.transit.map(|t| t.target);
+    // [r22-fix] Whether a route ahead is drawn (then no straight line to the goal).
+    let mut route_drawn = false;
     match &c.activity {
-        Activity::Traveling { to, path, idx, .. } => {
+        Activity::Traveling { to, .. } => {
             destination = to.or(destination);
-            let mut pts = vec![Vec3::new(here.x, feet.y + 1.0, here.y)];
-            pts.extend(path.iter().enumerate().skip(*idx).map(|(k, &q)| walk_at(w, k.checked_sub(1).map(|j| path[j]), q, 1.0)));
+            // [r22-fix] One line, from the figure along the rest of the
+            // path at the heights the figure will be drawn at (flags 22-23).
+            let pts: Vec<Vec3> = nd_sim::rider_pose::route_ahead(w, c, here).into_iter().map(|(q, z)| Vec3::new(q.x, z + ROUTE_LIFT, q.y)).collect();
             if pts.len() >= 2 {
-                gizmos.linestrip(pts.iter().map(|p| *p + Vec3::Y * 0.4), ROUTE);
                 // [pt-walk] Dashed over whatever it passes behind.
                 dashed_on_top(pens.top, &pts, ROUTE_TOP);
-                gizmos.linestrip(pts, ROUTE);
+                pens.route.linestrip(pts, ROUTE);
+                route_drawn = true;
             }
             person_box(gizmos, feet, GOLD);
         }
@@ -570,11 +631,14 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
     if c.activity.is_traveling() || matches!(c.activity, Activity::Driving { .. } | Activity::Passenger { .. } | Activity::Riding { .. } | Activity::Waiting { .. }) {
         route_ends(gizmos, w, origin, end);
     }
+    let route_drawn = route_drawn || matches!(c.activity, Activity::Driving { .. } | Activity::Riding { .. } | Activity::OnMetro { .. } | Activity::OnTrain { .. } | Activity::Passenger { seated: true, .. });
     if let Some(b) = destination {
         lot_outline(gizmos, w, b, 1.2, DEST);
         // A thin line from where they are to where they are going,
         // so the goal reads even when the route turns away from it.
-        if let Some(goal) = w.buildings.get(b).and_then(|b| w.lots.get(b.lot)).map(|l| l.center) {
+        // [r22-fix] Only with no route drawn: beside one it was a second
+        // line out of the figure (flag 23).
+        if let Some(goal) = w.buildings.get(b).and_then(|b| w.lots.get(b.lot)).map(|l| l.center).filter(|_| !route_drawn) {
             let faint = Color::linear_rgb(1.2, 0.4, 1.3);
             gizmos.line(at(here, 3.0), at(goal, 3.0), faint);
         }

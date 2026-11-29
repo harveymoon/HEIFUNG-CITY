@@ -249,3 +249,28 @@ fn skyline_luxe_pads_bridges_and_pools() {
     assert!(pool >= 8, "a pool lit after dark on the roof: {pool} vertices");
 }
 
+
+/// [r22-fix] Harvey's flag 2 of 2026-11-29: a tower on a lot narrowing
+/// from 13 m at the street to 7 m at the back (Habitat 19-E's wedge on a
+/// curve) was drawn as a corner kiosk; now a podium and its tower stand on
+/// most of the lot, as tall as the sim's floors.
+#[test]
+fn a_tower_on_a_wedge_lot_is_not_a_kiosk() {
+    use super::sweep_tests::lot_of;
+    let rules = BuildingRules::default();
+    let pal = Palette::default();
+    let lot = lot_of(&[Vec2::new(-6.5, 0.0), Vec2::new(6.5, 0.0), Vec2::new(4.0, 27.0), Vec2::new(-3.0, 27.0)], 0.37, Vec2::new(310.0, -170.0));
+    for style in [Style::LuxeTower, Style::PoolTower, Style::TwinTowers, Style::HelipadTower] {
+        let g = generate_styled_extras(&lot, LandUse::Residential, 3, Tier::Mid, 1.0, 1052, style, &rules, &pal, &luxe(false));
+        let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+        for m in &g.parts {
+            for p in &m.positions {
+                lo = lo.min(Vec2::new(p[0], p[2]));
+                hi = hi.max(Vec2::new(p[0], p[2]));
+            }
+        }
+        let bbox = (hi - lo).x * (hi - lo).y;
+        assert!(bbox > lot.area() * 0.4, "{style:?}: drawn over {bbox:.0} m2 of a {:.0} m2 lot", lot.area());
+        assert!(mass_top(&g) > 8.0, "{style:?}: {:.1} m tall for 3 floors", mass_top(&g));
+    }
+}
