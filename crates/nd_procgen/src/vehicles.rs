@@ -131,12 +131,6 @@ fn livery_code(l: Livery) -> u64 {
     }
 }
 
-/// [megacorp] A brand colour, linear.
-fn brand_rgb(c: u8) -> [f32; 3] {
-    let b = nd_sim::corp::Brand { colour: c, ..Default::default() };
-    b.rgb_f32()
-}
-
 /// [megacorp] The corp's mark (shape and monogram packed in `mark`, see
 /// `World::corp_livery`) lit on both sides of the body, read the right way
 /// round from each side, on a dark panel. [r17-logos] The same vector mark
@@ -180,7 +174,7 @@ pub fn livery_colors(l: Livery, paint: u8, pal: &Palette) -> Option<([f32; 3], [
         // [megacorp] A dark body tinted with the brand, the brand as accent
         // and lit sign.
         Livery::Corp(c, _) => {
-            let k = brand_rgb(c);
+            let k = crate::logo::brand_rgb(c);
             (mix(k, [0.05, 0.05, 0.06], 0.6), k, mul(k, 2.4))
         }
         // [companies] A local company's colour on the whole body, the trade

@@ -113,7 +113,8 @@ pub struct Mark {
     pub shape: LogoShape,
 }
 
-fn brand_rgb(i: u8) -> [f32; 3] {
+/// [megacorp] Brand colour `i`, linear (marks and corp liveries).
+pub(crate) fn brand_rgb(i: u8) -> [f32; 3] {
     Brand { colour: i, ..Default::default() }.rgb_f32()
 }
 
