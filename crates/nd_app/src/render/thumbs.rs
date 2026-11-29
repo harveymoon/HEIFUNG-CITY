@@ -25,11 +25,12 @@ use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use bevy_egui::{egui, EguiTextureHandle, EguiUserTextures};
 use nd_procgen::{generate_building, Extras, Geometry};
-use nd_sim::roads::{NodeId, SegmentId};
-use nd_sim::{LandUse, Lot, Placeable, ServiceKind, Tier, Vec2 as SVec2};
+use nd_sim::roads::SegmentId;
+use nd_sim::{LandUse, Placeable, ServiceKind, Tier, Vec2 as SVec2};
 
 use super::{to_mesh, Materials};
 use crate::assets::GameAssets;
+use crate::viewer::catalogue::lot;
 use crate::sim::Sim;
 
 /// The render layer the thumbnail sets live on: no other camera sees it,
@@ -86,33 +87,6 @@ pub struct ThumbsPlugin;
 impl Plugin for ThumbsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Thumbs>().init_resource::<SaveShots>().add_systems(Update, (make_thumbs, save_shots));
-    }
-}
-
-/// A rectangular lot of `w` by `d` metres centred on the origin, fronting
-/// a street along its south edge.
-fn lot(w: f32, d: f32, land_use: LandUse) -> Lot {
-    let (hw, hd) = (w * 0.5, d * 0.5);
-    let c = [SVec2::new(-hw, -hd), SVec2::new(hw, -hd), SVec2::new(hw, hd), SVec2::new(-hw, hd)];
-    Lot {
-        zone: Default::default(),
-        land_use,
-        polygon: c.to_vec(),
-        corners: c,
-        front_edge: [c[0], c[1]],
-        center: SVec2::ZERO,
-        front_dir: SVec2::new(0.0, -1.0),
-        front_segment: SegmentId(0),
-        front_t: 0.5,
-        access_node: NodeId(0),
-        building: None,
-        landlocked: false,
-        footfall_today: 0,
-        footfall_hour: 0,
-        car_segment: Some(SegmentId(0)),
-        car_point: SVec2::new(0.0, -hd - 3.0),
-        park: None,
-        shore: Default::default(),
     }
 }
 
@@ -203,7 +177,7 @@ fn building(p: Placeable, rules: &nd_procgen::BuildingRules, palette: &nd_procge
 }
 
 /// Bounds of a geometry's vertices.
-fn bounds(g: &Geometry) -> Option<(Vec3, Vec3)> {
+pub(super) fn bounds(g: &Geometry) -> Option<(Vec3, Vec3)> {
     let mut lo = Vec3::splat(f32::MAX);
     let mut hi = Vec3::splat(f32::MIN);
     for (_, m) in g.iter() {

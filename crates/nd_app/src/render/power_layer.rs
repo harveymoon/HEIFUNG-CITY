@@ -19,7 +19,7 @@ use bevy_egui::{egui, EguiContexts};
 use nd_sim::world::power_map::{PowerMap, Supply};
 use nd_sim::{GridAsset, World};
 
-use super::Overlays;
+use super::{layers::lot_ring, Overlays};
 use crate::sim::{Sim, SimSet};
 
 pub(super) struct PowerLayerPlugin;
@@ -58,17 +58,6 @@ static LAST: std::sync::Mutex<Option<std::sync::Arc<PowerMap>>> = std::sync::Mut
 /// The power map as last measured by the layer; `None` until it has been on.
 pub fn power_summary() -> Option<std::sync::Arc<PowerMap>> {
     LAST.lock().ok().and_then(|g| g.clone())
-}
-
-fn lot_ring(w: &World, l: &nd_sim::Lot, inset: f32, lift: f32) -> Vec<Vec3> {
-    l.polygon
-        .iter()
-        .chain(l.polygon.first())
-        .map(|p| {
-            let q = *p + (l.center - *p).normalize_or_zero() * inset;
-            Vec3::new(q.x, w.surface_height(q) + lift, q.y)
-        })
-        .collect()
 }
 
 /// A lot as the layer draws it: what its buildings ask for and get.

@@ -42,7 +42,7 @@ use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use nd_sim::weather::{Fog, Spell, Weather};
 
-use super::look::Quality;
+use super::look::{off, Quality};
 use super::{sky, smoothstep, Lighting, RenderStats};
 use crate::sim::Sim;
 
@@ -258,13 +258,6 @@ pub fn apply_fog(fog: &mut DistanceFog, start: f32, end: f32, sky: &CloudSky) ->
         changed = true;
     }
     changed
-}
-
-/// Effects off for profiling (`ND_LOOK_OFF=clouds,mist`).
-fn off(name: &str) -> bool {
-    use std::sync::OnceLock;
-    static OFF: OnceLock<Vec<String>> = OnceLock::new();
-    OFF.get_or_init(|| std::env::var("ND_LOOK_OFF").unwrap_or_default().split(',').map(|s| s.trim().to_ascii_lowercase()).collect()).iter().any(|s| s == name)
 }
 
 // ── the shaders ─────────────────────────────────────────────────────────────

@@ -32,7 +32,7 @@ use bevy_egui::{egui, EguiContexts};
 use nd_procgen::overlay::{heat_color, traffic_color};
 use nd_sim::{Activity, Vec2 as SVec2, World};
 
-use super::{focus::FocusKeep, Overlays};
+use super::{focus::FocusKeep, layers::lot_ring, Overlays};
 use crate::sim::{Sim, SimSet};
 
 pub(super) struct PtLayersPlugin;
@@ -499,18 +499,6 @@ static PARK_ACCESS: std::sync::Mutex<Option<nd_sim::world::connectivity::ParkAcc
 /// until the layer has been on.
 pub fn park_access_summary() -> Option<nd_sim::world::connectivity::ParkAccessSummary> {
     PARK_ACCESS.lock().ok().and_then(|g| *g)
-}
-
-/// [park-access] A lot's outline pulled in by `inset` metres, at height `lift`.
-fn lot_ring(w: &World, l: &nd_sim::Lot, inset: f32, lift: f32) -> Vec<Vec3> {
-    l.polygon
-        .iter()
-        .chain(l.polygon.first())
-        .map(|p| {
-            let q = *p + (l.center - *p).normalize_or_zero() * inset;
-            Vec3::new(q.x, w.surface_height(q) + lift, q.y)
-        })
-        .collect()
 }
 
 /// The Park access layer: every built lot outlined in its walk-to-park

@@ -518,3 +518,17 @@ pub(super) fn layer_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res
         }
     }
 }
+
+/// A lot's outline, closed, pulled in by `inset` metres towards its centre,
+/// at `lift` above the surface (the hunger, power and park-access layers).
+pub(super) fn lot_ring(w: &World, l: &nd_sim::Lot, inset: f32, lift: f32) -> Vec<Vec3> {
+    l.polygon
+        .iter()
+        .chain(l.polygon.first())
+        .map(|p| {
+            let q = *p + (l.center - *p).normalize_or_zero() * inset;
+            Vec3::new(q.x, w.surface_height(q) + lift, q.y)
+        })
+        .collect()
+}
+

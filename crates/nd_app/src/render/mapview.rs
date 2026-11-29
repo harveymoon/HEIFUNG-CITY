@@ -24,7 +24,7 @@ use nd_sim::{LandUse, Vec2 as SVec2, World};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use super::{despawn_all, to_mesh, Overlays, WaterTag};
+use super::{despawn_all, rgba, to_mesh, Overlays, WaterTag};
 use crate::sim::{Sim, SimSet};
 
 pub(super) struct MapViewPlugin;
@@ -83,10 +83,6 @@ fn road_style(s: &nd_sim::Segment) -> ([f32; 3], [f32; 3], f32) {
             }
         }
     }
-}
-
-fn rgba(c: [f32; 3]) -> [f32; 4] {
-    [c[0], c[1], c[2], 1.0]
 }
 
 /// Set a road piece on the road's height (on top of the ground over a

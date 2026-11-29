@@ -16,7 +16,7 @@ use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use nd_procgen::MeshData;
 
-use super::Lighting;
+use super::{smoothstep, Lighting};
 
 /// Radius of the dome: past anything drawn (the fog is solid at
 /// `landscape::SIGHT`, a few kilometres).
@@ -83,11 +83,6 @@ pub(super) fn sky_color(l: &SkyLook, d: Vec3) -> [f32; 3] {
         c[i] += l.sun_glare[i] * halo * low;
     }
     c
-}
-
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// The dome: a sphere seen from inside, denser near the horizon where the

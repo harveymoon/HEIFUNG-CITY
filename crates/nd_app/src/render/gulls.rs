@@ -10,6 +10,7 @@ use nd_sim::BuildingId;
 use std::collections::HashMap;
 
 use super::mesh_util::to_mesh;
+use super::wildlife::h01 as hash01;
 use crate::sim::Sim;
 
 /// Gulls over an empty-ish tip, and more at full.
@@ -28,11 +29,6 @@ pub(super) struct GullState {
     mat: Option<Handle<StandardMaterial>>,
     /// Each landfill's flock: its centre and top, how many, the entities.
     flocks: HashMap<BuildingId, (Vec3, f32, Vec<Entity>)>,
-}
-
-fn hash01(a: u64, b: u64) -> f32 {
-    use nd_sim::hash::{tenk01, K2, PHI};
-    tenk01(a.wrapping_mul(PHI) ^ b.wrapping_mul(K2))
 }
 
 /// How many gulls a tip this full draws.

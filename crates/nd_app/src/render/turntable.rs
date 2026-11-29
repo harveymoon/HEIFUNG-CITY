@@ -29,6 +29,7 @@ use bevy_egui::{egui, EguiTextureHandle, EguiUserTextures};
 use nd_procgen::Geometry;
 
 use super::lights::{self, WindowLights, WindowMaterial};
+use super::thumbs::bounds;
 use super::{to_mesh, Materials};
 
 /// The stage's render layer (the thumbnails use 7).
@@ -154,20 +155,6 @@ fn backdrop(night: bool) -> Color {
 
 fn lit_texel(share: f32) -> Image {
     Image::new(Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, TextureDimension::D2, vec![(share.clamp(0.0, 1.0) * 255.0) as u8], TextureFormat::R8Unorm, RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD)
-}
-
-/// Bounds of a geometry's vertices.
-fn bounds(g: &Geometry) -> Option<(Vec3, Vec3)> {
-    let mut lo = Vec3::splat(f32::MAX);
-    let mut hi = Vec3::splat(f32::MIN);
-    for (_, m) in g.iter() {
-        for p in &m.positions {
-            let v = Vec3::from_array(*p);
-            lo = lo.min(v);
-            hi = hi.max(v);
-        }
-    }
-    (lo.x <= hi.x).then_some((lo, hi))
 }
 
 /// Put the stage up or down, swap in a new building, keep the camera and
