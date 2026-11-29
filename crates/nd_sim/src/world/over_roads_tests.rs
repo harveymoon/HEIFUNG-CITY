@@ -7,29 +7,12 @@ use crate::ports::PortKind;
 use crate::power::PowerPlantKind;
 use crate::buildings::Tier;
 use crate::services::{Placeable, ServiceKind};
-
-fn square(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
-}
+use crate::world::test_util::{rect as square, river_spot};
 
 fn valley(seed: u64) -> World {
     let mut w = World::new(WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::RiverValley, seed), ..WorldConfig::default() });
     w.economy.treasury = 5_000_000.0;
     w
-}
-
-/// A point on the main river nearest the middle of the map, its flow, the
-/// unit vector from it towards the middle, and the river's width.
-fn river_spot(w: &World) -> (Vec2, Vec2, Vec2, f32) {
-    let r = &w.landscape.rivers[0];
-    let p = *r.points.iter().min_by(|a, b| a.y.abs().total_cmp(&b.y.abs())).unwrap();
-    let (seg, _, _) = r.nearest(p);
-    let flow = r.flow(seg);
-    let mut n = Vec2::new(-flow.y, flow.x);
-    if n.dot(-p) < 0.0 {
-        n = -n;
-    }
-    (p, flow, n, r.width)
 }
 
 fn network_size(w: &World) -> (usize, usize) {

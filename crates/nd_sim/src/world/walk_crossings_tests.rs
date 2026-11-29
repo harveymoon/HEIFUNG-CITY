@@ -9,30 +9,12 @@
 use super::*;
 use crate::citizens::TravelMode;
 use crate::junctions::{CrossingUpgrade, JunctionRule, SignalMode};
-use crate::mind::IdleMind;
 use crate::transit::{TransitLeg, TransitTrip, BUS_BIKE_RACK};
 use crate::walk::CrossingKind;
-
-fn run(w: &mut World, ticks: usize) {
-    let mut minds = IdleMind;
-    for _ in 0..ticks {
-        w.tick(&mut minds);
-    }
-}
+use crate::world::test_util::{finish_all, rect as square, run};
 
 fn flat() -> World {
     World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() })
-}
-
-fn square(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
-}
-
-fn finish_all(w: &mut World) {
-    let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
-    for id in ids {
-        w.finish_construction(id);
-    }
 }
 
 /// A busy avenue (two lanes each way) along y = 0 with homes built out on

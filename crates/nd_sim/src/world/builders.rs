@@ -13,7 +13,7 @@
 
 use super::market::TruckOrigin;
 use super::*;
-use crate::builders::{self as bld, BuildersDay};
+use crate::builders as bld;
 use crate::buildings::{SiteBuilder, SiteContract, SiteLoad};
 
 /// Colour index of the lorries the builders send (the trade livery is put
@@ -675,10 +675,5 @@ impl World {
         if kind == BusinessKind::Contractor {
             self.builders.today.busts += 1;
         }
-    }
-
-    /// Today's books so far.
-    pub fn builders_today(&self) -> &BuildersDay {
-        &self.builders.today
     }
 }

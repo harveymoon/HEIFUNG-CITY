@@ -20,7 +20,7 @@
 //! seed (`fresh_seed`, a counter): every pick is a hash.
 
 use super::*;
-use crate::estate::{lots_touch, merged_lot_within, Form, OwnerId, OwnerKind};
+use crate::estate::{lots_touch, merged_lot_within, Form, OwnerId};
 use crate::hash::hash01;
 use crate::megablock::*;
 
@@ -700,9 +700,4 @@ impl World {
         }
         Err(why)
     }
-}
-
-/// Owner kinds a mega-block is built by (the API's check).
-pub fn builds_megablocks(k: &OwnerKind) -> bool {
-    matches!(k, OwnerKind::MegaCorp { .. })
 }

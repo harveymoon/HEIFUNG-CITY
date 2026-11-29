@@ -5,20 +5,9 @@
 
 use super::*;
 use crate::containers::{self as cx, Event, Owner, Where};
-use crate::mind::IdleMind;
 use crate::rail::{TrainKind, TRUNK_Y};
 use super::containers::DepotKind;
-
-fn tick(w: &mut World, n: u32) {
-    let mut minds = IdleMind;
-    for _ in 0..n {
-        w.tick(&mut minds);
-    }
-}
-
-fn square(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
-}
+use crate::world::test_util::{rect as square, tick};
 
 /// A freight yard by the trunk line, a street along it, an office (the
 /// buyer) and industrial land across the street.

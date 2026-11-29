@@ -3,23 +3,12 @@
 
 use super::*;
 use crate::enforcement::*;
-use crate::mind::IdleMind;
 use crate::services::ServiceKind;
 use crate::vehicle::{CarEvent, CarPlace, ParkKind, ParkSpot, VehicleId};
 use super::cars::{SQUEEZE_REACH, SQUEEZE_SLOT};
 use super::cars::HUNT_GIVE_UP;
 use crate::Errand;
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
-}
-
-fn run(w: &mut World, ticks: usize) {
-    let mut minds = IdleMind;
-    for _ in 0..ticks {
-        w.tick(&mut minds);
-    }
-}
+use crate::world::test_util::{run, square};
 
 /// Shops west of a cross street, homes east, a long empty street south.
 fn town() -> World {
@@ -704,7 +693,7 @@ fn the_watchdog_clears_a_service_vehicle_standing_in_the_road() {
     let truck = w.traffic.spawn_car(CitizenId::default(), None, vec![lane], s, s + 2.0, 0);
     w.traffic.cars[truck].errand = Errand::Out;
     // Broken down for good: whatever it is told, it stays where it stands.
-    let mut held = |w: &mut World, n: u64| {
+    let held = |w: &mut World, n: u64| {
         for _ in 0..n {
             if w.traffic.cars.contains_key(truck) {
                 w.traffic.pull_in(truck, 1.0e9);

@@ -22,14 +22,6 @@ const EAT_MINUTES: u64 = 8;
 /// Driving speed assumed when timing the drive out (m/s).
 const PLAN_SPEED: f32 = 6.0;
 
-fn key(b: BuildingId) -> u64 {
-    slotmap::Key::data(&b).as_ffi()
-}
-
-fn tkey(t: TruckId) -> u64 {
-    slotmap::Key::data(&t).as_ffi()
-}
-
 impl World {
     // ── the crowds ─────────────────────────────────────────────────────────
 
@@ -114,7 +106,7 @@ impl World {
                 let e = night.entry(c).or_insert((0.0, 0, id, 0.0));
                 e.0 += w;
                 e.1 += 1;
-                if w > e.3 || (w == e.3 && key(id) < key(e.2)) {
+                if w > e.3 || (w == e.3 && key64(id) < key64(e.2)) {
                     e.2 = id;
                     e.3 = w;
                 }
@@ -123,7 +115,7 @@ impl World {
                 let c = ((p.x / OFFICE_CELL).floor() as i32, (p.y / OFFICE_CELL).floor() as i32);
                 let e = office.entry(c).or_insert((0, id, 0));
                 e.0 += b.jobs as u32;
-                if b.jobs > e.2 || (b.jobs == e.2 && key(id) < key(e.1)) {
+                if b.jobs > e.2 || (b.jobs == e.2 && key64(id) < key64(e.1)) {
                     e.1 = id;
                     e.2 = b.jobs;
                 }
@@ -180,7 +172,7 @@ impl World {
             let mut busy: Vec<(u8, u8)> = keep.iter().map(|s| (s.from, s.to)).collect();
             busy.extend(self.crew_busy_hours(t.household));
             let room = MAX_STINTS.saturating_sub(keep.len());
-            let picks = if room == 0 { Vec::new() } else { pick_stints(t.kind, base, from, &spots, &taken, &temp_at, wet, tkey(id) ^ day.wrapping_mul(0x9E37), &busy, room) };
+            let picks = if room == 0 { Vec::new() } else { pick_stints(t.kind, base, from, &spots, &taken, &temp_at, wet, key64(id) ^ day.wrapping_mul(0x9E37), &busy, room) };
             let mut plan = keep;
             for (i, a, b, _) in picks {
                 *taken.entry(i).or_default() += 1;
@@ -569,7 +561,7 @@ impl World {
                     (s >= 0.5).then(|| (self.lots.get(b.lot).map_or(f32::MAX, |l| l.center.distance(at)), bid, s))
                 })
                 .collect();
-            sellers.sort_by(|a, b| a.0.total_cmp(&b.0).then(key(a.1).cmp(&key(b.1))));
+            sellers.sort_by(|a, b| a.0.total_cmp(&b.0).then(key64(a.1).cmp(&key64(b.1))));
             for (_, bid, s) in sellers.into_iter().take(6) {
                 if need <= 0.01 {
                     break;
@@ -793,7 +785,7 @@ impl World {
             .filter(|(id, t, _)| t.stock >= 1.0 && self.food_trucks.queue_len(*id) < QUEUE_MAX)
             .map(|(id, _, p)| (id, p, p.pos.distance(here)))
             .filter(|x| x.2 <= reach)
-            .min_by(|a, b| a.2.total_cmp(&b.2).then(tkey(a.0).cmp(&tkey(b.0))))
+            .min_by(|a, b| a.2.total_cmp(&b.2).then(key64(a.0).cmp(&key64(b.0))))
     }
 
     /// Would `id` stop for a bite from a truck near them now? People out
@@ -847,7 +839,7 @@ impl World {
             want *= 0.5;
         }
         want *= 1.0 - 0.5 * (d / reach.max(1.0));
-        if crate::hash::hash01(c.seed ^ tkey(tid), tick, 0xB17E) >= want {
+        if crate::hash::hash01(c.seed ^ key64(tid), tick, 0xB17E) >= want {
             return false;
         }
         let purse = self.purse_of(id);
@@ -963,7 +955,7 @@ impl World {
                 c.heading = d.y.atan2(d.x);
                 c.prev_heading = c.heading;
             }
-            if crate::hash::hash01(seed, tkey(tid), 0x4E) < 0.3 {
+            if crate::hash::hash01(seed, key64(tid), 0x4E) < 0.3 {
                 c.remember(tick, memory);
             }
         }

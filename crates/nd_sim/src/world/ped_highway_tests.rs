@@ -9,20 +9,7 @@ use crate::citizens::TripMode;
 use crate::mind::IdleMind;
 use crate::taxi::{self, CabJob, CabPlace, TaxiRequest};
 use crate::walk::NO_CROSSING;
-
-fn run(w: &mut World, ticks: usize) {
-    let mut minds = IdleMind;
-    for _ in 0..ticks {
-        w.tick(&mut minds);
-    }
-}
-
-fn finish_all(w: &mut World) {
-    let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
-    for id in ids {
-        w.finish_construction(id);
-    }
-}
+use crate::world::test_util::{finish_all, run};
 
 /// An eastbound highway along y = 0, a two-way street along y = -160, an
 /// off-ramp from the highway down to the street and an on-ramp back up, a

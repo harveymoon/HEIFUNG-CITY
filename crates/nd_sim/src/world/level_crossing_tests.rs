@@ -4,16 +4,9 @@
 
 use super::*;
 use crate::level_crossing::{CrossingGuard, CrossingPhase, LevelCrossings};
-use crate::mind::IdleMind;
 use crate::rail::{Train, TrainKind, TRUNK_Y};
 use crate::traffic::{CarId, LaneKind, Wait};
-
-fn tick(w: &mut World, n: u32) {
-    let mut minds = IdleMind;
-    for _ in 0..n {
-        w.tick(&mut minds);
-    }
-}
+use crate::world::test_util::tick;
 
 /// A plain town with a street of `fwd`+`bwd` lanes over the trunk line at
 /// x = 0, and the crossing it makes.

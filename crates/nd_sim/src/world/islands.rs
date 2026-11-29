@@ -158,7 +158,7 @@ impl World {
     }
 
     /// Minutes a ferry takes over `metres`, with its time alongside.
-    fn sail_minutes(&self, metres: f32) -> f32 {
+    pub(in crate::world) fn sail_minutes(&self, metres: f32) -> f32 {
         metres / self.config.metres_per_tick(ports::FERRY_SPEED).max(0.01) + ports::FERRY_DWELL as f32 * 0.5
     }
 

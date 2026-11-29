@@ -60,10 +60,6 @@ const OUTING_TTL: u64 = 150;
 /// Walking together lasts at most this.
 const WALK_TOGETHER: u64 = 150;
 
-fn key64<K: slotmap::Key>(k: K) -> u64 {
-    k.data().as_ffi()
-}
-
 fn cell(p: Vec2, size: f32) -> u64 {
     let x = (p.x / size).floor() as i32 as u32 as u64;
     let y = (p.y / size).floor() as i32 as u32 as u64;

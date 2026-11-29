@@ -49,12 +49,6 @@ impl World {
         }
     }
 
-    /// The sub-zone choice over a point, as a key ("auto" when none), for
-    /// the Zone tool's read-out.
-    pub fn commercial_choice_at(&self, p: Vec2) -> Option<String> {
-        self.commercial_bias_at(p).map(|s| s.map_or("auto", |s| s.key()).to_string())
-    }
-
     /// What a standing commercial building is, by its land and business.
     pub fn commercial_sub_of_building(&self, bid: BuildingId) -> Option<CommercialSub> {
         let b = self.buildings.get(bid)?;

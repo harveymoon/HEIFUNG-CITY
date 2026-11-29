@@ -8,22 +8,12 @@ use crate::industry::IndustryKind;
 use crate::mind::IdleMind;
 use crate::services::ServiceKind;
 use crate::tourism::{Arrival, AttractionKind};
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
-}
+use crate::world::test_util::{finish_all, square};
 
 fn town() -> World {
     let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), dead_ends_lead_elsewhere: true, ..WorldConfig::default() });
     w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
     w
-}
-
-fn finish_all(w: &mut World) {
-    let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
-    for id in ids {
-        w.finish_construction(id);
-    }
 }
 
 fn vacant(w: &World, lu: LandUse) -> Vec<LotId> {

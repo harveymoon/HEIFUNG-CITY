@@ -306,10 +306,6 @@ impl World {
 pub const CAR_DEALER_REACH: f32 = 4000.0;
 pub const BIKE_SHOP_REACH: f32 = 2500.0;
 
-pub(super) fn id_hash(id: CitizenId) -> u64 {
-    slotmap::Key::data(&id).as_ffi()
-}
-
 /// How a citizen names a vehicle, for their memories.
 pub(super) fn model_label(m: &VehicleModel) -> String {
     let old = if m.class == crate::vehicle::VehicleClass::Cheap { "beat-up " } else { "" };

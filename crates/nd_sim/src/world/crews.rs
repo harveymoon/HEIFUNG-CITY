@@ -139,13 +139,6 @@ impl World {
         self.economy.crews.drivers.values().copied().collect()
     }
 
-    /// A driver on shift at `firm` and free: one holding a driver's role
-    /// where the place has driver posts, else anyone on shift (the baker
-    /// takes the van).
-    pub fn pick_driver(&self, firm: BuildingId) -> DriverPick {
-        self.pick_driver_with(firm, &self.driving_set(), false).0
-    }
-
     /// A driver for `firm`, and whether it is a colleague covering (only
     /// when `cover`: anyone on shift will do once no driver is).
     fn pick_driver_with(&self, firm: BuildingId, driving: &BTreeSet<CitizenId>, cover: bool) -> (DriverPick, bool) {

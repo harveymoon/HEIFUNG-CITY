@@ -145,10 +145,6 @@ fn kind_of(w: &World, id: u32) -> IncidentKind {
     w.services.incident(id).map_or(IncidentKind::Crime, |i| i.kind)
 }
 
-fn bkey(b: BuildingId) -> u64 {
-    slotmap::Key::data(&b).as_ffi()
-}
-
 impl World {
     // ── the boats at their stations ────────────────────────────────────────
 
@@ -162,10 +158,10 @@ impl World {
                 continue;
             }
             let live = b.operating() && !b.is_derelict();
-            k = crate::hash::mix2(k, bkey(id) ^ (s.tier.index() as u64) << 58 ^ (live as u64) << 57 ^ slotmap::Key::data(&b.lot).as_ffi() << 1);
+            k = crate::hash::mix2(k, key64(id) ^ (s.tier.index() as u64) << 58 ^ (live as u64) << 57 ^ slotmap::Key::data(&b.lot).as_ffi() << 1);
         }
         for p in self.ports.ports.values() {
-            let b = p.building.map_or(0, bkey);
+            let b = p.building.map_or(0, key64);
             k = crate::hash::mix2(k, b ^ (p.kind as u64) << 56 ^ (p.works() as u64) << 55 ^ (p.pier[1].x.to_bits() as u64) << 20 ^ p.pier[1].y.to_bits() as u64);
         }
         k
@@ -306,7 +302,7 @@ impl World {
                 continue;
             }
             let Some((b, jetty, port)) = self.station_berth(station, kind) else { continue };
-            let seed = crate::hash::mix2(bkey(station), 0xEB0A7);
+            let seed = crate::hash::mix2(key64(station), 0xEB0A7);
             self.boats.boats.insert(Boat {
                 kind,
                 name: format!("{} 1", kind.call_sign()),
@@ -592,7 +588,7 @@ impl World {
     }
 
     /// The water between `a` and `b` is clear the whole way (every 4 m).
-    fn clear_water(&self, a: Vec2, b: Vec2) -> bool {
+    pub(in crate::world) fn clear_water(&self, a: Vec2, b: Vec2) -> bool {
         let n = (a.distance(b) / 4.0).ceil().max(1.0) as usize;
         (0..=n).all(|i| self.landscape.is_water(a.lerp(b, i as f32 / n as f32)))
     }

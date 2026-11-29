@@ -6,24 +6,7 @@ use crate::food_trucks::*;
 use crate::mind::IdleMind;
 use crate::vehicle::Errand;
 use std::collections::BTreeMap;
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
-}
-
-fn run(w: &mut World, ticks: usize) {
-    let mut minds = IdleMind;
-    for _ in 0..ticks {
-        w.tick(&mut minds);
-    }
-}
-
-fn finish_all(w: &mut World) {
-    let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
-    for id in ids {
-        w.finish_construction(id);
-    }
-}
+use crate::world::test_util::{finish_all, run, square};
 
 fn spot(kind: SpotKind, x: f32, crowd: f32, from: u8, to: u8) -> CrowdSpot {
     CrowdSpot { kind, at: Vec2::new(x, 0.0), name: format!("{kind:?} at {x}"), crowd, from, to, building: None }

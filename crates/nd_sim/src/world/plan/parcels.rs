@@ -668,16 +668,6 @@ impl World {
         self.landscape.lot_ground_detail(&p.polygon, p.center)
     }
 
-    /// [fix/roads-tools] Could backland parcel `i` be folded into a lot of
-    /// `lu` in front of it (a neighbouring parcel with a frontage for it)?
-    pub fn backland_has_a_front(&self, i: usize, lu: LandUse) -> bool {
-        let p = &self.parcels.parcels[i];
-        let (lo, hi) = crate::geom::bounds(&p.polygon);
-        let reach = (hi - lo).length() * 0.5 + 4.0;
-        let near: Vec<&[Vec2]> = self.parcels.in_circle(p.center, reach).into_iter().filter(|&j| j != i && self.parcels.parcels[j].path_frontage).map(|j| self.parcels.parcels[j].polygon.as_slice()).collect();
-        crate::zoning::backland_joins_any(&p.polygon, near, lu, &self.roads)
-    }
-
     /// [island-lots] Why there is no parcel at `p` for the Zone tool to
     /// paint, in plain words; None where there is one, or on a street or
     /// path itself (the pointer is only between parcels).

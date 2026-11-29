@@ -5,10 +5,7 @@ use super::*;
 use crate::land_value::LandValue;
 use crate::landscape::{LandscapeParams, LandscapePreset};
 use crate::mind::IdleMind;
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
-}
+use crate::world::test_util::square;
 
 fn flat() -> World {
     World::new(WorldConfig { landscape: LandscapeParams::flat(), ..WorldConfig::test_town() })

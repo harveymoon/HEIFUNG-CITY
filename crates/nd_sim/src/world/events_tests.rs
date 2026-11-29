@@ -9,10 +9,7 @@ use crate::road_wear;
 use crate::services::ServiceKind;
 use crate::street_events::{EventKind, RaceStage};
 use crate::vehicle::{BodyType, VehicleClass, VehicleModel};
-
-fn square(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
-}
+use crate::world::test_util::rect as square;
 
 /// Two avenues joined by cross streets: empty civic land between them
 /// (where races meet and finish), homes to the south, and with

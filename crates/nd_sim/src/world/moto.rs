@@ -20,10 +20,6 @@ use crate::traffic::{DriverProfile, GangPhase, GangRole, LaneId, LaneKind};
 use crate::vehicle::{BodyType, Livery, VehicleClass, VehicleModel};
 use rand::Rng;
 
-fn key_of<K: slotmap::Key>(k: K) -> u64 {
-    k.data().as_ffi()
-}
-
 /// How a pack rider rides: fast and close, overtaking anything slower; the
 /// leader through every light, the others through a late red now and then.
 /// `h` (`0..1`) spreads the riders a little.
@@ -175,10 +171,10 @@ impl World {
             let Some((vid, _)) = self.car_ready(cid, here) else { continue };
             let Some(car) = self.drive_from_spot(vid, meet_seg, meet, cid, crate::vehicle::Errand::Trip) else { continue };
             self.leave_building(cid);
-            let phase = hash01(key_of(car), 0x070_7AFE, 1);
+            let phase = hash01(key64(car), 0x070_7AFE, 1);
             let tc = &mut self.traffic.cars[car];
             tc.drive.gang = Some(GangRole { takeover: id, phase: GangPhase::Joining, race: false, pack: true });
-            tc.drive.profile = moto_profile(phase, false, hash01(key_of(car), 0x070_7AFE, 2));
+            tc.drive.profile = moto_profile(phase, false, hash01(key64(car), 0x070_7AFE, 2));
             let (pos, model) = (tc.pos, tc.model);
             let c = &mut self.citizens[cid];
             c.asleep = false;
@@ -280,11 +276,11 @@ impl World {
             let car = self.traffic.spawn_car(CitizenId::default(), None, route, s0, s1, 0);
             let body = if rng.random_bool(0.4) { BodyType::AkiraBike } else { BodyType::Motorcycle };
             let leader = k == 0;
-            let phase = hash01(key_of(car), 0x070_7AFE, 1);
+            let phase = hash01(key64(car), 0x070_7AFE, 1);
             let tc = &mut self.traffic.cars[car];
             tc.model = VehicleModel { class: VehicleClass::Expensive, body, wear: 1, tuned: false, livery: Livery::None, paint: rng.random_range(0..crate::vehicle::PAINTS), boxed: 0, ..Default::default() };
             tc.drive.gang = Some(GangRole { takeover: p.id, phase: GangPhase::Leaving, race: false, pack: true });
-            tc.drive.profile = moto_profile(phase, leader, hash01(key_of(car), 0x070_7AFE, 2));
+            tc.drive.profile = moto_profile(phase, leader, hash01(key64(car), 0x070_7AFE, 2));
             p.riders.push(Rider { car, citizen: None, riding: true, last_run: None, lane: None });
             p.outsiders += 1;
         }
@@ -306,7 +302,7 @@ impl World {
             g.phase = GangPhase::Leaving;
         }
         let leader = p.outsiders == 0 && p.riders.first().is_some_and(|r| r.car == car);
-        tc.drive.profile = moto_profile(tc.drive.profile.phase, leader, hash01(key_of(car), 0x070_7AFE, 2));
+        tc.drive.profile = moto_profile(tc.drive.profile.phase, leader, hash01(key64(car), 0x070_7AFE, 2));
         let c = &mut self.citizens[cid];
         if let Activity::Driving { purpose, .. } = &mut c.activity {
             *purpose = Purpose::Home;
@@ -359,7 +355,7 @@ impl World {
         for r in p.riders.iter_mut() {
             let c = &mut self.traffic.cars[r.car];
             // A loose column: the front eases off, the back opens up.
-            let base = 1.3 + 0.15 * hash01(key_of(r.car), 0x070_7AFE, 2);
+            let base = 1.3 + 0.15 * hash01(key64(r.car), 0x070_7AFE, 2);
             let ahead = (c.pos - centre).dot(dir);
             c.drive.profile.speed = if ahead > MOTO_SPREAD { base - 0.18 } else if ahead < -MOTO_SPREAD { base + 0.15 } else { base };
             if let Some(run) = c.drive.running.filter(|l| r.last_run != Some(*l)) {

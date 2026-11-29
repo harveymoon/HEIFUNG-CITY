@@ -203,7 +203,7 @@ impl World {
         }
         let weights: Vec<f32> = viable.iter().map(|k| favours.iter().find(|(f, _)| f == k).map_or(1.0, |(_, w)| *w)).collect();
         let total: f32 = weights.iter().sum();
-        let mut r = crate::rng_for(self.stream_seed(Stream::DistrictBusiness), self.clock.tick ^ lot_key(lot)).random_range(0.0..total);
+        let mut r = crate::rng_for(self.stream_seed(Stream::DistrictBusiness), self.clock.tick ^ key64(lot)).random_range(0.0..total);
         for (k, w) in viable.iter().zip(&weights) {
             if r < *w {
                 return Some(*k);
@@ -396,10 +396,4 @@ impl World {
         }
         out
     }
-}
-
-/// A lot's key as a number, to salt a roll by lot.
-fn lot_key(lot: LotId) -> u64 {
-    use slotmap::Key;
-    lot.data().as_ffi()
 }

@@ -1,5 +1,5 @@
 //! Parking businesses. Where cars park and how drivers look for a space
-//! is the car lifecycle's (`world/cars.rs`): a car keeps its space until it
+//! is the car lifecycle's (`world/cars/`): a car keeps its space until it
 //! drives off, so a lot's occupancy is the cars standing in it.
 
 use super::*;

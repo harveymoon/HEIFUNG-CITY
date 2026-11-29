@@ -391,7 +391,7 @@ impl World {
                 (id, pull + view + if quarter { 1000.0 } else { 0.0 })
             })
             .collect();
-        lots.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| lot_order(a.0).cmp(&lot_order(b.0))));
+        lots.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| key64(a.0).cmp(&key64(b.0))));
         // The best lot may refuse (rubble still on it, say): try the next.
         let before = self.tourism.hotel_demand;
         self.tourism.hotel_demand = demand;
@@ -882,10 +882,4 @@ impl World {
         }
         self.tourism.stats.tax_today += tax_total;
     }
-}
-
-/// A stable order for lots, to break ties without the slot map's order.
-fn lot_order(lot: LotId) -> u64 {
-    use slotmap::Key;
-    lot.data().as_ffi()
 }

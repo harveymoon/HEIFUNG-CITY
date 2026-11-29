@@ -5,21 +5,7 @@ use crate::mind::IdleMind;
 use super::market::VENUE_TAB;
 use super::places::tab_factor;
 use crate::places::{self, Reputation, Verdict};
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
-}
-
-fn finish_all(w: &mut World) {
-    let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
-    for id in ids {
-        w.finish_construction(id);
-    }
-}
-
-fn lot_near(w: &World, p: Vec2, lu: LandUse) -> LotId {
-    w.lots.iter().filter(|(_, l)| l.usable() && l.building.is_none() && l.land_use == lu).min_by(|a, b| a.1.center.distance(p).total_cmp(&b.1.center.distance(p))).map(|(id, _)| id).expect("a vacant lot")
-}
+use crate::world::test_util::{finish_all, lot_near, square};
 
 /// A seed whose traits pass `pred`.
 fn seed_where(pred: impl Fn([f32; 5]) -> bool) -> u64 {

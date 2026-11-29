@@ -5,15 +5,8 @@
 //! come off at their yard and exports go on (K33).
 
 use super::*;
-use crate::mind::IdleMind;
 use crate::rail::{Lift, Train, TrainKind, TRUNK_Y};
-
-fn tick(w: &mut World, n: u32) {
-    let mut minds = IdleMind;
-    for _ in 0..n {
-        w.tick(&mut minds);
-    }
-}
+use crate::world::test_util::tick;
 
 fn train(kind: TrainKind, cars: u8, poly: Vec<Vec2>, s: f32, speed: f32) -> Train {
     Train { kind, cars, nodes: Vec::new(), poly, s, prev_s: s, speed, stops: Vec::new(), next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo: Vec::new(), color: 0, held: false, branch: None, exports: 0.0, unloaded: 0.0, v: speed, dwell_total: 0.0, boxes: Vec::new() }

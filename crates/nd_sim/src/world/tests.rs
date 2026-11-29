@@ -4,18 +4,7 @@ use super::*;
 use super::trips::{DEBT_LEAVE_PER_HEAD, DEBT_MOVE_PER_HEAD, VENUE_COVER};
 use crate::market::Resource;
 use crate::mind::IdleMind;
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
-}
-
-/// Open every building site at once, for tests about what happens after.
-fn finish_all(w: &mut World) {
-    let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
-    for id in ids {
-        w.finish_construction(id);
-    }
-}
+use crate::world::test_util::{finish_all, lot_near, square};
 
 /// The old flat map with no river or highway, for tests that count
 /// gestures or depend on the exact random stream of a dry town.
@@ -669,11 +658,6 @@ fn power_is_rationed_rich_first_and_plants_fix_it() {
     // Round trip keeps the plant.
     let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
     assert_eq!(back.buildings[plant].plant, Some(PowerPlantKind::Nuclear));
-}
-
-/// The usable lot of `lu` nearest `p`, vacant.
-fn lot_near(w: &World, p: Vec2, lu: LandUse) -> LotId {
-    w.lots.iter().filter(|(_, l)| l.usable() && l.building.is_none() && l.land_use == lu).min_by(|a, b| a.1.center.distance(p).total_cmp(&b.1.center.distance(p))).map(|(id, _)| id).expect("a vacant lot")
 }
 
 #[test]

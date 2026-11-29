@@ -1,7 +1,7 @@
 //! Air transport, the systems (`crate::air` holds the data): pads from the
 //! buildings, rooftop pads on dear towers, the taxi fleet and its
 //! dispatcher, the rider's side of a drone trip (`consider_air`, called from
-//! the mode choice in `trips.rs`), flight (climb, cruise, hold, land),
+//! the mode choice in `trips/`), flight (climb, cruise, hold, land),
 //! batteries, air ambulances, the police helicopter, noise and grumbling.
 //!
 //! Everything here draws from its own random stream (`arng`), so a city

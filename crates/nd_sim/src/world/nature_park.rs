@@ -79,11 +79,6 @@ impl World {
         self.rebuild_ground();
         self.build_walk_graph();
     }
-
-    /// Is the lot a nature park?
-    pub fn is_nature_park(&self, lot: LotId) -> bool {
-        self.lots.get(lot).is_some_and(|l| l.shore.nature)
-    }
 }
 
 /// Is the lot's ground too steep to level (not under water)?

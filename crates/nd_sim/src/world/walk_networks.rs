@@ -95,15 +95,6 @@ impl WalkNetworks {
         walk.component(n).and_then(|c| self.by_comp.get(&c)).map(|&i| &self.list[i])
     }
 
-    /// The network with component label `comp`.
-    pub fn of_comp(&self, comp: u32) -> Option<&WalkNetwork> {
-        self.by_comp.get(&comp).map(|&i| &self.list[i])
-    }
-
-    pub fn by_id(&self, id: u32) -> Option<&WalkNetwork> {
-        self.list.iter().find(|n| n.id == id)
-    }
-
     /// Label the networks of `walk` (with `comp` computed), carrying ids
     /// over from the last call. `lot_info` gives a lot's building with its
     /// residents and workers; `street_name` names the street nearest a point.
@@ -232,13 +223,6 @@ impl World {
         };
         nets.update(&self.walk, lot_info, street_name);
         self.walk_networks = nets;
-    }
-
-    /// [walk-networks] The network lot `l`'s own walk nodes (or the
-    /// pavement in front) are on.
-    pub fn walk_network_of_lot(&self, l: LotId) -> Option<&WalkNetwork> {
-        let b = self.lots.get(l)?.building?;
-        self.walk_networks.list.iter().find(|n| n.buildings.contains(&b))
     }
 }
 

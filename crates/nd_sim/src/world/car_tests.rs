@@ -5,24 +5,7 @@ use crate::citizens::TripMode;
 use crate::market::Resource;
 use crate::mind::IdleMind;
 use crate::vehicle::{CarEvent, CarPlace, Errand, ParkKind, VehicleId};
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
-}
-
-fn finish_all(w: &mut World) {
-    let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
-    for id in ids {
-        w.finish_construction(id);
-    }
-}
-
-fn run(w: &mut World, ticks: usize) {
-    let mut minds = IdleMind;
-    for _ in 0..ticks {
-        w.tick(&mut minds);
-    }
-}
+use crate::world::test_util::{finish_all, run, square};
 
 /// A main road with shops west of a cross street and homes east of it; a
 /// parking lot among the shops. Shopping streets have no kerb parking, the

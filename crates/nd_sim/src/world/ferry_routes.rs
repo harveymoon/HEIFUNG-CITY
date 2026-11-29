@@ -218,10 +218,6 @@ fn eased_offset(path: &[Vec2], off: f32) -> Vec<Vec2> {
         .collect()
 }
 
-fn key_bits(b: BuildingId) -> u64 {
-    slotmap::Key::data(&b).as_ffi()
-}
-
 impl World {
     /// [ferry-routes] Changes whenever a line could have: a dock built or
     /// gone, one starting or stopping working, a terminal's towns.
@@ -232,7 +228,7 @@ impl World {
                 continue;
             }
             (p.kind as u8).hash(&mut h);
-            p.building.map(key_bits).hash(&mut h);
+            p.building.map(key64).hash(&mut h);
             p.berth.x.to_bits().hash(&mut h);
             p.berth.y.to_bits().hash(&mut h);
             p.works().hash(&mut h);

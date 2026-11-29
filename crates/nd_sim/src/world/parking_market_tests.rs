@@ -3,18 +3,7 @@
 //! prices by ground, car-light neighbourhoods.
 
 use super::*;
-use crate::mind::IdleMind;
-
-fn square(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
-}
-
-fn run(w: &mut World, ticks: usize) {
-    let mut minds = IdleMind;
-    for _ in 0..ticks {
-        w.tick(&mut minds);
-    }
-}
+use crate::world::test_util::{rect as square, run};
 
 /// A high street (shops north of it, a deep block so plots lie behind the
 /// ones on the street), homes south.
@@ -175,7 +164,7 @@ fn parking_is_dear_downtown_and_cheap_on_cheap_ground() {
 
 #[test]
 fn a_driver_who_finds_no_space_leaves_the_car_near_where_they_were_going() {
-    let mut w = town();
+    let w = town();
     let target = Vec2::new(200.0, 30.0);
     let far = Vec2::new(-250.0, 0.0);
     let s = w.overflow_spot_near(target, far).expect("somewhere");

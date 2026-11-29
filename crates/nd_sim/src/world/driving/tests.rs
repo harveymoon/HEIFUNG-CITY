@@ -2,10 +2,7 @@ use super::*;
 use crate::buildings::Tier;
 use crate::mind::IdleMind;
 use crate::services::{IncidentKind, ServiceKind, UnitKind, UnitState};
-
-fn square(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
-}
+use crate::world::test_util::rect as square;
 
 /// Two avenues joined by cross streets, civic land between them and
 /// homes to the south; a side street makes (0, 0) a four-way junction.

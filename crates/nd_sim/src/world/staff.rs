@@ -89,9 +89,4 @@ impl World {
         }
         out
     }
-
-    /// `b`'s workers holding `role`.
-    pub fn staff_with(&self, b: BuildingId, role: Role) -> Vec<CitizenId> {
-        self.buildings.get(b).map_or(Vec::new(), |bld| bld.workers.iter().copied().filter(|c| self.citizens.get(*c).is_some_and(|x| x.work == Some(b) && x.role == Some(role))).collect())
-    }
 }

@@ -5,10 +5,7 @@ use super::*;
 use crate::clock::MINUTES_PER_DAY;
 use crate::concerns::{Concern, MOOD_HOURS};
 use crate::mind::IdleMind;
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
-}
+use crate::world::test_util::square;
 
 /// A street, one finished block of homes and its first residents.
 fn town() -> (World, BuildingId) {

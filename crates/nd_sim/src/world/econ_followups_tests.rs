@@ -4,32 +4,14 @@
 
 use super::*;
 use crate::estate::OwnerKind;
-use crate::mind::IdleMind;
 use crate::power::PowerPlantKind;
 use crate::services::Placeable;
-
-fn rect(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
-}
+use crate::world::test_util::{built, rect, run};
 
 fn town() -> World {
     let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
     w.economy.treasury = 1e6;
     w
-}
-
-fn run(w: &mut World, ticks: usize) {
-    let mut minds = IdleMind;
-    for _ in 0..ticks {
-        w.tick(&mut minds);
-    }
-}
-
-fn built(w: &mut World, lot: LotId) -> Option<BuildingId> {
-    w.build_on(lot);
-    let b = w.lots[lot].building?;
-    w.finish_construction(b);
-    Some(b)
 }
 
 fn lots_of(w: &World, lu: LandUse) -> Vec<LotId> {

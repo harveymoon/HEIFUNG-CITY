@@ -7,18 +7,7 @@ use super::*;
 use crate::estate::{Form, OwnerKind};
 use crate::market::DayBook;
 use crate::megablock::*;
-use crate::mind::IdleMind;
-
-fn rect(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
-}
-
-fn run(w: &mut World, ticks: usize) {
-    let mut minds = IdleMind;
-    for _ in 0..ticks {
-        w.tick(&mut minds);
-    }
-}
+use crate::world::test_util::rect;
 
 /// Avenues at y = -100, 0 and 100 joined at both ends: shops between the
 /// first two, homes between the last two (lots back to back from both

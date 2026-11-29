@@ -75,10 +75,6 @@ pub struct Games {
     pub away_cars_total: u32,
 }
 
-fn key(b: BuildingId) -> u64 {
-    slotmap::Key::data(&b).as_ffi()
-}
-
 impl World {
     /// [games] Where stadium `b` is in a game today (None: no game, or
     /// outside its hours).
@@ -129,7 +125,7 @@ impl World {
             let n = AWAY_CARS[tier.index()];
             let window = KICKOFF - ARRIVE_BEFORE - GATES_OPEN;
             if (GATES_OPEN..KICKOFF - ARRIVE_BEFORE).contains(&minute) {
-                let due = (0..n).filter(|&k| GATES_OPEN + crate::hash::mix(key(b) ^ day.wrapping_mul(0x51AD), 0x6A3E_0000 + k as u64) % window == minute).count();
+                let due = (0..n).filter(|&k| GATES_OPEN + crate::hash::mix(key64(b) ^ day.wrapping_mul(0x51AD), 0x6A3E_0000 + k as u64) % window == minute).count();
                 for k in 0..due {
                     self.drive_in_fan(b, day ^ (minute << 8) ^ k as u64);
                 }
@@ -167,7 +163,7 @@ impl World {
         if ends.is_empty() {
             return;
         }
-        let start = (crate::hash::mix(key(b), salt) % ends.len() as u64) as usize;
+        let start = (crate::hash::mix(key64(b), salt) % ends.len() as u64) as usize;
         let route = (0..ends.len().min(4)).find_map(|i| {
             let (n, sid) = ends[(start + i) % ends.len()];
             self.route_in_from(n, sid, goal, s_end)

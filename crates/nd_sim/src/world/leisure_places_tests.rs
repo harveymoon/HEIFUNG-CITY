@@ -6,17 +6,7 @@ use super::*;
 use crate::commercial::CommercialSub;
 use crate::leisure::{EATERIES, NIGHTS_OUT};
 use crate::mind::IdleMind;
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
-}
-
-fn finish_all(w: &mut World) {
-    let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
-    for id in ids {
-        w.finish_construction(id);
-    }
-}
+use crate::world::test_util::{finish_all, square};
 
 fn vacant(w: &World, poly: &[Vec2], lu: LandUse) -> Vec<LotId> {
     let mut v: Vec<(LotId, Vec2)> = w.lots.iter().filter(|(_, l)| l.usable() && l.building.is_none() && l.land_use == lu && point_in_polygon(l.center, poly)).map(|(id, l)| (id, l.center)).collect();

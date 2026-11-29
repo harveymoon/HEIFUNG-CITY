@@ -4,16 +4,12 @@
 
 use super::*;
 use crate::junctions::{CrossingUpgrade, JunctionRule, LeftArrow, SignalMode};
-use crate::mind::IdleMind;
 use crate::pillars::PILLAR_RADIUS;
 use crate::traffic::{LaneKind, LEFT, RIGHT, STRAIGHT};
+use crate::world::test_util::{rect as square, run};
 
 fn flat() -> World {
     World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() })
-}
-
-fn square(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
 }
 
 fn raised(points: &[Vec2], levels: &[f32], lanes: (u8, u8)) -> Gesture {
@@ -25,13 +21,6 @@ fn try_build(w: &mut World, g: Gesture) -> Result<(), String> {
     w.project = None;
     w.add_gesture(g);
     w.try_implement()
-}
-
-fn run(w: &mut World, ticks: usize) {
-    let mut minds = IdleMind;
-    for _ in 0..ticks {
-        w.tick(&mut minds);
-    }
 }
 
 /// Streets at y = 0 and x = 0, a residential block north-east of the

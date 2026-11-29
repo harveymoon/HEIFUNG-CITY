@@ -4,21 +4,10 @@
 use super::*;
 use crate::enforcement::*;
 use crate::landscape::{LandscapeParams, LandscapePreset, MapEdge};
-use crate::mind::IdleMind;
 use crate::ports::{PortKind, ShipKind};
 use crate::rides::RideKind;
 use crate::vehicle::{CarEvent, CarPlace, ParkKind, VehicleId};
-
-fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {
-    vec![Vec2::new(x0, y0), Vec2::new(x0 + size, y0), Vec2::new(x0 + size, y0 + size), Vec2::new(x0, y0 + size)]
-}
-
-fn run(w: &mut World, ticks: usize) {
-    let mut minds = IdleMind;
-    for _ in 0..ticks {
-        w.tick(&mut minds);
-    }
-}
+use crate::world::test_util::{river_spot, run, square};
 
 fn finish_sites(w: &mut World) {
     let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.construction.is_some()).map(|(id, _)| id).collect();
@@ -272,20 +261,6 @@ fn a_parent_drops_a_child_on_the_way_and_drives_on() {
 
 fn valley(seed: u64) -> World {
     World::new(WorldConfig { emergencies: false, landscape: LandscapeParams::preset(LandscapePreset::RiverValley, seed), ..WorldConfig::default() })
-}
-
-/// A point on the main river inside the basin, its flow direction, the unit
-/// vector from it towards the middle of the map, and its width.
-fn river_spot(w: &World) -> (Vec2, Vec2, Vec2, f32) {
-    let r = &w.landscape.rivers[0];
-    let p = *r.points.iter().min_by(|a, b| a.y.abs().total_cmp(&b.y.abs())).unwrap();
-    let (seg, _, _) = r.nearest(p);
-    let flow = r.flow(seg);
-    let mut n = Vec2::new(-flow.y, flow.x);
-    if n.dot(-p) < 0.0 {
-        n = -n;
-    }
-    (p, flow, n, r.width)
 }
 
 /// A lone terminal on the river with streets, homes and shops behind it.

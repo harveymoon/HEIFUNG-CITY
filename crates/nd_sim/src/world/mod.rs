@@ -28,6 +28,9 @@ mod air;
 mod foot_wear;
 /// [r11-lot-memory] Recording what stood on each lot (`crate::lot_memory`).
 mod lot_memory;
+/// [rf-simworld] Fixtures shared by the world's test files.
+#[cfg(test)]
+mod test_util;
 #[cfg(test)]
 mod flags_s_tests;
 #[cfg(test)]
@@ -484,6 +487,13 @@ pub use journeys::{Driver, Journey, Place};
 pub use construction::{CarriedSite, CARRY_PACE};
 pub use pressure::{artist_seed, is_artist, BusinessStory, LotFit, LotNeed};
 
+/// [rf-simworld] A slot-map key as its 64-bit form (`KeyData::as_ffi`), to
+/// salt a hash or break a tie by id. One copy for the world's systems (it
+/// was pasted into a dozen files under as many names).
+pub(crate) fn key64<K: slotmap::Key>(k: K) -> u64 {
+    k.data().as_ffi()
+}
+
 /// A parcel that loses or gains more than this share of its area under a
 /// building is treated as a new parcel: the building goes.
 pub const EXPROPRIATE_AREA_TOL: f32 = 0.12;
@@ -538,7 +548,7 @@ pub struct WorldConfig {
     pub development_interval: u64,
     /// Upper bound on buildings started per development interval.
     pub max_builds_per_interval: usize,
-    /// Fires, crimes and illness roll every hour (`world/services.rs`).
+    /// Fires, crimes and illness roll every hour (`world/services/`).
     /// Tests about other systems turn it off so a random fire cannot take
     /// their building away.
     pub emergencies: bool,
@@ -554,7 +564,7 @@ pub struct WorldConfig {
     /// of ways run out past the map edge do (`landscape::reach_elsewhere`).
     pub dead_ends_lead_elsewhere: bool,
     /// [social] People talking, friendships and feuds, groups
-    /// (`world/social.rs`). Tests about other systems may turn it off.
+    /// (`world/social/`). Tests about other systems may turn it off.
     pub social: bool,
     /// [r18-eboats] Stations on the water keep emergency boats
     /// (`world/eboats.rs`). Off, none (as before round 18).
@@ -734,7 +744,7 @@ pub struct World {
     #[serde(default)]
     pub facilities: SlotMap<FacilityId, Facility>,
     pub economy: Economy,
-    /// City services, emergencies and their vehicles (`world/services.rs`).
+    /// City services, emergencies and their vehicles (`world/services/`).
     #[serde(default)]
     pub services: crate::services::Services,
     pub land_value: crate::versioned::Versioned<LandValue>,
@@ -856,7 +866,7 @@ pub struct World {
     #[serde(default)]
     pub society: crate::society::Society,
     /// [carlife] Every private car and where it is; trucks parked at
-    /// their businesses; buying, selling and trip counts (`world/cars.rs`).
+    /// their businesses; buying, selling and trip counts (`world/cars/`).
     #[serde(default)]
     pub vehicles: crate::vehicle::Vehicles,
     /// [parking] Parking officers on patrol, tow jobs, fines and the pound
@@ -955,7 +965,7 @@ pub struct World {
     #[serde(default)]
     pub crosswalks: crate::junctions::Crosswalks,
     /// [land] The land market: pressure, owners, merged plots, the
-    /// super-elite (`crate::estate`, `world/estate.rs`). Old saves start
+    /// super-elite (`crate::estate`, `world/estate/`). Old saves start
     /// with an empty one.
     #[serde(default)]
     pub estate: crate::estate::EstateMarket,
@@ -995,7 +1005,7 @@ pub struct World {
     #[serde(default)]
     pub road_log: crate::road_traffic::RoadLog,
     /// [social] Ties, conversations, groups and what they made
-    /// (`crate::social`, `world/social.rs`). Old saves start with nobody
+    /// (`crate::social`, `world/social/`). Old saves start with nobody
     /// knowing anybody.
     #[serde(default)]
     pub social: crate::social::Social,
