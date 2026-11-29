@@ -182,6 +182,15 @@ impl<'a> SignPlan<'a> {
         SignPlan { names, to_let, spare, ..Default::default() }
     }
 
+    /// The business the next board would name, without using it up (a
+    /// hanging sign only takes a name it has room for).
+    pub fn next_name(&self) -> Option<(&'a crate::logo::Mark, &'a str)> {
+        if self.dry.get() {
+            return None;
+        }
+        self.names.get(self.next.get() as usize).copied()
+    }
+
     /// The next board's job.
     pub fn take(&self) -> Board<'a> {
         if self.dry.get() {

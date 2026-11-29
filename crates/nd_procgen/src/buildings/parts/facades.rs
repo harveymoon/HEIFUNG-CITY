@@ -356,7 +356,9 @@ pub fn vertical_sign(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face,
     for _ in 0..cells {
         dead.push(coin(rng, c.wear * 0.4));
     }
-    let Board::Name(mark, name) = c.signs.take() else { return };
+    // Only a business's name, and only one it has room for: anything else
+    // stays on the boards for the flat signs.
+    let Some((mark, name)) = c.signs.next_name() else { return };
     let up = name.to_uppercase();
     let first = up.split(' ').find(|w| w.len() >= 3).unwrap_or(&up).to_string();
     let initials: String = up.split(' ').filter_map(|w| w.chars().next()).collect();
@@ -367,6 +369,7 @@ pub fn vertical_sign(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face,
     } else {
         return;
     };
+    let _ = c.signs.take();
     face.bx(g, f, Matte, t, y0 + h * 0.5, 0.8, Vec3::new(w + 0.2, h + 0.2, 0.3), DARK);
     for k in 0..2 {
         face.bx(g, f, Matte, t, y0 + h * (0.25 + 0.5 * k as f32), 0.35, Vec3::new(0.08, 0.08, 0.7), CHARCOAL);

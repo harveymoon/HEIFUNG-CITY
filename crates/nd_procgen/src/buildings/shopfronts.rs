@@ -239,6 +239,10 @@ mod tests {
         let office = Ctx::new(&lot, Style::SlabTower, LandUse::Commercial, 8, Tier::Mid, 0.9, 3, finish(LandUse::Commercial), &ex);
         let glow = |g: &Geometry| g.parts.get(Surface::Glow.index()).map_or(0, |m| m.positions.len());
         let metal = |g: &Geometry| g.parts.get(Surface::Metal.index()).map_or(0, |m| m.positions.len());
+        // A hanging sign too short for the name leaves it to the boards.
+        let mut short = Geometry::default();
+        super::super::parts::vertical_sign(&mut short, &office, &mut rng, &face, 1.0, 4.0, 1.0);
+        assert_eq!(short.triangle_count(), 0);
         let mut name = Geometry::default();
         super::super::parts::sign_board(&mut name, &office, &mut rng, &face, 0.0, 3.3, 4.0, 0.6);
         assert!(glow(&name) > 40 && metal(&name) == 0, "the name in letters: {}", glow(&name));
