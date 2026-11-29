@@ -699,7 +699,7 @@ impl Graph {
                     ring.extend_from_slice(&pts[..pts.len() - 1]);
                     let v = if f { ed.b } else { ed.a };
                     let list = &out[v];
-                    let k = list.iter().position(|&(_, x, xf)| x == e && xf == !f).unwrap_or(0);
+                    let k = list.iter().position(|&(_, x, xf)| x == e && xf != f).unwrap_or(0);
                     let prev = list[(k + list.len() - 1) % list.len()];
                     e = prev.1;
                     f = prev.2;

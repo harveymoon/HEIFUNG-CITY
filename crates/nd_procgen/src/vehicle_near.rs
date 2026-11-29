@@ -951,9 +951,7 @@ pub(super) fn car_near(b: &mut B, col: [f32; 3], d: NearDetail) {
         if end {
             c[band::ROCKER] = bumper;
             c[band::LOWER] = bumper;
-        } else if arch && (tall || m.tuned) {
-            c[band::ROCKER] = TRIM;
-        } else if tall || cheap {
+        } else if tall || cheap || (arch && m.tuned) {
             c[band::ROCKER] = TRIM;
         }
         // Side glass, pillars, screens, roof.
