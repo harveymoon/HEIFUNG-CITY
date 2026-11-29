@@ -376,8 +376,29 @@ fn main() {
     let mut call_stats: BTreeMap<String, (u32, u32, u32, u32, u32, u32)> = BTreeMap::new();
     let mut give_ups: Vec<(String, usize, u32, u64)> = Vec::new();
     let mut held_spots: HashMap<(i32, i32), (u32, BTreeMap<String, u32>)> = HashMap::new();
+    // [r21-trips] taxi numbers over the run (the day's counters roll at midnight).
+    let mut taxi_tot = (0u32, 0u32, 0f32, 0f32);
+    let mut taxi_prev = (0u32, 0u32, 0f32, 0f32);
+    let cabs0 = w.taxis.cabs.len();
+    let mut taxi_req = (0u64, 0u64);
+    let mut car_parts: BTreeMap<u32, (u32, f64, f64, f64, f64, f64)> = BTreeMap::new();
+    let mut cab_state: BTreeMap<String, u64> = BTreeMap::new();
     for k in 0..ticks {
         w.tick(&mut minds);
+        {
+            let s = &w.taxis.stats;
+            let now = (s.rides_today, s.gave_up_today, s.wait_minutes_today, s.fare_metres_today);
+            if now.0 < taxi_prev.0 || now.1 < taxi_prev.1 {
+                taxi_tot = (taxi_tot.0 + taxi_prev.0, taxi_tot.1 + taxi_prev.1, taxi_tot.2 + taxi_prev.2, taxi_tot.3 + taxi_prev.3);
+            }
+            taxi_prev = now;
+            for r in &w.taxis.requests {
+                if r.cab.is_some() { taxi_req.0 += 1 } else { taxi_req.1 += 1 }
+            }
+            for c in w.taxis.cabs.values() {
+                *cab_state.entry(format!("{}{}/{}", if c.on_duty { "" } else { "off:" }, c.place.label(), c.job.label())).or_default() += 1;
+            }
+        }
         let tick = w.clock.tick;
         let hour = w.clock.minute_of_day() as u32 / 60;
         for i in w.services.active() {
@@ -459,6 +480,17 @@ fn main() {
                 (None, Some(_)) => {
                     let a = live.remove(&id).unwrap();
                     let minutes = c.commute.last_minutes as f32;
+                    if a.mode == Some(TripMode::Car) {
+                        // [r21-trips] the car trip's drive, hunt and walk.
+                        let bin = ((a.dist / 500.0) as u32).min(4);
+                        let e = car_parts.entry(bin).or_default();
+                        e.0 += 1;
+                        e.1 += minutes as f64;
+                        e.2 += c.commute.drive_minutes as f64;
+                        e.3 += (c.commute.searched / w.config.traffic_seconds_per_tick) as f64;
+                        e.4 += c.commute.walk_after as f64;
+                        e.5 += c.commute.expected_drive as f64;
+                    }
                     ended.push((id, a, minutes));
                     continue;
                 }
@@ -546,6 +578,16 @@ fn main() {
         let mut items: Vec<String> = l.items_yesterday.iter().filter(|e| e.amount.abs() > 500.0).map(|e| format!("{:?}/{:?} {:.0} x{}", e.flow, e.item, e.amount, e.count)).collect();
         items.sort();
         println!("-- ledger items yesterday: {}", items.join(" | "));
+    }
+    {
+        let t = (taxi_tot.0 + taxi_prev.0, taxi_tot.1 + taxi_prev.1, taxi_tot.2 + taxi_prev.2, taxi_tot.3 + taxi_prev.3);
+        let on_duty = w.taxis.cabs.values().filter(|c| c.on_duty).count();
+        println!("-- taxis over the run: rides {} gave up {} (success {:.0}%), mean wait of riders who got a cab {:.1} min, mean fare ride {:.0} m | cabs {} -> {} (on duty now {}), companies {}, waiting now {}", t.0, t.1, 100.0 * t.0 as f32 / (t.0 + t.1).max(1) as f32, t.2 / t.0.max(1) as f32, t.3 / t.0.max(1) as f32, cabs0, w.taxis.cabs.len(), on_duty, w.taxi_companies().len(), w.taxis.requests.len());
+        println!("   request-ticks with a cab sent {} / with none {}; cab-ticks by state {:?}", taxi_req.0, taxi_req.1, cab_state);
+    }
+    for (b, e) in &car_parts {
+        let n = e.0.max(1) as f64;
+        println!("-- car trips {}-{} m: n {} door to door {:.0} min, drive {:.0} (of it hunting {:.0}), walk from the car {:.0} m, expected drive {:.0}", b * 500, b * 500 + 500, e.0, e.1 / n, e.2 / n, e.3 / n, e.4 / n, e.5 / n);
     }
     println!("-- trips finished, by first mode chosen (minutes per part are means per trip):");
     for (k, d) in by_mode.iter_mut() {

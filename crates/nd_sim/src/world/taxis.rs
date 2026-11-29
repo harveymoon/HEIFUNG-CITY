@@ -198,18 +198,20 @@ impl World {
     /// not busy (at a rank, at a kerb, heading to a rank or the yard, or
     /// standing in the yard while the rota wants more cabs out).
     fn nearest_free_cab(&self, p: Vec2) -> Option<(CabId, f32)> {
+        let reach = self.cab_reach();
         self.taxis
             .cabs
             .iter()
             .filter(|(_, c)| c.on_duty && c.job.free())
             .filter(|(_, c)| self.taxi_company_works(c.company))
             .map(|(id, c)| (id, self.cab_pos(c).distance(p)))
-            .filter(|(_, d)| *d <= taxi::PICKUP_REACH)
+            .filter(|(_, d)| *d <= reach)
             .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
     }
 
     /// [ped-highway] Up to `n` free cabs in reach of `p`, nearest first.
     fn free_cabs_near(&self, p: Vec2, n: usize) -> Vec<(CabId, f32)> {
+        let reach = self.cab_reach();
         let mut v: Vec<(CabId, f32)> = self
             .taxis
             .cabs
@@ -217,11 +219,19 @@ impl World {
             .filter(|(_, c)| c.on_duty && c.job.free())
             .filter(|(_, c)| self.taxi_company_works(c.company))
             .map(|(id, c)| (id, self.cab_pos(c).distance(p)))
-            .filter(|(_, d)| *d <= taxi::PICKUP_REACH)
+            .filter(|(_, d)| *d <= reach)
             .collect();
         v.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
         v.truncate(n);
         v
+    }
+
+    /// [r21-trips] How far (straight line) a cab is sent for a rider: as far
+    /// as it gets in `MAX_PICKUP_ETA` at the pace cabs really make, at most
+    /// `PICKUP_REACH`. (At free-flow speed every cab within 1.1 km was sent,
+    /// and arrived long after the rider had walked off.)
+    pub(super) fn cab_reach(&self) -> f32 {
+        (self.taxis.pace_or(self.config.traffic_seconds_per_tick) * taxi::MAX_PICKUP_ETA).min(taxi::PICKUP_REACH)
     }
 
     /// [ped-highway] A rider whose booking cannot stand: off the taxi leg,
@@ -283,11 +293,19 @@ impl World {
             }
             // Riders already waiting with no cab sent take the free cabs
             // first (everyone deciding this minute sees the same free cab).
-            let near = |p: Vec2| p.distance(at) <= taxi::PICKUP_REACH;
+            // [r21-trips] Reckoned at the pace cabs really make across
+            // town and the time a cab is really tied up per ride (both
+            // timed on the fares lately driven), not free flow and a
+            // quarter hour: on Harvey's day-82 city a cab took 168 ticks a
+            // fare, and riders booked on a 10-minute promise gave up 96
+            // times in 100.
+            let reach = self.cab_reach();
+            let pace = self.taxis.pace_or(secs);
+            let near = |p: Vec2| p.distance(at) <= reach;
             let queued = self.taxis.requests.iter().filter(|r| r.cab.is_none() && near(r.at)).count();
             let free = self.taxis.cabs.values().filter(|x| x.on_duty && x.job.free() && near(self.cab_pos(x))).count();
             let wait = match self.nearest_free_cab(at) {
-                Some((_, d)) if free > queued => d * 1.3 / (9.0 * secs) + 2.0,
+                Some((_, d)) if free > queued => d / pace + 2.0,
                 // Every cab is taken: a company within reach still takes the
                 // booking, and the rider waits for a cab to come free, longer
                 // the more riders each cab on duty already has queued.
@@ -296,7 +314,7 @@ impl World {
                     if on_duty == 0 {
                         return None;
                     }
-                    8.0 + 15.0 * (queued + 1 - free.min(queued)) as f32 / on_duty as f32
+                    reach * 0.5 / pace + self.taxis.busy_or() * (queued + 1 - free.min(queued)) as f32 / on_duty as f32
                 }
             };
             // Nobody waits half an hour for a cab: that rider is demand the
@@ -313,7 +331,9 @@ impl World {
             return None;
         }
         let walk = self.config.walk_speed.max(0.1);
-        let minutes = wait_at.distance(q.from) / walk + wait + metres / (9.0 * secs) + 1.0;
+        // [r21-trips] The ride at the pace cabs make (straight line).
+        let ride = if hypothetical { metres / (9.0 * secs) } else { dist / self.taxis.pace_or(secs) };
+        let minutes = wait_at.distance(q.from) / walk + wait + ride + 1.0;
         let [_, ambition, hedonism, _, _] = crate::vehicle::traits_of(c.seed);
         let frail = matches!(c.stage(), crate::citizens::LifeStage::Retiree);
         let drunk = c.drunk >= crate::citizens::DRUNK;
@@ -362,7 +382,7 @@ impl World {
         let tick = self.clock.tick;
         // Booked: no second thoughts until the cab comes or they give up.
         let c = &mut self.citizens[id];
-        c.next_decision_tick = c.next_decision_tick.max(tick + taxi::WAIT_GIVE_UP * 3);
+        c.next_decision_tick = c.next_decision_tick.max(tick + taxi::WAIT_ON_WAY + 10);
         self.taxis.requests.retain(|r| r.rider != id);
         self.taxis.requests.push(TaxiRequest { rider: id, segment, at, since: tick, cab: None });
     }
@@ -471,7 +491,8 @@ impl World {
             }
             // Waiting at the kerb too long: walk (or whatever is left).
             let waited = self.citizens.get(r.rider).and_then(|c| c.transit).map_or(0, |t| if t.since > 0 { tick.saturating_sub(t.since) } else { 0 });
-            let limit = if r.cab.is_some() { taxi::WAIT_GIVE_UP * 2 } else { taxi::WAIT_GIVE_UP };
+            // [r21-trips] A cab on its way is waited for (`WAIT_ON_WAY`).
+            let limit = if r.cab.is_some() { taxi::WAIT_ON_WAY } else { taxi::WAIT_GIVE_UP };
             if self.waiting_for_taxi(r.rider) && waited > limit {
                 if let Some(cab) = r.cab {
                     self.cab_free(cab);
@@ -547,6 +568,7 @@ impl World {
         let CabPlace::Road(car) = self.taxis.cabs[id].place else { return };
         let waited = tick.saturating_sub(trip.since.max(1)) as f32;
         self.taxis.stats.wait_minutes_today += waited;
+        self.taxis.time_pickup(waited as u64);
         let night = taxi::late_night(self.clock.hour() as u8);
         let company = self.taxis.cabs[id].company;
         let name = self.buildings.get(company).map(|b| b.name.clone()).unwrap_or_default();
@@ -620,6 +642,8 @@ impl World {
             }
             CabJob::Fare { rider, from } => {
                 let pos = self.traffic.cars.get(car).map_or(cab.last_pos, |c| c.pos);
+                let ticks = self.clock.tick.saturating_sub(cab.since);
+                self.taxis.time_fare(from.distance(pos), ticks);
                 self.take_fare(id, rider, from.distance(pos) * 1.25);
                 self.set_down(rider, pos, true);
                 self.taxis.cabs[id].job = CabJob::Idle;
@@ -713,7 +737,8 @@ impl World {
         // A rider still without a cab: take them first.
         if cab.on_duty {
             let pos = self.cab_pos(&cab);
-            let waiting = self.taxis.requests.iter().filter(|r| r.cab.is_none() && r.at.distance(pos) <= taxi::PICKUP_REACH).min_by(|a, b| a.at.distance(pos).total_cmp(&b.at.distance(pos))).copied();
+            let reach = self.cab_reach();
+            let waiting = self.taxis.requests.iter().filter(|r| r.cab.is_none() && r.at.distance(pos) <= reach).min_by(|a, b| a.at.distance(pos).total_cmp(&b.at.distance(pos))).copied();
             if let Some(r) = waiting {
                 if self.send_cab(id, r.segment, r.at, CabJob::Pickup { rider: r.rider }) {
                     if let Some(q) = self.taxis.requests.iter_mut().find(|q| q.rider == r.rider) {
