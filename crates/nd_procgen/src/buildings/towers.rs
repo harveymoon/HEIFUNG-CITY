@@ -40,7 +40,7 @@ pub fn pencil_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     extrude(g, f, Concrete, poly, 0.0, podium_h, podium_col);
     // The plain shopfront is drawn into nothing so `rng` runs on as
     // before; the Hong Kong shops take its place, under a deep ledge.
-    storefront(&mut Geometry::default(), c, rng, &front, 0.0, fh);
+    c.signs.dry(|| storefront(&mut Geometry::default(), c, rng, &front, 0.0, fh));
     hk::shops(g, c, &mut d, &front, 0.0, fh);
     let ledge_depth = 1.6;
     let ledge_col = mul(podium_col, 0.9 - 0.2 * c.wear);

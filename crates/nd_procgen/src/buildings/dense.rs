@@ -62,7 +62,7 @@ pub fn walled_city(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             if face.is_front {
                 // The plain shopfront is drawn into nothing so `rng` runs on
                 // as before; the Hong Kong shops take its place.
-                storefront(&mut Geometry::default(), c, rng, &face, 0.0, fh);
+                c.signs.dry(|| storefront(&mut Geometry::default(), c, rng, &face, 0.0, fh));
                 hk::shops(g, c, &mut d, &face, 0.0, fh);
             }
             let ledge = ledges.iter().find(|(i, _)| *i == fi).map(|(_, ext)| *ext);

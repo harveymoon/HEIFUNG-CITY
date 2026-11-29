@@ -68,10 +68,9 @@ pub struct Ctx<'a> {
     pub ads: Option<crate::ads::AdSource<'a>>,
     /// [r17-logos] See [`Extras::own`].
     pub own: Option<&'a crate::ads::Ad>,
-    /// [r19-fix3] (NF8) Boards with the owner's name drawn so far: after
-    /// [`OWN_SIGNS`] the rest carry trade words (a neon tower stacked its
-    /// front with "FULCRUM LOGISTICS" a dozen times).
-    pub own_signs: std::cell::Cell<u8>,
+    /// [r22-signs] What the style's own sign boards say: the businesses in
+    /// the building, each once (see [`SignPlan`]).
+    pub signs: SignPlan<'a>,
     /// [r19-nature] See [`Extras::ground`].
     pub ground: Option<GroundSource<'a>>,
 }
@@ -88,8 +87,149 @@ impl std::fmt::Debug for GroundSource<'_> {
     }
 }
 
-/// [r19-fix3] (NF8) Boards on one building that carry its owner's name.
-pub const OWN_SIGNS: u8 = 2;
+/// [r22-signs] What a building's own sign boards (`parts::sign_board`,
+/// `parts::vertical_sign`, a shop row's fascia) carry, board by board in
+/// the order the style draws them: the businesses in it, each on one board
+/// in its own logo and lettering; an empty shop's TO LET; then, on a shop
+/// or works building, a framed ad or (run down) an old word painted over;
+/// on a home with no shop, nothing. Every board used to spell a random
+/// trade word in one neon lettering (LOANS over a block of flats, a dozen
+/// words on an office with one business). Signs follow the tenants: a
+/// tenant moving in or out raises `BuildingChanged`, which redraws the
+/// building with its new units.
+#[derive(Debug, Default)]
+pub struct SignPlan<'a> {
+    /// The businesses the style's boards name, each once: the building's
+    /// own business (unless its shopfront sign names it: `shopfronts`),
+    /// then the tenants of units with no shopfront of their own.
+    pub names: Vec<(&'a crate::logo::Mark, &'a str)>,
+    /// Empty shops whose TO LET board falls to the style's boards (a
+    /// shopfront whose own board `shopfronts::draw` then leaves out, or an
+    /// empty shop building with no units).
+    pub to_let: u8,
+    /// TO LET boards the style's boards put up so far.
+    let_shown: std::cell::Cell<u8>,
+    /// What the boards left over carry.
+    pub spare: Spare,
+    /// Boards handed out so far.
+    next: std::cell::Cell<u8>,
+    /// Set while a style draws into a throwaway mesh (to keep its random
+    /// stream): boards taken then are not used up.
+    dry: std::cell::Cell<bool>,
+}
+
+/// [r22-signs] What a building's spare sign boards carry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Spare {
+    /// Nothing: a home, a public building, a works in good order.
+    #[default]
+    Nothing,
+    /// Up to this many framed ads (the town's companies), then nothing.
+    Ads(u8),
+    /// One old trade word painted over (a run-down shop or works), then
+    /// nothing.
+    Ghost,
+}
+
+/// [r22-signs] One sign board's job.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Board<'a> {
+    /// A business's name in its logo and lettering.
+    Name(&'a crate::logo::Mark, &'a str),
+    /// An empty shop: a pale board, TO LET.
+    ToLet,
+    /// A framed ad for a company in town.
+    Ad,
+    /// An old trade word, faint through fresh paint.
+    Ghost,
+    /// No board.
+    Nothing,
+}
+
+impl<'a> SignPlan<'a> {
+    /// The plan for a building drawn in `style` with `extras`.
+    pub fn new(style: Style, land_use: LandUse, wear: f32, extras: &Extras<'a>) -> Self {
+        use nd_sim::buildings::Occupant;
+        let units = extras.units;
+        // Shopfront units carry their own signs (`shopfronts::draw`, a
+        // mall's fascias); an arcology hangs its shops' blades itself.
+        let shop_signed = |u: &nd_sim::buildings::Unit| u.shopfront && style != Style::MegaBlock;
+        let mut names: Vec<(&'a crate::logo::Mark, &'a str)> = Vec::new();
+        let main_signed = units.iter().any(|u| shop_signed(u) && u.occupant == Occupant::Main);
+        if let Some(own) = extras.own.filter(|_| extras.business.is_some() && !main_signed) {
+            names.push((&own.mark, own.name.as_str()));
+        }
+        for (i, u) in units.iter().enumerate() {
+            if shop_signed(u) || !matches!(u.occupant, Occupant::Tenant(_)) {
+                continue;
+            }
+            if let Some((m, n)) = extras.shop_marks.get(i).and_then(|m| m.as_ref()) {
+                if !names.iter().any(|(_, o)| *o == n.as_str()) {
+                    names.push((m, n.as_str()));
+                }
+            }
+        }
+        // A shop with no business and no units in a live city is empty.
+        let live = extras.ads.is_some();
+        let shop_land = matches!(land_use, LandUse::Commercial | LandUse::Entertainment);
+        let vacant = if style.is_mall() || style == Style::MegaBlock { 0 } else { units.iter().filter(|u| u.shopfront && u.vacant()).count() };
+        let to_let = vacant.min(8) as u8 + u8::from(live && shop_land && extras.business.is_none() && units.is_empty() && extras.construction.is_none());
+        let spare = match land_use {
+            LandUse::Commercial | LandUse::Entertainment if wear < 0.5 => Spare::Ads(2),
+            LandUse::Commercial | LandUse::Entertainment | LandUse::Industrial if wear >= 0.5 => Spare::Ghost,
+            _ => Spare::Nothing,
+        };
+        SignPlan { names, to_let, spare, ..Default::default() }
+    }
+
+    /// The business the next board would name, without using it up (a
+    /// hanging sign only takes a name it has room for).
+    pub fn next_name(&self) -> Option<(&'a crate::logo::Mark, &'a str)> {
+        if self.dry.get() {
+            return None;
+        }
+        self.names.get(self.next.get() as usize).copied()
+    }
+
+    /// The next board's job.
+    pub fn take(&self) -> Board<'a> {
+        if self.dry.get() {
+            return Board::Nothing;
+        }
+        let k = self.next.get() as usize;
+        self.next.set(self.next.get().saturating_add(1));
+        if let Some((m, n)) = self.names.get(k) {
+            return Board::Name(m, n);
+        }
+        let k = k - self.names.len();
+        if k < self.to_let as usize {
+            self.let_shown.set(self.let_shown.get() + 1);
+            return Board::ToLet;
+        }
+        let k = k - self.to_let as usize;
+        match self.spare {
+            Spare::Ads(n) if k < n as usize => Board::Ad,
+            Spare::Ghost if k == 0 => Board::Ghost,
+            _ => Board::Nothing,
+        }
+    }
+
+    /// Whether an empty shopfront's TO LET is already up on one of the
+    /// style's boards (each one answers for one shopfront).
+    pub fn let_already_shown(&self) -> bool {
+        let n = self.let_shown.get();
+        self.let_shown.set(n.saturating_sub(1));
+        n > 0
+    }
+
+    /// Run `f` with boards not used up (a draw into a throwaway mesh).
+    pub fn dry<R>(&self, f: impl FnOnce() -> R) -> R {
+        let was = self.dry.replace(true);
+        let r = f();
+        self.dry.set(was);
+        r
+    }
+}
 
 /// Per-building state that changes the look beyond style and condition.
 #[derive(Clone, Copy, Debug)]
@@ -290,7 +430,7 @@ impl<'a> Ctx<'a> {
             pile: extras.site_pile.to_vec(),
             ads: extras.ads,
             own: extras.own,
-            own_signs: Default::default(),
+            signs: SignPlan::new(style, land_use, (1.0 - condition).clamp(0.0, 1.0), extras),
             ground: extras.ground,
         }
     }

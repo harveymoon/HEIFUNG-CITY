@@ -20,7 +20,7 @@
 
 use super::kit::*;
 use super::parts::*;
-use super::{Ctx, Face};
+use super::{Board, Ctx, Face};
 use crate::depth::{FRAME, PANE};
 use crate::hash::hash2_salted;
 use crate::surface::{Geometry, Lod, Surface::*};
@@ -359,11 +359,29 @@ fn shop_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, fh: f32,
         steel_window(g, c, face, t - step * 0.12, fh * 0.4, step * 0.55, fh * 0.45, 4, 2, light(c, rng), &shop);
         door(g, c, face, t + step * 0.32, 0.9, 2.2, &shop, light(c, rng));
         let col = mul(pick(rng, &c.palette.sign_colors), 0.8);
-        // [r18-detail] Each shop's name in lit letters (they were blocks):
-        // the business's own on the first, trade words on the rest.
-        let own = c.own.filter(|_| k == 0).map(|a| a.name.to_uppercase());
-        let word = own.unwrap_or_else(|| sign_word(c, nd_sim::hash::mix(c.seed, k as u64 ^ 0xB51C), step * 0.6 / 0.4).to_string());
-        super::eatout::face_words(g, c, face, t, fh * 0.9, BAND + 0.004, step * 0.8, 0.34, &word, Glow, mul(col, 1.6), 0.14, 0.0);
+        // [r18-detail] Each shop's name in lit letters (they were blocks).
+        // [r22-signs] From the sign plan: a business in the building in its
+        // own lettering, TO LET, an old name painted out, or a bare board
+        // (trade words on the rest said there were shops where none were).
+        let salt = nd_sim::hash::mix(c.seed, k as u64 ^ 0xB51C);
+        match c.signs.take() {
+            Board::Name(mark, name) => {
+                let out = f.dir3(face.out).normalize_or_zero();
+                let read = (-out).cross(Vec3::Y).normalize_or_zero();
+                let paint = crate::logo::Paint::lit(mark, 1.6);
+                crate::logo::sign_line(g.part(Glow), f.at2(face.at(t, BAND + 0.004), fh * 0.9), read, out, step * 0.8, 0.4, Some(mark), &name.to_uppercase(), &paint, crate::logo::Ink::Brand);
+            }
+            Board::ToLet => {
+                let word = if salt % 3 == 0 { "FOR LEASE" } else { "TO LET" };
+                super::eatout::face_words(g, c, face, t, fh * 0.9, BAND + 0.004, step * 0.6, 0.3, word, Matte, mul(board, 0.25), 0.13, 0.0);
+            }
+            Board::Ghost | Board::Ad => {
+                let word = sign_word(c, salt, step * 0.6 / 0.4);
+                super::eatout::face_words(g, c, face, t, fh * 0.9, BAND + 0.004, step * 0.7, 0.3, word, Matte, mix(board, [0.5, 0.48, 0.42], 0.35), 0.13, 0.25);
+            }
+            Board::Nothing => {}
+        }
+        let _ = col;
     }
     mark_glow(g, from, NEON_MARK);
 }

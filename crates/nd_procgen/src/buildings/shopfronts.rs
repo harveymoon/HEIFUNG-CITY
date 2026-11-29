@@ -10,7 +10,6 @@ use crate::surface::{Geometry, Surface::*};
 use glam::{Vec2, Vec3};
 
 const BOARD: [f32; 3] = [0.03, 0.03, 0.035];
-const TO_LET: [f32; 3] = [0.62, 0.60, 0.55];
 /// Height of the signs' middle, m: over a shop door.
 const SIGN_Y: f32 = 3.3;
 /// [r19-feat2] How far a shop's sign stands out from its building's own
@@ -52,7 +51,12 @@ pub fn draw(g: &mut Geometry, c: &Ctx, units: &[nd_sim::buildings::Unit], marks:
         let out3 = f.dir3(front.out);
         g.shop_doors.push(crate::surface::ShopDoor { unit: *ui, at: f.to_world(foot.x, foot.y), out: Vec2::new(out3.x, out3.z) });
         if u.vacant() {
-            front.bx(g, f, Matte, t, SIGN_Y, -0.02, Vec3::new(w * 0.6, 0.6, 0.12), TO_LET);
+            // [r22-signs] Lettered: TO LET or FOR LEASE; none of its own
+            // when the style's board over the front says it already.
+            if c.signs.let_already_shown() {
+                continue;
+            }
+            to_let_board(g, c, &front, t, SIGN_Y, -0.02, w, 0.4, nd_sim::hash::mix2(seed, *ui as u64 + 0x7E7));
             continue;
         }
         let k = (nd_sim::hash::mix2(seed, i as u64 + 1) % signs.len().max(1) as u64) as usize;
@@ -148,5 +152,102 @@ mod tests {
             }
         }
         assert!(drawn >= 10, "signs on most styles: {drawn} of 12");
+    }
+
+    /// [r22-signs] (Harvey's flags 2 of 11-29 and 24 of 11-28) The style's
+    /// own boards name the businesses really there, each once; a home with
+    /// no shop gets none (it read LOANS); spare boards on a shop building
+    /// are a couple of framed ads, on a run-down one an old painted word,
+    /// never a made-up live trade; boards drawn into a throwaway mesh are
+    /// not used up; tenants upstairs get a board each.
+    #[test]
+    fn sign_boards_follow_the_tenants() {
+        use crate::ads::Ad;
+        use crate::logo::Mark;
+        use nd_sim::BuildingId;
+        let unit = |shopfront, occupant| Unit { lo: 0, hi: 0, share: 0.5, area: 80.0, shopfront, jobs: 3, occupant, vacant_since: 0, role: Default::default(), sign: None };
+        let src = |_: u64| Vec::new();
+        let live = || Some(crate::ads::AdSource(&src));
+        fn take_all<'a>(p: &SignPlan<'a>) -> Vec<Board<'a>> {
+            (0..6).map(|_| p.take()).collect()
+        }
+        // A block of flats with an empty shop (Habitat 19-E): the style's
+        // first board says TO LET (the shopfront then hangs none of its
+        // own), the rest nothing (it said LOANS).
+        let units = [unit(true, Occupant::Vacant)];
+        let flats = SignPlan::new(Style::Tenement, LandUse::Residential, 0.0, &Extras { units: &units, ads: live(), ..Extras::default() });
+        let boards = take_all(&flats);
+        assert_eq!(boards[0], Board::ToLet);
+        assert!(boards[1..].iter().all(|b| *b == Board::Nothing));
+        assert!(flats.let_already_shown() && !flats.let_already_shown());
+        let walkup = SignPlan::new(Style::Tenement, LandUse::Residential, 0.0, &Extras::default());
+        assert!(take_all(&walkup).iter().all(|b| *b == Board::Nothing));
+        // An office tower (Helix Data): its name once, then two ads.
+        let helix = Ad { mark: Mark::local("Helix Data"), name: "Helix Data".into(), slogan: String::new() };
+        let units = [unit(true, Occupant::Vacant), unit(false, Occupant::Main), unit(false, Occupant::Main)];
+        let ex = Extras { units: &units, own: Some(&helix), business: Some(nd_sim::BusinessKind::Office), ads: live(), ..Extras::default() };
+        let tower = SignPlan::new(Style::SlabTower, LandUse::Commercial, 0.1, &ex);
+        let boards = take_all(&tower);
+        assert!(matches!(boards[0], Board::Name(_, "Helix Data")), "{boards:?}");
+        assert_eq!(&boards[1..], &[Board::ToLet, Board::Ad, Board::Ad, Board::Nothing, Board::Nothing]);
+        // Run down: one old painted word after the name, no ads.
+        let worn = SignPlan::new(Style::SlabTower, LandUse::Commercial, 0.7, &ex);
+        assert_eq!(&take_all(&worn)[1..4], &[Board::ToLet, Board::Ghost, Board::Nothing]);
+        // A throwaway draw takes nothing.
+        let dry = SignPlan::new(Style::SlabTower, LandUse::Commercial, 0.1, &ex);
+        assert_eq!(dry.dry(|| dry.take()), Board::Nothing);
+        assert!(matches!(dry.take(), Board::Name(_, "Helix Data")));
+        // A shop whose own business has the shopfront: its sign is the
+        // shopfront's, not the style's again; a tenant upstairs has a board.
+        let tid = BuildingId::default();
+        let units = [unit(true, Occupant::Main), unit(false, Occupant::Tenant(tid))];
+        let marks = [Some((Mark::local("Helix Data"), "Helix Data".to_string())), Some((Mark::local("Opal Dental"), "Opal Dental".to_string()))];
+        let ex = Extras { units: &units, shop_marks: &marks, own: Some(&helix), business: Some(nd_sim::BusinessKind::Office), ads: live(), ..Extras::default() };
+        let shop = SignPlan::new(Style::SlabTower, LandUse::Commercial, 0.1, &ex);
+        let boards = take_all(&shop);
+        assert!(matches!(boards[0], Board::Name(_, "Opal Dental")), "{boards:?}");
+        assert!(!boards.iter().any(|b| matches!(b, Board::Name(_, "Helix Data"))));
+        // An empty shop building in a live city: TO LET, then ads.
+        let empty = SignPlan::new(Style::SlabTower, LandUse::Commercial, 0.1, &Extras { ads: live(), ..Extras::default() });
+        assert_eq!(&take_all(&empty)[..3], &[Board::ToLet, Board::Ad, Board::Ad]);
+    }
+
+    /// [r22-signs] Drawn: on a home with no shop, sign boards and hanging
+    /// signs put nothing up (they spelled trade words in neon); on an
+    /// office, the first board spells its business and the next is a
+    /// framed ad (steel frame and lit screen).
+    #[test]
+    fn sign_boards_on_a_home_and_an_office() {
+        use crate::surface::Geometry;
+        let mut w = World::new(WorldConfig::default());
+        w.add_road(&[glam::Vec2::new(-200.0, 0.0), glam::Vec2::new(200.0, 0.0)], 1, 1);
+        w.add_zone(vec![glam::Vec2::new(-150.0, 8.0), glam::Vec2::new(150.0, 8.0), glam::Vec2::new(150.0, 80.0), glam::Vec2::new(-150.0, 80.0)], LandUse::Residential);
+        let lot = w.lots.values().find(|l| l.usable()).cloned().expect("a lot");
+        let (rules, pal) = (BuildingRules::default(), Palette::default());
+        let finish = |lu| Finish { rules: rules.for_land_use(lu), style: rules.style(Tier::Mid), palette: &pal };
+        let face = Face::from_edge(glam::Vec2::new(-4.0, -4.0), glam::Vec2::new(4.0, -4.0));
+        let home = Ctx::new(&lot, Style::Tenement, LandUse::Residential, 4, Tier::Mid, 0.9, 3, finish(LandUse::Residential), &Extras::default());
+        let mut g = Geometry::default();
+        let mut rng = <rand_chacha::ChaCha8Rng as rand::SeedableRng>::seed_from_u64(1);
+        for _ in 0..4 {
+            super::super::parts::sign_board(&mut g, &home, &mut rng, &face, 0.0, 3.3, 4.0, 0.6);
+            super::super::parts::vertical_sign(&mut g, &home, &mut rng, &face, 1.0, 4.0, 6.0);
+        }
+        assert_eq!(g.triangle_count(), 0, "a home put up a sign");
+        let ad = crate::ads::Ad { mark: crate::logo::Mark::local("Helix Data"), name: "Helix Data".into(), slogan: String::new() };
+        let ex = Extras { own: Some(&ad), business: Some(nd_sim::BusinessKind::Office), ..Extras::default() };
+        let office = Ctx::new(&lot, Style::SlabTower, LandUse::Commercial, 8, Tier::Mid, 0.9, 3, finish(LandUse::Commercial), &ex);
+        let glow = |g: &Geometry| g.parts.get(Surface::Glow.index()).map_or(0, |m| m.positions.len());
+        let metal = |g: &Geometry| g.parts.get(Surface::Metal.index()).map_or(0, |m| m.positions.len());
+        // A hanging sign too short for the name leaves it to the boards.
+        let mut short = Geometry::default();
+        super::super::parts::vertical_sign(&mut short, &office, &mut rng, &face, 1.0, 4.0, 1.0);
+        assert_eq!(short.triangle_count(), 0);
+        let mut name = Geometry::default();
+        super::super::parts::sign_board(&mut name, &office, &mut rng, &face, 0.0, 3.3, 4.0, 0.6);
+        assert!(glow(&name) > 40 && metal(&name) == 0, "the name in letters: {}", glow(&name));
+        let mut framed = Geometry::default();
+        super::super::parts::sign_board(&mut framed, &office, &mut rng, &face, 0.0, 3.3, 4.0, 0.6);
+        assert!(glow(&framed) > 0 && metal(&framed) > 0, "an ad in a frame");
     }
 }

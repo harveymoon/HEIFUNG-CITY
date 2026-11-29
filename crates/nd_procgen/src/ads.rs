@@ -108,7 +108,8 @@ pub fn ad_of(world: &World, id: BuildingId, h: u64) -> Option<Ad> {
 }
 
 /// [r17-logos] By unit of building `id`: the mark and trading name of the
-/// business in it (its own business, or the tenant's), for its shop sign.
+/// business in it (its own business, or the tenant's), for its shop sign
+/// ([r22-signs] and a tenant's board upstairs).
 pub fn shop_marks(world: &World, id: BuildingId) -> Vec<Option<(Mark, String)>> {
     let Some(b) = world.buildings.get(id) else { return Vec::new() };
     b.units
@@ -119,7 +120,10 @@ pub fn shop_marks(world: &World, id: BuildingId) -> Vec<Option<(Mark, String)>> 
                 nd_sim::buildings::Occupant::Tenant(t) => t,
                 nd_sim::buildings::Occupant::Vacant => return None,
             };
-            if !u.shopfront {
+            // [r22-signs] A tenant upstairs too (its board is one of the
+            // building's own: `buildings::SignPlan`); the building's own
+            // business upstairs is its `ad_of`.
+            if !u.shopfront && who == id {
                 return None;
             }
             ad_of(world, who, 0).map(|a| (a.mark, a.name))

@@ -77,7 +77,7 @@ fn sign_colour(c: &Ctx, i: usize) -> [f32; 3] {
 fn shop_sign(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, let_: bool, col: [f32; 3], mark: Option<&(crate::logo::Mark, String)>) {
     let f = &c.frame;
     if !let_ {
-        face.bx(g, f, Matte, t, y, 0.06, Vec3::new(w * 0.6, 0.6, 0.12), TO_LET);
+        super::parts::to_let_board(g, c, face, t, y, 0.06, w, 0.4, nd_sim::hash::mix(c.seed, t.to_bits() as u64 ^ 0x5C));
         return;
     }
     face.bx(g, f, Matte, t, y, 0.08, Vec3::new(w, 0.8, 0.16), DARK);
@@ -131,12 +131,12 @@ fn fascia_sign(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, walk: f32
     let f = &c.frame;
     let d = walk + 0.2;
     if !let_ {
-        face.bx(g, f, Matte, t, y, d, Vec3::new(w * 0.55, 0.7, 0.1), TO_LET);
+        super::parts::to_let_board(g, c, face, t, y, d, w * 0.92, 0.5, nd_sim::hash::mix(c.seed, t.to_bits() as u64));
         return;
     }
     face.bx(g, f, Matte, t, y, d, Vec3::new(w, 0.95, 0.12), DARK);
-    // [r17-logos] The tenant's logo and name; else its trade word; else a
-    // shop word in neon (they were blocks of light for letters).
+    // [r17-logos] The tenant's logo and name; else its trade word (they
+    // were blocks of light for letters); else a bare board.
     if let Some(m) = mark {
         mark_on_board(g, c, face, t, y, d + 0.07, w * 0.9, 0.72, m);
         return;
@@ -146,13 +146,9 @@ fn fascia_sign(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, walk: f32
         super::eatout::neon_word(g, c, face, t, y, d + 0.07, h, word, mul(col, 1.8));
         return;
     }
-    let salt = nd_sim::hash::mix(c.seed, t.to_bits() as u64);
-    let shop = super::parts::sign_word(c, salt, w / 0.95);
-    let out = f.dir3(face.out).normalize_or_zero();
-    let read = (-out).cross(Vec3::Y).normalize_or_zero();
-    let mut paint = crate::logo::Paint::lit(&crate::logo::Mark::local(shop), 1.0);
-    paint.light = mul(col, 2.2 * (1.0 - 0.4 * c.wear));
-    crate::logo::sign_line(g.part(Glow), f.at2(face.at(t, d + 0.07), y), read, out, w * 0.9, 0.75, None, shop, &paint, crate::logo::Ink::Light);
+    // [r22-signs] A let shop with no name to show keeps a bare board (it
+    // spelled a random trade word: a shop the town does not have).
+    let _ = (col, f);
 }
 
 /// Sodium lamps over a car park rectangle, every `step` m along its middle.
@@ -206,9 +202,9 @@ fn pylon(g: &mut Geometry, c: &Ctx, p: Vec2, h: f32, panels: &[(bool, [f32; 3], 
             let face = Face::new(p + Vec2::new(-1.2, out.y * 0.22), p + Vec2::new(1.2, out.y * 0.22), out);
             match (lit, mark) {
                 (true, Some(m)) => mark_on_board(g, c, &face, 0.0, y, 0.02, 2.2, 0.5, m),
+                // [r22-signs] No name to show: a bare panel (not a made-up trade).
                 (true, None) => {
-                    let w = super::parts::sign_word(c, nd_sim::hash::mix(c.seed, k as u64 + 77), 4.0);
-                    super::eatout::face_words(g, c, &face, 0.0, y, 0.02, 2.1, 0.34, w, Glow, mul(*col, 1.8), 0.14, 0.0);
+                    let _ = col;
                 }
                 (false, _) => {
                     super::eatout::face_words(g, c, &face, 0.0, y, 0.02, 1.6, 0.28, "TO LET", Matte, [0.12, 0.12, 0.13], 0.12, 0.0);
