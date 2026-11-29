@@ -148,6 +148,14 @@ fn drum_dome(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, y0:
     }
     drum_stripe(g, f, Matte, p, r, top - 0.36, 0.3, pt.accent);
     night_ring(g, f, p, r, top - 0.47, 0.08, mul(pt.accent, 1.2));
+    // [r21-detail] A shop's name in raised lit letters on the stripe over
+    // its door, bent round the drum.
+    if trades(c) && r > 2.5 {
+        // Over a door that faces the street, else straight to the street
+        // (the skips also hold link tubes).
+        let a = skip.iter().map(|s| s.0).filter(|a| a.sin() < -0.3).min_by(|x, y| x.sin().total_cmp(&y.sin())).unwrap_or(-FRAC_PI_2);
+        collar_sign(g, c, p, r + 0.05, top - 0.21, a, 0.22, mix(pt.accent, [1.0, 1.0, 1.0], 0.5));
+    }
     if dome_h > 3.2 && r > 3.0 {
         porthole_row_ball(g, c, rng, p, r, dome_h, top, 0.42, win(pt, pr * 0.85), spacing * 1.15, &[], RIM);
     }
@@ -179,7 +187,7 @@ fn sky_pad(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, mast: f32, room: f32, pt:
 }
 
 /// A round sign for a shop or office: a white disc on a post facing the
-/// street with a lit ring and a dot (no lettering), dimmed by day.
+/// street with a lit ring and the shop's name, dimmed by day.
 fn emblem(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, near: Vec2) {
     let f = &c.frame;
     let Some(p) = [near + Vec2::new(3.2, -1.0), near + Vec2::new(-3.2, -1.0), near + Vec2::new(2.5, 1.5)].into_iter().find(|q| c.inside_local(*q) && distance_to_boundary(*q, &c.lot_poly) > 1.4) else { return };
@@ -201,9 +209,9 @@ fn emblem(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, near: Vec2) {
         let j = (i + 1) % 16;
         g.part(Glow).quad_facing([ri[i], ro[i], ro[j], ri[j]], n, rgba(col));
     }
-    let dot_c = centre + t1 * 0.18 + Vec3::Y * 0.12;
-    let dot: Vec<Vec3> = (0..8).map(|i| dot_c + n * 0.035 + (t1 * (i as f32 / 8.0 * TAU).cos() + Vec3::Y * (i as f32 / 8.0 * TAU).sin()) * 0.2).collect();
-    g.part(Glow).cap(&dot, n, rgba(mul(col, 0.9)));
+    // [r21-detail] The name across the middle (was a dot): lit letters.
+    let read = (-n).cross(Vec3::Y).normalize_or_zero();
+    letters(g, centre + n * 0.035, read, n, 1.0, 0.26, capsule_name(c.seed), mul(col, 0.9));
     mark_glow(g, from, NEON_MARK);
 }
 
@@ -694,6 +702,11 @@ fn pill(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, r: f32, h: f32, 
             break;
         }
     }
+    // [r21-detail] The tenant's name on the lobby's canopy ring over the door.
+    if let Some(d) = door_at.filter(|_| trades(c)) {
+        let a = (d - p).y.atan2((d - p).x);
+        collar_sign(g, c, p, r, lobby + 0.175, a, 0.24, mix(pt.accent, [1.0, 1.0, 1.0], 0.5));
+    }
     (top, door_at)
 }
 
@@ -751,6 +764,10 @@ pub fn saucer_stack(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, pad: bool) {
             doors.push(e);
             break;
         }
+    }
+    // [r21-detail] The tenant's name round the lobby roof's edge over the door.
+    if let Some(&d) = doors.first().filter(|_| trades(c)) {
+        collar_sign(g, c, p, rl + 0.25, base - 0.15, (d - p).y.atan2((d - p).x), 0.24, mix(pt.accent, [1.0, 1.0, 1.0], 0.5));
     }
     let mut keep = vec![(p, r + 0.5)];
     if let Some(&(q, rq)) = pk.get(1) {
@@ -989,6 +1006,11 @@ pub fn dome_campus(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     drum_stripe(g, f, Matte, p, r, h - 0.42, 0.3, pt.accent);
+    // [r21-detail] The campus's name round the top stripe, over its door.
+    if trades(c) {
+        let a = skip_door.map(|d| d.0).unwrap_or(-FRAC_PI_2);
+        collar_sign(g, c, p, r + 0.05, h - 0.27, a, 0.24, mix(pt.accent, [1.0, 1.0, 1.0], 0.5));
+    }
     night_ring(g, f, p, r, h - 0.54, 0.08, mul(pt.accent, 1.2));
     let crown = h + roof;
     radar_ball(g, c, p, crown - 0.25, (r * 0.17).clamp(1.3, 3.0), WHITES[1], RIM);
@@ -1017,4 +1039,62 @@ pub fn dome_campus(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     emblem_maybe(g, c, rng, doors.first().copied());
     grounds(g, c, rng, &keep, &doors, &pt, 7);
+}
+
+/// [r21-detail] Fictional names for the capsule district's shops and offices.
+const CAPSULE_NAMES: [&str; 14] = ["ORBIT", "NOVA", "LUNA BAR", "ZENITH", "ATOMIC", "COMET", "PULSAR", "ASTRO", "VEGA", "SATURNA", "STARDUST", "MOONBASE", "IONIC", "ROCKET"];
+
+fn capsule_name(seed: u64) -> &'static str {
+    CAPSULE_NAMES[(crate::hash::hash2(seed, 0xCA95) % CAPSULE_NAMES.len() as u64) as usize]
+}
+
+/// One line of lit letters (Glow; the caller marks them) at most `w` wide
+/// and `h` tall, centred at `centre`, read along `right`, facing `normal`.
+#[allow(clippy::too_many_arguments)]
+fn letters(g: &mut Geometry, centre: Vec3, right: Vec3, normal: Vec3, w: f32, h: f32, text: &str, col: [f32; 3]) {
+    use crate::logo::{emit, text_prims, text_w, Ink, Paint, Place, Tess, Type};
+    let ty = Type { slant: 0.0, weight: 0.16, underline: false };
+    let th = (w / text_w(text, 1.0, ty).max(0.01)).min(h);
+    let tw = text_w(text, th, ty);
+    let (prims, _) = text_prims(text, -tw * 0.5, -th * 0.5, th, ty, Ink::Brand);
+    let mut t = Tess::default();
+    t.add(&prims);
+    let paint = Paint { brand: col, deep: col, accent: col, light: col, dark: col };
+    emit(g.part(Glow), &t, &Place { centre, right, up: Vec3::Y, normal, lift: 0.002 }, &paint, 1.0);
+}
+
+/// [r21-detail] A sign bent round a drum (lot-local centre `p`, outer
+/// radius `r`): the business's name in raised lit letters `h` tall at height
+/// `y`, centred on lot-local angle `a`, each letter set square to the drum
+/// where it stands, 4 cm off it. Lit like the signs (neon mark).
+#[allow(clippy::too_many_arguments)]
+fn collar_sign(g: &mut Geometry, c: &Ctx, p: Vec2, r: f32, y: f32, a: f32, h: f32, col: [f32; 3]) {
+    use crate::logo::{text_w, Type};
+    let f = &c.frame;
+    let text = capsule_name(c.seed);
+    let ty = Type { slant: 0.0, weight: 0.16, underline: false };
+    let rr = r + 0.04;
+    // At most a quarter of the way round.
+    let h = h.min(std::f32::consts::FRAC_PI_2 * rr / text_w(text, 1.0, ty).max(0.01));
+    let tw = text_w(text, h, ty);
+    let out = |ang: f32| f.dir3(Vec2::from_angle(ang));
+    // Which way along the arc reads left to right from outside.
+    let right_at = |ang: f32| (-out(ang)).cross(Vec3::Y);
+    let tan = f.dir3(Vec2::new(-a.sin(), a.cos()));
+    let sgn = if tan.dot(right_at(a)) >= 0.0 { 1.0 } else { -1.0 };
+    let from = g.get(Glow).colors.len();
+    let k = h / crate::logo_font::GLYPH_H;
+    let mut x = -tw * 0.5;
+    for ch in text.chars() {
+        if ch == ' ' {
+            x += crate::logo_font::SPACE * k;
+            continue;
+        }
+        let cw = crate::logo_font::GLYPH_W * k;
+        let ang = a + sgn * (x + cw * 0.5) / rr;
+        let centre = f.at2(p + Vec2::from_angle(ang) * rr, y);
+        letters(g, centre, right_at(ang).normalize_or_zero(), out(ang), cw * 1.05, h, &ch.to_string(), col);
+        x += crate::logo_font::ADVANCE * k;
+    }
+    mark_glow(g, from, NEON_MARK);
 }

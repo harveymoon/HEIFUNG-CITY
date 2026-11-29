@@ -333,8 +333,14 @@ pub fn twist_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         band(g, f, Panel, &offset_poly(&plate, -0.12), &offset_poly(&plate, -0.12), y + fh - 0.25, y + fh, mul(pick(rng, &pal.panel), 0.8));
         if k % 2 == 0 {
             // Lit at mid-floor, on the facade where the glass is there.
-            let mid: Vec<Vec2> = if prev.len() == plate.len() { prev.iter().zip(&plate).map(|(a, b)| a.lerp(*b, 0.5)).collect() } else { prev.clone() };
-            curtain_lights(g, c, rng, &mid, y, 1, fh);
+            // [r21-detail] Laid on the twisted glass itself (gallery check:
+            // flat panes on the mid-floor outline crossed the twisted
+            // facets and showed as white wedges at every floor after dark).
+            if prev.len() == plate.len() {
+                twist_lights(g, c, rng, &prev, &plate, y, fh);
+            } else {
+                curtain_lights(g, c, rng, &prev, y, 1, fh);
+            }
         }
         prev = plate;
         y += fh;
@@ -349,6 +355,66 @@ pub fn twist_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     bollards(g, c, &front, 5, 1.6);
     for k in 0..3 {
         lamp_post_in(g, c, front.at(-front.len * 0.35 + k as f32 * front.len * 0.35, -1.5), 3.5, pal.lamp);
+    }
+}
+
+/// [r21-detail] [`curtain_lights`] for one twisted floor, from the outline
+/// `bottom` at `y0` to `top` at `y0 + fh` (same vertex count): each lit
+/// pane laid on the glass as `MeshData::band` triangulates it (each facet
+/// two flat triangles split on a diagonal), a pane's depth out, in a grid of
+/// small pieces so it follows the fold instead of crossing it. Makes the
+/// same random draws as `curtain_lights` on the mid-floor outline.
+fn twist_lights(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, bottom: &[Vec2], top: &[Vec2], y0: f32, fh: f32) {
+    let f = &c.frame;
+    let n = bottom.len();
+    let mid: Vec<Vec2> = bottom.iter().zip(top).map(|(a, b)| a.lerp(*b, 0.5)).collect();
+    let lit = c.lit_chance();
+    let v3 = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
+    for (i, face) in c.faces(&mid).into_iter().enumerate() {
+        let segs = (face.len / 3.2).floor().max(1.0) as i32;
+        let seg = face.len / segs as f32;
+        let j = (i + 1) % n;
+        let q = [v3(bottom[i], y0), v3(bottom[j], y0), v3(top[j], y0 + fh), v3(top[i], y0 + fh)];
+        let tri = |a: usize, b: usize, cc: usize| (q[b] - q[a]).cross(q[cc] - q[a]);
+        let diag02 = tri(0, 1, 2).dot(tri(0, 2, 3)) >= 0.0;
+        let out2 = face.out;
+        // The facet's point at `u` along, `s` up (0..1), out by a pane.
+        let at = |u: f32, s: f32| {
+            let (p, nrm) = if diag02 {
+                if s <= u { (q[0] + (q[1] - q[0]) * u + (q[2] - q[1]) * s, tri(0, 1, 2)) } else { (q[0] + (q[3] - q[0]) * s + (q[2] - q[3]) * u, tri(0, 2, 3)) }
+            } else if u + s <= 1.0 {
+                (q[0] + (q[1] - q[0]) * u + (q[3] - q[0]) * s, tri(0, 1, 3))
+            } else {
+                (q[2] + (q[3] - q[2]) * (1.0 - u) + (q[1] - q[2]) * (1.0 - s), tri(1, 2, 3))
+            };
+            let mut nrm = nrm.normalize_or_zero();
+            if Vec2::new(nrm.x, nrm.z).dot(out2) < 0.0 {
+                nrm = -nrm;
+            }
+            let w = p + nrm * crate::depth::PANE;
+            f.at(w.x, w.y, w.z)
+        };
+        for k in 0..segs {
+            if !coin(rng, lit) {
+                continue;
+            }
+            let t = (k as f32 + 0.5) * seg;
+            let wc = pick(rng, &c.style.window_colors);
+            let col = mul(wc, rng.random_range(0.35..0.8));
+            let (u0, u1) = ((t - seg * 0.425) / face.len, (t + seg * 0.425) / face.len);
+            let (s0, s1) = (0.5 - 0.21, 0.5 + 0.21);
+            let out = f.dir3(face.out);
+            const COLS: i32 = 8;
+            window_light(g, c, |g| {
+                let m = g.part(Glow);
+                for cpos in 0..COLS {
+                    let (ua, ub) = (u0 + (u1 - u0) * cpos as f32 / COLS as f32, u0 + (u1 - u0) * (cpos + 1) as f32 / COLS as f32);
+                    for (sa, sb) in [(s0, 0.5), (0.5, s1)] {
+                        m.quad_facing([at(ua, sa), at(ub, sa), at(ub, sb), at(ua, sb)], out, rgba(col));
+                    }
+                }
+            });
+        }
     }
 }
 

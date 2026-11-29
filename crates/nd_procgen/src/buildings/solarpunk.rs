@@ -589,6 +589,29 @@ pub fn timber_terrace(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
     }
+    // [r21-detail] Back gardens (the lot's bare floor before): a paved
+    // patio by each back door, grass, slatted fences between the gardens
+    // and across their end, and the deep leftover past that.
+    let back_room = area.v1 - row.v1;
+    if back_room > 3.0 {
+        let yd = back_room.min(8.0) - 0.4;
+        let end = row.v1 + yd;
+        let fence = mul(pal.wood, 0.62);
+        ground(g, f, Paving, &clip_box(&c.poly, row.u0, row.u1, row.v1 + 0.05, row.v1 + 1.8f32.min(yd - 0.2)), PATH_Y, mul(pal.paving, 0.82));
+        if yd > 2.2 {
+            ground(g, f, Foliage, &clip_box(&c.poly, row.u0, row.u1, row.v1 + 1.8, end), MEADOW_Y, leaf(c, 0.7));
+        }
+        for i in 1..n {
+            let u = row.u0 + i as f32 * hw;
+            if c.spans_lot(Vec2::new(u, row.v1 + 0.12), Vec2::new(u, end)) {
+                f.bx(g, Wood, u, 0.65, (row.v1 + 0.12 + end) * 0.5, Vec3::new(0.06, 1.3, end - row.v1 - 0.12), fence);
+            }
+        }
+        if area.v1 - end > 0.6 && c.spans_lot(Vec2::new(row.u0, end), Vec2::new(row.u1, end)) {
+            f.bx(g, Wood, row.c().x, 0.65, end, Vec3::new(row.w(), 1.3, 0.06), fence);
+            super::harbour::back_beyond(g, c, row.u0, row.u1, end + 0.2, area.v1 - 0.2);
+        }
+    }
     if garden > 0.0 {
         ground(g, f, Foliage, &clip_box(&c.poly, row.u0, row.u1, area.v0 + 0.05, row.v0 - 0.05), MEADOW_Y, leaf(c, 0.8));
         // Bulbs along the gardens' front, post to post.

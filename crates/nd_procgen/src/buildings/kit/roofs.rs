@@ -83,6 +83,8 @@ pub(crate) fn roof_trim(g: &mut Geometry, c: &Ctx, bottom: &[Vec2], top: &[Vec2]
                 m.quad_facing([p(0.0, y0, g0), p(len, y0, g0), p(len, y0, g1), p(0.0, y0, g1)], -glam::Vec3::Y, col);
                 m.quad_facing([p(0.0, y0, g0), p(0.0, y0, g1), p(0.0, y1, g1), p(0.0, y1, g0)], -f.dir3(tan), col);
                 m.quad_facing([p(len, y0, g0), p(len, y0, g1), p(len, y1, g1), p(len, y1, g0)], f.dir3(tan), col);
+                // [r21-detail] For the downpipes (`footing::dress`).
+                g.gutters.push(crate::surface::Gutter { a: p(0.0, y0, g1), b: p(len, y0, g1), out: glam::Vec2::new(o3.x, o3.z).normalize_or_zero() });
             } else if run.abs() < 0.3 * most {
                 // A verge: a board up each raking edge, just out from the end.
                 for (b, t) in [(b0, t0), (b1, t1)] {

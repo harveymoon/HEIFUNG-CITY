@@ -392,10 +392,66 @@ fn kiosk(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         c.frame.bx(g, Glass, p.x, 1.2, p.y, Vec3::new(1.0, 2.4, 1.0), tint(c, rng));
         return;
     };
-    block(g, c, Glass, &r, 0.0, 2.8, tint(c, rng));
-    block(g, c, Concrete, &r.inset(-0.15), 2.8, 3.1, mul(SPANDRELS[1], 0.9));
+    // [r21-detail] A campus coffee pavilion (was a glass box under a slab):
+    // a cast plinth, the glass between slim mullions, a thin roof slab
+    // reaching out over the counter with downlights under it, the counter
+    // and a lit menu screen inside, a bar shelf and stools outside where
+    // there is room, and a name strip on the fascia.
+    let f = &c.frame;
+    let pal = c.palette;
+    let frame_c = mul(SPANDRELS[0], 0.85);
+    block(g, c, Concrete, &r.inset(-0.08), 0.0, 0.14, mul(SPANDRELS[1], 1.05));
+    block(g, c, Glass, &r, 0.14, 2.8, tint(c, rng));
     let fr = r.front();
-    campus_door(g, c, rng, &fr, 0.0, (fr.len * 0.5).min(1.4), true);
+    let reach = (c.reach_out(&fr) - 0.2).clamp(0.15, 1.2);
+    block(g, c, Concrete, &R::new(r.u0 - 0.2, r.u1 + 0.2, r.v0 - reach, r.v1 + 0.15), 2.8, 3.04, mul(SPANDRELS[1], 0.9));
+    // Mullions at the corners and every ~1.2 m along each face.
+    g.lod(Lod::Mid, |g| {
+        for face in [r.front(), r.back(), r.left(), r.right()] {
+            let n = ((face.len / 1.2).round() as i32).max(1);
+            for k in 0..=n {
+                let t = -face.len * 0.5 + face.len * k as f32 / n as f32;
+                face.bx(g, f, Metal, t, 1.47, 0.03, Vec3::new(0.06, 2.66, 0.06), frame_c);
+            }
+            face.bx(g, f, Metal, 0.0, 0.19, 0.03, Vec3::new(face.len, 0.1, 0.06), frame_c);
+        }
+    });
+    // Inside: the counter along the back, the menu screen over it.
+    let back = r.back();
+    let inner = (back.len - 0.6).max(0.6);
+    f.bx(g, Matte, r.c().x, 0.56, r.v1 - 0.4, Vec3::new(inner, 0.84, 0.5), mul(pal.wood, 0.7));
+    f.bx(g, Metal, r.c().x + inner * 0.3, 1.12, r.v1 - 0.45, Vec3::new(0.38, 0.3, 0.32), [0.62, 0.62, 0.6]);
+    let from = g.part(Glow).positions.len();
+    f.bx(g, Glow, r.c().x - inner * 0.15, 2.05, r.v1 - 0.06, Vec3::new((inner * 0.5).min(1.4), 0.55, 0.03), mul(ATRIUM, 0.6));
+    mark_glow(g, from, NIGHT_MARK);
+    // Downlights under the roof's reach.
+    if reach > 0.5 {
+        for s in [-1.0f32, 1.0] {
+            let p = fr.at(s * fr.len * 0.25, reach * 0.5);
+            night_box(g, c, p.x, 2.775, p.y, Vec3::new(0.22, 0.03, 0.22), LAMP);
+        }
+    }
+    // The door at one end of the front, a bar shelf and stools along the rest.
+    let side = if c.seed % 2 == 0 { 1.0 } else { -1.0 };
+    let dw = (fr.len * 0.36).clamp(0.9, 1.2);
+    campus_door(g, c, rng, &fr, side * (fr.len * 0.5 - dw * 0.5 - 0.15), dw, false);
+    let shelf = fr.len - dw - 0.6;
+    if shelf > 0.8 && reach > 0.5 {
+        let t = -side * (fr.len * 0.5 - 0.15 - shelf * 0.5);
+        fr.bx(g, f, Wood, t, 1.08, 0.18, Vec3::new(shelf, 0.05, 0.3), mul(pal.wood, 0.85));
+        g.lod(Lod::Mid, |g| {
+            let n = ((shelf / 0.7).floor() as i32).max(1);
+            for k in 0..n {
+                let ts = t - shelf * 0.5 + (k as f32 + 0.5) * shelf / n as f32;
+                let p = fr.at(ts, 0.62);
+                g.part(Metal).cylinder(f.to_world(p.x, p.y), 0.03, 0.03, 0.0, 0.72, 5, rgba(frame_c));
+                g.part(Matte).cylinder(f.to_world(p.x, p.y), 0.17, 0.17, 0.72, 0.77, 8, rgba(bright(c, rng)));
+            }
+        });
+    }
+    // A name strip along the fascia.
+    let strip = bright(c, rng);
+    fr.decal(g, f, Matte, 0.0, 2.92, reach + 0.012, (fr.len * 0.55).min(2.2), 0.12, strip);
 }
 
 // ── homes ─────────────────────────────────────────────────────────────────────

@@ -245,6 +245,8 @@ pub fn dress(g: &mut Geometry, c: &Ctx, style: super::Style) {
     super::flank::dress(g, &flanks, c.seed);
     // [PD7] Gear on bare tower roofs.
     super::rooftop::dress(g, c, style, &walls);
+    // [r21-detail] Downpipes from the gutters, down the walls under them.
+    super::downpipes::dress(g, &walls, c.seed);
     // Base courses: walls standing on the ground.
     let mut courses: Vec<(Wall, Vec<(f32, f32)>)> = Vec::new();
     for w in walls.iter().filter(|w| w.y.abs() < 0.03) {

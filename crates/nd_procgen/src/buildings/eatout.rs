@@ -14,7 +14,7 @@
 use super::kit::{block, fit, gable_roof, pane, pane_row, planter, table, R};
 use super::parts::*;
 use super::{Ctx, Face};
-use crate::surface::{Geometry, Surface::*};
+use crate::surface::{Geometry, Lod, Surface::*};
 use glam::{Vec2, Vec3};
 use rand::Rng;
 
@@ -910,6 +910,45 @@ pub fn music_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     graffiti(g, c, rng, &r.left(), 0.0, 3.0, 1.0 + c.wear);
     grime(g, c, rng, &fr, 0.0, h, 0.8);
+    music_hall_back(g, c, rng, &r, h, low);
+}
+
+/// [r21-detail] The hall's back (gallery check: a blank brick box): brick
+/// piers every 4-5 m with a cast band at the gallery floor on a brick hall,
+/// two fire exits with a lamp and a small canopy over each, the
+/// extract's air handlers on the wall and downpipes off the roof.
+fn music_hall_back(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, h: f32, low: bool) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let back = r.back();
+    if back.len < 6.0 {
+        return;
+    }
+    if low {
+        let pier = mul(pick(rng, &pal.brick), 0.62);
+        let n = ((back.len / 4.5).round() as i32).max(2);
+        for k in 0..=n {
+            let t = -back.len * 0.5 + 0.25 + (back.len - 0.5) * k as f32 / n as f32;
+            back.bx(g, f, Brick, t, h * 0.5, 0.07, Vec3::new(0.5, h, 0.14), pier);
+        }
+        g.lod(Lod::Mid, |g| back.bx(g, f, Concrete, 0.0, 4.2, 0.09, Vec3::new(back.len - 0.1, 0.22, 0.18), mul(pal.concrete(0), 0.85)));
+    }
+    let exit = mul([0.16, 0.34, 0.22], 1.0 - 0.3 * c.wear);
+    for s in [-0.3f32, 0.3] {
+        let t = s * back.len;
+        back.decal(g, f, Metal, t, 1.1, 0.03, 1.6, 2.2, exit);
+        g.lod(Lod::Mid, |g| {
+            back.decal(g, f, Matte, t, 1.0, 0.04, 1.4, 0.06, mul(exit, 0.5));
+            back.decal(g, f, Matte, t, 2.55, 0.035, 0.6, 0.2, [0.12, 0.62, 0.3]);
+        });
+        canopy(g, c, &back, t, 2.85, 2.0, 0.9, mul(pal.steel, 0.7));
+    }
+    let n = ((back.len / 7.0).floor() as i32).clamp(1, 3);
+    for k in 0..n {
+        let t = -back.len * 0.12 + back.len * 0.24 * k as f32 / n.max(1) as f32;
+        ac_unit(g, c, &back, t, h - 2.0, 0.2);
+    }
+    downpipes(g, c, rng, &back, h + 0.2);
 }
 
 // ── bowling alley ────────────────────────────────────────────────────────────

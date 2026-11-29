@@ -6,6 +6,7 @@
 //! which knows where the water is; everything here stays on the lot.
 
 use super::parts::*;
+use super::kit::clip_box;
 use super::Ctx;
 use crate::surface::{Geometry, Surface::*};
 use glam::{Vec2, Vec3};
@@ -151,6 +152,92 @@ pub fn tidal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     fence_lot(g, c, &yard, 2.2, false);
     floodlight(g, c, front.at(-front.len * 0.35, -1.5), 9.0);
     sign_board(g, c, rng, &front, front.len * 0.2, 2.6, (front.len * 0.35).min(8.0), 0.8);
+    // [r21-detail] The rest of the pad (gallery check: one turbine house in
+    // a corner of a bare 129 x 109 m pad): the free land in front of the
+    // houses gets a fenced switchyard with a transformer per two turbines
+    // and its bus-bar gantries, a two-storey control block with its car
+    // park, and painted roadways between; the margins grass.
+    let houses_front = hi.y - (d * 0.05).max(0.8) - rows.len() as f32 * (2.0 * hd + ROW_GAP) + ROW_GAP;
+    tidal_pad(g, c, rng, lo, hi, houses_front - 2.0, rows.iter().sum::<u32>(), wall);
+}
+
+/// [r21-detail] The tidal plant's land side, between the lot's front `lo.y`
+/// and `v_end` (in front of the turbine houses). Fixed layout; the control block's
+/// window lights draw from `rng` (after everything else).
+fn tidal_pad(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, lo: Vec2, hi: Vec2, v_end: f32, turbines: u32, wall: [f32; 3]) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let (v0, v1) = (lo.y + 3.0, v_end);
+    let w = hi.x - lo.x;
+    if v1 - v0 < 10.0 || w < 24.0 {
+        return;
+    }
+    // Grass margins along the sides, inside the fence.
+    for (u0, u1) in [(lo.x + 0.8, lo.x + 3.0), (hi.x - 3.0, hi.x - 0.8)] {
+        let strip = clip_box(&c.poly, u0, u1, v0, v1);
+        ground(g, f, Foliage, &strip, 0.06, mul(pal.foliage_dry, 0.9));
+    }
+    // The switchyard: on the right half, as deep as the land allows.
+    let sw = ((w - 8.0) * 0.45).min(48.0);
+    let sd = ((v1 - v0) * 0.6).min(30.0);
+    let sc = Vec2::new(hi.x - 4.0 - sw * 0.5, v0 + 2.0 + sd * 0.5);
+    let pen = rect(sc.x, sc.y, sw * 0.5, sd * 0.5);
+    if sw >= 10.0 && sd >= 8.0 && poly_inside(c, &pen) {
+        ground(g, f, Dirt, &pen, 0.05, pal.gravel);
+        fence_poly(g, c, &pen, 2.2, None, true);
+        let n = (turbines.div_ceil(2) as i32).clamp(2, ((sw - 4.0) / 4.0).floor().max(2.0) as i32);
+        let rows = if sd >= 18.0 { 2 } else { 1 };
+        for r in 0..rows {
+            let v = sc.y - sd * 0.5 + sd * (r as f32 + 0.5) / rows as f32;
+            for k in 0..n {
+                let u = sc.x - sw * 0.5 + 2.0 + (sw - 4.0) * (k as f32 + 0.5) / n as f32;
+                f.bx(g, Metal, u, 1.3, v, Vec3::new(2.0, 2.6, 1.6), mul(pal.metal_paint(1), 0.85));
+                f.bx(g, Metal, u + 1.25, 1.4, v, Vec3::new(0.5, 2.2, 1.4), mul(pal.steel, 0.6));
+                f.bx(g, Matte, u, 3.6, v, Vec3::new(0.16, 2.0, 0.16), [0.62, 0.6, 0.55]);
+            }
+            // Bus-bar gantry over the row.
+            for u in [sc.x - sw * 0.5 + 1.0, sc.x + sw * 0.5 - 1.0] {
+                f.bx(g, Metal, u, 3.5, v, Vec3::new(0.35, 7.0, 0.35), mul(pal.steel, 0.75));
+            }
+            f.bx(g, Metal, sc.x, 6.9, v, Vec3::new(sw - 2.0, 0.3, 0.3), mul(pal.steel, 0.75));
+            f.bx(g, Matte, sc.x, 5.0, v + 0.6, Vec3::new(sw - 2.0, 0.06, 0.06), [0.4, 0.4, 0.4]);
+        }
+    }
+    // The control block and its car park on the left.
+    let bw = (w * 0.18).clamp(10.0, 22.0);
+    let bc = Vec2::new(lo.x + 4.0 + bw * 0.5, v0 + 7.0);
+    let block_r = rect(bc.x, bc.y, bw * 0.5, 4.5);
+    if poly_inside(c, &block_r) && bc.x + bw * 0.5 < sc.x - sw * 0.5 - 3.0 {
+        extrude(g, f, Panel, &block_r, 0.0, 7.0, mix(wall, [0.82, 0.82, 0.8], 0.35));
+        for face in c.faces(&block_r) {
+            if face.len > 6.0 {
+                band_windows(g, c, rng, &face, 0.0, 2, 3.4);
+            }
+        }
+        f.bx(g, Concrete, bc.x, 7.15, bc.y, Vec3::new(bw + 0.3, 0.3, 9.3), mul(pal.concrete(1), 0.85));
+        // The car park in front of it: asphalt and painted bays.
+        let park = clip_box(&c.poly, bc.x - bw * 0.5, bc.x + bw * 0.5, v0 - 1.5, bc.y - 5.5);
+        ground(g, f, Asphalt, &park, 0.055, mul(pal.asphalt, 0.95));
+        let bays = (bw / 2.6).floor() as i32;
+        for k in 0..=bays {
+            let u = bc.x - bw * 0.5 + k as f32 * bw / bays.max(1) as f32;
+            if c.inside_local(Vec2::new(u, bc.y - 5.6)) && c.inside_local(Vec2::new(u, bc.y - 9.0)) {
+                f.bx(g, Matte, u, 0.065, bc.y - 7.3, Vec3::new(0.1, 0.01, 3.4), [0.85, 0.85, 0.8]);
+            }
+        }
+    }
+    // A painted roadway down the middle to the houses.
+    let mid_u = (bc.x + bw * 0.5 + sc.x - sw * 0.5) * 0.5;
+    if mid_u > lo.x + 6.0 && mid_u < hi.x - 6.0 {
+        ground(g, f, Asphalt, &clip_box(&c.poly, mid_u - 3.0, mid_u + 3.0, lo.y + 0.5, v1 + 2.0), 0.052, mul(pal.asphalt, 1.05));
+        let mut v = lo.y + 2.0;
+        while v < v1 {
+            if c.inside_local(Vec2::new(mid_u, v - 0.8)) && c.inside_local(Vec2::new(mid_u, v + 0.8)) {
+                f.bx(g, Matte, mid_u, 0.06, v, Vec3::new(0.12, 0.01, 1.6), [0.85, 0.82, 0.55]);
+            }
+            v += 4.0;
+        }
+    }
 }
 
 /// Well heads, a separator, a cooling tower and pipes looping across the yard.

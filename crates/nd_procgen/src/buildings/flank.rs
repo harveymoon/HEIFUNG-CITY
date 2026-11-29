@@ -269,13 +269,55 @@ fn wall(g: &mut Geometry, f: &Flank, seed: u64, i: usize) {
         let panel = mix(ground, col, 0.55);
         rect(g, s, u0, u0 + sw, top - sh, top, SIGN, panel);
         let ink = mix([0.9, 0.88, 0.8], col, 0.55);
-        let rows = 2 + (r(314) * 2.0) as i32;
-        for k in 0..rows {
-            let lh = sh / (rows as f32 * 2.0 + 1.0);
-            let yb = top - lh * (1.0 + 2.0 * k as f32);
-            let lw = sw * (0.55 + 0.35 * r(320 + k as u32));
-            let lu = u0 + (sw - lw) * 0.5;
-            rect(g, s, lu, lu + lw, yb - lh, yb, SIGN_TEXT, ink);
-        }
+        // [r21-detail] Real words (were blocks): a fictional trade name big,
+        // a line under it smaller, in the logo font, strokes flaked away by
+        // a hash. In the wall's own surface (its texture shows through the
+        // paint), the base mesh: no draw of its own.
+        let name = WALL_NAMES[(r(314) * WALL_NAMES.len() as f32) as usize % WALL_NAMES.len()];
+        let line = WALL_LINES[(r(315) * WALL_LINES.len() as f32) as usize % WALL_LINES.len()];
+        let fade = 0.12 + 0.22 * r(316);
+        let mid = u0 + sw * 0.5;
+        // Read left to right from outside (as `eatout::face_words`).
+        let read = Vec2::new(w.out.y, -w.out.x);
+        let words_seed = (seed ^ (i as u64 * 0x9E37_79B9)).wrapping_add((r(317) * 1e6) as u64);
+        wall_words(g.part(s), at(mid, top - sh * 0.36, SIGN_TEXT), read, out3, sw * 0.86, sh * 0.36, name, ink, 0.15, fade, words_seed);
+        wall_words(g.part(s), at(mid, top - sh * 0.76, SIGN_TEXT), read, out3, sw * 0.62, sh * 0.17, line, ink, 0.13, fade, words_seed ^ 0x51);
+    }
+}
+
+/// [r21-detail] Fictional trade names for the faded painted wall signs.
+const WALL_NAMES: [&str; 16] = [
+    "KWAN TONIC", "GOLDEN CARP SOAP", "MEI LING TEA", "HARBOUR ALES", "OKAFOR & SONS", "LUCKY STAR", "RED LANTERN RICE", "TAI FUNG RADIO",
+    "PEARL COLA", "DRAGON BISCUITS", "SAMPAN STOUT", "IRONSIDE PAINTS", "JADE MOTOR OIL", "BLUE CRANE CIGARS", "WING ON SILK", "NINE DRAGONS INK",
+];
+const WALL_LINES: [&str; 10] = ["SINCE 1931", "BEST IN TOWN", "ASK FOR IT", "FINEST QUALITY", "SOLD HERE", "EST. 1958", "DRINK IT COLD", "FOR HEALTH", "ALL DAY", "BY THE CASE"];
+
+/// One line of painted words `w` x `h` (letters as large as fit), centred
+/// at `centre`, read along `read` (world), facing `out`; strokes dropped
+/// where the paint has flaked (`fade` of them, by `seed`).
+#[allow(clippy::too_many_arguments)]
+fn wall_words(m: &mut crate::mesh::MeshData, centre: Vec3, read: Vec2, out: Vec3, w: f32, h: f32, text: &str, color: [f32; 3], weight: f32, fade: f32, seed: u64) {
+    use crate::logo::{emit, text_prims, text_w, Ink, Paint, Place, Prim, Tess, Type};
+    let ty = Type { slant: 0.0, weight, underline: false };
+    let th = (w / text_w(text, 1.0, ty).max(0.01)).min(h);
+    if th < 0.1 {
+        return;
+    }
+    let tw = text_w(text, th, ty);
+    let (prims, _) = text_prims(text, -tw * 0.5, -th * 0.5, th, ty, Ink::Brand);
+    let prims: Vec<Prim> = prims.into_iter().enumerate().filter(|(k, _)| rank01([*k as f32 * 3.17, (seed % 7919) as f32, 0.37]) >= fade).map(|(_, p)| p).collect();
+    let mut tess = Tess::default();
+    tess.add(&prims);
+    let paint = Paint { brand: color, deep: color, accent: color, light: color, dark: color };
+    let first = m.positions.len();
+    emit(m, &tess, &Place { centre, right: Vec3::new(read.x, 0.0, read.y), up: Vec3::Y, normal: out, lift: 0.0004 }, &paint, 1.0);
+    // The wall's own texture under the paint: world-projected UVs as
+    // `MeshData::quad` gives a vertical face (emit lays the design's).
+    let u = Vec3::Y.cross(out).normalize_or_zero();
+    let v = out.cross(u);
+    for k in first..m.positions.len() {
+        let p = Vec3::from(m.positions[k]);
+        m.uvs[k] = [p.dot(u), p.dot(v)];
+        m.tangents[k] = [u.x, u.y, u.z, 1.0];
     }
 }

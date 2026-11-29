@@ -809,6 +809,13 @@ pub fn gabled_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         let yp = clip_box(&c.poly, row.u0, row.u1, row.v1 + 0.05, row.v1 + yd);
         cobbles(g, c, &yp, 0.04, &pt);
+        // [r21-detail] A stone wall across the yards' end where the lot
+        // runs on, and the deep leftover beyond it.
+        let wall_v = row.v1 + yd;
+        if area.v1 - wall_v > 2.4 && c.spans_lot(Vec2::new(row.u0, wall_v), Vec2::new(row.u1, wall_v)) {
+            f.bx(g, Stone, row.c().x, 0.9, wall_v, Vec3::new(row.w(), 1.8, 0.3), mul(pt.stone, 0.9));
+            super::harbour::back_beyond(g, c, row.u0, row.u1, wall_v + 0.25, area.v1 - 0.2);
+        }
     }
 }
 
