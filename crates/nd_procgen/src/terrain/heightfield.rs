@@ -2,6 +2,7 @@
 //! the landscape's built ground (graded to the roads and lots).
 
 use super::*;
+use nd_sim::geom::smoothstep;
 
 /// The ground beyond the drawn square, out to `outer` (past anything in
 /// sight): a coarse height field from `height`, coloured like the hills,
@@ -298,11 +299,6 @@ impl LandColours {
             None => rgb,
         }
     }
-}
-
-fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// The graded ground's height at every vertex (a hair under it, so road

@@ -94,7 +94,8 @@ pub fn simplify(pts: &[Vec2], tol: f32) -> Vec<Vec2> {
     pts.iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| *p).collect()
 }
 
-fn seg_cross(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Option<(f32, f32)> {
+/// Where segments `ab` and `cd` cross, ends included: `(t, u)` along each.
+pub(super) fn seg_cross(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Option<(f32, f32)> {
     let r = b - a;
     let s = d - c;
     let den = r.perp_dot(s);
@@ -698,7 +699,7 @@ impl Graph {
                     ring.extend_from_slice(&pts[..pts.len() - 1]);
                     let v = if f { ed.b } else { ed.a };
                     let list = &out[v];
-                    let k = list.iter().position(|&(_, x, xf)| x == e && xf == !f).unwrap_or(0);
+                    let k = list.iter().position(|&(_, x, xf)| x == e && xf != f).unwrap_or(0);
                     let prev = list[(k + list.len() - 1) % list.len()];
                     e = prev.1;
                     f = prev.2;

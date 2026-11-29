@@ -156,6 +156,17 @@ pub fn emissive_palette() -> Vec<[f32; 3]> {
 
 use crate::color::rgba;
 
+/// A key's hair colour, linear: natural shades 0..=5, grey 6, white 7,
+/// 8 and up dyed in `COLORS` (the near figure's too).
+pub(crate) fn hair_rgb(k: &PersonKey) -> [f32; 3] {
+    match k.hair {
+        h @ 0..=5 => linear(HairColor::ALL[h as usize].srgb()),
+        6 => linear(ShownHair::Grey.srgb()),
+        7 => linear(ShownHair::White.srgb()),
+        d => linear(COLORS[(d - 8) as usize].srgb),
+    }
+}
+
 /// Clothes by wear: worn ones faded and a little dark.
 pub(crate) fn worn(c: [f32; 3], wear: u8) -> [f32; 3] {
     match wear {
@@ -240,12 +251,7 @@ fn head(b: &mut Builder, k: &PersonKey, at: Vec3, scale: f32, skin: [f32; 3]) {
     let hh = 0.27 * scale;
     let (hb, ht) = (at.y, at.y + hh);
     b.part(Vec3::new(at.x - hd / 2.0, hb, -hw / 2.0), Vec3::new(at.x + hd / 2.0, ht, hw / 2.0), skin, 0, false);
-    let hair_rgb = match k.hair {
-        h @ 0..=5 => linear(HairColor::ALL[h as usize].srgb()),
-        6 => linear(ShownHair::Grey.srgb()),
-        7 => linear(ShownHair::White.srgb()),
-        d => linear(COLORS[(d - 8) as usize].srgb),
-    };
+    let hair_rgb = hair_rgb(k);
     let dyed = k.hair >= 8;
     let cell = if dyed { dim_cell(k.hair - 8) } else { 0 };
     let back = at.x - hd / 2.0;

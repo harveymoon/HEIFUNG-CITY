@@ -607,7 +607,7 @@ fn add_links(g: &mut graph::Graph, max: usize, spacing: f32) -> Vec<Vec2> {
             e.pts.windows(2).all(|w| {
                 let (_, q) = nd_sim::geom::project_on_segment(w[0], p, top);
                 let (_, r) = nd_sim::geom::project_on_segment(w[1], p, top);
-                q.distance(w[0]) > 20.0 && r.distance(w[1]) > 20.0 && graph_cross(w[0], w[1], p, top).is_none()
+                q.distance(w[0]) > 20.0 && r.distance(w[1]) > 20.0 && graph::seg_cross(w[0], w[1], p, top).is_none()
             })
         });
         if !clear {
@@ -624,18 +624,6 @@ fn add_links(g: &mut graph::Graph, max: usize, spacing: f32) -> Vec<Vec2> {
         links.push(top);
     }
     links
-}
-
-fn graph_cross(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Option<(f32, f32)> {
-    let r = b - a;
-    let s = d - c;
-    let den = r.perp_dot(s);
-    if den.abs() < 1e-9 {
-        return None;
-    }
-    let t = (c - a).perp_dot(s) / den;
-    let u = (c - a).perp_dot(r) / den;
-    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some((t, u))
 }
 
 fn hash01(seed: u64, p: Vec2) -> f32 {

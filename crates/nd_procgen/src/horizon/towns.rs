@@ -12,7 +12,7 @@
 //! ground): the renderer puts each at its place, so the translucent
 //! skylines sort by distance.
 
-use super::land::{FarLand, HORIZON};
+use super::land::FarLand;
 use crate::hash::hash2_salted;
 use crate::mesh::MeshData;
 use glam::{Vec2, Vec3};
@@ -289,6 +289,3 @@ fn glow_dome(radius: f32, height: f32) -> MeshData {
     }
     m
 }
-
-/// How far a town's skyline may be seen at most.
-pub const SEEN_TO: f32 = HORIZON;

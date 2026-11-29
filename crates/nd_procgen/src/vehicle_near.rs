@@ -29,6 +29,7 @@
 //! a position on the body for the paint's flakes and the rain's beads.
 
 use super::*;
+use nd_sim::geom::smoothstep;
 
 /// One step of the near model's detail ladder, 1 (lightest) to
 /// [`NearDetail::MAX`]; 0 means no near model (the far one everywhere).
@@ -236,16 +237,11 @@ fn tag_parts_to(mesh: &mut MeshData, model: &VehicleModel, pal: &Palette, top: f
         let p = mesh.positions[i];
         let k = part_kind(mesh.colors[i], pal);
         let rel = (p[1] / top).clamp(0.0, 1.0);
-        let low = 1.0 - smooth(0.12, 0.6, rel);
+        let low = 1.0 - smoothstep(0.12, 0.6, rel);
         let d = (dirt * (0.25 + 0.75 * low)).clamp(0.0, 0.95);
         mesh.uvs[i] = [k as f32, fin + d];
         mesh.aux.push([p[0] + 0.71 * p[2], p[1] + 0.53 * p[2]]);
     }
-}
-
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -885,7 +881,7 @@ pub(super) fn car_near(b: &mut B, col: [f32; 3], d: NearDetail) {
             if dx < ra {
                 ylow = ylow.max(rr + (ra * ra - dx * dx).sqrt());
             }
-            fl = fl.max(flare * smooth(0.0, 1.0, 1.0 - dx / (ra + 0.14)));
+            fl = fl.max(flare * smoothstep(0.0, 1.0, 1.0 - dx / (ra + 0.14)));
         }
         let ylow = ylow.min(bl - 0.17);
         let (wl, wm, wb) = (w - 0.05, w, w - 0.035 - 0.015 * k);
@@ -955,9 +951,7 @@ pub(super) fn car_near(b: &mut B, col: [f32; 3], d: NearDetail) {
         if end {
             c[band::ROCKER] = bumper;
             c[band::LOWER] = bumper;
-        } else if arch && (tall || m.tuned) {
-            c[band::ROCKER] = TRIM;
-        } else if tall || cheap {
+        } else if tall || cheap || (arch && m.tuned) {
             c[band::ROCKER] = TRIM;
         }
         // Side glass, pillars, screens, roof.

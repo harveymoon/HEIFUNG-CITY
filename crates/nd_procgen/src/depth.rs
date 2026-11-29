@@ -14,12 +14,6 @@ pub const KERB_H: f32 = 0.16;
 pub const ASPHALT_Y: f32 = 0.05;
 /// Lane lines and arrows, over the asphalt.
 pub const MARK_Y: f32 = 0.085;
-/// Walk detail's pavement items stand on this: 5 mm under the kerb top
-/// (`KERB_H`), as they always have; moving it would lift every cart and
-/// sign on the pavement by that much.
-pub const WALK_PAVE_Y: f32 = 0.155;
-/// Walk detail on the carriageway: the asphalt.
-pub const WALK_ROAD_Y: f32 = ASPHALT_Y;
 
 // ── facades (metres proud of the wall) ───────────────────────────────────
 

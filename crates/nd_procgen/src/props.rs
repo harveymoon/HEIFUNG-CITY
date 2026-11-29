@@ -414,7 +414,7 @@ fn bands(m: &mut MeshData, rings: &[Vec<Vec3>], normal: impl Fn(Vec3) -> Vec3, c
         }
     }
     // Winding from the first quad against its vertices' normals.
-    let (p0, p1, p2) = (Vec3::from(rings[0][0]), Vec3::from(rings[0][1]), Vec3::from(rings[1][1]));
+    let (p0, p1, p2) = (rings[0][0], rings[0][1], rings[1][1]);
     let flip = (p1 - p0).cross(p2 - p0).dot(Vec3::from(m.normals[base as usize])) < 0.0;
     for r in 0..rings.len() - 1 {
         let a = base + (r * n) as u32;

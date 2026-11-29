@@ -810,7 +810,7 @@ pub fn bench_verges(world: &World, g: &mut Geometry, concrete: [f32; 3]) {
         let m = g.part(Surface::Concrete);
         // [r19-hillground] (W2) The lower ways the verge reaches over (the
         // mouths of the streets meeting a ring on a hill): there it drops
-        // to that way's surface (`verge_drop`) in half-metre cells, so it
+        // to that way's surface (`verge_drop_in`) in half-metre cells, so it
         // neither roofs the lower way's mouth nor hangs over it with the
         // cut seen under it; the cell between slopes down like a kerb wall.
         let lower: Vec<nd_sim::roads::SegmentId> = {
