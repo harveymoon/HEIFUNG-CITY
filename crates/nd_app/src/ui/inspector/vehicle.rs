@@ -259,7 +259,7 @@ pub(super) fn driver_card(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::CarI
                 None => j.purpose,
             });
             let line = match (purpose, dest) {
-                _ if gang.is_some() => gang.clone().unwrap_or_default(),
+                _ if gang.is_some() => gang.unwrap_or_default(),
                 (Some(p), Some(d)) => format!("{} · to {d}", purpose_label(p)),
                 (Some(p), None) => purpose_label(p),
                 (None, Some(d)) => format!("to {d}"),

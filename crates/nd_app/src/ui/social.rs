@@ -158,7 +158,7 @@ pub fn tab(ui: &mut egui::Ui, p: &mut UiCtx) {
     heading(ui, "Friendships made per day");
     if fr.len() > 1 {
         let labels: Vec<String> = (0..fr.len()).map(|i| if i + 1 == fr.len() { "today".to_string() } else { format!("{} days ago", fr.len() - 1 - i) }).collect();
-        pane::line_chart(ui, &labels, &[pane::Series::new("friendships made", bond_color(Bond::CloseFriend), fr.clone())], 110.0, &|x| format!("{x:.0}"));
+        pane::line_chart(ui, &labels, &[pane::Series::new("friendships made", bond_color(Bond::CloseFriend), fr)], 110.0, &|x| format!("{x:.0}"));
     } else {
         hint(ui, "The chart fills in day by day.");
     }

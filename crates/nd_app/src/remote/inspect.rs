@@ -385,7 +385,7 @@ pub(super) fn inspect(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             m.insert("levels".into(), json!([w.roads.node(s.a).level, w.roads.node(s.b).level]));
             m.insert("heights".into(), json!([round(z(s.a)), round(z(s.b))]));
             m.insert("inner_heights".into(), json!(w.road_inner.get(sid.0 as usize).map(|v| v.iter().map(|(t, h)| [round(*t), round(*h)]).collect::<Vec<_>>()).unwrap_or_default()));
-            m.insert("grade_crossings".into(), json!(crossings.clone()));
+            m.insert("grade_crossings".into(), json!(crossings));
         }
         return Ok(json!({ "segment": {
             "id": sid.0, "from": [round(a.x), round(a.y)], "to": [round(b.x), round(b.y)], "kind": road_kind_name(s.kind),

@@ -185,7 +185,7 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
             // nor clear of it is refused, not built as a crossing
             // the track would have to dip or climb to.
             let built = if curved { nd_sim::plan::sample_curve(&points) } else { points.clone() };
-            let built_levels = if curved { nd_sim::plan::sample_curve_levels(&points, &levels) } else { levels.clone() };
+            let built_levels = if curved { nd_sim::plan::sample_curve_levels(&points, &levels) } else { levels };
             if let Some(why) = sim.world.road_refusal(&built, &built_levels, kind, lf, lb) {
                 // [r19-hills] The road drawn is kept (it used to be cleared,
                 // so the player lost the plan): what would work is said.
@@ -449,7 +449,7 @@ pub(super) fn preview(gizmos: &mut Gizmos, p: &Preview) {
         }
     }
     if tools.curved && ctrl.len() >= 3 {
-        let mut l = levels.clone();
+        let mut l = levels;
         l.resize(ctrl.len(), tools.elevation);
         gizmos.linestrip(ctrl.iter().zip(&l).map(|(&p, &l)| at(p, l)).collect::<Vec<_>>(), Color::linear_rgb(0.3, 0.4, 0.5));
     }

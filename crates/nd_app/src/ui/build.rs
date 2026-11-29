@@ -1057,7 +1057,7 @@ fn tile(ui: &mut egui::Ui, p: &UiCtx, item: Item, on: bool, tag: Option<&str>) -
         _ => format!("{:.0}", pl.cost()),
     });
     let font = crate::ui::theme::small();
-    painter.text(egui::pos2(rect.center().x, img.bottom() + 3.0), egui::Align2::CENTER_TOP, super::fmt::elide(&name, 14), font.clone(), if on { Color32::WHITE } else { IVORY });
+    painter.text(egui::pos2(rect.center().x, img.bottom() + 3.0), egui::Align2::CENTER_TOP, super::fmt::elide(&name, 14), font, if on { Color32::WHITE } else { IVORY });
     if let Some(price) = price {
         painter.text(egui::pos2(rect.center().x, img.bottom() + 20.0), egui::Align2::CENTER_TOP, crate::ui::fmt::group_digits(&format!("${price}")), crate::ui::theme::small(), Color32::from_rgb(170, 160, 140));
     }
