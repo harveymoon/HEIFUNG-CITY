@@ -23,7 +23,7 @@ use bevy::asset::uuid_handle;
 use bevy::camera::primitives::{Frustum, Sphere};
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::math::Vec3A;
-use bevy::pbr::{DistanceFog, ExtendedMaterial, FogFalloff, MaterialExtension};
+use bevy::pbr::{DistanceFog, ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::{Shader, ShaderRef};
@@ -395,10 +395,7 @@ pub(super) fn sync_lamp_pools(
         return;
     }
     let (start, end) = lamps.reach.unwrap_or((0.0, 0.0));
-    let (f0, f1) = match fogs.iter().next().map(|f| f.falloff.clone()) {
-        Some(FogFalloff::Linear { start, end }) => (start, end),
-        _ => (0.0, 0.0),
-    };
+    let (f0, f1) = fogs.iter().next().and_then(|f| super::clouds::fog_range(&f.falloff)).unwrap_or((0.0, 0.0));
     let key = [start.round() as i32, end.round() as i32, (night * 64.0).round() as i32, (f0 / 10.0).round() as i32, (f1 / 10.0).round() as i32];
     if state.applied == Some(key) {
         return;
@@ -524,9 +521,16 @@ pub(super) fn fog_short_of_edge((start, end): (f32, f32), edge: f32) -> (f32, f3
     }
 }
 
-pub(super) fn sync_fog_reach(sim: Res<Sim>, look: Res<sky::SkyLook>, mode: Res<CameraMode>, lighting: Res<Lighting>, cams: Query<(&OrbitCamera, &GlobalTransform)>, mut fogs: Query<&mut DistanceFog, With<OrbitCamera>>) {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sync_fog_reach(sim: Res<Sim>, look: Res<sky::SkyLook>, mode: Res<CameraMode>, lighting: Res<Lighting>, clouds: Res<super::clouds::CloudSky>, cams: Query<(&OrbitCamera, &GlobalTransform)>, mut fogs: Query<&mut DistanceFog, With<OrbitCamera>>) {
     let _t = crate::frame_stats::span("sync_fog_reach");
     if lighting.heat {
+        // [r22-sky] Heat vision keeps the reach; the mist and the cloud
+        // shadows go (`CloudSky` has them off under heat).
+        for mut fog in &mut fogs {
+            let (start, end) = super::clouds::fog_range(&fog.falloff).unwrap_or((500.0, nd_sim::landscape::SIGHT));
+            super::clouds::apply_fog(&mut fog, start, end, &clouds);
+        }
         return;
     }
     let w = &sim.world;
@@ -539,14 +543,14 @@ pub(super) fn sync_fog_reach(sim: Res<Sim>, look: Res<sky::SkyLook>, mode: Res<C
     let reach = *nd_procgen::horizon::GROUND_REACH.last().unwrap_or(&nd_sim::landscape::FAR_GROUND);
     let edge = (reach - eye.x.abs().max(eye.z.abs())).hypot(eye.y.max(0.0)) - 150.0;
     let (start, end) = fog_short_of_edge(fog_falloff(*mode, vis, cam.distance), edge);
+    // [r22-sky] The reach, with the fog layer and the clouds' shadows
+    // packed in (`clouds::encode_fog`).
     for mut fog in &mut fogs {
-        let differs = match fog.falloff {
-            FogFalloff::Linear { start: s, end: e } => (s - start).abs() > 1.0 || (e - end).abs() > 1.0,
-            _ => true,
+        let (start, end) = match super::clouds::fog_range(&fog.falloff) {
+            Some((s, e)) if (s - start).abs() <= 1.0 && (e - end).abs() <= 1.0 => (s, e),
+            _ => (start, end),
         };
-        if differs {
-            fog.falloff = FogFalloff::Linear { start, end };
-        }
+        super::clouds::apply_fog(&mut fog, start, end, &clouds);
     }
 }
 

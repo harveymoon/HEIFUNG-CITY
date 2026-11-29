@@ -123,7 +123,12 @@ pub(super) fn set_weather(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         }
         None => {}
     }
-    Ok(json!({ "cloud": round(w.weather.cloud), "wind": round(w.weather.wind), "temp_c": round(w.weather.temp_c), "spell": format!("{:?}", w.weather.spell).to_lowercase(), "label": w.weather.label(), "climate": w.landscape.params.climate.key(), "weather_climate": w.weather.climate.key(), "precipitation": crate::render::climate::precip_now(w).map(|(k, i)| json!({ "kind": k, "intensity": round(i) })) }))
+    // [r22-sky] The drawn fog layer, forced for a look (render only).
+    if let Some(name) = cmd.get("fog").and_then(Value::as_str) {
+        ctx.lighting.fog_override = crate::render::clouds::fog_preset(&name.to_ascii_lowercase()).ok_or_else(|| format!("unknown fog \"{name}\": auto, none, mist or fog"))?;
+    }
+    let w = &ctx.sim.world;
+    Ok(json!({ "fog": crate::render::clouds::fog_shown(w, &ctx.lighting).map(|f| json!({ "visibility_m": f.visibility_m.round(), "depth_m": round(f.depth_m) })), "cloud": round(w.weather.cloud), "wind": round(w.weather.wind), "temp_c": round(w.weather.temp_c), "spell": format!("{:?}", w.weather.spell).to_lowercase(), "label": w.weather.label(), "climate": w.landscape.params.climate.key(), "weather_climate": w.weather.climate.key(), "precipitation": crate::render::climate::precip_now(w).map(|(k, i)| json!({ "kind": k, "intensity": round(i) })) }))
 }
 
 /// [interchange] Dev: lay the roads again from the plan (as an implement

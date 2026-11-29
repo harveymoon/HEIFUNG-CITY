@@ -16,7 +16,7 @@
 //! the fog and the daylight when they change (a handful of colour writes).
 
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
-use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::pbr::DistanceFog;
 use bevy::prelude::*;
 use nd_procgen::horizon::{self, towns, ways, FarLand, Seam};
 use nd_procgen::{MeshData, Surface};
@@ -334,10 +334,7 @@ pub(super) fn update_far_look(
     mut lights: Query<&mut Visibility, With<FarLights>>,
 ) {
     let Some(fog) = fogs.iter().next() else { return };
-    let end = match fog.falloff {
-        FogFalloff::Linear { end, .. } => end,
-        _ => nd_sim::landscape::SIGHT,
-    };
+    let end = super::clouds::fog_range(&fog.falloff).map_or(nd_sim::landscape::SIGHT, |(_, e)| e);
     let c = fog.color.to_linear();
     let rgb = [c.red, c.green, c.blue];
     let heat = lighting.heat;

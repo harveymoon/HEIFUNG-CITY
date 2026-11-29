@@ -276,6 +276,91 @@ impl Weather {
     }
 }
 
+// ── [r22-sky] fog and mist ──────────────────────────────────────────────────
+
+/// Fog lying over the city now (SK2, SK3): how far one sees at the water's
+/// level and how deep the layer is (it thins out above that height, so towers
+/// poke out of it and the hills stand clear).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fog {
+    /// Metres one sees at the water's level (5% contrast).
+    pub visibility_m: f32,
+    /// Scale height of the layer, metres: its density falls to a third
+    /// this far above the water.
+    pub depth_m: f32,
+    /// `true` on a foggy day (deep, thick, lifting late), `false` for the
+    /// morning mist over the water and low ground.
+    pub fog_day: bool,
+}
+
+/// How damp a climate's air is, `0..1`: the share of its still nights that leave mist.
+pub fn humidity(c: Climate) -> f32 {
+    match c {
+        Climate::Temperate => 0.75,
+        Climate::Tropical => 0.8,
+        Climate::Arctic => 0.45,
+        Climate::Desert => 0.12,
+        Climate::Volcanic => 0.6,
+    }
+}
+
+/// Chance a night brings a foggy morning (SK2), by climate.
+pub fn fog_day_chance(c: Climate) -> f32 {
+    match c {
+        Climate::Temperate => 0.14,
+        Climate::Tropical => 0.07,
+        Climate::Arctic => 0.08,
+        Climate::Desert => 0.02,
+        Climate::Volcanic => 0.12,
+    }
+}
+
+fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+impl Weather {
+    /// [r22-sky] The fog or mist at sim minute `tick` (seed: the landscape's).
+    /// A pure function of the weather, the hour and hashes of the seed and
+    /// the night: no state, no draw from the random stream, nothing in the
+    /// sim reads it (the renderer draws it). Mist gathers after 21:00 on
+    /// still, damp nights and burns off by about 10:00; a foggy morning
+    /// (some nights by climate) is deeper and thicker and lifts by about
+    /// noon. Wind, rain and a heat wave keep it away.
+    pub fn fog(&self, tick: u64, seed: u64) -> Option<Fog> {
+        let minute = (tick % 1440) as f32;
+        let hour = minute / 60.0;
+        // The night and the morning after it share one hash (days turn at 18:00).
+        let night = (tick + 360) / 1440;
+        let since_dusk = (hour - 18.0).rem_euclid(24.0);
+        let gather = smooth(3.0, 9.0, since_dusk);
+        let mist_lift = 1.0 - smooth(13.5, 16.0, since_dusk);
+        let fog_lift = 1.0 - smooth(15.0, 18.5, since_dusk);
+        let spell = match self.spell {
+            Spell::Storm => 0.0,
+            Spell::HeatWave => 0.3,
+            _ => 1.0,
+        };
+        // Rain clears it (heavy cloud is rain, `render/climate.rs`).
+        let dry = 1.0 - smooth(0.62, 0.85, self.cloud);
+        let c = self.climate;
+        let v = hash01(seed ^ 0xF06_F06, night, 2);
+        // Damp climates are misty most still nights, dry ones seldom.
+        let misty = hash01(seed ^ 0xF06_F06, night, 3) < humidity(c);
+        let mist = (if misty { 0.4 + 0.6 * v } else { 0.0 }) * gather * mist_lift * (1.0 - smooth(0.5, 0.72, self.wind)) * dry * spell;
+        let foggy = hash01(seed ^ 0xF06_F06, night, 1) < fog_day_chance(c);
+        let thick = if foggy { (0.6 + 0.4 * v) * gather * fog_lift * (1.0 - smooth(0.6, 0.85, self.wind)) * dry * spell } else { 0.0 };
+        if thick > 0.05 && thick >= mist {
+            Some(Fog { visibility_m: 2500.0 + (300.0 - 2500.0) * thick, depth_m: 25.0 + 45.0 * thick, fog_day: true })
+        } else if mist > 0.05 {
+            Some(Fog { visibility_m: 3000.0 + (700.0 - 3000.0) * mist, depth_m: 6.0 + 10.0 * mist, fog_day: false })
+        } else {
+            None
+        }
+    }
+}
+
 // ── the resources on the map ────────────────────────────────────────────────
 
 /// How far around a point the wind field looks for higher and lower ground.
@@ -456,6 +541,41 @@ mod tests {
         assert!(w.temp_at(15.0) > w.temp_at(5.0) + 10.0);
         assert!((diurnal(15.0) - 1.0).abs() < 1e-4 && (diurnal(5.0) + 1.0).abs() < 1e-4);
         assert!(panel_derate(44.0) < 0.95 && panel_derate(20.0) == 1.0);
+    }
+
+    #[test]
+    fn mist_gathers_at_night_burns_off_by_mid_morning_and_fog_days_come_by_climate() {
+        let mut w = Weather::for_climate(Climate::Temperate);
+        w.cloud = 0.3;
+        w.wind = 0.4;
+        let at = |w: &Weather, day: u64, h: f32| w.fog(day * 1440 + (h * 60.0) as u64, 11);
+        let (mut misty_dawns, mut fog_days, mut noon) = (0, 0, 0);
+        for d in 0..200 {
+            if at(&w, d, 6.0).is_some() {
+                misty_dawns += 1;
+            }
+            if at(&w, d, 6.0).is_some_and(|f| f.fog_day) {
+                fog_days += 1;
+            }
+            if at(&w, d, 14.0).is_some() || at(&w, d, 19.0).is_some() {
+                noon += 1;
+            }
+            // The same state gives the same fog.
+            assert_eq!(at(&w, d, 6.5), at(&w, d, 6.5));
+        }
+        assert!(misty_dawns > 120, "damp still dawns are misty: {misty_dawns}");
+        assert!((10..50).contains(&fog_days), "foggy mornings now and then: {fog_days}");
+        assert_eq!(noon, 0, "gone by the afternoon and evening");
+        // Mist is shallow, a fog day deep and thick.
+        let f = (0..200).find_map(|d| at(&w, d, 6.0).filter(|f| f.fog_day)).expect("a fog day");
+        let m = (0..200).find_map(|d| at(&w, d, 6.0).filter(|f| !f.fog_day)).expect("a misty dawn");
+        assert!(f.visibility_m < m.visibility_m && f.depth_m > 2.0 * m.depth_m);
+        // Wind and the desert keep it away.
+        let windy = Weather { wind: 0.9, ..w.clone() };
+        assert!((0..200).all(|d| at(&windy, d, 6.0).is_none()));
+        let desert = Weather { climate: Climate::Desert, ..w.clone() };
+        let dry = (0..200).filter(|d| at(&desert, *d, 6.0).is_some()).count();
+        assert!(dry < misty_dawns / 2, "desert {dry} vs temperate {misty_dawns}");
     }
 
     #[test]
