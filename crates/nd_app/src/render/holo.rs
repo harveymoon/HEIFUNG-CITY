@@ -349,7 +349,7 @@ pub fn sync_draw_hologram(
         w.road_grade_warnings(&rp, &rl, kind, f, b)
     };
     // [r4-hillside] [r19-hills] Legs on the ground too steep for the
-    // kind: a way up the hill is offered (X), found once the pointer rests
+    // kind: a way up the hill is offered (the pane's button), found once the pointer rests
     // (`sync_hill_offer`). For the points clicked, or the first and the
     // pointer while only one is down.
     let want = if !tools.curved && !tools.circle && kind != RoadKind::Rail && !tools.interchange {

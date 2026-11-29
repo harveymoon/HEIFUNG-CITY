@@ -209,12 +209,12 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
                 let g = Gesture::Road { points, lanes_fwd: lf, lanes_bwd: lb, curved, kind, elevation, car_only: tools.car_only_flag() };
                 sim.world.add_gesture(g);
                 // [r19-hills] The warnings of the road laid (a way up the hill
-                // put in by X replaces the road the preview warned about).
+                // put in by the pane's button replaces the road the preview warned about).
                 let laid = sim.world.road_grade_warnings(&built, &built_levels, kind, lf, lb);
                 let mut laid: Vec<String> = if tools.curved { laid.into_iter().filter(|m| !m.starts_with("turns ")).collect() } else { laid };
-                // [r19-hillx] The way up laid by X is not told to zig-zag again.
+                // [r19-hillx] The way up laid by the button is not told to zig-zag again.
                 if was_laid {
-                    laid.retain(|m| !m.contains("(X: switchback)"));
+                    laid.retain(|m| !m.contains("(the Road pane's way up)"));
                 }
                 fold_steep(&mut laid);
                 laid.extend(sim.world.road_trap_warnings(&built, &built_levels, kind, lf, lb));
@@ -233,9 +233,9 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
 /// button: put the way up offered in place of the road drawn (searching
 /// for it now if the pointer has not rested), or say why there is none.
 /// True when the road drawn is now the way up, to be laid (`finish_road`).
-pub(crate) fn zigzag_asked(w: &nd_sim::World, t: &mut ToolState, x: bool, ctrl: bool) -> bool {
+pub(crate) fn zigzag_asked(w: &nd_sim::World, t: &mut ToolState) -> bool {
     let asked = std::mem::take(&mut t.switchback_asked);
-    let want_zigzag = t.tool == Tool::Road && !ctrl && (x || asked);
+    let want_zigzag = t.tool == Tool::Road && asked;
     if want_zigzag {
         t.ensure_hill_offer(w);
     }
@@ -261,8 +261,8 @@ pub(crate) fn zigzag_asked(w: &nd_sim::World, t: &mut ToolState, x: bool, ctrl: 
 }
 
 /// [r19-hillx] The Topology aware draw method: the road drawn, its steep
-/// legs replaced by the way up the hill (`World::hill_route_along`), as X
-/// would; nothing when no leg is too steep or no way fits (then the usual
+/// legs replaced by the way up the hill (`World::hill_route_along`), as the
+/// pane's zig-zag button would; nothing when no leg is too steep or no way fits (then the usual
 /// refusal or warning says why). True when the road is now the way up.
 pub(crate) fn topology_route(w: &nd_sim::World, t: &mut ToolState) -> bool {
     if !t.topology || t.curved || t.circle || t.interchange || t.kind == RoadKind::Rail || t.points.len() < 2 || t.is_laid_route(&t.points.clone()) {
@@ -287,7 +287,7 @@ pub(crate) fn topology_route(w: &nd_sim::World, t: &mut ToolState) -> bool {
 
 /// [r19-hillx] The one line the Road pane and the status give for a road
 /// too steep for its hill when a way up is offered (or can be looked for).
-pub(crate) const TOO_STEEP_X: &str = "Too steep: press X (or click) to lay a zig-zag up the hill";
+pub(crate) const TOO_STEEP_X: &str = "Too steep: click here to lay a zig-zag up the hill";
 
 /// [r19-hillx] The grade checks that each say "this leg is too steep for
 /// the land" in their own words (the network's grade, the land's climb,
@@ -330,7 +330,7 @@ pub(crate) fn steep_line(tools: &ToolState) -> Option<(String, bool)> {
 }
 
 /// [r19-hills] What would get the road drawn up its hill, for the status
-/// when it is refused: the way up offered (X), the tunnel offered, or why
+/// when it is refused: the way up offered (the pane's button), the tunnel offered, or why
 /// no way fits and what to try.
 pub(crate) fn hill_advice(tools: &ToolState) -> String {
     match (&tools.hill, &tools.hill_tunnel) {

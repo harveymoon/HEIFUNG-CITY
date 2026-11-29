@@ -405,9 +405,9 @@ impl World {
                 if g > limit + 0.005 {
                     let what = land_grade_label(kind, lanes_fwd, lanes_bwd);
                     let tail = match kind {
-                        RoadKind::Path => "it will run on a bench cut into the slope; zig-zag up it (X: switchback)".to_string(),
-                        _ if limit < LOCAL_STREET_GRADE => format!("it will be eased onto cuttings and fills; zig-zag up the slope (X: switchback), or use a local street (to {:.0}%)", LOCAL_STREET_GRADE * 100.0),
-                        _ => "it will be eased onto cuttings and fills; zig-zag up the slope (X: switchback), or make it a stair street: a path, which climbs in flights of steps and fronts homes".to_string(),
+                        RoadKind::Path => "it will run on a bench cut into the slope; zig-zag up it (the Road pane's way up)".to_string(),
+                        _ if limit < LOCAL_STREET_GRADE => format!("it will be eased onto cuttings and fills; zig-zag up the slope (the Road pane's way up), or use a local street (to {:.0}%)", LOCAL_STREET_GRADE * 100.0),
+                        _ => "it will be eased onto cuttings and fills; zig-zag up the slope (the Road pane's way up), or make it a stair street: a path, which climbs in flights of steps and fronts homes".to_string(),
                     };
                     out.push(format!("between points {} and {} the land climbs {:.0}%: steeper than {what} takes ({:.0}% at most); {tail}", i + 1, i + 2, g * 100.0, limit * 100.0));
                 }
@@ -682,7 +682,7 @@ impl World {
     /// points of a switchback whose legs each climb within the grade, or
     /// None when the straight way is gentle enough already (or the land is
     /// flat, or no zig-zag of reasonable width fits on dry land). The Road
-    /// tool offers it (X) and the API returns it with the warnings.
+    /// tool offers it (a button in its pane) and the API returns it with the warnings.
     ///
     /// [r19-hills] The route search (`World::hill_route`: any reachable
     /// hill, winding with hairpins, round the city's buildings) first; the

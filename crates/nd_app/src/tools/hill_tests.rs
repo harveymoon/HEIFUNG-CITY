@@ -44,13 +44,13 @@ fn offered(t: &mut ToolState) -> Vec<SVec2> {
     pts
 }
 
-/// [r19-hillx] X lays the way up offered as it was found: its hairpins
-/// are not rounded off by auto-curve (the fillets changed its legs, so
-/// the laid road was refused or steeper than the offer), and the pane's
-/// button does the same as the key.
+/// [r19-hillx] The pane's button lays the way up offered as it was found:
+/// its hairpins are not rounded off by auto-curve (the fillets changed its
+/// legs, so the laid road was refused or steeper than the offer).
+/// (Harvey 2026-11-29: the X key for it is gone.)
 #[test]
-fn x_lays_the_way_up_as_found_and_the_button_does_the_same() {
-    for by_key in [true, false] {
+fn the_button_lays_the_way_up_as_found() {
+    {
         let mut sim = super::ramp_tests::ramp_town();
         let mut t = ToolState::default();
         t.tool = Tool::Road;
@@ -60,10 +60,8 @@ fn x_lays_the_way_up_as_found_and_the_button_does_the_same() {
         t.click_road_point(&sim, SVec2::new(0.0, -900.0), 0.0);
         t.click_road_point(&sim, SVec2::new(0.0, -700.0), 0.0);
         let route = offered(&mut t);
-        if !by_key {
-            t.switchback_asked = true;
-        }
-        assert!(super::road::zigzag_asked(&sim.world, &mut t, by_key, false), "X / the button takes the way up");
+        t.switchback_asked = true;
+        assert!(super::road::zigzag_asked(&sim.world, &mut t), "the button takes the way up");
         assert_eq!(t.points, route);
         let (rp, _) = t.round_corners(&t.points.clone(), &t.levels());
         assert_eq!(rp, route, "the way up is not rounded");
@@ -76,7 +74,7 @@ fn x_lays_the_way_up_as_found_and_the_button_does_the_same() {
             Some(nd_sim::Gesture::Road { points, .. }) => assert_eq!(*points, route, "laid as found"),
             g => panic!("not a road: {g:?}"),
         }
-        assert!(!t.status.contains("X: switchback"), "the way up is not told to zig-zag again: {}", t.status);
+        assert!(!t.status.contains("(the Road pane's way up)"), "the way up is not told to zig-zag again: {}", t.status);
     }
     // A road drawn by hand still has its sharp bends rounded.
     let mut t = ToolState::default();
@@ -90,28 +88,32 @@ fn x_lays_the_way_up_as_found_and_the_button_does_the_same() {
     assert!(rp.len() > 3, "a hand-drawn corner is rounded");
 }
 
-/// [r19-hillx] X with no steep leg says so; Ctrl+X or another tool does nothing.
+/// [r19-hillx] The button with no steep leg says so; nothing is laid
+/// unless it is asked for, and not in another tool.
 #[test]
-fn x_without_an_offer_says_why_and_ctrl_x_is_not_it() {
+fn the_button_without_an_offer_says_why() {
     let sim = super::ramp_tests::ramp_town();
     let mut t = ToolState::default();
     t.tool = Tool::Road;
     t.click_road_point(&sim, SVec2::new(0.0, -900.0), 0.0);
     t.click_road_point(&sim, SVec2::new(0.0, -700.0), 0.0);
-    assert!(!super::road::zigzag_asked(&sim.world, &mut t, true, false));
+    t.switchback_asked = true;
+    assert!(!super::road::zigzag_asked(&sim.world, &mut t));
     assert!(t.status.starts_with("No way up is needed"), "{}", t.status);
     offered(&mut t);
-    assert!(!super::road::zigzag_asked(&sim.world, &mut t, true, true), "Ctrl+X is not the zig-zag");
+    assert!(!super::road::zigzag_asked(&sim.world, &mut t), "not asked for: nothing laid");
     t.tool = Tool::Inspect;
-    assert!(!super::road::zigzag_asked(&sim.world, &mut t, true, false));
+    t.switchback_asked = true;
+    assert!(!super::road::zigzag_asked(&sim.world, &mut t));
     t.tool = Tool::Road;
-    assert!(super::road::zigzag_asked(&sim.world, &mut t, true, false));
+    t.switchback_asked = true;
+    assert!(super::road::zigzag_asked(&sim.world, &mut t));
 }
 
 /// [r19-hillx] One steep leg gives one clear message in the Road pane (the
 /// grade, the land's climb, the cutting and the refusal used to be four
 /// lines with contradicting advice), and a refusal with a way up offered
-/// says only to press X.
+/// says only to click it.
 #[test]
 fn a_steep_leg_gives_one_message() {
     let mut t = ToolState::default();
@@ -119,7 +121,7 @@ fn a_steep_leg_gives_one_message() {
     t.grade_warnings = vec![
         "too steep between points 1 and 2: 40% over 200 m (at most 25%): a ramp needs 320 m for 80 m at 25%".into(),
         "between points 1 and 2 it cuts into the land up to 9 m: it will run in a walled cutting; follow the slope, or use a tunnel there".into(),
-        "between points 1 and 2 the land climbs 40%: steeper than a local street takes (25% at most); it will be eased onto cuttings and fills; zig-zag up the slope (X: switchback)".into(),
+        "between points 1 and 2 the land climbs 40%: steeper than a local street takes (25% at most); it will be eased onto cuttings and fills; zig-zag up the slope (the Road pane's way up)".into(),
         "between points 1 and 2 the land rises above it by 30 m: too much to cut at grade (at most 24 m); follow the slope, or raise or lower the road there (a tunnel)".into(),
         "meets a road 2 m below or above it at grade: raise or lower it 3 m more to pass over or under".into(),
     ];
@@ -128,11 +130,11 @@ fn a_steep_leg_gives_one_message() {
     // No offer and none asked for (a curve): the first steep message, once.
     let (line, offer) = super::road::steep_line(&t).expect("a steep line");
     assert!(!offer && line.starts_with("Too steep ("), "{line}");
-    // Straight, waiting for the pointer to rest: X finds it.
+    // Straight, waiting for the pointer to rest: the button finds it.
     offered(&mut t);
     let (line, offer) = super::road::steep_line(&t).unwrap();
     assert!(offer);
-    assert_eq!(line, "Too steep: press X (or click) to lay a zig-zag up the hill");
+    assert_eq!(line, "Too steep: click here to lay a zig-zag up the hill");
     let mut all = t.grade_warnings.clone();
     super::road::fold_steep(&mut all);
     assert_eq!(all.len(), 2, "{all:?}");
