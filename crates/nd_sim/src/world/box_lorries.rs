@@ -19,6 +19,7 @@ use super::*;
 use crate::hash::mix;
 use crate::containers::{self as cx, BoxId, CraneJob, DepotYard, Event, LorryJob, TruckBoxes, Where};
 use super::containers::DepotKind;
+use super::box_stock::teu;
 use super::industry::{is_return_trip, return_cargo};
 use slotmap::Key;
 
@@ -56,11 +57,6 @@ impl DepotKind {
             DepotKind::Rail | DepotKind::Scrap => 0,
         }
     }
-}
-
-/// TEU a box takes on a chassis.
-fn teu(forty: bool) -> u8 {
-    if forty { 2 } else { 1 }
 }
 
 impl World {

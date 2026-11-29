@@ -62,7 +62,7 @@ fn terminal(k: DepotKind) -> bool {
 }
 
 /// Twenty-foot units a box takes on a chassis.
-fn teu(forty: bool) -> u8 {
+pub(super) fn teu(forty: bool) -> u8 {
     if forty { 2 } else { 1 }
 }
 

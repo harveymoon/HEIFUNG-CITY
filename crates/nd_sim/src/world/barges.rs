@@ -253,7 +253,7 @@ impl World {
     /// The way over the water from `a` to `b`, pulled taut.
     fn barge_way(&self, a: Vec2, b: Vec2) -> Option<Vec<Vec2>> {
         let mut way = vec![a];
-        if !self.barge_clear(a, b) {
+        if !self.clear_water(a, b) {
             let route = self.landscape.water_route(a, Some(b))?;
             way.extend(route.into_iter().skip(1));
         }
@@ -264,11 +264,6 @@ impl World {
         path.dedup_by(|x, y| x.distance(*y) < 0.5);
         let metres = crate::geom::path_length(&path);
         (path.len() >= 2 && metres <= SAIL_MAX).then_some(path)
-    }
-
-    fn barge_clear(&self, a: Vec2, b: Vec2) -> bool {
-        let n = (a.distance(b) / 4.0).ceil().max(1.0) as usize;
-        (0..=n).all(|i| self.landscape.is_water(a.lerp(b, i as f32 / n as f32)))
     }
 
     /// [r22-islands] A load for site `cargo.to` that no road reaches: onto

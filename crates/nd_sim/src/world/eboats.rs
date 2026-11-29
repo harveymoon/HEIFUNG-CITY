@@ -588,7 +588,7 @@ impl World {
     }
 
     /// The water between `a` and `b` is clear the whole way (every 4 m).
-    fn clear_water(&self, a: Vec2, b: Vec2) -> bool {
+    pub(in crate::world) fn clear_water(&self, a: Vec2, b: Vec2) -> bool {
         let n = (a.distance(b) / 4.0).ceil().max(1.0) as usize;
         (0..=n).all(|i| self.landscape.is_water(a.lerp(b, i as f32 / n as f32)))
     }

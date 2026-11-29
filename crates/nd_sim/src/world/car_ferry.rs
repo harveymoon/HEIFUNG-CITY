@@ -497,7 +497,7 @@ impl World {
                 if self.route_any_lane(sy.0, sy.1, to.0, to.1).is_none() {
                     continue;
                 }
-                out.push((x, y, self.sail_time(l.metres), there));
+                out.push((x, y, self.sail_minutes(l.metres), there));
             }
         }
         out.sort_by(|a, b| a.3 .0.len().cmp(&b.3 .0.len()));
@@ -513,11 +513,6 @@ impl World {
             (Some(x), Some(y)) => x == y,
             _ => true,
         }
-    }
-
-    /// [r18-ferries] Minutes of a sailing of `metres`.
-    fn sail_time(&self, metres: f32) -> f32 {
-        metres / self.config.metres_per_tick(ports::FERRY_SPEED).max(0.01) + ports::FERRY_DWELL as f32 * 0.5
     }
 
     /// [r18-ferries] Taking the car across: the walk to it, the drive to
