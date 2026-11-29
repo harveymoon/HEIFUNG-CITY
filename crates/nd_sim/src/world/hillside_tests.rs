@@ -147,7 +147,7 @@ fn the_tool_warns_past_each_kinds_limit_and_offers_a_switchback() {
     plane(&mut w, at, 0.35);
     let (a, b) = (at - Vec2::new(0.0, 60.0), at + Vec2::new(0.0, 60.0));
     let warn = w.road_grade_warnings(&[a, b], &[], RoadKind::Street, 1, 1);
-    assert!(warn.iter().any(|m| m.contains("steeper than a local street takes (25% at most)") && m.contains("switchback")), "{warn:?}");
+    assert!(warn.iter().any(|m| m.contains("steeper than a local street takes (25% at most)") && m.contains("zig-zag up the slope")), "{warn:?}");
     let avenue = w.road_grade_warnings(&[a, b], &[], RoadKind::Street, 2, 2);
     assert!(avenue.iter().any(|m| m.contains("steeper than an avenue takes (11% at most)")), "{avenue:?}");
     // A path climbs it in flights of steps: no warning.
