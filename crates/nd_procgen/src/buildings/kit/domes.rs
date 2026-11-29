@@ -270,14 +270,16 @@ pub fn night_ring(g: &mut Geometry, f: &Frame, p: Vec2, r: f32, y: f32, h: f32, 
 /// How far a porthole's pane stands off the true curve: clear of the
 /// faceted shell's flats with depth to spare from afar (1.6 cm z-fought
 /// where a facet's edge runs under the pane).
-const PANE_OFF: f32 = 0.04;
+const PANE_OFF: f32 = 0.052;
+/// The frame disc under the pane (2.2 cm under it).
+const FRAME_OFF: f32 = 0.03;
 
 /// [r21-detail] (Harvey: the capsule windows looked flat and stuck on) A
 /// porthole made part of the shell: every ring is bent onto the curved
 /// surface (`bend` = the radius of curvature across, level, and up the
 /// wall; `f32::INFINITY` for straight), not a flat disc standing off it.
-/// The base mesh holds a thin frame annulus lying on the shell and the pane
-/// just inside it; the mid layer adds a rounded lip standing 10 cm proud
+/// The base mesh holds a frame disc lying on the shell and the pane
+/// over it; the mid layer adds a rounded lip standing 12 cm proud
 /// round the opening with its inner face (the reveal) running back down to
 /// the pane, so the glass reads as set in behind the lip. Matte (the mid
 /// layer's surface already).
@@ -295,18 +297,19 @@ pub fn porthole_on(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, at: Vec3, n: V
     let pad = r * 0.3;
     // The shell's drop below the tangent plane at (x across, y up).
     let drop = |x: f32, y: f32| x * x / (2.0 * bend.0.max(0.5)) + y * y / (2.0 * bend.1.max(0.5));
-    // A stadium ring `rad` round, `off` off the shell (following it).
-    let ring = |rad: f32, off: f32| -> Vec<Vec3> {
+    // A stadium ring `rad` round, `off` off the shell (following it), `h`
+    // points to each round end (a circle: `2 h` points).
+    let ring = |rad: f32, off: f32, h: usize| -> Vec<Vec3> {
         let pts: Vec<(f32, f32)> = if half < 0.01 {
-            (0..10).map(|i| {
-                let a = i as f32 / 10.0 * TAU;
+            (0..2 * h).map(|i| {
+                let a = i as f32 / (2 * h) as f32 * TAU;
                 (a.cos() * rad, a.sin() * rad)
             }).collect()
         } else {
-            let mut v = Vec::with_capacity(10);
+            let mut v = Vec::with_capacity(2 * h);
             for (side, a0) in [(1.0f32, -FRAC_PI_2), (-1.0, FRAC_PI_2)] {
-                for i in 0..5 {
-                    let a = a0 + i as f32 / 4.0 * std::f32::consts::PI;
+                for i in 0..h {
+                    let a = a0 + i as f32 / (h - 1) as f32 * std::f32::consts::PI;
                     v.push((side * half + a.cos() * rad, a.sin() * rad));
                 }
             }
@@ -321,55 +324,53 @@ pub fn porthole_on(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, at: Vec3, n: V
             m.quad_facing([lo[i], lo[j], hi[j], hi[i]], n, col);
         }
     };
-    // Base: the frame lying on the shell (an annulus, not a cap under the
-    // pane) and the pane in it.
-    let (outer, inner) = (ring(r + pad, 0.03), ring(r, 0.046));
-    band(g.part(Matte), &outer, &inner, rgba(rim));
-    // The pane: a fan from its middle (a bent ring is not flat, and a cap
-    // of it folds), the stadium's middle line for a slot.
-    let pane = ring(r, PANE_OFF);
-    let centre = move |x: f32| at + t1 * x + n * (PANE_OFF - x * x / (2.0 * bend.0.max(0.5)));
-    let fan = move |m: &mut crate::mesh::MeshData, col: [f32; 4]| {
-        let k = pane.len();
+    // A flat-shaded disc (or stadium) bent onto the shell, `off` out: a fan
+    // from its middle (a bent ring is not flat, and a cap of it folds), from
+    // the middle line's ends for a slot; one texture projection for it all
+    // (each triangle took its own, and the glass's pattern broke at the
+    // seams). Base mesh: 8 triangles each.
+    // Points to each end: a porthole 8 round, a slot 3 to each round end
+    // (the mid layer's lip rounds them off).
+    let hh: usize = if half < 0.01 { 4 } else { 3 };
+    let disc = move |m: &mut crate::mesh::MeshData, rad: f32, off: f32, col: [f32; 4]| {
+        let rim_pts = ring(rad, off, hh);
+        let k = rim_pts.len();
         let first = m.positions.len();
-        // One texture projection for the whole pane (each triangle took
-        // its own, and the glass's pattern broke at the seams).
-        let fix = |m: &mut crate::mesh::MeshData| {
-            for v in first..m.positions.len() {
-                let q = Vec3::from(m.positions[v]);
-                m.uvs[v] = [q.dot(t1), q.dot(t2)];
-                m.tangents[v] = [t1.x, t1.y, t1.z, 1.0];
-            }
-        };
+        let centre = |x: f32| at + t1 * x + n * (off - x * x / (2.0 * bend.0.max(0.5)));
         if half < 0.01 {
             for i in 0..k {
-                m.tri_facing(centre(0.0), pane[i], pane[(i + 1) % k], n, col);
+                m.tri_facing(centre(0.0), rim_pts[i], rim_pts[(i + 1) % k], n, col);
             }
-            fix(m);
-            return;
+        } else {
+            let (c1, c2) = (centre(half), centre(-half));
+            for i in 0..hh - 1 {
+                m.tri_facing(c1, rim_pts[i], rim_pts[i + 1], n, col);
+                m.tri_facing(c2, rim_pts[hh + i], rim_pts[hh + i + 1], n, col);
+            }
+            m.quad_facing([c1, rim_pts[hh - 1], rim_pts[hh], c2], n, col);
+            m.quad_facing([c2, rim_pts[2 * hh - 1], rim_pts[0], c1], n, col);
         }
-        // A slot: a fan in each round end, the straight middle between.
-        let (c1, c2) = (centre(half), centre(-half));
-        for i in 0..4 {
-            m.tri_facing(c1, pane[i], pane[i + 1], n, col);
-            m.tri_facing(c2, pane[5 + i], pane[6 + i], n, col);
+        for v in first..m.positions.len() {
+            let q = Vec3::from(m.positions[v]);
+            m.uvs[v] = [q.dot(t1), q.dot(t2)];
+            m.tangents[v] = [t1.x, t1.y, t1.z, 1.0];
         }
-        m.quad_facing([c1, pane[4], pane[5], c2], n, col);
-        m.quad_facing([c2, pane[9], pane[0], c1], n, col);
-        fix(m);
     };
+    // Base: the frame lying on the shell and the pane over it (as many
+    // triangles as the old flat caps).
+    disc(g.part(Matte), r + pad, FRAME_OFF, rgba(rim));
     if coin(rng, lit) {
         let col = mul(pick(rng, &c.style.window_colors), rng.random_range(0.6..1.0));
-        window_light(g, c, |g| fan(g.part(Glow), rgba(col)));
+        window_light(g, c, |g| disc(g.part(Glow), r, PANE_OFF, rgba(col)));
     } else {
-        fan(g.part(Glass), rgba(c.palette.glass_dark));
+        disc(g.part(Glass), r, PANE_OFF, rgba(c.palette.glass_dark));
     }
     // Mid: the lip, out from the frame's foot to its crest and back down
     // its reveal (a shade darker) to the pane's edge.
     g.lod(Lod::Mid, |g| {
-        let foot = ring(r + pad * 1.05, 0.032);
-        let crest = ring(r + pad * 0.45, 0.105);
-        let lip_in = ring(r * 0.985, 0.055);
+        let foot = ring(r + pad * 1.08, FRAME_OFF + 0.004, 5);
+        let crest = ring(r + pad * 0.45, 0.12, 5);
+        let lip_in = ring(r * 0.985, PANE_OFF + 0.012, 5);
         let m = g.part(Matte);
         band(m, &foot, &crest, rgba(mul(rim, 1.04)));
         band(m, &crest, &lip_in, rgba(mul(rim, 0.62)));

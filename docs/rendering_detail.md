@@ -440,10 +440,12 @@ up to the new pieces:
   `kit::domes::porthole_on` bends every ring of a porthole or slot onto the
   curved shell (a drum's curvature across, none up; a ball's both ways,
   the meridian's own radius) instead of a flat disc standing off it by the
-  sag. Base mesh: a thin frame annulus lying on the shell and the pane in
-  it (was a frame cap under a pane cap); mid layer: a rounded lip 10 cm
-  proud round the opening whose inner face (the reveal, a shade darker)
-  runs back down to the pane, so the glass reads as set in. Signs: the
+  sag. Base mesh: a frame disc lying on the shell and the pane 2.2 cm over
+  it, each a fan bent onto the curve (8 triangles, as the old flat caps;
+  a cap of a bent ring folded and showed the wall through slots), the pane
+  5.2 cm off the true curve (1.6 cm z-fought over the facets' edges); mid
+  layer: a rounded lip 12 cm proud whose inner face (the reveal, a shade
+  darker) runs back down to the pane, so the glass reads as set in. Signs: the
   emblem disc carries the shop's name (`capsule_name`, fictional) in lit
   letters (was a dot); a shop's drum wears its name in raised lit letters
   bent round the springing stripe over the street door
