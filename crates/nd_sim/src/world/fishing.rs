@@ -21,22 +21,18 @@ pub struct BoatReport {
     pub home_by: Option<u32>,
 }
 
-fn port_seed(b: BuildingId) -> u64 {
-    slotmap::Key::data(&b).as_ffi()
-}
-
 impl World {
     /// What the docks are, for finding grounds again when one changes.
     fn fishing_key(&self) -> u64 {
         let mut k = 0x5EA5_u64;
         for p in self.ports.ports.values() {
-            let b = p.building.map_or(0, port_seed);
+            let b = p.building.map_or(0, key64);
             k = fish::hash(k, b ^ (p.kind as u64) << 56 ^ (p.berth.x.to_bits() as u64) << 20 ^ p.berth.y.to_bits() as u64);
         }
         // [sweep-visual] and the fishing companies' own jetties.
         for (b, j) in &self.shore.jetties {
             if self.jetty_fleet_wanted(*b) {
-                k = fish::hash(k, port_seed(*b) ^ 0x7E77 ^ (j.berth.x.to_bits() as u64) << 20 ^ j.berth.y.to_bits() as u64);
+                k = fish::hash(k, key64(*b) ^ 0x7E77 ^ (j.berth.x.to_bits() as u64) << 20 ^ j.berth.y.to_bits() as u64);
             }
         }
         k
@@ -100,7 +96,7 @@ impl World {
             fleet.boats.truncate(n);
             while fleet.boats.len() < n {
                 let slot = fleet.boats.len();
-                fleet.boats.push(Trawler { name: fish::boat_name(port_seed(b), slot), slot: slot as u8, ..Default::default() });
+                fleet.boats.push(Trawler { name: fish::boat_name(key64(b), slot), slot: slot as u8, ..Default::default() });
             }
             fleet.kind = Some(port.kind);
             fleet.jetty = false;
@@ -120,7 +116,7 @@ impl World {
             }
             fleet.boats.truncate(1);
             if fleet.boats.is_empty() {
-                fleet.boats.push(Trawler { name: fish::boat_name(port_seed(b), 0), slot: 0, ..Default::default() });
+                fleet.boats.push(Trawler { name: fish::boat_name(key64(b), 0), slot: 0, ..Default::default() });
             }
             fleet.kind = None;
             fleet.jetty = true;
@@ -200,7 +196,7 @@ impl World {
             let mut fleet = std::mem::take(self.fishing.fleets.get_mut(&b).expect("listed"));
             let rate = World::catch_rate_for(kind, jobs, fleet.boats.len());
             let crewed = ((fleet.boats.len() as f32) * staffing).round() as usize;
-            let seed = port_seed(b);
+            let seed = key64(b);
             let mut landed = 0.0f32;
             let grounds = std::mem::take(&mut fleet.grounds);
             for i in 0..fleet.boats.len() {

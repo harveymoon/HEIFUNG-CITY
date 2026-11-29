@@ -16,10 +16,6 @@ pub const SORE_LOSER: f32 = 0.35;
 
 use crate::hash::{mix, unit};
 
-fn key_of<K: slotmap::Key>(k: K) -> u64 {
-    k.data().as_ffi()
-}
-
 /// A car fast enough to race: tuned, a coupé or a superbike, or an
 /// expensive saloon or wedge.
 pub fn fast_car(m: &VehicleModel) -> bool {
@@ -139,7 +135,7 @@ impl World {
                 (id, name)
             })
             .collect();
-        out.sort_by_key(|(id, _)| key_of(*id));
+        out.sort_by_key(|(id, _)| key64(*id));
         out
     }
 
@@ -185,12 +181,12 @@ impl World {
                 let l = &self.lots[*id];
                 let score = match near {
                     Some(q) => l.center.distance(q),
-                    None => l.center.distance(crew_at) * 0.5 + 400.0 * self.land_value.at(l.center) + 300.0 * unit(mix(key_of(*id), day)),
+                    None => l.center.distance(crew_at) * 0.5 + 400.0 * self.land_value.at(l.center) + 300.0 * unit(mix(key64(*id), day)),
                 };
                 (score, *id, name.clone())
             })
             .collect();
-        meets.sort_by(|a, b| a.0.total_cmp(&b.0).then(key_of(a.1).cmp(&key_of(b.1))));
+        meets.sort_by(|a, b| a.0.total_cmp(&b.0).then(key64(a.1).cmp(&key64(b.1))));
         for (_, meet_lot, meet_name) in meets.into_iter().take(6) {
             let meet = Spot::of(meet_lot, &self.lots[meet_lot], meet_name);
             // The finish: another lot a good run away, preferring the
@@ -200,10 +196,10 @@ impl World {
                 .filter(|(id, _)| *id != meet_lot)
                 .filter_map(|(id, name)| {
                     let d = self.lots[*id].center.distance(meet.centre);
-                    (RACE_LENGTH.0..=RACE_LENGTH.1).contains(&d).then(|| ((d - 1200.0).abs() + 200.0 * unit(mix(key_of(*id), day ^ 7)), *id, name.clone()))
+                    (RACE_LENGTH.0..=RACE_LENGTH.1).contains(&d).then(|| ((d - 1200.0).abs() + 200.0 * unit(mix(key64(*id), day ^ 7)), *id, name.clone()))
                 })
                 .collect();
-            finishes.sort_by(|a, b| a.0.total_cmp(&b.0).then(key_of(a.1).cmp(&key_of(b.1))));
+            finishes.sort_by(|a, b| a.0.total_cmp(&b.0).then(key64(a.1).cmp(&key64(b.1))));
             for (_, fin_lot, fin_name) in finishes.into_iter().take(6) {
                 let finish = Spot::of(fin_lot, &self.lots[fin_lot], fin_name);
                 let Some((route, _, _, len)) = self.race_route(&meet, &finish) else { continue };
@@ -631,7 +627,7 @@ impl World {
         for &cid in &r.crowd {
             if let Some(c) = self.citizens.get_mut(cid) {
                 if matches!(c.activity, Activity::Idle | Activity::Traveling { .. }) {
-                    c.next_decision_tick = tick + 1 + mix(key_of(cid), tick) % 12;
+                    c.next_decision_tick = tick + 1 + mix(key64(cid), tick) % 12;
                 }
                 if c.pos.distance(r.finish.centre) < 60.0 || c.pos.distance(r.meet.centre) < 60.0 {
                     c.remember(tick, format!("Watched the street racers at {}. Loud, fast, stupid, brilliant.", if r.go_at.is_some() { &r.finish.name } else { &r.meet.name }));
@@ -704,7 +700,7 @@ impl World {
                 RaveSpot { building: b, name, pos, pull, last_rave_day: self.street_events.last_rave_day(b) }
             })
             .collect();
-        out.sort_by(|a, b| b.pull.culture().total_cmp(&a.pull.culture()).then(key_of(a.building).cmp(&key_of(b.building))));
+        out.sort_by(|a, b| b.pull.culture().total_cmp(&a.pull.culture()).then(key64(a.building).cmp(&key64(b.building))));
         out
     }
 
@@ -746,7 +742,7 @@ impl World {
         let pull = self.rave_spots().into_iter().find(|s| s.building == b).map(|s| s.pull).unwrap_or_default();
         let id = self.street_events.next_id;
         self.street_events.next_id += 1;
-        let length = RAVE_LENGTH.0 + mix(key_of(b), tick) % (RAVE_LENGTH.1 - RAVE_LENGTH.0);
+        let length = RAVE_LENGTH.0 + mix(key64(b), tick) % (RAVE_LENGTH.1 - RAVE_LENGTH.0);
         let mut rave = Rave { id, building: b, place: place.clone(), centre, door, queue_dir: along, started: tick, ends_at: tick + length, promoter: None, guests: Vec::new(), queue: Vec::new(), inside: Vec::new(), peak: 0, complaints: 0, incident: None, arrests: 0, fines: 0.0, takings: 0.0, pull };
         self.invite_ravers(&mut rave, RAVE_GUESTS * 2 / 3);
         rave.promoter = rave.guests.first().copied();
@@ -794,7 +790,7 @@ impl World {
                 break;
             }
             // Not everyone wants a warehouse at midnight: about two in three.
-            if mix(key_of(cid), rave.id as u64) % 3 == 0 {
+            if mix(key64(cid), rave.id as u64) % 3 == 0 {
                 continue;
             }
             let k = rave.queue.len();
@@ -923,7 +919,7 @@ impl World {
                 if let Some(c) = self.citizens.get_mut(cid) {
                     if c.inside == Some(b) {
                         c.mood = (c.mood - 0.02).max(0.0);
-                        if c.asleep && mix(key_of(cid), tick) % 2 == 0 {
+                        if c.asleep && mix(key64(cid), tick) % 2 == 0 {
                             c.asleep = false;
                         }
                         self.concerns.heard(cid, c, crate::concerns::Concern::Noise, 0.35);
@@ -940,7 +936,7 @@ impl World {
             return;
         }
         let odds = (0.15 + 0.04 * woken.len() as f32).min(0.85);
-        if unit(mix(key_of(r.building) ^ 0x0015E, tick)) >= odds {
+        if unit(mix(key64(r.building) ^ 0x0015E, tick)) >= odds {
             return;
         }
         let caller = woken[(mix(r.id as u64, tick) % woken.len() as u64) as usize];
@@ -965,7 +961,7 @@ impl World {
         let Some(inc) = r.incident else { return };
         if let Some(p) = r.promoter.filter(|p| self.citizens.contains_key(*p)) {
             r.fines += self.fine(p, RAVE_FINE);
-            if unit(mix(key_of(p), tick)) < 0.25 {
+            if unit(mix(key64(p), tick)) < 0.25 {
                 if self.citizens[p].inside.is_some() {
                     self.leave_building(p);
                 }
@@ -999,7 +995,7 @@ impl World {
             if let Some(c) = self.citizens.get_mut(cid) {
                 if matches!(c.activity, Activity::Idle | Activity::Visiting(_) | Activity::Traveling { to: None, .. }) {
                     c.activity = Activity::Idle;
-                    c.next_decision_tick = tick + 1 + mix(key_of(cid), tick) % 10;
+                    c.next_decision_tick = tick + 1 + mix(key64(cid), tick) % 10;
                 }
                 if police {
                     c.thought = "Cops killed the music.".to_string();

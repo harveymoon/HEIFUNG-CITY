@@ -46,10 +46,6 @@ pub const NEAR_WATER: f32 = 900.0;
 // A stable `u64` from a key and a salt.
 use crate::hash::mix_pressure as mix;
 
-fn key_of<K: slotmap::Key>(k: K) -> u64 {
-    k.data().as_ffi()
-}
-
 /// [economy] Does this seed carry an artist's calling? About 4.5% of people.
 pub fn artist_seed(seed: u64) -> bool {
     mix(seed, 0xA27_15) % 1000 < ARTIST_PER_MILLE
@@ -1026,7 +1022,7 @@ impl World {
             .buildings
             .iter()
             .filter(|(_, b)| b.operating() && b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Gallery && !z.closed))
-            .filter(|(id, _)| mix(key_of(*id), day) % pressure::OPENING_EVERY_DAYS == 0)
+            .filter(|(id, _)| mix(key64(*id), day) % pressure::OPENING_EVERY_DAYS == 0)
             .filter_map(|(id, b)| self.lots.get(b.lot).map(|l| (id, l.center, b.name.clone())))
             .collect();
         for (g, at, name) in galleries {
@@ -1036,7 +1032,7 @@ impl World {
                 .citizens
                 .iter()
                 .filter(|(_, c)| c.can_work() && c.class() >= Tier::Mid && c.home.and_then(|h| self.building_lot(h)).is_some_and(|l| l.center.distance(at) <= INVITE_REACH))
-                .map(|(id, c)| (mix(key_of(id) ^ key_of(g), day) + if c.class() == Tier::High || is_artist(c) { 0 } else { u64::MAX / 3 }, id))
+                .map(|(id, c)| (mix(key64(id) ^ key64(g), day) + if c.class() == Tier::High || is_artist(c) { 0 } else { u64::MAX / 3 }, id))
                 .collect();
             guests.sort();
             let invited: Vec<CitizenId> = guests.into_iter().take(INVITES).map(|(_, id)| id).collect();
@@ -1069,7 +1065,7 @@ impl World {
                     continue;
                 }
                 // Not everyone makes it: about two in three.
-                if mix(key_of(cid), tick) % 3 == 0 {
+                if mix(key64(cid), tick) % 3 == 0 {
                     continue;
                 }
                 self.travel_to(cid, Some(g), Purpose::Visit(LandUse::Entertainment));
@@ -1120,7 +1116,7 @@ impl World {
             if !rich {
                 continue;
             }
-            let roll = mix(key_of(cid) ^ key_of(g), tick) % 100;
+            let roll = mix(key64(cid) ^ key64(g), tick) % 100;
             // A sale: one piece off the wall at two and a half times base.
             let price = Resource::Art.base_price() * 2.5;
             let has_art = self.buildings[g].business.as_ref().is_some_and(|z| z.stock_of(Resource::Art) >= 1.0);
@@ -1203,7 +1199,7 @@ impl World {
                 .citizens
                 .iter()
                 .filter(|(_, c)| is_artist(c))
-                .filter_map(|(id, c)| c.household.map(|h| (mix(key_of(id), day), h)))
+                .filter_map(|(id, c)| c.household.map(|h| (mix(key64(id), day), h)))
                 .filter(|(_, h)| self.households.get(*h).is_some_and(|hh| hh.moved_day + 7 <= day))
                 .filter(|(_, h)| {
                     // Living somewhere dear or far from the warehouses.

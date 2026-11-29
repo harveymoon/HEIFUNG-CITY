@@ -130,10 +130,6 @@ pub struct BargePlan {
     pub path: Vec<Vec2>,
 }
 
-fn bkey(b: BuildingId) -> u64 {
-    slotmap::Key::data(&b).as_ffi()
-}
-
 impl World {
     /// [r22-islands] Where a works barge would land for site `bid`: the
     /// shore nearest it (or a jetty or working dock near it), when the
@@ -299,7 +295,7 @@ impl World {
         let Some(plan) = self.barge_plan(site) else { return false };
         let tick = self.clock.tick;
         let wait = if plan.from.is_some() { LOAD_MINUTES } else { YARD_LOAD_MINUTES };
-        let seed = crate::hash::mix2(bkey(site), tick ^ 0xBA26E);
+        let seed = crate::hash::mix2(key64(site), tick ^ 0xBA26E);
         let n = self.boats.barges.runs_total + 1;
         let name = format!("Works Barge {}", n % 90 + 10);
         self.boats.boats.insert(Boat {

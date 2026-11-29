@@ -484,6 +484,13 @@ pub use journeys::{Driver, Journey, Place};
 pub use construction::{CarriedSite, CARRY_PACE};
 pub use pressure::{artist_seed, is_artist, BusinessStory, LotFit, LotNeed};
 
+/// [rf-simworld] A slot-map key as its 64-bit form (`KeyData::as_ffi`), to
+/// salt a hash or break a tie by id. One copy for the world's systems (it
+/// was pasted into a dozen files under as many names).
+pub(crate) fn key64<K: slotmap::Key>(k: K) -> u64 {
+    k.data().as_ffi()
+}
+
 /// A parcel that loses or gains more than this share of its area under a
 /// building is treated as a new parcel: the building goes.
 pub const EXPROPRIATE_AREA_TOL: f32 = 0.12;

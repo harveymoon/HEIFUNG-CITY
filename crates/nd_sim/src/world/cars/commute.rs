@@ -235,7 +235,7 @@ impl World {
             let expected = c.commute.expected_drive.max(1.0);
             c.remember(tick, format!("Lost my temper in traffic: {minutes:.0} minutes for what should be a {expected:.0}-minute drive."));
             self.concerns.heard(id, c, crate::concerns::Concern::Commute, 0.3);
-        } else if pain >= 1.5 && (tick + id_hash(id)) % 3 == 0 {
+        } else if pain >= 1.5 && (tick + key64(id)) % 3 == 0 {
             let text = match mode {
                 TripMode::Car if c.commute.searched / secs > 15.0 => format!("{:.0} minutes hunting for a parking space. Driving here is a chore.", c.commute.searched / secs),
                 TripMode::Car => format!("{minutes:.0} minutes stuck in traffic. There has to be a better way."),

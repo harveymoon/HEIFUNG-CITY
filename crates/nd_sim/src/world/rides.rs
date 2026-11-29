@@ -396,7 +396,7 @@ impl World {
         if let Some(c) = self.citizens.get_mut(driver) {
             c.activity = Activity::Driving { car: car_id, to: Some(leg.to), purpose: leg.purpose };
             if let Some(b) = self.buildings.get(stop) {
-                if (tick + id_hash_of(driver)) % 3 == 0 {
+                if (tick + key64(driver)) % 3 == 0 {
                     c.remember(tick, format!("Dropped the kids at {}.", b.name));
                 }
             }
@@ -428,7 +428,3 @@ impl World {
 }
 
 type VehicleIdOf = (crate::vehicle::VehicleId, Vec2);
-
-fn id_hash_of(id: CitizenId) -> u64 {
-    slotmap::Key::data(&id).as_ffi()
-}

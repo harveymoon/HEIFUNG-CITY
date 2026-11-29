@@ -50,7 +50,7 @@ impl World {
         // and now and then a word about it.
         if surcharge > 0.02 && c.income > 0.0 {
             c.mood = (c.mood - surcharge * 0.25).max(0.0);
-            if (tick / 1440 + super::cars::id_hash(cid)) % 5 == 0 {
+            if (tick / 1440 + super::key64(cid)) % 5 == 0 {
                 let pct = rate * 100.0;
                 c.remember(tick, format!("{pct:.0}% of my pay goes to the city now. Hard to get ahead."));
                 self.concerns.said(tick, cid, c, crate::concerns::Concern::Other, (surcharge * 3.0).clamp(0.2, 0.7), "Taxes eat half the paycheque.");

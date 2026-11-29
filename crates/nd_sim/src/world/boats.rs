@@ -11,14 +11,6 @@ use crate::ports::{Port, PortKind};
 /// Boats kept at one waterfront home's dock, at most.
 const HOME_BOATS: u16 = 3;
 
-fn bkey(b: BuildingId) -> u64 {
-    slotmap::Key::data(&b).as_ffi()
-}
-
-fn hkey(h: crate::citizens::HouseholdId) -> u64 {
-    slotmap::Key::data(&h).as_ffi()
-}
-
 /// Minutes between departure rounds.
 const ROUND: u64 = 10;
 /// Minutes ashore after a trip before the same boat goes out again.
@@ -80,17 +72,17 @@ impl World {
     pub(super) fn boats_key(&self) -> u64 {
         let mut k = 0xB0A7_u64;
         for p in self.ports.ports.values().filter(|p| p.kind.is_marina() || p.kind.is_ferry()) {
-            let b = p.building.map_or(0, bkey);
+            let b = p.building.map_or(0, key64);
             let open = p.building.and_then(|x| self.buildings.get(x)).and_then(|x| x.business.as_ref()).is_some_and(|z| !z.closed);
             k = crate::hash::mix2(k, b ^ (p.kind as u64) << 56 ^ (open as u64) << 55 ^ (p.pier[1].x.to_bits() as u64) << 20 ^ p.pier[1].y.to_bits() as u64);
         }
         for (b, j) in &self.shore.jetties {
             if j.kind == crate::shore::JettyKind::Pier {
-                k = crate::hash::mix2(k, bkey(*b) ^ 0x91E2);
+                k = crate::hash::mix2(k, key64(*b) ^ 0x91E2);
             }
         }
         for b in self.shore.beaches.keys() {
-            k = crate::hash::mix2(k, bkey(*b) ^ 0xBEAC);
+            k = crate::hash::mix2(k, key64(*b) ^ 0xBEAC);
         }
         k
     }
@@ -194,7 +186,7 @@ impl World {
                     if has_boat.contains(&h) {
                         continue;
                     }
-                    let roll = crate::hash::mix2(hkey(h), 0xB0A7) % 6;
+                    let roll = crate::hash::mix2(key64(h), 0xB0A7) % 6;
                     let tier = self.household_class(h);
                     let keeps = match tier {
                         Tier::High => true,
@@ -204,7 +196,7 @@ impl World {
                     if !keeps {
                         continue;
                     }
-                    let seed = crate::hash::mix2(crate::hash::mix2(bkey(b), slot as u64), hkey(h));
+                    let seed = crate::hash::mix2(crate::hash::mix2(key64(b), slot as u64), key64(h));
                     // Its kind (a cheap one for the poorer), or a jet ski
                     // where the water is too tight.
                     let mut kind = match tier {
@@ -252,7 +244,7 @@ impl World {
                     }
                 }
                 None => {
-                    let seed = crate::hash::mix2(crate::hash::mix2(bkey(dock), slot as u64), hkey(owner));
+                    let seed = crate::hash::mix2(crate::hash::mix2(key64(dock), slot as u64), key64(owner));
                     let kind = kind.unwrap_or_else(|| kind_for_berth(seed, berth.yacht));
                     let name = boat_name(seed, kind);
                     self.boats.boats.insert(Boat { kind, name, owner, dock, slot, mooring, jetty, berth: berth.pos, berth_yaw: berth.yaw, seed, trip: None, trips: 0, last_home: 0, port: None, duty: None, barge: None });

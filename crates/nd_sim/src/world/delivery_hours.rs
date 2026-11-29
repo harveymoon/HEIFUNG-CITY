@@ -57,13 +57,9 @@ pub struct QueuedTruck {
     pub held: u64,
 }
 
-fn key(b: BuildingId) -> u64 {
-    slotmap::Key::data(&b).as_ffi()
-}
-
 /// The minute of the day buyer `to` takes its first delivery.
 pub fn first_delivery(to: BuildingId) -> u64 {
-    EARLY_START + crate::hash::mix(key(to), 0xDE11_5747) % START_SPREAD
+    EARLY_START + crate::hash::mix(key64(to), 0xDE11_5747) % START_SPREAD
 }
 
 /// When a lorry ordered at `now` for `to` sets off (see the module notes).
@@ -73,7 +69,7 @@ pub fn departure(now: u64, to: BuildingId, site: bool) -> u64 {
     let day = now / crate::clock::MINUTES_PER_DAY;
     let minute = now % crate::clock::MINUTES_PER_DAY;
     let start = first_delivery(to);
-    let k = key(to);
+    let k = key64(to);
     if (start..LAST_DEPARTURE).contains(&minute) {
         // Within the hour, at the buyer's minute of this hour.
         return now + crate::hash::mix(k ^ (now / 60), 0x5747_A66E) % HOUR_SPREAD;
