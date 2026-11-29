@@ -40,7 +40,7 @@ pub struct Overlays {
     /// drawn over everything (`layers::load_gizmos`).
     pub danger: bool,
     /// [events] Road condition: every street piece green to red by its
-    /// wear (`nights::sync_road_layer`).
+    /// wear (`nights::sync_road_wear`).
     pub road_condition: bool,
     /// [metro-ux] Metro: the city dimmed, the metro's lines in their
     /// colours over it and every station a big named marker

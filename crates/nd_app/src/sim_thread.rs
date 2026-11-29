@@ -664,7 +664,7 @@ impl Worker {
 }
 
 /// One tick of `w`. [r16-crash] Tests can make the tick from a given clock
-/// panic ([`fail_tick_at`]) to check the game survives one.
+/// panic ([`plant_failure`]) to check the game survives one.
 pub(crate) fn tick_once(w: &mut World, minds: &mut HybridMind) {
     #[cfg(test)]
     if FAIL_AT.lock().is_ok_and(|f| f.contains(&w.clock.tick)) {

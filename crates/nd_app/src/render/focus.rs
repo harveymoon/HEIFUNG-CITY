@@ -1,7 +1,7 @@
 //! [layers] Focus views: the Traffic load and Crime layers dim the city and
 //! light up what the layer is about. With Traffic load on every vehicle on
 //! the road turns one flat light blue over a darkened city (and the ones in
-//! tunnels are drawn through the ground, `layers::xray`); with Crime on the
+//! tunnels are drawn through the ground, `layers::layer_gizmos`); with Crime on the
 //! police cars light up instead, over a city dimmed a little less so the
 //! heat map's streets still read.
 //!
