@@ -23,9 +23,9 @@ use bevy::prelude::*;
 use nd_procgen::Geometry;
 use nd_sim::{BuildingId, LandUse, Tier, Vec2 as SVec2};
 use serde_json::{json, Value};
-use slotmap::Key;
 
 use crate::assets::GameAssets;
+use crate::remote::key_str;
 use crate::render::Turntable;
 use crate::sim::{Sim, SimSet};
 use catalogue::Entry;
@@ -133,12 +133,6 @@ pub struct Viewer {
     pub go_to: Option<BuildingId>,
     /// The lists were narrowed or the pick moved by the API: scroll to it.
     pub scroll_to_pick: bool,
-}
-
-/// A key as the remote API writes ids ("12:1").
-pub fn key_str<K: Key>(k: K) -> String {
-    let d = k.data().as_ffi();
-    format!("{}:{}", d & 0xffff_ffff, d >> 32)
 }
 
 /// A city building's row.

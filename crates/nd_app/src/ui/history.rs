@@ -56,7 +56,7 @@ impl Entry {
 
     /// "Day 12 · 340 people · $52,000".
     pub fn figures(&self) -> String {
-        format!("Day {} · {} people · {}", self.meta.day, super::fmt::thousands(self.meta.population as f64), super::fmt::dollars(self.meta.treasury as f64))
+        self.meta.figures()
     }
 }
 

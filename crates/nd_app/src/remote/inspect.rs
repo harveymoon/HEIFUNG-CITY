@@ -419,11 +419,6 @@ pub(super) fn inspect(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     }
 }
 
-/// `tick_time` for other modules (the flags).
-pub fn tick_time_json(tick: u64) -> Value {
-    tick_time(tick)
-}
-
 /// Kind, id and label of a selection (`null` for none).
 pub fn selection_json_brief(w: &nd_sim::World, sel: Selection) -> Value {
     selection(w, sel)

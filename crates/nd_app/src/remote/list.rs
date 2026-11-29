@@ -20,9 +20,7 @@ pub const WHATS: &[&str] = &["businesses", "buildings", "citizens", "lots", "rou
 pub const DEFAULT_LIMIT: usize = 50;
 pub const MAX_LIMIT: usize = 1000;
 
-fn r3(x: f32) -> f64 {
-    (x as f64 * 1000.0).round() / 1000.0
-}
+use super::report::r3;
 
 /// One row, built when called.
 type Row<'a> = Box<dyn Fn() -> Value + 'a>;

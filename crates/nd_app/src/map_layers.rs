@@ -255,9 +255,7 @@ fn linear(c: [f32; 3]) -> Color32 {
     Color32::from(egui::Rgba::from_rgb(c[0].clamp(0.0, 1.0), c[1].clamp(0.0, 1.0), c[2].clamp(0.0, 1.0)))
 }
 
-fn small(ui: &mut egui::Ui, text: &str) {
-    ui.label(egui::RichText::new(text).small().weak());
-}
+use crate::ui::hint as small;
 
 /// A horizontal colour ramp with its end labels.
 pub fn ramp(ui: &mut egui::Ui, color: impl Fn(f32) -> Color32, lo: &str, hi: &str) {

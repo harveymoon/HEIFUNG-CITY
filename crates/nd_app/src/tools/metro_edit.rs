@@ -51,9 +51,7 @@ pub fn click(edit: &MetroEdit, stations: &[BuildingId], station: Option<Building
     }
 }
 
-fn name(w: &World, b: BuildingId) -> String {
-    w.buildings.get(b).map_or_else(|| "that station".to_string(), |b| b.name.clone())
-}
+use crate::metro_ux::name;
 
 /// Start editing `line`: the Buses tool in Metro mode, the line open.
 pub fn start(tools: &mut ToolState, line: MetroLineId) {

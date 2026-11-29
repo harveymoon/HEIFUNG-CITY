@@ -153,7 +153,9 @@ use history::History;
 use server::{inbox_waiting, serve};
 use window::WindowRequests;
 
-pub use inspect::{selected_detail, selection_json_brief, tick_time_json};
+pub use inspect::{selected_detail, selection_json_brief};
+/// A key as the API writes ids ("12:1"), and a tick as `{tick, day, time}`.
+pub use view::{key_str, tick_time as tick_time_json};
 
 const DEFAULT_PORT: u16 = 4817;
 

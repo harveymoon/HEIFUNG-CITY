@@ -42,7 +42,7 @@ pub fn box_json(w: &World, id: BoxId) -> Value {
         "now": s.now, "where": where_json(w, r.at), "goods": s.goods, "visits": s.visits,
         // [r10-port-boxes] Its place in the stack (twenty-foot cells), while stored.
         "place": r.slot.filter(|_| r.at.stack().is_some()),
-        "history": s.history.iter().map(|(t, what, place, b)| json!({ "time": super::inspect::tick_time_json(*t), "what": what, "where": place, "building": b.map(key_str) })).collect::<Vec<_>>(),
+        "history": s.history.iter().map(|(t, what, place, b)| json!({ "time": super::view::tick_time(*t), "what": what, "where": place, "building": b.map(key_str) })).collect::<Vec<_>>(),
     })
 }
 

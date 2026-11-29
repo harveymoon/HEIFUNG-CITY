@@ -724,7 +724,7 @@ pub(crate) fn drive_camera(
             let eye = if sub.underground {
                 Vec3::new(pose.eye.x, pose.eye.y.max(sub.floor + 1.0), pose.eye.z)
             } else {
-                clear_ground(pose.eye, pose.focus, |q| ground_under(w, q), 0.6)
+                clear_ground(pose.eye, pose.focus, |q| crate::camera::chase_ground(w, q), 0.6)
             };
             tf.translation = eye;
             tf.look_at(pose.look_at, Vec3::Y);
@@ -743,15 +743,6 @@ pub(crate) fn drive_camera(
     cam.yaw = off.x.atan2(off.z);
     cam.pitch = (off.y / d).clamp(-1.0, 1.0).asin();
     follow.chase_under = drive.in_tunnel;
-}
-
-/// The ground the chase camera stays above (as `camera::chase_ground`).
-fn ground_under(w: &nd_sim::World, p: Vec2) -> f32 {
-    if !w.relief {
-        return 0.0;
-    }
-    let g = w.ground_height(p);
-    if !w.landscape.is_flat() && w.landscape.is_water(p) { g.max(nd_sim::landscape::WATER_LEVEL) } else { g }
 }
 
 // ── the HUD ─────────────────────────────────────────────────────────────────
