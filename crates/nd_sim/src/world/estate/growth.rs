@@ -172,6 +172,11 @@ impl World {
         if worth < price * 1.2 {
             return false;
         }
+        // [r21-homeless] Not while its tenants would have nowhere to go.
+        let tenants = std::iter::once(bid).chain(picked.iter().filter_map(|l| self.lots.get(*l).and_then(|l| l.building))).filter_map(|b| self.buildings.get(b)).map(|b| b.households.len()).sum();
+        if !self.can_rehouse(tenants) {
+            return false;
+        }
         let dev = self.builder_for(lot, rng);
         let dev_name = self.estate.owners.get(dev).map(|o| o.name.clone()).unwrap_or_default();
         let (name, had_business) = (self.buildings[bid].name.clone(), self.buildings[bid].business.is_some());
@@ -198,6 +203,32 @@ impl World {
         let (tick, pos) = (self.clock.tick, self.lots.get(lot).map(|l| l.center).unwrap_or_default());
         self.skyline.push_news(tick, format!("{dev_name} buys {} plots round {name} for {}-floor block", ours.len(), crate::names::a(&floors.to_string())), pos, Some(bid));
         true
+    }
+
+    /// [r21-homeless] Free homes the town could rehouse tenants in today:
+    /// free Low and Mid homes in open buildings, less the households
+    /// already on the street waiting for one. A developer may empty a
+    /// block of homes (a rebuild, an assembly, a cheap block on dear land
+    /// redeveloped) only when its households fit in this room; otherwise
+    /// every one of them joins the camps. Harvey's new city: the housing
+    /// crisis held back 23 such blocks (492 households) while it lasted,
+    /// and the night the homeless fell under its 2% line all of them came
+    /// down at once (homeless 167 -> 541).
+    pub fn rehousing_room(&self) -> i64 {
+        let free: i64 = self
+            .buildings
+            .values()
+            .filter(|b| b.land_use == LandUse::Residential && b.tier < Tier::High && b.construction.is_none() && b.annex.is_none() && b.operating())
+            .map(|b| b.free_homes() as i64)
+            .sum();
+        let waiting = self.households.values().filter(|h| h.home.is_none() && !h.members.is_empty()).count() as i64;
+        free - waiting
+    }
+
+    /// [r21-homeless] Whether `households` put out of their homes today
+    /// would find others (see [`World::rehousing_room`]).
+    pub fn can_rehouse(&self, households: usize) -> bool {
+        households == 0 || self.rehousing_room() >= households as i64
     }
 
     /// [pt-growth] People in town (on the street, or turned away at the
@@ -308,6 +339,10 @@ impl World {
         // and structure, no goodwill yet) must clear the price by a fifth.
         // A thriving business's goodwill keeps it off the market.
         if self.value_of_new(bid, tier, floors) < price * 1.2 {
+            return false;
+        }
+        // [r21-homeless] Not while its tenants would have nowhere to go.
+        if !self.can_rehouse(self.buildings[bid].households.len()) {
             return false;
         }
         // [companies] Bought by a local builder (the nearest, or a new one).
