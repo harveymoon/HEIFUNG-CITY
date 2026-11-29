@@ -742,7 +742,7 @@ Found in nd_procgen outside `src/buildings/` and judged too risky or too big for
 - [ ] `Palette::zone_colors` (`crates/nd_procgen/src/palette.rs:37`) is no longer read anywhere (its accessor `zone_color` was the last user and is gone); kept because `assets/palette.ron` names it. Drop it together with the palette.ron line if palette files may lose a field.
 - [ ] Probes in `crates/nd_procgen/examples/` named nowhere in docs or todo: `citygen_probe`, `geo_box_probe`, `lot_bays_probe`, `mixer_probe`, `plant_site_probe`, `r19_jams_city`, `r19_port_probe`, `w1_port_probe`, `w1_stall_probe` (38 examples in all, each built by `cargo test --workspace`). All still compile and work; delete the ones Harvey no longer wants. Sim probes (`r19_*`, `r21_*`, `w1_stall_probe`, ...) live here only for `citygen`; they could move to an `nd_tools` crate.
 - [ ] `memory_probe.rs:55,80` (`working_set`) and `r19_soak_probe.rs:26,57` (`process_memory_mb`) each read the process memory with their own Windows FFI; a shared example module would hold one copy.
-- [ ] `people.rs:285` (`person_mesh`) and `people_near.rs` (`look_of`) compute the same base colours (skin, favourites, worn main/accent, trim index) line for line; a shared helper would keep the far and near figures from drifting.
+- [ ] `people.rs:290` (`person_mesh`) and `people_near.rs:398` (`look_of`) compute the same base colours (skin, favourites, worn main/accent, trim index) line for line; a shared helper would keep the far and near figures from drifting.
 - [ ] `examples/street_scene.rs:25` and `src/golden_tests.rs:375` hold the same test scene (golden says so); an example cannot share lib test code, so it stays copied.
 
 ## Follow-ups noted in agent reports (not started)
