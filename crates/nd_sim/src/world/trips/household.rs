@@ -1,6 +1,7 @@
 //! Households day by day: income, rent, moving home, leaving town.
 
 use super::*;
+use crate::citizens::NoticeReason;
 
 /// [r19-flagsS] (Harvey FL14b) A home this far above its street (m: about
 /// three storeys of steps) is a hard climb: households that can afford
@@ -208,6 +209,39 @@ impl World {
             }
             return;
         };
+        // [r21-homeless] Under notice: a home they can afford is looked for
+        // every day and taken the day one turns up; behind on the rent, they
+        // are put out only when the notice has run out and they still are.
+        if let Some(n) = self.households[hid].notice {
+            let cheaper = (n.reason == NoticeReason::Arrears).then_some((home, rent));
+            if let Some(b) = crate::prof!("dh.choose_home", self.choose_home(income, cheaper, self.has_children(hid))).filter(|b| *b != home) {
+                self.move_household(hid, b, "Found a place before the notice ran out: {}.");
+                self.economy.displaced_total += members.len() as u32;
+                return;
+            }
+            match n.reason {
+                NoticeReason::Arrears if !stressed => {
+                    // Caught up with the rent: the notice is withdrawn.
+                    self.households[hid].notice = None;
+                }
+                NoticeReason::Arrears if today >= n.ends_day => {
+                    self.economy.housing_demand_by_tier[Self::tier_affordable(income).index()] += 1.0;
+                    for &m in &members {
+                        self.citizens[m].remember(tick, "Couldn't make the rent anywhere in town. Leaving.");
+                        self.concerns.heard(m, &self.citizens[m], crate::concerns::Concern::Housing, 0.9);
+                    }
+                    // [society] Most stay on the street if there is cheap ground to camp on.
+                    if !self.become_homeless(hid) {
+                        self.emigrate_household(hid, crate::economy::LeaveReason::Rent);
+                    }
+                    return;
+                }
+                _ => {
+                    self.economy.housing_demand_by_tier[Self::tier_affordable(income).index()] += 1.0;
+                    return;
+                }
+            }
+        }
         // Stressed: somewhere cheaper first, leaving town only when there is
         // nowhere cheaper and the money has run out.
         if stressed {
@@ -219,14 +253,9 @@ impl World {
                 None => {
                     self.economy.housing_demand_by_tier[Self::tier_affordable(income).index()] += 1.0;
                     if stress >= 3 && money < -60.0 * members.len() as f32 {
-                        for &m in &members {
-                            self.citizens[m].remember(tick, "Couldn't make the rent anywhere in town. Leaving.");
-                            self.concerns.heard(m, &self.citizens[m], crate::concerns::Concern::Housing, 0.9);
-                        }
-                        // [society] Most stay on the street if there is cheap ground to camp on.
-                        if !self.become_homeless(hid) {
-                            self.emigrate_household(hid, crate::economy::LeaveReason::Rent);
-                        }
+                        // [r21-homeless] Notice first (`EVICTION_NOTICE_DAYS`):
+                        // they are put out when it runs out (above).
+                        self.give_notice(hid, NoticeReason::Arrears);
                     }
                 }
             }
@@ -425,6 +454,7 @@ impl World {
         let Some(hh) = self.households.get_mut(hid) else { return };
         let old = hh.home.replace(new_home);
         hh.rent_stress_days = 0;
+        hh.notice = None;
         hh.moved_day = self.clock.day();
         let members = hh.members.clone();
         if let Some(b) = old.and_then(|o| self.buildings.get_mut(o)) {
@@ -517,6 +547,9 @@ impl World {
             if hh.home.is_some_and(|b| !self.buildings.get(b).is_some_and(|b| b.households.contains(&hid))) {
                 hh.home = None;
             }
+            if hh.home.is_none() {
+                hh.notice = None;
+            }
             for &m in &hh.members {
                 if let Some(c) = self.citizens.get_mut(m) {
                     c.home = hh.home;
@@ -538,7 +571,7 @@ impl World {
             }
             let c = &mut self.citizens[cid];
             let home = c.home;
-            let hh = Household { members: vec![cid], home, money: std::mem::take(&mut c.savings), groceries: c.groceries, rent_stress_days: c.rent_stress_days, moved_day: 0 };
+            let hh = Household { members: vec![cid], home, money: std::mem::take(&mut c.savings), groceries: c.groceries, rent_stress_days: c.rent_stress_days, moved_day: 0, notice: None };
             let hid = self.households.insert(hh);
             self.citizens[cid].household = Some(hid);
         }

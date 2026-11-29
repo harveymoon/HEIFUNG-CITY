@@ -173,8 +173,19 @@ impl World {
             return false;
         }
         // [r21-homeless] Not while its tenants would have nowhere to go.
-        let tenants = std::iter::once(bid).chain(picked.iter().filter_map(|l| self.lots.get(*l).and_then(|l| l.building))).filter_map(|b| self.buildings.get(b)).map(|b| b.households.len()).sum();
-        if !self.can_rehouse(tenants) {
+        let blocks: Vec<BuildingId> = std::iter::once(bid).chain(picked.iter().filter_map(|l| self.lots.get(*l).and_then(|l| l.building))).collect();
+        let tenants = blocks.iter().filter_map(|b| self.buildings.get(*b)).map(|b| b.households.len()).sum();
+        let noticed = blocks.iter().any(|b| self.buildings.get(*b).is_some_and(|b| b.notice_until.is_some()));
+        if !noticed && !self.can_rehouse(tenants) {
+            return false;
+        }
+        // [r21-homeless] Its households get notice first; the deal goes
+        // through once they have left or the notice has run out.
+        let mut clear = true;
+        for b in blocks {
+            clear &= self.notice_cleared(b);
+        }
+        if !clear {
             return false;
         }
         let dev = self.builder_for(lot, rng);
@@ -341,8 +352,12 @@ impl World {
         if self.value_of_new(bid, tier, floors) < price * 1.2 {
             return false;
         }
-        // [r21-homeless] Not while its tenants would have nowhere to go.
-        if !self.can_rehouse(self.buildings[bid].households.len()) {
+        // [r21-homeless] Not while its tenants would have nowhere to go, and
+        // only after their notice.
+        if self.buildings[bid].notice_until.is_none() && !self.can_rehouse(self.buildings[bid].households.len()) {
+            return false;
+        }
+        if !self.notice_cleared(bid) {
             return false;
         }
         // [companies] Bought by a local builder (the nearest, or a new one).

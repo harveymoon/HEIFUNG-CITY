@@ -1228,7 +1228,7 @@ mod tests {
     /// A citizen of the given income at home in `home`, with a household.
     fn resident(w: &mut World, home: BuildingId, income: f32) -> CitizenId {
         let e = w.building_entrance(home).unwrap();
-        let hid = w.households.insert(Household { members: Vec::new(), home: Some(home), money: 600.0, groceries: 10.0, rent_stress_days: 0, moved_day: 0 });
+        let hid = w.households.insert(Household { members: Vec::new(), home: Some(home), money: 600.0, groceries: 10.0, rent_stress_days: 0, moved_day: 0, notice: None });
         let n = w.citizens.len();
         let c = w.citizens.insert(Citizen {
             name: format!("Test {n}"),

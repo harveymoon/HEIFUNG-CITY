@@ -409,6 +409,8 @@ pub fn citizen_detail(w: &World, id: CitizenId, c: &Citizen, favourite: bool) ->
         "household": c.household.and_then(|h| w.households.get(h).map(|hh| json!({
             "id": key_str(h), "members": hh.members.iter().map(|m| key_str(*m)).collect::<Vec<_>>(), "money": round(hh.money),
             "groceries": round(hh.groceries), "income": round(w.household_income(h)), "rent_share": w.household_rent_share(h).filter(|s| s.is_finite()).map(round),
+            // [r21-homeless]
+            "eviction_notice": hh.notice.map(|n| json!({ "days_left": n.days_left(w.clock.day()), "reason": n.reason.label(), "given_day": n.given_day + 1, "ends_day": n.ends_day + 1 })),
         }))),
         "vehicles": citizen_vehicles(w, c),
         "commute": {

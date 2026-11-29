@@ -2216,7 +2216,18 @@ Citizens are rendered from their simulated positions every frame.
   is reported as a `Homicide` (a violent crime, ahead in the queue): the police hold the scene for a
   150-minute investigation, then arrest 80% of the time when the killer is known (a feud), 45%
   when not (an offender), for 12-20 days in jail; an arrest is in the news and the grieving hear.
-  No gore: nothing is drawn but the police at work. *Homelessness*: a
+  No gore: nothing is drawn but the police at work. *Eviction notice* [r21-homeless]: nobody is
+  put out without notice (`citizens::EVICTION_NOTICE_DAYS`, 3 game days: one of the game's rent
+  periods, see the constant). Behind on the rent with nowhere cheaper, a household gets notice
+  (`Household::notice`, reason arrears; withdrawn if it catches up); a landlord who wants a block
+  of homes empty (a cheap block on dear land redeveloped, a lot assembly, a buy-out rebuild) first
+  needs room for its tenants in the town's free Low/Mid homes (`World::rehousing_room`), then gives
+  every household notice (`Building::notice_until`; nobody new moves in) and goes ahead when they
+  have all left or the notice is up (`World::notice_cleared`; a notice nobody acts on lapses 3
+  days after). Under notice a household looks for a home every day and leaves the day it finds one.
+  The person card shows "eviction notice: N days left (reason)"; members remember "Notice given";
+  `society` reports `notices_today`/`notices_total`/`under_notice`. Landmarks, towers, HQs,
+  megablocks, malls, the player's bulldozer, roads and fire still clear at once. *Homelessness*: a
   household evicted with nowhere cheaper and no money stays on the street 70% of the time if any
   land is cheap (value < 0.36): camps of up to six households on cheap pavements, vacant lots and
   unzoned parcels, or (with a car) an RV or van at the kerb ([pt-growth] each pulls up between

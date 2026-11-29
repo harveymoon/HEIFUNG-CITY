@@ -128,9 +128,14 @@ fn a_buyout_pulls_the_building_down_and_builds_bigger() {
     let price = w.sale_price(bid);
     assert!(price > 0.0, "every owner has a price");
     let mut rng = crate::rng_for(1, 2);
+    // [r21-homeless] Its households get notice first; the deal goes
+    // through when the notice is up.
+    assert!(!w.buy_out_and_rebuild(bid, &mut rng), "notice first");
+    assert!(w.buildings[bid].notice_until.is_some());
+    w.clock.tick += crate::citizens::EVICTION_NOTICE_DAYS * 1440;
     assert!(w.buy_out_and_rebuild(bid, &mut rng), "bought");
     let b = &w.buildings[bid];
-    assert!(b.residents.is_empty() && b.households.is_empty(), "the old residents move out at once");
+    assert!(b.residents.is_empty() && b.households.is_empty(), "the old residents move out");
     assert!(b.demolition.is_some(), "the existing demolition sequence");
     for c in &residents {
         if let Some(c) = w.citizens.get(*c) {

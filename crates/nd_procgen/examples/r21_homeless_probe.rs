@@ -30,6 +30,10 @@ fn pent(w: &World) {
         }
     }
     println!("  pent-up redevelopment: {n} buildings, {hh} households; crisis {} homeless {} pop {} jobless {:.3}", w.cheap_homes_crisis(), w.homeless_people(), w.citizens.len(), w.economy.unemployment_share());
+    let st = &w.society.homeless.stats;
+    let under = w.households.values().filter(|h| h.notice.is_some()).count();
+    let noticed_blocks = w.buildings.values().filter(|b| b.notice_until.is_some()).count();
+    println!("  notice: {under} households under notice ({noticed_blocks} blocks); notices given {} in all; evicted to the street {} in all; treasury {:.0}", st.notices_total, st.evicted_total, w.economy.treasury);
 }
 
 fn main() {

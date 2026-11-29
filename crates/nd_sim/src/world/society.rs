@@ -431,6 +431,17 @@ mod tests {
         hh.moved_day = u64::MAX;
     }
 
+    /// [r21-homeless] Ruin a household and let its eviction notice run out.
+    fn ruin_past_notice(w: &mut World, hid: HouseholdId) {
+        ruin(w, hid);
+        w.daily_household(hid);
+        if w.households.get(hid).is_some_and(|h| h.notice.is_some()) {
+            w.clock.tick += crate::citizens::EVICTION_NOTICE_DAYS * 1440;
+            ruin(w, hid);
+            w.daily_household(hid);
+        }
+    }
+
 
     /// [feat/pt-ux] A van left behind by a household that left town stands
     /// abandoned until the tow contractor's turn; a lived-in one the player
@@ -506,8 +517,7 @@ mod tests {
         let west: Vec<HouseholdId> = w.households.iter().filter(|(_, h)| h.home.is_some_and(|b| w.building_lot(b).unwrap().center.x < -100.0)).map(|(id, _)| id).collect();
         let mut stayed = None;
         for hid in west {
-            ruin(&mut w, hid);
-            w.daily_household(hid);
+            ruin_past_notice(&mut w, hid);
             if w.households.get(hid).is_some_and(|h| h.home.is_none()) {
                 stayed = Some(hid);
                 break;
@@ -541,8 +551,7 @@ mod tests {
         populate(&mut w, 40);
         set_land_value(&mut w, |_| 0.8);
         let hid = w.households.keys().next().unwrap();
-        ruin(&mut w, hid);
-        w.daily_household(hid);
+        ruin_past_notice(&mut w, hid);
         assert!(!w.households.contains_key(hid), "out of town");
         assert_eq!(w.society.homeless.stats.evicted_total, 0);
     }

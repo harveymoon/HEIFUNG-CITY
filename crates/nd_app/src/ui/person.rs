@@ -62,6 +62,11 @@ fn citizen_summary(ui: &mut egui::Ui, w: &World, id: nd_sim::CitizenId, c: &Citi
         c.savings,
         if c.rent_stress_days > 0 { format!("  ·  rent stress {}d", c.rent_stress_days) } else { String::new() }
     ));
+    // [r21-homeless] Notice to leave their home.
+    if let Some(n) = c.household.and_then(|h| w.households.get(h)).and_then(|h| h.notice) {
+        let left = n.days_left(w.clock.day());
+        ui.label(egui::RichText::new(format!("eviction notice: {left} day{} left ({})", if left == 1 { "" } else { "s" }, n.reason.label())).color(egui::Color32::from_rgb(255, 140, 90)));
+    }
     ui.label(format!(
         "meals at home {:.0}{}  ·  {}  ·  {}",
         c.groceries,

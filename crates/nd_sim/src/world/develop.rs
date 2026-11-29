@@ -665,9 +665,14 @@ impl World {
         // households fit in the free homes left (`rehousing_room`), a few a
         // day as homes come free, not all at once the night a crisis ends.
         let mut room = self.rehousing_room();
+        let today = self.clock.day();
         for bid in ids {
             if self.buildings[bid].construction.is_some() {
                 continue;
+            }
+            // [r21-homeless] A developer's notice nobody acted on lapses.
+            if self.buildings[bid].notice_until.is_some_and(|end| today > end + crate::citizens::EVICTION_NOTICE_DAYS) {
+                self.withdraw_notice(bid);
             }
             let (lu, tier, value, derelict_before, full, special) = {
                 let b = &self.buildings[bid];
@@ -725,14 +730,24 @@ impl World {
                 let tenants = b.households.len() as i64;
                 // Its own free homes go with it.
                 let own = if lu == LandUse::Residential { b.free_homes() as i64 } else { 0 };
+                let noticed = b.notice_until.is_some();
                 let due = b.high_land_days >= REDEVELOP_DAYS && !(crisis && lu == LandUse::Residential);
-                if due && tenants > 0 && tenants > room - own {
+                if !due {
+                    if noticed {
+                        // The land fell back: the plan is off.
+                        self.withdraw_notice(bid);
+                    }
+                    false
+                } else if noticed {
+                    // Notice given: it goes once everyone has left or the
+                    // notice has run out.
+                    self.notice_cleared(bid)
+                } else if tenants > 0 && tenants > room - own {
                     false
                 } else {
-                    if due {
-                        room -= tenants + own;
-                    }
-                    due
+                    room -= tenants + own;
+                    // [r21-homeless] Its households get notice first.
+                    self.notice_cleared(bid)
                 }
             } else {
                 false

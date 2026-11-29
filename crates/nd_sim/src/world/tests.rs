@@ -844,8 +844,15 @@ fn cheap_buildings_on_dear_land_are_redeveloped_and_price_people_out() {
     let residents = w.buildings[bid].residents.clone();
     assert!(residents.len() >= 2, "tenants moved in: {}", residents.len());
     assert_eq!(w.buildings[bid].tier, Tier::Low, "cheap land keeps a cheap building");
-    // The land becomes dear. Three days of that and the building is rebuilt.
-    for _ in 0..(REDEVELOP_DAYS as usize + 1) * 1440 {
+    // [r21-homeless] A cheap block across the street for its tenants to go
+    // to (`rehousing_room`).
+    let lot2 = lot_near(&w, Vec2::new(-120.0, 20.0), LandUse::Residential);
+    w.build_on(lot2);
+    let other = w.lots[lot2].building.unwrap();
+    w.finish_construction(other);
+    // The land becomes dear. Three days of that, then the tenants' notice,
+    // and the building is rebuilt.
+    for _ in 0..(REDEVELOP_DAYS as usize + crate::citizens::EVICTION_NOTICE_DAYS as usize + 1) * 1440 {
         w.land_value.fill(0.95);
         fed(&mut w);
         w.tick(&mut minds);
@@ -854,7 +861,7 @@ fn cheap_buildings_on_dear_land_are_redeveloped_and_price_people_out() {
     assert!(b.tier > Tier::Low, "the building left the low tier: {:?}", b.tier);
     assert!(b.rent > rent0 * 2.0, "rent rose from {rent0:.0} to {:.0}", b.rent);
     assert!(b.residents.iter().all(|c| residents.contains(c)), "no one new moved in yet");
-    assert!(w.citizens.values().any(|c| c.memories.iter().any(|m| m.text.contains("rebuilt for richer tenants"))));
+    assert!(w.citizens.values().any(|c| c.memories.iter().any(|m| m.text.contains("rebuilt for richer tenants") || m.text.contains("Notice given"))));
     // Torn down, not refitted: the old tenants left when the wrecking crew
     // came, and the new building opens at the new rent.
     for cid in &residents {
@@ -2316,9 +2323,54 @@ fn rent_stressed_households_move_somewhere_cheaper_before_leaving() {
     w.households[hid].rent_stress_days = 5;
     w.households[hid].money = -5000.0;
     w.households[hid].moved_day = u64::MAX;
+    let at = w.households[hid].home;
+    w.daily_household(hid);
+    // [r21-homeless] Notice first: they stay, and are told how long they have.
+    let n = w.households[hid].notice.expect("notice given");
+    assert_eq!(n.reason, crate::citizens::NoticeReason::Arrears);
+    assert_eq!(n.days_left(w.clock.day()), crate::citizens::EVICTION_NOTICE_DAYS);
+    assert_eq!(w.households[hid].home, at, "still at home under notice");
+    assert!(w.citizens[m].memories.last().unwrap().text.contains("Notice given"));
+    // A day on, still nowhere: still at home.
+    w.clock.tick += 1440;
+    w.households[hid].money = -5000.0;
+    w.daily_household(hid);
+    assert_eq!(w.households[hid].home, at);
+    // The notice runs out.
+    w.clock.tick += crate::citizens::EVICTION_NOTICE_DAYS * 1440;
+    w.households[hid].money = -5000.0;
     w.daily_household(hid);
     // [society] ... or onto the street, when there is cheap ground to camp on.
     assert!(!w.households.contains_key(hid) || w.households[hid].home.is_none(), "out of town (or on the street) at last");
+}
+
+#[test]
+fn a_household_under_notice_that_finds_a_home_moves_and_one_that_catches_up_stays() {
+    // [r21-homeless] Harvey 2026-11-28: notice before any eviction.
+    let (mut w, _) = family_street();
+    let hid = w.households.keys().next().unwrap();
+    let home = w.households[hid].home.unwrap();
+    let today = w.clock.day();
+    // Caught up with the rent: the notice is withdrawn.
+    w.households[hid].notice = Some(crate::citizens::EvictionNotice { given_day: today, ends_day: today + 1, reason: crate::citizens::NoticeReason::Arrears });
+    w.households[hid].moved_day = u64::MAX;
+    w.daily_household(hid);
+    assert!(w.households[hid].notice.is_none() || w.households[hid].home != Some(home), "withdrawn, or they found somewhere");
+    // A landlord's notice: they look every day and leave as soon as a home turns up.
+    let other = w.buildings.iter().find(|(id, b)| *id != home && b.land_use == LandUse::Residential).map(|(id, _)| id).unwrap();
+    w.buildings[other].homes = w.buildings[other].households.len() as u16 + 3;
+    w.buildings[other].rent = 1.0;
+    let home = w.households[hid].home.unwrap();
+    assert!(!w.notice_cleared(home), "occupied: notice given, not cleared");
+    assert!(w.households[hid].notice.is_some_and(|n| n.reason == crate::citizens::NoticeReason::Redevelopment));
+    assert_eq!(w.buildings[home].free_homes(), 0, "nobody new moves in");
+    w.households[hid].moved_day = u64::MAX;
+    w.daily_household(hid);
+    let h = &w.households[hid];
+    assert!(h.home.is_some() && h.home != Some(home) && h.notice.is_none(), "moved before the notice ran out");
+    // A save from before notices loads.
+    let ron = w.to_ron().unwrap().replace("notice_until: None,", "").replace("notice: None,", "");
+    assert!(World::from_ron(&ron).is_ok());
 }
 
 #[test]
@@ -2686,7 +2738,7 @@ fn delivery_street(land: f32) -> (World, BuildingId) {
     }
     let homes: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Residential).map(|(id, _)| id).collect();
     for h in homes {
-        let hid = w.households.insert(Household { members: Vec::new(), home: Some(h), money: 5000.0, groceries: 0.0, rent_stress_days: 0, moved_day: 0 });
+        let hid = w.households.insert(Household { members: Vec::new(), home: Some(h), money: 5000.0, groceries: 0.0, rent_stress_days: 0, moved_day: 0, notice: None });
         w.buildings[h].households.push(hid);
     }
     for b in w.buildings.values_mut() {

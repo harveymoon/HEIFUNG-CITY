@@ -244,7 +244,7 @@ impl World {
             }
             // [ledger] The new household opens with $40 brought from
             // outside, then the family's send-off moves across.
-            let hid = self.households.insert(Household { members: vec![cid], home: Some(dorm), money: 40.0, groceries: 1.0, rent_stress_days: 0, moved_day: day });
+            let hid = self.households.insert(Household { members: vec![cid], home: Some(dorm), money: 40.0, groceries: 1.0, rent_stress_days: 0, moved_day: day, notice: None });
             self.transfer(Account::Household(old), Account::Household(hid), from_home, Kind::Gifts);
             let name = self.buildings[dorm].name.clone();
             {
@@ -278,7 +278,7 @@ impl World {
         let age = 18 + (mix(seed, 3) % 4) as u8;
         let pos = self.building_entrance(dorm).unwrap_or_default();
         let tick = self.clock.tick;
-        let hid = self.households.insert(Household { members: Vec::new(), home: Some(dorm), money: 120.0, groceries: 2.0, rent_stress_days: 0, moved_day: self.clock.day() });
+        let hid = self.households.insert(Household { members: Vec::new(), home: Some(dorm), money: 120.0, groceries: 2.0, rent_stress_days: 0, moved_day: self.clock.day(), notice: None });
         let look = crate::looks::family_looks(&[(seed, age)], Tier::Low).into_iter().next();
         let campus = self.buildings[self.corps.campuses[ki].building].name.clone();
         let mut c = Citizen {

@@ -853,6 +853,7 @@ impl World {
             if let Some(h) = self.households.get_mut(hid) {
                 if h.home == Some(bid) {
                     h.home = None;
+                    h.notice = None;
                 }
             }
         }
@@ -908,6 +909,7 @@ impl World {
         let tick = self.clock.tick;
         let b = &mut self.buildings[bid];
         b.high_land_days = 0;
+        b.notice_until = None;
         b.tier = tier;
         b.floors = floors.max(1);
         b.condition = 1.0;
@@ -1140,6 +1142,11 @@ mod tests {
         w.buildings[bid].high_land_days = REDEVELOP_DAYS - 1;
         w.land_value.fill(0.95);
         w.daily_update();
+        // [r21-homeless] Its tenants get notice first.
+        assert!(w.buildings[bid].demolition.is_none() && w.buildings[bid].notice_until.is_some());
+        w.clock.tick += crate::citizens::EVICTION_NOTICE_DAYS * 1440;
+        w.land_value.fill(0.95);
+        w.daily_update();
         let b = &w.buildings[bid];
         let d = b.demolition.clone().expect("the old building comes down first");
         assert!(!d.clear_lot && d.floors == old_floors && d.seed == old_seed && d.tier == Tier::Low);
@@ -1187,7 +1194,17 @@ mod tests {
         assert!(w.buildings[other].free_homes() as usize >= tenants && w.buildings[other].tier == Tier::Low);
         w.land_value.fill(0.95);
         w.daily_update();
-        assert!(w.buildings[bid].demolition.is_some(), "redeveloped once its tenants can move");
+        // [r21-homeless] Notice first: nobody is out yet, nobody new moves in.
+        let b = &w.buildings[bid];
+        assert!(b.demolition.is_none() && b.notice_until.is_some() && b.free_homes() == 0, "notice given, not torn down");
+        assert!(b.households.iter().all(|h| w.households[*h].notice.is_some_and(|n| n.reason == crate::citizens::NoticeReason::Redevelopment)));
+        assert!(w.society.homeless.stats.notices_total as usize >= tenants);
+        // When the notice runs out (or everyone has found a place) it goes.
+        w.clock.tick += crate::citizens::EVICTION_NOTICE_DAYS * 1440;
+        w.land_value.fill(0.95);
+        w.daily_update();
+        assert!(w.buildings[bid].demolition.is_some(), "redeveloped once its tenants can move and their notice is up");
+        assert!(w.households.values().all(|h| h.home != Some(bid) && (h.home.is_some() || h.notice.is_none())));
     }
 
     #[test]
