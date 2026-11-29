@@ -342,22 +342,23 @@ pub fn porthole_on(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, at: Vec3, n: V
                 m.tri_facing(centre(0.0), rim_pts[i], rim_pts[(i + 1) % k], n, col);
             }
         } else {
-            let (c1, c2, c0) = (centre(half), centre(-half), centre(0.0));
-            for i in 0..hh - 1 {
-                m.tri_facing(c1, rim_pts[i], rim_pts[i + 1], n, col);
-                m.tri_facing(c2, rim_pts[hh + i], rim_pts[hh + i + 1], n, col);
-            }
-            // [r22-photo] The straight middle split at its centre line: one
-            // quad end to end ran a chord the slot's whole width under the
-            // drum's curve (a 3 m slot on a 6 m drum sags 19 cm, the pane
-            // stands 5 cm off), and the shell showed through the glass as a
-            // white wedge in every wide porthole.
+            // [r22-photo] One fan from the slot's middle over its rim and the
+            // mid points of its straight sides: as many triangles as before
+            // (8), but no chord spans the slot. The old fans from the two end
+            // centres met in a quad running end to end, whose chords sagged
+            // under the drum's curve by half^2 / 2R (19 cm for a 3 m slot on a
+            // 6 m drum, the pane 5.2 cm off), so the shell showed through the
+            // glass as a white wedge; the longest chord now reaches only the
+            // middle, a quarter of that sag.
+            let c0 = centre(0.0);
             let mid = |y: f32| at + t2 * y + n * (off - drop(0.0, y));
-            let (top, bot) = (mid(rad), mid(-rad));
-            m.quad_facing([c1, rim_pts[hh - 1], top, c0], n, col);
-            m.quad_facing([c0, top, rim_pts[hh], c2], n, col);
-            m.quad_facing([c2, rim_pts[2 * hh - 1], bot, c0], n, col);
-            m.quad_facing([c0, bot, rim_pts[0], c1], n, col);
+            let mut pts: Vec<Vec3> = rim_pts[..hh].to_vec();
+            pts.push(mid(rad));
+            pts.extend_from_slice(&rim_pts[hh..]);
+            pts.push(mid(-rad));
+            for i in 0..pts.len() {
+                m.tri_facing(c0, pts[i], pts[(i + 1) % pts.len()], n, col);
+            }
         }
         for v in first..m.positions.len() {
             let q = Vec3::from(m.positions[v]);
