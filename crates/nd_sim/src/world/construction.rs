@@ -853,6 +853,7 @@ impl World {
             if let Some(h) = self.households.get_mut(hid) {
                 if h.home == Some(bid) {
                     h.home = None;
+                    h.notice = None;
                 }
             }
         }
@@ -908,6 +909,7 @@ impl World {
         let tick = self.clock.tick;
         let b = &mut self.buildings[bid];
         b.high_land_days = 0;
+        b.notice_until = None;
         b.tier = tier;
         b.floors = floors.max(1);
         b.condition = 1.0;
@@ -1130,9 +1132,19 @@ mod tests {
         w.add_zone(square(10.0, 10.0, 190.0), LandUse::Residential);
         w.land_value.fill(0.1);
         let (_, bid) = occupied(&mut w, Vec2::new(100.0, 20.0), LandUse::Residential);
+        // [r21-homeless] Somewhere for its tenants to go (`rehousing_room`).
+        let lot2 = vacant_near(&mut w, Vec2::new(-100.0, 20.0), LandUse::Residential);
+        w.build_on(lot2);
+        let other = w.lots[lot2].building.unwrap();
+        w.finish_construction(other);
         let (old_floors, old_seed) = (w.buildings[bid].floors, w.buildings[bid].seed);
         assert_eq!(w.buildings[bid].tier, Tier::Low);
         w.buildings[bid].high_land_days = REDEVELOP_DAYS - 1;
+        w.land_value.fill(0.95);
+        w.daily_update();
+        // [r21-homeless] Its tenants get notice first.
+        assert!(w.buildings[bid].demolition.is_none() && w.buildings[bid].notice_until.is_some());
+        w.clock.tick += crate::citizens::EVICTION_NOTICE_DAYS * 1440;
         w.land_value.fill(0.95);
         w.daily_update();
         let b = &w.buildings[bid];
@@ -1154,6 +1166,45 @@ mod tests {
         run_until(&mut w, 15 * 1440, |w| w.buildings[bid].construction.is_none());
         let b = &w.buildings[bid];
         assert!(b.construction.is_none() && b.homes > 0, "and the new building opens");
+    }
+
+    #[test]
+    fn a_cheap_block_on_dear_land_waits_until_its_tenants_can_be_rehoused() {
+        // [r21-homeless] Harvey's new city: 23 blocks (492 households) came
+        // down the night the housing crisis ended, all onto the street.
+        let mut w = town();
+        w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
+        w.add_zone(square(10.0, 10.0, 190.0), LandUse::Residential);
+        w.land_value.fill(0.1);
+        let (_, bid) = occupied(&mut w, Vec2::new(100.0, 20.0), LandUse::Residential);
+        let tenants = w.buildings[bid].households.len();
+        assert!(tenants > 0);
+        // A cheap block going up across the street: no home in it yet.
+        let lot2 = vacant_near(&mut w, Vec2::new(-100.0, 20.0), LandUse::Residential);
+        w.build_on(lot2);
+        let other = w.lots[lot2].building.unwrap();
+        w.buildings[bid].high_land_days = REDEVELOP_DAYS - 1;
+        w.land_value.fill(0.95);
+        w.daily_update();
+        let b = &w.buildings[bid];
+        assert!(b.demolition.is_none() && b.tier == Tier::Low && b.households.len() == tenants, "nobody is put on the street");
+        assert!(b.high_land_days >= REDEVELOP_DAYS, "still due");
+        // It opens: now there is somewhere to go, and the old block goes.
+        w.finish_construction(other);
+        assert!(w.buildings[other].free_homes() as usize >= tenants && w.buildings[other].tier == Tier::Low);
+        w.land_value.fill(0.95);
+        w.daily_update();
+        // [r21-homeless] Notice first: nobody is out yet, nobody new moves in.
+        let b = &w.buildings[bid];
+        assert!(b.demolition.is_none() && b.notice_until.is_some() && b.free_homes() == 0, "notice given, not torn down");
+        assert!(b.households.iter().all(|h| w.households[*h].notice.is_some_and(|n| n.reason == crate::citizens::NoticeReason::Redevelopment)));
+        assert!(w.society.homeless.stats.notices_total as usize >= tenants);
+        // When the notice runs out (or everyone has found a place) it goes.
+        w.clock.tick += crate::citizens::EVICTION_NOTICE_DAYS * 1440;
+        w.land_value.fill(0.95);
+        w.daily_update();
+        assert!(w.buildings[bid].demolition.is_some(), "redeveloped once its tenants can move and their notice is up");
+        assert!(w.households.values().all(|h| h.home != Some(bid) && (h.home.is_some() || h.notice.is_none())));
     }
 
     #[test]

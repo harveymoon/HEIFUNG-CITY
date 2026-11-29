@@ -275,6 +275,7 @@ impl World {
                 groceries: size * GROCERIES_PER_PERSON_DAY * 3.0,
                 rent_stress_days: 0,
                 moved_day: self.clock.day(),
+                notice: None,
             });
             self.buildings[home].households.push(hid);
             let home_name = self.buildings[home].name.clone();

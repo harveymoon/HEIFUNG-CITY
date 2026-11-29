@@ -194,6 +194,10 @@ impl Rv {
 pub struct HomelessStats {
     pub evicted_today: u32,
     pub evicted_total: u32,
+    /// [r21-homeless] Households given notice to leave (arrears or a
+    /// redevelopment), today and in all.
+    pub notices_today: u32,
+    pub notices_total: u32,
     pub rehoused_today: u32,
     pub rehoused_total: u32,
     pub outreach_total: u32,
@@ -301,6 +305,68 @@ impl World {
         true
     }
 
+    /// [r21-homeless] Give a household notice to leave its home in
+    /// `EVICTION_NOTICE_DAYS`. Its members hear it ("notice given", not
+    /// "evicted"); it stays and looks for a home meanwhile.
+    pub fn give_notice(&mut self, hid: HouseholdId, reason: crate::citizens::NoticeReason) {
+        let (tick, today) = (self.clock.tick, self.clock.day());
+        let Some(hh) = self.households.get_mut(hid) else { return };
+        if hh.notice.is_some() || hh.home.is_none() {
+            return;
+        }
+        let ends_day = today + crate::citizens::EVICTION_NOTICE_DAYS;
+        hh.notice = Some(crate::citizens::EvictionNotice { given_day: today, ends_day, reason });
+        let name = hh.home.and_then(|b| self.buildings.get(b)).map(|b| b.name.clone()).unwrap_or_default();
+        let members = hh.members.clone();
+        let days = crate::citizens::EVICTION_NOTICE_DAYS;
+        let note = match reason {
+            crate::citizens::NoticeReason::Arrears => format!("Notice given at {name}: behind on the rent, {days} days to find somewhere."),
+            crate::citizens::NoticeReason::Redevelopment => format!("Notice given at {name}: the landlord is pulling it down, {days} days to find somewhere."),
+        };
+        for m in members {
+            let Some(c) = self.citizens.get_mut(m) else { continue };
+            c.thought = format!("{days} days' notice. Need a new place, fast.");
+            c.remember(tick, note.clone());
+            self.concerns.heard(m, c, crate::concerns::Concern::Housing, 0.6);
+        }
+        self.society.homeless.stats.notices_today += 1;
+        self.society.homeless.stats.notices_total += 1;
+    }
+
+    /// [r21-homeless] A landlord who wants `bid` empty: true when it may be
+    /// cleared now (nobody lives there, or their notice has run out);
+    /// otherwise every household in it is given notice (once) and it waits.
+    pub fn notice_cleared(&mut self, bid: crate::buildings::BuildingId) -> bool {
+        let today = self.clock.day();
+        let Some(b) = self.buildings.get(bid) else { return true };
+        if b.land_use != LandUse::Residential || b.households.is_empty() {
+            return true;
+        }
+        if let Some(end) = b.notice_until {
+            return today >= end;
+        }
+        let households = b.households.clone();
+        self.buildings[bid].notice_until = Some(today + crate::citizens::EVICTION_NOTICE_DAYS);
+        for h in households {
+            self.give_notice(h, crate::citizens::NoticeReason::Redevelopment);
+        }
+        false
+    }
+
+    /// [r21-homeless] The landlord's plan for `bid` is off: its notice is
+    /// withdrawn and it lets homes again.
+    pub fn withdraw_notice(&mut self, bid: crate::buildings::BuildingId) {
+        let Some(b) = self.buildings.get_mut(bid) else { return };
+        if b.notice_until.take().is_none() {
+            return;
+        }
+        for h in b.households.clone() {
+            if let Some(hh) = self.households.get_mut(h).filter(|hh| hh.notice.is_some_and(|n| n.reason == crate::citizens::NoticeReason::Redevelopment)) {
+                hh.notice = None;
+            }
+        }
+    }
+
     /// Put a household out of its home onto the street.
     pub fn evict(&mut self, hid: HouseholdId, template: &str) {
         let tick = self.clock.tick;
@@ -314,6 +380,7 @@ impl World {
         let Some(hh) = self.households.get_mut(hid) else { return };
         let old = hh.home.take();
         hh.rent_stress_days = 0;
+        hh.notice = None;
         let members = hh.members.clone();
         let name = old.and_then(|o| self.buildings.get(o)).map(|b| b.name.clone()).unwrap_or_default();
         if let Some(b) = old.and_then(|o| self.buildings.get_mut(o)) {
@@ -697,6 +764,7 @@ impl World {
             s.people_history.remove(0);
         }
         s.evicted_today = 0;
+        s.notices_today = 0;
         s.rehoused_today = 0;
         s.meals_today = 0;
     }

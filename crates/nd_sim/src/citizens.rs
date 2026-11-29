@@ -77,6 +77,56 @@ pub struct Household {
     /// Day the household moved in (or arrived), so nobody moves twice a day.
     #[serde(default)]
     pub moved_day: u64,
+    /// [r21-homeless] Notice to leave its home (Harvey 2026-11-28: "evictions
+    /// need like 30 days warning"): it stays and looks for a home until
+    /// the notice runs out.
+    #[serde(default)]
+    pub notice: Option<EvictionNotice>,
+}
+
+/// [r21-homeless] Days of notice before anyone is put out of their home
+/// (Harvey 2026-11-28: LA gives ~30 days, "proportional and realistic to
+/// the world"). Real notice is about one rent period, long enough to find
+/// somewhere. The game has no months: rent is charged every day, and its
+/// "periods" run in days. A household is put out for arrears after 3 days
+/// of rent stress (the arrears cycle), a cheap block on dear land is
+/// redeveloped after `REDEVELOP_DAYS` (3) in the high band, an empty dear
+/// block is foreclosed after 5, and a homeless household finds a home in
+/// about 2-3 days when one is free (Harvey's new city rehoused 150-210 of
+/// 300-650 households a night). So one game rent period, and one normal
+/// home search, is 3 days.
+pub const EVICTION_NOTICE_DAYS: u64 = 3;
+
+/// [r21-homeless] Why a household was given notice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NoticeReason {
+    /// Behind on the rent with nowhere cheaper to go.
+    Arrears,
+    /// The landlord is pulling the building down (a rebuild, an assembly).
+    Redevelopment,
+}
+
+impl NoticeReason {
+    pub fn label(self) -> &'static str {
+        match self {
+            NoticeReason::Arrears => "rent arrears",
+            NoticeReason::Redevelopment => "building to be redeveloped",
+        }
+    }
+}
+
+/// [r21-homeless] A notice to leave: given on `given_day`, out on `ends_day`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvictionNotice {
+    pub given_day: u64,
+    pub ends_day: u64,
+    pub reason: NoticeReason,
+}
+
+impl EvictionNotice {
+    pub fn days_left(&self, today: u64) -> u64 {
+        self.ends_day.saturating_sub(today)
+    }
 }
 
 impl Household {

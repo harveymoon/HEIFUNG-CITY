@@ -569,6 +569,10 @@ pub struct Building {
     /// three in a row and it is redeveloped at the land's tier.
     #[serde(default)]
     pub high_land_days: u8,
+    /// [r21-homeless] The landlord has given its households notice: the day
+    /// it runs out. No new tenants move in meanwhile.
+    #[serde(default)]
+    pub notice_until: Option<u64>,
     /// [pt-growth] Consecutive days a block of homes has stood mostly
     /// empty (`estate::FORECLOSE_OCCUPANCY`).
     #[serde(default)]
@@ -798,6 +802,7 @@ impl Building {
             rent: 0.0,
             land_value,
             high_land_days: 0,
+            notice_until: None,
             empty_days: 0,
             business: None,
             parking_capacity: 0,
@@ -1105,6 +1110,10 @@ impl Building {
 
     /// Homes not taken by a household.
     pub fn free_homes(&self) -> u16 {
+        // [r21-homeless] Nobody moves into a building under notice.
+        if self.notice_until.is_some() {
+            return 0;
+        }
         self.homes.saturating_sub(self.households.len() as u16)
     }
 

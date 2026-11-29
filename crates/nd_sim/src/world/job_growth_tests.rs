@@ -181,7 +181,7 @@ fn a_household_moves_nearer_work_when_a_home_is_free() {
     let job = shop(&mut w, Vec2::new(900.0, 20.0), BusinessKind::GadgetShop, 10);
     let c = person(&mut w, far_home, 7);
     w.assign_job(c, job);
-    let hid = w.households.insert(crate::citizens::Household { members: vec![c], home: Some(far_home), money: 500.0, groceries: 5.0, rent_stress_days: 0, moved_day: 0 });
+    let hid = w.households.insert(crate::citizens::Household { members: vec![c], home: Some(far_home), money: 500.0, groceries: 5.0, rent_stress_days: 0, moved_day: 0, notice: None });
     w.citizens[c].household = Some(hid);
     w.buildings[far_home].households.push(hid);
     let mut moved = false;

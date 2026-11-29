@@ -114,7 +114,7 @@ pub fn society(w: &World) -> Value {
         },
         "street": {
             "households": h.households(), "sleeping_rough": h.stats.sleeping_rough,
-            "evicted_today": h.stats.evicted_today, "evicted_total": h.stats.evicted_total, "rehoused_today": h.stats.rehoused_today, "rehoused_total": h.stats.rehoused_total,
+            "evicted_today": h.stats.evicted_today, "evicted_total": h.stats.evicted_total, "notices_today": h.stats.notices_today, "notices_total": h.stats.notices_total, "under_notice": w.households.values().filter(|x| x.notice.is_some()).count(), "rehoused_today": h.stats.rehoused_today, "rehoused_total": h.stats.rehoused_total,
             "outreach_total": h.stats.outreach_total, "left_town_total": h.stats.left_town_total, "meals_today": h.stats.meals_today,
             "camps_at_last_midnights": h.stats.camps_history,
             "camp_list": h.camps.iter().map(|x| json!({ "id": x.id, "pos": v2(x.pos), "people": x.people, "tents": x.tents(), "households": x.households.len(), "on": if x.sidewalk { "pavement" } else { "vacant lot" } })).collect::<Vec<_>>(),

@@ -142,7 +142,7 @@ impl World {
         let name = names::member_name(rng, &family);
         let pos = self.building_entrance(home).unwrap_or_default();
         let tick = self.clock.tick;
-        let hid = self.households.insert(Household { members: Vec::new(), home: Some(home), money: 50_000.0, groceries: 6.0, rent_stress_days: 0, moved_day: self.clock.day() });
+        let hid = self.households.insert(Household { members: Vec::new(), home: Some(home), money: 50_000.0, groceries: 6.0, rent_stress_days: 0, moved_day: self.clock.day(), notice: None });
         let look = crate::looks::family_looks(&[(seed, 48)], Tier::High).into_iter().next();
         let c = Citizen {
             thought: "Charming little city. I'll take it.".to_string(),
