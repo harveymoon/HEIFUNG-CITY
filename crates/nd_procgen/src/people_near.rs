@@ -29,10 +29,10 @@
 //! turning). [`pose_vertex`] is the same motion in Rust, for the tests.
 
 use crate::color::rgba;
-use crate::people::{bright_cell, cell_uv, dim_cell, worn, PersonKey, BENCH_SEAT, SIT_BENCH, SKIN_STEPS};
+use crate::people::{bright_cell, cell_uv, dim_cell, hair_rgb, worn, PersonKey, BENCH_SEAT, SIT_BENCH, SKIN_STEPS};
 use crate::MeshData;
 use glam::{Vec2, Vec3};
-use nd_sim::looks::{linear, skin_srgb, HairColor, HairStyle, Outfit, ShownHair, COLORS};
+use nd_sim::looks::{linear, skin_srgb, HairStyle, Outfit, COLORS};
 
 /// Most triangles of a near figure on foot (standing, walking, sitting).
 pub const MAX_NEAR_TRIS: usize = 1400;
@@ -376,15 +376,6 @@ fn rot_lean(p: Vec2, lean: f32) -> Vec2 {
 }
 
 // ── colours ────────────────────────────────────────────────────────────────
-
-fn hair_rgb(k: &PersonKey) -> [f32; 3] {
-    match k.hair {
-        h @ 0..=5 => linear(HairColor::ALL[h as usize].srgb()),
-        6 => linear(ShownHair::Grey.srgb()),
-        7 => linear(ShownHair::White.srgb()),
-        d => linear(COLORS[(d - 8) as usize].srgb),
-    }
-}
 
 fn mul(c: [f32; 3], k: f32) -> [f32; 3] {
     c.map(|v| (v * k).clamp(0.0, 1.0))
