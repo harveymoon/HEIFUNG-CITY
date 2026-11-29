@@ -239,7 +239,7 @@ impl World {
         }
         // What a member without a household could not put in, the bank lends.
         self.transfer(Account::Outside, to, stake - pooled, Kind::Investment);
-        let bname = format!("{name}");
+        let bname = name.to_string();
         if let Some(b) = self.buildings.get_mut(bid) {
             b.name = bname.clone();
             if let Some(z) = b.business.as_mut() {

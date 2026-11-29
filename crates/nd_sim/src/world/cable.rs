@@ -233,7 +233,7 @@ impl World {
         if !self.landscape.is_flat() && self.landscape.is_water(p) {
             return Err("a station cannot stand in the water: put it on the bank".into());
         }
-        if let Some((_, s)) = self.cable.stations.iter().map(|(id, s)| (id, s)).find(|(_, s)| s.pos.distance(p) < cable::MIN_STATION_GAP * 0.5) {
+        if let Some((_, s)) = self.cable.stations.iter().find(|(_, s)| s.pos.distance(p) < cable::MIN_STATION_GAP * 0.5) {
             return Err(format!("too close to {} (stations stand {:.0} m apart; click it to use it)", s.name, cable::MIN_STATION_GAP * 0.5));
         }
         let lot = self.lot_under(p);
