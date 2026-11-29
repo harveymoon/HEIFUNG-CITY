@@ -33,7 +33,10 @@ impl World {
         if spot.is_some_and(|s| s.kind == ParkKind::Hooked) {
             return false;
         }
-        let Some(car) = self.drive_from_spot(vid, ct_seg, ct_pt, id, Errand::Trip) else { return false };
+        // [r22-traffic] (CL15) Off either side of the street, to either
+        // side at the far end; not to a pier or a stop (the car ferry's lanes
+        // are on their own side).
+        let Some(car) = self.drive_from_spot_with(vid, ct_seg, ct_pt, id, Errand::Trip, purpose != Purpose::ToStop) else { return false };
         // [parking] Fetching it from the pound: pay to get it out.
         // [r7-citizen-story] The way there (on foot, by bike, by bus) is a
         // trip of its own, over at the pound: the drive on is the next one,

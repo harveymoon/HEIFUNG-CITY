@@ -19,11 +19,16 @@ impl World {
     /// Drive a parked car to `to` on `to_seg`: it pulls out of its space
     /// into the first lane. `None` (the car stays put) without a route.
     pub(in crate::world) fn drive_from_spot(&mut self, vid: VehicleId, to_seg: SegmentId, to_pt: Vec2, driver: CitizenId, errand: Errand) -> Option<CarId> {
+        self.drive_from_spot_with(vid, to_seg, to_pt, driver, errand, false)
+    }
+
+    /// `drive_from_spot`; with `either`, the shorter way off either side of
+    /// a two-way street, to either side at the far end (`route_either_side`).
+    pub(in crate::world) fn drive_from_spot_with(&mut self, vid: VehicleId, to_seg: SegmentId, to_pt: Vec2, driver: CitizenId, errand: Errand, either: bool) -> Option<CarId> {
         let spot = *self.vehicles.cars.get(vid)?.spot()?;
         let (fseg, fpt) = self.spot_exit(&spot)?;
-        // [r22-traffic] A trip takes the shorter way off either side of a
-        // quiet two-way street, to either side at the far end.
-        let best = if errand == Errand::Trip { self.route_either_side(fseg, fpt, to_seg, to_pt) } else { None };
+        // [r22-traffic] Not off a ferry's deck or lanes (they have their own way out).
+        let best = if either && spot.kind != ParkKind::Ferry { self.route_either_side(fseg, fpt, to_seg, to_pt) } else { None };
         let (route, s0, s1) = match best {
             Some(r) => r,
             None => self.route_any_lane(fseg, fpt, to_seg, to_pt)?,
