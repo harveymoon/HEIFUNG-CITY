@@ -394,3 +394,45 @@ building seed (hashes, no RNG draws).
   (and a third of the flats a sill) in it; `kit::dense_windows` too. The
   budget tests give it its own allowance (two and a half times the base
   budget, like Mid and Near together); a demolition site drops it.
+
+## Detail leftovers, round 21 [r21-detail]
+
+Render side only (nd_procgen generators; no sim change), hashes or the
+style's own stream after its last draw, so every building looks as before
+up to the new pieces:
+
+- **Downpipes** (`buildings/downpipes.rs`, PD9's Left): every gutter a
+  style draws (`harbour::eave_trim` for the harbour, brick and garden
+  roofs; `kit::roof_trim` for the kit's lofted roofs) records itself in
+  `Geometry::gutters`; the finishing pass (`footing::dress`) finds the wall
+  under each end (facing the same way, its top near the gutter, behind the
+  gutter line), follows that wall plane down through the walls stacked
+  under it to its foot, and runs a pipe: the outlet, a swan neck back to the
+  wall, 8.8 cm off it (clear of the base course, beads and quoins), 0.5 m in
+  from the wall's end, a shoe at the foot and a bracket every ~2 m. One end
+  of a short run (by hash), both ends of a longer one, one every ~12 m on a
+  long terrace. No wall under an end (an open shed, a canopy): no pipe.
+  `Lod::Mid`, Matte (no new draw).
+- **Painted wall signs** (`flank.rs`, PD3's Left): the faded sign on a big
+  blank wall carries real words (a fictional trade name and a line under
+  it, `WALL_NAMES` / `WALL_LINES`) in the logo font, strokes flaked off by
+  a hash, in the wall's own surface with world-projected UVs (the brick or
+  render shows through the paint), base mesh.
+- **Terrace back land** (`harbour::back_beyond`): the worn grass, beaten
+  path and bare patch past the yards, shared by the pastel, brick and
+  gabled rows (the gabled row gains a stone wall across its yards' end);
+  the timber-and-glass terrace gets back gardens (patio, grass, slatted
+  fences between and across the end) and the same beyond.
+- **Kiosks**: `glasscampus::kiosk` is a coffee pavilion (plinth, mullions,
+  a roof slab reaching over the counter with downlights, the counter and a
+  lit menu screen inside, a bar shelf and stools, a name strip);
+  `patchwork::corner_kiosk` gains `kiosk_dressing` (sheet seams, a chalked
+  price board, a chest freezer and an enamel sign on the side, a gas
+  bottle).
+- **Gallery checks**: the live-music hall's back (`music_hall_back`: brick
+  piers and a cast band on a brick hall, two fire exits with canopy lamps,
+  air handlers, downpipes); the twist tower's lit panes laid on the twisted
+  glass (`commercial::twist_lights`: the flat panes crossed the ruled
+  facets and showed as white wedges after dark); the tidal plant's land
+  side (`waterworks::tidal_pad`: switchyard, control block and car park,
+  roadway, grass margins on the free pad).

@@ -1085,6 +1085,66 @@ pub fn corner_kiosk(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         fill(g, c, rng, &back, &mut rooms, &mut eaves);
     }
     wire_up(g, c, rng, &rooms, &eaves);
+    kiosk_dressing(g, c, &k, h, hw, livery, left);
+}
+
+/// [r21-detail] The corner kiosk's lived-in bits (it kept its r12 form): the
+/// sheets' seams and rivet lines, a chalked price board beside the hatch, a
+/// white chest freezer at the side away from the parasol, an enamel drinks
+/// sign on that side wall and a gas bottle by the back. By hash of the lot
+/// (the style's random stream is left as it was).
+fn kiosk_dressing(g: &mut Geometry, c: &Ctx, k: &R, h: f32, hw: f32, livery: [f32; 3], left: bool) {
+    let f = &c.frame;
+    let r = |n: u64| crate::hash::hash2(c.seed, 0x4B10_5C00 + n) as f32 / u64::MAX as f32;
+    let fr = k.front();
+    // Seams: a dark line every sheet (0.9 m) up each face.
+    g.lod(Lod::Near, |g| {
+        for face in [k.front(), k.back(), k.left(), k.right()] {
+            let n = (face.len / 0.9).floor() as i32;
+            for j in 1..n {
+                let t = -face.len * 0.5 + j as f32 * face.len / n as f32;
+                if face.out == fr.out && t.abs() < hw * 0.5 + 0.1 {
+                    continue;
+                }
+                face.decal(g, f, Matte, t, h * 0.5, 0.009, 0.03, h - 0.1, mul(livery, 0.6));
+            }
+        }
+    });
+    // The price board beside the hatch: black, chalked lines.
+    let room = fr.len * 0.5 - hw * 0.5;
+    if room > 0.55 {
+        let t = if left { -(hw * 0.5 + room * 0.5) } else { hw * 0.5 + room * 0.5 };
+        let bw = (room - 0.15).min(0.7);
+        fr.decal(g, f, Wood, t, 1.55, 0.016, bw, 0.9, [0.08, 0.09, 0.08]);
+        g.lod(Lod::Near, |g| {
+            for j in 0..5 {
+                let lw = bw * (0.45 + 0.4 * r(j));
+                fr.decal(g, f, Matte, t - (bw - lw) * 0.4, 1.88 - j as f32 * 0.15, 0.02, lw, 0.035, [0.78, 0.78, 0.74]);
+            }
+        });
+    }
+    // The side away from the parasol: a chest freezer, an enamel sign.
+    let side = if left { k.left() } else { k.right() };
+    if side.len > 1.6 {
+        let sign = [[0.82, 0.12, 0.1], [0.1, 0.32, 0.7], [0.92, 0.72, 0.1]][(r(10) * 3.0) as usize % 3];
+        side.decal(g, f, Metal, 0.0, 1.9, 0.014, (side.len * 0.5).min(1.2), 0.55, mul(sign, 1.0 - 0.35 * c.wear));
+        g.lod(Lod::Mid, |g| side.decal(g, f, Matte, 0.0, 1.9, 0.02, (side.len * 0.42).min(1.0), 0.14, [0.92, 0.9, 0.84]));
+        if c.reach_out(&side) >= 0.9 {
+            let white = mul([0.88, 0.89, 0.88], 1.0 - 0.25 * c.wear);
+            side.bx(g, f, Metal, side.len * 0.12, 0.43, 0.36, Vec3::new(1.0, 0.86, 0.62), white);
+            g.lod(Lod::Mid, |g| {
+                side.bx(g, f, Metal, side.len * 0.12, 0.885, 0.36, Vec3::new(1.04, 0.05, 0.66), mul(white, 0.9));
+                side.decal(g, f, Matte, side.len * 0.12, 0.62, 0.675, 0.7, 0.2, mul(livery, 1.05));
+            });
+        }
+    }
+    // A gas bottle by the back wall.
+    let back = k.back();
+    if c.reach_out(&back) >= 0.6 {
+        let p = back.at(back.len * (0.3 - 0.6 * r(20)), 0.3);
+        let col = [[0.62, 0.62, 0.6], [0.2, 0.36, 0.62], [0.78, 0.36, 0.12]][(r(21) * 3.0) as usize % 3];
+        g.lod(Lod::Mid, |g| g.part(Metal).cylinder_capped(f.to_world(p.x, p.y), 0.16, 0.16, 0.0, 0.62, 8, false, true, rgba(mul(col, 1.0 - 0.3 * c.wear))));
+    }
 }
 
 /// A shebeen: a long sheet hall under a tin gable, painted across the

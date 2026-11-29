@@ -150,3 +150,29 @@ fn footing_style_probe() {
         eprintln!("lot {i}: walls {} ground {ground} ymin {ymin:.2} tops {}", walls.len(), course_tops(&g));
     }
 }
+
+/// [r21-detail] Downpipes (PD9's Left): the pitched-roof terraces' gutters
+/// get pipes down the wall under them to the ground, and every pipe stands
+/// on a wall's foot (never in the air).
+#[test]
+fn gutters_get_downpipes_to_the_ground() {
+    let res = test_lots(LandUse::Residential);
+    let mut missing = Vec::new();
+    for style in [Style::PastelTerrace, Style::BrickRow, Style::GardenHouse, Style::GabledRow] {
+        let mut grounded = 0;
+        for (i, lot) in res.iter().take(4).enumerate() {
+            let g = draw(lot, LandUse::Residential, style, 3, Tier::Mid, 5 + i as u64, false);
+            let walls = footing::walls_for_test(&g);
+            let pipes = downpipes::plan(&g.gutters, &walls, 5 + i as u64);
+            for p in &pipes {
+                assert!(p.top - p.foot >= 2.0, "{style:?}: a pipe {:.2} m long", p.top - p.foot);
+                assert!(walls.iter().any(|w| (w.y - p.foot).abs() < 0.01), "{style:?}: a pipe's foot {} on no wall's foot", p.foot);
+            }
+            grounded += pipes.iter().filter(|p| p.foot.abs() < 0.05).count();
+        }
+        if grounded == 0 && style != Style::GabledRow {
+            missing.push(format!("{style:?}"));
+        }
+    }
+    assert!(missing.is_empty(), "no downpipe to the ground on: {}", missing.join(", "));
+}

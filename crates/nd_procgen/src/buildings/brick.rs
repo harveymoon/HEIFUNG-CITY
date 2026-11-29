@@ -491,6 +491,8 @@ pub fn brick_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             });
         }
         ground(g, f, Paving, &clip_box(&c.poly, row.u0, row.u1, row.v1 + 0.05, wall_v), 0.04, mul(c.palette.paving, 0.75));
+        // [r21-detail] The deep leftover past the yard walls.
+        super::harbour::back_beyond(g, c, row.u0, row.u1, wall_v + 0.2, area.v1 - 0.2);
     }
 }
 

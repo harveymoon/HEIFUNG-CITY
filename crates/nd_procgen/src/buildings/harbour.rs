@@ -246,6 +246,8 @@ pub(super) fn eave_trim(g: &mut Geometry, p: &dyn Fn(f32, f32, f32) -> Vec3, out
     let along = (p(a1, ye, be) - p(a0, ye, be)).normalize_or_zero();
     m.quad_facing([p(a0, y0, g0), p(a0, y0, g1), p(a0, y1, g1), p(a0, y1, g0)], -along, col);
     m.quad_facing([p(a1, y0, g0), p(a1, y0, g1), p(a1, y1, g1), p(a1, y1, g0)], along, col);
+    // [r21-detail] For the downpipes (`footing::dress`).
+    g.gutters.push(crate::surface::Gutter { a: p(a0, y0, g1), b: p(a1, y0, g1), out: glam::Vec2::new(out.x, out.z).normalize_or_zero() });
 }
 
 /// [r20-arch] A barge board up one verge of a pitched roof (PD9): a board
@@ -516,10 +518,21 @@ fn back_land(g: &mut Geometry, c: &Ctx, row: &R, n: i32, hw: f32, wall_v: f32, v
         }
     }
     // The land beyond the wall: worn grass, a beaten path to a gate gap.
-    let (b0, b1) = (wall_v + 0.25, v_end - 0.2);
-    if b1 - b0 < 2.0 {
+    back_beyond(g, c, row.u0, row.u1, wall_v + 0.25, v_end - 0.2);
+}
+
+/// [r21-detail] The deep leftover behind a terrace's yards (lot-local `u0..u1`
+/// across, `b0..b1` deep): worn grass with a beaten path down it and a
+/// bare patch by the gate, by a hash of the lot's seed (no RNG). Shared by
+/// the pastel, brick, gabled and timber terraces.
+pub(super) fn back_beyond(g: &mut Geometry, c: &Ctx, u0: f32, u1: f32, b0: f32, b1: f32) {
+    let f = &c.frame;
+    let pal = c.palette;
+    let h = crate::hash::hash2(c.seed, 0xBAC4_1A2D);
+    if b1 - b0 < 2.0 || u1 - u0 < 2.0 {
         return;
     }
+    let row = R::new(u0, u1, b0, b1);
     let grass = mix(pal.foliage, pal.foliage_dry, 0.35 + 0.3 * ((h >> 8) & 0xFF) as f32 / 255.0);
     ground(g, f, Foliage, &clip_box(&c.poly, row.u0, row.u1, b0, b1), 0.036, grass);
     let pu = row.u0 + row.w() * (0.3 + 0.4 * ((h >> 16) & 0xFF) as f32 / 255.0);

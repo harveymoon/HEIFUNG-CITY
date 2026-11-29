@@ -333,8 +333,14 @@ pub fn twist_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         band(g, f, Panel, &offset_poly(&plate, -0.12), &offset_poly(&plate, -0.12), y + fh - 0.25, y + fh, mul(pick(rng, &pal.panel), 0.8));
         if k % 2 == 0 {
             // Lit at mid-floor, on the facade where the glass is there.
-            let mid: Vec<Vec2> = if prev.len() == plate.len() { prev.iter().zip(&plate).map(|(a, b)| a.lerp(*b, 0.5)).collect() } else { prev.clone() };
-            curtain_lights(g, c, rng, &mid, y, 1, fh);
+            // [r21-detail] Laid on the twisted glass itself (gallery check:
+            // flat panes on the mid-floor outline crossed the twisted
+            // facets and showed as white wedges at every floor after dark).
+            if prev.len() == plate.len() {
+                twist_lights(g, c, rng, &prev, &plate, y, fh);
+            } else {
+                curtain_lights(g, c, rng, &prev, y, 1, fh);
+            }
         }
         prev = plate;
         y += fh;
@@ -349,6 +355,40 @@ pub fn twist_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     bollards(g, c, &front, 5, 1.6);
     for k in 0..3 {
         lamp_post_in(g, c, front.at(-front.len * 0.35 + k as f32 * front.len * 0.35, -1.5), 3.5, pal.lamp);
+    }
+}
+
+/// [r21-detail] [`curtain_lights`] for one twisted floor, from the outline
+/// `bottom` at `y0` to `top` at `y0 + fh` (same vertex count): each lit
+/// pane's corners on the ruled glass surface at their own height, a pane's
+/// depth out, so it follows the facet instead of crossing it. Makes the
+/// same random draws as `curtain_lights` on the mid-floor outline.
+fn twist_lights(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, bottom: &[Vec2], top: &[Vec2], y0: f32, fh: f32) {
+    let f = &c.frame;
+    let n = bottom.len();
+    let mid: Vec<Vec2> = bottom.iter().zip(top).map(|(a, b)| a.lerp(*b, 0.5)).collect();
+    let lit = c.lit_chance();
+    for (i, face) in c.faces(&mid).into_iter().enumerate() {
+        let segs = (face.len / 3.2).floor().max(1.0) as i32;
+        let seg = face.len / segs as f32;
+        // A point `u` (0..1) along the edge at height fraction `s`, out by a pane.
+        let at = |u: f32, s: f32| {
+            let (a, b) = (bottom[i].lerp(top[i], s), bottom[(i + 1) % n].lerp(top[(i + 1) % n], s));
+            let e = Face::from_edge(a, b);
+            f.at2(a.lerp(b, u) + e.out * crate::depth::PANE, y0 + fh * s)
+        };
+        for k in 0..segs {
+            if !coin(rng, lit) {
+                continue;
+            }
+            let t = (k as f32 + 0.5) * seg;
+            let wc = pick(rng, &c.style.window_colors);
+            let col = mul(wc, rng.random_range(0.35..0.8));
+            let (u0, u1) = ((t - seg * 0.425) / face.len, (t + seg * 0.425) / face.len);
+            let (s0, s1) = (0.5 - 0.21, 0.5 + 0.21);
+            let out = f.dir3(face.out);
+            window_light(g, c, |g| g.part(Glow).quad_facing([at(u0, s0), at(u1, s0), at(u1, s1), at(u0, s1)], out, rgba(col)));
+        }
     }
 }
 

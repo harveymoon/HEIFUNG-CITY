@@ -19,6 +19,7 @@ mod malls;
 // [megablocks] mega-corps' arcologies
 mod megablock;
 mod footing;
+mod downpipes;
 mod flank;
 mod rooftop;
 #[cfg(test)]
