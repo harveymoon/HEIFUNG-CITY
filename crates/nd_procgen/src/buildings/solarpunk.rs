@@ -73,11 +73,6 @@ const MEADOW_Y: f32 = 0.038;
 const PATH_Y: f32 = 0.046;
 const GRAVEL_Y: f32 = 0.053;
 
-/// Lot-local (u, y, v).
-fn p3(u: f32, y: f32, v: f32) -> Vec3 {
-    Vec3::new(u, y, v)
-}
-
 // ── materials ────────────────────────────────────────────────────────────────
 
 /// Timber, silvered and darkened with wear.

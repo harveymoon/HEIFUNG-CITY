@@ -21,7 +21,7 @@
 //! run a plank walk out over it to a tied-up canoe; inland they stand on a
 //! low plinth. Everything comes from the building's seed.
 
-use super::harbour::{bulbs, gabled};
+use super::harbour::{bulbs, gabled, water_behind};
 use super::kit::*;
 use super::parts::*;
 use super::shore::sea_local;
@@ -59,11 +59,6 @@ const TV: [f32; 3] = [0.5, 0.8, 1.7];
 const FIRE: [f32; 3] = [2.4, 1.0, 0.3];
 /// A drinks fridge lit inside.
 const FRIDGE: [f32; 3] = [1.4, 1.7, 1.9];
-
-/// Lot-local (u, y, v).
-fn p3(u: f32, y: f32, v: f32) -> Vec3 {
-    Vec3::new(u, y, v)
-}
 
 fn any<const N: usize>(rng: &mut impl Rng, list: &[[f32; 3]; N]) -> [f32; 3] {
     list[rng.random_range(0..N)]
@@ -566,11 +561,6 @@ pub fn tin_shacks(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     wire_up(g, c, rng, &rooms, &eaves);
     weeds(g, c, rng, &yard_poly, 4);
-}
-
-/// The water off a lot, if it lies behind it (the usual riverbank lot).
-fn water_behind(c: &Ctx) -> bool {
-    c.shore.is_some_and(|s| s.seaward != Vec2::ZERO) && sea_local(c, c.shore).y > 0.6
 }
 
 /// A rickety plank walk from where the lot meets the water out over it on

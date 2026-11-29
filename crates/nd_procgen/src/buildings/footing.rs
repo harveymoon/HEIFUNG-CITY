@@ -351,7 +351,7 @@ fn mitre(v: Vec2, oi: Vec2, oj: Vec2, d: f32) -> Vec2 {
     v + bis * (d / cos)
 }
 
-fn w3(p: Vec2, y: f32) -> Vec3 {
+pub(super) fn w3(p: Vec2, y: f32) -> Vec3 {
     Vec3::new(p.x, y, p.y)
 }
 
