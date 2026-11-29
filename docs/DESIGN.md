@@ -647,6 +647,18 @@ Citizens are rendered from their simulated positions every frame.
   calls answered and response minutes on the islands. `island_cover` (hourly, not saved) is each
   island's quickest reach by kind (a station there, the car ferry, a boat); over 20 minutes raises
   the `island_emergency_cover` alert. `WorldConfig::emergency_boats` off: none of it.
+- **Works barges** (`world/barges.rs`, [r22-islands]). A building site no road from the city reaches
+  (an island with no bridge or ferry yet) but within 400 m of a landing (`barge_landing`: the shore,
+  a jetty or a working dock near it) is not held "builders can't reach" (`builders_reach`); a load
+  for it that finds no road (`dispatch_truck_held`) goes onto a works barge (`BoatKind::WorksBarge`,
+  `Mooring::Works`, a deck barge with a bow ramp, its deck cargo drawn while laden) from the nearest
+  working quay, terminal or marina on the city's roads with a water way there (`barge_plan`), else
+  from the builder's own landing on the mainland shore (100 min to load instead of 45, hire 1,400
+  instead of 650). Other loads for the site join it while it loads; it sails 06:00-19:00, unloads
+  (30 min + 0.06 min a metre ashore) and the loads are `deliver`ed as a lorry's; the site's crew
+  ride along; the hire goes to whoever pays for the materials (the treasury for city structures).
+  Barges are gone once back. `PrivateBoats::barges` counts runs, loads and hire; the site card and
+  `inspect` (`construction.barge`) say "By works barge from X: ...".
 - **The shore** (`nd_sim::shore`, `world/shore.rs`, [waterfront]). *Waterfront lots*: where a
   street or path runs within 80 m (`zoning::SHORE_REACH`, from its corridor) of a river, lake or
   the sea, the land past the usual 60 m reach that runs down to the water (and borders the road's
