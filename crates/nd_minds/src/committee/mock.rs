@@ -33,8 +33,8 @@ impl CommitteeBackend for MockCommittee {
     }
 }
 
-/// A choice from `list` by seed and salt.
-fn pick<'a>(seed: u64, salt: u64, list: &[&'a str]) -> &'a str {
+/// A choice from `list` by seed and salt (also the talk and voice stand-ins).
+pub(super) fn pick<'a>(seed: u64, salt: u64, list: &[&'a str]) -> &'a str {
     list[(mix(seed, salt) % list.len() as u64) as usize]
 }
 

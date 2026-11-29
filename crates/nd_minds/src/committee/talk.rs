@@ -22,12 +22,14 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use nd_sim::committee::mix;
+use nd_sim::committee::{capitalise, mix};
 use nd_sim::talk::TalkLine;
 use nd_sim::{CitizenId, World};
 use serde::{Deserialize, Serialize};
 
 use super::settings::CommitteeSettings;
+use super::mock::pick;
+use super::voices::{city_of, id_bits};
 use super::{Courier, Delivered, MockCommittee, Task, TurnRequest};
 use crate::Personality;
 
@@ -353,14 +355,6 @@ pub struct ChatTurn {
     pub text: String,
 }
 
-fn city_of(w: &World) -> String {
-    if w.identity.name.is_empty() {
-        "the city".into()
-    } else {
-        w.identity.name.clone()
-    }
-}
-
 /// The request for a citizen's reply to `said`, `history` the chat so far.
 pub fn talk_request(w: &World, id: CitizenId, said: &str, history: &[TalkLine], max_tokens: u32) -> Option<TurnRequest> {
     let who = TalkCard::of(w, id)?;
@@ -368,10 +362,6 @@ pub fn talk_request(w: &World, id: CitizenId, said: &str, history: &[TalkLine], 
     let history: Vec<ChatTurn> = history.iter().skip(n.saturating_sub(HISTORY_IN_PROMPT)).map(|l| ChatTurn { mayor: l.mayor, text: l.text.clone() }).collect();
     let seed = mix(mix(w.config.seed, id_bits(id)), w.clock.tick ^ (n as u64) << 40);
     Some(TurnRequest { speaker: None, task: Task::Chat { who, history, said: said.to_string() }, city: city_of(w), day: w.clock.day() as u32, report: String::new(), seed, max_tokens: max_tokens.max(64) })
-}
-
-fn id_bits(id: CitizenId) -> u64 {
-    nd_sim::hash::fnv_bytes(format!("{id:?}").bytes())
 }
 
 /// The chat's system prompt.
@@ -403,10 +393,6 @@ pub fn chat_user(who: &TalkCard, history: &[ChatTurn], said: &str) -> String {
 }
 
 // ── the stand-in's answer ───────────────────────────────────────────────────
-
-fn pick<'a>(seed: u64, salt: u64, list: &[&'a str]) -> &'a str {
-    list[(mix(seed, salt) % list.len() as u64) as usize]
-}
 
 /// What the line is about, by its words (for the stand-in and the memory).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -492,7 +478,7 @@ pub fn mock_chat(who: &TalkCard, said: &str, seed: u64, first: bool) -> String {
                 None => {}
             }
             if let Some(nb) = &who.no_bus {
-                bits.push(format!("Why not the bus? {}.", capital(no_bus_words(nb))));
+                bits.push(format!("Why not the bus? {}.", capitalise(no_bus_words(nb))));
             }
             if !who.owns_bike && who.commute_best.as_deref() == Some("walk") {
                 bits.push("I don't have a bike.".into());
@@ -547,13 +533,13 @@ pub fn mock_chat(who: &TalkCard, said: &str, seed: u64, first: bool) -> String {
             }
             s
         }
-        Topic::Today if !who.troubles.is_empty() => format!("{} Right now? {}.", trouble_said(&who.troubles[0]), capital(&who.doing)),
+        Topic::Today if !who.troubles.is_empty() => format!("{} Right now? {}.", trouble_said(&who.troubles[0]), capitalise(&who.doing)),
         Topic::Today => match who.memories.last() {
             Some(m) => {
                 let text = m.split_once(": ").map_or(m.as_str(), |(_, t)| t);
-                format!("Right now? {}. Last thing on my mind: {}", capital(&who.doing), text)
+                format!("Right now? {}. Last thing on my mind: {}", capitalise(&who.doing), text)
             }
-            None => format!("{}. Nothing much else.", capital(&who.doing)),
+            None => format!("{}. Nothing much else.", capitalise(&who.doing)),
         },
         Topic::Feeling | Topic::Other => {
             let feel = if who.mood > 0.65 {
@@ -582,14 +568,6 @@ pub fn trouble_said(t: &str) -> String {
 /// A place's name without the prompt's note ("Blue Corner (shop, 3 visits)").
 fn bare(s: &str) -> &str {
     s.split(" (").next().unwrap_or(s)
-}
-
-fn capital(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
-    }
 }
 
 /// A model's reply cleaned for the chat: the words only, bounded.

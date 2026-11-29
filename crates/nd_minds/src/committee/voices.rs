@@ -18,6 +18,7 @@ use nd_sim::social::Talk;
 use nd_sim::{CitizenId, World};
 use serde::{Deserialize, Serialize};
 
+use super::mock::pick;
 use super::{Courier, Delivered, Task, TurnRequest};
 use crate::Personality;
 
@@ -65,7 +66,7 @@ impl CitizenCard {
     }
 }
 
-fn city_of(w: &World) -> String {
+pub(super) fn city_of(w: &World) -> String {
     if w.identity.name.is_empty() {
         "the city".into()
     } else {
@@ -179,15 +180,11 @@ pub fn diary_request(w: &World, id: CitizenId) -> Option<TurnRequest> {
     Some(TurnRequest { speaker: None, task: Task::Diary { who, day: day as u32, entries, facts }, city: city_of(w), day: day as u32, report: String::new(), seed: mix(mix(w.config.seed, id_bits(id)), day), max_tokens: 260 })
 }
 
-fn id_bits(id: CitizenId) -> u64 {
+pub(super) fn id_bits(id: CitizenId) -> u64 {
     nd_sim::hash::fnv_bytes(format!("{id:?}").bytes())
 }
 
 // ── the stand-in's words ────────────────────────────────────────────────────
-
-fn pick<'a>(seed: u64, salt: u64, list: &[&'a str]) -> &'a str {
-    list[(mix(seed, salt) % list.len() as u64) as usize]
-}
 
 /// The stand-in's line: the sim's own template.
 pub fn mock_dialogue(template: &str) -> String {
