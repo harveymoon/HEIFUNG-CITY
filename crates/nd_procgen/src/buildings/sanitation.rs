@@ -44,7 +44,7 @@ pub fn trash_depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         // The yard side: bays, half shut, the tipping floor dark inside.
         let front = c.front_face(&hall);
-        let bays = ([1, 2, 3][t] as i32).min(((front.len - 2.0) / 5.0).floor().max(1.0) as i32);
+        let bays = [1, 2, 3][t].min(((front.len - 2.0) / 5.0).floor().max(1.0) as i32);
         let bw = ((front.len - 1.0) / bays as f32).min(5.2);
         for k in 0..bays {
             let tt = -front.len * 0.5 + 0.5 + (k as f32 + 0.5) * bw;

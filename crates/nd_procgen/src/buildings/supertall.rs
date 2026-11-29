@@ -280,7 +280,6 @@ fn plaza(g: &mut Geometry, c: &Ctx, seed: u64, site: &[Vec2], pod: &[Vec2]) {
 /// `s`, a floor-plate band at its top, and window lights per floor (or per
 /// two floors high up, where nobody can count them).
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn shaft(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], y0: f32, y1: f32, s: crate::surface::Surface, wall: [f32; 3], band: [f32; 3], hidden: Option<&[Vec2]>) {
     let f = &c.frame;
     extrude(g, f, s, poly, y0, y1, wall);

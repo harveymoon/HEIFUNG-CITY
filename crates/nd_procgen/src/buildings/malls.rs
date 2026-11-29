@@ -178,7 +178,7 @@ fn pylon(g: &mut Geometry, c: &Ctx, p: Vec2, h: f32, panels: &[(bool, [f32; 3], 
     for (dy, sy) in [(0.93f32, 0.08f32), (-0.93, 0.08)] {
         f.bx(g, Glow, p.x, top + dy, p.y, Vec3::new(3.2, sy, 0.54), mul(head, 1.6));
     }
-    let own = c.own.map(|a| (a.mark.clone(), a.name.to_uppercase()));
+    let own = c.own.map(|a| (a.mark, a.name.to_uppercase()));
     let words = ["PLAZA", "SHOPS", "CENTER", "MALL", "OUTLETS"];
     let word = words[(nd_sim::hash::mix(c.seed, 0x9E10) % words.len() as u64) as usize];
     let faces = [Vec2::new(0.0, -1.0), Vec2::new(0.0, 1.0)];
