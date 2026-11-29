@@ -440,9 +440,24 @@ fn tower_rect(c: &Ctx, pod: &R, share: f32) -> R {
 
 /// The podium for a lot: the lot's own rectangle a metre in from the
 /// street, as deep as a tower wants.
+/// [r22-fix] Harvey's flag 2 of 2026-11-29: on a lot that narrows away
+/// from the street (a wedge on a curve, Habitat 19-E: 13 m at the front,
+/// 7 at the back) the full-depth rectangle, trimmed to the narrowest span,
+/// came out under `min` wide and the tower was drawn as a corner kiosk
+/// (63 of 864 buildings on the island city, 58 on the big city, all
+/// skyline towers). Shallower podiums are tried before giving up, then a
+/// slimmer one (5 m): a tower on a smaller podium, not a kiosk.
 fn podium_rect(c: &Ctx, min: f32) -> Option<R> {
     let area = R::of(&c.poly);
-    fit(c, R::new(area.u0 + 0.4, area.u1 - 0.4, area.v0 + 1.4, area.v0 + 1.4 + (area.d() - 1.8).min(26.0)), min)
+    let want = |depth: f32| R::new(area.u0 + 0.4, area.u1 - 0.4, area.v0 + 1.4, area.v0 + 1.4 + (area.d() - 1.8).min(depth));
+    for m in [min, min.min(5.0)] {
+        for depth in [26.0, 18.0, 13.0, 9.0] {
+            if let Some(r) = fit(c, want(depth), m) {
+                return Some(r);
+            }
+        }
+    }
+    None
 }
 
 /// A street corner kiosk with a vending machine, for a lot too small for

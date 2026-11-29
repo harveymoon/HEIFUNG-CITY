@@ -68,6 +68,52 @@ pub fn lay_car_trails(sim: Res<Sim>, mut trails: ResMut<CarTrails>) {
     }
 }
 
+/// [r22-fix] Where the selected person's figure has been drawn since they
+/// were picked: points at the heights the figure stood at (up on a
+/// footbridge, down a flight of steps), for the way behind them. The sim's
+/// trail has only map points, and they are not walk nodes, so the height
+/// of a footbridge deck or a stair could not be found back from them.
+#[derive(Resource, Default)]
+pub struct WalkedTrail {
+    who: Option<nd_sim::CitizenId>,
+    pts: Vec<Vec3>,
+}
+
+/// A figure moved at least this far since the last point to earn another.
+const WALK_STEP: f32 = 1.5;
+/// Points kept (a couple of kilometres).
+const WALK_KEEP: usize = 1200;
+/// A jump this long (out of a building, a load) starts over.
+const WALK_BREAK: f32 = 40.0;
+
+impl WalkedTrail {
+    /// The figure of `who` is drawn at `p` this frame.
+    pub fn lay(&mut self, who: nd_sim::CitizenId, p: Vec3) {
+        if self.who != Some(who) {
+            self.who = Some(who);
+            self.pts.clear();
+        }
+        if let Some(q) = self.pts.last() {
+            let d = q.distance(p);
+            if d < WALK_STEP {
+                return;
+            }
+            if d > WALK_BREAK {
+                self.pts.clear();
+            }
+        }
+        self.pts.push(p);
+        if self.pts.len() > WALK_KEEP {
+            self.pts.drain(..WALK_KEEP / 4);
+        }
+    }
+
+    /// The points laid for `who` (none for anyone else).
+    pub fn pts_of(&self, who: nd_sim::CitizenId) -> &[Vec3] {
+        if self.who == Some(who) { &self.pts } else { &[] }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,5 +132,18 @@ mod tests {
             t.push(id, SVec2::new(500.0 + 5.0 * i as f32, 0.0), false);
         }
         assert_eq!(t.trails[&id].len(), KEEP);
+    }
+
+    #[test]
+    fn a_walked_trail_is_the_selected_persons_and_restarts_on_a_jump() {
+        let mut t = WalkedTrail::default();
+        let a = nd_sim::CitizenId::default();
+        for i in 0..10 {
+            t.lay(a, Vec3::new(i as f32, 6.0, 0.0));
+        }
+        assert_eq!(t.pts_of(a).len(), 5, "0, 2, 4, 6, 8 m");
+        assert!(t.pts_of(a).iter().all(|p| p.y == 6.0), "at the height drawn");
+        t.lay(a, Vec3::new(500.0, 0.0, 0.0));
+        assert_eq!(t.pts_of(a), &[Vec3::new(500.0, 0.0, 0.0)]);
     }
 }

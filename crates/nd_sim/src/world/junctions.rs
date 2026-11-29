@@ -446,10 +446,17 @@ impl World {
         let Activity::Traveling { path, idx, .. } = &c.activity else { return None };
         let to = *path.get(*idx)?;
         let from = if *idx > 0 { path[*idx - 1] } else { pos };
+        self.mode_way_height_on_leg(c.mode, from, to, pos)
+    }
+
+    /// [r22-fix] `walker_way_height` for someone travelling in `mode` at
+    /// `pos` on the leg from `from` to `to` (any leg of their path, so a
+    /// drawn route ahead takes the same heights the figure will).
+    pub fn mode_way_height_on_leg(&self, mode: crate::citizens::TravelMode, from: Vec2, to: Vec2, pos: Vec2) -> Option<f32> {
         // [walk-networks] A rider's path is laid along the roads (offset
         // to the shoulder), not through walk nodes: found in a tunnel by
         // the way it runs along.
-        if c.mode == crate::citizens::TravelMode::Bike && self.leg_in_tunnel(from, to, pos, true) {
+        if mode == crate::citizens::TravelMode::Bike && self.leg_in_tunnel(from, to, pos, true) {
             return self.bore_height_on_leg(from, to, pos);
         }
         self.way_height_on_leg(from, to, pos)
