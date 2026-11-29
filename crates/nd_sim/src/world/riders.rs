@@ -90,14 +90,6 @@ pub(crate) fn bike_slot(id: CitizenId, lane: u8) -> u8 {
     (crate::hash::finish(k ^ 0x51A7_AB1E) & 1) as u8 ^ (lane & 1)
 }
 
-impl Rider {
-    /// [r18-motion] Going round the rider ahead (out of patience behind one
-    /// stopped for no reason, `GAP_PATIENCE`).
-    pub fn overtaking(&self) -> bool {
-        self.queue == 0 && self.held >= GAP_PATIENCE
-    }
-}
-
 impl World {
     /// [r18-motion] The place abreast a rider rides in now (`bike_slot`).
     pub fn rider_slot(&self, id: CitizenId) -> u8 {
