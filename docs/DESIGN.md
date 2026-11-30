@@ -1646,7 +1646,19 @@ Citizens are rendered from their simulated positions every frame.
   no longer works); trains are not saved, but goods aboard are saved back into the queue. Orders
   for a yard that stops working, when no freight has run for two headways, or after twelve hours
   waiting come by road from the edge instead. Older saves' orders waiting at yards move to the
-  queue on load. Stations lift land value, yards lower it.
+  queue on load. Stations lift land value, yards lower it. [r23-trains] A train never turns round in its own
+  length: where its route doubles back (a dead-end spur, or a branch left against the way it goes next)
+  it stands, the driver changes ends (`rail::TURN_SECONDS`, 4 game minutes) and the last vehicle leads
+  (`rail::Turn`; `Train::s` is always the leading end). Off a branch that faces away from where the train
+  goes next, the route runs on past the switch along the trunk for `rail::SHUNT_CLEAR` (the longest train
+  and a margin) and back, so the train is propelled clear of the switch before it reverses, and it leaves
+  town locomotive first; trains for the same branch hold that far short of the switch, and other trains
+  stop at a signal short of a shunt under way (`Rail::active_shunts`). The switch lock is per branch
+  (`Rail::branch_busy_for`: trains sharing a node off the trunk). A yard call is worked by two gantry
+  cranes, each taking its half of the train, imports off before exports on, one box at a time at 2 game
+  minutes a move (30 an hour, a rail gantry's rate), with 5 minutes standing before and after
+  (`rail::yard_plan`, `rail::yard_call_seconds`); the renderer moves each box between its wagon and its
+  own place in the yard's stack on the same plan.
 - **Buses** (`nd_sim::transit`): the player draws lines and places a depot; without a
   depot no bus runs. A line is a loop of stops on streets; a click snaps to the nearest
   street and the stop sits on the kerb of the side clicked, so buses driving that way
