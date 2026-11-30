@@ -509,8 +509,10 @@ impl World {
     /// them can succeed: a whole-network failing search saved.
     pub(in crate::world) fn may_drive_between(&self, a: SegmentId, b: SegmentId) -> bool {
         let comp = |s: SegmentId| self.roads.try_segment(s).filter(|x| x.is_street()).and_then(|x| self.drive_component(x.a));
+        // [r23-fix] And one way along the lanes: joined at the nodes is not
+        // always drivable (a one-way slip off an island and no way back on).
         match (comp(a), comp(b)) {
-            (Some(x), Some(y)) => x == y,
+            (Some(x), Some(y)) => x == y && self.traffic.net.may_reach(a, b),
             _ => true,
         }
     }

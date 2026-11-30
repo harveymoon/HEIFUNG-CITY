@@ -37,6 +37,7 @@ mod flags;
 mod frame_stats;
 /// [home] Saves, flags and settings beside the exe, not wherever it was started.
 mod home;
+mod load_card;
 mod map_layers;
 /// [camera] Favourites' gold, a person's place posts, a robot's route.
 mod marks;
@@ -149,6 +150,7 @@ impl PluginGroup for WorldViewPlugins {
     fn build(self) -> PluginGroupBuilder {
         PluginGroupBuilder::start::<Self>()
             .add(camera::CameraPlugin)
+            .add(load_card::LoadCardPlugin)
             .add(drive::DrivePlugin)
             .add(render::RenderPlugin)
             .add(map_layers::MapLayersPlugin)

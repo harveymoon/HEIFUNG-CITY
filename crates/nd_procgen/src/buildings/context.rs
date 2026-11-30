@@ -191,6 +191,25 @@ impl<'a> SignPlan<'a> {
         self.names.get(self.next.get() as usize).copied()
     }
 
+    /// [r23-fix] Whether the next board has a job (`take` would not give
+    /// `Nothing`), without using it up: a style that is all signs (the
+    /// neon tower) hangs plain neon where the plan has nothing to say.
+    pub fn has_board(&self) -> bool {
+        if self.dry.get() {
+            return false;
+        }
+        let k = self.next.get() as usize;
+        if k < self.names.len() + self.to_let as usize {
+            return true;
+        }
+        let k = k - self.names.len() - self.to_let as usize;
+        match self.spare {
+            Spare::Ads(n) => k < n as usize,
+            Spare::Ghost => k == 0,
+            Spare::Nothing => false,
+        }
+    }
+
     /// The next board's job.
     pub fn take(&self) -> Board<'a> {
         if self.dry.get() {
