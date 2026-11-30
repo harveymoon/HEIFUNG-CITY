@@ -7,7 +7,6 @@
 //! cargo run --profile fast -p nd_procgen --example scale_sim_day -- <save.ron> <days>
 use nd_minds::{HybridMind, MockBackend};
 use nd_sim::citizens::TripMode;
-use nd_sim::roads::RoadKind;
 use nd_sim::World;
 
 fn headroom(w: &World) -> (usize, f32) {
@@ -20,7 +19,11 @@ fn headroom(w: &World) -> (usize, f32) {
         if o.tunnel || u.tunnel {
             continue;
         }
-        let deck = if o.viaduct { 1.2 } else if o.kind == RoadKind::Path { 0.45 } else { 1.4 };
+        // The decks `terrain::works` draws: a raised way (a path's too) on
+        // the 1.2 m viaduct deck, any other upper way of an underpass on
+        // the 1.4 m bridge deck. (The 0.45 m deck is the junction
+        // footbridge's, never a way's.)
+        let deck = if o.viaduct { 1.2 } else { 1.4 };
         let h = (zu - zl).abs() - deck - 0.05;
         n += (h < 4.5) as usize;
         low = low.min(h);

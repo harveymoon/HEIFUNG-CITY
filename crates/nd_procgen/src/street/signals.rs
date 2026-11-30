@@ -33,9 +33,11 @@ pub struct PedSignalPost {
 pub(super) const PED_HEAD_Y: f32 = 2.55;
 
 /// [sc-street] Centre of an overhead traffic signal head over the road
-/// (a 3-section head is 1.1 m tall): its bottom 5.2 m up. The MUTCD (2009,
-/// 4D.15) wants 15-25.6 ft (4.6-7.8 m) under an overhead head; it hung at
-/// 4.2 m, under the lowest legal height and a lorry's roof (4.0-4.3 m).
+/// (a 3-section head is 1.1 m tall): its bottom 5.2 m up, its top 6.3 m.
+/// The MUTCD (2009, 4D.15) puts the bottom of an overhead head's housing at
+/// least 15 ft (4.6 m) over the road and its top at most 25.6 ft (7.8 m);
+/// it hung at 4.2 m, under the lowest legal height and a lorry's roof
+/// (4.0-4.3 m).
 pub const SIGNAL_HEAD_Y: f32 = 5.75;
 /// [sc-street] Mast-arm pole height to the arm's top (18-26 ft poles,
 /// 5.5-7.9 m, carry the arm high enough for the heads under it).

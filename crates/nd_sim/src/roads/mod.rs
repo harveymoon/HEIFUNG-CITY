@@ -139,6 +139,15 @@ pub struct Segment {
     /// lanes as it always was (`RoadUse::of`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub car_only: Option<bool>,
+    /// [sc-street] Laid since the scale pass: where this way crosses
+    /// another, the upper way is lifted to the full
+    /// `landscape::UNDERPASS_CLEARANCE` (5 m headroom and the deck). Ways
+    /// from older saves (unset) keep the 4.5 m they were built to
+    /// (`landscape::UNDERPASS_LEGACY`) while both ways of a crossing are
+    /// old, so a city does not change shape on load. Pieces of a split way
+    /// keep its value.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full_headroom: bool,
 }
 
 impl Segment {

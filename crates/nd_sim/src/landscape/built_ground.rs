@@ -24,13 +24,31 @@ pub const HEADROOM: f32 = 5.0;
 /// (the 1.4 m bridge deck `nd_procgen::terrain` draws, 5 cm under the road).
 /// [sc-street] It was 4.5 m, which left 3.05 m under the deck: the highway
 /// lifted over a street (and the tool's "needs" warning) gave a lorry no
-/// room. What the game lifts ways to and warns about.
+/// room. What the game lifts ways to and warns about at every crossing
+/// with a way laid since (`Segment::full_headroom`); see
+/// [`crossing_clearance`].
 pub const UNDERPASS_CLEARANCE: f32 = HEADROOM + 1.45;
+/// [sc-street] The clearance crossings were built to before the scale
+/// pass. A crossing of two ways from an older save keeps it, so loading a
+/// city lifts no highway, widens no embankment and turns no ramp into a
+/// viaduct; a crossing with any way laid since gets the full clearance.
+pub const UNDERPASS_LEGACY: f32 = 4.5;
 /// [sc-street] The least height of one way over another that is still
 /// drawn as an underpass (deck and abutments): ways the player set at
 /// levels under the clearance keep their deck (the tool warns about them),
 /// as old saves had them.
-pub const UNDERPASS_MIN: f32 = 4.5;
+pub const UNDERPASS_MIN: f32 = UNDERPASS_LEGACY;
+
+/// [sc-street] The height the upper way of a crossing is lifted to over
+/// the lower: [`UNDERPASS_CLEARANCE`] when either way was laid since the
+/// scale pass, [`UNDERPASS_LEGACY`] when both come from an older save.
+pub fn crossing_clearance(roads: &RoadNetwork, c: &crate::roads::Crossing) -> f32 {
+    if roads.segment(c.upper.0).full_headroom || roads.segment(c.lower.0).full_headroom {
+        UNDERPASS_CLEARANCE
+    } else {
+        UNDERPASS_LEGACY
+    }
+}
 
 /// Margin of an underpass cut beyond the lower way's corridor: one cell of
 /// the drawn terrain (8 m), so its slope never reaches the pavement.
