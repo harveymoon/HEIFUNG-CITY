@@ -83,7 +83,7 @@ fn wages_rise_while_jobs_go_unfilled_and_stay_bounded() {
     for _ in 0..200 {
         w.daily_liveability();
     }
-    assert!((w.buildings[shop].wage() - base * (1.0 + WAGE_ADJ_MAX)).abs() < 1e-2 * base);
+    assert!((w.buildings[shop].wage() - base * (1.0 + wage_adj_max(LandUse::Commercial))).abs() < 1e-2 * base);
     // Many out of work: pay comes back down, never under the floor.
     w.economy.unemployed = 60;
     for _ in 0..400 {
@@ -155,4 +155,60 @@ fn nobody_moves_into_a_home_nobody_can_walk_to() {
     for _ in 0..20 {
         assert_eq!(w.choose_home(500.0, None, false), Some(ok));
     }
+}
+
+#[test]
+fn market_pay_stays_under_city_pay_and_reaches_people_already_in_work() {
+    for lu in WAGE_SECTORS {
+        let top = Building::base_wage(lu) * (1.0 + wage_adj_max(lu));
+        assert!(top < Building::base_wage(LandUse::Civic), "{lu:?} pays {top} at most, under the city's pay");
+        assert!(wage_adj_max(lu) > 0.0);
+    }
+    let mut w = street();
+    let shop = building(&mut w, Vec2::new(0.0, 30.0), LandUse::Commercial);
+    let home = building(&mut w, Vec2::new(1000.0, 30.0), LandUse::Residential);
+    let hid = household(&mut w, home, 3, 0.5);
+    let c = w.households[hid].members[0];
+    w.citizens[c].work = Some(shop);
+    w.buildings[shop].workers.push(c);
+    w.daily_services();
+    let before = w.citizens[c].income;
+    w.buildings[shop].wage_adj = 0.05;
+    w.daily_services();
+    let after = w.citizens[c].income;
+    assert!((after / before - 1.05).abs() < 1e-3, "a worker hired before the rise gets it at the next midnight: {before} -> {after}");
+}
+
+#[test]
+fn a_home_that_changes_tier_starts_its_rent_markup_again() {
+    let mut w = street();
+    let b = building(&mut w, Vec2::new(1000.0, 30.0), LandUse::Residential);
+    w.buildings[b].tier = Tier::Low;
+    w.buildings[b].homes = 4;
+    for _ in 0..20 {
+        w.daily_liveability();
+    }
+    assert!(w.buildings[b].rent_adj < -0.1, "empty: its rent fell");
+    w.buildings[b].tier = Tier::Mid;
+    w.daily_liveability();
+    assert!(w.buildings[b].rent_adj > -0.05, "upgraded: markup from scratch, one day's step at most ({})", w.buildings[b].rent_adj);
+}
+
+#[test]
+fn mood_mends_toward_rest_and_settles_by_how_bad_home_is() {
+    // A home that costs a little mood each night settles above 0; a worse
+    // one lower; with nothing wrong it climbs back to the rest.
+    let settle = |nuisance: f32| {
+        let mut m = 0.0f32;
+        for _ in 0..400 {
+            m = (m - nuisance).max(0.0);
+            m = (m + home_mood_step(m, false)).clamp(0.0, 1.0);
+        }
+        m
+    };
+    let (none, mild, bad) = (settle(0.0), settle(0.02), settle(0.04));
+    assert!(none > MOOD_REST - 0.01, "{none}");
+    assert!(mild > 0.25 && mild < none, "{mild}");
+    assert!(bad > 0.05 && bad < mild, "{bad}");
+    assert!(home_mood_step(0.9, false) > 0.0 && home_mood_step(0.3, true) < 0.0);
 }

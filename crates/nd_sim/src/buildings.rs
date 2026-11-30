@@ -582,6 +582,11 @@ pub struct Building {
     /// round it, rises while they are full; bounded (`RENT_ADJ_MIN..MAX`).
     #[serde(default)]
     pub rent_adj: f32,
+    /// [r23-market] The tier `rent_adj` was earned in (1 + `Tier::index`;
+    /// 0 none yet): a home that changes tier, or stops being a home, starts
+    /// again from no markup at the next midnight.
+    #[serde(default)]
+    pub rent_adj_tier: u8,
     /// [r23-market] (GAP-8) The labour market's markup on this job's wage,
     /// the same for its whole sector (land use and tier): rises while jobs
     /// go unfilled, falls while people want work; bounded.
@@ -824,6 +829,7 @@ impl Building {
             notice_until: None,
             empty_days: 0,
             rent_adj: 0.0,
+            rent_adj_tier: 0,
             wage_adj: 0.0,
             place: None,
             business: None,
@@ -1128,15 +1134,19 @@ impl Building {
         if self.construction.is_some() {
             return Self::SITE_WAGE;
         }
-        let base = match self.land_use {
+        Self::base_wage(self.land_use) * self.tier.wage_multiplier() * (1.0 + self.wage_adj)
+    }
+
+    /// The wage of a job of this land use before tier and market.
+    pub fn base_wage(land_use: LandUse) -> f32 {
+        match land_use {
             LandUse::Industrial => 65.0,
             LandUse::Commercial => 90.0,
             LandUse::Entertainment => 80.0,
             LandUse::Civic => 100.0,
             LandUse::Park => 50.0,
             LandUse::Residential => 0.0,
-        };
-        base * self.tier.wage_multiplier() * (1.0 + self.wage_adj)
+        }
     }
 
     /// Homes not taken by a household.

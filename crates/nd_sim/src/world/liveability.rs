@@ -16,7 +16,22 @@
 //!   squares), wages with each sector's unfilled jobs against the town's
 //!   jobless; both bounded and a few percent a day at most.
 //!
-//! Deterministic: hashes, no world-RNG draws.
+//! Deterministic. Who acts on their unhappiness each day is a hash of the
+//! household and the day (no draw). A household that does act and looks for
+//! a better home in town picks it through `choose_home_where`, which draws
+//! from the world's seeded RNG (as every other move does), so the world RNG
+//! stream shifts whenever someone moves for a better place.
+//! - Pay: `Building::wage` carries the sector's markup, and every housed
+//!   worker's pay is worked out again from it each midnight
+//!   (`daily_services`), so the markup reaches people already in work, not
+//!   only new hires, a step of at most `WAGE_STEP` a day up and
+//!   `WAGE_STEP_DOWN` down. Market pay stays
+//!   under the city's own pay for the same tier (`wage_adj_max`), so city
+//!   services can still hire from shops and offices.
+//! - Mood: below `MOOD_REST` a household's mood mends by `MOOD_MEND` of the
+//!   gap a day (`daily_household`), so a home with a lasting nuisance
+//!   (crime nearby, overflowing bins, dirt) settles at a low mood that
+//!   matches how bad it is, rather than ratcheting down to 0 for good.
 
 use super::*;
 use crate::citizens::{HouseholdId, LifeStage};
@@ -129,10 +144,40 @@ pub const RENT_ADJ_MAX: f32 = 0.30;
 pub const WAGE_TARGET_VACANCY: f32 = 0.12;
 pub const WAGE_TARGET_JOBLESS: f32 = 0.06;
 pub const WAGE_STEP: f32 = 0.01;
+/// Pay is sticky downward: it falls at most this much a day (a jobless
+/// town alone does not make jobs, so cuts come slowly).
+pub const WAGE_STEP_DOWN: f32 = 0.003;
 pub const WAGE_ADJ_MIN: f32 = -0.15;
 pub const WAGE_ADJ_MAX: f32 = 0.20;
 /// Sectors whose pay the market sets (the city sets its own staff's).
 pub const WAGE_SECTORS: [LandUse; 3] = [LandUse::Industrial, LandUse::Commercial, LandUse::Entertainment];
+/// Market pay stays this share of the city's own pay at most (staffing
+/// poaches only from jobs that pay less).
+pub const WAGE_UNDER_CIVIC: f32 = 0.98;
+/// The mood a household drifts back up to, and the share of the gap that
+/// mends each day (below it; above it the old +0.01 a day stands).
+pub const MOOD_REST: f32 = 0.6;
+pub const MOOD_MEND: f32 = 0.08;
+
+/// [r23-market] A sector's highest wage markup: `WAGE_ADJ_MAX`, and under
+/// the city's pay (`WAGE_UNDER_CIVIC`).
+pub fn wage_adj_max(lu: LandUse) -> f32 {
+    let base = Building::base_wage(lu);
+    if base <= 0.0 {
+        return 0.0;
+    }
+    WAGE_ADJ_MAX.min(WAGE_UNDER_CIVIC * Building::base_wage(LandUse::Civic) / base - 1.0)
+}
+
+/// [r23-market] A day's mood change from home life: rent stress sours it,
+/// otherwise it mends toward `MOOD_REST` (at least +0.01).
+pub fn home_mood_step(mood: f32, rent_stressed: bool) -> f32 {
+    if rent_stressed {
+        -0.05
+    } else {
+        (MOOD_MEND * (MOOD_REST - mood)).max(0.01)
+    }
+}
 
 /// [r23-market] The liveability and market state (saved; old saves load
 /// with none, and pull 1 until the first midnight).
@@ -440,6 +485,20 @@ impl World {
     fn rent_market(&mut self) {
         let mut groups: BTreeMap<(usize, i32, i32), (u32, u32)> = BTreeMap::new();
         let mut members: Vec<(BuildingId, (usize, i32, i32))> = Vec::new();
+        // A markup belongs to the tier it was earned in: a home that changed
+        // tier, or is no longer a home, starts again from none.
+        for b in self.buildings.values_mut() {
+            let home = b.land_use == LandUse::Residential && b.homes > 0;
+            let key = if home { 1 + b.tier.index() as u8 } else { 0 };
+            if b.rent_adj_tier != key {
+                b.rent_adj_tier = key;
+                if b.rent_adj != 0.0 {
+                    b.rent_adj = 0.0;
+                    let lv = b.land_value;
+                    b.update_rent(lv);
+                }
+            }
+        }
         for (id, b) in self.buildings.iter() {
             if b.land_use != LandUse::Residential || b.homes == 0 || !b.operating() || b.annex.is_some() {
                 continue;
@@ -499,8 +558,9 @@ impl World {
                 continue;
             }
             let vac = jobs[s].1 as f32 / jobs[s].0 as f32;
-            let step = ((vac - WAGE_TARGET_VACANCY) * 0.05 - (jobless - WAGE_TARGET_JOBLESS) * 0.1).clamp(-WAGE_STEP, WAGE_STEP);
-            self.liveability.wage_adj[s] = (self.liveability.wage_adj[s] + step).clamp(WAGE_ADJ_MIN, WAGE_ADJ_MAX);
+            let step = ((vac - WAGE_TARGET_VACANCY) * 0.05 - (jobless - WAGE_TARGET_JOBLESS) * 0.1).clamp(-WAGE_STEP_DOWN, WAGE_STEP);
+            let max = wage_adj_max(WAGE_SECTORS[s / 3]);
+            self.liveability.wage_adj[s] = (self.liveability.wage_adj[s] + step).clamp(WAGE_ADJ_MIN, max);
         }
         let adj = self.liveability.wage_adj.clone();
         for b in self.buildings.values_mut() {

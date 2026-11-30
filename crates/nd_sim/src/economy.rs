@@ -625,7 +625,6 @@ impl Economy {
         self.demand[lu.index()]
     }
 
-    /// Share of working-age adults without a job.
     /// [r23-market] People who left town for `why`, cumulative.
     pub fn left_for(&self, why: LeaveReason) -> u32 {
         match why {
@@ -634,6 +633,7 @@ impl Economy {
         }
     }
 
+    /// Share of working-age adults without a job.
     pub fn unemployment_share(&self) -> f32 {
         if self.working_age == 0 {
             0.0

@@ -192,7 +192,8 @@ impl World {
         for &m in &members {
             let c = &mut self.citizens[m];
             c.rent_stress_days = stress;
-            c.mood = (c.mood + if stressed { -0.05 } else { 0.01 }).clamp(0.0, 1.0);
+            // [r23-market] Mends toward a resting mood (was a flat +0.01).
+            c.mood = (c.mood + crate::world::liveability::home_mood_step(c.mood, stressed)).clamp(0.0, 1.0);
             // [concerns]
             if stressed && c.stage() != LifeStage::Child {
                 self.concerns.said(tick, m, c, crate::concerns::Concern::Housing, 0.35 + 0.1 * stress.min(5) as f32, "Rent takes more than half of what we bring in.");
