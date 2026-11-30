@@ -36,6 +36,19 @@ fn main() {
     let t0 = std::time::Instant::now();
     let mut w = World::read_save(&args[1]).expect("load");
     eprintln!("loaded in {:.1}s", t0.elapsed().as_secs_f32());
+    // ND_LIST_SIGNS=1: the junctions without signals that have a give way or
+    // stop approach (where the signs stand), for screenshots; then stop.
+    if std::env::var_os("ND_LIST_SIGNS").is_some() {
+        let net = &w.traffic.net;
+        for inter in net.intersections.iter().filter(|i| !i.signalized && i.approaches >= 3) {
+            let ctl: Vec<String> = net.approaches.iter().filter(|a| a.node == inter.node).map(|a| format!("{:?}", a.control)).collect();
+            if ctl.iter().any(|c| c == "GiveWay" || c == "Stop") {
+                let p = w.roads.node(inter.node).pos;
+                println!("junction ({:.0},{:.0}) {}", p.x, p.y, ctl.join(" "));
+            }
+        }
+        return;
+    }
     let pop0 = w.citizens.len();
     let treas0 = w.economy.treasury;
     println!("start day {} {:02}h pop {} treasury {:.0} vehicles {}", w.clock.day(), w.clock.hour(), pop0, treas0, w.traffic.cars.len());
