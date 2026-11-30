@@ -35,6 +35,12 @@ pub const BACK_LOTS_FROM_PEOPLE: usize = 5000;
 /// Backland plots looked at a night, at most, and taken a night.
 pub const BACK_LOT_LOOKS: usize = 60;
 pub const BACK_LOTS_A_NIGHT: usize = 10;
+/// Of those, gardens at most: a business that wants the room goes first
+/// (gardens cost the landlord nothing and used to fill the night).
+pub const BACK_GARDENS_A_NIGHT: usize = 3;
+/// Days of books a buyer is judged on: a week, so one slack day (a
+/// restock, a wage day, a rainy day) does not rule a sound firm out.
+pub const BACK_LOT_BOOK_DAYS: usize = 7;
 /// Backland with no way in sells for this share of what the same ground
 /// on a street fetches (`World::land_price`): only a neighbour can use it.
 pub const BACK_LAND_SHARE: f64 = 0.25;
@@ -66,23 +72,41 @@ pub struct BackNeighbour {
 }
 
 impl World {
-    /// A backland meadow: landlocked, empty, not a park or beach, nobody's
-    /// promised it, and nobody uses it.
+    /// A backland meadow: true backland (landlocked for want of a street
+    /// or path at any edge, not for its shape: a narrow or sharp street
+    /// plot is no one's back garden), on sound ground (not under water,
+    /// on a cliff or too steep), empty, not rubble, a park or a beach,
+    /// nobody's promised it, and nobody uses it.
     pub fn back_lot_free(&self, lid: LotId) -> bool {
         let Some(l) = self.lots.get(lid) else { return false };
-        l.landlocked && l.building.is_none() && l.park.is_none() && l.land_use != LandUse::Park && !l.shore.beach && !self.estate.reserved.contains_key(&lid) && !self.estate.backlots.contains_key(&lid) && !self.under_facility(l.center)
+        l.landlocked
+            && l.building.is_none()
+            && l.park.is_none()
+            && l.land_use != LandUse::Park
+            && !l.shore.beach
+            && !self.estate.reserved.contains_key(&lid)
+            && !self.estate.backlots.contains_key(&lid)
+            && !self.services.is_rubble(lid)
+            && !self.under_facility(l.center)
+            && self.landscape.lot_ground_problem(&l.polygon, l.center).is_none()
+            && crate::zoning::landlocked_why(l.land_use, &l.polygon, &self.roads) == Some("no_frontage")
     }
 
     /// The neighbour's use of back plot `lid`, if a living one holds it.
     pub fn back_lot_use(&self, lid: LotId) -> Option<&BackLot> {
         let r = self.estate.backlots.get(&lid)?;
         let b = self.buildings.get(r.by)?;
-        (b.demolition.is_none() && self.lots.get(lid).is_some_and(|l| l.building.is_none())).then_some(r)
+        // The plot is still a back plot: empty, landlocked, not made a
+        // park or a beach (what the renderer draws it as).
+        let plot = self.lots.get(lid).is_some_and(|l| l.building.is_none() && l.landlocked && l.park.is_none() && l.land_use != LandUse::Park && !l.shore.beach);
+        (b.demolition.is_none() && plot).then_some(r)
     }
 
     /// What the building at `bid` would make of a back plot zoned `lu`
-    /// (None: it takes none).
-    fn back_use_for(&self, bid: BuildingId, lu: LandUse) -> Option<BackUse> {
+    /// (None: it takes none). A wing only on plot `lid` when it is busy
+    /// and one fits there ([`crate::estate::back_wing_rect`], the test the
+    /// renderer draws by); with no plot (a parcel), no wing.
+    pub(crate) fn back_use_for(&self, bid: BuildingId, lu: LandUse, lid: Option<LotId>) -> Option<BackUse> {
         let b = self.buildings.get(bid)?;
         if b.is_special() || b.is_tenant() || b.is_city_structure() || b.plot.tower.is_some() || b.plot.megablock.is_some() || b.is_parking() {
             return None;
@@ -100,7 +124,7 @@ impl World {
         if works && lu == LandUse::Residential {
             return None;
         }
-        if b.jobs > 0 && self.wants_to_expand(bid) {
+        if b.jobs > 0 && (self.wants_to_expand(bid) || self.back_busy(bid)) && lid.is_some_and(|l| self.back_wing_area(bid, l).is_some()) {
             return Some(BackUse::Extension);
         }
         Some(if kind.is_eat_or_go_out() || matches!(kind, BusinessKind::Hotel | BusinessKind::Venue | BusinessKind::Cafe | BusinessKind::Bakery) || b.land_use == LandUse::Entertainment {
@@ -112,6 +136,33 @@ impl World {
         } else {
             BackUse::Yard
         })
+    }
+
+    /// Its last [`BACK_LOT_BOOK_DAYS`] closed days: revenue, spend.
+    fn back_week(z: &crate::market::Business) -> (f32, f32) {
+        z.books.iter().rev().take(BACK_LOT_BOOK_DAYS).fold((0.0, 0.0), |(r, s), d| (r + d.revenue, s + d.spend))
+    }
+
+    /// Busy and short of room, on a week's books: open a week, took a
+    /// tenth more than it paid out over it, mostly staffed. (The estate's
+    /// `wants_to_expand` needs each of the last three days 10% up, which
+    /// one restocking day spoils.)
+    fn back_busy(&self, bid: BuildingId) -> bool {
+        let Some(b) = self.buildings.get(bid) else { return false };
+        let Some(z) = &b.business else { return false };
+        if z.closed || !b.operating() || b.is_derelict() || (z.days_open as usize) < BACK_LOT_BOOK_DAYS || z.books.len() < BACK_LOT_BOOK_DAYS {
+            return false;
+        }
+        let (rev, spend) = Self::back_week(z);
+        rev > 0.0 && rev >= spend * 1.1 && b.jobs > 0 && b.staffing() >= 0.7
+    }
+
+    /// The floor area of the wing that fits back plot `lid` for the
+    /// building at `bid` (None: none fits, it is a yard).
+    fn back_wing_area(&self, bid: BuildingId, lid: LotId) -> Option<f32> {
+        let l = self.lots.get(lid)?;
+        let toward = self.buildings.get(bid).and_then(|b| self.lots.get(b.lot)).map_or(l.center, |o| o.center);
+        crate::estate::back_wing_rect(&l.polygon, toward).map(|(_, half, _)| 4.0 * half.x * half.y)
     }
 
     /// What backland `lid` sells for: [`BACK_LAND_SHARE`] of its land at
@@ -150,8 +201,9 @@ impl World {
         if z.days_open < BACK_LOT_MIN_DAYS || z.books.len() < 3 {
             return Some(format!("it has been open under {BACK_LOT_MIN_DAYS} days"));
         }
-        if !z.books[z.books.len() - 3..].iter().all(|d| d.revenue >= d.spend) {
-            return Some("it lost money in the last three days".into());
+        let (rev, spend) = Self::back_week(z);
+        if rev < spend {
+            return Some(format!("it lost money over its last {} days", z.books.len().min(BACK_LOT_BOOK_DAYS)));
         }
         // An office's or hall's garden is its landlord's to buy.
         let cost = self.back_lot_cost(lid, use_);
@@ -177,7 +229,7 @@ impl World {
         let mut out: Vec<BackNeighbour> = seen
             .into_iter()
             .filter_map(|bid| {
-                let use_ = self.back_use_for(bid, l.land_use)?;
+                let use_ = self.back_use_for(bid, l.land_use, Some(lid))?;
                 Some(BackNeighbour { building: bid, name: self.buildings[bid].name.clone(), use_, why_not: self.back_lot_why_not(bid, lid, use_) })
             })
             .collect();
@@ -188,7 +240,7 @@ impl World {
 
     /// Jobs a wing over back plot `lid` adds to the building at `bid`.
     fn back_wing_jobs(&self, bid: BuildingId, lid: LotId) -> u16 {
-        let area = self.lots.get(lid).map_or(0.0, |l| l.area()) * 0.55;
+        let Some(area) = self.back_wing_area(bid, lid) else { return 0 };
         let works = self.buildings.get(bid).is_some_and(|b| b.land_use == LandUse::Industrial);
         let per = if works { BACK_WING_M2_PER_JOB_WORKS } else { BACK_WING_M2_PER_JOB };
         ((area / per) as u16).clamp(2, BACK_WING_MAX_JOBS)
@@ -199,6 +251,8 @@ impl World {
         if !self.back_lot_free(lid) || !self.buildings.contains_key(bid) {
             return false;
         }
+        // No wing fits: its stock stands out in a yard (what is drawn).
+        let use_ = if use_ == BackUse::Extension && self.back_wing_area(bid, lid).is_none() { BackUse::Yard } else { use_ };
         let cost = self.back_lot_cost(lid, use_);
         if self.buildings[bid].business.is_some() && use_ != BackUse::Garden {
             // [ledger] The deposit to the seller and the wing's build, out of
@@ -228,10 +282,10 @@ impl World {
         true
     }
 
-    /// Once a night: drop uses whose building or plot is gone (its wing's
-    /// jobs with them), then offer a few meadows to their neighbours.
+    /// Once a night, in a big enough town (the prune,
+    /// `World::prune_back_lots`, runs every night before it): offer a few
+    /// meadows to their neighbours.
     pub(super) fn use_back_lots(&mut self) {
-        self.prune_back_lots();
         let day = self.clock.day();
         let offered: Vec<LotId> = self
             .lots
@@ -241,14 +295,37 @@ impl World {
             .filter(|id| self.back_lot_free(*id))
             .take(BACK_LOT_LOOKS)
             .collect();
-        let mut taken = 0;
-        for lid in offered {
+        // The ready buyer of each, a wing first, then a yard or terrace,
+        // then a garden (gardens capped a night); in offer order within.
+        let mut picks: Vec<(u8, LotId, BuildingId, BackUse)> = offered
+            .into_iter()
+            .filter_map(|lid| {
+                let n = self.back_lot_neighbours(lid).into_iter().find(|n| n.why_not.is_none())?;
+                let rank = match n.use_ {
+                    BackUse::Extension => 0,
+                    BackUse::Garden => 2,
+                    _ => 1,
+                };
+                Some((rank, lid, n.building, n.use_))
+            })
+            .collect();
+        picks.sort_by_key(|p| p.0);
+        let (mut taken, mut gardens) = (0, 0);
+        for (_, lid, bid, use_) in picks {
             if taken >= BACK_LOTS_A_NIGHT {
                 break;
             }
-            let Some(n) = self.back_lot_neighbours(lid).into_iter().find(|n| n.why_not.is_none()) else { continue };
-            if self.take_back_lot(n.building, lid, n.use_) {
+            if use_ == BackUse::Garden && gardens >= BACK_GARDENS_A_NIGHT {
+                continue;
+            }
+            // Judged again: an earlier pick tonight may have spent its cash
+            // or taken its last place.
+            if self.back_lot_why_not(bid, lid, use_).is_some() {
+                continue;
+            }
+            if self.take_back_lot(bid, lid, use_) {
                 taken += 1;
+                gardens += (use_ == BackUse::Garden) as usize;
             }
         }
     }
@@ -313,10 +390,12 @@ impl World {
             if m.center.distance(p.center) > TOUCH_REACH || crate::geom::shared_boundary(&p.polygon, &m.polygon) < 3.0 {
                 continue;
             }
-            let b = &self.buildings[bid];
-            if b.is_special() || b.is_tenant() {
+            // Only a building that really could buy (no car park, tower,
+            // pit or city building), as the night pass judges it.
+            if self.back_use_for(bid, m.land_use, None).is_none() {
                 continue;
             }
+            let b = &self.buildings[bid];
             let biz = b.business.is_some();
             if best.is_none_or(|(o, _)| (biz && self.buildings[o].business.is_none()) || (biz == self.buildings[o].business.is_some() && bid < o)) {
                 best = Some((bid, m.land_use));

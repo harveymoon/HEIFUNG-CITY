@@ -78,6 +78,42 @@ fn census(w: &nd_sim::World) {
     println!("  unzoned landlocked parcels {n}; touching a built lot {touch}, a business's lot {touch_biz}");
 }
 
+/// Why so many firms "lost money": every open business with a week of
+/// books, how many lost on the last day, on any of the last three, over
+/// the week; which day back the losses fall on; the worst kinds.
+fn books(w: &nd_sim::World) {
+    let (mut n, mut last, mut any3, mut week, mut lumpy) = (0, 0, 0, 0, 0);
+    let mut by_day = [0u32; 7];
+    let mut kinds: std::collections::BTreeMap<&str, (u32, u32, u32)> = Default::default();
+    for (_, b) in w.buildings.iter() {
+        let Some(z) = &b.business else { continue };
+        if z.closed || !b.operating() || z.books.len() < 7 {
+            continue;
+        }
+        n += 1;
+        let k = z.books.len();
+        let lost = |d: &nd_sim::market::DayBook| d.revenue < d.spend;
+        let l3 = z.books[k - 3..].iter().any(lost);
+        let (r, s) = z.books[k - 7..].iter().fold((0.0, 0.0), |(r, s), d| (r + d.revenue, s + d.spend));
+        last += lost(&z.books[k - 1]) as u32;
+        any3 += l3 as u32;
+        week += (r < s) as u32;
+        lumpy += (l3 && r >= s) as u32;
+        for i in 0..7 {
+            by_day[i] += lost(&z.books[k - 1 - i]) as u32;
+        }
+        let e = kinds.entry(z.kind.label()).or_default();
+        e.0 += 1;
+        e.1 += l3 as u32;
+        e.2 += (r < s) as u32;
+    }
+    println!("  books: {n} open firms with a week of books; lost on the last day {last}, on one of the last 3 {any3}, over the week {week}; a slack day in 3 but paid its way over the week {lumpy}; losers by days back {by_day:?}");
+    let mut v: Vec<_> = kinds.into_iter().collect();
+    v.sort_by_key(|(_, e)| std::cmp::Reverse(e.1));
+    let top: Vec<String> = v.iter().take(10).map(|(k, e)| format!("{k} {}/{}/{}", e.1, e.2, e.0)).collect();
+    println!("  kinds (a loss in 3 days / week loss / firms): {}", top.join(", "));
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut w = nd_sim::World::read_save(&args[1]).expect("load");
@@ -85,6 +121,7 @@ fn main() {
     let mut minds = nd_minds::RuleBasedMind::default();
     println!("day {} pop {} treasury {:.0}", w.clock.day(), w.citizens.len(), w.economy.treasury);
     census(&w);
+    books(&w);
     let start = w.clock.day();
     while w.clock.day() < start + days {
         let s0 = w.estate.stats.clone();

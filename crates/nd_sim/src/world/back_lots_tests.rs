@@ -140,3 +140,71 @@ fn the_night_offers_meadows_to_their_neighbours() {
     h.set_business(id, Some(crate::market::Business::new(BusinessKind::Fab, 8)));
     assert!(h.back_lot_neighbours(back).iter().all(|n| n.building != id), "no works yard on a plot zoned for homes");
 }
+
+/// [r23-backlots review] Only true backland on sound ground is offered:
+/// not rubble, and not a street plot that is landlocked only for its
+/// shape (a narrow sliver along the street).
+#[test]
+fn only_true_backland_on_sound_ground_is_offered() {
+    let mut w = block(LandUse::Commercial);
+    let (front, back) = front_with_backland(&w, LandUse::Commercial);
+    assert!(w.back_lot_free(back));
+    let c = w.lots[back].center;
+    w.services.rubble.push((back, c, u64::MAX));
+    assert!(!w.back_lot_free(back), "rubble is no one's yard");
+    w.services.rubble.clear();
+    // A 4 m strip along the street: landlocked for being narrow, not backland.
+    let keep = w.lots[back].polygon.clone();
+    let f = &w.lots[front].polygon;
+    let (x0, y0) = (f.iter().map(|p| p.x).fold(f32::MAX, f32::min), f.iter().map(|p| p.y).fold(f32::MAX, f32::min));
+    w.lots[back].polygon = vec![Vec2::new(x0, y0), Vec2::new(x0 + 40.0, y0), Vec2::new(x0 + 40.0, y0 + 4.0), Vec2::new(x0, y0 + 4.0)];
+    assert_ne!(crate::zoning::landlocked_why(LandUse::Commercial, &w.lots[back].polygon, &w.roads), Some("no_frontage"));
+    assert!(!w.back_lot_free(back), "a narrow street plot is not backland");
+    w.lots[back].polygon = keep;
+    assert!(w.back_lot_free(back));
+}
+
+/// [r23-backlots review] A wing only where one fits (the renderer's test):
+/// on a scrap the busy firm takes a yard and no jobs.
+#[test]
+fn a_scrap_too_small_for_a_wing_is_a_yard_without_jobs() {
+    let mut w = block(LandUse::Commercial);
+    let (front, back) = front_with_backland(&w, LandUse::Commercial);
+    let shop = trading(&mut w, front, BusinessKind::Office, 500.0);
+    let jobs = w.buildings[shop].jobs;
+    let c = w.lots[back].center;
+    w.lots[back].polygon = vec![c + Vec2::new(-2.5, -2.0), c + Vec2::new(2.5, -2.0), c + Vec2::new(0.0, 2.5)];
+    assert!(crate::estate::back_wing_rect(&w.lots[back].polygon, w.lots[front].center).is_none());
+    assert!(w.back_lot_free(back), "still backland");
+    assert!(w.take_back_lot(shop, back, BackUse::Extension));
+    let r = w.back_lot_use(back).expect("in use");
+    assert_eq!((r.use_, r.jobs), (BackUse::Yard, 0), "a yard, no wing jobs");
+    assert_eq!(w.buildings[shop].jobs, jobs);
+}
+
+/// [r23-backlots review] A buyer is judged on a week's books: one slack
+/// day does not rule out a firm that paid its way over the week; a firm
+/// that lost over the week waits. A busy, staffed firm on a week's books
+/// wants a wing even when one of its last three days was slack.
+#[test]
+fn buyers_are_judged_on_a_weeks_books() {
+    let mut w = block(LandUse::Commercial);
+    let (front, back) = front_with_backland(&w, LandUse::Commercial);
+    let shop = trading(&mut w, front, BusinessKind::Office, 0.0);
+    let jobs = w.buildings[shop].jobs;
+    // (A test town has no people: stand-in ids, only counted.)
+    let staff: Vec<CitizenId> = (1..=jobs as u64).map(|i| CitizenId::from(slotmap::KeyData::from_ffi(i | (1 << 32)))).collect();
+    w.buildings[shop].workers = staff;
+    let set = |w: &mut World, last: f32, rest: f32| {
+        let z = w.buildings[shop].business.as_mut().unwrap();
+        z.books = (0..7).map(|i| DayBook { revenue: if i == 6 { last } else { rest }, spend: 100.0, ..Default::default() }).collect();
+    };
+    set(&mut w, 60.0, 150.0);
+    let n = w.back_lot_neighbours(back).into_iter().find(|n| n.building == shop).unwrap();
+    assert!(n.why_not.is_none(), "{:?}", n.why_not);
+    let b = &w.buildings[shop];
+    assert_eq!(n.use_, BackUse::Extension, "busy over the week: a wing (staffing {} of {} jobs)", b.staffing(), b.jobs);
+    set(&mut w, 150.0, 90.0);
+    let n = w.back_lot_neighbours(back).into_iter().find(|n| n.building == shop).unwrap();
+    assert!(n.why_not.as_deref().is_some_and(|s| s.contains("lost money")), "{:?}", n.why_not);
+}

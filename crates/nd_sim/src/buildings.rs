@@ -1003,8 +1003,6 @@ impl Building {
                 (homes * k, jobs * k)
             }
         };
-        // [r23-backlots] The wings over its back plots.
-        let jobs = if jobs > 0 { jobs.saturating_add(self.back_jobs) } else { jobs };
         self.homes = homes;
         self.jobs = jobs;
         // [tenants] Jobs split over the units by floor area; the building's
@@ -1012,6 +1010,12 @@ impl Building {
         if !self.units.is_empty() {
             self.jobs = self.split_unit_jobs(jobs);
         }
+        // [r23-backlots] The wings over its back plots: the firm that bought
+        // them has their jobs, not the building's tenants.
+        if jobs > 0 {
+            self.jobs = self.jobs.saturating_add(self.back_jobs);
+        }
+        let jobs = if jobs > 0 { jobs.saturating_add(self.back_jobs) } else { jobs };
         // Towers bring their own parking; middle blocks squeeze in a few spaces.
         self.parking_capacity = match self.tier {
             Tier::High => (homes + jobs) / 2 + 2,

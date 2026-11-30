@@ -383,7 +383,11 @@ fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState) {
         // [r23-backlots] Backland: whose building it lies behind (and the
         // use that lets them take it in), or that nothing reaches it; a
         // zoned one, who could use it and why it is empty.
-        let back = tools.hover_parcel.and_then(|i| sim.world.parcel_back_note(i)).or_else(|| p.lot.filter(|_| p.landlocked()).and_then(|l| sim.world.back_lot_note(l)));
+        let (ctx, w) = (ui.ctx().clone(), &sim.world);
+        let back = tools
+            .hover_parcel
+            .and_then(|i| super::hover::cached_back_note(&ctx, w, egui::Id::new(("parcel_back_note", i)), || w.parcel_back_note(i)))
+            .or_else(|| p.lot.filter(|_| p.landlocked()).and_then(|l| super::hover::cached_back_note(&ctx, w, egui::Id::new(("back_lot_note", l)), || w.back_lot_note(l))));
         if let Some(note) = back {
             hint(ui, &note);
         }

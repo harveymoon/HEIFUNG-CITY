@@ -76,7 +76,7 @@ pub fn card(ctx: &egui::Context, sim: &Sim, cursor: &Cursor) {
                 if let Some(why) = w.lot_landlocked_why(lot_id).filter(|_| !used) {
                     ui.label(small(if why.starts_with("backland") { "backland: no street or path along any edge, so nothing is built on it alone".to_string() } else { why.to_string() }));
                 }
-                if let Some(note) = w.back_lot_note(lot_id) {
+                if let Some(note) = cached_back_note(ctx, w, egui::Id::new(("back_lot_note", lot_id)), || w.back_lot_note(lot_id)) {
                     ui.label(small(note).color(egui::Color32::from_rgb(170, 220, 150)));
                 }
             }
@@ -113,6 +113,22 @@ pub fn card(ctx: &egui::Context, sim: &Sim, cursor: &Cursor) {
 /// A lot zoned for a park is a park, laid out or not, even where no street
 /// reaches it: parks are walked into, so "unusable" only describes landlocked
 /// ground nobody has given a use.
+/// [r23-backlots] A back-lot note (`World::back_lot_note`,
+/// `World::parcel_back_note`: each scans the lots round the plot) worked
+/// out once a game quarter-hour, or when a plot is bought or the lots
+/// change, not every frame while the pointer rests on it.
+pub(crate) fn cached_back_note(ctx: &egui::Context, w: &nd_sim::World, id: egui::Id, f: impl FnOnce() -> Option<String>) -> Option<String> {
+    let stamp = ((w.clock.day() * 1440 + w.clock.minute_of_day()) / 15, w.estate.backlots.len(), w.lots.len());
+    if let Some((s, note)) = ctx.data(|d| d.get_temp::<((u64, usize, usize), Option<String>)>(id)) {
+        if s == stamp {
+            return note;
+        }
+    }
+    let note = f();
+    ctx.data_mut(|d| d.insert_temp(id, (stamp, note.clone())));
+    note
+}
+
 fn is_park(lot: &nd_sim::Lot) -> bool {
     lot.park.is_some() || lot.land_use == nd_sim::LandUse::Park
 }

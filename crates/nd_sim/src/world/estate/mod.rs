@@ -70,7 +70,10 @@ impl World {
         // the plots behind them; [malls] a thriving mall grows into a mega-mall.
         self.assemble_sites();
         // [r23-backlots] Neighbours take in the landlocked plots behind them,
-        // once the town is past its first rush of building.
+        // once the town is past its first rush of building. Uses whose
+        // building or plot is gone are dropped every night, whatever the
+        // size of the town (a stale one would block its plot).
+        self.prune_back_lots();
         if self.citizens.len() >= super::back_lots::BACK_LOTS_FROM_PEOPLE {
             self.use_back_lots();
         }
