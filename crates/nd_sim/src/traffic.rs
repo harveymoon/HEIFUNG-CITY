@@ -58,7 +58,7 @@ mod vehicle;
 mod why;
 
 pub use crosswalk::{Hold, PedTraffic, PED_CLEARANCE};
-pub use routing::Detour;
+pub use routing::{route_search_stats, Detour};
 pub use remap::CarryReport;
 pub use roundabout::{RingLanes, RingNode, RING_CRITICAL_GAP, RING_SPEED};
 pub use scene::SceneZone;
@@ -89,6 +89,20 @@ const ROAD_SPEED: f32 = 13.0;
 /// Highway carriageways (one-way, three lanes or more).
 pub const HIGHWAY_SPEED: f32 = 25.0;
 const CONNECTOR_SPEED: f32 = 6.0;
+/// [r23-roads] (GAP-1) The waits a route search expects at a junction,
+/// seconds: a signal (about half a red of a two-phase cycle), a left turn
+/// across oncoming traffic on top, and at a junction without signals:
+/// first come first served, giving way to a main road, stopping first.
+const SIGNAL_DELAY: f32 = 7.0;
+const LEFT_TURN_DELAY: f32 = 4.0;
+const OPEN_DELAY: f32 = 3.0;
+const GIVE_WAY_DELAY: f32 = 5.0;
+const STOP_DELAY: f32 = 8.0;
+/// [r23-roads] (GAP-6) A side-road driver lets by a main-road car this
+/// many seconds from the junction, and pushes out anyway after standing
+/// this long (`GIVE_WAY_PATIENCE`, seconds stalled).
+const GIVE_WAY_SECONDS: f32 = 4.0;
+const GIVE_WAY_PATIENCE: f32 = 45.0;
 /// Deceleration (m/s²) a driver plans with to meet a lower speed limit
 /// ahead (a ramp's eased limit, a turn), braking early instead of at the
 /// line.
@@ -225,6 +239,8 @@ const REROUTE_LANE_CHANGE_AFTER: f32 = 10.0;
 /// U-turn, a dead end's turning circle) this many: a jammed car went out
 /// and back down five dead ends off one avenue (K52).
 const REPLAN_QUEUE_COST: f32 = 20.0;
+/// [r23-roads] Lanes a route search expands before it gives up.
+pub const ROUTE_EXPANSION_CAP: usize = 20_000;
 const TURNBACK_COST: f32 = 250.0;
 /// [r2-traffic] Metres a U-turn at a junction counts for in any route: it
 /// is slow and waits on the oncoming stream, so it is taken only when it
@@ -358,6 +374,8 @@ impl Traffic {
         }
         // [tools] The player's junction settings first: a banned left
         // takes the movement away before the arrows are fitted.
+        // [r23-roads] (GAP-6) Main roads by class, before the player's rules.
+        self.net.assign_controls(roads);
         self.apply_junction_rules(roads);
         // Player arrows go back on their approaches by geometry
         // (`traffic/remap.rs`): ids are renumbered by every rebuild.

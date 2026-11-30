@@ -21,7 +21,7 @@ pub fn view_json(w: &World, v: &IntersectionView) -> Value {
             json!({
                 "index": i, "segment": a.segment.0, "street": a.name, "dir": v2(a.dir), "from": v2(v.at + a.dir * (v.radius + 25.0)),
                 "lanes": a.arrows.iter().map(|&x| arrows_label(x)).collect::<Vec<_>>(), "offered": arrows_label(a.exits),
-                "set_by_player": a.fixed, "left_forbidden": a.no_left, "left_possible": a.left_possible, "queued": a.queued,
+                "set_by_player": a.fixed, "left_forbidden": a.no_left, "priority": a.priority.label(), "control": format!("{:?}", a.control).to_lowercase(), "left_possible": a.left_possible, "queued": a.queued,
                 // [pt-ux] Each arriving lane's stop line and its moves (the editor's arrows).
                 "lane_ends": a.lanes.iter().map(|l| json!({ "end": v2(l.end), "dir": v2(l.dir), "moves": l.moves.iter().map(|m| json!({ "move": arrows_label(m.bit), "allowed": m.permitted })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
             })
@@ -50,6 +50,8 @@ pub fn view_json(w: &World, v: &IntersectionView) -> Value {
             "signal": r.signal.label(), "left_arrow": r.left_arrow.label(), "arrow_seconds": round(r.arrow_seconds),
             "greens": r.greens.iter().map(|(d, s)| json!({ "dir": v2(*d), "seconds": round(*s) })).collect::<Vec<_>>(),
             "no_left": r.no_left.iter().map(|d| v2(*d)).collect::<Vec<_>>(),
+            "priority": r.priority.iter().map(|(d, p)| json!({ "dir": v2(*d), "set": p.label() })).collect::<Vec<_>>(),
+            "all_way_stop": r.all_way_stop,
         },
         "approaches": approaches, "phases": phases, "crossings": crossings,
         "footbridges": w.walk.footbridges.len(), "button_presses_total": w.peds.button_presses_total,
@@ -150,6 +152,27 @@ pub fn command(cmd: &Value, w: &mut World, tools: &mut ToolState) -> Result<Valu
         let picked: Vec<usize> = arr.iter().map(|x| approach_index(&view, x)).collect::<Result<_, _>>()?;
         for (i, a) in view.approaches.iter().enumerate() {
             rule.set_left_forbidden(a.dir, picked.contains(&i));
+        }
+        rule_changed = true;
+    }
+    // [r23-roads] (GAP-6) Who goes first without signals.
+    if let Some(b) = opt_bool(cmd, "all_way_stop")? {
+        rule.all_way_stop = b;
+        rule_changed = true;
+    }
+    if let Some(list) = field(cmd, "priority") {
+        match list {
+            Value::String(s) if s == "reset" || s == "default" => rule.priority.clear(),
+            Value::Array(a) => {
+                for pair in a {
+                    let bad = || "priority: [[approach index or [x,y], \"auto|priority|give_way|stop\"], ...] or \"reset\"".to_string();
+                    let p = pair.as_array().filter(|p| p.len() == 2).ok_or_else(bad)?;
+                    let ai = approach_index(&view, &p[0])?;
+                    let set = p[1].as_str().and_then(nd_sim::junctions::ApproachPriority::parse).ok_or_else(bad)?;
+                    rule.set_priority(view.approaches[ai].dir, set);
+                }
+            }
+            _ => return Err("priority: [[approach index or [x,y], \"auto|priority|give_way|stop\"], ...] or \"reset\"".into()),
         }
         rule_changed = true;
     }

@@ -300,6 +300,8 @@ pub fn generate_street(inp: &StreetInput) -> Geometry {
     draw_midblock(&cx, &mut g);
     draw_ped_signals(&cx, &mut g);
     draw_signals(&cx, &mut g);
+    // [r23-roads] (GAP-6) Stop and give-way signs and markings.
+    super::road_signs::draw_priority_signs(&cx, &mut g);
     g
 }
 
@@ -1103,6 +1105,14 @@ pub(super) fn draw_arm_marks(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node
             m.at + 0.5
         };
         let incoming = if seg.a.0 as usize == i { seg.lanes_bwd } else { seg.lanes_fwd } as f32;
+        // [r23-roads] (GAP-6) No line across a main road at a junction
+        // without signals; a side road's give-way or stop line is drawn
+        // with its sign (`road_signs`).
+        let unsignalised = cx.net.node_intersection.get(i).and_then(|&k| cx.net.intersections.get(k)).is_some_and(|it| !it.signalized && it.approaches >= 3);
+        let control = cx.net.approaches.iter().find(|a| a.node == nid && a.segment == sid).map(|a| a.control);
+        if unsignalised && control.is_some_and(|c| c != nd_sim::traffic::Control::Open) {
+            continue;
+        }
         if incoming > 0.0 {
             let w = incoming * LANE_WIDTH;
             let centre = node.pos + d * stop - right * (w * 0.5);

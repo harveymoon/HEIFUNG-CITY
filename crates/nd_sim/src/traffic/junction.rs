@@ -37,6 +37,40 @@ impl LaneNetwork {
         let Some(inter) = self.intersections.get(k) else { return Vec::new() };
         roads.streets_at(inter.node).map(|s| (s, roads.away_dir(s, inter.node))).collect()
     }
+
+    /// [r23-roads] (GAP-6) Priority by road class at every junction: where
+    /// two or more streets of the biggest class there meet smaller ones,
+    /// the big road is the main road and the others give way; equal
+    /// roads (and roundabouts) stay first come, first served.
+    pub fn assign_controls(&mut self, roads: &RoadNetwork) {
+        for k in 0..self.intersections.len() {
+            self.assign_controls_at(roads, k);
+        }
+    }
+
+    /// [`Self::assign_controls`] for intersection `k`.
+    pub fn assign_controls_at(&mut self, roads: &RoadNetwork, k: usize) {
+        let node = self.intersections[k].node;
+        let ring = self.rings.nodes.contains_key(&node);
+        let ranks: Vec<(SegmentId, u8)> = roads.streets_at(node).map(|s| (s, road_rank(roads, s))).collect();
+        let top = ranks.iter().map(|r| r.1).max().unwrap_or(0);
+        let main = ranks.iter().filter(|r| r.1 == top).count();
+        let ruled = !ring && self.intersections[k].approaches >= 3 && main >= 2 && main < ranks.len();
+        for ap in self.approaches.iter_mut().filter(|a| a.node == node) {
+            ap.control = if !ruled {
+                Control::Open
+            } else if ranks.iter().any(|&(s, r)| s == ap.segment && r == top) {
+                Control::Major
+            } else {
+                Control::GiveWay
+            };
+        }
+    }
+
+    /// [r23-roads] The control of the approach a road lane belongs to.
+    pub fn control_of(&self, lane: &Lane) -> Control {
+        self.approaches.get(lane.approach as usize).map_or(Control::Open, |a| a.control)
+    }
 }
 
 impl Traffic {
@@ -55,6 +89,9 @@ impl Traffic {
         }
         if let Some(k) = self.net.intersection_at(roads, rule.at) {
             let was = self.net.intersections[k].signalized;
+            let node = self.net.intersections[k].node;
+            let controls = |net: &LaneNetwork| net.approaches.iter().filter(|a| a.node == node).map(|a| a.control).collect::<Vec<_>>();
+            let had = controls(&self.net);
             self.reset_junction(roads, k);
             self.apply_rule(roads, k, &rule);
             // The player's own arrows go back on where they still fit.
@@ -67,7 +104,8 @@ impl Traffic {
             }
             // [fix/roads-tools] Signals switched on or off: the heads and
             // poles are drawn again (a timing change redraws nothing).
-            if self.net.intersections[k].signalized != was {
+            // [r23-roads] (GAP-6) So do new give-way and stop signs.
+            if self.net.intersections[k].signalized != was || controls(&self.net) != had {
                 self.net.signals_version += 1;
             }
         }
@@ -90,6 +128,7 @@ impl Traffic {
         inter.arrow_mode = Default::default();
         inter.arrow_len = ARROW_SECONDS;
         inter.ruled = false;
+        self.net.assign_controls_at(roads, k);
         // Every movement back: exits from the connectors there are.
         for ai in 0..self.net.approaches.len() {
             if self.net.approaches[ai].node != node {
@@ -138,6 +177,40 @@ impl Traffic {
             }
             if inter.arrow > 0.0 && rule.left_arrow == crate::junctions::LeftArrow::Never {
                 inter.arrow = 0.0;
+            }
+        }
+        // [r23-roads] (GAP-6) Priority and stops, then the rest fitted
+        // round them: a main road set makes the others give way; a give
+        // way or stop set makes the others the main road.
+        if rule.all_way_stop || !rule.priority.is_empty() {
+            use crate::junctions::ApproachPriority as P;
+            let mut set = false;
+            for ap in self.net.approaches.iter_mut().filter(|a| a.node == node) {
+                let Some(dir) = dirs.iter().find(|(s, _)| *s == ap.segment).map(|(_, d)| *d) else { continue };
+                let p = if rule.all_way_stop { P::Stop } else { rule.priority_for(dir) };
+                match p {
+                    P::Auto => continue,
+                    P::Priority => ap.control = Control::Major,
+                    P::GiveWay => ap.control = Control::GiveWay,
+                    P::Stop => ap.control = Control::Stop,
+                }
+                set = true;
+            }
+            if set && !rule.all_way_stop {
+                let unset = |ap: &Approach| dirs.iter().find(|(s, _)| *s == ap.segment).is_none_or(|(_, d)| rule.priority_for(*d) == P::Auto);
+                let any_major = self.net.approaches.iter().filter(|a| a.node == node).any(|a| a.control == Control::Major && !unset(a));
+                for ap in self.net.approaches.iter_mut().filter(|a| a.node == node) {
+                    if unset(ap) {
+                        // The roads' own main road stays; first-come
+                        // approaches join whichever side the rule leaves.
+                        ap.control = match (any_major, ap.control) {
+                            (_, Control::Major) => Control::Major,
+                            (true, _) => Control::GiveWay,
+                            (false, Control::Open) => Control::Major,
+                            (false, c) => c,
+                        };
+                    }
+                }
             }
         }
         // Banned lefts.

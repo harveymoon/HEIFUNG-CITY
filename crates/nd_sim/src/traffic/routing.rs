@@ -2,6 +2,19 @@
 //! and rerouting a stalled car.
 
 use super::*;
+use std::sync::atomic::{AtomicU64, Ordering as Mem};
+
+/// [r23-roads] Route searches run, and those that gave up at the expansion
+/// cap, since the process started: for probes (`route_search_stats`).
+/// Counting only; nothing in the sim reads them.
+static SEARCHES: AtomicU64 = AtomicU64::new(0);
+static CAP_HITS: AtomicU64 = AtomicU64::new(0);
+static EXPANDED: AtomicU64 = AtomicU64::new(0);
+
+/// [r23-roads] (searches, searches that hit the cap, lanes expanded) so far.
+pub fn route_search_stats() -> (u64, u64, u64) {
+    (SEARCHES.load(Mem::Relaxed), CAP_HITS.load(Mem::Relaxed), EXPANDED.load(Mem::Relaxed))
+}
 
 impl LaneNetwork {
     /// Closest lane of a segment to a point: `(lane, s, distance)`.
@@ -144,10 +157,16 @@ impl LaneNetwork {
         // [r15-lots] (F10) Or the goal is in a pocket and the caller may go in.
         let start_trapped = self.trap.get(start as usize).copied().unwrap_or(false) || (d.into_traps && self.trap.get(goal as usize).copied().unwrap_or(false));
         let mut open = BinaryHeap::new();
-        let start_cost = self.lanes[start as usize].length - s_start;
-        sc.set(start, start_cost, None);
-        open.push(Open { f: start_cost + self.lanes[start as usize].end().distance(to), g: start_cost, lane: start, expanded: 0 });
+        SEARCHES.fetch_add(1, Mem::Relaxed);
         let rooms = self.room.get(self);
+        // [r23-roads] (GAP-1) Costs are time, in metres of street at the
+        // street limit (so the queue, lane-change and U-turn weights keep
+        // their sense): the crow line at the network's top limit never
+        // overestimates, so A* still finds the quickest route.
+        let h = ROAD_SPEED / rooms.top.max(ROAD_SPEED);
+        let start_cost = self.drive_cost(&self.lanes[start as usize], self.lanes[start as usize].length - s_start);
+        sc.set(start, start_cost, None);
+        open.push(Open { f: start_cost + h * self.lanes[start as usize].end().distance(to), g: start_cost, lane: start, expanded: 0 });
         let verify = crate::walk::verify_routes();
         let mut expansions = 0usize;
         while let Some(Open { lane, expanded, g: popped_g, .. }) = open.pop() {
@@ -158,6 +177,7 @@ impl LaneNetwork {
                 continue;
             }
             if lane == goal && expanded > 0 {
+                EXPANDED.fetch_add(expansions as u64, Mem::Relaxed);
                 let mut route = vec![goal];
                 let mut cur = goal;
                 while let Some(prev) = sc.came(cur) {
@@ -171,7 +191,9 @@ impl LaneNetwork {
                 return Some((route, s_start, s_end));
             }
             expansions += 1;
-            if expansions > 20_000 {
+            if expansions > ROUTE_EXPANSION_CAP {
+                CAP_HITS.fetch_add(1, Mem::Relaxed);
+                EXPANDED.fetch_add(expansions as u64, Mem::Relaxed);
                 return None;
             }
             let gl = sc.g(lane).expect("a lane on the heap has a cost");
@@ -186,14 +208,14 @@ impl LaneNetwork {
                 // [r2-traffic] And a U-turn into a queue is worse than none:
                 // every vehicle on the lane it turns back into counts more.
                 let back = back + if l.uturn { l.next.first().map_or(0.0, |&e| self.lanes[e as usize].cars.len() as f32 * UTURN_QUEUE_COST) } else { 0.0 };
-                (n, l.length + self.rings.penalty(n) + back + if tolls { self.toll_penalty(n) } else { 0.0 })
+                (n, self.drive_cost(l, l.length) + self.junction_cost(here, l) + self.rings.penalty(n) + back + if tolls { self.toll_penalty(n) } else { 0.0 })
             });
             // Room on this piece before the solid line of the junction
             // ahead (the line may begin pieces back, round bends).
             // On a roundabout, slow and with arms close together, the line
             // is the shortest there is and changing between arms is how
             // the ring is driven: only a change inside the line costs.
-            let (ring, room) = rooms.get(lane as usize).copied().unwrap_or_else(|| self.lane_room(lane));
+            let (ring, room) = rooms.lanes.get(lane as usize).copied().unwrap_or_else(|| self.lane_room(lane));
             if verify {
                 assert_eq!((ring, room.to_bits()), { let (r, m) = self.lane_room(lane); (r, m.to_bits()) }, "lane room cache is stale for lane {lane}");
             }
@@ -222,11 +244,50 @@ impl LaneNetwork {
                 let cost = gl + step + d.queue_cost * self.lanes[next as usize].cars.len() as f32;
                 if sc.g(next).map_or(true, |old| cost < old) {
                     sc.set(next, cost, Some(lane));
-                    open.push(Open { f: cost + self.lanes[next as usize].end().distance(to), g: cost, lane: next, expanded: expanded + 1 });
+                    open.push(Open { f: cost + h * self.lanes[next as usize].end().distance(to), g: cost, lane: next, expanded: expanded + 1 });
                 }
             }
         }
         None
+    }
+
+    /// [r23-roads] (GAP-1) The time to drive `len` metres of `lane` at its
+    /// limit (the mean of a ramp's two), as metres of street at the street
+    /// limit: a highway metre costs about half a street metre, a slow
+    /// turn through a junction about double.
+    pub(super) fn drive_cost(&self, lane: &Lane, len: f32) -> f32 {
+        let v = (0.5 * (lane.speed_limit + lane.limit_end)).max(CONNECTOR_SPEED * 0.5);
+        len * ROAD_SPEED / v
+    }
+
+    /// [r23-roads] (GAP-1) The wait a driver expects going from road lane
+    /// `from` into connector `conn` (a junction of three or more streets),
+    /// as metres of street: a signal's red, giving way or stopping on a
+    /// side road, and a left turn across oncoming traffic. Nothing along a
+    /// highway, on a bend or round a roundabout (its ring speeds and
+    /// `rings.penalty` cost it already). The queues come on top
+    /// (`Detour::queue_cost`).
+    pub(super) fn junction_cost(&self, from: &Lane, conn: &Lane) -> f32 {
+        let LaneKind::Connector { node, .. } = conn.kind else { return 0.0 };
+        if from.highway || from.is_connector() || self.rings.nodes.contains_key(&node) {
+            return 0.0;
+        }
+        let Some(inter) = self.node_intersection.get(node.0 as usize).and_then(|&i| self.intersections.get(i)) else { return 0.0 };
+        if inter.approaches < 3 {
+            return 0.0;
+        }
+        let left = if conn.turn < 0 { LEFT_TURN_DELAY } else { 0.0 };
+        let secs = if inter.signalized {
+            SIGNAL_DELAY + left
+        } else {
+            match self.control_of(from) {
+                Control::Major => left,
+                Control::Open => OPEN_DELAY,
+                Control::GiveWay => GIVE_WAY_DELAY,
+                Control::Stop => STOP_DELAY,
+            }
+        };
+        secs * ROAD_SPEED
     }
 
     /// [r6-perf] Is `lane` on a roundabout's ring, and the room along it
@@ -352,7 +413,15 @@ thread_local! {
 /// million times a game hour by the route searches, it walked the lanes
 /// ahead to the next junction every time. A clone starts empty.
 #[derive(Default)]
-pub(crate) struct RoomCache(std::sync::Mutex<Option<(RoomStamp, std::sync::Arc<Vec<(bool, f32)>>)>>);
+pub(crate) struct RoomCache(std::sync::Mutex<Option<(RoomStamp, std::sync::Arc<Rooms>)>>);
+
+/// What [`RoomCache`] keeps: every lane's room, and [r23-roads] the top
+/// speed limit on the network (for the search's time heuristic).
+#[derive(Default)]
+pub(crate) struct Rooms {
+    lanes: Vec<(bool, f32)>,
+    top: f32,
+}
 
 type RoomStamp = (u64, usize, usize, usize, usize, usize);
 
@@ -375,7 +444,7 @@ impl std::fmt::Debug for RoomCache {
 }
 
 impl RoomCache {
-    fn get(&self, net: &LaneNetwork) -> std::sync::Arc<Vec<(bool, f32)>> {
+    fn get(&self, net: &LaneNetwork) -> std::sync::Arc<Rooms> {
         let stamp = (net.version, net.lanes.len(), net.intersections.len(), net.node_intersection.len(), net.rings.circulating.len(), net.rings.nodes.len());
         let Ok(mut m) = self.0.lock() else { return Default::default() };
         if let Some((s, rooms)) = m.as_ref() {
@@ -383,7 +452,9 @@ impl RoomCache {
                 return rooms.clone();
             }
         }
-        let rooms = std::sync::Arc::new((0..net.lanes.len() as LaneId).map(|l| net.lane_room(l)).collect::<Vec<_>>());
+        let lanes = (0..net.lanes.len() as LaneId).map(|l| net.lane_room(l)).collect::<Vec<_>>();
+        let top = net.lanes.iter().map(|l| l.speed_limit.max(l.limit_end)).fold(ROAD_SPEED, f32::max);
+        let rooms = std::sync::Arc::new(Rooms { lanes, top });
         *m = Some((stamp, rooms.clone()));
         rooms
     }
