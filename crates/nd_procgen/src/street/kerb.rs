@@ -14,7 +14,11 @@ pub(super) const CUT_FLARE: f32 = 0.8;
 /// Behind a dropped kerb: the low landing the tactile pad lies on, then the
 /// ramp back up to the pavement.
 pub(super) const CUT_LANDING: f32 = 0.9;
-pub(super) const CUT_RAMP: f32 = 0.8;
+/// [sc-street] The ramp's length: the dropped kerb's 0.135 m rise
+/// (`KERB_DROP`) at 1:12, the steepest a kerb ramp may be (ADA 2010
+/// 406.1 / 405.2; the UK's Inclusive Mobility asks 1:12 at most). At
+/// 0.8 m it was 1:6, twice as steep.
+pub(super) const CUT_RAMP: f32 = 1.6;
 /// Depth of a tactile pad (the real ones are 0.8 m deep at a crossing).
 pub(super) const TACTILE_DEPTH: f32 = 0.8;
 /// How deep a corner's kerb ribbon reaches into the pavement: to the top of
