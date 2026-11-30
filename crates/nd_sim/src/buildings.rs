@@ -1012,10 +1012,12 @@ impl Building {
         }
         // [r23-backlots] The wings over its back plots: the firm that bought
         // them has their jobs, not the building's tenants.
-        if jobs > 0 {
+        // A home block with its own shop business counts its wing's jobs too.
+        let has_wing_firm = jobs > 0 || self.business.is_some();
+        if has_wing_firm {
             self.jobs = self.jobs.saturating_add(self.back_jobs);
         }
-        let jobs = if jobs > 0 { jobs.saturating_add(self.back_jobs) } else { jobs };
+        let jobs = if has_wing_firm { jobs.saturating_add(self.back_jobs) } else { jobs };
         // Towers bring their own parking; middle blocks squeeze in a few spaces.
         self.parking_capacity = match self.tier {
             Tier::High => (homes + jobs) / 2 + 2,

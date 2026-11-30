@@ -843,6 +843,8 @@ Found in nd_procgen outside `src/buildings/` and judged too risky or too big for
 
 - [ ] [r23-backlots finding] Groceries lose money: on Harvey's day-81 city 126 of 181 groceries lost money over their last week (158 lost on one of their last 3 days), against 107 of the other 608 firms; island day 44 14 of 149. Losses fall evenly over the days, so it is the trade itself (prices vs wholesale, rent, too many groceries per catchment?), not one restocking day. Worth a look by the market lane.
 
+- [ ] r23-backlots review leftovers: wing jobs scale with the plot only (a small shop can triple its staff overnight): cap by a share of the firm's own jobs/demand; the wing stands mid-plot, not against the owner's side; landlocked_why 'no_frontage' also covers a lot with too-short frontage (card text slightly wrong).
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
