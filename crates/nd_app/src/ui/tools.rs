@@ -380,6 +380,17 @@ fn zone(ui: &mut egui::Ui, sim: &Sim, tools: &mut ToolState) {
             }
         };
         hint(ui, &format!("Parcel {:.0} m² · {front} · {built}{plan_note}{water}{verdict}", p.area));
+        // [r23-backlots] Backland: whose building it lies behind (and the
+        // use that lets them take it in), or that nothing reaches it; a
+        // zoned one, who could use it and why it is empty.
+        let (ctx, w) = (ui.ctx().clone(), &sim.world);
+        let back = tools
+            .hover_parcel
+            .and_then(|i| super::hover::cached_back_note(&ctx, w, egui::Id::new(("parcel_back_note", i)), || w.parcel_back_note(i)))
+            .or_else(|| p.lot.filter(|_| p.landlocked()).and_then(|l| super::hover::cached_back_note(&ctx, w, egui::Id::new(("back_lot_note", l)), || w.back_lot_note(l))));
+        if let Some(note) = back {
+            hint(ui, &note);
+        }
         if let Some((_, s)) = p.lot.and_then(|l| sim.world.beach_on(l)) {
             hint(ui, &format!("{}: {}", s.name, s.note.clone().unwrap_or_else(|| format!("{} on the sand", s.visitors))));
         }
