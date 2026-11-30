@@ -152,7 +152,10 @@ a street over a street at levels the player set).
 ## Shots
 
 `Q:/BUILD_CACHE/Heifung_District/shots/sc-street/` (see the list there:
-`*_before.png` and `*_after.png` pairs).
+`*_before.png` and `*_after.png` pairs). Review fix-up shots (main build vs this
+branch) in `fixup/`: the zebra's kerb cut and flares, junction kerbs, signals,
+the big82 station platform from above and at its end, and the old underpasses of
+both cities, unchanged.
 
 ## For other lanes
 
