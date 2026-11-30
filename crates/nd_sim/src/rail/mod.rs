@@ -383,7 +383,11 @@ impl Rail {
         for id in ids {
             let t = &self.trains[id];
             let next = t.next_shunt();
-            if t.turn.reserved.is_some_and(|i| Some(i as usize) != next) {
+            // Kept until its tail is clear; given back while it has not
+            // started it and must wait for its branch (a train on the branch
+            // may be coming out onto the shunt's track).
+            let waiting = next.is_some_and(|i| t.s < t.turn.shunts[i].from - 1.0) && t.branch.is_some_and(|(sw, _)| t.s <= sw + 0.5) && self.branch_busy_for(id);
+            if t.turn.reserved.is_some_and(|i| Some(i as usize) != next) || waiting {
                 self.trains[id].turn.reserved = None;
             }
             let t = &self.trains[id];
@@ -392,7 +396,7 @@ impl Rail {
             // Already into it (it could not stop short): it has it.
             let into = t.s >= sh.from - 1.0;
             let asking = t.s >= sh.wait - SHUNT_ASK && t.dwelling_at().is_none() && t.hold_point().is_none_or(|h| t.s > h + 0.5);
-            if !into && !asking {
+            if !into && (!asking || waiting) {
                 continue;
             }
             let clear = !self.trains.keys().any(|o| o != id && self.train_on_track(o, sh.a, sh.b));

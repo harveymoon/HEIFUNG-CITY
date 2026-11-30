@@ -308,6 +308,9 @@ fn trains_on_the_spur_town_never_stand_an_hour_away_from_a_stop() {
     for east in [true, false] {
         let (mut w, yard) = spur_yard_town(east);
         let station = trunk_station(&mut w);
+        // And a halt on the branch: passenger trains share it with the
+        // freight trains (out of the branch onto a shunt's track).
+        let halt = w.place_rail_facility(RailFacility::Station, Vec2::new(-20.0, TRUNK_Y + 240.0)).expect("a station by the branch");
         let mut stood: std::collections::HashMap<crate::rail::TrainId, u32> = Default::default();
         let (mut freights, mut passengers, mut left) = (0u32, 0u32, 0usize);
         let mut seen: Vec<crate::rail::TrainId> = Vec::new();
@@ -317,7 +320,8 @@ fn trains_on_the_spur_town_never_stand_an_hour_away_from_a_stop() {
                     w.rail.orders.push(crate::rail::RailOrder { cargo: Cargo { from: yard, to: BuildingId::default(), resource: Resource::Parts, amount: 100.0 + (minute % 7) as f32 * 30.0, price: 10.0 }, since: minute as u64 });
                     freights += w.spawn_train(TrainKind::Freight, &[yard]) as u32;
                 } else if minute % 45 == 0 {
-                    passengers += w.spawn_train(TrainKind::Passenger, &[station]) as u32;
+                    let to = if minute % 90 == 0 { halt } else { station };
+                    passengers += w.spawn_train(TrainKind::Passenger, &[to]) as u32;
                 }
             }
             tick(&mut w, 1);
