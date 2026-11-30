@@ -94,6 +94,13 @@ pub const MAP_LAYERS: &[MapLayer] = &[
     MapLayer { key: "power", label: "Power", group: "City", hotkey: "", hint: "Every building by its power now: full, cut back or dark, who went dark in the worst hour and the food chain kept on first; plants and batteries with what they give against what they could", flag: |o| &mut o.power, legend: legend_power },
     // [w1] (render/sites_layer.rs)
     MapLayer { key: "construction", label: "Construction", group: "City", hotkey: "", hint: "Building sites: going up (with the planned height), coming down for a rebuild, or coming down for good", flag: |o| &mut o.construction, legend: legend_construction },
+    // [r23-views] (GAP-10) (render/people_layers.rs)
+    MapLayer { key: "mood", label: "Mood", group: "People", hotkey: "", hint: "Homes by how happy their residents are, green to red; an inner ring in the colour of the home's top complaint today", flag: |o| &mut o.mood, legend: legend_mood },
+    MapLayer { key: "commute", label: "Commute time", group: "People", hotkey: "", hint: "Homes by how long their workers' last trip to work took: green 5 minutes, red an hour or more", flag: |o| &mut o.commute, legend: legend_commute },
+    MapLayer { key: "jobless", label: "Unemployment", group: "People", hotkey: "", hint: "Homes by the share of their adults with no job", flag: |o| &mut o.jobless, legend: legend_jobless },
+    MapLayer { key: "sickness", label: "Sickness", group: "People", hotkey: "", hint: "Homes with someone in hospital or taken ill in the last three days", flag: |o| &mut o.sickness, legend: legend_sickness },
+    // [r23-views] (GAP-11) (render/route_view.rs)
+    MapLayer { key: "route_view", label: "Route view", group: "Traffic", hotkey: "", hint: "Select a street or a building: where its trips under way come from (discs) and go to (diamonds), by mode; the street's junctions from the key", flag: |o| &mut o.route_view, legend: legend_route_view },
     MapLayer { key: "metro", label: "Metro", group: "Transit", hotkey: "M", hint: "The metro: tunnels and lines in their colours, every station a named marker, over a dimmed city", flag: |o| &mut o.metro, legend: legend_metro },
 ];
 
@@ -640,6 +647,127 @@ fn legend_hunger(ui: &mut egui::Ui, _: &LegendCtx) {
     }
     small(ui, "a hungry district with few grocer jobs per 100 residents needs shops near its homes: zone neighbourhood commercial there");
 }
+
+/// [r23-views] The people layers' shared key: the ramp, then the city and
+/// its worst districts by `key` (largest first) as last measured.
+fn people_legend(ui: &mut egui::Ui, lo: &str, hi: &str, line: impl Fn(&crate::render::PeopleMap) -> String, key: impl Fn(&crate::render::HomeRow) -> Option<(f32, String)>) {
+    ramp(ui, |t| linear(crate::render::people_color(t)), lo, hi);
+    let Some(m) = crate::render::people_summary() else {
+        small(ui, "measuring...");
+        return;
+    };
+    if m.city.residents == 0 {
+        small(ui, "nobody lives here yet");
+        return;
+    }
+    small(ui, &line(&m));
+    let mut rows: Vec<(f32, String)> = m.districts.iter().filter(|d| d.1.residents >= 20).filter_map(|(name, r)| key(r).map(|(v, t)| (v, format!("{name}: {t}")))).collect();
+    rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (_, t) in rows.into_iter().take(4) {
+        small(ui, &t);
+    }
+}
+
+fn legend_mood(ui: &mut egui::Ui, _: &LegendCtx) {
+    people_legend(
+        ui,
+        "happy",
+        "miserable",
+        |m| {
+            let mut line = format!("mood {:.0}% on average; {} unhappy ({:.0}%)", m.city.mood() * 100.0, m.unhappy, m.unhappy as f32 * 100.0 / m.city.residents.max(1) as f32);
+            let mut top: Vec<(u16, nd_sim::concerns::Concern)> = nd_sim::concerns::Concern::ALL.iter().map(|c| (m.city.concerns[c.index()], *c)).filter(|x| x.0 > 0).collect();
+            top.sort_by(|a, b| b.0.cmp(&a.0));
+            if !top.is_empty() {
+                line += "; complaints today: ";
+                line += &top.iter().take(3).map(|(n, c)| format!("{} {n}", c.label())).collect::<Vec<_>>().join(", ");
+            }
+            line
+        },
+        |r| Some((1.0 - r.mood(), format!("mood {:.0}% of {}", r.mood() * 100.0, r.residents))),
+    );
+    let m = crate::render::people_summary();
+    let mut seen: Vec<nd_sim::concerns::Concern> = nd_sim::concerns::Concern::ALL.iter().copied().filter(|c| m.as_ref().is_some_and(|m| m.city.concerns[c.index()] > 0)).collect();
+    seen.truncate(8);
+    if !seen.is_empty() {
+        small(ui, "inner ring: the home's top complaint today");
+        swatches(ui, &seen.iter().map(|c| (linear(crate::render::concern_color(*c)), c.label().to_string())).collect::<Vec<_>>(), false);
+    }
+}
+
+fn legend_commute(ui: &mut egui::Ui, _: &LegendCtx) {
+    let (lo, hi) = (crate::render::SHORT_COMMUTE, crate::render::LONG_COMMUTE);
+    people_legend(
+        ui,
+        &format!("{lo:.0} min"),
+        &format!("{hi:.0}+ min"),
+        |m| format!("{:.0} minutes to work on average over {} workers; {} take {hi:.0}+ minutes", m.city.commute().unwrap_or(0.0), m.city.commuters, m.long_commutes),
+        |r| r.commute().map(|c| (c, format!("{c:.0} min over {} workers", r.commuters))),
+    );
+    small(ui, "the last trip to work; homes with no worker measured yet are not ringed");
+}
+
+fn legend_jobless(ui: &mut egui::Ui, _: &LegendCtx) {
+    people_legend(
+        ui,
+        "0%",
+        "40%+ jobless",
+        |m| format!("{} of {} adults have no job ({:.0}%)", m.city.jobless, m.city.adults, m.city.jobless_share().unwrap_or(0.0) * 100.0),
+        |r| r.jobless_share().map(|s| (s, format!("{} of {} adults jobless ({:.0}%)", r.jobless, r.adults, s * 100.0))),
+    );
+}
+
+fn legend_sickness(ui: &mut egui::Ui, _: &LegendCtx) {
+    people_legend(
+        ui,
+        "one ill",
+        "all ill",
+        |m| format!("{} residents in hospital or taken ill in the last {} days", m.city.sick, crate::render::SICK_DAYS),
+        |r| (r.sick > 0).then(|| (r.sick as f32 / r.residents.max(1) as f32, format!("{} ill of {}", r.sick, r.residents))),
+    );
+}
+
+/// [r23-views] The Route view's key: the street or a junction at either
+/// end, the modes, and the numbers as last measured.
+fn legend_route_view(ui: &mut egui::Ui, cx: &LegendCtx) {
+    use crate::render::{RouteMode, RouteSubject};
+    swatches(ui, &RouteMode::ALL.iter().map(|m| (linear(m.color()), m.label().to_string())).collect::<Vec<_>>(), true);
+    small(ui, "discs: where trips come from; diamonds: where they go");
+    let Some(r) = crate::render::route_summary() else {
+        small(ui, "select a street or a building");
+        return;
+    };
+    let (v, from, to) = (&r.0, &r.1, &r.2);
+    if let Some(RouteSubject::Street(_) | RouteSubject::Junction(_)) = v.subject {
+        ui.horizontal(|ui| {
+            let mut end = ROUTE_END.load(std::sync::atomic::Ordering::Relaxed);
+            for (k, label) in [(0u8, "street"), (1, "junction A"), (2, "junction B")] {
+                if ui.selectable_label(end == k, label).clicked() {
+                    end = k;
+                }
+            }
+            ROUTE_END.store(end, std::sync::atomic::Ordering::Relaxed);
+        });
+    }
+    let Some(_) = v.subject else {
+        small(ui, "select a street or a building");
+        return;
+    };
+    let _ = cx;
+    let modes = v.by_mode().iter().map(|(m, n)| format!("{n} {}", m.label())).collect::<Vec<_>>().join(", ");
+    small(ui, &format!("{}: {} trips under way ({})", v.name, v.trips.len(), if modes.is_empty() { "none".to_string() } else { modes }));
+    let line = |l: &[(String, u32)]| l.iter().take(3).map(|(d, n)| format!("{d} {n}")).collect::<Vec<_>>().join(", ");
+    if !from.is_empty() {
+        small(ui, &format!("from: {}", line(from)));
+    }
+    if !to.is_empty() {
+        small(ui, &format!("to: {}", line(to)));
+    }
+}
+
+/// [r23-views] The Route view's subject for a selected street, picked in
+/// its legend or by the API's `overlay {junction}`: 0 the street, 1 or 2
+/// the junction at its first or other end. View state only.
+pub static ROUTE_END: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// [r18-power] The Power layer's key: the supply colours, the rings and
 /// meters, and the grid as last measured: demand against what came in, the

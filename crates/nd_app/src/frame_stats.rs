@@ -180,12 +180,21 @@ impl FrameStats {
             "ticks": ticks, "ticks_per_second": round(ticks as f32 / total_s.max(1e-3)),
             "systems": self.systems_json(),
             "gpu": self.gpu_json(),
+            // [r23-fix] Pipelines still to build (the load card waits for none).
+            "pipelines_waiting": crate::load_card::pipelines_waiting(),
+            "load_card": load_card_json(),
             "slow": self.slow.iter().map(|l| {
                 let phases: Vec<&str> = [(1, "ticking"), (2, "copying"), (4, "freeing")].into_iter().filter(|(b, _)| l.phases & b != 0).map(|(_, n)| n).collect();
                 json!({ "ms": round(l.ms), "main_ms": round(l.main_ms), "ticks": l.ticks, "events": l.events, "sim_thread": phases, "render_prep_ms": round(l.prep_ms), "render_draw_ms": round(l.draw_ms), "wait_ms": round(l.wait_ms), "gap_ms": round(l.gap_ms), "systems": l.spans.iter().map(|(n, ms)| format!("{n} {ms:.0}")).collect::<Vec<_>>() })
             }).collect::<Vec<_>>(),
         })
     }
+}
+
+/// [r23-fix] The load card: up now, and how long it was up last (s).
+fn load_card_json() -> Value {
+    let (up, last) = crate::load_card::card_state();
+    json!({ "up": up, "last_up_s": round(last) })
 }
 
 fn round(x: f32) -> f32 {

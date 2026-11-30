@@ -242,6 +242,21 @@ impl World {
                 }
             }
         }
+        // [r23-fix] (Harvey's flag 3 of 2026-11-30) A home cut off from the
+        // walk network, with one of them stuck out in town for want of a way
+        // back: somewhere they can get to, when one is free.
+        if self.buildings.get(home).is_some_and(|b| self.home_cut_off(b)) && members.iter().any(|m| self.connectivity.stuck.contains_key(m)) {
+            if let Some(b) = crate::prof!("dh.choose_home", self.choose_home(income, None, self.has_children(hid))).filter(|b| *b != home) {
+                self.move_household(hid, b, "Couldn't get home from anywhere: moved to {}.");
+                // Those standing about out in town set off for the new one.
+                for &m in &members {
+                    if self.connectivity.stuck.remove(&m).is_some() {
+                        self.citizens[m].next_decision_tick = tick + 1;
+                    }
+                }
+                return;
+            }
+        }
         // Stressed: somewhere cheaper first, leaving town only when there is
         // nowhere cheaper and the money has run out.
         if stressed {
@@ -296,7 +311,8 @@ impl World {
         if money > 300.0 && self.rng.random::<f32>() < 0.2 {
             let ct = self.buildings[home].tier;
             if ct < Self::tier_affordable(income) {
-                let better = self.pick_building(|b| b.land_use == LandUse::Residential && b.operating() && b.tier > ct && b.free_homes() > 0 && b.rent <= income * AFFORDABLE_SHARE);
+                let cut = self.connectivity.walk_cut.clone();
+                let better = self.pick_building(|b| b.land_use == LandUse::Residential && b.operating() && b.tier > ct && b.free_homes() > 0 && b.rent <= income * AFFORDABLE_SHARE && !cut.contains(&b.lot));
                 if let Some(new_home) = better {
                     self.move_household(hid, new_home, "Moving up to {}.");
                 }
@@ -372,7 +388,7 @@ impl World {
         let candidates: Vec<(BuildingId, Tier, f32)> = self
             .buildings
             .iter()
-            .filter(|(id, b)| b.land_use == LandUse::Residential && b.operating() && b.free_homes() > 0 && b.annex.is_none() && keep(self, *id))
+            .filter(|(id, b)| b.land_use == LandUse::Residential && b.operating() && b.free_homes() > 0 && b.annex.is_none() && !self.home_cut_off(b) && keep(self, *id))
             .map(|(id, b)| (id, b.tier, net(self, id, b.rent)))
             .filter(|(id, _, rent)| cheaper_than.is_none_or(|(h, r)| *id != h && *rent < r * 0.95))
             .filter(|(_, _, rent)| *rent <= income * RENT_STRESS_SHARE)

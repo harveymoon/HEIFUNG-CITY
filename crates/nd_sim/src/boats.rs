@@ -305,6 +305,9 @@ pub enum Leg {
     Back,
 }
 
+/// [r23-islands] Metres a boat takes to swing round when it heads home.
+pub const TURN_M: f32 = 30.0;
+
 /// A trip out from the berth and back.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Trip {
@@ -338,8 +341,15 @@ impl Trip {
     /// way it travels on this leg.
     pub fn pose_at(&self, s: f32) -> (Vec2, Vec2) {
         let (p, d) = crate::geom::point_along(&self.path, s.max(0.0));
-        let d = if self.leg == Leg::Back { -d } else { d };
-        (p, d)
+        if self.leg != Leg::Back {
+            return (p, d);
+        }
+        // [r23-islands] Heading home it backs off and swings round over
+        // the first `TURN_M` metres, not a flip on the spot.
+        let k = ((self.length() - s) / TURN_M).clamp(0.0, 1.0);
+        let a = std::f32::consts::PI * k;
+        let (sn, cs) = a.sin_cos();
+        (p, Vec2::new(d.x * cs - d.y * sn, d.x * sn + d.y * cs))
     }
 }
 
@@ -584,6 +594,14 @@ pub struct PrivateBoats {
     /// [r22-islands] The works barges' runs, today and all time.
     #[serde(default)]
     pub barges: crate::world::barges::BargeStats,
+    /// [r23-islands] Lorries on the road to a quay with a load for a
+    /// works barge.
+    #[serde(default)]
+    pub barge_feeders: Vec<crate::world::barges::BargeFeeder>,
+    /// [r23-islands] Site crews going out to (or back from) a site no road
+    /// reaches by the works boat.
+    #[serde(default)]
+    pub crew_rides: Vec<crate::world::barges::CrewRide>,
 }
 
 impl PrivateBoats {

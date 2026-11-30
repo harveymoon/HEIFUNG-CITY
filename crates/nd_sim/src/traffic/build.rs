@@ -106,6 +106,8 @@ pub struct LaneNetwork {
     /// [r6-perf] Per lane, what a route search reads of its shape
     /// (`LaneNetwork::lane_room`), worked out once per network.
     pub(super) room: super::routing::RoomCache,
+    /// [r23-fix] Which lanes reach which (`LaneNetwork::may_reach`).
+    pub(super) reach: super::reach::ReachCache,
 }
 
 /// [r2-traffic] A street wide enough for a U-turn at its junctions: two

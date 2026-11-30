@@ -273,3 +273,38 @@ fn a_pocket_across_a_bay_but_joined_by_land_still_alerts() {
         assert!(w.connectivity.alerts.iter().any(|a| a.kind == AlertKind::Stranded(Net::Walk)), "the pocket alerts");
     }
 }
+
+/// [r23-fix] (Harvey's flag 3 of 2026-11-30: people standing about on an
+/// elevated path, "stuck: no way to get to" a home they had just moved to
+/// across water with no ferry yet.) Nobody moves into a home cut off from
+/// the walk network; a household living in one, with someone stuck out in
+/// town for want of a way back, moves to one they can reach.
+#[test]
+fn nobody_moves_into_a_home_cut_off_on_foot_and_the_stranded_move_out() {
+    let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+    w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
+    w.add_road(&[Vec2::new(-400.0, 600.0), Vec2::new(0.0, 600.0)], 1, 1);
+    w.add_zone(vec![Vec2::new(-380.0, 10.0), Vec2::new(380.0, 10.0), Vec2::new(380.0, 120.0), Vec2::new(-380.0, 120.0)], LandUse::Residential);
+    w.add_zone(vec![Vec2::new(-380.0, 610.0), Vec2::new(-20.0, 610.0), Vec2::new(-20.0, 700.0), Vec2::new(-380.0, 700.0)], LandUse::Residential);
+    settle(&mut w);
+    w.refresh_connectivity();
+    let cut: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| w.home_cut_off(b)).map(|(id, _)| id).collect();
+    assert!(!cut.is_empty(), "the north homes are cut off");
+    for b in &cut {
+        w.buildings[*b].homes = w.buildings[*b].homes.max(w.buildings[*b].residents.len() as u16 + 4);
+    }
+    for _ in 0..200 {
+        let h = w.choose_home(1.0e6, None, false).expect("a free home");
+        assert!(!cut.contains(&h), "chose a home nobody can walk to");
+    }
+    // A household moved in there (as before the fix), one of them stuck in town.
+    let hid = w.households.keys().find(|h| w.households[*h].home.is_some_and(|b| !cut.contains(&b))).expect("a household");
+    w.move_household(hid, cut[0], "Moved to {}.");
+    w.households[hid].moved_day = w.clock.day().saturating_sub(1);
+    let m = w.households[hid].members[0];
+    w.connectivity.stuck.insert(m, (cut[0], w.clock.tick));
+    w.daily_household(hid);
+    let home = w.households[hid].home.expect("still housed");
+    assert!(!cut.contains(&home), "moved out of the cut-off home");
+    assert!(!w.connectivity.stuck.contains_key(&m), "and set off for the new one");
+}

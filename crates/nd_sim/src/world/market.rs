@@ -1105,6 +1105,7 @@ impl World {
         // [r19-staff] A driver on shift from the firm whose load it is, or
         // the load waits at the yard (`world/crews.rs`).
         let Some(crew) = self.crew_for_load(origin, cargo, color, held) else { return };
+        let mut feeder: Option<BuildingId> = None;
         let mut route = (|| {
             let (from_seg, from_pt) = match origin {
                 TruckOrigin::Building(b) => self.truck_stop(b)?,
@@ -1143,8 +1144,16 @@ impl World {
             route = self.site_route_from_edge(cargo.to);
             // [r22-islands] No road at all: by works barge from the
             // nearest quay, when the site is near the shore.
-            if route.is_none() && self.queue_barge_load(cargo) {
-                return;
+            // [r23-islands] The lorry drives the load to the quay first
+            // (it goes aboard there); with no road to the quay, the load
+            // is put aboard as before.
+            if route.is_none() {
+                if let Some((r, quay)) = self.barge_feeder_route(origin, cargo.to) {
+                    route = Some(r);
+                    feeder = Some(quay);
+                } else if self.queue_barge_load(cargo) {
+                    return;
+                }
             }
             if route.is_none() {
                 self.site_unsupplied(cargo, origin, color);
@@ -1205,6 +1214,9 @@ impl World {
                 self.boxes_on_dispatch(id, matches!(origin, TruckOrigin::CityEdge), &cargo, to_site);
                 // [r19-staff] Its driver climbs in.
                 self.crew_truck(id, crew);
+                if let Some(quay) = feeder {
+                    self.barge_feeder_out(id, quay, cargo.to);
+                }
             }
             None => {
                 self.boxes_follow(&cargo);
@@ -1290,7 +1302,7 @@ impl World {
     /// on a footpath (or with no street near it) takes the load on foot,
     /// as before; any other site waits (`SiteBlock::Deliveries`, an alert
     /// once), and the load is sent again after `SITE_RETRY` minutes.
-    fn site_unsupplied(&mut self, cargo: Cargo, origin: TruckOrigin, color: u8) {
+    pub(super) fn site_unsupplied(&mut self, cargo: Cargo, origin: TruckOrigin, color: u8) {
         let path_home = self.buildings.get(cargo.to).and_then(|b| self.lots.get(b.lot).map(|l| (b, l))).is_some_and(|(b, l)| b.land_use == crate::zoning::LandUse::Residential && (l.car_segment.is_none() || !self.roads.try_segment(l.front_segment).is_some_and(|s| s.is_street())));
         if path_home {
             self.deliver(cargo);

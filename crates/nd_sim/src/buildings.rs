@@ -663,6 +663,10 @@ pub struct Building {
     /// theatres and sports centres are the campus's own (`is_special`).
     #[serde(default)]
     pub annex: Option<crate::corp::Annex>,
+    /// [r23-backlots] Jobs in its wings over the landlocked plots behind it
+    /// (`EstateMarket::backlots`), added to its own.
+    #[serde(default)]
+    pub back_jobs: u16,
     /// [land] Extra plots it spans, the form it was built in and who owns
     /// it (`crate::estate`). Default: one plot, independently owned.
     #[serde(default)]
@@ -828,6 +832,7 @@ impl Building {
             metro: false,
             cable: false,
             annex: None,
+            back_jobs: 0,
             extension: None,
             plot: Default::default(),
             units: Vec::new(),
@@ -1005,6 +1010,14 @@ impl Building {
         if !self.units.is_empty() {
             self.jobs = self.split_unit_jobs(jobs);
         }
+        // [r23-backlots] The wings over its back plots: the firm that bought
+        // them has their jobs, not the building's tenants.
+        // A home block with its own shop business counts its wing's jobs too.
+        let has_wing_firm = jobs > 0 || self.business.is_some();
+        if has_wing_firm {
+            self.jobs = self.jobs.saturating_add(self.back_jobs);
+        }
+        let jobs = if has_wing_firm { jobs.saturating_add(self.back_jobs) } else { jobs };
         // Towers bring their own parking; middle blocks squeeze in a few spaces.
         self.parking_capacity = match self.tier {
             Tier::High => (homes + jobs) / 2 + 2,

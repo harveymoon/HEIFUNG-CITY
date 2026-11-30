@@ -538,6 +538,22 @@ impl World {
         if self.box_lorry_arrived(car_id) {
             return;
         }
+        // [r23-islands] At the quay with a load for a works barge: it goes
+        // aboard and the lorry drives on.
+        if let Some(quay) = self.barge_feeder_arrived(car_id) {
+            let home = self.traffic.cars.get(car_id).and_then(|c| c.cargo).map_or(quay, |c| c.from);
+            self.note_lorry(car_id, format!("unloaded onto the works barge at {}", self.place_label(quay)));
+            let on = self.drive_lorry_on(car_id, quay, home);
+            if let Some(c) = self.traffic.cars.get_mut(car_id) {
+                if !on {
+                    c.cargo = Some(return_cargo(home, quay));
+                }
+            }
+            if self.traffic.cars.contains_key(car_id) {
+                self.traffic.pull_in_queued(car_id, UNLOAD_SECONDS);
+            }
+            return;
+        }
         let Some(car) = self.traffic.cars.get(car_id) else { return };
         let Some(cargo) = car.cargo else { return };
         if is_return_trip(&cargo) {
