@@ -502,12 +502,15 @@ pub fn balcony(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, d
     // Rail panels are decals: the front faces the street, each side faces
     // along the wall. Nobody stands on the balcony to see their backs, and a
     // tower has hundreds of them.
-    face.decal(g, f, Matte, t, y + 0.6, depth - 0.05, w, 1.0, rail);
+    // [sc-buildings] The guard stands 1.1 m over the slab (UK Approved
+    // Document K table 3.1 for balconies; IBC 1015.3 asks 1.07 m): it
+    // stood 0.99 m.
+    face.decal(g, f, Matte, t, y + 0.66, depth - 0.05, w, 1.1, rail);
     let along = f.dir3(face.tangent);
     let out = f.dir3(face.out);
     for side in [-1.0f32, 1.0] {
-        let centre = f.at2(face.at(t + side * (w * 0.5 - 0.03), depth * 0.5), y + 0.6);
-        g.part(Matte).decal(centre, out, Vec3::Y, depth, 1.0, along * side, rgba(rail));
+        let centre = f.at2(face.at(t + side * (w * 0.5 - 0.03), depth * 0.5), y + 0.66);
+        g.part(Matte).decal(centre, out, Vec3::Y, depth, 1.1, along * side, rgba(rail));
     }
 }
 

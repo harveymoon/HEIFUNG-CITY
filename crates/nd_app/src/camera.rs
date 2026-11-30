@@ -352,7 +352,7 @@ pub fn thing_pose(sim: &Sim, sel: Selection) -> Option<ThingPose> {
             if let Some((p, h, y)) = sim.bay_pose(id) {
                 return ThingPose { pos: p, heading: Some(h), eye: y + head };
             }
-            let (p, h) = car.pose_at(f);
+            let (p, h) = car.body_pose_at(f);
             ThingPose { pos: p, heading: Some(h), eye: w.car_height_at(car, p) + head }
         })
     };
@@ -444,7 +444,7 @@ pub fn chase_subject(sim: &Sim, sel: Selection) -> Option<Subject> {
     let ground = |p: Vec2| w.surface_height_near(p, w.ground_height(p));
     let on_road = |id: nd_sim::CarId, kind: Option<SubjectKind>| {
         w.traffic.cars.get(id).map(|car| {
-            let (p, h) = car.pose_at(f);
+            let (p, h) = car.body_pose_at(f);
             let big = car.bus.is_some() || car.cargo.is_some();
             let kind = kind.unwrap_or(if big { SubjectKind::Big } else { SubjectKind::Car });
             Subject { pos: p, heading: h, floor: w.car_height_at(car, p), kind, underground: w.car_in_tunnel(car) }
