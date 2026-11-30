@@ -602,6 +602,12 @@ pub struct Citizen {
     /// until this age, not looking for work; 0: not studying.
     #[serde(default)]
     pub studies_until: u8,
+    /// [r23-life] Their parents (born here, or a child who arrived with
+    /// them); empty for adults who came on their own, and for anyone on
+    /// a save from before. Ids of the dead or departed stay and simply no
+    /// longer resolve. Couples are never each other's parents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parents: Vec<CitizenId>,
 }
 
 /// [driving] Drunk enough that driving is a bad idea.
@@ -728,6 +734,7 @@ impl Citizen {
             role: None,
             born_day: None,
             studies_until: 0,
+            parents: Vec::new(),
         }
     }
 
@@ -901,6 +908,7 @@ mod tests {
             role: None,
             born_day: None,
             studies_until: 0,
+            parents: Vec::new(),
         }
     }
 

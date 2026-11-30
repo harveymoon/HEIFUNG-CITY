@@ -166,6 +166,8 @@ fn grown_children_with_work_move_out_when_a_home_is_free() {
     let job = shop(&mut w);
     let (hid, ids) = family(&mut w, home, &[52, 50, 24], 41);
     w.assign_job(ids[2], job);
+    // Their own child (an adult, so set here as the arrival would have).
+    w.citizens[ids[2]].parents = vec![ids[0], ids[1]];
     w.fill_birth_days();
     let keep = Default::default();
     let mut days = 0;
@@ -182,4 +184,125 @@ fn grown_children_with_work_move_out_when_a_home_is_free() {
     assert_eq!(w.households[hid].members.len(), 2);
     assert!(c.home.is_some_and(|h| w.buildings[h].households.contains(&new)));
     assert_eq!(w.society.life.today.moved_out, 1);
+}
+
+#[test]
+fn couples_are_not_parent_and_child() {
+    let mut w = town();
+    let home = building(&mut w, Vec2::new(1100.0, 20.0), LandUse::Residential);
+    let _free = building(&mut w, Vec2::new(1000.0, 60.0), LandUse::Residential);
+    let job = shop(&mut w);
+    // A couple 22 years apart, the younger working; a family with a child.
+    let (hid, couple) = family(&mut w, home, &[50, 28], 61);
+    w.assign_job(couple[1], job);
+    let (_, fam) = family(&mut w, home, &[40, 37, 10], 71);
+    w.fill_birth_days();
+    assert!(w.citizens[couple[0]].parents.is_empty() && w.citizens[couple[1]].parents.is_empty(), "adults are never linked by age");
+    assert_eq!(w.citizens[fam[2]].parents, vec![fam[0], fam[1]], "a child arriving with a family has its parents");
+    assert!(w.citizens[fam[0]].parents.is_empty() && w.citizens[fam[1]].parents.is_empty());
+    let keep = Default::default();
+    for _ in 0..DAYS_PER_YEAR * 20 {
+        next_day(&mut w);
+        let d = w.clock.day();
+        w.move_outs(d, &keep);
+    }
+    assert_eq!(w.citizens[couple[1]].household, Some(hid), "a couple never splits as moving out");
+    assert_eq!(w.society.life.today.moved_out, 0);
+}
+
+#[test]
+fn babies_only_to_couples_not_to_people_alone_or_kin() {
+    let mut w = town();
+    let home = building(&mut w, Vec2::new(1100.0, 20.0), LandUse::Residential);
+    for i in 0..30 {
+        // On their own (a dorm room, a flat).
+        family(&mut w, home, &[24], 200 + i * 5);
+        // A parent and grown child 15 years apart.
+        let (_, ids) = family(&mut w, home, &[45, 30], 400 + i * 5);
+        w.citizens[ids[1]].parents = vec![ids[0]];
+        // Grown siblings with their (older) parent.
+        let (_, ids) = family(&mut w, home, &[62, 30, 28], 600 + i * 5);
+        w.citizens[ids[1]].parents = vec![ids[0]];
+        w.citizens[ids[2]].parents = vec![ids[0]];
+    }
+    w.fill_birth_days();
+    for _ in 0..DAYS_PER_YEAR * 10 {
+        next_day(&mut w);
+        let d = w.clock.day();
+        w.births(d);
+    }
+    assert_eq!(w.society.life.today.births, 0);
+}
+
+#[test]
+fn the_dead_leave_no_record_pointing_at_them() {
+    use crate::estate::{Owner, OwnerKind};
+    use crate::services::{IncidentKind, Outcome};
+    let mut w = town();
+    let home = building(&mut w, Vec2::new(1100.0, 20.0), LandUse::Residential);
+    let job = shop(&mut w);
+    let (hid, ids) = family(&mut w, home, &[99, 99, 99, 99], 81);
+    let (owner, founder, shopkeeper, other) = (ids[0], ids[1], ids[2], ids[3]);
+    let (owning, hh) = family(&mut w, home, &[99, 99], 91);
+    let day = w.clock.day() as u32;
+    for kind in [OwnerKind::Person { citizen: owner }, OwnerKind::Company { founder }, OwnerKind::Household { household: owning }] {
+        w.estate.owners.insert(Owner { name: "Test".into(), kind, properties: Vec::new(), spent: 0.0, since_day: day, income_day: 0.0, earned: 0.0, money: 0.0, rent_today: 0.0, rent_yesterday: 0.0, livery: None, history: Vec::new(), grown: false });
+    }
+    w.buildings[job].business.as_mut().unwrap().owner = Some(shopkeeper);
+    w.fill_birth_days();
+    // Illness never kills an owner (no heirs yet), as old age doesn't.
+    for p in [owner, founder, shopkeeper, hh[0], hh[1]] {
+        for _ in 0..20 {
+            let id = w.open_incident(IncidentKind::Medical, home, Some(p), None, 0);
+            assert!(matches!(w.medical_fate(id, Outcome::Recovered), Outcome::Recovered));
+        }
+    }
+    // Anyone else can: helped late, they die on the way in, take no bed
+    // and the household pays no bill.
+    let mut died = false;
+    for _ in 0..40 {
+        let id = w.open_incident(IncidentKind::Medical, home, Some(other), None, 0);
+        let inc = w.services.incident_mut(id).unwrap();
+        inc.reported = Some(inc.started);
+        inc.arrived = Some(inc.started + 200);
+        let purse = w.households[hid].money;
+        let beds = w.services.admissions.len();
+        w.admit(id, other, home);
+        if w.society.life.pending.iter().any(|p| p.0 == other) {
+            assert_eq!(w.households[hid].money, purse, "no bill for the dead");
+            assert_eq!(w.services.admissions.len(), beds, "no bed for the dead");
+            died = true;
+            break;
+        }
+    }
+    assert!(died, "a 99-year-old reached 3 hours late can die of it");
+    w.settle_deaths();
+    assert!(!w.citizens.contains_key(other));
+    // Old age for a season and more: the rest live on, nothing points at
+    // the dead.
+    for _ in 0..60 {
+        next_day(&mut w);
+        w.daily_life();
+    }
+    for p in [owner, founder, shopkeeper, hh[0], hh[1]] {
+        assert!(w.citizens.contains_key(p), "owners live on");
+    }
+    for o in w.estate.owners.values() {
+        match o.kind {
+            OwnerKind::Person { citizen } | OwnerKind::Elite { citizen } => assert!(w.citizens.contains_key(citizen)),
+            OwnerKind::Company { founder } | OwnerKind::Builder { founder } => assert!(w.citizens.contains_key(founder)),
+            OwnerKind::Household { household } => assert!(w.households.contains_key(household)),
+            _ => {}
+        }
+    }
+    for b in w.buildings.values() {
+        assert!(b.business.as_ref().and_then(|x| x.owner).is_none_or(|o| w.citizens.contains_key(o)));
+        assert!(b.residents.iter().chain(&b.workers).all(|c| w.citizens.contains_key(*c)));
+        assert!(b.households.iter().all(|h| w.households.contains_key(*h)));
+    }
+    for h in w.households.values() {
+        assert!(h.members.iter().all(|c| w.citizens.contains_key(*c)));
+    }
+    assert!(w.citizens.values().all(|c| c.household.is_none_or(|h| w.households.contains_key(h))));
+    assert!(w.society.life.today.deaths_total() + w.society.life.total.deaths_total() >= 1);
 }

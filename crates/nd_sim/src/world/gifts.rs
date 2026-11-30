@@ -138,6 +138,7 @@ mod tests {
             role: None,
             born_day: None,
             studies_until: 0,
+            parents: Vec::new(),
             to_car: None,
             drunk: Default::default(),
             owns_car: false,

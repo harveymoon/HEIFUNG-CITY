@@ -54,6 +54,43 @@ impl World {
                 c.born_day = Some(born_day_for(c.age, today, c.seed));
             }
         }
+        self.link_children();
+    }
+
+    /// [r23-life] A child (under 18) with no parents on record, living
+    /// with grown-ups 16-55 years older: those are the parents (at most
+    /// two, the second within 15 years of the first). Children who arrive
+    /// with a family, and every child on an old save, get their links here
+    /// (on load and each midnight). Adults are never linked this way, so a
+    /// couple is never taken for parent and child.
+    pub(in crate::world) fn link_children(&mut self) {
+        let mut links: Vec<(CitizenId, Vec<CitizenId>)> = Vec::new();
+        for (id, c) in self.citizens.iter() {
+            if c.age >= crate::citizens::ADULT_AGE || !c.parents.is_empty() {
+                continue;
+            }
+            let Some(h) = c.household.and_then(|h| self.households.get(h)) else { continue };
+            let mut ps: Vec<(CitizenId, u8)> = Vec::new();
+            for &m in &h.members {
+                let Some(o) = self.citizens.get(m).filter(|_| m != id) else { continue };
+                let gap = o.age.saturating_sub(c.age);
+                if o.age >= crate::citizens::ADULT_AGE && (16..=55).contains(&gap) && ps.len() < 2 && ps.first().is_none_or(|f| f.1.abs_diff(o.age) <= 15) {
+                    ps.push((m, o.age));
+                }
+            }
+            if !ps.is_empty() {
+                links.push((id, ps.into_iter().map(|p| p.0).collect()));
+            }
+        }
+        for (id, ps) in links {
+            self.citizens[id].parents = ps;
+        }
+    }
+
+    /// True when `a` and `b` are parent and child, or share a parent.
+    fn kin(&self, a: CitizenId, b: CitizenId) -> bool {
+        let (Some(x), Some(y)) = (self.citizens.get(a), self.citizens.get(b)) else { return false };
+        x.parents.contains(&b) || y.parents.contains(&a) || x.parents.iter().any(|p| y.parents.contains(p))
     }
 
     /// Ages advance with the calendar: a child of 18 is a grown-up who
@@ -141,6 +178,17 @@ impl World {
         out
     }
 
+    /// [`Self::life_exempt`] for one person (an illness at a time; no set).
+    fn is_life_exempt(&self, cid: CitizenId) -> bool {
+        let hid = self.citizens.get(cid).and_then(|c| c.household);
+        self.estate.owners.values().any(|o| match &o.kind {
+            OwnerKind::Person { citizen } | OwnerKind::Elite { citizen } => *citizen == cid,
+            OwnerKind::Company { founder } | OwnerKind::Builder { founder } => *founder == cid,
+            OwnerKind::Household { household } => Some(*household) == hid,
+            _ => false,
+        }) || self.buildings.values().any(|b| b.business.as_ref().is_some_and(|x| x.owner == Some(cid)))
+    }
+
     /// Someone dies: their pocket money goes to the household, the family
     /// mourns, home and job are free. Children left with no grown-up go to
     /// family out of town.
@@ -187,6 +235,10 @@ impl World {
         }
         let Some(cid) = inc.citizen else { return outcome };
         let Some(c) = self.citizens.get(cid) else { return outcome };
+        // Owners and founders live on, as with old age (no heirs yet).
+        if self.is_life_exempt(cid) {
+            return outcome;
+        }
         let called = inc.reported.unwrap_or(inc.started);
         let (chance, cause) = match outcome {
             Outcome::Recovered => (untreated_death_chance(c.age), DeathCause::Untreated),
@@ -212,9 +264,11 @@ impl World {
         }
     }
 
-    /// Couples have children: the younger partner's age sets the rate
-    /// (real fertility by age, per game day); a lone adult at a sixth of
-    /// it. Fewer once there are children in the house already.
+    /// Couples at home have children: two grown-ups of 18-55 within 15
+    /// years who are not parent and child or siblings; the younger
+    /// partner's age sets the rate (real fertility by age, per game day).
+    /// No births to people on their own, nor to students. Fewer once
+    /// there are children in the house already.
     pub(in crate::world) fn births(&mut self, today: u64) {
         let hids: Vec<HouseholdId> = self.households.keys().collect();
         for hid in hids {
@@ -224,19 +278,26 @@ impl World {
                 continue;
             }
             let people: Vec<(CitizenId, u8)> = hh.members.iter().filter_map(|m| self.citizens.get(*m).map(|c| (*m, c.age))).collect();
-            let parents: Vec<(CitizenId, u8)> = people.iter().copied().filter(|p| (18..=55).contains(&p.1)).take(2).collect();
+            let grown: Vec<(CitizenId, u8)> = people.iter().copied().filter(|p| (18..=55).contains(&p.1)).collect();
+            let mut couple = None;
+            'pick: for (i, a) in grown.iter().enumerate() {
+                for b in &grown[i + 1..] {
+                    if a.1.abs_diff(b.1) <= 15 && !self.kin(a.0, b.0) {
+                        couple = Some([*a, *b]);
+                        break 'pick;
+                    }
+                }
+            }
+            let Some(couple) = couple else { continue };
             let kids = people.iter().filter(|p| p.1 < crate::citizens::ADULT_AGE).count();
-            let rate = match parents.as_slice() {
-                [a, b] if a.1.abs_diff(b.1) <= 15 => fertility_per_year(a.1.min(b.1)),
-                [a, ..] => fertility_per_year(a.1) / 6.0,
-                [] => continue,
-            };
-            let rate = rate * [1.0, 1.0, 0.5, 0.25][kids.min(3)];
+            let rate = fertility_per_year(couple[0].1.min(couple[1].1)) * [1.0, 1.0, 0.5, 0.25][kids.min(3)];
             if rate <= 0.0 || unit(mix(key64(hid) ^ BIRTH_SALT, today)) >= per_day(rate) {
                 continue;
             }
-            let parents = if matches!(parents.as_slice(), [a, b] if a.1.abs_diff(b.1) <= 15) { parents } else { parents[..1].to_vec() };
-            self.born(hid, home, &parents, today);
+            if couple.iter().any(|p| self.corps.is_student(p.0)) {
+                continue;
+            }
+            self.born(hid, home, &couple, today);
         }
     }
 
@@ -262,6 +323,7 @@ impl World {
         let home_name = self.buildings[home].name.clone();
         let mut c = Citizen { thought: "Waaah.".to_string(), mood: 0.8, look, ..Citizen::newcomer(name.clone(), seed, 0, Some(home), Some(hid), pos, tick) };
         c.born_day = Some(today as i32);
+        c.parents = parents.iter().map(|p| p.0).collect();
         c.activity = Activity::AtHome;
         c.inside = Some(home);
         c.remember(tick, format!("Born at home in {home_name}."));
@@ -275,11 +337,14 @@ impl World {
                 o.mood = (o.mood + 0.2).min(1.0);
             }
         }
+        // The same event as a newcomer's (the render side spawns them
+        // alike); `status.life` counts the births.
         self.events.push(SimEvent::CitizenArrived(id));
         self.society.life.today.births += 1;
     }
 
-    /// Grown children with a job, living with a parent, move out into a
+    /// Grown children with a job, living with a parent (a real link:
+    /// `Citizen::parents`, so a couple never splits here), move out into a
     /// home of their own (the move-in search immigrants use, near the job)
     /// with a send-off from the family purse. No free home they can
     /// afford: they stay, and are counted.
@@ -290,8 +355,8 @@ impl World {
                 continue;
             }
             let Some(h) = c.household.and_then(|h| self.households.get(h)) else { continue };
-            let parent = h.members.iter().any(|m| *m != id && self.citizens.get(*m).is_some_and(|o| o.age >= c.age + 16));
-            if parent && !self.corps.is_student(id) && unit(mix(c.seed ^ MOVE_SALT, today)) < per_day(move_out_per_year(c.age)) {
+            let parent = c.parents.iter().any(|p| h.members.contains(p));
+            if parent && unit(mix(c.seed ^ MOVE_SALT, today)) < per_day(move_out_per_year(c.age)) && !self.corps.is_student(id) {
                 movers.push(id);
             }
         }
@@ -340,7 +405,7 @@ impl World {
             .filter_map(|(hid, h)| {
                 let cid = h.members[0];
                 let c = self.citizens.get(cid)?;
-                (PAIR_AGES.contains(&c.age) && !keep.contains(&cid) && !self.corps.is_student(cid) && unit(mix(c.seed ^ PAIR_SALT, today)) < per_day(PAIR_PER_YEAR)).then_some((c.age, cid, hid))
+                (PAIR_AGES.contains(&c.age) && !keep.contains(&cid) && unit(mix(c.seed ^ PAIR_SALT, today)) < per_day(PAIR_PER_YEAR) && !self.corps.is_student(cid)).then_some((c.age, cid, hid))
             })
             .collect();
         lookers.sort();

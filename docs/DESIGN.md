@@ -739,9 +739,13 @@ Citizens are rendered from their simulated positions every frame.
   look for work through the job search (18-24s may enrol at the university); at 67 a worker
   leaves the job for the pension. Real rates by age, per year, divided by the game year:
   deaths from a rich country's life table; births from age-specific fertility (about 1.6 per
-  woman over a life) of the younger partner of a couple (two adults 18-55 within 15 years), a
-  lone adult a sixth of it, damped once two or three children are at home, none past 6
-  members; grown children 18-34 with a job living with a parent move out into the cheapest
+  woman over a life) of the younger partner of a couple at home (two adults 18-55 within 15
+  years who are not parent and child or siblings; nobody on their own, no students), damped
+  once two or three children are at home, none past 6 members. Parent links are real
+  (`Citizen::parents`, saved): a baby gets both parents, a child under 18 living with
+  grown-ups 16-55 years older gets them as parents (on arrival's first midnight and on load);
+  adults are never linked by age. Grown children 18-34 with a job living with a parent of
+  record move out (so a couple never splits as "moving out") into the cheapest
   home they can afford near work (the immigrants' `choose_home_near`, up to 40 a night, with a
   send-off of 10% of the family purse); singles 20-45 pair up (6% a year, within 8 years of
   age, up to 20 couples a night) and the one with the thinner purse moves in with the other,
@@ -749,9 +753,13 @@ Citizens are rendered from their simulated positions every frame.
   chance `0.05 + 3 x` the yearly mortality (5% at 30, 11% at 70, 40% at 85), help more than half
   an hour after the call with a smaller one rising over the next hour. A death frees home and
   job, the pocket money goes to the household, the family mourns (mood), and children left
-  with no grown-up go to family out of town. Owners, founders and billionaires (and their
-  households) are exempt: succession of property is not modelled. Every roll is a hash of the
-  person or household and the day, never the world's dice. Tallies in `Society::life`
+  with no grown-up go to family out of town; a patient who dies on admission takes no bed and
+  gets no bill. Owners, founders and billionaires (and their households) are exempt from old
+  age and illness alike: succession of property is not modelled. The rolls are hashes of the
+  person or household and the day; two steps do touch the world's random stream: a move-out's
+  home search (`choose_home_near` picks among equals with the world RNG) and a newborn's seed
+  (`fresh_seed`), so turning life on shifts the stream after the first of those (still
+  deterministic). A birth emits `SimEvent::CitizenArrived` like a newcomer. Tallies in `Society::life`
   (`status.life`), `World::age_pyramid`; probe `examples/life_probe.rs` (`ND_LIFE=0` for the
   before). `WorldConfig::life` off restores the old ageless city.
 - **Looks** (`nd_sim::looks`): each citizen has a saved `Appearance`: skin tone,

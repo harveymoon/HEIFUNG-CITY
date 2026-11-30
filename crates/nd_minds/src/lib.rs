@@ -617,6 +617,7 @@ mod tests {
             role: None,
             born_day: None,
             studies_until: 0,
+            parents: Vec::new(),
         }
     }
 
