@@ -49,11 +49,24 @@ pub struct VehicleMesh {
     /// [r18-detail] The distinct wheel meshes, each centred on its axle
     /// (the axle along z), tagged for the car paint like the body.
     pub wheel_meshes: Vec<MeshData>,
+    /// [r23-fix] A near model's part that turns on its own axis (the
+    /// cement mixer's drum and its fins), left out of `body` so the
+    /// renderer can turn it. `None` on far models and other bodies.
+    pub spinner: Option<Spinner>,
+}
+
+/// [r23-fix] A part that turns about `axis` through `centre` (body frame);
+/// its mesh is built round `centre`, tagged for the paint like the body.
+#[derive(Clone, Debug, Default)]
+pub struct Spinner {
+    pub centre: Vec3,
+    pub axis: Vec3,
+    pub mesh: MeshData,
 }
 
 impl VehicleMesh {
     pub fn triangles(&self) -> usize {
-        (self.body.indices.len() + self.lights.indices.len() + self.fx.indices.len()) / 3 + self.wheels.iter().map(|w| self.wheel_meshes[w.mesh].indices.len() / 3).sum::<usize>()
+        (self.body.indices.len() + self.lights.indices.len() + self.fx.indices.len()) / 3 + self.wheels.iter().map(|w| self.wheel_meshes[w.mesh].indices.len() / 3).sum::<usize>() + self.spinner.as_ref().map_or(0, |s| s.mesh.indices.len() / 3)
     }
 
     /// [r18-detail] The body with its wheels standing in place: for a
@@ -67,6 +80,16 @@ impl VehicleMesh {
                 p[0] += w.centre.x;
                 p[1] += w.centre.y;
                 p[2] += w.centre.z;
+            }
+        }
+        // [r23-fix] And the drum in place.
+        if let Some(sp) = &self.spinner {
+            let base = out.positions.len();
+            out.append(&sp.mesh);
+            for p in &mut out.positions[base..] {
+                p[0] += sp.centre.x;
+                p[1] += sp.centre.y;
+                p[2] += sp.centre.z;
             }
         }
         out
@@ -340,6 +363,9 @@ struct B<'a> {
     loft: Option<near::Loft>,
     /// [r18-detail] A near model's road wheels, kept apart to turn.
     wheels: Vec<near::WheelPart>,
+    /// [r23-fix] A near model's turning part: centre, axis and its mesh
+    /// (in the body's frame until `build` centres it).
+    spinner: Option<(Vec3, Vec3, MeshData)>,
 }
 
 impl B<'_> {
@@ -468,7 +494,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
         }
         h.0
     };
-    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, loft: None, wheels: Vec::new() };
+    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, loft: None, wheels: Vec::new(), spinner: None };
     // Body colour: livery first, else paint, dulled by wear.
     let livery = livery_colors(m.livery, m.paint, pal);
     let mut col = livery.map(|l| l.0).unwrap_or(paint);
@@ -519,11 +545,20 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
     }
     // [r17-cars] Every part tagged for the paint shader.
     let mut body = b.body;
-    let top = near::tag_parts(&mut body, m, pal);
+    // [r23-fix] Dirt measured against the top with the drum on.
+    let top = match &b.spinner {
+        Some((_, _, d)) => {
+            let top = body.positions.iter().chain(d.positions.iter()).map(|p| p[1]).fold(0.5f32, f32::max);
+            near::tag_parts_to(&mut body, m, pal, top);
+            top
+        }
+        None => near::tag_parts(&mut body, m, pal),
+    };
     // [r18-detail] The near wheels, each centred on its axle, tagged as the
     // body (dirt by the body's height) and shared where alike.
     let (wheels, wheel_meshes) = near::finish_wheels(b.wheels, m, pal, top);
-    VehicleMesh { body, lights: b.lights, fx: b.fx, wheels, wheel_meshes }
+    let spinner = b.spinner.map(|(centre, axis, mesh)| near::finish_spinner(mesh, centre, axis, m, pal, top));
+    VehicleMesh { body, lights: b.lights, fx: b.fx, wheels, wheel_meshes, spinner }
 }
 
 // ── cars ────────────────────────────────────────────────────────────────────
@@ -1011,6 +1046,9 @@ fn mixer(b: &mut B, col: [f32; 3]) {
     let axis = (z - a).normalize();
     let p1 = axis.cross(Vec3::Y).normalize();
     let p2 = axis.cross(p1).normalize();
+    // [r23-fix] Close up the drum, its mouth and its fins are a part of
+    // their own, turned by the renderer while the lorry is on the road.
+    let body_rest = if near { Some(std::mem::take(&mut b.body)) } else { None };
     let ring = |t: f32, r: f32| -> Vec<Vec3> {
         let c = a.lerp(z, t);
         (0..sides).map(|i| c + (p1 * (i as f32 / sides as f32 * std::f32::consts::TAU).cos() + p2 * (i as f32 / sides as f32 * std::f32::consts::TAU).sin()) * r).collect()
@@ -1053,6 +1091,12 @@ fn mixer(b: &mut B, col: [f32; 3]) {
                 }
             }
         }
+    }
+    if let Some(rest) = body_rest {
+        let drum_mesh = std::mem::replace(&mut b.body, rest);
+        b.spinner = Some((a, axis, drum_mesh));
+    }
+    if b.detail {
         // The rollers' frame at the back and the pedestal at the front.
         for s in [-1.0f32, 1.0] {
             b.body.beam(Vec3::new(rx + 0.75, 1.1, s * 0.85), Vec3::new(rx + 1.05, 2.1, s * 0.5), 0.12, c4(steel));
@@ -2496,5 +2540,26 @@ mod tests {
         }
         // A plain semi keeps a trailer of its own.
         assert!(chassis_deck(0).is_none());
+    }
+
+    /// [r23-fix] A mixer's near model keeps its drum apart to turn, round
+    /// its own hub on the drum's tilted axis; standing, it is in place, and
+    /// nothing else has one.
+    #[test]
+    fn the_mixer_drum_is_a_turning_part() {
+        let pal = Palette::default();
+        let m = VehicleModel { body: BodyType::Mixer, ..Default::default() };
+        let v = vehicle_mesh_near(&m, &pal, NearDetail(3)).unwrap();
+        let d = v.spinner.as_ref().expect("the mixer's drum turns");
+        assert!(d.mesh.indices.len() / 3 > 100, "drum and fins: {} triangles", d.mesh.indices.len() / 3);
+        assert_eq!(d.mesh.uvs.len(), d.mesh.positions.len());
+        assert!(d.axis.x < -0.9 && d.axis.y > 0.0, "along the lorry, rising to the back: {:?}", d.axis);
+        // Built round the hub: every point within the drum's reach of it.
+        assert!(d.mesh.positions.iter().all(|p| Vec3::from(*p).length() < 7.0));
+        let whole = v.body_with_wheels();
+        assert_eq!(whole.indices.len(), v.body.indices.len() + v.wheels.iter().map(|w| v.wheel_meshes[w.mesh].indices.len()).sum::<usize>() + d.mesh.indices.len());
+        assert!(vehicle_mesh(&m).spinner.is_none(), "far: the drum is in the body");
+        let car = VehicleModel { body: BodyType::Sedan, ..Default::default() };
+        assert!(vehicle_mesh_near(&car, &pal, NearDetail(3)).unwrap().spinner.is_none());
     }
 }

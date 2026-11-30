@@ -370,6 +370,55 @@ pub fn night_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
 
 // ── neon tower ───────────────────────────────────────────────────────────────
 
+/// [r23-fix] A neon board with no words: a dark board ringed with a tube
+/// of light, two or three bars across it in a second colour, a dead tube
+/// or two on a worn building.
+#[allow(clippy::too_many_arguments)]
+fn neon_panel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y: f32, w: f32, h: f32) {
+    let f = &c.frame;
+    let a = mul(pick(rng, &c.palette.sign_colors), 1.6);
+    let b = mul(pick(rng, &c.palette.sign_colors), 1.3);
+    face.bx(g, f, Matte, t, y, 0.16, Vec3::new(w + 0.2, h + 0.2, 0.12), [0.05, 0.05, 0.07]);
+    let tube = 0.07;
+    // The ring round the edge.
+    for dy in [-1.0f32, 1.0] {
+        face.bx(g, f, Glow, t, y + dy * (h * 0.5 - 0.05), 0.25, Vec3::new(w - 0.1, tube, tube), a);
+    }
+    for dx in [-1.0f32, 1.0] {
+        face.bx(g, f, Glow, t + dx * (w * 0.5 - 0.05), y, 0.25, Vec3::new(tube, h - 0.1, tube), a);
+    }
+    // Bars across, some dark where the gas has gone.
+    let bars = if h > 1.6 { 3 } else { 2 };
+    for k in 0..bars {
+        let yy = y - h * 0.5 + h * (k as f32 + 1.0) / (bars as f32 + 1.0);
+        if coin(rng, c.wear * 0.4) {
+            continue;
+        }
+        let bw = w * rng.random_range(0.45f32..0.85);
+        face.bx(g, f, Glow, t, yy, 0.25, Vec3::new(bw, tube, tube), b);
+    }
+}
+
+/// [r23-fix] A corner blade with no name (where `vertical_sign` would
+/// spell one): its dark board with two tubes of light up the edges and
+/// rungs across.
+fn neon_blade(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y0: f32, h: f32) {
+    let f = &c.frame;
+    let a = mul(pick(rng, &c.palette.sign_colors), 1.6);
+    let w = 1.1;
+    face.bx(g, f, Matte, t, y0 + h * 0.5, 0.8, Vec3::new(w + 0.2, h + 0.2, 0.3), [0.05, 0.05, 0.07]);
+    for dx in [-1.0f32, 1.0] {
+        face.bx(g, f, Glow, t + dx * w * 0.5, y0 + h * 0.5, 0.98, Vec3::new(0.07, h, 0.07), a);
+    }
+    let rungs = (h / 1.5).floor() as i32;
+    for k in 0..rungs {
+        if coin(rng, c.wear * 0.3) {
+            continue;
+        }
+        face.bx(g, f, Glow, t, y0 + 0.75 + k as f32 * 1.5, 0.98, Vec3::new(w, 0.07, 0.07), a);
+    }
+}
+
 pub fn neon_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
     let pal = c.palette;
@@ -405,11 +454,23 @@ pub fn neon_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
         let w = front.len * rng.random_range(0.45..0.85);
         let t = rng.random_range(-(front.len - w) * 0.5..=(front.len - w) * 0.5);
-        sign_board(g, c, rng, &front, t, y + bh * 0.5, w, bh);
+        // [r23-fix] Boards the sign plan has no business, to-let or ad for
+        // are plain neon (since r22-signs they were left bare and the
+        // style lost its look).
+        if c.signs.has_board() {
+            sign_board(g, c, rng, &front, t, y + bh * 0.5, w, bh);
+        } else {
+            neon_panel(g, c, rng, &front, t, y + bh * 0.5, w, bh);
+        }
         y += bh + rng.random_range(0.3..1.0);
     }
     for side in [-1.0f32, 1.0] {
-        vertical_sign(g, c, rng, &front, side * (front.len * 0.5 - 0.7), fh + 0.5, (h - fh - 1.0).max(2.0));
+        let (t, y0, bh) = (side * (front.len * 0.5 - 0.7), fh + 0.5, (h - fh - 1.0).max(2.0));
+        if c.signs.next_name().is_some() {
+            vertical_sign(g, c, rng, &front, t, y0, bh);
+        } else {
+            neon_blade(g, c, rng, &front, t, y0, bh);
+        }
     }
     for face in c.faces(&body) {
         if face.is_front || face.len < 3.0 {

@@ -38,8 +38,17 @@ use crate::sim::Sim;
 const LAYER: usize = 7;
 /// Thumbnail size in pixels (shown at 96 points, so sharp on high-DPI).
 const SIZE: u32 = 192;
-/// Frames the thumbnail cameras run before they are taken down.
-const THUMB_FRAMES: u32 = 150;
+/// Frames each batch of thumbnail cameras runs before it is taken down
+/// (more while pipelines are still being built for it).
+const THUMB_FRAMES: u32 = 12;
+/// [r23-fix] Most frames a batch waits for its pipelines.
+const THUMB_FRAMES_MAX: u32 = 150;
+/// [r23-fix] Thumbnails filmed at once. All ~100 cameras ran together for
+/// 150 frames: every one a full view (visibility over the whole city,
+/// prepass, lights, post), so the game ran at 6 fps for the first 20-30 s
+/// after a start, and longer with a city loaded meanwhile (its frames were
+/// slower, so the 150 frames took longer): the stutter after a load.
+const THUMB_BATCH: usize = 6;
 /// Frames the save camera runs before its picture is taken.
 const SHOT_FRAMES: u32 = 20;
 /// Save picture size in pixels.
@@ -56,6 +65,11 @@ pub struct Thumbs {
     temp: Vec<Entity>,
     frames: u32,
     started: bool,
+    /// [r23-fix] Placeables still to film, in order (slot, placeable), the
+    /// set being filmed now (its entities) and the pads' material.
+    queue: std::collections::VecDeque<(usize, Placeable)>,
+    batch: Vec<Entity>,
+    ground: Option<Handle<StandardMaterial>>,
 }
 
 impl Thumbs {
@@ -209,12 +223,33 @@ fn make_thumbs(
     mats: Option<Res<Materials>>,
     assets: Res<GameAssets>,
 ) {
+    let Some(mats) = mats else { return };
     if thumbs.started {
         if thumbs.temp.is_empty() {
             return;
         }
         thumbs.frames += 1;
-        if thumbs.frames >= THUMB_FRAMES {
+        let built = crate::load_card::pipelines_waiting() == 0;
+        if !thumbs.batch.is_empty() && (thumbs.frames < THUMB_FRAMES || (!built && thumbs.frames < THUMB_FRAMES_MAX)) {
+            return;
+        }
+        // The batch is filmed: take it down and film the next few.
+        for e in std::mem::take(&mut thumbs.batch) {
+            commands.entity(e).despawn();
+        }
+        thumbs.frames = 0;
+        let ground = ground_of(&mut thumbs, &mut std_mats);
+        for _ in 0..THUMB_BATCH {
+            let Some((i, p)) = thumbs.queue.pop_front() else { break };
+            let Some(geo) = building(p, &assets.rules, &assets.palette) else { continue };
+            let Some((lo, hi)) = bounds(&geo) else { continue };
+            let image = images.add(Image::new_target_texture(SIZE, SIZE, TextureFormat::Rgba8UnormSrgb, None));
+            let set = film(&mut commands, &mut meshes, &mats, &ground, i, &geo, lo, hi, image.clone());
+            thumbs.batch.extend(set);
+            let id = egui_tex.add_image(EguiTextureHandle::Strong(image));
+            thumbs.pending.insert(key(p), id);
+        }
+        if thumbs.batch.is_empty() {
             for e in std::mem::take(&mut thumbs.temp) {
                 commands.entity(e).despawn();
             }
@@ -223,69 +258,72 @@ fn make_thumbs(
         }
         return;
     }
-    let Some(mats) = mats else { return };
     thumbs.started = true;
-    let ground = std_mats.add(StandardMaterial { base_color: Color::linear_rgb(0.012, 0.014, 0.02), perceptual_roughness: 0.95, ..default() });
     let layer = RenderLayers::layer(LAYER);
     // The key light and a cool fill, on the thumbnail layer only.
     for (dir, lux) in [(Vec3::new(-0.6, -1.0, -0.4), 9_000.0), (Vec3::new(0.7, -0.4, 0.5), 2_500.0)] {
         let e = commands.spawn((DirectionalLight { illuminance: lux, shadow_maps_enabled: false, ..default() }, Transform::from_translation(ORIGIN).looking_to(dir, Vec3::Y), layer.clone())).id();
         thumbs.temp.push(e);
     }
-    let all = crate::ui::build::all_placeables();
-    for (i, p) in all.into_iter().enumerate() {
-        let k = key(p);
-        if thumbs.pending.contains_key(&k) {
+    // [r23-fix] Filmed a few at a time (`THUMB_BATCH`), from the next frame.
+    let mut seen = std::collections::HashSet::new();
+    thumbs.queue = crate::ui::build::all_placeables().into_iter().enumerate().filter(|(_, p)| seen.insert(key(*p))).collect();
+    thumbs.frames = THUMB_FRAMES;
+}
+
+/// [r23-fix] The dark ground under the thumbnail sets, made once.
+fn ground_of(thumbs: &mut Thumbs, std_mats: &mut Assets<StandardMaterial>) -> Handle<StandardMaterial> {
+    thumbs.ground.get_or_insert_with(|| std_mats.add(StandardMaterial { base_color: Color::linear_rgb(0.012, 0.014, 0.02), perceptual_roughness: 0.95, ..default() })).clone()
+}
+
+/// One thumbnail's set at slot `i`: the building `geo` (bounds `lo`..`hi`),
+/// a pad under it and an orthographic camera filming it into `image`.
+#[allow(clippy::too_many_arguments)]
+fn film(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &Materials, ground: &Handle<StandardMaterial>, i: usize, geo: &Geometry, lo: Vec3, hi: Vec3, image: Handle<Image>) -> Vec<Entity> {
+    let layer = RenderLayers::layer(LAYER);
+    let mut out = Vec::new();
+    let at = ORIGIN + Vec3::new((i % 8) as f32 * 2_000.0, 0.0, (i / 8) as f32 * 2_000.0);
+    for (s, data) in geo.iter() {
+        if data.positions.is_empty() {
             continue;
         }
-        let Some(geo) = building(p, &assets.rules, &assets.palette) else { continue };
-        let Some((lo, hi)) = bounds(&geo) else { continue };
-        let at = ORIGIN + Vec3::new((i % 8) as f32 * 2_000.0, 0.0, (i / 8) as f32 * 2_000.0);
-        for (s, data) in geo.iter() {
-            if data.positions.is_empty() {
-                continue;
-            }
-            let mesh = Mesh3d(meshes.add(to_mesh(data, !s.is_glow())));
-            let mat = if s.is_glow() { mats.glow() } else { mats.surface(s) };
-            let e = commands.spawn((mesh, MeshMaterial3d(mat), Transform::from_translation(at), layer.clone(), NotShadowCaster, NotShadowReceiver)).id();
-            thumbs.temp.push(e);
-        }
-        // A dark pad under it so it does not float.
-        let span = (hi - lo).max_element().max(10.0);
-        let pad = commands.spawn((Mesh3d(meshes.add(Plane3d::default().mesh().size(span * 1.25, span * 1.25))), MeshMaterial3d(ground.clone()), Transform::from_translation(at + Vec3::new((lo.x + hi.x) * 0.5, lo.y.min(0.0) - 0.05, (lo.z + hi.z) * 0.5)), layer.clone())).id();
-        thumbs.temp.push(pad);
-        // Frame the bounding box from the view direction.
-        let centre = at + (lo + hi) * 0.5;
-        let dir = view_dir();
-        let right = Vec3::Y.cross(dir).normalize();
-        let up = dir.cross(right).normalize();
-        let half = (hi - lo) * 0.5;
-        let mut ext = Vec2::ZERO;
-        for sx in [-1.0, 1.0] {
-            for sy in [-1.0, 1.0] {
-                for sz in [-1.0, 1.0] {
-                    let c = Vec3::new(half.x * sx, half.y * sy, half.z * sz);
-                    ext = ext.max(Vec2::new(c.dot(right).abs(), c.dot(up).abs()));
-                }
+        let mesh = Mesh3d(meshes.add(to_mesh(data, !s.is_glow())));
+        let mat = if s.is_glow() { mats.glow() } else { mats.surface(s) };
+        out.push(commands.spawn((mesh, MeshMaterial3d(mat), Transform::from_translation(at), layer.clone(), NotShadowCaster, NotShadowReceiver)).id());
+    }
+    // A dark pad under it so it does not float.
+    let span = (hi - lo).max_element().max(10.0);
+    out.push(commands.spawn((Mesh3d(meshes.add(Plane3d::default().mesh().size(span * 1.25, span * 1.25))), MeshMaterial3d(ground.clone()), Transform::from_translation(at + Vec3::new((lo.x + hi.x) * 0.5, lo.y.min(0.0) - 0.05, (lo.z + hi.z) * 0.5)), layer.clone())).id());
+    // Frame the bounding box from the view direction.
+    let centre = at + (lo + hi) * 0.5;
+    let dir = view_dir();
+    let right = Vec3::Y.cross(dir).normalize();
+    let up = dir.cross(right).normalize();
+    let half = (hi - lo) * 0.5;
+    let mut ext = Vec2::ZERO;
+    for sx in [-1.0, 1.0] {
+        for sy in [-1.0, 1.0] {
+            for sz in [-1.0, 1.0] {
+                let c = Vec3::new(half.x * sx, half.y * sy, half.z * sz);
+                ext = ext.max(Vec2::new(c.dot(right).abs(), c.dot(up).abs()));
             }
         }
-        let size = ext.max_element() * 2.0 * 1.08 + 2.0;
-        let image = images.add(Image::new_target_texture(SIZE, SIZE, TextureFormat::Rgba8UnormSrgb, None));
-        let distance = span * 3.0 + 50.0;
-        let cam = commands
+    }
+    let size = ext.max_element() * 2.0 * 1.08 + 2.0;
+    let distance = span * 3.0 + 50.0;
+    out.push(
+        commands
             .spawn((
                 Camera3d::default(),
                 Camera { order: -20 - i as isize, clear_color: ClearColorConfig::Custom(Color::linear_rgb(0.012, 0.014, 0.024)), ..default() },
-                RenderTarget::Image(image.clone().into()),
+                RenderTarget::Image(image.into()),
                 Projection::Orthographic(OrthographicProjection { scaling_mode: ScalingMode::Fixed { width: size, height: size }, near: 0.0, far: distance * 2.0, ..OrthographicProjection::default_3d() }),
                 Transform::from_translation(centre + dir * distance).looking_at(centre, Vec3::Y),
-                layer.clone(),
+                layer,
             ))
-            .id();
-        thumbs.temp.push(cam);
-        let id = egui_tex.add_image(EguiTextureHandle::Strong(image));
-        thumbs.pending.insert(k, id);
-    }
+            .id(),
+    );
+    out
 }
 
 /// The built-up area: every lot and road node, or the middle of the map
