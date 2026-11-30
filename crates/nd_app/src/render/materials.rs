@@ -183,12 +183,15 @@ pub(super) fn setup(
         rail_wheels(&mut m, 17.0);
         meshes.add(shared_mesh(&m, true))
     };
+    // [sc-vehicles] A 20 m commuter coach (the Japanese standard: JR E233,
+    // 19.5 m body, 20 m over the couplers, 2.95 m wide); the sim spaces
+    // coaches 19 m plus a 1.2 m coupling. It was drawn 18.4 m long.
     let coach_mesh = {
         let mut m = MeshData::default();
-        m.boxed(Vec3::new(0.0, 2.1, 0.0), Vec3::new(18.4, 2.6, 2.8), 0.0, [1.0, 1.0, 1.0, 1.0]);
-        m.boxed(Vec3::new(0.0, 2.6, 0.0), Vec3::new(17.8, 0.9, 2.86), 0.0, [0.14, 0.17, 0.2, 1.0]);
-        m.boxed(Vec3::new(0.0, 3.5, 0.0), Vec3::new(18.0, 0.3, 2.4), 0.0, [0.5, 0.5, 0.52, 1.0]);
-        rail_wheels(&mut m, 18.0);
+        m.boxed(Vec3::new(0.0, 2.1, 0.0), Vec3::new(19.5, 2.6, 2.8), 0.0, [1.0, 1.0, 1.0, 1.0]);
+        m.boxed(Vec3::new(0.0, 2.6, 0.0), Vec3::new(18.9, 0.9, 2.86), 0.0, [0.14, 0.17, 0.2, 1.0]);
+        m.boxed(Vec3::new(0.0, 3.5, 0.0), Vec3::new(19.1, 0.3, 2.4), 0.0, [0.5, 0.5, 0.52, 1.0]);
+        rail_wheels(&mut m, 19.5);
         meshes.add(shared_mesh(&m, true))
     };
     let wagon_mesh = {

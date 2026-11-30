@@ -808,6 +808,13 @@ Found in nd_procgen outside `src/buildings/` and judged too risky or too big for
 
 - [x] sc-nature: trees, plants and animals to real sizes: the palm/conifer stretch in `climate_tree` (a 10 m garden tree drawn as a 19 m spruce or palm) removed, `h` is whole height and `canopy` crown radius for every tree kind (round trees stood 0.6 x canopy over; conifer near/far 15 % apart), forests 15-30 m, street trees 7-12 m with 5-8 m crowns, park trees 8-16 m, palm fronds by size, reeds, moose, arctic fox, sheep, birds, trawler gulls 5.1 m -> 1.4 m span (docs/scale/nature.md)
 - [ ] sc-nature left: open-land grass "tufts" are flat 1.6-7 m patches; crop fields are flat strips (no crop height); styles' own lot trees could ask grown sizes (8-15 m) where they mean old trees (docs/scale/nature.md "Left")
+- [x] sc-buildings: drawn floors now match the building's floors on 10 Hong Kong / Akira styles (they drew 2-7 extra), real stair housings, lift rooms, balcony guards (1.1 m) and container gantries; 49 items checked against standards (docs/scale/buildings.md)
+- [ ] sc-buildings Left: stadium lot (1,800-3,840 m²) is too small for a real pitch (105 x 68 m); needs a bigger `ServiceKind::Stadium.min_area` (sim, Harvey's call)
+- [ ] sc-buildings Left: power plant sites are scale models of their output (40 MW wind on 800 m², 400 MW nuclear on 1,500 m²); cooling towers ~50 m vs 100-200 m real (sim balance)
+
+- [x] sc-vehicles: road vehicles drawn on their sim body (they stood half a length ahead), articulated lorry 9.6 -> 16.5 m and artic bus 13.6 -> 18.1 m (sim too), bus/hatchback axles, heavy lorry cabs 3.05 m, helicopter, fire engine, ambulance, police car, coaches, plane fuselages, pallets to real sizes (docs/scale/vehicles.md)
+- [ ] sc-vehicles left: rigid lorries, fire engines and ambulances still queue as 4.5 m cars (overlap in standing queues; needs the kerb parking reworked first)
+- [ ] sc-vehicles left: straddle carrier 6.0 m wide (real about 4.9 m) and the rail yard gantry at 11.4 m (real RMG 15-18 m over a four-high stack)
 
 ## Follow-ups noted in agent reports (not started)
 

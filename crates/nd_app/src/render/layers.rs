@@ -189,7 +189,7 @@ pub(super) fn load_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res<
     }
     let f = sim.frac();
     for (i, car) in w.traffic.cars.values().filter(|c| c.crashed()).enumerate() {
-        let (p, _) = car.pose_at(f);
+        let (p, _) = car.body_pose_at(f);
         let y = w.car_height_at(car, p) + 0.8;
         let at = Vec3::new(p.x, y, p.y);
         let pulse = (now * 0.8 + i as f32 * 0.31).fract();
@@ -368,7 +368,7 @@ pub(super) fn sync_layers(
         match w.traffic.cars.get(mk.0).filter(|_| !sim.full_rebuild) {
             Some(car) => {
                 // The interpolated pose, heading included, as the car's own.
-                let (p, heading) = car.pose_at(f);
+                let (p, heading) = car.body_pose_at(f);
                 tf.translation = Vec3::new(p.x, 0.0, p.y);
                 tf.rotation = Quat::from_rotation_y(-heading);
                 have.insert(mk.0);
@@ -381,7 +381,7 @@ pub(super) fn sync_layers(
             continue;
         }
         let k = vehicle_class(car).index();
-        let p = car.pose_at(f).0;
+        let p = car.body_pose_at(f).0;
         commands.spawn((
             Mesh3d(marker_assets.meshes[k].clone()),
             MeshMaterial3d(marker_assets.materials[k].clone()),
@@ -459,7 +459,7 @@ pub(super) fn layer_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res
             if !in_tunnel(w, lane) {
                 continue;
             }
-            let (p, heading) = car.pose_at(f);
+            let (p, heading) = car.body_pose_at(f);
             let y = w.car_height_at(car, p) + 1.0;
             let (half_l, half_w) = if car.bus.is_some() { (6.0, 1.4) } else if car.cargo.is_some() { (4.2, 1.3) } else { (2.3, 1.0) };
             let c = crate::overlay::shapes::box_corners(p, heading, half_l, half_w, y);
@@ -493,7 +493,7 @@ pub(super) fn layer_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res
                 }
                 continue;
             };
-            let (p, _) = car.pose_at(f);
+            let (p, _) = car.body_pose_at(f);
             let mut pts: Vec<Vec3> = vec![Vec3::new(p.x, w.car_height_at(car, p) + 1.2, p.y)];
             let mut left = 2500.0f32;
             for (k, lid) in car.route.iter().enumerate().skip(car.idx) {

@@ -319,8 +319,8 @@ fn roof(g: &mut Geometry, c: &Ctx, kit: Kit, r: &Roof, walls: &[Wall], i: usize)
                     tank(g, c, p, y, rad, Matte, col);
                 }
             }
-            if let Some(p) = spot(c, r, walls, &taken, 1.3, 1.1, 0.8, 21.0) {
-                taken.push((p, 1.3, 1.1));
+            if let Some(p) = spot(c, r, walls, &taken, 1.3, 2.4, 0.8, 21.0) {
+                taken.push((p, 1.3, 2.4));
                 overrun(g, c, p, y, mul(pal.concrete(c.seed as usize), 0.9));
             }
         }
@@ -455,14 +455,19 @@ fn tank(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, r: f32, s: Surface, col: [f3
 /// A stair overrun: a small concrete box with a door and a vent.
 fn overrun(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, col: [f32; 3]) {
     let f = &c.frame;
-    let (w, d, h) = (2.6f32, 2.2f32, 2.5f32);
+    // [sc-buildings] Housing for the top flight of a dog-leg stair: two
+    // 1.1 m flights and their landings, 2.6 x 4.8 m in plan (Approved
+    // Document K / IBC 1011: 0.28 m goings, 18 risers to a 3.1 m storey;
+    // it was 2.6 x 2.2 m, too short for any stair), 2.8 m high over the
+    // 2.0 m headroom.
+    let (w, d, h) = (2.6f32, 4.8f32, 2.8f32);
     f.bx(g, Concrete, p.x, y + h * 0.5, p.y, Vec3::new(w, h, d), col);
     f.bx(g, Concrete, p.x, y + h + 0.06, p.y, Vec3::new(w + 0.16, 0.12, d + 0.16), mul(col, 1.1));
     // The door on the -v side (towards the street) and a louvre over it.
     let door = [Vec2::new(p.x - 0.45, p.y - d * 0.5 - 0.012), Vec2::new(p.x + 0.45, p.y - d * 0.5 - 0.012)];
     let out = f.dir3(Vec2::new(0.0, -1.0));
     let m = g.part(Matte);
-    m.quad_facing([f.at(door[0].x, y + 0.02, door[0].y), f.at(door[1].x, y + 0.02, door[1].y), f.at(door[1].x, y + 2.0, door[1].y), f.at(door[0].x, y + 2.0, door[0].y)], out, rgba([0.3, 0.32, 0.33]));
+    m.quad_facing([f.at(door[0].x, y + 0.02, door[0].y), f.at(door[1].x, y + 0.02, door[1].y), f.at(door[1].x, y + 2.1, door[1].y), f.at(door[0].x, y + 2.1, door[0].y)], out, rgba([0.3, 0.32, 0.33]));
 }
 
 /// A plant room: a panel box with louvre bands, a door and a coping.

@@ -426,18 +426,35 @@ pub fn chassis_of(boxed: u8) -> Option<bool> {
 /// semis 11-17 m long was drawn trailer through cab. (Vans and box
 /// lorries, 6-8 m, still queue as cars: given their own lengths they took
 /// the kerb by homes and a resident's car parked 158 m off.)
+/// [sc-vehicles] Buses too: a standard city bus 12 m, an articulated one
+/// 18.1 m, as drawn.
 pub fn road_length(body: BodyType, boxed: u8) -> Option<f32> {
     match body {
         BodyType::Semi => Some(semi_length(boxed)),
+        BodyType::BubbleBus => Some(BUS_LENGTH_12),
+        BodyType::ArticulatedBus => Some(ARTIC_BUS_LENGTH),
         _ => None,
     }
 }
+
+/// [sc-vehicles] A standard (12 m class) city bus, bumper to bumper: the
+/// Solaris Urbino 12 is 12.0 m, the Mercedes Citaro 12.1 m, the MAN Lion's
+/// City 12 12.2 m.
+pub const BUS_LENGTH_12: f32 = 12.0;
+/// [sc-vehicles] An articulated city bus: the Mercedes Citaro G is
+/// 18.13 m, the MAN Lion's City 18 18.1 m, the Solaris Urbino 18 18.0 m.
+/// It was drawn 13.6 m long with four axles.
+pub const ARTIC_BUS_LENGTH: f32 = 18.1;
+/// [sc-vehicles] An articulated lorry with its own (curtain-sided) trailer:
+/// the EU limit, 16.5 m (Directive 96/53/EC, Annex I 1.1), what a standard
+/// 13.6 m trailer behind a 4x2 tractor makes. It was 9.6 m.
+pub const ARTIC_LORRY_LENGTH: f32 = 16.5;
 
 pub fn semi_length(boxed: u8) -> f32 {
     match chassis_of(boxed) {
         Some(true) => 16.8,
         Some(false) => 11.4,
-        None => 9.6,
+        None => ARTIC_LORRY_LENGTH,
     }
 }
 
