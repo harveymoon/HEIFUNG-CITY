@@ -11,6 +11,7 @@ mod overlay;
 /// [build-highlight] A Build window section's buildings and service areas on the map.
 mod build_highlight;
 mod camera;
+mod camera_bookmarks;
 /// [laptop-nav] Navigation input for touchpads, keys, the on-screen pad and remote desktops.
 mod nav;
 /// [chase-cam] The chase camera's maths: pose, smoothing, ground, cut-away.

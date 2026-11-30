@@ -131,6 +131,7 @@ pub mod land_tiles;
 #[cfg(test)]
 mod land_tiles_tests;
 mod ledger;
+mod view_extent;
 mod save;
 mod save_parallel;
 /// [saves] Compressed saves: reading either form.
