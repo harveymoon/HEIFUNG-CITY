@@ -491,8 +491,12 @@ fn game_rig(g: &mut Geometry, c: &Ctx, center: Vec2, r: f32, ax: f32, ay: f32, h
                 if nd_sim::hash::mix(seed, key ^ 0xE0) % 9 == 0 {
                     continue;
                 }
-                let p = f.at2(at(a, k), y + 0.55);
-                rig.stands.part(Matte).boxed(p, Vec3::new(0.55, 1.1, 0.55), a, rgba(shirt(seed, key)));
+                // [sc-people] A seated fan: the head's top 1.30 m over the
+                // tread (a 0.43 m seat, Green Guide / EN 13200-1, plus a
+                // sitting height of 0.88 m pooled, Bodyspace), 0.48 m a
+                // place (seat width 0.46-0.50). It was 1.1 m tall, 0.55 wide.
+                let p = f.at2(at(a, k), y + 0.65);
+                rig.stands.part(Matte).boxed(p, Vec3::new(0.48, 1.3, 0.55), a, rgba(shirt(seed, key)));
             }
         }
     }
@@ -528,7 +532,9 @@ fn game_rig(g: &mut Geometry, c: &Ctx, center: Vec2, r: f32, ax: f32, ay: f32, h
         let v = (nd_sim::hash::mix(seed, 0xA200 + k) % 1000) as f32 / 1000.0;
         let p = gate + front.tangent * u * r * 0.9 + (front.mid() - center).normalize_or_zero() * v * 6.0;
         if c.inside_local(p) {
-            rig.outside.part(Matte).boxed(f.at2(p, 0.85), Vec3::new(0.55, 1.7, 0.55), 0.0, rgba(shirt(seed, 0xA300 + k)));
+            // [sc-people] A standing fan 1.65 m (pooled mean 1.654, NCD-RisC),
+            // 0.46 m across (was 1.70 by 0.55).
+            rig.outside.part(Matte).boxed(f.at2(p, 0.825), Vec3::new(0.46, 1.65, 0.3), 0.0, rgba(shirt(seed, 0xA300 + k)));
         }
     }
     // Car bays on the plaza clear of the bowl, nearest the gates first.

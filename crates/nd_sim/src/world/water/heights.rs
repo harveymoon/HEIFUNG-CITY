@@ -174,7 +174,9 @@ impl World {
     /// two ways cross grade-separated and the upper is not clear of the
     /// lower by `UNDERPASS_CLEARANCE` (the highway at grade with a street,
     /// say), the upper way's vertex over the crossing is lifted until it is,
-    /// and its approaches ramp up to it.
+    /// and its approaches ramp up to it. [sc-street] A crossing of two ways
+    /// from an older save keeps the 4.5 m it was built to
+    /// (`landscape::crossing_clearance`): loading reshapes nothing.
     pub(in crate::world) fn rebuild_ground(&mut self) {
         let land = &self.landscape;
         let flat = land.is_flat();
@@ -217,16 +219,17 @@ impl World {
         } else {
             roads.nodes.iter().enumerate().map(|(k, nd)| node_earthwork_band(roads, k, land.height(nd.pos.clamp(Vec2::splat(-edge), Vec2::splat(edge))).max(floor))).collect()
         };
+        let clearances: Vec<f32> = crossings.iter().map(|c| crate::landscape::crossing_clearance(roads, c)).collect();
         for _ in 0..6 {
             ease_heights(&mut z, &fixed, &least, &segs, &band);
             let mut lifted = false;
-            for c in &crossings {
+            for (c, &clearance) in crossings.iter().zip(&clearances) {
                 let (zu, zl) = (seg_z(&z, c.upper), seg_z(&z, c.lower));
                 // Clear, either way up: the other way may pass over where the
                 // land carries it (a street on a hill over the highway in its
                 // valley), but not on a long fill that merely spans the gap.
                 let on_land = zl <= land.height(c.at).max(floor) + 1.0;
-                if zu - zl >= UNDERPASS_CLEARANCE - 0.01 || (on_land && zl - zu >= UNDERPASS_CLEARANCE - 0.01) {
+                if zu - zl >= clearance - 0.01 || (on_land && zl - zu >= clearance - 0.01) {
                     continue;
                 }
                 let s = roads.segment(c.upper.0);
@@ -234,7 +237,7 @@ impl World {
                 // Only a way at grade is lifted: one the player set at a
                 // level keeps it (the tool warns about it).
                 if let Some(k) = vertex.filter(|&k| !fixed[k]) {
-                    z[k] = zl + UNDERPASS_CLEARANCE + 0.01;
+                    z[k] = zl + clearance + 0.01;
                     fixed[k] = true;
                     lifted = true;
                 }
@@ -438,9 +441,9 @@ impl World {
                 if rail_crossing_refusal(kind, s.kind, highway, mine, s.is_highway(), theirs).is_some() {
                     continue;
                 } else if !crate::roads::grade_separated(highway, mine, s.is_highway(), theirs) && gap >= 1.0 {
-                    out.push(format!("meets a road {gap:.0} m below or above it at grade: raise or lower it {:.0} m more to pass over or under", crate::roads::GRADE_SEPARATION - gap));
+                    out.push(format!("meets a road {gap:.0} m below or above it at grade: raise or lower it {:.1} m more to pass over or under ({UNDERPASS_CLEARANCE:.2} m: the deck and {:.0} m of headroom)", UNDERPASS_CLEARANCE - gap, crate::landscape::HEADROOM));
                 } else if crate::roads::grade_separated(highway, mine, s.is_highway(), theirs) && gap > 0.0 && gap < UNDERPASS_CLEARANCE && (mine != 0.0 && theirs != 0.0) {
-                    out.push(format!("only {gap:.1} m clear of the road it crosses (needs {UNDERPASS_CLEARANCE} m)"));
+                    out.push(format!("only {gap:.1} m clear of the road it crosses (needs {UNDERPASS_CLEARANCE:.2} m: the deck and {:.0} m of headroom)", crate::landscape::HEADROOM));
                 }
             }
         }
@@ -556,7 +559,7 @@ impl World {
                                 node.pos.y,
                                 if gap >= 0.0 { "over" } else { "under" },
                                 crate::roads::SNAP_RADIUS,
-                                crate::roads::GRADE_SEPARATION - gap.abs(),
+                                UNDERPASS_CLEARANCE - gap.abs(),
                                 if gap >= 0.0 { "up" } else { "down" },
                             ));
                         }
@@ -584,13 +587,14 @@ impl World {
                     // They would meet: only at about the same level.
                     if gap.abs() >= CROSSING_LEVEL_SLACK && (mine != 0.0 || theirs != 0.0) {
                         return Some(format!(
-                            "it crosses {name} {:.1} m {way} it at ({:.0}, {:.0}): too close to pass {pass} it, too far off to meet it at a junction. {} it {:.1} m more there (ways need {:.1} m between them to pass), or bring it to {name}'s level to join it",
+                            "it crosses {name} {:.1} m {way} it at ({:.0}, {:.0}): too close to pass {pass} it, too far off to meet it at a junction. {} it {:.1} m more there (ways need {:.2} m between them to pass: the deck and {:.0} m of headroom), or bring it to {name}'s level to join it",
                             gap.abs(),
                             at.x,
                             at.y,
                             if raise { "Raise" } else { "Lower" },
-                            crate::roads::GRADE_SEPARATION - gap.abs(),
-                            crate::roads::GRADE_SEPARATION,
+                            UNDERPASS_CLEARANCE - gap.abs(),
+                            UNDERPASS_CLEARANCE,
+                            crate::landscape::HEADROOM,
                         ));
                     }
                     continue;
@@ -609,12 +613,13 @@ impl World {
                 if upper_fixed && clear < UNDERPASS_CLEARANCE - 0.01 {
                     let gap = clear.max(0.0);
                     return Some(format!(
-                        "it passes only {:.1} m {way} {name} at ({:.0}, {:.0}), which it cannot meet: {} it {:.1} m more there to clear it ({UNDERPASS_CLEARANCE:.1} m of headroom)",
+                        "it passes only {:.1} m {way} {name} at ({:.0}, {:.0}), which it cannot meet: {} it {:.1} m more there to clear it ({UNDERPASS_CLEARANCE:.2} m: the deck and {:.0} m of headroom)",
                         gap.abs(),
                         at.x,
                         at.y,
                         if raise { "raise" } else { "lower" },
                         UNDERPASS_CLEARANCE - gap.abs(),
+                        crate::landscape::HEADROOM,
                     ));
                 }
             }

@@ -330,7 +330,11 @@ pub(super) fn beast_mesh(b: Beast) -> MeshData {
     let mut m = MeshData::default();
     match b {
         Beast::Deer | Beast::Elk => {
-            let (s, coat) = if b == Beast::Elk { (1.35, [0.22, 0.15, 0.09]) } else { (1.0, [0.42, 0.27, 0.14]) };
+            // [sc-nature] Deer: roe/white-tailed size, back 1.1 m (shoulder
+            // 0.8-1.1 m). The taiga's elk is the moose (Alces alces):
+            // shoulder 1.7-2.1 m (Smithsonian / ADF&G species profiles); it
+            // was drawn at 1.35 x a deer (1.5 m, a wapiti's height).
+            let (s, coat) = if b == Beast::Elk { (1.65, [0.22, 0.15, 0.09]) } else { (1.0, [0.42, 0.27, 0.14]) };
             quadruped(&mut m, 1.4 * s, 1.1 * s, 0.55 * s, coat, [0.3, 0.2, 0.12], 0.55 * s);
             // Antlers.
             let top = Vec3::new(1.0 * s, 1.55 * s, 0.0);
@@ -345,7 +349,13 @@ pub(super) fn beast_mesh(b: Beast) -> MeshData {
             m.boxed(Vec3::new(-0.1, 2.0, 0.0), Vec3::new(0.7, 0.4, 0.5), 0.0, c4([0.6, 0.46, 0.28]));
         }
         Beast::Sheep => {
-            quadruped(&mut m, 0.9, 0.75, 0.5, [0.72, 0.7, 0.64], [0.12, 0.11, 0.1], 0.12);
+            // [sc-nature] Icelandic sheep: withers 0.68 m (ewes) to 0.78 m
+            // (rams) (NordGen, Icelandic sheep breeds); body, point of
+            // shoulder to pin bone, 0.85-1.1 x the withers in sheep body
+            // measurements (Washera ewes 57.7 cm at 69 cm withers, Taye et
+            // al. 2010, LRRD 22(9)): back 0.72 m, body 0.8 m (the 1.15 m
+            // body before cited a breed standard that gives no length).
+            quadruped(&mut m, 0.8, 0.72, 0.48, [0.72, 0.7, 0.64], [0.12, 0.11, 0.1], 0.12);
         }
         Beast::Fox | Beast::ArcticFox | Beast::Coyote => {
             let (coat, legs) = match b {
@@ -353,7 +363,14 @@ pub(super) fn beast_mesh(b: Beast) -> MeshData {
                 Beast::ArcticFox => ([0.78, 0.78, 0.76], [0.6, 0.6, 0.58]),
                 _ => ([0.45, 0.38, 0.28], [0.35, 0.3, 0.22]),
             };
-            let s = if b == Beast::Coyote { 1.3 } else { 1.0 };
+            // [sc-nature] Red fox shoulder 0.35-0.5 m, body 0.45-0.9 m;
+            // coyote shoulder 0.58-0.66 m; arctic fox shoulder 0.25-0.3 m,
+            // body 0.46-0.68 m (it was drawn the red fox's size).
+            let s = match b {
+                Beast::Coyote => 1.3,
+                Beast::ArcticFox => 0.72,
+                _ => 1.0,
+            };
             quadruped(&mut m, 0.7 * s, 0.42 * s, 0.24 * s, coat, legs, 0.12 * s);
             // The brush.
             m.beam(Vec3::new(-0.33 * s, 0.33 * s, 0.0), Vec3::new(-0.75 * s, 0.22 * s, 0.0), 0.11 * s, c4(coat));
@@ -392,8 +409,11 @@ pub(super) fn beast_mesh(b: Beast) -> MeshData {
             m.boxed(Vec3::new(0.2, 0.24, 0.0), Vec3::new(0.12, 0.14, 0.11), 0.0, c4([0.06, 0.28, 0.12]));
             m.boxed(Vec3::new(0.3, 0.22, 0.0), Vec3::new(0.09, 0.03, 0.06), 0.0, c4([0.8, 0.6, 0.1]));
         }
-        Beast::Songbird => bird(&mut m, 0.45, [0.3, 0.22, 0.15], [0.25, 0.2, 0.15]),
-        Beast::Parrot => bird(&mut m, 0.8, [0.75, 0.08, 0.05], [0.1, 0.35, 0.75]),
+        // [sc-nature] Wingspans: a starling or blackbird 0.34-0.42 m (was
+        // 0.45), a scarlet macaw ~1 m (was 0.8), a raven 1.0-1.5 m, a
+        // herring gull 1.25-1.55 m (RSPB / Cornell All About Birds).
+        Beast::Songbird => bird(&mut m, 0.38, [0.3, 0.22, 0.15], [0.25, 0.2, 0.15]),
+        Beast::Parrot => bird(&mut m, 1.0, [0.75, 0.08, 0.05], [0.1, 0.35, 0.75]),
         Beast::Raven => bird(&mut m, 1.0, [0.04, 0.04, 0.05], [0.05, 0.05, 0.06]),
         Beast::Gull => bird(&mut m, 1.3, [0.9, 0.9, 0.88], [0.6, 0.62, 0.66]),
     }

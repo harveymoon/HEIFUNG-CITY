@@ -183,6 +183,27 @@ impl BoatKind {
         }
     }
 
+    /// [sc-cross] Air draft: how high it stands over the waterline (m), as
+    /// drawn (`nd_procgen` scale probe `private ...` rows): a runabout's
+    /// windscreen 1.3 m, a jet ski's rider 2.0 m, a 30 ft sailing yacht's
+    /// mast 11.2 m (real: 12-14 m), a motor yacht's flybridge 7.8 m, a
+    /// centre-console boat 2.7 m, the police launch's radar arch 3.9 m, the
+    /// fireboat's monitor tower 9.6 m, the water ambulance 3.0 m, the works
+    /// barge's wheelhouse 7.6 m.
+    pub fn air_draft(self) -> f32 {
+        match self {
+            BoatKind::Runabout => 1.3,
+            BoatKind::JetSki => 2.0,
+            BoatKind::Sailboat => 11.2,
+            BoatKind::Yacht => 7.8,
+            BoatKind::FishingBoat => 2.7,
+            BoatKind::PoliceBoat => 3.9,
+            BoatKind::Fireboat => 9.6,
+            BoatKind::WaterAmbulance => 3.0,
+            BoatKind::WorksBarge => 7.6,
+        }
+    }
+
     /// How far out a trip goes, metres (shortest, longest).
     pub fn range(self) -> (f32, f32) {
         match self {

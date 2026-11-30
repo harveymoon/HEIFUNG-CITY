@@ -414,7 +414,7 @@ impl RoadNetwork {
             return existing;
         }
         self.index.take();
-        self.segments.push(Segment { a, b, lanes_fwd, lanes_bwd, alive: true, kind, bridge: false, viaduct: false, tunnel: false, ring: self.laying_ring, ramp: false, car_only: self.laying_use });
+        self.segments.push(Segment { a, b, lanes_fwd, lanes_bwd, alive: true, kind, bridge: false, viaduct: false, tunnel: false, ring: self.laying_ring, ramp: false, car_only: self.laying_use, full_headroom: !self.laying_legacy });
         let id = SegmentId((self.segments.len() - 1) as u32);
         self.nodes[a.0 as usize].segments.push(id);
         self.nodes[b.0 as usize].segments.push(id);
@@ -442,6 +442,7 @@ impl RoadNetwork {
             // car-only: they fronted nothing and every lot, zone and site
             // along them went (Harvey's Zenith Esplanade, flag day 7).
             self.segments[id.0 as usize].car_only = s.car_only;
+            self.segments[id.0 as usize].full_headroom = s.full_headroom;
         }
     }
 
@@ -606,7 +607,7 @@ impl RoadNetwork {
                 }
                 let id = self.link(a, b, sg.lanes_fwd, sg.lanes_bwd, sg.kind);
                 let seg = &mut self.segments[id.0 as usize];
-                (seg.bridge, seg.viaduct, seg.tunnel, seg.ring, seg.ramp, seg.car_only) = (sg.bridge, sg.viaduct, sg.tunnel, sg.ring, sg.ramp, sg.car_only);
+                (seg.bridge, seg.viaduct, seg.tunnel, seg.ring, seg.ramp, seg.car_only, seg.full_headroom) = (sg.bridge, sg.viaduct, sg.tunnel, sg.ring, sg.ramp, sg.car_only, sg.full_headroom);
                 for o in out.iter_mut().filter(|o| **o == s) {
                     *o = id;
                 }

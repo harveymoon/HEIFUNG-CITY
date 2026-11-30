@@ -224,7 +224,14 @@ impl RailLink {
     /// The track beside a lot, if any comes within reach and runs along the
     /// lot's street frontage (track on one side, road on the other), with a
     /// platform of `length` centred on the lot.
-    pub fn beside(roads: &RoadNetwork, polygon: &[Vec2], center: Vec2, front: [Vec2; 2], kind: RailFacility, length: f32) -> Option<RailLink> {
+    /// [sc-street] A station's platform (105 m, longer than its 64 m lot)
+    /// runs on past the lot only over clear ground beside the track: not
+    /// into `others` (the lots round it), not over a way crossing or
+    /// joining the track at grade (a level crossing, a path), and no
+    /// further than the station's own track stub (`STUB_LEAD` past the
+    /// lot). Where it cannot run the full length it is as long as there is
+    /// room for, on its own lot at least.
+    pub fn beside(roads: &RoadNetwork, polygon: &[Vec2], center: Vec2, front: [Vec2; 2], kind: RailFacility, length: f32, others: &[&[Vec2]]) -> Option<RailLink> {
         let front_dir = (front[1] - front[0]).normalize_or_zero();
         let n = polygon.len();
         let mut samples: Vec<Vec2> = polygon.to_vec();
@@ -256,10 +263,12 @@ impl RailLink {
         // short piece of it.
         let (lo, hi) = straight_run(roads, segment);
         let t = (center - a).dot(d);
-        let half = (length * 0.5).min((hi - lo) * 0.45);
+        let off = right * side * (RAIL_HALF_WIDTH + 1.4);
+        let station = kind == RailFacility::Station;
+        let (lo, hi) = if station { station_room(roads, polygon, others, a, d, off, (lo, hi)) } else { (lo, hi) };
+        let half = (length * 0.5).min((hi - lo) * if station { 0.5 } else { 0.45 });
         let mid_t = t.clamp(lo + half, hi - half);
         let mid = a + d * mid_t;
-        let off = right * side * (RAIL_HALF_WIDTH + 1.4);
         // The piece of track beside the platform's middle, which is what
         // trains route to and turn at (`plan_train_route`).
         let segment = roads.nearest_rail(mid).filter(|(_, _, q)| q.distance(mid) < 1.0).map_or(segment, |(sid, _, _)| sid);
@@ -270,10 +279,62 @@ impl RailLink {
         (self.platform[0] + self.platform[1]) * 0.5
     }
 
+    /// [sc-street] The length a train calling here stands along: a
+    /// station's platform as laid (`beside` keeps it to the room there
+    /// is), the other facilities' as before (their full length).
+    pub fn stand_length(&self) -> f32 {
+        match self.kind {
+            RailFacility::Station => self.platform[0].distance(self.platform[1]),
+            k => k.platform_length(),
+        }
+    }
+
     /// Unit direction along the platform.
     pub fn along(&self) -> Vec2 {
         (self.platform[1] - self.platform[0]).normalize_or_zero()
     }
+}
+
+/// [sc-street] The stretch along the track (metres from `a` along `d`,
+/// within the straight `run`) a station's platform may take: its own lot's
+/// length, and on from each end of it while the platform's strip (`off`
+/// from the track) is clear of the lots round it and of ways crossing or
+/// joining the track at grade, up to the station's track stub
+/// (`STUB_LEAD`).
+fn station_room(roads: &RoadNetwork, polygon: &[Vec2], others: &[&[Vec2]], a: Vec2, d: Vec2, off: Vec2, run: (f32, f32)) -> (f32, f32) {
+    let (plo, phi) = polygon.iter().map(|p| (*p - a).dot(d)).fold((f32::INFINITY, f32::NEG_INFINITY), |(l, h), t| (l.min(t), h.max(t)));
+    if !plo.is_finite() {
+        return run;
+    }
+    let (plo, phi) = (plo.max(run.0), phi.min(run.1));
+    // The platform's half width about its line (it is drawn 1.65 m to
+    // about 4 m from the track's centre), with a little margin.
+    let reach = 2.4;
+    let blocked = |s: f32| -> bool {
+        let p = a + d * s + off;
+        if others.iter().any(|o| o.len() >= 3 && crate::geom::point_in_polygon(p, o)) {
+            return true;
+        }
+        let pad = Vec2::splat(reach + 12.0);
+        roads.segments_in_box(p - pad, p + pad).any(|sid| {
+            let s = roads.segment(sid);
+            if !s.alive || s.is_rail() || s.bridge || s.tunnel {
+                return false;
+            }
+            let (p0, p1) = roads.segment_points(sid);
+            project_on_segment(p, p0, p1).1.distance(p) <= s.half_width() + reach
+        })
+    };
+    const STEP: f32 = 1.0;
+    let mut lo = plo;
+    while lo - STEP >= (plo - STUB_LEAD).max(run.0) && !blocked(lo - STEP) {
+        lo -= STEP;
+    }
+    let mut hi = phi;
+    while hi + STEP <= (phi + STUB_LEAD).min(run.1) && !blocked(hi + STEP) {
+        hi += STEP;
+    }
+    (lo, hi.max(lo))
 }
 
 /// How far the track runs straight on either side of `segment`'s start,

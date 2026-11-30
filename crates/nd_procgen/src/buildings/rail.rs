@@ -57,6 +57,9 @@ pub fn station(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     lamp_post(g, f, gate.at(gate.len * 0.42, -1.6), 5.0, pal.lamp);
 }
 
+/// [sc-street] The platform edge's offset from the track's centre line.
+pub const PLATFORM_EDGE: f32 = 1.65;
+
 /// The platform along the track, with a canopy on posts, benches, lamps, a
 /// yellow line and name boards, and a ramped path to it from `from` (a
 /// lot-local point: the hall's middle). Shared by the railway station and
@@ -71,9 +74,16 @@ pub fn platform(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, from: Vec2) {
     let out = Vec2::new(-along.y, along.x) * link.side;
     let length = pa.distance(pb);
     let concrete = mul(pal.concrete(0), 1.2);
-    let edge_a = pa - out * 1.3;
-    let edge_b = pb - out * 1.3;
-    g.part(Concrete).path_box(&[edge_a + out * 2.0, edge_b + out * 2.0], 0.0, 4.0, 0.0, 0.95, rgba(concrete));
+    // [sc-street] The platform's edge 1.65 m off the track's centre line
+    // (EN 15273-3 / TSI PRM: about 1.65 m for 550-760 mm platforms on
+    // standard gauge), its top 0.95 m over the ground, 0.57 m over the rail
+    // (TSI's 550 mm). The edge stood 2.5 m off the centre line: a metre's
+    // gap to the side of a 2.86 m coach. Its back stays where it was.
+    let edge_in = nd_sim::roads::RAIL_HALF_WIDTH + 1.4 - PLATFORM_EDGE;
+    let edge_a = pa - out * edge_in;
+    let edge_b = pb - out * edge_in;
+    let width = edge_in + 2.7;
+    g.part(Concrete).path_box(&[edge_a + out * width * 0.5, edge_b + out * width * 0.5], 0.0, width, 0.0, 0.95, rgba(concrete));
     g.part(Glow).path_strip(&[edge_a + out * 0.5, edge_b + out * 0.5], 0.0, 0.15, 0.96, rgba(pal.platform_line));
     let posts = ((length / 7.0).floor() as i32).max(2);
     for k in 0..=posts {
@@ -108,8 +118,14 @@ pub fn platform(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, from: Vec2) {
 
 /// [r4] (K33) Height of the yard crane's runway beams. [r15-freight] Over
 /// the stacks beside it (four high at most, `MAX_STACK_TIERS`): at 8.4 m
-/// the beam ran through the yard's stacks.
-pub const YARD_RUNWAY_Y: f32 = 11.4;
+/// the beam ran through the yard's stacks. [sc-cross] The bridge rides
+/// 0.65 m over these beams, so at 16.85 m its girder is at 17.5 m, the
+/// container yard's gantry height (`industrial.rs`): a rail-mounted gantry
+/// stacking one over four lifts 15.2-15.3 m under the spreader and one
+/// over five about 18.2 m (Liebherr RTG/RMG data sheet lift heights,
+/// SANY RMG 15.3 / 18.2 m), with the trolley and girder above that. At
+/// 11.4 m it was 6 m lower than the other yard crane in the same city.
+pub const YARD_RUNWAY_Y: f32 = 16.85;
 
 /// [r4] (K33) A freight yard laid out across its track, as offsets along
 /// `out` (away from the track, on the yard's side) from the platform line:

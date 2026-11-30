@@ -139,7 +139,7 @@ fn road(ui: &mut egui::Ui, tools: &mut ToolState) {
             tools.step_elevation(false);
         }
         let text = egui::RichText::new(crate::tools::elevation_label(tools.elevation)).strong();
-        ui.label(text).on_hover_text("] raises and [ lowers the next point 2 m (or Page Up / Page Down); Shift+] / Shift+[ move the whole road drawn so far. A raised road stands on concrete pillars that dodge the roads and buildings under it: red where there is no room for one (implementing is refused), buildings a pillar would buy out outlined in orange. Roads 4.5 m or more above or below another pass over or under it without a junction; a raised road stands on a viaduct, one 5 m or more down runs in a tunnel.");
+        ui.label(text).on_hover_text("] raises and [ lowers the next point 2 m (or Page Up / Page Down); Shift+] / Shift+[ move the whole road drawn so far. A raised road stands on concrete pillars that dodge the roads and buildings under it: red where there is no room for one (implementing is refused), buildings a pillar would buy out outlined in orange. A road crossing another passes over or under it without a junction 6.5 m or more above or below it (5 m of headroom and the deck), so the steps go from +4 m straight to +6.5 m; a raised road stands on a viaduct, one 5 m or more down runs in a tunnel.");
         if ui.small_button("raise").on_hover_text("Raise: ] or Page Up").clicked() {
             tools.step_elevation(true);
         }
@@ -470,7 +470,7 @@ fn edit(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut Effe
                 ui.label(egui::RichText::new("    Level").small().strong());
                 let lv = |e: &Vec<f32>, i: usize| e.get(i).copied().unwrap_or(0.0);
                 if ui.small_button("lower").on_hover_text("Every point 2 m lower").clicked() {
-                    elevation = (0..points.len()).map(|i| lv(&elevation, i) - crate::tools::ELEVATION_STEP).collect();
+                    elevation = (0..points.len()).map(|i| crate::tools::shift_level(lv(&elevation, i), -crate::tools::ELEVATION_STEP)).collect();
                     changed = true;
                 }
                 let lo = (0..points.len()).map(|i| lv(&elevation, i)).fold(f32::INFINITY, f32::min);
@@ -478,7 +478,7 @@ fn edit(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut Effe
                 let text = if (hi - lo).abs() < 0.01 { crate::tools::elevation_label(lo) } else { format!("{} to {}", crate::tools::elevation_label(lo), crate::tools::elevation_label(hi)) };
                 ui.label(egui::RichText::new(text).strong());
                 if ui.small_button("raise").on_hover_text("Every point 2 m higher").clicked() {
-                    elevation = (0..points.len()).map(|i| lv(&elevation, i) + crate::tools::ELEVATION_STEP).collect();
+                    elevation = (0..points.len()).map(|i| crate::tools::shift_level(lv(&elevation, i), crate::tools::ELEVATION_STEP)).collect();
                     changed = true;
                 }
                 if elevation.iter().any(|l| *l != 0.0) && ui.small_button("ground").on_hover_text("Every point back at grade").clicked() {
@@ -548,12 +548,12 @@ fn edit(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut Effe
                 }
                 // [w1-roads] The ring up or down a step, as [ and ] do.
                 if ui.small_button("lower").on_hover_text("2 m lower ([)").clicked() {
-                    lv -= crate::tools::ELEVATION_STEP;
+                    lv = crate::tools::step_level(lv, -crate::tools::ELEVATION_STEP);
                     changed = true;
                 }
                 ui.label(egui::RichText::new(crate::tools::elevation_label(lv)).strong());
                 if ui.small_button("raise").on_hover_text("2 m higher (])").clicked() {
-                    lv += crate::tools::ELEVATION_STEP;
+                    lv = crate::tools::step_level(lv, crate::tools::ELEVATION_STEP);
                     changed = true;
                 }
                 if ui.button("Deselect").clicked() {

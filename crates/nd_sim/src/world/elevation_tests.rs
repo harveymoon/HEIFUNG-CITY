@@ -750,3 +750,47 @@ fn a_walker_on_an_elevated_path_over_water_stands_on_its_deck() {
     let off = Vec2::new(-d.y, d.x) * 50.0;
     assert_eq!(w.way_height_on_leg(a + off, a + off + d * 20.0, a + off + d * 10.0), None);
 }
+
+/// [sc-street] A city saved before the headroom under road decks went from
+/// 3.05 m to 5 m keeps the shape it was built to on load: the highway over
+/// its street stays 4.5 m above it (`landscape::UNDERPASS_LEGACY`). A
+/// street laid after the load gets the full 6.45 m where it passes under,
+/// and the old crossing stays as it was.
+#[test]
+fn an_old_city_keeps_its_crossings_on_load_and_new_ones_get_the_full_headroom() {
+    let mut w = World::new(WorldConfig::default());
+    let hy = crate::landscape::HIGHWAY_Y;
+    w.add_road(&[Vec2::new(-200.0, hy - 200.0), Vec2::new(-200.0, hy + 200.0)], 1, 1);
+    // Saved before the scale pass: no `legacy_ways` in the file, and no
+    // `full_headroom` on its pieces.
+    w.legacy_ways = None;
+    for s in w.roads.segments.iter_mut() {
+        s.full_headroom = false;
+    }
+    let text = ron::to_string(&w).expect("save");
+    let mut w = World::from_ron(&text).expect("load");
+    assert!(w.legacy_ways.as_ref().is_some_and(|l| !l.is_empty()), "the save's ways are its old ones");
+    let gaps = |w: &World, x: f32| -> Vec<f32> {
+        w.roads
+            .grade_crossings()
+            .into_iter()
+            .filter(|c| (c.at.x - x).abs() < 1.0)
+            .map(|c| w.road_height(c.upper.0, c.upper.1) - w.road_height(c.lower.0, c.lower.1))
+            .collect()
+    };
+    let old = gaps(&w, -200.0);
+    assert_eq!(old.len(), 2, "both carriageways");
+    for g in &old {
+        assert!((g - crate::landscape::UNDERPASS_LEGACY).abs() < 0.1, "kept at the old clearance: {g}");
+    }
+    // A street laid now passes under with today's headroom.
+    w.add_road(&[Vec2::new(-700.0, hy - 200.0), Vec2::new(-700.0, hy + 200.0)], 1, 1);
+    let new = gaps(&w, -700.0);
+    assert_eq!(new.len(), 2);
+    for g in &new {
+        assert!(*g >= crate::landscape::UNDERPASS_CLEARANCE - 0.05, "lifted clear: {g}");
+    }
+    for (a, b) in gaps(&w, -200.0).iter().zip(&old) {
+        assert!((a - b).abs() < 0.01, "the old crossing is as it was: {a} vs {b}");
+    }
+}
