@@ -21,7 +21,7 @@
 
 use super::*;
 use crate::boats::{Boat, BoatId, BoatKind, Landing, Leg, Mooring, Trip};
-use crate::traffic::Cargo;
+use crate::traffic::{CarId, Cargo};
 use serde::{Deserialize, Serialize};
 
 /// Minutes a barge loads at a quay after its first load comes (others for
@@ -117,7 +117,45 @@ pub struct BargeStats {
     pub runs_total: u32,
     pub loads_total: u32,
     pub hire_total: f32,
+    /// [r23-islands] Crew rides on the works boats (out or back).
+    #[serde(default)]
+    pub crew_rides_today: u32,
+    #[serde(default)]
+    pub crew_rides_yesterday: u32,
+    #[serde(default)]
+    pub crew_rides_total: u32,
 }
+
+/// [r23-islands] A lorry on its way to the quay with a load for a works
+/// barge (`PrivateBoats::barge_feeders`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BargeFeeder {
+    pub car: CarId,
+    pub quay: BuildingId,
+    pub site: BuildingId,
+    pub since: u64,
+}
+
+/// [r23-islands] A site crew member's ride on the works boat: out from
+/// the quay to the site (`out`), or back from the site to the quay and on
+/// to `target`. `until` 0: still on the way to the quay.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CrewRide {
+    pub citizen: crate::citizens::CitizenId,
+    pub site: BuildingId,
+    pub quay: BuildingId,
+    pub out: bool,
+    pub until: u64,
+    pub target: BuildingId,
+    pub purpose: crate::citizens::Purpose,
+}
+
+/// [r23-islands] Minutes to get aboard and ashore again on a crew ride.
+pub const CREW_BOARD_MINUTES: u64 = 6;
+
+/// [r23-islands] A barge loading for a site waits this long past its time
+/// for a lorry still on the road to it (minutes).
+pub const FEEDER_WAIT: u64 = 120;
 
 /// Where a barge for a site would load and land, and the way.
 #[derive(Clone, Debug)]
@@ -316,6 +354,183 @@ impl World {
         true
     }
 
+    /// [r23-islands] The lorry leg of a barge load: a route from `origin`
+    /// to the quay the site's barge loads at (the one loading for it now,
+    /// or the one a new barge would take). None when no barge from a quay
+    /// serves the site or no road reaches that quay.
+    pub(in crate::world) fn barge_feeder_route(&self, origin: super::market::TruckOrigin, site: BuildingId) -> Option<((Vec<crate::traffic::LaneId>, f32, f32), BuildingId)> {
+        self.buildings.get(site)?.construction.as_ref()?;
+        let loading = self.boats.boats.values().find_map(|b| b.barge.as_ref().filter(|r| r.site == site && r.phase == BargePhase::Loading)).map(|r| r.from);
+        let quay = match loading {
+            Some(from) => from?,
+            None => match self.boats.barge_feeders.iter().find(|f| f.site == site) {
+                Some(f) => f.quay,
+                None => {
+                    if self.boats.boats.values().filter(|b| b.mooring == Mooring::Works).count() >= MAX_BARGES {
+                        return None;
+                    }
+                    self.barge_plan(site)?.from?
+                }
+            },
+        };
+        let (from_seg, from_pt) = match origin {
+            super::market::TruckOrigin::Building(b) => self.truck_stop(b)?,
+            super::market::TruckOrigin::CityEdge => {
+                let entry = self.entry_node_const()?;
+                let node = self.roads.node(entry);
+                let seg = *node.segments.iter().find(|&&s| self.roads.segment(s).alive)?;
+                (seg, node.pos)
+            }
+        };
+        let (qs, qp) = self.truck_stop(quay)?;
+        let r = self.traffic.net.find_route(from_seg, from_pt, qs, qp)?;
+        Some((r, quay))
+    }
+
+    /// [r23-islands] Lorry `car` set off for `quay` with a load for `site`.
+    pub(in crate::world) fn barge_feeder_out(&mut self, car: CarId, quay: BuildingId, site: BuildingId) {
+        let since = self.clock.tick;
+        self.boats.barge_feeders.push(BargeFeeder { car, quay, site, since });
+        self.barge_accepted(site);
+    }
+
+    /// [r23-islands] Lorry `car` is at the quay: if it carries a barge
+    /// load, the load goes aboard the barge loading for its site (or a new
+    /// one; with none to be had, the site waits as any unsupplied site
+    /// does). Returns the quay.
+    pub(in crate::world) fn barge_feeder_arrived(&mut self, car: CarId) -> Option<BuildingId> {
+        let k = self.boats.barge_feeders.iter().position(|f| f.car == car)?;
+        let fd = self.boats.barge_feeders.remove(k);
+        let cargo = self.traffic.cars.get(car).and_then(|c| c.cargo)?;
+        let color = self.traffic.cars.get(car).map_or(0, |c| c.color);
+        if !self.queue_barge_load(cargo) {
+            self.site_unsupplied(cargo, super::market::TruckOrigin::Building(fd.quay), color);
+        }
+        Some(fd.quay)
+    }
+
+    /// [r23-islands] The quay a site's crew sail from: the one its barge
+    /// (loading, under way or unloading) or its lorries use, else the one
+    /// a new barge would take.
+    fn crew_quay(&self, site: BuildingId) -> Option<BuildingId> {
+        if let Some(q) = self.site_barge(site).and_then(|(_, b)| b.barge.as_ref()).and_then(|r| r.from) {
+            return Some(q);
+        }
+        if let Some(f) = self.boats.barge_feeders.iter().find(|f| f.site == site) {
+            return Some(f.quay);
+        }
+        self.barge_plan(site)?.from
+    }
+
+    /// [r23-islands] Minutes on the water from `quay` to `site`'s landing.
+    fn crew_crossing(&self, quay: BuildingId, site: BuildingId) -> u64 {
+        let tps = self.config.traffic_seconds_per_tick.max(0.01);
+        let (Some(a), Some(l)) = (self.building_entrance(quay), self.barge_landing(site)) else { return 30 };
+        let metres = a.distance(l.at) * 1.3;
+        (metres / (BoatKind::WorksBarge.cruise_mps() * tps)).ceil() as u64 + CREW_BOARD_MINUTES
+    }
+
+    /// [r23-islands] `travel_with` found no way for `id` to `target`: when
+    /// `id` works at a site no road reaches and is going there (to the
+    /// quay first, then out on the works boat) or home from there (aboard
+    /// at the landing, ashore at the quay, then on), the ride is set up
+    /// and true.
+    pub(in crate::world) fn crew_boat(&mut self, id: crate::citizens::CitizenId, from: Vec2, target: BuildingId, purpose: crate::citizens::Purpose) -> bool {
+        let Some(c) = self.citizens.get(id) else { return false };
+        let Some(site) = c.work.filter(|w| self.buildings.get(*w).is_some_and(|b| b.construction.is_some())) else { return false };
+        // With a ferry to the island the crew take that (or wait for it).
+        if self.boats.crew_rides.iter().any(|r| r.citizen == id) || !self.site_off_the_roads(site) || self.island_supplied(site) {
+            return false;
+        }
+        let near_site = c.inside == Some(site) || self.building_entrance(site).is_some_and(|e| e.distance(from) < 60.0);
+        let Some(quay) = self.crew_quay(site) else { return false };
+        let tick = self.clock.tick;
+        if target == site && !near_site {
+            self.boats.crew_rides.push(CrewRide { citizen: id, site, quay, out: true, until: 0, target, purpose });
+            self.travel_with(id, Some(quay), crate::citizens::Purpose::ToStop, true, false, true);
+            let going = self.citizens.get(id).is_some_and(|c| c.activity.is_traveling() || c.to_car.is_some() || c.transit.is_some());
+            if !going {
+                self.boats.crew_rides.retain(|r| r.citizen != id);
+            }
+            return going;
+        }
+        if near_site && target != site {
+            let until = tick + self.crew_crossing(quay, site);
+            let name = self.buildings.get(quay).map(|b| b.name.clone()).unwrap_or_default();
+            self.boats.crew_rides.push(CrewRide { citizen: id, site, quay, out: false, until, target, purpose });
+            self.boats.barges.crew_rides_today += 1;
+            self.boats.barges.crew_rides_total += 1;
+            let c = &mut self.citizens[id];
+            c.inside = Some(site);
+            c.activity = crate::citizens::Activity::Idle;
+            c.next_decision_tick = until + 2;
+            c.thought = format!("On the works boat back to {name}.");
+            return true;
+        }
+        false
+    }
+
+    /// [r23-islands] `id` reached quay `b` for the works boat: aboard,
+    /// out to the site.
+    pub(in crate::world) fn crew_board(&mut self, id: crate::citizens::CitizenId, b: BuildingId) -> bool {
+        let Some(k) = self.boats.crew_rides.iter().position(|r| r.citizen == id && r.quay == b && r.out && r.until == 0) else { return false };
+        let site = self.boats.crew_rides[k].site;
+        let until = self.clock.tick + self.crew_crossing(b, site);
+        self.boats.crew_rides[k].until = until;
+        self.boats.barges.crew_rides_today += 1;
+        self.boats.barges.crew_rides_total += 1;
+        let name = self.buildings.get(site).map(|b| b.name.clone()).unwrap_or_default();
+        let c = &mut self.citizens[id];
+        c.inside = Some(b);
+        c.activity = crate::citizens::Activity::Idle;
+        c.next_decision_tick = until + 2;
+        c.thought = format!("On the works boat out to the {name} site.");
+        true
+    }
+
+    /// [r23-islands] Every tick: crew rides that are over put their
+    /// riders ashore, at the site (walking in) or at the quay (going on).
+    fn step_crew_rides(&mut self) {
+        let tick = self.clock.tick;
+        let citizens = &self.citizens;
+        // Riders gone (moved away, died) or stuck on the way to the quay
+        // for half a day are dropped.
+        self.boats.crew_rides.retain(|r| citizens.contains_key(r.citizen) && (r.until > 0 || citizens[r.citizen].activity.is_traveling() || citizens[r.citizen].to_car.is_some() || citizens[r.citizen].transit.is_some()));
+        if !self.boats.crew_rides.iter().any(|r| r.until > 0 && tick >= r.until) {
+            return;
+        }
+        let (due, keep): (Vec<CrewRide>, Vec<CrewRide>) = std::mem::take(&mut self.boats.crew_rides).into_iter().partition(|r| r.until > 0 && tick >= r.until);
+        self.boats.crew_rides = keep;
+        for r in due {
+            let (ashore, name) = if r.out { (r.site, self.buildings.get(r.quay).map(|b| b.name.clone())) } else { (r.quay, self.buildings.get(r.site).map(|b| b.name.clone())) };
+            let Some(at) = self.building_entrance(ashore).filter(|_| self.buildings.contains_key(r.target)) else {
+                if let Some(c) = self.citizens.get_mut(r.citizen) {
+                    c.inside = None;
+                    c.next_decision_tick = tick + 1;
+                }
+                continue;
+            };
+            let c = &mut self.citizens[r.citizen];
+            c.inside = None;
+            c.pos = at;
+            c.prev_pos = at;
+            c.next_decision_tick = tick + 1;
+            if r.out {
+                c.remember(tick, format!("Rode the works boat out from {} to the site.", name.unwrap_or_default()));
+                c.mode = crate::citizens::TravelMode::Walk;
+                c.activity = crate::citizens::Activity::Traveling { to: Some(r.target), purpose: r.purpose, path: vec![at], idx: 0 };
+            } else {
+                c.activity = crate::citizens::Activity::Idle;
+                self.travel_with(r.citizen, Some(r.target), r.purpose, true, false, true);
+            }
+        }
+    }
+
+    /// A lorry still on the road to the quay for `site`.
+    fn feeder_due(&self, site: BuildingId) -> bool {
+        self.boats.barge_feeders.iter().any(|f| f.site == site && self.traffic.cars.contains_key(f.car))
+    }
+
     /// The site's load went to a barge: not held for want of deliveries.
     fn barge_accepted(&mut self, site: BuildingId) {
         if let Some(c) = self.buildings.get_mut(site).and_then(|b| b.construction.as_mut()) {
@@ -328,6 +543,9 @@ impl World {
     /// [r22-islands] Every tick: the works barges load, sail, unload and
     /// go back.
     pub(in crate::world) fn step_barges(&mut self) {
+        if !self.boats.crew_rides.is_empty() {
+            self.step_crew_rides();
+        }
         let ids: Vec<BoatId> = self.boats.boats.iter().filter(|(_, b)| b.mooring == Mooring::Works).map(|(id, _)| id).collect();
         if ids.is_empty() {
             return;
@@ -335,6 +553,12 @@ impl World {
         let tick = self.clock.tick;
         let hour = self.clock.hour();
         let tps = self.config.traffic_seconds_per_tick.max(0.01);
+        // [r23-islands] A lorry gone from the road (rescued, scrapped) is
+        // no longer coming.
+        if !self.boats.barge_feeders.is_empty() {
+            let cars = &self.traffic.cars;
+            self.boats.barge_feeders.retain(|f| cars.contains_key(f.car));
+        }
         for id in ids {
             let Some(run) = self.boats.boats.get(id).and_then(|b| b.barge.clone()) else {
                 self.boats.boats.remove(id);
@@ -350,7 +574,8 @@ impl World {
                         self.boats.boats.remove(id);
                         continue;
                     }
-                    if tick >= run.until && (FIRST_SAILING..LAST_SAILING).contains(&hour) {
+                    let waiting = tick < run.until + FEEDER_WAIT && self.feeder_due(run.site);
+                    if tick >= run.until && !waiting && (FIRST_SAILING..LAST_SAILING).contains(&hour) {
                         self.barge_sails(id);
                     }
                 }
@@ -378,6 +603,11 @@ impl World {
                         let b = &mut self.boats.boats[id];
                         if let Some(t) = b.trip.as_mut() {
                             t.leg = Leg::Stay;
+                            // [r23-islands] Harvey's flag 1 of 2026-11-30: the
+                            // pose is drawn between last tick and this one;
+                            // left apart, a docked barge crept forward and
+                            // snapped back every tick of the unload.
+                            t.prev_s = t.s;
                         }
                         if let Some(r) = b.barge.as_mut() {
                             r.phase = BargePhase::Unloading;
@@ -386,6 +616,9 @@ impl World {
                     }
                 }
                 BargePhase::Unloading => {
+                    if let Some(t) = self.boats.boats[id].trip.as_mut() {
+                        t.prev_s = t.s;
+                    }
                     if tick < run.until {
                         continue;
                     }
@@ -466,6 +699,7 @@ impl World {
         st.runs_yesterday = std::mem::take(&mut st.runs_today);
         st.loads_yesterday = std::mem::take(&mut st.loads_today);
         st.hire_yesterday = std::mem::take(&mut st.hire_today);
+        st.crew_rides_yesterday = std::mem::take(&mut st.crew_rides_today);
     }
 
     /// [r22-islands] The works barge serving site `bid` now, if any.
@@ -508,6 +742,6 @@ impl World {
     pub fn barge_summary(&self) -> String {
         let st = &self.boats.barges;
         let out: Vec<String> = self.boats.boats.values().filter_map(|b| b.barge.as_ref().map(|r| format!("{} {} {}->{} ({} loads)", b.name, r.phase.key(), r.from_name, self.buildings.get(r.site).map_or("?".into(), |x| x.name.clone()), r.loads.len()))).collect();
-        format!("barges: runs today {} (yesterday {}, all {}), loads today {} (all {}), hire today {:.0} (all {:.0}); out: [{}]", st.runs_today, st.runs_yesterday, st.runs_total, st.loads_today, st.loads_total, st.hire_today, st.hire_total, out.join("; "))
+        format!("barges: runs today {} (yesterday {}, all {}), loads today {} (all {}), hire today {:.0} (all {:.0}); lorries on the road to a quay {}; crew rides today {} (yesterday {}, all {}), riding now {}; out: [{}]", st.runs_today, st.runs_yesterday, st.runs_total, st.loads_today, st.loads_total, st.hire_today, st.hire_total, self.boats.barge_feeders.len(), st.crew_rides_today, st.crew_rides_yesterday, st.crew_rides_total, self.boats.crew_rides.iter().filter(|r| r.until > 0).count(), out.join("; "))
     }
 }

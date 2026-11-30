@@ -228,7 +228,7 @@ pub fn tag_parts(mesh: &mut MeshData, model: &VehicleModel, pal: &Palette) -> f3
 }
 
 /// [`tag_parts`] with the dirt measured against `top`.
-fn tag_parts_to(mesh: &mut MeshData, model: &VehicleModel, pal: &Palette, top: f32) {
+pub(super) fn tag_parts_to(mesh: &mut MeshData, model: &VehicleModel, pal: &Palette, top: f32) {
     let fin = paint_finish(model) as f32;
     let dirt = dirt_of(model);
     mesh.uvs.resize(mesh.positions.len(), [0.0, 0.0]);
@@ -660,6 +660,18 @@ pub(super) fn finish_wheels(parts: Vec<WheelPart>, model: &VehicleModel, pal: &P
         spots.push(WheelSpot { centre: w.centre, radius: w.radius, steer: front > 0.0 && front - back > 0.5 && w.centre.x > front - 0.3, mesh: k });
     }
     (spots, meshes)
+}
+
+/// [r23-fix] A turning part (the mixer's drum) tagged as the body (dirt
+/// against the body's `top`, at its own height) and centred on `centre`.
+pub(super) fn finish_spinner(mut mesh: MeshData, centre: Vec3, axis: Vec3, model: &VehicleModel, pal: &Palette, top: f32) -> super::Spinner {
+    tag_parts_to(&mut mesh, model, pal, top);
+    for p in &mut mesh.positions {
+        p[0] -= centre.x;
+        p[1] -= centre.y;
+        p[2] -= centre.z;
+    }
+    super::Spinner { centre, axis, mesh }
 }
 
 /// How a wheel's face looks.

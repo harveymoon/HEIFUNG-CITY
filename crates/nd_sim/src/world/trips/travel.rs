@@ -244,6 +244,11 @@ impl World {
             }
             return;
         }
+        // [r23-islands] A site crew going to (or home from) a site no road
+        // reaches: by the works boat from the quay.
+        if self.crew_boat(id, walk_from, target, purpose) {
+            return;
+        }
         // Nothing gets there.
         if let Some(exit) = self.leave_building(id) {
             self.citizens[id].pos = exit;

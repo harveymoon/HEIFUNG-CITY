@@ -339,6 +339,12 @@ impl Concerns {
         d
     }
 
+    /// [r23-views] Who complained about what on the last day anyone did,
+    /// and that day (for the map's Mood layer: each home's top concern).
+    pub fn complainers(&self) -> (u64, impl Iterator<Item = (CitizenId, Concern)> + '_) {
+        (self.seen_day, self.seen.iter().filter_map(|&(c, k)| Concern::ALL.iter().find(|x| x.index() == k as usize).map(|x| (c, *x))))
+    }
+
     /// File a complaint. Returns false when this citizen already
     /// complained about this today: nothing is counted again, though a
     /// grave one (`QUOTE_AGAIN`) is still quoted.

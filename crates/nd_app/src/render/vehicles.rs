@@ -37,7 +37,24 @@ pub(super) struct NearMeshes {
     /// [r18-detail] The road wheels: their meshes (shared where alike), each
     /// one's place and triangles.
     pub(super) wheels: std::sync::Arc<Vec<(Handle<Mesh>, nd_procgen::vehicles::WheelSpot, u32)>>,
+    /// [r23-fix] A part that turns on its own axis (the mixer's drum): its
+    /// mesh, centre, axis and triangles. Left out of `rolling` like the wheels.
+    pub(super) drum: Option<Drum>,
 }
+
+/// [r23-fix] A turning part of a near model (`nd_procgen::vehicles::Spinner`).
+#[derive(Clone)]
+pub(super) struct Drum {
+    mesh: Handle<Mesh>,
+    centre: Vec3,
+    axis: Vec3,
+    tris: u32,
+}
+
+/// [r23-fix] How fast a mixer's drum turns on the road (rad/s, about 11
+/// turns a minute: a real drum mixes at up to 12-18 and agitates at 2-6;
+/// slower reads as standing still from the street camera).
+const DRUM_TURN: f32 = 1.2;
 
 // ── [r17-cars] level of detail ──────────────────────────────────────────────
 
@@ -250,7 +267,7 @@ impl VehicleRender {
                     let whole = n.body_with_wheels();
                     let wm: Vec<(Handle<Mesh>, u32)> = n.wheel_meshes.iter().map(|w| (meshes.add(shared_mesh(w, false)), tris(w))).collect();
                     let wheels = n.wheels.iter().map(|w| (wm[w.mesh].0.clone(), *w, wm[w.mesh].1)).collect();
-                    NearMeshes { body: meshes.add(shared_mesh(&whole, false)), lights: meshes.add(shared_mesh(&n.lights, false)), tris: (tris(&whole), tris(&n.lights)), rolling: meshes.add(shared_mesh(&n.body, false)), rolling_tris: tris(&n.body), wheels: std::sync::Arc::new(wheels) }
+                    NearMeshes { body: meshes.add(shared_mesh(&whole, false)), lights: meshes.add(shared_mesh(&n.lights, false)), tris: (tris(&whole), tris(&n.lights)), rolling: meshes.add(shared_mesh(&n.body, false)), rolling_tris: tris(&n.body), wheels: std::sync::Arc::new(wheels), drum: n.spinner.as_ref().map(|sp| Drum { mesh: meshes.add(shared_mesh(&sp.mesh, false)), centre: sp.centre, axis: sp.axis.normalize_or(Vec3::X), tris: tris(&sp.mesh) }) }
                 });
                 VariantMeshes { body: meshes.add(shared_mesh(&v.body, false)), lights: meshes.add(shared_mesh(&v.lights, false)), fx: (!v.fx.is_empty()).then(|| meshes.add(shared_mesh(&v.fx, false))), tris: (tris(&v.body), tris(&v.lights)), near }
             })
@@ -729,6 +746,10 @@ pub(super) struct Rolling {
     last: Option<(Vec3, f32)>,
     spin: f32,
     steer: f32,
+    /// [r23-fix] The turning drum, its entity while near and how far round.
+    drum: Option<Drum>,
+    drum_e: Option<Entity>,
+    turn: f32,
 }
 
 /// [r18-detail] The road vehicles' turning wheels.
@@ -792,7 +813,7 @@ pub(super) fn roll_wheels(
         if n.wheels.is_empty() {
             continue;
         }
-        st.rolling.insert(*id, Rolling { body: ents[0], wheels: n.wheels.clone(), spawned: Vec::new(), last: None, spin: 0.0, steer: 0.0 });
+        st.rolling.insert(*id, Rolling { body: ents[0], wheels: n.wheels.clone(), spawned: Vec::new(), last: None, spin: 0.0, steer: 0.0, drum: n.drum.clone(), drum_e: None, turn: 0.0 });
     }
     let dt = time.delta_secs().clamp(0.0, 0.1);
     let mut out = 0;
@@ -803,6 +824,7 @@ pub(super) fn roll_wheels(
             for e in r.spawned.drain(..) {
                 commands.entity(e).despawn();
             }
+            r.drum_e = None;
             r.last = None;
             continue;
         }
@@ -823,6 +845,10 @@ pub(super) fn roll_wheels(
                 let (lo, hi) = r.wheels.iter().fold((f32::MAX, f32::MIN), |(lo, hi), w| (lo.min(w.1.centre.x), hi.max(w.1.centre.x)));
                 let rad = r.wheels.first().map_or(0.35, |w| w.1.radius).max(0.1);
                 r.spin = (r.spin - ds / rad).rem_euclid(std::f32::consts::TAU);
+                // [r23-fix] The drum turns while the lorry moves.
+                if ds.abs() > 1e-3 {
+                    r.turn = (r.turn + DRUM_TURN * dt).rem_euclid(std::f32::consts::TAU);
+                }
                 // Eased, so a jerky tick does not flick the wheels.
                 if ds.abs() > 1e-3 {
                     let want = steer_angle((hi - lo).max(1.0), dyaw, ds);
@@ -839,6 +865,12 @@ pub(super) fn roll_wheels(
                 let e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(paint.clone()), Transform::from_translation(spot.centre), NotShadowCaster, near_visibility(), CarDetail(*tris), WheelTag, ChildOf(r.body))).id();
                 r.spawned.push(e);
             }
+            // [r23-fix] The drum, a child like the wheels (it goes with them).
+            if let Some(d) = &r.drum {
+                let e = commands.spawn((Mesh3d(d.mesh.clone()), MeshMaterial3d(paint.clone()), Transform::from_translation(d.centre), NotShadowCaster, near_visibility(), CarDetail(d.tris), WheelTag, ChildOf(r.body))).id();
+                r.spawned.push(e);
+                r.drum_e = Some(e);
+            }
         }
         out += r.spawned.len();
         let spin = Quat::from_rotation_z(r.spin);
@@ -846,6 +878,11 @@ pub(super) fn roll_wheels(
         for (e, (_, spot, _)) in r.spawned.iter().zip(r.wheels.iter()) {
             if let Ok(mut t) = wheels.get_mut(*e) {
                 t.rotation = if spot.steer { steer } else { spin };
+            }
+        }
+        if let (Some(e), Some(d)) = (r.drum_e, &r.drum) {
+            if let Ok(mut t) = wheels.get_mut(e) {
+                t.rotation = Quat::from_axis_angle(d.axis, r.turn);
             }
         }
     }
