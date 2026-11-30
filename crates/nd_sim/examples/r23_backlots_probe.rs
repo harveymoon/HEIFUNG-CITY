@@ -9,7 +9,7 @@ use nd_sim::LandUse;
 
 fn census(w: &nd_sim::World) {
     let lots: Vec<_> = w.lots.iter().collect();
-    let empty_back: Vec<_> = lots.iter().filter(|(_, l)| l.landlocked && l.building.is_none() && l.park.is_none() && l.land_use != LandUse::Park && !l.shore.beach).collect();
+    let empty_back: Vec<_> = lots.iter().filter(|(_id, l)| l.landlocked && l.building.is_none() && w.back_lot_use(*_id).is_none() && l.park.is_none() && l.land_use != LandUse::Park && !l.shore.beach).collect();
     let area: f32 = empty_back.iter().map(|(_, l)| l.area()).sum();
     let (mut any, mut biz, mut res, mut same, mut same_biz) = (0, 0, 0, 0, 0);
     let mut by_use = std::collections::BTreeMap::new();
@@ -40,6 +40,18 @@ fn census(w: &nd_sim::World) {
         area / 10_000.0,
         by_use
     );
+    // Why the businesses next door have not bought (first reason word).
+    let mut why = std::collections::BTreeMap::new();
+    for (id, _) in &empty_back {
+        for n in w.back_lot_neighbours(*id) {
+            if w.buildings[n.building].business.is_none() {
+                continue;
+            }
+            let k = n.why_not.as_deref().map_or("ready".to_string(), |s| s.split_whitespace().take(if s.contains("$") { 2 } else { 4 }).collect::<Vec<_>>().join(" "));
+            *why.entry(format!("{} {}", n.use_.label(), k)).or_insert(0) += 1;
+        }
+    }
+    println!("  businesses next to backland: {why:?}");
     let used_back = lots.iter().filter(|(_, l)| l.landlocked && l.building.is_some()).count();
     println!("  landlocked lots in use (a building's plot) {used_back}");
     // Unzoned backland parcels.
@@ -105,5 +117,13 @@ fn main() {
     }
     if days > 0 {
         census(&w);
+        for (lid, r) in w.estate.backlots.iter() {
+            let (Some(l), Some(b)) = (w.lots.get(*lid), w.buildings.get(r.by)) else { continue };
+            println!("  back plot at ({:.0},{:.0}) {:.0} m2: {} of {} ({})", l.center.x, l.center.y, l.area(), r.use_.label(), b.name, b.business.as_ref().map_or("homes", |z| z.kind.label()));
+        }
+    }
+    if let Ok(out) = std::env::var("ND_SAVE_OUT") {
+        w.write_ron_gz(std::fs::File::create(&out).expect("create")).expect("save");
+        println!("saved {out}");
     }
 }

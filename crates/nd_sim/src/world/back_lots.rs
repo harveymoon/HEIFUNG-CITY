@@ -18,10 +18,10 @@
 //! - **garden**: offices and civic halls; a block of homes, mostly let,
 //!   takes one as its residents' courtyard garden.
 //!
-//! The land is paid at its value ([`World::land_price`]): the business
+//! The land is paid at a quarter of its street value (`World::back_land_price`): the business
 //! puts [`LAND_DEPOSIT`](super::land_assembly::LAND_DEPOSIT) down (the bank
-//! lends the rest, out of town), a wing's build on top; a residents'
-//! garden is bought by the landlord (out of town). Car parks stay r18's
+//! lends the rest, out of town), a wing's build on top; a garden is
+//! bought by the building's landlord (out of town). Car parks stay r18's
 //! (`buy_back_lots`). No draws from the world's stream.
 
 use super::*;
@@ -29,8 +29,11 @@ use crate::estate::{grows_in_place, lots_touch, BackLot, BackUse};
 use crate::hash::hash01;
 
 /// Backland plots looked at a night, at most, and taken a night.
-pub const BACK_LOT_LOOKS: usize = 40;
-pub const BACK_LOTS_A_NIGHT: usize = 6;
+pub const BACK_LOT_LOOKS: usize = 60;
+pub const BACK_LOTS_A_NIGHT: usize = 10;
+/// Backland with no way in sells for this share of what the same ground
+/// on a street fetches (`World::land_price`): only a neighbour can use it.
+pub const BACK_LAND_SHARE: f64 = 0.25;
 /// The chance a night a given meadow is offered.
 pub const BACK_LOT_CHANCE: f32 = 0.25;
 /// A business open at least this many days may buy.
@@ -107,10 +110,16 @@ impl World {
         })
     }
 
+    /// What backland `lid` sells for: [`BACK_LAND_SHARE`] of its land at
+    /// street value.
+    pub fn back_land_price(&self, lid: LotId) -> f64 {
+        self.land_price(lid) * BACK_LAND_SHARE
+    }
+
     /// What back plot `lid` costs the building at `bid` for `use_` now
     /// (paid by a business; a residents' garden is the landlord's).
     pub fn back_lot_cost(&self, lid: LotId, use_: BackUse) -> f64 {
-        let land = self.land_price(lid) * super::land_assembly::LAND_DEPOSIT;
+        let land = self.back_land_price(lid) * super::land_assembly::LAND_DEPOSIT;
         let build = if use_ == BackUse::Extension { self.lots.get(lid).map_or(0.0, |l| l.area() as f64 * BACK_WING_COST_M2) } else { 0.0 };
         land + build
     }
@@ -119,8 +128,11 @@ impl World {
     /// tonight, in plain words; None if it would.
     fn back_lot_why_not(&self, bid: BuildingId, lid: LotId, use_: BackUse) -> Option<String> {
         let b = self.buildings.get(bid)?;
-        if !b.operating() || b.is_derelict() || b.construction.is_some() || b.demolition.is_some() {
-            return Some("it is not open".into());
+        if !b.operating() {
+            return Some("it is being built or pulled down".into());
+        }
+        if b.is_derelict() {
+            return Some("it is run down".into());
         }
         if self.estate.backlots.values().filter(|r| r.by == bid).count() >= BACK_LOTS_EACH {
             return Some(format!("it already uses {BACK_LOTS_EACH} back plots"));
@@ -137,8 +149,9 @@ impl World {
         if !z.books[z.books.len() - 3..].iter().all(|d| d.revenue >= d.spend) {
             return Some("it lost money in the last three days".into());
         }
+        // An office's or hall's garden is its landlord's to buy.
         let cost = self.back_lot_cost(lid, use_);
-        if (z.money as f64) < cost + 200.0 {
+        if use_ != BackUse::Garden && (z.money as f64) < cost + 200.0 {
             return Some(format!("it has ${:.0} and needs ${:.0}", z.money.max(0.0), cost + 200.0));
         }
         None
@@ -183,10 +196,10 @@ impl World {
             return false;
         }
         let cost = self.back_lot_cost(lid, use_);
-        if self.buildings[bid].business.is_some() {
+        if self.buildings[bid].business.is_some() && use_ != BackUse::Garden {
             // [ledger] The deposit to the seller and the wing's build, out of
             // town; the bank lends the rest of the land.
-            let land = (self.land_price(lid) * super::land_assembly::LAND_DEPOSIT) as f32;
+            let land = (self.back_land_price(lid) * super::land_assembly::LAND_DEPOSIT) as f32;
             self.transfer(Account::Business(bid), Account::Outside, land, Kind::PropertySale);
             if cost as f32 > land {
                 self.transfer(Account::Business(bid), Account::Outside, cost as f32 - land, Kind::Building);
@@ -271,7 +284,7 @@ impl World {
             return None;
         }
         let near = self.back_lot_neighbours(lid);
-        let price = self.land_price(lid);
+        let price = self.back_land_price(lid);
         Some(match near.first() {
             None => "no street or path along any edge, and no building next door that could take it in: a road or footpath to it, or a business or block built beside it, would open it".to_string(),
             Some(n) if n.why_not.is_none() => format!("{} next door would buy it for its {} (land ${:.0}): businesses and blocks beside backland take it in as they grow", n.name, n.use_.label(), price),
