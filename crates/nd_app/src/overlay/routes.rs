@@ -23,7 +23,7 @@ pub fn rage_marks(gizmos: &mut Gizmos, sim: &Sim, t: f32, cam: Option<&OrbitCame
     let f = sim.frac();
     let near = SVec2::new(cam.target.x, cam.target.z);
     for (id, car) in sim.world.traffic.cars.iter().filter(|(_, c)| c.drive.anger >= 0.5) {
-        let (p, _) = car.pose_at(f);
+        let (p, _) = car.body_pose_at(f);
         if p.distance(near) > RAGE_MARK_RANGE {
             continue;
         }

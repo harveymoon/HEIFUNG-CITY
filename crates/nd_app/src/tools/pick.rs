@@ -279,7 +279,7 @@ fn pick_any(sim: &Sim, p: SVec2, ray: Option<(Vec3, Vec3)>, depth: Depth, reach:
         .iter()
         // [r19-fix1] A lorry in a depot's bay where the bay is drawn, not
         // at the kerb where the sim holds it.
-        .map(|(id, car)| (sim.bay_pose(id).map_or_else(|| car.pose_at(f).0, |b| b.0), id, car))
+        .map(|(id, car)| (sim.bay_pose(id).map_or_else(|| car.body_pose_at(f).0, |b| b.0), id, car))
         .filter(|(at, _, car)| !under || w.car_height_at(car, *at) < crate::render::UNDERGROUND_BELOW)
         // [feat/pt-ux] From far out only buses (a car is a speck there).
         .filter(|(_, _, car)| reach.cars || car.bus.is_some())
