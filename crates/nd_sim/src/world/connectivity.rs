@@ -527,6 +527,15 @@ impl World {
         }
     }
 
+    /// [r23-fix] (Harvey's flag 3 of 2026-11-30: people standing about on
+    /// an elevated path, "stuck: no way to get to" their new home) Is
+    /// building `b` cut off from the main walk network (and not an island
+    /// a ferry serves)? Nobody moves into such a home: they could not get
+    /// there from anywhere in town.
+    pub fn home_cut_off(&self, b: &crate::buildings::Building) -> bool {
+        self.connectivity.walk_cut.contains(&b.lot)
+    }
+
     /// The inspector's warning lines for a building's lot ("! not connected
     /// to the rest of the pedestrian grid").
     pub fn lot_link_warnings(&self, l: LotId) -> Vec<String> {
