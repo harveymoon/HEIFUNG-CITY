@@ -89,7 +89,7 @@ impl World {
                 for t in c.ties.iter().filter(|t| t.bond().is_friendly()) {
                     let Some(h) = self.citizens.get(t.who).and_then(|x| x.home) else { continue };
                     let Some(b) = self.buildings.get(h) else { continue };
-                    if Some(h) != hh.home && b.land_use == LandUse::Residential && b.operating() && b.free_homes() > 0 && b.rent < cur_rent * 0.9 && b.rent <= income * trips::RENT_STRESS_SHARE {
+                    if Some(h) != hh.home && b.land_use == LandUse::Residential && b.operating() && b.free_homes() > 0 && !self.home_cut_off(b) && b.rent < cur_rent * 0.9 && b.rent <= income * trips::RENT_STRESS_SHARE {
                         found = Some((h, t.who));
                         break 'm;
                     }

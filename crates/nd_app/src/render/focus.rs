@@ -48,7 +48,7 @@ impl Focus {
             Some(Focus::Metro)
         } else if o.trails {
             Some(Focus::Trails)
-        } else if o.density || o.park_access || o.trash || o.foot_wear || o.hunger || o.power {
+        } else if o.density || o.park_access || o.trash || o.foot_wear || o.hunger || o.power || o.mood || o.commute || o.jobless || o.sickness || o.route_view {
             Some(Focus::Density)
         } else if o.construction {
             Some(Focus::Sites)

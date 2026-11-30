@@ -529,6 +529,10 @@ pub struct EstateStats {
     pub mega_malls_total: u32,
     /// [malls] Old low shop buildings rebuilt as strip malls.
     pub strip_malls_rebuilt_total: u32,
+    /// [r23-backlots] Landlocked plots neighbours bought and used, by use
+    /// (`BackUse::ALL` order), and the jobs the extensions added.
+    pub back_lots_by_use: [u32; 4],
+    pub back_lot_jobs_total: u32,
 }
 
 // ── the pressure grid ────────────────────────────────────────────────────────
@@ -722,6 +726,105 @@ pub struct EstateMarket {
     /// [relocate] Businesses that lost their building to a buyout and are
     /// looking for a new place (`World::relocate_waiting`).
     pub moving: Vec<Moving>,
+    /// [r23-backlots] Landlocked plots a neighbour bought and uses without
+    /// rebuilding (a works hall, a yard, a terrace, a garden), by plot.
+    #[serde(default)]
+    pub backlots: BTreeMap<LotId, BackLot>,
+}
+
+/// [r23-backlots] What a neighbour does with the landlocked plot it bought.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BackUse {
+    /// A one- or two-storey wing over the plot: more room, more jobs.
+    Extension,
+    /// Open storage and a loading yard (works, shops, yard trades).
+    Yard,
+    /// Tables outside: a beer garden or a terrace (places to eat or go
+    /// out, hotels).
+    Terrace,
+    /// A garden: the residents' courtyard, an office's lawn.
+    Garden,
+}
+
+impl BackUse {
+    pub const ALL: [BackUse; 4] = [BackUse::Extension, BackUse::Yard, BackUse::Terrace, BackUse::Garden];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BackUse::Extension => "extension",
+            BackUse::Yard => "yard",
+            BackUse::Terrace => "terrace",
+            BackUse::Garden => "garden",
+        }
+    }
+}
+
+/// [r23-backlots] The wing a neighbour can put on back plot `poly` (its
+/// own plot's centre at `toward`): the biggest of a few rectangles,
+/// shrinking about the plot's middle, its long side across the way to the
+/// owner, that sits inside the plot 0.5 m from its edge (a notched or
+/// triangular plot fits a long thin one). Its centre, half sizes (across,
+/// along the way to the owner) and yaw; None: no wing fits, the plot is a
+/// yard. The sim decides a wing (and its jobs) by this and the renderer
+/// draws by it, so the two agree.
+pub fn back_wing_rect(poly: &[Vec2], toward: Vec2) -> Option<(Vec2, Vec2, f32)> {
+    if poly.len() < 3 {
+        return None;
+    }
+    let mut poly = poly.to_vec();
+    if polygon_area(&poly) < 0.0 {
+        poly.reverse();
+    }
+    let c0 = crate::zoning::inner_center(&poly);
+    let to_owner = (toward - c0).normalize_or(Vec2::Y);
+    let across = to_owner.perp();
+    let inside = |p: Vec2, m: f32| {
+        crate::geom::point_in_polygon(p, &poly)
+            && (0..poly.len()).all(|i| {
+                let (_, q) = crate::geom::project_on_segment(p, poly[i], poly[(i + 1) % poly.len()]);
+                p.distance(q) >= m
+            })
+    };
+    let (mut u0, mut u1, mut v0, mut v1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+    for p in &poly {
+        let d = *p - c0;
+        u0 = u0.min(d.dot(across));
+        u1 = u1.max(d.dot(across));
+        v0 = v0.min(d.dot(to_owner));
+        v1 = v1.max(d.dot(to_owner));
+    }
+    let mid = c0 + across * ((u0 + u1) * 0.5) + to_owner * ((v0 + v1) * 0.5);
+    let full = Vec2::new((u1 - u0) * 0.5 - 0.8, (v1 - v0) * 0.5 - 0.8);
+    let pts = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)];
+    let mut best: Option<(f32, Vec2, Vec2)> = None;
+    let steps = [1.0f32, 0.85, 0.7, 0.55, 0.45, 0.35, 0.25];
+    for t in [0.0f32, 0.5, 1.0] {
+        let c = mid.lerp(c0, t);
+        for kx in steps {
+            for ky in steps {
+                let half = Vec2::new(full.x * kx, full.y * ky);
+                if half.x < 2.0 || half.y < 2.0 || best.is_some_and(|(a, _, _)| half.x * half.y <= a) {
+                    continue;
+                }
+                if pts.iter().all(|(a, b)| inside(c + across * (half.x * a) + to_owner * (half.y * b), 0.5)) {
+                    best = Some((half.x * half.y, c, half));
+                }
+            }
+        }
+    }
+    best.map(|(_, c, half)| (c, half, across.y.atan2(across.x)))
+}
+
+/// [r23-backlots] A landlocked plot in a neighbour's use.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BackLot {
+    /// The building whose plot it touches and that bought it.
+    pub by: BuildingId,
+    pub use_: BackUse,
+    pub since_day: u64,
+    /// Jobs the use adds to the building (an extension's).
+    #[serde(default)]
+    pub jobs: u16,
 }
 
 /// [relocate] A business bought out of its building (road works, a city

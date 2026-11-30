@@ -54,15 +54,43 @@ fn main() {
     watch.sort();
     report(&w, "loaded", &watch);
     let mut minds = HybridMind::new(Box::new(MockBackend::default()));
+    // [r23-islands] ND_BARGES=1: every change in the barges and the lorries
+    // on their way to a quay, as it happens.
+    let trace = std::env::var_os("ND_BARGES").is_some();
+    let mut last = String::new();
     for d in 0..days {
         for h in 0..24 {
             for _ in 0..60 {
                 w.tick(&mut minds);
+                if trace {
+                    let now = w.barge_summary();
+                    let key = now.split("; out:").nth(1).unwrap_or("").to_string() + &w.boats.barge_feeders.len().to_string();
+                    if key != last {
+                        println!("    {:02}:{:02} d{} {now}", w.clock.hour(), w.clock.minute_of_day() % 60, w.clock.day() + 1);
+                        last = key;
+                    }
+                }
+            }
+            if trace {
+                let waiting = w.boats.crew_rides.iter().filter(|r| r.until == 0).count();
+                println!("      h{h} ferry freight {} ships {} crew to quay {} crew aboard {} cars {}", w.ports.ferry_freight.len(), w.ports.ships.len(), waiting, w.boats.crew_rides.len() - waiting, w.traffic.cars.len());
             }
             if std::env::var_os("ND_HOURLY").is_some() && h % 4 == 3 {
                 report(&w, &format!("  +{}h", d * 24 + h + 1), &watch);
             }
         }
         report(&w, &format!("after {} day(s)", d + 1), &watch);
+        if trace {
+            let name = |b: nd_sim::buildings::BuildingId| w.buildings.get(b).map_or("?".to_string(), |x| x.name.clone());
+            for l in &w.ports.ferry_freight {
+                println!("    freight at {} for {} -> {} age {} min", name(l.at), name(l.to), name(l.cargo.to), w.clock.tick - l.since);
+            }
+            for s in w.ports.ships.values() {
+                println!("    ship {:?} port {} to {:?} docked {} dwell {} cargo {} home {}", s.kind, name(s.port), s.to.map(name), s.docked, s.dwell, s.cargo.len(), s.home);
+            }
+            for r in &w.boats.crew_rides {
+                println!("    crew ride {:?}", r);
+            }
+        }
     }
 }

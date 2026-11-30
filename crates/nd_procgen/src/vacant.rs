@@ -566,3 +566,220 @@ mod tests {
         }
     }
 }
+
+// ── [r23-backlots] a neighbour's back plot ───────────────────────────────────
+
+/// What a neighbour made of a landlocked plot it bought
+/// (`nd_sim::estate::BackUse`), drawn on the plot: a low wing against the
+/// side towards the owner, a fenced yard of stock, a terrace of tables
+/// under parasols, or a lawn with trees, a path and benches. `toward` is
+/// the owner's plot centre; `works` draws a works hall rather than a shop
+/// or office wing.
+pub fn generate_back_use(lot: &Lot, use_: nd_sim::estate::BackUse, toward: Vec2, works: bool, seed: u64, palette: &Palette) -> Geometry {
+    use nd_sim::estate::BackUse as U;
+    let mut g = Geometry::default();
+    let mut rng = rng_for(seed, 37);
+    let mut poly = lot.polygon.clone();
+    if poly.len() < 3 {
+        return g;
+    }
+    if polygon_area(&poly) < 0.0 {
+        poly.reverse();
+    }
+    let inner = offset_poly(&poly, 0.25);
+    if inner.len() < 3 || polygon_area(&inner).abs() < 4.0 {
+        return g;
+    }
+    let centre = nd_sim::zoning::inner_center(&poly);
+    let to_owner = (toward - centre).normalize_or(Vec2::Y);
+    let site = Site { inner, lot: poly, front: [centre + to_owner.perp(), centre - to_owner.perp()], inward: -to_owner };
+    let pal = palette;
+    let area = site.area();
+    // The plot's edges, each with its inward normal (counter-clockwise:
+    // the interior is on the left).
+    let n = site.lot.len();
+    let edges: Vec<(Vec2, Vec2, Vec2)> = (0..n)
+        .map(|i| {
+            let (a, b) = (site.lot[i], site.lot[(i + 1) % n]);
+            let d = (b - a).normalize_or_zero();
+            (a, b, Vec2::new(-d.y, d.x))
+        })
+        .collect();
+    match use_ {
+        U::Extension => {
+            g.part(WornConcrete).ground_polygon(&site.inner, 0.04, rgba(mul(pal.paving, 0.85)));
+            // No room for a wing on a scrap: its stock stands out in a yard.
+            // The same fit test the sim used to give it a wing and its jobs.
+            let Some((c, half, yaw)) = nd_sim::estate::back_wing_rect(&site.lot, toward) else { return generate_back_use(lot, U::Yard, toward, works, seed, palette) };
+            let h = if works { rng.random_range(6.5..8.5) } else { rng.random_range(4.0..7.5) };
+            let wall = if works { pick(&mut rng, &pal.metal_paint) } else { pick(&mut rng, &pal.panel) };
+            bx(&mut g, if works { Metal } else { Panel }, c, h * 0.5, Vec3::new(half.x * 2.0, h, half.y * 2.0), yaw, wall);
+            let roof = mul(pick(&mut rng, &pal.concrete), 0.8);
+            bx(&mut g, Concrete, c, h + 0.2, Vec3::new(half.x * 2.0 + 0.3, 0.4, half.y * 2.0 + 0.3), yaw, roof);
+            // Its face away from the owner: a band of windows, or roller doors.
+            let along = Vec2::new(yaw.cos(), yaw.sin());
+            let back = c - to_owner * (half.y + 0.06);
+            let (steel, glass) = (pal.steel, pal.glass_dark);
+            g.lod(Lod::Near, |g| {
+                if works {
+                    for k in [-0.3f32, 0.3] {
+                        bx(g, Metal, back + along * (half.x * 2.0 * k), 2.3, Vec3::new((half.x * 0.5).min(4.5), 4.4, 0.1), yaw, mul(steel, 0.7));
+                    }
+                } else {
+                    bx(g, Glass, back, h * 0.55, Vec3::new(half.x * 1.7, h * 0.35, 0.1), yaw, glass);
+                }
+            });
+            // Rooftop plant.
+            for _ in 0..((half.x * half.y / 60.0) as i32).clamp(1, 4) {
+                let p = c + along * rng.random_range(-half.x * 0.6..half.x * 0.6) + to_owner * rng.random_range(-half.y * 0.5..half.y * 0.5);
+                bx(&mut g, Metal, p, h + 0.9, Vec3::new(1.6, 1.0, 1.2), yaw, mul(pal.steel, 0.9));
+            }
+        }
+        U::Yard => {
+            g.part(WornConcrete).ground_polygon(&site.inner, 0.04, rgba(mul(pal.paving, 0.75)));
+            for (a, b, inward) in &edges {
+                let d = (*b - *a).normalize_or_zero();
+                if a.distance(*b) > 2.0 {
+                    fence_run(&mut g, &mut rng, *a + d * 0.4 + *inward * 0.3, *b - d * 0.4 + *inward * 0.3, *inward, 2.0, 0.0, mul(pal.steel, 0.8), mul(pal.steel, 0.6));
+                }
+            }
+            let mut spots = site.grid(&mut rng, 4.5, 2.0);
+            spots.truncate(((area / 40.0) as usize).clamp(3, 18));
+            let mut container = area > 350.0;
+            for p in spots {
+                let yaw = to_owner.y.atan2(to_owner.x) + if rng.random_bool(0.5) { 0.0 } else { std::f32::consts::FRAC_PI_2 };
+                if container && site.inside(p, 3.5) {
+                    container = false;
+                    let col = pick(&mut rng, &pal.container_colors);
+                    bx(&mut g, Container, p, 1.3, Vec3::new(6.1, 2.6, 2.44), yaw, col);
+                    continue;
+                }
+                match rng.random_range(0..3) {
+                    // Stacked pallets.
+                    0 => {
+                        let k = rng.random_range(2..6) as f32;
+                        bx(&mut g, Wood, p, 0.075 * k, Vec3::new(1.2, 0.15 * k, 1.0), yaw, mul(pal.plywood, 0.85));
+                    }
+                    // Crates under a tarp.
+                    1 => {
+                        let col = pick(&mut rng, &pal.tarp_colors);
+                        bx(&mut g, Tarp, p, 0.6, Vec3::new(2.2, 1.2, 1.4), yaw, col);
+                    }
+                    // A rack of stock.
+                    _ => {
+                        bx(&mut g, Metal, p, 1.4, Vec3::new(2.4, 2.8, 0.9), yaw, mul(pal.steel, 0.75));
+                        bx(&mut g, Wood, p, 1.0, Vec3::new(2.2, 0.5, 0.8), yaw, mul(pal.plywood, 0.9));
+                    }
+                }
+            }
+        }
+        U::Terrace => {
+            g.part(Paving).ground_polygon(&site.inner, 0.05, rgba(mul(pal.paving, 1.05)));
+            for (a, b, inward) in &edges {
+                let d = (*b - *a).normalize_or_zero();
+                if a.distance(*b) > 2.0 {
+                    hedge_run(&mut g, *a + d * 0.5 + *inward * 0.5, *b - d * 0.5 + *inward * 0.5, *inward, 0.9, 0.6, mul(pal.foliage, 0.9));
+                }
+            }
+            let mut spots = site.grid(&mut rng, 4.0, 2.2);
+            spots.truncate(((area / 16.0) as usize).clamp(2, 30));
+            let canopy = pick(&mut rng, &pal.awning_colors);
+            let (wood, steel) = (pal.wood, pal.steel);
+            g.lod(Lod::Mid, |g| {
+                for p in spots {
+                    // A table on its leg, two stools, a parasol over it.
+                    g.part(Wood).cylinder_capped(p, 0.45, 0.45, 0.72, 0.76, 8, false, true, rgba(wood));
+                    g.part(Metal).cylinder(p, 0.04, 0.04, 0.0, 2.3, 4, rgba(mul(steel, 0.8)));
+                    let ring = |r: f32, y: f32| {
+                        (0..8)
+                            .map(|i| {
+                                let a = i as f32 / 8.0 * TAU;
+                                Vec3::new(p.x + r * a.cos(), y, p.y + r * a.sin())
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    g.part(Tarp).frustum_capped(&ring(1.4, 2.0), &ring(0.08, 2.45), true, false, rgba(canopy));
+                    for k in 0..2 {
+                        let s = p + Vec2::from_angle(k as f32 * std::f32::consts::PI) * 0.75;
+                        bx(g, Wood, s, 0.23, Vec3::new(0.45, 0.46, 0.45), 0.0, mul(wood, 0.85));
+                    }
+                }
+            });
+        }
+        U::Garden => {
+            g.part(Foliage).ground_polygon(&site.inner, 0.04, rgba(mix(pal.foliage, pal.foliage_dry, 0.15)));
+            for (a, b, inward) in &edges {
+                let d = (*b - *a).normalize_or_zero();
+                if a.distance(*b) > 2.0 {
+                    hedge_run(&mut g, *a + d * 0.5 + *inward * 0.5, *b - d * 0.5 + *inward * 0.5, *inward, 1.4, 0.8, mul(pal.foliage, 0.8));
+                }
+            }
+            // A path from the owner's side to the middle.
+            let reach = site.lot.iter().map(|p| (*p - centre).dot(to_owner)).fold(0.0f32, f32::max);
+            let start = centre + to_owner * reach * 0.9;
+            g.part(Dirt).ground_strip(&[start, centre], 1.4, 0.06, rgba(mul(pal.paving, 0.95)));
+            let max_trees = ((area / 140.0) as i32).clamp(1, 8);
+            let mut trees = 0;
+            for p in site.grid(&mut rng, 7.0, 2.5) {
+                if trees >= max_trees || p.distance(centre) < 2.5 {
+                    continue;
+                }
+                trees += 1;
+                // [r23-backlots] [tree-size] Garden trees planted when the
+                // plot was taken in: heavy to extra-heavy standards
+                // 3.5-4.5 m (Hillier Nurseries trade sizes after BS 3936-1),
+                // a few years on 5-7 m with crowns 3-4.6 m across, inside
+                // the 2.5 m the grid keeps from the plot's edge.
+                let (h, r, k) = (rng.random_range(5.0..7.0), rng.random_range(1.5..2.3), rng.random_range(0.85..1.1));
+                crate::climate::climate_tree(&mut g, pal, p, h, r, mul(pal.foliage, k));
+            }
+            let side = to_owner.perp();
+            for s in [-1.6f32, 1.6] {
+                let p = centre + side * s;
+                if site.inside(p, 1.0) {
+                    bench_world(&mut g, p, to_owner.y.atan2(to_owner.x), pal.wood, pal.steel);
+                }
+            }
+        }
+    }
+    g
+}
+
+#[cfg(test)]
+mod back_use_tests {
+    use super::*;
+
+    fn any_lot() -> Lot {
+        use nd_sim::roads::RoadNetwork;
+        use nd_sim::zoning::{generate_lots, Zone, ZoneId};
+        let mut roads = RoadNetwork::default();
+        roads.add_polyline(&[Vec2::new(-300.0, -40.0), Vec2::new(300.0, -40.0)], 1, 1);
+        let zone = Zone { polygon: vec![Vec2::new(-100.0, -34.0), Vec2::new(100.0, -34.0), Vec2::new(100.0, 10.0), Vec2::new(-100.0, 10.0)], land_use: nd_sim::LandUse::Commercial };
+        let mut lots = slotmap::SlotMap::with_key();
+        generate_lots(ZoneId::default(), &zone, &roads, &mut lots, &[]);
+        lots.values().next().cloned().expect("a lot")
+    }
+
+    /// [r23-backlots] Every use draws something on a plain plot and on a
+    /// notched (L-shaped) one, and stays on the plot.
+    #[test]
+    fn every_back_use_draws_inside_its_plot() {
+        let pal = Palette::default();
+        let square = vec![Vec2::new(0.0, 0.0), Vec2::new(30.0, 0.0), Vec2::new(30.0, 30.0), Vec2::new(0.0, 30.0)];
+        let ell = vec![Vec2::new(0.0, 0.0), Vec2::new(30.0, 0.0), Vec2::new(30.0, 12.0), Vec2::new(12.0, 12.0), Vec2::new(12.0, 30.0), Vec2::new(0.0, 30.0)];
+        for poly in [square, ell] {
+            let mut lot = any_lot();
+            lot.polygon = poly.clone();
+            for u in nd_sim::estate::BackUse::ALL {
+                let g = generate_back_use(&lot, u, Vec2::new(15.0, -20.0), false, 7, &pal);
+                assert!(g.triangle_count() > 0, "{u:?} draws");
+                for (_, m) in g.iter() {
+                    for p in &m.positions {
+                        let q = Vec2::new(p[0], p[2]);
+                        assert!(point_in_polygon(q, &poly) || distance_to_boundary(q, &poly) < 3.0, "{u:?} stays on its plot: {q}");
+                    }
+                }
+            }
+        }
+    }
+}

@@ -743,7 +743,7 @@ impl World {
         let best = self
             .buildings
             .iter()
-            .filter(|(id, b)| *id != home && b.land_use == LandUse::Residential && b.operating() && b.free_homes() > 0 && b.annex.is_none() && b.tier >= tier && b.rent <= budget)
+            .filter(|(id, b)| *id != home && b.land_use == LandUse::Residential && b.operating() && b.free_homes() > 0 && b.annex.is_none() && b.tier >= tier && b.rent <= budget && !self.home_cut_off(b))
             .filter(|(id, _)| self.school_cover(*id) >= FAMILY_SCHOOL_COVER)
             .max_by(|a, b| self.school_cover(a.0).total_cmp(&self.school_cover(b.0)).then(b.0.cmp(&a.0)))
             .map(|(id, _)| id);

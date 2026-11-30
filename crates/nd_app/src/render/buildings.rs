@@ -190,6 +190,9 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
         overhead: &overhead,
         ghost_signs: &ghost_signs,
         site_pile: &pile,
+        // [r23-islands] Island sites (loads by barge) and the crew hired.
+        site_by_water: b.construction.is_some() && world.island_site(id),
+        site_crew: if b.construction.is_some() { b.workers.len().min(255) as u8 } else { 0 },
         ads: Some(nd_procgen::ads::AdSource(&ad_source)),
         shop_marks: &shop_marks,
         own: own.as_ref(),

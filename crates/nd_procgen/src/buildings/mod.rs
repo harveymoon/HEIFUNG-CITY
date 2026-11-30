@@ -339,6 +339,8 @@ mod garden_tests;
 
 #[cfg(test)]
 mod brick_tests;
+#[cfg(test)]
+mod island_site_tests;
 
 #[cfg(test)]
 mod lantern_tests;

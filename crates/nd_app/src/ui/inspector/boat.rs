@@ -35,6 +35,8 @@ pub(super) fn card(ui: &mut egui::Ui, sim: &Sim, selection: &mut Selection, id: 
         let km = t.length() / 1000.0;
         let back = match t.leg {
             nd_sim::boats::Leg::Back => "on the way back".to_string(),
+            // [r23-islands] Works barges keep no turn-home deadline.
+            _ if t.turn_by == u64::MAX => "goes back when done".to_string(),
             _ => format!("turns for home by {}", hhmm(t.turn_by)),
         };
         hint(ui, &format!("set out {}  ·  {km:.1} km out  ·  {back}", hhmm(t.started)));
