@@ -728,6 +728,12 @@ pub(super) fn draw_kerbs(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run,
     kerb_ends
 }
 
+/// [sc-nature] A street tree's trunk from the kerb face, and its crown's
+/// widest radius (crown 5 m across; it is cut back further where the
+/// facades are close, see `climate::street_crown`).
+pub(super) const TREE_KERB: f32 = 1.1;
+pub(super) const STREET_CROWN_MAX: f32 = 2.5;
+
 /// Furniture by arc length along a street's pavements, none of it standing
 /// in another street's lanes or past its kerbs: lamps, trees on dear
 /// streets, wooden poles and wires on cheap ones, bins, benches, kiosks and
@@ -760,10 +766,11 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
     // On that side's pavement, not out on a junction's asphalt where
     // the kerb starts further along (a fork's wedge).
     let run_len = path_length(pts);
-    let kerbed = |s: f32, side: f32| {
+    let kerbed_by = |s: f32, side: f32, m: f32| {
         let (e0, e1) = kerb_ends[(side > 0.0) as usize];
-        t0 + s >= e0 + 0.8 && t0 + s <= run_len - e1 - 0.8
+        t0 + s >= e0 + m && t0 + s <= run_len - e1 - m
     };
+    let kerbed = |s: f32, side: f32| kerbed_by(s, side, 0.8);
     let mut lamp_ts: Vec<(f32, f32)> = Vec::new();
     let mut s = 6.0;
     let mut side = 1.0;
@@ -787,20 +794,44 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
             q.distance(p) < hw + SIDEWALK + 0.5 && (sg.bridge || sg.viaduct || level > 1.5)
         })
     };
+    // [sc-nature] Street trees stand in the kerb-side furniture zone
+    // (NACTO Urban Street Design Guide), trunk 1.1 m from the kerb face in
+    // a 1 m square pit 0.6 m from the kerb (crown 0.45-0.6 m clear of the
+    // carriageway edge, county highway guidance), leaving 1.6 m of
+    // footway (DfT Inclusive Mobility 2021: 1.5 m minimum past an
+    // obstacle). They stood 0.7 m from the lot line, crowns in the
+    // facades. The nearest facade a style draws stands 0.3 m inside the lot.
+    let tree_off = hw + TREE_KERB;
+    let tree_facade = SIDEWALK + 0.3 - TREE_KERB;
+    let mut tree_ts: Vec<(f32, f32)> = Vec::new();
     if lv_mid > 0.42 {
         let mut s = 4.0;
         while s < len - 3.0 {
             for side in [-1.0f32, 1.0] {
-                if lamp_ts.iter().any(|(lt, ls)| *ls == side && (lt - s).abs() < 3.0) {
+                // Lamps between the trees: a lamp head at least a crown's
+                // radius plus 1 m from the trunk (it was 3 m, the 7 m
+                // lamp's head inside a 4 m crown).
+                if lamp_ts.iter().any(|(lt, ls)| *ls == side && (lt - s).abs() < STREET_CROWN_MAX + 1.0) {
                     continue;
                 }
-                let (p, d, _) = at(s, side, back_off);
+                let (p, d, right) = at(s, side, tree_off);
                 // No tree under another way's deck: it would grow through it.
-                if !free(p) || !kerbed(s, side) || !clear(p, 1.2) || cx.under_deck(ri, p, 6.0, 14.0) || raised_at(p) {
+                // Crowns clear of the corners' signal posts and heads: a
+                // crown's radius plus 1 m back from where the kerb ends.
+                if !free(p) || !kerbed_by(s, side, STREET_CROWN_MAX + 1.0) || !clear(p, 1.2) || cx.under_deck(ri, p, 6.0, 14.0) || raised_at(p) {
                     continue;
                 }
-                g.part(Concrete).boxed(Vec3::new(p.x, KERB_H + 0.2, p.y), Vec3::new(1.3, 0.4, 1.3), d.y.atan2(d.x), rgba(mul(pal.paving, 1.1)));
-                crate::climate::climate_tree(g, pal, p, rng.random_range(3.0..4.5), rng.random_range(2.8..4.0), mul(pal.foliage, rng.random_range(0.85..1.15)));
+                g.part(Concrete).boxed(Vec3::new(p.x, KERB_H + 0.2, p.y), Vec3::new(1.0, 0.4, 1.0), d.y.atan2(d.x), rgba(mul(pal.paving, 1.1)));
+                // [sc-nature] [tree-size] A grown street tree: 9-12 m tall
+                // (street trees 15-30 years old, 7-12 m: USDA Urban Tree
+                // Database, McPherson et al. 2016: London plane, maples,
+                // lindens, pears; the upper part of the range, as a crown
+                // lifted 5.2 m over the road needs), crown up to 5 m
+                // across, cut back 1 m from the facades and lifted over the
+                // carriageway (`climate::street_tree`). Was 5-7 m with a
+                // 3 m crown at the lot line.
+                crate::climate::street_tree(g, pal, p, right * side, rng.random_range(9.0..12.0), rng.random_range(2.0..STREET_CROWN_MAX), TREE_KERB, tree_facade, mul(pal.foliage, rng.random_range(0.85..1.15)));
+                tree_ts.push((s, side));
             }
             s += 13.0 + rng.random_range(0.0..3.0);
         }
@@ -852,7 +883,9 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
         // [r19-feat3] Clear of racks wherever the piece would stand (the
         // kerb strip, mid-footway or the back).
         let racked = !clear(p, 0.8) || !clear(at(s, side, back_off).0, 1.0) || !clear(at(s, side, kerb_strip).0, 1.0);
-        if !free(p) || !free(at(s, side, back_off).0) || !kerbed(s, side) || racked {
+        // [sc-nature] Not in a tree pit (the trees moved to the kerb zone).
+        let pitted = tree_ts.iter().any(|(tt, ts)| *ts == side && (tt - s).abs() < 1.6);
+        if !free(p) || !free(at(s, side, back_off).0) || !kerbed(s, side) || racked || pitted {
             s += 22.0 + rng.random_range(0.0..20.0);
             continue;
         }

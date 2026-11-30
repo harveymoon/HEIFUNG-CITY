@@ -723,7 +723,10 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
         let h = hash(seed ^ 0x9A1, i as u64);
         let p = across * (u0 + 4.0 + i as f32 * 14.0 + (h % 4) as f32) + sea * (v0 + 3.0);
         if nd_sim::zoning::point_in_polygon(p, &lot) && nd_sim::geom::distance_to_outline(p, &lot) > 4.2 && paths.iter().all(|path| path.windows(2).all(|s| nd_sim::geom::project_on_segment(p, s[0], s[1]).1.distance(p) > 3.0)) {
-            tree_kind(g, p, 0.0, TreeKind::Palm, 6.5 + (h % 3) as f32, 3.6, pal.bark, mul(pal.foliage, 1.1));
+            // [sc-nature] Beach coconut palms 10-18 m (grown Cocos nucifera
+            // 20-30 m, Chan & Elevitch 2006; younger on a beach the city
+            // keeps). Were 6.5-8.5 m.
+            tree_kind(g, p, 0.0, TreeKind::Palm, 10.0 + (h % 9) as f32, 3.6, pal.bark, mul(pal.foliage, 1.1));
         }
     }
 }

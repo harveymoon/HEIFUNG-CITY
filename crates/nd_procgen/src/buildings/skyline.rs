@@ -1098,7 +1098,11 @@ pub fn sky_villa(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras) {
                 let k = ((bed.w() / 3.0).floor() as i32).clamp(1, 4);
                 for i in 0..k {
                     let p = Vec2::new(bed.u0 + (i as f32 + 0.5) * bed.w() / k as f32, bed.c().y);
-                    tree_kind(g, f.to_world(p.x, p.y), py + 0.1, TreeKind::Round, 3.0, 1.2, pal.bark, mul(pal.foliage, 1.0 - 0.2 * c.wear));
+                    // [sc-nature] [tree-size] Planter trees (PLANTER_TREE_H),
+                    // crowns 1 m off the penthouse glass and within their
+                    // share of the bed.
+                    let room = (pent.v0 - p.y - crate::climate::FACADE_CLEAR).min(bed.w() / k as f32 * 0.5);
+                    tree_kind(g, f.to_world(p.x, p.y), py + 0.1, TreeKind::Round, PLANTER_TREE_H, PLANTER_TREE_R.min(room.max(0.6)), pal.bark, mul(pal.foliage, 1.0 - 0.2 * c.wear));
                 }
             });
         }

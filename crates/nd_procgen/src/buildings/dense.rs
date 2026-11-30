@@ -231,9 +231,15 @@ pub fn hillside_steps(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         front.bx(g, f, Foliage, 0.0, h + 0.4, -0.5, Vec3::new(front.len * 0.9, 0.6, 0.8), mul(pal.foliage, rng.random_range(0.85..1.15)));
         front.bx(g, f, Concrete, 0.0, h + 0.15, -0.5, Vec3::new(front.len * 0.95, 0.3, 1.0), mul(wall, 0.9));
         if t > 0 && rng.random_bool(0.4) && front.len > 6.0 {
-            let p = front.at(rng.random_range(-front.len * 0.3..front.len * 0.3), -2.5);
-            if distance_to_boundary(p, &c.lot_poly) > 1.8 {
-                tree_kind(g, f.to_world(p.x, p.y), y0, TreeKind::Round, 2.2, 1.8, pal.bark, pal.foliage);
+            // [sc-nature] [tree-size] A planter tree on this tier's roof
+            // terrace (PLANTER_TREE_H), 1.5-2.5 m in from its front, its
+            // crown 1 m clear of the next tier's facade. It stood at the
+            // tier's floor, inside the building.
+            let d_in = (depth * 0.4).clamp(1.5, 2.5);
+            let room = if t + 1 < tiers { depth - d_in - crate::climate::FACADE_CLEAR } else { PLANTER_TREE_R };
+            let p = front.at(rng.random_range(-front.len * 0.3..front.len * 0.3), -d_in);
+            if distance_to_boundary(p, &c.lot_poly) > 1.8 && room >= 0.6 {
+                tree_kind(g, f.to_world(p.x, p.y), h, TreeKind::Round, PLANTER_TREE_H, room.min(PLANTER_TREE_R), pal.bark, pal.foliage);
             }
         }
         for face in c.faces(&band) {
