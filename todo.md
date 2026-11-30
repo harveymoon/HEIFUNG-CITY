@@ -786,6 +786,8 @@ Found in nd_procgen outside `src/buildings/` and judged too risky or too big for
 - [ ] `people.rs:290` (`person_mesh`) and `people_near.rs:398` (`look_of`) compute the same base colours (skin, favourites, worn main/accent, trim index) line for line; a shared helper would keep the far and near figures from drifting.
 - [ ] `examples/street_scene.rs:25` and `src/golden_tests.rs:375` hold the same test scene (golden says so); an example cannot share lib test code, so it stays copied.
 
+- [ ] **Camera can't reach remote islands** (Harvey 2026-11-30: "its sometimes hard to get to the remote islands to work on them. the camera seems blocked at the edge of the map and its hard to view items farther out"). Cause (coordinator look): `nd_app/src/camera.rs::camera_bounds` lets the orbit camera go only `CAMERA_BOUND - LAND_HALF` = 200 m past the owned land, and `place_orbit` also keeps the eye inside that box, sliding the whole view back toward the city when the eye would leave it, so looking back at a far island from beyond it, or zoomed out at the edge, is blocked. Fix idea: let the target go anywhere the world has something (islands, sea, buildable or purchasable tiles) plus a margin, and don't clamp the eye (or give it a much larger margin, e.g. the zoom distance); check flights to a far island (look_at, Selection) and walk mode bounds (camera.rs:928).
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
