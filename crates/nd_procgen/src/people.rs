@@ -785,7 +785,7 @@ mod tests {
                 // Over the arms at the shoulders, scaled to an average
                 // grown-up (1.654 m): Bodyspace bideltoid 0.395-0.465 m,
                 // p99 men about 0.53 m, and the clothes over it.
-                let wide = m.positions.iter().filter(|p| p[1] > 1.2 && p[1] < 1.4).map(|p| p[2].abs()).fold(0.0, f32::max) * 2.0 * 1.654 / FIGURE_CROWN_M;
+                let wide = m.positions.iter().filter(|p| p[1] > 0.9 && p[1] < SHOULDER_Y).map(|p| p[2].abs()).fold(0.0, f32::max) * 2.0 * 1.654 / FIGURE_CROWN_M;
                 assert!((0.40..0.56).contains(&wide), "build {build}: {wide} m over the arms");
             }
         }
