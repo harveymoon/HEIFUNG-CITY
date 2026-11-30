@@ -60,12 +60,19 @@ fn main() {
     let secs = w.config.traffic_seconds_per_tick;
     let mut still: HashMap<nd_sim::TrainId, (f32, u64)> = HashMap::new();
     let mut stuck = 0;
-    for _ in 0..hours * 60 {
+    let mut stuck_1h = 0;
+    for m in 0..hours * 60 {
+        if m > 0 && m % 1440 == 0 {
+            println!("day mark {}: day {} pop {} treasury {:.0} yard calls {calls} freight trains {freight_trains} stuck 1h {stuck_1h} orders waiting {}", m / 1440, w.clock.day(), w.citizens.len(), w.economy.treasury, w.rail.orders.len());
+        }
         w.tick(&mut minds);
         for (id, t) in w.rail.trains.iter() {
             let e = still.entry(id).or_insert((t.s, w.clock.tick));
             if (e.0 - t.s).abs() > 0.5 || t.dwell > 0.0 {
                 *e = (t.s, w.clock.tick);
+            } else if w.clock.tick - e.1 == 60 && t.turn.wait <= 0.0 {
+                stuck_1h += 1;
+                println!("  STILL 1h: {:?} {:?} s {:.0} state {:?} head {:?} reserved {:?}", id, t.kind, t.s, w.rail.state(id), t.head(), t.turn.reserved);
             } else if w.clock.tick - e.1 == 180 {
                 stuck += 1;
                 println!("  STILL 3h: {:?} {:?} s {:.0} state {:?} head {:?}", id, t.kind, t.s, w.rail.state(id), t.head());
@@ -102,7 +109,7 @@ fn main() {
     if tot_min > 0.0 {
         println!("  stands total {:.0} min, {} moves, {:.1} moves/h", tot_min, tot_moves, tot_moves as f32 / (tot_min / 60.0));
     }
-    println!("  trains standing 3 h or more (not at a call): {stuck}");
+    println!("  trains standing 1 h or more (not at a call): {stuck_1h}; 3 h or more: {stuck}");
     println!("  rail stats {:?}", w.rail.stats);
     println!("  orders waiting {}", w.rail.orders.len());
 }

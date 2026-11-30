@@ -524,14 +524,25 @@ impl World {
                 let yards: Vec<BuildingId> = stops.iter().map(|s| s.0).collect();
                 let imports: f32 = self.rail.orders.iter().filter(|o| yards.contains(&o.cargo.from)).map(|o| o.cargo.amount).sum();
                 let exports: f32 = yards.iter().filter_map(|y| self.buildings.get(*y)).map(|b| b.rail_outbound).sum();
-                let cars = rail::wagons_for(imports.max(exports));
-                cargo = rail::fill_wagons(&mut self.rail.orders, &yards, cars as f32 * rail::WAGON_CAPACITY);
-                (cars, rail::FREIGHT_SPEED)
+                (rail::wagons_for(imports.max(exports)), rail::FREIGHT_SPEED)
             }
         };
         // [r23-trains] Where the route doubles back at a switch, it runs on
         // past it until the train is clear, and reverses there.
-        let (poly, nodes, stops, shunt_pts, shunts) = self.extend_for_reversals(poly, nodes, stops);
+        let length = rail::LOCO_LEN + cars as f32 * (match kind { TrainKind::Passenger => rail::COACH_LEN, TrainKind::Freight => rail::WAGON_LEN } + rail::COUPLING);
+        let (poly, nodes, stops, shunt_pts, mut shunts) = self.extend_for_reversals(poly, nodes, stops, length + 15.0);
+        // [r23-trains] A reversal that does not retrace the track (a sharp
+        // switch between two branches, with no room to run on past it)
+        // would jump the train across: that route is refused, counted, and
+        // the goods wait (or go by road, `ORDER_GIVE_UP`).
+        if !rail::folds_retrace(&poly, length) {
+            self.rail.stats.routes_refused += 1;
+            return false;
+        }
+        if kind == TrainKind::Freight {
+            let yards: Vec<BuildingId> = stops.iter().map(|s| s.0).collect();
+            cargo = rail::fill_wagons(&mut self.rail.orders, &yards, cars as f32 * rail::WAGON_CAPACITY);
+        }
         let color = self.rng.random_range(0..8u8);
         // Where the route leaves the trunk and where it is back on it.
         // The hold point is the last trunk point before the track leaves
@@ -574,6 +585,17 @@ impl World {
         self.boxes_board_train(&mut boxes);
         let branch_nodes: Vec<NodeId> = nodes.iter().copied().filter(|n| (self.roads.node(*n).pos.y - TRUNK_Y).abs() >= 1.0).collect();
         let folds = rail::fold_points(&poly);
+        // [r23-trains] Where it waits for each shunt's track: its head clear
+        // of that track, after the reversal before it.
+        for sh in shunts.iter_mut() {
+            let floor = folds.iter().copied().filter(|&f| f < sh.from - 0.5).fold(0.0f32, f32::max);
+            let floor = if floor > 0.0 { floor + length + 1.0 } else { 0.0 };
+            let mut at = sh.from - 2.0;
+            while at > floor && crate::geom::project_on_segment(rail::point_along(&poly, at).0, sh.a, sh.b).1.distance(rail::point_along(&poly, at).0) < rail::SHUNT_FOUL {
+                at -= 2.0;
+            }
+            sh.wait = at.max(floor.min(sh.from - 2.0));
+        }
         // A train for a branch with a shunt holds a shunt's length short of
         // the switch (clear of a train shunting out); it is on the branch
         // only from the switch.
@@ -593,7 +615,7 @@ impl World {
     /// along with the arcs. Returns the new route, its nodes and stops, the
     /// indices of the shunt points in it, and the shunts.
     #[allow(clippy::type_complexity)]
-    pub(super) fn extend_for_reversals(&self, poly: Vec<Vec2>, mut nodes: Vec<NodeId>, mut stops: Vec<(BuildingId, f32)>) -> (Vec<Vec2>, Vec<NodeId>, Vec<(BuildingId, f32)>, Vec<usize>, Vec<rail::Shunt>) {
+    pub(super) fn extend_for_reversals(&self, poly: Vec<Vec2>, mut nodes: Vec<NodeId>, mut stops: Vec<(BuildingId, f32)>, clear: f32) -> (Vec<Vec2>, Vec<NodeId>, Vec<(BuildingId, f32)>, Vec<usize>, Vec<rail::Shunt>) {
         let mut out: Vec<Vec2> = Vec::with_capacity(poly.len());
         let mut shunt_pts = Vec::new();
         let mut shunts = Vec::new();
@@ -621,7 +643,7 @@ impl World {
             let mut pts: Vec<Vec2> = Vec::new();
             let mut len = 0.0f32;
             let mut prev: Option<NodeId> = None;
-            while len < rail::SHUNT_CLEAR {
+            while len < clear {
                 let here = self.roads.node(cur).pos;
                 let next = self
                     .roads
@@ -635,9 +657,9 @@ impl World {
                 let Some((n, d)) = next else { break };
                 let p = self.roads.node(n).pos;
                 let seg = here.distance(p);
-                if len + seg >= rail::SHUNT_CLEAR {
-                    pts.push(here + d * (rail::SHUNT_CLEAR - len));
-                    len = rail::SHUNT_CLEAR;
+                if len + seg >= clear {
+                    pts.push(here + d * (clear - len));
+                    len = clear;
                 } else {
                     pts.push(p);
                     len += seg;
@@ -649,7 +671,7 @@ impl World {
             }
             // A way on that ends before the train would clear the switch is
             // a dead end: the train reverses where it stands.
-            if len < rail::SHUNT_CLEAR - 0.5 {
+            if len < clear - 0.5 {
                 new_nodes.truncate(new_nodes.len().saturating_sub(pts.len()));
                 continue;
             }
@@ -667,7 +689,7 @@ impl World {
             out.push(a);
             inserts.push((acc_old, 2.0 * len));
             added += 2.0 * len;
-            shunts.push(rail::Shunt { from, to: from + 2.0 * len, a, b });
+            shunts.push(rail::Shunt { from, to: from + 2.0 * len, a, b, wait: from - 2.0 });
         }
         nodes.extend(new_nodes);
         // Stops beyond a shunt move on by its length.
@@ -780,35 +802,40 @@ impl World {
         }
         let ids: Vec<TrainId> = self.rail.trains.keys().collect();
         let waited = std::mem::take(&mut self.level_crossings.trains_waiting);
-        // [r23-trains] Shunts past a switch hold the track they run on.
+        // [r23-trains] Shunts past a switch hold the track they run on,
+        // reserved only while it is clear.
+        self.rail.reserve_shunts();
         let shunts = self.rail.active_shunts();
         for id in ids {
-            // [r4] (K50) The clear track ahead, up to the train in front.
-            let ahead = self.rail.clear_ahead(id);
-            // [rail-crossing] Short of a crossing not yet closed and clear.
-            let crossing = self.crossing_hold(id);
-            let branch_busy = self.rail.branch_busy_for(id);
-            // [r23-trains] Short of another train's shunt (a signal before
-            // it), unless already past that signal; and a train starting a
-            // shunt waits at the switch until no other train is on it.
+            // [r23-trains] Short of another train's reserved shunt (a signal
+            // before it), unless already on its track; a train whose next
+            // shunt is not yet its own waits clear of that track for it.
+            // The trains its own shunt holds it never waits for.
             let mut signal: Option<f32> = None;
+            let mut mine: Vec<TrainId> = Vec::new();
             {
                 let me = &self.rail.trains[id];
+                if let Some(i) = me.next_shunt().filter(|&i| me.turn.reserved != Some(i as u8)) {
+                    let sh = me.turn.shunts[i];
+                    if me.s < sh.from - 1.0 {
+                        signal = Some(sh.wait.max(me.s.min(sh.from - 2.0)));
+                    }
+                }
                 for (oid, sh) in &shunts {
                     if *oid == id {
-                        if me.s < sh.from - 1.0 && self.rail.trains.keys().any(|o| o != id && self.rail.train_on_track(o, sh.a, sh.b)) {
-                            let at = sh.from - 2.0;
-                            signal = Some(signal.map_or(at, |x: f32| x.min(at)));
-                        }
+                        mine.extend(self.rail.trains.keys().filter(|&o| o != id && self.rail.shunt_hold(o, id, sh).is_some()));
                         continue;
                     }
-                    let (lo, hi) = (me.s, me.s + 2000.0);
-                    let near = [sh.a, sh.b].into_iter().filter_map(|p| rail::project_on_poly_within(&me.poly, p, lo, hi).filter(|&(_, d)| d < 3.0).map(|(s, _)| s)).min_by(f32::total_cmp);
-                    if let Some(at) = near.map(|x| x - rail::SAFE_GAP - 10.0).filter(|&at| me.s < at) {
+                    if let Some(at) = self.rail.shunt_hold(id, *oid, sh) {
                         signal = Some(signal.map_or(at, |x: f32| x.min(at)));
                     }
                 }
             }
+            // [r4] (K50) The clear track ahead, up to the train in front.
+            let ahead = self.rail.clear_ahead_except(id, &mine);
+            // [rail-crossing] Short of a crossing not yet closed and clear.
+            let crossing = self.crossing_hold(id);
+            let branch_busy = self.rail.branch_busy_for(id);
             // A stop whose station or yard was pulled down is passed.
             while self.rail.trains[id].next_stop < self.rail.trains[id].stops.len() && !self.buildings.contains_key(self.rail.trains[id].stops[self.rail.trains[id].next_stop].0) {
                 self.rail.trains[id].next_stop += 1;
@@ -1055,7 +1082,6 @@ impl World {
                     }
                     // [r23-trains] As long as the two gantry cranes take at
                     // a real crane's rate.
-                    let _ = moves;
                     t.dwell = rail::yard_call_seconds(&t.boxes);
                     t.dwell_total = t.dwell;
                     off

@@ -20,6 +20,8 @@ fn main() {
             let e = still.entry(id).or_insert((t.s, w.clock.tick));
             if (e.0 - t.s).abs() > 0.5 {
                 *e = (t.s, w.clock.tick);
+            } else if w.clock.tick - e.1 == 60 && t.dwell <= 0.0 && t.turn.wait <= 0.0 {
+                println!("  STILL 1h: {:?} {:?} s {:.0} held {} state {:?} head {:?} reserved {:?}", id, t.kind, t.s, t.held, w.rail.state(id), t.head(), t.turn.reserved);
             } else if w.clock.tick - e.1 == 180 {
                 println!("  STILL 3h: {:?} {:?} s {:.0} dwell {:.0} held {} state {:?} head {:?}", id, t.kind, t.s, t.dwell, t.held, w.rail.state(id), t.head());
             }

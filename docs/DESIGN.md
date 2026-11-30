@@ -1650,10 +1650,15 @@ Citizens are rendered from their simulated positions every frame.
   length: where its route doubles back (a dead-end spur, or a branch left against the way it goes next)
   it stands, the driver changes ends (`rail::TURN_SECONDS`, 4 game minutes) and the last vehicle leads
   (`rail::Turn`; `Train::s` is always the leading end). Off a branch that faces away from where the train
-  goes next, the route runs on past the switch along the trunk for `rail::SHUNT_CLEAR` (the longest train
-  and a margin) and back, so the train is propelled clear of the switch before it reverses, and it leaves
-  town locomotive first; trains for the same branch hold that far short of the switch, and other trains
-  stop at a signal short of a shunt under way (`Rail::active_shunts`). The switch lock is per branch
+  goes next, the route runs on past the switch along the trunk for the train's length and 15 m and back,
+  so the train is propelled clear of the switch before it reverses, and it leaves town locomotive first;
+  trains for the same branch hold `rail::SHUNT_CLEAR` + 20 m short of the switch. A shunt's stretch of
+  trunk is a block reservation (`Rail::reserve_shunts`): granted only while no other train stands on it,
+  kept until the shunting train's tail is clear; until then the train waits with its head clear of that
+  track (`Shunt::wait`). Other trains stop at a signal short of a reserved shunt (`Rail::shunt_hold`),
+  never on it, and the shunting train never waits for the trains it holds. A route whose reversal would
+  not retrace the track (a sharp switch with no room to run on) is refused (`rail::folds_retrace`,
+  counted in `RailStats::routes_refused`). The switch lock is per branch
   (`Rail::branch_busy_for`: trains sharing a node off the trunk). A yard call is worked by two gantry
   cranes, each taking its half of the train, imports off before exports on, one box at a time at 2 game
   minutes a move (30 an hour, a rail gantry's rate), with 5 minutes standing before and after

@@ -91,6 +91,12 @@ pub struct Turn {
     /// How far short of its branch's start the train waits while the
     /// branch is busy (a shunt's length when the branch has a shunt).
     pub hold: f32,
+    /// [r23-trains] The shunt whose track this train holds (an index into
+    /// `shunts`): granted only while no other train stands on it, and
+    /// kept until its tail is clear of it again. Other trains are held
+    /// short of a reserved shunt; a train never starts one it has not got.
+    #[serde(default)]
+    pub reserved: Option<u8>,
 }
 
 /// [r23-trains] A shunt past a switch: the train runs on along the line it
@@ -102,7 +108,19 @@ pub struct Shunt {
     pub to: f32,
     pub a: Vec2,
     pub b: Vec2,
+    /// [r23-trains] Where the train waits for the shunt's track (arc): the
+    /// last point before the switch at least [`SHUNT_FOUL`] off its track,
+    /// so a train passing on it is never fouled by the one waiting.
+    #[serde(default)]
+    pub wait: f32,
 }
+
+/// [r23-trains] How far off a shunt's track a train waiting for it stands
+/// (its head), so trains passing on that track clear it.
+pub const SHUNT_FOUL: f32 = 6.0;
+/// [r23-trains] How far ahead of its waiting point a train asks for its
+/// shunt's track.
+pub const SHUNT_ASK: f32 = 300.0;
 
 /// [r23-trains] Seconds (traffic) a train stands at a reversal while the
 /// driver changes ends and the brakes are tested.
@@ -206,6 +224,13 @@ impl Train {
         self.turn.folds.iter().copied().find(|&f| f > self.s - 0.01)
     }
 
+    /// [r23-trains] The next shunt the train has still to make or clear
+    /// (its tail not yet past the end of it).
+    pub fn next_shunt(&self) -> Option<usize> {
+        let tail = self.s - self.length();
+        self.turn.shunts.iter().position(|sh| tail < sh.to + 1.0)
+    }
+
     /// [r23-trains] Reverse at the fold the train stands at: the last
     /// vehicle leads now, from where it stands.
     pub fn reverse_here(&mut self) {
@@ -278,7 +303,13 @@ impl Train {
             }
             secs += (at - s).max(0.0) / speed;
             calls.push(Call { stop, s: at, minutes: secs / tick });
-            secs += dwell;
+            // [r23-trains] A freight train stands at a yard as long as its
+            // cranes take: the imports it brings there (exports are not
+            // known until it calls).
+            secs += match self.kind {
+                TrainKind::Freight => yard_call_seconds_for(self.boxes.iter().filter(|b| b.yard == Some(stop) && b.lift == Lift::Aboard).count()).max(dwell),
+                TrainKind::Passenger => dwell,
+            };
             s = s.max(at);
         }
         secs += (self.total() - s).max(0.0) / speed;
@@ -325,6 +356,26 @@ pub fn sub_path(pts: &[Vec2], s0: f32, s1: f32) -> Vec<Vec2> {
     }
     out.push(point_along(pts, s1).0);
     out
+}
+
+/// [r23-trains] Whether the route retraces itself for `len` metres either
+/// side of every point where it doubles back (a dead end, or a shunt run
+/// past a switch and back): a train `len` long reversing there keeps its
+/// vehicles on the track they stand on. A fold that does not (a sharp
+/// switch between two branches) would jump the train from one to the other.
+pub fn folds_retrace(pts: &[Vec2], len: f32) -> bool {
+    let total = path_length(pts);
+    fold_points(pts).into_iter().all(|f| {
+        let reach = len.min(f).min(total - f);
+        let mut d = 2.0;
+        while d < reach {
+            if point_along(pts, f - d).0.distance(point_along(pts, f + d).0) > 2.5 {
+                return false;
+            }
+            d += 2.0;
+        }
+        true
+    })
 }
 
 /// [r23-trains] Arc lengths of every point where `pts` doubles back on

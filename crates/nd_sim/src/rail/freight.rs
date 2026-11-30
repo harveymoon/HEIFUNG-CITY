@@ -85,10 +85,6 @@ impl FreightManifest {
 /// [r4] (K33) Units of goods one twenty-foot container (one TEU) holds: a
 /// wagon carries two, or one forty-footer.
 pub const TEU_UNITS: f32 = WAGON_CAPACITY / 2.0;
-/// [r4] (K33) Traffic seconds the yard crane takes per container, and the
-/// shortest and longest stand of a freight train at a yard.
-pub const LIFT_SECONDS: f32 = 4.0;
-pub const FREIGHT_DWELL_MAX: f32 = 96.0;
 
 /// [r4] (K33) What sort of box goods travel in, by what they are: a dry
 /// box for most, a reefer (refrigerated, its machinery at the front end)
@@ -192,12 +188,6 @@ pub fn free_slots(boxes: &[BoxLoad], wagons: u8) -> Vec<(u8, u8)> {
     (1..=wagons).flat_map(|w| [(w, 0u8), (w, 1u8)]).filter(|&(w, s)| !taken(w, s)).collect()
 }
 
-/// [r4] (K33) The stand a freight train makes for `moves` crane moves
-/// (the old single-crane rule; [`yard_call_seconds`] is the stand now).
-pub fn freight_dwell(moves: usize) -> f32 {
-    (10.0 + moves as f32 * LIFT_SECONDS).clamp(DWELL_SECONDS, FREIGHT_DWELL_MAX)
-}
-
 /// [r23-trains] Gantry cranes on a freight yard's runway, each working its
 /// half of the train.
 pub const YARD_CRANES: usize = 2;
@@ -249,6 +239,11 @@ pub fn yard_plan(boxes: &[BoxLoad]) -> Vec<CraneMove> {
 /// work: the setup, the busier crane's moves, the finish (at least the
 /// plain stand of [`DWELL_SECONDS`]).
 pub fn yard_call_seconds(boxes: &[BoxLoad]) -> f32 {
-    let work = yard_plan(boxes).iter().map(|m| m.end).fold(CALL_SETUP, f32::max);
-    (work + CALL_FINISH).max(DWELL_SECONDS)
+    yard_call_seconds_for(boxes.iter().filter(|b| b.lift != Lift::Aboard).count())
+}
+
+/// [r23-trains] The same for `moves` crane moves: the busier crane makes
+/// its share of them one after another (as [`yard_plan`] splits them).
+pub fn yard_call_seconds_for(moves: usize) -> f32 {
+    (CALL_SETUP + moves.div_ceil(YARD_CRANES) as f32 * MOVE_SECONDS + CALL_FINISH).max(DWELL_SECONDS)
 }

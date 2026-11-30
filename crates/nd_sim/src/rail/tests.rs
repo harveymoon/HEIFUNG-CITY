@@ -214,3 +214,17 @@ fn two_cranes_share_a_yard_call_one_box_at_a_time() {
     assert!((yard_call_seconds(&boxes) - (CALL_SETUP + 3.0 * MOVE_SECONDS + CALL_FINISH)).abs() < 1e-3);
     assert!(yard_call_seconds(&[]) >= DWELL_SECONDS);
 }
+
+/// [r23-trains] A route that runs into a dead end and back retraces
+/// itself at its fold; one that turns sharply from one branch into
+/// another at a switch does not (a train reversing there would jump
+/// across), and is refused.
+#[test]
+fn only_reversals_that_retrace_the_track_are_allowed() {
+    let out_and_back = vec![Vec2::new(0.0, 0.0), Vec2::new(300.0, 0.0), Vec2::new(0.0, 0.0), Vec2::new(0.0, -50.0)];
+    assert!(folds_retrace(&out_and_back, 120.0));
+    let sharp = vec![Vec2::new(0.0, 0.0), Vec2::new(300.0, 0.0), Vec2::new(0.0, 60.0)];
+    assert_eq!(fold_points(&sharp).len(), 1);
+    assert!(!folds_retrace(&sharp, 120.0));
+    assert!(folds_retrace(&[Vec2::ZERO, Vec2::new(100.0, 0.0)], 120.0));
+}

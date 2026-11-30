@@ -243,3 +243,101 @@ fn a_freight_train_reverses_at_a_dead_end_yard_and_never_runs_through_itself() {
         assert!(propelled > 0, "east {east}: propelled between the reversals");
     }
 }
+
+/// [r23-trains] A station on the trunk east of the spur town's branch, for
+/// passenger trains that run straight through.
+fn trunk_station(w: &mut World) -> BuildingId {
+    w.place_rail_facility(RailFacility::Station, Vec2::new(900.0, TRUNK_Y + 18.0)).expect("a station by the trunk")
+}
+
+/// [r23-trains] (review of r23-trains) A passenger train already on the
+/// shunt's stretch of trunk when the freight train comes up to its shunt:
+/// the shunt is not started (the stretch is not reserved) until the
+/// passenger train is clear of it, the passenger train is never held on it,
+/// and both leave town. The reviewer's repro froze both for good.
+#[test]
+fn a_train_on_the_shunt_track_when_a_shunt_comes_up_is_never_deadlocked() {
+    for east in [true, false] {
+        // Inserted 20 m in from the shunt's far end, and (east only, where
+        // the freight comes out of the branch) 20 m in from the switch.
+        let spots: &[bool] = if east { &[true, false] } else { &[true] };
+        for &from_b in spots {
+            let (mut w, yard) = spur_yard_town(east);
+            let station = trunk_station(&mut w);
+            w.rail.orders.push(crate::rail::RailOrder { cargo: Cargo { from: yard, to: BuildingId::default(), resource: Resource::Parts, amount: 300.0, price: 10.0 }, since: 0 });
+            assert!(w.spawn_train(TrainKind::Freight, &[yard]));
+            let fid = w.rail.trains.keys().next().unwrap();
+            let sh = w.rail.trains[fid].turn.shunts[0];
+            let mut pid = None;
+            for _ in 0..6000 {
+                if pid.is_none() {
+                    let t = &w.rail.trains[fid];
+                    // When the old rule made the shunt active.
+                    if t.s > sh.from - rail::BLOCK - t.length() && t.dwelling_at().is_none() && t.hold_point().is_none_or(|h| t.s > h + 0.5) {
+                        assert!(w.spawn_train(TrainKind::Passenger, &[station]));
+                        let p = w.rail.trains.keys().find(|&k| k != fid).unwrap();
+                        let spot = if from_b { sh.b + (sh.a - sh.b).normalize() * 20.0 } else { sh.a + (sh.b - sh.a).normalize() * 20.0 };
+                        let pt = &mut w.rail.trains[p];
+                        let (s, d) = rail::project_on_poly(&pt.poly, spot).unwrap();
+                        assert!(d < 3.0, "east {east}: the spot is on the passenger train's route ({d:.1} m off)");
+                        pt.s = s;
+                        pt.prev_s = s;
+                        pid = Some(p);
+                    }
+                }
+                tick(&mut w, 1);
+                if let Some(p) = pid {
+                    if !w.rail.trains.contains_key(fid) && !w.rail.trains.contains_key(p) {
+                        break;
+                    }
+                }
+            }
+            let p = pid.expect("the shunt came up");
+            let state = |id| w.rail.trains.get(id).map(|t: &Train| (t.s, t.held, t.v, t.turn.made, t.turn.reserved));
+            assert!(!w.rail.trains.contains_key(fid) && !w.rail.trains.contains_key(p), "east {east} from_b {from_b}: both trains left town: freight {:?} passenger {:?}", state(fid), state(p));
+        }
+    }
+}
+
+/// [r23-trains] A soak of the spur town: freight trains to the dead-end
+/// yard and passenger trains through on the trunk for two game days. No
+/// train stands for an hour away from a stop (a deadlock), none runs
+/// through itself, and trains keep coming and going.
+#[test]
+fn trains_on_the_spur_town_never_stand_an_hour_away_from_a_stop() {
+    for east in [true, false] {
+        let (mut w, yard) = spur_yard_town(east);
+        let station = trunk_station(&mut w);
+        let mut stood: std::collections::HashMap<crate::rail::TrainId, u32> = Default::default();
+        let (mut freights, mut passengers, mut left) = (0u32, 0u32, 0usize);
+        let mut seen: Vec<crate::rail::TrainId> = Vec::new();
+        for minute in 0..2 * 1440 {
+            if w.rail.trains.len() < rail::MAX_TRAINS {
+                if minute % 110 == 0 {
+                    w.rail.orders.push(crate::rail::RailOrder { cargo: Cargo { from: yard, to: BuildingId::default(), resource: Resource::Parts, amount: 100.0 + (minute % 7) as f32 * 30.0, price: 10.0 }, since: minute as u64 });
+                    freights += w.spawn_train(TrainKind::Freight, &[yard]) as u32;
+                } else if minute % 45 == 0 {
+                    passengers += w.spawn_train(TrainKind::Passenger, &[station]) as u32;
+                }
+            }
+            tick(&mut w, 1);
+            left += seen.iter().filter(|id| !w.rail.trains.contains_key(**id)).count();
+            seen = w.rail.trains.keys().collect();
+            for (id, t) in &w.rail.trains {
+                if let Some(pair) = through_itself(t) {
+                    panic!("east {east}: train {id:?} runs through itself {pair:?} at minute {minute}");
+                }
+                if t.v < 0.1 && t.dwelling_at().is_none() && t.turn.wait <= 0.0 {
+                    let n = stood.entry(id).or_insert(0);
+                    *n += 1;
+                    assert!(*n <= 60, "east {east}: {:?} train {id:?} stood an hour away from a stop at minute {minute}: s {:.0} held {} made {} reserved {:?} state {:?}; trains {:?}", t.kind, t.s, t.held, t.turn.made, t.turn.reserved, w.rail.state(id), w.rail.trains.iter().map(|(i, o)| (i, o.kind, o.s.round(), o.v, o.held)).collect::<Vec<_>>());
+                } else {
+                    stood.remove(&id);
+                }
+            }
+        }
+        eprintln!("east {east}: {freights} freight and {passengers} passenger trains added, {left} left town");
+        assert!(freights >= 10 && passengers >= 10, "east {east}: trains ran: {freights} freight, {passengers} passenger");
+        assert!(left as u32 >= freights + passengers - rail::MAX_TRAINS as u32, "east {east}: trains left town: {left} of {}", freights + passengers);
+    }
+}
