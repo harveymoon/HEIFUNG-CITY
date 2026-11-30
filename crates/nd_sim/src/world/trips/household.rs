@@ -373,6 +373,9 @@ impl World {
             .buildings
             .iter()
             .filter(|(id, b)| b.land_use == LandUse::Residential && b.operating() && b.free_homes() > 0 && b.annex.is_none() && keep(self, *id))
+            // [r23-market] (Harvey flag 3, 2026-11-30) Not a home nobody can
+            // walk to (homes across the water have their own ways in).
+            .filter(|(_, b)| !(self.lot_cut_off(b.lot, crate::world::connectivity::Net::Walk) && !self.lot_across_water(b.lot)))
             .map(|(id, b)| (id, b.tier, net(self, id, b.rent)))
             .filter(|(id, _, rent)| cheaper_than.is_none_or(|(h, r)| *id != h && *rent < r * 0.95))
             .filter(|(_, _, rent)| *rent <= income * RENT_STRESS_SHARE)
@@ -382,6 +385,8 @@ impl World {
             let choices: Vec<BuildingId> = comfortable.iter().filter(|(_, t)| *t == best).map(|(id, _)| *id).collect();
             let choices = if family { self.family_homes(choices) } else { choices };
             let choices = self.hill_homes(best, choices);
+            // [r23-market] (GAP-5) The better places of the tier first.
+            let choices = self.better_places(choices, family);
             let choices = match near {
                 Some(p) if choices.len() > 4 => {
                     let mut by: Vec<(f32, BuildingId)> = choices.iter().map(|b| (self.job_spot(*b).map_or(f32::MAX, |s| s.distance(p)), *b)).collect();
@@ -496,7 +501,10 @@ impl World {
     pub(in crate::world) fn emigrate(&mut self, cid: CitizenId, why: crate::economy::LeaveReason) {
         if self.remove_citizen(cid) {
             self.economy.emigrated_total += 1;
-            self.economy.emigrated_by[why.index()] += 1;
+            match why {
+                crate::economy::LeaveReason::Unhappy => self.economy.emigrated_unhappy += 1,
+                r => self.economy.emigrated_by[r.index()] += 1,
+            }
         }
     }
 

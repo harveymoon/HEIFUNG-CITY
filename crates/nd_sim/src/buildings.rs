@@ -577,6 +577,21 @@ pub struct Building {
     /// empty (`estate::FORECLOSE_OCCUPANCY`).
     #[serde(default)]
     pub empty_days: u8,
+    /// [r23-market] (GAP-8) The housing market's markup on this home's rent
+    /// (`world/liveability.rs`): falls while homes of its tier stand empty
+    /// round it, rises while they are full; bounded (`RENT_ADJ_MIN..MAX`).
+    #[serde(default)]
+    pub rent_adj: f32,
+    /// [r23-market] (GAP-8) The labour market's markup on this job's wage,
+    /// the same for its whole sector (land use and tier): rises while jobs
+    /// go unfilled, falls while people want work; bounded.
+    #[serde(default)]
+    pub wage_adj: f32,
+    /// [r23-market] (GAP-5) What living here is like, refreshed at midnight
+    /// (`world/liveability.rs`): health care, safety, parks, clean air,
+    /// each 0..1. `None` until the first midnight (old saves).
+    #[serde(default)]
+    pub place: Option<[f32; 4]>,
     /// The business operating here, for non-residential buildings.
     pub business: Option<Business>,
     /// Car spaces: integrated into towers, a few under middle-tier blocks,
@@ -804,6 +819,9 @@ impl Building {
             high_land_days: 0,
             notice_until: None,
             empty_days: 0,
+            rent_adj: 0.0,
+            wage_adj: 0.0,
+            place: None,
             business: None,
             parking_capacity: 0,
             parking_used: 0,
@@ -1082,7 +1100,7 @@ impl Building {
 
     pub fn update_rent(&mut self, land_value: f32) {
         self.land_value = land_value;
-        self.rent = self.tier.base_rent() * (0.6 + land_value) * (0.7 + 0.3 * self.condition);
+        self.rent = self.tier.base_rent() * (0.6 + land_value) * (0.7 + 0.3 * self.condition) * (1.0 + self.rent_adj);
         // [land] Bought outright: the household that owns it pays no rent.
         if self.plot.form.is_some_and(|f| f.owner_occupied()) {
             self.rent = 0.0;
@@ -1105,7 +1123,7 @@ impl Building {
             LandUse::Park => 50.0,
             LandUse::Residential => 0.0,
         };
-        base * self.tier.wage_multiplier()
+        base * self.tier.wage_multiplier() * (1.0 + self.wage_adj)
     }
 
     /// Homes not taken by a household.
