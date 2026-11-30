@@ -70,6 +70,8 @@ mod pressure;
 /// [inspector] Painted head-and-shoulders portraits of citizens.
 mod portrait;
 pub mod saves;
+/// [r23-saves] The Esc menu and the question before quitting.
+pub mod game_menu;
 mod taxes;
 /// [toll-inspect] The inspector on a toll booth.
 mod toll;
@@ -169,6 +171,12 @@ pub struct UiFlags {
     /// [photo] Photo mode: egui still runs but nothing it lays out is
     /// drawn (`photo.rs`; F10 or the remote `photo_mode`).
     pub photo_mode: bool,
+    /// [r23-saves] The Esc menu is open (`game_menu`).
+    pub esc_menu: bool,
+    /// [r23-saves] Quitting with unsaved work: the question is up.
+    pub quit_prompt: bool,
+    /// [r23-saves] Quit on the next frame (after the save writers finish).
+    pub quit_now: bool,
 }
 
 impl UiFlags {
@@ -203,6 +211,8 @@ impl Plugin for UiPlugin {
             // [fonts] Before the pass begins, so the first pass already has them.
             .add_systems(PreUpdate, install_fonts.after(EguiPreUpdateSet::InitContexts).before(EguiPreUpdateSet::BeginPass))
             .add_systems(PreUpdate, read_input_flags.after(EguiPreUpdateSet::BeginPass))
+            .add_systems(PreUpdate, game_menu::esc_key.after(read_input_flags))
+            .add_systems(Last, game_menu::close_requests)
             .add_systems(Update, saves::autosave.in_set(SimSet::Sync))
             .add_systems(EguiPrimaryContextPass, (side_panel, pins::map_pins.after(side_panel), social::bubbles.after(side_panel), junction::hover_button.after(side_panel), junction::on_map.after(side_panel), junction::hold_time.after(side_panel), land::land_window.after(side_panel), nav_pad::pad.after(side_panel), lines::map_numbers::stop_numbers.after(side_panel)));
     }
@@ -354,6 +364,7 @@ pub(crate) fn side_panel(
     newgame::window(ctx, &mut p, content);
     history::window(ctx, &mut p, content);
     title::screen(ctx, &mut p);
+    game_menu::window(ctx, &mut p);
     // [tools] The Intersection editor's panel (its arrows are on the map).
     junction::window(ctx, &mut p);
     // [fix/roads-tools] A plan not built yet: the bar at the top (G2).

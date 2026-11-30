@@ -91,7 +91,13 @@ fn window_size() -> WindowResolution {
 fn main() {
     // [home] First: every relative path from here on is inside the home folder.
     match home::enter() {
-        Ok(home) => eprintln!("home folder: {}", home.display()),
+        Ok((home, copied)) => {
+            eprintln!("home folder: {}", home.display());
+            // [r23-saves] The one-time copy of the old exe-folder home.
+            if let Some(c) = copied {
+                eprintln!("home folder: {c}");
+            }
+        }
         Err(e) => eprintln!("home folder not entered ({e}); using the working directory"),
     }
     crash::install();
@@ -113,6 +119,9 @@ fn main() {
                 present_mode: if std::env::var("ND_NO_VSYNC").is_ok_and(|v| v == "1") { bevy::window::PresentMode::AutoNoVsync } else { bevy::window::PresentMode::AutoVsync },
                 ..default()
             }),
+            // [r23-saves] The X and Alt+F4 ask first when there is unsaved
+            // work (`ui::game_menu::close_requests`).
+            close_when_requested: false,
             ..default()
         }))
         .add_plugins((gamepad::SafeGamepadPlugin, swapchain::SwapchainGuardPlugin))

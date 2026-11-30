@@ -222,6 +222,15 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("name", "optional: save as a named game, saves/<name>.ron (file-safe) with a sidecar <name>.meta.json and a map picture <name>.png"),
         ("path", "optional; neither: writes saves/city.ron and a dated slot (with a picture)"),
     ] },
+    Cmd { name: "quit", aliases: &[], effect: Files, run: files::quit, help: &[
+        ("save", "bool: quick save first (saves/city.ron and a dated slot), then quit"),
+        ("force", "bool: quit even with unsaved work, without saving"),
+        ("returns", "quitting (true: the game exits after this reply and any save still being written), or asked (true: unsaved work, so the game shows its question: Save and quit / Quit without saving / Cancel)"),
+    ] },
+    Cmd { name: "game_menu", aliases: &[], effect: View, run: files::game_menu, help: &[
+        ("open", "bool, omitted toggles: the Esc menu (Resume, Save, Load, Title, Settings, Quit)"),
+        ("returns", "open, quit_prompt (the question before quitting is up), unsaved_work"),
+    ] },
     Cmd { name: "city_name", aliases: &["city_identity"], effect: Game, run: identity::city_name, help: &[
         ("name", "optional: rename the city (tidied, at most 40 characters; empty leaves it unnamed)"),
         ("returns", "name, display_name, game_id (null for a legacy save until it is next saved), history_entries"),

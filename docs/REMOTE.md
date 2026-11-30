@@ -23,7 +23,7 @@ server (see [`tools/mcp/README.md`](../tools/mcp/README.md)). The code is `crate
     is **withdrawn and does not run**, so retrying is safe. A command the game had already started
     (a long `step`) is waited for, up to 5 minutes.
 - Environment: `ND_REMOTE_PORT` picks the port (default 4817); `ND_REMOTE=0` disables the server. `ND_WINDOW=WxH` sets the starting window size (default 1600x900), and `ND_UI_SCALE` the text size, for layout checks.
-  [home] Paths the API takes or returns (`saves/...`, `screenshots/...`, `exports/...`, the flags file) are inside the game's home folder: the exe's folder, or `ND_HOME` (`ND_HOME=.` for the working directory).
+  [home] Paths the API takes or returns (`saves/...`, `screenshots/...`, `exports/...`, the flags file) are inside the game's home folder: [r23-saves] `%APPDATA%\HEIFUNG_CITY` (the player's own folder, no longer the exe's folder), or `ND_HOME` when set (`ND_HOME=.` for the working directory; agents and test instances always set it), or `ND_USER_DIR` in place of `%APPDATA%\HEIFUNG_CITY` (tests of the move). `status` reports it as `home`, and `unsaved_work` (play time or edits since the last save; asked about before quitting). The first run with an empty `%APPDATA%\HEIFUNG_CITY` copies the old exe-folder home into it once (never moves; `home_migration.log` lists what).
   If the port is taken the game logs a warning and runs without the API.
 
 ```sh
@@ -162,9 +162,11 @@ step stops there: `ticks` says how many ran and `stopped` says why (`committee_m
 | `seed_demo` | | lays out and implements the demo district (works on any map) |
 | `save` | `name` or `path`, both optional | `name`: a named game, as Saves, Save as: `saves/<name>.ron` (the name made file-safe: ASCII letters, digits and `-` kept, the rest `_`, at most 48 characters), a sidecar `saves/<name>.meta.json` (name as typed, day, population, treasury, buildings, landscape, saved_unix) and a top-down map picture `saves/<name>.png`, rendered offscreen and written about half a second later. Reply `path`, `name`, `thumbnail`, `meta` (absolute). Neither: `saves/city.ron` plus a dated slot, like Quick save (with a sidecar and `saves/city.png`). `path`: just that file |
 | `load` | `path` (`.ron`, see the file rules), `confirm` (see below) | as the Load button: the selection and the tools' ids reset (their settings stay), the city comes up paused; closes the title screen. A failed load is an error and leaves the running city as it was |
-| `list_saves` | | `saves`, newest first: `path`, `name` (as typed for named games; "Latest quick save", "Autosave", "Quick save, day N" otherwise), `kind` (named / latest / autosave / dated), `modified_unix`, `bytes`, `day`, `population`, `treasury`, `buildings`, `landscape` (null for saves without a sidecar), `thumbnail` (absolute PNG path, or null), `city` (the city's name; an old named save's save name; "Unnamed city" otherwise), `game_id` (null before ids); `by_city`: `[{city, saves: [path, ...]}]`, the grouping the title screen and the Saves window show |
+| `list_saves` | | `saves`, newest first: `path`, `name` (as typed for named games; "Latest quick save", "Autosave", "Quick save, day N" otherwise), `kind` (named / latest / autosave / dated / rescue), `modified_unix`, `bytes`, `day`, `population`, `treasury`, `buildings`, `landscape` (null for saves without a sidecar), `thumbnail` (absolute PNG path, or null), `city` (the city's name; an old named save's save name; "Unnamed city" otherwise), `game_id` (null before ids); `by_city`: `[{city, saves: [path, ...]}]`, the grouping the title screen and the Saves window show |
 | `city_name` | `name` optional | without `name`: `name` (as kept, "" when unnamed), `display_name`, `game_id` (null for a save from before ids until it is next saved), `history_entries`. With `name`: renames the city (control characters dropped, spaces folded, at most 40 characters; "" leaves it unnamed); saves from then on carry it |
 | `game_history` | `action` list (default) / bookmark / unmark / mark / revert, and per action below | the running game's history of autosaves (below) |
+| `quit` | `save` (bool: quick save first), `force` (bool: quit without saving) | [r23-saves] neither: as the window's X or Alt+F4: quits (`quitting: true`) when nothing is unsaved, else shows the game's question (`asked: true`: Save and quit / Quit without saving / Cancel). The game waits for an autosave or quick save still being written, then exits |
+| `game_menu` | `open` (bool, omitted toggles) | [r23-saves] the Esc menu (Resume, Save, Load, Title, Settings, Quit); reply `open`, `quit_prompt`, `unsaved_work` |
 
 The **title screen** comes up at startup (unless `ND_TITLE=0`) over a paused city: [title] the
 games as cards with their pictures on the left (grouped by game id, the game played last first and
@@ -179,7 +181,7 @@ screenshot the city should close it first.
 
 Paths are limited to `saves/`, `screenshots/`, `exports/` and the temp folder (see
 [Who may call](#who-may-call)). Relative ones are taken from the game's home folder ([home]: the
-exe's folder, or `ND_HOME`).
+`%APPDATA%\HEIFUNG_CITY` since r23, or `ND_HOME`).
 
 **City name and game id.** Every world carries its city's name and a game id (saved with it,
 and repeated in each sidecar as `city` and `game_id`). `new_game` and `generate_city` make a
@@ -188,6 +190,15 @@ fresh id and take an optional `name`; the New game window and the title screen a
 and gets one the next time it is saved (any save, or the next autosave). Its city name is the
 name it was saved under when it is a named save (the sidecar's name as typed, else the file
 name with spaces), and "Unnamed city" for the quick save slots and the autosave.
+
+**Autosaves, rescue saves, delete and rename** [r23-saves]. Besides the daily one, the game
+autosaves every few real minutes (Settings, SAVES; 5 by default; paused too) when the city changed
+since the last autosave and has unsaved work; the older autosaves step down to `autosave.1.ron`,
+`autosave.2.ron` (3 kept by default; `list_saves` shows them as kind `autosave`). A crash (a
+panic, a lost GPU device) writes the city on screen to `saves/rescue-<unix ms>-day<N>.ron` (kind
+`rescue`; never over a save; the newest 3 kept). The title screen renames and deletes a save or a
+whole city (every save and history entry of the game), after a confirmation; a renamed city's
+sidecars carry the new name, which the city takes when one of them is loaded.
 
 **Game history.** Each daily autosave is also written to
 `saves/history/<game id>/<unix ms>-day<N>.ron` with its sidecar and picture; the newest 8
@@ -1607,7 +1618,9 @@ looks) with the note. `flags {since?, clear?}` lists them: `id`, `tick`, `time`,
 `selection`, `look_at`, `snapshot` (the `selected` reply when flagged: a stuck car may have moved on
 since) and `now` (its live detail, or null once it is gone). `flag {note}` flags the current
 selection from the API. Flags live in the running game and are also appended to
-`flags/claude_flags.jsonl` under its working directory.
+`flags/claude_flags.jsonl` under its home folder. [r23-saves] Harvey's flags file is now
+`%APPDATA%\HEIFUNG_CITY\flags\claude_flags.jsonl` (`C:\Users\<user>\AppData\Roaming\HEIFUNG_CITY\flags\claude_flags.jsonl`),
+not `target/release/flags/`; the old file stays where it was, copied once.
 
 ```json
 {"cmd": "selected"}

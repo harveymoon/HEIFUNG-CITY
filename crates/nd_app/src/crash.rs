@@ -30,6 +30,23 @@ static LAST_IO: Mutex<Option<String>> = Mutex::new(None);
 static RESERVE_PTR: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
 static IN_OOM: AtomicBool = AtomicBool::new(false);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+/// [r23-saves] A panic that was not contained happened (on any thread): the
+/// game is going down, so the city is written as a rescue save when the
+/// sim lets go of it (`SimCore`'s drop).
+static CRASHED: AtomicBool = AtomicBool::new(false);
+
+/// [r23-saves] Whether the game crashed this session (a panic not caught by
+/// `contain`): a lost GPU device panics on the render thread, and the app
+/// then exits with an error rather than unwinding the main thread.
+pub fn crashed() -> bool {
+    CRASHED.load(Ordering::SeqCst)
+}
+
+/// [r23-saves] The game's crash handling is on (`install` ran: the game,
+/// not a unit test).
+pub fn installed() -> bool {
+    INSTALLED.load(Ordering::SeqCst)
+}
 /// [r16-crash] Where contained panics were logged this session.
 static LOGGED_AT: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
 
@@ -192,6 +209,7 @@ pub fn install() {
             }
             return;
         }
+        CRASHED.store(true, Ordering::SeqCst);
         write_log(&panic_text(info));
         default(info);
     }));
@@ -255,6 +273,25 @@ pub struct CrashPlugin;
 impl Plugin for CrashPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Last, track);
+        // [r23-saves] `ND_TEST_PANIC=main|render`: panic on that thread
+        // `ND_TEST_PANIC_SECS` (default 20) seconds after start, to try the
+        // rescue save. Test instances only.
+        if let Ok(which) = std::env::var("ND_TEST_PANIC") {
+            let secs: f32 = std::env::var("ND_TEST_PANIC_SECS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(20.0);
+            let at = std::time::Instant::now() + std::time::Duration::from_secs_f32(secs.max(0.0));
+            let boom = move || {
+                if std::time::Instant::now() >= at {
+                    panic!("ND_TEST_PANIC: a test crash");
+                }
+            };
+            if which == "render" {
+                if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
+                    render.add_systems(bevy::render::Render, boom);
+                }
+            } else {
+                app.add_systems(Update, boom);
+            }
+        }
     }
 }
 

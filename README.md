@@ -159,7 +159,8 @@ More on the [project page](https://harveymoon.github.io/HEIFUNG-CITY/), all take
 - **Hot-reloading data**: `assets/palette.ron` (every world colour; glow above 1.0 blooms) and
   `assets/rules/buildings.ron` (the building grammar and style table) reload while the game runs.
 - **Saves** as compressed RON snapshots with a picture, grouped by game on the title screen, with
-  daily autosaves kept as history you can revert to.
+  daily autosaves kept as history you can revert to, an autosave every few minutes, a rescue save
+  when the game crashes, a question before quitting with unsaved changes and an Esc menu.
 - **Playtest flags**: `F8` bookmarks whatever is selected with a note and a snapshot of its state,
   so whoever fixes it sees exactly what was meant.
 - **Headless**: the simulation runs in tests, probes and a terminal with no window.
@@ -177,7 +178,9 @@ cargo build -p nd_app --release
 target\release\heifung_city.exe
 ```
 
-Or simply `cargo run --release -p nd_app`. Saves go to a `saves` folder next to the exe.
+Or simply `cargo run --release -p nd_app`. Saves, settings, flags and screenshots go to
+`%APPDATA%\HEIFUNG_CITY` (the first run copies them once from the old home beside the exe;
+`ND_HOME` picks another folder). Playtest flags are in `%APPDATA%\HEIFUNG_CITY\flags\claude_flags.jsonl`.
 
 Other useful commands:
 

@@ -70,13 +70,16 @@ Open work: `todo.md` (sorted by area; tick items with "→ DONE [branch]: what")
   instances so they do not play through Harvey's speakers.
 - `ND_REMOTE_PORT=48xx` (pick a free port, never 4817), `ND_TITLE=0` (skip the title screen),
   `ND_QUALITY=low|medium|high|auto`. [home] The game keeps `saves/`, `flags/`, `assets/` and
-  its settings in its home folder: the exe's folder, whatever the working directory, or `ND_HOME`
-  (`ND_HOME=.` for the working directory). Run your own exe build (or set `ND_HOME` to a folder
-  of yours) so they stay yours; never point it at `target/release`.
+  its settings in its home folder: since r23 Harvey's own `%APPDATA%\HEIFUNG_CITY`, or `ND_HOME`
+  (`ND_HOME=.` for the working directory). **Always set `ND_HOME`** to a folder of yours for any
+  instance you start: without it the game reads and writes Harvey's real saves and settings (and
+  a first run with an empty `%APPDATA%\HEIFUNG_CITY` would fill it from your exe's folder). Never
+  point it at `target/release`.
 - Drive it with `curl -H "Content-Type: application/json" -d '{"cmd":"..."}' http://127.0.0.1:<port>/cmd`:
   `status`, `step`, `generate_city {preset, seed}`, `camera`, `screenshot`, `select`,
   `inspect`, `report`, `tool`, `overlay`, `window`. Full list: `{"cmd":"help"}`.
 - `load`, `new_game` and `generate_city` need `"confirm": true` once the city has unsaved play time
   (a fresh, untouched city needs none). F8 is Flag for Claude; the camera jump is Shift+F8.
 - Harvey's in-game flags ("Flag for Claude") land in `flags/claude_flags.jsonl` under the
-  game's home folder (`target/release/flags`), and via the `flags` command.
+  game's home folder (since r23 `%APPDATA%\HEIFUNG_CITY\flags`; before, `target/release/flags`),
+  and via the `flags` command.
