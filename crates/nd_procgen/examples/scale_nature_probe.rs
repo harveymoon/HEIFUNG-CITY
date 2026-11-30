@@ -105,4 +105,33 @@ fn main() {
         }
         println!("{:?}: height {} crown {}", flora, stats(&hs), stats(&ws));
     }
+    println!("
+== street_tree (kerb zone: trunk 1.1 m from the kerb, nearest facade 2.4 m), per flora, h 9..12, c 2.0..2.5");
+    for flora in [Flora::Leafy, Flora::Palms, Flora::Conifers, Flora::Dry, Flora::Moss] {
+        let mut p = pal.clone();
+        p.flora = flora;
+        let (mut hs, mut ws, mut fr, mut rb, mut fb) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for k in 0..60 {
+            let mut g = Geometry::default();
+            let h = 9.0 + 3.0 * (k as f32 / 59.0);
+            let c = 2.0 + 0.5 * ((k * 7 % 60) as f32 / 59.0);
+            let w = Vec2::new(0.0, 5.1 * k as f32 + 0.7);
+            nd_procgen::climate::street_tree(&mut g, &p, w, Vec2::X, h, c, 1.1, 2.4, p.foliage);
+            let (hh, ww, _) = measure(&g);
+            hs.push(hh);
+            ws.push(ww);
+            let m = g.get(Surface::Foliage);
+            let pts = || m.positions.iter();
+            fr.push(pts().map(|q| q[0]).fold(f32::MIN, f32::max));
+            rb.push(pts().filter(|q| q[0] < -1.1).map(|q| q[1]).fold(99.0, f32::min));
+            fb.push(pts().filter(|q| q[0] >= -1.1).map(|q| q[1]).fold(99.0, f32::min));
+        }
+        println!("{:?}: height {} crown {} facade-side reach {} base over road {} base over footway {}", flora, stats(&hs), stats(&ws), stats(&fr), stats(&rb), stats(&fb));
+    }
+    println!("
+== lot trees (tree_in / tree / tree_world) for the styles' asks (h, canopy) -> (height, crown radius)");
+    for (h, c) in [(1.8, 0.7), (2.6, 1.1), (3.5, 1.4), (3.5, 3.0), (4.0, 3.5), (4.5, 4.0), (5.0, 2.0), (6.0, 2.4), (7.0, 1.4), (8.0, 2.6), (10.0, 4.5)] {
+        let (hh, rr) = nd_procgen::buildings::parts::lot_tree_size(h, c);
+        println!("ask h {h:4.1} c {c:3.1}: {hh:4.1} m tall, crown {:3.1} m across", rr * 2.0);
+    }
 }

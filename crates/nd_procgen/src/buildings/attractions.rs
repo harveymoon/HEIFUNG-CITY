@@ -1003,7 +1003,11 @@ pub fn zoo(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             let q = w + Vec2::from_angle(a) * (r * 0.5 * ((k % 3) as f32 * 0.3 + 0.3));
             g.part(Matte).boxed(Vec3::new(q.x, 2.0 + (k % 4) as f32, q.y), Vec3::new(0.5, 0.2, 0.3), a, rgba(pal.awning(k)));
         }
-        tree_kind(g, w, 0.0, TreeKind::Round, 5.0, 2.2, pal.bark, pal.foliage);
+        // [sc-nature] [tree-size] The aviary's tree under its 6.3 m dome
+        // (r x 0.9): 5.5 m, crown 4 m across (0.7 x its height, open-grown
+        // broadleaf 0.6-1.0, Urban Tree Database), the perched birds in
+        // it. Was a 6.5 m tree through the dome's mesh.
+        tree_kind(g, w, 0.0, TreeKind::Round, 5.5, 2.0, pal.bark, pal.foliage);
     }
     // Trees in the corners left.
     for p in free_spots(c, plan, 2.5, &taken, 14) {
@@ -1036,7 +1040,11 @@ fn enclosure(g: &mut Geometry, pal: &Palette, rng: &mut impl Rng, w: Vec2, r: f3
     match biome % 6 {
         // Savanna: giraffes and zebras by a lone tree.
         0 => {
-            tree_kind(g, w + Vec2::new(r * 0.4, -r * 0.3), 0.0, TreeKind::Round, 4.5, 2.6, pal.bark, mul(pal.foliage_dry, 1.1));
+            // [sc-nature] [tree-size] An umbrella thorn (Vachellia tortilis,
+            // 4-20 m with a flat crown wider than tall; Orwa et al. 2009,
+            // Agroforestree Database): 7 m, over the giraffes' 4.5-5.5 m
+            // heads, its crown inside the fence (0.5 r out, 0.45 r wide).
+            tree_kind(g, w + Vec2::new(r * 0.4, -r * 0.3), 0.0, TreeKind::Round, 7.0, (r * 0.45).min(4.0), pal.bark, mul(pal.foliage_dry, 1.1));
             for k in 0..2 {
                 giraffe(g, n(k), k as f32 * 1.7);
             }

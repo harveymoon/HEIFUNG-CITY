@@ -197,6 +197,9 @@ pub fn scatter_nature(cfg: &TerrainConfig, palette: &Palette, seed: u64, clear: 
                 (Flora::Dry, 8) => tree_kind(&mut g, p, y, TreeKind::Dead, 4.0 + size * 8.0, 0.0, mul(palette.bark, 0.8), dry),
                 (Flora::Dry, _) => tuft(&mut g, mul(dry, 0.9), 0.8 + size * 1.2),
                 // Meadow and woodland: leafy trees in clumps, bushes, grass.
+                // [tree-size] Lone open-land trees 10-20 m, crown radius
+                // 0.3-0.42 x height (open-grown spread 0.6-1.0 x height,
+                // Urban Tree Database); jungle-edge 10-22 m.
                 (Flora::Leafy, 0..=3) => scrub_world(&mut g, &mut rng, p, y, 0.8 + size * 1.0, mul(mix(leaf, dry, tint * 0.3), 0.9 + tint * 0.3)),
                 (Flora::Leafy, 4) => rock_world(&mut g, &mut rng, p, y, 0.4 + size * 1.0, mul(rock, 0.85 + tint * 0.3)),
                 (Flora::Leafy, 5..=7) => tree_kind(&mut g, p, y, TreeKind::Round, 10.0 + size * 10.0, (10.0 + size * 10.0) * (0.3 + 0.12 * size), palette.bark, mul(leaf, 0.8 + tint * 0.45)),
@@ -214,6 +217,8 @@ pub fn scatter_nature(cfg: &TerrainConfig, palette: &Palette, seed: u64, clear: 
                 (Flora::Conifers, 7) => tree_kind(&mut g, p, y, TreeKind::Dead, 4.0 + size * 10.0, 0.0, [0.5, 0.48, 0.45], dry),
                 (Flora::Conifers, _) => scrub_world(&mut g, &mut rng, p, y, 0.6 + size * 0.7, mul(leaf, 0.9)),
                 // Lava field: moss cushions over black rock, a stunted tree or two.
+                // [tree-size] Downy birch 2-7 m (Icelandic woods 2-8 m,
+                // Icelandic Forest Service).
                 (Flora::Moss, 0..=4) => tuft(&mut g, mul(mix(leaf, dry, tint * 0.4), 0.8 + tint * 0.4), 1.4 + size * 2.4),
                 (Flora::Moss, 5..=7) => rock_world(&mut g, &mut rng, p, y, 0.5 + size * 1.6, mul(palette.ground, 1.6 + tint)),
                 (Flora::Moss, 8) => tree_kind(&mut g, p, y, TreeKind::Round, 2.0 + size * 5.0, (2.0 + size * 5.0) * 0.35, [0.55, 0.53, 0.5], mul(leaf, 0.9)),

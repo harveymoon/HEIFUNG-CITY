@@ -10,17 +10,50 @@ use super::*;
 /// [sc-nature] The share of a lot tree's `canopy` that is its crown's
 /// radius. The styles size and place their trees with `canopy` about the
 /// crown's width (the round tree drew a crown 0.94 x canopy across), and
-/// keep them that far inside their lots; [`crate::props::tree`] now takes
-/// the crown's radius, so the lot wrappers hand it on at this share and
-/// a lot tree keeps the footprint its style planned. Its `h` is the whole
-/// height (it was the crown's middle).
+/// keep them that far inside their lots; [`crate::props::tree`] takes the
+/// crown's radius, so the lot wrappers hand it on at this share and a lot
+/// tree keeps the footprint its style planned.
 pub const LOT_CROWN: f32 = 0.47;
 
+/// [sc-nature] Grown garden and lot trees: at least 7 m tall, the low end
+/// of grown street trees (7-12 m, USDA Urban Tree Database, McPherson et
+/// al. 2016) so a garden tree and the street tree outside are the same
+/// age (RHS: garden trees reach 8-12 m in 10-20 years); at most 15 m.
+pub const LOT_TREE_MIN_H: f32 = 7.0;
+pub const LOT_TREE_MAX_H: f32 = 15.0;
+/// The narrowest crown a grown tree has against its height: fastigiate
+/// cultivars, e.g. Carpinus betulus 'Frans Fontaine' 8-12 m tall, 2.5-4 m
+/// across (RHS), about 0.25-0.33.
+pub const NARROWEST_CROWN: f32 = 0.25;
+
+/// [sc-nature] [tree-size] The whole height and crown radius of a lot tree
+/// a style asks for as `h` (the old crown middle) and `canopy` (about its
+/// crown's width). The crown keeps the footprint the style planned
+/// (`LOT_CROWN`), so it fits its spot. The height is what the style drew
+/// before (`h + 0.62 canopy + 0.15`, the old crown top), raised to a grown
+/// tree's [`LOT_TREE_MIN_H`], but never taller than its crown allows
+/// ([`NARROWEST_CROWN`]): a tree in a 2 m spot is a small one. They were
+/// 3.5-6.5 m tall from the old values, next to 9-12 m street trees.
+pub fn lot_tree_size(h: f32, canopy: f32) -> (f32, f32) {
+    let rr = canopy * LOT_CROWN;
+    let planned = h + 0.62 * canopy + 0.15;
+    let tallest = (2.0 * rr * 1.07 / NARROWEST_CROWN).min(LOT_TREE_MAX_H);
+    (planned.max(LOT_TREE_MIN_H).min(tallest), rr)
+}
+
+/// [sc-nature] [tree-size] A tree in a planter on a roof or terrace: an
+/// extra-heavy nursery standard (4.0-4.5 m, Hillier Nurseries trade sizes
+/// after BS 3936-1) a few years on, 4.5 m with a crown 2.4 m across, its
+/// crown's lowest point 2.4 m+ over the terrace people walk on (TDAG,
+/// National Highways footway clearance).
+pub const PLANTER_TREE_H: f32 = 4.5;
+pub const PLANTER_TREE_R: f32 = 1.2;
+
 /// A tree on the lot for the palette's climate (round where it is dry or
-/// mild, palms, conifers or birches elsewhere): `h` its whole height,
-/// `canopy` about its crown's width (see [`LOT_CROWN`]).
+/// mild, palms, conifers or birches elsewhere), sized by [`lot_tree_size`].
 pub fn tree_in(g: &mut Geometry, f: &Frame, pal: &crate::palette::Palette, p: Vec2, h: f32, canopy: f32, leaf: [f32; 3]) {
-    crate::climate::climate_tree(g, pal, f.to_world(p.x, p.y), h, canopy * LOT_CROWN, leaf);
+    let (h, rr) = lot_tree_size(h, canopy);
+    crate::climate::climate_tree(g, pal, f.to_world(p.x, p.y), h, rr, leaf);
 }
 
 pub fn tree(g: &mut Geometry, f: &Frame, p: Vec2, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
@@ -30,10 +63,10 @@ pub fn tree(g: &mut Geometry, f: &Frame, p: Vec2, h: f32, canopy: f32, bark: [f3
 /// [r13-detail] The tree family lives in the shared prop library.
 pub use crate::props::TreeKind;
 
-/// A round tree on the ground at a world point (`canopy` about its
-/// crown's width, see [`LOT_CROWN`]).
+/// A round tree on the ground at a world point, sized by [`lot_tree_size`].
 pub fn tree_world(g: &mut Geometry, w: Vec2, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
-    tree_kind(g, w, 0.0, TreeKind::Round, h, canopy * LOT_CROWN, bark, leaf);
+    let (h, rr) = lot_tree_size(h, canopy);
+    tree_kind(g, w, 0.0, TreeKind::Round, h, rr, bark, leaf);
 }
 
 /// Any tree, standing on ground at height `y` at a world point

@@ -388,6 +388,11 @@ fn size_of(flora: Flora, sp: Species, cover: Cover, a: f32, b: f32) -> (f32, f32
             (h, h * (0.13 + b * 0.07))
         }
         Species::Acacia => (5.0 + a * 7.0, 3.0 + b * 3.5),
+        // [sc-nature] A snag is a dead tree of the stand, no taller than its
+        // living trees (it loses its top as it decays): in dry country up
+        // to the 12 m of the acacias and saguaros there (was 5-18 m, over
+        // them), elsewhere 5-18 m under 20-30 m stands.
+        Species::Dead if flora == Flora::Dry => (4.0 + a * 7.8, 0.0),
         Species::Dead => (5.0 + a * 13.0, 0.0),
         Species::Cactus => (3.0 + a * 9.0, 0.16 + b * 0.16),
         Species::Bush => {
@@ -585,11 +590,13 @@ pub fn draw_tree_far(g: &mut Geometry, pal: &Palette, s: &TreeSpot) {
             // A trunk stub so a crown does not float over open ground.
             spindle(m, p, crate::props::trunk_radius(h) * 1.2, y, y + 0.2, y + cy - ry * 0.6, 3, rot, rgba(if s.species == Species::Birch { BIRCH_BARK } else { pal.bark }));
         }
-        Species::Conifer => spindle(m, p, c.min(h * 0.27), y + h * 0.18, y + h * 0.25, y + h, 5, rot, leaf),
+        Species::Conifer => spindle(m, p, c.min(h * 0.25), y + h * 0.18, y + h * 0.25, y + h, 5, rot, leaf),
         Species::Palm => {
             // [sc-nature] The fronds' reach (props: 0.24 h, 2.2-5.5 m); a
             // palm spot has no canopy, so the far crown was a bare stick.
-            let reach = (0.24 * h).clamp(2.2, 5.5) * 0.85;
+            // The near fronds' full reach (it was 0.85 x: the palms grew
+            // 17 % wider at the switch to near detail).
+            let reach = (0.24 * h).clamp(2.2, 5.5);
             spindle(m, p, 0.3, y, y + 0.3, y + h, 3, rot, rgba(mul(pal.bark, 1.4)));
             spindle(m, p, reach, y + h - 1.2, y + h - 0.4, y + h + 0.4, 5, rot, leaf);
         }

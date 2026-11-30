@@ -217,8 +217,9 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: TreeKind, h: f32, canopy: f
             // size), the crown no wider than a spruce or fir grows: crown
             // width 0.25-0.5 x height (young to mature Picea abies / Abies
             // alba, EUFORGEN species sheets; RHS: 12 m+ tall, 4-8 m spread
-            // at 20-50 years), so a radius of at most 0.27 x height.
-            let canopy = canopy.min(h * 0.27);
+            // at 20-50 years), so a radius of at most 0.25 x height (the
+            // widest, 0.5 x height across; was 0.27, past the source).
+            let canopy = canopy.min(h * 0.25);
             g.part(Wood).cylinder(w, trunk_radius(h), trunk_radius(h) * 0.55, y, y + h * 0.3, 6, rgba(bark));
             // [r19-photo] Each tier a smooth-shaded cone whose skirt hangs
             // in points (alternate rim points lower and further in), not a
@@ -340,6 +341,27 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: TreeKind, h: f32, canopy: f
 /// close up"). About 70 triangles in the base mesh (was 42), the limbs
 /// near detail.
 fn round_tree(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
+    round_tree_pruned(g, w, y, h, canopy, Vec2::ZERO, 0.0, bark, leaf);
+}
+
+/// [sc-nature] The lowest point of a round tree's crown over its foot, for
+/// a tree `h` tall with crown radius `canopy` (what [`round_tree`] draws,
+/// the rings' jitter included).
+pub fn round_crown_base(h: f32, canopy: f32) -> f32 {
+    let (h, rr) = (h.max(1.0), canopy.clamp(0.3, h.max(1.0) * 0.6));
+    let rx = rr * 0.95;
+    let ry = (rr * 0.75).max(h * 0.2).min(h * 0.33);
+    h - ry * 1.02 - 0.95 * (ry + 0.08 * rx.min(ry))
+}
+
+/// [sc-nature] A round tree pruned the way street trees are (BS 3998:2010
+/// crown lifting and building clearance): its crown centre moved `shift`
+/// off the trunk (cut back on the building side, grown out over the road)
+/// and its crown's lowest point at least `base_min` over its foot (5.2 m
+/// over a carriageway, National Highways; 2.4 m over a footway). A
+/// `base_min` of 0 is the open-grown tree.
+#[allow(clippy::too_many_arguments)]
+pub fn round_tree_pruned(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, shift: Vec2, base_min: f32, bark: [f32; 3], leaf: [f32; 3]) {
     let seed = hmix(w.x.to_bits() as u64, w.y.to_bits() as u64);
     let r = |k: u64| h01(seed, k);
     // [sc-nature] `h` is the tree's whole height and `canopy` its crown's
@@ -359,17 +381,20 @@ fn round_tree(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32
     // crown-ratio field guide), at most 0.66 x, so a narrow forest crown
     // is a tall oval, not a ball on a 15 m pole.
     let ry = (rr * 0.75).max(h * 0.2).min(h * 0.33);
+    // A lifted crown is shallower (its lower limbs cut off): the base at
+    // `base_min` whatever the jitter (see `round_crown_base`).
+    let ry = if base_min > 0.0 { ry.min(((h - base_min) / (1.97 + 0.076)).max(0.3)) } else { ry };
     // (The rings' up-and-down jitter scales with the narrower of the two
     // radii: on a tall narrow crown a share of its height folded the
     // small top ring over.)
     let cy = y + h - ry * 1.02;
     let fork = (cy - ry * (0.55 + 0.15 * r(3))).max(y + h * 0.25);
-    let trunk_top = Vec3::new(w.x + lean.x * 0.5, fork, w.y + lean.y * 0.5);
+    let trunk_top = Vec3::new(w.x + lean.x * 0.5 + shift.x * 0.4, fork, w.y + lean.y * 0.5 + shift.y * 0.4);
     let b = rgba(bark);
     // Trunk radius from the height: a 10 m tree ~0.28 m across at breast
     // height, a 25 m one ~0.6 m (Urban Tree Database dbh-height curves).
     g.part(Wood).tube(Vec3::new(w.x, y - 0.05, w.y), trunk_top, trunk_radius(h), 6, b);
-    let c = Vec2::new(w.x, w.y) + lean;
+    let c = Vec2::new(w.x, w.y) + lean + shift;
     // Limbs from the fork up into the crown: near detail (seen under the
     // crown from close by only).
     let limbs = 2 + (r(4) * 1.99) as usize;

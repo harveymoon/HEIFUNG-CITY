@@ -246,6 +246,53 @@ pub fn climate_tree(g: &mut Geometry, pal: &Palette, w: Vec2, h: f32, canopy: f3
     }
 }
 
+/// [sc-nature] Crown clearances for street trees: 1 m from a facade
+/// (building clearance pruning, BS 3998:2010; the cross-lane check asked
+/// trunk-to-facade minus about 1 m), 5.2 m over a carriageway and 2.4 m
+/// over a footway (National Highways vegetation clearances; county
+/// guidance gives 5.1-5.3 m and 2.4-2.6 m).
+pub const FACADE_CLEAR: f32 = 1.0;
+pub const ROAD_HEADROOM: f32 = 5.2;
+pub const FOOTWAY_HEADROOM: f32 = 2.4;
+
+/// [sc-nature] A street tree in the kerb-side furniture zone for the
+/// palette's climate, `h` tall with a crown radius of up to `canopy`,
+/// pruned to fit its street: `out` points from the road to the buildings,
+/// `kerb` is the trunk's distance to the kerb face and `facade` its
+/// distance to the nearest facade the street allows. The crown is cut back
+/// on the building side to `facade` - [`FACADE_CLEAR`] and grows out over
+/// the road instead (by up to half its radius), lifted to
+/// [`ROAD_HEADROOM`] where it reaches past the kerb. In cold climates the
+/// street tree is a birch, not a conifer: Nordic cities' street trees are
+/// lindens, rowans, birches and maples, conifers almost never (Sjöman et
+/// al. 2012, Urban Forestry & Urban Greening 11: ten Nordic cities), and a
+/// spruce cannot be crown-lifted over a pavement. Palms stand as drawn.
+#[allow(clippy::too_many_arguments)]
+pub fn street_tree(g: &mut Geometry, pal: &Palette, w: Vec2, out: Vec2, h: f32, canopy: f32, kerb: f32, facade: f32, leaf: [f32; 3]) {
+    let r = crate::hash::hash01_sin(w);
+    let (h, canopy, bark, leaf) = match pal.flora {
+        Flora::Palms if r < 0.6 => {
+            tree_kind(g, w, 0.0, TreeKind::Palm, h, canopy, mul(pal.bark, 1.3), mul(leaf, 1.1));
+            return;
+        }
+        Flora::Conifers | Flora::Moss => (h * 0.8, canopy * 0.7, [0.55, 0.53, 0.5], mix(leaf, [0.2, 0.24, 0.08], 0.3)),
+        _ => (h, canopy, pal.bark, leaf),
+    };
+    let (rr, shift, base) = street_crown(canopy, kerb, facade);
+    crate::props::round_tree_pruned(g, w, 0.0, h, rr, -out.normalize_or_zero() * shift, base, bark, leaf);
+}
+
+/// [sc-nature] The pruned street crown (radius, shift toward the road,
+/// lowest point) for a crown asking a radius `canopy`.
+pub fn street_crown(canopy: f32, kerb: f32, facade: f32) -> (f32, f32, f32) {
+    let back = (facade - FACADE_CLEAR).max(0.4);
+    // The crown's bumps reach 1.07 x its radius (props::round_tree).
+    let rr = canopy.min(back / (1.07 - 0.5));
+    let shift = (rr * 1.07 - back).clamp(0.0, rr * 0.5);
+    let base = if rr * 1.07 + shift > kerb { ROAD_HEADROOM } else { FOOTWAY_HEADROOM };
+    (rr, shift, base)
+}
+
 /// Can a steam vent stand at `p`: off every road and track and not under a
 /// building? (Hot spots predate the city; their vents keep to open ground.)
 pub fn vent_clear(world: &nd_sim::World, p: Vec2) -> bool {
@@ -286,6 +333,65 @@ mod tests {
                 assert!(c[0] > 0.5, "roof snowed on");
             } else {
                 assert!((c[0] - 0.3).abs() < 1e-6, "walls stay");
+            }
+        }
+    }
+
+    /// [sc-nature] Every direct round-tree caller is sized on purpose: a
+    /// `climate_tree`, `TreeKind::Round` or `raised_tree` call outside the
+    /// tree library must carry a `[tree-size]` note (its real size and
+    /// source) in the lines above it. Changing what the tree arguments mean
+    /// once left 17 callers unconverted; a new or missed one fails here.
+    #[test]
+    fn every_round_tree_caller_is_sized() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let skip = ["props.rs", "climate.rs", "site.rs", "forest.rs", "golden_tests.rs"];
+        let mut missed = Vec::new();
+        let mut stack = vec![root];
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap() {
+                let path = e.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let name = path.file_name().unwrap().to_string_lossy().to_string();
+                if !name.ends_with(".rs") || skip.contains(&name.as_str()) {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                let lines: Vec<&str> = text.lines().collect();
+                for (i, l) in lines.iter().enumerate() {
+                    let code = l.split("//").next().unwrap_or("");
+                    let call = code.contains("climate_tree(") || (code.contains("TreeKind::Round") && code.contains("tree_kind(")) || (code.contains("raised_tree(") && !code.contains("fn raised_tree"));
+                    if call && !lines[i.saturating_sub(12)..i].iter().any(|x| x.contains("[tree-size]")) {
+                        missed.push(format!("{}:{}", name, i + 1));
+                    }
+                }
+            }
+        }
+        assert!(missed.is_empty(), "round-tree callers with no [tree-size] note: {missed:?}");
+    }
+
+    /// [sc-nature] A street tree's crown clears the facades by 1 m and sits
+    /// 5.2 m over the road wherever it reaches past the kerb.
+    #[test]
+    fn street_crowns_clear_facades_and_traffic() {
+        for (kerb, facade) in [(1.1f32, 2.4f32), (1.1, 4.0), (1.1, 6.0)] {
+            for canopy in [2.0f32, 2.5, 4.0] {
+                for h in [9.0f32, 12.0] {
+                    let (rr, shift, base) = street_crown(canopy, kerb, facade);
+                    assert!(rr * 1.07 - shift <= facade - FACADE_CLEAR + 1e-4, "crown in the facade: {h} {canopy} {facade}");
+                    assert!(shift <= rr * 0.5 + 1e-4);
+                    if rr * 1.07 + shift > kerb {
+                        assert_eq!(base, ROAD_HEADROOM);
+                    }
+                    // Draw it and measure: the foliage's lowest point.
+                    let mut g = Geometry::default();
+                    crate::props::round_tree_pruned(&mut g, Vec2::new(3.3, 7.1), 0.0, h, rr, Vec2::new(0.0, -shift), base, [0.3; 3], [0.2, 0.5, 0.2]);
+                    let low = g.part(Surface::Foliage).positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+                    assert!(low >= base - 0.05, "crown base {low} under {base} (h {h}, r {rr})");
+                }
             }
         }
     }
