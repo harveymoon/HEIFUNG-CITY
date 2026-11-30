@@ -725,7 +725,12 @@ pub fn generate_back_use(lot: &Lot, use_: nd_sim::estate::BackUse, toward: Vec2,
                     continue;
                 }
                 trees += 1;
-                let (h, r, k) = (rng.random_range(3.5..6.0), rng.random_range(2.2..3.4), rng.random_range(0.85..1.1));
+                // [r23-backlots] [tree-size] Garden trees planted when the
+                // plot was taken in: heavy to extra-heavy standards
+                // 3.5-4.5 m (Hillier Nurseries trade sizes after BS 3936-1),
+                // a few years on 5-7 m with crowns 3-4.6 m across, inside
+                // the 2.5 m the grid keeps from the plot's edge.
+                let (h, r, k) = (rng.random_range(5.0..7.0), rng.random_range(1.5..2.3), rng.random_range(0.85..1.1));
                 crate::climate::climate_tree(&mut g, pal, p, h, r, mul(pal.foliage, k));
             }
             let side = to_owner.perp();
