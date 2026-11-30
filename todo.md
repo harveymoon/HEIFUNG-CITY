@@ -821,6 +821,8 @@ Found in nd_procgen outside `src/buildings/` and judged too risky or too big for
 - [ ] sc-cross Left (buildings): outside their own sources: single garage 3.8 m (3.0-3.7), loading doors up to 4.5 m wide (4.3 max), train shed 42 m (25-40), fire station doors 4.0 m high (4.3) (docs/scale/buildings.md)
 - [ ] sc-cross note: pickups 5.34 m and Cybertruck 5.72 m overhang the 5.0 m car-park bays; real bays are 4.8-5.5 m, so they do in life too. No change
 
+- [ ] sc-cross review leftovers (coordinator 2026-11-30): (a) neon tower Low kept at 3-4 drawn floors because its signs float over the roof on 1-2 floors: rework the signs, then draw the sim's floors; (b) freighters still sail under road decks with 5.6 m room (island33: all 6 freighters, 25/35 ferries, 9/11 car ferries a day): routes must respect air draft or navigable channels need real clearance / opening spans (item 5 only partly done); (c) the 4 m freighter keel can show through the river bed within ~8 m of a bank (bed 1.2 m at the bank, raster.rs:235); (d) E175 nacelle source wrong (CF34-8E fan 1.17 m, max 1.35 m; drawn 1.6 m); (e) donut/ring stunt cars jump half a length when the stunt starts (vehicle.rs body_pose_at); (f) hillside_steps Low with 1 floor still draws 2; roof gear can slightly overlap a stair housing; quay crane_hinge comment stale.
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)

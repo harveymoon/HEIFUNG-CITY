@@ -243,7 +243,10 @@ pub fn ship_mesh(freighter: bool, palette: &Palette) -> MeshData {
     // ship), the CC1700 river-sea design 3.4 m, bigger coasters about 5 m.
     // The drawn river bed is at most 4.7 m deep (`landscape::raster`), so
     // the hull stays above it. The deck stays 2.5 m up.
-    let bottom = [Vec3::new(-half, -FREIGHTER_DRAUGHT, -beam * 0.5), Vec3::new(half - beam, -FREIGHTER_DRAUGHT, -beam * 0.5), Vec3::new(half, -FREIGHTER_DRAUGHT, 0.0), Vec3::new(half - beam, -FREIGHTER_DRAUGHT, beam * 0.5), Vec3::new(-half, -FREIGHTER_DRAUGHT, beam * 0.5)];
+    // The small passenger ferry (not a freighter) keeps 1.5 m: small ferries
+    // draw about 1.5-2.5 m.
+    let d = if freighter { FREIGHTER_DRAUGHT } else { 1.5 };
+    let bottom = [Vec3::new(-half, -d, -beam * 0.5), Vec3::new(half - beam, -d, -beam * 0.5), Vec3::new(half, -d, 0.0), Vec3::new(half - beam, -d, beam * 0.5), Vec3::new(-half, -d, beam * 0.5)];
     let top: Vec<Vec3> = bottom.iter().map(|p| Vec3::new(p.x, 2.5, p.z)).collect();
     m.frustum(&bottom, &top, rgba(hull));
     // The deck, paler than the hull. `frustum` already capped the top in

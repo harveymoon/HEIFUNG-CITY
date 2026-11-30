@@ -383,9 +383,10 @@ pub fn neon_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let body = clip_box(&c.poly, lo.x, hi.x, lo.y, lo.y + td);
     let body = if body.is_empty() { c.poly.clone() } else { body };
     let floors = match form {
-        // [sc-cross] The sim's floors (it drew 3-4 on 1-2 floor lots: a
-        // 13.5 m roof for two floors).
-        Form::Low => (c.floors as i32).clamp(1, 4),
+        // At least 3: its signs are laid out for 3+ floors (on 1-2 floors they
+        // floated over the roof). Drawing 1-2 floor lots at their real height
+        // needs the signs reworked: todo.md (scale pass).
+        Form::Low => (c.floors as i32).clamp(3, 4),
         // [sc-buildings] The building's floors (it drew 2 to 3 more).
         Form::Mid => c.floors as i32,
         Form::High => (c.floors as i32).clamp(10, 24),
