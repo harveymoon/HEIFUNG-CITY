@@ -543,7 +543,7 @@ pub fn nearby_bodies(sim: &Sim, p: Vec2, floor: f32) -> Vec<Body> {
         if car.pos.distance(p) > 40.0 {
             continue;
         }
-        let (pos, heading) = car.pose_at(f);
+        let (pos, heading) = car.body_pose_at(f);
         if pos.distance(p) > 12.0 || (w.car_height_at(car, pos) - floor).abs() > 2.5 {
             continue;
         }

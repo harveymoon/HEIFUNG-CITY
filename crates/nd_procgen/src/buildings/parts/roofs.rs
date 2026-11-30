@@ -54,9 +54,22 @@ pub fn roof_gear(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], y
             5 => antenna_mast(g, c, p, y, rng.random_range(4.0..10.0)),
             6 => solar_array(g, f, p, y, rng.random_range(2.0..4.0), rng.random_range(1.5..3.0), rng.random_range(0.0..1.5), c.palette.glass_dark),
             _ => {
-                // stair bulkhead
-                f.bx(g, Concrete, p.x, y + 1.3, p.y, Vec3::new(3.0, 2.6, 2.4), mul(pick(rng, &c.palette.concrete), 0.9));
-                f.bx(g, Matte, p.x, y + 1.2, p.y - 1.25, Vec3::new(1.0, 2.1, 0.08), DARK);
+                // Stair bulkhead over the top flight of a dog-leg stair
+                // ([sc-buildings] it was 3.0 x 2.4 m, too short for a
+                // stair): two 1.1 m flights side by side and their landings,
+                // 2.6 x 4.6 m in plan (Approved Document K / IBC 1011:
+                // goings of 0.28 m, 18 risers to a 3.1 m storey), 2.8 m
+                // high over the 2.0 m headroom; a 1.0 x 2.1 m door. Left
+                // out where it would hang over the roof's edge.
+                let col = mul(pick(rng, &c.palette.concrete), 0.9);
+                let (hx, hz) = (1.3f32, 2.3f32);
+                if [(-hx, -hz), (hx, -hz), (hx, hz), (-hx, hz)].iter().all(|&(du, dv)| point_in_polygon(Vec2::new(p.x + du, p.y + dv), poly)) {
+                    // A centimetre and more apart by the order placed, so two
+                    // that overlap never share a roof plane.
+                    let bh = 2.8 + 0.013 * placed as f32;
+                    f.bx(g, Concrete, p.x, y + bh * 0.5, p.y, Vec3::new(hx * 2.0, bh, hz * 2.0), col);
+                    f.bx(g, Matte, p.x, y + 1.05, p.y - hz - 0.05, Vec3::new(1.0, 2.1, 0.08), DARK);
+                }
             }
         }
     }

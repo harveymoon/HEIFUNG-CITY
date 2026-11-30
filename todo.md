@@ -810,6 +810,16 @@ Found in nd_procgen outside `src/buildings/` and judged too risky or too big for
 - [ ] Flag 1 (day 41 08:53, look_at (379,1699), works barge 1:11 "Works Barge 14"): "this barge was jittering around when it docked". Islands/barges lane (r23-islands); not looked at by r23-fix.
 - [ ] Flag 2 (day 41 14:30, look_at (271,1609), Tideway Ferry Port 1274:1): "lots of construction sites but no cranes or construction workers? on the islands it should look like things are happening even if only barges come". Islands lane (r23-islands); not looked at by r23-fix.
 
+## Scale pass 2026-11-30
+
+- [x] sc-buildings: drawn floors now match the building's floors on 10 Hong Kong / Akira styles (they drew 2-7 extra), real stair housings, lift rooms, balcony guards (1.1 m) and container gantries; 49 items checked against standards (docs/scale/buildings.md)
+- [ ] sc-buildings Left: stadium lot (1,800-3,840 m²) is too small for a real pitch (105 x 68 m); needs a bigger `ServiceKind::Stadium.min_area` (sim, Harvey's call)
+- [ ] sc-buildings Left: power plant sites are scale models of their output (40 MW wind on 800 m², 400 MW nuclear on 1,500 m²); cooling towers ~50 m vs 100-200 m real (sim balance)
+
+- [x] sc-vehicles: road vehicles drawn on their sim body (they stood half a length ahead), articulated lorry 9.6 -> 16.5 m and artic bus 13.6 -> 18.1 m (sim too), bus/hatchback axles, heavy lorry cabs 3.05 m, helicopter, fire engine, ambulance, police car, coaches, plane fuselages, pallets to real sizes (docs/scale/vehicles.md)
+- [ ] sc-vehicles left: rigid lorries, fire engines and ambulances still queue as 4.5 m cars (overlap in standing queues; needs the kerb parking reworked first)
+- [ ] sc-vehicles left: straddle carrier 6.0 m wide (real about 4.9 m) and the rail yard gantry at 11.4 m (real RMG 15-18 m over a four-high stack)
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)

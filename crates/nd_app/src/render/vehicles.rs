@@ -492,7 +492,7 @@ pub(super) fn sync_cars(
     for (id, ents) in state.cars.iter() {
         let Some(car) = traffic.cars.get(*id) else { continue };
         // [driving] Along the substep poses, not a chord across the turn.
-        let (mut pos, mut heading) = car.pose_at(f);
+        let (mut pos, mut heading) = car.body_pose_at(f);
         // Lifted when selected, whether through its driver or, for a bus or
         // truck with nobody to inspect, as the vehicle itself.
         let selected = lifted.citizen == Some(car.citizen) || lifted.car == Some(*id);
@@ -563,7 +563,7 @@ pub(super) fn sync_cars(
         let ids: Vec<CarId> = vr.trails.keys().copied().collect();
         for id in ids {
             let Some(car) = traffic.cars.get(id) else { continue };
-            let (pos, heading) = car.pose_at(f);
+            let (pos, heading) = car.body_pose_at(f);
             let tail = pos - SVec2::new(heading.cos(), heading.sin()) * 1.4;
             // [r16-ground] At the car's own road (under a viaduct, not its deck).
             let p = Vec3::new(tail.x, 0.05 + w.car_height_at(car, tail), tail.y);
@@ -622,7 +622,7 @@ pub(super) fn check_car_bodies(
                 // [r19-fix1] A lorry in a depot's bay is drawn in the bay
                 // (`sync_cars`), not at the kerb where the sim holds it:
                 // that was "1 away from their car" every 5 s.
-                let p = sim.bay_pose(id).map_or_else(|| car.pose_at(sim.frac()).0, |b| b.0);
+                let p = sim.bay_pose(id).map_or_else(|| car.body_pose_at(sim.frac()).0, |b| b.0);
                 let f = SVec2::new(tf.translation.x, tf.translation.z).distance(p) > 20.0;
                 hidden += h as usize;
                 no_mesh += m as usize;
@@ -642,7 +642,7 @@ pub(super) fn check_car_bodies(
 /// [carlife] Where a car on the road is drawn this frame: the same pose
 /// and height the per-frame update gives it (`sync_cars`).
 pub(super) fn car_pose(car: &nd_sim::Car, f: f32, w: &nd_sim::World) -> Transform {
-    let (pos, heading) = car.pose_at(f);
+    let (pos, heading) = car.body_pose_at(f);
     let lift = w.car_height_at(car, pos);
     Transform::from_translation(Vec3::new(pos.x, lift + 0.05, pos.y)).with_rotation(Quat::from_rotation_y(-heading))
 }
