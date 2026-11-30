@@ -72,9 +72,10 @@ Open work: `todo.md` (sorted by area; tick items with "→ DONE [branch]: what")
   `ND_QUALITY=low|medium|high|auto`. [home] The game keeps `saves/`, `flags/`, `assets/` and
   its settings in its home folder: since r23 Harvey's own `%APPDATA%\HEIFUNG_CITY`, or `ND_HOME`
   (`ND_HOME=.` for the working directory). **Always set `ND_HOME`** to a folder of yours for any
-  instance you start: without it the game reads and writes Harvey's real saves and settings (and
-  a first run with an empty `%APPDATA%\HEIFUNG_CITY` would fill it from your exe's folder). Never
-  point it at `target/release`.
+  instance you start. Without it only the main checkout's `target/release` exe uses
+  `%APPDATA%\HEIFUNG_CITY`; any other exe (worktree, BUILD_CACHE target) falls back to its own
+  folder with a WARNING [r23-saves]. Never point `ND_HOME`, `ND_USER_DIR` or `APPDATA` at Harvey's
+  folders or `target/release`.
 - Drive it with `curl -H "Content-Type: application/json" -d '{"cmd":"..."}' http://127.0.0.1:<port>/cmd`:
   `status`, `step`, `generate_city {preset, seed}`, `camera`, `screenshot`, `select`,
   `inspect`, `report`, `tool`, `overlay`, `window`. Full list: `{"cmd":"help"}`.

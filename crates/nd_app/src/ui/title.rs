@@ -114,6 +114,15 @@ pub fn screen(ctx: &egui::Context, p: &mut UiCtx) {
             if p.flags.message.starts_with("load failed") {
                 ui.label(egui::RichText::new(&p.flags.message).color(crate::ui::WARN));
             }
+            // [r23-saves] The one-time copy of the old home's history, under way.
+            if let Some((done, total)) = crate::home::copy_progress() {
+                let f = if total > 0 { done as f32 / total as f32 } else { 0.0 };
+                ui.add(egui::ProgressBar::new(f.clamp(0.0, 1.0)).desired_width(420.0).text(format!("Copying your old cities' history into the new home folder: {:.1} of {:.1} GB (the game can be played meanwhile)", done as f64 / 1e9, total as f64 / 1e9)));
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            }
+            if let Some(n) = crate::home::note() {
+                ui.label(egui::RichText::new(n).color(crate::ui::WARN));
+            }
             ui.add_space(10.0);
             if games.is_empty() {
                 section(ui, "SAVED GAMES");
@@ -176,10 +185,15 @@ pub fn screen(ctx: &egui::Context, p: &mut UiCtx) {
                 });
                 ui.horizontal(|ui| {
                     hint(ui, "The city:");
-                    if ui.small_button("Rename city…").on_hover_text("Every save of this game takes the new name").clicked() {
+                    // [r23-saves] Not on the legacy "Unnamed city" group (saves
+                    // of different cities), nor deleting while the old
+                    // history is still being copied in.
+                    let mixed = game.is_mixed();
+                    let copying = crate::home::copy_progress().is_some();
+                    if ui.add_enabled(!mixed, egui::Button::new("Rename city…").small()).on_hover_text("Every save of this game takes the new name").on_disabled_hover_text(super::saves::MIXED).clicked() {
                         pending = Pending::RenameGame(game.key.clone(), game.city.clone());
                     }
-                    if ui.small_button("Delete city…").on_hover_text("Every save of this game, its history too (asks first)").clicked() {
+                    if ui.add_enabled(!mixed && !copying, egui::Button::new("Delete city…").small()).on_hover_text("Every save of this game, its history too (asks first)").on_disabled_hover_text(if mixed { super::saves::MIXED } else { "Waiting for the old history to finish copying" }).clicked() {
                         pending = Pending::DeleteGame(game.key.clone());
                     }
                 });

@@ -179,7 +179,7 @@ target\release\heifung_city.exe
 ```
 
 Or simply `cargo run --release -p nd_app`. Saves, settings, flags and screenshots go to
-`%APPDATA%\HEIFUNG_CITY` (the first run copies them once from the old home beside the exe;
+`%APPDATA%\HEIFUNG_CITY` (the first run copies them once from the old home beside the exe, the big history in the background; a build other than the main checkout's `target/release` keeps its own folder;
 `ND_HOME` picks another folder). Playtest flags are in `%APPDATA%\HEIFUNG_CITY\flags\claude_flags.jsonl`.
 
 Other useful commands:

@@ -373,6 +373,13 @@ impl Sim {
         self.saved_edits = self.world.stats_edits();
     }
 
+    /// [r23-saves] A save of the city as it was at `tick` with `edits`
+    /// writes has landed (a background save started then).
+    pub fn mark_saved_as(&mut self, tick: u64, edits: u64) {
+        self.saved_tick = Some(tick);
+        self.saved_edits = edits;
+    }
+
     /// [r23-saves] Anything a quit would lose: play time since the last
     /// save ([`Sim::unsaved_play`]) or an edit made since then (building
     /// while paused counts here). The autosave does not count as a save.

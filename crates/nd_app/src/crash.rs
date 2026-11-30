@@ -209,6 +209,14 @@ pub fn install() {
             }
             return;
         }
+        // [r23-saves] A background writer the game outlives (its JoinHandle
+        // reports the failure): logged, but not a crash, so no rescue save.
+        if SURVIVABLE.with(|s| s.get()) {
+            write_log(&format!("survived (a background thread; the game carried on)
+{}", panic_text(info)));
+            default(info);
+            return;
+        }
         CRASHED.store(true, Ordering::SeqCst);
         write_log(&panic_text(info));
         default(info);
@@ -222,10 +230,20 @@ const QUIET: u8 = 1;
 const LOGGED: u8 = 2;
 
 thread_local! {
+    /// [r23-saves] This thread's panics are survivable ([`survivable_thread`]).
+    static SURVIVABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Set while `contain` or `contain_logged` runs `f` on this thread.
     static CONTAINING: std::cell::Cell<u8> = const { std::cell::Cell::new(NOT) };
     /// What `contain_logged` was running, for its log.
     static WHAT: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
+/// [r23-saves] Mark the calling thread as one the game survives (the
+/// autosave and quick save writers, the home copy): a panic on it is
+/// logged but does not count as the game crashing ([`crashed`]), so a
+/// later ordinary quit writes no rescue save.
+pub fn survivable_thread() {
+    SURVIVABLE.with(|s| s.set(true));
 }
 
 /// [r15-polish] Run `f`, catching a panic in it instead of letting it
@@ -273,7 +291,7 @@ pub struct CrashPlugin;
 impl Plugin for CrashPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Last, track);
-        // [r23-saves] `ND_TEST_PANIC=main|render`: panic on that thread
+        // [r23-saves] `ND_TEST_PANIC=main|render|writer`: panic on that thread
         // `ND_TEST_PANIC_SECS` (default 20) seconds after start, to try the
         // rescue save. Test instances only.
         if let Ok(which) = std::env::var("ND_TEST_PANIC") {
@@ -284,7 +302,19 @@ impl Plugin for CrashPlugin {
                     panic!("ND_TEST_PANIC: a test crash");
                 }
             };
-            if which == "render" {
+            if which == "writer" {
+                // A background writer that panics once: the game carries on,
+                // and quitting writes no rescue save.
+                let fired = std::sync::atomic::AtomicBool::new(false);
+                app.add_systems(Update, move || {
+                    if std::time::Instant::now() >= at && !fired.swap(true, Ordering::SeqCst) {
+                        let _ = std::thread::Builder::new().name("nd-test-writer".into()).spawn(|| {
+                            survivable_thread();
+                            panic!("ND_TEST_PANIC: a test writer panic");
+                        });
+                    }
+                });
+            } else if which == "render" {
                 if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
                     render.add_systems(bevy::render::Render, boom);
                 }

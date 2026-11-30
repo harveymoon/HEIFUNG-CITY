@@ -255,12 +255,17 @@ pub struct Saves {
     /// for something new.
     last_auto: Option<std::time::Instant>,
     auto_mark: (u64, u64, u64),
+    /// [r23-saves] The city a quick save being written holds (generation,
+    /// tick, writes): marked saved when the write lands.
+    quick_mark: Option<(u64, u64, u64)>,
+    /// [r23-saves] A quit waiting for the save's picture since then.
+    pub quit_wait: Option<std::time::Instant>,
 }
 
 impl Default for Saves {
     fn default() -> Self {
         let title = !std::env::var("ND_TITLE").is_ok_and(|v| v == "0");
-        Self { slots: Vec::new(), dirty: true, pending_load: None, autosave: None, quick: None, shots: Vec::new(), picture_copies: Vec::new(), pictures: HashMap::new(), pictures_checked: HashMap::new(), pictures_due: HashMap::new(), history: None, games: None, name: String::new(), title, history_requested: None, new_city_name: String::new(), last_auto: None, auto_mark: (u64::MAX, 0, 0) }
+        Self { slots: Vec::new(), dirty: true, pending_load: None, autosave: None, quick: None, shots: Vec::new(), picture_copies: Vec::new(), pictures: HashMap::new(), pictures_checked: HashMap::new(), pictures_due: HashMap::new(), history: None, games: None, name: String::new(), title, history_requested: None, new_city_name: String::new(), last_auto: None, auto_mark: (u64::MAX, 0, 0), quick_mark: None, quit_wait: None }
     }
 }
 
@@ -304,6 +309,15 @@ impl Saves {
             self.games = Some((gen, std::sync::Arc::new(games)));
         }
         self.games.as_ref().map_or_else(Default::default, |(_, v)| v.clone())
+    }
+
+    /// [r23-saves] A save's picture asked for in the last 10 s that is not
+    /// on disk yet (a quit waits a moment for it).
+    pub fn pictures_pending(&self) -> bool {
+        !self.shots.is_empty()
+            || self.pictures_due.iter().any(|(p, asked)| {
+                asked.elapsed().is_ok_and(|e| e.as_secs() < 10) && std::fs::metadata(p).and_then(|m| m.modified()).map_or(true, |m| m < *asked)
+            })
     }
 
     /// [r23-saves] Wait for an autosave or quick save still being written
@@ -653,10 +667,13 @@ pub fn save_now_in_background(sim: &mut Sim, saves: &mut Saves, flags: &mut UiFl
     // [r7-sim-thread] Shared, not copied: the screen's city is only ever
     // replaced, never written while the save holds it (an edit copies).
     let world = sim.world.share();
-    sim.mark_saved();
+    // [r23-saves] Counted as saved only once it is on disk (`autosave`
+    // looks): a failed write keeps the quit question.
+    saves.quick_mark = Some((sim.generation, sim.world.clock.tick, sim.world.stats_edits()));
     let meta = serde_json::to_string_pretty(&meta_of(sim, "")).ok();
     let slot = format!("{DIR}/city-{:012}-day{}.ron", now_unix(), sim.world.clock.day() + 1);
     let job = std::thread::Builder::new().name("nd-quicksave".into()).spawn(move || {
+        crate::crash::survivable_thread();
         crate::sim::save_world(&world, Path::new(LATEST))?;
         drop(world);
         if let Some(text) = &meta {
@@ -852,7 +869,17 @@ pub struct Game {
     pub states: Vec<SaveState>,
 }
 
+/// [r23-saves] Why a city-wide delete or rename is refused on the legacy
+/// "Unnamed city" group.
+pub const MIXED: &str = "these saves are from before city names and may be of different cities: delete or rename them one at a time";
+
 impl Game {
+    /// [r23-saves] The legacy group of saves with no game id and no name:
+    /// unrelated cities, so no city-wide delete or rename.
+    pub fn is_mixed(&self) -> bool {
+        self.key == format!("city:{}", nd_sim::identity::UNNAMED)
+    }
+
     pub fn newest(&self) -> Option<&SaveState> {
         self.states.first()
     }
@@ -1076,8 +1103,14 @@ pub fn autosave(mut sim: ResMut<Sim>, mut saves: ResMut<Saves>, mut flags: ResMu
     if saves.quick.as_ref().is_some_and(|j| j.is_finished()) {
         let job = saves.quick.take().expect("checked above");
         saves.mark_dirty();
+        let mark = saves.quick_mark.take();
         flags.message = match job.join() {
-            Ok(Ok(m)) => m,
+            Ok(Ok(m)) => {
+                if let Some((_, tick, edits)) = mark.filter(|m| m.0 == sim.generation) {
+                    sim.mark_saved_as(tick, edits);
+                }
+                m
+            }
             Ok(Err(e)) => format!("save failed: {e}"),
             Err(_) => "save failed: the writer thread panicked".into(),
         };
@@ -1094,7 +1127,8 @@ pub fn autosave(mut sim: ResMut<Sim>, mut saves: ResMut<Saves>, mut flags: ResMu
                 } else {
                     // [identity] The game's history keeps its newest autosaves
                     // and every marked one.
-                    let pruned = super::history::prune_thinned(Path::new(DIR), &sim.world.identity.game_id, settings.history_kept, settings.history_spaced, super::history::SPACING);
+                    // [r23-saves] Not while the old history is still being copied in.
+                    let pruned = if crate::home::copy_progress().is_some() { 0 } else { super::history::prune_thinned(Path::new(DIR), &sim.world.identity.game_id, settings.history_kept, settings.history_spaced, super::history::SPACING) };
                     if pruned > 0 {
                         debug!("game history: {pruned} old autosave(s) pruned");
                     }
@@ -1134,6 +1168,7 @@ pub fn autosave(mut sim: ResMut<Sim>, mut saves: ResMut<Saves>, mut flags: ResMu
     if timed {
         // [r23-saves] Straight to the autosave: the history keeps days.
         let job = std::thread::Builder::new().name("nd-autosave".into()).spawn(move || {
+            crate::crash::survivable_thread();
             let t = std::time::Instant::now();
             crate::sim::save_world(&world, Path::new(AUTOSAVE))?;
             Ok((day, t.elapsed().as_secs_f64() * 1000.0, true))
@@ -1154,6 +1189,7 @@ pub fn autosave(mut sim: ResMut<Sim>, mut saves: ResMut<Saves>, mut flags: ResMu
     let entry = super::history::entry_path(Path::new(DIR), &world.identity.game_id, day, now_unix_ms());
     let entry_bg = entry.clone();
     let job = std::thread::Builder::new().name("nd-autosave".into()).spawn(move || {
+        crate::crash::survivable_thread();
         let t = std::time::Instant::now();
         // [memory] Streamed to the history entry, then copied: never the
         // whole save as one string (over 128 MiB for a big city).
@@ -1182,31 +1218,88 @@ pub fn autosave(mut sim: ResMut<Sim>, mut saves: ResMut<Saves>, mut flags: ResMu
 
 /// [r23-saves] The Settings window's SAVES section: the timed autosave, how
 /// many autosaves and history days are kept, and where the saves live.
+/// The keep counts are edited as a draft and take effect with Apply, which
+/// asks first when it would delete saves; Tidy history now asks first too.
 pub fn settings_ui(ui: &mut egui::Ui) {
     section(ui, "SAVES");
     let mut s = save_settings();
-    let before = s.clone();
     ui.horizontal(|ui| {
         ui.label("Autosave every");
-        ui.add(egui::DragValue::new(&mut s.autosave_minutes).range(0.0..=120.0).speed(0.25).suffix(" min"));
+        let r = ui.add(egui::DragValue::new(&mut s.autosave_minutes).range(0.0..=120.0).speed(0.25).suffix(" min"));
+        if r.changed() {
+            set_save_settings(s.clone(), false);
+        }
+        // Written to settings.ron once the drag or the typing ends.
+        if r.drag_stopped() || r.lost_focus() {
+            set_save_settings(save_settings(), true);
+        }
     }).response.on_hover_text("Real minutes, paused or not, when the city changed since the last autosave (0: only the one at the start of each day)");
+    let draft_id = egui::Id::new("save_keep_draft");
+    let mut draft: SaveSettings = ui.ctx().data(|d| d.get_temp(draft_id)).unwrap_or_else(|| s.clone());
     ui.horizontal(|ui| {
         ui.label("Autosaves kept");
-        ui.add(egui::DragValue::new(&mut s.autosaves_kept).range(1..=20));
+        ui.add(egui::DragValue::new(&mut draft.autosaves_kept).range(1..=20));
     }).response.on_hover_text("autosave.ron and the older ones, autosave.1.ron, autosave.2.ron, ...");
     ui.horizontal(|ui| {
         ui.label("History per city: newest days");
-        ui.add(egui::DragValue::new(&mut s.history_kept).range(1..=500));
+        ui.add(egui::DragValue::new(&mut draft.history_kept).range(1..=500));
         ui.label("+ older");
-        ui.add(egui::DragValue::new(&mut s.history_spaced).range(0..=500));
+        ui.add(egui::DragValue::new(&mut draft.history_spaced).range(0..=500));
     }).response.on_hover_text(format!("Each game's daily autosaves: the newest days every one, then older ones {} days apart; marked moments are always kept. A big city's day is 20-25 MB.", super::history::SPACING));
-    if s != before {
-        set_save_settings(s, true);
+    let keep = |v: &SaveSettings| (v.autosaves_kept, v.history_kept, v.history_spaced);
+    let confirm_id = egui::Id::new("save_keep_confirm");
+    if keep(&draft) != keep(&s) {
+        let lower = draft.autosaves_kept < s.autosaves_kept || draft.history_kept < s.history_kept || draft.history_spaced < s.history_spaced;
+        let asked = ui.ctx().data(|d| d.get_temp::<bool>(confirm_id)).unwrap_or(false);
+        ui.horizontal(|ui| {
+            if asked {
+                let gone = count_all_histories(draft.history_kept, draft.history_spaced) + autosaves_beyond(Path::new(DIR), draft.autosaves_kept);
+                ui.label(egui::RichText::new(format!("Keep fewer? {gone} save{} would be deleted at the next autosave.", if gone == 1 { "" } else { "s" })).color(crate::ui::WARN));
+                if ui.small_button("Yes, keep fewer").clicked() {
+                    s = SaveSettings { autosaves_kept: draft.autosaves_kept, history_kept: draft.history_kept, history_spaced: draft.history_spaced, ..s.clone() };
+                    set_save_settings(s.clone(), true);
+                    ui.ctx().data_mut(|d| d.remove::<bool>(confirm_id));
+                }
+            } else if ui.small_button("Apply").clicked() {
+                if lower {
+                    ui.ctx().data_mut(|d| d.insert_temp(confirm_id, true));
+                } else {
+                    s = SaveSettings { autosaves_kept: draft.autosaves_kept, history_kept: draft.history_kept, history_spaced: draft.history_spaced, ..s.clone() };
+                    set_save_settings(s.clone(), true);
+                }
+            }
+            if ui.small_button("Cancel").clicked() {
+                draft = s.clone();
+                ui.ctx().data_mut(|d| d.remove::<bool>(confirm_id));
+            }
+        });
     }
+    if keep(&draft) == keep(&s) {
+        ui.ctx().data_mut(|d| {
+            d.remove::<SaveSettings>(draft_id);
+            d.remove::<bool>(confirm_id);
+        });
+    } else {
+        ui.ctx().data_mut(|d| d.insert_temp(draft_id, draft));
+    }
+    let tidy_id = egui::Id::new("tidy_confirm");
     ui.horizontal(|ui| {
-        if ui.small_button("Tidy history now").on_hover_text("Thin every city's history to these numbers now (it happens anyway at each city's next daily autosave)").clicked() {
-            let n = prune_all_histories();
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("tidy_result"), format!("{n} old history entr{} removed", if n == 1 { "y" } else { "ies" })));
+        let copying = crate::home::copy_progress().is_some();
+        if ui.ctx().data(|d| d.get_temp::<bool>(tidy_id)).unwrap_or(false) {
+            let n = count_all_histories(s.history_kept, s.history_spaced);
+            ui.label(egui::RichText::new(format!("Delete {n} old history entr{} of every city now?", if n == 1 { "y" } else { "ies" })).color(crate::ui::WARN));
+            if ui.small_button("Delete them").clicked() {
+                let n = prune_all_histories();
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(egui::Id::new("tidy_result"), format!("{n} old history entr{} removed", if n == 1 { "y" } else { "ies" }));
+                    d.remove::<bool>(tidy_id);
+                });
+            }
+            if ui.small_button("Cancel").clicked() {
+                ui.ctx().data_mut(|d| d.remove::<bool>(tidy_id));
+            }
+        } else if ui.add_enabled(!copying, egui::Button::new("Tidy history now…").small()).on_hover_text("Thin every city's history to these numbers now, asking first (it happens anyway at each city's next daily autosave)").on_disabled_hover_text("Waiting for the old history to finish copying").clicked() {
+            ui.ctx().data_mut(|d| d.insert_temp(tidy_id, true));
         }
         if let Some(t) = ui.ctx().data(|d| d.get_temp::<String>(egui::Id::new("tidy_result"))) {
             hint(ui, &t);
@@ -1214,6 +1307,18 @@ pub fn settings_ui(ui: &mut egui::Ui) {
     });
     let home = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
     hint(ui, &format!("Saves, settings and flags live in {home}"));
+    if let Some(n) = crate::home::note() {
+        ui.label(egui::RichText::new(n).color(crate::ui::WARN));
+    }
+    if let Some((done, total)) = crate::home::copy_progress() {
+        hint(ui, &format!("Copying the old history in: {:.0} of {:.0} MB", done as f64 / 1e6, total as f64 / 1e6));
+    }
+}
+
+/// [r23-saves] How many autosaves beyond `kept` are in `dir` (what
+/// [`rotate_autosaves`] would delete).
+fn autosaves_beyond(dir: &Path, kept: usize) -> usize {
+    (kept.max(1)..64).filter(|&n| autosave_path(dir, n).exists()).count()
 }
 
 /// [r23-saves] `autosave.<n>` (an older autosave) gives `n`.
@@ -1327,6 +1432,9 @@ pub fn delete_game(game: &Game) -> Result<usize, String> {
 }
 
 fn delete_game_in(dir: &Path, game: &Game) -> Result<usize, String> {
+    if game.is_mixed() || crate::home::copy_progress().is_some() {
+        return Err(if game.is_mixed() { MIXED.into() } else { "the old history is still being copied in: try again when it is done".into() });
+    }
     let mut gone = 0;
     let mut errors = Vec::new();
     for st in &game.states {
@@ -1347,13 +1455,25 @@ pub fn rename_game(game: &Game, name: &str) -> Result<String, String> {
     if name.is_empty() {
         return Err("a city needs a name".into());
     }
+    if game.is_mixed() {
+        return Err(MIXED.into());
+    }
+    // [r23-saves] A save whose sidecar is missing or unreadable keeps it as
+    // it is (a new one would say day 0, nobody, and no game).
+    let mut skipped = 0;
     for st in &game.states {
-        let mut meta: SaveMeta = read_meta(&st.path).unwrap_or_default();
+        let Some(mut meta) = read_meta(&st.path) else {
+            skipped += 1;
+            continue;
+        };
         meta.city = name.clone();
         let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
         crate::sim::write_atomic(&meta_path(&st.path), text.as_bytes()).map_err(|e| format!("could not rename {}: {e}", st.path.display()))?;
     }
     disk_changed();
+    if skipped > 0 {
+        return Ok(format!("{name} ({skipped} save{} with no readable figures kept the old name)", if skipped == 1 { "" } else { "s" }));
+    }
     Ok(name)
 }
 
@@ -1364,7 +1484,7 @@ pub fn rename_save(st: &SaveState, name: &str) -> Result<(), String> {
     let name = nd_sim::identity::clean_name(name);
     match st.kind {
         StateKind::Named => {
-            let mut meta: SaveMeta = read_meta(&st.path).unwrap_or_default();
+            let mut meta: SaveMeta = read_meta(&st.path).ok_or("this save has no readable figures file to hold a name")?;
             meta.name = name;
             let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
             crate::sim::write_atomic(&meta_path(&st.path), text.as_bytes()).map_err(|e| e.to_string())?;
@@ -1376,9 +1496,18 @@ pub fn rename_save(st: &SaveState, name: &str) -> Result<(), String> {
     }
 }
 
+/// [r23-saves] How many history entries, of every game, thinning to these
+/// numbers would delete (nothing is deleted).
+pub fn count_all_histories(kept: usize, spaced: usize) -> usize {
+    scan_history(Path::new(DIR)).iter().map(|(id, _)| super::history::thinned_out(&super::history::list(Path::new(DIR), id), kept, spaced, super::history::SPACING).len()).sum()
+}
+
 /// [r23-saves] Thin every game's history to the save settings (Settings,
 /// "Tidy now"). Returns how many entries went.
 pub fn prune_all_histories() -> usize {
+    if crate::home::copy_progress().is_some() {
+        return 0;
+    }
     let s = save_settings();
     scan_history(Path::new(DIR)).iter().map(|(id, _)| super::history::prune_thinned(Path::new(DIR), id, s.history_kept, s.history_spaced, super::history::SPACING)).sum()
 }
@@ -1752,10 +1881,15 @@ mod tests {
         let state = |path: &Path, kind| SaveState { path: path.to_path_buf(), label: String::new(), kind, modified: None, meta: read_meta(path), picture: path.with_extension("png") };
         let game = Game { key: "g2".into(), city: "Old".into(), states: vec![state(&b, StateKind::Named), state(&c, StateKind::Latest)] };
         assert!(rename_game(&game, "  ").is_err());
-        assert_eq!(rename_game(&game, "New Harbour").unwrap(), "New Harbour");
+        let r = rename_game(&game, "New Harbour").unwrap();
+        assert!(r.starts_with("New Harbour") && r.contains("1 save with no readable figures"), "{r}");
         let mb = read_meta(&b).unwrap();
         assert_eq!((mb.city.as_str(), mb.day, mb.game_id.as_str()), ("New Harbour", 4, "g2"), "the rest of the sidecar stays");
-        assert_eq!(read_meta(&c).unwrap().city, "New Harbour", "a save without a sidecar gets one");
+        assert!(read_meta(&c).is_none(), "a save without a sidecar is left alone (no day-0 sidecar)");
+        // The legacy "Unnamed city" group: no city-wide rename or delete.
+        let mixed = Game { key: format!("city:{}", nd_sim::identity::UNNAMED), city: nd_sim::identity::UNNAMED.into(), states: vec![state(&b, StateKind::Named)] };
+        assert!(rename_game(&mixed, "X").is_err() && delete_game_in(&dir, &mixed).is_err());
+        assert!(b.exists());
         rename_save(&state(&b, StateKind::Named), "Before the bridge").unwrap();
         assert_eq!(read_meta(&b).unwrap().name, "Before the bridge");
         assert!(rename_save(&state(&c, StateKind::Latest), "x").is_err(), "a quick save has no name of its own");

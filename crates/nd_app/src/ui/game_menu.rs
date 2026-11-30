@@ -73,7 +73,14 @@ pub(crate) fn close_requests(mut commands: Commands, mut requests: MessageReader
         }
     }
     if flags.quit_now {
+        // [r23-saves] A save's map picture still being rendered (Save and
+        // quit) gets up to 3 s of frames first.
+        let since = *saves.quit_wait.get_or_insert_with(std::time::Instant::now);
+        if saves.pictures_pending() && since.elapsed().as_secs_f32() < 3.0 {
+            return;
+        }
         flags.quit_now = false;
+        saves.quit_wait = None;
         saves.wait_for_writers();
         exit.write(AppExit::Success);
     }
