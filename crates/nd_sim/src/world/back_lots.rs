@@ -28,6 +28,10 @@ use super::*;
 use crate::estate::{grows_in_place, lots_touch, BackLot, BackUse};
 use crate::hash::hash01;
 
+/// Towns smaller than this are still filling their road plots: backland
+/// waits (in the demo's fast growth a business's deposit and wing cost
+/// pushed late unemployment from under 8% to 8.9%).
+pub const BACK_LOTS_FROM_PEOPLE: usize = 5000;
 /// Backland plots looked at a night, at most, and taken a night.
 pub const BACK_LOT_LOOKS: usize = 60;
 pub const BACK_LOTS_A_NIGHT: usize = 10;
