@@ -198,12 +198,13 @@ pub fn hillside_steps(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         Form::Mid => 3 + (hi.y - lo.y > 24.0) as usize,
         Form::High => 5,
     };
-    let per = match form {
-        Form::Low => 1,
-        Form::Mid => 2,
-        // [sc-buildings] The building's floors over the tiers (it added 3).
-        Form::High => (c.floors as usize / tiers).max(2),
-    };
+    // [sc-buildings] The building's floors over the tiers (it added 3).
+    // [sc-cross] Every form: tier t tops out at its share of the building's
+    // floors, rounded up, so the top tier has exactly the sim's floors (Mid
+    // drew 2 a tier whatever they were: 6 or 8 for 5-9, a 6-floor one
+    // 25.5 m tall) and every tier is at least a floor over the one before.
+    let floors = c.floors.max(1) as usize;
+    let top_of = |t: usize| ((t + 1) * floors).div_ceil(tiers).max(t + 1);
     let wall = mul(pick(rng, &pal.plaster), 1.15 - 0.3 * c.wear);
     let depth = (hi.y - lo.y) / tiers as f32;
     let mut stair_side = if rng.random_bool(0.5) { 1.0 } else { -1.0 };
@@ -215,7 +216,8 @@ pub fn hillside_steps(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if band.is_empty() {
             break;
         }
-        let fl = (t + 1) * per;
+        let fl = top_of(t);
+        let per = fl - if t == 0 { 0 } else { top_of(t - 1) };
         let h = fl as f32 * fh;
         let y0 = (fl - per) as f32 * fh;
         extrude(g, f, Plaster, &band, y0, h, wall);
@@ -231,9 +233,15 @@ pub fn hillside_steps(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         front.bx(g, f, Foliage, 0.0, h + 0.4, -0.5, Vec3::new(front.len * 0.9, 0.6, 0.8), mul(pal.foliage, rng.random_range(0.85..1.15)));
         front.bx(g, f, Concrete, 0.0, h + 0.15, -0.5, Vec3::new(front.len * 0.95, 0.3, 1.0), mul(wall, 0.9));
         if t > 0 && rng.random_bool(0.4) && front.len > 6.0 {
-            let p = front.at(rng.random_range(-front.len * 0.3..front.len * 0.3), -2.5);
-            if distance_to_boundary(p, &c.lot_poly) > 1.8 {
-                tree_kind(g, f.to_world(p.x, p.y), y0, TreeKind::Round, 2.2, 1.8, pal.bark, pal.foliage);
+            // [sc-nature] [tree-size] A planter tree on this tier's roof
+            // terrace (PLANTER_TREE_H), 1.5-2.5 m in from its front, its
+            // crown 1 m clear of the next tier's facade. It stood at the
+            // tier's floor, inside the building.
+            let d_in = (depth * 0.4).clamp(1.5, 2.5);
+            let room = if t + 1 < tiers { depth - d_in - crate::climate::FACADE_CLEAR } else { PLANTER_TREE_R };
+            let p = front.at(rng.random_range(-front.len * 0.3..front.len * 0.3), -d_in);
+            if distance_to_boundary(p, &c.lot_poly) > 1.8 && room >= 0.6 {
+                tree_kind(g, f.to_world(p.x, p.y), h, TreeKind::Round, PLANTER_TREE_H, room.min(PLANTER_TREE_R), pal.bark, pal.foliage);
             }
         }
         for face in c.faces(&band) {
@@ -259,7 +267,7 @@ pub fn hillside_steps(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let front = c.front_face(poly);
     entrance(g, c, rng, &front, 0.0, 2.4, fh * 0.85);
     if form == Form::High {
-        roof_gear(g, c, rng, &clip_box(poly, lo.x, hi.x, lo.y + (tiers - 1) as f32 * depth, hi.y), (tiers * per) as f32 * fh, 0.6);
+        roof_gear(g, c, rng, &clip_box(poly, lo.x, hi.x, lo.y + (tiers - 1) as f32 * depth, hi.y), top_of(tiers - 1) as f32 * fh, 0.6);
     }
 }
 
@@ -381,6 +389,9 @@ pub fn neon_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let body = clip_box(&c.poly, lo.x, hi.x, lo.y, lo.y + td);
     let body = if body.is_empty() { c.poly.clone() } else { body };
     let floors = match form {
+        // At least 3: its signs are laid out for 3+ floors (on 1-2 floors they
+        // floated over the roof). Drawing 1-2 floor lots at their real height
+        // needs the signs reworked: todo.md (scale pass).
         Form::Low => (c.floors as i32).clamp(3, 4),
         // [sc-buildings] The building's floors (it drew 2 to 3 more).
         Form::Mid => c.floors as i32,

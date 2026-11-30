@@ -534,7 +534,9 @@ pub fn glass_terraces(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let roof = offset_poly(&prev, 1.0);
     if roof.len() >= 3 && inradius(&roof) > 2.5 {
         let pc = poly_center(&roof);
-        tree_kind(g, f.to_world(pc.x, pc.y), y + 0.4, TreeKind::Round, 2.4, 2.4, pal.bark, pal.foliage);
+        // [sc-nature] [tree-size] A planter tree in the roof garden
+        // (PLANTER_TREE_H), up through the open pergola frame.
+        tree_kind(g, f.to_world(pc.x, pc.y), y + 0.4, TreeKind::Round, PLANTER_TREE_H, PLANTER_TREE_R.min(inradius(&roof) - 0.5), pal.bark, pal.foliage);
         for p in &roof {
             f.bx(g, Matte, p.x, y + 1.9, p.y, Vec3::new(0.15, 3.0, 0.15), white);
         }
