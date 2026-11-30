@@ -663,6 +663,10 @@ pub struct Building {
     /// theatres and sports centres are the campus's own (`is_special`).
     #[serde(default)]
     pub annex: Option<crate::corp::Annex>,
+    /// [r23-backlots] Jobs in its wings over the landlocked plots behind it
+    /// (`EstateMarket::backlots`), added to its own.
+    #[serde(default)]
+    pub back_jobs: u16,
     /// [land] Extra plots it spans, the form it was built in and who owns
     /// it (`crate::estate`). Default: one plot, independently owned.
     #[serde(default)]
@@ -828,6 +832,7 @@ impl Building {
             metro: false,
             cable: false,
             annex: None,
+            back_jobs: 0,
             extension: None,
             plot: Default::default(),
             units: Vec::new(),
@@ -998,6 +1003,8 @@ impl Building {
                 (homes * k, jobs * k)
             }
         };
+        // [r23-backlots] The wings over its back plots.
+        let jobs = if jobs > 0 { jobs.saturating_add(self.back_jobs) } else { jobs };
         self.homes = homes;
         self.jobs = jobs;
         // [tenants] Jobs split over the units by floor area; the building's

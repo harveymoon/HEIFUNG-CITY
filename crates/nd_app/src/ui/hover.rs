@@ -35,7 +35,7 @@ pub fn card(ctx: &egui::Context, sim: &Sim, cursor: &Cursor) {
     let small = |t: String| egui::RichText::new(t).small();
 
     // Keep the card on screen: flip to the other side of the pointer near the edges.
-    let size = egui::vec2(300.0, if building.is_some() { 120.0 } else { 80.0 } + if access.is_some() { 18.0 } else { 0.0 });
+    let size = egui::vec2(300.0, if building.is_some() { 120.0 } else { 110.0 } + if access.is_some() { 18.0 } else { 0.0 });
     let view = ctx.viewport_rect();
     let mut at = pointer + egui::vec2(18.0, 18.0);
     if at.x + size.x > view.right() {
@@ -56,7 +56,7 @@ pub fn card(ctx: &egui::Context, sim: &Sim, cursor: &Cursor) {
                         ui.label(small(format!("{}{}", bz.kind.label(), if bz.closed { "  (closed)" } else { "" })));
                     }
                 }
-                None => neon(ui, ground_label(lot)),
+                None => neon(ui, &ground_label(w, lot_id, lot)),
             }
             ui.label(small(format!("{}  ·  {zone}", lot.land_use.label())));
             ui.label(small(format!(
@@ -68,10 +68,16 @@ pub fn card(ctx: &egui::Context, sim: &Sim, cursor: &Cursor) {
                 if lot.park.is_some() { "  ·  park" } else { "" }
             )));
             // [r15-lots] (F1) Why nothing can be built here.
+            // [r23-backlots] Backland: whose it is and what for, or who next
+            // door could take it in and why they have not, or that nothing
+            // touches it and what would open it.
             if lot.building.is_none() && !is_park(lot) {
-                if let Some(why) = w.lot_landlocked_why(lot_id) {
-                    let tail = if why.starts_with("backland") { "; a meadow until a neighbour's site takes it in" } else { "" };
-                    ui.label(small(format!("{why}{tail}")));
+                let used = w.back_lot_use(lot_id).is_some();
+                if let Some(why) = w.lot_landlocked_why(lot_id).filter(|_| !used) {
+                    ui.label(small(if why.starts_with("backland") { "backland: no street or path along any edge, so nothing is built on it alone".to_string() } else { why.to_string() }));
+                }
+                if let Some(note) = w.back_lot_note(lot_id) {
+                    ui.label(small(note).color(egui::Color32::from_rgb(170, 220, 150)));
                 }
             }
             if let Some(a) = access {
@@ -112,7 +118,16 @@ fn is_park(lot: &nd_sim::Lot) -> bool {
 }
 
 /// The card's title for a lot with no building on it.
-fn ground_label(lot: &nd_sim::Lot) -> &'static str {
+fn ground_label(w: &nd_sim::World, id: nd_sim::LotId, lot: &nd_sim::Lot) -> String {
+    // [r23-backlots] A neighbour's back plot.
+    if let Some(r) = w.back_lot_use(id) {
+        let by = w.buildings.get(r.by).map_or("", |b| b.name.as_str());
+        return format!("{by}: {}", r.use_.label());
+    }
+    ground_kind(lot).to_string()
+}
+
+fn ground_kind(lot: &nd_sim::Lot) -> &'static str {
     if lot.shore.beach {
         "Public beach"
     } else if is_park(lot) {

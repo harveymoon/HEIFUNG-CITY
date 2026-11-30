@@ -529,6 +529,10 @@ pub struct EstateStats {
     pub mega_malls_total: u32,
     /// [malls] Old low shop buildings rebuilt as strip malls.
     pub strip_malls_rebuilt_total: u32,
+    /// [r23-backlots] Landlocked plots neighbours bought and used, by use
+    /// (`BackUse::ALL` order), and the jobs the extensions added.
+    pub back_lots_by_use: [u32; 4],
+    pub back_lot_jobs_total: u32,
 }
 
 // ── the pressure grid ────────────────────────────────────────────────────────
@@ -722,6 +726,49 @@ pub struct EstateMarket {
     /// [relocate] Businesses that lost their building to a buyout and are
     /// looking for a new place (`World::relocate_waiting`).
     pub moving: Vec<Moving>,
+    /// [r23-backlots] Landlocked plots a neighbour bought and uses without
+    /// rebuilding (a works hall, a yard, a terrace, a garden), by plot.
+    #[serde(default)]
+    pub backlots: BTreeMap<LotId, BackLot>,
+}
+
+/// [r23-backlots] What a neighbour does with the landlocked plot it bought.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BackUse {
+    /// A one- or two-storey wing over the plot: more room, more jobs.
+    Extension,
+    /// Open storage and a loading yard (works, shops, yard trades).
+    Yard,
+    /// Tables outside: a beer garden or a terrace (places to eat or go
+    /// out, hotels).
+    Terrace,
+    /// A garden: the residents' courtyard, an office's lawn.
+    Garden,
+}
+
+impl BackUse {
+    pub const ALL: [BackUse; 4] = [BackUse::Extension, BackUse::Yard, BackUse::Terrace, BackUse::Garden];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BackUse::Extension => "extension",
+            BackUse::Yard => "yard",
+            BackUse::Terrace => "terrace",
+            BackUse::Garden => "garden",
+        }
+    }
+}
+
+/// [r23-backlots] A landlocked plot in a neighbour's use.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BackLot {
+    /// The building whose plot it touches and that bought it.
+    pub by: BuildingId,
+    pub use_: BackUse,
+    pub since_day: u64,
+    /// Jobs the use adds to the building (an extension's).
+    #[serde(default)]
+    pub jobs: u16,
 }
 
 /// [relocate] A business bought out of its building (road works, a city

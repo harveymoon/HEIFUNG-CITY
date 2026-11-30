@@ -550,7 +550,7 @@ pub(super) fn sync_vacant(
     let w = &sim.world;
     let rebuild_all = assets.palette_changed || sim.full_rebuild;
     // [r11-lot-memory] Old slabs follow the lot history and fade by the day.
-    if state.vacant_gate.same((sim.generation, w.lots.version(), w.land_value.version(), w.config.seed, w.lot_memory.version, w.clock.day())) && !rebuild_all {
+    if state.vacant_gate.same((sim.generation, w.lots.version(), w.land_value.version(), w.config.seed, w.lot_memory.version, w.clock.day(), w.estate.backlots.len())) && !rebuild_all {
         return;
     }
     // Per chunk: the lots in it and a hash of what their dressing depends on.
@@ -563,6 +563,8 @@ pub(super) fn sync_vacant(
         let (h, ids) = per_chunk.entry(chunk_of(lot.center)).or_insert_with(|| (DefaultHasher::new(), Vec::new()));
         id.hash(h);
         meadow.hash(h);
+        // [r23-backlots] A neighbour's yard, wing, terrace or garden.
+        w.back_lot_use(id).map(|r| (r.use_, r.by)).hash(h);
         vacant_bucket(w.land_value.at(lot.center)).hash(h);
         hash_f32s(h, lot.polygon.iter().copied());
         nd_procgen::lot_memory::slab_trace(w, lot).map(|(t, s)| (t.id, s)).hash(h);
@@ -587,7 +589,16 @@ pub(super) fn sync_vacant(
             let lot = &w.lots[id];
             let seed = w.config.seed ^ ((lot.center.x * 31.0 + lot.center.y * 17.0).abs() as u64);
             if is_backland_meadow(lot) {
-                geo.append(&nd_procgen::generate_backland(lot, seed, pal));
+                // [r23-backlots] Bought by the neighbour: drawn as its use.
+                match w.back_lot_use(id) {
+                    Some(r) => {
+                        let owner = w.buildings.get(r.by);
+                        let toward = owner.and_then(|b| w.lots.get(b.lot)).map_or(lot.center, |l| l.center);
+                        let works = owner.is_some_and(|b| b.land_use == nd_sim::LandUse::Industrial);
+                        geo.append(&nd_procgen::vacant::generate_back_use(lot, r.use_, toward, works, seed, pal));
+                    }
+                    None => geo.append(&nd_procgen::generate_backland(lot, seed, pal)),
+                }
                 continue;
             }
             // [r11-lot-memory] The slab of what stood here, under the weeds.

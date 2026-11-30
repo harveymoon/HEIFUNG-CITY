@@ -69,6 +69,8 @@ impl World {
         // [land-assembly] Pits, oil fields, farms and car parks spread over
         // the plots behind them; [malls] a thriving mall grows into a mega-mall.
         self.assemble_sites();
+        // [r23-backlots] Neighbours take in the landlocked plots behind them.
+        self.use_back_lots();
         self.grow_malls();
         self.rebuild_strip_malls();
         self.build_mcmansions();
