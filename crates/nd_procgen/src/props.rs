@@ -359,6 +359,9 @@ fn round_tree(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32
     // crown-ratio field guide), at most 0.66 x, so a narrow forest crown
     // is a tall oval, not a ball on a 15 m pole.
     let ry = (rr * 0.75).max(h * 0.2).min(h * 0.33);
+    // (The rings' up-and-down jitter scales with the narrower of the two
+    // radii: on a tall narrow crown a share of its height folded the
+    // small top ring over.)
     let cy = y + h - ry * 1.02;
     let fork = (cy - ry * (0.55 + 0.15 * r(3))).max(y + h * 0.25);
     let trunk_top = Vec3::new(w.x + lean.x * 0.5, fork, w.y + lean.y * 0.5);
@@ -394,7 +397,7 @@ fn round_tree(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32
                     let a = turn + (i as f32 + 0.5 * (j % 2) as f32) * TAU / SIDES as f32;
                     let bump = 0.86 + 0.22 * r(10 + (j * SIDES + i) as u64);
                     let rr = rx * fr * bump;
-                    Vec3::new(c.x + a.cos() * rr, cy + fy * ry * (0.92 + 0.16 * r(60 + i as u64)), c.y + a.sin() * rr)
+                    Vec3::new(c.x + a.cos() * rr, cy + fy * (ry + (r(60 + i as u64) - 0.5) * 0.16 * rx.min(ry)), c.y + a.sin() * rr)
                 })
                 .collect()
         })
