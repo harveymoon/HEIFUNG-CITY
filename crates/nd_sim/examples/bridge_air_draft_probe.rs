@@ -57,11 +57,11 @@ fn main() {
     };
     for _ in 0..ticks {
         w.tick(&mut m);
-        let ships: Vec<_> = w.ports.ships.iter().map(|(id, s)| (format!("ship {:?}", s.kind), format!("{id:?}"), s.pose().0, 0.0)).collect();
+        let ships: Vec<_> = w.ports.ships.iter().map(|(id, s)| (format!("ship {:?}", s.kind), format!("{id:?}"), s.pose().0, s.kind.air_draft())).collect();
         for (k, id, p, air) in ships {
             check(k, id, p, air, &w, &mut under);
         }
-        let boats: Vec<_> = w.boats.boats.iter().filter(|(_, b)| b.trip.is_some()).map(|(id, b)| (format!("boat {:?}", b.kind), format!("{id:?}"), b.pose(1.0).0, 0.0)).collect();
+        let boats: Vec<_> = w.boats.boats.iter().filter(|(_, b)| b.trip.is_some()).map(|(id, b)| (format!("boat {:?}", b.kind), format!("{id:?}"), b.pose(1.0).0, b.kind.air_draft())).collect();
         for (k, id, p, air) in boats {
             check(k, id, p, air, &w, &mut under);
         }

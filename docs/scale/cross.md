@@ -49,3 +49,30 @@ clearances belong to the lanes still being fixed and are not touched here.
   own range are now listed as outside, with the gap (sedan wheelbase, Cybertruck, mixer drum, air taxi, pushback tug,
   turboprop; single garage, loading doors, train shed, fire station door height).
 - Nacelle lengths stay at 2.2 nacelle diameters (4.4 m on the A320, 7.3 m on the 787): not checked against a source.
+
+## Sim before / after
+
+One game day from each copy (`scale_cross_day`, base 99410c1e vs this branch; `runs/sc-cross/day_runs.txt`).
+The sim changes are the leisure-boat bridge check, the freighter's way out, the player-yield gap (no player car in
+a headless run) and the manoeuvre scene zone.
+
+| City | Build | Population | Treasury | Trips car / bus / taxi / walk / bike | Boat trips | Ships out (car ferry, ferry, freighter) | Ferry riders |
+|---|---|---|---|---|---|---|---|
+| big82 | before | 17,185 | 5,460,472 | 1,647 / 1,248 / 124 / 31,434 / 40,311 | 1 | 0, 0, 4 | 0 |
+| big82 | after | 17,224 | 5,463,510 | 1,682 / 1,105 / 145 / 31,477 / 40,193 | 1 | 0, 0, 4 | 0 |
+| island33 | before | 12,228 | 1,401,504 | 778 / 111 / 259 / 17,769 / 37,594 | 51 | 12, 35, 6 | 8,940 |
+| island33 | after | 12,265 | 1,401,364 | 778 / 111 / 259 / 17,769 / 37,594 | 51 | 11, 35, 6 | 8,631 |
+
+big82 has no ships under bridges and few manoeuvring tow trucks, so its bus -11% / car +2% / taxi +17% is the
+manoeuvre-zone change plus one-day noise (the sc-vehicles run moved buses +18% the other way); one day is not enough
+to call it either way. In island33 the `bridge_air_draft_probe` after the change: sailing yachts seen 16 -> 13, under
+a bridge 6 -> 0; runabouts, jet skis and small fishing boats (1.3-2.7 m) still pass under the 5.6 m decks, which they
+clear; the freighters (6 of 6), ferries (25 of 35) and car ferries (9 of 11) still go under (Left). Boat trips stay
+51: the yachts sail elsewhere.
+
+## Shots
+
+`Q:/BUILD_CACHE/Heifung_District/shots/sc-cross/` (`*_before.png` from the base exe, `*_after.png` from this branch,
+same camera): `island33_port_crane*` and `island33_port_low*` (quay crane gauge, the narrower straddle carrier),
+`island33_freight_yard*` and `big82_freight_yard*` (the rail-yard gantry at 17.5 m), `big82_port*`. The bus doors
+and the nacelles are not shot: neither city has an airport, and no bus was framed at street level.
