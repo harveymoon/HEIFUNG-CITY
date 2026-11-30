@@ -24,7 +24,7 @@ Status: **fixed**, ok (inside the real range), **left** (see Left).
 | Pavement | 1.8-4.5 (NACTO 2.4-3.6; Manual for Streets 2.0 min) | 3.2 | ok | `zoning::SIDEWALK` |
 | Kerb upstand | 100-150 mm (UK 100-125, US 150) | 0.11 | ok | `depth::KERB_H - ASPHALT_Y` |
 | Kerb width | 150-300 mm (EN 1343 granite kerbs) | 0.30 | ok | `street/kerb.rs` `KERB_W` |
-| Kerb ramp slope | 1:12 max (ADA 2010 405.2; UK Inclusive Mobility) | 1:6 (0.8 m) | **1:12 (1.6 m)** | `street/kerb.rs` `CUT_RAMP` |
+| Kerb ramp slope | 1:12 max (ADA 2010 405.2; UK Inclusive Mobility) | 1:6 (0.8 m) | **left** (1:6) | `street/kerb.rs` `CUT_RAMP` |
 | Kerb ramp flares | 1:10 max (ADA 406.3) | 1:6 (0.8 m) | **1:10 (1.35 m)** | `CUT_FLARE` |
 | Tactile pad depth | 0.8 uncontrolled, 1.2 controlled (UK DfT tactile guidance) | 0.8 | ok | `TACTILE_DEPTH` |
 | Zebra | 2.4-5.0 wide, stripes 0.5-0.715 (TSRGD) | 2.4, 0.5/0.5 | ok | `walk::CROSSWALK_HALF`, `draw::zebra` |
@@ -81,10 +81,10 @@ Status: **fixed**, ok (inside the real range), **left** (see Left).
 | Toll island | 1.8-2.4 wide (FHWA) | 0.9 | **left** | `toll.rs` `islands` |
 | Fire hydrants, street-name signs | not drawn in the game | - | - | - |
 
-Counted: 61 items checked (the table's rows); 17 fixed (kerb ramp, flares,
+Counted: 61 items checked (the table's rows); 16 fixed (flares,
 lane dashes, highway lamps, signal heads, signal poles, litter bin, power poles,
 crossarm, rail gauge, sleepers, ballast, platform edge, platform length,
-road-deck headroom, path-bridge headroom, dock piles); 40 already right; 4 left.
+road-deck headroom, path-bridge headroom, dock piles); 40 already right; 5 left.
 
 ## Sim change and its run
 
@@ -131,6 +131,14 @@ a street over a street at levels the player set).
   `hk::railing`, `park::railing`) take their heights from each style.
 
 ## Left
+
+- Kerb ramps stay 0.8 m long, 1:6 (ADA 405.2 and Inclusive Mobility: 1:12, 1.6 m).
+  At 1.6 m the corner ribbon (`CORNER_RIBBON`, as deep as the ramp) left bare
+  ground in junction pads at T junctions (`junction_corners_leave_no_bare_ground`,
+  `steep_junctions_leave_no_gaps`); the pad must follow the ribbon first.
+- Raising a way over another: the Road tool steps levels by 2 m, so a way that
+  cleared at +6 m now needs +8 m (6.45 m of level difference). Ways already built
+  at 6 m keep their decks (`UNDERPASS_MIN`).
 
 - The road cross-section: lanes 3.5 m plus a 1.5 m edge strip on every street.
   Kerb to kerb is right for a two-lane street with parking (10 m), but the
