@@ -69,8 +69,10 @@ fn pallets(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, n: i32, cols:
             continue;
         }
         let tall = rng.random_range(1..=3) as f32;
-        f.bx(g, Wood, q.x, 0.08, q.y, Vec3::new(1.2, 0.14, 1.2), c.palette.wood);
-        f.bx(g, Matte, q.x, 0.15 + tall * 0.4, q.y, Vec3::new(1.1, tall * 0.8, 1.1), cols[k as usize % cols.len()]);
+        // [sc-vehicles] An ISO 6780 industrial pallet, 1.2 m by 1.0 m by
+        // 0.144 m (it was 1.2 m square, no standard size).
+        f.bx(g, Wood, q.x, 0.08, q.y, Vec3::new(1.2, 0.144, 1.0), c.palette.wood);
+        f.bx(g, Matte, q.x, 0.15 + tall * 0.4, q.y, Vec3::new(1.1, tall * 0.8, 0.95), cols[k as usize % cols.len()]);
     }
 }
 
