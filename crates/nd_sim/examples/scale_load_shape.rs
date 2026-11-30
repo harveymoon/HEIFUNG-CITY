@@ -60,6 +60,10 @@ fn main() {
     println!("underpasses: {} ({} under 6.4 m of level difference); hash {:016x}", w.ground.underpasses.len(), lows, hash(&cuts));
     println!("built ground: {samples} samples; hash {:016x}", hash(&ground));
     println!("platforms: {plats:?}");
+    if std::env::var("ND_FULL").is_ok() {
+        let full: Vec<u32> = w.roads.alive_segments().filter(|(_, s)| s.full_headroom).map(|(id, _)| id.0).collect();
+        println!("full headroom: {} {:?}", full.len(), &full[..full.len().min(20)]);
+    }
     if let Some(out) = args.get(2) {
         std::fs::write(out, format!("{levels}{flags}{cuts}{ground}")).expect("write");
     }

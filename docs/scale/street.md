@@ -24,8 +24,9 @@ Status: **fixed**, ok (inside the real range), **left** (see Left).
 | Pavement | 1.8-4.5 (NACTO 2.4-3.6; Manual for Streets 2.0 min) | 3.2 | ok | `zoning::SIDEWALK` |
 | Kerb upstand | 100-150 mm (UK 100-125, US 150) | 0.11 | ok | `depth::KERB_H - ASPHALT_Y` |
 | Kerb width | 150-300 mm (EN 1343 granite kerbs) | 0.30 | ok | `street/kerb.rs` `KERB_W` |
-| Kerb ramp slope | 1:12 max (ADA 2010 405.2; UK Inclusive Mobility) | 1:6 (0.8 m) | **left** (1:6) | `street/kerb.rs` `CUT_RAMP` |
-| Kerb ramp flares | 1:10 max (ADA 406.3) | 1:6 (0.8 m) | **1:10 (1.35 m)** | `CUT_FLARE` |
+| Kerb ramp slope | 1:12 max (ADA 2010 405.2, 406.1; UK Inclusive Mobility) | 1:9.4 (0.085 m drop over 0.8 m) | **1:12 (1.02 m)** | `street/kerb.rs` `CUT_RAMP` (drop `KERB_DROP` = 0.16 - 0.075) |
+| Kerb ramp flares | 1:10 max (ADA 406.3) | 1:9.4 (0.8 m) | **1:10 (0.85 m)** | `CUT_FLARE` |
+| Lip at a dropped kerb | flush (ADA 405.7, 406.2) to 6 mm (UK DfT dropped kerbs) | 25 mm | **left** | `KERB_LOW` (asphalt + 0.025) |
 | Tactile pad depth | 0.8 uncontrolled, 1.2 controlled (UK DfT tactile guidance) | 0.8 | ok | `TACTILE_DEPTH` |
 | Zebra | 2.4-5.0 wide, stripes 0.5-0.715 (TSRGD) | 2.4, 0.5/0.5 | ok | `walk::CROSSWALK_HALF`, `draw::zebra` |
 | Stop line | 0.3-0.6 (MUTCD 3B.16) | 0.4 | ok | `draw_arm_marks` |
@@ -34,7 +35,7 @@ Status: **fixed**, ok (inside the real range), **left** (see Left).
 | Street lighting column | urban 4-10 m, city street 6-8 m, spacing about 3.5-4 x height staggered (EN 13201 practice) | 7 m, 28 m | ok | `STREET_LAMP_H` |
 | Highway lighting column | 10-15 m (BS 5489-1; National Highways 10/12/15 m columns) | 9 m | **12 m** | `HIGHWAY_LAMP_H` |
 | Lamp pole / lantern | pole 0.1-0.2 thick, post-top lantern 0.5-0.8 | 0.24-0.14, 0.66 | ok | `parts/site.rs` `lamp_post_world` |
-| Overhead signal head clearance | bottom 4.6-7.8 m over the road (MUTCD 4D.15) | 4.2 m | **5.2 m** (centre 5.75) | `street/signals.rs` `SIGNAL_HEAD_Y` |
+| Overhead signal head clearance | housing bottom at least 15 ft (4.6 m) over the road, housing top at most 25.6 ft (7.8 m) (MUTCD 2009 4D.15) | 4.2 m | **bottom 5.2 m, top 6.3 m** (centre 5.75) | `street/signals.rs` `SIGNAL_HEAD_Y` |
 | Signal mast-arm pole | 5.5-7.9 m (18-26 ft poles) | 5.6 m | **6.8 m** | `SIGNAL_POLE_H` |
 | Signal head size | 12 in 3-section: 0.34 x 1.07 (ITE) | 0.35 x 1.1 | ok | `draw_signals` |
 | Pedestrian head | bottom 2.1-3.0 m (MUTCD 4E.08) | 2.24 m | ok | `PED_HEAD_Y` |
@@ -61,11 +62,11 @@ Status: **fixed**, ok (inside the real range), **left** (see Left).
 | Track corridor / track centres | double track centres 4.0-5.0 | corridor 4.8 per track | ok | `roads::RAIL_HALF_WIDTH` |
 | Platform height | 550 or 760 mm over the rail (TSI PRM); UK 915 | 0.57 over the rail (0.95 over ground) | ok | `buildings/rail.rs` `platform` |
 | Platform edge from track centre | ~1.65 m for 550-760 mm platforms (EN 15273-3 / TSI PRM) | 2.5 m (1.07 m gap to the coach) | **1.65 m** | `PLATFORM_EDGE` |
-| Station platform length | at least the train (NR RIS-7016-INS; TSI PRM); the game's train is 98.8 m | 70 m | **105 m** (sim) | `nd_sim/src/rail/mod.rs` `STATION_PLATFORM` |
+| Station platform length | at least the train (NR RIS-7016-INS; TSI PRM); the game's train is 98.8 m | 70 m | **105 m where there is room** (sim): kept to the station's lot and its own track stub (24 m past each end), off the lots round it and off ways crossing the track at grade; never shorter than the lot (64 m). Harvey's big82 station: 70 -> 81 m | `nd_sim/src/rail/mod.rs` `STATION_PLATFORM`, `rail/facility.rs` `station_room` |
 | Central / metro platform | train 98.8 m / metro train 67.6 m | 120 / 90 | ok | `CENTRAL_PLATFORM`, `metro::PLATFORM_LEN` |
 | Platform canopy | ~3.5 m clear over the platform | 3.45 | ok | `platform` |
-| Headroom under road decks | 4.5-5.3 (RAA 4.70; AASHTO 4.9 freeways; DMRB CD 127 5.03 maintained, 5.30 new) | 3.05 m (level difference 4.5 less the 1.4 m deck); measured 3.06 m under the highway on island33 | **5.0 m** (difference 6.45; island33 now none under 4.5) | `nd_sim/src/landscape/built_ground.rs` `HEADROOM`, `UNDERPASS_CLEARANCE` (sim) |
-| Path bridge over the highway | footbridge 5.7 (CD 127) | 3.85 m (5.1 less the 1.2 m deck) | **5.8 m** | `world/path_over.rs` `OVER_CLEARANCE` (from the above) |
+| Headroom under road decks | 4.5-5.3 (RAA 4.70; AASHTO 4.9 freeways; DMRB CD 127 5.03 maintained, 5.30 new) | 3.05 m (level difference 4.5 less the 1.4 m deck); measured 3.06 m under the highway on island33 | **5.0 m** (difference 6.45) at every crossing with a way laid or redrawn since; a crossing of two ways from an older save keeps its 4.5 m on load (`World::legacy_ways`), so existing cities do not change shape | `nd_sim/src/landscape/built_ground.rs` `HEADROOM`, `UNDERPASS_CLEARANCE`, `UNDERPASS_LEGACY`, `crossing_clearance` (sim) |
+| Path bridge over the highway | footbridge 5.7 (CD 127) | 3.85 m (5.1 less the 1.2 m deck) | **5.8 m** (7.05 less the 1.2 m viaduct deck the raised path is drawn with; the 0.45 m deck is the junction footbridge's, never a way's) | `world/path_over.rs` `OVER_CLEARANCE` (from the above) |
 | Interchange over-bridge | as above | 5.75 | ok | `world/interchange.rs` `OVER_CLEARANCE` |
 | Footbridge | headroom 5.2-5.7, width 2.0+ (CD 353), riser 150-178 mm (ADK 150-170, IBC 178 max), guard 1.07-1.15 | 5.55, 2.2, 0.175, 1.1 | ok | `junctions::FOOTBRIDGE_*`, `footbridge.rs` |
 | Road tunnel bore | clearance over the lanes 4.5-5.0+ | 5.3-6.1 at the lane edges | ok | `street/tunnel.rs` `bore_profile` |
@@ -81,18 +82,54 @@ Status: **fixed**, ok (inside the real range), **left** (see Left).
 | Toll island | 1.8-2.4 wide (FHWA) | 0.9 | **left** | `toll.rs` `islands` |
 | Fire hydrants, street-name signs | not drawn in the game | - | - | - |
 
-Counted: 61 items checked (the table's rows); 16 fixed (flares,
-lane dashes, highway lamps, signal heads, signal poles, litter bin, power poles,
-crossarm, rail gauge, sleepers, ballast, platform edge, platform length,
+Counted: 62 items checked (the table's rows); 17 fixed (kerb ramps,
+flares, lane dashes, highway lamps, signal heads, signal poles, litter bin, power
+poles, crossarm, rail gauge, sleepers, ballast, platform edge, platform length,
 road-deck headroom, path-bridge headroom, dock piles); 40 already right; 5 left.
+
+Review fix-up (2026-11-30): the first pass read the dropped kerb's fall as
+0.135 m; it is `KERB_DROP` = 0.16 - 0.075 = 0.085 m. So the old 0.8 m flare and
+ramp were 1:9.4 (not 1:6), a 1:10 flare needs 0.85 m (not 1.35) and a 1:12 ramp
+1.02 m (not 1.6). At 1.02 m the junction pads leave no bare ground
+(`junction_corners_leave_no_bare_ground`, `steep_junctions_leave_no_gaps` pass).
 
 ## Sim change and its run
 
 Two sim constants changed: `UNDERPASS_CLEARANCE` 4.5 -> 6.45 (the height the
-game lifts a way at grade to clear another, and what the tool warns under; a
-new `UNDERPASS_MIN` = 4.5 keeps drawing underpass decks for crossings players
-set lower, so old saves keep theirs) and `STATION_PLATFORM` 70 -> 105.
-No saved fields were added. Both city copies load.
+game lifts a way at grade to clear another, and what the tool refuses and warns
+under; `UNDERPASS_MIN` = 4.5 keeps drawing underpass decks for crossings players
+set lower) and `STATION_PLATFORM` 70 -> 105.
+
+Old saves keep their shape. The roads are laid again from the plan on load
+and on every build, so the rule follows the ways: a save without the new
+`World::legacy_ways` (`#[serde(default)]`) puts every road and roundabout of
+the save in it on load; their pieces are laid with `Segment::full_headroom`
+unset (`#[serde(default)]`, also unset in the old save's own network), and a
+crossing of two such ways is lifted to `UNDERPASS_LEGACY` (4.5), as before. A
+way the player lays, or an old one they redraw (implemented), gets the full
+6.45 m. `GRADE_SEPARATION` (which ways meet at a junction) stays 4.5: it is
+read on load too (walk graph, kerbside parking), so raising it would join ways
+in existing cities. Instead the Road tool's 2 m steps (`nd_app::tools::step_level`,
+also the whole-road, roundabout and point-height steps) go from +4 m straight to
++6.5 m (and -4 to -6.5), so no step lands where a way passes over another but
+is refused; the refusals and warnings now say how far to go to clear (6.45 m:
+the deck and 5 m of headroom), not to 4.5 m; the tooltip says the same.
+
+Proof on copies of both cities (`nd_sim/examples/scale_load_shape.rs`, run on
+main 99410c1e and on this branch; every node level and height, every segment's
+bridge/viaduct/tunnel/ramp flag, every underpass and the built ground sampled
+every 4 m along each way and 12 m to each side, compared line by line):
+
+| | big82 main | big82 branch | island33 main | island33 branch |
+|---|---|---|---|---|
+| nodes / segments | 2428 / 2573 | 2428 / 2573 | 2040 / 2130 | 2040 / 2130 |
+| bridges / viaducts / ramps | 305 / 271 / 140 | 305 / 271 / 140 | 689 / 194 / 121 | 689 / 194 / 121 |
+| underpasses (under 6.4 m) | 4 (3) | 4 (3) | 4 (4) | 4 (4) |
+| levels, flags, cuts, ground | | identical (files equal) | | identical (files equal) |
+| station platform | 70 m | 81 m | (no station) | |
+
+The reviewed version (6.45 m for every crossing) changed big82 on load: 307
+bridges and 273 viaducts, 0 low underpasses, highway nodes lifted up to 12.7 m.
 
 One game day on a copy of Harvey's big city (`big82.ron`, day 82 00:00 to
 day 83 00:00, `scale_sim_day`, mock mind):
@@ -132,13 +169,15 @@ a street over a street at levels the player set).
 
 ## Left
 
-- Kerb ramps stay 0.8 m long, 1:6 (ADA 405.2 and Inclusive Mobility: 1:12, 1.6 m).
-  At 1.6 m the corner ribbon (`CORNER_RIBBON`, as deep as the ramp) left bare
-  ground in junction pads at T junctions (`junction_corners_leave_no_bare_ground`,
-  `steep_junctions_leave_no_gaps`); the pad must follow the ribbon first.
-- Raising a way over another: the Road tool steps levels by 2 m, so a way that
-  cleared at +6 m now needs +8 m (6.45 m of level difference). Ways already built
-  at 6 m keep their decks (`UNDERPASS_MIN`).
+- The dropped kerb keeps a 25 mm lip (`KERB_LOW` = asphalt + 0.025); ADA asks it
+  flush and UK guidance 6 mm at most. Lowering it moves the gutter line the
+  crossing's paint and tactile pad sit on.
+- Old cities keep crossings with 3.05 m under the deck until the player redraws
+  one of the two ways (`legacy_ways`); Harvey may want a button to bring a whole
+  city up to 5 m (it reshapes embankments and turns some ramps into viaducts).
+- The Central Station's and the freight yards' platforms are not kept off their
+  neighbours like a station's (their lots, 150 m and 110 m, are longer than the
+  platforms, so they only overhang where the straight run shifts them).
 
 - The road cross-section: lanes 3.5 m plus a 1.5 m edge strip on every street.
   Kerb to kerb is right for a two-lane street with parking (10 m), but the

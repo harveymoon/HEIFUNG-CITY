@@ -139,13 +139,14 @@ pub struct Segment {
     /// lanes as it always was (`RoadUse::of`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub car_only: Option<bool>,
-    /// [sc-street] Laid since the scale pass: where this way crosses
-    /// another, the upper way is lifted to the full
-    /// `landscape::UNDERPASS_CLEARANCE` (5 m headroom and the deck). Ways
-    /// from older saves (unset) keep the 4.5 m they were built to
-    /// (`landscape::UNDERPASS_LEGACY`) while both ways of a crossing are
-    /// old, so a city does not change shape on load. Pieces of a split way
-    /// keep its value.
+    /// [sc-street] A piece of a way laid since the scale pass: where this
+    /// way crosses another, the upper way is lifted to the full
+    /// `landscape::UNDERPASS_CLEARANCE` (5 m headroom and the deck). Pieces
+    /// of the ways of an older save (`World::legacy_ways`, laid with
+    /// `laying_legacy`; unset in that save's own network) keep the 4.5 m
+    /// they were built to (`landscape::UNDERPASS_LEGACY`) while both ways
+    /// of a crossing are old, so a city does not change shape on load.
+    /// Pieces of a split way keep its value.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub full_headroom: bool,
 }
@@ -275,6 +276,10 @@ pub struct RoadNetwork {
     /// [w1-roads] The use of the way being laid (`add_polyline_use`).
     #[serde(skip)]
     laying_use: Option<bool>,
+    /// [sc-street] Set while a way of an older save is laid
+    /// (`World::legacy_ways`): its pieces are not `full_headroom`.
+    #[serde(skip)]
+    pub laying_legacy: bool,
 }
 
 impl RoadNetwork {
