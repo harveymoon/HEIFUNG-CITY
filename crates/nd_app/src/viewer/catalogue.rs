@@ -419,4 +419,54 @@ mod tests {
             }
         }
     }
+    /// [scale-pass] Probe, not a check: every catalogue variant's roof height
+    /// (the highest level with 20 m2 of upward-facing roof), its top (masts
+    /// included) and footprint, written as CSV to `ND_SCALE_OUT` (default
+    /// `scale_probe.csv`). `cargo test -p nd_app scale_probe -- --ignored`.
+    #[test]
+    #[ignore]
+    fn scale_probe() {
+        use std::collections::BTreeMap;
+        use std::fmt::Write as _;
+        let rules = BuildingRules::default();
+        let pal = Palette::default();
+        let mut out = String::from("style,group,land_use,tier,floors,seed,fh,roof_m,top_m,size_x,size_z,roof_per_floor\n");
+        for e in entries(&rules) {
+            for v in &e.variants {
+                let g = geometry(&e, *v, &rules, &pal);
+                let mut levels: BTreeMap<i32, f32> = BTreeMap::new();
+                let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+                for (_, m) in g.iter() {
+                    for p in &m.positions {
+                        for k in 0..3 {
+                            lo[k] = lo[k].min(p[k]);
+                            hi[k] = hi[k].max(p[k]);
+                        }
+                    }
+                    for t in m.indices.chunks_exact(3) {
+                        let [a, b, c] = [t[0], t[1], t[2]].map(|i| glam::Vec3::from(m.positions[i as usize]));
+                        let n = (b - a).cross(c - a);
+                        if n.y <= 0.0 || n.y < 0.95 * n.length() {
+                            continue;
+                        }
+                        let y = (a.y + b.y + c.y) / 3.0;
+                        *levels.entry((y * 2.0).round() as i32).or_default() += n.y * 0.5;
+                    }
+                }
+                let roof = levels.iter().rev().find(|(_, a)| **a >= 20.0).map_or(0.0, |(y, _)| *y as f32 * 0.5);
+                let fh = match e.land_use {
+                    LandUse::Commercial => rules.commercial.floor_height,
+                    LandUse::Industrial => rules.industrial.floor_height,
+                    LandUse::Entertainment => rules.entertainment.floor_height,
+                    LandUse::Civic => rules.civic.floor_height,
+                    LandUse::Park => rules.park.floor_height,
+                    _ => rules.residential.floor_height,
+                };
+                let _ = writeln!(out, "{},{},{:?},{:?},{},{},{:.2},{:.2},{:.2},{:.1},{:.1},{:.2}", e.key, e.group, e.land_use, v.tier, v.floors, v.seed, fh, roof, hi[1], hi[0] - lo[0], hi[2] - lo[2], roof / v.floors.max(1) as f32);
+            }
+        }
+        let path = std::env::var("ND_SCALE_OUT").unwrap_or_else(|_| "scale_probe.csv".into());
+        std::fs::write(&path, out).unwrap();
+        eprintln!("wrote {path}");
+    }
 }

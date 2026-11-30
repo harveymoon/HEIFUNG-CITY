@@ -279,7 +279,10 @@ pub(super) fn deck(b: &mut B, d0: f32, d1: f32, deck: f32, hw: f32, col: [f32; 3
 /// bumpers at the rounded ends, the roof pod and the engine louvres.
 pub(super) fn bus(b: &mut B, fx: f32, rx: f32, hw: f32, axles: &[f32], r: f32, front: bool, back: bool, col: [f32; 3]) {
     // Window pillars down the glass band (1.2..2.55), skipping the doors.
-    let doors: Vec<f32> = if front { vec![fx - 2.9] } else { vec![(fx + rx) * 0.5 + 0.4] };
+    // [sc-vehicles] The front door ahead of the front axle (in the 2.8 m
+    // overhang, as on every low-floor bus) and one between the axles; an
+    // artic's trailer has its door just behind the joint.
+    let doors: Vec<f32> = if front { vec![fx - 1.35, (fx + rx) * 0.5 - 0.6] } else { vec![fx - 1.4] };
     let n = ((fx - rx - 1.2) / 1.15) as usize;
     for i in 0..=n {
         let x = rx + 0.6 + (fx - rx - 1.2) * i as f32 / n.max(1) as f32;

@@ -195,6 +195,18 @@ impl Car {
         (p, heading)
     }
 
+    /// [sc-vehicles] Where to draw the middle of the body: `pose_at` is the
+    /// car's front (`s`; the sim's body runs from `s - length()` to `s`), so
+    /// the middle is half its length behind along the heading. Drawn at the
+    /// front point itself, every car stood half a length ahead of where the
+    /// sim had it: noses over the stop line, and a semi or a bus (longer
+    /// than a car) drawn into the vehicle ahead. Rendering only; the sim
+    /// never reads it.
+    pub fn body_pose_at(&self, f: f32) -> (Vec2, f32) {
+        let (p, h) = self.pose_at(f);
+        (p - Vec2::from_angle(h) * (self.length() * 0.5), h)
+    }
+
     /// How far (m) a long vehicle swings out at the middle of a turn.
     pub(super) fn swing(&self) -> f32 {
         use crate::vehicle::BodyType as B;
@@ -237,7 +249,8 @@ impl Car {
 
     pub fn length(&self) -> f32 {
         if self.bus.is_some() {
-            BUS_LENGTH
+            // [sc-vehicles] An articulated bus is 18 m, not a 12 m one's.
+            if self.model.body.is_bus() { crate::vehicle::road_length(self.model.body, 0).unwrap_or(BUS_LENGTH) } else { BUS_LENGTH }
         } else {
             // [r15-freight] A lorry takes its own length on the road (a
             // private van keeps a car's: it parks in a car's space).
