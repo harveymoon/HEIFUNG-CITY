@@ -125,6 +125,12 @@ Render only: no sim state changed, nothing saved, every pick still a hash or the
 draws in the same order (the generators draw the same number of values; only the sizes they
 turn into changed), so sim results are untouched.
 
+Shots of the fix-up: `fixpair_*.png` (`reviewed_*` = 497e73d9, `fixup_*` = this fix-up) in
+`Q:/BUILD_CACHE/Heifung_District/shots/sc-nature/`, the same spots as above plus two close
+views on island33. Most of these spots do not frame the converted trees closely (the close
+views land on cheap streets, which have no street trees); the probe and the tests are the
+measurements.
+
 ## For other lanes
 
 - **sc-buildings (merged)**: the styles' lot trees are now grown trees (`parts::lot_tree_size`):
