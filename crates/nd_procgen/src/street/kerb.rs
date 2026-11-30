@@ -10,7 +10,9 @@ pub(super) const KERB_W: f32 = 0.3;
 pub(super) const KERB_LOW: f32 = ASPHALT_Y + 0.025;
 pub(super) const KERB_DROP: f32 = KERB_H - KERB_LOW;
 /// Along the kerb, the sloped flare either side of a dropped kerb.
-pub(super) const CUT_FLARE: f32 = 0.8;
+/// [sc-street] The 0.135 m drop at 1:10, the steepest flare ADA 2010
+/// (406.3) allows; at 0.8 m it was 1:6.
+pub(super) const CUT_FLARE: f32 = 1.35;
 /// Behind a dropped kerb: the low landing the tactile pad lies on, then the
 /// ramp back up to the pavement.
 pub(super) const CUT_LANDING: f32 = 0.9;

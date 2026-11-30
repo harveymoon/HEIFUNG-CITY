@@ -496,9 +496,10 @@ pub(super) fn draw_carriageway(cx: &StreetCtx, g: &mut Geometry, ri: usize, run:
             g.part(Paint).path_strip(line, side * (hw - SHOULDER * 0.5), 0.18, MARK_Y, fade(cx.edge_c));
         }
     }
-    // [sc-street] Lane lines as the German RMS paints them: 3 m dashes with
-    // 6 m gaps in town, 6 m with 12 m gaps on a motorway (MUTCD: 3 m and
-    // 9 m). They were 3 m and 4 m, no standard's.
+    // [sc-street] Lane lines as German towns paint them (RMS): 3 m dashes
+    // with 6 m gaps, and 6 m with 12 m gaps on a motorway (the German and
+    // Austrian motorway pattern, BoMaVO 5; the MUTCD's is 3 m and 9 m).
+    // They were 3 m and 4 m, no standard's.
     let (dash, gap) = if cx.roads.segment(run.first).is_motorway() { (6.0, 12.0) } else { (3.0, 6.0) };
     if ring_lines.len() >= 2 {
         for k in 1..(run.lanes_fwd + run.lanes_bwd) as u32 {
@@ -556,9 +557,10 @@ const HIGHWAY_LAMP_H: f32 = 12.0;
 /// staggered (about 4x the mounting height).
 const STREET_LAMP_H: f32 = 7.0;
 /// [sc-street] Wooden distribution poles: 35-40 ft (10.7-12.2 m) poles set
-/// 10% + 0.6 m deep (ANSI O5.1 setting depth) stand 8.9-10.4 m out of the
-/// ground; a class 4 pole is about 0.27 m through at the ground line and
-/// 0.17 m at the top (ANSI O5.1 circumferences 33 in and 21 in). Each pole
+/// 10% of their length + 2 ft deep (the usual utility setting rule) stand
+/// 8.9-10.4 m out of the ground; a 40 ft class 4 pole (ANSI O5.1 classes)
+/// is 21 in round at the top (0.17 m through) and 33.5 in 6 ft from the
+/// butt (0.27 m). Each pole
 /// draws its height from that range. It was a fixed 8.5 m, 0.24 m at the top.
 const POLE_H: std::ops::Range<f32> = 8.9..10.4;
 /// [sc-street] An 8 ft (2.4 m) crossarm, the standard three-wire arm.
