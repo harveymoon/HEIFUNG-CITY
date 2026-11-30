@@ -1,4 +1,4 @@
-//! [r23-trains] The demo district's railway over 8 days: freight trains,
+//! [r23-trains] The demo district's railway over 8 days (or the days given): freight trains,
 //! where their routes double back, stands and trains standing still long.
 //! Not part of the game.
 use nd_minds::RuleBasedMind;
@@ -11,7 +11,8 @@ fn main() {
     let mut minds = RuleBasedMind::default();
     let mut seen = std::collections::HashSet::new();
     let mut still: std::collections::HashMap<nd_sim::TrainId, (f32, u64)> = Default::default();
-    for _ in 0..8 * 1440 {
+    let days: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(8);
+    for _ in 0..days * 1440 {
         w.tick(&mut minds);
         for (id, t) in w.rail.trains.iter() {
             if seen.insert(id) {
