@@ -213,7 +213,14 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: TreeKind, h: f32, canopy: f
     match kind {
         TreeKind::Round => round_tree(g, w, y, h, canopy, bark, leaf),
         TreeKind::Conifer => {
-            g.part(Wood).cylinder(w, 0.22, 0.12, y, y + h * 0.3, 6, rgba(bark));
+            // [sc-nature] Trunk from the height (it was 0.22 m on every
+            // size), the crown no wider than a spruce or fir grows: crown
+            // width 0.25-0.5 x height (young to mature Picea abies / Abies
+            // alba, EUFORGEN species sheets; RHS: 12 m+ tall, 4-8 m spread
+            // at 20-50 years), so a radius of at most 0.25 x height (the
+            // widest, 0.5 x height across; was 0.27, past the source).
+            let canopy = canopy.min(h * 0.25);
+            g.part(Wood).cylinder(w, trunk_radius(h), trunk_radius(h) * 0.55, y, y + h * 0.3, 6, rgba(bark));
             // [r19-photo] Each tier a smooth-shaded cone whose skirt hangs
             // in points (alternate rim points lower and further in), not a
             // flat-faceted eight-sided cone.
@@ -227,11 +234,15 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: TreeKind, h: f32, canopy: f
             // on a tall one), so the steps stay a branch's size.
             let tiers = ((h / 3.0).round() as i32).clamp(3, 6);
             let gap = 0.74 / tiers as f32;
+            // [sc-nature] The tip at `h`: the top tier's cone rose to
+            // ~1.09 x h, so the near tree stood 9 % over the far one
+            // (`draw_tree_far`, tip at 0.95 h) and over the size asked.
+            let hs = h / (0.24 + gap * (tiers as f32 - 1.0) + gap * 1.75);
             for k in 0..tiers {
                 let kf = k as f32;
-                let y0 = y + h * (0.24 + gap * kf);
+                let y0 = y + hs * (0.24 + gap * kf);
                 let rr = canopy * (1.0 - 0.72 * kf / tiers as f32);
-                let th = h * gap * if k == tiers - 1 { 1.75 } else { 1.45 };
+                let th = hs * gap * if k == tiers - 1 { 1.75 } else { 1.45 };
                 let rot = 0.3 * kf + w.x * 0.21;
                 let ring = |r_even: f32, r_odd: f32, dy_even: f32, dy_odd: f32| -> Vec<Vec3> {
                     (0..10)
@@ -271,7 +282,12 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: TreeKind, h: f32, canopy: f
             // not two square bars each: the bars read as green planks.
             for k in 0..7 {
                 let a = k as f32 / 7.0 * TAU + w.x * 0.37;
-                frond(g, top, a, 2.9 + 0.3 * ((k * 5 % 7) as f32 / 7.0), rgba(mul(leaf, 0.88 + 0.04 * (k % 3) as f32)));
+                // [sc-nature] Frond length with the palm (was 2.9-3.2 m on every
+                // palm): coconut fronds are 4-6 m long on a grown palm (Chan &
+                // Elevitch 2006, Species Profiles for Pacific Island
+                // Agroforestry: Cocos nucifera), shorter on a young one.
+                let len = (0.24 * h).clamp(2.2, 5.5);
+                frond(g, top, a, len * (0.92 + 0.1 * ((k * 5 % 7) as f32 / 7.0)), rgba(mul(leaf, 0.88 + 0.04 * (k % 3) as f32)));
             }
             g.part(Foliage).cylinder(Vec2::new(top.x, top.z), 0.5, 0.5, y + h - 0.4, y + h + 0.3, 6, rgba(mul(leaf, 0.8)));
         }
@@ -325,19 +341,60 @@ pub fn tree(g: &mut Geometry, w: Vec2, y: f32, kind: TreeKind, h: f32, canopy: f
 /// close up"). About 70 triangles in the base mesh (was 42), the limbs
 /// near detail.
 fn round_tree(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
+    round_tree_pruned(g, w, y, h, canopy, Vec2::ZERO, 0.0, bark, leaf);
+}
+
+/// [sc-nature] The lowest point of a round tree's crown over its foot, for
+/// a tree `h` tall with crown radius `canopy` (what [`round_tree`] draws,
+/// the rings' jitter included).
+pub fn round_crown_base(h: f32, canopy: f32) -> f32 {
+    let (h, rr) = (h.max(1.0), canopy.clamp(0.3, h.max(1.0) * 0.6));
+    let rx = rr * 0.95;
+    let ry = (rr * 0.75).max(h * 0.2).min(h * 0.33);
+    h - ry * 1.02 - 0.95 * (ry + 0.08 * rx.min(ry))
+}
+
+/// [sc-nature] A round tree pruned the way street trees are (BS 3998:2010
+/// crown lifting and building clearance): its crown centre moved `shift`
+/// off the trunk (cut back on the building side, grown out over the road)
+/// and its crown's lowest point at least `base_min` over its foot (5.2 m
+/// over a carriageway, National Highways; 2.4 m over a footway). A
+/// `base_min` of 0 is the open-grown tree.
+#[allow(clippy::too_many_arguments)]
+pub fn round_tree_pruned(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, shift: Vec2, base_min: f32, bark: [f32; 3], leaf: [f32; 3]) {
     let seed = hmix(w.x.to_bits() as u64, w.y.to_bits() as u64);
     let r = |k: u64| h01(seed, k);
-    let lean = Vec2::from_angle(r(1) * TAU) * canopy * 0.03 * r(2);
-    let fork = y + h * (0.55 + 0.12 * r(3));
-    let trunk_top = Vec3::new(w.x + lean.x * 0.5, fork, w.y + lean.y * 0.5);
+    // [sc-nature] `h` is the tree's whole height and `canopy` its crown's
+    // radius (as for the conifer and the ball tree). It was the height of
+    // the crown's middle with `canopy` near the crown's diameter: every
+    // round tree stood 0.6 x canopy taller than asked with a crown a third
+    // of its height wide (a lollipop). Real open-grown broadleaf crowns
+    // spread 0.6-1.0 x the tree's height (USDA Urban Tree Database,
+    // McPherson et al. 2016); never past 1.2 x here.
+    let (h, rr) = (h.max(1.0), canopy.clamp(0.3, h.max(1.0) * 0.6));
+    let lean = Vec2::from_angle(r(1) * TAU) * rr * 0.06 * r(2);
+    // The crown: radius `rx` round (the bumps reach ~1.07 x), `ry` half
+    // its height, its top at `h`.
+    let rx = rr * 0.95;
+    // Crown depth: at least 0.4 x the height (live crown ratio of grown
+    // trees 0.3-0.6, forest stands at the low end; US Forest Service FIA
+    // crown-ratio field guide), at most 0.66 x, so a narrow forest crown
+    // is a tall oval, not a ball on a 15 m pole.
+    let ry = (rr * 0.75).max(h * 0.2).min(h * 0.33);
+    // A lifted crown is shallower (its lower limbs cut off): the base at
+    // `base_min` whatever the jitter (see `round_crown_base`).
+    let ry = if base_min > 0.0 { ry.min(((h - base_min) / (1.97 + 0.076)).max(0.3)) } else { ry };
+    // (The rings' up-and-down jitter scales with the narrower of the two
+    // radii: on a tall narrow crown a share of its height folded the
+    // small top ring over.)
+    let cy = y + h - ry * 1.02;
+    let fork = (cy - ry * (0.55 + 0.15 * r(3))).max(y + h * 0.25);
+    let trunk_top = Vec3::new(w.x + lean.x * 0.5 + shift.x * 0.4, fork, w.y + lean.y * 0.5 + shift.y * 0.4);
     let b = rgba(bark);
-    g.part(Wood).tube(Vec3::new(w.x, y - 0.05, w.y), trunk_top, 0.2, 6, b);
-    // The crown: centre a little over the old cone's middle.
-    let c = Vec2::new(w.x, w.y) + lean;
-    // Within the old cone's reach (half the canopy) whatever the bumps.
-    let rx = canopy * 0.44;
-    let ry = canopy * 0.5 + 0.15;
-    let cy = y + h + canopy * 0.12;
+    // Trunk radius from the height: a 10 m tree ~0.28 m across at breast
+    // height, a 25 m one ~0.6 m (Urban Tree Database dbh-height curves).
+    g.part(Wood).tube(Vec3::new(w.x, y - 0.05, w.y), trunk_top, trunk_radius(h), 6, b);
+    let c = Vec2::new(w.x, w.y) + lean + shift;
     // Limbs from the fork up into the crown: near detail (seen under the
     // crown from close by only).
     let limbs = 2 + (r(4) * 1.99) as usize;
@@ -345,7 +402,7 @@ fn round_tree(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32
         for k in 0..limbs {
             let a = r(5) * TAU + k as f32 * TAU / limbs as f32;
             let tip = Vec3::new(c.x + a.cos() * rx * 0.55, cy - ry * 0.1, c.y + a.sin() * rx * 0.55);
-            g.part(Wood).beam(trunk_top, tip, 0.13, b);
+            g.part(Wood).beam(trunk_top, tip, trunk_radius(h) * 0.65, b);
         }
     });
     // [r20-photo] Five rings closing in small top and bottom (were four
@@ -365,7 +422,7 @@ fn round_tree(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32
                     let a = turn + (i as f32 + 0.5 * (j % 2) as f32) * TAU / SIDES as f32;
                     let bump = 0.86 + 0.22 * r(10 + (j * SIDES + i) as u64);
                     let rr = rx * fr * bump;
-                    Vec3::new(c.x + a.cos() * rr, cy + fy * ry * (0.92 + 0.16 * r(60 + i as u64)), c.y + a.sin() * rr)
+                    Vec3::new(c.x + a.cos() * rr, cy + fy * (ry + (r(60 + i as u64) - 0.5) * 0.16 * rx.min(ry)), c.y + a.sin() * rr)
                 })
                 .collect()
         })
@@ -375,6 +432,14 @@ fn round_tree(g: &mut Geometry, w: Vec2, y: f32, h: f32, canopy: f32, bark: [f32
     let from = m.positions.len();
     m.strip(&pts, rgba(mul(leaf, 0.92 + 0.12 * r(7))));
     crown_normals(m, from, Vec3::new(c.x, cy, c.y), rx, ry);
+}
+
+/// [sc-nature] A tree trunk's radius at the foot for a tree `h` tall:
+/// about 0.012 x height + 0.02 m (dbh against height of open-grown and
+/// street trees, USDA Urban Tree Database, McPherson et al. 2016: 10 m ~
+/// 0.28 m dbh, 25 m ~ 0.64 m).
+pub fn trunk_radius(h: f32) -> f32 {
+    (0.012 * h + 0.02).clamp(0.05, 0.45)
 }
 
 /// [r20-photo] Point the normals of vertices `from..` out of an ellipsoid
@@ -560,11 +625,15 @@ fn bench_in(g: &mut Geometry, w: Vec2, yaw: f32, wood: [f32; 3], metal: [f32; 3]
     }
 }
 
-/// A litter bin at a world point (near detail, as a bench).
+/// A litter bin at a world point (near detail, as a bench). [sc-street] A
+/// round 80-120 l street bin is 0.45-0.6 m across and 0.9-1.05 m tall
+/// (makers' catalogues of cast and steel litter bins); this one is 0.54 m
+/// across and 0.97 m to the lid's top. It was 0.74 m across and 1.1 m tall,
+/// the size of a 240 l wheelie bin's lid on a drum.
 pub fn bin(g: &mut Geometry, w: Vec2, color: [f32; 3]) {
     g.lod(Lod::Near, |g| {
-        g.part(Metal).cylinder(w, 0.35, 0.35, 0.0, 1.0, 10, rgba(color));
-        g.part(Matte).cylinder(w, 0.37, 0.37, 1.0, 1.1, 10, rgba(DARK));
+        g.part(Metal).cylinder(w, 0.27, 0.27, 0.0, 0.9, 10, rgba(color));
+        g.part(Matte).cylinder(w, 0.285, 0.285, 0.9, 0.97, 10, rgba(DARK));
     });
 }
 

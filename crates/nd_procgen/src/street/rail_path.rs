@@ -105,7 +105,7 @@ pub(super) fn path_rail_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNe
                 g.part(Matte).quad_facing([v3(a, 0.0), v3(b, 0.0), v3(b, TOP), v3(a, TOP)], Vec3::new(out.x, 0.0, out.y), rubber);
             }
         }
-        for v in [-0.72f32, 0.72] {
+        for v in [-crate::buildings::parts::RAIL_OFFSET, crate::buildings::parts::RAIL_OFFSET] {
             g.part(Metal).ground_strip(&[at_lat(-hw, v), at_lat(hw, v)], 0.08, TOP + 0.02, rgba(mul(pal.steel, 0.75)));
         }
         // Tactile strips on the paving either side, yellow.
@@ -141,7 +141,7 @@ pub(super) fn level_crossing(g: &mut Geometry, pal: &Palette, roads: &RoadNetwor
         let half = RAIL_HALF_WIDTH.min(1.6);
         let panel = [at_lat(-hw, -half), at_lat(hw, -half), at_lat(hw, half), at_lat(-hw, half)];
         g.part(Wood).ground_polygon(&panel, MARK_Y + 0.001, rgba(mul(pal.wood, 0.45)));
-        for v in [-0.72f32, 0.72] {
+        for v in [-crate::buildings::parts::RAIL_OFFSET, crate::buildings::parts::RAIL_OFFSET] {
             g.part(Metal).ground_strip(&[at_lat(-hw, v), at_lat(hw, v)], 0.08, MARK_Y + 0.006, rgba(mul(pal.steel, 0.75)));
             for side in [-1.0f32, 1.0] {
                 g.part(Metal).ground_strip(&[at_lat(side * hw, v), at_lat(side * (hw + SIDEWALK), v)], 0.08, KERB_H - 0.004, rgba(mul(pal.steel, 0.75)));

@@ -5,7 +5,16 @@
 use super::*;
 
 /// Ways whose levels at a crossing differ by this much or more pass one
-/// over the other without a junction (headroom and deck).
+/// over the other without a junction.
+/// [sc-street] It stays at the 4.5 m the crossings of older saves were
+/// built to (`landscape::UNDERPASS_LEGACY`): it decides which ways meet on
+/// load too (the walk graph, kerbside parking), so raising it would join
+/// ways in existing cities. Passing is not clearing: a way the player sets
+/// over another must stand `landscape::UNDERPASS_CLEARANCE` (6.45 m, 5 m
+/// headroom and the deck) above it, or it is refused. The Road tool's 2 m
+/// steps skip the band between the two (+4 m steps to +6.5 m,
+/// `nd_app::tools::step_level`), so no step lands where a way passes but
+/// cannot clear.
 pub const GRADE_SEPARATION: f32 = 4.5;
 
 /// A way at least this far above the ground stands on a deck (a viaduct)

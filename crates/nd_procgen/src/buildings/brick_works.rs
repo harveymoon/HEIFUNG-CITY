@@ -82,7 +82,7 @@ fn siding(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, a: Vec2, b: Vec2, wagon
     railway_track(g, c.palette, &[f.to_world(a.x, a.y), f.to_world(b.x, b.y)], 3.6);
     g.lod(Lod::Mid, |g| {
         let d = (b - a).normalize();
-        for side in [-0.72f32, 0.72] {
+        for side in [-super::parts::RAIL_OFFSET, super::parts::RAIL_OFFSET] {
             let o = Vec2::new(-d.y, d.x) * side;
             g.part(Matte).beam(f.at(a.x + o.x, 0.24, a.y + o.y), f.at(b.x + o.x, 0.24, b.y + o.y), 0.1, rgba(mul(c.palette.steel, 0.6)));
         }
