@@ -67,6 +67,17 @@ pub(super) fn overlay(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             ml::set_active(o, parse(k)?);
         }
     }
+    // [r23-views] `{junction: "a" | "b" | "none"}`: the Route view on the
+    // selected street's junction at its first or other end, or the street.
+    if let Some(j) = opt_str(cmd, "junction")? {
+        let end = match j.to_ascii_lowercase().as_str() {
+            "a" | "1" => 1,
+            "b" | "2" => 2,
+            "none" | "street" | "0" | "" => 0,
+            other => return Err(format!("junction {other:?}: a, b or none")),
+        };
+        ml::ROUTE_END.store(end, std::sync::atomic::Ordering::Relaxed);
+    }
     // `{layer, on}` (on omitted toggles).
     if let Some(layer) = opt_str(cmd, "layer")? {
         let on = opt_bool(cmd, "on")?;

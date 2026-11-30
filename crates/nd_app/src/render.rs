@@ -86,6 +86,10 @@ pub mod sites_layer;
 /// [r18-hunger] The Hunger layer.
 mod hunger_layer;
 pub use hunger_layer::{hunger_color, hunger_summary, seller_color, STARVING_COLOR};
+mod people_layers;
+mod route_view;
+pub use route_view::{route_summary, RouteMode, Subject as RouteSubject};
+pub use people_layers::{concern_color, people_color, people_summary, HomeRow, PeopleMap, LONG_COMMUTE, SHORT_COMMUTE, SICK_DAYS};
 /// [r18-power] The Power layer.
 mod power_layer;
 pub use power_layer::{power_summary, supply_color, BATTERY_COLOR, CUT_AT_WORST_COLOR, FOOD_COLOR, PLANT_COLOR};
@@ -699,6 +703,8 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, walk_network_gizmos.in_set(SimSet::Sync).after(lift_movers));
         app.add_plugins(pt_layers::PtLayersPlugin);
         app.add_plugins(hunger_layer::HungerLayerPlugin);
+        app.add_plugins(people_layers::PeopleLayersPlugin);
+        app.add_plugins(route_view::RouteViewPlugin);
         app.add_plugins(power_layer::PowerLayerPlugin);
         app.add_plugins(sites_layer::SitesLayerPlugin);
         app.add_plugins(mapview::MapViewPlugin);
