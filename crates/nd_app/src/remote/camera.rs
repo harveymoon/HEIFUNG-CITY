@@ -39,8 +39,32 @@ pub(super) fn camera_pose(ctx: &Ctx) -> Value {
 pub(super) fn camera(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     // Any explicit pose ends a follow and a flight; `follow` below may
     // start a new one.
+    // [r23-views] A bad bookmark slot is refused before anything changes.
+    for k in ["bookmark_save", "bookmark"] {
+        if let Some(n) = opt_u64(cmd, k)? {
+            if n == 0 || n as usize > crate::camera_bookmarks::SLOTS {
+                return Err(format!("{k} {n}: 1..{}", crate::camera_bookmarks::SLOTS));
+            }
+        }
+    }
     ctx.follow.stop();
     ctx.fly.flight = None;
+    // [r23-views] Camera bookmarks (`camera_bookmarks`): keep the view in
+    // a slot 1..4, or fly to one.
+    let slot = |n: u64| (n as usize).checked_sub(1).filter(|s| *s < crate::camera_bookmarks::SLOTS).ok_or_else(|| format!("bookmark slot {n}: 1..{}", crate::camera_bookmarks::SLOTS));
+    if let Some(n) = opt_u64(cmd, "bookmark_save")? {
+        let s = slot(n)?;
+        let cam = ctx.cams.iter().next().ok_or("no orbit camera")?;
+        let v = crate::camera_bookmarks::save(&ctx.sim, s, cam)?;
+        return Ok(json!({ "bookmark_saved": n, "view": v, "camera": camera_pose(ctx) }));
+    }
+    if let Some(n) = opt_u64(cmd, "bookmark")? {
+        let s = slot(n)?;
+        *ctx.mode = CameraMode::Orbit;
+        let Some(v) = crate::camera_bookmarks::get(&ctx.sim, s) else { return Err(format!("no view kept in bookmark {n}")) };
+        crate::camera_bookmarks::recall(&ctx.sim, s, &mut ctx.fly);
+        return Ok(json!({ "bookmark": n, "flying_to": v }));
+    }
     if let Some(mode) = opt_str(cmd, "mode")? {
         *ctx.mode = match mode.to_ascii_lowercase().as_str() {
             "orbit" => CameraMode::Orbit,

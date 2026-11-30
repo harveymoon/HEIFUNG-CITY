@@ -261,7 +261,11 @@ pub struct Flight {
     /// caps the distance at 70 m.
     pub distance: Option<f32>,
     pub pitch: Option<f32>,
+    /// [r23-views] The heading at the end (a camera bookmark); `None`
+    /// keeps the heading.
+    pub yaw: Option<f32>,
     start: Option<(Vec3, f32, f32)>,
+    start_yaw: Option<f32>,
     last_goal: Option<Vec2>,
     t: f32,
     duration: f32,
@@ -270,7 +274,15 @@ pub struct Flight {
 impl CameraFly {
     /// Fly to `goal`, ending `distance` away at `pitch` (radians).
     pub fn to(&mut self, goal: FlyGoal, distance: Option<f32>, pitch: Option<f32>) {
-        self.flight = Some(Flight { goal, distance, pitch, start: None, last_goal: None, t: 0.0, duration: 1.0 });
+        self.flight = Some(Flight { goal, distance, pitch, yaw: None, start: None, start_yaw: None, last_goal: None, t: 0.0, duration: 1.0 });
+    }
+
+    /// [r23-views] Fly to a whole view: target, distance, pitch and heading.
+    pub fn to_view(&mut self, target: Vec2, distance: f32, pitch: f32, yaw: f32) {
+        self.to(FlyGoal::Point(target), Some(distance), Some(pitch));
+        if let Some(f) = self.flight.as_mut() {
+            f.yaw = Some(yaw);
+        }
     }
 
     pub fn flying(&self) -> bool {
@@ -636,6 +648,7 @@ impl Plugin for CameraPlugin {
             .init_resource::<CameraFly>()
             .init_resource::<CameraCut>()
             .add_plugins(crate::nav::NavPlugin)
+            .add_systems(Update, crate::camera_bookmarks::bookmark_keys.before(control_camera))
             .add_systems(Startup, spawn_camera)
             .add_systems(Update, (control_camera, project_cursor).chain().before(SimSet::Input))
             // After the sim has stepped and the renderer has placed things,
@@ -918,15 +931,12 @@ pub(crate) fn control_camera(
         if mv != Vec3::ZERO {
             walk.pos += mv.normalize() * speed * dt;
         }
-        // [sweep-sim] As far as there is land to build on (lots on far
-        // islands), not just the configured square.
-        let limit = (sim.world.parcel_half() + 150.0).min(sim.world.landscape.land_half());
-        let limit = limit.max(sim.world.config.half_extent + 150.0);
-        // [r4-tiles] Not into land not bought.
-        let b = camera_bounds(&sim.world);
-        let m = BOUND - nd_sim::landscape::LAND_HALF;
-        walk.pos.x = walk.pos.x.clamp((-limit).max(b[0] + m), limit.min(b[1] - m));
-        walk.pos.z = walk.pos.z.clamp((-limit).max(b[2] + m), limit.min(b[3] - m));
+        // [r23-views] Anywhere the world has something: every island and
+        // every tile that could be bought (it was the land owned, and on the
+        // island map the farthest islands' shores were out of reach).
+        let (lo, hi) = sim.world.view_extent();
+        walk.pos.x = walk.pos.x.clamp(lo.x, hi.x);
+        walk.pos.z = walk.pos.z.clamp(lo.y, hi.y);
         // Eyes above whatever is underfoot: hills, bridge decks.
         walk.pos.y = EYE_HEIGHT + sim.world.surface_height(Vec2::new(walk.pos.x, walk.pos.z));
         let (sp, cp) = walk.pitch.sin_cos();
@@ -1135,31 +1145,38 @@ pub(crate) fn settle_pitch(pitch: f32, depth: crate::tools::Depth, dt: f32) -> f
     next.min(lo)
 }
 
-/// [r4-tiles] Where the orbit camera may go: over the city's land (the
-/// starting map and the tiles bought) and 200 m past it, as `(x lo, x hi,
-/// z lo, z hi)`.
+/// [r23-views] Where the orbit camera's target may go: everything the
+/// world has (`World::view_extent`: every island, every tile that could be
+/// bought, every lot) and [`VIEW_MARGIN`] past it, as `(x lo, x hi, z lo,
+/// z hi)`. It was the land owned plus 200 m, which kept the farthest
+/// islands at the edge of the view.
 pub(crate) fn camera_bounds(w: &nd_sim::World) -> [f32; 4] {
-    if !w.landscape.is_grown() {
-        return [-BOUND, BOUND, -BOUND, BOUND];
-    }
-    let (lo, hi) = w.landscape.owned_bounds();
-    let m = BOUND - nd_sim::landscape::LAND_HALF;
+    let (lo, hi) = w.view_extent();
+    let m = VIEW_MARGIN;
     [lo.x - m, hi.x + m, lo.y - m, hi.y + m]
 }
 
-/// The camera stays over the map: target and eye within the bound. Then
-/// the eye is set from the orbit's target, angles and distance.
-fn place_orbit(cam: &mut OrbitCamera, tf: &mut Transform, b: [f32; 4]) {
+/// How far past the last thing in the world the target may go.
+pub(crate) const VIEW_MARGIN: f32 = BOUND - nd_sim::landscape::LAND_HALF + 100.0;
+/// The eye stays inside this square (the drawn ground ends at `FAR_GROUND`).
+pub(crate) const EYE_BOUND: f32 = nd_sim::landscape::FAR_GROUND - 100.0;
+
+/// The target stays within the bound. The eye is set from the target,
+/// angles and distance; it may go past the bound (looking back at a far
+/// island from the sea, or zoomed out at the edge) and only an eye that
+/// would leave the drawn ground slides the view back in.
+pub(crate) fn place_orbit(cam: &mut OrbitCamera, tf: &mut Transform, b: [f32; 4]) {
     cam.target.x = cam.target.x.clamp(b[0], b[1]);
     cam.target.z = cam.target.z.clamp(b[2], b[3]);
     let (sy, cy) = cam.yaw.sin_cos();
     let (sp, cp) = cam.pitch.sin_cos();
     let offset = Vec3::new(sy * cp, sp, cy * cp) * cam.distance;
-    // An eye that would leave the bound slides the whole view back in,
+    // An eye that would leave the ground slides the whole view back in,
     // keeping its angle (clamping the eye alone stacked it over the
     // target and the camera looked straight down).
     let eye = cam.target + offset;
-    let over = Vec3::new(eye.x - eye.x.clamp(b[0], b[1]), 0.0, eye.z - eye.z.clamp(b[2], b[3]));
+    let e = EYE_BOUND;
+    let over = Vec3::new(eye.x - eye.x.clamp(-e, e), 0.0, eye.z - eye.z.clamp(-e, e));
     cam.target -= over;
     let eye = cam.target + offset;
     tf.translation = eye;
@@ -1227,6 +1244,12 @@ fn follow_and_fly(
         cam.target = from.lerp(g, e);
         cam.distance = (from_d.ln() + (to_d.ln() - from_d.ln()) * e).exp() + hop;
         cam.pitch = from_p + (to_p - from_p) * e;
+        if let Some(to_y) = flight.yaw {
+            // The short way round.
+            let from_y = *flight.start_yaw.get_or_insert(cam.yaw);
+            let turn = (to_y - from_y + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+            cam.yaw = from_y + turn * e;
+        }
         place_orbit(&mut cam, &mut tf, camera_bounds(&sim.world));
         if flight.t >= 1.0 {
             fly.flight = None;
@@ -1389,5 +1412,22 @@ mod pitch_tests {
         assert_eq!(p, GROUND_MIN_PITCH);
         // A pitch already allowed stays.
         assert_eq!(settle_pitch(0.7, Depth::Ground, 0.016), 0.7);
+    }
+
+    /// [r23-views] Looking back at an island near the map's edge from the
+    /// sea side, zoomed out: the target stays on the island (it used to be
+    /// dragged 300+ m back toward the city).
+    #[test]
+    fn eye_past_the_edge_keeps_the_target() {
+        let b = [-3300.0, 3300.0, -3300.0, 3300.0];
+        let mut cam = OrbitCamera { target: Vec3::new(240.0, 0.0, 1650.0), yaw: 0.0, pitch: 0.6, distance: 1200.0 };
+        let mut tf = Transform::default();
+        place_orbit(&mut cam, &mut tf, b);
+        assert_eq!(cam.target, Vec3::new(240.0, 0.0, 1650.0));
+        assert!(tf.translation.z > 2500.0);
+        // Only an eye off the drawn ground slides the view in.
+        let mut cam = OrbitCamera { target: Vec3::new(0.0, 0.0, 3300.0), yaw: 0.0, pitch: 0.1, distance: 2500.0 };
+        place_orbit(&mut cam, &mut tf, b);
+        assert!(tf.translation.z <= EYE_BOUND + 0.01);
     }
 }

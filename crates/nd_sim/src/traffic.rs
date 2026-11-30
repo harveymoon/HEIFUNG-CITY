@@ -45,6 +45,7 @@ mod lane_change;
 mod place;
 mod player;
 mod ramps;
+mod reach;
 mod remap;
 mod roundabout;
 mod routing;

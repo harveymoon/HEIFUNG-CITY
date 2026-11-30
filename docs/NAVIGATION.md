@@ -26,6 +26,12 @@ gathering and the mappings, as pure functions with tests in `nav_tests.rs`), `ca
   to face north. Click for a step, hold to keep moving. By default (Auto) it shows until a mouse wheel is
   used in that run; Settings can make it Always or Off.
 - The Road tool keeps `[` `]` (and Page Up / Down while drawing) for road levels: `.` and `,` zoom then.
+- [r23-views] **Camera bookmarks**: Shift+F1..F4 keeps the view (where, how far, angle and heading) in
+  that slot; F1..F4 flies back to it. Four per city, kept in `camera_bookmarks.ron` in the home folder
+  (not in the save). API: `camera {bookmark_save: n}`, `camera {bookmark: n}`.
+- [r23-views] The camera reaches everything the world has: every island and every tile that could be
+  bought, plus 300 m; the eye may go past that (looking back at a far island from the sea), and only
+  stops short of the drawn ground's edge. Walk mode goes as far.
 
 ### Walk mode (Tab)
 
