@@ -349,25 +349,59 @@ impl Coarse {
     }
 }
 
-/// Size of a plant of a species, from two hashes.
-fn size_of(sp: Species, cover: Cover, a: f32, b: f32) -> (f32, f32) {
-    // Forest trees grow taller and narrower; lone trees spread.
-    let (tall, wide) = match cover {
-        Cover::Forest => (1.1, 1.1),
-        Cover::Grove => (1.0, 1.0),
-        _ => (0.9, 1.15),
+/// Size of a plant of a species, from two hashes: (whole height, crown
+/// radius), metres.
+///
+/// [sc-nature] Real sizes of grown trees (it was 4.5-9 m broadleaf and
+/// 8-16 m conifers with crowns a third of their height: forests reached
+/// half a real wood's height). Sources: EUFORGEN species sheets and RHS
+/// plant data (pedunculate oak / beech 25-40 m, Norway spruce 30-50 m,
+/// silver birch 15-25 m with a narrow 4-8 m crown), boreal spruce 15-25 m
+/// (Burns & Honkala 1990, Silvics of North America), coconut 20-30 m
+/// (Chan & Elevitch 2006), umbrella thorn (Vachellia tortilis) 4-15 m with
+/// a flat crown 6-15 m across (Kew, Flora Zambesiaca), saguaro to 12-15 m,
+/// stems 0.3-0.65 m across (US National Park Service, Saguaro NP), shrubs
+/// 0.6-2.5 m. A closed stand grows tall with narrow crowns (0.25-0.4 x the
+/// height across), a lone tree spreads (0.6-0.9 x; USDA Urban Tree
+/// Database, McPherson et al. 2016). Each range includes younger trees,
+/// drawn from the hashes. The flora scales the wood: taiga spruce stands
+/// lower than a temperate one, the lava field's birch woods are 2-8 m
+/// (Icelandic Forest Service).
+fn size_of(flora: Flora, sp: Species, cover: Cover, a: f32, b: f32) -> (f32, f32) {
+    let (forest, grove) = (cover == Cover::Forest, cover == Cover::Grove);
+    let pick = |f: (f32, f32), g: (f32, f32), o: (f32, f32)| if forest { f } else if grove { g } else { o };
+    let (h, r) = match sp {
+        Species::Broadleaf => {
+            let (h0, dh) = pick((16.0, 12.0), (14.0, 10.0), (10.0, 10.0));
+            let (r0, dr) = pick((0.13, 0.07), (0.17, 0.08), (0.3, 0.15));
+            let h = h0 + a * dh;
+            (h, h * (r0 + b * dr))
+        }
+        Species::Conifer => {
+            let (h0, dh) = pick((16.0, 14.0), (14.0, 12.0), (10.0, 12.0));
+            let h = h0 + a * dh;
+            (h, h * (if forest { 0.1 } else { 0.13 } + b * 0.07))
+        }
+        Species::Palm => (10.0 + a * 14.0, 0.0),
+        Species::Birch => {
+            let h = 12.0 + a * 10.0;
+            (h, h * (0.13 + b * 0.07))
+        }
+        Species::Acacia => (5.0 + a * 7.0, 3.0 + b * 3.5),
+        Species::Dead => (5.0 + a * 13.0, 0.0),
+        Species::Cactus => (3.0 + a * 9.0, 0.16 + b * 0.16),
+        Species::Bush => {
+            let h = 0.6 + a * 1.9;
+            (h, h * (0.5 + b * 0.4))
+        }
     };
-    let (h, c) = match sp {
-        Species::Broadleaf => (4.5 + a * 4.5, 3.2 + b * 2.4),
-        Species::Conifer => (8.0 + a * 8.0, 2.0 + b * 1.4),
-        Species::Palm => (7.0 + a * 6.0, 2.8 + b),
-        Species::Birch => (5.0 + a * 4.0, 2.2 + b * 1.2),
-        Species::Acacia => (4.0 + a * 2.5, 4.0 + b * 2.5),
-        Species::Dead => (3.5 + a * 3.5, 0.0),
-        Species::Cactus => (2.5 + a * 3.5, 0.4 + b * 0.2),
-        Species::Bush => (0.9 + a * 1.2, 1.0 + b * 1.2),
+    let k = match (flora, sp) {
+        (_, Species::Bush | Species::Cactus | Species::Acacia) => 1.0,
+        (Flora::Conifers, _) => 0.8,
+        (Flora::Moss, _) => 0.3,
+        _ => 1.0,
     };
-    (h * tall, c * wide)
+    (h * k, r * k)
 }
 
 /// Every plant of the map's forests, scrub and lone trees.
@@ -405,7 +439,7 @@ pub fn forest_spots(field: &ForestField, seed: u64, inp: &ForestInput) -> Vec<Tr
                 continue;
             }
             let sp = if tree { species(field.flora, cover, &site, h01(seed, i, j, 5)) } else { Species::Bush };
-            let (h, canopy) = size_of(sp, cover, h01(seed, i, j, 6), h01(seed, i, j, 7));
+            let (h, canopy) = size_of(field.flora, sp, cover, h01(seed, i, j, 6), h01(seed, i, j, 7));
             let spot = TreeSpot { p, y: (inp.draw_y)(p), species: sp, h, canopy, tint: h01(seed, i, j, 8), cover };
             // Over the cap the bushes go first, then lone trees, so the
             // forests stay closed (a hash orders each kind).
@@ -450,7 +484,7 @@ pub fn preserve_spots(poly: &[Vec2], seed: u64, flora: Flora, clear: &dyn Fn(Vec
                 continue;
             }
             let sp = if tree { species(flora, cover, &site, h01(seed, gi, gj, 5)) } else { Species::Bush };
-            let (h, canopy) = size_of(sp, cover, h01(seed, gi, gj, 6), h01(seed, gi, gj, 7));
+            let (h, canopy) = size_of(flora, sp, cover, h01(seed, gi, gj, 6), h01(seed, gi, gj, 7));
             out.push(TreeSpot { p, y: 0.0, species: sp, h, canopy, tint: h01(seed, gi, gj, 8), cover });
         }
     }
@@ -483,11 +517,12 @@ pub fn draw_tree(g: &mut Geometry, pal: &Palette, s: &TreeSpot) {
         Species::Dead => tree_kind(g, p, y, TreeKind::Dead, h, 0.0, mul(pal.bark, 0.8), leaf),
         Species::Acacia => {
             // A short forked trunk and a flat, wide crown.
+            // [sc-nature] The crown's top at `h` (it stood 0.45 m over).
             let top = Vec3::new(p.x, y + h * 0.8, p.y);
-            g.part(Surface::Wood).tube(Vec3::new(p.x, y, p.y), top, 0.18, 5, rgba(pal.bark));
+            g.part(Surface::Wood).tube(Vec3::new(p.x, y, p.y), top, crate::props::trunk_radius(h), 5, rgba(pal.bark));
             let rot = s.tint * std::f32::consts::TAU;
             let ring = |r: f32, dy: f32| MeshData::ngon(p, r, 7, rot, y + h + dy);
-            g.part(Surface::Foliage).strip(&[ring(c * 0.55, -0.35), ring(c, 0.05), ring(c * 0.7, 0.45)], rgba(leaf));
+            g.part(Surface::Foliage).strip(&[ring(c * 0.55, -0.8), ring(c, -0.4), ring(c * 0.7, 0.0)], rgba(leaf));
         }
         Species::Cactus => {
             let col = rgba(leaf);
@@ -541,17 +576,24 @@ pub fn draw_tree_far(g: &mut Geometry, pal: &Palette, s: &TreeSpot) {
     let m = g.part(Surface::Foliage);
     match s.species {
         Species::Broadleaf | Species::Birch => {
-            let cy = h + c * 0.12;
-            spindle(m, p, c * 0.46, y + cy - c * 0.55, y + cy - c * 0.05, y + cy + c * 0.5, 5, rot, leaf);
+            // [sc-nature] The near round tree's crown (props::round_tree):
+            // radius ~canopy, half-height min(0.75 canopy, 0.33 h), top at h.
+            let rr = c.clamp(0.3, h.max(1.0) * 0.6);
+            let ry = (rr * 0.75).max(h * 0.2).min(h * 0.33);
+            let cy = h - ry;
+            spindle(m, p, rr, y + cy - ry, y + cy - ry * 0.1, y + h, 5, rot, leaf);
             // A trunk stub so a crown does not float over open ground.
-            spindle(m, p, 0.25, y, y + 0.2, y + cy - c * 0.4, 3, rot, rgba(if s.species == Species::Birch { BIRCH_BARK } else { pal.bark }));
+            spindle(m, p, crate::props::trunk_radius(h) * 1.2, y, y + 0.2, y + cy - ry * 0.6, 3, rot, rgba(if s.species == Species::Birch { BIRCH_BARK } else { pal.bark }));
         }
-        Species::Conifer => spindle(m, p, c, y + h * 0.18, y + h * 0.25, y + h * 0.95, 5, rot, leaf),
+        Species::Conifer => spindle(m, p, c.min(h * 0.27), y + h * 0.18, y + h * 0.25, y + h, 5, rot, leaf),
         Species::Palm => {
+            // [sc-nature] The fronds' reach (props: 0.24 h, 2.2-5.5 m); a
+            // palm spot has no canopy, so the far crown was a bare stick.
+            let reach = (0.24 * h).clamp(2.2, 5.5) * 0.85;
             spindle(m, p, 0.3, y, y + 0.3, y + h, 3, rot, rgba(mul(pal.bark, 1.4)));
-            spindle(m, p, c * 0.9, y + h - 0.6, y + h, y + h + 0.5, 5, rot, leaf);
+            spindle(m, p, reach, y + h - 1.2, y + h - 0.4, y + h + 0.4, 5, rot, leaf);
         }
-        Species::Acacia => spindle(m, p, c, y + h - 0.4, y + h, y + h + 0.4, 5, rot, leaf),
+        Species::Acacia => spindle(m, p, c, y + h - 0.8, y + h - 0.4, y + h, 5, rot, leaf),
         Species::Cactus | Species::Dead => spindle(m, p, 0.35, y, y + 0.3, y + h, 3, rot, leaf),
         Species::Bush => {}
     }

@@ -188,32 +188,35 @@ pub fn scatter_nature(cfg: &TerrainConfig, palette: &Palette, seed: u64, clear: 
                 let rot = tint * std::f32::consts::TAU;
                 g.part(Surface::Foliage).ground_polygon(&ngon(x, z, r, 6, rot), y + 0.12, rgba(c));
             };
+            // [sc-nature] Lone trees at grown sizes (whole height, crown
+            // radius; the same sources as `forest::size_of`'s open-grown
+            // trees): they were 5-12 m broadleaf, 7-13 m conifers.
             match (palette.flora, kind) {
                 (Flora::Dry, 0..=4) => scrub_world(&mut g, &mut rng, p, y, 0.7 + size * 0.9, mix(dry, palette.foliage, tint * 0.4)),
                 (Flora::Dry, 5..=7) => rock_world(&mut g, &mut rng, p, y, 0.4 + size * 1.2, mul(rock, 0.85 + tint * 0.4)),
-                (Flora::Dry, 8) => tree_kind(&mut g, p, y, TreeKind::Dead, 3.0 + size * 3.0, 0.0, mul(palette.bark, 0.8), dry),
+                (Flora::Dry, 8) => tree_kind(&mut g, p, y, TreeKind::Dead, 4.0 + size * 8.0, 0.0, mul(palette.bark, 0.8), dry),
                 (Flora::Dry, _) => tuft(&mut g, mul(dry, 0.9), 0.8 + size * 1.2),
                 // Meadow and woodland: leafy trees in clumps, bushes, grass.
                 (Flora::Leafy, 0..=3) => scrub_world(&mut g, &mut rng, p, y, 0.8 + size * 1.0, mul(mix(leaf, dry, tint * 0.3), 0.9 + tint * 0.3)),
                 (Flora::Leafy, 4) => rock_world(&mut g, &mut rng, p, y, 0.4 + size * 1.0, mul(rock, 0.85 + tint * 0.3)),
-                (Flora::Leafy, 5..=7) => tree_kind(&mut g, p, y, TreeKind::Round, 3.5 + size * 4.0, 3.0 + size * 2.5, palette.bark, mul(leaf, 0.8 + tint * 0.45)),
-                (Flora::Leafy, 8) => tree_kind(&mut g, p, y, TreeKind::Conifer, 6.0 + size * 5.0, 2.2 + size, palette.bark, mul(leaf, 0.7)),
+                (Flora::Leafy, 5..=7) => tree_kind(&mut g, p, y, TreeKind::Round, 10.0 + size * 10.0, (10.0 + size * 10.0) * (0.3 + 0.12 * size), palette.bark, mul(leaf, 0.8 + tint * 0.45)),
+                (Flora::Leafy, 8) => tree_kind(&mut g, p, y, TreeKind::Conifer, 10.0 + size * 12.0, (10.0 + size * 12.0) * 0.16, palette.bark, mul(leaf, 0.7)),
                 (Flora::Leafy, _) => tuft(&mut g, mul(leaf, 0.8 + tint * 0.3), 1.0 + size * 1.6),
                 // Jungle edge: palms, broad trees and dense undergrowth.
                 (Flora::Palms, 0..=2) => scrub_world(&mut g, &mut rng, p, y, 1.0 + size * 1.3, mul(leaf, 0.85 + tint * 0.4)),
-                (Flora::Palms, 3..=5) => tree_kind(&mut g, p, y, TreeKind::Palm, 6.0 + size * 6.0, 0.0, mul(palette.bark, 1.4), mul(leaf, 0.9 + tint * 0.4)),
-                (Flora::Palms, 6..=7) => tree_kind(&mut g, p, y, TreeKind::Round, 4.0 + size * 4.0, 3.5 + size * 3.0, palette.bark, mul(leaf, 0.75 + tint * 0.4)),
+                (Flora::Palms, 3..=5) => tree_kind(&mut g, p, y, TreeKind::Palm, 10.0 + size * 14.0, 0.0, mul(palette.bark, 1.4), mul(leaf, 0.9 + tint * 0.4)),
+                (Flora::Palms, 6..=7) => tree_kind(&mut g, p, y, TreeKind::Round, 10.0 + size * 12.0, (10.0 + size * 12.0) * 0.35, palette.bark, mul(leaf, 0.75 + tint * 0.4)),
                 (Flora::Palms, 8) => rock_world(&mut g, &mut rng, p, y, 0.4 + size * 0.8, mul(rock, 0.8)),
                 (Flora::Palms, _) => tuft(&mut g, mul(leaf, 0.9 + tint * 0.3), 1.2 + size * 1.8),
                 // Taiga: spruce, boulders, the odd bare birch, low dark shrubs.
-                (Flora::Conifers, 0..=4) => tree_kind(&mut g, p, y, TreeKind::Conifer, 5.0 + size * 7.0, 1.6 + size * 1.4, palette.bark, mul(leaf, 0.8 + tint * 0.4)),
+                (Flora::Conifers, 0..=4) => tree_kind(&mut g, p, y, TreeKind::Conifer, 8.0 + size * 14.0, (8.0 + size * 14.0) * 0.15, palette.bark, mul(leaf, 0.8 + tint * 0.4)),
                 (Flora::Conifers, 5..=6) => rock_world(&mut g, &mut rng, p, y, 0.5 + size * 1.4, mul(rock, 0.8 + tint * 0.3)),
-                (Flora::Conifers, 7) => tree_kind(&mut g, p, y, TreeKind::Dead, 3.0 + size * 3.0, 0.0, [0.5, 0.48, 0.45], dry),
+                (Flora::Conifers, 7) => tree_kind(&mut g, p, y, TreeKind::Dead, 4.0 + size * 10.0, 0.0, [0.5, 0.48, 0.45], dry),
                 (Flora::Conifers, _) => scrub_world(&mut g, &mut rng, p, y, 0.6 + size * 0.7, mul(leaf, 0.9)),
                 // Lava field: moss cushions over black rock, a stunted tree or two.
                 (Flora::Moss, 0..=4) => tuft(&mut g, mul(mix(leaf, dry, tint * 0.4), 0.8 + tint * 0.4), 1.4 + size * 2.4),
                 (Flora::Moss, 5..=7) => rock_world(&mut g, &mut rng, p, y, 0.5 + size * 1.6, mul(palette.ground, 1.6 + tint)),
-                (Flora::Moss, 8) => tree_kind(&mut g, p, y, TreeKind::Round, 2.0 + size * 1.5, 1.4 + size, [0.55, 0.53, 0.5], mul(leaf, 0.9)),
+                (Flora::Moss, 8) => tree_kind(&mut g, p, y, TreeKind::Round, 2.0 + size * 5.0, (2.0 + size * 5.0) * 0.35, [0.55, 0.53, 0.5], mul(leaf, 0.9)),
                 (Flora::Moss, _) => scrub_world(&mut g, &mut rng, p, y, 0.5 + size * 0.6, mul(leaf, 0.7)),
             }
         }

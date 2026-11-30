@@ -212,6 +212,15 @@ fn snow_mesh(m: &mut MeshData, amount: f32) {
 /// `w` on the ground: what used to be a round tree everywhere. The kind
 /// comes from a hash of the position, so no RNG is drawn and the callers'
 /// streams stay as they were.
+///
+/// [sc-nature] `h` is the whole height and `canopy` the crown's radius for
+/// every kind. A palm used to be drawn 1.7 x h + 1.5 m tall and a conifer
+/// 1.8 x h + 1 m from the same call (a 10 m garden tree became a 19 m
+/// spruce or palm, over the four-storey block beside it). Trees planted
+/// together grow to about the same height whatever the kind (street
+/// palms and broadleaf street trees both put on ~0.5 m a year), so a
+/// palm or a conifer takes the height asked; the conifer keeps its
+/// narrower crown, the stunted lava-field trees stay a little lower.
 pub fn climate_tree(g: &mut Geometry, pal: &Palette, w: Vec2, h: f32, canopy: f32, leaf: [f32; 3]) {
     let y = 0.0;
     let r = crate::hash::hash01_sin(w);
@@ -219,17 +228,18 @@ pub fn climate_tree(g: &mut Geometry, pal: &Palette, w: Vec2, h: f32, canopy: f3
         Flora::Dry | Flora::Leafy => tree_kind(g, w, y, TreeKind::Round, h, canopy, pal.bark, leaf),
         Flora::Palms => {
             if r < 0.6 {
-                tree_kind(g, w, y, TreeKind::Palm, h * 1.7 + 1.5, canopy, mul(pal.bark, 1.3), mul(leaf, 1.1));
+                tree_kind(g, w, y, TreeKind::Palm, h, canopy, mul(pal.bark, 1.3), mul(leaf, 1.1));
             } else {
-                tree_kind(g, w, y, TreeKind::Round, h * 1.1, canopy * 1.15, pal.bark, leaf);
+                tree_kind(g, w, y, TreeKind::Round, h, canopy, pal.bark, leaf);
             }
         }
-        Flora::Conifers => tree_kind(g, w, y, TreeKind::Conifer, h * 1.8 + 1.0, canopy * 0.7, pal.bark, leaf),
+        Flora::Conifers => tree_kind(g, w, y, TreeKind::Conifer, h, canopy * 0.7, pal.bark, leaf),
         Flora::Moss => {
             if r < 0.5 {
-                tree_kind(g, w, y, TreeKind::Conifer, h * 1.3, canopy * 0.55, pal.bark, leaf);
+                tree_kind(g, w, y, TreeKind::Conifer, h * 0.9, canopy * 0.55, pal.bark, leaf);
             } else {
-                // A stunted birch: pale bark, small crown.
+                // A stunted birch: pale bark, small crown (Icelandic downy
+                // birch woods stand 2-8 m, Icelandic Forest Service).
                 tree_kind(g, w, y, TreeKind::Round, h * 0.8, canopy * 0.7, [0.55, 0.53, 0.5], mix(leaf, [0.2, 0.24, 0.08], 0.3));
             }
         }

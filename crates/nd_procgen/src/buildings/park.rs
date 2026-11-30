@@ -288,10 +288,13 @@ fn wild(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Vec2
         }
         placed.push(w);
         let leaf = mul(pal.foliage, rng.random_range(0.7..1.0));
+        // [sc-nature] A wood's trees at grown sizes (whole height, crown
+        // radius; closed stand, see `terrain::forest::size_of` for the
+        // sources). Were 6-10 m broadleaf, 7-12 m conifers.
         if rng.random_bool(0.35) {
-            tree_kind(g, w, 0.0, TreeKind::Conifer, rng.random_range(7.0..12.0), rng.random_range(2.0..3.0), pal.bark, leaf);
+            tree_kind(g, w, 0.0, TreeKind::Conifer, rng.random_range(12.0..22.0), rng.random_range(2.2..3.4), pal.bark, leaf);
         } else {
-            tree_kind(g, w, 0.0, TreeKind::Round, rng.random_range(6.0..10.0), rng.random_range(2.2..3.4), pal.bark, leaf);
+            tree_kind(g, w, 0.0, TreeKind::Round, rng.random_range(12.0..22.0), rng.random_range(2.5..4.5), pal.bark, leaf);
         }
     }
     // A wooden sign by the way in.
@@ -445,11 +448,13 @@ fn nature(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Ve
         let y = gh(w);
         let leaf = mul(pal.foliage, rng.random_range(0.62..0.95));
         let r = rng.random::<f32>();
+        // [sc-nature] Grown woodland sizes (whole height, crown radius; a
+        // closed stand: `terrain::forest::size_of` has the sources).
         match pal.flora {
-            crate::climate::Flora::Palms if r < 0.4 => tree_kind(g, w, y, TreeKind::Palm, rng.random_range(8.0..12.0), 2.4, mul(pal.bark, 1.3), leaf),
-            crate::climate::Flora::Conifers | crate::climate::Flora::Moss => tree_kind(g, w, y, TreeKind::Conifer, rng.random_range(8.0..14.0), rng.random_range(1.8..2.6), pal.bark, leaf),
-            _ if r < if leafy { 0.3 } else { 0.15 } => tree_kind(g, w, y, TreeKind::Conifer, rng.random_range(8.0..13.0), rng.random_range(1.9..2.7), pal.bark, leaf),
-            _ => tree_kind(g, w, y, TreeKind::Round, rng.random_range(6.0..10.0), rng.random_range(2.2..3.4), pal.bark, leaf),
+            crate::climate::Flora::Palms if r < 0.4 => tree_kind(g, w, y, TreeKind::Palm, rng.random_range(10.0..20.0), 2.4, mul(pal.bark, 1.3), leaf),
+            crate::climate::Flora::Conifers | crate::climate::Flora::Moss => tree_kind(g, w, y, TreeKind::Conifer, rng.random_range(12.0..22.0), rng.random_range(2.2..3.4), pal.bark, leaf),
+            _ if r < if leafy { 0.3 } else { 0.15 } => tree_kind(g, w, y, TreeKind::Conifer, rng.random_range(12.0..22.0), rng.random_range(2.2..3.4), pal.bark, leaf),
+            _ => tree_kind(g, w, y, TreeKind::Round, rng.random_range(12.0..22.0), rng.random_range(2.5..4.5), pal.bark, leaf),
         }
     }
     // ── near detail: shrubs, tufts and flowers, boulders on the steep ────
@@ -926,8 +931,11 @@ fn trees(g: &mut Geometry, rng: &mut impl Rng, park: &Park, pal: &Palette) {
                     for side in [-1.0f32, 1.0] {
                         let w = a + d * s + right * side * (park.path_width * 0.5 + 2.4);
                         if park.inside_world(w, 2.6) && !park.covered(w, 2.6) && park.clear_of_features(w, 1.5) && park.clear_of_benches(w, 1.6) && placed.iter().all(|(p, _)| p.distance(w) > 5.0) && park.path_distance(w) > park.path_width * 0.5 + 1.6 {
-                            crate::climate::climate_tree(g, pal, w, 5.5, 2.4, mul(pal.foliage, 0.95));
-                            placed.push((w, 2.4));
+                            // [sc-nature] An avenue tree 10 m tall, crown 6 m across
+                            // (young avenue limes/planes, Urban Tree Database);
+                            // was a 7 m tree with a 2.3 m crown.
+                            crate::climate::climate_tree(g, pal, w, 10.0, 3.0, mul(pal.foliage, 0.95));
+                            placed.push((w, 3.0));
                         }
                     }
                     s += 7.5;
@@ -957,27 +965,34 @@ fn trees(g: &mut Geometry, rng: &mut impl Rng, park: &Park, pal: &Palette) {
         if count >= cap {
             break;
         }
+        // [sc-nature] Whole height and crown radius of grown park trees:
+        // lawn trees 8-16 m with crowns 0.6-0.9 x their height across
+        // (open-grown, USDA Urban Tree Database, McPherson et al. 2016),
+        // conifers 10-18 m with crowns 0.3-0.4 x across, palms 8-18 m; the
+        // cheap park's scrubby trees and dead snags 4-8 m. Were 2.5-8 m
+        // with crowns 1.5-4 m across (half a real tree).
         let (kind, h, canopy) = match park.tier {
             Tier::Low => {
                 if rng.random_bool(0.6) {
-                    (0, rng.random_range(3.5..6.0), 1.2)
+                    (0, rng.random_range(4.0..8.0), 1.2)
                 } else {
-                    (1, rng.random_range(2.5..4.0), rng.random_range(1.6..2.4))
+                    (1, rng.random_range(5.0..8.0), rng.random_range(2.0..3.0))
                 }
             }
-            Tier::Mid => (1, rng.random_range(4.0..7.5), rng.random_range(2.6..4.2)),
+            Tier::Mid => (1, rng.random_range(8.0..14.0), rng.random_range(3.0..5.0)),
             Tier::High => match rng.random_range(0..4) {
-                0 => (2, rng.random_range(6.0..9.0), rng.random_range(2.0..2.8)),
-                1 => (3, rng.random_range(6.0..8.5), 2.6),
-                _ => (1, rng.random_range(5.0..8.0), rng.random_range(3.0..4.5)),
+                0 => (2, rng.random_range(10.0..18.0), rng.random_range(2.0..3.2)),
+                1 => (3, rng.random_range(8.0..18.0), 2.6),
+                _ => (1, rng.random_range(10.0..16.0), rng.random_range(3.5..6.0)),
             },
         };
-        // Room each kind needs to the lot edge: a palm's fronds reach 3.4 m.
+        // Room each kind needs to the lot edge: a palm's fronds reach
+        // 0.24 x its height (2.2-5.5 m); a crown its radius.
         let reach = match kind {
             0 => 1.6,
             2 => canopy + 0.4,
-            3 => 3.6,
-            _ => canopy * 0.5 + 0.6,
+            3 => (0.24f32 * h).clamp(2.2, 5.5) + 0.3,
+            _ => canopy * 0.6 + 0.6,
         };
         if !park.inside_world(w, reach) || park.covered(w, reach) || park.path_distance(w) < park.path_width * 0.5 + canopy * 0.6 + 0.6 || !park.clear_of_features(w, canopy * 0.5 + 1.0) || !park.clear_of_benches(w, 1.4) {
             continue;
@@ -1219,7 +1234,10 @@ fn water(g: &mut Geometry, rng: &mut impl Rng, w: Vec2, r: f32, tier: Tier, pal:
             let p = w + Vec2::from_angle(rot + i as f32 / n as f32 * TAU) * (radii[i] * 0.88);
             for _ in 0..6 {
                 let q = p + Vec2::new(rng.random_range(-0.45..0.45), rng.random_range(-0.45..0.45));
-                let h = rng.random_range(0.6..1.4);
+                // [sc-nature] Reed and bulrush stems 1-2.5 m (Typha
+                // latifolia 1.5-3 m, Phragmites 1.5-4 m, sedges lower;
+                // RHS / Kew). Were 0.6-1.4 m.
+                let h = rng.random_range(1.0..2.5);
                 let lean = Vec2::from_angle(rng.random_range(0.0..TAU)) * h * rng.random_range(0.05..0.25);
                 let col = mul(if rng.random_bool(0.5) { pal.foliage_dry } else { pal.foliage }, rng.random_range(0.85..1.15));
                 g.part(Foliage).beam(Vec3::new(q.x, 0.05, q.y), Vec3::new(q.x + lean.x, h, q.y + lean.y), 0.035, rgba(col));

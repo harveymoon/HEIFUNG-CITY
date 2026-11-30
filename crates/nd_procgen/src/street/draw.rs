@@ -777,7 +777,13 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
                     continue;
                 }
                 g.part(Concrete).boxed(Vec3::new(p.x, KERB_H + 0.2, p.y), Vec3::new(1.3, 0.4, 1.3), d.y.atan2(d.x), rgba(mul(pal.paving, 1.1)));
-                crate::climate::climate_tree(g, pal, p, rng.random_range(3.0..4.5), rng.random_range(2.8..4.0), mul(pal.foliage, rng.random_range(0.85..1.15)));
+                // [sc-nature] A grown street tree: 7-12 m tall, crown 5-8 m
+                // across (street trees 15-30 years old, USDA Urban Tree
+                // Database, McPherson et al. 2016: London plane, maples,
+                // lindens, pears), its crown clear of the footway (2.4 m+)
+                // as street-tree guidance asks (TDAG, Trees in Hard
+                // Landscapes 2014). Was 5-7 m with a 3 m crown.
+                crate::climate::climate_tree(g, pal, p, rng.random_range(7.0..12.0), rng.random_range(2.5..4.0), mul(pal.foliage, rng.random_range(0.85..1.15)));
             }
             s += 13.0 + rng.random_range(0.0..3.0);
         }
