@@ -625,7 +625,8 @@ impl World {
             None => {
                 let (caution, hedonism) = driver_traits(seed);
                 let keep = KEEP_SPREAD.0 + (KEEP_SPREAD.1 - KEEP_SPREAD.0) * hash01(seed, 0x5eed, 1);
-                let pace = PACE.0 + (PACE.1 - PACE.0) * hash01(seed, 0x9ace, 2);
+                // [sc-people] Slower for small children and the old.
+                let pace = (PACE.0 + (PACE.1 - PACE.0) * hash01(seed, 0x9ace, 2)) * crate::pedestrians::age_pace(self.citizens[id].age);
                 Walker { key: (usize::MAX, 0, 0), base: start, side: 0.0, keep, crossing: None, waiting: None, bold: false, against: false, caution, hedonism, pace, room: (-SIDESTEP_MAX, SIDESTEP_MAX), room_leg: usize::MAX }
             }
         };

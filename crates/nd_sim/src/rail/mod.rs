@@ -64,7 +64,12 @@ pub const STATION_REACH: f32 = 24.0;
 pub const STATION_COST: f32 = 25_000.0;
 pub const STATION_UPKEEP_PER_DAY: f32 = 300.0;
 pub const STATION_JOBS: u16 = 8;
-pub const STATION_PLATFORM: f32 = 70.0;
+/// [sc-street] A station's platform: 105 m, the length of the game's
+/// passenger train (an 18 m locomotive and four 19 m coaches with 1.2 m
+/// couplings, 98.8 m) and a few metres' stopping margin each end. A platform
+/// is at least as long as the trains that call (Network Rail RIS-7016-INS;
+/// TSI PRM); at 70 m the last coach and a half stood off its end.
+pub const STATION_PLATFORM: f32 = 105.0;
 /// [subway] The Central Station: a grand hall over long intercity
 /// platforms, with a metro station under it and a bus terminal at its
 /// front. One per city.

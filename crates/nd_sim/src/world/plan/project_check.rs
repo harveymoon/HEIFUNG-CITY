@@ -67,6 +67,11 @@ impl World {
         // point there before they are built.
         let touched: std::collections::BTreeSet<GestureId> = self.master.gestures.iter().filter(|(id, g)| before.gestures.get(*id) != Some(*g)).map(|(id, _)| *id).collect();
         drop(before);
+        // [sc-street] A way of an older save the player redraws is laid
+        // to today's clearance from now on (`legacy_ways`).
+        if let Some(legacy) = self.legacy_ways.as_mut() {
+            legacy.retain(|id| !touched.contains(id));
+        }
         let (_, laid) = crate::prof!("impl.mend_curves", self.mend_curves_through_laid(&touched));
         // [r5-fixes] Pockets of streets with no way out the works make.
         let traps_before = crate::prof!("impl.traps", self.roads.traps());

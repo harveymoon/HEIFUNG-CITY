@@ -45,11 +45,11 @@ fn a_raised_path_too_low_to_clear_the_ways_under_it_is_refused() {
     // Discarded, nothing under it moved.
     w.discard_project();
     assert_eq!(levels(&w), before, "the ways under it are as they were");
-    // At 6 m it clears both and is built; they stay on the ground.
-    assert_eq!(w.road_refusal(&pts, &[6.0, 6.0], RoadKind::Path, 0, 0), None);
+    // At 8 m (6.45 m clears a road: the deck and 5 m headroom) it clears both and is built; they stay on the ground.
+    assert_eq!(w.road_refusal(&pts, &[8.0, 8.0], RoadKind::Path, 0, 0), None);
     w.project = None;
-    w.add_gesture(path(&pts, &[6.0, 6.0]));
-    w.try_implement().expect("built at 6 m");
+    w.add_gesture(path(&pts, &[8.0, 8.0]));
+    w.try_implement().expect("built at 8 m");
     for (sid, s) in w.roads.alive_segments() {
         let (a, b) = w.roads.segment_points(sid);
         if a.y.abs() < 1.0 && b.y.abs() < 1.0 || (a.y - 40.0).abs() < 1.0 && (b.y - 40.0).abs() < 1.0 {
@@ -61,7 +61,7 @@ fn a_raised_path_too_low_to_clear_the_ways_under_it_is_refused() {
 /// K12, K13: raising a path in the Edit tool is held to the same rules: a
 /// path at grade over a three-lane street raised to 4 m is refused (it was
 /// built, met the street at a junction at 4 m, lifting it, and a column
-/// stood in its lanes); raised to 6 m it is built and no column stands in
+/// stood in its lanes); raised to 8 m it is built and no column stands in
 /// the street.
 #[test]
 fn raising_a_path_in_the_edit_tool_keeps_the_crossing_rules_and_columns_off_the_street() {
@@ -77,8 +77,8 @@ fn raising_a_path_in_the_edit_tool_keeps_the_crossing_rules_and_columns_off_the_
     assert!(err.contains("crosses"), "{err}");
     w.discard_project();
     w.project = None;
-    w.set_gesture(id, edited(6.0), true);
-    w.try_implement().expect("6 m clears it");
+    w.set_gesture(id, edited(8.0), true);
+    w.try_implement().expect("8 m clears it");
     let street: Vec<SegmentId> = w.roads.alive_segments().filter(|(sid, s)| s.is_street() && s.lanes() == 3 && { let (a, b) = w.roads.segment_points(*sid); a.x.min(b.x) <= 30.5 && a.x.max(b.x) >= 29.5 }).map(|(sid, _)| sid).collect();
     assert!(!street.is_empty(), "the street under it");
     for &sid in &street {
@@ -101,7 +101,7 @@ fn a_raised_path_too_low_over_the_highway_is_refused() {
     w.add_road(&[v(-400.0, 0.0), v(400.0, 0.0)], 3, 0);
     let why = w.road_refusal(&[v(0.0, -60.0), v(0.0, 60.0)], &[2.0, 2.0], RoadKind::Path, 0, 0).expect("refused");
     assert!(why.contains("passes only"), "{why}");
-    assert_eq!(w.road_refusal(&[v(0.0, -60.0), v(0.0, 60.0)], &[6.0, 6.0], RoadKind::Path, 0, 0), None);
+    assert_eq!(w.road_refusal(&[v(0.0, -60.0), v(0.0, 60.0)], &[8.0, 8.0], RoadKind::Path, 0, 0), None);
     // At grade it goes under (the highway is lifted over it), as before.
     assert_eq!(w.road_refusal(&[v(0.0, -60.0), v(0.0, 60.0)], &[], RoadKind::Path, 0, 0), None);
 }

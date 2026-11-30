@@ -594,7 +594,9 @@ fn tower_crane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], bui
     // No room beside it: the crane climbs inside the core.
     let base = best.map(|(_, p)| p).unwrap_or(centre);
     let mast_h = (built + 14.0).min(height + 16.0).max(18.0);
-    let w = 1.5;
+    // [sc-cross] The mast 1.7 m across its legs (it was 1.5): Potain MC 85
+    // and Liebherr EC-H masts are 1.6-2.0 m square.
+    let w = 1.75;
     // Lattice mast: corner legs and a lighter core.
     for (du, dv) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
         f.bx(g, Matte, base.x + du * w * 0.45, mast_h * 0.5, base.y + dv * w * 0.45, Vec3::new(0.14, mast_h, 0.14), paint);

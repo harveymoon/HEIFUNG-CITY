@@ -672,7 +672,18 @@ fn plane_geometry(kind: PlaneKind, airline: u8) -> Geometry {
     }
     // Engines.
     let metal = g.part(Surface::Metal);
-    let er = if kind == PlaneKind::Widebody { r * 0.42 } else { r * 0.36 };
+    // [sc-cross] Nacelles to their engines' real size, not a share of the
+    // fuselage (they shrank with it): the A320's CFM56-5B has a 1.73 m fan
+    // (68.3 in, CFM) in a nacelle about 2.0 m across, the 787-9's GEnx-1B a
+    // 2.82 m fan (111 in, GE) in one about 3.3 m across, the E175's CF34-8E
+    // a 1.32 m fan (52 in) in about 1.6 m. They were 1.42, 2.42 and 1.08 m.
+    // The turboprop's and the freighter's stay as they were.
+    let er = match kind {
+        PlaneKind::Narrowbody => 1.0,
+        PlaneKind::Widebody => 1.65,
+        PlaneKind::RegionalJet => 0.8,
+        _ => r * 0.36,
+    };
     let engines: Vec<f32> = match kind {
         PlaneKind::Freighter => vec![span * 0.18, span * 0.32],
         PlaneKind::Turboprop => vec![span * 0.17],
@@ -681,7 +692,9 @@ fn plane_geometry(kind: PlaneKind, airline: u8) -> Geometry {
     for s in [-1.0f32, 1.0] {
         for &z in &engines {
             let x_at = wroot_a - sweep * (z / (span * 0.5)) + 1.5;
-            let y = if jet { wy - er * 0.9 } else { wy };
+            // Slung under the wing, at least 0.55 m off the apron (an
+            // A320's CFM56 clears it by about that).
+            let y = if jet { (wy - er * 0.9).max(er + 0.55) } else { wy };
             metal.tube_capped(Vec3::new(x_at - er * 4.4, y, s * z), Vec3::new(x_at, y, s * z), er, 10, true, true, [0.7, 0.71, 0.73, 1.0]);
             if !jet {
                 // The propeller disc.

@@ -219,7 +219,12 @@ impl World {
             let lot_poly = self.lots.get(self.buildings[id].lot).map(|l| (l.polygon.clone(), l.center, l.front_edge));
             let kind = self.buildings[id].rail.as_ref().expect("filtered to rail").kind;
             let length = kind.platform_length();
-            let fresh = lot_poly.and_then(|(poly, center, front)| RailLink::beside(&self.roads, &poly, center, front, kind, length));
+            let others = match (&lot_poly, kind) {
+                (Some((_, c, _)), RailFacility::Station) => self.lots_round(self.buildings[id].lot, *c, length),
+                _ => Vec::new(),
+            };
+            let others: Vec<&[Vec2]> = others.iter().map(|p| p.as_slice()).collect();
+            let fresh = lot_poly.and_then(|(poly, center, front)| RailLink::beside(&self.roads, &poly, center, front, kind, length, &others));
             let segment = fresh.as_ref().map(|f| f.segment).or_else(|| {
                 let old = self.buildings[id].rail.as_ref().expect("filtered to rail").segment;
                 self.roads.try_segment(old).filter(|s| s.is_rail()).map(|_| old)
@@ -255,11 +260,21 @@ impl World {
         }
     }
 
+    /// [sc-street] Outlines of the lots (other than `own`) within reach of
+    /// a platform of `length` centred near `center`: what a station's
+    /// platform must not run onto (`RailLink::beside`).
+    fn lots_round(&self, own: LotId, center: Vec2, length: f32) -> Vec<Vec<Vec2>> {
+        let reach = length + 80.0;
+        self.lots.iter().filter(|(id, l)| *id != own && l.center.distance(center) <= reach && l.polygon.len() >= 3).map(|(_, l)| l.polygon.clone()).collect()
+    }
+
     /// The building on a facility's lot.
     pub(super) fn attach_rail_building(&mut self, lot_id: LotId, kind: RailFacility) -> Result<BuildingId, String> {
         let lot = self.lots.get(lot_id).ok_or("no such lot")?;
         let (jobs, length) = (kind.jobs(), kind.platform_length());
-        let link = RailLink::beside(&self.roads, &lot.polygon, lot.center, lot.front_edge, kind, length).ok_or("the track stub did not get laid")?;
+        let others = if kind == RailFacility::Station { self.lots_round(lot_id, lot.center, length) } else { Vec::new() };
+        let others: Vec<&[Vec2]> = others.iter().map(|p| p.as_slice()).collect();
+        let link = RailLink::beside(&self.roads, &lot.polygon, lot.center, lot.front_edge, kind, length, &others).ok_or("the track stub did not get laid")?;
         let name = match kind {
             RailFacility::Station => format!("{} Station", station_word(names::building_name(&mut self.rng, LandUse::Civic).split(' ').next().unwrap_or("Central"))),
             RailFacility::FreightYard => format!("Yard {}", self.rng.random_range(1..30)),
@@ -478,7 +493,7 @@ impl World {
                 let ps = self.roads.node(second).pos;
                 let into = (ps - pf).normalize_or_zero();
                 let half = order[i].0;
-                let half = self.buildings.get(half).and_then(|b| b.rail.as_ref()).map_or(0.0, |l| l.kind.platform_length() * 0.5);
+                let half = self.buildings.get(half).and_then(|b| b.rail.as_ref()).map_or(0.0, |l| l.stand_length() * 0.5);
                 let room = (ps - on_track).dot(into) - 4.0;
                 poly.push(on_track + into * half.min(room).max(0.0));
             } else if let Some(path) = self.roads.rail_path(cur, second) {
@@ -585,7 +600,7 @@ impl World {
         let crossings = self.crossings_on(t);
         for i in 0..n {
             let (b, s) = t.stops[i];
-            let platform = self.buildings.get(b).and_then(|x| x.rail.as_ref()).map_or(0.0, |l| l.kind.platform_length());
+            let platform = self.buildings.get(b).and_then(|x| x.rail.as_ref()).map_or(0.0, |l| l.stand_length());
             // A spur's end turns the train round where the route doubles
             // back: not beyond that point.
             let mut cap = rail::turn_point_after(&t.poly, s).unwrap_or(total).min(total - 0.5);

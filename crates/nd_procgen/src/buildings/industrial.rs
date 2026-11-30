@@ -1021,9 +1021,13 @@ pub fn container_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let posts = [at(a0, -1.8), at(a0, 1.8), at(a1, -1.8), at(a1, 1.8)];
         if a1 - a0 > 12.0 && c.all_inside(&posts) {
             // [sc-buildings] Girders at 17.5 m: a rail-mounted gantry
-            // stacking one over four lifts its spreader 15.2-18 m (makers'
-            // RMG data sheets; five high-cube boxes and clearance); at 14 m
-            // a box would barely clear a four-high stack.
+            // stacking one over four lifts its spreader 15.2-15.3 m
+            // (Liebherr RTG/RMG data sheets, SANY RMG 15.3 m: five 2.9 m
+            // high-cube boxes and clearance), the girder and trolley above
+            // that; the game's 2.59 m boxes need less, so this is the
+            // high-cube machine. At 14 m a box would barely clear a
+            // four-high stack. [sc-cross] The freight yard's runway
+            // (`rail.rs` `YARD_RUNWAY_Y`) now carries its bridge at 17.5 m too.
             yard_gantry(g, c, a0, a1, cross, 17.5, across_v);
         }
     }

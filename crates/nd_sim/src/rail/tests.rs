@@ -185,3 +185,29 @@ fn on_branch_covers_the_whole_train_not_just_its_head() {
     assert!(!t.on_branch(), "clear of it");
     assert!(!train(vec![Vec2::ZERO, Vec2::X], 0.5, None).on_branch(), "no branch on the route");
 }
+
+/// [sc-street] A station's 105 m platform runs on past its 64 m lot only
+/// over clear ground: it stops short of a neighbouring lot and of a street
+/// crossing the track, and keeps the length of its own lot.
+#[test]
+fn a_station_platform_stays_off_its_neighbours_and_level_crossings() {
+    let lot = [Vec2::new(-32.0, TRUNK_Y + RAIL_GAP), Vec2::new(32.0, TRUNK_Y + RAIL_GAP), Vec2::new(32.0, TRUNK_Y + RAIL_GAP + 28.0), Vec2::new(-32.0, TRUNK_Y + RAIL_GAP + 28.0)];
+    let center = Vec2::new(0.0, TRUNK_Y + RAIL_GAP + 14.0);
+    let front = [lot[3], lot[2]];
+    let span = |l: &RailLink| (l.platform[0].x.min(l.platform[1].x), l.platform[0].x.max(l.platform[1].x));
+    // Open track: the full length, centred on the lot.
+    let net = trunk();
+    let open = RailLink::beside(&net, &lot, center, front, RailFacility::Station, STATION_PLATFORM, &[]).expect("by the track");
+    let (lo, hi) = span(&open);
+    assert!((hi - lo - STATION_PLATFORM).abs() < 0.5 && (lo + hi).abs() < 1.0, "{lo}..{hi}");
+    // A lot right up to the track at x 40..100, a street over it at x -45.
+    let neighbour = [Vec2::new(40.0, TRUNK_Y + 3.0), Vec2::new(100.0, TRUNK_Y + 3.0), Vec2::new(100.0, TRUNK_Y + 40.0), Vec2::new(40.0, TRUNK_Y + 40.0)];
+    let mut net = trunk();
+    net.add_polyline(&[Vec2::new(-45.0, TRUNK_Y - 100.0), Vec2::new(-45.0, TRUNK_Y + 100.0)], 1, 1);
+    let link = RailLink::beside(&net, &lot, center, front, RailFacility::Station, STATION_PLATFORM, &[&neighbour]).expect("by the track");
+    let (lo, hi) = span(&link);
+    assert!(hi <= 40.0, "short of the neighbour: ends at {hi}");
+    assert!(lo >= -45.0 + 5.0, "short of the street: ends at {lo}");
+    assert!(hi - lo >= 64.0 - 0.5, "as long as its own lot at least: {}", hi - lo);
+    assert!((link.stand_length() - (hi - lo)).abs() < 0.01, "trains stand along the platform as laid");
+}

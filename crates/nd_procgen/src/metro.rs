@@ -76,7 +76,7 @@ pub fn tunnels(lines: &[TunnelLine], stations: &[PlatformSite], ground: &dyn Fn(
             // down into it), track and the lit strip on the wall.
             sloped_box(g.part(Concrete), &pts, &ys, c, BORE_HALF * 2.0, -0.3, 0.0, floor);
             sloped_box(g.part(Concrete), &pts, &ys, c + side * BORE_HALF, 0.35, 0.0, BORE_H, wall);
-            for r in [-0.72f32, 0.72] {
+            for r in [-crate::buildings::parts::RAIL_OFFSET, crate::buildings::parts::RAIL_OFFSET] {
                 sloped_box(g.part(Metal), &pts, &ys, c + r, 0.08, 0.0, 0.18, rail);
             }
             sloped_box(g.part(Glow), &pts, &ys, c + side * (BORE_HALF - 0.2), 0.08, 2.6, 2.75, glow);
