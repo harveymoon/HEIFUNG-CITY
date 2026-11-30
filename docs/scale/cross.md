@@ -76,8 +76,8 @@ routes). The "after" rows' changes (big82 buses -11%, island33 one car ferry few
 now taken out (Left). In island33 the `bridge_air_draft_probe` on the branch: sailing yachts seen 16 -> 13, under a
 bridge 6 -> 0; runabouts, jet skis and small fishing boats (1.3-2.7 m) still pass under the 5.6 m decks, which they
 clear; the freighters (6 of 6), ferries (25 of 35) and car ferries (9 of 11) still go under (Left). Boat trips stay
-51: the yachts sail elsewhere. Demo district over seeds 1-8 (`demo_sweep`) is not moved by the final branch
-(`demo_city` passes).
+51: the yachts sail elsewhere. With the scene-zone change out, `demo_city` passes again
+(it was 8.3% against its 8% check with the change).
 
 ## Shots
 
