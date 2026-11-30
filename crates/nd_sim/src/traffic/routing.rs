@@ -208,7 +208,12 @@ impl LaneNetwork {
                 // [r2-traffic] And a U-turn into a queue is worse than none:
                 // every vehicle on the lane it turns back into counts more.
                 let back = back + if l.uturn { l.next.first().map_or(0.0, |&e| self.lanes[e as usize].cars.len() as f32 * UTURN_QUEUE_COST) } else { 0.0 };
-                (n, self.drive_cost(l, l.length) + self.junction_cost(here, l) + self.rings.penalty(n) + back + if tolls { self.toll_penalty(n) } else { 0.0 })
+                // [r23-roads] A roundabout keeps its metres: its lane
+                // choice is tuned in metres (`rings.penalty`) and its slow
+                // ring is the same for every way through it.
+                let on_ring = rooms.lanes.get(n as usize).is_some_and(|r| r.0) || matches!(l.kind, LaneKind::Connector { node, .. } if self.rings.nodes.contains_key(&node));
+                let drive = if on_ring { l.length } else { self.drive_cost(l, l.length) };
+                (n, drive + self.junction_cost(here, l) + self.rings.penalty(n) + back + if tolls { self.toll_penalty(n) } else { 0.0 })
             });
             // Room on this piece before the solid line of the junction
             // ahead (the line may begin pieces back, round bends).

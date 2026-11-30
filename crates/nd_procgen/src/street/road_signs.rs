@@ -26,6 +26,7 @@
 
 use super::*;
 use nd_sim::traffic::Control;
+use super::draw::{at_height, StreetCtx};
 
 /// Post: 76 mm diameter.
 pub const SIGN_POST_R: f32 = 0.038;
