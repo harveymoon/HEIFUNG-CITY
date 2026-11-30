@@ -52,7 +52,61 @@ pub struct Train {
     /// the ones being lifted off or on at the yard it stands at.
     #[serde(default)]
     pub boxes: Vec<super::BoxLoad>,
+    /// [r23-trains] Where the route doubles back and how the train is
+    /// facing: a train never turns round in its own length; it stands and
+    /// changes direction.
+    #[serde(default)]
+    pub turn: Turn,
 }
+
+/// [r23-trains] A train reversing. Where its route doubles back (a dead
+/// end, or a branch that leaves the line the wrong way for where it goes
+/// next) it comes to a stand, the driver changes ends and it sets off the
+/// other way, the vehicles keeping their places on the track: the end that
+/// was last now leads. Off the trunk, onto a branch that faces away, the
+/// route runs on past the switch for a train length (a shunt) so the whole
+/// train clears it before reversing; the train is then propelled into the
+/// branch or out of it, the locomotive at the back, and the next reversal
+/// puts it at the front again for the run out of town.
+///
+/// `s` is always the leading end along the route; the train occupies
+/// `[s - length, s]`. Reversing at `f`, the leading end jumps to `f +
+/// length`, which on an out-and-back route is where its last vehicle stands.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Turn {
+    /// Arcs along the route where it doubles back, in order.
+    pub folds: Vec<f32>,
+    /// The locomotive is at the back (the train is propelled).
+    pub reversed: bool,
+    /// Traffic seconds left standing while the driver changes ends.
+    pub wait: f32,
+    /// Reversals made so far.
+    pub made: u8,
+    /// The shunts onto the trunk past a switch: the stretch of the route
+    /// they take (arcs) and the track they hold (the switch and the far end).
+    pub shunts: Vec<Shunt>,
+    /// The route's nodes off the trunk: trains sharing one hold the branch
+    /// one at a time.
+    pub branch_nodes: Vec<NodeId>,
+}
+
+/// [r23-trains] A shunt past a switch: the train runs on along the line it
+/// joins until it is clear of the switch, stands and reverses. `from`..`to`
+/// is that stretch of the route (arcs), `a` the switch and `b` the far end.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shunt {
+    pub from: f32,
+    pub to: f32,
+    pub a: Vec2,
+    pub b: Vec2,
+}
+
+/// [r23-trains] Seconds (traffic) a train stands at a reversal while the
+/// driver changes ends and the brakes are tested.
+pub const TURN_SECONDS: f32 = 16.0;
+/// [r23-trains] How far a shunt runs past the switch: the longest train
+/// and a margin, so any train clears the switch.
+pub const SHUNT_CLEAR: f32 = LOCO_LEN + MAX_WAGONS as f32 * (WAGON_LEN + COUPLING) + 15.0;
 
 impl Train {
     pub fn car_len(&self) -> f32 {
@@ -114,15 +168,37 @@ impl Train {
         self.vehicle_pose_at(k, self.s)
     }
 
-    /// The same with the head at `s`: between ticks the renderer blends.
+    /// The same with the leading end at `s`: between ticks the renderer
+    /// blends. The heading is the way the vehicle's own front faces: a
+    /// propelled train's locomotive is last and faces back.
     pub fn vehicle_pose_at(&self, k: usize, s: f32) -> (Vec2, f32) {
         let len = if k == 0 { LOCO_LEN } else { self.car_len() };
         let back = if k == 0 { 0.0 } else { LOCO_LEN + COUPLING + (k as f32 - 1.0) * (self.car_len() + COUPLING) };
-        let s_front = s - back;
+        // [r23-trains] Reversed, the last vehicle leads: vehicle k's front
+        // (the end towards the locomotive's front) is `back` from the far end.
+        let s_front = if self.turn.reversed { s - (self.length() - back - len) } else { s - back };
         let (a, _) = point_along(&self.poly, s_front);
         let (b, _) = point_along(&self.poly, s_front - len);
         let d = (a - b).normalize_or_zero();
-        ((a + b) * 0.5, d.y.atan2(d.x))
+        let h = d.y.atan2(d.x);
+        ((a + b) * 0.5, if self.turn.reversed { h + std::f32::consts::PI } else { h })
+    }
+
+    /// [r23-trains] The next place ahead of the leading end where the route
+    /// doubles back, if any.
+    pub fn next_fold(&self) -> Option<f32> {
+        self.turn.folds.iter().copied().find(|&f| f > self.s - 0.01)
+    }
+
+    /// [r23-trains] Reverse at the fold the train stands at: the last
+    /// vehicle leads now, from where it stands.
+    pub fn reverse_here(&mut self) {
+        self.s += self.length();
+        self.prev_s = self.s;
+        self.v = 0.0;
+        self.turn.reversed = !self.turn.reversed;
+        self.turn.wait = TURN_SECONDS;
+        self.turn.made = self.turn.made.saturating_add(1);
     }
 }
 
@@ -232,6 +308,18 @@ pub fn sub_path(pts: &[Vec2], s0: f32, s1: f32) -> Vec<Vec2> {
         }
     }
     out.push(point_along(pts, s1).0);
+    out
+}
+
+/// [r23-trains] Arc lengths of every point where `pts` doubles back on
+/// itself, in order.
+pub fn fold_points(pts: &[Vec2]) -> Vec<f32> {
+    let mut out = Vec::new();
+    let mut s = -1.0;
+    while let Some(f) = turn_point_after(pts, s) {
+        out.push(f);
+        s = f;
+    }
     out
 }
 

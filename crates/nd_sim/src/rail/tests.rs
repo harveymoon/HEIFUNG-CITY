@@ -42,7 +42,7 @@ fn sharpest_turn_measures_the_worst_corner() {
 }
 
 fn train(poly: Vec<Vec2>, s: f32, branch: Option<(f32, f32)>) -> Train {
-    Train { kind: TrainKind::Passenger, cars: 2, nodes: Vec::new(), poly, s, prev_s: s, speed: 0.0, stops: Vec::new(), next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo: Vec::new(), color: 0, held: false, branch, exports: 0.0, unloaded: 0.0, v: 0.0, dwell_total: 0.0, boxes: Vec::new() }
+    Train { kind: TrainKind::Passenger, cars: 2, nodes: Vec::new(), poly, s, prev_s: s, speed: 0.0, stops: Vec::new(), next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo: Vec::new(), color: 0, held: false, branch, exports: 0.0, unloaded: 0.0, v: 0.0, dwell_total: 0.0, boxes: Vec::new(), turn: Default::default() }
 }
 
 /// [freight] Wagons fill oldest first up to capacity; what does not
@@ -184,4 +184,33 @@ fn on_branch_covers_the_whole_train_not_just_its_head() {
     t.s = 600.0 + len + 1.0;
     assert!(!t.on_branch(), "clear of it");
     assert!(!train(vec![Vec2::ZERO, Vec2::X], 0.5, None).on_branch(), "no branch on the route");
+}
+
+/// [r23-trains] The yard's two cranes share the work along the train, one
+/// box at a time each at a real crane's rate, imports off before exports
+/// on, and the train stands as long as the busier crane takes.
+#[test]
+fn two_cranes_share_a_yard_call_one_box_at_a_time() {
+    let b = |wagon: u8, slot: u8, lift: Lift| BoxLoad { wagon, slot, forty: false, kind: BoxKind::Dry, resource: None, yard: None, seed: wagon as u32 * 2 + slot as u32, lift, id: None };
+    let boxes = vec![b(1, 0, Lift::Off(0)), b(1, 1, Lift::Aboard), b(2, 0, Lift::Off(1)), b(3, 0, Lift::On(2)), b(5, 1, Lift::On(3)), b(6, 0, Lift::Off(2))];
+    let plan = yard_plan(&boxes);
+    assert_eq!(plan.len(), 5, "every moving box once");
+    let mut seen: Vec<usize> = plan.iter().map(|m| m.box_index).collect();
+    seen.sort();
+    assert_eq!(seen, vec![0, 2, 3, 4, 5]);
+    for c in 0..YARD_CRANES {
+        let mine: Vec<&CraneMove> = plan.iter().filter(|m| m.crane == c).collect();
+        assert!(!mine.is_empty(), "crane {c} works");
+        for w in mine.windows(2) {
+            assert!(w[1].start >= w[0].end - 1e-3, "one box at a time");
+            assert!(!(matches!(boxes[w[0].box_index].lift, Lift::On(_)) && matches!(boxes[w[1].box_index].lift, Lift::Off(_))), "off before on");
+        }
+        assert!(mine.iter().all(|m| (m.end - m.start - MOVE_SECONDS).abs() < 1e-3));
+    }
+    // The front crane takes the front of the train.
+    let front = plan.iter().filter(|m| m.crane == 0).map(|m| boxes[m.box_index].wagon).max().unwrap();
+    let back = plan.iter().filter(|m| m.crane == 1).map(|m| boxes[m.box_index].wagon).min().unwrap();
+    assert!(front <= back);
+    assert!((yard_call_seconds(&boxes) - (CALL_SETUP + 3.0 * MOVE_SECONDS + CALL_FINISH)).abs() < 1e-3);
+    assert!(yard_call_seconds(&[]) >= DWELL_SECONDS);
 }

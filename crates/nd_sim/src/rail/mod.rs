@@ -267,7 +267,12 @@ impl Rail {
             }
             let head = other.head();
             let tail = point_along(&other.poly, other.s - other.length()).0;
-            let on = |p: Vec2| project_on_poly(&me.poly, p).filter(|&(_, d)| d < 3.0).map(|(s, _)| s);
+            // [r23-trains] Only the stretch of route about this train: a
+            // route that doubles back passes the same track twice, and the
+            // pass already run (or still to come after a reversal) is not
+            // what lies ahead now.
+            let (lo, hi) = (me.s - me.length() - 5.0, me.s + 2000.0);
+            let on = |p: Vec2| project_on_poly_within(&me.poly, p, lo, hi).filter(|&(_, d)| d < 3.0).map(|(s, _)| s);
             let (sh, st) = (on(head), on(tail));
             let gap = match (sh, st) {
                 // Its body reaches over this train's head.
@@ -309,6 +314,64 @@ impl Rail {
             return Some(TrainState::HeldBlock { by: None });
         }
         Some(if t.next_stop >= t.stops.len() { TrainState::Leaving } else { TrainState::Running })
+    }
+}
+
+/// [r23-trains] The closest point to `p` on the part of polyline `pts`
+/// between arc lengths `lo` and `hi`: its arc length and distance.
+pub fn project_on_poly_within(pts: &[Vec2], p: Vec2, lo: f32, hi: f32) -> Option<(f32, f32)> {
+    let mut best: Option<(f32, f32)> = None;
+    let mut acc = 0.0;
+    for w in pts.windows(2) {
+        let len = w[0].distance(w[1]);
+        if acc + len >= lo && acc <= hi {
+            let (t, q) = project_on_segment(p, w[0], w[1]);
+            let s = (acc + t * len).clamp(lo, hi);
+            let q = if (s - (acc + t * len)).abs() > 1e-3 { point_along(pts, s).0 } else { q };
+            let d = p.distance(q);
+            if best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((s, d));
+            }
+        }
+        acc += len;
+    }
+    best
+}
+
+impl Rail {
+    /// [r23-trains] Whether `id` must wait at its switch: another train is
+    /// on a branch they share (a node off the trunk on both routes).
+    pub fn branch_busy_for(&self, id: TrainId) -> bool {
+        let Some(me) = self.trains.get(id) else { return false };
+        self.trains.iter().any(|(oid, o)| oid != id && o.on_branch() && (me.turn.branch_nodes.is_empty() || o.turn.branch_nodes.is_empty() || o.turn.branch_nodes.iter().any(|n| me.turn.branch_nodes.contains(n))))
+    }
+
+    /// [r23-trains] A shunt under way, or about to start: the train making
+    /// it and the track it holds. A train holds its shunt from when it
+    /// sets off for it (past its switch hold, or off the stand before
+    /// the reversal that leads into it) until its tail is clear of it.
+    pub fn active_shunts(&self) -> Vec<(TrainId, Shunt)> {
+        let mut out = Vec::new();
+        for (id, t) in &self.trains {
+            for sh in &t.turn.shunts {
+                let started = t.s > sh.from - BLOCK - t.length() && t.dwelling_at().is_none() && t.branch.is_none_or(|(a, _)| t.s > a + 0.5);
+                if started && t.s - t.length() < sh.to + 1.0 {
+                    out.push((id, *sh));
+                }
+            }
+        }
+        out
+    }
+
+    /// [r23-trains] Whether any part of train `id` stands on the track
+    /// between `a` and `b` (within 3 m of it).
+    pub fn train_on_track(&self, id: TrainId, a: Vec2, b: Vec2) -> bool {
+        let Some(t) = self.trains.get(id) else { return false };
+        let n = (t.length() / 8.0).ceil() as usize + 1;
+        (0..=n).any(|k| {
+            let p = point_along(&t.poly, t.s - t.length() * k as f32 / n as f32).0;
+            crate::geom::project_on_segment(p, a, b).1.distance(p) < 3.0
+        })
     }
 }
 

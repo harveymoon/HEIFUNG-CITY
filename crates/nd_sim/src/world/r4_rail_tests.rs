@@ -9,7 +9,7 @@ use crate::rail::{Lift, Train, TrainKind, TRUNK_Y};
 use crate::world::test_util::tick;
 
 fn train(kind: TrainKind, cars: u8, poly: Vec<Vec2>, s: f32, speed: f32) -> Train {
-    Train { kind, cars, nodes: Vec::new(), poly, s, prev_s: s, speed, stops: Vec::new(), next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo: Vec::new(), color: 0, held: false, branch: None, exports: 0.0, unloaded: 0.0, v: speed, dwell_total: 0.0, boxes: Vec::new() }
+    Train { kind, cars, nodes: Vec::new(), poly, s, prev_s: s, speed, stops: Vec::new(), next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo: Vec::new(), color: 0, held: false, branch: None, exports: 0.0, unloaded: 0.0, v: speed, dwell_total: 0.0, boxes: Vec::new(), turn: Default::default() }
 }
 
 /// (K50) A passenger train running up behind a freight train standing on
@@ -155,7 +155,7 @@ fn freight_boxes_come_off_at_their_yard_and_exports_go_on() {
                 saw_moves = true;
                 assert_eq!(off, 3, "this yard's imports come off");
                 assert_eq!(on, 2, "70 units of exports go on in 3 TEU: a forty and a twenty");
-                assert!(t.dwell_total >= rail::freight_dwell(5) - 0.01);
+                assert!(t.dwell_total >= rail::yard_call_seconds(&t.boxes) - 0.01 && t.dwell_total >= rail::CALL_SETUP + 3.0 * rail::MOVE_SECONDS, "stands as long as the cranes take: {}", t.dwell_total);
             }
         } else if saw_moves {
             assert!(t.boxes.iter().all(|b| b.lift == Lift::Aboard && b.yard.is_none()), "leaves with the exports aboard: {:?}", t.boxes);
@@ -163,4 +163,83 @@ fn freight_boxes_come_off_at_their_yard_and_exports_go_on() {
         }
     }
     panic!("the train never called and left (saw moves: {saw_moves})");
+}
+
+/// [r23-trains] A town with a freight yard at the dead end of a branch off
+/// the trunk: the branch leaves the trunk heading east (`east`) or west.
+fn spur_yard_town(east: bool) -> (World, BuildingId) {
+    let mut w = World::new(WorldConfig::test_town());
+    w.economy.treasury = 1_000_000.0;
+    let sx = if east { -300.0 } else { 300.0 };
+    w.add_rail(&[Vec2::new(sx, TRUNK_Y), Vec2::new(0.0, TRUNK_Y + 160.0), Vec2::new(0.0, TRUNK_Y + 520.0)]);
+    w.add_road(&[Vec2::new(120.0, TRUNK_Y + 120.0), Vec2::new(120.0, TRUNK_Y + 700.0)], 1, 1);
+    let yard = w.place_rail_facility(RailFacility::FreightYard, Vec2::new(36.0, TRUNK_Y + 400.0)).expect("a yard by the branch");
+    let end = w.facilities.values().find(|f| f.building == Some(yard)).unwrap().road_line()[1];
+    w.add_road(&[end, Vec2::new(120.0, end.y)], 1, 1);
+    w.add_zone(vec![Vec2::new(130.0, TRUNK_Y + 200.0), Vec2::new(400.0, TRUNK_Y + 200.0), Vec2::new(400.0, TRUNK_Y + 600.0), Vec2::new(130.0, TRUNK_Y + 600.0)], LandUse::Residential);
+    tick(&mut w, 2);
+    assert!(w.buildings[yard].rail.as_ref().unwrap().works(), "the yard works: {:?}", w.buildings[yard].rail);
+    (w, yard)
+}
+
+/// [r23-trains] Vehicles of a train that are not neighbours yet stand
+/// within a few metres of each other: the train running through itself.
+/// Vehicles still off the start of the route (entering) are left out.
+fn through_itself(t: &Train) -> Option<(usize, usize)> {
+    let n = t.cars as usize + 1;
+    let p: Vec<(Vec2, f32)> = (0..n).map(|k| t.vehicle_pose(k)).collect();
+    let on = |k: usize| {
+        let back = if k == 0 { 0.0 } else { rail::LOCO_LEN + rail::COUPLING + (k as f32 - 1.0) * (t.car_len() + rail::COUPLING) };
+        let front = if t.turn.reversed { t.s - (t.length() - back - t.car_len()) } else { t.s - back };
+        front - t.car_len() > 0.5
+    };
+    for i in 0..n {
+        for j in i + 2..n {
+            if on(i) && on(j) && p[i].0.distance(p[j].0) < 6.0 {
+                return Some((i, j));
+            }
+        }
+    }
+    None
+}
+
+/// [r23-trains] (Harvey 2026-11-30: "a rail that has one way to the
+/// freight yard seems to u turn and go through itself") A freight train to
+/// a yard at the end of a branch, either way round: it never runs through
+/// its own wagons; it stands and reverses where the route doubles back
+/// (at the yard's dead end, and past the switch onto the trunk when the
+/// branch faces away from where it goes next), is propelled for the short
+/// moves between, and leaves town with its locomotive leading.
+#[test]
+fn a_freight_train_reverses_at_a_dead_end_yard_and_never_runs_through_itself() {
+    for east in [true, false] {
+        let (mut w, yard) = spur_yard_town(east);
+        w.rail.orders.push(crate::rail::RailOrder { cargo: Cargo { from: yard, to: BuildingId::default(), resource: Resource::Parts, amount: 300.0, price: 10.0 }, since: 0 });
+        assert!(w.spawn_train(TrainKind::Freight, &[yard]));
+        let id = w.rail.trains.keys().next().unwrap();
+        let t0 = w.rail.trains[id].clone();
+        assert_eq!(t0.turn.folds.len(), 2, "east {east}: reverses at the yard and once past the switch: folds {:?}", t0.turn.folds);
+        assert_eq!(t0.turn.shunts.len(), 1, "east {east}: one shunt onto the trunk: {:?} folds {:?} poly {:?}", t0.turn.shunts, t0.turn.folds, t0.poly);
+        let mut called = false;
+        let mut propelled = 0;
+        let mut last = None;
+        for _ in 0..3000 {
+            tick(&mut w, 1);
+            let Some(t) = w.rail.trains.get(id) else { break };
+            if let Some(pair) = through_itself(t) {
+                panic!("east {east}: vehicles {pair:?} run through each other at s {:.0} (reversed {}, made {})", t.s, t.turn.reversed, t.turn.made);
+            }
+            called |= t.dwelling_at() == Some(yard);
+            if t.turn.reversed && t.v > 0.1 {
+                propelled += 1;
+            }
+            last = Some(t.clone());
+        }
+        assert!(!w.rail.trains.contains_key(id), "east {east}: the train left town");
+        let last = last.unwrap();
+        assert!(called, "east {east}: it called at the yard");
+        assert_eq!(last.turn.made, 2, "east {east}: two reversals");
+        assert!(!last.turn.reversed, "east {east}: the locomotive leads out of town");
+        assert!(propelled > 0, "east {east}: propelled between the reversals");
+    }
 }
