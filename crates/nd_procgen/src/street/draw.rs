@@ -437,7 +437,7 @@ pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run, d
             let (p, d) = walk_line.at(s);
             let q = p + Vec2::new(-d.y, d.x) * side * (hw + 0.95);
             if !cx.on_carriageway(q, cx.run_z(ri, q)) && !cx.under_deck(ri, q, 0.8, 11.0) {
-                lamp_post_world(g, q, 7.0, pal.street_lamp);
+                lamp_post_world(g, q, STREET_LAMP_H, pal.street_lamp);
             }
             s += 28.0;
         }
@@ -496,6 +496,11 @@ pub(super) fn draw_carriageway(cx: &StreetCtx, g: &mut Geometry, ri: usize, run:
             g.part(Paint).path_strip(line, side * (hw - SHOULDER * 0.5), 0.18, MARK_Y, fade(cx.edge_c));
         }
     }
+    // [sc-street] Lane lines as German towns paint them (RMS): 3 m dashes
+    // with 6 m gaps, and 6 m with 12 m gaps on a motorway (the German and
+    // Austrian motorway pattern, BoMaVO 5; the MUTCD's is 3 m and 9 m).
+    // They were 3 m and 4 m, no standard's.
+    let (dash, gap) = if cx.roads.segment(run.first).is_motorway() { (6.0, 12.0) } else { (3.0, 6.0) };
     if ring_lines.len() >= 2 {
         for k in 1..(run.lanes_fwd + run.lanes_bwd) as u32 {
             let off = (k as f32 - total * 0.5) * LANE_WIDTH;
@@ -505,7 +510,7 @@ pub(super) fn draw_carriageway(cx: &StreetCtx, g: &mut Geometry, ri: usize, run:
                 g.part(Paint).path_strip(&ring_lines, off - 0.18, 0.14, MARK_Y, fade(cx.centre_c));
             } else {
                 let path = offset_path(&ring_lines, off);
-                dashes_along(g.part(Paint), &path, 0.16, MARK_Y, 3.0, 4.0, fade(cx.divider_c));
+                dashes_along(g.part(Paint), &path, 0.16, MARK_Y, dash, gap, fade(cx.divider_c));
             }
         }
         // One-way roads (ramps, highways, one-way streets) show which way
@@ -542,6 +547,24 @@ fn mitred_strip(m: &mut crate::mesh::MeshData, pts: &[Vec2], hw: f32, y: f32, co
         m.ground_polygon(&[l[i], l[i + 1], r[i + 1], r[i]], y, color);
     }
 }
+
+/// [sc-street] Mounting height of a highway's lighting columns: 12 m, the
+/// middle of the 10-15 m columns motorways are lit from (BS 5489-1 practice;
+/// National Highways' 10, 12 and 15 m columns). It was 9 m, a street's.
+const HIGHWAY_LAMP_H: f32 = 12.0;
+/// [sc-street] A street's lighting columns: 7 m, within the 4-10 m urban
+/// columns of EN 13201 practice (6-8 m on a city street), spaced 28 m
+/// staggered (about 4x the mounting height).
+const STREET_LAMP_H: f32 = 7.0;
+/// [sc-street] Wooden distribution poles: 35-40 ft (10.7-12.2 m) poles set
+/// 10% of their length + 2 ft deep (the usual utility setting rule) stand
+/// 8.9-10.4 m out of the ground; a 40 ft class 4 pole (ANSI O5.1 classes)
+/// is 21 in round at the top (0.17 m through) and 33.5 in 6 ft from the
+/// butt (0.27 m). Each pole
+/// draws its height from that range. It was a fixed 8.5 m, 0.24 m at the top.
+const POLE_H: std::ops::Range<f32> = 8.9..10.4;
+/// [sc-street] An 8 ft (2.4 m) crossarm, the standard three-wire arm.
+const CROSSARM: f32 = 2.4;
 
 /// A highway's or ramp's edges: a low barrier each side (broken where it
 /// would stand on or right beside another motorway's lanes at its height,
@@ -619,8 +642,8 @@ pub(super) fn draw_hard_shoulders(cx: &StreetCtx, g: &mut Geometry, ri: usize, r
         let right = Vec2::new(-d.y, d.x);
         // Not on the lanes of a ramp running alongside to merge.
         let q = p + right * side * (hw + 0.5);
-        if !cx.on_carriageway(q, cx.run_z(ri, q)) && !cx.under_deck(ri, q, 0.8, 11.0) {
-            lamp_post_world(g, q, 9.0, pal.street_lamp);
+        if !cx.on_carriageway(q, cx.run_z(ri, q)) && !cx.under_deck(ri, q, 0.8, HIGHWAY_LAMP_H + 2.0) {
+            lamp_post_world(g, q, HIGHWAY_LAMP_H, pal.street_lamp);
         }
         s += 40.0;
         side = -side;
@@ -747,7 +770,7 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
     while s < len - 4.0 {
         let (p, _, _) = at(s, side, lamp_off);
         if free(p) && kerbed(s, side) && clear(p, 0.4) && !cx.under_deck(ri, p, 0.8, 9.0) {
-            lamp_post_world(g, p, 7.0, pal.street_lamp);
+            lamp_post_world(g, p, STREET_LAMP_H, pal.street_lamp);
             lamp_ts.push((s, side));
         }
         s += 28.0;
@@ -798,17 +821,20 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
                 s += 32.0;
                 continue;
             }
-            g.part(Wood).cylinder(p, 0.16, 0.12, 0.0, 8.5, 6, rgba(pal.bark));
-            g.part(Wood).boxed(Vec3::new(p.x, 8.0, p.y), Vec3::new(0.1, 0.1, 1.6), d.y.atan2(d.x), rgba(pal.bark));
-            let top = Vec3::new(p.x, 8.2, p.y);
+            // Seeded by where the pole stands (no draw from `rng`: the
+            // furniture after it keeps its places).
+            let h = POLE_H.start + (POLE_H.end - POLE_H.start) * nd_sim::hash::mix01(p.x.to_bits() as u64, p.y.to_bits() as u64);
+            g.part(Wood).cylinder(p, 0.135, 0.085, 0.0, h, 6, rgba(pal.bark));
+            g.part(Wood).boxed(Vec3::new(p.x, h - 0.5, p.y), Vec3::new(0.09, 0.11, CROSSARM), d.y.atan2(d.x), rgba(pal.bark));
+            let top = Vec3::new(p.x, h - 0.3, p.y);
             if let Some(q) = prev {
-                for dz in [-0.6f32, 0.0, 0.6] {
+                for dz in [-1.0f32, 0.0, 1.0] {
                     let off = Vec3::new(right.x, 0.0, right.y) * dz;
                     g.part(Matte).wire(q + off, top + off, 0.8, 0.035, rgba(DARK));
                 }
             }
             if rng.random_bool(0.3) {
-                g.part(Metal).boxed(Vec3::new(p.x, 7.0, p.y) + Vec3::new(right.x, 0.0, right.y) * 0.35, Vec3::new(0.5, 0.9, 0.5), 0.0, rgba(mul(pal.steel, 0.6)));
+                g.part(Metal).boxed(Vec3::new(p.x, h - 2.0, p.y) + Vec3::new(right.x, 0.0, right.y) * 0.35, Vec3::new(0.5, 0.9, 0.5), 0.0, rgba(mul(pal.steel, 0.6)));
             }
             prev = Some(top);
             s += 32.0;
@@ -1286,13 +1312,13 @@ pub(super) fn draw_signals(cx: &StreetCtx, g: &mut Geometry) {
         };
         at_height(g, z, |g| {
             let base = post.pole;
-            let pole_h = 5.6 + rise;
+            let pole_h = super::signals::SIGNAL_POLE_H + rise;
             g.part(Matte).cylinder(base, 0.16, 0.12, 0.0, pole_h, 8, rgba(CHARCOAL));
             let a = Vec3::new(base.x, pole_h - 0.2, base.y);
             let b = Vec3::new(post.leftmost.x, pole_h - 0.2, post.leftmost.y);
             g.part(Matte).beam(a, b, 0.18, rgba(CHARCOAL));
             for lamp in &post.heads {
-                let head = Vec3::new(lamp.x, 4.75 + rise, lamp.y);
+                let head = Vec3::new(lamp.x, super::signals::SIGNAL_HEAD_Y + rise, lamp.y);
                 g.part(Matte).boxed(head, Vec3::new(0.35, 1.1, 0.4), -post.heading, rgba(DARK));
                 g.part(Matte).beam(Vec3::new(lamp.x, pole_h - 0.2, lamp.y), head + Vec3::Y * 0.55, 0.08, rgba(CHARCOAL));
             }

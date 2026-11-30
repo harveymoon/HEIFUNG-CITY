@@ -560,11 +560,15 @@ fn bench_in(g: &mut Geometry, w: Vec2, yaw: f32, wood: [f32; 3], metal: [f32; 3]
     }
 }
 
-/// A litter bin at a world point (near detail, as a bench).
+/// A litter bin at a world point (near detail, as a bench). [sc-street] A
+/// round 80-120 l street bin is 0.45-0.6 m across and 0.9-1.05 m tall
+/// (makers' catalogues of cast and steel litter bins); this one is 0.54 m
+/// across and 0.97 m to the lid's top. It was 0.74 m across and 1.1 m tall,
+/// the size of a 240 l wheelie bin's lid on a drum.
 pub fn bin(g: &mut Geometry, w: Vec2, color: [f32; 3]) {
     g.lod(Lod::Near, |g| {
-        g.part(Metal).cylinder(w, 0.35, 0.35, 0.0, 1.0, 10, rgba(color));
-        g.part(Matte).cylinder(w, 0.37, 0.37, 1.0, 1.1, 10, rgba(DARK));
+        g.part(Metal).cylinder(w, 0.27, 0.27, 0.0, 0.9, 10, rgba(color));
+        g.part(Matte).cylinder(w, 0.285, 0.285, 0.9, 0.97, 10, rgba(DARK));
     });
 }
 
