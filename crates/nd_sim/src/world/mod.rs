@@ -403,6 +403,10 @@ pub use megablocks::MegaBlockReport;
 mod megablocks_tests;
 // [land-assembly] Companies spreading over the land behind the road.
 mod land_assembly;
+// [r23-backlots] Neighbours using the landlocked plots behind them.
+mod back_lots;
+#[cfg(test)]
+mod back_lots_tests;
 #[cfg(test)]
 mod land_malls_tests;
 pub use tenants::{fits_shopfront, unit_layout};

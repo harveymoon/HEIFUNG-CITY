@@ -392,7 +392,7 @@ struct RenderState {
     /// [refactor/app] The lots version the parks, and the lots and land
     /// value versions the vacant dressing, were last checked against.
     parks_gate: Gate<(u64, u64)>,
-    vacant_gate: Gate<(u64, u64, u64, u64, u64, u64)>,
+    vacant_gate: Gate<(u64, u64, u64, u64, u64, u64, usize)>,
     /// Park lots drawn, with a hash of the layout and polygon they show.
     parks: HashMap<LotId, (u64, Vec<Entity>)>,
     /// Vacant dressing per chunk, with a hash of the lots and land-value
