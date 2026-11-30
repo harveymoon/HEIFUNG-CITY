@@ -201,9 +201,15 @@ impl Car {
     /// front point itself, every car stood half a length ahead of where the
     /// sim had it: noses over the stop line, and a semi or a bus (longer
     /// than a car) drawn into the vehicle ahead. Rendering only; the sim
-    /// never reads it.
+    /// never reads it. [sc-cross] A car doing donuts or circling a ring
+    /// show is placed by the show itself (`step_stunt`: its middle on the
+    /// circle), not by a lane's `s`, so it is drawn where it is; drawn half
+    /// a length back it ran 2.25 m off its circle and its tyre marks.
     pub fn body_pose_at(&self, f: f32) -> (Vec2, f32) {
         let (p, h) = self.pose_at(f);
+        if matches!(self.drive.stunt, Some(super::Stunt { kind: super::StuntKind::Donut { .. } | super::StuntKind::Ring { .. }, .. })) {
+            return (p, h);
+        }
         (p - Vec2::from_angle(h) * (self.length() * 0.5), h)
     }
 

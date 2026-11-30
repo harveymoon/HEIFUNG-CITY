@@ -1359,6 +1359,11 @@ pub fn dock_sites_key(world: &World) -> u64 {
     world.ports.ports.values().fold(0u64, |h, p| h.wrapping_mul(31).wrapping_add(dock_site_stage(world, p).map_or(7, |s| s as u64 + 1)))
 }
 
+/// [sc-street] Radius of a dock's timber piles: 0.44 m through, inside the
+/// 0.30-0.45 m butts of round timber piles (ASTM D25 classes). They were
+/// 0.7 m through, a steel tube pile's size drawn in wood.
+const DOCK_PILE_R: f32 = 0.22;
+
 /// Dock piers on their piles: the shipping port's crane boom, the ferry
 /// pontoon, and the marinas' and fishing ports' pontoons, quays and boats.
 fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32; 3]) {
@@ -1391,7 +1396,7 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
                 let top = if at <= laid { deck - 0.6 } else { WATER_LEVEL + 1.2 };
                 for s in [-0.45f32, 0.45] {
                     let q = p + across * width * s;
-                    g.part(Surface::Wood).cylinder(q, 0.35, 0.35, WATER_LEVEL - 3.0, top, 6, rgba(mul(palette.wood, 0.6)));
+                    g.part(Surface::Wood).cylinder(q, DOCK_PILE_R, DOCK_PILE_R, WATER_LEVEL - 3.0, top, 6, rgba(mul(palette.wood, 0.6)));
                 }
             }
             // A piling rig at the head of the work: a mast and its arm.
@@ -1420,7 +1425,7 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
             let p = root + along * (k as f32 * 6.0);
             for s in [-0.45f32, 0.45] {
                 let q = p + across * width * s;
-                g.part(Surface::Wood).cylinder(q, 0.35, 0.35, WATER_LEVEL - 3.0, deck - 0.6, 6, rgba(mul(palette.wood, 0.6)));
+                g.part(Surface::Wood).cylinder(q, DOCK_PILE_R, DOCK_PILE_R, WATER_LEVEL - 3.0, deck - 0.6, 6, rgba(mul(palette.wood, 0.6)));
             }
             if k % 2 == 0 {
                 for s in [-0.5f32, 0.5] {
@@ -1462,7 +1467,7 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
                         let n = (a.distance(*b) / 6.0) as i32;
                         for k in 0..=n {
                             let q = a.lerp(*b, k as f32 / n.max(1) as f32);
-                            g.part(Surface::Wood).cylinder(q, 0.35, 0.35, WATER_LEVEL - 3.0, deck - 0.6, 6, rgba(mul(palette.wood, 0.6)));
+                            g.part(Surface::Wood).cylinder(q, DOCK_PILE_R, DOCK_PILE_R, WATER_LEVEL - 3.0, deck - 0.6, 6, rgba(mul(palette.wood, 0.6)));
                         }
                     }
                 }

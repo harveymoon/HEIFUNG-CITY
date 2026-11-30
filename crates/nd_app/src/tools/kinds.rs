@@ -155,18 +155,102 @@ pub const ELEVATION_STEP: f32 = 2.0;
 pub const ELEVATION_MIN: f32 = -20.0;
 pub const ELEVATION_MAX: f32 = 24.0;
 
+/// [sc-street] The first level a way set over (or under) another clears
+/// it at: `landscape::UNDERPASS_CLEARANCE` (5 m headroom and the deck,
+/// 6.45 m) up to the half metre: 6.5 m.
+pub fn clear_level() -> f32 {
+    (nd_sim::landscape::UNDERPASS_CLEARANCE * 2.0).ceil() * 0.5
+}
+
+/// [sc-street] The level one step `d` (a whole step, `ELEVATION_STEP`)
+/// from `level`: the next whole step, except that the steps skip the band
+/// where a way no longer meets one at grade (`roads::GRADE_SEPARATION`,
+/// 4.5 m) but is too low to clear it ([`clear_level`]), where implementing
+/// is refused. Up from +4 m is +6.5 m, then +8 m; down from +8 m is +6.5 m,
+/// then +4 m. Below the ground the same.
+pub fn step_level(level: f32, d: f32) -> f32 {
+    let step = d.abs().max(1e-3);
+    let next = if d > 0.0 { ((level + 1e-3) / step).floor() * step + step } else { ((level - 1e-3) / step).ceil() * step - step };
+    out_of_band(level, next, step)
+}
+
+/// [sc-street] `level` moved by `d` as it is (a point of a whole road
+/// shifted a step keeps its place in the road's slope), out of the band
+/// [`step_level`] skips.
+pub fn shift_level(level: f32, d: f32) -> f32 {
+    out_of_band(level, level + d, d.abs().max(1e-3))
+}
+
+/// `next`, a step from `level`, moved out of the band between
+/// `GRADE_SEPARATION` and [`clear_level`].
+fn out_of_band(level: f32, next: f32, step: f32) -> f32 {
+    let (sep, clear) = (nd_sim::roads::GRADE_SEPARATION, clear_level());
+    if next.abs() < sep - 1e-3 || next.abs() >= clear - 1e-3 {
+        return next;
+    }
+    if next.abs() > level.abs() || level.abs() > clear + 1e-3 {
+        // Away from the ground into the band, or back into it from beyond.
+        clear.copysign(next)
+    } else {
+        // Back towards the ground from the first clear level.
+        (((sep - 1e-3) / step).floor() * step).copysign(next)
+    }
+}
+
+/// A level as the sub-pane writes it: whole metres, or to the half metre.
+fn metres(m: f32) -> String {
+    if (m - m.round()).abs() < 0.05 {
+        format!("{m:.0}")
+    } else {
+        format!("{m:.1}")
+    }
+}
+
 /// How the sub-pane names a level.
 pub fn elevation_label(level: f32) -> String {
     if level == 0.0 {
         "ground".into()
     } else if level >= nd_sim::roads::VIADUCT_LEVEL {
-        format!("+{level:.0} m viaduct")
+        format!("+{} m viaduct", metres(level))
     } else if level > 0.0 {
-        format!("+{level:.0} m embankment")
+        format!("+{} m embankment", metres(level))
     } else if level <= nd_sim::roads::TUNNEL_LEVEL {
-        format!("\u{2212}{:.0} m tunnel", -level)
+        format!("\u{2212}{} m tunnel", metres(-level))
     } else {
-        format!("\u{2212}{:.0} m cutting", -level)
+        format!("\u{2212}{} m cutting", metres(-level))
+    }
+}
+
+#[cfg(test)]
+mod step_level_tests {
+    use super::*;
+
+    /// [sc-street] The 2 m steps never land where a way passes over another
+    /// but is too low to clear it ("raise it 0.45 m more").
+    #[test]
+    fn whole_steps_skip_the_levels_that_pass_but_do_not_clear() {
+        let up = |mut l: f32| {
+            let mut out = Vec::new();
+            for _ in 0..6 {
+                l = step_level(l, ELEVATION_STEP);
+                out.push(l);
+            }
+            out
+        };
+        assert_eq!(up(0.0), vec![2.0, 4.0, 6.5, 8.0, 10.0, 12.0]);
+        assert_eq!(step_level(8.0, -ELEVATION_STEP), 6.5);
+        assert_eq!(step_level(6.5, -ELEVATION_STEP), 4.0);
+        assert_eq!(step_level(-4.0, -ELEVATION_STEP), -6.5);
+        assert_eq!(step_level(-6.5, ELEVATION_STEP), -4.0);
+        assert_eq!(step_level(3.0, ELEVATION_STEP), 4.0);
+        let clear = nd_sim::landscape::UNDERPASS_CLEARANCE;
+        for l in [-24.0f32, -12.0, -8.0, -6.5, -4.0, -2.0, 0.0, 2.0, 4.0, 6.5, 8.0, 12.0] {
+            for d in [ELEVATION_STEP, -ELEVATION_STEP] {
+                let n = step_level(l, d);
+                assert!(n.abs() < nd_sim::roads::GRADE_SEPARATION || n.abs() >= clear, "{l} {d} -> {n}");
+            }
+        }
+        assert_eq!(elevation_label(6.5), "+6.5 m viaduct");
     }
 }
 

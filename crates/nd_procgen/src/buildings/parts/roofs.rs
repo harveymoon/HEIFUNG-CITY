@@ -17,15 +17,28 @@ pub fn roof_gear(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], y
     let n = ((area / 60.0) * density).round().clamp(0.0, 9.0) as i32;
     let f = &c.frame;
     let mut placed = 0;
+    // [sc-cross] Stair housings so far: a roof has one (two on a floor
+    // plate big enough to need a second escape stair: IBC 1006.3.4 allows
+    // a single exit above the first storey only up to 4 flats a storey,
+    // taken here as 600 m2 of plate), at least 8 m apart, clear of the
+    // other gear. Up to a third of the roof's gear could be housings,
+    // overlapping each other and the plant.
+    let max_housings = if area > 600.0 { 2 } else { 1 };
+    let mut housings: Vec<Vec2> = Vec::new();
+    let mut gear: Vec<Vec2> = Vec::new();
+    // Any of `pts` on the footprint (and a metre round) of a housing at `h`.
+    let in_housing_of = |h: Vec2, pts: &[Vec2]| pts.iter().any(|p| (p.x - h.x).abs() < 1.3 + 1.0 && (p.y - h.y).abs() < 2.3 + 1.0);
+    let in_housing = |p: Vec2, hs: &[Vec2]| hs.iter().any(|h| (p.x - h.x).abs() < 1.3 + 1.0 && (p.y - h.y).abs() < 2.3 + 1.0);
     for _ in 0..n * 6 {
         if placed >= n {
             break;
         }
         let p = Vec2::new(rng.random_range(lo.x..=hi.x), rng.random_range(lo.y..=hi.y));
-        if !point_in_polygon(p, &inner) {
+        if !point_in_polygon(p, &inner) || in_housing(p, &housings) {
             continue;
         }
         placed += 1;
+        gear.push(p);
         match rng.random_range(0..9) {
             0 | 1 => {
                 let s = rng.random_range(0.8..1.6);
@@ -63,7 +76,9 @@ pub fn roof_gear(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], y
                 // out where it would hang over the roof's edge.
                 let col = mul(pick(rng, &c.palette.concrete), 0.9);
                 let (hx, hz) = (1.3f32, 2.3f32);
-                if [(-hx, -hz), (hx, -hz), (hx, hz), (-hx, hz)].iter().all(|&(du, dv)| point_in_polygon(Vec2::new(p.x + du, p.y + dv), poly)) {
+                let room = housings.len() < max_housings && housings.iter().all(|h| h.distance(p) >= 8.0) && !in_housing_of(p, &gear[..gear.len() - 1]);
+                if room && [(-hx, -hz), (hx, -hz), (hx, hz), (-hx, hz)].iter().all(|&(du, dv)| point_in_polygon(Vec2::new(p.x + du, p.y + dv), poly)) {
+                    housings.push(p);
                     // A centimetre and more apart by the order placed, so two
                     // that overlap never share a roof plane.
                     let bh = 2.8 + 0.013 * placed as f32;

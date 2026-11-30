@@ -86,20 +86,37 @@ pub fn weeds(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], n: i3
 /// Single track in world coordinates: ballast `ballast_w` wide, a raised
 /// bed, sleepers every 0.7 m and two rails. The main line and yard sidings
 /// are drawn by the same hand.
+/// [sc-street] Standard gauge: 1435 mm between the rails' inner faces
+/// (UIC / EN 13848), with a 72 mm rail head (UIC 60 / 60E1) each rail's
+/// centre is 0.7535 m off the track's centre line. The rails stood at
+/// 0.72 m, 80 mm wide: a 1.36 m gauge.
+pub const RAIL_OFFSET: f32 = 0.7535;
+/// [sc-street] Width of a rail head (UIC 60: 72 mm).
+pub const RAIL_HEAD: f32 = 0.072;
+/// [sc-street] A sleeper: 2.6 m long, 0.25 m wide (EN 13230 concrete
+/// monoblock sleepers and timber sleepers alike are 2.6 m for standard
+/// gauge), laid 0.65 m apart (Network Rail's 650 mm; 600-700 mm in Europe).
+/// They were 2.5 m long, 0.7 m apart.
+const SLEEPER: (f32, f32, f32) = (2.6, 0.25, 0.65);
+/// [sc-street] The ballast bed's top: the sleeper and a 0.3 m shoulder each
+/// side (Network Rail NR/L2/TRK/2102: 300 mm minimum; AREMA 150-300 mm); it
+/// was 3.0 m, a 0.25 m shoulder past a 2.5 m sleeper.
+const BALLAST_TOP: f32 = SLEEPER.0 + 0.6;
+
 pub fn railway_track(g: &mut Geometry, pal: &Palette, pts: &[Vec2], ballast_w: f32) {
     if pts.len() < 2 {
         return;
     }
     g.part(Dirt).path_strip(pts, 0.0, ballast_w, 0.04, rgba(mul(pal.gravel, 0.85)));
-    g.part(Dirt).path_strip(pts, 0.0, 3.0, 0.1, rgba(pal.gravel));
+    g.part(Dirt).path_strip(pts, 0.0, BALLAST_TOP, 0.1, rgba(pal.gravel));
     let len = crate::mesh::path_length(pts);
-    let mut s = 0.35;
+    let mut s = SLEEPER.2 * 0.5;
     while s < len {
         let (p, d) = crate::mesh::point_along(pts, s);
-        g.part(Wood).boxed(Vec3::new(p.x, 0.17, p.y), Vec3::new(0.24, 0.14, 2.5), d.y.atan2(d.x), rgba(mul(pal.wood, 0.55)));
-        s += 0.7;
+        g.part(Wood).boxed(Vec3::new(p.x, 0.17, p.y), Vec3::new(SLEEPER.1, 0.14, SLEEPER.0), d.y.atan2(d.x), rgba(mul(pal.wood, 0.55)));
+        s += SLEEPER.2;
     }
     for side in [-1.0f32, 1.0] {
-        g.part(Metal).path_box(pts, side * 0.72, 0.08, 0.24, 0.38, rgba(mul(pal.steel, 0.75)));
+        g.part(Metal).path_box(pts, side * RAIL_OFFSET, RAIL_HEAD, 0.24, 0.38, rgba(mul(pal.steel, 0.75)));
     }
 }
