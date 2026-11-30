@@ -217,7 +217,7 @@ impl LaneNetwork {
                 if verify {
                     assert_eq!(fixed.to_bits(), self.step_cost(lane, n).to_bits(), "step cost cache is stale for lane {n}");
                 }
-                (n, fixed + self.rings.penalty(n) + back + if tolls { self.toll_penalty(n) } else { 0.0 })
+                (n, fixed + rooms.ring_busy(self, n) + self.rings.penalty(n) + back + if tolls { self.toll_penalty(n) } else { 0.0 })
             });
             // Room on this piece before the solid line of the junction
             // ahead (the line may begin pieces back, round bends).
@@ -269,7 +269,7 @@ impl LaneNetwork {
         let l = &self.lanes[n as usize];
         let on_ring = self.rings.circulating.contains(&n) || matches!(l.kind, LaneKind::Connector { node, .. } if self.rings.nodes.contains_key(&node));
         let drive = if on_ring { l.length } else { self.drive_cost(l, l.length) };
-        drive + self.junction_cost(&self.lanes[here as usize], l)
+        drive + self.junction_cost(&self.lanes[here as usize], n)
     }
 
     /// [r23-roads] (GAP-1) The time to drive `len` metres of `lane` at its
@@ -289,7 +289,8 @@ impl LaneNetwork {
     /// ring (`RING_ENTRY_DELAY`, the same for every entry lane: its lane
     /// choice is `rings.penalty`'s). The queues come on top
     /// (`Detour::queue_cost`).
-    pub(super) fn junction_cost(&self, from: &Lane, conn: &Lane) -> f32 {
+    pub(super) fn junction_cost(&self, from: &Lane, conn_id: LaneId) -> f32 {
+        let conn = &self.lanes[conn_id as usize];
         let LaneKind::Connector { node, .. } = conn.kind else { return 0.0 };
         if from.highway || from.is_connector() {
             return 0.0;
@@ -298,7 +299,7 @@ impl LaneNetwork {
             // [r23-roads review] Free roundabouts drew the routes that every
             // other junction's wait now pushed off: one in Harvey's big city
             // jammed with its entries stood for 20 minutes.
-            return if rn.entries.iter().any(|&e| std::ptr::eq(&self.lanes[e as usize], conn)) { RING_ENTRY_DELAY * ROAD_SPEED } else { 0.0 };
+            return if rn.entries.contains(&conn_id) { RING_ENTRY_DELAY * ROAD_SPEED } else { 0.0 };
         }
         let Some(inter) = self.node_intersection.get(node.0 as usize).and_then(|&i| self.intersections.get(i)) else { return 0.0 };
         if inter.approaches < 3 {
@@ -452,6 +453,27 @@ pub(crate) struct Rooms {
     /// [r23-roads] Each lane's `step_cost` from the one lane that leads
     /// into it (NaN where several do: worked out in the search).
     step: Vec<f32>,
+    /// [r23-roads] Each roundabout entry's ring (an index into
+    /// `ring_lanes`; `u32::MAX` for every other lane).
+    entry_ring: Vec<u32>,
+    /// [r23-roads] Each ring's lanes and connectors, and their length.
+    ring_lanes: Vec<(Vec<LaneId>, f32)>,
+}
+
+impl Rooms {
+    /// [r23-roads] What entering ring entry `lane` costs on top of its
+    /// give way (`RING_ENTRY_DELAY`): the fuller the ring, the longer the
+    /// wait for a gap, up to `RING_FULL_DELAY` seconds on a packed ring
+    /// (square of the share of its length taken by cars). Free roundabouts
+    /// drew routes until they jammed (Harvey's big city, (690,-60), with
+    /// the scale pass's longer lorries and buses).
+    fn ring_busy(&self, net: &LaneNetwork, lane: LaneId) -> f32 {
+        let Some(&r) = self.entry_ring.get(lane as usize).filter(|&&r| r != u32::MAX) else { return 0.0 };
+        let (lanes, len) = &self.ring_lanes[r as usize];
+        let cars: usize = lanes.iter().map(|&l| net.lanes[l as usize].cars.len()).sum();
+        let fill = (cars as f32 * RING_CAR_ROOM / len.max(1.0)).min(1.0);
+        fill * fill * RING_FULL_DELAY * ROAD_SPEED
+    }
 }
 
 /// The network's version, sizes and [r23-roads] `signals_version` (a
@@ -493,7 +515,27 @@ impl RoomCache {
                 _ => f32::NAN,
             })
             .collect();
-        let rooms = std::sync::Arc::new(Rooms { lanes, top, step });
+        // [r23-roads] The rings: each entry to its ring's lanes.
+        let mut entry_ring = vec![u32::MAX; net.lanes.len()];
+        let mut by_ring: std::collections::BTreeMap<usize, (Vec<LaneId>, Vec<LaneId>)> = Default::default();
+        for rn in net.rings.nodes.values() {
+            let e = by_ring.entry(rn.ring).or_default();
+            e.0.extend(rn.ring_in.iter().chain(&rn.through));
+            e.1.extend(&rn.entries);
+        }
+        let mut ring_lanes = Vec::with_capacity(by_ring.len());
+        for (_, (mut lanes, entries)) in by_ring {
+            lanes.sort_unstable();
+            lanes.dedup();
+            let len = lanes.iter().map(|&l| net.lanes[l as usize].length).sum::<f32>();
+            for e in entries {
+                if let Some(x) = entry_ring.get_mut(e as usize) {
+                    *x = ring_lanes.len() as u32;
+                }
+            }
+            ring_lanes.push((lanes, len));
+        }
+        let rooms = std::sync::Arc::new(Rooms { lanes, top, step, entry_ring, ring_lanes });
         *m = Some((stamp, rooms.clone()));
         rooms
     }

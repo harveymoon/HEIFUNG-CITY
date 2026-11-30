@@ -235,7 +235,8 @@ impl Traffic {
             }
             if set && !rule.all_way_stop {
                 // The rest fitted round the player's settings. A main road
-                // named: every unset approach gives way, the roads' own
+                // named: every unset approach but the one straight across
+                // from it (`partner`) gives way, the roads' own
                 // main road too (two crossing main roads never both have
                 // priority). Only give ways and stops named: the unset
                 // approaches keep the roads' own main road where one is
@@ -246,9 +247,19 @@ impl Traffic {
                 let auto_major = self.net.approaches.iter().any(|a| a.node == node && unset(a) && a.control == Control::Major);
                 let free: Vec<(SegmentId, Vec2)> = self.net.approaches.iter().filter(|a| a.node == node && unset(a)).filter_map(|a| dirs.iter().find(|(s, _)| *s == a.segment).copied()).collect();
                 let pair = if named_major || auto_major { Vec::new() } else { main_pair(&free) };
+                // [r23-roads] One arm named the main road: the unset arm
+                // straight across from it (within 60 degrees) stays the
+                // main road with it, as the editor names one arm per click.
+                let named: Vec<Vec2> = self.net.approaches.iter().filter(|a| a.node == node && a.control == Control::Major && !unset(a)).filter_map(|a| dirs.iter().find(|(s, _)| *s == a.segment).map(|(_, d)| *d)).collect();
+                let partner = match named[..] {
+                    [d] => free.iter().map(|&(s, f)| (s, f.dot(d))).filter(|&(_, x)| x < -0.5).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(s, _)| s),
+                    _ => None,
+                };
                 for ap in self.net.approaches.iter_mut().filter(|a| a.node == node) {
                     if unset(ap) {
-                        ap.control = if named_major {
+                        ap.control = if named_major && partner == Some(ap.segment) {
+                            Control::Major
+                        } else if named_major {
                             Control::GiveWay
                         } else if auto_major {
                             ap.control

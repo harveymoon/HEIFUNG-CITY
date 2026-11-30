@@ -155,7 +155,18 @@ pub fn command(cmd: &Value, w: &mut World, tools: &mut ToolState) -> Result<Valu
         }
         rule_changed = true;
     }
-    // [r23-roads] (GAP-6) Who goes first without signals.
+    // [r23-roads] (GAP-6) Who goes first without signals. Like the
+    // editor, not at a roundabout (the ring gives way) or with signals.
+    let signals = match rule.signal {
+        SignalMode::Signals => true,
+        SignalMode::Unsignalised => false,
+        SignalMode::Auto => view.signalized,
+    };
+    let sets_priority = opt_bool(cmd, "all_way_stop")? == Some(true) || field(cmd, "priority").is_some_and(|p| !matches!(p, Value::String(s) if s == "reset" || s == "default"));
+    if sets_priority && (view.roundabout || signals) {
+        let what = if view.roundabout { "a roundabout (traffic on the ring has priority)" } else { "a junction with signals (set \"signal\":\"none\" first)" };
+        return Err(format!("priority and all_way_stop are for junctions without signals; this is {what}"));
+    }
     if let Some(b) = opt_bool(cmd, "all_way_stop")? {
         rule.all_way_stop = b;
         rule_changed = true;

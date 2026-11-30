@@ -149,7 +149,9 @@ impl Traffic {
                             if side && self.main_road_coming(inter, approach) {
                                 return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::Yield, None);
                             }
-                            if me == Control::Major && nl.turn < 0 && self.oncoming(inter, approach) {
+                            // [r23-roads review] With the same patience:
+                            // a steady oncoming stream held it for good.
+                            if me == Control::Major && nl.turn < 0 && car.stalled < GIVE_WAY_PATIENCE && self.oncoming(inter, approach) {
                                 return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::Yield, None);
                             }
                         }

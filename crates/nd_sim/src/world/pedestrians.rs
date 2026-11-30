@@ -388,8 +388,13 @@ impl World {
     /// stepping out, kept the cars there standing for three hours and more
     /// (40 vehicles queued back over the junction behind).
     pub(super) fn driver_held_by_crossing(&self, cr: u32) -> bool {
+        self.driver_held_by_crossing_for(cr, crate::pedestrians::GREEN_WAIT)
+    }
+
+    /// `driver_held_by_crossing`, standing `secs` or more.
+    pub(super) fn driver_held_by_crossing_for(&self, cr: u32, secs: f32) -> bool {
         use crate::traffic::StopReason;
-        self.driver_waiting_where(cr, crate::pedestrians::GREEN_WAIT, |id| {
+        self.driver_waiting_where(cr, secs, |id| {
             matches!(self.traffic.stop_reason(id), StopReason::Pedestrians { crossing: Some(x) } | StopReason::Jaywalker { crossing: Some(x) } if x == cr)
         })
     }
@@ -556,6 +561,14 @@ impl World {
         // driver: then it goes as soon as the walkers on it are over.
         let jammed = self.clock.tick.saturating_sub(since) >= crate::pedestrians::JAM_WALK_THROUGH && !self.driver_held_by_crossing(cr);
         if lawful && crossing.marked() {
+            // [r23-roads] On the walk light, a driver held at the crossing
+            // itself for `TURN_GAP_WAIT` (a car turning across it) gets a
+            // gap: the walkers coming up hold back while it goes. A steady
+            // stream kept right-turners at (-1140,480) on Harvey's day-81
+            // city standing 5-14 minutes, the queue back over the junction.
+            if signal.is_some() && self.driver_held_by_crossing_for(cr, crate::pedestrians::TURN_GAP_WAIT) {
+                return None;
+            }
             // [w1-roads] At a zebra with no lights, a driver kept waiting
             // gets to go: the walkers coming up hold back.
             if signal.is_none() && !button && !jammed && self.driver_kept_waiting(cr) {
@@ -581,6 +594,13 @@ impl World {
             return (gap >= needed).then_some(false);
         }
         if crossing.kind != CrossingKind::Jay && !w.bold {
+            return None;
+        }
+        // [r23-roads] Nor out in front of a driver the crossing has held
+        // for `ZEBRA_PATIENCE` already: a steady stream across an unmarked
+        // street by (-230,880) on Harvey's island city held its cars for
+        // minutes.
+        if self.driver_held_by_crossing_for(cr, crate::pedestrians::ZEBRA_PATIENCE) {
             return None;
         }
         // [w1-roads] Against the light, nobody steps out in front of a car

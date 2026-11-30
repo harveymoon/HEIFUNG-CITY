@@ -118,7 +118,16 @@ fn main() {
                             _ => None,
                         });
                         let turn = next.map_or("?", |n| if n.turn < 0 { "L" } else if n.turn > 0 { "R" } else { "S" });
-                        format!("/{}/{turn}/{}", sig.unwrap_or("-"), w.traffic.stop_reason(hid).key())
+                        // Which crossing holds it: lights, push button (red now), zebra.
+                        let cr = match w.traffic.stop_reason(hid) {
+                            nd_sim::traffic::StopReason::Pedestrians { crossing: Some(x) } | nd_sim::traffic::StopReason::Jaywalker { crossing: Some(x) } => {
+                                let k = w.walk.crossings.get(x as usize);
+                                let lit = w.peds.crossings.get(x as usize).is_some_and(|i| i.signal.is_some());
+                                format!("#{x}{}{}{}", if lit { ":lights" } else { "" }, if k.is_some_and(|k| k.button) { if w.peds.buttons.contains_key(&x) { ":button-on" } else { ":button" } } else { "" }, if k.is_some_and(|k| k.marked()) { "" } else { ":unmarked" })
+                            }
+                            _ => String::new(),
+                        };
+                        format!("/{}/{turn}/{}{cr}", sig.unwrap_or("-"), w.traffic.stop_reason(hid).key())
                     } else {
                         String::new()
                     };

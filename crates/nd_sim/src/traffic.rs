@@ -100,6 +100,10 @@ const GIVE_WAY_DELAY: f32 = 5.0;
 const STOP_DELAY: f32 = 8.0;
 /// [r23-roads review] Giving way onto a roundabout's ring.
 const RING_ENTRY_DELAY: f32 = 5.0;
+/// [r23-roads] Seconds a route search adds for entering a ring packed
+/// with cars (`Rooms::ring_busy`), and the ring length one car takes.
+const RING_FULL_DELAY: f32 = 120.0;
+const RING_CAR_ROOM: f32 = 8.0;
 /// [r23-roads] (GAP-6) A side-road driver lets by a main-road car this
 /// many seconds from the junction, and pushes out anyway after standing
 /// this long (`GIVE_WAY_PATIENCE`, seconds stalled).

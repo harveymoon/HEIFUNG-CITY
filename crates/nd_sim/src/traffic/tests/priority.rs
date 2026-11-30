@@ -54,7 +54,7 @@ fn junction_waits_cost_time_in_the_search() {
     let cost_from = |t: &Traffic, from: LaneId| {
         let l = &t.net.lanes[from as usize];
         let conn = l.next.iter().copied().find(|&c| t.net.lanes[c as usize].turn == 0).expect("straight on");
-        t.net.junction_cost(l, &t.net.lanes[conn as usize])
+        t.net.junction_cost(l, conn)
     };
     let avenue = roads.nearest_street(Vec2::new(-200.0, 0.0)).unwrap().0;
     let street = roads.nearest_street(Vec2::new(0.0, -200.0)).unwrap().0;
