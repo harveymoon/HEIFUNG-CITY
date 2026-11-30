@@ -542,7 +542,7 @@ fn misc(out: &Out) {
     for style in 0..7u8 {
         for outfit in 0..6u8 {
             for (bk, build) in [0u8, 1, 2].into_iter().enumerate() {
-                let k = crate::people::PersonKey { style, outfit, build, child: (style + outfit) % 5 == 0, skin: (style * 3 + outfit) % 8, hair: (style + bk as u8 * 4) % 14, fav: [outfit, style], wear: bk as u8, ride: outfit == 2, tourist: style == 3, sit: 0 };
+                let k = crate::people::PersonKey { style, outfit, build, child: (style + outfit) % 5 == 0, skin: (style * 3 + outfit) % 8, hair: (style + bk as u8 * 4) % 14, fav: [outfit, style], wear: bk as u8, ride: outfit == 2, tourist: style == 3, sit: 0, bike: 0 };
                 out.mesh(format!("person {style} {outfit} {build}"), &crate::people::person_mesh(&k));
             }
         }
@@ -661,7 +661,7 @@ fn extra(out: &Out) {
     for style in 0..7u8 {
         for outfit in 0..7u8 {
             for hair in [0u8, 3, 6, 7, 9, 13] {
-                let base = crate::people::PersonKey { style, outfit, build: hair % 3, child: (style + outfit) % 5 == 0, skin: (style * 3 + outfit) % 8, hair, fav: [outfit, style + 2], wear: hair % 3, ride: outfit == 2, tourist: style == 3, sit: 0 };
+                let base = crate::people::PersonKey { style, outfit, build: hair % 3, child: (style + outfit) % 5 == 0, skin: (style * 3 + outfit) % 8, hair, fav: [outfit, style + 2], wear: hair % 3, ride: outfit == 2, tourist: style == 3, sit: 0, bike: 0 };
                 let carry = [Carry::None, Carry::ShoulderBag, Carry::Backpack, Carry::Tote, Carry::Briefcase][(style as usize + hair as usize) % 5];
                 let extras = NearExtras { carry, umbrella: hair == 9, hood_up: hair == 13, old: style == 1 };
                 out.mesh(format!("near person {style} {outfit} {hair}"), &near_person_mesh(&NearKey { base, extras }));

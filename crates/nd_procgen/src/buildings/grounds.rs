@@ -292,8 +292,13 @@ pub fn draw(g: &mut Geometry, lot: &Lot, front: &Lot, tier: Tier, wear: f32, see
         if near_front(p, 3.5) || on_path(p, 1.6) || near_prom(p) || placed.iter().any(|q| q.distance(p) < 5.0) {
             continue;
         }
-        let h = rng.random_range(4.0..7.0) * if rough { 0.7 } else { 1.0 };
-        crate::climate::climate_tree(g, pal, p, h, h * 0.42, mul(leaf, rng.random_range(0.85..1.1)));
+        // [sc-nature] [tree-size] Grown garden trees 7-12 m (RHS: 8-12 m
+        // in 10-20 years; street trees 7-12 m, Urban Tree Database), on
+        // rough ground self-sown ones 60 % of that (4-7 m, Del Tredici
+        // 2010). Crown up to 4 m across: 2 m inside the lot edge and 5 m
+        // from the next tree. Were 2.8-7 m with 1.2-2.9 m crowns.
+        let h = rng.random_range(7.0..12.0) * if rough { 0.6 } else { 1.0 };
+        crate::climate::climate_tree(g, pal, p, h, (h * 0.3).min(2.0), mul(leaf, rng.random_range(0.85..1.1)));
         placed.push(p);
     }
     if rough {

@@ -469,7 +469,10 @@ impl World {
             // road takes that road's level: a raised road ramps down to it),
             // for its columns, before it is laid.
             let landed = crate::prof!("lr_as_built", way.map(|_| roads.as_built(&points, &levels, kind)));
+            // [sc-street] A way of an older save keeps its old clearance.
+            roads.laying_legacy = self.legacy_ways.as_ref().is_some_and(|l| l.contains(&gid));
             crate::prof!("lr_add_polyline", roads.add_polyline_use(&points, &levels, fwd, bwd, kind, car_only));
+            roads.laying_legacy = false;
             if let (Some(key), Some((pts, lv))) = (way, landed) {
                 raised.push((key, pts, lv, super::deck_half_width_use(kind, fwd, bwd, car_only)));
             }

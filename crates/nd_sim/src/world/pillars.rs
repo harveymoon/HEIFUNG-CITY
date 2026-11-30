@@ -52,7 +52,10 @@ impl World {
     /// [r4-decks] (It used to block a column: Harvey's day-9 city zoned
     /// parks under its raised walkways, the only use their 6 m decks allow,
     /// on the ground of their columns, and every later rebuild found no
-    /// room for those columns and showed spans of 45 m and 85 m in red.)
+    /// room for those columns and showed spans of 45 m and 85 m in red.
+    /// [sc-street] Those walkways stood at +6 m; a way laid over another
+    /// since the scale pass stands at least `UNDERPASS_CLEARANCE`, 6.45 m,
+    /// above it, and the Road tool's steps go from +4 m to +6.5 m.)
     fn pillar_protected(b: &Building) -> bool {
         Self::is_civic_structure(b)
     }

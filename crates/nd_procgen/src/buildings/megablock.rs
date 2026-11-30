@@ -283,7 +283,11 @@ fn podium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, e: &Extras, m: &MegaBlo
                 if point_in_polygon(p, &roof) && distance_to_boundary(p, &roof) > 2.5 && !towers.iter().any(|t| point_in_polygon(p, t)) {
                     let k = nd_sim::hash::mix(m.seed, (n as u64) << 8);
                     if k % 3 != 0 {
-                        raised_tree(g, c, p, h + 0.05, 4.0 + (k % 4) as f32, 2.4);
+                        // [sc-nature] [tree-size] Deck-park trees on deep
+                        // soil: the height the style drew (old crown top,
+                        // 5.6-8.6 m), crown 4 m across inside the 2.5 m the
+                        // spot keeps from the deck edge, 7 m apart.
+                        raised_tree(g, c, p, h + 0.05, 5.6 + (k % 4) as f32, 2.0);
                     } else {
                         g.lod(Lod::Mid, |g| raised_planter(g, c, p, h + 0.05, 1.2, mul(concrete, 1.1)));
                     }
@@ -403,7 +407,9 @@ fn sky_garden(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], y: f
             let t = -face.len * 0.5 + (j as f32 + 0.5) * face.len / k as f32;
             let p = face.at(t, -1.2);
             if (n + j as usize) % 2 == 0 {
-                raised_tree(g, c, p, y + 0.32, (fh * 0.6).min(1.9), 1.0);
+                // [sc-nature] [tree-size] A small planter tree by the core
+                // (as the style drew it: crown top 2.6 m, 0.9 m across).
+                raised_tree(g, c, p, y + 0.32, (fh * 0.6).min(1.9) + 0.77, 0.45);
             } else {
                 g.lod(Lod::Mid, |g| raised_planter(g, c, p, y + 0.32, 0.5, mul(wall, 1.1)));
             }
@@ -594,7 +600,8 @@ fn crane(g: &mut Geometry, c: &Ctx, m: &MegaBlock, i: usize, at: Vec2, top: f32,
     aviation_light_local(g, f, pal, at.x, mast_top + 2.0, at.y, 0.6);
 }
 
-/// A tree standing on a roof or terrace at height `y`.
+/// A tree standing on a roof or terrace at height `y` ([tree-size]: its
+/// callers size it).
 fn raised_tree(g: &mut Geometry, c: &Ctx, p: Vec2, y: f32, h: f32, canopy: f32) {
     let w = c.frame.to_world(p.x, p.y);
     tree_kind(g, w, y, TreeKind::Round, h, canopy, c.palette.bark, c.palette.foliage);

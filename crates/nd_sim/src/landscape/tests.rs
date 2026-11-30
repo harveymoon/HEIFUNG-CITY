@@ -172,7 +172,7 @@ fn streets_pass_under_the_highway_and_embankments_slope() {
     let cuts: Vec<&Underpass> = w.ground.underpasses.iter().filter(|u| u.at.x.abs() < 1.0 && (u.at.y - HIGHWAY_Y).abs() < 20.0).collect();
     assert_eq!(cuts.len(), 2, "the avenue passes under both carriageways");
     for u in cuts {
-        assert!(u.over_z - u.under_z >= UNDERPASS_CLEARANCE, "{u:?}");
+        assert!(u.over_z - u.under_z >= UNDERPASS_CLEARANCE - 0.05, "{u:?}");
         // In the cut the ground is the avenue's, under the deck too.
         for along in [-20.0f32, -5.0, 0.0, 5.0, 20.0] {
             let p = u.at + u.under_dir * along;

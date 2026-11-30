@@ -61,7 +61,8 @@ fn rail_crossing_refusal(mine: RoadKind, theirs: RoadKind, highway: bool, mine_l
     if crate::roads::grade_separated(highway, mine_level, their_highway, their_level) || gap.abs() < 1.0 {
         return None;
     }
-    let need = crate::roads::GRADE_SEPARATION - gap.abs();
+    // [sc-street] Enough to clear it, not just to stop meeting it.
+    let need = UNDERPASS_CLEARANCE - gap.abs();
     let (what, other) = if mine == RoadKind::Rail { ("the track", "the road") } else { ("the road", "the railway") };
     let (way, verb) = if gap < 0.0 { ("below", "lower") } else { ("above", "raise") };
     Some(format!(

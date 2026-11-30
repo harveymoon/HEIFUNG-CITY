@@ -294,14 +294,17 @@ pub(super) fn bus(b: &mut B, fx: f32, rx: f32, hw: f32, axles: &[f32], r: f32, f
         }
     }
     for &d in &doors {
-        // A pair of glass doors: dark frames, a lit edge, the step.
+        // A pair of glass doors: dark frames, a lit edge.
+        // [sc-cross] A low-floor bus's entrance floor is 320-360 mm over
+        // the road with no step (UNECE R107 Annex 8 practice for Class I,
+        // e.g. Citaro 320 mm, Lion's City 340 mm), so the doors open from
+        // 0.34 m: they used to start at 0.55 m over a step at 0.42 m.
         let z = hw + 0.024;
-        b.body.decal(Vec3::new(d, 1.55, z), Vec3::X, Vec3::Y, 1.3, 2.0, Vec3::Z, c4(RUBBER));
+        b.body.decal(Vec3::new(d, 1.445, z), Vec3::X, Vec3::Y, 1.3, 2.21, Vec3::Z, c4(RUBBER));
         for k in [-1.0f32, 1.0] {
-            b.body.decal(Vec3::new(d + k * 0.32, 1.6, z + 0.004), Vec3::X, Vec3::Y, 0.52, 1.75, Vec3::Z, c4(GLASS));
+            b.body.decal(Vec3::new(d + k * 0.32, 1.47, z + 0.004), Vec3::X, Vec3::Y, 0.52, 1.99, Vec3::Z, c4(GLASS));
         }
         b.lights.decal(Vec3::new(d, 2.6, z + 0.006), Vec3::X, Vec3::Y, 1.25, 0.04, Vec3::Z, c4([0.4, 1.4, 0.6]));
-        b.body.boxed(Vec3::new(d, 0.42, hw - 0.1), Vec3::new(1.2, 0.06, 0.3), 0.0, c4(STEEL));
     }
     // Arches over the wheels on the skirt.
     for &x in axles {

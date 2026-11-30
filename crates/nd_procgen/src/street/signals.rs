@@ -27,8 +27,21 @@ pub struct PedSignalPost {
     pub heading: f32,
 }
 
-/// Height of a pedestrian signal head.
+/// Height of a pedestrian signal head. [sc-street] Its foot at 2.24 m: the
+/// MUTCD (2009, 4E.08) puts the bottom of a pedestrian head 7-10 ft
+/// (2.1-3.0 m) over the pavement.
 pub(super) const PED_HEAD_Y: f32 = 2.55;
+
+/// [sc-street] Centre of an overhead traffic signal head over the road
+/// (a 3-section head is 1.1 m tall): its bottom 5.2 m up, its top 6.3 m.
+/// The MUTCD (2009, 4D.15) puts the bottom of an overhead head's housing at
+/// least 15 ft (4.6 m) over the road and its top at most 25.6 ft (7.8 m);
+/// it hung at 4.2 m, under the lowest legal height and a lorry's roof
+/// (4.0-4.3 m).
+pub const SIGNAL_HEAD_Y: f32 = 5.75;
+/// [sc-street] Mast-arm pole height to the arm's top (18-26 ft poles,
+/// 5.5-7.9 m, carry the arm high enough for the heads under it).
+pub(super) const SIGNAL_POLE_H: f32 = 6.8;
 
 pub(super) struct SignalGroup {
     /// The junction the approach feeds.
@@ -167,7 +180,7 @@ pub fn signal_posts(roads: &RoadNetwork, net: &LaneNetwork) -> Vec<SignalPost> {
                 _ => 0.0,
             };
             let (p, d) = lane.point_at((lane.length - 0.6 - back).max(0.0));
-            SignalPost { lane: lid, lamp: Vec3::new(p.x - d.x * 0.24, 4.95, p.y - d.y * 0.24), heading: d.y.atan2(d.x) }
+            SignalPost { lane: lid, lamp: Vec3::new(p.x - d.x * 0.24, SIGNAL_HEAD_Y + 0.2, p.y - d.y * 0.24), heading: d.y.atan2(d.x) }
         })
         .collect()
 }
