@@ -282,6 +282,25 @@ pub const FIGURE_CROWN_M: f32 = 1.76;
 /// [sc-people] Crown height of the child figure (the same body, a head
 /// 1.28 times the size) at scale 1.
 pub const CHILD_FIGURE_CROWN_M: f32 = 1.8272;
+/// [sc-people] Below this age a citizen is drawn with the child figure
+/// (the bigger head, [`CHILD_FIGURE_CROWN_M`]); from it on, the adult one.
+/// The one rule for both the mesh (`nd_procgen::people::person_key`) and
+/// the scale ([`Appearance::stature`]).
+pub const CHILD_FIGURE_AGE: u8 = 12;
+
+/// [sc-people] Drawn with the child figure at this age.
+pub fn child_figure(age: u8) -> bool {
+    age < CHILD_FIGURE_AGE
+}
+
+/// [sc-people] Crown height at scale 1 of the figure drawn at this age.
+pub fn figure_crown_m(age: u8) -> f32 {
+    if child_figure(age) {
+        CHILD_FIGURE_CROWN_M
+    } else {
+        FIGURE_CROWN_M
+    }
+}
 /// [sc-people] Height at each age in years (shown at the middle of the
 /// year: age 0 is six months old) as a share of grown-up height: the
 /// sex-averaged medians of the WHO Child Growth Standards (length/height
@@ -468,12 +487,12 @@ impl Appearance {
     }
 
     /// Scale of the figure meshes at this age: [`Appearance::height_m`]
-    /// over the crown height the figure is modelled at (the adult figure
-    /// [`FIGURE_CROWN_M`], the child's with its bigger head
-    /// [`CHILD_FIGURE_CROWN_M`]). About 0.94 for an average adult.
+    /// over the crown height of the figure drawn at this age
+    /// ([`figure_crown_m`]: the child's with its bigger head under
+    /// [`CHILD_FIGURE_AGE`], the adult figure from it). About 0.94 for an
+    /// average adult.
     pub fn stature(&self, age: u8) -> f32 {
-        let crown = if age < ADULT_AGE { CHILD_FIGURE_CROWN_M } else { FIGURE_CROWN_M };
-        self.height_m(age) / crown
+        self.height_m(age) / figure_crown_m(age)
     }
 
     pub fn shown_hair(&self, age: u8) -> ShownHair {

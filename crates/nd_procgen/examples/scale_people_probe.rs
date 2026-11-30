@@ -28,7 +28,7 @@ fn band_width(m: &MeshData, y0: f32, y1: f32) -> f32 {
 }
 
 fn key(build: u8, child: bool, ride: bool, sit: u8, style: u8) -> PersonKey {
-    PersonKey { style, outfit: 0, build, child, skin: 3, hair: 0, fav: [0, 9], wear: 1, ride, tourist: false, sit }
+    PersonKey { style, outfit: 0, build, child, skin: 3, hair: 0, fav: [0, 9], wear: 1, ride, tourist: false, sit, bike: 0 }
 }
 
 fn main() {
@@ -59,11 +59,11 @@ fn main() {
     let child_top = bbox(&person_mesh(&key(1, true, false, 0, 4))).1[1];
     println!("\n== shown standing height by age (m), over 4000 seeds ==");
     println!("{:>4} {:>6} {:>6} {:>6} {:>6} {:>6}", "age", "min", "p5", "mean", "p95", "max");
-    for age in [0u8, 1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 17, 18, 25, 40, 60, 70, 75, 80, 90] {
+    for age in [0u8, 1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 14, 15, 16, 17, 18, 25, 40, 60, 70, 75, 80, 90] {
         let mut v: Vec<f32> = (0..4000u64)
             .map(|s| {
                 let a = Appearance::of_seed(s.wrapping_mul(0x9E37_79B9_7F4A_7C15), age, Tier::Mid);
-                let top = if age < nd_sim::citizens::ADULT_AGE { child_top } else { base_top };
+                let top = if nd_sim::looks::child_figure(age) { child_top } else { base_top };
                 top * a.stature(age)
             })
             .collect();

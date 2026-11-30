@@ -51,15 +51,27 @@ pub const PACE: (f32, f32) = (0.86, 1.14);
 /// standard `WALK_MPS` 1.4 m/s is a grown-up's: Bohannon and Williams
 /// Andrews, "Normal walking speed: a descriptive meta-analysis",
 /// Physiotherapy 2011;97:182-189, both sexes 20-59 about 1.38 m/s; 60s
-/// 1.29 (0.93), 70s 1.20 (0.87), 80-99 0.96 (0.69). Children: about
-/// 1.1-1.2 m/s at 5-6, a grown-up's pace by about 10 (Lythgo, Wilson and
-/// Galea, Gait & Posture 2009;30:502-506); a toddler's steps about 0.6-0.8
-/// m/s. Everyone walked at the grown-up's pace before, an 85-year-old as
-/// fast as a commuter.
+/// 1.29 (0.93), 70s 1.20 (0.87), 80-99 0.96 (0.69)).
+/// - Under 2: at the carer's pace (1.0). Half of children walk alone only
+///   by about 12 months and all by 18 (WHO Multicentre Growth Reference
+///   Study, "WHO Motor Development Study: windows of achievement",
+///   Acta Paediatrica 2006 Suppl 450:86-95: walking alone 8.2-17.6
+///   months), and out in town under-2s are carried or pushed, so they
+///   move as fast as whoever carries them, not on their own short steps.
+/// - 2-5: 0.8 (1.12 m/s): preschoolers' own free pace is 0.9-1.3 m/s
+///   (Dusing and Thorpe, Gait & Posture 2007;25:135-139, GAITRite, ages
+///   1-10: 0.82-1.34 m/s by age group; Spanish preschool reference values,
+///   Children 2022;9:1150: 1.20-1.28 m/s at 3-5) and the carer walking
+///   with them keeps to it.
+/// - 6-9: 0.9 (1.26 m/s); a grown-up's pace by about 10 (Lythgo, Wilson
+///   and Galea, Gait & Posture 2009;30:502-506: about 1.1-1.2 m/s at 5-6,
+///   a grown-up's by about 10).
+/// Everyone walked at the grown-up's pace before, an 85-year-old as fast
+/// as a commuter.
 pub fn age_pace(age: u8) -> f32 {
     match age {
-        0..=2 => 0.55,
-        3..=5 => 0.8,
+        0..=1 => 1.0,
+        2..=5 => 0.8,
         6..=9 => 0.9,
         10..=59 => 1.0,
         60..=69 => 0.93,
