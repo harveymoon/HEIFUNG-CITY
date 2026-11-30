@@ -52,7 +52,7 @@ struct Rig {
 }
 
 /// Where the outriggers sit along the truck, and how far each slides out.
-const OUTRIGGER_X: [f32; 2] = [1.0, -2.5];
+const OUTRIGGER_X: [f32; 2] = [1.0, -4.3];
 const OUTRIGGER_SIDES: [f32; 4] = [1.0, -1.0, 1.0, -1.0];
 const OUTRIGGER_REACH: f32 = 1.3;
 /// The roof the turntable sits on.
@@ -95,8 +95,10 @@ pub(super) fn police_mesh() -> MeshData {
     let black = [0.03, 0.03, 0.035, 1.0];
     let glass = [0.12, 0.14, 0.18, 1.0];
     let mut m = MeshData::default();
-    // Black hood, boot and sills.
-    m.boxed(Vec3::new(0.0, 0.72, 0.0), Vec3::new(4.4, 0.74, 1.9), 0.0, black);
+    // Black hood, boot and sills. [sc-vehicles] 4.8 m long: police
+    // saloons run 4.7-5.1 m (Skoda Octavia 4.69, BMW 5 Series 4.94, Dodge
+    // Charger 5.04); it was 4.4 m.
+    m.boxed(Vec3::new(0.0, 0.72, 0.0), Vec3::new(4.8, 0.74, 1.9), 0.0, black);
     // White front and rear doors, proud of the body.
     m.boxed(Vec3::new(-0.05, 0.82, 0.0), Vec3::new(2.0, 0.58, 1.93), 0.0, white);
     // The cabin's glass and a white roof.
@@ -107,11 +109,11 @@ pub(super) fn police_mesh() -> MeshData {
     m.boxed(Vec3::new(-0.3, 1.78, -0.42), Vec3::new(0.46, 0.14, 0.6), 0.0, [0.45, 0.04, 0.04, 1.0]);
     m.boxed(Vec3::new(-0.3, 1.78, 0.42), Vec3::new(0.46, 0.14, 0.6), 0.0, [0.04, 0.1, 0.5, 1.0]);
     // A push bar on the nose and a gold shield on each front door.
-    m.boxed(Vec3::new(2.27, 0.62, 0.0), Vec3::new(0.12, 0.42, 1.5), 0.0, black);
+    m.boxed(Vec3::new(2.47, 0.62, 0.0), Vec3::new(0.12, 0.42, 1.5), 0.0, black);
     for z in [-0.975f32, 0.975] {
         m.boxed(Vec3::new(0.45, 0.9, z), Vec3::new(0.32, 0.32, 0.02), 0.0, [0.9, 0.7, 0.2, 1.0]);
     }
-    wheels(&mut m, &[-1.4, 1.4], 0.88, 0.34);
+    wheels(&mut m, &[-1.45, 1.45], 0.88, 0.34);
     m
 }
 
@@ -119,22 +121,26 @@ fn make_assets(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMateria
     let white = [1.0, 1.0, 1.0, 1.0];
     let dark = [0.12, 0.14, 0.17, 1.0];
     // Fire engine: a long cab-over truck with a ladder on the roof.
+    // [sc-vehicles] 10 m long, 2.5 m wide, as a turntable-ladder appliance
+    // on a 15-16 t chassis (Magirus M32L-AS, Rosenbauer L32A-XS: about
+    // 10 m by 2.5 m by 3.3 m); it was 7.5 m.
     let engine = {
         let mut m = MeshData::default();
-        m.boxed(Vec3::new(-0.6, 1.6, 0.0), Vec3::new(6.0, 2.4, 2.4), 0.0, white);
+        m.boxed(Vec3::new(-1.9, 1.6, 0.0), Vec3::new(8.4, 2.4, 2.4), 0.0, white);
         m.boxed(Vec3::new(3.1, 1.5, 0.0), Vec3::new(1.6, 2.2, 2.35), 0.0, white);
         m.boxed(Vec3::new(3.7, 2.0, 0.0), Vec3::new(0.3, 0.9, 2.1), 0.0, dark);
         // (The ladder is a rig of its own, `Rig`; a low roof rack under it.)
-        m.boxed(Vec3::new(0.2, 2.86, 0.0), Vec3::new(4.6, 0.12, 1.3), 0.0, [0.3, 0.3, 0.32, 1.0]);
+        m.boxed(Vec3::new(-0.9, 2.86, 0.0), Vec3::new(6.8, 0.12, 1.3), 0.0, [0.3, 0.3, 0.32, 1.0]);
         // Lockers along the sides and the pump panel's chrome.
         for z in [-1.21f32, 1.21] {
             m.boxed(Vec3::new(-0.4, 1.1, z), Vec3::new(1.2, 0.9, 0.04), 0.0, [0.8, 0.82, 0.85, 1.0]);
-            for x in [-2.6f32, 1.4] {
+            for x in [-4.6f32, -2.6, 1.4] {
                 m.boxed(Vec3::new(x, 1.9, z), Vec3::new(1.4, 1.2, 0.03), 0.0, [0.85, 0.85, 0.87, 1.0]);
             }
         }
-        m.boxed(Vec3::new(-0.6, 1.0, 0.0), Vec3::new(6.05, 0.15, 2.45), 0.0, [1.4, 1.2, 0.6, 1.0]);
-        wheels(&mut m, &[-2.4, -1.2, 2.6], 1.05, 0.5);
+        m.boxed(Vec3::new(-1.9, 1.0, 0.0), Vec3::new(8.45, 0.15, 2.45), 0.0, [1.4, 1.2, 0.6, 1.0]);
+        // A 4x2 chassis, 5 m wheelbase.
+        wheels(&mut m, &[-2.4, 2.6], 1.05, 0.5);
         meshes.add(super::shared_mesh(&m, true))
     };
     // [police-look] Police car: a black-and-white, a black sedan with white
@@ -142,14 +148,16 @@ fn make_assets(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMateria
     // (dark lenses; the flashing halves light over it, `bars`), so it reads
     // as the police with the lights off too.
     let police = police_body(meshes);
-    // Ambulance: a box van with a red stripe.
+    // Ambulance: a box van with a red stripe. [sc-vehicles] A box body on
+    // a van chassis (a Sprinter or E-450 "Type III"): 6.7 m long, the box
+    // 2.85 m high, 4.3 m wheelbase; it was 5.3 m long and 2.6 m high.
     let ambulance = {
         let mut m = MeshData::default();
-        m.boxed(Vec3::new(-0.5, 1.45, 0.0), Vec3::new(4.0, 2.3, 2.2), 0.0, white);
+        m.boxed(Vec3::new(-1.2, 1.6, 0.0), Vec3::new(5.4, 2.5, 2.2), 0.0, white);
         m.boxed(Vec3::new(2.1, 1.1, 0.0), Vec3::new(1.4, 1.6, 2.1), 0.0, white);
         m.boxed(Vec3::new(2.7, 1.5, 0.0), Vec3::new(0.25, 0.7, 1.9), 0.0, dark);
-        m.boxed(Vec3::new(-0.5, 1.3, 0.0), Vec3::new(4.05, 0.3, 2.25), 0.0, [0.9, 0.1, 0.1, 1.0]);
-        wheels(&mut m, &[-1.7, 1.9], 1.0, 0.4);
+        m.boxed(Vec3::new(-1.2, 1.3, 0.0), Vec3::new(5.45, 0.3, 2.25), 0.0, [0.9, 0.1, 0.1, 1.0]);
+        wheels(&mut m, &[-2.4, 1.9], 1.0, 0.4);
         meshes.add(super::shared_mesh(&m, true))
     };
     let bar = |meshes: &mut Assets<Mesh>, x: f32, y: f32, side: f32| {
@@ -370,7 +378,7 @@ pub(super) fn sync_emergency(
         // one. Lifted when selected, like a selected car.
         let car = u.car.and_then(|c| w.traffic.cars.get(c));
         let (pos, heading) = match car {
-            Some(car) => car.pose_at(f),
+            Some(car) => car.body_pose_at(f),
             None => (u.pos, u.heading),
         };
         let (ground, tunnel) = match car {
@@ -586,7 +594,7 @@ pub(super) fn amber_beacons(sim: Res<Sim>, time: Res<Time>, tools: Res<crate::to
         if w.car_in_tunnel(car) != under || ((t * 3.0 + phase_of(id)) as i64) % 2 != 0 {
             continue;
         }
-        let (pos, heading) = car.pose_at(f);
+        let (pos, heading) = car.body_pose_at(f);
         let p = pos + SVec2::new(heading.cos(), heading.sin()) * 0.5;
         let y = w.car_height_at(car, pos) + 1.95;
         gizmos.sphere(Isometry3d::from_translation(Vec3::new(p.x, y, p.y)), 0.22, Color::linear_rgb(6.0, 2.6, 0.15));

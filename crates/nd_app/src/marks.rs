@@ -69,7 +69,7 @@ fn draw_marks(mut gizmos: Gizmos, sim: Res<Sim>, tools: Res<ToolState>, time: Re
             _ => None,
         };
         if let Some(car) = car {
-            let (p, h) = car.pose_at(f);
+            let (p, h) = car.body_pose_at(f);
             let y = w.car_height_at(car, p);
             vehicle_box(&mut gizmos, p, h, car.length() + 1.0, 3.0, y + 0.2, gold);
             diamond(&mut gizmos, Vec3::new(p.x, y + 4.2, p.y), 0.9, gold);

@@ -598,7 +598,10 @@ pub fn depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 }
             }
         }
-        gantry_crane(g, c, (yard_lo.x + yard_hi.x) * 0.5, yard_lo.y - 1.0, yard_hi.y + 1.0, 11.0);
+        // [sc-buildings] 14 m: one over three needs 12.2 m under the
+        // spreader (four high-cube boxes and clearance; RTG / RMG data
+        // sheets); at 11 m a box could not pass over a three-high stack.
+        gantry_crane(g, c, (yard_lo.x + yard_hi.x) * 0.5, yard_lo.y - 1.0, yard_hi.y + 1.0, 14.0);
     }
     // Perimeter, gate, lights.
     fence_lot(g, c, &yard, 2.6, true);
@@ -1017,7 +1020,11 @@ pub fn container_yard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let at = |a: f32, x: f32| if across_v { Vec2::new(cross + x, a) } else { Vec2::new(a, cross + x) };
         let posts = [at(a0, -1.8), at(a0, 1.8), at(a1, -1.8), at(a1, 1.8)];
         if a1 - a0 > 12.0 && c.all_inside(&posts) {
-            yard_gantry(g, c, a0, a1, cross, 14.0, across_v);
+            // [sc-buildings] Girders at 17.5 m: a rail-mounted gantry
+            // stacking one over four lifts its spreader 15.2-18 m (makers'
+            // RMG data sheets; five high-cube boxes and clearance); at 14 m
+            // a box would barely clear a four-high stack.
+            yard_gantry(g, c, a0, a1, cross, 17.5, across_v);
         }
     }
     // Gatehouse and lights.

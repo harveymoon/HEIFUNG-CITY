@@ -34,8 +34,10 @@ pub fn walled_city(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let (lo, hi) = bounds(poly);
     let (base, nu, nv) = match form {
         Form::Low => ((c.floors as i32).clamp(3, 5), ((hi.x - lo.x) / 5.5).clamp(2.0, 5.0) as usize, 1 + ((hi.y - lo.y) > 18.0) as usize),
-        Form::Mid => ((c.floors as i32 + 3).clamp(7, 12), ((hi.x - lo.x) / 7.0).clamp(2.0, 4.0) as usize, ((hi.y - lo.y) / 9.0).clamp(1.0, 3.0) as usize),
-        Form::High => ((c.floors as i32 + 4).clamp(11, 16), ((hi.x - lo.x) / 7.0).clamp(2.0, 4.0) as usize, ((hi.y - lo.y) / 9.0).clamp(1.0, 3.0) as usize),
+        // [sc-buildings] Blocks of mismatched height round the building's
+        // own floors (they stood 3 to 4 floors over it).
+        Form::Mid => ((c.floors as i32).clamp(5, 12), ((hi.x - lo.x) / 7.0).clamp(2.0, 4.0) as usize, ((hi.y - lo.y) / 9.0).clamp(1.0, 3.0) as usize),
+        Form::High => ((c.floors as i32).clamp(10, 16), ((hi.x - lo.x) / 7.0).clamp(2.0, 4.0) as usize, ((hi.y - lo.y) / 9.0).clamp(1.0, 3.0) as usize),
     };
     let cells = split_cells(rng, poly, nu, nv);
     let cages = if c.tier == Tier::Low { 0.07 } else { 0.03 };
@@ -114,11 +116,15 @@ pub fn capsule_hotel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let pal = c.palette;
     let poly = &c.poly;
     let form = Form::of(c.floors);
-    let pod = 2.5; // capsule height and width
+    // Capsule height and width: the Nakagin Capsule Tower's capsules are
+    // 2.5 x 4.0 x 2.5 m (Kurokawa, 1972), one a floor.
+    let pod = 2.5;
+    // [sc-buildings] A capsule a floor, as many as the building has (it
+    // drew 1 to 4 more).
     let floors = match form {
-        Form::Low => (c.floors as i32 + 1).clamp(3, 5),
-        Form::Mid => (c.floors as i32 + 3).clamp(7, 12),
-        Form::High => (c.floors as i32 + 4).clamp(12, 18),
+        Form::Low => (c.floors as i32).clamp(3, 4),
+        Form::Mid => c.floors as i32,
+        Form::High => (c.floors as i32).clamp(10, 18),
     };
     // One concrete core (two on a long lot) the pods plug into.
     let (lo, hi) = bounds(poly);
@@ -195,7 +201,8 @@ pub fn hillside_steps(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let per = match form {
         Form::Low => 1,
         Form::Mid => 2,
-        Form::High => ((c.floors as usize + 3) / tiers).max(2),
+        // [sc-buildings] The building's floors over the tiers (it added 3).
+        Form::High => (c.floors as usize / tiers).max(2),
     };
     let wall = mul(pick(rng, &pal.plaster), 1.15 - 0.3 * c.wear);
     let depth = (hi.y - lo.y) / tiers as f32;
@@ -375,8 +382,9 @@ pub fn neon_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let body = if body.is_empty() { c.poly.clone() } else { body };
     let floors = match form {
         Form::Low => (c.floors as i32).clamp(3, 4),
-        Form::Mid => (c.floors as i32 + 2).max(6),
-        Form::High => (c.floors as i32 + 3).clamp(10, 24),
+        // [sc-buildings] The building's floors (it drew 2 to 3 more).
+        Form::Mid => c.floors as i32,
+        Form::High => (c.floors as i32).clamp(10, 24),
     };
     let h = floors as f32 * fh;
     let dark = mul(pick(rng, &pal.panel), 0.45);

@@ -292,7 +292,7 @@ fn key_hash<K: slotmap::Key>(tag: u64, k: K) -> u64 {
 fn movers(w: &World, f: f32) -> Vec<(u64, Mover, Vec3)> {
     let mut out = Vec::new();
     for (id, car) in w.traffic.cars.iter() {
-        let (p, _) = car.pose_at(f);
+        let (p, _) = car.body_pose_at(f);
         let kind = if car.siren { Mover::Siren } else if car.bus.is_some() { Mover::Bus } else if car.cargo.is_some() { Mover::Lorry } else { Mover::Car };
         out.push((key_hash(1, id), kind, Vec3::new(p.x, w.car_height_at(car, p) + 0.8, p.y)));
     }
