@@ -161,6 +161,8 @@ impl World {
         // [people] Saves from before households: one per citizen. Detected
         // per citizen (no household), so no version bump is needed.
         crate::prof!("al_migrate_households", self.migrate_households());
+        // [r23-life] Saves from before birth days: one from each age.
+        self.fill_birth_days();
         // [r19-staff] Saves from before job titles: every worker's role.
         crate::prof!("al_staff_roles", self.staff_roles());
         // [stories] Districts from before stories take the story their

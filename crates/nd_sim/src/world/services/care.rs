@@ -269,6 +269,8 @@ impl World {
     /// Close an incident. The unit on scene, if any, heads home.
     pub(in crate::world) fn resolve(&mut self, id: u32, outcome: Outcome) {
         let tick = self.clock.tick;
+        // [r23-life] An illness can kill, untreated or reached late.
+        let outcome = self.medical_fate(id, outcome);
         let Some(inc) = self.services.incident_mut(id) else { return };
         if !inc.active() {
             return;

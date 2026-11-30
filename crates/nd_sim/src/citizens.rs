@@ -593,6 +593,11 @@ pub struct Citizen {
     /// unemployed, and on saves from before roles until the load assigns it.
     #[serde(default)]
     pub role: Option<crate::roles::Role>,
+    /// [r23-life] The game day they were born on (before day 0 for most:
+    /// `crate::life::born_day_for`); `age` follows it each midnight. `None`
+    /// on old saves and for newcomers until the next load or midnight.
+    #[serde(default)]
+    pub born_day: Option<i32>,
 }
 
 /// [driving] Drunk enough that driving is a bad idea.
@@ -717,6 +722,7 @@ impl Citizen {
             commute: Default::default(),
             look: None,
             role: None,
+            born_day: None,
         }
     }
 
@@ -887,6 +893,7 @@ mod tests {
             commute: Default::default(),
             look: None,
             role: None,
+            born_day: None,
         }
     }
 

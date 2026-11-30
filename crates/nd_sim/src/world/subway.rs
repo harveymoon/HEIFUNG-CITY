@@ -499,6 +499,7 @@ mod tests {
             commute: Default::default(),
             look: None,
             role: None,
+            born_day: None,
             to_car: None,
             drunk: Default::default(),
             owns_car: false,

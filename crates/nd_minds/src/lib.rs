@@ -615,6 +615,7 @@ mod tests {
             commute: Default::default(),
             look: None,
             role: None,
+            born_day: None,
         }
     }
 

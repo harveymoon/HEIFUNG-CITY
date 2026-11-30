@@ -66,6 +66,8 @@ pub mod junctions;
 pub mod land_value;
 // [r4-leisure-places] places to eat and go out
 pub mod leisure;
+/// [r23-life] The life cycle: the game year, the rates, the tallies.
+pub mod life;
 pub mod landscape;
 pub mod level_crossing;
 /// [looks] What citizens look like.

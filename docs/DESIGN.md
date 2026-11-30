@@ -728,6 +728,30 @@ Citizens are rendered from their simulated positions every frame.
 - **Citizens**: immigrate when homes are free, take jobs when available, and move
   along roads between home, work, shops and nightlife. Each has a personality seed,
   a memory stream and a current thought.
+- **Life cycle** [r23-life] (`nd_sim::life`, `world/life.rs`): a game year is
+  `DAYS_PER_YEAR` = 4 game days (one a season; a game day is about 96 real minutes at 1x),
+  so a newborn is a worker after 72 days, a 12-year-old after 24, and a city played to day 80
+  has lived 20 years. Each citizen has a saved `born_day` (old saves and newcomers get one from
+  their age, the birthday spread over the year by the seed); at midnight (`daily_life`, before
+  the households' day) ages follow the calendar: at 18 a child is a grown-up on gig money who
+  looks for work through the job search (18-24s may enrol at the university), at 67 a worker
+  leaves the job for the pension. Real rates by age, per year, divided by the game year:
+  deaths from a rich country's life table; births from age-specific fertility (about 1.6 per
+  woman over a life) of the younger partner of a couple (two adults 18-55 within 15 years), a
+  lone adult a sixth of it, damped once two or three children are at home, none past 6
+  members; grown children 18-34 with a job living with a parent move out into the cheapest
+  home they can afford near work (the immigrants' `choose_home_near`, up to 40 a night, with a
+  send-off of 10% of the family purse); singles 20-45 pair up (6% a year, within 8 years of
+  age, up to 20 couples a night) and the one with the thinner purse moves in with the other,
+  freeing a home. Illness can kill: a medical call nobody answers ends `Outcome::Died` with
+  chance `0.05 + 3 x` the yearly mortality (5% at 30, 11% at 70, 40% at 85), help more than half
+  an hour after the call with a smaller one rising over the next hour. A death frees home and
+  job, the pocket money goes to the household, the family mourns (mood), and children left
+  with no grown-up go to family out of town. Owners, founders and billionaires (and their
+  households) are exempt: succession of property is not modelled. Every roll is a hash of the
+  person or household and the day, never the world's dice. Tallies in `Society::life`
+  (`status.life`), `World::age_pyramid`; probe `examples/life_probe.rs` (`ND_LIFE=0` for the
+  before). `WorldConfig::life` off restores the old ageless city.
 - **Looks** (`nd_sim::looks`): each citizen has a saved `Appearance`: skin tone,
   natural hair colour and texture (the `Genes`), hair style (short, long, bun, buzz,
   bald, afro; neon-dyed mohawks for young hedonists), greying age, height, build, two
