@@ -1000,10 +1000,10 @@ fn carry(b: &mut B, k: &PersonKey, l: &Look, p: &Pose, x: &NearExtras, r: &Rigs)
 /// Segments round a near bike wheel.
 const NEAR_WHEEL_SIDES: usize = 16;
 
-fn wheel(b: &mut B, c: Vec3, rubber: [f32; 3], rim: [f32; 3]) {
+fn wheel(b: &mut B, c: Vec3, f: f32, rubber: [f32; 3], rim: [f32; 3]) {
     let none = rig_aux(limb::RIGID, Vec2::ZERO, Vec2::ZERO);
     let v0 = b.mark();
-    let (outer, mid, inner, hw) = (0.34, 0.305, 0.285, 0.022);
+    let (outer, mid, inner, hw) = (0.34 * f, 0.305 * f, 0.285 * f, 0.022);
     let at = |i: usize, r: f32, z: f32| {
         let t = i as f32 / NEAR_WHEEL_SIDES as f32 * std::f32::consts::TAU;
         Vec3::new(c.x + t.cos() * r, c.y + t.sin() * r, c.z + z)
@@ -1036,11 +1036,15 @@ fn bike(b: &mut B, k: &PersonKey, l: &Look, seed_bits: u32) {
     let dark = [0.03, 0.03, 0.035];
     let steel = [0.42, 0.43, 0.46];
     let frame_c = l.accent;
-    for x in [-0.53f32, 0.53] {
-        wheel(b, Vec3::new(x, 0.34, 0.0), dark, steel);
+    // [sc-people] Wheels and wheelbase at the bike's own scale (real
+    // whatever the rider's stature: `people::bike_scale`); the saddle,
+    // bars and cranks where the rider reaches them.
+    let f = crate::people::bike_scale(k);
+    for x in [-0.53f32 * f, 0.53 * f] {
+        wheel(b, Vec3::new(x, 0.34 * f, 0.0), f, dark, steel);
     }
-    let rear = Vec3::new(-0.53, 0.34, 0.0);
-    let front = Vec3::new(0.53, 0.34, 0.0);
+    let rear = Vec3::new(-0.53 * f, 0.34 * f, 0.0);
+    let front = Vec3::new(0.53 * f, 0.34 * f, 0.0);
     let bb = Vec3::new(RIDE_BB.x, RIDE_BB.y, 0.0);
     let seat = Vec3::new(-0.16, 0.86, 0.0);
     let head_top = Vec3::new(0.38, 0.96, 0.0);
@@ -1123,7 +1127,7 @@ mod tests {
             for outfit in 0..Outfit::ALL.len() as u8 {
                 for build in 0..3u8 {
                     for (child, ride, tourist, sit) in [(false, false, false, 0), (true, false, false, 0), (false, true, false, 0), (false, false, true, 0), (false, false, false, SIT_BENCH), (false, false, false, SIT_GROUND), (true, true, false, 0)] {
-                        let base = PersonKey { style, outfit, build, child, skin: (style + outfit * 3) % SKIN_STEPS, hair: if style % 2 == 0 { 2 } else { 8 + style }, fav: [outfit * 3 % 22, (style * 5 + 1) % 22], wear: build, ride, tourist, sit };
+                        let base = PersonKey { style, outfit, build, child, skin: (style + outfit * 3) % SKIN_STEPS, hair: if style % 2 == 0 { 2 } else { 8 + style }, fav: [outfit * 3 % 22, (style * 5 + 1) % 22], wear: build, ride, tourist, sit, bike: 0 };
                         for (i, carry) in [Carry::None, Carry::ShoulderBag, Carry::Backpack, Carry::Tote, Carry::Briefcase, Carry::Phone].into_iter().enumerate() {
                             let umbrella = i % 2 == 1 && sit == 0 && !ride && carry != Carry::Phone;
                             let hood_up = !umbrella && i == 2 && sit == 0 && !ride;
@@ -1160,7 +1164,7 @@ mod tests {
             }
         }
         println!("most triangles: on foot {}, riding {}", most.0, most.1);
-        let plain = |ride: bool, outfit: u8| NearKey { base: PersonKey { style: 0, outfit, build: 1, child: false, skin: 3, hair: 2, fav: [3, 9], wear: 1, ride, tourist: false, sit: 0 }, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false } };
+        let plain = |ride: bool, outfit: u8| NearKey { base: PersonKey { style: 0, outfit, build: 1, child: false, skin: 3, hair: 2, fav: [3, 9], wear: 1, ride, tourist: false, sit: 0, bike: 0 }, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false } };
         for o in 0..6 {
             println!("outfit {o}: walking {} riding {}", near_person_mesh(&plain(false, o)).indices.len() / 3, near_person_mesh(&plain(true, o)).indices.len() / 3);
         }
@@ -1198,7 +1202,7 @@ mod tests {
     /// lifted high, the swing as long as a stride; stood still nothing moves.
     #[test]
     fn the_walk_keeps_the_feet_on_the_ground() {
-        let key = NearKey { base: PersonKey { style: 0, outfit: 0, build: 1, child: false, skin: 3, hair: 0, fav: [0, 9], wear: 1, ride: false, tourist: false, sit: 0 }, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false } };
+        let key = NearKey { base: PersonKey { style: 0, outfit: 0, build: 1, child: false, skin: 3, hair: 0, fav: [0, 9], wear: 1, ride: false, tourist: false, sit: 0, bike: 0 }, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false } };
         let m = near_person_mesh(&key);
         let still = walk_tag(0.3, 0.0);
         for (i, p) in m.positions.iter().enumerate() {
@@ -1238,7 +1242,7 @@ mod tests {
             }
         }
         // The shin's rig moves the mesh's ankle with the pedal.
-        let base = PersonKey { style: 0, outfit: 1, build: 1, child: false, skin: 3, hair: 0, fav: [0, 9], wear: 1, ride: true, tourist: false, sit: 0 };
+        let base = PersonKey { style: 0, outfit: 1, build: 1, child: false, skin: 3, hair: 0, fav: [0, 9], wear: 1, ride: true, tourist: false, sit: 0, bike: 0 };
         let key = NearKey { base, extras: NearExtras { carry: Carry::None, umbrella: false, hood_up: false, old: false } };
         let m = near_person_mesh(&key);
         let phase = 0.25;
@@ -1252,7 +1256,7 @@ mod tests {
 
     #[test]
     fn extras_come_from_the_seed_alone() {
-        let k = PersonKey { style: 0, outfit: 1, build: 1, child: false, skin: 3, hair: 0, fav: [0, 9], wear: 1, ride: false, tourist: false, sit: 0 };
+        let k = PersonKey { style: 0, outfit: 1, build: 1, child: false, skin: 3, hair: 0, fav: [0, 9], wear: 1, ride: false, tourist: false, sit: 0, bike: 0 };
         let mut umbrellas = 0;
         let mut carried = 0;
         for seed in 0..1000u64 {

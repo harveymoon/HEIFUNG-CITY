@@ -138,7 +138,10 @@ fn look_line(ui: &mut egui::Ui, c: &Citizen) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(30.0, 56.0), egui::Sense::hover());
         let p = ui.painter_at(rect);
-        let s = (a.stature(c.age) / 1.1).clamp(0.4, 1.0);
+        // [sc-people] By height in metres (stature is now the mesh scale,
+        // about 0.94 for an average grown-up): the average grown-up at
+        // 1/1.1 of the box as before, the tallest at the top.
+        let s = (a.height_m(c.age) / nd_sim::looks::ADULT_MEAN_M / 1.1).clamp(0.4, 1.0);
         let h = rect.height() * s / 1.1;
         let foot = rect.bottom();
         let cx = rect.center().x;

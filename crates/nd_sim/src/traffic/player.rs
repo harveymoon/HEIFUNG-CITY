@@ -127,10 +127,13 @@ impl Traffic {
                     let half = c * PLAYER_HALF_LEN + s * PLAYER_HALF_WID;
                     let along = acc + s_p;
                     // Some of it ahead of the car (wholly behind: the car
-                    // does not care). A car is drawn centred on where it
-                    // is along its lane, so its nose is half a length on.
+                    // does not care). [sc-cross] The car's `s` is its nose
+                    // (its body runs back from there, as it is drawn,
+                    // `Car::body_pose_at`), so the gap is from there to the
+                    // player's near end; it took half a length more off,
+                    // as if `s` were the car's middle.
                     if along + half > 0.0 {
-                        return Some(((along - half - car.length() * 0.5).max(0.1), (v * dir.dot(ld)).max(0.0)));
+                        return Some(((along - half).max(0.1), (v * dir.dot(ld)).max(0.0)));
                     }
                 }
             }

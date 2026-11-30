@@ -561,6 +561,23 @@ impl ShipKind {
         matches!(self, ShipKind::Ferry | ShipKind::CarFerry)
     }
 
+    /// [sc-cross] Air draft: how high it stands over the waterline (m), as
+    /// drawn (`nd_procgen` scale probe; the drawn sizes are checked against
+    /// real ones in `docs/scale/vehicles.md`). A 70 m coaster's wheelhouse
+    /// and mast 10.3 m, a 28 m passenger ferry 7.1 m, the 54 m car ferry
+    /// 14.2 m, a 16 m trawler's gantry 8.8 m, a motor yacht 7.6 m, a 30 ft
+    /// sailing yacht's mast 11.0 m (real: 12-14 m).
+    pub fn air_draft(self) -> f32 {
+        match self {
+            ShipKind::Freighter => 10.3,
+            ShipKind::Ferry => 7.1,
+            ShipKind::CarFerry => 14.2,
+            ShipKind::FishingBoat => 8.8,
+            ShipKind::Yacht => 7.6,
+            ShipKind::Sailboat => 11.0,
+        }
+    }
+
     /// [r4-flags-sim] A ferry or a freighter: the ships that queue for a
     /// berth and keep to the right on a route (not marina or fishing boats).
     pub fn is_big(self) -> bool {

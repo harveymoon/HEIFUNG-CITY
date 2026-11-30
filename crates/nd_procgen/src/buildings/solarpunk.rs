@@ -1425,7 +1425,10 @@ pub fn solar_villa(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let reed = leaf(c, 0.6);
         g.lod(Lod::Mid, |g| {
             for s in [-1.0f32, 1.0] {
-                f.bx(g, Foliage, pu + s * (pond_w * 0.5 + 0.35), 0.5, pond_v, Vec3::new(0.5, 0.8, 3.0), reed);
+                // [sc-nature] Common reed 1.8-3.7 m (USDA NRCS plant fact
+                // sheet, Phragmites australis; RHS 2.5-4 m): a 2.2 m bed
+                // (was 0.8 m).
+                f.bx(g, Foliage, pu + s * (pond_w * 0.5 + 0.35), 1.15, pond_v, Vec3::new(0.5, 2.2, 3.0), reed);
             }
         });
     }
@@ -1437,7 +1440,11 @@ pub fn solar_villa(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     for i in 0..trees {
         let p = Vec2::new(site.u1 - 2.0 - (i % 3) as f32 * 4.0, site.v1 - 2.5 - (i / 3) as f32 * 4.0);
         if room(c, p, 2.5) && p.y > house.v1 + 1.5 {
-            tree_kind(g, f.to_world(p.x, p.y), 0.0, TreeKind::Round, rng.random_range(2.2..3.4), 2.6, pal.bark, leaf(c, 1.0));
+            // [sc-nature] [tree-size] Orchard trees on semi-vigorous
+            // rootstock (MM106: 3.5-5.5 m tall and across; RHS apple
+            // rootstocks), 4 m apart in rows: 3.5-4.5 m, crown 3.2 m
+            // across. Were 2.2-3.4 m with 5.5 m crowns.
+            tree_kind(g, f.to_world(p.x, p.y), 0.0, TreeKind::Round, rng.random_range(3.5..4.5), 1.6, pal.bark, leaf(c, 1.0));
         }
     }
     let wt = Vec2::new(site.u0 + 2.2, site.v0 + 2.6);

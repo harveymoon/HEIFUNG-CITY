@@ -138,6 +138,11 @@ impl World {
     /// Rebuild derived state that is not serialised, and make a save from
     /// any earlier version safe to run.
     pub(super) fn after_load(&mut self) {
+        // [sc-street] A save from before the scale pass: its ways keep the
+        // clearance their crossings were built to (`legacy_ways`).
+        if self.legacy_ways.is_none() {
+            self.legacy_ways = Some(self.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { .. } | Gesture::Roundabout { .. })).map(|(id, _)| *id).collect());
+        }
         // Speeds follow the time scale, so a save from before a retune
         // walks at today's pace.
         self.config.derive_speeds();

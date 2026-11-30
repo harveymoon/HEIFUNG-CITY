@@ -281,6 +281,11 @@ pub fn geothermal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     sign_board(g, c, rng, &front, 0.0, 2.6, (front.len * 0.3).min(8.0), 0.8);
 }
 
+/// [sc-cross] A quay crane's narrowest rail gauge (m): a feeder / Panamax
+/// ship-to-shore crane runs on 15-19 m (Liebherr STS data sheet 2026); the
+/// port widens it up to 19 m to stand its legs clear of the stacks.
+pub const QUAY_CRANE_GAUGE: f32 = 15.25;
+
 /// Warehouse at the gate, container stacks, straddle carriers and a ship-to-
 /// shore crane on the quay at the back.
 pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
@@ -320,6 +325,8 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // the shed (they stand behind it), so the stacks hold at least 60.
     // [r19-port2] With the truck road: four rows of six between the lanes
     // (72 places, as before), clear of the quay lane.
+    // [sc-cross] Where stacks stand, so the quay crane's legs keep off them.
+    let mut stacks: Vec<Vec2> = Vec::new();
     for row in 0..if road.is_some() { 4 } else { 3 } {
         let v = if road.is_some() { lo.y + d * 0.41 + row as f32 * 5.0 } else { lo.y + d * (0.42 + row as f32 * 0.12) };
         let mut u = if road.is_some() { lo.x + 13.0 } else if c.real_boxes { lo.x + 8.0 } else { lo.x + w * 0.42 };
@@ -327,6 +334,7 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             if c.real_boxes {
                 // [K34] The port's real boxes, three high.
                 if poly_inside(c, &rect(u, v, 6.4, 1.4)) {
+                    stacks.push(Vec2::new(u, v));
                     for t in 0..3 {
                         box_slot(g, c, u, v, 0.0, 0.0, t, true);
                     }
@@ -335,6 +343,9 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 continue;
             }
             let tiers = rng.random_range(1..4);
+            if poly_inside(c, &rect(u, v, 6.4, 1.4)) {
+                stacks.push(Vec2::new(u, v));
+            }
             for t in 0..tiers {
                 let col = crate::palette::at(colors, rng.random_range(0..colors.len().max(1)));
                 if poly_inside(c, &rect(u, v, 6.4, 1.4)) {
@@ -345,14 +356,24 @@ pub fn shipping_port(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     // Ship-to-shore crane straddling the quay: legs, boom out over the water.
+    // [sc-cross] Its rails 15.25-19 m apart (a feeder / Panamax STS crane's
+    // gauge is 15-19 m, Liebherr STS data sheet; big ones run on 30.48 m):
+    // the seaward rail stays 3 m in from the quay edge, under the boom's
+    // hinge (`nd_sim::ports::CRANE_HINGE`), and the landside rail moves
+    // back. They were 12 m apart. The gauge is the narrowest in that range
+    // (in quarter metres) whose landside legs stand clear of the stacks.
     let cu = lo.x + w * 0.62;
-    let legs = [Vec2::new(cu - 8.0, hi.y - 3.0), Vec2::new(cu + 8.0, hi.y - 3.0), Vec2::new(cu - 8.0, hi.y - 15.0), Vec2::new(cu + 8.0, hi.y - 15.0)];
+    let sea_rail = hi.y - 3.0;
+    let leg_clear = |y: f32| stacks.iter().all(|s| [cu - 8.0, cu + 8.0].iter().all(|x| (s.x - x).abs() > 6.4 + 0.8 || (s.y - y).abs() > 1.4 + 0.8));
+    let gauge = (0..=15).map(|k| QUAY_CRANE_GAUGE + k as f32 * 0.25).find(|g| leg_clear(sea_rail - g)).unwrap_or(QUAY_CRANE_GAUGE);
+    let land_rail = sea_rail - gauge;
+    let legs = [Vec2::new(cu - 8.0, sea_rail), Vec2::new(cu + 8.0, sea_rail), Vec2::new(cu - 8.0, land_rail), Vec2::new(cu + 8.0, land_rail)];
     if c.all_inside(&legs) && poly_inside(c, &rect(cu, hi.y - 11.0, 9.5, 10.5)) {
         let crane = mul(pal.metal_paint(0), 1.0);
         for p in legs {
             f.bx(g, Metal, p.x, 14.0, p.y, Vec3::new(1.0, 28.0, 1.0), crane);
         }
-        f.bx(g, Metal, cu, 28.5, hi.y - 9.0, Vec3::new(18.0, 1.4, 14.0), crane);
+        f.bx(g, Metal, cu, 28.5, (sea_rail + land_rail) * 0.5, Vec3::new(18.0, 1.4, gauge + 2.0), crane);
         // The boom reaches back over the land only as far as the lot allows;
         // the seaward part is drawn with the pier.
         f.bx(g, Metal, cu, 31.0, hi.y - 12.0, Vec3::new(2.0, 1.2, 18.0), mul(crane, 0.9));
