@@ -12,7 +12,7 @@ use std::time::Instant;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let days: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
-    let mut w = World::from_ron(&std::fs::read_to_string(&args[1]).unwrap()).expect("load");
+    let mut w = World::from_save_bytes(&std::fs::read(&args[1]).unwrap()).expect("load");
     let mut m = RuleBasedMind::default();
     for d in 1..=days {
         let t0 = Instant::now();
