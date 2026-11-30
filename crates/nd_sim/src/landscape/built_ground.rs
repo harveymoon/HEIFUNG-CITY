@@ -15,8 +15,22 @@ pub const GROUND_FALLOFF: f32 = 22.0;
 /// that no side is steeper than this.
 pub const EMBANKMENT_SLOPE: f32 = 2.5;
 
-/// Least height of one way over another for an underpass: headroom and deck.
-pub const UNDERPASS_CLEARANCE: f32 = 4.5;
+/// [sc-street] Headroom under a road deck: 5.0 m, between the US 16 ft
+/// (4.9 m, AASHTO Green Book, freeways) and the UK's 5.03 m maintained
+/// headroom (DMRB CD 127); Germany builds 4.70 m (RAA). A box lorry is up
+/// to 4.0-4.3 m tall.
+pub const HEADROOM: f32 = 5.0;
+/// Least height of one way over another for an underpass: headroom and deck
+/// (the 1.4 m bridge deck `nd_procgen::terrain` draws, 5 cm under the road).
+/// [sc-street] It was 4.5 m, which left 3.05 m under the deck: the highway
+/// lifted over a street (and the tool's "needs" warning) gave a lorry no
+/// room. What the game lifts ways to and warns about.
+pub const UNDERPASS_CLEARANCE: f32 = HEADROOM + 1.45;
+/// [sc-street] The least height of one way over another that is still
+/// drawn as an underpass (deck and abutments): ways the player set at
+/// levels under the clearance keep their deck (the tool warns about them),
+/// as old saves had them.
+pub const UNDERPASS_MIN: f32 = 4.5;
 
 /// Margin of an underpass cut beyond the lower way's corridor: one cell of
 /// the drawn terrain (8 m), so its slope never reaches the pavement.
@@ -125,7 +139,7 @@ pub(super) fn find_underpasses(land: &Landscape, roads: &RoadNetwork, node_z: &[
         // crosses the highway in its valley on the deck.
         let (over, under) = if seg_z(c.upper.0, c.upper.1) >= seg_z(c.lower.0, c.lower.1) { (c.upper, c.lower) } else { (c.lower, c.upper) };
         let (over_z, under_z) = (seg_z(over.0, over.1), seg_z(under.0, under.1));
-        if over_z - under_z < UNDERPASS_CLEARANCE - 0.05 {
+        if over_z - under_z < UNDERPASS_MIN - 0.05 {
             continue;
         }
         let (os, us) = (roads.segment(over.0), roads.segment(under.0));

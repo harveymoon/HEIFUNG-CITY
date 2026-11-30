@@ -609,12 +609,13 @@ impl World {
                 if upper_fixed && clear < UNDERPASS_CLEARANCE - 0.01 {
                     let gap = clear.max(0.0);
                     return Some(format!(
-                        "it passes only {:.1} m {way} {name} at ({:.0}, {:.0}), which it cannot meet: {} it {:.1} m more there to clear it ({UNDERPASS_CLEARANCE:.1} m of headroom)",
+                        "it passes only {:.1} m {way} {name} at ({:.0}, {:.0}), which it cannot meet: {} it {:.1} m more there to clear it ({UNDERPASS_CLEARANCE:.1} m: the deck and {:.1} m of headroom)",
                         gap.abs(),
                         at.x,
                         at.y,
                         if raise { "raise" } else { "lower" },
                         UNDERPASS_CLEARANCE - gap.abs(),
+                        crate::landscape::HEADROOM,
                     ));
                 }
             }

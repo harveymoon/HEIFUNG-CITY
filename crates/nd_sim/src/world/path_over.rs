@@ -23,8 +23,11 @@ use crate::roads::{GRADE_SEPARATION, TUNNEL_DEPTH};
 pub const BRIDGE_RAMP_GRADE: f32 = 0.2;
 /// The grade of a path tunnel's portal ramps.
 pub const PORTAL_GRADE: f32 = 0.25;
-/// Headroom over the highway's carriageway, metres (the underpass
-/// clearance and a little for the deck).
+/// Height of the path's deck over the highway's carriageway, metres (the
+/// underpass clearance and a little more). [sc-street] With the clearance
+/// at 6.45 m this leaves 5.8 m under the path's 1.2 m deck: the UK's
+/// footbridge headroom is 5.7 m (DMRB CD 127, 0.6 m over a road bridge's,
+/// as a footbridge is light to strike).
 const OVER_CLEARANCE: f32 = crate::landscape::UNDERPASS_CLEARANCE + 0.6;
 /// The deck runs this far past each carriageway's edge, metres.
 const DECK_MARGIN: f32 = 2.0;
