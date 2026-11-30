@@ -46,6 +46,27 @@ pub const SIDESTEP_MAX: f32 = 1.2;
 pub const KEEP_SPREAD: (f32, f32) = (-0.2, 1.05);
 /// Walking pace as a share of the standard, by person.
 pub const PACE: (f32, f32) = (0.86, 1.14);
+
+/// [sc-people] Walking pace by age as a share of a grown-up's (the
+/// standard `WALK_MPS` 1.4 m/s is a grown-up's: Bohannon and Williams
+/// Andrews, "Normal walking speed: a descriptive meta-analysis",
+/// Physiotherapy 2011;97:182-189, both sexes 20-59 about 1.38 m/s; 60s
+/// 1.29 (0.93), 70s 1.20 (0.87), 80-99 0.96 (0.69). Children: about
+/// 1.1-1.2 m/s at 5-6, a grown-up's pace by about 10 (Lythgo, Wilson and
+/// Galea, Gait & Posture 2009;30:502-506); a toddler's steps about 0.6-0.8
+/// m/s. Everyone walked at the grown-up's pace before, an 85-year-old as
+/// fast as a commuter.
+pub fn age_pace(age: u8) -> f32 {
+    match age {
+        0..=2 => 0.55,
+        3..=5 => 0.8,
+        6..=9 => 0.9,
+        10..=59 => 1.0,
+        60..=69 => 0.93,
+        70..=79 => 0.87,
+        _ => 0.69,
+    }
+}
 /// Half-width either side of the line a walker may use away from any
 /// street (lot paths, parks, plazas), and on a crossing.
 pub const OPEN_ROOM: f32 = 2.6;
