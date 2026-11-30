@@ -593,7 +593,8 @@ pub fn generate_back_use(lot: &Lot, use_: nd_sim::estate::BackUse, toward: Vec2,
     match use_ {
         U::Extension => {
             g.part(WornConcrete).ground_polygon(&site.inner, 0.04, rgba(mul(pal.paving, 0.85)));
-            let Some((c, half, yaw)) = fit_rect(&site, to_owner) else { return g };
+            // No room for a wing on a scrap: its stock stands out in a yard.
+            let Some((c, half, yaw)) = fit_rect(&site, to_owner) else { return generate_back_use(lot, U::Yard, toward, works, seed, palette) };
             let h = if works { rng.random_range(6.5..8.5) } else { rng.random_range(4.0..7.5) };
             let wall = if works { pick(&mut rng, &pal.metal_paint) } else { pick(&mut rng, &pal.panel) };
             bx(&mut g, if works { Metal } else { Panel }, c, h * 0.5, Vec3::new(half.x * 2.0, h, half.y * 2.0), yaw, wall);
@@ -741,16 +742,27 @@ fn fit_rect(site: &Site, to_owner: Vec2) -> Option<(Vec2, Vec2, f32)> {
     let mid = c0 + across * ((u0 + u1) * 0.5) + to_owner * ((v0 + v1) * 0.5);
     let full = Vec2::new((u1 - u0) * 0.5 - 0.8, (v1 - v0) * 0.5 - 0.8);
     let pts = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)];
-    for k in [1.0f32, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4] {
-        for c in [mid, c0] {
-            let half = full * k;
-            if half.x < 2.0 || half.y < 2.0 {
-                continue;
-            }
-            if pts.iter().all(|(a, b)| site.inside(c + across * (half.x * a) + to_owner * (half.y * b), 0.5)) {
-                return Some((c, half, across.y.atan2(across.x)));
+    // The biggest of a few rectangles, each side shrunk on its own (a
+    // triangle or a notched plot fits a long thin one), about a few
+    // centres between the plot's middle and its inner centre.
+    let mut best: Option<(f32, Vec2, Vec2)> = None;
+    let steps = [1.0f32, 0.85, 0.7, 0.55, 0.45, 0.35, 0.25];
+    for t in [0.0f32, 0.5, 1.0] {
+        let c = mid.lerp(c0, t);
+        for kx in steps {
+            for ky in steps {
+                let half = Vec2::new(full.x * kx, full.y * ky);
+                if half.x < 2.0 || half.y < 2.0 || best.is_some_and(|(a, _, _)| half.x * half.y <= a) {
+                    continue;
+                }
+                if pts.iter().all(|(a, b)| site.inside(c + across * (half.x * a) + to_owner * (half.y * b), 0.5)) {
+                    best = Some((half.x * half.y, c, half));
+                }
             }
         }
+    }
+    if let Some((_, c, half)) = best {
+        return Some((c, half, across.y.atan2(across.x)));
     }
     None
 }
