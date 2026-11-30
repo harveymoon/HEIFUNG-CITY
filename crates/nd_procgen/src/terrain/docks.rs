@@ -238,8 +238,13 @@ pub fn ship_mesh(freighter: bool, palette: &Palette) -> MeshData {
     let (len, beam) = if freighter { (70.0, 12.0) } else { (28.0, 8.0) };
     let hull = if freighter { [0.18, 0.2, 0.24] } else { [0.85, 0.86, 0.88] };
     let half = len * 0.5;
-    let bottom = [Vec3::new(-half, -1.5, -beam * 0.5), Vec3::new(half - beam, -1.5, -beam * 0.5), Vec3::new(half, -1.5, 0.0), Vec3::new(half - beam, -1.5, beam * 0.5), Vec3::new(-half, -1.5, beam * 0.5)];
-    let top: Vec<Vec3> = bottom.iter().map(|p| *p + Vec3::Y * 4.0).collect();
+    // [sc-cross] Its keel 4.0 m under the waterline (it was 1.5 m): a
+    // 1500 dwt, 76 m coaster draws 3.9 m (Namikata 1500 dwt general cargo
+    // ship), the CC1700 river-sea design 3.4 m, bigger coasters about 5 m.
+    // The drawn river bed is at most 4.7 m deep (`landscape::raster`), so
+    // the hull stays above it. The deck stays 2.5 m up.
+    let bottom = [Vec3::new(-half, -FREIGHTER_DRAUGHT, -beam * 0.5), Vec3::new(half - beam, -FREIGHTER_DRAUGHT, -beam * 0.5), Vec3::new(half, -FREIGHTER_DRAUGHT, 0.0), Vec3::new(half - beam, -FREIGHTER_DRAUGHT, beam * 0.5), Vec3::new(-half, -FREIGHTER_DRAUGHT, beam * 0.5)];
+    let top: Vec<Vec3> = bottom.iter().map(|p| Vec3::new(p.x, 2.5, p.z)).collect();
     m.frustum(&bottom, &top, rgba(hull));
     // The deck, paler than the hull. `frustum` already capped the top in
     // the hull colour; a second cap in the same plane z-fought with it, so
@@ -262,6 +267,9 @@ pub fn ship_mesh(freighter: bool, palette: &Palette) -> MeshData {
     m
 }
 
+/// [sc-cross] How far a freighter's keel is under the waterline (m).
+pub const FREIGHTER_DRAUGHT: f32 = 4.0;
+
 /// [r8] A freighter as the game draws it at sea and alongside: the hull,
 /// the bridge, and through-cargo for other ports in its aft bay only; the
 /// forward bays carry the real boxes it brings and takes, drawn on it from
@@ -272,8 +280,13 @@ pub fn freighter_hull_mesh(palette: &Palette) -> MeshData {
     let (len, beam) = (70.0f32, 12.0f32);
     let hull = [0.18, 0.2, 0.24];
     let half = len * 0.5;
-    let bottom = [Vec3::new(-half, -1.5, -beam * 0.5), Vec3::new(half - beam, -1.5, -beam * 0.5), Vec3::new(half, -1.5, 0.0), Vec3::new(half - beam, -1.5, beam * 0.5), Vec3::new(-half, -1.5, beam * 0.5)];
-    let top: Vec<Vec3> = bottom.iter().map(|p| *p + Vec3::Y * 4.0).collect();
+    // [sc-cross] Its keel 4.0 m under the waterline (it was 1.5 m): a
+    // 1500 dwt, 76 m coaster draws 3.9 m (Namikata 1500 dwt general cargo
+    // ship), the CC1700 river-sea design 3.4 m, bigger coasters about 5 m.
+    // The drawn river bed is at most 4.7 m deep (`landscape::raster`), so
+    // the hull stays above it. The deck stays 2.5 m up.
+    let bottom = [Vec3::new(-half, -FREIGHTER_DRAUGHT, -beam * 0.5), Vec3::new(half - beam, -FREIGHTER_DRAUGHT, -beam * 0.5), Vec3::new(half, -FREIGHTER_DRAUGHT, 0.0), Vec3::new(half - beam, -FREIGHTER_DRAUGHT, beam * 0.5), Vec3::new(-half, -FREIGHTER_DRAUGHT, beam * 0.5)];
+    let top: Vec<Vec3> = bottom.iter().map(|p| Vec3::new(p.x, 2.5, p.z)).collect();
     m.frustum(&bottom, &top, rgba(hull));
     let deck: Vec<Vec3> = top.iter().map(|p| *p + Vec3::Y * 0.06).collect();
     m.cap(&deck, Vec3::Y, rgba(mul(hull, 1.3)));

@@ -108,8 +108,14 @@ pub fn platform(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, from: Vec2) {
 
 /// [r4] (K33) Height of the yard crane's runway beams. [r15-freight] Over
 /// the stacks beside it (four high at most, `MAX_STACK_TIERS`): at 8.4 m
-/// the beam ran through the yard's stacks.
-pub const YARD_RUNWAY_Y: f32 = 11.4;
+/// the beam ran through the yard's stacks. [sc-cross] The bridge rides
+/// 0.65 m over these beams, so at 16.85 m its girder is at 17.5 m, the
+/// container yard's gantry height (`industrial.rs`): a rail-mounted gantry
+/// stacking one over four lifts 15.2-15.3 m under the spreader and one
+/// over five about 18.2 m (Liebherr RTG/RMG data sheet lift heights,
+/// SANY RMG 15.3 / 18.2 m), with the trolley and girder above that. At
+/// 11.4 m it was 6 m lower than the other yard crane in the same city.
+pub const YARD_RUNWAY_Y: f32 = 16.85;
 
 /// [r4] (K33) A freight yard laid out across its track, as offsets along
 /// `out` (away from the track, on the yard's side) from the platform line:
