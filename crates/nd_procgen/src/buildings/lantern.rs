@@ -436,7 +436,9 @@ pub fn alley_walkups(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             tops.push(0.0);
             continue;
         }
-        let floors = (c.floors as i32 + rng.random_range(0..=2)).clamp(3, (c.floors as i32 + 2).clamp(7, 14));
+        // [sc-buildings] A floor either way of the building's (it drew up
+        // to 2 more, never fewer).
+        let floors = (c.floors as i32 + rng.random_range(-1..=1)).clamp(3, (c.floors as i32 + 1).clamp(7, 14));
         let h = floors as f32 * fh;
         tops.push(h);
         let (s, col) = wall(c, rng);
