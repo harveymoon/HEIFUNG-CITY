@@ -614,9 +614,23 @@ fn plate(m: &mut MeshData, ra: f32, rb: f32, z0: f32, ta: f32, tb: f32, z1: f32,
 }
 
 /// A plane's body in its livery, nose along +x, wheels at y = 0.
+/// [sc-vehicles] Half the fuselage's width, from the type each kind is
+/// sized as: an ATR 42 (2.87 m), an Embraer E175 (3.01 m), an A320
+/// (3.95 m), a 787-9 (5.77 m) and, for the four-engined freighter, an
+/// Il-76 (4.8 m). It was 5.6 % of the length, 15-20 % too fat on the jets.
+fn fuselage_r(kind: PlaneKind) -> f32 {
+    0.5 * match kind {
+        PlaneKind::Turboprop => 2.87,
+        PlaneKind::RegionalJet => 3.01,
+        PlaneKind::Narrowbody => 3.95,
+        PlaneKind::Widebody => 5.77,
+        PlaneKind::Freighter => 4.8,
+    }
+}
+
 fn plane_geometry(kind: PlaneKind, airline: u8) -> Geometry {
     let (len, span) = kind.dims();
-    let r = len * if kind == PlaneKind::Widebody { 0.054 } else { 0.056 };
+    let r = fuselage_r(kind);
     let yc = r + if kind == PlaneKind::Turboprop { 1.2 } else { 1.7 };
     let body = [0.86, 0.87, 0.88, 1.0];
     let belly = [0.6, 0.62, 0.64, 1.0];
@@ -707,7 +721,7 @@ fn scale4(c: [f32; 4], k: f32) -> [f32; 4] {
 /// The landing gear (drawn while it is down) and the landing lights.
 fn gear_geometry(kind: PlaneKind) -> Geometry {
     let (len, _) = kind.dims();
-    let r = len * 0.056;
+    let r = fuselage_r(kind);
     let yc = r + if kind == PlaneKind::Turboprop { 1.2 } else { 1.7 };
     let mut g = Geometry::default();
     let m = g.part(Surface::Matte);

@@ -26,7 +26,8 @@ use nd_sim::{BuildingId, CitizenId, UnitId, Vec2 as SVec2, World};
 
 /// The roof ladder: its pivot on the turntable (truck frame: x forward, y
 /// up, z to the left), one section's length, and the longest it reaches.
-pub const LADDER_PIVOT: [f32; 3] = [-2.6, 3.2, 0.0];
+/// [sc-vehicles] Over the back of the 10 m body, as on a real appliance.
+pub const LADDER_PIVOT: [f32; 3] = [-4.4, 3.2, 0.0];
 pub const LADDER_SECTION: f32 = 7.0;
 pub const LADDER_SECTIONS: usize = 4;
 pub const LADDER_REACH: f32 = 26.0;
@@ -525,7 +526,7 @@ pub fn fireboat_scenes(w: &World, frac: f32, rules: &BuildingRules, tops: &Build
 pub fn unit_pose(w: &World, uid: UnitId, frac: f32) -> Option<(SVec2, f32)> {
     let u = w.services.units.get(uid)?;
     match u.car.and_then(|c| w.traffic.cars.get(c)) {
-        Some(car) => Some(car.pose_at(frac)),
+        Some(car) => Some(car.body_pose_at(frac)),
         None if matches!(u.state, UnitState::OnScene | UnitState::Patrol) => Some((u.pos, u.heading)),
         None => None,
     }

@@ -77,9 +77,11 @@ pub fn pencil_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         if t.is_empty() { fit_inside(c, &scale_poly(poly, 0.6)) } else { t }
     };
     let floors = match form {
+        // [sc-buildings] As many floors as the building has, podium
+        // included (it drew 3 to 6 more: a 14-floor block stood 20 high).
         Form::Low => (c.floors as i32).clamp(3, 4) - podium_floors,
-        Form::Mid => (c.floors as i32 + 3 - podium_floors).max(5),
-        Form::High => (c.floors as i32 + 6 - podium_floors).clamp(8, 34),
+        Form::Mid => (c.floors as i32 - podium_floors).max(3),
+        Form::High => (c.floors as i32 - podium_floors).clamp(7, 34),
     };
     let set_floors = if form == Form::High { 3 } else { 0 };
     let shaft = floors - set_floors;
@@ -234,8 +236,9 @@ pub fn twin_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     };
     let slabs = if slabs.is_empty() { vec![fit_inside(c, &scale_poly(poly, 0.8))] } else { slabs };
     let floors = match form {
-        Form::Mid => (c.floors as i32 + 2).max(7),
-        _ => (c.floors as i32 + 5).clamp(12, 36),
+        // [sc-buildings] The building's floors (it drew 2 to 5 more).
+        Form::Mid => c.floors as i32,
+        _ => (c.floors as i32).clamp(10, 36),
     };
     let crown_kind = rng.random_range(0..3);
     let crown_col = mul(pick(rng, &pal.sign_colors), 0.9);
@@ -326,7 +329,8 @@ pub fn megastructure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if form != Form::High {
         // Stepped ziggurat with a drum rising out of its top terrace.
         let tiers = if form == Form::Low { 2 } else { 3 };
-        let per = ((c.floors as i32 + 2) / tiers).max(2);
+        // [sc-buildings] The building's floors over the tiers (it added 2).
+        let per = (c.floors as i32 / tiers).max(2);
         let mut p = poly.clone();
         let mut y = 0.0;
         let step = (inradius(poly) * 0.18).clamp(1.2, 3.5);
@@ -378,7 +382,8 @@ pub fn megastructure(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     if cells.is_empty() {
         cells.push(fit_inside(c, &scale_poly(poly, 0.6)));
     }
-    let total = (c.floors as i32 + 4).clamp(14, 40) - base_floors;
+    // [sc-buildings] The building's floors (it drew 4 more, 14 at least).
+    let total = (c.floors as i32).clamp(10, 40) - base_floors;
     let mut tops: Vec<(Vec2, f32)> = Vec::new();
     for (i, cell) in cells.iter().enumerate() {
         let fl = if i == 0 { total } else { (total as f32 * rng.random_range(0.55..0.9)) as i32 };
@@ -469,8 +474,9 @@ pub fn glass_terraces(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let edge = mul(pick(rng, &pal.led_colors), 0.8);
     let total = match form {
         Form::Low => (c.floors as i32).clamp(2, 4),
-        Form::Mid => (c.floors as i32 + 2).max(6),
-        Form::High => (c.floors as i32 + 4).clamp(12, 40),
+        // [sc-buildings] The building's floors (it drew 2 to 4 more).
+        Form::Mid => c.floors as i32,
+        Form::High => (c.floors as i32).clamp(10, 40),
     };
     let block_floors = if form == Form::Low { 1 } else { rng.random_range(2..=4) };
     let mut y = 0.0;
@@ -586,8 +592,9 @@ pub fn glass_castle(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let ir = inradius(&site).max(3.0);
     let tall = match form {
         Form::Low => (c.floors as f32).clamp(3.0, 4.0) * fh,
-        Form::Mid => (c.floors as f32 + 2.0) * fh,
-        Form::High => (c.floors as f32 + 4.0).min(40.0) * fh,
+        // [sc-buildings] The building's floors (it drew 2 to 4 more).
+        Form::Mid => c.floors as f32 * fh,
+        Form::High => (c.floors as f32).min(40.0) * fh,
     };
     let n = match form {
         Form::Low => rng.random_range(3..=4),
