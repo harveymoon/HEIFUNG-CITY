@@ -309,9 +309,11 @@ fn buses_need_a_depot_run_a_loop_and_carry_riders() {
     // Buses sleep at the depot overnight: start the trip mid-morning
     // with a bus out on the line. A lap of the block takes longer than
     // a rider will wait, so set off as the bus heads for the stop
-    // before the rider's.
+    // before the rider's. [sc-vehicles] From 09:00: set off at 07:51 the
+    // rider reached the shop at 08:59 (an 18 m articulated bus), found it
+    // shut and loitered (the idle mind never sends them back).
     let bus_due = |w: &World| w.traffic.cars.values().any(|c| c.bus.as_ref().is_some_and(|b| b.next_stop == 4 && !b.to_depot));
-    while !(7 * 60..=12 * 60).contains(&(w.clock.minute_of_day() as u32)) || w.economy.transit.buses == 0 || !bus_due(&w) {
+    while !(9 * 60..=12 * 60).contains(&(w.clock.minute_of_day() as u32)) || w.economy.transit.buses == 0 || !bus_due(&w) {
         w.tick(&mut minds);
     }
     {

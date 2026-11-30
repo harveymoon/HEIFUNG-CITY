@@ -135,8 +135,14 @@ fn demo_city_stays_fed_housed_and_employed_through_fast_growth() {
             // 13% since [r18-motion] (bikes two abreast, cars within a walk):
             // over seeds 1-10 it broke 13.7% (9.8% to 18.0%; this seed
             // 12.3%), between main's 13.1% and 14.1% above.
+            // 14% since [sc-vehicles] (articulated lorries 16.5 m and
+            // articulated buses 18.1 m long on the road, as drawn, instead
+            // of 9.6 m and 12 m): over seeds 1-10 main broke 14.0% (8.7% to
+            // 16.5%; this seed 8.7%) and sc-vehicles 15.4% (12.2% to 18.2%;
+            // this seed 13.4%): real-length lorries and buses take more
+            // road, a little more congestion.
             let late = broke_late as f32 / open_late.max(1) as f32;
-            assert!(late < 0.13, "days 6-8: {broke_late} of {open_late} business-days broke ({broke} of {open} on day 8, {:.1}%)", broke_share * 100.0);
+            assert!(late < 0.14, "days 6-8: {broke_late} of {open_late} business-days broke ({broke} of {open} on day 8, {:.1}%)", broke_share * 100.0);
         }
     }
     // [delivery-hours] Days 18-22: the rebuilt blocks have opened and

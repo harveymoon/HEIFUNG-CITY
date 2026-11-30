@@ -395,7 +395,7 @@ fn car(gizmos: &mut Gizmos, pens: &mut Pens, w: &World, f: f32, id: CarId, bay: 
     let (p, heading, y) = match bay {
         Some((p, h, y)) => (p, h, y),
         None => {
-            let (p, h) = car.pose_at(f);
+            let (p, h) = car.body_pose_at(f);
             (p, h, w.car_height(car))
         }
     };
@@ -412,7 +412,7 @@ fn car(gizmos: &mut Gizmos, pens: &mut Pens, w: &World, f: f32, id: CarId, bay: 
     if let Some(t) = w.driving.wrecks.iter().find(|x| x.car == id).and_then(|x| x.truck).and_then(|t| w.traffic.cars.get(t)) {
         let amber = Color::linear_rgb(3.0, 1.4, 0.1);
         car_route(gizmos, pens, w, t, amber);
-        let (tp, th) = t.pose_at(f);
+        let (tp, th) = t.body_pose_at(f);
         vehicle_box(gizmos, tp, th, t.length() + 0.6, 2.6, w.car_height(t) + 0.35, amber);
     }
     // Where it is going: the cargo's buyer, or the driver's errand.
@@ -430,18 +430,18 @@ fn car(gizmos: &mut Gizmos, pens: &mut Pens, w: &World, f: f32, id: CarId, bay: 
     if chain.cars.len() >= 2 {
         let jam = Color::linear_rgb(3.0, 0.35, 0.25);
         let pts: Vec<Vec3> = chain.cars.iter().filter_map(|&c| w.traffic.cars.get(c)).map(|c| {
-            let p = c.pose_at(f).0;
+            let p = c.body_pose_at(f).0;
             Vec3::new(p.x, w.car_height(c) + 1.6, p.y)
         }).collect();
         gizmos.linestrip(pts, jam);
         for &c in &chain.cars[1..chain.cars.len() - 1] {
             if let Some(x) = w.traffic.cars.get(c) {
-                let (p, h) = x.pose_at(f);
+                let (p, h) = x.body_pose_at(f);
                 vehicle_box(gizmos, p, h, x.length() + 0.3, 2.3, w.car_height(x) + 0.3, Color::linear_rgb(1.4, 0.25, 0.2));
             }
         }
         if let Some(head) = chain.head().and_then(|h| w.traffic.cars.get(h).map(|x| (h, x))) {
-            let (p, h) = head.1.pose_at(f);
+            let (p, h) = head.1.body_pose_at(f);
             let bad = !w.traffic.stop_reason(head.0).is_good();
             let col = if bad { Color::linear_rgb(4.0, 0.2, 0.2) } else { Color::linear_rgb(3.4, 1.4, 0.2) };
             vehicle_box(gizmos, p, h, head.1.length() + 1.0, 3.0, w.car_height(head.1) + 0.6, col);
@@ -515,7 +515,7 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
                 let (p, heading, y) = match sim.bay_pose(*cid) {
                     Some(b) => b,
                     None => {
-                        let (p, h) = car.pose_at(f);
+                        let (p, h) = car.body_pose_at(f);
                         (p, h, w.car_height(car))
                     }
                 };
@@ -541,7 +541,7 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
             });
             match car.filter(|_| *seated) {
                 Some(car) => {
-                    let (p, heading) = car.pose_at(f);
+                    let (p, heading) = car.body_pose_at(f);
                     vehicle_box(gizmos, p, heading, car.length() + 0.6, 2.6, w.car_height(car) + 0.35, GOLD);
                     car_route(gizmos, pens, w, car, ROUTE);
                 }
@@ -566,7 +566,7 @@ fn citizen(gizmos: &mut Gizmos, pens: &mut Pens, sim: &Sim, id: CitizenId) {
         }
         Activity::Riding { bus } => {
             if let Some(bus) = w.traffic.cars.get(*bus) {
-                let p = bus.pose_at(f).0;
+                let p = bus.body_pose_at(f).0;
                 gizmos.circle(flat_at(at(p, 0.5)), 7.5, GOLD);
                 car_route(gizmos, pens, w, bus, ROUTE);
             }
@@ -789,7 +789,7 @@ fn car_past(pens: &mut Pens, w: &World, id: CarId, car: &nd_sim::Car, f: f32) {
         return;
     }
     let lift = |q: SVec2| Vec3::new(q.x, 0.8 + w.surface_height(q), q.y);
-    let here = car.pose_at(f).0;
+    let here = car.body_pose_at(f).0;
     let mut pts: Vec<(Vec3, bool)> = trail.iter().map(|&(q, t)| (lift(q), t)).collect();
     pts.push((lift(here), w.car_in_tunnel(car)));
     for pair in pts.windows(2) {
