@@ -29,7 +29,6 @@ clearances belong to the lanes still being fixed and are not touched here.
 |---|---|---|---|---|
 | Ships and boats under road bridges | Clearance has to exceed the vessel's air draft (CEMT inland classes 5.25-9.1 m; sailing yachts and coasters need more, which is why harbour bridges open) | No check. In a game copy (`island33`, one day, probe `bridge_air_draft_probe`): all 6 freighters, 24 of 35 ferries, all 12 car ferries, 6 of 16 sailing yachts, 8 of 16 fishing boats passed under decks with 5.6 m of room (7.0 m `BRIDGE_CLEARANCE` less the 1.4 m deck). In `big82` nothing passed under a bridge | Each kind has its drawn air draft (`ShipKind::air_draft`, `BoatKind::air_draft`; freighter 10.3, ferry 7.1, car ferry 14.2, trawler 8.8, sailboat 11.2, motor yacht 7.8, runabout 1.3, jet ski 2.0 m). `World::low_bridge_on(path, air_draft)` finds the first deck too low. Private boats (marina and home moorings) only take trips their air draft clears: a spot beyond a low bridge is not chosen, and a trip that would pass under one is not made. A freighter leaves by another way out (another map edge) when the nearest one runs under a low bridge | `world/water/bridges.rs`, `world/boats.rs` `plan_boat_trip`, `world/water/ships.rs` `dispatch_ships`; test `low_bridges_stop_tall_vessels_only` |
 | AI cars yielding to the player's car | The sim's body runs back from `s` (its nose) | The gap took half the car's length more off, as if `s` were the middle (cars stopped 2.25-9 m early) | Gap from the nose | `traffic/player.rs` |
-| Manoeuvre scene zone (a tow truck at work) | Round the body as drawn | Centred on `pos` (the front): the zone stood half a length ahead of the truck | Centred on the body's middle | `traffic/scene.rs` `scene_zones` |
 | Donut and ring stunt cars | The show places the car's middle on its circle | Drawn half a length back (2.25 m off the circle and its tyre marks) | Drawn where the show puts them | `traffic/vehicle.rs` `body_pose_at` (render only) |
 
 ## Left (needs Harvey)
@@ -42,6 +41,12 @@ clearances belong to the lanes still being fixed and are not touched here.
      ramps 3-4 x longer), which reshapes the roads on load;
   3. no ship service where the only way out is under a low bridge (island33 would lose its port).
   Emergency boats (fireboat 9.6 m) and works barges (7.6 m) are also not checked yet: limiting them changes cover.
+- **Manoeuvre scene zone (sc-vehicles reviewer, `traffic/scene.rs`).** Still centred on `pos`, the front, so the
+  zone other drivers steer round stands half a length ahead of the tow truck they see. Centring it on the body's
+  middle was tried: over demo seeds 1-8 (`demo_sweep`) the town grew 6.6% bigger (population about 3,780 -> 4,030),
+  fewer businesses shut (42.2 -> 39.4) and days 18-20 unemployment rose 7.8% -> 11.3% (more people for the same
+  jobs), and `demo_city`'s "under 8% on some day" check failed (8.3%). A real fix that moves the whole demo that much
+  is Harvey's call (and the test's threshold with it), so the code is unchanged and says so.
 - **Pickups vs car-park bays (note only).** Pickups are 5.34 m and the Cybertruck 5.72 m; the bays are 2.5 x 5.0 m
   (`parking_layout.rs`). Real bays are 4.8-5.5 m (UK IStructE 4.8, US 18 ft = 5.5 m), and full-size pickups overhang
   real bays too. No change.
@@ -53,8 +58,9 @@ clearances belong to the lanes still being fixed and are not touched here.
 ## Sim before / after
 
 One game day from each copy (`scale_cross_day`, base 99410c1e vs this branch; `runs/sc-cross/day_runs.txt`).
-The sim changes are the leisure-boat bridge check, the freighter's way out, the player-yield gap (no player car in
-a headless run) and the manoeuvre scene zone.
+The sim changes are the leisure-boat bridge check, the freighter's way out and the player-yield gap (no player car
+in a headless run). The first "after" rows below were run with the manoeuvre scene-zone change, since taken out;
+the "final" rows are the branch as committed.
 
 | City | Build | Population | Treasury | Trips car / bus / taxi / walk / bike | Boat trips | Ships out (car ferry, ferry, freighter) | Ferry riders |
 |---|---|---|---|---|---|---|---|
@@ -62,13 +68,16 @@ a headless run) and the manoeuvre scene zone.
 | big82 | after | 17,224 | 5,463,510 | 1,682 / 1,105 / 145 / 31,477 / 40,193 | 1 | 0, 0, 4 | 0 |
 | island33 | before | 12,228 | 1,401,504 | 778 / 111 / 259 / 17,769 / 37,594 | 51 | 12, 35, 6 | 8,940 |
 | island33 | after | 12,265 | 1,401,364 | 778 / 111 / 259 / 17,769 / 37,594 | 51 | 11, 35, 6 | 8,631 |
+| big82 | final | 17,185 | 5,460,472 | 1,647 / 1,248 / 124 / 31,434 / 40,311 | 1 | 0, 0, 4 | 0 |
+| island33 | final | 12,228 | 1,401,504 | 778 / 111 / 259 / 17,769 / 37,594 | 51 | 12, 35, 6 | 8,940 |
 
-big82 has no ships under bridges and few manoeuvring tow trucks, so its bus -11% / car +2% / taxi +17% is the
-manoeuvre-zone change plus one-day noise (the sc-vehicles run moved buses +18% the other way); one day is not enough
-to call it either way. In island33 the `bridge_air_draft_probe` after the change: sailing yachts seen 16 -> 13, under
-a bridge 6 -> 0; runabouts, jet skis and small fishing boats (1.3-2.7 m) still pass under the 5.6 m decks, which they
+The final branch matches the base on every figure in both cities after a day (the world hashes differ: the yachts'
+routes). The "after" rows' changes (big82 buses -11%, island33 one car ferry fewer) came from the scene-zone change,
+now taken out (Left). In island33 the `bridge_air_draft_probe` on the branch: sailing yachts seen 16 -> 13, under a
+bridge 6 -> 0; runabouts, jet skis and small fishing boats (1.3-2.7 m) still pass under the 5.6 m decks, which they
 clear; the freighters (6 of 6), ferries (25 of 35) and car ferries (9 of 11) still go under (Left). Boat trips stay
-51: the yachts sail elsewhere.
+51: the yachts sail elsewhere. Demo district over seeds 1-8 (`demo_sweep`) is not moved by the final branch
+(`demo_city` passes).
 
 ## Shots
 
