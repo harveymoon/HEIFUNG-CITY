@@ -799,12 +799,14 @@ fn beach_water(g: &mut Geometry, shore: bool, state: &BeachLook, seed: u64, drop
         // and a float ring an open torus, not a solid disc.
         let m = g.part(Matte);
         m.cylinder_capped(p, 0.2, 0.14, y - 0.04, y + 0.06, 6, false, true, rgba(skin));
-        m.cylinder_capped(p, 0.11, 0.1, y + 0.06, y + 0.24, 6, false, true, rgba(skin));
+        // [sc-people] A head 0.16 m across (was 0.22: Bodyspace head
+        // breadth 145-155 mm, length 180-195).
+        m.cylinder_capped(p, 0.085, 0.078, y + 0.06, y + 0.24, 6, false, true, rgba(skin));
         // Close up: their hair, and the foam they kick up.
         let hair = [[0.05, 0.04, 0.03], [0.25, 0.15, 0.07], [0.55, 0.42, 0.22], [0.1, 0.08, 0.06]][((h >> 40) % 4) as usize];
         g.lod(crate::surface::Lod::Near, |g| {
             let m = g.part(Matte);
-            m.cylinder_capped(p, 0.115, 0.08, y + 0.19, y + 0.28, 6, false, true, rgba(hair));
+            m.cylinder_capped(p, 0.09, 0.06, y + 0.19, y + 0.27, 6, false, true, rgba(hair));
             let foam = rgba([0.85, 0.88, 0.9]);
             for k in 0..6 {
                 let a = k as f32 / 6.0 * std::f32::consts::TAU + (h % 7) as f32;

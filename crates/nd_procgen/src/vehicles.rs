@@ -1596,7 +1596,10 @@ fn rider(b: &mut B, x: f32, seat: f32, lean: f32, helmet: [f32; 3]) {
     let jacket = RIDER;
     // Legs (thigh forward to the pegs), torso, arms, helmet.
     b.bx((x + 0.18, seat + 0.02, 0.0), (0.5, 0.16, 0.34), mul(jacket, 0.8));
-    let th = 0.62 - 0.25 * lean;
+    // [sc-people] Seat to helmet top 0.95 m upright (was 1.02): sitting
+    // height (seat to crown) 0.91 m men / 0.85 women (Bodyspace, British
+    // adults) and a helmet's 4-5 cm over the crown.
+    let th = 0.55 - 0.22 * lean;
     let tx = x - 0.05 + 0.25 * lean;
     b.bx((tx, seat + 0.1 + th * 0.5, 0.0), (0.3 + 0.2 * lean, th, 0.38), jacket);
     b.bx((tx + 0.3 + 0.1 * lean, seat + th * 0.85, 0.0), (0.5, 0.09, 0.48), jacket);

@@ -806,6 +806,12 @@ Found in nd_procgen outside `src/buildings/` and judged too risky or too big for
 
 ## Scale pass 2026-11-30
 
+- [x] sc-people: citizens drawn at real heights (pooled adult mean 1.654 m, WHO growth by age, BLSA shrinking; were 1.795 m, teenagers 1.53-1.80), real head and shoulder widths, riders' bikes at real size whatever the rider (0.68 m wheels for grown-ups, children's 16"/20"/24" by height), bench sitters on the seat, baked figures (park, stadium, swimmers, motorbike) to size, walking pace by age (under-2s at the carer's pace); review fix-up: the child mesh and its scale share one age rule (12-17 were 3.7% short), portrait by height, 3-day before/after/placebo pace runs on both cities (car change is noise; the 80+ and 2-5s make 4-8% fewer trips) (docs/scale/people.md)
+- [ ] sc-people Left: no sex in the looks, so heights are the pooled distribution; a per-sex split needs a design call (docs/scale/people.md)
+- [ ] sc-people Left: under-2s travel alone in the sim (about 8,900 trips in 3 days on big82, walking, cycling, metro); they should travel with a household grown-up and be drawn carried or in a pushchair (sim design)
+- [ ] sc-people Left: the plain stand-in bike (`render/materials.rs`, shown only before a figure's mesh is built or with ND_PLAIN_PEOPLE=1) still scales with the rider
+- [ ] sc-people Left: the far box figure's hip breadth is the 0.32 m leg span (real 0.36 m)
+- [ ] sc-people Left: `looks::SHRINK` 50-year point and 90-year extrapolation are interpolations, not BLSA values
 - [x] sc-buildings: drawn floors now match the building's floors on 10 Hong Kong / Akira styles (they drew 2-7 extra), real stair housings, lift rooms, balcony guards (1.1 m) and container gantries; 49 items checked against standards (docs/scale/buildings.md)
 - [ ] sc-buildings Left: stadium lot (1,800-3,840 m²) is too small for a real pitch (105 x 68 m); needs a bigger `ServiceKind::Stadium.min_area` (sim, Harvey's call)
 - [ ] sc-buildings Left: power plant sites are scale models of their output (40 MW wind on 800 m², 400 MW nuclear on 1,500 m²); cooling towers ~50 m vs 100-200 m real (sim balance)

@@ -240,13 +240,16 @@ fn let_go(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, look: Park
 }
 
 /// A figure in a dark hoodie, hands at a lit phone (world).
+/// [sc-people] An average grown-up: the hood's top at 1.70 m over a crown
+/// at about 1.65 (NCD-RisC pooled mean 1.654 m), 0.46 m across the
+/// shoulders (Bodyspace bideltoid 0.395-0.465). It stood 1.90 m, 0.48 wide.
 fn hooded_figure(g: &mut Geometry, w: Vec2, yaw: f32, rng: &mut impl Rng) {
     let hoodie = [[0.1, 0.1, 0.12], [0.2, 0.05, 0.06], [0.08, 0.12, 0.2]][rng.random_range(0..3)];
-    g.part(Matte).boxed(Vec3::new(w.x, 0.45, w.y), Vec3::new(0.34, 0.9, 0.24), yaw, rgba([0.14, 0.14, 0.16]));
-    g.part(Matte).boxed(Vec3::new(w.x, 1.25, w.y), Vec3::new(0.48, 0.7, 0.3), yaw, rgba(hoodie));
-    g.part(Matte).boxed(Vec3::new(w.x, 1.75, w.y), Vec3::new(0.28, 0.3, 0.3), yaw, rgba(hoodie));
-    let f = Vec2::from_angle(yaw + FRAC_PI_2) * 0.25;
-    g.part(Glow).boxed(Vec3::new(w.x + f.x, 1.2, w.y + f.y), Vec3::new(0.08, 0.14, 0.02), yaw, rgba([0.6, 0.9, 1.4]));
+    g.part(Matte).boxed(Vec3::new(w.x, 0.4, w.y), Vec3::new(0.32, 0.8, 0.24), yaw, rgba([0.14, 0.14, 0.16]));
+    g.part(Matte).boxed(Vec3::new(w.x, 1.11, w.y), Vec3::new(0.46, 0.62, 0.28), yaw, rgba(hoodie));
+    g.part(Matte).boxed(Vec3::new(w.x, 1.56, w.y), Vec3::new(0.24, 0.28, 0.22), yaw, rgba(hoodie));
+    let f = Vec2::from_angle(yaw + FRAC_PI_2) * 0.22;
+    g.part(Glow).boxed(Vec3::new(w.x + f.x, 1.08, w.y + f.y), Vec3::new(0.075, 0.15, 0.01), yaw, rgba([0.6, 0.9, 1.4]));
 }
 
 /// [parks] (D5) A nature preserve: long meadow grass with wildflowers,
