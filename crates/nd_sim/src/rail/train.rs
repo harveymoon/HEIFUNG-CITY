@@ -88,6 +88,9 @@ pub struct Turn {
     /// The route's nodes off the trunk: trains sharing one hold the branch
     /// one at a time.
     pub branch_nodes: Vec<NodeId>,
+    /// How far short of its branch's start the train waits while the
+    /// branch is busy (a shunt's length when the branch has a shunt).
+    pub hold: f32,
 }
 
 /// [r23-trains] A shunt past a switch: the train runs on along the line it
@@ -151,6 +154,19 @@ impl Train {
         } else {
             t_acc + (d - d_acc) / vmax
         }
+    }
+
+    /// [r23-trains] Where the train waits while its branch is busy.
+    pub fn hold_point(&self) -> Option<f32> {
+        self.branch.map(|(a, _)| (a - self.turn.hold).max(0.0))
+    }
+
+    /// [r23-trains] Holding its branch: past the point where it would have
+    /// waited for it, and not yet clear of it. Two trains never meet head
+    /// on on single track, so a train that has passed its hold point has
+    /// the branch.
+    pub fn claims_branch(&self) -> bool {
+        self.hold_point().is_some_and(|h| self.s > h + 0.5) && self.branch.is_some_and(|(_, b)| self.s - self.length() < b)
     }
 
     /// On a branch right now.

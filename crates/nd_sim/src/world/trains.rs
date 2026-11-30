@@ -552,9 +552,8 @@ impl World {
             let on_trunk = (p.y - TRUNK_Y).abs() < 1.0 && !shunt_pts.contains(&i);
             if !on_trunk && !off {
                 off = true;
-                let hold = if shunts.is_empty() { 12.0 } else { 12.0 + rail::SHUNT_CLEAR + 20.0 };
                 branch = Some(match branch {
-                    None => ((prev_acc - hold).max(0.0), acc + 12.0),
+                    None => ((prev_acc - 12.0f32).max(0.0), acc + 12.0),
                     Some((a, _)) => (a, acc + 12.0),
                 });
             } else if !on_trunk {
@@ -575,7 +574,11 @@ impl World {
         self.boxes_board_train(&mut boxes);
         let branch_nodes: Vec<NodeId> = nodes.iter().copied().filter(|n| (self.roads.node(*n).pos.y - TRUNK_Y).abs() >= 1.0).collect();
         let folds = rail::fold_points(&poly);
-        let turn = rail::Turn { folds, shunts, branch_nodes, ..Default::default() };
+        // A train for a branch with a shunt holds a shunt's length short of
+        // the switch (clear of a train shunting out); it is on the branch
+        // only from the switch.
+        let hold = if shunts.is_empty() { 0.0 } else { rail::SHUNT_CLEAR + 20.0 };
+        let turn = rail::Turn { folds, shunts, branch_nodes, hold, ..Default::default() };
         let mut t = Train { kind, cars, nodes, poly, s: 0.0, prev_s: 0.0, speed, stops, next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo, color, held: false, branch, exports: 0.0, unloaded: 0.0, v: speed, dwell_total: 0.0, boxes, turn };
         self.pull_into_calls(&mut t);
         self.rail.trains.insert(t);
@@ -754,7 +757,7 @@ impl World {
         let tick = self.clock.tick;
         let minute = self.clock.minute_of_day() as u32;
         let seconds = self.config.traffic_seconds_per_tick;
-        let queued = self.rail.trains.values().any(|t| t.held && t.branch.is_some_and(|(a, _)| t.s <= a + 0.5));
+        let queued = self.rail.trains.values().any(|t| t.held && t.hold_point().is_some_and(|h| t.s <= h + 0.5));
         let room = self.rail.trains.len() < rail::MAX_TRAINS && !queued;
         // [dock-access] Trains call at stations not yet on the roads too
         // (rail to rail); nobody gets on or off there.
@@ -858,9 +861,14 @@ impl World {
                         held = true;
                     }
                 }
-                if let Some((bin, _)) = t.branch {
+                if let Some(bin) = t.hold_point() {
                     if t.s <= bin + 0.5 && branch_busy {
                         limit = limit.min(bin);
+                        held = true;
+                    } else if let Some((sw, _)) = t.branch.filter(|(sw, _)| t.s <= sw + 0.5 && branch_busy) {
+                        // [r23-trains] Past its hold point behind another
+                        // train that went first: at the switch.
+                        limit = limit.min(sw);
                         held = true;
                     }
                 }

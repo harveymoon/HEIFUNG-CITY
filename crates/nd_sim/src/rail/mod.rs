@@ -308,7 +308,7 @@ impl Rail {
             if let Some(by) = self.blocked_by(id) {
                 return Some(TrainState::HeldBlock { by: Some(by) });
             }
-            if t.branch.is_some_and(|(a, _)| t.s <= a + 0.5) {
+            if t.hold_point().is_some_and(|h| t.s <= h + 0.5) {
                 return Some(TrainState::HeldBranch);
             }
             return Some(TrainState::HeldBlock { by: None });
@@ -343,7 +343,9 @@ impl Rail {
     /// on a branch they share (a node off the trunk on both routes).
     pub fn branch_busy_for(&self, id: TrainId) -> bool {
         let Some(me) = self.trains.get(id) else { return false };
-        self.trains.iter().any(|(oid, o)| oid != id && o.on_branch() && (me.turn.branch_nodes.is_empty() || o.turn.branch_nodes.is_empty() || o.turn.branch_nodes.iter().any(|n| me.turn.branch_nodes.contains(n))))
+        // A train behind this one on its way cannot reach the branch first.
+        let behind = |o: &Train| project_on_poly_within(&me.poly, o.head(), me.s - 800.0, me.s - 0.5).is_some_and(|(s, d)| d < 3.0 && s < me.s - 0.5);
+        self.trains.iter().any(|(oid, o)| oid != id && o.claims_branch() && (me.turn.branch_nodes.is_empty() || o.turn.branch_nodes.is_empty() || o.turn.branch_nodes.iter().any(|n| me.turn.branch_nodes.contains(n))) && !behind(o))
     }
 
     /// [r23-trains] A shunt under way, or about to start: the train making
@@ -354,7 +356,7 @@ impl Rail {
         let mut out = Vec::new();
         for (id, t) in &self.trains {
             for sh in &t.turn.shunts {
-                let started = t.s > sh.from - BLOCK - t.length() && t.dwelling_at().is_none() && t.branch.is_none_or(|(a, _)| t.s > a + 0.5);
+                let started = t.s > sh.from - BLOCK - t.length() && t.dwelling_at().is_none() && t.hold_point().is_none_or(|h| t.s > h + 0.5);
                 if started && t.s - t.length() < sh.to + 1.0 {
                     out.push((id, *sh));
                 }
