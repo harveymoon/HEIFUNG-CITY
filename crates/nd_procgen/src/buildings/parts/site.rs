@@ -7,10 +7,20 @@ use super::*;
 
 // ── site ─────────────────────────────────────────────────────────────────────
 
+/// [sc-nature] The share of a lot tree's `canopy` that is its crown's
+/// radius. The styles size and place their trees with `canopy` about the
+/// crown's width (the round tree drew a crown 0.94 x canopy across), and
+/// keep them that far inside their lots; [`crate::props::tree`] now takes
+/// the crown's radius, so the lot wrappers hand it on at this share and
+/// a lot tree keeps the footprint its style planned. Its `h` is the whole
+/// height (it was the crown's middle).
+pub const LOT_CROWN: f32 = 0.47;
+
 /// A tree on the lot for the palette's climate (round where it is dry or
-/// mild, palms, conifers or birches elsewhere).
+/// mild, palms, conifers or birches elsewhere): `h` its whole height,
+/// `canopy` about its crown's width (see [`LOT_CROWN`]).
 pub fn tree_in(g: &mut Geometry, f: &Frame, pal: &crate::palette::Palette, p: Vec2, h: f32, canopy: f32, leaf: [f32; 3]) {
-    crate::climate::climate_tree(g, pal, f.to_world(p.x, p.y), h, canopy, leaf);
+    crate::climate::climate_tree(g, pal, f.to_world(p.x, p.y), h, canopy * LOT_CROWN, leaf);
 }
 
 pub fn tree(g: &mut Geometry, f: &Frame, p: Vec2, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
@@ -20,9 +30,10 @@ pub fn tree(g: &mut Geometry, f: &Frame, p: Vec2, h: f32, canopy: f32, bark: [f3
 /// [r13-detail] The tree family lives in the shared prop library.
 pub use crate::props::TreeKind;
 
-/// A round tree on the ground at a world point.
+/// A round tree on the ground at a world point (`canopy` about its
+/// crown's width, see [`LOT_CROWN`]).
 pub fn tree_world(g: &mut Geometry, w: Vec2, h: f32, canopy: f32, bark: [f32; 3], leaf: [f32; 3]) {
-    tree_kind(g, w, 0.0, TreeKind::Round, h, canopy, bark, leaf);
+    tree_kind(g, w, 0.0, TreeKind::Round, h, canopy * LOT_CROWN, bark, leaf);
 }
 
 /// Any tree, standing on ground at height `y` at a world point

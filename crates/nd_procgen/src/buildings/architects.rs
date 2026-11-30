@@ -446,7 +446,9 @@ fn woods(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, n: usize, conifers: f32,
             tree_kind(g, wv(c, p), 0.0, TreeKind::Conifer, h * 1.2, rng.random_range(1.6..2.3), pal.bark, mul(leaf, 0.8));
         } else {
             let bark = if birch { BIRCH_BARK } else { pal.bark };
-            tree_kind(g, wv(c, p), 0.0, TreeKind::Round, h * 0.75, rng.random_range(2.2..3.4), bark, leaf);
+            // [sc-nature] `h` the whole height, the crown the footprint it
+            // was drawn at (round trees take a crown radius now).
+            tree_kind(g, wv(c, p), 0.0, TreeKind::Round, h, rng.random_range(2.2..3.4) * super::parts::LOT_CROWN, bark, leaf);
         }
     }
 }

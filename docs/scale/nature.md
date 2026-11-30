@@ -86,7 +86,7 @@ reaches the third or fourth floor, a forest stands 15-30 m. That is now what is 
 | Tussocks (wild park) | 0.3-1 m | 0.4-0.8 m tall, 1 m across |
 | Flower beds | bedding plants 0.15-0.4 m | 0.16-0.30 m clumps |
 | Ball (clipped standard) tree, tub tree | topiary standards 2-6 m | ball centre at h, tub tree 2.1 m |
-| Lot/garden trees in leafy/dry climates | young to established garden trees 3.5-12 m (RHS) | 3.5-11 m (now meaning whole height) |
+| Lot/garden trees in leafy/dry climates | young to established garden trees 3.5-12 m (RHS) | 3.5-11 m whole height (was 0.6 x canopy more), same crown footprint |
 | Vacant-lot volunteer trees | self-sown birch/ailanthus 2-8 m in a few years | 2.2-4.2 m |
 
 Counts: 47 items checked, 30 fixed, 17 already right.
@@ -104,12 +104,16 @@ turn into changed), so sim results are untouched.
 
 ## For other lanes
 
-- **sc-buildings**: the styles' own lot trees (`tree_in`, `tree`, `tree_kind` in
-  `buildings/*.rs`, ~60 calls) now draw `h` as the whole height and `canopy` as the crown's
-  radius (was crown-middle height and ~diameter): a lot tree asked at `tree_in(4.5, 4.0)` is
-  4.5 m tall with a 5.4 m crown (was 7.2 m with 3.8 m). The values sit in the real range of
-  young garden trees, but a style that wants a grown tree should ask 8-15 m. Courtyard trees
-  (`oldstone.rs` court tree) may now reach the court's walls: crowns are wider.
+- **sc-buildings**: the styles' own lot trees (`tree_in`, `tree`, `tree_world` in
+  `buildings/parts/site.rs`, ~60 calls) now draw `h` as the whole height (it was the crown's
+  middle, so each stood 0.6 x canopy taller than asked) and keep the crown footprint their
+  style planned (`parts::LOT_CROWN`: radius 0.47 x canopy, as drawn before, so they stay on
+  their lots and the lot tests hold). `tree_in(4.5, 4.0)` is now 4.5 m tall, 3.8 m across
+  (was 7.2 m). The values sit in the real range of young garden trees (RHS 4-12 m), but a
+  style that means a grown tree should ask 8-15 m with room for a crown 0.6-0.9 x that wide.
+  Direct `tree_kind(.., TreeKind::Round, ..)` calls in styles now pass a crown radius (the
+  rooftop planters' small trees are clamped to 0.6 x their height; architects' planting
+  converted).
 - **sc-buildings**: `solarpunk.rs` reed boxes by the pond are 0.8 m (real 1.5-3 m).
 - **sc-street**: street trees are now 7-12 m: check them against overhead lines and the
   elevated decks (`under_deck` keeps 14 m clear, fine) and signal heads at junctions.

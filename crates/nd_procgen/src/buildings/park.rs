@@ -992,7 +992,9 @@ fn trees(g: &mut Geometry, rng: &mut impl Rng, park: &Park, pal: &Palette) {
             0 => 1.6,
             2 => canopy + 0.4,
             3 => (0.24f32 * h).clamp(2.2, 5.5) + 0.3,
-            _ => canopy * 0.6 + 0.6,
+            // The crown's bumps reach 1.07 x its radius; the lot tests
+            // allow 1 m over the edge.
+            _ => canopy * 1.1 - 0.5,
         };
         if !park.inside_world(w, reach) || park.covered(w, reach) || park.path_distance(w) < park.path_width * 0.5 + canopy * 0.6 + 0.6 || !park.clear_of_features(w, canopy * 0.5 + 1.0) || !park.clear_of_benches(w, 1.4) {
             continue;
