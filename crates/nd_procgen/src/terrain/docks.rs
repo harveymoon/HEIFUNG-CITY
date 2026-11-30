@@ -737,6 +737,9 @@ pub fn private_boat_variants(kind: nd_sim::boats::BoatKind) -> u8 {
     }
 }
 
+/// [r23-islands] Deck height of the works barge (its cargo stands on it).
+pub const WORKS_BARGE_DECK_Y: f32 = 1.2;
+
 /// A private boat's meshes, bow along +x, waterline at 0: the lit body,
 /// its glow (navigation lights) and, for a jet ski, its rider apart (drawn
 /// only out on the water). [r18-eboats] For an emergency boat the third is
@@ -919,7 +922,7 @@ pub fn private_boat_mesh(kind: nd_sim::boats::BoatKind, variant: u8, palette: &P
             let (len, beam) = kind.size();
             let hullc = [[0.75, 0.42, 0.08], [0.18, 0.3, 0.42], [0.3, 0.32, 0.3]][variant as usize % 3];
             let steel = [0.36, 0.37, 0.38];
-            let deck_y = 1.2;
+            let deck_y = WORKS_BARGE_DECK_Y;
             m.boxed(Vec3::new(0.0, 0.1, 0.0), Vec3::new(len, 2.2, beam), 0.0, rgba(hullc));
             m.boxed(Vec3::new(0.0, deck_y + 0.02, 0.0), Vec3::new(len - 0.6, 0.06, beam - 0.6), 0.0, rgba(steel));
             // Bulwarks either side, black rubbing strake.

@@ -64,6 +64,9 @@ pub struct Ctx<'a> {
     pub site: Option<super::architects::SiteLook>,
     /// [r14-materials] See [`Extras::site_pile`].
     pub pile: Vec<nd_sim::market::Resource>,
+    /// [r23-islands] See [`Extras::site_by_water`] and [`Extras::site_crew`].
+    pub by_water: bool,
+    pub crew: u8,
     /// [r17-logos] See [`Extras::ads`].
     pub ads: Option<crate::ads::AdSource<'a>>,
     /// [r17-logos] See [`Extras::own`].
@@ -189,6 +192,25 @@ impl<'a> SignPlan<'a> {
             return None;
         }
         self.names.get(self.next.get() as usize).copied()
+    }
+
+    /// [r23-fix] Whether the next board has a job (`take` would not give
+    /// `Nothing`), without using it up: a style that is all signs (the
+    /// neon tower) hangs plain neon where the plan has nothing to say.
+    pub fn has_board(&self) -> bool {
+        if self.dry.get() {
+            return false;
+        }
+        let k = self.next.get() as usize;
+        if k < self.names.len() + self.to_let as usize {
+            return true;
+        }
+        let k = k - self.names.len() - self.to_let as usize;
+        match self.spare {
+            Spare::Ads(n) => k < n as usize,
+            Spare::Ghost => k == 0,
+            Spare::Nothing => false,
+        }
     }
 
     /// The next board's job.
@@ -339,6 +361,14 @@ pub struct Extras<'a> {
     /// biggest pile first (`World::site_pile_goods`): its stacks are drawn
     /// as those materials. Empty: the old mixed stacks.
     pub site_pile: &'a [nd_sim::market::Resource],
+    /// [r23-islands] A building site no road reaches (its loads come by
+    /// works barge): no mixer truck or builder's van, a crawler crane
+    /// brought over on the barge, stacks and crew on the slab when the
+    /// lot has no yard.
+    pub site_by_water: bool,
+    /// [r23-islands] The crew a site has hired (drawn while it has one,
+    /// also while it waits for materials).
+    pub site_crew: u8,
     /// [r17-logos] Where the building's billboards and LED screens get
     /// their ads (`ads::ads_for` over the world); `None`: fictional
     /// brands (`ads::fallback_ads`).
@@ -362,7 +392,7 @@ pub struct Extras<'a> {
 
 impl Default for Extras<'_> {
     fn default() -> Self {
-        Self { plant_scale: 1.0, parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, ground: None }
+        Self { plant_scale: 1.0, parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_by_water: false, site_crew: 0, site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, ground: None }
     }
 }
 
@@ -428,6 +458,8 @@ impl<'a> Ctx<'a> {
             waste_fill: extras.waste_fill,
             site: extras.site,
             pile: extras.site_pile.to_vec(),
+            by_water: extras.site_by_water,
+            crew: extras.site_crew,
             ads: extras.ads,
             own: extras.own,
             signs: SignPlan::new(style, land_use, (1.0 - condition).clamp(0.0, 1.0), extras),

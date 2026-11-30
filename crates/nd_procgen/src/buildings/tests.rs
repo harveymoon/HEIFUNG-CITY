@@ -1390,3 +1390,18 @@ fn a_port_lays_out_depot_bays_and_a_truck_road_round_its_stacks() {
     assert!(n(crate::BAY_TIER) <= 3);
     assert!(n(crate::BAY_TIER) == 3 || n(crate::PARK_TIER) == 0, "depot bays only after the loading bays");
 }
+
+/// [r23-fix] A neon tower with no business, tenants or ads to name still
+/// carries its neon: plain tubes on the boards and blades (since r22-signs
+/// those boards were left bare and the style lost its look).
+#[test]
+fn a_neon_tower_keeps_its_neon_with_nothing_to_name() {
+    let rules = BuildingRules::default();
+    let pal = Palette::default();
+    let lots = many_lots(LandUse::Commercial);
+    let lot = lots.iter().max_by(|a, b| polygon_area(&a.polygon).abs().total_cmp(&polygon_area(&b.polygon).abs())).unwrap();
+    // A home's land use: the sign plan's boards carry nothing at all.
+    let g = generate_styled(lot, LandUse::Residential, 8, Tier::Mid, 0.9, 3, Style::NeonTower, &rules, &pal);
+    let lit_front = g.get(Surface::Glow).positions.iter().zip(&g.get(Surface::Glow).colors).filter(|(p, c)| p[1] > 5.0 && c[0] + c[1] + c[2] > 1.5 && c[3] < WINDOW_LIGHT_MARK).count();
+    assert!(lit_front > 200, "neon over the ground floor: {lit_front} bright vertices");
+}

@@ -998,6 +998,8 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("pitch", "rad"),
         ("follow", "citizen/car id or {citizen|car|bot|building: id}; any camera command ends a follow"),
         ("mode", "orbit|walk|drive"),
+        ("bookmark_save", "1..4: keep the orbit view in that bookmark (Shift+F1..F4 in game)"),
+        ("bookmark", "1..4: fly to that bookmark's view (F1..F4 in game)"),
     ] },
     Cmd { name: "nav", aliases: &[], effect: View, run: nav::nav, help: &[
         ("do", "pan_up|pan_down|pan_left|pan_right|zoom_in|zoom_out|rotate_left|rotate_right|tilt_up|tilt_down (as the on-screen pad's buttons), north, reset"),
@@ -1047,6 +1049,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("layer", "zoning|land_value|districts|traffic|traffic_types|paths|people|pollution, a land survey layer (farmland|oil|geothermal|rock|sand|water|shipping|best_industry|best_farming|best_oil|best_refinery|best_manufacturing|best_logistics|best_fishing|best_tech), or projects (the dim other-projects switch, not a layer)"),
         ("on", "bool, omitted toggles; on hides every other layer"),
         ("land", "a land survey layer key, or none"),
+        ("junction", "route_view on a selected street: a or b (the junction at that end) or none (the street)"),
         ("<layer name>", "bool (older form): true shows it alone, false hides it if it shows"),
     ] },
     Cmd { name: "lighting", aliases: &[], effect: View, run: look::lighting, help: &[

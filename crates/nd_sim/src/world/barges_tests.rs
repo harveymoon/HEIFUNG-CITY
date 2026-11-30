@@ -42,12 +42,31 @@ fn an_island_site_with_no_road_or_ferry_gets_its_loads_by_works_barge() {
     assert!(landing.ashore <= crate::world::barges::ASHORE_MAX + 60.0);
     let plan = w.barge_plan(isle).expect("a barge can sail from the town terminal to the island");
     assert_eq!(plan.from, Some(town), "from the quay in town");
+    // [r23-islands] A load from the town terminal's own street is driven
+    // there by lorry: the lorry leg ends at the quay.
+    if let Some((_, quay)) = w.barge_feeder_route(crate::world::market::TruckOrigin::Building(town), isle) {
+        assert_eq!(quay, town, "the lorry leg goes to the quay the barge loads at");
+    }
     // Run: its loads come by barge, and the site builds.
     let mut minds = IdleMind;
     let mut saw = (false, false, false);
+    let mut fed = false;
+    let mut heading: std::collections::HashMap<crate::boats::BoatId, Vec2> = Default::default();
     for _ in 0..(4 * 1440) {
         w.tick(&mut minds);
-        for b in w.boats.boats.values().filter(|b| b.mooring == Mooring::Works) {
+        fed |= !w.boats.barge_feeders.is_empty();
+        for (id, b) in w.boats.boats.iter().filter(|(_, b)| b.mooring == Mooring::Works) {
+            // [r23-islands] Harvey's flag 1 of 2026-11-30: no creeping and
+            // snapping back at the landing, no flip on the spot to go home.
+            let d = b.pose(1.0).1;
+            if b.trip.is_none() {
+                heading.remove(&id);
+            } else if let Some(was) = heading.insert(id, d) {
+                assert!(was.dot(d) > 0.5, "the barge turns, not flips: {was:?} -> {d:?} ({:?})", b.barge.as_ref().map(|r| r.phase));
+            }
+            if b.barge.as_ref().is_some_and(|r| r.phase == BargePhase::Unloading) {
+                assert!(b.pose(0.0).0.distance(b.pose(1.0).0) < 1e-3, "a barge at the landing stands still between ticks");
+            }
             assert_eq!(b.kind, BoatKind::WorksBarge);
             let r = b.barge.as_ref().expect("a works barge has a run");
             assert_eq!(r.site, isle);
@@ -67,6 +86,9 @@ fn an_island_site_with_no_road_or_ferry_gets_its_loads_by_works_barge() {
         }
     }
     assert!(saw.0 && saw.1 && saw.2, "a barge loaded, sailed and unloaded: {saw:?}");
+    // [r23-islands] (Here the loads come from out of town; a lorry drives
+    // them to the quay when a road from where they set off reaches it.)
+    let _ = fed;
     let st = &w.boats.barges;
     assert!(st.runs_total >= 1 && st.loads_total >= 1, "barge runs {} loads {}", st.runs_total, st.loads_total);
     assert!(st.hire_total > 0.0, "the hire was paid");
