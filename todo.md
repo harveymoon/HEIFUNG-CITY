@@ -811,6 +811,14 @@ Found in nd_procgen outside `src/buildings/` and judged too risky or too big for
 - [ ] sc-street left: kerb ramps still 1:6 (ADA 1:12 needs 1.6 m; the junction pads leave holes with the deeper corner ribbon)
 - [ ] sc-street left: toll islands 0.9 m (FHWA 1.8-2.4 m); station hall ramp gradient unchecked
 
+- [x] sc-buildings: drawn floors now match the building's floors on 10 Hong Kong / Akira styles (they drew 2-7 extra), real stair housings, lift rooms, balcony guards (1.1 m) and container gantries; 49 items checked against standards (docs/scale/buildings.md)
+- [ ] sc-buildings Left: stadium lot (1,800-3,840 m²) is too small for a real pitch (105 x 68 m); needs a bigger `ServiceKind::Stadium.min_area` (sim, Harvey's call)
+- [ ] sc-buildings Left: power plant sites are scale models of their output (40 MW wind on 800 m², 400 MW nuclear on 1,500 m²); cooling towers ~50 m vs 100-200 m real (sim balance)
+
+- [x] sc-vehicles: road vehicles drawn on their sim body (they stood half a length ahead), articulated lorry 9.6 -> 16.5 m and artic bus 13.6 -> 18.1 m (sim too), bus/hatchback axles, heavy lorry cabs 3.05 m, helicopter, fire engine, ambulance, police car, coaches, plane fuselages, pallets to real sizes (docs/scale/vehicles.md)
+- [ ] sc-vehicles left: rigid lorries, fire engines and ambulances still queue as 4.5 m cars (overlap in standing queues; needs the kerb parking reworked first)
+- [ ] sc-vehicles left: straddle carrier 6.0 m wide (real about 4.9 m) and the rail yard gantry at 11.4 m (real RMG 15-18 m over a four-high stack)
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
