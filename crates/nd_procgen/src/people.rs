@@ -245,12 +245,32 @@ impl Builder<'_> {
 }
 
 /// Head and hair on a head whose bottom centre is `at`.
+/// [sc-people] The head box at scale 1, metres: 0.24 chin to crown, 0.17
+/// across, 0.21 front to back. Pheasant and Haslegrave, *Bodyspace* (3rd
+/// ed., 2006), British adults: head height 232 mm (men) / 217 (women),
+/// breadth 155 / 145, length 195 / 180, at a stature of 1.76 m; a little
+/// over, for the hair the box carries. (It was 0.27 x 0.22 x 0.24, half as
+/// wide again as a real head.)
+pub const HEAD_H: f32 = 0.24;
+const HEAD_W: f32 = 0.17;
+const HEAD_D: f32 = 0.21;
+/// [sc-people] The neck between the shoulders' top and the chin.
+pub const NECK_H: f32 = 0.06;
+/// Shoulder (torso top) height of a standing figure at scale 1.
+pub const SHOULDER_Y: f32 = 1.46;
+/// A child's head is this much bigger than a grown-up's at scale 1 (a
+/// six-year-old's head is about a sixth of their height, a grown-up's a
+/// seventh to an eighth).
+pub const CHILD_HEAD: f32 = 1.28;
+
 fn head(b: &mut Builder, k: &PersonKey, at: Vec3, scale: f32, skin: [f32; 3]) {
-    let hw = 0.22 * scale;
-    let hd = 0.24 * scale;
-    let hh = 0.27 * scale;
+    let hw = HEAD_W * scale;
+    let hd = HEAD_D * scale;
+    let hh = HEAD_H * scale;
     let (hb, ht) = (at.y, at.y + hh);
     b.part(Vec3::new(at.x - hd / 2.0, hb, -hw / 2.0), Vec3::new(at.x + hd / 2.0, ht, hw / 2.0), skin, 0, false);
+    // The neck down to the shoulders.
+    b.part(Vec3::new(at.x - 0.05 * scale, hb - NECK_H - 0.01, -0.05 * scale), Vec3::new(at.x + 0.05 * scale, hb + 0.01, 0.05 * scale), skin, 0, false);
     let hair_rgb = hair_rgb(k);
     let dyed = k.hair >= 8;
     let cell = if dyed { dim_cell(k.hair - 8) } else { 0 };
@@ -304,10 +324,14 @@ pub fn person_mesh(k: &PersonKey) -> MeshData {
         2 => 1.18,
         _ => 1.0,
     };
-    let head_scale = if k.child { 1.28 } else { 1.0 };
+    let head_scale = if k.child { CHILD_HEAD } else { 1.0 };
     let swim = k.outfit == OUTFIT_SWIM;
     let outfit = if swim { Outfit::Tee } else { Outfit::ALL[(k.outfit as usize).min(Outfit::ALL.len() - 1)] };
-    let (tw, td) = (0.44 * bw, 0.25 * bw);
+    // [sc-people] The torso 0.32 m across (was 0.44) and the arms beside
+    // it: 0.52 m over the arms for the average build, as the near figure.
+    // Bodyspace: shoulder (bideltoid) breadth 465 mm (men) / 395 (women),
+    // chest breadth 305 / 280, chest depth 250 / 240.
+    let (tw, td) = (0.32 * bw, 0.25 * bw);
     let bare_arms = matches!(outfit, Outfit::Tee | Outfit::Dress);
     let (sleeve, sleeve_cell) = if bare_arms { (skin, 0) } else { (main, main_cell) };
     let (legs, legs_cell) = match outfit {
@@ -321,7 +345,7 @@ pub fn person_mesh(k: &PersonKey) -> MeshData {
         seated(&mut b, k, bw, td, tw, head_scale, skin, (main, main_cell), (legs, legs_cell), (sleeve, sleeve_cell), (trim, trim_cell), outfit);
     } else if !k.ride {
         let hip = 0.86;
-        let top = 1.46;
+        let top = SHOULDER_Y;
         // Legs.
         for s in [-1.0f32, 1.0] {
             let z = s * 0.085 * bw;
@@ -335,12 +359,12 @@ pub fn person_mesh(k: &PersonKey) -> MeshData {
         if outfit == Outfit::Dress {
             let ring = |y: f32, hx: f32, hz: f32| vec![Vec3::new(-hx, y, -hz), Vec3::new(hx, y, -hz), Vec3::new(hx, y, hz), Vec3::new(-hx, y, hz)];
             let v0 = b.m.positions.len();
-            b.m.frustum(&ring(0.44, 0.2 * bw, 0.27 * bw), &ring(0.9, 0.13 * bw, 0.22 * bw), rgba(main));
+            b.m.frustum(&ring(0.44, 0.2 * bw, 0.22 * bw), &ring(0.9, 0.13 * bw, 0.17 * bw), rgba(main));
             b.paint(v0, main_cell);
         }
         // Arms.
         for s in [-1.0f32, 1.0] {
-            let z = s * (tw / 2.0 + 0.055);
+            let z = s * (tw / 2.0 + 0.05);
             b.part(Vec3::new(-0.06, 0.82, z - 0.05), Vec3::new(0.06, top - 0.02, z + 0.05), sleeve, sleeve_cell, true);
         }
         // Trim: the line of colour that shows at night.
@@ -356,7 +380,7 @@ pub fn person_mesh(k: &PersonKey) -> MeshData {
             Outfit::Dress => band(&mut b, 0.88, 0.94, 0.012),
             Outfit::Coat => b.part(Vec3::new(-td * 0.56 - 0.012, top - 0.07, -tw * 0.52 - 0.012), Vec3::new(td * 0.56 + 0.012, top + 0.02, tw * 0.52 + 0.012), trim, trim_cell, false),
         }
-        head(&mut b, k, Vec3::new(0.0, top + 0.03, 0.0), head_scale, skin);
+        head(&mut b, k, Vec3::new(0.0, top + NECK_H, 0.0), head_scale, skin);
         if k.tourist {
             // A daypack on the back in the accent colour with a reflective
             // band that catches the night, and a dark camera at the chest.
@@ -375,10 +399,14 @@ pub fn person_mesh(k: &PersonKey) -> MeshData {
         // colour, a saddle, a stem and drop of bars. [round-wheels]
         let dark = [0.03, 0.03, 0.035];
         let steel = [0.35, 0.36, 0.4];
-        for x in [-0.55f32, 0.55] {
+        // [sc-people] As the near figure's bike: a 1.06 m wheelbase (a city
+        // bike's 1.05-1.15), 0.68 m wheels (ISO 5775 622 mm rim with a
+        // 35 mm tyre: 0.69), the bars 1.12 m up (they were 1.24, over a
+        // 1.10 m wheelbase). All at scale 1, as the rider.
+        for x in [-0.53f32, 0.53] {
             b.wheel(Vec3::new(x, 0.34, 0.0), 0.34, 0.29, 0.028, dark);
         }
-        let (rear, front) = (Vec3::new(-0.55, 0.34, 0.0), Vec3::new(0.55, 0.34, 0.0));
+        let (rear, front) = (Vec3::new(-0.53, 0.34, 0.0), Vec3::new(0.53, 0.34, 0.0));
         let bb = Vec3::new(-0.02, 0.3, 0.0);
         let seat = Vec3::new(-0.15, 0.86, 0.0);
         let head_top = Vec3::new(0.36, 0.98, 0.0);
@@ -388,8 +416,8 @@ pub fn person_mesh(k: &PersonKey) -> MeshData {
         }
         // Fork, stem and the bars across.
         b.tube(head_low, front, 0.018, steel, 0);
-        b.tube(head_top, Vec3::new(0.38, 1.24, 0.0), 0.02, steel, 0);
-        b.tube(Vec3::new(0.38, 1.24, -0.24), Vec3::new(0.38, 1.24, 0.24), 0.018, dark, 0);
+        b.tube(head_top, Vec3::new(0.36, 1.12, 0.0), 0.02, steel, 0);
+        b.tube(Vec3::new(0.36, 1.12, -0.24), Vec3::new(0.36, 1.12, 0.24), 0.018, dark, 0);
         b.part(Vec3::new(-0.27, 0.86, -0.06), Vec3::new(-0.03, 0.91, 0.06), dark, 0, true);
         // The rider, seated, leaning on the bars.
         for s in [-1.0f32, 1.0] {
@@ -397,14 +425,17 @@ pub fn person_mesh(k: &PersonKey) -> MeshData {
             b.part(Vec3::new(-0.2, 0.9, z - 0.07 * bw), Vec3::new(0.2, 1.02, z + 0.07 * bw), legs, legs_cell, true);
             b.part(Vec3::new(0.12, 0.3, z - 0.06 * bw), Vec3::new(0.24, 0.92, z + 0.06 * bw), legs, legs_cell, true);
         }
-        let top = 1.58;
+        // [sc-people] Seat to crown 0.92 m as the near rider's (Bodyspace
+        // sitting height 0.91 m men / 0.85 women; the torso was 8 cm
+        // longer), the arms down to the grips.
+        let top = 1.50;
         b.part(Vec3::new(-0.24 - td / 2.0 + 0.1, 0.98, -tw / 2.0), Vec3::new(-0.14 + td / 2.0, top, tw / 2.0), main, main_cell, false);
         for s in [-1.0f32, 1.0] {
             let z = s * (tw / 2.0 + 0.05);
-            b.part(Vec3::new(-0.1, 1.3, z - 0.05), Vec3::new(0.36, 1.4, z + 0.05), sleeve, sleeve_cell, true);
+            b.tube(Vec3::new(-0.12, top - 0.06, z), Vec3::new(0.33, 1.15, z * 0.9 + s * 0.02), 0.048, sleeve, sleeve_cell);
         }
         b.part(Vec3::new(-0.24 - td / 2.0 + 0.09, 1.0, -tw / 2.0 - 0.01), Vec3::new(-0.14 + td / 2.0 + 0.01, 1.06, tw / 2.0 + 0.01), trim, trim_cell, false);
-        head(&mut b, k, Vec3::new(-0.12, top + 0.03, 0.0), head_scale, skin);
+        head(&mut b, k, Vec3::new(-0.12, top + NECK_H, 0.0), head_scale, skin);
     }
     m
 }
@@ -448,7 +479,7 @@ fn seated(b: &mut Builder, k: &PersonKey, bw: f32, td: f32, tw: f32, head_scale:
         // The coat's skirt over the seat.
         b.part(Vec3::new(-td / 2.0 - 0.06, seat, -tw * 0.55), Vec3::new(td / 2.0 + 0.04, y0 + 0.2, tw * 0.55), main.0, main.1, true);
     }
-    head(b, k, Vec3::new(-0.02 + lean * 1.5, y1 + 0.03, 0.0), head_scale, skin);
+    head(b, k, Vec3::new(-0.02 + lean * 1.5, y1 + NECK_H, 0.0), head_scale, skin);
 }
 
 // ── [fire-scene] firefighters ──────────────────────────────────────────────
@@ -699,10 +730,10 @@ mod tests {
         for k in every_key().filter(|k| k.ride) {
             let m = person_mesh(&k);
             for p in m.positions.iter().filter(|p| p[1] < 0.02) {
-                let off = (p[0].abs() - 0.55).abs();
+                let off = (p[0].abs() - 0.53).abs();
                 assert!(off < 0.07, "{k:?}: ground contact at {p:?}");
             }
-            let rim = m.positions.iter().filter(|p| ((p[0].abs() - 0.55).hypot(p[1] - 0.34) - 0.34).abs() < 1e-3).count();
+            let rim = m.positions.iter().filter(|p| ((p[0].abs() - 0.53).hypot(p[1] - 0.34) - 0.34).abs() < 1e-3).count();
             assert!(rim >= 2 * WHEEL_SIDES * 4, "{k:?}: only {rim} rim vertices");
         }
     }
@@ -735,6 +766,28 @@ mod tests {
             let bare = |m: &MeshData| m.positions.iter().zip(&m.colors).filter(|(p, c)| p[1] < 0.5 && (c[0] - skin[0]).abs() < 1e-3 && (c[1] - skin[1]).abs() < 1e-3).count();
             let (d, s) = (bare(&person_mesh(&dressed)), bare(&person_mesh(&swim)));
             assert!(s > d + 8, "sit {sit}: swimwear bares the legs ({d} -> {s})");
+        }
+    }
+
+    /// [sc-people] The figures' crown (a bald head's top) is where
+    /// `nd_sim::looks` takes it to be when it scales them to a citizen's
+    /// height in metres, and they are realistically wide.
+    #[test]
+    fn the_crown_is_where_the_looks_scale_it_from() {
+        use nd_sim::looks::{CHILD_FIGURE_CROWN_M, FIGURE_CROWN_M};
+        let bald = HairStyle::ALL.iter().position(|s| *s == HairStyle::Bald).unwrap() as u8;
+        for (child, want) in [(false, FIGURE_CROWN_M), (true, CHILD_FIGURE_CROWN_M)] {
+            for build in 0..3 {
+                let k = PersonKey { style: bald, outfit: 0, build, child, skin: 3, hair: 0, fav: [0, 1], wear: 1, ride: false, tourist: false, sit: 0 };
+                let m = person_mesh(&k);
+                let top = m.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
+                assert!((top - want).abs() < 1e-3, "child {child}: crown {top}, looks has {want}");
+                // Over the arms at the shoulders, scaled to an average
+                // grown-up (1.654 m): Bodyspace bideltoid 0.395-0.465 m,
+                // p99 men about 0.53 m, and the clothes over it.
+                let wide = m.positions.iter().filter(|p| p[1] > 1.2 && p[1] < 1.4).map(|p| p[2].abs()).fold(0.0, f32::max) * 2.0 * 1.654 / FIGURE_CROWN_M;
+                assert!((0.40..0.56).contains(&wide), "build {build}: {wide} m over the arms");
+            }
         }
     }
 

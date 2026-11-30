@@ -265,6 +265,57 @@ impl ShownHair {
 }
 
 const GENE_SALT: u64 = 0x5EED_0F_6E4E5;
+/// [sc-people] Mean grown-up height, metres, both sexes together (the game
+/// has no sex): NCD-RisC, "A century of trends in adult human height",
+/// eLife 2016;5:e13410, world means for the 1996 birth cohort, men
+/// 171.3 cm and women 159.5 cm.
+pub const ADULT_MEAN_M: f32 = 1.654;
+/// [sc-people] Metres of grown-up height per unit of `Appearance::height`
+/// off 1. `height` has an SD of 0.041, so this gives an SD of 9.2 cm: the
+/// pooled spread of both sexes (within-sex SD about 7 cm, CDC NHANES
+/// 2015-2018 anthropometric reference data, plus the 11.8 cm gap between
+/// the sexes' means).
+pub const HEIGHT_SPREAD_M: f32 = 2.25;
+/// [sc-people] Crown height of the adult figure meshes at scale 1
+/// (`nd_procgen::people`; a test there keeps the two in step).
+pub const FIGURE_CROWN_M: f32 = 1.76;
+/// [sc-people] Crown height of the child figure (the same body, a head
+/// 1.28 times the size) at scale 1.
+pub const CHILD_FIGURE_CROWN_M: f32 = 1.8272;
+/// [sc-people] Height at each age in years (shown at the middle of the
+/// year: age 0 is six months old) as a share of grown-up height: the
+/// sex-averaged medians of the WHO Child Growth Standards (length/height
+/// for age, 0-5 y) and the WHO Growth Reference 2007 (5-19 y), over the
+/// age-19 median (169.85 cm). 0.5 y 66.7 cm, 5.5 y 112.7, 10.5 y 141.1,
+/// 15.5 y 166.5, 17.5 y 169.3.
+pub const GROWTH: [f32; ADULT_AGE as usize] = [
+    0.393, 0.480, 0.538, 0.585, 0.627, 0.664, 0.697, 0.731, 0.764, 0.797, 0.831, 0.866, 0.902, 0.936, 0.962, 0.980, 0.991, 0.997,
+];
+/// [sc-people] Height lost with age as a share of grown-up height, at
+/// (age, share), straight lines between: the Baltimore Longitudinal Study
+/// of Aging (Sorkin, Muller and Andres, Am J Epidemiol 1999;150:969-977):
+/// from 30 to 70 men lose about 3 cm and women 5 cm, by 80 about 5 and
+/// 8 cm (pooled 4 cm, 2.4%, at 70 and 6.5 cm, 3.9%, at 80); 90 carries the
+/// 70-80 rate on.
+pub const SHRINK: [(u8, f32); 5] = [(30, 0.0), (50, 0.006), (70, 0.024), (80, 0.039), (90, 0.054)];
+
+/// [sc-people] [`SHRINK`] at `age`.
+pub fn shrink(age: u8) -> f32 {
+    let a = age as f32;
+    let mut prev = SHRINK[0];
+    if age <= prev.0 {
+        return 0.0;
+    }
+    for &(x, y) in &SHRINK[1..] {
+        if age <= x {
+            let t = (a - prev.0 as f32) / (x - prev.0) as f32;
+            return prev.1 + (y - prev.1) * t;
+        }
+        prev = (x, y);
+    }
+    prev.1
+}
+
 const LOOK_SALT: u64 = 0x100C_5A1E_D00D;
 const KIN_SALT: u64 = 0x0A11_E4ED_4A57;
 
@@ -397,16 +448,32 @@ impl Appearance {
         Appearance { genes, style, dye, grey_at, height, build, fav: [first, second], outfit }
     }
 
-    /// Overall size at this age, `1` an average adult.
-    pub fn stature(&self, age: u8) -> f32 {
+    /// [sc-people] Grown-up height in metres: the pooled adult mean plus
+    /// [`HEIGHT_SPREAD_M`] per unit of `height` off 1 (`height` is drawn
+    /// as a triangle on 0.9..1.1, so 1.43..1.88 m, SD 9.2 cm).
+    pub fn adult_height_m(&self) -> f32 {
+        ADULT_MEAN_M + (self.height - 1.0) * HEIGHT_SPREAD_M
+    }
+
+    /// [sc-people] Standing height (crown of the head) at this age, metres:
+    /// a child grows along the WHO median curve ([`GROWTH`]) towards their
+    /// grown-up height; from 30 on the spine settles ([`SHRINK`]).
+    pub fn height_m(&self, age: u8) -> f32 {
+        let adult = self.adult_height_m();
         if age < ADULT_AGE {
-            let k = (age as f32 / (ADULT_AGE - 1) as f32).clamp(0.0, 1.0).powf(0.85);
-            0.42 + (self.height - 0.42) * k
-        } else if age >= RETIRE_AGE + 8 {
-            self.height * 0.97
+            adult * GROWTH[age as usize]
         } else {
-            self.height
+            adult * (1.0 - shrink(age))
         }
+    }
+
+    /// Scale of the figure meshes at this age: [`Appearance::height_m`]
+    /// over the crown height the figure is modelled at (the adult figure
+    /// [`FIGURE_CROWN_M`], the child's with its bigger head
+    /// [`CHILD_FIGURE_CROWN_M`]). About 0.94 for an average adult.
+    pub fn stature(&self, age: u8) -> f32 {
+        let crown = if age < ADULT_AGE { CHILD_FIGURE_CROWN_M } else { FIGURE_CROWN_M };
+        self.height_m(age) / crown
     }
 
     pub fn shown_hair(&self, age: u8) -> ShownHair {
@@ -537,18 +604,38 @@ mod tests {
             assert!((l.fav[0] as usize) < COLORS.len() && (l.fav[1] as usize) < COLORS.len());
             if *age < ADULT_AGE {
                 assert!(l.style != HairStyle::Bald && l.style != HairStyle::Mohawk && l.dye.is_none(), "{age}: {l:?}");
-                assert!(l.stature(*age) < l.height + 1e-3);
+                assert!(l.height_m(*age) < l.adult_height_m() + 1e-3);
                 assert_ne!(l.shown_hair(*age), ShownHair::White);
             }
             if l.style == HairStyle::Mohawk {
                 assert!(*age < 36);
             }
-            assert!(l.stature(*age) > 0.4 && l.stature(*age) < 1.15);
+            assert!(l.stature(*age) > 0.12 && l.stature(*age) < 1.1);
+            assert!(l.height_m(*age) > 0.55 && l.height_m(*age) < 1.9, "{age}: {}", l.height_m(*age));
         }
         let old_grey = looks.iter().filter(|(a, l)| *a >= 85 && l.dye.is_none()).all(|(a, l)| matches!(l.shown_hair(*a), ShownHair::Grey | ShownHair::White));
         assert!(old_grey, "everyone over 85 has gone grey");
         let d = Appearance::of_seed(5, 30, Tier::Low).describe(30, Tier::Low);
         assert!(d.contains("skin") && d.contains("wears"), "{d}");
+    }
+
+    /// [sc-people] Heights by age against the references (see `GROWTH`,
+    /// `ADULT_MEAN_M`, `SHRINK`): the mean over many seeds within a couple
+    /// of centimetres of the pooled medians, grown-ups 1.43..1.88 m.
+    #[test]
+    fn heights_by_age_follow_the_growth_references() {
+        let mean = |age: u8| (0..4000u64).map(|s| Appearance::of_seed(s.wrapping_mul(0x9E37_79B9_7F4A_7C15), age, Tier::Mid).height_m(age)).sum::<f32>() / 4000.0;
+        for (age, want) in [(0u8, 0.65), (5, 1.098), (10, 1.374), (15, 1.621), (30, 1.654), (70, 1.614), (80, 1.590)] {
+            let got = mean(age);
+            assert!((got - want).abs() < 0.02, "age {age}: {got:.3} m, want {want}");
+        }
+        for s in 0..4000u64 {
+            let l = Appearance::of_seed(s, 30, Tier::Mid);
+            assert!((1.43..1.89).contains(&l.height_m(30)), "{}", l.height_m(30));
+        }
+        assert!(GROWTH.windows(2).all(|w| w[0] < w[1]) && GROWTH[ADULT_AGE as usize - 1] < 1.0);
+        assert_eq!(shrink(20), 0.0);
+        assert!((shrink(75) - 0.0315).abs() < 1e-4);
     }
 
     #[test]

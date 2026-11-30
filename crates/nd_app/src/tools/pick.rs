@@ -249,7 +249,9 @@ fn person_distance(w: &World, id: nd_sim::CitizenId, c: &nd_sim::Citizen, f: f32
 }
 
 /// [r18-motion] How tall a figure is picked, metres (a grown-up's head).
-const FIGURE_HEIGHT: f32 = 1.75;
+/// [sc-people] 1.65: the figures are drawn at real heights now (mean
+/// grown-up 1.654 m, `nd_sim::looks::ADULT_MEAN_M`).
+const FIGURE_HEIGHT: f32 = 1.65;
 
 /// [r18-motion] A click this close to a figure (as drawn) is on it, metres.
 const PERSON_ON: f32 = 0.7;

@@ -143,22 +143,27 @@ pub(super) fn setup(
     let citizen_selected = materials.add(unlit([8.0, 8.0, 8.0]));
     let citizen_mesh = {
         let mut m = MeshData::default();
-        m.boxed(Vec3::new(0.0, 0.42, 0.0), Vec3::new(0.34, 0.84, 0.28), 0.0, [0.45, 0.45, 0.5, 1.0]);
-        m.boxed(Vec3::new(0.0, 1.14, 0.0), Vec3::new(0.5, 0.62, 0.3), 0.0, [1.0, 1.0, 1.0, 1.0]);
-        m.boxed(Vec3::new(0.0, 1.62, 0.0), Vec3::new(0.25, 0.26, 0.25), 0.0, [1.3, 1.2, 1.1, 1.0]);
+        // [sc-people] The plain stand-in at the figures' scale-1 size (crown
+        // 1.76 m, 0.46 m over the shoulders, a 0.17 x 0.24 m head): it was
+        // 0.5 m wide with a 0.25 m cube for a head.
+        m.boxed(Vec3::new(0.0, 0.42, 0.0), Vec3::new(0.32, 0.84, 0.26), 0.0, [0.45, 0.45, 0.5, 1.0]);
+        m.boxed(Vec3::new(0.0, 1.14, 0.0), Vec3::new(0.46, 0.64, 0.26), 0.0, [1.0, 1.0, 1.0, 1.0]);
+        m.boxed(Vec3::new(0.0, 1.64, 0.0), Vec3::new(0.21, 0.24, 0.17), 0.0, [1.3, 1.2, 1.1, 1.0]);
         meshes.add(shared_mesh(&m, false))
     };
     let bike_mesh = {
         let mut m = MeshData::default();
         // wheels, frame, seated rider
-        for x in [-0.55f32, 0.55] {
+        // [sc-people] As the rider figure: wheels 1.06 m apart, the bars
+        // 1.12 m up, the crown 1.83 m (it was 1.95).
+        for x in [-0.53f32, 0.53] {
             m.boxed(Vec3::new(x, 0.34, 0.0), Vec3::new(0.68, 0.68, 0.06), 0.0, [0.1, 0.1, 0.1, 1.0]);
         }
-        m.boxed(Vec3::new(0.0, 0.6, 0.0), Vec3::new(1.1, 0.06, 0.06), 0.0, [0.6, 0.6, 0.65, 1.0]);
-        m.boxed(Vec3::new(0.35, 0.95, 0.0), Vec3::new(0.06, 0.6, 0.4), 0.0, [0.6, 0.6, 0.65, 1.0]);
+        m.boxed(Vec3::new(0.0, 0.6, 0.0), Vec3::new(1.06, 0.06, 0.06), 0.0, [0.6, 0.6, 0.65, 1.0]);
+        m.boxed(Vec3::new(0.35, 0.89, 0.0), Vec3::new(0.06, 0.48, 0.48), 0.0, [0.6, 0.6, 0.65, 1.0]);
         m.boxed(Vec3::new(-0.15, 0.95, 0.0), Vec3::new(0.4, 0.5, 0.26), 0.0, [0.45, 0.45, 0.5, 1.0]);
-        m.boxed(Vec3::new(-0.2, 1.4, 0.0), Vec3::new(0.45, 0.55, 0.3), 0.0, [1.0, 1.0, 1.0, 1.0]);
-        m.boxed(Vec3::new(-0.15, 1.82, 0.0), Vec3::new(0.25, 0.26, 0.25), 0.0, [1.3, 1.2, 1.1, 1.0]);
+        m.boxed(Vec3::new(-0.2, 1.3, 0.0), Vec3::new(0.4, 0.5, 0.3), 0.0, [1.0, 1.0, 1.0, 1.0]);
+        m.boxed(Vec3::new(-0.15, 1.71, 0.0), Vec3::new(0.21, 0.24, 0.17), 0.0, [1.3, 1.2, 1.1, 1.0]);
         meshes.add(shared_mesh(&m, false))
     };
     let car_bodies = pal
