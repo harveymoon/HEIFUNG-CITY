@@ -17,7 +17,7 @@ pub fn boat_json(w: &World, id: BoatId, f: f32) -> Option<Value> {
         json!({
             "purpose": t.purpose.key(), "purpose_label": t.purpose.label(), "to": t.to, "place": t.place.map(key_str),
             "leg": match t.leg { Leg::Out => "out", Leg::Stay => "there", Leg::Back => "back" },
-            "started": hhmm(t.started), "turns_home_by": hhmm(t.turn_by), "length_m": t.length().round(), "along_m": t.s.round(), "stay_min_left": t.stay,
+            "started": hhmm(t.started), "turns_home_by": (t.turn_by != u64::MAX).then(|| hhmm(t.turn_by)), "length_m": t.length().round(), "along_m": t.s.round(), "stay_min_left": t.stay,
             "end": t.path.last().map(|e| [e.x.round(), e.y.round()]),
         })
     });

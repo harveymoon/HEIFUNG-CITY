@@ -152,10 +152,31 @@ pub(super) fn sync_private_boats(
         } else if b.kind == BoatKind::WorksBarge {
             // [r22-islands] A works barge's deck cargo while laden.
             show(&mut q, e.rider, b.barge.as_ref().is_some_and(|r| !r.loads.is_empty()));
+            // [r23-islands] Unloading at the landing: the stacks on deck go
+            // down as they are carried ashore.
+            if let Some(k) = b.barge.as_ref().and_then(|r| barge_unload_left(w, r, f)) {
+                if let Ok((mut x, _)) = q.get_mut(e.rider) {
+                    let deck = nd_procgen::terrain::WORKS_BARGE_DECK_Y;
+                    x.scale = Vec3::new(1.0, k, 1.0);
+                    x.translation.y += deck * (1.0 - k);
+                }
+            }
         } else {
             show(&mut q, e.rider, out && b.kind == BoatKind::JetSki);
         }
     }
+}
+
+/// [r23-islands] The share of a works barge's deck cargo still aboard
+/// while it unloads at the landing (None: not unloading).
+fn barge_unload_left(w: &World, r: &nd_sim::world::barges::BargeRun, f: f32) -> Option<f32> {
+    use nd_sim::world::barges::{BargePhase, UNLOAD_MINUTES, UNLOAD_PER_METRE};
+    if r.phase != BargePhase::Unloading {
+        return None;
+    }
+    let total = (UNLOAD_MINUTES + (r.landing.ashore * UNLOAD_PER_METRE).ceil() as u64).max(1) as f32;
+    let left = (r.until as f32 - (w.clock.tick as f32 + f)).max(0.0);
+    Some((left / total).clamp(0.15, 1.0))
 }
 
 /// The home docks, redrawn when the set of them changes.

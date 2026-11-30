@@ -49,6 +49,10 @@ impl World {
             if self.reach_pier(id, b) {
                 return;
             }
+            // [r23-islands] At the quay for the works boat out to the site.
+            if self.crew_board(id, b) {
+                return;
+            }
         }
         // [ferries] At the terminal for a day out: aboard.
         if let Some(b) = to {

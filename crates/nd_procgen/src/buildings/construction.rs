@@ -124,13 +124,22 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
     let keep_out = offset_poly(poly, -1.2);
     let clear = |p: Vec2| c.inside_local(p) && distance_to_boundary(p, &c.lot_poly) > 1.4 && !(keep_out.len() >= 3 && point_in_polygon(p, &keep_out));
     let yard_front = front.out * -1.0;
+    // [r23-islands] Harvey's flag 2 of 2026-11-30: a site no road reaches
+    // gets no lorries; what it has came over on the works barge.
+    let water = c.by_water;
+    // Where the slab or raft is free to stand things on, and how high:
+    // an island lot is often all footprint, so its stacks, crew and crane
+    // stand on the deck being worked.
+    let deck_y = if floors_done > 0 && shell_top.is_none() { slab_top + 0.35 } else { 0.35 };
+    let decked = water && poly.len() >= 3 && !landscaping && (shell_top.is_none() || built < 0.5);
+    let on_deck = |rng: &mut nd_sim::SimRng| -> Option<Vec2> { if decked { random_in_poly(rng, poly, 1.0) } else { None } };
     // Cabin and mixer by the gate.
     let cabin_at = front.at(-front.len * 0.32, -3.6);
     if clear(cabin_at) && clear(cabin_at + yard_front * 1.6) {
         site_cabin(g, c, &mut sub(c, 4), cabin_at, front.yaw());
     }
     let truck_at = front.at(front.len * 0.22, -5.2);
-    if progress < 0.97 && clear(truck_at) && clear(truck_at + front.tangent * 3.5) && clear(truck_at - front.tangent * 3.5) {
+    if !water && progress < 0.97 && clear(truck_at) && clear(truck_at + front.tangent * 3.5) && clear(truck_at - front.tangent * 3.5) {
         let rng = &mut sub(c, 5);
         let side = if rng.random_bool(0.5) { 1.0 } else { -1.0 };
         mixer_truck(g, c, rng, truck_at, front.yaw() + std::f32::consts::FRAC_PI_2 * side);
@@ -141,7 +150,7 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
     }
     // [r14-builders] The builder's van parked inside the gate in its
     // colours, and a firm in town's own lorry with a load on the back.
-    if let Some((paint, local)) = builder.filter(|_| progress < 0.99) {
+    if let Some((paint, local)) = builder.filter(|_| progress < 0.99 && !water) {
         let yaw = front.yaw();
         let along = front.tangent;
         let fits = |p: Vec2, half: f32| clear(p) && clear(p + along * half) && clear(p - along * half);
@@ -161,15 +170,20 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
     for k in 0..stacks.max(0) {
         let rng = &mut sub(c, 100 + k as u64);
         let Some(p) = c.random_inside(rng, 2.0) else { continue };
-        if !clear(p) {
+        let (p, y) = if clear(p) {
+            (p, 0.0)
+        } else if let Some(q) = on_deck(rng) {
+            (q, deck_y)
+        } else {
             continue;
-        }
+        };
         let yaw = rng.random_range(-0.4..0.4);
         // [r14-materials] The site's real pile when it has one.
-        match c.pile.get(k as usize % c.pile.len().max(1)) {
-            Some(&good) => material_pile(g, c, rng, p, yaw, good),
+        let good = c.pile.get(k as usize % c.pile.len().max(1)).copied();
+        lifted(g, y, |g| match good {
+            Some(good) => material_pile(g, c, rng, p, yaw, good),
             None => material_stack(g, c, rng, p, yaw),
-        }
+        });
     }
     if progress < 0.5 {
         for k in 0..sub(c, 6).random_range(1..3) {
@@ -183,9 +197,17 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
         }
     }
 
+    // [r23-islands] A crawler crane brought over on the barge for a
+    // low-rise island job (a tower crane stands on the tall ones).
+    if water && !landscaping && c.floors < 6 && shell_top.is_none_or(|h| h < 18.0) && progress > 0.02 && progress < 0.97 && poly.len() >= 3 {
+        crawler_site_crane(g, c, &clear, poly, built, deck_y);
+    }
+
     // The crew: on the ground around the yard, and up on the top slab.
-    if (0.05..=0.95).contains(&progress) {
-        let n = 3 + (c.floors as usize / 6).min(3);
+    // [r23-islands] Also while the site waits for materials with its crew
+    // hired (an island site waits for the barge a good while).
+    if (0.05..=0.95).contains(&progress) || (c.crew > 0 && progress < 0.99) {
+        let n = if c.crew > 0 { (c.crew as usize).clamp(2, 6) } else { 3 + (c.floors as usize / 6).min(3) };
         for k in 0..n {
             let rng = &mut sub(c, 300 + k as u64);
             if k % 2 == 0 && floors_done > 0 && poly.len() >= 3 && shell_top.is_none() {
@@ -197,10 +219,92 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
             if let Some(p) = c.random_inside(rng, 1.5) {
                 if clear(p) {
                     worker(g, c, rng, p, 0.04);
+                } else if let Some(q) = on_deck(rng) {
+                    worker(g, c, rng, q, deck_y);
                 }
             }
         }
     }
+}
+
+/// [r23-islands] Draw `draw` raised by `y` (stacks on a slab).
+fn lifted(g: &mut Geometry, y: f32, draw: impl FnOnce(&mut Geometry)) {
+    if y.abs() < 1e-4 {
+        draw(g);
+        return;
+    }
+    let mut t = Geometry::default();
+    draw(&mut t);
+    for (_, m) in t.meshes_mut() {
+        for p in m.positions.iter_mut() {
+            p[1] += y;
+        }
+    }
+    g.append(&t);
+}
+
+/// [r23-islands] A crawler crane for a low-rise job, the kind a works
+/// barge lands: beside the footprint where the yard has room, else on the
+/// raft or the slab; its lattice boom leans over the work.
+fn crawler_site_crane(g: &mut Geometry, c: &Ctx, clear: &impl Fn(Vec2) -> bool, poly: &[Vec2], built: f32, deck_y: f32) {
+    let rng = &mut sub(c, 12);
+    let centre = poly_center(poly);
+    let mut spot: Option<(Vec2, f32)> = None;
+    'faces: for face in c.faces(poly) {
+        for d in [3.6f32, 5.0, 6.5] {
+            let p = face.at(0.0, d);
+            let yaw = face.tangent.y.atan2(face.tangent.x);
+            if fits(c, p, yaw, clear) {
+                spot = Some((p, 0.0));
+                break 'faces;
+            }
+        }
+    }
+    let (p, y) = spot.unwrap_or_else(|| (random_in_poly(rng, poly, 2.5).unwrap_or(centre), deck_y));
+    let to = if p.distance(centre) > 1.0 { (centre - p).normalize() } else { Vec2::new(rng.random_range(-1.0..1.0), rng.random_range(-1.0..1.0)).normalize_or(Vec2::X) };
+    let yaw = to.y.atan2(to.x);
+    let f = &c.frame;
+    let body = c.palette.crane;
+    let dark = mul(c.palette.steel, 0.4);
+    let n = Vec2::new(-to.y, to.x);
+    // A lot too narrow for its tracks and counterweight gets none.
+    let corners = [to * 3.4 + n * 2.0, to * 3.4 - n * 2.0, -to * 3.4 + n * 2.0, -to * 3.4 - n * 2.0];
+    if !corners.iter().all(|o| c.inside_local(p + *o)) {
+        return;
+    }
+    for side in [-1.0f32, 1.0] {
+        let q = p + n * side * 1.5;
+        f.bx_yaw(g, Matte, q.x, y + 0.5, q.y, Vec3::new(5.2, 1.0, 0.9), dark, yaw);
+    }
+    f.bx_yaw(g, Metal, p.x, y + 1.15, p.y, Vec3::new(2.0, 0.3, 2.0), dark, yaw);
+    let house = p - to * 0.6;
+    f.bx_yaw(g, Matte, house.x, y + 2.0, house.y, Vec3::new(4.2, 1.5, 3.0), body, yaw);
+    let cw = p - to * 2.9;
+    f.bx_yaw(g, Matte, cw.x, y + 1.9, cw.y, Vec3::new(0.9, 1.4, 2.9), mul(c.palette.steel, 0.55), yaw);
+    let cab = p + to * 1.2 + n * 1.0;
+    f.bx_yaw(g, Matte, cab.x, y + 2.2, cab.y, Vec3::new(1.4, 1.6, 0.9), body, yaw);
+    f.bx_yaw(g, Glass, cab.x + to.x * 0.5, y + 2.4, cab.y + to.y * 0.5, Vec3::new(0.5, 1.1, 0.85), c.palette.glass_dark, yaw);
+    // The boom: a lattice (two chords and a web) from the house up over
+    // the work.
+    let foot = f.at2(p + to * 1.4, y + 2.4);
+    let mut reach = (poly.iter().map(|q| (*q - p).dot(to)).fold(0.0f32, f32::max) * 0.7).clamp(6.0, 18.0);
+    // The boom stays over the lot.
+    while reach > 2.0 && !c.inside_local(p + to * (reach + 0.5)) {
+        reach -= 0.5;
+    }
+    let top_y = (built + 9.0).max(y + 12.0);
+    let tip = f.at2(p + to * reach, top_y);
+    let steel = rgba(mul(body, 0.95));
+    for side in [-0.45f32, 0.45] {
+        let o = f.dir3(n) * side;
+        g.part(Matte).tube(foot + o, tip + o * 0.4, 0.12, 5, steel);
+    }
+    let mid = foot.lerp(tip, 0.5);
+    g.part(Matte).tube(foot, mid + Vec3::Y * 0.4, 0.07, 4, steel);
+    // Hoist rope and hook block hanging over the work.
+    let hook = Vec3::new(tip.x, built.max(y) + 2.5, tip.z);
+    g.part(Metal).tube(tip, hook, 0.03, 4, rgba(DARK));
+    g.part(Matte).boxed(hook, Vec3::new(0.4, 0.6, 0.3), f.yaw() + yaw, rgba(c.palette.hi_vis));
 }
 
 /// The building proper: solid shell up to the last complete floor, slabs

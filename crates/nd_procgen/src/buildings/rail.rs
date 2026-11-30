@@ -320,6 +320,8 @@ fn draw_free(seed: u64, wear: f32, pal: &Palette, draw: impl FnOnce(&mut Geometr
         waste_fill: 0.0,
         site: None,
         pile: Vec::new(),
+        by_water: false,
+        crew: 0,
         ads: None,
         own: None,
         signs: Default::default(),
