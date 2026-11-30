@@ -46,9 +46,9 @@ Before and after CSVs: `Q:/BUILD_CACHE/Heifung_District/runs/sc-buildings/scale_
 | Windows, shops and offices | sill 0.8-0.9 m, head 2.6-3.0 m | 1.5 x 1.8, sill 0.85 | OK | same |
 | Shop door | 0.9-1.0 x 2.03-2.2 m (EN 14351-1 / ADA 2010 404.2.3 32 in clear) | 1.0 x 2.2 | OK | `parts/facades.rs` `storefront` |
 | Garage door (houses) | single 2.44-2.74 x 2.13 m (8-9 x 7 ft), UK 2.13-2.44 x 1.98-2.13 | 2.5-2.8 x 2.2 | OK | `estates.rs` |
-| Single garage | 3.0-3.7 x 6.0-6.7 m (UK Manual for Streets 3.0 x 6.0; US 12 x 22 ft) | 3.8 x 6.0 x 2.8 | OK | `estates.rs` `suburb` |
-| Loading / drive-in doors | dock doors 2.4-3.0 x 2.7-3.0 m; drive-in 3.6-4.3 x 4.3-4.9 m | 3.4-4.5 x 3.4-4.5 | OK | `industrial.rs`, `goods.rs`, `malls.rs` ... (`roller_door` calls) |
-| Fire station bay doors | 3.7-4.3 x 4.3 m (12-14 ft apparatus doors) | bay width - 0.7 x 4.0 | OK | `services.rs` |
+| Single garage | 3.0-3.7 x 6.0-6.7 m (UK Manual for Streets 3.0 x 6.0; US 12 x 22 ft) | 3.8 x 6.0 x 2.8 | Outside: 0.1 m wider than the range [sc-cross review]; left (`todo.md`) | `estates.rs` `suburb` |
+| Loading / drive-in doors | dock doors 2.4-3.0 x 2.7-3.0 m; drive-in 3.6-4.3 x 4.3-4.9 m | 3.4-4.5 x 3.4-4.5 | Outside: up to 0.2 m wider than a 4.3 m drive-in door, and 3.4 m high sits between the dock and drive-in ranges [sc-cross review]; left (`todo.md`) | `industrial.rs`, `goods.rs`, `malls.rs` ... (`roller_door` calls) |
+| Fire station bay doors | 3.7-4.3 x 4.3 m (12-14 ft apparatus doors) | bay width - 0.7 x 4.0 | Outside: 0.3 m lower than the cited 4.3 m (an engine 3.3 m high still clears it) [sc-cross review]; left (`todo.md`) | `services.rs` |
 | Bus depot doors | bus 3.0-3.2 m tall (4.2-4.4 double-deck); depot doors 4.5-5 m | 4.0 x 5.0 | OK | `transit.rs` |
 | **Balcony guard** | 1.1 m over the floor (UK Approved Document K, table 3.1, balconies); 1.07 m (IBC 1015.3) | 0.99 m | 1.10 m | `parts/facades.rs` `balcony` |
 | Fire escape guard | 0.91-1.07 m | 0.96 m | OK | `parts/facades.rs` `fire_escape` |
@@ -68,7 +68,7 @@ Before and after CSVs: `Q:/BUILD_CACHE/Heifung_District/runs/sc-buildings/scale_
 | Coal station stacks | 100-250 m on big stations; start-up stacks 20-40 m | 96-112 m common stack (big), 24-32 m start-up | OK for the site's stated size; see Left | `power/coal.rs` |
 | **Container yard gantry (RMG)** | stacking 1 over 4: spreader lift 15.2-18 m (RMG makers' data sheets: five 2.9 m high-cube boxes and clearance) | girders at 14 m over stacks up to 4 high (10.4 m): a box barely clears | 17.5 m | `industrial.rs` `container_yard` |
 | **Container depot gantry** | 1 over 3: 12.2 m under the spreader | 11 m over stacks up to 3 high (7.8 m) | 14 m | `industrial.rs` `depot` |
-| Central station train shed | 25-40 m (St Pancras 30 m, Grand Central 38 m concourse) | 42 m roof | OK | `subway.rs` |
+| Central station train shed | 25-40 m (St Pancras 30 m, Grand Central 38 m concourse) | 42 m roof | Outside: 2 m over the cited 25-40 m [sc-cross review]; left (`todo.md`) | `subway.rs` |
 | Hospital | 4-12 storeys | 2-11 storeys by tier | OK | `services.rs` |
 
 Counted: **49 items checked; 7 fixed** (floors drawn on 10 styles, balcony guard, roof bulkhead,

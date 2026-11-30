@@ -561,7 +561,15 @@ pub fn step_point_level(world: &mut nd_sim::World, tools: &mut ToolState, delta:
     // Steps land on whole multiples of the step (a point at +3 m goes to
     // +4 or +2 with a 2 m step), so the dial reads cleanly.
     let step = delta.abs();
-    let next = if delta > 0.0 { ((now + 1e-3) / step).floor() * step + step } else { ((now - 1e-3) / step).ceil() * step - step };
+    let next = if (step - super::ELEVATION_STEP).abs() < 1e-3 {
+        // [sc-street] Whole steps skip the levels that pass a way but do
+        // not clear it (`step_level`); half metres go anywhere.
+        super::step_level(now, delta)
+    } else if delta > 0.0 {
+        ((now + 1e-3) / step).floor() * step + step
+    } else {
+        ((now - 1e-3) / step).ceil() * step - step
+    };
     set_point_level(world, tools, next)
 }
 

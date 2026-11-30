@@ -807,9 +807,9 @@ impl ToolState {
         let d = if up { ELEVATION_STEP } else { -ELEVATION_STEP };
         self.sync_clicks();
         for (l, c) in self.point_levels.iter_mut().zip(&mut self.point_clicks) {
-            c.level = (c.level + d).clamp(ELEVATION_MIN, max);
+            c.level = super::shift_level(c.level, d).clamp(ELEVATION_MIN, max);
             if !c.snapped {
-                *l = (*l + d).clamp(ELEVATION_MIN, max);
+                *l = super::shift_level(*l, d).clamp(ELEVATION_MIN, max);
             }
         }
         self.step_elevation(up);
@@ -818,7 +818,8 @@ impl ToolState {
     /// Step the drawing level (tunnels stay deep).
     pub fn step_elevation(&mut self, up: bool) {
         let max = if self.tunnel { 0.0 } else { ELEVATION_MAX };
-        let e = self.elevation + if up { ELEVATION_STEP } else { -ELEVATION_STEP };
+        // [sc-street] Past the levels that pass a way but do not clear it.
+        let e = super::step_level(self.elevation, if up { ELEVATION_STEP } else { -ELEVATION_STEP });
         self.elevation = e.clamp(ELEVATION_MIN, max);
     }
 }

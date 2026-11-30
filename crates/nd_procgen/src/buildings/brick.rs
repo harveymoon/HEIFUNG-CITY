@@ -1096,7 +1096,11 @@ pub fn loft_estate(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                 for k in 0..((tr.d() / 2.4) as i32).max(1) {
                     let p = Vec2::new(tr.u1 - 0.5, tr.v0 + 1.2 + k as f32 * 2.4);
                     f.bx(g, Concrete, p.x, h + 0.35, p.y, Vec3::new(0.8, 0.7, 1.8), mul(pal.concrete(0), 0.7));
-                    tree(g, f, p, 1.8, 0.7, pal.bark, mul(pal.foliage, 1.1));
+                    // [sc-nature] [tree-size] In the planter on the roof
+                    // terrace (it stood on the ground under it): a
+                    // standard (2.5-3.0 m, Hillier trade sizes after BS
+                    // 3936-1), crown 1.2 m across, planters 2.4 m apart.
+                    tree_kind(g, f.to_world(p.x, p.y), h + 0.7, TreeKind::Round, 2.8, 0.6, pal.bark, mul(pal.foliage, 1.1));
                 }
             }
         });

@@ -735,3 +735,23 @@ fn relaying_roads_on_load_does_not_charge_for_bridges() {
     w.rebuild_from_master();
     assert!(w.economy.treasury < treasury - 50.0 * BRIDGE_COST_PER_M * 0.9, "new deck is paid for");
 }
+
+/// [sc-cross] A vessel's way under a road bridge is checked against its
+/// air draft: a sailing yacht's mast does not fit under the 5.6 m a 7 m
+/// deck leaves, a runabout does, and a way that does not pass under the
+/// bridge is never stopped by it.
+#[test]
+fn low_bridges_stop_tall_vessels_only() {
+    use crate::boats::BoatKind;
+    let mut w = valley(3);
+    let (p, flow, n, _) = river_spot(&w);
+    w.add_road(&[p + n * 160.0, p - n * 160.0], 1, 1);
+    let under = [p - flow * 60.0, p + flow * 60.0];
+    assert!(under.iter().all(|q| w.landscape.is_water(*q)), "the test way is on the river");
+    let (_, room) = w.low_bridge_on(&under, BoatKind::Sailboat.air_draft()).expect("the yacht's mast hits the deck");
+    assert!((room - (BRIDGE_CLEARANCE - super::bridges::BRIDGE_DECK_DEPTH)).abs() < 0.3, "room under the deck {room}");
+    assert!(w.low_bridge_on(&under, BoatKind::Runabout.air_draft()).is_none(), "a runabout passes under");
+    assert!(w.low_bridge_on(&under, crate::ports::ShipKind::Freighter.air_draft()).is_some(), "so does a freighter's mast not");
+    let beside = [p + flow * 30.0, p + flow * 90.0];
+    assert!(w.low_bridge_on(&beside, 20.0).is_none(), "a way that stays off the bridge is never stopped by it");
+}
