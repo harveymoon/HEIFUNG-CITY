@@ -1155,7 +1155,11 @@ pub fn sky_slab(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let bays = ((p.hl * 2.0 - 2.0) / bay).floor().clamp(3.0, 30.0) as i32;
     let hl = bays as f32 * bay * 0.5;
     let slab = Plan { c: p.c, ax: p.ax, hl, hw };
-    let floors = (c.floors as i32).clamp(6, 16).max((8.0 + 4.0 * (k - 1.0)).round() as i32).min(16);
+    // [sc-cross] The sim's floors (it forced at least 8, more on a big
+    // site, whatever they were), on the pilotis. The floors are the slab's
+    // own 3.0 m (the Unité d'Habitation's Modulor 2.26 m rooms plus the
+    // slab), not the use's.
+    let floors = (c.floors as i32).clamp(2, 16);
     let fh = 3.0;
     let ph = 7.0;
     let y_top = ph + floors as f32 * fh;

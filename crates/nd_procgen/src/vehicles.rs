@@ -1196,10 +1196,17 @@ pub fn straddle_carrier_mesh() -> MeshData {
         m.boxed(Vec3::new(hl + 0.29, h * 0.35, z), Vec3::new(0.02, h * 0.5, 0.4), 0.0, c4([0.3, 0.16, 0.07]));
     }
     // Hoist gear on top, the cab at the front corner with its glass.
+    // [sc-cross] The cab within the machine's width, between the box
+    // (1.22 m off the middle) and the leg's outer face: a 1-over-3
+    // carrier is 4.87 m wide overall with its cab (Konecranes Noell data
+    // sheet; CMPort 4.87 m) and 3.5 m clear inside (Kalmar data sheet).
+    // The cab hung 1.6 m outside the legs and made it 6.0 m wide.
+    let (cz0, cz1) = (1.3, hw + 0.3);
+    let cz = (cz0 + cz1) * 0.5;
     m.boxed(Vec3::new(0.0, h + 0.9, 0.0), Vec3::new(3.0, 0.8, 1.6), 0.0, c4(mul(paint, 0.7)));
-    m.boxed(Vec3::new(hl - 0.4, h - 1.2, hw + 0.9), Vec3::new(1.8, 2.0, 1.4), 0.0, c4(mul(paint, 0.95)));
-    m.decal(Vec3::new(hl + 0.52, h - 1.0, hw + 0.9), Vec3::Z, Vec3::Y, 1.2, 1.0, Vec3::X, c4(GLASS));
-    m.decal(Vec3::new(hl - 0.4, h - 1.0, hw + 1.62), Vec3::X, Vec3::Y, 1.5, 1.0, Vec3::Z, c4(GLASS));
+    m.boxed(Vec3::new(hl - 0.4, h - 1.2, cz), Vec3::new(1.8, 2.0, cz1 - cz0), 0.0, c4(mul(paint, 0.95)));
+    m.decal(Vec3::new(hl + 0.52, h - 1.0, cz), Vec3::Z, Vec3::Y, cz1 - cz0 - 0.2, 1.0, Vec3::X, c4(GLASS));
+    m.decal(Vec3::new(hl - 0.4, h - 1.0, cz1 + 0.02), Vec3::X, Vec3::Y, 1.5, 1.0, Vec3::Z, c4(GLASS));
     // Hazard chevrons low on the legs.
     for x in [-hl, hl] {
         for z in [-hw, hw] {
