@@ -41,32 +41,26 @@ from the code.
 
 | Item | Real size (source) | Game | Code |
 |---|---|---|---|
-| Sedan | 4.4-4.9 m x 1.73-1.84 m x 1.42-1.52 m (Corolla 4.63/1.78/1.44, Camry 4.88/1.84/1.45, Dacia Logan 4.40/1.73/1.52) | 4.64 x 1.81 x 1.43-1.55 m, wheelbase 2.85 m | `vehicles.rs` `CarDims` |
 | Coupe | 4.5-4.8 m x 1.85-1.92 m x 1.24-1.39 m (911 4.52/1.85/1.30, M4 4.79/1.89/1.39, Mustang 4.79/1.92/1.38) | 4.64 x 1.89 x 1.27-1.32 m | |
 | SUV | 4.6-5.1 m x 1.86-2.05 m x 1.69-1.93 m (RAV4, Explorer 5.05/2.00/1.78, Range Rover 5.0/2.05/1.87) | 4.84 x 1.97 x 1.87-1.92 m | |
 | Pickup | 5.3-5.9 m x 1.86-2.03 m x 1.8-1.96 m (Hilux DC 5.33/1.86/1.82, Ranger 5.37/1.92/1.88, F-150) | 5.34 x 1.97 x 1.87 m | |
-| Cyber truck | Tesla Cybertruck 5.68 m x 2.03 m x 1.79-1.91 m, 0.88 m wheels | 5.72 x 2.13 x 1.95 m, 0.88 m wheels | `cyber_truck` |
 | Car wheels | 195/55 R16 to 225/45 R18: 0.62-0.66 m across; SUV 0.75-0.80 m | 0.64-0.70 m; SUV/pickup 0.80 m | `CarDims` |
 | Delivery van | Sprinter / Transit / Master L2H2: 5.5-5.9 m x 2.02-2.07 m x 2.49-2.68 m | 5.51 x 2.05 x 2.50-2.57 m | `delivery_van` |
 | Box van | Light box truck (Isuzu N-series, Transit Luton) 6.0-7.4 m, 3.0-3.3 m high | 6.4 x 2.15 x 3.0 m | `box_truck` |
 | Panel truck | 12-26 t rigid box (DAF LF/CF) 7.5-10.5 m, 3.4-3.7 m high, 2.48-2.55 m wide | 7.6 x 2.45 x 3.5 m | `box_truck` |
 | Container semi (20 ft / 40 ft) | tractor plus skeletal chassis about 11-12 m / 16.5-17.5 m | 11.5 / 16.9 m | `semi_length`, `skeletal_chassis` |
 | Garbage truck | Rear loader 7.6-10 m x 2.5 m x 3.3-3.6 m (Dennis Eagle Elite) | 8.1 x 2.41 x 3.35 m | `garbage_truck` |
-| Mixer | 7-8 m³ 6x4 mixer 8.0-8.5 m long, 3.7-3.9 m high | 8.1 m long, drum top 3.64 m (low edge) | `mixer` |
 | Tipper, flatbed, curtain-sider, drinks lorry, cement tanker | 26 t rigids 7.4-10 m x 2.5 m | 7.4-8.6 m x 2.45-2.49 m | site lorries |
 | Flask carrier | Low-loader with a flask, 10-12 m | 10.9 m | `flask_carrier` |
 | Tow truck / heavy tow | Light wrecker 6.5-7 m x 2.6-2.9 m high; heavy rotator 10-12 m x 3.5 m | 6.6 x 2.55 m; 10.0 x 3.3 m | `tow_truck` |
 | Food truck | Step van 6.5-7.5 m x 2.3 m x 3.0-3.2 m | 6.3 x 2.21 x 2.99 m (short edge) | `food_truck` |
 | Motorcycle | 2.0-2.2 m long (CB500F 2.08 m, MT-07 2.09 m); 17-inch wheels 0.63 m; seated rider top 1.65-1.8 m (ANSUR sitting height 0.85-0.97 m over a 0.8 m seat) | 2.10 m, 0.64 m wheels, 1.79 m | `bike`, `rider` |
 | Bicycle | 700c / 26-inch wheels 0.66-0.68 m, wheelbase 0.98-1.06 m, saddle about 0.95 m | 0.68 m wheels, 1.05 m wheelbase, saddle 0.95 m (child's bike at 0.58 scale: 16-inch wheels) | `props.rs` `bicycle_local` |
-| Air taxi (4 ducted fans) | EHang 216: 5.61 x 5.73 x 1.76 m | 6.4 x 6.0 x 1.86 m | `air_taxi` |
 | ISO containers | ISO 668: 6.058 / 12.192 x 2.438 x 2.591 m | within 0.1 m (test `the_standard_container_is_iso_sized_in_every_build`) | `CONTAINER_20/40/W/H` |
 | Container flat wagon | Lgns 40 ft wagon 13.86 m over buffers, deck about 1.2 m | 13.6 m, deck 1.25 m (sim 14 m) | `render/materials.rs`, `rail::WAGON_LEN` |
 | Locomotive | Mainline diesel 17-23 m x 2.6-2.8 m x 3.9-4.3 m (Class 66 21.35/2.63/3.91, Class 47 19.4 m) | 17.4 x 2.8 x 4.1 m (sim 18 m) | `render/materials.rs` |
 | Rail gauge | 1.435 m standard gauge, wheel centres about 1.5 m | wheels at 1.5 m | `rail_wheels` |
 | Metro car | 15-23 m x 2.8-3.1 m x 3.6-3.7 m (London S stock 17.4 m, NYC R160 18.35 x 3.05 x 3.67 m, Paris MP 15 m) | 16.1 x 2.89 x 3.65 m | `metro::metro_car`, `subway::CAR_LEN` |
-| Planes, length and span | ATR 42 22.67/24.57, Dash 8-300 25.7/27.4; E175 31.7/26-28.7; A320 37.6/35.8; 787-9 62.8/60.1; 4-engine freighters 46.6-57 / 45-50.5 (Il-76, DC-8-73F) | 23/27, 31/28, 38/35, 62/60, 50/48 | `nd_sim::airport::PlaneKind::dims` |
-| Pushback tug | TLD TMX-150: 5.6 x 2.4 x 1.65 m | 5.0 x 2.6 x 2.0 m | `render/airport.rs` `tug_geometry` |
 | Airlift helicopter (Chinook-like) | CH-47 rotors 18.29 m, hubs about 11.9 m apart | 18 m rotors, hubs 12.8 m apart | `render/airlift.rs` |
 | Gondola cabin | Doppelmayr Omega IV-10: about 2.2-2.5 x 1.9-2.0 x 2.45 m | 2.3 x 1.85 x 2.4 m | `nd_sim::cable` spec |
 | Aerial tramway cabin | 7-8 m, 3 m wide | 7.6 x 3.1 x 3.0 m | `nd_sim::cable` spec |
@@ -79,10 +73,23 @@ from the code.
 | Runabout, centre console, jet ski | Bowriders 6-9 m x 2.5-2.8 m; Sea-Doo GTX 3.45 x 1.27 m | 8.6 x 2.8; 8.1 x 2.6; 3.4 x 1.3 m | `private_boat_mesh` |
 | Police boat, fireboat, water ambulance, works barge | Launches and RIBs 10-14 m; fireboats 15-30 m; landing craft 25-30 x 8 m | 11.6, 17.0, 12.6, 26.4 x 8.2 m | `private_boat_mesh` |
 | Construction pallets | ISO 6780 1.2 x 1.0 x 0.144 m | 1.2 x 1.0 x 0.14 m | `construction.rs` |
-| Tower crane mast | 1.6-2.0 m square (Potain MC 85, Liebherr EC-H) | 1.5 m | `construction.rs` `tower_crane` |
 | Quay crane lift height | Panamax / feeder STS cranes 30-36 m under the spreader | trolley at 30.2 m | `render/landscape.rs` |
 
-Counted: 62 items checked, 17 fixed, 45 already right.
+Counted: 62 items checked, 17 fixed, 38 already right; [sc-cross] the 7 below were listed as right but sit outside their own cited range.
+
+### [sc-cross] Listed as right, but outside their own source's range
+
+The sc-vehicles reviewer found these in the table above. One is fixed; the rest are left as they are, with the gap stated (vehicle-lane follow-ups in `todo.md`).
+
+| Item | Real size (source) | Game | Gap / status |
+|---|---|---|---|
+| Tower crane mast | 1.6-2.0 m square (Potain MC 85, Liebherr EC-H) | 1.5 m, **now 1.7 m** | Fixed (`construction.rs` `tower_crane`, sc-cross) |
+| Sedan wheelbase | Corolla 2.70 m, Camry 2.825 m, Logan 2.63 m | 2.85 m | 2.5 cm over the longest cited; left |
+| Cyber truck | Tesla Cybertruck 2.03 m wide (no mirrors), 1.79-1.91 m high | 2.13 x 1.95 m | 0.10 m too wide, 0.04 m too high; left |
+| Mixer drum top | 7-8 m³ 6x4 mixer 3.7-3.9 m high | 3.64 m (low edge) | 6 cm under the range; left (also under Left) |
+| Air taxi | EHang 216: 5.61 x 5.73 x 1.76 m | 6.4 x 6.0 x 1.86 m | 0.8 m long, 0.3 m wide, 0.1 m high over the one cited aircraft; left |
+| Pushback tug | TLD TMX-150: 5.6 x 2.4 x 1.65 m | 5.0 x 2.6 x 2.0 m | 0.6 m short, 0.2 m wide, 0.35 m high; left |
+| Turboprop | ATR 42 22.67 m long, 24.57 m span; ATR 72 27.17 / 27.05; Dash 8-300 25.7 / 27.4 | 23 m long, 27 m span | ATR 42 length with ATR 72 span: no one aircraft is both; left (sim `PlaneKind::dims`) |
 
 ## Sim change and its numbers
 

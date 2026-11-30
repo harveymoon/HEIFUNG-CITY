@@ -246,7 +246,7 @@ pub(super) fn sync_citizens(
     };
     // [r4-crossings] A cyclist on a footbridge's stairs or deck walks the
     // bike over: drawn on foot there, not riding up the steps into the air.
-    let wheeled = |c: &nd_sim::Citizen, (k, s): (nd_procgen::people::PersonKey, f32)| (nd_procgen::people::PersonKey { ride: k.ride && !w.wheeling_bike(c), ..k }, s);
+    let wheeled = |c: &nd_sim::Citizen, (k, s): (nd_procgen::people::PersonKey, f32)| (nd_procgen::people::PersonKey { ride: k.ride && !w.wheeling_bike(c), bike: if k.ride && !w.wheeling_bike(c) { k.bike } else { 0 }, ..k }, s);
     // [r19-flagsR] (Harvey's flag FL11: "most people are fully dressed" on
     // the beach) Someone sitting out on a beach is in swimwear.
     let swim_outfit = |c: &nd_sim::Citizen, k: &nd_procgen::people::PersonKey| match c.activity {
@@ -461,7 +461,13 @@ pub(super) fn sync_citizens(
         // [K18] A bench's seat is on the park's ground; a kerb sitter sits
         // on the pavement (its top, where walkers stand).
         let kerb = pose == nd_sim::world::Pose::SittingKerb;
-        let mut t = Transform::from_translation(Vec3::new(pos.x, if lying { 0.12 } else if seated && !kerb { 0.02 } else { 0.16 } + raised, pos.y));
+        // [sc-people] The bench figure is modelled on a 0.46 m seat at scale
+        // 1 and drawn at the sitter's stature: lifted (or lowered) so their
+        // seat is the bench's whatever their size, a child's feet off the
+        // ground as on a real bench (a scaled figure sat at 0.46 x stature:
+        // a child half into the slats).
+        let bench_lift = if key.sit == nd_procgen::people::SIT_BENCH { nd_procgen::people::BENCH_SEAT * (1.0 - stature) } else { 0.0 };
+        let mut t = Transform::from_translation(Vec3::new(pos.x, if lying { 0.12 } else if seated && !kerb { 0.02 + bench_lift } else { 0.16 } + raised, pos.y));
         if c.on_platform() {
             t.translation.y = 0.16 - nd_sim::subway::DEPTH;
         }

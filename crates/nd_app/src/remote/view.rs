@@ -481,7 +481,7 @@ pub fn appearance(c: &Citizen) -> Value {
         "description": a.describe(c.age, c.class()),
         "skin": { "tone": round(a.genes.skin), "label": a.skin_label(), "srgb": nd_sim::looks::skin_srgb(a.genes.skin) },
         "hair": { "style": format!("{:?}", a.style).to_lowercase(), "texture": a.genes.texture.label(), "natural": a.genes.hair.label(), "shown": a.shown_hair(c.age).label(), "srgb": a.shown_hair(c.age).srgb(), "greys_at": a.grey_at },
-        "build": a.build.label(), "height": round(a.height), "stature_now": round(a.stature(c.age)),
+        "build": a.build.label(), "height": round(a.height), "stature_now": round(a.stature(c.age)), "height_m": round(a.height_m(c.age)),
         "favourite_colours": [colour(a.fav[0]), colour(a.fav[1])],
         "outfit": a.outfit.label(), "saved": c.look.is_some(),
     })

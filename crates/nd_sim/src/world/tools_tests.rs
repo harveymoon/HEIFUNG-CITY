@@ -814,7 +814,7 @@ fn a_raised_street_ramping_down_onto_a_highway_carriageway_is_built() {
     // The street the gesture starts from.
     w.add_road(&[Vec2::new(-400.34, 440.0), Vec2::new(-506.26, 470.83), Vec2::new(-600.0, 500.0)], 1, 1);
     let pts = [Vec2::new(-506.26, 470.83), Vec2::new(-367.15, 457.9), Vec2::new(-383.77, 386.03), Vec2::new(-391.44, 363.54)];
-    let levels = [0.0, 6.0, 6.0, 6.0];
+    let levels = [0.0, 8.0, 8.0, 8.0];
     // Laid as built: the last point lands on the carriageway at grade.
     let (_, built) = w.roads.as_built(&pts, &levels, RoadKind::Street);
     assert!(built[3].abs() < 0.5, "the end lands at the carriageway's level: {built:?}");

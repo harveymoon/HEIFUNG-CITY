@@ -97,7 +97,14 @@ pub fn generate_backland(lot: &Lot, seed: u64, palette: &Palette) -> Geometry {
             6 => rock_world(&mut g, &mut rng, p, 0.0, 0.3 + size * 0.5, mul(pal.stone, 0.9 + tint * 0.3)),
             _ if trees < max_trees && site.inside(p, 2.5) => {
                 trees += 1;
-                crate::climate::climate_tree(&mut g, pal, p, rng.random_range(2.6..4.2), rng.random_range(2.0..3.2), mul(pal.foliage, rng.random_range(0.85..1.1)));
+                // [sc-nature] [tree-size] Self-sown pioneers on a lot left
+                // a few years (birch, sycamore, tree of heaven: 1 m+ a year
+                // when young; Del Tredici 2010, Wild Urban Plants of the
+                // Northeast): 4-8 m, crown 2.4-4 m across, inside the
+                // 2.5 m the spot keeps from the lot edge. (Were 2.6-4.2 m
+                // bushes with crowns up to 6.9 m across after the round
+                // tree's arguments changed; 4-6.3 m trees before.)
+                crate::climate::climate_tree(&mut g, pal, p, rng.random_range(4.0..8.0), rng.random_range(1.2..2.0), mul(pal.foliage, rng.random_range(0.85..1.1)));
             }
             _ => {}
         }
@@ -361,7 +368,10 @@ fn wild(g: &mut Geometry, site: &Site, rng: &mut impl Rng, pal: &Palette) {
             5..=7 => rock_world(g, rng, p, 0.0, 0.3 + size * 0.6, mul(pal.stone, 0.9 + tint * 0.3)),
             _ if trees < 2 && site.inside(p, 2.0) => {
                 trees += 1;
-                crate::climate::climate_tree(g, pal, p, rng.random_range(2.2..3.4), rng.random_range(1.8..2.8), mul(pal.foliage, rng.random_range(0.85..1.1)));
+                // [sc-nature] [tree-size] The odd young self-sown tree (Del
+                // Tredici 2010): 3-6 m, crown 2-3.2 m across, inside the
+                // 2 m the spot keeps from the edge.
+                crate::climate::climate_tree(g, pal, p, rng.random_range(3.0..6.0), rng.random_range(1.0..1.6), mul(pal.foliage, rng.random_range(0.85..1.1)));
             }
             _ => {}
         }
@@ -451,7 +461,12 @@ fn parklet(g: &mut Geometry, site: &Site, rng: &mut impl Rng, pal: &Palette) {
         let p = spots.swap_remove(idx);
         taken.push(p);
         placed += 1;
-        crate::climate::climate_tree(g, pal, p, rng.random_range(2.8..4.2), rng.random_range(2.4..3.4), mul(pal.foliage, rng.random_range(0.9..1.15)));
+        // [sc-nature] [tree-size] Young planted trees a few years on:
+        // planted as heavy to extra-heavy standards 3.5-4.5 m (Hillier
+        // Nurseries trade sizes after BS 3936-1), now 5-6 m with crowns
+        // 2.4-3 m across, inside the 2.2 m the spots keep from the edge
+        // and 4.5 m apart; crown base 2.4 m+ over the path (TDAG).
+        crate::climate::climate_tree(g, pal, p, rng.random_range(5.0..6.0), rng.random_range(1.2..1.5), mul(pal.foliage, rng.random_range(0.9..1.15)));
         // A tidy ring of bark around the trunk.
         patch(g, site, Dirt, p, 0.7, 0.04, rng, mul(pal.dirt, 0.8));
     }

@@ -121,6 +121,11 @@ fn crates_mesh() -> MeshData {
     m
 }
 
+/// [sc-nature] The trawler gulls' scale: the mesh spans 3.2 m tip to tip
+/// and was drawn at 1.6 x (a 5.1 m gull). A herring gull spans 1.25-1.55 m
+/// and is 0.55-0.67 m long (RSPB, Cornell All About Birds): 0.45 x.
+const GULL_SCALE: f32 = 0.45;
+
 /// A gull: two swept wings in a shallow V, along +x.
 fn gull_mesh() -> MeshData {
     let mut m = MeshData::default();
@@ -261,7 +266,7 @@ pub(super) fn sync_trawlers(
                 let y = 9.0 + 2.5 * (t * 0.6 + ph).sin();
                 let heading = Vec2::from_angle(a + if i % 2 == 0 { 1.57 } else { -1.57 });
                 let flap = 0.6 + 0.5 * (t * 7.0 + ph * 3.0).sin().abs();
-                Transform::from_translation(Vec3::new(stern.x + off.x, WATER_LEVEL + y, stern.y + off.y)).with_rotation(yaw_rot(heading)).with_scale(Vec3::new(1.6, 1.6 * flap, 1.6))
+                Transform::from_translation(Vec3::new(stern.x + off.x, WATER_LEVEL + y, stern.y + off.y)).with_rotation(yaw_rot(heading)).with_scale(Vec3::new(GULL_SCALE, GULL_SCALE * flap, GULL_SCALE))
             });
             set(*g, tf);
         }

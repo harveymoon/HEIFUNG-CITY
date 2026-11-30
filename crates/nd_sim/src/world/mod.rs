@@ -820,6 +820,17 @@ pub struct World {
     /// eased to gentle grades and lifted onto bridge decks over water.
     #[serde(skip)]
     pub road_z: Vec<f32>,
+    /// [sc-street] The ways (road and roundabout gestures) of a city saved
+    /// before the scale pass raised the headroom under road decks: where
+    /// two of them cross, the upper is lifted to the 4.5 m it was built to
+    /// (`landscape::UNDERPASS_LEGACY`), not the 6.45 m of
+    /// `landscape::UNDERPASS_CLEARANCE`, so loading the city reshapes no
+    /// highway, embankment or ramp. A way the player lays or redraws since
+    /// is not in it, and its crossings get the full headroom. `None` in a
+    /// save from before it: every way of that save is put in on load
+    /// (`after_load`); a new city starts with none.
+    #[serde(default)]
+    pub legacy_ways: Option<std::collections::BTreeSet<GestureId>>,
     /// Heights inside long streets and paths between their nodes, per
     /// segment id: `(t, z)` in rising `t`, empty for a straight line
     /// (`water::inner_heights`). Read through `road_height`.
@@ -1195,6 +1206,7 @@ impl World {
             ports: Ports::default(),
             fishing: Default::default(),
             road_z: Vec::new(),
+            legacy_ways: Some(Default::default()),
             road_inner: Vec::new(),
             relief: false,
             ground: Default::default(),

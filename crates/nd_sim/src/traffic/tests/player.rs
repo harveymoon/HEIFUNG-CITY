@@ -48,9 +48,9 @@ fn traffic_queues_behind_the_player_and_goes_on_when_it_leaves() {
     let c = &t.cars[car];
     assert!(c.v < 0.2, "stopped behind the player: {} m/s", c.v);
     assert!(held, "counted as held by the player");
-    // Its nose (half a car ahead of its position, as it is drawn) short
-    // of the player's tail, and not far back.
-    let gap = (t.player.as_ref().unwrap().pos - c.pos).length() - PLAYER_HALF_LEN - CAR_LENGTH * 0.5;
+    // Its nose (its position: [sc-cross] the body runs back from there,
+    // as it is drawn) short of the player's tail, and not far back.
+    let gap = (t.player.as_ref().unwrap().pos - c.pos).length() - PLAYER_HALF_LEN;
     assert!(gap > 0.5 && gap < 8.0, "gap {gap}");
     // The player drives off: the car goes on and arrives.
     t.player = None;
