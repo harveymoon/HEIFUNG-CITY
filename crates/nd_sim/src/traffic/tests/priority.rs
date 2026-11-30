@@ -94,7 +94,19 @@ fn the_bigger_road_is_the_main_road_and_rules_override_it() {
     // Kept through a rebuild of the lanes.
     t.rebuild(&roads);
     assert!(controls_at(&t, &roads, Vec2::ZERO).iter().all(|(_, c)| *c == Control::Stop));
-    // Equal streets: first come; a give way on one makes the rest the main road.
+    // [r23-roads review] A main road named on the street: the avenue
+    // (the roads' own main road) gives way now; no two crossing main roads.
+    let mut rule = JunctionRule { signal: SignalMode::Unsignalised, ..JunctionRule::new(Vec2::ZERO) };
+    rule.set_priority(Vec2::Y, ApproachPriority::Priority);
+    rule.set_priority(-Vec2::Y, ApproachPriority::Priority);
+    t.set_junction_rule(&roads, rule);
+    let c = controls_at(&t, &roads, Vec2::ZERO);
+    assert_eq!(control_from(&c, Vec2::Y), Control::Major);
+    assert_eq!(control_from(&c, -Vec2::Y), Control::Major);
+    assert_eq!(control_from(&c, Vec2::X), Control::GiveWay);
+    assert_eq!(control_from(&c, -Vec2::X), Control::GiveWay);
+    // Equal streets: first come; a give way on one makes the straightest
+    // pair of the rest the main road, and the last one gives way too.
     let roads = street_cross();
     let mut t = Traffic::default();
     t.rebuild(&roads);
@@ -105,8 +117,10 @@ fn the_bigger_road_is_the_main_road_and_rules_override_it() {
     t.set_junction_rule(&roads, rule);
     let c = controls_at(&t, &roads, Vec2::ZERO);
     assert_eq!(control_from(&c, -Vec2::Y), Control::GiveWay);
-    assert_eq!(control_from(&c, Vec2::Y), Control::Major);
+    assert_eq!(control_from(&c, Vec2::Y), Control::GiveWay);
     assert_eq!(control_from(&c, Vec2::X), Control::Major);
+    assert_eq!(control_from(&c, -Vec2::X), Control::Major);
+    assert_eq!(c.iter().filter(|(_, c)| *c == Control::Major).count(), 2);
 }
 
 #[test]

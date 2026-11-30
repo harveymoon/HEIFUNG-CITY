@@ -48,6 +48,11 @@ fn main() {
     let mut trip_mins: Vec<f32> = Vec::new();
     let (mut samples, mut on_road, mut standing, mut stuck) = (0u64, 0u64, 0u64, 0u64);
     let mut waits: BTreeMap<String, u64> = BTreeMap::new();
+    // Cars stuck > 5 min: why they wait, and the control of their lane's approach.
+    let mut stuck_why: BTreeMap<String, u64> = BTreeMap::new();
+    // The head of each stuck car's queue (following `blocked_by`): where it
+    // stands (20 m cells), why it waits and its lane's control.
+    let mut heads: BTreeMap<(i32, i32), (u64, BTreeMap<String, u64>)> = BTreeMap::new();
     let started = std::time::Instant::now();
     let t_start = w.clock.tick;
     for k in 0..ticks {
@@ -67,7 +72,7 @@ fn main() {
         }
         if k % 5 == 0 {
             samples += 1;
-            for c in w.traffic.cars.values() {
+            for (cid, c) in w.traffic.cars.iter() {
                 if c.owned.is_none() || c.bus.is_some() {
                     continue;
                 }
@@ -78,6 +83,33 @@ fn main() {
                 }
                 if c.stalled > 300.0 {
                     stuck += 1;
+                    let ctl = c.route.get(c.idx).and_then(|&l| w.traffic.net.lanes.get(l as usize)).map_or("-".to_string(), |l| format!("{:?}", w.traffic.net.control_of(l))); // BRANCH
+                    *stuck_why.entry(format!("{:?}/{ctl}", c.wait)).or_default() += 1;
+                    let (mut hid, mut h) = (cid, c);
+                    for _ in 0..60 {
+                        match h.blocked_by.and_then(|b| w.traffic.cars.get(b).map(|n| (b, n))) {
+                            Some((b, n)) if b != cid => (hid, h) = (b, n),
+                            _ => break,
+                        }
+                    }
+                    let hl = h.route.get(h.idx).and_then(|&l| w.traffic.net.lanes.get(l as usize));
+                    let hctl = hl.map_or("-".to_string(), |l| format!("{:?}{}", w.traffic.net.control_of(l), if l.is_connector() { "/box" } else if l.highway { "/hwy" } else { "" })); // BRANCH
+                    let e = heads.entry(((h.pos.x / 20.0).round() as i32 * 20, (h.pos.y / 20.0).round() as i32 * 20)).or_default();
+                    e.0 += 1;
+                    // A yielding head: at a junction with or without signals,
+                    // turning left / straight / right, how long it has stood.
+                    let how = if h.wait == Wait::Yield {
+                        let next = h.route.get(h.idx + 1).and_then(|&l| w.traffic.net.lanes.get(l as usize));
+                        let sig = next.and_then(|n| match n.kind {
+                            LaneKind::Connector { node, .. } => w.traffic.net.node_intersection.get(node.0 as usize).and_then(|&i| w.traffic.net.intersections.get(i)).map(|i| if i.signalized { "sig" } else { "unsig" }),
+                            _ => None,
+                        });
+                        let turn = next.map_or("?", |n| if n.turn < 0 { "L" } else if n.turn > 0 { "R" } else { "S" });
+                        format!("/{}/{turn}/{}", sig.unwrap_or("-"), w.traffic.stop_reason(hid).key())
+                    } else {
+                        String::new()
+                    };
+                    *e.1.entry(format!("{:?}/{hctl}{how}", h.wait)).or_default() += 1;
                 }
             }
         }
@@ -133,9 +165,17 @@ fn main() {
     println!("private cars on the road (mean) {:.0}, standing {:.1}%, stuck >5 min (mean) {:.1}", on_road as f64 / samples.max(1) as f64, standing as f64 * 100.0 / on_road.max(1) as f64, stuck as f64 / samples.max(1) as f64);
     let wl: Vec<String> = waits.iter().map(|(k, v)| format!("{k} {:.1}%", *v as f64 * 100.0 / standing.max(1) as f64)).collect();
     println!("  standing because: {}", wl.join(", "));
+    let sw: Vec<String> = stuck_why.iter().map(|(k, v)| format!("{k} {:.2}", *v as f64 / samples.max(1) as f64)).collect();
+    println!("  stuck >5 min by wait/control (mean count): {}", sw.join(", "));
+    let mut hv: Vec<_> = heads.iter().collect();
+    hv.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+    for ((x, y), (n, why)) in hv.into_iter().take(8) {
+        let wl: Vec<String> = why.iter().map(|(k, v)| format!("{k} {v}")).collect();
+        println!("  stuck queue head at ({x},{y}): {:.2} cars (mean) {}", *n as f64 / samples.max(1) as f64, wl.join(", "));
+    }
     let n = s1.0 - s0.0;
     println!("route searches {n}, hit the {} cap {} ({:.2}%), mean lanes expanded {:.0}", nd_sim::traffic::ROUTE_EXPANSION_CAP, s1.1 - s0.1, (s1.1 - s0.1) as f64 * 100.0 / n.max(1) as f64, (s1.2 - s0.2) as f64 / n.max(1) as f64);
     let _ = Wait::Free;
     println!("end day {} pop {} ({:+}) treasury {:.0} ({:+.0})", w.clock.day(), w.citizens.len(), w.citizens.len() as i64 - pop0 as i64, w.economy.treasury, w.economy.treasury - treas0);
-    eprintln!("ran in {:.0}s", started.elapsed().as_secs_f32());
+    println!("sim wall time {:.0}s (fast profile)", started.elapsed().as_secs_f32());
 }

@@ -56,10 +56,21 @@ pub const TRIANGLE_W: f32 = 1.25;
 /// From the give-way line back to the triangle's base.
 pub const TRIANGLE_BACK: f32 = 2.0;
 
-const SIGN_RED: [f32; 3] = [0.62, 0.05, 0.05];
-const SIGN_WHITE: [f32; 3] = [0.86, 0.86, 0.84];
-const BLADE_GREEN: [f32; 3] = [0.02, 0.27, 0.13];
-const PLATE_BACK: [f32; 3] = [0.42, 0.43, 0.44];
+/// The colours, from the palette (`sign_red`, `sign_white`, `name_blade`;
+/// the post and the plate's back are dull `steel`).
+#[derive(Clone, Copy)]
+struct SignColours {
+    red: [f32; 4],
+    white: [f32; 4],
+    blade: [f32; 3],
+    back: [f32; 4],
+}
+
+impl SignColours {
+    fn of(pal: &Palette) -> Self {
+        Self { red: rgba(pal.sign_red), white: rgba(pal.sign_white), blade: pal.name_blade, back: rgba(mul(pal.steel, 0.7)) }
+    }
+}
 
 /// One side-road approach's sign and markings.
 #[derive(Debug, Clone)]
@@ -89,6 +100,12 @@ pub fn priority_signs(roads: &RoadNetwork, net: &LaneNetwork) -> Vec<PrioritySig
 pub(super) fn priority_signs_at(roads: &RoadNetwork, net: &LaneNetwork, corners: &Corners) -> Vec<PrioritySign> {
     let mut out = Vec::new();
     let mut arms: HashMap<u32, Vec<Mouth>> = HashMap::new();
+    // The main-road approaches of each node, found once (not a scan of
+    // every approach per side road).
+    let mut majors: HashMap<u32, Vec<SegmentId>> = HashMap::new();
+    for ap in net.approaches.iter().filter(|a| a.control == Control::Major) {
+        majors.entry(ap.node.0).or_default().push(ap.segment);
+    }
     for ap in &net.approaches {
         if !matches!(ap.control, Control::GiveWay | Control::Stop) || roads.nodes.len() <= ap.node.0 as usize {
             continue;
@@ -109,11 +126,11 @@ pub(super) fn priority_signs_at(roads: &RoadNetwork, net: &LaneNetwork, corners:
         let pole = behind_kerb(pr + right * (LANE_WIDTH * 0.5 + SHOULDER + 0.45), corners.by_node.get(&ap.node.0), 0.45);
         let pole = if pad_node(roads, ap.node) { junction::place_pole(roads.node(ap.node).pos, arms.entry(ap.node.0).or_insert_with(|| mouths(roads, net, ap.node)), ap.segment, pole, 0.45) } else { pole };
         // The main road: the other approach most square to this one.
-        let cross_dir = net
-            .approaches
-            .iter()
-            .filter(|o| o.node == ap.node && o.control == Control::Major)
-            .map(|o| roads.away_dir(o.segment, ap.node))
+        let cross_dir = majors
+            .get(&ap.node.0)
+            .into_iter()
+            .flatten()
+            .map(|&s| roads.away_dir(s, ap.node))
             .max_by(|a, b| a.perp_dot(d).abs().total_cmp(&b.perp_dot(d).abs()))
             .unwrap_or(right);
         out.push(PrioritySign {
@@ -134,22 +151,23 @@ pub(super) fn priority_signs_at(roads: &RoadNetwork, net: &LaneNetwork, corners:
 /// priority approach.
 pub(super) fn draw_priority_signs(cx: &StreetCtx, g: &mut Geometry) {
     let roads = cx.roads;
+    let col = SignColours::of(cx.pal);
     for s in priority_signs_at(roads, cx.net, &cx.corners) {
         if !cx.inp.layer.keeps(tunnel_node(roads, s.node)) {
             continue;
         }
         at_height(g, cx.node_z(s.node), |g| {
-            draw_markings(g, &s);
-            draw_post(g, &s);
+            draw_markings(g, &s, col);
+            draw_post(g, &s, col);
         });
     }
 }
 
-fn draw_markings(g: &mut Geometry, s: &PrioritySign) {
+fn draw_markings(g: &mut Geometry, s: &PrioritySign, col: SignColours) {
     let right = Vec2::new(-s.dir.y, s.dir.x);
     let half = s.line_w * 0.5;
     let y = MARK_Y + 0.003;
-    let white = rgba(SIGN_WHITE);
+    let white = col.white;
     match s.control {
         Control::Stop => {
             g.part(Paint).ground_strip(&[s.line_mid - right * half, s.line_mid + right * half], STOP_LINE_W, y, white);
@@ -181,11 +199,11 @@ fn draw_markings(g: &mut Geometry, s: &PrioritySign) {
     }
 }
 
-fn draw_post(g: &mut Geometry, s: &PrioritySign) {
+fn draw_post(g: &mut Geometry, s: &PrioritySign, col: SignColours) {
     let face = -s.dir;
     let side = Vec2::new(-face.y, face.x);
     let top = BLADE_Y + BLADE_H * 1.5;
-    g.part(Matte).cylinder(s.pole, SIGN_POST_R, SIGN_POST_R, 0.0, top, 6, rgba(PLATE_BACK));
+    g.part(Matte).cylinder(s.pole, SIGN_POST_R, SIGN_POST_R, 0.0, top, 6, col.back);
     // The plate, a hair in front of the post.
     let c = s.pole + face * (SIGN_POST_R + 0.012);
     let (front, back) = (Vec3::new(face.x, 0.0, face.y), Vec3::new(-face.x, 0.0, -face.y));
@@ -199,11 +217,11 @@ fn draw_post(g: &mut Geometry, s: &PrioritySign) {
                 let a = std::f32::consts::PI / 8.0 + k as f32 * std::f32::consts::FRAC_PI_4;
                 at(r * a.cos(), mid + r * a.sin(), off)
             }).collect::<Vec<_>>();
-            g.part(Matte).cap(&ring(r, 0.0), back, rgba(PLATE_BACK));
-            g.part(Paint).cap(&ring(r, 0.004), front, rgba(SIGN_WHITE));
-            g.part(Paint).cap(&ring(r * 0.92, 0.008), front, rgba(SIGN_RED));
+            g.part(Matte).cap(&ring(r, 0.0), back, col.back);
+            g.part(Paint).cap(&ring(r, 0.004), front, col.white);
+            g.part(Paint).cap(&ring(r * 0.92, 0.008), front, col.red);
             // The word as a white bar (no lettering in the street mesh).
-            g.part(Paint).quad_facing([at(-r * 0.6, mid - 0.06, 0.012), at(r * 0.6, mid - 0.06, 0.012), at(r * 0.6, mid + 0.06, 0.012), at(-r * 0.6, mid + 0.06, 0.012)], front, rgba(SIGN_WHITE));
+            g.part(Paint).quad_facing([at(-r * 0.6, mid - 0.06, 0.012), at(r * 0.6, mid - 0.06, 0.012), at(r * 0.6, mid + 0.06, 0.012), at(-r * 0.6, mid + 0.06, 0.012)], front, col.white);
         }
         _ => {
             // Triangle, point down: its top edge `GIVE_WAY_SIDE` long.
@@ -213,11 +231,11 @@ fn draw_post(g: &mut Geometry, s: &PrioritySign) {
                 [at(-GIVE_WAY_SIDE * 0.5 * k, cy + h / 3.0 * k, off), at(GIVE_WAY_SIDE * 0.5 * k, cy + h / 3.0 * k, off), at(0.0, cy - h * 2.0 / 3.0 * k, off)]
             };
             let [a, b, c0] = tri(1.0, 0.0);
-            g.part(Matte).tri_facing(a, b, c0, back, rgba(PLATE_BACK));
+            g.part(Matte).tri_facing(a, b, c0, back, col.back);
             let [a, b, c0] = tri(1.0, 0.004);
-            g.part(Paint).tri_facing(a, b, c0, front, rgba(SIGN_RED));
+            g.part(Paint).tri_facing(a, b, c0, front, col.red);
             let [a, b, c0] = tri(0.62, 0.008);
-            g.part(Paint).tri_facing(a, b, c0, front, rgba(SIGN_WHITE));
+            g.part(Paint).tri_facing(a, b, c0, front, col.white);
         }
     }
     // Street-name blades on top: one along the side road, one along the
@@ -226,9 +244,9 @@ fn draw_post(g: &mut Geometry, s: &PrioritySign) {
         let y = BLADE_Y + k as f32 * (BLADE_H + 0.03);
         let yaw = along.y.atan2(along.x);
         let mid = Vec3::new(s.pole.x, y, s.pole.y);
-        g.part(Paint).boxed(mid, Vec3::new(BLADE_L, BLADE_H, BLADE_T), yaw, rgba(BLADE_GREEN));
+        g.part(Paint).boxed(mid, Vec3::new(BLADE_L, BLADE_H, BLADE_T), yaw, rgba(col.blade));
         // The white border line along each face, as a lighter inset.
-        g.part(Paint).boxed(mid, Vec3::new(BLADE_L - 0.04, BLADE_H - 0.04, BLADE_T + 0.004), yaw, rgba(mul(BLADE_GREEN, 1.25)));
+        g.part(Paint).boxed(mid, Vec3::new(BLADE_L - 0.04, BLADE_H - 0.04, BLADE_T + 0.004), yaw, rgba(mul(col.blade, 1.25)));
     }
 }
 

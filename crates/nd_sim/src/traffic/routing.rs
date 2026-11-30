@@ -208,12 +208,16 @@ impl LaneNetwork {
                 // [r2-traffic] And a U-turn into a queue is worse than none:
                 // every vehicle on the lane it turns back into counts more.
                 let back = back + if l.uturn { l.next.first().map_or(0.0, |&e| self.lanes[e as usize].cars.len() as f32 * UTURN_QUEUE_COST) } else { 0.0 };
-                // [r23-roads] A roundabout keeps its metres: its lane
-                // choice is tuned in metres (`rings.penalty`) and its slow
-                // ring is the same for every way through it.
-                let on_ring = rooms.lanes.get(n as usize).is_some_and(|r| r.0) || matches!(l.kind, LaneKind::Connector { node, .. } if self.rings.nodes.contains_key(&node));
-                let drive = if on_ring { l.length } else { self.drive_cost(l, l.length) };
-                (n, drive + self.junction_cost(here, l) + self.rings.penalty(n) + back + if tolls { self.toll_penalty(n) } else { 0.0 })
+                // [r23-roads] The drive and the junction's wait, worked
+                // out once per network (`Rooms::step`).
+                let fixed = match rooms.step.get(n as usize) {
+                    Some(&c) if !c.is_nan() => c,
+                    _ => self.step_cost(lane, n),
+                };
+                if verify {
+                    assert_eq!(fixed.to_bits(), self.step_cost(lane, n).to_bits(), "step cost cache is stale for lane {n}");
+                }
+                (n, fixed + self.rings.penalty(n) + back + if tolls { self.toll_penalty(n) } else { 0.0 })
             });
             // Room on this piece before the solid line of the junction
             // ahead (the line may begin pieces back, round bends).
@@ -256,6 +260,18 @@ impl LaneNetwork {
         None
     }
 
+    /// [r23-roads] (GAP-1) What a search pays to go from `here` onto lane
+    /// `n`: its drive time and the wait at the junction it enters. A
+    /// roundabout keeps its metres: its lane choice is tuned in metres
+    /// (`rings.penalty`) and its slow ring is the same for every way
+    /// through it.
+    pub(super) fn step_cost(&self, here: LaneId, n: LaneId) -> f32 {
+        let l = &self.lanes[n as usize];
+        let on_ring = self.rings.circulating.contains(&n) || matches!(l.kind, LaneKind::Connector { node, .. } if self.rings.nodes.contains_key(&node));
+        let drive = if on_ring { l.length } else { self.drive_cost(l, l.length) };
+        drive + self.junction_cost(&self.lanes[here as usize], l)
+    }
+
     /// [r23-roads] (GAP-1) The time to drive `len` metres of `lane` at its
     /// limit (the mean of a ramp's two), as metres of street at the street
     /// limit: a highway metre costs about half a street metre, a slow
@@ -269,13 +285,20 @@ impl LaneNetwork {
     /// `from` into connector `conn` (a junction of three or more streets),
     /// as metres of street: a signal's red, giving way or stopping on a
     /// side road, and a left turn across oncoming traffic. Nothing along a
-    /// highway, on a bend or round a roundabout (its ring speeds and
-    /// `rings.penalty` cost it already). The queues come on top
+    /// highway or on a bend. Round a roundabout only the give way onto the
+    /// ring (`RING_ENTRY_DELAY`, the same for every entry lane: its lane
+    /// choice is `rings.penalty`'s). The queues come on top
     /// (`Detour::queue_cost`).
     pub(super) fn junction_cost(&self, from: &Lane, conn: &Lane) -> f32 {
         let LaneKind::Connector { node, .. } = conn.kind else { return 0.0 };
-        if from.highway || from.is_connector() || self.rings.nodes.contains_key(&node) {
+        if from.highway || from.is_connector() {
             return 0.0;
+        }
+        if let Some(rn) = self.rings.nodes.get(&node) {
+            // [r23-roads review] Free roundabouts drew the routes that every
+            // other junction's wait now pushed off: one in Harvey's big city
+            // jammed with its entries stood for 20 minutes.
+            return if rn.entries.iter().any(|&e| std::ptr::eq(&self.lanes[e as usize], conn)) { RING_ENTRY_DELAY * ROAD_SPEED } else { 0.0 };
         }
         let Some(inter) = self.node_intersection.get(node.0 as usize).and_then(|&i| self.intersections.get(i)) else { return 0.0 };
         if inter.approaches < 3 {
@@ -426,9 +449,14 @@ pub(crate) struct RoomCache(std::sync::Mutex<Option<(RoomStamp, std::sync::Arc<R
 pub(crate) struct Rooms {
     lanes: Vec<(bool, f32)>,
     top: f32,
+    /// [r23-roads] Each lane's `step_cost` from the one lane that leads
+    /// into it (NaN where several do: worked out in the search).
+    step: Vec<f32>,
 }
 
-type RoomStamp = (u64, usize, usize, usize, usize, usize);
+/// The network's version, sizes and [r23-roads] `signals_version` (a
+/// junction rule's change of signals or priority changes the step costs).
+type RoomStamp = (u64, usize, usize, usize, usize, usize, u64);
 
 impl Clone for RoomCache {
     /// Empty, but for [`crate::versioned::exact_clone`]: the same rooms.
@@ -450,7 +478,7 @@ impl std::fmt::Debug for RoomCache {
 
 impl RoomCache {
     fn get(&self, net: &LaneNetwork) -> std::sync::Arc<Rooms> {
-        let stamp = (net.version, net.lanes.len(), net.intersections.len(), net.node_intersection.len(), net.rings.circulating.len(), net.rings.nodes.len());
+        let stamp = (net.version, net.lanes.len(), net.intersections.len(), net.node_intersection.len(), net.rings.circulating.len(), net.rings.nodes.len(), net.signals_version);
         let Ok(mut m) = self.0.lock() else { return Default::default() };
         if let Some((s, rooms)) = m.as_ref() {
             if *s == stamp {
@@ -459,7 +487,13 @@ impl RoomCache {
         }
         let lanes = (0..net.lanes.len() as LaneId).map(|l| net.lane_room(l)).collect::<Vec<_>>();
         let top = net.lanes.iter().map(|l| l.speed_limit.max(l.limit_end)).fold(ROAD_SPEED, f32::max);
-        let rooms = std::sync::Arc::new(Rooms { lanes, top });
+        let step = (0..net.lanes.len() as LaneId)
+            .map(|n| match net.lanes[n as usize].prev[..] {
+                [p] => net.step_cost(p, n),
+                _ => f32::NAN,
+            })
+            .collect();
+        let rooms = std::sync::Arc::new(Rooms { lanes, top, step });
         *m = Some((stamp, rooms.clone()));
         rooms
     }

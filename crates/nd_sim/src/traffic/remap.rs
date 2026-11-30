@@ -113,6 +113,9 @@ impl Traffic {
                     car.s_end = s_end;
                     car.blocked_by = None;
                     car.drive.running = None;
+                    // [r23-roads] Lane ids are renumbered: a stop line
+                    // stood at is forgotten with them.
+                    car.drive.stopped_at = None;
                     car.drive.lane = Some(lane);
                     if rerouted {
                         car.age = 0.0;
