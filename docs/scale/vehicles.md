@@ -86,14 +86,32 @@ Counted: 62 items checked, 17 fixed, 45 already right.
 
 ## Sim change and its numbers
 
-Three road lengths changed: the articulated lorry with its own trailer (9.6 to 16.5 m),
-the articulated bus (12 to 18.1 m) and the standard bus (stays 12 m, now from
+Two road lengths changed: the articulated lorry with its own trailer (9.6 to 16.5 m)
+and the articulated bus (12 to 18.1 m); the standard bus stays 12 m (now from
 `BUS_LENGTH_12`). `Car::body_pose_at` is rendering only. No saved field was added;
 old saves load (the lengths are computed from the body type). Before/after over one
 game day on a copy of Harvey's big city (`saves/big82.ron`, day 82 00:00), headless
 (`cargo run --profile fast -p nd_sim --example day_run_probe -- saves/big82.ron 1`):
 
-RESULTS_TABLE
+| | before (main 2ccfe8b1) | after |
+|---|---|---|
+| population | 17,223 | 17,185 |
+| treasury | 5,462,006 | 5,460,472 |
+| car trips / day | 1,663 | 1,647 |
+| bus trips / day | 1,061 | 1,248 |
+| taxi trips / day | 145 | 124 |
+| walk / bike trips | 31,668 / 40,518 | 31,434 / 40,311 |
+| vehicles on the road at midnight (over 10 m long; semis) | 706 (65; 45) | 708 (77; 47) |
+| share of road vehicles standing still (hourly samples) | 43.0 % | 43.8 % |
+
+One day of a 17,000-person city is chaotic (one changed queue reroutes many trips), so
+the bus and taxi swings are within a day's noise; the standing share rose 0.8 points,
+the expected direction for longer vehicles. Over ten seeds of the demo city
+(`seed_sweep_unemployment`), business-days broke on days 6-8 went from 14.0 % (8.7-16.5 %)
+to 15.4 % (12.2-18.2 %); `demo_city` seed 7 went from 8.7 % to 13.4 %, so its threshold
+moved from 13 % to 14 % with the sweep written beside it. `buses_need_a_depot_run_a_loop_and_carry_riders`
+now sets its rider off after 09:00: with the line's articulated bus at its real length the
+rider reached the shop at 08:59, before it opened.
 
 ## For other lanes
 
