@@ -125,7 +125,7 @@ pub(super) fn sync_stunts(
         .filter_map(|(id, c)| match c.drive.stunt {
             Some(s) if s.settled => match s.kind {
                 StuntKind::Donut { centre, .. } => {
-                    let (p, h) = c.pose_at(f);
+                    let (p, h) = c.body_pose_at(f);
                     Some((id, p, h, centre))
                 }
                 StuntKind::Ring { .. } | StuntKind::Manoeuvre { .. } => None,
@@ -193,7 +193,7 @@ pub(super) fn sync_stunts(
     for &(id, wrecked) in &crashed {
         let Some(car) = traffic.cars.get(id) else { continue };
         let seen = w.car_in_tunnel(car) == under;
-        let (p, h) = car.pose_at(f);
+        let (p, h) = car.body_pose_at(f);
         let y = w.car_height(car);
         let es = *st.crashed.entry(id).or_insert_with(|| {
             let smoke = commands.spawn((Mesh3d(a.bonnet.clone()), MeshMaterial3d(mats.overlay.clone()), Transform::IDENTITY, NotShadowCaster, NotShadowReceiver, StuntTag)).id();
@@ -242,7 +242,7 @@ pub(super) fn sync_stunts(
     vr.ensure_materials(&mut materials);
     for (id, model) in tows {
         let car = &traffic.cars[id];
-        let (p, h) = car.pose_at(f);
+        let (p, h) = car.body_pose_at(f);
         let dir = SVec2::new(h.cos(), h.sin());
         let truck_len = nd_procgen::vehicles::body_length(car.model.body);
         let towed_len = nd_procgen::vehicles::body_length(model.body);

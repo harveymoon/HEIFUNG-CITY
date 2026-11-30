@@ -472,10 +472,12 @@ pub fn side_core(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, tower: &[Vec2], 
     }
     // Lift motor room.
     let room_poly = fit_inside(c, &scale_poly(&core, 0.7));
-    extrude(g, f, Concrete, &room_poly, h1, h1 + 2.2, mul(color, 0.92));
+    // [sc-buildings] 2.5 m: the 2.1 m clear height EN 81-20 (5.2.6.3.2)
+    // asks of a lift machine room, and its roof slab (it was 2.2 m).
+    extrude(g, f, Concrete, &room_poly, h1, h1 + 2.5, mul(color, 0.92));
     g.lod(Lod::Near, |g| {
         let (p, h) = (poly_center(&room_poly), rng.random_range(2.0..3.5));
-        yagi(g, c, rng, p, h1 + 2.2, h);
+        yagi(g, c, rng, p, h1 + 2.5, h);
     });
     Some(core)
 }

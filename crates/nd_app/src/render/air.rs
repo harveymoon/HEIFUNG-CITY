@@ -197,7 +197,7 @@ pub(super) fn sync_air(
             }
         }
         // Strobe: a short white flash every second while flying, aft.
-        let tail = if d.craft == Craft::Taxi { Vec3::new(-1.85, 1.3, 0.0) } else { Vec3::new(-5.15, 3.35, 0.0) };
+        let tail = if d.craft == Craft::Taxi { Vec3::new(-1.85, 1.3, 0.0) } else { Vec3::new(-nd_procgen::vehicles::TAIL_X, 3.35, 0.0) };
         let flash = d.phase.airborne() && ((t + id_phase(id)) % 1.1) < 0.09;
         if let Ok((mut tf, mut vis)) = q.get_mut(c.strobe) {
             tf.translation = at + rot * tail;
