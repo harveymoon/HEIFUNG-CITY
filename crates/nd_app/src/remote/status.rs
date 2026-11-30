@@ -63,8 +63,6 @@ pub(super) fn status(ctx: &Ctx) -> Value {
         },
         "weather": land::weather_json(w),
         "land": { "avg_land_value": round(e.avg_land_value), "gini": round(e.gini), "displaced_total": e.displaced_total, "emigrated_total": e.emigrated_total, "priced_out_total": e.priced_out_total, "tier_counts": e.tier_counts, "class_counts": e.class_counts, "avg_rent": e.avg_rent.map(round) },
-        // [r23-life] Births, deaths and new households: yesterday's and all time, and the age pyramid by decade.
-        "life": { "yesterday": w.society.life.yesterday, "total": w.society.life.total, "age_pyramid": w.age_pyramid(), "days_per_year": nd_sim::life::DAYS_PER_YEAR },
         "market": { "businesses": e.market.businesses, "deals_today": e.market.deals_today, "imports_today": round(e.market.imports_today), "exports_today": round(e.market.exports_today), "meals_sold_today": e.market.meals_sold_today, "hungry": e.market.hungry, "closed_total": e.market.closed_total },
         "demand": nd_sim::LandUse::ALL.iter().map(|&lu| (lu.label().to_string(), json!(round(e.demand_for(lu))))).collect::<serde_json::Map<_, _>>(),
         "traffic": { "cars": w.traffic.cars.len(), "lanes": w.traffic.net.lanes.len(), "signals": w.traffic.net.intersections.iter().filter(|i| i.signalized).count(), "parking_used": e.parking_used, "parking_capacity": e.parking_capacity, "walk_trips_today": e.walk_trips_today, "pedestrians": { "waiting_at_crossings": w.peds.waiting_now, "jaywalkers_today": w.peds.jaywalkers_today, "near_misses_today": w.peds.near_misses_today, "ped_collisions_today": w.peds.collisions_today } },
@@ -78,6 +76,8 @@ pub(super) fn status(ctx: &Ctx) -> Value {
         "message": ctx.flags.message, "tool_status": ctx.tools.status, "event_seq": ctx.log.seq,
         "favourites": ctx.tools.favorites.iter().map(|&f| key_str(f)).collect::<Vec<_>>(),
     });
+    // [r23-life] Births, deaths and new households: yesterday's and all time, and the age pyramid by decade.
+    v["life"] = life_json(w);
     // [r16-crash] The last tick that failed and paused the game, if any.
     v["sim_fault"] = json!(ctx.sim.fault);
     // [r12-yards] Households' things on screen.
@@ -155,4 +155,9 @@ pub(super) fn status(ctx: &Ctx) -> Value {
     v["bike_parking"] = bike_parking_json(w);
     v["review_hint"] = json!("for a whole-city review call report (then map, history, list)");
     v
+}
+
+/// [r23-life] `status.life` (its own function: the status `json!` is at the macro recursion limit).
+fn life_json(w: &nd_sim::World) -> serde_json::Value {
+    json!({ "yesterday": w.society.life.yesterday, "total": w.society.life.total, "age_pyramid": w.age_pyramid(), "days_per_year": nd_sim::life::DAYS_PER_YEAR })
 }

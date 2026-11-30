@@ -733,8 +733,10 @@ Citizens are rendered from their simulated positions every frame.
   so a newborn is a worker after 72 days, a 12-year-old after 24, and a city played to day 80
   has lived 20 years. Each citizen has a saved `born_day` (old saves and newcomers get one from
   their age, the birthday spread over the year by the seed); at midnight (`daily_life`, before
-  the households' day) ages follow the calendar: at 18 a child is a grown-up on gig money who
-  looks for work through the job search (18-24s may enrol at the university), at 67 a worker
+  the households' day) ages follow the calendar: at 18 a child is a grown-up: 45% (by seed, about
+  the real share of 18-21s in tertiary education) study on until 22 on part-time pay
+  (`Citizen::studies_until`; not job seekers, `can_work` false), the rest go on gig money and
+  look for work through the job search (18-24s may enrol at the university); at 67 a worker
   leaves the job for the pension. Real rates by age, per year, divided by the game year:
   deaths from a rich country's life table; births from age-specific fertility (about 1.6 per
   woman over a life) of the younger partner of a couple (two adults 18-55 within 15 years), a

@@ -46,6 +46,14 @@ pub const PAIR_PER_YEAR: f32 = 0.06;
 /// The largest age gap of two singles who pair up.
 pub const PAIR_AGE_GAP: u8 = 8;
 
+/// Share of school leavers who study on (college, training) before they
+/// look for work: about the real share of 18-21s in tertiary education.
+pub const STUDY_SHARE: f32 = 0.45;
+/// The age further study ends at.
+pub const STUDY_UNTIL: u8 = 22;
+/// Part-time pay while studying, as a share of gig money.
+pub const STUDY_PAY: f32 = 0.4;
+
 /// Ages a grown child moves out of the family home at.
 pub const MOVE_OUT_AGES: std::ops::RangeInclusive<u8> = 18..=34;
 
@@ -177,6 +185,8 @@ pub struct LifeCounts {
     pub couples: u32,
     /// Children who turned 18 (and look for work or study).
     pub came_of_age: u32,
+    /// School leavers who finished further study and look for work.
+    pub graduated: u32,
     pub retired: u32,
     /// Children left with no grown-up, gone to family out of town.
     pub orphans_left: u32,
@@ -197,6 +207,7 @@ impl LifeCounts {
         self.moved_out += o.moved_out;
         self.couples += o.couples;
         self.came_of_age += o.came_of_age;
+        self.graduated += o.graduated;
         self.retired += o.retired;
         self.orphans_left += o.orphans_left;
         self.no_home += o.no_home;

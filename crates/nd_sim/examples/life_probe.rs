@@ -21,7 +21,7 @@ fn line(w: &World, label: &str, secs: f32) {
     let l = &w.society.life.yesterday;
     let p = w.age_pyramid();
     println!(
-        "{label}: pop {} hh {} homeless-hh {} free-homes {} | children {children} adults {adults} working {working} retirees {retirees} | born {} died {} (natural {} untreated {} late {}) moved-out {} no-home {} couples {} of-age {} retired {} orphans {} | emigrated-total {} | treasury {:.0} | pyramid {:?} | {secs:.0}s",
+        "{label}: pop {} hh {} homeless-hh {} free-homes {} | children {children} adults {adults} working {working} retirees {retirees} | born {} died {} (natural {} untreated {} late {}) moved-out {} no-home {} couples {} of-age {} graduated {} retired {} orphans {} | emigrated-total {} | treasury {:.0} | pyramid {:?} | {secs:.0}s",
         w.citizens.len(),
         w.households.len(),
         homeless,
@@ -35,6 +35,7 @@ fn line(w: &World, label: &str, secs: f32) {
         l.no_home,
         l.couples,
         l.came_of_age,
+        l.graduated,
         l.retired,
         l.orphans_left,
         w.economy.emigrated_total,

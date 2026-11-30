@@ -616,6 +616,7 @@ mod tests {
             look: None,
             role: None,
             born_day: None,
+            studies_until: 0,
         }
     }
 

@@ -598,6 +598,10 @@ pub struct Citizen {
     /// on old saves and for newcomers until the next load or midnight.
     #[serde(default)]
     pub born_day: Option<i32>,
+    /// [r23-life] A school leaver in further study (college, training)
+    /// until this age, not looking for work; 0: not studying.
+    #[serde(default)]
+    pub studies_until: u8,
 }
 
 /// [driving] Drunk enough that driving is a bad idea.
@@ -723,6 +727,7 @@ impl Citizen {
             look: None,
             role: None,
             born_day: None,
+            studies_until: 0,
         }
     }
 
@@ -784,8 +789,9 @@ impl Citizen {
     }
 
     /// Only adults take jobs.
+    /// [r23-life] Not while in further study after school.
     pub fn can_work(&self) -> bool {
-        self.stage() == LifeStage::Adult
+        self.stage() == LifeStage::Adult && self.age >= self.studies_until
     }
 
     /// Of school age: the services send these children to a school with
@@ -894,6 +900,7 @@ mod tests {
             look: None,
             role: None,
             born_day: None,
+            studies_until: 0,
         }
     }
 

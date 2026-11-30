@@ -16,6 +16,7 @@ const BIRTH_SALT: u64 = 0xB127_4D00;
 const MOVE_SALT: u64 = 0x0E70_0115;
 const PAIR_SALT: u64 = 0x0C0F_1E55;
 const ILL_SALT: u64 = 0x111_0E55;
+const STUDY_SALT: u64 = 0x57_0D_1E5;
 
 impl World {
     /// Midnight: everyone's age from their birth day, then deaths, births,
@@ -72,11 +73,27 @@ impl World {
             c.age = age;
             match (was, c.stage()) {
                 (LifeStage::Child, LifeStage::Adult) => {
-                    if c.work.is_none() && c.income <= 0.0 {
+                    if unit(mix(c.seed ^ STUDY_SALT, 18)) < STUDY_SHARE {
+                        // Further study first: part-time pay, no job search.
+                        c.studies_until = STUDY_UNTIL;
+                        if c.work.is_none() && c.income <= 0.0 {
+                            c.income = GIG_INCOME * STUDY_PAY;
+                        }
+                        c.remember(tick, "Turned 18. College first, then a real job.");
+                    } else {
+                        if c.work.is_none() && c.income <= 0.0 {
+                            c.income = GIG_INCOME * Self::skill_of(c.seed);
+                        }
+                        c.remember(tick, "Turned 18. Time to find work.");
+                    }
+                    self.society.life.today.came_of_age += 1;
+                }
+                (LifeStage::Adult, LifeStage::Adult) if c.studies_until > 0 && age == c.studies_until => {
+                    if c.work.is_none() {
                         c.income = GIG_INCOME * Self::skill_of(c.seed);
                     }
-                    c.remember(tick, "Turned 18. Time to find work.");
-                    self.society.life.today.came_of_age += 1;
+                    c.remember(tick, "Done with studying. Looking for work now.");
+                    self.society.life.today.graduated += 1;
                 }
                 (LifeStage::Adult, LifeStage::Retiree) => self.retire(cid),
                 _ => {}

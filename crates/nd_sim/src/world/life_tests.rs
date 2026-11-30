@@ -80,7 +80,9 @@ fn ages_follow_the_calendar_and_workers_retire() {
     assert_eq!(o.work, None, "the 67-year-old retired");
     assert_eq!(o.income, PENSION);
     assert!(!w.buildings[job].workers.contains(&old));
-    assert!(k.can_work() && k.income > 0.0, "the 18-year-old is a grown-up on gig money, looking for work");
+    // The 18-year-old is a grown-up: looking for work on gig money, or in
+    // further study on part-time pay until 22.
+    assert!(k.income > 0.0 && (k.can_work() || k.studies_until == STUDY_UNTIL), "{} {}", k.income, k.studies_until);
     let l = &w.society.life.today;
     assert_eq!((l.retired, l.came_of_age), (1, 1));
 }
