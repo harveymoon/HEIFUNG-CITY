@@ -7,6 +7,7 @@ mod following;
 mod lane_change;
 mod network;
 mod player;
+mod priority;
 mod routing;
 mod signals;
 mod uturns;

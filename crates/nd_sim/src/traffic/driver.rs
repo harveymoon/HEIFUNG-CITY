@@ -287,6 +287,9 @@ pub struct DriveState {
     /// (`traffic/scene.rs`), drawn on top of the lane.
     #[serde(skip)]
     pub dodge: f32,
+    /// [r23-roads] (GAP-6) The road lane at whose end the car last stood
+    /// still: a stop sign there has been obeyed.
+    pub stopped_at: Option<LaneId>,
 }
 
 /// [rage] How angry (`0..1`) a driver gets `elapsed` minutes into a drive
