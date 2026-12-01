@@ -871,6 +871,8 @@ Found in nd_procgen outside `src/buildings/` and judged too risky or too big for
 
 - [ ] r23-roads review leftovers: island p90 door-to-door +3 min and island population growth lower on the branch in all three passes (+165 -> +136): check over several days/seeds; routing +6-9% sim time; new ring-entry hold at (880,-60) big city; TURN_GAP_WAIT uses car.stalled (any held driver), not time held by this crossing; remote signal:auto + priority check uses current state.
 
+- [ ] **No airport fits on Blas Islands; airports on reclaimed land** (Harvey 2026-11-30: "not sure how to build an international airport. the warning was covered by the second hover popup"). Coordinator scan of a copy of his day-47 autosave (place {airport|airfield, check:true[, clear:true]} on a 300 m grid over the start map): 0 sites for an international airport (1,760 x 600 m) and 0 for an airfield (1,150 x 300 m): about half run off the start map, the rest into water; the few dry spots are crossed by the railway, highway or bridges. Fixes: (1) r24-tiles lets the airport use bought tiles; (2) real island cities build airports on reclaimed land (Hong Kong Chek Lap Kok 1,255 ha on a flattened island + reclamation, Kansai and Chubu on artificial islands, Singapore Changi partly reclaimed): add land reclamation for big works (sea walls + fill, cost and time by depth, with a causeway/bridge link), so an airport or port can be built in shallow water; (3) the Build tool should say where it would fit (or that it fits nowhere and why) instead of only refusing at the cursor; (4) the hover overlap that hid the reason (separate item).
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
