@@ -659,6 +659,8 @@ impl World {
         let ids: Vec<BuildingId> = self.buildings.keys().collect();
         crate::prof_scope!("du_buildings_and_rest");
         let today = self.clock.day();
+        // [r25-tall] Once for the pass (it counts the free cheap homes).
+        let short_of_cheap = self.short_of_cheap_homes();
         for bid in ids {
             if self.buildings[bid].construction.is_some() {
                 continue;
@@ -731,7 +733,7 @@ impl World {
                 let refit = target > tier && !(tier == Tier::Low && target == Tier::High)
                     // [pt-growth] A full block of homes is not refitted up
                     // (fewer, dearer flats) while people cannot afford one.
-                    && !(lu == LandUse::Residential && self.short_of_cheap_homes());
+                    && !(lu == LandUse::Residential && short_of_cheap);
                 if refit && full && self.rng.random::<f32>() < 0.15 {
                     let b = &mut self.buildings[bid];
                     b.tier = tier.up();
@@ -1093,6 +1095,12 @@ impl World {
         let d = self.economy.housing_demand_by_tier;
         let want = Tier::ALL.into_iter().filter(|t| *t < tier).max_by(|a, b| d[a.index()].total_cmp(&d[b.index()]));
         let pressure = d[..tier.index()].iter().sum::<f32>();
+        // [r25-tall] (Harvey flag 10) Cheap homes go up on dear land only
+        // while the town is short of them (`short_of_cheap_homes`: more
+        // searching than free cheap homes); otherwise the demand from below
+        // builds the middle tier there. They stood a few days before (the
+        // three-day rule pulled them down again); under the slower land
+        // market they would stand for years.
         if let Some(want) = want {
             if pressure > 3.0 && self.rng.random_bool((pressure / 12.0).clamp(0.3, 0.85) as f64) {
                 tier = want;
@@ -1100,6 +1108,9 @@ impl World {
         }
         if tier > Tier::Low && self.economy.waiting_immigrants > 6 && self.rng.random_bool(0.5) {
             tier = tier.down();
+        }
+        if tier == Tier::Low && land_tier == Tier::High && !self.short_of_cheap_homes() {
+            tier = Tier::Mid;
         }
         tier
     }

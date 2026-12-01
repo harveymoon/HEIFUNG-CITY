@@ -62,14 +62,22 @@ Each midnight every such building draws against its daily chance (a hash of the 
 building and the day: no world random numbers). On a hit a developer's offer is accepted
 (`Building::redev_offer`): a shop or an empty building is sold and comes down the same day; a block
 of homes gets the usual eviction notice (3 days) and is sold when it is up
-(`World::buy_out_and_rebuild`: a local builder pays the owner, businesses pack to move, the old
-building comes down, a new one of the land's tier goes up, taller: up to three times and two floors,
-within what the land density allows). On non-conforming ground the lot is cleared instead and takes
+(`World::buy_out_step`: a local builder pays the owner, businesses pack to move, the old
+building comes down, a new one of the tier the land supports goes up (`RedevCase::tier`, the
+district's look counted), taller: up to three times and two floors, within what the land density
+allows). On non-conforming ground the lot is cleared instead and takes
 its new zone at midnight.
 
 Kept from before: no block of homes is sold in a housing crisis, or while its tenants would not fit
-in the free homes left (`rehousing_room`; counted in `estate.stats.redev_held_total`); while the town
-is short of cheap homes a cheap block is rebuilt cheap (taller, more homes), not dearer.
+in the free homes left (`rehousing_room`; counted in `estate.stats.redev_held_total`).
+
+A land market sale always rebuilds at the land's tier. (The first pass of this work sent it
+through the densifying developers' rule "while the town is short of cheap homes, a cheap block is
+rebuilt cheap": the Stacks beside a tower came back as 30 floors of cheap homes on high land,
+first in line again 12 days later, the same tenants evicted again. The review caught it.) That
+rule stays for the densifying developers, but "short of cheap homes" (`short_of_cheap_homes`) now
+also asks whether the free cheap homes would take in those searching: households under notice
+search for a few days and used to count as a shortage by themselves.
 
 Never under pressure: the city's own buildings, parks, historic districts, league towers, corporate
 and elite holdings, homes bought outright, merged blocks, anything under 3 game years (12 days) old.
@@ -77,8 +85,19 @@ and elite holdings, homes bought outright, merged blocks, anything under 3 game 
 Before this (`REDEVELOP_DAYS`): a cheap building was rebuilt on its third day on high-tier land,
 whole streets on the same night (seven buildings round Kalexa Tower on day 64-65 of the island
 city), and the same pass withdrew, the next midnight, every notice a densifying developer had given:
-occupied homes were never densified. Both are gone: notices given by any developer's deal now run
-their 3 days and the deal closes (`World::close_offers`).
+occupied homes were never densified.
+
+Deals and who closes them:
+- The land market (`World::close_offers`) closes only its own offers (`Building::redev_offer`) and
+  the plots bought for a tower's or a headquarters' site.
+- A densifying developer (`World::densify`) that gives notice keeps its own deal
+  (`EstateMarket::deals`: the building, and for an assembly the plots it takes with it) and closes it
+  when the notice is up (`close_densify_deals`). The deal is off if a notice lapses, it runs twice the
+  notice, or the sums no longer work; its notices are then withdrawn. A deal counts against the
+  developers' few a day on the day it is made, so they rebuild no more a day than before. (The first
+  pass of this work closed every notice as a land market sale. Densification and assembly notices
+  then became single-lot rebuilds with no cap, and redevelopment demolitions more than doubled.)
+- A notice with no deal behind it lapses as before (`daily_update`).
 
 The building card and `inspect` (`redevelopment`) say so: "Redevelopment pressure (bottom tier on
 high-value land): the land supports high tier, 9 floors, worth 5.3x this building's price; about 11%
@@ -93,17 +112,21 @@ tenants' notice is up, day 68".
   game block gives (real megatalls stand on more). It was 700 / 1,500 / 2,600 m² by class, and
   Kalexa Tower's 70 floors stood on less. A site that cannot be assembled that big carries a lower
   tower (`height_for_site`); up to 14 plots (was 8).
-- **The ring** (`World::tower_site`): every low-rise (6 floors or fewer, built by the market) left
-  hard against the site is bought into it too; its ground is the plaza round the podium. If one
-  cannot be bought (a family's own house, another firm's, another land use) the site is passed over
-  and the next best is tried. Parks and the city's buildings beside a tower are fine.
+- **The ring** (`World::tower_site`): every low-rise of the site's own use (6 floors or fewer,
+  built by the market) left hard against the site is bought into it too; its ground is the plaza
+  round the podium. If one cannot be bought (a family's own house, another firm's) the site is passed
+  over and the next best is tried. Plots of another use are never bought into a site (a building
+  stands on plots of one use). So a walk-up of another use beside the site does not spoil it: it
+  stays, under the tower-shadow pressure above. Parks and the city's buildings beside a tower are
+  fine.
 - **Paying, and notice**: every plot is paid for at its sale price (the developer's capital, or the
   corp's cash and loan), businesses pack to move, and a block of homes on a site plot gets the 3 days'
   notice before it comes down (`take_plots_for` with `Landmark`; it came down the same day before).
-- **Headquarters that are not league towers** (`World::hq_site_ringed`): the site is assembled to
-  1,200 m² (was 900) over up to 4 plots, with the same ring; floors are held to what the site
-  carries (30 m² of site a floor). If no site in the running can assemble its ring, the best plain
-  site is used and the tower is kept to 18 floors.
+- **Headquarters that are not league towers** (`World::hq_site`): the site is assembled to 1,200 m²
+  (was 900) over up to 4 plots, with the same ring rule as a league tower; floors are held to what
+  the site carries (30 m² of site a floor). If none of the 24 best sites can assemble its ring, no
+  headquarters goes up that day; the corp tries again the next. (The first pass built an 18-floor
+  tower beside the walk-ups it could not buy.)
 - **Towers standing in saves**: nothing is pulled down at load. Their low neighbours are under the
   pressure above (tower shadow), and go a few a year.
 - A separate rule against height jumps next door (part 5) was not added: with the ring, the site

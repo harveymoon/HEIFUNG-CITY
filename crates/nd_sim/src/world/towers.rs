@@ -285,11 +285,14 @@ impl World {
         (area >= league.min_area()).then_some(plots)
     }
 
-    /// [r25-tall] A low-rise the market built standing on `lid`: up to
-    /// `LOW_RISE_FLOORS`, open, not the city's (a park, a station or a
-    /// school beside a tower is as it should be).
-    pub(super) fn low_rise_on(&self, lid: LotId) -> bool {
-        self.lots.get(lid).and_then(|l| l.building).and_then(|b| self.buildings.get(b)).is_some_and(|b| b.is_grown() && b.operating() && b.construction.is_none() && b.floors <= super::estate::LOW_RISE_FLOORS)
+    /// [r25-tall] A low-rise the market built standing on `lid`, a plot of
+    /// `lu`: up to `LOW_RISE_FLOORS`, open, not the city's (a park, a
+    /// station or a school beside a tower is as it should be). Only plots
+    /// of the site's own use are bought into a site, so only those count
+    /// against it: a walk-up of another use beside a tower stays, under
+    /// the land market's pressure (`redev_case`'s tower shadow).
+    pub(super) fn low_rise_on(&self, lid: LotId, lu: LandUse) -> bool {
+        self.lots.get(lid).filter(|l| l.land_use == lu).and_then(|l| l.building).and_then(|b| self.buildings.get(b)).is_some_and(|b| b.is_grown() && b.operating() && b.construction.is_none() && b.floors <= super::estate::LOW_RISE_FLOORS)
     }
 
     /// [r25-tall] (Harvey flag 10) The site for a tower on `primary`: the
@@ -316,7 +319,7 @@ impl World {
                 if ours.contains(&lid) || !mine.iter().any(|m| m.center.distance(l.center) < 140.0 && lots_touch(m, l)) || !self.tower_plot_ok(lid, lu) {
                     continue;
                 }
-                if low_only && !self.low_rise_on(lid) {
+                if low_only && !self.low_rise_on(lid, lu) {
                     continue;
                 }
                 let cost = l.building.map_or(0.0, |b| self.sale_price(b));
@@ -340,7 +343,7 @@ impl World {
         // site for a tower.
         loop {
             let mine: Vec<&Lot> = ours.iter().filter_map(|l| self.lots.get(*l)).collect();
-            let against = self.lots.iter().any(|(lid, l)| !ours.contains(&lid) && self.low_rise_on(lid) && mine.iter().any(|m| m.center.distance(l.center) < 140.0 && lots_touch(m, l)));
+            let against = self.lots.iter().any(|(lid, l)| !ours.contains(&lid) && self.low_rise_on(lid, lu) && mine.iter().any(|m| m.center.distance(l.center) < 140.0 && lots_touch(m, l)));
             if !against {
                 return Some(ours);
             }

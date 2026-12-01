@@ -156,15 +156,9 @@ fn demo_city_stays_fed_housed_and_employed_through_fast_growth() {
     // measure averaged 3.5% on main (seed 6: 12.7%) and 4.1% with the
     // delivery hours (seed 7: 18.7%, the rest 1.0-4.7%); day 8 averaged
     // 22.3% and 20.1% (`examples/demo_sweep.rs`).
-    // 10% since [r25-tall] (cheap blocks on dear land no longer rebuilt on
-    // their third day, the land market's pressure at the real pace, tower
-    // and headquarters sites assembled with their ring): over seeds 1-8
-    // the days 18-20 measure averaged 7.1% on main (1.5% to 13.8%; this
-    // seed 1.5%) and 8.6% on r25-tall (3.7% to 18.1%; this seed 12.7%,
-    // its best day here 9.2%); day 8 15.9% and 16.8%.
     let low = late_unemployment.iter().copied().fold(f32::MAX, f32::min);
     let late = late_unemployment.iter().sum::<f32>() / late_unemployment.len().max(1) as f32;
-    assert!(low < 0.10, "days 18-22: never under 10% of working-age adults out of work (best {:.1}%)", low * 100.0);
+    assert!(low < 0.08, "days 18-22: never under 8% of working-age adults out of work (best {:.1}%)", low * 100.0);
     assert!(late < 0.15, "days 18-22: {:.1}% of working-age adults out of work on average", late * 100.0);
     assert!(peak > 1000, "the demo grows into a town ({peak})");
     let sizes = world.economy.household_sizes;

@@ -11,6 +11,7 @@ use crate::estate::*;
 use crate::market::DayBook;
 use crate::towers::*;
 use crate::world::test_util::{built, rect, run};
+use crate::world::estate::DealStep;
 
 fn town() -> World {
     World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() })
@@ -331,10 +332,10 @@ fn a_tower_site_takes_in_the_low_rises_against_it_or_is_passed_over() {
     w.buildings[lb].floors = 2;
     w.buildings[lb].tier = Tier::Low;
     w.buildings[lb].recompute_capacity();
-    assert!(w.low_rise_on(low));
+    assert!(w.low_rise_on(low, LandUse::Commercial));
     let ringed = w.tower_site(primary, site_area_for(200.0), 1).expect("still a site");
     assert!(ringed.contains(&low), "the low-rise against it is bought into the site");
-    assert!(against(&w, &ringed).iter().all(|l| !w.low_rise_on(*l)), "nothing low left hard against it");
+    assert!(against(&w, &ringed).iter().all(|l| !w.low_rise_on(*l, LandUse::Commercial)), "nothing low left hard against it");
     // The walk-up is a family's own house, not for sale: no tower here.
     w.buildings[lb].plot.form = Some(Form::McMansion);
     assert!(!w.tower_plot_ok(low, LandUse::Commercial));
@@ -346,7 +347,7 @@ fn a_tower_site_takes_in_the_low_rises_against_it_or_is_passed_over() {
     let b = &w.buildings[bid];
     let plots: Vec<LotId> = std::iter::once(b.lot).chain(b.plot.extra_lots.iter().copied()).chain(b.plot.pending_lots.iter().copied()).collect();
     assert!(!plots.contains(&low));
-    assert!(against(&w, &plots).iter().all(|l| *l != low && !w.low_rise_on(*l)), "no low-rise hard against the new tower");
+    assert!(against(&w, &plots).iter().all(|l| *l != low && !w.low_rise_on(*l, LandUse::Commercial)), "no low-rise hard against the new tower");
     let site: f32 = plots.iter().map(|l| w.lots[*l].area()).sum();
     let t = b.plot.tower.unwrap();
     assert!(site >= site_area_for(t.height) - 1.0, "a {:.0} m tower on {site:.0} m²", t.height);
@@ -410,8 +411,7 @@ fn homes_bought_for_a_tower_site_get_notice_before_they_come_down() {
 #[test]
 fn a_headquarters_takes_in_the_low_rises_against_its_site() {
     let mut w = downtown();
-    let (plots, ringed) = w.hq_site_ringed().expect("a site downtown");
-    assert!(ringed, "among ten-floor offices there is nothing low against it");
+    let plots = w.hq_site().expect("a site downtown: among ten-floor offices there is nothing low against it");
     let area: f32 = plots.iter().map(|l| w.lots[*l].area()).sum();
     assert!(area >= 450.0);
     // A walk-up against the site: taken in (or another site is chosen).
@@ -420,9 +420,8 @@ fn a_headquarters_takes_in_the_low_rises_against_its_site() {
     let lb = w.lots[low].building.unwrap();
     w.buildings[lb].floors = 2;
     w.buildings[lb].recompute_capacity();
-    let (plots2, ringed2) = w.hq_site_ringed().expect("still a site");
-    assert!(ringed2);
-    assert!(plots2.contains(&low) || against(&w, &plots2).iter().all(|l| !w.low_rise_on(*l)), "no low-rise left against the headquarters");
+    let plots2 = w.hq_site().expect("still a site");
+    assert!(plots2.contains(&low) || against(&w, &plots2).iter().all(|l| !w.low_rise_on(*l, LandUse::Commercial)), "no low-rise left against the headquarters");
 }
 
 // ── 6. nothing bottom-tier on dear land ──────────────────────────────────
@@ -552,12 +551,127 @@ fn a_save_from_before_the_rule_has_its_old_notices_withdrawn_not_carried_out() {
     let b = &w.buildings[bid];
     assert!(w.estate.redev_market && b.demolition.is_none() && b.notice_until.is_none(), "nothing comes down because the save was loaded");
     assert!(tenants.iter().all(|h| w.households[*h].home == Some(bid) && w.households[*h].notice.is_none()));
-    // In a city under the market a developer's notice (a densification)
-    // is a deal: it is closed when the notice is up.
+    // In a city under the market a bare notice is still nobody's deal: the
+    // land market closes only its own offers and tower sites (a densifying
+    // developer keeps and closes its own, `close_densify_deals`).
     land(&mut w, 0.9);
     assert!(!w.notice_cleared(bid));
     w.clock.tick += crate::citizens::EVICTION_NOTICE_DAYS * 1440;
     land(&mut w, 0.9);
     w.redevelopment_pressure();
-    assert!(coming_down(&w, bid), "the notice ran out and the deal closed");
+    assert!(!coming_down(&w, bid), "not the land market's deal: it does not close it");
+}
+
+// ── r25-tall review fixes ────────────────────────────────────────────────
+
+#[test]
+fn a_pressure_sale_rebuilds_at_the_lands_tier_even_while_cheap_homes_are_short() {
+    let (mut w, homes) = old_street(LandUse::Residential, false);
+    land(&mut w, 0.9);
+    let bid = homes[3];
+    let case = w.redev_case(bid).expect("a cheap house on dear land");
+    assert!(case.first_in_line && case.tier == Tier::High, "{case:?}");
+    // Low-income demand and no cheap home free: the town is short of them.
+    w.economy.housing_demand_by_tier = [1.0e6, 0.0, 0.0];
+    assert!(w.short_of_cheap_homes());
+    assert!(w.make_offer(bid), "an empty house is sold at once");
+    let b = &w.buildings[bid];
+    assert_eq!(b.demolition.as_ref().map(|d| d.reason), Some(DemolitionReason::Redevelopment));
+    assert_eq!(b.tier, Tier::High, "rebuilt at the land's tier, not cheap on dear land again (and sold again 12 days on)");
+    assert!(b.prime_site);
+}
+
+#[test]
+fn the_town_is_not_short_of_cheap_homes_while_cheap_homes_stand_free() {
+    let (mut w, _) = old_street(LandUse::Residential, false);
+    let free = w.free_cheap_homes();
+    assert!(free > 10, "a street of empty cheap houses: {free}");
+    // Some households searching (those under notice count too): homes for them.
+    w.economy.housing_demand_by_tier = [5.0, 0.0, 0.0];
+    assert!(!w.short_of_cheap_homes(), "{free} cheap homes free for 5 searching");
+    w.economy.housing_demand_by_tier = [free as f32 + 10.0, 0.0, 0.0];
+    assert!(w.short_of_cheap_homes(), "more searching than there are free cheap homes");
+    w.economy.housing_demand_by_tier = [0.0; 3];
+    assert!(!w.short_of_cheap_homes(), "nobody searching");
+}
+
+#[test]
+fn a_densifying_developers_notice_is_its_own_deal_not_the_land_markets() {
+    let (mut w, homes) = old_street(LandUse::Residential, false);
+    land(&mut w, 0.2);
+    run(&mut w, 900);
+    let lived: Vec<BuildingId> = homes.iter().copied().filter(|b| !w.buildings[*b].households.is_empty()).collect();
+    assert!(lived.len() >= 2, "people moved into the street");
+    let (bid, other) = (lived[0], lived[1]);
+    land(&mut w, 0.9);
+    w.economy.housing_demand_by_tier = [0.0; 3];
+    let mut rng = crate::rng_for(3, 4);
+    let day = w.clock.day();
+    // Two developers' deals wait on their tenants' notice.
+    for b in [bid, other] {
+        assert_eq!(w.buy_out_step(b, &mut rng, None), DealStep::Waiting, "notice first");
+        w.estate.deals.insert(b, crate::estate::DensifyDeal { day, lots: Vec::new() });
+    }
+    assert!(w.buildings[bid].notice_until.is_some() && w.buildings[bid].redev_offer.is_none());
+    // The land market's midnights neither close them nor offer on them
+    // (it used to take every notice for a deal of its own, r25-tall's review).
+    for _ in 0..crate::citizens::EVICTION_NOTICE_DAYS {
+        w.clock.tick += 1440;
+        land(&mut w, 0.9);
+        w.redevelopment_pressure();
+        assert!(w.buildings[bid].demolition.is_none() && w.buildings[bid].redev_offer.is_none(), "not the land market's deal");
+    }
+    assert_eq!(w.estate.stats.redev_sales_total, 0);
+    // One deal's notice was withdrawn meanwhile (the plan fell through):
+    // that deal is off and nothing of it comes down.
+    w.withdraw_notice(other);
+    // The developer closes its own deal when the notice is up.
+    let before = w.estate.deals.clone();
+    w.close_densify_deals(&mut rng);
+    assert!(w.buildings[bid].demolition.is_some(), "{before:?} -> {:?}, closed {} off {}, notice {:?} today {} households {}", w.estate.deals, w.estate.stats.densify_deals_closed_total, w.estate.stats.densify_deals_off_total, w.buildings[bid].notice_until, w.clock.day(), w.buildings[bid].households.len());
+    assert_eq!(w.buildings[bid].demolition.as_ref().map(|d| d.reason), Some(DemolitionReason::Redevelopment), "the developer's deal closes");
+    assert!(w.buildings[other].demolition.is_none() && w.buildings[other].notice_until.is_none());
+    assert!(w.estate.deals.is_empty());
+    assert_eq!((w.estate.stats.densify_deals_closed_total, w.estate.stats.densify_deals_off_total), (1, 1));
+    // A deal survives a save.
+    let (mut w2, homes2) = old_street(LandUse::Residential, false);
+    w2.estate.deals.insert(homes2[0], crate::estate::DensifyDeal { day: 3, lots: vec![w2.buildings[homes2[1]].lot] });
+    let back = World::from_ron(&w2.to_ron().unwrap()).unwrap();
+    assert_eq!(back.estate.deals, w2.estate.deals);
+}
+
+#[test]
+fn a_site_is_not_spoiled_by_a_low_rise_of_another_use_and_hq_and_towers_agree() {
+    let mut w = downtown();
+    let primary = w.lots.iter().filter(|(_, l)| l.center.y > 0.0 && l.center.x.abs() < 100.0 && l.building.is_some()).map(|(id, _)| id).next().expect("a plot mid-street");
+    let plain = w.tower_site(primary, site_area_for(200.0), 1).expect("a site among the offices");
+    // A neighbour is a residential walk-up: not the tower's use, not bought
+    // into the site, and no reason to give the site up.
+    let low = against(&w, &plain)[0];
+    let lb = w.lots[low].building.unwrap();
+    w.lots[low].land_use = LandUse::Residential;
+    w.buildings[lb].land_use = LandUse::Residential;
+    w.buildings[lb].floors = 2;
+    w.buildings[lb].tier = Tier::Low;
+    w.buildings[lb].recompute_capacity();
+    assert!(!w.low_rise_on(low, LandUse::Commercial) && w.low_rise_on(low, LandUse::Residential));
+    let site = w.tower_site(primary, site_area_for(200.0), 1).expect("still a site: a walk-up of another use beside it does not spoil it");
+    assert!(!site.contains(&low));
+    assert!(w.hq_site().is_some(), "a headquarters site too, by the same rule");
+    // A commercial walk-up against the site that cannot be bought: the
+    // tower site is passed over, and so is any headquarters site with it
+    // against its wall (no 18-floor fallback beside it any more).
+    let low2 = *against(&w, &plain).iter().find(|l| **l != low).expect("another neighbour");
+    let lb2 = w.lots[low2].building.unwrap();
+    w.buildings[lb2].floors = 2;
+    w.buildings[lb2].recompute_capacity();
+    w.buildings[lb2].plot.form = Some(Form::McMansion);
+    assert!(w.low_rise_on(low2, LandUse::Commercial) && !w.tower_plot_ok(low2, LandUse::Commercial) && !w.hq_plot_ok(low2));
+    if w.tower_site(primary, site_area_for(200.0), 1).is_some_and(|s| !s.contains(&low2)) {
+        let s = w.tower_site(primary, site_area_for(200.0), 1).unwrap();
+        assert!(!against(&w, &s).contains(&low2), "not with it against its wall");
+    }
+    if let Some(hq) = w.hq_site() {
+        assert!(!hq.contains(&low2) && !against(&w, &hq).contains(&low2), "no headquarters against a walk-up it could not buy");
+    }
 }

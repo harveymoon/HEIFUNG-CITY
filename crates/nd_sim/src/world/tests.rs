@@ -2377,6 +2377,19 @@ fn low_income_demand_builds_low_tier_homes() {
     let low = picks(&mut w);
     assert!(low > 120, "low-income demand pulls dear land down to cheap housing ({low}/200)");
     assert_eq!(w.residential_tier(Tier::Low), Tier::Low);
+    // [r25-tall] ... while the town is short of cheap homes: with cheap
+    // homes standing free for those searching, the middle tier at most.
+    let lot = w.lots.keys().next();
+    if let Some(lot) = lot {
+        let mut b = Building::new(lot, LandUse::Residential, 8, Tier::Low, 1, "spare".into(), 0, 0.2);
+        b.recompute_capacity();
+        let homes = b.homes;
+        assert!(homes > 20, "{homes}");
+        w.buildings.insert(b);
+        assert!(!w.short_of_cheap_homes());
+        assert_eq!(picks(&mut w), 0, "no cheap homes on dear land while cheap homes stand free");
+        assert!((0..50).any(|_| w.residential_tier(Tier::High) == Tier::Mid), "the middle tier instead");
+    }
 }
 
 #[test]

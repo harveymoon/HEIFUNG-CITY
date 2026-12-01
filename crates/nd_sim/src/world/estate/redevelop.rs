@@ -115,19 +115,17 @@ impl World {
 
     pub(in crate::world) fn redev_case_with(&self, bid: BuildingId, towers: &[(BuildingId, Vec2)]) -> Option<RedevCase> {
         let b = self.buildings.get(bid)?;
-        if b.is_tenant() || b.plot.form.is_some() || b.plot.megablock.is_some() || b.plot.merged() || !self.buyable(bid) {
-            return None;
-        }
-        // Promised to a tower's site: that deal is done.
-        if self.estate.reserved.contains_key(&b.lot) {
+        // The cheap tests first (this runs over every building at midnight).
+        let tick = self.clock.tick;
+        if tick.saturating_sub(b.built_tick) < REDEV_MIN_AGE_DAYS * 1440 || b.plot.form.is_some() || b.plot.megablock.is_some() || b.plot.merged() {
             return None;
         }
         let non_conforming = self.estate.rezoned.contains_key(&b.lot);
         if !non_conforming && !matches!(b.land_use, LandUse::Residential | LandUse::Commercial | LandUse::Entertainment) {
             return None;
         }
-        let tick = self.clock.tick;
-        if tick.saturating_sub(b.built_tick) < REDEV_MIN_AGE_DAYS * 1440 {
+        // Promised to a tower's site: that deal is done.
+        if self.estate.reserved.contains_key(&b.lot) || b.is_tenant() || !self.buyable(bid) {
             return None;
         }
         // [r18-jobs] A firm that has just grown in place is left alone.
@@ -168,6 +166,13 @@ impl World {
             rate *= REDEV_NON_CONFORMING;
         }
         Some(RedevCase { gain, tier, floors, first_in_line, tower_shadow, non_conforming, rate_per_year: rate.min(REDEV_RATE_MAX) })
+    }
+
+    /// [r25-tall] Every building's case, the towers looked up once (for
+    /// reports and probes).
+    pub fn redev_cases(&self) -> Vec<(BuildingId, RedevCase)> {
+        let towers = self.tower_spots();
+        self.buildings.keys().filter_map(|b| self.redev_case_with(b, &towers).map(|c| (b, c))).collect()
     }
 
     /// "redevelopment pressure: the land supports high tier, 9 floors (4.1x
@@ -215,7 +220,7 @@ impl World {
         // buildings are under the market's pressure like any other.
         if !self.estate.redev_market {
             self.estate.redev_market = true;
-            let old: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.notice_until.is_some() && b.redev_offer.is_none() && !self.estate.reserved.contains_key(&b.lot)).map(|(id, _)| id).collect();
+            let old: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.notice_until.is_some() && b.redev_offer.is_none() && !self.estate.reserved.contains_key(&b.lot)).map(|(id, _)| id).filter(|id| !self.in_densify_deal(*id)).collect();
             for bid in old {
                 self.withdraw_notice(bid);
             }
@@ -229,14 +234,23 @@ impl World {
         let crisis = self.cheap_homes_crisis();
         let mut room = self.rehousing_room();
         let seed = self.stream_seed(Stream::Estate) ^ 0x7A11_5A1E;
+        // No case's daily chance is over this: a building whose draw is
+        // above it is passed over before its case is worked out (most of
+        // them, every night).
+        let most = crate::life::per_day(REDEV_RATE_MAX);
         let ids: Vec<BuildingId> = self.buildings.keys().collect();
         for bid in ids {
+            let draw = crate::hash::hash01(seed, bid.data().as_ffi(), today);
+            if draw >= most {
+                continue;
+            }
             let b = &self.buildings[bid];
-            if b.redev_offer.is_some() || b.notice_until.is_some() || !b.operating() {
+            // Under another deal (a densifying developer's, a tower's site).
+            if b.redev_offer.is_some() || b.notice_until.is_some() || !b.operating() || self.in_densify_deal(bid) {
                 continue;
             }
             let Some(case) = self.redev_case_with(bid, &towers) else { continue };
-            if crate::hash::hash01(seed, bid.data().as_ffi(), today) >= case.rate_per_day() {
+            if draw >= case.rate_per_day() {
                 continue;
             }
             let b = &self.buildings[bid];
@@ -266,26 +280,19 @@ impl World {
         self.close_offer(bid)
     }
 
-    /// Deals agreed on earlier days (and notices other developers' deals
-    /// gave: an assembly, a densification) are closed once the tenants
-    /// have left or their notice is up.
+    /// The land market's deals agreed on earlier days, and the plots bought
+    /// for a tower's or a headquarters' site (`take_plots_for`), are closed
+    /// once the tenants have left or their notice is up. Only those: a
+    /// densifying developer closes its own deals (`close_densify_deals`),
+    /// and a notice with no deal behind it lapses (`daily_update`).
     fn close_offers(&mut self) {
         let today = self.clock.day();
-        let open: Vec<BuildingId> = self
-            .buildings
-            .iter()
-            .filter(|(_, b)| b.redev_offer.is_some() || b.notice_until.is_some())
-            .map(|(id, _)| id)
-            .collect();
+        let open: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.redev_offer.is_some()).map(|(id, _)| id).collect();
         for bid in open {
             let Some(b) = self.buildings.get_mut(bid) else { continue };
             if !b.operating() {
                 b.redev_offer = None;
                 continue;
-            }
-            // A notice a developer gave yesterday is a deal agreed.
-            if b.redev_offer.is_none() {
-                b.redev_offer = Some(today.saturating_sub(1));
             }
             let ready = b.households.is_empty() || b.notice_until.is_none_or(|end| today >= end);
             if !ready {
@@ -327,8 +334,10 @@ impl World {
         let case = self.redev_case(bid);
         // One building, one sale (no lot assembly here: a sale that took
         // the four plots next door would be five times the yearly rate;
-        // the densifying developers assemble, `World::densify`).
-        if self.buy_out_and_rebuild(bid, &mut rng) {
+        // the densifying developers assemble, `World::densify`). Rebuilt
+        // at the tier the land supports, whatever the town is short of.
+        let step = self.buy_out_step(bid, &mut rng, case.map(|c| c.tier));
+        if step == super::growth::DealStep::Done {
             if let Some(b) = self.buildings.get_mut(bid) {
                 b.redev_offer = None;
             }
@@ -348,12 +357,12 @@ impl World {
             }
             return true;
         }
-        let Some(b) = self.buildings.get(bid) else { return false };
-        // Notice given today or still running: the deal waits for it. A
-        // notice long run out with no deal (`daily_update` lapses it) or
-        // none at all: the offer is off.
-        let waiting = b.notice_until.is_some_and(|end| today <= end + crate::citizens::EVICTION_NOTICE_DAYS);
-        if !waiting {
+        if !self.buildings.contains_key(bid) {
+            return false;
+        }
+        // Notice given today or still running: the deal waits for it.
+        // The sums no longer work: the offer is off.
+        if step != super::growth::DealStep::Waiting {
             self.withdraw_notice(bid);
             self.buildings[bid].redev_offer = None;
             self.estate.stats.redev_lapsed_total += 1;

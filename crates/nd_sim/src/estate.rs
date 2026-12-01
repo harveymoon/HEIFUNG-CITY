@@ -541,6 +541,15 @@ pub struct EstateStats {
     pub redev_sales_total: u32,
     pub redev_lapsed_total: u32,
     pub redev_held_total: u32,
+    /// [r25-tall] Densifying developers' deals that waited on a notice:
+    /// made, closed (the buildings came down) and off (the notice lapsed or
+    /// the sums stopped working).
+    #[serde(default)]
+    pub densify_deals_total: u32,
+    #[serde(default)]
+    pub densify_deals_closed_total: u32,
+    #[serde(default)]
+    pub densify_deals_off_total: u32,
 }
 
 // ── the pressure grid ────────────────────────────────────────────────────────
@@ -749,6 +758,23 @@ pub struct EstateMarket {
     /// under the old three-day rule, are withdrawn on the first midnight).
     #[serde(default)]
     pub redev_market: bool,
+    /// [r25-tall] Densifying developers' deals waiting on the tenants'
+    /// notice, by the building they are rebuilding (`World::densify`):
+    /// closed by the same developer when the notice is up, off if it
+    /// lapses. Each counts against the day's few on the day it is made.
+    #[serde(default)]
+    pub deals: BTreeMap<BuildingId, DensifyDeal>,
+}
+
+/// [r25-tall] A densifying developer's deal on `World::densify`'s anchor
+/// building: agreed on `day`, the households given notice; `lots` the
+/// neighbours' plots an assembly takes with it (empty: a rebuild of the
+/// one building).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DensifyDeal {
+    pub day: u64,
+    #[serde(default)]
+    pub lots: Vec<LotId>,
 }
 
 /// [r25-keep] (PT30-13) A standing building on ground the plan has since

@@ -1464,7 +1464,10 @@ Citizens are rendered from their simulated positions every frame.
   buildings, parks, historic districts, towers, corporate or elite holdings, or anything under 12
   days old. Card and `inspect` (`redevelopment`) show the case and the offer. (Before: a Low-tier
   building on High-value land for three days was rebuilt, whole streets the same night, and the
-  same pass withdrew every other developer's notice the next midnight.) Rents rise and the
+  same pass withdrew every other developer's notice the next midnight.) The land market closes
+  only its own offers and tower/HQ site plots; a densifying developer that gives notice keeps its
+  own deal (`EstateMarket::deals`, the plots of an assembly with it), counted against its few a
+  day, and closes it when the notice is up (`close_densify_deals`). Rents rise and the
   displacement rules move people on. `Building::prime_site` (built on land worth 0.5+): never a
   bottom-tier style (the Stacks and the slum family, shacks, trailers, huts: `choose::bottom_tier`),
   no box home.
@@ -1613,7 +1616,7 @@ Citizens are rendered from their simulated positions every frame.
   *Its day*: it skims 40% of each holding's profit (a till keeps 500) into its purse, pays
   the player's levy and [r15-money] its bank (0.03% interest a day on its debt and 0.5% of the debt
   paid back, out of its cash; unpaid interest is added to the debt); with no HQ it buys the dearest, most pressed commercial plots downtown it
-  can assemble (up to four touching, 1,200 m², low-rises against it bought in; floors held to 30 m² of site a floor, 18 floors where no ring could be assembled: [r25-tall] `hq_site_ringed`) and raises a tower there (pressure floors + 10,
+  can assemble (up to four touching, 1,200 m², low-rises against it bought in; floors held to 30 m² of site a floor, no headquarters that day where none of the best sites can assemble its ring: [r25-tall]) and raises a tower there (pressure floors + 10,
   18..40 floors; hook for feat/supertall: order it as a league tower when the city's height
   limit allows). It buys up to three things a day nearest its HQ *by road* (one Dijkstra per HQ,
   cached against the road network's version): businesses in profit (over their last three days) of any kind (a kind it does

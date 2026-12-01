@@ -17,6 +17,8 @@ use crate::vehicle::VehicleModel;
 mod density;
 mod owners;
 mod growth;
+#[cfg(test)]
+pub use growth::DealStep;
 mod redevelop;
 pub use redevelop::*;
 mod elite;
