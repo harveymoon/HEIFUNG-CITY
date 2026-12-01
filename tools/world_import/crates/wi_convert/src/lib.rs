@@ -105,6 +105,7 @@ pub fn convert(area: &Area, data: &FetchedArea, opts: &ConvertOptions) -> anyhow
         site.credits = data.credits.clone();
     }
     apply_vertical_scale(&mut site, opts.vertical_scale);
+    site.notes.extend(data.warnings.iter().map(|w| format!("fetch: {w}")));
     let report = checks::check(&site);
     site.notes.extend(report.notes());
     site.notes.extend(report.warnings);

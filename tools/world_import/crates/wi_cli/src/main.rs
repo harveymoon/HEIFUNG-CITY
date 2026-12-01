@@ -8,6 +8,7 @@
 //! wi info    x.hfsite [--full]                                 summary (+ verify)
 //! wi preview x.hfsite [--out DIR]                               preview PNGs + summary
 //! wi preview --synthetic --size 10800                         same for a made-up site
+//! wi testset testset.txt [--size 10800] [--only NAME]           fetch + convert + preview a list of places
 //! ```
 
 use anyhow::Result;
@@ -127,6 +128,29 @@ enum Cmd {
         /// Output folder (default: Q:/BUILD_CACHE/Heifung_District/shots/wi).
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Run a list of places end to end (fetch, convert, preview) and
+    /// write a Markdown table of the results.
+    Testset {
+        /// The list: one place per line, `name | kind | lat | lon`; `#` comments.
+        list: PathBuf,
+        /// Side of the square map, metres.
+        #[arg(long, default_value_t = 10800.0)]
+        size: f64,
+        /// Only run the places whose name contains this.
+        #[arg(long)]
+        only: Option<String>,
+        /// Site files go here (default: Q:/BUILD_CACHE/Heifung_District/runs/wi/testset).
+        #[arg(long)]
+        runs: Option<PathBuf>,
+        /// Pictures go here (default: Q:/BUILD_CACHE/Heifung_District/shots/wi/testset).
+        #[arg(long)]
+        shots: Option<PathBuf>,
+        /// The Markdown table (default: <runs>/testset_table.md).
+        #[arg(long)]
+        table: Option<PathBuf>,
+        #[arg(long)]
+        cache: Option<PathBuf>,
     },
     /// Show a site file's header and check it.
     Info {
@@ -274,6 +298,40 @@ fn main() -> Result<()> {
             }
             println!("rendered in {:.2} s", t.elapsed().as_secs_f32());
         }
+        Cmd::Testset { list, size, only, runs, shots, table, cache: c } => {
+            let runs = runs.unwrap_or_else(|| PathBuf::from(wi_app::RUNS_DIR).join("testset"));
+            let shots = shots.unwrap_or_else(|| PathBuf::from(wi_app::SHOTS_DIR).join("testset"));
+            let table = table.unwrap_or_else(|| runs.join("testset_table.md"));
+            std::fs::create_dir_all(&runs)?;
+            std::fs::create_dir_all(&shots)?;
+            let text = std::fs::read_to_string(&list)?;
+            let mut rows = Vec::new();
+            for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+                let f: Vec<&str> = line.split('|').map(str::trim).collect();
+                anyhow::ensure!(f.len() == 4, "bad line (want name | kind | lat | lon): {line}");
+                if only.as_deref().is_some_and(|o| !f[0].contains(o)) {
+                    continue;
+                }
+                let place = Place { lat: f[2].parse()?, lon: f[3].parse()?, size, far: wi_site::DEFAULT_FAR_RADIUS_M };
+                println!("=== {} ({}) {} {}", f[0], f[1], place.lat, place.lon);
+                let row = match testset_one(f[0], f[1], &place, &cache(&c), &runs, &shots) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        println!("FAILED: {e:#}");
+                        format!("| {} | {} | {:.3}, {:.3} | FAILED: {} |||||||", f[0], f[1], place.lat, place.lon, format!("{e:#}").replace('|', "/"))
+                    }
+                };
+                println!("{row}");
+                rows.push(row);
+            }
+            let mut md = String::from(TESTSET_HEADER);
+            for r in &rows {
+                md.push_str(r);
+                md.push('\n');
+            }
+            std::fs::write(&table, md)?;
+            println!("wrote {}", table.display());
+        }
         Cmd::Info { file, full } => {
             let h = wi_site::read_header(&file)?;
             println!("{}  format {}.{}  by {}", h.name, h.format_major, h.format_minor, h.generator);
@@ -305,4 +363,50 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+const TESTSET_HEADER: &str = "| Place | Kind | Centre | Köppen | Download | Fetch | Convert | Land / sea / lake / river | Trees | Land heights | Checks and warnings |\n|---|---|---|---|---|---|---|---|---|---|---|\n";
+
+/// One test-set place: fetch with a cost report, convert, write the site
+/// file and the preview pictures; returns the Markdown table row.
+fn testset_one(name: &str, kind: &str, place: &Place, cache: &wi_fetch::cache::Cache, runs: &std::path::Path, shots: &std::path::Path) -> Result<String> {
+    let req = wi_fetch::FetchRequest::new(place.area()?);
+    let (data, rep) = wi_fetch::fetch_with(&req, cache, &mut |p| eprintln!("  [{}/{}] {}", p.done, p.total, p.message))?;
+    print_fetched(&data, &rep);
+    let t1 = std::time::Instant::now();
+    let site = wi_convert::convert(&req.area, &data, &wi_convert::ConvertOptions::default())?;
+    let conv_s = t1.elapsed().as_secs_f64();
+    let out = runs.join(format!("{name}.hfsite"));
+    site.write_file(&out)?;
+    println!("wrote {} ({} bytes), converted in {conv_s:.1} s", out.display(), std::fs::metadata(&out)?.len());
+    for c in &site.height_info.cleanup {
+        println!("  {c}");
+    }
+    for (suffix, img) in wi_app::preview::standard_set(&site) {
+        let p = shots.join(format!("{name}_{suffix}.png"));
+        img.save_png(&p)?;
+    }
+    println!("pictures {}/{name}_*.png", shots.display());
+    let mix = wi_app::stats::land_mix(&site);
+    let r = wi_convert::checks::check(&site);
+    let pct = |v: f32| format!("{:.0}", v * 100.0);
+    let mut checks = vec![format!("dry {}%, centre {}", pct(r.dry_share), if r.dry_centre { "dry" } else { "WET" })];
+    checks.extend(r.warnings.iter().cloned());
+    checks.extend(data.warnings.iter().map(|w| format!("fetch: {w}")));
+    let checks = checks.join("; ").replace('|', "/");
+    Ok(format!(
+        "| {name} | {kind} | {:.3}, {:.3} | {} | {:.1} MB | {:.1} s | {conv_s:.1} s | {} / {} / {} / {} % | {:.0}% | {:.0} .. {:.0} m | {checks} |",
+        place.lat,
+        place.lon,
+        site.climate.koppen_code,
+        rep.net.bytes as f64 / 1e6,
+        rep.seconds,
+        pct(mix.water_kinds[0]),
+        pct(mix.water_kinds[1]),
+        pct(mix.water_kinds[2]),
+        pct(mix.water_kinds[3]),
+        mix.tree_mean_pct,
+        mix.land_min_m,
+        mix.land_max_m,
+    ))
 }

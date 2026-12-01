@@ -40,8 +40,12 @@ wi convert --synthetic --size 3600 -o test.hfsite         # made-up site, no net
 wi convert --fixture --size 10800 -o f.hfsite --preview f.png  # full conversion of fake fetched data (+ f_raw.png)
 wi info    x.hfsite --full                                # header, sizes, verify, checks
 wi preview x.hfsite                                       # preview PNGs + land mix + climate
+wi testset testset.txt [--only NAME]                     # the 10-place test set end to end (TESTSET.md)
 wi_app                                                    # the picker / preview window
 ```
+
+The test set (`testset.txt`, results and pictures in `TESTSET.md`) is ten real
+lowland places across climates; rerun it after any converter change.
 
 Sizes are the game's map sides: 3600, 10800 or 15600 m. Negative coordinates
 work as `--lat -41.29`.

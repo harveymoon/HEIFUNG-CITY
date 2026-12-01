@@ -10,7 +10,9 @@
 //! 3. **Rivers**: HydroRIVERS lines projected, clipped to the map, smoothed
 //!    (Chaikin) and resampled every 20 m; width `7.2·Q^0.5` and depth
 //!    `0.27·Q^0.39` from mean discharge (Moody & Troutman hydraulic
-//!    geometry); one width per reach.
+//!    geometry); one width per reach. Where the water mask shows the
+//!    channel, the line is moved onto it (HydroRIVERS sits on a ~450 m
+//!    grid) and the width widened toward the channel's.
 //! 4. Other water components are **river** when most of their cells lie
 //!    along a river line, a **lake** when at least 0.2 ha, else land.
 //! 5. **Lakes**: one level each (30th percentile of the cells' heights, as
@@ -119,12 +121,26 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     // 3. Rivers.
     let tm = site.area.projection();
     let mut reaches = Vec::new();
+    let mut snapped = (0usize, 0usize);
     for r in &data.rivers {
         let local: Vec<(f64, f64)> = r.points.iter().map(|&(la, lo)| tm.to_local(la, lo)).collect();
         let q = if r.dis_av_cms > 0.0 { r.dis_av_cms } else { 0.01 * r.upland_skm };
         let (width, depth) = hydraulic_geometry(q);
         for piece in clip_runs(&local, half + 100.0) {
             let pts = resample_line(&chaikin(&piece, 2), RIVER_STEP_M);
+            // HydroRIVERS lines sit on a ~450 m grid: move them onto the
+            // channel the water mask shows, when it shows one.
+            let (pts, width) = match snap_to_mask(spec, &rest, &pts, width) {
+                Some((p, w, hit)) => {
+                    snapped.0 += hit;
+                    snapped.1 += p.len();
+                    (p, w)
+                }
+                None => {
+                    snapped.1 += pts.len();
+                    (pts, width)
+                }
+            };
             // Stop at the first point in the sea.
             let mut keep = pts.len();
             for (m, &(x, y)) in pts.iter().enumerate() {
@@ -363,7 +379,12 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     }
     site.water.data = kind;
     site.height_info.cleanup.push(format!("lakes: {} flattened to one level each ({ponds} ponds under 0.2 ha left as land)", site.lakes.len()));
-    site.height_info.cleanup.push(format!("rivers: {} reaches carved, beds falling downstream ({river_cells} river cells)", reaches.len()));
+    site.height_info.cleanup.push(format!(
+        "rivers: {} reaches carved, beds falling downstream ({river_cells} river cells); {} of {} line points moved onto the water mask's channel",
+        reaches.len(),
+        snapped.0,
+        snapped.1
+    ));
     if raised > 0 {
         let land = site.water.data.iter().filter(|&&w| w == WaterKind::Land as u8).count().max(1);
         site.notes.push(format!("{raised} land cells ({:.2}%) lay below {LAND_MIN_M} m (low coast, polders) and was raised to it", raised as f64 * 100.0 / land as f64));
@@ -421,6 +442,104 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     work.datum_offset = total_offset;
     site.height_info.datum_offset_m = total_offset;
     Ok(())
+}
+
+/// A river line moved onto the mask: points, width, points that found a channel.
+type Snapped = (Vec<(f64, f64)>, f32, usize);
+
+/// Move a river line onto the channel the water mask shows. Along each
+/// point's normal (out to `4 w + 150 m`, 200..600 m) find the run of
+/// non-sea water whose middle is nearest the line; runs much wider than the
+/// river (a lake it flows through) do not count. Offsets are filled in
+/// between hits and smoothed over ~140 m so the line does not zig-zag.
+/// `None` when under a third of the points found a channel (the mask does
+/// not show this river: small streams, or no mask). Also returns the width,
+/// widened toward the median run width (at most 2.5x).
+fn snap_to_mask(spec: GridSpec, water: &[bool], pts: &[(f64, f64)], width: f32) -> Option<Snapped> {
+    let n = pts.len();
+    if n < 3 {
+        return None;
+    }
+    let reach = (4.0 * width as f64 + 150.0).clamp(200.0, 600.0);
+    let widest = (3.0 * width as f64).max(width as f64 + 200.0);
+    let step = spec.spacing_m;
+    let normal = |m: usize| {
+        let (a, b) = (pts[m.saturating_sub(1)], pts[(m + 1).min(n - 1)]);
+        let (tx, ty) = (b.0 - a.0, b.1 - a.1);
+        let l = (tx * tx + ty * ty).sqrt().max(1e-9);
+        (-ty / l, tx / l)
+    };
+    let mut off: Vec<Option<f64>> = vec![None; n];
+    let mut runs_w = Vec::new();
+    for m in 0..n {
+        let (nx, ny) = normal(m);
+        let (x, y) = pts[m];
+        let k = (reach / step).ceil() as i64;
+        let mut best: Option<(f64, f64)> = None;
+        let mut start: Option<i64> = None;
+        for s in -k..=k + 1 {
+            let wet = s <= k && cell_at(spec, x + nx * s as f64 * step, y + ny * s as f64 * step).is_some_and(|c| water[c]);
+            match (wet, start) {
+                (true, None) => start = Some(s),
+                (false, Some(a)) => {
+                    let (lo, hi) = (a as f64 * step, (s - 1) as f64 * step);
+                    let w = hi - lo + step;
+                    let mid = (lo + hi) / 2.0;
+                    // A run cut by the search window is not measured.
+                    if w >= 2.0 * step && w <= widest && a > -k && s <= k && best.is_none_or(|(b, _)| mid.abs() < b.abs()) {
+                        best = Some((mid, w));
+                    }
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some((mid, w)) = best {
+            off[m] = Some(mid);
+            runs_w.push(w as f32);
+        }
+    }
+    let hits = runs_w.len();
+    if hits * 3 < n {
+        return None;
+    }
+    // Fill the gaps by interpolation (ends: nearest hit).
+    let known: Vec<usize> = (0..n).filter(|&m| off[m].is_some()).collect();
+    let mut o = vec![0.0f64; n];
+    for m in 0..n {
+        o[m] = match off[m] {
+            Some(v) => v,
+            None => {
+                let after = known.partition_point(|&q| q < m);
+                match (after.checked_sub(1).map(|i| known[i]), known.get(after).copied()) {
+                    (Some(a), Some(b)) => {
+                        let t = (m - a) as f64 / (b - a) as f64;
+                        off[a].unwrap() * (1.0 - t) + off[b].unwrap() * t
+                    }
+                    (Some(a), None) => off[a].unwrap(),
+                    (None, Some(b)) => off[b].unwrap(),
+                    (None, None) => 0.0,
+                }
+            }
+        };
+    }
+    // Smooth (7 points = 140 m), keep the end points where they were so the
+    // reach still meets the map edge and its neighbours.
+    let sm: Vec<f64> = (0..n)
+        .map(|m| {
+            let (a, b) = (m.saturating_sub(3), (m + 4).min(n));
+            o[a..b].iter().sum::<f64>() / (b - a) as f64
+        })
+        .collect();
+    let out: Vec<(f64, f64)> = (0..n)
+        .map(|m| {
+            let (nx, ny) = normal(m);
+            let fade = ((m.min(n - 1 - m)) as f64 / 3.0).min(1.0);
+            (pts[m].0 + nx * sm[m] * fade, pts[m].1 + ny * sm[m] * fade)
+        })
+        .collect();
+    let w = median(&runs_w).clamp(width, 2.5 * width);
+    Some((out, w, hits))
 }
 
 /// How far past the channel edge the banks are shaped, metres.
@@ -517,6 +636,26 @@ fn resample_line(pts: &[(f64, f64)], step: f64) -> Vec<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snaps_lines_onto_the_mask_channel() {
+        // A 60 m wide channel along y = 150, the line drawn along y = 0.
+        let spec = GridSpec::centered(2000.0, 10.0);
+        let water: Vec<bool> = (0..spec.len())
+            .map(|k| {
+                let (_, y) = spec.pos((k % spec.nx as usize) as u32, (k / spec.nx as usize) as u32);
+                (y - 150.0).abs() <= 30.0
+            })
+            .collect();
+        let pts: Vec<(f64, f64)> = (0..=50).map(|m| (-500.0 + m as f64 * 20.0, 0.0)).collect();
+        let (out, w, hits) = snap_to_mask(spec, &water, &pts, 30.0).expect("snapped");
+        assert_eq!(hits, pts.len());
+        assert!((out[25].1 - 150.0).abs() < 6.0, "middle point at {:?}", out[25]);
+        assert!((w - 70.0).abs() <= 10.0, "width {w}");
+        // No channel within reach: the line stays.
+        let dry = vec![false; spec.len()];
+        assert!(snap_to_mask(spec, &dry, &pts, 30.0).is_none());
+    }
 
     #[test]
     fn widths_from_flow() {

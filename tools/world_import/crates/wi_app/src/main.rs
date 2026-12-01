@@ -110,6 +110,8 @@ enum JobMsg {
     Fetched(Arc<wi_fetch::FetchedArea>, Area),
     Site(Box<Site>, String),
     Info(String),
+    /// Shown in red, but the job goes on.
+    Warn(String),
     Error(String),
 }
 
@@ -156,6 +158,33 @@ impl Loaded {
             self.plan_tex = ctx.load_texture("plan", to_color_image(&self.colors.plan_image()), egui::TextureOptions::LINEAR);
             self.layers = layers;
             self.view_tex = None;
+        }
+    }
+}
+
+/// Fetch an area through the cache, sending each step as the job's stage,
+/// then the cost and any warnings as log lines. `None` after an error
+/// (already sent).
+fn fetch_reporting(area: &Area, send: &dyn Fn(JobMsg)) -> Option<Arc<wi_fetch::FetchedArea>> {
+    let req = wi_fetch::FetchRequest::new(area.clone());
+    let r = wi_fetch::fetch_with(&req, &wi_fetch::cache::Cache::from_env(), &mut |p| send(JobMsg::Stage(format!("fetch {}/{}: {}", p.done + 1, p.total, p.message))));
+    match r {
+        Ok((data, rep)) => {
+            send(JobMsg::Info(format!(
+                "Fetch cost: {:.1} MB downloaded in {} requests ({} from the cache), {:.1} s",
+                rep.net.bytes as f64 / 1e6,
+                rep.net.requests,
+                rep.net.cache_hits,
+                rep.seconds
+            )));
+            for w in &data.warnings {
+                send(JobMsg::Warn(format!("fetch warning: {w}")));
+            }
+            Some(Arc::new(data))
+        }
+        Err(e) => {
+            send(JobMsg::Error(format!("fetch: {e:#}")));
+            None
         }
     }
 }
@@ -273,10 +302,8 @@ impl App {
         let area = self.area();
         self.info(format!("Fetch {} {:.1} km", area.label(), area.size_m / 1000.0));
         self.spawn(ctx, "fetch", move |send| {
-            send(JobMsg::Stage("fetching heights, water, cover, rivers, climate (through the cache)".into()));
-            match wi_fetch::fetch(&wi_fetch::FetchRequest::new(area.clone()), &wi_fetch::cache::Cache::from_env()) {
-                Ok(data) => send(JobMsg::Fetched(Arc::new(data), area)),
-                Err(e) => send(JobMsg::Error(format!("fetch: {e:#}"))),
+            if let Some(data) = fetch_reporting(&area, send) {
+                send(JobMsg::Fetched(data, area));
             }
         });
     }
@@ -289,23 +316,21 @@ impl App {
         self.spawn(ctx, "convert", move |send| {
             let data = match have {
                 Some(d) => d,
-                None => {
-                    send(JobMsg::Stage("fetching (through the cache)".into()));
-                    match wi_fetch::fetch(&wi_fetch::FetchRequest::new(area.clone()), &wi_fetch::cache::Cache::from_env()) {
-                        Ok(d) => {
-                            let d = Arc::new(d);
-                            send(JobMsg::Fetched(d.clone(), area.clone()));
-                            d
-                        }
-                        Err(e) => return send(JobMsg::Error(format!("fetch: {e:#}"))),
+                None => match fetch_reporting(&area, send) {
+                    Some(d) => {
+                        send(JobMsg::Fetched(d.clone(), area.clone()));
+                        d
                     }
-                }
+                    None => return,
+                },
             };
             send(JobMsg::Stage("converting: resample, heights, water, cover, climate, far land".into()));
+            let t = Instant::now();
             let site = match wi_convert::convert(&area, &data, &opts) {
                 Ok(s) => s,
                 Err(e) => return send(JobMsg::Error(format!("convert: {e:#}"))),
             };
+            send(JobMsg::Info(format!("Conversion took {:.1} s", t.elapsed().as_secs_f32())));
             send(JobMsg::Stage("writing the site file".into()));
             let path = PathBuf::from(wi_app::RUNS_DIR).join(format!("{}.hfsite", wi_app::file_stem(&site)));
             let note = match std::fs::create_dir_all(wi_app::RUNS_DIR).map_err(anyhow::Error::from).and_then(|_| site.write_file(&path)) {
@@ -395,6 +420,7 @@ impl App {
                     self.pending_site = Some((*site, note));
                 }
                 JobMsg::Info(s) => self.info(s),
+                JobMsg::Warn(s) => self.error(s),
                 JobMsg::Error(e) => self.error(format!("{what} failed after {secs:.1} s: {e}")),
             }
         }

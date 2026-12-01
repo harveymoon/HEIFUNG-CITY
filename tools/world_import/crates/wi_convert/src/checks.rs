@@ -21,6 +21,10 @@ pub struct Report {
     /// Their water area, m², and as a share of the map.
     pub raised_water_m2: f64,
     pub raised_water_share: f32,
+    /// When the centre is wet: the nearest point whose whole
+    /// [`DRY_CENTRE_RADIUS_M`] disc is dry land, as (x, y) metres and
+    /// (lat, lon) degrees; re-centre the area there.
+    pub nearest_dry_centre: Option<((f64, f64), (f64, f64))>,
     pub warnings: Vec<String>,
 }
 
@@ -88,11 +92,29 @@ pub fn check(site: &Site) -> Report {
     if dry_share < MIN_DRY_SHARE {
         warnings.push(format!("only {:.0}% of the map is dry land (need {:.0}%)", dry_share * 100.0, MIN_DRY_SHARE * 100.0));
     }
+    let mut nearest_dry_centre = None;
     if !dry_centre {
-        warnings.push("the map centre is not dry".into());
+        let wet: Vec<bool> = site.water.data.iter().map(|&w| w != WaterKind::Land as u8).collect();
+        let d = crate::util::distance_to(spec, &wet);
+        let mut best = f64::INFINITY;
+        let edge = site.area.size_m / 2.0 - DRY_CENTRE_RADIUS_M;
+        for j in 0..spec.ny {
+            for i in 0..spec.nx {
+                let (x, y) = spec.pos(i, j);
+                let r2 = x * x + y * y;
+                if r2 < best && x.abs() <= edge && y.abs() <= edge && d[spec.index(i, j)] as f64 > DRY_CENTRE_RADIUS_M + 3.0 * spec.spacing_m {
+                    best = r2;
+                    nearest_dry_centre = Some(((x, y), site.area.projection().to_geo(x, y)));
+                }
+            }
+        }
+        warnings.push(match nearest_dry_centre {
+            Some(((x, y), (lat, lon))) => format!("the map centre is not dry (nearest dry centre {:.0} m away at {lat:.5}, {lon:.5})", (x * x + y * y).sqrt()),
+            None => "the map centre is not dry (no dry centre anywhere on the map)".into(),
+        });
     }
     if max_water_surface_m > 3.0 {
         warnings.push(format!("water up to {max_water_surface_m:.1} m above sea level: the game keeps all water at 0 m for now"));
     }
-    Report { dry_share, dry_centre, max_water_surface_m, raised_lakes, raised_reaches, raised_water_m2, raised_water_share, warnings }
+    Report { dry_share, dry_centre, max_water_surface_m, raised_lakes, raised_reaches, raised_water_m2, raised_water_share, nearest_dry_centre, warnings }
 }
