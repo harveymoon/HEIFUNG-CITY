@@ -90,6 +90,46 @@ fn main() {
         if w.clock.tick % 60 == 0 {
             jams(&w, &mut cur);
         }
+        if std::env::var("FERRY").is_ok() && w.clock.minute_of_day() == 1439 {
+            // [r25-realmin fix] The ferries' day, before the counters reset.
+            let s = &w.ports.stats;
+            println!(
+                "  day {} ferries: riders {} fares {:.0} remote sailings {} commuters in {} out {} day trips {} loads {} lorries {} units {} moved off {} island quits {} missed last boat {} car queue peak {} ships out {} waiting cargo {}",
+                w.clock.day(),
+                s.ferry_riders_today,
+                s.ferry_fares_today,
+                s.remote_sailings_today,
+                s.commuters_in_today,
+                s.commuters_out_today,
+                s.day_trips_today,
+                s.loads_ferried_today,
+                s.lorries_ferried_today,
+                s.units_ferried_today,
+                s.islanders_moved_off_today,
+                s.island_jobs_quit_today,
+                s.missed_last_boat_today,
+                s.car_queue_peak_today,
+                s.ships_out,
+                s.waiting_cargo,
+            );
+            let mut by: Vec<(f32, String)> = w
+                .economy
+                .ledger
+                .items_today
+                .iter()
+                .filter(|e| e.flow == nd_sim::economy::Flow::BusFares)
+                .map(|e| {
+                    let k = match &e.item {
+                        nd_sim::economy::Item::Building(b) => format!("{} ({:?})", w.buildings.get(*b).map_or("?".to_string(), |x| x.name.clone()), b),
+                        other => format!("{other:?}"),
+                    };
+                    (e.amount, format!("{k} x{}", e.count))
+                })
+                .collect();
+            by.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let by: Vec<String> = by.iter().take(6).map(|(v, k)| format!("{k} {v:.0}")).collect();
+            println!("    fares by item: {}", by.join(", "));
+        }
         if w.clock.day() != day {
             day = w.clock.day();
             // Quits of the day: the memory the stress quit writes.
@@ -122,6 +162,30 @@ fn main() {
                 cur.speed.0 / cur.speed.1.max(1) as f64,
                 cur.stalled.0 as f64 / cur.stalled.1.max(1) as f64,
                 mix(&cur.modes),
+            );
+            // [r25-realmin fix] The island check: hunger, health, work and
+            // where the day's treasury change came from.
+            let hungry = w.citizens.values().filter(|c| c.satiety < 0.3).count();
+            let starving = w.citizens.values().filter(|c| c.hungry_days >= 2).count();
+            let left_hunger = w.economy.left_for(nd_sim::economy::LeaveReason::Hunger);
+            let workers = w.citizens.values().filter(|c| c.work.is_some()).count();
+            let food = w.economy.market.food.yesterday;
+            let lg = &w.economy.ledger.yesterday;
+            let mut flows: Vec<(f32, &str)> = nd_sim::economy::Flow::ALL.iter().enumerate().map(|(i, f)| (lg[i], f.label())).filter(|x| x.0.abs() >= 500.0).collect();
+            flows.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+            let flows: Vec<String> = flows.iter().take(8).map(|(v, k)| format!("{k} {v:+.0}")).collect();
+            println!(
+                "  day {day} extra: hungry {hungry} starving {starving} left-for-hunger total {left_hunger} | sick days {} patients {} | workers {workers} waiting immigrants {} | groceries made {:.0} bought {:.0} imported {:.0} bare {} shut {} | ledger net {:+.0}: {}",
+                w.stress.sick_days_yesterday,
+                w.services.admissions.len(),
+                w.economy.waiting_immigrants,
+                food.made,
+                food.bought,
+                food.imported,
+                food.empty_shelves,
+                food.shut,
+                lg.iter().sum::<f32>(),
+                flows.join(", "),
             );
             for i in 0..16 {
                 all.modes[i] += cur.modes[i];

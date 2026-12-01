@@ -912,7 +912,9 @@ mural on that building's street face now (`group`: a street-art crew id, default
 stops to keep it), `problems`, and `books {riders_today, riders_yesterday, fares_today,
 fares_yesterday, upkeep_yesterday, net_yesterday, bus_minutes_today}`: each line pays
 for the bus-minutes it ran. `report {section: "ridership"}` explains who takes the bus and why
-the rest do not.
+the rest do not. [r25-realmin] Its `bus_minutes`, `car_minutes` and `walk_minutes` are clock
+minutes; `bus_real_minutes`, `car_real_minutes` and `walk_real_minutes` are the same trips in real
+minutes (clock x 4 / 60), as people feel them.
 
 [r4-leisure-places] `report {section: "leisure"}` (only when named) lists every place to eat
 and go out by kind key (`diner`, `noodle_bar`, `pizza_place`, `fastfood_drivethrough`,

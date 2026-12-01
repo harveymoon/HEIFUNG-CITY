@@ -45,10 +45,7 @@ fn resident(w: &mut World) -> CitizenId {
     c.activity = Activity::AtHome;
     c.inside = Some(home);
     c.savings = 200.0;
-    // [r25-realmin] Well paid: these tests are about the car's mechanics,
-    // and with money weighed against real minutes a poorer resident walks
-    // a few hundred metres rather than pay for fuel and a space.
-    c.income = 400.0;
+    c.income = 80.0;
     c.next_decision_tick = u64::MAX;
     id
 }

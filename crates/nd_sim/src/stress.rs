@@ -179,7 +179,7 @@ pub struct Stress {
     pub outing_day: u32,
     /// Minutes of the last trip to work, for the card ("90-minute commute").
     /// [r25-realmin] Real minutes (`WorldConfig::real_minutes`); a save
-    /// from before holds clock minutes until its next midnight.
+    /// from before held clock minutes, converted on load (`after_load`).
     pub commute_min: u16,
 }
 

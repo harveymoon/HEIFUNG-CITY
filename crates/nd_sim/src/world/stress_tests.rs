@@ -322,6 +322,13 @@ fn commute_stress_is_judged_in_real_minutes() {
     w.citizens[id].stress.level = 0.0;
     w.daily_stress();
     assert_eq!(w.citizens[id].stress.commute_min, 7);
+    // A save from before held the card's clock minutes: read as real on
+    // load, and loading again leaves it.
+    w.citizens[id].stress.commute_min = 105;
+    w.after_load();
+    assert_eq!(w.citizens[id].stress.commute_min, 7);
+    w.after_load();
+    assert_eq!(w.citizens[id].stress.commute_min, 7);
     // Shift lead stays on the clock: they still set off 130 clock minutes ahead.
     assert_eq!(w.citizens[id].shift_lead(), 105 + 10 + 15);
 }
@@ -363,13 +370,15 @@ fn real_minutes_are_the_clock_at_real_time() {
     assert_eq!(w.stress_day(id, &w.citizens[id], &h, 1).commute_min, 90.0);
 }
 
-/// [r25-realmin] Mode choice with money weighed against real minutes
-/// (`real_money_weight`, behind `REAL_VALUE_OF_TIME`): a bus
-/// trip 30 clock minutes (2 real) slower than the drive but $3.50 cheaper
-/// wins; read off the clock, the car won (the fare weighed like 40 seconds
-/// of real time). A bus far slower in real minutes still loses.
+/// [r25-realmin] The weighing formula only (`trips::option_cost` with
+/// `real_money_weight`), not a real mode choice: the game ships with
+/// `REAL_VALUE_OF_TIME` off and weighs money on the clock, so this checks
+/// what the switch would do, on hand-picked options. A bus 30 clock
+/// minutes (2 real) slower than the drive but $3.50 cheaper costs less;
+/// with the clock weight the car does (the fare weighed like 40 seconds of
+/// real time). A bus far slower in real minutes still costs more.
 #[test]
-fn a_cheaper_bus_beats_the_car_when_the_real_minutes_differ_little() {
+fn the_real_money_weight_formula_favours_a_cheaper_bus_when_real_minutes_differ_little() {
     use super::trips::{option_cost, time_weight};
     let mut w = street();
     let home = building(&mut w, Vec2::new(1000.0, 30.0), LandUse::Residential);

@@ -40,6 +40,12 @@ pub struct RidershipReport {
     pub car_minutes: f32,
     pub walk_cost: f32,
     pub walk_minutes: f32,
+    /// [r25-realmin] The same three trips in real minutes, as the people
+    /// feel them (`WorldConfig::real_minutes`); the `*_minutes` above are
+    /// clock minutes.
+    pub bus_real_minutes: f32,
+    pub car_real_minutes: f32,
+    pub walk_real_minutes: f32,
     /// Trips counted yesterday by mode (`Economy::trip_modes`), for
     /// comparison with what the commutes alone would give.
     pub trips_yesterday: std::collections::BTreeMap<String, u32>,
@@ -131,6 +137,9 @@ impl World {
         avg(&mut r.car_minutes, car_n);
         avg(&mut r.walk_cost, walk_n);
         avg(&mut r.walk_minutes, walk_n);
+        r.bus_real_minutes = self.config.real_minutes(r.bus_minutes);
+        r.car_real_minutes = self.config.real_minutes(r.car_minutes);
+        r.walk_real_minutes = self.config.real_minutes(r.walk_minutes);
         lengths.sort_by(|a, b| a.total_cmp(b));
         r.median_m = lengths.get(lengths.len() / 2).copied().unwrap_or(0.0);
         r.homes = homes.len() as u32;
