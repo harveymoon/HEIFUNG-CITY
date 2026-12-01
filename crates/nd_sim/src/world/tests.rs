@@ -836,8 +836,12 @@ fn cheap_buildings_on_dear_land_are_redeveloped_and_price_people_out() {
     w.build_on(lot2);
     let other = w.lots[lot2].building.unwrap();
     w.finish_construction(other);
-    // The land becomes dear. Three days of that, then the tenants' notice,
+    // The land becomes dear. [r25-tall] A developer's offer is accepted
+    // (the land market makes them a few a year), then the tenants' notice,
     // and the building is rebuilt.
+    w.land_value.fill(0.95);
+    w.buildings[bid].update_rent(0.95);
+    assert!(!w.make_offer(bid), "notice first");
     for _ in 0..(REDEVELOP_DAYS as usize + crate::citizens::EVICTION_NOTICE_DAYS as usize + 1) * 1440 {
         w.land_value.fill(0.95);
         fed(&mut w);

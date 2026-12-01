@@ -17,6 +17,8 @@ use crate::vehicle::VehicleModel;
 mod density;
 mod owners;
 mod growth;
+mod redevelop;
+pub use redevelop::*;
 mod elite;
 mod convoys;
 
@@ -35,8 +37,10 @@ pub(super) mod erng_salt {
     pub const FORECLOSE: u64 = 10;
     /// [companies] Old developers selling up to local builders.
     pub const RETIRE: u64 = 11;
+    /// [r25-tall] The builder that takes a pressure sale.
+    pub const REDEVELOP: u64 = 12;
     #[cfg(test)]
-    pub const ALL: [u64; 9] = [DENSIFY, EXPAND_FIRMS, MCMANSIONS, ELITES, NIMBY, INVEST_RICH, ACQUIRE_NAME, FORECLOSE, RETIRE];
+    pub const ALL: [u64; 10] = [DENSIFY, EXPAND_FIRMS, MCMANSIONS, ELITES, NIMBY, INVEST_RICH, ACQUIRE_NAME, FORECLOSE, RETIRE, REDEVELOP];
 }
 
 impl World {
@@ -60,6 +64,9 @@ impl World {
         // [pt-growth] Half-empty blocks change hands first, then the
         // developers build where the land density asks for more.
         self.foreclose_empty();
+        // [r25-tall] The land market's own pressure: buildings on land
+        // worth far more than them are sold and rebuilt, a few a year.
+        self.redevelopment_pressure();
         self.densify();
         self.expand_firms();
         // [r18-jobs] Busy firms short of room grow in place while they

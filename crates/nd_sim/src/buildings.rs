@@ -565,10 +565,24 @@ pub struct Building {
     pub rent: f32,
     /// Land value at the lot when last evaluated.
     pub land_value: f32,
-    /// Consecutive days a low-tier building has stood on high-value land;
-    /// three in a row and it is redeveloped at the land's tier.
+    /// Consecutive days a low-tier building has stood on high-value land.
+    /// [r25-tall] From `REDEVELOP_DAYS` it counts as first in line for the
+    /// land market's redevelopment pressure (`world/estate/redevelop.rs`);
+    /// it is no longer rebuilt on the third day.
     #[serde(default)]
     pub high_land_days: u8,
+    /// [r25-tall] A developer's offer for it has been accepted (the game
+    /// day): it is sold and rebuilt once its tenants' notice is up
+    /// (`World::close_offers`).
+    #[serde(default)]
+    pub redev_offer: Option<u64>,
+    /// [r25-tall] Built on dear land (`SLUM_MAX_LAND_VALUE` and up when it
+    /// went up): never drawn in a bottom-tier style (the Stacks, shacks,
+    /// walled blocks), and no stack developer builds it of boxes. False
+    /// for everything built before the rule: what stands keeps its look
+    /// until the land market rebuilds it.
+    #[serde(default)]
+    pub prime_site: bool,
     /// [r21-homeless] The landlord has given its households notice: the day
     /// it runs out. No new tenants move in meanwhile.
     #[serde(default)]
@@ -803,6 +817,13 @@ fn one() -> f32 {
 /// a shop floor is busier (tills, stockroom, the door).
 pub const SHOPFRONT_STAFFING: f32 = 1.5;
 
+/// [r25-tall] (Harvey flag 10) Land value from which nothing new is built in
+/// a bottom-tier style (the Stacks and the other slum looks, shacks,
+/// trailers, huts): half way up the middle band, well under the high tier
+/// (`Tier::HIGH_FROM`). Cheap homes still go up on such land when the town
+/// is short of them, as plain walk-ups.
+pub const SLUM_MAX_LAND_VALUE: f32 = 0.5;
+
 impl Building {
     /// Daily pay for a labourer on a building site.
     pub const SITE_WAGE: f32 = 70.0;
@@ -826,6 +847,8 @@ impl Building {
             rent: 0.0,
             land_value,
             high_land_days: 0,
+            redev_offer: None,
+            prime_site: land_value >= SLUM_MAX_LAND_VALUE,
             notice_until: None,
             empty_days: 0,
             rent_adj: 0.0,

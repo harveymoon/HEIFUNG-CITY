@@ -1,0 +1,122 @@
+# Redevelopment pressure, tower sites and the Stacks on dear land [r25-tall]
+
+Harvey's flag 10 (2026-11-30): a 70-floor headquarters stood 38 m from the Stacks. His decisions:
+redevelopment pressure at the real level, by itself; firms may buy out cheap businesses; a supertall
+buys the plots its foundation needs; the Stacks never on high-value land. Code:
+`crates/nd_sim/src/world/estate/redevelop.rs` (the pressure), `world/towers.rs` and `world/corp.rs`
+(sites), `nd_procgen/src/buildings/choose.rs` (styles). Tests: `world/redevelop_tests.rs`.
+
+## What real cities do (the numbers the game is calibrated to)
+
+How fast is a low building on land that has outgrown it sold and rebuilt? Slowly: a few in a
+hundred a year, even in the hottest markets.
+
+| Place | Figure | Rate |
+|---|---|---|
+| United States, all housing | 0.59% of the stock lost a year; 1.04% of pre-1950 homes, 0.36% of homes built after 1999 (NAHB reading of the American Housing Survey 2011-13) | 0.4-1% a year |
+| Vancouver, detached houses on land worth far more than the house | about 800-940 demolition permits a year on about 68,000 houses; 26,700 houses (40%) replaced over 30 years; a UBC forecast of a quarter of the houses by 2030; one house in four sold is torn down | 1.2-2% a year |
+| Hong Kong, private buildings aged 50 and over (low blocks on the dearest land in the world) | about 160 buildings a year redeveloped (private and URA) out of 4,500 rising to 9,600 such buildings over the decade | 1.7-3.5% a year |
+| Japan, houses | average age at demolition 32 years (MLIT), the fastest churn of any rich country | about 3% a year |
+| Chicago teardowns (Dye and McMillen 2007) | a teardown sells for about its land value: the building is worth nothing to the buyer | the test for "far more" |
+
+So the game uses: **1.5% a year** for a building just over the line (the Vancouver and Hong Kong
+averages), rising to **6% a year** where a new building would be worth six times the old one
+(twice Japan's average: the worst mismatches go first), **twice that for a bottom-tier building on
+high-tier land** (the Stacks beside the towers: first in line), 1.5 times for a low-rise in a
+tower's shadow and for a building whose ground has been zoned for another use, and **never more
+than 15% a year** (half of such buildings gone in about four years).
+
+Sources:
+- NAHB / American Housing Survey loss rates: https://www.mortgagenewsdaily.com/news/10172016-housing-stock
+- Vancouver demolition permits: https://biv.com/article/2016/02/city-vancouver-issues-demolition-permits-almost-10
+- Vancouver, a quarter of detached houses by 2030 (UBC): https://dailyhive.com/vancouver/a-quarter-of-vancouver-detached-homes-will-be-torn-down-by-2030-study and https://www.cbc.ca/lite/story/1.3993312
+- Vancouver, 68,000 houses in the single-family zones (UBC): https://news.ubc.ca/2018/06/26/carbon-cost-of-replacing-single-family-homes-outweighs-benefits-ubc/
+- Vancouver, one house in four sold is torn down: https://www.westerninvestor.com/british-columbia/one-in-four-vancouver-houses-sold-is-torn-down-3830606
+- Hong Kong Legislative Council, Panel on Development, October 2025 (510 buildings a year pass 50, 160 a year redeveloped): https://www.legco.gov.hk/yr2025/english/panels/dev/papers/dev20251013cb1-1477-1-e.pdf
+- Japan, age at demolition: https://e-housing.jp/post/do-houses-in-japan-only-last-30-years
+- Dye and McMillen, "Teardowns and land values in the Chicago metropolitan area", Journal of Urban Economics 2007: https://experts.illinois.edu/en/publications/teardowns-and-land-values-in-the-chicago-metropolitan-area/
+- One Vanderbilt (427 m on its whole 4,092 m² block): https://en.wikipedia.org/wiki/One_Vanderbilt
+
+## Game time
+
+A game year is 4 game days (`life::DAYS_PER_YEAR`, the scale births, deaths and ageing use since
+r23-life): the daily chance is a quarter of the yearly rate (`life::per_day`). So a building at 6% a
+year has a 1.5% chance each game day; over 30 game days (seven and a half game years) about a third
+of the buildings under the heaviest pressure are sold, and about one in ten of those just over the
+line. (The city itself grows far faster than a real one: a town of 18,000 in 15 game years. The
+pressure follows the calendar, not the growth: that is what "the real level" means here.)
+
+## The rule (part 1 and 2)
+
+A building is **under pressure** (`World::redev_case`) when
+- the land under it supports a dearer tier than it has (the district's look counted), or it is a
+  bottom-tier building on high-tier land, or it is a low-rise (6 floors or fewer) within 60 m of a
+  tower (a league tower, or anything of 30 floors), or its ground has been zoned for another use
+  (non-conforming, r25-keep);
+- and a new building on the land would be worth at least **twice** what the old one sells for
+  (`sale_price`: land, structure, and a business's goodwill, a year of its profit). A thriving
+  business is dear to buy out and is left alone; a cheap one is bought, at that price: this is how
+  firms and developers buy out cheap businesses (part 2), through the same market.
+
+Each midnight every such building draws against its daily chance (a hash of the city's seed, the
+building and the day: no world random numbers). On a hit a developer's offer is accepted
+(`Building::redev_offer`): a shop or an empty building is sold and comes down the same day; a block
+of homes gets the usual eviction notice (3 days) and is sold when it is up
+(`World::buy_out_and_rebuild`: a local builder pays the owner, businesses pack to move, the old
+building comes down, a new one of the land's tier goes up, taller: up to three times and two floors,
+within what the land density allows). On non-conforming ground the lot is cleared instead and takes
+its new zone at midnight.
+
+Kept from before: no block of homes is sold in a housing crisis, or while its tenants would not fit
+in the free homes left (`rehousing_room`; counted in `estate.stats.redev_held_total`); while the town
+is short of cheap homes a cheap block is rebuilt cheap (taller, more homes), not dearer.
+
+Never under pressure: the city's own buildings, parks, historic districts, league towers, corporate
+and elite holdings, homes bought outright, merged blocks, anything under 3 game years (12 days) old.
+
+Before this (`REDEVELOP_DAYS`): a cheap building was rebuilt on its third day on high-tier land,
+whole streets on the same night (seven buildings round Kalexa Tower on day 64-65 of the island
+city), and the same pass withdrew, the next midnight, every notice a densifying developer had given:
+occupied homes were never densified. Both are gone: notices given by any developer's deal now run
+their 3 days and the deal closes (`World::close_offers`).
+
+The building card and `inspect` (`redevelopment`) say so: "Redevelopment pressure (bottom tier on
+high-value land): the land supports high tier, 9 floors, worth 5.3x this building's price; about 11%
+a year that a developer buys it", then "Sold to a developer (offer day 65): comes down when the
+tenants' notice is up, day 68".
+
+## Tower and headquarters sites (part 3 and 5)
+
+- **The site a tower needs** (`towers::site_area_for`): its base is a fifteenth of its height from
+  the middle each way (as drawn), a 5 m lobby wraps it: 150 m needs 900 m², 240 m 1,760 m², 320 m
+  2,770 m², 427 m 4,480 m² (One Vanderbilt: 4,092 m², its whole block). Capped at 5,000 m², what a
+  game block gives (real megatalls stand on more). It was 700 / 1,500 / 2,600 m² by class, and
+  Kalexa Tower's 70 floors stood on less. A site that cannot be assembled that big carries a lower
+  tower (`height_for_site`); up to 14 plots (was 8).
+- **The ring** (`World::tower_site`): every low-rise (6 floors or fewer, built by the market) left
+  hard against the site is bought into it too; its ground is the plaza round the podium. If one
+  cannot be bought (a family's own house, another firm's, another land use) the site is passed over
+  and the next best is tried. Parks and the city's buildings beside a tower are fine.
+- **Paying, and notice**: every plot is paid for at its sale price (the developer's capital, or the
+  corp's cash and loan), businesses pack to move, and a block of homes on a site plot gets the 3 days'
+  notice before it comes down (`take_plots_for` with `Landmark`; it came down the same day before).
+- **Headquarters that are not league towers** (`World::hq_site_ringed`): the site is assembled to
+  1,200 m² (was 900) over up to 4 plots, with the same ring; floors are held to what the site
+  carries (30 m² of site a floor). If no site in the running can assemble its ring, the best plain
+  site is used and the tower is kept to 18 floors.
+- **Towers standing in saves**: nothing is pulled down at load. Their low neighbours are under the
+  pressure above (tower shadow), and go a few a year.
+- A separate rule against height jumps next door (part 5) was not added: with the ring, the site
+  area and the shadow pressure no new tower gets a low neighbour against it, and the old ones lose
+  theirs over the years. See the before/after pictures.
+
+## The Stacks and other bottom-tier styles (part 4)
+
+- `Building::prime_site` is set when a building goes up (or is rebuilt) on land worth 0.5 or more
+  (`SLUM_MAX_LAND_VALUE`: half way up the middle band; the high tier starts at 0.58). Such a
+  building is never drawn in a bottom-tier style (`choose::bottom_tier`: the Stacks, walled blocks,
+  capsule hotels, tin shacks, stilt houses, self-built stacks, shacks, trailers, huts), whatever its
+  tier or its district's look, and no stack developer builds it of boxes. Cheap homes on dear land
+  come out as walk-up tenements (in a Kowloon district: pencil towers and twin slabs).
+- Buildings standing before the rule keep their look (the flag is false in old saves): the Stacks
+  that land value has overtaken are first in line under the pressure rule.

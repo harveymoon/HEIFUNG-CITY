@@ -100,6 +100,15 @@ impl World {
         if self.lots.get(lot).is_none_or(|l| l.area() >= ASSEMBLY_SMALL_LOT || l.landlocked) {
             return false;
         }
+        if self.estate.reserved.contains_key(&lot) {
+            return false;
+        }
+        // [r25-tall] On ground since zoned for another use nothing of the
+        // old use is assembled: the buy-out clears the lot for its new
+        // zone (`buy_out_and_rebuild`; r25-keep's review).
+        if self.estate.rezoned.contains_key(&lot) {
+            return false;
+        }
         let cap = self.height_cap(lot);
         let want = self.pressure_floors(lot).min(cap);
         if want < ASSEMBLY_MIN_FLOORS.max(old_floors + 2) {
@@ -113,7 +122,7 @@ impl World {
             let mut added = false;
             for (_, l) in self.plots_next_to(&ours, lu, ASSEMBLY_MAX_OLD_FLOORS, owner) {
                 let Some(x) = self.lots.get(l) else { continue };
-                if x.area() >= ASSEMBLY_SMALL_LOT * 1.5 || self.estate.reserved.contains_key(&l) {
+                if x.area() >= ASSEMBLY_SMALL_LOT * 1.5 || self.estate.reserved.contains_key(&l) || self.estate.rezoned.contains_key(&l) {
                     continue;
                 }
                 if let Some(o) = x.building {
@@ -319,6 +328,10 @@ impl World {
     /// bigger at the land's tier. True if it went ahead.
     pub fn buy_out_and_rebuild(&mut self, bid: BuildingId, rng: &mut SimRng) -> bool {
         if !self.buyable(bid) {
+            return false;
+        }
+        // [r25-tall] Its plot is promised to a tower's site already.
+        if self.buildings.get(bid).is_some_and(|b| self.estate.reserved.contains_key(&b.lot)) {
             return false;
         }
         let price = self.sale_price(bid);

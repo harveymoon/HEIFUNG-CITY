@@ -942,6 +942,8 @@ impl World {
         use crate::districts::Look;
         bld.land_use == LandUse::Residential
             && bld.tier == Tier::Low
+            // [r25-tall] (Harvey flag 10) Never on dear land.
+            && !bld.prime_site
             && !bld.is_tenant()
             && matches!(bld.look, None | Some(Look::Kowloon) | Some(Look::Patchwork))
             && bld.plot.form.is_none()

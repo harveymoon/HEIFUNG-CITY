@@ -494,6 +494,8 @@ pub fn style_extras<'a>(world: &'a World, id: BuildingId, neighbours: &'a [Neigh
         tower: b.plot.tower,
         // [megablocks] an arcology's plan
         megablock: b.plot.megablock,
+        // [r25-tall] dear land when it was built: no bottom-tier style
+        prime_site: b.prime_site,
         // [attractions] a pier's deck over the water
         pier: world.attractions.piers.get(&id),
         // [parks] litter and dealers in a park let go

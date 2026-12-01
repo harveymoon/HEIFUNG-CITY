@@ -169,6 +169,10 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     if let Some(note) = w.rezoned_note(id).filter(|_| b.demolition.is_none()) {
         ui.label(egui::RichText::new(capitalise(&note)).color(WARN)).on_hover_text("The zoning changed under this building. It stays as it is; when it is sold to a developer, abandoned, burned down or bulldozed, the lot takes the new zone and what that zone wants is built.");
     }
+    // [r25-tall] (Harvey flag 10) The land market pressing on it, or sold.
+    if let Some(note) = w.redev_note(id) {
+        ui.label(egui::RichText::new(capitalise(&note)).color(WARN)).on_hover_text("A building on land worth far more than it (a cheap block on dear land, a low-rise beside a tower, a use the zoning no longer allows) gets developers' offers: a few such buildings in a hundred are sold and rebuilt each year (a game year is 4 days). Tenants get notice first. The city's own buildings, parks, historic districts and towers are never sold this way.");
+    }
     // [pt-growth] A demolition: why, how far, and when the lot is clear.
     if let Some(d) = &b.demolition {
         let ready = w.clock.after_work_hours(d.work_hours_left());

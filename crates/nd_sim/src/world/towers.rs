@@ -224,7 +224,8 @@ impl World {
     pub(super) fn tower_plot_ok(&self, lid: LotId, lu: LandUse) -> bool {
         let Some(l) = self.lots.get(lid) else { return false };
         // [r4-decks] Nor under a raised road.
-        if l.land_use != lu || !self.site_clear(lid, SiteRule::ANY_NOT_HISTORIC) || self.under_a_deck(lid) {
+        // [r25-tall] Nor ground since zoned for another use.
+        if l.land_use != lu || !self.site_clear(lid, SiteRule::ANY_NOT_HISTORIC) || self.under_a_deck(lid) || self.estate.rezoned.contains_key(&lid) {
             return false;
         }
         match l.building {
@@ -275,45 +276,77 @@ impl World {
         out
     }
 
-    /// The plots a tower of `league` on `primary` would stand on: the
-    /// primary and touching plots of its land use (vacant first, then the
-    /// cheapest), until the site is big enough, as long as they make one
-    /// compact block. `None` if no such site can be put together.
+    /// The plots a tower of `league` on `primary` would stand on: a site
+    /// of the class's least area ([`World::tower_site`]). `None` if no such
+    /// site can be put together.
     pub fn assemble_tower_site(&self, primary: LotId, league: League) -> Option<Vec<LotId>> {
+        let plots = self.tower_site(primary, league.min_area(), league.min_lots())?;
+        let area: f32 = plots.iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum();
+        (area >= league.min_area()).then_some(plots)
+    }
+
+    /// [r25-tall] A low-rise the market built standing on `lid`: up to
+    /// `LOW_RISE_FLOORS`, open, not the city's (a park, a station or a
+    /// school beside a tower is as it should be).
+    pub(super) fn low_rise_on(&self, lid: LotId) -> bool {
+        self.lots.get(lid).and_then(|l| l.building).and_then(|b| self.buildings.get(b)).is_some_and(|b| b.is_grown() && b.operating() && b.construction.is_none() && b.floors <= super::estate::LOW_RISE_FLOORS)
+    }
+
+    /// [r25-tall] (Harvey flag 10) The site for a tower on `primary`: the
+    /// primary and touching plots of its land use (vacant first, then the
+    /// cheapest; the buildings on them are bought), until it has
+    /// `want_area` m² and `min_lots` plots, as long as they make one
+    /// compact block. Then every low-rise left hard against the site is
+    /// bought into it too (its ground becomes the plaza round the podium):
+    /// no tower rises with a walk-up against its wall. A site that cannot
+    /// reach `want_area` is returned as far as it got if it carries a
+    /// skyscraper at least (the caller builds lower on it); `None` if not,
+    /// or if a low-rise against it cannot be bought.
+    pub fn tower_site(&self, primary: LotId, want_area: f32, min_lots: usize) -> Option<Vec<LotId>> {
         let p = self.lots.get(primary)?;
         let lu = p.land_use;
         let mut ours = vec![primary];
         let mut area = p.area();
-        while ours.len() < league.min_lots() || area < league.min_area() {
-            if ours.len() >= TOWER_MAX_LOTS {
-                return None;
-            }
+        // Touching plots that may join, cheapest first (`low_only`: the
+        // ring of low-rises).
+        let next = |ours: &[LotId], low_only: bool| -> Option<LotId> {
             let mine: Vec<&Lot> = ours.iter().filter_map(|l| self.lots.get(*l)).collect();
             let mut cands: Vec<(f64, LotId)> = Vec::new();
             for (lid, l) in self.lots.iter() {
                 if ours.contains(&lid) || !mine.iter().any(|m| m.center.distance(l.center) < 140.0 && lots_touch(m, l)) || !self.tower_plot_ok(lid, lu) {
                     continue;
                 }
+                if low_only && !self.low_rise_on(lid) {
+                    continue;
+                }
                 let cost = l.building.map_or(0.0, |b| self.sale_price(b));
                 cands.push((cost, lid));
             }
             cands.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            let mut added = false;
-            for (_, lid) in cands {
-                let others: Vec<&Lot> = ours.iter().skip(1).chain(std::iter::once(&lid)).filter_map(|l| self.lots.get(*l)).collect();
-                if merged_lot_within(p, &others, TOWER_HULL_SLACK).is_none() {
-                    continue;
-                }
-                area += self.lots[lid].area();
-                ours.push(lid);
-                added = true;
-                break;
-            }
-            if !added {
-                return None;
-            }
+            cands.into_iter().map(|(_, lid)| lid).find(|lid| {
+                let others: Vec<&Lot> = ours.iter().skip(1).chain(std::iter::once(lid)).filter_map(|l| self.lots.get(*l)).collect();
+                merged_lot_within(p, &others, TOWER_HULL_SLACK).is_some()
+            })
+        };
+        while ours.len() < min_lots || area < want_area {
+            let Some(lid) = (ours.len() < TOWER_MAX_LOTS).then(|| next(&ours, false)).flatten() else { break };
+            area += self.lots[lid].area();
+            ours.push(lid);
         }
-        Some(ours)
+        if ours.len() < min_lots || area < crate::towers::site_area_for(SKYSCRAPER_M) {
+            return None;
+        }
+        // The ring: low-rises hard against the site join it, or it is no
+        // site for a tower.
+        loop {
+            let mine: Vec<&Lot> = ours.iter().filter_map(|l| self.lots.get(*l)).collect();
+            let against = self.lots.iter().any(|(lid, l)| !ours.contains(&lid) && self.low_rise_on(lid) && mine.iter().any(|m| m.center.distance(l.center) < 140.0 && lots_touch(m, l)));
+            if !against {
+                return Some(ours);
+            }
+            let lid = (ours.len() < TOWER_MAX_LOTS).then(|| next(&ours, true)).flatten()?;
+            ours.push(lid);
+        }
     }
 
     // ── building one ───────────────────────────────────────────────────────
@@ -379,11 +412,20 @@ impl World {
                 why = format!("the height limit ({limit:.0} m) is under {height:.0} m");
                 continue;
             }
+            // [r25-tall] The site its base and podium need, low-rises
+            // against it bought in; on a smaller site the tower is lower.
             let league = League::for_height(height).unwrap_or(League::Skyscraper);
-            let Some(plots) = self.assemble_tower_site(site.lot, league) else {
-                why = format!("no {} site could be assembled", league.label());
+            let Some(plots) = self.tower_site(site.lot, crate::towers::site_area_for(height), 1) else {
+                why = format!("no {} site could be assembled (a tower needs about {:.0} m² for its base and podium, and no low building left against it)", league.label(), crate::towers::site_area_for(height));
                 continue;
             };
+            let site_area: f32 = plots.iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum();
+            let height = height.min(crate::towers::height_for_site(site_area));
+            if height < SKYSCRAPER_M {
+                why = "no site big enough for a skyscraper could be assembled".into();
+                continue;
+            }
+            let record_bid = record_bid && height > record;
             let price: f64 = self.plots_price(&plots);
             let cost = structure_cost(height) + price;
             if !order.force && cost > capital {

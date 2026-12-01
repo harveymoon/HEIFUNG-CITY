@@ -1456,3 +1456,43 @@ fn trees_on_steep_ground_are_short() {
     assert!(mid > 0.65 && mid < 0.8, "{mid}");
     assert_eq!(steep_tree_scale(|p| p.x * 0.7 + p.y * 0.8, Vec2::ZERO), 0.4);
 }
+
+/// [r25-tall] (Harvey flag 10) Nothing built on dear land is drawn in a
+/// bottom-tier style: not the cheap tier's own menu, not a Kowloon or
+/// Shantytown district's, not a stack developer's box home. Off dear land
+/// the Stacks are built as before.
+#[test]
+fn no_bottom_tier_style_on_dear_land() {
+    use nd_sim::districts::Look;
+    let rules = BuildingRules::default();
+    let zone = vec![Vec2::new(-100.0, -20.0), Vec2::new(100.0, -20.0), Vec2::new(100.0, 120.0), Vec2::new(-100.0, 120.0)];
+    let lots = lots(zone, LandUse::Residential);
+    let lot = lots.iter().max_by(|a, b| a.area().total_cmp(&b.area())).unwrap();
+    assert!(choose::bottom_tier(Style::Stacks) && choose::bottom_tier(Style::WalledCity) && choose::bottom_tier(Style::Shacks) && choose::bottom_tier(Style::TinShacks));
+    assert!(!choose::bottom_tier(Style::Tenement) && !choose::bottom_tier(Style::PencilTower));
+    let prime = Extras { prime_site: true, ..Extras::default() };
+    let (mut cheap_stacks, mut slum_before) = (0, 0);
+    for seed in 0..400u64 {
+        for (floors, tier) in [(1u8, Tier::Low), (4, Tier::Low), (9, Tier::Mid)] {
+            for look in [None, Some(Look::Kowloon), Some(Look::Patchwork)] {
+                let before = choose_style(lot, LandUse::Residential, floors, tier, seed, &rules, &Extras { look, ..Extras::default() });
+                slum_before += choose::bottom_tier(before) as u32;
+                cheap_stacks += (before == Style::Stacks) as u32;
+                let s = choose_style(lot, LandUse::Residential, floors, tier, seed, &rules, &Extras { look, ..Extras { prime_site: true, ..Extras::default() } });
+                assert!(!choose::bottom_tier(s), "{s:?} on dear land ({floors} floors, {tier:?}, {look:?}, seed {seed})");
+                // What was not bottom-tier is left as it was.
+                if !choose::bottom_tier(before) {
+                    assert_eq!(s, before);
+                }
+            }
+        }
+    }
+    assert!(cheap_stacks > 100 && slum_before > 1000, "off dear land the Stacks and the slum looks are built as before: {cheap_stacks}, {slum_before}");
+    // A stack developer's boxes do not make it the Stacks either.
+    let mut c = nd_sim::containers::Containers::default();
+    let ids: Vec<_> = (0..12).map(|k| test_box(&mut c, (k % 10) as u8, 1000 + k, k % 3 == 0, (k % 15) as i32)).collect();
+    let home = nd_sim::BuildingId::default();
+    c.homes.insert(home, nd_sim::containers::BoxHome { want: 12, boxes: ids, done: true });
+    let s = choose_style(lot, LandUse::Residential, 3, Tier::Low, 7, &rules, &Extras { boxes_of: Some((&c, home, 0)), ..prime });
+    assert!(!choose::bottom_tier(s), "{s:?}");
+}

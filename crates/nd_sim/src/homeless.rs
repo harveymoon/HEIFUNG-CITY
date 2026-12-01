@@ -357,6 +357,8 @@ impl World {
     /// withdrawn and it lets homes again.
     pub fn withdraw_notice(&mut self, bid: crate::buildings::BuildingId) {
         let Some(b) = self.buildings.get_mut(bid) else { return };
+        // [r25-tall] The developer's offer goes with it.
+        b.redev_offer = None;
         if b.notice_until.take().is_none() {
             return;
         }

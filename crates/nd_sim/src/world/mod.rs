@@ -99,7 +99,11 @@ mod estate;
 mod estate_tests;
 #[cfg(test)]
 mod growth_tests;
+/// [r25-tall] Redevelopment pressure, tower sites, nothing slum on dear land.
+#[cfg(test)]
+mod redevelop_tests;
 pub use estate::{escort_model, police_escort_model, supercar};
+pub use estate::{redev_base_rate, RedevCase, LOW_RISE_FLOORS, REDEV_FIRST_IN_LINE, REDEV_FULL_GAIN, REDEV_MIN_AGE_DAYS, REDEV_MIN_GAIN, REDEV_MIN_GAIN_REZONED, REDEV_NON_CONFORMING, REDEV_RATE_AT_LINE, REDEV_RATE_FULL, REDEV_RATE_MAX, REDEV_TOWER_SHADOW, TOWER_SHADOW_FLOORS, TOWER_SHADOW_M};
 mod history;
 /// [insight] Recording the city's memory (`crate::insight`).
 mod insight;
@@ -521,8 +525,10 @@ pub(crate) fn key64<K: slotmap::Key>(k: K) -> u64 {
 pub const EXPROPRIATE_AREA_TOL: f32 = 0.12;
 /// ... or whose outline moves more than this many metres anywhere.
 pub const EXPROPRIATE_DIST_TOL: f32 = 3.0;
-/// Days a low-tier building may stand on high-value land before it is
-/// redeveloped at the land's tier.
+/// Days on high-value land (`Building::high_land_days`) that used to get a
+/// low-tier building rebuilt at the land's tier, whole streets on the same
+/// night. [r25-tall] Now only a count: the land market rebuilds such
+/// buildings a few a year (`world/estate/redevelop.rs`).
 pub const REDEVELOP_DAYS: u8 = 3;
 /// Buildings within this distance count towards a lot's local density.
 pub const DENSITY_RADIUS: f32 = 150.0;

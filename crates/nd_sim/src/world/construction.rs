@@ -983,6 +983,7 @@ impl World {
     /// Tear a building down and put up its successor on the same lot: the
     /// tenants and staff leave now, the wrecking crew clears the old
     /// building, then the new one (at `tier`, `floors` high) is built.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn redevelop(&mut self, bid: BuildingId, tier: Tier, floors: u8, value: f32) {
         let Some(b) = self.buildings.get(bid) else { return };
         let memory = format!("{} was torn down and rebuilt for richer tenants. The rent went up with it.", b.name);
@@ -1018,6 +1019,10 @@ impl World {
         let b = &mut self.buildings[bid];
         b.high_land_days = 0;
         b.notice_until = None;
+        // [r25-tall] Any offer is done with; a rebuild on dear land is
+        // never in a bottom-tier style.
+        b.redev_offer = None;
+        b.prime_site = value >= crate::buildings::SLUM_MAX_LAND_VALUE;
         b.tier = tier;
         b.floors = floors.max(1);
         b.condition = 1.0;
@@ -1247,14 +1252,16 @@ mod tests {
         w.finish_construction(other);
         let (old_floors, old_seed) = (w.buildings[bid].floors, w.buildings[bid].seed);
         assert_eq!(w.buildings[bid].tier, Tier::Low);
-        w.buildings[bid].high_land_days = REDEVELOP_DAYS - 1;
+        // [r25-tall] The land became dear and a developer's offer is in
+        // (the market makes them a few a year: `redevelop_tests`).
         w.land_value.fill(0.95);
-        w.daily_update();
+        w.buildings[bid].update_rent(0.95);
+        assert!(!w.make_offer(bid));
         // [r21-homeless] Its tenants get notice first.
         assert!(w.buildings[bid].demolition.is_none() && w.buildings[bid].notice_until.is_some());
         w.clock.tick += crate::citizens::EVICTION_NOTICE_DAYS * 1440;
         w.land_value.fill(0.95);
-        w.daily_update();
+        w.redevelopment_pressure();
         let b = &w.buildings[bid];
         let d = b.demolition.clone().expect("the old building comes down first");
         assert!(!d.clear_lot && d.floors == old_floors && d.seed == old_seed && d.tier == Tier::Low);
@@ -1291,17 +1298,18 @@ mod tests {
         let lot2 = vacant_near(&mut w, Vec2::new(-100.0, 20.0), LandUse::Residential);
         w.build_on(lot2);
         let other = w.lots[lot2].building.unwrap();
-        w.buildings[bid].high_land_days = REDEVELOP_DAYS - 1;
+        // [r25-tall] A developer's offer on dear land (`make_offer`).
         w.land_value.fill(0.95);
-        w.daily_update();
+        w.buildings[bid].update_rent(0.95);
+        assert!(!w.make_offer(bid));
         let b = &w.buildings[bid];
         assert!(b.demolition.is_none() && b.tier == Tier::Low && b.households.len() == tenants, "nobody is put on the street");
-        assert!(b.high_land_days >= REDEVELOP_DAYS, "still due");
+        assert!(b.notice_until.is_none() && b.redev_offer.is_none(), "no notice either: the deal is off");
         // It opens: now there is somewhere to go, and the old block goes.
         w.finish_construction(other);
         assert!(w.buildings[other].free_homes() as usize >= tenants && w.buildings[other].tier == Tier::Low);
         w.land_value.fill(0.95);
-        w.daily_update();
+        assert!(!w.make_offer(bid));
         // [r21-homeless] Notice first: nobody is out yet, nobody new moves in.
         let b = &w.buildings[bid];
         assert!(b.demolition.is_none() && b.notice_until.is_some() && b.free_homes() == 0, "notice given, not torn down");
@@ -1310,7 +1318,7 @@ mod tests {
         // When the notice runs out (or everyone has found a place) it goes.
         w.clock.tick += crate::citizens::EVICTION_NOTICE_DAYS * 1440;
         w.land_value.fill(0.95);
-        w.daily_update();
+        w.redevelopment_pressure();
         assert!(w.buildings[bid].demolition.is_some(), "redeveloped once its tenants can move and their notice is up");
         assert!(w.households.values().all(|h| h.home != Some(bid) && (h.home.is_some() || h.notice.is_none())));
     }

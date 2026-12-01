@@ -430,6 +430,15 @@ impl World {
                     if let Some(b) = self.buildings.get_mut(bid) {
                         b.plot.pending_lots.push(l);
                     }
+                    // [r25-tall] (Harvey flag 10) A block of homes bought
+                    // for a tower's or a headquarters' site: its households
+                    // get the usual notice, and it comes down when that is
+                    // up (`World::close_offers`); the plot is promised to
+                    // the tower meanwhile.
+                    if reason == crate::buildings::DemolitionReason::Landmark && !self.notice_cleared(other) {
+                        self.buildings[other].redev_offer = Some(self.clock.day());
+                        continue;
+                    }
                     self.demolish_with(other, None, Some(memory));
                     self.tag_demolition(other, reason);
                     // Cleared at once (a car park, a site at groundworks).

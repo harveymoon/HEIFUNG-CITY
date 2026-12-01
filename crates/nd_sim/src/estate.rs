@@ -533,6 +533,14 @@ pub struct EstateStats {
     /// (`BackUse::ALL` order), and the jobs the extensions added.
     pub back_lots_by_use: [u32; 4],
     pub back_lot_jobs_total: u32,
+    /// [r25-tall] Redevelopment pressure (`world/estate/redevelop.rs`):
+    /// offers accepted, sales closed (the building came down), offers that
+    /// fell through, and offers not made because the tenants would have
+    /// had nowhere to go.
+    pub redev_offers_total: u32,
+    pub redev_sales_total: u32,
+    pub redev_lapsed_total: u32,
+    pub redev_held_total: u32,
 }
 
 // ── the pressure grid ────────────────────────────────────────────────────────
