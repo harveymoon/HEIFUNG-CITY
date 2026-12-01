@@ -67,6 +67,16 @@ fn the_new_chains_are_in_the_catalogue() {
     assert_eq!(VehicleModel::for_cargo(Resource::Drinks, Some(BusinessKind::Brewery), false, false, &mut rng).body, BodyType::DrinksTruck);
     assert_eq!(VehicleModel::for_cargo(Resource::Cement, Some(BusinessKind::CementWorks), false, false, &mut rng).body, BodyType::CementTanker);
     assert_eq!(VehicleModel::for_cargo(Resource::Concrete, None, true, false, &mut rng).body, BodyType::Mixer);
+    // [r25-flagsb] (PT30-16) A mixer only from a batching plant (in town or
+    // the one out of town): concrete sold on by the port, a hub or anyone
+    // else goes as cement in a bulk tanker.
+    use crate::market::BusinessKind;
+    assert_eq!(VehicleModel::for_cargo(Resource::Concrete, Some(BusinessKind::BatchingPlant), true, false, &mut rng).body, BodyType::Mixer);
+    for (to_site, long_haul) in [(true, false), (false, false), (false, true)] {
+        for seller in [BusinessKind::ContainerYard, BusinessKind::FleetLot, BusinessKind::CementWorks] {
+            assert_eq!(VehicleModel::for_cargo(Resource::Concrete, Some(seller), to_site, long_haul, &mut rng).body, BodyType::CementTanker, "{seller:?} sends no mixer lorry");
+        }
+    }
     let logs = VehicleModel::for_cargo(Resource::Logs, None, false, true, &mut rng);
     assert_eq!((logs.body, Load::from_code(logs.boxed)), (BodyType::Flatbed, Some(Load::Logs)), "logs come in on a log lorry, not in a box");
     assert_eq!(VehicleModel::for_cargo(Resource::NuclearFuel, None, false, true, &mut rng).body, BodyType::FlaskCarrier);

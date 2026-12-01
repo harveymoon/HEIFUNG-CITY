@@ -280,6 +280,11 @@ pub struct RoadNetwork {
     /// (`World::legacy_ways`): its pieces are not `full_headroom`.
     #[serde(skip)]
     pub laying_legacy: bool,
+    /// [r25-site2] Roads of the plan that could not be laid (a point not on
+    /// the map, a line that grew without bound while it was eased): one
+    /// line each, for the plan's warnings. Not saved.
+    #[serde(skip)]
+    pub faults: Vec<String>,
 }
 
 impl RoadNetwork {

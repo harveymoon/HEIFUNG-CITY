@@ -11,7 +11,7 @@ use super::view::{key_str, opt_bool, opt_u64, tick_time as hhmm};
 /// knots and heading.
 pub fn boat_json(w: &World, id: BoatId, f: f32) -> Option<Value> {
     let b = w.boats.boats.get(id)?;
-    let (p, _) = b.pose(f);
+    let (p, _) = b.drawn(f);
     let (kn, deg, point) = crate::boat_select::speed_heading(w, id, f);
     let trip = b.trip.as_ref().map(|t| {
         json!({

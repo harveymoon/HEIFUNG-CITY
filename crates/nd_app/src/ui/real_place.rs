@@ -1,8 +1,9 @@
 //! [r25-site] New Game, "Real place": start a city on a site file made by
 //! the import tool (`tools/world_import`, `.hfsite`).
 //!
-//! The player picks a file (the `sites` folder in the game's home, the
-//! import tool's output folder when it is there, or any path typed in),
+//! The player picks a file (the `sites` folder in the game's home, which
+//! is where the import app saves "My places"; one more folder from
+//! `settings.ron` (`sites_dir`) when set; or any path typed in),
 //! sees the place (relief, water, trees) with the 3.6 km starting map drawn
 //! on it as a square, drags or nudges the square, and reads the checks
 //! (dry land, a dry centre, a way out by land), the climate and the data
@@ -19,9 +20,11 @@ use super::{hint, section, GOLD, WARN};
 
 /// Site files live here, in the game's home folder.
 pub const SITES_DIR: &str = "sites";
-/// The import tool's own output folder (`tools/world_import`, its
-/// `RUNS_DIR`): listed too when it exists on this machine.
-pub const IMPORT_TOOL_DIR: &str = "Q:/BUILD_CACHE/Heifung_District/runs/wi";
+// [r25-site2] The import app saves its places into `sites` in the game's
+// home (`%APPDATA%/HEIFUNG_CITY/sites`, `wi_app::places::places_dir`): the
+// same folder as `SITES_DIR` for the player's game. No folder of one
+// machine is named here; another one can be given in `settings.ron`
+// (`sites_dir: Some("D:/my places")`) or in `ND_SITES_DIRS`.
 /// More folders to list, separated by `;` (optional).
 pub const SITES_ENV: &str = "ND_SITES_DIRS";
 /// Side of the site picture, pixels.
@@ -45,6 +48,8 @@ pub struct Loaded {
     pub path: PathBuf,
     pub bytes: Arc<Vec<u8>>,
     pub site: Arc<Site>,
+    /// [r25-site2] The water the game will have on it (derived once).
+    pub water: Arc<nd_sim::landscape::site::SiteWater>,
     pub summary: Arc<SiteSummary>,
     pub picture: egui::TextureHandle,
 }
@@ -72,9 +77,8 @@ impl Default for RealPlace {
 /// The folders site files are listed from: (shown name, path).
 pub fn site_folders() -> Vec<(String, PathBuf)> {
     let mut out = vec![("sites".to_string(), PathBuf::from(SITES_DIR))];
-    let tool = PathBuf::from(IMPORT_TOOL_DIR);
-    if tool.is_dir() {
-        out.push(("import tool".to_string(), tool));
+    if let Some(more) = super::theme::saved_sites_dir().map(PathBuf::from).filter(|d| d.is_dir()) {
+        out.push(("my folder".to_string(), more));
     }
     if let Ok(more) = std::env::var(SITES_ENV) {
         for (k, d) in more.split(';').map(str::trim).filter(|d| !d.is_empty()).enumerate() {
@@ -101,8 +105,8 @@ pub fn scan(folders: &[(String, PathBuf)]) -> Vec<SiteFile> {
 }
 
 /// The picture of a site with nothing drawn on it.
-fn picture(ctx: &egui::Context, site: &Site) -> egui::TextureHandle {
-    let rgba = site_info::preview_rgba(site, PICTURE);
+fn picture(ctx: &egui::Context, site: &Site, water: &nd_sim::landscape::site::SiteWater) -> egui::TextureHandle {
+    let rgba = site_info::preview_rgba_with(site, water, PICTURE);
     ctx.load_texture("new_game_site", egui::ColorImage::from_rgba_unmultiplied([PICTURE, PICTURE], &rgba), egui::TextureOptions::LINEAR)
 }
 
@@ -115,16 +119,19 @@ impl RealPlace {
         let read = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display())).and_then(|bytes| {
             let site = Site::from_bytes(&bytes).map_err(|e| format!("{} is not a usable site file: {e:#}", path.display()))?;
             let fp = nd_sim::landscape::site_file::parse_header(&bytes).map(|h| h.0.fingerprint).unwrap_or_default();
-            let summary = site_info::summary(&site, &fp)?;
-            Ok((bytes, site, summary))
+            // [r25-site2] The game's own water, derived once: the picture
+            // and the checks show what the city will get.
+            let water = nd_sim::landscape::site::SiteWater::of(&site);
+            let summary = site_info::summary_with(&site, &water, &fp)?;
+            Ok((bytes, site, water, summary))
         });
         match read {
-            Ok((bytes, site, summary)) => {
-                let tex = picture(ctx, &site);
+            Ok((bytes, site, water, summary)) => {
+                let tex = picture(ctx, &site, &water);
                 self.path_text = path.display().to_string();
-                self.offset = site_info::best_start(&site, [0.0, 0.0]).unwrap_or([0.0, 0.0]);
+                self.offset = site_info::best_start_with(&site, &water, [0.0, 0.0]).unwrap_or([0.0, 0.0]);
                 self.checks = None;
-                self.loaded = Some(Loaded { path: path.to_path_buf(), bytes: Arc::new(bytes), site: Arc::new(site), summary: Arc::new(summary), picture: tex });
+                self.loaded = Some(Loaded { path: path.to_path_buf(), bytes: Arc::new(bytes), site: Arc::new(site), water: Arc::new(water), summary: Arc::new(summary), picture: tex });
             }
             Err(e) => {
                 self.loaded = None;
@@ -139,7 +146,7 @@ impl RealPlace {
         let l = self.loaded.as_ref()?;
         if self.checks.as_ref().is_none_or(|c| c.offset != self.offset) {
             self.offset = site_info::snap_offset(&l.site, self.offset);
-            self.checks = Some(Arc::new(site_info::start_checks(&l.site, self.offset)));
+            self.checks = Some(Arc::new(site_info::start_checks_with(&l.site, &l.water, self.offset)));
         }
         self.checks.clone()
     }
@@ -223,7 +230,7 @@ pub fn pick_ui(ui: &mut egui::Ui, rp: &mut RealPlace) {
             rp.offset = [0.0, 0.0];
         }
         if ui.small_button("Find a good start").on_hover_text("the nearest square that passes the checks, with a way out by land on two sides if there is one").clicked() {
-            match site_info::best_start(&l.site, rp.offset) {
+            match site_info::best_start_with(&l.site, &l.water, rp.offset) {
                 Some(o) => rp.offset = o,
                 None => rp.error = Some("no 3.6 km square of this site passes the checks".into()),
             }

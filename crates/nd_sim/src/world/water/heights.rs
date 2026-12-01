@@ -312,7 +312,8 @@ impl World {
                 pad_at.insert(id, old);
             }
         }
-        self.ground.set(crate::landscape::Ground::build_with(&self.landscape, &self.roads, &self.road_z, &self.road_inner, &self.lots, self.ground_half(), &locked, &pad_at));
+        let built = crate::prof!("gb.build", crate::landscape::Ground::build_with(&self.landscape, &self.roads, &self.road_z, &self.road_inner, &self.lots, self.ground_half(), &locked, &pad_at));
+        crate::prof!("gb.set", self.ground.set(built));
         // [attractions] A pleasure pier's deck is walked on over the water.
         self.add_pier_decks();
     }

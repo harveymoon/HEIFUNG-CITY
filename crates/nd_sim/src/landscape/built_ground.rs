@@ -632,58 +632,8 @@ pub(super) fn side_rise(step: f32, a: f32, b: f32) -> f32 {
 /// spread: (least, most) of the rock face and bank past a wall's cap
 /// (`BENCH_WALL_MAX`). They do not spread themselves: spread at the side
 /// slopes, a rock face cut back above a wall fanned out over the hill.
-pub(super) fn grade_free_ground(n: usize, natural: &[f32], fix: &[Fix], set: &[f32], mut lo: Vec<f32>, mut hi: Vec<f32>, cap: &[(f32, f32)]) -> Vec<f32> {
-    let step = GROUND_CELL / EMBANKMENT_SLOPE;
-    let diag = step * std::f32::consts::SQRT_2;
-    for k in 0..n * n {
-        match fix[k] {
-            Fix::Road | Fix::Pad => {
-                lo[k] = set[k];
-                hi[k] = set[k];
-            }
-            // A cut neither grades the ground beside it nor is graded.
-            Fix::Cut | Fix::Wall | Fix::Quay => {
-                lo[k] = f32::NEG_INFINITY;
-                hi[k] = f32::INFINITY;
-            }
-            Fix::Free => {}
-        }
-    }
-    // Chamfer sweeps, forward and back, repeated until nothing changes: the
-    // cones reach every free cell along the shortest free path.
-    let behind: [(isize, isize, f32); 4] = [(-1, -1, diag), (0, -1, step), (1, -1, diag), (-1, 0, step)];
-    for _ in 0..24 {
-        let mut changed = false;
-        for pass in 0..2 {
-            for idx in 0..n * n {
-                let k = if pass == 0 { idx } else { n * n - 1 - idx };
-                if fix[k] != Fix::Free {
-                    continue;
-                }
-                let (i, j) = ((k % n) as isize, (k / n) as isize);
-                let (mut l, mut h) = (lo[k], hi[k]);
-                for &(di, dj, s) in &behind {
-                    let (di, dj) = if pass == 0 { (di, dj) } else { (-di, -dj) };
-                    let (ii, jj) = (i + di, j + dj);
-                    if ii < 0 || jj < 0 || ii >= n as isize || jj >= n as isize {
-                        continue;
-                    }
-                    let m = jj as usize * n + ii as usize;
-                    let s = side_rise(s, natural[k], natural[m]);
-                    l = l.max(lo[m] - s);
-                    h = h.min(hi[m] + s);
-                }
-                if l > lo[k] + 1e-4 || h < hi[k] - 1e-4 {
-                    lo[k] = l;
-                    hi[k] = h;
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
+pub(super) fn grade_free_ground(n: usize, natural: &[f32], fix: &[Fix], set: &[f32], lo: Vec<f32>, hi: Vec<f32>, cap: &[(f32, f32)]) -> Vec<f32> {
+    let (lo, hi) = grade_bounds(n, natural, fix, set, lo, hi);
     let raw: Vec<f32> = (0..n * n)
         .map(|k| {
             if fix[k] != Fix::Free {
@@ -722,6 +672,87 @@ pub(super) fn grade_free_ground(n: usize, natural: &[f32], fix: &[Fix], set: &[f
         }
     }
     h
+}
+
+/// [r25-site2] The cones' bounds of [`grade_free_ground`]: (`lo`, `hi`).
+pub(super) fn grade_bounds(n: usize, natural: &[f32], fix: &[Fix], set: &[f32], mut lo: Vec<f32>, mut hi: Vec<f32>) -> (Vec<f32>, Vec<f32>) {
+    let step = GROUND_CELL / EMBANKMENT_SLOPE;
+    let diag = step * std::f32::consts::SQRT_2;
+    for k in 0..n * n {
+        match fix[k] {
+            Fix::Road | Fix::Pad => {
+                lo[k] = set[k];
+                hi[k] = set[k];
+            }
+            // A cut neither grades the ground beside it nor is graded.
+            Fix::Cut | Fix::Wall | Fix::Quay => {
+                lo[k] = f32::NEG_INFINITY;
+                hi[k] = f32::INFINITY;
+            }
+            Fix::Free => {}
+        }
+    }
+    // Chamfer sweeps, forward and back, repeated until nothing changes: the
+    // cones reach every free cell along the shortest free path.
+    let behind: [(isize, isize, f32); 4] = [(-1, -1, diag), (0, -1, step), (1, -1, diag), (-1, 0, step)];
+    // [r25-site2] A row is swept again only when it, or the row its cells
+    // look back to in this direction, was written since it was last swept
+    // this way: a cell whose inputs are as they were cannot change (its new
+    // bounds are the old ones or tighter by less than the tolerance), so
+    // the result is exactly the full sweeps'. Most of a big raster settles
+    // in the first sweeps; regrading the ground of 15.6 km of land took
+    // 10 s, nearly all of it sweeping rows that no longer changed.
+    let mut clock: u64 = 1;
+    let mut written = vec![0u64; n];
+    let mut swept = [vec![0u64; n], vec![0u64; n]];
+    for _ in 0..24 {
+        let mut changed = false;
+        for pass in 0..2 {
+            for idx in 0..n * n {
+                let k = if pass == 0 { idx } else { n * n - 1 - idx };
+                let j = k / n;
+                // The first cell of a row in this sweep: sweep it or skip it.
+                if k % n == if pass == 0 { 0 } else { n - 1 } {
+                    let back = if pass == 0 { j.checked_sub(1) } else { (j + 1 < n).then_some(j + 1) };
+                    let due = swept[pass][j] == 0 || written[j] > swept[pass][j] || back.is_some_and(|b| written[b] > swept[pass][j]);
+                    clock += 1;
+                    if !due {
+                        // Its cells are passed over (checked below).
+                        continue;
+                    }
+                    swept[pass][j] = clock;
+                } else if swept[pass][j] != clock {
+                    continue;
+                }
+                if fix[k] != Fix::Free {
+                    continue;
+                }
+                let (i, j) = ((k % n) as isize, (k / n) as isize);
+                let (mut l, mut h) = (lo[k], hi[k]);
+                for &(di, dj, s) in &behind {
+                    let (di, dj) = if pass == 0 { (di, dj) } else { (-di, -dj) };
+                    let (ii, jj) = (i + di, j + dj);
+                    if ii < 0 || jj < 0 || ii >= n as isize || jj >= n as isize {
+                        continue;
+                    }
+                    let m = jj as usize * n + ii as usize;
+                    let s = side_rise(s, natural[k], natural[m]);
+                    l = l.max(lo[m] - s);
+                    h = h.min(hi[m] + s);
+                }
+                if l > lo[k] + 1e-4 || h < hi[k] - 1e-4 {
+                    lo[k] = l;
+                    hi[k] = h;
+                    changed = true;
+                    written[k / n] = clock;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    (lo, hi)
 }
 
 impl std::fmt::Debug for Ground {
@@ -802,7 +833,7 @@ impl Ground {
         }
         let n = (half * 2.0 / GROUND_CELL) as usize + 1;
         let at = |i: usize, j: usize| Vec2::new(-half + i as f32 * GROUND_CELL, -half + j as f32 * GROUND_CELL);
-        let natural: Vec<f32> = (0..n * n).map(|k| land.height(at(k % n, k / n))).collect();
+        let natural: Vec<f32> = crate::prof!("gb.natural", (0..n * n).map(|k| land.height(at(k % n, k / n))).collect());
         // What holds each cell: the road cores, the underpass cuts and the
         // lot pads are set to their own heights; the free ground between is
         // graded to them (`grade_free_ground`).
@@ -985,7 +1016,7 @@ impl Ground {
                 }
             }
         }
-        let mut h = grade_free_ground(n, &natural, &fix, &set, lo, hi, &cap);
+        let mut h = crate::prof!("gb.grade", grade_free_ground(n, &natural, &fix, &set, lo, hi, &cap));
         keep_water_open(land, n, half, &mut fix, &natural, &mut h);
         let outer_index = index_outer(&outer, land.edge_ring().ground);
         let mut g = Ground { half, n, h, fix, pads, steps, decks, underpasses, bridge_decks, outer, outer_index, retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default() };
@@ -1613,5 +1644,95 @@ pub fn earthwork_band(seg: &crate::roads::Segment) -> (f32, f32) {
     } else {
         let c = seg.corridor_half_width();
         (c + 0.3, c + GROUND_CELL)
+    }
+}
+
+#[cfg(test)]
+mod grade_rows_tests {
+    use super::*;
+
+    /// The sweeps as they were before rows were skipped (r25-site2): every
+    /// row, every time.
+    fn grade_reference(n: usize, natural: &[f32], fix: &[Fix], set: &[f32], mut lo: Vec<f32>, mut hi: Vec<f32>) -> (Vec<f32>, Vec<f32>) {
+        let step = GROUND_CELL / EMBANKMENT_SLOPE;
+        let diag = step * std::f32::consts::SQRT_2;
+        for k in 0..n * n {
+            match fix[k] {
+                Fix::Road | Fix::Pad => {
+                    lo[k] = set[k];
+                    hi[k] = set[k];
+                }
+                Fix::Cut | Fix::Wall | Fix::Quay => {
+                    lo[k] = f32::NEG_INFINITY;
+                    hi[k] = f32::INFINITY;
+                }
+                Fix::Free => {}
+            }
+        }
+        let behind: [(isize, isize, f32); 4] = [(-1, -1, diag), (0, -1, step), (1, -1, diag), (-1, 0, step)];
+        for _ in 0..24 {
+            let mut changed = false;
+            for pass in 0..2 {
+                for idx in 0..n * n {
+                    let k = if pass == 0 { idx } else { n * n - 1 - idx };
+                    if fix[k] != Fix::Free {
+                        continue;
+                    }
+                    let (i, j) = ((k % n) as isize, (k / n) as isize);
+                    let (mut l, mut h) = (lo[k], hi[k]);
+                    for &(di, dj, s) in &behind {
+                        let (di, dj) = if pass == 0 { (di, dj) } else { (-di, -dj) };
+                        let (ii, jj) = (i + di, j + dj);
+                        if ii < 0 || jj < 0 || ii >= n as isize || jj >= n as isize {
+                            continue;
+                        }
+                        let m = jj as usize * n + ii as usize;
+                        let s = side_rise(s, natural[k], natural[m]);
+                        l = l.max(lo[m] - s);
+                        h = h.min(hi[m] + s);
+                    }
+                    if l > lo[k] + 1e-4 || h < hi[k] - 1e-4 {
+                        lo[k] = l;
+                        hi[k] = h;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        (lo, hi)
+    }
+
+    /// [r25-site2] Skipping rows that cannot change gives exactly the
+    /// ground the full sweeps gave: hills, roads, pads, cuts and walls
+    /// scattered over rasters of a few sizes.
+    #[test]
+    fn skipped_rows_grade_exactly_as_full_sweeps() {
+        for (seed, n) in [(1u64, 7usize), (2, 40), (3, 97), (4, 160)] {
+            let r = |k: usize, salt: u64| crate::hash::mix01(seed * 1_000_003 + k as u64, salt);
+            let natural: Vec<f32> = (0..n * n).map(|k| ((k % n) as f32 * 0.37).sin() * 20.0 + ((k / n) as f32 * 0.21).cos() * 15.0 + r(k, 1) * 3.0).collect();
+            let fix: Vec<Fix> = (0..n * n)
+                .map(|k| match (r(k, 2) * 100.0) as u32 {
+                    0..=5 => Fix::Road,
+                    6..=8 => Fix::Pad,
+                    9 => Fix::Cut,
+                    10 => Fix::Wall,
+                    11 => Fix::Quay,
+                    _ => Fix::Free,
+                })
+                .collect();
+            let set: Vec<f32> = (0..n * n).map(|k| natural[k] + (r(k, 3) - 0.5) * 12.0).collect();
+            let lo: Vec<f32> = (0..n * n).map(|k| if r(k, 4) < 0.05 { natural[k] - 2.0 } else { f32::NEG_INFINITY }).collect();
+            let hi: Vec<f32> = (0..n * n).map(|k| if r(k, 5) < 0.05 { natural[k] + 2.0 } else { f32::INFINITY }).collect();
+            let (rl, rh) = grade_reference(n, &natural, &fix, &set, lo.clone(), hi.clone());
+            let (gl, gh) = grade_bounds(n, &natural, &fix, &set, lo, hi);
+            let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+            assert_eq!(bits(&gl), bits(&rl), "lo, seed {seed}, n {n}");
+            assert_eq!(bits(&gh), bits(&rh), "hi, seed {seed}, n {n}");
+            let changed = (0..n * n).filter(|&k| fix[k] == Fix::Free && (gl[k].is_finite() || gh[k].is_finite())).count();
+            assert!(changed > 0, "the cones reached free cells");
+        }
     }
 }

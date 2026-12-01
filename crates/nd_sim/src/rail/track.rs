@@ -47,7 +47,14 @@ pub fn smooth_track(points: &[Vec2], roads: &RoadNetwork) -> Vec<Vec2> {
             eased.push(b);
             continue;
         }
-        let tangent = (MIN_RADIUS * (turn * 0.5).tan()).min(a.distance(b) * 0.5).min(b.distance(c) * 0.5);
+        // [r25-site2] A line that doubles straight back (a turn of half a
+        // circle): the tangent of a quarter circle is past what an f32
+        // holds (it came out as minus 22 million, and the eased corner
+        // billions of metres away: the arctic site hang). Such a corner
+        // is eased as far as its legs allow.
+        let tan = (turn * 0.5).tan();
+        let tan = if tan.is_finite() && tan >= 0.0 { tan } else { f32::MAX };
+        let tangent = (MIN_RADIUS * tan).min(a.distance(b) * 0.5).min(b.distance(c) * 0.5);
         eased.push(b - d1 * tangent);
         eased.push(b + d2 * tangent);
     }

@@ -323,8 +323,8 @@ pub(super) fn sync_ships(
     let f = sim.frac();
     for (id, (e, _)) in state.ships.iter() {
         let Some(ship) = ships.get(*id) else { continue };
-        let s = ship.prev_s + (ship.s - ship.prev_s) * f;
-        let (p, dir) = ship.pose_at(s);
+        let _ = f;
+        let (p, dir) = ship.drawn(f);
         if let Ok(mut tf) = q.get_mut(*e) {
             tf.translation = Vec3::new(p.x, nd_sim::landscape::WATER_LEVEL, p.y);
             tf.rotation = Quat::from_rotation_y(-dir.y.atan2(dir.x));

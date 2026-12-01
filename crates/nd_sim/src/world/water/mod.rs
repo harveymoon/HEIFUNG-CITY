@@ -15,6 +15,7 @@ mod highway;
 mod dock_access;
 mod docks;
 mod ships;
+pub mod hulls;
 #[cfg(test)]
 mod tests;
 
