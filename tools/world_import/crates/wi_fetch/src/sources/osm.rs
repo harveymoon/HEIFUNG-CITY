@@ -115,34 +115,52 @@ pub fn in_cache(req: &FetchRequest, cache: &Cache) -> bool {
 /// The waterways of the map's box. A box across the +-180° line is not
 /// asked for (the guide is then simply off for that site).
 pub fn fetch(req: &FetchRequest, cache: &Cache, out: &mut FetchedArea) -> anyhow::Result<()> {
+    fetch_via(req, cache, out, &|url| http::get_politely(url, MAX_BYTES, std::time::Duration::from_secs(30)))
+}
+
+/// [`fetch`] with the download as an argument (tests answer it themselves).
+fn fetch_via(req: &FetchRequest, cache: &Cache, out: &mut FetchedArea, download: &dyn Fn(&str) -> anyhow::Result<Vec<u8>>) -> anyhow::Result<()> {
     let b = query_bounds(req);
     if b.west < -180.0 || b.east > 180.0 || b.west >= b.east {
         return Ok(());
     }
     let key = cache_key(b);
-    let body = match cache.get(ID, &key) {
-        Some(body) => {
+    // A cached answer is used only when it is a complete one: an older
+    // build could store a timeout answer (see `parse`); such a file is
+    // asked for again and replaced.
+    let cached = cache.get(ID, &key).and_then(|body| parse(&body).ok());
+    out.waterways = match cached {
+        Some(ways) => {
             http::count_cache_hit();
-            body
+            ways
         }
         None => {
-            let body = http::get_politely(&request_url(b), MAX_BYTES, std::time::Duration::from_secs(30))?;
-            // Only a real answer is kept (an error page is not JSON with elements).
-            parse(&body)?;
+            let body = download(&request_url(b))?;
+            // Only a complete answer is kept: not an error page, and not a
+            // timeout or out-of-memory answer (HTTP 200 with a "remark").
+            let ways = parse(&body)?;
             cache.put(ID, &key, &body)?;
-            body
+            ways
         }
     };
-    out.waterways = parse(&body)?;
     out.waterways_asked = true;
     Ok(())
 }
 
 /// Read an Overpass JSON answer (`out tags geom`): the ways with their
 /// class, two tags and geometry. Everything else is skipped.
+///
+/// An answer with a top-level `remark` is refused, whatever its elements:
+/// when a query runs out of time or memory the server still answers HTTP
+/// 200, with the ways it had so far (often none) and a remark such as
+/// "runtime error: Query timed out". That is not the area's waterways.
 pub fn parse(body: &[u8]) -> anyhow::Result<Vec<GeoWaterway>> {
     let text = std::str::from_utf8(body).map_err(|_| anyhow::anyhow!("OpenStreetMap answer is not UTF-8"))?;
     let v = json::parse(text).map_err(|e| anyhow::anyhow!("OpenStreetMap answer is not JSON: {e}"))?;
+    if let Some(remark) = v.get("remark") {
+        let text: String = remark.as_str().unwrap_or("(no text)").chars().take(120).collect();
+        anyhow::bail!("the OpenStreetMap server did not finish the query (incomplete answer, not kept): {text}");
+    }
     let elements = v.get("elements").and_then(|e| e.as_array()).ok_or_else(|| anyhow::anyhow!("OpenStreetMap answer has no elements"))?;
     let mut ways = Vec::new();
     for e in elements {
@@ -373,6 +391,59 @@ mod tests {
         assert_eq!(w[1].points[0], (-1.5, 2.0));
         assert!(parse(b"<html>429 Too Many Requests</html>").is_err());
         assert!(parse(b"{\"remark\":\"runtime error\"}").is_err());
+    }
+
+    /// A timeout or out-of-memory answer is HTTP 200 with a remark and the
+    /// ways found so far: it must be refused, with or without elements.
+    #[test]
+    fn an_answer_with_a_remark_is_refused_even_with_elements() {
+        let partial = ANSWER.replacen("\"elements\":[", "\"remark\":\"runtime error: Query timed out in \\\"query\\\" at line 1 after 61 seconds.\",
+ \"elements\":[", 1);
+        assert_ne!(partial, ANSWER);
+        let e = parse(partial.as_bytes()).unwrap_err().to_string();
+        assert!(e.contains("did not finish") && e.contains("Query timed out"), "{e}");
+        // The remark after the elements, and with an empty list.
+        let after = ANSWER.trim_end().strip_suffix('}').unwrap().to_string() + ",\"remark\":\"runtime error: Query run out of memory using about 64 MB of RAM.\"}";
+        assert!(parse(after.as_bytes()).is_err());
+        assert!(parse(br#"{"version":0.6,"elements":[],"remark":"runtime error: Query timed out"}"#).is_err());
+        // An honest empty answer (no waterways in the box) is fine.
+        assert!(parse(br#"{"version":0.6,"elements":[]}"#).unwrap().is_empty());
+    }
+
+    /// A timeout answer is not cached, and one already in the cache (stored
+    /// by an older build) is not used: it is asked for again.
+    #[test]
+    fn an_answer_with_a_remark_is_neither_cached_nor_used() {
+        const TIMEOUT: &[u8] = br#"{"elements":[{"type":"way","id":1,"geometry":[{"lat":1.0,"lon":2.0},{"lat":1.1,"lon":2.1}],"tags":{"waterway":"river"}}],"remark":"runtime error: Query timed out"}"#;
+        let dir = std::env::temp_dir().join(format!("wi_osm_remark_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Cache::at(&dir);
+        let req = FetchRequest::new(Area::new(40.0, 0.5, 3_600.0));
+        let key = cache_key(query_bounds(&req));
+        let asked = std::cell::Cell::new(0);
+        // The server times out: an error, nothing cached, the guide not claimed.
+        let mut out = FetchedArea::default();
+        let r = fetch_via(&req, &cache, &mut out, &|_| {
+            asked.set(asked.get() + 1);
+            Ok(TIMEOUT.to_vec())
+        });
+        assert!(r.is_err() && !out.waterways_asked && out.waterways.is_empty());
+        assert!(!in_cache(&req, &cache) && asked.get() == 1);
+        // A poisoned file from an older build: asked again, replaced by the good answer.
+        cache.put(ID, &key, TIMEOUT).unwrap();
+        let mut out = FetchedArea::default();
+        fetch_via(&req, &cache, &mut out, &|_| {
+            asked.set(asked.get() + 1);
+            Ok(ANSWER.as_bytes().to_vec())
+        })
+        .unwrap();
+        assert!(out.waterways_asked && out.waterways.len() == 2 && asked.get() == 2);
+        assert_eq!(cache.get(ID, &key).unwrap(), ANSWER.as_bytes());
+        // Now it comes from the cache.
+        let mut out = FetchedArea::default();
+        fetch_via(&req, &cache, &mut out, &|_| anyhow::bail!("must not be asked")).unwrap();
+        assert!(out.waterways.len() == 2 && asked.get() == 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
