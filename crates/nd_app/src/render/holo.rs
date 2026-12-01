@@ -200,7 +200,9 @@ pub fn gap_labels(mut contexts: bevy_egui::EguiContexts, sim: Res<Sim>, tools: R
     // [interchange] Why the diamond under the pointer would be refused:
     // [r24-cursor] a refusal in the one cursor box (the red pin stays on
     // the map where it goes wrong).
-    if let Some((why, _)) = &tools.interchange_refusal {
+    // Only while the Interchange preset is being drawn: the refusal is not
+    // cleared when another tool is picked, and must not follow the pointer.
+    if let Some((why, _)) = tools.interchange_refusal.as_ref().filter(|_| tools.tool == crate::tools::Tool::Road && tools.interchange) {
         use crate::ui::cursor_info::{submit, CursorInfo, Line, Priority};
         if let Ok(ctx) = contexts.ctx_mut() {
             submit(ctx, CursorInfo::new("interchange", Priority::Refusal, "No interchange here", vec![Line::bad(why.clone())]));
