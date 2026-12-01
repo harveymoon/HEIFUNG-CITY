@@ -372,9 +372,13 @@ pub struct Commute {
     pub last_mode: Option<TripMode>,
     /// Ticks of the last trip.
     pub last_minutes: u32,
-    /// [r19-shift] Minutes the last trip to work took: how long before a
-    /// shift its worker sets off (`shift_lead`).
+    /// [r19-shift] Minutes the trip to work takes: how long before a
+    /// shift its worker sets off (`shift_lead`). [r24-stress] Only trips
+    /// from home count (not the walk back from lunch), smoothed over the
+    /// last few.
     pub work_minutes: u32,
+    /// [r24-stress] The trip under way set off from home.
+    pub from_home: bool,
     /// [tolls] Tolls paid on the trip under way, and what a car trip has
     /// cost in tolls lately (a running average the mode choice weighs).
     pub toll: f32,
@@ -401,8 +405,19 @@ impl Commute {
     /// hour, at most `SHIFT_LEAD_MAX`. On Harvey's day-82 city half the
     /// trips to work took over 55 minutes and a quarter over two hours, so
     /// leaving when the shift began filled it by noon.
+    /// [r24-stress] Measured, the trip plus a tenth and 15 minutes (at
+    /// least 25); unmeasured, an hour.
     pub fn shift_lead(&self) -> u32 {
-        (self.work_minutes + 15).clamp(60, SHIFT_LEAD_MAX)
+        if self.work_minutes == 0 {
+            return 60;
+        }
+        (self.work_minutes + self.work_minutes / 10 + 15).clamp(25, SHIFT_LEAD_MAX)
+    }
+
+    /// [r24-stress] A trip to work from home took `minutes`: the first
+    /// one as it is, then a running average (a quarter the newest).
+    pub fn note_work_trip(&mut self, minutes: u32) {
+        self.work_minutes = if self.work_minutes == 0 { minutes } else { (self.work_minutes * 3 + minutes).div_ceil(4) };
     }
 
     /// Fold one trip's pain into the memory of its mode.
@@ -608,6 +623,10 @@ pub struct Citizen {
     /// longer resolve. Couples are never each other's parents.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parents: Vec<CitizenId>,
+    /// [r24-stress] Their stress, built up and eased over days
+    /// (`crate::stress`, `world/stress.rs`); calm on old saves.
+    #[serde(default, skip_serializing_if = "crate::stress::Stress::is_calm")]
+    pub stress: crate::stress::Stress,
 }
 
 /// [driving] Drunk enough that driving is a bad idea.
@@ -735,6 +754,7 @@ impl Citizen {
             born_day: None,
             studies_until: 0,
             parents: Vec::new(),
+            stress: Default::default(),
         }
     }
 
@@ -909,6 +929,7 @@ mod tests {
             born_day: None,
             studies_until: 0,
             parents: Vec::new(),
+            stress: Default::default(),
         }
     }
 

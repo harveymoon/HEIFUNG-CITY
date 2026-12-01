@@ -90,7 +90,7 @@ pub use hunger_layer::{hunger_color, hunger_summary, seller_color, STARVING_COLO
 mod people_layers;
 mod route_view;
 pub use route_view::{route_summary, RouteMode, Subject as RouteSubject};
-pub use people_layers::{concern_color, people_color, people_summary, HomeRow, PeopleMap, LONG_COMMUTE, SHORT_COMMUTE, SICK_DAYS};
+pub use people_layers::{cause_color, concern_color, people_color, people_summary, HomeRow, PeopleMap, LONG_COMMUTE, SHORT_COMMUTE, SICK_DAYS};
 /// [r18-power] The Power layer.
 mod power_layer;
 pub use power_layer::{power_summary, supply_color, BATTERY_COLOR, CUT_AT_WORST_COLOR, FOOD_COLOR, PLANT_COLOR};

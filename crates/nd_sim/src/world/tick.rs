@@ -181,6 +181,8 @@ impl World {
         crate::prof!("daily_food_retool", self.daily_food_retool());
         // [r23-life] Ages, deaths, births and new households, before the
         // households' day.
+        // [r24-stress] The trains that ran today, before the counts reset.
+        self.note_stress_day();
         crate::prof!("daily_life", self.daily_life());
         crate::prof!("daily_update", self.daily_update());
         // [economy] the city's needs read and met, before the vehicles' day rolls

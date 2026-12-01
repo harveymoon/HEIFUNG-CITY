@@ -99,6 +99,8 @@ pub const MAP_LAYERS: &[MapLayer] = &[
     MapLayer { key: "commute", label: "Commute time", group: "People", hotkey: "", hint: "Homes by how long their workers' last trip to work took: green 5 minutes, red an hour or more", flag: |o| &mut o.commute, legend: legend_commute },
     MapLayer { key: "jobless", label: "Unemployment", group: "People", hotkey: "", hint: "Homes by the share of their adults with no job", flag: |o| &mut o.jobless, legend: legend_jobless },
     MapLayer { key: "sickness", label: "Sickness", group: "People", hotkey: "", hint: "Homes with someone in hospital or taken ill in the last three days", flag: |o| &mut o.sickness, legend: legend_sickness },
+    // [r24-stress]
+    MapLayer { key: "stress", label: "Stress", group: "People", hotkey: "", hint: "Homes by how stressed their grown-ups are (noise, dirty air, the commute, the job, money, crowding, crime), green to red; an inner ring in the colour of the main cause", flag: |o| &mut o.stress, legend: legend_stress },
     // [r23-views] (GAP-11) (render/route_view.rs)
     MapLayer { key: "route_view", label: "Route view", group: "Traffic", hotkey: "", hint: "Select a street or a building: where its trips under way come from (discs) and go to (diamonds), by mode; the street's junctions from the key", flag: |o| &mut o.route_view, legend: legend_route_view },
     MapLayer { key: "metro", label: "Metro", group: "Transit", hotkey: "M", hint: "The metro: tunnels and lines in their colours, every station a named marker, over a dimmed city", flag: |o| &mut o.metro, legend: legend_metro },
@@ -724,6 +726,31 @@ fn legend_sickness(ui: &mut egui::Ui, _: &LegendCtx) {
         |m| format!("{} residents in hospital or taken ill in the last {} days", m.city.sick, crate::render::SICK_DAYS),
         |r| (r.sick > 0).then(|| (r.sick as f32 / r.residents.max(1) as f32, format!("{} ill of {}", r.sick, r.residents))),
     );
+}
+
+/// [r24-stress] The Stress layer's key: the ramp, the city's stressed and
+/// their causes, the worst districts, the cause colours.
+fn legend_stress(ui: &mut egui::Ui, _: &LegendCtx) {
+    use nd_sim::stress::Cause;
+    people_legend(
+        ui,
+        "calm",
+        "very stressed",
+        |m| {
+            let mut line = format!("stress {:.0}% on average; {} of {} grown-ups stressed", m.city.stress().unwrap_or(0.0) * 100.0, m.city.stressed, m.city.grown);
+            let mut top: Vec<(u16, Cause)> = Cause::ALL.iter().map(|c| (m.city.causes[c.index()], *c)).filter(|x| x.0 > 0).collect();
+            top.sort_by(|a, b| b.0.cmp(&a.0));
+            if !top.is_empty() {
+                line += "; mainly: ";
+                line += &top.iter().take(4).map(|(n, c)| format!("{} {n}", c.label())).collect::<Vec<_>>().join(", ");
+            }
+            line
+        },
+        |r| r.stress().map(|s| (s, format!("stress {:.0}%, {} of {} stressed", s * 100.0, r.stressed, r.grown))),
+    );
+    let groups = [(Cause::RoadNoise, "noise"), (Cause::Pollution, "dirty air"), (Cause::Commute, "commute"), (Cause::HardWork, "the job"), (Cause::Rent, "money"), (Cause::Crime, "home and street")];
+    small(ui, "inner ring: the main cause among the stressed");
+    swatches(ui, &groups.iter().map(|(c, l)| (linear(crate::render::cause_color(*c)), l.to_string())).collect::<Vec<_>>(), false);
 }
 
 /// [r23-views] The Route view's key: the street or a junction at either

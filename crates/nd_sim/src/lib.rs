@@ -139,6 +139,8 @@ pub mod food_trucks;
 /// [r18-water] Residents' private boats at the marinas.
 pub mod boats;
 pub mod society;
+/// [r24-stress] Stress: the rules, causes and real-world anchors.
+pub mod stress;
 /// [social] Ties between citizens, conversations, crews and clubs.
 pub mod social;
 pub mod survey;

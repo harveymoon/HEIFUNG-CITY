@@ -81,6 +81,54 @@ pub fn population(ui: &mut egui::Ui, p: &mut UiCtx) {
         }
     }
     liveability(ui, w);
+    stress(ui, w);
+}
+
+/// [r24-stress] Stress: the city's mean over the days, and how it falls by
+/// class and by district (calm, strained, stressed shares), with the main
+/// causes, sick days and quits.
+fn stress(ui: &mut egui::Ui, w: &World) {
+    use nd_sim::stress::{Cause, STRESSED};
+    let s = &w.stress;
+    heading(ui, "Stress");
+    // Calm (< 0.2), strained, stressed (>= STRESSED), per class and district.
+    let band = |l: f32| if l >= STRESSED { 2 } else if l >= 0.2 { 1 } else { 0 };
+    let mut by_class = [[0u32; 3]; 3];
+    let mut by_district: std::collections::BTreeMap<String, [u32; 3]> = std::collections::BTreeMap::new();
+    for c in w.citizens.values().filter(|c| c.stage() != nd_sim::LifeStage::Child) {
+        let Some(lot) = c.home.and_then(|h| w.buildings.get(h)).map(|b| b.lot) else { continue };
+        let k = band(c.stress.level);
+        by_class[c.class().index()][k] += 1;
+        let d = w.district_of_lot(lot).map_or_else(|| "outside the districts".to_string(), |d| d.name.clone());
+        by_district.entry(d).or_default()[k] += 1;
+    }
+    let mut top: Vec<(u32, Cause)> = Cause::ALL.iter().map(|k| (s.top_causes.get(k.index()).copied().unwrap_or(0), *k)).filter(|x| x.0 > 0).collect();
+    top.sort_by(|a, b| b.0.cmp(&a.0));
+    row(ui, "stress", warn_if(s.mean >= 0.35, format!("{:.0}% on average   {} stressed   {} sick days and {} quits yesterday", s.mean * 100.0, s.stressed, s.sick_days_yesterday, s.quits_yesterday)));
+    if !top.is_empty() {
+        row(ui, "main causes", top.iter().take(5).map(|(n, k)| format!("{} {n}", k.label())).collect::<Vec<_>>().join("   "));
+    }
+    if s.history.len() >= 2 {
+        let labels: Vec<String> = (0..s.history.len()).map(|i| format!("-{}d", s.history.len() - 1 - i)).collect();
+        pane::line_chart(ui, &labels, &[Series::new("mean stress", WARN, s.history.iter().map(|x| x * 100.0).collect())], 90.0, &|x| format!("{x:.0}%"));
+    }
+    let colors = [super::theme::GOOD, GOLD, WARN];
+    let names = ["calm", "strained", "stressed"];
+    let share = |v: &[u32; 3], k: usize| v[k] as f32 * 100.0 / v.iter().sum::<u32>().max(1) as f32;
+    heading(ui, "Stress by class");
+    let labels: Vec<String> = Tier::ALL.iter().map(|t| format!("{} earners", t.label())).collect();
+    let series: Vec<Series> = (0..3).map(|k| Series::new(names[k], colors[k], by_class.iter().map(|v| share(v, k)).collect())).collect();
+    pane::stacked_bars(ui, &labels, &series, 110.0, false, None, &|x| format!("{x:.0}%"));
+    pane::legend(ui, &series.iter().map(|s| (s.name.as_str(), s.color)).collect::<Vec<_>>());
+    heading(ui, "Stress by district");
+    let mut ds: Vec<(String, [u32; 3])> = by_district.into_iter().filter(|(_, v)| v.iter().sum::<u32>() >= 20).collect();
+    ds.sort_by(|a, b| (share(&b.1, 2) * 100.0 + share(&b.1, 1)).total_cmp(&(share(&a.1, 2) * 100.0 + share(&a.1, 1))).then(a.0.cmp(&b.0)));
+    ds.truncate(12);
+    let labels: Vec<String> = ds.iter().map(|d| d.0.clone()).collect();
+    let series: Vec<Series> = (0..3).map(|k| Series::new(names[k], colors[k], ds.iter().map(|d| share(&d.1, k)).collect())).collect();
+    pane::stacked_bars(ui, &labels, &series, 130.0, false, None, &|x| format!("{x:.0}%"));
+    pane::legend(ui, &series.iter().map(|s| (s.name.as_str(), s.color)).collect::<Vec<_>>());
+    hint(ui, "Stress builds over days from noise and dirty air at home, a long or jammed commute, a hard job (night shifts, heavy work, long hours), money worries, crowding and crime nearby, and eases with a park on foot, quiet, outings and people round them. Stressed people are glummer, fall ill more, take sick days, work less, quit and leave sooner. Shares of grown-ups; the most stressed districts first.");
 }
 
 /// [r23-market] (GAP-5, GAP-8) Why people come and go: the city's appeal and
