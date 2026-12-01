@@ -298,3 +298,62 @@ What the numbers and pictures say:
 
 Pictures (before | after | change): `Q:/BUILD_CACHE/Heifung_District/shots/wi-tools/rivers/<site>_before_after_change.png`.
 
+## Import tool pass 3 (lane wi-tools3, 2026-12-01)
+
+Default settings (OpenStreetMap guide on for the rivers; the coast table is
+made with `--no-osm` as in pass 2). Files:
+`Q:/BUILD_CACHE/Heifung_District/runs/wi-tools/pass3`.
+
+### Rivers: none ends nowhere
+
+Pass 2 left 1 to 7 reaches ending in the middle of a plain at 8 of 13 sites.
+Now 0 at all 13, "surface rising" stays 0, and the straight dry beds on the
+Ebro and The Wash did not come back (Ebro 15.0 km, unchanged; The Wash
+55.2 km, was 53.8: 3 stretches, 1.5 km, joined).
+
+| Site | Reaches (dry beds) | Length | Near seen water: inside / mean / p90 distance | Above the valley floor (open ground): median / p90 / share over 3 m | Uphill (open ground) | Surface rising | Ending nowhere | Dry beds ending in a marked sink |
+|---|---|---|---|---|---|---|---|---|
+| 33.792N_118.380W_15.6km | 26 (25) | 40.0 km | 79% / 3 m / 15 m (19 pts) | 0.0 m / 2.1 m / 7% (467 pts) | 2.8% | 0 | 0 | 3 |
+| 9.364N_79.874W_10.8km | 25 (0) | 24.5 km | 93% / 1 m / 0 m (97 pts) | 0.8 m / 4.6 m / 19% (877 pts) | 14.4% | 0 | 0 | 0 |
+| ebro_delta | 15 (0) | 15.0 km | 99% / 0 m / 0 m (656 pts) | 0.0 m / 0.3 m / 0% (721 pts) | 0.0% | 0 | 0 | 0 |
+| arcachon | 19 (0) | 21.4 km | no river near seen water | 0.8 m / 3.9 m / 13% (612 pts) | 5.4% | 0 | 0 | 0 |
+| malaren | 24 (0) | 14.5 km | 90% / 1 m / 0 m (41 pts) | 0.2 m / 2.4 m / 7% (598 pts) | 3.8% | 0 | 0 | 0 |
+| tofino | 7 (0) | 6.2 km | no river near seen water | 0.4 m / 4.0 m / 16% (159 pts) | 0.6% | 0 | 0 | 0 |
+| swakopmund | 31 (30) | 50.1 km | 6% / 115 m / 245 m (64 pts) | 0.1 m / 0.6 m / 0% (2281 pts) | 0.0% | 0 | 0 | 0 |
+| utqiagvik | 35 (3) | 32.2 km | 97% / 0 m / 0 m (349 pts) | 0.0 m / 0.4 m / 0% (1591 pts) | 0.0% | 0 | 0 | 0 |
+| hilo | 52 (0) | 95.1 km | 67% / 28 m / 92 m (88 pts) | 0.8 m / 4.2 m / 18% (4220 pts) | 1.8% | 0 | 0 | 0 |
+| zanzibar | 35 (1) | 39.1 km | 74% / 4 m / 15 m (34 pts) | 1.1 m / 4.1 m / 19% (1258 pts) | 13.0% | 0 | 0 | 0 |
+| the_wash | 55 (1) | 55.2 km | 97% / 1 m / 0 m (1186 pts) | 0.0 m / 0.7 m / 1% (2647 pts) | 0.2% | 0 | 0 | 0 |
+| molde | 25 (0) | 25.7 km | no river near seen water | 0.0 m / 2.6 m / 7% (769 pts) | 0.4% | 0 | 0 | 0 |
+| kauai_hanalei | 45 (1) | 56.0 km | 98% / 0 m / 0 m (94 pts) | 0.1 m / 4.1 m / 17% (1920 pts) | 2.0% | 0 | 0 | 0 |
+
+At 33.792N 118.380W (was 7 ending nowhere, 29.8 km): 17 stretches (8.3 km)
+joined, 3 dry beds end in a marked sink, 8 stubs (0.7 km) dropped.
+
+### Coast: quay walls softened
+
+Longest straight shore **beside built-up land** (the old measure counted
+natural beaches too). "Before" is the coast as the data shows it.
+
+| site | land to water | water to land | share of the map changed | longest straight built shore: before | after |
+|---|---|---|---|---|---|
+| 33.792N_118.380W_15.6km | 10.4 ha | 5.5 ha | 0.07% | 413 m | 238 m |
+| 9.364N_79.874W_10.8km | 31.5 ha | 15.7 ha | 0.40% | 481 m | 313 m |
+| 22.300N_114.200E_10.8km | 124.3 ha | 15.0 ha | 1.19% | 1020 m | 342 m |
+| tofino | 20.8 ha | 16.1 ha | 0.32% | 140 m | 262 m |
+| molde | 11.6 ha | 7.2 ha | 0.16% | 321 m | 311 m |
+
+Pass 2 for comparison (same measure): 451 m, 506 m, 990 m, 262 m, 617 m.
+Softened: 0.9 km (2.2 ha), 3.3 km (9.9 ha), 8.5 km (26.7 ha), none, 2.4 km
+(4.7 ha). Known gap: runs just over the 300 m limit remain at three sites
+(313 m, 342 m, 311 m; 0.5 km and 0.6 km still flagged in the notes of the
+second and third): one pass of softening can leave a new straight piece
+behind the old one, and it is not repeated so that no land further than
+60 m from the first wall is taken.
+
+### Pictures
+
+`Q:/BUILD_CACHE/Heifung_District/shots/wi-tools3`: `rivers/` (pass 2 | pass 3
+plan of every site), `coast/` (before | after | change), `harvey/` (the two
+remade places), `app/` (import offer with tick boxes, My places tab, an
+older place opened and one slider moved).

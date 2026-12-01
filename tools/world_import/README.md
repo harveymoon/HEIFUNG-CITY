@@ -174,6 +174,29 @@ in seen river water for 100 m or more, that stretch is a reach of its own
 with water, flowing on into the dry bed below it; shorter wet spots are
 carved dry. The dry-centre check ignores streams no wider than 12 m.
 
+### Rivers must end somewhere (wi_convert::stubs, pass 3)
+
+Where the map guide leaves a stretch out (no water seen and no mapped
+river), the river above it used to stop in the middle of a plain. Now every
+such gap is decided (`stubs::resolve`), and no reach is left ending nowhere:
+
+- **joined**: a short gap (up to 600 m with at least 300 m of river above;
+  up to 1.5 km when the river above is twice as long as the gap; up to 3 km
+  when the gap carries at least 70 % of the drainage it hands on) is put
+  back, so the channel above meets its course below;
+- **marked sink** (dry climates only): a seasonal bed of 800 m or more above
+  a gap that is not joined ends there in a sink. It is marked in the file
+  without a format change: the reach is `seasonal` and its width tapers over
+  the last 200 m to 2 m (`water::SINK_END_WIDTH_M`);
+  `water::ends_in_marked_sink(&river)` reads it back;
+- **dropped**: anything else above the gap (short stubs).
+
+A last sweep (`water::reaches_ending_nowhere`) checks every reach end
+against sea, lake, a larger river, the map edge or a marked sink and drops
+what still fails. The notes say how many stretches were joined, how many
+sinks were marked and how many stubs were dropped; `wi rivers --table` has
+the columns "Ending nowhere" and "Dry beds ending in a marked sink".
+
 ## Natural coastlines (wi_convert::coast)
 
 The player gets the natural coast to build on, not somebody else's port.
@@ -190,6 +213,13 @@ the 10 m water mask. The setting (`wi convert --coast keep|harbour|reclaimed`,
   (dead-end water under about 100 m or 300 m wide between built-up banks, no
   longer than 1.2 / 2 km, not a river in the DEM's water mask, not touching
   the map edge), which are filled to the neighbouring shore line.
+  On top, **quay walls along the shore are softened**
+  (`coast::soften_straight_quays`, run after the outline is smoothed): where
+  the shore beside built-up land runs ruler-straight for 300 m or more,
+  built-up or bare ground behind it is taken out to a depth that changes
+  along the shore between 0 and 60 m (two slow waves plus noise, the same
+  for the same place every time), so the line bends like a shore. Land is
+  only removed, never more than 60 m from the wall, never vegetated ground.
 - **keep everything**: the coast as the data shows it.
 - **also remove large reclaimed land**: on top, low (within 3.5 m of the sea)
   built-up or bare ground behind a ruler-straight shore of 300 m or more, out
@@ -213,9 +243,17 @@ mouths keep their shape.
 
 `wi coast before.hfsite after.hfsite [--pair p.png] [--window x,y,width]`
 measures two sites of the same area: land turned to water, water turned to
-land, and the **longest ruler-straight shore run** (cells within 15 m of one
-line, no gap over 30 m) before and after; `--pair` writes before | after |
+land, and the **longest ruler-straight shore run beside built-up land**
+(shore cells that are built-up or bare with at least 40 % built-up land
+within 100 m; cells within 15 m of one line, no gap over 30 m) before and
+after, so a long natural beach does not count
+(`coast::longest_straight_run_built`; `longest_straight_run` still measures
+every shore); `--pair` writes before | after |
 change (red = land removed, green = water filled). Results: `TESTSET.md`.
+
+`wi convert --like FILE -o OUT` makes a place again with the exact centre,
+map size and far-land radius read from an existing site file (it refuses to
+write over that file).
 
 ## The site file in one screen
 
@@ -281,13 +319,30 @@ bottom in the left panel:
   list reads), or to `WI_PLACES` when that is set. The panel shows the folder
   and an **Open folder** button. Agents: always set `WI_PLACES` to a folder of
   your own (never write into Harvey's `%APPDATA%/HEIFUNG_CITY`).
-- **My places**: the saved site files, newest first: a small picture,
+- **My places** has its own tab at the top of the left panel ("Make a place"
+  / "My places (N)"): the saved site files, newest first: a small picture,
   coordinates, size, date, playable or not (hover says why not). Click one to
-  open it; **Delete** asks first. The file's notes record the settings it was
-  made with, so the sliders show them again.
+  open it; **Delete** asks first.
+- **Opening a saved place** sets the sliders to the settings recorded in the
+  file's notes, so moving one slider changes only that setting. Where the
+  file does not record a setting (files from before pass 2 record none), the
+  line under "On screen:" and under the settings says so and names the
+  settings that are at today's defaults. When the place's downloaded data is
+  not in the cache, the app says that changing a setting needs a download
+  (Make this place) instead of converting something else.
+- **Data fetched without the OpenStreetMap guide is not reused with it**: the
+  app remembers what the data on hand was fetched with (`session::FetchedWith`)
+  and fetches again when the tick box asks for more.
+- An **OpenStreetMap answer that the server did not finish** (HTTP 200 with a
+  "remark": timeout, out of memory) is refused and not cached; the site is
+  made without the guide and says so. A cached answer of that kind is
+  fetched again.
 - **First start**: site files found in the tool's old output folder
   (`Q:/BUILD_CACHE/Heifung_District/runs/wi`, or `WI_OLD_PLACES`) are offered
-  for **copying** into My places (the originals are never moved or changed);
+  for **copying** into My places, each file with its own tick box: real
+  places are ticked, test and made-up files (names with fixture, synthetic,
+  test, or a name from `testset.txt`) are not (the originals are never moved
+  or changed);
   "Don't ask again" is remembered in the places folder.
 - **Map tab**: OpenStreetMap tiles (drag to pan, wheel to zoom). Click to put
   the area there or drag the red square; the square is the site's own
