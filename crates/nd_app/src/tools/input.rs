@@ -235,10 +235,13 @@ pub(crate) fn tool_input(
         tools.drag = None;
         let name = sim.world.project.as_ref().map_or_else(|| "Project".to_string(), |p| p.name.clone());
         let roads = sim.world.preview().planned_roads.len();
-        tools.status = match sim.world.try_implement() {
-            // The roads would take a depot, station or other city structure,
-            // or a raised road has no room for its columns.
-            Err(why) => refused_text(&name, roads, &why),
+        // [r25-keep] (PT30-13) Buildings would come down: asked first (a
+        // second Ctrl+Enter is the yes).
+        let ask = sim.world.project.as_ref().map(|p| p.id).and_then(|id| crate::tools::demolition_guard(&sim.world, &mut tools, id, true));
+        // The roads would take a depot, station or other city structure,
+        // or a raised road has no room for its columns.
+        tools.status = match ask.map_or_else(|| sim.world.try_implement().map_err(|why| refused_text(&name, roads, &why)), Err) {
+            Err(text) => text,
             Ok(()) if sim.world.plan_warnings.is_empty() => "Project implemented".into(),
             Ok(()) => format!("Project implemented. {}", sim.world.plan_warnings.join(" ")),
         };

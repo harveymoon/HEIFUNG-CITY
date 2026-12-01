@@ -482,6 +482,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("action", "list|new|switch|rename|delete|park|start|implement|undo|redo|discard"),
         ("id", "project id (default: the active one)"),
         ("name", "for new/rename, or to pick a project by name"),
+        ("ask", "implement only: true asks first, as the game's Implement button does, when buildings would come down (reply did: false and confirm_needed; the same call again goes ahead)"),
         ("note", "several named projects; the active one is edited, the rest previewed dim; implement builds one at a time, the later one wins where two change the same gesture or parcel (warnings in the reply)"),
     ] },
     Cmd { name: "place", aliases: &[], effect: Game, run: place::place, help: &[

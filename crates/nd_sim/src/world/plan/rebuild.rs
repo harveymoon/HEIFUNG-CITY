@@ -8,6 +8,29 @@ use super::*;
 /// (key, built polyline, levels, deck half width).
 pub(in crate::world) type LaidRoads = (RoadNetwork, Vec<(u64, Vec<Vec2>, Vec<f32>, f32)>);
 
+/// [r25-keep] (PT30-13) A widened street may take this deep a strip off a
+/// built lot (a lane and a kerb) and this share of its area: the lot
+/// shrinks and the building stays. More, and the works take the building.
+pub const KEEP_TRIM_DIST: f32 = 4.0;
+pub const KEEP_TRIM_AREA: f32 = 0.25;
+
+/// [r25-keep] (PT30-13) `World::lots_to_hold`: the built lots a rebuild
+/// leaves in place.
+#[derive(Clone, Debug, Default)]
+pub(in crate::world) struct HeldLots {
+    /// Every lot held.
+    pub lots: std::collections::BTreeSet<LotId>,
+    /// Those near the works: the parcel cut goes round their outlines.
+    pub near: Vec<LotId>,
+    /// Held lots a widened street takes a strip of, and what is left.
+    pub trimmed: BTreeMap<LotId, Vec<Vec2>>,
+    /// Buildings whose ground the works take (a road over it, or no way
+    /// left to front): bought out.
+    pub taken: std::collections::HashSet<BuildingId>,
+    /// The whole city is cut afresh: every held outline is a pin.
+    pub pin_all: bool,
+}
+
 impl World {
     /// [interchange] Rebuild roads, lots and lanes from the master plan as
     /// implementing does, with nothing changed in the plan: the network is
@@ -85,7 +108,10 @@ impl World {
             .filter(|l| l.building.and_then(|b| self.buildings.get(b)).is_some_and(|b| b.land_use == LandUse::Park))
             .map(|l| l.polygon.clone())
             .collect();
-        let pinned = crate::prof!("rb.lots", self.build_lots_from_parcels(&locked, &parks, !lenient));
+        // [r25-keep] (PT30-13) Every other standing building keeps its
+        // ground too, unless the works really take it.
+        let hold = if lenient { HeldLots::default() } else { crate::prof!("rb.hold", self.lots_to_hold(roads_changed)) };
+        let pinned = crate::prof!("rb.lots", self.build_lots_from_parcels(&locked, &parks, !lenient, &hold));
         // Lots on ground too steep to level are left as rough land.
         crate::prof!("rb.grade", self.grade_lots());
         // [waterfront] frontage on the water, and the beaches
@@ -209,7 +235,10 @@ impl World {
                         && !self.vehicles.market.keep_through_works.contains(&bid)
                         && outlines_differ(&old.polygon, &self.lots[new_lot].polygon, EXPROPRIATE_AREA_TOL, EXPROPRIATE_DIST_TOL) =>
                 {
-                    demolish.push((bid, old.center, true));
+                    // [r25-keep] Only road works are road works: a park or
+                    // a lot the zoning alone re-cut is the player's own
+                    // clearing.
+                    demolish.push((bid, old.center, roads_changed));
                 }
                 Some(new_lot) => {
                     carried.insert(old_id, new_lot);
@@ -218,7 +247,10 @@ impl World {
                         b.lot = new_lot;
                     }
                 }
-                None => demolish.push((bid, old.center, false)),
+                // [r25-keep] Its ground went to the works (a road over it,
+                // or no way left to front): bought out, and said so. Only
+                // ground the player unzoned is his own bulldozing.
+                None => demolish.push((bid, old.center, !civic && hold.taken.contains(&bid))),
             }
         }
         // [land] Extras follow their building; bought plots still waiting
@@ -289,6 +321,121 @@ impl World {
         self.events.push(SimEvent::PlanChanged);
         // [park-paths] Paths whose park went with these works are cut back.
         crate::prof!("rb.paths", self.settle_path_links());
+    }
+
+    /// [r25-keep] (PT30-13) The lots that keep their place through this
+    /// rebuild because a building stands on them: every grown building's
+    /// lot (the city's own are `locked` already), unless the works really
+    /// take its ground. Called with the new roads laid and the old lots
+    /// and parcels still in place.
+    ///
+    /// A lot is lost to the works only when a street's or a track's
+    /// corridor now runs over it by more than a lane's strip (a strip
+    /// within `KEEP_TRIM_DIST` and `KEEP_TRIM_AREA` is cut off and the lot
+    /// shrinks: `trimmed`), or when it fronted a way and no longer fronts
+    /// any. A building over several plots keeps all of them or none.
+    /// Ground the player unzoned is not held (erasing a zone clears it, as
+    /// before), nor the lot of a building cutting its own alley. A zoned
+    /// park is held like any building.
+    ///
+    /// Before this, a lot whose parcels the recut touched was cut and
+    /// joined again from scratch and its building pulled down whenever the
+    /// new outline differed: a side street off Zenith Avenue in Harvey's
+    /// island city took nine buildings up to 100 m off, on both sides.
+    pub(in crate::world) fn lots_to_hold(&self, roads_changed: bool) -> HeldLots {
+        let mut out = HeldLots::default();
+        // The plan's zoning on the parcels as they are: which lots the
+        // player has unzoned.
+        let zoning = parcel_zoning(&self.parcels, &self.master);
+        let mut zoned: HashMap<LotId, bool> = HashMap::new();
+        for (i, p) in self.parcels.parcels.iter().enumerate() {
+            if let Some(l) = p.lot {
+                *zoned.entry(l).or_default() |= zoning[i].is_some();
+            }
+        }
+        // Where the roads changed (None: everywhere, or not known).
+        let changes: Option<Vec<crate::zoning::Change>> = if roads_changed {
+            let (water, clip, shore) = self.cut_inputs();
+            let basis = crate::zoning::CutBasis::of(&self.roads, &water, clip, shore);
+            let bits = |c: Option<(Vec2, Vec2)>| c.map(|(lo, hi)| [lo.x, lo.y, hi.x, hi.y].map(f32::to_bits));
+            if self.parcel_cut.raw.is_empty() || bits(self.parcel_cut.basis.clip) != bits(clip) { None } else { self.parcel_cut.basis.changes_to(&basis) }
+        } else {
+            Some(Vec::new())
+        };
+        out.pin_all = changes.is_none();
+        // Within `reach` of a changed road piece (the works themselves at
+        // 80 m; the parcel cut, which recuts whole chunks of a block, at
+        // 400 m).
+        let near = |l: &Lot, reach: f32| match &changes {
+            None => true,
+            Some(c) => {
+                let r = l.polygon.iter().map(|p| p.distance(l.center)).fold(0.0, f32::max);
+                c.iter().any(|c| c.at.distance(l.center) < r + c.hw + reach)
+            }
+        };
+        // A footpath laid by these works that runs through the lot (more
+        // than a metre and a half inside it): paths cut no corridor, so
+        // `corridor_over` does not see them.
+        let path_through = |l: &Lot| {
+            let (lo, hi) = crate::geom::bounds(&l.polygon);
+            self.roads.segments_in_box(lo - Vec2::splat(4.0), hi + Vec2::splat(4.0)).into_iter().any(|sid| {
+                let s = self.roads.segment(sid);
+                if !s.alive || s.tunnel || s.kind != RoadKind::Path || self.roads.spans_lots(sid) {
+                    return false;
+                }
+                let (a, b) = self.roads.segment_points(sid);
+                let new = changes.as_ref().is_none_or(|c| c.iter().any(|c| c.along && crate::geom::distance_to_polyline(c.at, &[a, b]) < 0.5));
+                if !new {
+                    return false;
+                }
+                let n = a.distance(b).ceil().max(1.0) as usize;
+                (0..=n).map(|k| a.lerp(b, k as f32 / n as f32)).any(|p| point_in_polygon(p, &l.polygon) && crate::geom::distance_to_outline(p, &l.polygon) > 1.5)
+            })
+        };
+        let mut lots_of: BTreeMap<BuildingId, Vec<LotId>> = BTreeMap::new();
+        for (id, l) in self.lots.iter() {
+            let Some(bid) = l.building else { continue };
+            if !self.buildings.contains_key(bid) || self.is_city_building(bid) || l.polygon.len() < 3 {
+                continue;
+            }
+            if self.vehicles.market.keep_through_works.contains(&bid) || zoned.get(&id) != Some(&true) {
+                continue;
+            }
+            lots_of.entry(bid).or_default().push(id);
+        }
+        for (bid, ids) in lots_of {
+            let mut trimmed: Vec<(LotId, Vec<Vec2>)> = Vec::new();
+            let mut pins: Vec<LotId> = Vec::new();
+            let mut lost = false;
+            for &id in &ids {
+                let l = &self.lots[id];
+                if !near(l, 400.0) {
+                    continue;
+                }
+                pins.push(id);
+                if !near(l, 80.0) {
+                    continue;
+                }
+                if path_through(l) {
+                    lost = true;
+                } else if crate::zoning::corridor_over(&l.polygon, &self.roads) {
+                    match crate::zoning::trim_corridors(&l.polygon, &self.roads) {
+                        Some(rest) if !outlines_differ(&l.polygon, &rest, KEEP_TRIM_AREA, KEEP_TRIM_DIST) && !crate::zoning::corridor_over(&rest, &self.roads) && (l.landlocked || crate::zoning::fronts_a_way(&rest, &self.roads)) => trimmed.push((id, rest)),
+                        _ => lost = true,
+                    }
+                } else if !l.landlocked && !crate::zoning::fronts_a_way(&l.polygon, &self.roads) {
+                    lost = true;
+                }
+            }
+            if lost {
+                out.taken.insert(bid);
+                continue;
+            }
+            out.lots.extend(ids.iter().copied());
+            out.near.extend(pins);
+            out.trimmed.extend(trimmed);
+        }
+        out
     }
 
     /// [fix/roads-tools] The road network `plan` lays (and its raised ways:

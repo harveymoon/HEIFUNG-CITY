@@ -652,6 +652,8 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
         // [economy] why the business is here and how it is doing
         "story": super::economy::story(w, id),
     });
+    // [r25-keep] (PT30-13) Standing on ground since zoned for another use.
+    v["non_conforming"] = json!(w.rezoned_of(id).map(|r| json!({ "zoned": r.to.label(), "since_day": r.day, "note": w.rezoned_note(id) })));
     // [free-placement] The building's own use (power, wages, venues); `land_use` is Civic for a city building.
     v["use"] = json!(b.land_use.label());
     // [bike-parking] its racks, loops and bike park places

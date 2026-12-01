@@ -290,6 +290,11 @@ fn project(ui: &mut egui::Ui, p: &mut UiCtx) {
 /// [fix/roads-tools] Implement project `id` (the toolbar's button and the
 /// plan bar's), saying what happened in the status line.
 pub(super) fn implement_active(sim: &mut crate::sim::Sim, tools: &mut crate::tools::ToolState, selection: &mut crate::tools::Selection, id: u64, name: &str) {
+    // [r25-keep] (PT30-13) Buildings would come down: asked first.
+    if let Some(ask) = crate::tools::demolition_guard(&sim.world, tools, id, false) {
+        tools.status = ask;
+        return;
+    }
     let roads = sim.world.preview().planned_roads.len();
     let warnings = crate::road_select::keeping_road(&mut sim.world, selection, |w| w.implement_project(id)).unwrap_or_default();
     tools.points.clear();

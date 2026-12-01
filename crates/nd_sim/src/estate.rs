@@ -14,7 +14,7 @@ use crate::citizens::{CitizenId, HouseholdId};
 use crate::market::BusinessKind;
 use crate::traffic::CarId;
 use crate::vehicle::VehicleModel;
-use crate::zoning::{polygon_area, Lot, LotId};
+use crate::zoning::{polygon_area, LandUse, Lot, LotId};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 use slotmap::{new_key_type, SlotMap};
@@ -730,6 +730,24 @@ pub struct EstateMarket {
     /// rebuilding (a works hall, a yard, a terrace, a garden), by plot.
     #[serde(default)]
     pub backlots: BTreeMap<LotId, BackLot>,
+    /// [r25-keep] (PT30-13) Lots whose building stands on ground since
+    /// zoned for another use: the lot keeps its outline and its building's
+    /// use while the building stands, and takes the new zone when it is
+    /// gone (`World::settle_rezoned_lots`). Made again by every rebuild.
+    #[serde(default)]
+    pub rezoned: BTreeMap<LotId, Rezoned>,
+}
+
+/// [r25-keep] (PT30-13) A standing building on ground the plan has since
+/// zoned for another use: non-conforming. It stays, on its lot as it is,
+/// until it goes by itself (sold to a developer, abandoned, burned down,
+/// bought out); the lot then takes the new zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rezoned {
+    /// What the ground is zoned for now.
+    pub to: LandUse,
+    /// The game day the zoning changed under it (as shown: the first is 1).
+    pub day: u64,
 }
 
 /// [r23-backlots] What a neighbour does with the landlocked plot it bought.

@@ -90,6 +90,19 @@ pub(super) fn project(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         "implement" => {
             let id = need(target)?;
             let name = w.projects().into_iter().find(|i| i.id == id).map_or_else(|| format!("Project {id}"), |i| i.name);
+            // [r25-keep] (PT30-13) `ask: true`: as the game's Implement
+            // button, which asks first when buildings would come down (the
+            // plan bar then shows Demolish and build); asking again for
+            // the same plan is the yes.
+            if opt_bool(cmd, "ask")?.unwrap_or(false) {
+                if let Some(line) = crate::tools::demolition_guard(w, ctx.tools, id, true) {
+                    ctx.tools.status = line.clone();
+                    let mut v = project_state(ctx);
+                    v["did"] = json!(false);
+                    v["confirm_needed"] = json!(line);
+                    return Ok(v);
+                }
+            }
             let roads = if w.project.as_ref().is_some_and(|p| p.id == id) { w.preview().planned_roads.len() } else { 0 };
             let warnings = w.implement_project(id).ok_or_else(|| format!("no project {id}"))?;
             ctx.tools.points.clear();
@@ -209,6 +222,24 @@ pub(super) fn plan(ctx: &Ctx) -> Value {
         }))
         .collect::<Vec<_>>());
     v["pillar_gaps"] = json!(check.pillar_gaps.iter().map(junction::gap_json).collect::<Vec<_>>());
+    // [r25-keep] (PT30-13) What implementing would pull down, as the plan
+    // bar lists it before the player confirms, and what a rezoning leaves
+    // standing (non-conforming).
+    let impact = w.plan_impact(&check);
+    let rows = |rows: &[nd_sim::ImpactRow]| {
+        let (homes, jobs, people, value) = nd_sim::PlanImpact::totals(rows);
+        json!({
+            "count": rows.len(), "homes": homes, "jobs": jobs, "people_displaced": people, "buy_out": value.round(),
+            "buildings": rows.iter().map(|r| json!({
+                "id": key_str(r.building), "name": r.name, "at": [r.at.x, r.at.y], "land_use": r.land_use.label(),
+                "homes": r.homes, "jobs": r.jobs, "people_displaced": r.residents, "workers": r.workers, "buy_out": r.value.round(), "why": r.why,
+            })).collect::<Vec<_>>(),
+        })
+    };
+    v["demolitions"] = rows(&impact.lost);
+    v["demolitions"]["summary"] = json!(impact.lost_line());
+    v["rezoned_staying"] = rows(&impact.staying);
+    v["rezoned_staying"]["summary"] = json!(impact.staying_line());
     v
 }
 

@@ -372,6 +372,17 @@ impl World {
             self.pack_business(bid, &format!("{dev_name}'s rebuild"));
         }
         self.settle_sale_to(bid, Some(dev));
+        // [r25-keep] (PT30-13) On ground since zoned for another use the
+        // developer does not rebuild the old use: the building comes down,
+        // the lot takes its new zone (`settle_rezoned_lots`) and what that
+        // zone wants is built there. This is how a rezoning arrives.
+        if self.estate.rezoned.contains_key(&lot) {
+            self.demolish_with(bid, None, Some(&memory));
+            self.tag_demolition(bid, crate::buildings::DemolitionReason::Redevelopment);
+            self.estate.stats.buyouts_total += 1;
+            self.estate.stats.buyouts_today += 1;
+            return true;
+        }
         self.redevelop_with(bid, tier, floors, value, memory, false);
         self.tag_demolition(bid, crate::buildings::DemolitionReason::Redevelopment);
         if had_business {

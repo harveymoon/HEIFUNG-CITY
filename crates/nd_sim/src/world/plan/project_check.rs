@@ -194,6 +194,24 @@ impl World {
                 }
             }
         }
+        // [r25-keep] (PT30-13) What the zoning alone does: a repaint pulls
+        // nothing down (the buildings stay, non-conforming); an erased
+        // zone clears what stood on it. With roads in the project the
+        // trial above has already found everything that goes.
+        if !project.is_empty() {
+            let (unzoned, rezoned) = self.zoning_effects(&project.apply_to(&self.master));
+            for b in unzoned {
+                if roads_change {
+                    if out.lost.contains(&b) {
+                        out.unzoned.push(b);
+                    }
+                } else {
+                    out.lost.push(b);
+                    out.unzoned.push(b);
+                }
+            }
+            out.rezoned = rezoned.into_iter().filter(|(b, _)| !out.lost.contains(b)).collect();
+        }
         out.blocks.sort_by_key(|k| k.building);
         out.blockers = out.blocks.iter().map(|k| k.building).collect();
         // An end left in the air is the plainer problem: say it first.

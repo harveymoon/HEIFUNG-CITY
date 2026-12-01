@@ -36,7 +36,14 @@ pub struct ProjectCheck {
     /// [fix/roads-tools] Every other building implementing would pull down
     /// or buy out, as the trial rebuild found (the plan outlines them in
     /// red with the ones under its roads).
+    /// [r25-keep] And, for a project that only zones, the buildings whose
+    /// zoning it erases (`unzoned`): everything implementing demolishes.
     pub lost: Vec<BuildingId>,
+    /// [r25-keep] Those of `lost` that go because their zoning is erased.
+    pub unzoned: Vec<BuildingId>,
+    /// [r25-keep] Buildings on ground the project zones for another use,
+    /// with that use: they stay, non-conforming (`World::plan_impact`).
+    pub rezoned: Vec<(BuildingId, LandUse)>,
 }
 
 /// [tools] One of the city's own structures a project would take: which,
@@ -80,6 +87,11 @@ mod parcels;
 pub(in crate::world) use parcels::refresh_lot_roads;
 mod project_check;
 mod rebuild;
+pub use rebuild::{KEEP_TRIM_AREA, KEEP_TRIM_DIST};
+mod keep;
+pub use keep::{money, ImpactRow, PlanImpact};
+#[cfg(test)]
+mod keep_tests;
 mod removal;
 
 /// One pending project as the UI and the remote API list it.

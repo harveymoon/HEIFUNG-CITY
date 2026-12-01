@@ -108,6 +108,14 @@ fn show_inner(ctx: &egui::Context, p: &mut UiCtx, top: f32, confirm: &mut bool) 
     let (id, name, what) = (pr.id, pr.name.clone(), summary(pr));
     let at = centre(pr, w);
     let refusal = p.tools.plan_check.as_ref().and_then(|c| c.refusal.clone());
+    // [r25-keep] (PT30-13) What it would pull down, and what a rezoning
+    // leaves standing, before it is built.
+    let key = (id, w.plan_version);
+    let impact = p.tools.plan_impact.as_ref().filter(|(i, v, _)| (*i, *v) == key).map(|(_, _, i)| i.clone());
+    let asking = p.tools.demolish_ask == Some(key) && impact.as_ref().is_some_and(|i| !i.lost.is_empty());
+    let mut list_open = p.tools.impact_list;
+    let mut go_ahead = false;
+    let mut cancel_ask = false;
     let mut implement = false;
     let mut discard = false;
     egui::Area::new(egui::Id::new("plan_bar")).anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, top + 6.0)).show(ctx, |ui| {
@@ -143,8 +151,53 @@ fn show_inner(ctx: &egui::Context, p: &mut UiCtx, top: f32, confirm: &mut bool) 
             if let Some(why) = refusal {
                 ui.label(egui::RichText::new(format!("Will be refused: {}", why.trim_start_matches("Not implemented: "))).small().color(WARN));
             }
+            if let Some(impact) = &impact {
+                if let Some(line) = impact.lost_line() {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(format!("{line} (outlined red on the map)")).strong().color(WARN));
+                        if ui.small_button(if list_open { "hide list" } else { "list" }).clicked() {
+                            list_open = !list_open;
+                        }
+                    });
+                    if asking {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Demolish them?").color(WARN));
+                            let yes = egui::Button::new(egui::RichText::new("Demolish and build").strong().color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(150, 50, 40));
+                            if ui.add(yes).on_hover_text("Pull these buildings down and build the project (Ctrl+Enter)").clicked() {
+                                go_ahead = true;
+                            }
+                            if ui.button("Cancel").on_hover_text("Leave the project pending: change it, or discard it").clicked() {
+                                cancel_ask = true;
+                            }
+                        });
+                    }
+                    if list_open {
+                        egui::ScrollArea::vertical().max_height(180.0).id_salt("plan_impact_list").show(ui, |ui| {
+                            for r in &impact.lost {
+                                ui.horizontal(|ui| {
+                                    if ui.small_button("show").clicked() {
+                                        p.fly_to = Some(bevy::math::Vec2::new(r.at.x, r.at.y));
+                                    }
+                                    ui.label(egui::RichText::new(format!("{}  \u{00b7}  {} homes, {} jobs, {} people displaced  \u{00b7}  buy-out {}  \u{00b7}  {}", r.name, r.homes, r.jobs, r.residents, nd_sim::world::money(r.value), r.why)).small().color(IVORY));
+                                });
+                            }
+                        });
+                    }
+                }
+                if let Some(line) = impact.staying_line() {
+                    ui.label(egui::RichText::new(line).small().color(IVORY));
+                }
+            }
         });
     });
+    p.tools.impact_list = list_open;
+    if cancel_ask {
+        p.tools.demolish_ask = None;
+    }
+    if go_ahead {
+        p.tools.demolish_ok = Some(key);
+        implement = true;
+    }
     if implement {
         super::toolbar::implement_active(p.sim, p.tools, p.selection, id, &name);
         *confirm = false;
