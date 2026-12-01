@@ -497,7 +497,10 @@ impl World {
         self.vehicles.market.keep_through_works.insert(owner);
         crate::prof!("alley.trial", self.add_road_unchecked(&pts, 1, 1, true));
         let gap = self.pillar_gaps.iter().any(|g| Self::gap_touches(g, &[&pts[..]]) && !before.pillar_gaps.iter().any(|o| o.a.distance(g.a) < 3.0 && o.b.distance(g.b) < 3.0));
-        let lost = gap || before.buildings.iter().filter(|(id, b)| Some(*id) != next_door && b.demolition.is_none() && b.construction.is_none()).any(|(id, _)| self.buildings.get(id).is_none_or(|x| x.demolition.is_some() || x.construction.is_some()));
+        // [r25-keep] (PT30-13) Neighbours' lots are held through road works
+        // now: an alley that would cut a strip off one is not cut either.
+        let strip = self.lots.iter().any(|(id, l)| l.building.is_some_and(|b| Some(b) != next_door && !self.vehicles.market.keep_through_works.contains(&b)) && before.lots.get(id).is_some_and(|o| o.polygon != l.polygon));
+        let lost = gap || strip || before.buildings.iter().filter(|(id, b)| Some(*id) != next_door && b.demolition.is_none() && b.construction.is_none()).any(|(id, _)| self.buildings.get(id).is_none_or(|x| x.demolition.is_some() || x.construction.is_some()));
         // And the plot, re-cut along the alley, must still hold a car park
         // (else the alley would lead to nothing).
         let takes_others = lost || self.recut_car_park_lot(to).is_none_or(|l| crate::parking_layout::surface_capacity(&self.lots[l]) < 4);

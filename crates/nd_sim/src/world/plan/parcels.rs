@@ -186,7 +186,7 @@ impl World {
     }
 
     /// The square parcels are cut in, the water and the shore reach.
-    fn cut_inputs(&self) -> (crate::zoning::WaterMask, Option<(Vec2, Vec2)>, Option<f32>) {
+    pub(super) fn cut_inputs(&self) -> (crate::zoning::WaterMask, Option<(Vec2, Vec2)>, Option<f32>) {
         let water = self.water_mask();
         // [island-lots] The square grows to take in streets drawn past the
         // configured one (an island off the coast): parcels used to be cut
@@ -362,10 +362,30 @@ impl World {
     /// are lots with a park: their parcels stay park only where the plan
     /// leaves them unzoned (a park rezoned for building is left for
     /// development to clear).
-    pub(super) fn build_lots_from_parcels(&mut self, locked: &[LotId], parks: &[Vec<Vec2>], keep_lots: bool) -> Vec<LotId> {
+    ///
+    /// [r25-keep] (PT30-13) `hold` are the lots under every other standing
+    /// building (`lots_to_hold`): each stays under its id with its outline
+    /// (less a strip a widened street took) and its building, whatever the
+    /// recut did round it and whatever the plan zones it now. One the plan
+    /// zones for another use keeps its building's use while it stands and
+    /// is noted in `estate.rezoned`.
+    pub(super) fn build_lots_from_parcels(&mut self, locked: &[LotId], parks: &[Vec<Vec2>], keep_lots: bool, hold: &super::rebuild::HeldLots) -> Vec<LotId> {
         let old_parcels = std::mem::take(&mut self.parcels);
         let pins: Vec<Vec<Vec2>> = locked.iter().filter_map(|id| self.lots.get(*id)).map(|l| l.polygon.clone()).collect();
-        let parcels = self.cut_parcels(&pins);
+        // [r25-keep] What a widened street left of a held lot is its lot.
+        for (id, rest) in &hold.trimmed {
+            if let Some(l) = self.lots.get_mut(*id) {
+                l.center = inner_center(rest);
+                l.polygon = rest.clone();
+            }
+        }
+        let mut cut_round = pins.clone();
+        if hold.pin_all {
+            cut_round.extend(hold.lots.iter().filter_map(|id| self.lots.get(*id)).map(|l| l.polygon.clone()));
+        } else {
+            cut_round.extend(hold.near.iter().filter_map(|id| self.lots.get(*id)).map(|l| l.polygon.clone()));
+        }
+        let parcels = self.cut_parcels(&cut_round);
         self.parcels = ParcelMap::new(parcels, old_parcels.version + 1);
         if self.parcel_cut.recut_some {
             self.rebase_painted_parcels();
@@ -383,6 +403,18 @@ impl World {
                 *z = None;
             } else if z.is_none() && parks.iter().any(|poly| point_in_polygon(c, poly)) {
                 *z = Some((LandUse::Park, GestureId(u64::MAX)));
+            }
+        }
+        // [r25-keep] The held lot each parcel lies in.
+        let mut held_to: Vec<Option<LotId>> = vec![None; zoning.len()];
+        if !hold.lots.is_empty() {
+            let grid = LotGrid::new(&self.lots);
+            for (i, h) in held_to.iter_mut().enumerate() {
+                if pinned_to[i].is_some() {
+                    continue;
+                }
+                let c = self.parcels.parcels[i].center;
+                *h = grid.near(c, 0.0).into_iter().filter(|id| hold.lots.contains(id) && self.lots[*id].contains(c)).min();
             }
         }
         // Zones newest first, as they always were listed.
@@ -421,7 +453,7 @@ impl World {
                 .filter_map(|i| {
                     let (lu, _) = zoning[i]?;
                     let p = &self.parcels.parcels[i];
-                    (lu != LandUse::Park && lu.takes_backland() && !p.path_frontage && !p.rough && pinned_to[i].is_none() && !in_old_lot(i)).then_some((i, lu))
+                    (lu != LandUse::Park && lu.takes_backland() && !p.path_frontage && !p.rough && pinned_to[i].is_none() && held_to[i].is_none() && !in_old_lot(i)).then_some((i, lu))
                 })
                 .collect();
             let refold = |l: &Lot| {
@@ -448,14 +480,65 @@ impl World {
                 if refold(l) {
                     continue;
                 }
-                if m.iter().all(|&i| pinned_to[i].is_none() && zoning[i].is_some_and(|(lu, _)| lu == l.land_use)) {
+                if m.iter().all(|&i| pinned_to[i].is_none() && held_to[i].is_none_or(|h| h == lid) && zoning[i].is_some_and(|(lu, _)| lu == l.land_use)) {
                     keep.push(lid);
                 }
             }
         }
-        // Everything else goes; the kept lots and the locked ones stay.
-        self.lots.retain(|id, _| keep.binary_search(&id).is_ok() || locked.contains(&id));
+        // Everything else goes; the kept lots, the held and the locked
+        // ones stay.
+        self.lots.retain(|id, _| keep.binary_search(&id).is_ok() || locked.contains(&id) || hold.lots.contains(&id));
         let mut done = vec![false; zoning.len()];
+        // [r25-keep] The held lots the recut or the zoning touched: as
+        // they are, on the new roads; the parcels in them are theirs.
+        let mut rezoned: BTreeMap<LotId, LandUse> = BTreeMap::new();
+        {
+            let mut inside: HashMap<LotId, Vec<usize>> = HashMap::new();
+            for (i, h) in held_to.iter().enumerate() {
+                if let Some(l) = h {
+                    inside.entry(*l).or_default().push(i);
+                }
+            }
+            for &lid in hold.lots.iter().filter(|id| keep.binary_search(id).is_err()) {
+                let Some(l) = self.lots.get(lid) else { continue };
+                let m = inside.remove(&lid).unwrap_or_default();
+                let planned = m.iter().find_map(|&i| zoning[i]);
+                let (mut lu, was) = (l.land_use, l.landlocked);
+                // A park is open ground: it takes the new zone at once and
+                // stands until building begins on it (as it always did).
+                if lu == LandUse::Park {
+                    lu = planned.map_or(lu, |(p, _)| p);
+                }
+                let zid = match planned.filter(|(p, _)| *p == lu).and_then(|(_, gid)| zone_of.get(&gid)) {
+                    Some(z) => *z,
+                    None => self.zones.insert(Zone { polygon: l.polygon.clone(), land_use: lu }),
+                };
+                if let Some((to, _)) = planned.filter(|(p, _)| *p != lu) {
+                    rezoned.insert(lid, to);
+                }
+                let roads = &self.roads;
+                let lot = &mut self.lots[lid];
+                lot.zone = zid;
+                lot.land_use = lu;
+                refresh_lot_roads(lot, roads, false);
+                // A building stands on it: no worse than it was judged.
+                lot.landlocked = was;
+                for &k in &m {
+                    let p = &mut self.parcels.parcels[k];
+                    p.lot = Some(lid);
+                    p.land_use = Some(lu);
+                    done[k] = true;
+                }
+            }
+        }
+        // The note of when each was rezoned stays while it still is.
+        // The day as the game shows it (day 1 is the first).
+        let day = self.clock.day() + 1;
+        let before = std::mem::take(&mut self.estate.rezoned);
+        for (lid, to) in rezoned {
+            let since = before.get(&lid).filter(|r| r.to == to).map_or(day, |r| r.day);
+            self.estate.rezoned.insert(lid, crate::estate::Rezoned { to, day: since });
+        }
         for &lid in &keep {
             let m = members_of[&lid].clone();
             let first = *m.iter().min().expect("not empty");
@@ -483,7 +566,7 @@ impl World {
         let shore_back: Vec<usize> = (0..zoning.len())
             .filter(|&i| {
                 let p = &self.parcels.parcels[i];
-                zoning[i].is_none() && pinned_to[i].is_none() && !p.path_frontage && !p.rough && p.water_frontage >= crate::zoning::LotShore::MIN_FRONTAGE
+                zoning[i].is_none() && pinned_to[i].is_none() && held_to[i].is_none() && !p.path_frontage && !p.rough && p.water_frontage >= crate::zoning::LotShore::MIN_FRONTAGE
             })
             .collect();
         let mut shore_taken = vec![false; shore_back.len()];

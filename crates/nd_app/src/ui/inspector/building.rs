@@ -165,6 +165,10 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
         // shops here, but those already living or working here stay.
         ui.label(egui::RichText::new("DILAPIDATED").strong().color(WARN)).on_hover_text("Worn past use (condition under 30%): nobody new moves in, opens up or shops here; people already living or working here stay until it is refitted or rebuilt.");
     }
+    // [r25-keep] (PT30-13) Standing on ground since zoned for another use.
+    if let Some(note) = w.rezoned_note(id).filter(|_| b.demolition.is_none()) {
+        ui.label(egui::RichText::new(capitalise(&note)).color(WARN)).on_hover_text("The zoning changed under this building. It stays as it is; when it is sold to a developer, abandoned, burned down or bulldozed, the lot takes the new zone and what that zone wants is built.");
+    }
     // [pt-growth] A demolition: why, how far, and when the lot is clear.
     if let Some(d) = &b.demolition {
         let ready = w.clock.after_work_hours(d.work_hours_left());

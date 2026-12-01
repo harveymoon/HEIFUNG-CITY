@@ -1435,9 +1435,20 @@ Citizens are rendered from their simulated positions every frame.
   hoarding, a high-reach excavator with a crusher at the cut (a small machine on the roof
   and a tower crane above 26 m), rubble heaps that grow and are carted away, a dump truck
   at the gate and the crew; the last fifth is bare earth and the last heaps.
-- **Eminent domain**: when a parcel changes shape under a building on a rebuild (area off by
-  more than 12% or an outline point moved more than 3 m) the building is pulled down and
-  residents remember why (`SimEvent::Expropriated`). Specials own their ground: zoned lots
+- **Eminent domain** [r25-keep, PT30-13]: a rebuild holds the lot under every standing
+  building as it is (`World::lots_to_hold`, `plan/rebuild.rs`): the parcel cut goes round it and
+  it is never joined or cut again. The building is bought out and pulled down
+  (`SimEvent::Expropriated`, reason road works) only when a street's or track's corridor runs
+  more than a lane's strip into the lot (`KEEP_TRIM_DIST` 4 m, `KEEP_TRIM_AREA` a quarter; a
+  narrower strip is cut off and the lot shrinks), a column or low deck takes it, or no way is
+  left to front. (Before: any lot whose re-cut outline differed by 12% or 3 m lost its building,
+  and a new junction re-cut and re-joined lots up to 240 m away.) Rezoning pulls nothing down:
+  the building stays non-conforming (`estate.rezoned`, `World::rezoned_note`), its lot keeps its
+  outline and use, and takes the new zone when the building goes (`settle_rezoned_lots` at
+  midnight; a developer's buy-out of a non-conforming building clears the lot, it does not
+  rebuild the old use). Erasing a zone still clears it. `World::plan_impact` lists what a
+  project would pull down and what stays (`plan/keep.rs`): the plan bar, the red outlines and
+  the remote `plan` all show it, and Implement asks first. Specials own their ground: zoned lots
   under a facility footprint go, placement over a built lot is refused, and development never
   builds under a footprint.
 - **Redevelopment and density**: a Low-tier building on High-value land for three days is

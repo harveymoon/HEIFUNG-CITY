@@ -165,6 +165,8 @@ impl World {
         crate::prof!("daily_subway", self.daily_subway());
         // [cable] Stations, rope and cabins, before the books close.
         crate::prof!("daily_cable", self.daily_cable());
+        // [r25-keep] Rezoned lots whose old building has gone take the new zone.
+        self.settle_rezoned_lots();
         // [r4-timetable] Extra runs paid for, then the timelines roll.
         crate::prof!("daily_timetables", self.daily_timetables());
         // [events] Roads wear and the crews resurface, before the books close.

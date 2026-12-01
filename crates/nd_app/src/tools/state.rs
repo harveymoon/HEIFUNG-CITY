@@ -227,6 +227,17 @@ pub struct ToolState {
     /// [tools] What implementing the active project would refuse on,
     /// refreshed with the plan view (None: nothing).
     pub plan_check: Option<nd_sim::ProjectCheck>,
+    /// [r25-keep] (PT30-13) What implementing the active project would do
+    /// to the buildings that stand (those that come down, those a rezoning
+    /// leaves non-conforming), for the project and plan version it was
+    /// worked out for.
+    pub plan_impact: Option<(u64, u64, nd_sim::PlanImpact)>,
+    /// [r25-keep] The (project, plan version) whose demolitions the player
+    /// was asked to confirm, and the one he confirmed.
+    pub demolish_ask: Option<(u64, u64)>,
+    pub demolish_ok: Option<(u64, u64)>,
+    /// [r25-keep] The plan bar's list of buildings is open.
+    pub impact_list: bool,
     /// [dams] (H1) Buildings tool, second step of a hydro plant: drawing
     /// its dam wall bank to bank.
     pub dam: Option<DamStep>,
@@ -275,6 +286,31 @@ impl JointDrag {
     pub fn roads(&self) -> usize {
         self.base.len()
     }
+}
+
+/// [r25-keep] (PT30-13) Before project `id` is implemented: would it pull
+/// buildings down that the player has not confirmed yet? Then the count in
+/// words (and the plan bar asks); None when nothing would, or he has said
+/// yes for this very plan. `again_confirms`: asking a second time for the
+/// same plan is the yes (Ctrl+Enter twice).
+pub fn demolition_guard(w: &nd_sim::World, tools: &mut ToolState, id: u64, again_confirms: bool) -> Option<String> {
+    let key = (id, w.plan_version);
+    let active = w.project.as_ref().is_some_and(|p| p.id == id);
+    let impact = if active {
+        if !tools.plan_impact.as_ref().is_some_and(|(i, v, _)| (*i, *v) == key) {
+            tools.plan_impact = Some((id, w.plan_version, w.active_plan_impact()));
+        }
+        tools.plan_impact.as_ref().map(|(_, _, i)| i.clone())?
+    } else {
+        let p = w.parked_projects.iter().find(|p| p.id == id)?;
+        w.plan_impact(&w.project_check(p))
+    };
+    let line = impact.lost_line()?;
+    if tools.demolish_ok == Some(key) || (again_confirms && tools.demolish_ask == Some(key)) {
+        return None;
+    }
+    tools.demolish_ask = Some(key);
+    Some(format!("{line}. Nothing is built yet: press Demolish and build in the plan bar (or Ctrl+Enter again) to go ahead, or change the plan."))
 }
 
 /// [tools] What the player is told when implementing a project is refused:
@@ -913,6 +949,10 @@ impl Default for ToolState {
             circle: false,
             hard_corners: false,
             plan_check: None,
+            plan_impact: None,
+            demolish_ask: None,
+            demolish_ok: None,
+            impact_list: true,
             dam: None,
             dam_note: None,
         }
