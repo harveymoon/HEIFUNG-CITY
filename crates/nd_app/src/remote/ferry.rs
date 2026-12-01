@@ -25,7 +25,7 @@ pub fn routes_json(w: &World, b: BuildingId) -> Value {
             let l = &net.lines[i.line];
             let end = match i.end {
                 LineEnd::Terminal(t) => json!({ "kind": "terminal", "building": key_str(t) }),
-                LineEnd::Town(k) => json!({ "kind": "town_off_map", "index": k, "edge": w.ferry_towns(l.from).get(k as usize).map(|t| t.edge.label()) }),
+                LineEnd::Town(k) => json!({ "kind": "town_off_map", "index": k, "edge": w.ferry_towns(l.from).get(k as usize).map(|t| w.landscape.edge_label(t.edge)) }),
                 LineEnd::Elsewhere => json!({ "kind": "open_sea" }),
             };
             json!({

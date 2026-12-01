@@ -64,10 +64,12 @@ pub fn site_info(cmd: &Value) -> Result<Value, String> {
     let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let site = site_file::Site::from_bytes(&bytes).map_err(|e| format!("not a usable site file: {e:#}"))?;
     let fp = site_file::parse_header(&bytes).map(|h| h.0.fingerprint).unwrap_or_default();
-    let s = info::summary(&site, &fp)?;
+    // [r25-site2] The water the game itself derives, once.
+    let water = nd_sim::landscape::site::SiteWater::of(&site);
+    let s = info::summary_with(&site, &water, &fp)?;
     let offset = site_start_from(cmd)?.offset;
-    let c = info::start_checks(&site, offset);
-    let best = info::best_start(&site, offset);
+    let c = info::start_checks_with(&site, &water, offset);
+    let best = info::best_start_with(&site, &water, offset);
     Ok(json!({
         "label": s.label, "size_m": s.size_m, "far_radius_m": s.far_radius_m, "generator": s.generator, "fingerprint": s.fingerprint, "file_bytes": bytes.len(),
         "koppen": s.koppen, "koppen_name": s.koppen_name, "game_climate": s.game_climate.label(),
@@ -280,7 +282,7 @@ pub fn summary(w: &World) -> Value {
         .values()
         .map(|p| json!({ "kind": p.kind.label(), "center": v2(p.center), "berth": v2(p.berth), "water": p.water.label(), "road_connected": p.road_connected, "reaches_elsewhere": p.reaches_elsewhere, "works": p.works(), "building": p.building.map(super::view::key_str),
             "ferries_sail": p.sails(), "stub_ends": p.building.map(|b| w.stub_ends_of(b).into_iter().map(v2).collect::<Vec<_>>()).unwrap_or_default(),
-            "remote_towns": p.remote.iter().map(|t| json!({ "name": t.name, "edge": t.edge.label(), "km": round(t.km) })).collect::<Vec<_>>(), "sailings": p.sailings,
+            "remote_towns": p.remote.iter().map(|t| json!({ "name": t.name, "edge": w.landscape.edge_label(t.edge), "km": round(t.km) })).collect::<Vec<_>>(), "sailings": p.sailings,
             "waiting_to_board": p.building.and_then(|b| w.ports.boarding.get(&b)).copied().unwrap_or(0) }))
         .collect();
     let s = &w.ports.stats;

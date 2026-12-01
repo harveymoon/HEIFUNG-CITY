@@ -52,6 +52,9 @@ use crate::sim::Sim;
 pub const DIR: &str = "saves";
 pub const LATEST: &str = "saves/city.ron";
 pub const AUTOSAVE: &str = "saves/autosave.ron";
+/// [r25-site2] The folder in `saves/` that holds, once per place, the site
+/// files the autosaves and history snapshots leave out.
+pub const SITE_STORE: &str = nd_sim::landscape::site::SITE_STORE;
 /// Dated slots kept before the oldest is deleted on the next save.
 const SLOTS_KEPT: usize = 8;
 /// [r23-saves] Rescue saves kept (the oldest goes when a new one is written).
@@ -1171,7 +1174,8 @@ pub fn autosave(mut sim: ResMut<Sim>, mut saves: ResMut<Saves>, mut flags: ResMu
         let job = std::thread::Builder::new().name("nd-autosave".into()).spawn(move || {
             crate::crash::survivable_thread();
             let t = std::time::Instant::now();
-            crate::sim::save_world(&world, Path::new(AUTOSAVE))?;
+            // [r25-site2] The place's data is kept once, not in every autosave.
+            crate::sim::save_world_apart(&world, Path::new(AUTOSAVE), &Path::new(DIR).join(SITE_STORE))?;
             Ok((day, t.elapsed().as_secs_f64() * 1000.0, true))
         });
         match job {
@@ -1194,7 +1198,7 @@ pub fn autosave(mut sim: ResMut<Sim>, mut saves: ResMut<Saves>, mut flags: ResMu
         let t = std::time::Instant::now();
         // [memory] Streamed to the history entry, then copied: never the
         // whole save as one string (over 128 MiB for a big city).
-        crate::sim::save_world(&world, &entry_bg)?;
+        crate::sim::save_world_apart(&world, &entry_bg, &Path::new(DIR).join(SITE_STORE))?;
         drop(world);
         crate::sim::copy_atomic(&entry_bg, Path::new(AUTOSAVE)).map_err(|e| e.to_string())?;
         Ok((day, t.elapsed().as_secs_f64() * 1000.0, false))

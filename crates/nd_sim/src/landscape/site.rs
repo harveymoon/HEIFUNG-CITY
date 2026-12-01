@@ -44,7 +44,17 @@ pub const SITE_LAND_MIN: f32 = 0.3;
 const RIVER_MIN_WIDTH: f32 = 14.0;
 /// The rules the water and the ground were derived by; saved, so a later
 /// change can keep old cities' ground as it was.
-const RULES: u32 = 1;
+/// - 1 (the first builds, 2026-11-30): water is kept by its level times
+///   the vertical scale; a seasonal river (site format 1.1) is water.
+/// - 2 [r25-site2]: the site's own level decides (the vertical scale never
+///   changes what is water), a seasonal river is a dry bed (bare ground,
+///   thinning out where it ends in a marked sink). The second day's builds
+///   already worked this way but still wrote 1: a save marked 1 is settled
+///   when it is loaded ([`Landscape::settle_site_rules`]).
+const RULES: u32 = 2;
+/// A stream no wider than this may run through the middle of the starting
+/// map (the city bridges it); wider water there refuses the start.
+pub const CENTRE_STREAM_MAX: f32 = 12.0;
 /// From the site's edge, the coarse far land takes over over this many metres.
 const SITE_SEAM: f32 = 400.0;
 
@@ -103,7 +113,29 @@ mod b64 {
         Ok(out)
     }
 
+    thread_local! {
+        /// [r25-site2] Set while a save that keeps its site file apart is
+        /// written on this thread (`without_file`).
+        static APART: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// [r25-site2] Run `f` with the site file left out of whatever it
+    /// serialises on this thread (an empty string in its place).
+    pub fn without_file<R>(f: impl FnOnce() -> R) -> R {
+        struct Reset(bool);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                APART.with(|a| a.set(self.0));
+            }
+        }
+        let _reset = Reset(APART.with(|a| a.replace(true)));
+        f()
+    }
+
     pub fn serialize<S: Serializer>(v: &Arc<Vec<u8>>, s: S) -> Result<S::Ok, S::Error> {
+        if APART.with(|a| a.get()) {
+            return s.serialize_str("");
+        }
         s.serialize_str(&encode(v))
     }
 
@@ -117,7 +149,18 @@ fn one() -> f32 {
     1.0
 }
 
-fn rules_now() -> u32 {
+/// [r25-site2] Run `f` with the site file left out of what it serialises
+/// on this thread (`World::write_ron_gz_apart`).
+pub fn without_site_file<R>(f: impl FnOnce() -> R) -> R {
+    b64::without_file(f)
+}
+
+/// A save that does not say: the first rules (settled when it loads).
+fn rules_first() -> u32 {
+    1
+}
+
+pub fn rules_now() -> u32 {
     RULES
 }
 
@@ -141,7 +184,7 @@ pub struct SiteGround {
     #[serde(default = "one")]
     pub vertical_scale: f32,
     /// Which rules derived the water and the ground (see [`RULES`]).
-    #[serde(default = "rules_now")]
+    #[serde(default = "rules_first")]
     pub rules: u32,
     /// The Köppen climate code of the place ("Csa").
     #[serde(default)]
@@ -229,6 +272,9 @@ pub struct SiteField {
     /// A low reference height of the site's dry land (its 10th percentile):
     /// "how high up" is measured from here, not from the sea.
     h_ref: f32,
+    /// [r25-site2] Per kept river (the index in its label): a stream no
+    /// wider than [`CENTRE_STREAM_MAX`].
+    narrow: Vec<bool>,
 }
 
 /// [r25-site] What covers the ground at a point of a real site (ESA
@@ -418,6 +464,13 @@ impl SiteField {
     /// Is `p` in the open sea (not a lake or river)?
     pub fn is_sea(&self, p: Vec2) -> bool {
         self.water_distance(p) < 0.0 && self.label_at(p) == L_SEA
+    }
+
+    /// [r25-site2] Is the water at or nearest `p` a stream no wider than
+    /// [`CENTRE_STREAM_MAX`] (one a street bridges without thought)?
+    pub fn narrow_stream(&self, p: Vec2) -> bool {
+        let l = self.label_at(p);
+        l >= L_RIVER && self.narrow.get((l - L_RIVER) as usize).copied().unwrap_or(false)
     }
 
     /// The share of far sea along the ray from the centre towards `dir`.
@@ -652,7 +705,7 @@ struct Derived {
     detail: Vec<String>,
 }
 
-fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> Derived {
+fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool, rules: u32) -> Derived {
     use wi_site::WaterKind as W;
     let n = site.height.spec.nx as usize;
     let half = (n - 1) as f32 * CELL * 0.5;
@@ -686,8 +739,10 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> De
         (a, b)
     };
     let mut near = vec![f32::INFINITY; total];
-    // [r25-site] A seasonal river (format 1.1: a dry wash) is never water.
-    for r in site.rivers.iter().filter(|r| !r.seasonal) {
+    // [r25-site] A seasonal river (format 1.1: a dry wash) is never water
+    // (it was under the first rules).
+    let wash = |r: &wi_site::River| r.seasonal && rules >= 2;
+    for r in site.rivers.iter().filter(|r| !wash(r)) {
         for p in &r.points {
             let g = to_game(p.x, p.y);
             let reach = (p.width_m * 0.75).max(30.0);
@@ -751,16 +806,17 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> De
         }
     }
     // The site's own level decides (not the scaled one: the vertical scale
-    // must not change what is water).
-    let keep = |s: f32| s <= SITE_KEEP_LEVEL;
+    // must not change what is water). The first rules scaled it.
+    let keep = |s: f32| if rules >= 2 { s <= SITE_KEEP_LEVEL } else { s * vs <= SITE_KEEP_LEVEL };
 
     // The game's rivers: each site line's stretches low enough to keep.
     let mut rivers: Vec<River> = Vec::new();
+    let mut narrow: Vec<bool> = Vec::new();
     let (mut dry_m, mut dry_reaches, mut dry_top, mut lowered_top) = (0.0f32, 0usize, 0.0f32, 0.0f32);
     let (mut washes, mut wash_m) = (0usize, 0.0f32);
     let line_len = |r: &wi_site::River| r.points.windows(2).map(|w| Vec2::new(w[0].x, w[0].y).distance(Vec2::new(w[1].x, w[1].y))).sum::<f32>();
     for (ri, r) in site.rivers.iter().enumerate() {
-        if r.seasonal {
+        if wash(r) {
             washes += 1;
             wash_m += line_len(r);
             detail.push(format!("river {ri} (source {}): seasonal dry wash, {:.2} km, kept as dry ground", r.source_id, line_len(r) / 1000.0));
@@ -768,7 +824,7 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> De
         }
         let mut run: Vec<&wi_site::RiverPoint> = Vec::new();
         let mut dropped = 0.0;
-        let flush = |run: &mut Vec<&wi_site::RiverPoint>, rivers: &mut Vec<River>| {
+        let flush = |run: &mut Vec<&wi_site::RiverPoint>, rivers: &mut Vec<River>, narrow: &mut Vec<bool>| {
             if run.len() >= 2 {
                 let mut ws: Vec<f32> = run.iter().map(|p| p.width_m).collect();
                 ws.sort_by(f32::total_cmp);
@@ -779,6 +835,7 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> De
                 let current = (r.mean_flow_m3s / (w.max(1.0) * depth)).clamp(0.15, 3.0);
                 let points: Vec<Vec2> = run.iter().map(|p| to_game(p.x, p.y)).collect();
                 rivers.push(River { points, width: w.max(RIVER_MIN_WIDTH), current, stream: r.stream });
+                narrow.push(w <= CENTRE_STREAM_MAX);
             }
             run.clear();
         };
@@ -787,14 +844,14 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> De
                 lowered_top = lowered_top.max(p.surface_m);
                 run.push(p);
             } else {
-                flush(&mut run, &mut rivers);
+                flush(&mut run, &mut rivers, &mut narrow);
                 dry_top = dry_top.max(p.surface_m);
                 if k > 0 {
                     dropped += Vec2::new(p.x, p.y).distance(Vec2::new(r.points[k - 1].x, r.points[k - 1].y));
                 }
             }
         }
-        flush(&mut run, &mut rivers);
+        flush(&mut run, &mut rivers, &mut narrow);
         if dropped > 0.0 {
             dry_m += dropped;
             dry_reaches += 1;
@@ -964,8 +1021,39 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> De
         let sea = (0..nx * ny).map(|k| fwet[k] && (fk[k] == W::Sea as u8 || fk[k] == W::Tidal as u8)).collect();
         FarField { nx, ny, x0: s.origin_x as f32 - ox, y0: oy - north, step: s.spacing_m as f32, h, d: fd, sea }
     });
-    let tree: Vec<u8> = (0..total).map(|k| site.tree_cover.data[sidx(k)]).collect();
-    let cover: Vec<u8> = (0..total).map(|k| LandClass::from_code(site.land_cover.data[sidx(k)]) as u8).collect();
+    let mut tree: Vec<u8> = (0..total).map(|k| site.tree_cover.data[sidx(k)]).collect();
+    let mut cover: Vec<u8> = (0..total).map(|k| LandClass::from_code(site.land_cover.data[sidx(k)]) as u8).collect();
+    // [r25-site2] Dry beds (seasonal rivers) are drawn: bare ground with no
+    // trees along the line, as wide as the bed. A bed narrower than the
+    // grid is broken up, more the narrower it is, so one that ends in a
+    // marked sink (its width tapering to 2 m over the last 200 m) fades
+    // out instead of stopping dead.
+    if rules >= 2 {
+        for r in site.rivers.iter().filter(|r| wash(r)) {
+            for w in r.points.windows(2) {
+                let (a, b) = (to_game(w[0].x, w[0].y), to_game(w[1].x, w[1].y));
+                let reach = (w[0].width_m.max(w[1].width_m) * 0.5).max(CELL * 0.5);
+                let (i0, i1) = node_range(a.x.min(b.x) - reach, a.x.max(b.x) + reach, x0);
+                let (j0, j1) = node_range(a.y.min(b.y) - reach, a.y.max(b.y) + reach, y0);
+                for j in j0..=j1 {
+                    for i in i0..=i1 {
+                        let k = j * n + i;
+                        if wet[k] {
+                            continue;
+                        }
+                        let (t, q) = project_on_segment(pos(k), a, b);
+                        let width = w[0].width_m + (w[1].width_m - w[0].width_m) * t;
+                        let d = q.distance(pos(k));
+                        let on = if width >= CELL { d <= width * 0.5 } else { d <= CELL * 0.5 && (crate::hash::mix(k as u64, 0x5EA5) % 1000) as f32 * 0.001 < width / CELL };
+                        if on {
+                            cover[k] = LandClass::Bare as u8;
+                            tree[k] = 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
     let h_ref = {
         // Every 7th dry node is plenty for a percentile.
         let mut dry: Vec<f32> = (0..total).step_by(7).filter(|&k| !wet[k]).map(|k| h[k]).collect();
@@ -976,7 +1064,7 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> De
             *dry.select_nth_unstable_by(k, f32::total_cmp).1
         }
     };
-    let field = SiteField { n, x0, y0, h, d, label, far, tree, cover, climate: Some(site.climate.clone()), h_ref };
+    let field = SiteField { n, x0, y0, h, d, label, far, tree, cover, climate: Some(site.climate.clone()), h_ref, narrow };
     if !features {
         return Derived { field, rivers: Vec::new(), lakes: Vec::new(), sea: None, notes, detail };
     }
@@ -1050,7 +1138,127 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> De
 
 
 
+/// [r25-site2] The water of a site as the game will have it, per site node
+/// (the site file's own node order): made by the same derivation the game
+/// runs ([`derive`]), so the New Game picture and checks show exactly the
+/// water the city gets. The vertical scale does not change it.
+pub struct SiteWater {
+    /// Nodes along a side.
+    pub n: usize,
+    /// Per node: [`SiteWater::DRY`], `SEA`, `LAKE`, `RIVER` or `STREAM`
+    /// (a river no wider than [`CENTRE_STREAM_MAX`]).
+    pub kind: Vec<u8>,
+}
+
+impl SiteWater {
+    pub const DRY: u8 = 0;
+    pub const SEA: u8 = 1;
+    pub const LAKE: u8 = 2;
+    pub const RIVER: u8 = 3;
+    pub const STREAM: u8 = 4;
+
+    /// The game's water on `site` (takes a moment: once per site opened).
+    pub fn of(site: &wi_site::Site) -> SiteWater {
+        let n = site.height.spec.nx as usize;
+        if site.height.spec.ny as usize != n || n < 2 || site.water.data.len() != n * n {
+            return SiteWater { n: 0, kind: Vec::new() };
+        }
+        let f = derive(site, [0.0, 0.0], 1.0, false, RULES).field;
+        let mut kind = vec![Self::DRY; n * n];
+        for k in 0..n * n {
+            if f.d[k] >= 0.0 {
+                continue;
+            }
+            let l = f.label[k];
+            // Game node (i, j) is site node (i, n-1-j).
+            kind[(n - 1 - k / n) * n + k % n] = if l == L_SEA {
+                Self::SEA
+            } else if l >= L_RIVER {
+                if f.narrow.get((l - L_RIVER) as usize).copied().unwrap_or(false) { Self::STREAM } else { Self::RIVER }
+            } else if l >= L_LAKE {
+                Self::LAKE
+            } else {
+                Self::DRY
+            };
+        }
+        SiteWater { n, kind }
+    }
+
+    /// Is site node `k` water in the game?
+    pub fn wet(&self, k: usize) -> bool {
+        self.kind.get(k).is_some_and(|&v| v != Self::DRY)
+    }
+
+    /// Water that refuses a start centred on it: all but a narrow stream.
+    pub fn blocks_centre(&self, k: usize) -> bool {
+        self.kind.get(k).is_some_and(|&v| v != Self::DRY && v != Self::STREAM)
+    }
+}
+
+/// [r25-site2] The folder, beside a save or up to two folders above it,
+/// that holds the site files of saves written without theirs
+/// ([`crate::World::write_ron_gz_apart`]).
+pub const SITE_STORE: &str = "sites";
+
 impl SiteGround {
+    /// [r25-site2] The file name of this site in a site store: from its
+    /// content fingerprint, so one place is kept once however many games
+    /// and autosaves stand on it. `None` without a fingerprint (such a
+    /// save always carries its file).
+    pub fn store_name(&self) -> Option<String> {
+        let hex: String = self.fingerprint.rsplit(':').next().unwrap_or("").chars().filter(|c| c.is_ascii_hexdigit()).take(32).collect();
+        (hex.len() >= 16).then(|| format!("place_{}.hfsite", hex.to_ascii_lowercase()))
+    }
+
+    /// [r25-site2] The save was written without its site file (an autosave
+    /// or a history snapshot) and it has not been put back yet.
+    pub fn file_missing(&self) -> bool {
+        self.file.is_empty()
+    }
+
+    /// [r25-site2] Write the site file into the store folder `dir` unless
+    /// it is there already (same name, same size). Returns its name.
+    pub fn store_in(&self, dir: &std::path::Path) -> std::io::Result<String> {
+        let name = self.store_name().ok_or_else(|| std::io::Error::other("the site has no fingerprint"))?;
+        if self.file.is_empty() {
+            return Err(std::io::Error::other("the site file is not loaded"));
+        }
+        let path = dir.join(&name);
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() == self.file.len() as u64) {
+            return Ok(name);
+        }
+        std::fs::create_dir_all(dir)?;
+        let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
+        let done = std::fs::write(&tmp, &self.file[..]).and_then(|_| std::fs::rename(&tmp, &path));
+        if done.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        done.map(|_| name)
+    }
+
+    /// [r25-site2] Put the site file back from a store: the first of
+    /// `dirs` that holds it with the right fingerprint.
+    pub fn attach_from(&mut self, dirs: &[std::path::PathBuf]) -> Result<(), String> {
+        if !self.file.is_empty() {
+            return Ok(());
+        }
+        let name = self.store_name().ok_or("the save has neither its place's data nor a fingerprint to find it by")?;
+        let mut seen = String::new();
+        for d in dirs {
+            let path = d.join(&name);
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            match wi_site::parse_header(&bytes) {
+                Ok(h) if h.0.fingerprint == self.fingerprint => {
+                    self.file = Arc::new(bytes);
+                    self.field = OnceLock::new();
+                    return Ok(());
+                }
+                _ => seen = format!(" ({} is not that place's file)", path.display()),
+            }
+        }
+        Err(format!("this save keeps its place's data apart, in the file {SITE_STORE}/{name} beside the saves, and that file is missing{seen}: put it back, or load a save made by hand (those carry the place with them)"))
+    }
+
     /// The decoded site file (decoding takes a moment: for tools and the
     /// editor, not for per-frame code).
     pub fn site(&self) -> Result<wi_site::Site, String> {
@@ -1075,8 +1283,8 @@ impl SiteGround {
             // The bytes were checked when the landscape was made or loaded
             // (`Landscape::check_site`); a bad file gives bare flat ground.
             match self.site() {
-                Ok(site) => Arc::new(derive(&site, self.offset, self.vertical_scale, false).field),
-                Err(_) => Arc::new(SiteField { n: 2, x0: -CELL, y0: -CELL, h: vec![SITE_LAND_MIN; 4], d: vec![FAR; 4], label: vec![L_NONE; 4], far: None, tree: Vec::new(), cover: Vec::new(), climate: None, h_ref: 0.0 }),
+                Ok(site) => Arc::new(derive(&site, self.offset, self.vertical_scale, false, self.rules).field),
+                Err(_) => Arc::new(SiteField { n: 2, x0: -CELL, y0: -CELL, h: vec![SITE_LAND_MIN; 4], d: vec![FAR; 4], label: vec![L_NONE; 4], far: None, tree: Vec::new(), cover: Vec::new(), climate: None, h_ref: 0.0, narrow: Vec::new() }),
             }
         })
     }
@@ -1133,6 +1341,10 @@ impl Landscape {
         if !(0.1..=4.0).contains(&vs) {
             return Err(format!("vertical scale {vs} is outside 0.1 to 4"));
         }
+        // [r25-site2] `nan` and `inf` parse as numbers: refused in words.
+        if !start.offset[0].is_finite() || !start.offset[1].is_finite() {
+            return Err(format!("the offset ({}, {}) is not a number: give metres east and north of the site's centre", start.offset[0], start.offset[1]));
+        }
         let offset = [(start.offset[0] / CELL).round() * CELL, (start.offset[1] / CELL).round() * CELL];
         let room = size * 0.5 - LAND_HALF;
         if room < -0.5 {
@@ -1142,7 +1354,7 @@ impl Landscape {
             return Err(format!("the 3.6 km starting map does not fit in the {:.1} km site at offset {:.0} m east, {:.0} m north: each may be at most {:.0} m from the site's centre", size / 1000.0, offset[0], offset[1], room.max(0.0)));
         }
         let fingerprint = wi_site::parse_header(bytes).map(|h| h.0.fingerprint).unwrap_or_default();
-        let derived = derive(&site, offset, vs, true);
+        let derived = derive(&site, offset, vs, true, RULES);
         let climate = super::site_info::game_climate(&site.climate);
         let preset = if derived.sea.is_some() {
             LandscapePreset::Coast
@@ -1169,7 +1381,9 @@ impl Landscape {
         };
         let _ = ground.field.set(Arc::new(derived.field));
         let mut l = Landscape { params, rivers: derived.rivers, lakes: derived.lakes, sea: derived.sea, site: Some(ground), ..Landscape::default() };
-        if l.is_water(Vec2::ZERO) {
+        // [r25-site2] A stream up to 12 m wide through the very middle is
+        // fine (the street grid bridges it); any other water there is not.
+        if l.is_water(Vec2::ZERO) && !l.site_field().is_some_and(|f| f.narrow_stream(Vec2::ZERO)) {
             // Only offsets that themselves fit in the site are named.
             let fits = |p: Vec2| (p.x + offset[0]).abs() <= room + 0.5 && (offset[1] - p.y).abs() <= room + 0.5;
             let near = l.nearest_dry_where(Vec2::ZERO, (2.0 * room).max(0.0), &fits);
@@ -1238,16 +1452,56 @@ impl Landscape {
     /// data is damaged says so instead of showing bare ground.)
     pub fn check_site(&self) -> Result<(), String> {
         match &self.site {
+            // [r25-site2] An autosave whose place file was not found.
+            Some(s) if s.file_missing() => Err(s.clone().attach_from(&[]).err().unwrap_or_default()),
             // Deriving the field decodes the file once and keeps it (a
             // load used to decode the site twice).
             Some(s) if s.field.get().is_none() => {
                 let site = s.site()?;
-                let _ = s.field.set(Arc::new(derive(&site, s.offset, s.vertical_scale, false).field));
+                let _ = s.field.set(Arc::new(derive(&site, s.offset, s.vertical_scale, false, s.rules).field));
                 Ok(())
             }
             // A field already made from unreadable bytes is the bare
             // stand-in: say so.
             Some(s) if s.field().n <= 2 => s.site().map(|_| ()),
+            _ => Ok(()),
+        }
+    }
+
+    /// [r25-site2] Settle which rules a loaded city's water follows. The
+    /// first two days' builds both wrote rules 1, with different water
+    /// rules (see [`RULES`]): where the two give the same water (true
+    /// heights, no seasonal rivers) the save simply moves to today's;
+    /// where they differ, the one whose lakes and rivers match the ones
+    /// saved with the city is kept, so its water stays where it was.
+    pub fn settle_site_rules(&mut self) {
+        let Some(s) = self.site.as_ref() else { return };
+        if s.rules >= RULES || s.field.get().is_some() {
+            return;
+        }
+        let Ok(site) = s.site() else { return };
+        let (offset, vs) = (s.offset, s.vertical_scale);
+        let differ = (vs - 1.0).abs() > 1e-6 || site.rivers.iter().any(|r| r.seasonal);
+        let now = derive(&site, offset, vs, differ, RULES);
+        let fits = |d: &Derived| d.lakes.len() == self.lakes.len() && d.rivers.len() == self.rivers.len();
+        let (rules, field) = if !differ || fits(&now) {
+            (RULES, now.field)
+        } else {
+            let old = derive(&site, offset, vs, true, 1);
+            if fits(&old) { (1, old.field) } else { (RULES, now.field) }
+        };
+        if let Some(s) = self.site.as_mut() {
+            s.rules = rules;
+            s.field = OnceLock::new();
+            let _ = s.field.set(Arc::new(field));
+        }
+    }
+
+    /// [r25-site2] Put back the site file of a save written without it,
+    /// from the store folders `dirs` (nothing to do for any other save).
+    pub fn attach_site_file(&mut self, dirs: &[std::path::PathBuf]) -> Result<(), String> {
+        match self.site.as_mut() {
+            Some(s) if s.file_missing() => s.attach_from(dirs),
             _ => Ok(()),
         }
     }

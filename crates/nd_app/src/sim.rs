@@ -658,6 +658,15 @@ pub fn save_world(world: &World, path: &Path) -> Result<(), String> {
     crate::crash::contain_logged("writing a save", || write_atomic_with(path, |out| world.write_ron_gz(out)).map_err(|e| e.to_string())).map_err(|m| format!("the save could not be written ({m})")).and_then(|r| r)
 }
 
+/// [r25-site2] [`save_world`] for the saves the game writes by itself (the
+/// rotating autosaves and the history's snapshots): on a real place the
+/// site file goes once into `store` (`saves/sites`) and is left out of the
+/// save (`World::write_ron_gz_apart`); about 7 MB less per save on a
+/// 15.6 km place. A save the player makes stays one whole file.
+pub fn save_world_apart(world: &World, path: &Path, store: &Path) -> Result<(), String> {
+    crate::crash::contain_logged("writing a save", || write_atomic_with(path, |out| world.write_ron_gz_apart(out, store)).map_err(|e| e.to_string())).map_err(|m| format!("the save could not be written ({m})")).and_then(|r| r)
+}
+
 /// Copy `from` to `to` atomically (as [`write_atomic`]): the autosave's
 /// second copy, written once and copied instead of serialised twice.
 pub fn copy_atomic(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -843,14 +852,16 @@ pub fn site_switch() -> Option<(std::path::PathBuf, nd_sim::landscape::SiteStart
     if let Some(o) = get("--site-offset", "ND_SITE_OFFSET") {
         let v: Vec<f32> = o.split([',', ' ']).filter(|s| !s.is_empty()).filter_map(|s| s.trim().parse().ok()).collect();
         match v[..] {
+            // [r25-site2] "nan" and "inf" parse as numbers: not offsets.
+            [e, n] if !e.is_finite() || !n.is_finite() => bevy::log::error!("[r25-site] the site offset is two numbers, east,north in metres (got {o:?}): starting at the site's centre"),
             [e, n] => start.offset = [e, n],
             _ => bevy::log::error!("[r25-site] the site offset is two numbers, east,north in metres (got {o:?}): starting at the site's centre"),
         }
     }
     if let Some(s) = get("--site-scale", "ND_SITE_SCALE") {
         match s.trim().parse::<f32>() {
-            Ok(v) => start.vertical_scale = v,
-            Err(_) => bevy::log::error!("[r25-site] the site's vertical scale is a number (got {s:?}): using 1"),
+            Ok(v) if v.is_finite() => start.vertical_scale = v,
+            _ => bevy::log::error!("[r25-site] the site's vertical scale is a number (got {s:?}): using 1"),
         }
     }
     Some((std::path::PathBuf::from(path), start))
