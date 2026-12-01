@@ -547,6 +547,8 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
             "deliveries": c.deliveries, "deliveries_needed": nd_sim::Construction::DELIVERIES,
             "waiting_for_materials": c.waiting_for_materials(), "ordered": c.ordered,
             "blocked": c.blocked.map(|k| k.key()), "blocked_text": c.blocked.map(|k| k.text()),
+            // [r25-flags] (PT30-6) what it is doing or waiting for, and where its loads are
+            "holdup": w.site_holdup(id).map(|(k, _)| k), "holdup_text": w.site_holdup(id).map(|(_, t)| t), "loads_where": w.site_loads_where(id),
             "crew": b.workers.len(), "crew_wanted": b.jobs, "planned_homes": homes, "planned_jobs": jobs,
             // [r19-flagsS] (FL15) no road to the door: carried up by hand
             "carried": w.carried_site(id).map(|k| json!({ "from_street": k.street, "metres": round(k.metres), "climb_m": round(k.climb_m), "pace": nd_sim::world::CARRY_PACE })),

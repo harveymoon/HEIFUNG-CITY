@@ -139,6 +139,9 @@ pub struct BuildersDay {
     pub maker_loads: u32,
     pub scrap_loads: u32,
     pub import_loads: u32,
+    /// [r25-flags] Loads a site waited for that were nowhere on their way
+    /// and were ordered again (`World::site_loads_went_missing`).
+    pub lost_loads: u32,
     /// Of the loads from a maker, fetched in the builder's own lorry.
     pub collected: u32,
     /// Units of materials bought for sites, and of them over a merchant's

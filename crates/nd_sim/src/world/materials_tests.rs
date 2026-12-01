@@ -183,3 +183,54 @@ fn boxes_and_loads_say_what_and_how_much() {
     assert_eq!(crate::catalogue::describe_load(&[(Resource::Steel, 8.0), (Resource::Insulation, 3.0)]), "8 t structural steel, 3 pallets insulation");
     assert_eq!(crate::catalogue::describe_load(&[(Resource::Fuel, 0.0)]), "empty");
 }
+
+/// [r25-flags] (PT30-6) A site whose loads are booked as on the way but are
+/// nowhere (not queued, on no lorry, pier, ship, barge or rail order) does
+/// not wait for ever: it orders them again and goes on.
+#[test]
+fn loads_that_vanished_are_ordered_again() {
+    let (mut w, id) = site(LandUse::Commercial);
+    w.order_materials(id);
+    assert!(!site_of(&w, id).due.is_empty() && site_of(&w, id).ordered);
+    assert!(w.site_load_in_transit(id) && !w.site_loads_went_missing(id), "queued or on the road");
+    // They vanish (as an older game's airport site swallowed its own).
+    w.freight_queue.retain(|q| q.cargo.to != id);
+    let cars: Vec<CarId> = w.traffic.cars.iter().filter(|(_, c)| c.cargo.is_some_and(|k| k.to == id)).map(|(k, _)| k).collect();
+    for k in cars {
+        w.traffic.remove_car(k);
+    }
+    assert!(w.site_loads_went_missing(id));
+    let lost0 = w.builders.today.lost_loads;
+    let mut minds = crate::mind::IdleMind;
+    let mut healed = false;
+    for _ in 0..3 * 1440 {
+        w.tick(&mut minds);
+        healed |= w.builders.today.lost_loads > lost0;
+        assert!(!w.site_loads_went_missing(id) || !healed || site_of(&w, id).due.is_empty(), "never left waiting on nothing again");
+        if site_of(&w, id).deliveries >= 1 {
+            break;
+        }
+    }
+    assert!(healed, "the missing loads were noticed");
+    assert!(site_of(&w, id).deliveries >= 1, "and the stage was supplied: {:?}", site_of(&w, id));
+}
+
+/// [r25-flags] (PT30-6) The site says what it waits for and where that is.
+#[test]
+fn a_site_says_what_it_waits_for() {
+    let (mut w, id) = site(LandUse::Commercial);
+    w.order_materials(id);
+    let (key, text) = w.site_holdup(id).unwrap();
+    assert_eq!(key, "materials", "{text}");
+    assert!(text.contains("foundations") && text.contains("load"), "{text}");
+    assert!(w.site_loads_where(id).is_some());
+    for via in loads_due(&w, id) {
+        w.deliver(Cargo { from: BuildingId::default(), to: id, resource: via, amount: 1.0, price: 0.0 });
+    }
+    let (key, text) = w.site_holdup(id).unwrap();
+    assert!(key == "building" || key == "night", "{key}: {text}");
+    w.buildings[id].construction.as_mut().unwrap().blocked = Some(crate::buildings::SiteBlock::Deliveries);
+    assert_eq!(w.site_holdup(id).unwrap().0, "access");
+    w.finish_construction(id);
+    assert!(w.site_holdup(id).is_none(), "an open building is no site");
+}

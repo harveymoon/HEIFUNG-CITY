@@ -1382,7 +1382,7 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
             let across = Vec2::new(-along.y, along.x);
             let len = root.distance(tip);
             let laid = len * stage as f32 / 4.0;
-            let deck = BANK_HEIGHT + 0.6;
+            let deck = BANK_HEIGHT + nd_sim::ports::PIER_DECK;
             if laid > 0.5 {
                 let end = root + along * laid;
                 g.part(Surface::Concrete).slab(Vec3::new(root.x, deck, root.y), Vec3::new(end.x, deck, end.y), width, 0.8, rgba(mul(concrete, 0.8)));
@@ -1409,7 +1409,8 @@ fn port_docks(world: &World, palette: &Palette, g: &mut Geometry, concrete: [f32
         }
         // [economy] A marina's pontoons float just off the water.
         let floating = port.kind.is_marina();
-        let deck = if floating { WATER_LEVEL + PONTOON_DECK } else { BANK_HEIGHT + 0.6 };
+        // [r25-flags] One height for the mesh and whoever stands on it.
+        let deck = port.deck_height();
         let r3 = Vec3::new(root.x, deck, root.y);
         let t3 = Vec3::new(tip.x, deck, tip.y);
         if floating {

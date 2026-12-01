@@ -591,3 +591,53 @@ fn a_ferry_terminal_site_on_an_island_is_not_held_for_want_of_a_road() {
     assert!(w.builders_reach(town, &nets), "the town terminal is on the city's streets");
     assert!(w.builders_reach(isle, &nets), "the island terminal is built from the water");
 }
+
+/// [r25-flags] (PT30-9, Harvey: "these people are waiting in the water
+/// beside the pier instead of on it") Riders wait on the pier's deck: well
+/// in from its edges, on both sides of its middle (they stood in one file
+/// on the edge: the side came from four bits of a hash read as 24), and
+/// the renderer is told the deck's height there (it stood them on the
+/// water under the deck).
+#[test]
+fn riders_wait_on_the_pier_not_beside_it() {
+    for kind in [PortKind::FerryTerminal, PortKind::FerryTerminalLarge] {
+        let mut s = isle_with(kind);
+        s.w.relief = true;
+        let w = &s.w;
+        let port = w.ports.port_of(s.isle).unwrap().clone();
+        let [root, tip] = port.pier;
+        let (len, width) = kind.pier();
+        let axis = (tip - root).normalize();
+        let (mut left, mut right) = (0, 0);
+        for who in 0..400u64 {
+            let p = w.pier_spot(s.isle, who).unwrap();
+            let t = (p - root).dot(axis);
+            let side = (p - root).dot(port.along);
+            assert!(t > 1.0 && t < len - 1.0, "along the pier: {t} of {len}");
+            assert!(side.abs() <= width * 0.5 - crate::world::islands::PIER_EDGE_CLEAR + 0.01, "{side} from the middle of a {width} m pier");
+            assert!(port.on_pier(p));
+            if side < -0.25 {
+                left += 1
+            } else if side > 0.25 {
+                right += 1
+            }
+            if w.relief && !w.landscape.is_flat() {
+                assert_eq!(w.pier_deck_at(p), Some(port.deck_height()), "on the deck");
+            }
+        }
+        assert!(left > 100 && right > 100, "spread over the deck: {left} left, {right} right");
+        // Beside the pier is not on it.
+        let beside = root.lerp(tip, 0.5) + port.along * (width * 0.5 + 1.5);
+        assert!(!port.on_pier(beside) && w.pier_deck_at(beside).is_none());
+        // Someone waiting there is drawn on the deck.
+        if w.relief && !w.landscape.is_flat() {
+            let stop = w.pier_spot(s.isle, 7).unwrap();
+            let door = w.building_entrance(s.home).unwrap();
+            let mut c = Citizen::newcomer("Rider".into(), 0x5EED, 30, Some(s.home), None, door, w.clock.tick);
+            c.pos = stop;
+            c.activity = Activity::Waiting { at: stop };
+            assert_eq!(w.walker_way_height(&c, stop), Some(port.deck_height()));
+            assert!(port.deck_height() > w.surface_height(stop) + 0.3, "the deck is over the water");
+        }
+    }
+}

@@ -326,6 +326,8 @@ map draws its routes bright with direction chevrons and the city's other routes 
 {"cmd": "inspect", "building": "120:4"}
 ```
 
+[r25-flags] `inspect {building}` of a site: `under_construction` also has `holdup` (building, access, clearing, neighbours, park, materials, night, or null), `holdup_text` (the sentence on the card: what the site waits for) and `loads_where` (where its ordered loads are, or null).
+
 [w1] `inspect {building}` of a building site or demolition has `site` {kind (going_up,
 coming_down_rebuild, coming_down), progress, coming_down_floors, next: {building, name, land_use,
 tier, floors, height_m, joins} or null}: what will stand on the lot when the work is done (the
