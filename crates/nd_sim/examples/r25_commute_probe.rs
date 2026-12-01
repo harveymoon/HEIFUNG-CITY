@@ -88,6 +88,8 @@ fn main() {
     let mut away = [[0u32; 2]; 4];
     // Journeys to work begun again on the way: (whole journey, last trip) minutes.
     let mut again: Vec<(u32, u32)> = Vec::new();
+    let mut away_hours = [0u32; 24];
+    let mut away_share: Vec<u32> = Vec::new();
     let mut wait_age = [0u32; 13];
     let mut cross_wait: HashMap<u32, u32> = HashMap::new();
     let mut m = RuleBasedMind::default();
@@ -142,6 +144,14 @@ fn main() {
                         let k = if d < 80.0 { 0 } else if d < 150.0 { 1 } else if d < 400.0 { 2 } else { 3 };
                         let to_work = matches!(&c.activity, Activity::Traveling { purpose: Purpose::Work, .. } | Activity::Driving { purpose: Purpose::Work, .. });
                         away[k][to_work as usize] += 1;
+                        // What they are: the hour they begin, and how far
+                        // from the job's door against the home's.
+                        if to_work && k > 0 {
+                            away_hours[((tick / 60) % 24) as usize] += 1;
+                            if let Some(j) = c.work.and_then(|b| w.building_entrance(b)) {
+                                away_share.push((j.distance(c.prev_pos) / j.distance(e).max(1.0) * 100.0) as u32);
+                            }
+                        }
                     }
                 }
                 let net = if c.commute.from_home && tick >= first {
@@ -319,6 +329,8 @@ fn main() {
         let p = |v: &Vec<u32>, q: usize| if v.is_empty() { 0 } else { v[(v.len() * q / 100).min(v.len() - 1)] };
         println!("journeys to work begun again on the way and timed whole (their time split below is the last trip's only): {}; whole journey p50 {} p90 {} max {} min; the last trip alone p50 {} p90 {} min", again.len(), p(&whole, 50), p(&whole, 90), whole.last().copied().unwrap_or(0), p(&last, 50), p(&last, 90));
     }
+    away_share.sort();
+    println!("of those to work from 80 m or more: by hour begun {away_hours:?}; what is left to the job's door as a share of home to job: p25 {}% p50 {}% p75 {}%", pct(&away_share, 25), pct(&away_share, 50), pct(&away_share, 75));
     println!("trips begun away from the home's door by people who last left home and not counted from home (other, to work): under 80 m {:?}, 80-150 m {:?}, 150-400 m {:?}, 400 m+ {:?}", away[0], away[1], away[2], away[3]);
     println!("why cyclists stand (minutes): at a signal {}, at a zebra or unlit junction crossing {}, at another crossing {}, queued behind one waiting {}, held by a bike ahead {}, no reason recorded {}", why_bike[0], why_bike[1], why_bike[2], why_bike[3], why_bike[4], why_bike[5]);
     println!("minutes stood at a crossing by how long the wait had lasted (0-5, 5-10, ... 60+): {wait_age:?}");

@@ -39,6 +39,10 @@ fn main() {
     wm.sort();
     let pct = |p: usize| if wm.is_empty() { 0 } else { wm[(wm.len() * p / 100).min(wm.len() - 1)] };
     println!("after {days} days: pop {} treasury {:.0}; {ms:.1} ms a tick (worst {worst:.0}); trip to work p50 {} p90 {} max {} over {} workers (over 30 min: {}, over 90: {}, over 150: {})", w.citizens.len(), w.economy.treasury, pct(50), pct(90), wm.last().copied().unwrap_or(0), wm.len(), wm.iter().filter(|x| **x > 30).count(), wm.iter().filter(|x| **x > 90).count(), wm.iter().filter(|x| **x > 150).count());
+    let workers = w.citizens.values().filter(|c| c.work.is_some()).count();
+    let stale = w.citizens.values().filter(|c| c.work.is_some() && c.commute.work_minutes > 0 && c.work_trip_minutes() == 0).count();
+    let never = w.citizens.values().filter(|c| c.work.is_some() && c.commute.work_minutes == 0).count();
+    println!("of {workers} workers: {stale} hold minutes of another home or job (not read), {never} have never been timed");
     let causes: Vec<String> = Cause::ALL.iter().filter_map(|c| w.stress.top_causes.get(c.index()).filter(|n| **n > 0).map(|n| (*n, c.key()))).collect::<std::collections::BTreeSet<_>>().into_iter().rev().take(6).map(|(n, k)| format!("{k} {n}")).collect();
     println!("stress mean {:.3}, stressed {}; top causes: {}; quits {} sick days {}", w.stress.mean, w.stress.stressed, causes.join(", "), w.stress.quits_total - quits0, w.stress.sick_days_total - sick0);
     let left: Vec<String> = LiveFactor::ALL.iter().filter_map(|f| w.liveability.left_by.get(f.index()).filter(|n| **n > 0).map(|n| format!("{} {n}", f.key()))).collect();
