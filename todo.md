@@ -938,6 +938,8 @@ Found in nd_procgen outside `src/buildings/` and judged too risky or too big for
 - [ ] **PT30-11 Kalexa Tower windows look clippy: detailing pass on these towers** (Harvey playtest 2026-11-30, Blas Islands, flag 11, day 60 13:08, look_at (-173,615), Kalexa Tower 630:1 (league tower)): "windows on this look clippy, do a detailing pass on these buildings". Supertall (league tower) facade: fix overlapping window geometry and z-fighting, add depth (mullions, recessed glass, spandrels) per the photorealism pass.
 - [ ] **PT30-12 Another island building that can't be built: the barge should handle it** (Harvey playtest 2026-11-30, Blas Islands, flag 12, day 60 13:38, look_at (-1458,-811), Umbra Habitat 1997:1): "another island can't build issue. i thought we had the barge thing figured out already?". Harvey's game was the 13:14 build (before r23-islands merged: barge lorry leg, crews, site life); check this site on a copy with the new build: why barge supply doesn't reach it (no quay/landing in reach? the 'no deliveries' rule?), fix.
 
+- [ ] **Double despawn warnings after round 23** (coordinator smoke 2026-11-30, exe f203eeaf): about 500 Bevy WARNs 'Encountered an error in command despawn ... Entity despawned' in about 6 minutes of play (none in earlier smokes): some system despawns entities already gone (likely a new round-23 render/UI system: load card, cursor/hover, crawler cranes, barge loads, priority signs, map layers). Harmless but floods the log and hides real errors; find it (log the system with RUST_LOG / a debug name), use try_despawn or fix the double owner. Log copy: Q:/BUILD_CACHE/Heifung_District/shots/smoke/more/smoke9_game.log.
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
