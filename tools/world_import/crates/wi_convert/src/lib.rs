@@ -39,6 +39,7 @@ pub mod osm;
 pub mod preview;
 pub mod quality;
 pub mod resample;
+pub mod stubs;
 pub mod util;
 pub mod water;
 

@@ -619,10 +619,7 @@ impl App {
         let files: Vec<PathBuf> = offer.iter().filter(|(_, ticked)| *ticked).map(|(p, _)| p.clone()).collect();
         let left = offer.len() - files.len();
         match places::import(&files, &self.places_dir).and_then(|n| places::import_offer_done(&self.places_dir).map(|_| n)) {
-            Ok(n) => self.info(format!(
-                "Copied {n} site files into My places ({}); {left} not ticked were left out; the originals were not touched.",
-                self.places_dir.display()
-            )),
+            Ok(n) => self.info(format!("Copied {n} site files into My places ({}); {left} not ticked were left out; the originals were not touched.", self.places_dir.display())),
             Err(e) => self.error(format!("import: {e:#}")),
         }
         self.refresh_places(ctx);

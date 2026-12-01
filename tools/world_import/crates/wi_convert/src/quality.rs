@@ -27,7 +27,9 @@
 //!   or where a reach ends lower than the reach it flows into begins. This
 //!   one checks the product, not its place in the world: it must be 0.
 //! - **Ending nowhere**: reaches whose last point is not at the sea, a
-//!   lake, another river or the map edge.
+//!   lake, another river or the map edge, and that are not dry beds ending
+//!   in a marked sink ([`crate::water::ends_in_marked_sink`]; counted on
+//!   their own as **ending in a sink**). It must be 0.
 //!
 //! `wi rivers <site.hfsite>` prints it; `TESTSET.md` has the table.
 
@@ -69,13 +71,15 @@ pub struct RiverQuality {
     pub uphill_share: f32,
     /// Points where the site's own water surface rises downstream.
     pub surface_rises: usize,
-    /// Reaches that end at nothing, and their share.
+    /// Reaches that end at nothing.
     pub ending_nowhere: usize,
+    /// Dry beds that end in a marked sink (dry climates only).
+    pub ending_in_sink: usize,
 }
 
 impl RiverQuality {
     pub const TABLE_HEADER: &'static str =
-        "| Site | Reaches (dry beds) | Length | Near seen water: inside / mean / p90 distance | Above the valley floor (open ground): median / p90 / share over 3 m | Uphill (open ground) | Surface rising | Ending nowhere |\n|---|---|---|---|---|---|---|---|\n";
+        "| Site | Reaches (dry beds) | Length | Near seen water: inside / mean / p90 distance | Above the valley floor (open ground): median / p90 / share over 3 m | Uphill (open ground) | Surface rising | Ending nowhere | Dry beds ending in a marked sink |\n|---|---|---|---|---|---|---|---|---|\n";
 
     /// One Markdown table row.
     pub fn row(&self, name: &str) -> String {
@@ -92,7 +96,10 @@ impl RiverQuality {
                 format!("{:.1}%", self.uphill_share * 100.0),
             )
         };
-        format!("| {name} | {} ({}) | {:.1} km | {near} | {floor} | {up} | {} | {} |", self.reaches, self.dry_beds, self.length_km, self.surface_rises, self.ending_nowhere)
+        format!(
+            "| {name} | {} ({}) | {:.1} km | {near} | {floor} | {up} | {} | {} | {} |",
+            self.reaches, self.dry_beds, self.length_km, self.surface_rises, self.ending_nowhere, self.ending_in_sink
+        )
     }
 }
 
@@ -263,7 +270,9 @@ pub fn river_quality(site: &Site, data: &FetchedArea) -> RiverQuality {
         if !joined {
             joined = site.rivers.iter().enumerate().any(|(oi, o)| oi != ri && o.points.iter().any(|a| (a.x - p.x).powi(2) + (a.y - p.y).powi(2) <= JOIN_M * JOIN_M));
         }
-        if !joined {
+        if !joined && crate::water::ends_in_marked_sink(r) {
+            q.ending_in_sink += 1;
+        } else if !joined {
             q.ending_nowhere += 1;
         }
     }

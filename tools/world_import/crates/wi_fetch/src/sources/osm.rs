@@ -397,8 +397,12 @@ mod tests {
     /// ways found so far: it must be refused, with or without elements.
     #[test]
     fn an_answer_with_a_remark_is_refused_even_with_elements() {
-        let partial = ANSWER.replacen("\"elements\":[", "\"remark\":\"runtime error: Query timed out in \\\"query\\\" at line 1 after 61 seconds.\",
- \"elements\":[", 1);
+        let partial = ANSWER.replacen(
+            "\"elements\":[",
+            "\"remark\":\"runtime error: Query timed out in \\\"query\\\" at line 1 after 61 seconds.\",
+ \"elements\":[",
+            1,
+        );
         assert_ne!(partial, ANSWER);
         let e = parse(partial.as_bytes()).unwrap_err().to_string();
         assert!(e.contains("did not finish") && e.contains("Query timed out"), "{e}");

@@ -34,6 +34,10 @@
 //!    from the catchment, `2.5·A^0.4` m) and its cells stay land. Any other
 //!    reach no water was seen in is kept to 12 m wide (a stream): a river
 //!    really wider than that shows from space.
+//!    With the map guide some stretches of a traced link are left out;
+//!    [`crate::stubs`] then joins, sinks or drops the channel above each,
+//!    so that no reach ends at nothing (a last sweep drops any that still
+//!    does). A dry bed that ends in a marked sink narrows to 2 m.
 //! 6. **Lakes**: one level each (30th percentile of the cells' heights, as
 //!    Copernicus flattens lakes), a bed falling 1:12 from the shore to a
 //!    depth from the area, the shore ring raised to the level + 0.3 m.
@@ -102,10 +106,157 @@ struct Reach {
     floor: f32,
     /// Not seen from space: drawn as a stream whatever the flow model says.
     narrowed: bool,
+    /// A dry bed that ends in a marked sink ([`crate::stubs`]).
+    sink: bool,
     pts: Vec<(f64, f64)>,
     /// Width at each point, metres.
     width: Vec<f32>,
     surface: Vec<f32>,
+}
+
+/// A dry bed that ends in a sink narrows to this over its last
+/// [`SINK_TAPER_M`], metres: the mark of a sink in the site file (a dry
+/// bed is never narrower than 4 m otherwise).
+pub const SINK_END_WIDTH_M: f32 = 2.0;
+pub const SINK_TAPER_M: f64 = 200.0;
+
+/// Does this river end in a marked sink? A dry bed whose last point is
+/// [`SINK_END_WIDTH_M`] wide (or less) and narrower than the reach above.
+pub fn ends_in_marked_sink(r: &River) -> bool {
+    let Some(last) = r.points.last() else { return false };
+    r.seasonal && r.points.len() >= 3 && last.width_m <= SINK_END_WIDTH_M + 0.01 && r.points[0].width_m > last.width_m + 0.5
+}
+
+/// A piece of a traced link that becomes a reach: points `[start, end)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Piece {
+    start: usize,
+    end: usize,
+    /// It ends at the sea.
+    at_sea: bool,
+    /// It runs in seen river water (a stretch of a dry bed that holds water).
+    in_water: bool,
+    /// It flows straight into the next piece (dry bed meets water, or
+    /// leaves it).
+    joins_next: bool,
+}
+
+/// Of the points of a dry bed that lie in seen river water: those in a
+/// run of at least [`MIN_REACH_M`]. Such a run becomes a reach of its own
+/// with water; shorter wet spots stay part of the dry bed.
+fn wet_runs(in_river_water: &[bool]) -> Vec<bool> {
+    let mut wet = in_river_water.to_vec();
+    let mut m = 0;
+    while m < wet.len() {
+        if !wet[m] {
+            m += 1;
+            continue;
+        }
+        let s = m;
+        while m < wet.len() && wet[m] {
+            m += 1;
+        }
+        if ((m - s) as f64) * RIVER_STEP_M < MIN_REACH_M {
+            wet[s..m].iter_mut().for_each(|b| *b = false);
+        }
+    }
+    wet
+}
+
+/// Cut a link into pieces of running river. `sea`: the point is in the
+/// sea (the link ends at the first one); `stop`: the point is in a lake or
+/// left out (a piece ends one point into it and the next begins one point
+/// before its end); `wet_run`: [`wet_runs`] of a dry bed (all false for a
+/// running river). Returns the pieces, whether the sea ended the link,
+/// and whether the last piece runs to the end of the link.
+fn cut_pieces(sea: &[bool], stop: &[bool], wet_run: &[bool]) -> (Vec<Piece>, bool, bool) {
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut a: Option<usize> = None;
+    let mut cur_wet = false;
+    let mut ended_at_sea = false;
+    for m in 0..sea.len() {
+        if sea[m] {
+            if let Some(s0) = a.take() {
+                pieces.push(Piece { start: s0, end: m + 1, at_sea: true, in_water: cur_wet, joins_next: false });
+            }
+            ended_at_sea = true;
+            break;
+        }
+        match (stop[m], a) {
+            (true, Some(s0)) => {
+                // One point into the lake, so the reach ends in it.
+                pieces.push(Piece { start: s0, end: m + 1, at_sea: false, in_water: cur_wet, joins_next: false });
+                a = None;
+            }
+            (false, None) => {
+                a = Some(m.saturating_sub(1));
+                cur_wet = wet_run[m];
+            }
+            (false, Some(s0)) if wet_run[m] != cur_wet && m > s0 + 1 => {
+                // Dry bed meets water (or leaves it): the piece ends
+                // here and the next begins at the same point.
+                pieces.push(Piece { start: s0, end: m + 1, at_sea: false, in_water: cur_wet, joins_next: true });
+                a = Some(m);
+                cur_wet = wet_run[m];
+            }
+            _ => {}
+        }
+    }
+    let to_end = a.is_some();
+    if let Some(s0) = a {
+        pieces.push(Piece { start: s0, end: sea.len(), at_sea: false, in_water: cur_wet, joins_next: false });
+    }
+    (pieces, ended_at_sea, to_end)
+}
+
+/// One traced link between the two halves of the reach building: its
+/// centred line and what was decided about it as a whole.
+struct Traced {
+    pts: Vec<(f64, f64)>,
+    widths: Vec<f32>,
+    seasonal: bool,
+    depth: f32,
+    narrowed: bool,
+}
+
+/// Reaches that end at nothing: the last point is not at the map edge,
+/// not within two cells of the sea or a lake, not on another reach (its
+/// last 100 m do not count, unless it is the reach this one flows into:
+/// two stubs that end at the same spot do not end on each other), and the reach is not a dry bed ending in a marked sink. The
+/// same test as [`crate::quality`]'s "ending nowhere", a little stricter.
+fn reaches_ending_nowhere(reaches: &[Reach], spec: GridSpec, half: f64, ends_ok: &dyn Fn(usize) -> bool) -> Vec<usize> {
+    let (nx, ny) = (spec.nx as usize, spec.ny as usize);
+    let join2 = (crate::quality::JOIN_M as f64).powi(2);
+    let edge = half - crate::quality::JOIN_M as f64;
+    let mut out = Vec::new();
+    for (ri, r) in reaches.iter().enumerate() {
+        let Some(&(x, y)) = r.pts.last() else { continue };
+        if r.sink || x.abs() >= edge || y.abs() >= edge {
+            continue;
+        }
+        let mut joined = false;
+        if let Some(k) = cell_at(spec, x, y) {
+            let (i, j) = (k % nx, k / nx);
+            'w: for b in j.saturating_sub(2)..=(j + 2).min(ny - 1) {
+                for a in i.saturating_sub(2)..=(i + 2).min(nx - 1) {
+                    if ends_ok(b * nx + a) {
+                        joined = true;
+                        break 'w;
+                    }
+                }
+            }
+        }
+        if !joined {
+            joined = reaches.iter().enumerate().any(|(oi, o)| {
+                let n = if o.id == r.next_down { o.pts.len() } else { o.pts.len().saturating_sub(5) };
+                oi != ri && o.pts[..n].iter().any(|a| (a.0 - x).powi(2) + (a.1 - y).powi(2) <= join2)
+            });
+        }
+        if !joined {
+            out.push(ri);
+        }
+    }
+    out
 }
 
 /// A mask blurred with a Gaussian of `sigma_m` (0..1 per cell).
@@ -533,6 +684,11 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     // Links another link flows into (they are kept however short).
     let mut fed: Vec<u64> = links.iter().map(|l| l.next_down).filter(|&d| d != 0).collect();
     fed.sort_unstable();
+    // First every link's line and what the map guide leaves out of it;
+    // then no channel may be left ending at a left-out stretch
+    // ([`crate::stubs`]); then the reaches.
+    let mut traced: Vec<Traced> = Vec::with_capacity(links.len());
+    let mut stub_links: Vec<crate::stubs::StubLink> = Vec::with_capacity(links.len());
     for (l, pts) in links.iter().zip(lines) {
         let wet = pts.iter().filter(|&&(x, y)| cell_at(spec, x, y).is_some_and(|k| rest[k]) || occurrence(x, y) >= 50.0).count();
         let sometimes = pts.iter().filter(|&&(x, y)| (5.0..50.0).contains(&occurrence(x, y))).count();
@@ -602,82 +758,57 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
                 let len = (m - s) as f64 * RIVER_STEP_M;
                 if len < crate::osm::DROP_RUN_M {
                     gap[s..m].iter_mut().for_each(|b| *b = false);
-                } else {
-                    dropped_m += len;
                 }
             }
         }
+        // For the stub step: what each point is, and whether it lies along
+        // a mapped canal, drain or ditch.
+        let mut in_sea = false;
+        let class: Vec<crate::stubs::Pt> = pts
+            .iter()
+            .zip(&gap)
+            .map(|(&(x, y), &g)| {
+                let c = cell_at(spec, x, y);
+                in_sea |= c.is_some_and(|k| sea[k]);
+                if in_sea || c.is_some_and(|k| in_lake[k]) {
+                    crate::stubs::Pt::End
+                } else if g {
+                    crate::stubs::Pt::Gap
+                } else {
+                    crate::stubs::Pt::Keep
+                }
+            })
+            .collect();
+        let drain: Vec<bool> = pts.iter().map(|&(x, y)| cell_at(spec, x, y).is_some_and(|k| strict.is_some_and(|g| g.near_artificial[k] <= 30.0))).collect();
+        // A sink is for dry beds of a dry climate (not for a bed that is
+        // dry only because the map says intermittent).
+        let dry = seasonal && aridity < DRY_ARIDITY_SMALL;
+        stub_links.push(crate::stubs::StubLink { id: l.id, next_down: l.next_down, pts: class, drain, dry });
+        traced.push(Traced { pts, widths, seasonal, depth, narrowed });
+    }
+    let stub_plan = crate::stubs::resolve(&stub_links, RIVER_STEP_M);
+    drop(stub_links);
+    dropped_m += stub_plan.left_out_m;
+    for ((l, t), (gap, sink)) in links.iter().zip(traced).zip(stub_plan.gap.iter().zip(&stub_plan.sink)) {
+        let Traced { pts, widths, seasonal, depth, narrowed } = t;
         // A dry bed does not hold water: where a seasonal link runs in seen
         // river water for 100 m or more, that stretch is its own reach
         // with water (shorter wet spots stay part of the dry bed and are
         // carved dry).
-        let mut wet_run = vec![false; pts.len()];
-        if seasonal {
-            for (m, &(x, y)) in pts.iter().enumerate() {
-                wet_run[m] = cell_at(spec, x, y).is_some_and(|k| mask_river[k]);
-            }
-            let mut m = 0;
-            while m < wet_run.len() {
-                if !wet_run[m] {
-                    m += 1;
-                    continue;
-                }
-                let s = m;
-                while m < wet_run.len() && wet_run[m] {
-                    m += 1;
-                }
-                if ((m - s) as f64) * RIVER_STEP_M < MIN_REACH_M {
-                    wet_run[s..m].iter_mut().for_each(|b| *b = false);
-                }
-            }
-        }
+        let cells: Vec<Option<usize>> = pts.iter().map(|&(x, y)| cell_at(spec, x, y)).collect();
+        let wet_run = if seasonal { wet_runs(&cells.iter().map(|c| c.is_some_and(|k| mask_river[k])).collect::<Vec<_>>()) } else { vec![false; pts.len()] };
         let wet_depth = hydraulic_geometry(l.flow_m3s).1;
-        // Cut into pieces of running river: [a, b), ended by the sea, in
-        // water (of a seasonal link), flowing straight into the next piece.
-        let mut pieces: Vec<(usize, usize, bool, bool, bool)> = Vec::new();
-        let mut a: Option<usize> = None;
-        let mut cur_wet = false;
-        let mut ended_at_sea = false;
-        for (m, &(x, y)) in pts.iter().enumerate() {
-            let c = cell_at(spec, x, y);
-            let in_sea = c.is_some_and(|k| sea[k]);
-            let in_lk = c.is_some_and(|k| in_lake[k]) || gap[m];
-            if in_sea {
-                if let Some(s0) = a.take() {
-                    pieces.push((s0, m + 1, true, cur_wet, false));
-                }
-                ended_at_sea = true;
-                break;
-            }
-            match (in_lk, a) {
-                (true, Some(s0)) => {
-                    // One point into the lake, so the reach ends in it.
-                    pieces.push((s0, m + 1, false, cur_wet, false));
-                    a = None;
-                }
-                (false, None) => {
-                    a = Some(m.saturating_sub(1));
-                    cur_wet = wet_run[m];
-                }
-                (false, Some(s0)) if wet_run[m] != cur_wet && m > s0 + 1 => {
-                    // Dry bed meets water (or leaves it): the piece ends
-                    // here and the next begins at the same point.
-                    pieces.push((s0, m + 1, false, cur_wet, true));
-                    a = Some(m);
-                    cur_wet = wet_run[m];
-                }
-                _ => {}
-            }
-        }
+        // Cut into pieces of running river, ended by the sea, a lake or a
+        // left-out stretch.
+        let in_sea: Vec<bool> = cells.iter().map(|c| c.is_some_and(|k| sea[k])).collect();
+        let stop: Vec<bool> = cells.iter().zip(gap).map(|(c, &g)| g || c.is_some_and(|k| in_lake[k])).collect();
+        let (pieces, ended_at_sea, to_end) = cut_pieces(&in_sea, &stop, &wet_run);
         // The link ends in a left-out stretch: what is above it ends there.
-        let ends_in_gap = a.is_none() && !ended_at_sea && gap.last() == Some(&true);
-        if let Some(s0) = a {
-            pieces.push((s0, pts.len(), false, cur_wet, false));
-        }
+        let ends_in_gap = !to_end && !ended_at_sea && gap.last() == Some(&true);
         let count = pieces.len();
         // (piece, index of its reach, flows straight into the next piece)
         let mut made: Vec<(usize, usize, bool)> = Vec::new();
-        for (pi, (s0, s1, at_sea, in_water, joins_next)) in pieces.into_iter().enumerate() {
+        for (pi, Piece { start: s0, end: s1, at_sea, in_water, joins_next }) in pieces.into_iter().enumerate() {
             if s1 - s0 < 3 && !joins_next && made.last().is_none_or(|p| !p.2) {
                 continue;
             }
@@ -686,9 +817,12 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
             }
             let seasonal = seasonal && !in_water;
             let depth = if in_water { wet_depth } else { depth };
+            // A dry bed that ends in a marked sink (it ends at a left-out
+            // stretch, or where the link below is left out).
+            let is_sink = seasonal && sink[s1 - 1];
             // What is left between or beside left-out stretches, under
             // 400 m: not a river on its own.
-            if (gap[s0] || gap[s1 - 1]) && ((s1 - s0) as f64) * RIVER_STEP_M < 400.0 {
+            if (gap[s0] || gap[s1 - 1]) && !is_sink && ((s1 - s0) as f64) * RIVER_STEP_M < 400.0 {
                 dropped_m += (s1 - s0) as f64 * RIVER_STEP_M;
                 continue;
             }
@@ -713,16 +847,30 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
             made.push((pi, reaches.len(), joins_next));
             reaches.push(Reach {
                 id,
-                next_down: if last && !at_sea && !ended_at_sea && !ends_in_gap { l.next_down } else { 0 },
+                next_down: if last && !at_sea && !ended_at_sea && !ends_in_gap && !is_sink { l.next_down } else { 0 },
                 order: l.order,
                 q: l.flow_m3s,
                 upland: l.area_km2,
                 depth,
                 seasonal,
                 narrowed,
+                sink: is_sink,
                 floor: 0.0,
                 surface: vec![0.0; s1 - s0],
-                width: widths[s0..s1].to_vec(),
+                width: {
+                    let mut w = widths[s0..s1].to_vec();
+                    if is_sink {
+                        // The wash runs out: it narrows to its end.
+                        let n = w.len();
+                        let taper = ((SINK_TAPER_M / RIVER_STEP_M) as usize).min(n - 1).max(1);
+                        for q in 0..=taper {
+                            let t = q as f32 / taper as f32;
+                            let m = n - 1 - q;
+                            w[m] = w[m].min(SINK_END_WIDTH_M + (w[m] - SINK_END_WIDTH_M).max(0.0) * t);
+                        }
+                    }
+                    w
+                },
                 pts: pts[s0..s1].to_vec(),
             });
         }
@@ -743,6 +891,30 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
             }
         }
     }
+
+    // The last word: whatever the steps above left, no reach may end at
+    // nothing. One that does is dropped, and then whatever ended on it.
+    let mut swept = (0usize, 0.0f64);
+    loop {
+        let nowhere = reaches_ending_nowhere(&reaches, spec, half, &|k| sea[k] || in_lake[k]);
+        if nowhere.is_empty() {
+            break;
+        }
+        for &ri in nowhere.iter().rev() {
+            let r = reaches.remove(ri);
+            dry_reaches -= r.seasonal as usize;
+            swept.0 += 1;
+            swept.1 += (r.pts.len() - 1) as f64 * RIVER_STEP_M;
+        }
+        let mut ids: Vec<u64> = reaches.iter().map(|r| r.id).collect();
+        ids.sort_unstable();
+        for r in &mut reaches {
+            if r.next_down != 0 && ids.binary_search(&r.next_down).is_err() {
+                r.next_down = 0;
+            }
+        }
+    }
+    let sink_reaches = reaches.iter().filter(|r| r.sink).count();
 
     // River field: nearest reach point per cell within the bank reach.
     let mut fd = vec![f32::INFINITY; n];
@@ -973,10 +1145,14 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     ));
     site.notes.push(match (guide, opts.osm_guide) {
         (Some(g), _) => format!(
-            "rivers: traced on the heights with OpenStreetMap waterways as a guide ({} mapped rivers and streams, {} canals, drains and ditches in the area; the lines themselves are not in this file): {mapped_links} traced channels follow a mapped river or stream; {:.1} km of traced channel left out where no water was seen and the map shows no river (flat or built-up ground, or along a mapped canal, drain or ditch); {estuary_river} cells of tidal river kept as river{}",
+            "rivers: traced on the heights with OpenStreetMap waterways as a guide ({} mapped rivers and streams, {} canals, drains and ditches in the area; the lines themselves are not in this file): {mapped_links} traced channels follow a mapped river or stream; {:.1} km of traced channel left out where no water was seen and the map shows no river (flat or built-up ground, or along a mapped canal, drain or ditch); no river is left ending there: {} such stretches ({:.1} km) put back to join the channel above to its course below, {sink_reaches} dry beds end in a marked sink, {} stubs ({:.1} km) dropped; {estuary_river} cells of tidal river kept as river{}",
             g.natural_ways,
             g.artificial_ways,
             dropped_m / 1000.0,
+            stub_plan.joined,
+            stub_plan.joined_m / 1000.0,
+            stub_plan.dropped + swept.0,
+            (stub_plan.dropped_m + swept.1) / 1000.0,
             if strict.is_none() { "; the map has no rivers here, so nothing was left out on its word" } else { "" }
         ),
         (None, true) => "rivers: traced on the heights and the water seen from space; OpenStreetMap waterways were not available for this area".into(),
@@ -1347,6 +1523,123 @@ mod tests {
             worst = worst.max((y - (x - 300.0)).abs());
         }
         assert!(worst <= 25.0, "shore is {worst} m off the smooth line");
+    }
+
+    /// The dry-bed split: a dry bed never owns water. Where it runs in
+    /// seen river water for 100 m or more, that stretch is a reach of its
+    /// own, flowing on into the dry bed below it; a shorter wet spot stays
+    /// part of the dry bed.
+    #[test]
+    fn a_dry_bed_is_split_where_it_holds_water() {
+        // 40 points at 20 m: water at 10..20 (200 m) and at 30..32 (40 m).
+        let mut water = vec![false; 40];
+        water[10..20].iter_mut().for_each(|b| *b = true);
+        water[30..32].iter_mut().for_each(|b| *b = true);
+        let wet = wet_runs(&water);
+        assert!(wet[10..20].iter().all(|b| *b), "the 200 m run is a wet reach");
+        assert_eq!(wet.iter().filter(|b| **b).count(), 10, "the 40 m spot stays dry bed");
+        // Exactly 100 m (5 points) counts, 80 m does not.
+        assert_eq!(wet_runs(&[true, true, true, true, true]).iter().filter(|b| **b).count(), 5);
+        assert_eq!(wet_runs(&[false, true, true, true, true]).iter().filter(|b| **b).count(), 0);
+        let none = vec![false; 40];
+        let (pieces, at_sea, to_end) = cut_pieces(&none, &none, &wet);
+        assert!(!at_sea && to_end);
+        assert_eq!(
+            pieces,
+            [
+                Piece { start: 0, end: 11, at_sea: false, in_water: false, joins_next: true },
+                Piece { start: 10, end: 21, at_sea: false, in_water: true, joins_next: true },
+                Piece { start: 20, end: 40, at_sea: false, in_water: false, joins_next: false },
+            ]
+        );
+        // Each piece begins at the point the one before ends on.
+        assert!(pieces.windows(2).all(|w| w[0].end - 1 == w[1].start));
+        // A running river (no wet runs) is one piece.
+        let (pieces, _, _) = cut_pieces(&none, &none, &none);
+        assert_eq!(pieces, [Piece { start: 0, end: 40, at_sea: false, in_water: false, joins_next: false }]);
+    }
+
+    #[test]
+    fn links_are_cut_at_the_sea_lakes_and_left_out_stretches() {
+        let n = 30;
+        let mut sea = vec![false; n];
+        let mut stop = vec![false; n];
+        let wet = vec![false; n];
+        // A lake at 8..12, a left-out stretch at 20..25, the sea from 28.
+        stop[8..12].iter_mut().for_each(|b| *b = true);
+        stop[20..25].iter_mut().for_each(|b| *b = true);
+        sea[28..].iter_mut().for_each(|b| *b = true);
+        let (pieces, at_sea, to_end) = cut_pieces(&sea, &stop, &wet);
+        assert!(at_sea && !to_end);
+        let spans: Vec<(usize, usize, bool)> = pieces.iter().map(|p| (p.start, p.end, p.at_sea)).collect();
+        // Each piece ends one point into what stops it and the next begins
+        // one point before the stop ends.
+        assert_eq!(spans, [(0, 9, false), (11, 21, false), (24, 29, true)]);
+        // The link ends left out: the last piece does not run to its end.
+        let mut stop = vec![false; n];
+        stop[20..].iter_mut().for_each(|b| *b = true);
+        let (pieces, at_sea, to_end) = cut_pieces(&vec![false; n], &stop, &wet);
+        assert!(!at_sea && !to_end);
+        assert_eq!(pieces.len(), 1);
+        assert_eq!((pieces[0].start, pieces[0].end), (0, 21));
+    }
+
+    fn reach(id: u64, next_down: u64, pts: Vec<(f64, f64)>, sink: bool) -> Reach {
+        let n = pts.len();
+        Reach { id, next_down, order: 1, q: 1.0, upland: 5.0, depth: 0.5, seasonal: sink, floor: 0.0, narrowed: false, sink, pts, width: vec![6.0; n], surface: vec![0.0; n] }
+    }
+
+    #[test]
+    fn a_reach_must_end_somewhere() {
+        let spec = GridSpec::centered(4000.0, 10.0);
+        let half = 2000.0;
+        // Points every 20 m or less, as the converter makes them.
+        let line = |x0: f64, y0: f64, x1: f64, y1: f64| -> Vec<(f64, f64)> {
+            let n = (((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt() / 20.0).ceil();
+            (0..=n as usize).map(|q| (x0 + (x1 - x0) * q as f64 / n, y0 + (y1 - y0) * q as f64 / n)).collect()
+        };
+        // A lake around (500, 500).
+        let lake = |k: usize| {
+            let (x, y) = spec.pos((k % spec.nx as usize) as u32, (k / spec.nx as usize) as u32);
+            (x - 500.0).abs() <= 50.0 && (y - 500.0).abs() <= 50.0
+        };
+        let reaches = vec![
+            reach(1, 0, line(0.0, 1500.0, 0.0, 0.0), false),              // the main river: stops mid-plain
+            reach(2, 1, line(-800.0, 800.0, 0.0, 700.0), false),          // joins the main river
+            reach(3, 0, line(900.0, 900.0, 540.0, 540.0), false),         // ends in the lake
+            reach(4, 0, line(1500.0, 0.0, 1990.0, 0.0), false),           // leaves by the map edge
+            reach(5, 0, line(-1500.0, -500.0, -1000.0, -500.0), true),    // a dry bed ending in a marked sink
+            reach(6, 0, line(-1500.0, -1500.0, -1000.0, -1500.0), false), // stops mid-plain
+            reach(7, 0, line(-1000.0, -1100.0, -1000.0, -1490.0), false), // ends at the end of 6: not an end
+        ];
+        assert_eq!(reaches_ending_nowhere(&reaches, spec, half, &lake), [0, 5, 6]);
+        // With the main river running on to the edge, only 6 and 7 remain;
+        // without 6 and 7, nothing.
+        let mut fixed = reaches;
+        fixed[0] = reach(1, 0, line(0.0, 1500.0, 0.0, -1995.0), false);
+        assert_eq!(reaches_ending_nowhere(&fixed, spec, half, &lake), [5, 6]);
+        fixed.truncate(5);
+        assert!(reaches_ending_nowhere(&fixed, spec, half, &lake).is_empty());
+    }
+
+    #[test]
+    fn a_marked_sink_is_read_from_the_widths() {
+        let pt = |w: f32| RiverPoint { x: 0.0, y: 0.0, width_m: w, surface_m: 1.0, bed_m: 1.0 };
+        let river = |seasonal: bool, widths: &[f32]| River {
+            source_id: 1,
+            stream: true,
+            order: 1,
+            mean_flow_m3s: 0.1,
+            upstream_area_km2: 3.0,
+            points: widths.iter().map(|&w| pt(w)).collect(),
+            seasonal,
+            next_down: 0,
+        };
+        assert!(ends_in_marked_sink(&river(true, &[6.0, 6.0, 5.0, 3.5, SINK_END_WIDTH_M])));
+        // A running river is never a sink; nor is a dry bed of even width.
+        assert!(!ends_in_marked_sink(&river(false, &[6.0, 6.0, 5.0, 3.5, SINK_END_WIDTH_M])));
+        assert!(!ends_in_marked_sink(&river(true, &[6.0, 6.0, 6.0, 6.0, 6.0])));
+        assert!(!ends_in_marked_sink(&river(true, &[4.0, 4.0, 4.0, 4.0, 4.0])));
     }
 
     #[test]
