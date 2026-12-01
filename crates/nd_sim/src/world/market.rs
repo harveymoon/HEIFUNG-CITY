@@ -158,7 +158,7 @@ impl World {
                 if shop_rent > 0.0 {
                     // [tenants] To the owner of the building it stands in.
                     let host = self.host_of(bid);
-                    if self.city_owns(host) {
+                    if host != bid && self.city_owns(host) {
                         // [r25-viewdeck] A unit in a building the city runs
                         // (a ferry terminal's cafe and kiosk): its rent is
                         // the city's, with the terminal's takings (the
