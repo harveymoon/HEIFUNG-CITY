@@ -41,6 +41,12 @@ pub fn max_save_text(packed: usize) -> usize {
     packed.saturating_mul(200).clamp(64 << 20, 2 << 30)
 }
 
+thread_local! {
+    /// [r25-site2] Where the load running on this thread looks for a site
+    /// file kept apart from its save (`World::read_save`).
+    static SITE_STORES: std::cell::RefCell<Vec<std::path::PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl World {
     /// The RON format: pretty RON, nested six deep.
     pub(super) fn ron_config() -> ron::ser::PrettyConfig {
@@ -106,11 +112,39 @@ impl World {
         buf.into_inner().map_err(|e| e.into_error())?.finish()?.flush()
     }
 
+    /// [r25-site2] [`World::write_ron_gz`] for the saves the game writes by
+    /// itself (rotating autosaves, the history's snapshots), on a real
+    /// place: the site file (3 to 7 MB, the same in every save of the game)
+    /// is written once into `store` (`sites/` beside the saves) and left
+    /// out of the save, which names it by its fingerprint. Loading looks
+    /// for it beside the save and up to two folders above
+    /// ([`World::read_save`]). A save the player makes is written whole
+    /// ([`World::write_ron_gz`]): one file that can be copied anywhere.
+    /// On a generated map, or if the store cannot be written, this is
+    /// `write_ron_gz`.
+    pub fn write_ron_gz_apart(&self, out: impl std::io::Write, store: &std::path::Path) -> std::io::Result<()> {
+        let apart = self.landscape.site_ground().is_some_and(|s| !s.file_missing() && s.store_in(store).is_ok());
+        if !apart {
+            return self.write_ron_gz(out);
+        }
+        crate::landscape::site::without_site_file(|| self.write_ron_gz(out))
+    }
+
     /// [saves] A world from a save file's bytes: gzip-compressed RON
     /// ([`World::write_ron_gz`]) or plain RON (every older save).
     pub fn from_save_bytes(bytes: &[u8]) -> Result<Self, String> {
         let text = save_text(bytes).map_err(|e| e.to_string())?;
         Self::from_ron(&text).map_err(|e| e.to_string())
+    }
+
+    /// [r25-site2] [`World::from_save_bytes`] of a save that may keep its
+    /// site file apart: looked for in the folders `stores`.
+    pub fn from_save_bytes_with(bytes: &[u8], stores: &[std::path::PathBuf]) -> Result<Self, String> {
+        let text = save_text(bytes).map_err(|e| e.to_string())?;
+        SITE_STORES.with(|s| *s.borrow_mut() = stores.to_vec());
+        let w = Self::from_ron(&text).map_err(|e| e.to_string());
+        SITE_STORES.with(|s| s.borrow_mut().clear());
+        w
     }
 
     /// [saves] [`World::from_save_bytes`] of a file. The compressed bytes
@@ -121,7 +155,20 @@ impl World {
             let bytes = std::fs::read(path.as_ref()).map_err(|e| e.to_string())?;
             save_text(&bytes).map_err(|e| e.to_string())?
         };
-        Self::from_ron(&text).map_err(|e| e.to_string())
+        // [r25-site2] An autosave or snapshot of a city on a real place
+        // keeps the site file apart: in `sites/` beside the save or up to
+        // two folders above it (`saves/history/<game>/` is two below).
+        let mut stores = Vec::new();
+        let mut dir = path.as_ref().parent();
+        for _ in 0..3 {
+            let Some(d) = dir else { break };
+            stores.push(d.join(crate::landscape::site::SITE_STORE));
+            dir = d.parent();
+        }
+        SITE_STORES.with(|s| *s.borrow_mut() = stores);
+        let w = Self::from_ron(&text).map_err(|e| e.to_string());
+        SITE_STORES.with(|s| s.borrow_mut().clear());
+        w
     }
 
     pub fn from_ron(text: &str) -> Result<Self, ron::error::SpannedError> {
@@ -131,6 +178,10 @@ impl World {
             Some(w) => w,
             None => crate::prof!("load_parse", ron::from_str(text))?,
         };
+        // [r25-site2] The site file of a save written without it. Not
+        // found: the ground is bare and `Landscape::check_site` says why.
+        let stores = SITE_STORES.with(|s| s.borrow().clone());
+        let _ = w.landscape.attach_site_file(&stores);
         crate::prof!("load_after_load", w.after_load());
         Ok(w)
     }
@@ -156,6 +207,11 @@ impl World {
         // [grid-weather] A save from before the climates keeps its weather
         // but learns which climate it is in.
         self.weather.climate = self.landscape.params.climate;
+        // [r25-site2] A site city from the first builds: which water rules
+        // it was made by (before anything reads its ground).
+        if self.landscape.site_ground().is_some_and(|s| s.rules < crate::landscape::site::rules_now()) {
+            self.landscape.settle_site_rules();
+        }
         // [r25-site] A real place keeps its own weather numbers.
         self.weather.normals = self.landscape.site_profile();
         // [r13-leftovers] A land-value grid that cannot be read (a damaged

@@ -102,7 +102,9 @@ pub(super) fn sync_scatter(
 ) {
     let _t = crate::frame_stats::span("sync_scatter");
     let w = &sim.world;
-    let signature = (w.roads.version, w.zones.len());
+    // [r25-site2] And the land: a tile bought on a real place leaves the
+    // roads as they were, and its forest and scrub must still be grown.
+    let signature = (w.roads.version, w.zones.len(), w.landscape.version());
     if state.scatter_signature == Some(signature) && !assets.palette_changed && !sim.full_rebuild {
         return;
     }

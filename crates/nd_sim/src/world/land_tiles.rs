@@ -4,7 +4,7 @@
 //! starting map.
 
 use super::*;
-use crate::landscape::{outer_tiles, tile_direction, tile_rect, tile_ring, Tile, WaterKind, MAX_GRADED_SLOPE, MAX_TERRACE_SLOPE};
+use crate::landscape::{outer_tiles, tile_rect, tile_ring, Tile, WaterKind, MAX_GRADED_SLOPE, MAX_TERRACE_SLOPE};
 
 /// What the first tile bought costs before its land is weighed in.
 pub const TILE_BASE_PRICE: f32 = 30_000.0;
@@ -305,7 +305,7 @@ impl World {
     /// in. Returns the price paid.
     pub fn buy_tile(&mut self, t: Tile) -> Result<f32, String> {
         let price = self.tile_offer(t)?;
-        self.economy.debit_item(crate::economy::Flow::Construction, price, crate::economy::Item::Named(format!("land: the {} tile", tile_direction(t))));
+        self.economy.debit_item(crate::economy::Flow::Construction, price, crate::economy::Item::Named(format!("land: the {} tile", self.landscape.tile_direction(t))));
         // [r24-edge] And what is under way at the old edge goes on to the new.
         self.take_land(&[t]);
         Ok(price)

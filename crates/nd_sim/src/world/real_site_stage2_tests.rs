@@ -400,7 +400,7 @@ fn dropped_water_is_listed_item_by_item() {
     let text = ron::to_string(g).unwrap();
     assert!(!text.contains("dry hollow\""), "the dropped list is not saved");
     // An old site save without the newer fields still reads.
-    let cut = text.replace(&format!("label:{:?},", g.label), "").replace("rules:1,", "");
+    let cut = text.replace(&format!("label:{:?},", g.label), "").replace(&format!("rules:{},", crate::landscape::site::rules_now()), "");
     if cut != text {
         let back: crate::landscape::SiteGround = ron::from_str(&cut).expect("a site without label or rules loads");
         assert_eq!(back.rules, 1);
