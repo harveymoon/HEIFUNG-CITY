@@ -76,6 +76,8 @@ pub(super) fn status(ctx: &Ctx) -> Value {
         "message": ctx.flags.message, "tool_status": ctx.tools.status, "event_seq": ctx.log.seq,
         "favourites": ctx.tools.favorites.iter().map(|&f| key_str(f)).collect::<Vec<_>>(),
     });
+    // [r23-life] Births, deaths and new households: yesterday's and all time, and the age pyramid by decade.
+    v["life"] = life_json(w);
     // [r16-crash] The last tick that failed and paused the game, if any.
     v["sim_fault"] = json!(ctx.sim.fault);
     // [r12-yards] Households' things on screen.
@@ -153,4 +155,9 @@ pub(super) fn status(ctx: &Ctx) -> Value {
     v["bike_parking"] = bike_parking_json(w);
     v["review_hint"] = json!("for a whole-city review call report (then map, history, list)");
     v
+}
+
+/// [r23-life] `status.life` (its own function: the status `json!` is at the macro recursion limit).
+fn life_json(w: &nd_sim::World) -> serde_json::Value {
+    json!({ "yesterday": w.society.life.yesterday, "total": w.society.life.total, "age_pyramid": w.age_pyramid(), "days_per_year": nd_sim::life::DAYS_PER_YEAR })
 }

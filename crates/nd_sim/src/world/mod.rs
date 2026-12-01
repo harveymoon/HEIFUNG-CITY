@@ -131,6 +131,10 @@ pub mod land_tiles;
 #[cfg(test)]
 mod land_tiles_tests;
 mod ledger;
+// [r23-life] Ageing, births, deaths, new households.
+mod life;
+#[cfg(test)]
+mod life_tests;
 mod view_extent;
 mod save;
 mod save_parallel;
@@ -571,6 +575,10 @@ pub struct WorldConfig {
     /// [social] People talking, friendships and feuds, groups
     /// (`world/social/`). Tests about other systems may turn it off.
     pub social: bool,
+    /// [r23-life] People age, are born, die, move out and pair up
+    /// (`world/life.rs`). On in every game and old save; probes turn it
+    /// off for a before/after.
+    pub life: bool,
     /// [r18-eboats] Stations on the water keep emergency boats
     /// (`world/eboats.rs`). Off, none (as before round 18).
     pub emergency_boats: bool,
@@ -615,6 +623,7 @@ impl Default for WorldConfig {
             society: true,
             dead_ends_lead_elsewhere: false,
             social: true,
+            life: true,
             emergency_boats: true,
             civic_sites: !cfg!(test),
         };

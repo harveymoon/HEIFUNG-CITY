@@ -16,6 +16,10 @@ pub struct Society {
     pub crime: crate::crime::Crime,
     pub homeless: crate::homeless::Homeless,
     pub trash: crate::trash::Trash,
+    /// [r23-life] Births, deaths, moves out (`crate::life`). Old saves
+    /// start at zero.
+    #[serde(default)]
+    pub life: crate::life::Life,
     /// Saved, so a loaded game goes on as one left running (a save from
     /// before it was kept reseeds it from the seed and the clock).
     #[serde(with = "crate::rng_save::opt")]
