@@ -81,6 +81,36 @@ impl Cache {
     pub fn known_missing(&self, source: &str, url: &str) -> bool {
         self.path(source, &format!("{}/MISSING", url_key(url))).exists()
     }
+
+    /// Every "this file does not exist" marker in the cache (optionally of
+    /// one source), sorted. `wi cache missing` lists them.
+    pub fn missing_markers(&self, source: Option<&str>) -> Vec<PathBuf> {
+        fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+            let Ok(rd) = std::fs::read_dir(dir) else { return };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.file_name().is_some_and(|n| n == "MISSING") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&source.map(|s| self.root.join(s)).unwrap_or_else(|| self.root.clone()), &mut out);
+        out.sort();
+        out
+    }
+
+    /// Forget the missing markers (so the next fetch asks the server
+    /// again); returns how many were removed. `wi cache missing --clear`.
+    pub fn clear_missing(&self, source: Option<&str>) -> anyhow::Result<usize> {
+        let markers = self.missing_markers(source);
+        for p in &markers {
+            std::fs::remove_file(p)?;
+        }
+        Ok(markers.len())
+    }
 }
 
 /// A cache path for a URL: host and path with unsafe characters replaced.
@@ -100,6 +130,23 @@ mod tests {
         c.put("test", "a/b.bin", b"hello").unwrap();
         assert_eq!(c.get("test", "a/b.bin").as_deref(), Some(&b"hello"[..]));
         assert!(c.get("test", "missing").is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn missing_markers_can_be_listed_and_cleared() {
+        let dir = std::env::temp_dir().join(format!("wi_cache_missing_{}", std::process::id()));
+        let c = Cache::at(&dir);
+        c.mark_missing("a", "https://x.y/t1.tif").unwrap();
+        c.mark_missing("b", "https://x.y/t2.tif").unwrap();
+        c.put("a", "x.y/t1.tif/r0_10", b"data").unwrap();
+        assert!(c.known_missing("a", "https://x.y/t1.tif"));
+        assert_eq!(c.missing_markers(None).len(), 2);
+        assert_eq!(c.clear_missing(Some("a")).unwrap(), 1);
+        assert!(!c.known_missing("a", "https://x.y/t1.tif") && c.known_missing("b", "https://x.y/t2.tif"));
+        // Data next to a marker is kept.
+        assert!(c.get("a", "x.y/t1.tif/r0_10").is_some());
+        assert_eq!(c.clear_missing(None).unwrap(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

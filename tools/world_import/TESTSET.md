@@ -64,7 +64,7 @@ For each place, in `Q:/BUILD_CACHE/Heifung_District/shots/wi/testset/`:
 - **Fetch warnings** (a source that failed) now go into the site file's notes, and the app
   shows them.
 
-## Known gaps seen in the pictures
+## Known gaps seen in the pictures (state of 2026-11-30; see "Rivers, round 25" below for what changed)
 
 - Ephemeral desert rivers (the Swakop) are drawn as running rivers: HydroRIVERS gives a modelled
   mean flow. In B climates low-flow reaches should become dry beds.
@@ -75,3 +75,106 @@ For each place, in `Q:/BUILD_CACHE/Heifung_District/shots/wi/testset/`:
 - The preview colours land by height, not by land cover, so the desert looks green in the plan
   view (the cover layer picture shows it as bare).
 - Salt pans and estuary water next to the sea become sea (Figueira da Foz fixture).
+
+## Rivers, round 25 (lane wi-rivers, 2026-12-01)
+
+Rivers are now traced from the heights by flow routing and shaped by the water satellites saw
+(method in README.md, data and licences in CREDITS.md). The site files of this run are in
+`Q:/BUILD_CACHE/Heifung_District/runs/wi-rivers/` (Harvey's two places) and `.../runs/wi-rivers/testset/`
+(the ten places plus `kauai_hanalei`, 22.195N 159.480W, a Hawaii site with real rivers). The files
+in `runs/wi` are the "before" and were not touched. Conversion takes 1.0-2.1 s per site.
+
+### How a river is measured (`wi rivers <files> --table`)
+
+- **Near seen water**: for river points within 60 m of water seen from space (DEM water mask,
+  WorldCover, JRC): the share inside it, and the mean and 90th-percentile distance to it.
+- **Above the valley floor**: on the raw 30 m surface heights, how far the ground at a river
+  point is above the lowest ground within 90 m across the channel. Median, 90th percentile, and
+  the share over 3 m. Only points on open ground count (under trees and between buildings the
+  raw heights are roofs and tree tops).
+- **Uphill**: share of open-ground points whose raw ground is over 3 m above the low ground the
+  same river already passed.
+- **Surface rising**: points where the river's own water surface in the site file rises going
+  downstream, also across a confluence. Must be 0.
+- **Ending nowhere**: reaches that end on dry land inside the map (not at the sea, a lake,
+  another river or the map edge). Must be 0.
+
+The raw heights are a surface model with a few metres of noise, so the middle columns never
+reach zero; they are for comparing before and after, not absolute marks.
+
+### Before (HydroRIVERS lines moved onto the mask, site format 1.0)
+
+| Site | Reaches (dry beds) | Length | Near seen water: inside / mean / p90 distance | Above the valley floor (open ground): median / p90 / share over 3 m | Uphill (open ground) | Surface rising | Ending nowhere |
+|---|---|---|---|---|---|---|---|
+| 33.792N_118.380W_15.6km | 4 (0) | 13.0 km | no river near seen water | 0.9 m / 3.1 m / 10% (251 pts) | 14.3% | 0 | 0 |
+| 9.364N_79.874W_10.8km | 13 (0) | 17.7 km | no river near seen water | 0.3 m / 4.1 m / 14% (548 pts) | 13.7% | 0 | 1 |
+| ebro_delta | 4 (0) | 18.8 km | 99% / 0 m / 0 m (635 pts) | 0.0 m / 0.3 m / 0% (870 pts) | 0.0% | 0 | 0 |
+| arcachon | 3 (0) | 9.5 km | no river near seen water | 0.6 m / 2.1 m / 6% (283 pts) | 5.7% | 0 | 0 |
+| malaren | 9 (0) | 25.9 km | no river near seen water | 0.0 m / 0.2 m / 4% (1271 pts) | 3.1% | 0 | 0 |
+| tofino | 5 (0) | 3.7 km | no river near seen water | 5.9 m / 12.4 m / 67% (18 pts) | 0.0% | 0 | 1 |
+| swakopmund | 3 (0) | 16.7 km | 16% / 118 m / 259 m (74 pts) | 0.5 m / 2.1 m / 5% (653 pts) | 1.1% | 0 | 0 |
+| utqiagvik | 4 (0) | 10.2 km | no river near seen water | 0.2 m / 1.3 m / 1% (400 pts) | 4.2% | 0 | 1 |
+| hilo | 0 (0) | 0.0 km | no river near seen water | no points on open ground | - | 0 | 0 |
+| zanzibar | 11 (0) | 22.1 km | no river near seen water | 1.6 m / 6.0 m / 30% (674 pts) | 20.6% | 0 | 0 |
+| the_wash | 10 (0) | 32.5 km | 84% / 7 m / 23 m (833 pts) | 0.0 m / 1.4 m / 2% (1297 pts) | 2.8% | 0 | 1 |
+| molde | 6 (0) | 12.0 km | no river near seen water | 5.3 m / 19.5 m / 65% (316 pts) | 13.3% | 0 | 1 |
+| kauai_hanalei | 0 (0) | 0.0 km | no river near seen water | no points on open ground | - | 0 | 0 |
+
+### After (flow routing + seen water, site format 1.1)
+
+| Site | Reaches (dry beds) | Length | Near seen water: inside / mean / p90 distance | Above the valley floor (open ground): median / p90 / share over 3 m | Uphill (open ground) | Surface rising | Ending nowhere |
+|---|---|---|---|---|---|---|---|
+| 33.792N_118.380W_15.6km | 24 (24) | 44.3 km | 82% / 3 m / 5 m (17 pts) | 0.3 m / 2.4 m / 9% (273 pts) | 4.0% | 0 | 0 |
+| 9.364N_79.874W_10.8km | 20 (0) | 16.1 km | 97% / 0 m / 0 m (98 pts) | 0.8 m / 5.3 m / 23% (639 pts) | 16.0% | 0 | 0 |
+| ebro_delta | 17 (4) | 26.1 km | 100% / 0 m / 0 m (654 pts) | 0.0 m / 0.5 m / 0% (1264 pts) | 0.0% | 0 | 0 |
+| arcachon | 10 (0) | 18.1 km | no river near seen water | 0.9 m / 3.7 m / 13% (545 pts) | 5.3% | 0 | 0 |
+| malaren | 25 (0) | 18.1 km | 90% / 1 m / 0 m (30 pts) | 0.2 m / 2.4 m / 7% (756 pts) | 3.8% | 0 | 0 |
+| tofino | 2 (0) | 0.8 km | no river near seen water | 0.9 m / 9.0 m / 23% (22 pts) | 4.5% | 0 | 0 |
+| swakopmund | 26 (26) | 49.4 km | 8% / 118 m / 269 m (63 pts) | 0.1 m / 0.5 m / 0% (2242 pts) | 0.0% | 0 | 0 |
+| utqiagvik | 19 (0) | 18.9 km | 98% / 0 m / 0 m (272 pts) | 0.0 m / 0.3 m / 0% (918 pts) | 0.0% | 0 | 0 |
+| hilo | 49 (0) | 94.3 km | 75% / 29 m / 142 m (76 pts) | 0.8 m / 4.4 m / 19% (4185 pts) | 1.5% | 0 | 0 |
+| zanzibar | 32 (1) | 38.6 km | 73% / 4 m / 15 m (33 pts) | 1.2 m / 4.2 m / 20% (1265 pts) | 13.8% | 0 | 0 |
+| the_wash | 30 (0) | 34.1 km | 98% / 0 m / 0 m (860 pts) | 0.0 m / 0.9 m / 1% (1605 pts) | 0.4% | 0 | 0 |
+| molde | 12 (0) | 15.7 km | no river near seen water | 0.0 m / 1.6 m / 5% (552 pts) | 1.4% | 0 | 0 |
+| kauai_hanalei | 15 (0) | 36.7 km | 99% / 0 m / 0 m (109 pts) | 0.0 m / 3.8 m / 14% (1461 pts) | 1.7% | 0 | 0 |
+
+What the numbers say:
+
+- Hilo and Kauai had **no rivers at all** (no HydroSHEDS cover); they now have 94 km and 37 km,
+  99% inside the seen channel on Kauai.
+- Molde and Tofino: rivers sat on hillsides (65% and 67% of points over 3 m above the valley
+  floor); now 5% and 23% (Tofino has 22 open-ground points only: forest).
+- Reaches ending nowhere: 5 sites had one; now none. Water surfaces never rise.
+- Where water was seen, the rivers are in it: The Wash 84% -> 98%, Panama, Malaren, Utqiagvik,
+  Kauai 90-99% where there was no match before.
+- Dry climates: Los Angeles (24) and Swakopmund (26) are all dry beds; before, they were drawn
+  as running rivers.
+- Worse or not better: Panama's "above the valley floor" went from 14% to 23% and Arcachon's
+  from 6% to 13%: more small streams are drawn now (20 against 13 reaches; 10 against 3), and
+  small streams under partial tree cover measure badly on a surface model. Zanzibar and Panama
+  keep 14-16% "uphill" for the same reason. Swakopmund's 8% "inside seen water" is the dry bed
+  passing the lagoon at its mouth: a dry bed has no water cells by design.
+
+### Pictures
+
+`Q:/BUILD_CACHE/Heifung_District/shots/wi-rivers/`:
+
+- `pairs/<coordinates>_water_pair.png` and `pairs/<coordinates>_plan_pair.png`: before (left) and
+  after (right), 26 pictures for the 13 sites (named by the site's coordinates, for example
+  `40.715N_0.780E_10.8km_plan_pair.png` for ebro_delta).
+- `before/` and `after/`: the single pictures (plan, water, cover, relief, trees, 3D).
+- `dateline/`: a site across the +-180 degree line (16.850S 179.990E).
+
+### Known gaps after this round
+
+- On dead-flat ground with no seen water (rice fields of the Ebro delta, fens) the course of a
+  stream coming off the hills is a guess, drawn as straight runs. Streams there are left out
+  below 50 km² unless water was seen.
+- Small streams under forest follow the tree-top surface minus an estimate (Panama, Zanzibar).
+- Tidal estuary funnels become sea, not river (The Wash's outfalls), as before.
+- The Los Angeles plain gets many dry washes; real ones are concrete channels, some of them
+  (seen as water) are found, the smaller ones are plausible rather than real.
+- A stream neither the heights nor the satellites show does not exist in the site.
+- Land-cover "water" on steep slopes that JRC never saw as water is now taken as land (2177
+  patches at the date-line test site, cloud shadow); a real pond on a slope under 0.2 ha could
+  go with it.

@@ -11,10 +11,11 @@
 //!    ground (error mask, canopy and built-up removal, despike, void fill,
 //!    edge-keeping smoothing), then upsample to the 10 m grid with seeded
 //!    detail whose slope follows the local slope.
-//! 3. [`water`]: local sea level to 0 m, sea / lake / river classes, lakes
-//!    flattened to one level, HydroRIVERS lines carved with beds falling
-//!    downstream and widths from discharge, the coast blended into GEBCO
-//!    depths along a shelf slope.
+//! 3. [`water`]: shores smoothed, local sea level to 0 m, sea / lake / river
+//!    classes, lakes flattened to one level, rivers traced on the heights
+//!    by flow routing ([`hydro`]) and carved with beds falling downstream
+//!    and widths from the flow or the observed channel, dry beds in dry
+//!    climates, the coast blended into GEBCO depths along a shelf slope.
 //! 4. [`cover`]: land cover made consistent with the water, tree cover %.
 //! 5. [`climate`]: Köppen class and TerraClimate normals (sunshine hours
 //!    from solar radiation against the clear-sky radiation at the latitude).
@@ -32,7 +33,9 @@ pub mod cover;
 pub mod far;
 pub mod fixture;
 pub mod heights;
+pub mod hydro;
 pub mod preview;
+pub mod quality;
 pub mod resample;
 pub mod util;
 pub mod water;
@@ -74,6 +77,8 @@ impl Default for ConvertOptions {
 pub struct Work {
     /// Heights on the 30 m work grid (source datum, NaN = hole).
     pub coarse: Grid<f32>,
+    /// The same before the cleanup (what the source says, trees and all).
+    pub coarse_raw: Grid<f32>,
     /// Height error (GLO-30 HEM, metres) on the work grid, NaN if unknown.
     pub coarse_err: Grid<f32>,
     /// Share of trees / built-up in each work cell, 0..1.
