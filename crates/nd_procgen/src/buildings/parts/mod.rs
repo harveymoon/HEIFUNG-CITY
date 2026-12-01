@@ -145,7 +145,21 @@ fn mul4(c: [f32; 4], k: f32) -> [f32; 4] {
 pub fn window_light(g: &mut Geometry, c: &Ctx, emit: impl FnOnce(&mut Geometry)) {
     let (vstart, istart) = (g.get(Glow).positions.len(), g.get(Glow).indices.len());
     emit(g);
-    if !c.dynamic_lights || g.get(Glow).positions.len() == vstart {
+    if g.get(Glow).positions.len() == vstart {
+        return;
+    }
+    // [r25-art] The lamp of the room behind it: the colour of real light
+    // for the building's use, at the brightness the style drew.
+    if c.room_light != super::RoomLight::Own {
+        let glow = g.part(Glow);
+        let at = glow.positions[vstart];
+        let low = glow.positions[vstart..].iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+        for col in &mut glow.colors[vstart..] {
+            let t = c.room_light.tint(c.seed, at, low, c.light_accent, [col[0], col[1], col[2]]);
+            *col = [t[0], t[1], t[2], col[3]];
+        }
+    }
+    if !c.dynamic_lights {
         return;
     }
     let (glow, glass) = glow_and_glass(g);

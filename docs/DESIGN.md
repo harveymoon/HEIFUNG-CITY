@@ -3771,3 +3771,10 @@ Unscheduled ideas: the "Extras" section of `todo.md` (the first backlog is
 After v0.17 the work went in agent rounds (round 1 to 12 by 2026-11-21) rather than numbered
 versions; what each round did is in `todo.md` ("Agents running") and, for finished items, in
 `docs/archive/todo_done_2026-11-21.md`.
+
+## Round 25 art notes [r25-art]
+
+- **Window light is the room's lamp, not the district's paint.** `buildings/room_light.rs` `RoomLight` (Home, Office, Mixed, Works, Civic, Own) is set once per building in `Ctx::new`; `parts::window_light` recolours each lit pane by a hash of its place (no random draws). Venues, attractions and story districts with their own night light keep the look's colours (`Own`); a neon strip's offices and flats keep one pane in eight (`NEON_STRIP_ACCENT`).
+- **Anything drawn on a lofted (twisting or tapering) wall goes on `LoftFacet`** (`parts/facades.rs`), which follows the wall's two triangles. Flat panes on a mid-floor outline cut through the glass.
+- **One tower crane:** `buildings/crane.rs` `TowerCrane` (mast and slewing head as separate geometry, in mast coordinates), stood with `construction::stand_crane`. The crawler crane is the only other site crane.
+- **`TunnelTag` is shared** by road tunnels and the metro's tunnels and cars (the Underground view shows them all). Whoever despawns by it must leave out the other owner's entities (`MetroTunnelTag`, `MetroCarTag`). `ND_DESPAWN_TRACE=1` logs every entity that goes with its components, to look up the id in a Bevy 'Entity despawned' warning.

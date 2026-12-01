@@ -147,11 +147,15 @@ use serde::{Deserialize, Serialize};
 mod choose;
 mod context;
 mod frame;
+mod crane;
+mod room_light;
 mod rules;
 mod style;
 pub use choose::*;
 pub use context::*;
 pub use frame::*;
+pub use crane::{CraneLoad, TowerCrane};
+pub use room_light::{RoomLight, NEON_STRIP_ACCENT};
 pub use rules::*;
 pub use style::*;
 

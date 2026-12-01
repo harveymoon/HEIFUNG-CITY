@@ -167,6 +167,147 @@ pub fn curtain_lights_hiding(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly
     }
 }
 
+/// [r25-art] One facet of a lofted floor: the wall between edge `i` of the
+/// outline `bottom` at `y0` and of `top` at `y0 + h` (same vertex count),
+/// as `MeshData::band` and `frustum` triangulate it (two flat triangles
+/// split on a diagonal). A twisting or tapering shaft's facets lean and
+/// fold, so what is drawn on one is laid on these triangles, not on a
+/// vertical plane through the mid-floor outline: flat panes there cross
+/// the glass and show as wedges (Harvey's flag PT30-11 on the league
+/// towers; the gallery's twist tower in round 21).
+pub struct LoftFacet {
+    q: [Vec3; 4],
+    diag02: bool,
+    out: Vec2,
+    /// Length of the facet along the mid-floor outline.
+    pub len: f32,
+}
+
+impl LoftFacet {
+    pub fn new(bottom: &[Vec2], top: &[Vec2], i: usize, y0: f32, h: f32) -> LoftFacet {
+        let n = bottom.len();
+        let j = (i + 1) % n;
+        let v3 = |p: Vec2, y: f32| Vec3::new(p.x, y, p.y);
+        let q = [v3(bottom[i], y0), v3(bottom[j], y0), v3(top[j], y0 + h), v3(top[i], y0 + h)];
+        let tri = |a: usize, b: usize, cc: usize| (q[b] - q[a]).cross(q[cc] - q[a]);
+        let diag02 = tri(0, 1, 2).dot(tri(0, 2, 3)) >= 0.0;
+        let (a, b) = (bottom[i].lerp(top[i], 0.5), bottom[j].lerp(top[j], 0.5));
+        let face = Face::from_edge(a, b);
+        LoftFacet { q, diag02, out: face.out, len: face.len }
+    }
+
+    /// The facet's outward normal in the plan (lot-local).
+    pub fn out(&self) -> Vec2 {
+        self.out
+    }
+
+    /// The facet's point `u` along and `s` up (both 0..1), `depth` out of
+    /// the glass, in lot-local coordinates (x, height, z).
+    pub fn local(&self, u: f32, s: f32, depth: f32) -> Vec3 {
+        let q = &self.q;
+        let tri = |a: usize, b: usize, cc: usize| (q[b] - q[a]).cross(q[cc] - q[a]);
+        let (p, nrm) = if self.diag02 {
+            if s <= u { (q[0] + (q[1] - q[0]) * u + (q[2] - q[1]) * s, tri(0, 1, 2)) } else { (q[0] + (q[3] - q[0]) * s + (q[2] - q[3]) * u, tri(0, 2, 3)) }
+        } else if u + s <= 1.0 {
+            (q[0] + (q[1] - q[0]) * u + (q[3] - q[0]) * s, tri(0, 1, 3))
+        } else {
+            (q[2] + (q[3] - q[2]) * (1.0 - u) + (q[1] - q[2]) * (1.0 - s), tri(1, 2, 3))
+        };
+        let mut nrm = nrm.normalize_or_zero();
+        if Vec2::new(nrm.x, nrm.z).dot(self.out) < 0.0 {
+            nrm = -nrm;
+        }
+        p + nrm * depth
+    }
+
+    /// [`LoftFacet::local`] in world coordinates.
+    pub fn at(&self, f: &Frame, u: f32, s: f32, depth: f32) -> Vec3 {
+        let w = self.local(u, s, depth);
+        f.at(w.x, w.y, w.z)
+    }
+
+    /// The point `u`, `s` on one of the facet's two triangles (`upper`: the
+    /// one past the diagonal), `depth` out along that triangle's normal.
+    fn on_side(&self, upper: bool, u: f32, s: f32, depth: f32) -> Vec3 {
+        let q = &self.q;
+        let tri = |a: usize, b: usize, cc: usize| (q[b] - q[a]).cross(q[cc] - q[a]);
+        let (p, nrm) = match (self.diag02, upper) {
+            (true, false) => (q[0] + (q[1] - q[0]) * u + (q[2] - q[1]) * s, tri(0, 1, 2)),
+            (true, true) => (q[0] + (q[3] - q[0]) * s + (q[2] - q[3]) * u, tri(0, 2, 3)),
+            (false, false) => (q[0] + (q[1] - q[0]) * u + (q[3] - q[0]) * s, tri(0, 1, 3)),
+            (false, true) => (q[2] + (q[3] - q[2]) * (1.0 - u) + (q[1] - q[2]) * (1.0 - s), tri(1, 2, 3)),
+        };
+        let mut nrm = nrm.normalize_or_zero();
+        if Vec2::new(nrm.x, nrm.z).dot(self.out) < 0.0 {
+            nrm = -nrm;
+        }
+        p + nrm * depth
+    }
+
+    /// A pane from `u0..u1` along and `s0..s1` up, `depth` out, laid on the
+    /// facet: cut along the facet's diagonal into the piece on each of its
+    /// two triangles, each flat and parallel to its own, so no part of the
+    /// pane dips into the glass at the fold (a grid of small quads did, by
+    /// centimetres on a floor that twists hard: specks in every pane).
+    #[allow(clippy::too_many_arguments)]
+    pub fn pane(&self, m: &mut crate::mesh::MeshData, f: &Frame, u0: f32, u1: f32, s0: f32, s1: f32, depth: f32, color: [f32; 4]) {
+        let out = f.dir3(self.out);
+        // Signed side of the diagonal: negative on the lower triangle.
+        let side = |p: Vec2| if self.diag02 { p.y - p.x } else { p.x + p.y - 1.0 };
+        let rect = [Vec2::new(u0, s0), Vec2::new(u1, s0), Vec2::new(u1, s1), Vec2::new(u0, s1)];
+        for upper in [false, true] {
+            let sign = if upper { -1.0 } else { 1.0 };
+            let mut ring: Vec<Vec2> = Vec::with_capacity(6);
+            for k in 0..4 {
+                let (a, b) = (rect[k], rect[(k + 1) % 4]);
+                let (da, db) = (side(a) * sign, side(b) * sign);
+                if da <= 0.0 {
+                    ring.push(a);
+                }
+                if (da < 0.0 && db > 0.0) || (da > 0.0 && db < 0.0) {
+                    ring.push(a.lerp(b, da / (da - db)));
+                }
+            }
+            if ring.len() < 3 {
+                continue;
+            }
+            let world: Vec<Vec3> = ring.iter().map(|p| {
+                let w = self.on_side(upper, p.x, p.y, depth);
+                f.at(w.x, w.y, w.z)
+            }).collect();
+            m.cap(&world, out, color);
+        }
+    }
+}
+
+/// [r21-detail] [`curtain_lights`] for one lofted floor (a twisting or
+/// tapering shaft), from the outline `bottom` at `y0` to `top` at
+/// `y0 + fh` (same vertex count): each lit pane laid on the glass itself
+/// ([`LoftFacet`]), a pane's depth out. Makes the same random draws as
+/// `curtain_lights` on the mid-floor outline.
+pub fn lofted_curtain_lights(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, bottom: &[Vec2], top: &[Vec2], y0: f32, fh: f32) {
+    if bottom.len() < 3 || bottom.len() != top.len() {
+        return;
+    }
+    let f = &c.frame;
+    let lit = c.lit_chance();
+    for i in 0..bottom.len() {
+        let facet = LoftFacet::new(bottom, top, i, y0, fh);
+        let segs = (facet.len / 3.2).floor().max(1.0) as i32;
+        let seg = facet.len / segs as f32;
+        for k in 0..segs {
+            if !coin(rng, lit) {
+                continue;
+            }
+            let t = (k as f32 + 0.5) * seg;
+            let wc = pick(rng, &c.style.window_colors);
+            let col = mul(wc, rng.random_range(0.35..0.8));
+            let (u0, u1) = ((t - seg * 0.425) / facet.len, (t + seg * 0.425) / facet.len);
+            window_light(g, c, |g| facet.pane(g.part(Glow), f, u0, u1, 0.5 - 0.21, 0.5 + 0.21, crate::depth::PANE, rgba(col)));
+        }
+    }
+}
+
 /// Glass shopfront with a lit interior, a fascia sign band and shutters where
 /// the building is run down.
 pub fn storefront(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, y0: f32, h: f32) {

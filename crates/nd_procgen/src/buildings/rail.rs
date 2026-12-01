@@ -325,6 +325,8 @@ fn draw_free(seed: u64, wear: f32, pal: &Palette, draw: impl FnOnce(&mut Geometr
         field: None,
         animated_cranes: false,
         dynamic_lights: false,
+        room_light: super::RoomLight::Own,
+        light_accent: 0.0,
         battery: None,
         plant_scale: 1.0,
         shore: None,

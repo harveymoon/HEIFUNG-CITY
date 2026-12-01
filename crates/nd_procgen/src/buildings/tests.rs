@@ -142,8 +142,9 @@ fn tower_cranes_hand_their_heads_over_and_vary_by_site() {
         if !paints.contains(&p) {
             paints.push(p);
         }
-        // The billboard is the only glow besides the two aviation lights.
-        if rig.head.get(Surface::Glow).positions.len() > 2 * 24 {
+        // The billboard is the only glow besides the three aviation
+        // lights ([r25-art] apex, nose and tail; there were two).
+        if rig.head.get(Surface::Glow).positions.len() > 3 * 24 {
             with_ad += 1;
         } else {
             without_ad += 1;
