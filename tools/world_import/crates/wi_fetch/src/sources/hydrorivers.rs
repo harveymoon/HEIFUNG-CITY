@@ -37,7 +37,8 @@ pub fn zip_url(region: &str) -> String {
 
 /// Regions whose box overlaps `b`.
 pub fn regions_for(b: GeoBounds) -> Vec<&'static str> {
-    REGIONS.iter().filter(|r| b.north >= r.1 && b.south <= r.2 && b.east >= r.3 && b.west <= r.4).map(|r| r.0).collect()
+    // A box across +-180 is tested moved by 360 degrees either way too.
+    REGIONS.iter().filter(|r| b.north >= r.1 && b.south <= r.2 && [0.0, -360.0, 360.0].iter().any(|s| b.east + s >= r.3 && b.west + s <= r.4)).map(|r| r.0).collect()
 }
 
 pub struct HydroRivers;
@@ -47,7 +48,7 @@ impl Source for HydroRivers {
         ID
     }
     fn plan(&self, req: &FetchRequest) -> Vec<PlannedRequest> {
-        let b = req.map_bounds();
+        let b = if req.far { req.far_bounds() } else { req.map_bounds() };
         regions_for(b)
             .into_iter()
             .map(|r| PlannedRequest { source: ID, what: format!("river lines, continent file '{r}' once (then cached)"), url: zip_url(r), bounds: b })
@@ -137,7 +138,9 @@ pub fn scan(shp: &[u8], dbf: &[u8], b: GeoBounds) -> anyhow::Result<Vec<GeoRiver
         anyhow::ensure!(end <= shp.len(), "truncated shapefile");
         if ri(c) == 3 {
             let (xmin, ymin, xmax, ymax) = (rd(c + 4), rd(c + 12), rd(c + 20), rd(c + 28));
-            if xmax >= b.west && xmin <= b.east && ymax >= b.south && ymin <= b.north && rec < d.count {
+            // The box may run past +-180: test it moved by 360 either way too.
+            let lon_hit = [0.0, -360.0, 360.0].iter().any(|s| xmax >= b.west + s && xmin <= b.east + s);
+            if lon_hit && ymax >= b.south && ymin <= b.north && rec < d.count {
                 let parts = ri(c + 36) as usize;
                 let npts = ri(c + 40) as usize;
                 let pts_at = c + 44 + 4 * parts;
@@ -175,8 +178,11 @@ pub fn orient(rivers: &mut [GeoRiver]) {
     }
 }
 
+/// Reaches over the far bounds (the map bounds without far land): the
+/// converter routes water over the whole far land and takes from these
+/// lines only the flow of the rivers that enter it from outside.
 pub fn fetch(req: &FetchRequest, cache: &Cache, out: &mut FetchedArea) -> anyhow::Result<()> {
-    let b = req.map_bounds();
+    let b = if req.far { req.far_bounds() } else { req.map_bounds() };
     let key = format!("areas/{:.5}_{:.5}_{:.5}_{:.5}.bin", b.south, b.west, b.north, b.east);
     if let Some(bytes) = cache.get(ID, &key) {
         crate::http::count_cache_hit();

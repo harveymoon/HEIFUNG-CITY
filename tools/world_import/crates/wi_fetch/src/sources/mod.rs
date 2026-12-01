@@ -7,12 +7,14 @@
 //! | ESA WorldCover v200 | AWS open-data COGs (3° tiles), range reads |
 //! | GEBCO | the community COG mirror on Source Cooperative, range reads (never the whole 3 GB grid) |
 //! | HydroRIVERS v1.0 | the continent shapefile zip, once, then scanned per area |
+//! | JRC Global Surface Water v1.5 | the 10° occurrence COGs, range reads of the area's blocks |
 //! | Koppen-Geiger (Beck 2023) | the figshare zip: directory + the 1991-2020 1 km member only |
 //! | TerraClimate v1.1 | OPeNDAP point query (5x5 cells x 360 months) per variable |
 
 pub mod copernicus;
 pub mod gebco;
 pub mod hydrorivers;
+pub mod jrc_gsw;
 pub mod koppen;
 pub mod terraclimate;
 pub mod worldcover;
@@ -44,6 +46,7 @@ pub fn all() -> Vec<Box<dyn Source>> {
         Box::new(copernicus::CopernicusDem { far: true }),
         Box::new(worldcover::WorldCover),
         Box::new(gebco::Gebco),
+        Box::new(jrc_gsw::JrcSurfaceWater),
         Box::new(hydrorivers::HydroRivers),
         Box::new(koppen::Koppen),
         Box::new(terraclimate::TerraClimate),
@@ -62,6 +65,7 @@ pub fn credits() -> Vec<Credit> {
                 c.line = gebco::CREDIT_LINE.into();
             }
             "hydrorivers" => c.version = hydrorivers::VERSION.into(),
+            "jrc-gsw" => c.version = jrc_gsw::VERSION.into(),
             "koppen-beck2023" => c.version = koppen::VERSION.into(),
             "terraclimate" => {
                 c.version = terraclimate::VERSION.into();
