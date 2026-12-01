@@ -708,12 +708,30 @@ pub fn default_name(seed: u64, n: u16) -> String {
 }
 
 /// The district raster. `ids[row * cols + col]`, row 0 at the smallest y.
+///
+/// [r24-tiles] The start map's square of cells (`HALF` round the centre)
+/// is always in it; with land bought the grid grows out by whole cells on
+/// any side (`col0` columns west of the start map's first, `row0` rows
+/// south of its first), so every cell of the start map keeps its place
+/// and its centre to the bit.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(into = "SavedGrid", from = "SavedGrid")]
 pub struct DistrictGrid {
     pub cols: u32,
     pub rows: u32,
+    /// [r24-tiles] Columns grown out west of the start map's first.
+    pub col0: u32,
+    /// [r24-tiles] Rows grown out south of the start map's first.
+    pub row0: u32,
     pub ids: Vec<u16>,
+}
+
+/// [r24-tiles] Cells a loaded or grown grid may hold at most (a corrupt
+/// save's sizes are not trusted): a 32 km square.
+const MAX_CELLS: u64 = 2000 * 2000;
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// The grid as saved: runs of (id, count).
@@ -721,6 +739,12 @@ pub struct DistrictGrid {
 struct SavedGrid {
     cols: u32,
     rows: u32,
+    /// [r24-tiles] Left out while the grid is the start map's, so such a
+    /// save reads as it always did.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    col0: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    row0: u32,
     runs: Vec<(u16, u32)>,
 }
 
@@ -733,18 +757,22 @@ impl From<DistrictGrid> for SavedGrid {
                 _ => runs.push((id, 1)),
             }
         }
-        SavedGrid { cols: g.cols, rows: g.rows, runs }
+        SavedGrid { cols: g.cols, rows: g.rows, col0: g.col0, row0: g.row0, runs }
     }
 }
 
 impl From<SavedGrid> for DistrictGrid {
     fn from(s: SavedGrid) -> Self {
-        let mut g = DistrictGrid::default();
-        // A save with another grid size (or a corrupt one) loads empty
-        // rather than misplacing every district.
-        if s.cols != g.cols || s.rows != g.rows {
-            return g;
+        let start = DistrictGrid::default();
+        // A save whose grid does not hold the start map's square where it
+        // belongs (or is absurdly big: corrupt) loads empty rather than
+        // misplacing every district. [r24-tiles] A grid grown over bought
+        // land loads as saved.
+        let holds_start = s.col0 as u64 + start.cols as u64 <= s.cols as u64 && s.row0 as u64 + start.rows as u64 <= s.rows as u64;
+        if !holds_start || s.cols as u64 * s.rows as u64 > MAX_CELLS {
+            return start;
         }
+        let mut g = DistrictGrid { cols: s.cols, rows: s.rows, col0: s.col0, row0: s.row0, ids: vec![0; (s.cols * s.rows) as usize] };
         let mut i = 0usize;
         for (id, n) in s.runs {
             for _ in 0..n {
@@ -761,21 +789,66 @@ impl From<SavedGrid> for DistrictGrid {
 impl Default for DistrictGrid {
     fn default() -> Self {
         let n = ((2.0 * HALF) / CELL).ceil() as u32;
-        Self { cols: n, rows: n, ids: vec![0; (n * n) as usize] }
+        Self { cols: n, rows: n, col0: 0, row0: 0, ids: vec![0; (n * n) as usize] }
     }
 }
 
 impl DistrictGrid {
-    /// Cell holding `p`, if on the map.
+    /// Column (from the grid's first) whose cells hold `x`; may be out of
+    /// range. The start map's own arithmetic, then whole cells.
+    fn col_at(&self, x: f32) -> i64 {
+        ((x + HALF) / CELL).floor() as i64 + self.col0 as i64
+    }
+
+    fn row_at(&self, y: f32) -> i64 {
+        ((y + HALF) / CELL).floor() as i64 + self.row0 as i64
+    }
+
+    /// Cell holding `p`, if on the grid.
     pub fn cell_of(&self, p: Vec2) -> Option<(u32, u32)> {
-        let c = ((p.x + HALF) / CELL).floor();
-        let r = ((p.y + HALF) / CELL).floor();
-        (c >= 0.0 && r >= 0.0 && (c as u32) < self.cols && (r as u32) < self.rows).then_some((c as u32, r as u32))
+        let (c, r) = (self.col_at(p.x), self.row_at(p.y));
+        (c >= 0 && r >= 0 && c < self.cols as i64 && r < self.rows as i64).then_some((c as u32, r as u32))
+    }
+
+    /// Lowest corner of cell (col, row). Worked from the start map's first
+    /// cell in whole cells, so the start map's corners never move.
+    pub fn corner(&self, col: u32, row: u32) -> Vec2 {
+        let (c, r) = (col as i64 - self.col0 as i64, row as i64 - self.row0 as i64);
+        Vec2::new(-HALF + c as f32 * CELL, -HALF + r as f32 * CELL)
     }
 
     /// Centre of cell (col, row).
     pub fn center(&self, col: u32, row: u32) -> Vec2 {
-        Vec2::new(-HALF + (col as f32 + 0.5) * CELL, -HALF + (row as f32 + 0.5) * CELL)
+        let (c, r) = (col as i64 - self.col0 as i64, row as i64 - self.row0 as i64);
+        Vec2::new(-HALF + (c as f32 + 0.5) * CELL, -HALF + (r as f32 + 0.5) * CELL)
+    }
+
+    /// [r24-tiles] Lowest and highest corner the grid covers.
+    pub fn bounds(&self) -> (Vec2, Vec2) {
+        (self.corner(0, 0), self.corner(self.cols, self.rows))
+    }
+
+    /// [r24-tiles] Grow the grid by whole cells to cover `lo`..`hi` (it
+    /// never shrinks). Every cell keeps its id and its place. Whether it grew.
+    pub fn grow_to(&mut self, lo: Vec2, hi: Vec2) -> bool {
+        let need = |v: f32| v.max(0.0).ceil() as u32;
+        let add_w = need((-HALF - lo.x) / CELL).saturating_sub(self.col0);
+        let add_s = need((-HALF - lo.y) / CELL).saturating_sub(self.row0);
+        let (east, north) = (self.cols - self.col0, self.rows - self.row0);
+        let new_east = east.max(need((hi.x + HALF) / CELL));
+        let new_north = north.max(need((hi.y + HALF) / CELL));
+        let (cols, rows) = (self.col0 + add_w + new_east, self.row0 + add_s + new_north);
+        if (cols == self.cols && rows == self.rows) || cols as u64 * rows as u64 > MAX_CELLS {
+            return false;
+        }
+        let mut ids = vec![0u16; (cols * rows) as usize];
+        for r in 0..self.rows {
+            let from = (r * self.cols) as usize;
+            let to = ((r + add_s) * cols + add_w) as usize;
+            ids[to..to + self.cols as usize].copy_from_slice(&self.ids[from..from + self.cols as usize]);
+        }
+        *self = DistrictGrid { cols, rows, col0: self.col0 + add_w, row0: self.row0 + add_s, ids };
+        true
     }
 
     pub fn get(&self, col: u32, row: u32) -> u16 {
@@ -790,23 +863,35 @@ impl DistrictGrid {
     /// Set every cell whose centre is within `radius` of `center` to `id`
     /// (0 erases). Returns the cells changed.
     pub fn paint_circle(&mut self, center: Vec2, radius: f32, id: u16) -> usize {
+        self.paint_circle_on(center, radius, id, |_| true)
+    }
+
+    /// [r24-tiles] [`paint_circle`](Self::paint_circle), only on cells whose
+    /// centre `keep` takes (the city's land).
+    pub fn paint_circle_on(&mut self, center: Vec2, radius: f32, id: u16, keep: impl Fn(Vec2) -> bool) -> usize {
         let r = radius.max(CELL * 0.5);
-        self.paint_where(center - Vec2::splat(r), center + Vec2::splat(r), id, |p| p.distance_squared(center) <= r * r)
+        self.paint_where(center - Vec2::splat(r), center + Vec2::splat(r), id, |p| p.distance_squared(center) <= r * r && keep(p))
     }
 
     /// Set every cell whose centre is inside `poly` to `id`.
     pub fn paint_polygon(&mut self, poly: &[Vec2], id: u16) -> usize {
+        self.paint_polygon_on(poly, id, |_| true)
+    }
+
+    /// [r24-tiles] [`paint_polygon`](Self::paint_polygon), only on cells
+    /// whose centre `keep` takes.
+    pub fn paint_polygon_on(&mut self, poly: &[Vec2], id: u16, keep: impl Fn(Vec2) -> bool) -> usize {
         if poly.len() < 3 {
             return 0;
         }
         let lo = poly.iter().fold(Vec2::splat(f32::MAX), |a, p| a.min(*p));
         let hi = poly.iter().fold(Vec2::splat(f32::MIN), |a, p| a.max(*p));
-        self.paint_where(lo, hi, id, |p| point_in_polygon(p, poly))
+        self.paint_where(lo, hi, id, |p| point_in_polygon(p, poly) && keep(p))
     }
 
     fn paint_where(&mut self, lo: Vec2, hi: Vec2, id: u16, inside: impl Fn(Vec2) -> bool) -> usize {
-        let to_c = |x: f32| (((x + HALF) / CELL).floor().max(0.0) as u32).min(self.cols - 1);
-        let to_r = |y: f32| (((y + HALF) / CELL).floor().max(0.0) as u32).min(self.rows - 1);
+        let to_c = |x: f32| self.col_at(x).clamp(0, self.cols as i64 - 1) as u32;
+        let to_r = |y: f32| self.row_at(y).clamp(0, self.rows as i64 - 1) as u32;
         let (c0, c1, r0, r1) = (to_c(lo.x), to_c(hi.x), to_r(lo.y), to_r(hi.y));
         let mut changed = 0;
         for r in r0..=r1 {
@@ -856,7 +941,7 @@ impl DistrictGrid {
     /// two districts is listed once for each, so each draws its own colour.
     pub fn borders(&self) -> Vec<(Vec2, Vec2, u16)> {
         let mut out = Vec::new();
-        let corner = |c: u32, r: u32| Vec2::new(-HALF + c as f32 * CELL, -HALF + r as f32 * CELL);
+        let corner = |c: u32, r: u32| self.corner(c, r);
         for r in 0..self.rows {
             for c in 0..self.cols {
                 let id = self.get(c, r);
@@ -968,19 +1053,39 @@ impl Districts {
     /// Paint by brush (`id` 0 erases). Districts left with no cells are
     /// kept: the player may paint them again; `prune` drops them.
     pub fn paint_circle(&mut self, center: Vec2, radius: f32, id: u16) -> usize {
-        let n = self.grid.paint_circle(center, radius, id);
+        self.paint_circle_on(center, radius, id, |_| true)
+    }
+
+    pub fn paint_polygon(&mut self, poly: &[Vec2], id: u16) -> usize {
+        self.paint_polygon_on(poly, id, |_| true)
+    }
+
+    /// [r24-tiles] Paint by brush only where `keep` holds (the city's land).
+    pub fn paint_circle_on(&mut self, center: Vec2, radius: f32, id: u16, keep: impl Fn(Vec2) -> bool) -> usize {
+        let n = self.grid.paint_circle_on(center, radius, id, keep);
         if n > 0 {
             self.version += 1;
         }
         n
     }
 
-    pub fn paint_polygon(&mut self, poly: &[Vec2], id: u16) -> usize {
-        let n = self.grid.paint_polygon(poly, id);
+    /// [r24-tiles] Paint a polygon only where `keep` holds.
+    pub fn paint_polygon_on(&mut self, poly: &[Vec2], id: u16, keep: impl Fn(Vec2) -> bool) -> usize {
+        let n = self.grid.paint_polygon_on(poly, id, keep);
         if n > 0 {
             self.version += 1;
         }
         n
+    }
+
+    /// [r24-tiles] Grow the grid to cover `lo`..`hi` (land bought), every
+    /// district cell kept where it was. Whether it grew.
+    pub fn grow_to(&mut self, lo: Vec2, hi: Vec2) -> bool {
+        let grew = self.grid.grow_to(lo, hi);
+        if grew {
+            self.version += 1;
+        }
+        grew
     }
 
     /// [stories] Districts from a save before stories: those whose dials

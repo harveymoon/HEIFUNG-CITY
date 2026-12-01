@@ -18,17 +18,27 @@ impl World {
     }
 
     /// Metres of bridge deck on the map now. Only deck on the map is paid
-    /// for: the ways run on elsewhere at elsewhere's expense.
+    /// for: the ways run on elsewhere at elsewhere's expense. [r24-tiles]
+    /// The map is the city's land: the start map and the tiles bought (deck
+    /// on a bought tile was free).
     pub(in crate::world) fn bridge_metres_now(&self) -> f32 {
-        let edge = crate::landscape::LAND_HALF;
+        let land = &self.landscape;
         self.roads.alive_segments().filter(|(_, s)| s.bridge).map(|(id, _)| {
             let (a, b) = self.roads.segment_points(id);
-            let inside = (0..8).filter(|k| {
-                let p = a.lerp(b, (*k as f32 + 0.5) / 8.0);
-                p.x.abs() <= edge && p.y.abs() <= edge
-            }).count();
+            let inside = (0..8).filter(|k| land.owns(a.lerp(b, (*k as f32 + 0.5) / 8.0))).count();
             a.distance(b) * inside as f32 / 8.0
         }).sum()
+    }
+
+    /// [r24-tiles] Land was just bought (`buy_tile`, the landscape already
+    /// grown; `before` is [`bridge_metres_now`](Self::bridge_metres_now) as
+    /// it was): deck already standing on it (a way to elsewhere crossing
+    /// its water) came with the land and is not charged as new work.
+    pub(in crate::world) fn bridges_came_with_land(&mut self, before: f32) {
+        let now = self.bridge_metres_now();
+        if now > before {
+            self.bridge_metres += now - before;
+        }
     }
 
     /// Metres of bridge a road along `points` would need, and the cost.

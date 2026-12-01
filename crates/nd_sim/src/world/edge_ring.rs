@@ -21,8 +21,11 @@ impl World {
     /// the new one. The purchase (`buy_tile`) pays and checks first.
     pub(in crate::world) fn take_land(&mut self, tiles: &[Tile]) {
         let old = self.landscape.way_reach();
+        let deck = self.bridge_metres_now();
         let land = self.landscape.with_tiles(tiles);
         self.landscape.set(land);
+        // [r24-tiles] Deck already on the new land came with it.
+        self.bridges_came_with_land(deck);
         self.grow_grids();
         let half = self.landscape.land_half();
         self.contamination.grow_to(half);

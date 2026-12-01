@@ -163,6 +163,8 @@ impl World {
         if pr > self.estate.pressure.half + 1.0 && !self.estate.pressure.grow_to(pr) {
             self.estate.pressure = crate::estate::Pressure::new(pr);
         }
+        // [r24-tiles] And the district grid over the land bought.
+        self.fit_district_grid();
     }
 
     /// Heights of the road nodes, then the built ground from them.
