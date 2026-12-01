@@ -76,7 +76,11 @@ pub fn bearings(exits: &[Vec2]) -> Vec<Vec2> {
 pub fn place(far: &FarLand, exits: &[Vec2], ground: &dyn Fn(Vec2) -> f32) -> Vec<FarTown> {
     let seed = far.landscape().params.seed;
     let mut towns: Vec<FarTown> = Vec::new();
-    let fits = |p: Vec2, towns: &[FarTown]| p.length() <= FARTHEST + 2500.0 && towns.iter().all(|t| t.pos.distance(p) > APART) && far.town_ground(p);
+    // [r25-site] On a real site a town stands only on real dry land the
+    // site has data for, and only where a way from the map leads: none are
+    // made up from the seed.
+    let site = far.landscape().site_ground().is_some();
+    let fits = |p: Vec2, towns: &[FarTown]| p.length() <= FARTHEST + 2500.0 && towns.iter().all(|t| t.pos.distance(p) > APART) && far.town_ground(p) && far.landscape().site_data_edge(p) > 600.0;
     let settle = |dir: Vec2, k: u64, on_way: bool, towns: &mut Vec<FarTown>| {
         let side = Vec2::new(-dir.y, dir.x);
         let start = NEAREST + unit(seed, k) * (FARTHEST - NEAREST) * 0.6;
@@ -94,6 +98,9 @@ pub fn place(far: &FarLand, exits: &[Vec2], ground: &dyn Fn(Vec2) -> f32) -> Vec
     };
     for (i, dir) in bearings(exits).into_iter().enumerate() {
         settle(dir, 100 + i as u64 * 7, true, &mut towns);
+    }
+    if site {
+        return towns;
     }
     let extra = 2 + (unit(seed, 3) * 2.0) as u64;
     for k in 0..extra * 3 {

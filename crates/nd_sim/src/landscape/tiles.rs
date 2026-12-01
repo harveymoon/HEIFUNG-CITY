@@ -26,6 +26,10 @@ pub const TILE: f32 = 1200.0;
 pub const START_RING: i32 = 1;
 /// The outermost ring that can be bought.
 pub const MAX_RING: i32 = 2;
+/// [r25-site] The outermost ring a real site's land can be bought to (as
+/// far as the site reaches: 10.8 km is ring 4, 15.6 km ring 6). The tested
+/// limit: see `docs/plans/map_size_2026-11-30.md` for the numbers.
+pub const SITE_MAX_RING: i32 = 6;
 /// Half the side of the land square once any tile is bought.
 pub const GROWN_HALF: f32 = LAND_HALF + TILE * (MAX_RING - START_RING) as f32;
 
@@ -53,11 +57,17 @@ pub fn tile_center(t: Tile) -> Vec2 {
     Vec2::new(t.0 as f32, t.1 as f32) * TILE
 }
 
-/// Every tile that can ever be bought, in a fixed order (row by row).
+/// Every tile that can ever be bought on a generated map, in a fixed order
+/// (row by row). A real site's are [`Landscape::outer_tiles`].
 pub fn outer_tiles() -> Vec<Tile> {
+    ring_tiles(MAX_RING)
+}
+
+/// The tiles past the starting map out to ring `max`, row by row.
+pub fn ring_tiles(max: i32) -> Vec<Tile> {
     let mut out = Vec::new();
-    for j in -MAX_RING..=MAX_RING {
-        for i in -MAX_RING..=MAX_RING {
+    for j in -max..=max {
+        for i in -max..=max {
             if tile_ring((i, j)) > START_RING {
                 out.push((i, j));
             }
@@ -103,6 +113,27 @@ pub fn tile_direction(t: Tile) -> &'static str {
 }
 
 impl Landscape {
+    /// [r25-site] The outermost ring whose land can be bought: [`MAX_RING`]
+    /// on a generated map, [`SITE_MAX_RING`] on a real site (where the
+    /// site's own square is the other bound).
+    pub fn max_ring(&self) -> i32 {
+        if self.site.is_some() { SITE_MAX_RING } else { MAX_RING }
+    }
+
+    /// [r25-site] Every tile that can ever be bought here, row by row: the
+    /// rings out to [`max_ring`](Self::max_ring) that the site holds.
+    pub fn outer_tiles(&self) -> Vec<Tile> {
+        ring_tiles(self.max_ring()).into_iter().filter(|&t| self.site_holds_tile(t)).collect()
+    }
+
+    /// [r25-site] Half the side of the square land can be bought out to.
+    pub fn max_half(&self) -> f32 {
+        match &self.site {
+            None => GROWN_HALF,
+            Some(_) => self.outer_tiles().iter().map(|&t| tile_rect(t)).fold(LAND_HALF, |m, (lo, hi)| m.max(-lo.x).max(-lo.y).max(hi.x).max(hi.y)),
+        }
+    }
+
     /// Half the side of the square the land is generated over: the
     /// starting map's, or with land bought the whole ring's.
     ///
@@ -280,7 +311,8 @@ impl Landscape {
         if self.is_flat() {
             return Vec::new();
         }
-        outer_tiles().into_iter().filter(|&t| !self.owns_tile(t) && tile_neighbours(t).iter().any(|&n| tile_ring(n) <= MAX_RING && self.owns_tile(n))).collect()
+        let max = self.max_ring();
+        self.outer_tiles().into_iter().filter(|&t| !self.owns_tile(t) && tile_neighbours(t).iter().any(|&n| tile_ring(n) <= max && self.owns_tile(n))).collect()
     }
 
     /// This landscape with `t` bought: the same features and seed, fresh
@@ -291,7 +323,7 @@ impl Landscape {
         let mut all: Vec<Tile> = self.tiles.iter().chain(tiles.iter()).copied().filter(|&t| tile_ring(t) > START_RING && tile_ring(t) <= RING_LIMIT).collect();
         all.sort_unstable();
         all.dedup();
-        Landscape { params: self.params.clone(), rivers: self.rivers.clone(), lakes: self.lakes.clone(), sea: self.sea.clone(), hot_spots: self.hot_spots.clone(), tiles: all, ..Landscape::default() }
+        Landscape { params: self.params.clone(), rivers: self.rivers.clone(), lakes: self.lakes.clone(), sea: self.sea.clone(), hot_spots: self.hot_spots.clone(), tiles: all, site: self.site.clone(), ..Landscape::default() }
     }
 
     /// The far land's carried-on coast and rivers, worked out once.
@@ -306,7 +338,7 @@ impl Landscape {
     }
 
     fn grow_sea(&self) -> Option<Sea> {
-        if !self.is_grown() {
+        if !self.is_grown() || self.site.is_some() {
             return None;
         }
         let sea = self.sea.as_ref()?;
@@ -325,7 +357,7 @@ impl Landscape {
         let mut outline = coast.clone();
         outline.push(Vec2::new(x1, bottom));
         outline.push(Vec2::new(x0, bottom));
-        Some(Sea { outline, islands: sea.islands.clone(), coast, outward: sea.outward })
+        Some(Sea { outline, islands: sea.islands.clone(), coast, more_coasts: Vec::new(), outward: sea.outward })
     }
 
     /// [r4-tiles] The natural ground past the starting map once land is
@@ -333,6 +365,9 @@ impl Landscape {
     /// blended into the far land over [`far::SEAM_BLEND`], exactly the
     /// ground the far landscape drew (its `extra` on the map's height).
     pub fn grown_height(&self, p: Vec2) -> f32 {
+        if let Some(f) = self.site_field() {
+            return f.height(p);
+        }
         let own = self.carve(self.base_height(p), self.far_water_distance(p));
         let w = far::FarLand::blend(p);
         if w <= 0.0 {

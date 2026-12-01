@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
+# [r25-site] nd_sim reads site files through tools/world_import/crates/wi_site (a path
+# dependency); that folder is its own workspace and must not be taken for part of this one.
+exclude = ["tools/world_import"]
 
 [workspace.package]
 version = "0.1.0"

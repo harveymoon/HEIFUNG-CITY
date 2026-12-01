@@ -329,7 +329,10 @@ fn spawn_forest(
 ) -> [usize; 4] {
     use nd_procgen::terrain::forest::{draw_tree, draw_tree_far, forest_spots, ForestField, ForestInput, TreeSpot};
     let _t = crate::frame_stats::span("sync_forest");
-    let field = ForestField::new(w.config.seed, palette.flora).with_preserves(super::wildlife::preserve_outlines(w));
+    // [r25-site] A real site's forests are its tree cover.
+    let field = ForestField::new(w.config.seed, palette.flora)
+        .with_preserves(super::wildlife::preserve_outlines(w))
+        .with_cover(w.landscape.site_cover_fn(), nd_procgen::terrain::forest::site_tree_cap(w.landscape.land_half()));
     let near_ways = NearWays::new(&w.roads, FOREST_CITY, cfg.half_size, |_| true);
     let near_city = |p: SVec2| {
         near_ways.near(p)
@@ -340,7 +343,10 @@ fn spawn_forest(
     };
     let flat = w.landscape.is_flat();
     let hills = nd_procgen::flat_height(cfg);
-    let ground = |p: SVec2| if flat { (hills(p), 1e4) } else { (w.landscape.height(p), w.landscape.water_distance(p)) };
+    // [r25-site] Heights from the site's low ground: what grows "up high"
+    // is high above the valley floor, not above the sea.
+    let base = w.landscape.base_level();
+    let ground = |p: SVec2| if flat { (hills(p), 1e4) } else { (w.landscape.height(p) - base, w.landscape.water_distance(p)) };
     // Each plant stands at its own ground height (not lifted vertex by
     // vertex afterwards like the scatter: the tiles' bounds must be right
     // for culling and the distance bands, and a trunk stays upright).

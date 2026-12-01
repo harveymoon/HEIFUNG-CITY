@@ -73,6 +73,10 @@ pub struct Sea {
     /// The real shore: the coast polyline (open) for a coast; empty when the
     /// shore is only the islands.
     pub coast: Vec<Vec2>,
+    /// [r25-site] More open shores (a real coast runs off the site in
+    /// several pieces); empty on a generated map.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_coasts: Vec<Vec<Vec2>>,
     /// Which way is out to sea, for ships leaving the map.
     pub outward: SeaExit,
 }
@@ -83,6 +87,9 @@ pub enum SeaExit {
     South,
     /// Radially away from the centre.
     Radial,
+    /// [r25-site] Along this direction (a real coast: towards the open
+    /// sea the far land shows).
+    Toward(Vec2),
 }
 
 impl Sea {
@@ -103,6 +110,19 @@ impl Sea {
             // Out of sight, so ships come and go where nobody sees them.
             SeaExit::South => Vec2::new(p.x, -reach),
             SeaExit::Radial => p.normalize_or(Vec2::NEG_Y) * reach,
+            SeaExit::Toward(dir) => {
+                // Along `dir` until the square at `reach`.
+                let mut t = f32::INFINITY;
+                for (pc, dc) in [(p.x, dir.x), (p.y, dir.y)] {
+                    if dc.abs() > 1e-4 {
+                        let k = (reach * dc.signum() - pc) / dc;
+                        if k > 0.0 {
+                            t = t.min(k);
+                        }
+                    }
+                }
+                if t.is_finite() { p + dir * t } else { p.normalize_or(Vec2::NEG_Y) * reach }
+            }
         }
     }
 
@@ -112,6 +132,7 @@ impl Sea {
         if self.coast.len() >= 2 {
             out.push(self.coast.clone());
         }
+        out.extend(self.more_coasts.iter().filter(|c| c.len() >= 2).cloned());
         for i in &self.islands {
             let mut ring = i.clone();
             if let Some(&f) = i.first() {

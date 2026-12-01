@@ -195,6 +195,8 @@ pub fn lane_starts(w: &nd_sim::World) -> Vec<(Vec2, Vec2)> {
         let r = |k: u64| (crate::hash::hash2_salted(seed, k, 0x1A_7E5) >> 40) as f32 / (1u64 << 24) as f32;
         match sea.outward {
             SeaExit::South => out.push((Vec2::new(-700.0 + 1400.0 * r(1), 0.0), Vec2::NEG_Y)),
+            // [r25-site] A real coast: out the way its open sea lies.
+            SeaExit::Toward(dir) => out.push((Vec2::ZERO, dir)),
             SeaExit::Radial => {
                 for k in 0..2 {
                     let a = r(10 + k) * std::f32::consts::TAU;

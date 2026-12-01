@@ -56,6 +56,10 @@ mod inspector;
 /// [ledger] Accounts in the inspectors, Economy, Money flow.
 mod ledger;
 pub mod newgame;
+/// [r25-site] New Game, Real place: the site picker and its picture.
+pub mod real_place;
+/// [r25-site] The data credits window.
+pub mod credits;
 pub mod pane;
 pub mod people;
 mod person;
@@ -368,6 +372,7 @@ pub(crate) fn side_panel(
     newgame::window(ctx, &mut p, content);
     history::window(ctx, &mut p, content);
     title::screen(ctx, &mut p);
+    credits::window(ctx, &mut p);
     game_menu::window(ctx, &mut p);
     // [tools] The Intersection editor's panel (its arrows are on the map).
     junction::window(ctx, &mut p);

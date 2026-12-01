@@ -21,11 +21,15 @@ impl Clone for Raster {
 
 impl Landscape {
     pub fn is_flat(&self) -> bool {
-        self.params.preset == LandscapePreset::Flat && self.rivers.is_empty() && self.lakes.is_empty() && self.sea.is_none()
+        self.params.preset == LandscapePreset::Flat && self.rivers.is_empty() && self.lakes.is_empty() && self.sea.is_none() && self.site.is_none()
     }
 
     /// Height of the land with no water carved into it.
     pub fn base_height(&self, p: Vec2) -> f32 {
+        // [r25-site] A real site has no generated hills: its own ground.
+        if let Some(f) = self.site_field() {
+            return f.height(p);
+        }
         let seed = self.params.seed;
         let r = p.length();
         let ramp = smoothstep(BASIN_RADIUS, LAND_HALF, r);
@@ -42,6 +46,9 @@ impl Landscape {
 
     /// Exact test for water at a point.
     pub fn water_at(&self, p: Vec2) -> Option<WaterHit> {
+        if let Some(f) = self.site_field() {
+            return self.site_water_at(f, p);
+        }
         for (i, r) in self.rivers.iter().enumerate() {
             let (seg, _, d) = r.nearest(p);
             if d <= r.width * 0.5 {
@@ -70,6 +77,9 @@ impl Landscape {
     pub fn nearest_shore(&self, p: Vec2, max: f32) -> Option<Shore> {
         if self.is_water(p) {
             return None;
+        }
+        if self.site.is_some() {
+            return self.site_nearest_shore(p, max);
         }
         let mut best: Option<(f32, Vec2)> = None;
         let mut consider = |d: f32, q: Vec2| {
@@ -126,6 +136,9 @@ impl Landscape {
     }
 
     pub(super) fn build_raster(&self) -> Raster {
+        if let Some(f) = self.site_field() {
+            return self.site_raster(f);
+        }
         // [r4-tiles] Over the starting map, or with land bought the whole
         // ring round it (the land not yet bought there is as the horizon
         // showed it either way).
@@ -265,6 +278,10 @@ impl Landscape {
         }
         let half = self.land_half();
         if p.x.abs() > half || p.y.abs() > half {
+            // [r25-site] Past the land owned, the site's own ground.
+            if let Some(f) = self.site_field() {
+                return f.height(p);
+            }
             // [r4-tiles] With land bought, past it is the far land as drawn.
             if self.is_grown() {
                 return self.grown_height(p);
@@ -278,6 +295,9 @@ impl Landscape {
     /// the map, the open sea), capped like the raster's. [r4-tiles] Always
     /// the generated sea (the ground the far landscape is drawn on).
     pub(super) fn far_water_distance(&self, p: Vec2) -> f32 {
+        if let Some(f) = self.site_field() {
+            return f.water_distance(p);
+        }
         let mut d = FAR;
         for r in &self.rivers {
             let hw = r.width * 0.5;
@@ -313,6 +333,13 @@ impl Landscape {
     pub fn water_distance(&self, p: Vec2) -> f32 {
         if self.is_flat() {
             return FAR;
+        }
+        // [r25-site] Past the land owned a site still knows its water.
+        if let Some(f) = self.site_field() {
+            let half = self.land_half();
+            if p.x.abs() > half || p.y.abs() > half {
+                return f.water_distance(p);
+            }
         }
         self.sample(|r| &r.d, p)
     }
@@ -449,6 +476,9 @@ impl Landscape {
     /// Water outlines for cutting lots: river strips (in short pieces so a
     /// bend never folds over), lakes, and the sea with its islands as holes.
     pub fn water_polygons(&self) -> Vec<(Vec<Vec2>, Vec<Vec<Vec2>>)> {
+        if let Some(f) = self.site_field() {
+            return self.site_water_polygons(f);
+        }
         let mut out = Vec::new();
         for r in &self.rivers {
             let hw = r.width * 0.5;

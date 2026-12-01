@@ -290,59 +290,74 @@ fn shaft(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], y0: f32, 
     lights(g, c, rng, poly, y0, y1, hidden);
 }
 
-/// `a` and `b` (same vertex count) mixed `t` of the way: the plan of a
-/// lofted section at a height inside it.
-fn lerp_plan(a: &[Vec2], b: &[Vec2], t: f32) -> Vec<Vec2> {
-    if a.len() != b.len() {
-        return a.to_vec();
+/// [r25-art] The rows a lofted shaft (the twisting and the needle tower)
+/// is built in from `y0` to `y1`: `(y, height)` of each, a floor to a row
+/// low down and two floors to a row above 200 m (a megatall is not ten
+/// thousand quads of light). The glass is lofted row by row and the lights
+/// are laid on each row's own facets ([`LoftFacet`]): Harvey's flag
+/// PT30-11 ("windows on this look clippy") was flat panes 5 cm proud of
+/// the mid-floor outline crossing glass lofted in 12 to 20 m sections,
+/// whose facets lean with the taper and fold with the twist by far more.
+fn loft_rows(y0: f32, y1: f32) -> Vec<(f32, f32)> {
+    let mut rows = Vec::new();
+    let mut y = y0;
+    while y < y1 - 0.05 {
+        let mut h = if y < 200.0 { FH } else { FH * 2.0 };
+        // The last row takes what is left (never a sliver of its own).
+        if y1 - (y + h) < FH * 0.5 {
+            h = y1 - y;
+        }
+        rows.push((y, h));
+        y += h;
     }
-    a.iter().zip(b).map(|(p, q)| p.lerp(*q, t)).collect()
+    rows
 }
 
-/// The plan at height `y` of a shaft lofted in `sections` straight sections
-/// from `plan(0)` at `y0` to `plan(1)` at `y1`: on the glass, not on the
-/// plan of the section's foot.
-fn plan_at(plan: &impl Fn(f32) -> Vec<Vec2>, sections: i32, y0: f32, y1: f32, y: f32) -> Vec<Vec2> {
-    let k = ((y - y0) / (y1 - y0).max(1e-3)).clamp(0.0, 1.0) * sections as f32;
-    let i = (k.floor() as i32).min(sections - 1).max(0);
-    lerp_plan(&plan(i as f32 / sections as f32), &plan((i + 1) as f32 / sections as f32), k - i as f32)
-}
-
-/// [`lights`] on a lofted section from `prev` at `y0` to `next` at `y1`:
-/// each row on the plan at its own height, so a twisting or tapering shaft
-/// keeps its lights on the glass.
-fn lofted_lights(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, prev: &[Vec2], next: &[Vec2], y0: f32, y1: f32) {
-    let floors = ((y1 - y0) / FH).floor() as i32;
-    if floors < 1 {
-        return;
-    }
-    let (rows, rh) = if y0 < 200.0 { (floors, FH) } else { ((floors / 2).max(1), FH * 2.0) };
-    for k in 0..rows {
-        let y = y0 + k as f32 * rh;
-        let plan = lerp_plan(prev, next, (y + rh * 0.5 - y0) / (y1 - y0));
-        curtain_lights(g, c, rng, &plan, y, 1, rh);
-    }
-}
-
-/// [`lit_band`] on a lofted section: each floor on the plan at its height.
+/// [`lit_band`] on one lofted row from `prev` at `y` to `next` at `y + h`:
+/// the always-lit panes laid on the row's facets.
 #[allow(clippy::too_many_arguments)]
-fn lofted_lit_band(g: &mut Geometry, c: &Ctx, prev: &[Vec2], next: &[Vec2], ys0: f32, ys1: f32, y0: f32, floors: i32, color: [f32; 3]) {
+fn lofted_lit_row(g: &mut Geometry, c: &Ctx, prev: &[Vec2], next: &[Vec2], y: f32, h: f32, k: i32, color: [f32; 3]) {
     let f = &c.frame;
-    for k in 0..floors {
-        let y = y0 + k as f32 * FH + FH * 0.5;
-        let plan = lerp_plan(prev, next, (y - ys0) / (ys1 - ys0).max(1e-3));
-        for (fi, face) in c.faces(&plan).iter().enumerate() {
-            let segs = (face.len / 3.2).floor().max(1.0) as i32;
-            let seg = face.len / segs as f32;
-            for i in 0..segs {
-                if (i * 7 + k * 3 + fi as i32 * 5) % 9 == 0 {
-                    continue;
-                }
-                let t = -face.len * 0.5 + (i as f32 + 0.5) * seg;
-                face.decal(g, f, Glow, t, y, 0.12, seg * 0.85, FH * 0.5, color);
+    for fi in 0..prev.len() {
+        let facet = LoftFacet::new(prev, next, fi, y, h);
+        let segs = (facet.len / 3.2).floor().max(1.0) as i32;
+        for i in 0..segs {
+            if (i * 7 + k * 3 + fi as i32 * 5) % 9 == 0 {
+                continue;
             }
+            let (u0, u1) = ((i as f32 + 0.075) / segs as f32, (i as f32 + 0.925) / segs as f32);
+            facet.pane(g.part(Glow), f, u0, u1, 0.25, 0.75, 0.12, rgba(color));
         }
     }
+}
+
+/// [r25-art] The depth of a lofted row's curtain wall: a spandrel at the
+/// floor's edge (mid range) and, close to, a mullion up every bay line and
+/// a fin up every corner, all laid on the row's own facets.
+fn lofted_row_trim(g: &mut Geometry, c: &Ctx, prev: &[Vec2], next: &[Vec2], y: f32, h: f32, steel: [f32; 3]) {
+    let f = &c.frame;
+    let n = prev.len();
+    let col = rgba(steel);
+    g.lod(crate::surface::Lod::Mid, |g| {
+        for fi in 0..n {
+            let facet = LoftFacet::new(prev, next, fi, y, h);
+            let (s0, s1) = (1.0 - 0.45 / h, 1.0);
+            facet.pane(g.part(Panel), f, 0.0, 1.0, s0, s1, 0.035, col);
+        }
+    });
+    g.lod(crate::surface::Lod::Near, |g| {
+        let dark = rgba(mul(steel, 0.7));
+        for fi in 0..n {
+            let facet = LoftFacet::new(prev, next, fi, y, h);
+            let segs = (facet.len / 3.2).floor().max(1.0) as i32;
+            // The corner's fin, then the mullions between the bays.
+            g.part(Metal).beam(facet.at(f, 0.0, 0.0, 0.09), facet.at(f, 0.0, 1.0, 0.09), 0.22, col);
+            for i in 1..segs {
+                let u = i as f32 / segs as f32;
+                g.part(Metal).beam(facet.at(f, u, 0.0, 0.07), facet.at(f, u, 1.0, 0.07), 0.09, dark);
+            }
+        }
+    });
 }
 
 /// Window lights up a shaft, leaving out those inside `hidden`.
@@ -621,24 +636,32 @@ fn twist(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &Tower, seat: Vec2, r
     };
     let sections = (((top - base) / 12.0).ceil() as i32).clamp(8, 48);
     let sh = (top - base) / sections as f32;
+    let at = |y: f32| plate(((y - base) / (top - base).max(1e-3)).clamp(0.0, 1.0));
+    let rows = loft_rows(base, top);
     let mut prev = plate(0.0);
-    for k in 0..sections {
-        let y0 = base + k as f32 * sh;
-        let next = plate((k + 1) as f32 / sections as f32);
-        // Section on section: only the shaft's two ends are capped.
-        loft_capped(g, f, Glass, &prev, &next, y0, y0 + sh, k == 0, k + 1 == sections, glass);
-        // The floor band round the section's top: on the glass there, and
-        // without caps.
-        let low = offset_poly(&lerp_plan(&prev, &next, 1.0 - 0.4 / sh), -0.2);
-        super::parts::band(g, f, Panel, &low, &offset_poly(&next, -0.2), y0 + sh - 0.4, y0 + sh, band);
-        lofted_lights(g, c, rng, &prev, &next, y0, y0 + sh);
+    for (ri, &(y0, rh)) in rows.iter().enumerate() {
+        let next = at(y0 + rh);
+        // Row on row: only the shaft's two ends are capped.
+        loft_capped(g, f, Glass, &prev, &next, y0, y0 + rh, ri == 0, ri + 1 == rows.len(), glass);
+        lofted_row_trim(g, c, &prev, &next, y0, rh, band);
+        // The section this row is in, and its place in it.
+        let k = (((y0 - base) / sh + 1e-3).floor() as i32).min(sections - 1);
+        let first = y0 - (base + k as f32 * sh) < rh * 0.5;
+        let last = y0 + rh >= base + (k + 1) as f32 * sh - rh * 0.5;
+        // The belt round each section's top: on the glass there, without
+        // caps.
+        if last {
+            let low = offset_poly(&at(y0 + rh - 0.4), -0.2);
+            super::parts::band(g, f, Panel, &low, &offset_poly(&next, -0.2), y0 + rh - 0.4, y0 + rh, band);
+        }
+        lofted_curtain_lights(g, c, rng, &prev, &next, y0, rh);
         // [sweep-visual] The top sections and a band every quarter stay lit.
-        if k >= sections - 2 || (k > 0 && k % (sections / 4).max(2) == 0) {
-            lofted_lit_band(g, c, &prev, &next, y0, y0 + sh, y0, ((sh / FH) as i32).clamp(1, 2), landmark_light(c, neon));
+        if first && (k >= sections - 2 || (k > 0 && k % (sections / 4).max(2) == 0)) {
+            lofted_lit_row(g, c, &prev, &next, y0, rh, k, landmark_light(c, neon));
         }
         prev = next;
     }
-    aviation_up(g, c, |y| plan_at(&plate, sections, base, top, y), base, top);
+    aviation_up(g, c, &at, base, top);
     // A halo crown: rings of neon over an open frame, and a short mast.
     for (i, k) in [0.0f32, 6.0, 12.0].iter().enumerate() {
         let ring = scale_poly(&prev, 1.0 - 0.08 * i as f32);
@@ -673,25 +696,30 @@ fn needle(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &Tower, seat: Vec2, 
     };
     let sections = (((top - base) / 20.0).ceil() as i32).clamp(6, 30);
     let sh = (top - base) / sections as f32;
+    let at = |y: f32| plan(((y - base) / (top - base).max(1e-3)).clamp(0.0, 1.0));
+    let rows = loft_rows(base, top);
+    let band = mul(pal.steel, 1.1);
     let mut prev = plan(0.0);
-    for k in 0..sections {
-        let y0 = base + k as f32 * sh;
-        let next = plan((k + 1) as f32 / sections as f32);
-        // Section on section: only the shaft's two ends are capped.
-        loft_capped(g, f, Glass, &prev, &next, y0, y0 + sh, k == 0, k + 1 == sections, glass);
-        lofted_lights(g, c, rng, &prev, &next, y0, y0 + sh);
+    for (ri, &(y0, rh)) in rows.iter().enumerate() {
+        let next = at(y0 + rh);
+        // Row on row: only the shaft's two ends are capped.
+        loft_capped(g, f, Glass, &prev, &next, y0, y0 + rh, ri == 0, ri + 1 == rows.len(), glass);
+        lofted_row_trim(g, c, &prev, &next, y0, rh, band);
+        lofted_curtain_lights(g, c, rng, &prev, &next, y0, rh);
         // [sweep-visual] The top sections and a band every quarter stay lit.
-        if k >= sections - 2 || (k > 0 && k % (sections / 4).max(2) == 0) {
-            lofted_lit_band(g, c, &prev, &next, y0, y0 + sh, y0, ((sh / FH) as i32).clamp(1, 2), landmark_light(c, neon));
+        let k = (((y0 - base) / sh + 1e-3).floor() as i32).min(sections - 1);
+        let first = y0 - (base + k as f32 * sh) < rh * 0.5;
+        if first && (k >= sections - 2 || (k > 0 && k % (sections / 4).max(2) == 0)) {
+            lofted_lit_row(g, c, &prev, &next, y0, rh, k, landmark_light(c, neon));
         }
         // Neon edges up the chamfered corners.
         for i in (0..8).step_by(2) {
             let (a, b) = (prev[i], next[i]);
-            g.part(Glow).tube(f.at2(a, y0), f.at2(b, y0 + sh), 0.5, 4, rgba(edge));
+            g.part(Glow).tube(f.at2(a, y0), f.at2(b, y0 + rh), 0.5, 4, rgba(edge));
         }
         prev = next;
     }
-    aviation_up(g, c, |y| plan_at(&plan, sections, base, top, y), base, top);
+    aviation_up(g, c, &at, base, top);
     glow_outline(g, c, &offset_poly(&prev, -0.3), top + 0.6, 1.2, neon);
     // A sky deck: a glass drum with a lit rim, then the long needle.
     let deck = ngon(seat.x, seat.y, inradius(&prev).max(3.0) * 1.15, 12, 0.0);
@@ -778,31 +806,28 @@ pub fn site(g: &mut Geometry, c: &Ctx, t: &Tower, progress: f32) {
         let net = offset_poly(&plan, -0.4);
         extrude(g, f, Tarp, &net, frame_h - 2.0 * FH, frame_h + 1.0, [0.18, 0.32, 0.22]);
     }
-    // The jump crane on the core, and its lights.
+    // The jump crane on the core ([r25-art] the one crane model,
+    // `super::crane`: on a grillage on the core, climbing with it).
     if p < 0.97 {
-        let mast_top = core_h + 22.0;
         let paint = super::construction::crane_paint(t.seed);
         let mp = poly_center(&core);
-        for (du, dv) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-            f.bx(g, Matte, mp.x + du * 0.8, core_h + 11.0, mp.y + dv * 0.8, Vec3::new(0.2, 22.0, 0.2), paint);
-        }
         let ang = nd_sim::towers::unit(t.seed ^ 0xC2A) * TAU;
         let d = Vec2::new(ang.cos(), ang.sin());
-        let jib = (r * 1.6).clamp(25.0, 60.0);
-        let mid = mp + d * jib * 0.4;
-        f.bx_yaw(g, Matte, mid.x, mast_top, mid.y, Vec3::new(jib, 1.2, 1.2), paint, d.y.atan2(d.x));
-        let back = mp - d * 7.0;
-        f.bx_yaw(g, Concrete, back.x, mast_top - 0.8, back.y, Vec3::new(4.0, 1.8, 2.0), mul(pal.concrete(0), 0.8), d.y.atan2(d.x));
-        aviation_light_local(g, f, pal, mp.x, mast_top + 2.0, mp.y, 0.6);
-        let tip = mp + d * jib * 0.9;
-        aviation_light_local(g, f, pal, tip.x, mast_top + 0.8, tip.y, 0.5);
+        let mut crane = super::crane::TowerCrane::new(pal, paint, core_h + 22.0, (r * 1.6).clamp(25.0, 60.0));
+        crane.mast_from = (core_h - 5.0).max(0.0);
+        crane.on_deck = crane.mast_from > 0.5;
+        crane.hook_y = frame_h.max(ph) + 4.0;
+        let head = crane.head();
+        super::construction::stand_crane(g, c, &crane, head, mp, d, t.seed ^ 0xC2A);
         // A second crane low down on the podium for the first months.
         if p < 0.45 {
             let q = site.iter().copied().fold(Vec2::ZERO, |a, b| a + b) / site.len() as f32;
             let q = q.lerp(site[0], 0.55);
             if c.inside_local(q) {
-                f.bx(g, Matte, q.x, 22.0, q.y, Vec3::new(1.4, 44.0, 1.4), paint);
-                f.bx_yaw(g, Matte, q.x + 10.0, 44.5, q.y, Vec3::new(30.0, 1.0, 1.0), paint, 0.3);
+                let mut low = super::crane::TowerCrane::new(pal, paint, 44.0, 30.0);
+                low.hook_y = pod + 4.0;
+                let head = low.head();
+                super::construction::stand_crane(g, c, &low, head, q, Vec2::new(0.3f32.cos(), 0.3f32.sin()), t.seed ^ 0xC2B);
             }
         }
     }

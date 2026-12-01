@@ -570,14 +570,12 @@ fn slab_floors(g: &mut Geometry, c: &Ctx, poly: &[Vec2], y0: f32, y1: f32, fh: f
     }
 }
 
-/// A tower crane on a mast at `at` up to `top` and a jib of `jib` m, with
-/// red lights at its head and tip.
+/// A tower crane riding the core at `at`, its slewing ring 18 m over `top`,
+/// with a jib of `jib` m ([r25-art] the one crane model, `super::crane`:
+/// it stands on a grillage on the core and climbs with it).
 fn crane(g: &mut Geometry, c: &Ctx, m: &MegaBlock, i: usize, at: Vec2, top: f32, jib: f32) {
-    let f = &c.frame;
-    let pal = c.palette;
     let paint = super::construction::crane_paint(m.seed ^ i as u64);
     let mast_top = top + 18.0;
-    f.bx(g, Matte, at.x, mast_top * 0.5, at.y, Vec3::new(1.4, mast_top, 1.4), paint);
     let ang = nd_sim::towers::unit(m.seed ^ (0xC2A + i as u64)) * std::f32::consts::TAU;
     let d = Vec2::new(ang.cos(), ang.sin());
     // Keep the jib over the lot: swing it to the way with the most room.
@@ -587,17 +585,13 @@ fn crane(g: &mut Geometry, c: &Ctx, m: &MegaBlock, i: usize, at: Vec2, top: f32,
         ra.cmp(&rb)
     }).unwrap_or(d);
     let reach = (0..=12).take_while(|k| c.inside_local(at + d * jib * *k as f32 / 12.0)).count().saturating_sub(1) as f32 / 12.0 * jib;
-    if reach > 4.0 {
-        let mid = at + d * reach * 0.5;
-        f.bx_yaw(g, Matte, mid.x, mast_top, mid.y, Vec3::new(reach, 1.1, 1.1), paint, d.y.atan2(d.x));
-        let tip = at + d * reach * 0.95;
-        aviation_light_local(g, f, pal, tip.x, mast_top + 0.8, tip.y, 0.5);
-    }
-    let back = at - d * 5.0;
-    if c.inside_local(back) {
-        f.bx_yaw(g, Concrete, back.x, mast_top - 0.8, back.y, Vec3::new(4.0, 1.8, 2.0), mul(pal.concrete(0), 0.8), d.y.atan2(d.x));
-    }
-    aviation_light_local(g, f, pal, at.x, mast_top + 2.0, at.y, 0.6);
+    let mut crane = super::crane::TowerCrane::new(c.palette, paint, mast_top, reach.max(12.0));
+    crane.mast_from = (top - 6.0).max(0.0);
+    crane.on_deck = crane.mast_from > 0.5;
+    crane.trolley = 0.3 + 0.5 * nd_sim::towers::unit(m.seed ^ (0x7011 + i as u64));
+    crane.hook_y = top + 3.0;
+    let head = crane.head();
+    super::construction::stand_crane(g, c, &crane, head, at, d, m.seed ^ (0xC2A + i as u64));
 }
 
 /// A tree standing on a roof or terrace at height `y` ([tree-size]: its

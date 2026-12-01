@@ -30,7 +30,7 @@ pub fn build_water(world: &World, palette: &Palette) -> MeshData {
         // [r4-edge-bridges] Past the map only the sea freezes, as on it: a
         // river running off the map stayed open to the edge and froze
         // over in a straight line past it.
-        let sea = if inside(p) { land.sea_now().is_some_and(|s| s.contains(p)) } else { far.is_sea(p) };
+        let sea = if inside(p) { land.in_sea(p) } else { far.is_sea(p) };
         look.ice.is_some() && (land.lakes.iter().any(|l| l.center.distance(p) < 400.0 && nd_sim::geom::point_in_polygon(p, &l.outline)) || (d > -look.sea_ice * (0.5 + 0.9 * (crack.get([p.x as f64 * 0.004, p.y as f64 * 0.004]) as f32 * 0.5 + 0.5)) && sea))
     };
     let wet = |p: Vec2| -> Option<f32> {
@@ -193,7 +193,7 @@ mod water_tests {
     fn the_ground_by_the_water_is_darker() {
         let w = river_world();
         let c = super::super::heightfield::LandColours::for_climate(w.landscape.params.climate, &Palette::default());
-        let spot = |d: f32| super::super::heightfield::GroundSpot { v: 0.5, d, hot: None };
+        let spot = |d: f32| super::super::heightfield::GroundSpot { v: 0.5, d, hot: None, cover: None };
         let lum = |c: [f32; 3]| c[0] + c[1] + c[2];
         assert!(lum(c.rgb(spot(1.0), 0.3)) < 0.8 * lum(c.rgb(spot(1.0), 1.6)), "low ground at the water darker than the bank");
         assert!(lum(c.rgb(spot(13.0), 0.3)) > 0.9 * lum(c.rgb(spot(13.0), 1.6)), "dry away from the water");

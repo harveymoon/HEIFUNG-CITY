@@ -39,6 +39,8 @@ pub struct WindowRequests {
     pub new_game: Option<bool>,
     /// [r19-ui3] The New Game wizard's step and starting-city pick, as by hand.
     pub new_game_pick: Option<crate::ui::newgame::RemotePick>,
+    /// [r25-site] Open or close the Credits window.
+    pub credits: Option<bool>,
     /// Open (true) or close the Build window, optionally at a section.
     pub build: Option<(bool, Option<crate::ui::build::Cat>)>,
     /// Whether the Build window was open at the end of the last egui pass,
@@ -171,6 +173,9 @@ pub fn apply_window_requests(mut contexts: EguiContexts, mut req: ResMut<WindowR
     if let Some(pick) = req.new_game_pick.take() {
         crate::ui::newgame::remote_pick(ctx, pick);
     }
+    if let Some(open) = req.credits.take() {
+        crate::ui::credits::set_open(ctx, open);
+    }
     for (info, open) in std::mem::take(&mut req.queue) {
         let open = open.unwrap_or(!info.is_open(ctx));
         info.set_open(ctx, open);
@@ -218,6 +223,8 @@ pub fn apply_window_requests(mut contexts: EguiContexts, mut req: ResMut<WindowR
 /// What a `window` command's `name` names, parsed once.
 enum Named {
     NewGame,
+    /// [r25-site] The data credits window.
+    Credits,
     Build,
     Committee,
     GameHistory,
@@ -232,6 +239,7 @@ impl Named {
     fn parse(name: &str) -> Self {
         match name.trim().to_ascii_lowercase().as_str() {
             "new_game" | "new game" => Self::NewGame,
+            "credits" => Self::Credits,
             "build" => Self::Build,
             "committee" => Self::Committee,
             "history" | "game_history" | "game history" => Self::GameHistory,
@@ -250,11 +258,33 @@ pub(super) fn window(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             ctx.windows.new_game = Some(open);
             // [r19-ui3] `step` land / city / name / review and `city`
             // empty / a citygen preset: picked as by hand.
-            let pick = crate::ui::newgame::RemotePick::parse(opt_str(cmd, "step")?, opt_str(cmd, "city")?)?;
-            if pick.step.is_some() || pick.city.is_some() {
+            let mut pick = crate::ui::newgame::RemotePick::parse(opt_str(cmd, "step")?, opt_str(cmd, "city")?)?;
+            // [r25-site] `land`: "real" or "made_up"; `site`: a site file
+            // to open on the Real place screen (in `sites/`); `offset`:
+            // [east, north] of the start square in metres.
+            pick.real = match opt_str(cmd, "land")? {
+                None => None,
+                Some("real" | "real_place") => Some(true),
+                Some("made_up" | "generated") => Some(false),
+                Some(o) => return Err(format!("unknown land {o:?}; real or made_up")),
+            };
+            if let Some(site) = opt_str(cmd, "site")? {
+                pick.site = Some(super::files::allowed_path(site, "hfsite", false)?);
+            }
+            pick.offset = match field(cmd, "offset").and_then(|v| v.as_array()) {
+                Some(a) if a.len() == 2 && a.iter().all(|v| v.is_number()) => Some([a[0].as_f64().unwrap_or(0.0) as f32, a[1].as_f64().unwrap_or(0.0) as f32]),
+                Some(_) => return Err("offset is [east, north] in metres from the site's centre".into()),
+                None => None,
+            };
+            if pick.step.is_some() || pick.city.is_some() || pick.real.is_some() || pick.site.is_some() || pick.offset.is_some() {
                 ctx.windows.new_game_pick = Some(pick);
             }
             Ok(json!({ "window": "new game", "open": open }))
+        }
+        Ok(Named::Credits) => {
+            let open = opt_bool(cmd, "open")?.unwrap_or(true);
+            ctx.windows.credits = Some(open);
+            Ok(json!({ "window": "credits", "open": open }))
         }
         Ok(Named::Build) => {
             // The Build window, optionally at a section.

@@ -64,6 +64,7 @@ The MCP bridge sends `application/json` and `X-ND-Remote: 1`. `curl`, Python `ur
 
 - `saves/`, `screenshots/` and `exports/` under the game's working directory (the repo root under
   `cargo run`). Any command may use any of the three, and their subfolders.
+- [r25-site] `sites/` under the same folder, for the site files `new_game {site}` reads (`.hfsite`).
 - The OS temp folder (`%TEMP%` on Windows, usually `/tmp` elsewhere).
 
 A relative path is taken from the working directory (`saves/test.ron`). These are refused:
@@ -252,7 +253,7 @@ while paused do not count as play time.
 
 | Command | Fields | Reply |
 | --- | --- | --- |
-| `new_game` | `preset` river_valley (default) / islands / coast / delta / plains / flat, `seed`, `water` 0..1, `relief` 0..1 (height variation), `branching` 0..1, `islands` 0..8, `climate` temperate / desert (default) / tropical / arctic / volcanic (also `iceland`) (`highway` is ignored: every new game has the highway and the trunk line); omitted levers take the preset's; optional `name` (the city's name); `confirm` (see above) | throws the city away and starts on the landscape with a new game id; the selection and the tools' ids reset. Reply as `landscape` plus `identity` |
+| `new_game` | `preset` river_valley (default) / islands / coast / delta / plains / flat, `seed`, `water` 0..1, `relief` 0..1 (height variation), `branching` 0..1, `islands` 0..8, `climate` temperate / desert (default) / tropical / arctic / volcanic (also `iceland`) (`highway` is ignored: every new game has the highway and the trunk line); omitted levers take the preset's; optional `name` (the city's name); `confirm` (see above); [r25-site] `site` (+ `offset`, `vertical_scale`): a real-place site file instead, see below | throws the city away and starts on the landscape with a new game id; the selection and the tools' ids reset. Reply as `landscape` plus `identity` |
 | `generate_city` | `preset` grid_plaza (default) / coastal_river / old_town / twin_centres / perfect_city, `seed` (default 1, perfect_city 5; seeds the landscape and the city), optional `landscape` (a `new_game` preset to lay the city on instead of the preset's own) and `water`, `relief`, `branching` levers, optional `climate` (as `new_game`; default desert), optional `name`, `confirm` (see above) | throws the city away and starts a new game with a whole generated city on it (below); the selection and the tools' ids reset. Reply as `landscape` plus `city`: `preset`, `seed`, `arterial`/`collector`/`local` (`roads`, `length_m`), `zones`, `lots`, `interchanges`, `way_in`, `centres`, `took_ms`, `furnished` (perfect_city: one line per placement it made, refusals marked REFUSED) |
 | `landscape` | | preset, `climate` and levers, `rivers` (kind river/stream, width, current_mps, hydro_ok, source, mouth, length), `lakes`, `sea`, `hot_spots`, `highway` (entries, exits, through_cars), `bridges` (count, metres, on the highway), `ports`, `ships`, `port_stats` |
 | `terrain_at` | `x`, `y` | `natural_height`, `ground_height` (graded under roads and lots), `surface_height` (bridge decks included), `slope`, `water` (kind, current, width, flow), `nearest_shore`, `hot_spot`, `lot`, `power_sites` (hydro/tidal/geothermal ok or why not, for the lot there), `docks` (whether a shipping port or ferry terminal would go there, or why not), `survey` (every land survey layer's value 0..1 there), `access` (`park_min`, `nightlife_min`: minutes on foot along the walk network to the nearest park / open nightlife, null when none can be walked to; `value_for_homes`: what that adds to a home's land value; `text`; the whole object is null off the walk network) |
@@ -268,10 +269,76 @@ while paused do not count as play time.
 ```json
 {"cmd": "new_game", "preset": "delta", "seed": 12, "water": 0.7, "branching": 0.9}
 {"cmd": "new_game", "preset": "coast", "seed": 4, "climate": "arctic"}
+{"cmd": "new_game", "site": "sites/ebro_delta.hfsite", "offset": [600, -1200]}
 {"cmd": "terrain_at", "x": -420, "y": 100}
 {"cmd": "resource", "x": 300, "z": -650}
 {"cmd": "grid"}
 ```
+
+#### A city on a real place: `new_game {site}` [r25-site]
+
+`new_game` with `site` starts on a real-place site file (`.hfsite`, made by `tools/world_import`)
+instead of a generated landscape; the preset and levers are ignored.
+
+- `site`: the file, inside `sites/` under the game's folder (`sites/ebro_delta.hfsite`) or the temp
+  folder (the same path rules as saves).
+- `offset` `[east, north]`: metres from the site's centre to the middle of the 3.6 km starting map
+  (default `[0, 0]`, snapped to 10 m). The starting map must fit inside the site, and its middle must
+  be dry: the error names the nearest dry spot.
+- `vertical_scale`: heights times this (default 1, 0.1 to 4). `seed`: for the hot spots.
+
+The ground is the site's 10 m height grid; land not owned and the land beyond show the site's own
+ground and its coarse far land. **North is -y** (the nav pad's compass), east is +x: a site point
+(east, north) is the game point `(east - offset.east, offset.north - north)`. Sea, lakes and rivers
+come from the site's data, all at 0 m: water more than 3 m above the sea is dropped (a dry hollow, a
+dry gully) and listed in `site.notes`. Land can be bought tile by tile as far as the site reaches.
+The highway and the railway are routed over the ground; a start with no way out by land on two sides
+gets neither, and a note. The site file is saved inside the city's save.
+
+The reply is `landscape` plus `identity` and `started_ms`; `landscape.site` (null on a generated map)
+has `label` (the coordinates), `koppen`, `size_m`, `offset`, `vertical_scale`, `fingerprint`,
+`file_bytes`, `bounds` (the site's square in game coordinates), `north`, `highway` / `railway` (laid
+or not), `highway_line`, `railway_line` and `notes`.
+
+At startup: `heifung_city.exe --site <file> [--site-offset <east>,<north>] [--site-scale <s>]`, or
+the environment variables `ND_SITE`, `ND_SITE_OFFSET` (`600,-1200`) and `ND_SITE_SCALE`; the title
+screen is skipped. A file that cannot be used is logged and the game starts on a generated map.
+Headless: `cargo run --profile fast -p nd_sim --example real_site_probe -- <file> [days] [east,north] [scale] [out.ron]`.
+
+**Stage 2 [r25-site].** A site city also takes from the file:
+- its **cover**: forests grow where the tree cover says (60% and up a closed forest, 40% a grove,
+  25% scattered trees), held down by the land cover (fields, bare ground, snow and real built-up
+  land grow a few trees at most; real built-up land is empty ground); the ground's colour follows
+  the land cover (fields in a patchwork, bare earth, wetland, snow);
+- its **climate**: the yearly means of the monthly normals replace the game climate's weather
+  numbers (`weather` reply: `normals` true, `mean_temp_c`, `daily_swing_c`, `mean_cloud`,
+  `mean_wind_ms` at turbine height, `sun`); the Köppen class picks the look (tropical, desert,
+  temperate, arctic) and how often spells set in. The game has no seasons: nothing varies by month;
+- its **far land**: the silhouettes past the fog are the site's own ridges (none over its sea and
+  flats), and far towns stand only on real dry land where a way from the map leads;
+- its **size**: land can be bought out to the site's edge (`tiles.max_half_m`; `tiles.max_ring` is the cap, 6:
+  ring 4 on a 10.8 km site from its centre, ring 6 on a 15.6 km one; a generated map stays at ring 2).
+
+`landscape.site` also has `dropped` (after a new game: one line per lake, river reach and seasonal
+wash that was left dry), `max_ring`, `max_half_m` and `credits` (name, version, licence and `line`,
+the credit text to show as written).
+
+`site_info {site, offset?}` reads a site file without starting on it: what New Game, Real place
+shows. Reply: `label` (coordinates), `size_m`, `far_radius_m`, `fingerprint`, `koppen`,
+`koppen_name`, `game_climate`, `land_share`, `tree_cover`, `height_range`, `cover` (class, share of
+the dry land), `lakes_kept` / `lakes_dropped`, `rivers` / `seasonal_rivers`, `room_m` (how far the
+start square's centre may be from the site's), `rings`, `climate` (lines of text), `credits`,
+`notes`, `start` (the checks of the 3.6 km square at `offset`: `ok`, `fits`, `dry_share` (30%
+needed), `dry_centre`, `sides_by_land` (two needed for the highway and the railway), `sea`,
+`height_range`, `steep_share`, `problems`, `warnings`) and `best_start` (the nearest offset that
+passes, with two ways out by land if there is one; null when none does).
+
+`window {name: "new_game", land: "real", site: "sites/<file>.hfsite", offset: [east, north]}` opens
+New Game on Real place with that file and start square (`land: "made_up"` goes back to the
+generator); `step` works as before. `window {name: "credits"}` opens the Credits window (Esc menu,
+"Credits…"): the data credits of the real place the city stands on. The New Game screen lists site
+files from `sites/` in the game's home, from the import tool's output folder when it exists on the
+machine, and from the folders in `ND_SITES_DIRS` (separated by `;`).
 
 #### Buying land: `tiles`, `buy_tile`, `pick_tile` [r4-tiles]
 

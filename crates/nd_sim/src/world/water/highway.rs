@@ -38,6 +38,10 @@ impl World {
     /// a caller that adds them to a project of its own; None when there is
     /// no highway there or `from` is too close to it.
     pub fn highway_link(&self, from: Vec2) -> Option<Vec<Gesture>> {
+        // [r25-site] On a real site the highway is where it was routed.
+        if self.landscape.site_ground().is_some() {
+            return self.site_highway_link(from);
+        }
         let y = HIGHWAY_Y - HIGHWAY_HALF_GAP;
         let x = from.x;
         let there = self.roads.alive_segments().any(|(id, s)| {

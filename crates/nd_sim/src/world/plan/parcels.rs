@@ -764,7 +764,7 @@ impl World {
         if self.under_facility(p) || self.ports.ports.values().any(|d| point_in_polygon(p, &d.corners())) {
             return Some("a station, yard or dock takes this ground");
         }
-        if !self.landscape.is_flat() && !self.landscape.owns(p) && crate::landscape::tile_ring(crate::landscape::tile_of(p)) <= crate::landscape::MAX_RING {
+        if !self.landscape.is_flat() && !self.landscape.owns(p) && crate::landscape::tile_ring(crate::landscape::tile_of(p)) <= self.landscape.max_ring() {
             return Some("land the city has not bought: buy this tile first (Map, Buy land)");
         }
         let h = self.parcel_half();

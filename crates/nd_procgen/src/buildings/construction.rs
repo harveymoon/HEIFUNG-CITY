@@ -621,31 +621,6 @@ pub fn crane_slew(seed: u64, work_minutes: u64) -> f32 {
     }
 }
 
-/// Turn every vertex of `head` about the vertical through `pivot` by
-/// `-yaw`, moving `pivot` to the origin: world to mast coordinates.
-fn to_mast_frame(head: &mut Geometry, pivot: Vec2, yaw: f32) {
-    let (s, c) = (-yaw).sin_cos();
-    let rot = |x: f32, z: f32| (x * c - z * s, x * s + z * c);
-    for surface in crate::surface::Surface::ALL {
-        let m = head.part(surface);
-        for p in &mut m.positions {
-            let (x, z) = rot(p[0] - pivot.x, p[2] - pivot.y);
-            p[0] = x;
-            p[2] = z;
-        }
-        for n in &mut m.normals {
-            let (x, z) = rot(n[0], n[2]);
-            n[0] = x;
-            n[2] = z;
-        }
-        for t in &mut m.tangents {
-            let (x, z) = rot(t[0], t[2]);
-            t[0] = x;
-            t[2] = z;
-        }
-    }
-}
-
 /// An LED billboard standing on the counter-jib by the ballast, lit on
 /// both faces: a bright ad (background, two lines of lettering and a logo)
 /// in a dark frame. `centre` and `along` are world (along the counter-jib).
@@ -675,12 +650,13 @@ fn crane_billboard(g: &mut Geometry, rng: &mut impl Rng, centre: Vec3, along: Ve
     }
 }
 
-/// A tower crane standing clear of the footprint, jib reaching over it.
-/// The mast is drawn into `g`; the head that slews goes to the renderer
-/// in `Geometry::cranes` when it animates them ([`Ctx::animated_cranes`]),
-/// into `g` otherwise.
+/// A tower crane standing clear of the footprint, jib reaching over it
+/// ([r25-art] the one crane model, `super::crane`). The mast is drawn into
+/// `g`; the head that slews goes to the renderer in `Geometry::cranes`
+/// when it animates them ([`Ctx::animated_cranes`]), into `g` otherwise.
+/// The mast climbs with the building (14 m over the height built) and is
+/// tied to the frame once it is taller than it may stand free.
 fn tower_crane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], built: f32, height: f32) {
-    let f = &c.frame;
     let paint = crane_paint(c.seed);
     let centre = poly_center(poly);
     // Stand by the footprint on the side with the most room.
@@ -698,103 +674,92 @@ fn tower_crane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], bui
     // No room beside it: the crane climbs inside the core.
     let base = best.map(|(_, p)| p).unwrap_or(centre);
     let mast_h = (built + 14.0).min(height + 16.0).max(18.0);
-    // [sc-cross] The mast 1.7 m across its legs (it was 1.5): Potain MC 85
-    // and Liebherr EC-H masts are 1.6-2.0 m square.
-    let w = 1.75;
-    // Lattice mast: corner legs and a lighter core.
-    for (du, dv) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-        f.bx(g, Matte, base.x + du * w * 0.45, mast_h * 0.5, base.y + dv * w * 0.45, Vec3::new(0.14, mast_h, 0.14), paint);
-    }
-    let bands = (mast_h / 2.5) as i32;
-    for k in 0..=bands {
-        let y = k as f32 * 2.5;
-        f.bx(g, Matte, base.x, y, base.y, Vec3::new(w, 0.08, 0.08), paint);
-        f.bx(g, Matte, base.x, y, base.y, Vec3::new(0.08, 0.08, w), paint);
-    }
-    f.bx(g, Matte, base.x, mast_h * 0.5, base.y, Vec3::new(w * 0.5, mast_h, w * 0.5), mul(paint, 0.8));
-    // Foundation block and ballast.
-    f.bx(g, Concrete, base.x, 0.4, base.y, Vec3::new(w + 2.0, 0.8, w + 2.0), mul(c.palette.concrete(0), 0.75));
-    // Everything from the slewing unit up turns with the jib.
-    let mut head = Geometry::default();
-    let h = &mut head;
-    let top = mast_h + 0.6;
-    f.bx(h, Matte, base.x, top, base.y, Vec3::new(w + 0.4, 1.2, w + 0.4), mul(paint, 0.9));
     let dir = {
         let d = centre - base;
         if d.length() > 0.5 { d.normalize() } else { Vec2::new(rng.random_range(-1.0..1.0), rng.random_range(-1.0..1.0)).normalize_or(Vec2::X) }
     };
     let far = poly.iter().map(|p| (*p - base).dot(dir)).fold(0.0, f32::max) + 4.0;
     // Reach over the footprint, but never past the fence.
+    // ([r25-art] Across its width too: the lattice jib and the counter-jib's
+    // deck and counterweights are about 2 m wide, and a slanted fence cut
+    // their corners.)
     let reach = |d: Vec2, want: f32, least: f32| {
+        let side = Vec2::new(-d.y, d.x);
         let mut len = want;
-        while len > least && !c.inside_local(base + d * len) {
+        while len > least && ![-1.0f32, 0.0, 1.0].iter().all(|s| c.inside_local(base + d * len + side * *s)) {
             len -= 0.5;
         }
         len.max(least)
     };
     let jib_len = reach(dir, far.min(40.0), 3.0);
-    let tip = base + dir * jib_len;
-    let angle = dir.y.atan2(dir.x);
-    let jib_y = top + 1.4;
-    let jib_mid = base + dir * jib_len * 0.5;
-    f.bx_yaw(h, Matte, jib_mid.x, jib_y, jib_mid.y, Vec3::new(jib_len, 0.9, 0.9), paint, angle);
-    f.bx_yaw(h, Matte, jib_mid.x, jib_y + 0.6, jib_mid.y, Vec3::new(jib_len * 0.98, 0.1, 0.1), mul(paint, 0.8), angle);
-    // Counter-jib with ballast blocks. A crane the renderer slews swings it
-    // over the street anyway, so there it is not cut short at the fence: a
-    // real counter-jib is about a third of the jib, long enough for the
-    // ballast (and, on some, a billboard). A crane drawn standing still
-    // keeps it inside the fence.
-    let back_len = if c.animated_cranes { (jib_len * 0.35).clamp(5.0, 12.0) } else { reach(-dir, jib_len * 0.4, 2.0) };
-    let back_mid = base - dir * back_len * 0.5;
-    f.bx_yaw(h, Matte, back_mid.x, jib_y, back_mid.y, Vec3::new(back_len, 0.8, 1.0), paint, angle);
-    let ballast = base - dir * (back_len - 1.0);
-    f.bx_yaw(h, Concrete, ballast.x, jib_y - 0.9, ballast.y, Vec3::new(1.8, 1.4, 1.6), mul(c.palette.concrete(0), 0.8), angle);
-    // Cab beside the mast, facing the jib.
-    let cab = base + dir * (w * 0.5 + 1.0);
-    f.bx_yaw(h, Matte, cab.x, top + 0.2, cab.y, Vec3::new(1.8, 1.9, 1.6), mul(paint, 0.95), angle);
-    f.bx_yaw(h, Glass, cab.x + dir.x * 0.5, top + 0.4, cab.y + dir.y * 0.5, Vec3::new(1.0, 1.1, 1.7), c.palette.glass_dark, angle);
-    // Tower top and pendant lines.
-    f.bx(h, Matte, base.x, jib_y + 3.0, base.y, Vec3::new(0.4, 5.0, 0.4), paint);
-    let apex = f.at2(base, jib_y + 5.5);
-    h.part(Matte).tube(apex, f.at2(base + dir * jib_len * 0.9, jib_y + 0.5), 0.03, 4, rgba(DARK));
-    h.part(Matte).tube(apex, f.at2(base - dir * back_len * 0.9, jib_y + 0.4), 0.03, 4, rgba(DARK));
-    // Trolley, hoist rope and hook with a load swinging over the slab.
-    let t = rng.random_range(0.45..0.85);
-    let trolley = base + dir * jib_len * t;
-    f.bx_yaw(h, Matte, trolley.x, jib_y - 0.6, trolley.y, Vec3::new(1.2, 0.4, 1.1), DARK, angle);
-    let hook_y = (built + 4.0 + rng.random_range(0.0..5.0)).min(jib_y - 2.0);
-    let rope = f.at2(trolley, jib_y - 0.8);
-    h.part(Matte).tube(rope, f.at2(trolley, hook_y), 0.025, 4, rgba(DARK));
-    f.bx(h, Matte, trolley.x, hook_y - 0.3, trolley.y, Vec3::new(0.5, 0.7, 0.3), DARK);
+    let mut crane = super::crane::TowerCrane::new(c.palette, paint, mast_h, jib_len);
+    // Counter-jib with its counterweights. A crane the renderer slews
+    // swings it over the street anyway, so there it is not cut short at the
+    // fence: a real counter-jib is about a third of the jib. A crane drawn
+    // standing still keeps it inside the fence.
+    crane.counter = if c.animated_cranes { (jib_len * 0.35).clamp(5.0, 12.0) } else { reach(-dir, (jib_len * 0.35).clamp(5.0, 12.0), 2.0) };
+    // A tight site: the foundation block as wide as the lot has room for.
+    crane.foot = (distance_to_boundary(base, &c.lot_poly) * 2.0).clamp(super::crane::MAST_W + 0.6, super::crane::FOOT);
+    if !c.animated_cranes {
+        // Drawn standing still, the cab hangs on the side that is over the
+        // site, or under the jib's root where neither is.
+        let side = Vec2::new(-dir.y, dir.x);
+        let over = |s: f32| [0.2f32, 2.2].iter().all(|x| c.inside_local(base + dir * (super::crane::MAST_W * 0.5 + *x) + side * s * (super::crane::CAB_OUT + 0.75)));
+        crane.cab_z = if over(1.0) { super::crane::CAB_OUT } else if over(-1.0) { -super::crane::CAB_OUT } else { 0.0 };
+    }
+    // The trolley, and the hook with a load swinging over the slab.
+    crane.trolley = rng.random_range(0.45..0.85);
+    crane.hook_y = (built + 4.0 + rng.random_range(0.0..5.0)).min(crane.jib_y() - 2.5);
     if rng.random_bool(0.7) {
-        let load = hook_y - 1.6;
         // A swinging steel bundle is 3.6 m long: only where it clears the fence.
-        if rng.random_bool(0.5) && poly_inside(c, &rect_yaw(trolley.x, trolley.y, 1.9, 0.6, angle + 0.4)) {
-            f.bx_yaw(h, Metal, trolley.x, load, trolley.y, Vec3::new(3.6, 0.5, 1.0), mul(c.palette.steel, 0.8), angle + 0.4);
-        } else {
-            f.bx_yaw(h, Concrete, trolley.x, load, trolley.y, Vec3::new(1.4, 1.2, 1.2), mul(c.palette.concrete(0), 0.9), angle);
+        let at = base + dir * jib_len * crane.trolley;
+        let angle = dir.y.atan2(dir.x);
+        crane.load = if rng.random_bool(0.5) && poly_inside(c, &rect_yaw(at.x, at.y, 1.9, 0.6, angle + 0.4)) { super::crane::CraneLoad::Bundle(0.4) } else { super::crane::CraneLoad::Skip };
+    }
+    // Ties to the frame, where the mast stands beside the building: to the
+    // nearest point of the footprint (the mast's own axes are the lot's).
+    if best.is_some() {
+        let n = poly.len();
+        let wall = (0..n)
+            .map(|i| {
+                let (a, b) = (poly[i], poly[(i + 1) % n]);
+                let t = ((base - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+                a + (b - a) * t
+            })
+            .min_by(|p, q| p.distance_squared(base).total_cmp(&q.distance_squared(base)));
+        if let Some(w) = wall.filter(|w| w.distance(base) > 1.4 && w.distance(base) < 9.0) {
+            crane.ties = crane.tie_heights(built).into_iter().map(|y| (y, w - base)).collect();
         }
     }
-    // Aviation lights.
-    aviation_light_local(h, f, c.palette, base.x, jib_y + 5.8, base.y, 0.3);
-    aviation_light_local(h, f, c.palette, tip.x, jib_y + 0.6, tip.y, 0.3);
-    // Some carry an LED billboard on the counter-jib, by the counterweight:
+    let mut head = crane.head();
+    // Some carry an LED billboard on the counter-jib, by the counterweights:
     // its own random stream, so the rest of the site is drawn as before.
     let mut ad = nd_sim::rng_for(c.seed, 93);
+    let back_len = crane.counter;
     if back_len >= 4.0 && ad.random_bool(CRANE_BILLBOARD_CHANCE) {
         let bw = (back_len * 0.8).min(7.0);
         let bh = (bw * 0.42).clamp(1.6, 2.8);
-        let mid = base - dir * (back_len - 1.2 - bw * 0.5).max(bw * 0.5 + 0.6);
-        crane_billboard(h, &mut ad, f.at2(mid, jib_y + 0.4 + 0.45 + bh * 0.5 + 0.35), f.dir3(-dir), bw, bh);
+        let mid = -(back_len - 1.2 - bw * 0.5).max(bw * 0.5 + 0.6);
+        crane_billboard(&mut head, &mut ad, Vec3::new(mid, crane.jib_y() + 1.2 + bh * 0.5 + 0.35, 0.0), -Vec3::X, bw, bh);
     }
+    stand_crane(g, c, &crane, head, base, dir, c.seed);
+}
+
+/// [r25-art] Stand a tower crane at lot-local `base` with its jib along
+/// `dir`: the mast into `g` (square to the lot), the head to the renderer
+/// (`Geometry::cranes`, slewing to the rhythm of `seed`) where it animates
+/// cranes, into `g` at that heading otherwise.
+pub(super) fn stand_crane(g: &mut Geometry, c: &Ctx, crane: &super::crane::TowerCrane, head: Geometry, base: Vec2, dir: Vec2, seed: u64) {
+    let f = &c.frame;
+    let pivot = f.to_world(base.x, base.y);
+    let at = Vec3::new(pivot.x, 0.0, pivot.y);
+    g.append_transformed(&crane.mast(), at, f.yaw());
+    let d3 = f.dir3(dir);
+    let yaw = d3.z.atan2(d3.x);
     if c.animated_cranes {
-        let pivot = f.to_world(base.x, base.y);
-        let d3 = f.dir3(dir);
-        let yaw = d3.z.atan2(d3.x);
-        to_mast_frame(&mut head, pivot, yaw);
-        g.cranes.push(CraneRig { pos: pivot, yaw, head, seed: c.seed });
+        g.cranes.push(CraneRig { pos: pivot, yaw, head, seed });
     } else {
-        g.append(&head);
+        g.append_transformed(&head, at, yaw);
     }
 }
 
