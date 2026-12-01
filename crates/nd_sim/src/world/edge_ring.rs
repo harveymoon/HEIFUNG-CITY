@@ -26,6 +26,8 @@ impl World {
     /// the new one. The purchase (`buy_tile`) pays and checks first.
     pub(in crate::world) fn take_land(&mut self, tiles: &[Tile]) {
         let old = self.landscape.way_reach();
+        // [r25-site2] The extents the built ground was made for.
+        let extent = (self.landscape.land_half(), self.ground_half());
         let deck = self.bridge_metres_now();
         let land = crate::prof!("tl.with_tiles", self.landscape.with_tiles(tiles));
         self.landscape.set(land);
@@ -47,7 +49,7 @@ impl World {
             _ => self.land_only_grew(old, tiles),
         };
         if light {
-            crate::prof!("tl.settle", self.settle_new_land());
+            crate::prof!("tl.settle", self.settle_new_land(extent));
         } else {
             crate::prof!("tl.rebuild", self.rebuild_from_plan());
         }
@@ -65,11 +67,18 @@ impl World {
 
     /// [r25-site2] What a rebuild from the plan does for land that only
     /// grew: the plan's and the roads' versions move on (the game draws
-    /// the ground again), and the built ground is made over the new land.
-    fn settle_new_land(&mut self) {
+    /// the ground again), and the built ground is made over the new land
+    /// when its square grew (`extent` was the land's and the built
+    /// ground's half-side before): a tile bought inside the square the
+    /// land already reached leaves every input of the built ground as it
+    /// was (regrading 15.6 km of it took 4 to 10 s).
+    fn settle_new_land(&mut self, extent: (f32, f32)) {
         self.plan_changed();
         self.roads.version += 1;
-        crate::prof!("rb.ground", self.rebuild_ground());
+        let same = (self.landscape.land_half() - extent.0).abs() < 0.5 && (self.ground_half() - extent.1).abs() < 0.5;
+        if !same {
+            crate::prof!("rb.ground", self.rebuild_ground());
+        }
         self.events.push(SimEvent::RoadsChanged);
         self.events.push(SimEvent::LotsChanged);
         self.events.push(SimEvent::PlanChanged);

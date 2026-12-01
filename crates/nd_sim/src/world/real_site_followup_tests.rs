@@ -413,3 +413,33 @@ fn a_dry_bed_is_bare_ground_and_fades_out_at_a_marked_sink() {
     assert_eq!(land.site_cover(g.to_game(2000.0, 3700.0)).unwrap().class, crate::landscape::LandClass::Grass);
     assert!(land.site_cover(g.to_game(2000.0, 3600.0)).unwrap().tree < 0.05);
 }
+
+/// [r25-site2] Buying a tile on a real place keeps the city as it stands:
+/// a second tile of a ring the land already reaches leaves the built ground
+/// exactly as a full regrade would make it (the regrade is skipped), and
+/// the roads and lots are untouched.
+#[test]
+fn a_tile_bought_inside_the_lands_square_keeps_the_ground_and_the_city() {
+    let site = example(10_800.0);
+    let mut w = World::new_on_site(WorldConfig::default(), land_on(&site, [0.0, 2400.0], 1.0));
+    crate::scenarios::demo_district(&mut w);
+    w.economy.treasury = 1e12;
+    w.buy_tile((2, 0)).expect("the first ring 2 tile");
+    let (lots, segs, roads_v) = (w.lots.len(), w.roads.alive_segments().count(), w.roads.version);
+    let half = w.landscape.land_half();
+    let t = std::time::Instant::now();
+    w.buy_tile((2, 1)).expect("a second ring 2 tile");
+    let took = t.elapsed();
+    assert_eq!(w.landscape.land_half(), half, "the square did not grow");
+    assert_eq!((w.lots.len(), w.roads.alive_segments().count()), (lots, segs), "the city is as it stood");
+    assert!(w.roads.version > roads_v, "the game is told to draw the land again");
+    let mut full = w.clone();
+    full.rebuild_ground();
+    let g = w.ground_half();
+    for k in 0..400 {
+        let p = Vec2::new(-g + (k % 20) as f32 * g / 10.0 + 7.0, -g + (k / 20) as f32 * g / 10.0 + 7.0);
+        assert_eq!(w.ground_height(p).to_bits(), full.ground_height(p).to_bits(), "ground at {p:?}");
+    }
+    assert_eq!(w.road_z, full.road_z);
+    assert!(took.as_secs_f32() < 5.0, "{took:?}");
+}

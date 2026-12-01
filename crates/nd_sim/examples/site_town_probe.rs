@@ -117,6 +117,23 @@ fn main() {
             std::fs::write(&args[6], &gz).expect("write");
             println!("wrote {} ({:.1} MB)", args[6], gz.len() as f32 / 1e6);
         }
+        // `load <in.ron>`: how long a load takes, by section (with the
+        // `profile` feature).
+        Some("load") => {
+            #[cfg(feature = "profile")]
+            let _ = nd_sim::prof::take();
+            let t = Instant::now();
+            let w = World::read_save(&args[2]).expect("load");
+            println!("loaded in {:.2} s: population {}, land {:.1} km across", t.elapsed().as_secs_f32(), w.citizens.len(), w.landscape.land_half() / 500.0);
+            #[cfg(feature = "profile")]
+            {
+                let mut rows: Vec<(&'static str, f64)> = nd_sim::prof::take().into_iter().map(|(k, e)| (k, e.total)).collect();
+                rows.sort_by(|a, b| b.1.total_cmp(&a.1));
+                for (k, s) in rows.iter().take(16) {
+                    println!("    {k:<28} {s:.3} s");
+                }
+            }
+        }
         Some("rings") => {
             let t = Instant::now();
             let mut w = World::read_save(&args[2]).expect("load");
