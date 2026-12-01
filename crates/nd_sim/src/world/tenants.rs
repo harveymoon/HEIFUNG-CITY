@@ -55,9 +55,16 @@ pub const SHUT_DAYS: u8 = 3;
 /// staff) and a kiosk (16 m², two): the size of a station cafe and a
 /// newsagent's booth.
 pub const FERRY_UNITS: [(f32, u16); 2] = [(48.0, 3), (16.0, 2)];
-/// [r25-viewdeck] How much more readily a ferry terminal lets its units
-/// than a street (the passengers are its custom).
-pub const FERRY_LET_PULL: f32 = 2.0;
+/// [r25-viewdeck] The chance a day that a ferry terminal lets an empty
+/// unit (one a day each, if the market would open a trade there): the
+/// operator lets its concessions, the passengers are their custom, so it
+/// does not wait on the town's demand for shops. (Was twice a street's
+/// chance inside the town's 8 lets a day: 1 of 12 units let in 4 days on
+/// the island city, and no rider ever bought anything.)
+pub const FERRY_LET_CHANCE: f32 = 0.5;
+/// [r25-viewdeck] Terminal units let a day in the whole city, on their own
+/// allowance (as malls have theirs), not out of [`LETS_PER_DAY`].
+pub const FERRY_LETS_PER_DAY: usize = 4;
 /// [r25-viewdeck] Share of riders coming to wait for a ferry who buy
 /// something at the terminal's cafe or kiosk (if one is let and open).
 pub const FERRY_BUY_SHARE: f32 = 0.3;
@@ -479,7 +486,7 @@ impl World {
     /// the shop kinds the market would open now (`kinds_viable`), cafés and
     /// bookshops on dear streets too; picked by hash. `None`: nothing would
     /// pay its way here.
-    fn shop_for_unit(&self, host: BuildingId, jobs: u16, salt: u64, role: UnitRole) -> Option<BusinessKind> {
+    pub(in crate::world) fn shop_for_unit(&self, host: BuildingId, jobs: u16, salt: u64, role: UnitRole) -> Option<BusinessKind> {
         let h = self.buildings.get(host)?;
         let dear = self.lots.get(h.lot).is_some_and(|l| self.land_value.at(l.center) >= super::campus::DOWNTOWN_VALUE);
         let mall = h.plot.form.is_some_and(|f| f.is_mall());
@@ -546,10 +553,16 @@ impl World {
         let demand = self.economy.demand_for(LandUse::Commercial).clamp(0.0, 1.0);
         let short_of_jobs = self.economy.job_gap();
         let hosts: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.vacant_units() > 0 && b.operating() && !b.is_derelict()).map(|(id, _)| id).collect();
-        let (mut let_today, mut mall_today, mut mega_today) = (0, 0, 0);
+        let (mut let_today, mut mall_today, mut mega_today, mut ferry_today) = (0, 0, 0, 0);
         for host in hosts {
-            if let_today >= LETS_PER_DAY && mall_today >= super::malls::MALL_LETS_PER_DAY && mega_today >= crate::megablock::LETS_PER_DAY {
+            if let_today >= LETS_PER_DAY && mall_today >= super::malls::MALL_LETS_PER_DAY && mega_today >= crate::megablock::LETS_PER_DAY && ferry_today >= FERRY_LETS_PER_DAY {
                 break;
+            }
+            // [r25-viewdeck] A ferry terminal lets its cafe and kiosk on its
+            // own allowance (`FERRY_LETS_PER_DAY`, `FERRY_LET_CHANCE`).
+            let ferry = self.buildings[host].port.is_some_and(|k| k.is_ferry());
+            if ferry && ferry_today >= FERRY_LETS_PER_DAY {
+                continue;
             }
             // [megablocks] An arcology lets on its own allowance too, like a
             // mall (its residents are its custom), its offices whether or
@@ -564,7 +577,7 @@ impl World {
             // [malls] Malls let on their own allowance, up to two units a
             // day each, and more readily (shoppers come for the mall).
             let mall = self.buildings[host].plot.form.is_some_and(|f| f.is_mall());
-            if (mall && mall_today >= super::malls::MALL_LETS_PER_DAY) || (!mall && let_today >= LETS_PER_DAY) {
+            if (mall && mall_today >= super::malls::MALL_LETS_PER_DAY) || (!mall && !ferry && let_today >= LETS_PER_DAY) {
                 continue;
             }
             let vacant: Vec<usize> = self.buildings[host].units.iter().enumerate().filter(|(_, u)| u.vacant()).map(|(i, _)| i).take(if mall { 2 } else { 1 }).collect();
@@ -572,16 +585,16 @@ impl World {
                 let h = &self.buildings[host];
                 let seed = h.seed;
                 let u = h.units[i];
-                let pull = if mall {
-                    super::malls::MALL_LET_PULL
-                } else if h.port.is_some_and(|k| k.is_ferry()) {
-                    FERRY_LET_PULL
-                } else {
-                    1.0
-                };
+                let pull = if mall { super::malls::MALL_LET_PULL } else { 1.0 };
                 // [r12-hunger] Hunger round it is demand for its shopfront too.
                 let hunger = self.lots.get(h.lot).map_or(0.0, |l| self.food_need.pull(l.center));
-                let chance = if u.shopfront { LET_CHANCE * (0.25 + demand.max(hunger)) * pull } else { LET_CHANCE * (short_of_jobs * 10.0).clamp(0.0, 1.0) };
+                let chance = if ferry {
+                    FERRY_LET_CHANCE
+                } else if u.shopfront {
+                    LET_CHANCE * (0.25 + demand.max(hunger)) * pull
+                } else {
+                    LET_CHANCE * (short_of_jobs * 10.0).clamp(0.0, 1.0)
+                };
                 if hash01(seed, day, i as u64) >= chance {
                     continue;
                 }
@@ -598,6 +611,8 @@ impl World {
                 if self.open_tenant(host, i, z, None).is_some() {
                     if mall {
                         mall_today += 1;
+                    } else if ferry {
+                        ferry_today += 1;
                     } else {
                         let_today += 1;
                     }

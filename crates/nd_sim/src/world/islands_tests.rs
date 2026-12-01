@@ -770,3 +770,33 @@ fn an_old_save_rider_in_the_water_steps_onto_the_deck() {
         }
     }
 }
+
+/// [r25-viewdeck] (review: 1 of 12 terminal units let in 4 days on the
+/// island city) A terminal lets its cafe and kiosk within days, on its own
+/// allowance: not waiting on the town's demand for shops nor behind the
+/// town's 8 lets a day.
+#[test]
+fn a_ferry_terminal_lets_its_units_within_days() {
+    let mut s = isle_with(PortKind::FerryTerminal);
+    let w = &mut s.w;
+    for t in [s.town, s.isle] {
+        w.plan_units(t, false);
+    }
+    // Whatever the market would open there (a tiny test town may carry none).
+    let viable = w.shop_for_unit(s.town, 3, 1, crate::buildings::UnitRole::Shop).is_some();
+    if !viable {
+        return;
+    }
+    let vacant = |w: &World| [s.town, s.isle].iter().map(|t| w.buildings[*t].vacant_units()).sum::<usize>();
+    assert_eq!(vacant(w), 4);
+    // The first goes within days, whatever the town's demand for shops
+    // (the tiny test town's market carries no second trade once it is
+    // let: the rest stay empty, as the market decides).
+    let mut days = 0;
+    while vacant(w) == 4 && days < 30 {
+        w.clock.tick += 1440;
+        w.let_units();
+        days += 1;
+    }
+    assert!(days <= 4, "the first unit let after {days} days");
+}
