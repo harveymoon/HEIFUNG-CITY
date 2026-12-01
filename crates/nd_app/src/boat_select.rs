@@ -14,7 +14,7 @@ pub fn pick(w: &World, p: SVec2, f: f32) -> Option<BoatId> {
         .boats
         .iter()
         .filter_map(|(id, b)| {
-            let (c, d) = b.pose(f);
+            let (c, d) = b.drawn(f);
             let (len, beam) = b.kind.size();
             let rel = p - c;
             let (along, across) = (rel.dot(d).abs(), rel.perp_dot(d).abs());
@@ -27,7 +27,7 @@ pub fn pick(w: &World, p: SVec2, f: f32) -> Option<BoatId> {
 /// Where it is and its heading (radians), at the fraction `f` of the tick.
 pub fn pose(w: &World, id: BoatId, f: f32) -> Option<(SVec2, f32)> {
     w.boats.boats.get(id).map(|b| {
-        let (p, d) = b.pose(f);
+        let (p, d) = b.drawn(f);
         (p, d.y.atan2(d.x))
     })
 }
@@ -152,14 +152,14 @@ pub fn doing(w: &World, id: BoatId) -> String {
 pub fn speed_heading(w: &World, id: BoatId, f: f32) -> (f32, f32, &'static str) {
     let Some(b) = w.boats.boats.get(id) else { return (0.0, 0.0, "") };
     let mps = b.speed_per_tick() / w.config.traffic_seconds_per_tick.max(1e-3);
-    let (_, d) = b.pose(f);
+    let (_, d) = b.drawn(f);
     let deg = crate::drive::bearing(d.y.atan2(d.x));
     (mps / KNOT, deg, crate::drive::compass_point(deg))
 }
 
 pub fn draw(gizmos: &mut Gizmos, w: &World, id: BoatId, f: f32) {
     let Some(b) = w.boats.boats.get(id) else { return };
-    let (p, d) = b.pose(f);
+    let (p, d) = b.drawn(f);
     let (len, beam) = b.kind.size();
     vehicle_box(gizmos, p, d.y.atan2(d.x), len + 1.2, beam + 1.0, nd_sim::landscape::WATER_LEVEL + 0.8, GOLD);
     // Where it is going: a dim line along the rest of its way out, a post

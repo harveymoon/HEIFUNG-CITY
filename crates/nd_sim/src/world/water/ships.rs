@@ -274,7 +274,7 @@ impl World {
                     // [r8] What it takes on is chosen alongside (the boxes
                     // of exports and the empties there then): nothing leaves
                     // the quay until the crane lifts it aboard.
-                    let sid = self.ports.ships.insert(Ship { kind: ShipKind::Freighter, path, s: 0.0, prev_s: 0.0, speed, dwell: 0, port: b, to: None, cargo, passengers: 0, docked: false, berth_s, color, remote: None, home: false, quay, boxes_in, boxes_out: 0, cars: 0, riders: Vec::new(), home_quay: None });
+                    let sid = self.ports.ships.insert(Ship { kind: ShipKind::Freighter, path, s: 0.0, prev_s: 0.0, speed, dwell: 0, port: b, to: None, cargo, passengers: 0, docked: false, berth_s, color, remote: None, home: false, quay, boxes_in, boxes_out: 0, cars: 0, riders: Vec::new(), home_quay: None, clear: Default::default() });
                     // [r8] Its import boxes aboard, as records, in crane order.
                     let cargo = self.ports.ships[sid].cargo.clone();
                     let n = self.boxes_board_ship(sid, b, &cargo);
@@ -415,7 +415,7 @@ impl World {
                         let from = crate::geom::point_along(&path, (berth_s - ports::BERTH_TURN).max(0.0)).0;
                         o.ferry_quay(len, pick(o, if (from - o.berth).dot(o.along) >= 0.0 { 1.0 } else { -1.0 }))
                     });
-                    let sid = self.ports.ships.insert(Ship { kind, path, s: 0.0, prev_s: 0.0, speed, dwell: ports::FERRY_DWELL, port: b, to, cargo: Vec::new(), passengers: riders, docked: false, berth_s, color: 0, remote, home: false, quay, boxes_in: 0, boxes_out: 0, cars, riders: Vec::new(), home_quay });
+                    let sid = self.ports.ships.insert(Ship { kind, path, s: 0.0, prev_s: 0.0, speed, dwell: ports::FERRY_DWELL, port: b, to, cargo: Vec::new(), passengers: riders, docked: false, berth_s, color: 0, remote, home: false, quay, boxes_in: 0, boxes_out: 0, cars, riders: Vec::new(), home_quay, clear: Default::default() });
                     self.ports.ports[*pid].last_sailing = tick;
                     self.ports.ports[*pid].sailings += 1;
                     // [ferry-islands] Residents waiting on the pier for the

@@ -161,3 +161,48 @@ fn a_boat_on_fire_at_its_berth_does_not_set_out() {
     assert!(w.boats.boats[other].trip.is_some(), "the other boat went out");
     assert!(w.boats.boats[fire].trip.is_none(), "the burning boat stays at its berth");
 }
+
+/// [r25-flagsb] (PT30-14, Harvey: "overlapping boats, never let any boats
+/// overlap ever") A full marina with five more boats tied up on top of one
+/// berth (as works barges were at one quay), three days of trips out and
+/// home: from the first tick on no two hulls touch, lying still or under
+/// way, looked at four times a tick; the boats still go out; and each one
+/// lies back on its own line once the water round it is clear.
+#[test]
+fn no_two_hulls_ever_touch() {
+    let (mut w, marina) = marina_town();
+    let berths = fill_berths(&mut w, marina);
+    let port = w.ports.port_of(marina).unwrap().clone();
+    let (_, lay) = marina_layout(&port, &w.landscape);
+    for i in 0..5 {
+        let owner = w.households.insert(crate::citizens::Household { money: 1e6, ..Default::default() });
+        let kind = [BoatKind::WorksBarge, BoatKind::Runabout, BoatKind::Sailboat, BoatKind::FishingBoat, BoatKind::JetSki][i];
+        w.boats.boats.insert(Boat { kind, name: format!("Piled {i}"), owner, dock: marina, slot: (berths + i) as u16, berth: lay[0].pos, berth_yaw: lay[0].yaw, seed: 700 + i as u64, ..Default::default() });
+    }
+    w.boats.key = w.boats_key();
+    assert!(!w.hull_overlaps(1).is_empty(), "the fixture starts with hulls on top of each other");
+    w.clock = crate::clock::SimClock::starting_at(5, 5, 0);
+    w.weather.spell = crate::weather::Spell::Normal;
+    w.weather.cloud = 0.2;
+    w.weather.temp_c = 24.0;
+    let mut minds = IdleMind;
+    let (mut most_out, mut pushed) = (0usize, 0usize);
+    for t in 0..3 * 1440 {
+        w.tick(&mut minds);
+        most_out = most_out.max(w.boats.out());
+        pushed = pushed.max(w.boats.boats.values().filter(|b| b.clear[1] != Vec2::ZERO).count());
+        // (The pile it starts with is cleared within the first tick: the
+        // first look is at its end.)
+        let touching = if t == 0 { w.hull_overlaps(1) } else { w.hull_overlaps(4) };
+        if let Some((a, b)) = touching.first() {
+            panic!("tick {t}: a {} at {} and a {} at {} overlap ({} pairs)", a.what, a.at, b.what, b.at, touching.len());
+        }
+    }
+    assert!(most_out >= 3, "boats still go out on their trips: {most_out}");
+    assert!(pushed >= 4, "the piled boats lie off the berth they were piled on: {pushed}");
+    // Every boat drawn on water it has a right to (no hull pushed up the bank).
+    for b in w.boats.boats.values() {
+        let p = b.drawn(1.0).0;
+        assert!(w.landscape.is_water(p) || !w.landscape.is_water(b.pose(1.0).0), "the {} {} lies on land at {p}", b.kind.label(), b.name);
+    }
+}

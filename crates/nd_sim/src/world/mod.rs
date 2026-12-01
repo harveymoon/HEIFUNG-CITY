@@ -383,6 +383,7 @@ pub use transit_report::{CommuteChoice, CommuteOption, RidershipReport};
 mod tourism;
 mod trips;
 mod water;
+pub use water::hulls::{overlapping_pairs, Hull, HullId};
 mod ferry;
 /// [ferry-routes] Ferry routes and shipping lanes as lines on the water.
 pub mod ferry_routes;

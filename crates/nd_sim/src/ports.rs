@@ -606,6 +606,18 @@ impl ShipKind {
     pub fn is_big(self) -> bool {
         matches!(self, ShipKind::Ferry | ShipKind::CarFerry | ShipKind::Freighter)
     }
+
+    /// [r25-flagsb] What it is, in words.
+    pub fn label(self) -> &'static str {
+        match self {
+            ShipKind::Freighter => "freighter",
+            ShipKind::Ferry => "ferry",
+            ShipKind::CarFerry => "car ferry",
+            ShipKind::FishingBoat => "harbour fishing boat",
+            ShipKind::Yacht => "harbour yacht",
+            ShipKind::Sailboat => "harbour sailing boat",
+        }
+    }
 }
 
 /// A ship under way: along `path`, standing `dwell` minutes at each end
@@ -664,6 +676,15 @@ pub struct Ship {
     /// and end of its path; None: at the pier head, as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_quay: Option<Quay>,
+    /// [r25-flagsb] (PT30-14) How far it lay off its own line last tick and
+    /// lies now, keeping clear of other hulls (`World::keep_hulls_clear`).
+    #[serde(default, skip_serializing_if = "clear_is_zero")]
+    pub clear: [Vec2; 2],
+}
+
+/// [r25-flagsb] Lying on its own line (nothing to save).
+pub fn clear_is_zero(c: &[Vec2; 2]) -> bool {
+    c[0] == Vec2::ZERO && c[1] == Vec2::ZERO
 }
 
 /// [berthing] Where a freighter lies at the berth: its centre and the
@@ -890,6 +911,18 @@ impl Ship {
         }
     }
 
+    /// [r25-flagsb] The beam of a ship of `kind`, metres (as drawn).
+    pub fn beam_of(kind: ShipKind) -> f32 {
+        match kind {
+            ShipKind::Freighter => 12.0,
+            ShipKind::CarFerry => 14.0,
+            ShipKind::Ferry => 8.0,
+            ShipKind::FishingBoat => 5.0,
+            ShipKind::Yacht => 5.0,
+            ShipKind::Sailboat => 3.0,
+        }
+    }
+
     /// Position and heading at distance `s`.
     pub fn pose_at(&self, s: f32) -> (Vec2, Vec2) {
         let (p, d) = crate::geom::point_along(&self.path, s);
@@ -914,6 +947,14 @@ impl Ship {
 
     pub fn pose(&self) -> (Vec2, Vec2) {
         self.pose_at(self.s)
+    }
+
+    /// [r25-flagsb] (PT30-14) Where it is drawn at the fraction `f` of the
+    /// way from last tick to this one: on its path, off it by as much as
+    /// keeps it clear of other hulls.
+    pub fn drawn(&self, f: f32) -> (Vec2, Vec2) {
+        let (p, d) = self.pose_at(self.prev_s + (self.s - self.prev_s) * f);
+        (p + self.clear[0].lerp(self.clear[1], f.clamp(0.0, 1.0)), d)
     }
 }
 

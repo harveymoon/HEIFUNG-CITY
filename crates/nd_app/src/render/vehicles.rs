@@ -216,6 +216,32 @@ pub(super) struct VehicleRender {
     /// port (its bay pose and depot), and for one pulling out the hold it
     /// started with: drawn driving out along the truck road.
     pub(super) quay_bays: HashMap<CarId, ((Vec3, f32), nd_sim::BuildingId, Option<f32>)>,
+    /// [r25-flagsb] (PT30-16, Harvey: "then it just disappears when it gets
+    /// there") Lorries off the road's books that are still turning in at a
+    /// gate (`nd_sim::traffic::DriveIn`): drawn driving onto the lot, then
+    /// gone.
+    pub(super) driving_in: Vec<DrivingIn>,
+}
+
+/// [r25-flagsb] One vehicle on its way in at a gate: its drawn parts, the
+/// way from the kerb onto the lot, and when it set off.
+pub(super) struct DrivingIn {
+    ents: Vec<Entity>,
+    from: Vec2,
+    to: Vec2,
+    heading: f32,
+    started: std::time::Instant,
+    secs: f32,
+}
+
+/// [r25-flagsb] Where a vehicle turning in at a gate is `x` (0 to 1) of the
+/// way: it swings toward the gate over the first part and runs straight in.
+pub(super) fn drive_in_pose(from: Vec2, to: Vec2, heading: f32, x: f32) -> (Vec2, f32) {
+    let x = x.clamp(0.0, 1.0);
+    let ease = x * x * (3.0 - 2.0 * x);
+    let d = to - from;
+    let aim = if d.length_squared() > 0.01 { d.y.atan2(d.x) } else { heading };
+    (from.lerp(to, ease), lerp_angle(heading, aim, (x / 0.45).min(1.0)))
 }
 
 impl VehicleRender {
@@ -482,11 +508,38 @@ pub(super) fn sync_cars(
     let gone: Vec<CarId> = state.cars.keys().copied().filter(|id| !traffic.cars.contains_key(*id)).collect();
     for id in gone {
         if let Some(ents) = state.cars.remove(&id) {
+            // [r25-flagsb] (PT30-16) One turning in at a gate is drawn
+            // driving onto the lot (4 m/s) before it goes.
+            if let Some(d) = traffic.drive_ins.iter().find(|d| d.car == id) {
+                let secs = ((d.from.distance(d.to) + d.length * 0.5) / 4.0).clamp(1.5, 8.0);
+                vr.driving_in.push(DrivingIn { ents: ents.to_vec(), from: d.from, to: d.to, heading: d.heading, started: std::time::Instant::now(), secs });
+                continue;
+            }
             for e in ents {
                 commands.entity(e).despawn();
             }
         }
     }
+    let mut still_in = Vec::new();
+    for d in std::mem::take(&mut vr.driving_in) {
+        let x = d.started.elapsed().as_secs_f32() / d.secs;
+        if x >= 1.0 {
+            for e in d.ents {
+                commands.entity(e).despawn();
+            }
+            continue;
+        }
+        let (p, heading) = drive_in_pose(d.from, d.to, d.heading, x);
+        for e in &d.ents {
+            if let Ok((mut tf, _)) = q.get_mut(*e) {
+                tf.translation.x = p.x;
+                tf.translation.z = p.y;
+                tf.rotation = Quat::from_rotation_y(-heading);
+            }
+        }
+        still_in.push(d);
+    }
+    vr.driving_in = still_in;
     // Underglow and trails of cars no longer drawn: gone from the road, or
     // their entities drained by a full rebuild (a loaded world reuses car
     // ids, so a stale entry would leave a glow pad standing in the street).

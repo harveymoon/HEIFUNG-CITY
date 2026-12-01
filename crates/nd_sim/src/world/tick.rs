@@ -146,6 +146,9 @@ impl World {
                 c.mark_stop();
             }
         }
+        // [r25-flagsb] (PT30-14) No two hulls touch, moving or moored: last,
+        // when every boat has moved and every new one is on the water.
+        crate::prof!("keep_hulls_clear", self.keep_hulls_clear());
         // [ledger] The debug check: every account against its mirror.
         if self.economy.bank.check {
             self.check_ledger_tick();
@@ -349,6 +352,9 @@ impl World {
         self.set_traffic_scenes();
         // [rail-crossing] Lights and barriers for the trains coming.
         self.step_level_crossings();
+        // [r25-flagsb] (PT30-16) Who left the road last tick is old news.
+        self.traffic.gone.clear();
+        self.traffic.drive_ins.clear();
         let arrived = self.traffic.step(self.config.traffic_seconds_per_tick, self.config.traffic_substeps);
         // [tolls] Before anyone arriving is taken off the road.
         self.settle_tolls();

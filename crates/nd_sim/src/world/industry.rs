@@ -574,7 +574,7 @@ impl World {
             }
             if self.park_truck(cargo.to, home, model) {
                 self.note_lorry(car_id, format!("parked at {} (in its lot)", self.place_label(cargo.to)));
-                self.traffic.remove_car(car_id);
+                self.lorry_drives_in(car_id, cargo.to);
                 return;
             }
             // Home in its own yard, or off the map at the edge.
@@ -587,7 +587,13 @@ impl World {
                     self.lorry_home(home);
                 }
                 self.note_lorry(car_id, note);
-                self.traffic.remove_car(car_id);
+                // [r25-flagsb] (PT30-16) In at its own gate, in sight; one
+                // leaving town goes at the map edge.
+                if at_home {
+                    self.lorry_drives_in(car_id, home);
+                } else {
+                    self.traffic.remove_car(car_id);
+                }
                 return;
             }
             // A full lot (or a lorry stranded earlier): drive on.
@@ -622,6 +628,28 @@ impl World {
         self.boxes_after_delivery(car_id, at, home);
         if self.traffic.cars.contains_key(car_id) {
             self.traffic.pull_in_queued(car_id, UNLOAD_SECONDS);
+        }
+    }
+
+    /// [r25-flagsb] (PT30-16, Harvey: "then it just disappears when it gets
+    /// there") A lorry at the kerb of the yard, depot or lot `b` it is done
+    /// at leaves the road by driving in: off the road's books now, and
+    /// drawn turning in at the gate onto the lot (`traffic::DriveIn`), so
+    /// it is never seen to blink out on the carriageway.
+    pub(super) fn lorry_drives_in(&mut self, car_id: CarId, b: BuildingId) {
+        let Some(from) = self.traffic.cars.get(car_id).map(|c| c.pos) else { return };
+        match self.building_lot(b).map(|l| l.center) {
+            Some(c) => {
+                // Onto the lot: toward its middle, a lorry's length and a
+                // half past the kerb at least (not through to the far side).
+                let d = c - from;
+                let reach = d.length();
+                let to = if reach > 1.0 { from + d / reach * reach.min(22.0) } else { c };
+                self.traffic.remove_car_into(car_id, to);
+            }
+            None => {
+                self.traffic.remove_car(car_id);
+            }
         }
     }
 
@@ -670,8 +698,14 @@ impl World {
         let to_bays = home_ok && self.containers.live && self.bay_depot(home).is_some() && (self.containers.trucks.contains_key(&car_id) || crate::vehicle::chassis_of(model.boxed).is_some() || self.park_free(home));
         // [r19-flagsS] (Harvey FL21) A firm's own truck yard, with room.
         let yard = if home_ok { self.truck_yard_of(home).filter(|y| self.fleet_parked(*y) < self.fleet_capacity(*y)) } else { None };
+        // [r25-flagsb] (PT30-16) A mixer lorry goes back to its batching
+        // plant for the next load (one from the plant out of town: back out
+        // by road), never to a lorry park or a hub's lot.
+        let mixer = model.body == crate::vehicle::BodyType::Mixer;
         let dest = if to_bays {
             home
+        } else if mixer {
+            if home_ok { home } else { BuildingId::default() }
         } else if let Some(y) = yard {
             y
         } else {
@@ -683,7 +717,7 @@ impl World {
         if dest == at && self.park_truck(dest, home, model) {
             // Delivered to a truck lot with room: it parks right there.
             self.note_lorry(car_id, format!("parked at {} (in its lot)", self.place_label(dest)));
-            self.traffic.remove_car(car_id);
+            self.lorry_drives_in(car_id, dest);
             return true;
         }
         if dest != at && self.buildings.contains_key(dest) {
