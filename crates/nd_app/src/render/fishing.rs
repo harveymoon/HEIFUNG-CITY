@@ -219,7 +219,7 @@ pub(super) fn sync_trawlers(
     for ((b, k), e) in st.boats.iter() {
         let Some(f) = w.fishing.fleets.get(b) else { continue };
         let Some(boat) = f.boats.get(*k) else { continue };
-        let (p, dir) = f.boat_pose(*k, frac);
+        let (p, dir) = f.boat_drawn(*k, frac);
         let rot = yaw_rot(dir);
         let at = Vec3::new(p.x, WATER_LEVEL, p.y);
         // A gentle roll and pitch at sea.

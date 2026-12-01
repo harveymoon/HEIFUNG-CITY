@@ -181,6 +181,10 @@ pub struct Trawler {
     pub trip_day: Option<u64>,
     /// Minute of the day it means to be home by.
     pub home_by: u32,
+    /// [r25-flagsb] (PT30-14) How far it lay off its line or berth last tick
+    /// and lies now, keeping clear of other hulls.
+    #[serde(skip_serializing_if = "crate::ports::clear_is_zero")]
+    pub clear: [Vec2; 2],
 }
 
 impl Trawler {
@@ -233,6 +237,14 @@ impl Fleet {
             let (p, yaw) = self.mooring(b.slot);
             (p, Vec2::from_angle(yaw))
         }
+    }
+
+    /// [r25-flagsb] (PT30-14) Where a boat is drawn: `boat_pose`, off it by
+    /// as much as keeps it clear of other hulls.
+    pub fn boat_drawn(&self, k: usize, frac: f32) -> (Vec2, Vec2) {
+        let (p, d) = self.boat_pose(k, frac);
+        let c = self.boats[k].clear;
+        (p + c[0].lerp(c[1], frac.clamp(0.0, 1.0)), d)
     }
 }
 

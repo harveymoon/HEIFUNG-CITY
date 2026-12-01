@@ -408,6 +408,10 @@ pub struct Boat {
     /// [r22-islands] A works barge's run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub barge: Option<crate::world::barges::BargeRun>,
+    /// [r25-flagsb] (PT30-14) How far it lay off its own line or berth last
+    /// tick and lies now, keeping clear of other hulls.
+    #[serde(default, skip_serializing_if = "crate::ports::clear_is_zero")]
+    pub clear: [Vec2; 2],
 }
 
 /// [r18-eboats] Where an emergency boat puts its crew ashore (or stands
@@ -538,6 +542,13 @@ impl Boat {
             Some(t) => t.pose_at(t.prev_s + (t.s - t.prev_s) * f),
             None => (self.berth, Vec2::new(self.berth_yaw.cos(), self.berth_yaw.sin())),
         }
+    }
+
+    /// [r25-flagsb] (PT30-14) Where it is drawn: `pose`, off it by as much
+    /// as keeps it clear of other hulls.
+    pub fn drawn(&self, f: f32) -> (Vec2, Vec2) {
+        let (p, d) = self.pose(f);
+        (p + self.clear[0].lerp(self.clear[1], f.clamp(0.0, 1.0)), d)
     }
 
     /// Under way (not at its berth, not stopped at the far end).

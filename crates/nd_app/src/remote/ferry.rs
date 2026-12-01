@@ -52,7 +52,7 @@ pub fn ship_json(w: &World, id: ShipId) -> Option<Value> {
         let l = &net.lines[i];
         json!({ "from": w.buildings.get(l.from).map(|b| b.name.clone()), "to": w.line_end_name(l.from, l.to), "colour": hex(crate::ferry_select::line_color32(l)) })
     });
-    let p = s.pose().0;
+    let p = s.drawn(1.0).0;
     Some(json!({
         "id": key_str(id), "kind": format!("{:?}", s.kind).to_lowercase(), "title": crate::ferry_select::ship_title(w, id), "doing": crate::ferry_select::ship_doing(w, id),
         "at": [p.x.round(), p.y.round()], "passengers": s.passengers, "cargo": s.cargo.len(), "home": key_str(s.port),
