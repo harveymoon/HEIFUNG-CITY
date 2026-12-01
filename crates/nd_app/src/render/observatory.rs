@@ -50,8 +50,13 @@ pub(crate) const CLOUD_SHUT: f32 = 0.55;
 /// Game minutes a target holds before the dome picks a new spot.
 const AIM_MINUTES: u64 = 15;
 /// The telescope's length out of the pivot over the dome's radius: inside
-/// the shell when parked, out of the slit when observing.
-const SCOPE_IN: f32 = 0.78;
+/// the shell when parked, out of the slit when observing. Parked, the
+/// pivot (0.3 r) plus this plus the tube's radius (0.125 r) stays under
+/// the crown at any tilt (0.78 poked through a shut dome by day).
+const SCOPE_IN: f32 = 0.5;
+/// The telescope tube's outer radius over the dome's (`dome_rig_parts`).
+#[cfg(test)]
+const SCOPE_RADIUS: f32 = 0.125;
 const SCOPE_OUT: f32 = 1.14;
 /// The pivot's height over the springing, as a share of the radius.
 const PIVOT: f32 = 0.3;
@@ -65,6 +70,23 @@ pub(crate) struct Registry {
 }
 
 pub(crate) static REGISTRY: std::sync::LazyLock<std::sync::Mutex<Registry>> = std::sync::LazyLock::new(Default::default);
+
+/// [r25-viewdeck fix] Counts the cities drawn: bumped by [`forget_city`]
+/// so the per-tick caches of who stands at a viewer or in a ferry queue
+/// (`citizens::viewer_spots`, `ferry_queue_spots`) start over with a new
+/// city whose tick and head count may match the old one's.
+pub(crate) static CITY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// [r25-viewdeck fix] A different city now runs (a load, a new game): the
+/// domes and viewers drawn for the old one go before the new one is
+/// meshed, so its building ids (reused by the new world) show no phantom
+/// domes or stale viewers.
+pub(crate) fn forget_city() {
+    CITY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut r) = REGISTRY.lock() {
+        r.by_building.clear();
+    }
+}
 
 /// Keep building `id`'s drawn domes and viewers (none: forget it).
 pub(super) fn keep(id: BuildingId, domes: &[nd_procgen::surface::DomeRig], viewers: &[nd_procgen::surface::ViewerSpot]) {
@@ -302,5 +324,34 @@ mod tests {
         let open = part_transform(Part::Scope, Vec3::ZERO, 6.0, Pose { az: 0.0, alt: 0.5, open: 1.0 });
         let shut = part_transform(Part::Scope, Vec3::ZERO, 6.0, Pose { az: 0.0, alt: 1.5, open: 0.0 });
         assert!(open.scale.x > 6.0 && shut.scale.x < 6.0 * 0.8);
+    }
+
+    /// A new city starts with no domes or viewers of the old one's.
+    #[test]
+    fn a_new_city_forgets_the_old_ones_domes() {
+        let id = BuildingId::default();
+        keep(id, &[nd_procgen::surface::DomeRig { at: Default::default(), radius: 5.0, main: true }], &[]);
+        assert!(REGISTRY.lock().unwrap().by_building.contains_key(&id));
+        let before = CITY.load(std::sync::atomic::Ordering::Relaxed);
+        forget_city();
+        assert!(!REGISTRY.lock().unwrap().by_building.contains_key(&id));
+        assert!(CITY.load(std::sync::atomic::Ordering::Relaxed) > before);
+    }
+
+    /// A shut dome hides its telescope: the parked tip (and the tube round
+    /// it) stays inside the shell at every tilt it passes through while
+    /// the shutter closes, from 0 to 90 degrees.
+    #[test]
+    fn a_parked_scope_stays_inside_the_shell() {
+        for r in [2.5f32, 4.5, 9.0] {
+            for k in 0..=18 {
+                let alt = k as f32 / 18.0 * FRAC_PI_2;
+                for open in [0.0f32, 0.5, 0.8] {
+                    let tf = part_transform(Part::Scope, Vec3::ZERO, r, Pose { az: 1.0, alt, open });
+                    let tip = tf.transform_point(Vec3::X);
+                    assert!(tip.length() + r * SCOPE_RADIUS < r, "r {r} alt {alt} open {open}: tip {tip:?} at {:.2} r", tip.length() / r);
+                }
+            }
+        }
     }
 }

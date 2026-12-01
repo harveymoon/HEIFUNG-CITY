@@ -158,7 +158,15 @@ impl World {
                 if shop_rent > 0.0 {
                     // [tenants] To the owner of the building it stands in.
                     let host = self.host_of(bid);
-                    self.collect_rent(Account::Business(bid), host, shop_rent, Kind::ShopRent);
+                    if self.city_owns(host) {
+                        // [r25-viewdeck] A unit in a building the city runs
+                        // (a ferry terminal's cafe and kiosk): its rent is
+                        // the city's, with the terminal's takings (the
+                        // ferry fares' flow), not the private landlords'.
+                        self.pay_city(Account::Business(bid), crate::economy::Flow::BusFares, shop_rent, Some(crate::economy::Item::Building(host)));
+                    } else {
+                        self.collect_rent(Account::Business(bid), host, shop_rent, Kind::ShopRent);
+                    }
                 }
                 let b = &mut self.buildings[bid];
                 let bz = b.business.as_mut().expect("listed for its business");

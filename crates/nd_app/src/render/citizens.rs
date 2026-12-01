@@ -573,6 +573,29 @@ pub(super) fn sync_citizens(
 mod crowd_tests {
     use super::*;
 
+    /// [r25-viewdeck] (review) A long wait at a big terminal (a 380-place
+    /// car ferry on a 12 m deck, a 30 m small pier) never stands two
+    /// riders on one spot: the files stop at the deck's far edge and the
+    /// rest queue back onto the forecourt.
+    #[test]
+    fn a_long_ferry_queue_never_stacks_people() {
+        for (len, width) in [(30.0f32, 6.0f32), (44.0, 12.0)] {
+            let head = len - 2.0;
+            let per_file = ((head - 1.0) / QUEUE_STEP) as usize;
+            let places: Vec<(f32, f32)> = (0..1200).map(|i| queue_place(i, head, per_file, width)).collect();
+            for (i, a) in places.iter().enumerate() {
+                assert!(a.1.abs() <= width * 0.5 - 0.9, "{i}: {:.2} across a {width} m deck", a.1);
+                assert!(a.0 <= head + 0.01, "{i}: past the head");
+                for b in &places[..i] {
+                    assert!((a.0 - b.0).abs() > 0.3 || (a.1 - b.1).abs() > 0.3, "{i} on another's spot: {a:?} {b:?}");
+                }
+            }
+            let on_deck = places.iter().filter(|p| p.0 >= 0.0).count();
+            assert_eq!(on_deck, per_file * 2 * queue_files(width));
+        }
+        assert_eq!(queue_files(6.0), 3);
+    }
+
     /// [r11-adopt-frames] A look kept from an earlier scan is the look drawn
     /// afresh, until the citizen ages.
     #[test]
@@ -693,11 +716,13 @@ pub(super) fn lunch_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
 /// of the visitor. None while it rains (they stay indoors). Drawing only;
 /// the sim is untouched. Worked out once a tick.
 pub(super) fn viewer_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
-    static CACHE: std::sync::LazyLock<std::sync::Mutex<(u64, usize, HashMap<CitizenId, (SVec2, f32)>)>> = std::sync::LazyLock::new(|| std::sync::Mutex::new((u64::MAX, 0, HashMap::new())));
-    let key = (w.clock.tick, w.citizens.len());
+    // [r25-viewdeck fix] Keyed by the city too: a loaded city at the same
+    // tick with the same head count got the old one's places.
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<((u64, u64, usize), HashMap<CitizenId, (SVec2, f32)>)>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(((u64::MAX, u64::MAX, 0), HashMap::new())));
+    let key = (super::observatory::CITY.load(std::sync::atomic::Ordering::Relaxed), w.clock.tick, w.citizens.len());
     if let Ok(c) = CACHE.lock() {
-        if (c.0, c.1) == key {
-            return c.2.clone();
+        if c.0 == key {
+            return c.1.clone();
         }
     }
     let _t = crate::frame_stats::span("viewer_spots");
@@ -726,7 +751,7 @@ pub(super) fn viewer_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
         }
     }
     if let Ok(mut c) = CACHE.lock() {
-        *c = (key.0, key.1, out.clone());
+        *c = (key, out.clone());
     }
     out
 }
@@ -741,11 +766,13 @@ pub(super) fn viewer_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
 /// and when they board are the sim's (they leave the deck when the boat
 /// is in); only the places on the deck are drawn here.
 pub(super) fn ferry_queue_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
-    static CACHE: std::sync::LazyLock<std::sync::Mutex<(u64, usize, HashMap<CitizenId, (SVec2, f32)>)>> = std::sync::LazyLock::new(|| std::sync::Mutex::new((u64::MAX, 0, HashMap::new())));
-    let key = (w.clock.tick, w.citizens.len());
+    // [r25-viewdeck fix] Keyed by the city too: a loaded city at the same
+    // tick with the same head count got the old one's places.
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<((u64, u64, usize), HashMap<CitizenId, (SVec2, f32)>)>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(((u64::MAX, u64::MAX, 0), HashMap::new())));
+    let key = (super::observatory::CITY.load(std::sync::atomic::Ordering::Relaxed), w.clock.tick, w.citizens.len());
     if let Ok(c) = CACHE.lock() {
-        if (c.0, c.1) == key {
-            return c.2.clone();
+        if c.0 == key {
+            return c.1.clone();
         }
     }
     let _t = crate::frame_stats::span("ferry_queue_spots");
@@ -755,9 +782,9 @@ pub(super) fn ferry_queue_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
         for (id, c) in w.citizens.iter() {
             let (nd_sim::Activity::Waiting { at }, Some(t)) = (&c.activity, c.transit.as_ref()) else { continue };
             let nd_sim::transit::TransitLeg::Ferry { board, .. } = t.leg else { continue };
-            // On the pier, or held near it (a rider still at an old spot on
-            // its edge or at its root).
-            if w.ports.port_of(board).is_some_and(|p| p.on_pier(*at) || nd_sim::roads::project_on_segment(*at, p.pier[0], p.pier[1]).1.distance(*at) <= p.kind.pier().1 * 0.5 + QUEUE_REACH) {
+            // On the pier (an older save's riders in the water beside it are
+            // moved onto the deck by the sim on load: `riders_onto_the_deck`).
+            if w.ports.port_of(board).is_some_and(|p| p.on_pier(*at)) {
                 by_pier.entry(board).or_default().push((t.since, id));
             }
         }
@@ -791,24 +818,45 @@ pub(super) fn ferry_queue_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
         let head = len - 2.0 - if rain { len * (1.0 - nd_sim::ports::FERRY_SHELTER[0]) - 2.0 } else { 0.0 };
         let per_file = ((head - 1.0) / QUEUE_STEP).max(4.0) as usize;
         for (n, &(since, id)) in riders.iter().enumerate().skip(k) {
-            let i = n - k;
-            let file = i / (per_file * 2);
-            let (row, side) = ((i % (per_file * 2)) / 2, i % 2);
-            let lane = (width * 0.5 - 1.0 - 0.33 - file as f32 * 1.4).max(-(width * 0.5 - 1.0));
+            let (at, lane) = queue_place(n - k, head, per_file, width);
             let jit = ((nd_sim::hash::mix(since, n as u64) & 0xFF) as f32 / 255.0 - 0.5) * 0.12;
-            let p = root + along * (head - row as f32 * QUEUE_STEP + jit) + across * boat * (lane + if side == 0 { 0.0 } else { -0.62 });
+            let p = root + along * (at + jit) + across * boat * lane;
             out.insert(id, (p, heading));
         }
     }
     if let Ok(mut c) = CACHE.lock() {
-        *c = (key.0, key.1, out.clone());
+        *c = (key, out.clone());
     }
     out
 }
 
-/// [r25-viewdeck] Riders waiting this far off a pier's edge are drawn in
-/// its queue too, m.
-pub(super) const QUEUE_REACH: f32 = 6.0;
+/// [r25-viewdeck] The `i`th place in a ferry pier's queue (after any under
+/// the shelter): how far along the pier from its root (m; below zero is
+/// back on the land behind it) and how far across from its middle towards
+/// the boat's side. Two abreast from `head` back to the root, `per_file`
+/// rows a file, then a second double file beside it, as many files as fit
+/// across a `width` m deck ([`queue_files`]); past those the queue runs on
+/// back off the pier's root onto the forecourt in rows across the same
+/// files, so a long wait at a big terminal never stands two on one spot.
+pub(super) fn queue_place(i: usize, head: f32, per_file: usize, width: f32) -> (f32, f32) {
+    let files = queue_files(width);
+    let lane = |file: usize, side: usize| width * 0.5 - 1.33 - file as f32 * 1.4 - if side == 0 { 0.0 } else { 0.62 };
+    let on_deck = per_file * 2 * files;
+    if i < on_deck {
+        let (file, rest) = (i / (per_file * 2), i % (per_file * 2));
+        return (head - (rest / 2) as f32 * QUEUE_STEP, lane(file, rest % 2));
+    }
+    let j = i - on_deck;
+    let across = files * 2;
+    let (row, slot) = (j / across, j % across);
+    (-1.0 - row as f32 * QUEUE_STEP, lane(slot / 2, slot % 2))
+}
+
+/// [r25-viewdeck] How many double files of a queue fit across a pier's
+/// deck `width` m wide, a metre clear of each edge.
+pub(super) fn queue_files(width: f32) -> usize {
+    (((width - 2.95) / 1.4).floor() as i64 + 1).max(1) as usize
+}
 
 /// [r25-viewdeck] The drawn places of terminal `b`'s waiting riders, queue
 /// order (for the remote API).

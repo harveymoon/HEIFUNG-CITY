@@ -695,6 +695,11 @@ fn a_ferry_terminal_lets_a_cafe_and_a_kiosk_that_sell_to_its_riders() {
     let cafe = w.open_tenant(s.town, 0, Business::new(BusinessKind::Cafe, units[0].jobs), None).expect("let");
     assert_eq!(w.buildings[s.town].units[0].occupant, Occupant::Tenant(cafe));
     assert_eq!(w.buildings[s.town].jobs, jobs, "the terminal's own jobs untouched");
+    // It pays rent for its 48 m², and the terminal is the city's: the rent
+    // goes to the treasury (r25-viewdeck review: it went to the private
+    // landlords' pool).
+    assert!(w.shop_rent(cafe) > 0.0, "a tenant in a terminal pays rent");
+    assert!(w.city_owns(s.town));
     w.buildings[cafe].business.as_mut().unwrap().add(Resource::BakedGoods, 200.0);
     w.clock.tick = 10 * 60;
     let door = w.building_entrance(s.home).unwrap();
@@ -721,4 +726,47 @@ fn a_ferry_terminal_lets_a_cafe_and_a_kiosk_that_sell_to_its_riders() {
         none += usize::from(w.buildings[cafe].business.as_ref().unwrap().stock_of(Resource::BakedGoods) < before);
     }
     assert_eq!(none, 0);
+}
+
+/// [r25-viewdeck] (r25-viewdeck review) A save from before r25-flags left
+/// riders waiting in the water beside the pier, off its edge. On load
+/// (`riders_onto_the_deck`) they step onto the deck, so the sim (and
+/// `inspect`, and the bicycle they wheel) has them there, not only the
+/// drawing. A rider held back at the gate on dry land stays put.
+#[test]
+fn an_old_save_rider_in_the_water_steps_onto_the_deck() {
+    use crate::transit::TransitTrip;
+    let mut s = isle_with(PortKind::FerryTerminal);
+    s.w.relief = true;
+    let port = s.w.ports.port_of(s.isle).unwrap().clone();
+    let [root, tip] = port.pier;
+    let width = port.kind.pier().1;
+    let door = s.w.building_entrance(s.home).unwrap();
+    let gate = s.w.building_entrance(s.isle).unwrap();
+    let mut riders = Vec::new();
+    // Off the edge by 0.5, 2 and 5 m, halfway along, either side; and one
+    // at the gate.
+    let spots = [root.lerp(tip, 0.5) + port.along * (width * 0.5 + 0.5), root.lerp(tip, 0.6) - port.along * (width * 0.5 + 2.0), root.lerp(tip, 0.4) + port.along * (width * 0.5 + 5.0), gate];
+    for (k, at) in spots.iter().enumerate() {
+        let mut c = Citizen::newcomer(format!("Old rider {k}"), 0xA11 + k as u64 * 977, 30, Some(s.home), None, door, s.w.clock.tick);
+        c.pos = *at;
+        c.activity = Activity::Waiting { at: *at };
+        let id = s.w.citizens.insert(c);
+        s.w.citizens[id].transit = Some(TransitTrip { leg: TransitLeg::Ferry { board: s.isle, alight: s.town }, target: s.shop, purpose: Purpose::Wander, since: 1, bike: false });
+        riders.push(id);
+    }
+    for at in &spots[..3] {
+        assert!(!port.on_pier(*at), "the old spot is off the deck: {at}");
+    }
+    s.w.riders_onto_the_deck();
+    for (k, id) in riders.iter().enumerate() {
+        let c = &s.w.citizens[*id];
+        let Activity::Waiting { at } = c.activity else { panic!("still waiting") };
+        if k < 3 {
+            assert!(port.on_pier(at) && port.on_pier(c.pos), "rider {k} on the deck now: {at}");
+            assert_eq!(at, s.w.pier_spot(s.isle, c.seed).unwrap());
+        } else {
+            assert_eq!(at, gate, "the gate queue stays at the gate");
+        }
+    }
 }
