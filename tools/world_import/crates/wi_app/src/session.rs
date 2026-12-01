@@ -2,7 +2,33 @@
 //! them: when downloaded data can be used again, and (see
 //! [`opened_settings`]) which settings a place that is opened shows.
 
+use wi_convert::ConvertOptions;
 use wi_site::Area;
+
+/// The settings to show for a place that was opened, and what to tell
+/// the user about them (`None`: its notes record every setting, so moving
+/// one slider changes only that).
+///
+/// A place keeps its own settings where its notes record them. Where they
+/// do not (it was made by an earlier version of the tool, or not by the
+/// converter), today's defaults are shown and used, and the remark says
+/// for which settings: converting it again then changes more than the
+/// one slider that was moved.
+pub fn opened_settings(notes: &[String]) -> (ConvertOptions, Option<String>) {
+    let (opts, missing) = ConvertOptions::recorded_in_notes(notes);
+    let remark = if missing.is_empty() {
+        None
+    } else if missing.len() == ConvertOptions::SETTING_NAMES.len() {
+        Some("This place's notes do not record its settings: today's defaults are shown, and changing a setting makes it again with all of them.".to_string())
+    } else {
+        Some(format!(
+            "This place's notes do not record {}: today's defaults are used for {} when a setting is changed.",
+            missing.join(" and "),
+            if missing.len() == 1 { "it" } else { "them" }
+        ))
+    };
+    (opts, remark)
+}
 
 /// What a set of downloaded data was fetched with.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +53,22 @@ impl FetchedWith {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_opened_place_keeps_its_recorded_settings() {
+        let own = ConvertOptions { vertical_scale: 1.5, smoothing: 0.25, coast: wi_convert::coast::CoastMode::Keep, osm_guide: false, ..Default::default() };
+        // Everything recorded: exactly its settings, nothing to say.
+        assert_eq!(opened_settings(&[own.settings_note()]), (own, None));
+        // Made before the coast and river-guide settings existed.
+        let (o, remark) = opened_settings(&["settings: vertical scale 1.50; smoothing 0.25; detail 1.00; datum sea level".to_string()]);
+        assert_eq!((o.vertical_scale, o.smoothing), (1.5, 0.25));
+        let remark = remark.unwrap();
+        assert!(remark.contains("coast and river guide") && remark.contains("today's defaults"), "{remark}");
+        // No settings line: defaults, and the status says so.
+        let (o, remark) = opened_settings(&["check: dry land 61%".to_string()]);
+        assert_eq!(o, ConvertOptions::default());
+        assert!(remark.unwrap().contains("do not record its settings"));
+    }
 
     #[test]
     fn data_fetched_without_waterways_is_not_reused_for_the_guide() {

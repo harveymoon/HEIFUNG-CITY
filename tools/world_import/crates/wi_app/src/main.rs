@@ -36,7 +36,8 @@
 //! place" at once. `--then` runs an action once a site is on screen: `save`,
 //! `save-as=NAME` (empty name: the next number), `vertical=1.5` (moves the
 //! vertical scale slider), `ask-delete=FILE_STEM` (opens the question,
-//! deletes nothing). `--offer` answers the first-start
+//! deletes nothing). `--panel places` shows the My places tab of the left
+//! panel. `--offer` answers the first-start
 //! import offer. With `--shot` the app saves a picture of its own window
 //! once the content is ready, then quits.
 
@@ -87,6 +88,7 @@ struct Args {
     shot: Option<PathBuf>,
     then: Vec<String>,
     offer: Option<String>,
+    panel: Option<LeftTab>,
 }
 
 fn parse_args() -> Args {
@@ -112,6 +114,7 @@ fn parse_args() -> Args {
             "--shot" => a.shot = Some(v().into()),
             "--then" => a.then.push(v()),
             "--offer" => a.offer = Some(v()),
+            "--panel" => a.panel = Some(if v() == "places" { LeftTab::Places } else { LeftTab::Make }),
             _ => eprintln!("wi_app: unknown argument {k}"),
         }
     }
@@ -132,6 +135,15 @@ enum Tab {
     Map,
     Plan,
     View3d,
+}
+
+/// The two pages of the left panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeftTab {
+    /// Pick, make, save.
+    Make,
+    /// The saved places.
+    Places,
 }
 
 enum JobMsg {
@@ -163,6 +175,9 @@ struct Pending {
     unsaved: bool,
     opts: Option<ConvertOptions>,
     synthetic: bool,
+    /// What the status line says about its settings (a place whose notes
+    /// do not record all of them).
+    remark: Option<String>,
 }
 
 /// A loaded site and everything the preview derives from it.
@@ -176,6 +191,8 @@ struct Loaded {
     /// say: the settings shown when it was opened).
     opts: Option<ConvertOptions>,
     synthetic: bool,
+    /// Said in the status line: settings the place's notes do not record.
+    remark: Option<String>,
     layers: Layers,
     colors: ColorGrid,
     plan_tex: egui::TextureHandle,
@@ -199,6 +216,7 @@ impl Loaded {
             unsaved: p.unsaved,
             opts: p.opts,
             synthetic: p.synthetic,
+            remark: p.remark,
             layers,
             colors,
             plan_tex,
@@ -299,6 +317,7 @@ struct App {
     map: map::MapView,
     tiles: tiles::Tiles,
     tab: Tab,
+    left_tab: LeftTab,
     layers: Layers,
     view: View3d,
     convert_opts: ConvertOptions,
@@ -355,6 +374,7 @@ impl App {
             cached_areas: wi_fetch::ledger::list(&cache),
             tiles: tiles::Tiles::new(ctx, cache),
             tab: args.tab.unwrap_or(Tab::Map),
+            left_tab: args.panel.unwrap_or(LeftTab::Make),
             layers: Layers::default(),
             view: View3d::default(),
             convert_opts: ConvertOptions::default(),
@@ -471,7 +491,7 @@ impl App {
     fn start_synthetic(&mut self) {
         let site = wi_convert::synthetic(&self.area());
         self.info("Synthetic site: made up, not real data.");
-        self.pending_site = Some(Pending { site, file: None, unsaved: true, opts: None, synthetic: true });
+        self.pending_site = Some(Pending { site, file: None, unsaved: true, opts: None, synthetic: true, remark: None });
     }
 
     /// Open a site file (a saved place, or any path).
@@ -483,13 +503,18 @@ impl App {
                 self.size_m = site.area.size_m;
                 self.far_km = site.area.far_radius_m / 1000.0;
                 self.map.look_at(self.lat, self.lon);
-                // The sliders show what the file was made with, when it says.
-                if let Some(o) = ConvertOptions::from_notes(&site.notes) {
-                    self.convert_opts = o;
-                }
+                // The sliders show the place's own settings where its notes
+                // record them; where they do not, today's defaults, and the
+                // status line says so (never the last place's sliders).
+                let (opts, remark) = wi_app::session::opened_settings(&site.notes);
+                self.convert_opts = opts;
+                self.opts_seen = (self.convert_opts.clone(), Instant::now());
                 self.auto_tried = None;
                 self.info(format!("Opened {}", p.display()));
-                self.pending_site = Some(Pending { site, file: Some(p.to_path_buf()), unsaved: false, opts: Some(self.convert_opts.clone()), synthetic: false });
+                if let Some(r) = &remark {
+                    self.info(r.clone());
+                }
+                self.pending_site = Some(Pending { site, file: Some(p.to_path_buf()), unsaved: false, opts: Some(self.convert_opts.clone()), synthetic: false, remark });
             }
             Err(e) => self.error(format!("open {}: {e:#}", p.display())),
         }
@@ -723,6 +748,36 @@ impl App {
         }
     }
 
+    /// A setting was changed but the place cannot be converted again
+    /// because its data is not in the download cache: say so (and what a
+    /// download would cost) instead of doing nothing.
+    fn blocked_note(&self) -> Option<String> {
+        if self.job.is_some() || self.pending_site.is_some() || !self.reconvert_due() {
+            return None;
+        }
+        let area = self.area();
+        let osm = self.convert_opts.osm_guide;
+        if self.fetched.as_ref().is_some_and(|(_, w)| w.serves(&area, osm)) {
+            return None;
+        }
+        let (_, p) = self.probe.as_ref().filter(|(a, p)| a.area == area && a.osm == osm && !p.in_cache())?;
+        Some(format!(
+            "Setting changed, but not applied: the data of this place is not in the download cache ({}). Press Make this place to download it and make the place with the new settings.",
+            p.summary()
+        ))
+    }
+
+    /// The second status line: what the user must know about the settings
+    /// of the place on screen (not recorded in its notes; a change that
+    /// could not be applied).
+    fn settings_status(&self) -> Option<String> {
+        let remark = self.loaded.as_ref().and_then(|l| l.remark.clone());
+        match (self.blocked_note(), remark) {
+            (Some(b), Some(r)) => Some(format!("{b} {r}")),
+            (b, r) => b.or(r),
+        }
+    }
+
     /// What is on screen, in one line, and its colour. `long` adds what
     /// the Save buttons would do.
     fn status(&self, long: bool) -> (String, Color32) {
@@ -811,8 +866,9 @@ impl App {
                 JobMsg::Preview(site, opts) => {
                     // A new preview of the place on screen keeps the file it
                     // started from (Save would replace that one).
-                    let file = self.loaded.as_ref().filter(|l| l.site.area == site.area && !l.synthetic).and_then(|l| l.file.clone());
-                    self.pending_site = Some(Pending { site: *site, file, unsaved: true, opts: Some(opts), synthetic: false });
+                    let from = self.loaded.as_ref().filter(|l| l.site.area == site.area && !l.synthetic);
+                    let (file, remark) = (from.and_then(|l| l.file.clone()), from.and_then(|l| l.remark.clone()));
+                    self.pending_site = Some(Pending { site: *site, file, unsaved: true, opts: Some(opts), synthetic: false, remark });
                 }
                 JobMsg::Info(s) => self.info(s),
                 JobMsg::Warn(s) => self.error(s),
@@ -909,6 +965,18 @@ impl App {
 
     fn left_panel(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        // Two pages, so the saved places are one click away and never
+        // below the fold.
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.left_tab, LeftTab::Make, RichText::new("Make a place").size(15.0).strong());
+            ui.selectable_value(&mut self.left_tab, LeftTab::Places, RichText::new(format!("My places ({})", self.places.len())).size(15.0).strong());
+        });
+        ui.separator();
+        if self.left_tab == LeftTab::Places {
+            egui::ScrollArea::vertical().show(ui, |ui| self.places_page(ui));
+            return;
+        }
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.heading("1. Pick a place");
             egui::Grid::new("place").num_columns(2).show(ui, |ui| {
@@ -987,6 +1055,9 @@ impl App {
             }
             self.settings(ui);
             note(ui, "Changing a setting converts the place on screen again from the downloaded data. Nothing is saved by that.");
+            if let Some(s) = self.settings_status() {
+                ui.label(RichText::new(s).size(12.5).color(Color32::from_rgb(255, 196, 80)));
+            }
 
             ui.separator();
             ui.heading("3. Save it");
@@ -1009,6 +1080,62 @@ impl App {
                 note(ui, "Version name or number:");
                 ui.add(egui::TextEdit::singleline(&mut self.version_name).desired_width(90.0).hint_text("next number"));
             });
+            if ui.link(format!("My places ({}) are on their own tab above", self.places.len())).clicked() {
+                self.left_tab = LeftTab::Places;
+            }
+
+            ui.separator();
+            self.messages(ui);
+
+            ui.separator();
+            egui::CollapsingHeader::new("More").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!busy, egui::Button::new("Made-up test site")).on_hover_text("A made-up site (no network) to try the preview.").clicked() {
+                        self.start_synthetic();
+                    }
+                    if ui
+                        .add_enabled(self.loaded.is_some() && !busy, egui::Button::new("Save pictures"))
+                        .on_hover_text(format!("Preview PNGs to {}", wi_app::shots_dir().display()))
+                        .clicked()
+                    {
+                        self.start_save_pictures(&ctx);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.open_path).desired_width(170.0).hint_text("path to a .hfsite file"));
+                    if ui.add_enabled(!busy, egui::Button::new("Open file")).clicked() {
+                        let p = PathBuf::from(self.open_path.trim());
+                        self.open_file(&p);
+                    }
+                });
+                let mut online = self.tiles.online();
+                if ui.checkbox(&mut online, "Download missing map tiles").on_hover_text("Off: only tiles already in the cache show.").changed() {
+                    self.tiles.set_online(online);
+                }
+                let (dl, disk, failed) = self.tiles.counts();
+                ui.small(format!("map tiles: {dl} downloaded, {disk} from cache, {failed} failed, {} waiting", self.tiles.pending()));
+                if let Some(e) = &self.tiles.last_error {
+                    ui.small(RichText::new(e).color(Color32::from_rgb(255, 170, 90)));
+                }
+            });
+        });
+    }
+
+    /// The last messages.
+    fn messages(&self, ui: &mut egui::Ui) {
+        ui.heading("Messages");
+        let start = self.log.len().saturating_sub(8);
+        for (k, m) in &self.log[start..] {
+            match k {
+                LogKind::Info => ui.label(RichText::new(m).small()),
+                LogKind::Error => ui.label(RichText::new(m).small().color(Color32::from_rgb(255, 110, 100))),
+            };
+        }
+    }
+
+    /// The My places page of the left panel: the saved site files.
+    fn places_page(&mut self, ui: &mut egui::Ui) {
+        {
             ui.horizontal_wrapped(|ui| {
                 note(ui, "Places folder:");
                 ui.label(RichText::new(self.places_dir.display().to_string()).size(11.5).monospace());
@@ -1016,11 +1143,11 @@ impl App {
                     open_folder(&self.places_dir);
                 }
             });
-
+            let (status, color) = self.status(false);
+            ui.label(RichText::new(format!("On screen: {status}")).size(12.5).color(color));
             ui.separator();
-            ui.heading(format!("My places ({})", self.places.len()));
             if self.places.is_empty() {
-                note(ui, "No saved places yet. Make a place and press Save.");
+                note(ui, "No saved places yet. Make a place (the other tab) and press Save.");
             }
             let mut open: Option<PathBuf> = None;
             let mut ask_delete: Option<PathBuf> = None;
@@ -1068,49 +1195,9 @@ impl App {
             if ask_delete.is_some() {
                 self.confirm_delete = ask_delete;
             }
-
             ui.separator();
-            ui.heading("Messages");
-            let start = self.log.len().saturating_sub(8);
-            for (k, m) in &self.log[start..] {
-                match k {
-                    LogKind::Info => ui.label(RichText::new(m).small()),
-                    LogKind::Error => ui.label(RichText::new(m).small().color(Color32::from_rgb(255, 110, 100))),
-                };
-            }
-
-            ui.separator();
-            egui::CollapsingHeader::new("More").show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(!busy, egui::Button::new("Made-up test site")).on_hover_text("A made-up site (no network) to try the preview.").clicked() {
-                        self.start_synthetic();
-                    }
-                    if ui
-                        .add_enabled(self.loaded.is_some() && !busy, egui::Button::new("Save pictures"))
-                        .on_hover_text(format!("Preview PNGs to {}", wi_app::shots_dir().display()))
-                        .clicked()
-                    {
-                        self.start_save_pictures(&ctx);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.open_path).desired_width(170.0).hint_text("path to a .hfsite file"));
-                    if ui.add_enabled(!busy, egui::Button::new("Open file")).clicked() {
-                        let p = PathBuf::from(self.open_path.trim());
-                        self.open_file(&p);
-                    }
-                });
-                let mut online = self.tiles.online();
-                if ui.checkbox(&mut online, "Download missing map tiles").on_hover_text("Off: only tiles already in the cache show.").changed() {
-                    self.tiles.set_online(online);
-                }
-                let (dl, disk, failed) = self.tiles.counts();
-                ui.small(format!("map tiles: {dl} downloaded, {disk} from cache, {failed} failed, {} waiting", self.tiles.pending()));
-                if let Some(e) = &self.tiles.last_error {
-                    ui.small(RichText::new(e).color(Color32::from_rgb(255, 170, 90)));
-                }
-            });
-        });
+            self.messages(ui);
+        }
     }
 
     /// The converter's settings.
@@ -1516,6 +1603,9 @@ impl eframe::App for App {
                 ui.label(RichText::new("On screen:").strong());
                 ui.label(RichText::new(status).color(color).strong());
             });
+            if let Some(note) = self.settings_status() {
+                ui.label(RichText::new(note).color(Color32::from_rgb(255, 196, 80)));
+            }
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.tab, Tab::Map, RichText::new("Map").strong());
                 ui.add_enabled_ui(self.loaded.is_some(), |ui| {

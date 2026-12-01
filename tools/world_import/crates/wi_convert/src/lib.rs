@@ -113,23 +113,52 @@ impl ConvertOptions {
     pub fn from_notes(notes: &[String]) -> Option<ConvertOptions> {
         let line = notes.iter().find_map(|n| n.strip_prefix(SETTINGS_NOTE))?;
         let mut o = ConvertOptions { coast: coast::CoastMode::Keep, osm_guide: false, ..Default::default() };
+        o.read_settings_line(line);
+        Some(o)
+    }
+
+    /// The names of the settings, as [`Self::recorded_in_notes`] lists them.
+    pub const SETTING_NAMES: [&'static str; 6] = ["vertical scale", "smoothing", "detail", "datum", "coast", "river guide"];
+
+    /// For converting a saved place again with one setting changed: the
+    /// settings its notes record, **today's defaults** for those they do
+    /// not, and the names of those ([`Self::SETTING_NAMES`]; all six for a
+    /// site whose notes have no settings line). The caller must tell the
+    /// user which settings were not recorded: with them the place cannot
+    /// be made exactly as it was.
+    pub fn recorded_in_notes(notes: &[String]) -> (ConvertOptions, Vec<&'static str>) {
+        let mut o = ConvertOptions::default();
+        let seen = notes.iter().find_map(|n| n.strip_prefix(SETTINGS_NOTE)).map(|line| o.read_settings_line(line)).unwrap_or_default();
+        (o, Self::SETTING_NAMES.iter().zip(seen).filter(|(_, s)| !s).map(|(n, _)| *n).collect())
+    }
+
+    /// Read a settings line into `self`; says which of
+    /// [`Self::SETTING_NAMES`] it had.
+    fn read_settings_line(&mut self, line: &str) -> [bool; 6] {
+        let mut seen = [false; 6];
         for part in line.split(';').map(str::trim) {
             let num = |name: &str| part.strip_prefix(name).and_then(|v| v.trim().parse::<f32>().ok());
             if let Some(v) = num("vertical scale") {
-                o.vertical_scale = v;
+                self.vertical_scale = v;
+                seen[0] = true;
             } else if let Some(v) = num("smoothing") {
-                o.smoothing = v;
+                self.smoothing = v;
+                seen[1] = true;
             } else if let Some(v) = num("detail") {
-                o.detail = v;
+                self.detail = v;
+                seen[2] = true;
             } else if let Some(v) = part.strip_prefix("datum ") {
-                o.datum = if v == "lowest water" { Datum::LowestWater } else { Datum::SeaLevel };
+                self.datum = if v == "lowest water" { Datum::LowestWater } else { Datum::SeaLevel };
+                seen[3] = true;
             } else if let Some(v) = part.strip_prefix("coast ") {
-                o.coast = coast::CoastMode::from_label(v).unwrap_or_default();
+                self.coast = coast::CoastMode::from_label(v).unwrap_or_default();
+                seen[4] = true;
             } else if let Some(v) = part.strip_prefix("river guide ") {
-                o.osm_guide = v == "OpenStreetMap";
+                self.osm_guide = v == "OpenStreetMap";
+                seen[5] = true;
             }
         }
-        Some(o)
+        seen
     }
 }
 
@@ -244,5 +273,22 @@ mod tests {
         assert_eq!((l.vertical_scale, l.smoothing, l.detail), (2.0, 0.1, 1.0));
         // A line from before a setting existed: what the tool did then.
         assert_eq!((l.coast, l.osm_guide), (coast::CoastMode::Keep, false));
+    }
+
+    #[test]
+    fn recorded_settings_are_kept_and_the_rest_named() {
+        // Everything recorded: the place's own settings, nothing missing.
+        let o = ConvertOptions { vertical_scale: 1.65, smoothing: 0.2, datum: Datum::LowestWater, detail: 0.5, coast: coast::CoastMode::Keep, osm_guide: false };
+        assert_eq!(ConvertOptions::recorded_in_notes(&[o.settings_note()]), (o, vec![]));
+        // An older line: its values kept, today's defaults for the rest, which are named.
+        let older = vec!["settings: vertical scale 2.00; smoothing 0.10; detail 1.00; datum sea level".to_string()];
+        let (o, missing) = ConvertOptions::recorded_in_notes(&older);
+        assert_eq!((o.vertical_scale, o.smoothing), (2.0, 0.1));
+        assert_eq!((o.coast, o.osm_guide), (ConvertOptions::default().coast, ConvertOptions::default().osm_guide));
+        assert_eq!(missing, ["coast", "river guide"]);
+        // No settings line at all: today's defaults, all six named.
+        let (o, missing) = ConvertOptions::recorded_in_notes(&["check: dry land 80%".to_string()]);
+        assert_eq!(o, ConvertOptions::default());
+        assert_eq!(missing, ConvertOptions::SETTING_NAMES);
     }
 }
