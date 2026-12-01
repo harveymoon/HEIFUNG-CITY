@@ -336,11 +336,13 @@ impl World {
     /// quay, a marina's main pontoon): its height, as drawn. None off the
     /// piers, on a pier not yet built, and in a flat city. The renderer
     /// stood everyone on the ground or the water under the deck.
+    /// [r25-viewdeck] The higher of the deck and the ground: at the pier's
+    /// root the bank can stand above the deck, and walkers there sank into it.
     pub fn pier_deck_at(&self, p: Vec2) -> Option<f32> {
         if !self.relief || self.landscape.is_flat() {
             return None;
         }
-        self.ports.ports.values().find(|port| !port.site && port.on_pier(p)).map(|port| port.deck_height())
+        self.ports.ports.values().find(|port| !port.site && port.on_pier(p)).map(|port| port.deck_height().max(self.ground_height(p)))
     }
 
     /// [r25-flags] Does the leg `from`..`to` pass within `reach` of a pier

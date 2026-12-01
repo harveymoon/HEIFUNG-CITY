@@ -51,6 +51,17 @@ pub const GROWS_PER_DAY: usize = 4;
 /// Days a shut tenant's sign stays up before its unit is to let again.
 pub const SHUT_DAYS: u8 = 3;
 
+/// [r25-viewdeck] A ferry terminal's let units: a cafe (48 m², three
+/// staff) and a kiosk (16 m², two): the size of a station cafe and a
+/// newsagent's booth.
+pub const FERRY_UNITS: [(f32, u16); 2] = [(48.0, 3), (16.0, 2)];
+/// [r25-viewdeck] How much more readily a ferry terminal lets its units
+/// than a street (the passengers are its custom).
+pub const FERRY_LET_PULL: f32 = 2.0;
+/// [r25-viewdeck] Share of riders coming to wait for a ferry who buy
+/// something at the terminal's cafe or kiosk (if one is let and open).
+pub const FERRY_BUY_SHARE: f32 = 0.3;
+
 /// Kinds that fit a shopfront: shops customers walk into.
 pub fn fits_shopfront(kind: BusinessKind) -> bool {
     // [r16-tidy] A column of the catalogue now.
@@ -62,6 +73,13 @@ pub fn fits_shopfront(kind: BusinessKind) -> bool {
 /// storey (`plate`, m²). Empty for what is one business or none: houses and
 /// walk-ups, sheds, yards and forecourts, the city's structures, sites.
 pub fn unit_layout(b: &Building, frontage: f32, plate: f32) -> Vec<Unit> {
+    // [r25-viewdeck] (PT30-4, Harvey: "usually they have some commercial
+    // space in the ground floor") A ferry terminal lets a cafe and a kiosk
+    // on its ground floor beside its own ticket office: real businesses
+    // that sell to the passengers waiting for the boat.
+    if b.port.is_some_and(|k| k.is_ferry()) && b.operating() && !b.is_tenant() {
+        return FERRY_UNITS.iter().map(|&(area, jobs)| Unit { lo: 0, hi: 0, share: 0.0, area, shopfront: true, jobs, occupant: Occupant::Vacant, vacant_since: 0, role: UnitRole::Shop, sign: None }).collect();
+    }
     if !b.operating() || b.is_special() || b.is_parking() || b.plot.form.is_some_and(|f| f.owner_occupied()) {
         return Vec::new();
     }
@@ -159,6 +177,34 @@ impl World {
     /// itself.
     pub fn host_of(&self, bid: BuildingId) -> BuildingId {
         self.buildings.get(bid).and_then(|b| b.unit_of).unwrap_or(bid)
+    }
+
+    /// [r25-viewdeck] A rider come to wait for a ferry at `terminal` buys
+    /// a coffee and a bite at its cafe, or something at its kiosk, now
+    /// and then ([`FERRY_BUY_SHARE`], by a hash of who and when): only
+    /// from a tenant that is open with stock, and only what they can pay
+    /// for (`World::buy`: the sale, the stock and the satiety as any shop's).
+    pub(in crate::world) fn ferry_concession(&mut self, id: CitizenId, terminal: BuildingId) {
+        use crate::market::Resource;
+        let Some(c) = self.citizens.get(id) else { return };
+        if hash01(c.seed, self.clock.tick, 0xFE77) >= FERRY_BUY_SHARE {
+            return;
+        }
+        let hour = self.clock.hour() as u8;
+        let mut pick = None;
+        for t in self.tenants_of(terminal) {
+            let Some(b) = self.buildings.get(t).filter(|b| b.serves_at(hour)) else { continue };
+            let Some(z) = b.business.as_ref().filter(|z| !z.closed) else { continue };
+            let r = [Resource::BakedGoods, Resource::Groceries].into_iter().find(|r| z.sells(*r) && z.stock_of(*r) >= 1.0);
+            if let Some(r) = r {
+                pick = Some((t, r));
+                break;
+            }
+        }
+        let Some((shop, r)) = pick else { return };
+        if self.can_afford(id, shop, r) {
+            self.buy(id, shop, r);
+        }
     }
 
     /// [tenants] The businesses renting units in `bid`, in unit order.
@@ -444,7 +490,13 @@ impl World {
         // counters; a leisure block's its bars and karaoke; malls get food
         // courts, arcades and gyms.
         use BusinessKind as K;
-        let menu: &[BusinessKind] = if role == UnitRole::Anchor {
+        let ferry = h.port.is_some_and(|k| k.is_ferry());
+        let menu: &[BusinessKind] = if ferry && jobs >= 3 {
+            // [r25-viewdeck] A terminal's cafe; its kiosk.
+            &[K::Cafe, K::Bakery, K::BubbleTea]
+        } else if ferry {
+            &[K::Grocery, K::Bakery, K::BubbleTea]
+        } else if role == UnitRole::Anchor {
             &[K::Grocery, K::GadgetShop, K::Gym]
         } else if role == UnitRole::FoodCourt {
             &[K::Cafe, K::Bakery, K::NoodleBar, K::PizzaPlace, K::BubbleTea, K::Diner]
@@ -520,7 +572,13 @@ impl World {
                 let h = &self.buildings[host];
                 let seed = h.seed;
                 let u = h.units[i];
-                let pull = if mall { super::malls::MALL_LET_PULL } else { 1.0 };
+                let pull = if mall {
+                    super::malls::MALL_LET_PULL
+                } else if h.port.is_some_and(|k| k.is_ferry()) {
+                    FERRY_LET_PULL
+                } else {
+                    1.0
+                };
                 // [r12-hunger] Hunger round it is demand for its shopfront too.
                 let hunger = self.lots.get(h.lot).map_or(0.0, |l| self.food_need.pull(l.center));
                 let chance = if u.shopfront { LET_CHANCE * (0.25 + demand.max(hunger)) * pull } else { LET_CHANCE * (short_of_jobs * 10.0).clamp(0.0, 1.0) };

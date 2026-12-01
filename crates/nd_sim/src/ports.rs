@@ -560,6 +560,10 @@ impl Port {
 
 /// [r25-flags] A fixed pier's deck over the bank (`BANK_HEIGHT`), metres.
 pub const PIER_DECK: f32 = 0.6;
+/// [r25-viewdeck] A ferry pier's waiting shelter: from and to (shares of
+/// the pier's length from its root), its roof's height over the deck.
+pub const FERRY_SHELTER: [f32; 2] = [0.4, 0.8];
+pub const FERRY_SHELTER_ROOF: f32 = 2.7;
 /// [r25-flags] A marina pontoon's deck over the water, metres.
 pub const PONTOON_DECK: f32 = 0.45;
 

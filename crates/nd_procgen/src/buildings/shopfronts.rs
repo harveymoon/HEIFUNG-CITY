@@ -30,22 +30,38 @@ pub fn draw(g: &mut Geometry, c: &Ctx, units: &[nd_sim::buildings::Unit], marks:
     if front.len < 4.0 {
         return;
     }
-    let f = &c.frame;
     let n = shops.len() as f32;
     let seg = front.len / n;
     let w = (seg * 0.78).min(8.0);
-    let signs = &c.palette.sign_colors;
     // [r19-feat2] A building whose own business has no shopfront (an
     // office, a hotel) hangs its own board over the middle of the front,
     // where a single shop's sign also falls: the shops' signs stand a
     // little proud of it, so the shop shows where its door is.
     let proud = if units.iter().any(|u| u.shopfront && u.occupant == nd_sim::buildings::Occupant::Main) { 0.0 } else { PROUD };
-    for (i, (ui, u)) in shops.iter().enumerate() {
+    let mut slots = Vec::new();
+    for (i, (ui, _)) in shops.iter().enumerate() {
         let t = -front.len * 0.5 + seg * (i as f32 + 0.5);
         // On the facade; narrower by a corner that leaves the lot (a
         // slanted side line), none if even that does not fit.
         let fits = |w: f32| c.all_inside(&[front.at(t - w * 0.5, 0.0), front.at(t + w * 0.5, 0.0)]);
         let w = if fits(w) { w } else if fits(w * 0.5) { w * 0.5 } else { continue };
+        slots.push((*ui, t, w));
+    }
+    draw_signs(g, c, &front, &slots, units, marks, seed, proud);
+}
+
+/// [r25-viewdeck] Signs over shopfronts at given places on `front`: each
+/// slot is a unit (index into `units`), the middle of its front along the
+/// face and the sign's width. A style that lays out its own shop bays (the
+/// ferry terminal's) hangs its tenants' signs over them with this.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_signs(g: &mut Geometry, c: &Ctx, front: &Face, slots: &[(usize, f32, f32)], units: &[nd_sim::buildings::Unit], marks: &[Option<(crate::logo::Mark, String)>], seed: u64, proud: f32) {
+    let f = &c.frame;
+    let front = *front;
+    let signs = &c.palette.sign_colors;
+    for (i, &(ui, t, w)) in slots.iter().enumerate() {
+        let Some(u) = units.get(ui) else { continue };
+        let ui = &ui;
         // [r19-feat2] Its door, for the renderer (lunch-goers stand there).
         let foot = front.at(t, 0.0);
         let out3 = f.dir3(front.out);

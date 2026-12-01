@@ -713,7 +713,13 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
         v["road_access"] = access_json(w, id, connected);
     }
     if let Some(p) = w.ports.port_of(id) {
-        v["dock"] = json!({ "kind": p.kind.label(), "road_connected": p.road_connected, "walk_connected": p.walk_connected, "reaches_elsewhere": p.reaches_elsewhere, "works": p.works(), "ferries_sail": p.sails(), "berth": v2(p.berth), "stub": points(&p.road_line()) });
+        v["dock"] = json!({ "kind": p.kind.label(), "road_connected": p.road_connected, "walk_connected": p.walk_connected, "reaches_elsewhere": p.reaches_elsewhere, "works": p.works(), "ferries_sail": p.sails(), "berth": v2(p.berth), "stub": points(&p.road_line()), "pier": points(&p.pier), "pier_width": p.kind.pier().1 });
+        // [r25-viewdeck] How its riders are drawn on the pier (queue or shelter).
+        if p.kind.is_ferry() {
+            let q = crate::render::ferry_queue_of(w, id);
+            v["dock"]["queue_drawn"] = json!(q.len());
+            v["dock"]["queue_head"] = json!(q.first().map(|p| v2(*p)));
+        }
     }
     v["dirt"] = dirt_json(w, id);
     // [waterfront] its beach, its jetty, its edge on the water

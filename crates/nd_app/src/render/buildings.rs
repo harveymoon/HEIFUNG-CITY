@@ -121,6 +121,8 @@ pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world:
     let top = mass_top(&g);
     // Every building stands on its lot's levelled pad.
     nd_procgen::terrain::raise_geometry(&mut g, world.lot_pad(b.lot));
+    // [r25-viewdeck] Its observatory domes and coin-op viewers as drawn.
+    super::observatory::keep(id, &g.domes, &g.viewers);
     if g.has_detail() {
         let mut d = Geometry::default();
         d.detail = std::mem::take(&mut g.detail);

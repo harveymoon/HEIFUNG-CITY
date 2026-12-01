@@ -384,8 +384,11 @@ impl ServiceKind {
     }
 
     /// [attractions] An afternoon out (citizens' park trips find it).
+    /// [r25-viewdeck] The observatory too: its terrace and city viewers
+    /// draw people up the hill from when it opens (14:00), not only the
+    /// stargazers after dark.
     pub fn day_out(self) -> bool {
-        matches!(self, ServiceKind::ArtMuseum | ServiceKind::ScienceMuseum | ServiceKind::HistoryMuseum | ServiceKind::Pier | ServiceKind::GrandPark | ServiceKind::Zoo | ServiceKind::Aquarium | ServiceKind::BotanicalGarden | ServiceKind::AmusementPark | ServiceKind::ConventionCentre | ServiceKind::Cathedral | ServiceKind::LedgeHouse | ServiceKind::PrairieHall | ServiceKind::HillChapel | ServiceKind::SkySlab | ServiceKind::FanLibrary | ServiceKind::CultureHouse)
+        matches!(self, ServiceKind::Observatory | ServiceKind::ArtMuseum | ServiceKind::ScienceMuseum | ServiceKind::HistoryMuseum | ServiceKind::Pier | ServiceKind::GrandPark | ServiceKind::Zoo | ServiceKind::Aquarium | ServiceKind::BotanicalGarden | ServiceKind::AmusementPark | ServiceKind::ConventionCentre | ServiceKind::Cathedral | ServiceKind::LedgeHouse | ServiceKind::PrairieHall | ServiceKind::HillChapel | ServiceKind::SkySlab | ServiceKind::FanLibrary | ServiceKind::CultureHouse)
     }
 
     /// [attractions] A night out (citizens' evenings find it).

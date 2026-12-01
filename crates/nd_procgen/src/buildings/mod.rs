@@ -90,6 +90,7 @@ pub use adjacency::{building_style, style_extras, Neighbour, StyleBook};
 mod services;
 /// [attractions] The landmark attractions' looks.
 mod attractions;
+pub use attractions::{dome_rig_parts, SLIT_ARC, VIEWER_GAP};
 /// [r6-architects] The architects' league: landmarks fitted to their site.
 pub mod architects;
 pub use architects::{site_look, SiteLook};
@@ -295,7 +296,14 @@ fn finished(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Extras) 
     }
     // [tenants] A sign over each shop on the ground floor ([malls] a mall
     // style hangs its own).
-    if !extras.units.is_empty() && !style.is_mall() && style != Style::MegaBlock {
+    if !extras.units.is_empty() && style == Style::FerryTerminal {
+        // [r25-viewdeck] A ferry terminal's let units are the cafe and the
+        // kiosk bays of its hall's shop row.
+        if let Some((front, bays)) = waterworks::ferry_hall(ctx).and_then(|h| waterworks::ferry_shop_bays(&h)) {
+            let slots: Vec<(usize, f32, f32)> = extras.units.iter().enumerate().filter(|(_, u)| u.shopfront).zip(bays[1..].iter()).map(|((i, _), &(t, w))| (i, t, (w * 0.85).min(7.0))).collect();
+            shopfronts::draw_signs(&mut g, ctx, &front, &slots, extras.units, extras.shop_marks, ctx.seed, 0.35);
+        }
+    } else if !extras.units.is_empty() && !style.is_mall() && style != Style::MegaBlock {
         shopfronts::draw(&mut g, ctx, extras.units, extras.shop_marks, ctx.seed);
     }
     // [r11-lot-memory] Old signs painted over, a door bricked up.

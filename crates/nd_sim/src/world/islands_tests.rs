@@ -622,7 +622,8 @@ fn riders_wait_on_the_pier_not_beside_it() {
                 right += 1
             }
             if w.relief && !w.landscape.is_flat() {
-                assert_eq!(w.pier_deck_at(p), Some(port.deck_height()), "on the deck");
+                // [r25-viewdeck] Or on the bank where it stands higher.
+                assert_eq!(w.pier_deck_at(p), Some(port.deck_height().max(w.ground_height(p))), "on the deck");
             }
         }
         assert!(left > 100 && right > 100, "spread over the deck: {left} left, {right} right");
@@ -640,4 +641,84 @@ fn riders_wait_on_the_pier_not_beside_it() {
             assert!(port.deck_height() > w.surface_height(stop) + 0.3, "the deck is over the water");
         }
     }
+}
+
+/// [r25-viewdeck] (r25-flags review) At the pier's root the bank can stand
+/// above the deck: whoever stands there is on the higher of the two, not
+/// sunk into the bank at the deck's height.
+#[test]
+fn the_pier_root_stands_on_the_bank_where_it_is_higher() {
+    let mut s = isle_with(PortKind::FerryTerminal);
+    s.w.relief = true;
+    if s.w.landscape.is_flat() {
+        return;
+    }
+    let pid = s.w.ports.ports.iter().find(|(_, p)| p.building == Some(s.isle)).map(|(id, _)| id).unwrap();
+    let port = s.w.ports.ports[pid].clone();
+    let deck = port.deck_height();
+    let [root, tip] = port.pier;
+    let axis = (tip - root).normalize();
+    // Along the deck: the higher of the deck and the ground, everywhere.
+    for k in 0..=20 {
+        let p = root.lerp(tip, k as f32 / 20.0);
+        let want = deck.max(s.w.ground_height(p));
+        assert_eq!(s.w.pier_deck_at(p), Some(want), "at {k}/20 along");
+    }
+    // A pier whose root runs up onto the bank, where the ground stands
+    // over the deck: the root is the ground's height.
+    let inland = (1..80).map(|m| root - axis * m as f32).find(|p| s.w.ground_height(*p) > deck + 0.3);
+    let Some(high) = inland else { return };
+    s.w.ports.ports[pid].pier[0] = high;
+    let ground = s.w.ground_height(high);
+    assert_eq!(s.w.pier_deck_at(high), Some(ground), "on the bank, not {deck} under it");
+    assert!(ground > deck);
+}
+
+/// [r25-viewdeck] (PT30-4, Harvey: "usually they have some commercial
+/// space in the ground floor") A ferry terminal is let in two ground-floor
+/// units, a cafe and a kiosk, at real sizes; a business let one sells to
+/// the riders who come to wait for the boat.
+#[test]
+fn a_ferry_terminal_lets_a_cafe_and_a_kiosk_that_sell_to_its_riders() {
+    use crate::buildings::Occupant;
+    use crate::market::{Business, BusinessKind, Resource};
+    let mut s = isle_with(PortKind::FerryTerminal);
+    let w = &mut s.w;
+    w.plan_units(s.town, false);
+    let units = w.buildings[s.town].units.clone();
+    assert_eq!(units.len(), 2, "a cafe and a kiosk");
+    assert!(units.iter().all(|u| u.shopfront && u.vacant() && u.lo == 0 && u.hi == 0));
+    assert!((units[0].area - 48.0).abs() < 0.1 && (units[1].area - 16.0).abs() < 0.1);
+    let jobs = w.buildings[s.town].jobs;
+    assert!(jobs > 0, "the terminal keeps its own staff");
+    // The menu for its units: a cafe's trades and a kiosk's.
+    let cafe = w.open_tenant(s.town, 0, Business::new(BusinessKind::Cafe, units[0].jobs), None).expect("let");
+    assert_eq!(w.buildings[s.town].units[0].occupant, Occupant::Tenant(cafe));
+    assert_eq!(w.buildings[s.town].jobs, jobs, "the terminal's own jobs untouched");
+    w.buildings[cafe].business.as_mut().unwrap().add(Resource::BakedGoods, 200.0);
+    w.clock.tick = 10 * 60;
+    let door = w.building_entrance(s.home).unwrap();
+    let mut sold = 0;
+    for k in 0..60u64 {
+        let mut c = Citizen::newcomer(format!("Rider {k}"), 0xF00D + k * 7919, 30, Some(s.home), None, door, w.clock.tick);
+        c.savings = 500.0;
+        let id = w.citizens.insert(c);
+        let before = w.buildings[cafe].business.as_ref().unwrap().stock_of(Resource::BakedGoods);
+        w.ferry_concession(id, s.town);
+        if w.buildings[cafe].business.as_ref().unwrap().stock_of(Resource::BakedGoods) < before {
+            sold += 1;
+        }
+        w.clock.tick += 1;
+    }
+    assert!((5..=35).contains(&sold), "about a third of riders buy something: {sold} of 60");
+    // Not at another terminal's cafe, nor when it is shut.
+    let mut none = 0;
+    for k in 0..30u64 {
+        let c = Citizen::newcomer(format!("Late {k}"), 0xBEEF + k, 30, Some(s.home), None, door, w.clock.tick);
+        let id = w.citizens.insert(c);
+        let before = w.buildings[cafe].business.as_ref().unwrap().stock_of(Resource::BakedGoods);
+        w.ferry_concession(id, s.isle);
+        none += usize::from(w.buildings[cafe].business.as_ref().unwrap().stock_of(Resource::BakedGoods) < before);
+    }
+    assert_eq!(none, 0);
 }

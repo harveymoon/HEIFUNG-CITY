@@ -192,10 +192,16 @@ pub(super) fn sync_citizens(
     // [r19-feat2] A worker out on a lunch break stands at the bakery's or
     // cafe's door (`Visiting` with no building: only lunch leaves them
     // outside), drawn there.
-    let shown = |c: &nd_sim::Citizen| c.is_visible() || (under && c.on_platform()) || (matches!(c.activity, nd_sim::citizens::Activity::Visiting(_)) && c.inside.is_none());
     let w = &sim.world;
     // [r19-feat2] Where each of them stands: at their shop's own door.
-    let lunch = lunch_spots(w);
+    let mut lunch = lunch_spots(w);
+    // [r25-viewdeck] Observatory visitors out at its coin-op viewers.
+    let viewing = viewer_spots(w);
+    lunch.extend(viewing.iter().map(|(k, v)| (*k, *v)));
+    // [r25-viewdeck] Ferry riders on the pier in a queue for the gangway
+    // (under the shelter in the rain).
+    lunch.extend(ferry_queue_spots(w));
+    let shown = |id: CitizenId, c: &nd_sim::Citizen| c.is_visible() || (under && c.on_platform()) || (matches!(c.activity, nd_sim::citizens::Activity::Visiting(_)) && c.inside.is_none()) || viewing.contains_key(&id);
     let f = sim.frac();
     let plain = people::plain();
     flights.refresh(w, sim.generation);
@@ -261,9 +267,9 @@ pub(super) fn sync_citizens(
         // the system did not schedule at once held the frame for ~50 ms.)
         let all: Vec<_> = state.citizens.iter().filter_map(|(&id, &e)| {
             let c = w.citizens.get(id)?;
-            let flags = shown(c) as u8 | (c.spotlight as u8) << 1;
+            let flags = shown(id, c) as u8 | (c.spotlight as u8) << 1;
             let mut fresh = None;
-            let out = shown(c).then(|| {
+            let out = shown(id, c).then(|| {
                 let (look, new) = people::kept_look(c, kept.get(&id));
                 fresh = new;
                 let (k, s) = wheeled(c, people::figure_with(c, look));
@@ -677,6 +683,156 @@ pub(super) fn lunch_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
     }
     out
 }
+
+/// [r25-viewdeck] (PT30-8, Harvey: "people can be seen using the little
+/// telescopes or city viewer things they have sometimes") Who stands at an
+/// observatory's coin-op viewers, and where, facing out over the view:
+/// real visitors (citizens on a day or night out there, inside it in the
+/// sim), about half of those there at once, as many as there are viewers;
+/// who takes a turn changes every [`VIEWER_TURN`] game minutes, by a hash
+/// of the visitor. None while it rains (they stay indoors). Drawing only;
+/// the sim is untouched. Worked out once a tick.
+pub(super) fn viewer_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<(u64, usize, HashMap<CitizenId, (SVec2, f32)>)>> = std::sync::LazyLock::new(|| std::sync::Mutex::new((u64::MAX, 0, HashMap::new())));
+    let key = (w.clock.tick, w.citizens.len());
+    if let Ok(c) = CACHE.lock() {
+        if (c.0, c.1) == key {
+            return c.2.clone();
+        }
+    }
+    let _t = crate::frame_stats::span("viewer_spots");
+    let decks: HashMap<BuildingId, Vec<nd_procgen::surface::ViewerSpot>> = match super::observatory::REGISTRY.lock() {
+        Ok(r) => r.by_building.iter().filter(|(_, e)| !e.2.is_empty()).map(|(id, e)| (*id, e.2.clone())).collect(),
+        Err(_) => HashMap::new(),
+    };
+    let mut out = HashMap::new();
+    if !decks.is_empty() && w.weather.cloud < super::climate::CLOUD_START {
+        let mut there: std::collections::BTreeMap<BuildingId, Vec<(u64, CitizenId)>> = std::collections::BTreeMap::new();
+        let turn = w.clock.tick / VIEWER_TURN;
+        for (id, c) in w.citizens.iter() {
+            if let (nd_sim::Activity::Visiting(b), Some(inside)) = (&c.activity, c.inside) {
+                if *b == inside && decks.contains_key(&inside) {
+                    there.entry(inside).or_default().push((nd_sim::hash::mix(c.seed, turn ^ 0x5649_4557), id));
+                }
+            }
+        }
+        for (b, mut v) in there {
+            let spots = &decks[&b];
+            v.sort();
+            let n = spots.len().min(v.len().div_ceil(2));
+            for (spot, (_, id)) in spots.iter().zip(v.into_iter().take(n)) {
+                out.insert(id, (spot.at, spot.out.y.atan2(spot.out.x)));
+            }
+        }
+    }
+    if let Ok(mut c) = CACHE.lock() {
+        *c = (key.0, key.1, out.clone());
+    }
+    out
+}
+
+/// [r25-viewdeck] (PT30-4, Harvey: "people waiting on the docks") Where
+/// the riders waiting on a ferry pier are drawn: in a queue for the
+/// gangway, in the order they came (the sim's `since`), two abreast along
+/// the boat's side of the deck from the pier head back towards the land
+/// (a second double file beside it when it reaches the root), facing the
+/// boat's end; in the rain the first of them stand under the shelter
+/// (`ports::FERRY_SHELTER`) and the queue starts behind it. How many wait
+/// and when they board are the sim's (they leave the deck when the boat
+/// is in); only the places on the deck are drawn here.
+pub(super) fn ferry_queue_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<(u64, usize, HashMap<CitizenId, (SVec2, f32)>)>> = std::sync::LazyLock::new(|| std::sync::Mutex::new((u64::MAX, 0, HashMap::new())));
+    let key = (w.clock.tick, w.citizens.len());
+    if let Ok(c) = CACHE.lock() {
+        if (c.0, c.1) == key {
+            return c.2.clone();
+        }
+    }
+    let _t = crate::frame_stats::span("ferry_queue_spots");
+    let mut out = HashMap::new();
+    let mut by_pier: std::collections::BTreeMap<BuildingId, Vec<(u64, CitizenId)>> = std::collections::BTreeMap::new();
+    if w.ports.ports.values().any(|p| p.kind.is_ferry()) {
+        for (id, c) in w.citizens.iter() {
+            let (nd_sim::Activity::Waiting { at }, Some(t)) = (&c.activity, c.transit.as_ref()) else { continue };
+            let nd_sim::transit::TransitLeg::Ferry { board, .. } = t.leg else { continue };
+            // On the pier, or held near it (a rider still at an old spot on
+            // its edge or at its root).
+            if w.ports.port_of(board).is_some_and(|p| p.on_pier(*at) || nd_sim::roads::project_on_segment(*at, p.pier[0], p.pier[1]).1.distance(*at) <= p.kind.pier().1 * 0.5 + QUEUE_REACH) {
+                by_pier.entry(board).or_default().push((t.since, id));
+            }
+        }
+    }
+    let rain = w.weather.cloud >= super::climate::CLOUD_START;
+    for (b, mut riders) in by_pier {
+        let Some(port) = w.ports.port_of(b) else { continue };
+        riders.sort();
+        let [root, tip] = port.pier;
+        let len = root.distance(tip);
+        let along = (tip - root).normalize_or_zero();
+        let across = SVec2::new(-along.y, along.x);
+        let width = port.kind.pier().1;
+        let boat = if (port.berth - root).dot(across) >= 0.0 { 1.0 } else { -1.0 };
+        let heading = along.y.atan2(along.x);
+        let mut k = 0usize;
+        // Under the shelter first, in the rain: rows across its width.
+        if rain {
+            let [s0, s1] = nd_sim::ports::FERRY_SHELTER;
+            let (rows, cols) = (((len * (s1 - s0)) / QUEUE_STEP) as usize, ((width - 1.6) / 0.6).max(1.0) as usize);
+            for r in 0..rows {
+                for col in 0..cols {
+                    let Some(&(_, id)) = riders.get(k) else { break };
+                    let p = root + along * (len * s1 - 0.4 - r as f32 * QUEUE_STEP) + across * ((col as f32 + 0.5) / cols as f32 - 0.5) * (width - 1.6);
+                    out.insert(id, (p, heading));
+                    k += 1;
+                }
+            }
+        }
+        // The queue: two abreast from the head back to the root.
+        let head = len - 2.0 - if rain { len * (1.0 - nd_sim::ports::FERRY_SHELTER[0]) - 2.0 } else { 0.0 };
+        let per_file = ((head - 1.0) / QUEUE_STEP).max(4.0) as usize;
+        for (n, &(since, id)) in riders.iter().enumerate().skip(k) {
+            let i = n - k;
+            let file = i / (per_file * 2);
+            let (row, side) = ((i % (per_file * 2)) / 2, i % 2);
+            let lane = (width * 0.5 - 1.0 - 0.33 - file as f32 * 1.4).max(-(width * 0.5 - 1.0));
+            let jit = ((nd_sim::hash::mix(since, n as u64) & 0xFF) as f32 / 255.0 - 0.5) * 0.12;
+            let p = root + along * (head - row as f32 * QUEUE_STEP + jit) + across * boat * (lane + if side == 0 { 0.0 } else { -0.62 });
+            out.insert(id, (p, heading));
+        }
+    }
+    if let Ok(mut c) = CACHE.lock() {
+        *c = (key.0, key.1, out.clone());
+    }
+    out
+}
+
+/// [r25-viewdeck] Riders waiting this far off a pier's edge are drawn in
+/// its queue too, m.
+pub(super) const QUEUE_REACH: f32 = 6.0;
+
+/// [r25-viewdeck] The drawn places of terminal `b`'s waiting riders, queue
+/// order (for the remote API).
+pub(crate) fn ferry_queue_of(w: &World, b: BuildingId) -> Vec<SVec2> {
+    let spots = ferry_queue_spots(w);
+    let mut v: Vec<(u64, SVec2)> = w
+        .citizens
+        .iter()
+        .filter_map(|(id, c)| {
+            let t = c.transit.as_ref()?;
+            matches!(t.leg, nd_sim::transit::TransitLeg::Ferry { board, .. } if board == b).then_some(())?;
+            spots.get(&id).map(|s| (t.since, s.0))
+        })
+        .collect();
+    v.sort_by_key(|x| x.0);
+    v.into_iter().map(|x| x.1).collect()
+}
+
+/// [r25-viewdeck] Metres between two people in a queue, front to back.
+pub(super) const QUEUE_STEP: f32 = 0.75;
+
+/// [r25-viewdeck] Game minutes a visitor spends at a viewer before another
+/// may take a turn.
+pub(super) const VIEWER_TURN: u64 = 12;
 
 /// [r19-feat2] Where lunch-goer `id` is drawn and faces, if out to lunch
 /// at a shop (`lunch_spots`).
