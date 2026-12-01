@@ -116,7 +116,7 @@ impl World {
                 // shift filled up past noon).
                 let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| {
                     let sh = b.shift_of(c.seed, c.role);
-                    b.business.as_ref().is_none_or(|z| !z.closed) && (sh.contains(hour) || shift_starts_within(sh, minute_of_day, c.commute.shift_lead() as u64))
+                    b.business.as_ref().is_none_or(|z| !z.closed) && (sh.contains(hour) || shift_starts_within(sh, minute_of_day, c.shift_lead() as u64))
                 });
                 let ctx = MindContext {
                     id,

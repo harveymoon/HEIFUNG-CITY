@@ -124,14 +124,14 @@ fn a_calm_person_saves_no_stress_and_old_saves_load_calm() {
 #[test]
 fn the_trip_to_work_counts_only_from_home() {
     let mut c = crate::citizens::Commute::default();
-    assert_eq!(c.shift_lead(), 60, "unmeasured: an hour");
+    assert_eq!(c.shift_lead_between(0), 60, "unmeasured: an hour");
     c.note_work_trip(20);
     assert_eq!(c.work_minutes, 20);
-    assert_eq!(c.shift_lead(), 37);
+    assert_eq!(c.shift_lead_between(0), 37);
     c.note_work_trip(60);
     assert_eq!(c.work_minutes, 30);
     c.work_minutes = 400;
-    assert_eq!(c.shift_lead(), crate::citizens::SHIFT_LEAD_MAX);
+    assert_eq!(c.shift_lead_between(0), crate::citizens::SHIFT_LEAD_MAX);
 }
 
 /// [r25-commute] The minutes of the trip to work belong to one home and
@@ -186,4 +186,105 @@ fn a_trip_begun_away_from_the_door_is_not_from_home() {
     assert_eq!(w.stress_day(id, &w.citizens[id], &h, 1).commute_min, 150.0);
     w.citizens[id].commute.work_key = key ^ 1;
     assert_eq!(w.stress_day(id, &w.citizens[id], &h, 1).commute_min, 0.0, "measured for another home or job");
+}
+
+/// [r25-commute] (fix pass) A journey to work begun again out in the
+/// street (the first way failed) is timed whole, from the home's door to
+/// the door of work: not from the restart (r24) and not dropped (r25).
+#[test]
+fn a_journey_to_work_begun_again_on_the_way_is_timed_from_home() {
+    let mut w = street();
+    let home = building(&mut w, Vec2::new(1000.0, 30.0), LandUse::Residential);
+    let job = building(&mut w, Vec2::new(0.0, 30.0), LandUse::Commercial);
+    let (id, _) = person(&mut w, home, 3);
+    w.citizens[id].work = Some(job);
+    w.clock.tick = 500;
+    w.travel_to(id, Some(job), Purpose::Work);
+    assert!(w.citizens[id].activity.is_traveling(), "set off: {:?}", w.citizens[id].activity);
+    assert_eq!(w.citizens[id].trip_purpose(), Some(Purpose::Work));
+    assert!(w.citizens[id].commute.from_home);
+    assert_eq!(w.citizens[id].commute.journey_since, 500, "from the door, on leaving");
+    // 40 minutes on, half-way, the way failed: they stand in the street
+    // and set off again from there.
+    w.clock.tick = 540;
+    let door = w.building_entrance(home).unwrap();
+    let c = &mut w.citizens[id];
+    c.pos = Vec2::new(door.x - 500.0, door.y);
+    c.prev_pos = c.pos;
+    c.activity = Activity::Idle;
+    c.commute.mode = None;
+    w.travel_to(id, Some(job), Purpose::Work);
+    assert!(w.citizens[id].activity.is_traveling());
+    assert_eq!(w.citizens[id].commute.started, 540, "the trip itself is a new one");
+    assert!(w.citizens[id].commute.from_home, "still the journey from home");
+    assert_eq!(w.citizens[id].commute.journey_since, 500);
+    // 30 minutes more to the door of work: 70 in all.
+    w.clock.tick = 570;
+    w.arrive(id);
+    let c = &w.citizens[id];
+    assert!(matches!(c.activity, Activity::Working), "{:?}", c.activity);
+    assert_eq!(c.commute.last_minutes, 30, "the last trip");
+    assert_eq!(c.work_trip_minutes(), 70, "the journey");
+    assert_eq!(c.commute.journey_since, 0, "over");
+    // Begun again in the street for somewhere else, it is no journey to
+    // work any more; nor is one left over from another day.
+    let mut w2 = street();
+    let home = building(&mut w2, Vec2::new(1000.0, 30.0), LandUse::Residential);
+    let job = building(&mut w2, Vec2::new(0.0, 30.0), LandUse::Commercial);
+    let (id, _) = person(&mut w2, home, 3);
+    w2.citizens[id].work = Some(job);
+    w2.clock.tick = 500;
+    w2.travel_to(id, Some(job), Purpose::Work);
+    let door = w2.building_entrance(home).unwrap();
+    let restart = |w: &mut World, to: BuildingId, purpose: Purpose| {
+        let c = &mut w.citizens[id];
+        c.pos = Vec2::new(door.x - 500.0, door.y);
+        c.prev_pos = c.pos;
+        c.activity = Activity::Idle;
+        c.commute.mode = None;
+        w.travel_to(id, Some(to), purpose);
+    };
+    w2.clock.tick = 500 + 2 * crate::clock::MINUTES_PER_DAY;
+    restart(&mut w2, job, Purpose::Work);
+    assert!(!w2.citizens[id].commute.from_home, "two days on: another day's trip");
+    assert_eq!(w2.citizens[id].commute.journey_since, 0);
+    w2.citizens[id].commute.journey_since = w2.clock.tick - 10;
+    restart(&mut w2, home, Purpose::Home);
+    assert!(!w2.citizens[id].commute.from_home, "going home is not the trip to work");
+    assert_eq!(w2.citizens[id].commute.journey_since, 0);
+}
+
+/// [r25-commute] (fix pass) Every reader of the trip minutes takes them
+/// for the home and job the person has now: stress, the lead before a
+/// shift, the Commute map layer (`Citizen::work_trip_minutes`). And a save
+/// from before the key takes the key of the home and job it loads with.
+#[test]
+fn every_reader_drops_the_old_trip_after_a_new_job_and_old_saves_take_a_key_on_load() {
+    let mut w = street();
+    let home = building(&mut w, Vec2::new(1000.0, 30.0), LandUse::Residential);
+    let job = building(&mut w, Vec2::new(0.0, 30.0), LandUse::Commercial);
+    let other = building(&mut w, Vec2::new(100.0, 30.0), LandUse::Commercial);
+    assert_ne!(job, other);
+    let (id, _) = person(&mut w, home, 3);
+    w.citizens[id].work = Some(job);
+    // As an old save has it: minutes, no key.
+    w.citizens[id].commute.work_minutes = 100;
+    assert_eq!(w.citizens[id].commute.work_key, 0);
+    w.after_load();
+    let key = w.wheels_key(id);
+    assert_eq!(w.citizens[id].commute.work_key, key, "taken on load");
+    assert_eq!(w.citizens[id].home_job_key(), key);
+    assert_eq!(w.citizens[id].work_trip_minutes(), 100);
+    assert_eq!(w.citizens[id].shift_lead(), 125);
+    // A new job: the first one after loading is seen too.
+    w.citizens[id].work = Some(other);
+    assert_eq!(w.citizens[id].work_trip_minutes(), 0);
+    assert_eq!(w.citizens[id].shift_lead(), 60, "unmeasured again: an hour");
+    let h = crate::stress::HomeExposure::default();
+    assert_eq!(w.stress_day(id, &w.citizens[id], &h, 1).commute_min, 0.0);
+    // Someone with nothing measured takes no key (the first trip sets it).
+    let (id2, _) = person(&mut w, home, 4);
+    w.citizens[id2].work = Some(job);
+    w.after_load();
+    assert_eq!(w.citizens[id2].commute.work_key, 0);
 }

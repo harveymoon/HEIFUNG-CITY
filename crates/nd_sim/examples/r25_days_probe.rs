@@ -35,7 +35,7 @@ fn main() {
         }
     }
     let ms = t0.elapsed().as_secs_f64() * 1000.0 / ticks.max(1) as f64;
-    let mut wm: Vec<u32> = w.citizens.values().filter(|c| c.work.is_some() && c.commute.work_minutes > 0).map(|c| c.commute.work_minutes).collect();
+    let mut wm: Vec<u32> = w.citizens.values().filter(|c| c.work.is_some() && c.work_trip_minutes() > 0).map(|c| c.work_trip_minutes()).collect();
     wm.sort();
     let pct = |p: usize| if wm.is_empty() { 0 } else { wm[(wm.len() * p / 100).min(wm.len() - 1)] };
     println!("after {days} days: pop {} treasury {:.0}; {ms:.1} ms a tick (worst {worst:.0}); trip to work p50 {} p90 {} max {} over {} workers (over 30 min: {}, over 90: {}, over 150: {})", w.citizens.len(), w.economy.treasury, pct(50), pct(90), wm.last().copied().unwrap_or(0), wm.len(), wm.iter().filter(|x| **x > 30).count(), wm.iter().filter(|x| **x > 90).count(), wm.iter().filter(|x| **x > 150).count());

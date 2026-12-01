@@ -9,6 +9,9 @@ const DRIVE_OVERHEAD_RATE: f32 = 0.002;
 /// [r25-commute] A trip that begins within this of the home's door set
 /// off from home (the door, the kerb, the car parked outside).
 const FROM_HOME_REACH: f32 = 80.0;
+/// [r25-commute] A journey to work begun again in the street this long
+/// after it left home is another day's (someone stranded overnight).
+const JOURNEY_MAX: u64 = crate::clock::MINUTES_PER_DAY;
 
 impl World {
     /// The citizen's car, if it is parked within reach of `near`.
@@ -129,9 +132,22 @@ impl World {
         // [r25-commute] And still at its door: a trip begun out in the
         // street later (the first way failed, a wait, an errand given up)
         // had "left from home" too and was timed from wherever it began.
-        let from_home = self.journeys.left_from.get(&id).is_some_and(|b| self.citizens.get(id).is_some_and(|c| c.home == Some(*b) && self.building_entrance(*b).is_some_and(|e| e.distance(c.pos) <= FROM_HOME_REACH)));
+        let left_home = self.journeys.left_from.get(&id).is_some_and(|b| self.citizens.get(id).is_some_and(|c| c.home == Some(*b)));
+        let at_door = left_home && self.citizens.get(id).is_some_and(|c| c.home.and_then(|h| self.building_entrance(h)).is_some_and(|e| e.distance(c.pos) <= FROM_HOME_REACH));
+        // [r25-commute] (fix pass) Such a trip, when it is the same
+        // journey to work going on (set off from the door for work, not
+        // been indoors anywhere since, within `JOURNEY_MAX`), keeps the
+        // journey's start: those are the worst commutes, and dropping them
+        // read the town's trips shorter than they are.
+        let to_work = self.citizens.get(id).is_some_and(|c| c.trip_purpose() == Some(Purpose::Work));
         let c = &mut self.citizens[id];
-        c.commute.from_home = from_home;
+        let going_on = left_home && to_work && c.commute.journey_since != 0 && tick.saturating_sub(c.commute.journey_since) <= JOURNEY_MAX;
+        c.commute.journey_since = match (at_door && to_work, going_on) {
+            (true, _) => tick,
+            (false, true) => c.commute.journey_since,
+            _ => 0,
+        };
+        c.commute.from_home = at_door || going_on;
         c.commute.mode = Some(mode);
         c.commute.started = tick;
         c.commute.distance = distance;

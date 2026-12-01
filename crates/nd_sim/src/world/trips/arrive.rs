@@ -272,10 +272,17 @@ impl World {
                 // [r24-stress] From home only: the walk back from lunch (or
                 // a stop on the way) is not the commute.
                 // [r25-commute] Between this home and this job.
+                // (fix pass) The whole journey from the home's door, when
+                // it was begun again on the way; the last trip's minutes
+                // for a trip under way in a save from before.
                 if c.work == Some(b) && c.commute.from_home && c.commute.last_minutes > 0 {
-                    let m = c.commute.last_minutes;
+                    let m = match c.commute.journey_since {
+                        0 => c.commute.last_minutes,
+                        since => (tick.saturating_sub(since) as u32).max(c.commute.last_minutes),
+                    };
                     c.commute.note_work_trip_between(m, work_key);
                 }
+                c.commute.journey_since = 0;
             }
             (Purpose::Visit(_), Some(b)) => {
                 // Venues charge at the door, and turn away anyone whose

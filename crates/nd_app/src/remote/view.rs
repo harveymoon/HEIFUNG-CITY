@@ -395,7 +395,7 @@ pub fn citizen_detail(w: &World, id: CitizenId, c: &Citizen, favourite: bool) ->
     // [r21-homeless] Built outside the big object (json! recursion limit).
     let notice_json = c.household.and_then(|h| w.households.get(h)).and_then(|hh| hh.notice).map(|n| json!({ "days_left": n.days_left(w.clock.day()), "reason": n.reason.label(), "given_day": n.given_day + 1, "ends_day": n.ends_day + 1 }));
     // [r24-stress] Built outside too (the recursion limit).
-    let stress_json = json!({ "level": round(c.stress.level), "line": c.stress.line(), "causes": c.stress.causes().map(|k| k.key()).collect::<Vec<_>>(), "off_sick_today": c.stress.off_sick(w.clock.day()), "work_minutes": c.commute.work_minutes });
+    let stress_json = json!({ "level": round(c.stress.level), "line": c.stress.line(), "causes": c.stress.causes().map(|k| k.key()).collect::<Vec<_>>(), "off_sick_today": c.stress.off_sick(w.clock.day()), "work_minutes": c.work_trip_minutes() });
     let mut v = json!({
         "id": key_str(id), "name": c.name, "personality": Personality::from_seed(c.seed).summary(),
         "activity": activity(w, c), "pos": v2(c.pos), "heading": round(c.heading), "visible": c.is_visible(),

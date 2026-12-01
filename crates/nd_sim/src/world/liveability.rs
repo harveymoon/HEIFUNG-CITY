@@ -118,24 +118,6 @@ impl LiveFactor {
     }
 }
 
-/// [r25-commute] The commute part by the measured minutes of the trip to
-/// work, one way, by the game's clock: full marks up to `COMMUTE_FINE_MIN`,
-/// none from `COMMUTE_BAD_MIN`. The marks are the worker's day, not a real
-/// city's timetable: people here move `traffic_seconds_per_tick` seconds a
-/// clock minute, so a trip of a few hundred metres is half an hour of
-/// their day whatever the mayor builds. An hour and a half a day on the
-/// way (45 minutes each way) leaves a shift, a night's sleep and an evening
-/// whole; at three hours each way (past `SHIFT_LEAD_MAX`, the earliest
-/// anyone sets off for a shift, so they come late as well) six of the
-/// eight hours outside work and sleep are gone.
-pub const COMMUTE_FINE_MIN: f32 = 45.0;
-pub const COMMUTE_BAD_MIN: f32 = 180.0;
-
-/// [r25-commute] The commute part (`0..1`) of a trip to work of `minutes`.
-pub fn commute_part_of(minutes: f32) -> f32 {
-    1.0 - ((minutes - COMMUTE_FINE_MIN) / (COMMUTE_BAD_MIN - COMMUTE_FINE_MIN)).clamp(0.0, 1.0)
-}
-
 /// A household scoring under this at home is unhappy there, over
 /// `CONTENT_SCORE` content (the count of unhappy days resets).
 pub const UNHAPPY_SCORE: f32 = 0.5;
@@ -357,23 +339,12 @@ impl World {
             parts[LiveFactor::Schools.index()] = Some(self.services.coverage_of(hb.lot, ServiceKind::School).clamp(0.0, 1.0));
         }
         let home_at = self.lots.get(hb.lot).map(|l| l.center);
-        // [r25-commute] Each worker's trip to work by its measured minutes
-        // door to door (`commute_part_of`); by the straight line (as before)
-        // until a trip from this home to this job has been timed.
-        let jobs: Vec<f32> = hh
-            .members
-            .iter()
-            .filter_map(|m| Some((*m, self.citizens.get(*m)?)))
-            .filter_map(|(m, c)| {
-                let w = c.work?;
-                match c.commute.work_minutes_between(self.wheels_key(m)) {
-                    0 => Some(1.0 - ((self.job_spot(w)?.distance(home_at?) / 1000.0 - 1.0) / 5.0).clamp(0.0, 1.0)),
-                    min => Some(commute_part_of(min as f32)),
-                }
-            })
-            .collect();
+        let jobs: Vec<f32> = members.iter().filter_map(|c| c.work).filter_map(|w| Some(self.job_spot(w)?.distance(home_at?))).collect();
+        // (The measured minutes feed stress, not this part: on a minutes scale
+        // most households score 0 until the long trips to work are fixed.)
         if !jobs.is_empty() && self.island_of(home).is_none() {
-            parts[LiveFactor::Commute.index()] = Some(jobs.iter().sum::<f32>() / jobs.len() as f32);
+            let km = jobs.iter().sum::<f32>() / jobs.len() as f32 / 1000.0;
+            parts[LiveFactor::Commute.index()] = Some(1.0 - ((km - 1.0) / 5.0).clamp(0.0, 1.0));
         }
         // [r24-stress] Calm counts once someone has been read at all.
         if let Some(st) = self.household_stress(hid).filter(|_| adults.iter().any(|c| c.stress.level > 0.0)) {

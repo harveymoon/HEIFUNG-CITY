@@ -32,6 +32,9 @@ const OTHER: usize = 12;
 #[derive(Clone)]
 struct Track {
     started: u64,
+    /// The journey's first start from the home's door (`journey_since`),
+    /// when this trip was begun again on the way; else `started`.
+    since: u64,
     from_home: bool,
     start: Vec2,
     last: Vec2,
@@ -83,6 +86,8 @@ fn main() {
     // crossing has lasted so far (buckets of 5 minutes, 60+ last).
     let mut why_bike = [0u32; 6];
     let mut away = [[0u32; 2]; 4];
+    // Journeys to work begun again on the way: (whole journey, last trip) minutes.
+    let mut again: Vec<(u32, u32)> = Vec::new();
     let mut wait_age = [0u32; 13];
     let mut cross_wait: HashMap<u32, u32> = HashMap::new();
     let mut m = RuleBasedMind::default();
@@ -109,8 +114,11 @@ fn main() {
             let Some(mode) = c.commute.mode else {
                 if let Some(t) = tracks.remove(&id) {
                     let at_work = matches!(c.activity, Activity::Working) && c.work.is_some() && c.inside == c.work;
-                    if at_work && t.from_home && t.started >= first {
-                        done.push(Done { id, minutes: (tick - t.started) as u32, mode: t.mode, cats: t.cats, crow: t.start.distance(c.pos), path: t.path, depart: t.started, net: t.net, bike: c.owns_bike, car: c.owns_car });
+                    if at_work && t.from_home && t.since >= first {
+                        if t.since != t.started {
+                            again.push(((tick - t.since) as u32, (tick - t.started) as u32));
+                        }
+                        done.push(Done { id, minutes: (tick - t.since) as u32, mode: t.mode, cats: t.cats, crow: t.start.distance(c.pos), path: t.path, depart: t.started, net: t.net, bike: c.owns_bike, car: c.owns_car });
                     } else if t.work_bound && t.from_home && !at_work {
                         cut_work += 1;
                     } else {
@@ -141,7 +149,7 @@ fn main() {
                 } else {
                     0.0
                 };
-                tracks.insert(id, Track { started: c.commute.started, from_home: c.commute.from_home, start: c.prev_pos, last: c.prev_pos, mode, cats: [0; 13], path: 0.0, rode: false, work_bound: false, net });
+                tracks.insert(id, Track { started: c.commute.started, since: if c.commute.journey_since != 0 { c.commute.journey_since.min(c.commute.started) } else { c.commute.started }, from_home: c.commute.from_home, start: c.prev_pos, last: c.prev_pos, mode, cats: [0; 13], path: 0.0, rode: false, work_bound: false, net });
             }
             let t = tracks.get_mut(&id).unwrap();
             t.mode = mode;
@@ -303,7 +311,15 @@ fn main() {
         let top: Vec<String> = v.iter().take(8).map(|((x, y), n)| format!("({},{}) {}", x * 60 + 30, y * 60 + 30, n)).collect();
         println!("where {what} (minutes in 60 m squares, total {total} in {} squares): {}", v.len(), top.join(", "));
     }
-    println!("trips begun away from the home's door by people who last left home (other, to work): under 80 m {:?}, 80-150 m {:?}, 150-400 m {:?}, 400 m+ {:?}", away[0], away[1], away[2], away[3]);
+    {
+        let mut whole: Vec<u32> = again.iter().map(|a| a.0).collect();
+        let mut last: Vec<u32> = again.iter().map(|a| a.1).collect();
+        whole.sort();
+        last.sort();
+        let p = |v: &Vec<u32>, q: usize| if v.is_empty() { 0 } else { v[(v.len() * q / 100).min(v.len() - 1)] };
+        println!("journeys to work begun again on the way and timed whole (their time split below is the last trip's only): {}; whole journey p50 {} p90 {} max {} min; the last trip alone p50 {} p90 {} min", again.len(), p(&whole, 50), p(&whole, 90), whole.last().copied().unwrap_or(0), p(&last, 50), p(&last, 90));
+    }
+    println!("trips begun away from the home's door by people who last left home and not counted from home (other, to work): under 80 m {:?}, 80-150 m {:?}, 150-400 m {:?}, 400 m+ {:?}", away[0], away[1], away[2], away[3]);
     println!("why cyclists stand (minutes): at a signal {}, at a zebra or unlit junction crossing {}, at another crossing {}, queued behind one waiting {}, held by a bike ahead {}, no reason recorded {}", why_bike[0], why_bike[1], why_bike[2], why_bike[3], why_bike[4], why_bike[5]);
     println!("minutes stood at a crossing by how long the wait had lasted (0-5, 5-10, ... 60+): {wait_age:?}");
     let mut cw: Vec<(u32, u32)> = cross_wait.into_iter().collect();
@@ -339,7 +355,7 @@ fn main() {
         r.sort();
         println!("home to work, straight line: p25 {} p50 {} p75 {} p90 {} m; random pairing p50 {} p90 {} m ({} workers with a home)", pct(&d, 25), pct(&d, 50), pct(&d, 75), pct(&d, 90), pct(&r, 50), pct(&r, 90), n);
     }
-    let mut wm: Vec<u32> = w.citizens.values().filter(|c| c.work.is_some() && c.commute.work_minutes > 0).map(|c| c.commute.work_minutes).collect();
+    let mut wm: Vec<u32> = w.citizens.values().filter(|c| c.work.is_some() && c.work_trip_minutes() > 0).map(|c| c.work_trip_minutes()).collect();
     wm.sort();
     let adults: Vec<_> = w.citizens.values().filter(|c| c.stage() != LifeStage::Child && c.home.is_some()).collect();
     let stress = adults.iter().map(|c| c.stress.level).sum::<f32>() / adults.len().max(1) as f32;
