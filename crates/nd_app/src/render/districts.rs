@@ -16,7 +16,7 @@ const TOURIST_FIGURES: usize = 192;
 
 use super::*;
 use nd_procgen::people::{person_mesh, tourist_key, FigureCache, PersonKey};
-use nd_sim::districts::{DistrictGrid, CELL, COLORS, HALF};
+use nd_sim::districts::{DistrictGrid, COLORS};
 use nd_sim::tourism::TouristId;
 
 #[derive(Component, Clone)]
@@ -52,8 +52,9 @@ pub(super) fn district_mesh(grid: &DistrictGrid, colour_of: impl Fn(u16) -> Opti
                 c += 1;
             }
             let Some(col) = (id != 0).then(|| colour_of(id)).flatten() else { continue };
-            let (x0, x1) = (-HALF + start as f32 * CELL, -HALF + c as f32 * CELL);
-            let (y0, y1) = (-HALF + r as f32 * CELL, -HALF + (r + 1) as f32 * CELL);
+            // [r24-tiles] The grid may have grown over land bought.
+            let (lo, hi) = (grid.corner(start, r), grid.corner(c, r + 1));
+            let (x0, x1, y0, y1) = (lo.x, hi.x, lo.y, hi.y);
             let poly = [SVec2::new(x0, y0), SVec2::new(x1, y0), SVec2::new(x1, y1), SVec2::new(x0, y1)];
             m.ground_polygon(&poly, 0.55, [col[0] * 0.5, col[1] * 0.5, col[2] * 0.5, 0.16]);
         }

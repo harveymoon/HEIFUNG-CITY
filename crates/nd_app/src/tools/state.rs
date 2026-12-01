@@ -42,15 +42,16 @@ pub struct ToolState {
     /// instead of removing things, over a circle of `cleanup_radius` metres.
     pub cleanup: bool,
     pub cleanup_radius: f32,
-    /// [free-placement] Buildings tool: what a click here would do (true:
-    /// it can go down) and the site's outline.
-    pub build_here: Option<(bool, String, Vec<SVec2>)>,
+    /// [free-placement] Buildings tool: what a click here would do and the
+    /// site's outline. [r24-cursor] The one verdict: the cursor box, the
+    /// plot wall and the Build panel's "Here:" line all read it.
+    pub build_here: Option<BuildHere>,
     /// [free-placement] The last site worked out, kept while the pointer
     /// stays on its parcel: (item, parcel, parcels version, lots, site).
     pub build_site: Option<(nd_sim::Placeable, usize, u64, usize, Result<nd_sim::PlacementSite, String>)>,
     /// [plant-scale] The verdict on that site (with a plant's figures),
-    /// kept while nothing it depends on changes: (key, ok, text).
-    pub build_verdict: Option<(u64, bool, String)>,
+    /// kept while nothing it depends on changes: (key, verdict).
+    pub build_verdict: Option<(u64, BuildHere)>,
     /// Draw smooth roads through the clicked points.
     pub curved: bool,
     /// Road picked with the Edit tool for upgrading.
@@ -1080,5 +1081,40 @@ impl HillRequest {
         let span = self.points.first().zip(self.points.last()).map_or(0.0, |(a, b)| a.distance(*b));
         let tol = (span * 0.03).clamp(3.0, 12.0);
         self.points.iter().zip(&o.points).all(|(a, b)| a.distance(*b) <= tol)
+    }
+}
+
+/// [r24-cursor] The Buildings tool's verdict under the pointer: whether a
+/// click would build, a title, the details (cost with earthworks, upkeep,
+/// the real site area, a plant's MW and the park it joins; or why not)
+/// and the site's outline. Worked out once a frame (`tools::buildings`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BuildHere {
+    pub ok: bool,
+    pub title: String,
+    pub lines: Vec<crate::ui::cursor_info::Line>,
+    pub outline: Vec<SVec2>,
+}
+
+impl BuildHere {
+    /// A refusal: `why` under the item's name.
+    pub fn refused(what: nd_sim::Placeable, why: String) -> Self {
+        BuildHere { ok: false, title: format!("Can't build {} here", what.label()), lines: vec![crate::ui::cursor_info::Line::bad(why)], outline: Vec::new() }
+    }
+
+    /// The details in a line each (the Build panel's "Here:" line).
+    pub fn note(&self) -> String {
+        self.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("
+")
+    }
+
+    /// As the box beside the pointer: a refusal, or the offer with "click to build".
+    pub fn info(&self) -> crate::ui::cursor_info::CursorInfo {
+        use crate::ui::cursor_info::{CursorInfo, Line, Priority};
+        let mut lines = self.lines.clone();
+        if self.ok {
+            lines.push(Line::good("click to build"));
+        }
+        CursorInfo::new("build", if self.ok { Priority::Offer } else { Priority::Refusal }, self.title.clone(), lines)
     }
 }

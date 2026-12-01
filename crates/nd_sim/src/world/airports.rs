@@ -141,22 +141,29 @@ impl World {
     /// checks got and why not (a later stage is the more useful reason).
     fn airport_site(&self, a: &Airport, clear: bool) -> Result<(f32, f32, f32, f32, Option<f32>), (usize, f32, String)> {
         let fp = a.footprint();
-        let edge = crate::landscape::MAP_EDGE - 10.0;
-        if fp.iter().any(|c| c.x.abs() > edge || c.y.abs() > edge) {
-            return Err((0, 0.0, format!("{} needs about {:.0} × {:.0} m of ground: it runs off the map here", crate::names::a(a.size.label()), a.size.size().0, a.size.size().1)));
+        let land = &self.landscape;
+        // [r24-tiles] On the city's land, bought tiles and all (10 m inside
+        // the map's edge, as on the start map); the samples below catch a
+        // site reaching over a notch of land not bought.
+        let off_map = |q: Vec2| land.beyond_map_edge(q, -10.0);
+        let runs_off = || format!("{} needs about {:.0} × {:.0} m of ground: it runs off the map here", crate::names::a(a.size.label()), a.size.size().0, a.size.size().1);
+        if fp.iter().any(|c| off_map(*c)) {
+            return Err((0, 0.0, runs_off()));
         }
         // Dry ground, level enough to grade: samples over the whole site.
         let (w, d) = a.size.size();
-        let land = &self.landscape;
         let mut heights = Vec::new();
         let step = 40.0;
         let (nx, ny) = ((w / step).ceil() as i32, (d / step).ceil() as i32);
         for i in 0..=nx {
             for j in 0..=ny {
                 let q = a.world(Vec2::new(-w * 0.5 + w * i as f32 / nx as f32, -d * 0.5 + d * j as f32 / ny as f32));
+                if off_map(q) {
+                    return Err((0, 0.0, runs_off()));
+                }
                 // A stream is put in a culvert; a river, lake or the sea is too much.
                 if !land.is_flat() && land.water_at(q).is_some_and(|h| h.width > ap::CULVERT_WIDTH) {
-                    return Err((1, 0.0, format!("the site runs into the water at ({:.0}, {:.0}): an airport needs dry ground (a stream it can culvert)", q.x, q.y)));
+                    return Err((1, 0.0, format!("the site runs into the water at ({:.0}, {:.0}): an airport needs dry ground; only a narrow stream can go in a culvert", q.x, q.y)));
                 }
                 heights.push(land.height(q));
             }
@@ -212,7 +219,8 @@ impl World {
                     for off in [-0.8f32, 0.0, 0.8] {
                         let half = (if a.size == AirportSize::International { 150.0 } else { 75.0 }) + out * ap::APPROACH_SPLAY;
                         let q = a.world(Vec2::new(s * (r.length * 0.5 + ap::APPROACH_START + out), r.y + off * half));
-                        if q.x.abs() > crate::landscape::LAND_HALF || q.y.abs() > crate::landscape::LAND_HALF {
+                        // [r24-tiles] Hills on all the city's land count, bought tiles too.
+                        if !land.owns(q) {
                             continue;
                         }
                         let lim = ap::terrain_limit(out);
