@@ -40,6 +40,7 @@ mod gridlock;
 mod hazard;
 mod junction;
 mod kerb;
+mod landmarks;
 mod lane;
 mod lane_change;
 mod place;
@@ -59,7 +60,7 @@ mod vehicle;
 mod why;
 
 pub use crosswalk::{Hold, PedTraffic, PED_CLEARANCE};
-pub use routing::{route_search_stats, Detour};
+pub use routing::{landmark_build_stats, lane_landmarks, record_route_searches, route_search_stats, set_lane_landmarks, take_route_samples, Detour};
 pub use remap::CarryReport;
 pub use roundabout::{RingLanes, RingNode, RING_CRITICAL_GAP, RING_SPEED};
 pub use scene::SceneZone;

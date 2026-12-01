@@ -16,6 +16,52 @@ pub fn route_search_stats() -> (u64, u64, u64) {
     (SEARCHES.load(Mem::Relaxed), CAP_HITS.load(Mem::Relaxed), EXPANDED.load(Mem::Relaxed))
 }
 
+/// [r24-routing] Searches by the landmark bound (ALT, `landmarks.rs`);
+/// off, by the crow line alone exactly as before. On unless
+/// `ND_LANE_LANDMARKS=0`; probes switch it with [`set_lane_landmarks`].
+/// Both find a cheapest route, so the sim plays the same either way but
+/// where two routes cost the same to the last bit.
+static ALT_ON: std::sync::OnceLock<std::sync::atomic::AtomicBool> = std::sync::OnceLock::new();
+
+fn alt_flag() -> &'static std::sync::atomic::AtomicBool {
+    ALT_ON.get_or_init(|| std::sync::atomic::AtomicBool::new(std::env::var("ND_LANE_LANDMARKS").map_or(true, |v| v != "0")))
+}
+
+/// [r24-routing] Are lane route searches using landmarks?
+pub fn lane_landmarks() -> bool {
+    alt_flag().load(Mem::Relaxed)
+}
+
+/// [r24-routing] Switch the lane landmarks on or off (for probes that
+/// compare the two searches; the sim never calls it).
+pub fn set_lane_landmarks(on: bool) {
+    alt_flag().store(on, Mem::Relaxed);
+}
+
+/// [r24-routing] Probes: record every search's lanes expanded and time.
+static RECORD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static SAMPLES: std::sync::Mutex<Vec<(u32, f32)>> = std::sync::Mutex::new(Vec::new());
+/// [r24-routing] Landmark builds and their total microseconds.
+static LM_BUILDS: AtomicU64 = AtomicU64::new(0);
+static LM_BUILD_US: AtomicU64 = AtomicU64::new(0);
+
+/// [r24-routing] Start (or stop) recording each search's lanes expanded
+/// and microseconds; [`take_route_samples`] hands them over.
+pub fn record_route_searches(on: bool) {
+    RECORD.store(on, Mem::Relaxed);
+}
+
+/// [r24-routing] The recorded searches since the last call: (lanes
+/// expanded, microseconds) each.
+pub fn take_route_samples() -> Vec<(u32, f32)> {
+    SAMPLES.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
+}
+
+/// [r24-routing] (landmark builds, total milliseconds) so far.
+pub fn landmark_build_stats() -> (u64, f64) {
+    (LM_BUILDS.load(Mem::Relaxed), LM_BUILD_US.load(Mem::Relaxed) as f64 / 1000.0)
+}
+
 impl LaneNetwork {
     /// Closest lane of a segment to a point: `(lane, s, distance)`.
     pub fn nearest_lane_on(&self, segment: SegmentId, p: Vec2) -> Option<(LaneId, f32, f32)> {
@@ -141,32 +187,95 @@ impl LaneNetwork {
         if start == goal && s_end >= s_start {
             return Some((vec![start], s_start, s_end));
         }
-        let to = self.lanes.get(goal as usize)?.point_at(s_end).0;
-        SEARCH.with(|cell| {
+        self.route_search_by(start, s_start, goal, s_end, d, lane_landmarks()).0.map(|(r, _)| (r, s_start, s_end))
+    }
+
+    /// [r24-routing] [`Self::route_search`] with the landmark bound or
+    /// without: the route and its cost, and whether it gave up at the cap.
+    pub(super) fn route_search_by(&self, start: LaneId, s_start: f32, goal: LaneId, s_end: f32, d: &Detour, alt: bool) -> (Option<(Vec<LaneId>, f32)>, bool) {
+        if start == goal && s_end >= s_start {
+            return (Some((vec![start], 0.0)), false);
+        }
+        let Some(goal_lane) = self.lanes.get(goal as usize) else { return (None, false) };
+        let to = goal_lane.point_at(s_end).0;
+        let record = RECORD.load(Mem::Relaxed);
+        let t0 = record.then(std::time::Instant::now);
+        let (found, expansions, capped) = SEARCH.with(|cell| {
             let mut scratch = cell.borrow_mut();
             scratch.begin(self.lanes.len());
-            self.route_search_in(&mut scratch, start, s_start, goal, s_end, to, d)
-        })
+            self.route_search_in(&mut scratch, start, s_start, goal, s_end, to, d, alt)
+        });
+        LAST_EXPANDED.with(|c| c.set(expansions as u32));
+        if let Some(t0) = t0 {
+            let us = t0.elapsed().as_secs_f32() * 1e6;
+            if let Ok(mut v) = SAMPLES.lock() {
+                v.push((expansions as u32, us));
+            }
+        }
+        if alt && crate::walk::verify_routes() {
+            self.check_alt(start, s_start, goal, s_end, d, &found, capped);
+        }
+        (found, capped)
+    }
+
+    /// [r24-routing] `ND_VERIFY_ROUTES`: a landmark search's route against
+    /// the plain search's. Both find a cheapest route (where several cost
+    /// the same the two may pick different ones), and the landmark search
+    /// finds one wherever the plain one does.
+    #[allow(clippy::too_many_arguments)]
+    fn check_alt(&self, start: LaneId, s_start: f32, goal: LaneId, s_end: f32, d: &Detour, found: &Option<(Vec<LaneId>, f32)>, capped: bool) {
+        let (want, plain_capped) = self.route_search_by(start, s_start, goal, s_end, d, false);
+        match (found, &want) {
+            (Some((_, a)), Some((_, b))) => assert!((a - b).abs() <= 1e-4 * b.max(1.0), "lane route search by landmarks costs {a} against {b} for the plain search ({start} -> {goal})"),
+            (None, Some((_, b))) => panic!("the landmark search found no route {start} -> {goal} (capped {capped}); the plain one did, cost {b}"),
+            (Some(_), None) => assert!(plain_capped, "the landmark search found a route {start} -> {goal} the plain one says is not there"),
+            (None, None) => {}
+        }
     }
 
     /// [`Self::route_search`] on reused scratch (the costs and parents of
     /// the lanes reached, by lane index).
     #[allow(clippy::too_many_arguments)]
-    fn route_search_in(&self, sc: &mut SearchScratch, start: LaneId, s_start: f32, goal: LaneId, s_end: f32, to: Vec2, d: &Detour) -> Option<(Vec<LaneId>, f32, f32)> {
+    /// The route and its cost, the lanes expanded, and whether it gave up
+    /// at the cap.
+    #[allow(clippy::too_many_arguments)]
+    fn route_search_in(&self, sc: &mut SearchScratch, start: LaneId, s_start: f32, goal: LaneId, s_end: f32, to: Vec2, d: &Detour, alt: bool) -> (Option<(Vec<LaneId>, f32)>, usize, bool) {
         let tolls = d.tolls;
         // [r15-lots] (F10) Or the goal is in a pocket and the caller may go in.
         let start_trapped = self.trap.get(start as usize).copied().unwrap_or(false) || (d.into_traps && self.trap.get(goal as usize).copied().unwrap_or(false));
         let mut open = BinaryHeap::new();
         SEARCHES.fetch_add(1, Mem::Relaxed);
         let rooms = self.room.get(self);
+        // [r24-routing] Goals no search can reach, known without one (the
+        // plain search combed every lane it could reach, up to the cap,
+        // before it gave up): behind the start on its own lane (the start
+        // is never entered again), or in a pocket the car may not go into.
+        if alt && ((start == goal && s_end < s_start) || (!start_trapped && self.trap.get(goal as usize).copied().unwrap_or(false))) {
+            return (None, 0, false);
+        }
         // [r23-roads] (GAP-1) Costs are time, in metres of street at the
         // street limit (so the queue, lane-change and U-turn weights keep
         // their sense): the crow line at the network's top limit never
         // overestimates, so A* still finds the quickest route.
         let h = ROAD_SPEED / rooms.top.max(ROAD_SPEED);
+        // [r24-routing] And the landmark bound, where it is higher; a lane
+        // it shows cannot reach the goal is never queued.
+        let lm = if alt { rooms.landmarks(self) } else { None };
+        let goal_row = lm.map(|l| l.goal(goal));
+        let bound = |n: LaneId| -> f32 {
+            let crow = h * self.lanes[n as usize].end().distance(to);
+            match (lm, &goal_row) {
+                (Some(l), Some(g)) => crow.max(l.bound(n, g)),
+                _ => crow,
+            }
+        };
         let start_cost = self.drive_cost(&self.lanes[start as usize], self.lanes[start as usize].length - s_start);
+        let start_h = bound(start);
+        if start_h == f32::INFINITY {
+            return (None, 0, false);
+        }
         sc.set(start, start_cost, None);
-        open.push(Open { f: start_cost + h * self.lanes[start as usize].end().distance(to), g: start_cost, lane: start, expanded: 0 });
+        open.push(Open { f: start_cost + start_h, g: start_cost, lane: start, expanded: 0 });
         let verify = crate::walk::verify_routes();
         let mut expansions = 0usize;
         while let Some(Open { lane, expanded, g: popped_g, .. }) = open.pop() {
@@ -188,13 +297,13 @@ impl LaneNetwork {
                     cur = prev;
                 }
                 route.reverse();
-                return Some((route, s_start, s_end));
+                return (Some((route, popped_g)), expansions, false);
             }
             expansions += 1;
             if expansions > ROUTE_EXPANSION_CAP {
                 CAP_HITS.fetch_add(1, Mem::Relaxed);
                 EXPANDED.fetch_add(expansions as u64, Mem::Relaxed);
-                return None;
+                return (None, expansions, true);
             }
             let gl = sc.g(lane).expect("a lane on the heap has a cost");
             let here = &self.lanes[lane as usize];
@@ -220,22 +329,12 @@ impl LaneNetwork {
                 (n, fixed + rooms.ring_busy(self, n) + self.rings.penalty(n) + back + if tolls { self.toll_penalty(n) } else { 0.0 })
             });
             // Room on this piece before the solid line of the junction
-            // ahead (the line may begin pieces back, round bends).
-            // On a roundabout, slow and with arms close together, the line
-            // is the shortest there is and changing between arms is how
-            // the ring is driven: only a change inside the line costs.
+            // ahead (`change_cost`).
             let (ring, room) = rooms.lanes.get(lane as usize).copied().unwrap_or_else(|| self.lane_room(lane));
             if verify {
                 assert_eq!((ring, room.to_bits()), { let (r, m) = self.lane_room(lane); (r, m.to_bits()) }, "lane room cache is stale for lane {lane}");
             }
-            let late = if ring { 0.0 } else { (1.0 - room / SHORT_CHANGE_LEN).max(0.0) };
-            let short = if room <= 0.0 || (!ring && room < CHANGE_ROOM_MIN) {
-                SOLID_CHANGE_COST
-            } else if ring {
-                0.0
-            } else {
-                SHORT_CHANGE_COST * late
-            };
+            let (late, short) = change_cost(ring, room);
             let beside = [here.left, here.right].into_iter().flatten().map(|n| (n, LANE_CHANGE_COST + short + CUT_IN_COST * late * self.lanes[n as usize].cars.len() as f32));
             for (next, step) in ahead.chain(beside) {
                 if next == start || d.lanes.contains(&next) || Some((lane, next)) == d.step {
@@ -252,12 +351,39 @@ impl LaneNetwork {
                 }
                 let cost = gl + step + d.queue_cost * self.lanes[next as usize].cars.len() as f32;
                 if sc.g(next).map_or(true, |old| cost < old) {
+                    let hn = bound(next);
+                    if hn == f32::INFINITY {
+                        continue;
+                    }
                     sc.set(next, cost, Some(lane));
-                    open.push(Open { f: cost + h * self.lanes[next as usize].end().distance(to), g: cost, lane: next, expanded: expanded + 1 });
+                    open.push(Open { f: cost + hn, g: cost, lane: next, expanded: expanded + 1 });
                 }
             }
         }
-        None
+        EXPANDED.fetch_add(expansions as u64, Mem::Relaxed);
+        (None, expansions, false)
+    }
+
+    /// [r24-routing] For probes: one search, by landmarks or plain, as a
+    /// trip (`replan` false) or a stalled car's re-plan weighs it: (the
+    /// route and its cost, gave up at the cap, lanes expanded).
+    #[doc(hidden)]
+    pub fn probe_route(&self, start: LaneId, s_start: f32, goal: LaneId, s_end: f32, replan: bool, alt: bool) -> (Option<(Vec<LaneId>, f32)>, bool, u32) {
+        let d = if replan { Detour { queue_cost: REPLAN_QUEUE_COST, turnback_cost: TURNBACK_COST, ..Detour::PLAIN } } else { Detour::PLAIN };
+        LAST_EXPANDED.with(|c| c.set(0));
+        let (r, capped) = self.route_search_by(start, s_start, goal, s_end, &d, alt);
+        (r, capped, LAST_EXPANDED.with(|c| c.get()))
+    }
+
+    /// [r24-routing] The landmarks the route searches use on this network
+    /// (built now if no search has yet): (their lanes, bytes, build
+    /// milliseconds). None on a small network or with them switched off.
+    pub fn landmark_summary(&self) -> Option<(Vec<LaneId>, usize, f32)> {
+        if !lane_landmarks() {
+            return None;
+        }
+        let rooms = self.room.get(self);
+        rooms.landmarks(self).map(|l| (l.lanes.clone(), l.bytes(), l.build_ms))
     }
 
     /// [r23-roads] (GAP-1) What a search pays to go from `here` onto lane
@@ -431,6 +557,9 @@ impl Detour<'static> {
 }
 
 thread_local! {
+    /// [r24-routing] Lanes expanded by the last search on this thread (for
+    /// tests).
+    pub(super) static LAST_EXPANDED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// [review] Scratch for the lane A*, reused across searches instead of
     /// two fresh hash maps per call.
     static SEARCH: std::cell::RefCell<SearchScratch> = std::cell::RefCell::new(SearchScratch::default());
@@ -458,9 +587,35 @@ pub(crate) struct Rooms {
     entry_ring: Vec<u32>,
     /// [r23-roads] Each ring's lanes and connectors, and their length.
     ring_lanes: Vec<(Vec<LaneId>, f32)>,
+    /// [r24-routing] The landmarks, built by the first search that wants
+    /// them (none on a small network).
+    alt: std::sync::OnceLock<Option<super::landmarks::Landmarks>>,
 }
 
 impl Rooms {
+    /// [r24-routing] The landmarks over this network's fixed step costs
+    /// (what a search pays on top is never negative).
+    pub(crate) fn landmarks(&self, net: &LaneNetwork) -> Option<&super::landmarks::Landmarks> {
+        self.alt
+            .get_or_init(|| {
+                let ahead = |u: LaneId, n: LaneId| match self.step.get(n as usize) {
+                    Some(&c) if !c.is_nan() => c,
+                    _ => net.step_cost(u, n),
+                };
+                let beside = |u: LaneId| {
+                    let (ring, room) = self.lanes.get(u as usize).copied().unwrap_or_else(|| net.lane_room(u));
+                    LANE_CHANGE_COST + change_cost(ring, room).1
+                };
+                let lm = super::landmarks::Landmarks::build(net, ahead, beside);
+                if let Some(l) = &lm {
+                    LM_BUILDS.fetch_add(1, Mem::Relaxed);
+                    LM_BUILD_US.fetch_add((l.build_ms * 1000.0) as u64, Mem::Relaxed);
+                }
+                lm
+            })
+            .as_ref()
+    }
+
     /// [r23-roads] What entering ring entry `lane` costs on top of its
     /// give way (`RING_ENTRY_DELAY`): the fuller the ring, the longer the
     /// wait for a gap, up to `RING_FULL_DELAY` seconds on a packed ring
@@ -535,7 +690,7 @@ impl RoomCache {
             }
             ring_lanes.push((lanes, len));
         }
-        let rooms = std::sync::Arc::new(Rooms { lanes, top, step, entry_ring, ring_lanes });
+        let rooms = std::sync::Arc::new(Rooms { lanes, top, step, entry_ring, ring_lanes, alt: Default::default() });
         *m = Some((stamp, rooms.clone()));
         rooms
     }
@@ -582,6 +737,27 @@ impl SearchScratch {
         self.cost[i] = cost;
         self.parent[i] = parent.unwrap_or(Self::NONE);
     }
+}
+
+/// [r24-routing] What a lane change off a lane costs for its shape: (how
+/// late the change is, 0 to 1, for the cut-in cost; the cost of a change
+/// short of the junction's solid line). `ring` and `room` are
+/// [`LaneNetwork::lane_room`]'s.
+fn change_cost(ring: bool, room: f32) -> (f32, f32) {
+    // Room on this piece before the solid line of the junction ahead (the
+    // line may begin pieces back, round bends). On a roundabout, slow and
+    // with arms close together, the line is the shortest there is and
+    // changing between arms is how the ring is driven: only a change
+    // inside the line costs.
+    let late = if ring { 0.0 } else { (1.0 - room / SHORT_CHANGE_LEN).max(0.0) };
+    let short = if room <= 0.0 || (!ring && room < CHANGE_ROOM_MIN) {
+        SOLID_CHANGE_COST
+    } else if ring {
+        0.0
+    } else {
+        SHORT_CHANGE_COST * late
+    };
+    (late, short)
 }
 
 #[derive(PartialEq)]

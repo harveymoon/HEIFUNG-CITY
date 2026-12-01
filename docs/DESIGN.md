@@ -99,7 +99,11 @@ Citizens are rendered from their simulated positions every frame.
   right, stops short of the crossing if it must, and merges back; on wider approaches
   followers change lanes out from behind the turner. Cars path over
   the lane graph with A* (lane changes are steps between parallel lanes; every vehicle
-  on a lane adds to its cost, so routes spread out), follow the intelligent driver
+  on a lane adds to its cost, so routes spread out; [r24-routing] bounded by landmarks (ALT,
+  `traffic/landmarks.rs`: eight lanes round the network's edge, every lane's fixed cost from and
+  to each, rebuilt with the step caches on a road edit; it finds the same cheapest route as the
+  crow-line search, stays far under the 20k expansion cap on a 10.8 km map, and knows a goal out of
+  reach without searching; `ND_LANE_LANDMARKS=0` turns it off), follow the intelligent driver
   model, queue behind each other and stop at red lights. They move into the lane their
   next turn needs as soon as the gap is IDM-safe for them and the follower there, drift
   across over a few seconds, and overtake buses at stops and slower trucks when a
