@@ -87,7 +87,7 @@ fn stress_line(w: &World) {
     let mut wm: Vec<u32> = w.citizens.values().filter(|c| c.work.is_some() && c.commute.work_minutes > 0).map(|c| c.commute.work_minutes).collect();
     wm.sort();
     if !wm.is_empty() {
-        println!("  trip to work minutes p25 {} p50 {} p75 {} p90 {}; shift lead mean {:.0}", wm[wm.len() / 4], wm[wm.len() / 2], wm[wm.len() * 3 / 4], wm[wm.len() * 9 / 10], w.citizens.values().filter(|c| c.work.is_some()).map(|c| c.commute.shift_lead() as f32).sum::<f32>() / w.citizens.values().filter(|c| c.work.is_some()).count().max(1) as f32);
+        println!("  trip to work minutes p25 {} p50 {} p75 {} p90 {}; shift lead mean {:.0}", wm[wm.len() / 4], wm[wm.len() / 2], wm[wm.len() * 3 / 4], wm[wm.len() * 9 / 10], w.citizens.values().filter(|c| c.work.is_some()).map(|c| c.shift_lead() as f32).sum::<f32>() / w.citizens.values().filter(|c| c.work.is_some()).count().max(1) as f32);
     }
 }
 

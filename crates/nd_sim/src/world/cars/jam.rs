@@ -105,10 +105,7 @@ impl World {
     /// [r22-traffic] (CL16) The home and job a car decision is made for:
     /// 0 with no home.
     pub(in crate::world) fn wheels_key(&self, m: CitizenId) -> u64 {
-        let Some(c) = self.citizens.get(m) else { return 0 };
-        let Some(h) = c.home else { return 0 };
-        let w = c.work.map_or(0, |w| slotmap::Key::data(&w).as_ffi());
-        crate::hash::mix(slotmap::Key::data(&h).as_ffi(), w).max(1)
+        self.citizens.get(m).map_or(0, |c| c.home_job_key())
     }
 }
 

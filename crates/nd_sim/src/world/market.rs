@@ -752,7 +752,7 @@ impl World {
             let duty_in = |k: u32| shift.is_some_and(|sh| sh.contains(((hour as u32 + k) % 24) as u8));
             // Up for a shift that is on or starts within their commute's
             // lead (`Commute::shift_lead`, an hour at least).
-            let lead_h = c.commute.shift_lead().div_ceil(60);
+            let lead_h = c.shift_lead().div_ceil(60);
             let due = (0..=lead_h).any(duty_in);
             let night_duty = night && due;
             let night_worker = shift.is_some_and(|sh| sh.contains(2));

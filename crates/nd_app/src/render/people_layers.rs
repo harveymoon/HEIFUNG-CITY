@@ -185,8 +185,9 @@ pub fn measure(w: &World) -> PeopleMap {
         // The trip to work as measured from home (`work_minutes`); on a
         // save from before it was kept, a worker at work now gives the trip
         // that brought them.
-        let to_work = if c.commute.work_minutes > 0 {
-            c.commute.work_minutes
+        // [r25-commute] Between this home and this job (`work_trip_minutes`).
+        let to_work = if c.work_trip_minutes() > 0 {
+            c.work_trip_minutes()
         } else if matches!(c.activity, nd_sim::Activity::Working) {
             c.commute.last_minutes
         } else {

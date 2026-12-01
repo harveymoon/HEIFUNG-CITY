@@ -138,6 +138,12 @@ impl World {
     /// Rebuild derived state that is not serialised, and make a save from
     /// any earlier version safe to run.
     pub(super) fn after_load(&mut self) {
+        // [r25-commute] A save from before the trip minutes had a home
+        // and job: they are for the ones each person has now.
+        for c in self.citizens.values_mut() {
+            let key = c.home_job_key();
+            c.commute.adopt_work_key(key);
+        }
         // [sc-street] A save from before the scale pass: its ways keep the
         // clearance their crossings were built to (`legacy_ways`).
         if self.legacy_ways.is_none() {

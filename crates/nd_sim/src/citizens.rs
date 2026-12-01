@@ -377,8 +377,18 @@ pub struct Commute {
     /// from home count (not the walk back from lunch), smoothed over the
     /// last few.
     pub work_minutes: u32,
+    /// [r25-commute] The home and job (`World::wheels_key`) `work_minutes`
+    /// was measured between; 0: not known (a save from before). After a
+    /// move or a new job the old minutes are another trip's: not read
+    /// (`work_minutes_between`), and the next trip starts the measure again.
+    pub work_key: u64,
     /// [r24-stress] The trip under way set off from home.
     pub from_home: bool,
+    /// [r25-commute] Tick this journey to work first set off from the
+    /// home's door (0: not on one). Kept when the trip is begun again out
+    /// in the street (the first way failed, the car was not there), so the
+    /// whole journey is timed at the door of work, not its last leg.
+    pub journey_since: u64,
     /// [tolls] Tolls paid on the trip under way, and what a car trip has
     /// cost in tolls lately (a running average the mode choice weighs).
     pub toll: f32,
@@ -407,17 +417,56 @@ impl Commute {
     /// leaving when the shift began filled it by noon.
     /// [r24-stress] Measured, the trip plus a tenth and 15 minutes (at
     /// least 25); unmeasured, an hour.
-    pub fn shift_lead(&self) -> u32 {
-        if self.work_minutes == 0 {
+    /// [r25-commute] By the minutes measured between the home and job of
+    /// `key` (`Citizen::shift_lead`): after a move or a new job the old
+    /// trip's minutes are not this trip's.
+    pub fn shift_lead_between(&self, key: u64) -> u32 {
+        let m = self.work_minutes_between(key);
+        if m == 0 {
             return 60;
         }
-        (self.work_minutes + self.work_minutes / 10 + 15).clamp(25, SHIFT_LEAD_MAX)
+        (m + m / 10 + 15).clamp(25, SHIFT_LEAD_MAX)
     }
 
     /// [r24-stress] A trip to work from home took `minutes`: the first
     /// one as it is, then a running average (a quarter the newest).
     pub fn note_work_trip(&mut self, minutes: u32) {
         self.work_minutes = if self.work_minutes == 0 { minutes } else { (self.work_minutes * 3 + minutes).div_ceil(4) };
+    }
+
+    /// [r25-commute] `note_work_trip` for a trip between the home and job
+    /// of `key`: a first trip from a new home or to a new job is taken as
+    /// it is, not averaged into the old trip's minutes (someone who moved
+    /// next door to work kept most of a "190-minute commute" for a week).
+    pub fn note_work_trip_between(&mut self, minutes: u32, key: u64) {
+        if self.work_key != 0 && key != 0 && self.work_key != key {
+            self.work_minutes = 0;
+        }
+        if key != 0 {
+            self.work_key = key;
+        }
+        self.note_work_trip(minutes);
+    }
+
+    /// [r25-commute] The measured minutes of the trip to work between the
+    /// home and job of `key`; 0 when not measured yet, or measured between
+    /// another home and job.
+    pub fn work_minutes_between(&self, key: u64) -> u32 {
+        if self.work_key != 0 && key != 0 && self.work_key != key {
+            0
+        } else {
+            self.work_minutes
+        }
+    }
+
+    /// [r25-commute] A save from before `work_key`: the minutes it holds
+    /// were measured between the home and job the person has now (as far
+    /// as anyone knows), so the first move or new job after loading is
+    /// seen like any other.
+    pub fn adopt_work_key(&mut self, key: u64) {
+        if self.work_key == 0 && self.work_minutes > 0 {
+            self.work_key = key;
+        }
     }
 
     /// Fold one trip's pain into the memory of its mode.
@@ -701,6 +750,43 @@ pub fn night_for(seed: u64, hour: u64) -> bool {
 pub const EXHAUSTED: f32 = 0.12;
 
 impl Citizen {
+    /// [r22-traffic] (CL16) The home and job a car decision is made for,
+    /// and [r25-commute] the trip to work is measured between: 0 with no
+    /// home.
+    pub fn home_job_key(&self) -> u64 {
+        let Some(h) = self.home else { return 0 };
+        let w = self.work.map_or(0, |w| slotmap::Key::data(&w).as_ffi());
+        crate::hash::mix(slotmap::Key::data(&h).as_ffi(), w).max(1)
+    }
+
+    /// [r25-commute] The measured minutes of this person's trip to work,
+    /// from the home and to the job they have now (0: not measured yet).
+    /// Every reader takes this, not `commute.work_minutes`.
+    pub fn work_trip_minutes(&self) -> u32 {
+        self.commute.work_minutes_between(self.home_job_key())
+    }
+
+    /// [r19-shift] Minutes before a shift that this worker sets off
+    /// (`Commute::shift_lead_between` for their home and job).
+    pub fn shift_lead(&self) -> u32 {
+        self.commute.shift_lead_between(self.home_job_key())
+    }
+
+    /// [r25-commute] What the trip under way is for, through its legs: a
+    /// walk to a stop or to the car is for what the ride or the drive is.
+    pub fn trip_purpose(&self) -> Option<Purpose> {
+        if let Some(t) = &self.transit {
+            return Some(t.purpose);
+        }
+        if let Some(tc) = &self.to_car {
+            return Some(tc.purpose);
+        }
+        match &self.activity {
+            Activity::Traveling { purpose, .. } | Activity::Driving { purpose, .. } | Activity::Passenger { purpose, .. } => Some(*purpose),
+            _ => None,
+        }
+    }
+
     /// [review] Someone new in town, fresh: at `pos` by `home`, idle, awake,
     /// sober, with a packed meal, no car, no memories and a blank commute.
     /// Callers set what differs (income, savings, mood, wheels, looks).
