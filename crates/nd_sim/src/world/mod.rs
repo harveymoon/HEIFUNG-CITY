@@ -144,6 +144,8 @@ mod land_tiles_tests;
 mod real_site_tests;
 #[cfg(test)]
 mod real_site_stage2_tests;
+#[cfg(test)]
+mod real_site_followup_tests;
 mod ledger;
 // [r23-life] Ageing, births, deaths, new households.
 mod life;
@@ -151,6 +153,7 @@ mod life;
 mod life_tests;
 mod view_extent;
 mod edge_ring;
+pub use edge_ring::LAND_REBUILD;
 #[cfg(test)]
 mod edge_ring_tests;
 mod save;
@@ -389,6 +392,7 @@ pub use transit_report::{CommuteChoice, CommuteOption, RidershipReport};
 mod tourism;
 mod trips;
 mod water;
+pub use water::hulls::{overlapping_pairs, Hull, HullId};
 mod ferry;
 /// [ferry-routes] Ferry routes and shipping lanes as lines on the water.
 pub mod ferry_routes;

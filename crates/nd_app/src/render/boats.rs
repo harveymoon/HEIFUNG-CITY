@@ -111,7 +111,7 @@ pub(super) fn sync_private_boats(
     let mps = w.config.traffic_seconds_per_tick.max(1e-3);
     for (id, e) in st.boats.iter() {
         let Some(b) = w.boats.boats.get(*id) else { continue };
-        let (p, dir) = b.pose(f);
+        let (p, dir) = b.drawn(f);
         let ph = (b.seed % 97) as f32 * 0.37;
         let speed = b.speed_per_tick() / mps;
         let out = b.trip.is_some();
@@ -228,7 +228,7 @@ pub(super) fn wakes(w: &World, f: f32, eye: SVec2, max: usize) -> Vec<Wake> {
         if ds < 1e-3 {
             continue;
         }
-        let (p, d) = s.pose_at(s.prev_s + (s.s - s.prev_s) * f);
+        let (p, d) = s.drawn(f);
         let beam = match s.kind {
             nd_sim::ShipKind::Freighter => 12.0,
             nd_sim::ShipKind::CarFerry => 14.0,
@@ -244,14 +244,14 @@ pub(super) fn wakes(w: &World, f: f32, eye: SVec2, max: usize) -> Vec<Wake> {
                 nd_sim::fishing::TrawlerPhase::Fishing => nd_sim::fishing::TRAWL_MPS,
                 _ => continue,
             };
-            let (p, d) = fl.boat_pose(k, f);
+            let (p, d) = fl.boat_drawn(k, f);
             out.push(Wake { at: p, dir: d, speed, len: nd_sim::fishing::TRAWLER_SIZE.0, beam: nd_sim::fishing::TRAWLER_SIZE.1 });
         }
     }
     for b in w.boats.boats.values() {
         let speed = b.speed_per_tick() / tps;
         if speed > 0.3 {
-            let (p, d) = b.pose(f);
+            let (p, d) = b.drawn(f);
             let (len, beam) = b.kind.size();
             out.push(Wake { at: p, dir: d, speed, len, beam });
         }

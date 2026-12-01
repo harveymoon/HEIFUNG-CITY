@@ -171,6 +171,15 @@ struct Settings {
     /// [r23-saves] The timed autosave and how many old saves are kept.
     #[serde(default)]
     saves: Option<super::saves::SaveSettings>,
+    /// [r25-site2] One more folder of site files (`.hfsite`) for New Game,
+    /// Real place, beside `sites` in the game's home. Set by hand.
+    #[serde(default)]
+    sites_dir: Option<String>,
+}
+
+/// [r25-site2] The extra folder of site files from `settings.ron`, if set.
+pub fn saved_sites_dir() -> Option<String> {
+    load_settings().sites_dir.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 /// [r23-saves] The save settings kept last run, if any.

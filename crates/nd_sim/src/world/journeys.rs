@@ -447,7 +447,25 @@ impl World {
         }
         if let Some(c) = &car.cargo {
             let to = if self.buildings.contains_key(c.to) { self.place_of_building(c.to) } else { Place::text("out of town") };
-            let purpose = if crate::world::is_return_trip(c) { "driving back empty".to_string() } else { format!("delivering {:.0} {}", c.amount, c.resource.label()) };
+            // [r25-flagsb] (PT30-16, Harvey: "why does a cement mixer 'drive
+            // back empty' to a cargo hub") What an empty lorry is really
+            // doing, and whose it is: home to its own firm, to a lorry park
+            // or another firm's lot to stand until its next job, or out of
+            // town.
+            let purpose = if crate::world::is_return_trip(c) {
+                let whose = self.buildings.get(c.from).map(|b| format!(" (a lorry of {})", b.name)).unwrap_or_else(|| " (a haulier from out of town)".to_string());
+                if !self.buildings.contains_key(c.to) {
+                    format!("empty, leaving town by road{whose}")
+                } else if c.to == c.from {
+                    "empty, driving home to its own yard".to_string()
+                } else if self.island_pier_for(c.to) == Some(c.to) {
+                    format!("empty, driving to the car ferry{whose}")
+                } else {
+                    format!("empty, driving to park until its next job{whose}")
+                }
+            } else {
+                format!("delivering {:.0} {}", c.amount, c.resource.label())
+            };
             // [r19-staff] The firm's own driver, an agency driver, or a
             // haulier from out of town.
             let driver = if let Some(d) = self.truck_driver(id) {

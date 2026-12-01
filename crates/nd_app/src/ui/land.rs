@@ -6,7 +6,7 @@
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use nd_sim::landscape::{tile_center, tile_direction, tile_rect, Tile, TILE};
+use nd_sim::landscape::{tile_center, tile_rect, Tile, TILE};
 use nd_sim::world::land_tiles::LandTile;
 
 use crate::camera::{CameraFly, CameraMode, FlyGoal, OrbitCamera};
@@ -48,6 +48,10 @@ pub fn land_window(
     }
     let tiles = sim.world.land_tiles();
     let treasury = sim.world.economy.treasury;
+    // [r25-site2] On a real place the tiles are named by the real compass
+    // (north is -y there).
+    let on_site = sim.world.landscape.site_ground().is_some();
+    let tile_direction = |t: Tile| if on_site { nd_sim::landscape::tile_direction((t.0, -t.1)) } else { nd_sim::landscape::tile_direction(t) };
     // The labels on the map.
     if let Some((camera, gt)) = cams.iter().next() {
         let w = &sim.world;
@@ -115,7 +119,7 @@ pub fn land_window(
         ui.separator();
         let pick = picked.0.and_then(|p| tiles.iter().find(|t| t.tile() == p && !t.owned));
         match pick {
-            Some(t) => detail(ui, t, treasury, &mut buy, &mut go),
+            Some(t) => detail(ui, t, tile_direction(t.tile()), treasury, &mut buy, &mut go),
             None => {
                 ui.label(egui::RichText::new("Pick a tile below, or click its price on the map.").small());
             }
@@ -191,10 +195,10 @@ fn short(t: &LandTile) -> String {
     bits.join(", ")
 }
 
-fn detail(ui: &mut egui::Ui, t: &LandTile, treasury: f32, buy: &mut Option<Tile>, go: &mut Option<Tile>) {
+fn detail(ui: &mut egui::Ui, t: &LandTile, direction: &str, treasury: f32, buy: &mut Option<Tile>, go: &mut Option<Tile>) {
     let g = &t.ground;
     let (lo, hi) = tile_rect(t.tile());
-    ui.label(egui::RichText::new(format!("The {} tile", tile_direction(t.tile()))).heading().color(rgb(FOR_SALE)));
+    ui.label(egui::RichText::new(format!("The {direction} tile")).heading().color(rgb(FOR_SALE)));
     ui.label(egui::RichText::new(format!("x {:.1} to {:.1} km, y {:.1} to {:.1} km", lo.x / 1000.0, hi.x / 1000.0, lo.y / 1000.0, hi.y / 1000.0)).small().weak());
     let pc = |x: f32| format!("{:.0}%", x * 100.0);
     egui::Grid::new("land_tile_detail").num_columns(2).spacing(egui::vec2(12.0, 2.0)).show(ui, |ui| {

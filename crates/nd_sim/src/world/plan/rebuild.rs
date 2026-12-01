@@ -69,6 +69,11 @@ impl World {
         // everything hanging off them (lanes, vehicles, trains, bus stops,
         // signals, takeover blocks) stay as they are: only lots are re-cut.
         let roads_changed = !same_layout(&self.roads, &roads);
+        // [r25-site2] What could not be laid, for the plan's warnings.
+        let faults = std::mem::take(&mut roads.faults);
+        for f in &faults {
+            eprintln!("[plan] {f}");
+        }
         if roads_changed {
             // Player arrows note where they stand before ids are renumbered.
             self.traffic.anchor_lane_use(&self.roads);
@@ -82,6 +87,7 @@ impl World {
             // and lots on it (lot pads change with the zoning).
             self.roads.version += 1;
         }
+        self.roads.faults = faults;
 
         // [tools] Columns under the raised roads, placed against the old
         // lots (they still hold the buildings): grown buildings in the way
@@ -602,9 +608,23 @@ impl World {
                 Some(Gesture::Road { car_only, .. }) => *car_only,
                 _ => None,
             };
+            // [r25-site2] The guard on every plan that is built: a road
+            // with a point that is not on the map, or one that comes out of
+            // easing far off it or with points without number, is left out
+            // with a line saying so (`RoadNetwork::faults`) instead of
+            // being laid: laying it never ended (the arctic site hang).
+            let what = if kind == RoadKind::Rail { "railway" } else if kind == RoadKind::Path { "path" } else { "road" };
+            if let Some(why) = crate::plan::line_fault(&drawn) {
+                roads.faults.push(format!("a {what} was not laid: {why}"));
+                continue;
+            }
             let way = crate::pillars::is_raised(&levels).then(|| crate::pillars::way_key(&drawn, &levels));
             // Track is eased into smooth curves and tangential switches.
             let points = crate::prof!("lr_smooth", if kind == RoadKind::Rail { rail::smooth_track(&drawn, &roads) } else { drawn.clone() });
+            if let Some(why) = crate::plan::line_fault(&points) {
+                roads.faults.push(format!("a {what} was not laid: eased into curves, {why}"));
+                continue;
+            }
             // An end at the map edge runs on out of sight: a way to elsewhere.
             // [r4-tiles] An end inside a bought tile stays; one at the
             // edge of the land bought runs on.
@@ -622,6 +642,10 @@ impl World {
             // vertices decide where its parcels are cut.
             let sampled = kind == RoadKind::Rail || (crate::roads::is_highway_use(kind, fwd, bwd, car_only) && !ring);
             let points = if sampled { crate::roads::sample_heights(&points, crate::roads::HEIGHT_SAMPLE) } else { points };
+            if let Some(why) = crate::plan::line_fault(&points) {
+                roads.faults.push(format!("a {what} was not laid: as built, {why}"));
+                continue;
+            }
             // Levels follow the points wherever they moved or multiplied.
             let levels = if points == drawn { levels } else { crate::plan::carry_levels(&drawn, &levels, &points) };
             let (fwd, bwd) = match kind {

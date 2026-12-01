@@ -302,11 +302,47 @@ const REPLAN_AFTER: f32 = 1800.0;
 /// Angle `a` to `b` by `t`, the short way round.
 pub use crate::geom::lerp_angle;
 
+/// [r25-flagsb] (PT30-16) A vehicle taken off the road this tick: where it
+/// stood, what it was, and whether it was seen off the carriageway (driving
+/// in at a gate, `Traffic::remove_car_into`) or simply went.
+#[derive(Clone, Copy, Debug)]
+pub struct Gone {
+    pub id: CarId,
+    pub pos: Vec2,
+    pub heading: f32,
+    pub body: crate::vehicle::BodyType,
+    /// A lorry (it had a load or an empty run).
+    pub lorry: bool,
+    pub drove_in: bool,
+}
+
+/// [r25-flagsb] (PT30-16, Harvey: "then it just disappears when it gets
+/// there") A vehicle leaving the road for a yard, a depot or a lot: from
+/// where it stood at the kerb in through the gate to `to`, on the lot. It
+/// is off the road's books already; the app keeps drawing it for the few
+/// seconds the turn in takes, so nothing blinks out at the kerb.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DriveIn {
+    pub car: CarId,
+    pub from: Vec2,
+    pub heading: f32,
+    pub to: Vec2,
+    /// Its length, metres (how long the turn in takes).
+    pub length: f32,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Traffic {
     #[serde(skip)]
     pub net: LaneNetwork,
     pub cars: SlotMap<CarId, Car>,
+    /// [r25-flagsb] (PT30-16) Vehicles taken off the road this tick, and
+    /// the ones among them driving in at a gate (both start afresh every
+    /// tick: `World::step_traffic`).
+    #[serde(skip)]
+    pub gone: Vec<Gone>,
+    #[serde(skip)]
+    pub drive_ins: Vec<DriveIn>,
     /// Lane arrows set by the player, per approach; reapplied whenever the
     /// lane network is rebuilt (a rule whose lane count no longer matches is
     /// ignored).
@@ -434,8 +470,23 @@ impl Traffic {
         self.note(id, crate::insight::Note::Replan { why, avoided, before_m: before, after_m: after });
     }
 
+    /// [r25-flagsb] (PT30-16) Take a vehicle off the road as it turns in at
+    /// a gate: it drives from the kerb to `to` (a place on the lot it
+    /// belongs in) before it is gone from sight (`DriveIn`).
+    pub fn remove_car_into(&mut self, id: CarId, to: Vec2) -> Option<Car> {
+        if let Some(c) = self.cars.get(id) {
+            self.drive_ins.push(DriveIn { car: id, from: c.pos, heading: c.heading, to, length: c.length() });
+        }
+        let car = self.remove_car(id)?;
+        if let Some(g) = self.gone.iter_mut().rev().find(|g| g.id == id) {
+            g.drove_in = true;
+        }
+        Some(car)
+    }
+
     pub fn remove_car(&mut self, id: CarId) -> Option<Car> {
         let car = self.cars.remove(id)?;
+        self.gone.push(Gone { id, pos: car.pos, heading: car.heading, body: car.model.body, lorry: car.cargo.is_some(), drove_in: false });
         // [r4-hillside] Off every lane listing it: usually only the one it
         // is on, but a car part way through a lane change or just over a
         // lane's end can be listed on another too, and an id left behind

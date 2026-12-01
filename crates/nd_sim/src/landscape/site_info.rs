@@ -4,14 +4,13 @@
 //! square at an offset. Everything is read from the site file through
 //! `wi_site`; nothing here changes a landscape.
 //!
-//! The checks are quick (a drag of the start square re-runs them): they
-//! read the site's own water grid with the rule the landscape uses (sea
-//! and tidal flats are water; a lake counts when its level is at most
-//! [`SITE_KEEP_LEVEL`] above the sea, a river cell when its bed is), not
-//! the full derivation. The start itself (`Landscape::from_site`) is the
-//! last word.
+//! [r25-site2] The water shown and checked is the game's own: one
+//! derivation ([`SiteWater::of`], the function the landscape is made by),
+//! run once per site opened and handed to the `_with` functions (a drag of
+//! the start square re-runs only the checks). The plain functions derive
+//! it themselves each call.
 
-use super::site::{LandClass, SITE_KEEP_LEVEL};
+use super::site::{LandClass, SiteWater, SITE_KEEP_LEVEL};
 use super::*;
 
 /// The least dry land a start square needs (plan: about 30%).
@@ -200,22 +199,6 @@ impl SiteGround {
     }
 }
 
-/// Is site node `k` water as the game will have it (see the module doc)?
-fn game_wet(site: &wi_site::Site, k: usize) -> bool {
-    use wi_site::WaterKind as W;
-    let w = site.water.data[k];
-    if w == W::Sea as u8 || w == W::Tidal as u8 {
-        true
-    } else if w == W::Lake as u8 {
-        let id = site.lake_id.data[k] as usize;
-        site.lakes.get(id.wrapping_sub(1)).is_none_or(|l| l.level_m <= SITE_KEEP_LEVEL)
-    } else if w == W::River as u8 {
-        site.height.data[k] <= SITE_KEEP_LEVEL
-    } else {
-        false
-    }
-}
-
 fn is_sea_kind(w: u8) -> bool {
     w == wi_site::WaterKind::Sea as u8 || w == wi_site::WaterKind::Tidal as u8
 }
@@ -231,12 +214,17 @@ fn square(site: &wi_site::Site) -> Result<(f32, usize), String> {
 
 /// The summary of a site file's content.
 pub fn summary(site: &wi_site::Site, fingerprint: &str) -> Result<SiteSummary, String> {
+    summary_with(site, &SiteWater::of(site), fingerprint)
+}
+
+/// [`summary`] with the site's water already derived.
+pub fn summary_with(site: &wi_site::Site, water: &SiteWater, fingerprint: &str) -> Result<SiteSummary, String> {
     let (size, n) = square(site)?;
     let total = n * n;
     let mut counts = [0usize; 12];
     let (mut dry, mut trees, mut lo, mut hi) = (0usize, 0.0f64, f32::MAX, f32::MIN);
     for k in 0..total {
-        if game_wet(site, k) {
+        if water.wet(k) {
             continue;
         }
         dry += 1;
@@ -278,12 +266,25 @@ pub fn summary(site: &wi_site::Site, fingerprint: &str) -> Result<SiteSummary, S
 pub fn snap_offset(site: &wi_site::Site, offset: [f32; 2]) -> [f32; 2] {
     let room = square(site).map_or(0.0, |(size, _)| (size * 0.5 - LAND_HALF).max(0.0));
     let room = (room / CELL).floor() * CELL;
-    [((offset[0] / CELL).round() * CELL).clamp(-room, room), ((offset[1] / CELL).round() * CELL).clamp(-room, room)]
+    // [r25-site2] Not a number: the site's centre.
+    let snap = |v: f32| if v.is_finite() { ((v / CELL).round() * CELL).clamp(-room, room) } else { 0.0 };
+    [snap(offset[0]), snap(offset[1])]
 }
 
 /// The playability checks of the 3.6 km start square whose centre is
 /// `offset` metres east and north of the site's centre.
 pub fn start_checks(site: &wi_site::Site, offset: [f32; 2]) -> StartChecks {
+    start_checks_with(site, &SiteWater::of(site), offset)
+}
+
+/// [`start_checks`] with the site's water already derived.
+pub fn start_checks_with(site: &wi_site::Site, water: &SiteWater, offset: [f32; 2]) -> StartChecks {
+    // [r25-site2] Not a number: no square at all (and no panic).
+    if !offset[0].is_finite() || !offset[1].is_finite() {
+        let mut c = StartChecks { offset: [0.0, 0.0], fits: false, dry_share: 0.0, dry_centre: false, sides_by_land: 0, sea: false, height_range: (0.0, 0.0), steep_share: 0.0, problems: Vec::new(), warnings: Vec::new() };
+        c.problems.push("the offset is not a number: give metres east and north of the site's centre".into());
+        return c;
+    }
     let mut c = StartChecks { offset, fits: false, dry_share: 0.0, dry_centre: false, sides_by_land: 0, sea: false, height_range: (0.0, 0.0), steep_share: 0.0, problems: Vec::new(), warnings: Vec::new() };
     let (size, n) = match square(site) {
         Ok(v) => v,
@@ -325,8 +326,16 @@ pub fn start_checks(site: &wi_site::Site, offset: [f32; 2]) -> StartChecks {
     // (wet, open sea) at a point; past all data: dry land.
     let wet_at = |e: f32, nn: f32| -> (bool, bool) {
         match node(e, nn) {
-            Some(k) => (game_wet(site, k), is_sea_kind(site.water.data[k])),
+            Some(k) => (water.wet(k), water.kind.get(k) == Some(&SiteWater::SEA)),
             None => far_wet(e, nn).unwrap_or((false, false)),
+        }
+    };
+    // [r25-site2] Water that refuses a centre on it: all but a stream up
+    // to 12 m wide (the street grid bridges that).
+    let blocks = |e: f32, nn: f32| -> bool {
+        match node(e, nn) {
+            Some(k) => water.blocks_centre(k),
+            None => far_wet(e, nn).is_some_and(|w| w.0),
         }
     };
     let (ox, oy) = (snapped[0], snapped[1]);
@@ -340,7 +349,7 @@ pub fn start_checks(site: &wi_site::Site, offset: [f32; 2]) -> StartChecks {
             let (e, nn) = (ox - LAND_HALF + i as f32 * CELL, oy - LAND_HALF + j as f32 * CELL);
             let Some(k) = node(e, nn) else { continue };
             all += 1;
-            if game_wet(site, k) {
+            if water.wet(k) {
                 continue;
             }
             dry += 1;
@@ -357,10 +366,13 @@ pub fn start_checks(site: &wi_site::Site, offset: [f32; 2]) -> StartChecks {
     c.dry_share = dry as f32 / all.max(1) as f32;
     c.height_range = if dry > 0 { (lo, hi) } else { (0.0, 0.0) };
     c.steep_share = steep as f32 / dry.max(1) as f32;
-    c.dry_centre = !wet_at(ox, oy).0 && (0..8).all(|k| {
+    c.dry_centre = !blocks(ox, oy) && (0..8).all(|k| {
         let d = Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * 200.0;
-        !wet_at(ox + d.x, oy + d.y).0
+        !blocks(ox + d.x, oy + d.y)
     });
+    if c.dry_centre && wet_at(ox, oy).0 {
+        c.warnings.push("a stream runs through the middle of the starting map: the first streets bridge it".into());
+    }
 
     // By land to the sides: a flood from the centre over a coarse grid out
     // to where the ways end, bridging water up to MAX_BRIDGE in one go.
@@ -422,7 +434,15 @@ pub fn start_checks(site: &wi_site::Site, offset: [f32; 2]) -> StartChecks {
 /// by land (searched on a 300 m grid of offsets); `None` when no square of
 /// the site does.
 pub fn best_start(site: &wi_site::Site, from: [f32; 2]) -> Option<[f32; 2]> {
-    let here = start_checks(site, snap_offset(site, from));
+    best_start_with(site, &SiteWater::of(site), from)
+}
+
+/// [`best_start`] with the site's water already derived.
+pub fn best_start_with(site: &wi_site::Site, water: &SiteWater, from: [f32; 2]) -> Option<[f32; 2]> {
+    if !from[0].is_finite() || !from[1].is_finite() {
+        return None;
+    }
+    let here = start_checks_with(site, water, snap_offset(site, from));
     if here.ok() && here.sides_by_land >= 2 {
         return Some(here.offset);
     }
@@ -437,7 +457,7 @@ pub fn best_start(site: &wi_site::Site, from: [f32; 2]) -> Option<[f32; 2]> {
             if best.is_some_and(|b| b.0 <= d) {
                 continue;
             }
-            let c = start_checks(site, o);
+            let c = start_checks_with(site, water, o);
             if c.ok() {
                 let score = d + (2 - c.sides_by_land.min(2)) as f32 * 1e8;
                 if best.is_none_or(|b| score < b.0) {
@@ -455,6 +475,11 @@ pub fn best_start(site: &wi_site::Site, from: [f32; 2]) -> Option<[f32; 2]> {
 /// water the game keeps in blue, water it drops (too high above the sea)
 /// pale.
 pub fn preview_rgba(site: &wi_site::Site, px: usize) -> Vec<u8> {
+    preview_rgba_with(site, &SiteWater::of(site), px)
+}
+
+/// [`preview_rgba`] with the site's water already derived.
+pub fn preview_rgba_with(site: &wi_site::Site, water: &SiteWater, px: usize) -> Vec<u8> {
     let n = site.height.spec.nx as usize;
     let ny = site.height.spec.ny as usize;
     let mut out = vec![255u8; px * px * 4];
@@ -470,9 +495,9 @@ pub fn preview_rgba(site: &wi_site::Site, px: usize) -> Vec<u8> {
             let i = (col * (n - 1)) / (px - 1);
             let k = j * n + i;
             let w = site.water.data[k];
-            let rgb: [f32; 3] = if w != wi_site::WaterKind::Land as u8 {
-                if game_wet(site, k) {
-                    if is_sea_kind(w) {
+            let rgb: [f32; 3] = if w != wi_site::WaterKind::Land as u8 || water.wet(k) {
+                if water.wet(k) {
+                    if water.kind.get(k) == Some(&SiteWater::SEA) {
                         let depth = (-site.height.data[k]).clamp(0.0, 30.0) / 30.0;
                         [0.22 - 0.10 * depth, 0.42 - 0.14 * depth, 0.62 - 0.14 * depth]
                     } else {

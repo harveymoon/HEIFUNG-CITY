@@ -7,7 +7,7 @@
 //! - `pick_tile {tile: [i, j]}`: show the Land for sale layer with that tile
 //!   picked in its window (`tile: null` picks none).
 
-use nd_sim::landscape::{outer_tiles, tile_center, tile_direction, tile_of, tile_rect, Tile, LAND_HALF, TILE};
+use nd_sim::landscape::{outer_tiles, tile_center, tile_of, tile_rect, Tile, LAND_HALF, TILE};
 use nd_sim::world::land_tiles::LandTile;
 use nd_sim::World;
 use serde_json::{json, Value};
@@ -15,12 +15,12 @@ use serde_json::{json, Value};
 use super::ctx::Ctx;
 use super::view::{field, opt_bool, opt_vec2, round, v2};
 
-fn tile_json(t: &LandTile) -> Value {
+fn tile_json(w: &World, t: &LandTile) -> Value {
     let g = &t.ground;
     let (lo, hi) = tile_rect(t.tile());
     json!({
         "tile": [t.tile().0, t.tile().1],
-        "direction": tile_direction(t.tile()),
+        "direction": w.landscape.tile_direction(t.tile()),
         "owned": t.owned,
         "buyable": t.buyable,
         "price": round(t.price),
@@ -48,7 +48,7 @@ pub(super) fn list(w: &World) -> Value {
         "for_sale": tiles.iter().filter(|t| t.buyable).count(),
         "treasury": round(w.economy.treasury),
         "note": if w.landscape.is_flat() { "the flat map has no land round it to buy" } else { "" },
-        "tiles": tiles.iter().map(tile_json).collect::<Vec<_>>(),
+        "tiles": tiles.iter().map(|t| tile_json(w, t)).collect::<Vec<_>>(),
     })
 }
 
@@ -81,7 +81,7 @@ pub(super) fn buy(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     if ctx.picked_tile.0 == Some(t) {
         ctx.picked_tile.0 = None;
     }
-    Ok(json!({ "ok": true, "tile": [t.0, t.1], "direction": tile_direction(t), "paid": round(paid), "treasury": round(w.economy.treasury), "land_half_m": w.landscape.land_half(), "bought": w.landscape.tiles.iter().map(|t| json!([t.0, t.1])).collect::<Vec<_>>() }))
+    Ok(json!({ "ok": true, "tile": [t.0, t.1], "direction": w.landscape.tile_direction(t), "paid": round(paid), "treasury": round(w.economy.treasury), "land_half_m": w.landscape.land_half(), "bought": w.landscape.tiles.iter().map(|t| json!([t.0, t.1])).collect::<Vec<_>>() }))
 }
 
 pub(super) fn pick(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {

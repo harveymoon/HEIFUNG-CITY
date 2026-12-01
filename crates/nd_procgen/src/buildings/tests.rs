@@ -1264,12 +1264,146 @@ fn boxes_stood_in_their_places_never_overlap() {
                     let again = stand_boxes(&fewer, &slots);
                     let gone_cells: Vec<_> = laid.iter().filter(|x| x.0 != k).filter(|x| !again.iter().any(|y| y.0 == x.0 && y.1.distance(x.1) < 0.01)).collect();
                     // Only boxes resting on the one taken out may settle.
+                    // [r25-flagsb] (PT30-15) Among forty-foot places a yard
+                    // also rehandles the few boxes that would stand unsound
+                    // (a forty-footer left on one twenty-footer): a bay or
+                    // two of them, never the whole yard.
+                    if forty_slots {
+                        let hopped = gone_cells.iter().filter(|x| again.iter().find(|y| y.0 == x.0).is_some_and(|y| Vec2::new(y.1.x - x.1.x, y.1.z - x.1.z).length() > 7.0)).count();
+                        assert!(hopped <= 2 * crate::buildings::parts::MAX_STACK_TIERS as usize, "{name}: {hopped} boxes changed bay when box {k} left");
+                        continue;
+                    }
                     for x in gone_cells {
                         let y = again.iter().find(|y| y.0 == x.0).expect("still drawn");
                         assert!(y.1.y < x.1.y - 0.5 && Vec2::new(y.1.x - x.1.x, y.1.z - x.1.z).length() < 0.01, "{name}: box {} moved sideways when box {k} left", x.0);
                     }
                 }
             }
+        }
+    }
+}
+
+/// [r25-flagsb] (PT30-15, Harvey: "you cant put a big one on top of a single
+/// little one, there needs to be two small ones and the top cant
+/// cantilever") The real stacking rule, over many seeds of boxes coming
+/// and going in every depot style's stacks and on a freighter's deck: each
+/// box above the ground has both its ends over the ends of the boxes one
+/// tier down (corner castings on corner castings), so a forty-footer
+/// stands on a forty-footer or on two twenty-footers end to end, never on
+/// one, a twenty-footer never on a forty-footer's roof, and nothing hangs
+/// over. (A yard within a bay of full has no room to rehandle its one odd
+/// twenty-footer; the rule is asserted with a bay's room to spare.)
+#[test]
+fn containers_stack_corner_casting_on_corner_casting() {
+    use crate::buildings::parts::{is_stack_tier, lay_out_boxes, stack_room, stand_boxes, MAX_STACK_TIERS};
+    let rules = BuildingRules::default();
+    let pal = Palette::default();
+    let zone = vec![Vec2::new(-100.0, -20.0), Vec2::new(100.0, -20.0), Vec2::new(100.0, 120.0), Vec2::new(-100.0, 120.0)];
+    let lots = lots(zone, LandUse::Industrial);
+    let mut lots: Vec<_> = lots.iter().collect();
+    lots.sort_by(|a, b| b.area().total_cmp(&a.area()));
+    let mut cases: Vec<(String, Vec<BoxSlot>)> = Vec::new();
+    for lot in lots.iter().take(3) {
+        for style in [Style::ContainerYard, Style::Depot, Style::Junkyard, Style::ShippingPort] {
+            let real = Extras { real_boxes: true, ..Extras::default() };
+            let g = generate_styled_extras(lot, LandUse::Industrial, 1, Tier::Mid, 0.8, 5, style, &rules, &pal, &real);
+            let slots: Vec<BoxSlot> = g.box_slots.iter().copied().filter(|s| is_stack_tier(s.tier)).collect();
+            if slots.iter().any(|s| s.forty) {
+                cases.push((format!("{style:?} on {:.0} m2", lot.area()), slots));
+            }
+        }
+    }
+    // A plain block: six bays, three high as drawn.
+    cases.push(("six bays".into(), (0..6).flat_map(|k| (0..3).map(move |t| BoxSlot { at: Vec3::new(0.0, t as f32 * crate::CONTAINER_H, k as f32 * 3.0), yaw: 0.0, tier: t, forty: true })).collect()));
+    assert!(cases.len() >= 4, "depot styles with forty-foot places to test: {}", cases.len());
+    let len = |f: bool| if f { crate::CONTAINER_40 } else { crate::CONTAINER_20 };
+    // Every end of every box above the ground over an end of a box below.
+    let sound = |laid: &[(usize, Vec3, f32)], forty: &dyn Fn(usize) -> bool, ground: f32| -> Result<(), String> {
+        let ends = |x: &(usize, Vec3, f32)| {
+            let d = Vec3::new(x.2.cos(), 0.0, x.2.sin()) * (len(forty(x.0)) * 0.5);
+            [x.1 + d, x.1 - d]
+        };
+        for x in laid {
+            if x.1.y < ground + 0.5 {
+                continue;
+            }
+            for e in ends(x) {
+                let rests = laid.iter().any(|y| (x.1.y - y.1.y - crate::CONTAINER_H).abs() < 0.05 && ends(y).iter().any(|f| Vec2::new(f.x - e.x, f.z - e.z).length() < 0.08));
+                if !rests {
+                    return Err(format!("the {} ft box {} at {} has an end over nothing (a corner casting on no corner casting)", if forty(x.0) { 40 } else { 20 }, x.0, x.1));
+                }
+            }
+        }
+        Ok(())
+    };
+    let mut checked = 0usize;
+    for (name, slots) in &cases {
+        let ground = slots.iter().map(|s| s.at.y).fold(f32::INFINITY, f32::min);
+        let room = stack_room(slots);
+        for seed in 0..24u64 {
+            let mut boxes: Vec<(bool, Option<u16>)> = Vec::new();
+            let mut h = 0xC0A7u64 ^ seed.wrapping_mul(0x9E37_79B9);
+            for step in 0..260 {
+                h = nd_sim::hash::mix(h, step);
+                // Forty-foot places taken (a twenty-footer half of one).
+                // (The sim keeps a depot within its room by the count of boxes.)
+                let used = boxes.iter().filter(|b| b.1.is_some()).count();
+                if (h % 3 == 0 || used >= room) && !boxes.is_empty() {
+                    let k = (h as usize >> 8) % boxes.len();
+                    boxes[k].1 = None;
+                } else {
+                    // (As `Containers::seat`: the first free cell, a
+                    // forty-footer the first free even pair.)
+                    let forty = h & 16 == 0;
+                    let mut taken = std::collections::BTreeSet::new();
+                    for &(f, s) in &boxes {
+                        if let Some(s) = s {
+                            taken.insert(s);
+                            if f {
+                                taken.insert(s + 1);
+                            }
+                        }
+                    }
+                    let mut s = 0u16;
+                    while taken.contains(&s) || (forty && (s % 2 == 1 || taken.contains(&(s + 1)))) {
+                        s += 1;
+                    }
+                    boxes.push((forty, Some(s)));
+                }
+                let used = boxes.iter().filter(|b| b.1.is_some()).count();
+                let laid = stand_boxes(&boxes, slots);
+                assert_eq!(laid.len(), boxes.iter().filter(|b| b.1.is_some()).count(), "{name} seed {seed} step {step}: every box is drawn");
+                let top = laid.iter().map(|x| x.1.y + crate::CONTAINER_H - ground).fold(0.0f32, f32::max);
+                assert!(top <= MAX_STACK_TIERS as f32 * crate::CONTAINER_H + 0.01, "{name} seed {seed} step {step}: stacked {top:.1} m high");
+                if used + MAX_STACK_TIERS as usize <= room {
+                    checked += 1;
+                    if let Err(why) = sound(&laid, &|k| boxes[k].0, ground) {
+                        panic!("{name} seed {seed} step {step} ({used} of {room} places taken): {why}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 5000, "stacks checked: {checked}");
+    // A freighter's deck (`lay_out_boxes`): forty-foot places three high.
+    let deck: Vec<BoxSlot> = (0..8).flat_map(|k| (0..3).map(move |t| BoxSlot { at: Vec3::new(k as f32 * 12.7, 2.56 + t as f32 * crate::CONTAINER_H, 0.0), yaw: 0.0, tier: t, forty: true })).collect();
+    for seed in 0..200u64 {
+        let mut h = 0xDEC4u64 ^ seed.wrapping_mul(0x9E37_79B9);
+        let n = 1 + (seed as usize % 26);
+        let forty: Vec<bool> = (0..n)
+            .map(|k| {
+                h = nd_sim::hash::mix(h, k as u64);
+                h & 3 != 0
+            })
+            .collect();
+        let used: f32 = forty.iter().map(|f| if *f { 1.0 } else { 0.5 }).sum();
+        if used + 3.0 > deck.len() as f32 {
+            continue;
+        }
+        let laid = lay_out_boxes(&forty, &deck);
+        assert_eq!(laid.len(), n, "deck seed {seed}: every box aboard is drawn");
+        if let Err(why) = sound(&laid, &|k| forty[k], 2.56) {
+            panic!("a freighter's deck, seed {seed}: {why}");
         }
     }
 }
