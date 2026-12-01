@@ -2,7 +2,8 @@
 //! 10.8 km across, 6 is 15.6 km): load time, the time to take the land in,
 //! the edge ring, the ways' far ends, tick time (mean and p99) over some
 //! ticks and the save's size. Not part of the game.
-//! `cargo run --profile fast -p nd_sim --example edge_ring_probe -- <save.ron> [ring] [ticks]`
+//! `cargo run --profile fast -p nd_sim --example edge_ring_probe -- <save.ron> [ring] [ticks] [out.ron]`
+//! (`out.ron`: the grown city written there, gzipped, for the game to load.)
 //! (ring 0 or 1: the land as saved.) Peak memory: run it under PowerShell's
 //! `Start-Process -PassThru -Wait` and read `PeakWorkingSet64`.
 
@@ -53,4 +54,8 @@ fn main() {
     let mut gz = Vec::new();
     w.write_ron_gz(&mut gz).expect("gz");
     println!("save {ms:.2} s, {} MB text, {} MB gzipped", text.len() / 1_000_000, gz.len() / 1_000_000);
+    if let Some(out) = args.get(4) {
+        std::fs::write(out, &gz).expect("write save");
+        println!("wrote {out}");
+    }
 }
