@@ -1,0 +1,412 @@
+//! `wi`: the world import from the command line (tests and batch runs).
+//!
+//! ```text
+//! wi fetch   --lat 22.3 --lon 114.2 --size 10800 [--plan]     fetch into the cache
+//! wi convert --lat 22.3 --lon 114.2 --size 10800 -o x.hfsite  fetch (cached) + convert
+//! wi convert --synthetic --size 3600 -o test.hfsite           made-up site, no network
+//! wi convert --fixture --size 3600 -o f.hfsite --preview f.png  full conversion of fake fetched data
+//! wi info    x.hfsite [--full]                                 summary (+ verify)
+//! wi preview x.hfsite [--out DIR]                               preview PNGs + summary
+//! wi preview --synthetic --size 10800                         same for a made-up site
+//! wi testset testset.txt [--size 10800] [--only NAME]           fetch + convert + preview a list of places
+//! ```
+
+use anyhow::Result;
+use clap::{Args, Parser, Subcommand};
+use std::path::PathBuf;
+use wi_site::{Area, Site};
+
+#[derive(Parser)]
+#[command(name = "wi", version, about = "HEIFUNG://CITY world import: real places to site files")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Args, Clone)]
+struct Place {
+    /// Centre latitude, degrees (north positive).
+    #[arg(long, allow_negative_numbers = true)]
+    lat: f64,
+    /// Centre longitude, degrees (east positive).
+    #[arg(long, allow_negative_numbers = true)]
+    lon: f64,
+    /// Side of the square map, metres (3600, 10800 or 15600).
+    #[arg(long, default_value_t = 10800.0)]
+    size: f64,
+    /// Far land radius, metres.
+    #[arg(long, default_value_t = wi_site::DEFAULT_FAR_RADIUS_M)]
+    far: f64,
+}
+
+impl Place {
+    fn area(&self) -> Result<Area> {
+        anyhow::ensure!((-85.0..=85.0).contains(&self.lat), "latitude must be within +-85");
+        anyhow::ensure!((-180.0..=180.0).contains(&self.lon), "longitude must be within +-180");
+        anyhow::ensure!(self.size >= 100.0 && (self.size / wi_site::MAIN_SPACING_M).fract() == 0.0, "size must be a multiple of 10 m");
+        let mut a = Area::new(self.lat, self.lon, self.size);
+        a.far_radius_m = self.far;
+        Ok(a)
+    }
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Download the data for an area into the cache.
+    Fetch {
+        #[command(flatten)]
+        place: Place,
+        /// Only list what would be requested.
+        #[arg(long)]
+        plan: bool,
+        /// Cache folder (default: WI_CACHE or Q:/BUILD_CACHE/Heifung_District/worlddata).
+        #[arg(long)]
+        cache: Option<PathBuf>,
+        /// Skip the far land (GLO-90 ring; GEBCO then covers only the map).
+        #[arg(long)]
+        no_far: bool,
+        /// Also save what was fetched as a fixture file (offline tests).
+        #[arg(long)]
+        save: Option<PathBuf>,
+    },
+    /// Fetch (through the cache) and convert an area into a site file.
+    Convert {
+        /// Centre latitude, degrees (needed unless --synthetic).
+        #[arg(long, allow_negative_numbers = true)]
+        lat: Option<f64>,
+        /// Centre longitude, degrees (needed unless --synthetic).
+        #[arg(long, allow_negative_numbers = true)]
+        lon: Option<f64>,
+        /// Side of the square map, metres.
+        #[arg(long, default_value_t = 10800.0)]
+        size: f64,
+        /// Far land radius, metres.
+        #[arg(long, default_value_t = wi_site::DEFAULT_FAR_RADIUS_M)]
+        far: f64,
+        /// Write a made-up site instead (no network); place defaults to 22.3N 114.2E.
+        #[arg(long)]
+        synthetic: bool,
+        /// Run the full conversion on the built-in synthetic fixture (fake
+        /// fetched rasters with known faults, no network) at 22.3N 114.2E.
+        #[arg(long, conflicts_with = "synthetic")]
+        fixture: bool,
+        /// With --fixture: also deliver the DEM water body mask.
+        #[arg(long, requires = "fixture")]
+        wbm: bool,
+        #[arg(short, long)]
+        out: PathBuf,
+        #[arg(long)]
+        cache: Option<PathBuf>,
+        #[arg(long, default_value_t = 1.0)]
+        vertical_scale: f32,
+        /// 0..1: how much to smooth the ground for building.
+        #[arg(long, default_value_t = 0.5)]
+        smoothing: f32,
+        /// Seeded detail below 30 m (0 = none, 1 = default).
+        #[arg(long, default_value_t = 1.0)]
+        detail: f32,
+        /// Put the lowest lake or river at 0 m on inland maps (the phase 1
+        /// game keeps all water at 0 m).
+        #[arg(long)]
+        lowest_water_datum: bool,
+        /// Also write a PNG preview (map | relief); with --fixture also
+        /// <name>_raw.png of the uncleaned surface model.
+        #[arg(long)]
+        preview: Option<PathBuf>,
+    },
+    /// Render the preview pictures (plan, relief, water, trees, cover, 3D)
+    /// and print the land mix and climate summary.
+    Preview {
+        /// The site file (or --synthetic).
+        file: Option<PathBuf>,
+        /// Use a made-up site instead (no network).
+        #[arg(long)]
+        synthetic: bool,
+        /// Map size for --synthetic, metres.
+        #[arg(long, default_value_t = 10800.0)]
+        size: f64,
+        /// Output folder (default: Q:/BUILD_CACHE/Heifung_District/shots/wi).
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Run a list of places end to end (fetch, convert, preview) and
+    /// write a Markdown table of the results.
+    Testset {
+        /// The list: one place per line, `name | kind | lat | lon`; `#` comments.
+        list: PathBuf,
+        /// Side of the square map, metres.
+        #[arg(long, default_value_t = 10800.0)]
+        size: f64,
+        /// Only run the places whose name contains this.
+        #[arg(long)]
+        only: Option<String>,
+        /// Site files go here (default: Q:/BUILD_CACHE/Heifung_District/runs/wi/testset).
+        #[arg(long)]
+        runs: Option<PathBuf>,
+        /// Pictures go here (default: Q:/BUILD_CACHE/Heifung_District/shots/wi/testset).
+        #[arg(long)]
+        shots: Option<PathBuf>,
+        /// The Markdown table (default: <runs>/testset_table.md).
+        #[arg(long)]
+        table: Option<PathBuf>,
+        #[arg(long)]
+        cache: Option<PathBuf>,
+    },
+    /// Show a site file's header and check it.
+    Info {
+        file: PathBuf,
+        /// Decode every section and verify the fingerprint.
+        #[arg(long)]
+        full: bool,
+    },
+}
+
+fn cache(p: &Option<PathBuf>) -> wi_fetch::cache::Cache {
+    p.as_ref().map(wi_fetch::cache::Cache::at).unwrap_or_else(wi_fetch::cache::Cache::from_env)
+}
+
+fn raster_line(name: &str, r: &wi_fetch::GeoRaster) {
+    if r.is_empty() {
+        println!("  {name:<16} (none)");
+        return;
+    }
+    let (lo, hi) = r.range().unwrap_or((f32::NAN, f32::NAN));
+    println!("  {name:<16} {:>5} x {:<5} @ {:.2}\" x {:.2}\"  range {lo:.1} .. {hi:.1}", r.width, r.height, r.dlon * 3600.0, r.dlat * 3600.0);
+}
+
+fn print_fetched(d: &wi_fetch::FetchedArea, rep: &wi_fetch::FetchReport) {
+    raster_line("dem (GLO-30)", &d.dem);
+    raster_line("water mask", &d.dem_water_mask);
+    raster_line("height error", &d.dem_error);
+    raster_line("edit mask", &d.dem_edit);
+    raster_line("fill mask", &d.dem_fill);
+    raster_line("far dem (GLO-90)", &d.far_dem);
+    raster_line("far water mask", &d.far_water_mask);
+    raster_line("land cover", &d.land_cover);
+    raster_line("gebco", &d.bathymetry);
+    let pts: usize = d.rivers.iter().map(|r| r.points.len()).sum();
+    println!("  rivers           {} reaches, {} points, max order {}", d.rivers.len(), pts, d.rivers.iter().map(|r| r.order).max().unwrap_or(0));
+    let c = &d.climate;
+    let mean = |a: &[f32; 12]| a.iter().sum::<f32>() / 12.0;
+    println!(
+        "  climate          Koppen {} ({}), tmax {:.1} tmin {:.1} C, rain {:.0} mm/yr, wind {:.1} m/s, srad {:.0} W/m2 at {:.3},{:.3} ({:.0} m)",
+        c.koppen_class,
+        wi_site::koppen_code(c.koppen_class).unwrap_or("?"),
+        mean(&c.tmax_c),
+        mean(&c.tmin_c),
+        c.ppt_mm.iter().sum::<f32>(),
+        mean(&c.ws_ms),
+        mean(&c.srad_wm2),
+        c.sample_lat,
+        c.sample_lon,
+        c.elevation_m
+    );
+    println!("  credits          {}", d.credits.iter().map(|c| format!("{} {}", c.id, c.version)).collect::<Vec<_>>().join("; "));
+    for w in &d.warnings {
+        println!("  warning: {w}");
+    }
+    println!("cost: {:.1} s, {:.2} MB downloaded in {} requests, {} cache hits", rep.seconds, rep.net.bytes as f64 / 1e6, rep.net.requests, rep.net.cache_hits);
+    for (name, s, b) in &rep.steps {
+        println!("  {name:<18} {s:>6.1} s {:>9.2} MB", *b as f64 / 1e6);
+    }
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().cmd {
+        Cmd::Fetch { place, plan, cache: c, no_far, save } => {
+            let mut req = wi_fetch::FetchRequest::new(place.area()?);
+            req.far = !no_far;
+            let b = req.map_bounds();
+            println!("{}  map {:.0} m  bounds S{:.4} W{:.4} N{:.4} E{:.4}", req.area.label(), req.area.size_m, b.south, b.west, b.north, b.east);
+            if plan {
+                for r in wi_fetch::plan(&req) {
+                    println!("  [{}] {}\n      {}", r.source, r.what, r.url);
+                }
+                return Ok(());
+            }
+            let (data, rep) = wi_fetch::fetch_with(&req, &cache(&c), &mut |p| eprintln!("[{}/{}] {}", p.done, p.total, p.message))?;
+            print_fetched(&data, &rep);
+            if let Some(p) = save {
+                data.save(&p)?;
+                println!("saved {} ({} bytes)", p.display(), std::fs::metadata(&p)?.len());
+            }
+        }
+        Cmd::Convert { lat, lon, size, far, synthetic, fixture, wbm, out, cache: c, vertical_scale, smoothing, detail, lowest_water_datum, preview } => {
+            let opts = wi_convert::ConvertOptions {
+                vertical_scale,
+                smoothing,
+                detail,
+                datum: if lowest_water_datum { wi_convert::Datum::LowestWater } else { wi_convert::Datum::SeaLevel },
+            };
+            let t0 = std::time::Instant::now();
+            let site = if synthetic {
+                let place = Place { lat: lat.unwrap_or(22.3), lon: lon.unwrap_or(114.2), size, far };
+                wi_convert::synthetic(&place.area()?)
+            } else if fixture {
+                let f = wi_convert::fixture::build(size, wbm);
+                println!("fixture built in {:.2} s", t0.elapsed().as_secs_f64());
+                if let Some(p) = &preview {
+                    let raw = p.with_file_name(format!("{}_raw.png", p.file_stem().unwrap_or_default().to_string_lossy()));
+                    wi_convert::preview::write_png(&wi_convert::preview::raw_site(&f.area, &f.data)?, &raw)?;
+                    println!("wrote {}", raw.display());
+                }
+                let t1 = std::time::Instant::now();
+                let s = wi_convert::convert(&f.area, &f.data, &opts)?;
+                println!("converted in {:.2} s", t1.elapsed().as_secs_f64());
+                s
+            } else {
+                let (Some(lat), Some(lon)) = (lat, lon) else { anyhow::bail!("--lat and --lon are needed (or --synthetic / --fixture)") };
+                let place = Place { lat, lon, size, far };
+                let req = wi_fetch::FetchRequest::new(place.area()?);
+                let data = wi_fetch::fetch(&req, &cache(&c))?;
+                println!("fetched in {:.2} s", t0.elapsed().as_secs_f64());
+                let t1 = std::time::Instant::now();
+                let s = wi_convert::convert(&req.area, &data, &opts)?;
+                println!("converted in {:.2} s", t1.elapsed().as_secs_f64());
+                s
+            };
+            site.write_file(&out)?;
+            println!("wrote {} ({} bytes)", out.display(), std::fs::metadata(&out)?.len());
+            println!("datum offset {:+.2} m; {} lakes, {} river reaches", site.height_info.datum_offset_m, site.lakes.len(), site.rivers.len());
+            for c in &site.height_info.cleanup {
+                println!("  {c}");
+            }
+            for n in &site.notes {
+                println!("note: {n}");
+            }
+            if let Some(p) = &preview {
+                wi_convert::preview::write_png(&site, p)?;
+                println!("wrote {}", p.display());
+            }
+        }
+        Cmd::Preview { file, synthetic, size, out } => {
+            let site = match (file, synthetic) {
+                (_, true) => wi_convert::synthetic(&Place { lat: 22.3, lon: 114.2, size, far: wi_site::DEFAULT_FAR_RADIUS_M }.area()?),
+                (Some(f), false) => Site::read_file(&f)?,
+                (None, false) => anyhow::bail!("give a site file or --synthetic"),
+            };
+            for l in wi_app::stats::summary_lines(&site) {
+                println!("{l}");
+            }
+            let dir = out.unwrap_or_else(|| PathBuf::from(wi_app::SHOTS_DIR));
+            let stem = wi_app::file_stem(&site);
+            let t = std::time::Instant::now();
+            for (suffix, img) in wi_app::preview::standard_set(&site) {
+                let p = dir.join(format!("{stem}_{suffix}.png"));
+                img.save_png(&p)?;
+                println!("wrote {} ({}x{})", p.display(), img.width, img.height);
+            }
+            println!("rendered in {:.2} s", t.elapsed().as_secs_f32());
+        }
+        Cmd::Testset { list, size, only, runs, shots, table, cache: c } => {
+            let runs = runs.unwrap_or_else(|| PathBuf::from(wi_app::RUNS_DIR).join("testset"));
+            let shots = shots.unwrap_or_else(|| PathBuf::from(wi_app::SHOTS_DIR).join("testset"));
+            let table = table.unwrap_or_else(|| runs.join("testset_table.md"));
+            std::fs::create_dir_all(&runs)?;
+            std::fs::create_dir_all(&shots)?;
+            let text = std::fs::read_to_string(&list)?;
+            let mut rows = Vec::new();
+            for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+                let f: Vec<&str> = line.split('|').map(str::trim).collect();
+                anyhow::ensure!(f.len() == 4, "bad line (want name | kind | lat | lon): {line}");
+                if only.as_deref().is_some_and(|o| !f[0].contains(o)) {
+                    continue;
+                }
+                let place = Place { lat: f[2].parse()?, lon: f[3].parse()?, size, far: wi_site::DEFAULT_FAR_RADIUS_M };
+                println!("=== {} ({}) {} {}", f[0], f[1], place.lat, place.lon);
+                let row = match testset_one(f[0], f[1], &place, &cache(&c), &runs, &shots) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        println!("FAILED: {e:#}");
+                        format!("| {} | {} | {:.3}, {:.3} | FAILED: {} |||||||", f[0], f[1], place.lat, place.lon, format!("{e:#}").replace('|', "/"))
+                    }
+                };
+                println!("{row}");
+                rows.push(row);
+            }
+            let mut md = String::from(TESTSET_HEADER);
+            for r in &rows {
+                md.push_str(r);
+                md.push('\n');
+            }
+            std::fs::write(&table, md)?;
+            println!("wrote {}", table.display());
+        }
+        Cmd::Info { file, full } => {
+            let h = wi_site::read_header(&file)?;
+            println!("{}  format {}.{}  by {}", h.name, h.format_major, h.format_minor, h.generator);
+            println!("centre {:.5}, {:.5}  map {:.0} m  far {:.0} m  {:?}", h.area.center_lat_deg, h.area.center_lon_deg, h.area.size_m, h.area.far_radius_m, h.area.projection);
+            println!(
+                "height: {} ({} m source, {} + {:.2} m, x{})",
+                h.height.source, h.height.source_resolution_m, h.height.vertical_datum, h.height.datum_offset_m, h.height.vertical_scale
+            );
+            println!("climate: {} (class {}), {}", h.climate.koppen_code, h.climate.koppen_class, h.climate.period);
+            println!("lakes: {}", h.lakes.len());
+            for s in &h.sections {
+                let g = s.grid.map(|g| format!("{}x{} @ {} m", g.nx, g.ny, g.spacing_m)).unwrap_or_else(|| "records".into());
+                println!("  {:<11} {:<8} {:<20} {:>10} -> {:>10} bytes", s.name, format!("{:?}", s.dtype), g, s.raw_len, s.stored_len);
+            }
+            println!("credits: {}", h.credits.iter().map(|c| c.id.as_str()).collect::<Vec<_>>().join(", "));
+            println!("fingerprint {}", h.fingerprint);
+            for n in &h.notes {
+                println!("note: {n}");
+            }
+            if full {
+                let site = Site::read_file(&file)?;
+                let r = wi_convert::checks::check(&site);
+                println!("verified: all sections decode, fingerprint matches; {} rivers", site.rivers.len());
+                println!("dry land {:.0}%, dry centre {}, playable {}", r.dry_share * 100.0, r.dry_centre, r.playable());
+                for w in r.warnings {
+                    println!("warning: {w}");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+const TESTSET_HEADER: &str = "| Place | Kind | Centre | Köppen | Download | Fetch | Convert | Land / sea / lake / river | Trees | Land heights | Checks and warnings |\n|---|---|---|---|---|---|---|---|---|---|---|\n";
+
+/// One test-set place: fetch with a cost report, convert, write the site
+/// file and the preview pictures; returns the Markdown table row.
+fn testset_one(name: &str, kind: &str, place: &Place, cache: &wi_fetch::cache::Cache, runs: &std::path::Path, shots: &std::path::Path) -> Result<String> {
+    let req = wi_fetch::FetchRequest::new(place.area()?);
+    let (data, rep) = wi_fetch::fetch_with(&req, cache, &mut |p| eprintln!("  [{}/{}] {}", p.done, p.total, p.message))?;
+    print_fetched(&data, &rep);
+    let t1 = std::time::Instant::now();
+    let site = wi_convert::convert(&req.area, &data, &wi_convert::ConvertOptions::default())?;
+    let conv_s = t1.elapsed().as_secs_f64();
+    let out = runs.join(format!("{name}.hfsite"));
+    site.write_file(&out)?;
+    println!("wrote {} ({} bytes), converted in {conv_s:.1} s", out.display(), std::fs::metadata(&out)?.len());
+    for c in &site.height_info.cleanup {
+        println!("  {c}");
+    }
+    for (suffix, img) in wi_app::preview::standard_set(&site) {
+        let p = shots.join(format!("{name}_{suffix}.png"));
+        img.save_png(&p)?;
+    }
+    println!("pictures {}/{name}_*.png", shots.display());
+    let mix = wi_app::stats::land_mix(&site);
+    let r = wi_convert::checks::check(&site);
+    let pct = |v: f32| format!("{:.0}", v * 100.0);
+    let mut checks = vec![format!("dry {}%, centre {}", pct(r.dry_share), if r.dry_centre { "dry" } else { "WET" })];
+    checks.extend(r.warnings.iter().cloned());
+    checks.extend(data.warnings.iter().map(|w| format!("fetch: {w}")));
+    let checks = checks.join("; ").replace('|', "/");
+    Ok(format!(
+        "| {name} | {kind} | {:.3}, {:.3} | {} | {:.1} MB | {:.1} s | {conv_s:.1} s | {} / {} / {} / {} % | {:.0}% | {:.0} .. {:.0} m | {checks} |",
+        place.lat,
+        place.lon,
+        site.climate.koppen_code,
+        rep.net.bytes as f64 / 1e6,
+        rep.seconds,
+        pct(mix.water_kinds[0]),
+        pct(mix.water_kinds[1]),
+        pct(mix.water_kinds[2]),
+        pct(mix.water_kinds[3]),
+        mix.tree_mean_pct,
+        mix.land_min_m,
+        mix.land_max_m,
+    ))
+}

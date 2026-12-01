@@ -1,0 +1,12 @@
+# The world-import test set: about 10 lowland places across climates,
+# run at 10.8 km with `wi testset testset.txt`. name | kind | lat | lon
+ebro_delta     | river delta                      | 40.715  |    0.780
+arcachon       | sheltered bay                    | 44.660  |   -1.160
+malaren        | lake district near sea level     | 59.38347 |   17.04335
+tofino         | forested coast                   | 49.1398 | -125.8914
+swakopmund     | desert coast                     | -22.670 |   14.560
+utqiagvik      | arctic coast                     | 71.2789 | -156.7316
+hilo           | volcanic island chain coast      | 19.705  | -155.090
+zanzibar       | tropical island                  | -6.165  |   39.230
+the_wash       | flat farmland coast              | 52.9292 |    0.0176
+molde          | fjord mouth                      | 62.7400 |    7.1678

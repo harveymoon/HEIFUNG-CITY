@@ -1,0 +1,20 @@
+[package]
+name = "wi_fetch"
+description = "Data access for the world import: sources, HTTP range reads, the download cache"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wi_site.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+flate2.workspace = true
+# Blocking HTTP with rustls; light, no async runtime.
+ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"] }
+# LZW for TIFF (Koppen map); pure Rust.
+weezl = "0.1"
+# Zstandard for TIFF tiles, pure Rust decoder.
+ruzstd = "0.8"
+# The FetchedArea fixture format.
+bincode = "1.3"
