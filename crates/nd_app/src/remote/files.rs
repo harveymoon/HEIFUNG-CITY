@@ -14,6 +14,35 @@ use super::status::clock;
 use super::dispatch::Replaces;
 use crate::ui::{load_now, save_now};
 
+/// [r23-saves] `quit {save?, force?}`: as the window's X (asks when there
+/// is unsaved work), or save first, or quit regardless.
+pub(super) fn quit(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
+    let save = opt_bool(cmd, "save")?.unwrap_or(false);
+    let force = opt_bool(cmd, "force")?.unwrap_or(false);
+    if save {
+        save_now(&mut ctx.sim, &mut ctx.saves, &mut ctx.flags);
+        if ctx.sim.unsaved_work() {
+            return Err(format!("not quitting: {}", ctx.flags.message));
+        }
+    }
+    if save || force {
+        ctx.flags.esc_menu = false;
+        ctx.flags.quit_prompt = false;
+        ctx.flags.quit_now = true;
+        return Ok(json!({ "quitting": true, "saved": save }));
+    }
+    crate::ui::game_menu::request_quit(&ctx.sim, &mut ctx.flags);
+    Ok(json!({ "quitting": ctx.flags.quit_now, "asked": ctx.flags.quit_prompt }))
+}
+
+/// [r23-saves] `game_menu {open?}`: the Esc menu.
+pub(super) fn game_menu(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
+    if let Some(open) = opt_bool(cmd, "open")?.or_else(|| cmd.get("open").is_none().then_some(!ctx.flags.esc_menu)) {
+        ctx.flags.esc_menu = open;
+    }
+    Ok(json!({ "open": ctx.flags.esc_menu, "quit_prompt": ctx.flags.quit_prompt, "unsaved_work": ctx.sim.unsaved_work() }))
+}
+
 pub(super) fn save(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     if let Some(name) = opt_str(cmd, "name")? {
         // A named game: saves/<file-safe name>.ron, its sidecar and picture.

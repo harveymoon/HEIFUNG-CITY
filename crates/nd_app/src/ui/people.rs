@@ -73,13 +73,57 @@ pub fn population(ui: &mut egui::Ui, p: &mut UiCtx) {
     row(ui, "since the start", warn_if(e.displaced_total > 0, format!("{} displaced   {} left town   {} priced out", e.displaced_total, e.emigrated_total, e.priced_out_total)));
     // [review] Why they left, biggest reason first.
     if e.emigrated_total > 0 {
-        let mut why: Vec<(u32, &str)> = nd_sim::economy::LeaveReason::ALL.iter().map(|r| (e.emigrated_by[r.index()], r.key())).filter(|(n, _)| *n > 0).collect();
+        let mut why: Vec<(u32, &str)> = nd_sim::economy::LeaveReason::ALL.iter().map(|r| (e.left_for(*r), r.key())).filter(|(n, _)| *n > 0).collect();
         why.sort_by(|a, b| b.0.cmp(&a.0));
         if !why.is_empty() {
             row(ui, "left town because", why.iter().map(|(n, k)| format!("{k} {n}")).collect::<Vec<_>>().join("   "));
             hint(ui, "People who left town, by reason (since this was counted).");
         }
     }
+    liveability(ui, w);
+}
+
+/// [r23-market] (GAP-5, GAP-8) Why people come and go: the city's appeal and
+/// its parts, what drew the newcomers, why the unhappy left, and the rent
+/// and wage markets.
+fn liveability(ui: &mut egui::Ui, w: &World) {
+    use nd_sim::world::LiveFactor;
+    let l = &w.liveability;
+    heading(ui, "Why people come and go");
+    let pull = l.pull_or_one();
+    row(ui, "liveability", warn_if(pull < 1.0, format!("{:.0} / 100   arrivals x{:.2}   {} households unhappy at home", l.appeal * 100.0, pull, l.unhappy_now)));
+    if !l.parts.is_empty() {
+        row(ui, "what it is like", LiveFactor::ALL.iter().map(|f| format!("{} {:.0}", f.key().replace('_', " "), l.parts.get(f.index()).copied().unwrap_or(0.0) * 100.0)).collect::<Vec<_>>().join("   "));
+    }
+    let came: Vec<(u32, &str)> = {
+        let mut v: Vec<(u32, &str)> = LiveFactor::ALL.iter().map(|f| (l.came_for.get(f.index()).copied().unwrap_or(0), f.draw())).filter(|(n, _)| *n > 0).collect();
+        v.sort_by(|a, b| b.0.cmp(&a.0));
+        v
+    };
+    if l.arrived_households > 0 {
+        row(ui, "newcomers came for", format!("{} households, {} with a job   best of their new place: {}", l.arrived_households, l.came_with_job, came.iter().map(|(n, k)| format!("{k} {n}")).collect::<Vec<_>>().join("   ")));
+    }
+    if l.left_unhappy_total() > 0 || l.moved_better > 0 {
+        let mut v: Vec<(u32, &str)> = LiveFactor::ALL.iter().map(|f| (l.left_by.get(f.index()).copied().unwrap_or(0), f.lack())).filter(|(n, _)| *n > 0).collect();
+        v.sort_by(|a, b| b.0.cmp(&a.0));
+        row(ui, "unhappy households", warn_if(l.left_unhappy_total() > 0, format!("{} left town   {} moved somewhere better   worst thing: {}", l.left_unhappy_total(), l.moved_better, v.iter().map(|(n, k)| format!("{k} {n}")).collect::<Vec<_>>().join("   "))));
+    }
+    hint(ui, "Liveability is mood, schools (for families), health care, safety, parks, clean air, commute and rent against income. A better city draws more newcomers; households unhappy at home for days move somewhere better or leave.");
+    pane::row_with(ui, "empty homes", |ui| {
+        for (i, t) in Tier::ALL.iter().enumerate() {
+            ui.label(egui::RichText::new(format!("{} {:.0}%", t.label(), l.vacancy[i] * 100.0)).color(tier_color(*t)));
+        }
+    });
+    pane::row_with(ui, "rent vs. the going rate", |ui| {
+        for (i, t) in Tier::ALL.iter().enumerate() {
+            ui.label(egui::RichText::new(format!("{} {:+.0}%", t.label(), l.rent_adj_mean[i] * 100.0)).color(tier_color(*t)));
+        }
+    });
+    if l.wage_adj.len() == 9 {
+        let names = ["industry", "shops and offices", "entertainment"];
+        row(ui, "wages vs. the going rate", names.iter().enumerate().map(|(s, n)| format!("{n} {}", (0..3).map(|t| format!("{:+.0}%", l.wage_adj[s * 3 + t] * 100.0)).collect::<Vec<_>>().join("/"))).collect::<Vec<_>>().join("   "));
+    }
+    hint(ui, "Rents fall where homes of a tier stand empty and rise where they are full; wages rise where jobs go unfilled and fall while people want work (low/mid/high). Both move a little each day, within limits.");
 }
 
 /// People, Income and inequality: the classes and the Gini index over the

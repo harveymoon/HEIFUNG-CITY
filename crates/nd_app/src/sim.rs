@@ -71,6 +71,10 @@ pub struct Sim {
     /// [fix/review-app] The tick this city was last saved, loaded or
     /// started at (None: never). See [`Sim::unsaved_play`].
     pub saved_tick: Option<u64>,
+    /// [r23-saves] The world's write count (`SimCore::stats_edits`) when it
+    /// was last saved, loaded or started: edits made while paused since
+    /// then are unsaved work too ([`Sim::unsaved_work`]).
+    pub saved_edits: u64,
     /// The plan's gesture count when this city started or was loaded: a
     /// city still at it, with no building and no project, is untouched.
     start_gestures: usize,
@@ -215,6 +219,7 @@ impl Sim {
             full_rebuild: true,
             generation: 0,
             saved_tick: Some(start),
+            saved_edits: 0,
             start_gestures,
             ticks_last_frame: 0,
             tick_ms: 0.0,
@@ -358,8 +363,29 @@ impl Sim {
     /// Write the world as RON, atomically (see [`write_atomic`]).
     pub fn save(&mut self, path: impl AsRef<Path>) -> Result<(), String> {
         save_world(&self.world, path.as_ref())?;
-        self.saved_tick = Some(self.world.clock.tick);
+        self.mark_saved();
         Ok(())
+    }
+
+    /// [r23-saves] What is on screen now is what a save holds.
+    pub fn mark_saved(&mut self) {
+        self.saved_tick = Some(self.world.clock.tick);
+        self.saved_edits = self.world.stats_edits();
+    }
+
+    /// [r23-saves] A save of the city as it was at `tick` with `edits`
+    /// writes has landed (a background save started then).
+    pub fn mark_saved_as(&mut self, tick: u64, edits: u64) {
+        self.saved_tick = Some(tick);
+        self.saved_edits = edits;
+    }
+
+    /// [r23-saves] Anything a quit would lose: play time since the last
+    /// save ([`Sim::unsaved_play`]) or an edit made since then (building
+    /// while paused counts here). The autosave does not count as a save.
+    /// Asked before quitting and by the timed autosave.
+    pub fn unsaved_work(&self) -> bool {
+        !self.untouched() && (self.unsaved_play() || self.world.stats_edits() != self.saved_edits)
     }
 
     /// [fix/review-app] The city has play time that no save holds: its
@@ -396,7 +422,7 @@ impl Sim {
         self.world.replace(world);
         crate::crash::note_io("loaded", Path::new(path));
         self.city_replaced();
-        self.saved_tick = Some(self.world.clock.tick);
+        self.mark_saved();
         Ok(())
     }
 
@@ -408,7 +434,7 @@ impl Sim {
         self.full_rebuild = true;
         self.generation += 1;
         // A new city starts with nothing to lose (a load sets it again).
-        self.saved_tick = Some(self.world.clock.tick);
+        self.mark_saved();
         self.start_gestures = self.world.master.gestures.len();
         self.minds = HybridMind::new(Box::new(MockBackend::default()));
         self.pause_at = None;

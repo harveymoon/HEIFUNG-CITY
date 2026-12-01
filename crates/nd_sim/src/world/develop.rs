@@ -798,6 +798,8 @@ impl World {
         crate::prof!("du_households", for hid in hids {
             self.daily_household(hid);
         });
+        // [r23-market] Liveability, the unhappy, rents and wages.
+        crate::prof!("du_liveability", self.daily_liveability());
         // Unmet demand for each tier of housing fades over a few days.
         for d in self.economy.housing_demand_by_tier.iter_mut() {
             *d *= 0.6;

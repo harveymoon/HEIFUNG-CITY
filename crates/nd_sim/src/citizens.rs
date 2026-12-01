@@ -593,6 +593,21 @@ pub struct Citizen {
     /// unemployed, and on saves from before roles until the load assigns it.
     #[serde(default)]
     pub role: Option<crate::roles::Role>,
+    /// [r23-life] The game day they were born on (before day 0 for most:
+    /// `crate::life::born_day_for`); `age` follows it each midnight. `None`
+    /// on old saves and for newcomers until the next load or midnight.
+    #[serde(default)]
+    pub born_day: Option<i32>,
+    /// [r23-life] A school leaver in further study (college, training)
+    /// until this age, not looking for work; 0: not studying.
+    #[serde(default)]
+    pub studies_until: u8,
+    /// [r23-life] Their parents (born here, or a child who arrived with
+    /// them); empty for adults who came on their own, and for anyone on
+    /// a save from before. Ids of the dead or departed stay and simply no
+    /// longer resolve. Couples are never each other's parents.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parents: Vec<CitizenId>,
 }
 
 /// [driving] Drunk enough that driving is a bad idea.
@@ -717,6 +732,9 @@ impl Citizen {
             commute: Default::default(),
             look: None,
             role: None,
+            born_day: None,
+            studies_until: 0,
+            parents: Vec::new(),
         }
     }
 
@@ -778,8 +796,9 @@ impl Citizen {
     }
 
     /// Only adults take jobs.
+    /// [r23-life] Not while in further study after school.
     pub fn can_work(&self) -> bool {
-        self.stage() == LifeStage::Adult
+        self.stage() == LifeStage::Adult && self.age >= self.studies_until
     }
 
     /// Of school age: the services send these children to a school with
@@ -887,6 +906,9 @@ mod tests {
             commute: Default::default(),
             look: None,
             role: None,
+            born_day: None,
+            studies_until: 0,
+            parents: Vec::new(),
         }
     }
 

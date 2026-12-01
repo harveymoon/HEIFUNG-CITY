@@ -311,11 +311,17 @@ pub enum LeaveReason {
     Crime,
     /// Gave up after long enough on the street.
     Homeless,
+    /// [r23-market] (GAP-5) Unhappy at home for days, with nowhere better
+    /// in town (`world/liveability.rs`; the worst part in `Liveability::left_by`).
+    Unhappy,
 }
 
 impl LeaveReason {
-    pub const COUNT: usize = 4;
-    pub const ALL: [LeaveReason; Self::COUNT] = [Self::Hunger, Self::Rent, Self::Crime, Self::Homeless];
+    pub const COUNT: usize = 5;
+    /// The reasons counted in `Economy::emigrated_by` (saved as a 4-tuple;
+    /// later ones have their own fields so old saves load).
+    pub const SAVED: usize = 4;
+    pub const ALL: [LeaveReason; Self::COUNT] = [Self::Hunger, Self::Rent, Self::Crime, Self::Homeless, Self::Unhappy];
     pub fn index(self) -> usize {
         self as usize
     }
@@ -325,6 +331,7 @@ impl LeaveReason {
             Self::Rent => "rent",
             Self::Crime => "crime",
             Self::Homeless => "homeless",
+            Self::Unhappy => "unhappy",
         }
     }
 }
@@ -428,7 +435,10 @@ pub struct Economy {
     /// [review] Of `emigrated_total`, how many left for each `LeaveReason`
     /// (indexed by `LeaveReason::index`), cumulative.
     #[serde(default)]
-    pub emigrated_by: [u32; LeaveReason::COUNT],
+    pub emigrated_by: [u32; LeaveReason::SAVED],
+    /// [r23-market] Of `emigrated_total`, how many left unhappy (GAP-5).
+    #[serde(default)]
+    pub emigrated_unhappy: u32,
     /// Immigrants turned away because nothing was affordable, cumulative.
     pub priced_out_total: u32,
     /// Market statistics: their only home (rail's are `Rail::stats`).
@@ -613,6 +623,14 @@ impl Economy {
 
     pub fn demand_for(&self, lu: LandUse) -> f32 {
         self.demand[lu.index()]
+    }
+
+    /// [r23-market] People who left town for `why`, cumulative.
+    pub fn left_for(&self, why: LeaveReason) -> u32 {
+        match why {
+            LeaveReason::Unhappy => self.emigrated_unhappy,
+            r => self.emigrated_by[r.index()],
+        }
     }
 
     /// Share of working-age adults without a job.
