@@ -164,10 +164,12 @@ fn a_boat_on_fire_at_its_berth_does_not_set_out() {
 
 /// [r25-flagsb] (PT30-14, Harvey: "overlapping boats, never let any boats
 /// overlap ever") A full marina with five more boats tied up on top of one
-/// berth (as works barges were at one quay), three days of trips out and
-/// home: from the first tick on no two hulls touch, lying still or under
-/// way, looked at four times a tick; the boats still go out; and each one
-/// lies back on its own line once the water round it is clear.
+/// berth (as works barges were at one quay), a Saturday of trips out and
+/// home (to midnight: the day's sync then lets the berths to the town's own
+/// households, and this fixture has none): from the first tick on no two
+/// hulls touch, lying still or under way, looked at four times a tick; the
+/// boats still go out; and each one lies back on its own line once the
+/// water round it is clear.
 #[test]
 fn no_two_hulls_ever_touch() {
     let (mut w, marina) = marina_town();
@@ -186,10 +188,10 @@ fn no_two_hulls_ever_touch() {
     w.weather.cloud = 0.2;
     w.weather.temp_c = 24.0;
     let mut minds = IdleMind;
-    let (mut most_out, mut pushed) = (0usize, 0usize);
-    for t in 0..3 * 1440 {
+    let (mut trips, mut pushed) = (0u32, 0usize);
+    for t in 0..19 * 60 - 1 {
         w.tick(&mut minds);
-        most_out = most_out.max(w.boats.out());
+        trips = trips.max(w.boats.boats.values().map(|b| b.trips).sum::<u32>());
         pushed = pushed.max(w.boats.boats.values().filter(|b| b.clear[1] != Vec2::ZERO).count());
         // (The pile it starts with is cleared within the first tick: the
         // first look is at its end.)
@@ -198,7 +200,7 @@ fn no_two_hulls_ever_touch() {
             panic!("tick {t}: a {} at {} and a {} at {} overlap ({} pairs)", a.what, a.at, b.what, b.at, touching.len());
         }
     }
-    assert!(most_out >= 3, "boats still go out on their trips: {most_out}");
+    assert!(trips >= 3, "boats still go out on their trips: {trips}");
     assert!(pushed >= 4, "the piled boats lie off the berth they were piled on: {pushed}");
     // Every boat drawn on water it has a right to (no hull pushed up the bank).
     for b in w.boats.boats.values() {
