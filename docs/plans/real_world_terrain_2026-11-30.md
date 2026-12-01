@@ -123,3 +123,7 @@ Nothing was edited, built or downloaded. This is based on two research passes: o
 Per your rule, this goes into `todo.md` as a plan, and no agents start until you say so.
 
 Files read (none changed): `C:\CODE\Neon_District\docs\plans\map_size_2026-11-30.md`, `C:\CODE\Neon_District\todo.md`, and earlier the landscape code under `C:\CODE\Neon_District\crates\nd_sim\src\landscape\`.
+
+---
+
+**Direction (Harvey 2026-11-30):** "instead of continuing on the map tools, we should shift to the real-world globe tools that is way more interesting and eventually retire our built in topology systems". Real-world maps are now the map plan; the built-in generator is kept only until real sites (and offline ready-made sites) cover play, then retired. The far-land lane (r24-farland) is parked and replaced by real land beyond the map (R2c). Water at different heights (R4) moves earlier.
