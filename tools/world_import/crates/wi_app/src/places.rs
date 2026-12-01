@@ -208,6 +208,41 @@ pub fn import_candidates(old: &Path, dir: &Path) -> Vec<PathBuf> {
     site_files(old).into_iter().filter(|p| wi_site::read_header(p).is_ok() && p.file_name().is_some_and(|n| !dir.join(n).exists())).collect()
 }
 
+/// Words in a file name that mark a test or made-up file.
+const TEST_WORDS: [&str; 8] = ["fixture", "synthetic", "test", "example", "sample", "demo", "figueira", "kauai_hanalei"];
+
+/// The names of the tool's test set (`testset.txt`: `name | kind | lat | lon`).
+fn test_set_names() -> impl Iterator<Item = &'static str> {
+    include_str!("../../../testset.txt").lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).filter_map(|l| l.split('|').next()).map(str::trim)
+}
+
+/// Does a file name start the way the tool names a place:
+/// `<lat>N|S_<lon>E|W_<size>km`, for example `9.364N_79.874W_10.8km`?
+fn starts_with_coordinates(stem: &str) -> bool {
+    let mut parts = stem.split('_');
+    let number_then = |part: Option<&str>, ends: &[&str]| {
+        part.is_some_and(|p| ends.iter().any(|e| p.strip_suffix(e).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit() || c == '.') && n.parse::<f64>().is_ok())))
+    };
+    number_then(parts.next(), &["N", "S"]) && number_then(parts.next(), &["E", "W"]) && number_then(parts.next(), &["km"])
+}
+
+/// Is this file, by its name, a real place somebody made (ticked in the
+/// import offer), and not a test or made-up file (offered unticked)? A
+/// real place is named by its coordinates and carries no test word; files
+/// named fixture, synthetic or after a test-set place are not.
+pub fn looks_like_a_real_place(path: &Path) -> bool {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let lower = stem.to_lowercase();
+    let test = TEST_WORDS.iter().any(|w| lower.contains(w)) || test_set_names().any(|n| lower.contains(&n.to_lowercase()));
+    !test && starts_with_coordinates(&stem)
+}
+
+/// The import offer: every candidate ([`import_candidates`]) with its tick
+/// box as first shown: real places ticked, test and made-up files not.
+pub fn import_offer(old: &Path, dir: &Path) -> Vec<(PathBuf, bool)> {
+    import_candidates(old, dir).into_iter().map(|p| (looks_like_a_real_place(&p), p)).map(|(t, p)| (p, t)).collect()
+}
+
 /// Remember that the import offer was answered (imported or declined).
 pub fn import_offer_done(dir: &Path) -> anyhow::Result<()> {
     std::fs::create_dir_all(dir)?;
@@ -334,6 +369,44 @@ mod tests {
         import_offer_done(&dir).unwrap();
         assert!(import_candidates(&old, &dir).is_empty());
         assert_eq!(list(&dir).len(), 2);
+        std::fs::remove_dir_all(&old).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_offer_ticks_real_places_only() {
+        for real in ["9.364N_79.874W_10.8km.hfsite", "33.792N_118.380W_15.6km.hfsite", "62.740N_7.168E_10.8km_v2.hfsite", "12.548S_81.710E_3.6km_steep.hfsite"] {
+            assert!(looks_like_a_real_place(Path::new(real)), "{real}");
+        }
+        for not in [
+            "figueira_3600.hfsite",
+            "fixture_10800.hfsite",
+            "fixture_3600.hfsite",
+            "synthetic_10800.hfsite",
+            "ebro_delta.hfsite",
+            "the_wash.hfsite",
+            "kauai_hanalei.hfsite",
+            "22.300N_114.200E_0.6km_test.hfsite",
+            "22.300N_114.200E_10.8km_Fixture.hfsite",
+            "my_town.hfsite",
+            "N_E_km.hfsite",
+        ] {
+            assert!(!looks_like_a_real_place(Path::new(not)), "{not}");
+        }
+        // The offer lists every file, each with its tick.
+        let old = temp("offer_old");
+        let dir = temp("offer_new");
+        let site = wi_site::example_site(600.0);
+        for name in ["9.364N_79.874W_10.8km.hfsite", "fixture_3600.hfsite", "synthetic_10800.hfsite"] {
+            site.write_file(old.join(name)).unwrap();
+        }
+        let offer = import_offer(&old, &dir);
+        let ticks: Vec<(String, bool)> = offer.iter().map(|(p, t)| (p.file_name().unwrap().to_string_lossy().into_owned(), *t)).collect();
+        assert_eq!(ticks, [("9.364N_79.874W_10.8km.hfsite".to_string(), true), ("fixture_3600.hfsite".to_string(), false), ("synthetic_10800.hfsite".to_string(), false)]);
+        // Only the ticked files are copied.
+        let chosen: Vec<PathBuf> = offer.iter().filter(|(_, t)| *t).map(|(p, _)| p.clone()).collect();
+        assert_eq!(import(&chosen, &dir).unwrap(), 1);
+        assert_eq!(list(&dir).len(), 1);
         std::fs::remove_dir_all(&old).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }

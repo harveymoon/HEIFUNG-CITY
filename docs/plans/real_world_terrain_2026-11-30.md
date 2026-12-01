@@ -140,3 +140,11 @@ Rivers no longer come from HydroRIVERS lines. They are traced by flow routing on
 - **Site format**: unchanged (1.1). Settings, coast removals and OSM use are recorded in `notes`, `height_info.cleanup` and `credits`. `wi_site` gained only `credits::osm_waterways()` and `credits::OSM_WATERWAYS_ID`; `standard_by_id` also finds that id; `standard()` is unchanged.
 - Results and pictures: `tools/world_import/TESTSET.md`; `Q:/BUILD_CACHE/Heifung_District/shots/wi-tools/`.
 
+### Addendum 2026-12-01: import tool pass 3 (lane wi-tools3)
+
+- **Rivers end somewhere**: a traced river ends in the sea, a lake, a larger river, the map edge or (dry climates) a marked sink. Gaps left by the map guide are joined, end in a sink, or the stub above is dropped (`wi_convert::stubs`). 0 reaches ending nowhere at all 13 test sites.
+- **Marked sink, for the game lane**: no format change (1.1). A sink is a `seasonal` river whose widths taper over the last 200 m to 2 m; `wi_convert::water::ends_in_marked_sink` reads it. The game can draw a dry bed fading out there; it must not expect water to arrive.
+- **Quay walls** along the shore are softened in the default coast setting (at most 60 m of built ground behind a straight shore of 300 m or more); "keep everything" leaves them.
+- **OpenStreetMap**: unfinished Overpass answers (with a "remark") are refused and never cached. Rules as in CREDITS.md, unchanged.
+- **App**: My places on its own tab; first-start offer with a tick box per file; an opened place keeps its recorded settings; data fetched without the map guide is not reused with it.
+- Results: `tools/world_import/TESTSET.md` ("Import tool pass 3"); pictures `Q:/BUILD_CACHE/Heifung_District/shots/wi-tools3/`.

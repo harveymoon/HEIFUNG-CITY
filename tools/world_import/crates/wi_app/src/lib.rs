@@ -10,9 +10,12 @@
 //!   panel shows.
 //! - [`places`]: the folder of saved places ("My places"): listing, saving
 //!   without overwriting, thumbnails, copying old files in.
+//! - [`session`]: flow decisions the window makes (when downloaded data
+//!   can be reused, which settings an opened place shows).
 
 pub mod places;
 pub mod preview;
+pub mod session;
 pub mod stats;
 
 /// Where preview pictures go (Harvey's shots folder for this side project).

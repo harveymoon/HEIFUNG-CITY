@@ -36,7 +36,8 @@
 //! place" at once. `--then` runs an action once a site is on screen: `save`,
 //! `save-as=NAME` (empty name: the next number), `vertical=1.5` (moves the
 //! vertical scale slider), `ask-delete=FILE_STEM` (opens the question,
-//! deletes nothing). `--offer` answers the first-start
+//! deletes nothing). `--panel places` shows the My places tab of the left
+//! panel. `--offer` answers the first-start
 //! import offer. With `--shot` the app saves a picture of its own window
 //! once the content is ready, then quits.
 
@@ -53,6 +54,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wi_app::places::{self, Place};
 use wi_app::preview::{oblique_view, ColorGrid, Image, Layers, View3d};
+use wi_app::session::FetchedWith;
 use wi_app::stats::{self, ClimateSummary, LandMix, MONTHS, WATER_KIND_NAMES};
 use wi_convert::ConvertOptions;
 use wi_fetch::ledger::Probe;
@@ -86,6 +88,7 @@ struct Args {
     shot: Option<PathBuf>,
     then: Vec<String>,
     offer: Option<String>,
+    panel: Option<LeftTab>,
 }
 
 fn parse_args() -> Args {
@@ -111,6 +114,7 @@ fn parse_args() -> Args {
             "--shot" => a.shot = Some(v().into()),
             "--then" => a.then.push(v()),
             "--offer" => a.offer = Some(v()),
+            "--panel" => a.panel = Some(if v() == "places" { LeftTab::Places } else { LeftTab::Make }),
             _ => eprintln!("wi_app: unknown argument {k}"),
         }
     }
@@ -133,9 +137,19 @@ enum Tab {
     View3d,
 }
 
+/// The two pages of the left panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeftTab {
+    /// Pick, make, save.
+    Make,
+    /// The saved places.
+    Places,
+}
+
 enum JobMsg {
     Stage(String),
-    Fetched(Arc<wi_fetch::FetchedArea>, Area),
+    /// Downloaded data and what it was fetched with.
+    Fetched(Arc<wi_fetch::FetchedArea>, FetchedWith),
     /// A converted preview and the settings it was made with. Nothing was
     /// written.
     Preview(Box<Site>, ConvertOptions),
@@ -161,6 +175,9 @@ struct Pending {
     unsaved: bool,
     opts: Option<ConvertOptions>,
     synthetic: bool,
+    /// What the status line says about its settings (a place whose notes
+    /// do not record all of them).
+    remark: Option<String>,
 }
 
 /// A loaded site and everything the preview derives from it.
@@ -174,6 +191,8 @@ struct Loaded {
     /// say: the settings shown when it was opened).
     opts: Option<ConvertOptions>,
     synthetic: bool,
+    /// Said in the status line: settings the place's notes do not record.
+    remark: Option<String>,
     layers: Layers,
     colors: ColorGrid,
     plan_tex: egui::TextureHandle,
@@ -197,6 +216,7 @@ impl Loaded {
             unsaved: p.unsaved,
             opts: p.opts,
             synthetic: p.synthetic,
+            remark: p.remark,
             layers,
             colors,
             plan_tex,
@@ -297,11 +317,14 @@ struct App {
     map: map::MapView,
     tiles: tiles::Tiles,
     tab: Tab,
+    left_tab: LeftTab,
     layers: Layers,
     view: View3d,
     convert_opts: ConvertOptions,
     job: Option<Job>,
-    fetched: Option<(Arc<wi_fetch::FetchedArea>, Area)>,
+    /// The data downloaded last and what it was fetched with (the area,
+    /// with or without OpenStreetMap's waterways).
+    fetched: Option<(Arc<wi_fetch::FetchedArea>, FetchedWith)>,
     loaded: Option<Loaded>,
     pending_site: Option<Pending>,
     open_path: String,
@@ -315,8 +338,9 @@ struct App {
     /// Areas whose data is in the download cache.
     cached_areas: Vec<Area>,
     /// What "Make this place" would download for an area.
-    probe: Option<(Area, Probe)>,
-    probing: Option<(Area, Receiver<Probe>, std::thread::JoinHandle<()>)>,
+    /// (Asked for an area and with or without OpenStreetMap's waterways.)
+    probe: Option<(FetchedWith, Probe)>,
+    probing: Option<(FetchedWith, Receiver<Probe>, std::thread::JoinHandle<()>)>,
     /// The area and the settings as last seen, and when they last changed.
     area_seen: (Area, Instant),
     opts_seen: (ConvertOptions, Instant),
@@ -325,8 +349,9 @@ struct App {
     version_name: String,
     confirm_delete: Option<PathBuf>,
     confirm_replace: Option<PathBuf>,
-    /// Site files in the old output folder, offered for copying in.
-    import_offer: Vec<PathBuf>,
+    /// Site files in the old output folder, offered for copying in, each
+    /// with its tick box (real places ticked, test files not).
+    import_offer: Vec<(PathBuf, bool)>,
     /// `--then` actions still to run.
     then: Vec<String>,
 }
@@ -349,6 +374,7 @@ impl App {
             cached_areas: wi_fetch::ledger::list(&cache),
             tiles: tiles::Tiles::new(ctx, cache),
             tab: args.tab.unwrap_or(Tab::Map),
+            left_tab: args.panel.unwrap_or(LeftTab::Make),
             layers: Layers::default(),
             view: View3d::default(),
             convert_opts: ConvertOptions::default(),
@@ -359,7 +385,7 @@ impl App {
             open_path: String::new(),
             log: vec![(LogKind::Info, "Pick a place: click the map or drag the red square. Then press Make this place.".into())],
             shot: args.shot.map(|path| Shot { path, frames: 0, requested: false, quiet: 0, started: Instant::now(), expect_site }),
-            import_offer: places::import_candidates(&places::old_dir(), &places_dir),
+            import_offer: places::import_offer(&places::old_dir(), &places_dir),
             places_dir,
             places: Vec::new(),
             place_info: HashMap::new(),
@@ -432,14 +458,19 @@ impl App {
     fn start_make(&mut self, ctx: &egui::Context) {
         let area = self.area();
         let opts = self.convert_opts.clone();
-        let have = self.fetched.as_ref().filter(|(_, a)| *a == area).map(|(d, _)| d.clone());
+        // Data on hand is used again only when it was fetched with what
+        // this conversion needs (the waterways, when the guide is on).
+        let have = self.fetched.as_ref().filter(|(_, w)| w.serves(&area, opts.osm_guide)).map(|(d, _)| d.clone());
         self.info(format!("Make {} {:.1} km", area.label(), area.size_m / 1000.0));
+        if have.is_none() && self.fetched.as_ref().is_some_and(|(_, w)| w.area == area) {
+            self.info("The data on hand was fetched without OpenStreetMap's waterways: asking for them now (everything else comes from the cache).");
+        }
         self.spawn(ctx, "make", move |send| {
             let data = match have {
                 Some(d) => d,
                 None => match fetch_reporting(&area, opts.osm_guide, send) {
                     Some(d) => {
-                        send(JobMsg::Fetched(d.clone(), area.clone()));
+                        send(JobMsg::Fetched(d.clone(), FetchedWith { area: area.clone(), osm: opts.osm_guide }));
                         d
                     }
                     None => return,
@@ -460,7 +491,7 @@ impl App {
     fn start_synthetic(&mut self) {
         let site = wi_convert::synthetic(&self.area());
         self.info("Synthetic site: made up, not real data.");
-        self.pending_site = Some(Pending { site, file: None, unsaved: true, opts: None, synthetic: true });
+        self.pending_site = Some(Pending { site, file: None, unsaved: true, opts: None, synthetic: true, remark: None });
     }
 
     /// Open a site file (a saved place, or any path).
@@ -472,13 +503,18 @@ impl App {
                 self.size_m = site.area.size_m;
                 self.far_km = site.area.far_radius_m / 1000.0;
                 self.map.look_at(self.lat, self.lon);
-                // The sliders show what the file was made with, when it says.
-                if let Some(o) = ConvertOptions::from_notes(&site.notes) {
-                    self.convert_opts = o;
-                }
+                // The sliders show the place's own settings where its notes
+                // record them; where they do not, today's defaults, and the
+                // status line says so (never the last place's sliders).
+                let (opts, remark) = wi_app::session::opened_settings(&site.notes);
+                self.convert_opts = opts;
+                self.opts_seen = (self.convert_opts.clone(), Instant::now());
                 self.auto_tried = None;
                 self.info(format!("Opened {}", p.display()));
-                self.pending_site = Some(Pending { site, file: Some(p.to_path_buf()), unsaved: false, opts: Some(self.convert_opts.clone()), synthetic: false });
+                if let Some(r) = &remark {
+                    self.info(r.clone());
+                }
+                self.pending_site = Some(Pending { site, file: Some(p.to_path_buf()), unsaved: false, opts: Some(self.convert_opts.clone()), synthetic: false, remark });
             }
             Err(e) => self.error(format!("open {}: {e:#}", p.display())),
         }
@@ -604,9 +640,11 @@ impl App {
     }
 
     fn import_old(&mut self, ctx: &egui::Context) {
-        let files = std::mem::take(&mut self.import_offer);
+        let offer = std::mem::take(&mut self.import_offer);
+        let files: Vec<PathBuf> = offer.iter().filter(|(_, ticked)| *ticked).map(|(p, _)| p.clone()).collect();
+        let left = offer.len() - files.len();
         match places::import(&files, &self.places_dir).and_then(|n| places::import_offer_done(&self.places_dir).map(|_| n)) {
-            Ok(n) => self.info(format!("Copied {n} site files into My places ({}); the originals were not touched.", self.places_dir.display())),
+            Ok(n) => self.info(format!("Copied {n} site files into My places ({}); {left} not ticked were left out; the originals were not touched.", self.places_dir.display())),
             Err(e) => self.error(format!("import: {e:#}")),
         }
         self.refresh_places(ctx);
@@ -640,6 +678,7 @@ impl App {
         if self.area_seen.0 != area {
             self.area_seen = (area.clone(), Instant::now());
         }
+        let asked = FetchedWith { area: area.clone(), osm: self.convert_opts.osm_guide };
         if let Some((_, rx, _)) = &self.probing {
             match rx.try_recv() {
                 Ok(p) => {
@@ -654,7 +693,7 @@ impl App {
             }
             return;
         }
-        if self.job.is_some() || self.probe.as_ref().is_some_and(|(a, _)| *a == area) {
+        if self.job.is_some() || self.probe.as_ref().is_some_and(|(a, _)| *a == asked) {
             return;
         }
         let settled = self.area_seen.1.elapsed() > Duration::from_millis(400) && !ctx.input(|i| i.pointer.any_down());
@@ -663,7 +702,7 @@ impl App {
             return;
         }
         let (tx, rx) = channel();
-        let (a, ctx2, osm) = (area.clone(), ctx.clone(), self.convert_opts.osm_guide);
+        let (a, ctx2, osm) = (area, ctx.clone(), asked.osm);
         let handle = std::thread::Builder::new()
             .name("wi-probe".into())
             .spawn(move || {
@@ -674,7 +713,7 @@ impl App {
                 ctx2.request_repaint();
             })
             .expect("spawn probe");
-        self.probing = Some((area, rx, handle));
+        self.probing = Some((asked, rx, handle));
     }
 
     /// The settings differ from those the place on screen was made with
@@ -698,13 +737,44 @@ impl App {
             return;
         }
         let area = self.area();
-        let data_ready = self.fetched.as_ref().is_some_and(|(_, a)| *a == area) || self.probe.as_ref().is_some_and(|(a, p)| *a == area && p.in_cache());
+        let asked = FetchedWith { area: area.clone(), osm: self.convert_opts.osm_guide };
+        let data_ready = self.fetched.as_ref().is_some_and(|(_, w)| w.serves(&area, asked.osm)) || self.probe.as_ref().is_some_and(|(a, p)| *a == asked && p.in_cache());
         let settled = self.opts_seen.1.elapsed() > Duration::from_millis(350) && !ctx.input(|i| i.pointer.any_down());
         if data_ready && settled {
             self.auto_tried = Some(self.convert_opts.clone());
             self.start_make(ctx);
         } else {
             ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    /// A setting was changed but the place cannot be converted again
+    /// because its data is not in the download cache: say so (and what a
+    /// download would cost) instead of doing nothing.
+    fn blocked_note(&self) -> Option<String> {
+        if self.job.is_some() || self.pending_site.is_some() || !self.reconvert_due() {
+            return None;
+        }
+        let area = self.area();
+        let osm = self.convert_opts.osm_guide;
+        if self.fetched.as_ref().is_some_and(|(_, w)| w.serves(&area, osm)) {
+            return None;
+        }
+        let (_, p) = self.probe.as_ref().filter(|(a, p)| a.area == area && a.osm == osm && !p.in_cache())?;
+        Some(format!(
+            "Setting changed, but not applied: the data of this place is not in the download cache ({}). Press Make this place to download it and make the place with the new settings.",
+            p.summary()
+        ))
+    }
+
+    /// The second status line: what the user must know about the settings
+    /// of the place on screen (not recorded in its notes; a change that
+    /// could not be applied).
+    fn settings_status(&self) -> Option<String> {
+        let remark = self.loaded.as_ref().and_then(|l| l.remark.clone());
+        match (self.blocked_note(), remark) {
+            (Some(b), Some(r)) => Some(format!("{b} {r}")),
+            (b, r) => b.or(r),
         }
     }
 
@@ -785,18 +855,20 @@ impl App {
                         j.stage = s;
                     }
                 }
-                JobMsg::Fetched(d, a) => {
-                    self.info(format!("Data ready for {} ({} height samples) in {secs:.1} s", a.label(), d.dem.data.len()));
-                    // In the cache from now on: no download next time.
-                    self.probe = Some((a.clone(), Probe::default()));
+                JobMsg::Fetched(d, with) => {
+                    self.info(format!("Data ready for {} ({} height samples) in {secs:.1} s", with.area.label(), d.dem.data.len()));
+                    // In the cache from now on (when every source answered):
+                    // the cache is asked again.
+                    self.probe = if d.warnings.is_empty() { Some((with.clone(), Probe::default())) } else { None };
                     self.cached_areas = wi_fetch::ledger::list(&wi_fetch::cache::Cache::from_env());
-                    self.fetched = Some((d, a));
+                    self.fetched = Some((d, with));
                 }
                 JobMsg::Preview(site, opts) => {
                     // A new preview of the place on screen keeps the file it
                     // started from (Save would replace that one).
-                    let file = self.loaded.as_ref().filter(|l| l.site.area == site.area && !l.synthetic).and_then(|l| l.file.clone());
-                    self.pending_site = Some(Pending { site: *site, file, unsaved: true, opts: Some(opts), synthetic: false });
+                    let from = self.loaded.as_ref().filter(|l| l.site.area == site.area && !l.synthetic);
+                    let (file, remark) = (from.and_then(|l| l.file.clone()), from.and_then(|l| l.remark.clone()));
+                    self.pending_site = Some(Pending { site: *site, file, unsaved: true, opts: Some(opts), synthetic: false, remark });
                 }
                 JobMsg::Info(s) => self.info(s),
                 JobMsg::Warn(s) => self.error(s),
@@ -893,6 +965,18 @@ impl App {
 
     fn left_panel(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        // Two pages, so the saved places are one click away and never
+        // below the fold.
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.left_tab, LeftTab::Make, RichText::new("Make a place").size(15.0).strong());
+            ui.selectable_value(&mut self.left_tab, LeftTab::Places, RichText::new(format!("My places ({})", self.places.len())).size(15.0).strong());
+        });
+        ui.separator();
+        if self.left_tab == LeftTab::Places {
+            egui::ScrollArea::vertical().show(ui, |ui| self.places_page(ui));
+            return;
+        }
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.heading("1. Pick a place");
             egui::Grid::new("place").num_columns(2).show(ui, |ui| {
@@ -948,7 +1032,7 @@ impl App {
                 self.start_make(&ctx);
             }
             match &self.probe {
-                Some((a, p)) if *a == area => {
+                Some((a, p)) if a.area == area && a.osm == self.convert_opts.osm_guide => {
                     let s = p.summary();
                     let s = format!("{}{}", s[..1].to_uppercase(), &s[1..]);
                     ui.label(RichText::new(s).size(12.5).color(if p.in_cache() { Color32::LIGHT_GREEN } else { Color32::from_rgb(255, 196, 80) }));
@@ -971,6 +1055,9 @@ impl App {
             }
             self.settings(ui);
             note(ui, "Changing a setting converts the place on screen again from the downloaded data. Nothing is saved by that.");
+            if let Some(s) = self.settings_status() {
+                ui.label(RichText::new(s).size(12.5).color(Color32::from_rgb(255, 196, 80)));
+            }
 
             ui.separator();
             ui.heading("3. Save it");
@@ -993,6 +1080,62 @@ impl App {
                 note(ui, "Version name or number:");
                 ui.add(egui::TextEdit::singleline(&mut self.version_name).desired_width(90.0).hint_text("next number"));
             });
+            if ui.link(format!("My places ({}) are on their own tab above", self.places.len())).clicked() {
+                self.left_tab = LeftTab::Places;
+            }
+
+            ui.separator();
+            self.messages(ui);
+
+            ui.separator();
+            egui::CollapsingHeader::new("More").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!busy, egui::Button::new("Made-up test site")).on_hover_text("A made-up site (no network) to try the preview.").clicked() {
+                        self.start_synthetic();
+                    }
+                    if ui
+                        .add_enabled(self.loaded.is_some() && !busy, egui::Button::new("Save pictures"))
+                        .on_hover_text(format!("Preview PNGs to {}", wi_app::shots_dir().display()))
+                        .clicked()
+                    {
+                        self.start_save_pictures(&ctx);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.open_path).desired_width(170.0).hint_text("path to a .hfsite file"));
+                    if ui.add_enabled(!busy, egui::Button::new("Open file")).clicked() {
+                        let p = PathBuf::from(self.open_path.trim());
+                        self.open_file(&p);
+                    }
+                });
+                let mut online = self.tiles.online();
+                if ui.checkbox(&mut online, "Download missing map tiles").on_hover_text("Off: only tiles already in the cache show.").changed() {
+                    self.tiles.set_online(online);
+                }
+                let (dl, disk, failed) = self.tiles.counts();
+                ui.small(format!("map tiles: {dl} downloaded, {disk} from cache, {failed} failed, {} waiting", self.tiles.pending()));
+                if let Some(e) = &self.tiles.last_error {
+                    ui.small(RichText::new(e).color(Color32::from_rgb(255, 170, 90)));
+                }
+            });
+        });
+    }
+
+    /// The last messages.
+    fn messages(&self, ui: &mut egui::Ui) {
+        ui.heading("Messages");
+        let start = self.log.len().saturating_sub(8);
+        for (k, m) in &self.log[start..] {
+            match k {
+                LogKind::Info => ui.label(RichText::new(m).small()),
+                LogKind::Error => ui.label(RichText::new(m).small().color(Color32::from_rgb(255, 110, 100))),
+            };
+        }
+    }
+
+    /// The My places page of the left panel: the saved site files.
+    fn places_page(&mut self, ui: &mut egui::Ui) {
+        {
             ui.horizontal_wrapped(|ui| {
                 note(ui, "Places folder:");
                 ui.label(RichText::new(self.places_dir.display().to_string()).size(11.5).monospace());
@@ -1000,11 +1143,11 @@ impl App {
                     open_folder(&self.places_dir);
                 }
             });
-
+            let (status, color) = self.status(false);
+            ui.label(RichText::new(format!("On screen: {status}")).size(12.5).color(color));
             ui.separator();
-            ui.heading(format!("My places ({})", self.places.len()));
             if self.places.is_empty() {
-                note(ui, "No saved places yet. Make a place and press Save.");
+                note(ui, "No saved places yet. Make a place (the other tab) and press Save.");
             }
             let mut open: Option<PathBuf> = None;
             let mut ask_delete: Option<PathBuf> = None;
@@ -1052,49 +1195,9 @@ impl App {
             if ask_delete.is_some() {
                 self.confirm_delete = ask_delete;
             }
-
             ui.separator();
-            ui.heading("Messages");
-            let start = self.log.len().saturating_sub(8);
-            for (k, m) in &self.log[start..] {
-                match k {
-                    LogKind::Info => ui.label(RichText::new(m).small()),
-                    LogKind::Error => ui.label(RichText::new(m).small().color(Color32::from_rgb(255, 110, 100))),
-                };
-            }
-
-            ui.separator();
-            egui::CollapsingHeader::new("More").show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(!busy, egui::Button::new("Made-up test site")).on_hover_text("A made-up site (no network) to try the preview.").clicked() {
-                        self.start_synthetic();
-                    }
-                    if ui
-                        .add_enabled(self.loaded.is_some() && !busy, egui::Button::new("Save pictures"))
-                        .on_hover_text(format!("Preview PNGs to {}", wi_app::shots_dir().display()))
-                        .clicked()
-                    {
-                        self.start_save_pictures(&ctx);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.open_path).desired_width(170.0).hint_text("path to a .hfsite file"));
-                    if ui.add_enabled(!busy, egui::Button::new("Open file")).clicked() {
-                        let p = PathBuf::from(self.open_path.trim());
-                        self.open_file(&p);
-                    }
-                });
-                let mut online = self.tiles.online();
-                if ui.checkbox(&mut online, "Download missing map tiles").on_hover_text("Off: only tiles already in the cache show.").changed() {
-                    self.tiles.set_online(online);
-                }
-                let (dl, disk, failed) = self.tiles.counts();
-                ui.small(format!("map tiles: {dl} downloaded, {disk} from cache, {failed} failed, {} waiting", self.tiles.pending()));
-                if let Some(e) = &self.tiles.last_error {
-                    ui.small(RichText::new(e).color(Color32::from_rgb(255, 170, 90)));
-                }
-            });
-        });
+            self.messages(ui);
+        }
     }
 
     /// The converter's settings.
@@ -1176,15 +1279,17 @@ impl App {
             window("Copy your earlier places in?").show(ctx, |ui| {
                 ui.label(format!("{} site files made with the earlier version of this tool are in", self.import_offer.len()));
                 ui.label(RichText::new(places::old_dir().display().to_string()).monospace());
-                ui.label("Copy them into My places? The originals stay where they are.");
-                egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
-                    for f in &self.import_offer {
-                        ui.label(RichText::new(file_name(f)).size(12.0).monospace());
+                ui.label("Tick the ones to copy into My places. The originals stay where they are.");
+                note(ui, "Real places are ticked; test and made-up files (fixture, synthetic, test-set names) are not.");
+                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    for (f, ticked) in &mut self.import_offer {
+                        ui.checkbox(ticked, RichText::new(file_name(f)).size(12.0).monospace());
                     }
                 });
+                let n = self.import_offer.iter().filter(|(_, t)| *t).count();
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Copy them in").strong()).clicked() {
+                    if ui.add_enabled(n > 0, egui::Button::new(RichText::new(format!("Copy the {n} ticked")).strong())).clicked() {
                         answer = 1;
                     }
                     if ui.button("Not now").clicked() {
@@ -1498,6 +1603,9 @@ impl eframe::App for App {
                 ui.label(RichText::new("On screen:").strong());
                 ui.label(RichText::new(status).color(color).strong());
             });
+            if let Some(note) = self.settings_status() {
+                ui.label(RichText::new(note).color(Color32::from_rgb(255, 196, 80)));
+            }
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.tab, Tab::Map, RichText::new("Map").strong());
                 ui.add_enabled_ui(self.loaded.is_some(), |ui| {

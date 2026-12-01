@@ -23,7 +23,15 @@
 //!    water is a channel or a river mouth and stays), does not touch the
 //!    map edge, is not what the DEM mask calls a river, and whose banks are
 //!    mostly built-up. It is filled to the neighbouring shore line.
-//! 4. Only with [`CoastMode::RemoveReclaimed`]: **large reclaimed land**:
+//! 4. **Quay walls along the shore** (default mode): a shore that runs
+//!    ruler-straight for 300 m or more beside built-up land is a quay wall
+//!    or a sea wall, not a natural shore. It is *softened*
+//!    ([`soften_quays`]): built-up or bare ground behind it is taken out
+//!    to a depth that varies smoothly along the shore between 0 and
+//!    [`SOFTEN_MAX_M`], so the line bends like a shore. Land is only ever
+//!    removed, never further than that from the wall; vegetated ground is
+//!    not touched.
+//! 5. Only with [`CoastMode::RemoveReclaimed`]: **large reclaimed land**:
 //!    low (within 3.5 m of the sea), built-up or bare ground behind a
 //!    ruler-straight shore of 300 m or more, out to 600 m from that shore.
 //!    This is a guess at where the natural shore was; off by default.
@@ -32,10 +40,12 @@
 //! sea floor of its place (the shelf slope from the new shore) and filled
 //! water a ground blended from the land around it, so no scar is left.
 //!
-//! [`longest_straight_run`] measures how ruler-straight a shore is: a
-//! natural coast rarely runs straight for more than a few hundred metres.
+//! [`longest_straight_run_built`] measures how ruler-straight the shore
+//! beside built-up land is (a quay wall gives a kilometre or more);
+//! [`longest_straight_run`] does the same for every shore, and so also
+//! counts long natural beaches.
 
-use crate::util::{components, distance_to, median};
+use crate::util::{components, distance_to, median, value_noise};
 use wi_site::{land_cover, GridSpec, Site, WaterKind};
 
 /// What to do with man-made shore works.
@@ -72,6 +82,12 @@ impl CoastMode {
 /// lake): shore works are looked for along it, cells.
 const OPEN_WATER_CELLS: usize = 10_000;
 
+/// A softened quay wall is cut back by at most this, metres.
+pub const SOFTEN_MAX_M: f32 = 60.0;
+/// A shore beside built-up land that runs straight for this long is a
+/// quay wall, metres.
+pub const QUAY_RUN_M: f32 = 300.0;
+
 /// What [`naturalize`] did.
 #[derive(Clone, Debug, Default)]
 pub struct CoastReport {
@@ -89,6 +105,10 @@ pub struct CoastReport {
     /// Straight shore of 300 m or more beside built-up land that was left
     /// in place (quay walls), metres.
     pub straight_quay_m: f64,
+    /// Straight quay wall softened to a bending shore line, metres, and
+    /// the land taken out for it, m².
+    pub softened_m: f64,
+    pub softened_m2: f64,
     /// Cells that were land and are water now.
     pub removed: Vec<bool>,
     /// Cells that were water and are land now.
@@ -97,17 +117,23 @@ pub struct CoastReport {
 
 impl CoastReport {
     pub fn changed(&self) -> bool {
-        self.works + self.strips + self.basins > 0 || self.reclaimed_m2 > 0.0
+        self.works + self.strips + self.basins > 0 || self.reclaimed_m2 > 0.0 || self.softened_m2 > 0.0
     }
 
     /// One line for the site's notes.
     pub fn note(&self, mode: CoastMode) -> String {
         let ha = |m2: f64| m2 / 1.0e4;
-        let quay = if self.straight_quay_m >= 300.0 {
-            format!("; {:.1} km of straight shore beside built-up land (quay walls) left in place", self.straight_quay_m / 1000.0)
-        } else {
-            String::new()
-        };
+        let mut quay = String::new();
+        if self.softened_m > 0.0 {
+            quay.push_str(&format!(
+                "; {:.1} km of straight quay wall softened to a bending shore line ({:.1} ha of built-up ground within {SOFTEN_MAX_M:.0} m of the wall removed)",
+                self.softened_m / 1000.0,
+                ha(self.softened_m2)
+            ));
+        }
+        if self.straight_quay_m >= 300.0 {
+            quay.push_str(&format!("; {:.1} km of straight shore beside built-up land (quay walls) left in place", self.straight_quay_m / 1000.0));
+        }
         match mode {
             CoastMode::Keep => format!("coast: man-made shore works kept (setting){quay}"),
             _ if !self.changed() => format!("coast: no man-made shore works found{quay}"),
@@ -389,12 +415,7 @@ pub fn naturalize(spec: GridSpec, water: &mut [bool], cover: &[u8], wbm: Option<
     }
     // Straight shore beside built-up land: quay walls.
     let open = open_water(spec, water);
-    let quay: Vec<usize> = (0..n).filter(|&k| !water[k] && matches!(cover[k], land_cover::BUILT_UP | land_cover::BARE) && neighbours4(k, nx, ny).any(|m| open[m])).collect();
-    let land: Vec<bool> = water.iter().map(|w| !w).collect();
-    let built_near = share_map(spec, &built, &land, 10);
-    let quay: Vec<usize> = quay.into_iter().filter(|&k| built_near[k] >= 0.4).collect();
-    let runs = straight_runs(spec, &quay, 2.0);
-    let straight: Vec<usize> = quay.iter().zip(&runs).filter(|(_, &r)| r >= 300.0).map(|(&k, _)| k).collect();
+    let straight = straight_quay_cells(spec, water, cover);
     if mode == CoastMode::RemoveReclaimed && !straight.is_empty() {
         // 4. Low built-up ground behind those straight shores.
         let sea: Vec<f32> = (0..n).filter(|&k| open[k]).map(|k| height[k]).collect();
@@ -429,6 +450,135 @@ pub fn naturalize(spec: GridSpec, water: &mut [bool], cover: &[u8], wbm: Option<
         rep.straight_quay_m = straight.len() as f64 * spec.spacing_m;
     }
     rep
+}
+
+/// The shore cells (land beside open water, built-up or bare, with built-up
+/// land around: at least 40 % of the land within 100 m) that lie on a
+/// straight run of [`QUAY_RUN_M`] or more: quay walls and sea walls.
+pub fn straight_quay_cells(spec: GridSpec, water: &[bool], cover: &[u8]) -> Vec<usize> {
+    let quay = built_shore_cells(spec, water, cover);
+    let runs = straight_runs(spec, &quay, 1.0);
+    quay.iter().zip(&runs).filter(|(_, &r)| r >= QUAY_RUN_M).map(|(&k, _)| k).collect()
+}
+
+/// Shore cells beside built-up land (see [`straight_quay_cells`]). Cells
+/// on the edge of the map are left out (the edge is straight by itself).
+fn built_shore_cells(spec: GridSpec, water: &[bool], cover: &[u8]) -> Vec<usize> {
+    let (nx, ny) = (spec.nx as usize, spec.ny as usize);
+    let open = open_water(spec, water);
+    let built: Vec<bool> = cover.iter().map(|&c| c == land_cover::BUILT_UP).collect();
+    let land: Vec<bool> = water.iter().map(|w| !w).collect();
+    let built_near = share_map(spec, &built, &land, 10);
+    (0..water.len())
+        .filter(|&k| {
+            let (i, j) = (k % nx, k / nx);
+            !water[k]
+                && i > 0
+                && j > 0
+                && i + 1 < nx
+                && j + 1 < ny
+                && matches!(cover[k], land_cover::BUILT_UP | land_cover::BARE)
+                && built_near[k] >= 0.4
+                && neighbours4(k, nx, ny).any(|m| open[m])
+        })
+        .collect()
+}
+
+/// Step 4, run by [`crate::water`] on the water mask **after** its outline
+/// was smoothed (smoothing the 30 m stair steps is what makes a quay wall
+/// ruler-straight on the 10 m grid): find the quay walls, soften them, and
+/// write into `rep` what was done and what straight quay is left. Only in
+/// the default mode. Returns the cells turned to water.
+pub fn soften_straight_quays(spec: GridSpec, water: &mut [bool], cover: &[u8], mode: CoastMode, rep: &mut CoastReport) -> Vec<usize> {
+    if mode != CoastMode::RemoveHarbourWorks {
+        return Vec::new();
+    }
+    // Ground that filled a dock basin is built ground too: the line the
+    // fill drew across the basin mouth is as straight as a quay.
+    let mut cover: Vec<u8> = cover.iter().zip(&rep.filled).map(|(&c, &f)| if f { land_cover::BUILT_UP } else { c }).collect();
+    // Land the land cover calls water (the two data sets disagree along
+    // every shore, and the smoothing moved it) is what the land beside it
+    // is, as [`crate::cover`] will make it.
+    let (nx, ny) = (spec.nx as usize, spec.ny as usize);
+    for _ in 0..6 {
+        let snap = cover.clone();
+        for k in 0..cover.len() {
+            if !water[k] && snap[k] == land_cover::WATER {
+                if let Some(c) = neighbours4(k, nx, ny).filter(|&m| !water[m]).map(|m| snap[m]).find(|&c| c != land_cover::WATER) {
+                    cover[k] = c;
+                }
+            }
+        }
+    }
+    let cover = &cover[..];
+    let straight = straight_quay_cells(spec, water, cover);
+    if straight.is_empty() {
+        rep.straight_quay_m = 0.0;
+        return Vec::new();
+    }
+    let was = rep.removed.clone();
+    let cells = soften_quays(spec, water, cover, &straight, &mut rep.removed);
+    rep.softened_m = straight.len() as f64 * spec.spacing_m;
+    rep.softened_m2 = cells as f64 * spec.spacing_m * spec.spacing_m;
+    let mut out = Vec::with_capacity(cells);
+    for (k, &before) in was.iter().enumerate() {
+        if rep.removed[k] && !before {
+            rep.filled[k] = false;
+            out.push(k);
+        }
+    }
+    rep.straight_quay_m = straight_quay_cells(spec, water, cover).len() as f64 * spec.spacing_m;
+    out
+}
+
+/// Soften quay walls: behind the `straight` shore cells
+/// ([`straight_quay_cells`]) built-up and bare ground is turned to water
+/// to a depth that varies smoothly along the shore (two slow waves and
+/// made-up noise), between 0 and [`SOFTEN_MAX_M`], measured from the
+/// wall. Vegetated ground and everything further inland stay. Returns the
+/// number of cells removed (also marked in `removed`).
+pub fn soften_quays(spec: GridSpec, water: &mut [bool], cover: &[u8], straight: &[usize], removed: &mut [bool]) -> usize {
+    let n = water.len();
+    let (nx, ny) = (spec.nx as usize, spec.ny as usize);
+    let mut wall = vec![false; n];
+    for &k in straight {
+        wall[k] = true;
+    }
+    let from_wall = distance_to(spec, &wall);
+    let limit = SOFTEN_MAX_M - spec.spacing_m as f32 / 2.0;
+    let mut count = 0;
+    let tau = std::f64::consts::TAU;
+    for k in 0..n {
+        if water[k] || from_wall[k] > limit || !matches!(cover[k], land_cover::BUILT_UP | land_cover::BARE) {
+            continue;
+        }
+        let (x, y) = spec.pos((k % nx) as u32, (k / nx) as u32);
+        // Two slow waves (so that no 300 m of wall is cut back evenly:
+        // that would be straight again) and noise (so that the bays are
+        // not all alike).
+        let v = 0.33 * (tau * x / 190.0).sin() + 0.33 * (tau * y / 230.0 + 1.3).sin() + 0.45 * value_noise(0x51ED_C0A5, x, y, 140.0);
+        let depth = SOFTEN_MAX_M * (0.35 + v as f32).clamp(0.0, 1.0);
+        if from_wall[k] + spec.spacing_m as f32 / 2.0 <= depth {
+            water[k] = true;
+            removed[k] = true;
+            count += 1;
+        }
+    }
+    // Crumbs the cut left standing in the water (under 0.3 ha).
+    let land: Vec<bool> = water.iter().map(|w| !w).collect();
+    let (_, comps) = components(spec, &land);
+    for comp in comps.iter().filter(|c| c.len() < 30) {
+        if comp.iter().any(|&k| from_wall[k] <= SOFTEN_MAX_M && neighbours4(k, nx, ny).any(|m| removed[m]))
+            && comp.iter().all(|&k| matches!(cover[k], land_cover::BUILT_UP | land_cover::BARE))
+        {
+            for &k in comp {
+                water[k] = true;
+                removed[k] = true;
+                count += 1;
+            }
+        }
+    }
+    count
 }
 
 /// Give filled water a ground: every `filled` cell becomes the average of
@@ -525,6 +675,26 @@ pub fn longest_straight_run(site: &Site) -> f32 {
     straight_runs(spec, &shore, 1.0).into_iter().fold(0.0, f32::max)
 }
 
+/// The longest ruler-straight stretch of a site's shore **beside built-up
+/// land** (quay walls, sea walls), metres. Natural beaches, however
+/// straight, do not count. (The site's land cover says what is built-up.)
+pub fn longest_straight_run_built(site: &Site) -> f32 {
+    let spec = site.height.spec;
+    let water: Vec<bool> = site.water.data.iter().map(|&w| w != WaterKind::Land as u8).collect();
+    let shore = built_shore_cells(spec, &water, &site.land_cover.data);
+    let runs = straight_runs(spec, &shore, 1.0);
+    let longest = runs.iter().copied().fold(0.0, f32::max);
+    if std::env::var_os("WI_DEBUG_COAST").is_some() {
+        // Where the longest runs are, and what the cells are.
+        let nx = spec.nx as usize;
+        for (&k, &r) in shore.iter().zip(&runs).filter(|(_, &r)| r >= QUAY_RUN_M && r >= longest - 1.0) {
+            let (x, y) = spec.pos((k % nx) as u32, (k / nx) as u32);
+            eprintln!("coast: straight built shore {r:.0} m at ({x:.0}, {y:.0}), cover {}, height {:.1}", site.land_cover.data[k], site.height.data[k]);
+        }
+    }
+    longest
+}
+
 /// Land and water that differ between two sites of the same area:
 /// (land in `a` that is water in `b`, water in `a` that is land in `b`), m².
 pub fn changed_area(a: &Site, b: &Site) -> (f64, f64) {
@@ -611,11 +781,48 @@ mod tests {
         // The natural half (x > 700) is untouched, cell for cell.
         for (k, (was, is)) in before.iter().zip(&w.water).enumerate() {
             let (x, _) = w.spec.pos((k % w.spec.nx as usize) as u32, (k / w.spec.nx as usize) as u32);
-            if x > 650.0 {
+            if x >= 700.0 {
                 assert_eq!(was, is);
             }
         }
         assert!(rep.note(CoastMode::RemoveHarbourWorks).contains("2 piers"));
+    }
+
+    #[test]
+    fn a_quay_wall_is_softened_a_straight_beach_is_not() {
+        // West half: built-up behind a ruler-straight shore (a quay wall).
+        // East half: grass behind the same straight shore (a beach).
+        let mut w = world(land_cover::BUILT_UP);
+        w.rect(0.0, 1500.0, 0.0, 1500.0, false, land_cover::GRASSLAND);
+        let before = w.water.clone();
+        assert!(straight_quay_cells(w.spec, &w.water, &w.cover).len() > 100);
+        let mut rep = w.run(CoastMode::RemoveHarbourWorks);
+        assert_eq!(before, w.water, "the first steps leave a plain shore alone");
+        let cut = soften_straight_quays(w.spec, &mut w.water, &w.cover, CoastMode::RemoveHarbourWorks, &mut rep);
+        assert_eq!(cut.len() as f64 * 100.0, rep.softened_m2);
+        let (nx, d) = (w.spec.nx as usize, w.spec.spacing_m);
+        let mut deepest = 0.0f64;
+        for (k, (was, is)) in before.iter().zip(&w.water).enumerate() {
+            let (x, y) = w.spec.pos((k % nx) as u32, (k / nx) as u32);
+            // Land is only ever removed.
+            assert!(*is || !*was, "water became land at ({x}, {y})");
+            if was != is {
+                assert!(x < 0.0, "the grass shore was touched at ({x}, {y})");
+                deepest = deepest.max(y + d / 2.0);
+            }
+        }
+        // Never more than 60 m into the land, and really a bend (30 m at least).
+        assert!(deepest <= SOFTEN_MAX_M as f64 + 0.01 && deepest >= 30.0, "{deepest}");
+        // No straight quay is left, and the report says what was done.
+        assert!(straight_quay_cells(w.spec, &w.water, &w.cover).is_empty());
+        assert!(rep.softened_m > 1000.0 && rep.softened_m2 > 0.0 && rep.straight_quay_m == 0.0, "{rep:?}");
+        assert!(rep.changed() && rep.note(CoastMode::RemoveHarbourWorks).contains("softened"));
+        // The other settings never soften.
+        let mut keep = world(land_cover::BUILT_UP);
+        let mut rep = keep.run(CoastMode::Keep);
+        assert!(soften_straight_quays(keep.spec, &mut keep.water, &keep.cover, CoastMode::Keep, &mut rep).is_empty() && rep.softened_m == 0.0);
+        // Not the whole 60 m strip: under three quarters of it.
+        assert!(rep.softened_m2 < 0.75 * 1500.0 * 60.0, "{}", rep.softened_m2);
     }
 
     #[test]
