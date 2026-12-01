@@ -538,6 +538,11 @@ impl World {
         if !b.plot.pending_lots.is_empty() || b.construction.is_some() || b.plot.tower.is_some() || b.plot.megablock.is_some() {
             return false;
         }
+        // [r25-tall] A firm on ground since zoned for another use does not
+        // rebuild bigger in its old use there.
+        if self.estate.rezoned.contains_key(&b.lot) {
+            return false;
+        }
         // [land-assembly] Open-ground trades spread over the land round
         // them without closing.
         if self.grows_over_land(bid) {

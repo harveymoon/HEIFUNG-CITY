@@ -459,6 +459,13 @@ impl World {
             if l.land_use != lu || ours.contains(&lid) || !self.site_clear(lid, SiteRule::ANY) {
                 continue;
             }
+            // [r25-tall] A plot under a building on ground since zoned for
+            // another use joins nothing of the old use (a firm growing, a
+            // family's house, an assembly, a mall): it is cleared for its
+            // new zone when that building is sold (`buy_out_and_rebuild`).
+            if self.estate.rezoned.contains_key(&lid) {
+                continue;
+            }
             // [r4-decks] A plot under a raised road joins no bigger building.
             if !mine.iter().any(|m| m.center.distance(l.center) < 120.0 && lots_touch(m, l)) || self.under_a_deck(lid) {
                 continue;

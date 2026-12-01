@@ -495,6 +495,20 @@ fn a_non_conforming_building_is_pressed_and_its_lot_cleared_for_the_new_zone() {
     assert!(!w.tower_plot_ok(other, LandUse::Residential));
 }
 
+#[test]
+fn no_other_buyer_takes_rezoned_ground_into_the_old_use() {
+    // A firm growing next door, a family's house, an assembly and a mall
+    // all find their plots through `plots_next_to`: a plot under a
+    // non-conforming building is not among them.
+    let (mut w, homes) = old_street(LandUse::Residential, false);
+    land(&mut w, 0.2);
+    let ours = w.buildings[homes[0]].lot;
+    let next = w.plots_next_to(&[ours], LandUse::Residential, u8::MAX, None);
+    let (_, neighbour) = *next.first().expect("a plot next door");
+    w.estate.rezoned.insert(neighbour, Rezoned { to: LandUse::Commercial, day: 20 });
+    assert!(w.plots_next_to(&[ours], LandUse::Residential, u8::MAX, None).iter().all(|(_, l)| *l != neighbour), "the rezoned plot is not offered");
+}
+
 // ── 8. saves ─────────────────────────────────────────────────────────────
 
 #[test]
