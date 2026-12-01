@@ -16,6 +16,7 @@ pub mod gebco;
 pub mod hydrorivers;
 pub mod jrc_gsw;
 pub mod koppen;
+pub mod osm;
 pub mod terraclimate;
 pub mod worldcover;
 
@@ -48,6 +49,7 @@ pub fn all() -> Vec<Box<dyn Source>> {
         Box::new(gebco::Gebco),
         Box::new(jrc_gsw::JrcSurfaceWater),
         Box::new(hydrorivers::HydroRivers),
+        Box::new(osm::OsmWaterways),
         Box::new(koppen::Koppen),
         Box::new(terraclimate::TerraClimate),
     ]
@@ -56,6 +58,9 @@ pub fn all() -> Vec<Box<dyn Source>> {
 /// The credits with the versions this fetcher really reads.
 pub fn credits() -> Vec<Credit> {
     let mut v = wi_site::credits::standard();
+    let mut osm = wi_site::credits::osm_waterways();
+    osm.version = osm::VERSION.into();
+    v.push(osm);
     for c in &mut v {
         match c.id.as_str() {
             "copernicus-glo30" | "copernicus-glo90" => c.version = copernicus::VERSION.into(),

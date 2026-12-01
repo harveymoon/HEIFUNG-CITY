@@ -17,13 +17,15 @@ defaults; each site records the version actually read.
 | `jrc-gsw` | JRC Global Surface Water (occurrence) | v1.5 (1984-2024), occurrence | Copernicus Programme: "free of charge, without restriction of use" | Surface water: Source: EC JRC/Google (Pekel, J.-F., Cottam, A., Gorelick, N., Belward, A.S. 2016: High-resolution mapping of global surface water and its long-term changes. Nature 540, 418-422). |
 | `koppen-beck2023` | Köppen-Geiger 1991-2020, 1 km (Beck et al. 2023) | V2 (2023) | CC BY 4.0 | Climate class: Beck, H.E. et al. (2023) High-resolution (1 km) Köppen-Geiger maps for 1901-2099 based on constrained CMIP6 projections. Scientific Data 10, 724. |
 | `terraclimate` | TerraClimate monthly data, 1991-2020 means | v1.1, 1991-2020 mean of monthly data | CC BY 4.0 | Climate normals: TerraClimate v1.1 (Abatzoglou, J.T. et al. 2018, Scientific Data 5, 170191; Abatzoglou et al. 2026, TerraClimate v1.1). |
+| `osm-waterways` | OpenStreetMap waterways (guide for the traced rivers; only on sites made with the guide) | live database, read through the Overpass API when the area was first fetched | Open Database License (ODbL) 1.0 | River courses guided by OpenStreetMap: © OpenStreetMap contributors (openstreetmap.org/copyright). |
 
 If sites are shipped ready-made, the game's licence must also carry the
 Copernicus liability sentence (see the plan).
 
 The app's map background, when it uses OpenStreetMap tiles, shows
 "© OpenStreetMap contributors" on the map and follows the OSM tile usage policy
-(low volume, cached tiles, a User-Agent that names the tool).
+(low volume, cached tiles, and the tool's one User-Agent `heifung-world-import/0.1`, which
+names the tool and its version and nothing else; README "Data, cache and privacy" says the same).
 
 ### The picker's map cannot ship in the game as it is
 
@@ -98,10 +100,42 @@ Access is always range requests on the area's tiles, never a global file.
 | **MERIT Hydro** (90 m flow directions, widths) | Hydrography on an error-removed DEM | Dual: "CC BY-NC 4.0" **or** "ODbL 1.0" (global-hydrodynamics.github.io/MERIT_Hydro, read 2026-12-01); download needs a registration form and a password | Yamazaki et al. 2019 | Password-protected download, 5° tiles | **Not used.** NC is out; ODbL would make the river data in every site file share-alike (the plan allows ODbL only as a separate optional overlay); and a password download cannot run inside a tool or the game. Listed for Harvey. |
 | **GRWL** (Global River Widths from Landsat) v01.01 | Measured centre lines and widths of rivers 30 m and wider | CC BY 4.0 (zenodo.org/records/1297434, read 2026-12-01) | Allen & Pavelsky 2018, Science | Zenodo zips: mask 394 MB, vectors 3.1 GB (over the 1 GB rule; no range access by area) | **Not used:** allowed, but the files cannot be read by area, and WorldCover + JRC already give the channel of every river that wide. A candidate if we mirror the data ourselves. |
 | **SWORD** (SWOT River Database) v17b | Reaches and nodes with widths for rivers 30 m and wider | CC BY 4.0 (zenodo.org/records/15299138, read 2026-12-01; a newer version exists) | Altenau et al. 2021 | Zenodo zips of about 2 GB each | **Not used:** same reasons as GRWL (it is built on GRWL and MERIT Hydro). |
-| **USGS NHDPlus HR / 3DHP** (United States only) | Surveyed stream lines at 1:24,000 or better, flow, names | US Government work; the data.gov record carries the public domain label, and the USGS user guide says "for the most part, in the public domain" (from search results 2026-12-01; **the usgs.gov pages themselves timed out, so this was not read on the source's own page**) | USGS | Per-basin geodatabases or map services | **Not used. For Harvey to decide:** it would give the best rivers for US sites, but only there, it needs a geodatabase reader, and the licence still has to be read on usgs.gov. NHD was retired in 2023; 3DHP replaces it. |
-| **OpenStreetMap** waterways | Hand-drawn rivers, streams, canals, with names | ODbL: "If you alter or build upon our data, you may distribute the result only under the same license" (openstreetmap.org/copyright, read 2026-12-01) | "© OpenStreetMap contributors" | Not through public Overpass in a shipped game | **Not used,** as the plan says: only ever an optional, separately credited overlay, never mixed into a site's own data, unless Harvey decides otherwise. |
+| **USGS NHDPlus HR / 3DHP** (United States only) | Surveyed stream lines at 1:24,000 or better, flow, names | Public domain, read on usgs.gov 2026-12-01: "USGS-authored or produced data and information are considered to be in the U.S. Public Domain" (usgs.gov/information-policies-and-instructions/copyrights-and-credits); for The National Map, which serves NHD, NHDPlus HR and 3DHP: "Map services and data downloaded from The National Map are free and in the public domain. There are no restrictions" (usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map). The 3DHP access page itself (usgs.gov/3d-hydrography-program/access-3dhp-data-products) names no licence. Exceptions on the first page: third-party pictures on the site, and the USGS logo is a trademark | Asked for, not required: "Map services and data available from U.S. Geological Survey, National Geospatial Program." | 3DHP web services (area queries); NHDPlus HR by basin (HU4/HU8) | **Clearly allowed (commercial use included); not used yet.** United States only; it would need a reader for the 3DHP feature service. NHD was retired in 2023; 3DHP replaces it. For a later lane if US sites need better small streams than OpenStreetMap gives. |
+| **OpenStreetMap** waterways | Hand-drawn rivers, streams, canals, drains | ODbL 1.0: "If you alter or build upon our data, you may distribute the result only under the same license" (openstreetmap.org/copyright, read 2026-12-01) | "© OpenStreetMap contributors" | One Overpass API request for the map's box plus 2 km (a few hundred kB), cached; only the box is sent | **Used as a guide since 2026-12-01 (Harvey's decision), default on, can be turned off per place.** See "OpenStreetMap as a guide" below. |
 
 What this adds up to: the courses come from the heights, the shape and width of everything
 wider than about 20 m from what satellites saw, and one new credit line (JRC) with no new
 terms. What is still missing is real ground under forest: the heights are a surface model, so
 small streams under trees are traced on the tree tops minus an estimate.
+
+## OpenStreetMap as a guide (lane wi-tools, 2026-12-01)
+
+The position, kept exactly:
+
+- Licence: Open Database License (ODbL) 1.0. Credit: "© OpenStreetMap contributors".
+- OpenStreetMap only **guides** the tool's own computed rivers: which valley, which channel
+  through flat ground and through towns, where a river is wide, and which mapped channels are
+  drains or canals and not rivers. The rivers in a site are always traced by the tool on the
+  heights and the water seen from space.
+- The raw lines and their geometry are **not stored in the site file**. They exist in memory
+  during a conversion and in the local download cache (`worlddata/osm-waterways/`), nowhere
+  else. Names and all tags except the waterway class, `intermittent` and `tunnel` are dropped
+  when the answer is read.
+- Every site records in its notes whether OpenStreetMap was used ("rivers: traced on the
+  heights with OpenStreetMap waterways as a guide ..." or "... not used (setting)" or "... not
+  available for this area") and, when it was, carries the credit row `osm-waterways` above.
+  A site made without it carries no OpenStreetMap credit.
+- A setting turns it off (app: "Rivers guided by OpenStreetMap"; `wi convert --no-osm`;
+  default on). Off, nothing is asked of OpenStreetMap and the result is still complete.
+- Nothing is added to disguise the source: no noise, no offsets.
+
+Access and its usage policy (read 2026-12-01 on dev.overpass-api.de/overpass-doc/en/preface/commons.html
+and wiki.openstreetmap.org/wiki/Overpass_API): the public Overpass instance asks for under about
+10 000 requests and 1 GB a day, an identifying User-Agent, no parallel requests, cached answers
+and a 30 s pause after an error such as 429. The tool sends one request per new area, one at a
+time, with its User-Agent `heifung-world-import/0.1`, caches the answer for good and waits 30 s
+before its single retry. The same pages say the public instance is not to be the backend of an
+app for the public and that "commercial use should use self-hosted or paid Overpass servers".
+**For Harvey to decide:** a developer making places by hand is far inside the limits, but if the
+import tool is ever given to players or run in bulk it must use an own or a paid Overpass server
+(set `WI_OVERPASS_URL`) or regional extracts (Geofabrik), not the public instance.

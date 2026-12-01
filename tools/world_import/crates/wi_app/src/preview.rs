@@ -40,6 +40,23 @@ impl Image {
         [self.rgba[k], self.rgba[k + 1], self.rgba[k + 2], self.rgba[k + 3]]
     }
 
+    /// Read an 8-bit PNG (as [`Self::save_png`] writes them, or RGB).
+    pub fn from_png(bytes: &[u8]) -> anyhow::Result<Image> {
+        let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+        dec.set_transformations(png::Transformations::normalize_to_color8());
+        let mut reader = dec.read_info()?;
+        let mut buf = vec![0u8; reader.output_buffer_size().ok_or_else(|| anyhow::anyhow!("png too large"))?];
+        let info = reader.next_frame(&mut buf)?;
+        let data = &buf[..info.buffer_size()];
+        let rgba: Vec<u8> = match info.color_type {
+            png::ColorType::Rgba => data.to_vec(),
+            png::ColorType::Rgb => data.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+            other => anyhow::bail!("png colour type {other:?} not handled"),
+        };
+        anyhow::ensure!(rgba.len() == info.width as usize * info.height as usize * 4, "png size mismatch");
+        Ok(Image { width: info.width, height: info.height, rgba })
+    }
+
     /// Write as an 8-bit RGBA PNG (creates the folder).
     pub fn save_png(&self, path: impl AsRef<Path>) -> anyhow::Result<()> {
         let path = path.as_ref();
