@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use nd_sim::Vec2 as SVec2;
 
 use super::input::Frame;
-use super::ToolState;
+use super::{BuildHere, ToolState};
 use crate::overlay::shapes::flat_at;
 use crate::selection::Selection;
 use crate::sim::Sim;
@@ -22,56 +22,11 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
     }
     tools.dam_note = None;
     let Frame { click, ground, .. } = *f;
-    // [free-placement] What a click here would do, for the panel and
-    // the outline: any lot, or unzoned ground with road access.
+    // [free-placement] What a click here would do, for the cursor box, the
+    // outline and the panel: any lot, or unzoned ground with road access.
     let what = tools.build_item();
     // [plot-hover] The remote API's pin stands in for the pointer.
-    tools.build_here = match (tools.cursor_pin.or(ground), what) {
-        (_, nd_sim::Placeable::Toll(_) | nd_sim::Placeable::Rail(_) | nd_sim::Placeable::Dock(_)) | (None, _) => None,
-        // [airport] Fitted to the ground under the pointer.
-        (Some(p), nd_sim::Placeable::Airport(size)) => Some(match airport_plan(&sim.world, size, p) {
-            Ok(a) => {
-                let heading = a.along.y.atan2(a.along.x).to_degrees().rem_euclid(180.0);
-                (true, format!("runways at {heading:.0}°, the ground levelled to {:.0} m; {:.0} to build ({:.0} of it earthworks), {:.0}/day", a.level, size.cost() + a.earthwork_cost, a.earthwork_cost, size.upkeep_per_day()), a.footprint())
-            }
-            Err(why) => (false, why, Vec::new()),
-        }),
-        (Some(p), _) => {
-            let w = &sim.world;
-            // Joining unzoned parcels into a site is the dear part:
-            // kept while the pointer stays on the same parcel.
-            let key = w.parcels.at(p).map(|i| (what, i, w.parcels.version, w.lots.len()));
-            let cached = match (&tools.build_site, key) {
-                (Some((a, b, c, d, site)), Some(k)) if (*a, *b, *c, *d) == k => Some(site.clone()),
-                _ => None,
-            };
-            let site = cached.unwrap_or_else(|| w.placement_site(what, p));
-            if let Some((a, b, c, d)) = key {
-                tools.build_site = Some((a, b, c, d, site.clone()));
-            }
-            // [plant-scale] With what it would be there: a plant's
-            // MW, cost and upkeep, the park it would join.
-            Some(match site {
-                Ok(site) => {
-                    // Worked out again only when the site, the
-                    // buildings or the treasury move.
-                    let vkey = {
-                        use std::hash::{Hash, Hasher};
-                        let mut h = std::collections::hash_map::DefaultHasher::new();
-                        (format!("{what:?}"), key.map(|k| (k.1, k.2, k.3)), site.lot, site.parcels.clone(), w.buildings.len(), w.economy.treasury.round() as i64, w.clock.tick / 60).hash(&mut h);
-                        h.finish()
-                    };
-                    let (ok, text) = match &tools.build_verdict {
-                        Some((k, ok, text)) if *k == vkey => (*ok, text.clone()),
-                        _ => crate::render::site_verdict(w, what, &site),
-                    };
-                    tools.build_verdict = Some((vkey, ok, text.clone()));
-                    (ok, text, site.outline)
-                }
-                Err(why) => (false, why, Vec::new()),
-            })
-        }
-    };
+    tools.build_here = tools.cursor_pin.or(ground).and_then(|p| cached_verdict(&sim.world, tools, what, p));
     // [airport] Shift-click: clear the streets across the site for it.
     if f.shift_click {
         if let (Some(p), nd_sim::Placeable::Airport(size)) = (ground, tools.build_item()) {
@@ -326,7 +281,7 @@ pub(super) fn draw_build_preview(gizmos: &mut Gizmos, tools: &ToolState, cursor:
     // lot would be made of (worked out once a frame in `tool_input`).
     // [plot-hover] Its outline and light wall are drawn by
     // `render::plot_hover`; here only the coverage rings.
-    let Some((_, _, outline)) = &tools.build_here else { return };
+    let Some(BuildHere { outline, .. }) = &tools.build_here else { return };
     if outline.len() < 3 {
         return;
     }
@@ -337,6 +292,166 @@ pub(super) fn draw_build_preview(gizmos: &mut Gizmos, tools: &ToolState, cursor:
         gizmos.circle(flat_at(lift(centre)), r, col);
         gizmos.circle(flat_at(lift(centre)), (r - nd_sim::services::COVERAGE_FADE).max(1.0), col.with_alpha(0.5));
     }
+}
+
+/// [r24-cursor] The one verdict for `what` at `p`, as a click there would
+/// see it: a dock or rail piece's own check, an airport fitted to the
+/// ground, else the lot or unzoned site (`World::placement_site`) checked
+/// by `site_problem`. None for a toll booth (its line across the road is
+/// its preview). Uncached apart from the airport's fit: the remote API's
+/// `tool {hover}` reply and the tests.
+pub(crate) fn verdict_at(w: &nd_sim::World, what: nd_sim::Placeable, p: SVec2) -> Option<BuildHere> {
+    use nd_sim::Placeable;
+    match what {
+        Placeable::Toll(_) => None,
+        Placeable::Dock(_) | Placeable::Rail(_) => piece_here(w, what, p),
+        Placeable::Airport(size) => Some(airport_here(size, airport_plan(w, size, p))),
+        _ => Some(match w.placement_site(what, p) {
+            Ok(site) => site_here(w, what, &site),
+            Err(why) => BuildHere::refused(what, why),
+        }),
+    }
+}
+
+/// `verdict_at` for the tool, once a frame: the site is kept while the
+/// pointer stays on its parcel (joining unzoned parcels is the dear part)
+/// and its verdict while nothing it depends on changes.
+fn cached_verdict(w: &nd_sim::World, tools: &mut ToolState, what: nd_sim::Placeable, p: SVec2) -> Option<BuildHere> {
+    use nd_sim::Placeable;
+    if matches!(what, Placeable::Toll(_) | Placeable::Dock(_) | Placeable::Rail(_) | Placeable::Airport(_)) {
+        return verdict_at(w, what, p);
+    }
+    let key = w.parcels.at(p).map(|i| (what, i, w.parcels.version, w.lots.len()));
+    let cached = match (&tools.build_site, key) {
+        (Some((a, b, c, d, site)), Some(k)) if (*a, *b, *c, *d) == k => Some(site.clone()),
+        _ => None,
+    };
+    let site = cached.unwrap_or_else(|| w.placement_site(what, p));
+    if let Some((a, b, c, d)) = key {
+        tools.build_site = Some((a, b, c, d, site.clone()));
+    }
+    Some(match site {
+        Ok(site) => {
+            // Worked out again only when the site, the buildings or the
+            // treasury move.
+            let vkey = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                (format!("{what:?}"), key.map(|k| (k.1, k.2, k.3)), site.lot, site.parcels.clone(), w.buildings.len(), w.economy.treasury.round() as i64, w.clock.tick / 60).hash(&mut h);
+                h.finish()
+            };
+            let here = match &tools.build_verdict {
+                Some((k, v)) if *k == vkey => v.clone(),
+                _ => site_here(w, what, &site),
+            };
+            tools.build_verdict = Some((vkey, here.clone()));
+            here
+        }
+        Err(why) => BuildHere::refused(what, why),
+    })
+}
+
+/// [plant-scale] What a click on `site` would do: why not (`site_problem`,
+/// as the click), or what it would be: a plant's MW, cost and upkeep for
+/// this site and the Sunfield or Wind Park it would join
+/// (`World::plant_preview_site`: the figures the click charges); anything
+/// else its cost, upkeep and the site's area. The ground note follows.
+pub(crate) fn site_here(w: &nd_sim::World, what: nd_sim::Placeable, site: &nd_sim::PlacementSite) -> BuildHere {
+    use crate::ui::cursor_info::Line;
+    use crate::ui::fmt::capitalise;
+    if let Some(why) = w.site_problem(what, site) {
+        return BuildHere { outline: site.outline.clone(), ..BuildHere::refused(what, why) };
+    }
+    let area = nd_sim::zoning::polygon_area(&site.outline).abs();
+    let unzoned = if site.lot.is_none() { " (unzoned)" } else { "" };
+    let mut lines = Vec::new();
+    let title = match (what, what_plant(w, what, site)) {
+        (nd_sim::Placeable::Plant(k), Some(p)) => {
+            let site_f = if p.site > 0.0 && (p.site - 1.0).abs() > 0.01 { format!("  ·  site {:.0}%", p.site * 100.0) } else { String::new() };
+            lines.push(Line::plain(format!("{} MW nameplate{site_f}  ·  costs {}  ·  {}/day", mw(p.capacity_mw), thousands(p.cost), thousands(p.upkeep_per_day))));
+            lines.push(Line::weak(format!("about {} MW right now (weather, hour and site)", mw(p.now_mw))));
+            if let Some(a) = k.reference_area() {
+                let (_, top) = k.size_range();
+                let capped = if p.scale >= top - 1e-3 && k.sized_when_built() { "  ·  its largest: the rest is yard" } else { "" };
+                lines.push(Line::weak(format!("{:.2}× a standard {:.0} m² {}{capped}", p.scale, a, k.label())));
+            }
+            if let Some(j) = &p.join {
+                let name = j.joins.clone().unwrap_or_default();
+                lines.push(Line::good(format!("joins {name}: {} lots, {:.0} m², {} MW together (+{} MW)", j.members.len() + 1, j.area, mw(j.capacity_mw), mw(j.capacity_mw - j.before_mw))));
+                if p.small_lot_joins {
+                    lines.push(Line::good(format!("too small alone ({:.0} m² needed): allowed as part of {name}", k.min_area())));
+                }
+            }
+            format!("{} on {:.0} m²{unzoned}", capitalise(k.label()), p.area)
+        }
+        _ => {
+            lines.push(Line::plain(format!("costs {}  ·  {}/day  ·  site {area:.0} m²{unzoned}", thousands(what.cost()), thousands(what.upkeep()))));
+            format!("{} here", capitalise(&what.label()))
+        }
+    };
+    let note = site.note();
+    if !note.is_empty() {
+        lines.push(Line::weak(note));
+    }
+    BuildHere { ok: true, title, lines, outline: site.outline.clone() }
+}
+
+fn what_plant(w: &nd_sim::World, what: nd_sim::Placeable, site: &nd_sim::PlacementSite) -> Option<nd_sim::PlantPreview> {
+    match what {
+        nd_sim::Placeable::Plant(k) => w.plant_preview_site(k, site),
+        _ => None,
+    }
+}
+
+/// [airport] The airport fitted to the ground at the pointer: its cost
+/// with the earthworks, its upkeep and its real footprint; or why not.
+fn airport_here(size: nd_sim::airport::AirportSize, plan: Result<nd_sim::airport::Airport, String>) -> BuildHere {
+    use crate::ui::cursor_info::Line;
+    use crate::ui::fmt::capitalise;
+    let what = nd_sim::Placeable::Airport(size);
+    match plan {
+        Ok(a) => {
+            let heading = a.along.y.atan2(a.along.x).to_degrees().rem_euclid(180.0);
+            let fp = a.footprint();
+            let area = nd_sim::zoning::polygon_area(&fp).abs();
+            BuildHere {
+                ok: true,
+                title: format!("{} here", capitalise(&what.label())),
+                lines: vec![
+                    Line::plain(format!("costs {} ({} of it earthworks)  ·  {}/day  ·  site {} m²", thousands(size.cost() + a.earthwork_cost), thousands(a.earthwork_cost), thousands(size.upkeep_per_day()), thousands(area))),
+                    Line::weak(format!("runways at {heading:.0}°, the ground levelled to {:.0} m", a.level)),
+                ],
+                outline: fp,
+            }
+        }
+        Err(why) => BuildHere::refused(what, why),
+    }
+}
+
+/// [dock-access] Docks and rail pieces: no lot and no road needed; the
+/// verdict says what it would lay to be joined up later.
+fn piece_here(w: &nd_sim::World, what: nd_sim::Placeable, p: SVec2) -> Option<BuildHere> {
+    use crate::ui::cursor_info::Line;
+    use crate::ui::fmt::capitalise;
+    Some(match w.piece_verdict(what, p)? {
+        Ok(note) => BuildHere {
+            ok: true,
+            title: format!("{} here", capitalise(&what.label())),
+            lines: vec![Line::plain(format!("costs {}  ·  {}/day", thousands(what.cost()), thousands(what.upkeep()))), Line::weak(note)],
+            outline: Vec::new(),
+        },
+        Err(why) => BuildHere::refused(what, why),
+    })
+}
+
+/// Megawatts to a tenth below ten, whole above.
+fn mw(x: f32) -> String {
+    if x.abs() < 10.0 { format!("{x:.1}") } else { format!("{x:.0}") }
+}
+
+/// A whole number with thousands separators: 21,600.
+fn thousands(x: f32) -> String {
+    crate::ui::fmt::thousands(x as f64)
 }
 
 /// [airport] `World::plan_airport` for the pointer, worked out again only

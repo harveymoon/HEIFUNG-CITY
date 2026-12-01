@@ -318,6 +318,12 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             Some(s) => json!({ "at": v2(p), "ok": s.verdict.is_ok(), "note": s.verdict.as_ref().ok(), "reason": s.verdict.as_ref().err(), "outline": points(&s.outline) }),
             None => Value::Null,
         };
+        // [r24-cursor] The Buildings tool's verdict as its cursor box shows it.
+        if t.tool == Tool::Buildings {
+            if let Some(b) = crate::tools::buildings::verdict_at(&ctx.sim.world, t.build_item(), p) {
+                v["build_here"] = b.info().json();
+            }
+        }
     }
     Ok(v)
 }

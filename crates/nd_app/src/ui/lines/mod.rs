@@ -866,24 +866,20 @@ pub fn edit_cursor(ctx: &egui::Context, sim: &crate::sim::Sim, tools: &crate::to
     if over_ui {
         return;
     }
-    let Some(pointer) = ctx.pointer_latest_pos() else { return };
     let Some(ground) = tools.hover_ground else { return };
     let hit = if tools.stop_drag.is_some() { Hit::Own(0) } else { hit_at(&sim.world, e.route, ground) };
     let (icon, badge) = match hit {
         Hit::Own(_) => (egui::CursorIcon::Grab, None),
         Hit::Other(r, _) if r == e.route => (egui::CursorIcon::Grab, None),
-        Hit::Other(..) => (egui::CursorIcon::Copy, Some(("+ share stop", GOOD))),
-        Hit::Street(_) => (egui::CursorIcon::Copy, Some(("+", GOOD))),
+        Hit::Other(..) => (egui::CursorIcon::Copy, Some(("+ share stop", "click to share this line's stop"))),
+        Hit::Street(_) => (egui::CursorIcon::Copy, Some(("+ stop", "click to add a stop here"))),
         Hit::Nothing => (egui::CursorIcon::NotAllowed, None),
     };
     ctx.set_cursor_icon(if tools.stop_drag.is_some() { egui::CursorIcon::Grabbing } else { icon });
-    if let Some((text, col)) = badge {
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("line_edit_cursor")));
-        let at = pointer + egui::vec2(14.0, 10.0);
-        let galley = painter.layout_no_wrap(text.to_string(), crate::ui::theme::display(13.0), Color32::BLACK);
-        let r = egui::Rect::from_min_size(at, galley.size() + egui::vec2(10.0, 4.0));
-        painter.rect_filled(r, 8.0, col);
-        painter.galley(at + egui::vec2(5.0, 2.0), galley, Color32::BLACK);
+    // [r24-cursor] An editor tip in the one cursor box.
+    if let Some((title, line)) = badge {
+        use crate::ui::cursor_info::{submit, CursorInfo, Line, Priority};
+        submit(ctx, CursorInfo::new("line_edit", Priority::Editor, title, vec![Line::good(line)]));
     }
 }
 

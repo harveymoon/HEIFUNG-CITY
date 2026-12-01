@@ -74,9 +74,10 @@ mod heat;
 /// Planned roads as holograms of the real thing; the depth view.
 mod holo;
 pub use holo::gap_spot;
+pub use holo::gap_labels as holo_gap_labels;
 /// [plot-hover] The plot under the pointer while placing: outline, light wall, verdict.
 mod plot_hover;
-pub use plot_hover::{hover_site, site_verdict};
+pub use plot_hover::{hover_site, plot_hover_label};
 mod junction_view;
 mod layers;
 /// [pt-ux] Parking, Trails and Land density layers.

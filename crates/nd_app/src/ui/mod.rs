@@ -50,6 +50,7 @@ mod estate;
 pub(crate) mod help;
 /// [identity] The Game history window: autosaves, bookmarks, revert.
 pub mod history;
+pub mod cursor_info;
 mod hover;
 mod inspector;
 /// [ledger] Accounts in the inspectors, Economy, Money flow.
@@ -211,6 +212,9 @@ impl Plugin for UiPlugin {
             // [fonts] Before the pass begins, so the first pass already has them.
             .add_systems(PreUpdate, install_fonts.after(EguiPreUpdateSet::InitContexts).before(EguiPreUpdateSet::BeginPass))
             .add_systems(PreUpdate, read_input_flags.after(EguiPreUpdateSet::BeginPass))
+            // [r24-cursor] The remote pin's place on screen, then the one cursor box after every submitter.
+            .add_systems(PreUpdate, cursor_info::place_pin.after(EguiPreUpdateSet::BeginPass))
+            .add_systems(EguiPrimaryContextPass, cursor_info::draw.after(side_panel).after(junction::on_map).after(power_alert::outage_icons).after(crate::render::plot_hover_label).after(crate::render::holo_gap_labels))
             .add_systems(PreUpdate, game_menu::esc_key.after(read_input_flags))
             .add_systems(Last, game_menu::close_requests)
             .add_systems(Update, saves::autosave.in_set(SimSet::Sync))
@@ -415,17 +419,16 @@ pub(crate) fn side_panel(
     if data_rect.is_none() {
         follow::banner(ctx, &sim, &mut follow, &mut fly, &mut mode, &mut selection, content);
     }
+    // [r24-cursor] The Inspect read-outs, to the one cursor box
+    // (`cursor_info`; the Buildings tool's verdict is `plot_hover_label`'s).
     if tools.tool == Tool::Inspect && *mode == CameraMode::Orbit && data_rect.is_none() {
+        let ground = tools.cursor_pin.or(cursor.ground);
         // [pt-ux] Underground, only what that view draws.
         if tools.depth == crate::tools::Depth::Underground {
-            hover::under_card(ctx, &sim, &cursor);
+            hover::under_card(ctx, &sim, ground);
         } else {
-            hover::card(ctx, &sim, &cursor);
+            hover::card(ctx, &sim, ground);
         }
-    }
-    // [plant-groups] What the picked building would be on the lot under the pointer.
-    if tools.tool == Tool::Buildings && *mode == CameraMode::Orbit && !ctx.is_pointer_over_egui() && data_rect.is_none() {
-        hover::build_card(ctx, &sim, &cursor, &tools);
     }
 
     // egui keeps keyboard focus on the last clicked widget and re-clicks it

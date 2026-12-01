@@ -136,8 +136,10 @@ pub fn road_budget(ui: &mut egui::Ui, p: &mut UiCtx) {
 }
 
 /// The street piece under the pointer: name, condition and what it does
-/// to traffic, and where it stands in the crews' queue.
-pub fn road_card(ctx: &egui::Context, w: &nd_sim::World, ground: nd_sim::Vec2, pointer: egui::Pos2) {
+/// to traffic, and where it stands in the crews' queue. [r24-cursor] An
+/// Inspect read-out in the one cursor box (`cursor_info`).
+pub fn road_card(ctx: &egui::Context, w: &nd_sim::World, ground: nd_sim::Vec2) {
+    use super::cursor_info::{submit, CursorInfo, Line, Priority, Tone};
     let Some((sid, _, q)) = w.roads.nearest_on_network(ground) else { return };
     let Some(seg) = w.roads.try_segment(sid) else { return };
     let half = (seg.lanes_fwd + seg.lanes_bwd).max(1) as f32 * nd_sim::roads::LANE_WIDTH * 0.5 + 1.0;
@@ -151,22 +153,17 @@ pub fn road_card(ctx: &egui::Context, w: &nd_sim::World, ground: nd_sim::Vec2, p
     let queue = w.repair_queue();
     let place = queue.iter().position(|j| j.segment == sid);
     let col = if wear >= road_wear::CRUMBLING { WARN } else if wear >= road_wear::WORN { egui::Color32::from_rgb(240, 190, 90) } else { egui::Color32::from_rgb(140, 220, 150) };
-    egui::Area::new(egui::Id::new("road_hover_card")).order(egui::Order::Tooltip).interactable(false).fixed_pos(pointer + egui::vec2(18.0, 18.0)).show(ctx, |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.set_max_width(280.0);
-            super::neon(ui, &name);
-            ui.label(egui::RichText::new(format!("surface {:.0}% · {}{}", (1.0 - wear) * 100.0, road_wear::label(wear), if seg.bridge { " · bridge" } else { "" })).small().color(col));
-            if rough > 0.0 {
-                ui.label(egui::RichText::new(format!("cars {:.0}% slower · crashes x{:.1}", (1.0 - road_wear::slow_factor(rough)) * 100.0, road_wear::crash_factor(rough))).small());
-            }
-            let queued = match place {
-                Some(k) => format!("crews' queue: {} of {}", k + 1, queue.len()),
-                None if wear >= road_wear::REPAIR_AT => "waiting for the crews".to_string(),
-                None => "not due for repair".to_string(),
-            };
-            ui.label(egui::RichText::new(format!("{queued} · land value {lv:.2}")).small().weak());
-        });
-    });
+    let mut lines = vec![Line::new(format!("surface {:.0}% · {}{}", (1.0 - wear) * 100.0, road_wear::label(wear), if seg.bridge { " · bridge" } else { "" }), Tone::Rgb(col.r(), col.g(), col.b()))];
+    if rough > 0.0 {
+        lines.push(Line::plain(format!("cars {:.0}% slower · crashes x{:.1}", (1.0 - road_wear::slow_factor(rough)) * 100.0, road_wear::crash_factor(rough))));
+    }
+    let queued = match place {
+        Some(k) => format!("crews' queue: {} of {}", k + 1, queue.len()),
+        None if wear >= road_wear::REPAIR_AT => "waiting for the crews".to_string(),
+        None => "not due for repair".to_string(),
+    };
+    lines.push(Line::weak(format!("{queued} · land value {lv:.2}")));
+    submit(ctx, CursorInfo::new("inspect_road", Priority::Inspect, name, lines));
 }
 
 /// [r19-notify] The car a street-event notification's "Zoom to" follows:
