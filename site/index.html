@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HEIFUNG://CITY</title>
-<meta name="description" content="HEIFUNG://CITY is an open-source, fully procedural near-future city builder in Rust and Bevy: lane-level traffic, metro and ferries, a living economy and citizens who remember their day.">
+<meta name="description" content="HEIFUNG://CITY is a fully procedural near-future city builder in Rust and Bevy, free to play, share and change: lane-level traffic, metro, ferries and cable cars, a living economy, twelve district stories and citizens who live a whole life.">
 <meta name="theme-color" content="#080a14">
 <meta property="og:title" content="HEIFUNG://CITY">
-<meta property="og:description" content="An open-source procedural city builder where every street, tower and citizen is generated.">
-<meta property="og:image" content="img/hero-night.jpg">
+<meta property="og:description" content="A procedural city builder where every street, tower and citizen is generated. Free to play, share and change.">
+<meta property="og:image" content="https://harveymoon.github.io/HEIFUNG-CITY/img/hero-night.jpg">
 <meta property="og:type" content="website">
 <link rel="icon" href="img/icon.png">
 <link rel="preload" href="fonts/ChakraPetch-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
@@ -22,28 +22,30 @@
   <ul>
     <li><a href="#streets">/streets</a></li>
     <li><a href="#transit">/transit</a></li>
+    <li><a href="#after-dark">/after-dark</a></li>
     <li><a href="#economy">/economy</a></li>
     <li><a href="#people">/people</a></li>
-    <li><a href="#looks">/districts</a></li>
+    <li><a href="#districts">/districts</a></li>
+    <li><a href="#land">/land</a></li>
     <li><a href="#cities">/cities</a></li>
+    <li><a href="#tools">/tools</a></li>
     <li><a href="#how">/how-it-works</a></li>
     <li><a href="#build">/build</a></li>
     <li><a href="#roadmap">/roadmap</a></li>
-    <li><a href="#refs">/references</a></li>
   </ul>
   <a class="gh" href="https://github.com/harveymoon/HEIFUNG-CITY">GitHub</a>
 </nav>
 
 <header class="hero" id="top">
-  <img class="bg" src="img/hero-night.jpg" alt="A city at night after 48 days of play: lit tenements and neon signs below a supertall tower still under construction." width="1600" height="900" fetchpriority="high">
+  <img class="bg" src="img/hero-night.jpg" alt="An island city at night from the air: towers with lit windows and neon outlines on their roofs, street lamps along the avenues, the sea and a dark island behind." width="1920" height="1080" fetchpriority="high">
   <div class="hero-inner">
     <!-- The logo is this one file (made by assets/brand/make_logo.py): swap site/img/logo.png to rebrand the page. -->
     <h1 class="logo-h"><img class="logo" src="img/logo.png" alt="HEIFUNG://CITY" width="780" height="273"></h1>
     <p class="pitch">A near-future city builder where every street, tower and citizen is generated, and every one of them is going somewhere.</p>
     <div class="actions">
       <a class="btn" href="https://github.com/harveymoon/HEIFUNG-CITY">Source on GitHub</a>
-      <a class="btn ghost" href="https://github.com/harveymoon/HEIFUNG-CITY/releases">Releases</a>
       <a class="btn ghost" href="#build">Build from source</a>
+      <a class="btn ghost" href="#after-dark">The city after dark</a>
     </div>
   </div>
 </header>
@@ -52,8 +54,8 @@
 
 <section id="intro">
   <div class="wrap">
-    <p class="lede">Draw the roads, zone the land and watch a city of thousands move in. Each citizen has a home, a job, a commute and a mood; each shop has stock, cash and suppliers; each car follows its lane through junctions you can tune by hand. Nothing in the game is a hand-made model: the terrain, the 220-odd building styles, the signs, the names and the people all come out of code, so no two cities look the same.</p>
-    <p class="muted">Free and open source under MIT or Apache-2.0. Windows, Rust, Bevy 0.19, egui.</p>
+    <p class="lede">Draw the roads, zone the land and watch a city of thousands move in. Each citizen has a home, a job, a commute and a mood; they are born, grow up, grow old and move on. Each shop has stock, cash and suppliers; each car follows its lane through junctions you can tune by hand. Nothing in the game is a hand-made model: the terrain, the 270-odd building styles, the signs, the names and the people all come out of code, so no two cities look the same.</p>
+    <p class="muted">Free to play, share and change; not for sale. Windows, Rust, Bevy 0.19, egui. Every picture of the game on this page is a screenshot.</p>
   </div>
 </section>
 
@@ -63,16 +65,17 @@
 
     <article class="feature">
       <figure class="shot">
-        <a href="img/traffic-junction.jpg"><img src="img/traffic-junction.jpg" alt="A signalised junction at dusk: lane arrows, zebra crossings, cars at the lights and cyclists on the shoulder." loading="lazy" width="1600" height="900"></a>
+        <a href="img/traffic-dusk.jpg"><img src="img/traffic-dusk.jpg" alt="Street level at dusk: a queue of cars with their tail lights on, a scooter, cyclists and people on the pavement." loading="lazy" width="1600" height="900"></a>
         <figcaption>Every car is simulated in its lane, from the kerb to the next junction.</figcaption>
       </figure>
       <div>
         <h3>Lane-level traffic</h3>
         <ul>
           <li>Cars follow, brake and change lanes in a smooth glide, zip-merge where lanes end and route across the whole lane graph.</li>
+          <li>Drivers take the fastest route, not the shortest, so highways fill and side streets stay quiet.</li>
           <li>Actuated signals with protected left arrows; lane arrows set from the turning counts or by you.</li>
-          <li>Highways with ramps that merge without lights, and a diamond interchange preset.</li>
-          <li>Toll booths priced per lane, road wear, road rage, street races and warehouse raves after dark.</li>
+          <li>Junctions without lights give the main road priority, with stop and give-way signs and markings drawn on the road.</li>
+          <li>Highways with ramps that merge without lights, a diamond interchange preset, toll booths priced per lane, road wear and road rage.</li>
         </ul>
       </div>
     </article>
@@ -84,28 +87,33 @@
       </figure>
       <div>
         <h3>A junction editor and roundabouts</h3>
-        <p>Open any junction to set its signal timing phase by phase, ban a left turn, give lanes their arrows, or turn a crosswalk into a push-button signal or a footbridge with stairs. Roundabouts come in one to three lanes and 24 to 240 m across, with give-way entries and a middle you can zone.</p>
+        <p>Open any junction to set its signal timing phase by phase, ban a left turn, give lanes their arrows, say which approach has priority, or turn a crosswalk into a push-button signal or a footbridge with stairs. Roundabouts come in one to three lanes and 24 to 240 m across, with give-way entries and a middle you can zone. A Widen button says what land it will take, and an alert tells you when a ring is over capacity.</p>
         <div class="minis">
-          <figure class="shot"><a href="img/roundabout.jpg"><img src="img/roundabout.jpg" alt="Concentric ring roads and roundabouts round a district centre, with raised ramps crossing them." loading="lazy" width="800" height="450"></a></figure>
-          <figure class="shot"><a href="img/footbridge.jpg"><img src="img/footbridge.jpg" alt="A footbridge with stairs over a junction, cyclists passing underneath." loading="lazy" width="800" height="450"></a></figure>
+          <figure class="shot"><a href="img/stop-sign.jpg"><img src="img/stop-sign.jpg" alt="A red stop sign on a street corner as a green lorry passes, a grocer, bike racks and a footbridge behind." loading="lazy" width="924" height="520"></a><figcaption>A stop sign on a side street.</figcaption></figure>
+          <figure class="shot"><a href="img/interchange.jpg"><img src="img/interchange.jpg" alt="A multi-level interchange on pillars crossing a canal, with slip roads curling down to the streets." loading="lazy" width="1200" height="675"></a><figcaption>An interchange on pillars over a canal.</figcaption></figure>
         </div>
       </div>
     </article>
 
     <article class="feature">
       <figure class="shot">
-        <a href="img/viaduct.jpg"><img src="img/viaduct.jpg" alt="Raised ring roads on pillars sweeping past towers, a plaza and the streets below." loading="lazy" width="1600" height="900"></a>
-        <figcaption>Roads climb onto viaducts over lots, or drop into cuttings and bored tunnels.</figcaption>
+        <a href="img/hill-road.jpg"><img src="img/hill-road.jpg" alt="A small steep island: a road winds up past stepped building pads and retaining walls to an observatory on the peak, palms on the slope, turquoise sea around." loading="lazy" width="1600" height="900"></a>
+        <figcaption>A road finds its way up to the peak; lots are cut into the slope as walled pads.</figcaption>
       </figure>
       <div>
         <h3>Up and down</h3>
-        <p>Raise or lower a road in 2 m steps from 20 m underground to 24 m up. High enough and it stands on pillars as a viaduct that can span over buildings; deep enough and it is a bored tunnel with portals and vent heads; in between it runs in a cutting with retaining walls. Underpasses appear where roads cross. Under a raised deck the city moves in: stalls, workshops and parking bays fill the undercroft, and low buildings fit beneath it. Footbridges climb by spiral or switchback stairs, and hillside lots step down the slope.</p>
+        <p>Raise or lower a road in 2 m steps from 20 m underground to 24 m up. High enough and it stands on pillars as a viaduct that can span over buildings; deep enough and it is a bored tunnel with portals and vent heads; in between it runs in a cutting with retaining walls. Under a raised deck the city moves in: stalls, workshops and parking bays fill the undercroft.</p>
+        <p>On real hills the Road tool can search for a route: steep legs are laid along the slope with hairpin bends, or it offers a tunnel. The hologram shows the road as it will be laid.</p>
+        <div class="minis">
+          <figure class="shot"><a href="img/viaduct-night.jpg"><img src="img/viaduct-night.jpg" alt="A junction at night under a raised highway: lit crossings, a palm on the traffic island, cyclists waiting." loading="lazy" width="1200" height="675"></a><figcaption>Under a raised highway at night.</figcaption></figure>
+          <figure class="shot"><a href="img/ring-night.jpg"><img src="img/ring-night.jpg" alt="A big ring junction at night with two concentric roads, footbridges and street lamps." loading="lazy" width="1200" height="675"></a><figcaption>A two-ring junction with footbridges.</figcaption></figure>
+        </div>
       </div>
     </article>
 
     <article class="feature">
       <figure class="shot">
-        <a href="img/street-night.jpg"><img src="img/street-night.jpg" alt="Street level at dusk: people walking and cycling under a footbridge, lit windows and signs behind." loading="lazy" width="1600" height="900"></a>
+        <a href="img/bikes-bridge.jpg"><img src="img/bikes-bridge.jpg" alt="A row of cyclists riding over a raised bridge, towers and the sea behind them." loading="lazy" width="1600" height="900"></a>
         <figcaption>Follow anyone with the chase camera, or walk the street yourself with <kbd>Tab</kbd>.</figcaption>
       </figure>
       <div>
@@ -113,9 +121,26 @@
         <ul>
           <li>A walking network along every pavement, down footpaths, through gates and alleys between lots; shops sell to the footfall that passes.</li>
           <li>Zebra crossings, waits at the lights, jaywalkers and near misses.</li>
-          <li>Bikes for most of the poor, cars for the well-off, all by class.</li>
-          <li>Kerb parking with a two-hour limit and residents' permits, car parks that open where drivers circle, wardens, tickets and tow trucks.</li>
-            </ul>
+          <li>Each trip is weighed by real time and cost: walk, bike, car, cab or transit. Who owns a car follows where they live and work.</li>
+          <li>Every bike is somewhere: racks on streets, at bus stops and metro stations, loops at shops, and bike parks with an attendant.</li>
+          <li>Kerb parking with a two-hour limit and residents' permits, wardens, tickets and tow trucks. Multi-storey garages open downtown where drivers miss spaces.</li>
+          <li>Districts with good paths and transit turn car-light: fewer households buy a car.</li>
+        </ul>
+        <div class="minis">
+          <figure class="shot"><a href="img/bike-racks.jpg"><img src="img/bike-racks.jpg" alt="A metro entrance with a long row of bike racks beside it, people with umbrellas and parked cars." loading="lazy" width="1200" height="675"></a><figcaption>Bike racks at a metro entrance.</figcaption></figure>
+          <figure class="shot"><a href="img/street-walk-night.jpg"><img src="img/street-walk-night.jpg" alt="Walk mode at night: two people on the pavement by a shop with a green neon sign, bike loops along the kerb, a lit terrace across the street." loading="lazy" width="1200" height="675"></a><figcaption>Walk mode at night.</figcaption></figure>
+        </div>
+      </div>
+    </article>
+
+    <article class="feature">
+      <figure class="shot">
+        <a href="img/crash.jpg"><img src="img/crash.jpg" alt="A car lies on its roof in the middle of a wide road after a crash, smoke rising from it, traffic far behind." loading="lazy" width="1200" height="675"></a>
+        <figcaption>A car has rolled onto its roof in the road.</figcaption>
+      </figure>
+      <div>
+        <h3>When it goes wrong</h3>
+        <p>Rear-end shunts, red-light crashes, drunk drivers running off the road. Bad ones write cars off and hurt people: a witness calls 911, police and an ambulance come, traffic eases past the wreck and a recovery truck with amber beacons hauls it away. On the water there are police boats, fireboats and water ambulances; fireboats fight waterfront fires.</p>
       </div>
     </article>
   </div>
@@ -123,21 +148,24 @@
 
 <section id="transit">
   <div class="wrap">
-    <h2><span class="path">/transit</span>Everything that moves people</h2>
+    <h2><span class="path">/transit</span>Everything that moves people and goods</h2>
 
     <article class="feature">
       <figure class="shot">
-        <a href="img/metro.jpg"><img src="img/metro.jpg" alt="The Underground view at night: glowing tunnels, a metro station and its platform beneath the street grid." loading="lazy" width="1600" height="900"></a>
-        <figcaption>The Underground view shows the metro, tunnels and stations below the streets.</figcaption>
+        <a href="img/port-ship.jpg"><img src="img/port-ship.jpg" alt="A container ship at a port pier under a gantry crane, coloured container stacks in the yard, green shore and shallow sea." loading="lazy" width="1600" height="900"></a>
+        <figcaption>A ship unloads at the port. Each box is a real, numbered container.</figcaption>
       </figure>
       <div>
-        <h3>Buses, metro, rail, ferries, air taxis and taxis</h3>
+        <h3>Buses, metro, rail, boats, cable cars and the air</h3>
         <ul>
-          <li><b>Buses</b> on loops of kerbside stops, run from depots.</li>
+          <li><b>Buses</b> on loops of kerbside stops, run from depots. Each line has a health badge, and Suggest a line proposes a route.</li>
           <li><b>Metro</b> drawn station to station, lines that loop.</li>
-          <li><b>Rail</b>: a trunk line, branches you lay, stations, freight yards whose wagons really carry the goods, level crossings, and one Central Station per city.</li>
-          <li><b>Ferries</b> to island towns reached only by boat and to towns off the map, freighters up the river, fishing fleets and marinas.</li>
-          <li><b>Air</b>: drone pads, vertiports and skyports for eVTOL air taxis, air ambulances and a police helicopter.</li>
+          <li><b>Rail</b>: a trunk line, branches you lay, stations, level crossings and one Central Station per city. Freight trains reverse at dead-end yards and cranes unload them.</li>
+          <li><b>Freight you can follow</b>: a lorry carries one numbered container from ship to yard to shop. Ships wait at anchor when the port is full.</li>
+          <li><b>Ferries</b> to island towns and to towns off the map, car ferries that residents and emergency units queue for, freighters, fishing fleets and marinas. Island building sites get their materials by works barge.</li>
+          <li><b>Cable cars</b>: gondolas with 10-seat cabins on a moving rope, or an aerial tramway with two big cabins across a lake or up a cliff.</li>
+          <li><b>Airports</b>: a 900 m regional airfield or a two-runway international airport, with a daily timetable of flights to towns off the map, air cargo, height limits under the approaches and aircraft noise.</li>
+          <li><b>Air taxis</b> from drone pads, vertiports and skyports; air ambulances and a police helicopter.</li>
           <li><b>Taxis</b> run by companies that residents found when demand is there.</li>
           <li><b>Timetables</b> for every line: service hours, rush hours and night service, with a day timeline of who boarded and who was left waiting.</li>
         </ul>
@@ -146,9 +174,58 @@
 
     <div class="grid">
       <figure class="shot"><a href="img/train.jpg"><img src="img/train.jpg" alt="A passenger train at the platform of Central Station under its glass hall and clock tower." loading="lazy" width="1600" height="900"></a><figcaption><b>Rail.</b> Central Station: intercity trains, the metro and the bus terminal in one.</figcaption></figure>
-      <figure class="shot"><a href="img/ferry.jpg"><img src="img/ferry.jpg" alt="A ferry leaving its terminal beside a container port with gantry cranes." loading="lazy" width="1600" height="900"></a><figcaption><b>Harbour.</b> A ferry heads out past the container port.</figcaption></figure>
-      <figure class="shot"><a href="img/bus.jpg"><img src="img/bus.jpg" alt="A bus pulling in to a kerbside stop with a shelter, seen from the chase camera." loading="lazy" width="1600" height="900"></a><figcaption><b>Buses.</b> Riders wait at the stop, pay the fare and walk the last leg.</figcaption></figure>
+      <figure class="shot"><a href="img/car-ferry.jpg"><img src="img/car-ferry.jpg" alt="A red and white car ferry at its terminal, cars parked in rows on its deck, turquoise water around." loading="lazy" width="1200" height="675"></a><figcaption><b>Car ferry.</b> Cars ride on deck to the island.</figcaption></figure>
+      <figure class="shot"><a href="img/metro-entrance.jpg"><img src="img/metro-entrance.jpg" alt="A metro entrance with an M sign on a busy pavement, people walking, cars at the kerb." loading="lazy" width="1200" height="675"></a><figcaption><b>Metro.</b> An entrance on the street; the lines run below.</figcaption></figure>
+      <figure class="shot"><a href="img/port-river.jpg"><img src="img/port-river.jpg" alt="A river port in the rain: a ship at the quay, cranes over rows of containers, city towers behind." loading="lazy" width="1200" height="675"></a><figcaption><b>Harbour.</b> A river port below the towers.</figcaption></figure>
+      <figure class="shot"><a href="img/metro.jpg"><img src="img/metro.jpg" alt="The Underground view at night: glowing tunnels, a metro station and its platform beneath the street grid." loading="lazy" width="1600" height="900"></a><figcaption><b>Underground.</b> The Underground view shows tunnels and stations below the streets.</figcaption></figure>
+      <figure class="shot"><a href="img/cable-car.jpg"><img src="img/cable-car.jpg" alt="Yellow gondola cabins on a rope over a city park and towers, a pylon between the buildings." loading="lazy" width="1200" height="675"></a><figcaption><b>Cable car.</b> Gondola cabins cross the centre over a park.</figcaption></figure>
     </div>
+  </div>
+</section>
+
+<section id="after-dark">
+  <div class="wrap">
+    <h2><span class="path">/after-dark</span>Street life nobody scripted</h2>
+    <p>The city has its own night. None of it is placed by hand: a crew, a pack or a party happens when the right people live near enough, and it ends when a neighbour calls the police or everyone goes home.</p>
+
+    <article class="feature">
+      <figure class="shot">
+        <a href="img/takeover.jpg"><img src="img/takeover.jpg" alt="A street takeover at night: cars with coloured underglow spin in clouds of tyre smoke in a junction, a wedge-shaped car waits at the kerb, three people watch from the pavement and more from a footbridge." loading="lazy" width="1600" height="900"></a>
+        <figcaption>Cars spin in tyre smoke while the first onlookers watch.</figcaption>
+      </figure>
+      <div>
+        <h3>Street takeovers</h3>
+        <p>About three nights in ten a crew plans a meet. Locals drive over, outsiders roll in off the highway as a pack, and the junction is closed. Cars ring it and the flashiest spin donuts in tyre smoke while a crowd gathers. Then a neighbour calls the police, who break it up, arrest some and impound cars. If nobody calls, it ends after an hour or so and they leave in convoy.</p>
+      </div>
+    </article>
+
+    <article class="feature">
+      <figure class="shot">
+        <a href="img/rave.jpg"><img src="img/rave.jpg" alt="A warehouse rave at night: coloured beams sweep the sky over a container warehouse, guests walk along the pavement past parked cars, the lit skyline behind." loading="lazy" width="1600" height="900"></a>
+        <figcaption>Beams over a container warehouse as guests walk over.</figcaption>
+      </figure>
+      <div>
+        <h3>Warehouse raves</h3>
+        <p>A cheap old warehouse with enough young night owls and artists living round it opens its doors at 23:00. Guests walk over and queue along the pavement. Beams sweep the sky and coloured light pulses over the roof. Neighbours lose sleep and may call it in; the promoter is fined.</p>
+        <h3>Street races and moto packs</h3>
+        <p>Owners of fast cars meet on an empty lot, show the cars, then race over real streets to another lot. Some evenings a club of riders from out of town rolls in as a column and local riders pull out to join; the leader runs every light, and a police car may give chase.</p>
+      </div>
+    </article>
+
+    <div class="grid">
+      <figure class="shot"><a href="img/neon-bike.jpg"><img src="img/neon-bike.jpg" alt="A long, low red motorbike with a red glow under it passes two parked yellow coupes at night, a neon shop sign behind." loading="lazy" width="960" height="540"></a><figcaption><b>Neon motorbikes.</b> Long, low and red, with a glow underneath.</figcaption></figure>
+      <figure class="shot"><a href="img/cars-rain.jpg"><img src="img/cars-rain.jpg" alt="Cars on a wet road at night in the rain, headlights reflecting off the tarmac." loading="lazy" width="1200" height="675"></a><figcaption><b>Cars.</b> Coupes, wedges, pickups and scooters, wet in the rain, with turning wheels and paint that takes the light.</figcaption></figure>
+      <figure class="shot"><a href="img/capsule-night.jpg"><img src="img/capsule-night.jpg" alt="Capsule towers at dusk: stacked saucer floors with lit porthole windows round a ring road, coloured domes in front." loading="lazy" width="1200" height="675"></a><figcaption><b>Capsule buildings.</b> Saucer stacks and domes with porthole windows.</figcaption></figure>
+      <figure class="shot"><a href="img/street-market.jpg"><img src="img/street-market.jpg" alt="A covered street market with rows of stalls, pixel-art billboards on its front and cars passing." loading="lazy" width="1200" height="675"></a><figcaption><b>Markets.</b> Stalls under a tin roof, billboards that cycle their ads.</figcaption></figure>
+
+      <figure class="shot"><a href="img/strip-night.jpg"><img src="img/strip-night.jpg" alt="A bowling alley at night with neon signs for fictional firms on the wall beside it, a tower with pink lit windows behind." loading="lazy" width="1200" height="675"></a><figcaption><b>Signs that tell the truth.</b> Every sign names the real tenant, or says TO LET.</figcaption></figure>
+    </div>
+
+    <ul class="facts">
+      <li><b>An art scene.</b> About one adult in twenty is an artist. Bands, clubs and street-art crews put on gigs and paint murals.</li>
+      <li><b>Food trucks.</b> Households run ice-cream vans, taco, noodle and kebab trucks and coffee carts. They drive to the day's crowds, open the hatch and sell to a queue.</li>
+      <li><b>Company colours.</b> Every firm has its own generated logo: the same mark on its HQ, its lorries and its shop signs.</li>
+    </ul>
   </div>
 </section>
 
@@ -158,18 +235,18 @@
 
     <article class="feature">
       <figure class="shot">
-        <a href="img/ui-citydata.jpg"><img src="img/ui-citydata.jpg" alt="City Data on income and inequality: a class chart over 30 days, the Gini index over time, an income histogram and a Lorenz curve." loading="lazy" width="1600" height="900"></a>
-        <figcaption>City Data: income and inequality, one page of many on the ledger, markets, people and services.</figcaption>
+        <a href="img/building-site.jpg"><img src="img/building-site.jpg" alt="A building site in the middle of a roundabout: scaffolding and hoardings round a half-built block, a delivery lorry arriving, cyclists and walkers passing." loading="lazy" width="1600" height="900"></a>
+        <figcaption>A builder's lorry brings the next load. Sites order their materials stage by stage.</figcaption>
       </figure>
       <div>
         <h3>Businesses, markets and land</h3>
         <ul>
-          <li>Fourteen resources and recipe-driven businesses with stock, cash and floating prices. Supply chains run from grain to livestock to meat, trucks carry the deals, imports and exports fill the gaps.</li>
-          <li>Industry sub-zones for farming, oil, refining and more; dirty industry poisons the ground.</li>
-          <li>Land value on a 32 m grid, three tiers of homes, rents, wages, classes and displacement.</li>
-          <li>A land market: developers buy out low buildings, firms expand next door, towers rise with demand into a skyline league of supertalls and megatalls.</li>
-          <li>Up to four fictional mega-corps with their own logos and HQ towers; click one of their buildings and arcs reach out from the HQ to everything they own. Taxes per line and an itemised ledger.</li>
-          <li>Mega-blocks: in a big enough city a mega-corp may raise a whole self-contained block of homes, shops and work.</li>
+          <li>Forty goods and 84 kinds of business with stock, cash and floating prices. Chains run from grain to livestock to meat, from cement to ready-mix, from timber and textiles to a fashion district. Trucks carry the deals; imports and exports fill the gaps.</li>
+          <li>Builder companies are hired per project and buy from a builders' merchant. Foundations, frame and fit-out each need their own materials, and lorries deliver them.</li>
+          <li>Rents follow vacancy in each neighbourhood; wages follow unfilled jobs. Employers pay wages, buyers pay for what they buy, firms borrow from a bank.</li>
+          <li>Land value on a 32 m grid, three tiers of homes, classes and displacement. Dirty industry poisons the ground.</li>
+          <li>A land market: developers buy out low buildings, busy firms add floors or buy the plot behind them, towers rise with demand into a skyline league of supertalls and megatalls.</li>
+          <li>Up to four fictional mega-corps with their own logos and HQ towers. Taxes per line and an itemised ledger.</li>
           <li>When the city gets unequal enough, fictional billionaires arrive, buy up plots for mansions, and drive in convoys.</li>
         </ul>
       </div>
@@ -177,12 +254,16 @@
 
     <article class="feature">
       <figure class="shot">
-        <a href="img/ui-build.jpg"><img src="img/ui-build.jpg" alt="The Build window on its Transit section: bus lines, depots, metro lines and stations, with what is already on the map." loading="lazy" width="1600" height="900"></a>
-        <figcaption>The Build window: one place for everything the city places.</figcaption>
+        <a href="img/power-shore.jpg"><img src="img/power-shore.jpg" alt="A power site on the shore: a row of wind turbines beside rows of tidal sheds on jetties in shallow water, the island city across the bay." loading="lazy" width="1600" height="900"></a>
+        <figcaption>Wind turbines and a tidal works on the shore.</figcaption>
       </figure>
       <div>
         <h3>Power, services and emergencies</h3>
-        <p>Coal, solar, wind, nuclear, hydro with a dam, tidal and geothermal plants, batteries that trade on time-of-use prices, and brownouts that hit the cheap districts first. Police, fire, health, schools and 911 dispatch in three tiers: fires spread from building to building, crimes and illness happen, a dispatcher sends the nearest unit and you can follow it with its lights on. Trash has to go somewhere: depots send their trucks to landfills, incinerators that burn it for power, recycling plants and transfer stations, and a Trashy streets view shows where it piles up. Parks, tourism, hotels and ten landmark attractions round it out.</p>
+        <p>Coal, solar, wind, nuclear, hydro with a dam, tidal and geothermal plants, and batteries that keep the night's charge for the evening peak. In a brownout the food chain is powered first, and a Power layer shows who is cut off. Police, fire, health, schools and 911 dispatch in three tiers: fires spread from building to building, crimes and illness happen, a dispatcher sends the nearest unit and you can follow it with its lights on. Trash has to go somewhere: depots send their trucks to landfills, incinerators that burn it for power, recycling plants and transfer stations. Parks, tourism, hotels and more than twenty kinds of attraction round it out.</p>
+        <div class="minis">
+          <figure class="shot"><a href="img/ui-citydata.jpg"><img src="img/ui-citydata.jpg" alt="City Data on income and inequality: a class chart over 30 days, the Gini index over time, an income histogram and a Lorenz curve." loading="lazy" width="1600" height="900"></a><figcaption>City Data: income and inequality.</figcaption></figure>
+          <figure class="shot"><a href="img/park.jpg"><img src="img/park.jpg" alt="A city park with paths, a flower bed, benches and people sitting, a railing along its edge." loading="lazy" width="1200" height="675"></a><figcaption>A city park.</figcaption></figure>
+        </div>
       </div>
     </article>
   </div>
@@ -194,14 +275,31 @@
 
     <article class="feature">
       <figure class="shot">
-        <a href="img/ui-person.jpg"><img src="img/ui-person.jpg" alt="The person pane for a citizen sleeping rough: traits, looks, money, a passing thought, the places they like or avoid, and their memories, newest first: evicted, unable to afford a rent, pitching a tent." loading="lazy" width="1600" height="900"></a>
-        <figcaption>Anyone in town: their purse, their thoughts, the places they love and avoid, and what has happened to them.</figcaption>
+        <a href="img/people-street.jpg"><img src="img/people-street.jpg" alt="People close up on a street by day: two cyclists pass a woman waiting at the kerb, a man walks by, a grey car and a TO LET sign behind." loading="lazy" width="1530" height="860"></a>
+        <figcaption>Close to the camera people are walking figures at real heights, each one a citizen with a name.</figcaption>
+      </figure>
+      <div>
+        <h3>A whole life</h3>
+        <ul>
+          <li>A game year is four game days. Children grow up, some study on, workers retire, couples have babies, grown children move out, and people die of old age, or of illness when the ambulance is late.</li>
+          <li>Each home is scored on health cover, safety, a park in walking reach and clean air. A good city draws newcomers; unhappy households move or leave, and City Data says why.</li>
+          <li>Each adult carries stress: noise at home, a long commute, night shifts, money, fear of crime. Parks, quiet and friends ease it. It shows on their card and it costs sick days.</li>
+          <li>Hunger sends people to food shops. Workers take a lunch break at a cafe near work and stand in a knot at its door.</li>
+          <li>Evictions come with three days of notice, and redevelopment waits until tenants can be rehoused.</li>
+        </ul>
+      </div>
+    </article>
+
+    <article class="feature">
+      <figure class="shot">
+        <a href="img/ui-person.jpg"><img src="img/ui-person.jpg" alt="The person pane for a citizen sleeping rough: traits, looks, money, a passing thought, the places they like or avoid, and their memories, newest first: evicted, unable to afford a rent, pitching a tent." loading="lazy" width="1400" height="788"></a>
+        <figcaption>Anyone in town: their purse, their thoughts, the places they love and avoid, and what has happened to them. (An earlier build; today's card adds a diary and travel history.)</figcaption>
       </figure>
       <div>
         <h3>Citizens who remember</h3>
         <ul>
-          <li>Each person keeps a memory stream, moods and concerns, and a book of favourite places and ones they never go back to.</li>
-          <li>Friends, partners, rivals and enemies; bands, clubs, street-art crews and start-ups that put on gigs, paint murals and petition the council, and protest when ignored.</li>
+          <li>Each person keeps a memory stream, moods and concerns, a diary, a travel history, and a book of favourite places and ones they never go back to.</li>
+          <li>Friends, partners, rivals and enemies; bands, clubs, street-art crews and start-ups that petition the council, and protest when ignored.</li>
           <li>Speech bubbles in the street, follow-cam behind anyone, and their own point of view.</li>
           <li><b>Talk</b> to anyone you click. A built-in stand-in answers without a model; plug in a key for real conversation.</li>
           <li>A rule-based mind runs everyone instantly; optional LLM voices write lines and diaries for the people you spotlight. The simulation never waits on a model.</li>
@@ -222,40 +320,248 @@
   </div>
 </section>
 
-<section id="looks" class="looks">
+<section id="districts" class="looks">
   <div class="wrap">
-    <h2><span class="path">/districts</span>Districts with a story and a look</h2>
-    <p>Paint districts on the map, give them a story and policies, and the buildings that grow there take its look. Each look is its own family of generated buildings, down to the lanterns, washing lines and solar shingles. Shown here on the building viewer's turntable, by day or by night.</p>
+    <h2><span class="path">/districts</span>Twelve stories, twelve kinds of street</h2>
+    <p>Paint a district on the map and give it a story. The story brings its own policies, and the buildings that grow there take its look: a family of generated buildings, down to the lanterns, washing lines and solar shingles. Pictures marked <span class="tag">viewer</span> are from the game's building viewer, which shows one building on a turntable; the rest are from played cities.</p>
+
+        <article class="story" id="story-capsule">
+      <div>
+        <h3>Capsule</h3>
+        <span class="tag">look: Capsule</span>
+        <p>An eccentric inventor won this land in a grant and swore to build the future on it, domes and all.</p>
+        <p class="policy">Only high tech opens here; start-ups get rate relief.</p>
+      </div>
+      <div class="strip">
+        <figure class="shot"><a href="img/story-capsule-1.jpg"><img src="img/story-capsule-1.jpg" alt="The Capsule district from the air: rings of white domes with coloured caps and stacked saucer towers round a ring road." loading="lazy" width="800" height="450"></a><figcaption>The district from the air</figcaption></figure>
+        <figure class="shot"><a href="img/story-capsule-2.jpg"><img src="img/story-capsule-2.jpg" alt="A white dome on a stalk and a round house with a blue dome, porthole windows in their shells." loading="lazy" width="800" height="450"></a><figcaption>Stilt dome and saucer house</figcaption></figure>
+        <figure class="shot"><a href="img/story-capsule-3.jpg"><img src="img/story-capsule-3.jpg" alt="A ball-shaped house on a stalk beside a tower of stacked saucers, a footbridge over the street." loading="lazy" width="800" height="450"></a><figcaption>Along the ring road</figcaption></figure>
+        <figure class="shot"><a href="img/story-capsule-4.jpg"><img src="img/story-capsule-4.jpg" alt="A capsule tower at night: a white cylinder with rows of lit porthole windows." loading="lazy" width="800" height="500"></a><figcaption>Capsule tower <span class="tag">viewer</span></figcaption></figure>
+      </div>
+    </article>
+
+    <article class="story" id="story-eco">
+      <div>
+        <h3>Eco Village</h3>
+        <span class="tag">look: Solarpunk Green</span>
+        <p>A co-op of growers and engineers bought out the old allotments: planted towers, solar roofs, vertical farms.</p>
+        <p class="policy">Dirty industry pays a stiff levy to stay.</p>
+      </div>
+      <div class="strip">
+        <figure class="shot"><a href="img/story-eco-1.jpg"><img src="img/story-eco-1.jpg" alt="A vine tower: a tall block with planted balconies and a glasshouse on the roof." loading="lazy" width="800" height="500"></a><figcaption>Vine tower <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-eco-2.jpg"><img src="img/story-eco-2.jpg" alt="A vertical farm at night, its floors glowing magenta with grow lights." loading="lazy" width="800" height="500"></a><figcaption>Vertical farm <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-eco-3.jpg"><img src="img/story-eco-3.jpg" alt="A timber terrace of homes with planted roofs." loading="lazy" width="800" height="500"></a><figcaption>Timber terrace <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-eco-4.jpg"><img src="img/story-eco-4.jpg" alt="A glass market hall under a planted roof." loading="lazy" width="800" height="500"></a><figcaption>Glass market hall <span class="tag">viewer</span></figcaption></figure>
+      </div>
+    </article>
+
+    <article class="story" id="story-walled">
+      <div>
+        <h3>The Walled Quarter</h3>
+        <span class="tag">look: Kowloon stacks</span>
+        <p>Nobody planned it and nobody inspects it: flats stacked on flats, stalls in every stairwell, open all hours.</p>
+        <p class="policy">Cheap to live in, cheap to trade in; late hours allowed.</p>
+      </div>
+      <div class="strip">
+        <figure class="shot"><a href="img/story-walled-1.jpg"><img src="img/story-walled-1.jpg" alt="A dense wall of patched tenement blocks beside a bay, container homes at their feet." loading="lazy" width="800" height="450"></a><figcaption>The blocks by the bay</figcaption></figure>
+        <figure class="shot"><a href="img/story-walled-2.jpg"><img src="img/story-walled-2.jpg" alt="Tall patched tenement blocks packed close together from the air, stacked container homes and car parks between them." loading="lazy" width="800" height="450"></a><figcaption>Blocks packed close</figcaption></figure>
+        <figure class="shot"><a href="img/story-walled-3.jpg"><img src="img/story-walled-3.jpg" alt="A walled tenement block at night, lit windows, cages and rooftop clutter." loading="lazy" width="800" height="500"></a><figcaption>Walled block <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-walled-4.jpg"><img src="img/story-walled-4.jpg" alt="A thin pencil tower at night with lit windows." loading="lazy" width="800" height="500"></a><figcaption>Pencil tower <span class="tag">viewer</span></figcaption></figure>
+      </div>
+    </article>
+
+    <article class="story" id="story-afterglow">
+      <div>
+        <h3>Afterglow Mile</h3>
+        <span class="tag">look: Neon strip</span>
+        <p>The strip that never sleeps: karaoke towers and signs over every door.</p>
+        <p class="policy">A late licence, and a levy on every round to pay for the street cleaners.</p>
+      </div>
+      <div class="strip">
+        <figure class="shot"><a href="img/story-afterglow-1.jpg"><img src="img/story-afterglow-1.jpg" alt="The strip district at night from above: a raised road curves between towers with lit windows and neon roof lines." loading="lazy" width="800" height="450"></a><figcaption>The Mile at night</figcaption></figure>
+        <figure class="shot"><a href="img/story-afterglow-2.jpg"><img src="img/story-afterglow-2.jpg" alt="Roofs at night in a second strip district: neon outlines on towers, a lit street running between dark blocks." loading="lazy" width="800" height="450"></a><figcaption>Neon on the roofs</figcaption></figure>
+        <figure class="shot"><a href="img/story-afterglow-3.jpg"><img src="img/story-afterglow-3.jpg" alt="A stack of karaoke boxes at night with pink and cyan lit windows." loading="lazy" width="800" height="500"></a><figcaption>Karaoke boxes <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-afterglow-4.jpg"><img src="img/story-afterglow-4.jpg" alt="A drive-through diner by a park, cars queuing on the street under a raised road." loading="lazy" width="800" height="450"></a><figcaption>Drive-through by the park</figcaption></figure>
+      </div>
+    </article>
+
+    <article class="story" id="story-campus">
+      <div>
+        <h3>Founders' Campus</h3>
+        <span class="tag">look: Glass Campus</span>
+        <p>Two dropouts' garage became a campus, and the campus became a district. Glass offices and labs.</p>
+        <p class="policy">The city pays part of students' and starters' rent.</p>
+      </div>
+      <div class="strip">
+        <figure class="shot"><a href="img/story-campus-1.jpg"><img src="img/story-campus-1.jpg" alt="A campus on a hill from the air: rings of white blocks with a slim tower at the centre." loading="lazy" width="800" height="450"></a><figcaption>The campus ring</figcaption></figure>
+        <figure class="shot"><a href="img/story-campus-2.jpg"><img src="img/story-campus-2.jpg" alt="Campus blocks on a slope by day: stone and glass offices with coloured window panels, tall green banners, a clock tower and footbridges behind." loading="lazy" width="800" height="450"></a><figcaption>Campus blocks and banners</figcaption></figure>
+        <figure class="shot"><a href="img/story-campus-3.jpg"><img src="img/story-campus-3.jpg" alt="A glass lab at night in an exposed steel frame." loading="lazy" width="800" height="500"></a><figcaption>Glass lab <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-campus-4.jpg"><img src="img/story-campus-4.jpg" alt="An atrium office: glass floors round a tall hall." loading="lazy" width="800" height="500"></a><figcaption>Atrium office <span class="tag">viewer</span></figcaption></figure>
+      </div>
+    </article>
+
+    <article class="story" id="story-oldtown">
+      <div>
+        <h3>Old Town Charter</h3>
+        <span class="tag">look: Old Stone</span>
+        <p>The old town's charter freezes what stands: no towers, no redevelopment, just repairs.</p>
+        <p class="policy">Owners get heritage grants; visitors pay a small bed levy.</p>
+      </div>
+      <div class="strip">
+        <figure class="shot"><a href="img/story-oldtown-1.jpg"><img src="img/story-oldtown-1.jpg" alt="An old stone inn with a tiled roof and a long stable wing." loading="lazy" width="800" height="500"></a><figcaption>Old inn <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-oldtown-2.jpg"><img src="img/story-oldtown-2.jpg" alt="A stone guild hall with a stepped gable and a small bell turret." loading="lazy" width="800" height="500"></a><figcaption>Guild hall <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-oldtown-3.jpg"><img src="img/story-oldtown-3.jpg" alt="A long stone market arcade under a tiled roof." loading="lazy" width="800" height="500"></a><figcaption>Market arcade <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-oldtown-4.jpg"><img src="img/story-oldtown-4.jpg" alt="A row of gabled houses in stone and timber frame with back yards." loading="lazy" width="800" height="500"></a><figcaption>Gabled row <span class="tag">viewer</span></figcaption></figure>
+      </div>
+    </article>
+
+    <article class="story" id="story-acres">
+      <div>
+        <h3>Quiet Acres</h3>
+        <span class="tag">look: Garden Suburb</span>
+        <p>Front gardens, cul-de-sacs, porch lights and dark streets. Low houses only.</p>
+        <p class="policy">Venues pay a noise levy to keep the nights quiet.</p>
+      </div>
+      <div class="strip">
+        <figure class="shot"><a href="img/story-acres-1.jpg"><img src="img/story-acres-1.jpg" alt="A house with a tiled roof in a fenced garden." loading="lazy" width="800" height="500"></a><figcaption>Garden house <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-acres-2.jpg"><img src="img/story-acres-2.jpg" alt="A cul-de-sac of five brick houses with gardens and drives." loading="lazy" width="800" height="500"></a><figcaption>Cul-de-sac <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-acres-3.jpg"><img src="img/story-acres-3.jpg" alt="A brick manor in wide lawns with a kitchen garden and a pond." loading="lazy" width="800" height="500"></a><figcaption>Garden manor <span class="tag">viewer</span></figcaption></figure>
+      </div>
+    </article>
+
+    <article class="story" id="story-promenade">
+      <div>
+        <h3>The Promenade</h3>
+        <span class="tag">look: Harbour Pastel</span>
+        <p>The harbour front made over for visitors: hotels first, shops for strollers, planted terraces.</p>
+        <p class="policy">A bed levy pays for the boardwalk.</p>
+      </div>
+      <div class="strip">
+        <figure class="shot"><a href="img/story-promenade-1.jpg"><img src="img/story-promenade-1.jpg" alt="Pastel terraces with gables to the street round a ring road, people on the pavements." loading="lazy" width="800" height="450"></a><figcaption>Pastel terraces</figcaption></figure>
+        <figure class="shot"><a href="img/story-promenade-2.jpg"><img src="img/story-promenade-2.jpg" alt="A pale green seafood shack with tables outside, pastel houses and a statue behind." loading="lazy" width="800" height="450"></a><figcaption>Seafood shack</figcaption></figure>
+        <figure class="shot"><a href="img/story-promenade-3.jpg"><img src="img/story-promenade-3.jpg" alt="A terrace of narrow pastel houses." loading="lazy" width="800" height="500"></a><figcaption>Pastel terrace <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-promenade-4.jpg"><img src="img/story-promenade-4.jpg" alt="A corner block with a small lighthouse tower." loading="lazy" width="800" height="500"></a><figcaption>Lighthouse corner <span class="tag">viewer</span></figcaption></figure>
+      </div>
+    </article>
+
+    <article class="story" id="story-foundry">
+      <div>
+        <h3>Foundry Row</h3>
+        <span class="tag">look: Brick &amp; Steel</span>
+        <p>Brick, steel and furnace glow: the works and the rows of workers' homes beside them.</p>
+        <p class="policy">A pollution levy pays for the filters; key workers get rent support.</p>
+      </div>
+      <div class="strip">
+        <figure class="shot"><a href="img/story-foundry-1.jpg"><img src="img/story-foundry-1.jpg" alt="A saw-tooth factory at night, its roof lights glowing." loading="lazy" width="800" height="500"></a><figcaption>Saw-tooth factory <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-foundry-2.jpg"><img src="img/story-foundry-2.jpg" alt="Mill lofts: a brick mill with a chimney and a stair tower." loading="lazy" width="800" height="500"></a><figcaption>Mill lofts <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-foundry-3.jpg"><img src="img/story-foundry-3.jpg" alt="A corner pub at night, windows lit, string lights over its yard." loading="lazy" width="800" height="500"></a><figcaption>Corner pub <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-foundry-4.jpg"><img src="img/story-foundry-4.jpg" alt="A brick row of workers' homes with walled back yards." loading="lazy" width="800" height="500"></a><figcaption>Brick row <span class="tag">viewer</span></figcaption></figure>
+      </div>
+    </article>
+
+    <article class="story" id="story-lantern">
+      <div>
+        <h3>Lantern Lanes</h3>
+        <span class="tag">look: Lantern Alley</span>
+        <p>Paper lanterns over narrow lanes, stalls under tarps, kitchens open late.</p>
+        <p class="policy">Stallholders pay a lower rate and the night market keeps going past midnight.</p>
+      </div>
+      <div class="strip">
+        <figure class="shot"><a href="img/story-lantern-1.jpg"><img src="img/story-lantern-1.jpg" alt="A lantern market at night: a long hall with rows of glowing lanterns over the stalls behind it." loading="lazy" width="800" height="500"></a><figcaption>Lantern market <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-lantern-2.jpg"><img src="img/story-lantern-2.jpg" alt="Stall rows at night under lanterns." loading="lazy" width="800" height="500"></a><figcaption>Stall rows <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-lantern-3.jpg"><img src="img/story-lantern-3.jpg" alt="Lantern shophouses at night round a small yard, windows lit." loading="lazy" width="800" height="500"></a><figcaption>Shophouses <span class="tag">viewer</span></figcaption></figure>
+        <figure class="shot"><a href="img/story-lantern-4.jpg"><img src="img/story-lantern-4.jpg" alt="A tea house with a tiled roof." loading="lazy" width="800" height="500"></a><figcaption>Tea house <span class="tag">viewer</span></figcaption></figure>
+      </div>
+    </article>
+
+    <article class="story" id="story-shanty">
+      <div>
+        <h3>Riverbank Shantytown</h3>
+        <span class="tag">look: Patchwork</span>
+        <p>The riverbank homes nobody planned: low shacks and stilt houses, water tanks on every roof.</p>
+        <p class="policy">The city helps with the rent until something better comes.</p>
+      </div>
+      <div class="strip">
+        <figure class="shot"><a href="img/story-shanty-1.jpg"><img src="img/story-shanty-1.jpg" alt="Shacks and stilt houses on the water's edge with jetties and sailing boats, a self-built stack of rooms behind." loading="lazy" width="800" height="450"></a><figcaption>Stilt houses on the shore</figcaption></figure>
+        <figure class="shot"><a href="img/story-shanty-2.jpg"><img src="img/story-shanty-2.jpg" alt="A yard of patched shacks with rust roofs, a path through the middle, a self-built stack behind." loading="lazy" width="800" height="450"></a><figcaption>Shacks and a self-built stack</figcaption></figure>
+        <figure class="shot"><a href="img/story-shanty-3.jpg"><img src="img/story-shanty-3.jpg" alt="Rows of shacks with rust roofs and water tanks, a stack of containers and self-built houses on walled terraces below a raised highway." loading="lazy" width="800" height="450"></a><figcaption>Shacks below the highway</figcaption></figure>
+        <figure class="shot"><a href="img/story-shanty-4.jpg"><img src="img/story-shanty-4.jpg" alt="Tin shacks patched from sheet and board." loading="lazy" width="800" height="500"></a><figcaption>Tin shacks <span class="tag">viewer</span></figcaption></figure>
+      </div>
+    </article>
+
+    <article class="story" id="story-heights">
+      <div>
+        <h3>Neo Tokyo Heights</h3>
+        <span class="tag">look: Skyline Luxe</span>
+        <p>Glass towers for the rich over a hectic street: sky bridges, rooftop pools, neon at their feet.</p>
+        <p class="policy">Shops pay a luxury rate; the street runs late.</p>
+      </div>
+      <div class="strip">
+        <figure class="shot"><a href="img/story-heights-1.jpg"><img src="img/story-heights-1.jpg" alt="Glass towers on a ring road at night, shop fronts glowing at their feet." loading="lazy" width="800" height="450"></a><figcaption>The ring at night</figcaption></figure>
+        <figure class="shot"><a href="img/story-heights-2.jpg"><img src="img/story-heights-2.jpg" alt="The same glass towers by day, a park and the river beside them." loading="lazy" width="800" height="450"></a><figcaption>Glass residence towers</figcaption></figure>
+        <figure class="shot"><a href="img/story-heights-3.jpg"><img src="img/story-heights-3.jpg" alt="An evening crowd on a plaza by a railing, dark towers with neon signs behind." loading="lazy" width="800" height="450"></a><figcaption>The plaza in the evening</figcaption></figure>
+        <figure class="shot"><a href="img/story-heights-4.jpg"><img src="img/story-heights-4.jpg" alt="A slim luxury tower at night with lit glass floors." loading="lazy" width="800" height="500"></a><figcaption>Luxe tower <span class="tag">viewer</span></figcaption></figure>
+      </div>
+    </article>
+
+
+    <h3 class="sub">Lived in</h3>
+    <ul class="facts">
+      <li><b>Worn paths.</b> Grass wears into dirt where people really walk.</li>
+      <li><b>Yards that tell on you.</b> Washing, toys and clutter show who lives there.</li>
+      <li><b>Ghosts.</b> A demolished building leaves its outline on the neighbour's wall and old slab under the weeds.</li>
+      <li><b>Detail.</b> Windows set into the wall with sills, gutters and downpipes, rooftop gear, scaffold netting; windows lit by the hour and by who is home.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="land">
+  <div class="wrap">
+    <h2><span class="path">/land</span>Hills, shores and weather</h2>
+    <p>The land comes first. Streets follow it, lots are cut into it, and the wild parts stay wild until you build on them.</p>
     <div class="grid">
-      <figure class="shot"><a href="img/look-brick-steel.jpg"><img src="img/look-brick-steel.jpg" alt="A Brick and Steel saw-tooth factory at night, its roof lights glowing, a van in the yard." loading="lazy" width="1280" height="800"></a><figcaption><b>Brick &amp; Steel.</b> Saw-tooth factories, mill lofts and corner pubs for Foundry Row.</figcaption></figure>
-      <figure class="shot"><a href="img/look-lantern-alley.jpg"><img src="img/look-lantern-alley.jpg" alt="Lantern Alley stall rows at night, lanterns glowing under coloured awnings." loading="lazy" width="1280" height="800"></a><figcaption><b>Lantern Alley.</b> Shophouses, stall rows and night-market halls under paper lanterns.</figcaption></figure>
-      <figure class="shot"><a href="img/look-garden-suburb.jpg"><img src="img/look-garden-suburb.jpg" alt="A Garden Suburb close: brick and render houses with fenced gardens and trees." loading="lazy" width="1280" height="800"></a><figcaption><b>Garden Suburb.</b> Houses, a close, a parade and a garden centre for Quiet Acres.</figcaption></figure>
-      <figure class="shot"><a href="img/look-harbour-pastel.jpg"><img src="img/look-harbour-pastel.jpg" alt="A Harbour Pastel terrace in faded pastels with gables to the street, a small pier in front." loading="lazy" width="1280" height="800"></a><figcaption><b>Harbour Pastel.</b> Salt-faded terraces, boathouses and a lighthouse block for The Promenade.</figcaption></figure>
-      <figure class="shot"><a href="img/look-old-stone.jpg"><img src="img/look-old-stone.jpg" alt="An Old Stone church with a clock tower in weathered masonry." loading="lazy" width="1280" height="800"></a><figcaption><b>Old Stone.</b> Clock towers, guild halls and market arcades for the Old Town Charter.</figcaption></figure>
-      <figure class="shot"><a href="img/look-solarpunk.jpg"><img src="img/look-solarpunk.jpg" alt="A Solarpunk Green vine tower with balcony gardens and a glasshouse on the roof." loading="lazy" width="1280" height="800"></a><figcaption><b>Solarpunk Green.</b> Planted roofs, PV skins, vertical farms with magenta grow lights.</figcaption></figure>
-      <figure class="shot"><a href="img/look-glass-campus.jpg"><img src="img/look-glass-campus.jpg" alt="A Glass Campus lab at night in an exposed steel frame with fume stacks." loading="lazy" width="1280" height="800"></a><figcaption><b>Glass Campus.</b> Labs, start-up sheds and co-living towers for Founders' Campus.</figcaption></figure>
-      <figure class="shot"><a href="img/look-patchwork.jpg"><img src="img/look-patchwork.jpg" alt="A Patchwork self-built stack of brick, block and sheet storeys among tin shacks." loading="lazy" width="1280" height="800"></a><figcaption><b>Patchwork.</b> Shacks grown room by room, stilt houses and self-built stacks.</figcaption></figure>
-      <figure class="shot"><a href="img/look-skyline-luxe.jpg"><img src="img/look-skyline-luxe.jpg" alt="Skyline Luxe twin towers at night with lit glass storeys." loading="lazy" width="1280" height="800"></a><figcaption><b>Skyline Luxe.</b> Slim towers with screens, pool decks and sky villas for Neo Tokyo Heights.</figcaption></figure>
-      <figure class="shot"><a href="img/look-kowloon.jpg"><img src="img/look-kowloon.jpg" alt="A walled tenement block at night, lit windows, cages and rooftop clutter." loading="lazy" width="1280" height="800"></a><figcaption><b>Kowloon stacks.</b> Walled blocks and pencil towers, the look the city started with.</figcaption></figure>
+      <figure class="shot"><a href="img/nature-park.jpg"><img src="img/nature-park.jpg" alt="A nature park on a steep green slope: zig-zag trails with steps, benches and palms, a bridge over the sea below." loading="lazy" width="1200" height="675"></a><figcaption><b>Nature parks</b> leave the ground as it lies: contour trails with steps, a viewpoint, a trailhead.</figcaption></figure>
+      <figure class="shot"><a href="img/beach.jpg"><img src="img/beach.jpg" alt="A crowded public beach: parasols, people in swimwear, bikes on the sand, boardwalks and wide steps up to the promenade." loading="lazy" width="1200" height="675"></a><figcaption><b>Beaches</b> you paint on the shore. People sunbathe and swim; nobody swims in the cold.</figcaption></figure>
+      <figure class="shot"><a href="img/forest-snow.jpg"><img src="img/forest-snow.jpg" alt="A pine forest on snow under a grey sky, white hills behind." loading="lazy" width="1200" height="675"></a><figcaption><b>Forests</b> grow by climate, with species to match and wild animals among them.</figcaption></figure>
+      <figure class="shot"><a href="img/island-wide.jpg"><img src="img/island-wide.jpg" alt="A whole island city from high up, ringed by turquoise shallows, with small islets and a bridge to the next island." loading="lazy" width="1200" height="675"></a><figcaption><b>Islands.</b> Reach them by bridge, ferry or cable car.</figcaption></figure>
+      <figure class="shot"><a href="img/hillside.jpg"><img src="img/hillside.jpg" alt="A steep green hillside with towers on stepped pads and a trail down to a seafront street." loading="lazy" width="1200" height="675"></a><figcaption><b>Hillsides.</b> Towers stand on stepped pads; a trail runs down to the shore.</figcaption></figure>
+      <figure class="shot"><a href="img/mist.jpg"><img src="img/mist.jpg" alt="Mist over a raised highway, towers fading into silhouettes." loading="lazy" width="1200" height="675"></a><figcaption><b>Weather.</b> Clouds, cloud shadows, mist and fog, rain and snow, drifting hour by hour.</figcaption></figure>
     </div>
+    <p class="after">Round the 3.6 km start map lie tiles of land for sale. Buy one and the city can grow onto it: districts, roads, bridges, ferries, an airport. The far landscape, the highway ends and the ship lanes move out with the land you own.</p>
   </div>
 </section>
 
 <section id="cities">
   <div class="wrap">
     <h2><span class="path">/cities</span>No two cities alike</h2>
-    <p>Start on an empty landscape, or let the generator lay out a whole city in seconds: street plans grown from tensor fields, zoned and furnished, on river valleys, coasts, deltas, plains or islands, in a temperate, desert, tropical, arctic or volcanic climate. Day turns to night, weather drifts hour by hour, and rain and snow fall on the streets.</p>
+    <p>Start on an empty landscape, or let the generator lay out a whole city in seconds: street plans grown from tensor fields, zoned and furnished, on river valleys, coasts, deltas, plains or islands, in a temperate, desert, tropical, arctic or volcanic climate.</p>
     <div class="grid">
-      <figure class="shot"><a href="img/city-grid-plaza.jpg"><img src="img/city-grid-plaza.jpg" alt="A generated grid city round a central plaza on desert plains, a river at its edge and the highway crossing the map." loading="lazy" width="1600" height="900"></a><figcaption><b>Grid plaza</b> in the desert, ten days in.</figcaption></figure>
-      <figure class="shot"><a href="img/city-coastal-river.jpg"><img src="img/city-coastal-river.jpg" alt="A generated city where a river winds through it to a tropical coast, islands offshore." loading="lazy" width="1600" height="900"></a><figcaption><b>Coastal river</b> in the tropics.</figcaption></figure>
-      <figure class="shot"><a href="img/city-old-town.jpg"><img src="img/city-old-town.jpg" alt="A generated old town of ring and radial streets in arctic snow, cranes over the centre." loading="lazy" width="1600" height="900"></a><figcaption><b>Old town</b> in the arctic snow.</figcaption></figure>
-      <figure class="shot"><a href="img/city-twin-centres.jpg"><img src="img/city-twin-centres.jpg" alt="A generated city with two centres filling an island, bridges and smaller islands around it." loading="lazy" width="1600" height="900"></a><figcaption><b>Twin centres</b> on an island.</figcaption></figure>
-      <figure class="shot"><a href="img/city-perfect.jpg"><img src="img/city-perfect.jpg" alt="The Perfect City at dusk, Central Station's glass hall among lit blocks." loading="lazy" width="1600" height="900"></a><figcaption><b>Perfect city</b>, furnished with transit, power and services from day one.</figcaption></figure>
-      <figure class="shot"><a href="img/city-coastal-night.jpg"><img src="img/city-coastal-night.jpg" alt="The coastal river city by night, lit windows along the water." loading="lazy" width="1600" height="900"></a><figcaption><b>Night</b> falls on the river.</figcaption></figure>
-      <figure class="shot"><a href="img/weather-rain.jpg"><img src="img/weather-rain.jpg" alt="Rain at night on wet streets reflecting the street lights." loading="lazy" width="1600" height="900"></a><figcaption><b>Rain</b>: wet streets and the storm's fog.</figcaption></figure>
-      <figure class="shot"><a href="img/weather-snow.jpg"><img src="img/weather-snow.jpg" alt="An arctic plaza under snow at dusk, people on benches, cranes behind." loading="lazy" width="1600" height="900"></a><figcaption><b>Snow</b> on an arctic plaza.</figcaption></figure>
-      <figure class="shot"><a href="img/heat-vision.jpg"><img src="img/heat-vision.jpg" alt="Drone heat vision: the city in dark teal with warm cars and people glowing magenta." loading="lazy" width="1600" height="900"></a><figcaption><b>Heat vision</b>, the drone's thermal camera (<kbd>H</kbd>).</figcaption></figure>
+      <figure class="shot"><a href="img/city-rings.jpg"><img src="img/city-rings.jpg" alt="A river city from the air: ring roads round a centre of pastel terraces, a blue tower, a beach on the river bank." loading="lazy" width="1200" height="675"></a><figcaption><b>Day 82</b> of a played city: ring districts along a river.</figcaption></figure>
+      <figure class="shot"><a href="img/city-supertalls.jpg"><img src="img/city-supertalls.jpg" alt="A coastal city by day with three supertall towers over a dense centre, a turquoise shore and a beach." loading="lazy" width="1200" height="675"></a><figcaption><b>An island city</b> with three supertalls in the skyline league.</figcaption></figure>
+      <figure class="shot"><a href="img/city-grid-plaza.jpg"><img src="img/city-grid-plaza.jpg" alt="A generated grid city round a central plaza on desert plains, a river at its edge and the highway crossing the map." loading="lazy" width="1600" height="900"></a><figcaption><b>Grid plaza</b> preset in the desert, ten days in.</figcaption></figure>
+      <figure class="shot"><a href="img/city-coastal-river.jpg"><img src="img/city-coastal-river.jpg" alt="A generated city where a river winds through it to a tropical coast, islands offshore." loading="lazy" width="1600" height="900"></a><figcaption><b>Coastal river</b> preset in the tropics.</figcaption></figure>
+      <figure class="shot"><a href="img/city-old-town.jpg"><img src="img/city-old-town.jpg" alt="A generated old town of ring and radial streets in arctic snow, cranes over the centre." loading="lazy" width="1600" height="900"></a><figcaption><b>Old town</b> preset in the arctic snow.</figcaption></figure>
+      <figure class="shot"><a href="img/city-twin-centres.jpg"><img src="img/city-twin-centres.jpg" alt="A generated city with two centres filling an island, bridges and smaller islands around it." loading="lazy" width="1600" height="900"></a><figcaption><b>Twin centres</b> preset on an island.</figcaption></figure>
     </div>
+    <p class="after muted">The four preset pictures are from an earlier build; buildings have gained a lot of detail since.</p>
+  </div>
+</section>
+
+<section id="tools">
+  <div class="wrap">
+    <h2><span class="path">/tools</span>See why, not only what</h2>
+    <div class="grid">
+      <figure class="shot"><a href="img/route-view.jpg"><img src="img/route-view.jpg" alt="Route view: coloured lines fan out from one junction across a dimmed map to everywhere its traffic comes from and goes to." loading="lazy" width="870" height="489"></a><figcaption><b>Route view.</b> Pick a street, junction or building and see where every trip through it starts and ends, by mode.</figcaption></figure>
+      <figure class="shot"><a href="img/layer-stress.jpg"><img src="img/layer-stress.jpg" alt="The Stress map layer: building outlines in green and yellow over a dark map, with a legend." loading="lazy" width="1200" height="675"></a><figcaption><b>About thirty map layers</b>, among them Stress, Mood, Commute time, Hunger, Park access, Parking and Power.</figcaption></figure>
+      <figure class="shot"><a href="img/heat-vision.jpg"><img src="img/heat-vision.jpg" alt="Drone heat vision: the city in dark teal with warm cars and people glowing magenta." loading="lazy" width="1600" height="900"></a><figcaption><b>Heat vision</b>, the drone's thermal camera (<kbd>H</kbd>).</figcaption></figure>
+      <figure class="shot"><a href="img/drive-mode.jpg"><img src="img/drive-mode.jpg" alt="Drive mode: the chase view behind a white car with racing stripes on a curving street, a bus shelter and shops beside it." loading="lazy" width="1200" height="675"></a><figcaption><b>Drive mode.</b> Take the wheel of a car in the traffic you built.</figcaption></figure>
+    </div>
+    <ul class="facts">
+      <li><b>Drive and walk.</b> <kbd>Shift</kbd>+<kbd>Tab</kbd> takes the wheel of a car in the traffic you built; <kbd>Tab</kbd> walks the street.</li>
+      <li><b>One cursor box.</b> A box beside the pointer gives one verdict for the tool in hand: what this is, and whether you can build here.</li>
+      <li><b>Find it.</b> The Build window has a search that forgives typos. Alerts with a place have a Zoom to button. Camera bookmarks.</li>
+      <li><b>Saves you cannot lose.</b> A timed autosave, a rescue save if the game crashes, a question before quitting, and a daily history you can go back to.</li>
+    </ul>
   </div>
 </section>
 
@@ -269,7 +575,11 @@
       </div>
       <div>
         <h3>A deterministic simulation</h3>
-        <p>The simulation is its own crate with no engine in it: same seed, same inputs, same city. It ticks on its own fixed clock, runs headless in tests and probes, and the renderer is a thin layer on top.</p>
+        <p>The simulation is its own crate with no engine in it: same seed, same inputs, same city. It runs on its own thread and its own fixed clock, headless in tests and probes, and the renderer is a thin layer on top. A city of more than 17,000 people has been played past day 80.</p>
+      </div>
+      <div>
+        <h3>To real scale</h3>
+        <p>People are drawn at real heights and walk at real paces. An articulated lorry is 16.5 m long, there is 5 m of headroom under a road deck, and a platform is as long as its train. Trees, cranes and animals are sized from life.</p>
       </div>
       <div>
         <h3>Minds are pluggable</h3>
@@ -277,7 +587,7 @@
       </div>
       <div>
         <h3>Built to be scripted</h3>
-        <p>A local JSON API with more than a hundred commands builds, inspects, moves the camera and takes screenshots; an MCP server wraps it for AI assistants. Every picture on this page was taken through it, with photo mode on.</p>
+        <p>A local JSON API with more than 150 commands builds, inspects, moves the camera and takes screenshots; an MCP server wraps it for AI assistants. The pictures on this page were taken through it.</p>
       </div>
     </div>
   </div>
@@ -286,19 +596,21 @@
 <section id="build">
   <div class="wrap">
     <h2><span class="path">/build</span>Build and run</h2>
-    <p>Windows 10 or 11 with a GPU that runs Vulkan or DirectX 12, and the stable Rust toolchain from <a href="https://rustup.rs">rustup.rs</a> (the MSVC build tools come with it). The first build compiles Bevy and takes several minutes.</p>
+    <p>There is no packaged download yet: you build the game from source. You need Windows 10 or 11 with a GPU that runs Vulkan or DirectX 12, and the stable Rust toolchain from <a href="https://rustup.rs">rustup.rs</a> (rustup offers to install the MSVC build tools). The first build compiles Bevy and takes several minutes.</p>
     <ol class="steps">
       <li>Get the source.
 <pre>git clone https://github.com/harveymoon/HEIFUNG-CITY
 cd HEIFUNG-CITY</pre></li>
-      <li>Build the game.
-<pre>cargo build -p nd_app --release</pre></li>
-      <li>Run it. The exe lands in <code>target/release/</code>; saves go into a <code>saves</code> folder beside it.
-<pre>target\release\heifung_city.exe</pre></li>
+      <li>Build and start the game in one go.
+<pre>cargo run --release -p nd_app</pre></li>
+      <li>Or build first and run the exe from <code>target\release</code>.
+<pre>cargo build -p nd_app --release
+target\release\heifung_city.exe</pre></li>
       <li>Optional: run the tests or a headless city in the terminal.
 <pre>cargo test --profile fast --workspace
 cargo run --example headless -p nd_sim -- 3</pre></li>
     </ol>
+    <p>Saves, settings and screenshots are kept in <code>%APPDATA%\HEIFUNG_CITY</code>. Set <code>ND_HOME</code> to use another folder.</p>
     <h3>Getting around</h3>
     <ul class="keys">
       <li><kbd>Right-drag</kbd> rotate, <kbd>Middle-drag</kbd> pan, <kbd>Wheel</kbd> zoom, <kbd>WASD</kbd> <kbd>Q</kbd> <kbd>E</kbd> move</li>
@@ -308,6 +620,7 @@ cargo run --example headless -p nd_sim -- 3</pre></li>
       <li><kbd>Space</kbd> pause, <kbd>-</kbd> <kbd>=</kbd> speed from 1× to 1024×</li>
       <li><kbd>Tab</kbd> walk the street, <kbd>Shift</kbd>+<kbd>Tab</kbd> drive, <kbd>J</kbd> City Data, <kbd>X</kbd> building viewer</li>
       <li><kbd>U</kbd> underground, <kbd>H</kbd> heat vision, <kbd>F10</kbd> photo mode</li>
+      <li><kbd>Ctrl</kbd>+<kbd>F</kbd> or <kbd>/</kbd> search the Build window, <kbd>Esc</kbd> menu. The in-game Help window lists every key.</li>
     </ul>
   </div>
 </section>
@@ -315,14 +628,33 @@ cargo run --example headless -p nd_sim -- 3</pre></li>
 <section id="roadmap">
   <div class="wrap">
     <h2><span class="path">/roadmap</span>Where it goes next</h2>
+    <p>None of this is in the game yet, and there are no dates.</p>
+
+    <article class="feature coming">
+      <div class="pair">
+        <figure class="shot"><a href="img/import-fjord.jpg"><img src="img/import-fjord.jpg" alt="Import tool preview: a 3D relief of real terrain with mountains, a fjord and a chain of small islands, drawn in map colours." loading="lazy" width="1280" height="720"></a><figcaption>Import tool preview: a fjord coast.</figcaption></figure>
+        <figure class="shot"><a href="img/import-islands.jpg"><img src="img/import-islands.jpg" alt="Import tool preview: a 3D relief of a real coast with many islands and one tall forested peak." loading="lazy" width="1280" height="720"></a><figcaption>Import tool preview: an island coast.</figcaption></figure>
+        <p class="credit"><b>These two pictures are previews from the import tool, not the game.</b> Data credits: Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. Produced using Copernicus WorldDEM-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium. GEBCO Bathymetric Compilation Group 2026 (2026) The GEBCO_2026 Grid - a continuous terrain model for oceans and land at 15 arc-second intervals. doi:10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa. Sea-floor heights from GEBCO; GEBCO does not endorse this product. River flow from outside the area: © HydroSHEDS (Lehner, B., Grill, G. 2013: Global river hydrography and network routing. Hydrological Processes 27(15)). Climate class: Beck, H.E. et al. (2023) High-resolution (1 km) Köppen-Geiger maps for 1901-2099 based on constrained CMIP6 projections. Scientific Data 10, 724. Climate normals: TerraClimate v1.1 (Abatzoglou, J.T. et al. 2018, Scientific Data 5, 170191; Abatzoglou et al. 2026, TerraClimate v1.1).</p>
+      </div>
+      <div>
+        <h3>Coming: start a city on a real place</h3>
+        <p>Pick a spot on Earth and start on its real terrain, coast, rivers, tree cover and climate. A separate import tool in <code>tools/world_import</code> can already fetch open data for a place and write a site file with a preview. <b>The game cannot load these files yet.</b></p>
+      </div>
+    </article>
+
     <ul class="road">
-      <li><b>A big world</b>Seamless map edges, an expandable map, sister cities, and in the end a planet with real places on the globe.</li>
+      <li><b>Much bigger maps</b>From 6 km across today toward 10 and 15 km, then regions, sister cities and in the end a planet.</li>
+      <li><b>Big freight and rail</b>Double track, real rail yards, large container and shipping terminals.</li>
+      <li><b>Airports, next</b>A placement preview, airports on reclaimed land, a small airstrip, and a people mover to Central Station.</li>
+      <li><b>Shaping the land</b>A terraforming editor before play, dredging and land-building during play.</li>
+      <li><b>Districts that change their streets</b>Each story sets its own surfaces, lamps, speeds and bike lanes.</li>
       <li><b>Underground first</b>Full metro stations with platforms, halls and escalators, then an undercity.</li>
+      <li><b>More ways to move</b>Street trams, a suspended monorail, hover-bike couriers.</li>
+      <li><b>Seasons</b>A real sun path and a year that turns.</li>
+      <li><b>Schools and budgets</b>Education that matters, city loans and department budgets.</li>
       <li><b>Future-city looks</b>Holographic billboards, skyways and smog days.</li>
-      <li><b>Drive mode</b>Take the wheel of a car in the traffic you built.</li>
-      <li><b>More ways to move</b>Cable cars, a suspended monorail, hover-bike couriers.</li>
-      <li><b>Music</b>Generative music under the city's sound.</li>
-      <li><b>A weekly paper</b>The city's news written up every week, optionally by a model.</li>
+      <li><b>Music and a weekly paper</b>Generative music under the city's sound; the city's news written up every week.</li>
+      <li><b>A packaged release</b>A download you can run without building it.</li>
     </ul>
   </div>
 </section>
@@ -370,11 +702,11 @@ cargo run --example headless -p nd_sim -- 3</pre></li>
     </div>
     <div>
       <h3>Licences and credits</h3>
-      <p>The game's fonts are Chakra Petch, IBM Plex Sans, IBM Plex Mono and Noto Sans Symbols 2, all under the <a href="fonts/OFL-ChakraPetch.txt">SIL Open Font License 1.1</a>; this page uses Chakra Petch. Every image here is a screenshot of the game. All people, firms and billionaires in it are fictional.</p>
+      <p>The game's fonts are Chakra Petch, IBM Plex Sans, IBM Plex Mono and Noto Sans Symbols 2, all under the <a href="fonts/OFL-ChakraPetch.txt">SIL Open Font License 1.1</a>; this page uses Chakra Petch. Every image of the game here is a screenshot of it; the two import-tool previews in the roadmap are marked and carry their data credits. All people, firms and billionaires in it are fictional.</p>
     </div>
     <div>
       <h3>Contribute</h3>
-      <p>Issues and pull requests are welcome on <a href="https://github.com/harveymoon/HEIFUNG-CITY">GitHub</a>. Start with the design doc in <code>docs/DESIGN.md</code>.</p>
+      <p>Issues and pull requests are welcome on <a href="https://github.com/harveymoon/HEIFUNG-CITY">GitHub</a>. Start with the design doc in <code>docs/DESIGN.md</code>. Where the ideas came from: <a href="#refs">references</a>.</p>
     </div>
   </div>
 </footer>
