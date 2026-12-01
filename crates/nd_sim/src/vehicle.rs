@@ -563,6 +563,19 @@ impl VehicleModel {
         m
     }
 
+    /// [r25-flagsb] (PT30-16, Harvey: "why does a cement mixer 'drive back
+    /// empty' to a cargo hub") A mixer lorry carries ready-mix from a
+    /// batching plant (in town, or the one out of town a site is supplied
+    /// from by road) and nothing else: concrete sold on by anyone else (the
+    /// port, a cargo hub, a freight yard, a merchant) goes as cement in a
+    /// bulk tanker, to be mixed on the site.
+    pub fn mixer_or_tanker(body: BodyType, seller: Option<BusinessKind>) -> BodyType {
+        match (body, seller) {
+            (BodyType::Mixer, Some(k)) if k != BusinessKind::BatchingPlant => BodyType::CementTanker,
+            _ => body,
+        }
+    }
+
     /// The lorry a load travels in: by the goods, the seller's trade, and
     /// whether it comes from out of town or goes to a building site.
     pub fn for_cargo(resource: Resource, seller: Option<BusinessKind>, to_site: bool, long_haul: bool, rng: &mut impl Rng) -> Self {
@@ -575,7 +588,7 @@ impl VehicleModel {
                 if resource == Resource::Metal {
                     BodyType::Flatbed
                 } else {
-                    row.truck
+                    Self::mixer_or_tanker(row.truck, seller)
                 }
             } else if rng.random_bool(0.6) {
                 BodyType::PanelTruck
@@ -595,7 +608,7 @@ impl VehicleModel {
             // [r17-goods] Logs come in from out of town on log lorries, a
             // nuclear plant's fuel on the flask carrier, ready-mix in a
             // mixer: never in a semi's box.
-            let mut m = Self::new(VehicleClass::Mid, resource.row().truck);
+            let mut m = Self::new(VehicleClass::Mid, Self::mixer_or_tanker(resource.row().truck, seller));
             m.livery = seller.map(Livery::for_business).unwrap_or(Livery::None);
             if m.body == BodyType::Flatbed {
                 m.boxed = Load::of(resource).code();

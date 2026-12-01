@@ -586,15 +586,31 @@ pub fn depot(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
                     continue;
                 }
                 let stack = rng.random_range(1..=3);
+                // [r25-flagsb] (PT30-15) Corner castings on corner castings:
+                // a forty-footer on a forty-footer or on two twenty-footers
+                // end to end, twenty-footers only on twenty-footers. (Each
+                // tier picked its own length, so a forty-footer stood on one
+                // twenty-footer, both ends in the air.)
+                let room_forty = c.inside_local(Vec2::new(u + CONTAINER_40 * 0.5, v)) && c.inside_local(Vec2::new(u - CONTAINER_40 * 0.5, v));
+                let mut on_forty = false;
                 for k in 0..stack {
-                    let forty = rng.random_bool(0.7);
-                    let len = if forty { CONTAINER_40 } else { CONTAINER_20 };
-                    if !c.inside_local(Vec2::new(u + len * 0.5, v)) || !c.inside_local(Vec2::new(u - len * 0.5, v)) {
+                    let forty = room_forty && (on_forty || rng.random_bool(0.7));
+                    if !room_forty && (!c.inside_local(Vec2::new(u + CONTAINER_20 * 0.5, v)) || !c.inside_local(Vec2::new(u - CONTAINER_20 * 0.5, v))) {
                         break;
                     }
                     // [r4] (K33) The standard box, in a line's colours.
-                    let line = shipping_line(rng.random());
-                    iso_container(g, c, rng, u, v, 0.0, forty, k as f32 * CONTAINER_H, line, BoxLook::Dry);
+                    let y = k as f32 * CONTAINER_H;
+                    if forty || !room_forty {
+                        // (A place too short for a forty-footer: twenties, one on one.)
+                        let line = shipping_line(rng.random());
+                        iso_container(g, c, rng, u, v, 0.0, forty, y, line, BoxLook::Dry);
+                        on_forty = forty;
+                    } else {
+                        for side in [-1.0, 1.0] {
+                            let line = shipping_line(rng.random());
+                            iso_container(g, c, rng, u + side * TWENTY_SHIFT, v, 0.0, false, y, line, BoxLook::Dry);
+                        }
+                    }
                 }
             }
         }

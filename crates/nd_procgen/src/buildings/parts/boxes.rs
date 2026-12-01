@@ -31,35 +31,182 @@ pub fn box_slot(g: &mut Geometry, c: &Ctx, u: f32, v: f32, yaw: f32, y0: f32, ti
 /// Which slot each box takes (`forty` per box, in order): ground tiers
 /// first; a twenty-footer in a forty-foot slot takes one half (the next one
 /// the other), a forty-footer a forty-foot slot. Boxes past the last slot
-/// are not drawn. Returns (box index, floor centre, yaw).
+/// are not drawn. [r25-flagsb] (PT30-15) Stacked by the real rule
+/// (`stand_legal`): corner castings on corner castings, no forty-footer on
+/// one twenty-footer. Returns (box index, floor centre, yaw).
 pub fn lay_out_boxes(forty: &[bool], slots: &[BoxSlot]) -> Vec<(usize, Vec3, f32)> {
     let mut order: Vec<usize> = (0..slots.len()).collect();
     order.sort_by_key(|&i| (slots[i].tier, i));
+    if slots.iter().any(|s| s.forty) {
+        order.retain(|&i| slots[i].forty);
+        let mut cell: Vec<[Option<usize>; 2]> = vec![[None; 2]; slots.len()];
+        for (k, &f) in forty.iter().enumerate() {
+            if f {
+                if let Some(&i) = order.iter().find(|&&i| cell[i] == [None, None]) {
+                    cell[i] = [Some(k); 2];
+                }
+            } else if let Some((i, h)) = order.iter().find_map(|&i| (0..2).find(|&h| cell[i][h].is_none()).map(|h| (i, h))) {
+                cell[i][h] = Some(k);
+            }
+        }
+        let boxes: Vec<(bool, Option<u16>)> = forty.iter().map(|&f| (f, None)).collect();
+        return stand_legal(&boxes, slots, &order, &cell);
+    }
+    // Twenty-foot slots only: one box each, from the ground up.
     let mut used = vec![false; slots.len()];
-    let mut half: Option<usize> = None;
     let mut out = Vec::new();
-    let shift = |s: &BoxSlot, d: f32| s.at + Vec3::new(s.yaw.cos(), 0.0, s.yaw.sin()) * d;
-    // A slot above another is usable only once the one below is taken.
     let below: Vec<Option<usize>> = slots.iter().map(|a| if a.tier == 0 { None } else { slots.iter().position(|b| b.tier + 1 == a.tier && Vec2::new(b.at.x - a.at.x, b.at.z - a.at.z).length() < 0.5) }).collect();
-    let below_ok = |i: usize, used: &[bool]| below[i].is_none_or(|j| used[j]);
     for (k, &f) in forty.iter().enumerate() {
         if f {
-            let Some(&i) = order.iter().find(|&&i| !used[i] && slots[i].forty && below_ok(i, &used)) else { continue };
-            used[i] = true;
-            out.push((k, slots[i].at, slots[i].yaw));
-        } else if let Some(i) = half.take() {
-            out.push((k, shift(&slots[i], CONTAINER_20 * 0.5 + 0.02), slots[i].yaw));
-        } else {
-            let Some(&i) = order.iter().find(|&&i| !used[i] && below_ok(i, &used)) else { continue };
-            used[i] = true;
-            if slots[i].forty {
-                half = Some(i);
-                out.push((k, shift(&slots[i], -(CONTAINER_20 * 0.5 + 0.02)), slots[i].yaw));
+            continue;
+        }
+        let Some(&i) = order.iter().find(|&&i| !used[i] && below[i].is_none_or(|j| used[j])) else { continue };
+        used[i] = true;
+        out.push((k, slots[i].at, slots[i].yaw));
+    }
+    out
+}
+
+/// [r25-flagsb] (PT30-15) How far each of two twenty-footers standing end to
+/// end lies from the middle of the forty-foot place they share: their outer
+/// corner castings over the corners of a forty-footer (two 20 ft boxes and
+/// the 76 mm gap between them are one 40 ft box long).
+pub const TWENTY_SHIFT: f32 = (CONTAINER_40 - CONTAINER_20) * 0.5;
+
+/// [r25-flagsb] One tier of a bay (a forty-foot place and all that stands on
+/// it): a forty-footer, two twenty-footers end to end, or one twenty-footer
+/// in one half.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tier {
+    Forty(usize),
+    Pair(usize, usize),
+    Single(usize, usize),
+}
+
+/// [r25-flagsb] (PT30-15, Harvey: "you cant put a big one on top of a
+/// single little one, there needs to be two small ones") Stand the boxes
+/// in `cell` (who has each half of each slot, as the sim placed them) by
+/// the rule of a real yard: every box's corner castings rest on the corner
+/// castings of what is under it. In each bay the twenty-footers go two by
+/// two at the bottom, the forty-footers on them (a forty on a forty or on
+/// two twenties, never on one; no twenty on a forty, whose roof carries
+/// nothing between its ends), and an odd twenty-footer only on twenties or
+/// the ground. An odd one in a bay with forty-footers is rehandled: beside
+/// another bay's odd one, with another homeless one under a bay's forties,
+/// onto an empty place or a bay of twenties, or (the yard nearly full) onto
+/// a bay cleared of its forty-footers for it. Returns (box, floor, yaw).
+fn stand_legal(boxes: &[(bool, Option<u16>)], slots: &[BoxSlot], order: &[usize], cell: &[[Option<usize>; 2]]) -> Vec<(usize, Vec3, f32)> {
+    // The bays: each ground place in `order` and the places over it.
+    let near = |a: &BoxSlot, b: &BoxSlot| Vec2::new(b.at.x - a.at.x, b.at.z - a.at.z).length() < 0.5;
+    let mut bays: Vec<Vec<usize>> = Vec::new();
+    for &i in order {
+        match bays.iter_mut().find(|bay| near(&slots[bay[0]], &slots[i])) {
+            Some(bay) => bay.push(i),
+            None => bays.push(vec![i]),
+        }
+    }
+    for bay in &mut bays {
+        bay.sort_by_key(|&i| slots[i].tier);
+    }
+    let mut stacks: Vec<Vec<Tier>> = Vec::with_capacity(bays.len());
+    let mut homeless: Vec<(usize, usize)> = Vec::new();
+    for (n, bay) in bays.iter().enumerate() {
+        let (mut fs, mut a, mut b) = (Vec::new(), Vec::new(), Vec::new());
+        for (t, &i) in bay.iter().enumerate() {
+            match cell[i] {
+                [Some(x), Some(y)] if x == y => fs.push((t, x)),
+                c => {
+                    if let Some(x) = c[0] {
+                        a.push((t, x));
+                    }
+                    if let Some(y) = c[1] {
+                        b.push((t, y));
+                    }
+                }
+            }
+        }
+        while a.len() > b.len() + 1 {
+            b.push(a.pop().expect("longer"));
+        }
+        while b.len() > a.len() + 1 {
+            a.push(b.pop().expect("longer"));
+        }
+        let pairs = a.len().min(b.len());
+        let mut stack: Vec<Tier> = (0..pairs).map(|p| Tier::Pair(a[p].1, b[p].1)).collect();
+        stack.extend(fs.iter().map(|&(_, k)| Tier::Forty(k)));
+        let odd = if a.len() > pairs { Some((a[pairs].1, 0)) } else if b.len() > pairs { Some((b[pairs].1, 1)) } else { None };
+        if let Some((k, half)) = odd {
+            if fs.is_empty() {
+                stack.push(Tier::Single(k, half));
             } else {
-                out.push((k, slots[i].at, slots[i].yaw));
+                homeless.push((k, n));
+            }
+        }
+        stacks.push(stack);
+    }
+    let has_forty = |s: &[Tier]| s.iter().any(|t| matches!(t, Tier::Forty(_)));
+    let pairs_in = |s: &[Tier]| s.iter().filter(|t| matches!(t, Tier::Pair(..))).count();
+    // An odd one beside another bay's odd one.
+    homeless.retain(|&(k, _)| {
+        let Some(s) = stacks.iter_mut().find(|s| matches!(s.last(), Some(Tier::Single(..)))) else { return true };
+        let Some(Tier::Single(o, half)) = s.pop() else { unreachable!() };
+        s.push(if half == 0 { Tier::Pair(o, k) } else { Tier::Pair(k, o) });
+        false
+    });
+    // Two homeless ones together, under the forties of the first one's bay
+    // (it has the room the two of them left).
+    while homeless.len() >= 2 {
+        let (x, n) = homeless.remove(0);
+        let (y, _) = homeless.remove(0);
+        let n = if stacks[n].len() < bays[n].len() { n } else { (0..stacks.len()).find(|&m| stacks[m].len() < bays[m].len() && !matches!(stacks[m].last(), Some(Tier::Single(..)))).unwrap_or(n) };
+        let at = pairs_in(&stacks[n]);
+        stacks[n].insert(at, Tier::Pair(x, y));
+    }
+    if let Some((k, own)) = homeless.pop() {
+        let room = |n: usize, s: &[Tier]| bays[n].len().saturating_sub(s.len());
+        let spot = stacks.iter().position(|s| s.is_empty()).or_else(|| stacks.iter().enumerate().position(|(n, s)| !has_forty(s) && room(n, s) > 0));
+        if let Some(n) = spot {
+            stacks[n].push(Tier::Single(k, 0));
+        } else {
+            // Clear a bay of its forty-footers for it: the one with the
+            // fewest, where the other bays have the room for them.
+            let mut by_forties: Vec<(usize, usize)> = stacks.iter().enumerate().map(|(n, s)| (s.iter().filter(|t| matches!(t, Tier::Forty(_))).count(), n)).collect();
+            by_forties.sort();
+            let takes = |n: usize, s: &[Tier]| if matches!(s.last(), Some(Tier::Single(..))) { 0 } else { room(n, s) };
+            let cleared = by_forties.into_iter().find(|&(f, c)| stacks.iter().enumerate().filter(|(n, _)| *n != c).map(|(n, s)| takes(n, s)).sum::<usize>() >= f);
+            match cleared {
+                Some((_, c)) => {
+                    let moved: Vec<Tier> = stacks[c].iter().copied().filter(|t| matches!(t, Tier::Forty(_))).collect();
+                    stacks[c].retain(|t| !matches!(t, Tier::Forty(_)));
+                    for t in moved {
+                        let n = (0..stacks.len()).find(|&n| n != c && takes(n, &stacks[n]) > 0).expect("counted: there is room");
+                        stacks[n].push(t);
+                    }
+                    stacks[c].push(Tier::Single(k, 0));
+                }
+                // (No room to rehandle: the yard is full to its last bay.)
+                None => stacks[own].push(Tier::Single(k, 0)),
             }
         }
     }
+    let shift = |s: &BoxSlot, d: f32| s.at + Vec3::new(s.yaw.cos(), 0.0, s.yaw.sin()) * d;
+    let mut out = Vec::new();
+    for (bay, stack) in bays.iter().zip(&stacks) {
+        for (t, tier) in stack.iter().enumerate() {
+            let Some(&i) = bay.get(t) else { break };
+            let s = &slots[i];
+            match *tier {
+                Tier::Forty(k) => out.push((k, s.at, s.yaw)),
+                Tier::Pair(x, y) => {
+                    out.push((x, shift(s, -TWENTY_SHIFT), s.yaw));
+                    out.push((y, shift(s, TWENTY_SHIFT), s.yaw));
+                }
+                Tier::Single(k, half) => out.push((k, shift(s, if half == 0 { -TWENTY_SHIFT } else { TWENTY_SHIFT }), s.yaw)),
+            }
+        }
+    }
+    let _ = boxes;
+    out.sort_by_key(|x| x.0);
     out
 }
 
@@ -116,7 +263,8 @@ pub fn stack_room(slots: &[BoxSlot]) -> usize {
 /// boxes ever share space; and a box whose slot below is empty (the box
 /// under it lifted out) is drawn sitting on what is there, never in the
 /// air. Each box keeps its place while it stays, so nothing in a stack
-/// moves when another box comes or goes. [r11-box-stock] Past the drawn
+/// moves when another box comes or goes, [r25-flagsb] but for the boxes a
+/// real yard would rehandle to keep the stack sound (`stand_legal`). [r11-box-stock] Past the drawn
 /// stacks a full yard stacks [`EXTRA_TIERS`] higher; a box whose place
 /// it cannot stand in (past them all) takes the first free one,
 /// so a depot holding no more than [`stack_room`] draws every box.
@@ -169,6 +317,10 @@ pub fn stand_boxes(boxes: &[(bool, Option<u16>)], slots: &[BoxSlot]) -> Vec<(usi
             None => {}
         }
     }
+    // [r25-flagsb] (PT30-15) Forty-foot places: stacked by the real rule.
+    if per == 2 {
+        return stand_legal(boxes, &slots, &order, &cell);
+    }
     // The slot under each (same spot, one tier down).
     let below: Vec<Option<usize>> = slots.iter().map(|a| if a.tier == 0 { None } else { slots.iter().position(|b| b.tier + 1 == a.tier && Vec2::new(b.at.x - a.at.x, b.at.z - a.at.z).length() < 0.5) }).collect();
     // Settle the stacks from the ground up: a box drops while the halves it
@@ -208,7 +360,7 @@ pub fn stand_boxes(boxes: &[(bool, Option<u16>)], slots: &[BoxSlot]) -> Vec<(usi
             _ => {
                 for (half, k) in c.iter().enumerate() {
                     let Some(k) = *k else { continue };
-                    let at = if !s.forty { s.at } else { shift(s, if half == 0 { -1.0 } else { 1.0 } * (CONTAINER_20 * 0.5 + 0.02)) };
+                    let at = if !s.forty { s.at } else { shift(s, if half == 0 { -1.0 } else { 1.0 } * (TWENTY_SHIFT)) };
                     out.push((k, at, s.yaw));
                 }
             }

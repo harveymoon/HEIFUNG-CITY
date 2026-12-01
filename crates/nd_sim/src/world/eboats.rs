@@ -320,6 +320,7 @@ impl World {
                 port,
                 duty: None,
                 barge: None,
+                clear: Default::default(),
             });
         }
     }
