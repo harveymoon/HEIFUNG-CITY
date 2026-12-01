@@ -199,6 +199,7 @@ kbd {
 .minis .shot > a::before, .minis .shot > a::after { width: 12px; height: 12px; border-width: 1.5px; }
 .minis .shot > a::before { top: -4px; left: -4px; }
 .minis .shot > a::after { bottom: -4px; right: -4px; }
+.minis figcaption, .pair figcaption { margin-top: 6px; font-size: 0.8rem; line-height: 1.35; }
 
 /* Galleries */
 .grid { display: grid; gap: 28px 22px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); margin-top: 36px; }
