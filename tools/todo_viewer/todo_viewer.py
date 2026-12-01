@@ -24,7 +24,7 @@ REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 TODO = os.path.join(REPO, "todo.md")
 PRIO = os.path.join(REPO, "todo_priority.json")
 PORT = int(os.environ.get("TODO_VIEWER_PORT", "4830"))
-BUCKETS = ["now", "next", "soon", "later", "skip"]
+BUCKETS = ["running", "now", "next", "soon", "later", "skip"]
 LOCK = threading.Lock()
 
 ITEM_RE = re.compile(r"^(\s*)- \[( |x|X)\]\s?(.*)$")
