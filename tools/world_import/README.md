@@ -36,6 +36,7 @@ this tool are fine; never release builds of the game.
 wi fetch   --lat 22.3 --lon 114.2 --size 10800 --plan     # what would be downloaded
 wi fetch   --lat 22.3 --lon 114.2 --size 10800            # download into the cache
 wi convert --lat 22.3 --lon 114.2 --size 10800 -o x.hfsite
+wi convert --like old.hfsite -o new.hfsite                # the same area as a site file: its exact centre, size and far land
 wi convert --synthetic --size 3600 -o test.hfsite         # made-up site, no network
 wi convert --fixture --size 10800 -o f.hfsite --preview f.png  # full conversion of fake fetched data (+ f_raw.png)
 wi info    x.hfsite --full                                # header, sizes, verify, checks

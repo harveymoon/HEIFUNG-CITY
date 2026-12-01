@@ -3,6 +3,7 @@
 //! ```text
 //! wi fetch   --lat 22.3 --lon 114.2 --size 10800 [--plan]     fetch into the cache
 //! wi convert --lat 22.3 --lon 114.2 --size 10800 -o x.hfsite  fetch (cached) + convert
+//! wi convert --like old.hfsite -o new.hfsite                 the same area as a site file (exact centre, size, far land)
 //! wi convert --synthetic --size 3600 -o test.hfsite           made-up site, no network
 //! wi convert --fixture --size 3600 -o f.hfsite --preview f.png  full conversion of fake fetched data
 //! wi info    x.hfsite [--full]                                 summary (+ verify)
@@ -86,6 +87,11 @@ enum Cmd {
         /// Far land radius, metres.
         #[arg(long, default_value_t = wi_site::DEFAULT_FAR_RADIUS_M)]
         far: f64,
+        /// Take the area from this site file instead of --lat/--lon/--size/--far:
+        /// its exact centre, map size and far-land radius (to make a place
+        /// again with today's tool; the file is only read).
+        #[arg(long, conflicts_with_all = ["lat", "lon", "synthetic", "fixture"])]
+        like: Option<PathBuf>,
         /// Write a made-up site instead (no network); place defaults to 22.3N 114.2E.
         #[arg(long)]
         synthetic: bool,
@@ -296,6 +302,14 @@ fn coast_compare(before: &std::path::Path, after: &std::path::Path, pair: Option
     ))
 }
 
+/// Do two paths name the same file (when both exist)?
+fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 fn cache(p: &Option<PathBuf>) -> wi_fetch::cache::Cache {
     p.as_ref().map(wi_fetch::cache::Cache::at).unwrap_or_else(wi_fetch::cache::Cache::from_env)
 }
@@ -366,7 +380,7 @@ fn main() -> Result<()> {
                 println!("saved {} ({} bytes)", p.display(), std::fs::metadata(&p)?.len());
             }
         }
-        Cmd::Convert { lat, lon, size, far, synthetic, fixture, wbm, out, cache: c, vertical_scale, smoothing, detail, lowest_water_datum, coast, no_osm, preview } => {
+        Cmd::Convert { lat, lon, size, far, like, synthetic, fixture, wbm, out, cache: c, vertical_scale, smoothing, detail, lowest_water_datum, coast, no_osm, preview } => {
             let opts = wi_convert::ConvertOptions {
                 vertical_scale,
                 smoothing,
@@ -392,9 +406,19 @@ fn main() -> Result<()> {
                 println!("converted in {:.2} s", t1.elapsed().as_secs_f64());
                 s
             } else {
-                let (Some(lat), Some(lon)) = (lat, lon) else { anyhow::bail!("--lat and --lon are needed (or --synthetic / --fixture)") };
-                let place = Place { lat, lon, size, far };
-                let mut req = wi_fetch::FetchRequest::new(place.area()?);
+                let area = match &like {
+                    Some(f) => {
+                        anyhow::ensure!(!same_file(f, &out), "--like and --out are the same file: the site to copy the area from is never replaced");
+                        let a = wi_site::read_header(f)?.area;
+                        println!("area of {}: centre {}, {}  map {} m  far {} m", f.display(), a.center_lat_deg, a.center_lon_deg, a.size_m, a.far_radius_m);
+                        a
+                    }
+                    None => {
+                        let (Some(lat), Some(lon)) = (lat, lon) else { anyhow::bail!("--lat and --lon are needed (or --like / --synthetic / --fixture)") };
+                        Place { lat, lon, size, far }.area()?
+                    }
+                };
+                let mut req = wi_fetch::FetchRequest::new(area);
                 req.osm = !no_osm;
                 let data = wi_fetch::fetch(&req, &cache(&c))?;
                 println!("fetched in {:.2} s", t0.elapsed().as_secs_f64());
