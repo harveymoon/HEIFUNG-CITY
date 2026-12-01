@@ -73,7 +73,7 @@ pub fn check_headers(method: &str, headers: &[(String, String)], port: u16) -> R
 /// `temp`. Returns the absolute path (not canonicalised, for readable
 /// replies); its parent folder may not exist yet.
 pub fn confine(raw: &str, ext: &str, cwd: &Path, temp: &Path) -> Result<PathBuf, String> {
-    let allowed = || format!("paths must be inside saves/, screenshots/ or exports/ (relative to {}) or the temp folder {}", show(cwd), show(temp));
+    let allowed = || format!("paths must be inside saves/, screenshots/ or exports/ (site files: sites/) (relative to {}) or the temp folder {}", show(cwd), show(temp));
     let raw = raw.trim();
     if raw.is_empty() || raw.contains('\0') {
         return Err("empty path".into());
@@ -96,7 +96,13 @@ pub fn confine(raw: &str, ext: &str, cwd: &Path, temp: &Path) -> Result<PathBuf,
     }
     let abs: PathBuf = cwd.join(p).components().filter(|c| *c != Component::CurDir).collect();
     let real = resolve(&abs).map_err(|e| format!("cannot resolve {}: {e}", show(&abs)))?;
-    for root in [cwd.join("saves"), cwd.join("screenshots"), cwd.join("exports"), temp.to_path_buf()] {
+    // [r25-site] `sites/` holds the real-place site files: allowed for
+    // `.hfsite` only (nothing else is read from or written to it).
+    let mut roots = vec![cwd.join("saves"), cwd.join("screenshots"), cwd.join("exports"), temp.to_path_buf()];
+    if ext.eq_ignore_ascii_case("hfsite") {
+        roots.push(cwd.join("sites"));
+    }
+    for root in roots {
         let Ok(root) = resolve(&root) else { continue };
         if real.starts_with(&root) && real != root {
             return Ok(abs);

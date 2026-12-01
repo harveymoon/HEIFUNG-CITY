@@ -19,12 +19,42 @@ pub(super) fn seed_demo(_: &Value, ctx: &mut Ctx) -> Result<Value, String> {
 
 /// What `new_game` checks before it asks for `confirm`.
 pub(super) fn new_game_replaces(cmd: &Value, _: &Ctx) -> Result<Replaces, String> {
+    if let Some(site) = opt_str(cmd, "site")? {
+        let path = super::files::allowed_path(site, "hfsite", false)?;
+        if !path.is_file() {
+            return Err(format!("no site file at {}", path.display()));
+        }
+        land::site_start_from(cmd)?;
+        opt_str(cmd, "name")?;
+        return Ok(Replaces::IfUnsaved);
+    }
     land::params_from(cmd)?;
     opt_str(cmd, "name")?;
     Ok(Replaces::IfUnsaved)
 }
 
 pub(super) fn new_game(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
+    // [r25-site] On a real site file.
+    if let Some(site) = opt_str(cmd, "site")? {
+        let path = super::files::allowed_path(site, "hfsite", false)?;
+        let start = land::site_start_from(cmd)?;
+        let name = opt_str(cmd, "name")?;
+        let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let t = std::time::Instant::now();
+        ctx.sim.new_game_on_site(&bytes, &start)?;
+        ctx.saves.title = false;
+        ctx.sim.paused = false;
+        if let Some(name) = name {
+            ctx.sim.set_city_name(name);
+        }
+        let label = ctx.sim.world.landscape.site_ground().map(|s| s.label.clone()).unwrap_or_default();
+        ctx.tools.status = format!("New city on the real site {label}");
+        ctx.history.follow_city(ctx.sim.generation, &ctx.sim.world, "new game");
+        let mut v = land::summary(&ctx.sim.world);
+        v["identity"] = identity::identity_json(&ctx.sim.world);
+        v["started_ms"] = json!(t.elapsed().as_millis() as u64);
+        return Ok(v);
+    }
     let params = land::params_from(cmd)?;
     let name = opt_str(cmd, "name")?;
     ctx.saves.title = false;

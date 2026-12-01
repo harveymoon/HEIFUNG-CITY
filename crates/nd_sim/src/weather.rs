@@ -62,7 +62,7 @@ impl Spell {
 }
 
 /// What a climate's weather is like.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ClimateProfile {
     /// Daily mean temperature, °C, and the swing either side of it from the
     /// cool of dawn to the heat of mid-afternoon (on a clear day).
@@ -91,6 +91,60 @@ pub fn profile(c: Climate) -> ClimateProfile {
         Climate::Tropical => ClimateProfile { mean_temp_c: 28.0, daily_swing_c: 4.0, cloud: 0.22, afternoon_cloud: 0.42, mean_wind_ms: 6.0, sun: 1.08, heat_wave: 0.05, cold_snap: 0.0, storm: 0.06 },
         Climate::Arctic => ClimateProfile { mean_temp_c: -6.0, daily_swing_c: 3.5, cloud: 0.55, afternoon_cloud: 0.0, mean_wind_ms: 9.0, sun: 0.55, heat_wave: 0.0, cold_snap: 0.08, storm: 0.07 },
         Climate::Volcanic => ClimateProfile { mean_temp_c: 3.0, daily_swing_c: 3.0, cloud: 0.62, afternoon_cloud: 0.05, mean_wind_ms: 9.5, sun: 0.6, heat_wave: 0.0, cold_snap: 0.06, storm: 0.08 },
+    }
+}
+
+/// [r25-site] A real place's weather from its climate normals (a site
+/// file's monthly temperature, rain, wind and sun, averaged over the year:
+/// the game has no seasons yet). `base` is the game climate its Köppen
+/// class picked: it supplies what the normals do not say (how often a heat
+/// wave, a cold snap or a storm sets in, the afternoon build-up of cloud).
+/// `above_sample_m`: how far the city stands above the height the normals
+/// were sampled at (the air cools about 6.5 °C per km).
+pub fn site_profile(c: &wi_site::Climate, base: Climate, above_sample_m: f32) -> ClimateProfile {
+    let d = profile(base);
+    let mean = |m: &[f32; 12]| m.iter().sum::<f32>() / 12.0;
+    let mean_temp_c = mean(&c.t_mean_c) - 0.0065 * above_sample_m.clamp(-1500.0, 3000.0);
+    let daily_swing_c = ((mean(&c.t_max_c) - mean(&c.t_min_c)) * 0.5).clamp(1.5, 12.0);
+    // The share of the day the sun is out (against a 12 hour mean day).
+    let sunny = (mean(&c.sunshine_h) / 12.0).clamp(0.0, 1.0);
+    let rain_mm = c.precip_mm.iter().sum::<f32>();
+    // Cloud: little sunshine and much rain make a grey sky. The afternoon
+    // build-up (the base's) comes on top, so it is taken off the mean.
+    let wet = smoothstep(150.0, 1600.0, rain_mm);
+    let cloud = ((0.92 - sunny) * (0.65 + 0.55 * wet) - d.afternoon_cloud * 0.35).clamp(0.06, 0.78);
+    // The normals' wind is at 10 m; a turbine's hub is at about 80 m
+    // over rough ground (the power law with exponent 0.2 to 100 m: 1.6; the
+    // gridded normals also read low against a mast).
+    let mean_wind_ms = (mean(&c.wind_ms) * 1.6).clamp(2.5, 12.0);
+    // The sun on a clear day: the all-sky radiation with the cloud taken
+    // back out (Angstrom: all-sky = clear x (0.33 + 0.67 x sunshine share)),
+    // against a desert's clear sky (about 300 W/m² over the year).
+    let sun = (mean(&c.solar_wm2) / (0.33 + 0.67 * sunny) / 300.0).clamp(0.3, 1.1);
+    // A place that never sees a warm month has no heat waves; one that
+    // never freezes no cold snaps.
+    let warmest = c.t_max_c.iter().copied().fold(f32::MIN, f32::max);
+    let coldest = c.t_min_c.iter().copied().fold(f32::MAX, f32::min);
+    let heat_wave = if warmest < 18.0 { 0.0 } else { d.heat_wave.max(0.02) };
+    let cold_snap = if coldest > 8.0 { 0.0 } else { d.cold_snap.max(0.02) };
+    ClimateProfile { mean_temp_c, daily_swing_c, cloud, afternoon_cloud: d.afternoon_cloud, mean_wind_ms, sun, heat_wave, cold_snap, storm: d.storm }
+}
+
+/// [r25-site] The weather profile of a landscape: a real site's normals,
+/// or the generated map's climate.
+pub fn land_profile(land: &Landscape) -> ClimateProfile {
+    land.site_profile().unwrap_or_else(|| profile(land.params.climate))
+}
+
+impl Landscape {
+    /// [r25-site] The real place's weather, if this is a site with climate
+    /// normals: [`site_profile`] at the height of the starting map's centre.
+    pub fn site_profile(&self) -> Option<ClimateProfile> {
+        let c = self.site_climate()?;
+        let vs = self.site_ground().map_or(1.0, |s| s.vertical_scale.max(0.1));
+        // True height of the city's centre (the vertical scale is a look).
+        let centre = self.height(Vec2::ZERO).max(0.0) / vs;
+        Some(site_profile(c, self.params.climate, centre - c.sample_elevation_m))
     }
 }
 
@@ -164,6 +218,10 @@ pub struct Weather {
     /// The map's climate, kept here so the weather reads on its own.
     #[serde(default)]
     pub climate: Climate,
+    /// [r25-site] A real place's own profile ([`site_profile`]); `None` on
+    /// a generated map, which reads its climate's row of the table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normals: Option<ClimateProfile>,
 }
 
 fn mild() -> f32 {
@@ -180,11 +238,23 @@ impl Weather {
     /// A fresh map's weather: the climate's ordinary day at midnight.
     pub fn for_climate(climate: Climate) -> Self {
         let p = profile(climate);
-        Self { cloud: p.cloud.max(0.1), wind: 0.45, temp_c: p.mean_temp_c + p.daily_swing_c * diurnal(0.0), temp_anomaly: 0.0, spell: Spell::Normal, spell_hours: 0, climate }
+        Self { cloud: p.cloud.max(0.1), wind: 0.45, temp_c: p.mean_temp_c + p.daily_swing_c * diurnal(0.0), temp_anomaly: 0.0, spell: Spell::Normal, spell_hours: 0, climate, normals: None }
+    }
+
+    /// [r25-site] A fresh map's weather on `land`: a real site's normals
+    /// when it has them.
+    pub fn for_land(land: &Landscape) -> Self {
+        let mut w = Self::for_climate(land.params.climate);
+        if let Some(p) = land.site_profile() {
+            w.normals = Some(p);
+            w.cloud = p.cloud.max(0.1);
+            w.temp_c = p.mean_temp_c + p.daily_swing_c * diurnal(0.0);
+        }
+        w
     }
 
     pub fn profile(&self) -> ClimateProfile {
-        profile(self.climate)
+        self.normals.unwrap_or_else(|| profile(self.climate))
     }
 
     /// One hour on: `abs_hour` is the sim's hour count since the start
@@ -196,7 +266,7 @@ impl Weather {
         let dc: f32 = rng.random_range(-0.08..0.08);
         let dw: f32 = rng.random_range(-0.07..0.07);
         self.climate = climate;
-        let p = profile(climate);
+        let p = self.profile();
         let hour = (abs_hour % 24) as f32;
         // Spells: run down the one on, or maybe start one.
         if self.spell_hours > 0 {
@@ -373,8 +443,9 @@ pub fn wind_site(land: &Landscape, p: Vec2) -> f32 {
     let ring = (0..8).map(|k| land.height(p + Vec2::from_angle(k as f32 * TAU / 8.0) * EXPOSURE_RING)).sum::<f32>() / 8.0;
     // Up on a rise or down in a hollow, against the ground around.
     let exposure = ((h - ring) / 12.0).tanh();
-    // High ground catches the stronger wind aloft.
-    let altitude = (h.max(0.0) / 90.0).min(1.0);
+    // High ground catches the stronger wind aloft ([r25-site] on a real
+    // site: high above the site's low ground, not above the sea).
+    let altitude = ((h - land.base_level()).max(0.0) / 90.0).min(1.0);
     // Open water: nothing in the wind's way. Rivers and lakes count less
     // than wide water simply by being narrow (the raster's distance).
     let wd = land.water_distance(p);
@@ -395,7 +466,7 @@ pub fn solar_site(land: &Landscape, p: Vec2) -> f32 {
 
 /// The mean wind at `p` on an ordinary day, m/s (what the wind layer shows).
 pub fn mean_wind_ms_at(land: &Landscape, p: Vec2) -> f32 {
-    let ordinary = Weather { wind: 0.45, ..Weather::for_climate(land.params.climate) };
+    let ordinary = Weather { wind: 0.45, ..Weather::for_land(land) };
     ordinary.wind_ms() * wind_site(land, p)
 }
 
@@ -406,7 +477,7 @@ pub fn wind_yield_at(land: &Landscape, p: Vec2) -> f32 {
 
 /// The sun at `p` with its climate, `0..~1.1` (1: the desert's open ground).
 pub fn sun_at(land: &Landscape, p: Vec2) -> f32 {
-    profile(land.params.climate).sun * solar_site(land, p)
+    land_profile(land).sun * solar_site(land, p)
 }
 
 /// What a wind or solar plant at a lot reads off the map: its climate and

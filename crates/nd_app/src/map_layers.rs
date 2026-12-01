@@ -355,7 +355,7 @@ fn legend_land_tiles(ui: &mut egui::Ui, ctx: &LegendCtx) {
     small(ui, "click a price on the map, or pick a tile in the Land for sale window");
     let w = ctx.world;
     let n = w.landscape.tiles.len();
-    small(ui, &format!("tiles of {:.1} km; {n} of {} bought; each costs more than the last", nd_sim::landscape::TILE / 1000.0, nd_sim::landscape::outer_tiles().len()));
+    small(ui, &format!("tiles of {:.1} km; {n} of {} bought; each costs more than the last", nd_sim::landscape::TILE / 1000.0, w.landscape.outer_tiles().len()));
 }
 
 fn legend_danger(ui: &mut egui::Ui, ctx: &LegendCtx) {

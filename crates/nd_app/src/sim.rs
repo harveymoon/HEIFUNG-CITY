@@ -201,7 +201,20 @@ impl Sim {
     }
 
     pub fn new() -> Self {
-        let world = Self::fresh_world(nd_sim::LandscapeParams::default());
+        // [r25-site] `--site <file>` or `ND_SITE` starts on a real site.
+        let world = match site_switch() {
+            Some((path, start)) => match std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display())).and_then(|b| Self::fresh_site_world(&b, &start)) {
+                Ok(w) => {
+                    info!("[r25-site] started on the site file {}", path.display());
+                    w
+                }
+                Err(e) => {
+                    error!("[r25-site] could not start on the site {}: {e}; starting on a generated map instead", path.display());
+                    Self::fresh_world(nd_sim::LandscapeParams::default())
+                }
+            },
+            None => Self::fresh_world(nd_sim::LandscapeParams::default()),
+        };
         let (start, start_gestures) = (world.clock.tick, world.master.gestures.len());
         Self {
             world: crate::sim_thread::SimCore::new(world),
@@ -255,6 +268,41 @@ impl Sim {
         // the player names it.
         world.identity = nd_sim::CityIdentity { name: String::new(), game_id: crate::ui::saves::new_game_id() };
         world
+    }
+
+    /// [r25-site] A new world on a real site (`.hfsite` bytes): its ground
+    /// and water from the site, the highway and railway routed over it.
+    pub fn fresh_site_world(bytes: &[u8], start: &nd_sim::landscape::SiteStart) -> Result<World, String> {
+        let land = nd_sim::landscape::Landscape::from_site(bytes, &nd_sim::landscape::SiteStart { highway: true, ..start.clone() })?;
+        let mut world = World::new_on_site(WorldConfig::default(), land);
+        world.economy.treasury = 60_000.0;
+        world.economy.ledger = Default::default();
+        world.drain_events();
+        world.identity = nd_sim::CityIdentity { name: String::new(), game_id: crate::ui::saves::new_game_id() };
+        // What was done to fit the place into the game, however the city
+        // was started (the switch, the remote command, the New Game screen).
+        if let Some(s) = world.landscape.site_ground() {
+            info!("[r25-site] new city on the real site {} ({:.1} km, offset {:.0} m east {:.0} m north, vertical scale {})", s.label, s.size_m / 1000.0, s.offset[0], s.offset[1], s.vertical_scale);
+            for n in &s.notes {
+                info!("[r25-site] {n}");
+            }
+            for d in &s.dropped {
+                bevy::log::debug!("[r25-site] dropped: {d}");
+            }
+        }
+        Ok(world)
+    }
+
+    /// [r25-site] Throw the city away and start again on a real site.
+    pub fn new_game_on_site(&mut self, bytes: &[u8], start: &nd_sim::landscape::SiteStart) -> Result<(), String> {
+        let world = Self::fresh_site_world(bytes, start)?;
+        self.world.replace(world);
+        nd_sim::MindProvider::reset(&mut self.minds);
+        self.events.clear();
+        self.accumulator = 0.0;
+        self.batch_ticks = 1;
+        self.city_replaced();
+        Ok(())
     }
 
     /// [identity] Name the city (tidied, see `nd_sim::identity::clean_name`).
@@ -416,6 +464,9 @@ impl Sim {
         // renderers' rebuild costs on the next (`frame_stats`).
         bevy::log::info!("load: {path} read, parsed and set up in {:.0} ms", t.elapsed().as_secs_f32() * 1000.0);
         let mut world = world;
+        // [r25-site] A city on a real site carries the site file: damaged,
+        // the load fails rather than showing bare ground.
+        world.landscape.check_site().map_err(|e| format!("the save's real-site ground could not be read ({e})"))?;
         // [bike-parking] `ND_BIKE_PARKING=0`: bike parking off (every bike
         // to hand, no racks), for before/after comparisons.
         world.vehicles.bikes.disabled = std::env::var("ND_BIKE_PARKING").is_ok_and(|v| v == "0");
@@ -774,4 +825,31 @@ fn along_path(pts: &[bevy::math::Vec2], t: f32, stop: Option<usize>, stop_share:
         last = (w[1], h);
     }
     last
+}
+
+/// [r25-site] The start-on-a-site switch: `--site <file.hfsite>` with
+/// optional `--site-offset <east>,<north>` (metres from the site's centre
+/// to the middle of the starting map) and `--site-scale <vertical scale>`
+/// on the command line, or `ND_SITE`, `ND_SITE_OFFSET` and `ND_SITE_SCALE`
+/// in the environment (the command line wins).
+pub fn site_switch() -> Option<(std::path::PathBuf, nd_sim::landscape::SiteStart)> {
+    let args: Vec<String> = std::env::args().collect();
+    let arg = |name: &str| args.iter().position(|a| a == name).and_then(|k| args.get(k + 1)).cloned();
+    let get = |flag: &str, var: &str| arg(flag).or_else(|| std::env::var(var).ok()).filter(|v| !v.trim().is_empty());
+    let path = get("--site", "ND_SITE")?;
+    let mut start = nd_sim::landscape::SiteStart::default();
+    if let Some(o) = get("--site-offset", "ND_SITE_OFFSET") {
+        let v: Vec<f32> = o.split([',', ' ']).filter(|s| !s.is_empty()).filter_map(|s| s.trim().parse().ok()).collect();
+        match v[..] {
+            [e, n] => start.offset = [e, n],
+            _ => bevy::log::error!("[r25-site] the site offset is two numbers, east,north in metres (got {o:?}): starting at the site's centre"),
+        }
+    }
+    if let Some(s) = get("--site-scale", "ND_SITE_SCALE") {
+        match s.trim().parse::<f32>() {
+            Ok(v) => start.vertical_scale = v,
+            Err(_) => bevy::log::error!("[r25-site] the site's vertical scale is a number (got {s:?}): using 1"),
+        }
+    }
+    Some((std::path::PathBuf::from(path), start))
 }

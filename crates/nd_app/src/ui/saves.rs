@@ -264,7 +264,8 @@ pub struct Saves {
 
 impl Default for Saves {
     fn default() -> Self {
-        let title = !std::env::var("ND_TITLE").is_ok_and(|v| v == "0");
+        // [r25-site] Started on a site file: straight into it.
+        let title = !std::env::var("ND_TITLE").is_ok_and(|v| v == "0") && crate::sim::site_switch().is_none();
         Self { slots: Vec::new(), dirty: true, pending_load: None, autosave: None, quick: None, shots: Vec::new(), picture_copies: Vec::new(), pictures: HashMap::new(), pictures_checked: HashMap::new(), pictures_due: HashMap::new(), history: None, games: None, name: String::new(), title, history_requested: None, new_city_name: String::new(), last_auto: None, auto_mark: (u64::MAX, 0, 0), quick_mark: None, quit_wait: None }
     }
 }

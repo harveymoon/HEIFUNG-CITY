@@ -168,6 +168,47 @@ pub(crate) struct GroundSpot {
     pub(crate) v: f32,
     pub(crate) d: f32,
     pub(crate) hot: Option<f32>,
+    /// [r25-site] On a real site: what covers the ground here.
+    pub(crate) cover: Option<SpotCover>,
+}
+
+/// [r25-site] A real site's cover at a vertex.
+#[derive(Clone, Copy)]
+pub(crate) struct SpotCover {
+    pub(crate) class: nd_sim::landscape::LandClass,
+    /// The next most common cover round the vertex and its share, 0..0.5:
+    /// the colours blend across a boundary (the data's 10 m cells would
+    /// show as steps).
+    pub(crate) other: nd_sim::landscape::LandClass,
+    pub(crate) other_share: f32,
+    /// Tree cover, 0..1.
+    pub(crate) tree: f32,
+    /// Which field of a patchwork this is, 0..1 (cropland).
+    pub(crate) field: f32,
+    /// How much of the tree cover the ground's colour must carry: 0 where
+    /// the trees themselves are drawn (the city's land), 1 where they are
+    /// not (the land beyond it).
+    pub(crate) canopy: f32,
+}
+
+impl SpotCover {
+    /// The cover at `p` on `land`, if it is a real site with data there.
+    pub(crate) fn at(land: &nd_sim::Landscape, p: Vec2, canopy: f32) -> Option<SpotCover> {
+        let c = land.site_cover(p)?;
+        // The cover at the vertex and at four points round it.
+        let mut seen = [c.class; 5];
+        for (k, o) in [Vec2::new(7.0, 3.0), Vec2::new(-3.0, 7.0), Vec2::new(-7.0, -3.0), Vec2::new(3.0, -7.0)].into_iter().enumerate() {
+            seen[k + 1] = land.site_cover(p + o).map_or(c.class, |s| s.class);
+        }
+        let count = |x: nd_sim::landscape::LandClass| seen.iter().filter(|s| **s == x).count();
+        let class = *seen.iter().max_by_key(|s| (count(**s), (**s == c.class) as u8)).unwrap_or(&c.class);
+        let other = seen.iter().copied().filter(|s| *s != class).max_by_key(|s| count(*s)).unwrap_or(class);
+        let other_share = if other == class { 0.0 } else { count(other) as f32 / 5.0 };
+        // Fields about 90 m across, each one crop.
+        let (i, j) = ((p.x / 90.0).floor() as i32, (p.y / 90.0).floor() as i32);
+        let field = (crate::hash::hash2_salted(((i as u32 as u64) << 32) | j as u32 as u64, 0xF1E1D, 0x51_7E) >> 40) as f32 / (1u64 << 24) as f32;
+        Some(SpotCover { class, other, other_share, tree: c.tree, field, canopy })
+    }
 }
 
 fn ground_spots(world: &World, cell: f32, n: usize) -> Vec<GroundSpot> {
@@ -188,7 +229,7 @@ fn ground_spots(world: &World, cell: f32, n: usize) -> Vec<GroundSpot> {
             let t = smoothstep(0.0, 0.8, 1.0 - q.length() / (s.radius * lobe));
             (t > 0.0).then_some(t * (0.25 + 0.35 * v))
         });
-        GroundSpot { v, d, hot }
+        GroundSpot { v, d, hot, cover: SpotCover::at(land, p, 0.0) }
     })
 }
 
@@ -229,6 +270,12 @@ pub(crate) struct LandColours {
     sand: [f32; 3],
     mud: [f32; 3],
     sulphur: [f32; 3],
+    /// [r25-site] Leaves (a forest seen from afar) and bare earth.
+    leaf: [f32; 3],
+    dirt: [f32; 3],
+    /// [r25-site] "High ground" is measured from here (a real site's low
+    /// ground; the sea on a generated map).
+    base: f32,
 }
 
 /// [r20-scene] (PD11) The open ground and verges where the palette's
@@ -247,7 +294,13 @@ fn open_grass(c: [f32; 3]) -> [f32; 3] {
 
 impl LandColours {
     fn new(world: &World, palette: &Palette) -> Self {
-        Self::for_climate(world.landscape.params.climate, palette)
+        Self::for_land(&world.landscape, palette)
+    }
+
+    /// [r25-site] The colours for a landscape: its climate's, with a real
+    /// site's base level.
+    pub(crate) fn for_land(land: &nd_sim::Landscape, palette: &Palette) -> Self {
+        Self { base: land.base_level(), ..Self::for_climate(land.params.climate, palette) }
     }
 
     /// [horizon] The same colours for a climate (the far ground's).
@@ -260,7 +313,51 @@ impl LandColours {
             sand: look.shore.unwrap_or_else(|| mix(palette.ground, [0.62, 0.56, 0.42], 0.6)),
             mud: mul(mix(palette.ground, [0.25, 0.22, 0.16], 0.6), 0.7),
             sulphur: look.hot_ground,
+            leaf: palette.foliage,
+            dirt: look.dirt.unwrap_or_else(|| mix(palette.ground, [0.25, 0.22, 0.16], 0.5)),
+            base: 0.0,
         }
+    }
+
+    /// [r25-site] Open ground `flat` under a real site's cover: fields in a
+    /// patchwork of crop, straw and ploughed earth, bare ground as earth
+    /// and sand, wetland dark and soaked, snow white, a real town's ground
+    /// worn and empty; under trees the darker forest floor (and, where the
+    /// trees are not drawn, the canopy's own green).
+    fn covered(&self, flat: [f32; 3], c: SpotCover, v: f32) -> [f32; 3] {
+        use nd_sim::landscape::LandClass as L;
+        let lum = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let l = lum(flat).max(0.004);
+        let straw = [l * 2.3, l * 1.9, l * 0.75];
+        // Dry earth: the climate's bare earth, a little of its sand in it.
+        let earth = mix(self.dirt, self.sand, 0.18 + 0.12 * v);
+        let of = |class: L| match class {
+            L::Grass | L::Unknown => flat,
+            L::Trees => mul(flat, 0.86),
+            L::Shrub => mix(flat, mix(straw, self.dirt, 0.5), 0.45),
+            L::Crops => {
+                if c.field < 0.4 {
+                    mix(flat, [l * 0.9, l * 1.55, l * 0.55], 0.6)
+                } else if c.field < 0.75 {
+                    mix(flat, straw, 0.7)
+                } else {
+                    mix(flat, self.dirt, 0.75)
+                }
+            }
+            // A real town's ground: empty, a little worn.
+            L::BuiltUp => mix(flat, earth, 0.3),
+            L::Bare => mix(earth, flat, 0.2),
+            L::Snow => crate::climate::SNOW,
+            L::Wetland => mix(mul(flat, 0.8), self.mud, 0.45),
+            L::Mangrove => mix(mul(flat, 0.6), self.mud, 0.3),
+            L::Moss => mix(flat, [l * 1.1, l * 1.25, l * 0.6], 0.5),
+            // The dry bed of water the game does not keep: damp earth.
+            L::Water => mix(mix(flat, self.mud, 0.5), earth, 0.3),
+        };
+        let rgb = mix(of(c.class), of(c.other), c.other_share);
+        // Under trees the floor is darker; from afar the canopy shows.
+        let shade = mul(rgb, 1.0 - 0.22 * c.tree);
+        mix(shade, mul(self.leaf, 0.55 + 0.25 * v), (c.canopy * c.tree * 0.9).clamp(0.0, 1.0))
     }
 
     /// A vertex's colour at height `h` (the graded ground's, before it is
@@ -272,11 +369,16 @@ impl LandColours {
 
     /// [`rgb`](Self::rgb) on ground whose normal points `up` (its y).
     pub(crate) fn rgb_on(&self, s: GroundSpot, h: f32, up: f32) -> [f32; 3] {
-        let hill_t = ((h - 12.0) / 120.0).clamp(0.0, 1.0);
+        // [r25-site] Where the cover is known the hills' tint is halved
+        // (the data says what grows on a slope).
+        let hill_t = ((h - self.base - 12.0) / 120.0).clamp(0.0, 1.0) * if s.cover.is_some() { 0.5 } else { 1.0 };
         let mut flat = [0.0f32; 3];
         for k in 0..3 {
             let f = self.ground[k] + self.variation[k] * s.v;
             flat[k] = f * (1.0 - hill_t) + self.hills[k] * hill_t;
+        }
+        if let Some(c) = s.cover {
+            flat = self.covered(flat, c, s.v);
         }
         let rgb = if s.d < 0.0 {
             self.mud

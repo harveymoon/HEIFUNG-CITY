@@ -29,7 +29,7 @@ use crate::climate;
 use crate::color::{mix, mul};
 use crate::mesh::MeshData;
 use crate::palette::Palette;
-use crate::terrain::{GroundSpot, LandColours};
+use crate::terrain::{GroundSpot, LandColours, SpotCover};
 use glam::Vec2;
 use nd_sim::geom::smoothstep;
 use nd_sim::landscape::{Climate, BANK_HEIGHT, LAND_HALF, WATER_LEVEL};
@@ -151,7 +151,7 @@ impl FarGround {
 pub fn far_ground(far: &FarLand, near: &(dyn Fn(Vec2) -> f32 + Sync), seam: &Seam, palette: &Palette) -> FarGround {
     let land = far.landscape();
     let clim = land.params.climate;
-    let colours = LandColours::for_climate(clim, palette);
+    let colours = LandColours::for_land(land, palette);
     let fine = Fbm::<Perlin>::new(land.params.seed as u32 ^ 99).set_octaves(3);
     let coarse = Fbm::<Perlin>::new(land.params.seed as u32 ^ 91).set_octaves(3);
     let line = snow_line(clim);
@@ -200,7 +200,9 @@ pub fn far_ground(far: &FarLand, near: &(dyn Fn(Vec2) -> f32 + Sync), seam: &Sea
         let w = FarLand::blend(p);
         let v_fine = fine.get([p.x as f64 * 0.02, p.y as f64 * 0.02]) as f32 * 0.5 + 0.5;
         let v_far = coarse.get([p.x as f64 * 0.004, p.y as f64 * 0.004]) as f32 * 0.5 + 0.5;
-        let spot = GroundSpot { v: v_fine + (v_far - v_fine) * w, d: far.colour_distance(p), hot: None };
+        // [r25-site] A real site's cover out to its edge: no trees are
+        // drawn out here, so the ground carries the forests' green.
+        let spot = GroundSpot { v: v_fine + (v_far - v_fine) * w, d: far.colour_distance(p), hot: None, cover: SpotCover::at(land, p, 1.0) };
         let mut rgb = colours.rgb(spot, h);
         let normal = rings::normal_of(&shaded, p, cell);
         let snow = snow_at(line, 260.0, h) * smoothstep(0.55, 0.85, normal[1]);
@@ -220,7 +222,21 @@ pub fn far_ground(far: &FarLand, near: &(dyn Fn(Vec2) -> f32 + Sync), seam: &Sea
 pub fn ridges(far: &FarLand, from: f32) -> [MeshData; 4] {
     let ring = [Ring { inner: from, outer: HORIZON, cell: RIDGE_CELL }];
     let line = snow_line(far.landscape().params.climate);
-    let mask = |p: Vec2| smoothstep(30.0, 320.0, far.mountains(p));
+    // [r25-site] On a real site the silhouettes are its own far land: the
+    // real ridges and hills standing over the site's low ground, as far as
+    // its data reaches (the sea and the flats leave the sky showing).
+    let land = far.landscape();
+    let site = land.site_ground().is_some();
+    let base = land.base_level();
+    let mask = |p: Vec2| {
+        if !site {
+            return smoothstep(30.0, 320.0, far.mountains(p));
+        }
+        if far.is_water(p) {
+            return 0.0;
+        }
+        smoothstep(20.0, 260.0, far.natural(p) - base) * smoothstep(0.0, 800.0, land.site_data_edge(p))
+    };
     let sample = |p: Vec2, cell: f32| -> Sample {
         let h = far.natural(p);
         let n = rings::normal_of(&|q| far.natural(q), p, cell * 0.5);
