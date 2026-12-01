@@ -2829,6 +2829,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "eframe",
+ "png",
+ "ureq",
  "wi_convert",
  "wi_fetch",
  "wi_site",
@@ -2840,6 +2842,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "wi_app",
  "wi_convert",
  "wi_fetch",
  "wi_site",

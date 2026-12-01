@@ -39,6 +39,7 @@ wi convert --lat 22.3 --lon 114.2 --size 10800 -o x.hfsite
 wi convert --synthetic --size 3600 -o test.hfsite         # made-up site, no network
 wi convert --fixture --size 10800 -o f.hfsite --preview f.png  # full conversion of fake fetched data (+ f_raw.png)
 wi info    x.hfsite --full                                # header, sizes, verify, checks
+wi preview x.hfsite                                       # preview PNGs + land mix + climate
 wi_app                                                    # the picker / preview window
 ```
 
@@ -113,3 +114,43 @@ second. Once per continent: HydroRIVERS 22-108 MB; once ever: Koppen 7.5 MB.
   deterministic.
 - **Versions**: a reader refuses a newer major; a newer minor only adds
   optional sections (skipped) and header fields.
+
+## The app (`wi_app`)
+
+An egui/eframe window (no Bevy), laid out for 1600x900:
+
+- **Left**: the place (lat/lon, map size 3.6 / 10.8 / 15.6 km, far-land
+  radius), a list of coordinates to try, **Fetch** and **Convert** (run on a
+  worker thread, with a spinner, the current stage and the time), the
+  converter's vertical scale and smoothing sliders, **Synthetic preview**,
+  **Open** a `.hfsite`, **Save pictures**, messages and errors, and the map
+  tile counters (with a switch to stop downloading tiles).
+- **Map tab**: OpenStreetMap tiles (drag to pan, wheel to zoom). Click to put
+  the area there or drag the red square; the square is the site's own
+  Transverse Mercator square, the thin circle the far-land radius. Tiles are
+  cached in `<worlddata>/tiles/osm/z/x/y.png`; only tiles in view are asked
+  for, two at a time, with the generic User-Agent, and the map shows
+  "© OpenStreetMap contributors" (OSM tile usage policy).
+- **Plan tab**: shaded relief, water (by depth), rivers (at their width),
+  tree cover and WorldCover land cover as switchable layers; hover for
+  position, height, water kind, cover and trees; the 240 m dry start circle
+  and a 1 km bar.
+- **3D tab**: an oblique CPU render of the heightfield (drag to turn, wheel
+  to zoom, tilt and height sliders, far land on/off).
+- **Right**: the climate (Köppen class, monthly temperature and rain chart,
+  snow, wind, sun), the land mix, heights, and the playability checks with
+  warnings and notes.
+- **Bottom**: every source's credit line, always shown.
+
+Converted sites are saved to `Q:/BUILD_CACHE/Heifung_District/runs/wi`;
+**Save pictures** writes PNGs to `Q:/BUILD_CACHE/Heifung_District/shots/wi`.
+
+For checks without clicking, the app takes arguments:
+`wi_app --synthetic --tab 3d --shot out.png` (also `--open x.hfsite`,
+`--convert`, `--lat/--lon/--size/--zoom`, `--tab map|plan|3d`). With
+`--shot` it saves a picture of its own window when ready and quits.
+
+`wi preview x.hfsite` (or `--synthetic`) renders the same pictures without a
+window and prints the land mix and climate summary; the renderer is
+`wi_app::preview` (the CLI uses the library with default features off, so it
+does not pull in eframe).

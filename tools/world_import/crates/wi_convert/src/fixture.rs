@@ -236,7 +236,9 @@ pub fn build(size_m: f64, wbm: bool) -> Fixture {
         ws_ms: [4.2, 4.0, 3.8, 3.5, 3.4, 3.6, 3.7, 3.4, 3.6, 4.1, 4.3, 4.3],
         srad_wm2: [140.0, 135.0, 145.0, 160.0, 190.0, 195.0, 220.0, 205.0, 195.0, 190.0, 160.0, 145.0],
         elevation_m: 40.0,
+        sample_lat: area.center_lat_deg,
+        sample_lon: area.center_lon_deg,
     };
-    let data = FetchedArea { dem, dem_water_mask, dem_error, far_dem, land_cover, bathymetry, rivers, climate, credits: Vec::new() };
+    let data = FetchedArea { dem, dem_water_mask, dem_error, far_dem, land_cover, bathymetry, rivers, climate, credits: Vec::new(), ..Default::default() };
     Fixture { area, data }
 }
