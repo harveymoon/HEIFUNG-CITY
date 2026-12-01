@@ -131,3 +131,12 @@ Files read (none changed): `C:\CODE\Neon_District\docs\plans\map_size_2026-11-30
 ## Addendum 2026-12-01 (lane wi-rivers): rivers
 
 Rivers no longer come from HydroRIVERS lines. They are traced by flow routing on the Copernicus heights (map + far land) and shaped by observed water (WorldCover, the DEM water mask, JRC Global Surface Water v1.5, a new source with a Copernicus free-use licence). HydroRIVERS only gives the flow of rivers that enter the fetched area from outside. Site format 1.1 adds a dry-bed flag and the downstream link per river. Method: tools/world_import/README.md; data and licences studied: tools/world_import/CREDITS.md; before/after numbers: tools/world_import/TESTSET.md.
+
+## Addendum 2026-12-01 (lane wi-tools): app flow, natural coasts, OpenStreetMap guide
+
+- **App**: one button "Make this place" (says the download size first, from the cache, without downloading), preview only, explicit Save and "Save as new version", a "My places" list with squares on the map, settings re-convert from cached data, a status line that says what is on screen. Saved places go to `%APPDATA%/HEIFUNG_CITY/sites` (or `WI_PLACES`): the game should list `*.hfsite` there.
+- **Coasts**: man-made shore works (piers, breakwaters, runways built into the water, dock basins, marinas) are removed by default; setting keep / remove harbour works / also remove large reclaimed land; the site notes say what was removed. The open coast's 30 m stair steps get a stronger smoothing (at most 40 m).
+- **OpenStreetMap** waterways guide the traced rivers (default on, can be turned off): one cached Overpass request per area; the lines are never stored in a site; sites made with the guide carry the credit "© OpenStreetMap contributors" (credit id `osm-waterways`) and say so in their notes. Open point for Harvey: the public Overpass server's policy asks commercial and public-app use to run on an own or paid server (`WI_OVERPASS_URL`).
+- **Site format**: unchanged (1.1). Settings, coast removals and OSM use are recorded in `notes`, `height_info.cleanup` and `credits`. `wi_site` gained only `credits::osm_waterways()` and `credits::OSM_WATERWAYS_ID`; `standard_by_id` also finds that id; `standard()` is unchanged.
+- Results and pictures: `tools/world_import/TESTSET.md`; `Q:/BUILD_CACHE/Heifung_District/shots/wi-tools/`.
+

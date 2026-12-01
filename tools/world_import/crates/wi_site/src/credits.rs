@@ -95,9 +95,27 @@ pub fn standard() -> Vec<Credit> {
     ]
 }
 
-/// The credit with this id from [`standard`].
+/// OpenStreetMap, for sites whose rivers were traced with its waterways
+/// as a guide (which valley, which channel; the lines themselves are not
+/// in the site). Not part of [`standard`]: a site carries it only when the
+/// guide was used.
+pub fn osm_waterways() -> Credit {
+    c(
+        OSM_WATERWAYS_ID,
+        "OpenStreetMap waterways (guide for the traced rivers)",
+        "live database, read through the Overpass API when the area was first fetched",
+        "Open Database License (ODbL) 1.0",
+        "River courses guided by OpenStreetMap: © OpenStreetMap contributors (openstreetmap.org/copyright).",
+        "https://www.openstreetmap.org/copyright",
+    )
+}
+
+/// Id of [`osm_waterways`].
+pub const OSM_WATERWAYS_ID: &str = "osm-waterways";
+
+/// The credit with this id from [`standard`] or [`osm_waterways`].
 pub fn standard_by_id(id: &str) -> Option<Credit> {
-    standard().into_iter().find(|c| c.id == id)
+    standard().into_iter().chain([osm_waterways()]).find(|c| c.id == id)
 }
 
 #[cfg(test)]
@@ -109,7 +127,7 @@ mod tests {
     #[test]
     fn in_step_with_credits_md() {
         let md = include_str!("../../../CREDITS.md");
-        for c in standard() {
+        for c in standard().into_iter().chain([osm_waterways()]) {
             let row = md.lines().find(|l| l.starts_with(&format!("| `{}` |", c.id))).unwrap_or_else(|| panic!("CREDITS.md has no row for {}", c.id));
             assert!(row.contains(&c.line), "CREDITS.md: the credit line of {} differs from credits.rs", c.id);
             assert!(row.contains(&format!("| {} |", c.version)), "CREDITS.md: the version of {} differs from credits.rs ({})", c.id, c.version);
