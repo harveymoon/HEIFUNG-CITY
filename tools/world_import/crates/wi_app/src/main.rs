@@ -330,8 +330,9 @@ struct App {
     version_name: String,
     confirm_delete: Option<PathBuf>,
     confirm_replace: Option<PathBuf>,
-    /// Site files in the old output folder, offered for copying in.
-    import_offer: Vec<PathBuf>,
+    /// Site files in the old output folder, offered for copying in, each
+    /// with its tick box (real places ticked, test files not).
+    import_offer: Vec<(PathBuf, bool)>,
     /// `--then` actions still to run.
     then: Vec<String>,
 }
@@ -364,7 +365,7 @@ impl App {
             open_path: String::new(),
             log: vec![(LogKind::Info, "Pick a place: click the map or drag the red square. Then press Make this place.".into())],
             shot: args.shot.map(|path| Shot { path, frames: 0, requested: false, quiet: 0, started: Instant::now(), expect_site }),
-            import_offer: places::import_candidates(&places::old_dir(), &places_dir),
+            import_offer: places::import_offer(&places::old_dir(), &places_dir),
             places_dir,
             places: Vec::new(),
             place_info: HashMap::new(),
@@ -614,9 +615,14 @@ impl App {
     }
 
     fn import_old(&mut self, ctx: &egui::Context) {
-        let files = std::mem::take(&mut self.import_offer);
+        let offer = std::mem::take(&mut self.import_offer);
+        let files: Vec<PathBuf> = offer.iter().filter(|(_, ticked)| *ticked).map(|(p, _)| p.clone()).collect();
+        let left = offer.len() - files.len();
         match places::import(&files, &self.places_dir).and_then(|n| places::import_offer_done(&self.places_dir).map(|_| n)) {
-            Ok(n) => self.info(format!("Copied {n} site files into My places ({}); the originals were not touched.", self.places_dir.display())),
+            Ok(n) => self.info(format!(
+                "Copied {n} site files into My places ({}); {left} not ticked were left out; the originals were not touched.",
+                self.places_dir.display()
+            )),
             Err(e) => self.error(format!("import: {e:#}")),
         }
         self.refresh_places(ctx);
@@ -1189,15 +1195,17 @@ impl App {
             window("Copy your earlier places in?").show(ctx, |ui| {
                 ui.label(format!("{} site files made with the earlier version of this tool are in", self.import_offer.len()));
                 ui.label(RichText::new(places::old_dir().display().to_string()).monospace());
-                ui.label("Copy them into My places? The originals stay where they are.");
-                egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
-                    for f in &self.import_offer {
-                        ui.label(RichText::new(file_name(f)).size(12.0).monospace());
+                ui.label("Tick the ones to copy into My places. The originals stay where they are.");
+                note(ui, "Real places are ticked; test and made-up files (fixture, synthetic, test-set names) are not.");
+                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    for (f, ticked) in &mut self.import_offer {
+                        ui.checkbox(ticked, RichText::new(file_name(f)).size(12.0).monospace());
                     }
                 });
+                let n = self.import_offer.iter().filter(|(_, t)| *t).count();
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Copy them in").strong()).clicked() {
+                    if ui.add_enabled(n > 0, egui::Button::new(RichText::new(format!("Copy the {n} ticked")).strong())).clicked() {
                         answer = 1;
                     }
                     if ui.button("Not now").clicked() {
