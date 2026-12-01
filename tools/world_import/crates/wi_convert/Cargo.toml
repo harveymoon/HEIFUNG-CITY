@@ -9,3 +9,4 @@ license.workspace = true
 wi_site.workspace = true
 wi_fetch.workspace = true
 anyhow.workspace = true
+flate2.workspace = true
