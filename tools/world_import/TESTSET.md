@@ -178,3 +178,44 @@ What the numbers say:
 - Land-cover "water" on steep slopes that JRC never saw as water is now taken as land (2177
   patches at the date-line test site, cloud shadow); a real pond on a slope under 0.2 ha could
   go with it.
+
+## Natural coastlines, round 25 (lane wi-tools, 2026-12-01)
+
+Man-made shore works are removed by default (README "Natural coastlines").
+Before = the tool as of main 3f52f614; after = the default setting. Three
+harbour sites and two natural coasts that must not change much. The measures
+come from `wi coast before.hfsite after.hfsite`.
+
+| site | land to water | water to land | share of the map changed | longest straight shore before | after | shore works (site notes) |
+|---|---|---|---|---|---|---|
+| 33.792N_118.380W_15.6km | 8.4 ha | 5.7 ha | 0.06% | 550 m | 1000 m | man-made shore works removed: 3 piers, jetties, breakwaters and quay fingers (4.0 ha), 0 runways or platforms built into the water (0.0 ha), 3 dock basins and marinas filled (0.9 ha); large reclaimed land kept; 0.3 km of straight shore beside built-up land (quay walls) left in place |
+| 9.364N_79.874W_10.8km | 22.2 ha | 16.4 ha | 0.33% | 980 m | 506 m | man-made shore works removed: 7 piers, jetties, breakwaters and quay fingers (7.8 ha), 0 runways or platforms built into the water (0.0 ha), 7 dock basins and marinas filled (4.3 ha); large reclaimed land kept; 1.1 km of straight shore beside built-up land (quay walls) left in place |
+| 22.300N_114.200E_10.8km | 99.7 ha | 17.0 ha | 1.00% | 1020 m | 990 m | man-made shore works removed: 14 piers, jetties, breakwaters and quay fingers (13.4 ha), 2 runways or platforms built into the water (80.0 ha), 9 dock basins and marinas filled (11.8 ha); large reclaimed land kept; 4.4 km of straight shore beside built-up land (quay walls) left in place |
+| tofino | 20.8 ha | 16.1 ha | 0.32% | 596 m | 621 m | man-made shore works removed: 1 piers, jetties, breakwaters and quay fingers (0.4 ha), 0 runways or platforms built into the water (0.0 ha), 1 dock basins and marinas filled (0.3 ha); large reclaimed land kept |
+| molde | 7.2 ha | 7.4 ha | 0.12% | 670 m | 770 m | man-made shore works removed: 2 piers, jetties, breakwaters and quay fingers (1.2 ha), 0 runways or platforms built into the water (0.0 ha), 0 dock basins and marinas filled (0.0 ha); large reclaimed land kept; 0.3 km of straight shore beside built-up land (quay walls) left in place |
+
+- 22.300N 114.200E: the old airport runway (2.8 km, about 70 ha) and a second
+  quay strip are gone, 14 piers and breakwaters removed, 9 basins filled.
+  The longest straight run stays near 1 km: it is a quay wall along the
+  shore itself, which only the "also remove large reclaimed land" setting
+  takes out (57 ha more removed, longest run 732 m; a guess, off by default).
+- 9.364N 79.874W: the port's piers and quay fingers are gone; longest
+  straight run 980 m to 506 m.
+- 33.792N 118.380W: the small-boat harbour's breakwater pieces and basins are
+  gone (the rest of this coast is open beach and cliff). The longest straight
+  run *rises* from 550 m to 1000 m: it is the natural beach north of the
+  harbour, which the breakwater interrupted before. The measure counts any
+  straight shore, natural or not.
+- tofino, molde (natural): 0.32 % and 0.12 % of the map changed, nearly all of
+  it the stronger open-coast smoothing (a shore moves at most 40 m); one
+  small-boat pier and one basin at tofino, two piers at molde (both towns
+  have harbours).
+
+Pictures (before | after | change): `Q:/BUILD_CACHE/Heifung_District/shots/wi-tools/coast/`
+(`<site>_before_after_change.png`, three `*_detail.png` close-ups, and
+`22.300N_114.200E_also_reclaimed_land.png`).
+
+Known gaps: a quay wall that follows the shore is flagged and counted, not
+moved (default setting); container terminals wider than about 500 m stay;
+the built-up test relies on WorldCover, so a bare rubble breakwater far from
+any built-up land needs to be long and ruler-straight to be recognised.

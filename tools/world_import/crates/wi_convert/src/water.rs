@@ -105,14 +105,10 @@ struct Reach {
     surface: Vec<f32>,
 }
 
-/// Smooth the outline of a water mask on the 10 m grid: a Gaussian blur
-/// (sigma 20 m) cut at one half turns the stair steps of a 30 m mask into
-/// curves; a square corner moves about 15 m, a straight shore not at all.
-/// Water and land narrower than about 60 m (creeks, canals, spits, piers)
-/// are kept exactly as they are, so nothing thin is lost.
-pub fn smooth_mask(spec: GridSpec, mask: &[bool]) -> Vec<bool> {
+/// A mask blurred with a Gaussian of `sigma_m` (0..1 per cell).
+fn blur_mask(spec: GridSpec, mask: &[bool], sigma_m: f32) -> Vec<f32> {
     let (nx, ny) = (spec.nx as usize, spec.ny as usize);
-    let sigma = 20.0 / spec.spacing_m as f32;
+    let sigma = sigma_m / spec.spacing_m as f32;
     let r = (3.0 * sigma).ceil() as i64;
     let kern: Vec<f32> = (-r..=r).map(|d| (-(d * d) as f32 / (2.0 * sigma * sigma)).exp()).collect();
     let ksum: f32 = kern.iter().sum();
@@ -139,6 +135,16 @@ pub fn smooth_mask(spec: GridSpec, mask: &[bool]) -> Vec<bool> {
             blur[j * nx + i] = a / ksum;
         }
     }
+    blur
+}
+
+/// Smooth the outline of a water mask on the 10 m grid: a Gaussian blur
+/// (sigma 20 m) cut at one half turns the stair steps of a 30 m mask into
+/// curves; a square corner moves about 15 m, a straight shore not at all.
+/// Water and land narrower than about 60 m (creeks, canals, spits, piers)
+/// are kept exactly as they are, so nothing thin is lost.
+pub fn smooth_mask(spec: GridSpec, mask: &[bool]) -> Vec<bool> {
+    let blur = blur_mask(spec, mask, 20.0);
     // Thick = within 30 m of a cell that is 30 m or more inside its own side.
     let thick = |inside: &[bool]| -> Vec<bool> {
         let other: Vec<bool> = inside.iter().map(|b| !b).collect();
@@ -162,17 +168,106 @@ pub fn smooth_mask(spec: GridSpec, mask: &[bool]) -> Vec<bool> {
         .collect()
 }
 
+/// How far the open-coast smoothing may move a shore, metres.
+pub const OPEN_COAST_MOVE_M: f32 = 40.0;
+
+/// Stronger smoothing for the open coast. The 30 m source mask leaves
+/// stair steps that [`smooth_mask`] (sigma 20 m) only rounds at the
+/// corners; a wider blur (sigma 45 m) of the same mask straightens the
+/// run of steps into a curve. It is taken over `base` (the result of
+/// [`smooth_mask`]) only where that is safe:
+/// - no further than [`OPEN_COAST_MOVE_M`] from the mask's own shore;
+/// - not within 60 m of anything thin: land or water narrower than about
+///   150 m (spits, tombolos, creeks, inlets, river mouths) and islands,
+///   rocks and ponds under 4 ha keep the outline `base` gave them;
+/// - not within 150 m of water the DEM mask calls a river (`river`).
+///
+/// Returns the mask and how many cells it changed against `base`.
+pub fn smooth_open_coast(spec: GridSpec, mask: &[bool], base: &[bool], river: Option<&[bool]>) -> (Vec<bool>, usize) {
+    let n = mask.len();
+    let land: Vec<bool> = mask.iter().map(|b| !b).collect();
+    if !mask.iter().any(|&m| m) || !land.iter().any(|&m| m) {
+        return (base.to_vec(), 0);
+    }
+    let blur = blur_mask(spec, mask, 45.0);
+    let to_land = distance_to(spec, &land);
+    let to_water = distance_to(spec, mask);
+    let mut keep = vec![false; n];
+    for side in [mask, &land[..]] {
+        // Thin parts (what a 75 m disc cannot reach); the slivers such a
+        // disc leaves in every corner of a stair step are not "thin".
+        let (_, comps) = components(spec, &crate::coast::thin(spec, side, 75.0));
+        for c in comps.iter().filter(|c| c.len() >= 40) {
+            for &k in c {
+                keep[k] = true;
+            }
+        }
+        let (_, comps) = components(spec, side);
+        for c in comps.iter().filter(|c| c.len() < 400) {
+            for &k in c {
+                keep[k] = true;
+            }
+        }
+    }
+    let near_kept = distance_to(spec, &keep);
+    let near_river = river.map(|r| distance_to(spec, r));
+    let mut out = base.to_vec();
+    let mut changed = 0;
+    for k in 0..n {
+        let strong = blur[k] >= 0.5;
+        if strong != base[k] && to_land[k].max(to_water[k]) <= OPEN_COAST_MOVE_M && near_kept[k] > 60.0 && near_river.as_ref().is_none_or(|d| d[k] > 150.0) {
+            out[k] = strong;
+            changed += 1;
+        }
+    }
+    (out, changed)
+}
+
 pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &ConvertOptions) -> anyhow::Result<()> {
     let spec = site.height.spec;
     let n = spec.len();
     let (nx, ny) = (spec.nx as usize, spec.ny as usize);
     let half = site.area.size_m / 2.0;
-    let wbm = work.wbm.as_ref().map(|g| &g.data);
+    let mut wbm_fixed: Option<Vec<u8>> = work.wbm.as_ref().map(|g| g.data.clone());
 
-    // 1-2. Water cells (outline smoothed), sea, datum.
-    let mut seen_water: Vec<bool> = (0..n).map(|k| wbm.is_some_and(|w| w[k] != 0) || site.land_cover.data[k] == land_cover::WATER).collect();
-    let false_water = drop_water_on_slopes(site, data, wbm, &mut seen_water);
-    let is_water = smooth_mask(spec, &seen_water);
+    // 1-2. Water cells (shore works out, outline smoothed), sea, datum.
+    let mut seen_water: Vec<bool> = (0..n).map(|k| wbm_fixed.as_ref().is_some_and(|w| w[k] != 0) || site.land_cover.data[k] == land_cover::WATER).collect();
+    let false_water = drop_water_on_slopes(site, data, wbm_fixed.as_ref(), &mut seen_water);
+    let coast = crate::coast::naturalize(spec, &mut seen_water, &site.land_cover.data, wbm_fixed.as_deref(), &site.height.data, opts.coast);
+    if let Some(w) = wbm_fixed.as_mut() {
+        // The DEM's water classes follow: filled water is none, removed
+        // land takes the class of the water it now belongs to.
+        let mut queue = std::collections::VecDeque::new();
+        for (k, c) in w.iter_mut().enumerate() {
+            if coast.filled[k] {
+                *c = 0;
+            } else if coast.removed[k] {
+                *c = 0;
+                queue.push_back(k);
+            }
+        }
+        let mut waits = 0;
+        while let Some(k) = queue.pop_front() {
+            match neighbours4(k, nx, ny).map(|m| w[m]).find(|&c| c != 0) {
+                Some(c) => {
+                    w[k] = c;
+                    waits = 0;
+                }
+                None => {
+                    waits += 1;
+                    if waits > queue.len() {
+                        break;
+                    }
+                    queue.push_back(k);
+                }
+            }
+        }
+    }
+    let wbm = wbm_fixed.as_ref();
+    let base_water = smooth_mask(spec, &seen_water);
+    let river_mask: Option<Vec<bool>> = wbm.map(|w| w.iter().map(|&c| c == 3).collect());
+    let (is_water, open_coast) = smooth_open_coast(spec, &seen_water, &base_water, river_mask.as_deref());
+    drop(base_water);
     let moved = (0..n).filter(|&k| is_water[k] != seen_water[k]).count();
     let on_edge = |k: usize| {
         let (i, j) = (k % nx, k / nx);
@@ -186,7 +281,7 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
                 sea[k] = is_water[k] && w[k] == 1;
             }
             // Water the smoothing added next to the sea is sea.
-            for _ in 0..3 {
+            for _ in 0..6 {
                 let snap = sea.clone();
                 for k in 0..n {
                     if is_water[k] && !seen_water[k] && !snap[k] && neighbours4(k, nx, ny).any(|m| snap[m]) {
@@ -224,7 +319,20 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     for h in &mut site.height.data {
         *h += offset;
     }
-    site.height_info.cleanup.push(format!("shores: outline of the water mask smoothed ({moved} cells changed, none further than 30 m from the mask's shore)"));
+    // Filled basins: ground blended from the land around them.
+    let filled_land: Vec<bool> = (0..n).map(|k| coast.filled[k] && !is_water[k]).collect();
+    crate::coast::blend_filled(spec, &filled_land, &is_water, &mut site.height.data, LAND_MIN_M + 0.2);
+    if work.has_sea || coast.changed() {
+        site.notes.push(coast.note(opts.coast));
+    }
+    if coast.changed() {
+        site.height_info.cleanup.push(
+            "coast: removed shore works take the sea floor of their place (shelf slope from the new shore); filled basins take a ground blended from the land around them".into(),
+        );
+    }
+    site.height_info.cleanup.push(format!(
+        "shores: outline of the water mask smoothed ({moved} cells changed, {open_coast} of them by the stronger open-coast smoothing; none further than {OPEN_COAST_MOVE_M:.0} m from the mask's shore; thin land and water, small islands and river mouths keep their shape)"
+    ));
     if false_water > 0 {
         site.height_info.cleanup.push(format!(
             "water: {false_water} patches of land-cover water on slopes that 40 years of satellite pictures never saw as water (cloud and hill shadow) taken as land"

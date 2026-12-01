@@ -745,6 +745,13 @@ impl App {
                 self.save_new_version(ctx);
             }
             "vertical" => self.convert_opts.vertical_scale = arg.parse().unwrap_or(1.0),
+            "coast" => {
+                self.convert_opts.coast = match arg {
+                    "keep" => wi_convert::coast::CoastMode::Keep,
+                    "reclaimed" => wi_convert::coast::CoastMode::RemoveReclaimed,
+                    _ => wi_convert::coast::CoastMode::RemoveHarbourWorks,
+                }
+            }
             "ask-delete" => self.confirm_delete = self.places.iter().find(|p| p.stem == arg).map(|p| p.path.clone()),
             other => self.error(format!("--then: unknown action {other}")),
         }
@@ -1094,6 +1101,15 @@ impl App {
             ui.end_row();
             ui.label("Smoothing");
             ui.add(egui::Slider::new(&mut self.convert_opts.smoothing, 0.0..=1.0).step_by(0.05));
+            ui.end_row();
+            ui.label("Coast").on_hover_text(
+                "Man-made shore works: piers, jetties, breakwaters, quay fingers, runways built into the water, dock basins and marinas. The site notes say what was removed.",
+            );
+            egui::ComboBox::from_id_salt("coast_mode").selected_text(self.convert_opts.coast.label()).width(190.0).show_ui(ui, |ui| {
+                for m in wi_convert::coast::CoastMode::ALL {
+                    ui.selectable_value(&mut self.convert_opts.coast, m, m.label());
+                }
+            });
             ui.end_row();
         });
     }

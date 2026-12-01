@@ -133,6 +133,49 @@ Rivers are traced from the heights, not copied from a coarse data set:
 `wi rivers` measures the result against data the tracing did not use
 directly (the raw surface heights, the seen water); see TESTSET.md.
 
+## Natural coastlines (wi_convert::coast)
+
+The player gets the natural coast to build on, not somebody else's port.
+Before the shore is smoothed, the converter takes man-made shore works out of
+the 10 m water mask. The setting (`wi convert --coast keep|harbour|reclaimed`,
+"Coast" in the app) has three values:
+
+- **remove harbour works** (default): piers, jetties, breakwaters, quay
+  fingers and causeways (land under about 100 m wide standing in open water
+  that is built-up, or long, thin and unvegetated beside built-up land);
+  runways, container quays and platforms built into the water (strips up to
+  about 500 m wide, at least 800 m long, with ruler-straight sides, not
+  wooded, built-up on them or at their root); dock basins, slips and marinas
+  (dead-end water under about 100 m or 300 m wide between built-up banks, no
+  longer than 1.2 / 2 km, not a river in the DEM's water mask, not touching
+  the map edge), which are filled to the neighbouring shore line.
+- **keep everything**: the coast as the data shows it.
+- **also remove large reclaimed land**: on top, low (within 3.5 m of the sea)
+  built-up or bare ground behind a ruler-straight shore of 300 m or more, out
+  to 600 m from it. This is a guess at where the natural shore was.
+
+Vegetated spits, small islands, creeks and river mouths are never touched:
+every rule needs built-up land cover (ESA WorldCover) on or beside the
+feature. Removed land takes the sea floor of its place (the shelf slope from
+the new shore); filled water takes a ground blended from the land around it.
+What was built-up stays empty ground like all built-up land. The site's notes
+say what was done ("coast: man-made shore works removed: 14 piers ... (13.3
+ha), 2 runways ... (80.0 ha), 9 dock basins ... filled (11.8 ha)") and how
+much straight quay wall was left in place. `WI_DEBUG_COAST=1` prints every
+candidate with its measures and why it was kept or removed.
+
+The shore's 30 m stair steps get a second, stronger smoothing on the open
+coast (`water::smooth_open_coast`): a 45 m blur taken only within 40 m of the
+mask's shore and away from anything thin (land or water under about 150 m
+wide, islands and ponds under 4 ha, river water), so spits, islands and river
+mouths keep their shape.
+
+`wi coast before.hfsite after.hfsite [--pair p.png] [--window x,y,width]`
+measures two sites of the same area: land turned to water, water turned to
+land, and the **longest ruler-straight shore run** (cells within 15 m of one
+line, no gap over 30 m) before and after; `--pair` writes before | after |
+change (red = land removed, green = water filled). Results: `TESTSET.md`.
+
 ## The site file in one screen
 
 `wi_site` has the full docs (`cargo doc -p wi_site --open`). In short:
@@ -234,7 +277,7 @@ bottom in the left panel:
 For checks without clicking, the app takes arguments:
 `wi_app --make --lat 9.364 --lon -79.874 --tab plan --then save-as=steep --shot out.png`
 (also `--synthetic`, `--open x.hfsite`, `--size/--zoom`, `--tab map|plan|3d`,
-`--then save | save-as=NAME | vertical=1.5 | ask-delete=FILE_STEM`,
+`--then save | save-as=NAME | vertical=1.5 | coast=keep | ask-delete=FILE_STEM`,
 `--offer copy|later|never` to answer the first-start offer). With `--shot`
 it saves a picture of its own window when ready and quits. Pictures of every
 state: `Q:/BUILD_CACHE/Heifung_District/shots/wi-tools/app/`.

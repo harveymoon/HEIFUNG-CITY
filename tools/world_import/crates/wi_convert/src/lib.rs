@@ -11,7 +11,7 @@
 //!    ground (error mask, canopy and built-up removal, despike, void fill,
 //!    edge-keeping smoothing), then upsample to the 10 m grid with seeded
 //!    detail whose slope follows the local slope.
-//! 3. [`water`]: shores smoothed, local sea level to 0 m, sea / lake / river
+//! 3. [`water`]: man-made shore works taken out ([`coast`]), shores smoothed, local sea level to 0 m, sea / lake / river
 //!    classes, lakes flattened to one level, rivers traced on the heights
 //!    by flow routing ([`hydro`]) and carved with beds falling downstream
 //!    and widths from the flow or the observed channel, dry beds in dry
@@ -29,6 +29,7 @@
 
 pub mod checks;
 pub mod climate;
+pub mod coast;
 pub mod cover;
 pub mod far;
 pub mod fixture;
@@ -65,11 +66,13 @@ pub struct ConvertOptions {
     pub datum: Datum,
     /// Seeded detail below the source resolution (0 = none, 1 = default).
     pub detail: f32,
+    /// What to do with man-made shore works ([`coast`]).
+    pub coast: coast::CoastMode,
 }
 
 impl Default for ConvertOptions {
     fn default() -> Self {
-        ConvertOptions { vertical_scale: 1.0, smoothing: 0.5, datum: Datum::SeaLevel, detail: 1.0 }
+        ConvertOptions { vertical_scale: 1.0, smoothing: 0.5, datum: Datum::SeaLevel, detail: 1.0, coast: coast::CoastMode::default() }
     }
 }
 
@@ -84,16 +87,18 @@ impl ConvertOptions {
             Datum::SeaLevel => "sea level",
             Datum::LowestWater => "lowest water",
         };
-        format!("{SETTINGS_NOTE}vertical scale {:.2}; smoothing {:.2}; detail {:.2}; datum {datum}", self.vertical_scale, self.smoothing, self.detail)
+        format!("{SETTINGS_NOTE}vertical scale {:.2}; smoothing {:.2}; detail {:.2}; datum {datum}; coast {}", self.vertical_scale, self.smoothing, self.detail, self.coast.label())
     }
 
     /// The settings a site's notes record ([`Self::settings_note`]); `None`
     /// for a site made before the notes said (or not made by `convert`).
+    /// A line written before a setting existed gives what the tool did
+    /// then (shore works kept).
     /// Parts a later version adds are ignored by an older reader and left
     /// at their default by a newer one reading an older line.
     pub fn from_notes(notes: &[String]) -> Option<ConvertOptions> {
         let line = notes.iter().find_map(|n| n.strip_prefix(SETTINGS_NOTE))?;
-        let mut o = ConvertOptions::default();
+        let mut o = ConvertOptions { coast: coast::CoastMode::Keep, ..Default::default() };
         for part in line.split(';').map(str::trim) {
             let num = |name: &str| part.strip_prefix(name).and_then(|v| v.trim().parse::<f32>().ok());
             if let Some(v) = num("vertical scale") {
@@ -104,6 +109,8 @@ impl ConvertOptions {
                 o.detail = v;
             } else if let Some(v) = part.strip_prefix("datum ") {
                 o.datum = if v == "lowest water" { Datum::LowestWater } else { Datum::SeaLevel };
+            } else if let Some(v) = part.strip_prefix("coast ") {
+                o.coast = coast::CoastMode::from_label(v).unwrap_or_default();
             }
         }
         Some(o)
@@ -204,7 +211,7 @@ mod tests {
 
     #[test]
     fn settings_note_round_trips() {
-        let o = ConvertOptions { vertical_scale: 1.65, smoothing: 0.2, datum: Datum::LowestWater, detail: 0.5 };
+        let o = ConvertOptions { vertical_scale: 1.65, smoothing: 0.2, datum: Datum::LowestWater, detail: 0.5, coast: coast::CoastMode::RemoveReclaimed };
         let notes = vec!["something else".to_string(), o.settings_note()];
         assert_eq!(ConvertOptions::from_notes(&notes), Some(o));
         assert_eq!(ConvertOptions::from_notes(&["check: dry land 80%".to_string()]), None);
