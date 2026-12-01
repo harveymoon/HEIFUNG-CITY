@@ -286,3 +286,235 @@ fn vehicles_pulling_in_at_one_spot_line_up_along_the_kerb() {
         }
     }
 }
+
+/// [r24-routing] A square grid of streets `blocks` blocks of `block`
+/// metres a side, centred on the origin: every fourth line an avenue (two
+/// lanes each way), a few one-way streets.
+pub(super) fn street_grid(blocks: usize, block: f32) -> RoadNetwork {
+    let mut roads = RoadNetwork::default();
+    let half = blocks as f32 * block * 0.5;
+    for i in 0..=blocks {
+        let c = -half + i as f32 * block;
+        let (f, b) = match i % 8 {
+            0 | 4 => (2, 2),
+            2 => (1, 0),
+            6 => (0, 1),
+            _ => (1, 1),
+        };
+        roads.add_polyline(&[Vec2::new(-half, c), Vec2::new(half, c)], f, b);
+        roads.add_polyline(&[Vec2::new(c, -half), Vec2::new(c, half)], b.max(1), f.max(1));
+    }
+    roads
+}
+
+/// [r24-routing] Road lanes of the network picked by a fixed sequence.
+fn sample_lanes(t: &Traffic, n: usize, seed: u64) -> Vec<LaneId> {
+    let road: Vec<LaneId> = (0..t.net.lanes.len() as LaneId).filter(|&l| !t.net.lanes[l as usize].is_connector()).collect();
+    let mut x = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    (0..n)
+        .map(|_| {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            road[(x >> 33) as usize % road.len()]
+        })
+        .collect()
+}
+
+/// [r24-routing] Lanes expanded by the last search on this thread.
+fn last_expanded() -> u32 {
+    crate::traffic::routing::LAST_EXPANDED.with(|c| c.get())
+}
+
+/// [r24-routing] The landmark search (ALT) finds routes that cost what the
+/// plain search finds, on a few hundred trips across a 3 km grid with
+/// queues on its lanes, and expands far fewer lanes doing it.
+#[test]
+fn landmark_routes_cost_the_same_as_the_plain_search() {
+    let roads = street_grid(20, 150.0);
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    // Some queues for the search to weigh.
+    for (k, l) in sample_lanes(&t, 300, 9).into_iter().enumerate() {
+        t.net.lanes[l as usize].cars.extend((0..k % 5).map(|_| CarId::default()));
+    }
+    let (lms, bytes, _) = t.net.landmark_summary().expect("landmarks on a grid this size");
+    assert!(lms.len() >= 4, "landmarks round the edge: {lms:?}");
+    assert!(bytes > 0);
+    let from = sample_lanes(&t, 250, 1);
+    let to = sample_lanes(&t, 250, 2);
+    let (mut plain_exp, mut alt_exp, mut found, mut same_route) = (0u64, 0u64, 0, 0);
+    for (&a, &b) in from.iter().zip(&to) {
+        for d in [Detour::PLAIN, Detour { queue_cost: REPLAN_QUEUE_COST, turnback_cost: TURNBACK_COST, ..Detour::PLAIN }] {
+            let (sa, sb) = (t.net.lanes[a as usize].length * 0.5, t.net.lanes[b as usize].length * 0.5);
+            let (p, p_cap) = t.net.route_search_by(a, sa, b, sb, &d, false);
+            plain_exp += last_expanded() as u64;
+            let (q, q_cap) = t.net.route_search_by(a, sa, b, sb, &d, true);
+            alt_exp += last_expanded() as u64;
+            assert!(!p_cap && !q_cap);
+            match (&p, &q) {
+                (Some((pr, pc)), Some((qr, qc))) => {
+                    assert!((pc - qc).abs() <= 1e-4 * pc.max(1.0), "{a} -> {b}: landmarks cost {qc}, plain {pc}");
+                    found += 1;
+                    same_route += (pr == qr) as usize;
+                }
+                (None, None) => {}
+                _ => panic!("{a} -> {b}: plain {:?} landmarks {:?}", p.as_ref().map(|r| r.1), q.as_ref().map(|r| r.1)),
+            }
+        }
+    }
+    assert!(found > 400, "most trips have a route ({found})");
+    assert!(same_route * 10 >= found * 8, "mostly the very same route ({same_route} of {found})");
+    assert!(alt_exp * 3 < plain_exp, "landmarks expand {alt_exp} lanes against {plain_exp} for the plain search");
+}
+
+/// [r24-routing] On a road grid 10.8 km across (the planned map size),
+/// corner to corner: the plain search gives up at the expansion cap; the
+/// landmark search finds the route well under it.
+#[test]
+fn a_long_trip_across_a_big_map_stays_under_the_cap() {
+    let roads = street_grid(54, 200.0);
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    let near = |p: Vec2| {
+        let seg = roads.nearest_street(p).unwrap().0;
+        t.net.nearest_lane_on(seg, p).unwrap()
+    };
+    let (a, sa, _) = near(Vec2::new(-5350.0, -5390.0));
+    let (b, sb, _) = near(Vec2::new(5350.0, 5390.0));
+    let (q, q_cap) = t.net.route_search_by(a, sa, b, sb, &Detour::PLAIN, true);
+    let alt = last_expanded();
+    assert!(!q_cap, "the landmark search does not give up");
+    let (route, cost) = q.expect("a route across the map");
+    assert!(route.len() > 200, "a long route ({} lanes)", route.len());
+    eprintln!("corner to corner on 10.8 km: {} lanes, landmarks expanded {alt}", route.len());
+    assert!((alt as usize) < ROUTE_EXPANSION_CAP / 2, "expanded {alt} lanes");
+    let len = t.net.route_length(&route, sa);
+    assert!(len > 21_000.0 && len < 24_000.0, "about the grid distance: {len} m, cost {cost}");
+    let (_, p_cap) = t.net.route_search_by(a, sa, b, sb, &Detour::PLAIN, false);
+    assert!(p_cap, "the plain search hits the cap on this trip (why the landmarks)");
+}
+
+/// [r24-routing] A goal no road leads to: the landmark search knows at
+/// once (no lane expanded); the plain search combs every lane it reaches.
+/// A goal behind the start on its own lane likewise.
+#[test]
+fn an_unreachable_goal_is_known_without_a_search() {
+    let mut roads = street_grid(8, 150.0);
+    // A separate street far away.
+    roads.add_polyline(&[Vec2::new(3000.0, 0.0), Vec2::new(3400.0, 0.0)], 1, 1);
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    let island = roads.nearest_street(Vec2::new(3200.0, 0.0)).unwrap().0;
+    let (goal, s_end, _) = t.net.nearest_lane_on(island, Vec2::new(3200.0, -2.0)).unwrap();
+    let start = sample_lanes(&t, 1, 5)[0];
+    let (p, _) = t.net.route_search_by(start, 1.0, goal, s_end, &Detour::PLAIN, false);
+    let plain = last_expanded();
+    let (q, q_cap) = t.net.route_search_by(start, 1.0, goal, s_end, &Detour::PLAIN, true);
+    let alt = last_expanded();
+    assert!(p.is_none() && q.is_none() && !q_cap);
+    assert!(plain > 500, "the plain search expanded {plain}");
+    assert_eq!(alt, 0, "the landmark search expanded none");
+    // Behind the start on its own lane: never routed (lanes are one way).
+    let (r, _) = t.net.route_search_by(start, 30.0, start, 10.0, &Detour::PLAIN, true);
+    assert!(r.is_none());
+    assert_eq!(last_expanded(), 0);
+}
+
+/// [r24-routing] The landmarks follow the roads: a new road that opens a
+/// shortcut is used at once, and the routes still cost what the plain
+/// search finds.
+#[test]
+fn landmarks_are_rebuilt_when_roads_change() {
+    let mut roads = street_grid(10, 150.0);
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    let near = |t: &Traffic, roads: &RoadNetwork, p: Vec2| {
+        let seg = roads.nearest_street(p).unwrap().0;
+        t.net.nearest_lane_on(seg, p).unwrap()
+    };
+    let (a, sa, _) = near(&t, &roads, Vec2::new(-740.0, -751.0));
+    let (b, sb, _) = near(&t, &roads, Vec2::new(740.0, 749.0));
+    let (before, _) = t.net.route_search_by(a, sa, b, sb, &Detour::PLAIN, true);
+    let lms_before = t.net.landmark_summary().unwrap().0;
+    // A diagonal avenue from corner to corner.
+    roads.add_polyline(&[Vec2::new(-750.0, -750.0), Vec2::new(750.0, 750.0)], 2, 2);
+    t.rebuild(&roads);
+    let (a, sa, _) = near(&t, &roads, Vec2::new(-740.0, -751.0));
+    let (b, sb, _) = near(&t, &roads, Vec2::new(740.0, 749.0));
+    let (after, _) = t.net.route_search_by(a, sa, b, sb, &Detour::PLAIN, true);
+    let (plain, _) = t.net.route_search_by(a, sa, b, sb, &Detour::PLAIN, false);
+    let lms_after = t.net.landmark_summary().unwrap().0;
+    assert_ne!(lms_before, lms_after, "new lanes, new landmarks");
+    let (after, plain, before) = (after.unwrap().1, plain.unwrap().1, before.unwrap().1);
+    assert!((after - plain).abs() <= 1e-4 * plain, "{after} against {plain}");
+    assert!(after < before * 0.9, "the diagonal is taken: {after} against {before} before");
+}
+
+/// [r24-routing] New arrows close turns: the landmarks follow (built again
+/// for the new arrows), routes still cost what the plain search finds, and
+/// a goal the arrows cut off is known without a search.
+#[test]
+fn landmarks_follow_the_arrows() {
+    let roads = street_grid(12, 150.0);
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    let from = sample_lanes(&t, 150, 3);
+    let to = sample_lanes(&t, 150, 4);
+    let _ = t.net.landmark_summary();
+    let built = landmark_build_stats().0;
+    // Every second approach: straight on only (where it can go straight).
+    for ai in (0..t.net.approaches.len()).step_by(2) {
+        let ap = &t.net.approaches[ai];
+        if ap.exits & STRAIGHT != 0 {
+            let n = ap.lanes.len();
+            t.net.set_arrows(ai, vec![STRAIGHT; n]);
+        }
+    }
+    let _ = t.net.landmark_summary();
+    assert!(landmark_build_stats().0 > built, "built again for the new arrows");
+    let mut found = 0;
+    for (&a, &b) in from.iter().zip(&to) {
+        let (sa, sb) = (t.net.lanes[a as usize].length * 0.5, t.net.lanes[b as usize].length * 0.5);
+        let (p, _) = t.net.route_search_by(a, sa, b, sb, &Detour::PLAIN, false);
+        let (q, _) = t.net.route_search_by(a, sa, b, sb, &Detour::PLAIN, true);
+        match (&p, &q) {
+            (Some((_, pc)), Some((_, qc))) => {
+                assert!((pc - qc).abs() <= 1e-4 * pc.max(1.0), "{a} -> {b}: landmarks cost {qc}, plain {pc}");
+                found += 1;
+            }
+            (None, None) => {}
+            _ => panic!("{a} -> {b}: plain {:?} landmarks {:?}", p.as_ref().map(|r| r.1), q.as_ref().map(|r| r.1)),
+        }
+    }
+    assert!(found > 50, "{found} routes found");
+}
+
+/// [r24-routing] A re-plan round the only way into a dead end its goal is
+/// down: no route, known by looking back from the goal before any search
+/// (the plain search combed every lane it could reach first).
+#[test]
+fn a_goal_behind_an_avoided_lane_is_known_without_a_search() {
+    let mut roads = street_grid(8, 150.0);
+    // A dead-end street off the east edge, with a bend half way.
+    roads.add_polyline(&[Vec2::new(600.0, 75.0), Vec2::new(800.0, 75.0), Vec2::new(950.0, 120.0)], 1, 1);
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    let near = |p: Vec2| {
+        let seg = roads.nearest_street(p).unwrap().0;
+        (seg, t.net.nearest_lane_on(seg, p).unwrap())
+    };
+    // The way in (eastbound, on the first piece) and the goal on the far piece.
+    let (first, _) = near(Vec2::new(700.0, 75.0));
+    let way_in = lane_of(&t, first, Vec2::X, 0);
+    let (_, (goal, s_end, _)) = near(Vec2::new(900.0, 102.0));
+    assert_ne!(way_in, goal);
+    let start = sample_lanes(&t, 1, 11)[0];
+    let d = Detour { lanes: &[way_in], ..Detour::PLAIN };
+    let (found, _) = t.net.route_search_by(start, 1.0, goal, s_end, &Detour::PLAIN, true);
+    assert!(found.is_some(), "a way in when nothing is avoided");
+    let (p, _) = t.net.route_search_by(start, 1.0, goal, s_end, &d, false);
+    let plain = last_expanded();
+    let (q, q_cap) = t.net.route_search_by(start, 1.0, goal, s_end, &d, true);
+    assert!(p.is_none() && q.is_none() && !q_cap);
+    assert!(plain > 300, "the plain search expanded {plain}");
+    assert_eq!(last_expanded(), 0, "no search");
+}
