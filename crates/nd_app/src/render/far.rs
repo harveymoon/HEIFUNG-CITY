@@ -20,7 +20,6 @@ use bevy::pbr::DistanceFog;
 use bevy::prelude::*;
 use nd_procgen::horizon::{self, towns, ways, FarLand, Seam};
 use nd_procgen::{MeshData, Surface};
-use nd_sim::landscape::WAY_REACH;
 use nd_sim::{Vec2 as SVec2, World};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -294,12 +293,14 @@ fn near_lamps(w: &World, ground: &dyn Fn(SVec2) -> f32) -> MeshData {
         let dir = (b - a) / len;
         let side = SVec2::new(-dir.y, dir.x) * (s.half_width() + 2.0);
         let mut t = 0.0;
+        // [r24-edge] Out to where the ways end, which follows the land owned.
+        let reach = w.landscape.way_reach();
+        let edge = w.landscape.land_half();
         while t <= len {
             let p = a + dir * t;
             let r = p.x.abs().max(p.y.abs());
             // Past where the fog takes the map's own lamps.
-            let edge = w.landscape.land_half();
-            if r > edge + 1200.0 && r < WAY_REACH {
+            if r > edge + 1200.0 && r < reach {
                 let k = (1.0 - (r - edge) / 9000.0).clamp(0.3, 1.0) * 0.6;
                 for q in [p + side, p - side] {
                     let y = ground(q).max(nd_sim::landscape::WATER_LEVEL + 1.0);

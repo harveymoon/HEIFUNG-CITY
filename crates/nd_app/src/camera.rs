@@ -1150,22 +1150,29 @@ pub(crate) fn settle_pitch(pitch: f32, depth: crate::tools::Depth, dt: f32) -> f
 /// bought, every lot) and [`VIEW_MARGIN`] past it, as `(x lo, x hi, z lo,
 /// z hi)`. It was the land owned plus 200 m, which kept the farthest
 /// islands at the edge of the view.
-pub(crate) fn camera_bounds(w: &nd_sim::World) -> [f32; 4] {
+///
+/// [r24-edge] The fifth number is the square the eye stays inside: the
+/// land owned's edge ring (`Landscape::edge_ring`), so on a map grown past
+/// the first ring the ways' far ends stay past sight from wherever the
+/// eye can be. On a map within the first ring it is the old fixed square.
+pub(crate) fn camera_bounds(w: &nd_sim::World) -> [f32; 5] {
     let (lo, hi) = w.view_extent();
     let m = VIEW_MARGIN;
-    [lo.x - m, hi.x + m, lo.y - m, hi.y + m]
+    [lo.x - m, hi.x + m, lo.y - m, hi.y + m, w.landscape.edge_ring().eye]
 }
 
 /// How far past the last thing in the world the target may go.
 pub(crate) const VIEW_MARGIN: f32 = BOUND - nd_sim::landscape::LAND_HALF + 100.0;
-/// The eye stays inside this square (the drawn ground ends at `FAR_GROUND`).
+/// The eye's square on a map within the first ring (the drawn ground was
+/// taken to end at `FAR_GROUND`).
+#[cfg(test)]
 pub(crate) const EYE_BOUND: f32 = nd_sim::landscape::FAR_GROUND - 100.0;
 
 /// The target stays within the bound. The eye is set from the target,
 /// angles and distance; it may go past the bound (looking back at a far
 /// island from the sea, or zoomed out at the edge) and only an eye that
 /// would leave the drawn ground slides the view back in.
-pub(crate) fn place_orbit(cam: &mut OrbitCamera, tf: &mut Transform, b: [f32; 4]) {
+pub(crate) fn place_orbit(cam: &mut OrbitCamera, tf: &mut Transform, b: [f32; 5]) {
     cam.target.x = cam.target.x.clamp(b[0], b[1]);
     cam.target.z = cam.target.z.clamp(b[2], b[3]);
     let (sy, cy) = cam.yaw.sin_cos();
@@ -1175,7 +1182,7 @@ pub(crate) fn place_orbit(cam: &mut OrbitCamera, tf: &mut Transform, b: [f32; 4]
     // keeping its angle (clamping the eye alone stacked it over the
     // target and the camera looked straight down).
     let eye = cam.target + offset;
-    let e = EYE_BOUND;
+    let e = b[4];
     let over = Vec3::new(eye.x - eye.x.clamp(-e, e), 0.0, eye.z - eye.z.clamp(-e, e));
     cam.target -= over;
     let eye = cam.target + offset;
@@ -1419,7 +1426,7 @@ mod pitch_tests {
     /// dragged 300+ m back toward the city).
     #[test]
     fn eye_past_the_edge_keeps_the_target() {
-        let b = [-3300.0, 3300.0, -3300.0, 3300.0];
+        let b = [-3300.0, 3300.0, -3300.0, 3300.0, EYE_BOUND];
         let mut cam = OrbitCamera { target: Vec3::new(240.0, 0.0, 1650.0), yaw: 0.0, pitch: 0.6, distance: 1200.0 };
         let mut tf = Transform::default();
         place_orbit(&mut cam, &mut tf, b);

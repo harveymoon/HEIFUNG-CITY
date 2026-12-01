@@ -149,7 +149,8 @@ pub fn lane_lights(lanes: &[Vec<Vec2>]) -> MeshData {
     m
 }
 
-/// Where the map's ways end out past sight (`landscape::is_elsewhere`):
+/// Where the map's ways end out past sight (`Landscape::is_elsewhere`, out
+/// at the reach that follows the land owned [r24-edge]):
 /// roads and railways, not footpaths.
 pub fn way_ends(w: &nd_sim::World) -> Vec<WayEnd> {
     use nd_sim::roads::RoadKind;
@@ -162,7 +163,7 @@ pub fn way_ends(w: &nd_sim::World) -> Vec<WayEnd> {
         };
         let (a, b) = w.roads.segment_points(id);
         for (end, from) in [(a, b), (b, a)] {
-            if nd_sim::landscape::is_elsewhere(end) && !nd_sim::landscape::is_elsewhere(from) {
+            if w.landscape.is_elsewhere(end) && !w.landscape.is_elsewhere(from) {
                 out.push(WayEnd { at: end, dir: (end - from).normalize_or(end.normalize_or(Vec2::X)), half_width: s.half_width(), kind });
             }
         }
