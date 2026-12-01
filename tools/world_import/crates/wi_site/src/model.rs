@@ -151,10 +151,15 @@ pub struct Lake {
     pub source: String,
 }
 
-/// A river centre line, from HydroRIVERS (carved and smoothed).
-#[derive(Clone, Debug, PartialEq)]
+/// A river centre line: since format 1.1 traced on the height data by flow
+/// routing (before: a HydroRIVERS line, carved and smoothed).
+///
+/// Build one with `River { .., ..Default::default() }` so fields added by a
+/// later minor version do not break the code.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct River {
-    /// HydroRIVERS HYRIV_ID (0 when made up).
+    /// Id of the reach within the site (1.0 files: HydroRIVERS HYRIV_ID;
+    /// 0 when made up).
     pub source_id: u64,
     /// Small enough to be a stream in the game.
     pub stream: bool,
@@ -166,9 +171,17 @@ pub struct River {
     pub upstream_area_km2: f32,
     /// Upstream to downstream.
     pub points: Vec<RiverPoint>,
+    /// Format 1.1: a dry bed for part of the year (a wash, wadi or arroyo):
+    /// no water is seen in it from space and the climate is dry. Its points
+    /// have `surface_m == bed_m` and its cells are land in the water grid.
+    /// `false` in 1.0 files.
+    pub seasonal: bool,
+    /// Format 1.1: `source_id` of the reach this one flows into, 0 when it
+    /// ends at the sea, in a lake or at the map edge (and in 1.0 files).
+    pub next_down: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RiverPoint {
     /// Local metres.
     pub x: f32,

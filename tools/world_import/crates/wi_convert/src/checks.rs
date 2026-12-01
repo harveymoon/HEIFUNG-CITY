@@ -65,7 +65,9 @@ pub fn check(site: &Site) -> Report {
             }
         }
     }
-    let max_water_surface_m = site.lakes.iter().map(|l| l.level_m).chain(site.rivers.iter().flat_map(|r| r.points.iter().map(|p| p.surface_m))).fold(0.0f32, f32::max);
+    // Dry beds hold no water: they do not count.
+    let max_water_surface_m =
+        site.lakes.iter().map(|l| l.level_m).chain(site.rivers.iter().filter(|r| !r.seasonal).flat_map(|r| r.points.iter().map(|p| p.surface_m))).fold(0.0f32, f32::max);
     let mut raised_lakes = 0;
     let mut raised_water_m2 = 0.0f64;
     for l in &site.lakes {
@@ -75,7 +77,7 @@ pub fn check(site: &Site) -> Report {
         }
     }
     let mut raised_reaches = 0;
-    for r in &site.rivers {
+    for r in site.rivers.iter().filter(|r| !r.seasonal) {
         let mut any = false;
         for w in r.points.windows(2) {
             if w[0].surface_m.max(w[1].surface_m) > RAISED_WATER_M {
