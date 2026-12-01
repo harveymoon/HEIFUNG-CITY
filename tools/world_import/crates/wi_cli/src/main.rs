@@ -238,13 +238,14 @@ fn coast_mode(s: &str) -> Result<wi_convert::coast::CoastMode> {
 
 /// The header of `wi coast` rows.
 const COAST_HEADER: &str =
-    "| site | land to water | water to land | share of the map changed | longest straight shore before | after | shore works (site notes) |\n|---|---|---|---|---|---|---|\n";
+    "| site | land to water | water to land | share of the map changed | longest straight shore beside built-up land: before | after | shore works (site notes) |\n|---|---|---|---|---|---|---|\n";
 
 fn coast_compare(before: &std::path::Path, after: &std::path::Path, pair: Option<&std::path::Path>, window: Option<&str>) -> Result<String> {
     let (a, b) = (Site::read_file(before)?, Site::read_file(after)?);
     anyhow::ensure!(a.height.spec == b.height.spec, "the two sites are not the same area");
     let (to_water, to_land) = wi_convert::coast::changed_area(&a, &b);
-    let (sa, sb) = (wi_convert::coast::longest_straight_run(&a), wi_convert::coast::longest_straight_run(&b));
+    // Only shore beside built-up land counts: a straight natural beach is not a quay.
+    let (sa, sb) = (wi_convert::coast::longest_straight_run_built(&a), wi_convert::coast::longest_straight_run_built(&b));
     let note = b.notes.iter().find(|n| n.starts_with("coast: ")).map(|n| n["coast: ".len()..].to_string()).unwrap_or_else(|| "-".into());
     let name = after.file_stem().unwrap_or_default().to_string_lossy().to_string();
     let map_m2 = a.area.size_m * a.area.size_m;

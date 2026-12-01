@@ -387,18 +387,14 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     // 1-2. Water cells (shore works out, outline smoothed), sea, datum.
     let mut seen_water: Vec<bool> = (0..n).map(|k| wbm_fixed.as_ref().is_some_and(|w| w[k] != 0) || site.land_cover.data[k] == land_cover::WATER).collect();
     let false_water = drop_water_on_slopes(site, data, wbm_fixed.as_ref(), &mut seen_water);
-    let coast = crate::coast::naturalize(spec, &mut seen_water, &site.land_cover.data, wbm_fixed.as_deref(), &site.height.data, opts.coast);
-    if let Some(w) = wbm_fixed.as_mut() {
-        // The DEM's water classes follow: filled water is none, removed
-        // land takes the class of the water it now belongs to.
+    let mut coast = crate::coast::naturalize(spec, &mut seen_water, &site.land_cover.data, wbm_fixed.as_deref(), &site.height.data, opts.coast);
+    // The DEM's water classes follow: filled water is none, removed land
+    // takes the class of the water it now belongs to.
+    let spread_classes = |w: &mut Vec<u8>, cells: &mut dyn Iterator<Item = usize>| {
         let mut queue = std::collections::VecDeque::new();
-        for (k, c) in w.iter_mut().enumerate() {
-            if coast.filled[k] {
-                *c = 0;
-            } else if coast.removed[k] {
-                *c = 0;
-                queue.push_back(k);
-            }
+        for k in cells {
+            w[k] = 0;
+            queue.push_back(k);
         }
         let mut waits = 0;
         while let Some(k) = queue.pop_front() {
@@ -416,12 +412,31 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
                 }
             }
         }
+    };
+    if let Some(w) = wbm_fixed.as_mut() {
+        for (k, c) in w.iter_mut().enumerate() {
+            if coast.filled[k] {
+                *c = 0;
+            }
+        }
+        spread_classes(w, &mut (0..n).filter(|&k| coast.removed[k] && !coast.filled[k]));
     }
-    let wbm = wbm_fixed.as_ref();
     let base_water = smooth_mask(spec, &seen_water);
-    let river_mask: Option<Vec<bool>> = wbm.map(|w| w.iter().map(|&c| c == 3).collect());
-    let (is_water, open_coast) = smooth_open_coast(spec, &seen_water, &base_water, river_mask.as_deref());
+    let river_mask: Option<Vec<bool>> = wbm_fixed.as_ref().map(|w| w.iter().map(|&c| c == 3).collect());
+    let (mut is_water, open_coast) = smooth_open_coast(spec, &seen_water, &base_water, river_mask.as_deref());
     drop(base_water);
+    // Quay walls along the shore, softened on the smoothed outline (it is
+    // the smoothing that makes them ruler-straight at 10 m).
+    let softened = crate::coast::soften_straight_quays(spec, &mut is_water, &site.land_cover.data, opts.coast, &mut coast);
+    if let Some(w) = wbm_fixed.as_mut() {
+        spread_classes(w, &mut softened.iter().copied());
+    }
+    for &k in &softened {
+        // (So that it is not taken for water the smoothing added.)
+        seen_water[k] = true;
+    }
+    let is_water = is_water;
+    let wbm = wbm_fixed.as_ref();
     let moved = (0..n).filter(|&k| is_water[k] != seen_water[k]).count();
     let on_edge = |k: usize| {
         let (i, j) = (k % nx, k / nx);
