@@ -1,0 +1,11 @@
+[package]
+name = "wi_fetch"
+description = "Data access for the world import: sources, HTTP range reads, the download cache"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wi_site.workspace = true
+anyhow.workspace = true
+serde.workspace = true

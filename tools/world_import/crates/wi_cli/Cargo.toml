@@ -1,0 +1,17 @@
+[package]
+name = "wi_cli"
+description = "`wi`: fetch, convert and inspect sites from the command line"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "wi"
+path = "src/main.rs"
+
+[dependencies]
+wi_site.workspace = true
+wi_fetch.workspace = true
+wi_convert.workspace = true
+anyhow.workspace = true
+clap.workspace = true

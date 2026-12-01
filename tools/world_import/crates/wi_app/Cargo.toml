@@ -1,0 +1,17 @@
+[package]
+name = "wi_app"
+description = "World select and preview app (egui/eframe) for the world import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "wi_app"
+path = "src/main.rs"
+
+[dependencies]
+wi_site.workspace = true
+wi_fetch.workspace = true
+wi_convert.workspace = true
+anyhow.workspace = true
+eframe.workspace = true
