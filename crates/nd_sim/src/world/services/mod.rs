@@ -123,7 +123,9 @@ impl World {
                 LandUse::Commercial => 1.2,
                 _ => 1.0,
             };
-            let p_crime = CRIME_RISK * (1.0 + 3.0 * unemployment) * (1.4 - lv).max(0.3) * if night { 1.6 } else { 1.0 } * lu_crime * (1.0 - CRIME_COVER_CUT * self.services.coverage_of(lot, ServiceKind::Police));
+            // [r24-stress] A little more where the residents are worn down.
+            let strained = 1.0 + crate::stress::CRIME_LIFT * self.stress.home_stress(bid);
+            let p_crime = CRIME_RISK * (1.0 + 3.0 * unemployment) * (1.4 - lv).max(0.3) * if night { 1.6 } else { 1.0 } * lu_crime * strained * (1.0 - CRIME_COVER_CUT * self.services.coverage_of(lot, ServiceKind::Police));
             if self.srng().random::<f32>() < p_fire {
                 self.start_fire(bid);
             }
@@ -143,7 +145,9 @@ impl World {
             let hunger = ((0.35 - c.satiety) / 0.35).clamp(0.0, 1.0);
             let home_lot = c.home.and_then(|h| self.buildings.get(h)).or_else(|| self.buildings.get(inside)).map(|b| b.lot);
             let cov = home_lot.map_or(0.0, |l| self.services.coverage_of(l, ServiceKind::Health));
-            let p = SICK_RISK * frailty * (1.0 + 4.0 * hunger) * (1.0 - SICK_COVER_CUT * cov);
+            // [r24-stress] Lasting stress wears the body down.
+            let strain = 1.0 + crate::stress::SICK_LIFT * c.stress.level;
+            let p = SICK_RISK * frailty * (1.0 + 4.0 * hunger) * strain * (1.0 - SICK_COVER_CUT * cov);
             if self.srng().random::<f32>() < p && !self.is_patient(cid) {
                 self.fall_ill(cid);
             }

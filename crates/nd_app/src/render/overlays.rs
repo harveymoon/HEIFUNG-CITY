@@ -86,6 +86,8 @@ pub struct Overlays {
     pub commute: bool,
     pub jobless: bool,
     pub sickness: bool,
+    /// [r24-stress] Homes by their grown-ups' stress (`people_layers`).
+    pub stress: bool,
     /// [r23-views] (GAP-11) Route view: where the selected street's,
     /// junction's or building's trips come from and go to (`route_view`;
     /// the street or a junction: `map_layers::ROUTE_END`).
@@ -94,7 +96,7 @@ pub struct Overlays {
 
 impl Default for Overlays {
     fn default() -> Self {
-        Self { land_value: false, paths: false, zoning: false, projects: true, traffic: false, traffic_types: false, people: false, pollution: false, land: None, districts: false, crime: false, map: false, danger: false, road_condition: false, metro: false, parking: false, trails: false, density: false, park_access: false, construction: false, walk_networks: false, land_tiles: false, trash: false, foot_wear: false, hunger: false, power: false, mood: false, commute: false, jobless: false, sickness: false, route_view: false }
+        Self { land_value: false, paths: false, zoning: false, projects: true, traffic: false, traffic_types: false, people: false, pollution: false, land: None, districts: false, crime: false, map: false, danger: false, road_condition: false, metro: false, parking: false, trails: false, density: false, park_access: false, construction: false, walk_networks: false, land_tiles: false, trash: false, foot_wear: false, hunger: false, power: false, mood: false, commute: false, jobless: false, sickness: false, stress: false, route_view: false }
     }
 }
 

@@ -502,6 +502,8 @@ fn people(w: &World) -> Value {
             "wage_markup_by_sector": w.liveability.wage_adj.iter().map(|x| r3(*x)).collect::<Vec<_>>(),
             "wage_sectors": "industrial, commercial, entertainment x low, mid, high",
         },
+        // [r24-stress] Stress: the city's spread and causes, sick days, quits.
+        "stress": stress_summary(w),
         "concerns": super::concerns::summary(w),
         "recent_memory_reasons": {
             "window_days": MEMORY_WINDOW_TICKS / 1440,
@@ -1974,4 +1976,24 @@ mod tests {
 /// [r19-staff] One day's driving for `report.industry.drivers`.
 fn crew_day(d: &nd_sim::world::crews::CrewDay) -> Value {
     json!({ "crewed": d.crewed, "covered": d.covered, "agency": d.agency, "agency_waited": d.agency_waited, "agency_unstaffed": d.agency_unstaffed, "agency_on_road": d.agency_on_road, "held": d.held })
+}
+
+/// [r24-stress] The `report`'s stress section.
+fn stress_summary(w: &nd_sim::World) -> serde_json::Value {
+    use nd_sim::stress::Cause;
+    let s = &w.stress;
+    let mut tenths = [0u32; 10];
+    for c in w.citizens.values().filter(|c| c.stage() != nd_sim::LifeStage::Child && c.home.is_some()) {
+        tenths[((c.stress.level * 10.0) as usize).min(9)] += 1;
+    }
+    serde_json::json!({
+        "mean": r3(s.mean),
+        "stressed": s.stressed,
+        "adults_by_tenths": tenths,
+        "stressed_by_top_cause": Cause::ALL.iter().filter(|k| s.top_causes.get(k.index()).copied().unwrap_or(0) > 0).map(|k| (k.key().to_string(), serde_json::json!(s.top_causes[k.index()]))).collect::<serde_json::Map<_, _>>(),
+        "sick_days_yesterday": s.sick_days_yesterday, "sick_days_total": s.sick_days_total,
+        "quits_yesterday": s.quits_yesterday, "quits_total": s.quits_total,
+        "left_town_over_stress_households": w.liveability.left_by.get(nd_sim::world::LiveFactor::Stress.index()).copied().unwrap_or(0),
+        "history_mean_by_day": s.history.iter().map(|x| r3(*x)).collect::<Vec<_>>(),
+    })
 }

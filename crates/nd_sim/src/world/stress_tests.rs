@@ -1,0 +1,135 @@
+//! [r24-stress] Tests of stress in the world: the homes' noise, a person's
+//! stress building and easing, a sick day spent at home, old saves.
+
+use super::*;
+use crate::citizens::{Citizen, Household, HouseholdId};
+use crate::mind::{Decision, Intent};
+use crate::stress::Cause;
+use crate::world::test_util::{lot_near, square};
+
+fn street() -> World {
+    let mut w = World::new(WorldConfig { emergencies: false, society: false, half_extent: 1500.0, commute_min_pop: 0, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+    w.add_road(&[Vec2::new(-1300.0, 0.0), Vec2::new(1300.0, 0.0)], 1, 1);
+    w.add_zone(square(1000.0, 10.0, 190.0), LandUse::Residential);
+    w.add_zone(square(0.0, 10.0, 190.0), LandUse::Commercial);
+    w
+}
+
+fn building(w: &mut World, at: Vec2, lu: LandUse) -> BuildingId {
+    let l = lot_near(w, at, lu);
+    w.build_on(l);
+    let id = w.lots[l].building.unwrap();
+    w.finish_construction(id);
+    id
+}
+
+fn person(w: &mut World, home: BuildingId, seed: u64) -> (CitizenId, HouseholdId) {
+    let pos = w.job_spot(home).unwrap();
+    let hid = w.households.insert(Household { members: Vec::new(), home: Some(home), money: 500.0, groceries: 5.0, rent_stress_days: 0, moved_day: 0, notice: None });
+    let mut c = Citizen::newcomer(format!("Test {seed}"), seed, 30, Some(home), Some(hid), pos, 0);
+    c.mood = 0.6;
+    c.income = 100.0;
+    c.inside = Some(home);
+    c.activity = Activity::AtHome;
+    let id = w.citizens.insert(c);
+    w.households[hid].members.push(id);
+    w.buildings[home].residents.push(id);
+    w.buildings[home].households.push(hid);
+    (id, hid)
+}
+
+#[test]
+fn a_home_on_a_busy_street_is_loud_and_a_quiet_one_is_not() {
+    let mut w = street();
+    let home = building(&mut w, Vec2::new(1000.0, 30.0), LandUse::Residential);
+    person(&mut w, home, 1);
+    w.clock.tick = 2 * crate::clock::MINUTES_PER_DAY;
+    w.road_log.remap(&w.roads);
+    let quiet = w.measure_home_exposures()[&home];
+    assert_eq!(quiet.road_db, 0.0, "no traffic, no road noise");
+    // 12,000 vehicles a day along the whole street.
+    let hour = (w.clock.tick / 60) as u32;
+    for s in w.road_log.segs.iter_mut().filter(|s| s.ends.is_some()) {
+        for h in hour - 24..hour {
+            s.traffic.add(h, 500);
+        }
+    }
+    let loud = w.measure_home_exposures()[&home];
+    assert!(loud.road_db > crate::stress::ROAD_GUIDE, "a busy street at the front: {}", loud.road_db);
+    assert!(loud.noise().0 > 0.0 && loud.noise().1 == Cause::RoadNoise);
+}
+
+#[test]
+fn money_worries_build_stress_over_days_and_it_eases_when_they_end() {
+    let mut w = street();
+    let home = building(&mut w, Vec2::new(1000.0, 30.0), LandUse::Residential);
+    let (id, _) = person(&mut w, home, 7);
+    w.citizens[id].rent_stress_days = 6;
+    w.citizens[id].savings = -3000.0;
+    let mut levels = Vec::new();
+    for _ in 0..10 {
+        w.daily_stress();
+        levels.push(w.citizens[id].stress.level);
+    }
+    assert!(levels.windows(2).all(|p| p[1] >= p[0]), "builds day by day: {levels:?}");
+    assert!(levels[0] < 0.15, "not in one day: {}", levels[0]);
+    let c = &w.citizens[id];
+    assert!(c.stress.level > 0.3, "{levels:?}");
+    let causes: Vec<Cause> = c.stress.causes().collect();
+    assert!(causes.contains(&Cause::Debt) && causes.contains(&Cause::Rent), "{causes:?}");
+    assert!(c.stress.line().is_some_and(|l| l.contains("debt")));
+    assert!(c.mood < 0.6, "stress costs mood");
+    assert!(w.stress.mean > 0.3 && w.stress.history.len() == 10);
+    let high = c.stress.level;
+    w.citizens[id].rent_stress_days = 0;
+    w.citizens[id].savings = 500.0;
+    for _ in 0..5 {
+        w.daily_stress();
+    }
+    let l = w.citizens[id].stress.level;
+    assert!(l < high && l > 0.1, "eases over days, not at once: {high} -> {l}");
+}
+
+#[test]
+fn off_sick_they_stay_home_instead_of_going_to_work() {
+    let mut w = street();
+    let home = building(&mut w, Vec2::new(1000.0, 30.0), LandUse::Residential);
+    let shop = building(&mut w, Vec2::new(0.0, 30.0), LandUse::Commercial);
+    let (id, _) = person(&mut w, home, 3);
+    w.citizens[id].work = Some(shop);
+    w.citizens[id].stress.sick_day = w.clock.day() as u32 + 1;
+    w.apply_decision(id, Decision { intent: Intent::GoWork, thought: String::new(), memory: None });
+    let c = &w.citizens[id];
+    assert!(!c.activity.is_traveling(), "stays in");
+    assert_eq!(c.inside, Some(home));
+    assert!(c.thought.contains("sick"));
+    assert!(!c.stress.off_sick(w.clock.day() + 1), "only that day");
+}
+
+#[test]
+fn a_calm_person_saves_no_stress_and_old_saves_load_calm() {
+    let mut w = street();
+    let home = building(&mut w, Vec2::new(1000.0, 30.0), LandUse::Residential);
+    let (id, _) = person(&mut w, home, 5);
+    let text = ron::to_string(&w.citizens[id]).unwrap();
+    assert!(!text.contains("outing_day"), "calm: nothing written");
+    let back: Citizen = ron::from_str(&text).unwrap();
+    assert!(back.stress.is_calm());
+    w.citizens[id].stress.level = 0.4;
+    let text = ron::to_string(&w.citizens[id]).unwrap();
+    let back: Citizen = ron::from_str(&text).unwrap();
+    assert_eq!(back.stress.level, 0.4);
+}
+
+#[test]
+fn the_trip_to_work_counts_only_from_home() {
+    let mut c = crate::citizens::Commute::default();
+    assert_eq!(c.shift_lead(), 60, "unmeasured: an hour");
+    c.note_work_trip(20);
+    assert_eq!(c.work_minutes, 20);
+    assert_eq!(c.shift_lead(), 37);
+    c.note_work_trip(60);
+    assert_eq!(c.work_minutes, 30);
+    c.work_minutes = 400;
+    assert_eq!(c.shift_lead(), crate::citizens::SHIFT_LEAD_MAX);
+}

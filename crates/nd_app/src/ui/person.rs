@@ -55,6 +55,15 @@ fn citizen_summary(ui: &mut egui::Ui, w: &World, id: nd_sim::CitizenId, c: &Citi
         c.class().label(),
         super::fmt::day(c.arrived_tick)
     ));
+    // [r24-stress] "stressed: noisy street, 90-minute commute, night shifts".
+    if let Some(line) = c.stress.line() {
+        let col = if c.stress.level >= nd_sim::stress::STRESSED { egui::Color32::from_rgb(255, 140, 90) } else { egui::Color32::from_rgb(230, 200, 120) };
+        let mut text = format!("{line}  ({:.0}%)", c.stress.level * 100.0);
+        if c.stress.off_sick(w.clock.day()) {
+            text += "  ·  off sick today";
+        }
+        ui.label(egui::RichText::new(text).color(col));
+    }
     ui.label(format!(
         "income ${:.0}/day  ·  rent ${:.0}/day  ·  savings ${:.0}{}",
         c.income,

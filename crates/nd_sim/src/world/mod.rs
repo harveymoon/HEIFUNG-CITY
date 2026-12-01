@@ -117,9 +117,14 @@ mod job_growth;
 pub use job_growth::JobGrowthStats;
 /// [r23-market] Liveability (GAP-5) and the housing and labour markets (GAP-8).
 pub mod liveability;
+/// [r24-stress] Stress: exposures, the daily reading and its effects.
+pub mod stress;
+pub use stress::StressState;
 pub use liveability::{LiveFactor, Liveability};
 #[cfg(test)]
 mod liveability_tests;
+#[cfg(test)]
+mod stress_tests;
 #[cfg(test)]
 mod job_growth_tests;
 mod districts;
@@ -1148,6 +1153,10 @@ pub struct World {
     /// Old saves load with none.
     #[serde(default)]
     pub liveability: Liveability,
+    /// [r24-stress] The city's stress figures and what the hourly systems
+    /// read of it (`world/stress.rs`). Old saves load with none.
+    #[serde(default)]
+    pub stress: StressState,
     /// [r18-water] The residents' private boats at the marinas and their
     /// trips (`crate::boats`, `world/boats.rs`). Old saves load with none:
     /// the marinas' let berths fill on the first step.
@@ -1299,6 +1308,7 @@ impl World {
             goods: Default::default(),
             job_growth: Default::default(),
             liveability: Default::default(),
+            stress: Default::default(),
             boats: Default::default(),
             builder_sites: BTreeMap::new(),
         };

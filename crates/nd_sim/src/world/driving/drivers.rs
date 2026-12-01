@@ -77,7 +77,9 @@ impl World {
                 let (patience, temper) = match self.citizens.get(car.citizen) {
                     Some(c) => {
                         let (caution, hedonism) = driver_traits(c.seed);
-                        (crate::citizens::patience(c.seed), rebelliousness(caution, hedonism))
+                        // [r24-stress] A shorter fuse when worn down.
+                        let patience = crate::citizens::patience(c.seed) * (1.0 - crate::stress::PATIENCE_COST * c.stress.level);
+                        (patience, rebelliousness(caution, hedonism))
                     }
                     None => (car_hash(id, 8), rebelliousness(car_hash(id, 3), car_hash(id, 4))),
                 };

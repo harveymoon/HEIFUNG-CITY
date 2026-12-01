@@ -51,11 +51,13 @@ pub enum LiveFactor {
     CleanAir,
     Commute,
     Rent,
+    /// [r24-stress] The household's grown-ups' stress.
+    Stress,
 }
 
 impl LiveFactor {
-    pub const COUNT: usize = 8;
-    pub const ALL: [LiveFactor; Self::COUNT] = [Self::Mood, Self::Schools, Self::Health, Self::Safety, Self::Parks, Self::CleanAir, Self::Commute, Self::Rent];
+    pub const COUNT: usize = 9;
+    pub const ALL: [LiveFactor; Self::COUNT] = [Self::Mood, Self::Schools, Self::Health, Self::Safety, Self::Parks, Self::CleanAir, Self::Commute, Self::Rent, Self::Stress];
     pub fn index(self) -> usize {
         self as usize
     }
@@ -69,6 +71,7 @@ impl LiveFactor {
             Self::CleanAir => "clean_air",
             Self::Commute => "commute",
             Self::Rent => "rent",
+            Self::Stress => "stress",
         }
     }
     /// "no school", for "left town because".
@@ -82,6 +85,7 @@ impl LiveFactor {
             Self::CleanAir => "pollution",
             Self::Commute => "long commute",
             Self::Rent => "rent",
+            Self::Stress => "stress",
         }
     }
     /// "good schools", for "came for".
@@ -95,6 +99,7 @@ impl LiveFactor {
             Self::CleanAir => "clean air",
             Self::Commute => "short commute",
             Self::Rent => "cheap rent",
+            Self::Stress => "an easy life",
         }
     }
     /// How much each part counts in the score.
@@ -108,6 +113,7 @@ impl LiveFactor {
             Self::CleanAir => 0.75,
             Self::Commute => 0.75,
             Self::Rent => 1.0,
+            Self::Stress => 0.75,
         }
     }
 }
@@ -334,9 +340,19 @@ impl World {
         }
         let home_at = self.lots.get(hb.lot).map(|l| l.center);
         let jobs: Vec<f32> = members.iter().filter_map(|c| c.work).filter_map(|w| Some(self.job_spot(w)?.distance(home_at?))).collect();
-        if !jobs.is_empty() && self.island_of(home).is_none() {
+        // [r24-stress] The trips to work as measured, where they are (20
+        // minutes fine, 70 the worst); else the distance.
+        let timed: Vec<f32> = members.iter().filter(|c| c.work.is_some() && c.commute.work_minutes > 0).map(|c| c.commute.work_minutes as f32).collect();
+        if !timed.is_empty() && self.island_of(home).is_none() {
+            let m = timed.iter().sum::<f32>() / timed.len() as f32;
+            parts[LiveFactor::Commute.index()] = Some(1.0 - ((m - 20.0) / 50.0).clamp(0.0, 1.0));
+        } else if !jobs.is_empty() && self.island_of(home).is_none() {
             let km = jobs.iter().sum::<f32>() / jobs.len() as f32 / 1000.0;
             parts[LiveFactor::Commute.index()] = Some(1.0 - ((km - 1.0) / 5.0).clamp(0.0, 1.0));
+        }
+        // [r24-stress] Calm counts once someone has been read at all.
+        if let Some(st) = self.household_stress(hid).filter(|_| adults.iter().any(|c| c.stress.level > 0.0)) {
+            parts[LiveFactor::Stress.index()] = Some(1.0 - st);
         }
         let income: f32 = members.iter().map(|c| c.income).sum();
         let rent = self.rent_due(hid, home);
@@ -388,6 +404,8 @@ impl World {
             let parts = self.place_parts_at(lot, p);
             self.buildings[id].place = Some(parts);
         }
+        // [r24-stress] Stress reads the fresh places; liveability reads it.
+        crate::prof!("du_stress", self.daily_stress());
         self.live_and_markets();
     }
 

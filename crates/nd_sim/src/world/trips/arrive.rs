@@ -235,6 +235,8 @@ impl World {
                 let facing = seat_facing;
                 c.activity = Activity::Sitting { at, park: b };
                 c.inside = None;
+                // [r24-stress] A sit in the park eases the day.
+                c.stress.outing_day = (tick / crate::clock::MINUTES_PER_DAY) as u32 + 1;
                 if let Some(h) = facing {
                     c.heading = h;
                     c.prev_heading = h;
@@ -266,8 +268,11 @@ impl World {
                 c.activity = Activity::Working;
                 c.inside = Some(b);
                 // [r19-shift] How long getting to work takes, for next time.
-                if c.work == Some(b) {
-                    c.commute.work_minutes = c.commute.last_minutes;
+                // [r24-stress] From home only: the walk back from lunch (or
+                // a stop on the way) is not the commute.
+                if c.work == Some(b) && c.commute.from_home && c.commute.last_minutes > 0 {
+                    let m = c.commute.last_minutes;
+                    c.commute.note_work_trip(m);
                 }
             }
             (Purpose::Visit(_), Some(b)) => {
@@ -285,6 +290,8 @@ impl World {
                 }
                 c.activity = Activity::Visiting(b);
                 c.inside = Some(b);
+                // [r24-stress] An outing (a park, a venue) eases the day.
+                c.stress.outing_day = (tick / crate::clock::MINUTES_PER_DAY) as u32 + 1;
                 let hour = self.clock.hour() as u8;
                 if let Some(bld) = self.buildings.get_mut(b) {
                     bld.visitors += 1;

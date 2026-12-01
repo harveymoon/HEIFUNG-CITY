@@ -122,7 +122,10 @@ impl World {
         crate::prof_scope!("begin_trip");
         self.clear_stuck(id);
         let tick = self.clock.tick;
+        // [r24-stress] Set off from home (for the trip-to-work minutes).
+        let from_home = self.journeys.left_from.get(&id).is_some_and(|b| self.citizens.get(id).is_some_and(|c| c.home == Some(*b)));
         let c = &mut self.citizens[id];
+        c.commute.from_home = from_home;
         c.commute.mode = Some(mode);
         c.commute.started = tick;
         c.commute.distance = distance;

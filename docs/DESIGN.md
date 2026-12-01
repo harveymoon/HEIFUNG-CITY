@@ -2751,6 +2751,33 @@ mood that matches how bad it is and recovers once it is fixed. Who acts on unhap
 of household and day; the better home is chosen with the world's seeded RNG, like every move.
 City Data > People > "Why people come and go"; `report` > `liveability`.
 
+### Stress [r24-stress]
+
+`crate::stress` (rules, real-world anchors) and `world/stress.rs` (the city). Each grown-up has a
+slow `Citizen::stress` (`0..1`): at midnight (`daily_stress`, inside `daily_liveability` after the
+places are refreshed) each lived-in home's exposures are measured once (`measure_home_exposures`:
+road noise from `road_log`'s last 24 h of vehicles per street piece, at the home's middle and
+street front, rail from the trains that ran, aircraft from each working airport's movements along
+its runway axes, loud venues as night noise, building sites by day, dirty air from plants, works'
+dirt and busy-road exhaust, crime and park access from the place parts), then each adult's day is
+read as strains against the WHO 2018 guidelines (road Lden 53 dB, rail 54, aircraft 45, night 40;
+15 dB over is a full strain), the trip to work (`Commute::work_minutes`, 30 min free, 90 full),
+jams (car pain), the job (Karasek: night shifts, `role_strain` by role, shifts over 9 h), money
+(rent stress, debt, out of work), crowding (household size over the tier's room) and fear of
+crime; eased by a park on foot, quiet, an outing in the last day (`Stress::outing_day`) and
+household and friends. The level moves 15% of the gap a day up and 10% down; sensitivity 0.8..1.2
+by seed. Effects (all bounded): mood -0.02 x level a night; illness risk x(1 + 0.6 x level); a sick
+day with chance 6% x level² (stays home, `apply_decision`); staff output short by 0.15 x level each
+and 1 for the off sick (`StressState::work_drag`, hourly production); over 0.7 with the job among
+the causes a 3% x level daily chance to quit (`lay_off`, at most one in 800 workers a day);
+`LiveFactor::Stress` (weight 0.75) in liveability, so the unhappy-leaving path counts "stress";
+drivers' patience x(1 - 0.4 x level) in `step_rage`; crime at a home x(1 + 0.3 x residents' mean
+stress). Shown: the person card line ("stressed: noisy street, 90-minute commute, night shifts"),
+the People map layer `stress`, City Data People > Population "Stress" (history, by class, by
+district), `report.stress`, `inspect` citizen `stress`. Deterministic (hash rolls); old saves load
+calm. The trip to work is recorded only from home (`Commute::from_home`) and smoothed
+(`note_work_trip`); `shift_lead` is the trip + 10% + 15 min (25..150), an hour while unmeasured.
+
 ## The social layer: people talking, friends and feuds, crews and clubs
 
 `nd_sim::social` (data and pure rules), `world/social/` (the systems), `world/social_tests.rs`.

@@ -408,7 +408,8 @@ impl World {
             }
             let tired = exhausted.get(&bid).copied().unwrap_or(0) as f32;
             let jobs = b.jobs;
-            let staff = b.workers.len() as f32 + ferry_staff.get(&bid).copied().unwrap_or(0) as f32;
+            // [r24-stress] Less from the off sick and the worn down.
+            let staff = b.workers.len() as f32 + ferry_staff.get(&bid).copied().unwrap_or(0) as f32 - self.stress.drag(bid);
             let staffing = if jobs == 0 { 0.0 } else { ((staff - tired * 0.5) / jobs as f32).clamp(0.0, 1.0) };
             if let Some(bz) = b.business.as_mut() {
                 if !bz.closed {

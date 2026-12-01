@@ -217,6 +217,19 @@ impl World {
                     }
                 }
             }
+            // [r24-stress] Off sick: a day at home instead.
+            Intent::GoWork if self.citizens[id].stress.off_sick(self.clock.day()) => {
+                let c = &mut self.citizens[id];
+                if c.thought != "Called in sick. Can't face it today." {
+                    c.thought = "Called in sick. Can't face it today.".to_string();
+                    c.remember(tick, "Called in sick. Couldn't face work today.");
+                }
+                if let Some(h) = home {
+                    if inside != Some(h) {
+                        self.travel_to(id, Some(h), Purpose::Home);
+                    }
+                }
+            }
             Intent::GoWork => {
                 if let Some(w) = work {
                     // [r14-builders] A contractor's crew go to the site

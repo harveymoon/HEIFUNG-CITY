@@ -10,6 +10,9 @@
 //! - Jobless: the share of the adults with no job, 40% and over red.
 //! - Sickness: residents in hospital now or taken ill (a medical call) in
 //!   the last three days; homes with nobody sick are not ringed.
+//! - Stress [r24-stress]: the grown-ups' mean stress (`Citizen::stress`,
+//!   0 green to `STRESS_RED` red); an inner ring in the colour of the
+//!   home's most common top cause among its stressed.
 //!
 //! Measured every few seconds by one pass over the citizens (render side
 //! only: nothing here is saved or read by the sim). The legend reads the
@@ -19,6 +22,7 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 use nd_sim::concerns::Concern;
+use nd_sim::stress::Cause;
 use nd_sim::{BuildingId, LotId, World};
 
 use super::{layers::lot_ring, Overlays};
@@ -39,6 +43,7 @@ pub enum PeopleView {
     Commute,
     Jobless,
     Sickness,
+    Stress,
 }
 
 impl PeopleView {
@@ -51,6 +56,8 @@ impl PeopleView {
             Some(PeopleView::Jobless)
         } else if o.sickness {
             Some(PeopleView::Sickness)
+        } else if o.stress {
+            Some(PeopleView::Stress)
         } else {
             None
         }
@@ -65,6 +72,8 @@ pub const SHORT_COMMUTE: f32 = 5.0;
 pub const JOBLESS_RED: f32 = 0.4;
 /// Sickness counts medical calls this recent.
 pub const SICK_DAYS: u64 = 3;
+/// [r24-stress] A home whose grown-ups' mean stress is this is red.
+pub const STRESS_RED: f32 = 0.6;
 
 /// One home's residents.
 #[derive(Clone, Debug, Default)]
@@ -80,6 +89,12 @@ pub struct HomeRow {
     pub sick: u32,
     /// Complaints of the last day per concern (`Concern::index`).
     pub concerns: [u16; Concern::COUNT],
+    /// [r24-stress] Grown-ups, their stress summed, how many are stressed,
+    /// and the stressed by their top cause (`Cause::index`).
+    pub grown: u32,
+    pub stress_sum: f32,
+    pub stressed: u32,
+    pub causes: [u16; Cause::COUNT],
 }
 
 impl HomeRow {
@@ -96,6 +111,13 @@ impl HomeRow {
         let (i, n) = self.concerns.iter().enumerate().max_by_key(|(i, n)| (**n, std::cmp::Reverse(*i)))?;
         (*n > 0).then(|| Concern::ALL.iter().copied().find(|c| c.index() == i)).flatten()
     }
+    pub fn stress(&self) -> Option<f32> {
+        (self.grown > 0).then(|| self.stress_sum / self.grown as f32)
+    }
+    pub fn top_cause(&self) -> Option<Cause> {
+        let (i, n) = self.causes.iter().enumerate().max_by_key(|(i, n)| (**n, std::cmp::Reverse(*i)))?;
+        (*n > 0).then(|| Cause::ALL[i])
+    }
     fn add(&mut self, o: &HomeRow) {
         self.residents += o.residents;
         self.mood_sum += o.mood_sum;
@@ -105,6 +127,12 @@ impl HomeRow {
         self.jobless += o.jobless;
         self.sick += o.sick;
         for (a, b) in self.concerns.iter_mut().zip(o.concerns.iter()) {
+            *a += *b;
+        }
+        self.grown += o.grown;
+        self.stress_sum += o.stress_sum;
+        self.stressed += o.stressed;
+        for (a, b) in self.causes.iter_mut().zip(o.causes.iter()) {
             *a += *b;
         }
     }
@@ -154,9 +182,9 @@ pub fn measure(w: &World) -> PeopleMap {
         if c.mood < nd_sim::concerns::UNHAPPY {
             m.unhappy += 1;
         }
-        // The last trip to work; `work_minutes` is meant to hold it, but
-        // (filed r23-views) it stays 0, so a worker at work now gives the
-        // trip that brought them.
+        // The trip to work as measured from home (`work_minutes`); on a
+        // save from before it was kept, a worker at work now gives the trip
+        // that brought them.
         let to_work = if c.commute.work_minutes > 0 {
             c.commute.work_minutes
         } else if matches!(c.activity, nd_sim::Activity::Working) {
@@ -179,6 +207,16 @@ pub fn measure(w: &World) -> PeopleMap {
         }
         if sick.contains(&id) {
             r.sick += 1;
+        }
+        if c.stage() != nd_sim::LifeStage::Child {
+            r.grown += 1;
+            r.stress_sum += c.stress.level;
+            if c.stress.level >= nd_sim::stress::STRESSED {
+                r.stressed += 1;
+                if let Some(k) = c.stress.causes().next() {
+                    r.causes[k.index()] += 1;
+                }
+            }
         }
         for k in concern_of.get(&id).into_iter().flatten() {
             r.concerns[k.index()] += 1;
@@ -210,6 +248,7 @@ pub fn badness(h: &HomeRow, v: PeopleView) -> Option<f32> {
         PeopleView::Commute => h.commute().map(|m| ((m - SHORT_COMMUTE) / (LONG_COMMUTE - SHORT_COMMUTE)).clamp(0.0, 1.0)),
         PeopleView::Jobless => h.jobless_share().map(|s| (s / JOBLESS_RED).min(1.0)),
         PeopleView::Sickness => (h.sick > 0).then(|| (0.4 + 0.6 * h.sick as f32 / h.residents.max(1) as f32).min(1.0)),
+        PeopleView::Stress => h.stress().filter(|s| *s > 0.0).map(|s| (s / STRESS_RED).min(1.0)),
     }
 }
 
@@ -231,6 +270,20 @@ pub fn concern_color(c: Concern) -> [f32; 3] {
         Concern::DangerousStreets => [1.0, 0.3, 0.2],
         Concern::Healthcare => [0.9, 0.95, 1.0],
         Concern::Other => [0.5, 0.5, 0.5],
+    }
+}
+
+/// [r24-stress] A stress cause's colour for the Stress layer's inner ring,
+/// by kind: noise grey, air brown, the commute cyan, the job yellow, money
+/// magenta, home and street red.
+pub fn cause_color(c: Cause) -> [f32; 3] {
+    match c {
+        Cause::RoadNoise | Cause::RailNoise | Cause::AircraftNoise | Cause::Nightlife | Cause::Building => [0.7, 0.7, 0.78],
+        Cause::Pollution => [0.6, 0.42, 0.2],
+        Cause::Commute | Cause::Jams => [0.1, 0.8, 1.0],
+        Cause::NightShifts | Cause::HardWork | Cause::LongHours => [1.0, 0.9, 0.1],
+        Cause::Rent | Cause::Debt | Cause::NoJob => [0.95, 0.2, 0.85],
+        Cause::Crowding | Cause::Crime => [0.95, 0.15, 0.1],
     }
 }
 
@@ -265,6 +318,11 @@ fn people_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res<super::Li
                     out.push((lot_ring(w, l, 3.2, 1.0), glow(concern_color(c), 1.6)));
                 }
             }
+            if view == PeopleView::Stress {
+                if let Some(c) = h.top_cause() {
+                    out.push((lot_ring(w, l, 3.2, 1.0), glow(cause_color(c), 1.6)));
+                }
+            }
         }
         if let Ok(mut g) = LAST.lock() {
             *g = Some(std::sync::Arc::new(map));
@@ -294,6 +352,12 @@ mod tests {
         h.concerns[Concern::Commute.index()] = 2;
         h.concerns[Concern::Food.index()] = 1;
         assert_eq!(h.top_concern(), Some(Concern::Commute));
+        assert_eq!(badness(&h, PeopleView::Stress), None);
+        h.grown = 2;
+        h.stress_sum = 1.2;
+        assert_eq!(badness(&h, PeopleView::Stress), Some(1.0));
+        h.causes[Cause::NightShifts.index()] = 1;
+        assert_eq!(h.top_cause(), Some(Cause::NightShifts));
     }
 
     #[test]
