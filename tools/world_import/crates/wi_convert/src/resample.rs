@@ -87,6 +87,7 @@ pub fn apply(site: &mut Site, data: &FetchedArea) -> anyhow::Result<Work> {
     let holes = coarse.data.iter().filter(|h| !h.is_finite()).count();
     anyhow::ensure!(holes < spec.len() * 9 / 10, "the height data covers only {:.0}% of the area", 100.0 - holes as f64 * 100.0 / spec.len() as f64);
     Ok(Work {
+        coarse_raw: coarse.clone(),
         coarse,
         coarse_err: err,
         coarse_trees: trees,

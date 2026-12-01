@@ -112,9 +112,15 @@ impl GeoRaster {
         (!self.is_nodata(v)).then_some(v)
     }
 
-    /// Fractional (col, row) of a lat/lon.
+    /// Fractional (col, row) of a lat/lon. Longitudes are taken modulo 360
+    /// degrees relative to the raster, so a raster across the +-180 line
+    /// (its `west_lon` may be below -180) can be asked either way.
     pub fn pixel(&self, lat: f64, lon: f64) -> (f64, f64) {
-        ((lon - self.west_lon) / self.dlon, (self.north_lat - lat) / self.dlat)
+        let mut d = (lon - self.west_lon).rem_euclid(360.0);
+        if d > 180.0 + self.width as f64 * self.dlon / 2.0 {
+            d -= 360.0;
+        }
+        (d / self.dlon, (self.north_lat - lat) / self.dlat)
     }
 
     /// Nearest sample at a lat/lon.
@@ -267,6 +273,9 @@ pub struct FetchedArea {
     pub far_water_mask: GeoRaster,
     pub land_cover: GeoRaster,
     pub bathymetry: GeoRaster,
+    /// HydroRIVERS reaches over the far bounds (the map bounds without far
+    /// land). Since the rivers lane only used for the flow of rivers that
+    /// enter the area from outside; the river courses come from the heights.
     pub rivers: Vec<GeoRiver>,
     pub climate: GeoClimate,
     /// Credits of what was actually read, with real versions.
@@ -274,9 +283,35 @@ pub struct FetchedArea {
     /// Non-fatal problems (a source that failed, a fallback used).
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// JRC Global Surface Water occurrence over the map: percent of the
+    /// observations 1984-2024 in which a 30 m cell was water (0 = never,
+    /// 100 = always; 255 = no data). Empty when not fetched (and in
+    /// fixtures saved before 2026-12).
+    #[serde(default)]
+    pub surface_water: GeoRaster,
 }
 
-const FIXTURE_MAGIC: &[u8; 8] = b"WIFETCH1";
+/// The fixture layout before `surface_water` was added (bincode has no
+/// field names, so an older file needs its own struct).
+#[derive(Deserialize)]
+struct FetchedAreaV1 {
+    dem: GeoRaster,
+    dem_water_mask: GeoRaster,
+    dem_error: GeoRaster,
+    dem_edit: GeoRaster,
+    dem_fill: GeoRaster,
+    far_dem: GeoRaster,
+    far_water_mask: GeoRaster,
+    land_cover: GeoRaster,
+    bathymetry: GeoRaster,
+    rivers: Vec<GeoRiver>,
+    climate: GeoClimate,
+    credits: Vec<wi_site::Credit>,
+    warnings: Vec<String>,
+}
+
+const FIXTURE_MAGIC_V1: &[u8; 8] = b"WIFETCH1";
+const FIXTURE_MAGIC: &[u8; 8] = b"WIFETCH2";
 
 impl FetchedArea {
     /// Save as a fixture (deflated bincode): tests run on it offline.
@@ -297,9 +332,29 @@ impl FetchedArea {
     pub fn load(path: &std::path::Path) -> anyhow::Result<FetchedArea> {
         use std::io::Read;
         let b = std::fs::read(path)?;
-        anyhow::ensure!(b.starts_with(FIXTURE_MAGIC), "{}: not a fetched-area fixture", path.display());
+        let old = b.starts_with(FIXTURE_MAGIC_V1);
+        anyhow::ensure!(old || b.starts_with(FIXTURE_MAGIC), "{}: not a fetched-area fixture", path.display());
         let mut raw = Vec::new();
         flate2::read::DeflateDecoder::new(&b[8..]).read_to_end(&mut raw)?;
+        if old {
+            let v: FetchedAreaV1 = bincode::deserialize(&raw)?;
+            return Ok(FetchedArea {
+                dem: v.dem,
+                dem_water_mask: v.dem_water_mask,
+                dem_error: v.dem_error,
+                dem_edit: v.dem_edit,
+                dem_fill: v.dem_fill,
+                far_dem: v.far_dem,
+                far_water_mask: v.far_water_mask,
+                land_cover: v.land_cover,
+                bathymetry: v.bathymetry,
+                rivers: v.rivers,
+                climate: v.climate,
+                credits: v.credits,
+                warnings: v.warnings,
+                surface_water: GeoRaster::default(),
+            });
+        }
         Ok(bincode::deserialize(&raw)?)
     }
 }
@@ -335,7 +390,7 @@ pub fn fetch_with(req: &FetchRequest, cache: &cache::Cache, progress: &mut dyn F
     let net0 = http::stats();
     let mut out = FetchedArea::default();
     let mut report = FetchReport::default();
-    let total = 7;
+    let total = 8;
     let mut done = 0;
     let mut step = |name: &str, out: &mut FetchedArea, report: &mut FetchReport, required: bool, f: &dyn Fn(&mut FetchedArea) -> anyhow::Result<()>| -> anyhow::Result<()> {
         progress(Progress { done, total, message: format!("{name}...") });
@@ -361,6 +416,7 @@ pub fn fetch_with(req: &FetchRequest, cache: &cache::Cache, progress: &mut dyn F
     step("copernicus-glo90", &mut out, &mut report, false, &|o| if req.far { sources::copernicus::fetch_far(req, cache, o) } else { Ok(()) })?;
     step("esa-worldcover", &mut out, &mut report, false, &|o| sources::worldcover::fetch(req, cache, o))?;
     step("gebco", &mut out, &mut report, false, &|o| sources::gebco::fetch(req, cache, o))?;
+    step("jrc-gsw", &mut out, &mut report, false, &|o| sources::jrc_gsw::fetch(req, cache, o))?;
     step("hydrorivers", &mut out, &mut report, false, &|o| sources::hydrorivers::fetch(req, cache, o))?;
     step("koppen-beck2023", &mut out, &mut report, false, &|o| sources::koppen::fetch(req, cache, o))?;
     step("terraclimate", &mut out, &mut report, false, &|o| sources::terraclimate::fetch(req, cache, o))?;
@@ -370,7 +426,10 @@ pub fn fetch_with(req: &FetchRequest, cache: &cache::Cache, progress: &mut dyn F
         "copernicus-glo90" => !out.far_dem.is_empty(),
         "esa-worldcover" => !out.land_cover.is_empty(),
         "gebco" => !out.bathymetry.is_empty(),
-        "hydrorivers" => !out.warnings.iter().any(|w| w.starts_with("hydrorivers")),
+        "jrc-gsw" => !out.surface_water.is_empty(),
+        // Credited only when its lines were read (islands outside its
+        // cover have none).
+        "hydrorivers" => !out.rivers.is_empty(),
         "koppen-beck2023" => out.climate.koppen_class != 0,
         "terraclimate" => out.climate.tmax_c != [0.0; 12],
         _ => false,
