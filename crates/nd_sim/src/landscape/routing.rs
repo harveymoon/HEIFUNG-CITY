@@ -245,6 +245,13 @@ impl Landscape {
     /// Everything the water routes read: the parameters and the water
     /// features, exactly (floats print round-trip).
     fn water_key(&self) -> String {
+        // [r25-site] A real site's water is a function of its file, where
+        // the map sits in it and the scale: the key is those (its traced
+        // sea has thousands of points; printing it for every ship's route
+        // was about 100 KB of text a call).
+        if let Some(s) = &self.site {
+            return format!("site|{}|{:?}|{}|{}|{:?}|{:?}|{}|{}", s.fingerprint, s.offset, s.vertical_scale, s.rules, self.params, self.tiles, self.rivers.len(), self.lakes.len());
+        }
         format!("{:?}|{:?}|{:?}|{:?}|{:?}|{:?}", self.params, self.rivers, self.lakes, self.sea, self.tiles, self.site)
     }
 

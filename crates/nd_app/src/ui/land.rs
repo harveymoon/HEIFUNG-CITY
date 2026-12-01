@@ -6,7 +6,7 @@
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use nd_sim::landscape::{tile_center, tile_direction, tile_rect, Tile, GROWN_HALF, TILE};
+use nd_sim::landscape::{tile_center, tile_direction, tile_rect, Tile, TILE};
 use nd_sim::world::land_tiles::LandTile;
 
 use crate::camera::{CameraFly, CameraMode, FlyGoal, OrbitCamera};
@@ -107,7 +107,7 @@ pub fn land_window(
                 "The land round the city in tiles of {:.1} km. {bought} of {} bought; land can be bought out to {:.0} km from the centre, each tile beside land the city has. Each costs more than the last.",
                 TILE / 1000.0,
                 tiles.len(),
-                GROWN_HALF / 1000.0
+                sim.world.landscape.max_half() / 1000.0
             ))
             .small()
             .weak(),

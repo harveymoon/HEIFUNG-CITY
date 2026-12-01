@@ -7,7 +7,7 @@
 //! - `pick_tile {tile: [i, j]}`: show the Land for sale layer with that tile
 //!   picked in its window (`tile: null` picks none).
 
-use nd_sim::landscape::{outer_tiles, tile_center, tile_direction, tile_of, tile_rect, Tile, GROWN_HALF, LAND_HALF, MAX_RING, TILE};
+use nd_sim::landscape::{outer_tiles, tile_center, tile_direction, tile_of, tile_rect, Tile, LAND_HALF, TILE};
 use nd_sim::world::land_tiles::LandTile;
 use nd_sim::World;
 use serde_json::{json, Value};
@@ -41,8 +41,8 @@ pub(super) fn list(w: &World) -> Value {
     json!({
         "tile_m": TILE,
         "start_half_m": LAND_HALF,
-        "max_half_m": GROWN_HALF,
-        "max_ring": MAX_RING,
+        "max_half_m": w.landscape.max_half(),
+        "max_ring": w.landscape.max_ring(),
         "land_half_m": w.landscape.land_half(),
         "bought": w.landscape.tiles.iter().map(|t| json!([t.0, t.1])).collect::<Vec<_>>(),
         "for_sale": tiles.iter().filter(|t| t.buyable).count(),

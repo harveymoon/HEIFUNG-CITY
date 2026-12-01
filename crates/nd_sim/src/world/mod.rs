@@ -1338,7 +1338,7 @@ impl World {
         w.land_value.set(LandValue::new(w.grid_half(32.0), 32.0));
         w.estate.pressure = crate::estate::Pressure::new(w.grid_half(crate::estate::PRESSURE_CELL));
         // [grid-weather] The climate's ordinary weather to start.
-        w.weather = Weather::for_climate(w.landscape.params.climate);
+        w.weather = Weather::for_land(&w.landscape);
         w.plan_changed();
         // The trunk line: a railway already crosses the map south of the
         // centre, from elsewhere to elsewhere (edge to edge, run on out of

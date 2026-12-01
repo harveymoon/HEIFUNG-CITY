@@ -205,10 +205,7 @@ impl Sim {
         let world = match site_switch() {
             Some((path, start)) => match std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display())).and_then(|b| Self::fresh_site_world(&b, &start)) {
                 Ok(w) => {
-                    info!("[r25-site] started on the site {} ({})", path.display(), w.landscape.site_ground().map(|s| s.label.clone()).unwrap_or_default());
-                    for n in w.landscape.site_ground().map(|s| s.notes.clone()).unwrap_or_default() {
-                        info!("[r25-site] {n}");
-                    }
+                    info!("[r25-site] started on the site file {}", path.display());
                     w
                 }
                 Err(e) => {
@@ -282,6 +279,17 @@ impl Sim {
         world.economy.ledger = Default::default();
         world.drain_events();
         world.identity = nd_sim::CityIdentity { name: String::new(), game_id: crate::ui::saves::new_game_id() };
+        // What was done to fit the place into the game, however the city
+        // was started (the switch, the remote command, the New Game screen).
+        if let Some(s) = world.landscape.site_ground() {
+            info!("[r25-site] new city on the real site {} ({:.1} km, offset {:.0} m east {:.0} m north, vertical scale {})", s.label, s.size_m / 1000.0, s.offset[0], s.offset[1], s.vertical_scale);
+            for n in &s.notes {
+                info!("[r25-site] {n}");
+            }
+            for d in &s.dropped {
+                bevy::log::debug!("[r25-site] dropped: {d}");
+            }
+        }
         Ok(world)
     }
 

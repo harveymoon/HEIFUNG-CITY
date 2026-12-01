@@ -150,6 +150,8 @@ impl World {
         // [grid-weather] A save from before the climates keeps its weather
         // but learns which climate it is in.
         self.weather.climate = self.landscape.params.climate;
+        // [r25-site] A real place keeps its own weather numbers.
+        self.weather.normals = self.landscape.site_profile();
         // [r13-leftovers] A land-value grid that cannot be read (a damaged
         // or hand-edited save) starts again at the default: it refills on
         // its next pass, where reading it as it is would panic.

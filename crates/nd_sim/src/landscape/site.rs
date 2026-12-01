@@ -113,22 +113,35 @@ mod b64 {
     }
 }
 
+fn one() -> f32 {
+    1.0
+}
+
+fn rules_now() -> u32 {
+    RULES
+}
+
 /// The real site a landscape stands on; saved with it.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SiteGround {
     /// The site's name: its coordinates ("22.300°N 114.200°E"), never a
     /// place name.
+    #[serde(default)]
     pub label: String,
     /// The site file's content fingerprint, for the log and the UI.
+    #[serde(default)]
     pub fingerprint: String,
     /// Side of the site's square, metres.
     pub size_m: f32,
     /// Where the map's centre is in the site: metres east and north of the
     /// site's centre (whole 10 m cells).
+    #[serde(default)]
     pub offset: [f32; 2],
     /// Heights are the site's times this (1 = true heights).
+    #[serde(default = "one")]
     pub vertical_scale: f32,
     /// Which rules derived the water and the ground (see [`RULES`]).
+    #[serde(default = "rules_now")]
     pub rules: u32,
     /// The Köppen climate code of the place ("Csa").
     #[serde(default)]
@@ -144,6 +157,10 @@ pub struct SiteGround {
     /// lowered, connections that could not be made.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// [r25-site] One line per lake, river reach and dry wash that was
+    /// dropped, for the log and the new-game reply (not saved).
+    #[serde(skip)]
+    pub dropped: Vec<String>,
     /// The site file's bytes (`wi_site` format).
     #[serde(with = "b64")]
     file: Arc<Vec<u8>>,
@@ -202,6 +219,112 @@ pub struct SiteField {
     pub(super) d: Vec<f32>,
     pub(super) label: Vec<u16>,
     far: Option<FarField>,
+    /// [r25-site] Tree cover in percent and the land-cover class
+    /// ([`LandClass`] as a number) at every node, and the place's climate
+    /// normals. Read by the renderer and the weather; nothing in the ground
+    /// or the water depends on them.
+    tree: Vec<u8>,
+    cover: Vec<u8>,
+    climate: Option<wi_site::Climate>,
+    /// A low reference height of the site's dry land (its 10th percentile):
+    /// "how high up" is measured from here, not from the sea.
+    h_ref: f32,
+}
+
+/// [r25-site] What covers the ground at a point of a real site (ESA
+/// WorldCover's classes, as the game uses them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum LandClass {
+    Unknown = 0,
+    Trees,
+    Shrub,
+    Grass,
+    Crops,
+    /// Real built-up land: empty ground in the game (the player builds).
+    BuiltUp,
+    Bare,
+    Snow,
+    Water,
+    Wetland,
+    Mangrove,
+    Moss,
+}
+
+impl LandClass {
+    pub const ALL: [LandClass; 12] = [
+        LandClass::Unknown,
+        LandClass::Trees,
+        LandClass::Shrub,
+        LandClass::Grass,
+        LandClass::Crops,
+        LandClass::BuiltUp,
+        LandClass::Bare,
+        LandClass::Snow,
+        LandClass::Water,
+        LandClass::Wetland,
+        LandClass::Mangrove,
+        LandClass::Moss,
+    ];
+
+    /// From a site file's land-cover code.
+    pub fn from_code(c: u8) -> LandClass {
+        use wi_site::land_cover as lc;
+        match c {
+            lc::TREES => LandClass::Trees,
+            lc::SHRUBLAND => LandClass::Shrub,
+            lc::GRASSLAND => LandClass::Grass,
+            lc::CROPLAND => LandClass::Crops,
+            lc::BUILT_UP => LandClass::BuiltUp,
+            lc::BARE => LandClass::Bare,
+            lc::SNOW_ICE => LandClass::Snow,
+            lc::WATER => LandClass::Water,
+            lc::WETLAND => LandClass::Wetland,
+            lc::MANGROVES => LandClass::Mangrove,
+            lc::MOSS_LICHEN => LandClass::Moss,
+            _ => LandClass::Unknown,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LandClass::Unknown => "no data",
+            LandClass::Trees => "trees",
+            LandClass::Shrub => "shrubland",
+            LandClass::Grass => "grassland",
+            LandClass::Crops => "cropland",
+            LandClass::BuiltUp => "built-up (empty ground in the game)",
+            LandClass::Bare => "bare or sparse",
+            LandClass::Snow => "snow and ice",
+            LandClass::Water => "water",
+            LandClass::Wetland => "wetland",
+            LandClass::Mangrove => "mangroves",
+            LandClass::Moss => "moss and lichen",
+        }
+    }
+
+    /// The most tree density (0..1, the forest field's scale) this cover
+    /// lets grow, whatever the tree-cover number says: fields, bare
+    /// ground, snow and real towns hold a few trees at most.
+    pub fn tree_cap(self) -> f32 {
+        match self {
+            LandClass::Trees | LandClass::Mangrove | LandClass::Unknown => 1.0,
+            LandClass::Shrub | LandClass::Wetland => 0.45,
+            LandClass::Grass => 0.4,
+            LandClass::BuiltUp => 0.3,
+            LandClass::Crops | LandClass::Moss => 0.2,
+            LandClass::Bare => 0.1,
+            LandClass::Snow | LandClass::Water => 0.0,
+        }
+    }
+}
+
+/// [r25-site] The cover at a point of a real site.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SiteCover {
+    pub class: LandClass,
+    /// Tree cover, 0..1 (smoothed between the 10 m cells).
+    pub tree: f32,
 }
 
 impl SiteField {
@@ -252,6 +375,44 @@ impl SiteField {
         }
         let (i, j, tx, ty) = self.frac(p);
         self.label[(j + (ty >= 0.5) as usize) * self.n + i + (tx >= 0.5) as usize]
+    }
+
+    /// [r25-site] The cover at `p`; `None` past the site's square (the far
+    /// land carries no cover data).
+    pub fn cover(&self, p: Vec2) -> Option<SiteCover> {
+        if self.outside(p) > 0.0 || self.tree.len() != self.n * self.n {
+            return None;
+        }
+        let (i, j, tx, ty) = self.frac(p);
+        let k = j * self.n + i;
+        let t = |k: usize| self.tree[k] as f32 * 0.01;
+        let top = t(k) + (t(k + 1) - t(k)) * tx;
+        let bot = t(k + self.n) + (t(k + self.n + 1) - t(k + self.n)) * tx;
+        let near = (j + (ty >= 0.5) as usize) * self.n + i + (tx >= 0.5) as usize;
+        Some(SiteCover { class: LandClass::ALL[(self.cover[near] as usize).min(LandClass::ALL.len() - 1)], tree: top + (bot - top) * ty })
+    }
+
+    /// [r25-site] How far `p` is inside the land the site has data for (its
+    /// far grids, or its own square without them): negative past it, where
+    /// heights only repeat the data's edge.
+    pub fn data_edge(&self, p: Vec2) -> f32 {
+        match &self.far {
+            Some(f) => {
+                let hi = Vec2::new(f.x0 + (f.nx - 1) as f32 * f.step, f.y0 + (f.ny - 1) as f32 * f.step);
+                (p.x - f.x0).min(hi.x - p.x).min(p.y - f.y0).min(hi.y - p.y)
+            }
+            None => -self.outside(p),
+        }
+    }
+
+    /// The place's climate normals (none on a damaged file).
+    pub fn climate(&self) -> Option<&wi_site::Climate> {
+        self.climate.as_ref()
+    }
+
+    /// The low reference height of the site's dry land.
+    pub fn h_ref(&self) -> f32 {
+        self.h_ref
     }
 
     /// Is `p` in the open sea (not a lake or river)?
@@ -487,6 +648,8 @@ struct Derived {
     lakes: Vec<Lake>,
     sea: Option<Sea>,
     notes: Vec<String>,
+    /// One line per dropped lake, reach and wash.
+    detail: Vec<String>,
 }
 
 fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> Derived {
@@ -501,6 +664,8 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> De
     let to_game = |x: f32, y: f32| Vec2::new(x - ox, oy - y);
     let total = n * n;
     let mut notes: Vec<String> = Vec::new();
+    // Every dropped lake and reach, one line each (for the log).
+    let mut detail: Vec<String> = Vec::new();
 
     // The water surface at every wet site node.
     let kind: Vec<u8> = (0..total).map(|k| site.water.data[sidx(k)]).collect();
@@ -521,7 +686,8 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> De
         (a, b)
     };
     let mut near = vec![f32::INFINITY; total];
-    for r in &site.rivers {
+    // [r25-site] A seasonal river (format 1.1: a dry wash) is never water.
+    for r in site.rivers.iter().filter(|r| !r.seasonal) {
         for p in &r.points {
             let g = to_game(p.x, p.y);
             let reach = (p.width_m * 0.75).max(30.0);
@@ -584,12 +750,22 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> De
             surf[k] = level;
         }
     }
-    let keep = |s: f32| s * vs <= SITE_KEEP_LEVEL;
+    // The site's own level decides (not the scaled one: the vertical scale
+    // must not change what is water).
+    let keep = |s: f32| s <= SITE_KEEP_LEVEL;
 
     // The game's rivers: each site line's stretches low enough to keep.
     let mut rivers: Vec<River> = Vec::new();
     let (mut dry_m, mut dry_reaches, mut dry_top, mut lowered_top) = (0.0f32, 0usize, 0.0f32, 0.0f32);
-    for r in &site.rivers {
+    let (mut washes, mut wash_m) = (0usize, 0.0f32);
+    let line_len = |r: &wi_site::River| r.points.windows(2).map(|w| Vec2::new(w[0].x, w[0].y).distance(Vec2::new(w[1].x, w[1].y))).sum::<f32>();
+    for (ri, r) in site.rivers.iter().enumerate() {
+        if r.seasonal {
+            washes += 1;
+            wash_m += line_len(r);
+            detail.push(format!("river {ri} (source {}): seasonal dry wash, {:.2} km, kept as dry ground", r.source_id, line_len(r) / 1000.0));
+            continue;
+        }
         let mut run: Vec<&wi_site::RiverPoint> = Vec::new();
         let mut dropped = 0.0;
         let flush = |run: &mut Vec<&wi_site::RiverPoint>, rivers: &mut Vec<River>| {
@@ -608,11 +784,11 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> De
         };
         for (k, p) in r.points.iter().enumerate() {
             if keep(p.surface_m) {
-                lowered_top = lowered_top.max(p.surface_m * vs);
+                lowered_top = lowered_top.max(p.surface_m);
                 run.push(p);
             } else {
                 flush(&mut run, &mut rivers);
-                dry_top = dry_top.max(p.surface_m * vs);
+                dry_top = dry_top.max(p.surface_m);
                 if k > 0 {
                     dropped += Vec2::new(p.x, p.y).distance(Vec2::new(r.points[k - 1].x, r.points[k - 1].y));
                 }
@@ -622,7 +798,12 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> De
         if dropped > 0.0 {
             dry_m += dropped;
             dry_reaches += 1;
+            let top = r.points.iter().map(|p| p.surface_m).fold(0.0f32, f32::max);
+            detail.push(format!("river {ri} (source {}): {:.2} km above {SITE_KEEP_LEVEL:.0} m (water up to {top:.1} m) dropped: dry gully", r.source_id, dropped / 1000.0));
         }
+    }
+    if washes > 0 {
+        notes.push(format!("{washes} seasonal rivers ({:.1} km in all) are dry washes: kept as dry ground, no water", wash_m / 1000.0));
     }
     if dry_reaches > 0 {
         notes.push(format!("water above the sea (R4): {dry_reaches} river reaches, {:.1} km in all, with water up to {dry_top:.1} m above the sea are dry gullies (kept as ground, no water)", dry_m / 1000.0));
@@ -682,13 +863,15 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> De
         if !keep(l.level_m) {
             high_lakes += 1;
             high_area += l.area_m2;
-            high_top = high_top.max(l.level_m * vs);
+            high_top = high_top.max(l.level_m);
+            detail.push(format!("lake {}: level {:.1} m, {:.3} km² dropped: dry hollow", l.id, l.level_m, l.area_m2 / 1e6));
         } else if lake_nodes[k] >= 4 {
             lake_of_site[k] = lake_count;
             lake_count += 1;
-            lowered_top = lowered_top.max(l.level_m * vs);
+            lowered_top = lowered_top.max(l.level_m);
         } else {
             small += 1;
+            detail.push(format!("lake {}: level {:.1} m, under 4 cells: dry ground", l.id, l.level_m));
         }
     }
     for k in 0..total {
@@ -775,15 +958,27 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> De
         let north = s.origin_y as f32 + (ny - 1) as f32 * s.spacing_m as f32;
         let fk: Vec<u8> = (0..nx * ny).map(|k| f.water.data[fidx(k)]).collect();
         let fh: Vec<f32> = (0..nx * ny).map(|k| f.height.data[fidx(k)] * vs).collect();
-        let fwet: Vec<bool> = (0..nx * ny).map(|k| fk[k] == W::Sea as u8 || fk[k] == W::Tidal as u8 || (fk[k] != W::Land as u8 && fh[k] <= SITE_KEEP_LEVEL)).collect();
+        let fwet: Vec<bool> = (0..nx * ny).map(|k| fk[k] == W::Sea as u8 || fk[k] == W::Tidal as u8 || (fk[k] != W::Land as u8 && f.height.data[fidx(k)] <= SITE_KEEP_LEVEL)).collect();
         let (fd, _) = signed_distance(&fwet, nx, ny, s.spacing_m as f32, FAR);
         let h = (0..nx * ny).map(|k| if fwet[k] { fh[k].min(-1.5) } else { fh[k].max(SITE_LAND_MIN) }).collect();
         let sea = (0..nx * ny).map(|k| fwet[k] && (fk[k] == W::Sea as u8 || fk[k] == W::Tidal as u8)).collect();
         FarField { nx, ny, x0: s.origin_x as f32 - ox, y0: oy - north, step: s.spacing_m as f32, h, d: fd, sea }
     });
-    let field = SiteField { n, x0, y0, h, d, label, far };
+    let tree: Vec<u8> = (0..total).map(|k| site.tree_cover.data[sidx(k)]).collect();
+    let cover: Vec<u8> = (0..total).map(|k| LandClass::from_code(site.land_cover.data[sidx(k)]) as u8).collect();
+    let h_ref = {
+        // Every 7th dry node is plenty for a percentile.
+        let mut dry: Vec<f32> = (0..total).step_by(7).filter(|&k| !wet[k]).map(|k| h[k]).collect();
+        if dry.is_empty() {
+            0.0
+        } else {
+            let k = dry.len() / 10;
+            *dry.select_nth_unstable_by(k, f32::total_cmp).1
+        }
+    };
+    let field = SiteField { n, x0, y0, h, d, label, far, tree, cover, climate: Some(site.climate.clone()), h_ref };
     if !features {
-        return Derived { field, rivers: Vec::new(), lakes: Vec::new(), sea: None, notes };
+        return Derived { field, rivers: Vec::new(), lakes: Vec::new(), sea: None, notes, detail };
     }
 
     // The vector features: lake outlines and the sea's shores.
@@ -850,18 +1045,10 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool) -> De
         let big = 60_000.0;
         sea = Some(Sea { outline: vec![Vec2::new(-big, -big), Vec2::new(big, -big), Vec2::new(big, big), Vec2::new(-big, big)], islands, coast, more_coasts: coasts, outward: SeaExit::Toward(outward) });
     }
-    Derived { field, rivers, lakes, sea, notes }
+    Derived { field, rivers, lakes, sea, notes, detail }
 }
 
-/// The game's climate for a Köppen code.
-fn climate_of(koppen: &str) -> Climate {
-    match koppen.as_bytes() {
-        [b'A', ..] => Climate::Tropical,
-        [b'B', ..] => Climate::Desert,
-        [b'D', _, b'c' | b'd', ..] | [b'E', ..] => Climate::Arctic,
-        _ => Climate::Temperate,
-    }
-}
+
 
 impl SiteGround {
     /// The decoded site file (decoding takes a moment: for tools and the
@@ -889,7 +1076,7 @@ impl SiteGround {
             // (`Landscape::check_site`); a bad file gives bare flat ground.
             match self.site() {
                 Ok(site) => Arc::new(derive(&site, self.offset, self.vertical_scale, false).field),
-                Err(_) => Arc::new(SiteField { n: 2, x0: -CELL, y0: -CELL, h: vec![SITE_LAND_MIN; 4], d: vec![FAR; 4], label: vec![L_NONE; 4], far: None }),
+                Err(_) => Arc::new(SiteField { n: 2, x0: -CELL, y0: -CELL, h: vec![SITE_LAND_MIN; 4], d: vec![FAR; 4], label: vec![L_NONE; 4], far: None, tree: Vec::new(), cover: Vec::new(), climate: None, h_ref: 0.0 }),
             }
         })
     }
@@ -956,7 +1143,7 @@ impl Landscape {
         }
         let fingerprint = wi_site::parse_header(bytes).map(|h| h.0.fingerprint).unwrap_or_default();
         let derived = derive(&site, offset, vs, true);
-        let climate = climate_of(&site.climate.koppen_code);
+        let climate = super::site_info::game_climate(&site.climate);
         let preset = if derived.sea.is_some() {
             LandscapePreset::Coast
         } else if !derived.rivers.is_empty() {
@@ -976,13 +1163,16 @@ impl Landscape {
             highway: Vec::new(),
             trunk: Vec::new(),
             notes: derived.notes,
+            dropped: derived.detail,
             file: Arc::new(bytes.to_vec()),
             field: OnceLock::new(),
         };
         let _ = ground.field.set(Arc::new(derived.field));
         let mut l = Landscape { params, rivers: derived.rivers, lakes: derived.lakes, sea: derived.sea, site: Some(ground), ..Landscape::default() };
         if l.is_water(Vec2::ZERO) {
-            let near = l.nearest_dry(Vec2::ZERO, room.max(0.0));
+            // Only offsets that themselves fit in the site are named.
+            let fits = |p: Vec2| (p.x + offset[0]).abs() <= room + 0.5 && (offset[1] - p.y).abs() <= room + 0.5;
+            let near = l.nearest_dry_where(Vec2::ZERO, (2.0 * room).max(0.0), &fits);
             let hint = match near {
                 Some(p) => {
                     let s = l.site.as_ref().map(|s| s.to_site(p)).unwrap_or((0.0, 0.0));
@@ -1012,12 +1202,50 @@ impl Landscape {
         self.site.as_ref().map(|s| &**s.field())
     }
 
+    /// [r25-site] What covers the ground at `p` on a real site: its
+    /// land-cover class and tree cover. `None` on a generated map and past
+    /// the site's square.
+    pub fn site_cover(&self, p: Vec2) -> Option<SiteCover> {
+        self.site_field().and_then(|f| f.cover(p))
+    }
+
+    /// [r25-site] [`site_cover`](Self::site_cover) as a function that owns
+    /// what it reads (for the renderer's forest field, kept between frames).
+    pub fn site_cover_fn(&self) -> Option<Arc<dyn Fn(Vec2) -> Option<SiteCover> + Send + Sync>> {
+        let f = self.site.as_ref()?.field().clone();
+        Some(Arc::new(move |p| f.cover(p)))
+    }
+
+    /// [r25-site] How far `p` is inside the land a real site has data for
+    /// (see [`SiteField::data_edge`]); endless on a generated map.
+    pub fn site_data_edge(&self, p: Vec2) -> f32 {
+        self.site_field().map_or(f32::INFINITY, |f| f.data_edge(p))
+    }
+
+    /// [r25-site] The real place's climate normals, if this is a site.
+    pub fn site_climate(&self) -> Option<&wi_site::Climate> {
+        self.site_field().and_then(|f| f.climate())
+    }
+
+    /// [r25-site] The height "how high up" is measured from: the sea on a
+    /// generated map, the site's low ground on a real one (a city on a
+    /// plateau is not all mountain top).
+    pub fn base_level(&self) -> f32 {
+        self.site_field().map_or(0.0, |f| f.h_ref())
+    }
+
     /// Is the embedded site file readable? (After a load: a save whose site
     /// data is damaged says so instead of showing bare ground.)
     pub fn check_site(&self) -> Result<(), String> {
         match &self.site {
-            Some(s) => s.site().map(|_| ()),
-            None => Ok(()),
+            // Deriving the field decodes the file once and keeps it (a
+            // load used to decode the site twice).
+            Some(s) if s.field.get().is_none() => {
+                let site = s.site()?;
+                let _ = s.field.set(Arc::new(derive(&site, s.offset, s.vertical_scale, false).field));
+                Ok(())
+            }
+            _ => Ok(()),
         }
     }
 
@@ -1033,13 +1261,18 @@ impl Landscape {
     /// The nearest point to `p` (within `reach`, on a 100 m grid) that is
     /// dry with dry ground 200 m round it.
     pub fn nearest_dry(&self, p: Vec2, reach: f32) -> Option<Vec2> {
+        self.nearest_dry_where(p, reach, &|_| true)
+    }
+
+    /// [`nearest_dry`](Self::nearest_dry) among the points `ok` allows.
+    pub fn nearest_dry_where(&self, p: Vec2, reach: f32, ok: &dyn Fn(Vec2) -> bool) -> Option<Vec2> {
         let steps = (reach / 100.0).floor() as i32;
         let mut best: Option<(f32, Vec2)> = None;
         for j in -steps..=steps {
             for i in -steps..=steps {
                 let q = p + Vec2::new(i as f32, j as f32) * 100.0;
                 let d = q.distance(p);
-                if best.is_some_and(|b| b.0 <= d) {
+                if best.is_some_and(|b| b.0 <= d) || !ok(q) {
                     continue;
                 }
                 let dry = !self.is_water(q) && (0..8).all(|k| !self.is_water(q + Vec2::from_angle(k as f32 * 0.785) * 200.0));

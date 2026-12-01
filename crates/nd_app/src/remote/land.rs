@@ -66,6 +66,11 @@ pub fn site_json(w: &World) -> Value {
                 "north": "-y", "highway": s.highway.len() >= 2, "railway": s.trunk.len() >= 2,
                 "highway_line": s.highway.iter().map(|p| v2(*p)).collect::<Vec<_>>(), "railway_line": s.trunk.iter().map(|p| v2(*p)).collect::<Vec<_>>(),
                 "notes": s.notes,
+                // One line per lake, reach and dry wash dropped (after a
+                // new game; a loaded city has the notes only).
+                "dropped": s.dropped,
+                "max_ring": w.landscape.max_ring(), "max_half_m": w.landscape.max_half(),
+                "credits": s.credits().iter().map(|c| json!({ "name": c.name, "version": c.version, "licence": c.licence, "line": c.line })).collect::<Vec<_>>(),
             })
         }
     }
@@ -218,7 +223,7 @@ pub fn resource_at(w: &World, p: SVec2) -> Value {
             "cut_out_now": wind_now >= nd_sim::weather::CUT_OUT_MS,
         },
         "solar": {
-            "site_factor": round(site.sun), "climate_sun": round(nd_sim::weather::profile(land.params.climate).sun), "sun": round(nd_sim::weather::sun_at(land, p)),
+            "site_factor": round(site.sun), "climate_sun": round(nd_sim::weather::land_profile(land).sun), "sun": round(nd_sim::weather::sun_at(land, p)),
             "yield_now": round(w.kind_availability_at(PowerPlantKind::Solar, p)),
         },
     })

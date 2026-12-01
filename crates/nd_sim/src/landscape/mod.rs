@@ -32,6 +32,7 @@ mod params;
 mod raster;
 mod routing;
 pub mod site;
+pub mod site_info;
 pub mod tiles;
 
 pub use built_ground::*;
@@ -41,7 +42,10 @@ pub use params::*;
 use raster::*;
 pub use raster::{LandReach, LotGround};
 pub use routing::*;
-pub use site::{SiteField, SiteGround, SiteStart, SITE_KEEP_LEVEL, SITE_LAND_MIN};
+pub use site::{LandClass, SiteCover, SiteField, SiteGround, SiteStart, SITE_KEEP_LEVEL, SITE_LAND_MIN};
+/// [r25-site] The site file crate (`tools/world_import/crates/wi_site`):
+/// the app reads site files through it.
+pub use wi_site as site_file;
 pub use tiles::*;
 
 /// Height of every water surface.

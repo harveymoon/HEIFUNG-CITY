@@ -45,7 +45,7 @@ pub(super) fn land_tile_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, picked: R
         cache.1 = picked.0;
         cache.2.clear();
         let buyable = w.landscape.buyable_tiles();
-        let mut tiles: Vec<Tile> = nd_sim::landscape::outer_tiles();
+        let mut tiles: Vec<Tile> = w.landscape.outer_tiles();
         // The starting map's own nine, for the city's outline.
         for j in -1..=1 {
             for i in -1..=1 {

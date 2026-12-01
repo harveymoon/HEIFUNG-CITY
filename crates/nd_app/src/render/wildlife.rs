@@ -526,7 +526,7 @@ pub(super) fn sync_wildlife(
     let made_for = (w.config.seed, w.roads.version, w.zones.len(), flora);
     if st.made_for != Some(made_for) {
         let half = w.config.half_extent * 2.0;
-        st.field = Some(ForestField::new(w.config.seed, flora).with_preserves(preserve_outlines(w)));
+        st.field = Some(ForestField::new(w.config.seed, flora).with_preserves(preserve_outlines(w)).with_cover(w.landscape.site_cover_fn(), nd_procgen::terrain::forest::MAX_TREES));
         st.ways = Some(NearWays::new(&w.roads, SHY, half, |_| true));
         st.made_for = Some(made_for);
         despawn_all(&mut commands, &mut *st);

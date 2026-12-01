@@ -96,8 +96,13 @@ pub fn confine(raw: &str, ext: &str, cwd: &Path, temp: &Path) -> Result<PathBuf,
     }
     let abs: PathBuf = cwd.join(p).components().filter(|c| *c != Component::CurDir).collect();
     let real = resolve(&abs).map_err(|e| format!("cannot resolve {}: {e}", show(&abs)))?;
-    // [r25-site] `sites/` holds the real-place site files (`.hfsite`).
-    for root in [cwd.join("saves"), cwd.join("screenshots"), cwd.join("exports"), cwd.join("sites"), temp.to_path_buf()] {
+    // [r25-site] `sites/` holds the real-place site files: allowed for
+    // `.hfsite` only (nothing else is read from or written to it).
+    let mut roots = vec![cwd.join("saves"), cwd.join("screenshots"), cwd.join("exports"), temp.to_path_buf()];
+    if ext.eq_ignore_ascii_case("hfsite") {
+        roots.push(cwd.join("sites"));
+    }
+    for root in roots {
         let Ok(root) = resolve(&root) else { continue };
         if real.starts_with(&root) && real != root {
             return Ok(abs);

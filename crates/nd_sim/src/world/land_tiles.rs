@@ -221,7 +221,9 @@ impl World {
             // Any land bought grows the whole ring the same way; survey it
             // as it is (or will be) once land is bought.
             let grown;
-            let land: &Landscape = if self.landscape.is_grown() {
+            // [r25-site] A real site's ground past the land owned is read
+            // from the site as it is: nothing to grow.
+            let land: &Landscape = if self.landscape.is_grown() || self.landscape.site_ground().is_some() {
                 &self.landscape
             } else {
                 grown = self.landscape.with_tiles(&outer_tiles());
@@ -230,7 +232,7 @@ impl World {
             if land.is_flat() {
                 return Vec::new();
             }
-            outer_tiles().into_iter().map(|t| survey_tile(land, t)).collect()
+            self.landscape.outer_tiles().into_iter().map(|t| survey_tile(land, t)).collect()
         })
     }
 
@@ -281,7 +283,11 @@ impl World {
         if self.landscape.owns_tile(t) {
             return Err("that land is already the city's".into());
         }
-        if tile_ring(t) > crate::landscape::MAX_RING {
+        if self.landscape.site_ground().is_some() {
+            if tile_ring(t) > self.landscape.max_ring() || !self.landscape.outer_tiles().contains(&t) {
+                return Err(format!("past the edge of the real site: land can be bought out to {:.1} km from the centre here", self.landscape.max_half() / 1000.0));
+            }
+        } else if tile_ring(t) > crate::landscape::MAX_RING {
             return Err(format!("land can be bought out to {:.0} km from the centre, one tile round the starting map", crate::landscape::GROWN_HALF / 1000.0));
         }
         let Some(tile) = self.land_tile(t) else { return Err("no such tile".into()) };
