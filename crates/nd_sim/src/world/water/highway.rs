@@ -65,7 +65,7 @@ impl World {
         let mut entries = Vec::new();
         let mut exits = Vec::new();
         for n in self.roads.leaf_nodes() {
-            if !crate::landscape::is_elsewhere(self.roads.node(n).pos) {
+            if !self.landscape.is_elsewhere(self.roads.node(n).pos) {
                 continue;
             }
             let Some(&sid) = self.roads.node(n).segments.iter().find(|&&s| self.roads.segment(s).alive) else { continue };
@@ -173,7 +173,7 @@ impl World {
     /// appears or vanishes where the player can see it.
     pub(in crate::world) fn city_leaves(&self) -> Vec<NodeId> {
         let open = self.config.dead_ends_lead_elsewhere;
-        let leaves: Vec<NodeId> = self.roads.leaf_nodes().into_iter().filter(|&n| open || crate::landscape::is_elsewhere(self.roads.node(n).pos)).collect();
+        let leaves: Vec<NodeId> = self.roads.leaf_nodes().into_iter().filter(|&n| open || self.landscape.is_elsewhere(self.roads.node(n).pos)).collect();
         let comps: std::collections::HashSet<u32> = self.lots.values().filter(|l| self.zones.contains_key(l.zone)).filter_map(|l| self.road_component(l.access_node)).collect();
         let drivable = |n: NodeId| {
             self.roads.node(n).segments.iter().filter(|&&s| self.roads.segment(s).alive).all(|&s| {
@@ -203,7 +203,7 @@ impl World {
     /// streets alone (drivers).
     pub(in crate::world) fn network_components(&self) -> (std::collections::HashSet<u32>, std::collections::HashSet<u32>) {
         let lots: Vec<NodeId> = self.lots.values().filter(|l| self.zones.contains_key(l.zone) && l.zone != ZoneId::default()).map(|l| l.access_node).collect();
-        let outs: Vec<NodeId> = self.roads.leaf_nodes().into_iter().filter(|&n| crate::landscape::is_elsewhere(self.roads.node(n).pos)).collect();
+        let outs: Vec<NodeId> = self.roads.leaf_nodes().into_iter().filter(|&n| self.landscape.is_elsewhere(self.roads.node(n).pos)).collect();
         let walk = lots.iter().chain(&outs).filter_map(|&n| self.road_component(n)).collect();
         let drive = lots.iter().chain(&outs).filter_map(|&n| self.drive_component(n)).collect();
         (walk, drive)

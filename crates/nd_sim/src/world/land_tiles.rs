@@ -300,12 +300,8 @@ impl World {
     pub fn buy_tile(&mut self, t: Tile) -> Result<f32, String> {
         let price = self.tile_offer(t)?;
         self.economy.debit_item(crate::economy::Flow::Construction, price, crate::economy::Item::Named(format!("land: the {} tile", tile_direction(t))));
-        let land = self.landscape.with_tiles(&[t]);
-        self.landscape.set(land);
-        self.grow_grids();
-        let half = self.landscape.land_half();
-        self.contamination.grow_to(half);
-        self.rebuild_from_plan();
+        // [r24-edge] And what is under way at the old edge goes on to the new.
+        self.take_land(&[t]);
         Ok(price)
     }
 }

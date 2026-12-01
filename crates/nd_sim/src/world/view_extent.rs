@@ -4,10 +4,7 @@
 //! nothing in the sim reads it.
 
 use super::*;
-use crate::landscape::{FAR_GROUND, GROWN_HALF};
-
-/// The view never goes nearer the drawn ground's edge than this.
-const EDGE_KEEP: f32 = 600.0;
+use crate::landscape::{GROWN_HALF, TILE};
 
 impl World {
     /// The box (lowest corner, highest) holding everything there is to look
@@ -21,8 +18,13 @@ impl World {
             hi = hi.max(p);
         };
         if !self.landscape.is_flat() {
-            take(Vec2::splat(-GROWN_HALF));
-            take(Vec2::splat(GROWN_HALF));
+            // [r24-edge] The tiles that could be bought: one tile past the
+            // land owned, as far as land may be bought (with land out to the
+            // first ring, that ring: as before).
+            let owned = self.landscape.owned_half();
+            let sale = (owned + TILE).min(GROWN_HALF.max(owned));
+            take(Vec2::splat(-sale));
+            take(Vec2::splat(sale));
             if let Some(sea) = self.landscape.sea_now() {
                 for island in &sea.islands {
                     island.iter().for_each(|p| take(*p));
@@ -36,7 +38,9 @@ impl World {
         for (_, l) in self.lots.iter() {
             take(l.center);
         }
-        let cap = FAR_GROUND - EDGE_KEEP;
+        // [r24-edge] Capped by the land owned's edge ring (within the first
+        // ring the old cap, 600 m inside `FAR_GROUND`).
+        let cap = self.landscape.edge_ring().look;
         (lo.max(Vec2::splat(-cap)), hi.min(Vec2::splat(cap)))
     }
 }
@@ -56,8 +60,8 @@ mod tests {
         let w = World::new(WorldConfig { landscape: LandscapeParams::preset(LandscapePreset::Islands, 7), ..WorldConfig::test_town() });
         let (lo, hi) = w.view_extent();
         assert!(hi.x >= GROWN_HALF && hi.y >= GROWN_HALF && lo.x <= -GROWN_HALF && lo.y <= -GROWN_HALF, "{lo} {hi}");
-        assert!(hi.x <= FAR_GROUND - EDGE_KEEP);
-        let cap = FAR_GROUND - EDGE_KEEP;
+        let cap = crate::landscape::EdgeRing::TUNED.look;
+        assert!(hi.x <= cap);
         for p in w.landscape.sea_now().into_iter().flat_map(|s| s.islands.iter().flatten()) {
             let q = p.clamp(Vec2::splat(-cap), Vec2::splat(cap));
             assert!(q.cmpge(lo).all() && q.cmple(hi).all(), "island point {p} outside {lo} {hi}");

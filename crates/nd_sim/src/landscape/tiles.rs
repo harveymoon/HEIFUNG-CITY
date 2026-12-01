@@ -105,8 +105,44 @@ pub fn tile_direction(t: Tile) -> &'static str {
 impl Landscape {
     /// Half the side of the square the land is generated over: the
     /// starting map's, or with land bought the whole ring's.
+    ///
+    /// [r24-edge] Once grown it is the first ring (all of it, as before)
+    /// or, with land bought farther out, the land owned: it was fixed to
+    /// the ring [`MAX_RING`] allowed.
     pub fn land_half(&self) -> f32 {
-        if self.tiles.is_empty() || self.is_flat() { LAND_HALF } else { GROWN_HALF }
+        if self.tiles.is_empty() || self.is_flat() { LAND_HALF } else { TUNED_HALF.max(self.owned_half()) }
+    }
+
+    /// [r24-edge] Half the side of the square round the centre holding the
+    /// land owned (the starting map's, or out to the farthest tile bought).
+    pub fn owned_half(&self) -> f32 {
+        *self.owned_half.get_or_init(|| {
+            let (lo, hi) = self.owned_bounds();
+            (-lo.x).max(-lo.y).max(hi.x).max(hi.y)
+        })
+    }
+
+    /// [r24-edge] What bounds the view and where the ways to elsewhere end,
+    /// for the land owned ([`EdgeRing`]).
+    pub fn edge_ring(&self) -> EdgeRing {
+        EdgeRing::for_owned(self.owned_half())
+    }
+
+    /// [r24-edge] Where the ways to elsewhere end: [`WAY_REACH`] within the
+    /// first ring, past it out of sight of the land owned.
+    pub fn way_reach(&self) -> f32 {
+        self.edge_ring().reach
+    }
+
+    /// Is `p` out where the ways to elsewhere end (beyond anyone's sight)?
+    pub fn is_elsewhere(&self, p: Vec2) -> bool {
+        chebyshev(p) >= self.way_reach() - 1.0
+    }
+
+    /// [r24-edge] Where a ship at `p` leaves the map across the sea, out
+    /// at this land's reach.
+    pub fn sea_exit(&self, p: Vec2) -> Option<Vec2> {
+        Some(self.sea_now()?.exit_at(p, self.way_reach()))
     }
 
     /// Has any land past the starting map been bought?
@@ -196,9 +232,11 @@ impl Landscape {
             return super::reach_elsewhere(points);
         }
         let mut out = points.to_vec();
+        // [r24-edge] Out to this land's reach.
+        let reach = self.way_reach();
         let extend = |end: Vec2, prev: Vec2| -> Option<Vec2> {
             let r = chebyshev(end);
-            if r < MAP_EDGE - 1.0 || r >= WAY_REACH - 1.0 {
+            if r < MAP_EDGE - 1.0 || r >= reach - 1.0 {
                 return None;
             }
             let d = (end - prev).normalize_or_zero();
@@ -218,7 +256,7 @@ impl Landscape {
             let mut t = f32::INFINITY;
             for (pc, dc) in [(end.x, d.x), (end.y, d.y)] {
                 if dc.abs() > 1e-4 {
-                    let k = (WAY_REACH * dc.signum() - pc) / dc;
+                    let k = (reach * dc.signum() - pc) / dc;
                     if k > 0.0 {
                         t = t.min(k);
                     }
@@ -246,9 +284,11 @@ impl Landscape {
     }
 
     /// This landscape with `t` bought: the same features and seed, fresh
-    /// caches (the raster grows to the ring).
+    /// caches (the raster grows to the ring). [r24-edge] Tiles out to
+    /// [`RING_LIMIT`] are taken (what may be bought is checked by the
+    /// purchase, against [`MAX_RING`]).
     pub fn with_tiles(&self, tiles: &[Tile]) -> Landscape {
-        let mut all: Vec<Tile> = self.tiles.iter().chain(tiles.iter()).copied().filter(|&t| tile_ring(t) > START_RING && tile_ring(t) <= MAX_RING).collect();
+        let mut all: Vec<Tile> = self.tiles.iter().chain(tiles.iter()).copied().filter(|&t| tile_ring(t) > START_RING && tile_ring(t) <= RING_LIMIT).collect();
         all.sort_unstable();
         all.dedup();
         Landscape { params: self.params.clone(), rivers: self.rivers.clone(), lakes: self.lakes.clone(), sea: self.sea.clone(), hot_spots: self.hot_spots.clone(), tiles: all, ..Landscape::default() }

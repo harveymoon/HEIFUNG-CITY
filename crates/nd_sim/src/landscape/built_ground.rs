@@ -231,7 +231,8 @@ pub struct Ground {
     /// half width. The ground beyond the raster is graded to them as inside
     /// it.
     pub(super) outer: Vec<(Vec2, Vec2, f32, f32, f32)>,
-    /// `outer` by square of `OUTER_BUCKET` metres (over `FAR_GROUND`): the
+    /// `outer` by square of `OUTER_BUCKET` metres (over the edge ring's
+    /// ground, [r24-edge]; `FAR_GROUND` within the first ring): the
     /// ways that may grade the ground in each.
     pub(super) outer_index: Vec<Vec<u32>>,
     /// [review] Lot edges held by a retaining wall: a corner lot levelled
@@ -532,28 +533,36 @@ pub(super) const TOE_ROUNDING: f32 = 1.5;
 /// Side of the squares `Ground::outer_index` sorts the outer ways into.
 pub(super) const OUTER_BUCKET: f32 = 128.0;
 
-pub(super) const OUTER_BUCKETS: usize = (2.0 * FAR_GROUND / OUTER_BUCKET) as usize + 1;
-
-pub(super) fn outer_bucket(p: Vec2) -> Option<usize> {
-    let i = ((p.x + FAR_GROUND) / OUTER_BUCKET).floor();
-    let j = ((p.y + FAR_GROUND) / OUTER_BUCKET).floor();
-    let range = 0.0..OUTER_BUCKETS as f32;
-    (range.contains(&i) && range.contains(&j)).then(|| j as usize * OUTER_BUCKETS + i as usize)
+/// [r24-edge] Squares on a side of the outer index over the square of half
+/// side `half` (the edge ring's ground: `FAR_GROUND` within the first ring).
+pub(super) fn outer_buckets(half: f32) -> usize {
+    (2.0 * half / OUTER_BUCKET) as usize + 1
 }
 
-/// Every outer way, filed under each square its slopes may reach.
-pub(super) fn index_outer(outer: &[(Vec2, Vec2, f32, f32, f32)]) -> Vec<Vec<u32>> {
-    let mut index = vec![Vec::new(); OUTER_BUCKETS * OUTER_BUCKETS];
-    let cell = |v: f32| (((v + FAR_GROUND) / OUTER_BUCKET).floor().max(0.0) as usize).min(OUTER_BUCKETS - 1);
+pub(super) fn outer_bucket(p: Vec2, half: f32) -> Option<usize> {
+    let n = outer_buckets(half);
+    let i = ((p.x + half) / OUTER_BUCKET).floor();
+    let j = ((p.y + half) / OUTER_BUCKET).floor();
+    let range = 0.0..n as f32;
+    (range.contains(&i) && range.contains(&j)).then(|| j as usize * n + i as usize)
+}
+
+/// Every outer way, filed under each square its slopes may reach, over
+/// the square of half side `half`.
+pub(super) fn index_outer(outer: &[(Vec2, Vec2, f32, f32, f32)], half: f32) -> Vec<Vec<u32>> {
+    let far_ground = half;
+    let n = outer_buckets(half);
+    let mut index = vec![Vec::new(); n * n];
+    let cell = |v: f32| (((v + far_ground) / OUTER_BUCKET).floor().max(0.0) as usize).min(n - 1);
     for (id, &(a, b, _, _, core)) in outer.iter().enumerate() {
         let reach = core + 40.0 + OUTER_REACH;
         let (lo, hi) = (a.min(b) - Vec2::splat(reach), a.max(b) + Vec2::splat(reach));
         for j in cell(lo.y)..=cell(hi.y) {
             for i in cell(lo.x)..=cell(hi.x) {
                 // Only squares the corridor and its slopes come near.
-                let c = Vec2::new(-FAR_GROUND + (i as f32 + 0.5) * OUTER_BUCKET, -FAR_GROUND + (j as f32 + 0.5) * OUTER_BUCKET);
+                let c = Vec2::new(-far_ground + (i as f32 + 0.5) * OUTER_BUCKET, -far_ground + (j as f32 + 0.5) * OUTER_BUCKET);
                 if project_on_segment(c, a, b).1.distance(c) <= reach + OUTER_BUCKET * std::f32::consts::FRAC_1_SQRT_2 {
-                    index[j * OUTER_BUCKETS + i].push(id as u32);
+                    index[j * n + i].push(id as u32);
                 }
             }
         }
@@ -978,7 +987,7 @@ impl Ground {
         }
         let mut h = grade_free_ground(n, &natural, &fix, &set, lo, hi, &cap);
         keep_water_open(land, n, half, &mut fix, &natural, &mut h);
-        let outer_index = index_outer(&outer);
+        let outer_index = index_outer(&outer, land.edge_ring().ground);
         let mut g = Ground { half, n, h, fix, pads, steps, decks, underpasses, bridge_decks, outer, outer_index, retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default() };
         g.blend_into_outer(land);
         g.find_retaining(roads, node_z, inner, lots);
@@ -1258,7 +1267,7 @@ impl Ground {
         // Ways in reach: ends, core half width, foot of the perpendicular, height there.
         let mut near: Vec<(Vec2, Vec2, f32, Vec2, f32)> = Vec::new();
         let all: Vec<u32>;
-        let ids = match outer_bucket(p) {
+        let ids = match outer_bucket(p, land.edge_ring().ground) {
             Some(c) if !self.outer_index.is_empty() => &self.outer_index[c],
             _ => {
                 all = (0..self.outer.len() as u32).collect();
