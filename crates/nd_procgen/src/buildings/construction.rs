@@ -680,20 +680,33 @@ fn tower_crane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], bui
     };
     let far = poly.iter().map(|p| (*p - base).dot(dir)).fold(0.0, f32::max) + 4.0;
     // Reach over the footprint, but never past the fence.
+    // ([r25-art] Across its width too: the lattice jib and the counter-jib's
+    // deck and counterweights are about 2 m wide, and a slanted fence cut
+    // their corners.)
     let reach = |d: Vec2, want: f32, least: f32| {
+        let side = Vec2::new(-d.y, d.x);
         let mut len = want;
-        while len > least && !c.inside_local(base + d * len) {
+        while len > least && ![-1.0f32, 0.0, 1.0].iter().all(|s| c.inside_local(base + d * len + side * *s)) {
             len -= 0.5;
         }
         len.max(least)
     };
-    let jib_len = reach(dir, far.min(40.0), 6.0);
+    let jib_len = reach(dir, far.min(40.0), 3.0);
     let mut crane = super::crane::TowerCrane::new(c.palette, paint, mast_h, jib_len);
     // Counter-jib with its counterweights. A crane the renderer slews
     // swings it over the street anyway, so there it is not cut short at the
     // fence: a real counter-jib is about a third of the jib. A crane drawn
     // standing still keeps it inside the fence.
-    crane.counter = if c.animated_cranes { (jib_len * 0.35).clamp(5.0, 12.0) } else { reach(-dir, jib_len * 0.4, 3.0) };
+    crane.counter = if c.animated_cranes { (jib_len * 0.35).clamp(5.0, 12.0) } else { reach(-dir, (jib_len * 0.35).clamp(5.0, 12.0), 2.0) };
+    // A tight site: the foundation block as wide as the lot has room for.
+    crane.foot = (distance_to_boundary(base, &c.lot_poly) * 2.0).clamp(super::crane::MAST_W + 0.6, super::crane::FOOT);
+    if !c.animated_cranes {
+        // Drawn standing still, the cab hangs on the side that is over the
+        // site, or under the jib's root where neither is.
+        let side = Vec2::new(-dir.y, dir.x);
+        let over = |s: f32| [0.2f32, 2.2].iter().all(|x| c.inside_local(base + dir * (super::crane::MAST_W * 0.5 + *x) + side * s * (super::crane::CAB_OUT + 0.75)));
+        crane.cab_z = if over(1.0) { super::crane::CAB_OUT } else if over(-1.0) { -super::crane::CAB_OUT } else { 0.0 };
+    }
     // The trolley, and the hook with a load swinging over the slab.
     crane.trolley = rng.random_range(0.45..0.85);
     crane.hook_y = (built + 4.0 + rng.random_range(0.0..5.0)).min(crane.jib_y() - 2.5);

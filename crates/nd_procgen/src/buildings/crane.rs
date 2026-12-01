@@ -91,14 +91,27 @@ pub struct TowerCrane {
     /// Height of the hook block.
     pub hook_y: f32,
     pub load: CraneLoad,
+    /// Side of the foundation block (m): [`FOOT`] where there is room, less
+    /// on a tight site.
+    pub foot: f32,
+    /// How far to the side of the jib the cab hangs (m, signed): beside
+    /// the jib's root as built ([`CAB_OUT`]), or 0 for a cab tucked under
+    /// the jib's root where a crane drawn standing still has no room
+    /// beside it.
+    pub cab_z: f32,
 }
+
+/// Side of a tower crane's foundation block (m).
+pub const FOOT: f32 = MAST_W + 3.4;
+/// The cab's place beside the jib, from the mast's axis (m).
+pub const CAB_OUT: f32 = MAST_W * 0.5 + 0.95;
 
 impl TowerCrane {
     /// A crane in `paint` with its slewing ring at `mast_top` and a jib of
     /// `jib` m: the counter-jib a third of the jib, the trolley two thirds
     /// out, the hook 8 m under the jib, standing on its own foundation.
     pub fn new(pal: &Palette, paint: [f32; 3], mast_top: f32, jib: f32) -> TowerCrane {
-        let jib = jib.max(6.0);
+        let jib = jib.max(3.0);
         TowerCrane {
             mast_from: 0.0,
             mast_top,
@@ -115,6 +128,8 @@ impl TowerCrane {
             trolley: 0.66,
             hook_y: mast_top + SLEW_H - 8.0,
             load: CraneLoad::None,
+            foot: FOOT,
+            cab_z: CAB_OUT,
         }
     }
 
@@ -166,7 +181,7 @@ impl TowerCrane {
             }
         } else {
             // The foundation block, and the anchor stools the legs bolt to.
-            g.part(Concrete).boxed(Vec3::new(0.0, y0 + 0.45, 0.0), Vec3::new(MAST_W + 3.4, 0.9, MAST_W + 3.4), 0.0, rgba(self.concrete));
+            g.part(Concrete).boxed(Vec3::new(0.0, y0 + 0.45, 0.0), Vec3::new(self.foot, 0.9, self.foot), 0.0, rgba(self.concrete));
             for p in corner {
                 g.part(Metal).boxed(v3(p, y0 + 1.05), Vec3::new(0.42, 0.3, 0.42), 0.0, steel);
             }
@@ -185,9 +200,19 @@ impl TowerCrane {
             let (a, b) = (foot + k as f32 * sh, foot + (k + 1) as f32 * sh);
             for i in 0..4 {
                 let (p, q) = (corner[i], corner[(i + 1) % 4]);
-                g.part(Matte).beam(v3(p, b), v3(q, b), 0.09, paint);
+                // (flat bars in the face, as the lacing: a 170 m mast has 57
+                // sections, and square bars took a tall site over its
+                // triangle budget)
+                let rung = [v3(p, b - 0.06), v3(q, b - 0.06), v3(q, b + 0.06), v3(p, b + 0.06)];
+                g.part(Matte).quad(rung, paint);
+                g.part(Matte).quad([rung[3], rung[2], rung[1], rung[0]], paint);
                 let (lo, hi) = if (k + i as i32) % 2 == 0 { (p, q) } else { (q, p) };
-                g.lod(Lod::Mid, |g| g.part(Matte).beam(v3(lo, a), v3(hi, b), 0.075, shade));
+                // The lacing: flat bars in the face, seen from both sides.
+                g.lod(Lod::Mid, |g| {
+                    let bar = [v3(lo, a - 0.05), v3(hi, b - 0.11), v3(hi, b - 0.01), v3(lo, a + 0.05)];
+                    g.part(Matte).quad(bar, shade);
+                    g.part(Matte).quad([bar[3], bar[2], bar[1], bar[0]], shade);
+                });
             }
         }
         // The ladder up the inside, as one dark strip, and a rest platform
@@ -227,12 +252,14 @@ impl TowerCrane {
         for i in 0..4 {
             let (p, q) = (cage[i], cage[(i + 1) % 4]);
             g.part(Matte).beam(v3(p, c0), v3(p, c1), 0.12, shade);
-            g.part(Matte).beam(v3(p, c1), v3(q, c1), 0.1, shade);
-            g.part(Matte).beam(v3(p, c0), v3(q, c0), 0.1, shade);
+            g.part(Matte).tube(v3(p, c1), v3(q, c1), 0.06, 3, shade);
+            g.part(Matte).tube(v3(p, c0), v3(q, c0), 0.06, 3, shade);
         }
-        g.part(Metal).boxed(Vec3::new(0.0, c0 - 0.05, 0.0), Vec3::new(cw * 2.0 + 1.5, 0.08, cw * 2.0 + 1.5), 0.0, steel);
+        // (the platform narrower on a tight site, as the foundation is)
+        let walk = (self.foot * 0.5 - cw).clamp(0.1, 0.75);
+        g.part(Metal).boxed(Vec3::new(0.0, c0 - 0.05, 0.0), Vec3::new((cw + walk) * 2.0, 0.08, (cw + walk) * 2.0), 0.0, steel);
         g.lod(Lod::Mid, |g| {
-            let r = cw + 0.72;
+            let r = cw + walk - 0.03;
             let rail = [Vec2::new(-r, -r), Vec2::new(r, -r), Vec2::new(r, r), Vec2::new(-r, r)];
             for i in 0..4 {
                 let (p, q) = (rail[i], rail[(i + 1) % 4]);
@@ -260,11 +287,11 @@ impl TowerCrane {
         let apex = Vec3::new(0.25, self.apex_y(), 0.0);
         let (jib, back) = (self.jib, self.counter);
         // The slewing unit: the ring and the platform that turns on it.
-        g.part(Metal).cylinder_capped(Vec2::ZERO, hw * 1.25, hw * 1.25, ring - 0.2, ring + 0.45, 12, false, true, steel);
+        g.part(Metal).cylinder_capped(Vec2::ZERO, hw * 1.25, hw * 1.25, ring - 0.2, ring + 0.45, 8, false, true, steel);
         g.part(Matte).boxed(Vec3::new(0.0, ring + 0.45 + (SLEW_H - 0.45) * 0.5, 0.0), Vec3::new(MAST_W + 0.7, SLEW_H - 0.45, MAST_W + 0.7), 0.0, shade);
         // The cab, hung beside the jib's root: the driver looks down the
         // jib and over the hook.
-        let cab = Vec3::new(hw + 1.15, jy - 0.55, hw + 0.95);
+        let cab = if self.cab_z.abs() < 0.5 { Vec3::new(hw + 1.15, jy - 1.3, 0.0) } else { Vec3::new(hw + 1.15, jy - 0.55, self.cab_z) };
         g.part(Matte).boxed(cab, Vec3::new(1.9, 2.0, 1.45), 0.0, rgba([0.86, 0.86, 0.83]));
         g.part(Matte).boxed(cab + Vec3::new(0.0, 1.04, 0.0), Vec3::new(2.0, 0.1, 1.55), 0.0, paint);
         g.part(Glass).boxed(cab + Vec3::new(0.52, 0.12, 0.0), Vec3::new(0.92, 1.3, 1.49), 0.0, rgba(self.glass));
@@ -297,8 +324,13 @@ impl TowerCrane {
             let xm = (xa + xb) * 0.5;
             let t = Vec3::new(xm, top_at(xm), 0.0);
             for z in [-JIB_HALF_W, JIB_HALF_W] {
-                g.part(Matte).tube(Vec3::new(xa, jy, z), t, 0.045, 3, shade);
-                g.part(Matte).tube(t, Vec3::new(xb, jy, z), 0.045, 3, shade);
+                // Flat bars, seen from both sides (as the mast's lacing).
+                for (p, q) in [(Vec3::new(xa, jy, z), t), (t, Vec3::new(xb, jy, z))] {
+                    let up = Vec3::Y * 0.05;
+                    let bar = [p - up, q - up, q + up, p + up];
+                    g.part(Matte).quad(bar, shade);
+                    g.part(Matte).quad([bar[3], bar[2], bar[1], bar[0]], shade);
+                }
             }
             g.part(Matte).tube(Vec3::new(xb, jy, -JIB_HALF_W), Vec3::new(xb, jy, JIB_HALF_W), 0.045, 3, shade);
         }
@@ -309,7 +341,7 @@ impl TowerCrane {
         g.part(Matte).boxed(Vec3::new(-(back + hw) * 0.5, jy - 0.05, 0.0), Vec3::new(back - hw, 0.38, 1.5), 0.0, paint);
         for z in [-0.78f32, 0.78] {
             g.part(Metal).beam(Vec3::new(-hw - 0.2, jy + 1.15, z), Vec3::new(-back, jy + 1.15, z), 0.05, steel);
-            let posts = ((back - hw) / 2.4).ceil().max(1.0) as i32;
+            let posts = ((back - hw) / 3.6).ceil().max(1.0) as i32;
             for i in 0..=posts {
                 let x = -hw - 0.2 - (back - hw - 0.2) * i as f32 / posts as f32;
                 g.part(Metal).beam(Vec3::new(x, jy + 0.14, z), Vec3::new(x, jy + 1.15, z), 0.05, steel);
