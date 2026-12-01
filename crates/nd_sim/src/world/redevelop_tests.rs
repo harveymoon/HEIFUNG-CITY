@@ -522,3 +522,28 @@ fn offers_survive_save_and_load_and_old_saves_load() {
     let loaded: Building = ron::from_str(&old).expect("an old building loads");
     assert!(loaded.redev_offer.is_none() && !loaded.prime_site);
 }
+
+#[test]
+fn a_save_from_before_the_rule_has_its_old_notices_withdrawn_not_carried_out() {
+    let (mut w, homes) = old_street(LandUse::Residential, false);
+    land(&mut w, 0.2);
+    run(&mut w, 900);
+    let bid = *homes.iter().find(|b| !w.buildings[**b].households.is_empty()).expect("people moved in");
+    let tenants = w.buildings[bid].households.clone();
+    // As the three-day rule left it in a save: notice given, no offer.
+    assert!(!w.notice_cleared(bid));
+    assert!(w.buildings[bid].notice_until.is_some() && w.buildings[bid].redev_offer.is_none() && !w.estate.redev_market);
+    w.clock.tick += crate::citizens::EVICTION_NOTICE_DAYS * 1440;
+    w.redevelopment_pressure();
+    let b = &w.buildings[bid];
+    assert!(w.estate.redev_market && b.demolition.is_none() && b.notice_until.is_none(), "nothing comes down because the save was loaded");
+    assert!(tenants.iter().all(|h| w.households[*h].home == Some(bid) && w.households[*h].notice.is_none()));
+    // In a city under the market a developer's notice (a densification)
+    // is a deal: it is closed when the notice is up.
+    land(&mut w, 0.9);
+    assert!(!w.notice_cleared(bid));
+    w.clock.tick += crate::citizens::EVICTION_NOTICE_DAYS * 1440;
+    land(&mut w, 0.9);
+    w.redevelopment_pressure();
+    assert!(coming_down(&w, bid), "the notice ran out and the deal closed");
+}

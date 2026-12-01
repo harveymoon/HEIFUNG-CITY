@@ -4,8 +4,9 @@
 //!
 //! A building is *under pressure* when the land under it supports a dearer
 //! tier than it has (a cheap block on dear land), when it is a low-rise in
-//! the shadow of a tower, or when the ground has been zoned for another
-//! use under it, and a new building there would be worth at least
+//! the shadow of a tower, when the land density asks for at least twice
+//! its floors, or when the ground has been zoned for another use under
+//! it, and a new building there would be worth at least
 //! [`REDEV_MIN_GAIN`] times what the old one sells for (a going business's
 //! goodwill is in the price, so a thriving shop is dear to buy out and a
 //! cheap one is not). Each game day such a building has a small chance
@@ -79,6 +80,9 @@ pub struct RedevCase {
     pub tower_shadow: bool,
     /// On ground since zoned for another use.
     pub non_conforming: bool,
+    /// The land density asks for at least twice its floors (and three
+    /// more): far less stands than the street carries.
+    pub under_built: bool,
     /// Chance in a real year that it is sold and rebuilt.
     pub rate_per_year: f32,
 }
@@ -141,13 +145,16 @@ impl World {
         let tier = b.look.map_or(land_tier, |l| l.tier(land_tier));
         let first_in_line = b.tier == Tier::Low && land_tier == Tier::High;
         let tower_shadow = b.floors <= LOW_RISE_FLOORS && towers.iter().any(|(t, p)| *t != bid && p.distance(lot.center) <= TOWER_SHADOW_M);
-        if !(tier > b.tier || first_in_line || tower_shadow || non_conforming) {
+        // Far less built than the street carries (the densifying
+        // developers' own test, `World::densify`).
+        let old = b.floors;
+        let under_built = self.pressure_active() && self.pressure_floors(b.lot) >= old.saturating_mul(2).max(old.saturating_add(3));
+        if !(tier > b.tier || first_in_line || tower_shadow || non_conforming || under_built) {
             return None;
         }
         let tier = tier.max(b.tier);
         // As a buy-out builds: towards what the land density allows, up to
         // three times as tall and two floors.
-        let old = b.floors;
         let cap = self.height_cap(b.lot);
         let step = old.saturating_mul(3).saturating_add(2);
         let floors = self.pressure_floors(b.lot).min(cap).min(step).max(old.saturating_add(1)).min(cap.max(old.saturating_add(1)));
@@ -165,7 +172,7 @@ impl World {
         if non_conforming {
             rate *= REDEV_NON_CONFORMING;
         }
-        Some(RedevCase { gain, tier, floors, first_in_line, tower_shadow, non_conforming, rate_per_year: rate.min(REDEV_RATE_MAX) })
+        Some(RedevCase { gain, tier, floors, first_in_line, tower_shadow, non_conforming, under_built, rate_per_year: rate.min(REDEV_RATE_MAX) })
     }
 
     /// "redevelopment pressure: the land supports high tier, 9 floors (4.1x
@@ -193,6 +200,9 @@ impl World {
         if c.non_conforming {
             why.push("non-conforming use");
         }
+        if c.under_built && why.is_empty() {
+            why.push("far lower than the street carries");
+        }
         let why = if why.is_empty() { String::new() } else { format!(" ({})", why.join(", ")) };
         Some(format!(
             "redevelopment pressure{why}: the land supports {} tier, {} floors, worth {:.1}x this building's price; about {:.0}% a year that a developer buys it",
@@ -207,6 +217,17 @@ impl World {
     /// then today's offers are made. A building's draw is a hash of the
     /// city's seed, the building and the day (no world random numbers).
     pub(in crate::world) fn redevelopment_pressure(&mut self) {
+        // A save from before the rule: the notices standing in it were
+        // given under the three-day rule, a street at a time. They are
+        // withdrawn (nothing comes down because the save was loaded); the
+        // buildings are under the market's pressure like any other.
+        if !self.estate.redev_market {
+            self.estate.redev_market = true;
+            let old: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.notice_until.is_some() && b.redev_offer.is_none() && !self.estate.reserved.contains_key(&b.lot)).map(|(id, _)| id).collect();
+            for bid in old {
+                self.withdraw_notice(bid);
+            }
+        }
         self.close_offers();
         let today = self.clock.day();
         let towers = self.tower_spots();

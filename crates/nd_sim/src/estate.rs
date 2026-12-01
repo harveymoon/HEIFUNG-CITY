@@ -744,6 +744,11 @@ pub struct EstateMarket {
     /// gone (`World::settle_rezoned_lots`). Made again by every rebuild.
     #[serde(default)]
     pub rezoned: BTreeMap<LotId, Rezoned>,
+    /// [r25-tall] The land market's redevelopment pressure has run in this
+    /// city (false in a save from before it: its standing notices, given
+    /// under the old three-day rule, are withdrawn on the first midnight).
+    #[serde(default)]
+    pub redev_market: bool,
 }
 
 /// [r25-keep] (PT30-13) A standing building on ground the plan has since

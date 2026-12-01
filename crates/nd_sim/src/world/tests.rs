@@ -844,6 +844,11 @@ fn cheap_buildings_on_dear_land_are_redeveloped_and_price_people_out() {
     assert!(!w.make_offer(bid), "notice first");
     for _ in 0..(REDEVELOP_DAYS as usize + crate::citizens::EVICTION_NOTICE_DAYS as usize + 1) * 1440 {
         w.land_value.fill(0.95);
+        // [r25-tall] The town is not short of cheap homes (the tenants'
+        // own failed searches during their notice would otherwise count
+        // as demand, and a cheap block is then rebuilt cheap: tested in
+        // redevelop_tests).
+        w.economy.housing_demand_by_tier = [0.0; 3];
         fed(&mut w);
         w.tick(&mut minds);
     }

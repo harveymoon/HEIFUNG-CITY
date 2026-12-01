@@ -660,7 +660,7 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
         "note": w.redev_note(id),
         "offer_day": b.redev_offer.map(|d| d + 1),
         "prime_site": b.prime_site,
-        "case": w.redev_case(id).map(|c| json!({ "gain": round(c.gain), "tier": c.tier.label(), "floors": c.floors, "first_in_line": c.first_in_line, "tower_shadow": c.tower_shadow, "non_conforming": c.non_conforming, "percent_per_year": round(c.rate_per_year * 100.0) })),
+        "case": w.redev_case(id).map(|c| json!({ "gain": round(c.gain), "tier": c.tier.label(), "floors": c.floors, "first_in_line": c.first_in_line, "tower_shadow": c.tower_shadow, "non_conforming": c.non_conforming, "under_built": c.under_built, "percent_per_year": round(c.rate_per_year * 100.0) })),
     });
     v["non_conforming"] = json!(w.rezoned_of(id).map(|r| json!({ "zoned": r.to.label(), "since_day": r.day, "note": w.rezoned_note(id) })));
     // [free-placement] The building's own use (power, wages, venues); `land_use` is Civic for a city building.

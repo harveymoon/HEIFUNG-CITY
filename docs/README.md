@@ -10,6 +10,7 @@ Where to look. One line each; newest facts win over older notes.
 ## Living docs (`docs/`)
 - `DESIGN.md`: the design doc: every system, how it works and where its code is (long: search it, don't read it whole).
 - `REMOTE.md`: the remote control API: transport, every command and its fields. Doc guard [r16-docs]: the test `remote_md_documents_every_command_and_alias` (`crates/nd_app/src/remote/dispatch.rs`) fails when a command or alias in `help` is missing here.
+- `redevelopment_pressure.md`: [r25-tall] how fast real cities rebuild low buildings on dear land (sources and rates), the land market's redevelopment pressure, the site a tower needs and its ring, and the rule that nothing bottom-tier is built on dear land.
 - `catalogue.md`: the goods and business catalogue (`crates/nd_sim/src/catalogue.rs`): every good and kind of business (a generated list, guarded by `catalogue_md_lists_every_good_and_kind`; `ND_BLESS_DOCS=1` rewrites it), where each fact lives, how to add a good or a kind, the building materials and bills.
 - `NAVIGATION.md`: camera controls for mouse, laptop, keyboard and remote desktop, and the `nav` command.
 - `AI_COMMITTEE.md`: the mayor's AI committee, model voices for citizens, Talk and Ask, and the LLM backends.
