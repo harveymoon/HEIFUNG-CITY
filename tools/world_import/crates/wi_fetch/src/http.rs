@@ -79,9 +79,29 @@ pub(crate) fn count_cache_hit() {
     CACHE_HITS.fetch_add(1, Ordering::Relaxed);
 }
 
-/// `WI_OFFLINE=1`: no network at all (tests, offline runs).
+static FORBIDDEN: AtomicU64 = AtomicU64::new(0);
+
+/// `WI_OFFLINE=1`: no network at all (tests, offline runs). Also while a
+/// [`forbid_network`] guard is alive.
 pub fn offline() -> bool {
-    std::env::var_os("WI_OFFLINE").is_some_and(|v| v != "0" && !v.is_empty())
+    FORBIDDEN.load(Ordering::Relaxed) > 0 || std::env::var_os("WI_OFFLINE").is_some_and(|v| v != "0" && !v.is_empty())
+}
+
+/// While the returned guard lives, every request in this process fails as
+/// if `WI_OFFLINE=1` were set: what the cache has is read, nothing is
+/// downloaded. Used to ask what a fetch would cost (`ledger::probe`); do
+/// not run a real fetch on another thread at the same time.
+pub fn forbid_network() -> NetworkForbidden {
+    FORBIDDEN.fetch_add(1, Ordering::Relaxed);
+    NetworkForbidden(())
+}
+
+pub struct NetworkForbidden(());
+
+impl Drop for NetworkForbidden {
+    fn drop(&mut self) {
+        FORBIDDEN.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 fn agent() -> &'static ureq::Agent {

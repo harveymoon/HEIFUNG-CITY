@@ -8,14 +8,23 @@
 //!   oblique 3D view of the heightfield; PNG writing.
 //! - [`stats`]: the land mix, height range and climate summary the preview
 //!   panel shows.
+//! - [`places`]: the folder of saved places ("My places"): listing, saving
+//!   without overwriting, thumbnails, copying old files in.
 
+pub mod places;
 pub mod preview;
 pub mod stats;
 
 /// Where preview pictures go (Harvey's shots folder for this side project).
 pub const SHOTS_DIR: &str = "Q:/BUILD_CACHE/Heifung_District/shots/wi";
-/// Where the app saves site files it converted.
+/// Where the app saved site files before there was a places folder
+/// ([`places::places_dir`]); it still offers to copy them from here.
 pub const RUNS_DIR: &str = "Q:/BUILD_CACHE/Heifung_District/runs/wi";
+
+/// Where preview pictures go: `WI_SHOTS`, else [`SHOTS_DIR`].
+pub fn shots_dir() -> std::path::PathBuf {
+    std::env::var_os("WI_SHOTS").filter(|p| !p.is_empty()).map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(SHOTS_DIR))
+}
 
 /// A file-name-safe stem for a site, from its coordinate label
 /// ("22.300°N 114.200°E" -> "22.300N_114.200E").

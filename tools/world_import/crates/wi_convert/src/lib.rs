@@ -56,7 +56,7 @@ pub enum Datum {
 }
 
 /// Choices the player or the CLI makes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ConvertOptions {
     /// Vertical exaggeration (1 = true heights).
     pub vertical_scale: f32,
@@ -70,6 +70,43 @@ pub struct ConvertOptions {
 impl Default for ConvertOptions {
     fn default() -> Self {
         ConvertOptions { vertical_scale: 1.0, smoothing: 0.5, datum: Datum::SeaLevel, detail: 1.0 }
+    }
+}
+
+/// How a site's notes begin the line that records its settings.
+const SETTINGS_NOTE: &str = "settings: ";
+
+impl ConvertOptions {
+    /// The settings as one line for `Site::notes`, so a saved place says
+    /// how it was made and the app can show the same sliders again.
+    pub fn settings_note(&self) -> String {
+        let datum = match self.datum {
+            Datum::SeaLevel => "sea level",
+            Datum::LowestWater => "lowest water",
+        };
+        format!("{SETTINGS_NOTE}vertical scale {:.2}; smoothing {:.2}; detail {:.2}; datum {datum}", self.vertical_scale, self.smoothing, self.detail)
+    }
+
+    /// The settings a site's notes record ([`Self::settings_note`]); `None`
+    /// for a site made before the notes said (or not made by `convert`).
+    /// Parts a later version adds are ignored by an older reader and left
+    /// at their default by a newer one reading an older line.
+    pub fn from_notes(notes: &[String]) -> Option<ConvertOptions> {
+        let line = notes.iter().find_map(|n| n.strip_prefix(SETTINGS_NOTE))?;
+        let mut o = ConvertOptions::default();
+        for part in line.split(';').map(str::trim) {
+            let num = |name: &str| part.strip_prefix(name).and_then(|v| v.trim().parse::<f32>().ok());
+            if let Some(v) = num("vertical scale") {
+                o.vertical_scale = v;
+            } else if let Some(v) = num("smoothing") {
+                o.smoothing = v;
+            } else if let Some(v) = num("detail") {
+                o.detail = v;
+            } else if let Some(v) = part.strip_prefix("datum ") {
+                o.datum = if v == "lowest water" { Datum::LowestWater } else { Datum::SeaLevel };
+            }
+        }
+        Some(o)
     }
 }
 
@@ -100,6 +137,7 @@ pub struct Work {
 pub fn convert(area: &Area, data: &FetchedArea, opts: &ConvertOptions) -> anyhow::Result<Site> {
     anyhow::ensure!(!data.dem.is_empty(), "no height data (dem) was fetched");
     let mut site = Site::blank(area.clone());
+    site.notes.push(opts.settings_note());
     let mut work = resample::apply(&mut site, data)?;
     heights::apply(&mut site, &mut work, opts)?;
     water::apply(&mut site, &mut work, data, opts)?;
@@ -158,4 +196,21 @@ pub fn synthetic(area: &Area) -> Site {
 /// always gets the same ground.
 pub fn area_seed(area: &Area) -> u64 {
     util::mix(area.center_lat_deg.to_bits() ^ util::mix(area.center_lon_deg.to_bits() ^ util::mix(area.size_m.to_bits())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_note_round_trips() {
+        let o = ConvertOptions { vertical_scale: 1.65, smoothing: 0.2, datum: Datum::LowestWater, detail: 0.5 };
+        let notes = vec!["something else".to_string(), o.settings_note()];
+        assert_eq!(ConvertOptions::from_notes(&notes), Some(o));
+        assert_eq!(ConvertOptions::from_notes(&["check: dry land 80%".to_string()]), None);
+        // An unknown part (from a later version) is skipped.
+        let later = vec!["settings: vertical scale 2.00; something new 7; smoothing 0.10".to_string()];
+        let l = ConvertOptions::from_notes(&later).unwrap();
+        assert_eq!((l.vertical_scale, l.smoothing, l.detail), (2.0, 0.1, 1.0));
+    }
 }

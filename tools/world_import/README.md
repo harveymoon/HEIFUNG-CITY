@@ -43,7 +43,7 @@ wi preview x.hfsite                                       # preview PNGs + land 
 wi testset testset.txt [--only NAME]                     # the 10-place test set end to end (TESTSET.md)
 wi rivers  a.hfsite b.hfsite [--table]                    # river-quality numbers per site (TESTSET.md)
 wi cache missing [--clear] [--source ID]                  # list / clear "this tile does not exist" markers
-wi_app                                                    # the picker / preview window
+wi_app                                                    # the app: pick, make, preview, save (see "The app")
 ```
 
 The test set (`testset.txt`, results and pictures in `TESTSET.md`) is ten real
@@ -63,7 +63,8 @@ work as `--lat -41.29`.
 - Sources must allow commercial use: see `CREDITS.md`. Not WorldClim,
   FABDEM or the free Open-Meteo API.
 - Scratch output: `Q:/BUILD_CACHE/Heifung_District/runs/wi`; pictures:
-  `Q:/BUILD_CACHE/Heifung_District/shots/wi`.
+  `Q:/BUILD_CACHE/Heifung_District/shots/wi`. Saved places: the places
+  folder (see "The app").
 
 ## Fetching (wi_fetch)
 
@@ -169,43 +170,74 @@ directly (the raw surface heights, the seen water); see TESTSET.md.
 
 ## The app (`wi_app`)
 
-An egui/eframe window (no Bevy), laid out for 1600x900:
+An egui/eframe window (no Bevy), laid out for 1600x900. One flow, top to
+bottom in the left panel:
 
-- **Left**: the place (lat/lon, map size 3.6 / 10.8 / 15.6 km, far-land
-  radius), a list of coordinates to try, **Fetch** and **Convert** (run on a
-  worker thread, with a spinner, the current stage and the time), the
-  converter's vertical scale and smoothing sliders, **Synthetic preview**,
-  **Open** a `.hfsite`, **Save pictures**, messages and errors, and the map
-  tile counters (with a switch to stop downloading tiles).
+1. **Pick a place**: lat/lon, map size 3.6 / 10.8 / 15.6 km, far-land radius,
+   a list of coordinates to try; or click the map.
+2. **Make this place**: the one button. Under it the app says what it would
+   have to download ("about 14 MB to download (heights, land cover)" or
+   "nothing to download: this area is in the cache"); it asks the cache, it
+   downloads nothing for that. Pressing the button downloads what is missing,
+   converts and shows a **preview** (worker thread, spinner, stage, time).
+   **Nothing is written.** The settings (vertical scale, smoothing) sit
+   below: changing one converts the place on screen again from the downloaded
+   data, a third of a second after the last change.
+3. **Save it**: only this writes a site file. **Save** writes
+   `<lat>_<lon>_<size>km.hfsite` (or the file the place was opened from) and
+   asks before replacing a file that is not the one on screen. **Save as new
+   version** writes a new file beside the others (`..._v2`, `_v3`, or
+   `..._<name>` from the name box) and never replaces one.
+
+- **Status line** (above the picture, and again under "Save it"): always says
+  what is on screen: `UNSAVED PREVIEW of <place>`, `Saved as <file>`, or
+  `UNSAVED PREVIEW ... (changed since <file>)` after a setting was changed.
+- **Places folder**: saved places go to `sites` inside the game's home,
+  `%APPDATA%/HEIFUNG_CITY/sites` (the folder the game's New Game "Real place"
+  list reads), or to `WI_PLACES` when that is set. The panel shows the folder
+  and an **Open folder** button. Agents: always set `WI_PLACES` to a folder of
+  your own (never write into Harvey's `%APPDATA%/HEIFUNG_CITY`).
+- **My places**: the saved site files, newest first: a small picture,
+  coordinates, size, date, playable or not (hover says why not). Click one to
+  open it; **Delete** asks first. The file's notes record the settings it was
+  made with, so the sliders show them again.
+- **First start**: site files found in the tool's old output folder
+  (`Q:/BUILD_CACHE/Heifung_District/runs/wi`, or `WI_OLD_PLACES`) are offered
+  for **copying** into My places (the originals are never moved or changed);
+  "Don't ask again" is remembered in the places folder.
 - **Map tab**: OpenStreetMap tiles (drag to pan, wheel to zoom). Click to put
   the area there or drag the red square; the square is the site's own
-  Transverse Mercator square, the thin circle the far-land radius. Tiles are
-  cached in `<worlddata>/tiles/osm/z/x/y.png`; only tiles in view are asked
-  for, two at a time, with the generic User-Agent, and the map shows
-  "© OpenStreetMap contributors" (OSM tile usage policy). **These tiles are
-  for this developer tool only: they cannot ship in the game** (no service
-  guarantee, no offline use). `CREDITS.md` lists the candidates for the
-  game's own world map with their licences.
+  Transverse Mercator square, the thin circle the far-land radius. Green
+  squares are My places, blue squares are areas whose data is already in the
+  download cache (`<worlddata>/areas/`, written after each complete
+  download). Tiles are cached in `<worlddata>/tiles/osm/z/x/y.png`; only
+  tiles in view are asked for, two at a time, with the generic User-Agent,
+  and the map shows "© OpenStreetMap contributors" (OSM tile usage policy).
+  **These tiles are for this developer tool only: they cannot ship in the
+  game** (no service guarantee, no offline use). `CREDITS.md` lists the
+  candidates for the game's own world map with their licences.
 - **Plan tab**: shaded relief coloured by land cover (desert is sand, ice
   is white, farmland and grass differ), water (by depth), rivers (at their
   width; dry beds in sand colour), tree cover and WorldCover land cover as
-  switchable layers; hover for
-  position, height, water kind, cover and trees; the 240 m dry start circle
-  and a 1 km bar.
+  switchable layers; hover for position, height, water kind, cover and trees;
+  the 240 m dry start circle and a 1 km bar.
 - **3D tab**: an oblique CPU render of the heightfield (drag to turn, wheel
   to zoom, tilt and height sliders, far land on/off).
 - **Right**: the climate (Köppen class, monthly temperature and rain chart,
   snow, wind, sun), the land mix, heights, and the playability checks with
   warnings and notes.
 - **Bottom**: every source's credit line, always shown.
-
-Converted sites are saved to `Q:/BUILD_CACHE/Heifung_District/runs/wi`;
-**Save pictures** writes PNGs to `Q:/BUILD_CACHE/Heifung_District/shots/wi`.
+- **More** (folded): a made-up test site, **Save pictures** (PNGs to
+  `Q:/BUILD_CACHE/Heifung_District/shots/wi`, or `WI_SHOTS`), open a
+  `.hfsite` by path, the map tile counters.
 
 For checks without clicking, the app takes arguments:
-`wi_app --synthetic --tab 3d --shot out.png` (also `--open x.hfsite`,
-`--convert`, `--lat/--lon/--size/--zoom`, `--tab map|plan|3d`). With
-`--shot` it saves a picture of its own window when ready and quits.
+`wi_app --make --lat 9.364 --lon -79.874 --tab plan --then save-as=steep --shot out.png`
+(also `--synthetic`, `--open x.hfsite`, `--size/--zoom`, `--tab map|plan|3d`,
+`--then save | save-as=NAME | vertical=1.5 | ask-delete=FILE_STEM`,
+`--offer copy|later|never` to answer the first-start offer). With `--shot`
+it saves a picture of its own window when ready and quits. Pictures of every
+state: `Q:/BUILD_CACHE/Heifung_District/shots/wi-tools/app/`.
 
 `wi preview x.hfsite` (or `--synthetic`) renders the same pictures without a
 window and prints the land mix and climate summary; the renderer is

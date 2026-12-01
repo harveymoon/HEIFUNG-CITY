@@ -9,6 +9,8 @@
 //!   leave the machine.
 //! - [`cog`]: (Cloud-Optimized) GeoTIFF reader over range requests: read
 //!   the IFD, then only the tiles that overlap the area.
+//! - [`ledger`]: which areas are already in the cache, and what a fetch
+//!   would still download (asked without downloading).
 //! - [`zip`]: read one member of a remote zip by range requests.
 //! - [`sources`]: one module per data source (all commercial-OK, see
 //!   `CREDITS.md`), each turning an area into decoded rasters, lines or
@@ -24,6 +26,7 @@
 pub mod cache;
 pub mod cog;
 pub mod http;
+pub mod ledger;
 pub mod sources;
 pub mod zip;
 
@@ -390,7 +393,7 @@ pub fn fetch_with(req: &FetchRequest, cache: &cache::Cache, progress: &mut dyn F
     let net0 = http::stats();
     let mut out = FetchedArea::default();
     let mut report = FetchReport::default();
-    let total = 8;
+    let total = steps(req).len() as u32;
     let mut done = 0;
     let mut step = |name: &str, out: &mut FetchedArea, report: &mut FetchReport, required: bool, f: &dyn Fn(&mut FetchedArea) -> anyhow::Result<()>| -> anyhow::Result<()> {
         progress(Progress { done, total, message: format!("{name}...") });
@@ -412,14 +415,9 @@ pub fn fetch_with(req: &FetchRequest, cache: &cache::Cache, progress: &mut dyn F
             Err(e) => Err(e.context(format!("{name} (required)"))),
         }
     };
-    step("copernicus-glo30", &mut out, &mut report, true, &|o| sources::copernicus::fetch_map(req, cache, o))?;
-    step("copernicus-glo90", &mut out, &mut report, false, &|o| if req.far { sources::copernicus::fetch_far(req, cache, o) } else { Ok(()) })?;
-    step("esa-worldcover", &mut out, &mut report, false, &|o| sources::worldcover::fetch(req, cache, o))?;
-    step("gebco", &mut out, &mut report, false, &|o| sources::gebco::fetch(req, cache, o))?;
-    step("jrc-gsw", &mut out, &mut report, false, &|o| sources::jrc_gsw::fetch(req, cache, o))?;
-    step("hydrorivers", &mut out, &mut report, false, &|o| sources::hydrorivers::fetch(req, cache, o))?;
-    step("koppen-beck2023", &mut out, &mut report, false, &|o| sources::koppen::fetch(req, cache, o))?;
-    step("terraclimate", &mut out, &mut report, false, &|o| sources::terraclimate::fetch(req, cache, o))?;
+    for (name, required, f) in steps(req) {
+        step(name, &mut out, &mut report, required, &|o| f(req, cache, o))?;
+    }
     // Credits: only the sources actually read.
     let used = |id: &str| match id {
         "copernicus-glo30" => !out.dem.is_empty(),
@@ -438,7 +436,36 @@ pub fn fetch_with(req: &FetchRequest, cache: &cache::Cache, progress: &mut dyn F
     report.seconds = t0.elapsed().as_secs_f64();
     let n = http::stats();
     report.net = http::Stats { bytes: n.bytes - net0.bytes, requests: n.requests - net0.requests, cache_hits: n.cache_hits - net0.cache_hits };
+    // Every source answered: the area is in the cache from now on.
+    if out.warnings.is_empty() {
+        let _ = ledger::record(cache, &req.area);
+    }
     Ok((out, report))
+}
+
+/// One source's fetch.
+pub(crate) type StepFn = fn(&FetchRequest, &cache::Cache, &mut FetchedArea) -> anyhow::Result<()>;
+
+fn far_step(req: &FetchRequest, cache: &cache::Cache, out: &mut FetchedArea) -> anyhow::Result<()> {
+    if req.far {
+        sources::copernicus::fetch_far(req, cache, out)
+    } else {
+        Ok(())
+    }
+}
+
+/// The sources a fetch reads, in order: (credit id, required, fetch).
+pub(crate) fn steps(_req: &FetchRequest) -> Vec<(&'static str, bool, StepFn)> {
+    vec![
+        ("copernicus-glo30", true, sources::copernicus::fetch_map as StepFn),
+        ("copernicus-glo90", false, far_step as StepFn),
+        ("esa-worldcover", false, sources::worldcover::fetch as StepFn),
+        ("gebco", false, sources::gebco::fetch as StepFn),
+        ("jrc-gsw", false, sources::jrc_gsw::fetch as StepFn),
+        ("hydrorivers", false, sources::hydrorivers::fetch as StepFn),
+        ("koppen-beck2023", false, sources::koppen::fetch as StepFn),
+        ("terraclimate", false, sources::terraclimate::fetch as StepFn),
+    ]
 }
 
 /// What a fetch would ask for, without doing it: for `wi fetch --plan`.
