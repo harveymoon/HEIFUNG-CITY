@@ -106,7 +106,10 @@ fn inner_heights(land: &crate::landscape::Landscape, roads: &crate::roads::RoadN
         return out;
     }
     let crossed: std::collections::BTreeSet<u32> = crossings.iter().flat_map(|c| [c.upper.0 .0, c.lower.0 .0]).collect();
-    let edge = crate::landscape::LAND_HALF;
+    // [r24-tiles] Out to the land bought, as the nodes' heights are
+    // (`rebuild_ground`): a street on a bought tile took its inner heights
+    // from the start map's edge.
+    let edge = land.land_half();
     for (sid, s) in roads.alive_segments() {
         if s.bridge || s.viaduct || s.tunnel || s.is_rail() || s.is_highway() || s.ring || crossed.contains(&sid.0) {
             continue;

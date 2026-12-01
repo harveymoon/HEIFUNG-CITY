@@ -91,7 +91,10 @@ impl World {
         if id != 0 && self.districts.get(id).is_none() {
             return Err(format!("no district {id}"));
         }
-        Ok(self.districts.paint_circle(center, radius.clamp(4.0, 400.0), id))
+        self.fit_district_grid();
+        let land = &self.landscape;
+        let grown = land.is_grown();
+        Ok(self.districts.paint_circle_on(center, radius.clamp(4.0, 400.0), id, |p| !grown || land.owns(p)))
     }
 
     /// Paint district `id` (0 erases) over a polygon.
@@ -102,7 +105,22 @@ impl World {
         if polygon.len() < 3 {
             return Err("a district polygon needs at least three corners".into());
         }
-        Ok(self.districts.paint_polygon(polygon, id))
+        self.fit_district_grid();
+        let land = &self.landscape;
+        let grown = land.is_grown();
+        Ok(self.districts.paint_polygon_on(polygon, id, |p| !grown || land.owns(p)))
+    }
+
+    /// [r24-tiles] Grow the district grid over the land bought (on load and
+    /// when a tile is bought), so districts can be painted there. Every
+    /// district cell keeps its place; the start map's grid is untouched
+    /// while no land is bought. Whether it grew.
+    pub fn fit_district_grid(&mut self) -> bool {
+        if !self.landscape.is_grown() {
+            return false;
+        }
+        let (lo, hi) = self.landscape.owned_bounds();
+        self.districts.grow_to(lo, hi)
     }
 
     pub fn remove_district(&mut self, id: u16) -> bool {

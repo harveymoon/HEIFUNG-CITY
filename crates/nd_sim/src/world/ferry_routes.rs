@@ -51,10 +51,26 @@ pub struct WaterLine {
     pub running: bool,
     /// A colour index: ferry routes in turn, in network order.
     pub color: u8,
+    /// [r24-tiles] The box the line is in sight in (lowest corner, highest):
+    /// the city's land and `SIGHT_MARGIN` round it ([`sight_of`]).
+    pub sight: (Vec2, Vec2),
 }
 
-/// Points of a line further out than this are out of sight; drawing stops.
-pub const VISIBLE_HALF: f32 = crate::landscape::LAND_HALF + 120.0;
+/// Points of a line further out than this past the city's land are out of
+/// sight; drawing stops.
+pub const SIGHT_MARGIN: f32 = 120.0;
+/// Points of a line further out than this are out of sight on the start
+/// map (no land bought); drawing stops.
+pub const VISIBLE_HALF: f32 = crate::landscape::LAND_HALF + SIGHT_MARGIN;
+
+/// [r24-tiles] Where lines are in sight on `land`: the bounds of the land
+/// owned (the start map's, `VISIBLE_HALF`, until land is bought), and
+/// `SIGHT_MARGIN` round them. A line from a dock on a bought tile was cut
+/// off at the start map's edge (or not drawn at all).
+pub fn sight_of(land: &crate::landscape::Landscape) -> (Vec2, Vec2) {
+    let (lo, hi) = land.owned_bounds();
+    (lo - Vec2::splat(SIGHT_MARGIN), hi + Vec2::splat(SIGHT_MARGIN))
+}
 
 impl WaterLine {
     /// Does the line call at dock `b`?
@@ -82,10 +98,11 @@ impl WaterLine {
         }
     }
 
-    /// The path as far as it is in sight: cut where it crosses
-    /// `VISIBLE_HALF` on its way out.
+    /// The path as far as it is in sight: cut where it leaves its
+    /// [`sight`](Self::sight) on its way out.
     pub fn visible(&self) -> Vec<Vec2> {
-        let inside = |p: Vec2| p.x.abs().max(p.y.abs()) <= VISIBLE_HALF;
+        let (lo, hi) = self.sight;
+        let inside = |p: Vec2| p.x >= lo.x && p.y >= lo.y && p.x <= hi.x && p.y <= hi.y;
         let mut out = Vec::with_capacity(self.path.len());
         for (i, &p) in self.path.iter().enumerate() {
             if inside(p) {
@@ -238,6 +255,8 @@ impl World {
             }
         }
         self.landscape.params.seed.hash(&mut h);
+        // [r24-tiles] Land bought moves where the lines go out of sight.
+        self.landscape.tiles.hash(&mut h);
         h.finish()
     }
 
@@ -262,25 +281,26 @@ impl World {
         let outs: Vec<Vec2> = terminals.iter().filter(|p| !p.remote.is_empty()).map(|p| p.berth).collect();
         let (routes, routes_out) = self.landscape.water_routes_batch(&pairs, &outs);
         let mut lines = Vec::new();
+        let sight = sight_of(&self.landscape);
         for (k, &(i, j)) in pair_ends.iter().enumerate() {
             let Some(path) = routes[k].clone().filter(|r| r.len() >= 2) else { continue };
             let (a, b) = (terminals[i], terminals[j]);
             let (Some(ab), Some(bb)) = (a.building, b.building) else { continue };
             let to = LineEnd::Terminal(bb);
-            lines.push(WaterLine { kind: LineKind::Ferry, from: ab, to, path, running: a.works() && b.works(), color: 0 });
+            lines.push(WaterLine { kind: LineKind::Ferry, from: ab, to, path, running: a.works() && b.works(), color: 0, sight });
         }
         for (k, t) in terminals.iter().filter(|p| !p.remote.is_empty()).enumerate() {
             let Some(b) = t.building else { continue };
             for (n, town) in t.remote.iter().enumerate() {
                 let Some((_, path)) = routes_out[k].iter().find(|(e, _)| *e == town.edge) else { continue };
                 let to = LineEnd::Town(n as u8);
-                lines.push(WaterLine { kind: LineKind::Ferry, from: b, to, path: path.clone(), running: t.works(), color: 0 });
+                lines.push(WaterLine { kind: LineKind::Ferry, from: b, to, path: path.clone(), running: t.works(), color: 0, sight });
             }
         }
         for (k, p) in shipping.iter().enumerate() {
             let Some(b) = p.building else { continue };
             let Some(path) = routes[pair_ends.len() + k].clone().filter(|r| r.len() >= 2) else { continue };
-            lines.push(WaterLine { kind: LineKind::Freight, from: b, to: LineEnd::Elsewhere, path, running: p.works(), color: 0 });
+            lines.push(WaterLine { kind: LineKind::Freight, from: b, to: LineEnd::Elsewhere, path, running: p.works(), color: 0, sight });
         }
         // Ferry routes take the colours in turn, so no two in a small
         // network share one (the order is the docks', so it is steady).
@@ -526,7 +546,7 @@ mod tests {
     use super::*;
 
     fn line(path: Vec<Vec2>) -> WaterLine {
-        WaterLine { kind: LineKind::Ferry, from: BuildingId::default(), to: LineEnd::Elsewhere, path, running: true, color: 0 }
+        WaterLine { kind: LineKind::Ferry, from: BuildingId::default(), to: LineEnd::Elsewhere, path, running: true, color: 0, sight: (Vec2::splat(-VISIBLE_HALF), Vec2::splat(VISIBLE_HALF)) }
     }
 
     #[test]

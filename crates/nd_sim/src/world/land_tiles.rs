@@ -300,8 +300,11 @@ impl World {
     pub fn buy_tile(&mut self, t: Tile) -> Result<f32, String> {
         let price = self.tile_offer(t)?;
         self.economy.debit_item(crate::economy::Flow::Construction, price, crate::economy::Item::Named(format!("land: the {} tile", tile_direction(t))));
+        let deck = self.bridge_metres_now();
         let land = self.landscape.with_tiles(&[t]);
         self.landscape.set(land);
+        // [r24-tiles] Deck already on the tile came with it.
+        self.bridges_came_with_land(deck);
         self.grow_grids();
         let half = self.landscape.land_half();
         self.contamination.grow_to(half);
