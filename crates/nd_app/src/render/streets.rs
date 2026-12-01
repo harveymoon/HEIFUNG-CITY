@@ -58,7 +58,15 @@ pub(super) fn sync_roads(
     mut state: ResMut<RenderState>,
     mut stats: ResMut<RenderStats>,
     mut lamps: ResMut<street_look::StreetLamps>,
-    existing: Query<Entity, Or<(With<RoadsTag>, With<holo::TunnelTag>, With<holo::GhostRoadTag>)>>,
+    // [r25-art] The road tunnels only: `TunnelTag` (what the Underground
+    // view shows) is also on the metro's tunnels and train cars
+    // (`subway.rs`), which this redraw used to despawn with the streets.
+    // The metro then kept ids of entities that were gone: its trains and
+    // tunnels vanished from the Underground view until the next subway
+    // edit, and every train's end despawned its cars a second time (the
+    // "Entity despawned" warnings, about 500 a smoke run once the bike
+    // racks redrew the streets every hour).
+    existing: Query<Entity, Or<(With<RoadsTag>, (With<holo::TunnelTag>, Without<super::subway::MetroTunnelTag>, Without<super::subway::MetroCarTag>), With<holo::GhostRoadTag>)>>,
     mut racks: Local<(Option<u64>, u64)>,
 ) {
     let _t = crate::frame_stats::span("sync_roads");

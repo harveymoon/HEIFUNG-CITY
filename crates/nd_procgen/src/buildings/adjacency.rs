@@ -483,6 +483,13 @@ pub fn style_extras<'a>(world: &'a World, id: BuildingId, neighbours: &'a [Neigh
         service: b.service.map(|s| s.kind),
         business: b.business.as_ref().map(|z| z.kind),
         look: b.look,
+        // [r25-art] a story with its own night light keeps its window colours
+        // (the neon strip's offices and flats only as an accent: Harvey's
+        // flag PT30-7 was an office tower on an Afterglow Mile)
+        night_story: world.district_of_lot(b.lot).and_then(|d| d.story).and_then(|s| {
+            use nd_sim::stories::Story as S;
+            matches!(s, S::Capsule | S::NeoTokyoHeights | S::AfterglowMile | S::FoundryRow).then_some(if b.look == Some(nd_sim::districts::Look::NeonStrip) { super::NEON_STRIP_ACCENT } else { 1.0 })
+        }),
         metro: b.metro,
         cable: b.cable,
         form: b.plot.form,

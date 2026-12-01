@@ -178,9 +178,21 @@ fn site_geometry(f: &Frame, g: &mut Geometry, lay: &ap::Layout, stage: u8) {
     for k in 0..n {
         let cx = t.x0 + (k as f32 + 0.5) * (t.x1 - t.x0) / n as f32;
         let cy = t.y1 + 8.0;
+        // [r25-art] The one tower crane (Harvey's flag PT30-2: "the
+        // airport under construction has a really low-res one"): the
+        // sites' model, its jib over the terminal, each at its own heading.
         let top = lay.terminal_height + 18.0;
-        f.bx(g.part(Surface::Metal), cx, cy, 0.0, 1.6, 1.6, top, CRANE);
-        f.bx(g.part(Surface::Metal), cx - 10.0, cy, top, 40.0, 1.2, 1.2, CRANE);
+        let pal = nd_procgen::Palette::default();
+        let mut crane = nd_procgen::TowerCrane::new(&pal, [CRANE[0], CRANE[1], CRANE[2]], top, 40.0);
+        crane.hook_y = h + 5.0;
+        crane.trolley = 0.35 + 0.12 * k as f32;
+        let mut model = crane.mast();
+        model.flatten_detail();
+        let at = f.v(cx, cy, 0.0);
+        g.append_transformed(&model, at, f.yaw);
+        // Over the terminal (-y of the mast), swung a little either way.
+        let swing = [-0.5f32, 0.35, -0.15, 0.6][k as usize % 4];
+        g.append_transformed(&crane.head(), at, f.yaw - std::f32::consts::FRAC_PI_2 + swing);
     }
 }
 

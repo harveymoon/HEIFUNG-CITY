@@ -106,8 +106,13 @@ fn main() {
     // [r16-tidy] The sim takes a depot's room from its yard layout (styles
     // live in nd_procgen).
     nd_procgen::install_sim_hooks();
-    App::new()
-        .insert_resource(ClearColor(Color::linear_rgb(0.02, 0.018, 0.028)))
+    let mut app = App::new();
+    // [r25-art] `ND_DESPAWN_TRACE=1`: every entity that goes is logged with
+    // what it was (see `despawn_trace`), for finding double despawns.
+    if std::env::var("ND_DESPAWN_TRACE").is_ok_and(|v| v == "1") {
+        app.add_systems(Last, despawn_trace);
+    }
+    app.insert_resource(ClearColor(Color::linear_rgb(0.02, 0.018, 0.028)))
         // [sound] Bevy's own audio is not used (`nd_audio` synthesises
         // everything); left in, it would hold a second, idle output stream.
         // [r15-polish] Bevy's gilrs plugin is replaced by `gamepad`'s, which
@@ -136,6 +141,32 @@ fn main() {
         .add_plugins(bevy_egui::EguiPlugin::default())
         .add_plugins((CorePlugins, WorldViewPlugins, PlayerPlugins, remote::RemotePlugin))
         .run();
+}
+
+/// [r25-art] `ND_DESPAWN_TRACE=1`: log every entity that has gone since the
+/// last frame with the components it had (`[despawn-trace] 13050v1 was
+/// Mesh3d, CraneHead, ...`). Bevy's "Entity despawned" warning for a second
+/// despawn names only the entity's id, not the system or what the entity
+/// was; with this in the same log the ids join up and the component names
+/// say whose it was. Walks every entity every frame: for a diagnosis run
+/// only.
+fn despawn_trace(world: &mut World, mut seen: Local<bevy::platform::collections::HashMap<Entity, bevy::ecs::archetype::ArchetypeId>>, mut names: Local<bevy::platform::collections::HashMap<bevy::ecs::archetype::ArchetypeId, String>>) {
+    let mut q = world.query::<EntityRef>();
+    let now: Vec<(Entity, bevy::ecs::archetype::ArchetypeId)> = q.iter(world).map(|e| (e.id(), e.archetype().id())).collect();
+    let alive: bevy::platform::collections::HashSet<Entity> = now.iter().map(|(e, _)| *e).collect();
+    seen.retain(|e, a| {
+        if alive.contains(e) {
+            return true;
+        }
+        let what = names.entry(*a).or_insert_with(|| {
+            world.archetypes().get(*a).map_or_else(String::new, |ar| ar.components().iter().filter_map(|c| world.components().get_info(*c)).map(|i| i.name().shortname().to_string()).collect::<Vec<_>>().join(", "))
+        });
+        eprintln!("[despawn-trace] {e} was {what}");
+        false
+    });
+    for (e, a) in now {
+        seen.insert(e, a);
+    }
 }
 
 /// [refactor/app] The game's plugins by domain (review 3.5): a new module
