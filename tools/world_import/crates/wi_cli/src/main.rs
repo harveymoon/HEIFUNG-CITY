@@ -58,6 +58,12 @@ enum Cmd {
         /// Cache folder (default: WI_CACHE or Q:/BUILD_CACHE/Heifung_District/worlddata).
         #[arg(long)]
         cache: Option<PathBuf>,
+        /// Skip the far land (GLO-90 ring; GEBCO then covers only the map).
+        #[arg(long)]
+        no_far: bool,
+        /// Also save what was fetched as a fixture file (offline tests).
+        #[arg(long)]
+        save: Option<PathBuf>,
     },
     /// Fetch (through the cache) and convert an area into a site file.
     Convert {
@@ -96,10 +102,57 @@ fn cache(p: &Option<PathBuf>) -> wi_fetch::cache::Cache {
     p.as_ref().map(wi_fetch::cache::Cache::at).unwrap_or_else(wi_fetch::cache::Cache::from_env)
 }
 
+fn raster_line(name: &str, r: &wi_fetch::GeoRaster) {
+    if r.is_empty() {
+        println!("  {name:<16} (none)");
+        return;
+    }
+    let (lo, hi) = r.range().unwrap_or((f32::NAN, f32::NAN));
+    println!("  {name:<16} {:>5} x {:<5} @ {:.2}\" x {:.2}\"  range {lo:.1} .. {hi:.1}", r.width, r.height, r.dlon * 3600.0, r.dlat * 3600.0);
+}
+
+fn print_fetched(d: &wi_fetch::FetchedArea, rep: &wi_fetch::FetchReport) {
+    raster_line("dem (GLO-30)", &d.dem);
+    raster_line("water mask", &d.dem_water_mask);
+    raster_line("height error", &d.dem_error);
+    raster_line("edit mask", &d.dem_edit);
+    raster_line("fill mask", &d.dem_fill);
+    raster_line("far dem (GLO-90)", &d.far_dem);
+    raster_line("far water mask", &d.far_water_mask);
+    raster_line("land cover", &d.land_cover);
+    raster_line("gebco", &d.bathymetry);
+    let pts: usize = d.rivers.iter().map(|r| r.points.len()).sum();
+    println!("  rivers           {} reaches, {} points, max order {}", d.rivers.len(), pts, d.rivers.iter().map(|r| r.order).max().unwrap_or(0));
+    let c = &d.climate;
+    let mean = |a: &[f32; 12]| a.iter().sum::<f32>() / 12.0;
+    println!(
+        "  climate          Koppen {} ({}), tmax {:.1} tmin {:.1} C, rain {:.0} mm/yr, wind {:.1} m/s, srad {:.0} W/m2 at {:.3},{:.3} ({:.0} m)",
+        c.koppen_class,
+        wi_site::koppen_code(c.koppen_class).unwrap_or("?"),
+        mean(&c.tmax_c),
+        mean(&c.tmin_c),
+        c.ppt_mm.iter().sum::<f32>(),
+        mean(&c.ws_ms),
+        mean(&c.srad_wm2),
+        c.sample_lat,
+        c.sample_lon,
+        c.elevation_m
+    );
+    println!("  credits          {}", d.credits.iter().map(|c| format!("{} {}", c.id, c.version)).collect::<Vec<_>>().join("; "));
+    for w in &d.warnings {
+        println!("  warning: {w}");
+    }
+    println!("cost: {:.1} s, {:.2} MB downloaded in {} requests, {} cache hits", rep.seconds, rep.net.bytes as f64 / 1e6, rep.net.requests, rep.net.cache_hits);
+    for (name, s, b) in &rep.steps {
+        println!("  {name:<18} {s:>6.1} s {:>9.2} MB", *b as f64 / 1e6);
+    }
+}
+
 fn main() -> Result<()> {
     match Cli::parse().cmd {
-        Cmd::Fetch { place, plan, cache: c } => {
-            let req = wi_fetch::FetchRequest::new(place.area()?);
+        Cmd::Fetch { place, plan, cache: c, no_far, save } => {
+            let mut req = wi_fetch::FetchRequest::new(place.area()?);
+            req.far = !no_far;
             let b = req.map_bounds();
             println!("{}  map {:.0} m  bounds S{:.4} W{:.4} N{:.4} E{:.4}", req.area.label(), req.area.size_m, b.south, b.west, b.north, b.east);
             if plan {
@@ -108,7 +161,12 @@ fn main() -> Result<()> {
                 }
                 return Ok(());
             }
-            wi_fetch::fetch(&req, &cache(&c))?;
+            let (data, rep) = wi_fetch::fetch_with(&req, &cache(&c), &mut |p| eprintln!("[{}/{}] {}", p.done, p.total, p.message))?;
+            print_fetched(&data, &rep);
+            if let Some(p) = save {
+                data.save(&p)?;
+                println!("saved {} ({} bytes)", p.display(), std::fs::metadata(&p)?.len());
+            }
         }
         Cmd::Convert { lat, lon, size, far, synthetic, out, cache: c, vertical_scale } => {
             let site = if synthetic {

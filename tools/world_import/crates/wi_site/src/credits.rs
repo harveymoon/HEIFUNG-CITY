@@ -78,10 +78,10 @@ pub fn standard() -> Vec<Credit> {
         ),
         c(
             "terraclimate",
-            "TerraClimate monthly normals",
-            "1991-2020",
-            "CC0 (no attribution required)",
-            "Climate normals: TerraClimate (Abatzoglou, J.T. et al. 2018, Scientific Data 5, 170191).",
+            "TerraClimate monthly data, 1991-2020 means",
+            "v1.1",
+            "CC BY 4.0",
+            "Climate normals: TerraClimate v1.1 (Abatzoglou, J.T. et al. 2018, Scientific Data 5, 170191; Abatzoglou et al. 2026, TerraClimate v1.1).",
             "https://www.climatologylab.org/terraclimate.html",
         ),
     ]

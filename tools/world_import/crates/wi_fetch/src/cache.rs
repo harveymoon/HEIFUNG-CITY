@@ -45,6 +45,48 @@ impl Cache {
         std::fs::rename(&tmp, &p)?;
         Ok(p)
     }
+
+    /// Bytes `[start, end)` of `url`, from the cache or downloaded once.
+    /// Remote files here are immutable releases, so URL + range is the key.
+    pub fn range(&self, source: &str, url: &str, start: u64, end: u64) -> anyhow::Result<Vec<u8>> {
+        let key = format!("{}/r{}_{}", url_key(url), start, end);
+        if let Some(b) = self.get(source, &key) {
+            crate::http::count_cache_hit();
+            return Ok(b);
+        }
+        let b = crate::http::get_range(url, start, end)?;
+        self.put(source, &key, &b)?;
+        Ok(b)
+    }
+
+    /// A whole resource (at most `max_bytes`), from the cache or downloaded
+    /// once. `key` names it in the cache.
+    pub fn whole(&self, source: &str, url: &str, key: &str, max_bytes: u64) -> anyhow::Result<Vec<u8>> {
+        if let Some(b) = self.get(source, key) {
+            crate::http::count_cache_hit();
+            return Ok(b);
+        }
+        let b = crate::http::get(url, max_bytes)?;
+        self.put(source, key, &b)?;
+        Ok(b)
+    }
+
+    /// Remember that `url` does not exist (e.g. an all-sea Copernicus tile),
+    /// so re-runs do not ask again.
+    pub fn mark_missing(&self, source: &str, url: &str) -> anyhow::Result<()> {
+        self.put(source, &format!("{}/MISSING", url_key(url)), b"")?;
+        Ok(())
+    }
+
+    pub fn known_missing(&self, source: &str, url: &str) -> bool {
+        self.path(source, &format!("{}/MISSING", url_key(url))).exists()
+    }
+}
+
+/// A cache path for a URL: host and path with unsafe characters replaced.
+pub fn url_key(url: &str) -> String {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    rest.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/') { c } else { '_' }).collect::<String>().replace("..", "_")
 }
 
 #[cfg(test)]
@@ -59,5 +101,11 @@ mod tests {
         assert_eq!(c.get("test", "a/b.bin").as_deref(), Some(&b"hello"[..]));
         assert!(c.get("test", "missing").is_none());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn url_keys_are_safe() {
+        assert_eq!(url_key("https://a.b/c d/e.tif?x=1"), "a.b/c_d/e.tif_x_1");
+        assert!(!url_key("https://a/../b").contains(".."));
     }
 }

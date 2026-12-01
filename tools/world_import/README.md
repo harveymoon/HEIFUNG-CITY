@@ -57,6 +57,33 @@ work as `--lat -41.29`.
 - Scratch output: `Q:/BUILD_CACHE/Heifung_District/runs/wi`; pictures:
   `Q:/BUILD_CACHE/Heifung_District/shots/wi`.
 
+## Fetching (wi_fetch)
+
+`wi fetch --lat 40.148 --lon -8.855 --size 3600` prints each layer, the
+climate, the credits and what it cost; `--save x.wifa` keeps the result as a
+fixture, `--no-far` skips the far land. `WI_OFFLINE=1` forbids the network
+(cache misses fail). Pictures of a fetch, projected to the site frame:
+`cargo run -p wi_fetch --example preview -- <lat> <lon> <size> <out_dir>`.
+
+| Layer | Source and access | Grid |
+|---|---|---|
+| `dem` + water/error/edit/fill masks | Copernicus GLO-30 COGs on AWS, range reads | 1" (1.5" from 50° north/south) |
+| `far_dem`, `far_water_mask` | Copernicus GLO-90 COGs, range reads | 3" |
+| `land_cover` | ESA WorldCover v200 COGs on AWS, range reads | 0.3" (10 m) |
+| `bathymetry` | GEBCO_2026 COG mirror (Source Cooperative), range reads | 15" |
+| `rivers` | HydroRIVERS v1.0 continent zip once, then scanned per area | lines |
+| `climate.koppen_class` | Beck 2023 zip on figshare: directory + the 1 km 1991-2020 member | 30" |
+| `climate` monthly | TerraClimate v1.1 by OPeNDAP, 5x5 cells x 360 months, averaged | ~4 km |
+
+Rasters stay geographic in `FetchedArea`; `GeoRaster::to_local_grid`
+projects one onto a site grid (bilinear or nearest). Only the heights are
+required: any other source that fails becomes a warning in
+`FetchedArea::warnings`. Typical cold cost (cache warm for the continent's
+rivers and the Koppen map): 3.6 km ~11 MB / 23 s, 10.8 km ~9-20 MB /
+20-23 s, 15.6 km ~12 MB / 19 s (the 40 km far ring and 1024-pixel COG
+blocks dominate, so size matters little); warm re-runs 0 bytes, under a
+second. Once per continent: HydroRIVERS 22-108 MB; once ever: Koppen 7.5 MB.
+
 ## The site file in one screen
 
 `wi_site` has the full docs (`cargo doc -p wi_site --open`). In short:
