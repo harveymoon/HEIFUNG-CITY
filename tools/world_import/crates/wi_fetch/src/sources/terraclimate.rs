@@ -17,7 +17,10 @@ pub const VERSION: &str = "v1.1, 1991-2020 mean of monthly data";
 pub const LICENCE: &str = "CC BY 4.0";
 pub const CREDIT_LINE: &str = "Climate normals: TerraClimate v1.1 (Abatzoglou, J.T. et al. 2018, Scientific Data 5, 170191; Abatzoglou et al. 2026, TerraClimate v1.1).";
 const ID: &str = "terraclimate";
-const BASE: &str = "http://thredds.northwestknowledge.net:8080/thredds/dodsC";
+/// The same THREDDS server answers over https on the standard port
+/// (checked 2026-11-30; before, plain http on port 8080 was used). Cached
+/// replies are keyed by variable and cell, so the older cache still hits.
+const BASE: &str = "https://thredds.northwestknowledge.net/thredds/dodsC";
 /// Months since 1950-01 of 1991-01 and 2020-12.
 const T0: usize = (1991 - 1950) * 12;
 const T1: usize = (2020 - 1950) * 12 + 11;
@@ -112,12 +115,24 @@ fn axes(cache: &Cache) -> anyhow::Result<(f64, f64, f64, f64)> {
     Ok((lat[0], lat[1] - lat[0], lon[0], lon[1] - lon[0]))
 }
 
+/// Row and column of the cell at the middle of the 5x5 window for a place.
+/// The grid goes once round the globe from 180 W; next to the +-180 degree
+/// line the window is moved inward so that it stays on the grid (at most
+/// two cells, about 7 km: nothing for a climate normal), instead of asking
+/// the server for columns that do not exist. (Rows: the grid starts near
+/// 81.5 N; further north there is no data.)
+pub fn window_centre(lat: f64, lon: f64, lat0: f64, dlat: f64, lon0: f64, dlon: f64) -> anyhow::Result<(i64, i64)> {
+    let cols = (360.0 / dlon.abs()).round() as i64;
+    let row = ((lat - lat0) / dlat).round() as i64;
+    let col = (((lon - lon0) / dlon).round() as i64).rem_euclid(cols);
+    anyhow::ensure!(row - R >= 0, "TerraClimate: no data this far north");
+    Ok((row, col.clamp(R, cols - 1 - R)))
+}
+
 pub fn fetch(req: &FetchRequest, cache: &Cache, out: &mut FetchedArea) -> anyhow::Result<()> {
     let (lat0, dlat, lon0, dlon) = axes(cache)?;
     let (lat, lon) = (req.area.center_lat_deg, req.area.center_lon_deg);
-    let row = ((lat - lat0) / dlat).round() as i64;
-    let col = ((lon - lon0) / dlon).round() as i64;
-    anyhow::ensure!(row - R >= 0 && col - R >= 0, "TerraClimate: no data this far north/south");
+    let (row, col) = window_centre(lat, lon, lat0, dlat, lon0, dlon)?;
     let n = (2 * R + 1) as usize;
     // Per variable: 12 monthly means for each of the n*n cells (None = sea).
     let mut per_var: Vec<Vec<Option<[f32; 12]>>> = Vec::new();
@@ -178,6 +193,22 @@ pub fn fetch(req: &FetchRequest, cache: &Cache, out: &mut FetchedArea) -> anyhow
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_stays_on_the_grid_at_the_date_line() {
+        // The v1.1 axes: 1/30 degree, first cell centre 81.517N 179.983W.
+        let (lat0, dlat, lon0, dlon) = (81.51652777766667, -1.0 / 30.0, -179.98347222222134, 1.0 / 30.0);
+        // Just east of the line the middle column would be the last one
+        // (10799): the window moves two columns in.
+        let (row, col) = window_centre(-16.85, 179.99, lat0, dlat, lon0, dlon).unwrap();
+        assert_eq!((row, col), (2951, 10797));
+        // Just west of it (also when given as a longitude past 180).
+        assert_eq!(window_centre(-16.85, -179.98, lat0, dlat, lon0, dlon).unwrap().1, R);
+        assert_eq!(window_centre(-16.85, 180.02, lat0, dlat, lon0, dlon).unwrap().1, R);
+        // Away from the line nothing moves; too far north is an error.
+        assert_eq!(window_centre(40.0, 0.0, lat0, dlat, lon0, dlon).unwrap(), (1245, 5400));
+        assert!(window_centre(83.0, 0.0, lat0, dlat, lon0, dlon).is_err());
+    }
 
     #[test]
     fn parses_ascii() {

@@ -11,10 +11,11 @@
 //!    ground (error mask, canopy and built-up removal, despike, void fill,
 //!    edge-keeping smoothing), then upsample to the 10 m grid with seeded
 //!    detail whose slope follows the local slope.
-//! 3. [`water`]: local sea level to 0 m, sea / lake / river classes, lakes
-//!    flattened to one level, HydroRIVERS lines carved with beds falling
-//!    downstream and widths from discharge, the coast blended into GEBCO
-//!    depths along a shelf slope.
+//! 3. [`water`]: man-made shore works taken out ([`coast`]), shores smoothed, local sea level to 0 m, sea / lake / river
+//!    classes, lakes flattened to one level, rivers traced on the heights
+//!    by flow routing ([`hydro`]) and carved with beds falling downstream
+//!    and widths from the flow or the observed channel, dry beds in dry
+//!    climates, the coast blended into GEBCO depths along a shelf slope.
 //! 4. [`cover`]: land cover made consistent with the water, tree cover %.
 //! 5. [`climate`]: Köppen class and TerraClimate normals (sunshine hours
 //!    from solar radiation against the clear-sky radiation at the latitude).
@@ -28,11 +29,15 @@
 
 pub mod checks;
 pub mod climate;
+pub mod coast;
 pub mod cover;
 pub mod far;
 pub mod fixture;
 pub mod heights;
+pub mod hydro;
+pub mod osm;
 pub mod preview;
+pub mod quality;
 pub mod resample;
 pub mod util;
 pub mod water;
@@ -53,7 +58,7 @@ pub enum Datum {
 }
 
 /// Choices the player or the CLI makes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ConvertOptions {
     /// Vertical exaggeration (1 = true heights).
     pub vertical_scale: f32,
@@ -62,11 +67,68 @@ pub struct ConvertOptions {
     pub datum: Datum,
     /// Seeded detail below the source resolution (0 = none, 1 = default).
     pub detail: f32,
+    /// What to do with man-made shore works ([`coast`]).
+    pub coast: coast::CoastMode,
+    /// Let OpenStreetMap's waterways guide the traced rivers ([`osm`]),
+    /// when they were fetched. The site then carries the OpenStreetMap
+    /// credit. Off: the rivers come from the heights and the water seen
+    /// from space alone.
+    pub osm_guide: bool,
 }
 
 impl Default for ConvertOptions {
     fn default() -> Self {
-        ConvertOptions { vertical_scale: 1.0, smoothing: 0.5, datum: Datum::SeaLevel, detail: 1.0 }
+        ConvertOptions { vertical_scale: 1.0, smoothing: 0.5, datum: Datum::SeaLevel, detail: 1.0, coast: coast::CoastMode::default(), osm_guide: true }
+    }
+}
+
+/// How a site's notes begin the line that records its settings.
+const SETTINGS_NOTE: &str = "settings: ";
+
+impl ConvertOptions {
+    /// The settings as one line for `Site::notes`, so a saved place says
+    /// how it was made and the app can show the same sliders again.
+    pub fn settings_note(&self) -> String {
+        let datum = match self.datum {
+            Datum::SeaLevel => "sea level",
+            Datum::LowestWater => "lowest water",
+        };
+        format!(
+            "{SETTINGS_NOTE}vertical scale {:.2}; smoothing {:.2}; detail {:.2}; datum {datum}; coast {}; river guide {}",
+            self.vertical_scale,
+            self.smoothing,
+            self.detail,
+            self.coast.label(),
+            if self.osm_guide { "OpenStreetMap" } else { "none" }
+        )
+    }
+
+    /// The settings a site's notes record ([`Self::settings_note`]); `None`
+    /// for a site made before the notes said (or not made by `convert`).
+    /// A line written before a setting existed gives what the tool did
+    /// then (shore works kept).
+    /// Parts a later version adds are ignored by an older reader and left
+    /// at their default by a newer one reading an older line.
+    pub fn from_notes(notes: &[String]) -> Option<ConvertOptions> {
+        let line = notes.iter().find_map(|n| n.strip_prefix(SETTINGS_NOTE))?;
+        let mut o = ConvertOptions { coast: coast::CoastMode::Keep, osm_guide: false, ..Default::default() };
+        for part in line.split(';').map(str::trim) {
+            let num = |name: &str| part.strip_prefix(name).and_then(|v| v.trim().parse::<f32>().ok());
+            if let Some(v) = num("vertical scale") {
+                o.vertical_scale = v;
+            } else if let Some(v) = num("smoothing") {
+                o.smoothing = v;
+            } else if let Some(v) = num("detail") {
+                o.detail = v;
+            } else if let Some(v) = part.strip_prefix("datum ") {
+                o.datum = if v == "lowest water" { Datum::LowestWater } else { Datum::SeaLevel };
+            } else if let Some(v) = part.strip_prefix("coast ") {
+                o.coast = coast::CoastMode::from_label(v).unwrap_or_default();
+            } else if let Some(v) = part.strip_prefix("river guide ") {
+                o.osm_guide = v == "OpenStreetMap";
+            }
+        }
+        Some(o)
     }
 }
 
@@ -74,6 +136,8 @@ impl Default for ConvertOptions {
 pub struct Work {
     /// Heights on the 30 m work grid (source datum, NaN = hole).
     pub coarse: Grid<f32>,
+    /// The same before the cleanup (what the source says, trees and all).
+    pub coarse_raw: Grid<f32>,
     /// Height error (GLO-30 HEM, metres) on the work grid, NaN if unknown.
     pub coarse_err: Grid<f32>,
     /// Share of trees / built-up in each work cell, 0..1.
@@ -95,6 +159,7 @@ pub struct Work {
 pub fn convert(area: &Area, data: &FetchedArea, opts: &ConvertOptions) -> anyhow::Result<Site> {
     anyhow::ensure!(!data.dem.is_empty(), "no height data (dem) was fetched");
     let mut site = Site::blank(area.clone());
+    site.notes.push(opts.settings_note());
     let mut work = resample::apply(&mut site, data)?;
     heights::apply(&mut site, &mut work, opts)?;
     water::apply(&mut site, &mut work, data, opts)?;
@@ -103,6 +168,13 @@ pub fn convert(area: &Area, data: &FetchedArea, opts: &ConvertOptions) -> anyhow
     far::apply(&mut site, &work, data)?;
     if !data.credits.is_empty() {
         site.credits = data.credits.clone();
+    }
+    // The OpenStreetMap credit travels with a site only when its
+    // waterways guided the rivers.
+    let osm_used = opts.osm_guide && data.waterways_asked;
+    site.credits.retain(|c| c.id != wi_site::credits::OSM_WATERWAYS_ID);
+    if osm_used {
+        site.credits.push(data.credits.iter().find(|c| c.id == wi_site::credits::OSM_WATERWAYS_ID).cloned().unwrap_or_else(wi_site::credits::osm_waterways));
     }
     apply_vertical_scale(&mut site, opts.vertical_scale);
     site.notes.extend(data.warnings.iter().map(|w| format!("fetch: {w}")));
@@ -153,4 +225,23 @@ pub fn synthetic(area: &Area) -> Site {
 /// always gets the same ground.
 pub fn area_seed(area: &Area) -> u64 {
     util::mix(area.center_lat_deg.to_bits() ^ util::mix(area.center_lon_deg.to_bits() ^ util::mix(area.size_m.to_bits())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_note_round_trips() {
+        let o = ConvertOptions { vertical_scale: 1.65, smoothing: 0.2, datum: Datum::LowestWater, detail: 0.5, coast: coast::CoastMode::RemoveReclaimed, osm_guide: true };
+        let notes = vec!["something else".to_string(), o.settings_note()];
+        assert_eq!(ConvertOptions::from_notes(&notes), Some(o));
+        assert_eq!(ConvertOptions::from_notes(&["check: dry land 80%".to_string()]), None);
+        // An unknown part (from a later version) is skipped.
+        let later = vec!["settings: vertical scale 2.00; something new 7; smoothing 0.10".to_string()];
+        let l = ConvertOptions::from_notes(&later).unwrap();
+        assert_eq!((l.vertical_scale, l.smoothing, l.detail), (2.0, 0.1, 1.0));
+        // A line from before a setting existed: what the tool did then.
+        assert_eq!((l.coast, l.osm_guide), (coast::CoastMode::Keep, false));
+    }
 }

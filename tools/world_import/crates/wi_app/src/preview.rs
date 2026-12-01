@@ -40,6 +40,23 @@ impl Image {
         [self.rgba[k], self.rgba[k + 1], self.rgba[k + 2], self.rgba[k + 3]]
     }
 
+    /// Read an 8-bit PNG (as [`Self::save_png`] writes them, or RGB).
+    pub fn from_png(bytes: &[u8]) -> anyhow::Result<Image> {
+        let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+        dec.set_transformations(png::Transformations::normalize_to_color8());
+        let mut reader = dec.read_info()?;
+        let mut buf = vec![0u8; reader.output_buffer_size().ok_or_else(|| anyhow::anyhow!("png too large"))?];
+        let info = reader.next_frame(&mut buf)?;
+        let data = &buf[..info.buffer_size()];
+        let rgba: Vec<u8> = match info.color_type {
+            png::ColorType::Rgba => data.to_vec(),
+            png::ColorType::Rgb => data.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+            other => anyhow::bail!("png colour type {other:?} not handled"),
+        };
+        anyhow::ensure!(rgba.len() == info.width as usize * info.height as usize * 4, "png size mismatch");
+        Ok(Image { width: info.width, height: info.height, rgba })
+    }
+
     /// Write as an 8-bit RGBA PNG (creates the folder).
     pub fn save_png(&self, path: impl AsRef<Path>) -> anyhow::Result<()> {
         let path = path.as_ref();
@@ -64,11 +81,13 @@ pub struct Layers {
     pub relief: bool,
     /// Sea, lakes and rivers in blue (off: the bed is shown as ground).
     pub water: bool,
-    /// HydroRIVERS centre lines, drawn at their width (at least one cell).
+    /// River centre lines, drawn at their width (at least one cell); dry
+    /// beds in a sand colour.
     pub rivers: bool,
     /// Tree cover tint.
     pub trees: bool,
-    /// ESA WorldCover classes instead of height colours.
+    /// ESA WorldCover classes in their legend colours (off: land in natural
+    /// colours by cover, see [`natural_cover_color`]).
     pub land_cover: bool,
 }
 
@@ -100,6 +119,33 @@ pub fn land_cover_color(code: u8) -> [u8; 3] {
         land_cover::MANGROVES => [0, 207, 117],
         land_cover::MOSS_LICHEN => [250, 230, 160],
         _ => [60, 60, 60],
+    }
+}
+
+/// Natural colours by land cover for the plan view: a desert reads as sand,
+/// farmland as fields, a town as grey, whatever its height. `None` for
+/// classes that say nothing about the ground's colour (water, no data).
+pub fn natural_cover_color(code: u8) -> Option<[f32; 3]> {
+    Some(match code {
+        land_cover::TREES | land_cover::MANGROVES => [96.0, 140.0, 84.0],
+        land_cover::SHRUBLAND => [150.0, 154.0, 98.0],
+        land_cover::GRASSLAND => [134.0, 166.0, 96.0],
+        land_cover::CROPLAND => [176.0, 180.0, 112.0],
+        land_cover::BUILT_UP => [156.0, 150.0, 146.0],
+        land_cover::BARE => [208.0, 190.0, 150.0],
+        land_cover::SNOW_ICE => [240.0, 242.0, 246.0],
+        land_cover::WETLAND => [104.0, 142.0, 122.0],
+        land_cover::MOSS_LICHEN => [172.0, 170.0, 128.0],
+        _ => return None,
+    })
+}
+
+/// Land in the plan view: the cover's natural colour, shifted a little by
+/// height so high ground still reads (a quarter of the height colour).
+pub fn land_color(cover: u8, h: f32) -> [f32; 3] {
+    match natural_cover_color(cover) {
+        Some(c) => mix(c, land_height_color(h), 0.25),
+        None => land_height_color(h),
     }
 }
 
@@ -146,6 +192,8 @@ fn to_u8(c: [f32; 3]) -> [u8; 3] {
 }
 
 const RIVER_COLOR: [f32; 3] = [40.0, 112.0, 212.0];
+/// Dry beds (seasonal rivers): pale sand.
+const DRY_BED_COLOR: [f32; 3] = [226.0, 206.0, 160.0];
 const TREE_COLOR: [f32; 3] = [30.0, 84.0, 36.0];
 
 /// Hill-shade factor for a surface gradient (light from the north-west,
@@ -209,7 +257,7 @@ impl ColorGrid {
                     // Bed below sea level with the water layer off.
                     mix([120.0, 128.0, 120.0], [70.0, 82.0, 96.0], (-h / 40.0).min(1.0))
                 } else {
-                    land_height_color(h)
+                    land_color(site.land_cover.data[k], h)
                 };
                 if layers.trees && !wet && !layers.land_cover {
                     let t = site.tree_cover.data[k] as f32 / 100.0;
@@ -235,8 +283,9 @@ impl ColorGrid {
     fn draw_rivers(&mut self, site: &Site, raise_surface: bool) {
         let spec = site.height.spec;
         let sp = spec.spacing_m as f32;
-        let c = to_u8(RIVER_COLOR);
         for r in &site.rivers {
+            let c = to_u8(if r.seasonal { DRY_BED_COLOR } else { RIVER_COLOR });
+            let raise_surface = raise_surface && !r.seasonal;
             for seg in r.points.windows(2) {
                 let (a, b) = (seg[0], seg[1]);
                 let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();

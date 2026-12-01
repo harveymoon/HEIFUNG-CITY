@@ -12,7 +12,7 @@ use crate::{FetchRequest, FetchedArea};
 /// The release read (the newest on the mirror).
 pub const VERSION: &str = "GEBCO_2026";
 pub const URL: &str = "https://data.source.coop/ausantarctic/gebco/GEBCO_2026.tif";
-pub const CREDIT_LINE: &str = "GEBCO Compilation Group (2026) GEBCO 2026 Grid. Sea-floor heights from GEBCO; GEBCO does not endorse this product.";
+pub const CREDIT_LINE: &str = "GEBCO Bathymetric Compilation Group 2026 (2026) The GEBCO_2026 Grid - a continuous terrain model for oceans and land at 15 arc-second intervals. doi:10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa. Sea-floor heights from GEBCO; GEBCO does not endorse this product.";
 const ID: &str = "gebco";
 
 pub struct Gebco;

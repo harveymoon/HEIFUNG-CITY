@@ -26,7 +26,10 @@ const RETRIES: u32 = 4;
 /// A failure the caller may want to treat specially.
 #[derive(Debug)]
 pub enum HttpError {
-    /// 404 (or S3's 403 for a missing key): the resource does not exist.
+    /// 404 or 410: the resource does not exist. (Not 403: a server that
+    /// answers "forbidden" may only be throttling or having a bad day, and a
+    /// tile marked missing would turn land into sea for good. The buckets
+    /// read here are listable, so a missing tile is a real 404.)
     NotFound(String),
     /// Anything else, after the retries.
     Failed(String),
@@ -76,9 +79,29 @@ pub(crate) fn count_cache_hit() {
     CACHE_HITS.fetch_add(1, Ordering::Relaxed);
 }
 
-/// `WI_OFFLINE=1`: no network at all (tests, offline runs).
+static FORBIDDEN: AtomicU64 = AtomicU64::new(0);
+
+/// `WI_OFFLINE=1`: no network at all (tests, offline runs). Also while a
+/// [`forbid_network`] guard is alive.
 pub fn offline() -> bool {
-    std::env::var_os("WI_OFFLINE").is_some_and(|v| v != "0" && !v.is_empty())
+    FORBIDDEN.load(Ordering::Relaxed) > 0 || std::env::var_os("WI_OFFLINE").is_some_and(|v| v != "0" && !v.is_empty())
+}
+
+/// While the returned guard lives, every request in this process fails as
+/// if `WI_OFFLINE=1` were set: what the cache has is read, nothing is
+/// downloaded. Used to ask what a fetch would cost (`ledger::probe`); do
+/// not run a real fetch on another thread at the same time.
+pub fn forbid_network() -> NetworkForbidden {
+    FORBIDDEN.fetch_add(1, Ordering::Relaxed);
+    NetworkForbidden(())
+}
+
+pub struct NetworkForbidden(());
+
+impl Drop for NetworkForbidden {
+    fn drop(&mut self) {
+        FORBIDDEN.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 fn agent() -> &'static ureq::Agent {
@@ -129,14 +152,20 @@ impl Drop for SlotGuard {
 /// One GET with retries and redirects. `range` is `[start, end)`; `limit`
 /// caps the body bytes read.
 fn request(url: &str, range: Option<(u64, u64)>, limit: u64) -> anyhow::Result<Vec<u8>> {
+    request_with(url, range, limit, RETRIES, None)
+}
+
+/// [`request`] with its own number of retries and, when `pause` is given,
+/// that wait before each retry instead of the short back-off.
+fn request_with(url: &str, range: Option<(u64, u64)>, limit: u64, retries: u32, pause: Option<Duration>) -> anyhow::Result<Vec<u8>> {
     if offline() {
         anyhow::bail!("offline (WI_OFFLINE is set) and not in the cache: {url}");
     }
     let _slot = take_slot(url);
     let mut last_err = String::new();
-    for attempt in 0..=RETRIES {
+    for attempt in 0..=retries {
         if attempt > 0 {
-            std::thread::sleep(Duration::from_millis(500 << (attempt - 1)));
+            std::thread::sleep(pause.unwrap_or(Duration::from_millis(500 << (attempt - 1))));
         }
         let mut target = url.to_string();
         let mut hops = 0;
@@ -172,10 +201,10 @@ fn request(url: &str, range: Option<(u64, u64)>, limit: u64) -> anyhow::Result<V
                         Err(e) => break Err(format!("reading {url}: {e}")),
                     }
                 }
-                Err(ureq::Error::Status(code, _)) if code == 404 || code == 403 || code == 410 => {
+                Err(ureq::Error::Status(code, _)) if is_missing_status(code) => {
                     return Err(HttpError::NotFound(url.to_string()).into());
                 }
-                Err(ureq::Error::Status(code, _)) if code == 429 || code >= 500 => break Err(format!("HTTP {code} from {}", host_of(&target))),
+                Err(ureq::Error::Status(code, _)) if is_retry_status(code) => break Err(format!("HTTP {code} from {}", host_of(&target))),
                 Err(ureq::Error::Status(code, _)) => return Err(HttpError::Failed(format!("HTTP {code} from {url}")).into()),
                 Err(e) => break Err(format!("network error for {url}: {e}")),
             }
@@ -185,7 +214,19 @@ fn request(url: &str, range: Option<(u64, u64)>, limit: u64) -> anyhow::Result<V
             Err(e) => last_err = e,
         }
     }
-    Err(HttpError::Failed(format!("{last_err} (gave up after {RETRIES} retries)")).into())
+    Err(HttpError::Failed(format!("{last_err} (gave up after {retries} retries)")).into())
+}
+
+/// Statuses that mean "this file does not exist" (cached as missing).
+pub fn is_missing_status(code: u16) -> bool {
+    code == 404 || code == 410
+}
+
+/// Statuses worth another try: throttling, server trouble, and 403 (often
+/// temporary: rate limits, a clock skew, a proxy). After the retries the
+/// fetch fails with an error; nothing is remembered.
+pub fn is_retry_status(code: u16) -> bool {
+    code == 403 || code == 408 || code == 429 || code >= 500
 }
 
 fn join_url(base: &str, loc: &str) -> String {
@@ -217,6 +258,15 @@ pub fn get(url: &str, max_bytes: u64) -> anyhow::Result<Vec<u8>> {
     Ok(b)
 }
 
+/// Like [`get`] for a shared community server: one request, and after an
+/// error such as "too many requests" one more try after `pause` (the
+/// Overpass API asks for 30 s).
+pub fn get_politely(url: &str, max_bytes: u64, pause: Duration) -> anyhow::Result<Vec<u8>> {
+    let b = request_with(url, None, max_bytes + 1, 1, Some(pause))?;
+    anyhow::ensure!((b.len() as u64) <= max_bytes, "{} sent more than the {max_bytes} bytes allowed", host_of(url));
+    Ok(b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +275,14 @@ mod tests {
     fn joins_relative_redirects() {
         assert_eq!(join_url("https://a.b/x/y?z", "/q/r"), "https://a.b/q/r");
         assert_eq!(join_url("https://a.b/x/y", "w"), "https://a.b/x/w");
+    }
+
+    #[test]
+    fn only_404_and_410_mean_missing() {
+        assert!(is_missing_status(404) && is_missing_status(410));
+        // A 403 is retried and then fails; it never marks a tile missing.
+        assert!(!is_missing_status(403) && is_retry_status(403));
+        assert!(is_retry_status(429) && is_retry_status(503) && !is_retry_status(404) && !is_retry_status(400));
     }
 
     #[test]
