@@ -143,8 +143,12 @@ fn buildings_in_the_way_are_taken() {
     // Lots cut down to a sliver are expropriated; lots under the ring are
     // simply gone. Either way the building becomes a demolition site.
     assert!(events.iter().any(|e| matches!(e, SimEvent::Expropriated(..))), "some were bought out");
+    // [r25-keep] (PT30-13) ... or, where the ring takes no more than a
+    // strip off the lot, the lot is cut back clear of it and the building
+    // stays.
     for b in &predicted {
-        assert!(w.buildings.get(*b).is_none_or(|x| x.being_demolished()), "{b:?} comes down");
+        let clear = w.buildings.get(*b).and_then(|x| w.lots.get(x.lot)).is_some_and(|l| !l.contains(ring.center) && crate::geom::distance_to_outline(ring.center, &l.polygon) > ring.outer_radius() - 1.6);
+        assert!(w.buildings.get(*b).is_none_or(|x| x.being_demolished()) || clear, "{b:?} comes down or is clear of the ring");
     }
     for b in &far {
         let at = old.iter().find(|o| o.0 == *b).map(|o| o.1);

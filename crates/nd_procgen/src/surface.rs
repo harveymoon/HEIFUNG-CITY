@@ -490,6 +490,31 @@ impl Geometry {
         self.gutters.extend_from_slice(&other.gutters);
     }
 
+    /// [r25-art] The meshes of `other` (base and detail), turned by `yaw`
+    /// about the vertical (its +x along `(cos yaw, sin yaw)` in world x, z)
+    /// and moved to `at`: a part drawn once in its own coordinates and
+    /// stood somewhere (`MeshData::append_transformed` per surface).
+    pub fn append_transformed(&mut self, other: &Geometry, at: glam::Vec3, yaw: f32) {
+        for (a, b) in self.parts.iter_mut().zip(other.parts.iter()) {
+            if !b.is_empty() {
+                a.append_transformed(b, at, yaw);
+            }
+        }
+        for (mine, theirs) in self.detail.iter_mut().zip(other.detail.iter()) {
+            if theirs.iter().all(|m| m.is_empty()) {
+                continue;
+            }
+            if mine.is_empty() {
+                mine.resize_with(Surface::ALL.len(), MeshData::default);
+            }
+            for (a, b) in mine.iter_mut().zip(theirs.iter()) {
+                if !b.is_empty() {
+                    a.append_transformed(b, at, yaw);
+                }
+            }
+        }
+    }
+
     /// Move every surface that has a weathered variant onto it: the whole
     /// building or street reads as run down without a single extra triangle.
     pub fn weather(&mut self) {

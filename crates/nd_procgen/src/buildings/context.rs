@@ -41,6 +41,12 @@ pub struct Ctx<'a> {
     /// every window is drawn as a marked light over its glass (see
     /// `parts::window_light`), and `lit_chance` ignores power.
     pub dynamic_lights: bool,
+    /// [r25-art] What lights the rooms: the colour of every lit pane
+    /// (`parts::window_light`).
+    pub room_light: RoomLight,
+    /// [r25-art] Share of panes that keep the look's own colour among the
+    /// lamps (a story's accent; 0 for none).
+    pub light_accent: f32,
     /// A grid battery: its size, share full and flow (MW, positive
     /// delivering), for the module count and the status lights.
     pub battery: Option<(nd_sim::BatteryKind, f32, f32)>,
@@ -305,6 +311,12 @@ pub struct Extras<'a> {
     /// [districts] The district architecture the building was put up in:
     /// its own style menu and palette.
     pub look: Option<nd_sim::districts::Look>,
+    /// [r25-art] The building stands in a district whose story has its own
+    /// night light (Capsule, Neo Tokyo Heights, Afterglow Mile, Foundry
+    /// Row): the share of its panes that keep the look's colours (1: all
+    /// of them, [`RoomLight::Own`]; the neon strip's offices and flats keep
+    /// one pane in eight, see [`NEON_STRIP_ACCENT`]). `None`: no story.
+    pub night_story: Option<f32>,
     /// [power] A grid battery: size, share full and flow (see
     /// [`Ctx::battery`]).
     pub battery: Option<(nd_sim::BatteryKind, f32, f32)>,
@@ -392,7 +404,7 @@ pub struct Extras<'a> {
 
 impl Default for Extras<'_> {
     fn default() -> Self {
-        Self { plant_scale: 1.0, parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_by_water: false, site_crew: 0, site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, ground: None }
+        Self { plant_scale: 1.0, parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, night_story: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_by_water: false, site_crew: 0, site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, ground: None }
     }
 }
 
@@ -447,6 +459,15 @@ impl<'a> Ctx<'a> {
             field: extras.field,
             animated_cranes: extras.animated_cranes,
             dynamic_lights: extras.dynamic_lights,
+            room_light: {
+                use nd_sim::BusinessKind as B;
+                // Venues, landmarks, plants and the stories with their own
+                // night light keep the style's colours.
+                let venue = matches!(extras.business, Some(B::Venue | B::BeachBar | B::PierRestaurant | B::SeafoodRestaurant | B::Gallery | B::ArtStudio));
+                let own = extras.night_story.is_some_and(|k| k >= 1.0) || venue || style.is_attraction() || extras.plant.is_some() || extras.metro || extras.cable;
+                RoomLight::of(land_use, floors, own, matches!(extras.business, Some(B::Hotel | B::BeachResort)))
+            },
+            light_accent: extras.night_story.unwrap_or(0.0).clamp(0.0, 1.0),
             battery: extras.battery,
             plant_scale: extras.plant_scale,
             shore: extras.shore,

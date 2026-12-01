@@ -22,7 +22,7 @@ impl World {
             // land owned, as far as land may be bought (with land out to the
             // first ring, that ring: as before).
             let owned = self.landscape.owned_half();
-            let sale = (owned + TILE).min(GROWN_HALF.max(owned));
+            let sale = (owned + TILE).min(self.landscape.max_half().max(GROWN_HALF).max(owned));
             take(Vec2::splat(-sale));
             take(Vec2::splat(sale));
             if let Some(sea) = self.landscape.sea_now() {

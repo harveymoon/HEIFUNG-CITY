@@ -93,11 +93,23 @@ struct Draft {
     /// [r19-ui3] The player's own land, kept aside while a starting city
     /// that needs its own site (the Perfect AI City) is picked.
     kept_land: Option<LandscapeParams>,
+    /// [r25-site] "Real place" is picked on step 1 (not made-up land).
+    real: bool,
+    place: super::real_place::RealPlace,
 }
 
 impl Draft {
     fn new(params: LandscapeParams) -> Self {
-        Self { params, city: None, drawn: None, confirm: false, name: String::new(), step: Step::Landscape, town_picked: false, kept_land: None }
+        Self { params, city: None, drawn: None, confirm: false, name: String::new(), step: Step::Landscape, town_picked: false, kept_land: None, real: false, place: Default::default() }
+    }
+
+    /// [r25-site] May Next be pressed on this step? As [`step_done`], and
+    /// on a real place step 1 waits for a site whose start passes the checks.
+    fn done(&mut self) -> bool {
+        if self.real && self.step == Step::Landscape {
+            return self.place.ready();
+        }
+        step_done(self.step, self.town_picked || self.real, &self.name)
     }
 
     /// [r19-ui3] The land the player chose on step 1 (kept aside while a
@@ -169,11 +181,17 @@ pub fn suggest_name() -> String {
 
 /// [r19-ui3] A wizard step and starting-city pick asked by the remote
 /// `window {name: "new_game", step, city}`, applied as if clicked.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct RemotePick {
     pub step: Option<Step>,
     /// `Some(None)`: the empty map.
     pub city: Option<Option<CityPreset>>,
+    /// [r25-site] `land`: "real" (Real place) or "made_up".
+    pub real: Option<bool>,
+    /// [r25-site] A site file to open on the Real place screen.
+    pub site: Option<std::path::PathBuf>,
+    /// [r25-site] Where to put the start square (east, north; metres).
+    pub offset: Option<[f32; 2]>,
 }
 
 impl RemotePick {
@@ -193,7 +211,7 @@ impl RemotePick {
             Some("empty" | "none" | "empty_map") => Some(None),
             Some(c) => Some(Some(CityPreset::parse(c).ok_or_else(|| format!("unknown city {c:?}; empty or one of {}", CityPreset::ALL.iter().map(|c| c.key()).collect::<Vec<_>>().join(", ")))?)),
         };
-        Ok(Self { step, city })
+        Ok(Self { step, city, ..Default::default() })
     }
 }
 
@@ -218,6 +236,16 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: egui::Rect) {
         }
         if let Some(s) = pick.step {
             draft.step = s;
+        }
+        if let Some(r) = pick.real {
+            draft.real = r;
+        }
+        if let Some(path) = &pick.site {
+            draft.real = true;
+            draft.place.open(ctx, path);
+        }
+        if let Some(o) = pick.offset {
+            draft.place.offset = o;
         }
     }
     let mut open = true;
@@ -267,7 +295,7 @@ fn body(ui: &mut egui::Ui, p: &mut UiCtx, draft: &mut Draft, max_h: f32) {
     steps_row(ui, draft.step);
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
-            ui.set_width(270.0);
+            ui.set_width(if draft.real { 310.0 } else { 270.0 });
             egui::ScrollArea::vertical().id_salt("new_game_step").max_height(max_h).auto_shrink([false, true]).show(ui, |ui| match draft.step {
                 Step::Landscape => landscape_step(ui, draft),
                 Step::Town => town_step(ui, draft),
@@ -275,6 +303,14 @@ fn body(ui: &mut egui::Ui, p: &mut UiCtx, draft: &mut Draft, max_h: f32) {
                 Step::Review => review_step(ui, draft),
             });
         });
+        // [r25-site] A real place: its picture with the start square.
+        if draft.real {
+            ui.vertical(|ui| {
+                ui.set_max_width(super::real_place::SHOWN);
+                super::real_place::picture_ui(ui, &mut draft.place);
+            });
+            return;
+        }
         // The mini-map of what would be made, on every step.
         ui.vertical(|ui| {
             ui.set_max_width(PREVIEW as f32 * 1.4);
@@ -289,8 +325,7 @@ fn body(ui: &mut egui::Ui, p: &mut UiCtx, draft: &mut Draft, max_h: f32) {
     if draft.confirm {
         ui.colored_label(WARN, "This throws the current city away.");
         ui.horizontal(|ui| {
-            if ui.button("Start the new city").clicked() {
-                start(p, draft.params.clone(), draft.city, &draft.name);
+            if ui.button("Start the new city").clicked() && start_draft(p, draft) {
                 *draft = Draft::new(draft.own_land().clone());
                 set_open(ui.ctx(), false);
             }
@@ -307,22 +342,27 @@ fn body(ui: &mut egui::Ui, p: &mut UiCtx, draft: &mut Draft, max_h: f32) {
         if draft.step == Step::Review {
             if ui.button(egui::RichText::new("Start").strong()).on_hover_text("Start the new city").clicked() {
                 if p.sim.world.buildings.is_empty() && p.sim.world.citizens.is_empty() {
-                    start(p, draft.params.clone(), draft.city, &draft.name);
-                    *draft = Draft::new(draft.own_land().clone());
-                    set_open(ui.ctx(), false);
+                    if start_draft(p, draft) {
+                        *draft = Draft::new(draft.own_land().clone());
+                        set_open(ui.ctx(), false);
+                    }
                 } else {
                     draft.confirm = true;
                 }
             }
             return;
         }
-        let done = step_done(draft.step, draft.town_picked, &draft.name);
+        let done = draft.done();
         let r = ui.add_enabled(done, egui::Button::new(egui::RichText::new("Next \u{203a}").strong()));
         if r.clicked() {
             draft.step = draft.step.next();
         }
         if !done {
-            r.on_disabled_hover_text(if draft.step == Step::Town { "Pick a starting city (or the empty map) first" } else { "Name the city first (the dice suggests one)" });
+            r.on_disabled_hover_text(match draft.step {
+                Step::Landscape => "Pick a site file and put the starting map where the checks pass",
+                Step::Town => "Pick a starting city (or the empty map) first",
+                _ => "Name the city first (the dice suggests one)",
+            });
         }
     });
 }
@@ -331,6 +371,20 @@ fn body(ui: &mut egui::Ui, p: &mut UiCtx, draft: &mut Draft, max_h: f32) {
 /// levers and the seed. [r19-ui3] The starting city comes on step 2 and
 /// leaves all of this as set (bar the Perfect AI City, which has its own site).
 fn landscape_step(ui: &mut egui::Ui, draft: &mut Draft) {
+    // [r25-site] Made-up land from the generator, or a real place from a
+    // site file.
+    ui.horizontal(|ui| {
+        if ui.selectable_label(!draft.real, "Made-up land").on_hover_text("A landscape from the game's generator: pick its kind, climate and seed").clicked() {
+            draft.real = false;
+        }
+        if ui.selectable_label(draft.real, "Real place").on_hover_text("A real place on Earth from a site file: its ground, water, trees and climate").clicked() {
+            draft.real = true;
+        }
+    });
+    if draft.real {
+        super::real_place::pick_ui(ui, &mut draft.place);
+        return;
+    }
     hint(ui, "Step 1 shapes the land: terrain, water and climate. Step 2 lays a starting city on it, or leaves it empty.");
     if let Some(c) = draft.city.filter(|c| draft.town_picked && needs_own_site(*c)) {
         ui.colored_label(WARN, format!("{} is picked on step 2: it builds on its own site, so the land below is kept for when you pick another starting city.", c.label()));
@@ -385,6 +439,12 @@ fn levers(ui: &mut egui::Ui, land: &mut LandscapeParams) {
 /// from step 1. [r19-ui3] Picking one never changes that land, bar the
 /// Perfect AI City (its card says so), which has its own site.
 fn town_step(ui: &mut egui::Ui, draft: &mut Draft) {
+    if draft.real {
+        section(ui, "STARTING CITY");
+        let _ = ui.selectable_label(true, "Empty map");
+        hint(ui, "A real place starts empty: the highway and the railway are routed over its ground where there is a way out by land, and the rest is yours to build. Starting cities are not laid on real places yet.");
+        return;
+    }
     section(ui, "STARTING CITY, ON YOUR LAND");
     if ui.selectable_label(draft.town_picked && draft.city.is_none(), "Empty map").on_hover_text("Nothing but the highway and the trunk line, on your land").clicked() {
         draft.pick_city(None);
@@ -444,11 +504,51 @@ fn review_step(ui: &mut egui::Ui, draft: &mut Draft) {
         });
     };
     row(ui, "City", nd_sim::identity::clean_name(&draft.name));
+    if draft.real {
+        row(ui, "Real place", draft.place.review().unwrap_or_else(|| "no site picked".into()));
+        if let Some(l) = &draft.place.loaded {
+            row(ui, "Climate", format!("{} ({}), the {} look", l.summary.koppen, l.summary.koppen_name, l.summary.game_climate.label().to_lowercase()));
+        }
+        row(ui, "Height scale", format!("{:.2}", draft.place.vertical_scale));
+        row(ui, "Starting city", "empty map".to_string());
+        if let Some(e) = &draft.place.error {
+            ui.colored_label(WARN, e);
+        }
+        hint(ui, "Start makes it; Back changes anything. The place's data is saved with the city: it loads without the file or the network.");
+        return;
+    }
     let site = if draft.city.is_some_and(needs_own_site) { " (the city's own site)" } else { "" };
     row(ui, "Land", format!("{} {}{site}", draft.params.climate.label(), draft.params.preset.label().to_lowercase()));
     row(ui, "Land seed", draft.params.seed.to_string());
     row(ui, "Starting city", draft.city.map_or_else(|| "empty map".to_string(), |c| c.label().to_string()));
     hint(ui, "Start makes it; Back changes anything.");
+}
+
+/// [r25-site] Start what the draft describes; `false` when a real place
+/// could not be started (the reason is put in the draft, on the review).
+fn start_draft(p: &mut UiCtx, draft: &mut Draft) -> bool {
+    if !draft.real {
+        start(p, draft.params.clone(), draft.city, &draft.name);
+        return true;
+    }
+    let Some((bytes, site_start)) = draft.place.start(draft.params.seed) else {
+        draft.place.error = Some("pick a site file first (step 1)".into());
+        return false;
+    };
+    match p.sim.new_game_on_site(&bytes, &site_start) {
+        Ok(()) => {
+            p.sim.set_city_name(&draft.name);
+            let named = p.sim.world.identity.display_name().to_string();
+            let label = p.sim.world.landscape.site_ground().map(|s| s.label.clone()).unwrap_or_default();
+            p.flags.message = format!("New city {named} on the real place {label}");
+            true
+        }
+        Err(e) => {
+            draft.place.error = Some(e);
+            draft.confirm = false;
+            false
+        }
+    }
 }
 
 fn start(p: &mut UiCtx, params: LandscapeParams, city: Option<CityPreset>, name: &str) {

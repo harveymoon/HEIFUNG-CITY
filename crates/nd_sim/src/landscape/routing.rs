@@ -43,8 +43,16 @@ impl Landscape {
         let n = (a.distance(b) / 4.0).ceil().max(1.0) as usize;
         (0..=n).all(|i| {
             let p = a.lerp(b, i as f32 / n as f32);
-            chebyshev(p) > self.land_half() || self.is_water(p)
+            chebyshev(p) > self.water_half() || self.is_water(p)
         })
+    }
+
+    /// Half the side of the square the sea ways are worked out on; past it
+    /// everything counts as open water. [r25-site] On a real site the
+    /// coast goes on past the land owned, so ships are kept off the land
+    /// a good way farther out.
+    pub(super) fn water_half(&self) -> f32 {
+        if self.site.is_some() { self.land_half() + 2400.0 } else { self.land_half() }
     }
 
     /// [ferry-routes] A way over open water from `a` to `b` that keeps off
@@ -56,11 +64,11 @@ impl Landscape {
             return vec![a, b];
         }
         const CELL: f32 = 30.0;
-        let half = self.land_half() + 2.0 * CELL;
+        let half = self.water_half() + 2.0 * CELL;
         let n = (2.0 * half / CELL).ceil() as i32;
         let centre = |i: i32, j: i32| Vec2::new(-half + (i as f32 + 0.5) * CELL, -half + (j as f32 + 0.5) * CELL);
         let wet = self.water_cache.sea_grid(self, || {
-            let water = |p: Vec2| chebyshev(p) > self.land_half() || self.is_water(p);
+            let water = |p: Vec2| chebyshev(p) > self.water_half() || self.is_water(p);
             // A cell is open water when its centre and all four corners are, so
             // a hop between neighbours never clips a point of land.
             let corner: Vec<bool> = (0..(n + 1) * (n + 1)).map(|k| water(Vec2::new(-half + (k % (n + 1)) as f32 * CELL, -half + (k / (n + 1)) as f32 * CELL))).collect();
@@ -237,7 +245,14 @@ impl Landscape {
     /// Everything the water routes read: the parameters and the water
     /// features, exactly (floats print round-trip).
     fn water_key(&self) -> String {
-        format!("{:?}|{:?}|{:?}|{:?}|{:?}", self.params, self.rivers, self.lakes, self.sea, self.tiles)
+        // [r25-site] A real site's water is a function of its file, where
+        // the map sits in it and the scale: the key is those (its traced
+        // sea has thousands of points; printing it for every ship's route
+        // was about 100 KB of text a call).
+        if let Some(s) = &self.site {
+            return format!("site|{}|{:?}|{}|{}|{:?}|{:?}|{}|{}", s.fingerprint, s.offset, s.vertical_scale, s.rules, self.params, self.tiles, self.rivers.len(), self.lakes.len());
+        }
+        format!("{:?}|{:?}|{:?}|{:?}|{:?}|{:?}", self.params, self.rivers, self.lakes, self.sea, self.tiles, self.site)
     }
 
     /// The river graph, built once per set of water features.
@@ -273,7 +288,7 @@ impl WaterGraph {
                 g.adj.push(Vec::new());
                 let edge = p.x.abs() >= l.land_half() - 30.0 || p.y.abs() >= l.land_half() - 30.0;
                 g.exit.push(edge && (k == 0 || k + 1 == r.points.len()));
-                g.sea.push(l.sea_now().is_some_and(|s| s.contains(*p)));
+                g.sea.push(l.in_sea(*p));
                 if k > 0 {
                     let i = g.nodes.len() - 1;
                     g.adj[i].push(i - 1);
@@ -398,7 +413,7 @@ impl WaterGraph {
 
     /// [ferries] The nearest way out across each edge of the map.
     pub(super) fn routes_out(&self, l: &Landscape, from: Vec2) -> Vec<(MapEdge, Vec<Vec2>)> {
-        let in_sea = |p: Vec2| l.sea_now().is_some_and(|s| s.contains(p));
+        let in_sea = |p: Vec2| l.in_sea(p);
         if in_sea(from) {
             let Some(sea) = l.sea_now() else { return Vec::new() };
             let out = sea.exit_at(from, l.way_reach());
@@ -456,7 +471,7 @@ impl WaterGraph {
     }
 
     pub(super) fn route(&self, l: &Landscape, from: Vec2, to: Option<Vec2>) -> Option<Vec<Vec2>> {
-        let in_sea = |p: Vec2| l.sea_now().is_some_and(|s| s.contains(p));
+        let in_sea = |p: Vec2| l.in_sea(p);
         let lake_of = |p: Vec2| l.lakes.iter().position(|k| point_in_polygon(p, &k.outline));
         // The sea and lakes are crossed straight.
         if let Some(t) = to {

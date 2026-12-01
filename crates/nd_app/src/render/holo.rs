@@ -617,6 +617,10 @@ pub fn sync_plan_holograms(
         red.ground_polygon(&l.polygon, y, [WARN_TINT[0] * 0.25, WARN_TINT[1] * 0.25, WARN_TINT[2] * 0.25, 1.0]);
         red.ground_strip(&outline, 0.7, y + 0.02, [WARN_TINT[0], WARN_TINT[1], WARN_TINT[2], 1.0]);
     }
+    // [r25-keep] (PT30-13) The same check as a list for the plan bar: what
+    // comes down, and what a rezoning leaves standing.
+    let impact = w.plan_impact(&check);
+    tools.plan_impact = w.project.as_ref().filter(|_| !impact.lost.is_empty() || !impact.staying.is_empty()).map(|p| (p.id, w.plan_version, impact));
     tools.plan_check = check.refusal.is_some().then_some(check);
     if !all.is_empty() {
         spawn_overlay(&mut commands, &mut meshes, &mats, &all, PlanHoloTag);

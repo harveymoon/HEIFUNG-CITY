@@ -64,6 +64,7 @@ The MCP bridge sends `application/json` and `X-ND-Remote: 1`. `curl`, Python `ur
 
 - `saves/`, `screenshots/` and `exports/` under the game's working directory (the repo root under
   `cargo run`). Any command may use any of the three, and their subfolders.
+- [r25-site] `sites/` under the same folder, for the site files `new_game {site}` reads (`.hfsite`).
 - The OS temp folder (`%TEMP%` on Windows, usually `/tmp` elsewhere).
 
 A relative path is taken from the working directory (`saves/test.ron`). These are refused:
@@ -252,7 +253,7 @@ while paused do not count as play time.
 
 | Command | Fields | Reply |
 | --- | --- | --- |
-| `new_game` | `preset` river_valley (default) / islands / coast / delta / plains / flat, `seed`, `water` 0..1, `relief` 0..1 (height variation), `branching` 0..1, `islands` 0..8, `climate` temperate / desert (default) / tropical / arctic / volcanic (also `iceland`) (`highway` is ignored: every new game has the highway and the trunk line); omitted levers take the preset's; optional `name` (the city's name); `confirm` (see above) | throws the city away and starts on the landscape with a new game id; the selection and the tools' ids reset. Reply as `landscape` plus `identity` |
+| `new_game` | `preset` river_valley (default) / islands / coast / delta / plains / flat, `seed`, `water` 0..1, `relief` 0..1 (height variation), `branching` 0..1, `islands` 0..8, `climate` temperate / desert (default) / tropical / arctic / volcanic (also `iceland`) (`highway` is ignored: every new game has the highway and the trunk line); omitted levers take the preset's; optional `name` (the city's name); `confirm` (see above); [r25-site] `site` (+ `offset`, `vertical_scale`): a real-place site file instead, see below | throws the city away and starts on the landscape with a new game id; the selection and the tools' ids reset. Reply as `landscape` plus `identity` |
 | `generate_city` | `preset` grid_plaza (default) / coastal_river / old_town / twin_centres / perfect_city, `seed` (default 1, perfect_city 5; seeds the landscape and the city), optional `landscape` (a `new_game` preset to lay the city on instead of the preset's own) and `water`, `relief`, `branching` levers, optional `climate` (as `new_game`; default desert), optional `name`, `confirm` (see above) | throws the city away and starts a new game with a whole generated city on it (below); the selection and the tools' ids reset. Reply as `landscape` plus `city`: `preset`, `seed`, `arterial`/`collector`/`local` (`roads`, `length_m`), `zones`, `lots`, `interchanges`, `way_in`, `centres`, `took_ms`, `furnished` (perfect_city: one line per placement it made, refusals marked REFUSED) |
 | `landscape` | | preset, `climate` and levers, `rivers` (kind river/stream, width, current_mps, hydro_ok, source, mouth, length), `lakes`, `sea`, `hot_spots`, `highway` (entries, exits, through_cars), `bridges` (count, metres, on the highway), `ports`, `ships`, `port_stats` |
 | `terrain_at` | `x`, `y` | `natural_height`, `ground_height` (graded under roads and lots), `surface_height` (bridge decks included), `slope`, `water` (kind, current, width, flow), `nearest_shore`, `hot_spot`, `lot`, `power_sites` (hydro/tidal/geothermal ok or why not, for the lot there), `docks` (whether a shipping port or ferry terminal would go there, or why not), `survey` (every land survey layer's value 0..1 there), `access` (`park_min`, `nightlife_min`: minutes on foot along the walk network to the nearest park / open nightlife, null when none can be walked to; `value_for_homes`: what that adds to a home's land value; `text`; the whole object is null off the walk network) |
@@ -268,10 +269,76 @@ while paused do not count as play time.
 ```json
 {"cmd": "new_game", "preset": "delta", "seed": 12, "water": 0.7, "branching": 0.9}
 {"cmd": "new_game", "preset": "coast", "seed": 4, "climate": "arctic"}
+{"cmd": "new_game", "site": "sites/ebro_delta.hfsite", "offset": [600, -1200]}
 {"cmd": "terrain_at", "x": -420, "y": 100}
 {"cmd": "resource", "x": 300, "z": -650}
 {"cmd": "grid"}
 ```
+
+#### A city on a real place: `new_game {site}` [r25-site]
+
+`new_game` with `site` starts on a real-place site file (`.hfsite`, made by `tools/world_import`)
+instead of a generated landscape; the preset and levers are ignored.
+
+- `site`: the file, inside `sites/` under the game's folder (`sites/ebro_delta.hfsite`) or the temp
+  folder (the same path rules as saves).
+- `offset` `[east, north]`: metres from the site's centre to the middle of the 3.6 km starting map
+  (default `[0, 0]`, snapped to 10 m). The starting map must fit inside the site, and its middle must
+  be dry: the error names the nearest dry spot.
+- `vertical_scale`: heights times this (default 1, 0.1 to 4). `seed`: for the hot spots.
+
+The ground is the site's 10 m height grid; land not owned and the land beyond show the site's own
+ground and its coarse far land. **North is -y** (the nav pad's compass), east is +x: a site point
+(east, north) is the game point `(east - offset.east, offset.north - north)`. Sea, lakes and rivers
+come from the site's data, all at 0 m: water more than 3 m above the sea is dropped (a dry hollow, a
+dry gully) and listed in `site.notes`. Land can be bought tile by tile as far as the site reaches.
+The highway and the railway are routed over the ground; a start with no way out by land on two sides
+gets neither, and a note. The site file is saved inside the city's save.
+
+The reply is `landscape` plus `identity` and `started_ms`; `landscape.site` (null on a generated map)
+has `label` (the coordinates), `koppen`, `size_m`, `offset`, `vertical_scale`, `fingerprint`,
+`file_bytes`, `bounds` (the site's square in game coordinates), `north`, `highway` / `railway` (laid
+or not), `highway_line`, `railway_line` and `notes`.
+
+At startup: `heifung_city.exe --site <file> [--site-offset <east>,<north>] [--site-scale <s>]`, or
+the environment variables `ND_SITE`, `ND_SITE_OFFSET` (`600,-1200`) and `ND_SITE_SCALE`; the title
+screen is skipped. A file that cannot be used is logged and the game starts on a generated map.
+Headless: `cargo run --profile fast -p nd_sim --example real_site_probe -- <file> [days] [east,north] [scale] [out.ron]`.
+
+**Stage 2 [r25-site].** A site city also takes from the file:
+- its **cover**: forests grow where the tree cover says (60% and up a closed forest, 40% a grove,
+  25% scattered trees), held down by the land cover (fields, bare ground, snow and real built-up
+  land grow a few trees at most; real built-up land is empty ground); the ground's colour follows
+  the land cover (fields in a patchwork, bare earth, wetland, snow);
+- its **climate**: the yearly means of the monthly normals replace the game climate's weather
+  numbers (`weather` reply: `normals` true, `mean_temp_c`, `daily_swing_c`, `mean_cloud`,
+  `mean_wind_ms` at turbine height, `sun`); the Köppen class picks the look (tropical, desert,
+  temperate, arctic) and how often spells set in. The game has no seasons: nothing varies by month;
+- its **far land**: the silhouettes past the fog are the site's own ridges (none over its sea and
+  flats), and far towns stand only on real dry land where a way from the map leads;
+- its **size**: land can be bought out to the site's edge (`tiles.max_half_m`; `tiles.max_ring` is the cap, 6:
+  ring 4 on a 10.8 km site from its centre, ring 6 on a 15.6 km one; a generated map stays at ring 2).
+
+`landscape.site` also has `dropped` (after a new game: one line per lake, river reach and seasonal
+wash that was left dry), `max_ring`, `max_half_m` and `credits` (name, version, licence and `line`,
+the credit text to show as written).
+
+`site_info {site, offset?}` reads a site file without starting on it: what New Game, Real place
+shows. Reply: `label` (coordinates), `size_m`, `far_radius_m`, `fingerprint`, `koppen`,
+`koppen_name`, `game_climate`, `land_share`, `tree_cover`, `height_range`, `cover` (class, share of
+the dry land), `lakes_kept` / `lakes_dropped`, `rivers` / `seasonal_rivers`, `room_m` (how far the
+start square's centre may be from the site's), `rings`, `climate` (lines of text), `credits`,
+`notes`, `start` (the checks of the 3.6 km square at `offset`: `ok`, `fits`, `dry_share` (30%
+needed), `dry_centre`, `sides_by_land` (two needed for the highway and the railway), `sea`,
+`height_range`, `steep_share`, `problems`, `warnings`) and `best_start` (the nearest offset that
+passes, with two ways out by land if there is one; null when none does).
+
+`window {name: "new_game", land: "real", site: "sites/<file>.hfsite", offset: [east, north]}` opens
+New Game on Real place with that file and start square (`land: "made_up"` goes back to the
+generator); `step` works as before. `window {name: "credits"}` opens the Credits window (Esc menu,
+"Credits…"): the data credits of the real place the city stands on. The New Game screen lists site
+files from `sites/` in the game's home, from the import tool's output folder when it exists on the
+machine, and from the folders in `ND_SITES_DIRS` (separated by `;`).
 
 #### Buying land: `tiles`, `buy_tile`, `pick_tile` [r4-tiles]
 
@@ -412,7 +479,7 @@ them a land use.
 
 | Command | Fields |
 | --- | --- |
-| `plan` | none: every gesture in the effective plan (id, kind, points, lanes, land_use), `pending_gesture_ids`, project steps |
+| `plan` | none: every gesture in the effective plan (id, kind, points, lanes, land_use), `pending_gesture_ids`, project steps; [r25-keep] `demolitions` (what implementing the active project would pull down, the plan bar's list: `count`, `homes`, `jobs`, `people_displaced`, `buy_out`, `summary`, `buildings` `[{id, name, at, land_use, homes, jobs, people_displaced, workers, buy_out, why}]`, `why` "road works" or "its zoning is erased") and `rezoned_staying` (the same shape: buildings on ground the project zones for another use, which stay as non-conforming) |
 | `add_road` | `points` `[[x,y],...]` or `[[x,y,level],...]` (2+; level metres above the ground, negative below), `elevation` (a level for every point without its own, or a list), `tunnel` (default level -8 m), `over_highway` ([r18-bikes] path only, default true: a path drawn at grade across a highway is laid over it on a deck with a ramp each side, as the Road tool does, and the reply's `path_level` says so or why not; not for a `curved` path ([RA3]); a path at the tunnel level keeps its ends at grade with portal ramps, except an end snapped onto another road, which keeps that road's level, and the bore keeps a level deeper than -8 m that was given ([RA2])), `kind` street (default) / path / rail, `lanes_fwd`, `lanes_bwd` (0..4, default 1/1, streets only), `curved`, `snap` (default true: points snap to a road at about their level; an end snaps to any road in reach, the one at about its level first, and takes that road's height there whatever level it was given (as the network lays it; [r4-ramp]); a path end also snaps onto a park or grounds gate nearer than any road), `from_junction` / `to_junction` (paths only: start or end on that `grounds_junctions` index), `use` ([w1-roads] `mixed` or `car_only` for a street: what it carries, stored on the road; omitted, it follows the lanes as before, a one-way street of 3+ lanes being a highway), `implement`. Reply adds `joined` (paths: the gates its ends are on, see `grounds_junctions`) and `grade_warnings` (too steep, crossing at an awkward height). Refused (400) if it would meet the railway at a level neither at grade nor clear of it, e.g. a portal ramp part way down: the error says how far to lower or raise it. [r19-hills] Legs at grade that climb faster than the kind takes get `switchback` (the points of a way up the hill: send them as `points`, with `hill_route.levels`, to lay it) and `hill_route` ({`points`, `levels`, `length`, `rise`, `steepest`, `grade` (fractions), `hairpins`, `earthwork` (m), `buildings` (taken), `summary`}, or {`why`} when no way within the grade fits, saying how steep and what would work); a refusal for the earthworks says whether a way up fits |
 | `hill_route` | [r19-hills] read only: the way up a hill the Road tool would offer. `from`, `to` `[x,y]` (or `points` `[[x,y,level?],...]` for a road of more legs: each leg at grade too steep for the kind gets its own way up), `kind` street (default) / path, `lanes_fwd`, `lanes_bwd`. Reply: `needed` (false when the straight road keeps within its grade), `route` (as `add_road`'s `hill_route`, or {`why`}), `tunnel` ({`points`, `levels`}: a straight bore with a portal at each end, offered when the ends are within a tunnel's grade of each other and only the hill between is in the way; else null), `grade_warnings`, `refused` (why `add_road` would refuse the straight road, or null), `search_ms`. The search: A* over a grid of the land (5-12 m cells, up to ~48k), steps heading 16 ways and turning 22.5° at most, hairpins a road's width or more across, every step within the kind's grade (local street 25%, avenue 11%, highway 7%, path 60%), never over water, round the city's buildings where it can; the steps merged into straight legs each within the grade on the land |
 | `road_use` (also `set_road`, `road_edit`) | [w1-roads] the Edit tool's upgrade panel for a road: `gesture`, `use` (`pedestrian` / `mixed` / `car_only`: Mixed has pavements, street speed and lots along it; Car-only no walkers, no pavements, highway speed, fronts nothing; the lanes stay), `lanes_fwd`, `lanes_bwd` (the use stays), `implement`. Reply: gesture, use, was, lanes_fwd, lanes_bwd, implement_refused. The `tool` command takes `use` too (the Road tool's Use dial), and its reply and a road `gesture` carry `use` (and `use_set`: stored on the road, or read from its lanes for a road from before) |
@@ -422,7 +489,7 @@ them a land use.
 | `add_zone` | `polygon` `[[x,y],...]` (3+), `land_use` residential / commercial / industrial / civic / park, or leisure ([r4-leisure] commercial land of the leisure sub-zone; `entertainment`, the old zone, is an alias), `sub_zone` (commercial only: auto / neighbourhood / retail / offices / leisure), `implement`. Lot rows (`find`, `list lots`, `inspect` a lot) carry `sub_zone` (commercial land's: its key or auto) and `zoned_as` (leisure land is Commercial); a lot's detail also has `sub_zone_auto_pick` (what the city would build there now) |
 | `bulldoze` | `gesture_id` (the whole gesture), `implement`; or `at` `[x,y]` ([pt-ux] as a Bulldoze click there: only the road's piece between its junctions, or to its end, goes; the rest of the road stays, keeping its name; one undo step; reply adds `piece` {`gesture_id`, `from_m`, `to_m`, `roads_left`}; the Bulldoze tool previews that piece in red); or `building` (id): a city building (plant, battery, service, attraction, depot, metro station, cargo hub, city parking) goes at once and its lot goes back to the zoning plan (or unzoned ground); reply "`<name>` bulldozed" (a dock "... with its pier", an airport "... with its runways"). [r19-fix4] (NR8) Since r19-port a station or freight yard goes at once too, with its platforms: its track and street stubs stay, boxes stacked there go to the nearest other depot, and trains skip the stop. A dock goes with its pier (its ships and waiting goods and people go; its street stays), an airport with its planes diverted (its forecourt road stays). Only grown buildings refuse ("not the city's: place a city building over it to buy it out") |
 | `paint` | `land_use` (or `none` to unzone; `beach` paints a public beach, see the waterfront section; [r19-nature] `nature` (or `nature_park`) paints a nature park: the ground left as it lies, no levelling or walls, trails at a walkable grade, woodland, a viewpoint and a trailhead; the Zone tool takes `kind: "nature"` / `land_use: "nature"` too), then `at` `[x,y]` + `radius` (the brush), `rect` `[[x0,y0],[x1,y1]]` (the marquee) or `polygon`; `industry` (industrial only: auto / farming / oil / refinery / manufacturing / logistics / fishing / tech), `sub_zone` ([r4-leisure] commercial only: auto, the city picks per lot from the street, homes near, land value, demand and the district's story / neighbourhood / retail / offices / leisure; `land_use: leisure` or `entertainment` is commercial with the leisure sub-zone), `implement`. Reply: `painted`, `touched`, `refused` (`[{parcel, center, why}]`), `gesture_id`; `no_parcel` (why, when `at` touched no parcel: water, too far from a road, past the buildable land) |
-| `project` | `action`: list / new / switch / rename / delete / park / start / implement / undo / redo / discard; `id` (default the active project) or `name` to pick one; `name` for new and rename. Reply: `projects` (`id`, `name`, `active`, `steps`, `redo`, `conflicts` `[{gesture, project}]`, `shared_parcels`), `warnings` from the last implement |
+| `project` | `action`: list / new / switch / rename / delete / park / start / implement / undo / redo / discard; `id` (default the active project) or `name` to pick one; `name` for new and rename; [r25-keep] `ask` (implement only: ask first when buildings would come down, see below). Reply: `projects` (`id`, `name`, `active`, `steps`, `redo`, `conflicts` `[{gesture, project}]`, `shared_parcels`), `warnings` from the last implement |
 | `grounds_junctions` (or `park_junctions`) | optional `lot`, `kind` (park / plaza / stadium / campus / station / beach / attraction), `near` `[x,y]` + `radius` (default 150 m). [park-paths] The gates on the edges of parks and other public grounds (a stadium, a monument's plaza, a school's campus, a station) where a path may join their walkways: the Path tool's snap rings. Reply `junctions` `[{index, pos, kind, label, lot, attached, walk_node, gesture_id}]` (`attached`: a path is joined there, `walk_node` the grounds' walk node it joins, `gesture_id` the path) and `links` (every joined path end). A path whose end is on a gate when its project is implemented is joined: the park lays a walkway out to meet it and walkers route through. When the grounds go (rezoned, bulldozed, re-cut away) the path is cut back to its last point before that end, or removed if fewer than two points are left; the event log gets `PathTrimmed` {`gesture_id`, `removed`, `grounds`} and the game a toast |
 | `find` `{what: "parcels"}` | per parcel: `index`, `center`, `area`, `land_use` (built), `planned`, `landlocked`, `street`, `rough`, `accepts`, `lot`; filter `land_use`, `zoned`, `landlocked` |
 
@@ -440,6 +507,8 @@ them a land use.
 Reply: `gesture_id`, `implemented`, `project` (`id`, `name`, `steps`, `redo`), `projects`, `plan_version`.
 
 Road works never take the city's own structures (depots, stations, yards, plants, service buildings, docks, metro stations, cargo hubs). An implement whose roads would run over one, or leave one with no street, is refused and the project stays pending: `implemented` is false (`project implement` replies `did: false`), `implement_refused` gives the reason, and every project reply lists `blockers` (`[{id, name}]`), the structures the pending roads run over now (drawn with a wide red border and a red pin in the game; `plan` gives the full check, with the structures the rebuild would lose and the road that takes each). Move the road or bulldoze the structure, then implement again.
+
+[r25-keep] (PT30-13) Grown buildings keep their place. Road works pull a building down only when a street's or a track's corridor runs more than a lane's strip (4 m, a quarter of the lot) into its lot, a column or a low deck takes it, or it is left with no way to front; a narrower strip is cut off the lot and the building stays. A lot the works do not take is not re-cut, whatever happens across the street. Rezoning pulls nothing down: a building on ground zoned for another use stays as it is (`inspect`/`building` reply `non_conforming`: `{zoned, since_day, note}`), its lot keeps its outline and its use, and takes the new zone when the building goes (sold to a developer, abandoned, burned, bulldozed); empty lots take the new zone at once. Erasing a zone (`paint` with `land_use: "none"`) still clears what stands on it. `plan` lists all of it before anything is built (`demolitions`, `rezoned_staying`: exactly the buildings `project implement` then takes down). In the game the plan bar shows the count and the list, the buildings are outlined red, and Implement asks once more; the remote `project implement` does not ask unless given `ask: true` (then, when buildings would come down, it replies `did: false` with `confirm_needed` and the plan bar shows Demolish and build; the same call again goes ahead).
 
 ### Placing buildings
 
