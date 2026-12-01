@@ -869,6 +869,8 @@ Found in nd_procgen outside `src/buildings/` and judged too risky or too big for
 
 - [ ] **Much bigger maps** (Harvey 2026-11-30: "we need much bigger map sizes for the sort of cities im planning, why is our base map grid size so limited?"). Study and plan: docs/plans/map_size_2026-11-30.md. 3.6 km was the v0 terrain default, never revisited; tiles cap at 6 km (r4-tiles) because the 5 km traffic-spawn ring and far islands/ranges (5.5 km) and towns would show. Hard limits: spawn ring, far land, district grid tied to the start map, airport site inside the start map, road route search 20k-step cap (big82 near it), 2 GB save text at full density. Empty land is cheap; people and buildings are the real cost. f32 precision fine to 15 km. Target 10.8 km (MAX_RING 4), stretch 15.6 km; old cities grow outward with the same seed, everything inside identical. Rounds: A foundation (edge ring follows owned land, far land pushed out, tile-aware districts/airport + 3 bought-tile bugs, ALT road routing), B scaling (chunked terrain LOD, chunked rasters, forest/grids, measurement harness), C open up (map size at new game, raise the cap), D later (multi-core sim, save streaming). Should come before the big freight terminals and the huge airport.
 
+- [ ] r23-roads review leftovers: island p90 door-to-door +3 min and island population growth lower on the branch in all three passes (+165 -> +136): check over several days/seeds; routing +6-9% sim time; new ring-entry hold at (880,-60) big city; TURN_GAP_WAIT uses car.stalled (any held driver), not time held by this crossing; remote signal:auto + priority check uses current state.
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
