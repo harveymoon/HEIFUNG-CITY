@@ -15,7 +15,7 @@
 //!   map, tile ring 4) over the save's roads, then `trips` from the city to
 //!   the far grid; with `ticks` > 0 also a day on it with the landmarks.
 use nd_minds::RuleBasedMind;
-use nd_sim::traffic::{landmark_build_stats, record_route_searches, route_search_stats, set_lane_landmarks, take_route_samples, LaneId};
+use nd_sim::traffic::{landmark_build_stats, no_way_back_stats, record_route_searches, take_capped_searches, route_search_stats, set_lane_landmarks, take_route_samples, LaneId};
 use nd_sim::World;
 
 fn lcg(x: &mut u64) -> u64 {
@@ -112,6 +112,8 @@ fn day(w: &mut World, ticks: u64, alt: bool) {
     println!("start day {} {:02}h pop {} treasury {:.0} vehicles {} landmarks {}", w.clock.day(), w.clock.hour(), pop0, treas0, w.traffic.cars.len(), if alt { "on" } else { "off" });
     let s0 = route_search_stats();
     let b0 = landmark_build_stats();
+    let nw0 = no_way_back_stats();
+    let _ = take_capped_searches();
     let mut minds = RuleBasedMind::default();
     let _ = take_route_samples();
     record_route_searches(true);
@@ -135,10 +137,26 @@ fn day(w: &mut World, ticks: u64, alt: bool) {
     let mut us: Vec<f32> = s.iter().map(|x| x.1).collect();
     let total_ms = us.iter().map(|&u| u as f64).sum::<f64>() / 1000.0;
     let mean_e = e.iter().map(|&x| x as f64).sum::<f64>() / e.len().max(1) as f64;
-    println!("route searches {n} ({} recorded), at the cap {}", s.len(), s1.1 - s0.1);
+    println!("route searches {n} ({} recorded), at the cap {}, over {} lanes expanded {}", s.len(), s1.1 - s0.1, nd_sim::traffic::ROUTE_EXPANSION_CAP, s.iter().filter(|x| x.0 as usize > nd_sim::traffic::ROUTE_EXPANSION_CAP).count());
     println!("  lanes expanded mean {mean_e:.0} p99 {:.0} max {:.0}", pct(&mut e.clone(), 0.99), pct(&mut e, 1.0));
     println!("  ms per search mean {:.3} p99 {:.3}; all searches {:.1} s of the day's sim", total_ms / s.len().max(1) as f64, pct(&mut us, 0.99) / 1000.0, total_ms / 1000.0);
-    println!("  landmark builds {} ({:.0} ms)", b1.0 - b0.0, b1.1 - b0.1);
+    println!("  landmark builds {} ({:.0} ms); no route found by the look back from the goal {}", b1.0 - b0.0, b1.1 - b0.1, no_way_back_stats() - nw0);
+    let capped = take_capped_searches();
+    let mut kinds: std::collections::BTreeMap<String, u32> = Default::default();
+    for &(a, b, avoid, step, trapped, replan) in &capped {
+        *kinds.entry(format!("avoid {} step {step} in pocket {trapped} replan {replan}", avoid.min(3))).or_default() += 1;
+        let _ = (a, b);
+    }
+    for (k, v) in &kinds {
+        println!("  at the cap: {v} x {k}");
+    }
+    for &(a, b, avoid, _, _, _) in capped.iter().take(6) {
+        let net = &w.traffic.net;
+        let (pa, pb) = (net.lanes[a as usize].end(), net.lanes[b as usize].end());
+        let again = net.probe_route(a, 0.0, b, net.lanes[b as usize].length, true, true);
+        let plain = net.probe_route(a, 0.0, b, net.lanes[b as usize].length, true, false);
+        println!("    ({:.0},{:.0}) -> ({:.0},{:.0}) avoid {avoid}: now, nothing avoided: landmarks {:?} capped {} expanded {}; plain {:?} capped {}", pa.x, pa.y, pb.x, pb.y, again.0.map(|r| r.1), again.1, again.2, plain.0.map(|r| r.1), plain.1);
+    }
     println!("  tick ms mean {:.1} p99 {:.1}", tick_ms.iter().sum::<f32>() / tick_ms.len().max(1) as f32, pct(&mut tick_ms, 0.99));
     println!("end day {} pop {} ({:+}) treasury {:.0} ({:+.0}) vehicles {}", w.clock.day(), w.citizens.len(), w.citizens.len() as i64 - pop0 as i64, w.economy.treasury, w.economy.treasury - treas0, w.traffic.cars.len());
     println!("sim wall time {wall:.0}s (fast profile)");

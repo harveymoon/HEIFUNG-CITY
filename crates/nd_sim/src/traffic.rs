@@ -60,7 +60,7 @@ mod vehicle;
 mod why;
 
 pub use crosswalk::{Hold, PedTraffic, PED_CLEARANCE};
-pub use routing::{landmark_build_stats, lane_landmarks, record_route_searches, route_search_stats, set_lane_landmarks, take_route_samples, Detour};
+pub use routing::{landmark_build_stats, lane_landmarks, no_way_back_stats, record_route_searches, route_search_stats, set_lane_landmarks, take_capped_searches, take_route_samples, Detour};
 pub use remap::CarryReport;
 pub use roundabout::{RingLanes, RingNode, RING_CRITICAL_GAP, RING_SPEED};
 pub use scene::SceneZone;

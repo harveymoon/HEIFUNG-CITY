@@ -12,16 +12,19 @@
 //! not), `v` cannot reach `t` at all: a search for a goal out of reach ends
 //! at once instead of combing the whole network up to the cap.
 //!
-//! The costs are over every lane step at its fixed cost alone (the drive
-//! and the junction's wait, `Rooms::step`, and a lane change's own cost),
-//! every connector open, pockets and tolls ignored: what a search adds on
-//! top (queues, full rings, tolls, U-turns, roundabout lane choice) is
-//! never negative, and what it leaves out only removes steps, so the bound
-//! never exceeds a real route's cost and the search still finds a cheapest
-//! route. Built with the network's other per-lane caches ([`super::routing`]'s
-//! `Rooms`), so once per road edit or junction rule change, in a few
-//! milliseconds (the Dijkstras run on up to four threads; the result does
-//! not depend on how many).
+//! The costs are over the steps a search from outside a pocket may take
+//! (the turns the arrows permit, no lane of a pocket with no way out), each
+//! at its fixed cost alone (the drive and the junction's wait,
+//! `Rooms::step`, and a lane change's own cost): what a search adds on top
+//! (queues, full rings, tolls, U-turns, roundabout lane choice) is never
+//! negative, and what it avoids only removes steps, so the bound never
+//! exceeds a real route's cost and the search still finds a cheapest route.
+//! A search starting in a pocket goes by the crow line alone. Built with
+//! the network's other per-lane caches ([`super::routing`]'s `Rooms`), so
+//! once per road edit, junction rule change or change of arrows (the
+//! default arrows follow the turning counts, every ten minutes at most), in
+//! a few milliseconds (the Dijkstras run on up to four threads; the result
+//! does not depend on how many).
 
 use super::*;
 
@@ -47,6 +50,13 @@ pub(crate) struct Landmarks {
     pub(crate) lanes: Vec<LaneId>,
     /// Milliseconds the build took (for probes).
     pub(crate) build_ms: f32,
+    /// The steps reversed: what leads into each lane.
+    back: Csr,
+}
+
+thread_local! {
+    /// Lanes seen by [`Landmarks::reaches_back`], by its search number.
+    static SEEN: std::cell::RefCell<(u32, Vec<u32>, Vec<u32>)> = const { std::cell::RefCell::new((0, Vec::new(), Vec::new())) };
 }
 
 /// A goal's row of the table, read once per search.
@@ -57,9 +67,63 @@ pub(crate) struct GoalRow {
 }
 
 impl Landmarks {
-    /// Bytes the table takes (for probes).
+    /// Bytes the table and the reversed steps take (for probes).
     pub(crate) fn bytes(&self) -> usize {
-        self.table.len() * 4 + self.lanes.len() * 4
+        self.table.len() * 4 + self.lanes.len() * 4 + self.back.offs.len() * 4 + self.back.to.len() * 8
+    }
+
+    /// Can a search from `start` reach `goal` at all, never entering a lane
+    /// of `avoid` nor taking either of `steps`? Looked for backwards from the goal over the steps, up to
+    /// `budget` lanes: `Some(false)` when every lane that leads to the goal
+    /// was seen and the start was not among them; `None` when the budget
+    /// ran out first. (A re-plan round a lane often has the goal behind
+    /// it: the forward search then combs every lane it can reach, up to the
+    /// cap on a big map, before it gives up.)
+    pub(crate) fn reaches_back(&self, start: LaneId, goal: LaneId, avoid: &[LaneId], steps: [Option<(LaneId, LaneId)>; 2], budget: usize) -> Option<bool> {
+        let n = self.back.offs.len() - 1;
+        if goal as usize >= n || start as usize >= n || avoid.contains(&goal) {
+            return None;
+        }
+        SEEN.with(|cell| {
+            let mut guard = cell.borrow_mut();
+            let (search, stamp, todo) = &mut *guard;
+            if stamp.len() != n {
+                stamp.clear();
+                stamp.resize(n, 0);
+                *search = 0;
+            }
+            *search = search.wrapping_add(1);
+            if *search == 0 {
+                stamp.iter_mut().for_each(|x| *x = 0);
+                *search = 1;
+            }
+            let id = *search;
+            todo.clear();
+            todo.push(goal);
+            stamp[goal as usize] = id;
+            let mut seen = 1usize;
+            while let Some(x) = todo.pop() {
+                for e in self.back.edges(x) {
+                    let u = self.back.to[e];
+                    if steps.contains(&Some((u, x))) {
+                        continue;
+                    }
+                    if u == start {
+                        return Some(true);
+                    }
+                    if stamp[u as usize] == id || avoid.contains(&u) {
+                        continue;
+                    }
+                    stamp[u as usize] = id;
+                    seen += 1;
+                    if seen > budget {
+                        return None;
+                    }
+                    todo.push(u);
+                }
+            }
+            Some(false)
+        })
     }
 
     pub(crate) fn goal(&self, t: LaneId) -> GoalRow {
@@ -99,9 +163,10 @@ impl Landmarks {
     }
 
     /// Build over the lanes of `net`: `ahead(u, n)` is the fixed cost of
-    /// the step from lane `u` onto `n` (one of `u.next`), `beside(u)` that
-    /// of a lane change off `u`. Deterministic.
-    pub(crate) fn build(net: &LaneNetwork, ahead: impl Fn(LaneId, LaneId) -> f32, beside: impl Fn(LaneId) -> f32) -> Option<Landmarks> {
+    /// the step from lane `u` onto `n` (one of `u.next`), `beside(u, n)`
+    /// that of a lane change from `u` to `n`; None where a search never
+    /// takes the step. Deterministic.
+    pub(crate) fn build(net: &LaneNetwork, ahead: impl Fn(LaneId, LaneId) -> Option<f32>, beside: impl Fn(LaneId, LaneId) -> Option<f32>) -> Option<Landmarks> {
         let t0 = std::time::Instant::now();
         let n = net.lanes.len();
         if n < MIN_LANES {
@@ -115,16 +180,15 @@ impl Landmarks {
         for (u, lane) in net.lanes.iter().enumerate() {
             let u = u as LaneId;
             for &x in &lane.next {
-                if (x as usize) < n {
+                if let Some(c) = ((x as usize) < n).then(|| ahead(u, x)).flatten() {
                     to.push(x);
-                    w.push(ahead(u, x).max(0.0));
+                    w.push(c.max(0.0));
                 }
             }
-            let c = beside(u).max(0.0);
             for x in [lane.left, lane.right].into_iter().flatten() {
-                if (x as usize) < n {
+                if let Some(c) = ((x as usize) < n).then(|| beside(u, x)).flatten() {
                     to.push(x);
-                    w.push(c);
+                    w.push(c.max(0.0));
                 }
             }
             offs.push(to.len() as u32);
@@ -178,7 +242,7 @@ impl Landmarks {
                 }
             }
         }
-        Some(Landmarks { k, table, lanes: lms, build_ms: t0.elapsed().as_secs_f32() * 1000.0 })
+        Some(Landmarks { k, table, lanes: lms, build_ms: t0.elapsed().as_secs_f32() * 1000.0, back: bwd })
     }
 }
 

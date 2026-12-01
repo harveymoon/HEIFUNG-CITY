@@ -57,6 +57,26 @@ pub fn take_route_samples() -> Vec<(u32, f32)> {
     SAMPLES.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
 }
 
+/// [r24-routing] Searches found to have no route by the look back from
+/// the goal (`Landmarks::reaches_back`), without a search.
+static NO_WAY_BACK: AtomicU64 = AtomicU64::new(0);
+/// [r24-routing] Probes: the searches that hit the cap (start, goal, lanes
+/// avoided, a step avoided, start in a pocket, plain or re-plan weights).
+static CAPPED: std::sync::Mutex<Vec<(LaneId, LaneId, usize, bool, bool, bool)>> = std::sync::Mutex::new(Vec::new());
+
+/// [r24-routing] Searches with no route found by the look back from the
+/// goal so far.
+pub fn no_way_back_stats() -> u64 {
+    NO_WAY_BACK.load(Mem::Relaxed)
+}
+
+/// [r24-routing] The searches that hit the cap while recording, since the
+/// last call: (start, goal, lanes avoided, a step avoided, start in a
+/// pocket, re-plan weights).
+pub fn take_capped_searches() -> Vec<(LaneId, LaneId, usize, bool, bool, bool)> {
+    CAPPED.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
+}
+
 /// [r24-routing] (landmark builds, total milliseconds) so far.
 pub fn landmark_build_stats() -> (u64, f64) {
     (LM_BUILDS.load(Mem::Relaxed), LM_BUILD_US.load(Mem::Relaxed) as f64 / 1000.0)
@@ -260,7 +280,9 @@ impl LaneNetwork {
         let h = ROAD_SPEED / rooms.top.max(ROAD_SPEED);
         // [r24-routing] And the landmark bound, where it is higher; a lane
         // it shows cannot reach the goal is never queued.
-        let lm = if alt { rooms.landmarks(self) } else { None };
+        // Their steps are those of a search from outside a pocket.
+        let lm_arc = if alt && !start_trapped { Some(rooms.landmarks(self)) } else { None };
+        let lm = lm_arc.as_deref().and_then(|l| l.as_ref());
         let goal_row = lm.map(|l| l.goal(goal));
         let bound = |n: LaneId| -> f32 {
             let crow = h * self.lanes[n as usize].end().distance(to);
@@ -269,13 +291,33 @@ impl LaneNetwork {
                 _ => crow,
             }
         };
+        // [r24-routing] A goal behind the lanes a re-plan avoids (or one
+        // the landmarks cannot tell from the start): looked for backwards
+        // from it first, a little way for a plain search, further for a
+        // re-plan round something.
+        // The steps never taken: the one avoided, and the change from the
+        // start onto the goal beside it when the goal is behind.
+        let start_lane = &self.lanes[start as usize];
+        let no_steps = [d.step, (start_lane.is_beside(goal) && s_end < s_start + 1.0).then_some((start, goal))];
+        // [r24-routing] With the landmarks, a goal out of reach is found by
+        // the look back, so a search that goes on is one with a route: it
+        // may comb up to every lane twice (a car round a jam weighs its
+        // queues, which the landmarks do not see).
+        let cap = if lm.is_some() { ROUTE_EXPANSION_CAP.max(2 * self.lanes.len()) } else { ROUTE_EXPANSION_CAP };
+        if let Some(l) = lm {
+            let budget = if d.lanes.is_empty() && d.step.is_none() { REACH_BACK_PLAIN } else { REACH_BACK_DETOUR };
+            if l.reaches_back(start, goal, d.lanes, no_steps, budget) == Some(false) {
+                NO_WAY_BACK.fetch_add(1, Mem::Relaxed);
+                return (None, 0, false);
+            }
+        }
         let start_cost = self.drive_cost(&self.lanes[start as usize], self.lanes[start as usize].length - s_start);
         let start_h = bound(start);
         if start_h == f32::INFINITY {
             return (None, 0, false);
         }
         sc.set(start, start_cost, None);
-        open.push(Open { f: start_cost + start_h, g: start_cost, lane: start, expanded: 0 });
+        open.push(Open { f: start_cost + start_h, g: start_cost, lane: start, expanded: 0, tie: 0.0 });
         let verify = crate::walk::verify_routes();
         let mut expansions = 0usize;
         while let Some(Open { lane, expanded, g: popped_g, .. }) = open.pop() {
@@ -300,8 +342,24 @@ impl LaneNetwork {
                 return (Some((route, popped_g)), expansions, false);
             }
             expansions += 1;
-            if expansions > ROUTE_EXPANSION_CAP {
+            // [r24-routing] A long search: is the goal there at all? (Every
+            // lane that leads to it, looked at backwards.)
+            if expansions == REACH_BACK_AT {
+                if let Some(l) = lm {
+                    if l.reaches_back(start, goal, d.lanes, no_steps, usize::MAX) == Some(false) {
+                        NO_WAY_BACK.fetch_add(1, Mem::Relaxed);
+                        EXPANDED.fetch_add(expansions as u64, Mem::Relaxed);
+                        return (None, expansions, false);
+                    }
+                }
+            }
+            if expansions > cap {
                 CAP_HITS.fetch_add(1, Mem::Relaxed);
+                if RECORD.load(Mem::Relaxed) {
+                    if let Ok(mut v) = CAPPED.lock() {
+                        v.push((start, goal, d.lanes.len(), d.step.is_some(), start_trapped, d.queue_cost != QUEUE_COST));
+                    }
+                }
                 EXPANDED.fetch_add(expansions as u64, Mem::Relaxed);
                 return (None, expansions, true);
             }
@@ -356,7 +414,7 @@ impl LaneNetwork {
                         continue;
                     }
                     sc.set(next, cost, Some(lane));
-                    open.push(Open { f: cost + hn, g: cost, lane: next, expanded: expanded + 1 });
+                    open.push(Open { f: cost + hn, g: cost, lane: next, expanded: expanded + 1, tie: if lm.is_some() { cost } else { 0.0 } });
                 }
             }
         }
@@ -383,7 +441,8 @@ impl LaneNetwork {
             return None;
         }
         let rooms = self.room.get(self);
-        rooms.landmarks(self).map(|l| (l.lanes.clone(), l.bytes(), l.build_ms))
+        let lm = rooms.landmarks(self);
+        lm.as_ref().as_ref().map(|l| (l.lanes.clone(), l.bytes(), l.build_ms))
     }
 
     /// [r23-roads] (GAP-1) What a search pays to go from `here` onto lane
@@ -588,32 +647,49 @@ pub(crate) struct Rooms {
     /// [r23-roads] Each ring's lanes and connectors, and their length.
     ring_lanes: Vec<(Vec<LaneId>, f32)>,
     /// [r24-routing] The landmarks, built by the first search that wants
-    /// them (none on a small network).
-    alt: std::sync::OnceLock<Option<super::landmarks::Landmarks>>,
+    /// them (none on a small network), for the network's `arrows_version`
+    /// (new arrows open and close turns).
+    alt: std::sync::Mutex<Option<(u64, std::sync::Arc<Option<super::landmarks::Landmarks>>)>>,
 }
 
 impl Rooms {
     /// [r24-routing] The landmarks over this network's fixed step costs
-    /// (what a search pays on top is never negative).
-    pub(crate) fn landmarks(&self, net: &LaneNetwork) -> Option<&super::landmarks::Landmarks> {
-        self.alt
-            .get_or_init(|| {
-                let ahead = |u: LaneId, n: LaneId| match self.step.get(n as usize) {
-                    Some(&c) if !c.is_nan() => c,
-                    _ => net.step_cost(u, n),
-                };
-                let beside = |u: LaneId| {
-                    let (ring, room) = self.lanes.get(u as usize).copied().unwrap_or_else(|| net.lane_room(u));
-                    LANE_CHANGE_COST + change_cost(ring, room).1
-                };
-                let lm = super::landmarks::Landmarks::build(net, ahead, beside);
-                if let Some(l) = &lm {
-                    LM_BUILDS.fetch_add(1, Mem::Relaxed);
-                    LM_BUILD_US.fetch_add((l.build_ms * 1000.0) as u64, Mem::Relaxed);
-                }
-                lm
+    /// (what a search pays on top is never negative), over the turns the
+    /// arrows permit and outside the pockets with no way out: the steps a
+    /// search from outside a pocket may take, so a goal they cannot reach
+    /// is known at once. Built again when the arrows change.
+    pub(crate) fn landmarks(&self, net: &LaneNetwork) -> std::sync::Arc<Option<super::landmarks::Landmarks>> {
+        let Ok(mut m) = self.alt.lock() else { return Default::default() };
+        if let Some((v, lm)) = m.as_ref() {
+            if *v == net.arrows_version {
+                return lm.clone();
+            }
+        }
+        let trap = |l: LaneId| net.trap.get(l as usize).copied().unwrap_or(false);
+        let ahead = |u: LaneId, n: LaneId| {
+            if !net.lanes[n as usize].permitted || trap(u) || trap(n) {
+                return None;
+            }
+            Some(match self.step.get(n as usize) {
+                Some(&c) if !c.is_nan() => c,
+                _ => net.step_cost(u, n),
             })
-            .as_ref()
+        };
+        let beside = |u: LaneId, n: LaneId| {
+            if trap(u) || trap(n) {
+                return None;
+            }
+            let (ring, room) = self.lanes.get(u as usize).copied().unwrap_or_else(|| net.lane_room(u));
+            Some(LANE_CHANGE_COST + change_cost(ring, room).1)
+        };
+        let lm = super::landmarks::Landmarks::build(net, ahead, beside);
+        if let Some(l) = &lm {
+            LM_BUILDS.fetch_add(1, Mem::Relaxed);
+            LM_BUILD_US.fetch_add((l.build_ms * 1000.0) as u64, Mem::Relaxed);
+        }
+        let lm = std::sync::Arc::new(lm);
+        *m = Some((net.arrows_version, lm.clone()));
+        lm
     }
 
     /// [r23-roads] What entering ring entry `lane` costs on top of its
@@ -739,6 +815,13 @@ impl SearchScratch {
     }
 }
 
+/// [r24-routing] Lanes looked at backwards from the goal before a search
+/// (`Landmarks::reaches_back`): a plain search, and one that avoids lanes;
+/// and after this many lanes expanded, every lane that leads to the goal.
+const REACH_BACK_PLAIN: usize = 256;
+const REACH_BACK_DETOUR: usize = 4096;
+const REACH_BACK_AT: usize = 2000;
+
 /// [r24-routing] What a lane change off a lane costs for its shape: (how
 /// late the change is, 0 to 1, for the cut-in cost; the cost of a change
 /// short of the junction's solid line). `ring` and `room` are
@@ -768,6 +851,10 @@ pub(super) struct Open {
     pub(super) g: f32,
     pub(super) lane: LaneId,
     pub(super) expanded: u32,
+    /// [r24-routing] Between equal `f`, the entry with the larger `tie`
+    /// first: `g` for a landmark search (the one further along: on a
+    /// regular grid many ways cost exactly the same), 0 for the plain one.
+    pub(super) tie: f32,
 }
 
 impl Eq for Open {}
@@ -780,7 +867,7 @@ impl PartialOrd for Open {
 
 impl Ord for Open {
     fn cmp(&self, other: &Self) -> Ordering {
-        other.f.total_cmp(&self.f).then_with(|| other.lane.cmp(&self.lane))
+        other.f.total_cmp(&self.f).then_with(|| self.tie.total_cmp(&other.tie)).then_with(|| other.lane.cmp(&self.lane))
     }
 }
 

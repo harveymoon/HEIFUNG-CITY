@@ -448,3 +448,73 @@ fn landmarks_are_rebuilt_when_roads_change() {
     assert!((after - plain).abs() <= 1e-4 * plain, "{after} against {plain}");
     assert!(after < before * 0.9, "the diagonal is taken: {after} against {before} before");
 }
+
+/// [r24-routing] New arrows close turns: the landmarks follow (built again
+/// for the new arrows), routes still cost what the plain search finds, and
+/// a goal the arrows cut off is known without a search.
+#[test]
+fn landmarks_follow_the_arrows() {
+    let roads = street_grid(12, 150.0);
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    let from = sample_lanes(&t, 150, 3);
+    let to = sample_lanes(&t, 150, 4);
+    let _ = t.net.landmark_summary();
+    let built = landmark_build_stats().0;
+    // Every second approach: straight on only (where it can go straight).
+    for ai in (0..t.net.approaches.len()).step_by(2) {
+        let ap = &t.net.approaches[ai];
+        if ap.exits & STRAIGHT != 0 {
+            let n = ap.lanes.len();
+            t.net.set_arrows(ai, vec![STRAIGHT; n]);
+        }
+    }
+    let _ = t.net.landmark_summary();
+    assert!(landmark_build_stats().0 > built, "built again for the new arrows");
+    let mut found = 0;
+    for (&a, &b) in from.iter().zip(&to) {
+        let (sa, sb) = (t.net.lanes[a as usize].length * 0.5, t.net.lanes[b as usize].length * 0.5);
+        let (p, _) = t.net.route_search_by(a, sa, b, sb, &Detour::PLAIN, false);
+        let (q, _) = t.net.route_search_by(a, sa, b, sb, &Detour::PLAIN, true);
+        match (&p, &q) {
+            (Some((_, pc)), Some((_, qc))) => {
+                assert!((pc - qc).abs() <= 1e-4 * pc.max(1.0), "{a} -> {b}: landmarks cost {qc}, plain {pc}");
+                found += 1;
+            }
+            (None, None) => {}
+            _ => panic!("{a} -> {b}: plain {:?} landmarks {:?}", p.as_ref().map(|r| r.1), q.as_ref().map(|r| r.1)),
+        }
+    }
+    assert!(found > 50, "{found} routes found");
+}
+
+/// [r24-routing] A re-plan round the only way into a dead end its goal is
+/// down: no route, known by looking back from the goal before any search
+/// (the plain search combed every lane it could reach first).
+#[test]
+fn a_goal_behind_an_avoided_lane_is_known_without_a_search() {
+    let mut roads = street_grid(8, 150.0);
+    // A dead-end street off the east edge, with a bend half way.
+    roads.add_polyline(&[Vec2::new(600.0, 75.0), Vec2::new(800.0, 75.0), Vec2::new(950.0, 120.0)], 1, 1);
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    let near = |p: Vec2| {
+        let seg = roads.nearest_street(p).unwrap().0;
+        (seg, t.net.nearest_lane_on(seg, p).unwrap())
+    };
+    // The way in (eastbound, on the first piece) and the goal on the far piece.
+    let (first, _) = near(Vec2::new(700.0, 75.0));
+    let way_in = lane_of(&t, first, Vec2::X, 0);
+    let (_, (goal, s_end, _)) = near(Vec2::new(900.0, 102.0));
+    assert_ne!(way_in, goal);
+    let start = sample_lanes(&t, 1, 11)[0];
+    let d = Detour { lanes: &[way_in], ..Detour::PLAIN };
+    let (found, _) = t.net.route_search_by(start, 1.0, goal, s_end, &Detour::PLAIN, true);
+    assert!(found.is_some(), "a way in when nothing is avoided");
+    let (p, _) = t.net.route_search_by(start, 1.0, goal, s_end, &d, false);
+    let plain = last_expanded();
+    let (q, q_cap) = t.net.route_search_by(start, 1.0, goal, s_end, &d, true);
+    assert!(p.is_none() && q.is_none() && !q_cap);
+    assert!(plain > 300, "the plain search expanded {plain}");
+    assert_eq!(last_expanded(), 0, "no search");
+}
