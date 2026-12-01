@@ -521,8 +521,8 @@ pub fn soften_straight_quays(spec: GridSpec, water: &mut [bool], cover: &[u8], m
     rep.softened_m = straight.len() as f64 * spec.spacing_m;
     rep.softened_m2 = cells as f64 * spec.spacing_m * spec.spacing_m;
     let mut out = Vec::with_capacity(cells);
-    for k in 0..water.len() {
-        if rep.removed[k] && !was[k] {
+    for (k, &before) in was.iter().enumerate() {
+        if rep.removed[k] && !before {
             rep.filled[k] = false;
             out.push(k);
         }
