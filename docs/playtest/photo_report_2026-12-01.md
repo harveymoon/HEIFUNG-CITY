@@ -12,23 +12,23 @@ Pictures: `Q:/BUILD_CACHE/Heifung_District/shots/r25-photo/<name>.png` (outtakes
 
 | # | How bad | Where | What | Picture | New or known |
 |---|---|---|---|---|---|
-| 1 | bug | Island city, Cinder Towers island (-1616,-153) | The orbit camera can sit inside the island's hill: the picture shows the ground's grey underside and slabs of slope floating in the air. Taken with the remote camera (distance 200, pitch 0.5); check whether the mouse camera can get there too and keep the eye above the ground. | a11 | new |
-| 2 | bug | Walk mode, island city and site B | Walk mode sets the eye down against whatever is there: a blank wall at (-176,640) (w01), inside a pier column at (4,940) (extra/w05.png), a shop awning on site B. The eye should step out to open pavement. Walk mode also stays on through New Game, and a remote camera call with look_at and distance in walk mode does not leave it (the first site B 'orbit' pictures came out at street level). | w01 | new |
-| 3 | looks wrong | Real places, both sites | Far towns float. Their silhouettes (by day) and their lights (at night) sit above a band of fog with nothing under them, so they read as towns in the sky. | sa01, sa12, sb04, sb11 | new (r24-edge notes a far skyline at the east edge, not this) |
-| 4 | looks wrong | Site 33.792N, outside the bought square | Land past the starting square is a smooth, bright, even green: no trees, no land-cover colours, no cliffs at the coast. Trees stop dead at the edge of the land owned. | sa06, sa08 | partly known (r25-site review: forest not rebuilt when tiles are bought) |
+| 1 | bug | Island city, the Stacks island at the Cinder Towers site (-1616,-153) | The orbit camera can sit inside the island's hill: the picture shows the ground's grey underside and slabs of slope floating in the air. Taken with the remote camera (distance 200, pitch 0.5); check whether the mouse camera can get there too and keep the eye above the ground. | a11 | new |
+| 2 | bug | Walk mode, island city and site B | Walk mode sets the eye down against whatever is there: a blank wall at (-176,640) (w01), pressed against a concrete column by the south pier at (4,940) (extra/w05.png), a shop awning on site B (no picture kept). The eye should step out to open pavement. Walk mode also stays on through New Game, and a remote camera call with look_at and distance in walk mode does not leave it (the first site B 'orbit' pictures came out at street level). | w01 | new |
+| 3 | looks wrong | Real places, both sites | Far towns float. Their silhouettes (by day) and their lights (at night) sit above a band of fog with nothing under them, so they read as towns in the sky. | sa01, sa12, sb04, sb11 | new (that far skylines show on a real site is known: r25-site) |
+| 4 | looks wrong | Site 33.792N, outside the bought square | Land past the starting square is a smooth, bright, even green: no trees, no land-cover colours, no cliffs at the coast. Trees stop dead at the edge of the land owned. | sa06, sa08 | partly known (r25-site: forest not rebuilt on bought tiles; coarse far land) |
 | 5 | looks wrong | Site 9.364N, all round the start | Forests and land-cover patches end in long straight lines, like the edges of a grid, and pale bands cross the land in straight stripes. | sb01, sb02, sb03 | new |
 | 6 | looks wrong | Site 9.364N | A tropical monsoon place with 36% trees and 12% mangroves reads as dry savanna: sandy blotches, scattered trees, a bare beach. No mangroves at the coast. | sb02, sb05, sb06, sbw3 | new |
-| 7 | looks wrong | Site 9.364N (rain) and big city (ash) | Rain and ash from a high camera: rain draws as white streaks hundreds of metres tall that look like poles; ash flakes draw as large white squares over the whole map. (The r17 fix capped them near the eye only.) | sb09, sb01, big_scout | new |
+| 7 | looks wrong | Site 9.364N (rain) and big city (ash) | Rain and ash from a high camera: rain draws as white streaks hundreds of metres tall that look like poles; ash flakes draw as large white squares over the whole map. (The round 17 fix only fades drops and flakes within a few metres of the eye.) | sb09, sb01, big_scout | new |
 | 8 | looks wrong | Island city, league glass tower at (-176,576) | At night the glass tower has no lit rooms at all while every neighbour shows warm room light. Office windows elsewhere now look right (see n02, n08). | n03 | new |
-| 9 | looks wrong | Island city, plaza east of the ferry terminal (~(60,860)) | The big square is a field of tall red, orange and yellow poles on blocks among grey stubs. It reads as a site with foundations and posts, not as a public square: no shade, no seats. | a14, b07 | new |
+| 9 | looks wrong | Island city, plaza east of the ferry terminal (~(60,860)) | The big square is a field of tall red, orange and yellow poles on blocks among rows of small grey blocks (they may be bollards or seats, but read as stubs). Food trucks and people are on it, yet it reads as a site with foundations and posts, not as a public square: no shade, nothing that clearly says seat. | a14, b07 | new |
 | 10 | looks wrong | Site 33.792N, highway east of the start | The highway's retaining wall is a white saw-tooth along the hill. | sa10 | new |
 | 11 | looks wrong | Site 33.792N, railway north of the start (-800,-1100) | The railway climbs the hill in tight hairpins through the forest. No train can take those bends. | sa11 | known (r25-site review: steep routed railways) |
 | 12 | looks wrong | Site 9.364N, ponds south of the start | Shallow ponds have stair-step outlines with bright cyan rims. | sb03 | known (r25-site: outlines traced at 10 m) |
-| 13 | looks wrong | Site 33.792N, demo district | The demo district grew slowly: at day 3 07:21 no one lived there, 231 building sites, 32 of them waiting for materials (site 9.364N had 56 people at day 3). The 370 m climb across the start may make every delivery long. | sa05 | new |
+| 13 | looks wrong | Site 33.792N, demo district | The demo district grew slowly: at day 3 07:21 no one lived there, 231 building sites, 32 of them waiting for materials (site 9.364N had 56 people at day 3). The 370 m climb across the start may make every delivery long. | sa05 | new (known, maybe part of it: no branch line on a site, r25-site) |
 | 14 | looks wrong | Island city, (-150,650) | A tower crane's jib runs across the next glass tower. | c06 | known (r25-art review: jib can swing over neighbours) |
-| 15 | idea | Site 33.792N, east | 65% of this place is real built-up land, which becomes empty grass: looking east the plain is empty to the horizon. Fields, scrub or far-town silhouettes would make it read as a place. | sa09 | new |
+| 15 | idea | Site 33.792N, east | 65% of this place is real built-up land, which becomes empty grass: looking east the plain is empty to the horizon. Fields, scrub or far-town silhouettes would make it read as a place. | sa09 | empty built-up land is by design (r25-site); the idea is new |
 | 16 | idea | Big city at night from 1.5 km | Under the volcanic haze the city at night is a dark smudge; close up it is lovely (big07). Let the lights carry further through the haze. | big06 | new |
-| 17 | brand check | Site 33.792N demo district, (280,100) | 'Fulcrum Capital' on a facade: real investment firms use this name. 'Kalexa Tower' sounds close to Alexa. Both low risk; worth a look. | sa18 | new |
+| 17 | brand check | Site 33.792N demo district, (280,100); big city | 'Fulcrum Capital' on a facade: real investment firms use this name. 'Kalexa Tower' sounds close to Alexa. Both low risk; worth a look. Also: the big city's district 'Capsule Corp' (big04) has the name of the company in the Dragon Ball comics; it is a district name in the big82 save, not in the game's name lists. | sa18, big04 | new |
 
 ## What round 25 fixed, seen working
 
@@ -45,7 +45,7 @@ Pictures: `Q:/BUILD_CACHE/Heifung_District/shots/r25-photo/<name>.png` (outtakes
 
 Pictures: a01.png
 
-The whole island from the south-west and the north-east. Downtown's needle towers in the middle, the ring roads east, the airfield on the flat north end, small islands round it. Morning haze, calm sea.
+The whole island from the south-west. Downtown's needle towers in the middle, the ring roads east, the airfield on the flat north end, small islands round it. Morning haze, calm sea.
 
 *Scale and look:* Right at real scale: the island is about 3.5 km long; the towers rise 300-400 m and read as such against the hills.
 
@@ -165,7 +165,7 @@ A billboard on the roof of an old brick block on the Stacks island: it sits on t
 
 Pictures: b09.png, a13.png
 
-A small tower crane on a mid-rise site next to the container homes at (327,7), and a big crane on the top of a tower going up downtown. Several sizes now.
+A small tower crane on a mid-rise site next to the container homes at (327,7), and downtown a tower going up with its crane above the frame (the red at the top edge) and small cranes on sites to the right. Several sizes now.
 
 *Scale and look:* Right.
 
@@ -221,7 +221,7 @@ On the footbridge downtown with cyclists coming the other way, and the Stacks is
 
 Pictures: w01.png
 
-A walk start that faced a blank wall at (-176,640); another put the eye inside a pier column (finding).
+A walk start that faced a blank wall at (-176,640); another set it down against a concrete column by the south pier (finding).
 
 *Scale and look:* Bug.
 
@@ -283,7 +283,7 @@ Pictures: big05.png
 
 Pictures: big04.png, big02.png
 
-Capsule Corp (Capsule story, (-644,656)): white and pastel capsule towers on rings of green, very much its own place. Static Gardens (The Walled Quarter, (390,405)): crammed walk-up towers by the highway.
+Capsule Corp (Capsule story, (-644,656); the name is the Dragon Ball company, see brand check): white and pastel capsule towers on rings of green, very much its own place. Static Gardens (The Walled Quarter, (390,405)): crammed walk-up towers by the highway.
 
 *Scale and look:* Both stories read at a glance.
 
@@ -340,7 +340,7 @@ From 1.5 km at 21:30 the whole city is a dark smudge under the haze; a few light
 
 **River and the highway leaving** (sb08.png). The highway leaving south beside a stream with sandy banks, a lake behind. *Right.*
 
-**Far land and horizon** (sb09.png, sb14.png). From 3 km: the river winds through forest to the district, the far ridges as a silhouette. sb14: a forest edge east of the district, palms and broad trees. *Right, though the savanna look is too dry.*
+**Far land and horizon** (sb09.png, sb14.png). From 3 km: the highway and a stream wind past forest to the district, a lake behind it, in heavy rain. sb14: a forest edge east of the district, palms and broad trees. *Right, though the savanna look is too dry.*
 
 **Night** (sb11.png, sb12.png). 21:30 in the rain: the district lamps, the far town's lights floating above the fog band (finding). *Right close up.*
 
