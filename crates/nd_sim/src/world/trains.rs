@@ -198,7 +198,7 @@ impl World {
         // own stub has ends too, and they do not count. The roads are
         // reached when the facility's street shares a component with a
         // zoned lot's street: there is a city at the other end of it.
-        let trunk_ends: Vec<NodeId> = self.roads.rail_leaf_nodes().into_iter().filter(|&n| (self.roads.node(n).pos.y - TRUNK_Y).abs() < 1.0).collect();
+        let trunk_ends: Vec<NodeId> = self.roads.rail_leaf_nodes().into_iter().filter(|&n| self.on_trunk(self.roads.node(n).pos)).collect();
         // [dock-access] Or reaches off the map (the highway, a road out).
         let (city_walk, city) = self.network_components();
         // [QA11] (r19-fix5) And the network the builders and lorries use
@@ -575,7 +575,7 @@ impl World {
             // counts as part of the branch, and the switch hold is a shunt's
             // length short of the switch, so a train waiting there is clear
             // of a shunt out of the branch.
-            let on_trunk = (p.y - TRUNK_Y).abs() < 1.0 && !shunt_pts.contains(&i);
+            let on_trunk = self.on_trunk(*p) && !shunt_pts.contains(&i);
             if !on_trunk && !off {
                 off = true;
                 branch = Some(match branch {
@@ -598,7 +598,7 @@ impl World {
         let mut boxes = if kind == TrainKind::Freight { rail::box_cargo(&cargo, cars, crate::hash::mix(self.clock.tick, self.rail.stats.freight_trains_today as u64) as u32) } else { Vec::new() };
         // [K34] Each box its own record.
         self.boxes_board_train(&mut boxes);
-        let branch_nodes: Vec<NodeId> = nodes.iter().copied().filter(|n| (self.roads.node(*n).pos.y - TRUNK_Y).abs() >= 1.0).collect();
+        let branch_nodes: Vec<NodeId> = nodes.iter().copied().filter(|n| !self.on_trunk(self.roads.node(*n).pos)).collect();
         let folds = rail::fold_points(&poly);
         // [r23-trains] Where it waits for each shunt's track: its head clear
         // of that track, after the reversal before it.

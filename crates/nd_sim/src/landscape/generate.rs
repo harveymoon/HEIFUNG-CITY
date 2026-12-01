@@ -327,7 +327,7 @@ impl Landscape {
         let mut outline = coast.clone();
         outline.push(Vec2::new(LAND_HALF + 300.0, -LAND_HALF * 3.0));
         outline.push(Vec2::new(-LAND_HALF - 300.0, -LAND_HALF * 3.0));
-        Sea { outline, islands: Vec::new(), coast, outward: SeaExit::South }
+        Sea { outline, islands: Vec::new(), coast, more_coasts: Vec::new(), outward: SeaExit::South }
     }
 
     pub(super) fn island_sea(rng: &mut impl Rng, water: f32) -> Sea {
@@ -335,7 +335,7 @@ impl Landscape {
         let outline = vec![Vec2::new(-big, -big), Vec2::new(big, -big), Vec2::new(big, big), Vec2::new(-big, big)];
         let r0 = 1080.0 - water * 380.0;
         let main = blob(rng, Vec2::ZERO, r0, 0.12, 72);
-        Sea { outline, islands: vec![main], coast: Vec::new(), outward: SeaExit::Radial }
+        Sea { outline, islands: vec![main], coast: Vec::new(), more_coasts: Vec::new(), outward: SeaExit::Radial }
     }
 
     /// Small islands out in the sea; called after generation so they never
@@ -356,7 +356,7 @@ impl Landscape {
             let r = rng.random_range(60.0..200.0);
             let c = match sea.outward {
                 SeaExit::Radial => Vec2::from_angle(rng.random_range(0.0..6.28)) * rng.random_range(r0 + 140.0 + r..LAND_HALF - r).max(r0 + 140.0 + r),
-                SeaExit::South => Vec2::new(rng.random_range(-1500.0..1500.0), rng.random_range(-1700.0..-900.0)),
+                SeaExit::South | SeaExit::Toward(_) => Vec2::new(rng.random_range(-1500.0..1500.0), rng.random_range(-1700.0..-900.0)),
             };
             let shore_gap = if sea.coast.len() >= 2 { polyline_distance(&sea.coast, c) } else { f32::INFINITY };
             if !sea.contains(c) || shore_gap < r * 1.25 + 80.0 || made.iter().any(|(o, orr)| o.distance(c) < r + orr + 80.0) {

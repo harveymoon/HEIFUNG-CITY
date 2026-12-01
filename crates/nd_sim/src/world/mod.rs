@@ -164,6 +164,8 @@ pub mod interchange;
 pub mod path_over;
 /// [r19-hills] Roads up mountains: a grade-limited route search and the tunnel offer.
 pub mod hill_route;
+/// [r25-site] The highway and railway routed over a real site.
+mod site_ways;
 pub use hill_route::HillRoute;
 #[cfg(test)]
 mod hill_route_tests;
@@ -1173,7 +1175,20 @@ pub struct World {
 }
 
 impl World {
-    pub fn new(mut config: WorldConfig) -> Self {
+    pub fn new(config: WorldConfig) -> Self {
+        Self::new_with(config, None)
+    }
+
+    /// [r25-site] A new city on a real site: `land` from
+    /// [`Landscape::from_site`]. The highway and the railway are routed
+    /// over its ground (`lay_site_ways`); what could not be connected is in
+    /// the site's notes.
+    pub fn new_on_site(mut config: WorldConfig, land: Landscape) -> Self {
+        config.landscape = land.params.clone();
+        Self::new_with(config, Some(land))
+    }
+
+    fn new_with(mut config: WorldConfig, site: Option<Landscape>) -> Self {
         config.derive_speeds();
         let land_value = LandValue::new(config.half_extent + 200.0, 32.0);
         let mut economy = Economy::default();
@@ -1315,7 +1330,8 @@ impl World {
             boats: Default::default(),
             builder_sites: BTreeMap::new(),
         };
-        w.landscape.set(Landscape::new(&w.config.landscape));
+        let on_site = site.is_some();
+        w.landscape.set(site.unwrap_or_else(|| Landscape::new(&w.config.landscape)));
         // [sweep-sim] Grids over the whole buildable land (far islands too).
         w.land_value.set(LandValue::new(w.grid_half(32.0), 32.0));
         w.estate.pressure = crate::estate::Pressure::new(w.grid_half(crate::estate::PRESSURE_CELL));
@@ -1326,9 +1342,14 @@ impl World {
         // centre, from elsewhere to elsewhere (edge to edge, run on out of
         // sight when built). Branches, stations and yards hang off it.
         let edge = crate::landscape::MAP_EDGE;
-        w.add_rail(&[Vec2::new(-edge, TRUNK_Y), Vec2::new(edge, TRUNK_Y)]);
-        if w.config.landscape.highway {
-            w.lay_highway();
+        if on_site {
+            // [r25-site] Both routed over the real ground.
+            w.lay_site_ways();
+        } else {
+            w.add_rail(&[Vec2::new(-edge, TRUNK_Y), Vec2::new(edge, TRUNK_Y)]);
+            if w.config.landscape.highway {
+                w.lay_highway();
+            }
         }
         // The starting bridges come with the map.
         w.economy.treasury = 60_000.0;

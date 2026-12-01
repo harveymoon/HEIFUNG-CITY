@@ -30,12 +30,26 @@ pub fn demo_district(world: &mut World) {
     for (x, y, lu) in plan {
         world.add_gesture(Gesture::Zone { polygon: cell(x, y), land_use: lu });
     }
+    // [r25-site] On a real site the railway and the highway are where the
+    // ground let them go: no branch line and stations here (the trunk is
+    // not at `TRUNK_Y`), and the way in runs from the side of the grid
+    // nearest the highway.
+    let on_site = world.landscape.site_ground().is_some();
     // A branch off the trunk line (a turnout, eased into curves when built), running behind the southern row.
+    if !on_site {
     world.add_gesture(Gesture::Road { points: vec![Vec2::new(-420.0, crate::rail::TRUNK_Y), Vec2::new(-330.0, -410.0), Vec2::new(-280.0, -348.0), Vec2::new(-110.0, -348.0), Vec2::new(-70.0, -324.0), Vec2::new(150.0, -324.0)], lanes_fwd: 0, lanes_bwd: 0, curved: false, kind: crate::roads::RoadKind::Rail, elevation: Vec::new(), car_only: None });
+    }
     world.implement();
     // The way in: a street north from the grid onto the highway (or,
     // with no highway, a road off the east edge of the map).
-    if !world.link_to_highway(Vec2::new(0.0, 280.0)) {
+    if on_site {
+        let line = world.landscape.site_ground().map(|s| s.highway.clone()).unwrap_or_default();
+        let mut gates = [Vec2::new(0.0, 280.0), Vec2::new(0.0, -280.0), Vec2::new(280.0, 0.0), Vec2::new(-280.0, 0.0), Vec2::new(140.0, 280.0), Vec2::new(-140.0, 280.0), Vec2::new(140.0, -280.0), Vec2::new(-140.0, -280.0), Vec2::new(280.0, 140.0), Vec2::new(280.0, -140.0), Vec2::new(-280.0, 140.0), Vec2::new(-280.0, -140.0)];
+        if line.len() >= 2 {
+            gates.sort_by(|a, b| crate::geom::distance_to_polyline(*a, &line).total_cmp(&crate::geom::distance_to_polyline(*b, &line)));
+            let _ = gates.iter().any(|g| world.link_to_highway(*g));
+        }
+    } else if !world.link_to_highway(Vec2::new(0.0, 280.0)) {
         world.add_road(&[Vec2::new(280.0, 0.0), Vec2::new(crate::landscape::MAP_EDGE, 0.0)], 1, 1);
     }
     // The demo has the money for its showpieces.
@@ -45,7 +59,7 @@ pub fn demo_district(world: &mut World) {
     }
     // A freight yard and a station set down beside the branch; their
     // street sides land on the southern avenue, so both open at once.
-    if world.facilities.is_empty() {
+    if world.facilities.is_empty() && !on_site {
         use crate::RailFacility;
         let _ = world.place_rail_facility(RailFacility::FreightYard, Vec2::new(-200.0, -330.0));
         let _ = world.place_rail_facility(RailFacility::Station, Vec2::new(80.0, -310.0));

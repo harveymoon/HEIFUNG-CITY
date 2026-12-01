@@ -31,6 +31,7 @@ mod noise;
 mod params;
 mod raster;
 mod routing;
+pub mod site;
 pub mod tiles;
 
 pub use built_ground::*;
@@ -40,6 +41,7 @@ pub use params::*;
 use raster::*;
 pub use raster::{LandReach, LotGround};
 pub use routing::*;
+pub use site::{SiteField, SiteGround, SiteStart, SITE_KEEP_LEVEL, SITE_LAND_MIN};
 pub use tiles::*;
 
 /// Height of every water surface.
@@ -248,6 +250,13 @@ pub struct Landscape {
     /// ground on them is generated from the seed and the features above.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tiles: Vec<(i32, i32)>,
+    /// [r25-site] The real site the ground is read from (`site`); None on
+    /// a generated map. The site file travels with the save.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) site: Option<SiteGround>,
+    /// [r25-site] The site's water round the land owned, as outlines.
+    #[serde(skip)]
+    site_polys: OnceLock<Vec<(Vec<Vec2>, Vec<Vec<Vec2>>)>>,
     #[serde(skip)]
     raster: OnceLock<Raster>,
     /// [r4-tiles] The coast and rivers carried on past the map ([`far`]).
@@ -270,13 +279,13 @@ pub struct Landscape {
 impl Default for Landscape {
     /// The flat map an old save had: no water, hills only outside the basin.
     fn default() -> Self {
-        Self { params: LandscapeParams::flat(), rivers: Vec::new(), lakes: Vec::new(), sea: None, hot_spots: Vec::new(), tiles: Vec::new(), raster: OnceLock::new(), far: OnceLock::new(), grown_sea: OnceLock::new(), water_cache: WaterCache::default(), owned_half: OnceLock::new() }
+        Self { params: LandscapeParams::flat(), rivers: Vec::new(), lakes: Vec::new(), sea: None, hot_spots: Vec::new(), tiles: Vec::new(), site: None, site_polys: OnceLock::new(), raster: OnceLock::new(), far: OnceLock::new(), grown_sea: OnceLock::new(), water_cache: WaterCache::default(), owned_half: OnceLock::new() }
     }
 }
 
 impl std::fmt::Debug for Landscape {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Landscape({:?}, {} rivers, {} lakes, sea: {}, {} hot spots)", self.params.preset, self.rivers.len(), self.lakes.len(), self.sea.is_some(), self.hot_spots.len())
+        write!(f, "Landscape({:?}, {} rivers, {} lakes, sea: {}, {} hot spots, site: {:?})", self.params.preset, self.rivers.len(), self.lakes.len(), self.sea.is_some(), self.hot_spots.len(), self.site)
     }
 }
 

@@ -398,15 +398,17 @@ pub const SURF_MIN_TEMP_C: f32 = 10.0;
 /// [r14-photofix] Whether open sea lies within `reach` metres of `p` (eight
 /// ways round, every 20 m): a lake or a river is no place to surf.
 fn sea_near(world: &World, p: glam::Vec2, reach: f32) -> bool {
-    let Some(sea) = world.landscape.sea_now() else { return false };
-    if sea.contains(p) {
+    if world.landscape.sea_now().is_none() {
+        return false;
+    }
+    if world.landscape.in_sea(p) {
         return true;
     }
     let mut d = 20.0;
     while d <= reach {
         for k in 0..8 {
             let a = k as f32 * std::f32::consts::FRAC_PI_4;
-            if sea.contains(p + glam::Vec2::new(a.cos(), a.sin()) * d) {
+            if world.landscape.in_sea(p + glam::Vec2::new(a.cos(), a.sin()) * d) {
                 return true;
             }
         }

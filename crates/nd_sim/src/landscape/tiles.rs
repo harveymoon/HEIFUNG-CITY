@@ -280,7 +280,7 @@ impl Landscape {
         if self.is_flat() {
             return Vec::new();
         }
-        outer_tiles().into_iter().filter(|&t| !self.owns_tile(t) && tile_neighbours(t).iter().any(|&n| tile_ring(n) <= MAX_RING && self.owns_tile(n))).collect()
+        outer_tiles().into_iter().filter(|&t| !self.owns_tile(t) && self.site_holds_tile(t) && tile_neighbours(t).iter().any(|&n| tile_ring(n) <= MAX_RING && self.owns_tile(n))).collect()
     }
 
     /// This landscape with `t` bought: the same features and seed, fresh
@@ -291,7 +291,7 @@ impl Landscape {
         let mut all: Vec<Tile> = self.tiles.iter().chain(tiles.iter()).copied().filter(|&t| tile_ring(t) > START_RING && tile_ring(t) <= RING_LIMIT).collect();
         all.sort_unstable();
         all.dedup();
-        Landscape { params: self.params.clone(), rivers: self.rivers.clone(), lakes: self.lakes.clone(), sea: self.sea.clone(), hot_spots: self.hot_spots.clone(), tiles: all, ..Landscape::default() }
+        Landscape { params: self.params.clone(), rivers: self.rivers.clone(), lakes: self.lakes.clone(), sea: self.sea.clone(), hot_spots: self.hot_spots.clone(), tiles: all, site: self.site.clone(), ..Landscape::default() }
     }
 
     /// The far land's carried-on coast and rivers, worked out once.
@@ -306,7 +306,7 @@ impl Landscape {
     }
 
     fn grow_sea(&self) -> Option<Sea> {
-        if !self.is_grown() {
+        if !self.is_grown() || self.site.is_some() {
             return None;
         }
         let sea = self.sea.as_ref()?;
@@ -325,7 +325,7 @@ impl Landscape {
         let mut outline = coast.clone();
         outline.push(Vec2::new(x1, bottom));
         outline.push(Vec2::new(x0, bottom));
-        Some(Sea { outline, islands: sea.islands.clone(), coast, outward: sea.outward })
+        Some(Sea { outline, islands: sea.islands.clone(), coast, more_coasts: Vec::new(), outward: sea.outward })
     }
 
     /// [r4-tiles] The natural ground past the starting map once land is
@@ -333,6 +333,9 @@ impl Landscape {
     /// blended into the far land over [`far::SEAM_BLEND`], exactly the
     /// ground the far landscape drew (its `extra` on the map's height).
     pub fn grown_height(&self, p: Vec2) -> f32 {
+        if let Some(f) = self.site_field() {
+            return f.height(p);
+        }
         let own = self.carve(self.base_height(p), self.far_water_distance(p));
         let w = far::FarLand::blend(p);
         if w <= 0.0 {

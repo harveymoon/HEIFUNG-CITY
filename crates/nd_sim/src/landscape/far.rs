@@ -114,6 +114,10 @@ impl FarCore {
     pub(super) fn new(land: &Landscape) -> Self {
         let params = &land.params;
         let flat = land.is_flat();
+        // [r25-site] A real site carries its own far land: nothing made up.
+        if land.site_ground().is_some() {
+            return Self { flat: false, seed: 0, coast: None, rivers: Vec::new(), far_isles: false, ranges: 0.0 };
+        }
         let seed = params.seed ^ 0x40_12_20_E5;
         let coast = land.sea.as_ref().filter(|s| s.outward == SeaExit::South && s.coast.len() >= 2).map(|s| extend_coast(&s.coast, seed));
         let rivers = land.rivers.iter().map(|r| (extend_river(&r.points), r.width * 0.5)).collect();
@@ -153,6 +157,9 @@ impl<'a> FarLand<'a> {
     /// The mountain ranges standing along the horizon: none near the map,
     /// ridges of `ranges` metres far out, in a few broad massifs.
     pub fn mountains(&self, p: Vec2) -> f32 {
+        if self.ranges <= 0.0 {
+            return 0.0;
+        }
         let t = smoothstep(RANGES_FROM, RANGES_FULL, p.length());
         if t <= 0.0 {
             return 0.0;
@@ -180,6 +187,9 @@ impl<'a> FarLand<'a> {
     pub fn water_distance(&self, p: Vec2) -> f32 {
         if self.flat {
             return FAR_D;
+        }
+        if let Some(f) = self.land.site_field() {
+            return f.water_distance(p).clamp(-FAR_D, FAR_D);
         }
         let mut d = FAR_D;
         for (pts, hw) in &self.rivers {
@@ -223,6 +233,9 @@ impl<'a> FarLand<'a> {
 
     /// Is `p` in the sea (not a river or stream)?
     pub fn is_sea(&self, p: Vec2) -> bool {
+        if let Some(f) = self.land.site_field() {
+            return f.is_sea(p);
+        }
         let Some(sea) = &self.land.sea else { return false };
         let on_isle = sea.islands.iter().any(|ring| point_in_polygon(p, ring));
         let open = match &self.coast {
@@ -243,6 +256,9 @@ impl<'a> FarLand<'a> {
     pub fn natural(&self, p: Vec2) -> f32 {
         if self.flat {
             return self.mountains(p);
+        }
+        if let Some(f) = self.land.site_field() {
+            return f.height(p);
         }
         self.land.carve(self.land.base_height(p) + self.mountains(p), self.water_distance(p))
     }
