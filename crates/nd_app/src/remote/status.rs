@@ -109,6 +109,10 @@ pub(super) fn status(ctx: &Ctx) -> Value {
     }
     // [photo] Whether the UI is hidden (`photo_mode`).
     v["photo_mode"] = json!(ctx.flags.photo_mode);
+    // [r23-saves] Unsaved work (asked before quitting; the timed autosave)
+    // and the home folder the game reads and writes (saves, flags, ...).
+    v["unsaved_work"] = json!(ctx.sim.unsaved_work());
+    v["home"] = json!(std::env::current_dir().map(|d| d.to_string_lossy().replace('\\', "/")).unwrap_or_default());
     // [camera] What the camera is locked on, if anything.
     v["following"] = json!(ctx.follow.target.map(|s| selection(w, s)));
     // [chase-cam] How it follows, and what the chase camera cuts away.

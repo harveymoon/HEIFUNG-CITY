@@ -264,6 +264,8 @@ pub fn set_view_search(ctx: &egui::Context, q: &str) {
 fn settings(ui: &mut egui::Ui, p: &mut UiCtx) {
     graphics_setting(ui, p);
     super::theme::scale_setting(ui);
+    // [r23-saves] The timed autosave, what is kept, where saves live.
+    saves::settings_ui(ui);
     // [sound] The mixer.
     crate::audio::settings_ui(ui);
     // [laptop-nav] Scroll, touchpad, the on-screen pad, speeds and inverts.

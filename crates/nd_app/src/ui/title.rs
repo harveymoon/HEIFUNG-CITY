@@ -39,6 +39,21 @@ fn pick_id() -> egui::Id {
     egui::Id::new("title_pick")
 }
 
+/// [r23-saves] A delete or rename waiting for its confirmation (or name).
+#[derive(Clone, Default)]
+enum Pending {
+    #[default]
+    None,
+    DeleteSave(PathBuf),
+    DeleteGame(String),
+    RenameSave(PathBuf, String),
+    RenameGame(String, String),
+}
+
+fn pending_id() -> egui::Id {
+    egui::Id::new("title_pending")
+}
+
 pub fn screen(ctx: &egui::Context, p: &mut UiCtx) {
     if !p.saves.title {
         return;
@@ -99,6 +114,15 @@ pub fn screen(ctx: &egui::Context, p: &mut UiCtx) {
             if p.flags.message.starts_with("load failed") {
                 ui.label(egui::RichText::new(&p.flags.message).color(crate::ui::WARN));
             }
+            // [r23-saves] The one-time copy of the old home's history, under way.
+            if let Some((done, total)) = crate::home::copy_progress() {
+                let f = if total > 0 { done as f32 / total as f32 } else { 0.0 };
+                ui.add(egui::ProgressBar::new(f.clamp(0.0, 1.0)).desired_width(420.0).text(format!("Copying your old cities' history into the new home folder: {:.1} of {:.1} GB (the game can be played meanwhile)", done as f64 / 1e9, total as f64 / 1e9)));
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            }
+            if let Some(n) = crate::home::note() {
+                ui.label(egui::RichText::new(n).color(crate::ui::WARN));
+            }
             ui.add_space(10.0);
             if games.is_empty() {
                 section(ui, "SAVED GAMES");
@@ -142,9 +166,39 @@ pub fn screen(ctx: &egui::Context, p: &mut UiCtx) {
                 let chosen = game.states.iter().find(|s| Some(&s.path) == pick.state.as_ref());
                 let label = chosen.map_or_else(|| "Load".to_string(), |s| format!("Load {}", s.label));
                 let button = egui::Button::new(egui::RichText::new(label).strong().font(crate::ui::theme::lead())).min_size(egui::vec2(170.0, 32.0));
-                if ui.add_enabled(chosen.is_some(), button).clicked() {
-                    load = chosen.map(|s| s.path.clone());
-                }
+                let mut pending: Pending = ui.ctx().data(|d| d.get_temp(pending_id())).unwrap_or_default();
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(chosen.is_some(), button).clicked() {
+                        load = chosen.map(|s| s.path.clone());
+                    }
+                    // [r23-saves] Rename or delete the picked save.
+                    let nameable = chosen.is_some_and(|s| matches!(s.kind, StateKind::Named | StateKind::History | StateKind::Marked));
+                    if ui.add_enabled(nameable, egui::Button::new("Rename…")).on_hover_text("A named save's name, or a history entry's mark").on_disabled_hover_text("Quick saves and autosaves have no name of their own: rename the city").clicked() {
+                        if let Some(st) = chosen {
+                            let now = if st.kind == StateKind::Named { st.meta.as_ref().map_or_else(|| st.label.clone(), |m| m.name.clone()) } else { st.meta.as_ref().and_then(|m| m.bookmark.clone()).unwrap_or_default() };
+                            pending = Pending::RenameSave(st.path.clone(), now);
+                        }
+                    }
+                    if ui.add_enabled(chosen.is_some(), egui::Button::new("Delete…")).on_hover_text("Delete this save (asks first)").clicked() {
+                        pending = chosen.map_or(Pending::None, |s| Pending::DeleteSave(s.path.clone()));
+                    }
+                });
+                ui.horizontal(|ui| {
+                    hint(ui, "The city:");
+                    // [r23-saves] Not on the legacy "Unnamed city" group (saves
+                    // of different cities), nor deleting while the old
+                    // history is still being copied in.
+                    let mixed = game.is_mixed();
+                    let copying = crate::home::copy_progress().is_some();
+                    if ui.add_enabled(!mixed, egui::Button::new("Rename city…").small()).on_hover_text("Every save of this game takes the new name").on_disabled_hover_text(super::saves::MIXED).clicked() {
+                        pending = Pending::RenameGame(game.key.clone(), game.city.clone());
+                    }
+                    if ui.add_enabled(!mixed && !copying, egui::Button::new("Delete city…").small()).on_hover_text("Every save of this game, its history too (asks first)").on_disabled_hover_text(if mixed { super::saves::MIXED } else { "Waiting for the old history to finish copying" }).clicked() {
+                        pending = Pending::DeleteGame(game.key.clone());
+                    }
+                });
+                pending = confirm(ui, p, game, pending);
+                ui.ctx().data_mut(|d| d.insert_temp(pending_id(), pending));
                 ui.add_space(6.0);
                 egui::ScrollArea::vertical().id_salt("title_states").auto_shrink([false, false]).show(ui, |ui| {
                     for st in &game.states {
@@ -182,6 +236,88 @@ pub fn screen(ctx: &egui::Context, p: &mut UiCtx) {
         if p.sim.world.clock.tick == 0 && p.sim.world.identity.name.is_empty() {
             let name = std::mem::take(&mut p.saves.new_city_name);
             p.sim.set_city_name(&name);
+        }
+    }
+}
+
+/// [r23-saves] The pending delete or rename of the picked game or save:
+/// its question and buttons. Returns what is still pending.
+fn confirm(ui: &mut egui::Ui, p: &mut UiCtx, game: &Game, pending: Pending) -> Pending {
+    let warn = |t: String| egui::RichText::new(t).color(crate::ui::WARN);
+    let done = |p: &mut UiCtx, r: Result<String, String>| {
+        p.flags.message = match r {
+            Ok(m) | Err(m) => m,
+        };
+        p.saves.mark_dirty();
+        Pending::None
+    };
+    match pending {
+        Pending::None => Pending::None,
+        Pending::DeleteSave(path) => {
+            let Some(st) = game.states.iter().find(|s| s.path == path) else { return Pending::None };
+            ui.label(warn(format!("Delete {} ({})? The save, its figures and its picture go; this cannot be undone.", st.label, st.figures())));
+            let mut out = Pending::DeleteSave(path.clone());
+            ui.horizontal(|ui| {
+                if ui.button(egui::RichText::new("Delete it").strong()).clicked() {
+                    let r = super::saves::delete_save(&path).map(|()| format!("deleted {}", st.label));
+                    out = done(p, r);
+                }
+                if ui.button("Cancel").clicked() {
+                    out = Pending::None;
+                }
+            });
+            out
+        }
+        Pending::DeleteGame(key) => {
+            if key != game.key {
+                return Pending::None;
+            }
+            ui.label(warn(format!("Delete the city {} and all {} of its saves, its history too? This cannot be undone.", game.city, game.states.len())));
+            let mut out = Pending::DeleteGame(key.clone());
+            ui.horizontal(|ui| {
+                if ui.button(egui::RichText::new(format!("Delete {}", game.city)).strong()).clicked() {
+                    let r = super::saves::delete_game(game).map(|n| format!("deleted the city {} ({n} saves)", game.city));
+                    out = done(p, r);
+                }
+                if ui.button("Cancel").clicked() {
+                    out = Pending::None;
+                }
+            });
+            out
+        }
+        Pending::RenameGame(key, mut name) => {
+            if key != game.key {
+                return Pending::None;
+            }
+            let mut out = None;
+            ui.horizontal(|ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(200.0).hint_text("the city's new name"));
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.button(egui::RichText::new("Rename").strong()).clicked() || enter {
+                    let r = super::saves::rename_game(game, &name).map(|n| format!("renamed the city to {n} ({} saves)", game.states.len()));
+                    out = Some(done(p, r));
+                }
+                if ui.button("Cancel").clicked() {
+                    out = Some(Pending::None);
+                }
+            });
+            out.unwrap_or(Pending::RenameGame(key, name))
+        }
+        Pending::RenameSave(path, mut name) => {
+            let Some(st) = game.states.iter().find(|s| s.path == path) else { return Pending::None };
+            let mut out = None;
+            ui.horizontal(|ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(200.0).hint_text(if st.kind == StateKind::Named { "the save's name" } else { "a name for this moment (empty: none)" }));
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.button(egui::RichText::new("Rename").strong()).clicked() || enter {
+                    let r = super::saves::rename_save(st, &name).map(|()| format!("renamed {} to {name}", st.label));
+                    out = Some(done(p, r));
+                }
+                if ui.button("Cancel").clicked() {
+                    out = Some(Pending::None);
+                }
+            });
+            out.unwrap_or(Pending::RenameSave(path, name))
         }
     }
 }
@@ -265,6 +401,7 @@ fn state_row(ui: &mut egui::Ui, st: &SaveState, picked: bool, pic: Option<&egui:
         StateKind::Autosave => "autosave",
         StateKind::History => "history autosave",
         StateKind::Marked => "marked moment",
+        StateKind::Rescue => "rescue save (written when the game crashed)",
     };
     let col = if matches!(st.kind, StateKind::Named | StateKind::Marked) { GOLD } else { IVORY };
     painter.text(egui::pos2(x, img.top()), egui::Align2::LEFT_TOP, &st.label, crate::ui::theme::lead(), col);

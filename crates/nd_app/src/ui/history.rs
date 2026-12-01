@@ -135,9 +135,25 @@ pub fn prune(saves: &Path, game_id: &str, kept: usize) -> usize {
 /// the distance either way counts); bookmarks always stay. The rest go,
 /// with their sidecars and pictures. Returns how many went.
 pub fn prune_thinned(saves: &Path, game_id: &str, kept: usize, spaced: usize, spacing: u64) -> usize {
-    let entries = list(saves, game_id);
-    let mut seen = 0;
     let mut gone = 0;
+    for e in thinned_out(&list(saves, game_id), kept, spaced, spacing) {
+        let _ = std::fs::remove_file(&e.path);
+        let _ = std::fs::remove_file(meta_path(&e.path));
+        let _ = std::fs::remove_file(e.picture());
+        gone += 1;
+    }
+    if gone > 0 {
+        super::saves::disk_changed();
+    }
+    gone
+}
+
+/// [r23-saves] The entries (`list` order, newest first) that thinning to
+/// `kept` newest plus `spaced` older ones `spacing` days apart removes;
+/// marked moments always stay. Deletes nothing ([`prune_thinned`] does).
+pub fn thinned_out(entries: &[Entry], kept: usize, spaced: usize, spacing: u64) -> Vec<Entry> {
+    let mut seen = 0;
+    let mut out = Vec::new();
     let mut last_day: Option<u64> = None;
     let mut spaced_kept = 0;
     for e in entries {
@@ -155,15 +171,9 @@ pub fn prune_thinned(saves: &Path, game_id: &str, kept: usize, spaced: usize, sp
             last_day = Some(e.meta.day);
             continue;
         }
-        let _ = std::fs::remove_file(&e.path);
-        let _ = std::fs::remove_file(meta_path(&e.path));
-        let _ = std::fs::remove_file(e.picture());
-        gone += 1;
+        out.push(e.clone());
     }
-    if gone > 0 {
-        super::saves::disk_changed();
-    }
-    gone
+    out
 }
 
 /// The entry of a game a path names, if it is one: the path must be in
