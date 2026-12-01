@@ -103,3 +103,18 @@ pub struct ModeOption {
 
 /// Minute-equivalents one remembered bad half-hour adds to a mode.
 pub const PAIN_WEIGHT: f32 = 20.0;
+
+/// [r25-realmin] The weight of a trip's minutes for a person of this
+/// `ambition` (`0..1`).
+pub fn time_weight(ambition: f32) -> f32 {
+    0.7 + 0.6 * ambition
+}
+
+/// [r25-realmin] What an option costs the traveller (`ModeOption::cost`),
+/// in clock minute-equivalents: the clock `minutes` by `time_w`, the
+/// `money` by `money_w` (`World::money_weight`: a real value of time, as
+/// clock minutes), the comfort and the remembered pain. Every mode's
+/// option builder weighs through here.
+pub fn option_cost(minutes: f32, time_w: f32, money: f32, money_w: f32, comfort: f32, pain: f32) -> f32 {
+    minutes * time_w + money * money_w + comfort + PAIN_WEIGHT * pain
+}

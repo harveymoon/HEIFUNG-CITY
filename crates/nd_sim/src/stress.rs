@@ -14,7 +14,10 @@
 //!   exhaust from busy roads);
 //! - the trip to work (an hour each way beyond the first half hour is a
 //!   strain of 1: the commuting-stress studies find well-being falling
-//!   with every extra 20-30 minutes) and jams on it;
+//!   with every extra 20-30 minutes) and jams on it. [r25-realmin] In real
+//!   minutes, as the trip really passes (`WorldConfig::real_minutes`): the
+//!   clock runs 15 times faster than the motion, and a 7-minute commute
+//!   read off the clock was 100 minutes and full commute stress;
 //! - job strain after Karasek's demand-control model: night shifts, heavy
 //!   or hazardous work with little say, long hours;
 //! - money worry: rent eating the pay, debt, being out of work;
@@ -175,6 +178,8 @@ pub struct Stress {
     /// Last day (plus one) they had an outing: a park, a bench, a venue.
     pub outing_day: u32,
     /// Minutes of the last trip to work, for the card ("90-minute commute").
+    /// [r25-realmin] Real minutes (`WorldConfig::real_minutes`); a save
+    /// from before holds clock minutes until its next midnight.
     pub commute_min: u16,
 }
 
@@ -256,6 +261,7 @@ impl HomeExposure {
 pub struct Day {
     pub home: HomeExposure,
     /// One-way minutes of the trip to work (0: no job or not measured).
+    /// [r25-realmin] Real minutes, not clock minutes.
     pub commute_min: f32,
     /// Remembered pain of driving (bad half-hours over the expected).
     pub jam_pain: f32,

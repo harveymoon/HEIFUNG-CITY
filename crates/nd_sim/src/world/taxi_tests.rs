@@ -44,7 +44,10 @@ fn resident(w: &mut World) -> CitizenId {
     c.activity = Activity::AtHome;
     c.inside = Some(home);
     c.savings = 500.0;
-    c.income = 120.0;
+    // [r25-realmin] Well paid: with money weighed against real minutes
+    // (a 1 km walk is 12 of them) a poorer resident walks rather than pay
+    // the fare; these tests are about the cabs.
+    c.income = 400.0;
     c.next_decision_tick = u64::MAX;
     id
 }

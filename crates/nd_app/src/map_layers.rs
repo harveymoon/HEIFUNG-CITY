@@ -96,7 +96,7 @@ pub const MAP_LAYERS: &[MapLayer] = &[
     MapLayer { key: "construction", label: "Construction", group: "City", hotkey: "", hint: "Building sites: going up (with the planned height), coming down for a rebuild, or coming down for good", flag: |o| &mut o.construction, legend: legend_construction },
     // [r23-views] (GAP-10) (render/people_layers.rs)
     MapLayer { key: "mood", label: "Mood", group: "People", hotkey: "", hint: "Homes by how happy their residents are, green to red; an inner ring in the colour of the home's top complaint today", flag: |o| &mut o.mood, legend: legend_mood },
-    MapLayer { key: "commute", label: "Commute time", group: "People", hotkey: "", hint: "Homes by how long their workers' last trip to work took: green 5 minutes, red an hour or more", flag: |o| &mut o.commute, legend: legend_commute },
+    MapLayer { key: "commute", label: "Commute time", group: "People", hotkey: "", hint: "Homes by how long their workers' last trip to work took, in real minutes as people feel it: green 5 minutes, red 20 or more", flag: |o| &mut o.commute, legend: legend_commute },
     MapLayer { key: "jobless", label: "Unemployment", group: "People", hotkey: "", hint: "Homes by the share of their adults with no job", flag: |o| &mut o.jobless, legend: legend_jobless },
     MapLayer { key: "sickness", label: "Sickness", group: "People", hotkey: "", hint: "Homes with someone in hospital or taken ill in the last three days", flag: |o| &mut o.sickness, legend: legend_sickness },
     // [r24-stress]
@@ -702,10 +702,10 @@ fn legend_commute(ui: &mut egui::Ui, _: &LegendCtx) {
         ui,
         &format!("{lo:.0} min"),
         &format!("{hi:.0}+ min"),
-        |m| format!("{:.0} minutes to work on average over {} workers; {} take {hi:.0}+ minutes", m.city.commute().unwrap_or(0.0), m.city.commuters, m.long_commutes),
-        |r| r.commute().map(|c| (c, format!("{c:.0} min over {} workers", r.commuters))),
+        |m| format!("{:.1} real minutes to work on average over {} workers; {} take {hi:.0}+ minutes", m.city.commute().unwrap_or(0.0), m.city.commuters, m.long_commutes),
+        |r| r.commute().map(|c| (c, format!("{c:.1} min over {} workers", r.commuters))),
     );
-    small(ui, "the last trip to work; homes with no worker measured yet are not ringed");
+    small(ui, "the last trip to work in real minutes (the clock runs faster than the traffic); homes with no worker measured yet are not ringed");
 }
 
 fn legend_jobless(ui: &mut egui::Ui, _: &LegendCtx) {

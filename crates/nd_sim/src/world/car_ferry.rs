@@ -559,7 +559,7 @@ impl World {
         let money = ports::CAR_FERRY_FARE + q.from.distance(q.to) / 1000.0 * 0.5;
         let comfort = -4.0 - 8.0 * hedonism;
         let pain = c.commute.pain_of(TripMode::Ferry);
-        let cost = minutes * (0.7 + 0.6 * ambition) + money * self.money_weight(id) + comfort + trips::PAIN_WEIGHT * pain;
+        let cost = trips::option_cost(minutes, trips::time_weight(ambition), money, self.money_weight(id), comfort, pain);
         Some(crate::world::trips::ModeOption { mode: TripMode::Ferry, minutes, money, comfort, pain, cost, plan: crate::world::trips::ModePlan::CarFerry { car, at, board, alight } })
     }
 

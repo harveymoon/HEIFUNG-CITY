@@ -41,6 +41,11 @@ fn citizen_summary(ui: &mut egui::Ui, w: &World, id: nd_sim::CitizenId, c: &Citi
         Some(r) => format!("{} at {}", r.label(), b.name),
         None => format!("Works at {}", b.name),
     }) {
+        // [r25-realmin] "7 min to work": the measured trip in real minutes,
+        // as the person feels it (the clock runs 15 times faster than the
+        // traffic), and when they set off before a shift, on the clock.
+        let to_work = c.work_trip_minutes();
+        let job = if to_work > 0 { format!("{job}  ·  {} min to work, sets off {} before the shift", w.config.real_minutes_shown(to_work), super::fmt::hours_min(c.shift_lead() as u64)) } else { job };
         ui.label(egui::RichText::new(job).color(super::IVORY));
     }
     // [economy] the art scene's people
