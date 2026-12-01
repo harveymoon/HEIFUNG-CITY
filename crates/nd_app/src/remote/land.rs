@@ -34,6 +34,43 @@ pub fn params_from(cmd: &Value) -> Result<LandscapeParams, String> {
     Ok(p)
 }
 
+/// [r25-site] `new_game {site}`'s other fields: `offset` [east, north] in
+/// metres from the site's centre, `vertical_scale`, `seed`.
+pub fn site_start_from(cmd: &Value) -> Result<nd_sim::landscape::SiteStart, String> {
+    let mut start = nd_sim::landscape::SiteStart::default();
+    if let Some(o) = cmd.get("offset").filter(|v| !v.is_null()) {
+        let v: Vec<f32> = o.as_array().map(|a| a.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect()).unwrap_or_default();
+        match v[..] {
+            [e, n] => start.offset = [e, n],
+            _ => return Err("offset is [east, north] in metres from the site's centre".into()),
+        }
+    }
+    if let Some(s) = opt_f32(cmd, "vertical_scale")? {
+        start.vertical_scale = s;
+    }
+    if let Some(s) = opt_u64(cmd, "seed")? {
+        start.seed = s;
+    }
+    Ok(start)
+}
+
+/// [r25-site] The real site a city stands on, for `landscape` and `new_game`.
+pub fn site_json(w: &World) -> Value {
+    match w.landscape.site_ground() {
+        None => Value::Null,
+        Some(s) => {
+            let (lo, hi) = s.bounds();
+            json!({
+                "label": s.label, "koppen": s.koppen, "size_m": s.size_m, "offset": [s.offset[0], s.offset[1]], "vertical_scale": s.vertical_scale,
+                "fingerprint": s.fingerprint, "file_bytes": s.file_bytes().len(), "bounds": [v2(lo), v2(hi)],
+                "north": "-y", "highway": s.highway.len() >= 2, "railway": s.trunk.len() >= 2,
+                "highway_line": s.highway.iter().map(|p| v2(*p)).collect::<Vec<_>>(), "railway_line": s.trunk.iter().map(|p| v2(*p)).collect::<Vec<_>>(),
+                "notes": s.notes,
+            })
+        }
+    }
+}
+
 /// [climate] The `climate` field, if given.
 pub fn climate_from(cmd: &Value) -> Result<Option<Climate>, String> {
     match opt_str(cmd, "climate")? {
@@ -215,6 +252,7 @@ pub fn summary(w: &World) -> Value {
         "rivers": rivers,
         "lakes": land.lakes.iter().map(|l| v2(l.center)).collect::<Vec<_>>(),
         "sea": land.sea.as_ref().map(|s| json!({ "islands": s.islands.len(), "coast": !s.coast.is_empty() })),
+        "site": site_json(w),
         "hot_spots": land.hot_spots.iter().map(|h| json!({ "center": v2(h.pos), "radius": round(h.radius), "heat": round(h.heat) })).collect::<Vec<_>>(),
         "highway": { "entries": entries.len(), "exits": exits.len(), "through_cars": w.through_cars() },
         "bridges": { "count": bridges.len(), "metres": round(bridges.iter().map(|b| b.0).sum::<f32>()), "highway": bridges.iter().filter(|b| b.1).count() },

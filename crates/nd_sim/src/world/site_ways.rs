@@ -356,35 +356,44 @@ impl World {
         if line.len() < 2 {
             return None;
         }
-        // The nearest point of the centre line clear of its ends.
-        let mut best: Option<(f32, Vec2, Vec2)> = None;
-        for w in line.windows(2) {
-            let (_, q) = crate::geom::project_on_segment(from, w[0], w[1]);
-            let d = q.distance(from);
-            if best.is_none_or(|b| d < b.0) {
-                best = Some((d, q, (w[1] - w[0]).normalize_or_zero()));
-            }
-        }
-        let (d, q, t) = best?;
-        if d < 60.0 + HIGHWAY_HALF_GAP || t == Vec2::ZERO {
+        // The carriageway on the city's side, in the way its traffic runs
+        // (the left of the centre line runs with it, the right against).
+        let (_, d) = crate::geom::project_on_poly(line, from)?;
+        if d < 60.0 + HIGHWAY_HALF_GAP {
             return None;
         }
+        let (s_line, _) = crate::geom::project_on_poly(line, from)?;
+        let (q, t) = crate::geom::point_along(line, s_line);
         let left = Vec2::new(-t.y, t.x);
-        // The carriageway on the city's side and the way its traffic runs.
         let side = if (from - q).dot(left) >= 0.0 { 1.0 } else { -1.0 };
-        let (c, u, inward) = (q + left * HIGHWAY_HALF_GAP * side, t * side, left * side);
+        let mut cw = crate::geom::offset_polyline(line, HIGHWAY_HALF_GAP * side);
+        if side < 0.0 {
+            cw.reverse();
+        }
+        let (s0, _) = crate::geom::project_on_poly(&cw, from)?;
+        if s0 < 260.0 || s0 > crate::geom::path_length(&cw) - 260.0 {
+            return None;
+        }
+        // Towards the city is the left of the way the traffic runs.
+        let beside = |s: f32, out: f32| {
+            let (p, u) = crate::geom::point_along(&cw, s);
+            p + Vec2::new(-u.y, u.x) * out
+        };
+        let (off, on, j) = (beside(s0 - 220.0, 0.0), beside(s0 + 220.0, 0.0), beside(s0, 50.0));
         let on_highway = |p: Vec2| {
             self.roads.alive_segments().any(|(id, s)| {
                 let (a, b) = self.roads.segment_points(id);
                 s.is_highway() && crate::geom::project_on_segment(p, a, b).1.distance(p) < 2.5
             })
         };
-        let (off, on) = (c - u * 220.0, c + u * 220.0);
-        if !on_highway(off) || !on_highway(on) || !on_highway(c) {
+        if !on_highway(off) || !on_highway(on) {
             return None;
         }
-        let j = c + inward * 50.0;
+        // Not across water: the ramps and the junction stand on land.
+        if [off, on, j, beside(s0 - 70.0, 30.0), beside(s0 + 70.0, 30.0)].iter().any(|p| self.landscape.is_water(*p)) {
+            return None;
+        }
         let street = |points: Vec<Vec2>, fwd: u8, bwd: u8| Gesture::Road { points, lanes_fwd: fwd, lanes_bwd: bwd, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None };
-        Some(vec![street(vec![from, j], 1, 1), street(vec![off, c - u * 70.0 + inward * 30.0, j], 1, 0), street(vec![j, c + u * 70.0 + inward * 30.0, on], 1, 0)])
+        Some(vec![street(vec![from, j], 1, 1), street(vec![off, beside(s0 - 70.0, 30.0), j], 1, 0), street(vec![j, beside(s0 + 70.0, 30.0), on], 1, 0)])
     }
 }
