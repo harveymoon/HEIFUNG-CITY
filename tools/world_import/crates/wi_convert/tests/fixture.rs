@@ -102,18 +102,54 @@ fn fixture_conversion_measures_up() {
             }
         }
 
-        // Rivers fall downstream, beds under surfaces, tributary meets main.
-        println!("  rivers {:?}", site.rivers.iter().map(|r| (r.source_id, r.points.len())).collect::<Vec<_>>());
-        assert_eq!(site.rivers.len(), 3);
+        // Rivers (traced on the heights): fall downstream, beds under
+        // surfaces, the main river in its channel, links meeting.
+        println!("  rivers {:?}", site.rivers.iter().map(|r| (r.source_id, r.next_down, r.points.len())).collect::<Vec<_>>());
+        assert!((2..=6).contains(&site.rivers.len()), "{} reaches", site.rivers.len());
         for r in &site.rivers {
+            assert!(!r.seasonal, "a wet climate has no dry beds");
             assert!(r.points.windows(2).all(|w| w[1].surface_m <= w[0].surface_m + 1e-4), "river {} rises", r.source_id);
             assert!(r.points.iter().all(|p| p.bed_m < p.surface_m && p.surface_m >= 0.0));
+            // No stubs: every reach has a real length inside the map.
+            assert!(r.points.len() >= 6, "river {} is a stub of {} points", r.source_id, r.points.len());
             let (a, b) = (r.points[0].surface_m, r.points.last().unwrap().surface_m);
-            println!("  river {} ({:.0} m wide, {:.0} m³/s): {} points, surface {a:.2} -> {b:.2} m", r.source_id, r.points[0].width_m, r.mean_flow_m3s, r.points.len());
+            println!(
+                "  river {} ({:.0} m wide, {:.0} m³/s, {:.0} km²): {} points, surface {a:.2} -> {b:.2} m",
+                r.source_id,
+                r.points[0].width_m,
+                r.mean_flow_m3s,
+                r.upstream_area_km2,
+                r.points.len()
+            );
         }
-        let main = site.rivers.iter().find(|r| r.source_id == 1002).unwrap();
-        let trib = site.rivers.iter().find(|r| r.source_id == 1003).unwrap();
-        assert!(trib.points.last().unwrap().surface_m >= main.points[0].surface_m - 0.01);
+        // The main river: the catchment from outside (900 km² by the
+        // fixture's HydroRIVERS line) came in, it follows the true channel
+        // and its last reach ends in the sea.
+        let main: Vec<_> = site.rivers.iter().filter(|r| r.upstream_area_km2 >= 900.0).collect();
+        assert!(!main.is_empty(), "the main river did not get its catchment from outside");
+        let mut off = vec![];
+        for r in &main {
+            assert!(r.mean_flow_m3s >= fixture::FLOWS[0]);
+            for p in &r.points {
+                if (p.y as f64) < half - 100.0 && p.y as f64 > coast_y(p.x as f64, half) + 60.0 {
+                    off.push((p.x as f64 - river_x(p.y as f64, half)).abs() as f32);
+                }
+            }
+        }
+        let (_, off_mean, off_p99) = stats(&off);
+        println!("  main river: {} points, {off_mean:.1} m mean / {off_p99:.1} m p99 from the true centre line", off.len());
+        assert!(off.len() > 80 && off_mean < 15.0 && off_p99 < 40.0, "main river off its channel");
+        let mouth = main.iter().find(|r| r.next_down == 0).expect("the main river reaches the sea");
+        let end = mouth.points.last().unwrap();
+        assert!((end.y as f64) < coast_y(end.x as f64, half) + 40.0 && end.surface_m <= 0.05, "mouth at {end:?}");
+        // Every link that names a reach below it meets that reach, no lower
+        // than it.
+        for r in site.rivers.iter().filter(|r| r.next_down != 0) {
+            let d = site.rivers.iter().find(|o| o.source_id == r.next_down).expect("next_down names a reach");
+            let (e, s) = (r.points.last().unwrap(), d.points[0]);
+            assert!(((e.x - s.x).powi(2) + (e.y - s.y).powi(2)).sqrt() < 60.0, "{} does not meet {}", r.source_id, d.source_id);
+            assert!(e.surface_m >= s.surface_m - 0.01);
+        }
         let river_cells = site.water.data.iter().filter(|&&w| w == WaterKind::River as u8).count();
         assert!(river_cells > 500, "{river_cells}");
 

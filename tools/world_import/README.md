@@ -41,6 +41,8 @@ wi convert --fixture --size 10800 -o f.hfsite --preview f.png  # full conversion
 wi info    x.hfsite --full                                # header, sizes, verify, checks
 wi preview x.hfsite                                       # preview PNGs + land mix + climate
 wi testset testset.txt [--only NAME]                     # the 10-place test set end to end (TESTSET.md)
+wi rivers  a.hfsite b.hfsite [--table]                    # river-quality numbers per site (TESTSET.md)
+wi cache missing [--clear] [--source ID]                  # list / clear "this tile does not exist" markers
 wi_app                                                    # the picker / preview window
 ```
 
@@ -77,7 +79,8 @@ fixture, `--no-far` skips the far land. `WI_OFFLINE=1` forbids the network
 | `far_dem`, `far_water_mask` | Copernicus GLO-90 COGs, range reads | 3" |
 | `land_cover` | ESA WorldCover v200 COGs on AWS, range reads | 0.3" (10 m) |
 | `bathymetry` | GEBCO_2026 COG mirror (Source Cooperative), range reads | 15" |
-| `rivers` | HydroRIVERS v1.0 continent zip once, then scanned per area | lines |
+| `rivers` | HydroRIVERS v1.0 continent zip once, then scanned over the far-land box (used only for the flow of rivers entering from outside) | lines |
+| `surface_water` | JRC Global Surface Water v1.5 occurrence COGs (JRC object store), range reads | 1" (30 m) |
 | `climate.koppen_class` | Beck 2023 zip on figshare: directory + the 1 km 1991-2020 member | 30" |
 | `climate` monthly | TerraClimate v1.1 by OPeNDAP, 5x5 cells x 360 months, averaged | ~4 km |
 
@@ -89,6 +92,45 @@ rivers and the Koppen map): 3.6 km ~11 MB / 23 s, 10.8 km ~9-20 MB /
 20-23 s, 15.6 km ~12 MB / 19 s (the 40 km far ring and 1024-pixel COG
 blocks dominate, so size matters little); warm re-runs 0 bytes, under a
 second. Once per continent: HydroRIVERS 22-108 MB; once ever: Koppen 7.5 MB.
+
+A tile that the server says does not exist (HTTP 404 or 410: open sea) gets
+a marker in the cache so that it is never asked for again. Any other failure
+(403, 429, 5xx, a dropped connection) is retried and then reported, never
+remembered. `wi cache missing` lists the markers, `--clear` removes them
+(markers written by older builds after a 403 included). Areas across the
++-180 degree line work: tiles on both sides are read and joined, and
+longitudes are kept relative to the site's centre.
+
+## Rivers (wi_convert::hydro, ::water)
+
+Rivers are traced from the heights, not copied from a coarse data set:
+
+1. A routing surface over the map and the far land (30 m in the map, 90 m
+   outside): cleaned heights with every cell of observed water (DEM water
+   mask, WorldCover water, JRC surface water) lowered, so that flow keeps to
+   the channels satellites saw. One-cell gaps in that water (bridges) are
+   closed.
+2. Priority-Flood filling from the sea and the edge of the data, D8
+   directions, then catchment area and flow for every cell (runoff from the
+   site's climate; rivers that enter from outside the fetched area bring the
+   catchment HydroRIVERS gives them).
+3. A cell is a river from 50 km² of catchment; from 10 or 2.5 km² only when
+   water was seen there or the valley has a real slope (on flat ground small
+   courses are guesses and are left out). Links run from confluence to
+   confluence; each knows the link it flows into (`next_down`).
+4. Each line is smoothed (never more than a cell), centred on the observed
+   channel where there is one and given its width; rivers not seen from
+   space stay narrow (12 m at most). Beds fall downstream; water surfaces
+   never rise, also across a confluence.
+5. Sea, estuary, lake and river water are told apart after that, and every
+   reach is cut where the sea begins.
+6. A reach no water was seen in is a dry bed (`seasonal`) where the
+   climate is dry (rain under 0.4 of the evaporation demand; under 0.65
+   for catchments below 25 km²) or where JRC saw water only part of the
+   time: a shallow wash in the heights, no water cells.
+
+`wi rivers` measures the result against data the tracing did not use
+directly (the raw surface heights, the seen water); see TESTSET.md.
 
 ## The site file in one screen
 
@@ -115,9 +157,15 @@ second. Once per continent: HydroRIVERS 22-108 MB; once ever: Koppen 7.5 MB.
 - **Heights** are metres above local sea level (the game's water level 0 m);
   under water they hold the bed.
 - **Fingerprint**: SHA-256 of the content (not the compression); writing is
-  deterministic.
+  deterministic. From 1.1 it covers the header's bytes as stored (everything
+  before the section table), so a reader that does not know a newer field
+  still verifies the file; 1.0 files are verified the 1.0 way.
 - **Versions**: a reader refuses a newer major; a newer minor only adds
-  optional sections (skipped) and header fields.
+  optional sections (skipped) and header fields. **1.1** (lane wi-rivers)
+  adds: per river a `seasonal` flag (in a field 1.0 wrote as zero) and the
+  optional section `river_links` (for each river the id of the river it
+  flows into, 0 = sea, lake or map edge). A 1.0 reader reads a 1.1 file's
+  grids and rivers and skips the rest.
 
 ## The app (`wi_app`)
 
@@ -134,9 +182,14 @@ An egui/eframe window (no Bevy), laid out for 1600x900:
   Transverse Mercator square, the thin circle the far-land radius. Tiles are
   cached in `<worlddata>/tiles/osm/z/x/y.png`; only tiles in view are asked
   for, two at a time, with the generic User-Agent, and the map shows
-  "© OpenStreetMap contributors" (OSM tile usage policy).
-- **Plan tab**: shaded relief, water (by depth), rivers (at their width),
-  tree cover and WorldCover land cover as switchable layers; hover for
+  "© OpenStreetMap contributors" (OSM tile usage policy). **These tiles are
+  for this developer tool only: they cannot ship in the game** (no service
+  guarantee, no offline use). `CREDITS.md` lists the candidates for the
+  game's own world map with their licences.
+- **Plan tab**: shaded relief coloured by land cover (desert is sand, ice
+  is white, farmland and grass differ), water (by depth), rivers (at their
+  width; dry beds in sand colour), tree cover and WorldCover land cover as
+  switchable layers; hover for
   position, height, water kind, cover and trees; the 240 m dry start circle
   and a 1 km bar.
 - **3D tab**: an oblique CPU render of the heightfield (drag to turn, wheel

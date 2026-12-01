@@ -277,6 +277,12 @@ impl Tiff {
     /// Pixel window `[c0, c1) x [r0, r1)` covering `b` (plus one pixel), or
     /// `None` if the image does not overlap it.
     pub fn window(&self, b: GeoBounds) -> Option<(u32, u32, u32, u32)> {
+        // No overlap at all (the one-pixel margin below must not turn a box
+        // on the far side of the globe into a sliver of the edge).
+        let x1 = self.x0 + self.width as f64 * self.dx;
+        if b.east < self.x0 - self.dx || b.west > x1 + self.dx {
+            return None;
+        }
         let c0 = ((b.west - self.x0) / self.dx).floor() as i64 - 1;
         let c1 = ((b.east - self.x0) / self.dx).ceil() as i64 + 2;
         let r0 = ((self.y0 - b.north) / self.dy).floor() as i64 - 1;
@@ -391,7 +397,33 @@ impl Tiff {
 
     /// Read the window covering `bounds`; `None` if the image misses it.
     /// Blocks are fetched up to 4 at a time.
+    ///
+    /// The +-180 degree line: `bounds` may run past it (`west < -180` or
+    /// `east > 180`, see [`GeoBounds`]). The image is then read where the
+    /// box lies in its own longitudes (the box moved by 360 degrees either
+    /// way), and the result is given back in the box's longitudes, so a
+    /// raster that crosses the line is continuous. A global image gives one
+    /// part from each side, joined.
     pub fn read_bounds(&self, src: &dyn ByteSource, bounds: GeoBounds) -> anyhow::Result<Option<GeoRaster>> {
+        let mut parts = Vec::new();
+        for shift in [0.0, -360.0, 360.0] {
+            let b = GeoBounds { west: bounds.west + shift, east: bounds.east + shift, ..bounds };
+            if let Some(mut r) = self.read_bounds_plain(src, b)? {
+                r.west_lon -= shift;
+                parts.push(r);
+            }
+        }
+        Ok(match parts.len() {
+            0 => None,
+            1 => parts.pop(),
+            _ => {
+                let nodata = self.nodata.map(|v| v as f32);
+                Some(GeoRaster::mosaic(&parts, bounds, nodata.unwrap_or(f32::NAN), nodata))
+            }
+        })
+    }
+
+    fn read_bounds_plain(&self, src: &dyn ByteSource, bounds: GeoBounds) -> anyhow::Result<Option<GeoRaster>> {
         let Some((c0, c1, r0, r1)) = self.window(bounds) else { return Ok(None) };
         let (w, h) = (c1 - c0, r1 - r0);
         let nodata = self.nodata.unwrap_or(f64::NAN);

@@ -127,3 +127,7 @@ Files read (none changed): `C:\CODE\Neon_District\docs\plans\map_size_2026-11-30
 ---
 
 **Direction (Harvey 2026-11-30):** "instead of continuing on the map tools, we should shift to the real-world globe tools that is way more interesting and eventually retire our built in topology systems". Real-world maps are now the map plan; the built-in generator is kept only until real sites (and offline ready-made sites) cover play, then retired. The far-land lane (r24-farland) is parked and replaced by real land beyond the map (R2c). Water at different heights (R4) moves earlier.
+
+## Addendum 2026-12-01 (lane wi-rivers): rivers
+
+Rivers no longer come from HydroRIVERS lines. They are traced by flow routing on the Copernicus heights (map + far land) and shaped by observed water (WorldCover, the DEM water mask, JRC Global Surface Water v1.5, a new source with a Copernicus free-use licence). HydroRIVERS only gives the flow of rivers that enter the fetched area from outside. Site format 1.1 adds a dry-bed flag and the downstream link per river. Method: tools/world_import/README.md; data and licences studied: tools/world_import/CREDITS.md; before/after numbers: tools/world_import/TESTSET.md.
