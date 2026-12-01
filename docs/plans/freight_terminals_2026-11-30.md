@@ -224,3 +224,14 @@ Round 24 is a feature round; cleanup rounds are 22, 25, 28. Per Harvey's standin
 - How long lorries wait at gates, and how many drive empty.
 - Tick time, box count and save size.
 - Homes in the noise zone.
+
+---
+
+## Harvey's decisions and additions (2026-11-30)
+
+- **Decided:** buildings at true size; mainline freight trains 450 m; the hump yard stays off the map.
+- **Timing:** not in round 24; kept in todo.md for a later round.
+- **Big works follow the land:** really large constructions (terminals, ports, yards, airports, big plants) are not one standard rectangle. They take many plots and their outline follows the shoreline and the landscape: a quay that runs along the real shore, stacks and tracks that bend with the land, cut-and-fill where needed, levels that follow the ground.
+- **Grow by upgrading:** facilities get an "Upgrade size" option and can keep growing, tier after tier, taking the land next to them (buying the plots), the way real terminals are built in phases.
+- **The international airport should be huge too.** Today it is 1,760 x 600 m (about 106 ha) with two runways. Real ones: a runway for narrow-body jets is 2,000-2,500 m, for wide-bodies 3,000-4,000 m; real international airports cover 600-1,200+ ha (Gatwick about 670 ha, Heathrow about 1,230 ha). Tiers: airfield -> regional -> international -> hub, each upgrade lengthening and adding runways, terminals, taxiways, aprons, cargo and maintenance areas. A wide-body runway (3+ km) nearly spans the 3.6 km map: the map-size decision applies here too.
+- **Machines as realistic as possible:** every crane, gantry, straddle carrier, reach stacker, shunting loco, stacker-reclaimer, shiploader, air-bridge, tug and fuel truck modelled on real types and sizes (with sources, as in docs/scale/), moving at real speeds and cycles.
