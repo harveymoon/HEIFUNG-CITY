@@ -432,7 +432,7 @@ fn a_tile_bought_inside_the_lands_square_keeps_the_ground_and_the_city() {
     let took = t.elapsed();
     assert_eq!(w.landscape.land_half(), half, "the square did not grow");
     assert_eq!((w.lots.len(), w.roads.alive_segments().count()), (lots, segs), "the city is as it stood");
-    assert!(w.roads.version > roads_v, "the game is told to draw the land again");
+    assert_eq!(w.roads.version, roads_v, "the roads are not drawn again: nothing on them moved");
     let mut full = w.clone();
     full.rebuild_ground();
     let g = w.ground_half();

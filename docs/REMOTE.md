@@ -316,8 +316,10 @@ Headless: `cargo run --profile fast -p nd_sim --example real_site_probe -- <file
   temperate, arctic) and how often spells set in. The game has no seasons: nothing varies by month;
 - its **far land**: the silhouettes past the fog are the site's own ridges (none over its sea and
   flats), and far towns stand only on real dry land where a way from the map leads;
-- its **size**: land can be bought out to the site's edge (`tiles.max_half_m`; `tiles.max_ring` is the cap, 6:
-  ring 4 on a 10.8 km site from its centre, ring 6 on a 15.6 km one; a generated map stays at ring 2).
+- its **size**: land can be bought out to the site's edge (`tiles.max_half_m`; `tiles.max_ring` is the cap, 4
+  since r25-site2 (it was 6; measured, see docs/plans/map_size_2026-11-30.md): all of a 10.8 km site from its
+  centre, 10.8 km of a 15.6 km one; a generated map stays at ring 2). `tiles` waits up to 60 s for its list
+  (it is asked right after a purchase, while the land is still being taken in).
 
 `landscape.site` also has `dropped` (after a new game: one line per lake, river reach and seasonal
 wash that was left dry), `max_ring`, `max_half_m` and `credits` (name, version, licence and `line`,

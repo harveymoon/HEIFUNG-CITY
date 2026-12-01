@@ -66,22 +66,25 @@ impl World {
     }
 
     /// [r25-site2] What a rebuild from the plan does for land that only
-    /// grew: the plan's and the roads' versions move on (the game draws
-    /// the ground again), and the built ground is made over the new land
-    /// when its square grew (`extent` was the land's and the built
-    /// ground's half-side before): a tile bought inside the square the
-    /// land already reached leaves every input of the built ground as it
-    /// was (regrading 15.6 km of it took 4 to 10 s).
+    /// grew. The plan's version moves on (the land for sale and the plan's
+    /// layers read it); the game draws the new land from the landscape's
+    /// own version. The built ground is regraded only when its square grew
+    /// (`extent` was the land's and the built ground's half-side before),
+    /// and only then are the roads and lots drawn again (their heights may
+    /// have moved): a tile bought inside the square the land already
+    /// reached leaves every input of the built ground as it was. Regrading
+    /// 15.6 km of ground took 4 to 10 s, and drawing every road, wall and
+    /// lot again 2.5 to 3.5 s of frozen frames.
     fn settle_new_land(&mut self, extent: (f32, f32)) {
         self.plan_changed();
-        self.roads.version += 1;
+        self.events.push(SimEvent::PlanChanged);
         let same = (self.landscape.land_half() - extent.0).abs() < 0.5 && (self.ground_half() - extent.1).abs() < 0.5;
         if !same {
+            self.roads.version += 1;
             crate::prof!("rb.ground", self.rebuild_ground());
+            self.events.push(SimEvent::RoadsChanged);
+            self.events.push(SimEvent::LotsChanged);
         }
-        self.events.push(SimEvent::RoadsChanged);
-        self.events.push(SimEvent::LotsChanged);
-        self.events.push(SimEvent::PlanChanged);
     }
 
     /// Tiles taken in without a purchase: no price, no check that each is
