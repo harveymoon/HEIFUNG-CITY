@@ -340,13 +340,9 @@ impl World {
         }
         let home_at = self.lots.get(hb.lot).map(|l| l.center);
         let jobs: Vec<f32> = members.iter().filter_map(|c| c.work).filter_map(|w| Some(self.job_spot(w)?.distance(home_at?))).collect();
-        // [r24-stress] The trips to work as measured, where they are (20
-        // minutes fine, 70 the worst); else the distance.
-        let timed: Vec<f32> = members.iter().filter(|c| c.work.is_some() && c.commute.work_minutes > 0).map(|c| c.commute.work_minutes as f32).collect();
-        if !timed.is_empty() && self.island_of(home).is_none() {
-            let m = timed.iter().sum::<f32>() / timed.len() as f32;
-            parts[LiveFactor::Commute.index()] = Some(1.0 - ((m - 20.0) / 50.0).clamp(0.0, 1.0));
-        } else if !jobs.is_empty() && self.island_of(home).is_none() {
+        // (The measured minutes feed stress, not this part: on a minutes scale
+        // most households score 0 until the long trips to work are fixed.)
+        if !jobs.is_empty() && self.island_of(home).is_none() {
             let km = jobs.iter().sum::<f32>() / jobs.len() as f32 / 1000.0;
             parts[LiveFactor::Commute.index()] = Some(1.0 - ((km - 1.0) / 5.0).clamp(0.0, 1.0));
         }

@@ -944,6 +944,10 @@ impl World {
             return;
         }
         let name = self.buildings.get(job).map(|b| b.name.clone()).unwrap_or_default();
+        // Off the staff list too (lay_off only clears the person's side).
+        if let Some(b) = self.buildings.get_mut(job) {
+            b.workers.retain(|w| *w != m);
+        }
         self.lay_off(m, Some(format!("Gave up the job at {name}. The ferry there and back was killing me.")));
         self.ports.stats.island_jobs_quit_today += 1;
     }

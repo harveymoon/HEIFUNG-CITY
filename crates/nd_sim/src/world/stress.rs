@@ -354,7 +354,13 @@ impl World {
         let cap = (workers / 800).max(2);
         let mut quits = 0u32;
         for (id, cause) in quitting.into_iter().take(cap) {
-            let job = self.citizens[id].work.and_then(|w| self.buildings.get(w)).map(|b| b.name.clone()).unwrap_or_default();
+            let old = self.citizens[id].work;
+            let job = old.and_then(|w| self.buildings.get(w)).map(|b| b.name.clone()).unwrap_or_default();
+            // Off the old place's staff list too, or the wage bill and the job
+            // slot keep counting someone who has gone.
+            if let Some(b) = old.and_then(|w| self.buildings.get_mut(w)) {
+                b.workers.retain(|w| *w != id);
+            }
             self.lay_off(id, Some(format!("Quit {job}. Couldn't take the {} any more.", cause.label())));
             quits += 1;
         }
