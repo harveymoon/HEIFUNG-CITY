@@ -496,11 +496,11 @@ pub fn fireboat_scenes(w: &World, frac: f32, rules: &BuildingRules, tops: &Build
     for (id, b) in w.boats.boats.iter() {
         let Some(d) = b.duty.as_ref().filter(|d| b.kind == BoatKind::Fireboat && d.phase == DutyPhase::Fighting) else { continue };
         let Some(inc) = w.services.incident(d.incident).filter(|i| i.active()) else { continue };
-        let (p, dir) = b.pose(frac);
+        let (p, dir) = b.drawn(frac);
         let side = SVec2::new(-dir.y, dir.x);
         let to3 = |q: SVec2, y: f32| Vec3::new(q.x, y, q.y);
         let (aim, top) = match inc.afloat.and_then(|x| w.boats.boats.get(x)) {
-            Some(burning) => (burning.pose(frac).0, water + 1.5),
+            Some(burning) => (burning.drawn(frac).0, water + 1.5),
             None => match facade(w, inc.building, p, rules, tops) {
                 Some((f, _, h)) => (f, ground_at(w, f) + (h * 0.7).clamp(3.0, 28.0)),
                 None => (inc.pos, ground_at(w, inc.pos) + 6.0),

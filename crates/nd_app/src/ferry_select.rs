@@ -142,7 +142,7 @@ const LIFT: f32 = nd_sim::landscape::WATER_LEVEL + 0.6;
 
 /// A ship's drawn pose this frame: centre and heading (radians).
 pub fn ship_pose(s: &Ship, f: f32) -> (SVec2, f32) {
-    let (p, d) = s.pose_at(s.prev_s + (s.s - s.prev_s) * f);
+    let (p, d) = s.drawn(f);
     (p, d.y.atan2(d.x))
 }
 
@@ -194,7 +194,7 @@ pub fn ship_title(w: &World, id: ShipId) -> String {
 pub fn ship_doing(w: &World, id: ShipId) -> String {
     let Some(s) = w.ports.ships.get(id) else { return String::new() };
     let home = w.buildings.get(s.port).map_or("its terminal".to_string(), |b| b.name.clone());
-    let p = s.pose().0;
+    let p = s.drawn(1.0).0;
     let off_map = p.x.abs().max(p.y.abs()) > w.landscape.land_half();
     match s.kind {
         ShipKind::Freighter => {

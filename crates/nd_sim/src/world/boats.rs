@@ -247,7 +247,7 @@ impl World {
                     let seed = crate::hash::mix2(crate::hash::mix2(key64(dock), slot as u64), key64(owner));
                     let kind = kind.unwrap_or_else(|| kind_for_berth(seed, berth.yacht));
                     let name = boat_name(seed, kind);
-                    self.boats.boats.insert(Boat { kind, name, owner, dock, slot, mooring, jetty, berth: berth.pos, berth_yaw: berth.yaw, seed, trip: None, trips: 0, last_home: 0, port: None, duty: None, barge: None });
+                    self.boats.boats.insert(Boat { kind, name, owner, dock, slot, mooring, jetty, berth: berth.pos, berth_yaw: berth.yaw, seed, trip: None, trips: 0, last_home: 0, port: None, duty: None, barge: None, clear: Default::default() });
                 }
             }
         }

@@ -468,7 +468,7 @@ pub(super) fn sync_emergency(
         .filter_map(|(bt, iid, k)| {
             let b = w.boats.boats.get(bt)?;
             let fought = s.incident(iid).is_some_and(|i| i.stage == nd_sim::services::Stage::OnScene);
-            Some((bt, b.pose(f).0, k, fought, b.kind.size().0))
+            Some((bt, b.drawn(f).0, k, fought, b.kind.size().0))
         })
         .collect();
     let out: Vec<nd_sim::boats::BoatId> = es.boat_fires.keys().copied().filter(|b| !afloat.iter().any(|a| a.0 == *b)).collect();
