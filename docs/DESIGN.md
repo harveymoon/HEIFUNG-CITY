@@ -2729,6 +2729,28 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   least 0.8 m/s, output scales with current), tidal (sea shore, two tides a day) and geothermal (hot
   spot, scales with heat) plants extend `PowerPlantKind`.
 
+### Liveability and the rent and wage markets [r23-market]
+
+`world/liveability.rs`, at midnight after the households' day (`daily_liveability`). Each home's
+place (`Building::place`): health cover, safety (crime heat within 150 m), minutes on foot to a
+park, clean air (the land value's nuisance). A household adds mood (weight 2), a school when it
+has children, the commute (km to its jobs) and its rent share. The city's mean score sets the
+arrivals pull (`Liveability::pull`, x0.6..x1.4, with the tax pull); newcomers and movers take the
+better two thirds of the homes of their tier (`better_places`). A household under 0.5 for five
+days moves to a place at least 0.15 better or leaves (`LeaveReason::Unhappy`, worst part in
+`Liveability::left_by`; at most one in 400 households a day). Rents: `Building::rent_adj` follows
+the vacancy of its tier in its 400 m square (target 6%, -45%..+30%); wages: `Building::wage_adj`
+per sector (industry, commerce, entertainment by tier) with unfilled jobs against the jobless
+(-15%..+20%, and under the city's pay for the same tier: `wage_adj_max`, so city services can
+still hire). Every housed worker's pay is worked out again from `Building::wage` each midnight
+(`daily_services`), so the markup reaches people already in work, a step of 1% a day up and
+0.3% down at most (pay is sticky downward). A home that changes tier or stops being a home drops its rent markup at the next midnight
+(`Building::rent_adj_tier`). Mood mends toward 0.6 by 8% of the gap a night (`home_mood_step`,
+was a flat +0.01), so a home with a lasting nuisance (overflowing bins, crime nearby) settles at a
+mood that matches how bad it is and recovers once it is fixed. Who acts on unhappiness is a hash
+of household and day; the better home is chosen with the world's seeded RNG, like every move.
+City Data > People > "Why people come and go"; `report` > `liveability`.
+
 ## The social layer: people talking, friends and feuds, crews and clubs
 
 `nd_sim::social` (data and pure rules), `world/social/` (the systems), `world/social_tests.rs`.

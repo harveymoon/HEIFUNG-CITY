@@ -115,6 +115,11 @@ mod develop;
 // [r18-jobs] extensions while trading, the commute in job and home choice, locals first
 mod job_growth;
 pub use job_growth::JobGrowthStats;
+/// [r23-market] Liveability (GAP-5) and the housing and labour markets (GAP-8).
+pub mod liveability;
+pub use liveability::{LiveFactor, Liveability};
+#[cfg(test)]
+mod liveability_tests;
 #[cfg(test)]
 mod job_growth_tests;
 mod districts;
@@ -1139,6 +1144,10 @@ pub struct World {
     /// saves load with zeros.
     #[serde(default)]
     pub job_growth: JobGrowthStats,
+    /// [r23-market] Liveability and the markets (`world/liveability.rs`).
+    /// Old saves load with none.
+    #[serde(default)]
+    pub liveability: Liveability,
     /// [r18-water] The residents' private boats at the marinas and their
     /// trips (`crate::boats`, `world/boats.rs`). Old saves load with none:
     /// the marinas' let berths fill on the first step.
@@ -1289,6 +1298,7 @@ impl World {
             builders: Default::default(),
             goods: Default::default(),
             job_growth: Default::default(),
+            liveability: Default::default(),
             boats: Default::default(),
             builder_sites: BTreeMap::new(),
         };
