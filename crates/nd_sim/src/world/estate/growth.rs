@@ -34,15 +34,13 @@ impl World {
             if tick.saturating_sub(b.built_tick) < 3 * 1440 || !self.buyable(id) {
                 continue;
             }
-            // [r25-tall] A block with households in it is not this fast
-            // market's: its notice was withdrawn the next midnight by the
-            // old three-day pass, so such a deal never closed (and the
-            // households were given notice night after night). Occupied
-            // homes are sold at the land market's real pace
-            // (`redevelopment_pressure`: under-built is one of its cases).
-            if !b.households.is_empty() {
-                continue;
-            }
+            // [r25-tall] A block with households in it may be bought too: its
+            // households get notice and the deal closes when that is up
+            // (`World::close_offers`; the old three-day pass withdrew such
+            // notices the next midnight). This market follows the town's
+            // growth, a few a day at most (about 1% of the buildings a game
+            // year in a big city); the land market's own pressure is
+            // `redevelopment_pressure`.
             // [r18-jobs] A firm that has just grown in place is not sold
             // to be pulled down (two groceries were, two days after their
             // new floors).
@@ -195,14 +193,6 @@ impl World {
         let tenants = blocks.iter().filter_map(|b| self.buildings.get(*b)).map(|b| b.households.len()).sum();
         let noticed = blocks.iter().any(|b| self.buildings.get(*b).is_some_and(|b| b.notice_until.is_some()));
         if !noticed && !self.can_rehouse(tenants) {
-            return false;
-        }
-        // [r25-tall] Empty plots only, unless their notice is already
-        // running: an assembly's notices to several blocks were withdrawn
-        // the next midnight by the old three-day pass and given again, so
-        // it never went ahead over anyone's home. (Occupied blocks are
-        // sold one at a time by `redevelopment_pressure`.)
-        if !noticed && tenants > 0 {
             return false;
         }
         // [r21-homeless] Its households get notice first; the deal goes

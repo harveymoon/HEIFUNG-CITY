@@ -38,7 +38,7 @@ fn line(w: &World) -> String {
     let cases: Vec<nd_sim::world::RedevCase> = w.buildings.keys().filter_map(|b| w.redev_case(b)).collect();
     let per_year: f32 = cases.iter().map(|c| c.rate_per_year).sum();
     let s = &w.estate.stats;
-    let press = format!(" | under pressure {} (first in line {}, tower shadow {}, non-conforming {}, under-built {}; {:.1} sales a real year = {:.2} a game day) offers {} sold {} fell through {} held {}", cases.len(), cases.iter().filter(|c| c.first_in_line).count(), cases.iter().filter(|c| c.tower_shadow).count(), cases.iter().filter(|c| c.non_conforming).count(), cases.iter().filter(|c| c.under_built).count(), per_year, per_year / 4.0, s.redev_offers_total, s.redev_sales_total, s.redev_lapsed_total, s.redev_held_total);
+    let press = format!(" | under pressure {} (first in line {}, tower shadow {}, non-conforming {}; {:.1} sales a real year = {:.2} a game day) offers {} sold {} fell through {} held {}", cases.len(), cases.iter().filter(|c| c.first_in_line).count(), cases.iter().filter(|c| c.tower_shadow).count(), cases.iter().filter(|c| c.non_conforming).count(), per_year, per_year / 4.0, s.redev_offers_total, s.redev_sales_total, s.redev_lapsed_total, s.redev_held_total);
     format!(
         "day {}: pop {} homes {homes} free {free} homeless {} mean rent {:.1} treasury {:.0} | low homes on high land {cheap_dear} ({cheap_dear_homes} homes) | coming down: {}",
         w.clock.day(),

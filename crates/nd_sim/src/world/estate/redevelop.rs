@@ -4,9 +4,8 @@
 //!
 //! A building is *under pressure* when the land under it supports a dearer
 //! tier than it has (a cheap block on dear land), when it is a low-rise in
-//! the shadow of a tower, when the land density asks for at least twice
-//! its floors, or when the ground has been zoned for another use under
-//! it, and a new building there would be worth at least
+//! the shadow of a tower, or when the ground has been zoned for another
+//! use under it, and a new building there would be worth at least
 //! [`REDEV_MIN_GAIN`] times what the old one sells for (a going business's
 //! goodwill is in the price, so a thriving shop is dear to buy out and a
 //! cheap one is not). Each game day such a building has a small chance
@@ -80,9 +79,6 @@ pub struct RedevCase {
     pub tower_shadow: bool,
     /// On ground since zoned for another use.
     pub non_conforming: bool,
-    /// The land density asks for at least twice its floors (and three
-    /// more): far less stands than the street carries.
-    pub under_built: bool,
     /// Chance in a real year that it is sold and rebuilt.
     pub rate_per_year: f32,
 }
@@ -145,11 +141,10 @@ impl World {
         let tier = b.look.map_or(land_tier, |l| l.tier(land_tier));
         let first_in_line = b.tier == Tier::Low && land_tier == Tier::High;
         let tower_shadow = b.floors <= LOW_RISE_FLOORS && towers.iter().any(|(t, p)| *t != bid && p.distance(lot.center) <= TOWER_SHADOW_M);
-        // Far less built than the street carries (the densifying
-        // developers' own test, `World::densify`).
+        // (A building far lower than the street's foot traffic asks for is
+        // the densifying developers', `World::densify`, a few a day.)
         let old = b.floors;
-        let under_built = self.pressure_active() && self.pressure_floors(b.lot) >= old.saturating_mul(2).max(old.saturating_add(3));
-        if !(tier > b.tier || first_in_line || tower_shadow || non_conforming || under_built) {
+        if !(tier > b.tier || first_in_line || tower_shadow || non_conforming) {
             return None;
         }
         let tier = tier.max(b.tier);
@@ -172,7 +167,7 @@ impl World {
         if non_conforming {
             rate *= REDEV_NON_CONFORMING;
         }
-        Some(RedevCase { gain, tier, floors, first_in_line, tower_shadow, non_conforming, under_built, rate_per_year: rate.min(REDEV_RATE_MAX) })
+        Some(RedevCase { gain, tier, floors, first_in_line, tower_shadow, non_conforming, rate_per_year: rate.min(REDEV_RATE_MAX) })
     }
 
     /// "redevelopment pressure: the land supports high tier, 9 floors (4.1x
@@ -199,9 +194,6 @@ impl World {
         }
         if c.non_conforming {
             why.push("non-conforming use");
-        }
-        if c.under_built && why.is_empty() {
-            why.push("far lower than the street carries");
         }
         let why = if why.is_empty() { String::new() } else { format!(" ({})", why.join(", ")) };
         Some(format!(
