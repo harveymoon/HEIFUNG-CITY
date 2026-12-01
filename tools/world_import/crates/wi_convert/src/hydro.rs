@@ -123,6 +123,9 @@ pub struct MainWater<'a> {
     pub sea: &'a [bool],
     /// Distance of each water cell to land, metres.
     pub to_land: &'a [f32],
+    /// OpenStreetMap waterways on the same grid, when they guide the
+    /// routing ([`crate::osm`]).
+    pub guide: Option<&'a crate::osm::Guide>,
 }
 
 /// Build the routing surface for a site.
@@ -184,6 +187,12 @@ pub fn surface(tm: &LocalTm, far_radius_m: f64, clean: &Grid<f32>, raw: &Grid<f3
                     } else if main.water[m] {
                         // Burn: deeper toward mid-channel.
                         v -= 2.0 + (main.to_land[m] * 0.05).min(4.0);
+                        water[k] = true;
+                    } else if let Some(g) = main.guide.filter(|g| g.near_natural[m] <= 22.0) {
+                        // A mapped river or stream: a little lower, and
+                        // filled like seen water, so the route takes it
+                        // where the heights do not say otherwise.
+                        v -= if g.near_river[m] <= 22.0 { 1.5 } else { 1.0 };
                         water[k] = true;
                     } else {
                         let (lat, lon) = geo.geo(x, y);
@@ -495,8 +504,10 @@ pub struct Link {
 }
 
 /// Which cells are streams: see [`RIVER_KM2`], [`BIG_KM2`] and [`SMALL_KM2`]. `observed`
-/// says whether a routing cell lies in observed water.
-pub fn stream_cells(r: &Routed, observed: &dyn Fn(usize) -> bool) -> Vec<bool> {
+/// says whether a routing cell lies in observed water, `mapped` whether it
+/// lies on a river or stream of the map guide ([`crate::osm`]): that counts
+/// like observed water and starts a stream at [`crate::osm::MAPPED_KM2`].
+pub fn stream_cells(r: &Routed, observed: &dyn Fn(usize) -> bool, mapped: &dyn Fn(usize) -> bool) -> Vec<bool> {
     let n = r.recv.len();
     let mut stream = vec![false; n];
     for &c in r.order.iter().rev() {
@@ -505,7 +516,8 @@ pub fn stream_cells(r: &Routed, observed: &dyn Fn(usize) -> bool) -> Vec<bool> {
             let a = r.area_km2[c];
             stream[c] = a >= RIVER_KM2
                 || (a >= BIG_KM2 && (observed(c) || slope_below(r, c, 32) >= FLAT_SLOPE))
-                || (a >= SMALL_KM2 && (observed(c) || slope_below(r, c, 8) >= SMALL_SLOPE));
+                || (a >= SMALL_KM2 && (observed(c) || slope_below(r, c, 8) >= SMALL_SLOPE))
+                || (a >= crate::osm::MAPPED_KM2 && mapped(c));
         }
         if stream[c] {
             let d = r.recv[c];
@@ -715,7 +727,7 @@ mod tests {
         let land = r.order.len() as f32 * 0.0009;
         let out: f32 = (0..r.recv.len()).filter(|&k| r.outlet[k]).map(|k| r.area_km2[k] - 0.0009).sum();
         assert!((out - land).abs() < 0.05 * land, "{out} vs {land}");
-        let stream = stream_cells(&r, &|_| false);
+        let stream = stream_cells(&r, &|_| false, &|_| false);
         let links = network(&r, &stream, 2900.0, &[]);
         assert!(!links.is_empty());
         let main = links.iter().max_by(|a, b| a.area_km2.total_cmp(&b.area_km2)).unwrap();
@@ -773,7 +785,7 @@ mod tests {
         // Put 5000 km² in at the top of the valley.
         let cell = (s.spec.ny as usize - 3) * nx + nx / 2;
         let r = route(&s, 500.0, &[Inflow { cell, area_km2: 5000.0, flow_m3s: 80.0, order: 5 }]);
-        let stream = stream_cells(&r, &|_| false);
+        let stream = stream_cells(&r, &|_| false, &|_| false);
         let links = network(&r, &stream, 2900.0, &[Inflow { cell, area_km2: 5000.0, flow_m3s: 80.0, order: 5 }]);
         let main = links.iter().max_by(|a, b| a.area_km2.total_cmp(&b.area_km2)).unwrap();
         assert!(main.area_km2 > 5000.0 && main.flow_m3s > 80.0 && main.order >= 5, "{main:?}");

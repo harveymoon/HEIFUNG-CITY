@@ -46,6 +46,14 @@ pub struct MapView {
     pub hover: Option<(f64, f64)>,
 }
 
+/// Another square to draw on the map: a saved place (green, with its
+/// coordinates) or an area whose data is already downloaded (blue).
+pub struct Mark {
+    pub area: Area,
+    pub saved: bool,
+    pub label: String,
+}
+
 /// What the user did to the area this frame.
 #[derive(Default)]
 pub struct MapResult {
@@ -84,7 +92,7 @@ impl MapView {
         (self.center.0 + (p.x - c.x) as f64 / s, self.center.1 + (p.y - c.y) as f64 / s)
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, tiles: &mut Tiles, area: &Area) -> MapResult {
+    pub fn show(&mut self, ui: &mut egui::Ui, tiles: &mut Tiles, area: &Area, marks: &[Mark]) -> MapResult {
         let mut out = MapResult::default();
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
@@ -185,6 +193,34 @@ impl MapView {
             }
         }
         tiles.end_frame(&wanted);
+
+        // Downloaded areas (blue) under saved places (green).
+        for saved in [false, true] {
+            for m in marks.iter().filter(|m| m.saved == saved) {
+                let pts: Vec<Pos2> = area_outline(&m.area).iter().map(|&p| self.to_screen(rect, unwrap_near(p, self.center.0))).collect();
+                let bb = Rect::from_points(&pts);
+                if !bb.intersects(rect) {
+                    continue;
+                }
+                let (line, fill) = if saved {
+                    (Stroke::new(2.0, Color32::from_rgb(20, 130, 60)), Color32::from_rgba_unmultiplied(30, 160, 80, 36))
+                } else {
+                    (Stroke::new(1.0, Color32::from_rgb(40, 90, 200)), Color32::from_rgba_unmultiplied(60, 110, 230, 18))
+                };
+                if bb.width() < 8.0 {
+                    painter.circle_filled(bb.center(), if saved { 4.0 } else { 3.0 }, line.color);
+                    continue;
+                }
+                painter.add(Shape::convex_polygon(pts.clone(), fill, Stroke::NONE));
+                painter.add(Shape::closed_line(pts, line));
+                if saved && bb.width() > 90.0 {
+                    let g = painter.layout_no_wrap(m.label.clone(), FontId::proportional(11.0), Color32::BLACK);
+                    let lr = Rect::from_min_size(bb.left_top() + Vec2::new(3.0, 3.0), g.size() + Vec2::new(6.0, 2.0));
+                    painter.rect_filled(lr, 2.0, Color32::from_rgba_unmultiplied(220, 245, 225, 220));
+                    painter.galley(lr.min + Vec2::new(3.0, 1.0), g, Color32::BLACK);
+                }
+            }
+        }
 
         // The far-land circle and the map square.
         let proj = area.projection();
