@@ -9,6 +9,8 @@
 //!   leave the machine.
 //! - [`cog`]: (Cloud-Optimized) GeoTIFF reader over range requests: read
 //!   the IFD, then only the tiles that overlap the area.
+//! - [`ledger`]: which areas are already in the cache, and what a fetch
+//!   would still download (asked without downloading).
 //! - [`zip`]: read one member of a remote zip by range requests.
 //! - [`sources`]: one module per data source (all commercial-OK, see
 //!   `CREDITS.md`), each turning an area into decoded rasters, lines or
@@ -24,6 +26,7 @@
 pub mod cache;
 pub mod cog;
 pub mod http;
+pub mod ledger;
 pub mod sources;
 pub mod zip;
 
@@ -39,11 +42,14 @@ pub struct FetchRequest {
     pub margin_m: f64,
     /// Also fetch the far land (GLO-90 out to `area.far_radius_m`).
     pub far: bool,
+    /// Also ask OpenStreetMap for the waterways of the map's box, as a
+    /// guide for the converter's rivers ([`sources::osm`]). Default on.
+    pub osm: bool,
 }
 
 impl FetchRequest {
     pub fn new(area: Area) -> Self {
-        FetchRequest { area, margin_m: 500.0, far: true }
+        FetchRequest { area, margin_m: 500.0, far: true, osm: true }
     }
 
     /// Geographic box of the map plus margin.
@@ -112,9 +118,15 @@ impl GeoRaster {
         (!self.is_nodata(v)).then_some(v)
     }
 
-    /// Fractional (col, row) of a lat/lon.
+    /// Fractional (col, row) of a lat/lon. Longitudes are taken modulo 360
+    /// degrees relative to the raster, so a raster across the +-180 line
+    /// (its `west_lon` may be below -180) can be asked either way.
     pub fn pixel(&self, lat: f64, lon: f64) -> (f64, f64) {
-        ((lon - self.west_lon) / self.dlon, (self.north_lat - lat) / self.dlat)
+        let mut d = (lon - self.west_lon).rem_euclid(360.0);
+        if d > 180.0 + self.width as f64 * self.dlon / 2.0 {
+            d -= 360.0;
+        }
+        (d / self.dlon, (self.north_lat - lat) / self.dlat)
     }
 
     /// Nearest sample at a lat/lon.
@@ -219,6 +231,21 @@ pub struct GeoRiver {
 
 /// Monthly climate normals at one point (TerraClimate), plus the Koppen
 /// class (Beck 2023 raster value).
+/// One OpenStreetMap waterway, kept only in memory and in the download
+/// cache as a guide for the converter: never written into a site file.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GeoWaterway {
+    /// Class: see the constants in [`sources::osm`] (1 river, 2 stream,
+    /// 3 tidal channel, 4 canal, 5 drain, 6 ditch).
+    pub kind: u8,
+    /// Tagged as not always carrying water.
+    pub intermittent: bool,
+    /// In a tunnel or a culvert.
+    pub tunnel: bool,
+    /// (lat, lon) degrees.
+    pub points: Vec<(f64, f64)>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GeoClimate {
     pub koppen_class: u8,
@@ -267,6 +294,9 @@ pub struct FetchedArea {
     pub far_water_mask: GeoRaster,
     pub land_cover: GeoRaster,
     pub bathymetry: GeoRaster,
+    /// HydroRIVERS reaches over the far bounds (the map bounds without far
+    /// land). Since the rivers lane only used for the flow of rivers that
+    /// enter the area from outside; the river courses come from the heights.
     pub rivers: Vec<GeoRiver>,
     pub climate: GeoClimate,
     /// Credits of what was actually read, with real versions.
@@ -274,9 +304,62 @@ pub struct FetchedArea {
     /// Non-fatal problems (a source that failed, a fallback used).
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// JRC Global Surface Water occurrence over the map: percent of the
+    /// observations 1984-2024 in which a 30 m cell was water (0 = never,
+    /// 100 = always; 255 = no data). Empty when not fetched (and in
+    /// fixtures saved before 2026-12).
+    #[serde(default)]
+    pub surface_water: GeoRaster,
+    /// OpenStreetMap waterways of the map's box (a guide only; empty when
+    /// not asked for or when the map shows none).
+    #[serde(default)]
+    pub waterways: Vec<GeoWaterway>,
+    /// OpenStreetMap was asked and answered (also when it had no ways).
+    #[serde(default)]
+    pub waterways_asked: bool,
 }
 
-const FIXTURE_MAGIC: &[u8; 8] = b"WIFETCH1";
+/// The fixture layout before the OpenStreetMap guide ("WIFETCH2").
+#[derive(Deserialize)]
+struct FetchedAreaV2 {
+    dem: GeoRaster,
+    dem_water_mask: GeoRaster,
+    dem_error: GeoRaster,
+    dem_edit: GeoRaster,
+    dem_fill: GeoRaster,
+    far_dem: GeoRaster,
+    far_water_mask: GeoRaster,
+    land_cover: GeoRaster,
+    bathymetry: GeoRaster,
+    rivers: Vec<GeoRiver>,
+    climate: GeoClimate,
+    credits: Vec<wi_site::Credit>,
+    warnings: Vec<String>,
+    surface_water: GeoRaster,
+}
+
+/// The fixture layout before `surface_water` was added (bincode has no
+/// field names, so an older file needs its own struct).
+#[derive(Deserialize)]
+struct FetchedAreaV1 {
+    dem: GeoRaster,
+    dem_water_mask: GeoRaster,
+    dem_error: GeoRaster,
+    dem_edit: GeoRaster,
+    dem_fill: GeoRaster,
+    far_dem: GeoRaster,
+    far_water_mask: GeoRaster,
+    land_cover: GeoRaster,
+    bathymetry: GeoRaster,
+    rivers: Vec<GeoRiver>,
+    climate: GeoClimate,
+    credits: Vec<wi_site::Credit>,
+    warnings: Vec<String>,
+}
+
+const FIXTURE_MAGIC_V1: &[u8; 8] = b"WIFETCH1";
+const FIXTURE_MAGIC_V2: &[u8; 8] = b"WIFETCH2";
+const FIXTURE_MAGIC: &[u8; 8] = b"WIFETCH3";
 
 impl FetchedArea {
     /// Save as a fixture (deflated bincode): tests run on it offline.
@@ -297,9 +380,50 @@ impl FetchedArea {
     pub fn load(path: &std::path::Path) -> anyhow::Result<FetchedArea> {
         use std::io::Read;
         let b = std::fs::read(path)?;
-        anyhow::ensure!(b.starts_with(FIXTURE_MAGIC), "{}: not a fetched-area fixture", path.display());
+        let old = b.starts_with(FIXTURE_MAGIC_V1);
+        let v2 = b.starts_with(FIXTURE_MAGIC_V2);
+        anyhow::ensure!(old || v2 || b.starts_with(FIXTURE_MAGIC), "{}: not a fetched-area fixture", path.display());
         let mut raw = Vec::new();
         flate2::read::DeflateDecoder::new(&b[8..]).read_to_end(&mut raw)?;
+        if v2 {
+            let v: FetchedAreaV2 = bincode::deserialize(&raw)?;
+            return Ok(FetchedArea {
+                dem: v.dem,
+                dem_water_mask: v.dem_water_mask,
+                dem_error: v.dem_error,
+                dem_edit: v.dem_edit,
+                dem_fill: v.dem_fill,
+                far_dem: v.far_dem,
+                far_water_mask: v.far_water_mask,
+                land_cover: v.land_cover,
+                bathymetry: v.bathymetry,
+                rivers: v.rivers,
+                climate: v.climate,
+                credits: v.credits,
+                warnings: v.warnings,
+                surface_water: v.surface_water,
+                ..Default::default()
+            });
+        }
+        if old {
+            let v: FetchedAreaV1 = bincode::deserialize(&raw)?;
+            return Ok(FetchedArea {
+                dem: v.dem,
+                dem_water_mask: v.dem_water_mask,
+                dem_error: v.dem_error,
+                dem_edit: v.dem_edit,
+                dem_fill: v.dem_fill,
+                far_dem: v.far_dem,
+                far_water_mask: v.far_water_mask,
+                land_cover: v.land_cover,
+                bathymetry: v.bathymetry,
+                rivers: v.rivers,
+                climate: v.climate,
+                credits: v.credits,
+                warnings: v.warnings,
+                ..Default::default()
+            });
+        }
         Ok(bincode::deserialize(&raw)?)
     }
 }
@@ -335,7 +459,7 @@ pub fn fetch_with(req: &FetchRequest, cache: &cache::Cache, progress: &mut dyn F
     let net0 = http::stats();
     let mut out = FetchedArea::default();
     let mut report = FetchReport::default();
-    let total = 7;
+    let total = steps(req).len() as u32;
     let mut done = 0;
     let mut step = |name: &str, out: &mut FetchedArea, report: &mut FetchReport, required: bool, f: &dyn Fn(&mut FetchedArea) -> anyhow::Result<()>| -> anyhow::Result<()> {
         progress(Progress { done, total, message: format!("{name}...") });
@@ -357,29 +481,66 @@ pub fn fetch_with(req: &FetchRequest, cache: &cache::Cache, progress: &mut dyn F
             Err(e) => Err(e.context(format!("{name} (required)"))),
         }
     };
-    step("copernicus-glo30", &mut out, &mut report, true, &|o| sources::copernicus::fetch_map(req, cache, o))?;
-    step("copernicus-glo90", &mut out, &mut report, false, &|o| if req.far { sources::copernicus::fetch_far(req, cache, o) } else { Ok(()) })?;
-    step("esa-worldcover", &mut out, &mut report, false, &|o| sources::worldcover::fetch(req, cache, o))?;
-    step("gebco", &mut out, &mut report, false, &|o| sources::gebco::fetch(req, cache, o))?;
-    step("hydrorivers", &mut out, &mut report, false, &|o| sources::hydrorivers::fetch(req, cache, o))?;
-    step("koppen-beck2023", &mut out, &mut report, false, &|o| sources::koppen::fetch(req, cache, o))?;
-    step("terraclimate", &mut out, &mut report, false, &|o| sources::terraclimate::fetch(req, cache, o))?;
+    for (name, required, f) in steps(req) {
+        step(name, &mut out, &mut report, required, &|o| f(req, cache, o))?;
+    }
     // Credits: only the sources actually read.
     let used = |id: &str| match id {
         "copernicus-glo30" => !out.dem.is_empty(),
         "copernicus-glo90" => !out.far_dem.is_empty(),
         "esa-worldcover" => !out.land_cover.is_empty(),
         "gebco" => !out.bathymetry.is_empty(),
-        "hydrorivers" => !out.warnings.iter().any(|w| w.starts_with("hydrorivers")),
+        "jrc-gsw" => !out.surface_water.is_empty(),
+        // Credited only when its lines were read (islands outside its
+        // cover have none).
+        "hydrorivers" => !out.rivers.is_empty(),
         "koppen-beck2023" => out.climate.koppen_class != 0,
         "terraclimate" => out.climate.tmax_c != [0.0; 12],
+        "osm-waterways" => out.waterways_asked,
         _ => false,
     };
     out.credits = sources::credits().into_iter().filter(|c| used(&c.id)).collect();
     report.seconds = t0.elapsed().as_secs_f64();
     let n = http::stats();
     report.net = http::Stats { bytes: n.bytes - net0.bytes, requests: n.requests - net0.requests, cache_hits: n.cache_hits - net0.cache_hits };
+    // Every source answered: the area is in the cache from now on.
+    if out.warnings.is_empty() {
+        let _ = ledger::record(cache, &req.area);
+    }
     Ok((out, report))
+}
+
+/// One source's fetch.
+pub(crate) type StepFn = fn(&FetchRequest, &cache::Cache, &mut FetchedArea) -> anyhow::Result<()>;
+
+fn far_step(req: &FetchRequest, cache: &cache::Cache, out: &mut FetchedArea) -> anyhow::Result<()> {
+    if req.far {
+        sources::copernicus::fetch_far(req, cache, out)
+    } else {
+        Ok(())
+    }
+}
+
+/// The sources a fetch reads, in order: (credit id, required, fetch).
+pub(crate) fn steps(req: &FetchRequest) -> Vec<(&'static str, bool, StepFn)> {
+    let mut v = base_steps();
+    if req.osm {
+        v.push(("osm-waterways", false, sources::osm::fetch as StepFn));
+    }
+    v
+}
+
+fn base_steps() -> Vec<(&'static str, bool, StepFn)> {
+    vec![
+        ("copernicus-glo30", true, sources::copernicus::fetch_map as StepFn),
+        ("copernicus-glo90", false, far_step as StepFn),
+        ("esa-worldcover", false, sources::worldcover::fetch as StepFn),
+        ("gebco", false, sources::gebco::fetch as StepFn),
+        ("jrc-gsw", false, sources::jrc_gsw::fetch as StepFn),
+        ("hydrorivers", false, sources::hydrorivers::fetch as StepFn),
+        ("koppen-beck2023", false, sources::koppen::fetch as StepFn),
+        ("terraclimate", false, sources::terraclimate::fetch as StepFn),
+    ]
 }
 
 /// What a fetch would ask for, without doing it: for `wi fetch --plan`.
@@ -447,11 +608,14 @@ mod tests {
     fn fixture_round_trip() {
         let mut a = FetchedArea { dem: ramp(), ..Default::default() };
         a.rivers.push(GeoRiver { hyriv_id: 7, points: vec![(1.0, 2.0)], ..Default::default() });
+        a.waterways.push(GeoWaterway { kind: 2, intermittent: true, tunnel: false, points: vec![(1.0, 2.0), (1.1, 2.1)] });
+        a.waterways_asked = true;
         let p = std::env::temp_dir().join(format!("wi_fixture_{}.wifa", std::process::id()));
         a.save(&p).unwrap();
         let b = FetchedArea::load(&p).unwrap();
         std::fs::remove_file(&p).unwrap();
         assert_eq!(b.dem.data, a.dem.data);
         assert_eq!(b.rivers[0].hyriv_id, 7);
+        assert!(b.waterways_asked && b.waterways == a.waterways && b.waterways.len() == 1);
     }
 }

@@ -104,6 +104,7 @@ pub fn example_site(size_m: f64) -> Site {
                 RiverPoint { x: (-0.1 * half) as f32 + 200.0 * (t * 6.0).sin(), y: half as f32 * (1.0 - 1.4 * t), width_m: 30.0 + 20.0 * t, surface_m: 0.0, bed_m: -2.5 }
             })
             .collect(),
+        ..Default::default()
     });
     let sea = GridSpec::centered(size_m + 4000.0, SEA_FLOOR_SPACING_M);
     let mut sea_floor = Grid::filled(sea, 0.0f32);
@@ -180,6 +181,80 @@ mod tests {
         bad.push(0);
         bad.swap(last, last + 1);
         assert!(Site::from_bytes(&bad).is_err());
+    }
+
+    /// A file written by the 1.0 tool (2026-11-30, `wi convert --synthetic
+    /// --size 600`) must keep reading and verifying, whatever is added later.
+    #[test]
+    fn v1_0_files_still_verify() {
+        let bytes = include_bytes!("../tests/fixtures/v1_0_example_600.hfsite");
+        let (h, _) = parse_header(bytes).unwrap();
+        assert_eq!((h.format_major, h.format_minor), (1, 0));
+        let site = Site::from_bytes(bytes).expect("a 1.0 file reads and its fingerprint verifies");
+        assert_eq!(site.rivers.len(), 1);
+        assert!(!site.rivers[0].seasonal && site.rivers[0].next_down == 0);
+        // And it is still checked: one changed height byte is caught.
+        let mut bad = bytes.to_vec();
+        let n = bad.len();
+        bad[n / 2] ^= 0x55;
+        assert!(Site::from_bytes(&bad).is_err());
+    }
+
+    /// A later minor version may add header fields and sections this reader
+    /// does not know: the file must still read and verify (the fingerprint
+    /// covers the stored header bytes), and tampering is still caught.
+    #[test]
+    fn newer_minor_with_unknown_fields_verifies() {
+        let site = example_site(600.0);
+        let bytes = site.to_bytes().unwrap();
+        let len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let text = std::str::from_utf8(&bytes[16..16 + len]).unwrap();
+        // What a 1.2 writer would do: a new field before `sections`, a new
+        // minor, and a fingerprint over its own header bytes.
+        let text = text.replace("format_minor: 1,", "format_minor: 2,").replace(
+            "
+  sections: [",
+            "
+  future_field: \"hello\",
+  sections: [",
+        );
+        let old_fp = parse_header(&bytes).unwrap().0.fingerprint;
+        let rebuild = |text: &str| {
+            let mut out = bytes[..12].to_vec();
+            out[10] = 2;
+            out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+            out.extend_from_slice(text.as_bytes());
+            out.extend_from_slice(&bytes[16 + len..]);
+            out
+        };
+        // With the old fingerprint the changed header is refused...
+        let err = Site::from_bytes(&rebuild(&text)).unwrap_err().to_string();
+        assert!(err.contains("fingerprint mismatch"), "{err}");
+        // ...and with the fingerprint a 1.2 writer would store it reads.
+        let new_fp = err.rsplit("content is ").next().unwrap().trim().to_string();
+        let fixed = text.replace(&old_fp, &new_fp);
+        let back = Site::from_bytes(&rebuild(&fixed)).expect("newer minor reads");
+        assert_eq!(back.height, site.height);
+    }
+
+    #[test]
+    fn river_flags_and_links_round_trip() {
+        let mut site = example_site(600.0);
+        // Without links the optional section is not written.
+        let (h, _) = parse_header(&site.to_bytes().unwrap()).unwrap();
+        assert_eq!((h.format_major, h.format_minor), (1, 1));
+        assert!(!h.sections.iter().any(|s| s.name == "river_links"));
+        let mut second = site.rivers[0].clone();
+        second.source_id = 7;
+        second.seasonal = true;
+        site.rivers[0].next_down = 7;
+        site.rivers.push(second);
+        let bytes = site.to_bytes().unwrap();
+        let (h, _) = parse_header(&bytes).unwrap();
+        assert!(h.sections.iter().any(|s| s.name == "river_links"));
+        let back = Site::from_bytes(&bytes).unwrap();
+        assert_eq!(back, site);
+        assert!(back.rivers[1].seasonal && !back.rivers[0].seasonal && back.rivers[0].next_down == 7);
     }
 
     #[test]

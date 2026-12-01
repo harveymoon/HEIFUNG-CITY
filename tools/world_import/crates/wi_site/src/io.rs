@@ -23,6 +23,7 @@
 //! - `land_cover` u8   main grid   ESA WorldCover codes ([`crate::land_cover`])
 //! - `tree_cover` u8   main grid   percent 0..=100
 //! - `rivers`     records          see [`encode_rivers`]
+//! - `river_links` records         1.1, optional: see [`encode_river_links`]
 //! - `sea_floor`  f32  own grid    depth below sea level, metres (optional)
 //! - `far_height` f32  own grid    far land heights (optional, with far_water)
 //! - `far_water`  u8   own grid    [`WaterKind`] codes (optional)
@@ -30,11 +31,25 @@
 //! Readers skip section names they do not know (a newer minor version may
 //! add some) and refuse a file missing a required one.
 //!
-//! **Fingerprint**: SHA-256 over `b"HFSITE-FP1\0"`, then the header's RON with
-//! `sections` empty and `fingerprint` empty, then for each section in order
-//! its name, a 0 byte, its raw (uncompressed) length as u64 LE and its raw
-//! bytes. It names the content, not the compression, so a different deflate
-//! library gives the same fingerprint. Written as `"sha256:<64 hex>"`.
+//! **Fingerprint** (format 1.1 on): SHA-256 over `b"HFSITE-FP2\0"`, then the
+//! header's *stored bytes* up to (not including) the line that starts the
+//! `sections` field, then for each section in order its name, a 0 byte, its
+//! raw (uncompressed) length as u64 LE and its raw bytes. It names the
+//! content, not the compression, so a different deflate library gives the
+//! same fingerprint. Written as `"sha256:<64 hex>"`. Because the stored
+//! bytes are hashed, a reader checks files of any minor version, older or
+//! newer, without knowing their header fields. Rule for later versions: new
+//! header fields go *before* `sections` (which, with `fingerprint`, stays
+//! last).
+//!
+//! Format 1.0 files used `b"HFSITE-FP1\0"` and the header *re-serialized*
+//! with `sections` and `fingerprint` empty; they are still checked that way
+//! (see [`SiteHeader`]: its 1.0 fields must keep serializing as they did).
+//!
+//! **Versions**: 1.0 (2026-11-30, first). 1.1: fingerprint FP2; river flags
+//! in the river record's reserved word (bit 0: seasonal dry bed); the
+//! optional `river_links` section. A 1.0 reader reads a 1.1 file (it skips
+//! what it does not know); this reader reads and verifies both.
 //!
 //! Writing is deterministic: the same [`Site`] gives the same bytes (no
 //! timestamps, no hash maps, fixed compression level).
@@ -51,7 +66,7 @@ use std::path::Path;
 
 pub const MAGIC: [u8; 8] = *b"HFSITE\r\n";
 pub const FORMAT_MAJOR: u16 = 1;
-pub const FORMAT_MINOR: u16 = 0;
+pub const FORMAT_MINOR: u16 = 1;
 /// File extension, without the dot.
 pub const EXTENSION: &str = "hfsite";
 const PREFIX_LEN: usize = 16;
@@ -59,6 +74,13 @@ const PREFIX_LEN: usize = 16;
 const MAX_HEADER: usize = 16 << 20;
 
 /// The RON header. Small things live here; grids live in sections.
+///
+/// Compatibility: 1.0 files are verified by serializing this struct again,
+/// so the fields below must keep their names, order and formatting. A new
+/// field goes before `sections`, with
+/// `#[serde(default, skip_serializing_if = ...)]` so that it is left out
+/// when it holds its default (the test `v1_0_files_still_verify` guards
+/// this with a stored 1.0 file).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SiteHeader {
     pub format_major: u16,
@@ -151,7 +173,8 @@ fn grid_section<T: Sample>(name: &'static str, g: &Grid<T>) -> RawSection {
 /// Rivers, little-endian:
 /// ```text
 /// u32 river count, then per river:
-///   u64 source_id, u8 stream (0/1), u8 order, u16 reserved (0),
+///   u64 source_id, u8 stream (0/1), u8 order, u16 flags (1.0: 0;
+///   1.1: bit 0 = seasonal dry bed, other bits 0),
 ///   f32 mean_flow_m3s, f32 upstream_area_km2, u32 point count,
 ///   points: f32 x, f32 y, f32 width_m, f32 surface_m, f32 bed_m
 /// ```
@@ -162,7 +185,7 @@ pub fn encode_rivers(rivers: &[River]) -> Vec<u8> {
         o.extend_from_slice(&r.source_id.to_le_bytes());
         o.push(r.stream as u8);
         o.push(r.order);
-        o.extend_from_slice(&0u16.to_le_bytes());
+        o.extend_from_slice(&(r.seasonal as u16 * RIVER_FLAG_SEASONAL).to_le_bytes());
         o.extend_from_slice(&r.mean_flow_m3s.to_le_bytes());
         o.extend_from_slice(&r.upstream_area_km2.to_le_bytes());
         o.extend_from_slice(&(r.points.len() as u32).to_le_bytes());
@@ -198,6 +221,7 @@ pub fn decode_rivers(b: &[u8]) -> Result<Vec<River>> {
         let source_id = u64::from_le_bytes(c.take(8)?.try_into()?);
         let head = c.take(4)?;
         let (stream, order) = (head[0] != 0, head[1]);
+        let flags = u16::from_le_bytes([head[2], head[3]]);
         let mean_flow_m3s = c.f32()?;
         let upstream_area_km2 = c.f32()?;
         let np = c.u32()? as usize;
@@ -206,10 +230,33 @@ pub fn decode_rivers(b: &[u8]) -> Result<Vec<River>> {
         for _ in 0..np {
             points.push(RiverPoint { x: c.f32()?, y: c.f32()?, width_m: c.f32()?, surface_m: c.f32()?, bed_m: c.f32()? });
         }
-        rivers.push(River { source_id, stream, order, mean_flow_m3s, upstream_area_km2, points });
+        rivers.push(River { source_id, stream, order, mean_flow_m3s, upstream_area_km2, points, seasonal: flags & RIVER_FLAG_SEASONAL != 0, next_down: 0 });
     }
     ensure!(c.0.is_empty(), "trailing bytes in rivers section");
     Ok(rivers)
+}
+
+/// Bit 0 of a river record's flags word: a seasonal dry bed.
+pub const RIVER_FLAG_SEASONAL: u16 = 1;
+
+/// Format 1.1, optional (written when any river has a `next_down`): which
+/// reach each river flows into. Little-endian: `u32` river count (the same
+/// as in `rivers`), then per river, in the same order, `u64 next_down`.
+pub fn encode_river_links(rivers: &[River]) -> Vec<u8> {
+    let mut o = Vec::with_capacity(4 + rivers.len() * 8);
+    o.extend_from_slice(&(rivers.len() as u32).to_le_bytes());
+    for r in rivers {
+        o.extend_from_slice(&r.next_down.to_le_bytes());
+    }
+    o
+}
+
+fn apply_river_links(b: &[u8], rivers: &mut [River]) -> Result<()> {
+    ensure!(b.len() == 4 + rivers.len() * 8 && u32::from_le_bytes(b[0..4].try_into()?) as usize == rivers.len(), "river_links does not match the rivers section");
+    for (k, r) in rivers.iter_mut().enumerate() {
+        r.next_down = u64::from_le_bytes(b[4 + k * 8..12 + k * 8].try_into()?);
+    }
+    Ok(())
 }
 
 fn raw_sections(site: &Site) -> Vec<RawSection> {
@@ -221,6 +268,9 @@ fn raw_sections(site: &Site) -> Vec<RawSection> {
         grid_section("tree_cover", &site.tree_cover),
         RawSection { name: "rivers", dtype: DType::Records, grid: None, raw: encode_rivers(&site.rivers) },
     ];
+    if site.rivers.iter().any(|r| r.next_down != 0) {
+        s.push(RawSection { name: "river_links", dtype: DType::Records, grid: None, raw: encode_river_links(&site.rivers) });
+    }
     if let Some(g) = &site.sea_floor {
         s.push(grid_section("sea_floor", g));
     }
@@ -236,13 +286,34 @@ fn header_ron(h: &SiteHeader) -> Result<String> {
     Ok(ron::ser::to_string_pretty(h, cfg)?)
 }
 
-fn fingerprint(canonical: &SiteHeader, sections: &[(String, Vec<u8>)]) -> Result<String> {
+/// Where the `sections` field starts in a stored header: the fingerprint
+/// covers the bytes before it. Strings in RON never hold a raw line break,
+/// so this line cannot appear inside a note.
+const SECTIONS_LINE: &str = "\n  sections: [";
+
+/// The part of a stored header the 1.1 fingerprint covers.
+fn fingerprinted_part(header_text: &str) -> Result<&str> {
+    let at = header_text.rfind(SECTIONS_LINE).context("header has no sections field")?;
+    Ok(&header_text[..at])
+}
+
+/// The 1.0 fingerprint: over the header serialized again.
+fn fingerprint_v1_0(canonical: &SiteHeader, sections: &[(String, Vec<u8>)]) -> Result<String> {
     let mut c = canonical.clone();
     c.sections.clear();
     c.fingerprint.clear();
+    hash(b"HFSITE-FP1\0", header_ron(&c)?.as_bytes(), sections)
+}
+
+/// The 1.1 fingerprint: over the stored header bytes before `sections`.
+fn fingerprint(header_text: &str, sections: &[(String, Vec<u8>)]) -> Result<String> {
+    hash(b"HFSITE-FP2\0", fingerprinted_part(header_text)?.as_bytes(), sections)
+}
+
+fn hash(tag: &[u8], header_part: &[u8], sections: &[(String, Vec<u8>)]) -> Result<String> {
     let mut h = Sha256::new();
-    h.update(b"HFSITE-FP1\0");
-    h.update(header_ron(&c)?.as_bytes());
+    h.update(tag);
+    h.update(header_part);
     for (name, raw) in sections {
         h.update(name.as_bytes());
         h.update([0u8]);
@@ -273,7 +344,9 @@ impl Site {
             fingerprint: String::new(),
         };
         let named: Vec<(String, Vec<u8>)> = raws.iter().map(|r| (r.name.to_string(), r.raw.clone())).collect();
-        header.fingerprint = fingerprint(&header, &named)?;
+        // The fingerprint covers the header text before `sections`, which
+        // does not change when the sections and the fingerprint are filled in.
+        header.fingerprint = fingerprint(&header_ron(&header)?, &named)?;
         let mut stored = Vec::new();
         for r in &raws {
             let size = r.dtype.size();
@@ -297,6 +370,7 @@ impl Site {
     /// Parse and check a whole file (fingerprint included).
     pub fn from_bytes(bytes: &[u8]) -> Result<Site> {
         let (header, mut at) = parse_header(bytes)?;
+        let header_text = std::str::from_utf8(&bytes[PREFIX_LEN..at]).context("header is not UTF-8")?;
         let mut raws: Vec<(String, Vec<u8>)> = Vec::new();
         let mut found: std::collections::BTreeMap<String, (Section, Vec<u8>)> = Default::default();
         for s in &header.sections {
@@ -311,14 +385,10 @@ impl Site {
             ensure!(found.insert(s.name.clone(), (s.clone(), raw)).is_none(), "section {:?} appears twice", s.name);
         }
         ensure!(at == bytes.len(), "{} stray bytes after the last section", bytes.len() - at);
-        // A newer minor may carry header fields this reader drops, so its
-        // fingerprint cannot be recomputed here; trust it.
-        #[allow(clippy::absurd_extreme_comparisons)]
-        let same_or_older = header.format_minor <= FORMAT_MINOR;
-        if same_or_older {
-            let fp = fingerprint(&header, &raws)?;
-            ensure!(fp == header.fingerprint, "fingerprint mismatch: file says {}, content is {}", header.fingerprint, fp);
-        }
+        // 1.0: the header serialized again. 1.1 and any later minor: the
+        // stored header bytes, so new header fields never break the check.
+        let fp = if header.format_minor == 0 { fingerprint_v1_0(&header, &raws)? } else { fingerprint(header_text, &raws)? };
+        ensure!(fp == header.fingerprint, "fingerprint mismatch: file says {}, content is {}", header.fingerprint, fp);
 
         fn grid<T: Sample>(found: &mut std::collections::BTreeMap<String, (Section, Vec<u8>)>, name: &str) -> Result<Option<Grid<T>>> {
             let Some((s, raw)) = found.remove(name) else { return Ok(None) };
@@ -334,7 +404,10 @@ impl Site {
         let lake_id = need(grid::<u16>(&mut found, "lake_id")?, "lake_id")?;
         let land_cover = need(grid::<u8>(&mut found, "land_cover")?, "land_cover")?;
         let tree_cover = need(grid::<u8>(&mut found, "tree_cover")?, "tree_cover")?;
-        let rivers = decode_rivers(&need(found.remove("rivers"), "rivers")?.1)?;
+        let mut rivers = decode_rivers(&need(found.remove("rivers"), "rivers")?.1)?;
+        if let Some((_, links)) = found.remove("river_links") {
+            apply_river_links(&links, &mut rivers)?;
+        }
         let sea_floor = grid::<f32>(&mut found, "sea_floor")?;
         let far = match (grid::<f32>(&mut found, "far_height")?, grid::<u8>(&mut found, "far_water")?) {
             (Some(height), Some(water)) => Some(FarLand { height, water }),

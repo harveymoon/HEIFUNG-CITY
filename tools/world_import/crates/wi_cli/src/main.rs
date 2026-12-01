@@ -9,6 +9,9 @@
 //! wi preview x.hfsite [--out DIR]                               preview PNGs + summary
 //! wi preview --synthetic --size 10800                         same for a made-up site
 //! wi testset testset.txt [--size 10800] [--only NAME]           fetch + convert + preview a list of places
+//! wi rivers  a.hfsite b.hfsite [--table t.md]                   river quality of site files (see wi_convert::quality)
+//! wi coast   before.hfsite after.hfsite [--pair p.png]         what changed along the shore (see wi_convert::coast)
+//! wi cache missing [--clear] [--source ID]                      list / forget "this tile does not exist" markers
 //! ```
 
 use anyhow::Result;
@@ -109,6 +112,12 @@ enum Cmd {
         /// game keeps all water at 0 m).
         #[arg(long)]
         lowest_water_datum: bool,
+        /// Man-made shore works: keep | harbour (remove them, default) | reclaimed (also large reclaimed land).
+        #[arg(long, default_value = "harbour")]
+        coast: String,
+        /// Do not ask OpenStreetMap for waterways and do not use them as a guide for the rivers.
+        #[arg(long)]
+        no_osm: bool,
         /// Also write a PNG preview (map | relief); with --fixture also
         /// <name>_raw.png of the uncleaned surface model.
         #[arg(long)]
@@ -151,6 +160,41 @@ enum Cmd {
         table: Option<PathBuf>,
         #[arg(long)]
         cache: Option<PathBuf>,
+        /// Man-made shore works: keep | harbour | reclaimed.
+        #[arg(long, default_value = "harbour")]
+        coast: String,
+        /// Do not ask OpenStreetMap for waterways and do not use them.
+        #[arg(long)]
+        no_osm: bool,
+    },
+    /// Compare the shore of two site files of the same area.
+    Coast {
+        before: PathBuf,
+        after: PathBuf,
+        /// Write before | after | change side by side.
+        #[arg(long)]
+        pair: Option<PathBuf>,
+        /// Cut the picture to a window: "x,y,width" in metres from the centre.
+        #[arg(long, allow_hyphen_values = true)]
+        window: Option<String>,
+    },
+    /// Measure the rivers of site files against the fetched heights and
+    /// the water seen from space (fetches the area through the cache).
+    Rivers {
+        /// Site files.
+        files: Vec<PathBuf>,
+        /// Also write the rows as a Markdown table here.
+        #[arg(long)]
+        table: Option<PathBuf>,
+        #[arg(long)]
+        cache: Option<PathBuf>,
+    },
+    /// Look after the download cache.
+    Cache {
+        #[command(subcommand)]
+        what: CacheCmd,
+        #[arg(long, global = true)]
+        cache: Option<PathBuf>,
     },
     /// Show a site file's header and check it.
     Info {
@@ -159,6 +203,97 @@ enum Cmd {
         #[arg(long)]
         full: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum CacheCmd {
+    /// The markers that say "the server does not have this tile" (an
+    /// all-sea tile). A fetch never asks for a marked tile again, so a
+    /// wrong marker turns land into sea: clear them if a place looks wrong.
+    Missing {
+        /// Forget them: the next fetch asks the server again.
+        #[arg(long)]
+        clear: bool,
+        /// Only this source (a credit id, e.g. copernicus-glo30).
+        #[arg(long)]
+        source: Option<String>,
+    },
+}
+
+fn coast_mode(s: &str) -> Result<wi_convert::coast::CoastMode> {
+    use wi_convert::coast::CoastMode;
+    Ok(match s {
+        "keep" => CoastMode::Keep,
+        "harbour" | "harbor" => CoastMode::RemoveHarbourWorks,
+        "reclaimed" => CoastMode::RemoveReclaimed,
+        _ => anyhow::bail!("--coast takes keep, harbour or reclaimed"),
+    })
+}
+
+/// The header of `wi coast` rows.
+const COAST_HEADER: &str =
+    "| site | land to water | water to land | share of the map changed | longest straight shore before | after | shore works (site notes) |\n|---|---|---|---|---|---|---|\n";
+
+fn coast_compare(before: &std::path::Path, after: &std::path::Path, pair: Option<&std::path::Path>, window: Option<&str>) -> Result<String> {
+    let (a, b) = (Site::read_file(before)?, Site::read_file(after)?);
+    anyhow::ensure!(a.height.spec == b.height.spec, "the two sites are not the same area");
+    let (to_water, to_land) = wi_convert::coast::changed_area(&a, &b);
+    let (sa, sb) = (wi_convert::coast::longest_straight_run(&a), wi_convert::coast::longest_straight_run(&b));
+    let note = b.notes.iter().find(|n| n.starts_with("coast: ")).map(|n| n["coast: ".len()..].to_string()).unwrap_or_else(|| "-".into());
+    let name = after.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let map_m2 = a.area.size_m * a.area.size_m;
+    if let Some(p) = pair {
+        use wi_app::preview::{ColorGrid, Image, Layers};
+        let spec = a.height.spec;
+        let (ia, ib) = (ColorGrid::new(&a, Layers::default()).plan_image(), ColorGrid::new(&b, Layers::default()).plan_image());
+        // The window, in picture pixels (north up).
+        let (x0, y0, w) = match window {
+            Some(t) => {
+                let v: Vec<f64> = t.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+                anyhow::ensure!(v.len() == 3, "--window takes x,y,width in metres");
+                let w = (v[2] / spec.spacing_m).round().max(8.0) as i64;
+                let cx = ((v[0] - spec.origin_x) / spec.spacing_m).round() as i64;
+                let cy = spec.ny as i64 - 1 - ((v[1] - spec.origin_y) / spec.spacing_m).round() as i64;
+                ((cx - w / 2).clamp(0, spec.nx as i64 - w.min(spec.nx as i64)), (cy - w / 2).clamp(0, spec.ny as i64 - w.min(spec.ny as i64)), w.min(spec.nx as i64))
+            }
+            None => (0, 0, spec.nx as i64),
+        };
+        // Small windows are enlarged so a pier is more than a pixel.
+        let zoom = (900 / w).clamp(1, 6) as u32;
+        let (pw, gap) = (w as u32 * zoom, 8u32);
+        let mut out = Image::new(pw * 3 + gap * 2, pw, [20, 20, 20, 255]);
+        let land = wi_site::WaterKind::Land as u8;
+        for py in 0..pw {
+            for px in 0..pw {
+                let (sx, sy) = ((x0 + (px / zoom) as i64) as u32, (y0 + (py / zoom) as i64) as u32);
+                let (ca, cb) = (ia.get(sx, sy), ib.get(sx, sy));
+                out.put(px, py, ca);
+                out.put(pw + gap + px, py, cb);
+                // Change: the result, greyed, with removed land in red and
+                // filled water in green.
+                let k = (spec.ny - 1 - sy) as usize * spec.nx as usize + sx as usize;
+                let (wa, wb) = (a.water.data[k] != land, b.water.data[k] != land);
+                let grey = ((cb[0] as u32 + cb[1] as u32 + cb[2] as u32) / 3) as u8;
+                let c = match (wa, wb) {
+                    (false, true) => [235, 60, 50, 255],
+                    (true, false) => [60, 210, 90, 255],
+                    _ => [grey / 2 + 40, grey / 2 + 40, grey / 2 + 40, 255],
+                };
+                out.put(2 * (pw + gap) + px, py, c);
+            }
+        }
+        out.save_png(p)?;
+        println!("wrote {} (before | after | change: red = land removed, green = water filled)", p.display());
+    }
+    Ok(format!(
+        "| {name} | {:.1} ha | {:.1} ha | {:.2}% | {:.0} m | {:.0} m | {} |",
+        to_water / 1e4,
+        to_land / 1e4,
+        (to_water + to_land) * 100.0 / map_m2,
+        sa,
+        sb,
+        note.replace('|', "/")
+    ))
 }
 
 fn cache(p: &Option<PathBuf>) -> wi_fetch::cache::Cache {
@@ -231,12 +366,14 @@ fn main() -> Result<()> {
                 println!("saved {} ({} bytes)", p.display(), std::fs::metadata(&p)?.len());
             }
         }
-        Cmd::Convert { lat, lon, size, far, synthetic, fixture, wbm, out, cache: c, vertical_scale, smoothing, detail, lowest_water_datum, preview } => {
+        Cmd::Convert { lat, lon, size, far, synthetic, fixture, wbm, out, cache: c, vertical_scale, smoothing, detail, lowest_water_datum, coast, no_osm, preview } => {
             let opts = wi_convert::ConvertOptions {
                 vertical_scale,
                 smoothing,
                 detail,
                 datum: if lowest_water_datum { wi_convert::Datum::LowestWater } else { wi_convert::Datum::SeaLevel },
+                coast: coast_mode(&coast)?,
+                osm_guide: !no_osm,
             };
             let t0 = std::time::Instant::now();
             let site = if synthetic {
@@ -257,7 +394,8 @@ fn main() -> Result<()> {
             } else {
                 let (Some(lat), Some(lon)) = (lat, lon) else { anyhow::bail!("--lat and --lon are needed (or --synthetic / --fixture)") };
                 let place = Place { lat, lon, size, far };
-                let req = wi_fetch::FetchRequest::new(place.area()?);
+                let mut req = wi_fetch::FetchRequest::new(place.area()?);
+                req.osm = !no_osm;
                 let data = wi_fetch::fetch(&req, &cache(&c))?;
                 println!("fetched in {:.2} s", t0.elapsed().as_secs_f64());
                 let t1 = std::time::Instant::now();
@@ -298,7 +436,13 @@ fn main() -> Result<()> {
             }
             println!("rendered in {:.2} s", t.elapsed().as_secs_f32());
         }
-        Cmd::Testset { list, size, only, runs, shots, table, cache: c } => {
+        Cmd::Coast { before, after, pair, window } => {
+            let row = coast_compare(&before, &after, pair.as_deref(), window.as_deref())?;
+            print!("{COAST_HEADER}");
+            println!("{row}");
+        }
+        Cmd::Testset { list, size, only, runs, shots, table, cache: c, coast, no_osm } => {
+            let opts = wi_convert::ConvertOptions { coast: coast_mode(&coast)?, osm_guide: !no_osm, ..Default::default() };
             let runs = runs.unwrap_or_else(|| PathBuf::from(wi_app::RUNS_DIR).join("testset"));
             let shots = shots.unwrap_or_else(|| PathBuf::from(wi_app::SHOTS_DIR).join("testset"));
             let table = table.unwrap_or_else(|| runs.join("testset_table.md"));
@@ -314,7 +458,7 @@ fn main() -> Result<()> {
                 }
                 let place = Place { lat: f[2].parse()?, lon: f[3].parse()?, size, far: wi_site::DEFAULT_FAR_RADIUS_M };
                 println!("=== {} ({}) {} {}", f[0], f[1], place.lat, place.lon);
-                let row = match testset_one(f[0], f[1], &place, &cache(&c), &runs, &shots) {
+                let row = match testset_one(f[0], f[1], &place, &cache(&c), &runs, &shots, &opts) {
                     Ok(r) => r,
                     Err(e) => {
                         println!("FAILED: {e:#}");
@@ -331,6 +475,39 @@ fn main() -> Result<()> {
             }
             std::fs::write(&table, md)?;
             println!("wrote {}", table.display());
+        }
+        Cmd::Rivers { files, table, cache: c } => {
+            anyhow::ensure!(!files.is_empty(), "give at least one site file");
+            let mut md = String::from(wi_convert::quality::RiverQuality::TABLE_HEADER);
+            for f in &files {
+                let site = Site::read_file(f)?;
+                // The measure uses heights and seen water only.
+                let mut req = wi_fetch::FetchRequest::new(site.area.clone());
+                req.osm = false;
+                let data = wi_fetch::fetch(&req, &cache(&c))?;
+                let q = wi_convert::quality::river_quality(&site, &data);
+                let name = f.file_stem().unwrap_or_default().to_string_lossy();
+                let row = q.row(&name);
+                println!("{row}");
+                md.push_str(&row);
+                md.push('\n');
+            }
+            if let Some(t) = table {
+                std::fs::write(&t, md)?;
+                println!("wrote {}", t.display());
+            }
+        }
+        Cmd::Cache { what: CacheCmd::Missing { clear, source }, cache: c } => {
+            let c = cache(&c);
+            let markers = c.missing_markers(source.as_deref());
+            for m in &markers {
+                println!("{}", m.strip_prefix(&c.root).unwrap_or(m).parent().unwrap_or(m).display());
+            }
+            if clear {
+                println!("cleared {} markers", c.clear_missing(source.as_deref())?);
+            } else {
+                println!("{} tiles marked missing (wi cache missing --clear forgets them)", markers.len());
+            }
         }
         Cmd::Info { file, full } => {
             let h = wi_site::read_header(&file)?;
@@ -369,12 +546,21 @@ const TESTSET_HEADER: &str = "| Place | Kind | Centre | Köppen | Download | Fet
 
 /// One test-set place: fetch with a cost report, convert, write the site
 /// file and the preview pictures; returns the Markdown table row.
-fn testset_one(name: &str, kind: &str, place: &Place, cache: &wi_fetch::cache::Cache, runs: &std::path::Path, shots: &std::path::Path) -> Result<String> {
-    let req = wi_fetch::FetchRequest::new(place.area()?);
+fn testset_one(
+    name: &str,
+    kind: &str,
+    place: &Place,
+    cache: &wi_fetch::cache::Cache,
+    runs: &std::path::Path,
+    shots: &std::path::Path,
+    opts: &wi_convert::ConvertOptions,
+) -> Result<String> {
+    let mut req = wi_fetch::FetchRequest::new(place.area()?);
+    req.osm = opts.osm_guide;
     let (data, rep) = wi_fetch::fetch_with(&req, cache, &mut |p| eprintln!("  [{}/{}] {}", p.done, p.total, p.message))?;
     print_fetched(&data, &rep);
     let t1 = std::time::Instant::now();
-    let site = wi_convert::convert(&req.area, &data, &wi_convert::ConvertOptions::default())?;
+    let site = wi_convert::convert(&req.area, &data, opts)?;
     let conv_s = t1.elapsed().as_secs_f64();
     let out = runs.join(format!("{name}.hfsite"));
     site.write_file(&out)?;
