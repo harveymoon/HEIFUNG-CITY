@@ -63,6 +63,17 @@ impl World {
         }
         let before = std::mem::take(&mut self.master);
         self.master = project.apply_to(&before);
+        // [r25-site2] A changed road or zone with a point that is not on
+        // the map (not a number, or hundreds of kilometres out) is refused
+        // here, in words, before anything is built from it.
+        let fault = self.master.gestures.iter().filter(|(id, g)| before.gestures.get(*id) != Some(*g)).find_map(|(_, g)| crate::plan::line_fault(g.points()));
+        if let Some(why) = fault {
+            let why = format!("The plan cannot be built: {why}.");
+            self.master = before;
+            self.project = Some(project);
+            self.implement_refused = Some(why.clone());
+            return Err(why);
+        }
         // [w1-roads] Curved roads through the project's junctions get their
         // point there before they are built.
         let touched: std::collections::BTreeSet<GestureId> = self.master.gestures.iter().filter(|(id, g)| before.gestures.get(*id) != Some(*g)).map(|(id, _)| *id).collect();
@@ -77,6 +88,8 @@ impl World {
         let traps_before = crate::prof!("impl.traps", self.roads.traps());
         // [r19-midnight] The roads mend_curves laid, if it changed nothing.
         self.rebuild_from_master_laid(trial, laid);
+        // [r25-site2] Roads the build had to leave out say so.
+        self.plan_warnings.extend(self.roads.faults.iter().map(|f| format!("Warning: {f}.")));
         if trial {
             return Ok(());
         }

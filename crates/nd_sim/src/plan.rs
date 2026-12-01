@@ -180,6 +180,27 @@ pub fn sample_curve(pts: &[Vec2]) -> Vec<Vec2> {
     out
 }
 
+/// [r25-site2] No point of a planned line may lie further than this from
+/// the middle of the map, metres (the far land ends well inside it).
+pub const LINE_LIMIT: f32 = 200_000.0;
+/// [r25-site2] The most points a line may have, drawn or built (a line
+/// across the whole limit sampled every metre and a half).
+pub const LINE_MAX_POINTS: usize = 400_000;
+
+/// [r25-site2] Why a line cannot be built, if so: a point that is not a
+/// number or lies off the map past [`LINE_LIMIT`], or more points than
+/// [`LINE_MAX_POINTS`]. Everything that lays a road works in steps along
+/// its length, so a line that passes this is laid in bounded time and
+/// memory; one that does not is refused with these words.
+pub fn line_fault(pts: &[Vec2]) -> Option<String> {
+    if pts.len() > LINE_MAX_POINTS {
+        return Some(format!("it has {} points (the most is {LINE_MAX_POINTS})", pts.len()));
+    }
+    let bad = pts.iter().position(|p| !(p.x.is_finite() && p.y.is_finite() && p.x.abs() <= LINE_LIMIT && p.y.abs() <= LINE_LIMIT))?;
+    let p = pts[bad];
+    Some(if p.x.is_finite() && p.y.is_finite() { format!("point {} of {} is {:.0} km from the middle of the map (the limit is {:.0} km)", bad + 1, pts.len(), p.x.abs().max(p.y.abs()) / 1000.0, LINE_LIMIT / 1000.0) } else { format!("point {} of {} is not a place on the map", bad + 1, pts.len()) })
+}
+
 /// [w1-roads] For serde: a level of 0 is not written.
 pub fn is_zero(x: &f32) -> bool {
     *x == 0.0

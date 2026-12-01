@@ -15,6 +15,11 @@
 use super::*;
 use crate::landscape::Tile;
 
+/// [r25-site2] For tests and the probes: 1 = always rebuild the city from
+/// its plan when land is taken in (as before), 2 = never, 0 = as the game
+/// decides (`World::land_only_grew`).
+pub static LAND_REBUILD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 impl World {
     /// Take the tiles in as the city's land: the ground, the grids and the
     /// ways follow, and what is under way at the old edge is carried on to
@@ -22,15 +27,52 @@ impl World {
     pub(in crate::world) fn take_land(&mut self, tiles: &[Tile]) {
         let old = self.landscape.way_reach();
         let deck = self.bridge_metres_now();
-        let land = self.landscape.with_tiles(tiles);
+        let land = crate::prof!("tl.with_tiles", self.landscape.with_tiles(tiles));
         self.landscape.set(land);
         // [r24-tiles] Deck already on the new land came with it.
-        self.bridges_came_with_land(deck);
-        self.grow_grids();
+        crate::prof!("tl.bridges", self.bridges_came_with_land(deck));
+        crate::prof!("tl.grids", self.grow_grids());
         let half = self.landscape.land_half();
         self.contamination.grow_to(half);
-        self.rebuild_from_plan();
-        self.carry_past_old_reach(old);
+        // [r25-site2] On a real place the ground and the water are the
+        // site's whatever is owned: when the ways to elsewhere end where
+        // they did and nothing is cut on the new land, the roads, the
+        // parcels and the lots are exactly as they were, and only what
+        // reads the extent of the land is settled again (the whole city
+        // was rebuilt from its plan for every tile: 1.5 to 2.4 s in a
+        // town of 10,000).
+        let light = match LAND_REBUILD.load(std::sync::atomic::Ordering::Relaxed) {
+            1 => false,
+            2 => true,
+            _ => self.land_only_grew(old, tiles),
+        };
+        if light {
+            crate::prof!("tl.settle", self.settle_new_land());
+        } else {
+            crate::prof!("tl.rebuild", self.rebuild_from_plan());
+        }
+        crate::prof!("tl.carry", self.carry_past_old_reach(old));
+    }
+
+    /// [r25-site2] Did taking in `tiles` change nothing but the extent of
+    /// the land? True on a real place when the ways to elsewhere end where
+    /// they did (`old` reach) and no parcel was waiting on the new land.
+    fn land_only_grew(&self, old: f32, tiles: &[Tile]) -> bool {
+        self.landscape.site_ground().is_some()
+            && (self.landscape.way_reach() - old).abs() < 0.5
+            && !self.parcel_cut.raw.iter().any(|p| tiles.contains(&crate::landscape::tile_of(p.center)))
+    }
+
+    /// [r25-site2] What a rebuild from the plan does for land that only
+    /// grew: the plan's and the roads' versions move on (the game draws
+    /// the ground again), and the built ground is made over the new land.
+    fn settle_new_land(&mut self) {
+        self.plan_changed();
+        self.roads.version += 1;
+        crate::prof!("rb.ground", self.rebuild_ground());
+        self.events.push(SimEvent::RoadsChanged);
+        self.events.push(SimEvent::LotsChanged);
+        self.events.push(SimEvent::PlanChanged);
     }
 
     /// Tiles taken in without a purchase: no price, no check that each is

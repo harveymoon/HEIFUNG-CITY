@@ -17,6 +17,8 @@ use super::guard;
 /// normally takes milliseconds; a long `step` or a stalled window can take
 /// longer, and the caller gets a 504 rather than hanging forever.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+/// [r25-site2] The wait for a read that must answer (`tiles`).
+const PATIENT_REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long to wait for a command the main thread has already started
 /// (a `step` of many days can run for a minute).
 const LONG_REPLY_TIMEOUT: Duration = Duration::from_secs(300);
@@ -150,13 +152,19 @@ fn handle(mut req: tiny_http::Request, tx: &Queue, port: u16) {
     let reply = match cmd {
         Err((status, error)) => Reply { status, body: json!({ "ok": false, "error": error }) },
         Ok(cmd) => {
+            // [r25-site2] `tiles` is asked right after a tile is bought,
+            // while the game is still taking the land in (a frame of a
+            // second or more on a big place): it waits for its list
+            // instead of being withdrawn. It changes nothing, so a caller
+            // who gave up loses nothing by its running late.
+            let wait = if cmd.get("cmd").and_then(Value::as_str).is_some_and(|c| matches!(c, "tiles" | "land_tiles")) { PATIENT_REPLY_TIMEOUT } else { REPLY_TIMEOUT };
             let (reply_tx, reply_rx) = mpsc::channel();
             let state = Arc::new(AtomicU8::new(QUEUED));
             if !tx.send(Pending { cmd, reply: reply_tx, state: state.clone() }) {
                 // The app is shutting down; the receiver is gone.
                 return;
             }
-            match reply_rx.recv_timeout(REPLY_TIMEOUT) {
+            match reply_rx.recv_timeout(wait) {
                 Ok(r) => r,
                 // Not started yet: withdraw it, so the caller can retry
                 // without the command running twice.

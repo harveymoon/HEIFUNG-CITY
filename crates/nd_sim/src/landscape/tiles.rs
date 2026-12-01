@@ -113,6 +113,25 @@ pub fn tile_direction(t: Tile) -> &'static str {
 }
 
 impl Landscape {
+    /// [r25-site2] The compass name of tile `t` on this land. On a real
+    /// site the compass is the real one and north is `-y` (as the nav pad
+    /// and the map show it); a generated map keeps the names its tiles
+    /// always had ([`tile_direction`], where `+y` is called north).
+    pub fn tile_direction(&self, t: Tile) -> &'static str {
+        if self.site.is_some() { tile_direction((t.0, -t.1)) } else { tile_direction(t) }
+    }
+
+    /// [r25-site2] The name of a side of the map on this land: on a real
+    /// site north is `-y`, so [`MapEdge::North`] (the `+y` side) is called
+    /// south there and the other way round.
+    pub fn edge_label(&self, e: MapEdge) -> &'static str {
+        match (self.site.is_some(), e) {
+            (true, MapEdge::North) => "south",
+            (true, MapEdge::South) => "north",
+            _ => e.label(),
+        }
+    }
+
     /// [r25-site] The outermost ring whose land can be bought: [`MAX_RING`]
     /// on a generated map, [`SITE_MAX_RING`] on a real site (where the
     /// site's own square is the other bound).

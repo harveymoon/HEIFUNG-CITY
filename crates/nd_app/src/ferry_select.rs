@@ -463,7 +463,7 @@ fn labels(mut contexts: bevy_egui::EguiContexts, sim: Res<Sim>, selection: Res<S
 fn end_label(w: &World, from: BuildingId, end: LineEnd, l: &WaterLine) -> String {
     match end {
         LineEnd::Town(k) => {
-            let edge = w.ferry_towns(l.from).get(k as usize).map_or("", |t| t.edge.label());
+            let edge = w.ferry_towns(l.from).get(k as usize).map_or("", |t| w.landscape.edge_label(t.edge));
             format!("{} (off the map, {edge})", w.ferry_town_name(from, k))
         }
         LineEnd::Elsewhere => "to the open sea".into(),
