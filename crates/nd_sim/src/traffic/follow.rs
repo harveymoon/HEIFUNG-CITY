@@ -122,6 +122,12 @@ impl Traffic {
                         // Merging traffic yields; the highway mainline does not.
                         let barging = run.is_some() || car.drive.profile.ignores_signals;
                         if !ring && !barging && !inter.signalized && inter.approaches >= 3 && !lane.highway {
+                            // [r23-roads] (GAP-6) A stop sign: to the line
+                            // and stand there before anything else.
+                            let me = self.net.control_of(lane);
+                            if me == Control::Stop && car.drive.stopped_at != Some(prev) {
+                                return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::Yield, None);
+                            }
                             // [r19-jams] Not for a car that has stood in
                             // the box for minutes (its own exit full): it is
                             // going nowhere, and giving way to it for good
@@ -132,6 +138,20 @@ impl Traffic {
                             // goes on past it (the exit check below).
                             let busy = inter.connectors.iter().any(|&(lid, ap)| ap != approach && self.net.lanes[lid as usize].cars.iter().any(|&o| self.cars[o].v >= 0.5 || self.cars[o].stalled < WAIT_GRAPH_STALL));
                             if busy {
+                                return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::Yield, None);
+                            }
+                            // [r23-roads] (GAP-6) A side road waits for a
+                            // gap in the main road's traffic (a driver who
+                            // has waited long pushes out at the next
+                            // slack); a main-road left turn waits for the
+                            // oncoming main road.
+                            let side = matches!(me, Control::GiveWay | Control::Stop) && car.stalled < GIVE_WAY_PATIENCE;
+                            if side && self.main_road_coming(inter, approach) {
+                                return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::Yield, None);
+                            }
+                            // [r23-roads review] With the same patience:
+                            // a steady oncoming stream held it for good.
+                            if me == Control::Major && nl.turn < 0 && car.stalled < GIVE_WAY_PATIENCE && self.oncoming(inter, approach) {
                                 return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::Yield, None);
                             }
                         }
@@ -157,6 +177,31 @@ impl Traffic {
             prev = next;
         }
         (LOOKAHEAD * 2.0, ROAD_SPEED, Wait::Free, run)
+    }
+
+    /// [r23-roads] (GAP-6) Is a car coming along the main road into
+    /// intersection `inter` (on an approach other than `approach`) that a
+    /// side-road driver must let by: moving, and at the line within
+    /// `GIVE_WAY_SECONDS` (looking one lane back as well).
+    pub(super) fn main_road_coming(&self, inter: &Intersection, approach: usize) -> bool {
+        let lanes = &self.net.lanes;
+        let coming = |c: CarId, to_line: f32| {
+            let c = &self.cars[c];
+            c.v > 1.0 && !c.crashed() && to_line < (c.v * GIVE_WAY_SECONDS).max(8.0)
+        };
+        inter.incoming.iter().any(|&(lid, ap)| {
+            let lane = &lanes[lid as usize];
+            if ap == approach || self.net.control_of(lane) != Control::Major {
+                return false;
+            }
+            if let Some(&h) = lane.cars.last() {
+                return coming(h, lane.length - self.cars[h].s);
+            }
+            lane.prev.iter().any(|&p| {
+                let pl = &lanes[p as usize];
+                pl.cars.last().is_some_and(|&h| coming(h, lane.length + pl.length - self.cars[h].s))
+            })
+        })
     }
 
     /// [rail-crossing] The gap to the stop line of a level crossing ahead

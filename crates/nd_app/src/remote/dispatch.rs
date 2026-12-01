@@ -872,6 +872,8 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("arrow_seconds", "3..30"),
         ("left_turns", "bool: allow (true) or forbid every left"),
         ("no_left", "[approach index or [x,y], ...]: approaches with the left forbidden (the rest allowed)"),
+        ("priority", "[[approach index or [x,y], \"auto|priority|give_way|stop\"], ...] or \"reset\": who goes first without signals (r23-roads)"),
+        ("all_way_stop", "bool: every approach stops, then first come first served"),
         ("approach", "index or [x,y] (with lanes)"),
         ("lanes", "[\"L\", \"S+R\", ...] leftmost first, or \"reset\""),
         ("crossing", "index or [x,y]"),

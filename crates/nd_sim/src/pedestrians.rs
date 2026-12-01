@@ -106,6 +106,10 @@ pub const GREEN_WAIT: f32 = 5.0;
 /// driver standing at it before taking that driver for stuck in a jam and
 /// walking through between the cars.
 pub const JAM_WALK_THROUGH: u64 = 4;
+/// [r23-roads] Seconds a driver stands held by people on a signalised
+/// crosswalk (turning across it on its green) before the walkers coming up
+/// leave it a gap; those already on it cross on.
+pub const TURN_GAP_WAIT: f32 = 30.0;
 /// A car this close before the zebra (m) is the one waiting at it.
 pub const ZEBRA_WAIT_REACH: f32 = 14.0;
 

@@ -525,11 +525,21 @@ impl World {
                     None => true,
                 };
                 let gap = self.crossing_gap(cr, 0.5);
+                // [r23-roads] Like walkers: a driver held at this crossing
+                // (a zebra: `ZEBRA_PATIENCE`; on the walk light, turning
+                // across it: `TURN_GAP_WAIT`) gets a gap. Riders crossing
+                // as walkers kept a box at the zebra by (662,676) on
+                // Harvey's day-81 city standing for minutes.
+                // Only a driver held by the crossing itself, not by a jam
+                // beyond it (riders would wait on that for good).
+                let kept = self.driver_held_by_crossing_for(cr, if signal.is_some() { crate::pedestrians::TURN_GAP_WAIT } else { crate::pedestrians::ZEBRA_PATIENCE });
                 let go = if lawful {
-                    gap >= LAWFUL_GAP
+                    gap >= LAWFUL_GAP && !kept
                 } else {
                     let p = self.rider_boldness(id, r, late);
-                    let bold = p > 0.0 && hash01(seed, tick / RED_ROLL_TICKS, cr as u64 ^ RED_SALT) < p;
+                    // [r23-roads] Never out in front of a driver standing
+                    // at the line on its green (as walkers, `may_cross`).
+                    let bold = p > 0.0 && hash01(seed, tick / RED_ROLL_TICKS, cr as u64 ^ RED_SALT) < p && !(signal.is_some() && self.driver_waiting(cr, crate::pedestrians::GREEN_WAIT));
                     if bold && gap >= gap_needed(r.caution, late) && r.ran != Some(cr) {
                         r.ran = Some(cr);
                         self.peds.red_lights_run_today += 1;

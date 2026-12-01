@@ -864,6 +864,30 @@ fn junction_controls(ui: &mut egui::Ui, w: &mut World, st: &mut EditorState, v: 
             ui.label(egui::RichText::new("auto: an arrow when left turners are waiting").small().weak());
         }
     }
+    // [r23-roads] (GAP-6) Without signals: who goes first, per street.
+    if !v.signalized && !v.roundabout {
+        ui.horizontal(|ui| {
+            ui.label("All-way stop").on_hover_text("Every street stops at the line; then the first there goes first.");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                toggle(ui, &mut rule.all_way_stop);
+            });
+        });
+        if !rule.all_way_stop {
+            egui::CollapsingHeader::new("Who goes first").id_salt(("junction_priority", v.node.map(|n| n.0))).default_open(true).show(ui, |ui| {
+                for a in v.approaches.iter().filter(|a| a.approach.is_some()) {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{} ({})", short(&a.name), compass(a.dir)));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let p = rule.priority_for(a.dir);
+                            if ui.small_button(priority_label(p, a.control)).on_hover_text("Click: main road, give way, stop, or as the roads decide.").clicked() {
+                                rule.set_priority(a.dir, p.next());
+                            }
+                        });
+                    });
+                }
+            });
+        }
+    }
     let possible: Vec<&nd_sim::ApproachView> = v.approaches.iter().filter(|a| a.left_possible).collect();
     if !possible.is_empty() {
         let banned = possible.iter().filter(|a| rule.left_forbidden(a.dir)).count();
@@ -914,6 +938,25 @@ fn junction_controls(ui: &mut egui::Ui, w: &mut World, st: &mut EditorState, v: 
             Ok(()) => ("Junction settings applied.".into(), true),
             Err(e) => (format!("Not done: {e}."), false),
         });
+    }
+}
+
+/// [r23-roads] An approach's priority button: the setting, and under
+/// "auto" what the roads make of it.
+fn priority_label(p: nd_sim::junctions::ApproachPriority, c: nd_sim::traffic::Control) -> String {
+    use nd_sim::junctions::ApproachPriority as P;
+    use nd_sim::traffic::Control as C;
+    let what = |c: C| match c {
+        C::Open => "first come",
+        C::Major => "main road",
+        C::GiveWay => "give way",
+        C::Stop => "stop",
+    };
+    match p {
+        P::Auto => format!("auto: {}", what(c)),
+        P::Priority => "Main road".into(),
+        P::GiveWay => "Give way".into(),
+        P::Stop => "Stop".into(),
     }
 }
 

@@ -28,6 +28,10 @@ pub struct ApproachView {
     pub fixed: bool,
     /// Left turns forbidden from here by the player.
     pub no_left: bool,
+    /// [r23-roads] (GAP-6) Who goes first from here without signals: the
+    /// player's setting, and what it comes to (Open for a one-way exit).
+    pub priority: crate::junctions::ApproachPriority,
+    pub control: crate::traffic::Control,
     /// The junction's shape offers a left from here at all.
     pub left_possible: bool,
     /// Cars queued on its lanes.
@@ -270,6 +274,8 @@ impl World {
                     exits: ap.map_or(0, |a| a.exits),
                     fixed: ap.is_some_and(|a| a.fixed),
                     no_left: rule.left_forbidden(dir),
+                    priority: if rule.all_way_stop { crate::junctions::ApproachPriority::Stop } else { rule.priority_for(dir) },
+                    control: ap.map_or(crate::traffic::Control::Open, |a| a.control),
                     left_possible,
                     queued: ap.map_or(0, |a| a.lanes.iter().map(|&l| net.lanes[l as usize].cars.len()).sum()),
                     lanes: ap.map(|a| a.lanes.iter().map(|&l| lane_view(net, l)).collect()).unwrap_or_default(),
