@@ -1063,6 +1063,8 @@ impl World {
                 t.unloaded += queued.iter().map(|c| c.amount).sum::<f32>();
                 let room = (t.freight_capacity() - t.freight_aboard()).max(0.0);
                 let b = &mut self.buildings[at];
+                // [r23-trains] (third pass) The runway the cranes work along.
+                let runway = b.rail.as_ref().map_or(0.0, |l| l.platform[0].distance(l.platform[1]));
                 let exports = b.rail_outbound.min(room);
                 b.rail_outbound -= exports;
                 if b.rail_outbound < 1e-3 {
@@ -1095,9 +1097,10 @@ impl World {
                         moves = moves.saturating_add(1);
                         teu -= if forty { 2 } else { 1 };
                     }
-                    // [r23-trains] As long as the two gantry cranes take at
-                    // a real crane's rate.
-                    t.dwell = rail::yard_call_seconds(&t.boxes);
+                    // [r23-trains] As long as the gantry cranes take at a
+                    // real crane's rate: two, and a third for a train longer
+                    // than the runway.
+                    t.dwell = rail::yard_call_seconds(&t.boxes, rail::cranes_for(t.length(), runway));
                     t.dwell_total = t.dwell;
                     off
                 };

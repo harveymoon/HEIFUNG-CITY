@@ -63,7 +63,8 @@ pub(super) struct YardCraneTag;
 pub(super) struct FreightRender {
     /// Each train's boxes, by the box's seed.
     boxes: HashMap<nd_sim::TrainId, HashMap<u32, Entity>>,
-    /// Each yard's cranes ([r23-trains] two): bridge, trolley, spreader, cables.
+    /// Each yard's cranes ([r23-trains] two, and a third for a train longer
+    /// than the runway): bridge, trolley, spreader, cables.
     cranes: HashMap<nd_sim::BuildingId, Vec<[Entity; 4]>>,
     crane_meshes: Option<[Handle<Mesh>; 4]>,
     /// [r23-trains] Each dwelling freight train's crane plan for the call
@@ -250,7 +251,8 @@ pub(super) fn sync_freight(
     state.plans.retain(|id, (k, _)| w.rail.trains.get(*id).and_then(|t| t.dwelling_at().map(|at| (at, t.dwell_total.to_bits()))) == Some(*k));
     for (tid, t) in w.rail.trains.iter().filter(|(_, t)| t.kind == nd_sim::TrainKind::Freight) {
         if let Some(at) = t.dwelling_at() {
-            state.plans.entry(tid).or_insert_with(|| ((at, t.dwell_total.to_bits()), nd_sim::rail::yard_plan(&t.boxes)));
+            let cranes = yard_of(w, at).map_or(nd_sim::rail::YARD_CRANES, |y| nd_sim::rail::cranes_for(t.length(), y.length));
+            state.plans.entry(tid).or_insert_with(|| ((at, t.dwell_total.to_bits()), nd_sim::rail::yard_plan(&t.boxes, cranes)));
         }
     }
     let plans = std::mem::take(&mut state.plans);
@@ -275,7 +277,7 @@ pub(super) fn sync_freight(
     let cm = state.crane_meshes.get_or_insert_with(|| crane_meshes(&mut meshes)).clone();
     for &b in &yards {
         if !state.cranes.contains_key(&b) {
-            let cranes = (0..nd_sim::rail::YARD_CRANES).map(|_| [0, 1, 2, 3].map(|k| commands.spawn((Mesh3d(cm[k].clone()), MeshMaterial3d(mats.surface(Surface::Metal)), Transform::IDENTITY, YardCraneTag, super::lift::Grounded)).id())).collect();
+            let cranes = (0..nd_sim::rail::YARD_CRANES_MAX).map(|_| [0, 1, 2, 3].map(|k| commands.spawn((Mesh3d(cm[k].clone()), MeshMaterial3d(mats.surface(Surface::Metal)), Transform::IDENTITY, YardCraneTag, super::lift::Grounded)).id())).collect();
             state.cranes.insert(b, cranes);
         }
     }
@@ -347,8 +349,14 @@ pub(super) fn sync_freight(
         let work = working.get(&b).and_then(|&(tid, el)| w.rail.trains.get(tid).map(|t| (t, el)));
         let plan: &[nd_sim::rail::CraneMove] = working.get(&b).and_then(|(tid, _)| plans.get(tid)).map_or(&[], |p| &p.1);
         for (c, ents) in cranes.iter().enumerate() {
-            // Parked: crane 0 at the far end, the other at the near end.
-            let park_t = if c == 0 { (yd.length - 8.0).max(0.0) } else { yd.length.min(8.0) };
+            // Parked: crane 0 at the far end, crane 1 at the near end, and
+            // [r23-trains] (third pass) the third, which works the back of
+            // a train longer than the runway, just past the near end.
+            let park_t = match c {
+                0 => (yd.length - 8.0).max(0.0),
+                1 => yd.length.min(8.0),
+                _ => -14.0,
+            };
             let parked = (park_t, yd.lay.apron_in + 1.4, top + 0.6 - nd_procgen::CONTAINER_H, 0.0);
             let mut pose = (park_t, yd.lay.apron_in + 1.4, top + 0.6);
             if let Some((t, el)) = work {
@@ -373,7 +381,7 @@ pub(super) fn sync_freight(
                 }
             }
             let (bt, tx, sy) = pose;
-            place_crane(&yd, ents, bt.clamp(0.0, yd.length), tx, sy, &mut q);
+            place_crane(&yd, ents, bt.clamp(park_t.min(0.0), yd.length), tx, sy, &mut q);
         }
     }
     state.plans = plans;

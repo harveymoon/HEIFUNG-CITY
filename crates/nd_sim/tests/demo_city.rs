@@ -457,3 +457,49 @@ fn seed_sweep_unemployment() {
         eprintln!("SWEEP seed {seed}: {:.2}% adults {adults} jobs {} free {} pop {} cars {} buses {} treasury {:.0} trips {:?}", idle as f32 / adults.max(1) as f32 * 100.0, e.jobs_total, e.jobs_free, world.citizens.len(), world.traffic.cars.len(), world.traffic.cars.values().filter(|c| c.bus.is_some()).count(), e.treasury, world.vehicles.stats.trips_yesterday);
     }
 }
+
+/// [r23-trains] Days 18-22 unemployment (best and mean) and days 6-8 broke
+/// businesses for seeds `ND_SEEDS` (default 1..9), with the freight the
+/// railway brought in: for judging a change to the late check above over
+/// seeds rather than one.
+/// `ND_SEEDS=1..9 cargo test --profile fast -p nd_sim --test demo_city -- late_sweep --ignored --nocapture`
+#[test]
+#[ignore]
+fn late_sweep_unemployment() {
+    let seeds = std::env::var("ND_SEEDS").unwrap_or_else(|_| "1..9".into());
+    let (a, b) = seeds.split_once("..").expect("ND_SEEDS=a..b");
+    let (a, b): (u64, u64) = (a.parse().unwrap(), b.parse().unwrap());
+    for seed in a..b {
+        let mut world = World::new(nd_sim::WorldConfig { seed, ..nd_sim::WorldConfig::default() });
+        world.drain_events();
+        nd_sim::scenarios::demo_district(&mut world);
+        let mut minds = RuleBasedMind::default();
+        let (mut bl, mut ol) = (0usize, 0usize);
+        let mut late: Vec<f32> = Vec::new();
+        let (mut freight_in, mut freight_trains) = (0.0f32, 0u32);
+        for day in 1..=22 {
+            loop {
+                world.tick(&mut minds);
+                // The day's rail figures, before midnight resets them.
+                if world.clock.minute_of_day() == 1439 {
+                    freight_in += world.rail.stats.freight_in_today;
+                    freight_trains += world.rail.stats.freight_trains_today;
+                }
+                if world.clock.minute_of_day() == 0 {
+                    break;
+                }
+            }
+            let (adults, idle, open, broke) = sample_jobs(&world);
+            if (6..=8).contains(&day) {
+                bl += broke;
+                ol += open;
+            }
+            if day >= 18 {
+                late.push(idle as f32 / adults.max(1) as f32 * 100.0);
+            }
+        }
+        let min = late.iter().copied().fold(f32::MAX, f32::min);
+        let mean = late.iter().sum::<f32>() / late.len().max(1) as f32;
+        eprintln!("LATE seed {seed}: min {min:.1}% mean {mean:.1}% days {:?} broke6-8 {:.2}% freight_in {freight_in:.0} freight_trains {freight_trains} waiting {:.0}", late.iter().map(|x| x.round()).collect::<Vec<_>>(), bl as f32 / ol.max(1) as f32 * 100.0, world.rail.stats.freight_waiting);
+    }
+}
