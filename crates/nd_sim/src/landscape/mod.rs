@@ -108,13 +108,68 @@ pub const WAY_REACH: f32 = 5000.0;
 /// The ground is drawn out to this square, past anything in sight.
 pub const FAR_GROUND: f32 = WAY_REACH + 300.0;
 
-fn chebyshev(p: Vec2) -> f32 {
-    p.x.abs().max(p.y.abs())
+// ── [r24-edge] the edge ring follows the land owned ────────────────────────
+//
+// `WAY_REACH`, `FAR_GROUND` and the camera's eye square were fixed numbers
+// tuned for the map out to the first ring of bought tiles (6 km across).
+// Past that they follow the land owned: the camera may look one tile past
+// it (the land for sale next), the eye a little farther, and the ways run
+// on past sight from there. Within the first ring nothing changes, so old
+// saves behave as they did.
+
+/// Half the side of the land the fixed numbers were tuned for: the
+/// starting map and its first ring of tiles.
+pub const TUNED_HALF: f32 = LAND_HALF + TILE;
+/// How far past what there is to look at the orbit target may go (the
+/// camera's `VIEW_MARGIN`: `CAMERA_BOUND` past the starting map, and 100).
+pub const VIEW_PAST: f32 = CAMERA_BOUND - LAND_HALF + 100.0;
+/// How far past the target's square the eye may go (zoomed out at the
+/// edge) before the view slides in.
+pub const EYE_ROOM: f32 = 600.0;
+/// The farthest ring of tiles the edge ring, the raster and the tile list
+/// are made for (15.6 km across, the stretch goal). What can be bought is
+/// [`MAX_RING`].
+pub const RING_LIMIT: i32 = 6;
+
+/// [r24-edge] The squares (half sides, from the centre) that bound what
+/// the camera sees for a given land owned.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EdgeRing {
+    /// What there is to look at is capped to this square.
+    pub look: f32,
+    /// The eye stays inside this square.
+    pub eye: f32,
+    /// Ways to elsewhere run out to this square: where traffic from
+    /// elsewhere appears and traffic leaving is taken off, ships leave
+    /// across the sea. Past `SIGHT` from anywhere the eye can be.
+    pub reach: f32,
+    /// The ground under the ways (their graded corridors) is followed out
+    /// to this square.
+    pub ground: f32,
 }
 
-/// Is `p` out where the ways to elsewhere end (beyond anyone's sight)?
-pub fn is_elsewhere(p: Vec2) -> bool {
-    chebyshev(p) >= WAY_REACH - 1.0
+impl EdgeRing {
+    /// The fixed numbers, for land out to the first ring.
+    pub const TUNED: EdgeRing = EdgeRing { look: FAR_GROUND - 600.0, eye: FAR_GROUND - 100.0, reach: WAY_REACH, ground: FAR_GROUND };
+
+    /// The edge ring for land owned out to `half` (Chebyshev, from the
+    /// centre): the fixed numbers within the first ring, past it one tile
+    /// to look at, the target's margin and the eye's room past that, and
+    /// the ways' ends past sight from the eye.
+    pub fn for_owned(half: f32) -> EdgeRing {
+        if half <= TUNED_HALF + 1.0 {
+            return EdgeRing::TUNED;
+        }
+        let look = half + TILE;
+        let eye = look + VIEW_PAST + EYE_ROOM;
+        // (The last lanes of a way stop up to ~150 m short of its end.)
+        let reach = ((eye + SIGHT + 300.0) / 100.0).ceil() * 100.0;
+        EdgeRing { look, eye, reach, ground: reach + 300.0 }
+    }
+}
+
+fn chebyshev(p: Vec2) -> f32 {
+    p.x.abs().max(p.y.abs())
 }
 
 /// A way drawn as `points`, with each end that reaches the edge of the map
@@ -206,12 +261,16 @@ pub struct Landscape {
     /// routing calls (they were rebuilt on every one).
     #[serde(skip)]
     water_cache: WaterCache,
+    /// [r24-edge] Half the side of the square holding the land owned,
+    /// worked out once (`Landscape::owned_half`).
+    #[serde(skip)]
+    owned_half: OnceLock<f32>,
 }
 
 impl Default for Landscape {
     /// The flat map an old save had: no water, hills only outside the basin.
     fn default() -> Self {
-        Self { params: LandscapeParams::flat(), rivers: Vec::new(), lakes: Vec::new(), sea: None, hot_spots: Vec::new(), tiles: Vec::new(), raster: OnceLock::new(), far: OnceLock::new(), grown_sea: OnceLock::new(), water_cache: WaterCache::default() }
+        Self { params: LandscapeParams::flat(), rivers: Vec::new(), lakes: Vec::new(), sea: None, hot_spots: Vec::new(), tiles: Vec::new(), raster: OnceLock::new(), far: OnceLock::new(), grown_sea: OnceLock::new(), water_cache: WaterCache::default(), owned_half: OnceLock::new() }
     }
 }
 

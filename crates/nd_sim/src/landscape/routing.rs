@@ -401,7 +401,7 @@ impl WaterGraph {
         let in_sea = |p: Vec2| l.sea_now().is_some_and(|s| s.contains(p));
         if in_sea(from) {
             let Some(sea) = l.sea_now() else { return Vec::new() };
-            let out = sea.exit_from(from);
+            let out = sea.exit_at(from, l.way_reach());
             return vec![(MapEdge::of(out), l.sea_way(from, out))];
         }
         let Some(start) = self.nearest(l, from) else { return Vec::new() };
@@ -416,7 +416,7 @@ impl WaterGraph {
             let p = self.nodes[k];
             let out = if self.sea[k] {
                 match l.sea_now() {
-                    Some(s) => s.exit_from(p),
+                    Some(s) => s.exit_at(p, l.way_reach()),
                     None => continue,
                 }
             } else {
@@ -467,7 +467,7 @@ impl WaterGraph {
                 return Some(vec![from, t]);
             }
         } else if in_sea(from) {
-            return Some(l.sea_way(from, l.sea_now()?.exit_from(from)));
+            return Some(l.sea_way(from, l.sea_now()?.exit_at(from, l.way_reach())));
         }
         let start = self.nearest(l, from);
         let mut out = vec![from];
@@ -491,7 +491,7 @@ impl WaterGraph {
                 let last = *path.last()?;
                 if self.sea[last] {
                     let p = self.nodes[last];
-                    out.extend(l.sea_way(p, l.sea_now()?.exit_from(p)).into_iter().skip(1));
+                    out.extend(l.sea_way(p, l.sea_now()?.exit_at(p, l.way_reach())).into_iter().skip(1));
                 } else {
                     // Carry on past the edge.
                     let p = self.nodes[last];

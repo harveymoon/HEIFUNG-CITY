@@ -90,12 +90,19 @@ impl Sea {
         point_in_polygon(p, &self.outline) && !self.islands.iter().any(|i| point_in_polygon(p, i))
     }
 
-    /// Where a ship at `p` leaves the map.
+    /// Where a ship at `p` leaves the map on a map within the first ring
+    /// ([`WAY_REACH`]); a grown map's ships leave at its own reach
+    /// ([`Landscape::sea_exit`], [r24-edge]).
     pub fn exit_from(&self, p: Vec2) -> Vec2 {
+        self.exit_at(p, WAY_REACH)
+    }
+
+    /// Where a ship at `p` leaves the map, out at `reach`.
+    pub fn exit_at(&self, p: Vec2, reach: f32) -> Vec2 {
         match self.outward {
             // Out of sight, so ships come and go where nobody sees them.
-            SeaExit::South => Vec2::new(p.x, -WAY_REACH),
-            SeaExit::Radial => p.normalize_or(Vec2::NEG_Y) * WAY_REACH,
+            SeaExit::South => Vec2::new(p.x, -reach),
+            SeaExit::Radial => p.normalize_or(Vec2::NEG_Y) * reach,
         }
     }
 

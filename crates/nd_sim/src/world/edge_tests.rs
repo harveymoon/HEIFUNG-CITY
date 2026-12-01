@@ -3,7 +3,7 @@
 //! joined to them; and nothing is spawned or removed where the camera sees.
 
 use super::*;
-use crate::landscape::{is_elsewhere, LandscapeParams, LandscapePreset, CAMERA_BOUND, MAP_EDGE, SIGHT, WAY_REACH};
+use crate::landscape::{LandscapeParams, LandscapePreset, CAMERA_BOUND, MAP_EDGE, SIGHT, WAY_REACH};
 use crate::mind::IdleMind;
 
 /// How far `p` is from the nearest place the camera can be.
@@ -43,7 +43,7 @@ fn a_new_map_has_only_the_highway_and_the_trunk_line_from_elsewhere_to_elsewhere
         // Every end is out of sight: no junction, no crossroads, no stub.
         for n in w.roads.leaf_nodes().into_iter().chain(w.roads.rail_leaf_nodes()) {
             let p = w.roads.node(n).pos;
-            assert!(is_elsewhere(p), "{preset:?}: a way ends on the map at {p:?}");
+            assert!(w.landscape.is_elsewhere(p), "{preset:?}: a way ends on the map at {p:?}");
             assert!(beyond_camera(p) > SIGHT, "{preset:?}: an end in sight at {p:?}");
         }
         let (entries, exits) = w.highway_ends();
@@ -63,7 +63,7 @@ fn a_road_drawn_to_the_map_edge_runs_on_out_of_sight_and_leads_elsewhere() {
     assert!(leaves.iter().any(|p| (p.x - WAY_REACH).abs() < 1.0 && (p.y + 100.0).abs() < 1.0), "carried on to {WAY_REACH}: {leaves:?}");
     assert!(leaves.iter().any(|p| p.distance(Vec2::new(900.0, 100.0)) < 1.0), "a road short of the edge just ends");
     let ends: Vec<Vec2> = w.city_leaves().into_iter().map(|n| w.roads.node(n).pos).collect();
-    assert!(ends.iter().all(|p| is_elsewhere(*p)), "only far ends lead elsewhere: {ends:?}");
+    assert!(ends.iter().all(|p| w.landscape.is_elsewhere(*p)), "only far ends lead elsewhere: {ends:?}");
     assert!(ends.iter().any(|p| (p.y + 100.0).abs() < 1.0), "the road off the edge is a way in: {ends:?}");
 }
 
