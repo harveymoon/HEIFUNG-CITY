@@ -120,3 +120,35 @@ tenants' notice is up, day 68".
   come out as walk-up tenements (in a Kowloon district: pencil towers and twin slabs).
 - Buildings standing before the rule keep their look (the flag is false in old saves): the Stacks
   that land value has overtaken are first in line under the pressure rule.
+
+## Measured (Harvey's two cities, headless, `examples/r25_tall_probe.rs`)
+
+Copies of his island city (blas62, loaded on day 64) and the big city (big82, day 81), run with the
+game before this change (round 24) and after it. Tick time is the mean over the run on a machine
+shared with other builds (compare within a row only).
+
+| | island, 1 day before | after | island, 30 days before | after | big, 1 day before | after | big, 30 days before | after |
+|---|---|---|---|---|---|---|---|---|
+| population | 18,925 | 18,923 | 20,486 | 21,755 | 17,177 | 17,177 | 21,392 | 23,223 |
+| homes (free) | 9,344 (1,526) | 9,370 (1,541) | 10,454 (1,911) | 13,327 (4,199) | 10,330 (1,891) | 10,330 (1,889) | 13,737 (3,852) | 16,325 (5,770) |
+| homeless | 2 | 2 | 4 | 1 | 13 | 13 | 10 | 10 |
+| mean rent | 42.0 | 42.1 | 37.6 | 33.5 | 33.8 | 33.8 | 35.8 | 35.4 |
+| treasury | 3,858,023 | 3,858,156 | 7,713,426 | 7,690,408 | 5,464,092 | 5,464,092 | 8,658,677 | 8,925,616 |
+| ms a tick | 73.6 | 71.6 | 87.2 | 92.7 | 78.2 | 78.1 | 86.2 | 91.9 |
+
+- Over the 30 days the market sold 176 buildings on the island (of about 550-670 under pressure: 6 a
+  game day, 24 a real year) and 199 in the big city; 3 and 9 offers fell through, none was held for
+  want of homes. About 4% of the pressed buildings a game year, as calibrated.
+- Before, the three-day rule rebuilt whole streets in a night (islands: 10 redevelopments on day
+  65, 13-14 on days 68-69); after, the sales come a few a day, every day.
+- Nothing empties: more homes (the rebuilds are taller), more free homes, lower mean rent, homeless
+  no higher, treasury within 3%. Tick time about 6% higher over 30 days (the cities are also 6-9%
+  bigger; the daily pass reads every building once at midnight).
+- "Low tier on high land" ends higher after (island 49 buildings, 2,172 homes; before 8, 123): while
+  the town is short of cheap homes a cheap block is rebuilt cheap and taller (14-40 floors of cheap
+  homes, an old rule kept), never in a bottom-tier style. The low-rise ones are the ones the
+  pressure goes on pressing (first in line).
+- Round Kalexa Tower (island): after 30 days Marrow Block (3 floors, 41 m) and Cinder Block (2
+  floors, 42 m) still stand, under pressure at 15% a year (bottom tier on high land, beside a
+  tower): each has about a one-in-three chance of lasting seven game years. That is how long such a
+  contrast lasts in a real city. Pictures: `Q:/BUILD_CACHE/Heifung_District/shots/r25-tall`.

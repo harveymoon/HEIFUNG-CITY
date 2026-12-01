@@ -1570,8 +1570,10 @@ inside_share_yesterday, inside_total}, jobs_moved_inside_total, `tenants` [{id, 
 League towers rise over everything the ordinary growth builds: skyscrapers from 150 m, supertalls
 from 300 m, megatalls from 600 m. A tower developer (fictional firm) with the money breaks ground on
 the densest, dearest downtown land (commercial or residential, land value 0.6+, busy streets, 50+
-floors of neighbours within 160 m) in a city of 1,200 people or more; a supertall needs two plots
-(1,500 m²), a megatall three (2,600 m²), so it buys out the grown buildings next door (never the
+floors of neighbours within 160 m) in a city of 1,200 people or more; [r25-tall] its site is what
+its base and podium take (900 m² at 150 m, 2,770 m² at 320 m, 4,480 m² at 427 m, at most 5,000 m²
+over up to 14 plots; a smaller site carries a lower tower) and every low-rise left against it is
+bought into it as plaza, so it buys out the grown buildings next door (never the
 city's, a home bought outright, a billionaire's or another tower) and builds a podium and tower over
 one to three months. A record attempt aims 6-24% over the tallest standing or rising when demand and
 money allow; the city's height limit, a district's and the clear approach round a vertiport (120 m
