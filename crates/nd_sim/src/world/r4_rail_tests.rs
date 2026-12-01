@@ -155,7 +155,7 @@ fn freight_boxes_come_off_at_their_yard_and_exports_go_on() {
                 saw_moves = true;
                 assert_eq!(off, 3, "this yard's imports come off");
                 assert_eq!(on, 2, "70 units of exports go on in 3 TEU: a forty and a twenty");
-                assert!(t.dwell_total >= rail::yard_call_seconds(&t.boxes) - 0.01 && t.dwell_total >= rail::CALL_SETUP + 3.0 * rail::MOVE_SECONDS, "stands as long as the cranes take: {}", t.dwell_total);
+                assert!([rail::YARD_CRANES, rail::YARD_CRANES_MAX].iter().any(|&c| (t.dwell_total - rail::yard_call_seconds(&t.boxes, c)).abs() < 0.01) && t.dwell_total >= rail::CALL_SETUP + rail::MOVE_SECONDS, "stands as long as the cranes take: {}", t.dwell_total);
             }
         } else if saw_moves {
             assert!(t.boxes.iter().all(|b| b.lift == Lift::Aboard && b.yard.is_none()), "leaves with the exports aboard: {:?}", t.boxes);
@@ -201,6 +201,36 @@ fn through_itself(t: &Train) -> Option<(usize, usize)> {
         }
     }
     None
+}
+
+/// [r23-trains] (second review) Where vehicle `k` of `t` lies (front and
+/// back), or `None` while it is still off the start of the route.
+fn vehicle_span(t: &Train, k: usize) -> Option<(Vec2, Vec2)> {
+    let len = if k == 0 { rail::LOCO_LEN } else { t.car_len() };
+    let back = if k == 0 { 0.0 } else { rail::LOCO_LEN + rail::COUPLING + (k as f32 - 1.0) * (t.car_len() + rail::COUPLING) };
+    let front = if t.turn.reversed { t.s - (t.length() - back - len) } else { t.s - back };
+    (front - len > 0.5).then(|| (rail::point_along(&t.poly, front).0, rail::point_along(&t.poly, front - len).0))
+}
+
+/// [r23-trains] (second review) Two trains run into each other: a vehicle
+/// of one within 1.5 m of the centre line of a vehicle of the other.
+/// Returns the vehicles and how close they came.
+fn trains_overlap(a: &Train, b: &Train) -> Option<(usize, usize, f32)> {
+    let va: Vec<_> = (0..=a.cars as usize).filter_map(|k| vehicle_span(a, k).map(|v| (k, v))).collect();
+    let vb: Vec<_> = (0..=b.cars as usize).filter_map(|k| vehicle_span(b, k).map(|v| (k, v))).collect();
+    let mut worst: Option<(usize, usize, f32)> = None;
+    for &(i, (af, ab)) in &va {
+        for &(j, (bf, bb)) in &vb {
+            let d = [0.0f32, 0.25, 0.5, 0.75, 1.0].iter().flat_map(|&f| {
+                let (p, q) = (af.lerp(ab, f), bf.lerp(bb, f));
+                [crate::roads::project_on_segment(p, bf, bb).1.distance(p), crate::roads::project_on_segment(q, af, ab).1.distance(q)]
+            }).fold(f32::MAX, f32::min);
+            if d < 1.5 && worst.is_none_or(|w| d < w.2) {
+                worst = Some((i, j, d));
+            }
+        }
+    }
+    worst
 }
 
 /// [r23-trains] (Harvey 2026-11-30: "a rail that has one way to the
@@ -299,10 +329,67 @@ fn a_train_on_the_shunt_track_when_a_shunt_comes_up_is_never_deadlocked() {
     }
 }
 
+/// [r23-trains] (second review) A train running the same way just ahead
+/// of a freight train when the freight's shunt is reserved, between it and
+/// the switch: the freight never runs into its tail (the reviewer's repro:
+/// 20 m ahead, two ticks later the two stood 0.04 m apart), and the leader
+/// is not held there for the shunt behind it (that would deadlock both).
+#[test]
+fn a_train_just_ahead_of_a_shunting_train_is_never_run_into() {
+    for east in [false, true] {
+        for extra in [20.0f32, 60.0, 120.0] {
+            let (mut w, yard) = spur_yard_town(east);
+            let station = trunk_station(&mut w);
+            w.rail.orders.push(crate::rail::RailOrder { cargo: Cargo { from: yard, to: BuildingId::default(), resource: Resource::Parts, amount: 300.0, price: 10.0 }, since: 0 });
+            assert!(w.spawn_train(TrainKind::Freight, &[yard]));
+            let fid = w.rail.trains.keys().next().unwrap();
+            let mut pid = None;
+            for k in 0..6000u32 {
+                if pid.is_none() && w.rail.trains[fid].turn.reserved.is_some() {
+                    let fs = w.rail.trains[fid].s;
+                    assert!(w.spawn_train(TrainKind::Passenger, &[station]));
+                    let p = w.rail.trains.keys().find(|&k| k != fid).unwrap();
+                    let spot = rail::point_along(&w.rail.trains[fid].poly, fs + w.rail.trains[p].length() + extra).0;
+                    let pt = &mut w.rail.trains[p];
+                    match rail::project_on_poly(&pt.poly, spot) {
+                        Some((s, d)) if d < 3.0 => {
+                            pt.s = s;
+                            pt.prev_s = s;
+                            pid = Some(p);
+                        }
+                        // The way the freight comes out of the branch is not
+                        // on the passenger route: nothing to lead it.
+                        _ => {
+                            w.rail.trains.remove(p);
+                            break;
+                        }
+                    }
+                }
+                tick(&mut w, 1);
+                if let Some(p) = pid {
+                    if let (Some(a), Some(b)) = (w.rail.trains.get(fid), w.rail.trains.get(p)) {
+                        if let Some(hit) = trains_overlap(a, b) {
+                            panic!("east {east} extra {extra}: tick {k}: freight and passenger vehicles {hit:?} run into each other (freight s {:.0} reserved {:?}, passenger s {:.0} held {})", a.s, a.turn.reserved, b.s, b.held);
+                        }
+                    }
+                    if !w.rail.trains.contains_key(fid) && !w.rail.trains.contains_key(p) {
+                        break;
+                    }
+                }
+            }
+            if let Some(p) = pid {
+                assert!(!w.rail.trains.contains_key(fid) && !w.rail.trains.contains_key(p), "east {east} extra {extra}: both trains left town");
+            } else {
+                assert!(east, "west: the repro's set-up (a leader on the freight's approach) happens");
+            }
+        }
+    }
+}
+
 /// [r23-trains] A soak of the spur town: freight trains to the dead-end
 /// yard and passenger trains through on the trunk for two game days. No
 /// train stands for an hour away from a stop (a deadlock), none runs
-/// through itself, and trains keep coming and going.
+/// through itself or into another train, and trains keep coming and going.
 #[test]
 fn trains_on_the_spur_town_never_stand_an_hour_away_from_a_stop() {
     for east in [true, false] {
@@ -327,6 +414,14 @@ fn trains_on_the_spur_town_never_stand_an_hour_away_from_a_stop() {
             tick(&mut w, 1);
             left += seen.iter().filter(|id| !w.rail.trains.contains_key(**id)).count();
             seen = w.rail.trains.keys().collect();
+            let all: Vec<_> = w.rail.trains.iter().collect();
+            for (i, (a, ta)) in all.iter().enumerate() {
+                for (b, tb) in &all[i + 1..] {
+                    if let Some(hit) = trains_overlap(ta, tb) {
+                        panic!("east {east}: trains {a:?} ({:?}, s {:.0}) and {b:?} ({:?}, s {:.0}) run into each other {hit:?} at minute {minute}", ta.kind, ta.s, tb.kind, tb.s);
+                    }
+                }
+            }
             for (id, t) in &w.rail.trains {
                 if let Some(pair) = through_itself(t) {
                     panic!("east {east}: train {id:?} runs through itself {pair:?} at minute {minute}");

@@ -420,7 +420,7 @@ impl Rail {
     /// held there: the shunt was reserved with it clear, so it is leaving).
     pub fn shunt_hold(&self, id: TrainId, by: TrainId, sh: &Shunt) -> Option<f32> {
         let me = self.trains.get(id)?;
-        if self.train_on_track(id, sh.a, sh.b) {
+        if self.train_on_track(id, sh.a, sh.b) || self.leads_on_approach(id, by, sh) {
             return None;
         }
         let (lo, hi) = (me.s, me.s + 2000.0);
@@ -440,6 +440,22 @@ impl Rail {
             }
         }
         Some(at.max(me.s))
+    }
+
+    /// [r23-trains] (second review) Whether train `id` runs ahead of the
+    /// shunting train `by` on its approach to shunt `sh`, the same way: its
+    /// tail lies on `by`'s route between `by`'s head and the switch. Such a
+    /// leader goes through first: it is never held for the shunt, and the
+    /// shunting train always sees it (it ran into the tail of one it
+    /// ignored).
+    pub fn leads_on_approach(&self, id: TrainId, by: TrainId, sh: &Shunt) -> bool {
+        let (Some(me), Some(o)) = (self.trains.get(id), self.trains.get(by)) else { return false };
+        // Already at or past the switch: no approach left.
+        if o.s - 0.5 >= sh.from + 1.0 {
+            return false;
+        }
+        let (tail, dir) = point_along(&me.poly, me.s - me.length());
+        project_on_poly_within(&o.poly, tail, o.s - 0.5, sh.from + 1.0).is_some_and(|(s, d)| d < 3.0 && point_along(&o.poly, s).1.dot(dir) > 0.5)
     }
 
     /// [r23-trains] Whether any part of train `id` stands on the track
