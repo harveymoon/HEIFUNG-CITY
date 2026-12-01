@@ -26,7 +26,10 @@ const RETRIES: u32 = 4;
 /// A failure the caller may want to treat specially.
 #[derive(Debug)]
 pub enum HttpError {
-    /// 404 (or S3's 403 for a missing key): the resource does not exist.
+    /// 404 or 410: the resource does not exist. (Not 403: a server that
+    /// answers "forbidden" may only be throttling or having a bad day, and a
+    /// tile marked missing would turn land into sea for good. The buckets
+    /// read here are listable, so a missing tile is a real 404.)
     NotFound(String),
     /// Anything else, after the retries.
     Failed(String),
@@ -172,10 +175,10 @@ fn request(url: &str, range: Option<(u64, u64)>, limit: u64) -> anyhow::Result<V
                         Err(e) => break Err(format!("reading {url}: {e}")),
                     }
                 }
-                Err(ureq::Error::Status(code, _)) if code == 404 || code == 403 || code == 410 => {
+                Err(ureq::Error::Status(code, _)) if is_missing_status(code) => {
                     return Err(HttpError::NotFound(url.to_string()).into());
                 }
-                Err(ureq::Error::Status(code, _)) if code == 429 || code >= 500 => break Err(format!("HTTP {code} from {}", host_of(&target))),
+                Err(ureq::Error::Status(code, _)) if is_retry_status(code) => break Err(format!("HTTP {code} from {}", host_of(&target))),
                 Err(ureq::Error::Status(code, _)) => return Err(HttpError::Failed(format!("HTTP {code} from {url}")).into()),
                 Err(e) => break Err(format!("network error for {url}: {e}")),
             }
@@ -186,6 +189,18 @@ fn request(url: &str, range: Option<(u64, u64)>, limit: u64) -> anyhow::Result<V
         }
     }
     Err(HttpError::Failed(format!("{last_err} (gave up after {RETRIES} retries)")).into())
+}
+
+/// Statuses that mean "this file does not exist" (cached as missing).
+pub fn is_missing_status(code: u16) -> bool {
+    code == 404 || code == 410
+}
+
+/// Statuses worth another try: throttling, server trouble, and 403 (often
+/// temporary: rate limits, a clock skew, a proxy). After the retries the
+/// fetch fails with an error; nothing is remembered.
+pub fn is_retry_status(code: u16) -> bool {
+    code == 403 || code == 408 || code == 429 || code >= 500
 }
 
 fn join_url(base: &str, loc: &str) -> String {
@@ -225,6 +240,14 @@ mod tests {
     fn joins_relative_redirects() {
         assert_eq!(join_url("https://a.b/x/y?z", "/q/r"), "https://a.b/q/r");
         assert_eq!(join_url("https://a.b/x/y", "w"), "https://a.b/x/w");
+    }
+
+    #[test]
+    fn only_404_and_410_mean_missing() {
+        assert!(is_missing_status(404) && is_missing_status(410));
+        // A 403 is retried and then fails; it never marks a tile missing.
+        assert!(!is_missing_status(403) && is_retry_status(403));
+        assert!(is_retry_status(429) && is_retry_status(503) && !is_retry_status(404) && !is_retry_status(400));
     }
 
     #[test]

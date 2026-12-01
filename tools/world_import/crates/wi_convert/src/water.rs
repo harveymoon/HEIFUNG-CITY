@@ -1,36 +1,56 @@
 //! Sea, lakes and rivers on the 10 m main grid.
 //!
 //! 1. **Water cells** come from the DEM water body mask (when fetched) and
-//!    WorldCover's water class.
+//!    WorldCover's water class. The outline is **smoothed** ([`smooth_mask`]):
+//!    the 30 m mask's stair steps become curves, no shore moved more than a
+//!    30 m cell, narrow channels and spits kept as they are.
 //! 2. **Sea**: cells marked ocean by the mask, or (without it) the cores of
 //!    wide water (60 m or more from land, so rivers are cut off) that touch
 //!    the map edge, are at least 1 ha and lie within 3 m of the geoid, grown
 //!    back over the water within 70 m. Their median height is local sea
 //!    level: the datum offset moves it to 0 m.
-//! 3. **Rivers**: HydroRIVERS lines projected, clipped to the map, smoothed
-//!    (Chaikin) and resampled every 20 m; width `7.2·Q^0.5` and depth
-//!    `0.27·Q^0.39` from mean discharge (Moody & Troutman hydraulic
-//!    geometry); one width per reach. Where the water mask shows the
-//!    channel, the line is moved onto it (HydroRIVERS sits on a ~450 m
-//!    grid) and the width widened toward the channel's.
-//! 4. Other water components are **river** when most of their cells lie
-//!    along a river line, a **lake** when at least 0.2 ha, else land.
-//! 5. **Lakes**: one level each (30th percentile of the cells' heights, as
+//! 3. **Rivers** are traced on the heights by flow routing ([`crate::hydro`]):
+//!    over the map and the far land around it, with observed water burned
+//!    in, so every river sits in its valley floor (or in the middle of the
+//!    water that was seen), joins the next one at a shared point and runs
+//!    downhill to the sea, a lake or the map edge. Lines are resampled every
+//!    20 m. Width `7.2·Q^0.5` and depth `0.27·Q^0.39` from the mean flow
+//!    (Moody & Troutman hydraulic geometry); where the water mask shows the
+//!    channel, the line is centred on it and takes its width, point by
+//!    point.
+//! 4. The other water is split into narrow and wide (a channel is no wider
+//!    than 150 m, or four times the width its river's flow makes). Narrow
+//!    water a traced line runs along is **river**; the rest is **sea**
+//!    when it touches the sea (estuary funnel, lagoon mouth), river when
+//!    it is a wide spot (up to 10 ha) of such a channel with the line
+//!    through it, a **lake**
+//!    when at least 0.2 ha, else land. Only then are the lines cut: a
+//!    reach ends at the first sea cell, and stops at a lake and starts
+//!    again below it.
+//! 5. **Dry beds**: a reach no water was seen in is `seasonal` when the
+//!    climate is dry (rain under 0.4 of the evaporation demand; under 0.65
+//!    for catchments below 25 km²) or when JRC surface water saw water in
+//!    it only part of the time. It is carved as a shallow dry wash (width
+//!    from the catchment, `2.5·A^0.4` m) and its cells stay land. Any other
+//!    reach no water was seen in is kept to 12 m wide (a stream): a river
+//!    really wider than that shows from space.
+//! 6. **Lakes**: one level each (30th percentile of the cells' heights, as
 //!    Copernicus flattens lakes), a bed falling 1:12 from the shore to a
 //!    depth from the area, the shore ring raised to the level + 0.3 m.
-//! 6. **River surfaces** fall downstream: per reach (largest first), a
+//! 7. **River surfaces** fall downstream: per reach (largest first), a
 //!    180 m running median of the lowest ground across the channel, a
 //!    weighted isotonic fit (lake and sea points pinned), capped 0.5 m above
 //!    the ground, made monotone, never below the reach downstream at the
 //!    junction. Bed = surface - depth.
-//! 7. **Carving**: a parabolic channel to the bed; banks within
+//! 8. **Carving**: a parabolic channel to the bed; banks within
 //!    `max(30 m, width)` of the edge kept dry (surface + 0.4 m) and no
 //!    steeper than 1:2.5 from the water, blended out to the ground.
-//! 8. **Coast**: sea depth `0.5 + d/60` (a 1:60 shelf) from the shore,
+//! 9. **Coast**: sea depth `0.5 + d/60` (a 1:60 shelf) from the shore,
 //!    blended into GEBCO between 200 m and 2 km out; land kept at least
 //!    0.3 m above the sea (land below that is raised and counted).
 
-use crate::util::{components, distance_to, fit_non_increasing, median, percentile, sample_bilinear, smoothstep, GeoLookup};
+use crate::hydro;
+use crate::util::{components, distance_to, fit_non_increasing, median, percentile, sample_bilinear, sample_nearest, smoothstep, GeoLookup};
 use crate::{ConvertOptions, Datum, Work};
 use wi_fetch::FetchedArea;
 use wi_site::{land_cover, Grid, GridSpec, Lake, River, RiverPoint, Site, WaterKind, SEA_FLOOR_SPACING_M};
@@ -43,11 +63,30 @@ pub const STREAM_FLOW_M3S: f32 = 2.0;
 const SEA_CORE_M: f32 = 60.0;
 /// Point spacing along rivers, metres.
 pub const RIVER_STEP_M: f64 = 20.0;
+/// A river no water was seen in is drawn no wider than this, metres: one
+/// that is really 20 m or more across shows in the 10 m land cover and the
+/// 30 m surface water, so where neither shows it the flow model is wrong
+/// (permeable lava or karst, a stream under trees) and it is a stream.
+pub const UNSEEN_MAX_WIDTH_M: f32 = 12.0;
+/// A reach nothing flows into is dropped when less than this of it lies
+/// inside the map, metres.
+pub const MIN_REACH_M: f64 = 100.0;
+/// Rain over evaporation demand below which unseen rivers are dry beds.
+pub const DRY_ARIDITY: f32 = 0.4;
+/// The same for catchments under [`DRY_SMALL_KM2`] (gullies dry out first).
+pub const DRY_ARIDITY_SMALL: f32 = 0.65;
+pub const DRY_SMALL_KM2: f32 = 25.0;
 
 /// Channel width and depth from mean discharge (m³/s).
 pub fn hydraulic_geometry(q: f32) -> (f32, f32) {
     let q = q.max(0.05);
     ((7.2 * q.powf(0.5)).max(3.0), (0.27 * q.powf(0.39)).max(0.4))
+}
+
+/// Width and depth of a dry wash from its catchment (km²).
+pub fn dry_bed_geometry(area_km2: f32) -> (f32, f32) {
+    let w = (2.5 * area_km2.max(0.1).powf(0.4)).clamp(4.0, 250.0);
+    (w, (0.3 + 0.08 * w.sqrt()).min(1.5))
 }
 
 struct Reach {
@@ -56,10 +95,71 @@ struct Reach {
     order: u8,
     q: f32,
     upland: f32,
-    width: f32,
     depth: f32,
+    seasonal: bool,
+    /// Not seen from space: drawn as a stream whatever the flow model says.
+    narrowed: bool,
     pts: Vec<(f64, f64)>,
+    /// Width at each point, metres.
+    width: Vec<f32>,
     surface: Vec<f32>,
+}
+
+/// Smooth the outline of a water mask on the 10 m grid: a Gaussian blur
+/// (sigma 20 m) cut at one half turns the stair steps of a 30 m mask into
+/// curves; a square corner moves about 15 m, a straight shore not at all.
+/// Water and land narrower than about 60 m (creeks, canals, spits, piers)
+/// are kept exactly as they are, so nothing thin is lost.
+pub fn smooth_mask(spec: GridSpec, mask: &[bool]) -> Vec<bool> {
+    let (nx, ny) = (spec.nx as usize, spec.ny as usize);
+    let sigma = 20.0 / spec.spacing_m as f32;
+    let r = (3.0 * sigma).ceil() as i64;
+    let kern: Vec<f32> = (-r..=r).map(|d| (-(d * d) as f32 / (2.0 * sigma * sigma)).exp()).collect();
+    let ksum: f32 = kern.iter().sum();
+    let src: Vec<f32> = mask.iter().map(|&m| m as u8 as f32).collect();
+    let mut tmp = vec![0.0f32; src.len()];
+    for j in 0..ny {
+        for i in 0..nx {
+            let mut a = 0.0;
+            for (q, w) in kern.iter().enumerate() {
+                let ii = (i as i64 + q as i64 - r).clamp(0, nx as i64 - 1) as usize;
+                a += w * src[j * nx + ii];
+            }
+            tmp[j * nx + i] = a / ksum;
+        }
+    }
+    let mut blur = vec![0.0f32; src.len()];
+    for j in 0..ny {
+        for i in 0..nx {
+            let mut a = 0.0;
+            for (q, w) in kern.iter().enumerate() {
+                let jj = (j as i64 + q as i64 - r).clamp(0, ny as i64 - 1) as usize;
+                a += w * tmp[jj * nx + i];
+            }
+            blur[j * nx + i] = a / ksum;
+        }
+    }
+    // Thick = within 30 m of a cell that is 30 m or more inside its own side.
+    let thick = |inside: &[bool]| -> Vec<bool> {
+        let other: Vec<bool> = inside.iter().map(|b| !b).collect();
+        let depth = distance_to(spec, &other);
+        let core: Vec<bool> = depth.iter().map(|&d| d >= 30.0).collect();
+        distance_to(spec, &core).iter().map(|&d| d <= 30.0).collect()
+    };
+    let thick_water = thick(mask);
+    let land: Vec<bool> = mask.iter().map(|b| !b).collect();
+    let thick_land = thick(&land);
+    (0..mask.len())
+        .map(|k| {
+            if mask[k] && !thick_water[k] {
+                true
+            } else if !mask[k] && !thick_land[k] {
+                false
+            } else {
+                blur[k] >= 0.5
+            }
+        })
+        .collect()
 }
 
 pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &ConvertOptions) -> anyhow::Result<()> {
@@ -69,8 +169,11 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     let half = site.area.size_m / 2.0;
     let wbm = work.wbm.as_ref().map(|g| &g.data);
 
-    // 1-2. Water cells, sea, datum.
-    let is_water: Vec<bool> = (0..n).map(|k| wbm.is_some_and(|w| w[k] != 0) || site.land_cover.data[k] == land_cover::WATER).collect();
+    // 1-2. Water cells (outline smoothed), sea, datum.
+    let mut seen_water: Vec<bool> = (0..n).map(|k| wbm.is_some_and(|w| w[k] != 0) || site.land_cover.data[k] == land_cover::WATER).collect();
+    let false_water = drop_water_on_slopes(site, data, wbm, &mut seen_water);
+    let is_water = smooth_mask(spec, &seen_water);
+    let moved = (0..n).filter(|&k| is_water[k] != seen_water[k]).count();
     let on_edge = |k: usize| {
         let (i, j) = (k % nx, k / nx);
         i == 0 || j == 0 || i + 1 == nx || j + 1 == ny
@@ -80,7 +183,16 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     match wbm {
         Some(w) => {
             for k in 0..n {
-                sea[k] = w[k] == 1;
+                sea[k] = is_water[k] && w[k] == 1;
+            }
+            // Water the smoothing added next to the sea is sea.
+            for _ in 0..3 {
+                let snap = sea.clone();
+                for k in 0..n {
+                    if is_water[k] && !seen_water[k] && !snap[k] && neighbours4(k, nx, ny).any(|m| snap[m]) {
+                        sea[k] = true;
+                    }
+                }
             }
         }
         None => {
@@ -106,11 +218,17 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     }
     let sea_heights: Vec<f32> = (0..n).filter(|&k| sea[k]).map(|k| site.height.data[k]).collect();
     let rest: Vec<bool> = (0..n).map(|k| is_water[k] && !sea[k]).collect();
-    let (_, other) = components(spec, &rest);
+    let (rest_label, other) = components(spec, &rest);
     work.has_sea = !sea_heights.is_empty();
     let offset = if work.has_sea { (-median(&sea_heights)).clamp(-5.0, 5.0) } else { 0.0 };
     for h in &mut site.height.data {
         *h += offset;
+    }
+    site.height_info.cleanup.push(format!("shores: outline of the water mask smoothed ({moved} cells changed, none further than 30 m from the mask's shore)"));
+    if false_water > 0 {
+        site.height_info.cleanup.push(format!(
+            "water: {false_water} patches of land-cover water on slopes that 40 years of satellite pictures never saw as water (cloud and hill shadow) taken as land"
+        ));
     }
     site.height_info.cleanup.push(if work.has_sea {
         format!("datum: local sea level = median of {} sea cells, offset {offset:+.2} m", sea_heights.len())
@@ -118,42 +236,263 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
         "datum: no sea on the map, EGM2008 0 m kept".into()
     });
 
-    // 3. Rivers.
+    // 3. Rivers: flow routing over the map and the far land.
     let tm = site.area.projection();
-    let mut reaches = Vec::new();
-    let mut snapped = (0usize, 0usize);
-    for r in &data.rivers {
-        let local: Vec<(f64, f64)> = r.points.iter().map(|&(la, lo)| tm.to_local(la, lo)).collect();
-        let q = if r.dis_av_cms > 0.0 { r.dis_av_cms } else { 0.01 * r.upland_skm };
-        let (width, depth) = hydraulic_geometry(q);
-        for piece in clip_runs(&local, half + 100.0) {
-            let pts = resample_line(&chaikin(&piece, 2), RIVER_STEP_M);
-            // HydroRIVERS lines sit on a ~450 m grid: move them onto the
-            // channel the water mask shows, when it shows one.
-            let (pts, width) = match snap_to_mask(spec, &rest, &pts, width) {
-                Some((p, w, hit)) => {
-                    snapped.0 += hit;
-                    snapped.1 += p.len();
-                    (p, w)
-                }
-                None => {
-                    snapped.1 += pts.len();
-                    (pts, width)
-                }
-            };
-            // Stop at the first point in the sea.
-            let mut keep = pts.len();
-            for (m, &(x, y)) in pts.iter().enumerate() {
-                if let Some(k) = cell_at(spec, x, y) {
-                    if sea[k] {
-                        keep = m + 1;
-                        break;
-                    }
-                }
+    let surf =
+        hydro::surface(&tm, site.area.far_radius_m, &work.coarse, &work.coarse_raw, data, &hydro::MainWater { spec, water: &is_water, sea: &sea, to_land: &to_land }, -offset);
+    let (runoff_mm, aridity) = hydro::runoff(&data.climate);
+    let inflow = hydro::inflows(&tm, &surf, &data.rivers);
+    let routed = hydro::route(&surf, runoff_mm, &inflow);
+    let rnx = routed.spec.nx as usize;
+    let seen_at = |c: usize| {
+        let (x, y) = routed.spec.pos((c % rnx) as u32, (c / rnx) as u32);
+        cell_at(spec, x, y).is_some_and(|k| rest[k])
+    };
+    let stream = hydro::stream_cells(&routed, &seen_at);
+    let links = hydro::network(&routed, &stream, half + 2.0 * hydro::ROUTE_SPACING_M, &inflow);
+    if std::env::var_os("WI_DEBUG_RIVERS").is_some() {
+        for f in &inflow {
+            let (x, y) = routed.spec.pos((f.cell % rnx) as u32, (f.cell / rnx) as u32);
+            eprintln!("inflow at ({x:.0}, {y:.0}): {:.0} km², {:.1} m³/s, order {}", f.area_km2, f.flow_m3s, f.order);
+        }
+        let mut top: Vec<&hydro::Link> = links.iter().collect();
+        top.sort_by(|a, b| b.area_km2.total_cmp(&a.area_km2));
+        for l in top.iter().take(8) {
+            eprintln!(
+                "link {} -> {}: {:.0} km², {:.1} m³/s, order {}, {} pts, from {:?} to {:?}",
+                l.id,
+                l.next_down,
+                l.area_km2,
+                l.flow_m3s,
+                l.order,
+                l.pts.len(),
+                l.pts[0],
+                l.pts[l.pts.len() - 1]
+            );
+        }
+        let big = (0..routed.recv.len()).filter(|&c| routed.outlet[c]).max_by(|&a, &b| routed.area_km2[a].total_cmp(&routed.area_km2[b])).unwrap();
+        let (x, y) = routed.spec.pos((big % rnx) as u32, (big / rnx) as u32);
+        eprintln!("largest outlet at ({x:.0}, {y:.0}): {:.0} km²", routed.area_km2[big]);
+    }
+    let route_km2 = routed.order.len() as f64 * routed.spec.spacing_m * routed.spec.spacing_m / 1.0e6;
+    drop(routed);
+    drop(surf);
+
+    // Lines every 20 m; how much of each lies in observed water.
+    let geo = GeoLookup::new(&tm, half + 200.0);
+    let occurrence = |x: f64, y: f64| {
+        let (lat, lon) = geo.geo(x, y);
+        let v = sample_nearest(&data.surface_water, lat, lon);
+        if (0.0..=100.0).contains(&v) {
+            v
+        } else {
+            0.0
+        }
+    };
+    let lines: Vec<Vec<(f64, f64)>> = links.iter().map(|l| resample_line(&l.pts, RIVER_STEP_M)).collect();
+    // The largest flow of a line on each piece of water, m³/s.
+    let mut flow_comp = vec![0.0f32; other.len() + 1];
+    for (l, pts) in links.iter().zip(&lines) {
+        for &(x, y) in pts {
+            if let Some(k) = cell_at(spec, x, y) {
+                let c = rest_label[k] as usize;
+                flow_comp[c] = flow_comp[c].max(l.flow_m3s);
             }
-            if keep >= 2 && !cell_at(spec, pts[0].0, pts[0].1).is_some_and(|k| sea[k]) {
-                let pts = pts[..keep].to_vec();
-                reaches.push(Reach { id: r.hyriv_id, next_down: r.next_down, order: r.order, q, upland: r.upland_skm, width, depth, surface: vec![0.0; pts.len()], pts });
+        }
+    }
+    drop(other);
+
+    // 4. Classify the other water. First split it into wide and narrow
+    // water: a river channel is narrow (no wider than 150 m, or four times
+    // what the flow of the river on it makes: a big river is wide), a
+    // lake, a lagoon or the funnel of an estuary is not, also when a
+    // river runs through it. Wide = the water within half that width of a
+    // cell that is at least half that width from land.
+    let wide_m: Vec<f32> = flow_comp.iter().map(|&q| (4.0 * hydraulic_geometry(q).0).clamp(150.0, 800.0)).collect();
+    let core: Vec<bool> = (0..n).map(|k| rest[k] && to_land[k] >= wide_m[rest_label[k] as usize] / 2.0).collect();
+    let from_core = distance_to(spec, &core);
+    let narrow: Vec<bool> = (0..n).map(|k| rest[k] && from_core[k] > wide_m[rest_label[k] as usize] / 2.0 + spec.spacing_m as f32).collect();
+    let (narrow_label, narrow_comps) = components(spec, &narrow);
+    let mut on_comp = vec![0u32; narrow_comps.len() + 1];
+    for pts in &lines {
+        for &(x, y) in pts {
+            if let Some(k) = cell_at(spec, x, y) {
+                on_comp[narrow_label[k] as usize] += 1;
+            }
+        }
+    }
+    let mut kind = vec![WaterKind::Land as u8; n];
+    let mut mask_river = vec![false; n];
+    let mut lake_comps = Vec::new();
+    let mut ponds = 0usize;
+    let mut joined_sea = 0usize;
+    // Narrow water a traced line runs along is river.
+    for (ci, comp) in narrow_comps.iter().enumerate() {
+        let along_m = on_comp[ci + 1] as f64 * RIVER_STEP_M;
+        let area_m2 = comp.len() as f64 * spec.spacing_m * spec.spacing_m;
+        if along_m >= 150.0 && along_m * along_m >= 2.0 * area_m2 {
+            for &k in comp {
+                mask_river[k] = true;
+            }
+        }
+    }
+    // The rest (wide water, and narrow water no river runs along): sea
+    // when it touches the sea (estuary, lagoon mouth), else a lake.
+    let still: Vec<bool> = (0..n).map(|k| rest[k] && !mask_river[k]).collect();
+    let (still_label, still_comps) = components(spec, &still);
+    let channel = mask_river.clone();
+    let mut on_still = vec![0u32; still_comps.len() + 1];
+    for pts in &lines {
+        for &(x, y) in pts {
+            if let Some(k) = cell_at(spec, x, y) {
+                on_still[still_label[k] as usize] += 1;
+            }
+        }
+    }
+    for (ci, comp) in still_comps.into_iter().enumerate() {
+        if comp.iter().any(|&k| neighbours4(k, nx, ny).any(|m| sea[m])) {
+            for &k in &comp {
+                sea[k] = true;
+            }
+            joined_sea += comp.len();
+        } else if comp.len() <= 1000 && on_still[ci + 1] as f64 * RIVER_STEP_M >= 100.0 && comp.iter().any(|&k| neighbours4(k, nx, ny).any(|m| channel[m])) {
+            // A wide spot (a basin, a pool; up to 10 ha) of a river channel
+            // that was seen, with the line through it, stays river.
+            for &k in &comp {
+                mask_river[k] = true;
+            }
+        } else if comp.len() >= 20 {
+            lake_comps.push(comp);
+        } else {
+            ponds += 1;
+        }
+    }
+    for k in 0..n {
+        if sea[k] {
+            kind[k] = WaterKind::Sea as u8;
+        }
+    }
+    let mut in_lake = vec![false; n];
+    for c in &lake_comps {
+        for &k in c {
+            in_lake[k] = true;
+        }
+    }
+
+    // Reaches: each link centred on its channel, then cut where the sea
+    // (now with its estuaries) or a lake begins.
+    let mut reaches: Vec<Reach> = Vec::new();
+    let mut snapped = (0usize, 0usize);
+    let mut next_id = links.len() as u64;
+    let mut dry_reaches = 0usize;
+    let mut unseen_narrowed = 0usize;
+    let mut starts_late: Vec<u64> = Vec::new();
+    // Links another link flows into (they are kept however short).
+    let mut fed: Vec<u64> = links.iter().map(|l| l.next_down).filter(|&d| d != 0).collect();
+    fed.sort_unstable();
+    for (l, pts) in links.iter().zip(lines) {
+        let wet = pts.iter().filter(|&&(x, y)| cell_at(spec, x, y).is_some_and(|k| rest[k]) || occurrence(x, y) >= 50.0).count();
+        let sometimes = pts.iter().filter(|&&(x, y)| (5.0..50.0).contains(&occurrence(x, y))).count();
+        let seen = wet * 10 >= pts.len() * 3;
+        let seasonal = !seen && (aridity < DRY_ARIDITY || (aridity < DRY_ARIDITY_SMALL && l.area_km2 < DRY_SMALL_KM2) || sometimes * 10 >= pts.len() * 3);
+        let (mut width, depth) = hydraulic_geometry(l.flow_m3s);
+        let mut depth = depth;
+        let mut narrowed = false;
+        if seasonal {
+            let (w, d) = dry_bed_geometry(l.area_km2);
+            width = width.max(w);
+            depth = d;
+        } else if !seen && width > UNSEEN_MAX_WIDTH_M {
+            width = UNSEEN_MAX_WIDTH_M;
+            depth = depth.min(0.8);
+            narrowed = true;
+            unseen_narrowed += 1;
+        }
+        let (pts, widths) = match centre_on_mask(spec, &mask_river, &pts, width) {
+            Some((p, w, hit)) => {
+                snapped.0 += hit;
+                snapped.1 += p.len();
+                (p, w)
+            }
+            None => {
+                snapped.1 += pts.len();
+                let w = vec![width; pts.len()];
+                (pts, w)
+            }
+        };
+        // Cut into pieces of running river.
+        let mut pieces: Vec<(usize, usize, bool)> = Vec::new(); // [a, b), ended by the sea
+        let mut a: Option<usize> = None;
+        let mut ended_at_sea = false;
+        for (m, &(x, y)) in pts.iter().enumerate() {
+            let c = cell_at(spec, x, y);
+            let in_sea = c.is_some_and(|k| sea[k]);
+            let in_lk = c.is_some_and(|k| in_lake[k]);
+            if in_sea {
+                if let Some(s0) = a.take() {
+                    pieces.push((s0, m + 1, true));
+                }
+                ended_at_sea = true;
+                break;
+            }
+            match (in_lk, a) {
+                (true, Some(s0)) => {
+                    // One point into the lake, so the reach ends in it.
+                    pieces.push((s0, m + 1, false));
+                    a = None;
+                }
+                (false, None) => a = Some(m.saturating_sub(1)),
+                _ => {}
+            }
+        }
+        if let Some(s0) = a {
+            pieces.push((s0, pts.len(), false));
+        }
+        let count = pieces.len();
+        for (pi, (s0, s1, at_sea)) in pieces.into_iter().enumerate() {
+            if s1 - s0 < 3 {
+                continue;
+            }
+            // A stub: a stream from the far land that only clips the map
+            // (under 100 m inside it) with nothing flowing into it.
+            let in_map = pts[s0..s1].iter().filter(|p| p.0.abs() < half && p.1.abs() < half).count();
+            if (in_map as f64) * RIVER_STEP_M < MIN_REACH_M && (pi != 0 || fed.binary_search(&l.id).is_err()) {
+                continue;
+            }
+            let id = if pi == 0 {
+                l.id
+            } else {
+                next_id += 1;
+                next_id
+            };
+            let last = pi + 1 == count;
+            if pi == 0 && s0 > 1 {
+                // The link begins in a lake: what flows into it ends there.
+                starts_late.push(l.id);
+            }
+            dry_reaches += seasonal as usize;
+            reaches.push(Reach {
+                id,
+                next_down: if last && !at_sea && !ended_at_sea { l.next_down } else { 0 },
+                order: l.order,
+                q: l.flow_m3s,
+                upland: l.area_km2,
+                depth,
+                seasonal,
+                narrowed,
+                surface: vec![0.0; s1 - s0],
+                width: widths[s0..s1].to_vec(),
+                pts: pts[s0..s1].to_vec(),
+            });
+        }
+    }
+    // A link below a dropped piece keeps a next_down nobody has: clear those.
+    {
+        let mut ids: Vec<u64> = reaches.iter().map(|r| r.id).collect();
+        ids.sort_unstable();
+        for r in &mut reaches {
+            if r.next_down != 0 && (ids.binary_search(&r.next_down).is_err() || starts_late.contains(&r.next_down)) {
+                r.next_down = 0;
             }
         }
     }
@@ -163,9 +502,10 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     let mut fr = vec![u32::MAX; n];
     let mut fp = vec![0.0f32; n];
     for (ri, r) in reaches.iter().enumerate() {
-        let reach = r.width as f64 / 2.0 + bank_m(r.width) as f64;
         for s in 0..r.pts.len() - 1 {
             let (a, b) = (r.pts[s], r.pts[s + 1]);
+            let w = r.width[s].max(r.width[s + 1]);
+            let reach = w as f64 / 2.0 + bank_m(w) as f64;
             let (i0, j0) = grid_index_floor(spec, a.0.min(b.0) - reach, a.1.min(b.1) - reach);
             let (i1, j1) = grid_index_floor(spec, a.0.max(b.0) + reach, a.1.max(b.1) + reach);
             let (dx, dy) = (b.0 - a.0, b.1 - a.1);
@@ -186,48 +526,22 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
             }
         }
     }
-
-    // 4. Classify the other water.
-    let mut kind = vec![WaterKind::Land as u8; n];
-    let mut mask_river = vec![false; n];
-    let mut lake_comps = Vec::new();
-    let mut ponds = 0usize;
-    let mut joined_sea = 0usize;
-    for comp in other {
-        let along = comp.iter().filter(|&&k| fr[k] != u32::MAX && fd[k] <= reaches[fr[k] as usize].width / 2.0 + 60.0).count();
-        if along * 2 >= comp.len() {
-            for &k in &comp {
-                if fr[k] != u32::MAX {
-                    mask_river[k] = true;
+    // River water beyond the banks of its line (side arms, wide spots):
+    // the nearest reach point through the water.
+    {
+        let mut queue: std::collections::VecDeque<usize> = (0..n).filter(|&k| mask_river[k] && fr[k] != u32::MAX).collect();
+        while let Some(k) = queue.pop_front() {
+            for m in neighbours4(k, nx, ny) {
+                if mask_river[m] && fr[m] == u32::MAX {
+                    fr[m] = fr[k];
+                    fp[m] = fp[k];
+                    queue.push_back(m);
                 }
             }
-        } else if comp.iter().any(|&k| neighbours4(k, nx, ny).any(|m| sea[m])) {
-            // A bit of water against the sea (estuary, lagoon mouth).
-            for &k in &comp {
-                sea[k] = true;
-            }
-            joined_sea += comp.len();
-        } else if comp.len() >= 20 {
-            lake_comps.push(comp);
-        } else {
-            ponds += 1;
         }
     }
 
-    for k in 0..n {
-        if sea[k] {
-            kind[k] = WaterKind::Sea as u8;
-        }
-    }
-    let _ = joined_sea;
-
-    // 5. Lakes.
-    let mut in_lake = vec![false; n];
-    for c in &lake_comps {
-        for &k in c {
-            in_lake[k] = true;
-        }
-    }
+    // 6. Lakes.
     let shore = distance_to(spec, &in_lake.iter().map(|b| !b).collect::<Vec<_>>());
     let src = if work.wbm.is_some() { "copernicus-glo30" } else { "esa-worldcover" };
     for (li, comp) in lake_comps.iter().enumerate() {
@@ -258,7 +572,7 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
         site.lakes.push(Lake { id, level_m: level, area_m2: area, max_depth_m: deepest, source: src.into() });
     }
 
-    // 6. River surfaces, largest first so a tributary meets a fitted river.
+    // 7. River surfaces, largest first so a tributary meets a fitted river.
     let mut order: Vec<usize> = (0..reaches.len()).collect();
     order.sort_by(|&a, &b| reaches[b].upland.total_cmp(&reaches[a].upland).then(reaches[a].id.cmp(&reaches[b].id)));
     let mut done = vec![false; reaches.len()];
@@ -272,7 +586,7 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
             let (tx, ty) = (b.0 - a.0, b.1 - a.1);
             let l = (tx * tx + ty * ty).sqrt().max(1e-9);
             let (nxv, nyv) = (-ty / l, tx / l);
-            let off = r.width as f64 / 2.0;
+            let off = r.width[m] as f64 / 2.0;
             let mut g = f32::INFINITY;
             for s in [-1.0, 0.0, 1.0] {
                 g = g.min(site.height.sample(x + nxv * off * s, y + nyv * off * s));
@@ -295,18 +609,20 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
         // Junction with the reach downstream.
         let last = *r.pts.last().unwrap();
         let mut floor = 0.0f32;
-        for (oi, o) in reaches.iter().enumerate() {
-            if done[oi] && o.id == r.next_down {
-                let (mut best, mut bs) = (f64::INFINITY, 0.0);
-                for (m, p) in o.pts.iter().enumerate() {
-                    let d = (p.0 - last.0).powi(2) + (p.1 - last.1).powi(2);
-                    if d < best {
-                        best = d;
-                        bs = o.surface[m];
+        if r.next_down != 0 {
+            for (oi, o) in reaches.iter().enumerate() {
+                if done[oi] && o.id == r.next_down {
+                    let (mut best, mut bs) = (f64::INFINITY, 0.0);
+                    for (m, p) in o.pts.iter().enumerate() {
+                        let d = (p.0 - last.0).powi(2) + (p.1 - last.1).powi(2);
+                        if d < best {
+                            best = d;
+                            bs = o.surface[m];
+                        }
                     }
-                }
-                if best < 200.0 * 200.0 {
-                    floor = floor.max(bs);
+                    if best < 200.0 * 200.0 {
+                        floor = floor.max(bs);
+                    }
                 }
             }
         }
@@ -317,40 +633,54 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
         done[ri] = true;
     }
 
-    // 7. Carve.
+    // 8. Carve.
     let mut river_cells = 0usize;
     for k in 0..n {
         let ri = fr[k];
         if ri == u32::MAX || sea[k] || in_lake[k] {
+            if mask_river[k] && !sea[k] {
+                // River water no line reaches (should not happen): keep it wet.
+                site.height.data[k] -= 0.5;
+                kind[k] = WaterKind::River as u8;
+                river_cells += 1;
+            }
             continue;
         }
         let r = &reaches[ri as usize];
         let p = fp[k];
         let m = (p.floor() as usize).min(r.pts.len() - 1);
+        let m1 = (m + 1).min(r.pts.len() - 1);
         let t = p - m as f32;
-        let s = r.surface[m] + (r.surface[(m + 1).min(r.pts.len() - 1)] - r.surface[m]) * t;
+        let s = r.surface[m] + (r.surface[m1] - r.surface[m]) * t;
         let bed = s - r.depth;
-        let half_w = r.width / 2.0;
+        let half_w = (r.width[m] + (r.width[m1] - r.width[m]) * t) / 2.0;
         let d = fd[k];
         let h = &mut site.height.data[k];
-        if d <= half_w {
+        if mask_river[k] {
+            // Real river water: wet whatever the line's own width says.
+            let u = (d / half_w).min(1.0);
+            *h = h.min(if d <= half_w { bed + (s - 0.15 - bed) * u * u } else { s - 0.5 * r.depth });
+            kind[k] = WaterKind::River as u8;
+            river_cells += 1;
+        } else if r.seasonal {
+            // A dry wash: a shallow flat-bottomed bed, no water.
+            if d <= half_w {
+                let u = d / half_w;
+                *h = h.min(bed + r.depth * u * u * u * u).max(LAND_MIN_M);
+            }
+        } else if d <= half_w {
             let u = d / half_w;
             *h = h.min(bed + (s - 0.15 - bed) * u * u);
             kind[k] = WaterKind::River as u8;
             river_cells += 1;
-        } else if mask_river[k] {
-            *h = h.min(s - 0.5 * r.depth);
-            kind[k] = WaterKind::River as u8;
-            river_cells += 1;
         } else {
             let target = h.clamp(s + 0.4, s + 0.4 + (d - half_w) * 0.4);
-            let w = smoothstep(half_w + bank_m(r.width), half_w, d);
+            let w = smoothstep(half_w + bank_m(2.0 * half_w), half_w, d);
             *h += (target - *h) * w;
         }
     }
 
-    // 8. Coast and sea floor.
-    let mut sea_cells = 0usize;
+    // 9. Coast and sea floor.
     if work.has_sea {
         let geo = GeoLookup::new(&tm, half + 100.0);
         let from_shore = distance_to(spec, &sea.iter().map(|s| !s).collect::<Vec<_>>());
@@ -358,7 +688,6 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
             if !sea[k] {
                 continue;
             }
-            sea_cells += 1;
             let (x, y) = spec.pos((k % nx) as u32, (k / nx) as u32);
             let d = (from_shore[k] - spec.spacing_m as f32 / 2.0).max(0.0);
             let shelf = 0.5 + d / 60.0;
@@ -378,9 +707,12 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
         }
     }
     site.water.data = kind;
-    site.height_info.cleanup.push(format!("lakes: {} flattened to one level each ({ponds} ponds under 0.2 ha left as land)", site.lakes.len()));
+    site.height_info
+        .cleanup
+        .push(format!("lakes: {} flattened to one level each ({ponds} ponds under 0.2 ha left as land); {joined_sea} cells of estuary water joined to the sea", site.lakes.len()));
     site.height_info.cleanup.push(format!(
-        "rivers: {} reaches carved, beds falling downstream ({river_cells} river cells); {} of {} line points moved onto the water mask's channel",
+        "rivers: flow routing over {route_km2:.0} km² of land ({} rivers entering from outside via HydroRIVERS), runoff {runoff_mm:.0} mm/yr, aridity {aridity:.2}; {} reaches ({dry_reaches} dry beds, {unseen_narrowed} links not seen from space kept to {UNSEEN_MAX_WIDTH_M} m), beds falling downstream ({river_cells} river cells); {} of {} line points centred on the water mask's channel",
+        inflow.len(),
         reaches.len(),
         snapped.0,
         snapped.1
@@ -389,7 +721,6 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
         let land = site.water.data.iter().filter(|&&w| w == WaterKind::Land as u8).count().max(1);
         site.notes.push(format!("{raised} land cells ({:.2}%) lay below {LAND_MIN_M} m (low coast, polders) and was raised to it", raised as f64 * 100.0 / land as f64));
     }
-    let _ = sea_cells;
 
     if !data.bathymetry.is_empty() {
         let sf = GridSpec::centered(site.area.size_m + 4000.0, SEA_FLOOR_SPACING_M);
@@ -411,17 +742,35 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     for r in &reaches {
         site.rivers.push(River {
             source_id: r.id,
-            stream: r.q < STREAM_FLOW_M3S,
+            stream: r.q < STREAM_FLOW_M3S || r.narrowed,
             order: r.order,
             mean_flow_m3s: r.q,
             upstream_area_km2: r.upland,
-            points: r.pts.iter().zip(&r.surface).map(|(&(x, y), &s)| RiverPoint { x: x as f32, y: y as f32, width_m: r.width, surface_m: s, bed_m: s - r.depth }).collect(),
+            points: r
+                .pts
+                .iter()
+                .zip(&r.surface)
+                .zip(&r.width)
+                .map(|((&(x, y), &s), &w)| {
+                    let bed = s - r.depth;
+                    if r.seasonal {
+                        // Dry: no water above the bed.
+                        let bed = bed.max(LAND_MIN_M);
+                        RiverPoint { x: x as f32, y: y as f32, width_m: w, surface_m: bed, bed_m: bed }
+                    } else {
+                        RiverPoint { x: x as f32, y: y as f32, width_m: w, surface_m: s, bed_m: bed }
+                    }
+                })
+                .collect(),
+            seasonal: r.seasonal,
+            next_down: r.next_down,
         });
     }
 
     // Inland: lowest water to 0 m if asked.
     if opts.datum == Datum::LowestWater && !work.has_sea {
-        let low = site.lakes.iter().map(|l| l.level_m).chain(site.rivers.iter().flat_map(|r| r.points.iter().map(|p| p.surface_m))).fold(f32::INFINITY, f32::min);
+        let low =
+            site.lakes.iter().map(|l| l.level_m).chain(site.rivers.iter().filter(|r| !r.seasonal).flat_map(|r| r.points.iter().map(|p| p.surface_m))).fold(f32::INFINITY, f32::min);
         if low.is_finite() && low != 0.0 {
             for h in &mut site.height.data {
                 *h -= low;
@@ -444,18 +793,72 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     Ok(())
 }
 
-/// A river line moved onto the mask: points, width, points that found a channel.
-type Snapped = (Vec<(f64, f64)>, f32, usize);
+/// Water lies level. A patch the land cover calls water that lies on a
+/// slope (median over 8 %), that the DEM's water mask does not have and
+/// that JRC surface water (when fetched) never saw as water in forty years
+/// is cloud or hill shadow taken for water (common on cloudy tropical
+/// mountains): it is removed from `seen`. Returns how many patches.
+fn drop_water_on_slopes(site: &Site, data: &FetchedArea, wbm: Option<&Vec<u8>>, seen: &mut [bool]) -> usize {
+    if data.surface_water.is_empty() {
+        return 0;
+    }
+    let spec = site.height.spec;
+    let (nx, ny) = (spec.nx as usize, spec.ny as usize);
+    let only_cover: Vec<bool> = (0..seen.len()).map(|k| seen[k] && wbm.is_none_or(|w| w[k] == 0)).collect();
+    if !only_cover.iter().any(|&b| b) {
+        return 0;
+    }
+    let geo = GeoLookup::new(&site.area.projection(), site.area.size_m / 2.0 + 200.0);
+    let h = &site.height.data;
+    let d = 2.0 * spec.spacing_m as f32;
+    let (_, comps) = components(spec, &only_cover);
+    let mut dropped = 0;
+    for comp in comps {
+        // Touching water the DEM mask has: the fringe of real water.
+        if wbm.is_some_and(|w| comp.iter().any(|&k| neighbours4(k, nx, ny).any(|m| w[m] != 0))) {
+            continue;
+        }
+        let mut slopes = Vec::with_capacity(comp.len());
+        let mut seen_from_space = false;
+        for &k in &comp {
+            let (i, j) = (k % nx, k / nx);
+            let gx = (h[j * nx + (i + 1).min(nx - 1)] - h[j * nx + i.saturating_sub(1)]) / d;
+            let gy = (h[(j + 1).min(ny - 1) * nx + i] - h[j.saturating_sub(1) * nx + i]) / d;
+            slopes.push((gx * gx + gy * gy).sqrt());
+            let (x, y) = spec.pos(i as u32, j as u32);
+            let (lat, lon) = geo.geo(x, y);
+            let occ = sample_nearest(&data.surface_water, lat, lon);
+            // Seen as water at least now and then, or never looked at.
+            if !(0.0..2.0).contains(&occ) {
+                seen_from_space = true;
+                break;
+            }
+        }
+        if !seen_from_space && median(&slopes) > 0.08 {
+            for &k in &comp {
+                seen[k] = false;
+            }
+            dropped += 1;
+        }
+    }
+    dropped
+}
 
-/// Move a river line onto the channel the water mask shows. Along each
-/// point's normal (out to `4 w + 150 m`, 200..600 m) find the run of
-/// non-sea water whose middle is nearest the line; runs much wider than the
-/// river (a lake it flows through) do not count. Offsets are filled in
-/// between hits and smoothed over ~140 m so the line does not zig-zag.
-/// `None` when under a third of the points found a channel (the mask does
-/// not show this river: small streams, or no mask). Also returns the width,
-/// widened toward the median run width (at most 2.5x).
-fn snap_to_mask(spec: GridSpec, water: &[bool], pts: &[(f64, f64)], width: f32) -> Option<Snapped> {
+/// A river line centred on the mask: points, width at each point, points
+/// that found a channel.
+type Centred = (Vec<(f64, f64)>, Vec<f32>, usize);
+
+/// Centre a river line on the channel the water mask shows, and measure the
+/// channel. Along each point's normal (out to `4 w + 150 m`, 200..600 m)
+/// find the run of river water whose middle is nearest the line; runs much
+/// wider than the river (a lake it flows through) do not count. Offsets
+/// are filled in between hits and smoothed over ~140 m so the line does not
+/// zig-zag; the end points stay where they are, so reaches still meet.
+/// `None` when no point found a channel (the mask does not show this
+/// river: small streams). The width at a point is the run's width where
+/// one was found and `width` (from the flow) elsewhere, smoothed over
+/// ~140 m.
+fn centre_on_mask(spec: GridSpec, water: &[bool], pts: &[(f64, f64)], width: f32) -> Option<Centred> {
     let n = pts.len();
     if n < 3 {
         return None;
@@ -470,7 +873,7 @@ fn snap_to_mask(spec: GridSpec, water: &[bool], pts: &[(f64, f64)], width: f32) 
         (-ty / l, tx / l)
     };
     let mut off: Vec<Option<f64>> = vec![None; n];
-    let mut runs_w = Vec::new();
+    let mut run_w: Vec<Option<f32>> = vec![None; n];
     for m in 0..n {
         let (nx, ny) = normal(m);
         let (x, y) = pts[m];
@@ -486,7 +889,7 @@ fn snap_to_mask(spec: GridSpec, water: &[bool], pts: &[(f64, f64)], width: f32) 
                     let w = hi - lo + step;
                     let mid = (lo + hi) / 2.0;
                     // A run cut by the search window is not measured.
-                    if w >= 2.0 * step && w <= widest && a > -k && s <= k && best.is_none_or(|(b, _)| mid.abs() < b.abs()) {
+                    if w <= widest && a > -k && s <= k && best.is_none_or(|(b, _)| mid.abs() < b.abs()) {
                         best = Some((mid, w));
                     }
                     start = None;
@@ -496,14 +899,16 @@ fn snap_to_mask(spec: GridSpec, water: &[bool], pts: &[(f64, f64)], width: f32) 
         }
         if let Some((mid, w)) = best {
             off[m] = Some(mid);
-            runs_w.push(w as f32);
+            run_w[m] = Some(w as f32);
         }
     }
-    let hits = runs_w.len();
-    if hits * 3 < n {
+    let hits = run_w.iter().flatten().count();
+    if hits == 0 {
         return None;
     }
-    // Fill the gaps by interpolation (ends: nearest hit).
+    // Between hits the offset is interpolated; before the first and after
+    // the last it fades to none over 100 m (the line there is already in
+    // its valley).
     let known: Vec<usize> = (0..n).filter(|&m| off[m].is_some()).collect();
     let mut o = vec![0.0f64; n];
     for m in 0..n {
@@ -512,12 +917,20 @@ fn snap_to_mask(spec: GridSpec, water: &[bool], pts: &[(f64, f64)], width: f32) 
             None => {
                 let after = known.partition_point(|&q| q < m);
                 match (after.checked_sub(1).map(|i| known[i]), known.get(after).copied()) {
-                    (Some(a), Some(b)) => {
+                    (Some(a), Some(b)) if b - a <= 15 => {
                         let t = (m - a) as f64 / (b - a) as f64;
                         off[a].unwrap() * (1.0 - t) + off[b].unwrap() * t
                     }
-                    (Some(a), None) => off[a].unwrap(),
-                    (None, Some(b)) => off[b].unwrap(),
+                    (Some(a), Some(b)) => {
+                        let (da, db) = ((m - a) as f64, (b - m) as f64);
+                        if da < db {
+                            off[a].unwrap() * (1.0 - da / 5.0).max(0.0)
+                        } else {
+                            off[b].unwrap() * (1.0 - db / 5.0).max(0.0)
+                        }
+                    }
+                    (Some(a), None) => off[a].unwrap() * (1.0 - (m - a) as f64 / 5.0).max(0.0),
+                    (None, Some(b)) => off[b].unwrap() * (1.0 - (b - m) as f64 / 5.0).max(0.0),
                     (None, None) => 0.0,
                 }
             }
@@ -525,21 +938,20 @@ fn snap_to_mask(spec: GridSpec, water: &[bool], pts: &[(f64, f64)], width: f32) 
     }
     // Smooth (7 points = 140 m), keep the end points where they were so the
     // reach still meets the map edge and its neighbours.
-    let sm: Vec<f64> = (0..n)
-        .map(|m| {
-            let (a, b) = (m.saturating_sub(3), (m + 4).min(n));
-            o[a..b].iter().sum::<f64>() / (b - a) as f64
-        })
-        .collect();
+    let mean7 = |v: &dyn Fn(usize) -> f64, m: usize| {
+        let (a, b) = (m.saturating_sub(3), (m + 4).min(n));
+        (a..b).map(v).sum::<f64>() / (b - a) as f64
+    };
     let out: Vec<(f64, f64)> = (0..n)
         .map(|m| {
             let (nx, ny) = normal(m);
             let fade = ((m.min(n - 1 - m)) as f64 / 3.0).min(1.0);
-            (pts[m].0 + nx * sm[m] * fade, pts[m].1 + ny * sm[m] * fade)
+            let sm = mean7(&|q| o[q], m);
+            (pts[m].0 + nx * sm * fade, pts[m].1 + ny * sm * fade)
         })
         .collect();
-    let w = median(&runs_w).clamp(width, 2.5 * width);
-    Some((out, w, hits))
+    let widths: Vec<f32> = (0..n).map(|m| mean7(&|q| run_w[q].unwrap_or(width) as f64, m) as f32).collect();
+    Some((out, widths, hits))
 }
 
 /// How far past the channel edge the banks are shaped, metres.
@@ -566,48 +978,6 @@ fn grid_index_floor(spec: GridSpec, x: f64, y: f64) -> (i64, i64) {
     let i = ((x - spec.origin_x) / spec.spacing_m).floor() as i64;
     let j = ((y - spec.origin_y) / spec.spacing_m).floor() as i64;
     (i.clamp(0, spec.nx as i64 - 1), j.clamp(0, spec.ny as i64 - 1))
-}
-
-/// The runs of a polyline inside the square `[-half, half]²`, each with one
-/// point either side so the line reaches the edge.
-fn clip_runs(pts: &[(f64, f64)], half: f64) -> Vec<Vec<(f64, f64)>> {
-    let inside = |p: &(f64, f64)| p.0.abs() <= half && p.1.abs() <= half;
-    let mut out = Vec::new();
-    let mut m = 0;
-    while m < pts.len() {
-        if !inside(&pts[m]) {
-            m += 1;
-            continue;
-        }
-        let start = m.saturating_sub(1);
-        while m < pts.len() && inside(&pts[m]) {
-            m += 1;
-        }
-        let end = (m + 1).min(pts.len());
-        if end - start >= 2 {
-            out.push(pts[start..end].to_vec());
-        }
-    }
-    out
-}
-
-/// Corner cutting, keeping the end points.
-fn chaikin(pts: &[(f64, f64)], iters: usize) -> Vec<(f64, f64)> {
-    let mut p = pts.to_vec();
-    for _ in 0..iters {
-        if p.len() < 3 {
-            break;
-        }
-        let mut q = vec![p[0]];
-        for w in p.windows(2) {
-            let (a, b) = (w[0], w[1]);
-            q.push((0.75 * a.0 + 0.25 * b.0, 0.75 * a.1 + 0.25 * b.1));
-            q.push((0.25 * a.0 + 0.75 * b.0, 0.25 * a.1 + 0.75 * b.1));
-        }
-        q.push(*p.last().unwrap());
-        p = q;
-    }
-    p
 }
 
 /// Points every `step` metres along a polyline (end point kept).
@@ -638,7 +1008,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn snaps_lines_onto_the_mask_channel() {
+    fn centres_lines_on_the_mask_channel() {
         // A 60 m wide channel along y = 150, the line drawn along y = 0.
         let spec = GridSpec::centered(2000.0, 10.0);
         let water: Vec<bool> = (0..spec.len())
@@ -648,13 +1018,76 @@ mod tests {
             })
             .collect();
         let pts: Vec<(f64, f64)> = (0..=50).map(|m| (-500.0 + m as f64 * 20.0, 0.0)).collect();
-        let (out, w, hits) = snap_to_mask(spec, &water, &pts, 30.0).expect("snapped");
+        let (out, w, hits) = centre_on_mask(spec, &water, &pts, 30.0).expect("centred");
         assert_eq!(hits, pts.len());
         assert!((out[25].1 - 150.0).abs() < 6.0, "middle point at {:?}", out[25]);
-        assert!((w - 70.0).abs() <= 10.0, "width {w}");
+        assert!((w[25] - 70.0).abs() <= 10.0, "width {}", w[25]);
+        // The end points stay.
+        assert_eq!(out[0], pts[0]);
         // No channel within reach: the line stays.
         let dry = vec![false; spec.len()];
-        assert!(snap_to_mask(spec, &dry, &pts, 30.0).is_none());
+        assert!(centre_on_mask(spec, &dry, &pts, 30.0).is_none());
+    }
+
+    #[test]
+    fn smoothing_rounds_stairs_and_keeps_thin_water() {
+        let spec = GridSpec::centered(3000.0, 10.0);
+        let (nx, ny) = (spec.nx as usize, spec.ny as usize);
+        // A diagonal coast in 30 m stair steps (sea to the south-east), a
+        // 20 m wide creek and a 20 m wide spit.
+        let mut mask = vec![false; nx * ny];
+        for j in 0..ny {
+            for i in 0..nx {
+                let (x, y) = spec.pos(i as u32, j as u32);
+                let (bx, by) = ((x / 30.0).floor() * 30.0, (y / 30.0).floor() * 30.0);
+                let sea = by < bx - 300.0;
+                let creek = (x + 900.0).abs() <= 10.0 && y > -500.0;
+                let spit = (y + 1200.0).abs() <= 10.0 && x > 0.0 && x < 1200.0;
+                mask[j * nx + i] = (sea && !spit) || creek;
+            }
+        }
+        let out = smooth_mask(spec, &mask);
+        // Nothing moved further than a 30 m cell from the old shore.
+        let d_water = distance_to(spec, &mask);
+        let d_land = distance_to(spec, &mask.iter().map(|m| !m).collect::<Vec<_>>());
+        let mut changed = 0;
+        for k in 0..mask.len() {
+            if out[k] != mask[k] {
+                changed += 1;
+                assert!(d_water[k].max(d_land[k]) <= 30.0, "cell {k} changed {} m from the shore", d_water[k].max(d_land[k]));
+            }
+        }
+        assert!(changed > 120, "{changed}");
+        // The creek and the spit are still there, cell for cell.
+        for j in 0..ny {
+            for i in 0..nx {
+                let (x, y) = spec.pos(i as u32, j as u32);
+                if (x + 900.0).abs() <= 10.0 && y > 200.0 {
+                    assert!(out[j * nx + i], "creek lost at {x} {y}");
+                }
+                if (y + 1200.0).abs() <= 10.0 && x > 300.0 && x < 900.0 {
+                    assert!(!out[j * nx + i], "spit lost at {x} {y}");
+                }
+            }
+        }
+        // The stairs are gone: along the diagonal the shore follows the
+        // line y = x - 300 to within a cell and a half, with no 30 m jumps.
+        let mut worst = 0.0f64;
+        for i in (nx / 2 - 120)..(nx / 2 - 10) {
+            let (x, _) = spec.pos(i as u32, 0);
+            let jshore = (0..ny).find(|&j| !out[j * nx + i]).unwrap();
+            let (_, y) = spec.pos(i as u32, jshore as u32);
+            worst = worst.max((y - (x - 300.0)).abs());
+        }
+        assert!(worst <= 25.0, "shore is {worst} m off the smooth line");
+    }
+
+    #[test]
+    fn dry_beds_grow_with_the_catchment() {
+        let (w1, d1) = dry_bed_geometry(5.0);
+        let (w2, d2) = dry_bed_geometry(30_000.0);
+        assert!(w1 > 4.0 && w1 < 8.0 && w2 > 120.0 && w2 <= 250.0, "{w1} {w2}");
+        assert!(d1 < d2 && d2 <= 1.5);
     }
 
     #[test]
@@ -669,11 +1102,7 @@ mod tests {
         let line = vec![(0.0, 0.0), (100.0, 0.0), (100.0, 100.0)];
         let r = resample_line(&line, 20.0);
         assert_eq!(r.len(), 11);
-        let runs = clip_runs(&[(-500.0, 0.0), (0.0, 0.0), (10.0, 0.0), (500.0, 0.0), (0.0, 600.0), (0.0, 10.0), (0.0, 20.0)], 100.0);
-        assert_eq!(runs.len(), 2);
-        assert_eq!(runs[0].len(), 4);
-        let c = chaikin(&line, 2);
-        assert_eq!(c[0], (0.0, 0.0));
-        assert_eq!(*c.last().unwrap(), (100.0, 100.0));
+        assert_eq!(r[0], (0.0, 0.0));
+        assert_eq!(*r.last().unwrap(), (100.0, 100.0));
     }
 }

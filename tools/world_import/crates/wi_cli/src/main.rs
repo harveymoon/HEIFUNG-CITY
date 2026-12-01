@@ -9,6 +9,8 @@
 //! wi preview x.hfsite [--out DIR]                               preview PNGs + summary
 //! wi preview --synthetic --size 10800                         same for a made-up site
 //! wi testset testset.txt [--size 10800] [--only NAME]           fetch + convert + preview a list of places
+//! wi rivers  a.hfsite b.hfsite [--table t.md]                   river quality of site files (see wi_convert::quality)
+//! wi cache missing [--clear] [--source ID]                      list / forget "this tile does not exist" markers
 //! ```
 
 use anyhow::Result;
@@ -152,12 +154,45 @@ enum Cmd {
         #[arg(long)]
         cache: Option<PathBuf>,
     },
+    /// Measure the rivers of site files against the fetched heights and
+    /// the water seen from space (fetches the area through the cache).
+    Rivers {
+        /// Site files.
+        files: Vec<PathBuf>,
+        /// Also write the rows as a Markdown table here.
+        #[arg(long)]
+        table: Option<PathBuf>,
+        #[arg(long)]
+        cache: Option<PathBuf>,
+    },
+    /// Look after the download cache.
+    Cache {
+        #[command(subcommand)]
+        what: CacheCmd,
+        #[arg(long, global = true)]
+        cache: Option<PathBuf>,
+    },
     /// Show a site file's header and check it.
     Info {
         file: PathBuf,
         /// Decode every section and verify the fingerprint.
         #[arg(long)]
         full: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum CacheCmd {
+    /// The markers that say "the server does not have this tile" (an
+    /// all-sea tile). A fetch never asks for a marked tile again, so a
+    /// wrong marker turns land into sea: clear them if a place looks wrong.
+    Missing {
+        /// Forget them: the next fetch asks the server again.
+        #[arg(long)]
+        clear: bool,
+        /// Only this source (a credit id, e.g. copernicus-glo30).
+        #[arg(long)]
+        source: Option<String>,
     },
 }
 
@@ -331,6 +366,36 @@ fn main() -> Result<()> {
             }
             std::fs::write(&table, md)?;
             println!("wrote {}", table.display());
+        }
+        Cmd::Rivers { files, table, cache: c } => {
+            anyhow::ensure!(!files.is_empty(), "give at least one site file");
+            let mut md = String::from(wi_convert::quality::RiverQuality::TABLE_HEADER);
+            for f in &files {
+                let site = Site::read_file(f)?;
+                let data = wi_fetch::fetch(&wi_fetch::FetchRequest::new(site.area.clone()), &cache(&c))?;
+                let q = wi_convert::quality::river_quality(&site, &data);
+                let name = f.file_stem().unwrap_or_default().to_string_lossy();
+                let row = q.row(&name);
+                println!("{row}");
+                md.push_str(&row);
+                md.push('\n');
+            }
+            if let Some(t) = table {
+                std::fs::write(&t, md)?;
+                println!("wrote {}", t.display());
+            }
+        }
+        Cmd::Cache { what: CacheCmd::Missing { clear, source }, cache: c } => {
+            let c = cache(&c);
+            let markers = c.missing_markers(source.as_deref());
+            for m in &markers {
+                println!("{}", m.strip_prefix(&c.root).unwrap_or(m).parent().unwrap_or(m).display());
+            }
+            if clear {
+                println!("cleared {} markers", c.clear_missing(source.as_deref())?);
+            } else {
+                println!("{} tiles marked missing (wi cache missing --clear forgets them)", markers.len());
+            }
         }
         Cmd::Info { file, full } => {
             let h = wi_site::read_header(&file)?;
