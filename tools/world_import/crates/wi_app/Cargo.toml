@@ -5,13 +5,27 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+# The library part (`wi_app::preview`) is the CPU preview renderer: plain
+# RGBA images, no window. `wi preview` uses it with default features off, so
+# the CLI does not pull in eframe.
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "wi_app"
 path = "src/main.rs"
+required-features = ["gui"]
+
+[features]
+default = ["gui"]
+gui = ["dep:eframe", "dep:ureq"]
 
 [dependencies]
 wi_site.workspace = true
 wi_fetch.workspace = true
 wi_convert.workspace = true
 anyhow.workspace = true
-eframe.workspace = true
+png = "0.18"
+eframe = { workspace = true, optional = true }
+# OSM map tiles only (data sources go through wi_fetch::http).
+ureq = { version = "2.12", optional = true, default-features = false, features = ["tls"] }

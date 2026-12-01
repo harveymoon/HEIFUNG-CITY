@@ -13,5 +13,7 @@ path = "src/main.rs"
 wi_site.workspace = true
 wi_fetch.workspace = true
 wi_convert.workspace = true
+# The preview renderer only (no window, no eframe).
+wi_app = { path = "../wi_app", default-features = false }
 anyhow.workspace = true
 clap.workspace = true

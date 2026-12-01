@@ -5,6 +5,8 @@
 //! wi convert --lat 22.3 --lon 114.2 --size 10800 -o x.hfsite  fetch (cached) + convert
 //! wi convert --synthetic --size 3600 -o test.hfsite           made-up site, no network
 //! wi info    x.hfsite [--full]                                 summary (+ verify)
+//! wi preview x.hfsite [--out DIR]                               preview PNGs + summary
+//! wi preview --synthetic --size 10800                         same for a made-up site
 //! ```
 
 use anyhow::Result;
@@ -83,6 +85,21 @@ enum Cmd {
         #[arg(long, default_value_t = 1.0)]
         vertical_scale: f32,
     },
+    /// Render the preview pictures (plan, relief, water, trees, cover, 3D)
+    /// and print the land mix and climate summary.
+    Preview {
+        /// The site file (or --synthetic).
+        file: Option<PathBuf>,
+        /// Use a made-up site instead (no network).
+        #[arg(long)]
+        synthetic: bool,
+        /// Map size for --synthetic, metres.
+        #[arg(long, default_value_t = 10800.0)]
+        size: f64,
+        /// Output folder (default: Q:/BUILD_CACHE/Heifung_District/shots/wi).
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Show a site file's header and check it.
     Info {
         file: PathBuf,
@@ -124,6 +141,25 @@ fn main() -> Result<()> {
             };
             site.write_file(&out)?;
             println!("wrote {} ({} bytes)", out.display(), std::fs::metadata(&out)?.len());
+        }
+        Cmd::Preview { file, synthetic, size, out } => {
+            let site = match (file, synthetic) {
+                (_, true) => wi_convert::synthetic(&Place { lat: 22.3, lon: 114.2, size, far: wi_site::DEFAULT_FAR_RADIUS_M }.area()?),
+                (Some(f), false) => Site::read_file(&f)?,
+                (None, false) => anyhow::bail!("give a site file or --synthetic"),
+            };
+            for l in wi_app::stats::summary_lines(&site) {
+                println!("{l}");
+            }
+            let dir = out.unwrap_or_else(|| PathBuf::from(wi_app::SHOTS_DIR));
+            let stem = wi_app::file_stem(&site);
+            let t = std::time::Instant::now();
+            for (suffix, img) in wi_app::preview::standard_set(&site) {
+                let p = dir.join(format!("{stem}_{suffix}.png"));
+                img.save_png(&p)?;
+                println!("wrote {} ({}x{})", p.display(), img.width, img.height);
+            }
+            println!("rendered in {:.2} s", t.elapsed().as_secs_f32());
         }
         Cmd::Info { file, full } => {
             let h = wi_site::read_header(&file)?;
