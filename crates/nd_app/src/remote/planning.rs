@@ -95,7 +95,7 @@ pub(super) fn project(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             // plan bar then shows Demolish and build); asking again for
             // the same plan is the yes.
             if opt_bool(cmd, "ask")?.unwrap_or(false) {
-                if let Some(line) = crate::tools::demolition_guard(w, ctx.tools, id, true) {
+                if let Some(line) = crate::tools::demolition_guard(w, &mut ctx.tools, id, true) {
                     ctx.tools.status = line.clone();
                     let mut v = project_state(ctx);
                     v["did"] = json!(false);

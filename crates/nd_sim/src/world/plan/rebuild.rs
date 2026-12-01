@@ -384,7 +384,13 @@ impl World {
                     return false;
                 }
                 let (a, b) = self.roads.segment_points(sid);
-                let new = changes.as_ref().is_none_or(|c| c.iter().any(|c| c.along && crate::geom::distance_to_polyline(c.at, &[a, b]) < 0.5));
+                // New: the works changed it along its whole length (a street
+                // that only crosses an old path changes it at one point) and
+                // no piece of the roads as they were lay there (a path cut
+                // short by the works is the old path still). Not known what
+                // changed: the lot is given the benefit of the doubt.
+                let on_old = |p: Vec2| self.parcel_cut.basis.pieces.iter().any(|o| crate::geom::distance_to_polyline(p, &[o.a, o.b]) < 0.3);
+                let new = changes.as_ref().is_some_and(|c| [a, a.lerp(b, 0.5), b].iter().all(|p| c.iter().any(|c| c.along && c.at.distance(*p) < 4.5))) && !(on_old(a) && on_old(b) && on_old(a.lerp(b, 0.5)));
                 if !new {
                     return false;
                 }
@@ -392,13 +398,24 @@ impl World {
                 (0..=n).map(|k| a.lerp(b, k as f32 / n as f32)).any(|p| point_in_polygon(p, &l.polygon) && crate::geom::distance_to_outline(p, &l.polygon) > 1.5)
             })
         };
+        // Left with no way to front (neither at an edge nor as lots are
+        // judged when they are made).
+        let cut_off = |l: &Lot, poly: &[Vec2]| {
+            !l.landlocked
+                && !crate::zoning::fronts_a_way(poly, &self.roads)
+                && make_lot(l.zone, l.land_use, poly.to_vec(), inner_center(poly), &self.roads).is_none_or(|f| f.landlocked)
+        };
+        // A corridor these works laid or widened over the lot (one that
+        // lay over its edge before is no news).
+        let new_corridor = |l: &Lot| crate::zoning::corridor_over_at(&l.polygon, &self.roads).is_some_and(|(_, at)| changes.as_ref().is_none_or(|c| c.iter().any(|c| c.at.distance(at) < c.hw + 12.0)));
         let mut lots_of: BTreeMap<BuildingId, Vec<LotId>> = BTreeMap::new();
         for (id, l) in self.lots.iter() {
             let Some(bid) = l.building else { continue };
             if !self.buildings.contains_key(bid) || self.is_city_building(bid) || l.polygon.len() < 3 {
                 continue;
             }
-            if self.vehicles.market.keep_through_works.contains(&bid) || zoned.get(&id) != Some(&true) {
+            // (A park stays when its zone is erased, so it is held too.)
+            if self.vehicles.market.keep_through_works.contains(&bid) || (zoned.get(&id) != Some(&true) && l.land_use != LandUse::Park) {
                 continue;
             }
             lots_of.entry(bid).or_default().push(id);
@@ -418,12 +435,12 @@ impl World {
                 }
                 if path_through(l) {
                     lost = true;
-                } else if crate::zoning::corridor_over(&l.polygon, &self.roads) {
+                } else if new_corridor(l) {
                     match crate::zoning::trim_corridors(&l.polygon, &self.roads) {
-                        Some(rest) if !outlines_differ(&l.polygon, &rest, KEEP_TRIM_AREA, KEEP_TRIM_DIST) && !crate::zoning::corridor_over(&rest, &self.roads) && (l.landlocked || crate::zoning::fronts_a_way(&rest, &self.roads)) => trimmed.push((id, rest)),
+                        Some(rest) if !outlines_differ(&l.polygon, &rest, KEEP_TRIM_AREA, KEEP_TRIM_DIST) && !crate::zoning::corridor_over(&rest, &self.roads) && !cut_off(l, &rest) => trimmed.push((id, rest)),
                         _ => lost = true,
                     }
-                } else if !l.landlocked && !crate::zoning::fronts_a_way(&l.polygon, &self.roads) {
+                } else if cut_off(l, &l.polygon) {
                     lost = true;
                 }
             }
