@@ -53,6 +53,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wi_app::places::{self, Place};
 use wi_app::preview::{oblique_view, ColorGrid, Image, Layers, View3d};
+use wi_app::session::FetchedWith;
 use wi_app::stats::{self, ClimateSummary, LandMix, MONTHS, WATER_KIND_NAMES};
 use wi_convert::ConvertOptions;
 use wi_fetch::ledger::Probe;
@@ -135,7 +136,8 @@ enum Tab {
 
 enum JobMsg {
     Stage(String),
-    Fetched(Arc<wi_fetch::FetchedArea>, Area),
+    /// Downloaded data and what it was fetched with.
+    Fetched(Arc<wi_fetch::FetchedArea>, FetchedWith),
     /// A converted preview and the settings it was made with. Nothing was
     /// written.
     Preview(Box<Site>, ConvertOptions),
@@ -301,7 +303,9 @@ struct App {
     view: View3d,
     convert_opts: ConvertOptions,
     job: Option<Job>,
-    fetched: Option<(Arc<wi_fetch::FetchedArea>, Area)>,
+    /// The data downloaded last and what it was fetched with (the area,
+    /// with or without OpenStreetMap's waterways).
+    fetched: Option<(Arc<wi_fetch::FetchedArea>, FetchedWith)>,
     loaded: Option<Loaded>,
     pending_site: Option<Pending>,
     open_path: String,
@@ -315,8 +319,9 @@ struct App {
     /// Areas whose data is in the download cache.
     cached_areas: Vec<Area>,
     /// What "Make this place" would download for an area.
-    probe: Option<(Area, Probe)>,
-    probing: Option<(Area, Receiver<Probe>, std::thread::JoinHandle<()>)>,
+    /// (Asked for an area and with or without OpenStreetMap's waterways.)
+    probe: Option<(FetchedWith, Probe)>,
+    probing: Option<(FetchedWith, Receiver<Probe>, std::thread::JoinHandle<()>)>,
     /// The area and the settings as last seen, and when they last changed.
     area_seen: (Area, Instant),
     opts_seen: (ConvertOptions, Instant),
@@ -432,14 +437,19 @@ impl App {
     fn start_make(&mut self, ctx: &egui::Context) {
         let area = self.area();
         let opts = self.convert_opts.clone();
-        let have = self.fetched.as_ref().filter(|(_, a)| *a == area).map(|(d, _)| d.clone());
+        // Data on hand is used again only when it was fetched with what
+        // this conversion needs (the waterways, when the guide is on).
+        let have = self.fetched.as_ref().filter(|(_, w)| w.serves(&area, opts.osm_guide)).map(|(d, _)| d.clone());
         self.info(format!("Make {} {:.1} km", area.label(), area.size_m / 1000.0));
+        if have.is_none() && self.fetched.as_ref().is_some_and(|(_, w)| w.area == area) {
+            self.info("The data on hand was fetched without OpenStreetMap's waterways: asking for them now (everything else comes from the cache).");
+        }
         self.spawn(ctx, "make", move |send| {
             let data = match have {
                 Some(d) => d,
                 None => match fetch_reporting(&area, opts.osm_guide, send) {
                     Some(d) => {
-                        send(JobMsg::Fetched(d.clone(), area.clone()));
+                        send(JobMsg::Fetched(d.clone(), FetchedWith { area: area.clone(), osm: opts.osm_guide }));
                         d
                     }
                     None => return,
@@ -640,6 +650,7 @@ impl App {
         if self.area_seen.0 != area {
             self.area_seen = (area.clone(), Instant::now());
         }
+        let asked = FetchedWith { area: area.clone(), osm: self.convert_opts.osm_guide };
         if let Some((_, rx, _)) = &self.probing {
             match rx.try_recv() {
                 Ok(p) => {
@@ -654,7 +665,7 @@ impl App {
             }
             return;
         }
-        if self.job.is_some() || self.probe.as_ref().is_some_and(|(a, _)| *a == area) {
+        if self.job.is_some() || self.probe.as_ref().is_some_and(|(a, _)| *a == asked) {
             return;
         }
         let settled = self.area_seen.1.elapsed() > Duration::from_millis(400) && !ctx.input(|i| i.pointer.any_down());
@@ -663,7 +674,7 @@ impl App {
             return;
         }
         let (tx, rx) = channel();
-        let (a, ctx2, osm) = (area.clone(), ctx.clone(), self.convert_opts.osm_guide);
+        let (a, ctx2, osm) = (area, ctx.clone(), asked.osm);
         let handle = std::thread::Builder::new()
             .name("wi-probe".into())
             .spawn(move || {
@@ -674,7 +685,7 @@ impl App {
                 ctx2.request_repaint();
             })
             .expect("spawn probe");
-        self.probing = Some((area, rx, handle));
+        self.probing = Some((asked, rx, handle));
     }
 
     /// The settings differ from those the place on screen was made with
@@ -698,7 +709,8 @@ impl App {
             return;
         }
         let area = self.area();
-        let data_ready = self.fetched.as_ref().is_some_and(|(_, a)| *a == area) || self.probe.as_ref().is_some_and(|(a, p)| *a == area && p.in_cache());
+        let asked = FetchedWith { area: area.clone(), osm: self.convert_opts.osm_guide };
+        let data_ready = self.fetched.as_ref().is_some_and(|(_, w)| w.serves(&area, asked.osm)) || self.probe.as_ref().is_some_and(|(a, p)| *a == asked && p.in_cache());
         let settled = self.opts_seen.1.elapsed() > Duration::from_millis(350) && !ctx.input(|i| i.pointer.any_down());
         if data_ready && settled {
             self.auto_tried = Some(self.convert_opts.clone());
@@ -785,12 +797,13 @@ impl App {
                         j.stage = s;
                     }
                 }
-                JobMsg::Fetched(d, a) => {
-                    self.info(format!("Data ready for {} ({} height samples) in {secs:.1} s", a.label(), d.dem.data.len()));
-                    // In the cache from now on: no download next time.
-                    self.probe = Some((a.clone(), Probe::default()));
+                JobMsg::Fetched(d, with) => {
+                    self.info(format!("Data ready for {} ({} height samples) in {secs:.1} s", with.area.label(), d.dem.data.len()));
+                    // In the cache from now on (when every source answered):
+                    // the cache is asked again.
+                    self.probe = if d.warnings.is_empty() { Some((with.clone(), Probe::default())) } else { None };
                     self.cached_areas = wi_fetch::ledger::list(&wi_fetch::cache::Cache::from_env());
-                    self.fetched = Some((d, a));
+                    self.fetched = Some((d, with));
                 }
                 JobMsg::Preview(site, opts) => {
                     // A new preview of the place on screen keeps the file it
@@ -948,7 +961,7 @@ impl App {
                 self.start_make(&ctx);
             }
             match &self.probe {
-                Some((a, p)) if *a == area => {
+                Some((a, p)) if a.area == area && a.osm == self.convert_opts.osm_guide => {
                     let s = p.summary();
                     let s = format!("{}{}", s[..1].to_uppercase(), &s[1..]);
                     ui.label(RichText::new(s).size(12.5).color(if p.in_cache() { Color32::LIGHT_GREEN } else { Color32::from_rgb(255, 196, 80) }));
