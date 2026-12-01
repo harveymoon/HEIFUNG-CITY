@@ -8,12 +8,14 @@ How it was made. One agent read the code (branch r25-stories, same as main on 20
 
 Code line numbers are for the worktree `C:\CODE\Neon_District\.claude\worktrees\r25-stories`.
 
+Checked on 2026-12-01 by a second agent, who read every page of the PDF, opened the comparison sheets and checked about forty of the facts below against the code. What that pass changed is listed at the end of section 7.
+
 ## 1. The answer
 
 **Seven stories are clearly their own. Three blur into each other or into the plain city. Two are mostly a label.**
 
 - **Clearly distinct (you can name them from one picture):** Capsule (white domes), Foundry Row (red brick), Old Town Charter (stone gables), Quiet Acres (garden suburb), Riverbank Shantytown (tin shacks on sand), The Promenade (pastel fronts, at street level), Neo Tokyo Heights (dark glass by day, cyan light at night).
-- **Only a label, or nearly:** Afterglow Mile and The Walled Quarter. Neither has a look of its own. Afterglow Mile sets no homes at all, so four fifths of it is plain city housing; the game's own count is 19% of buildings in its look (every other story is 83% to 95%). The Walled Quarter is built from older shared styles that also stand in districts with no story.
+- **Only a label, or nearly:** Afterglow Mile and The Walled Quarter. Neither has a look of its own. Afterglow Mile sets no homes at all, so four fifths of it is plain city housing; the game's own count is 19% of buildings in its look (every other story is 83% to 95%). The Walled Quarter does count 87% in its look, but that look is two older shared ones: every one of its building styles also grows in districts with no story. Afterglow Mile's one "own" tower (the neon tower) grows in the plain city too, so neither story has a single building that is only its own.
 - **Blurred:** Lantern Lanes (reads like the Walled Quarter from above; its lanterns hardly show), Founders' Campus (more than half is pale "student flats" slabs that read as plain grey city) and Eco Village (green roofs from above, but plain tan blocks at street level and at night).
 - **Pairs that blur most:** Walled Quarter and Lantern Lanes (the same two policy dials, the same trades, the same grime); Walled Quarter and Afterglow Mile (seven shared building styles); Afterglow Mile and Neo Tokyo Heights (the same street colours and sign colours, alike at night); Walled Quarter and Shantytown (both pile up container "Stacks").
 - **Alike in the rules but not to the eye:** Capsule and Founders' Campus do the same job in the simulation (offices first, the same four trades, rate relief). They look nothing alike.
@@ -31,15 +33,15 @@ Scores run from 0 (nothing shared) to 5 (hard to tell apart). One number means t
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | **Capsule** | - | 1 / 0 | 1 / 0 | 1 / 0 | 3 / 0 | 0 | 0 | 1 / 0 | 0 | 0 | 0 | 2 / 0 |
 | **Eco Village** | 1 / 0 | - | 0 | 0 / 2 | 2 | 1 | 3 / 1 | 2 / 1 | 2 / 1 | 1 | 2 / 0 | 1 |
-| **Walled Quarter** | 1 / 0 | 0 | - | 4 / 3 | 0 | 1 | 0 | 1 | 1 | 4 / 3 | 3 | 2 / 1 |
+| **Walled Quarter** | 1 / 0 | 0 | - | 4 / 3 | 0 | 1 | 0 | 1 | 1 | 4 / 3 | 3 / 2 | 2 / 1 |
 | **Afterglow Mile** | 1 / 0 | 0 / 2 | 4 / 3 | - | 1 / 3 | 1 | 1 | 2 / 0 | 1 | 3 / 1 | 1 | 4 / 3 |
 | **Founders' Campus** | 3 / 0 | 2 | 0 | 1 / 3 | - | 0 | 1 | 1 | 1 | 1 | 1 | 3 / 2 |
 | **Old Town Charter** | 0 | 1 | 1 | 1 | 0 | - | 2 | 3 / 2 | 3 / 1 | 2 / 1 | 1 | 1 |
 | **Quiet Acres** | 0 | 3 / 1 | 0 | 1 | 1 | 2 | - | 2 | 2 | 1 | 0 | 0 |
 | **Promenade** | 1 / 0 | 2 / 1 | 1 | 2 / 0 | 1 | 3 / 2 | 2 | - | 1 | 2 / 1 | 2 / 0 | 2 / 0 |
 | **Foundry Row** | 0 | 2 / 1 | 1 | 1 | 1 | 3 / 1 | 2 | 1 | - | 2 / 1 | 2 / 1 | 0 |
-| **Lantern Lanes** | 0 | 1 | 4 / 3 | 3 / 1 | 1 | 2 / 1 | 1 | 2 / 1 | 2 / 1 | - | 3 | 2 / 1 |
-| **Shantytown** | 0 | 2 / 0 | 3 | 1 | 1 | 1 | 0 | 2 / 0 | 2 / 1 | 3 | - | 0 |
+| **Lantern Lanes** | 0 | 1 | 4 / 3 | 3 / 1 | 1 | 2 / 1 | 1 | 2 / 1 | 2 / 1 | - | 3 / 1 | 2 / 1 |
+| **Shantytown** | 0 | 2 / 0 | 3 / 2 | 1 | 1 | 1 | 0 | 2 / 0 | 2 / 1 | 3 / 1 | - | 0 |
 | **Neo Tokyo Heights** | 2 / 0 | 1 | 2 / 1 | 4 / 3 | 3 / 2 | 1 | 0 | 2 / 0 | 0 | 2 / 1 | 0 | - |
 
 How close each story is to the plain city with no story (look only, from the pictures): Afterglow Mile 4, Founders' Campus 3, Eco Village 3 (at street level), Walled Quarter 3, Lantern Lanes 2, the other seven 0 or 1.
@@ -52,13 +54,14 @@ Where code and pictures differ, and why:
 - **Afterglow Mile and Lantern Lanes: code 3, look 1.** The same nightlife rules; the buildings differ.
 - **Eco Village and Afterglow Mile: code 0, look 2.** Eco's vine-covered tower could pass for the plain city's garden tower, which grows in Afterglow.
 - **Old Town with The Promenade (3 / 2) and with Foundry Row (3 / 1).** Shared levy and brick tint in code. In pictures they only blur from high above (low red roofs).
+- **Shantytown with the Walled Quarter (3 / 2) and with Lantern Lanes (3 / 1).** The same rules and the same kinds of stall in code. In the pictures the Shantytown is low tin on sand and is not mistaken for either; only the container Stacks tie it to the Walled Quarter. (The first draft gave both pairs a look score of 3. The second pass lowered them, because 3 did not fit "clearly distinct".)
 - **Walled Quarter with Afterglow (4 / 3) and Lantern Lanes (4 / 3), Afterglow with Neo Tokyo (4 / 3).** Still the closest pairs, but height and daytime colour do set them a little apart.
 
 Reasons for the pairs that score 3 or more in code:
 
 - Walled Quarter / Afterglow Mile (4): seven building styles are on both menus (night market, shophouses, shack bar, club, casino, pencil tower, megastructure). Both have the late licence and draw visitors. Only the tint differs.
 - Walled Quarter / Lantern Lanes (4): the two policy dials are identical (late licence, business rate -2%). Same food trades, same red and amber signs, same Hong Kong detail kit. They differ in height.
-- Afterglow Mile / Neo Tokyo Heights (4): Neo Tokyo's street tint is a copy of the Neon strip's (walls, trim, four of five sign colours). Same gadget-shop and bakery weights, same mall bias, both late licence.
+- Afterglow Mile / Neo Tokyo Heights (4): Neo Tokyo's street tint is a near copy of the Neon strip's (near-black walls and trim a shade apart, four of five sign colours the very same). Same gadget-shop and bakery weights, same mall bias, both late licence.
 - Capsule / Founders' Campus (3): see above.
 - Eco Village / Quiet Acres (3): few signs, grocer and baker, timber bill, green ambience. No policy or sim rule sets them far apart.
 - Walled Quarter / Shantytown (3): the same cheap-homes rule and the same floors-over-the-cap rule. Both very grimy. Both can get container "box homes".
@@ -74,8 +77,8 @@ A test already makes sure no two stories set the same building dials (`stories.r
 
 ### Three places where the two studies disagree on facts
 
-- **"The Stacks" in the Shantytown.** The code study lists only shacks, stilt houses and self-built stacks as Shantytown homes. The pictures show 15 container "Stacks" there, 49 in the Walled Quarter and 9 in Afterglow Mile. I checked: this is the box-homes rule (`crates/nd_sim/src/world/containers.rs:940`), which turns a share of cheap homes into the Stacks in districts with the Kowloon look, the Patchwork look or no look. So it is by design, but it is the main thing that makes these three look alike.
-- **Venues in the district's dress.** The code study says most looks also dress "nights out". The photographer saw theatres, bowling alleys, arcades and bars as plain boxes in every district. I checked one cause: purpose-built venues have one fixed style each (`crates/nd_procgen/src/buildings/choose.rs:218-220`, theatre and bowling alley), which wins over the district look. Bars, arcades and fine dining were not checked.
+- **"The Stacks" in the Shantytown.** The code study lists only shacks, stilt houses and self-built stacks as Shantytown homes. The pictures show 15 container "Stacks" there, 49 in the Walled Quarter and 9 in Afterglow Mile. I checked: this is the box-homes rule (`crates/nd_sim/src/world/containers.rs:940`), which turns a share of cheap homes into the Stacks in districts with the Kowloon look, the Patchwork look or no look. The second pass found two more sources: the Stacks are also on the Walled Quarter's own homes menu (about a third of its cheap homes), and they are the commonest cheap home in the plain city, which is where Afterglow Mile's homes come from (`crates/nd_procgen/src/buildings/rules.rs:230`). So it is by design, but it is the main thing that makes these three look alike.
+- **Venues in the district's dress.** The code study says most looks also dress "nights out". The photographer saw theatres, bowling alleys, arcades and bars as plain boxes in every district. The cause: every place to eat or go out has one fixed style of its own (`crates/nd_procgen/src/buildings/choose.rs:207-223`: theatre, bowling alley, bar, arcade, fine dining, cinema and the rest), and that style wins over the district look (`choose.rs:260-267`). So a story's own pub, inn or tea house only appears where the business is not one of those kinds.
 - **Neo Tokyo's height.** The code allows forty floors on dear land. In the test the towers stayed 7 to 13 floors (a young city at day 31 with modest land values). In Harvey's cities they are taller. Not a bug, but the test pictures undersell it.
 
 ### Side-by-side sheets
@@ -84,7 +87,7 @@ All from the test city "Stories Twelve" unless marked. Same camera for every dis
 
 ![The test city from above. Twelve equal districts in a 4 x 3 grid: Capsule, Eco Village, Walled Quarter, Afterglow Mile / Founders' Campus, Old Town Charter, Quiet Acres, Promenade / Foundry Row, Lantern Lanes, Shantytown, Neo Tokyo Heights.](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/whole_city_noon.png)
 
-![Overview at noon. Capsule, Foundry Row, Shantytown and Neo Tokyo Heights stand out. Walled Quarter, Afterglow Mile, Founders' Campus and Lantern Lanes are hard to tell apart. Old Town, Quiet Acres and Promenade share low red roofs.](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/sheets/all12_overview_noon.jpg)
+![Overview at noon. Capsule, Foundry Row, Shantytown and Neo Tokyo Heights stand out. Walled Quarter, Afterglow Mile, Founders' Campus and Lantern Lanes are hard to tell apart. Old Town, Quiet Acres and Promenade are all low with pitched roofs (red in the first two, paler in the Promenade).](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/sheets/all12_overview_noon.jpg)
 
 ![Overview at night. Only Capsule (coloured rings), Afterglow Mile (neon), Foundry Row (big window grids) and Neo Tokyo Heights (cyan) have a light of their own.](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/sheets/all12_overview_night.jpg)
 
@@ -136,6 +139,10 @@ Proposals:
 - **[M]** Street life: small delivery pods or robots on the lawns; an air-taxi pad as the district's landmark.
 - **[S]** Keep the backstory honest: say "only high-tech shops" (industry is not limited).
 
+<!-- pagebreak -->
+
+**Capsule in pictures.** Top row: the test district from above, its street at noon, the same street at night. Below: its commonest buildings, each on a plain backdrop.
+
 ![overview, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/capsule_overview_noon.png)
 ![street, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/capsule_street_noon.png)
 ![street, night](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/capsule_street_night.png)
@@ -158,7 +165,7 @@ Proposals:
 - **Streets and props.** On the lots: planters, rain tanks, cargo bikes, wind trees, solar canopies, bulbs strung over yards.
 - **Signs and light.** Few hand-painted signs in leaf green, ochre and clay. In code: amber glow under solar canopies, magenta grow lights in vertical farms.
 - **People and rules.** Pollution levy 10% on every industry business in the district, its own farms included.
-- **Sim effects.** Industry goes up less readily. Dirty plants foul 20% less. The strongest land-value lift (140 m). Counts as "green" for ambient sound.
+- **Sim effects.** Industry goes up less readily. Dirty plants foul 20% less. The strongest land-value lift (140 m), equal with Neo Tokyo Heights. Counts as "green" for ambient sound.
 - **In the test.** 170 of 181 in look. From above a carpet of green roofs: its one clear mark.
 - **Unique.** Farming industry, grow lights, solar roofs, wind trees, the highest pollution levy.
 - **Shares.** In code with Quiet Acres (green, few signs, grocer and baker) and Foundry Row (an industry kind plus a pollution levy). To the eye it is closest to the plain city: tan boxes with ordinary windows at street level.
@@ -175,6 +182,10 @@ Proposals:
 - **[M]** Street life: cargo bikes on the move, market stalls with produce on co-op days.
 - **[S]** Charge the levy only on dirty industry, as the backstory says, or change the text.
 - **[S]** Lower the preset height limit so it means something (the demo city already uses 18 m).
+
+<!-- pagebreak -->
+
+**Eco Village in pictures.** Top row: the test district from above, its street at noon, the same street at night. Below: its commonest buildings, each on a plain backdrop.
 
 ![overview, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/eco_village_overview_noon.png)
 ![street, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/eco_village_street_noon.png)
@@ -199,8 +210,8 @@ Proposals:
 - **Signs and light.** Many signs in pink, cyan, yellow and red on homes; red, orange and yellow on almost every shop front. Amber windows.
 - **People and rules.** Late licence; business rate -2%. **Exactly the same two dials as Lantern Lanes.** Homes are cheap whatever the land, so poorer households. Cheap homes may be container "box homes".
 - **Sim effects.** Nightlife goes up more readily. Venues and bars open 2 hours later; every resident loses a little mood each night. Draws visitors, who shop there more.
-- **In the test.** Two home styles dominate: the Stacks (49) and the walled block. Dark and patchy at night.
-- **Unique.** The walled block and megastructure homes, and the full floors-over-the-cap rule. Nothing else is exclusive.
+- **In the test.** 147 of 169 buildings in look (87%), but the look is the shared one. Two home styles dominate: the Stacks (49) and the walled block. Dark and patchy at night.
+- **Unique.** Among the stories, only this one builds the walled block, and only this one has megastructure homes and the full floors-over-the-cap rule. But both styles also grow in the plain city, so no building is exclusive to it.
 - **Shares.** The centre of the biggest overlap group. Lantern Lanes (identical policies, trades, sign colours). Afterglow Mile (seven shared styles). Shantytown (cheap-homes rule, the Stacks, grime).
 - **Real-world reference.** Kowloon Walled City and Hong Kong's composite tenement blocks, with street markets underneath.
 - **Problems seen.** No wall, gate or enclosed feel that the name promises. In big82 the Walled Quarter district ("Static Gardens") is mostly industry and farm land (142 industrial lots), so there it reads as an industrial estate.
@@ -213,6 +224,10 @@ Proposals:
 - **[S]** Keep the Stacks out of it (or out of the Shantytown) so the two stop sharing their commonest home.
 - **[M]** Street kit: narrow shaded lanes, wet ground, wires overhead, few and dim lamps.
 - **[M]** Street life: stalls under the block's edge, water pipes and drips, hand carts.
+
+<!-- pagebreak -->
+
+**The Walled Quarter in pictures.** Top row: the test district from above, its street at noon, the same street at night. Below: its commonest buildings, each on a plain backdrop.
 
 ![overview, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/walled_quarter_overview_noon.png)
 ![street, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/walled_quarter_street_noon.png)
@@ -230,15 +245,15 @@ Proposals:
 
 **Pitch.** The strip that never sleeps: karaoke towers, signs over every door, a late licence and an 8% levy on nightlife.
 
-- **Architecture.** **No look of its own.** Shops and venues reuse the older "Neon strip" look: night market, shophouses, neon tower, pencil tower, megastructure, twist tower, shack bar, club, casino. It sets nothing for homes, so homes are the plain city's. Only the neon tower is not shared with another story.
+- **Architecture.** **No look of its own.** Shops and venues reuse the older "Neon strip" look: night market, shophouses, neon tower, pencil tower, megastructure, twist tower, shack bar, club, casino. It sets nothing for homes, so homes are the plain city's. The neon tower and the twist tower are on no other story's menu, but both also grow in the plain city, so the story has no building that is only its own.
 - **Materials and colours.** Near-black walls and trim; awnings in dark magenta, teal and violet. (In the test the buildings read grey, not black.)
 - **Heights.** One floor over the block's cap. Tall towers on dear land.
 - **Streets and props.** Nothing of its own. The "street cleaners" of the backstory do not exist.
 - **Signs and light.** In code the most signs of any story: nearly every front, most of them vertical, in pink, cyan, violet, yellow and red.
 - **People and rules.** Late licence; noise and alcohol levy 8% on venues and bars.
-- **Sim effects.** Venues open 2 hours later; residents lose a little mood each night. Draws visitors. The levy cancels most of the late licence's pull on nightlife, and goes to the treasury only.
+- **Sim effects.** Venues open 2 hours later; residents lose a little mood each night. Draws visitors. The levy slightly more than cancels the late licence's pull on nightlife (venues go up a touch less readily than in a plain district), and it goes to the treasury only.
 - **In the test.** **The weakest story.** 29 of 150 buildings in look (19%). In Harvey's cities: 30 of 197, 17 of 91 and 119 of 469. By day it is a plain grey downtown: pencil towers, twin slabs, stepped terraces, a few Stacks, even suburban houses. At night a handful of buildings carry neon outlines.
-- **Unique.** The neon tower style and (in code) the heaviest signage. The only story that sets no homes.
+- **Unique.** Among the stories, the neon tower and (in code) the heaviest signage. The only story that sets no homes.
 - **Shares.** Neo Tokyo Heights (its street tint is a copy of this one). Walled Quarter (seven styles). Lantern Lanes (nightlife rules). To the eye: the plain city by day, Neo Tokyo at night.
 - **Real-world reference.** Tokyo's Kabukicho and Osaka's Dotonbori: narrow entertainment towers covered in signs.
 - **Code and pictures disagree.** The code says signs on 98% of fronts. The pictures show few signs by day. The sign rule only covers the 19% of buildings that take the look.
@@ -252,11 +267,15 @@ Proposals:
 - **[M]** Street life: touts, queues outside venues, taxis waiting at night.
 - **[S]** Take the Stacks and the suburban houses out of what may grow there.
 
+<!-- pagebreak -->
+
+**Afterglow Mile in pictures.** Top row: the test district from above, its street at noon, the same street at night. Below: its commonest buildings, each on a plain backdrop.
+
 ![overview, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/afterglow_mile_overview_noon.png)
 ![street, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/afterglow_mile_street_noon.png)
 ![street, night](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/afterglow_mile_street_night.png)
 ![pencil tower](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/afterglow_mile_bldg1_pencil-tower.png)
-![neon tower (its only own style)](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/afterglow_mile_bldg2_neon-tower.png)
+![neon tower (no other story has it)](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/afterglow_mile_bldg2_neon-tower.png)
 ![twin slabs](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/afterglow_mile_bldg3_twin-slabs.png)
 ![the Stacks](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/afterglow_mile_bldg4_the-stacks.png)
 ![stepped terraces](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/afterglow_mile_bldg5_stepped-terraces.png)
@@ -290,6 +309,10 @@ Proposals:
 - **[M]** Street life: students crossing in groups between classes, scooters, food trucks at lunch.
 - **[S]** Pay the rent support only to students and starters, as the text says, or change the text.
 - **[S]** Fix the viewer bug for atrium offices.
+
+<!-- pagebreak -->
+
+**Founders' Campus in pictures.** Top row: the test district from above, its street at noon, the same street at night. Below: its commonest buildings, each on a plain backdrop.
 
 ![overview, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/founders_campus_overview_noon.png)
 ![street, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/founders_campus_street_noon.png)
@@ -330,6 +353,10 @@ Proposals:
 - **[S]** Give it a different visitor levy from The Promenade (for example a day-visitor charge), so the two do not share the same dial.
 - **[M]** Street life: market days on the arcade, visitors on foot in groups.
 
+<!-- pagebreak -->
+
+**Old Town Charter in pictures.** Top row: the test district from above, its street at noon, the same street at night. Below: its commonest buildings, each on a plain backdrop.
+
 ![overview, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/old_town_charter_overview_noon.png)
 ![street, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/old_town_charter_street_noon.png)
 ![street, night](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/old_town_charter_street_night.png)
@@ -348,12 +375,12 @@ Only four in-look styles had two or more buildings. The fifth picture taken was 
 
 - **Architecture.** The "Garden" look for homes and shops only: bungalow, garden house, cul-de-sac, shopping parade with flats over, corner cafe, garden centre, garden manor. 7 styles of its own. Venues and industry get no look.
 - **Materials and colours.** Cream and grey-green render; painted boards in white, pale blue, sage and yellow; brick; clay tile and slate roofs; white trim; front doors in red, navy, green, black, yellow and teal. Picket fences, hedges, drives, sheds, bins, flower beds.
-- **Heights.** 3 floors at most; height limit 18 m. The lowest story, with the Shantytown.
+- **Heights.** 3 floors at most; height limit 18 m. The lowest floor cap of any story. (The Shantytown has a lower height limit, 12 m, but its homes rule allows up to 7 floors.)
 - **Streets and props.** No lamp posts on the lots, only a lantern by each door. The road lamps are the same as everywhere, so the streets are not darker.
 - **Signs and light.** The fewest signs of any story. Warm lamplit windows, porch lanterns.
 - **People and rules.** Noise and alcohol levy 10% on venues and bars.
 - **Sim effects.** Nightlife goes up less readily. Strip malls and malls are most likely here. Counts as "green" for sound. No land-value lift, no visitor pull.
-- **In the test.** 138 of 166 in look (83%, the lowest of the stories that have a look). The lowest and greenest district.
+- **In the test.** 138 of 166 in look (83%, the lowest of the stories that have a look). Low, and the greenest district.
 - **Unique.** Detached houses in their own gardens, the garden centre. The only story with no late-night or visitor feature at all.
 - **Shares.** In code with Eco Village (green, grocer and baker, few signs). To the eye only with Old Town and The Promenade from above (red pitched roofs).
 - **Real-world reference.** English garden suburbs (Letchworth, Hampstead Garden Suburb) and post-war North American cul-de-sac suburbs.
@@ -368,6 +395,10 @@ Proposals:
 - **[S]** Bring back the old rule "never built at the cheapest tier", or decide it is meant to be gone.
 - **[M]** Street life: dog walkers, children on bikes, sprinklers, cars on drives.
 - **[S]** A night signature: every porch lantern lit, and nothing else.
+
+<!-- pagebreak -->
+
+**Quiet Acres in pictures.** Top row: the test district from above, its street at noon, the same street at night. Below: its commonest buildings, each on a plain backdrop.
 
 ![overview, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/quiet_acres_overview_noon.png)
 ![street, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/quiet_acres_street_noon.png)
@@ -408,6 +439,10 @@ Proposals:
 - **[M]** An inland version of the corner block (a clock or bandstand corner) so the story still has a landmark away from water.
 - **[M]** Street life: strollers, ice-cream and fish stalls, gulls.
 
+<!-- pagebreak -->
+
+**The Promenade in pictures.** Top row: the test district from above, its street at noon, the same street at night. Below: its commonest buildings, each on a plain backdrop.
+
 ![overview, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/promenade_overview_noon.png)
 ![street, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/promenade_street_noon.png)
 ![street, night](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/promenade_street_night.png)
@@ -442,6 +477,10 @@ Proposals:
 - **[S]** Lean the zoning: when the story is set, suggest more industry in the tool (a hint, not a rule).
 - **[M]** Street life: shift change (a crowd at the gate at fixed hours), lorries, a works whistle in the sound.
 - **[S]** Pay the rent support to workers in the district's works only, as the text says, or change the text.
+
+<!-- pagebreak -->
+
+**Foundry Row in pictures.** Top row: the test district from above, its street at noon, the same street at night. Below: its commonest buildings, each on a plain backdrop.
 
 ![overview, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/foundry_row_overview_noon.png)
 ![street, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/foundry_row_street_noon.png)
@@ -483,6 +522,10 @@ Proposals:
 - **[S]** Give the plain mansion its compound style here (the look has one; it did not appear).
 - **[M]** Street life: steam from kitchens, diners at tables in the lane, late crowds.
 
+<!-- pagebreak -->
+
+**Lantern Lanes in pictures.** Top row: the test district from above, its street at noon, the same street at night. Below: its commonest buildings, each on a plain backdrop.
+
 ![overview, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/lantern_lanes_overview_noon.png)
 ![street, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/lantern_lanes_street_noon.png)
 ![street, night](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/lantern_lanes_street_night.png)
@@ -509,7 +552,7 @@ Proposals:
 - **Unique.** Shacks, the scrap yard, TV-blue windows, fire barrels, the walled compound, the highest rent support.
 - **Shares.** The Walled Quarter (cheap-homes rule, the Stacks, grime). Lantern Lanes (tarp stalls). From above it is clearly its own.
 - **Real-world reference.** Self-built settlements: stilt houses over water as in Makoko (Lagos), the corrugated-iron townships of southern Africa (the shebeen), dense informal quarters like Dharavi.
-- **Problems seen.** "Stilt houses" drew as ordinary sheds on flat sand: inland there are no stilts. Wide, clean, marked roads look odd next to shacks. Bare sand lots read a little like empty lots from above.
+- **Problems seen.** "Stilt houses" drew as ordinary sheds on flat sand: inland there are no stilts. Wide marked roads with kerbs, crossings and bike racks look odd next to shacks. Bare sand lots read a little like empty lots from above.
 - **Not confirmed.** By the code agent's reading the homes rule can pass the 12 m limit (7 floors is about 22 m). Nothing was run to confirm it.
 
 Proposals:
@@ -521,6 +564,10 @@ Proposals:
 - **[M]** A night signature that reads from above: fire barrels and TV-blue windows made stronger.
 - **[M]** Street life: water carriers, goats or chickens, children's football on a dirt pitch.
 - **[M]** A sim effect of its own to match the story (for example fire risk, or weak water and power service until the city invests).
+
+<!-- pagebreak -->
+
+**Riverbank Shantytown in pictures.** Top row: the test district from above, its street at noon, the same street at night. Below: its commonest buildings, each on a plain backdrop.
 
 ![overview, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/shantytown_overview_noon.png)
 ![street, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/shantytown_street_noon.png)
@@ -544,7 +591,7 @@ Proposals:
 - **Streets and props.** On the lot round the podium: mopeds parked nose to tail, vending machines, hanging signs, awnings. On roofs: cabanas and loungers.
 - **Signs and light.** Heavy signage in the Neon strip's colours (pink, cyan, gold, violet, red). Big lit brand signs with fictional names, corner screens. Towers light a floor at a time; pool glow; strip lights.
 - **People and rules.** Business rate +3% (the only story that charges shops more); late licence. Homes are mid or high tier, so richer households.
-- **Sim effects.** Shops go up less readily, nightlife more. Venues 2 hours later; a little mood lost each night. The strongest land-value lift (140 m). Draws visitors.
+- **Sim effects.** Shops go up less readily, nightlife more. Venues 2 hours later; a little mood lost each night. The strongest land-value lift (140 m), equal with Eco Village. Draws visitors.
 - **In the test.** 174 of 198 in look. The darkest district by day and the brightest at night (cold white and cyan).
 - **Unique.** Sky bridges, rooftop pools, helipads, the vertical mall, the only positive business rate, the only story that builds homes a tier up.
 - **Shares.** Afterglow Mile (near-identical street tint and sign colours). Founders' Campus (the same glass code). To the eye: Afterglow at night, the campus at a distance.
@@ -561,6 +608,10 @@ Proposals:
 - **[S]** Add it to the neon list for ambient sound.
 - **[M]** Street life: air taxis to the helipads, mopeds, queues at the vertical mall.
 - **[S]** Fix the viewer bug for the rooftop pool tower.
+
+<!-- pagebreak -->
+
+**Neo Tokyo Heights in pictures.** Top row: the test district from above, its street at noon, the same street at night. Below: its commonest buildings, each on a plain backdrop.
 
 ![overview, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/neo_tokyo_heights_overview_noon.png)
 ![street, noon](Q:/BUILD_CACHE/Heifung_District/shots/r25-stories/stories12/neo_tokyo_heights_street_noon.png)
@@ -592,7 +643,7 @@ Proposals:
 - For the picked district: a name box, the **story dropdown**, a height limit, Delete. Under it the backstory, a "Builds: homes X, shops Y, industry Z" line and the seven policy dials.
 - The story dropdown lists "No story" and the 12 stories in a fixed order, by name only. Hovering shows the backstory and what the story sets. **It says nothing about which stories are already on the map.**
 - The only place to see that is the City Data page, City > Districts: a table with a "story" column. Its 12 Stories cards also do not say which are in use.
-- One stale text: hovering the "Builds:" line says the story's own look "comes later" for every story (`ui/districts.rs:105`), though nine stories now have their own look.
+- One stale text: hovering the "Builds:" line says the story's own look "comes later" for every story (`ui/districts.rs:105`), though ten stories now have their own look.
 
 ### Design: the Random story button
 
@@ -645,14 +696,14 @@ Ready to become lanes. Sizes as in section 3.
 
 1. **[L] Afterglow Mile gets its own look, homes included.** Narrow sign-covered venue towers, flats over bars, signs that read by day. Today 19% of the district is in look, and it is Harvey's most used story. Biggest gain per lane.
 2. **[L] The Walled Quarter gets its own look.** Fused perimeter blocks with alleys and a gate. Take its styles out of the plain city's menus. With it **[S/M]** give it policies that differ from Lantern Lanes.
-3. **[S] Random story button, and the dropdown and cards show what is on the map** (section 4), plus the stale hover text. Small, and it steers players to the five stories never seen in play.
+3. **[S] Random story button, and the dropdown and cards show what is on the map** (section 4), plus the stale hover text. Small, and it steers players to the stories they have not used (four of the twelve are on neither of Harvey's maps).
 4. **[L] Street kits per story** (already filed: "District stories change the streets too"). The biggest flattener across all twelve. Start with four kits that pay most: Old Town (cobbles, heritage lamps), Quiet Acres (narrow, verges, dim), Lantern Lanes (lanterns across the lane), Shantytown (unpaved). Then the rest.
 5. **[M] A night signature for the eight stories without one.** Lantern strings (Lantern Lanes), string bulbs (Promenade), grow lights (Eco Village), gas lanterns (Old Town), porch lanterns (Quiet Acres), fire barrels and TV blue (Shantytown), lit atria (Founders' Campus), caged-balcony clutter light (Walled Quarter).
 6. **[M] Venues and services wear the district.** Purpose-built venues (theatre, bowling alley and others) and city services take the district's materials, roof and height. Today they are plain boxes in the middle of every story.
 7. **[M] Styles that do not show what their name says.** Twin towers with a sky bridge, striped-awning arcade, shared quad, cul-de-sac, stilt houses, Lantern Lanes' lanterns. Check each on several lot sizes, then fix.
 8. **[S] More variety inside each story.** Change weights so the rare, strong styles appear: guild hall and clock tower (Old Town), labs and sheds (Founders' Campus), tea house and gateway market (Lantern Lanes), farms and vine towers (Eco Village), works (Foundry Row). Vary the pastel terrace (Promenade).
 9. **[S] Split the shared palettes.** Afterglow warm, Neo Tokyo cold. Lantern Lanes' stalls against the Shantytown's. Keep the container Stacks to one story.
-10. **[S] Truth pass on backstories and small rules.** Levies and support that go where the text says (or change the text); Lantern Lanes and Old Town on the visitor-shopping list; Neo Tokyo on the neon sound list; the Shantytown's height limit (confirm first); height limits that never bite (Promenade 60 m, Eco Village 40 m); Old Town on a built-up area; the dead `is_nightlife` rule.
+10. **[S] Truth pass on backstories and small rules.** Levies and support that go where the text says (or change the text); Lantern Lanes and Old Town on the visitor-shopping list; Neo Tokyo on the neon sound list; the Shantytown's height limit (confirm first); height limits that never bite (Promenade 60 m, Eco Village 40 m); Old Town on a built-up area; the `Story::is_nightlife` rule, which changes nothing while both of its stories keep the late licence.
 11. **[M] Web page section per story** (section 5). Best after items 1, 2 and 7.
 12. **[S] Soft "fits" hints in the tool** ("best on a waterfront", "needs industry zoning"), and later let the Random button use them.
 13. **[M] Story effects you can feel in the sim.** Today no story changes crime, noise, traffic speed or walking safety. Tie this to the street kits (item 4): slow safe streets in Eco Village, fast ones elsewhere.
@@ -666,7 +717,9 @@ Ready to become lanes. Sizes as in section 3.
 - The existing-city night, low, street and second flavour sheets were not looked at closely by either of us.
 - The test is flat inland ground at day 31 with modest land values. The Promenade and the Shantytown are written for water; no waterside version was built. Neo Tokyo's towers stay low there.
 - The code study ran nothing. Three of its claims need a run: the Shantytown height limit, the cul-de-sac on large lots, and the sky bridge.
-- The two code facts I checked myself are the box-homes rule (`world/containers.rs:940`) and the fixed styles for theatre and bowling alley (`buildings/choose.rs:218-220`). Everything else from the code is the code agent's reading.
+- The two code facts the writer checked are the box-homes rule (`world/containers.rs:940`) and the fixed styles for theatre and bowling alley (`buildings/choose.rs:218-220`).
+- **Second pass (2026-12-01).** Checked against the code and found right: all twelve presets (looks, industry kind, freeze, height limits, the seven policy dials), the style list and style count of every story, the floor and tier rules, the favoured trades, the land-value radii, the sign and grime settings, the filter and wear percentages, the visitor-shopping and sound lists, the demo city's seven stories, the tool's layout and the remote commands. Checked against the saved district figures and found right: every "in look" count and the counts for Harvey's cities. Still not checked: a pill tower reaching 30 floors, forty floors in Neo Tokyo Heights, the props listed under "Streets and props", the night lights said to be "in code", and the per-style building counts.
+- **What the second pass changed.** The Walled Quarter and Afterglow Mile have no building of their own at all (the first draft called the walled block, the megastructure and the neon tower unique; all three also grow in the plain city). The Walled Quarter's in-look count (147 of 169) was missing. All places to eat or go out keep one fixed style, not only theatres and bowling alleys. The Stacks come from three sources, not one. The Shantytown's look scores against the Walled Quarter and Lantern Lanes went from 3 to 2 and 1. Ten stories have their own look, not nine. Four stories are on neither of Harvey's maps, not five. Afterglow's levy more than cancels its late licence. The picture pages now carry the story's name.
 - Counts of Harvey's districts come from copies of his saves (big82, blas47). His own game, saves and settings were not touched.
 
 ## Where things are
