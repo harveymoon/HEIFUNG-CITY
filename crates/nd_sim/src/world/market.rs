@@ -1337,16 +1337,23 @@ impl World {
     }
 
     pub(super) fn deliver(&mut self, cargo: Cargo) {
+        // [r25-flags] (PT30-6, Harvey: "0% built ... is it stalled?") A
+        // load for a building site is the site's materials, whatever the
+        // site will be. An airport going up took every lorry of its own
+        // aggregate, rebar and concrete as exports for the holds
+        // (`airport_receive` asks only whose building it is), so the site
+        // waited for ever on loads that had come.
+        let site = self.buildings.get(cargo.to).is_some_and(|b| b.construction.is_some());
         // Goods for a cargo hub go into its shed for the local lorries.
-        if self.hub_receive(&cargo) {
+        if !site && self.hub_receive(&cargo) {
             return;
         }
         // [airport] Exports for the holds at an airport's cargo terminal.
-        if self.airport_receive(&cargo) {
+        if !site && self.airport_receive(&cargo) {
             return;
         }
         // [r17-goods] Medicine for a hospital, fuel for a nuclear plant.
-        if self.goods_receive(&cargo) {
+        if !site && self.goods_receive(&cargo) {
             return;
         }
         let Some(b) = self.buildings.get_mut(cargo.to) else { return };

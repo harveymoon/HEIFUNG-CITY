@@ -432,6 +432,24 @@ impl Port {
     }
 
     /// Works when the street reaches the city and ships can get to it.
+    /// [r25-flags] (PT30-9) The top of the pier's deck, where people stand
+    /// on it: a marina's pontoon floats just off the water, every other
+    /// pier stands `PIER_DECK` over the bank. The renderer draws the deck
+    /// at this height (`nd_procgen::terrain::works::port_docks`).
+    pub fn deck_height(&self) -> f32 {
+        if self.kind.is_marina() { crate::landscape::WATER_LEVEL + PONTOON_DECK } else { crate::landscape::BANK_HEIGHT + PIER_DECK }
+    }
+
+    /// [r25-flags] Is `p` over the pier's deck (root to tip, its width)?
+    pub fn on_pier(&self, p: Vec2) -> bool {
+        let [root, tip] = self.pier;
+        let hw = self.kind.pier().1 * 0.5 + 0.2;
+        if p.x < root.x.min(tip.x) - hw || p.x > root.x.max(tip.x) + hw || p.y < root.y.min(tip.y) - hw || p.y > root.y.max(tip.y) + hw {
+            return false;
+        }
+        crate::roads::project_on_segment(p, root, tip).1.distance(p) <= hw
+    }
+
     /// [sweep-sim] A ferry terminal carries people, so a path from the city
     /// to its gate is enough; a dock that lands goods needs a road.
     pub fn works(&self) -> bool {
@@ -539,6 +557,11 @@ impl Port {
         Ok(port)
     }
 }
+
+/// [r25-flags] A fixed pier's deck over the bank (`BANK_HEIGHT`), metres.
+pub const PIER_DECK: f32 = 0.6;
+/// [r25-flags] A marina pontoon's deck over the water, metres.
+pub const PONTOON_DECK: f32 = 0.45;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ShipKind {

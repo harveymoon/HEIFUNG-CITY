@@ -479,6 +479,16 @@ fn paint_quay_road(g: &mut Geometry, c: &Ctx, path: &[Vec2; 5]) {
     }
 }
 
+/// [r25-flags] The ferry hall's vaulted roof: panels along its arc, how far
+/// the arc rises over its springing, the springing over the walls' heads
+/// (the ring beam's depth), the shell's thickness and its eave past the
+/// walls, metres.
+pub const FERRY_ROOF_PANELS: usize = 12;
+pub const FERRY_ROOF_RISE: f32 = 1.6;
+pub const FERRY_ROOF_SPRING: f32 = 0.45;
+pub const FERRY_ROOF_THICK: f32 = 0.25;
+pub const FERRY_EAVE: f32 = 0.5;
+
 /// A glazed waiting hall with a curved roof, a canopy to the gangway, a
 /// forecourt with a taxi rank, and a timetable board.
 pub fn ferry_terminal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
@@ -491,13 +501,40 @@ pub fn ferry_terminal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let h = 7.0;
     let glass = pick(rng, &pal.glass);
     extrude(g, f, Glass, &hall, 0.0, h, glass);
-    // A shallow vaulted roof in strips.
+    // A shallow vaulted roof.
+    // [r25-flags] (PT30-4, Harvey: "floating panes on the roof of this
+    // building") It was six flat strips, each at its own height on the
+    // arc with up to a metre of air between one and the next and nothing
+    // under them. Now one shell: sloped panels edge to edge along the arc
+    // with an eave past the walls, a ring beam on the walls' heads under
+    // it, and the two gable ends glazed up to the arc.
     let (hlo, hhi) = bounds(&hall);
-    for k in 0..6 {
-        let t = k as f32 / 5.0;
-        let v = hlo.y + (hhi.y - hlo.y) * t;
-        let y = h + 1.6 * (1.0 - (2.0 * t - 1.0).powi(2));
-        f.bx(g, Metal, (hlo.x + hhi.x) * 0.5, y, v, Vec3::new(hhi.x - hlo.x + 1.0, 0.3, (hhi.y - hlo.y) / 5.0 + 0.3), mul(pal.steel, 1.05));
+    let cu = (hlo.x + hhi.x) * 0.5;
+    let (hl, hd) = (hhi.x - hlo.x, hhi.y - hlo.y);
+    let arc = |v: f32| {
+        let t = ((v - (hlo.y - FERRY_EAVE)) / (hd + 2.0 * FERRY_EAVE)).clamp(0.0, 1.0);
+        h + FERRY_ROOF_SPRING + FERRY_ROOF_RISE * (1.0 - (2.0 * t - 1.0).powi(2))
+    };
+    let steel = rgba(mul(pal.steel, 1.05));
+    for k in 0..FERRY_ROOF_PANELS {
+        let v = |j: usize| hlo.y - FERRY_EAVE + (hd + 2.0 * FERRY_EAVE) * j as f32 / FERRY_ROOF_PANELS as f32;
+        let (v0, v1) = (v(k), v(k + 1));
+        g.part(Metal).slab(f.at(cu, arc(v0), v0), f.at(cu, arc(v1), v1), hl + 2.0 * FERRY_EAVE, FERRY_ROOF_THICK, steel);
+    }
+    // The ring beam on the walls' heads, under the shell.
+    for (u, v, su, sv) in [(cu, hlo.y, hl, 0.3), (cu, hhi.y, hl, 0.3), (hlo.x, (hlo.y + hhi.y) * 0.5, 0.3, hd), (hhi.x, (hlo.y + hhi.y) * 0.5, 0.3, hd)] {
+        f.bx(g, Metal, u, h + FERRY_ROOF_SPRING * 0.5, v, Vec3::new(su, FERRY_ROOF_SPRING, sv), mul(pal.steel, 0.85));
+    }
+    // The gable ends: glass from the walls' heads up to the shell.
+    for u in [hlo.x, hhi.x] {
+        for k in 0..FERRY_ROOF_PANELS {
+            let v = |j: usize| hlo.y + hd * j as f32 / FERRY_ROOF_PANELS as f32;
+            let ring = |v: f32| {
+                let top = arc(v) - FERRY_ROOF_THICK * 0.5;
+                [f.at(u - 0.1, h, v), f.at(u + 0.1, h, v), f.at(u + 0.1, top, v), f.at(u - 0.1, top, v)]
+            };
+            g.part(Glass).frustum(&ring(v(k)), &ring(v(k + 1)), rgba(glass));
+        }
     }
     for face in c.faces(&hall) {
         if face.out.y < -0.5 && face.len > 6.0 {
@@ -505,7 +542,6 @@ pub fn ferry_terminal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     // Canopy from the hall to the back edge, where the gangway meets the pier.
-    let cu = (hlo.x + hhi.x) * 0.5;
     let v0 = hhi.y;
     let v1 = hi.y - 0.5;
     if v1 > v0 + 1.0 && poly_inside(c, &rect(cu, (v0 + v1) * 0.5, 1.8, (v1 - v0) * 0.5)) {

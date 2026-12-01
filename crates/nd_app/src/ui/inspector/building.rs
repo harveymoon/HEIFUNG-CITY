@@ -194,6 +194,18 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
         // under it (the whole sentence in the bar ran past the pane).
         ui.add(egui::ProgressBar::new(c.progress).desired_height(18.0).fill(egui::Color32::from_rgb(200, 150, 60)).text(format!("UNDER CONSTRUCTION {:.0}%", c.progress * 100.0)));
         ui.label(egui::RichText::new(format!("{}{status}", capitalise(&left))).small());
+        // [r25-flags] (PT30-6, Harvey: "0% built, how can I check its
+        // progress? is it stalled?") What it is doing or waiting for, in
+        // one line: the stage, and when it waits, for what and where that is.
+        if let Some((key, text)) = w.site_holdup(id) {
+            let col = match key {
+                "building" => GOOD,
+                "night" => egui::Color32::from_gray(170),
+                "access" => egui::Color32::from_rgb(255, 130, 80),
+                _ => GOLD,
+            };
+            ui.label(egui::RichText::new(text).small().strong().color(col));
+        }
         // [r22-islands] No road at all: by works barge.
         if let Some(n) = w.site_barge_note(id) {
             ui.label(egui::RichText::new(n).small().color(egui::Color32::from_rgb(120, 220, 245)));

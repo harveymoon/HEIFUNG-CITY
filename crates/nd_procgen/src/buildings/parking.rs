@@ -12,60 +12,6 @@ use rand::Rng;
 
 const BAY_W: f32 = 2.5;
 const BAY_D: f32 = 5.0;
-const AISLE: f32 = 6.0;
-
-/// Bay centres and their yaw (bays face the aisle), laid out in double rows
-/// across the footprint's bounding rectangle, kept inside the polygon.
-/// [K30] Rows run along the frame or along the footprint's longest side,
-/// whichever fits more bays: a wedge-shaped car park beside a slanting
-/// street had rows square to the street, too long for it, and stood as a
-/// bare deck with no car on it whatever its count said.
-fn bays(poly: &[Vec2], margin: f32) -> Vec<(Vec2, f32)> {
-    let square = bays_along(poly, margin);
-    let n = poly.len();
-    let Some(long) = (0..n).map(|i| poly[(i + 1) % n] - poly[i]).max_by(|a, b| a.length().total_cmp(&b.length())) else { return square };
-    let turn = long.y.atan2(long.x);
-    if turn.sin().abs() < 0.05 || turn.cos().abs() < 0.05 {
-        return square;
-    }
-    let (back, fore) = (Vec2::from_angle(-turn), Vec2::from_angle(turn));
-    let turned: Vec<Vec2> = poly.iter().map(|p| back.rotate(*p)).collect();
-    let along: Vec<(Vec2, f32)> = bays_along(&turned, margin).into_iter().map(|(p, yaw)| (fore.rotate(p), yaw + turn)).collect();
-    if along.len() > square.len() + square.len() / 8 { along } else { square }
-}
-
-fn bays_along(poly: &[Vec2], margin: f32) -> Vec<(Vec2, f32)> {
-    let inner = offset_poly(poly, margin);
-    if inner.len() < 3 {
-        return Vec::new();
-    }
-    let (lo, hi) = bounds(&inner);
-    let w = hi.x - lo.x;
-    let d = hi.y - lo.y;
-    let mut out = Vec::new();
-    // Rows run along u; a module is two bay depths plus an aisle.
-    let module = BAY_D * 2.0 + AISLE;
-    let modules = ((d + AISLE) / module).floor().max(1.0) as i32;
-    let cols = (w / BAY_W).floor().max(1.0) as i32;
-    for m in 0..modules {
-        let v0 = lo.y + m as f32 * module;
-        for side in 0..2 {
-            let v = v0 + if side == 0 { BAY_D * 0.5 } else { BAY_D * 1.5 + AISLE };
-            if v + BAY_D * 0.5 > hi.y + 0.1 {
-                continue;
-            }
-            for k in 0..cols {
-                let u = lo.x + (k as f32 + 0.5) * BAY_W;
-                let p = Vec2::new(u, v);
-                let corners = [p + Vec2::new(-BAY_W * 0.5, -BAY_D * 0.5), p + Vec2::new(BAY_W * 0.5, BAY_D * 0.5), p + Vec2::new(-BAY_W * 0.5, BAY_D * 0.5), p + Vec2::new(BAY_W * 0.5, -BAY_D * 0.5)];
-                if corners.iter().all(|q| nd_sim::zoning::point_in_polygon(*q, &inner)) {
-                    out.push((p, if side == 0 { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 }));
-                }
-            }
-        }
-    }
-    out
-}
 
 /// [taxis] The bays a surface lot on `lot` paints, in world coordinates
 /// with each bay's heading (the way a car parked in it faces), in the
@@ -154,7 +100,16 @@ pub fn car_park(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let poly = &c.poly;
     let concrete = mul(pick(rng, &pal.concrete), 1.0 - 0.25 * c.wear);
     let front = c.front_face(poly);
-    let deck_bays = bays(poly, 1.8);
+    // [r25-flags] (PT30-5) The decks are laid out as a surface lot is
+    // (`nd_sim::parking_layout`): rows both sides of each aisle across the
+    // whole deck, whatever its shape, less the bays the stair core stands
+    // in. (`bays` here began at the outline's bounding box and kept whole
+    // modules: 36 bays on a 1,670 m2 deck.)
+    let core_rect = fit_inside(c, &rect(c.fw * 0.35, -c.fd * 0.2, 2.5, 3.0));
+    let (clo, chi) = bounds(&core_rect);
+    let reach = BAY_D * 0.5 + 0.3;
+    let clear = |p: Vec2| p.x < clo.x - reach || p.x > chi.x + reach || p.y < clo.y - reach || p.y > chi.y + reach;
+    let deck_bays: Vec<(Vec2, f32)> = nd_sim::parking_layout::bays_in(poly, 1.8).into_iter().filter(|(p, _)| clear(*p)).collect();
     for k in 0..=floors {
         let y = k as f32 * fh;
         // Deck slab and parapet; the ground floor has no slab of its own.
@@ -222,9 +177,9 @@ mod tests {
     fn a_slanting_wedge_gets_bays_along_it() {
         let (d, n) = (Vec2::from_angle(0.6), Vec2::from_angle(0.6).perp());
         let poly = vec![Vec2::ZERO, d * 80.0 + n * 4.0, d * 80.0 + n * 20.0, n * 18.0];
-        let along = bays(&poly, 1.8);
-        let square = bays_along(&poly, 1.8);
-        assert!(along.len() >= square.len() && along.len() >= 20, "{} bays, {} square", along.len(), square.len());
+        // [r25-flags] The decks' layout is the sim's now (`bays_in`).
+        let along = nd_sim::parking_layout::bays_in(&poly, 1.8);
+        assert!(along.len() >= 20, "{} bays", along.len());
         for (p, _) in &along {
             assert!(nd_sim::zoning::point_in_polygon(*p, &poly));
         }

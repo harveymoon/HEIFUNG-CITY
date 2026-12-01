@@ -1405,3 +1405,54 @@ fn a_neon_tower_keeps_its_neon_with_nothing_to_name() {
     let lit_front = g.get(Surface::Glow).positions.iter().zip(&g.get(Surface::Glow).colors).filter(|(p, c)| p[1] > 5.0 && c[0] + c[1] + c[2] > 1.5 && c[3] < WINDOW_LIGHT_MARK).count();
     assert!(lit_front > 200, "neon over the ground floor: {lit_front} bright vertices");
 }
+
+/// [r25-flags] (PT30-3, Harvey: "billboard is clipping the front of this
+/// building columns") A board on a facade is mounted clear of what stands
+/// out of the wall under it. The facade's real outline is measured: a wall
+/// with 0.6 m fins (the retail block's) has 0.6 m of relief under a board
+/// that crosses them, none between them, and none where the fins stop
+/// below the board; the old mount (0 to 0.36 m off the wall) was inside it.
+#[test]
+fn a_board_is_mounted_clear_of_the_facades_relief() {
+    use super::parts::{facade_relief, roof_clutter_height, SCREEN_REACH};
+    let lots = lots(vec![Vec2::new(-100.0, -20.0), Vec2::new(100.0, -20.0), Vec2::new(100.0, 120.0), Vec2::new(-100.0, 120.0)], LandUse::Commercial);
+    let f = Frame::from_lot(&lots[0]);
+    let face = Face::from_edge(Vec2::new(-10.0, -5.0), Vec2::new(10.0, -5.0));
+    let mut g = Geometry::default();
+    // The wall behind the face, and fins every 4 m, 7 m high, 0.6 m out.
+    f.bx(&mut g, Surface::Concrete, 0.0, 5.0, -3.0, Vec3::new(20.0, 10.0, 4.0), [0.5; 3]);
+    let bare = facade_relief(&g, &f, &face, 0.0, 5.0, 8.0, 3.0, 1.5);
+    assert!(bare < 0.03, "a bare wall has no relief: {bare}");
+    for k in -2..=2 {
+        face.bx(&mut g, &f, Surface::Concrete, k as f32 * 4.0, 3.5, 0.3, Vec3::new(0.35, 7.0, 0.6), [0.6; 3]);
+    }
+    let across = facade_relief(&g, &f, &face, 0.0, 5.0, 8.0, 3.0, 1.5);
+    assert!((across - 0.6).abs() < 0.01, "the fins' depth under a board that crosses them: {across}");
+    assert!(across > 0.36, "the old mount (0.36 m) was inside the fins");
+    assert!(across <= SCREEN_REACH);
+    let between = facade_relief(&g, &f, &face, 2.0, 5.0, 3.0, 3.0, 1.5);
+    assert!(between < 0.03, "between two fins: {between}");
+    let above = facade_relief(&g, &f, &face, 0.0, 9.0, 8.0, 1.5, 1.5);
+    assert!(above < 0.03, "over the fins' heads: {above}");
+    // Something deeper than an arm's reach reads as the reach or more (no board).
+    face.bx(&mut g, &f, Surface::Concrete, 0.0, 5.0, 1.0, Vec3::new(1.0, 1.0, 2.0), [0.6; 3]);
+    assert!(facade_relief(&g, &f, &face, 0.0, 5.0, 8.0, 3.0, SCREEN_REACH + 0.5) > SCREEN_REACH);
+    // A roof board's legs clear the tank under it: a 3 m tank on a roof at 10 m.
+    let roof = Face::from_edge(Vec2::new(-4.0, 0.0), Vec2::new(4.0, 0.0));
+    assert!(roof_clutter_height(&g, &f, &roof, 10.0, 8.0) < 0.1, "an empty roof");
+    f.bx(&mut g, Surface::Metal, 1.0, 11.5, 0.2, Vec3::new(2.0, 3.0, 2.0), [0.4; 3]);
+    let under = roof_clutter_height(&g, &f, &roof, 10.0, 8.0);
+    assert!((under - 3.0).abs() < 0.01, "{under}");
+}
+
+/// [r25-flags] (PT30-1) Trees on a crag are short: full height on easy
+/// ground, 0.4 of it on a 1-in-1 slope.
+#[test]
+fn trees_on_steep_ground_are_short() {
+    use super::park::steep_tree_scale;
+    assert_eq!(steep_tree_scale(|_| 3.0, Vec2::ZERO), 1.0);
+    assert_eq!(steep_tree_scale(|p| p.x * 0.2, Vec2::ZERO), 1.0);
+    let mid = steep_tree_scale(|p| p.x * 0.6, Vec2::ZERO);
+    assert!(mid > 0.65 && mid < 0.8, "{mid}");
+    assert_eq!(steep_tree_scale(|p| p.x * 0.7 + p.y * 0.8, Vec2::ZERO), 0.4);
+}

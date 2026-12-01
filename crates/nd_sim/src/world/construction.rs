@@ -159,6 +159,16 @@ impl World {
             };
             if order {
                 self.order_materials(bid);
+            } else if self.site_loads_went_missing(bid) {
+                // [r25-flags] (PT30-6) Loads booked as on the way that are
+                // nowhere (an older game's airport site took its own
+                // materials for exports; a lorry lost with a road): the
+                // site stood at "on the way" for ever. Ordered again.
+                if let Some(c) = self.buildings.get_mut(bid).and_then(|b| b.construction.as_mut()) {
+                    c.due.clear();
+                    c.ordered = false;
+                }
+                self.builders.today.lost_loads += 1;
             }
             if waiting {
                 continue;
@@ -340,6 +350,103 @@ impl World {
             return;
         }
         self.buy_site_load(bid);
+    }
+
+    /// [r25-flags] Is a load for site `bid` somewhere on its way: waiting
+    /// for its hour or a driver, on a lorry, on a ferry pier, in a ship's
+    /// hold, on (or bound for) a works barge, or on a rail order?
+    pub fn site_load_in_transit(&self, bid: BuildingId) -> bool {
+        self.freight_queue.iter().any(|q| q.cargo.to == bid)
+            || self.traffic.cars.values().any(|c| c.cargo.is_some_and(|k| k.to == bid && k.amount > 0.0))
+            || self.ports.ferry_freight.iter().any(|l| l.cargo.to == bid)
+            || self.ports.ships.values().any(|s| s.cargo.iter().any(|k| k.to == bid))
+            || self.boats.boats.values().filter_map(|b| b.barge.as_ref()).any(|r| r.loads.iter().any(|k| k.to == bid))
+            || self.boats.barge_feeders.iter().any(|f| f.site == bid)
+            || self.rail.orders.iter().any(|o| o.cargo.to == bid)
+    }
+
+    /// [r25-flags] Site `bid` waits for loads (`due`) and none of them is
+    /// anywhere on its way.
+    pub fn site_loads_went_missing(&self, bid: BuildingId) -> bool {
+        self.buildings.get(bid).and_then(|b| b.construction.as_ref()).is_some_and(|c| !c.due.is_empty()) && !self.site_load_in_transit(bid)
+    }
+
+    /// [r25-flags] (PT30-6) Where the loads site `bid` waits for are, in
+    /// words: "2 loads: 1 waiting for a driver at the yard, 1 on the
+    /// road". None when nothing is on its way.
+    pub fn site_loads_where(&self, bid: BuildingId) -> Option<String> {
+        let tick = self.clock.tick;
+        let held = self.freight_queue.iter().filter(|q| q.cargo.to == bid && q.held > 0).count();
+        let queued = self.freight_queue.iter().filter(|q| q.cargo.to == bid && q.held == 0).count();
+        let next = self.freight_queue.iter().filter(|q| q.cargo.to == bid && q.held == 0).map(|q| q.due).min();
+        let feeders = self.boats.barge_feeders.iter().filter(|f| f.site == bid).count();
+        let road = self.traffic.cars.values().filter(|c| c.cargo.is_some_and(|k| k.to == bid && k.amount > 0.0)).count().saturating_sub(feeders);
+        let pier = self.ports.ferry_freight.iter().filter(|l| l.cargo.to == bid).count();
+        let hold: usize = self.ports.ships.values().map(|s| s.cargo.iter().filter(|k| k.to == bid).count()).sum();
+        let barge: usize = self.boats.boats.values().filter_map(|b| b.barge.as_ref()).map(|r| r.loads.iter().filter(|k| k.to == bid).count()).sum();
+        let rail = self.rail.orders.iter().filter(|o| o.cargo.to == bid).count();
+        let total = held + queued + feeders + road + pier + hold + barge + rail;
+        if total == 0 {
+            return None;
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if queued > 0 {
+            let when = next.filter(|&t| t > tick).map_or(String::new(), |t| format!(" (sets off about {:02}:{:02}; lorries keep working hours)", (t / 60) % 24, t % 60));
+            parts.push(format!("{queued} waiting to set off{when}"));
+        }
+        for (n, what) in [(held, "waiting for a driver at the yard"), (road, "on the road"), (feeders, "on the road to the quay for the works barge"), (pier, "at the ferry pier for the next boat"), (hold, "in a ship's hold"), (barge, "on the works barge"), (rail, "waiting for a freight train")] {
+            if n > 0 {
+                parts.push(format!("{n} {what}"));
+            }
+        }
+        Some(format!("{total} load{}: {}", if total == 1 { "" } else { "s" }, parts.join(", ")))
+    }
+
+    /// [r25-flags] (PT30-6, Harvey: "0% built, how can I check its
+    /// progress? is it stalled?") What building site `bid` is doing or
+    /// waiting for now, for its card and the remote API: a short key
+    /// (`building`, `access`, `clearing`, `neighbours`, `park`,
+    /// `materials`, `night`) and a sentence naming the stage and, when it
+    /// waits, exactly what for. None when it is not a building site.
+    pub fn site_holdup(&self, bid: BuildingId) -> Option<(&'static str, String)> {
+        let b = self.buildings.get(bid)?;
+        let c = b.construction.as_ref()?;
+        let stage = crate::catalogue::Stage::ALL.iter().find(|s| s.index() == c.stage()).map_or("work", |s| s.label());
+        if b.demolition.is_some() {
+            return Some(("clearing", "Waiting for the wrecking crew: what stood here comes down first, then the materials are ordered.".into()));
+        }
+        if let Some(k) = c.blocked {
+            // [r25-flags] (PT30-12) No road, and the barge could not take it.
+            if k == SiteBlock::Deliveries && self.site_off_the_roads(bid) && !self.island_supplied(bid) {
+                let again = if c.retry_at > self.clock.tick { format!("; it asks again about {:02}:{:02}", (c.retry_at / 60) % 24, c.retry_at % 60) } else { String::new() };
+                return Some(match self.barge_refusal(bid) {
+                    Some(why) => ("access", format!("Waiting for a works barge (no road reaches the plot): {why}{again}.")),
+                    None => ("materials", format!("Waiting for a works barge (no road reaches the plot): one will take its loads at the next order{again}.")),
+                });
+            }
+            let then = if k == SiteBlock::Deliveries && c.retry_at > self.clock.tick { format!(" (the lorry tries again about {:02}:{:02})", (c.retry_at / 60) % 24, c.retry_at % 60) } else { String::new() };
+            return Some(("access", format!("Waiting for access: {}{then}. A street joined to the city's roads up to the plot (or a quay or shore within {:.0} m for a works barge) gets it going.", k.text(), super::barges::ASHORE_MAX)));
+        }
+        if self.site_waits_for_neighbours(bid) {
+            return Some(("neighbours", "Waiting for the ground: a building the city bought out for it is still coming down next door.".into()));
+        }
+        if c.follows_park {
+            return Some(("park", "Part of a park built as one project: it keeps pace with the park's main site and opens with it.".into()));
+        }
+        if c.waiting_for_materials() {
+            let wants = crate::catalogue::describe_load(&self.site_materials(bid).iter().find(|s| s.stage.index() == c.deliveries.min(Construction::DELIVERIES - 1)).map(|s| if s.due.is_empty() { s.bill.clone() } else { s.due.clone() }).unwrap_or_default());
+            let text = match self.site_loads_where(bid) {
+                Some(w) => format!("Waiting for materials for the {stage} ({wants}). {w}."),
+                None if !c.due.is_empty() => format!("Waiting for materials for the {stage} ({wants}): the loads went missing on the way and are being ordered again within the hour."),
+                None if c.retry_at > self.clock.tick => format!("Waiting for materials for the {stage} ({wants}): ordered again about {:02}:{:02}.", (c.retry_at / 60) % 24, c.retry_at % 60),
+                None => format!("Waiting for materials for the {stage} ({wants}): being ordered within the hour."),
+            };
+            return Some(("materials", text));
+        }
+        if !self.clock.is_work_hours() {
+            return Some(("night", format!("The {stage} is under way; the crew is off until 08:00 (sites work 08:00-17:00).")));
+        }
+        Some(("building", format!("The crew is at work on the {stage}.")))
     }
 
     /// [r14-materials] A building site's materials stage by stage: the

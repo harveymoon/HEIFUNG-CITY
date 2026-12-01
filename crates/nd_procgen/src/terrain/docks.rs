@@ -6,7 +6,7 @@ use super::*;
 // ── [economy] waterfront docks and boats ────────────────────────────────────
 
 /// Height of a marina's floating pontoon decks above the water.
-pub const PONTOON_DECK: f32 = 0.45;
+pub const PONTOON_DECK: f32 = nd_sim::ports::PONTOON_DECK;
 
 /// A boat tied up at a dock: where (world x, z), which way its bow points
 /// (radians, `atan2` of the bow direction, the convention of `Ship` poses)

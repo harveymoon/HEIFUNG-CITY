@@ -404,7 +404,23 @@ pub fn vertical_sign(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face,
 /// screen on a ruin is dead.
 pub fn led_screen(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t: f32, y: f32, w: f32, h: f32) {
     let f = &c.frame;
-    face.bx(g, f, Matte, t, y, 0.18, Vec3::new(w + 0.4, h + 0.4, 0.36), DARK);
+    // [r25-flags] (PT30-3, Harvey: "billboard is clipping the front of this
+    // building columns") The board hung 0 to 0.36 m off the wall whatever
+    // stood on the wall there: a block's fins (0.6 m), pilasters, cornices
+    // and balconies came through it. Now it is mounted clear of what the
+    // facade has under it (`facade_relief`), on stand-off arms; where
+    // something deeper than an arm's reach is in the way, there is no board.
+    let relief = facade_relief(g, f, face, t, y, w + 0.4, h + 0.4, SCREEN_REACH + 0.5);
+    let blocked = relief > SCREEN_REACH;
+    let off = if relief > 0.02 { relief + 0.06 } else { 0.0 };
+    if !blocked {
+        face.bx(g, f, Matte, t, y, off + 0.18, Vec3::new(w + 0.4, h + 0.4, 0.36), DARK);
+        if off > 0.0 {
+            for (st, sy) in [(-0.38f32, -0.3f32), (0.38, -0.3), (-0.38, 0.3), (0.38, 0.3)] {
+                face.bx(g, f, Metal, t + st * w, y + sy * h, off * 0.5, Vec3::new(0.12, 0.12, off), mul(c.palette.steel, 0.8));
+            }
+        }
+    }
     // The old cells' draws, kept so the rest of the building comes out of
     // its random stream as before.
     let _ = pick(rng, &c.palette.led_colors);
@@ -422,17 +438,85 @@ pub fn led_screen(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t:
         return;
     }
     let ads = c.ads.map(|s| (s.0)(salt)).filter(|v| !v.is_empty()).unwrap_or_else(|| crate::ads::fallback_ads(nd_sim::hash::mix(c.seed, salt)));
-    let centre = f.at2(face.at(t, 0.37), y);
+    if blocked {
+        return;
+    }
+    let centre = f.at2(face.at(t, off + 0.37), y);
     let out = f.dir3(face.out);
     let read = (-out).cross(Vec3::Y).normalize_or_zero();
     crate::ads::draw_screen(g.part(Glow), centre, read, out, w * 0.97, h * 0.97, &ads, c.dynamic_lights, (salt % 16) as u8);
+}
+
+/// [r25-flags] The farthest a board is mounted off its wall, metres.
+pub const SCREEN_REACH: f32 = 1.0;
+
+/// [r25-flags] (PT30-3) How far what is drawn so far stands out of `face`
+/// under a panel `w` x `h` centred `t` along it at height `y`: the largest
+/// distance out of the wall's plane of any triangle that crosses the
+/// panel's box (its extent along the face, in height and from just off the
+/// wall to `reach` out), capped at `reach`. 0 on a bare wall. The facade's
+/// real outline, whatever style drew it.
+pub fn facade_relief(g: &Geometry, f: &Frame, face: &Face, t: f32, y: f32, w: f32, h: f32, reach: f32) -> f32 {
+    let origin = f.at2(face.mid(), 0.0);
+    let (tan, out) = (f.dir3(face.tangent), f.dir3(face.out));
+    let (t0, t1, y0, y1) = (t - w * 0.5 + 0.03, t + w * 0.5 - 0.03, y - h * 0.5 + 0.03, y + h * 0.5 - 0.03);
+    let mut relief = 0.0f32;
+    let meshes = g.parts.iter().chain(g.detail.iter().flatten());
+    for m in meshes {
+        // (along, up, out) of each vertex.
+        let local: Vec<[f32; 3]> = m
+            .positions
+            .iter()
+            .map(|p| {
+                let d = Vec3::from_array(*p) - origin;
+                [d.dot(tan), d.y, d.dot(out)]
+            })
+            .collect();
+        for tri in m.indices.chunks_exact(3) {
+            let [a, b, c] = [local[tri[0] as usize], local[tri[1] as usize], local[tri[2] as usize]];
+            let lo = |k: usize| a[k].min(b[k]).min(c[k]);
+            let hi = |k: usize| a[k].max(b[k]).max(c[k]);
+            if hi(0) < t0 || lo(0) > t1 || hi(1) < y0 || lo(1) > y1 || hi(2) < 0.03 || lo(2) > reach {
+                continue;
+            }
+            relief = relief.max(hi(2).min(reach));
+        }
+    }
+    relief
+}
+
+/// [r25-flags] The height over `y_base` of the tallest thing drawn so far
+/// in the strip a roof billboard `w` wide stands in along `face` (0.6 m
+/// either side of its plane), up to 5 m: the roof's tanks and plant.
+pub fn roof_clutter_height(g: &Geometry, f: &Frame, face: &Face, y_base: f32, w: f32) -> f32 {
+    let origin = f.at2(face.mid(), 0.0);
+    let (tan, out) = (f.dir3(face.tangent), f.dir3(face.out));
+    let mut top = 0.0f32;
+    for m in g.parts.iter().chain(g.detail.iter().flatten()) {
+        for tri in m.indices.chunks_exact(3) {
+            let v = [0, 1, 2].map(|k| {
+                let d = Vec3::from_array(m.positions[tri[k] as usize]) - origin;
+                [d.dot(tan), d.y - y_base, d.dot(out)]
+            });
+            let lo = |k: usize| v[0][k].min(v[1][k]).min(v[2][k]);
+            let hi = |k: usize| v[0][k].max(v[1][k]).max(v[2][k]);
+            if hi(0) < -w * 0.5 || lo(0) > w * 0.5 || hi(2) < -0.6 || lo(2) > 0.6 || hi(1) < 0.1 || lo(1) > 5.0 {
+                continue;
+            }
+            top = top.max(hi(1).min(5.0));
+        }
+    }
+    top
 }
 
 /// Roof billboard on steel legs.
 pub fn billboard(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, p: Vec2, yaw: f32, y_base: f32, w: f32, h: f32) {
     let f = &c.frame;
     let face = Face::from_edge(p - Vec2::new(yaw.cos(), yaw.sin()) * w * 0.5, p + Vec2::new(yaw.cos(), yaw.sin()) * w * 0.5);
-    let legs = 1.2;
+    // [r25-flags] (PT30-3) Its legs lift it over what stands on the roof
+    // under it (a water tank came through the board).
+    let under = roof_clutter_height(g, f, &face, y_base, w + 0.4);
+    let legs = (under + 0.3).max(1.2);
     for side in [-0.4f32, 0.4] {
         face.bx(g, f, Matte, side * w, y_base + legs * 0.5, 0.0, Vec3::new(0.25, legs, 0.25), c.palette.steel);
     }

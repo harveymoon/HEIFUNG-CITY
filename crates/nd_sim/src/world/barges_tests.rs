@@ -102,3 +102,51 @@ fn an_island_site_with_no_road_or_ferry_gets_its_loads_by_works_barge() {
         None => {}
     }
 }
+
+/// [r25-flags] (PT30-12, Harvey: "another island can't build issue. i
+/// thought we had the barge thing figured out already?") One barge takes
+/// the loads of the sites round its landing. It was a barge to a site,
+/// sixteen for the whole town: with thirty island sites all sixteen were
+/// out all day and the rest were turned away hour after hour.
+#[test]
+fn a_loading_barge_takes_the_neighbouring_sites_loads() {
+    let mut w = World::new(WorldConfig { emergencies: false, civic_sites: true, landscape: LandscapeParams::preset(LandscapePreset::RiverValley, 8), ..WorldConfig::default() });
+    w.economy.treasury = 1_000_000.0;
+    let (p, flow, n, width) = river_spot(&w);
+    let town = bank(&mut w, p, flow, n, width, [LandUse::Residential, LandUse::Commercial]);
+    let isle = bank(&mut w, p, flow, -n, width, [LandUse::Residential, LandUse::Residential]);
+    w.finish_construction(town);
+    w.refresh_port_links();
+    w.refresh_connectivity();
+    // A second site on the island, the nearest plot to the first's landing.
+    let landing = w.barge_landing(isle).expect("the island terminal is on the shore");
+    let lot = w.lots.iter().filter(|(_, l)| l.usable() && l.building.is_none() && (l.center - p).dot(n) < 0.0).min_by(|a, b| a.1.center.distance(landing.at).total_cmp(&b.1.center.distance(landing.at))).map(|(id, _)| id).expect("a plot on the island");
+    w.build_on(lot);
+    let home = w.lots[lot].building.unwrap();
+    w.refresh_connectivity();
+    let l2 = w.barge_landing(home).expect("it is near the shore");
+    assert!(l2.at.distance(landing.at) <= crate::world::barges::SHARE_LANDING, "its landing is by the first site's: {} m", l2.at.distance(landing.at));
+    // Nothing of theirs on the way yet.
+    w.freight_queue.retain(|q| q.cargo.to != home && q.cargo.to != isle);
+    let barges = |w: &World| w.boats.boats.values().filter(|b| b.mooring == Mooring::Works).count();
+    let b0 = barges(&w);
+    let load = |to: BuildingId| crate::traffic::Cargo { from: BuildingId::default(), to, resource: Resource::Concrete, amount: 2.0, price: 0.0 };
+    assert!(w.queue_barge_load(load(isle)));
+    assert_eq!(barges(&w), b0 + 1, "a barge for the first site");
+    assert!(w.queue_barge_load(load(home)));
+    assert_eq!(barges(&w), b0 + 1, "the neighbour's load goes on the same barge");
+    assert!(w.barge_refusal(home).is_none());
+    assert!(w.site_load_in_transit(home) && w.site_load_in_transit(isle));
+    assert!(w.site_loads_where(home).is_some_and(|t| t.contains("1 on the works barge")), "{:?}", w.site_loads_where(home));
+    assert!(w.site_barge_note(home).is_some_and(|t| t.contains("loading 1 load")), "{:?}", w.site_barge_note(home));
+    // With every barge out, a site with no barge of its own nearby is told why.
+    let run = w.boats.boats.values().find_map(|b| b.barge.clone()).unwrap();
+    let far = crate::world::barges::BargeRun { phase: BargePhase::Sailing, ..run };
+    let template = w.boats.boats.values().find(|b| b.mooring == Mooring::Works).unwrap().clone();
+    while barges(&w) < crate::world::barges::MAX_BARGES {
+        w.boats.boats.insert(crate::boats::Boat { barge: Some(far.clone()), ..template.clone() });
+    }
+    let (_, own) = w.boats.boats.iter().find(|(_, b)| b.barge.as_ref().is_some_and(|r| r.phase == BargePhase::Loading)).map(|(id, b)| (id, b.clone())).unwrap();
+    assert!(w.barge_refusal(home).is_none(), "the barge loading next door still takes it");
+    let _ = own;
+}

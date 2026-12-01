@@ -449,10 +449,12 @@ impl World {
     /// stayed down. Now the leg they walk names the way: a raised way
     /// running along the leg, with them on its corridor.
     pub fn walker_way_height(&self, c: &Citizen, pos: Vec2) -> Option<f32> {
-        let Activity::Traveling { path, idx, .. } = &c.activity else { return None };
-        let to = *path.get(*idx)?;
+        // [r25-flags] (PT30-9) Standing or walking on a dock's pier: on
+        // its deck (they were drawn on the water under it).
+        let Activity::Traveling { path, idx, .. } = &c.activity else { return if c.inside.is_none() { self.pier_deck_at(pos) } else { None } };
+        let Some(&to) = path.get(*idx) else { return self.pier_deck_at(pos) };
         let from = if *idx > 0 { path[*idx - 1] } else { pos };
-        self.mode_way_height_on_leg(c.mode, from, to, pos)
+        self.mode_way_height_on_leg(c.mode, from, to, pos).or_else(|| self.pier_deck_at(pos))
     }
 
     /// [r22-fix] `walker_way_height` for someone travelling in `mode` at
@@ -559,6 +561,10 @@ impl World {
     /// [`walker_level`]: Self::walker_level
     pub fn leg_is_plain(&self, from: Vec2, to: Vec2, reach: f32) -> bool {
         if self.walk.level_at_node(from) != 0.0 || self.walk.level_at_node(to) != 0.0 {
+            return false;
+        }
+        // [r25-flags] A leg onto a pier is not plain: its deck is up.
+        if self.leg_near_pier(from, to, reach) {
             return false;
         }
         let r = Vec2::splat(reach);

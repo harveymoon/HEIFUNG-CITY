@@ -324,6 +324,9 @@ impl World {
         // [r19-fix4] (NR9) The car-light map (not saved) now, not at the
         // next hour: mode choice and car buying read it from the first tick.
         crate::prof!("al_refresh_car_light", self.refresh_car_light());
+        // [r25-flags] (PT30-9) Riders an older game left waiting in a file
+        // on the pier's very edge stand on its deck.
+        self.riders_onto_the_deck();
     }
 
     /// Drop every reference to something that is not there: a hand-edited

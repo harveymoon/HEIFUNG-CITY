@@ -39,6 +39,10 @@ use crate::world::trips::{ModeOption, ModePlan, TripQuery};
 use crate::citizens::{LifeStage, TripMode};
 use slotmap::Key;
 
+/// [r25-flags] How far in from the pier's edge (its bollards stand half a
+/// metre in) the nearest waiting rider stands, metres.
+pub(in crate::world) const PIER_EDGE_CLEAR: f32 = 1.0;
+
 /// [ferry-islands] Longest a rider waits on the pier before giving up
 /// (they wait out the night for the first boat).
 pub const FERRY_GIVE_UP: u64 = 14 * 60;
@@ -288,12 +292,69 @@ impl World {
 
     /// [ferry-islands] Where to wait on a terminal's pier: along it, a
     /// little to one side, spread by the rider.
+    /// [r25-flags] (PT30-9, Harvey: "these people are waiting in the water
+    /// beside the pier instead of on it") The side was read from
+    /// `unit(h >> 20)`, and `unit` takes the top 24 bits: of a hash
+    /// shifted down by 20 that is 4 bits over 2^24, always about 0. So
+    /// everyone stood in one file 0.45 of the width out, on the bollards
+    /// of the pier's edge (and, with nothing telling the renderer of the
+    /// deck, down at the water: `pier_deck_at`). Now a hash of its own
+    /// spreads them over the deck, a metre clear of the edge.
     pub(in crate::world) fn pier_spot(&self, b: BuildingId, who: u64) -> Option<Vec2> {
         let p = self.ports.port_of(b)?;
         let h = mix(who, 0x91E5);
         let t = 0.15 + 0.55 * unit(h);
-        let side = (unit(h >> 20) - 0.5) * p.kind.pier().1 * 0.9;
+        let half = (p.kind.pier().1 * 0.5 - PIER_EDGE_CLEAR).max(0.0);
+        let side = (unit(mix(who, 0x51DE)) * 2.0 - 1.0) * half;
         Some(p.pier[0].lerp(p.pier[1], t) + p.along * side)
+    }
+
+    /// [r25-flags] Everyone waiting for a ferry stands at their own spot
+    /// on the pier's deck (`pier_spot`): after a load, for saves made when
+    /// the spots were all on its edge.
+    pub(in crate::world) fn riders_onto_the_deck(&mut self) {
+        let moved: Vec<(CitizenId, Vec2)> = self
+            .citizens
+            .iter()
+            .filter_map(|(id, c)| {
+                let Activity::Waiting { at } = c.activity else { return None };
+                let Some(crate::transit::TransitTrip { leg: crate::transit::TransitLeg::Ferry { board, .. }, .. }) = c.transit else { return None };
+                let spot = self.pier_spot(board, c.seed)?;
+                // Only those out on the pier (not a queue held back at the gate).
+                (self.ports.port_of(board)?.on_pier(at) && at.distance(spot) > 0.05).then_some((id, spot))
+            })
+            .collect();
+        for (id, spot) in moved {
+            let c = &mut self.citizens[id];
+            c.activity = Activity::Waiting { at: spot };
+            c.pos = spot;
+        }
+    }
+
+    /// [r25-flags] (PT30-9) The deck someone at `p` stands on when `p` is
+    /// on a dock's pier (a ferry terminal's, a shipping or fishing port's
+    /// quay, a marina's main pontoon): its height, as drawn. None off the
+    /// piers, on a pier not yet built, and in a flat city. The renderer
+    /// stood everyone on the ground or the water under the deck.
+    pub fn pier_deck_at(&self, p: Vec2) -> Option<f32> {
+        if !self.relief || self.landscape.is_flat() {
+            return None;
+        }
+        self.ports.ports.values().find(|port| !port.site && port.on_pier(p)).map(|port| port.deck_height())
+    }
+
+    /// [r25-flags] Does the leg `from`..`to` pass within `reach` of a pier
+    /// (whoever walks it may be up on the deck)?
+    pub fn leg_near_pier(&self, from: Vec2, to: Vec2, reach: f32) -> bool {
+        if !self.relief || self.landscape.is_flat() {
+            return false;
+        }
+        let (lo, hi) = (from.min(to) - Vec2::splat(reach), from.max(to) + Vec2::splat(reach));
+        self.ports.ports.values().any(|port| {
+            let [a, b] = port.pier;
+            let (plo, phi) = (a.min(b), a.max(b));
+            plo.x <= hi.x && phi.x >= lo.x && plo.y <= hi.y && phi.y >= lo.y
+        })
     }
 
     /// [ferry-islands] The best crossing from `from` to `to` when they lie

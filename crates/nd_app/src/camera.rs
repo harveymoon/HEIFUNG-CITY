@@ -109,9 +109,20 @@ pub fn ray_ground(w: &nd_sim::World, o: Vec3, dir: Vec3) -> Option<Vec2> {
     }
     let t = -o.y / dir.y;
     let mut hit = o + dir * t;
-    // On a landscape, walk the ray onto the ground: re-intersect at the
-    // height found under the last guess until it settles.
+    // On a landscape, walk the ray onto the ground.
     if !w.landscape.is_flat() {
+        // [r25-flags] (PT30-1, Harvey: "still can't select this 'nature
+        // park'" on a mountain top) From above, march from the eye to the
+        // first ground the ray meets. It used to start where the ray meets
+        // height 0 and re-intersect at the height found there: a ray that
+        // met a hill on its way came out behind the hill (the sea or the
+        // street beyond its top), so a click on a peak picked what lay
+        // past it, or nothing.
+        if o.y >= 0.0 {
+            if let Some(p) = ray_march(|p| w.surface_height(p), o, dir) {
+                return Some(p);
+            }
+        }
         for _ in 0..6 {
             let h = w.surface_height(Vec2::new(hit.x, hit.z));
             let t = (h - o.y) / dir.y;
@@ -124,6 +135,50 @@ pub fn ray_ground(w: &nd_sim::World, o: Vec3, dir: Vec3) -> Option<Vec2> {
         }
     }
     Some(Vec2::new(hit.x, hit.z))
+}
+
+/// [r25-flags] The first point along the ray from `o` (unit `dir`,
+/// pointing down) that is on or under the surface `height`: stepped from
+/// the eye by what the clearance allows on ground no steeper than
+/// `MARCH_SLOPE` (never less than a metre, more far out), then bisected to
+/// a few centimetres. None when the eye is under the surface or the ray
+/// meets nothing within `MARCH_FAR` (the caller falls back on the plane).
+pub fn ray_march(height: impl Fn(Vec2) -> f32, o: Vec3, dir: Vec3) -> Option<Vec2> {
+    const MARCH_SLOPE: f32 = 1.5;
+    const MARCH_MAX: f32 = 80.0;
+    const MARCH_FAR: f32 = 4500.0;
+    let at = |t: f32| o + dir * t;
+    let over = |t: f32| {
+        let p = at(t);
+        p.y - height(Vec2::new(p.x, p.z))
+    };
+    let flat = (1.0 - dir.y * dir.y).max(0.0).sqrt();
+    let mut t = 0.0f32;
+    let mut gap = over(t);
+    if gap <= 0.0 {
+        return None;
+    }
+    while t < MARCH_FAR {
+        let step = (gap / (-dir.y + MARCH_SLOPE * flat).max(0.05)).clamp((t * 0.004).max(1.0), MARCH_MAX);
+        let next = t + step;
+        let g = over(next);
+        if g <= 0.0 {
+            let (mut lo, mut hi) = (t, next);
+            for _ in 0..12 {
+                let mid = (lo + hi) * 0.5;
+                if over(mid) > 0.0 {
+                    lo = mid
+                } else {
+                    hi = mid
+                }
+            }
+            let p = at(hi);
+            return Some(Vec2::new(p.x, p.z));
+        }
+        t = next;
+        gap = g;
+    }
+    None
 }
 
 /// [chase-cam] How the camera follows something that moves.
@@ -1396,6 +1451,32 @@ fn project_cursor(
 mod pitch_tests {
     use super::*;
     use crate::tools::Depth;
+
+    /// [r25-flags] (PT30-1) A click on a hill's top lands on the hill, not
+    /// on the ground behind it: a 60 m cone at the origin, seen from the
+    /// south at a shallow angle, aimed at its summit.
+    #[test]
+    fn a_ray_at_a_hilltop_stops_on_the_hill() {
+        let hill = |p: Vec2| (60.0 - p.length()).max(0.0);
+        let eye = Vec3::new(0.0, 120.0, 400.0);
+        let dir = (Vec3::new(0.0, 58.0, 3.0) - eye).normalize();
+        let p = ray_march(hill, eye, dir).expect("the ray meets the hill");
+        assert!(p.length() < 6.0, "on the summit, got {p}");
+        // What the old walk did: start where the ray meets height 0 and
+        // re-intersect at the height there. That is far behind the hill.
+        let plane = eye + dir * (-eye.y / dir.y);
+        assert!(Vec2::new(plane.x, plane.z).length() > 300.0, "the plane's answer is behind the hill");
+        assert!(hill(Vec2::new(plane.x, plane.z)) == 0.0);
+        // Flat ground: the plane's own point. A ray past the hill's side
+        // goes on to the ground beyond.
+        let p = ray_march(|_| 0.0, eye, dir).unwrap();
+        assert!((p - Vec2::new(plane.x, plane.z)).length() < 0.1);
+        let dir = (Vec3::new(200.0, 0.0, -100.0) - eye).normalize();
+        let p = ray_march(hill, eye, dir).unwrap();
+        assert!((p - Vec2::new(200.0, -100.0)).length() < 0.5, "{p}");
+        // Under the surface: no answer (the caller keeps the old one).
+        assert!(ray_march(hill, Vec3::new(0.0, 10.0, 0.0), Vec3::NEG_Y).is_none());
+    }
 
     #[test]
     fn only_underground_goes_below_the_horizon() {

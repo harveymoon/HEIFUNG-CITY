@@ -32,14 +32,48 @@ fn frame(lot: &Lot) -> (Vec2, Vec2, Vec2) {
 /// Bays in lot-local coordinates (`u`, `v`) with the heading a parked car
 /// faces in each (local), for an outline `poly` (lot-local).
 pub fn bays_local(poly: &[Vec2]) -> Vec<(Vec2, f32)> {
+    bays_in(poly, EDGE)
+}
+
+/// [r25-flags] (PT30-5, Harvey: "this car park says its almost full but
+/// looks pretty empty. in real life they pack in more rows of cars")
+/// `bays_local` with the kerb margin given: the layout a multi-storey car
+/// park's decks are drawn with too (they had a layout of their own that
+/// started its rows at the outline's bounding box and kept whole modules
+/// only: on a five-sided deck of 1,670 m2 it found 36 bays, one double row,
+/// where this finds far more).
+///
+/// Rows are tried along the frame's two axes and along the outline's
+/// longest side when that slants (a wedge packs along its long edge), each
+/// at several offsets of the grid both ways; the most bays wins, the first
+/// found on a tie.
+pub fn bays_in(poly: &[Vec2], edge: f32) -> Vec<(Vec2, f32)> {
     if poly.len() < 3 {
         return Vec::new();
     }
+    let mut best = bays_square(poly, edge);
+    let n = poly.len();
+    let long = (0..n).map(|i| poly[(i + 1) % n] - poly[i]).max_by(|a, b| a.length().total_cmp(&b.length())).unwrap_or(Vec2::X);
+    let turn = long.y.atan2(long.x);
+    if turn.sin().abs() > 0.05 && turn.cos().abs() > 0.05 {
+        let (back, fore) = (Vec2::from_angle(-turn), Vec2::from_angle(turn));
+        let turned: Vec<Vec2> = poly.iter().map(|p| back.rotate(*p)).collect();
+        let along = bays_square(&turned, edge);
+        // A turned layout has to earn its odd angle.
+        if along.len() > best.len() + best.len() / 8 {
+            best = along.into_iter().map(|(p, yaw)| (fore.rotate(p), yaw + turn)).collect();
+        }
+    }
+    best
+}
+
+/// Rows along `u` or along `v` of the outline as given.
+fn bays_square(poly: &[Vec2], edge: f32) -> Vec<(Vec2, f32)> {
     let mut ring = poly.to_vec();
     if crate::geom::polygon_area(&ring) < 0.0 {
         ring.reverse();
     }
-    let inner = crate::geom::inset_ring(&ring, EDGE);
+    let inner = crate::geom::inset_ring(&ring, edge);
     if inner.len() < 3 {
         return Vec::new();
     }
@@ -53,13 +87,18 @@ pub fn bays_local(poly: &[Vec2]) -> Vec<(Vec2, f32)> {
         let (hu, hv) = if along_v { (BAY_D * 0.5, BAY_W * 0.5) } else { (BAY_W * 0.5, BAY_D * 0.5) };
         [Vec2::new(-hu, -hv), Vec2::new(hu, -hv), Vec2::new(hu, hv), Vec2::new(-hu, hv)].iter().all(|o| crate::geom::point_in_polygon(p + *o, &inner))
     };
+    let module = BAY_D * 2.0 + AISLE;
     let mut best: Vec<(Vec2, f32)> = Vec::new();
     // Rows along u (bays deep in v), or along v (bays deep in u).
     for along_v in [false, true] {
         let (a0, a1, b0, b1) = if along_v { (lo.y, hi.y, lo.x, hi.x) } else { (lo.x, hi.x, lo.y, hi.y) };
-        let module = BAY_D * 2.0 + AISLE;
         for shift_a in [0.0, 0.25, 0.5, 0.75] {
-            for shift_b in [0.0, 1.0, 2.0, 3.0] {
+            // [r25-flags] The grid slides a whole module across the rows
+            // (from one module before the edge, so a back row, or an
+            // aisle and its far row, can start the lot), in 2 m steps: it
+            // slid 3 m at most and always began with a row on the edge.
+            for step in 0..8 {
+                let shift_b = step as f32 * 2.0 - module;
                 let mut out = Vec::new();
                 let mut m = 0;
                 loop {
@@ -69,7 +108,7 @@ pub fn bays_local(poly: &[Vec2]) -> Vec<(Vec2, f32)> {
                     }
                     for side in 0..2 {
                         let r = r0 + if side == 0 { BAY_D * 0.5 } else { BAY_D * 1.5 + AISLE };
-                        if r + BAY_D * 0.5 > b1 + 0.01 {
+                        if r - BAY_D * 0.5 < b0 - 0.01 || r + BAY_D * 0.5 > b1 + 0.01 {
                             continue;
                         }
                         // A car faces the aisle beside its row.
@@ -146,5 +185,45 @@ mod tests {
                 assert!(p.distance(*q) > BAY_W * 0.99, "{p} {q}");
             }
         }
+    }
+
+    /// [r25-flags] (PT30-5) Harvey's City Car Park 17 (Blas Islands): a
+    /// five-sided deck of 1,670 m2. The decks' old layout drew 36 bays on
+    /// it (one double row); real rows on both sides of each aisle fit far
+    /// more, in every shape.
+    #[test]
+    fn odd_shapes_pack_rows_on_both_sides_of_each_aisle() {
+        let deck = vec![Vec2::new(37.58, 865.0), Vec2::new(53.42, 844.82), Vec2::new(84.98, 844.82), Vec2::new(100.85, 857.63), Vec2::new(100.46, 858.75), Vec2::new(100.06, 861.07), Vec2::new(57.71, 888.8)];
+        let n = bays_in(&deck, 1.8).len();
+        assert!(n >= 52, "{n} bays on the flagged deck (36 before)");
+        // Each shape fills at least 60% of what its area could hold at
+        // 20 m2 a bay with its aisle share (2.5 x 5 m and half a 6 m aisle).
+        let slanting = {
+            let (d, n) = (Vec2::from_angle(0.6), Vec2::from_angle(0.6).perp());
+            vec![Vec2::ZERO, d * 80.0 + n * 4.0, d * 80.0 + n * 24.0, n * 22.0]
+        };
+        let shapes: Vec<(&str, Vec<Vec2>)> = vec![
+            ("rectangle", rect(60.0, 38.0)),
+            ("deck", deck),
+            ("wedge", vec![Vec2::ZERO, Vec2::new(70.0, 0.0), Vec2::new(70.0, 14.0), Vec2::new(0.0, 40.0)]),
+            ("slanting", slanting),
+            ("L", vec![Vec2::ZERO, Vec2::new(50.0, 0.0), Vec2::new(50.0, 20.0), Vec2::new(22.0, 20.0), Vec2::new(22.0, 48.0), Vec2::new(0.0, 48.0)]),
+            ("narrow", rect(44.0, 13.0)),
+        ];
+        for (name, poly) in shapes {
+            let area = crate::geom::polygon_area(&poly).abs();
+            let b = bays_in(&poly, EDGE);
+            let fill = b.len() as f32 * 20.0 / area;
+            println!("{name}: {} bays in {area:.0} m2 ({fill:.2})", b.len());
+            assert!(fill >= if name == "narrow" { 0.45 } else { 0.6 }, "{name}: {} bays in {area:.0} m2 ({fill:.2})", b.len());
+            for (i, (p, _)) in b.iter().enumerate() {
+                assert!(crate::geom::point_in_polygon(*p, &poly), "{name}");
+                for (q, _) in &b[i + 1..] {
+                    assert!(p.distance(*q) > BAY_W * 0.99, "{name}: {p} {q}");
+                }
+            }
+        }
+        // Deterministic.
+        assert_eq!(bays_in(&rect(60.0, 38.0), EDGE), bays_in(&rect(60.0, 38.0), EDGE));
     }
 }

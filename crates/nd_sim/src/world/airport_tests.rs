@@ -329,3 +329,33 @@ fn an_airport_site_takes_no_flights_until_open() {
     }
     assert!(flew, "planes come once it opens");
 }
+
+/// [r25-flags] (PT30-6, Harvey: "0% built, how can I check its progress? is
+/// it stalled?") The materials for an airport going up are its site's:
+/// they used to be booked as exports for the holds (`airport_receive`), so
+/// the foundations never came and the site stood at 0% for good.
+#[test]
+fn an_airport_site_gets_its_own_materials() {
+    let mut w = town(8);
+    w.config.civic_sites = true;
+    let b = w.place_airport(AirportSize::Airfield, Vec2::new(0.0, 520.0), Some(180.0)).expect("an airfield north of town");
+    let (aid, _) = w.airports.by_building(b).unwrap();
+    assert!(w.is_civic_site(b));
+    w.order_materials(b);
+    let due: Vec<Resource> = w.buildings[b].construction.as_ref().unwrap().due.iter().map(|d| d.via).collect();
+    assert!(!due.is_empty(), "the foundations are ordered");
+    let out0 = w.airports.airports[aid].cargo_out;
+    let mut vias = due.clone();
+    vias.dedup();
+    for via in vias {
+        w.deliver(Cargo { from: BuildingId::default(), to: b, resource: via, amount: 1.0, price: 0.0 });
+    }
+    let c = w.buildings[b].construction.as_ref().unwrap();
+    assert_eq!(c.deliveries, 1, "the foundations' materials are on site: {c:?}");
+    assert!(c.due.is_empty() && !c.waiting_for_materials());
+    assert_eq!(w.airports.airports[aid].cargo_out, out0, "not exports for the holds");
+    // Open, a load for it is cargo for the holds as before.
+    w.open_civic_sites();
+    w.deliver(Cargo { from: BuildingId::default(), to: b, resource: Resource::Electronics, amount: 2.0, price: 0.0 });
+    assert_eq!(w.airports.airports[aid].cargo_out, out0 + 2.0);
+}
