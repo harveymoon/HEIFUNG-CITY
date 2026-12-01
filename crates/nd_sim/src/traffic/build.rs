@@ -69,6 +69,39 @@ pub struct Approach {
     pub fixed: bool,
     /// Recent left, straight and right turns, decaying.
     pub counts: [f32; 3],
+    /// [r23-roads] (GAP-6) Who gives way here when the junction has no
+    /// signals (`LaneNetwork::assign_controls`, then the player's rule).
+    pub control: Control,
+}
+
+/// [r23-roads] (GAP-6) An approach's part at a junction without signals.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Control {
+    /// Equal roads: whoever is in the junction first goes first.
+    #[default]
+    Open,
+    /// On the main road: gives way to nobody waiting on a side road.
+    Major,
+    /// Gives way to traffic coming along the main road.
+    GiveWay,
+    /// Stops at the line, then gives way.
+    Stop,
+}
+
+/// [r23-roads] (GAP-6) How big a road is, for who has priority where it
+/// meets others: highways and slip roads, then avenues (three lanes or
+/// more), streets, and one-lane lanes.
+pub fn road_rank(roads: &RoadNetwork, seg: SegmentId) -> u8 {
+    let s = roads.segment(seg);
+    if s.is_highway() || s.ramp {
+        3
+    } else if s.lanes() >= 3 {
+        2
+    } else if s.lanes() >= 2 {
+        1
+    } else {
+        0
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -394,7 +427,7 @@ impl LaneNetwork {
                     for &l in &lanes {
                         self.lanes[l as usize].approach = idx;
                     }
-                    self.approaches.push(Approach { node: nid, segment: sid, lanes, exits, arrows: Vec::new(), fixed: false, counts: [0.0; 3] });
+                    self.approaches.push(Approach { node: nid, segment: sid, lanes, exits, arrows: Vec::new(), fixed: false, counts: [0.0; 3], control: Control::Open });
                     self.set_arrows(idx as usize, arrows);
                 }
             }

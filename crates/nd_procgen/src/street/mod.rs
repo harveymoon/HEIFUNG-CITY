@@ -28,6 +28,7 @@ mod junction;
 mod kerb;
 mod profile;
 mod rail_path;
+mod road_signs;
 mod runs;
 mod signals;
 mod tunnel;
@@ -42,6 +43,7 @@ mod tests;
 
 pub use arrows::*;
 pub use draw::generate_street;
+pub use road_signs::{priority_signs, PrioritySign};
 use gore::*;
 pub(crate) use kerb::*;
 pub use profile::*;

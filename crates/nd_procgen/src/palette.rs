@@ -135,6 +135,11 @@ pub struct Palette {
     pub barrier_red: [f32; 3],
     /// The black of a level crossing's lamp hoods and backboards.
     pub signal_black: [f32; 3],
+    /// [r23-roads] Stop and give-way signs: the red, the white, and the
+    /// green of the street-name blades on their posts.
+    pub sign_red: [f32; 3],
+    pub sign_white: [f32; 3],
+    pub name_blade: [f32; 3],
     /// [climate] What grows in streets, parks and on open ground; set from
     /// the map's climate by `climate::palette_for`, never from the file.
     #[serde(skip)]
@@ -290,6 +295,9 @@ impl Default for Palette {
             hazard: [0.95, 0.75, 0.1],
             barrier_red: [0.9, 0.15, 0.12],
             signal_black: [0.02, 0.02, 0.025],
+            sign_red: [0.62, 0.05, 0.05],
+            sign_white: [0.86, 0.86, 0.84],
+            name_blade: [0.02, 0.27, 0.13],
             flora: crate::climate::Flora::Dry,
             snow: 0.0,
             mural_paint: crate::social::PAINT.to_vec(),
