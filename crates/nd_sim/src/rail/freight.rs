@@ -85,10 +85,6 @@ impl FreightManifest {
 /// [r4] (K33) Units of goods one twenty-foot container (one TEU) holds: a
 /// wagon carries two, or one forty-footer.
 pub const TEU_UNITS: f32 = WAGON_CAPACITY / 2.0;
-/// [r4] (K33) Traffic seconds the yard crane takes per container, and the
-/// shortest and longest stand of a freight train at a yard.
-pub const LIFT_SECONDS: f32 = 4.0;
-pub const FREIGHT_DWELL_MAX: f32 = 96.0;
 
 /// [r4] (K33) What sort of box goods travel in, by what they are: a dry
 /// box for most, a reefer (refrigerated, its machinery at the front end)
@@ -192,7 +188,96 @@ pub fn free_slots(boxes: &[BoxLoad], wagons: u8) -> Vec<(u8, u8)> {
     (1..=wagons).flat_map(|w| [(w, 0u8), (w, 1u8)]).filter(|&(w, s)| !taken(w, s)).collect()
 }
 
-/// [r4] (K33) The stand a freight train makes for `moves` crane moves.
-pub fn freight_dwell(moves: usize) -> f32 {
-    (10.0 + moves as f32 * LIFT_SECONDS).clamp(DWELL_SECONDS, FREIGHT_DWELL_MAX)
+/// [r23-trains] Gantry cranes on a freight yard's runway, each working its
+/// stretch of the train: two for a train that fits the runway.
+pub const YARD_CRANES: usize = 2;
+/// [r23-trains] (third pass) And a third for a train longer than the runway
+/// (real intermodal terminals run 2-4 rail-mounted gantries a track).
+pub const YARD_CRANES_MAX: usize = 3;
+/// [r23-trains] One crane move (pick a box off a wagon, travel, set it down
+/// in the stack, come back; or the other way) in traffic seconds: 7 s is
+/// 1.75 game minutes, about 34 moves an hour, the top of a rail-mounted
+/// gantry's 25-35.
+pub const MOVE_SECONDS: f32 = 7.0;
+/// [r23-trains] (third pass) A move in a dual cycle: the crane takes an
+/// import off to the stack and brings an export back on the same trip, so
+/// neither leg runs empty: each of the two moves takes this share of a
+/// single move.
+pub const DUAL_SHARE: f32 = 0.75;
+/// [r23-trains] Standing before the cranes start (brakes on, the train
+/// checked, the locomotive uncoupled) and after they finish (coupled, the
+/// brake test): 5 game minutes each.
+pub const CALL_SETUP: f32 = 20.0;
+pub const CALL_FINISH: f32 = 20.0;
+
+/// [r23-trains] (third pass) The cranes that work a train `train_len`
+/// metres long at a yard whose runway is `runway` metres: a third when the
+/// train is longer than the runway.
+pub fn cranes_for(train_len: f32, runway: f32) -> usize {
+    if train_len > runway + 1.0 { YARD_CRANES_MAX } else { YARD_CRANES }
+}
+
+/// [r23-trains] One crane move of a yard call: the box (its index in the
+/// train's `boxes`), the crane making it, and when it starts and ends in
+/// traffic seconds from the train's arrival.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CraneMove {
+    pub box_index: usize,
+    pub crane: usize,
+    pub start: f32,
+    pub end: f32,
+}
+
+/// [r23-trains] The crane work of a yard call by `cranes` cranes, box by
+/// box: the moving boxes in order along the train split between the cranes
+/// (the front ones to crane 0, then crane 1, ..., as evenly as they go),
+/// each crane working along its stretch one move after another from
+/// [`CALL_SETUP`]. (third pass) Imports off and exports on go in dual
+/// cycles: an import off, then an export on the same trip back, each at
+/// [`DUAL_SHARE`] of a move; what is left over goes single.
+pub fn yard_plan(boxes: &[BoxLoad], cranes: usize) -> Vec<CraneMove> {
+    let cranes = cranes.max(1);
+    let mut moving: Vec<usize> = (0..boxes.len()).filter(|&i| boxes[i].lift != Lift::Aboard).collect();
+    moving.sort_by_key(|&i| (boxes[i].wagon, boxes[i].slot, i));
+    let n = moving.len();
+    let per = n.div_ceil(cranes).max(1);
+    let mut out = Vec::with_capacity(n);
+    for crane in 0..cranes {
+        let mine: Vec<usize> = moving.iter().copied().skip(crane * per).take(per).collect();
+        // Along the train: imports off, exports on, each in order.
+        let key = |&i: &usize| (boxes[i].wagon, boxes[i].slot, i);
+        let mut off: Vec<usize> = mine.iter().copied().filter(|&i| matches!(boxes[i].lift, Lift::Off(_))).collect();
+        let mut on: Vec<usize> = mine.iter().copied().filter(|&i| matches!(boxes[i].lift, Lift::On(_))).collect();
+        off.sort_by_key(key);
+        on.sort_by_key(key);
+        let pairs = off.len().min(on.len());
+        let mut t = CALL_SETUP;
+        let mut push = |i: usize, secs: f32, t: &mut f32| {
+            out.push(CraneMove { box_index: i, crane, start: *t, end: *t + secs });
+            *t += secs;
+        };
+        for k in 0..pairs {
+            push(off[k], MOVE_SECONDS * DUAL_SHARE, &mut t);
+            push(on[k], MOVE_SECONDS * DUAL_SHARE, &mut t);
+        }
+        for &i in off[pairs..].iter().chain(on[pairs..].iter()) {
+            push(i, MOVE_SECONDS, &mut t);
+        }
+    }
+    out
+}
+
+/// [r23-trains] How long a freight train stands at a yard for its crane
+/// work by `cranes` cranes: the setup, the busier crane's moves, the finish
+/// (at least the plain stand of [`DWELL_SECONDS`]). The same plan as
+/// [`yard_plan`].
+pub fn yard_call_seconds(boxes: &[BoxLoad], cranes: usize) -> f32 {
+    let busy = yard_plan(boxes, cranes).iter().map(|m| m.end).fold(CALL_SETUP, f32::max);
+    (busy + CALL_FINISH).max(DWELL_SECONDS)
+}
+
+/// [r23-trains] The same, estimated for `moves` imports off by two cranes
+/// (a train's ETA, before its exports are known).
+pub fn yard_call_seconds_for(moves: usize) -> f32 {
+    (CALL_SETUP + moves.div_ceil(YARD_CRANES) as f32 * MOVE_SECONDS + CALL_FINISH).max(DWELL_SECONDS)
 }

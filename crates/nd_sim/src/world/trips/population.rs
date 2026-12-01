@@ -96,7 +96,13 @@ impl World {
         let n = (self.rng.random_range(1..=3) + pull).min(MAX_ARRIVALS).min(free_homes);
         // [tax] Word of the income tax gets round: the free homes' tiers,
         // weighted by how many each has, set how keen people are to come.
-        let factor = self.residential_tax_pull();
+        // [r23-market] (GAP-5) ... and word of what living here is like.
+        // [r23-market] A good place draws more only while it has work to
+        // offer (with every job taken, a nice town only grows its jobless:
+        // demo_city day 8 ran at 29% out of work).
+        let live = self.liveability.pull_or_one();
+        let live = if free_jobs == 0 { live.min(1.0) } else { live };
+        let factor = self.residential_tax_pull() * live;
         if factor == 1.0 {
             return n;
         }
@@ -339,6 +345,9 @@ impl World {
                 }
                 self.events.push(SimEvent::CitizenArrived(id));
             }
+            // [r23-market] What drew them.
+            let with_job = self.households[hid].members.iter().any(|m| self.citizens.get(*m).is_some_and(|c| c.work.is_some()));
+            self.note_arrival(hid, home, with_job);
             let groceries = self.households[hid].groceries;
             for &m in &self.households[hid].members {
                 self.citizens[m].groceries = groceries;

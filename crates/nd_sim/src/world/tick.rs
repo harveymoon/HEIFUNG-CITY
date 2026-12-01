@@ -78,6 +78,8 @@ impl World {
         }
         crate::prof!("step_enforcement", self.step_enforcement());
         crate::prof!("step_services", self.step_services());
+        // [r23-life] Patients who died of an incident this tick.
+        self.settle_deaths();
         // [society] Trash trucks.
         crate::prof!("step_society", self.step_society());
         crate::prof!("step_through_traffic", self.step_through_traffic());
@@ -177,6 +179,9 @@ impl World {
         // [r12-hunger] Who went to bed hungry, and where: demand for food.
         crate::prof!("daily_food_need", self.daily_food_need());
         crate::prof!("daily_food_retool", self.daily_food_retool());
+        // [r23-life] Ages, deaths, births and new households, before the
+        // households' day.
+        crate::prof!("daily_life", self.daily_life());
         crate::prof!("daily_update", self.daily_update());
         // [economy] the city's needs read and met, before the vehicles' day rolls
         crate::prof!("daily_pressure", self.daily_pressure());

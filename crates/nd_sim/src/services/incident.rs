@@ -175,6 +175,8 @@ pub enum Outcome {
     /// [services] A civic structure burned out: it stands, out of service,
     /// until the city has repaired it (civic buildings never burn down).
     Gutted,
+    /// [r23-life] The patient died (nobody came, or help came too late).
+    Died,
 }
 
 impl Outcome {
@@ -191,6 +193,7 @@ impl Outcome {
             Outcome::Gone => "gone",
             Outcome::Cleared => "scene cleared",
             Outcome::Gutted => "gutted, under repair",
+            Outcome::Died => "the patient died",
         }
     }
 }

@@ -728,6 +728,40 @@ Citizens are rendered from their simulated positions every frame.
 - **Citizens**: immigrate when homes are free, take jobs when available, and move
   along roads between home, work, shops and nightlife. Each has a personality seed,
   a memory stream and a current thought.
+- **Life cycle** [r23-life] (`nd_sim::life`, `world/life.rs`): a game year is
+  `DAYS_PER_YEAR` = 4 game days (one a season; a game day is about 96 real minutes at 1x),
+  so a newborn is a worker after 72 days, a 12-year-old after 24, and a city played to day 80
+  has lived 20 years. Each citizen has a saved `born_day` (old saves and newcomers get one from
+  their age, the birthday spread over the year by the seed); at midnight (`daily_life`, before
+  the households' day) ages follow the calendar: at 18 a child is a grown-up: 45% (by seed, about
+  the real share of 18-21s in tertiary education) study on until 22 on part-time pay
+  (`Citizen::studies_until`; not job seekers, `can_work` false), the rest go on gig money and
+  look for work through the job search (18-24s may enrol at the university); at 67 a worker
+  leaves the job for the pension. Real rates by age, per year, divided by the game year:
+  deaths from a rich country's life table; births from age-specific fertility (about 1.6 per
+  woman over a life) of the younger partner of a couple at home (two adults 18-55 within 15
+  years who are not parent and child or siblings; nobody on their own, no students), damped
+  once two or three children are at home, none past 6 members. Parent links are real
+  (`Citizen::parents`, saved): a baby gets both parents, a child under 18 living with
+  grown-ups 16-55 years older gets them as parents (on arrival's first midnight and on load);
+  adults are never linked by age. Grown children 18-34 with a job living with a parent of
+  record move out (so a couple never splits as "moving out") into the cheapest
+  home they can afford near work (the immigrants' `choose_home_near`, up to 40 a night, with a
+  send-off of 10% of the family purse); singles 20-45 pair up (6% a year, within 8 years of
+  age, up to 20 couples a night) and the one with the thinner purse moves in with the other,
+  freeing a home. Illness can kill: a medical call nobody answers ends `Outcome::Died` with
+  chance `0.05 + 3 x` the yearly mortality (5% at 30, 11% at 70, 40% at 85), help more than half
+  an hour after the call with a smaller one rising over the next hour. A death frees home and
+  job, the pocket money goes to the household, the family mourns (mood), and children left
+  with no grown-up go to family out of town; a patient who dies on admission takes no bed and
+  gets no bill. Owners, founders and billionaires (and their households) are exempt from old
+  age and illness alike: succession of property is not modelled. The rolls are hashes of the
+  person or household and the day, and life never draws the world's dice: a move-out's home
+  search runs on dice seeded from the mover and the day, a newborn's seed is a hash of the
+  household and the day (not `fresh_seed`). Life still changes who lives where, so a city's
+  later course differs with it on. A birth emits `SimEvent::CitizenArrived` like a newcomer. Tallies in `Society::life`
+  (`status.life`), `World::age_pyramid`; probe `examples/life_probe.rs` (`ND_LIFE=0` for the
+  before). `WorldConfig::life` off restores the old ageless city.
 - **Looks** (`nd_sim::looks`): each citizen has a saved `Appearance`: skin tone,
   natural hair colour and texture (the `Genes`), hair style (short, long, bun, buzz,
   bald, afro; neon-dyed mohawks for young hedonists), greying age, height, build, two
@@ -1646,7 +1680,27 @@ Citizens are rendered from their simulated positions every frame.
   no longer works); trains are not saved, but goods aboard are saved back into the queue. Orders
   for a yard that stops working, when no freight has run for two headways, or after twelve hours
   waiting come by road from the edge instead. Older saves' orders waiting at yards move to the
-  queue on load. Stations lift land value, yards lower it.
+  queue on load. Stations lift land value, yards lower it. [r23-trains] A train never turns round in its own
+  length: where its route doubles back (a dead-end spur, or a branch left against the way it goes next)
+  it stands, the driver changes ends (`rail::TURN_SECONDS`, 4 game minutes) and the last vehicle leads
+  (`rail::Turn`; `Train::s` is always the leading end). Off a branch that faces away from where the train
+  goes next, the route runs on past the switch along the trunk for the train's length and 15 m and back,
+  so the train is propelled clear of the switch before it reverses, and it leaves town locomotive first;
+  trains for the same branch hold `rail::SHUNT_CLEAR` + 20 m short of the switch. A shunt's stretch of
+  trunk is a block reservation (`Rail::reserve_shunts`): granted only while no other train stands on it,
+  kept until the shunting train's tail is clear; until then the train waits with its head clear of that
+  track (`Shunt::wait`). Other trains stop at a signal short of a reserved shunt (`Rail::shunt_hold`),
+  never on it, and the shunting train never waits for the trains it holds; a train running the same
+way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_approach`). A route whose reversal would
+  not retrace the track (a sharp switch with no room to run on) is refused (`rail::folds_retrace`,
+  counted in `RailStats::routes_refused`). The switch lock is per branch
+  (`Rail::branch_busy_for`: trains sharing a node off the trunk). A yard call is worked by two gantry
+  cranes (three for a train longer than the runway, `rail::cranes_for`), each taking its stretch of the
+  train, one box at a time at 1.75 game minutes a move (34 an hour, the top of a rail gantry's 25-35);
+  an import off and an export on go as a dual cycle (no empty trip, each at 3/4 of a move), with 5
+  minutes standing before and after (`rail::yard_plan`, `rail::yard_call_seconds`); the renderer moves
+  each box between its wagon and its own place in the yard's stack on the same plan. The goods are the
+  yard's (or on a lorry) as the train draws up.
 - **Buses** (`nd_sim::transit`): the player draws lines and places a depot; without a
   depot no bus runs. A line is a loop of stops on streets; a click snaps to the nearest
   street and the stop sits on the kerb of the side clicked, so buses driving that way
@@ -2674,6 +2728,28 @@ Citizens are rendered from their simulated positions every frame.
   when it does (its turn, called, an extra sailing, an emergency) and who is waiting. Hydro (river current at
   least 0.8 m/s, output scales with current), tidal (sea shore, two tides a day) and geothermal (hot
   spot, scales with heat) plants extend `PowerPlantKind`.
+
+### Liveability and the rent and wage markets [r23-market]
+
+`world/liveability.rs`, at midnight after the households' day (`daily_liveability`). Each home's
+place (`Building::place`): health cover, safety (crime heat within 150 m), minutes on foot to a
+park, clean air (the land value's nuisance). A household adds mood (weight 2), a school when it
+has children, the commute (km to its jobs) and its rent share. The city's mean score sets the
+arrivals pull (`Liveability::pull`, x0.6..x1.4, with the tax pull); newcomers and movers take the
+better two thirds of the homes of their tier (`better_places`). A household under 0.5 for five
+days moves to a place at least 0.15 better or leaves (`LeaveReason::Unhappy`, worst part in
+`Liveability::left_by`; at most one in 400 households a day). Rents: `Building::rent_adj` follows
+the vacancy of its tier in its 400 m square (target 6%, -45%..+30%); wages: `Building::wage_adj`
+per sector (industry, commerce, entertainment by tier) with unfilled jobs against the jobless
+(-15%..+20%, and under the city's pay for the same tier: `wage_adj_max`, so city services can
+still hire). Every housed worker's pay is worked out again from `Building::wage` each midnight
+(`daily_services`), so the markup reaches people already in work, a step of 1% a day up and
+0.3% down at most (pay is sticky downward). A home that changes tier or stops being a home drops its rent markup at the next midnight
+(`Building::rent_adj_tier`). Mood mends toward 0.6 by 8% of the gap a night (`home_mood_step`,
+was a flat +0.01), so a home with a lasting nuisance (overflowing bins, crime nearby) settles at a
+mood that matches how bad it is and recovers once it is fixed. Who acts on unhappiness is a hash
+of household and day; the better home is chosen with the world's seeded RNG, like every move.
+City Data > People > "Why people come and go"; `report` > `liveability`.
 
 ## The social layer: people talking, friends and feuds, crews and clubs
 

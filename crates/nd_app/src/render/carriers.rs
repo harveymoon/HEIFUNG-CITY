@@ -75,7 +75,7 @@ fn on_chassis(sim: &Sim, d: nd_sim::BuildingId, bay: u8, car: nd_sim::CarId, id:
 /// Where a box stands (or will stand) in depot `d`'s stack; `seen`, where
 /// it was last drawn there (a box lifted out of the stack; [r10-port-boxes]
 /// not one coming back, which may well get another place).
-fn in_stack(sim: &Sim, d: nd_sim::BuildingId, id: BoxId, seen: Option<&HashMap<BoxId, (Vec3, f32)>>) -> Option<(Vec3, f32)> {
+pub(super) fn in_stack(sim: &Sim, d: nd_sim::BuildingId, id: BoxId, seen: Option<&HashMap<BoxId, (Vec3, f32)>>) -> Option<(Vec3, f32)> {
     if let Some(p) = seen.and_then(|s| s.get(&id)) {
         return Some(*p);
     }

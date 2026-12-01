@@ -115,6 +115,11 @@ mod develop;
 // [r18-jobs] extensions while trading, the commute in job and home choice, locals first
 mod job_growth;
 pub use job_growth::JobGrowthStats;
+/// [r23-market] Liveability (GAP-5) and the housing and labour markets (GAP-8).
+pub mod liveability;
+pub use liveability::{LiveFactor, Liveability};
+#[cfg(test)]
+mod liveability_tests;
 #[cfg(test)]
 mod job_growth_tests;
 mod districts;
@@ -131,6 +136,10 @@ pub mod land_tiles;
 #[cfg(test)]
 mod land_tiles_tests;
 mod ledger;
+// [r23-life] Ageing, births, deaths, new households.
+mod life;
+#[cfg(test)]
+mod life_tests;
 mod view_extent;
 mod save;
 mod save_parallel;
@@ -571,6 +580,10 @@ pub struct WorldConfig {
     /// [social] People talking, friendships and feuds, groups
     /// (`world/social/`). Tests about other systems may turn it off.
     pub social: bool,
+    /// [r23-life] People age, are born, die, move out and pair up
+    /// (`world/life.rs`). On in every game and old save; probes turn it
+    /// off for a before/after.
+    pub life: bool,
     /// [r18-eboats] Stations on the water keep emergency boats
     /// (`world/eboats.rs`). Off, none (as before round 18).
     pub emergency_boats: bool,
@@ -615,6 +628,7 @@ impl Default for WorldConfig {
             society: true,
             dead_ends_lead_elsewhere: false,
             social: true,
+            life: true,
             emergency_boats: true,
             civic_sites: !cfg!(test),
         };
@@ -1130,6 +1144,10 @@ pub struct World {
     /// saves load with zeros.
     #[serde(default)]
     pub job_growth: JobGrowthStats,
+    /// [r23-market] Liveability and the markets (`world/liveability.rs`).
+    /// Old saves load with none.
+    #[serde(default)]
+    pub liveability: Liveability,
     /// [r18-water] The residents' private boats at the marinas and their
     /// trips (`crate::boats`, `world/boats.rs`). Old saves load with none:
     /// the marinas' let berths fill on the first step.
@@ -1280,6 +1298,7 @@ impl World {
             builders: Default::default(),
             goods: Default::default(),
             job_growth: Default::default(),
+            liveability: Default::default(),
             boats: Default::default(),
             builder_sites: BTreeMap::new(),
         };

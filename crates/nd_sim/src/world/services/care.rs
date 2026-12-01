@@ -136,6 +136,13 @@ impl World {
 
     /// A patient into a hospital bed; the household is billed.
     pub(in crate::world) fn admit(&mut self, id: u32, p: CitizenId, h: BuildingId) {
+        // [r23-life] A patient who dies of it (help came too late) takes no
+        // bed and the household gets no bill; the death is settled with the
+        // incident (`medical_fate` rolls the same hash both times).
+        if matches!(self.medical_fate(id, Outcome::Admitted), Outcome::Died) {
+            self.resolve(id, Outcome::Admitted);
+            return;
+        }
         let tick = self.clock.tick;
         {
             {
@@ -269,6 +276,8 @@ impl World {
     /// Close an incident. The unit on scene, if any, heads home.
     pub(in crate::world) fn resolve(&mut self, id: u32, outcome: Outcome) {
         let tick = self.clock.tick;
+        // [r23-life] An illness can kill, untreated or reached late.
+        let outcome = self.medical_fate(id, outcome);
         let Some(inc) = self.services.incident_mut(id) else { return };
         if !inc.active() {
             return;

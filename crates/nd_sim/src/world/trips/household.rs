@@ -192,7 +192,8 @@ impl World {
         for &m in &members {
             let c = &mut self.citizens[m];
             c.rent_stress_days = stress;
-            c.mood = (c.mood + if stressed { -0.05 } else { 0.01 }).clamp(0.0, 1.0);
+            // [r23-market] Mends toward a resting mood (was a flat +0.01).
+            c.mood = (c.mood + crate::world::liveability::home_mood_step(c.mood, stressed)).clamp(0.0, 1.0);
             // [concerns]
             if stressed && c.stage() != LifeStage::Child {
                 self.concerns.said(tick, m, c, crate::concerns::Concern::Housing, 0.35 + 0.1 * stress.min(5) as f32, "Rent takes more than half of what we bring in.");
@@ -398,6 +399,8 @@ impl World {
             let choices: Vec<BuildingId> = comfortable.iter().filter(|(_, t)| *t == best).map(|(id, _)| *id).collect();
             let choices = if family { self.family_homes(choices) } else { choices };
             let choices = self.hill_homes(best, choices);
+            // [r23-market] (GAP-5) The better places of the tier first.
+            let choices = self.better_places(choices, family);
             let choices = match near {
                 Some(p) if choices.len() > 4 => {
                     let mut by: Vec<(f32, BuildingId)> = choices.iter().map(|b| (self.job_spot(*b).map_or(f32::MAX, |s| s.distance(p)), *b)).collect();
@@ -512,7 +515,10 @@ impl World {
     pub(in crate::world) fn emigrate(&mut self, cid: CitizenId, why: crate::economy::LeaveReason) {
         if self.remove_citizen(cid) {
             self.economy.emigrated_total += 1;
-            self.economy.emigrated_by[why.index()] += 1;
+            match why {
+                crate::economy::LeaveReason::Unhappy => self.economy.emigrated_unhappy += 1,
+                r => self.economy.emigrated_by[r.index()] += 1,
+            }
         }
     }
 
