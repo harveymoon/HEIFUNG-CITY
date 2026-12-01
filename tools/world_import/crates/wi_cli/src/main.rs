@@ -115,6 +115,9 @@ enum Cmd {
         /// Man-made shore works: keep | harbour (remove them, default) | reclaimed (also large reclaimed land).
         #[arg(long, default_value = "harbour")]
         coast: String,
+        /// Do not ask OpenStreetMap for waterways and do not use them as a guide for the rivers.
+        #[arg(long)]
+        no_osm: bool,
         /// Also write a PNG preview (map | relief); with --fixture also
         /// <name>_raw.png of the uncleaned surface model.
         #[arg(long)]
@@ -160,6 +163,9 @@ enum Cmd {
         /// Man-made shore works: keep | harbour | reclaimed.
         #[arg(long, default_value = "harbour")]
         coast: String,
+        /// Do not ask OpenStreetMap for waterways and do not use them.
+        #[arg(long)]
+        no_osm: bool,
     },
     /// Compare the shore of two site files of the same area.
     Coast {
@@ -360,13 +366,14 @@ fn main() -> Result<()> {
                 println!("saved {} ({} bytes)", p.display(), std::fs::metadata(&p)?.len());
             }
         }
-        Cmd::Convert { lat, lon, size, far, synthetic, fixture, wbm, out, cache: c, vertical_scale, smoothing, detail, lowest_water_datum, coast, preview } => {
+        Cmd::Convert { lat, lon, size, far, synthetic, fixture, wbm, out, cache: c, vertical_scale, smoothing, detail, lowest_water_datum, coast, no_osm, preview } => {
             let opts = wi_convert::ConvertOptions {
                 vertical_scale,
                 smoothing,
                 detail,
                 datum: if lowest_water_datum { wi_convert::Datum::LowestWater } else { wi_convert::Datum::SeaLevel },
                 coast: coast_mode(&coast)?,
+                osm_guide: !no_osm,
             };
             let t0 = std::time::Instant::now();
             let site = if synthetic {
@@ -387,7 +394,8 @@ fn main() -> Result<()> {
             } else {
                 let (Some(lat), Some(lon)) = (lat, lon) else { anyhow::bail!("--lat and --lon are needed (or --synthetic / --fixture)") };
                 let place = Place { lat, lon, size, far };
-                let req = wi_fetch::FetchRequest::new(place.area()?);
+                let mut req = wi_fetch::FetchRequest::new(place.area()?);
+                req.osm = !no_osm;
                 let data = wi_fetch::fetch(&req, &cache(&c))?;
                 println!("fetched in {:.2} s", t0.elapsed().as_secs_f64());
                 let t1 = std::time::Instant::now();
@@ -433,8 +441,8 @@ fn main() -> Result<()> {
             print!("{COAST_HEADER}");
             println!("{row}");
         }
-        Cmd::Testset { list, size, only, runs, shots, table, cache: c, coast } => {
-            let opts = wi_convert::ConvertOptions { coast: coast_mode(&coast)?, ..Default::default() };
+        Cmd::Testset { list, size, only, runs, shots, table, cache: c, coast, no_osm } => {
+            let opts = wi_convert::ConvertOptions { coast: coast_mode(&coast)?, osm_guide: !no_osm, ..Default::default() };
             let runs = runs.unwrap_or_else(|| PathBuf::from(wi_app::RUNS_DIR).join("testset"));
             let shots = shots.unwrap_or_else(|| PathBuf::from(wi_app::SHOTS_DIR).join("testset"));
             let table = table.unwrap_or_else(|| runs.join("testset_table.md"));
@@ -473,7 +481,10 @@ fn main() -> Result<()> {
             let mut md = String::from(wi_convert::quality::RiverQuality::TABLE_HEADER);
             for f in &files {
                 let site = Site::read_file(f)?;
-                let data = wi_fetch::fetch(&wi_fetch::FetchRequest::new(site.area.clone()), &cache(&c))?;
+                // The measure uses heights and seen water only.
+                let mut req = wi_fetch::FetchRequest::new(site.area.clone());
+                req.osm = false;
+                let data = wi_fetch::fetch(&req, &cache(&c))?;
                 let q = wi_convert::quality::river_quality(&site, &data);
                 let name = f.file_stem().unwrap_or_default().to_string_lossy();
                 let row = q.row(&name);
@@ -544,7 +555,8 @@ fn testset_one(
     shots: &std::path::Path,
     opts: &wi_convert::ConvertOptions,
 ) -> Result<String> {
-    let req = wi_fetch::FetchRequest::new(place.area()?);
+    let mut req = wi_fetch::FetchRequest::new(place.area()?);
+    req.osm = opts.osm_guide;
     let (data, rep) = wi_fetch::fetch_with(&req, cache, &mut |p| eprintln!("  [{}/{}] {}", p.done, p.total, p.message))?;
     print_fetched(&data, &rep);
     let t1 = std::time::Instant::now();

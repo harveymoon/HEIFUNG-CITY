@@ -125,7 +125,9 @@ pub fn estimate_bytes(id: &str, req: &FetchRequest, cache: &Cache) -> u64 {
 /// Ask the cache what a fetch of `req` would still download. Nothing is
 /// downloaded; takes well under a second.
 pub fn probe(req: &FetchRequest, cache: &Cache) -> Probe {
-    if has(cache, &req.area) {
+    // (An area recorded before the OpenStreetMap guide existed may lack
+    // its waterways.)
+    if has(cache, &req.area) && (!req.osm || crate::sources::osm::in_cache(req, cache)) {
         return Probe::default();
     }
     let _offline = crate::http::forbid_network();

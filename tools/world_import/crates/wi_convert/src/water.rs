@@ -97,6 +97,9 @@ struct Reach {
     upland: f32,
     depth: f32,
     seasonal: bool,
+    /// Water surface of the reach it flows into, where they meet (0 when
+    /// it flows into none).
+    floor: f32,
     /// Not seen from space: drawn as a stream whatever the flow model says.
     narrowed: bool,
     pts: Vec<(f64, f64)>,
@@ -346,8 +349,20 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
 
     // 3. Rivers: flow routing over the map and the far land.
     let tm = site.area.projection();
-    let surf =
-        hydro::surface(&tm, site.area.far_radius_m, &work.coarse, &work.coarse_raw, data, &hydro::MainWater { spec, water: &is_water, sea: &sea, to_land: &to_land }, -offset);
+    // The map guide: only when asked for and fetched, and only when the
+    // map has rivers or streams here at all (an empty map says nothing).
+    let guide = (opts.osm_guide && data.waterways_asked).then(|| crate::osm::Guide::build(&tm, spec, &data.waterways));
+    let guide = guide.as_ref();
+    let strict = guide.filter(|g| g.natural_ways > 0);
+    let surf = hydro::surface(
+        &tm,
+        site.area.far_radius_m,
+        &work.coarse,
+        &work.coarse_raw,
+        data,
+        &hydro::MainWater { spec, water: &is_water, sea: &sea, to_land: &to_land, guide },
+        -offset,
+    );
     let (runoff_mm, aridity) = hydro::runoff(&data.climate);
     let inflow = hydro::inflows(&tm, &surf, &data.rivers);
     let routed = hydro::route(&surf, runoff_mm, &inflow);
@@ -356,7 +371,11 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
         let (x, y) = routed.spec.pos((c % rnx) as u32, (c / rnx) as u32);
         cell_at(spec, x, y).is_some_and(|k| rest[k])
     };
-    let stream = hydro::stream_cells(&routed, &seen_at);
+    let mapped_at = |c: usize| {
+        let (x, y) = routed.spec.pos((c % rnx) as u32, (c / rnx) as u32);
+        cell_at(spec, x, y).is_some_and(|k| guide.is_some_and(|g| g.near_natural[k] <= 22.0))
+    };
+    let stream = hydro::stream_cells(&routed, &seen_at, &mapped_at);
     let links = hydro::network(&routed, &stream, half + 2.0 * hydro::ROUTE_SPACING_M, &inflow);
     if std::env::var_os("WI_DEBUG_RIVERS").is_some() {
         for f in &inflow {
@@ -434,6 +453,7 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     let mut lake_comps = Vec::new();
     let mut ponds = 0usize;
     let mut joined_sea = 0usize;
+    let mut estuary_river = 0usize;
     // Narrow water a traced line runs along is river.
     for (ci, comp) in narrow_comps.iter().enumerate() {
         let along_m = on_comp[ci + 1] as f64 * RIVER_STEP_M;
@@ -458,7 +478,17 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
         }
     }
     for (ci, comp) in still_comps.into_iter().enumerate() {
-        if comp.iter().any(|&k| neighbours4(k, nx, ny).any(|m| sea[m])) {
+        // Metres of mapped river along this water.
+        let along_map_m = guide.map_or(0.0, |g| comp.iter().filter(|&&k| g.near_river[k] <= 5.0).count() as f64 * spec.spacing_m);
+        let area_m2 = comp.len() as f64 * spec.spacing_m * spec.spacing_m;
+        let touches_sea = comp.iter().any(|&k| neighbours4(k, nx, ny).any(|m| sea[m]));
+        if touches_sea && along_map_m >= 300.0 && area_m2 <= along_map_m * 400.0 && on_still[ci + 1] as f64 * RIVER_STEP_M >= 100.0 {
+            // A tidal river the map draws as a river: it stays river.
+            for &k in &comp {
+                mask_river[k] = true;
+            }
+            estuary_river += comp.len();
+        } else if touches_sea {
             for &k in &comp {
                 sea[k] = true;
             }
@@ -495,6 +525,8 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     let mut dry_reaches = 0usize;
     let mut unseen_narrowed = 0usize;
     let mut starts_late: Vec<u64> = Vec::new();
+    let mut dropped_m = 0.0f64;
+    let mut mapped_links = 0usize;
     // Links another link flows into (they are kept however short).
     let mut fed: Vec<u64> = links.iter().map(|l| l.next_down).filter(|&d| d != 0).collect();
     fed.sort_unstable();
@@ -502,7 +534,15 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
         let wet = pts.iter().filter(|&&(x, y)| cell_at(spec, x, y).is_some_and(|k| rest[k]) || occurrence(x, y) >= 50.0).count();
         let sometimes = pts.iter().filter(|&&(x, y)| (5.0..50.0).contains(&occurrence(x, y))).count();
         let seen = wet * 10 >= pts.len() * 3;
-        let seasonal = !seen && (aridity < DRY_ARIDITY || (aridity < DRY_ARIDITY_SMALL && l.area_km2 < DRY_SMALL_KM2) || sometimes * 10 >= pts.len() * 3);
+        // How much of the line the map guide knows, and as what.
+        let on_map = |f: &dyn Fn(&crate::osm::Guide, usize) -> bool| guide.map_or(0, |g| pts.iter().filter(|&&(x, y)| cell_at(spec, x, y).is_some_and(|k| f(g, k))).count());
+        let on_line = crate::osm::ON_LINE_M;
+        let mapped = on_map(&|g, k| g.near_natural[k] <= on_line) * 2 >= pts.len().max(1);
+        let mapped_river = mapped && on_map(&|g, k| g.near_river[k] <= on_line) * 2 >= pts.len();
+        let mapped_dry = mapped && on_map(&|g, k| g.near_intermittent[k] <= on_line) * 2 >= pts.len();
+        mapped_links += mapped as usize;
+        let seasonal = !seen && (aridity < DRY_ARIDITY || (aridity < DRY_ARIDITY_SMALL && l.area_km2 < DRY_SMALL_KM2) || sometimes * 10 >= pts.len() * 3 || mapped_dry);
+        let unseen_max = if mapped_river { crate::osm::MAPPED_RIVER_MAX_WIDTH_M } else { UNSEEN_MAX_WIDTH_M };
         let (mut width, depth) = hydraulic_geometry(l.flow_m3s);
         let mut depth = depth;
         let mut narrowed = false;
@@ -510,10 +550,10 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
             let (w, d) = dry_bed_geometry(l.area_km2);
             width = width.max(w);
             depth = d;
-        } else if !seen && width > UNSEEN_MAX_WIDTH_M {
-            width = UNSEEN_MAX_WIDTH_M;
+        } else if !seen && width > unseen_max {
+            width = unseen_max;
             depth = depth.min(0.8);
-            narrowed = true;
+            narrowed = !mapped_river;
             unseen_narrowed += 1;
         }
         let (pts, widths) = match centre_on_mask(spec, &mask_river, &pts, width) {
@@ -528,6 +568,42 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
                 (pts, w)
             }
         };
+        // With the map guide: stretches that are not a river. No water was
+        // seen there, the map has no river or stream within 60 m, and the
+        // ground is flat, built-up, or the line follows a mapped canal,
+        // drain or ditch. Runs under 300 m stay (a gap in the map, a road).
+        let mut gap = vec![false; pts.len()];
+        if let Some(g) = strict {
+            let hs: Vec<f32> = pts.iter().map(|&(x, y)| site.height.sample(x, y)).collect();
+            for m in 0..pts.len() {
+                let (x, y) = pts[m];
+                let Some(k) = cell_at(spec, x, y) else { continue };
+                if rest[k] || sea[k] || occurrence(x, y) >= 25.0 || g.near_natural[k] <= 60.0 {
+                    continue;
+                }
+                let (a, b) = (m.saturating_sub(15), (m + 15).min(pts.len() - 1));
+                let run = (b - a) as f32 * RIVER_STEP_M as f32;
+                let flat = run >= 200.0 && (hs[a] - hs[b]).abs() / run < crate::osm::FLAT_FALL;
+                gap[m] = flat || g.near_artificial[k] <= 30.0 || site.land_cover.data[k] == land_cover::BUILT_UP;
+            }
+            let mut m = 0;
+            while m < gap.len() {
+                if !gap[m] {
+                    m += 1;
+                    continue;
+                }
+                let s = m;
+                while m < gap.len() && gap[m] {
+                    m += 1;
+                }
+                let len = (m - s) as f64 * RIVER_STEP_M;
+                if len < crate::osm::DROP_RUN_M {
+                    gap[s..m].iter_mut().for_each(|b| *b = false);
+                } else {
+                    dropped_m += len;
+                }
+            }
+        }
         // Cut into pieces of running river.
         let mut pieces: Vec<(usize, usize, bool)> = Vec::new(); // [a, b), ended by the sea
         let mut a: Option<usize> = None;
@@ -535,7 +611,7 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
         for (m, &(x, y)) in pts.iter().enumerate() {
             let c = cell_at(spec, x, y);
             let in_sea = c.is_some_and(|k| sea[k]);
-            let in_lk = c.is_some_and(|k| in_lake[k]);
+            let in_lk = c.is_some_and(|k| in_lake[k]) || gap[m];
             if in_sea {
                 if let Some(s0) = a.take() {
                     pieces.push((s0, m + 1, true));
@@ -553,12 +629,20 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
                 _ => {}
             }
         }
+        // The link ends in a left-out stretch: what is above it ends there.
+        let ends_in_gap = a.is_none() && !ended_at_sea && gap.last() == Some(&true);
         if let Some(s0) = a {
             pieces.push((s0, pts.len(), false));
         }
         let count = pieces.len();
         for (pi, (s0, s1, at_sea)) in pieces.into_iter().enumerate() {
             if s1 - s0 < 3 {
+                continue;
+            }
+            // What is left between or beside left-out stretches, under
+            // 400 m: not a river on its own.
+            if (gap[s0] || gap[s1 - 1]) && ((s1 - s0) as f64) * RIVER_STEP_M < 400.0 {
+                dropped_m += (s1 - s0) as f64 * RIVER_STEP_M;
                 continue;
             }
             // A stub: a stream from the far land that only clips the map
@@ -581,13 +665,14 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
             dry_reaches += seasonal as usize;
             reaches.push(Reach {
                 id,
-                next_down: if last && !at_sea && !ended_at_sea { l.next_down } else { 0 },
+                next_down: if last && !at_sea && !ended_at_sea && !ends_in_gap { l.next_down } else { 0 },
                 order: l.order,
                 q: l.flow_m3s,
                 upland: l.area_km2,
                 depth,
                 seasonal,
                 narrowed,
+                floor: 0.0,
                 surface: vec![0.0; s1 - s0],
                 width: widths[s0..s1].to_vec(),
                 pts: pts[s0..s1].to_vec(),
@@ -738,6 +823,7 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
             *v = v.max(floor);
         }
         reaches[ri].surface = s;
+        reaches[ri].floor = floor;
         done[ri] = true;
     }
 
@@ -825,6 +911,17 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
         snapped.0,
         snapped.1
     ));
+    site.notes.push(match (guide, opts.osm_guide) {
+        (Some(g), _) => format!(
+            "rivers: traced on the heights with OpenStreetMap waterways as a guide ({} mapped rivers and streams, {} canals, drains and ditches in the area; the lines themselves are not in this file): {mapped_links} traced channels follow a mapped river or stream; {:.1} km of traced channel left out where no water was seen and the map shows no river (flat or built-up ground, or along a mapped canal, drain or ditch); {estuary_river} cells of tidal river kept as river{}",
+            g.natural_ways,
+            g.artificial_ways,
+            dropped_m / 1000.0,
+            if strict.is_none() { "; the map has no rivers here, so nothing was left out on its word" } else { "" }
+        ),
+        (None, true) => "rivers: traced on the heights and the water seen from space; OpenStreetMap waterways were not available for this area".into(),
+        (None, false) => "rivers: traced on the heights and the water seen from space; OpenStreetMap waterways not used (setting)".into(),
+    });
     if raised > 0 {
         let land = site.water.data.iter().filter(|&&w| w == WaterKind::Land as u8).count().max(1);
         site.notes.push(format!("{raised} land cells ({:.2}%) lay below {LAND_MIN_M} m (low coast, polders) and was raised to it", raised as f64 * 100.0 / land as f64));
@@ -862,8 +959,10 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
                 .map(|((&(x, y), &s), &w)| {
                     let bed = s - r.depth;
                     if r.seasonal {
-                        // Dry: no water above the bed.
-                        let bed = bed.max(LAND_MIN_M);
+                        // Dry: no water above the bed. Where a dry bed
+                        // meets running water its bed is not below that
+                        // water (nothing rises going downstream).
+                        let bed = bed.max(LAND_MIN_M).max(r.floor);
                         RiverPoint { x: x as f32, y: y as f32, width_m: w, surface_m: bed, bed_m: bed }
                     } else {
                         RiverPoint { x: x as f32, y: y as f32, width_m: w, surface_m: s, bed_m: bed }

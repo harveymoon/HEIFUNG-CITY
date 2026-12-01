@@ -35,6 +35,7 @@ pub mod far;
 pub mod fixture;
 pub mod heights;
 pub mod hydro;
+pub mod osm;
 pub mod preview;
 pub mod quality;
 pub mod resample;
@@ -68,11 +69,16 @@ pub struct ConvertOptions {
     pub detail: f32,
     /// What to do with man-made shore works ([`coast`]).
     pub coast: coast::CoastMode,
+    /// Let OpenStreetMap's waterways guide the traced rivers ([`osm`]),
+    /// when they were fetched. The site then carries the OpenStreetMap
+    /// credit. Off: the rivers come from the heights and the water seen
+    /// from space alone.
+    pub osm_guide: bool,
 }
 
 impl Default for ConvertOptions {
     fn default() -> Self {
-        ConvertOptions { vertical_scale: 1.0, smoothing: 0.5, datum: Datum::SeaLevel, detail: 1.0, coast: coast::CoastMode::default() }
+        ConvertOptions { vertical_scale: 1.0, smoothing: 0.5, datum: Datum::SeaLevel, detail: 1.0, coast: coast::CoastMode::default(), osm_guide: true }
     }
 }
 
@@ -87,7 +93,14 @@ impl ConvertOptions {
             Datum::SeaLevel => "sea level",
             Datum::LowestWater => "lowest water",
         };
-        format!("{SETTINGS_NOTE}vertical scale {:.2}; smoothing {:.2}; detail {:.2}; datum {datum}; coast {}", self.vertical_scale, self.smoothing, self.detail, self.coast.label())
+        format!(
+            "{SETTINGS_NOTE}vertical scale {:.2}; smoothing {:.2}; detail {:.2}; datum {datum}; coast {}; river guide {}",
+            self.vertical_scale,
+            self.smoothing,
+            self.detail,
+            self.coast.label(),
+            if self.osm_guide { "OpenStreetMap" } else { "none" }
+        )
     }
 
     /// The settings a site's notes record ([`Self::settings_note`]); `None`
@@ -98,7 +111,7 @@ impl ConvertOptions {
     /// at their default by a newer one reading an older line.
     pub fn from_notes(notes: &[String]) -> Option<ConvertOptions> {
         let line = notes.iter().find_map(|n| n.strip_prefix(SETTINGS_NOTE))?;
-        let mut o = ConvertOptions { coast: coast::CoastMode::Keep, ..Default::default() };
+        let mut o = ConvertOptions { coast: coast::CoastMode::Keep, osm_guide: false, ..Default::default() };
         for part in line.split(';').map(str::trim) {
             let num = |name: &str| part.strip_prefix(name).and_then(|v| v.trim().parse::<f32>().ok());
             if let Some(v) = num("vertical scale") {
@@ -111,6 +124,8 @@ impl ConvertOptions {
                 o.datum = if v == "lowest water" { Datum::LowestWater } else { Datum::SeaLevel };
             } else if let Some(v) = part.strip_prefix("coast ") {
                 o.coast = coast::CoastMode::from_label(v).unwrap_or_default();
+            } else if let Some(v) = part.strip_prefix("river guide ") {
+                o.osm_guide = v == "OpenStreetMap";
             }
         }
         Some(o)
@@ -153,6 +168,13 @@ pub fn convert(area: &Area, data: &FetchedArea, opts: &ConvertOptions) -> anyhow
     far::apply(&mut site, &work, data)?;
     if !data.credits.is_empty() {
         site.credits = data.credits.clone();
+    }
+    // The OpenStreetMap credit travels with a site only when its
+    // waterways guided the rivers.
+    let osm_used = opts.osm_guide && data.waterways_asked;
+    site.credits.retain(|c| c.id != wi_site::credits::OSM_WATERWAYS_ID);
+    if osm_used {
+        site.credits.push(data.credits.iter().find(|c| c.id == wi_site::credits::OSM_WATERWAYS_ID).cloned().unwrap_or_else(wi_site::credits::osm_waterways));
     }
     apply_vertical_scale(&mut site, opts.vertical_scale);
     site.notes.extend(data.warnings.iter().map(|w| format!("fetch: {w}")));
@@ -211,7 +233,7 @@ mod tests {
 
     #[test]
     fn settings_note_round_trips() {
-        let o = ConvertOptions { vertical_scale: 1.65, smoothing: 0.2, datum: Datum::LowestWater, detail: 0.5, coast: coast::CoastMode::RemoveReclaimed };
+        let o = ConvertOptions { vertical_scale: 1.65, smoothing: 0.2, datum: Datum::LowestWater, detail: 0.5, coast: coast::CoastMode::RemoveReclaimed, osm_guide: true };
         let notes = vec!["something else".to_string(), o.settings_note()];
         assert_eq!(ConvertOptions::from_notes(&notes), Some(o));
         assert_eq!(ConvertOptions::from_notes(&["check: dry land 80%".to_string()]), None);
@@ -219,5 +241,7 @@ mod tests {
         let later = vec!["settings: vertical scale 2.00; something new 7; smoothing 0.10".to_string()];
         let l = ConvertOptions::from_notes(&later).unwrap();
         assert_eq!((l.vertical_scale, l.smoothing, l.detail), (2.0, 0.1, 1.0));
+        // A line from before a setting existed: what the tool did then.
+        assert_eq!((l.coast, l.osm_guide), (coast::CoastMode::Keep, false));
     }
 }

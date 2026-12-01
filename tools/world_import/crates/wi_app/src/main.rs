@@ -243,8 +243,9 @@ type ScanMsg = (PathBuf, bool, String, Option<Image>);
 /// Fetch an area through the cache, sending each step as the job's stage,
 /// then the cost and any warnings as log lines. `None` after an error
 /// (already sent).
-fn fetch_reporting(area: &Area, send: &dyn Fn(JobMsg)) -> Option<Arc<wi_fetch::FetchedArea>> {
-    let req = wi_fetch::FetchRequest::new(area.clone());
+fn fetch_reporting(area: &Area, osm: bool, send: &dyn Fn(JobMsg)) -> Option<Arc<wi_fetch::FetchedArea>> {
+    let mut req = wi_fetch::FetchRequest::new(area.clone());
+    req.osm = osm;
     let r = wi_fetch::fetch_with(&req, &wi_fetch::cache::Cache::from_env(), &mut |p| send(JobMsg::Stage(format!("fetch {}/{}: {}", p.done + 1, p.total, p.message))));
     match r {
         Ok((data, rep)) => {
@@ -436,7 +437,7 @@ impl App {
         self.spawn(ctx, "make", move |send| {
             let data = match have {
                 Some(d) => d,
-                None => match fetch_reporting(&area, send) {
+                None => match fetch_reporting(&area, opts.osm_guide, send) {
                     Some(d) => {
                         send(JobMsg::Fetched(d.clone(), area.clone()));
                         d
@@ -662,11 +663,13 @@ impl App {
             return;
         }
         let (tx, rx) = channel();
-        let (a, ctx2) = (area.clone(), ctx.clone());
+        let (a, ctx2, osm) = (area.clone(), ctx.clone(), self.convert_opts.osm_guide);
         let handle = std::thread::Builder::new()
             .name("wi-probe".into())
             .spawn(move || {
-                let p = wi_fetch::ledger::probe(&wi_fetch::FetchRequest::new(a), &wi_fetch::cache::Cache::from_env());
+                let mut req = wi_fetch::FetchRequest::new(a);
+                req.osm = osm;
+                let p = wi_fetch::ledger::probe(&req, &wi_fetch::cache::Cache::from_env());
                 let _ = tx.send(p);
                 ctx2.request_repaint();
             })
@@ -745,6 +748,7 @@ impl App {
                 self.save_new_version(ctx);
             }
             "vertical" => self.convert_opts.vertical_scale = arg.parse().unwrap_or(1.0),
+            "osm" => self.convert_opts.osm_guide = arg != "off",
             "coast" => {
                 self.convert_opts.coast = match arg {
                     "keep" => wi_convert::coast::CoastMode::Keep,
@@ -1112,6 +1116,9 @@ impl App {
             });
             ui.end_row();
         });
+        ui.checkbox(&mut self.convert_opts.osm_guide, "Rivers guided by OpenStreetMap").on_hover_text(
+            "The rivers are always traced by this tool on the heights. With this on, OpenStreetMap's waterways guide it: which channel across flat ground and through towns, which mapped channels are drains and not rivers. The lines themselves are not stored; the place then carries the credit \"\u{a9} OpenStreetMap contributors\". Off: nothing is asked of OpenStreetMap.",
+        );
     }
 
     /// The questions: delete a place, replace a file, copy old files in.

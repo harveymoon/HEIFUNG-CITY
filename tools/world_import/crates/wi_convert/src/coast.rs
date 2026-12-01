@@ -15,7 +15,8 @@
 //!    platforms): the same at 260 m, so up to about 520 m wide, with a
 //!    stricter test: at least 800 m long, three times as long as wide, with
 //!    ruler-straight sides (500 m or more), no more than a quarter woody
-//!    vegetation, and built-up or bare on it or built-up land at its root.
+//!    vegetation, and built-up on it (30 %) or built-up land at its root (a
+//!    bare sand spit is neither).
 //! 3. **Thin water in built-up land** (slips, dock basins, marinas): water
 //!    narrower than about 100 m, then 300 m, that is a dead end off wider
 //!    water, is no longer than 1.2 km (2 km at the wider scale: longer
@@ -272,7 +273,7 @@ pub fn naturalize(spec: GridSpec, water: &mut [bool], cover: &[u8], wbm: Option<
                 let straight = straight_runs(spec, &edge, 3.0).into_iter().fold(0.0, f32::max) as f64;
                 let ruled = straight >= 0.5 * len;
                 let artificial = if strip {
-                    len >= 800.0 && aspect >= 3.0 && s_woody < 0.25 && straight >= 500.0 && straight >= 0.25 * len && (s_built + s_bare >= 0.4 || root >= 0.5)
+                    len >= 800.0 && aspect >= 3.0 && s_woody < 0.25 && straight >= 500.0 && straight >= 0.25 * len && (s_built >= 0.3 || root >= 0.5)
                 } else if len < 80.0 || comp.len() < sliver(radius) {
                     // The corner a disc cannot reach, or a rock.
                     false

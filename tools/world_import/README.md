@@ -130,6 +130,31 @@ Rivers are traced from the heights, not copied from a coarse data set:
    for catchments below 25 km²) or where JRC saw water only part of the
    time: a shallow wash in the heights, no water cells.
 
+7. **OpenStreetMap as a guide** (`wi_convert::osm`; default on, off with
+   `--no-osm` or the app's "Rivers guided by OpenStreetMap"). The waterways
+   of the map's box are fetched once (`wi_fetch::sources::osm`, one Overpass
+   request, cached) and guide steps 1 to 6; they are never copied into the
+   site:
+   - the routing surface is lowered 1.5 m along a mapped river and 1 m along
+     a mapped stream, and filled like seen water, so on flat ground and
+     through towns the route takes the mapped channel (on a slope the
+     heights still decide);
+   - a mapped river or stream counts like seen water for step 3 and starts
+     at 1 km² of catchment (small streams under forest);
+   - a traced channel that for 300 m or more has no seen water and no
+     mapped river or stream within 60 m, and lies on flat ground (falling
+     under 0.8 m per km), on built-up land or along a mapped canal, drain or
+     ditch, is left out: a mapped drain is not a river, and an unmapped
+     straight line across a rice field or a fen is a guess. (Not applied
+     where the map has no river or stream at all in the box.)
+   - a channel the map calls a river but satellites did not see may be up
+     to 40 m wide instead of 12 m; one mapped as intermittent is a dry bed;
+   - water touching the sea that a mapped river runs along, no wider than
+     400 m on average, stays river instead of becoming sea.
+   The site's notes say that the guide was used and how much was left out,
+   and the site carries the credit "© OpenStreetMap contributors". Licence
+   position and the Overpass usage policy: `CREDITS.md`.
+
 `wi rivers` measures the result against data the tracing did not use
 directly (the raw surface heights, the seen water); see TESTSET.md.
 
@@ -145,7 +170,7 @@ the 10 m water mask. The setting (`wi convert --coast keep|harbour|reclaimed`,
   that is built-up, or long, thin and unvegetated beside built-up land);
   runways, container quays and platforms built into the water (strips up to
   about 500 m wide, at least 800 m long, with ruler-straight sides, not
-  wooded, built-up on them or at their root); dock basins, slips and marinas
+  wooded, built-up on them or at their root: a bare sand spit is neither); dock basins, slips and marinas
   (dead-end water under about 100 m or 300 m wide between built-up banks, no
   longer than 1.2 / 2 km, not a river in the DEM's water mask, not touching
   the map edge), which are filled to the neighbouring shore line.
