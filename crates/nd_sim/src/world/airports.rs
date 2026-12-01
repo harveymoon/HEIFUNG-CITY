@@ -156,7 +156,7 @@ impl World {
                 let q = a.world(Vec2::new(-w * 0.5 + w * i as f32 / nx as f32, -d * 0.5 + d * j as f32 / ny as f32));
                 // A stream is put in a culvert; a river, lake or the sea is too much.
                 if !land.is_flat() && land.water_at(q).is_some_and(|h| h.width > ap::CULVERT_WIDTH) {
-                    return Err((1, 0.0, format!("the site runs into the water at ({:.0}, {:.0}): an airport needs dry ground (a stream it can culvert)", q.x, q.y)));
+                    return Err((1, 0.0, format!("the site runs into the water at ({:.0}, {:.0}): an airport needs dry ground; only a narrow stream can go in a culvert", q.x, q.y)));
                 }
                 heights.push(land.height(q));
             }

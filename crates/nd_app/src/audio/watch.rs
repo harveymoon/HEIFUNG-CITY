@@ -100,7 +100,7 @@ pub(super) fn actions(
         sound.push(Cue::Bulldoze);
     }
     // A click the Buildings tool says no to.
-    if tools.tool == Tool::Buildings && mouse.just_pressed(MouseButton::Left) && !flags.pointer_over_ui && tools.build_here.as_ref().is_some_and(|b| !b.0) {
+    if tools.tool == Tool::Buildings && mouse.just_pressed(MouseButton::Left) && !flags.pointer_over_ui && tools.build_here.as_ref().is_some_and(|b| !b.ok) {
         sound.push(Cue::Error);
     }
     if sim.paused != seen.paused {

@@ -820,10 +820,12 @@ fn buildings(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState) {
             };
         }
     }
-    // [free-placement] What a click under the pointer would do.
-    if let Some((ok, note, _)) = &tools.build_here {
-        let col = if *ok { egui::Color32::from_rgb(120, 230, 140) } else { egui::Color32::from_rgb(240, 110, 120) };
-        ui.label(egui::RichText::new(format!("Here: {note}")).small().color(col));
+    // [free-placement] What a click under the pointer would do: [r24-cursor]
+    // the same verdict as the cursor box (a ferry terminal has its own line above).
+    let ferry = matches!(tools.build_item(), Placeable::Dock(k) if k.is_ferry());
+    if let Some(here) = tools.build_here.as_ref().filter(|_| !ferry) {
+        let col = if here.ok { egui::Color32::from_rgb(120, 230, 140) } else { egui::Color32::from_rgb(240, 110, 120) };
+        ui.label(egui::RichText::new(format!("Here: {}", here.note())).small().color(col));
     }
     // [attractions] An observatory: how high the ground under the pointer is.
     if let (Placeable::Service(ServiceKind::Observatory, _), Some(p)) = (tools.build_item(), tools.hover_ground) {

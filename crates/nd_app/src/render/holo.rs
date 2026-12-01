@@ -196,11 +196,15 @@ fn blocker_marks(w: &World, k: &nd_sim::Blocker, red: &mut MeshData) {
 pub fn gap_labels(mut contexts: bevy_egui::EguiContexts, sim: Res<Sim>, tools: Res<ToolState>, cams: Query<(&Camera, &GlobalTransform), With<crate::camera::OrbitCamera>>) -> Result {
     use bevy_egui::egui;
     let mut gaps: Vec<nd_sim::pillars::Gap> = tools.pillars.gaps.clone();
-    let mut texts: Vec<Option<String>> = vec![None; gaps.len()];
-    // [interchange] Why the diamond under the pointer would be refused.
-    if let Some((why, at)) = &tools.interchange_refusal {
-        gaps.push(nd_sim::pillars::Gap { a: *at, b: *at, level: 0.0, end: true, over_road: false });
-        texts.push(Some(format!("No interchange: {why}")));
+    let texts: Vec<Option<String>> = vec![None; gaps.len()];
+    // [interchange] Why the diamond under the pointer would be refused:
+    // [r24-cursor] a refusal in the one cursor box (the red pin stays on
+    // the map where it goes wrong).
+    if let Some((why, _)) = &tools.interchange_refusal {
+        use crate::ui::cursor_info::{submit, CursorInfo, Line, Priority};
+        if let Ok(ctx) = contexts.ctx_mut() {
+            submit(ctx, CursorInfo::new("interchange", Priority::Refusal, "No interchange here", vec![Line::bad(why.clone())]));
+        }
     }
     if let Some(c) = &tools.plan_check {
         for g in &c.pillar_gaps {

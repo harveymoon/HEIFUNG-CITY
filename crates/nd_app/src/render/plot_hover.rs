@@ -1,15 +1,17 @@
 //! [plot-hover] The plot under the pointer while placing: a crisp outline
 //! on the ground and a wall of light rising from it, fading out with
 //! height, green where a click would build and red where it would be
-//! refused, with the sim's verdict as a label beside the pointer.
+//! refused, with the sim's verdict in the cursor box ([r24-cursor]
+//! `ui::cursor_info`: one box beside the pointer for every system).
 //!
 //! Used by the Buildings tool (anything that goes on a lot), the Zone
 //! tool's brush and marquee (the parcel being painted) and the Bulldoze
 //! tool's ground clean-up (the circle dug out, its cost and days, from
 //! `World::cleanup_quote`). The verdict and
 //! the outline come from one adapter, [`hover_site`], which asks the sim
-//! (`World::placement_site` / `site_problem`, as the click and the Build
-//! window's "Here:" line do, and `World::parcel_refusal`) and never applies
+//! (for the Buildings tool the tool's own verdict, `ToolState::build_here`
+//! from `tools::buildings`, as the click and the Build window's "Here:"
+//! line read it; `World::parcel_refusal` for zoning) and never applies
 //! rules of its own. The mesh is rebuilt only when the site, its verdict or
 //! the wall's size step changes; the pulse is the material's alpha.
 //!
@@ -21,6 +23,7 @@ use crate::overlay::mesh::{MeshOverlay, OverlayCx, OverlayMat, Pieces, Wanted};
 use crate::overlay::shapes::push_vertex;
 use bevy::ecs::system::SystemParamItem;
 use crate::tools::{Tool, ToolState, ZoneMode};
+use crate::ui::cursor_info::{submit, CursorInfo, Line, Priority};
 
 #[derive(Component, Default)]
 pub struct PlotHoverTag;
@@ -93,10 +96,10 @@ fn dirt_warning(w: &World, p: SVec2, lu: nd_sim::LandUse) -> Option<String> {
 /// verdict on it. None where the tool has no plot to show (roads, tolls,
 /// rail pieces and docks have their own previews; erasing zones).
 ///
-/// The Buildings tool's verdict is `World::placement_site(what, p)` (any
-/// lot, or unzoned ground a lot is made of) checked by `site_problem`, the
-/// same as the click; the site kept in `ToolState::build_site` while the
-/// pointer stays on its parcel is reused rather than worked out again.
+/// The Buildings tool's verdict is `tools::buildings::verdict_at` (any
+/// lot, or unzoned ground a lot is made of, checked by `site_problem`; an
+/// airport fitted to the ground), the same as the click. Each frame the
+/// tool keeps its own in `ToolState::build_here`, which the mesh reads.
 pub fn hover_site(w: &World, tools: &ToolState, p: SVec2) -> Option<HoverSite> {
     match tools.tool {
         Tool::Buildings => {
@@ -105,19 +108,7 @@ pub fn hover_site(w: &World, tools: &ToolState, p: SVec2) -> Option<HoverSite> {
             if !on_a_plot(what) || tools.dam.is_some() {
                 return None;
             }
-            let key = w.parcels.at(p).map(|i| (what, i, w.parcels.version, w.lots.len()));
-            let site = match (&tools.build_site, key) {
-                (Some((a, b, c, d, site)), Some(k)) if (*a, *b, *c, *d) == k => site.clone(),
-                _ => w.placement_site(what, p),
-            };
-            let (ok, text, outline) = match site {
-                Ok(site) => {
-                    let (ok, text) = site_verdict(w, what, &site);
-                    (ok, text, site.outline)
-                }
-                Err(why) => (false, why, Vec::new()),
-            };
-            buildings_site(w, tools, p, ok, text, outline)
+            buildings_site(w, &crate::tools::buildings::verdict_at(w, what, p)?, p)
         }
         Tool::Bulldoze if tools.cleanup => Some(cleanup_site(w, tools, p)),
         Tool::Zone if tools.zone_mode != ZoneMode::Polygon => {
@@ -145,55 +136,9 @@ pub fn hover_site(w: &World, tools: &ToolState, p: SVec2) -> Option<HoverSite> {
     }
 }
 
-/// [plant-scale] What a click on `site` would do, as the hover label says
-/// it: `(true, what it would be)` or `(false, why not)`. A plant shows its
-/// nameplate there, what it costs to build and to run and, for solar and
-/// wind, the Sunfield or Wind Park it would join and what the joined
-/// installation makes (`World::plant_preview_site`: the figures the click
-/// charges, on an existing lot or the one made of unzoned ground);
-/// anything else its cost and upkeep. The ground note follows.
-pub fn site_verdict(w: &World, what: nd_sim::Placeable, site: &nd_sim::PlacementSite) -> (bool, String) {
-    if let Some(why) = w.site_problem(what, site) {
-        return (false, why);
-    }
-    let figures = match what {
-        nd_sim::Placeable::Plant(k) => match w.plant_preview_site(k, site) {
-            Some(p) => plant_figures(&p),
-            None => String::new(),
-        },
-        _ => format!("costs {}, {}/day", thousands(what.cost()), thousands(what.upkeep())),
-    };
-    (true, if figures.is_empty() { site.note() } else { format!("{figures}\n{}", site.note()) })
-}
-
-/// [plant-scale] A plant preview in a line or two: "130 MW, costs 21,600,
-/// 1,170/day" and "joins Saffron Sunfield: 3 lots, 124 MW together (+38 MW)".
-pub fn plant_figures(p: &nd_sim::PlantPreview) -> String {
-    let site = if p.site > 0.0 && (p.site - 1.0).abs() > 0.01 { p.site } else { 1.0 };
-    let mut s = format!("{} MW, costs {}, {}/day", mw(p.capacity_mw * site), thousands(p.cost), thousands(p.upkeep_per_day));
-    if site != 1.0 {
-        s.push_str(&format!(" (site {:.0}%)", site * 100.0));
-    }
-    if let Some(j) = &p.join {
-        let name = j.joins.clone().unwrap_or_default();
-        s.push_str(&format!("\njoins {name}: {} lots, {} MW together (+{} MW)", j.members.len() + 1, mw(j.capacity_mw), mw(j.capacity_mw - j.before_mw)));
-    }
-    s
-}
-
-/// Megawatts to a tenth below ten, whole above.
-fn mw(x: f32) -> String {
-    if x.abs() < 10.0 { format!("{x:.1}") } else { format!("{x:.0}") }
-}
-
 /// A whole number with thousands separators: 21,600.
 pub fn thousands(x: f32) -> String {
     crate::ui::fmt::thousands(x as f64)
-}
-
-fn capitalised(s: &str) -> String {
-    let mut c = s.chars();
-    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 /// Whether the Buildings tool's item goes on a plot (tolls, rail pieces
@@ -203,13 +148,13 @@ fn on_a_plot(what: nd_sim::Placeable) -> bool {
     !matches!(what, Placeable::Toll(_) | Placeable::Rail(_) | Placeable::Dock(_))
 }
 
-/// The Buildings tool's site from its verdict (`ToolState::build_here`'s
-/// shape): a refusal with no site outlines the parcel under the point, if
-/// any, so the red still shows where the pointer is.
-fn buildings_site(w: &World, tools: &ToolState, p: SVec2, ok: bool, text: String, outline: Vec<SVec2>) -> Option<HoverSite> {
-    let outline = if outline.len() >= 3 { outline } else { w.parcels.parcels.get(w.parcels.at(p)?)?.polygon.clone() };
-    let label = capitalised(&tools.build_item().label());
-    let verdict = if ok { Ok(format!("{label} can go here: {text}")) } else { Err(text) };
+/// The Buildings tool's site from its verdict (`ToolState::build_here`):
+/// a refusal with no site outlines the parcel under the point, if any, so
+/// the red still shows where the pointer is.
+fn buildings_site(w: &World, here: &crate::tools::BuildHere, p: SVec2) -> Option<HoverSite> {
+    let outline = if here.outline.len() >= 3 { here.outline.clone() } else { w.parcels.parcels.get(w.parcels.at(p)?)?.polygon.clone() };
+    let note = here.note();
+    let verdict = if here.ok { Ok(format!("{}: {note}", here.title)) } else { Err(note) };
     Some(HoverSite { outline, verdict, zone: false, warning: None, cleanup: false })
 }
 
@@ -309,7 +254,7 @@ impl MeshOverlay for PlotHoverMesh {
 
     fn key((tools, cursor, cams, time, lighting, hover, last_ground): &mut SystemParamItem<Self::Param>, cx: &mut OverlayCx) -> Wanted<u64> {
         // The real pointer moving over the map takes over from a remote pin.
-        if matches!(tools.tool, Tool::Buildings | Tool::Zone | Tool::Bulldoze | Tool::Edit) && tools.cursor_pin.is_some() && cursor.ground.is_some() && last_ground.is_some() && cursor.ground != **last_ground {
+        if matches!(tools.tool, Tool::Buildings | Tool::Zone | Tool::Bulldoze | Tool::Edit | Tool::Inspect) && tools.cursor_pin.is_some() && cursor.ground.is_some() && last_ground.is_some() && cursor.ground != **last_ground {
             tools.cursor_pin = None;
         }
         **last_ground = cursor.ground;
@@ -318,7 +263,7 @@ impl MeshOverlay for PlotHoverMesh {
         // The Buildings tool's verdict was worked out this frame in
         // `tool_input` (`build_here`, from the same point): not again here.
         let site = at.and_then(|p| match (&tools.build_here, tools.tool) {
-            (Some((ok, text, outline)), Tool::Buildings) if on_a_plot(tools.build_item()) && tools.dam.is_none() => buildings_site(w, tools, p, *ok, text.clone(), outline.clone()),
+            (Some(here), Tool::Buildings) if on_a_plot(tools.build_item()) && tools.dam.is_none() => buildings_site(w, here, p),
             _ => hover_site(w, tools, p),
         });
         let distance = cams.iter().next().map_or(400.0, |c| c.distance);
@@ -357,38 +302,48 @@ impl MeshOverlay for PlotHoverMesh {
     }
 }
 
-/// The verdict beside the pointer: what a click would do, or why not.
-pub fn plot_hover_label(mut contexts: bevy_egui::EguiContexts, hover: Res<PlotHover>, sim: Res<Sim>, cams: Query<(&Camera, &GlobalTransform), With<crate::camera::OrbitCamera>>) -> Result {
-    use bevy_egui::egui;
-    let (Some(site), Some(at)) = (&hover.site, hover.at) else { return Ok(()) };
-    let (text, bg) = match &site.verdict {
-        Ok(_) if site.warning.is_some() => (site.warning.clone().unwrap_or_default(), egui::Color32::from_rgba_unmultiplied(150, 100, 10, 230)),
-        Ok(_) if site.zone => return Ok(()),
-        Ok(note) => (note.clone(), egui::Color32::from_rgba_unmultiplied(18, 110, 52, 225)),
-        Err(why) if site.cleanup => (format!("Can't clean up: {why}"), egui::Color32::from_rgba_unmultiplied(150, 20, 28, 230)),
-        Err(why) if site.zone => (format!("Can't zone here: {why}"), egui::Color32::from_rgba_unmultiplied(150, 20, 28, 230)),
-        Err(why) => (format!("Can't build: {why}"), egui::Color32::from_rgba_unmultiplied(150, 20, 28, 230)),
-    };
-    let Some((camera, gt)) = cams.iter().next() else { return Ok(()) };
-    let ctx = contexts.ctx_mut()?;
-    // [city-data] The map is covered: nothing to label.
-    if crate::ui::city_data::is_open(ctx) {
-        return Ok(());
+/// [r24-cursor] The verdict for the cursor box: the Buildings tool's own
+/// (`ToolState::build_here`, docks and rail pieces included), else the
+/// Zone or clean-up site's. None when there is nothing to say (a zone
+/// that can go, with no warning).
+pub fn tool_info(tools: &ToolState, site: Option<&HoverSite>) -> Option<CursorInfo> {
+    if tools.tool == Tool::Buildings {
+        if tools.dam.is_some() {
+            return None;
+        }
+        return tools.build_here.as_ref().map(|b| b.info());
     }
-    let Ok(v) = camera.world_to_viewport(gt, Vec3::new(at.x, sim.world.ground_height(at), at.y)) else { return Ok(()) };
-    let v = crate::ui::theme::to_points(ctx, v);
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("plot_hover_label")));
-    let galley = painter.layout(text, crate::ui::theme::small(), egui::Color32::WHITE, 440.0);
-    // Beside the pointer, flipped to its left (or above it) where it would
-    // run off the screen, so a long reason is never cut off.
-    let screen = ctx.content_rect();
-    let size = galley.size();
-    let x = if v.x + 18.0 + size.x + 8.0 > screen.right() { v.x - 18.0 - size.x } else { v.x + 18.0 };
-    let y = if v.y + 16.0 + size.y + 6.0 > screen.bottom() { v.y - 16.0 - size.y } else { v.y + 16.0 };
-    let pos = egui::pos2(x.max(screen.left() + 8.0), y.max(screen.top() + 6.0));
-    let r = egui::Rect::from_min_size(pos, galley.size()).expand2(egui::vec2(7.0, 4.0));
-    painter.rect_filled(r, 4.0, bg);
-    painter.galley(pos, galley, egui::Color32::WHITE);
+    site_info(site?)
+}
+
+/// A Zone or clean-up site as a cursor box.
+pub fn site_info(site: &HoverSite) -> Option<CursorInfo> {
+    let (source, title) = match (site.zone, site.cleanup) {
+        (true, _) => ("zone", "zoning"),
+        (_, true) => ("cleanup", "clean-up"),
+        _ => ("build", "building"),
+    };
+    Some(match &site.verdict {
+        Ok(_) if site.warning.is_some() => CursorInfo::new(source, Priority::Warning, format!("Careful with this {title}"), vec![Line::warn(site.warning.clone().unwrap_or_default())]),
+        Ok(_) if site.zone => return None,
+        Ok(note) => {
+            let mut lines: Vec<Line> = note.lines().map(Line::plain).collect();
+            lines.push(Line::good(if site.cleanup { "click to clean up" } else { "click to build" }));
+            let title = if site.cleanup { "Clean up here".to_string() } else { "Can go here".to_string() };
+            CursorInfo::new(source, Priority::Offer, title, lines)
+        }
+        Err(why) => {
+            let title = if site.cleanup { "Can't clean up here" } else if site.zone { "Can't zone here" } else { "Can't build here" };
+            CursorInfo::new(source, Priority::Refusal, title, why.lines().map(Line::bad).collect())
+        }
+    })
+}
+
+/// The verdict for the box beside the pointer: what a click would do, or why not.
+pub fn plot_hover_label(mut contexts: bevy_egui::EguiContexts, hover: Res<PlotHover>, tools: Res<ToolState>) -> Result {
+    let Some(info) = tool_info(&tools, hover.site.as_ref()) else { return Ok(()) };
+    let ctx = contexts.ctx_mut()?;
+    submit(ctx, info);
     Ok(())
 }
 
@@ -425,5 +380,61 @@ mod tests {
         assert!(m.colors.iter().all(|c| c[1] >= c[0]));
         let r = highlight_mesh(&w, &no, 8.0, 1.0);
         assert!(r.colors.iter().all(|c| c[0] >= c[1]));
+    }
+
+    /// [r24-cursor] Harvey's overlap: an airport the ground refuses showed
+    /// the refusal under a second card saying "click to build". Now the
+    /// tool's one verdict makes exactly one box, red, with no offer in it,
+    /// and the Build panel's "Here:" line says the same.
+    #[test]
+    fn a_refused_airport_shows_one_red_box_and_no_offer() {
+        let w = World::new(nd_sim::WorldConfig { emergencies: false, society: false, landscape: nd_sim::LandscapeParams::flat(), ..nd_sim::WorldConfig::default() });
+        let size = nd_sim::airport::AirportSize::International;
+        let p = SVec2::new(1500.0, 0.0);
+        let why = w.plan_airport(size, p, None).expect_err("runs off the map");
+        let mut t = ToolState::default();
+        t.tool = Tool::Buildings;
+        t.pick_build(nd_sim::Placeable::Airport(size));
+        t.build_here = crate::tools::buildings::verdict_at(&w, t.build_item(), p);
+        let here = t.build_here.clone().expect("a verdict");
+        assert!(!here.ok);
+        assert_eq!(here.note(), why, "the panel's Here: line is the sim's reason");
+        let site = hover_site(&w, &t, p);
+        let boxes: Vec<CursorInfo> = tool_info(&t, site.as_ref()).into_iter().collect();
+        assert_eq!(boxes.len(), 1, "one box from the Buildings tool");
+        let b = crate::ui::cursor_info::pick(&boxes).expect("drawn");
+        assert_eq!(b.priority, Priority::Refusal);
+        assert!(b.stripe().is_some());
+        assert!(b.text().contains(&why), "{}", b.text());
+        assert!(!b.text().contains("click to build"), "{}", b.text());
+        // Even over ground with no parcel the refusal is said at the pointer.
+        assert!(site.is_none() || site.as_ref().is_some_and(|s| s.verdict.is_err()));
+    }
+
+    /// A plain building on a plot by a road: one green box with its cost,
+    /// the site's area and "click to build" once.
+    #[test]
+    fn a_normal_plot_shows_one_offer() {
+        let mut w = World::new(nd_sim::WorldConfig { emergencies: false, society: false, landscape: nd_sim::LandscapeParams::flat(), ..nd_sim::WorldConfig::default() });
+        w.add_road(&[SVec2::new(-300.0, 0.0), SVec2::new(300.0, 0.0)], 1, 1);
+        w.economy.treasury = 1.0e7;
+        let what = nd_sim::Placeable::Service(nd_sim::ServiceKind::Police, nd_sim::Tier::Mid);
+        let mut t = ToolState::default();
+        t.tool = Tool::Buildings;
+        t.pick_build(what);
+        let found = (0..40).flat_map(|i| [20.0f32, -20.0, 30.0, -30.0].map(|y| SVec2::new(-200.0 + i as f32 * 10.0, y))).find_map(|p| {
+            let h = crate::tools::buildings::verdict_at(&w, t.build_item(), p)?;
+            h.ok.then_some((p, h))
+        });
+        let (p, here) = found.expect("a police station fits somewhere along the street");
+        t.build_here = Some(here.clone());
+        let boxes: Vec<CursorInfo> = tool_info(&t, hover_site(&w, &t, p).as_ref()).into_iter().collect();
+        assert_eq!(boxes.len(), 1);
+        let b = &boxes[0];
+        assert_eq!(b.priority, Priority::Offer);
+        let text = b.text();
+        assert_eq!(text.matches("click to build").count(), 1, "{text}");
+        assert!(text.contains("costs") && text.contains("m²"), "{text}");
+        assert!(here.outline.len() >= 3);
     }
 }

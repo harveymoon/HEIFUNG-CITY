@@ -152,7 +152,7 @@ fn paint_icon(p: &egui::Painter, c: &Cluster, size: f32, alpha: f32) {
 
 /// The outage icons over the map.
 #[allow(clippy::too_many_arguments)]
-fn outage_icons(mut contexts: EguiContexts, sim: Res<Sim>, flags: Res<UiFlags>, overlays: Res<Overlays>, mut outages: ResMut<Outages>, cams: Query<(&Camera, &GlobalTransform, &crate::camera::OrbitCamera)>) -> Result {
+pub(crate) fn outage_icons(mut contexts: EguiContexts, sim: Res<Sim>, flags: Res<UiFlags>, overlays: Res<Overlays>, mut outages: ResMut<Outages>, cams: Query<(&Camera, &GlobalTransform, &crate::camera::OrbitCamera)>) -> Result {
     let Some((camera, gt, orbit)) = cams.iter().next() else { return Ok(()) };
     let ctx = contexts.ctx_mut()?;
     // The Power layer rings every building itself: no icons over it.
@@ -187,8 +187,10 @@ fn outage_icons(mut contexts: EguiContexts, sim: Res<Sim>, flags: Res<UiFlags>, 
     let clusters = cluster(&pts, cell_for(orbit.distance));
     set_drawn(clusters.len() as u32, pts.len() as u32);
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("power_outage_icons"))).with_clip_rect(screen);
-    let hover = ctx.pointer_hover_pos();
-    let mut tip: Option<(egui::Pos2, String)> = None;
+    // [r24-cursor] The pointer, or the remote API's pin; over a window
+    // the icons under it are not hovered.
+    let hover = super::cursor_info::pointer(ctx).filter(|_| super::cursor_info::pin(ctx).is_some() || !flags.pointer_over_ui);
+    let mut tip: Option<String> = None;
     for c in &clusters {
         let alpha = fade(c.dist);
         let size = (22.0 - (c.dist / 400.0)).clamp(14.0, 22.0) + if c.count > 1 { 2.0 } else { 0.0 };
@@ -202,14 +204,13 @@ fn outage_icons(mut contexts: EguiContexts, sim: Res<Sim>, flags: Res<UiFlags>, 
                 (0, k) => format!("{k} buildings with their power cut back"),
                 (d, k) => format!("{d} buildings in blackout, {k} cut back"),
             };
-            tip = Some((c.pos, format!("{what}: the city is short of power. The Power map layer shows who is cut first.")));
+            tip = Some(format!("{what}: the city is short of power. The Power map layer shows who is cut first."));
         }
     }
-    if let Some((at, text)) = tip {
-        let g = painter.layout(text, super::theme::small(), IVORY, 260.0);
-        let rect = egui::Rect::from_min_size(at + egui::vec2(14.0, 8.0), g.size() + egui::vec2(10.0, 6.0));
-        painter.rect(rect, 4.0, egui::Color32::from_rgba_unmultiplied(8, 10, 20, 235), egui::Stroke::new(1.0, WARN), egui::StrokeKind::Inside);
-        painter.galley(rect.min + egui::vec2(5.0, 3.0), g, IVORY);
+    // [r24-cursor] A map-icon tip in the one cursor box: a tool's verdict wins over it.
+    if let Some(text) = tip {
+        use super::cursor_info::{submit, CursorInfo, Line, Priority};
+        submit(ctx, CursorInfo::new("power_outage", Priority::MapIcon, "Power outage", vec![Line::plain(text)]));
     }
     Ok(())
 }

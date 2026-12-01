@@ -521,10 +521,11 @@ fn road_view(ctx: &egui::Context, w: &mut World, st: &mut EditorState, v: &Inter
         if let Some(a) = v.approaches.get(ai) {
             let bits = a.arrows.get(li).copied().unwrap_or(0);
             let text = format!("{} from the {}, lane {} of {}: {}{}. Click to change.", a.name, compass(a.dir), li + 1, a.arrows.len(), choice_label(bits).to_lowercase(), if a.fixed { " (set by you)" } else { " (automatic)" });
-            if let Some(p) = pointer {
-                egui::Area::new(egui::Id::new("junction_lane_tip")).order(egui::Order::Tooltip).fixed_pos(p + egui::vec2(16.0, 16.0)).show(ctx, |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(text));
-                });
+            // [r24-cursor] An editor tip in the one cursor box.
+            if pointer.is_some() {
+                use crate::ui::cursor_info::{submit, CursorInfo, Line, Priority};
+                let title = format!("Lane {} of {}", li + 1, a.arrows.len());
+                submit(ctx, CursorInfo::new("junction_lane", Priority::Editor, title, vec![Line::plain(text)]));
             }
         }
     }
