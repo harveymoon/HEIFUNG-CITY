@@ -1646,7 +1646,27 @@ Citizens are rendered from their simulated positions every frame.
   no longer works); trains are not saved, but goods aboard are saved back into the queue. Orders
   for a yard that stops working, when no freight has run for two headways, or after twelve hours
   waiting come by road from the edge instead. Older saves' orders waiting at yards move to the
-  queue on load. Stations lift land value, yards lower it.
+  queue on load. Stations lift land value, yards lower it. [r23-trains] A train never turns round in its own
+  length: where its route doubles back (a dead-end spur, or a branch left against the way it goes next)
+  it stands, the driver changes ends (`rail::TURN_SECONDS`, 4 game minutes) and the last vehicle leads
+  (`rail::Turn`; `Train::s` is always the leading end). Off a branch that faces away from where the train
+  goes next, the route runs on past the switch along the trunk for the train's length and 15 m and back,
+  so the train is propelled clear of the switch before it reverses, and it leaves town locomotive first;
+  trains for the same branch hold `rail::SHUNT_CLEAR` + 20 m short of the switch. A shunt's stretch of
+  trunk is a block reservation (`Rail::reserve_shunts`): granted only while no other train stands on it,
+  kept until the shunting train's tail is clear; until then the train waits with its head clear of that
+  track (`Shunt::wait`). Other trains stop at a signal short of a reserved shunt (`Rail::shunt_hold`),
+  never on it, and the shunting train never waits for the trains it holds; a train running the same
+way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_approach`). A route whose reversal would
+  not retrace the track (a sharp switch with no room to run on) is refused (`rail::folds_retrace`,
+  counted in `RailStats::routes_refused`). The switch lock is per branch
+  (`Rail::branch_busy_for`: trains sharing a node off the trunk). A yard call is worked by two gantry
+  cranes (three for a train longer than the runway, `rail::cranes_for`), each taking its stretch of the
+  train, one box at a time at 1.75 game minutes a move (34 an hour, the top of a rail gantry's 25-35);
+  an import off and an export on go as a dual cycle (no empty trip, each at 3/4 of a move), with 5
+  minutes standing before and after (`rail::yard_plan`, `rail::yard_call_seconds`); the renderer moves
+  each box between its wagon and its own place in the yard's stack on the same plan. The goods are the
+  yard's (or on a lorry) as the train draws up.
 - **Buses** (`nd_sim::transit`): the player draws lines and places a depot; without a
   depot no bus runs. A line is a loop of stops on streets; a click snaps to the nearest
   street and the stop sits on the kerb of the side clicked, so buses driving that way

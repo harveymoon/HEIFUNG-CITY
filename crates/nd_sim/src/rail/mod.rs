@@ -163,6 +163,10 @@ pub struct RailStats {
     pub riders_yesterday: u32,
     #[serde(default)]
     pub fares_yesterday: f32,
+    /// [r23-trains] Train routes refused because a reversal on them would
+    /// not retrace the track (`rail::folds_retrace`), since the save began.
+    #[serde(default)]
+    pub routes_refused: u32,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -264,15 +268,26 @@ impl Rail {
     /// `id`'s route ahead of it, 0 when another train's body already spans
     /// its head. `None` when the line ahead is clear.
     pub fn clear_ahead(&self, id: TrainId) -> Option<(f32, TrainId)> {
+        self.clear_ahead_except(id, &[])
+    }
+
+    /// [r23-trains] The same, leaving out the trains in `skip` (the ones a
+    /// shunting train's own reservation holds: it never waits for them).
+    pub fn clear_ahead_except(&self, id: TrainId, skip: &[TrainId]) -> Option<(f32, TrainId)> {
         let me = self.trains.get(id)?;
         let mut best: Option<(f32, TrainId)> = None;
         for (oid, other) in &self.trains {
-            if oid == id {
+            if oid == id || skip.contains(&oid) {
                 continue;
             }
             let head = other.head();
             let tail = point_along(&other.poly, other.s - other.length()).0;
-            let on = |p: Vec2| project_on_poly(&me.poly, p).filter(|&(_, d)| d < 3.0).map(|(s, _)| s);
+            // [r23-trains] Only the stretch of route about this train: a
+            // route that doubles back passes the same track twice, and the
+            // pass already run (or still to come after a reversal) is not
+            // what lies ahead now.
+            let (lo, hi) = (me.s - me.length() - 5.0, me.s + 2000.0);
+            let on = |p: Vec2| project_on_poly_within(&me.poly, p, lo, hi).filter(|&(_, d)| d < 3.0).map(|(s, _)| s);
             let (sh, st) = (on(head), on(tail));
             let gap = match (sh, st) {
                 // Its body reaches over this train's head.
@@ -308,12 +323,150 @@ impl Rail {
             if let Some(by) = self.blocked_by(id) {
                 return Some(TrainState::HeldBlock { by: Some(by) });
             }
-            if t.branch.is_some_and(|(a, _)| t.s <= a + 0.5) {
+            if t.hold_point().is_some_and(|h| t.s <= h + 0.5) {
                 return Some(TrainState::HeldBranch);
             }
             return Some(TrainState::HeldBlock { by: None });
         }
         Some(if t.next_stop >= t.stops.len() { TrainState::Leaving } else { TrainState::Running })
+    }
+}
+
+/// [r23-trains] Whether two shunts share track: an end of one lies on the other.
+fn shunts_overlap(x: &Shunt, y: &Shunt) -> bool {
+    let on = |p: Vec2, a: Vec2, b: Vec2| project_on_segment(p, a, b).1.distance(p) < 3.0;
+    on(x.a, y.a, y.b) || on(x.b, y.a, y.b) || on(y.a, x.a, x.b) || on(y.b, x.a, x.b)
+}
+
+/// [r23-trains] The closest point to `p` on the part of polyline `pts`
+/// between arc lengths `lo` and `hi`: its arc length and distance.
+pub fn project_on_poly_within(pts: &[Vec2], p: Vec2, lo: f32, hi: f32) -> Option<(f32, f32)> {
+    let mut best: Option<(f32, f32)> = None;
+    let mut acc = 0.0;
+    for w in pts.windows(2) {
+        let len = w[0].distance(w[1]);
+        if acc + len >= lo && acc <= hi {
+            let (t, q) = project_on_segment(p, w[0], w[1]);
+            let s = (acc + t * len).clamp(lo, hi);
+            let q = if (s - (acc + t * len)).abs() > 1e-3 { point_along(pts, s).0 } else { q };
+            let d = p.distance(q);
+            if best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((s, d));
+            }
+        }
+        acc += len;
+    }
+    best
+}
+
+impl Rail {
+    /// [r23-trains] Whether `id` must wait at its switch: another train is
+    /// on a branch they share (a node off the trunk on both routes).
+    pub fn branch_busy_for(&self, id: TrainId) -> bool {
+        let Some(me) = self.trains.get(id) else { return false };
+        // A train behind this one on its way cannot reach the branch first.
+        let behind = |o: &Train| project_on_poly_within(&me.poly, o.head(), me.s - 800.0, me.s - 0.5).is_some_and(|(s, d)| d < 3.0 && s < me.s - 0.5);
+        self.trains.iter().any(|(oid, o)| oid != id && o.claims_branch() && (me.turn.branch_nodes.is_empty() || o.turn.branch_nodes.is_empty() || o.turn.branch_nodes.iter().any(|n| me.turn.branch_nodes.contains(n))) && !behind(o))
+    }
+
+    /// [r23-trains] The shunts reserved now: the train holding each and the
+    /// track it holds. Other trains are held short of these.
+    pub fn active_shunts(&self) -> Vec<(TrainId, Shunt)> {
+        self.trains.iter().filter_map(|(id, t)| t.turn.reserved.and_then(|i| t.turn.shunts.get(i as usize)).map(|sh| (id, *sh))).collect()
+    }
+
+    /// [r23-trains] The block reservation of shunts, once a tick before the
+    /// trains move. A train keeps its shunt until its tail is clear of it.
+    /// One coming up to its next shunt (within [`SHUNT_ASK`] of where it
+    /// would wait for it, not standing at a call, past its branch's hold)
+    /// gets it only when no other train stands on that track and no other
+    /// reserved shunt overlaps it; until then it waits clear of that track
+    /// (`Shunt::wait`). So a shunt never starts with a train on its track,
+    /// and a train already on it is never held there.
+    pub fn reserve_shunts(&mut self) {
+        let ids: Vec<TrainId> = self.trains.keys().collect();
+        for id in ids {
+            let t = &self.trains[id];
+            let next = t.next_shunt();
+            // Kept until its tail is clear; given back while it has not
+            // started it and must wait for its branch (a train on the branch
+            // may be coming out onto the shunt's track).
+            let waiting = next.is_some_and(|i| t.s < t.turn.shunts[i].from - 1.0) && t.branch.is_some_and(|(sw, _)| t.s <= sw + 0.5) && self.branch_busy_for(id);
+            if t.turn.reserved.is_some_and(|i| Some(i as usize) != next) || waiting {
+                self.trains[id].turn.reserved = None;
+            }
+            let t = &self.trains[id];
+            let Some(i) = next.filter(|_| t.turn.reserved.is_none()) else { continue };
+            let sh = t.turn.shunts[i];
+            // Already into it (it could not stop short): it has it.
+            let into = t.s >= sh.from - 1.0;
+            let asking = t.s >= sh.wait - SHUNT_ASK && t.dwelling_at().is_none() && t.hold_point().is_none_or(|h| t.s > h + 0.5);
+            if !into && (!asking || waiting) {
+                continue;
+            }
+            let clear = !self.trains.keys().any(|o| o != id && self.train_on_track(o, sh.a, sh.b));
+            let free = !self.trains.iter().any(|(o, ot)| o != id && ot.turn.reserved.and_then(|j| ot.turn.shunts.get(j as usize)).is_some_and(|x| shunts_overlap(x, &sh)));
+            if into || clear && free {
+                self.trains[id].turn.reserved = Some(i as u8);
+            }
+        }
+    }
+
+    /// [r23-trains] Where train `id` must stand for shunt `sh` held by
+    /// train `by`: short of the shunt's track (a safe gap before it, and
+    /// clear of the track the shunting train runs on after it), or where it
+    /// stands when it is already closer. `None` when the shunt is not on its
+    /// way ahead, or its body is already on the shunt's track (it is never
+    /// held there: the shunt was reserved with it clear, so it is leaving).
+    pub fn shunt_hold(&self, id: TrainId, by: TrainId, sh: &Shunt) -> Option<f32> {
+        let me = self.trains.get(id)?;
+        if self.train_on_track(id, sh.a, sh.b) || self.leads_on_approach(id, by, sh) {
+            return None;
+        }
+        let (lo, hi) = (me.s, me.s + 2000.0);
+        let near = [sh.a, sh.b].into_iter().filter_map(|p| project_on_poly_within(&me.poly, p, lo, hi).filter(|&(_, d)| d < 3.0).map(|(s, _)| s)).min_by(f32::total_cmp)?;
+        if me.s >= near - 1.0 {
+            return None;
+        }
+        let mut at = near - SAFE_GAP - 10.0;
+        // Clear of where the shunting train goes next (a branch beside the
+        // line at a turnout).
+        if let Some(o) = self.trains.get(by) {
+            let fouls = |s: f32| project_on_poly_within(&o.poly, point_along(&me.poly, s).0, sh.from, sh.to + 300.0).is_some_and(|(_, d)| d < SHUNT_FOUL);
+            let mut k = 0;
+            while fouls(at) && k < 40 && at > me.s {
+                at -= 4.0;
+                k += 1;
+            }
+        }
+        Some(at.max(me.s))
+    }
+
+    /// [r23-trains] (second review) Whether train `id` runs ahead of the
+    /// shunting train `by` on its approach to shunt `sh`, the same way: its
+    /// tail lies on `by`'s route between `by`'s head and the switch. Such a
+    /// leader goes through first: it is never held for the shunt, and the
+    /// shunting train always sees it (it ran into the tail of one it
+    /// ignored).
+    pub fn leads_on_approach(&self, id: TrainId, by: TrainId, sh: &Shunt) -> bool {
+        let (Some(me), Some(o)) = (self.trains.get(id), self.trains.get(by)) else { return false };
+        // Already at or past the switch: no approach left.
+        if o.s - 0.5 >= sh.from + 1.0 {
+            return false;
+        }
+        let (tail, dir) = point_along(&me.poly, me.s - me.length());
+        project_on_poly_within(&o.poly, tail, o.s - 0.5, sh.from + 1.0).is_some_and(|(s, d)| d < 3.0 && point_along(&o.poly, s).1.dot(dir) > 0.5)
+    }
+
+    /// [r23-trains] Whether any part of train `id` stands on the track
+    /// between `a` and `b` (within 3 m of it).
+    pub fn train_on_track(&self, id: TrainId, a: Vec2, b: Vec2) -> bool {
+        let Some(t) = self.trains.get(id) else { return false };
+        let n = (t.length() / 8.0).ceil() as usize + 1;
+        (0..=n).any(|k| {
+            let p = point_along(&t.poly, t.s - t.length() * k as f32 / n as f32).0;
+            crate::geom::project_on_segment(p, a, b).1.distance(p) < 3.0
+        })
     }
 }
 

@@ -42,7 +42,7 @@ fn sharpest_turn_measures_the_worst_corner() {
 }
 
 fn train(poly: Vec<Vec2>, s: f32, branch: Option<(f32, f32)>) -> Train {
-    Train { kind: TrainKind::Passenger, cars: 2, nodes: Vec::new(), poly, s, prev_s: s, speed: 0.0, stops: Vec::new(), next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo: Vec::new(), color: 0, held: false, branch, exports: 0.0, unloaded: 0.0, v: 0.0, dwell_total: 0.0, boxes: Vec::new() }
+    Train { kind: TrainKind::Passenger, cars: 2, nodes: Vec::new(), poly, s, prev_s: s, speed: 0.0, stops: Vec::new(), next_stop: 0, dwell: 0.0, passengers: Vec::new(), cargo: Vec::new(), color: 0, held: false, branch, exports: 0.0, unloaded: 0.0, v: 0.0, dwell_total: 0.0, boxes: Vec::new(), turn: Default::default() }
 }
 
 /// [freight] Wagons fill oldest first up to capacity; what does not
@@ -184,6 +184,68 @@ fn on_branch_covers_the_whole_train_not_just_its_head() {
     t.s = 600.0 + len + 1.0;
     assert!(!t.on_branch(), "clear of it");
     assert!(!train(vec![Vec2::ZERO, Vec2::X], 0.5, None).on_branch(), "no branch on the route");
+}
+
+/// [r23-trains] The yard's cranes share the work along the train, one box
+/// at a time each at a real crane's rate, and the train stands as long as
+/// the busier crane takes. (third pass) An import off and an export on go
+/// as a dual cycle, each at [`DUAL_SHARE`] of a move; a third crane for a
+/// train longer than the runway takes the back of it.
+#[test]
+fn cranes_share_a_yard_call_one_box_at_a_time() {
+    let b = |wagon: u8, slot: u8, lift: Lift| BoxLoad { wagon, slot, forty: false, kind: BoxKind::Dry, resource: None, yard: None, seed: wagon as u32 * 2 + slot as u32, lift, id: None };
+    let boxes = vec![b(1, 0, Lift::Off(0)), b(1, 1, Lift::Aboard), b(2, 0, Lift::Off(1)), b(3, 0, Lift::On(2)), b(5, 1, Lift::On(3)), b(6, 0, Lift::Off(2))];
+    for cranes in [YARD_CRANES, YARD_CRANES_MAX] {
+        let plan = yard_plan(&boxes, cranes);
+        assert_eq!(plan.len(), 5, "every moving box once");
+        let mut seen: Vec<usize> = plan.iter().map(|m| m.box_index).collect();
+        seen.sort();
+        assert_eq!(seen, vec![0, 2, 3, 4, 5]);
+        for c in 0..cranes {
+            let mine: Vec<&CraneMove> = plan.iter().filter(|m| m.crane == c).collect();
+            assert!(!mine.is_empty(), "{cranes} cranes: crane {c} works");
+            for w in mine.windows(2) {
+                assert!(w[1].start >= w[0].end - 1e-3, "one box at a time");
+            }
+            assert!(mine[0].start >= CALL_SETUP - 1e-3);
+        }
+        // The front crane takes the front of the train, and so on back.
+        for c in 1..cranes {
+            let front = plan.iter().filter(|m| m.crane == c - 1).map(|m| boxes[m.box_index].wagon).max().unwrap();
+            let back = plan.iter().filter(|m| m.crane == c).map(|m| boxes[m.box_index].wagon).min().unwrap();
+            assert!(front <= back, "{cranes} cranes: crane {} ahead of crane {c}", c - 1);
+        }
+        let end = plan.iter().map(|m| m.end).fold(0.0, f32::max);
+        assert!((yard_call_seconds(&boxes, cranes) - (end + CALL_FINISH).max(DWELL_SECONDS)).abs() < 1e-3);
+    }
+    // Two cranes: the front three boxes (two off, one on: one dual cycle and
+    // a single move) on crane 0, the back two (one on, one off: a dual
+    // cycle, the import first) on crane 1.
+    let plan = yard_plan(&boxes, 2);
+    let c0: Vec<&CraneMove> = plan.iter().filter(|m| m.crane == 0).collect();
+    assert_eq!(c0.iter().map(|m| m.box_index).collect::<Vec<_>>(), vec![0, 3, 2]);
+    assert!((c0[2].end - (CALL_SETUP + MOVE_SECONDS * (2.0 * DUAL_SHARE + 1.0))).abs() < 1e-3);
+    let c1: Vec<usize> = plan.iter().filter(|m| m.crane == 1).map(|m| m.box_index).collect();
+    assert_eq!(c1, vec![5, 4], "the import off before the export on");
+    assert!((yard_call_seconds(&boxes, 2) - (CALL_SETUP + MOVE_SECONDS * (2.0 * DUAL_SHARE + 1.0) + CALL_FINISH)).abs() < 1e-3);
+    assert!(yard_call_seconds(&[], 2) >= DWELL_SECONDS);
+    // A third crane for a train longer than the runway, not for one that fits.
+    assert_eq!(cranes_for(200.0, 110.0), YARD_CRANES_MAX);
+    assert_eq!(cranes_for(100.0, 110.0), YARD_CRANES);
+}
+
+/// [r23-trains] A route that runs into a dead end and back retraces
+/// itself at its fold; one that turns sharply from one branch into
+/// another at a switch does not (a train reversing there would jump
+/// across), and is refused.
+#[test]
+fn only_reversals_that_retrace_the_track_are_allowed() {
+    let out_and_back = vec![Vec2::new(0.0, 0.0), Vec2::new(300.0, 0.0), Vec2::new(0.0, 0.0), Vec2::new(0.0, -50.0)];
+    assert!(folds_retrace(&out_and_back, 120.0));
+    let sharp = vec![Vec2::new(0.0, 0.0), Vec2::new(300.0, 0.0), Vec2::new(0.0, 60.0)];
+    assert_eq!(fold_points(&sharp).len(), 1);
+    assert!(!folds_retrace(&sharp, 120.0));
+    assert!(folds_retrace(&[Vec2::ZERO, Vec2::new(100.0, 0.0)], 120.0));
 }
 
 /// [sc-street] A station's 105 m platform runs on past its 64 m lot only

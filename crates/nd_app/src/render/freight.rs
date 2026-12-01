@@ -63,9 +63,14 @@ pub(super) struct YardCraneTag;
 pub(super) struct FreightRender {
     /// Each train's boxes, by the box's seed.
     boxes: HashMap<nd_sim::TrainId, HashMap<u32, Entity>>,
-    /// Each yard's crane: bridge, trolley, spreader, cables.
-    cranes: HashMap<nd_sim::BuildingId, [Entity; 4]>,
+    /// Each yard's cranes ([r23-trains] two, and a third for a train longer
+    /// than the runway): bridge, trolley, spreader, cables.
+    cranes: HashMap<nd_sim::BuildingId, Vec<[Entity; 4]>>,
     crane_meshes: Option<[Handle<Mesh>; 4]>,
+    /// [r23-trains] Each dwelling freight train's crane plan for the call
+    /// it makes (the yard and the stand's length tell a new call), built
+    /// once per call instead of every frame.
+    plans: HashMap<nd_sim::TrainId, ((nd_sim::BuildingId, u32), Vec<nd_sim::rail::CraneMove>)>,
 }
 
 /// A yard's track-side geometry in world terms.
@@ -95,6 +100,29 @@ impl Yard {
     fn t_of(&self, p: Vec2) -> f32 {
         (p - self.pa).dot(self.along)
     }
+    /// [r23-trains] A box on its wagon, as a crane move's end.
+    fn wagon_end(&self, wc: Vec2, heading: f32) -> End {
+        (self.t_of(wc).clamp(0.0, self.length), self.lay.main, DECK_Y, heading)
+    }
+
+    /// [r23-trains] A box's place in the yard's stack (where the depot draws
+    /// it: the slot the sim gave it, or for an export the place it stood),
+    /// as a crane move's end; the apron by the box's wagon when it has none.
+    fn stack_end(&self, sim: &Sim, w: &nd_sim::World, at: nd_sim::BuildingId, b: &BoxLoad, export: bool, seen: &HashMap<nd_sim::containers::BoxId, (Vec3, f32)>) -> End {
+        let spot = b.id.and_then(|id| super::carriers::in_stack(sim, at, id, export.then_some(seen)));
+        match spot {
+            Some((p, yaw)) => {
+                let xz = Vec2::new(p.x, p.z);
+                let ground = w.surface_height(xz);
+                ((xz - self.pa).dot(self.along).clamp(0.0, self.length), (xz - self.pa).dot(self.out), (p.y - ground).max(APRON_Y), yaw)
+            }
+            None => {
+                let (x, y) = self.apron(export);
+                (self.length * 0.5, x, y, self.along.y.atan2(self.along.x))
+            }
+        }
+    }
+
     /// Across offset of a box set down on the apron: imports by the
     /// track, exports waiting at the far edge (stacked on them when the
     /// apron is narrow).
@@ -118,40 +146,51 @@ fn on_wagon(t: &nd_sim::Train, b: &BoxLoad, s: f32) -> (Vec2, f32) {
     (c + dir * off, heading)
 }
 
-/// One crane move: where the box and the crane are `q` (0..1) through it.
-/// `from` and `to` are (across offset, floor height) of the pick and the
-/// set-down; `t_box` where along the platform the box is; `t_prev` where
-/// the bridge comes from. Returns (box across, box floor, bridge t,
-/// trolley across, spreader height, box hanging on it).
-fn crane_move(q: f32, from: (f32, f32), to: (f32, f32), t_box: f32, t_prev: f32) -> (f32, f32, f32, f32, f32, bool) {
+/// [r23-trains] One end of a crane move in the yard's terms: along the
+/// platform, out from the track line, the box's floor height, its yaw.
+type End = (f32, f32, f32, f32);
+
+/// Where the box and the crane are `q` (0..1) through one move.
+struct MovePose {
+    box_t: f32,
+    box_x: f32,
+    box_y: f32,
+    bridge_t: f32,
+    trolley_x: f32,
+    spreader_y: f32,
+}
+
+/// One crane move from `from` to `to`, the crane coming from over `prev`:
+/// over to the box (bridge along the runway, trolley across), the
+/// spreader down, the box hoisted clear, carried along and across, lowered
+/// onto its place, the spreader raised again.
+fn crane_move(q: f32, from: End, to: End, prev: End) -> MovePose {
     let ease = |x: f32| x * x * (3.0 - 2.0 * x);
     let seg = |a: f32, b: f32| ease(((q - a) / (b - a)).clamp(0.0, 1.0));
-    let top = LIFT_Y + nd_procgen::CONTAINER_H;
-    let bridge = t_prev + (t_box - t_prev) * seg(0.0, 0.2);
-    let (fx, fy) = from;
-    let (tx, ty) = to;
-    let pick_top = fy + nd_procgen::CONTAINER_H;
-    let drop_top = ty + nd_procgen::CONTAINER_H;
-    if q < 0.2 {
-        (fx, fy, bridge, fx, top + 0.6, false)
-    } else if q < 0.38 {
-        let k = seg(0.2, 0.38);
-        (fx, fy, t_box, fx, top + 0.6 + (pick_top - top - 0.6) * k, false)
-    } else if q < 0.52 {
-        let k = seg(0.38, 0.52);
-        let y = fy + (LIFT_Y - fy) * k;
-        (fx, y, t_box, fx, y + nd_procgen::CONTAINER_H, true)
-    } else if q < 0.74 {
-        let k = seg(0.52, 0.74);
-        let x = fx + (tx - fx) * k;
-        (x, LIFT_Y, t_box, x, top, true)
-    } else if q < 0.9 {
-        let k = seg(0.74, 0.9);
-        let y = LIFT_Y + (ty - LIFT_Y) * k;
-        (tx, y, t_box, tx, y + nd_procgen::CONTAINER_H, true)
+    let h = nd_procgen::CONTAINER_H;
+    let top = LIFT_Y + h;
+    let (ft, fx, fy, _) = from;
+    let (tt, tx, ty, _) = to;
+    let (pt, px, ..) = prev;
+    if q < 0.15 {
+        let k = seg(0.0, 0.15);
+        MovePose { box_t: ft, box_x: fx, box_y: fy, bridge_t: pt + (ft - pt) * k, trolley_x: px + (fx - px) * k, spreader_y: top + 0.6 }
+    } else if q < 0.3 {
+        let k = seg(0.15, 0.3);
+        MovePose { box_t: ft, box_x: fx, box_y: fy, bridge_t: ft, trolley_x: fx, spreader_y: top + 0.6 + (fy + h - top - 0.6) * k }
+    } else if q < 0.45 {
+        let y = fy + (LIFT_Y - fy) * seg(0.3, 0.45);
+        MovePose { box_t: ft, box_x: fx, box_y: y, bridge_t: ft, trolley_x: fx, spreader_y: y + h }
+    } else if q < 0.7 {
+        let k = seg(0.45, 0.7);
+        let (t, x) = (ft + (tt - ft) * k, fx + (tx - fx) * k);
+        MovePose { box_t: t, box_x: x, box_y: LIFT_Y, bridge_t: t, trolley_x: x, spreader_y: top }
+    } else if q < 0.88 {
+        let y = LIFT_Y + (ty - LIFT_Y) * seg(0.7, 0.88);
+        MovePose { box_t: tt, box_x: tx, box_y: y, bridge_t: tt, trolley_x: tx, spreader_y: y + h }
     } else {
-        let k = seg(0.9, 1.0);
-        (tx, ty, t_box, tx, drop_top + (top + 0.6 - drop_top) * k, false)
+        let k = seg(0.88, 1.0);
+        MovePose { box_t: tt, box_x: tx, box_y: ty, bridge_t: tt, trolley_x: tx, spreader_y: ty + h + (top + 0.6 - ty - h) * k }
     }
 }
 
@@ -182,6 +221,7 @@ pub(super) fn sync_freight(
     mut boxes_mesh: ResMut<ContainerMeshes>,
     mut real_mesh: ResMut<super::boxes::BoxMeshes>,
     mut state: ResMut<FreightRender>,
+    stacks: Res<super::boxes::DepotBoxRender>,
     mut q: Query<&mut Transform, Or<(With<FreightBoxTag>, With<YardCraneTag>)>>,
 ) {
     let _t = crate::frame_stats::span("sync_freight");
@@ -192,8 +232,8 @@ pub(super) fn sync_freight(
                 commands.entity(e).despawn();
             }
         }
-        for (_, ents) in state.cranes.drain() {
-            for e in ents {
+        for (_, cranes) in state.cranes.drain() {
+            for e in cranes.into_iter().flatten() {
                 commands.entity(e).despawn();
             }
         }
@@ -207,27 +247,38 @@ pub(super) fn sync_freight(
             commands.entity(e).despawn();
         }
     }
-    // The crane work under way at each yard: (train, progress).
+    // [r23-trains] The crane plan of each call under way, made once a call.
+    state.plans.retain(|id, (k, _)| w.rail.trains.get(*id).and_then(|t| t.dwelling_at().map(|at| (at, t.dwell_total.to_bits()))) == Some(*k));
+    for (tid, t) in w.rail.trains.iter().filter(|(_, t)| t.kind == nd_sim::TrainKind::Freight) {
+        if let Some(at) = t.dwelling_at() {
+            let cranes = yard_of(w, at).map_or(nd_sim::rail::YARD_CRANES, |y| nd_sim::rail::cranes_for(t.length(), y.length));
+            state.plans.entry(tid).or_insert_with(|| ((at, t.dwell_total.to_bits()), nd_sim::rail::yard_plan(&t.boxes, cranes)));
+        }
+    }
+    let plans = std::mem::take(&mut state.plans);
+    // The crane work under way at each yard: (train, traffic seconds since
+    // it drew up). [r23-trains] Each move has its crane and its time
+    // (`nd_sim::rail::yard_plan`), the same plan the stand was timed by.
     let mut working: HashMap<nd_sim::BuildingId, (nd_sim::TrainId, f32)> = HashMap::new();
     for (tid, t) in w.rail.trains.iter().filter(|(_, t)| t.kind == nd_sim::TrainKind::Freight) {
         if let Some(at) = t.dwelling_at().filter(|_| t.dwell_total > 0.0) {
             let left = (t.dwell - secs * f).max(0.0);
-            working.insert(at, (tid, (1.0 - left / t.dwell_total).clamp(0.0, 1.0)));
+            working.insert(at, (tid, (t.dwell_total - left).max(0.0)));
         }
     }
     // Cranes for every yard; the gone ones go.
     let yards: Vec<nd_sim::BuildingId> = w.buildings.iter().filter(|(_, b)| b.rail.as_ref().is_some_and(|l| l.kind == nd_sim::RailFacility::FreightYard)).map(|(id, _)| id).collect();
     let stale: Vec<nd_sim::BuildingId> = state.cranes.keys().copied().filter(|b| !yards.contains(b)).collect();
     for b in stale {
-        for e in state.cranes.remove(&b).unwrap() {
+        for e in state.cranes.remove(&b).unwrap().into_iter().flatten() {
             commands.entity(e).despawn();
         }
     }
     let cm = state.crane_meshes.get_or_insert_with(|| crane_meshes(&mut meshes)).clone();
     for &b in &yards {
         if !state.cranes.contains_key(&b) {
-            let ents = [0, 1, 2, 3].map(|k| commands.spawn((Mesh3d(cm[k].clone()), MeshMaterial3d(mats.surface(Surface::Metal)), Transform::IDENTITY, YardCraneTag, super::lift::Grounded)).id());
-            state.cranes.insert(b, ents);
+            let cranes = (0..nd_sim::rail::YARD_CRANES_MAX).map(|_| [0, 1, 2, 3].map(|k| commands.spawn((Mesh3d(cm[k].clone()), MeshMaterial3d(mats.surface(Surface::Metal)), Transform::IDENTITY, YardCraneTag, super::lift::Grounded)).id())).collect();
+            state.cranes.insert(b, cranes);
         }
     }
 
@@ -262,84 +313,110 @@ pub(super) fn sync_freight(
             }
         }
         let yard = t.dwelling_at().and_then(|at| yard_of(w, at).map(|y| (at, y)));
-        let moves = t.boxes.iter().filter(|b| b.lift != Lift::Aboard).count().max(1) as f32;
-        let progress = yard.as_ref().and_then(|(at, _)| working.get(at)).filter(|(id, _)| *id == tid).map_or(0.0, |x| x.1);
-        for b in &t.boxes {
+        let elapsed = yard.as_ref().and_then(|(at, _)| working.get(at)).filter(|(id, _)| *id == tid).map_or(0.0, |x| x.1);
+        let plan: &[nd_sim::rail::CraneMove] = if yard.is_some() { plans.get(&tid).map_or(&[], |p| &p.1) } else { &[] };
+        for (i, b) in t.boxes.iter().enumerate() {
             let Some(&e) = ents.get(&b.seed) else { continue };
             let Ok(mut tf) = q.get_mut(e) else { continue };
             let (wc, heading) = on_wagon(t, b, s);
-            let (pos, y, yaw) = match (b.lift, &yard) {
-                (Lift::Aboard, _) | (_, None) => (wc, DECK_Y, heading),
-                (Lift::Off(k) | Lift::On(k), Some((_, yd))) => {
+            let mv = plan.iter().find(|m| m.box_index == i);
+            let (pos, y, yaw) = match (b.lift, &yard, mv) {
+                (Lift::Off(_) | Lift::On(_), Some((at, yd)), Some(m)) => {
                     let export = matches!(b.lift, Lift::On(_));
-                    let t_box = yd.t_of(wc).clamp(0.0, yd.length);
-                    let wagon = (yd.lay.main, DECK_Y);
-                    let apron = yd.apron(export);
-                    let (from, to) = if export { (apron, wagon) } else { (wagon, apron) };
-                    let (a, z) = (0.05 + 0.9 * k as f32 / moves, 0.05 + 0.9 * (k as f32 + 1.0) / moves);
-                    let qq = ((progress - a) / (z - a)).clamp(0.0, 1.0);
-                    let (x, y, ..) = crane_move(qq, from, to, t_box, t_box);
-                    let yaw = yd.along.y.atan2(yd.along.x);
-                    (yd.at(t_box, x), y, yaw)
+                    let wagon = yd.wagon_end(wc, heading);
+                    let stack = yd.stack_end(&sim, w, *at, b, export, &stacks.seen);
+                    let (from, to) = if export { (stack, wagon) } else { (wagon, stack) };
+                    let qq = ((elapsed - m.start) / (m.end - m.start)).clamp(0.0, 1.0);
+                    let mvp = crane_move(qq, from, to, from);
+                    // Turned from the pick's heading to the set-down's as it travels.
+                    let k = ((qq - 0.45) / 0.25).clamp(0.0, 1.0);
+                    let yaw = from.3 + wrap_angle(to.3 - from.3) * k;
+                    (yd.at(mvp.box_t, mvp.box_x), mvp.box_y, yaw)
                 }
+                _ => (wc, DECK_Y, heading),
             };
             tf.translation = Vec3::new(pos.x, y, pos.y);
             tf.rotation = Quat::from_rotation_y(-yaw);
         }
     }
 
-    // The cranes: at work over the box being moved, else parked.
+    // The cranes: each at work over the box it is moving, else waiting
+    // over the last one it set down (or parked at its end of the runway).
     for &b in &yards {
         let Some(yd) = yard_of(w, b) else { continue };
-        let Some(ents) = state.cranes.get(&b).copied() else { continue };
+        let Some(cranes) = state.cranes.get(&b) else { continue };
         let top = LIFT_Y + nd_procgen::CONTAINER_H;
-        let mut pose = (yd.length.min(8.0), yd.lay.apron_in + 1.4, top + 0.6, None::<(f32, f32)>);
-        if let Some(&(tid, p)) = working.get(&b) {
-            if let Some(t) = w.rail.trains.get(tid) {
-                let s = t.s;
-                let moving: Vec<&BoxLoad> = t.boxes.iter().filter(|x| x.lift != Lift::Aboard).collect();
-                let n = moving.len().max(1) as f32;
-                let k = (((p - 0.05) / 0.9) * n).floor().clamp(0.0, n - 1.0) as usize;
-                if let Some(bx) = moving.iter().find(|x| matches!(x.lift, Lift::Off(j) | Lift::On(j) if j as usize == k)).or(moving.first()) {
+        let work = working.get(&b).and_then(|&(tid, el)| w.rail.trains.get(tid).map(|t| (t, el)));
+        let plan: &[nd_sim::rail::CraneMove] = working.get(&b).and_then(|(tid, _)| plans.get(tid)).map_or(&[], |p| &p.1);
+        for (c, ents) in cranes.iter().enumerate() {
+            // Parked: crane 0 at the far end, crane 1 at the near end, and
+            // [r23-trains] (third pass) the third, which works the back of
+            // a train longer than the runway, just past the near end.
+            let park_t = match c {
+                0 => (yd.length - 8.0).max(0.0),
+                1 => yd.length.min(8.0),
+                _ => -14.0,
+            };
+            let parked = (park_t, yd.lay.apron_in + 1.4, top + 0.6 - nd_procgen::CONTAINER_H, 0.0);
+            let mut pose = (park_t, yd.lay.apron_in + 1.4, top + 0.6);
+            if let Some((t, el)) = work {
+                let s_now = t.prev_s + (t.s - t.prev_s) * f;
+                let end_of = |m: &nd_sim::rail::CraneMove| {
+                    let bx = &t.boxes[m.box_index];
                     let export = matches!(bx.lift, Lift::On(_));
-                    let t_box = yd.t_of(on_wagon(t, bx, s).0).clamp(0.0, yd.length);
-                    // Where the bridge was for the move before.
-                    let t_prev = moving
-                        .iter()
-                        .find(|x| matches!(x.lift, Lift::Off(j) | Lift::On(j) if k > 0 && j as usize == k - 1))
-                        .map_or(yd.length.min(8.0), |x| yd.t_of(on_wagon(t, x, s).0).clamp(0.0, yd.length));
-                    let wagon = (yd.lay.main, DECK_Y);
-                    let apron = yd.apron(export);
-                    let (from, to) = if export { (apron, wagon) } else { (wagon, apron) };
-                    let (a, z) = (0.05 + 0.9 * k as f32 / n, 0.05 + 0.9 * (k as f32 + 1.0) / n);
-                    let qq = ((p - a) / (z - a)).clamp(0.0, 1.0);
-                    let (_, _, bridge, trolley, spreader, _) = crane_move(qq, from, to, t_box, t_prev);
-                    pose = (bridge, trolley, spreader, Some((bridge, trolley)));
+                    let (wc, h) = on_wagon(t, bx, s_now);
+                    let wagon = yd.wagon_end(wc, h);
+                    let stack = yd.stack_end(&sim, w, b, bx, export, &stacks.seen);
+                    if export { (stack, wagon) } else { (wagon, stack) }
+                };
+                let mine: Vec<&nd_sim::rail::CraneMove> = plan.iter().filter(|m| m.crane == c).collect();
+                // The move under way, else the last one done, else the first to come.
+                let cur = mine.iter().find(|m| el >= m.start && el < m.end).or_else(|| mine.iter().rev().find(|m| el >= m.end)).or(mine.first());
+                if let Some(m) = cur {
+                    let (from, to) = end_of(m);
+                    let prev = mine.iter().rev().find(|p| p.end <= m.start + 1e-3).map(|p| end_of(p).1).unwrap_or(parked);
+                    let qq = ((el - m.start) / (m.end - m.start)).clamp(0.0, 1.0);
+                    let mvp = crane_move(qq, from, to, prev);
+                    pose = (mvp.bridge_t, mvp.trolley_x, mvp.spreader_y);
                 }
             }
-        }
-        let (bt, tx, sy, _) = pose;
-        let yaw = yd.along.y.atan2(yd.along.x);
-        let rot = Quat::from_rotation_y(-yaw);
-        let ry = nd_procgen::YARD_RUNWAY_Y + 0.65;
-        let near = yd.at(bt, yd.lay.near_off);
-        let far = yd.at(bt, yd.lay.far_off);
-        let span = near.distance(far) + 1.0;
-        let mid = (near + far) * 0.5;
-        let across = Quat::from_rotation_y(-(yd.out.y.atan2(yd.out.x)));
-        if let Ok(mut tf) = q.get_mut(ents[0]) {
-            *tf = Transform::from_xyz(mid.x, ry, mid.y).with_rotation(across).with_scale(Vec3::new(span, 1.0, 1.0));
-        }
-        let tp = yd.at(bt, tx);
-        if let Ok(mut tf) = q.get_mut(ents[1]) {
-            *tf = Transform::from_xyz(tp.x, ry + 0.9, tp.y).with_rotation(rot);
-        }
-        if let Ok(mut tf) = q.get_mut(ents[2]) {
-            *tf = Transform::from_xyz(tp.x, sy + 0.16, tp.y).with_rotation(rot);
-        }
-        let drop = (ry + 0.4 - sy).max(0.1);
-        if let Ok(mut tf) = q.get_mut(ents[3]) {
-            *tf = Transform::from_xyz(tp.x, sy + drop * 0.5 + 0.3, tp.y).with_scale(Vec3::new(1.0, drop, 1.0));
+            let (bt, tx, sy) = pose;
+            place_crane(&yd, ents, bt.clamp(park_t.min(0.0), yd.length), tx, sy, &mut q);
         }
     }
+    state.plans = plans;
 }
+
+/// [r23-trains] Set one crane's bridge across the runways at `bt` along
+/// the yard, its trolley `tx` out from the track line, its spreader at `sy`.
+fn place_crane(yd: &Yard, ents: &[Entity; 4], bt: f32, tx: f32, sy: f32, q: &mut Query<&mut Transform, Or<(With<FreightBoxTag>, With<YardCraneTag>)>>) {
+    let yaw = yd.along.y.atan2(yd.along.x);
+    let rot = Quat::from_rotation_y(-yaw);
+    let ry = nd_procgen::YARD_RUNWAY_Y + 0.65;
+    let near = yd.at(bt, yd.lay.near_off);
+    let far = yd.at(bt, yd.lay.far_off);
+    let span = near.distance(far) + 1.0;
+    let mid = (near + far) * 0.5;
+    let across = Quat::from_rotation_y(-(yd.out.y.atan2(yd.out.x)));
+    if let Ok(mut tf) = q.get_mut(ents[0]) {
+        *tf = Transform::from_xyz(mid.x, ry, mid.y).with_rotation(across).with_scale(Vec3::new(span, 1.0, 1.0));
+    }
+    let tp = yd.at(bt, tx);
+    if let Ok(mut tf) = q.get_mut(ents[1]) {
+        *tf = Transform::from_xyz(tp.x, ry + 0.9, tp.y).with_rotation(rot);
+    }
+    if let Ok(mut tf) = q.get_mut(ents[2]) {
+        *tf = Transform::from_xyz(tp.x, sy + 0.16, tp.y).with_rotation(rot);
+    }
+    let drop = (ry + 0.4 - sy).max(0.1);
+    if let Ok(mut tf) = q.get_mut(ents[3]) {
+        *tf = Transform::from_xyz(tp.x, sy + drop * 0.5 + 0.3, tp.y).with_scale(Vec3::new(1.0, drop, 1.0));
+    }
+}
+
+fn wrap_angle(a: f32) -> f32 {
+    let tau = std::f32::consts::TAU;
+    let a = a.rem_euclid(tau);
+    if a > std::f32::consts::PI { a - tau } else { a }
+}
+
