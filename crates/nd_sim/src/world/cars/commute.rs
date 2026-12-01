@@ -6,6 +6,9 @@ use super::*;
 /// overhead (`CarStats::drive_overhead`): some 4,600 drives a day on
 /// Harvey's day-82 city, so about a day's worth sets it.
 const DRIVE_OVERHEAD_RATE: f32 = 0.002;
+/// [r25-commute] A trip that begins within this of the home's door set
+/// off from home (the door, the kerb, the car parked outside).
+const FROM_HOME_REACH: f32 = 80.0;
 
 impl World {
     /// The citizen's car, if it is parked within reach of `near`.
@@ -123,7 +126,10 @@ impl World {
         self.clear_stuck(id);
         let tick = self.clock.tick;
         // [r24-stress] Set off from home (for the trip-to-work minutes).
-        let from_home = self.journeys.left_from.get(&id).is_some_and(|b| self.citizens.get(id).is_some_and(|c| c.home == Some(*b)));
+        // [r25-commute] And still at its door: a trip begun out in the
+        // street later (the first way failed, a wait, an errand given up)
+        // had "left from home" too and was timed from wherever it began.
+        let from_home = self.journeys.left_from.get(&id).is_some_and(|b| self.citizens.get(id).is_some_and(|c| c.home == Some(*b) && self.building_entrance(*b).is_some_and(|e| e.distance(c.pos) <= FROM_HOME_REACH)));
         let c = &mut self.citizens[id];
         c.commute.from_home = from_home;
         c.commute.mode = Some(mode);

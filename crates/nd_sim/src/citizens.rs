@@ -377,6 +377,11 @@ pub struct Commute {
     /// from home count (not the walk back from lunch), smoothed over the
     /// last few.
     pub work_minutes: u32,
+    /// [r25-commute] The home and job (`World::wheels_key`) `work_minutes`
+    /// was measured between; 0: not known (a save from before). After a
+    /// move or a new job the old minutes are another trip's: not read
+    /// (`work_minutes_between`), and the next trip starts the measure again.
+    pub work_key: u64,
     /// [r24-stress] The trip under way set off from home.
     pub from_home: bool,
     /// [tolls] Tolls paid on the trip under way, and what a car trip has
@@ -418,6 +423,31 @@ impl Commute {
     /// one as it is, then a running average (a quarter the newest).
     pub fn note_work_trip(&mut self, minutes: u32) {
         self.work_minutes = if self.work_minutes == 0 { minutes } else { (self.work_minutes * 3 + minutes).div_ceil(4) };
+    }
+
+    /// [r25-commute] `note_work_trip` for a trip between the home and job
+    /// of `key`: a first trip from a new home or to a new job is taken as
+    /// it is, not averaged into the old trip's minutes (someone who moved
+    /// next door to work kept most of a "190-minute commute" for a week).
+    pub fn note_work_trip_between(&mut self, minutes: u32, key: u64) {
+        if self.work_key != 0 && key != 0 && self.work_key != key {
+            self.work_minutes = 0;
+        }
+        if key != 0 {
+            self.work_key = key;
+        }
+        self.note_work_trip(minutes);
+    }
+
+    /// [r25-commute] The measured minutes of the trip to work between the
+    /// home and job of `key`; 0 when not measured yet, or measured between
+    /// another home and job.
+    pub fn work_minutes_between(&self, key: u64) -> u32 {
+        if self.work_key != 0 && key != 0 && self.work_key != key {
+            0
+        } else {
+            self.work_minutes
+        }
     }
 
     /// Fold one trip's pain into the memory of its mode.

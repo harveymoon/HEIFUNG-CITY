@@ -2,7 +2,7 @@
 //! stress building and easing, a sick day spent at home, old saves.
 
 use super::*;
-use crate::citizens::{Citizen, Household, HouseholdId};
+use crate::citizens::{Citizen, Household, HouseholdId, TripMode};
 use crate::mind::{Decision, Intent};
 use crate::stress::Cause;
 use crate::world::test_util::{lot_near, square};
@@ -132,4 +132,58 @@ fn the_trip_to_work_counts_only_from_home() {
     assert_eq!(c.work_minutes, 30);
     c.work_minutes = 400;
     assert_eq!(c.shift_lead(), crate::citizens::SHIFT_LEAD_MAX);
+}
+
+/// [r25-commute] The minutes of the trip to work belong to one home and
+/// one job: a first trip after a move or a new job starts the measure
+/// again; a save from before (no key) keeps what it measured.
+#[test]
+fn trip_minutes_start_again_after_a_move_or_a_new_job() {
+    let mut c = crate::citizens::Commute::default();
+    c.note_work_trip_between(200, 11);
+    c.note_work_trip_between(100, 11);
+    assert_eq!(c.work_minutes, 175, "same home and job: a running average");
+    assert_eq!(c.work_minutes_between(11), 175);
+    assert_eq!(c.work_minutes_between(12), 0, "another home or job: not measured");
+    c.note_work_trip_between(20, 12);
+    assert_eq!((c.work_minutes, c.work_key), (20, 12), "the first trip from the new home, as it is");
+    // An old save: minutes without a key are kept and averaged on.
+    let mut old = crate::citizens::Commute { work_minutes: 80, ..Default::default() };
+    assert_eq!(old.work_minutes_between(12), 80);
+    old.note_work_trip_between(40, 12);
+    assert_eq!((old.work_minutes, old.work_key), (70, 12));
+    let text = ron::to_string(&crate::citizens::Commute { work_minutes: 80, ..Default::default() }).unwrap();
+    let text = text.replace("work_key:0,", "");
+    assert!(!text.contains("work_key"), "as an old save has it: {text}");
+    let back: crate::citizens::Commute = ron::from_str(&text).unwrap();
+    assert_eq!((back.work_minutes, back.work_key), (80, 0));
+}
+
+/// [r25-commute] Stress reads the trip between this home and this job
+/// only, and a trip begun out in the street is not "from home".
+#[test]
+fn a_trip_begun_away_from_the_door_is_not_from_home() {
+    let mut w = street();
+    let home = building(&mut w, Vec2::new(1000.0, 30.0), LandUse::Residential);
+    let job = building(&mut w, Vec2::new(0.0, 30.0), LandUse::Commercial);
+    let (id, _) = person(&mut w, home, 3);
+    w.citizens[id].work = Some(job);
+    let door = w.building_entrance(home).unwrap();
+    w.note_left(id, home);
+    w.citizens[id].pos = door;
+    w.begin_trip(id, TripMode::Walk, 1000.0);
+    assert!(w.citizens[id].commute.from_home, "at the door");
+    w.citizens[id].commute.mode = None;
+    // Half-way there the first way failed; the trip begun there was
+    // timed from there and counted as the whole commute.
+    w.citizens[id].pos = door + Vec2::new(-500.0, 0.0);
+    w.begin_trip(id, TripMode::Walk, 500.0);
+    assert!(!w.citizens[id].commute.from_home, "500 m down the street");
+    // The day's reading takes the minutes of this home and job only.
+    let key = w.wheels_key(id);
+    w.citizens[id].commute.note_work_trip_between(150, key);
+    let h = crate::stress::HomeExposure::default();
+    assert_eq!(w.stress_day(id, &w.citizens[id], &h, 1).commute_min, 150.0);
+    w.citizens[id].commute.work_key = key ^ 1;
+    assert_eq!(w.stress_day(id, &w.citizens[id], &h, 1).commute_min, 0.0, "measured for another home or job");
 }

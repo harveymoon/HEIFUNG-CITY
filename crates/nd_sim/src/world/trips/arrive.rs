@@ -211,6 +211,7 @@ impl World {
                 return;
             }
         }
+        let work_key = self.wheels_key(id);
         let c = &mut self.citizens[id];
         // [ledger] A venue's cover, paid once the citizen is let go of below.
         let mut covers: Vec<(BuildingId, f32)> = Vec::new();
@@ -270,9 +271,10 @@ impl World {
                 // [r19-shift] How long getting to work takes, for next time.
                 // [r24-stress] From home only: the walk back from lunch (or
                 // a stop on the way) is not the commute.
+                // [r25-commute] Between this home and this job.
                 if c.work == Some(b) && c.commute.from_home && c.commute.last_minutes > 0 {
                     let m = c.commute.last_minutes;
-                    c.commute.note_work_trip(m);
+                    c.commute.note_work_trip_between(m, work_key);
                 }
             }
             (Purpose::Visit(_), Some(b)) => {

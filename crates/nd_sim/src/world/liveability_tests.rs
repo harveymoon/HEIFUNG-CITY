@@ -212,3 +212,44 @@ fn mood_mends_toward_rest_and_settles_by_how_bad_home_is() {
     assert!(bad > 0.05 && bad < mild, "{bad}");
     assert!(home_mood_step(0.9, false) > 0.0 && home_mood_step(0.3, true) < 0.0);
 }
+
+/// [r25-commute] The commute part reads the measured minutes of the trip
+/// to work once one from this home to this job has been timed; until then
+/// (and after a move or a new job) the straight line, as before.
+#[test]
+fn the_commute_part_is_the_measured_trip_to_work() {
+    assert_eq!(commute_part_of(20.0), 1.0);
+    assert_eq!(commute_part_of(COMMUTE_FINE_MIN), 1.0);
+    assert!((commute_part_of((COMMUTE_FINE_MIN + COMMUTE_BAD_MIN) * 0.5) - 0.5).abs() < 1e-5);
+    assert_eq!(commute_part_of(COMMUTE_BAD_MIN), 0.0);
+    assert_eq!(commute_part_of(900.0), 0.0);
+    let mut w = street();
+    let home = building(&mut w, Vec2::new(1000.0, 30.0), LandUse::Residential);
+    let far = building(&mut w, Vec2::new(-1000.0, 30.0), LandUse::Residential);
+    let job = building(&mut w, Vec2::new(0.0, 30.0), LandUse::Commercial);
+    let hid = household(&mut w, home, 7, 0.6);
+    let id = w.households[hid].members[0];
+    w.citizens[id].work = Some(job);
+    let part = |w: &World| w.household_live_parts(hid, w.households[hid].home.unwrap())[LiveFactor::Commute.index()].unwrap();
+    // Not timed yet: a kilometre off as the crow flies is full marks.
+    assert!(part(&w) > 0.95, "by distance: {}", part(&w));
+    // Timed at two hours door to door: it counts.
+    let key = w.wheels_key(id);
+    w.citizens[id].commute.note_work_trip_between(120, key);
+    assert!((part(&w) - commute_part_of(120.0)).abs() < 1e-5, "by minutes: {}", part(&w));
+    assert!(part(&w) < 0.5);
+    // A save from before (no key): the minutes it holds are believed.
+    w.citizens[id].commute.work_key = 0;
+    assert!((part(&w) - commute_part_of(120.0)).abs() < 1e-5);
+    w.citizens[id].commute.work_key = key;
+    // Moved: those minutes were another trip's.
+    w.move_household(hid, far, "Moved to {}.");
+    assert_ne!(w.wheels_key(id), key);
+    assert_eq!(w.citizens[id].commute.work_minutes_between(w.wheels_key(id)), 0);
+    assert!(part(&w) > 0.95, "by distance again after the move: {}", part(&w));
+    // And the first trip from the new home is taken as it is.
+    let key = w.wheels_key(id);
+    w.citizens[id].commute.note_work_trip_between(30, key);
+    assert_eq!(w.citizens[id].commute.work_minutes, 30, "not averaged into the old home's 120");
+    assert_eq!(part(&w), 1.0);
+}

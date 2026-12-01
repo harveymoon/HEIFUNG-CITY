@@ -265,11 +265,12 @@ impl World {
     }
 
     /// A person's day for the stress reading.
-    fn stress_day(&self, id: CitizenId, c: &Citizen, home: &HomeExposure, today: u64) -> Day {
+    pub(super) fn stress_day(&self, id: CitizenId, c: &Citizen, home: &HomeExposure, today: u64) -> Day {
         let mut d = Day { home: *home, sensitivity: st::sensitivity(c.seed), ..Default::default() };
         if let Some(w) = c.work.and_then(|w| self.buildings.get(w)) {
             d.has_job = true;
-            d.commute_min = c.commute.work_minutes as f32;
+            // [r25-commute] Between this home and this job only.
+            d.commute_min = c.commute.work_minutes_between(self.wheels_key(id)) as f32;
             d.jam_pain = c.commute.pain_of(TripMode::Car);
             let sh = w.shift_of(c.seed, c.role);
             if !sh.always() {
@@ -330,10 +331,11 @@ impl World {
         let mut quitting: Vec<(CitizenId, Cause)> = Vec::new();
         let workers = self.citizens.values().filter(|c| c.work.is_some()).count();
         for (id, level, causes) in updates {
+            let key = self.wheels_key(id);
             let c = &mut self.citizens[id];
             c.stress.level = level;
             c.stress.causes = causes;
-            c.stress.commute_min = c.commute.work_minutes.min(u16::MAX as u32) as u16;
+            c.stress.commute_min = c.commute.work_minutes_between(key).min(u16::MAX as u32) as u16;
             c.mood = (c.mood - st::MOOD_COST * level).max(0.0);
             if c.work.is_none() {
                 continue;
