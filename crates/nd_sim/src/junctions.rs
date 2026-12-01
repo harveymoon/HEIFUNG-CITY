@@ -90,6 +90,53 @@ pub const GREEN_MAX: f32 = 90.0;
 pub const ARROW_MIN_SECONDS: f32 = 3.0;
 pub const ARROW_MAX_SECONDS: f32 = 30.0;
 
+/// [r23-roads] (GAP-6) Who goes first on one approach of a junction
+/// without signals, as the player set it in the Intersection editor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ApproachPriority {
+    /// As the roads decide: the bigger road through the junction has
+    /// priority, the smaller ones give way (equal roads: first come).
+    #[default]
+    Auto,
+    /// The main road: its drivers do not give way to the side roads.
+    Priority,
+    /// Give way to the main road (a give-way line and triangle).
+    GiveWay,
+    /// Stop at the line, then give way (a stop sign).
+    Stop,
+}
+
+impl ApproachPriority {
+    pub fn label(self) -> &'static str {
+        match self {
+            ApproachPriority::Auto => "auto",
+            ApproachPriority::Priority => "priority",
+            ApproachPriority::GiveWay => "give_way",
+            ApproachPriority::Stop => "stop",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().replace(['-', ' '], "_").as_str() {
+            "auto" | "default" => Some(ApproachPriority::Auto),
+            "priority" | "main" | "major" => Some(ApproachPriority::Priority),
+            "give_way" | "giveway" | "yield" => Some(ApproachPriority::GiveWay),
+            "stop" => Some(ApproachPriority::Stop),
+            _ => None,
+        }
+    }
+
+    /// The next setting, for the editor's button.
+    pub fn next(self) -> Self {
+        match self {
+            ApproachPriority::Auto => ApproachPriority::Priority,
+            ApproachPriority::Priority => ApproachPriority::GiveWay,
+            ApproachPriority::GiveWay => ApproachPriority::Stop,
+            ApproachPriority::Stop => ApproachPriority::Auto,
+        }
+    }
+}
+
 /// The player's settings for one junction.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct JunctionRule {
@@ -111,6 +158,15 @@ pub struct JunctionRule {
     /// from which no one may turn left.
     #[serde(default)]
     pub no_left: Vec<Vec2>,
+    /// [r23-roads] (GAP-6) Priority by approach (the direction its street
+    /// leaves the junction in), for a junction without signals; approaches
+    /// not listed are `Auto`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub priority: Vec<(Vec2, ApproachPriority)>,
+    /// [r23-roads] (GAP-6) An all-way stop: every approach stops, then the
+    /// first there goes first. Over `priority`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all_way_stop: bool,
 }
 
 impl JunctionRule {
@@ -120,7 +176,19 @@ impl JunctionRule {
 
     /// Nothing set: the junction as the game would make it.
     pub fn is_default(&self) -> bool {
-        self.signal == SignalMode::Auto && self.greens.is_empty() && self.left_arrow == LeftArrow::Auto && self.arrow_seconds <= 0.0 && self.no_left.is_empty()
+        self.signal == SignalMode::Auto && self.greens.is_empty() && self.left_arrow == LeftArrow::Auto && self.arrow_seconds <= 0.0 && self.no_left.is_empty() && self.priority.is_empty() && !self.all_way_stop
+    }
+
+    /// [r23-roads] The priority set for the approach leaving in `dir`.
+    pub fn priority_for(&self, dir: Vec2) -> ApproachPriority {
+        self.priority.iter().find(|(d, _)| d.dot(dir) > 0.98).map_or(ApproachPriority::Auto, |(_, p)| *p)
+    }
+
+    pub fn set_priority(&mut self, dir: Vec2, p: ApproachPriority) {
+        self.priority.retain(|(d, _)| d.dot(dir) <= 0.98);
+        if p != ApproachPriority::Auto {
+            self.priority.push((dir, p));
+        }
     }
 
     /// The green set for an approach leaving in `dir`, if any.

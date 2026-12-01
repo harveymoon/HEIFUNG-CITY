@@ -192,6 +192,16 @@ impl Traffic {
             let car = &mut self.cars[st.id];
             Self::ease_dodge(car, st.dodge, dt);
             car.wait = st.why;
+            // [r23-roads] (GAP-6) Standing at the end of a road lane: a
+            // stop line there has been stopped at.
+            if car.v < 0.3 {
+                if let Some(&l) = car.route.get(car.idx) {
+                    let lane = &self.net.lanes[l as usize];
+                    if !lane.is_connector() && lane.length - car.s < 4.0 {
+                        car.drive.stopped_at = Some(l);
+                    }
+                }
+            }
             car.blocked_by = st.by;
             car.drive.seen_lead_v = st.seen;
             if st.player {
