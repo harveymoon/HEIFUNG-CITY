@@ -4,6 +4,7 @@
 //! wi fetch   --lat 22.3 --lon 114.2 --size 10800 [--plan]     fetch into the cache
 //! wi convert --lat 22.3 --lon 114.2 --size 10800 -o x.hfsite  fetch (cached) + convert
 //! wi convert --synthetic --size 3600 -o test.hfsite           made-up site, no network
+//! wi convert --fixture --size 3600 -o f.hfsite --preview f.png  full conversion of fake fetched data
 //! wi info    x.hfsite [--full]                                 summary (+ verify)
 //! ```
 
@@ -76,12 +77,33 @@ enum Cmd {
         /// Write a made-up site instead (no network); place defaults to 22.3N 114.2E.
         #[arg(long)]
         synthetic: bool,
+        /// Run the full conversion on the built-in synthetic fixture (fake
+        /// fetched rasters with known faults, no network) at 22.3N 114.2E.
+        #[arg(long, conflicts_with = "synthetic")]
+        fixture: bool,
+        /// With --fixture: also deliver the DEM water body mask.
+        #[arg(long, requires = "fixture")]
+        wbm: bool,
         #[arg(short, long)]
         out: PathBuf,
         #[arg(long)]
         cache: Option<PathBuf>,
         #[arg(long, default_value_t = 1.0)]
         vertical_scale: f32,
+        /// 0..1: how much to smooth the ground for building.
+        #[arg(long, default_value_t = 0.5)]
+        smoothing: f32,
+        /// Seeded detail below 30 m (0 = none, 1 = default).
+        #[arg(long, default_value_t = 1.0)]
+        detail: f32,
+        /// Put the lowest lake or river at 0 m on inland maps (the phase 1
+        /// game keeps all water at 0 m).
+        #[arg(long)]
+        lowest_water_datum: bool,
+        /// Also write a PNG preview (map | relief); with --fixture also
+        /// <name>_raw.png of the uncleaned surface model.
+        #[arg(long)]
+        preview: Option<PathBuf>,
     },
     /// Show a site file's header and check it.
     Info {
@@ -110,20 +132,53 @@ fn main() -> Result<()> {
             }
             wi_fetch::fetch(&req, &cache(&c))?;
         }
-        Cmd::Convert { lat, lon, size, far, synthetic, out, cache: c, vertical_scale } => {
+        Cmd::Convert { lat, lon, size, far, synthetic, fixture, wbm, out, cache: c, vertical_scale, smoothing, detail, lowest_water_datum, preview } => {
+            let opts = wi_convert::ConvertOptions {
+                vertical_scale,
+                smoothing,
+                detail,
+                datum: if lowest_water_datum { wi_convert::Datum::LowestWater } else { wi_convert::Datum::SeaLevel },
+            };
+            let t0 = std::time::Instant::now();
             let site = if synthetic {
                 let place = Place { lat: lat.unwrap_or(22.3), lon: lon.unwrap_or(114.2), size, far };
                 wi_convert::synthetic(&place.area()?)
+            } else if fixture {
+                let f = wi_convert::fixture::build(size, wbm);
+                println!("fixture built in {:.2} s", t0.elapsed().as_secs_f64());
+                if let Some(p) = &preview {
+                    let raw = p.with_file_name(format!("{}_raw.png", p.file_stem().unwrap_or_default().to_string_lossy()));
+                    wi_convert::preview::write_png(&wi_convert::preview::raw_site(&f.area, &f.data)?, &raw)?;
+                    println!("wrote {}", raw.display());
+                }
+                let t1 = std::time::Instant::now();
+                let s = wi_convert::convert(&f.area, &f.data, &opts)?;
+                println!("converted in {:.2} s", t1.elapsed().as_secs_f64());
+                s
             } else {
-                let (Some(lat), Some(lon)) = (lat, lon) else { anyhow::bail!("--lat and --lon are needed (or --synthetic)") };
+                let (Some(lat), Some(lon)) = (lat, lon) else { anyhow::bail!("--lat and --lon are needed (or --synthetic / --fixture)") };
                 let place = Place { lat, lon, size, far };
                 let req = wi_fetch::FetchRequest::new(place.area()?);
                 let data = wi_fetch::fetch(&req, &cache(&c))?;
-                let opts = wi_convert::ConvertOptions { vertical_scale, ..Default::default() };
-                wi_convert::convert(&req.area, &data, &opts)?
+                println!("fetched in {:.2} s", t0.elapsed().as_secs_f64());
+                let t1 = std::time::Instant::now();
+                let s = wi_convert::convert(&req.area, &data, &opts)?;
+                println!("converted in {:.2} s", t1.elapsed().as_secs_f64());
+                s
             };
             site.write_file(&out)?;
             println!("wrote {} ({} bytes)", out.display(), std::fs::metadata(&out)?.len());
+            println!("datum offset {:+.2} m; {} lakes, {} river reaches", site.height_info.datum_offset_m, site.lakes.len(), site.rivers.len());
+            for c in &site.height_info.cleanup {
+                println!("  {c}");
+            }
+            for n in &site.notes {
+                println!("note: {n}");
+            }
+            if let Some(p) = &preview {
+                wi_convert::preview::write_png(&site, p)?;
+                println!("wrote {}", p.display());
+            }
         }
         Cmd::Info { file, full } => {
             let h = wi_site::read_header(&file)?;

@@ -37,6 +37,7 @@ wi fetch   --lat 22.3 --lon 114.2 --size 10800 --plan     # what would be downlo
 wi fetch   --lat 22.3 --lon 114.2 --size 10800            # download into the cache
 wi convert --lat 22.3 --lon 114.2 --size 10800 -o x.hfsite
 wi convert --synthetic --size 3600 -o test.hfsite         # made-up site, no network
+wi convert --fixture --size 10800 -o f.hfsite --preview f.png  # full conversion of fake fetched data (+ f_raw.png)
 wi info    x.hfsite --full                                # header, sizes, verify, checks
 wi_app                                                    # the picker / preview window
 ```

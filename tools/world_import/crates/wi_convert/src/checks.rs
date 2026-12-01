@@ -14,12 +14,37 @@ pub struct Report {
     pub dry_centre: bool,
     /// Highest lake or river surface, metres (phase 1 wants ~0).
     pub max_water_surface_m: f32,
+    /// Lakes and river reaches whose surface is above [`RAISED_WATER_M`]
+    /// (the phase 1 game would draw them at 0 m).
+    pub raised_lakes: usize,
+    pub raised_reaches: usize,
+    /// Their water area, m², and as a share of the map.
+    pub raised_water_m2: f64,
+    pub raised_water_share: f32,
     pub warnings: Vec<String>,
 }
+
+/// Water surfaces above this count as "not at 0 m", metres.
+pub const RAISED_WATER_M: f32 = 0.5;
 
 impl Report {
     pub fn playable(&self) -> bool {
         self.warnings.is_empty()
+    }
+
+    /// One-line facts for `Site::notes`.
+    pub fn notes(&self) -> Vec<String> {
+        let mut n = vec![format!("check: dry land {:.0}%, dry centre {}, highest water surface {:.1} m", self.dry_share * 100.0, self.dry_centre, self.max_water_surface_m)];
+        if self.raised_lakes + self.raised_reaches > 0 {
+            n.push(format!(
+                "check: water above {RAISED_WATER_M} m: {} lakes and {} river reaches, {:.2} km² ({:.2}% of the map); the phase 1 game puts all water at 0 m",
+                self.raised_lakes,
+                self.raised_reaches,
+                self.raised_water_m2 / 1e6,
+                self.raised_water_share * 100.0
+            ));
+        }
+        n
     }
 }
 
@@ -37,6 +62,28 @@ pub fn check(site: &Site) -> Report {
         }
     }
     let max_water_surface_m = site.lakes.iter().map(|l| l.level_m).chain(site.rivers.iter().flat_map(|r| r.points.iter().map(|p| p.surface_m))).fold(0.0f32, f32::max);
+    let mut raised_lakes = 0;
+    let mut raised_water_m2 = 0.0f64;
+    for l in &site.lakes {
+        if l.level_m > RAISED_WATER_M {
+            raised_lakes += 1;
+            raised_water_m2 += l.area_m2 as f64;
+        }
+    }
+    let mut raised_reaches = 0;
+    for r in &site.rivers {
+        let mut any = false;
+        for w in r.points.windows(2) {
+            if w[0].surface_m.max(w[1].surface_m) > RAISED_WATER_M {
+                any = true;
+                let len = ((w[1].x - w[0].x).powi(2) + (w[1].y - w[0].y).powi(2)).sqrt();
+                raised_water_m2 += (len * (w[0].width_m + w[1].width_m) / 2.0) as f64;
+            }
+        }
+        raised_reaches += any as usize;
+    }
+    let map_m2 = site.area.size_m * site.area.size_m;
+    let raised_water_share = (raised_water_m2 / map_m2) as f32;
     let mut warnings = Vec::new();
     if dry_share < MIN_DRY_SHARE {
         warnings.push(format!("only {:.0}% of the map is dry land (need {:.0}%)", dry_share * 100.0, MIN_DRY_SHARE * 100.0));
@@ -47,5 +94,5 @@ pub fn check(site: &Site) -> Report {
     if max_water_surface_m > 3.0 {
         warnings.push(format!("water up to {max_water_surface_m:.1} m above sea level: the game keeps all water at 0 m for now"));
     }
-    Report { dry_share, dry_centre, max_water_surface_m, warnings }
+    Report { dry_share, dry_centre, max_water_surface_m, raised_lakes, raised_reaches, raised_water_m2, raised_water_share, warnings }
 }

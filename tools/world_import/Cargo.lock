@@ -2515,6 +2515,7 @@ name = "wi_convert"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "flate2",
  "wi_fetch",
  "wi_site",
 ]
