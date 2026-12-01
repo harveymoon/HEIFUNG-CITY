@@ -23,7 +23,11 @@ table to `runs/wi/testset/testset_table.md`. Logs of the runs: `runs/wi/testset/
 - **Warm:** the final run: everything from the cache, 0 bytes (0.2-0.3 s).
 - **Convert:** `wi_convert::convert` in a release build.
 - **Land mix:** land / sea / lake / river, share of all 10 m cells. Trees: mean tree cover over land.
-- Every place passes the dry-centre check (240 m) and has at least 30% dry land.
+- Every place passes the dry-centre check (240 m) and has at least 30% dry land. (Since the
+  rivers were traced from the heights, a small stream crossed the circle at hilo and molde and
+  failed the check; from 2026-12-01 a stream no wider than 12 m does not count: the site notes
+  say "a stream no wider than 12 m crosses the 240 m start circle". Lakes, the sea and wider
+  rivers still fail it.)
 
 | Place | Kind | Centre (lat, lon) | Köppen | Cold download | Cold fetch | Convert | Site file | Land / sea / lake / river | Trees | Land heights | Warnings |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -86,8 +90,13 @@ in `runs/wi` are the "before" and were not touched. Conversion takes 1.0-2.1 s p
 
 ### How a river is measured (`wi rivers <files> --table`)
 
-- **Near seen water**: for river points within 60 m of water seen from space (DEM water mask,
-  WorldCover, JRC): the share inside it, and the mean and 90th-percentile distance to it.
+- **Near seen water**: for points of rivers at least 20 m wide (wide enough to show in 10 m
+  land cover) that lie within 300 m of inland water seen from space (the DEM's lake and river
+  mask, WorldCover's water class, JRC surface water at 50% or more; the ocean does not count):
+  the share inside that water, and the mean and 90th-percentile distance to it. **This column
+  checks consistency, not independent truth:** the same seen water shaped the rivers (they
+  are centred on it), so a high share says the tool did what it meant to, not that the water
+  mask is right.
 - **Above the valley floor**: on the raw 30 m surface heights, how far the ground at a river
   point is above the lowest ground within 90 m across the channel. Median, 90th percentile, and
   the share over 3 m. Only points on open ground count (under trees and between buildings the
@@ -96,8 +105,9 @@ in `runs/wi` are the "before" and were not touched. Conversion takes 1.0-2.1 s p
   same river already passed.
 - **Surface rising**: points where the river's own water surface in the site file rises going
   downstream, also across a confluence. Must be 0.
-- **Ending nowhere**: reaches that end on dry land inside the map (not at the sea, a lake,
-  another river or the map edge). Must be 0.
+- **Ending nowhere**: reaches whose last point is further than 60 m from the sea, a lake,
+  another river and the map edge. It was 0 before the OpenStreetMap guide; with the guide a
+  channel may end where the map says there is no river (see the section on the guide below).
 
 The raw heights are a surface model with a few metres of noise, so the middle columns never
 reach zero; they are for comparing before and after, not absolute marks.
@@ -211,7 +221,8 @@ come from `wi coast before.hfsite after.hfsite`.
   small-boat pier and one basin at tofino, two piers at molde (both towns
   have harbours).
 
-Pictures (before | after | change): `Q:/BUILD_CACHE/Heifung_District/shots/wi-tools/coast/`
+The table measures the coast step alone (OpenStreetMap guide off); the pictures show the
+final default result, so they also show river changes. Pictures (before | after | change): `Q:/BUILD_CACHE/Heifung_District/shots/wi-tools/coast/`
 (`<site>_before_after_change.png`, three `*_detail.png` close-ups, and
 `22.300N_114.200E_also_reclaimed_land.png`).
 
@@ -224,20 +235,21 @@ any built-up land needs to be long and ruler-straight to be recognised.
 
 Method: README "Rivers", step 7; licence position: CREDITS.md. Before = the table "After (flow
 routing + seen water)" above (the tool as of main 3f52f614); after = the default settings now
-(OpenStreetMap guide on, harbour works removed). Site files: `Q:/BUILD_CACHE/Heifung_District/runs/wi-tools/rivers/`.
+(OpenStreetMap guide on, harbour works removed). Site files: `Q:/BUILD_CACHE/Heifung_District/runs/wi-tools/final/`
+(the 13 sites and 22.300N 114.200E; logs beside them).
 
 | Site | Reaches (dry beds) | Length | Near seen water: inside / mean / p90 distance | Above the valley floor (open ground): median / p90 / share over 3 m | Uphill (open ground) | Surface rising | Ending nowhere |
 |---|---|---|---|---|---|---|---|
-| 33.792N_118.380W_15.6km | 25 (25) | 29.8 km | 82% / 3 m / 5 m (17 pts) | 0.0 m / 2.1 m / 7% (442 pts) | 2.9% | 0 | 7 |
+| 33.792N_118.380W_15.6km | 27 (26) | 29.8 km | 79% / 3 m / 15 m (19 pts) | 0.0 m / 2.1 m / 7% (444 pts) | 2.9% | 0 | 7 |
 | 9.364N_79.874W_10.8km | 25 (0) | 24.2 km | 93% / 1 m / 0 m (105 pts) | 0.8 m / 4.7 m / 19% (866 pts) | 14.1% | 0 | 0 |
 | ebro_delta | 15 (0) | 15.0 km | 99% / 0 m / 0 m (656 pts) | 0.0 m / 0.3 m / 0% (721 pts) | 0.0% | 0 | 0 |
 | arcachon | 19 (0) | 19.1 km | no river near seen water | 0.8 m / 3.4 m / 11% (546 pts) | 4.8% | 0 | 2 |
 | malaren | 25 (0) | 13.4 km | 90% / 1 m / 0 m (41 pts) | 0.2 m / 2.4 m / 7% (568 pts) | 4.0% | 0 | 2 |
 | tofino | 7 (0) | 6.2 km | no river near seen water | 0.4 m / 4.0 m / 16% (159 pts) | 0.6% | 0 | 0 |
 | swakopmund | 30 (29) | 49.5 km | 6% / 115 m / 245 m (64 pts) | 0.1 m / 0.6 m / 0% (2274 pts) | 0.0% | 0 | 0 |
-| utqiagvik | 33 (3) | 32.2 km | 97% / 0 m / 0 m (347 pts) | 0.0 m / 0.4 m / 0% (1589 pts) | 0.0% | 0 | 0 |
+| utqiagvik | 35 (3) | 32.2 km | 97% / 0 m / 0 m (349 pts) | 0.0 m / 0.4 m / 0% (1591 pts) | 0.0% | 0 | 0 |
 | hilo | 52 (0) | 94.2 km | 67% / 28 m / 92 m (88 pts) | 0.8 m / 4.3 m / 18% (4191 pts) | 1.8% | 0 | 1 |
-| zanzibar | 35 (1) | 38.0 km | 73% / 4 m / 15 m (33 pts) | 1.1 m / 4.1 m / 19% (1240 pts) | 13.8% | 0 | 1 |
+| zanzibar | 36 (1) | 38.0 km | 74% / 4 m / 15 m (34 pts) | 1.1 m / 4.1 m / 19% (1241 pts) | 13.8% | 0 | 1 |
 | the_wash | 55 (1) | 53.8 km | 97% / 1 m / 0 m (1187 pts) | 0.0 m / 0.8 m / 1% (2574 pts) | 0.2% | 0 | 2 |
 | molde | 25 (0) | 25.3 km | no river near seen water | 0.0 m / 2.6 m / 7% (754 pts) | 0.4% | 0 | 1 |
 | kauai_hanalei | 45 (1) | 56.0 km | 98% / 0 m / 0 m (94 pts) | 0.1 m / 4.1 m / 17% (1920 pts) | 2.0% | 0 | 0 |

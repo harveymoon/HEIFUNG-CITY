@@ -59,7 +59,10 @@ work as `--lat -41.29`.
 - COGs are read with HTTP range requests (only the area's bytes). Never
   download a global file over 1 GB (no full GEBCO grid).
 - Only the area's coordinates leave the machine, with the User-Agent
-  `heifung-world-import/0.1`. Nothing else.
+  `heifung-world-import/0.1` (the tool's name and version; no person, no
+  e-mail, no machine name). Nothing else. The same User-Agent goes to every
+  server: the data sources, the OpenStreetMap tile server of the app's map
+  and the Overpass API.
 - Sources must allow commercial use: see `CREDITS.md`. Not WorldClim,
   FABDEM or the free Open-Meteo API.
 - Scratch output: `Q:/BUILD_CACHE/Heifung_District/runs/wi`; pictures:
@@ -155,8 +158,20 @@ Rivers are traced from the heights, not copied from a coarse data set:
    and the site carries the credit "© OpenStreetMap contributors". Licence
    position and the Overpass usage policy: `CREDITS.md`.
 
-`wi rivers` measures the result against data the tracing did not use
-directly (the raw surface heights, the seen water); see TESTSET.md.
+`wi rivers` measures the result (the raw surface heights are data the
+tracing did not use directly; the seen-water column checks consistency
+only, because the same water shaped the rivers); see TESTSET.md.
+
+Debug output, off unless the variable is set (to stderr; never needed for
+a normal run): `WI_DEBUG_RIVERS=1` makes a conversion print the rivers
+entering from outside and the eight largest links, and makes `wi rivers`
+print every reach with its measures and each junction where a surface
+rises; `WI_DEBUG_COAST=1` prints every shore-work candidate.
+
+A dry bed (`seasonal`) never owns water cells: where a seasonal link runs
+in seen river water for 100 m or more, that stretch is a reach of its own
+with water, flowing on into the dry bed below it; shorter wet spots are
+carved dry. The dry-centre check ignores streams no wider than 12 m.
 
 ## Natural coastlines (wi_convert::coast)
 

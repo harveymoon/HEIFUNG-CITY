@@ -521,7 +521,10 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     // (now with its estuaries) or a lake begins.
     let mut reaches: Vec<Reach> = Vec::new();
     let mut snapped = (0usize, 0usize);
-    let mut next_id = links.len() as u64;
+    // Extra pieces (below a lake, a left-out stretch, where a dry bed meets
+    // water) get ids above every link id (link ids are not 1..=len: links
+    // of one cell are skipped).
+    let mut next_id = links.iter().map(|l| l.id).max().unwrap_or(0);
     let mut dry_reaches = 0usize;
     let mut unseen_narrowed = 0usize;
     let mut starts_late: Vec<u64> = Vec::new();
@@ -604,9 +607,36 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
                 }
             }
         }
-        // Cut into pieces of running river.
-        let mut pieces: Vec<(usize, usize, bool)> = Vec::new(); // [a, b), ended by the sea
+        // A dry bed does not hold water: where a seasonal link runs in seen
+        // river water for 100 m or more, that stretch is its own reach
+        // with water (shorter wet spots stay part of the dry bed and are
+        // carved dry).
+        let mut wet_run = vec![false; pts.len()];
+        if seasonal {
+            for (m, &(x, y)) in pts.iter().enumerate() {
+                wet_run[m] = cell_at(spec, x, y).is_some_and(|k| mask_river[k]);
+            }
+            let mut m = 0;
+            while m < wet_run.len() {
+                if !wet_run[m] {
+                    m += 1;
+                    continue;
+                }
+                let s = m;
+                while m < wet_run.len() && wet_run[m] {
+                    m += 1;
+                }
+                if ((m - s) as f64) * RIVER_STEP_M < MIN_REACH_M {
+                    wet_run[s..m].iter_mut().for_each(|b| *b = false);
+                }
+            }
+        }
+        let wet_depth = hydraulic_geometry(l.flow_m3s).1;
+        // Cut into pieces of running river: [a, b), ended by the sea, in
+        // water (of a seasonal link), flowing straight into the next piece.
+        let mut pieces: Vec<(usize, usize, bool, bool, bool)> = Vec::new();
         let mut a: Option<usize> = None;
+        let mut cur_wet = false;
         let mut ended_at_sea = false;
         for (m, &(x, y)) in pts.iter().enumerate() {
             let c = cell_at(spec, x, y);
@@ -614,7 +644,7 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
             let in_lk = c.is_some_and(|k| in_lake[k]) || gap[m];
             if in_sea {
                 if let Some(s0) = a.take() {
-                    pieces.push((s0, m + 1, true));
+                    pieces.push((s0, m + 1, true, cur_wet, false));
                 }
                 ended_at_sea = true;
                 break;
@@ -622,23 +652,40 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
             match (in_lk, a) {
                 (true, Some(s0)) => {
                     // One point into the lake, so the reach ends in it.
-                    pieces.push((s0, m + 1, false));
+                    pieces.push((s0, m + 1, false, cur_wet, false));
                     a = None;
                 }
-                (false, None) => a = Some(m.saturating_sub(1)),
+                (false, None) => {
+                    a = Some(m.saturating_sub(1));
+                    cur_wet = wet_run[m];
+                }
+                (false, Some(s0)) if wet_run[m] != cur_wet && m > s0 + 1 => {
+                    // Dry bed meets water (or leaves it): the piece ends
+                    // here and the next begins at the same point.
+                    pieces.push((s0, m + 1, false, cur_wet, true));
+                    a = Some(m);
+                    cur_wet = wet_run[m];
+                }
                 _ => {}
             }
         }
         // The link ends in a left-out stretch: what is above it ends there.
         let ends_in_gap = a.is_none() && !ended_at_sea && gap.last() == Some(&true);
         if let Some(s0) = a {
-            pieces.push((s0, pts.len(), false));
+            pieces.push((s0, pts.len(), false, cur_wet, false));
         }
         let count = pieces.len();
-        for (pi, (s0, s1, at_sea)) in pieces.into_iter().enumerate() {
-            if s1 - s0 < 3 {
+        // (piece, index of its reach, flows straight into the next piece)
+        let mut made: Vec<(usize, usize, bool)> = Vec::new();
+        for (pi, (s0, s1, at_sea, in_water, joins_next)) in pieces.into_iter().enumerate() {
+            if s1 - s0 < 3 && !joins_next && made.last().is_none_or(|p| !p.2) {
                 continue;
             }
+            if s1 - s0 < 2 {
+                continue;
+            }
+            let seasonal = seasonal && !in_water;
+            let depth = if in_water { wet_depth } else { depth };
             // What is left between or beside left-out stretches, under
             // 400 m: not a river on its own.
             if (gap[s0] || gap[s1 - 1]) && ((s1 - s0) as f64) * RIVER_STEP_M < 400.0 {
@@ -663,6 +710,7 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
                 starts_late.push(l.id);
             }
             dry_reaches += seasonal as usize;
+            made.push((pi, reaches.len(), joins_next));
             reaches.push(Reach {
                 id,
                 next_down: if last && !at_sea && !ended_at_sea && !ends_in_gap { l.next_down } else { 0 },
@@ -677,6 +725,12 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
                 width: widths[s0..s1].to_vec(),
                 pts: pts[s0..s1].to_vec(),
             });
+        }
+        // Pieces split where a dry bed meets water flow into each other.
+        for w in made.windows(2) {
+            if w[0].2 && w[1].0 == w[0].0 + 1 {
+                reaches[w[0].1].next_down = reaches[w[1].1].id;
+            }
         }
     }
     // A link below a dropped piece keeps a next_down nobody has: clear those.
@@ -767,7 +821,9 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
 
     // 7. River surfaces, largest first so a tributary meets a fitted river.
     let mut order: Vec<usize> = (0..reaches.len()).collect();
-    order.sort_by(|&a, &b| reaches[b].upland.total_cmp(&reaches[a].upland).then(reaches[a].id.cmp(&reaches[b].id)));
+    // (Pieces of one link have the same catchment: the later, downstream
+    // piece first.)
+    order.sort_by(|&a, &b| reaches[b].upland.total_cmp(&reaches[a].upland).then(b.cmp(&a)));
     let mut done = vec![false; reaches.len()];
     for &ri in &order {
         let r = &reaches[ri];
@@ -829,6 +885,7 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
 
     // 8. Carve.
     let mut river_cells = 0usize;
+    let mut dry_mask_cells = 0usize;
     for k in 0..n {
         let ri = fr[k];
         if ri == u32::MAX || sea[k] || in_lake[k] {
@@ -850,14 +907,17 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
         let half_w = (r.width[m] + (r.width[m1] - r.width[m]) * t) / 2.0;
         let d = fd[k];
         let h = &mut site.height.data[k];
-        if mask_river[k] {
+        if mask_river[k] && !r.seasonal {
             // Real river water: wet whatever the line's own width says.
             let u = (d / half_w).min(1.0);
             *h = h.min(if d <= half_w { bed + (s - 0.15 - bed) * u * u } else { s - 0.5 * r.depth });
             kind[k] = WaterKind::River as u8;
             river_cells += 1;
         } else if r.seasonal {
-            // A dry wash: a shallow flat-bottomed bed, no water.
+            // A dry wash: a shallow flat-bottomed bed, no water. (Water
+            // seen for under 100 m along a dry bed is carved dry with it:
+            // a seasonal reach never owns water cells.)
+            dry_mask_cells += mask_river[k] as usize;
             if d <= half_w {
                 let u = d / half_w;
                 *h = h.min(bed + r.depth * u * u * u * u).max(LAND_MIN_M);
@@ -905,7 +965,7 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
         .cleanup
         .push(format!("lakes: {} flattened to one level each ({ponds} ponds under 0.2 ha left as land); {joined_sea} cells of estuary water joined to the sea", site.lakes.len()));
     site.height_info.cleanup.push(format!(
-        "rivers: flow routing over {route_km2:.0} km² of land ({} rivers entering from outside via HydroRIVERS), runoff {runoff_mm:.0} mm/yr, aridity {aridity:.2}; {} reaches ({dry_reaches} dry beds, {unseen_narrowed} links not seen from space kept to {UNSEEN_MAX_WIDTH_M} m), beds falling downstream ({river_cells} river cells); {} of {} line points centred on the water mask's channel",
+        "rivers: flow routing over {route_km2:.0} km² of land ({} rivers entering from outside via HydroRIVERS), runoff {runoff_mm:.0} mm/yr, aridity {aridity:.2}; {} reaches ({dry_reaches} dry beds, {unseen_narrowed} links not seen from space kept to {UNSEEN_MAX_WIDTH_M} m), beds falling downstream ({river_cells} river cells; {dry_mask_cells} cells of water seen along dry beds for under 100 m left dry); {} of {} line points centred on the water mask's channel",
         inflow.len(),
         reaches.len(),
         snapped.0,
