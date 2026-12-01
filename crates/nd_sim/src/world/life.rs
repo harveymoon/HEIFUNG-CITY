@@ -304,7 +304,9 @@ impl World {
     /// A baby is born at home.
     pub(in crate::world) fn born(&mut self, hid: HouseholdId, home: BuildingId, parents: &[(CitizenId, u8)], today: u64) {
         let tick = self.clock.tick;
-        let seed = self.fresh_seed();
+        // A hash of the household and the day (one birth a day at most),
+        // not `fresh_seed`: births leave newcomers' seeds as they were.
+        let seed = mix(key64(hid) ^ BIRTH_SALT ^ self.config.seed, today ^ 0xB0_12);
         let p0 = &self.citizens[parents[0].0];
         let family = p0.name.split_whitespace().last().unwrap_or("Doe").to_string();
         let mut rng = crate::rng_for(seed ^ BIRTH_SALT, tick);
@@ -364,9 +366,14 @@ impl World {
         let day = today;
         for cid in movers.into_iter().take(MOVE_OUTS_PER_DAY) {
             let c = &self.citizens[cid];
-            let (income, work, old) = (c.income, c.work, c.household.expect("a mover has a household"));
+            let (income, work, old, seed) = (c.income, c.work, c.household.expect("a mover has a household"), c.seed);
             let near = work.and_then(|j| self.job_spot(j)).filter(|_| self.commute_counts());
-            let Some(home) = self.choose_home_near(income, None, false, near, &|_, _| true) else {
+            // The home search picks among equals with dice: the mover's
+            // own (a hash), so the world's random stream is left as it was.
+            let held = std::mem::replace(&mut self.rng, crate::rng_for(seed ^ MOVE_SALT, today));
+            let found = self.choose_home_near(income, None, false, near, &|_, _| true);
+            self.rng = held;
+            let Some(home) = found else {
                 self.society.life.today.no_home += 1;
                 continue;
             };

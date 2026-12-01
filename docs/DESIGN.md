@@ -756,10 +756,10 @@ Citizens are rendered from their simulated positions every frame.
   with no grown-up go to family out of town; a patient who dies on admission takes no bed and
   gets no bill. Owners, founders and billionaires (and their households) are exempt from old
   age and illness alike: succession of property is not modelled. The rolls are hashes of the
-  person or household and the day; two steps do touch the world's random stream: a move-out's
-  home search (`choose_home_near` picks among equals with the world RNG) and a newborn's seed
-  (`fresh_seed`), so turning life on shifts the stream after the first of those (still
-  deterministic). A birth emits `SimEvent::CitizenArrived` like a newcomer. Tallies in `Society::life`
+  person or household and the day, and life never draws the world's dice: a move-out's home
+  search runs on dice seeded from the mover and the day, a newborn's seed is a hash of the
+  household and the day (not `fresh_seed`). Life still changes who lives where, so a city's
+  later course differs with it on. A birth emits `SimEvent::CitizenArrived` like a newcomer. Tallies in `Society::life`
   (`status.life`), `World::age_pyramid`; probe `examples/life_probe.rs` (`ND_LIFE=0` for the
   before). `WorldConfig::life` off restores the old ageless city.
 - **Looks** (`nd_sim::looks`): each citizen has a saved `Appearance`: skin tone,
