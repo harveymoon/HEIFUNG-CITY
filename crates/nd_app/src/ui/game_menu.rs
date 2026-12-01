@@ -129,6 +129,11 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx) {
                 Info::Settings.set_open(ctx, true);
                 p.flags.esc_menu = false;
             }
+            // [r25-site] The data credits of a real-place city.
+            if ui.add(big("Credits…")).on_hover_text("The open data a real-place city is made from").clicked() {
+                super::credits::set_open(ctx, true);
+                p.flags.esc_menu = false;
+            }
             if ui.add(big("Quit")).clicked() {
                 request_quit(p.sim, p.flags);
             }

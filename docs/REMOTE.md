@@ -305,6 +305,41 @@ the environment variables `ND_SITE`, `ND_SITE_OFFSET` (`600,-1200`) and `ND_SITE
 screen is skipped. A file that cannot be used is logged and the game starts on a generated map.
 Headless: `cargo run --profile fast -p nd_sim --example real_site_probe -- <file> [days] [east,north] [scale] [out.ron]`.
 
+**Stage 2 [r25-site].** A site city also takes from the file:
+- its **cover**: forests grow where the tree cover says (60% and up a closed forest, 40% a grove,
+  25% scattered trees), held down by the land cover (fields, bare ground, snow and real built-up
+  land grow a few trees at most; real built-up land is empty ground); the ground's colour follows
+  the land cover (fields in a patchwork, bare earth, wetland, snow);
+- its **climate**: the yearly means of the monthly normals replace the game climate's weather
+  numbers (`weather` reply: `normals` true, `mean_temp_c`, `daily_swing_c`, `mean_cloud`,
+  `mean_wind_ms` at turbine height, `sun`); the Köppen class picks the look (tropical, desert,
+  temperate, arctic) and how often spells set in. The game has no seasons: nothing varies by month;
+- its **far land**: the silhouettes past the fog are the site's own ridges (none over its sea and
+  flats), and far towns stand only on real dry land where a way from the map leads;
+- its **size**: land can be bought out to the site's edge (`tiles.max_half_m`; `tiles.max_ring` is the cap, 6:
+  ring 4 on a 10.8 km site from its centre, ring 6 on a 15.6 km one; a generated map stays at ring 2).
+
+`landscape.site` also has `dropped` (after a new game: one line per lake, river reach and seasonal
+wash that was left dry), `max_ring`, `max_half_m` and `credits` (name, version, licence and `line`,
+the credit text to show as written).
+
+`site_info {site, offset?}` reads a site file without starting on it: what New Game, Real place
+shows. Reply: `label` (coordinates), `size_m`, `far_radius_m`, `fingerprint`, `koppen`,
+`koppen_name`, `game_climate`, `land_share`, `tree_cover`, `height_range`, `cover` (class, share of
+the dry land), `lakes_kept` / `lakes_dropped`, `rivers` / `seasonal_rivers`, `room_m` (how far the
+start square's centre may be from the site's), `rings`, `climate` (lines of text), `credits`,
+`notes`, `start` (the checks of the 3.6 km square at `offset`: `ok`, `fits`, `dry_share` (30%
+needed), `dry_centre`, `sides_by_land` (two needed for the highway and the railway), `sea`,
+`height_range`, `steep_share`, `problems`, `warnings`) and `best_start` (the nearest offset that
+passes, with two ways out by land if there is one; null when none does).
+
+`window {name: "new_game", land: "real", site: "sites/<file>.hfsite", offset: [east, north]}` opens
+New Game on Real place with that file and start square (`land: "made_up"` goes back to the
+generator); `step` works as before. `window {name: "credits"}` opens the Credits window (Esc menu,
+"Credits…"): the data credits of the real place the city stands on. The New Game screen lists site
+files from `sites/` in the game's home, from the import tool's output folder when it exists on the
+machine, and from the folders in `ND_SITES_DIRS` (separated by `;`).
+
 #### Buying land: `tiles`, `buy_tile`, `pick_tile` [r4-tiles]
 
 The world is the starting map plus a ring of tiles round it that the city can buy. Tiles are

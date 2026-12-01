@@ -322,6 +322,11 @@ pub(super) static COMMANDS: &[Cmd] = &[
     Cmd { name: "weather", aliases: &[], effect: Read, run: |_, ctx| Ok(land::weather_json(&ctx.sim.world)), help: &[
         ("returns", "label, cloud, wind (0..1), wind_ms, temp_c, spell (normal|heat wave|cold snap|storm), spell_hours_left, climate, turbine cut-in/rated/cut-out m/s, fog (the weather's: kind mist|fog, visibility_m, depth_m; null when clear)"),
     ] },
+    Cmd { name: "site_info", aliases: &[], effect: Read, run: |cmd, _| land::site_info(cmd), help: &[
+        ("site", "a site file in sites/ (.hfsite)"),
+        ("offset", "[east, north] of the 3.6 km start square's centre, metres from the site's centre (default [0, 0])"),
+        ("returns", "[r25-site] what New Game, Real place shows: label (coordinates), size_m, koppen, game_climate, land_share, tree_cover, cover, lakes and rivers kept and dropped, room_m, rings, climate lines, credits (line: shown verbatim), start {ok, dry_share, dry_centre, sides_by_land, sea, problems, warnings} and best_start (the nearest offset that passes)"),
+    ] },
     Cmd { name: "landscape", aliases: &[], effect: Read, run: |_, ctx| Ok(land::summary(&ctx.sim.world)), help: &[
         ("returns", "preset and levers, rivers (width, current, hydro_ok), lakes, sea, hot spots, highway ends and through cars, bridges, docks, ships"),
     ] },

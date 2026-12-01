@@ -1245,6 +1245,9 @@ impl Landscape {
                 let _ = s.field.set(Arc::new(derive(&site, s.offset, s.vertical_scale, false).field));
                 Ok(())
             }
+            // A field already made from unreadable bytes is the bare
+            // stand-in: say so.
+            Some(s) if s.field().n <= 2 => s.site().map(|_| ()),
             _ => Ok(()),
         }
     }

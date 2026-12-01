@@ -142,6 +142,8 @@ pub mod land_tiles;
 mod land_tiles_tests;
 #[cfg(test)]
 mod real_site_tests;
+#[cfg(test)]
+mod real_site_stage2_tests;
 mod ledger;
 // [r23-life] Ageing, births, deaths, new households.
 mod life;

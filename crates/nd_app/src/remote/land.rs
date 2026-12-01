@@ -54,6 +54,39 @@ pub fn site_start_from(cmd: &Value) -> Result<nd_sim::landscape::SiteStart, Stri
     Ok(start)
 }
 
+/// [r25-site] `site_info {site, offset?}`: what the New Game screen shows
+/// of a site file: its summary, climate and credits, and the checks of a
+/// start square (at `offset`, default the site's centre), plus the nearest
+/// start that passes them. Reads the file only; nothing changes.
+pub fn site_info(cmd: &Value) -> Result<Value, String> {
+    use nd_sim::landscape::{site_file, site_info as info};
+    let path = super::files::allowed_path(super::view::req_str(cmd, "site")?, "hfsite", false)?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let site = site_file::Site::from_bytes(&bytes).map_err(|e| format!("not a usable site file: {e:#}"))?;
+    let fp = site_file::parse_header(&bytes).map(|h| h.0.fingerprint).unwrap_or_default();
+    let s = info::summary(&site, &fp)?;
+    let offset = site_start_from(cmd)?.offset;
+    let c = info::start_checks(&site, offset);
+    let best = info::best_start(&site, offset);
+    Ok(json!({
+        "label": s.label, "size_m": s.size_m, "far_radius_m": s.far_radius_m, "generator": s.generator, "fingerprint": s.fingerprint, "file_bytes": bytes.len(),
+        "koppen": s.koppen, "koppen_name": s.koppen_name, "game_climate": s.game_climate.label(),
+        "land_share": round(s.land_share), "tree_cover": round(s.tree_cover), "height_range": [s.height_range.0, s.height_range.1],
+        "cover": s.cover.iter().map(|(c, share)| json!({ "class": c.label(), "share": round(*share) })).collect::<Vec<_>>(),
+        "lakes_kept": s.lakes.0, "lakes_dropped": s.lakes.1, "rivers": s.rivers.0, "seasonal_rivers": s.rivers.1,
+        "room_m": s.room_m, "rings": s.rings,
+        "climate": s.climate_lines,
+        "credits": s.credits.iter().map(|c| json!({ "name": c.name, "version": c.version, "licence": c.licence, "line": c.line, "url": c.url })).collect::<Vec<_>>(),
+        "notes": s.notes,
+        "start": {
+            "offset": [c.offset[0], c.offset[1]], "ok": c.ok(), "fits": c.fits, "dry_share": round(c.dry_share), "dry_centre": c.dry_centre,
+            "sides_by_land": c.sides_by_land, "sea": c.sea, "height_range": [c.height_range.0, c.height_range.1], "steep_share": round(c.steep_share),
+            "problems": c.problems, "warnings": c.warnings,
+        },
+        "best_start": best.map(|o| json!([o[0], o[1]])),
+    }))
+}
+
 /// [r25-site] The real site a city stands on, for `landscape` and `new_game`.
 pub fn site_json(w: &World) -> Value {
     match w.landscape.site_ground() {
@@ -168,6 +201,8 @@ pub fn weather_json(w: &World) -> Value {
     json!({
         "label": x.label(), "cloud": round(x.cloud), "wind": round(x.wind), "wind_ms": round(x.wind_ms()), "temp_c": round(x.temp_c),
         "spell": x.spell.label(), "spell_hours_left": x.spell_hours, "climate": x.climate.label(),
+        // [r25-site] What the weather is pulled toward: a real place's own normals (`normals` true) or the game climate's row.
+        "normals": x.normals.is_some(), "mean_temp_c": round(x.profile().mean_temp_c), "daily_swing_c": round(x.profile().daily_swing_c), "mean_cloud": round(x.profile().cloud), "mean_wind_ms": round(x.profile().mean_wind_ms), "sun": round(x.profile().sun),
         "turbine": { "cut_in_ms": nd_sim::weather::CUT_IN_MS, "rated_ms": nd_sim::weather::RATED_MS, "cut_out_ms": nd_sim::weather::CUT_OUT_MS },
         // [r22-sky] The fog or mist the weather lays now (drawn as a low fog layer).
         "fog": x.fog(w.clock.tick, w.landscape.params.seed).map(|f| json!({ "kind": if f.fog_day { "fog" } else { "mist" }, "visibility_m": f.visibility_m.round(), "depth_m": round(f.depth_m) })),

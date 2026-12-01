@@ -176,6 +176,11 @@ pub(crate) struct GroundSpot {
 #[derive(Clone, Copy)]
 pub(crate) struct SpotCover {
     pub(crate) class: nd_sim::landscape::LandClass,
+    /// The next most common cover round the vertex and its share, 0..0.5:
+    /// the colours blend across a boundary (the data's 10 m cells would
+    /// show as steps).
+    pub(crate) other: nd_sim::landscape::LandClass,
+    pub(crate) other_share: f32,
     /// Tree cover, 0..1.
     pub(crate) tree: f32,
     /// Which field of a patchwork this is, 0..1 (cropland).
@@ -190,10 +195,19 @@ impl SpotCover {
     /// The cover at `p` on `land`, if it is a real site with data there.
     pub(crate) fn at(land: &nd_sim::Landscape, p: Vec2, canopy: f32) -> Option<SpotCover> {
         let c = land.site_cover(p)?;
+        // The cover at the vertex and at four points round it.
+        let mut seen = [c.class; 5];
+        for (k, o) in [Vec2::new(7.0, 3.0), Vec2::new(-3.0, 7.0), Vec2::new(-7.0, -3.0), Vec2::new(3.0, -7.0)].into_iter().enumerate() {
+            seen[k + 1] = land.site_cover(p + o).map_or(c.class, |s| s.class);
+        }
+        let count = |x: nd_sim::landscape::LandClass| seen.iter().filter(|s| **s == x).count();
+        let class = *seen.iter().max_by_key(|s| (count(**s), (**s == c.class) as u8)).unwrap_or(&c.class);
+        let other = seen.iter().copied().filter(|s| *s != class).max_by_key(|s| count(*s)).unwrap_or(class);
+        let other_share = if other == class { 0.0 } else { count(other) as f32 / 5.0 };
         // Fields about 90 m across, each one crop.
         let (i, j) = ((p.x / 90.0).floor() as i32, (p.y / 90.0).floor() as i32);
         let field = (crate::hash::hash2_salted(((i as u32 as u64) << 32) | j as u32 as u64, 0xF1E1D, 0x51_7E) >> 40) as f32 / (1u64 << 24) as f32;
-        Some(SpotCover { class: c.class, tree: c.tree, field, canopy })
+        Some(SpotCover { class, other, other_share, tree: c.tree, field, canopy })
     }
 }
 
@@ -315,7 +329,9 @@ impl LandColours {
         let lum = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
         let l = lum(flat).max(0.004);
         let straw = [l * 2.3, l * 1.9, l * 0.75];
-        let rgb = match c.class {
+        // Dry earth: the climate's bare earth, a little of its sand in it.
+        let earth = mix(self.dirt, self.sand, 0.18 + 0.12 * v);
+        let of = |class: L| match class {
             L::Grass | L::Unknown => flat,
             L::Trees => mul(flat, 0.86),
             L::Shrub => mix(flat, mix(straw, self.dirt, 0.5), 0.45),
@@ -328,15 +344,17 @@ impl LandColours {
                     mix(flat, self.dirt, 0.75)
                 }
             }
-            L::BuiltUp => mix(flat, self.dirt, 0.4),
-            L::Bare => mix(mix(self.dirt, self.sand, 0.45 + 0.3 * v), flat, 0.15),
+            // A real town's ground: empty, a little worn.
+            L::BuiltUp => mix(flat, earth, 0.3),
+            L::Bare => mix(earth, flat, 0.2),
             L::Snow => crate::climate::SNOW,
             L::Wetland => mix(mul(flat, 0.8), self.mud, 0.45),
             L::Mangrove => mix(mul(flat, 0.6), self.mud, 0.3),
             L::Moss => mix(flat, [l * 1.1, l * 1.25, l * 0.6], 0.5),
-            // The dry bed of water the game does not keep.
-            L::Water => mix(flat, self.sand, 0.5),
+            // The dry bed of water the game does not keep: damp earth.
+            L::Water => mix(mix(flat, self.mud, 0.5), earth, 0.3),
         };
+        let rgb = mix(of(c.class), of(c.other), c.other_share);
         // Under trees the floor is darker; from afar the canopy shows.
         let shade = mul(rgb, 1.0 - 0.22 * c.tree);
         mix(shade, mul(self.leaf, 0.55 + 0.25 * v), (c.canopy * c.tree * 0.9).clamp(0.0, 1.0))

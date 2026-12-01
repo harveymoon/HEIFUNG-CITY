@@ -476,6 +476,16 @@ pub fn forest_spots(field: &ForestField, seed: u64, inp: &ForestInput) -> Vec<Tr
             if roll >= max_chance {
                 continue;
             }
+            // [r25-site] Bare ground, snow and dry beds with no tree cover in
+            // the data grow nothing: not even the open land's lone trees.
+            if !pre {
+                if let Some(c) = field.cover.as_ref().and_then(|f| f(p)) {
+                    use nd_sim::landscape::LandClass as L;
+                    if c.tree < 0.01 && matches!(c.class, L::Bare | L::Snow | L::Water) {
+                        continue;
+                    }
+                }
+            }
             if !pre && d > 0.1 && (inp.near_city)(p) {
                 d *= 0.5;
             }
@@ -685,6 +695,55 @@ mod tests {
         let field = ForestField::new(seed, flora);
         let inp = ForestInput { half: 900.0, ground: &flat_ground, draw_y: &|_| 0.0, clear, near_city: &|_| false };
         forest_spots(&field, seed, &inp)
+    }
+
+    /// [r25-site] On a real site the forest stands where the data's tree
+    /// cover says, held down by the land cover; without cover data the
+    /// generated forest is as it was.
+    #[test]
+    fn a_sites_forest_follows_its_tree_cover() {
+        use nd_sim::landscape::{LandClass, SiteCover};
+        // West: closed forest. Middle: fields the data calls half treed.
+        // East: bare ground. Far east: no data (off the site).
+        let cover: CoverFn = std::sync::Arc::new(|p: Vec2| {
+            if p.x > 700.0 {
+                None
+            } else if p.x < -300.0 {
+                Some(SiteCover { class: LandClass::Trees, tree: 0.9 })
+            } else if p.x < 300.0 {
+                Some(SiteCover { class: LandClass::Crops, tree: 0.5 })
+            } else {
+                Some(SiteCover { class: LandClass::Bare, tree: 0.0 })
+            }
+        });
+        let field = ForestField::new(5, Flora::Leafy).with_cover(Some(cover), site_tree_cap(900.0));
+        let site = Site { height: 0.0, water: 1e4, slope: 0.0, relief: 0.0 };
+        for k in 0..40 {
+            let y = k as f32 * 40.0 - 800.0;
+            assert!(field.density(Vec2::new(-600.0, y), &site) > 0.85, "closed forest");
+            assert!(field.density(Vec2::new(0.0, y), &site) <= LandClass::Crops.tree_cap(), "fields stay fields");
+            assert_eq!(field.density(Vec2::new(500.0, y), &site), 0.0, "bare ground");
+        }
+        let inp = ForestInput { half: 900.0, ground: &flat_ground, draw_y: &|_| 0.0, clear: &|_| true, near_city: &|_| false };
+        let spots = forest_spots(&field, 5, &inp);
+        let count = |lo: f32, hi: f32| spots.iter().filter(|s| s.p.x >= lo && s.p.x < hi && s.species != Species::Bush).count();
+        let (forest, fields, bare) = (count(-900.0, -300.0), count(-300.0, 300.0), count(300.0, 700.0));
+        assert!(forest > 2000, "a closed forest on the west third: {forest}");
+        assert!(fields * 8 < forest, "few trees in the fields: {fields} against {forest}");
+        assert_eq!(bare, 0, "none on bare ground");
+        assert_eq!(spots, forest_spots(&field, 5, &inp), "the same forest every time");
+        // The cap grows with the land but stays bounded.
+        assert_eq!(site_tree_cap(600.0), MAX_TREES);
+        assert!(site_tree_cap(7800.0) > MAX_TREES && site_tree_cap(7800.0) <= MAX_SITE_TREES);
+        assert!(site_tree_cap(1e6) <= MAX_SITE_TREES);
+        // No cover data: the field is the generated one, unchanged.
+        let plain = ForestField::new(5, Flora::Leafy);
+        let none = ForestField::new(5, Flora::Leafy).with_cover(None, MAX_TREES);
+        for k in 0..60 {
+            let p = Vec2::new((k * 37 % 1700) as f32 - 850.0, (k * 91 % 1700) as f32 - 850.0);
+            assert_eq!(plain.density(p, &site), none.density(p, &site));
+        }
+        assert_eq!(plain.max_trees(), MAX_TREES);
     }
 
     #[test]

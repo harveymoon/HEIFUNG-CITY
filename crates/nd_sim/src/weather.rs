@@ -114,8 +114,9 @@ pub fn site_profile(c: &wi_site::Climate, base: Climate, above_sample_m: f32) ->
     let wet = smoothstep(150.0, 1600.0, rain_mm);
     let cloud = ((0.92 - sunny) * (0.65 + 0.55 * wet) - d.afternoon_cloud * 0.35).clamp(0.06, 0.78);
     // The normals' wind is at 10 m; a turbine's hub is at about 80 m
-    // (the 1/7 power law: (80 / 10)^0.143 = 1.35).
-    let mean_wind_ms = (mean(&c.wind_ms) * 1.35).clamp(2.0, 12.0);
+    // over rough ground (the power law with exponent 0.2 to 100 m: 1.6; the
+    // gridded normals also read low against a mast).
+    let mean_wind_ms = (mean(&c.wind_ms) * 1.6).clamp(2.5, 12.0);
     // The sun on a clear day: the all-sky radiation with the cloud taken
     // back out (Angstrom: all-sky = clear x (0.33 + 0.67 x sunshine share)),
     // against a desert's clear sky (about 300 W/m² over the year).

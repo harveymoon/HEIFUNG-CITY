@@ -325,3 +325,62 @@ fn an_arctic_river_runs_open_past_the_map() {
     let past_ice = fine.positions.iter().zip(&fine.colors).filter(|(p, c)| outside(p) && ice(c)).count() + rings.iter().map(|m| m.colors.iter().filter(|c| ice(c)).count()).sum::<usize>();
     assert!(inside_ice > 100 && past_ice > 100, "sea ice on the map {inside_ice} and past it {past_ice}");
 }
+
+/// [r25-site] On a real site the far land is the site's own: silhouettes
+/// only where its real ground stands over the low ground (none over its
+/// sea), far towns only on dry land the site has data for and only where
+/// a way leads, and the far ground coloured by its cover.
+#[test]
+fn a_sites_horizon_is_its_own_far_land() {
+    use nd_sim::landscape::{site_file, Landscape, SiteStart};
+    let mut site = site_file::example_site(10_800.0);
+    // A real range in the far north of the fine grid, 400 m high.
+    let spec = site.height.spec;
+    for j in 0..spec.ny {
+        for i in 0..spec.nx {
+            let (_, y) = spec.pos(i, j);
+            if y > 3800.0 {
+                site.height.set(i, j, site.height.get(i, j) + ((y - 3800.0) as f32 * 0.5).min(400.0));
+            }
+        }
+    }
+    let land = Landscape::from_site(&site.to_bytes().unwrap(), &SiteStart::default()).unwrap();
+    let w = World::new_on_site(WorldConfig::default(), land);
+    let pal = Palette::default();
+    let far = FarLand::new(&w.landscape);
+    let from = 4000.0;
+    let r = ridges(&far, from);
+    let mut north = 0;
+    let mut sea = 0;
+    for m in &r {
+        for (p, c) in m.positions.iter().zip(&m.colors) {
+            if c[3] <= 0.05 {
+                continue;
+            }
+            let q = Vec2::new(p[0], p[2]);
+            assert!(!far.is_water(q), "a silhouette over water at {q}");
+            assert!(w.landscape.site_data_edge(q) > 0.0, "a silhouette past the site's data at {q}");
+            // North is -y.
+            if q.y < -3800.0 {
+                north += 1;
+            }
+            if q.y > 3000.0 {
+                sea += 1;
+            }
+        }
+    }
+    assert!(north > 20, "the real range to the north stands on the horizon: {north}");
+    assert_eq!(sea, 0, "nothing over the sea to the south");
+    // Towns: only where ways lead, on dry land with data.
+    let exits: Vec<Vec2> = way_ends(&w).iter().map(|e| e.dir).collect();
+    let towns = place(&far, &exits, &|p| far.natural(p));
+    assert!(towns.len() <= exits.len().max(1), "no towns made up from the seed: {} for {} ways", towns.len(), exits.len());
+    for t in &towns {
+        assert!(t.on_way && !far.is_water(t.pos) && w.landscape.site_data_edge(t.pos) > 600.0, "{t:?}");
+    }
+    assert!(place(&far, &[], &|p| far.natural(p)).is_empty(), "no way out, no far town");
+    // The same site, the same horizon.
+    assert_eq!(hash(&r), hash(&ridges(&far, from)));
+    let g = build(&w, &pal);
+    assert_eq!(hash(&g.ground), hash(&build(&w, &pal).ground));
+}

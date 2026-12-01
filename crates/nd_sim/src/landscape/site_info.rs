@@ -418,6 +418,37 @@ pub fn start_checks(site: &wi_site::Site, offset: [f32; 2]) -> StartChecks {
     c
 }
 
+/// The start nearest `from` that passes the checks, with the most ways out
+/// by land (searched on a 300 m grid of offsets); `None` when no square of
+/// the site does.
+pub fn best_start(site: &wi_site::Site, from: [f32; 2]) -> Option<[f32; 2]> {
+    let here = start_checks(site, snap_offset(site, from));
+    if here.ok() && here.sides_by_land >= 2 {
+        return Some(here.offset);
+    }
+    let room = snap_offset(site, [f32::MAX, f32::MAX])[0];
+    let steps = (room / 300.0).floor() as i32;
+    let mut best: Option<(f32, [f32; 2])> = here.ok().then_some((1e9 - here.sides_by_land as f32 * 1e8, here.offset));
+    for j in -steps..=steps {
+        for i in -steps..=steps {
+            let o = [i as f32 * 300.0, j as f32 * 300.0];
+            let d = ((o[0] - from[0]).powi(2) + (o[1] - from[1]).powi(2)).sqrt();
+            // Two ways out beats one beats none; then the nearest.
+            if best.is_some_and(|b| b.0 <= d) {
+                continue;
+            }
+            let c = start_checks(site, o);
+            if c.ok() {
+                let score = d + (2 - c.sides_by_land.min(2)) as f32 * 1e8;
+                if best.is_none_or(|b| score < b.0) {
+                    best = Some((score, c.offset));
+                }
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
 /// A picture of the site for the New Game screen: `px` by `px` pixels of
 /// sRGB RGBA, north up and east right: the relief shaded from the
 /// north-west, land coloured by its cover and darkened by its trees, the
