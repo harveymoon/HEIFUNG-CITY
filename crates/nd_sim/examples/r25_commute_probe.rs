@@ -82,6 +82,7 @@ fn main() {
     // by a bike ahead, nothing recorded], and how long each wait at a
     // crossing has lasted so far (buckets of 5 minutes, 60+ last).
     let mut why_bike = [0u32; 6];
+    let mut away = [[0u32; 2]; 4];
     let mut wait_age = [0u32; 13];
     let mut cross_wait: HashMap<u32, u32> = HashMap::new();
     let mut m = RuleBasedMind::default();
@@ -123,6 +124,16 @@ fn main() {
                 if let Some(t) = tracks.remove(&id) {
                     if t.work_bound && t.from_home {
                         cut_work += 1;
+                    }
+                }
+                // Left from home but the trip began away from its door:
+                // how far (under 80 m, 80-150, 150-400, 400+), and to work or not.
+                if !c.commute.from_home && w.journeys.left_from.get(&id).is_some_and(|b| c.home == Some(*b)) {
+                    if let Some(e) = c.home.and_then(|h| w.building_entrance(h)) {
+                        let d = e.distance(c.prev_pos);
+                        let k = if d < 80.0 { 0 } else if d < 150.0 { 1 } else if d < 400.0 { 2 } else { 3 };
+                        let to_work = matches!(&c.activity, Activity::Traveling { purpose: Purpose::Work, .. } | Activity::Driving { purpose: Purpose::Work, .. });
+                        away[k][to_work as usize] += 1;
                     }
                 }
                 let net = if c.commute.from_home && tick >= first {
@@ -292,6 +303,7 @@ fn main() {
         let top: Vec<String> = v.iter().take(8).map(|((x, y), n)| format!("({},{}) {}", x * 60 + 30, y * 60 + 30, n)).collect();
         println!("where {what} (minutes in 60 m squares, total {total} in {} squares): {}", v.len(), top.join(", "));
     }
+    println!("trips begun away from the home's door by people who last left home (other, to work): under 80 m {:?}, 80-150 m {:?}, 150-400 m {:?}, 400 m+ {:?}", away[0], away[1], away[2], away[3]);
     println!("why cyclists stand (minutes): at a signal {}, at a zebra or unlit junction crossing {}, at another crossing {}, queued behind one waiting {}, held by a bike ahead {}, no reason recorded {}", why_bike[0], why_bike[1], why_bike[2], why_bike[3], why_bike[4], why_bike[5]);
     println!("minutes stood at a crossing by how long the wait had lasted (0-5, 5-10, ... 60+): {wait_age:?}");
     let mut cw: Vec<(u32, u32)> = cross_wait.into_iter().collect();
