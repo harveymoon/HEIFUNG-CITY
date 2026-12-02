@@ -717,7 +717,18 @@ fn tower_crane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], bui
     if height < MOBILE_CRANE_BELOW && (best.is_none() || far < 14.0) {
         return false;
     }
-    let jib_len = crane_jib(far, height);
+    // A crane drawn standing still (`Ctx::animated_cranes` off: previews
+    // and the lot tests, never the game) keeps inside its fence, as all
+    // did before; the game's slewing cranes are whole.
+    let reach = |d: Vec2, want: f32, least: f32| {
+        let side = Vec2::new(-d.y, d.x);
+        let mut len = want;
+        while len > least && ![-1.0f32, 0.0, 1.0].iter().all(|s| c.inside_local(base + d * len + side * *s)) {
+            len -= 0.5;
+        }
+        len.max(least)
+    };
+    let jib_len = if c.animated_cranes { crane_jib(far, height) } else { reach(dir, far.min(40.0), 3.0) };
     // The jib clears whatever it may swing over: the building as built
     // and the tallest neighbour in its sweep (a crane is erected above
     // the roofs round it).
@@ -729,8 +740,9 @@ fn tower_crane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], bui
     let mast_h = mast_h.max(clear);
     let mut crane = super::crane::TowerCrane::new(c.palette, paint, mast_h, jib_len);
     // Counter-jib with its counterweights: 0.3 of the jib on every model
-    // (9, 12 and 15 m), whole like the jib (it swings over the fence too).
-    crane.counter = jib_len * 0.3;
+    // (9, 12 and 15 m), whole like the jib (it swings over the fence too);
+    // a still one inside the fence.
+    crane.counter = if c.animated_cranes { jib_len * 0.3 } else { reach(-dir, (jib_len * 0.35).clamp(5.0, 12.0), 2.0) };
     // A tight site: the foundation block as wide as the lot has room for.
     crane.foot = (distance_to_boundary(base, &c.lot_poly) * 2.0).clamp(super::crane::MAST_W + 0.6, super::crane::FOOT);
     if !c.animated_cranes {
