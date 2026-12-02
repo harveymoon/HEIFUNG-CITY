@@ -656,6 +656,8 @@ pub(super) fn grounds_junctions(cmd: &Value, ctx: &mut Ctx) -> Result<Value, Str
 }
 
 /// `bulldoze {gesture_id, implement?}` marks a gesture for removal;
+/// `bulldoze {at, whole?, implement?}` the road piece a click there takes
+/// ([r25-roadfix] the whole road only with `whole: true`);
 /// [free-placement] `bulldoze {building}` takes a city building at once,
 /// its ground back to the zoning plan.
 pub(super) fn bulldoze(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
@@ -667,8 +669,18 @@ pub(super) fn bulldoze(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     }
     // [pt-ux] `at`: as a Bulldoze click there, only the road's piece
     // between its junctions.
+    // [r25-roadfix] (A2) Never the whole road unasked: a click that would
+    // take all of it (no junction along it) is refused unless `whole: true`,
+    // which also takes the whole road from any point on it.
     if let Some(at) = opt_vec2(cmd, "at")? {
-        let (id, a, b) = crate::tools::road_piece_at(&ctx.sim, at, ctx.tools.depth).ok_or("no road there")?;
+        let (id, mut a, mut b) = crate::tools::road_piece_at(&ctx.sim, at, ctx.tools.depth).ok_or("no road there")?;
+        let whole_asked = opt_bool(cmd, "whole")?.unwrap_or(false);
+        if whole_asked {
+            (a, b) = (0.0, ctx.sim.world.road_length(id).unwrap_or(b));
+        } else if ctx.sim.world.road_piece_whole(id, (a, b)) {
+            let name = ctx.sim.world.road_name(id).unwrap_or_else(|| format!("road {}", id.0));
+            return Err(format!("this takes the whole of {name} ({:.0} m, no junction along it to stop at): send whole: true to mark the whole road", (b - a).abs()));
+        }
         let left = ctx.sim.world.remove_road_piece(id, a, b);
         let now = opt_bool(cmd, "implement")?.unwrap_or(false);
         if now {
@@ -676,7 +688,7 @@ pub(super) fn bulldoze(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         }
         ctx.tools.status = if now { format!("Road piece ({:.0} m) removed.", (b - a).abs()) } else { format!("Road piece ({:.0} m) marked for removal. Ctrl+Enter implements.", (b - a).abs()) };
         let mut v = project_state(ctx);
-        v["piece"] = json!({ "gesture_id": id.0, "from_m": round(a), "to_m": round(b), "roads_left": left });
+        v["piece"] = json!({ "gesture_id": id.0, "from_m": round(a), "to_m": round(b), "roads_left": left, "whole": left == 0 });
         return Ok(v);
     }
     let id = GestureId(opt_u64(cmd, "gesture_id")?.ok_or("missing gesture_id, at (or building)")?);

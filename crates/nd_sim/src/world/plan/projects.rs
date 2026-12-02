@@ -3,6 +3,11 @@
 
 use super::*;
 
+/// [r25-roadfix] (A2) A Bulldoze click this far outside a piece of the
+/// road's half width still takes that piece (the pointer on the pavement,
+/// or the piece under a footpath ramp).
+const PIECE_SLACK: f32 = 3.0;
+
 impl World {
     /// Convenience for scripts and tests: lay track right away.
     pub fn add_rail(&mut self, points: &[Vec2]) -> GestureId {
@@ -303,10 +308,23 @@ impl World {
     }
 
     /// [pt-ux] The stretch of road `id` a bulldozer click at `p` takes: from
-    /// junction to junction (or road end), as metres along its built
-    /// polyline. `piece` is the built street piece under the click, if any;
-    /// its run between junctions (`road_run`) is the stretch. A road only
-    /// planned, or a click the network does not back, takes the whole road.
+    /// junction to junction (or road end), as metres along its drawn
+    /// polyline. `piece` is the built piece under the click, if any.
+    ///
+    /// [r25-roadfix] (A2) Measured on the road as built: the pieces laid for
+    /// this road (`Segment::way`), not whatever piece is highest under the
+    /// pointer, nor how near a piece lies to the drawn line. Harvey's click
+    /// on Nakamura Boulevard by the Cinder Circus ring (day 108) picked the
+    /// footpath ramp passing 2.5 m above, and the boulevard's own piece
+    /// there lies 4 m off the line he drew (it was snapped onto the ring):
+    /// both fell back to the whole 1.7 km road, 46 buildings. Now:
+    /// - the piece under the pointer if it is this road's, else this road's
+    ///   piece nearest the pointer (within its half width and a few metres);
+    ///   its run between junctions is the stretch;
+    /// - none (a click inside a junction): the stretch between the nearest
+    ///   junctions of this road either side of the click;
+    /// - a road only planned (nothing laid for it): the whole road, which the
+    ///   tools say and ask about (`road_piece_whole`).
     pub fn road_piece_span(&self, id: GestureId, piece: Option<crate::roads::SegmentId>, p: Vec2) -> Option<(f32, f32)> {
         let g = self.gesture(id)?;
         if !matches!(g, Gesture::Road { .. }) {
@@ -315,11 +333,92 @@ impl World {
         let line = g.road_polyline();
         let total: f32 = line.windows(2).map(|w| w[0].distance(w[1])).sum();
         let whole = Some((0.0, total));
+        let own = |sid: crate::roads::SegmentId| self.roads.try_segment(sid).is_some_and(|s| s.alive && s.way == Some(id.0));
+        // This road's pieces near the click (a network laid before pieces
+        // knew their road has none: the older rule below).
+        let reach = Vec2::splat(40.0);
+        let mine: Vec<crate::roads::SegmentId> = self.roads.segments_in_box(p - reach, p + reach).filter(|&s| own(s)).collect();
+        if mine.is_empty() && !self.roads.segments.iter().any(|s| s.alive && s.way.is_some()) {
+            return self.road_piece_span_by_line(&line, total, piece, p);
+        }
+        let near = |sid: crate::roads::SegmentId| {
+            let (a, b) = self.roads.segment_points(sid);
+            crate::geom::project_on_segment(p, a, b).1.distance(p)
+        };
+        // (Inside a junction no piece is under the click: the junction is
+        // no one road's.)
+        let in_junction = piece.is_none() && self.junction_at(p, 0.0).is_some();
+        let under = piece.filter(|&s| own(s)).or_else(|| {
+            if in_junction {
+                return None;
+            }
+            mine.iter()
+                .copied()
+                .map(|s| (near(s), s))
+                .filter(|(d, s)| *d <= self.roads.segment(*s).half_width() + PIECE_SLACK)
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+                .map(|(_, s)| s)
+        });
+        if let Some(sid) = under {
+            let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+            for s in self.road_run(sid).into_iter().filter(|&s| own(s)) {
+                let s = self.roads.segment(s);
+                for n in [s.a, s.b] {
+                    let a = crate::plan::arc_of(&line, self.roads.node(n).pos);
+                    lo = lo.min(a);
+                    hi = hi.max(a);
+                }
+            }
+            return if lo < hi { Some((lo, hi)) } else { whole };
+        }
+        // No piece of this road under the click (inside a junction, or off
+        // the asphalt): the stretch between its junctions either side.
+        let at = crate::plan::arc_of(&line, p);
+        if crate::geom::distance_to_polyline(p, &line) > 30.0 {
+            return whole;
+        }
+        let mut stops: Vec<f32> = vec![0.0, total];
+        for (_, seg) in self.roads.alive_segments().filter(|(s, _)| own(*s)) {
+            for n in [seg.a, seg.b] {
+                if self.roads.neighbors(n).count() != 2 {
+                    stops.push(crate::plan::arc_of(&line, self.roads.node(n).pos));
+                }
+            }
+        }
+        let lo = stops.iter().copied().filter(|&a| a < at - 0.5).fold(0.0f32, f32::max);
+        let hi = stops.iter().copied().filter(|&a| a > at + 0.5).fold(total, f32::min);
+        if lo < hi { Some((lo, hi)) } else { whole }
+    }
+
+    /// [r25-roadfix] Does the stretch `span` of road `id` take all of it?
+    /// The tools then say "whole road" and ask first.
+    pub fn road_piece_whole(&self, id: GestureId, span: (f32, f32)) -> bool {
+        self.road_length(id).is_some_and(|total| span.0 <= 0.5 && span.1 >= total - 0.5)
+    }
+
+    /// [r25-roadfix] Road `id`'s length along its drawn polyline (as
+    /// `road_piece_span` measures).
+    pub fn road_length(&self, id: GestureId) -> Option<f32> {
+        let g = self.gesture(id)?;
+        let line = g.road_polyline();
+        Some(line.windows(2).map(|w| w[0].distance(w[1])).sum())
+    }
+
+    /// [r25-roadfix] The street name road `id` is built as, if any (its
+    /// first piece's street).
+    pub fn road_name(&self, id: GestureId) -> Option<String> {
+        self.roads.alive_segments().find(|(_, s)| s.way == Some(id.0)).and_then(|(sid, _)| self.streets.of(sid)).map(|st| st.name.clone())
+    }
+
+    /// [pt-ux] The older rule, for a network whose pieces do not know their
+    /// road: the piece's run, where it lies within 3 m of the drawn line.
+    fn road_piece_span_by_line(&self, line: &[Vec2], total: f32, piece: Option<crate::roads::SegmentId>, p: Vec2) -> Option<(f32, f32)> {
+        let whole = Some((0.0, total));
         let Some(sid) = piece.filter(|s| self.roads.try_segment(*s).is_some_and(|s| s.alive)) else { return whole };
         // The piece must lie on this road (not a neighbour met at a joint).
         let seg = self.roads.segment(sid);
         let mid = (self.roads.node(seg.a).pos + self.roads.node(seg.b).pos) * 0.5;
-        if crate::geom::distance_to_polyline(mid, &line) > 3.0 || crate::geom::distance_to_polyline(p, &line) > 30.0 {
+        if crate::geom::distance_to_polyline(mid, line) > 3.0 || crate::geom::distance_to_polyline(p, line) > 30.0 {
             return whole;
         }
         let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
@@ -328,10 +427,10 @@ impl World {
             for n in [s.a, s.b] {
                 let q = self.roads.node(n).pos;
                 // A run carrying on into another road ends where this one does.
-                if crate::geom::distance_to_polyline(q, &line) > 3.0 {
+                if crate::geom::distance_to_polyline(q, line) > 3.0 {
                     continue;
                 }
-                let a = crate::plan::arc_of(&line, q);
+                let a = crate::plan::arc_of(line, q);
                 lo = lo.min(a);
                 hi = hi.max(a);
             }

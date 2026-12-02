@@ -17,6 +17,7 @@ pub(super) fn cleanup_input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _se
     tools.hover_gesture = None;
     tools.hover_city_building = None;
     tools.hover_piece = None;
+    tools.bulldoze_note = None;
     if click {
         if let Some(p) = ground {
             tools.status = match sim.world.start_cleanup(p, tools.cleanup_radius) {
@@ -32,6 +33,25 @@ pub(super) fn cleanup_input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _se
 fn piece_of(sim: &Sim, id: nd_sim::GestureId, p: SVec2, depth: super::Depth) -> Option<(nd_sim::GestureId, f32, f32)> {
     let piece = crate::road_select::pick(&sim.world, p, depth);
     sim.world.road_piece_span(id, piece, p).map(|(a, b)| (id, a, b))
+}
+
+/// [r25-roadfix] (A2) What a click on road piece `(id, a, b)` takes, in
+/// words for the box beside the pointer: (whole road, title, lines).
+fn piece_note(sim: &Sim, tools: &ToolState, (id, a, b): (nd_sim::GestureId, f32, f32)) -> (bool, String, Vec<String>) {
+    let w = &sim.world;
+    let name = w.road_name(id).unwrap_or_else(|| "this road".into());
+    let len = (b - a).abs();
+    if tools.bulldoze_whole || w.road_piece_whole(id, (a, b)) {
+        let why = if tools.bulldoze_whole {
+            "Whole road is on (the Bulldoze pane)".to_string()
+        } else {
+            "no junction along it to stop at".to_string()
+        };
+        let click = if tools.bulldoze_whole || tools.bulldoze_confirm == Some(id) { "click to mark the whole road for removal" } else { "click twice to mark the whole road for removal" };
+        (true, "Whole road".into(), vec![format!("{name}: all {len:.0} m"), why, click.into()])
+    } else {
+        (false, "Road piece".into(), vec![format!("{len:.0} m of {name}, junction to junction"), "the rest of the road stays".into(), "click to mark it for removal".into()])
+    }
 }
 
 /// [pt-ux] What a Bulldoze click at `p` takes off a road, for the remote
@@ -62,9 +82,17 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _selection:
     // [pt-ux] On a road, only the piece between its junctions under the
     // pointer goes, not the whole road.
     tools.hover_piece = match (tools.hover_gesture, hover) {
+        // [r25-roadfix] (A2) "Whole road" on: all of it.
+        (Some(id), Some(_)) if tools.bulldoze_whole && sim.world.gesture(id).is_some_and(|g| g.is_road()) => sim.world.road_length(id).map(|l| (id, 0.0, l)),
         (Some(id), Some(p)) => piece_of(sim, id, p, tools.depth),
         _ => None,
     };
+    // [r25-roadfix] A whole road waiting for its second click: only while
+    // the pointer stays on it.
+    if tools.bulldoze_confirm.is_some() && tools.bulldoze_confirm != tools.hover_piece.map(|h| h.0) {
+        tools.bulldoze_confirm = None;
+    }
+    tools.bulldoze_note = tools.hover_piece.filter(|h| Some(h.0) == tools.hover_gesture && tools.hover_city_building.is_none()).map(|h| piece_note(sim, tools, h));
     // [tolls] A click on a toll booth takes the booth away, not the road.
     if click {
         if let Some(booth) = ground.and_then(|p| sim.world.tolls.nearest(p, 8.0)).map(|b| (b.id, b.name.clone())) {
@@ -82,9 +110,21 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _selection:
     }
     if click {
         if let Some((id, a, b)) = tools.hover_piece.filter(|h| Some(h.0) == tools.hover_gesture) {
+            // [r25-roadfix] (A2) Never a whole road from one click: with
+            // Whole road off, the first click on a road that would go whole
+            // asks, the second (on the same road) marks it.
+            let whole = sim.world.road_piece_whole(id, (a, b));
+            if whole && !tools.bulldoze_whole && tools.bulldoze_confirm != Some(id) {
+                tools.bulldoze_confirm = Some(id);
+                let name = sim.world.road_name(id).unwrap_or_else(|| "this road".into());
+                tools.status = format!("This takes the whole of {name} ({:.0} m): it has no junction along it to stop at. Click it again to mark it for removal.", (b - a).abs());
+                tools.bulldoze_note = Some(piece_note(sim, tools, (id, a, b)));
+                return;
+            }
+            tools.bulldoze_confirm = None;
             let left = sim.world.remove_road_piece(id, a, b);
             tools.status = match left {
-                0 => "Road marked for removal. Ctrl+Enter implements.".into(),
+                0 => format!("Whole road ({:.0} m) marked for removal. Ctrl+Enter implements.", (b - a).abs()),
                 _ => format!("Road piece ({:.0} m) marked for removal; the rest stays. Ctrl+Enter implements.", (b - a).abs()),
             };
         } else if let Some(id) = tools.hover_gesture {

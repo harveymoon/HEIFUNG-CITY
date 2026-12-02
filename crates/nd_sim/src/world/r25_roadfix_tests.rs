@@ -144,3 +144,80 @@ fn a_rider_down_from_a_footbridge_still_counts_at_the_next_zebra() {
     assert!(claimed.contains(&ground), "the zebra ridden over at grade counts: {claimed:?}");
     assert!(!claimed.contains(&bridged), "the bridged one does not: {claimed:?}");
 }
+
+/// An avenue along y = 0 from x = -300 to 300 with two streets across it,
+/// at x = 0 and x = 150: (world, avenue, the street at 0).
+fn avenue_with_two_junctions() -> (World, GestureId, GestureId) {
+    let mut w = flat();
+    let avenue = w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 2, 2);
+    let cross = w.add_road(&[Vec2::new(0.0, -200.0), Vec2::new(0.0, 200.0)], 1, 1);
+    w.add_road(&[Vec2::new(150.0, -200.0), Vec2::new(150.0, 200.0)], 1, 1);
+    (w, avenue, cross)
+}
+
+/// (A2) Every built piece knows the road it was laid for, a split piece
+/// too, and an older network (none known) learns it on load.
+#[test]
+fn built_pieces_know_their_road_and_an_old_network_learns_it() {
+    let (mut w, avenue, cross) = avenue_with_two_junctions();
+    let way = |w: &World, p: Vec2| w.roads.alive_segments().find(|(sid, _)| {
+        let (a, b) = w.roads.segment_points(*sid);
+        crate::geom::project_on_segment(p, a, b).1.distance(p) < 0.5
+    }).and_then(|(_, s)| s.way);
+    // The avenue was split by both streets after it was laid.
+    for x in [-150.0, 75.0, 250.0] {
+        assert_eq!(way(&w, Vec2::new(x, 0.0)), Some(avenue.0), "the avenue's piece at x {x}");
+    }
+    assert_eq!(way(&w, Vec2::new(0.0, 100.0)), Some(cross.0));
+    let before: Vec<Option<u64>> = w.roads.segments.iter().map(|s| s.way).collect();
+    for s in w.roads.segments.iter_mut() {
+        s.way = None;
+    }
+    w.fill_road_ways();
+    let after: Vec<Option<u64>> = w.roads.segments.iter().map(|s| s.way).collect();
+    for (i, s) in w.roads.segments.iter().enumerate() {
+        if s.alive {
+            assert_eq!(after[i], before[i], "piece {i}");
+        }
+    }
+    // A save round trip keeps it.
+    let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
+    assert_eq!(way(&back, Vec2::new(75.0, 0.0)), Some(avenue.0));
+}
+
+/// (A2) A Bulldoze click takes the piece of the road it is on between the
+/// junctions either side, whatever other way's piece lies under the
+/// pointer; inside a junction, the stretch between this road's junctions
+/// either side of it; never the whole road unless it has no junction.
+#[test]
+fn bulldoze_takes_the_roads_own_piece_and_never_the_whole_road_by_surprise() {
+    let (w, avenue, cross) = avenue_with_two_junctions();
+    let street_piece = w.roads.nearest_where(Vec2::new(0.0, 30.0), |s| s.way == Some(cross.0)).map(|x| x.0);
+    // On the avenue between the streets, with the cross street's piece
+    // given as the one under the pointer (a ramp passing over picks so).
+    let span = w.road_piece_span(avenue, street_piece, Vec2::new(75.0, 2.0)).unwrap();
+    assert!((span.0 - 300.0).abs() < 1.0 && (span.1 - 450.0).abs() < 1.0, "the piece between the streets: {span:?}");
+    assert!(!w.road_piece_whole(avenue, span));
+    // No piece under the pointer, right in the junction at x = 0: from the
+    // avenue's start to the next junction.
+    let span = w.road_piece_span(avenue, None, Vec2::new(0.0, 0.0)).unwrap();
+    assert!(span.0.abs() < 1.0 && (span.1 - 450.0).abs() < 1.0, "junction to junction either side: {span:?}");
+    assert!(!w.road_piece_whole(avenue, span));
+    // A road with no junction along it goes whole: the tools ask first.
+    let mut w = w;
+    let lone = w.add_road(&[Vec2::new(-300.0, 400.0), Vec2::new(300.0, 400.0)], 1, 1);
+    let span = w.road_piece_span(lone, None, Vec2::new(10.0, 401.0)).unwrap();
+    assert!(w.road_piece_whole(lone, span), "{span:?}");
+}
+
+/// (A2) The parts of a road left either side of a bulldozed piece keep its
+/// use (Car-only stayed Car-only only by its lanes before).
+#[test]
+fn the_parts_left_of_a_bulldozed_road_keep_its_use() {
+    let g = crate::plan::Gesture::Road { points: vec![Vec2::new(0.0, 0.0), Vec2::new(300.0, 0.0)], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: crate::roads::RoadKind::Street, elevation: Vec::new(), car_only: Some(true) };
+    let parts = g.cut_out(100.0, 150.0);
+    assert_eq!(parts.len(), 2);
+    for p in parts {
+        assert!(matches!(p, crate::plan::Gesture::Road { car_only: Some(true), .. }));
+    }
+}

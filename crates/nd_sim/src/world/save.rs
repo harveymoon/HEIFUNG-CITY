@@ -259,6 +259,9 @@ impl World {
         // Ring pieces and slip roads are flagged from the network's shape;
         // a save from before the flags has them unset.
         self.roads.classify();
+        // [r25-roadfix] (A2) The pieces of an older save's network learn
+        // their road, for Bulldoze by piece.
+        crate::prof!("al_fill_road_ways", self.fill_road_ways());
         crate::prof!("al_rebuild_road_components", self.rebuild_road_components());
         crate::prof!("al_streets_relink", self.streets.relink(&self.roads, self.config.seed));
         crate::prof!("al_rebuild_ground", self.rebuild_ground());

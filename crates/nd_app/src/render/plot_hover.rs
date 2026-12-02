@@ -313,6 +313,13 @@ pub fn tool_info(tools: &ToolState, site: Option<&HoverSite>) -> Option<CursorIn
         }
         return tools.build_here.as_ref().map(|b| b.info());
     }
+    // [r25-roadfix] (A2) Bulldoze over a road: the piece a click takes, or
+    // "Whole road" (a warning) when it takes all of it.
+    if tools.tool == Tool::Bulldoze && !tools.cleanup {
+        let (whole, title, lines) = tools.bulldoze_note.as_ref()?;
+        let lines: Vec<Line> = lines.iter().enumerate().map(|(i, l)| if i + 1 == lines.len() { if *whole { Line::warn(l.clone()) } else { Line::good(l.clone()) } } else { Line::plain(l.clone()) }).collect();
+        return Some(CursorInfo::new("bulldoze", if *whole { Priority::Warning } else { Priority::Offer }, title.clone(), lines));
+    }
     site_info(site?)
 }
 
