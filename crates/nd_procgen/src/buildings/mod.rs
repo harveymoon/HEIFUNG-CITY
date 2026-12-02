@@ -19,6 +19,8 @@ mod malls;
 // [megablocks] mega-corps' arcologies
 mod megablock;
 mod footing;
+/// [r25-dense] Split flats and rooftop storeys on every residential style.
+mod denser;
 mod downpipes;
 mod flank;
 mod rooftop;
@@ -227,7 +229,10 @@ pub fn generate_styled_extras(
         Some((ts, lr, p)) => Finish { rules: lr, style: ts, palette: p },
         None => Finish { rules: r, style: rules.style(tier), palette },
     };
-    let ctx = Ctx::new(lot, style, land_use, floors, tier, condition, seed, finish, extras);
+    // [r25-dense] Rooftop storeys are drawn as a layer of rooms on the
+    // roof (`denser::dress`): the mass stands that many floors lower.
+    let drawn = if land_use == LandUse::Residential && extras.rooftop > 0 && extras.construction.is_none() && extras.demolition.is_none() { floors.saturating_sub(extras.rooftop).max(1) } else { floors };
+    let ctx = Ctx::new(lot, style, land_use, drawn, tier, condition, seed, finish, extras);
     if let Some(progress) = extras.demolition {
         // What stood there, cut down to what is left, in its site.
         let mut g = generate_styled_extras(lot, land_use, floors, tier, condition, seed, style, rules, palette, &Extras { demolition: None, construction: None, live_parked: false, ..*extras });
@@ -325,6 +330,8 @@ fn finished(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Extras) 
     // [r20-arch] Base courses where walls meet the ground, corner beads and
     // quoins (found from the finished mesh, so every style has them).
     footing::dress(&mut g, ctx, style);
+    // [r25-dense] Split flats and rooftop storeys (from the same walls).
+    denser::dress(&mut g, ctx, style);
     // [capsule] The dome district is spotless whatever its tier or age.
     if weathered(ctx.tier, ctx.wear) && !Style::CAPSULE.contains(&style) {
         g.weather();

@@ -76,6 +76,7 @@ pub fn district_json(w: &World) -> Value {
                 "industry": d.and_then(|d| d.industry).map(|x| x.label()),
                 "historic": d.is_some_and(|d| d.historic),
                 "height_limit": d.and_then(|d| d.height_limit),
+                "air_rights": d.is_some_and(|d| d.policies.air_rights),
                 "landmark": d.is_some_and(|d| d.is_landmark()),
                 "story": d.and_then(|d| d.story).map(|s| s.key()),
                 "story_label": d.map(|d| d.story_label()),
@@ -172,8 +173,12 @@ pub fn district(cmd: &Value, w: &mut World, overlays: &mut Overlays, tools: &mut
                 name: opt_str(cmd, "rename")?.or(if field(cmd, "id").is_some() { opt_str(cmd, "name")? } else { None }).map(str::to_string),
             };
             w.set_district_policy(id, change)?;
+            // [r25-dense] (Harvey's answer 7) air rights for supertalls
+            if let Some(on) = opt_bool(cmd, "air_rights")? {
+                w.set_district_air_rights(id, on)?;
+            }
             let d = w.districts.get(id).ok_or("no such district")?;
-            json!({ "id": id, "name": d.name, "policy": d.policy_label(), "story": d.story.map(|s| s.key()), "policies": d.policies.summary() })
+            json!({ "id": id, "name": d.name, "policy": d.policy_label(), "story": d.story.map(|s| s.key()), "policies": d.policies.summary(), "air_rights": d.policies.air_rights })
         }
         "remove" | "delete" => {
             let id = district_id(cmd, w)?.ok_or("missing id (or district name)")?;

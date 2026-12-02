@@ -90,7 +90,11 @@ pub const NEW_KIND_PULL: f32 = 0.7;
 pub const HQ_MIN_FLOORS: u8 = 18;
 pub const HQ_MAX_FLOORS: u8 = 40;
 /// Plots an HQ site is assembled from, at most.
-pub const HQ_MAX_PLOTS: usize = 3;
+pub const HQ_MAX_PLOTS: usize = 4;
+/// [r25-tall] The footprint an HQ site is assembled up to (m²; was 900),
+/// and the site a floor of an office tower wants (40 floors on 1,200 m²).
+pub const HQ_SITE_M2: f32 = 1200.0;
+pub const HQ_SITE_M2_PER_FLOOR: f32 = 30.0;
 
 // Universities.
 

@@ -565,10 +565,36 @@ pub struct Building {
     pub rent: f32,
     /// Land value at the lot when last evaluated.
     pub land_value: f32,
-    /// Consecutive days a low-tier building has stood on high-value land;
-    /// three in a row and it is redeveloped at the land's tier.
+    /// Consecutive days a low-tier building has stood on high-value land.
+    /// [r25-tall] From `REDEVELOP_DAYS` it counts as first in line for the
+    /// land market's redevelopment pressure (`world/estate/redevelop.rs`);
+    /// it is no longer rebuilt on the third day.
     #[serde(default)]
     pub high_land_days: u8,
+    /// [r25-tall] A developer's offer for it has been accepted (the game
+    /// day): it is sold and rebuilt once its tenants' notice is up
+    /// (`World::close_offers`).
+    #[serde(default)]
+    pub redev_offer: Option<u64>,
+    /// [r25-tall] Built on dear land (`SLUM_MAX_LAND_VALUE` and up when it
+    /// went up): never drawn in a bottom-tier style (the Stacks, shacks,
+    /// walled blocks), and no stack developer builds it of boxes. False
+    /// for everything built before the rule: what stands keeps its look
+    /// until the land market rebuilds it.
+    #[serde(default)]
+    pub prime_site: bool,
+    /// [r25-dense] How far its flats have been split (Harvey's answer 4):
+    /// 0 as built, 1 and 2 split smaller. A Low floor holds 3, 4 or 6
+    /// homes (Mid 2, 3, 4); each is cheaper (x0.8, x0.6) and dearer a m².
+    /// Landlords split full blocks where cheap homes are short and join
+    /// them again, slowly, when they are not (`World::daily_split`).
+    #[serde(default)]
+    pub split: u8,
+    /// [r25-dense] Storeys added on the roof of a full cheap block on a
+    /// dense block (one or two, informal: drawn as a rooftop shack layer),
+    /// counted in `floors`.
+    #[serde(default)]
+    pub rooftop: u8,
     /// [r21-homeless] The landlord has given its households notice: the day
     /// it runs out. No new tenants move in meanwhile.
     #[serde(default)]
@@ -803,6 +829,35 @@ fn one() -> f32 {
 /// a shop floor is busier (tills, stockroom, the door).
 pub const SHOPFRONT_STAFFING: f32 = 1.5;
 
+/// [r25-dense] Homes a floor of `tier` holds at `split` (0, 1, 2): Low 3,
+/// 4, 6; Mid 2, 3, 4; High 1 (never split).
+pub fn split_homes(tier: Tier, split: u8) -> u16 {
+    match (tier, split.min(2)) {
+        (Tier::Low, 0) => 3,
+        (Tier::Low, 1) => 4,
+        (Tier::Low, _) => 6,
+        (Tier::Mid, 0) => 2,
+        (Tier::Mid, 1) => 3,
+        (Tier::Mid, _) => 4,
+        (Tier::High, _) => 1,
+    }
+}
+
+/// [r25-dense] (Harvey's answer 3) A block of homes of `from` at `split`
+/// refitted to `to` keeps at least its homes a floor: the least split of
+/// `to` that does, or `None` (a Mid floor of 2 would hold one High flat).
+pub fn refit_split(from: Tier, split: u8, to: Tier) -> Option<u8> {
+    let had = split_homes(from, split);
+    (0..=2u8).find(|s| split_homes(to, *s) >= had)
+}
+
+/// [r25-tall] (Harvey flag 10) Land value from which nothing new is built in
+/// a bottom-tier style (the Stacks and the other slum looks, shacks,
+/// trailers, huts): half way up the middle band, well under the high tier
+/// (`Tier::HIGH_FROM`). Cheap homes still go up on such land when the town
+/// is short of them, as plain walk-ups.
+pub const SLUM_MAX_LAND_VALUE: f32 = 0.5;
+
 impl Building {
     /// Daily pay for a labourer on a building site.
     pub const SITE_WAGE: f32 = 70.0;
@@ -826,6 +881,10 @@ impl Building {
             rent: 0.0,
             land_value,
             high_land_days: 0,
+            redev_offer: None,
+            prime_site: land_value >= SLUM_MAX_LAND_VALUE,
+            split: 0,
+            rooftop: 0,
             notice_until: None,
             empty_days: 0,
             rent_adj: 0.0,
@@ -974,12 +1033,7 @@ impl Building {
         let f = self.floors as u16;
         let (homes, jobs) = match self.land_use {
             LandUse::Residential => {
-                let per_floor = match self.tier {
-                    Tier::Low => 3,
-                    Tier::Mid => 2,
-                    Tier::High => 1,
-                };
-                (f * per_floor, 0)
+                (f * self.homes_per_floor(), 0)
             }
             LandUse::Commercial => (0, f * if self.tier == Tier::High { 4 } else { 3 }),
             LandUse::Industrial => (0, f * 8),
@@ -1119,7 +1173,7 @@ impl Building {
 
     pub fn update_rent(&mut self, land_value: f32) {
         self.land_value = land_value;
-        self.rent = self.tier.base_rent() * (0.6 + land_value) * (0.7 + 0.3 * self.condition) * (1.0 + self.rent_adj);
+        self.rent = self.tier.base_rent() * (0.6 + land_value) * (0.7 + 0.3 * self.condition) * (1.0 + self.rent_adj) * self.split_rent_factor();
         // [land] Bought outright: the household that owns it pays no rent.
         if self.plot.form.is_some_and(|f| f.owner_occupied()) {
             self.rent = 0.0;
@@ -1146,6 +1200,40 @@ impl Building {
             LandUse::Civic => 100.0,
             LandUse::Park => 50.0,
             LandUse::Residential => 0.0,
+        }
+    }
+
+    /// [r25-dense] People a home here is meant for: 3 / 4 / 5 by tier
+    /// (the room stress counts crowding against), less in split flats (the
+    /// floor's room shared by more homes).
+    pub fn room_per_home(&self) -> f32 {
+        let room = match self.tier {
+            Tier::Low => 3.0,
+            Tier::Mid => 4.0,
+            Tier::High => 5.0,
+        };
+        room * split_homes(self.tier, 0) as f32 / self.homes_per_floor() as f32
+    }
+
+    /// [r25-dense] Homes a floor: Low 3, Mid 2, High 1, more in split
+    /// flats (`split_homes`).
+    pub fn homes_per_floor(&self) -> u16 {
+        split_homes(self.tier, self.split)
+    }
+
+    /// [r25-dense] Rent per home in split flats: x0.8 at split 1, x0.6 at
+    /// split 2. Per floor the landlord earns more (Low: 3 x 1 -> 4 x 0.8 =
+    /// 3.2 -> 6 x 0.6 = 3.6), so rent per m² rises as in Hong Kong's
+    /// subdivided flats.
+    pub fn split_rent_factor(&self) -> f32 {
+        // (High flats are never split.)
+        if self.tier == Tier::High {
+            return 1.0;
+        }
+        match self.split.min(2) {
+            0 => 1.0,
+            1 => 0.8,
+            _ => 0.6,
         }
     }
 

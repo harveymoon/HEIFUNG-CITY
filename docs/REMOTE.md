@@ -510,6 +510,12 @@ Reply: `gesture_id`, `implemented`, `project` (`id`, `name`, `steps`, `redo`), `
 
 Road works never take the city's own structures (depots, stations, yards, plants, service buildings, docks, metro stations, cargo hubs). An implement whose roads would run over one, or leave one with no street, is refused and the project stays pending: `implemented` is false (`project implement` replies `did: false`), `implement_refused` gives the reason, and every project reply lists `blockers` (`[{id, name}]`), the structures the pending roads run over now (drawn with a wide red border and a red pin in the game; `plan` gives the full check, with the structures the rebuild would lose and the road that takes each). Move the road or bulldoze the structure, then implement again.
 
+[r25-tall] `inspect` of a building has `redevelopment`: `note` (the card's line, null when nothing presses on it), `offer_day` (a developer's offer accepted: it comes down when the tenants' notice is up), `prime_site` (built on dear land: never a bottom-tier style) and `case` (`gain`, `tier`, `floors`, `first_in_line`, `tower_shadow`, `non_conforming`, `percent_per_year`); see `docs/redevelopment_pressure.md`.
+
+[r25-dense] `district` `set` takes `air_rights` (bool): a supertall (300 m and up) in the district must buy the air rights over every building against its site (a third of each one's price) and cannot rise where a neighbour will not sell; `list` and `set` report it. `inspect` of a building also has `split` (`level` 0-2, `homes_per_floor`, `was`, `rooftop_storeys`).
+
+[r25-dense] `inspect` of a building has `block_density`: how the 64 m block it stands on is lived in, counted at midnight (null before the first count): `residents_per_ha` (gross), `crowding` (residents over the room their homes are meant for), `low_share` (share of Low homes), `low_full` (share of Low homes taken), `residents`, `homes`, `low_homes`, `dense` (250+ a hectare), `dense_poor_full` (dense, mostly Low and full: it stays cheap and gets denser), `low_density` (under 120: where the Stacks may stand). The map layer `living_density` ("Density") shows the same; see `docs/density.md`.
+
 [r25-keep] (PT30-13) Grown buildings keep their place. Road works pull a building down only when a street's or a track's corridor runs more than a lane's strip (4 m, a quarter of the lot) into its lot, a column or a low deck takes it, or it is left with no way to front; a narrower strip is cut off the lot and the building stays. A lot the works do not take is not re-cut, whatever happens across the street. Rezoning pulls nothing down: a building on ground zoned for another use stays as it is (`inspect`/`building` reply `non_conforming`: `{zoned, since_day, note}`), its lot keeps its outline and its use, and takes the new zone when the building goes (sold to a developer, abandoned, burned, bulldozed); empty lots take the new zone at once. Erasing a zone (`paint` with `land_use: "none"`) still clears what stands on it. `plan` lists all of it before anything is built (`demolitions`, `rezoned_staying`: exactly the buildings `project implement` then takes down). In the game the plan bar shows the count and the list, the buildings are outlined red, and Implement asks once more; the remote `project implement` does not ask unless given `ask: true` (then, when buildings would come down, it replies `did: false` with `confirm_needed` and the plan bar shows Demolish and build; the same call again goes ahead).
 
 ### Placing buildings
@@ -1572,8 +1578,10 @@ inside_share_yesterday, inside_total}, jobs_moved_inside_total, `tenants` [{id, 
 League towers rise over everything the ordinary growth builds: skyscrapers from 150 m, supertalls
 from 300 m, megatalls from 600 m. A tower developer (fictional firm) with the money breaks ground on
 the densest, dearest downtown land (commercial or residential, land value 0.6+, busy streets, 50+
-floors of neighbours within 160 m) in a city of 1,200 people or more; a supertall needs two plots
-(1,500 m²), a megatall three (2,600 m²), so it buys out the grown buildings next door (never the
+floors of neighbours within 160 m) in a city of 1,200 people or more; [r25-tall] its site is what
+its base and podium take (900 m² at 150 m, 2,770 m² at 320 m, 4,480 m² at 427 m, at most 5,000 m²
+over up to 14 plots; a smaller site carries a lower tower) and every low-rise left against it is
+bought into it as plaza, so it buys out the grown buildings next door (never the
 city's, a home bought outright, a billionaire's or another tower) and builds a podium and tower over
 one to three months. A record attempt aims 6-24% over the tallest standing or rising when demand and
 money allow; the city's height limit, a district's and the clear approach round a vertiport (120 m

@@ -142,6 +142,11 @@ fn policy_editor(ui: &mut egui::Ui, sim: &mut Sim, id: u16, rename: &mut String)
             }
         }
     });
+    // [r25-dense] (Harvey's answer 7) Air rights, as in New York.
+    let mut air = d.policies.air_rights;
+    if ui.checkbox(&mut air, "air rights").on_hover_text("As in New York: a supertall (300 m and up) here must buy the air rights over every building against its site before it rises, and cannot rise where a neighbour will not sell. Off: towers need no such deal.").changed() {
+        let _ = sim.world.set_district_air_rights(id, air);
+    }
     if change.name.is_some() || change.story.is_some() || !change.policies.is_empty() || change.height_limit.is_some() {
         let _ = sim.world.set_district_policy(id, change);
     }

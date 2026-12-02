@@ -942,6 +942,8 @@ impl World {
         use crate::districts::Look;
         bld.land_use == LandUse::Residential
             && bld.tier == Tier::Low
+            // [r25-tall] (Harvey flag 10) Never on dear land.
+            && !bld.prime_site
             && !bld.is_tenant()
             && matches!(bld.look, None | Some(Look::Kowloon) | Some(Look::Patchwork))
             && bld.plot.form.is_none()
@@ -1165,7 +1167,7 @@ impl World {
 
     /// [K34] A box home pulled down: worn boxes to the scrap yard, the rest
     /// back into storage.
-    fn salvage_home(&mut self, b: BuildingId) {
+    pub(in crate::world) fn salvage_home(&mut self, b: BuildingId) {
         let Some(h) = self.containers.homes.remove(&b) else { return };
         let day = self.today();
         let near = self.containers.boxes.get(h.boxes.first().copied().unwrap_or_default()).and_then(|r| r.log.last()).and_then(|s| self.place_pos(s.2)).unwrap_or_default();

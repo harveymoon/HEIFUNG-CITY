@@ -836,8 +836,12 @@ fn cheap_buildings_on_dear_land_are_redeveloped_and_price_people_out() {
     w.build_on(lot2);
     let other = w.lots[lot2].building.unwrap();
     w.finish_construction(other);
-    // The land becomes dear. Three days of that, then the tenants' notice,
+    // The land becomes dear. [r25-tall] A developer's offer is accepted
+    // (the land market makes them a few a year), then the tenants' notice,
     // and the building is rebuilt.
+    w.land_value.fill(0.95);
+    w.buildings[bid].update_rent(0.95);
+    assert!(!w.make_offer(bid), "notice first");
     for _ in 0..(REDEVELOP_DAYS as usize + crate::citizens::EVICTION_NOTICE_DAYS as usize + 1) * 1440 {
         w.land_value.fill(0.95);
         fed(&mut w);
@@ -846,7 +850,11 @@ fn cheap_buildings_on_dear_land_are_redeveloped_and_price_people_out() {
     let b = &w.buildings[bid];
     assert!(b.tier > Tier::Low, "the building left the low tier: {:?}", b.tier);
     assert!(b.rent > rent0 * 2.0, "rent rose from {rent0:.0} to {:.0}", b.rent);
-    assert!(b.residents.iter().all(|c| residents.contains(c)), "no one new moved in yet");
+    // [r25-dense fix pass] Main asserted "no one new moved in yet". Under
+    // the land market (r25-tall) the deal closes the night the notice is
+    // up, so the new building can open and let before this point: whoever
+    // lives there now is new, none of the old tenants.
+    assert!(b.residents.iter().all(|c| !residents.contains(c)), "the old tenants are gone; anyone living there moved into the new building");
     assert!(w.citizens.values().any(|c| c.memories.iter().any(|m| m.text.contains("rebuilt for richer tenants") || m.text.contains("Notice given"))));
     // Torn down, not refitted: the old tenants left when the wrecking crew
     // came, and the new building opens at the new rent.
@@ -2368,6 +2376,18 @@ fn low_income_demand_builds_low_tier_homes() {
     let low = picks(&mut w);
     assert!(low > 120, "low-income demand pulls dear land down to cheap housing ({low}/200)");
     assert_eq!(w.residential_tier(Tier::Low), Tier::Low);
+    // [r25-dense] (Harvey 2026-12-01, answer 1) ... whether or not cheap
+    // homes stand free elsewhere: r25-tall's rule that made them middle
+    // tier on dear land unless the town was short of them is gone.
+    // (The test town has no plots; the count reads the building alone.)
+    let mut b = Building::new(LotId::default(), LandUse::Residential, 8, Tier::Low, 1, "spare".into(), 0, 0.2);
+    b.recompute_capacity();
+    let homes = b.homes;
+    assert!(homes > 20, "{homes}");
+    w.buildings.insert(b);
+    assert!(!w.short_of_cheap_homes());
+    let low = picks(&mut w);
+    assert!(low > 120, "cheap homes stand free, the demand still builds them on dear land ({low}/200)");
 }
 
 #[test]

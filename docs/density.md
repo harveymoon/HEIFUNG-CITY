@@ -1,0 +1,246 @@
+# Density: land value, class and density as separate things [r25-dense]
+
+Harvey's idea (2026-12-01): "if lots of poor people live in an area it could raise in density ...
+high-value land can have cheap rent if its like a walled quarter or like hongkong ... every inch is
+occupied its also the highest density land ... whole families in small apartments ... if a super
+tall comes up it will be around other super talls and the density is the variable that would keep a
+stacks away from a tower based more on occupency." The review that planned it:
+`docs/review/buildings_density_review_2026-12-01.md`; his nine answers are in `todo.md` ("Density:
+value, class and density as separate things"). This lane is built on the parked r25-tall lane
+(`docs/redevelopment_pressure.md`) and the two merge together.
+
+Before this the game treated three things as one: land value decided the tier, and the tier decided
+how many homes fit on a floor, so dear land always became big flats for the rich, and every rule that
+"fitted the building to the land" removed homes (r25-tall: rents +22%, homes -5 to -10%).
+
+## The block count (phase 1)
+
+Once a day, before the land market (`World::daily_density`, `world/estate/density.rs`), every 64 m
+cell of the pressure grid (`estate::Pressure::blocks`) counts who lives there: residents, homes, the
+room those homes are meant for (3 / 4 / 5 people a home by tier, less in split flats), Low homes and
+the households in them. People living there, not passers-by (answer 2): footfall still sets height.
+From that (`estate::BlockDensity`):
+
+- `per_ha`: residents a hectare (gross, over the cell). **Dense** from 250 (`DENSE_PER_HA`), **low
+  density** under 120 (`LOW_DENSITY_PER_HA`).
+- `crowding`: residents over the room their homes are meant for.
+- `low_share`, `low_full`: the share of Low homes, and of those taken. **Dense, cheap and full**
+  (`dense_poor_full`): dense, 60% or more Low homes, 90% or more of them taken.
+
+Map layer **Density** (`living_density`): every plot with homes outlined by its block's residents a
+hectare, a white inner ring where the block is dense, cheap and full. `inspect` of a building has
+`block_density`; the building card says "Block: N people a hectare, M% cheap homes".
+The count is not written to a save while empty, and adding it changed nothing else: big82 run one
+day on the build before and after gives the same fingerprint (8301685624ebac25).
+
+## The tier reads density (phase 2)
+
+- **A dense, full, cheap block stays cheap** (answer 3; `World::keeps_cheap`): no pressure to a dearer
+  tier, never first in line, never refitted up; a land market sale rebuilds it Low (`sale_tier`); what
+  still presses on it (a tower's shadow, a rezoning) presses at `1 / (1 + households / 20)` of the rate.
+- **No net loss of homes** (`rebuild_keeping_homes`): a block of homes is rebuilt at a dearer tier
+  only if the new building holds at least as many homes as it had, every home counted, taken or free
+  (fix pass: the first version counted only the lived-in ones off dense blocks, a quiet rereading of
+  answer 3); the developer may build higher, up to the plot's and the street's cap, to keep them at
+  the dearer tier; else a tier lower, else the rebuild waits (`held_for_homes_total`). An assembly
+  holds at least the homes on its plots.
+- **The Walled Quarter and the Shantytown** (the Kowloon and Patchwork looks) keep the Low tier on
+  dense, full, cheap blocks of dear land (`look_tier_at`); they built Mid there before. (Fix pass: the
+  first version did so on any counted block, an empty one too, so the two quarters built every new
+  block of homes cheap, three flats a floor for main's two, and those cheap homes stood a fifth empty.)
+- **Where the Stacks may stand** (answer 5; `slum_look_allowed`): a building going up is drawn in a
+  bottom-tier style (the Stacks, shacks, trailers, huts, the slum family) only on a low-density block
+  on land under `SLUM_MAX_LAND_VALUE` away from towers, or anywhere in the Walled Quarter and the
+  Shantytown (the flag is `Building::prime_site`). Fix pass: the land-value floor is back (flag 10:
+  never on high-value land); without it an empty or new block downtown counted as low density and got
+  the Stacks. A cheap block within 60 m of a tower outside those two quarters is refaced once
+  (`reface_by_towers`: no longer drawn as the Stacks); a home built of real boxes there is reclad: its
+  boxes go back to the yards (`salvage_home`) and it stands on as a walk-up with its homes and tenants
+  (`box_homes_reclad_total`; Marrow Block beside Kalexa Tower was one).
+- r25-tall's rule that made new Low homes on High land Mid is gone (answer 1).
+- **A refit up keeps the homes** (`buildings::refit_split`): a full block of homes refitted a tier up
+  in place has its flats split as far as it takes (a Low floor of 3 becomes a Mid floor of 3); a Mid
+  block (two flats a floor) is not refitted to High (one). These refits were most of r25-tall's lost
+  homes and dearer rents.
+
+## Denser in place (phase 3)
+
+`World::daily_split` (`world/estate/split.rs`), hashed draws, a few buildings a day:
+
+- **Split flats** (answer 4; `Building::split` 0..2): a full block on a dense block, while cheap homes
+  are short, is split a step: a Low floor holds 3, 4, then 6 homes (Mid 2, 3, 4), each x0.8, x0.6 the
+  rent; per floor the landlord earns more, so rent per m2 rises (Hong Kong's subdivided flats). Joined
+  back a step, slowly, once cheap homes are no longer short and the homes to lose stand free (nobody is
+  put out). The card says "Split flats: 4 per floor (was 3)". Drawn on every residential style
+  (`nd_procgen/src/buildings/denser.rs`, from the finished mesh's walls): steel cages over windows,
+  each with a lit room behind and a washing pole above, and air conditioners, more the further it is
+  split. A home built of real boxes is never split or stacked up (its boxes are what it holds).
+- **Rooftop storeys** (`Building::rooftop`, up to 2): a full cheap block on a dense block, where cheap
+  homes are short or the block stays cheap, gets a storey on its roof within the height cap and the
+  district's limit; every style draws them as a layer of tin and board rooms over the main roof, each
+  with a lit window (the mass is drawn that many floors lower).
+- **The Walled Quarter and the Shantytown stack up**: a full cheap block of 6 floors or fewer on a
+  dense block there rises up to 2 floors at a time, up to 4 over the street's cap (the Stacks grow into
+  taller slum and walled-city styles), never torn down for a dearer tier.
+
+## Towers (phase 4)
+
+- **Near towers** (answer 7): a tower site's score gains 25% for each league tower or 30-floor building
+  within 300 m (four at most); the 45 m gap stays.
+- **Occupancy**: the score is divided by `1 + households / 20`, the households living within 45 m of
+  the site. Car parks, offices and empty luxury score high; full blocks of families low.
+- **Consent and holdouts** (answer 6): each plot with homes on a site refuses with a chance of 2% a
+  household (at most 50%). A refusal passes the site over, or, three times in ten when it is one plot
+  off the primary and the rest is still one compact skyscraper site, the tower rises round it: a
+  **holdout** (at most one a tower, a news item). It sells 6-12 game days later, at twice its price,
+  to the tower ("the money eventually wins"; its plot joins the plaza, its households get notice):
+  the asking price as in any sale, the premium from the tower developer's account to the holdout's
+  owner (`holdout_premiums_paid`). Rare: on the island at day 94 one of about 200 ordered towers met
+  one (`examples/dense_holdout.rs`), so none happened in 30 days on either city.
+  The land market leaves a holdout alone meanwhile.
+- **Air rights** (answer 7; `Policies::air_rights`, the District panel's "air rights" toggle, the
+  `district` command's `air_rights`): in such a district a supertall (300 m and up) buys the air
+  rights over every building against its site (`AIR_RIGHTS_SHARE`, 35% of each one's price, paid by
+  the tower's developer to each neighbour's owner; `air_rights_paid`; a news item), and cannot
+  rise where a neighbour will not sell. Off by default; which stories turn it on is for the story
+  table.
+- Kept from the review of r25-tall: a tower or headquarters site with a low-rise of another use
+  against it is taken only when no clean one can be found (`other_use_low_rises_against`).
+
+## Fix pass (2026-12-02): what changed and the numbers again
+
+The review said do not merge: island rent 10.4% under main, a box-built Stacks beside Kalexa Tower,
+the demo town's unemployment 3 points over main, holdout premiums and air rights never paid, the
+split look drawn only on walk-ups. Changed:
+
+- **The demo town's unemployment** was bisected (`examples/dense_diag.rs`, 16 seeds a run, each switch
+  in turn; days 18-22): main 7.1%, the lane 10.2%; without the density rules 11.9%, without split flats
+  11.6%, without the style rule 12.3% (8 seeds each: none of them); main's three-day rule back for
+  everything 8.4%, **for businesses only 6.6%**. The land market had replaced main's rule that a cheap
+  shop, workshop or venue on high-tier land is rebuilt at the land's tier on its third day there; at a
+  few a year (none under 12 game days old) a fast-growing town's jobs fell behind its people (job places
+  on day 22: 2,274 against main's 2,436). That rule is back for businesses (`daily_update`,
+  `business_rebuilds_total`); blocks of homes stay with the land market's calibrated rate. Demo town
+  after the fix, 16 seeds: **6.6%** (main 7.1%), businesses closed 42.1 (main 41.9); seeds 1, 5, 6:
+  5.8%, 11.5%, 3.7% (main 7.6%, 7.7%, 2.3%). Single seeds swing from 2% to 16% either way.
+- **Island rent.** Where the cheap homes came from: the Walled Quarter's and the Shantytown's looks
+  built every new block of homes Low on any counted block (three flats a floor for main's two), not only
+  on dense, full ones as the brief said; those homes stood a fifth empty and the rent market pulled every
+  tier down. Now only on dense, full, cheap blocks (`look_tier_at`). (Tried and dropped: cutting what a
+  rebuild is worth in a glut of its tier, which kept more cheap homes and lowered rents further; a
+  vacancy gate on building a cheaper tier, which never fired.)
+- No net loss of homes counts every home (answer 3), and a rebuild may rise to keep them at the dearer
+  tier; the Stacks have their land-value floor back; box homes beside a tower are reclad; box homes are
+  never split or stacked; the holdout premium and air rights are paid through the ledger to the owners;
+  the split and rooftop look is drawn on every residential style; the building card works its
+  redevelopment note out once a game hour.
+
+30 game days, both cities, this lane against main a558c562 built from the same probe
+(`crates/nd_procgen/examples/dense_probe.rs`; logs `Q:/BUILD_CACHE/Heifung_District/runs/r25-dense/fix3/runs`,
+end saves `saves/f3main_*`, `saves/f3v6_*`):
+
+| | big, main | big, lane | island, main | island, lane |
+|---|---|---|---|---|
+| population | 21,698 | 22,048 (+1.6%) | 21,763 | 22,683 (+4.2%) |
+| homes (free) | 13,687 (3,684) | 14,187 (3,965) (+3.7%) | 10,631 (1,501) | 11,606 (2,053) (+9.2%) |
+| homes Low / Mid / High | 5,140 / 5,558 / 2,989 | 5,734 / 5,584 / 2,869 | 3,468 / 5,641 / 1,522 | 3,940 / 5,857 / 1,809 |
+| homeless: mean, max | 34.4, 477 | 18.2, 56 | 17.0, 265 | 6.2, 46 |
+| mean rent | 36.4 | 35.3 (-3.0%) | 37.5 | 36.8 (-1.9%) |
+| rent per m2 | 0.368 | 0.372 (+1.1%) | 0.478 | 0.452 (-5.4%) |
+| treasury | 8,716,347 | 8,745,034 | 8,265,964 | 8,398,532 |
+| people within 150 m of Kalexa Tower | | | 2,006 | 2,167 |
+| cheap homes on high-value land | 18 blocks (276 homes) | 65 (937) | 9 (216) | 36 (915) |
+| the Stacks within 60 m of a league tower (outside the two quarters) | 0 | 0 | 0 (2 at load) | 0 (2 at load) |
+| the Stacks on high-value land (outside the two quarters) | 0 | 0 | 2 | 6 (8 at load; all box-built, from before) |
+| towers / headquarters started | 3 / 3 | 3 / 3 | 2 / 0 | 2 / 0 |
+| tower heights started | 320, 320, 320 | 320, 319, 320 | 405, 494 | 227, 170 |
+| demolitions: Redevelopment, Assembly, Landmark, Abandoned, Expansion | 106, 11, 24, 231, 88 | 106, 14, 23, 239, 94 | 73, 0, 15, 193, 76 | 118, 6, 12, 190, 79 |
+| land market sales / other buy-outs in 30 days | 0 / 28 | 81 / 28 | 0 / 26 | 73 / 41 |
+| split / rooftop / stacked up | | 19 / 29 / 6 | | 6 / 7 / 11 |
+
+Against the targets: homes and population above main on both cities; mean rent within 8% on both
+(-3.0%, -1.9%); no Stacks within 60 m of a supertall outside the two quarters; Kalexa's neighbourhood
+above main's. Notes:
+- **Redevelopment on the island** (118 against 73): main's count is its three-day rule's; the lane's is
+  the land market's 73 sales plus the densifying developers' buy-outs of empty blocks (41 against main's
+  26). The 73 sales match the calibration: at the end the island has 191 buildings under pressure whose
+  yearly rates add up to 2.05 sales a game day (62 in 30 days; 2.65 a day on main's end state, 80),
+  `examples/dense_find.rs`.
+- **Tower heights** (the island's first tower stands on the same site in both runs, 1,626 m²): main put
+  405 m on it; r25-tall's site rule (Harvey's flag 10, "a supertall buys the plots its foundation
+  needs", `towers::site_area_for`: base and podium a fifteenth of the height each way) lets that site
+  carry 227 m. The second tower went to another site (the occupancy divisor and the clustering bonus):
+  170 m on 1,069 m², against main's 494 m on 1,861 m² (main's carries 249 m by the same rule). Dials for
+  Harvey: `site_area_for`'s curve and `TOWER_MAX_LOTS` (height), `TOWER_MOVERS_HALF` (20) and
+  `REFUSE_PER_HOUSEHOLD` (2%) (where they go).
+- **Holdouts and air rights**: none in 30 days (no air-rights district is on; a holdout is about one in
+  200 tower starts on the island). One was ordered for the picture (`examples/dense_holdout.rs`): Cinder
+  Hive (5 floors, 14 households) beside Zenith Point; the whole path is tested
+  (`a_tower_rises_round_a_holdout_which_sells_in_the_end_at_twice_its_price`,
+  `a_supertall_pays_its_neighbours_for_their_air_rights_only_where_the_district_asks`).
+- **Tick time side by side** (both builds running at once on the same machine): one game day on big82,
+  73.4 ms a tick on main and 70.8 ms on the lane (worst 840 and 884 ms), population 17,207 and treasury
+  5,463,442 on both; two days on blas62, 65.1 and 66.8 ms (worst 398 and 298). The 30-day runs (not
+  started together) gave 85.6 and 74.9 ms (big), 91.7 and 83.8 ms (island).
+
+Pictures (`Q:/BUILD_CACHE/Heifung_District/shots/r25-dense/fix3`, "before" main's end state, both drawn
+by this lane's game build): `before_/after_blas_kalexa_d30`, `before_/after_big_d30`,
+`before_/after_walled_close` (the big city's Walled Quarter, its blocks stacked 6 to 8 floors),
+`before_split_day`, `after_split_day`, `after_split_night`, `after_split_card` (Habitat 37-E, split once:
+cages over its windows), `holdout_wide`, `holdout_sw`, `holdout_y3.0` (the holdout outlined beside
+Zenith Point). By night the cages read as dark grilles: the lit room behind them does not show.
+
+## First pass (2026-12-01, before the fix pass)
+
+### Measured (phase 5): 30 game days, main against this lane
+
+Copies of Harvey's big city (big82, loaded day 81) and island city (blas62, loaded day 64), run headless
+30 game days (`crates/nd_procgen/examples/dense_probe.rs`, the same file built on main 87c3dfce and on
+this lane; logs and end saves in `Q:/BUILD_CACHE/Heifung_District/runs/r25-dense/dense` and `saves/`).
+Rent per m2: rent over the home's share of the plot area x floors x 0.6. The tick times were not taken
+side by side (other agents' builds were running), so they compare only roughly.
+
+| | big, main | big, lane | island, main | island, lane |
+|---|---|---|---|---|
+| population | 21,400 | 22,960 (+7.3%) | 21,419 | 22,673 (+5.9%) |
+| homes (free) | 13,715 (3,874) | 14,268 (3,830) (+4.0%) | 10,588 (1,583) | 11,733 (2,264) (+10.8%) |
+| homes Low / Mid / High | 5,221 / 5,529 / 2,965 | 6,095 / 5,242 / 2,931 | 3,579 / 5,495 / 1,514 | 4,262 / 5,667 / 1,804 |
+| homeless: mean, max | 35.1, 495 | 17.3, 45 | 19.9, 255 | 7.7, 36 |
+| mean rent | 35.9 | 36.1 (+0.6%) | 38.3 | 34.3 (-10.4%) |
+| rent per m2 | 0.361 | 0.381 (+5.5%) | 0.482 | 0.408 (-15%) |
+| treasury | 8,781,035 | 8,880,965 | 8,303,298 | 8,344,602 |
+| people within 150 m of Kalexa Tower | | | 1,779 | 2,208 (+24%) |
+| cheap homes on high-value land | 23 blocks (462 homes) | 66 (1,192) | 8 (168) | 40 (981) |
+| the Stacks within 60 m of a league tower (outside the two quarters) | 0 | 0 | 0 (2 at load) | 1 (2 at load) |
+| towers / headquarters started | 3 / 3 | 3 / 3 | 2 / 0 | 2 / 0 |
+| demolitions: Redevelopment, Assembly, Landmark, Abandoned, Expansion | 100, 13, 24, 226, 91 | 94, 19, 23, 228, 92 | 75, 0, 15, 198, 82 | 111, 9, 11, 199, 84 |
+| ms a tick (worst) | 77.4 (1,025) | 88.3 (1,084) | 88.5 (1,742) | 96.8 (2,698) |
+| split / rooftop / stacked up / holdouts / air-rights plots | | 22 / 20 / 10 / 0 / 0 | | 5 / 14 / 14 / 0 / 0 |
+
+Against the targets (homes and people within 3% of main or above, mean rent within 8%, no Stacks
+within 60 m of a supertall outside the Walled Quarter and the Shantytown, Kalexa's neighbourhood not
+below main's):
+- Homes and population: met (above main on both).
+- Mean rent: met on the big city (+0.6%); **missed on the island, 10.4% below main** (cheaper, not
+  dearer: more cheap homes kept on dear land, 981 against 168, and 2,264 free homes against 1,583).
+- Kalexa's neighbourhood: met (2,208 against 1,779).
+- The Stacks beside a tower: **one left on the island**, Marrow Block, 3 floors of real boxes beside
+  Kalexa Tower, there at load (a home built of real boxes is forced to the Stacks style and is not
+  refaced; main's three-day rule rebuilt it). The tower shadow presses on it at the market's rate.
+- Towers ran lower on the island (227 m and 167 m against main's 405 m and 494 m): their sites score
+  lower where families live and take refusals; no holdout happened in either city in 30 days.
+- The demo town's days 18-22 unemployment, 8 seeds: see `todo.md` (r25-dense).
+
+One game day on big82: population 17,249 and treasury 5,465,971 on both; 78.7 ms a tick on the lane.
+The first run of this lane (before the refit rule) lost homes as r25-tall did (big: 12,807, -6.6%, rent
++12%; Mid homes 1,773 against main's 5,529): full Mid blocks were being refitted to High in place (one
+flat a floor where there were two), because r25-tall's stricter `short_of_cheap_homes` let more refits
+through. A refit up now keeps the homes (see phase 2 above).
+
+Pictures (`Q:/BUILD_CACHE/Heifung_District/shots/r25-dense`; "before" is main's 30-day end state, drawn by
+this lane's game build, "after" this lane's): `before_/after_blas_kalexa_d30_{wide,close}` (Kalexa Tower's
+neighbourhood), `before_/after_big_d30_{wide,close}` (the big city's supertalls), `before_/after_big_walled_d30_wide`
+(its Kowloon quarter), `after_blas_density_layer` and `density_layer_big_firstpass` (the Density layer),
+`after_split_day`, `after_split_night`, `after_split_card` (Habitat 25-D, split to 4 flats a floor: a fused
+perimeter block, drawn as before; the card says it). No holdout happened in 30 days on either city, so
+there is no picture of one.

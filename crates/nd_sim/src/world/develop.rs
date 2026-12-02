@@ -658,14 +658,9 @@ impl World {
         }
         let ids: Vec<BuildingId> = self.buildings.keys().collect();
         crate::prof_scope!("du_buildings_and_rest");
-        // [r19-housing] In a housing crisis cheap homes on dear land are not
-        // torn down for dear ones (their tenants would join the camps).
-        let crisis = self.cheap_homes_crisis();
-        // [r21-homeless] ... and a block of homes comes down only while its
-        // households fit in the free homes left (`rehousing_room`), a few a
-        // day as homes come free, not all at once the night a crisis ends.
-        let mut room = self.rehousing_room();
         let today = self.clock.day();
+        // [r25-tall] Once for the pass (it counts the free cheap homes).
+        let short_of_cheap = self.short_of_cheap_homes_now();
         for bid in ids {
             if self.buildings[bid].construction.is_some() {
                 continue;
@@ -716,62 +711,67 @@ impl World {
                 self.keep_up_shop(bid);
             }
             let mut target = Tier::for_land_value(value);
+            let lot = self.buildings[bid].lot;
             // [districts] the stacks stay cheap, campuses reach up
+            // [r25-dense] (the Walled Quarter's on a dense block too)
             if let Some(look) = self.buildings[bid].look {
-                target = look.tier(target);
+                target = self.look_tier_at(look, target, lot);
             }
+            // [r25-dense] (Harvey's answer 3) A cheap block of homes on a
+            // dense, full, cheap block stays cheap: never refitted up
+            // (fewer, dearer flats).
+            let keeps_cheap = lu == LandUse::Residential && tier == Tier::Low && self.keeps_cheap(lot);
             let mut changed = false;
-            // A cheap building on dear land does not last: after three days
-            // in the high band it is redeveloped at the land's tier, so the
-            // rent rises and those who cannot pay it move on.
-            let redevelop = if lu != LandUse::Park && !special {
+            // [r25-tall] A cheap building on dear land does not last, but it
+            // is no longer rebuilt on its third day there (whole streets
+            // went the same night): the land market buys such buildings
+            // out a few at a time, at the pace real cities do
+            // (`redevelopment_pressure`, world/estate/redevelop.rs). Here
+            // only the days in the high band are counted.
+            if lu != LandUse::Park && !special {
                 let b = &mut self.buildings[bid];
                 b.high_land_days = if tier == Tier::Low && target == Tier::High { b.high_land_days.saturating_add(1) } else { 0 };
-                let tenants = b.households.len() as i64;
-                // Its own free homes go with it.
-                let own = if lu == LandUse::Residential { b.free_homes() as i64 } else { 0 };
-                let noticed = b.notice_until.is_some();
-                let due = b.high_land_days >= REDEVELOP_DAYS && !(crisis && lu == LandUse::Residential);
-                if !due {
-                    if noticed {
-                        // The land fell back: the plan is off.
-                        self.withdraw_notice(bid);
-                    }
-                    false
-                } else if noticed {
-                    // Notice given: it goes once everyone has left or the
-                    // notice has run out.
-                    self.notice_cleared(bid)
-                } else if tenants > 0 && tenants > room - own {
-                    false
-                } else {
-                    room -= tenants + own;
-                    // [r21-homeless] Its households get notice first.
-                    self.notice_cleared(bid)
-                }
-            } else {
-                false
-            };
-            if redevelop {
-                // Torn down and built again: tenants out now, a demolition
-                // site, then a building site, then the new building.
-                let lot = self.buildings[bid].lot;
+            }
+            // [r25-dense fix pass] ... a block of homes. A cheap shop,
+            // workshop or venue on high-tier land is still rebuilt at the
+            // land's tier on its third day there, as on main: nobody is put
+            // out of a home, and it is how a fast-growing town's jobs keep
+            // up with its people. Under the land market's slow rate the
+            // demo town's days 18-22 unemployment rose from 7.1% to 10.2%
+            // over 16 seeds; with this rule back it is 6.6% (bisected:
+            // `docs/density.md`).
+            if lu != LandUse::Park && lu != LandUse::Residential && !special && self.buildings[bid].high_land_days >= REDEVELOP_DAYS && self.buildings[bid].notice_until.is_none() && self.buildings[bid].redev_offer.is_none() {
                 let floors = self.pick_floors(lot, lu, target);
                 self.redevelop(bid, target, floors.max(1), value);
+                self.estate.stats.business_rebuilds_total += 1;
                 continue;
-            } else if lu != LandUse::Park && !special {
+            }
+            if lu != LandUse::Park && !special {
                 // A one-step upgrade in place (refit, tenants stay). A cheap
                 // building on dear land two tiers up is not refitted: it
                 // waits for the redevelopment above, which re-lets it.
                 let refit = target > tier && !(tier == Tier::Low && target == Tier::High)
                     // [pt-growth] A full block of homes is not refitted up
                     // (fewer, dearer flats) while people cannot afford one.
-                    && !(lu == LandUse::Residential && self.short_of_cheap_homes());
+                    && !(lu == LandUse::Residential && short_of_cheap)
+                    && !keeps_cheap;
                 if refit && full && self.rng.random::<f32>() < 0.15 {
                     let b = &mut self.buildings[bid];
-                    b.tier = tier.up();
-                    b.condition = 1.0;
-                    changed = true;
+                    // [r25-dense] (Harvey's answer 3) A full block of homes
+                    // is refitted a tier up only without a net loss of homes:
+                    // its flats split as far as it takes (a Low floor of 3
+                    // becomes a Mid floor of 3, split once); a Mid block,
+                    // whose floors would hold one High flat each, stays.
+                    // (Refits up of full blocks, fewer and dearer flats, were
+                    // most of r25-tall's lost homes and dearer rents.)
+                    let up = tier.up();
+                    let keep = if lu == LandUse::Residential { crate::buildings::refit_split(tier, b.split, up) } else { Some(b.split) };
+                    if let Some(split) = keep {
+                        b.tier = up;
+                        b.split = split;
+                        b.condition = 1.0;
+                        changed = true;
+                    }
                 } else if target < tier && self.rng.random::<f32>() < 0.06 {
                     let b = &mut self.buildings[bid];
                     b.tier = tier.down();
@@ -1128,6 +1128,11 @@ impl World {
         let d = self.economy.housing_demand_by_tier;
         let want = Tier::ALL.into_iter().filter(|t| *t < tier).max_by(|a, b| d[a.index()].total_cmp(&d[b.index()]));
         let pressure = d[..tier.index()].iter().sum::<f32>();
+        // [r25-dense] (Harvey 2026-12-01, answer 1) Cheap homes may go up
+        // on dear land when the demand is for them: r25-tall's rule that
+        // made them middle-tier unless the town was short of cheap homes is
+        // gone. Land value is not class: a poor quarter on dear land stays
+        // cheap and gets denser (docs/review/buildings_density_review_2026-12-01.md).
         if let Some(want) = want {
             if pressure > 3.0 && self.rng.random_bool((pressure / 12.0).clamp(0.3, 0.85) as f64) {
                 tier = want;
@@ -1143,8 +1148,19 @@ impl World {
     /// crisis its homes are never built dearer than the demand asked for
     /// (a suburb or a capsule district puts up starter homes), though a
     /// cheap look still lowers it.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn look_tier(&self, look: crate::districts::Look, lu: LandUse, tier: Tier) -> Tier {
-        let t = look.tier(tier);
+        self.look_tier_with(look.tier(tier), lu, tier)
+    }
+
+    /// [r25-dense] `look_tier` on `lot`: the Walled Quarter's and the
+    /// Shantytown's looks keep the Low tier on a dense block
+    /// (`look_tier_at`).
+    pub(super) fn look_tier_on(&self, look: crate::districts::Look, lu: LandUse, tier: Tier, lot: LotId) -> Tier {
+        self.look_tier_with(self.look_tier_at(look, tier, lot), lu, tier)
+    }
+
+    fn look_tier_with(&self, t: Tier, lu: LandUse, tier: Tier) -> Tier {
         if lu == LandUse::Residential && self.cheap_homes_crisis() {
             t.min(tier)
         } else {
@@ -1206,7 +1222,7 @@ impl World {
         // tier and height that go with it.
         let look = self.district_look_for(lot_id, lu);
         if let Some(l) = look {
-            tier = self.look_tier(l, lu, tier);
+            tier = self.look_tier_on(l, lu, tier, lot_id);
         }
         let mut floors = self.pick_floors(lot_id, lu, tier);
         if let Some(l) = look {
@@ -1220,6 +1236,10 @@ impl World {
         };
         let mut b = Building::new(lot_id, lu, floors, tier, seed, name, self.clock.tick, value);
         b.look = look;
+        // [r25-dense] (Harvey's answer 5) No Stacks, shacks or huts but on
+        // a low-density block away from the towers, or in the Walled
+        // Quarter and the Shantytown.
+        b.prime_site = !self.slum_look_allowed(lot_id, look, value);
         if !self.lots[lot_id].car_access() {
             b.parking_capacity = 0;
         }

@@ -3,6 +3,15 @@
 
 use super::*;
 
+/// [r25-tall] Where a developer's deal stands after a try: done (the
+/// buildings are coming down), waiting on the households' notice, or off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DealStep {
+    Done,
+    Waiting,
+    Off,
+}
+
 impl World {
     /// Where the city presses for more than stands, developers buy the low
     /// buildings out, pull them down and build bigger: the most pressed
@@ -10,6 +19,8 @@ impl World {
     /// building opens as what the market wants).
     pub(in crate::world) fn densify(&mut self) {
         let mut rng = self.erng(erng_salt::DENSIFY);
+        // [r25-tall] Yesterday's deals first, where the notice is up.
+        self.close_densify_deals(&mut rng);
         if self.estate.pressure.samples < 24 {
             return;
         }
@@ -34,6 +45,19 @@ impl World {
             if tick.saturating_sub(b.built_tick) < 3 * 1440 || !self.buyable(id) {
                 continue;
             }
+            // [r25-tall] Under another deal already (the land market's
+            // offer, a tower's site, a deal of the developers' own).
+            if b.notice_until.is_some() || b.redev_offer.is_some() || self.in_densify_deal(id) {
+                continue;
+            }
+            // [r25-dense] Only blocks nobody lives in: an occupied block is
+            // the land market's, at its calibrated rate
+            // (`redevelopment_pressure`). r25-tall let these developers buy
+            // occupied blocks too, outside that rate: redevelopment on the
+            // island went from 79 to 141 a month plus 35 assemblies.
+            if !b.households.is_empty() {
+                continue;
+            }
             // [r18-jobs] A firm that has just grown in place is not sold
             // to be pulled down (two groceries were, two days after their
             // new floors).
@@ -52,6 +76,12 @@ impl World {
             }
         }
         cands.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        // [r25-tall] A block with households in it may be bought too: its
+        // households get notice, the deal is kept (`EstateMarket::deals`)
+        // and this developer closes it when the notice is up. A deal made
+        // counts against the day's few the day it is made, notice or not,
+        // so the developers rebuild no faster than before; the land
+        // market's own pressure is `redevelopment_pressure`.
         let mut done = 0;
         for (gap, bid) in cands.into_iter().take(max * 3) {
             if done >= max {
@@ -77,8 +107,72 @@ impl World {
             // [pt-growth] Small plots are bought up together for one bigger
             // building; a big plot (or one with no small neighbours to buy)
             // is rebuilt on its own.
-            if self.assemble_plots(bid, &mut rng) || self.buy_out_and_rebuild(bid, &mut rng) {
-                done += 1;
+            let (mut step, mut lots) = self.assemble_step(bid, None, &mut rng);
+            if step == DealStep::Off {
+                lots.clear();
+                step = self.buy_out_step(bid, &mut rng, None);
+            }
+            match step {
+                DealStep::Done => done += 1,
+                DealStep::Waiting => {
+                    done += 1;
+                    let day = self.clock.day();
+                    self.estate.deals.insert(bid, crate::estate::DensifyDeal { day, lots });
+                    self.estate.stats.densify_deals_total += 1;
+                }
+                DealStep::Off => {}
+            }
+        }
+    }
+
+    /// [r25-tall] `bid` is a densifying developer's deal or one of the
+    /// plots a deal takes in.
+    pub(in crate::world) fn in_densify_deal(&self, bid: BuildingId) -> bool {
+        if self.estate.deals.is_empty() {
+            return false;
+        }
+        let Some(lot) = self.buildings.get(bid).map(|b| b.lot) else { return false };
+        self.estate.deals.contains_key(&bid) || self.estate.deals.values().any(|d| d.lots.contains(&lot))
+    }
+
+    /// [r25-tall] The densifying developers' deals waiting on a notice:
+    /// closed when it is up (the buildings come down, the new one goes
+    /// up); off when a notice lapsed, the deal has run twice the notice,
+    /// or the sums no longer work, and its notices are then withdrawn.
+    pub(in crate::world) fn close_densify_deals(&mut self, rng: &mut SimRng) {
+        let today = self.clock.day();
+        let deals: Vec<(BuildingId, crate::estate::DensifyDeal)> = self.estate.deals.iter().map(|(b, d)| (*b, d.clone())).collect();
+        for (bid, deal) in deals {
+            let blocks: Vec<BuildingId> = std::iter::once(bid).chain(deal.lots.iter().filter_map(|l| self.lots.get(*l).and_then(|l| l.building))).collect();
+            let gone = self.buildings.get(bid).is_none_or(|b| !b.operating() || b.redev_offer.is_some());
+            let stale = today > deal.day + 2 * crate::citizens::EVICTION_NOTICE_DAYS + 2;
+            // A notice withdrawn or lapsed (`daily_update`) with people still in.
+            let lapsed = blocks.iter().filter_map(|b| self.buildings.get(*b)).any(|b| b.land_use == LandUse::Residential && !b.households.is_empty() && b.notice_until.is_none());
+            let step = if gone || stale || lapsed {
+                DealStep::Off
+            } else if deal.lots.is_empty() {
+                self.buy_out_step(bid, rng, None)
+            } else {
+                self.assemble_step(bid, Some(&deal.lots), rng).0
+            };
+            match step {
+                DealStep::Waiting => {}
+                DealStep::Done => {
+                    self.estate.deals.remove(&bid);
+                    self.estate.stats.densify_deals_closed_total += 1;
+                }
+                DealStep::Off => {
+                    self.estate.deals.remove(&bid);
+                    self.estate.stats.densify_deals_off_total += 1;
+                    for b in blocks {
+                        // Not a notice another deal stands on (a tower's
+                        // site, the land market's offer).
+                        let theirs = self.buildings.get(b).is_some_and(|x| x.redev_offer.is_some() || self.estate.reserved.contains_key(&x.lot));
+                        if !theirs {
+                            self.withdraw_notice(b);
+                        }
+                    }
+                }
             }
         }
     }
@@ -92,64 +186,114 @@ impl World {
     /// out (and remember why), businesses pack up to move. True if it went
     /// ahead.
     pub fn assemble_plots(&mut self, bid: BuildingId, rng: &mut SimRng) -> bool {
-        let Some(b) = self.buildings.get(bid) else { return false };
+        self.assemble_step(bid, None, rng).0 == DealStep::Done
+    }
+
+    /// [r25-tall] `assemble_plots` as a deal: done, waiting on the
+    /// households' notice (with the neighbours' plots it takes, to close
+    /// it on later as `fixed`), or off.
+    pub(in crate::world) fn assemble_step(&mut self, bid: BuildingId, fixed: Option<&[LotId]>, rng: &mut SimRng) -> (DealStep, Vec<LotId>) {
+        let off = (DealStep::Off, Vec::new());
+        let Some(b) = self.buildings.get(bid) else { return off };
         let (lu, lot, old_floors) = (b.land_use, b.lot, b.floors);
         if !matches!(lu, LandUse::Residential | LandUse::Commercial) || b.plot.merged() || old_floors > ASSEMBLY_MAX_OLD_FLOORS || !self.buyable(bid) {
-            return false;
+            return off;
         }
         if self.lots.get(lot).is_none_or(|l| l.area() >= ASSEMBLY_SMALL_LOT || l.landlocked) {
-            return false;
+            return off;
+        }
+        if self.estate.reserved.contains_key(&lot) {
+            return off;
+        }
+        // [r25-tall] On ground since zoned for another use nothing of the
+        // old use is assembled: the buy-out clears the lot for its new
+        // zone (`buy_out_and_rebuild`; r25-keep's review).
+        if self.estate.rezoned.contains_key(&lot) {
+            return off;
         }
         let cap = self.height_cap(lot);
         let want = self.pressure_floors(lot).min(cap);
         if want < ASSEMBLY_MIN_FLOORS.max(old_floors + 2) {
-            return false;
+            return off;
         }
         let owner = b.plot.owner;
         let tick = self.clock.tick;
-        // Grow the block a plot at a time, cheapest touching plot first.
-        let mut ours = vec![lot];
-        while ours.len() < ASSEMBLY_MAX_LOTS {
-            let mut added = false;
-            for (_, l) in self.plots_next_to(&ours, lu, ASSEMBLY_MAX_OLD_FLOORS, owner) {
-                let Some(x) = self.lots.get(l) else { continue };
-                if x.area() >= ASSEMBLY_SMALL_LOT * 1.5 || self.estate.reserved.contains_key(&l) {
-                    continue;
+        // A plot that may join: small, not promised, not rezoned; its
+        // building (if any) no form, not new, open, low and under no other
+        // deal (`mine`: a plot of this deal, under its notice already).
+        let joinable = |w: &World, l: LotId, mine: bool| -> bool {
+            let Some(x) = w.lots.get(l) else { return false };
+            if x.area() >= ASSEMBLY_SMALL_LOT * 1.5 || w.estate.reserved.contains_key(&l) || w.estate.rezoned.contains_key(&l) {
+                return false;
+            }
+            let Some(o) = x.building else { return true };
+            let Some(ob) = w.buildings.get(o) else { return false };
+            if ob.plot.form.is_some() || tick.saturating_sub(ob.built_tick) < 3 * 1440 || ob.redev_offer.is_some() {
+                return false;
+            }
+            // [r25-dense] Nor a block people live in (see `densify`).
+            if !ob.households.is_empty() && !mine {
+                return false;
+            }
+            mine || (ob.notice_until.is_none() && !w.in_densify_deal(o))
+        };
+        let picked: Vec<LotId> = match fixed {
+            Some(lots) => {
+                // The deal's plots as agreed: all still to be had, of its
+                // use, the buildings low and for sale, still one block.
+                let ok = lots.iter().all(|l| {
+                    joinable(self, *l, true)
+                        && self.lots[*l].land_use == lu
+                        && self.lots[*l].building.is_none_or(|o| self.buildings.get(o).is_some_and(|ob| ob.operating() && ob.floors <= ASSEMBLY_MAX_OLD_FLOORS) && self.buyable(o))
+                });
+                let others: Vec<&Lot> = lots.iter().filter_map(|i| self.lots.get(*i)).collect();
+                if !ok || others.len() != lots.len() || merged_lot_within(&self.lots[lot], &others, ASSEMBLY_HULL_SLACK).is_none() {
+                    return off;
                 }
-                if let Some(o) = x.building {
-                    let Some(ob) = self.buildings.get(o) else { continue };
-                    if ob.plot.form.is_some() || tick.saturating_sub(ob.built_tick) < 3 * 1440 {
-                        continue;
+                lots.to_vec()
+            }
+            None => {
+                // Grow the block a plot at a time, cheapest touching plot first.
+                let mut ours = vec![lot];
+                while ours.len() < ASSEMBLY_MAX_LOTS {
+                    let mut added = false;
+                    for (_, l) in self.plots_next_to(&ours, lu, ASSEMBLY_MAX_OLD_FLOORS, owner) {
+                        if !joinable(self, l, false) {
+                            continue;
+                        }
+                        let others: Vec<&Lot> = ours.iter().skip(1).chain(std::iter::once(&l)).filter_map(|i| self.lots.get(*i)).collect();
+                        if merged_lot_within(&self.lots[lot], &others, ASSEMBLY_HULL_SLACK).is_none() {
+                            continue;
+                        }
+                        ours.push(l);
+                        added = true;
+                        break;
+                    }
+                    if !added {
+                        break;
                     }
                 }
-                let others: Vec<&Lot> = ours.iter().skip(1).chain(std::iter::once(&l)).filter_map(|i| self.lots.get(*i)).collect();
-                if merged_lot_within(&self.lots[lot], &others, ASSEMBLY_HULL_SLACK).is_none() {
-                    continue;
+                if ours.len() < ASSEMBLY_MIN_LOTS {
+                    return off;
                 }
-                ours.push(l);
-                added = true;
-                break;
+                ours[1..].to_vec()
             }
-            if !added {
-                break;
-            }
-        }
-        if ours.len() < ASSEMBLY_MIN_LOTS {
-            return false;
-        }
-        let picked: Vec<LotId> = ours[1..].to_vec();
+        };
+        let ours: Vec<LotId> = std::iter::once(lot).chain(picked.iter().copied()).collect();
         let value = self.lot_value(lot);
         let mut tier = Tier::for_land_value(value);
         if lu == LandUse::Residential {
             tier = self.residential_tier(tier);
-            if self.short_of_cheap_homes() {
+            if self.short_of_cheap_homes_now() {
                 tier = tier.min(self.buildings[bid].tier);
             }
         }
         if let Some(l) = self.buildings[bid].look {
-            tier = self.look_tier(l, lu, tier);
+            tier = self.look_tier_on(l, lu, tier, lot);
         }
-        let floors = self.pick_floors(lot, lu, tier).max(want.min(ASSEMBLY_MIN_FLOORS + 2)).clamp(ASSEMBLY_MIN_FLOORS, cap.max(ASSEMBLY_MIN_FLOORS));
+        // [r25-dense] No higher than the assembled block carries.
+        let carry = crate::towers::floors_for_plot(ours.iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum(), lu, true);
+        let floors = self.pick_floors(lot, lu, tier).max(want.min(ASSEMBLY_MIN_FLOORS + 2)).clamp(ASSEMBLY_MIN_FLOORS, cap.min(carry).max(ASSEMBLY_MIN_FLOORS));
         // The sum must pay: every plot at its price against the new block
         // (its land and the homes or jobs across all the plots).
         let price = self.sale_price(bid) + self.plots_price(&picked);
@@ -168,16 +312,24 @@ impl World {
             Tier::Mid => 40_000.0,
             Tier::High => 120_000.0,
         };
+        // [r25-dense] No net loss of homes: the new block holds at least
+        // the homes standing on its plots.
+        if lu == LandUse::Residential {
+            let old: u32 = std::iter::once(bid).chain(picked.iter().filter_map(|l| self.lots.get(*l).and_then(|l| l.building))).filter_map(|b| self.buildings.get(b)).map(|b| b.homes as u32).sum();
+            if (n.homes as u32) < old {
+                return off;
+            }
+        }
         let worth = area as f64 * (25.0 + 400.0 * value.max(0.0) as f64) + (n.homes as f64 + n.jobs as f64) * per_unit;
         if worth < price * 1.2 {
-            return false;
+            return off;
         }
         // [r21-homeless] Not while its tenants would have nowhere to go.
         let blocks: Vec<BuildingId> = std::iter::once(bid).chain(picked.iter().filter_map(|l| self.lots.get(*l).and_then(|l| l.building))).collect();
         let tenants = blocks.iter().filter_map(|b| self.buildings.get(*b)).map(|b| b.households.len()).sum();
         let noticed = blocks.iter().any(|b| self.buildings.get(*b).is_some_and(|b| b.notice_until.is_some()));
         if !noticed && !self.can_rehouse(tenants) {
-            return false;
+            return off;
         }
         // [r21-homeless] Its households get notice first; the deal goes
         // through once they have left or the notice has run out.
@@ -186,7 +338,7 @@ impl World {
             clear &= self.notice_cleared(b);
         }
         if !clear {
-            return false;
+            return (DealStep::Waiting, picked);
         }
         let dev = self.builder_for(lot, rng);
         let dev_name = self.estate.owners.get(dev).map(|o| o.name.clone()).unwrap_or_default();
@@ -213,7 +365,7 @@ impl World {
         s.buyouts_today += 1;
         let (tick, pos) = (self.clock.tick, self.lots.get(lot).map(|l| l.center).unwrap_or_default());
         self.skyline.push_news(tick, format!("{dev_name} buys {} plots round {name} for {}-floor block", ours.len(), crate::names::a(&floors.to_string())), pos, Some(bid));
-        true
+        (DealStep::Done, picked)
     }
 
     /// [r21-homeless] Free homes the town could rehouse tenants in today:
@@ -244,8 +396,44 @@ impl World {
 
     /// [pt-growth] People in town (on the street, or turned away at the
     /// edge) who could not find a home they can afford.
+    /// [r25-tall] ... and only while the cheap homes standing free would
+    /// not take them in: households under notice count as demand while
+    /// they search, and a town with cheap homes to spare is not short of
+    /// them (a cheap block on dear land was rebuilt cheap again and again
+    /// on that count: r25-tall's review).
     pub fn short_of_cheap_homes(&self) -> bool {
-        self.economy.housing_demand_by_tier[Tier::Low.index()] > 2.0 || self.homeless_people() > 20
+        let demand = self.economy.housing_demand_by_tier[Tier::Low.index()];
+        let homeless = self.homeless_people();
+        if demand <= 2.0 && homeless <= 20 {
+            return false;
+        }
+        let waiting = self.households.values().filter(|h| h.home.is_none() && !h.members.is_empty()).count() as f32;
+        (self.free_cheap_homes() as f32) < waiting.max(demand)
+    }
+
+    /// [r25-dense] [`World::short_of_cheap_homes`] once a tick: the
+    /// builders' and developers' passes ask it for every building they
+    /// put up, and it counts every household and building (r25-tall's
+    /// review).
+    pub(in crate::world) fn short_of_cheap_homes_now(&mut self) -> bool {
+        let tick = self.clock.tick;
+        if let Some((t, v)) = self.estate.short_cheap_memo {
+            if t == tick {
+                return v;
+            }
+        }
+        let v = self.short_of_cheap_homes();
+        self.estate.short_cheap_memo = Some((tick, v));
+        v
+    }
+
+    /// [r25-tall] Free homes in open low-tier blocks.
+    pub fn free_cheap_homes(&self) -> u32 {
+        self.buildings
+            .values()
+            .filter(|b| b.land_use == LandUse::Residential && b.tier == Tier::Low && b.construction.is_none() && b.annex.is_none() && b.operating())
+            .map(|b| b.free_homes() as u32)
+            .sum()
     }
 
     /// [r19-housing] A housing crisis: more than 2% of the town (and over
@@ -318,8 +506,22 @@ impl World {
     /// A developer buys `bid` at its sale price, pulls it down and builds
     /// bigger at the land's tier. True if it went ahead.
     pub fn buy_out_and_rebuild(&mut self, bid: BuildingId, rng: &mut SimRng) -> bool {
+        self.buy_out_step(bid, rng, None) == DealStep::Done
+    }
+
+    /// [r25-tall] `buy_out_and_rebuild` as a deal: done, waiting on the
+    /// households' notice, or off. `at`: the tier a land market sale
+    /// rebuilds at (`RedevCase::tier`: the land's, the district's look
+    /// counted), not held down while the town is short of cheap homes: a
+    /// cheap block sold because it stands on dear land is not put up cheap
+    /// on it again (r25-tall's review: it was, and sold again 12 days on).
+    pub(in crate::world) fn buy_out_step(&mut self, bid: BuildingId, rng: &mut SimRng, at: Option<Tier>) -> DealStep {
         if !self.buyable(bid) {
-            return false;
+            return DealStep::Off;
+        }
+        // [r25-tall] Its plot is promised to a tower's site already.
+        if self.buildings.get(bid).is_some_and(|b| self.estate.reserved.contains_key(&b.lot)) {
+            return DealStep::Off;
         }
         let price = self.sale_price(bid);
         let (lu, lot, old_floors, name, had_business) = {
@@ -327,38 +529,53 @@ impl World {
             (b.land_use, b.lot, b.floors, b.name.clone(), b.business.is_some())
         };
         let value = self.lot_value(lot);
-        let mut tier = Tier::for_land_value(value);
-        if lu == LandUse::Residential {
-            tier = self.residential_tier(tier);
-            // [pt-growth] While people cannot afford a home, cheap homes
-            // are rebuilt cheap (taller, more of them), not dearer.
-            if self.short_of_cheap_homes() {
-                tier = tier.min(self.buildings[bid].tier);
+        let tier = match at {
+            Some(t) => t,
+            None => {
+                let mut tier = Tier::for_land_value(value);
+                if lu == LandUse::Residential {
+                    tier = self.residential_tier(tier);
+                    // [pt-growth] While people cannot afford a home, cheap
+                    // homes are rebuilt cheap (taller, more of them).
+                    if self.short_of_cheap_homes_now() {
+                        tier = tier.min(self.buildings[bid].tier);
+                    }
+                }
+                if let Some(l) = self.buildings[bid].look {
+                    tier = self.look_tier_on(l, lu, tier, lot);
+                }
+                tier
             }
-        }
-        if let Some(l) = self.buildings[bid].look {
-            tier = self.look_tier(l, lu, tier);
-        }
+        };
         // [pt-growth] Built towards the land density a step at a time: up
         // to three times as tall (and two floors) as what stood, never past
         // what it and the neighbours allow, so a street of walk-ups becomes
         // mid-rise and only later (rebuilt again as it gets busier) towers.
-        let cap = self.height_cap(lot);
+        // [r25-dense] No higher than the plot carries (a 136 m² plot was
+        // rebuilt to 40 floors: r25-tall's review).
+        let cap = self.height_cap(lot).min(self.rebuild_floor_cap(bid));
         let want = self.pressure_floors(lot).min(cap).min(old_floors.saturating_mul(3).saturating_add(2));
         let floors = self.pick_floors(lot, lu, tier).max(old_floors + 1).max(want).min(cap.max(old_floors + 1)).min(old_floors.saturating_mul(3).saturating_add(2).max(old_floors + 1));
+        // [r25-dense] (Harvey's answer 3) A block of homes is rebuilt at a
+        // higher tier only if it keeps at least as many homes; on a dense,
+        // full, cheap block it stays Low. No tier keeps them: no sale.
+        let Some((tier, floors)) = self.rebuild_keeping_homes(bid, tier, floors, cap.max(old_floors + 1)) else {
+            self.estate.stats.held_for_homes_total += 1;
+            return DealStep::Off;
+        };
         // A better use, or no sale: what the new building is worth (land
         // and structure, no goodwill yet) must clear the price by a fifth.
         // A thriving business's goodwill keeps it off the market.
         if self.value_of_new(bid, tier, floors) < price * 1.2 {
-            return false;
+            return DealStep::Off;
         }
         // [r21-homeless] Not while its tenants would have nowhere to go, and
         // only after their notice.
         if self.buildings[bid].notice_until.is_none() && !self.can_rehouse(self.buildings[bid].households.len()) {
-            return false;
+            return DealStep::Off;
         }
         if !self.notice_cleared(bid) {
-            return false;
+            return DealStep::Waiting;
         }
         // [companies] Bought by a local builder (the nearest, or a new one).
         let dev = self.builder_for(lot, rng);
@@ -381,7 +598,7 @@ impl World {
             self.tag_demolition(bid, crate::buildings::DemolitionReason::Redevelopment);
             self.estate.stats.buyouts_total += 1;
             self.estate.stats.buyouts_today += 1;
-            return true;
+            return DealStep::Done;
         }
         self.redevelop_with(bid, tier, floors, value, memory, false);
         self.tag_demolition(bid, crate::buildings::DemolitionReason::Redevelopment);
@@ -396,7 +613,7 @@ impl World {
         self.give_to(bid, dev, price);
         self.estate.stats.buyouts_total += 1;
         self.estate.stats.buyouts_today += 1;
-        true
+        DealStep::Done
     }
 
     /// The "wants to expand" trigger: the business says so itself
@@ -506,6 +723,11 @@ impl World {
         let Some(kind) = b.business.as_ref().map(|z| z.kind) else { return false };
         let Some(form) = expansion_form(kind) else { return false };
         if !b.plot.pending_lots.is_empty() || b.construction.is_some() || b.plot.tower.is_some() || b.plot.megablock.is_some() {
+            return false;
+        }
+        // [r25-tall] A firm on ground since zoned for another use does not
+        // rebuild bigger in its old use there.
+        if self.estate.rezoned.contains_key(&b.lot) {
             return false;
         }
         // [land-assembly] Open-ground trades spread over the land round

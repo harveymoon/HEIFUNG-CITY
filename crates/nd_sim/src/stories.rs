@@ -60,6 +60,13 @@ pub struct Policies {
     /// Bed levy: share of a hotel night added to the tourist tax here.
     #[serde(default)]
     pub bed_levy: f32,
+    /// [r25-dense] (Harvey's answer 7) Air rights, as in New York: a
+    /// supertall here must buy the neighbouring blocks' air rights (every
+    /// building against its site must be for sale, and is paid a share of
+    /// its price) before it rises. Off: no such need. Not a levy, so not in
+    /// the books' rows (`Policy`); the District panel's toggle.
+    #[serde(default)]
+    pub air_rights: bool,
 }
 
 /// One policy dial, for the books and the UI.

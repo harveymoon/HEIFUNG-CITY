@@ -532,7 +532,8 @@ Citizens are rendered from their simulated positions every frame.
   offices always). Kinds that need their site or a pressure (`BusinessKind::needs_site`) are
   never the market's blind pick. A business pays a share of its staff's wages each night;
   five days deep in debt (under -300) it closes, its staff are laid off, and a week later the
-  building is demolished; a cheap building on dear land is redeveloped after three days.
+  building is demolished; a cheap building on dear land is bought out and rebuilt by the land market, a few such buildings in a hundred a year ([r25-tall], `docs/redevelopment_pressure.md`; it was every one of them on its third day).
+  [r25-dense] Land value, class and density are separate: a dense, full block of cheap homes on dear land stays cheap and gets denser in place (split flats, rooftop storeys), a rebuild keeps at least as many homes, the Stacks stand only on low-density blocks (and in the Walled Quarter and the Shantytown, where cheap blocks stack up), towers prefer towers and shun blocks full of families, rare holdouts, an air-rights district policy (`docs/density.md`).
 - **Business pressure** (`nd_sim::pressure`, `world/pressure.rs`): pressures open the trades
   a city needs for reasons the market does not see. At midnight each reads a cause, smoothed
   (40% of today), into `wanted` (businesses the cause would keep busy) against `have` (open
@@ -1451,8 +1452,26 @@ Citizens are rendered from their simulated positions every frame.
   the remote `plan` all show it, and Implement asks first. Specials own their ground: zoned lots
   under a facility footprint go, placement over a built lot is refused, and development never
   builds under a footprint.
-- **Redevelopment and density**: a Low-tier building on High-value land for three days is
-  rebuilt in place at the land's tier; rents rise and the displacement rules move people on.
+- **Redevelopment and density**: [r25-tall] (Harvey flag 10) *redevelopment pressure*
+  (`world/estate/redevelop.rs`, `docs/redevelopment_pressure.md` with the real figures): a building
+  whose land supports a dearer tier (or a low-rise within 60 m of a tower, or one on ground zoned
+  for another use) and where a new building would be worth twice its sale price draws each midnight
+  against a real yearly rate (1.5% just over the line to 6% at six times, twice for a bottom-tier
+  building on high-tier land, at most 15%; a game year is 4 days, so a quarter of that a day; a hash,
+  no world random numbers). On a hit a developer's offer is accepted (`Building::redev_offer`): its
+  households get the 3 days' notice, then it is sold (`buy_out_and_rebuild`), pulled down and
+  rebuilt at the land's tier, taller; on rezoned ground the lot is cleared for its new zone. Not in
+  a housing crisis or while the tenants would not fit in the free homes; never the city's
+  buildings, parks, historic districts, towers, corporate or elite holdings, or anything under 12
+  days old. Card and `inspect` (`redevelopment`) show the case and the offer. (Before: a Low-tier
+  building on High-value land for three days was rebuilt, whole streets the same night, and the
+  same pass withdrew every other developer's notice the next midnight.) The land market closes
+  only its own offers and tower/HQ site plots; a densifying developer that gives notice keeps its
+  own deal (`EstateMarket::deals`, the plots of an assembly with it), counted against its few a
+  day, and closes it when the notice is up (`close_densify_deals`). Rents rise and the
+  displacement rules move people on. `Building::prime_site` (built on land worth 0.5+): never a
+  bottom-tier style (the Stacks and the slum family, shacks, trailers, huts: `choose::bottom_tier`),
+  no box home.
   [pt-growth] *How an area evolves* (Harvey's model): new ground starts as low suburbs (the
   neighbour rule and quiet land hold the first houses to one or two storeys, cheap homes to
   one); people walking the streets raise the *land density* (below); where it asks for four
@@ -1598,7 +1617,7 @@ Citizens are rendered from their simulated positions every frame.
   *Its day*: it skims 40% of each holding's profit (a till keeps 500) into its purse, pays
   the player's levy and [r15-money] its bank (0.03% interest a day on its debt and 0.5% of the debt
   paid back, out of its cash; unpaid interest is added to the debt); with no HQ it buys the dearest, most pressed commercial plots downtown it
-  can assemble (up to three touching, 900 m²) and raises a tower there (pressure floors + 10,
+  can assemble (up to four touching, 1,200 m², low-rises against it bought in; floors held to 30 m² of site a floor, no headquarters that day where none of the best sites can assemble its ring: [r25-tall]) and raises a tower there (pressure floors + 10,
   18..40 floors; hook for feat/supertall: order it as a league tower when the city's height
   limit allows). It buys up to three things a day nearest its HQ *by road* (one Dijkstra per HQ,
   cached against the road network's version): businesses in profit (over their last three days) of any kind (a kind it does
@@ -2345,8 +2364,12 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   limit, scored by value x (pressure floors + neighbour floors / 12). The height: 6-24% over the
   tallest standing or rising (the record) when demand is 0.2+ and the money (height² x $900 plus the
   plots) is there, else a skyscraper under the record; never over the limit or what the town can
-  carry (110 m + 0.05 m a person). The site: a supertall needs two plots and 1,500 m², a megatall
-  three and 2,600 m² (a skyscraper one and 700 m²): touching plots of its land use are bought, vacant
+  carry (110 m + 0.05 m a person). The site [r25-tall]: what the base and podium take
+  (`towers::site_area_for`: 900 m² at 150 m, 2,770 m² at 320 m, 4,480 m² at 427 m, capped at 5,000;
+  One Vanderbilt stands on 4,092 m²; it was 700 / 1,500 / 2,600 m² by class), up to 14 plots; a site
+  that cannot be assembled that big carries a lower tower (`height_for_site`); every low-rise (6
+  floors or fewer) left hard against the site is bought into it as plaza, or the site is passed
+  over (`World::tower_site`); homes on site plots get 3 days' notice before they come down. Touching plots of its land use are bought, vacant
   first then cheapest, never the city's, a home bought outright, a billionaire's, a merged building
   or another tower, as long as they make one compact block (hull within 18%). The grown buildings
   come down (residents move with a memory), the plots join as their rubble goes, and the podium and

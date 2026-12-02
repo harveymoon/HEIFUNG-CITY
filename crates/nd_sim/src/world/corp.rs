@@ -563,7 +563,7 @@ impl World {
     pub(super) fn hq_plot_ok(&self, lid: LotId) -> bool {
         let Some(l) = self.lots.get(lid) else { return false };
         // [r4-decks] Nor under a raised road.
-        if l.land_use != LandUse::Commercial || !self.site_clear(lid, SiteRule::STREET_NOT_HISTORIC) || self.under_a_deck(lid) {
+        if l.land_use != LandUse::Commercial || !self.site_clear(lid, SiteRule::STREET_NOT_HISTORIC) || self.under_a_deck(lid) || self.estate.rezoned.contains_key(&lid) {
             return false;
         }
         match l.building {
@@ -574,7 +574,13 @@ impl World {
 
     /// The best downtown site: the dearest, most pressed commercial plot
     /// with street access, with touching plots added (up to
-    /// [`HQ_MAX_PLOTS`]) while the footprint is under 900 m².
+    /// [`HQ_MAX_PLOTS`]) while the footprint is under [`HQ_SITE_M2`].
+    /// [r25-tall] (Harvey flag 10) Low commercial buildings left hard
+    /// against the site are bought into it; a site where one cannot be is
+    /// passed over, as a league tower's is (`World::tower_site`): no
+    /// headquarters today if none of the best sites can (the corp tries
+    /// again tomorrow). A low-rise of another use beside it stays, under
+    /// the land market's pressure (`redev_case`'s tower shadow).
     pub fn hq_site(&self) -> Option<Vec<LotId>> {
         let mut cands: Vec<(f32, LotId)> = self
             .lots
@@ -583,15 +589,24 @@ impl World {
             .map(|(id, l)| (self.lot_value(id) * (1.0 + self.pressure_floors(id) as f32 / 10.0) + l.area() / 20_000.0, id))
             .collect();
         cands.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        let max = HQ_MAX_PLOTS.min(MAX_MERGED_LOTS);
+        // [r25-dense] A site with a low-rise of another use against it
+        // (`other_use_low_rises_against`) only if no clean one is found.
+        let mut fallback: Option<Vec<LotId>> = None;
         for (_, primary) in cands.into_iter().take(24) {
             let p = &self.lots[primary];
             let mut ours = vec![primary];
             let mut area = p.area();
-            while area < 900.0 && ours.len() < HQ_MAX_PLOTS.min(MAX_MERGED_LOTS) {
+            // The cheapest touching plot that keeps the block compact
+            // (`low_only`: the ring of low-rises).
+            let next = |ours: &[LotId], low_only: bool| -> Option<LotId> {
                 let mine: Vec<&Lot> = ours.iter().filter_map(|l| self.lots.get(*l)).collect();
                 let mut next: Option<(f32, LotId)> = None;
                 for (lid, l) in self.lots.iter() {
                     if ours.contains(&lid) || !mine.iter().any(|m| m.center.distance(l.center) < 120.0 && lots_touch(m, l)) || !self.hq_plot_ok(lid) {
+                        continue;
+                    }
+                    if low_only && !self.low_rise_on(lid, LandUse::Commercial) {
                         continue;
                     }
                     let others: Vec<&Lot> = ours.iter().skip(1).chain(std::iter::once(&lid)).filter_map(|x| self.lots.get(*x)).collect();
@@ -603,15 +618,38 @@ impl World {
                         next = Some((cost, lid));
                     }
                 }
-                let Some((_, lid)) = next else { break };
+                next.map(|(_, lid)| lid)
+            };
+            while area < HQ_SITE_M2 && ours.len() < max {
+                let Some(lid) = next(&ours, false) else { break };
                 area += self.lots[lid].area();
                 ours.push(lid);
             }
-            if area >= 450.0 {
-                return Some(ours);
+            if area < 450.0 {
+                continue;
+            }
+            // The ring.
+            let ringed = loop {
+                let mine: Vec<&Lot> = ours.iter().filter_map(|l| self.lots.get(*l)).collect();
+                let against = self.lots.iter().any(|(lid, l)| !ours.contains(&lid) && self.low_rise_on(lid, LandUse::Commercial) && mine.iter().any(|m| m.center.distance(l.center) < 120.0 && lots_touch(m, l)));
+                if !against {
+                    break true;
+                }
+                match (ours.len() < max).then(|| next(&ours, true)).flatten() {
+                    Some(lid) => ours.push(lid),
+                    None => break false,
+                }
+            };
+            if ringed {
+                if self.other_use_low_rises_against(&ours) == 0 {
+                    return Some(ours);
+                }
+                if fallback.is_none() {
+                    fallback = Some(ours);
+                }
             }
         }
-        None
+        fallback
     }
 
     /// Build the corp's headquarters downtown: buy the site, pull down what
@@ -627,7 +665,11 @@ impl World {
         };
         let short = name.split_whitespace().next().unwrap_or(&name).to_string();
         let primary = plots[0];
-        let floors = self.hq_floors(primary);
+        // [r25-tall] As tall as its site carries (a 40-floor office tower
+        // wants about 1,200 m²: 30 m² of site a floor).
+        let area: f32 = plots.iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum();
+        let carry = ((area / HQ_SITE_M2_PER_FLOOR) as u8).max(HQ_MIN_FLOORS);
+        let floors = self.hq_floors(primary).min(carry);
         let value = self.lot_value(primary);
         let price: f64 = self.plots_price(&plots);
         let memory = format!("{name} bought the block for its headquarters. We had to go.");

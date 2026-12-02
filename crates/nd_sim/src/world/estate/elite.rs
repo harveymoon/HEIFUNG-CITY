@@ -297,7 +297,10 @@ impl World {
             let mut cheap: Vec<(f32, BuildingId)> = self
                 .buildings
                 .iter()
-                .filter(|(id, b)| b.land_use == LandUse::Residential && b.tier == Tier::Low && b.plot.form.is_none() && self.buyable(*id))
+                // [r25-tall] Not one on ground zoned for another use: the
+                // old use is not rebuilt there (the market's buy-out
+                // clears it for the new zone).
+                .filter(|(id, b)| b.land_use == LandUse::Residential && b.tier == Tier::Low && b.plot.form.is_none() && self.buyable(*id) && !self.estate.rezoned.contains_key(&b.lot))
                 .filter_map(|(id, b)| self.lots.get(b.lot).map(|l| (l.center.distance(n.center), id)))
                 .filter(|(d, _)| *d < n.radius)
                 .collect();

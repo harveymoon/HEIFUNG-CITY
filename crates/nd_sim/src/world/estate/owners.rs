@@ -430,6 +430,15 @@ impl World {
                     if let Some(b) = self.buildings.get_mut(bid) {
                         b.plot.pending_lots.push(l);
                     }
+                    // [r25-tall] (Harvey flag 10) A block of homes bought
+                    // for a tower's or a headquarters' site: its households
+                    // get the usual notice, and it comes down when that is
+                    // up (`World::close_offers`); the plot is promised to
+                    // the tower meanwhile.
+                    if reason == crate::buildings::DemolitionReason::Landmark && !self.notice_cleared(other) {
+                        self.buildings[other].redev_offer = Some(self.clock.day());
+                        continue;
+                    }
                     self.demolish_with(other, None, Some(memory));
                     self.tag_demolition(other, reason);
                     // Cleared at once (a car park, a site at groundworks).
@@ -448,6 +457,13 @@ impl World {
         let mut out: Vec<(f64, LotId)> = Vec::new();
         for (lid, l) in self.lots.iter() {
             if l.land_use != lu || ours.contains(&lid) || !self.site_clear(lid, SiteRule::ANY) {
+                continue;
+            }
+            // [r25-tall] A plot under a building on ground since zoned for
+            // another use joins nothing of the old use (a firm growing, a
+            // family's house, an assembly, a mall): it is cleared for its
+            // new zone when that building is sold (`buy_out_and_rebuild`).
+            if self.estate.rezoned.contains_key(&lid) {
                 continue;
             }
             // [r4-decks] A plot under a raised road joins no bigger building.

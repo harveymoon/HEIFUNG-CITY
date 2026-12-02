@@ -9,6 +9,10 @@ use super::*;
 #[allow(clippy::too_many_arguments)]
 pub fn choose_style(lot: &Lot, land_use: LandUse, floors: u8, tier: Tier, seed: u64, rules: &BuildingRules, extras: &Extras) -> Style {
     let style = pick_style(lot, land_use, floors, tier, seed, rules, extras);
+    // [r25-tall] (Harvey flag 10) Nothing built on dear land is in a
+    // bottom-tier style, whatever the tier, the district's look or a stack
+    // developer's boxes.
+    let style = if extras.prime_site && bottom_tier(style) { prime_alternative(lot, land_use, floors, tier, seed, rules, extras).unwrap_or(style) } else { style };
     // [r17-fixes] (photo 2026-11-24 F4) A container yard in the depot look
     // keeps its stacks between the front bays and a warehouse along the
     // back: on a lot too shallow or narrow for both it laid none, so the
@@ -18,6 +22,43 @@ pub fn choose_style(lot: &Lot, land_use: LandUse, floors: u8, tier: Tier, seed: 
         return Style::ContainerYard;
     }
     style
+}
+
+/// [r25-tall] (Harvey flag 10) The bottom-tier styles: the slum family (the
+/// Stacks, walled blocks, capsule hotels, tin shacks, stilt houses, self-
+/// built stacks) and the one-storey shacks, trailers and huts. Never
+/// chosen for a building on dear land (`Extras::prime_site`).
+pub fn bottom_tier(style: Style) -> bool {
+    adjacency::traits(style).0 == adjacency::Family::Slum || matches!(style, Style::Shacks | Style::TrailerPark | Style::Huts)
+}
+
+/// [r25-tall] What stands in for a bottom-tier pick on dear land: the first
+/// of the district look's menu for the tier, the look's menu a tier up,
+/// the land use's menu for the tier and that menu a tier up which has
+/// anything else, picked by weight, fit and neighbours. (Cheap homes on
+/// dear land come out as walk-up tenements; in a Kowloon district as
+/// pencil towers and twin slabs.)
+fn prime_alternative(lot: &Lot, land_use: LandUse, floors: u8, tier: Tier, seed: u64, rules: &BuildingRules, extras: &Extras) -> Option<Style> {
+    let site = adjacency::Site { floors, frontage: lot.width() };
+    let mut rng = rng_for(seed, 12);
+    let mut menus: Vec<Vec<(Style, f32)>> = Vec::new();
+    for t in [tier, tier.up()] {
+        if let Some(m) = extras.look.and_then(|l| district::look_styles(l, land_use, t)) {
+            menus.push(m.to_vec());
+        }
+    }
+    for t in [tier, tier.up()] {
+        menus.push(rules.options(land_use, t).into_iter().map(|o| (o.style, o.weight)).collect());
+    }
+    for menu in menus {
+        let ok: Vec<(Style, f32)> = menu.into_iter().filter(|(s, _)| !bottom_tier(*s)).collect();
+        if ok.is_empty() {
+            continue;
+        }
+        let weights: Vec<f32> = ok.iter().map(|(s, w)| w * adjacency::site_fit(*s, &site) * adjacency::neighbour_factor(*s, extras.neighbours)).collect();
+        return Some(weighted_index(&weights, &mut rng).map_or(ok[0].0, |i| ok[i].0));
+    }
+    None
 }
 
 /// [r17-fixes] The smallest lot (depth, frontage, metres) the depot look

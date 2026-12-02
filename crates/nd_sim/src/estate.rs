@@ -533,6 +533,60 @@ pub struct EstateStats {
     /// (`BackUse::ALL` order), and the jobs the extensions added.
     pub back_lots_by_use: [u32; 4],
     pub back_lot_jobs_total: u32,
+    /// [r25-tall] Redevelopment pressure (`world/estate/redevelop.rs`):
+    /// offers accepted, sales closed (the building came down), offers that
+    /// fell through, and offers not made because the tenants would have
+    /// had nowhere to go.
+    pub redev_offers_total: u32,
+    pub redev_sales_total: u32,
+    pub redev_lapsed_total: u32,
+    pub redev_held_total: u32,
+    /// [r25-tall] Densifying developers' deals that waited on a notice:
+    /// made, closed (the buildings came down) and off (the notice lapsed or
+    /// the sums stopped working).
+    #[serde(default)]
+    pub densify_deals_total: u32,
+    #[serde(default)]
+    pub densify_deals_closed_total: u32,
+    #[serde(default)]
+    pub densify_deals_off_total: u32,
+    /// [r25-dense] Rebuilds of homes called off because no tier would
+    /// keep as many homes as stood (no net loss, Harvey's answer 3).
+    #[serde(default)]
+    pub held_for_homes_total: u32,
+    /// [r25-dense] Flats split (a building one step further) and joined
+    /// again; rooftop storeys added; the Stacks of the Walled Quarter and
+    /// the Shantytown grown into denser blocks.
+    #[serde(default)]
+    pub splits_total: u32,
+    #[serde(default)]
+    pub unsplits_total: u32,
+    #[serde(default)]
+    pub rooftops_total: u32,
+    #[serde(default)]
+    pub stacks_grown_total: u32,
+    /// [r25-dense] Tower sites with a holdout left standing, holdouts sold
+    /// in the end, and plots bought for air rights.
+    #[serde(default)]
+    pub holdouts_total: u32,
+    #[serde(default)]
+    pub holdouts_sold_total: u32,
+    #[serde(default)]
+    pub air_rights_plots_total: u32,
+    /// [r25-dense] Dollars paid: holdouts' premiums over the asking price,
+    /// and air rights, each from the tower's developer to the owners.
+    #[serde(default)]
+    pub holdout_premiums_paid: f64,
+    /// [r25-dense fix pass] Cheap businesses on high-tier land rebuilt at
+    /// the land's tier on their third day there (`daily_update`, as main).
+    #[serde(default)]
+    pub business_rebuilds_total: u32,
+    /// [r25-dense] Homes built of real boxes within a tower's shadow
+    /// reclad as walk-ups (`World::reface_by_towers`).
+    #[serde(default)]
+    pub box_homes_reclad_total: u32,
+    #[serde(default)]
+    pub air_rights_paid: f64,
 }
 
 // ── the pressure grid ────────────────────────────────────────────────────────
@@ -560,12 +614,95 @@ pub struct Pressure {
     /// wait for `PRESSURE_MIN_POP` people.
     #[serde(default)]
     pub always: bool,
+    /// [r25-dense] Who lives on each cell, counted once a day
+    /// (`World::daily_density`): see [`BlockCell`]. People living here,
+    /// not people passing (Harvey's answer 2: footfall still sets height,
+    /// `value` and `foot`). Empty until the first midnight (an old save).
+    /// Not written while empty, so a save without it reads the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<BlockCell>,
+}
+
+/// [r25-dense] One cell's homes and the people in them, as counted at
+/// midnight: residents, homes, room (people the homes are meant for: 3 /
+/// 4 / 5 a home by tier, less in split flats), low-tier homes and the
+/// households in them. Saturating counts.
+pub type BlockCell = [u16; 5];
+pub const BLOCK_RESIDENTS: usize = 0;
+pub const BLOCK_HOMES: usize = 1;
+pub const BLOCK_ROOM: usize = 2;
+pub const BLOCK_LOW_HOMES: usize = 3;
+pub const BLOCK_LOW_TAKEN: usize = 4;
+
+/// [r25-dense] A cell's area in hectares (64 m x 64 m).
+pub const CELL_HA: f32 = PRESSURE_CELL * PRESSURE_CELL / 10_000.0;
+/// [r25-dense] Residents a hectare from which a block counts as dense
+/// (gross, over the whole 64 m cell, streets included). Harvey's cities:
+/// lived-in hectares average 75-320; Low blocks of 17-20 floors reach
+/// 400-600; Mong Kok was about 1,300.
+pub const DENSE_PER_HA: f32 = 250.0;
+/// [r25-dense] ... and from which it counts as low density (where the
+/// Stacks, shacks and huts may stand).
+pub const LOW_DENSITY_PER_HA: f32 = 120.0;
+/// [r25-dense] A cell is mostly cheap homes from this share of Low homes.
+pub const POOR_LOW_SHARE: f32 = 0.6;
+/// [r25-dense] ... and its cheap homes full from this share taken.
+pub const FULL_SHARE: f32 = 0.9;
+
+/// [r25-dense] How a block is lived in (`Pressure::block_at`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BlockDensity {
+    /// Residents a hectare (gross, over the 64 m cell).
+    pub per_ha: f32,
+    /// Residents over the room their homes are meant for (1: as meant).
+    pub crowding: f32,
+    /// Share of the homes that are Low tier.
+    pub low_share: f32,
+    /// Share of the Low homes with a household in.
+    pub low_full: f32,
+    pub residents: u32,
+    pub homes: u32,
+    pub low_homes: u32,
+}
+
+impl BlockDensity {
+    pub fn from_cell(c: &BlockCell) -> Self {
+        let r = c[BLOCK_RESIDENTS] as f32;
+        let homes = c[BLOCK_HOMES] as f32;
+        let low = c[BLOCK_LOW_HOMES] as f32;
+        Self {
+            per_ha: r / CELL_HA,
+            crowding: if c[BLOCK_ROOM] > 0 { r / c[BLOCK_ROOM] as f32 } else { 0.0 },
+            low_share: if homes > 0.0 { low / homes } else { 0.0 },
+            low_full: if low > 0.0 { c[BLOCK_LOW_TAKEN] as f32 / low } else { 0.0 },
+            residents: c[BLOCK_RESIDENTS] as u32,
+            homes: c[BLOCK_HOMES] as u32,
+            low_homes: c[BLOCK_LOW_HOMES] as u32,
+        }
+    }
+
+    /// Dense (`DENSE_PER_HA`).
+    pub fn dense(&self) -> bool {
+        self.per_ha >= DENSE_PER_HA
+    }
+
+    /// Dense, mostly cheap homes, and those full: the Sham Shui Po case
+    /// (Harvey's answer 3: it stays cheap, and gets denser).
+    pub fn dense_poor_full(&self) -> bool {
+        self.dense() && self.low_share >= POOR_LOW_SHARE && self.low_full >= FULL_SHARE
+    }
+
+    /// Low density: the only blocks the Stacks, shacks and huts go up on
+    /// outside the Walled Quarter and the Shantytown (answer 5).
+    pub fn low_density(&self) -> bool {
+        self.per_ha < LOW_DENSITY_PER_HA
+    }
 }
 
 impl Pressure {
     pub fn new(half: f32) -> Self {
         let n = ((half * 2.0) / PRESSURE_CELL).ceil().max(1.0) as usize;
-        Self { half, n, value: vec![0.0; n * n], congestion: vec![0.0; n * n], mobility: vec![1.0; n * n], samples: 0, foot: vec![0.0; n * n], always: false }
+        Self { half, n, value: vec![0.0; n * n], congestion: vec![0.0; n * n], mobility: vec![1.0; n * n], samples: 0, foot: vec![0.0; n * n], always: false, blocks: Vec::new() }
     }
 
     /// [sweep-sim] Grow the grid to `half` (an old save's smaller grid),
@@ -583,6 +720,8 @@ impl Pressure {
         self.congestion = pad(&self.congestion, self.n, n, off, 0.0);
         self.mobility = pad(&self.mobility, self.n, n, off, 1.0);
         self.foot = pad(&self.foot, self.n, n, off, 0.0);
+        // [r25-dense] Counted again at midnight.
+        self.blocks.clear();
         self.half = half;
         self.n = n;
         true
@@ -689,6 +828,13 @@ impl Pressure {
         self.blended(&self.value, p)
     }
 
+    /// [r25-dense] How the block at `p` is lived in (its cell, not
+    /// blended: a block is its own); `None` before the first count.
+    pub fn block_at(&self, p: Vec2) -> Option<BlockDensity> {
+        let i = self.index(p)?;
+        self.blocks.get(i).map(BlockDensity::from_cell)
+    }
+
     pub fn mobility_at(&self, p: Vec2) -> f32 {
         self.index(p).map_or(1.0, |i| self.mobility[i])
     }
@@ -736,6 +882,48 @@ pub struct EstateMarket {
     /// gone (`World::settle_rezoned_lots`). Made again by every rebuild.
     #[serde(default)]
     pub rezoned: BTreeMap<LotId, Rezoned>,
+    /// [r25-tall] The land market's redevelopment pressure has run in this
+    /// city (false in a save from before it: its standing notices, given
+    /// under the old three-day rule, are withdrawn on the first midnight).
+    #[serde(default)]
+    pub redev_market: bool,
+    /// [r25-tall] Densifying developers' deals waiting on the tenants'
+    /// notice, by the building they are rebuilding (`World::densify`):
+    /// closed by the same developer when the notice is up, off if it
+    /// lapses. Each counts against the day's few on the day it is made.
+    #[serde(default)]
+    pub deals: BTreeMap<BuildingId, DensifyDeal>,
+    /// [r25-dense] `World::short_of_cheap_homes` worked out once a tick
+    /// (it counts every household and building): the tick and the answer.
+    /// Not saved: worked out again on the first call after a load.
+    #[serde(skip)]
+    pub short_cheap_memo: Option<(u64, bool)>,
+    /// [r25-dense] (Harvey's answer 6) Blocks that would not sell to a
+    /// tower's site: the tower rose round them. Each sells in the end, at
+    /// a premium, on its `sell_day` ("the money eventually wins").
+    #[serde(default)]
+    pub holdouts: BTreeMap<BuildingId, Holdout>,
+}
+
+/// [r25-dense] A block that would not sell to a tower's site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Holdout {
+    /// The tower built round it.
+    pub tower: BuildingId,
+    /// The day it refused, and the day it sells.
+    pub day: u64,
+    pub sell_day: u64,
+}
+
+/// [r25-tall] A densifying developer's deal on `World::densify`'s anchor
+/// building: agreed on `day`, the households given notice; `lots` the
+/// neighbours' plots an assembly takes with it (empty: a rebuild of the
+/// one building).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DensifyDeal {
+    pub day: u64,
+    #[serde(default)]
+    pub lots: Vec<LotId>,
 }
 
 /// [r25-keep] (PT30-13) A standing building on ground the plan has since

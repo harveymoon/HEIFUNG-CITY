@@ -28,8 +28,84 @@ pub const TOWER_MAX_M: f32 = 1000.0;
 /// Floor to floor (m) of a league tower: its sim floors are its height over
 /// this.
 pub const TOWER_FLOOR_M: f32 = 4.0;
-/// Most plots one tower stands on (the primary included).
-pub const TOWER_MAX_LOTS: usize = 8;
+/// Most plots one tower stands on (the primary included). [r25-tall] 14
+/// (was 8): a supertall's podium takes most of a block.
+pub const TOWER_MAX_LOTS: usize = 14;
+/// [r25-tall] No tower asks for a bigger site than this (m²): a game block
+/// gives no more. (Real megatalls stand on bigger ones still.)
+pub const TOWER_SITE_MAX_M2: f32 = 5000.0;
+
+/// [r25-tall] (Harvey flag 10) The site (m²) a tower of `height` needs for
+/// its base and podium: the base is about a fifteenth of the height from
+/// its middle each way (as `nd_procgen` draws it), a 5 m lobby wraps it.
+/// 150 m: 900 m²; 240 m: 1,760; 320 m: 2,770; 427 m: 4,480 (One
+/// Vanderbilt, 427 m, stands on its whole 4,090 m² block). Capped at
+/// [`TOWER_SITE_MAX_M2`].
+pub fn site_area_for(height: f32) -> f32 {
+    let side = 2.0 * (height.max(0.0) / 15.0 + 5.0);
+    (side * side).min(TOWER_SITE_MAX_M2)
+}
+
+/// [r25-tall] The tallest tower a site of `area` m² carries (the inverse
+/// of [`site_area_for`]; any height from [`TOWER_SITE_MAX_M2`]).
+pub fn height_for_site(area: f32) -> f32 {
+    if area >= TOWER_SITE_MAX_M2 - 1.0 {
+        TOWER_MAX_M
+    } else {
+        (15.0 * (area.max(0.0).sqrt() / 2.0 - 5.0)).max(0.0)
+    }
+}
+/// [r25-dense] (Harvey's answer 7) Towers stand near towers: a site's
+/// score gains this much for each league tower or building of 30 floors
+/// and up within [`TOWER_CLUSTER_M`] (four at most), the 45 m gap kept.
+pub const TOWER_CLUSTER_BONUS: f32 = 0.25;
+pub const TOWER_CLUSTER_M: f32 = 300.0;
+/// [r25-dense] A site's score is divided by `1 + households / this`: the
+/// households living on and round it who would have to move (a block full
+/// of families is the slowest and dearest thing to clear).
+pub const TOWER_MOVERS_HALF: f32 = 20.0;
+/// [r25-dense] ... counted within this of the site's middle.
+pub const TOWER_MOVERS_M: f32 = 45.0;
+/// [r25-dense] Chance a plot with homes on it refuses to sell to a tower's
+/// site, a household on it (most agree: the chance is capped).
+pub const REFUSE_PER_HOUSEHOLD: f32 = 0.02;
+pub const REFUSE_MAX: f32 = 0.5;
+/// [r25-dense] (answer 6) Of the sites a refusal would spoil, the share
+/// built round the block instead (a holdout): rare, one a tower at most.
+pub const HOLDOUT_SHARE: f32 = 0.3;
+/// [r25-dense] A holdout sells after this many game days and up to as
+/// many again, at this many times its price ("the money eventually wins").
+pub const HOLDOUT_MIN_DAYS: u64 = 6;
+pub const HOLDOUT_PREMIUM: f64 = 2.0;
+/// [r25-dense] (answer 7) A supertall: 300 m and up (`League::Supertall`).
+pub const SUPERTALL_FROM_M: f32 = 300.0;
+/// [r25-dense] (answer 7) A supertall in an air-rights district pays each
+/// neighbour this share of its price for the air over it.
+pub const AIR_RIGHTS_SHARE: f64 = 0.35;
+
+/// [r25-dense] A market rebuild on one plot goes no higher than this
+/// however big the plot: 30 floors and up need an assembled site (a
+/// densifying developer's block, a tower's site).
+pub const ONE_PLOT_MAX_FLOORS: u8 = 29;
+/// [r25-dense] ... and any plot carries a pencil tower this tall (Hong
+/// Kong's walk-ups and pencil towers stand on 100-150 m² plots).
+pub const PENCIL_FLOORS: u8 = 12;
+
+/// [r25-dense] The floors a market rebuild may have on `area` m² of
+/// `lu` ground (the [`site_area_for`] curve: a 136 m² plot carries 12,
+/// 400 m² about 24, 900 m² 29 on one plot; more only on `assembled`
+/// sites). r25-tall's review: a 136 m² plot was rebuilt from 6 floors to
+/// 40 by the land market, a pencil tower 93 m from Kalexa Tower.
+pub fn floors_for_plot(area: f32, lu: crate::LandUse, assembled: bool) -> u8 {
+    let curve = (height_for_site(area) / FLOOR_M[lu.index()]).floor().clamp(0.0, 255.0) as u8;
+    let cap = curve.max(PENCIL_FLOORS);
+    if assembled {
+        cap
+    } else {
+        cap.min(ONE_PLOT_MAX_FLOORS)
+    }
+}
+
 /// A tower site may be a little less compact than a firm's merge: the
 /// podium fills the corners.
 pub const TOWER_HULL_SLACK: f32 = 1.18;
@@ -117,11 +193,13 @@ impl League {
         }
     }
 
+    /// [r25-tall] The site of the class's lowest tower
+    /// ([`site_area_for`]; they were 700, 1,500 and 2,600 m²).
     pub fn min_area(self) -> f32 {
         match self {
-            League::Skyscraper => 700.0,
-            League::Supertall => 1500.0,
-            League::Megatall => 2600.0,
+            League::Skyscraper => site_area_for(SKYSCRAPER_M),
+            League::Supertall => site_area_for(SUPERTALL_M),
+            League::Megatall => site_area_for(MEGATALL_M),
         }
     }
 }
