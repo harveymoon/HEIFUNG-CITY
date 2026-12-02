@@ -230,8 +230,7 @@ pub(super) fn camera(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         // (P25-2) On open pavement, clear of walls and columns.
         if look_at.is_some() || x.is_some() || z.is_some() {
             let (p, _) = crate::camera::walk_start(&ctx.sim.world, Vec2::new(walk.pos.x, walk.pos.z));
-            walk.pos.x = p.x;
-            walk.pos.z = p.y;
+            walk.pos = Vec3::new(p.x, crate::camera::walk_eye_at(&ctx.sim.world, p), p.y);
         }
         if let Some(y) = yaw {
             walk.yaw = y;

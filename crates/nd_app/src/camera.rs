@@ -894,6 +894,13 @@ pub(crate) fn walk_start_on(w: &nd_sim::World, ground: &dyn Fn(Vec2) -> f32, tar
     (clear_of_parked_cars(w, base), facing)
 }
 
+/// [r25-camwalk] The walk eye's height set down at `p`: on the ground (or
+/// a pier's deck), not on a deck over it; walking on, it keeps to the
+/// surface nearest its feet.
+pub(crate) fn walk_eye_at(w: &nd_sim::World, p: Vec2) -> f32 {
+    EYE_HEIGHT + w.surface_height_near(p, w.ground_height(p)).max(w.pier_deck_at(p).unwrap_or(f32::MIN))
+}
+
 /// [r25-camwalk] Room a walk eye wants from a building's lot.
 const WALK_ROOM: f32 = 1.2;
 /// Columns under the raised ways are this wide at most (with the footing).
@@ -1217,7 +1224,7 @@ pub(crate) fn control_camera(
                 // columns and parked cars (`walk_start`).
                 let target = Vec2::new(cam.target.x, cam.target.z);
                 let (p, yaw) = walk_start(&sim.world, target);
-                walk.pos = Vec3::new(p.x, EYE_HEIGHT, p.y);
+                walk.pos = Vec3::new(p.x, walk_eye_at(&sim.world, p), p.y);
                 walk.generation = sim.generation;
                 walk.yaw = yaw;
                 walk.pitch = -0.05;
@@ -1372,8 +1379,13 @@ pub(crate) fn control_camera(
         walk.pos.z = walk.pos.z.clamp(lo.y, hi.y);
         // Eyes above whatever is underfoot: hills, bridge decks.
         // [r25-viewdeck] On a pier, its deck (over the water under it).
+        // [r25-camwalk] The surface nearest the feet: walking under a
+        // viaduct or a footbridge the eye stays on the street (it jumped up
+        // onto the deck, `surface_height` being the deck wherever there is
+        // one); onto a bridge from its abutment it carries on along the deck.
         let at = Vec2::new(walk.pos.x, walk.pos.z);
-        walk.pos.y = EYE_HEIGHT + sim.world.surface_height(at).max(sim.world.pier_deck_at(at).unwrap_or(f32::MIN));
+        let feet = walk.pos.y - EYE_HEIGHT;
+        walk.pos.y = EYE_HEIGHT + sim.world.surface_height_near(at, feet).max(sim.world.pier_deck_at(at).unwrap_or(f32::MIN));
         let (sp, cp) = walk.pitch.sin_cos();
         let look = Vec3::new(sy * cp, sp, cy * cp);
         tf.translation = walk.pos;
