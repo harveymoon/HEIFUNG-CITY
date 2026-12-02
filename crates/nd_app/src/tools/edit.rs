@@ -121,6 +121,25 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
     // roads as anywhere else.
     tools.junction_hover = if tools.drag.is_some() || tools.joint_drag.is_some() { None } else { tools.cursor_pin.or(ground).and_then(|p| crate::ui::junction::target_at(&sim.world, p)) };
 
+    // [r25-roadfix] Insert point: a press on the picked road's line, away
+    // from its points, dragged a little way puts a point into the road
+    // there and drags it (one undo step).
+    if let Some((id, at)) = tools.insert_press {
+        if !buttons.pressed(MouseButton::Left) {
+            tools.insert_press = None;
+        } else if let Some(p) = ground.filter(|p| p.distance(at) > INSERT_DRAG) {
+            tools.insert_press = None;
+            if let (Some(before), Some((mut g, idx))) = (plan.gestures.get(&id).cloned(), with_point_at(plan, id, at)) {
+                g.move_point(idx, p);
+                tools.drag_moved = false;
+                drag_frame(&mut sim.world, id, &before, g, &mut tools.drag_moved);
+                tools.drag = Some((id, idx));
+                tools.hover_point = Some((id, idx));
+                tools.status = "Point added to the road where you pressed: drag it to bend the road (Ctrl+Z undoes).".into();
+                return;
+            }
+        }
+    }
     if let Some(mut jd) = tools.joint_drag.take() {
         let release = !buttons.pressed(MouseButton::Left);
         if let Some(p) = ground {
@@ -180,9 +199,13 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
             }
             Press::Nothing => {
                 tools.edit_point = None;
+                // [r25-roadfix] On the picked road's own line: a drag from
+                // here inserts a point (a click alone keeps it picked).
+                let picked_again = tools.selected_gesture.is_some() && tools.selected_gesture == tools.hover_gesture && tools.hover_gesture.and_then(|id| plan.gestures.get(&id)).is_some_and(|g| g.is_road());
+                tools.insert_press = if picked_again { ground.zip(tools.selected_gesture).map(|(p, id)| (id, p)) } else { None };
                 tools.selected_gesture = tools.hover_gesture;
                 if tools.selected_gesture.is_some() {
-                    tools.status = "Road picked: change lanes, direction or curve in the panel; drag its own points (even at a junction) to reshape or detach it.".into();
+                    tools.status = "Road picked: change lanes, direction or curve in the panel; drag its own points (even at a junction) to reshape or detach it; drag its line to add a point there (or Shift+click it).".into();
                 }
                 // [road-inspect] The piece clicked, for the road card
                 // beside the upgrade panel (none for a road only planned).
@@ -196,7 +219,14 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
         }
     } else if shift_click {
         if let (Some(p), Some((id, seg))) = (ground, ground.and_then(|p| nearest_gesture(plan, p))) {
-            if let Some(mut g) = plan.gestures.get(&id).cloned() {
+            // [r25-roadfix] On a road: on its line where clicked (its shape
+            // stays), as a drag on the picked road's line does.
+            if let Some((g, idx)) = with_point_at(plan, id, p) {
+                sim.world.set_gesture(id, g, true);
+                tools.selected_gesture = Some(id);
+                tools.edit_point = None;
+                tools.status = format!("Point {} added to the road (Shift+click): drag it to bend the road; Delete removes it.", idx + 1);
+            } else if let Some(mut g) = plan.gestures.get(&id).cloned().filter(|g| !g.is_road()) {
                 let at = (seg + 1).min(g.points().len());
                 if g.points_mut().is_some() {
                     g.insert_point(at, p);
@@ -231,6 +261,50 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
             }
         }
     }
+}
+
+/// [r25-roadfix] How far (m) a press on the picked road's line must be
+/// dragged before it puts a point there.
+pub(super) const INSERT_DRAG: f32 = 2.0;
+
+/// [r25-roadfix] Insert point: road `id` with a point put into its control
+/// leg nearest `at`, on that leg (a straight road keeps its shape exactly;
+/// a curved one gets the point where pressed), and the new point's index.
+/// None for anything but a road, or right on one of its points.
+pub(crate) fn with_point_at(plan: &Plan, id: GestureId, at: SVec2) -> Option<(Gesture, usize)> {
+    let g = plan.gestures.get(&id)?;
+    let Gesture::Road { points, curved, .. } = g else { return None };
+    if points.len() < 2 {
+        return None;
+    }
+    let (k, q) = (0..points.len() - 1)
+        .map(|k| (k, project_on_segment(at, points[k], points[k + 1]).1))
+        .min_by(|a, b| a.1.distance(at).total_cmp(&b.1.distance(at)))?;
+    let p = if *curved { at } else { q };
+    if points.iter().any(|x| x.distance(p) < INSERT_DRAG) {
+        return None;
+    }
+    let mut g = g.clone();
+    g.insert_point(k + 1, p);
+    Some((g, k + 1))
+}
+
+/// [r25-roadfix] The remote API's `tool {edit_insert: {at, to?}}`: a point
+/// put into the road under `at` (on its line), then moved to `to` if
+/// given; one undo step. (road, point index, where it is now).
+pub(crate) fn remote_insert(world: &mut nd_sim::World, tools: &mut ToolState, at: SVec2, to: Option<SVec2>) -> Result<(GestureId, usize, SVec2), String> {
+    let plan = world.effective_plan().clone();
+    let (id, _) = nearest_gesture(&plan, at).ok_or_else(|| format!("no road at ({:.1}, {:.1})", at.x, at.y))?;
+    let (mut g, idx) = with_point_at(&plan, id, at).ok_or("not on a road's line (or right on one of its points)")?;
+    if let Some(to) = to {
+        g.move_point(idx, to);
+    }
+    let now = g.points()[idx];
+    world.set_gesture(id, g, true);
+    tools.selected_gesture = Some(id);
+    tools.edit_point = Some(now);
+    tools.status = format!("Point {} added to the road.", idx + 1);
+    Ok((id, idx, now))
 }
 
 /// [fix/roads-tools] What a press of the left button in the Edit tool
@@ -620,5 +694,45 @@ pub(crate) fn remote_drag(world: &mut nd_sim::World, tools: &mut ToolState, from
             ("point", 1)
         }
         Press::Nothing => ("nothing", 0),
+    }
+}
+
+#[cfg(test)]
+mod insert_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn plan_of(g: Gesture) -> Plan {
+        Plan { gestures: BTreeMap::from([(GestureId(1), g)]) }
+    }
+
+    /// [r25-roadfix] Insert point: a point goes into the road on its line
+    /// where pressed (the road keeps its shape), between the right two
+    /// points; not on top of a point, and not into a zone.
+    #[test]
+    fn a_point_goes_into_the_road_on_its_line() {
+        let g = Gesture::Road { points: vec![SVec2::new(0.0, 0.0), SVec2::new(100.0, 0.0), SVec2::new(100.0, 100.0)], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None };
+        let plan = plan_of(g.clone());
+        let (h, idx) = with_point_at(&plan, GestureId(1), SVec2::new(100.0 + 3.0, 40.0)).expect("on the second leg");
+        assert_eq!(idx, 2);
+        assert_eq!(h.points()[2], SVec2::new(100.0, 40.0), "on the line, not where the pointer was beside it");
+        assert_eq!(h.road_polyline().len(), g.road_polyline().len() + 1);
+        assert!(with_point_at(&plan, GestureId(1), SVec2::new(100.5, 0.5)).is_none(), "right on a point");
+        let zone = plan_of(Gesture::Zone { polygon: vec![SVec2::ZERO, SVec2::new(10.0, 0.0), SVec2::new(0.0, 10.0)], land_use: nd_sim::LandUse::Residential });
+        assert!(with_point_at(&zone, GestureId(1), SVec2::new(5.0, 0.0)).is_none());
+    }
+
+    /// [r25-roadfix] The remote `edit_insert`: put in and moved, one undo step.
+    #[test]
+    fn remote_insert_adds_and_moves_a_point_in_one_step() {
+        let mut w = nd_sim::World::new(nd_sim::WorldConfig { landscape: nd_sim::LandscapeParams::flat(), ..Default::default() });
+        let id = w.add_road(&[SVec2::new(-200.0, 0.0), SVec2::new(200.0, 0.0)], 1, 1);
+        w.start_project();
+        let mut tools = ToolState::default();
+        let (gid, idx, at) = remote_insert(&mut w, &mut tools, SVec2::new(20.0, 2.0), Some(SVec2::new(20.0, 30.0))).unwrap();
+        assert_eq!((gid, idx, at), (id, 1, SVec2::new(20.0, 30.0)));
+        assert_eq!(w.gesture(id).unwrap().points().len(), 3);
+        assert!(w.undo());
+        assert_eq!(w.gesture(id).unwrap().points().len(), 2, "one undo takes it back");
     }
 }

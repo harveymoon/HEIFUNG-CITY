@@ -985,6 +985,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("road_type", "Path|Street|One-way|Highway: the Road tool's type (its usual lanes unless the lanes set suit it; the level is kept)"),
         ("draw_method", "straight|curved|circle|topology: how the Road tool draws (circle: click the centre, then the edge; topology: legs too steep are laid up the hill along the way found, with hairpins) [r19-hillx]"),
         ("edit_drag", "{from: [x,y], to: [x,y]}: the Edit tool's press and drag (a junction moves every road attached; with selected_gesture set first, that road's own point comes off the junction)"),
+        ("edit_insert", "{at: [x,y], to?: [x,y]}: [r25-roadfix] a point put into the road under at (on its line, so its shape stays), moved to to if given; one undo step; reply edit_insert {gesture_id, index, at, points}"),
         ("point_level", "{at: [x,y], level?: m, step?: m}: [r19-hills] the Edit tool's picked point set to level m above the ground (or step m higher, negative lower); a junction moves with every road meeting there; reply point_level {at, level, roads, status, grade_warnings}"),
         ("selected_gesture", "id: the road picked in the Edit tool"),
         ("elevation", "road tool level for the next point, m (-20..24)"),

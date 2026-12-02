@@ -12,6 +12,7 @@ mod bulldoze;
 pub(crate) use bulldoze::piece_at as road_piece_at;
 mod edit;
 pub(crate) use edit::remote_drag as edit_drag;
+pub(crate) use edit::remote_insert as edit_insert;
 pub use edit::{picked_joint, point_grade_notes, set_point_level, step_point_level};
 mod input;
 mod kinds;
