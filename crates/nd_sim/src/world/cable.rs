@@ -640,7 +640,7 @@ impl World {
         // The view pleases the curious; the drop worries the cautious.
         let comfort = crowd - (2.0 + 7.0 * curiosity) * line.scenic + 3.0 * caution * (1.0 - curiosity);
         let pain = c.commute.pain_of(crate::citizens::TripMode::Cable);
-        let cost = minutes * time_w + line.fare * money_w + comfort + trips::PAIN_WEIGHT * pain;
+        let cost = trips::option_cost(minutes, time_w, line.fare, money_w, comfort, pain);
         Some(trips::ModeOption { mode: crate::citizens::TripMode::Cable, minutes, money: line.fare, comfort, pain, cost, plan: trips::ModePlan::Cable { line: p.line, board: p.board, alight: p.alight, stop: p.entrance } })
     }
 

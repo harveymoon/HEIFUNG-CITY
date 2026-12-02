@@ -2793,6 +2793,30 @@ district), `report.stress`, `inspect` citizen `stress`. Deterministic (hash roll
 calm. The trip to work is recorded only from home (`Commute::from_home`) and smoothed
 (`note_work_trip`); `shift_lead` is the trip + 10% + 15 min (25..150), an hour while unmeasured.
 
+[r25-realmin] **Real minutes.** The clock runs 15 times faster than the motion (a tick is a clock
+minute but `traffic_seconds_per_tick` = 4 s of movement), so people judge time as it really passes:
+`WorldConfig::real_minutes(clock)` (= clock x 4 / 60; 1 at real time) and its inverse `clock_minutes`
+are the one conversion. Converted: the commute strain (30 to 90 real minutes), the stress card's
+"N-minute commute", the Commute map layer (5 to 20 real minutes), the person card ("7 min to work"),
+the chat card's trip minutes, `inspect` `work_real_minutes` / `last_trip.real_minutes`, the ridership
+report's `*_real_minutes`. **Built but off:** what a dollar is worth against a minute.
+`World::real_money_weight` (300 / income real minutes a dollar, returned as clock minutes because the
+rest of a mode or parking choice is reckoned on the clock) is used only when `REAL_VALUE_OF_TIME`
+(world/cars/parking_hunt.rs) is on; it ships off, so `World::money_weight` still weighs a dollar as
+300 / income clock minutes (todo.md "[r25-realmin] Mode choice money vs time in real minutes"). Every
+option builder weighs through `trips::option_cost` either way. On the clock (schedule): `shift_lead`, timetables,
+headways, opening hours, give-up waits. Not converted yet (filed): the remembered pain of a mode
+(`end_trip`, bad half-hours with allowances read on the clock) that the habits (buy a bike, sell the
+car), jam stress and the memory texts read.
+
+[r25-realmin] **Ferries never wait on each other for good.** A big ship within `BERTH_HOLD` of the berth
+it makes for holds off while another lies nearer it (`World::berth_holds`, worked out for all ships at
+once each tick). Two car ferries home to one terminal, each crossing to its own side of the pier, could
+each be nearer the other's berth than its own and both hold for good; with every ferry for that pier
+queued behind them, `ports::MAX_SHIPS` (12) big ships were out and no boat sailed anywhere in town (the
+island city on day 65: ferry riders 16,000 a day to 800, islanders cut off from the mainland grocers,
+hunger departures doubled). Of such a pair the lower id now goes in.
+
 ## The social layer: people talking, friends and feuds, crews and clubs
 
 `nd_sim::social` (data and pure rules), `world/social/` (the systems), `world/social_tests.rs`.

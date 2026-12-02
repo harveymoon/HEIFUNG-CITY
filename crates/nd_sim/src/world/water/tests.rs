@@ -402,6 +402,31 @@ fn two_ferries_coming_in_to_one_pier_take_turns() {
     assert!(docked.0 && docked.1, "both came in: {docked:?}");
 }
 
+/// [r25-realmin] Two car ferries home to one terminal, each making for its
+/// own side of the pier and each nearer the other's berth than its own
+/// (the island city on day 65: they stood 35 m out for good, every ferry
+/// for that pier queued behind them, the 12 big ships out stopped every
+/// sailing in town, and the islands went hungry): the lower id goes in.
+#[test]
+fn two_ferries_each_nearer_the_others_berth_do_not_wait_for_good() {
+    let mut w = valley(8);
+    let (p, flow, n, _) = river_spot(&w);
+    let speed = w.config.metres_per_tick(ports::FERRY_SPEED);
+    let ship = |path: Vec<Vec2>, s: f32| Ship { kind: ShipKind::CarFerry, berth_s: 0.0, path, s, prev_s: s, speed, dwell: 0, port: BuildingId::default(), to: None, cargo: Vec::new(), passengers: 0, docked: true, color: 0, remote: None, home: false, quay: None, boxes_in: 0, boxes_out: 0, cars: 0, riders: Vec::new(), home_quay: None, clear: Default::default() };
+    let side = n * 8.0;
+    // A comes in on B's side and crosses to its own berth at `p`; B the
+    // other way round.
+    let a = w.ports.ships.insert(ship(vec![p + side - flow * 300.0, p + side - flow * 30.0, p], 270.0));
+    let b = w.ports.ships.insert(ship(vec![p - flow * 300.0, p - flow * 30.0, p + side], 270.0));
+    let mut home = (false, false);
+    for _ in 0..200 {
+        w.step_ships();
+        home.0 |= w.ports.ships.get(a).is_none();
+        home.1 |= w.ports.ships.get(b).is_none();
+    }
+    assert!(home.0 && home.1, "both tied up at home: {home:?}");
+}
+
 /// [r4-flags-sim] Ships keep to the right of their route, so two going
 /// opposite ways on the same water pass apart instead of through each other.
 #[test]

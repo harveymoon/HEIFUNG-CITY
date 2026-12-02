@@ -40,6 +40,12 @@ pub struct RidershipReport {
     pub car_minutes: f32,
     pub walk_cost: f32,
     pub walk_minutes: f32,
+    /// [r25-realmin] The same three trips in real minutes, as the people
+    /// feel them (`WorldConfig::real_minutes`); the `*_minutes` above are
+    /// clock minutes.
+    pub bus_real_minutes: f32,
+    pub car_real_minutes: f32,
+    pub walk_real_minutes: f32,
     /// Trips counted yesterday by mode (`Economy::trip_modes`), for
     /// comparison with what the commutes alone would give.
     pub trips_yesterday: std::collections::BTreeMap<String, u32>,
@@ -80,7 +86,7 @@ impl World {
                     let wait = (rt.headway(secs) as f32 * 0.5).clamp(transit::MIN_EXPECTED_WAIT, transit::MAX_EXPECTED_WAIT);
                     let minutes = (from.distance(rt.stops[board].pos) + rt.stops[alight].pos.distance(to)) * 1.25 / walk + wait + rt.ride_minutes(board, alight, secs);
                     let [sociable, ambition, ..] = crate::vehicle::traits_of(c.seed);
-                    let cost = minutes * (0.7 + 0.6 * ambition) + rt.fare * self.money_weight(id) + (6.0 - 6.0 * sociable) + trips::PAIN_WEIGHT * c.commute.pain_of(TripMode::Bus);
+                    let cost = trips::option_cost(minutes, trips::time_weight(ambition), rt.fare, self.money_weight(id), 6.0 - 6.0 * sociable, c.commute.pain_of(TripMode::Bus));
                     options.push(trips::ModeOption { mode: TripMode::Bus, minutes, money: rt.fare, comfort: 6.0 - 6.0 * sociable, pain: c.commute.pain_of(TripMode::Bus), cost, plan: trips::ModePlan::Walk });
                 }
             }
@@ -131,6 +137,9 @@ impl World {
         avg(&mut r.car_minutes, car_n);
         avg(&mut r.walk_cost, walk_n);
         avg(&mut r.walk_minutes, walk_n);
+        r.bus_real_minutes = self.config.real_minutes(r.bus_minutes);
+        r.car_real_minutes = self.config.real_minutes(r.car_minutes);
+        r.walk_real_minutes = self.config.real_minutes(r.walk_minutes);
         lengths.sort_by(|a, b| a.total_cmp(b));
         r.median_m = lengths.get(lengths.len() / 2).copied().unwrap_or(0.0);
         r.homes = homes.len() as u32;
@@ -151,7 +160,11 @@ impl World {
 pub struct CommuteOption {
     /// `TripMode::key`.
     pub mode: String,
+    /// Expected clock minutes door to door.
     pub minutes: f32,
+    /// [r25-realmin] The same in real minutes, as the person would feel
+    /// the trip (`WorldConfig::real_minutes`): what a card quotes.
+    pub real_minutes: f32,
     pub money: f32,
     /// Remembered pain of the mode (bad half-hours).
     pub pain: f32,
@@ -185,7 +198,7 @@ impl World {
         let options = options
             .into_iter()
             .filter(|o| seen.insert(o.mode.index()))
-            .map(|o| CommuteOption { mode: o.mode.key().to_string(), minutes: o.minutes, money: o.money, pain: o.pain, cost: o.cost })
+            .map(|o| CommuteOption { mode: o.mode.key().to_string(), minutes: o.minutes, real_minutes: self.config.real_minutes(o.minutes), money: o.money, pain: o.pain, cost: o.cost })
             .collect();
         Some(CommuteChoice {
             metres: from.distance(to),
