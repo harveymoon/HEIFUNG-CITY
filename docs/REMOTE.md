@@ -1774,6 +1774,14 @@ style, so it still reads once the building or the city is gone. Actions:
 - `follow`: a citizen or car id, or `{"citizen"|"car"|"building": id}`; the target tracks it every
   frame until the next `camera` command;
 - `mode`: orbit / walk (in walk mode `look_at`/`x`/`z` place the eye, yaw/pitch turn the head).
+  [r25-camwalk] The walk eye is set down on open pavement (or a path, or walkable ground) near the
+  point, clear of buildings, retaining walls, columns, footbridge stairs, decks overhead and parked
+  cars, facing along the street (or back the other way where that view is blocked); the same point
+  always gives the same spot. In walk mode a `distance` without `mode` leaves walk for the orbit
+  view, which keeps the pose given. A new game or a load ends walk mode.
+- [r25-camwalk] The orbit eye stays 3 m over the ground as drawn (and the water) and is raised, eased
+  over half a second or so, until the target is in sight over a hill between them; `pitch` and
+  `distance` stay as set and the reply's `eye` is the raised one. Not in the Underground view.
 - [r23-views] `bookmark_save: 1..4` keeps the orbit view in that camera bookmark (Shift+F1..F4 in game);
   `bookmark: 1..4` flies there (F1..F4). Kept per city in `camera_bookmarks.ron` in the home folder.
 
