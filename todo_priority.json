@@ -74,11 +74,11 @@
    "title": "Import app: the Map tab becomes a globe when zoomed out"
   },
   "ec47f4a8e255": {
-   "bucket": "running",
-   "note": "Coordinator: lane r25-walled started 17:31: street-kit groundwork + Walled Quarter (dark, wires) + Afterglow Mile (Phase 1).",
-   "rank": 10.0,
+   "bucket": "next",
+   "note": "Phase 1 merged 2026-12-01 (r25-walled: street kits, Walled Quarter, Afterglow Mile). Next phases wait for Harvey.",
+   "rank": 0.0,
    "title": "District stories: work scope"
   }
  },
- "updated": "2026-12-01T20:05:43"
+ "updated": "2026-12-01T21:16:08"
 }
