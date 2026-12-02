@@ -44,7 +44,16 @@ pub struct ProjectCheck {
     /// [r25-keep] Buildings on ground the project zones for another use,
     /// with that use: they stay, non-conforming (`World::plan_impact`).
     pub rezoned: Vec<(BuildingId, LandUse)>,
+    /// [r25-roadfix] (A5) Those of `lost` (for road works) standing
+    /// `FAR_LOSS` or more from every road the project draws or takes out,
+    /// with that distance: the works reach further than the edit, which the
+    /// plan says.
+    pub far_lost: Vec<(BuildingId, f32)>,
 }
+
+/// [r25-roadfix] (A5) A building the works take this far or more from the
+/// roads a project changes is called out (`ProjectCheck::far_lost`).
+pub const FAR_LOSS: f32 = 40.0;
 
 /// [tools] One of the city's own structures a project would take: which,
 /// by which planned road, and where (for the red marks and "show").

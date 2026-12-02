@@ -220,6 +220,18 @@ impl World {
                 if len < 0.3 {
                     continue;
                 }
+                // [r25-roadfix] (A1) A leg of the walkers' way, spliced in
+                // over an earlier bridge (round a ring of decks it can run
+                // along a pavement over a short street), is ridden as the
+                // walkers go. Taken for a crossing, a joined bridge (whose
+                // tops the walkers' way does not pass) was spliced in again
+                // every time the ride was fitted to the bridges (a load, a
+                // new bridge, any change to the walk graph): Harvey's riders
+                // at Cinder Circus went round its decks three times, down
+                // and over the street at grade between.
+                if self.leg_on_walk_graph(p, q) {
+                    continue;
+                }
                 let d = (q - p) / len;
                 if d.dot(sdir).abs() > ACROSS {
                     continue;
@@ -398,6 +410,20 @@ impl World {
             if let Some(z) = self.leg_way_height(leg.0, leg.1, pos) {
                 near.retain(|&cr| !self.crossing_apart_from(cr, z));
             }
+        }
+        // [r25-roadfix] (A1) On the walkers' way round a footbridge (a leg
+        // of the walk graph, spliced into the ride by
+        // `bike_over_footbridges`) the rider is one of the walkers: only the
+        // crossing that leg is (an open one, a zebra the way round goes
+        // over) is theirs. Harvey's Cinder Circus junction (day 108): the
+        // way round its six footbridges runs along pavement edges that cut
+        // over the 10 m of boulevard between two junctions; the riders on
+        // them claimed the closed crossings under the decks, and the drivers
+        // braked "for someone on a bike, crossing the road (no crosswalk)"
+        // (the review counted 40 such stops in a sampled hour).
+        if !near.is_empty() && self.leg_on_walk_graph(leg.0, leg.1) {
+            let own = self.walk.crossing_between(leg.0, leg.1).filter(|&cr| self.walk.crossings.get(cr as usize).is_some_and(|c| !c.closed));
+            near.retain(|&cr| Some(cr) == own);
         }
         // [review] Per junction, the crosswalk best aligned with the ride
         // is the one over the arm the rider comes in on: only its light
@@ -729,7 +755,12 @@ impl World {
         if r.bridges != walk_key {
             r.bridges = walk_key;
             if !self.walk.footbridges.is_empty() && *idx < path.len() {
-                let mut rest: Vec<Vec2> = std::iter::once(pos).chain(path[*idx..].iter().copied()).collect();
+                // [r25-roadfix] (A1) Part way along a leg of the walkers'
+                // way (over or round a bridge already), the rest is fitted
+                // from that leg's start, a walk node, so the leg is known
+                // for one (`leg_on_walk_graph`) and not spliced over again.
+                let start = if *idx > 0 && self.leg_on_walk_graph(path[*idx - 1], path[*idx]) { path[*idx - 1] } else { pos };
+                let mut rest: Vec<Vec2> = std::iter::once(start).chain(path[*idx..].iter().copied()).collect();
                 let n = rest.len();
                 crate::prof!("rider_footbridges", self.bike_over_footbridges(&mut rest));
                 if rest.len() != n {
@@ -1306,5 +1337,14 @@ mod tests {
                 last = h;
             }
         }
+    }
+}
+
+#[cfg(test)]
+impl World {
+    /// [r25-roadfix] `rider_stop` for the tests in `world/r25_roadfix_tests.rs`:
+    /// whether the rider stops, and the claims go to `feet`.
+    pub(super) fn rider_stop_for_tests(&mut self, id: CitizenId, r: &mut Rider, pos: Vec2, dir: Vec2, reach: f32, leg: (Vec2, Vec2), feet: &mut Feet) -> bool {
+        self.rider_stop(id, r, pos, dir, reach, false, leg, feet).is_some()
     }
 }

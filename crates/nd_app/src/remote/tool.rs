@@ -258,6 +258,18 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         let (what, roads) = crate::tools::edit_drag(&mut ctx.sim.world, t, from, to);
         dragged = json!({ "grabbed": what, "roads": roads });
     }
+    // [r25-roadfix] `edit_insert: {at, to?}`: a point put into the road
+    // under `at` (on its line, so it keeps its shape) and moved to `to`, as
+    // a drag on a picked road's line (or Shift+click) does in the game.
+    let mut inserted = Value::Null;
+    if let Some(d) = field(cmd, "edit_insert") {
+        let at = opt_vec2(d, "at")?.ok_or("edit_insert needs at: [x, y]")?;
+        let to = opt_vec2(d, "to")?;
+        t.tool = Tool::Edit;
+        let (id, idx, now) = crate::tools::edit_insert(&mut ctx.sim.world, t, at, to)?;
+        let n = ctx.sim.world.gesture(id).map_or(0, |g| g.points().len());
+        inserted = json!({ "gesture_id": id.0, "index": idx, "at": v2(now), "points": n });
+    }
     // [r19-hills] `point_level: {at, level?, step?}`: the Edit tool's
     // picked point (a junction with every road meeting there) set to
     // `level` m above the ground, or `step` m higher (negative lower).
@@ -309,6 +321,9 @@ pub(super) fn tool(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     }
     if !dragged.is_null() {
         v["edit_drag"] = dragged;
+    }
+    if !inserted.is_null() {
+        v["edit_insert"] = inserted;
     }
     if !leveled.is_null() {
         v["point_level"] = leveled;

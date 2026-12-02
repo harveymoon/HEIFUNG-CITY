@@ -928,11 +928,13 @@ impl Gesture {
     /// legs), so the ground along what is left is cut the same way. A
     /// roundabout or a zone has no pieces: nothing is left.
     pub fn cut_out(&self, s0: f32, s1: f32) -> Vec<Gesture> {
-        let Gesture::Road { lanes_fwd, lanes_bwd, kind, .. } = self else { return Vec::new() };
+        // [r25-roadfix] (A2) The parts left keep the road's use (Car-only or
+        // Mixed): it was reset to None, read from the lanes again.
+        let Gesture::Road { lanes_fwd, lanes_bwd, kind, car_only, .. } = self else { return Vec::new() };
         let raised = self.is_elevated();
         cut_polyline(&self.road_polyline(), &self.road_levels(), s0, s1)
             .into_iter()
-            .map(|(points, levels)| Gesture::Road { points, lanes_fwd: *lanes_fwd, lanes_bwd: *lanes_bwd, curved: false, kind: *kind, elevation: if raised { levels } else { Vec::new() }, car_only: None })
+            .map(|(points, levels)| Gesture::Road { points, lanes_fwd: *lanes_fwd, lanes_bwd: *lanes_bwd, curved: false, kind: *kind, elevation: if raised { levels } else { Vec::new() }, car_only: *car_only })
             .collect()
     }
 }

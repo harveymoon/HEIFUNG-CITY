@@ -634,6 +634,16 @@ impl World {
         }
     }
 
+    /// [r25-roadfix] (A1) Is the leg `from`..`to` a leg of the walk graph
+    /// (both ends exactly on walk nodes)? A bike's own ride runs along the
+    /// roads, offset to the shoulder, never through walk nodes; only the
+    /// part spliced in to take it over a footbridge (`bike_over_footbridges`:
+    /// the stairs, the decks, and round a ring of decks the walkers' way,
+    /// pavements included) does. There the rider goes as a walker.
+    pub fn leg_on_walk_graph(&self, from: Vec2, to: Vec2) -> bool {
+        self.walk.lifted_at_node(from).is_some() && self.walk.lifted_at_node(to).is_some()
+    }
+
     pub fn leg_raised(&self, from: Vec2, to: Vec2) -> bool {
         !self.walk.raised.is_empty() && (self.walk.level_at_node(from) > 0.0 || self.walk.level_at_node(to) > 0.0)
     }
@@ -643,7 +653,18 @@ impl World {
     /// in a tunnel: the raised way they go along (an elevated path or
     /// street, a viaduct, a bridge, a dam's crest), else the ground. None
     /// in a flat city, where every way is at grade.
+    ///
+    /// [r25-roadfix] (A1) Up a footbridge's stairs or on its deck (or a ring
+    /// of decks): the ground plus the walkway's level there, in a flat city
+    /// too, so a crossing under the deck is at another level from them.
+    /// Coming down the stairs they are back at the street's level near the
+    /// foot (within `LEVEL_APART`), so the crossings they really use there
+    /// still count.
     pub fn leg_way_height(&self, from: Vec2, to: Vec2, pos: Vec2) -> Option<f32> {
+        if self.leg_raised(from, to) {
+            let ground = if self.relief { self.ground_height(pos) } else { 0.0 };
+            return Some(ground + self.walk.level_on_leg(from, to, pos).max(0.0));
+        }
         if !self.relief {
             return None;
         }

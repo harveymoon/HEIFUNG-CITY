@@ -149,6 +149,14 @@ pub struct Segment {
     /// Pieces of a split way keep its value.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub full_headroom: bool,
+    /// [r25-roadfix] (A2) The plan's way (a road, path or railway gesture,
+    /// or a roundabout's ring) whose laying made this piece, as the
+    /// gesture's number; pieces of a split way keep it, a piece two ways
+    /// share is the first one's. Bulldoze takes the pieces of the road
+    /// under the pointer by it (`World::road_piece_at`). None in a network
+    /// laid before it was kept until `World::after_load` fills it in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub way: Option<u64>,
 }
 
 impl Segment {
@@ -280,6 +288,9 @@ pub struct RoadNetwork {
     /// (`World::legacy_ways`): its pieces are not `full_headroom`.
     #[serde(skip)]
     pub laying_legacy: bool,
+    /// [r25-roadfix] The plan's way being laid (`Segment::way`).
+    #[serde(skip)]
+    pub laying_way: Option<u64>,
     /// [r25-site2] Roads of the plan that could not be laid (a point not on
     /// the map, a line that grew without bound while it was eased): one
     /// line each, for the plan's warnings. Not saved.

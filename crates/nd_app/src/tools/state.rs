@@ -38,6 +38,22 @@ pub struct ToolState {
     /// [pt-ux] Bulldoze tool: the piece of the hovered road a click takes
     /// (junction to junction), as metres along its built polyline.
     pub hover_piece: Option<(GestureId, f32, f32)>,
+    /// [r25-roadfix] (A2) Bulldoze tool: a click takes the whole road it is
+    /// on (the "Whole road" switch), not the piece between its junctions.
+    pub bulldoze_whole: bool,
+    /// [r25-roadfix] (A2) Bulldoze tool: the road a click found would go
+    /// whole (no junction along it, or a road only planned): the next click
+    /// on the same road confirms. Never one click for a whole road.
+    pub bulldoze_confirm: Option<GestureId>,
+    /// [r25-roadfix] (A2) Bulldoze tool: what a click on the hovered road
+    /// takes, for the box beside the pointer: (whole road, title, lines).
+    pub bulldoze_note: Option<(bool, String, Vec<String>)>,
+    /// [r25-roadfix] Bulldoze tool: where the pointer (or the remote pin) is.
+    pub bulldoze_at: Option<nd_sim::Vec2>,
+    /// [r25-roadfix] Edit tool: the left button went down on the picked
+    /// road's line away from its points (road, where): dragged further than
+    /// `INSERT_DRAG`, a point is put into the road there and dragged.
+    pub insert_press: Option<(GestureId, nd_sim::Vec2)>,
     /// [dirty-industry] Bulldoze tool: clean up contaminated ground
     /// instead of removing things, over a circle of `cleanup_radius` metres.
     pub cleanup: bool,
@@ -878,6 +894,11 @@ impl Default for ToolState {
             hover_gesture: None,
             hover_city_building: None,
             hover_piece: None,
+            bulldoze_whole: false,
+            bulldoze_confirm: None,
+            bulldoze_note: None,
+            bulldoze_at: None,
+            insert_press: None,
             cleanup: false,
             cleanup_radius: 80.0,
             build_here: None,
