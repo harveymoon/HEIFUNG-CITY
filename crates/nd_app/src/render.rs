@@ -241,7 +241,7 @@ struct SunTag;
 struct TerrainTag;
 #[derive(Component, Clone)]
 struct ScatterTag;
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct RoadsTag;
 /// Lot ground fills and outline glows: one mesh per surface for the whole city.
 #[derive(Component, Clone)]
