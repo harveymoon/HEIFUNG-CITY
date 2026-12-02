@@ -154,6 +154,8 @@ pub(super) struct KitKey {
     seen: Option<(u64, u64)>,
     key: u64,
     puddle: Option<Handle<StandardMaterial>>,
+    /// Key on the kit stories alone, not where their districts are painted.
+    pub(super) stories_only: bool,
 }
 
 impl KitKey {
@@ -170,8 +172,9 @@ impl KitKey {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             kit.hash(&mut h);
             (d.grid.cols, d.grid.rows, d.grid.col0, d.grid.row0).hash(&mut h);
-            // Only the cells of the kit districts matter.
-            for (i, id) in d.grid.ids.iter().enumerate() {
+            // Only the cells of the kit districts matter (not for the
+            // buildings: a repaint stroke must not redraw the whole city).
+            for (i, id) in d.grid.ids.iter().enumerate().filter(|_| !self.stories_only) {
                 if *id != 0 && kit.iter().any(|(k, _)| k == id) {
                     (i, *id).hash(&mut h);
                 }

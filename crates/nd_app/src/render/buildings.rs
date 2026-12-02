@@ -329,8 +329,10 @@ pub(super) fn sync_buildings(
     let _t = crate::frame_stats::span("sync_buildings");
     let frame_began = Instant::now();
     // [r25-walled] A district set to (or from) the Walled Quarter or
-    // Afterglow Mile, or one repainted, redraws the city's buildings once:
+    // Afterglow Mile redraws the city's buildings once (a repaint does not:
+    // those buildings take the story when next redrawn):
     // their own styles follow the story at once (`district::story_styles`).
+    stories.1.stories_only = true;
     let story_key = stories.1.key(&sim.world.districts, sim.generation);
     let story_moved = stories.0.is_some_and(|k| k != story_key) && !sim.full_rebuild;
     stories.0 = Some(story_key);
