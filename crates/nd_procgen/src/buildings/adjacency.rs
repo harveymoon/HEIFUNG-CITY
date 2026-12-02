@@ -467,8 +467,9 @@ impl StyleBook {
 /// Walled Quarter's or Afterglow Mile's (`district::story_styles`), else
 /// `None` (so no other building is restyled when a story changes).
 fn story_of(world: &World, b: &nd_sim::Building) -> Option<nd_sim::stories::Story> {
-    use nd_sim::stories::Story as S;
-    world.district_of_lot(b.lot).and_then(|d| d.story).filter(|s| matches!(s, S::WalledQuarter | S::AfterglowMile))
+    // [r25-stories] the stories with their own menus or night tint in the
+    // story table (today the Walled Quarter and Afterglow Mile)
+    world.district_of_lot(b.lot).and_then(|d| d.story).filter(|s| !s.def().styles.is_empty() || s.def().night.tints())
 }
 
 /// The inputs of a building that decide its style, and nothing else:
@@ -508,10 +509,8 @@ pub fn style_extras<'a>(world: &'a World, id: BuildingId, neighbours: &'a [Neigh
         // [r25-art] a story with its own night light keeps its window colours
         // (the neon strip's offices and flats only as an accent: Harvey's
         // flag PT30-7 was an office tower on an Afterglow Mile)
-        night_story: world.district_of_lot(b.lot).and_then(|d| d.story).and_then(|s| {
-            use nd_sim::stories::Story as S;
-            matches!(s, S::Capsule | S::NeoTokyoHeights | S::AfterglowMile | S::FoundryRow).then_some(if b.look == Some(nd_sim::districts::Look::NeonStrip) { super::NEON_STRIP_ACCENT } else { 1.0 })
-        }),
+        // [r25-stories] the stories whose night palette has a light of its own
+        night_story: world.district_of_lot(b.lot).and_then(|d| d.story).and_then(|s| s.def().night.own_light.then_some(if b.look == Some(nd_sim::districts::Look::NeonStrip) { super::NEON_STRIP_ACCENT } else { 1.0 })),
         metro: b.metro,
         cable: b.cable,
         form: b.plot.form,

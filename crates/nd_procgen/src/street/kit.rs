@@ -36,148 +36,14 @@ use nd_sim::districts::Districts;
 use nd_sim::hash::{mix, unit};
 use nd_sim::stories::Story;
 
-/// A street lamp's shape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LampModel {
-    /// A concrete pole with a cobra head out over the road (sodium).
-    Cobra,
-    /// A steel pipe on a short bracket with a bare fluorescent tube.
-    Tube,
-    /// A black post with a crossbar, two warm globes and a banner.
-    Lanterns,
-}
-
-/// How a kit lights its street.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LampKit {
-    /// The models used, by weight (picked per lamp by a hash of its place).
-    pub models: &'static [(LampModel, f32)],
-    /// Light colour (linear) per model, in `models` order.
-    pub rgb: &'static [[f32; 3]],
-    /// Brightness against a plain street lamp (1).
-    pub brightness: f32,
-    /// Metres between lamps along the street (lamps alternate sides),
-    /// low and high: each gap is picked between them.
-    pub spacing: (f32, f32),
-    /// Share of lamps that are dead (a post, no light).
-    pub dead: f32,
-    /// Share of lamps that flicker.
-    pub flicker: f32,
-    /// Both sides at each stop (a lit strip) instead of alternating.
-    pub paired: bool,
-}
-
-/// Overhead wires.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wires {
-    None,
-    /// Festoons of bulbs and banners strung across the street.
-    Festoons,
-    /// Poles both sides, cables along and across, service drops to the
-    /// facades, transformers and junction boxes: a tangle.
-    Tangle,
-}
-
-/// What stands on the pavement besides the plain furniture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Clutter {
-    None,
-    /// Rubbish bags, crates, stacked stools, gas bottles, hand carts and
-    /// water pipes along the walls.
-    Alley,
-    /// Lit sign boards, vending machines, bollards with lit tops, planters.
-    Strip,
-}
-
-/// The gate a kit raises over a street where it enters the district.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Gate {
-    /// Rough concrete piers and a steel lintel hung with hand-painted boards.
-    Walled,
-    /// A tall lit arch with the district's name.
-    Neon,
-}
-
-/// A story's street kit (looks only).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct StreetKit {
-    pub story: Story,
-    /// Multipliers on the palette's asphalt, paving and kerb colours.
-    pub asphalt: [f32; 3],
-    pub paving: [f32; 3],
-    pub kerb: [f32; 3],
-    /// Worn surfaces (cracks, patches, grit) whatever the land value.
-    pub worn: bool,
-    /// Kerb grime at least this (0..1).
-    pub grime: f32,
-    /// Road paint brightness (1: fresh).
-    pub markings: f32,
-    /// Puddles per 100 m of street.
-    pub puddles: f32,
-    pub lamp: LampKit,
-    pub wires: Wires,
-    pub clutter: Clutter,
-    pub gate: Option<Gate>,
-    /// Street trees as on a plain street of that land value.
-    pub trees: bool,
-    /// The plain street's wooden poles on a cheap street.
-    pub plain_poles: bool,
-}
-
-/// Sodium orange.
-const SODIUM: [f32; 3] = [1.0, 0.52, 0.16];
-/// Cold fluorescent, a little green.
-const FLUORESCENT: [f32; 3] = [0.72, 0.95, 0.86];
-/// Warm amber.
-const AMBER: [f32; 3] = [1.0, 0.62, 0.28];
-
-/// [r25-walled] The Walled Quarter: dark and scary, lots of wires. Few dim
-/// lamps 25-40 m apart, a quarter dead and some flickering; dark, worn,
-/// wet ground with puddles; faded paint; a tangle of cables overhead.
-pub static WALLED: StreetKit = StreetKit {
-    story: Story::WalledQuarter,
-    asphalt: [0.55, 0.56, 0.58],
-    paving: [0.52, 0.52, 0.5],
-    kerb: [0.6, 0.6, 0.58],
-    worn: true,
-    grime: 0.85,
-    markings: 0.3,
-    puddles: 7.0,
-    lamp: LampKit { models: &[(LampModel::Cobra, 0.55), (LampModel::Tube, 0.45)], rgb: &[SODIUM, FLUORESCENT], brightness: 0.45, spacing: (25.0, 40.0), dead: 0.25, flicker: 0.2, paired: false },
-    wires: Wires::Tangle,
-    clutter: Clutter::Alley,
-    gate: Some(Gate::Walled),
-    trees: false,
-    plain_poles: false,
-};
-
-/// [r25-walled] Afterglow Mile: warm bright lamps in pairs, lit sign boards
-/// and busy pavements, festoons across the strip, an arch at each end.
-pub static AFTERGLOW: StreetKit = StreetKit {
-    story: Story::AfterglowMile,
-    asphalt: [0.62, 0.58, 0.6],
-    paving: [0.95, 0.82, 0.78],
-    kerb: [0.9, 0.85, 0.82],
-    worn: false,
-    grime: 0.0,
-    markings: 1.0,
-    puddles: 0.0,
-    lamp: LampKit { models: &[(LampModel::Lanterns, 1.0)], rgb: &[AMBER], brightness: 1.35, spacing: (18.0, 22.0), dead: 0.0, flicker: 0.0, paired: true },
-    wires: Wires::Festoons,
-    clutter: Clutter::Strip,
-    gate: Some(Gate::Neon),
-    trees: true,
-    plain_poles: false,
-};
+// [r25-stories] The kits' data (lamps, wires, clutter, gates, colours) is
+// the story table's `street_kit` (`nd_sim::story_defs`); this file draws it.
+pub use nd_sim::story_defs::{Clutter, Gate, LampKit, LampModel, StreetKit, Wires, AMBER, FLUORESCENT, SODIUM};
 
 /// The street kit of a story, or `None`: the plain street (every story
-/// without a kit yet, and no story).
+/// without a kit yet, and no story). From the story table.
 pub fn kit_for(story: Story) -> Option<&'static StreetKit> {
-    match story {
-        Story::WalledQuarter => Some(&WALLED),
-        Story::AfterglowMile => Some(&AFTERGLOW),
-        _ => None,
-    }
+    story.def().street_kit.as_ref()
 }
 
 /// The story of each run's kit (`None`: the plain street): see the module
@@ -283,14 +149,21 @@ fn tint(c: [f32; 3], k: [f32; 3]) -> [f32; 3] {
     [c[0] * k[0], c[1] * k[1], c[2] * k[2]]
 }
 
-impl StreetKit {
-    pub fn asphalt_c(&self, pal: &Palette) -> [f32; 4] {
+/// A kit's ground colours over a palette.
+pub trait KitColours {
+    fn asphalt_c(&self, pal: &Palette) -> [f32; 4];
+    fn paving_c(&self, pal: &Palette) -> [f32; 4];
+    fn kerb_c(&self, pal: &Palette) -> [f32; 4];
+}
+
+impl KitColours for StreetKit {
+    fn asphalt_c(&self, pal: &Palette) -> [f32; 4] {
         rgba(tint(pal.asphalt, self.asphalt))
     }
-    pub fn paving_c(&self, pal: &Palette) -> [f32; 4] {
+    fn paving_c(&self, pal: &Palette) -> [f32; 4] {
         rgba(tint(pal.paving, self.paving))
     }
-    pub fn kerb_c(&self, pal: &Palette) -> [f32; 4] {
+    fn kerb_c(&self, pal: &Palette) -> [f32; 4] {
         rgba(tint(pal.curb, self.kerb))
     }
 }

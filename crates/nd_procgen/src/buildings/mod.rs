@@ -67,6 +67,8 @@ mod afterglow;
 mod walled;
 /// [districts] District looks: style menus and palettes, hotels.
 pub mod district;
+/// [r25-stories] The story docs' facts block and its doc guard.
+pub mod story_docs;
 mod entertainment;
 /// [land] Shacks, trailer parks, huts, suburbs, McMansions, mansions, mega
 /// hotels and museums.
@@ -218,12 +220,15 @@ pub fn generate_styled_extras(
     let tinted = extras.look.filter(|_| extras.service.is_none() && extras.plant.is_none()).map(|l| district::apply(l, rules.style(tier), r, palette));
     // [r25-walled] Afterglow Mile's signs and windows are warm (amber, red,
     // magenta), whatever look the building was built in: set apart from
-    // Neo Tokyo Heights' cold blues and cyans.
-    let tinted = if extras.story == Some(nd_sim::stories::Story::AfterglowMile) && extras.service.is_none() && extras.plant.is_none() {
-        let (ts, lr, p) = tinted.unwrap_or_else(|| (rules.style(tier).clone(), r.clone(), palette.clone()));
-        Some(district::warm_afterglow(ts, lr, p))
-    } else {
-        tinted
+    // Neo Tokyo Heights' cold blues and cyans. [r25-stories] Any story
+    // whose night palette in the story table re-tints.
+    let night = extras.story.map(|s| &s.def().night).filter(|n| n.tints());
+    let tinted = match night.filter(|_| extras.service.is_none() && extras.plant.is_none()) {
+        Some(n) => {
+            let (ts, lr, p) = tinted.unwrap_or_else(|| (rules.style(tier).clone(), r.clone(), palette.clone()));
+            Some(district::night_tint(n, ts, lr, p))
+        }
+        None => tinted,
     };
     let finish = match &tinted {
         Some((ts, lr, p)) => Finish { rules: lr, style: ts, palette: p },

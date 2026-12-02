@@ -99,7 +99,7 @@ fn the_walled_quarter_is_dark_wired_and_gated_and_afterglow_warm() {
         }
     }
     // The dark asphalt.
-    let dark = WALLED.asphalt_c(&pal);
+    let dark = nd_sim::story_defs::WALLED_KIT.asphalt_c(&pal);
     assert!(g.get(WornAsphalt).colors.iter().any(|c| *c == dark), "the Walled Quarter's asphalt is dark and worn");
     let (_, glow) = generate_street_dressed(&input(&roads, &net, &lv, &pal), Some(&districts(Some(Story::AfterglowMile))));
     assert!(glow.lamp_tones.values().all(|t| t.k > 1.0 && !t.flicker && t.rgb[0] > t.rgb[2]));

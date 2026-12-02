@@ -33,6 +33,8 @@ pub mod crime;
 /// [districts] Named districts with specialisations and the Historic freeze.
 pub mod districts;
 pub mod stories;
+/// [r25-stories] The one table that defines each district story.
+pub mod story_defs;
 /// [dams] (H1) Hydro dam walls the player draws.
 pub mod dams;
 /// [r4-leisure] Commercial sub-zones: neighbourhood, retail, offices, leisure.

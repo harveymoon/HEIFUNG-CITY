@@ -2,6 +2,7 @@
 //! corners, mid-block crossings, signals).
 
 use super::*;
+use super::kit::KitColours;
 
 /// Everything the passes of [`generate_street`] share, worked out once:
 /// the runs and their height profiles, the junction corners, the tapers,

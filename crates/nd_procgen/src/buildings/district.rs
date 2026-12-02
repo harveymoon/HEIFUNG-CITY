@@ -22,40 +22,43 @@ use rand::Rng;
 type Menu = &'static [(Style, f32)];
 
 /// [r25-walled] The styles a district story builds for a land use and tier
-/// over its look's menu, or `None` to keep the look's. Only the Walled
-/// Quarter and Afterglow Mile have their own (their looks were shared with
-/// the plain city); their new styles are on no other menu. The Walled
-/// Quarter keeps the Stacks (Harvey 2026-12-01: it may have them; lane
-/// r25-tall decides how long they last there).
+/// over its look's menu, or `None` to keep the look's. [r25-stories] From
+/// the story table's `styles` (style names, resolved once here): only the
+/// Walled Quarter and Afterglow Mile have their own (their looks were
+/// shared with the plain city); their new styles are on no other menu.
 pub fn story_styles(story: nd_sim::stories::Story, lu: LandUse, tier: Tier) -> Option<Menu> {
-    use nd_sim::stories::Story as St;
-    use LandUse::*;
-    use Style as S;
-    use Tier::*;
-    Some(match (story, lu, tier) {
-        (St::WalledQuarter, Residential, Low) => &[(S::FusedBlock, 0.6), (S::Stacks, 0.3), (S::WalledCity, 0.1)],
-        (St::WalledQuarter, Residential, Mid) => &[(S::FusedBlock, 0.65), (S::Stacks, 0.2), (S::WalledCity, 0.15)],
-        (St::WalledQuarter, Residential, High) => &[(S::FusedBlock, 0.6), (S::Megastructure, 0.25), (S::PencilTower, 0.15)],
-        (St::WalledQuarter, Commercial, _) => &[(S::ClinicRow, 0.6), (S::NightMarket, 0.25), (S::MarketHall, 0.15)],
-        (St::WalledQuarter, Entertainment, _) => &[(S::ClinicRow, 0.4), (S::NightMarket, 0.4), (S::ShackBar, 0.2)],
-        (St::AfterglowMile, Residential, Low) => &[(S::BarFlats, 0.8), (S::VenueTower, 0.2)],
-        (St::AfterglowMile, Residential, Mid) => &[(S::BarFlats, 0.6), (S::VenueTower, 0.4)],
-        (St::AfterglowMile, Residential, High) => &[(S::VenueTower, 0.5), (S::BarFlats, 0.3), (S::NeonTower, 0.2)],
-        (St::AfterglowMile, Commercial, Low) => &[(S::VenueTower, 0.45), (S::BarFlats, 0.3), (S::KaraokeTower, 0.25)],
-        (St::AfterglowMile, Commercial, _) => &[(S::VenueTower, 0.5), (S::KaraokeTower, 0.35), (S::NeonTower, 0.15)],
-        (St::AfterglowMile, Entertainment, _) => &[(S::KaraokeTower, 0.5), (S::VenueTower, 0.5)],
-        _ => return None,
+    let rows = &story_menus()[story.index()];
+    rows.iter().find(|(l, t, _)| *l == lu && t.is_none_or(|t| t == tier)).map(|(_, _, m)| m.as_slice())
+}
+
+/// Every story's own menus, resolved from the table's style names.
+type StoryMenus = Vec<Vec<(LandUse, Option<Tier>, Vec<(Style, f32)>)>>;
+
+fn story_menus() -> &'static StoryMenus {
+    static MENUS: std::sync::OnceLock<StoryMenus> = std::sync::OnceLock::new();
+    MENUS.get_or_init(|| {
+        nd_sim::story_defs::STORIES.iter().map(|d| d.styles.iter().map(|m| (m.land_use, m.tier, m.styles.iter().map(|(n, w)| (style_named(n).unwrap_or_else(|| panic!("story table: no style {n}")), *w)).collect())).collect()).collect()
     })
 }
 
-/// [r25-walled] Afterglow Mile's warm signs and windows over a finish.
-pub fn warm_afterglow(mut ts: TierStyle, r: LandUseRules, mut p: Palette) -> (TierStyle, LandUseRules, Palette) {
-    const SIGNS: [[f32; 3]; 5] = [[2.8, 1.2, 0.25], [2.8, 0.3, 0.25], [2.6, 0.4, 1.8], [2.8, 0.7, 0.8], [2.7, 2.0, 0.5]];
-    const WINDOWS: [[f32; 3]; 3] = [[1.45, 0.85, 0.4], [1.4, 0.55, 0.45], [1.35, 0.5, 0.95]];
-    p.sign_colors = SIGNS.to_vec();
-    p.led_colors = SIGNS.iter().map(|c| c.map(|x| x * 1.1)).collect();
-    p.awning_colors = vec![[0.6, 0.08, 0.1], [0.75, 0.4, 0.06], [0.5, 0.06, 0.35]];
-    ts.window_colors = WINDOWS.to_vec();
+/// A style by its variant name ("FusedBlock"), as the story table names it.
+pub fn style_named(name: &str) -> Option<Style> {
+    Style::ALL.into_iter().find(|s| format!("{s:?}") == name)
+}
+
+/// [r25-walled] A story's night palette (Afterglow Mile's warm signs and
+/// windows) over a finish. [r25-stories] From the story table's `night`.
+pub fn night_tint(night: &nd_sim::story_defs::NightPalette, mut ts: TierStyle, r: LandUseRules, mut p: Palette) -> (TierStyle, LandUseRules, Palette) {
+    if let Some(signs) = night.signs {
+        p.sign_colors = signs.to_vec();
+        p.led_colors = signs.iter().map(|c| c.map(|x| x * 1.1)).collect();
+    }
+    if let Some(a) = night.awnings {
+        p.awning_colors = a.to_vec();
+    }
+    if let Some(w) = night.windows {
+        ts.window_colors = w.to_vec();
+    }
     (ts, r, p)
 }
 

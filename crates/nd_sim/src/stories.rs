@@ -5,10 +5,10 @@
 //! and may fine-tune its policy dials and height limit; the building types
 //! only change by switching the story.
 //!
-//! The story → architecture mapping lives in one place, [`Story::preset`]:
-//! each story reuses today's looks until it gets its own (the planned look
-//! is [`Story::planned_look`]); a new look drops in there as a new
-//! `ResidentialSpec`/`CommercialSpec` (as Capsule did) and one line here.
+//! [r25-stories] Everything a story is lives in one place, its
+//! `StoryDef` row in `story_defs.rs` (looks, styles, height limit,
+//! policies, street kit, night palette, skyline, gameplay factors); the
+//! methods here read it.
 //!
 //! What each policy does in the sim (`world/stories.rs`): every amount
 //! moves through the ledger's door (`World::pay_city`/`city_pays`), on the
@@ -259,10 +259,13 @@ impl Story {
     /// [r4-leisure] The nightlife stories: commercial land on auto there
     /// leans to the leisure sub-zone.
     pub fn is_nightlife(self) -> bool {
-        matches!(self, Story::AfterglowMile | Story::LanternLanes)
+        self.def().factors.nightlife
     }
 
-    pub const ALL: [Story; 12] = [
+    /// Number of stories.
+    pub const COUNT: usize = 12;
+
+    pub const ALL: [Story; Story::COUNT] = [
         Story::Capsule,
         Story::EcoVillage,
         Story::WalledQuarter,
@@ -278,37 +281,11 @@ impl Story {
     ];
 
     pub fn label(self) -> &'static str {
-        match self {
-            Story::Capsule => "Capsule",
-            Story::EcoVillage => "Eco Village",
-            Story::WalledQuarter => "The Walled Quarter",
-            Story::AfterglowMile => "Afterglow Mile",
-            Story::FoundersCampus => "Founders' Campus",
-            Story::OldTownCharter => "Old Town Charter",
-            Story::QuietAcres => "Quiet Acres",
-            Story::Promenade => "The Promenade",
-            Story::FoundryRow => "Foundry Row",
-            Story::LanternLanes => "Lantern Lanes",
-            Story::Shantytown => "Riverbank Shantytown",
-            Story::NeoTokyoHeights => "Neo Tokyo Heights",
-        }
+        self.def().name
     }
 
     pub fn key(self) -> &'static str {
-        match self {
-            Story::Capsule => "capsule",
-            Story::EcoVillage => "eco_village",
-            Story::WalledQuarter => "walled_quarter",
-            Story::AfterglowMile => "afterglow_mile",
-            Story::FoundersCampus => "founders_campus",
-            Story::OldTownCharter => "old_town_charter",
-            Story::QuietAcres => "quiet_acres",
-            Story::Promenade => "promenade",
-            Story::FoundryRow => "foundry_row",
-            Story::LanternLanes => "lantern_lanes",
-            Story::Shantytown => "shantytown",
-            Story::NeoTokyoHeights => "neo_tokyo_heights",
-        }
+        self.def().key
     }
 
     /// By key or label, case-insensitive ("Eco Village", "eco_village").
@@ -320,72 +297,19 @@ impl Story {
 
     /// The short backstory shown in the picker.
     pub fn backstory(self) -> &'static str {
-        match self {
-            Story::Capsule => "An eccentric inventor won this land in a grant and swore to build the future on it, domes and all, after the ship that came down in the hills. Only high tech opens here; start-ups get rate relief.",
-            Story::EcoVillage => "A co-op of growers and engineers bought out the old allotments: planted towers, solar roofs, vertical farms. Dirty industry pays a stiff levy to stay.",
-            Story::WalledQuarter => "Nobody planned it and nobody inspects it: flats stacked on flats, stalls in every stairwell, open all hours. Cheap to live in, cheap to trade in.",
-            Story::AfterglowMile => "The strip that never sleeps: karaoke towers, signs over every door, a late licence and a levy on every round to pay for the street cleaners.",
-            Story::FoundersCampus => "Two dropouts' garage became a campus, and the campus became a district. Glass offices and labs; the city pays part of students' and starters' rent.",
-            Story::OldTownCharter => "The old town's charter freezes what stands: no towers, no redevelopment, just repairs. Owners get heritage grants; visitors pay a small bed levy.",
-            Story::QuietAcres => "Front gardens, cul-de-sacs, porch lights and dark streets. Low houses only, and venues pay a noise levy to keep the nights quiet.",
-            Story::Promenade => "The harbour front made over for visitors: hotels first, shops for strollers, planted terraces. A bed levy pays for the boardwalk.",
-            Story::FoundryRow => "Brick, steel and furnace glow: the works and the rows of workers' homes beside them. A pollution levy pays for the filters; key workers get rent support.",
-            Story::LanternLanes => "Paper lanterns over narrow lanes, stalls under tarps, kitchens open late. Stallholders pay a lower rate and the night market keeps going past midnight.",
-            Story::Shantytown => "The riverbank homes nobody planned: low shacks and stilt houses, water tanks on every roof. The city helps with the rent until something better comes.",
-            Story::NeoTokyoHeights => "Glass towers for the rich over a hectic street: sky bridges, rooftop pools, neon at their feet. Shops pay a luxury rate; the street runs late.",
-        }
+        self.def().pitch
     }
 
-    /// The look the story will get its own buildings in (Round 4); until
-    /// then it reuses today's (`preset`).
+    /// The name of the story's architecture.
     pub fn planned_look(self) -> &'static str {
-        match self {
-            Story::Capsule => "Capsule",
-            Story::EcoVillage => "Solarpunk Green",
-            Story::WalledQuarter => "Kowloon stacks",
-            Story::AfterglowMile => "Neon strip",
-            Story::FoundersCampus => "Glass Campus",
-            Story::OldTownCharter => "Old Stone",
-            Story::QuietAcres => "Garden Suburb",
-            Story::Promenade => "Harbour Pastel",
-            Story::FoundryRow => "Brick & Steel",
-            Story::LanternLanes => "Lantern Alley",
-            Story::Shantytown => "Patchwork",
-            Story::NeoTokyoHeights => "Skyline Luxe",
-        }
+        self.def().look_name
     }
 
-    /// What the story sets. **The one place a story maps to its looks**:
-    /// when a story gets its own look, add it as a `ResidentialSpec` /
-    /// `CommercialSpec` (appended, as Capsule was) and change its line here.
+    /// What the story sets, from its row in the story table
+    /// (`story_defs.rs`, the one place a story is defined).
     pub fn preset(self) -> Preset {
-        use CommercialSpec as C;
-        use ResidentialSpec as R;
-        let p = Policies::default();
-        let (residential, commercial, industry, historic, height_limit, policies) = match self {
-            Story::Capsule => (Some(R::Capsule), Some(C::Capsule), None, false, None, Policies { business_rate: -0.03, ..p }),
-            // [r4-solarpunk] Its own look, Solarpunk Green, for homes, shops
-            // and its small industry; still a farming district (its farms
-            // keep their farmsteads).
-            Story::EcoVillage => (Some(R::SolarpunkGreen), Some(C::SolarpunkGreen), Some(IndustryKind::Farming), false, Some(40.0), Policies { pollution_levy: 0.10, ..p }),
-            Story::WalledQuarter => (Some(R::Kowloon), Some(C::NightMarket), None, false, None, Policies { late_hours: true, business_rate: -0.02, ..p }),
-            Story::AfterglowMile => (None, Some(C::NeonStrip), None, false, None, Policies { late_hours: true, nightlife_levy: 0.08, ..p }),
-            // [r4-glass] Its own look, Glass Campus, for homes, the campus and its small industry.
-            Story::FoundersCampus => (Some(R::GlassCampus), Some(C::GlassCampus), None, false, None, Policies { rent_support: 0.15, business_rate: -0.02, ..p }),
-            Story::OldTownCharter => (None, None, None, true, Some(24.0), Policies { heritage_grant: 40.0, bed_levy: 0.05, ..p }),
-            // [garden] The Garden Suburb, homes and shops.
-            Story::QuietAcres => (Some(R::Garden), Some(C::Garden), None, false, Some(18.0), Policies { nightlife_levy: 0.10, ..p }),
-            // [r4-harbour] Its own look, Harbour Pastel, for homes, the front and its small industry.
-            Story::Promenade => (Some(R::HarbourPastel), Some(C::HarbourPastel), None, false, Some(60.0), Policies { bed_levy: 0.05, ..p }),
-            Story::FoundryRow => (Some(R::BrickSteel), Some(C::BrickSteel), Some(IndustryKind::Manufacturing), false, None, Policies { pollution_levy: 0.05, rent_support: 0.10, ..p }),
-            Story::LanternLanes => (Some(R::Lantern), Some(C::Lantern), None, false, None, Policies { late_hours: true, business_rate: -0.02, ..p }),
-            // [r4-patchwork] Its own look, Patchwork, for homes, its trade and
-            // its small industry; the 12 m limit and rent support kept.
-            Story::Shantytown => (Some(R::Patchwork), Some(C::Patchwork), None, false, Some(12.0), Policies { rent_support: 0.20, ..p }),
-            // [r4-skyline] Its own look, Skyline Luxe, for the towers and the street under them.
-            Story::NeoTokyoHeights => (Some(R::SkylineLuxe), Some(C::SkylineLuxe), None, false, None, Policies { business_rate: 0.03, late_hours: true, ..p }),
-        };
-        Preset { residential, commercial, industry, historic, height_limit, policies }
+        let d = self.def();
+        Preset { residential: d.residential, commercial: d.commercial, industry: d.industry, historic: d.historic, height_limit: d.height_limit, policies: d.policies }
     }
 
     /// [malls] How readily strip malls and malls go up in the district,
@@ -393,16 +317,7 @@ impl Story {
     /// and the neon strip's malls most, the night market's stalls and the
     /// walled quarter's alleys least, none behind the old town's charter.
     pub fn mall_bias(self) -> f32 {
-        match self {
-            Story::QuietAcres => 1.6,
-            Story::AfterglowMile | Story::NeoTokyoHeights => 1.3,
-            Story::Promenade => 1.0,
-            Story::FoundersCampus | Story::FoundryRow => 0.8,
-            Story::EcoVillage | Story::Capsule | Story::Shantytown => 0.5,
-            Story::WalledQuarter => 0.4,
-            Story::LanternLanes => 0.3,
-            Story::OldTownCharter => 0.0,
-        }
+        self.def().factors.mall_bias
     }
 
     /// What the story sets, in words, for the picker.
@@ -444,23 +359,9 @@ impl Story {
     /// before its own look (Quiet Acres: Suburban homes, shops as they
     /// come), so a save from then still finds its story.
     pub fn fitted_before(self, d: &District) -> bool {
-        use crate::districts::ResidentialSpec;
-        match self {
-            Story::QuietAcres => d.residential == Some(ResidentialSpec::Suburban) && d.commercial.is_none() && d.industry.is_none() && !d.historic,
-            // [r4-harbour] The Promenade: Eco homes and the Tourist quarter.
-            Story::Promenade => d.residential == Some(ResidentialSpec::Eco) && d.commercial == Some(crate::districts::CommercialSpec::Tourist) && d.industry.is_none() && !d.historic,
-            // [r4-solarpunk] Eco Village: Eco homes, shops as they come,
-            // farming industry.
-            Story::EcoVillage => d.residential == Some(ResidentialSpec::Eco) && d.commercial.is_none() && d.industry == Some(IndustryKind::Farming) && !d.historic,
-            // [r4-glass] Founders' Campus: Eco homes and the Tech campus.
-            Story::FoundersCampus => d.residential == Some(ResidentialSpec::Eco) && d.commercial == Some(crate::districts::CommercialSpec::TechCampus) && d.industry.is_none() && !d.historic,
-            // [r4-patchwork] Riverbank Shantytown: Kowloon homes, shops as
-            // they come.
-            Story::Shantytown => d.residential == Some(ResidentialSpec::Kowloon) && d.commercial.is_none() && d.industry.is_none() && !d.historic,
-            // [r4-skyline] Neo Tokyo Heights: Eco homes and the Neon strip.
-            Story::NeoTokyoHeights => d.residential == Some(ResidentialSpec::Eco) && d.commercial == Some(crate::districts::CommercialSpec::NeonStrip) && d.industry.is_none() && !d.historic,
-            _ => false,
-        }
+        // [r25-stories] The dials the story had before its own look, from
+        // the table (historic was never one of them).
+        !d.historic && self.def().old_dials.iter().any(|o| o.residential == d.residential && o.commercial == d.commercial && o.industry == d.industry)
     }
 
     /// The story nearest a custom district's dials, to suggest: most dials
