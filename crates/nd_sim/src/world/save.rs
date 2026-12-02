@@ -194,6 +194,16 @@ impl World {
         for c in self.citizens.values_mut() {
             let key = c.home_job_key();
             c.commute.adopt_work_key(key);
+            // [r25-realmin] A save from before the stress card's commute was
+            // in real minutes holds the clock minutes of the trip it shows:
+            // read them as real now, not at the next midnight. (A newer save
+            // matches the clock trip only by chance, and then only the card
+            // text changes.)
+            let clock = c.work_trip_minutes();
+            let real = self.config.real_minutes_shown(clock).min(u16::MAX as u32) as u16;
+            if c.stress.commute_min > 0 && c.stress.commute_min as u32 == clock.min(u16::MAX as u32) && c.stress.commute_min != real {
+                c.stress.commute_min = real;
+            }
         }
         // [sc-street] A save from before the scale pass: its ways keep the
         // clearance their crossings were built to (`legacy_ways`).

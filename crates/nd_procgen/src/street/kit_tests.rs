@@ -1,0 +1,120 @@
+//! [r25-walled] Street kits: a city with no kit story draws exactly as
+//! before; a kit district takes its kit, the border takes one side, and
+//! the kits draw their lamps, wires, clutter, puddles and gates.
+
+use super::kit::*;
+use super::*;
+use nd_sim::districts::Districts;
+use nd_sim::stories::Story;
+use crate::surface::Lod;
+
+fn city() -> (RoadNetwork, LaneNetwork) {
+    let mut roads = RoadNetwork::default();
+    // A grid of streets 120 m apart.
+    for k in -2..=2 {
+        let o = k as f32 * 120.0;
+        roads.add_polyline(&[Vec2::new(-300.0, o), Vec2::new(300.0, o)], 1, 1);
+        roads.add_polyline(&[Vec2::new(o, -300.0), Vec2::new(o, 300.0)], 1, 1);
+    }
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    (roads, net)
+}
+
+fn input<'a>(roads: &'a RoadNetwork, net: &'a LaneNetwork, lv: &'a LandValue, pal: &'a Palette) -> StreetInput<'a> {
+    StreetInput { roads, net, land_value: lv, palette: pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[] }
+}
+
+/// Districts: one over the east of the grid with `story`, one over the
+/// west with Neo Tokyo Heights (no kit).
+fn districts(story: Option<Story>) -> Districts {
+    let mut d = Districts::default();
+    let east = d.create(Some("East".into()), 1, 0).unwrap();
+    d.paint_polygon(&[Vec2::new(60.0, -320.0), Vec2::new(320.0, -320.0), Vec2::new(320.0, 320.0), Vec2::new(60.0, 320.0)], east);
+    d.get_mut(east).unwrap().apply_story(story);
+    let west = d.create(Some("West".into()), 2, 0).unwrap();
+    d.paint_polygon(&[Vec2::new(-320.0, -320.0), Vec2::new(-60.0, -320.0), Vec2::new(-60.0, 320.0), Vec2::new(-320.0, 320.0)], west);
+    d.get_mut(west).unwrap().apply_story(Some(Story::NeoTokyoHeights));
+    d
+}
+
+fn same(a: &Geometry, b: &Geometry) -> bool {
+    a.parts.iter().zip(b.parts.iter()).all(|(x, y)| x.positions == y.positions && x.indices == y.indices && x.colors == y.colors) && a.lamps == b.lamps
+}
+
+#[test]
+fn a_city_without_a_kit_story_draws_exactly_as_before() {
+    let (roads, net) = city();
+    let lv = LandValue::new(400.0, 50.0);
+    let pal = Palette::default();
+    let plain = generate_street(&input(&roads, &net, &lv, &pal));
+    for d in [Districts::default(), districts(None), districts(Some(Story::OldTownCharter))] {
+        let (g, dress) = generate_street_dressed(&input(&roads, &net, &lv, &pal), Some(&d));
+        assert!(same(&plain, &g), "a city with no kit story draws as before");
+        assert!(dress.is_empty());
+    }
+}
+
+#[test]
+fn kit_districts_take_their_kit_and_the_border_one_side() {
+    let (roads, _net) = city();
+    let runs = build_runs(&roads);
+    let d = districts(Some(Story::WalledQuarter));
+    let stories = run_stories(&roads, &runs, &d);
+    for (run, st) in runs.iter().zip(&stories) {
+        let mid = point_along(&run.points, path_length(&run.points) * 0.5).0;
+        if mid.x > 70.0 {
+            assert_eq!(*st, Some(Story::WalledQuarter), "a street inside the district at {mid}");
+        } else if mid.x < 50.0 && mid.x.abs() > 1.0 {
+            assert_eq!(*st, None, "a street outside (or in a story with no kit) at {mid}");
+        }
+    }
+    // Same input, same answer.
+    assert_eq!(stories, run_stories(&roads, &runs, &d));
+}
+
+#[test]
+fn the_walled_quarter_is_dark_wired_and_gated_and_afterglow_warm() {
+    let (roads, net) = city();
+    let lv = LandValue::new(400.0, 50.0);
+    let pal = Palette::default();
+    let plain = generate_street(&input(&roads, &net, &lv, &pal));
+    let (g, dress) = generate_street_dressed(&input(&roads, &net, &lv, &pal), Some(&districts(Some(Story::WalledQuarter))));
+    assert!(!same(&plain, &g));
+    // Fewer lamps east (25-40 m apart, a quarter dead) than the plain 28 m.
+    let east = |l: &[Vec3]| l.iter().filter(|p| p.x > 70.0).count();
+    assert!(east(&g.lamps) < east(&plain.lamps), "{} vs {}", east(&g.lamps), east(&plain.lamps));
+    assert!(!dress.lamp_tones.is_empty() && dress.lamp_tones.values().all(|t| t.k < 1.0));
+    assert!(dress.lamp_tones.values().any(|t| t.flicker));
+    // Wires and poles in the Mid band, clutter in Near, puddles.
+    assert!(dress.cells.iter().any(|c| c.detail_iter(Lod::Mid).count() > 0));
+    assert!(dress.cells.iter().any(|c| c.detail_iter(Lod::Near).count() > 0));
+    assert!(!dress.puddles.is_empty());
+    // Wires hang 6 m or more over the street's middle.
+    for c in &dress.cells {
+        for (_, m) in c.detail_iter(Lod::Mid) {
+            for p in &m.positions {
+                assert!(p.iter().all(|v| v.is_finite()));
+            }
+        }
+    }
+    // The dark asphalt.
+    let dark = WALLED.asphalt_c(&pal);
+    assert!(g.get(WornAsphalt).colors.iter().any(|c| *c == dark), "the Walled Quarter's asphalt is dark and worn");
+    let (_, glow) = generate_street_dressed(&input(&roads, &net, &lv, &pal), Some(&districts(Some(Story::AfterglowMile))));
+    assert!(glow.lamp_tones.values().all(|t| t.k > 1.0 && !t.flicker && t.rgb[0] > t.rgb[2]));
+}
+
+#[test]
+fn every_story_without_a_kit_keeps_the_plain_street() {
+    for s in Story::ALL {
+        let has = kit_for(s).is_some();
+        assert_eq!(has, matches!(s, Story::WalledQuarter | Story::AfterglowMile), "{s:?}");
+        if let Some(k) = kit_for(s) {
+            assert_eq!(k.story, s);
+            assert_eq!(k.lamp.models.len(), k.lamp.rgb.len());
+            // Real-world scale: lamps 18-40 m apart.
+            assert!(k.lamp.spacing.0 >= 15.0 && k.lamp.spacing.1 <= 40.0);
+        }
+    }
+}

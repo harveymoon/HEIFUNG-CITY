@@ -326,6 +326,26 @@ pub struct ParkedCar {
     pub model: nd_sim::VehicleModel,
 }
 
+/// [r25-viewdeck] An observatory dome whose shutter, slit and telescope
+/// are left out of the mesh for the renderer to open and turn
+/// (`Ctx::animated_rotors`): the centre of its springing (world x/z, the
+/// building's own ground at 0), its radius and whether it is the great
+/// dome (copper) or a lesser one (silver).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DomeRig {
+    pub at: glam::Vec3,
+    pub radius: f32,
+    pub main: bool,
+}
+
+/// [r25-viewdeck] A coin-op city viewer on a deck: where someone using it
+/// stands (world x/z, behind its eyepieces) and the way it looks out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewerSpot {
+    pub at: glam::Vec2,
+    pub out: glam::Vec2,
+}
+
 /// Mesh data split by surface. Empty surfaces are skipped by the renderer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Geometry {
@@ -372,6 +392,10 @@ pub struct Geometry {
     /// finishing pass (`buildings::footing::dress`) runs a downpipe from
     /// their ends down the wall it finds under them, and empties this.
     pub gutters: Vec<Gutter>,
+    /// [r25-viewdeck] Observatory domes the renderer opens and turns.
+    pub domes: Vec<DomeRig>,
+    /// [r25-viewdeck] Coin-op viewers drawn: where their users stand.
+    pub viewers: Vec<ViewerSpot>,
     /// Where [`Geometry::part`] sends what is drawn now.
     lod: Lod,
 }
@@ -398,7 +422,7 @@ pub struct ShopDoor {
 
 impl Default for Geometry {
     fn default() -> Self {
-        Self { parts: (0..Surface::ALL.len()).map(|_| MeshData::default()).collect(), pads: Vec::new(), cranes: Vec::new(), lamps: Vec::new(), games: Vec::new(), box_slots: Vec::new(), washing: Vec::new(), detail: [Vec::new(), Vec::new(), Vec::new()], parked: Vec::new(), live_parked: false, shop_doors: Vec::new(), gutters: Vec::new(), lod: Lod::Base }
+        Self { parts: (0..Surface::ALL.len()).map(|_| MeshData::default()).collect(), pads: Vec::new(), cranes: Vec::new(), lamps: Vec::new(), games: Vec::new(), box_slots: Vec::new(), washing: Vec::new(), detail: [Vec::new(), Vec::new(), Vec::new()], parked: Vec::new(), live_parked: false, shop_doors: Vec::new(), gutters: Vec::new(), domes: Vec::new(), viewers: Vec::new(), lod: Lod::Base }
     }
 }
 
@@ -488,6 +512,8 @@ impl Geometry {
         self.parked.extend_from_slice(&other.parked);
         self.shop_doors.extend_from_slice(&other.shop_doors);
         self.gutters.extend_from_slice(&other.gutters);
+        self.domes.extend_from_slice(&other.domes);
+        self.viewers.extend_from_slice(&other.viewers);
     }
 
     /// [r25-art] The meshes of `other` (base and detail), turned by `yaw`

@@ -6,7 +6,8 @@
 //! - Mood: the residents' average mood (`Citizen::mood`); an inner ring in
 //!   the colour of the home's top concern of the last day anyone complained.
 //! - Commute: the workers' last trip to work (`Commute::work_minutes`, or
-//!   the trip that brought someone at work now), 5 minutes green to 60 red.
+//!   the trip that brought someone at work now), 5 real minutes green to 20
+//!   red ([r25-realmin] real minutes, not clock minutes).
 //! - Jobless: the share of the adults with no job, 40% and over red.
 //! - Sickness: residents in hospital now or taken ill (a medical call) in
 //!   the last three days; homes with nobody sick are not ringed.
@@ -64,9 +65,11 @@ impl PeopleView {
     }
 }
 
-/// A commute this long is red.
-pub const LONG_COMMUTE: f32 = 60.0;
-/// A commute this short is green.
+/// A commute this long is red. [r25-realmin] Real minutes
+/// (`WorldConfig::real_minutes`), as people feel the trip: by the clock the
+/// old 5 to 60 minutes was under a real minute to 4, and every home was red.
+pub const LONG_COMMUTE: f32 = 20.0;
+/// A commute this short is green (real minutes).
 pub const SHORT_COMMUTE: f32 = 5.0;
 /// A home where this share of the adults has no job is red.
 pub const JOBLESS_RED: f32 = 0.4;
@@ -194,9 +197,11 @@ pub fn measure(w: &World) -> PeopleMap {
             0
         };
         if c.work.is_some() && to_work > 0 {
+            // [r25-realmin] In real minutes.
+            let to_work = w.config.real_minutes(to_work as f32);
             r.commuters += 1;
-            r.commute_sum += to_work as f32;
-            if to_work as f32 >= LONG_COMMUTE {
+            r.commute_sum += to_work;
+            if to_work >= LONG_COMMUTE {
                 m.long_commutes += 1;
             }
         }

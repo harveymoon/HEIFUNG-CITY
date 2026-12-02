@@ -47,6 +47,29 @@ pub(super) struct StreetLamps {
     /// fade in over this range. `None`: every lamp in view has a real
     /// light (or none is on), and the pools stay dark.
     pub reach: Option<(f32, f32)>,
+    /// [r25-walled] The street kits' lamps (`nd_procgen::street::kit`): their
+    /// colour, brightness and flicker by `lamp_key`; the rest are plain.
+    pub tones: HashMap<(i32, i32), nd_procgen::street::kit::LampTone>,
+}
+
+impl StreetLamps {
+    /// [r25-walled] A lamp's light: colour and brightness (1 plain), and
+    /// whether it flickers.
+    pub fn tone(&self, p: Vec3) -> ([f32; 3], f32, bool) {
+        match self.tones.get(&nd_procgen::street::kit::lamp_key(p)) {
+            Some(t) => (t.rgb, t.k, t.flicker),
+            None => (LAMP_RGB, 1.0, false),
+        }
+    }
+}
+
+/// [r25-walled] A flickering lamp's brightness now (0..1): mostly on, with
+/// stutters and short dark spells, each lamp on its own beat.
+pub(super) fn flicker(t: f32, p: Vec3) -> f32 {
+    let ph = (p.x * 0.37 + p.z * 0.11).fract() * 17.0;
+    let slow = ((t * 0.7 + ph).sin() * 0.5 + 0.5).powf(0.25);
+    let fast = (t * 31.0 + ph * 3.0).sin() + (t * 47.0 + ph).sin();
+    if slow < 0.55 { 0.05 } else if fast > 1.3 { 0.25 } else { 1.0 }
 }
 
 #[derive(Component)]
@@ -131,6 +154,7 @@ pub(super) fn sync_lamp_lights(
     mut pool: Query<(&mut PointLight, &mut Transform, &mut Visibility), With<LampLight>>,
     mut near: Local<Vec<(f32, Vec3)>>,
     mut spawned: Local<usize>,
+    time: Res<Time>,
 ) {
     let _t = crate::frame_stats::span("sync_lamp_lights");
     let want = lamp_pool(stats.graphics.tier);
@@ -180,9 +204,16 @@ pub(super) fn sync_lamp_lights(
         match lit.next() {
             Some((d, p)) => {
                 let fade = 1.0 - smoothstep(edge * 0.75, edge * 1.001, *d) * if near.len() >= want { 1.0 } else { 0.0 };
-                let k = LAMP_LUMENS * night * fade.max(0.0);
+                // [r25-walled] A kit lamp's own colour, brightness and flicker.
+                let (rgb, tk, flick) = lamps.tone(*p);
+                let tk = if flick { tk * flicker(time.elapsed_secs(), *p) } else { tk };
+                let k = LAMP_LUMENS * night * fade.max(0.0) * tk;
                 if (light.intensity - k).abs() > k * 0.01 + 1.0 {
                     light.intensity = k;
+                }
+                let c = Color::linear_rgb(rgb[0], rgb[1], rgb[2]);
+                if light.color != c {
+                    light.color = c;
                 }
                 if ltf.translation != *p {
                     ltf.translation = *p;
@@ -295,7 +326,13 @@ const POOL_STEP: f32 = 2.0;
 /// The pools of `lamps`, each vertex set on the ground at `ground(p,
 /// lantern)` (the surface under the lamp nearest its lantern: the deck of
 /// a viaduct, the street under it) a little over the kerb top.
+#[cfg(test)]
 pub(super) fn pool_mesh(lamps: &[Vec3], ground: impl Fn(Vec2, f32) -> f32) -> MeshData {
+    pool_mesh_toned(lamps, ground, |_| (LAMP_RGB, 1.0))
+}
+
+/// [r25-walled] [`pool_mesh`] with each lamp's own colour and brightness.
+pub(super) fn pool_mesh_toned(lamps: &[Vec3], ground: impl Fn(Vec2, f32) -> f32, tone: impl Fn(Vec3) -> ([f32; 3], f32)) -> MeshData {
     let mut m = MeshData::default();
     let lift = nd_procgen::depth::KERB_H + 0.04;
     for l in lamps {
@@ -309,12 +346,14 @@ pub(super) fn pool_mesh(lamps: &[Vec3], ground: impl Fn(Vec2, f32) -> f32) -> Me
         // path's pool lies along its deck instead of spilling off it.
         let h0 = ground(c, l.y - POST_PROBE);
         let base = m.positions.len() as u32;
+        let (rgb, tk) = tone(*l);
         let push = |p: Vec2, k: f32, m: &mut MeshData| {
             let h = ground(p, h0);
             let (p, h) = if (h - h0).abs() > POOL_STEP { (c, h0) } else { (p, h) };
+            let k = k * tk;
             m.positions.push([p.x, h + lift, p.y]);
             m.normals.push([0.0, 1.0, 0.0]);
-            m.colors.push([LAMP_RGB[0] * k, LAMP_RGB[1] * k, LAMP_RGB[2] * k, 1.0]);
+            m.colors.push([rgb[0] * k, rgb[1] * k, rgb[2] * k, 1.0]);
             m.uvs.push([0.0, 0.0]);
         };
         push(c, 1.0, &mut m);
@@ -377,7 +416,10 @@ pub(super) fn sync_lamp_pools(
         let mut keys: Vec<_> = patches.keys().copied().collect();
         keys.sort_unstable();
         for k in keys {
-            let data = pool_mesh(&patches[&k], |p, hint| w.surface_height_near(nd_sim::Vec2::new(p.x, p.y), hint));
+            let data = pool_mesh_toned(&patches[&k], |p, hint| w.surface_height_near(nd_sim::Vec2::new(p.x, p.y), hint), |l| {
+                let (rgb, k, _) = lamps.tone(l);
+                (rgb, k)
+            });
             commands.spawn((Mesh3d(meshes.add(to_mesh(&data, false))), MeshMaterial3d(material.clone()), Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, NotShadowReceiver, LampPoolTag));
         }
         state.applied = None;

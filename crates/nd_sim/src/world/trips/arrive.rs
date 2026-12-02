@@ -211,6 +211,13 @@ impl World {
                 return;
             }
         }
+        // [r25-viewdeck] Come to wait for a ferry: a coffee or a bite at
+        // the terminal's cafe or kiosk, now and then.
+        if purpose == Purpose::ToStop {
+            if let Some(TransitLeg::Ferry { board, .. }) = self.citizens[id].transit.map(|t| t.leg) {
+                self.ferry_concession(id, board);
+            }
+        }
         let work_key = self.wheels_key(id);
         let c = &mut self.citizens[id];
         // [ledger] A venue's cover, paid once the citizen is let go of below.

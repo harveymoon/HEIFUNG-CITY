@@ -38,7 +38,10 @@ gathering and the mappings, as pure functions with tests in `nav_tests.rs`), `ca
 WASD or arrows walk, Shift runs, Q / E turn, R / F or Home / End look up and down, the pad works too.
 Mouselook uses the raw mouse; with **Walk mode: drag to look** (Settings), or by itself when the raw
 mouse motion is unusable (remote desktop, see below), the pointer stays free and a left- or right-drag
-turns the head.
+turns the head. [r25-camwalk] Walk mode starts on open pavement near the view's centre, clear of
+walls, columns and footbridge stairs, and ends when a new game starts or a city is loaded. The orbit
+camera never goes into the ground: it rises over hills (and to keep its target in sight over one),
+and comes back down as the view leaves the hill.
 
 ### Drive mode (Shift+Tab, or Drive in the top bar) [r5-drive]
 

@@ -311,6 +311,10 @@ pub struct Extras<'a> {
     /// [districts] The district architecture the building was put up in:
     /// its own style menu and palette.
     pub look: Option<nd_sim::districts::Look>,
+    /// [r25-walled] The story of the district the building stands in, when
+    /// it has buildings of its own beyond its look (the Walled Quarter,
+    /// Afterglow Mile): `district::story_styles`, and Afterglow's warm signs.
+    pub story: Option<nd_sim::stories::Story>,
     /// [r25-art] The building stands in a district whose story has its own
     /// night light (Capsule, Neo Tokyo Heights, Afterglow Mile, Foundry
     /// Row): the share of its panes that keep the look's colours (1: all
@@ -408,7 +412,7 @@ pub struct Extras<'a> {
 
 impl Default for Extras<'_> {
     fn default() -> Self {
-        Self { prime_site: false, plant_scale: 1.0, parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, night_story: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_by_water: false, site_crew: 0, site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, ground: None }
+        Self { prime_site: false, plant_scale: 1.0, parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, story: None, night_story: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_by_water: false, site_crew: 0, site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, ground: None }
     }
 }
 

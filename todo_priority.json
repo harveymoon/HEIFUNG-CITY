@@ -30,19 +30,31 @@
   },
   "3897a91a3245": {
    "bucket": "running",
-   "note": "Coordinator: lane r25-tall, in its fix pass (review blocked it: rebuilt blocks stayed cheap on dear land).",
+   "note": "Coordinator: folded into lane r25-dense (merge together).",
    "rank": 0.0,
    "title": "A supertall HQ next to the Stacks"
+  },
+  "3f130e8b5298": {
+   "bucket": "running",
+   "note": "Coordinator: lane r25-dense started (built on the parked r25-tall), phases 0-5 with calibration as the merge gate.",
+   "rank": 30.0,
+   "title": "Density: value, class and density as separate things"
   },
   "7568541723f9": {
    "bucket": "soon",
    "rank": 0.0,
    "title": "Campgrounds"
   },
+  "8373b31a78e7": {
+   "bucket": "running",
+   "note": "Coordinator: lane r25-buses started on Harvey's \"go buses\".",
+   "rank": 20.0,
+   "title": "Buses make U-turns on their route"
+  },
   "848d22728759": {
-   "bucket": "next",
-   "note": "Coordinator proposal: camera/walk bugs from the photographer, one small lane with P25-2.",
-   "rank": 1.0,
+   "bucket": "running",
+   "note": "Coordinator: lane r25-camwalk started 17:31.",
+   "rank": 11.0,
    "title": "P25-1 (bug) Orbit camera inside a hill:"
   },
   "92d09d782c11": {
@@ -57,8 +69,9 @@
    "title": "[r25-flags review, 2026-12-01] Flag bug follow-ups (verdict:"
   },
   "94b8d3e05756": {
-   "bucket": "next",
-   "rank": 2.0,
+   "bucket": "running",
+   "note": "Coordinator: lane r25-camwalk started 17:31.",
+   "rank": 12.0,
    "title": "P25-2 (bug) Walk mode starts the eye against a wall (-176,640) or pressed against a concrete column by the south pier (4,940);"
   },
   "a8d16e44fbd4": {
@@ -68,10 +81,10 @@
   },
   "ec47f4a8e255": {
    "bucket": "next",
-   "note": "Coordinator proposal: Phase 1 = Walled Quarter (dark, wires) + Afterglow Mile own looks.",
+   "note": "Phase 1 merged 2026-12-01 (r25-walled: street kits, Walled Quarter, Afterglow Mile). Next phases wait for Harvey.",
    "rank": 0.0,
    "title": "District stories: work scope"
   }
  },
- "updated": "2026-12-01T14:56:09"
+ "updated": "2026-12-01T21:17:28"
 }

@@ -336,12 +336,12 @@ impl World {
         let bike = self.config.bike_speed.max(0.1);
         let [sociable, ambition, hedonism, caution, curiosity] = crate::vehicle::traits_of(c.seed);
         let frail = if matches!(c.stage(), LifeStage::Child | LifeStage::Retiree) { 1.5 } else { 1.0 };
-        let time_w = 0.7 + 0.6 * ambition;
+        let time_w = time_weight(ambition);
         let money_w = self.money_weight(id);
         let mut out = Vec::new();
         let mut push = |mode: TripMode, minutes: f32, money: f32, comfort: f32, plan: ModePlan| {
             let pain = c.commute.pain_of(mode);
-            let cost = minutes * time_w + money * money_w + comfort + PAIN_WEIGHT * pain;
+            let cost = option_cost(minutes, time_w, money, money_w, comfort, pain);
             out.push(ModeOption { mode, minutes, money, comfort, pain, cost, plan });
         };
         // On foot: always possible, tiring when long.

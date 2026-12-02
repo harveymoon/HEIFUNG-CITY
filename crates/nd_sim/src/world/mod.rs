@@ -625,6 +625,41 @@ impl WorldConfig {
         mps * self.traffic_seconds_per_tick
     }
 
+    /// [r25-realmin] Real minutes of motion in `clock_minutes` of the game's
+    /// clock: a tick is a clock minute but moves everything only
+    /// `traffic_seconds_per_tick` seconds, so a trip of 100 clock minutes
+    /// is under 7 minutes as it really passes for the people making it.
+    /// People judge time by this (commute stress, what a minute is worth
+    /// against a fare, the minutes cards quote); the clock itself (when to
+    /// set off for a shift, timetables, opening hours) stays in clock
+    /// minutes. The one place the factor lives: at real time (60 s a tick)
+    /// it is 1 and every judgement reads the clock as it is.
+    pub fn real_minutes(&self, clock_minutes: f32) -> f32 {
+        clock_minutes * self.seconds_per_clock_minute() / 60.0
+    }
+
+    /// [r25-realmin] The clock minutes that pass while `real_minutes` of
+    /// motion go by (the inverse of `real_minutes`).
+    pub fn clock_minutes(&self, real_minutes: f32) -> f32 {
+        real_minutes * 60.0 / self.seconds_per_clock_minute()
+    }
+
+    /// [r25-realmin] Whole real minutes for a card ("7 min to work"): at
+    /// least 1 for any trip that took time, 0 for none.
+    pub fn real_minutes_shown(&self, clock_minutes: u32) -> u32 {
+        if clock_minutes == 0 {
+            0
+        } else {
+            (self.real_minutes(clock_minutes as f32).round() as u32).max(1)
+        }
+    }
+
+    /// Real seconds of motion in a clock minute (`traffic_seconds_per_tick`,
+    /// kept off zero).
+    fn seconds_per_clock_minute(&self) -> f32 {
+        self.traffic_seconds_per_tick.max(0.06)
+    }
+
     /// Recompute the speeds that follow from `traffic_seconds_per_tick`.
     pub fn derive_speeds(&mut self) {
         self.walk_speed = self.metres_per_tick(WALK_MPS);

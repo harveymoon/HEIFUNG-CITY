@@ -142,6 +142,12 @@ fn pick_style(lot: &Lot, land_use: LandUse, floors: u8, tier: Tier, seed: u64, r
         }
         // [waterfront] A hotel on the water: balconies facing it, a roof pool.
         (None, None) if extras.business == Some(nd_sim::BusinessKind::Hotel) && lot.shore.is_waterfront() => Style::WaterfrontHotel,
+        // [r25-walled] The Walled Quarter's and Afterglow Mile's own menus,
+        // over their looks' (drawing only: the sim's look and floors stay).
+        (None, None) if !extras.rooftop_pad && extras.story.is_some_and(|s| district::story_styles(s, land_use, tier).is_some()) => {
+            let menu = district::story_styles(extras.story.unwrap(), land_use, tier).unwrap();
+            district::pick(menu, &adjacency::Site { floors, frontage: lot.width() }, extras.neighbours, &mut rng)
+        }
         // [districts] A district's look, then hotels, before the land use's menu.
         // [r4-brick] (Works with a look of their own, a refinery or a fish
         // plant, keep it in a Brick & Steel or [lantern] Lantern

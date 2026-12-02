@@ -151,7 +151,7 @@ fn app() -> App {
         .insert_resource(NavSettings::default())
         .add_systems(Update, control_camera);
     let (target, yaw, pitch, distance) = START;
-    app.world_mut().spawn((OrbitCamera { target, yaw, pitch, distance }, Transform::default(), Projection::default(), DistanceFog::default()));
+    app.world_mut().spawn((OrbitCamera { target, yaw, pitch, distance, lift: 0.0 }, Transform::default(), Projection::default(), DistanceFog::default()));
     app.update();
     app
 }
@@ -357,6 +357,32 @@ fn walk_mode_works_without_mouselook() {
     app.update();
     play(&mut app, (0..40).map(|i| vec![Synth::Cursor(Vec2::new(300.0 + i as f32 * 3.0, 300.0))]).collect());
     assert!(!app.world().resource::<NavInput>().raw_reliable);
+}
+
+/// [r25-camwalk] (P25-2) A new or loaded city ends a walk: the orbit comes
+/// back where the new city put it (not over the old city's pavement).
+#[test]
+fn a_new_city_ends_walk_mode() {
+    let mut app = app();
+    *app.world_mut().resource_mut::<CameraMode>() = CameraMode::Walk;
+    app.update();
+    app.update();
+    assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::Walk);
+    let set = Vec3::new(120.0, 0.0, -80.0);
+    {
+        let mut q = app.world_mut().query::<&mut OrbitCamera>();
+        q.single_mut(app.world_mut()).unwrap().target = set;
+    }
+    app.world_mut().resource_mut::<Sim>().generation += 1;
+    app.update();
+    assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::Orbit);
+    let (target, ..) = cam(&mut app);
+    assert_eq!((target.x, target.z), (set.x, set.z), "the orbit kept the new city's view");
+    // Walking again in the new city works and stays on.
+    *app.world_mut().resource_mut::<CameraMode>() = CameraMode::Walk;
+    app.update();
+    app.update();
+    assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::Walk);
 }
 
 /// [r5-drive] Drive mode with the keyboard alone: Shift+Tab gets into a

@@ -26,6 +26,7 @@ mod draw;
 mod gore;
 mod junction;
 mod kerb;
+pub mod kit;
 mod profile;
 mod rail_path;
 mod road_signs;
@@ -37,12 +38,14 @@ mod arrow_tests;
 #[cfg(test)]
 mod kerb_tests;
 #[cfg(test)]
+mod kit_tests;
+#[cfg(test)]
 mod sweep_visual_tests;
 #[cfg(test)]
 mod tests;
 
 pub use arrows::*;
-pub use draw::generate_street;
+pub use draw::{generate_street, generate_street_dressed};
 pub use road_signs::{priority_signs, PrioritySign};
 use gore::*;
 pub(crate) use kerb::*;

@@ -60,6 +60,9 @@ mod glasscampus;
 mod patchwork;
 /// [r4-skyline] Skyline Luxe: towers, twin towers, pools, helipads, a mall, boutiques, the sky villa.
 mod skyline;
+// [r25-walled] The Walled Quarter's and Afterglow Mile's own buildings.
+mod afterglow;
+mod walled;
 /// [districts] District looks: style menus and palettes, hotels.
 pub mod district;
 mod entertainment;
@@ -90,6 +93,7 @@ pub use adjacency::{building_style, style_extras, Neighbour, StyleBook};
 mod services;
 /// [attractions] The landmark attractions' looks.
 mod attractions;
+pub use attractions::{dome_rig_parts, SLIT_ARC, VIEWER_GAP};
 /// [r6-architects] The architects' league: landmarks fitted to their site.
 pub mod architects;
 pub use architects::{site_look, SiteLook};
@@ -210,6 +214,15 @@ pub fn generate_styled_extras(
     let r = rules.for_land_use(land_use);
     // [districts] A look re-tints the walls, windows and signs.
     let tinted = extras.look.filter(|_| extras.service.is_none() && extras.plant.is_none()).map(|l| district::apply(l, rules.style(tier), r, palette));
+    // [r25-walled] Afterglow Mile's signs and windows are warm (amber, red,
+    // magenta), whatever look the building was built in: set apart from
+    // Neo Tokyo Heights' cold blues and cyans.
+    let tinted = if extras.story == Some(nd_sim::stories::Story::AfterglowMile) && extras.service.is_none() && extras.plant.is_none() {
+        let (ts, lr, p) = tinted.unwrap_or_else(|| (rules.style(tier).clone(), r.clone(), palette.clone()));
+        Some(district::warm_afterglow(ts, lr, p))
+    } else {
+        tinted
+    };
     let finish = match &tinted {
         Some((ts, lr, p)) => Finish { rules: lr, style: ts, palette: p },
         None => Finish { rules: r, style: rules.style(tier), palette },
@@ -295,7 +308,14 @@ fn finished(ctx: &Ctx, style: Style, rng: &mut nd_sim::SimRng, extras: &Extras) 
     }
     // [tenants] A sign over each shop on the ground floor ([malls] a mall
     // style hangs its own).
-    if !extras.units.is_empty() && !style.is_mall() && style != Style::MegaBlock {
+    if !extras.units.is_empty() && style == Style::FerryTerminal {
+        // [r25-viewdeck] A ferry terminal's let units are the cafe and the
+        // kiosk bays of its hall's shop row.
+        if let Some((front, bays)) = waterworks::ferry_hall(ctx).and_then(|h| waterworks::ferry_shop_bays(&h)) {
+            let slots: Vec<(usize, f32, f32)> = extras.units.iter().enumerate().filter(|(_, u)| u.shopfront).zip(bays[1..].iter()).map(|((i, _), &(t, w))| (i, t, (w * 0.85).min(7.0))).collect();
+            shopfronts::draw_signs(&mut g, ctx, &front, &slots, extras.units, extras.shop_marks, ctx.seed, 0.35);
+        }
+    } else if !extras.units.is_empty() && !style.is_mall() && style != Style::MegaBlock {
         shopfronts::draw(&mut g, ctx, extras.units, extras.shop_marks, ctx.seed);
     }
     // [r11-lot-memory] Old signs painted over, a door bricked up.

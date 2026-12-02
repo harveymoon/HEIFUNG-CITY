@@ -395,7 +395,9 @@ pub fn citizen_detail(w: &World, id: CitizenId, c: &Citizen, favourite: bool) ->
     // [r21-homeless] Built outside the big object (json! recursion limit).
     let notice_json = c.household.and_then(|h| w.households.get(h)).and_then(|hh| hh.notice).map(|n| json!({ "days_left": n.days_left(w.clock.day()), "reason": n.reason.label(), "given_day": n.given_day + 1, "ends_day": n.ends_day + 1 }));
     // [r24-stress] Built outside too (the recursion limit).
-    let stress_json = json!({ "level": round(c.stress.level), "line": c.stress.line(), "causes": c.stress.causes().map(|k| k.key()).collect::<Vec<_>>(), "off_sick_today": c.stress.off_sick(w.clock.day()), "work_minutes": c.work_trip_minutes() });
+    let stress_json = json!({ "level": round(c.stress.level), "line": c.stress.line(), "causes": c.stress.causes().map(|k| k.key()).collect::<Vec<_>>(), "off_sick_today": c.stress.off_sick(w.clock.day()), "work_minutes": c.work_trip_minutes(), "work_real_minutes": w.config.real_minutes_shown(c.work_trip_minutes()), "shift_lead_minutes": c.shift_lead() });
+    // [r25-realmin] Built outside too (the recursion limit).
+    let last_trip_json = json!({ "mode": c.commute.last_mode.map(|m| m.key()), "minutes": c.commute.last_minutes, "real_minutes": w.config.real_minutes_shown(c.commute.last_minutes), "pain": round(c.commute.last_pain) });
     let mut v = json!({
         "id": key_str(id), "name": c.name, "personality": Personality::from_seed(c.seed).summary(),
         "activity": activity(w, c), "pos": v2(c.pos), "heading": round(c.heading), "visible": c.is_visible(),
@@ -420,7 +422,7 @@ pub fn citizen_detail(w: &World, id: CitizenId, c: &Citizen, favourite: bool) ->
         "commute": {
             "pain": nd_sim::citizens::TripMode::ALL.iter().map(|m| (m.key().to_string(), json!({ "pain": round(c.commute.pain_of(*m)), "recent_trips": round(c.commute.trips[m.index()]) }))).collect::<serde_json::Map<String, Value>>(),
             "parking_pain": round(c.commute.parking_pain), "trip_mode_now": c.commute.mode.map(|m| m.key()),
-            "last_trip": { "mode": c.commute.last_mode.map(|m| m.key()), "minutes": c.commute.last_minutes, "pain": round(c.commute.last_pain) },
+            "last_trip": last_trip_json,
         },
         "thought": c.thought, "spotlight": c.spotlight, "favourite": favourite,
         "memories": c.memories.iter().rev().map(|m| { let mut t = tick_time(m.tick); t["text"] = json!(&*m.text); t }).collect::<Vec<_>>(),
@@ -720,7 +722,13 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
         v["road_access"] = access_json(w, id, connected);
     }
     if let Some(p) = w.ports.port_of(id) {
-        v["dock"] = json!({ "kind": p.kind.label(), "road_connected": p.road_connected, "walk_connected": p.walk_connected, "reaches_elsewhere": p.reaches_elsewhere, "works": p.works(), "ferries_sail": p.sails(), "berth": v2(p.berth), "stub": points(&p.road_line()) });
+        v["dock"] = json!({ "kind": p.kind.label(), "road_connected": p.road_connected, "walk_connected": p.walk_connected, "reaches_elsewhere": p.reaches_elsewhere, "works": p.works(), "ferries_sail": p.sails(), "berth": v2(p.berth), "stub": points(&p.road_line()), "pier": points(&p.pier), "pier_width": p.kind.pier().1 });
+        // [r25-viewdeck] How its riders are drawn on the pier (queue or shelter).
+        if p.kind.is_ferry() {
+            let q = crate::render::ferry_queue_of(w, id);
+            v["dock"]["queue_drawn"] = json!(q.len());
+            v["dock"]["queue_head"] = json!(q.first().map(|p| v2(*p)));
+        }
     }
     v["dirt"] = dirt_json(w, id);
     // [waterfront] its beach, its jetty, its edge on the water
