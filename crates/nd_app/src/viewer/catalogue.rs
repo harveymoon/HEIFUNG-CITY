@@ -99,6 +99,9 @@ pub fn group(s: Style) -> &'static str {
         TinShacks | StiltHouses | PatchStack | TarpMarket | CornerKiosk | Shebeen | ScrapYard | LeanToWorkshop | BigManCompound => "Patchwork",
         // [r4-skyline] Neo Tokyo Heights' look.
         LuxeTower | TwinTowers | PoolTower | HelipadTower | MallPodium | BoutiqueRow | SkyVilla => "Skyline Luxe",
+        // [r25-walled] The two stories' own buildings.
+        FusedBlock | ClinicRow => "Walled Quarter",
+        VenueTower | KaraokeTower | BarFlats => "Afterglow Mile",
         // [r4-leisure-places]
         Diner | NoodleBar | PizzaPlace | DriveThrough | FoodHallShed | StreetFoodLot | FineDining | BubbleTea | Pub | KaraokeBoxes | Multiplex | Theatre | MusicHall | BowlingAlley | GameArcade | Gym | ComedyClub => "Eat and go out",
         #[allow(unreachable_patterns)]
@@ -107,7 +110,7 @@ pub fn group(s: Style) -> &'static str {
 }
 
 /// Every section, in catalogue order.
-pub const GROUPS: [&str; 30] = [
+pub const GROUPS: [&str; 32] = [
     "Residential",
     "Commercial",
     "Industrial",
@@ -136,6 +139,8 @@ pub const GROUPS: [&str; 30] = [
     "Glass Campus",
     "Patchwork",
     "Skyline Luxe",
+    "Walled Quarter",
+    "Afterglow Mile",
     "Eat and go out",
     "Other",
 ];
@@ -143,7 +148,7 @@ pub const GROUPS: [&str; 30] = [
 /// The land use a section's forced styles are drawn for.
 fn group_land_use(g: &str) -> LandUse {
     match g {
-        "Residential" | "Homes and estates" | "Capsule district" | "Brick & Steel" | "Lantern Alley" | "Garden suburb" | "Harbour Pastel" | "Solarpunk Green" | "Old Stone" | "Glass Campus" | "Patchwork" | "Skyline Luxe" => LandUse::Residential,
+        "Residential" | "Homes and estates" | "Capsule district" | "Brick & Steel" | "Lantern Alley" | "Garden suburb" | "Harbour Pastel" | "Solarpunk Green" | "Old Stone" | "Glass Campus" | "Patchwork" | "Skyline Luxe" | "Walled Quarter" | "Afterglow Mile" => LandUse::Residential,
         "Commercial" | "Shops and trades" | "Malls" | "Parking" | "League towers" => LandUse::Commercial,
         "Entertainment" | "Waterfront" | "Eat and go out" => LandUse::Entertainment,
         "Civic" | "City services" | "Attractions" | "Transit and rail" => LandUse::Civic,
@@ -189,6 +194,10 @@ fn lantern_land_use(s: Style) -> Option<LandUse> {
         LuxeTower | TwinTowers | PoolTower | SkyVilla => Some(LandUse::Residential),
         HelipadTower | BoutiqueRow => Some(LandUse::Commercial),
         MallPodium => Some(LandUse::Entertainment),
+        // [r25-walled]
+        FusedBlock | BarFlats => Some(LandUse::Residential),
+        ClinicRow | VenueTower => Some(LandUse::Commercial),
+        KaraokeTower => Some(LandUse::Entertainment),
         _ => None,
     }
 }

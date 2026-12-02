@@ -51,7 +51,9 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
     let (lo, hi) = bounds(poly);
     let (w, dpt) = (hi.x - lo.x, hi.y - lo.y);
     let mut d = hk::stream(c);
-    let base = if trade { (c.floors as i32).clamp(2, 6) } else { (c.floors as i32).clamp(4, 22) };
+    // Up to 14 storeys round the building's own, as the Kowloon Walled
+    // City's blocks stood (10-14).
+    let base = if trade { (c.floors as i32).clamp(2, 6) } else { (c.floors as i32).clamp(4, 14) };
     // The alley through the block: open to the street, the full depth.
     let alley = (w > 11.0).then(|| (lo.x + w * d.random_range(0.35..0.65), d.random_range(1.6..2.8)));
     let mut spans: Vec<(f32, f32)> = match alley {
@@ -69,7 +71,7 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
         };
         for (k, (v0, v1)) in vs.into_iter().enumerate() {
             let cell = fit_inside(c, &rect((a + b) * 0.5, (v0 + v1) * 0.5, (b - a) * 0.5, (v1 - v0) * 0.5));
-            let floors = (base + d.random_range(-2..=2) + if k == 1 { d.random_range(0..=3) } else { 0 }).max(2);
+            let floors = (base + d.random_range(-2..=2) + if k == 1 { d.random_range(0..=3) } else { 0 }).clamp(2, 16);
             cells.push((cell, floors));
         }
     }
@@ -103,19 +105,21 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
                 }
                 boards(g, c, &mut d, &face, fh, *floors);
             }
-            // Caged balconies and air-con on every floor (the alley's walls
-            // too: windows a hand's reach from the next block's).
-            hk::flat_windows(g, c, rng, &face, fh, floors - 1, fh, if alley_face { 2.2 } else { 1.6 }, 0.35, if alley_face { 0.1 } else { cages }, dress);
+            // Caged balconies on the street front (cages on the sides would
+            // hang over the next lot), air-con on every face.
+            hk::flat_windows(g, c, rng, &face, fh, floors - 1, fh, if alley_face { 2.2 } else { 1.6 }, 0.35, if face.is_front { cages } else { 0.0 }, dress);
             drips(g, c, &mut d, &face, fh, *floors);
             grime(g, c, rng, &face, 0.0, h, 3.0);
             if outer {
-                g.lod(Lod::Near, |g| laundry_poles(g, c, rng, &face, fh, floors - 1, fh, 0.35));
+                if face.is_front {
+                    g.lod(Lod::Near, |g| laundry_poles(g, c, rng, &face, fh, floors - 1, fh, 0.35));
+                }
                 graffiti(g, c, rng, &face, 0.0, fh * 1.3, 1.5 + c.wear);
                 cable_bundles(g, c, &mut d, &face, h, fh);
             }
         }
         parapet_bare(g, c, cell, h, 0.8, 0.2, s, mul(col, 0.85));
-        g.lod(Lod::Mid, |g| antenna_forest(g, c, rng, &offset_poly(cell, 0.4), h, 1.4));
+        g.lod(Lod::Mid, |g| antenna_forest(g, c, rng, &offset_poly(cell, 0.4), h, 1.0));
         hk::roof_clutter(g, c, &mut d, cell, h, 0.8);
         // Water tanks on the roof.
         let (clo, chi) = bounds(cell);
@@ -136,6 +140,9 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
             let v = (l_lo.y + l_hi.y) * 0.5;
             let top = (left.1.min(right.1)) as f32 * fh;
             for y in [top, ((left.1.min(right.1) / 2).max(2)) as f32 * fh] {
+                if !(c.inside_local(Vec2::new(au - aw * 0.5 - 0.1, v - 0.7)) && c.inside_local(Vec2::new(au + aw * 0.5 + 0.1, v + 0.7)) && c.inside_local(Vec2::new(au - aw * 0.5, v + 0.7)) && c.inside_local(Vec2::new(au + aw * 0.5, v - 0.7))) {
+                    continue;
+                }
                 let a = f.at(au - aw * 0.5 - 0.1, y + 0.1, v);
                 let b = f.at(au + aw * 0.5 + 0.1, y + 0.1, v);
                 g.part(Rust).slab(a, b, 1.3, 0.15, rgba([0.28, 0.17, 0.12]));
@@ -151,6 +158,9 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
                 for k in 0..7 {
                     let y = fh * (1.3 + k as f32 * 0.9) + d.random_range(0.0..0.8);
                     let (v0, v1) = (l_lo.y + d.random_range(0.0..(l_hi.y - l_lo.y)), l_lo.y + d.random_range(0.0..(l_hi.y - l_lo.y)));
+                    if !(c.inside_local(Vec2::new(au - aw * 0.5, v0)) && c.inside_local(Vec2::new(au + aw * 0.5, v1))) {
+                        continue;
+                    }
                     let a = f.at(au - aw * 0.5, y, v0);
                     let b = f.at(au + aw * 0.5, y + d.random_range(-0.6..0.6), v1);
                     g.part(Matte).wire(a, b, d.random_range(0.15..0.5), 0.03, rgba([0.03, 0.03, 0.03]));
@@ -158,7 +168,9 @@ pub fn fused_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, trade: bool) {
             });
             let tube = f.at(au - aw * 0.5 + 0.12, fh * 1.1, v);
             let dv = f.dir3(Vec2::new(0.0, 0.5));
-            g.part(Glow).tube(tube - dv, tube + dv, 0.03, 4, rgba([0.55, 0.75, 0.66]));
+            if c.inside_local(Vec2::new(au, v)) {
+                g.part(Glow).tube(tube - dv, tube + dv, 0.03, 4, rgba([0.55, 0.75, 0.66]));
+            }
         }
         // The alley's floor: dark and wet.
         let (v0, v1) = (lo.y, hi.y);
@@ -222,9 +234,9 @@ fn workshop_fronts(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Fac
 fn drips(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face, fh: f32, floors: i32) {
     let f = &c.frame;
     let n = ((face.len / 3.0) as i32).max(1);
-    for k in 1..floors.min(14) {
+    for k in 1..floors.min(10) {
         for i in 0..n {
-            if !d.random_bool(0.3) {
+            if !d.random_bool(0.18) {
                 continue;
             }
             let t = -face.len * 0.5 + (i as f32 + d.random_range(0.2..0.8)) * face.len / n as f32;
@@ -243,7 +255,7 @@ fn cable_bundles(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face,
     let n = d.random_range(1..=3);
     g.lod(Lod::Mid, |g| {
         for _ in 0..n {
-            let t = face.len * d.random_range(-0.45..0.45);
+            let t = face.len * d.random_range(-0.35..0.3);
             for k in 0..3 {
                 let off = 0.12 + 0.07 * k as f32;
                 let a = f.at2(face.at(t + 0.08 * k as f32, off), h - 0.2);
@@ -257,8 +269,8 @@ fn cable_bundles(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face,
             if y > h - 0.5 {
                 break;
             }
-            let a = f.at2(face.at(-face.len * 0.48, 0.3), y);
-            let b = f.at2(face.at(face.len * 0.48, 0.3), y + d.random_range(-0.4..0.4));
+            let a = f.at2(face.at(-face.len * 0.42, 0.2), y);
+            let b = f.at2(face.at(face.len * 0.42, 0.2), y + d.random_range(-0.4..0.4));
             g.part(Matte).wire(a, b, d.random_range(0.3..0.9), 0.035, rgba([0.03, 0.03, 0.03]));
         }
     });

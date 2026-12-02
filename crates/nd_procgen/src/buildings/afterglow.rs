@@ -58,6 +58,8 @@ pub fn venue_towers(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, karaoke: bool
     let tw = w / n as f32;
     let fh = 3.4;
     let base = (c.floors as i32).max(if karaoke { 5 } else { 4 });
+    // Painted words are costly (strokes): at most this many a building.
+    let mut words = 10u32;
     for i in 0..n {
         let u0 = lo.x + tw * i as f32 + 0.15;
         let u1 = u0 + tw - 0.3;
@@ -69,18 +71,20 @@ pub fn venue_towers(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, karaoke: bool
         extrude(g, f, Panel, &cell, 0.0, h, wall);
         let front = c.front_face(&cell);
         // Ground floor: an open bar front, warm glass and a board.
-        face_band(g, c, &mut d, &front, 0.0, fh, true);
+        face_band(g, c, &mut d, &front, 0.0, fh, true, &mut words);
         for k in 1..floors {
             let y = k as f32 * fh;
             if karaoke {
                 // Rows of small rooms, each lit its own colour.
-                let m = ((front.len / 1.6) as i32).max(2);
+                let m = ((front.len / 1.6) as i32).clamp(2, 6);
                 for j in 0..m {
                     let t = -front.len * 0.5 + (j as f32 + 0.5) * front.len / m as f32;
                     front.glaze(g, c, t, y + fh * 0.5, 0.04, front.len / m as f32 - 0.35, fh * 0.55, Pane::Lit(mul(warm(&mut d), 0.9)));
                 }
+            } else if k < 12 {
+                face_band(g, c, &mut d, &front, y, fh, false, &mut words);
             } else {
-                face_band(g, c, &mut d, &front, y, fh, false);
+                front.glaze(g, c, 0.0, y + fh * 0.45, 0.04, front.len - 0.6, fh * 0.5, Pane::Lit(mul(warm(&mut d), 0.5)));
             }
             // Side faces: a few warm windows.
             for side in c.faces(&cell).into_iter().filter(|s| !s.is_front && s.len > 3.0 && s.out.y.abs() < 0.5) {
@@ -91,9 +95,9 @@ pub fn venue_towers(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, karaoke: bool
         }
         // The blade: a stack of signs up the corner, the full height.
         let corner = if d.random_bool(0.5) { front.len * 0.5 - 0.5 } else { -front.len * 0.5 + 0.5 };
-        blade(g, c, &mut d, &front, corner, fh * 1.2, h - 0.5, if karaoke { Some("KTV") } else { None });
+        blade(g, c, &mut d, &front, corner, fh * 1.2, (h - 0.5).min(fh * 14.0), if karaoke { Some("KTV") } else { None }, &mut words);
         // A billboard on the roof, read from the street by day and night.
-        roof_board(g, c, &mut d, &front, h);
+        roof_board(g, c, &mut d, &front, h, &mut words);
         parapet_bare(g, c, &cell, h, 0.6, 0.18, Panel, mul(wall, 0.8));
         hk::roof_clutter(g, c, &mut d, &cell, h, 0.6);
         let _ = rng;
@@ -102,7 +106,7 @@ pub fn venue_towers(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, karaoke: bool
 
 /// One floor's front: a band of warm glass, a painted name board over it
 /// with lit edges (the ground floor's bar has a door and lanterns).
-fn face_band(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face, y: f32, fh: f32, street: bool) {
+fn face_band(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face, y: f32, fh: f32, street: bool, words: &mut u32) {
     let f = &c.frame;
     let glow = warm(d);
     let gw = face.len - 0.6;
@@ -112,9 +116,12 @@ fn face_band(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face, y: 
     let bw = gw.min(7.0);
     face.bx(g, f, Panel, 0.0, by, 0.1, Vec3::new(bw, 0.62, 0.12), bg);
     let name = VENUES[d.random_range(0..VENUES.len())];
-    face_words(g, c, face, 0.0, by, 0.17, bw * 0.85, 0.42, name, Matte, ink, 0.15, 0.0);
+    if *words > 0 {
+        *words -= 1;
+        face_words(g, c, face, 0.0, by, 0.17, bw * 0.85, 0.42, name, Matte, ink, 0.15, 0.0);
+    }
     face.bx(g, f, Glow, 0.0, by - 0.33, 0.17, Vec3::new(bw, 0.04, 0.04), mul(glow, 1.4));
-    if street {
+    if street && c.inside_local(face.at(-gw * 0.3, 0.5)) {
         // A door, two lanterns either side, a cloth over it.
         face.decal(g, f, Matte, -gw * 0.3, fh * 0.45, 0.05, 1.0, 2.1, [0.04, 0.02, 0.02]);
         g.lod(Lod::Near, |g| {
@@ -129,7 +136,8 @@ fn face_band(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face, y: 
 
 /// A stacked blade of signs up the face at `t`, standing out 0.9 m: boxes
 /// of painted colour with lit edges; `word` painted on the lowest ones.
-fn blade(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face, t: f32, y0: f32, y1: f32, word: Option<&str>) {
+#[allow(clippy::too_many_arguments)]
+fn blade(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face, t: f32, y0: f32, y1: f32, word: Option<&str>, words: &mut u32) {
     let f = &c.frame;
     let mut y = y0;
     let side = Face::new(face.at(t, 0.0), face.at(t, 1.0), face.tangent);
@@ -142,10 +150,13 @@ fn blade(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face, t: f32,
         // Lit edges on the street side.
         face.bx(g, f, Glow, t, mid, 0.96, Vec3::new(0.24, hh - 0.1, 0.03), mul(glow, 1.5));
         // A name on both faces, letters turned to run down.
-        for (sd, s) in [(1.0f32, side), (-1.0, side.reversed())] {
-            let name = word.unwrap_or(VENUES[d.random_range(0..VENUES.len())]);
-            let short: String = name.chars().filter(|ch| *ch != ' ').take(3).collect();
-            face_words(g, c, &s, 0.0, mid, 0.12 + 0.0 * sd, 0.75, hh * 0.3, &short, Matte, ink, 0.18, 0.0);
+        if *words > 0 {
+            *words -= 1;
+            for s in [side, side.reversed()] {
+                let name = word.unwrap_or(VENUES[d.random_range(0..VENUES.len())]);
+                let short: String = name.chars().filter(|ch| *ch != ' ').take(3).collect();
+                face_words(g, c, &s, 0.0, mid, 0.12, 0.75, hh * 0.3, &short, Matte, ink, 0.18, 0.0);
+            }
         }
         y += hh;
     }
@@ -153,7 +164,7 @@ fn blade(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face, t: f32,
 
 /// A billboard frame on the roof facing the street, its board painted and
 /// lit along the bottom.
-fn roof_board(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face, h: f32) {
+fn roof_board(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face, h: f32, words: &mut u32) {
     if !d.random_bool(0.6) {
         return;
     }
@@ -166,7 +177,10 @@ fn roof_board(g: &mut Geometry, c: &Ctx, d: &mut nd_sim::SimRng, face: &Face, h:
     }
     face.bx(g, f, Panel, 0.0, h + 1.6 + bh * 0.5, -1.0, Vec3::new(w, bh, 0.2), bg);
     let name = VENUES[d.random_range(0..VENUES.len())];
-    face_words(g, c, face, 0.0, h + 1.6 + bh * 0.5, -0.88, w * 0.85, bh * 0.5, name, Matte, ink, 0.16, 0.0);
+    if *words > 0 {
+        *words -= 1;
+        face_words(g, c, face, 0.0, h + 1.6 + bh * 0.5, -0.88, w * 0.85, bh * 0.5, name, Matte, ink, 0.16, 0.0);
+    }
     face.bx(g, f, Glow, 0.0, h + 1.55, -0.85, Vec3::new(w, 0.06, 0.06), mul(warm(d), 1.6));
 }
 
@@ -197,9 +211,12 @@ pub fn bar_flats(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         };
         extrude(g, f, s, &cell, 0.0, h, col);
         let front = c.front_face(&cell);
-        face_band(g, c, &mut d, &front, 0.0, fh, true);
+        let mut words = 3u32;
+        face_band(g, c, &mut d, &front, 0.0, fh, true, &mut words);
         // The bar's awning.
-        g.lod(Lod::Mid, |g| hk::awning(g, c, &front, 0.0, fh * 0.95, front.len - 0.6, 1.4, [0.6, 0.08, 0.1], Some([0.9, 0.55, 0.1])));
+        if c.inside_local(front.at(-front.len * 0.5 + 0.3, 1.5)) && c.inside_local(front.at(front.len * 0.5 - 0.3, 1.5)) {
+            g.lod(Lod::Mid, |g| hk::awning(g, c, &front, 0.0, fh * 0.95, front.len - 0.6, 1.4, [0.6, 0.08, 0.1], Some([0.9, 0.55, 0.1])));
+        }
         // Flats: warm windows two a floor, small balconies with rails.
         for k in 1..fl {
             let y = k as f32 * fh + fh * 0.5;
