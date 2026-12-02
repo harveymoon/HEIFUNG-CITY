@@ -1,0 +1,77 @@
+{
+ "items": {
+  "124dcd7825ed": {
+   "bucket": "running",
+   "note": "Coordinator: lane r25-realmin, in its fix pass (checking an island treasury dip).",
+   "rank": 1.0,
+   "title": "People judge time in real minutes, not clock minutes"
+  },
+  "12d4b33383ec": {
+   "bucket": "next",
+   "rank": 6.0,
+   "title": "[r25-site2 review, 2026-12-01] Real places pass 2 follow-ups (verdict:"
+  },
+  "2329f740ca0e": {
+   "bucket": "next",
+   "note": "Coordinator proposal: with the real-places follow-ups.",
+   "rank": 3.0,
+   "title": "P25-3 (looks wrong) Far towns float:"
+  },
+  "2bcd4f095acf": {
+   "bucket": "next",
+   "rank": 5.0,
+   "title": "[r25-flagsb review, 2026-12-01] Follow-ups (verdict:"
+  },
+  "3467dfe2c4c3": {
+   "bucket": "running",
+   "note": "Coordinator: lane r25-viewdeck (with PT30-8), in its fix pass, small fixes.",
+   "rank": 2.0,
+   "title": "PT30-4 Ferry terminal: floating panels on the roof; needs ground-floor shops and people waiting on the docks"
+  },
+  "3897a91a3245": {
+   "bucket": "running",
+   "note": "Coordinator: lane r25-tall, in its fix pass (review blocked it: rebuilt blocks stayed cheap on dear land).",
+   "rank": 0.0,
+   "title": "A supertall HQ next to the Stacks"
+  },
+  "7568541723f9": {
+   "bucket": "soon",
+   "rank": 0.0,
+   "title": "Campgrounds"
+  },
+  "848d22728759": {
+   "bucket": "next",
+   "note": "Coordinator proposal: camera/walk bugs from the photographer, one small lane with P25-2.",
+   "rank": 1.0,
+   "title": "P25-1 (bug) Orbit camera inside a hill:"
+  },
+  "92d09d782c11": {
+   "bucket": "running",
+   "note": "Coordinator: lane r25-viewdeck (with PT30-4), in its fix pass, small fixes.",
+   "rank": 3.0,
+   "title": "PT30-8 Observatory: open its dome and point to different spots at night, closed by day; people at telescopes and viewers"
+  },
+  "93bbd87577c4": {
+   "bucket": "next",
+   "rank": 4.0,
+   "title": "[r25-flags review, 2026-12-01] Flag bug follow-ups (verdict:"
+  },
+  "94b8d3e05756": {
+   "bucket": "next",
+   "rank": 2.0,
+   "title": "P25-2 (bug) Walk mode starts the eye against a wall (-176,640) or pressed against a concrete column by the south pier (4,940);"
+  },
+  "a8d16e44fbd4": {
+   "bucket": "next",
+   "rank": 7.0,
+   "title": "Import app: the Map tab becomes a globe when zoomed out"
+  },
+  "ec47f4a8e255": {
+   "bucket": "next",
+   "note": "Coordinator proposal: Phase 1 = Walled Quarter (dark, wires) + Afterglow Mile own looks.",
+   "rank": 0.0,
+   "title": "District stories: work scope"
+  }
+ },
+ "updated": "2026-12-01T14:56:09"
+}
