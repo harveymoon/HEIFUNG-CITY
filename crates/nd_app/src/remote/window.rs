@@ -43,6 +43,11 @@ pub struct WindowRequests {
     pub credits: Option<bool>,
     /// Open (true) or close the Build window, optionally at a section.
     pub build: Option<(bool, Option<crate::ui::build::Cat>)>,
+    /// [r25-buildtext] The Build window's info column width (points), as
+    /// dragging its divider sets it (layout checks).
+    pub build_info_w: Option<f32>,
+    /// [r25-buildtext] Hold the Build window at a size (Some(None) lets go).
+    pub build_size: Option<Option<(f32, f32)>>,
     /// Whether the Build window was open at the end of the last egui pass,
     /// and the section it showed.
     /// [build-highlight] Open the Build window at a section and sub-section.
@@ -186,6 +191,12 @@ pub fn apply_window_requests(mut contexts: EguiContexts, mut req: ResMut<WindowR
             (open, _) => crate::ui::build::set_open(ctx, open),
         }
     }
+    if let Some(w) = req.build_info_w.take() {
+        crate::ui::build::set_info_width(ctx, w);
+    }
+    if let Some(sz) = req.build_size.take() {
+        crate::ui::build::set_forced_size(ctx, sz);
+    }
     if let Some((cat, sub)) = req.build_sub.take() {
         crate::ui::build::show_sub(ctx, cat, sub);
     }
@@ -301,6 +312,16 @@ pub(super) fn window(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             };
             let open = opt_bool(cmd, "open")?.unwrap_or(if section.is_some() { true } else { !ctx.windows.build_open });
             ctx.windows.build = Some((open, section));
+            // [r25-buildtext] `info_width`: the info column's width, as the divider sets it.
+            if let Some(w) = cmd.get("info_width").and_then(serde_json::Value::as_f64) {
+                ctx.windows.build_info_w = Some(w as f32);
+            }
+            // `size`: [w, h] holds the window at that size (points); null lets it go.
+            match cmd.get("size") {
+                Some(Value::Array(a)) if a.len() == 2 => ctx.windows.build_size = Some(Some((a[0].as_f64().unwrap_or(940.0) as f32, a[1].as_f64().unwrap_or(440.0) as f32))),
+                Some(Value::Null) => ctx.windows.build_size = Some(None),
+                _ => {}
+            }
             Ok(json!({ "window": "build", "open": open, "section": section.map(|c| c.key()).or(ctx.windows.build_section) }))
         }
         Ok(Named::Committee) => {

@@ -12,6 +12,8 @@ mod land;
 pub mod build;
 /// [r19-buildsearch] The Build window's search over every item.
 pub mod build_search;
+/// [r25-buildtext] What every Build window item is and why the city needs it.
+pub mod build_text;
 /// [pt-ux] The Alerts window: the toasts as they happened, the problems now.
 pub mod alerts;
 /// [r18-power] Outage icons over buildings losing power; the short-of-power alert.
