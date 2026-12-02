@@ -25,6 +25,7 @@ Facts block is written by hand.
   - nights out: boardwalk café, seafood shack, striped-awning arcade
   - industry: net sheds, fish market hall
   - big houses: pastel waterfront villa
+- **Skyline:** no supertalls (its height limit); its landmark is a lighthouse hotel
 - **Street kit:** none yet (the plain street)
 - **Night:** the city's room-by-room lamps
 - **Malls:** 1.0 x as readily as with no story

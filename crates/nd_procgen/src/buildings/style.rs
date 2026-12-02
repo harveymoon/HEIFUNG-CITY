@@ -660,6 +660,19 @@ styles! {
     Bodega { label: "corner bodega", family: Retail, cluster: 0.3, draw: |g, c, r, _| empire::bodega(g, c, r) },
     /// The chrome railcar diner with a neon sign.
     ChromeDiner { label: "chrome diner", family: Retail, cluster: -0.5, draw: |g, c, r, _| empire::diner(g, c, r) },
+    // -- [r25-stories] The landmarks of the stories with a height limit
+    // (`buildings/story_landmarks.rs`), drawn only for a district's
+    // landmark (`Extras::landmark`); appended so `ALL` keeps its order. --
+    /// Old Town Charter: the town hall and its clock tower.
+    TownHallClock { label: "town hall and clock tower", family: Special, cluster: -2.0, draw: |g, c, r, _| story_landmarks::town_hall_clock(g, c, r) },
+    /// Quiet Acres: a park glasshouse under a glass dome.
+    Glasshouse { label: "park glasshouse", family: Special, cluster: -2.0, draw: |g, c, r, _| story_landmarks::glasshouse(g, c, r) },
+    /// Riverbank Shantytown: a market hall under a water tower.
+    WaterTowerMarket { label: "market hall and water tower", family: Special, cluster: -2.0, draw: |g, c, r, _| story_landmarks::water_tower_market(g, c, r) },
+    /// Eco Village: a timber tower under planted terraces.
+    TimberTower { label: "timber tower", family: Special, cluster: -2.0, draw: |g, c, r, _| story_landmarks::timber_tower(g, c, r) },
+    /// The Promenade: a lighthouse hotel.
+    LighthouseHotel { label: "lighthouse hotel", family: Special, cluster: -2.0, draw: |g, c, r, _| story_landmarks::lighthouse_hotel(g, c, r) },
 }
 
 impl Style {
@@ -707,6 +720,8 @@ impl Style {
     pub const AFTERGLOW: [Style; 3] = [Style::VenueTower, Style::KaraokeTower, Style::BarFlats];
     /// [r25-stories] The Empire District's styles.
     pub const EMPIRE: [Style; 7] = [Style::Brownstone, Style::WalkUp, Style::CastIronLoft, Style::PreWarBlock, Style::DecoSetback, Style::Bodega, Style::ChromeDiner];
+    /// [r25-stories] The height-limited stories' landmarks.
+    pub const STORY_LANDMARKS: [Style; 5] = [Style::TownHallClock, Style::Glasshouse, Style::WaterTowerMarket, Style::TimberTower, Style::LighthouseHotel];
     /// [r4-skyline] Skyline Luxe's styles (Neo Tokyo Heights).
     pub const SKYLINE_LUXE: [Style; 7] = [Style::LuxeTower, Style::TwinTowers, Style::PoolTower, Style::HelipadTower, Style::MallPodium, Style::BoutiqueRow, Style::SkyVilla];
     /// [r4-leisure-places] The places to eat and go out, in `ALL` order.

@@ -32,6 +32,7 @@ use crate::buildings::Tier;
 use crate::districts::{CommercialSpec, ResidentialSpec};
 use crate::industry::IndustryKind;
 use crate::stories::{Policies, Story};
+use crate::towers::TowerDesign;
 use crate::zoning::LandUse;
 
 /// One story, everything about it.
@@ -65,11 +66,29 @@ pub struct StoryDef {
     pub street_kit: Option<StreetKit>,
     /// Its own light after dark.
     pub night: NightPalette,
+    /// [r25-stories] Its skyline: three supertall designs of its own (no
+    /// height limit), or one big landmark (a height limit stops towers).
+    pub skyline: Skyline,
     /// The gameplay factors the sim reads.
     pub factors: Factors,
     /// Building-type dials the story had before it got its own look, so a
     /// district saved then still finds its story (`Story::fitted_before`).
     pub old_dials: &'static [OldDials],
+}
+
+/// [r25-stories] A story's skyline (Harvey 2026-12-02: "every district type
+/// gets its own special buildings, if it has a height limit it can be
+/// something else that is big, otherwise each district can have 3 supertall
+/// building styles with no overlaps").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Skyline {
+    /// Its league towers rise in one of these three designs, shared with no
+    /// other story (`TowerDesign::for_story`; drawn in `nd_procgen`
+    /// buildings/supertall.rs and supertall_more.rs).
+    Supertalls([TowerDesign; 3]),
+    /// Its biggest shop or hall is drawn as this landmark style (`style` as
+    /// `nd_procgen`'s `Style` variant; `World::story_landmark`).
+    Landmark { style: &'static str, label: &'static str },
 }
 
 /// A story's own menu for a land use (and a tier, or every tier): style
@@ -341,6 +360,7 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         styles: &[],
         street_kit: None,
         night: NightPalette::OWN,
+        skyline: Skyline::Supertalls([TowerDesign::PodTower, TowerDesign::SaucerSpire, TowerDesign::BubbleStack]),
         factors: factors(0.5),
         old_dials: &[],
     },
@@ -362,6 +382,7 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         styles: &[],
         street_kit: None,
         night: NightPalette::PLAIN,
+        skyline: Skyline::Landmark { style: "TimberTower", label: "a timber tower under planted terraces" },
         factors: factors(0.5),
         // Eco homes, shops as they come, farming industry.
         old_dials: &[old(Some(R::Eco), None, Some(IndustryKind::Farming))],
@@ -389,6 +410,7 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         ],
         street_kit: Some(WALLED_KIT),
         night: NightPalette::PLAIN,
+        skyline: Skyline::Supertalls([TowerDesign::Megastack, TowerDesign::SpineCluster, TowerDesign::Fortress]),
         factors: Factors { self_built: true, ..factors(0.4) },
         old_dials: &[],
     },
@@ -416,6 +438,7 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         ],
         street_kit: Some(AFTERGLOW_KIT),
         night: AFTERGLOW_NIGHT,
+        skyline: Skyline::Supertalls([TowerDesign::Needle, TowerDesign::RingStack, TowerDesign::ScreenSlab]),
         factors: Factors { nightlife: true, ..factors(1.3) },
         old_dials: &[],
     },
@@ -436,6 +459,7 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         styles: &[],
         street_kit: None,
         night: NightPalette::PLAIN,
+        skyline: Skyline::Supertalls([TowerDesign::Twist, TowerDesign::Diagrid, TowerDesign::SlantTop]),
         factors: factors(0.8),
         // Eco homes and the Tech campus.
         old_dials: &[old(Some(R::Eco), Some(C::TechCampus), None)],
@@ -456,6 +480,7 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         styles: &[],
         street_kit: None,
         night: NightPalette::PLAIN,
+        skyline: Skyline::Landmark { style: "TownHallClock", label: "the town hall and its clock tower" },
         factors: factors(0.0),
         old_dials: &[],
     },
@@ -475,6 +500,7 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         styles: &[],
         street_kit: None,
         night: NightPalette::PLAIN,
+        skyline: Skyline::Landmark { style: "Glasshouse", label: "a park glasshouse" },
         factors: factors(1.6),
         // Suburban homes, shops as they come.
         old_dials: &[old(Some(R::Suburban), None, None)],
@@ -496,6 +522,7 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         styles: &[],
         street_kit: None,
         night: NightPalette::PLAIN,
+        skyline: Skyline::Landmark { style: "LighthouseHotel", label: "a lighthouse hotel" },
         factors: factors(1.0),
         // Eco homes and the Tourist quarter.
         old_dials: &[old(Some(R::Eco), Some(C::Tourist), None)],
@@ -520,6 +547,7 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         styles: &[],
         street_kit: Some(EMPIRE_KIT),
         night: NightPalette::OWN,
+        skyline: Skyline::Supertalls([TowerDesign::DecoSpire, TowerDesign::SlabSetback, TowerDesign::Pencil]),
         factors: Factors { industry: false, ..factors(0.6) },
         old_dials: &[],
     },
@@ -539,6 +567,7 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         styles: &[],
         street_kit: None,
         night: NightPalette::PLAIN,
+        skyline: Skyline::Supertalls([TowerDesign::Pagoda, TowerDesign::LanternTower, TowerDesign::GateTowers]),
         factors: Factors { nightlife: true, ..factors(0.3) },
         old_dials: &[],
     },
@@ -559,6 +588,7 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         styles: &[],
         street_kit: None,
         night: NightPalette::PLAIN,
+        skyline: Skyline::Landmark { style: "WaterTowerMarket", label: "a market hall under a water tower" },
         factors: Factors { self_built: true, ..factors(0.5) },
         // Kowloon homes, shops as they come.
         old_dials: &[old(Some(R::Kowloon), None, None)],
@@ -580,6 +610,7 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         styles: &[],
         street_kit: None,
         night: NightPalette::OWN,
+        skyline: Skyline::Supertalls([TowerDesign::Bundled, TowerDesign::SkyTwins, TowerDesign::Antenna]),
         factors: factors(1.3),
         // Eco homes and the Neon strip.
         old_dials: &[old(Some(R::Eco), Some(C::NeonStrip), None)],
@@ -604,6 +635,40 @@ impl StoryDef {
 mod tests {
     use super::*;
 
+    /// [r25-stories] No supertall design is shared between two stories, no
+    /// landmark either, and all seventeen new designs have a story.
+    #[test]
+    fn no_two_stories_share_a_skyline() {
+        let mut seen: Vec<(TowerDesign, Story)> = Vec::new();
+        let mut marks: Vec<&str> = Vec::new();
+        for d in &STORIES {
+            match d.skyline {
+                Skyline::Supertalls(three) => {
+                    for t in three {
+                        assert!(!seen.iter().any(|(x, _)| *x == t), "{t:?} is {:?}'s and {:?}'s", seen.iter().find(|(x, _)| *x == t).map(|x| x.1), d.story);
+                        seen.push((t, d.story));
+                    }
+                }
+                Skyline::Landmark { style, .. } => {
+                    assert!(!marks.contains(&style), "{style}");
+                    marks.push(style);
+                }
+            }
+        }
+        assert_eq!(seen.len(), 21, "seven stories without a limit, three each");
+        for t in TowerDesign::ALL {
+            assert!(seen.iter().any(|(x, _)| *x == t), "{t:?} belongs to no story");
+        }
+        // A tower takes its story's designs; plain land the neutral four.
+        for seed in 0..40u64 {
+            let d = TowerDesign::for_story(seed, 400.0, Some(Story::EmpireDistrict));
+            assert!(matches!(d, TowerDesign::DecoSpire | TowerDesign::SlabSetback | TowerDesign::Pencil), "{d:?}");
+            assert!(TowerDesign::NEUTRAL.contains(&TowerDesign::for_story(seed, 400.0, None)));
+            assert_eq!(TowerDesign::for_story(seed, 400.0, None), TowerDesign::for_seed(seed, 400.0));
+            assert!(TowerDesign::NEUTRAL.contains(&TowerDesign::for_story(seed, 400.0, Some(Story::OldTownCharter))));
+        }
+    }
+
     /// [r25-stories] The table is in `Story::ALL` order, keys and names are
     /// unique, every street kit belongs to its own story, and every menu's
     /// weights are positive.
@@ -622,6 +687,18 @@ mod tests {
             }
             for o in &STORIES[i + 1..] {
                 assert!(o.key != d.key && o.name != d.name, "{s:?} and {:?}", o.story);
+            }
+            // [r25-stories] Three supertalls of its own without a height
+            // limit, a landmark with one.
+            match d.skyline {
+                Skyline::Supertalls(three) => {
+                    assert!(d.height_limit.is_none(), "{s:?} has a limit and supertalls");
+                    assert!(three[0] != three[1] && three[1] != three[2] && three[0] != three[2], "{s:?}");
+                }
+                Skyline::Landmark { style, label } => {
+                    assert!(d.height_limit.is_some(), "{s:?} has no limit and a landmark");
+                    assert!(!style.is_empty() && !label.is_empty());
+                }
             }
         }
     }

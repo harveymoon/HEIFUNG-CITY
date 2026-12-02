@@ -25,6 +25,7 @@ Facts block is written by hand.
   - nights out: shared quad, start-up sheds
   - industry: research lab, server hall, start-up sheds
   - big houses: glass pavilion house
+- **Skyline:** supertalls of its own: twisting tower, diagrid bullet, slant-top tower
 - **Street kit:** none yet (the plain street)
 - **Night:** the city's room-by-room lamps
 - **Malls:** 0.8 x as readily as with no story

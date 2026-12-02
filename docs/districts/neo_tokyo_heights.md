@@ -25,6 +25,7 @@ Facts block is written by hand.
   - nights out: vertical mall, boutique row
   - industry: as anywhere in the city
   - big houses: sky villa
+- **Skyline:** supertalls of its own: bundled tubes, twin towers on a sky bridge, antenna tower
 - **Street kit:** none yet (the plain street)
 - **Night:** windows keep the look's own colours
 - **Malls:** 1.3 x as readily as with no story

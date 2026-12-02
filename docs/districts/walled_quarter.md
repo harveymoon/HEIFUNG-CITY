@@ -24,6 +24,7 @@ Facts block is written by hand.
   - shops and offices: clinic and workshop row, night market, market hall
   - nights out: night market, clinic and workshop row, shack bar
   - industry: as anywhere in the city
+- **Skyline:** supertalls of its own: megastack, spine cluster, concrete fortress
 - **Street kit:** cobra-head sodium and bare tube lamps 25-40 m apart (25% dead), a tangle of overhead cables, alley clutter, a walled gate, worn wet ground
 - **Night:** the city's room-by-room lamps
 - **Malls:** 0.4 x as readily as with no story

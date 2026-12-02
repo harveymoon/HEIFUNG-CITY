@@ -280,6 +280,8 @@ struct Key {
     story: Option<nd_sim::stories::Story>,
     /// [megacorp] The owner's headquarters (a tower style is forced).
     hq: bool,
+    /// [r25-stories] Its district's landmark.
+    landmark: bool,
     annex: Option<nd_sim::corp::Annex>,
     /// [supertall] A league tower (an HQ that is one keeps its own form).
     tower: bool,
@@ -403,6 +405,7 @@ impl StyleBook {
             look: b.look,
             story: story_of(world, b),
             hq: world.brand_mark(id).is_some_and(|m| m.role == nd_sim::corp::BrandRole::Headquarters),
+            landmark: world.story_landmark_style(id).is_some(),
             annex: b.annex,
             tower: b.plot.tower.is_some(),
             beach: world.lots.get(b.lot).is_some_and(|l| l.shore.beach),
@@ -509,6 +512,8 @@ pub fn style_extras<'a>(world: &'a World, id: BuildingId, neighbours: &'a [Neigh
         // [r25-art] a story with its own night light keeps its window colours
         // (the neon strip's offices and flats only as an accent: Harvey's
         // flag PT30-7 was an office tower on an Afterglow Mile)
+        // [r25-stories] its district's landmark (a story with a height limit)
+        landmark: world.story_landmark_style(id).and_then(super::district::style_named),
         // [r25-stories] the stories whose night palette has a light of its own
         night_story: world.district_of_lot(b.lot).and_then(|d| d.story).and_then(|s| s.def().night.own_light.then_some(if b.look == Some(nd_sim::districts::Look::NeonStrip) { super::NEON_STRIP_ACCENT } else { 1.0 })),
         metro: b.metro,

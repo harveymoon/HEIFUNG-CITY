@@ -215,10 +215,49 @@ pub enum TowerDesign {
     Twist,
     /// A slim tapering shaft with a long lit needle.
     Needle,
+    // [r25-stories] The district stories' own supertalls (three to each
+    // story with no height limit: `story_defs`), appended so saves keep
+    // their designs.
+    /// [r25-stories] A broad slab stepping in at its narrow ends, a lit name band (Empire District).
+    SlabSetback,
+    /// [r25-stories] Super slender, a grid of square windows, dark mechanical floors (Empire District).
+    Pencil,
+    /// [r25-stories] Two slim glass towers joined by a sky bridge (Neo Tokyo Heights).
+    SkyTwins,
+    /// [r25-stories] A triangle rounding into a circle, an observation ring, a lattice antenna (Neo Tokyo Heights).
+    Antenna,
+    /// [r25-stories] A round tower that swells and rounds off under a steel lattice (Founders' Campus).
+    Diagrid,
+    /// [r25-stories] A square tower whose roof is cut at 45 degrees and lit (Founders' Campus).
+    SlantTop,
+    /// [r25-stories] A dark drum ringed by neon halos (Afterglow Mile).
+    RingStack,
+    /// [r25-stories] A slab wrapped in great LED screens (Afterglow Mile).
+    ScreenSlab,
+    /// [r25-stories] White capsule pods with portholes round a core (Capsule).
+    PodTower,
+    /// [r25-stories] A waisted white shaft with a saucer on top (Capsule).
+    SaucerSpire,
+    /// [r25-stories] White spheres stacked smaller and smaller (Capsule).
+    BubbleStack,
+    /// [r25-stories] Grimy blocks piled off-centre under antennas (The Walled Quarter).
+    Megastack,
+    /// [r25-stories] Thin towers of different heights joined by bridges (The Walled Quarter).
+    SpineCluster,
+    /// [r25-stories] Sheer concrete, slit windows, dishes and a red sign (The Walled Quarter).
+    Fortress,
+    /// [r25-stories] Octagonal tiers under upturned eaves with lanterns (Lantern Lanes).
+    Pagoda,
+    /// [r25-stories] A drum of glowing paper bands between timber ones (Lantern Lanes).
+    LanternTower,
+    /// [r25-stories] Two towers joined at the top by a great red lintel (Lantern Lanes).
+    GateTowers,
 }
 
 impl TowerDesign {
-    pub const ALL: [TowerDesign; 4] = [TowerDesign::DecoSpire, TowerDesign::Bundled, TowerDesign::Twist, TowerDesign::Needle];
+    pub const ALL: [TowerDesign; 21] = [TowerDesign::DecoSpire, TowerDesign::Bundled, TowerDesign::Twist, TowerDesign::Needle, TowerDesign::SlabSetback, TowerDesign::Pencil, TowerDesign::SkyTwins, TowerDesign::Antenna, TowerDesign::Diagrid, TowerDesign::SlantTop, TowerDesign::RingStack, TowerDesign::ScreenSlab, TowerDesign::PodTower, TowerDesign::SaucerSpire, TowerDesign::BubbleStack, TowerDesign::Megastack, TowerDesign::SpineCluster, TowerDesign::Fortress, TowerDesign::Pagoda, TowerDesign::LanternTower, TowerDesign::GateTowers];
+    /// The four first forms, the plain city's (no story) neutral set.
+    pub const NEUTRAL: [TowerDesign; 4] = [TowerDesign::DecoSpire, TowerDesign::Bundled, TowerDesign::Twist, TowerDesign::Needle];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -226,6 +265,23 @@ impl TowerDesign {
             TowerDesign::Bundled => "bundled tubes",
             TowerDesign::Twist => "twisting tower",
             TowerDesign::Needle => "needle tower",
+            TowerDesign::SlabSetback => "slab setback tower",
+            TowerDesign::Pencil => "pencil tower",
+            TowerDesign::SkyTwins => "twin towers on a sky bridge",
+            TowerDesign::Antenna => "antenna tower",
+            TowerDesign::Diagrid => "diagrid bullet",
+            TowerDesign::SlantTop => "slant-top tower",
+            TowerDesign::RingStack => "ring-stack tower",
+            TowerDesign::ScreenSlab => "screen slab",
+            TowerDesign::PodTower => "pod tower",
+            TowerDesign::SaucerSpire => "saucer spire",
+            TowerDesign::BubbleStack => "bubble stack",
+            TowerDesign::Megastack => "megastack",
+            TowerDesign::SpineCluster => "spine cluster",
+            TowerDesign::Fortress => "concrete fortress",
+            TowerDesign::Pagoda => "pagoda tower",
+            TowerDesign::LanternTower => "lantern tower",
+            TowerDesign::GateTowers => "gate towers",
         }
     }
 
@@ -235,6 +291,23 @@ impl TowerDesign {
             TowerDesign::Bundled => "bundled",
             TowerDesign::Twist => "twist",
             TowerDesign::Needle => "needle",
+            TowerDesign::SlabSetback => "slab_setback",
+            TowerDesign::Pencil => "pencil",
+            TowerDesign::SkyTwins => "sky_twins",
+            TowerDesign::Antenna => "antenna",
+            TowerDesign::Diagrid => "diagrid",
+            TowerDesign::SlantTop => "slant_top",
+            TowerDesign::RingStack => "ring_stack",
+            TowerDesign::ScreenSlab => "screen_slab",
+            TowerDesign::PodTower => "pod_tower",
+            TowerDesign::SaucerSpire => "saucer_spire",
+            TowerDesign::BubbleStack => "bubble_stack",
+            TowerDesign::Megastack => "megastack",
+            TowerDesign::SpineCluster => "spine_cluster",
+            TowerDesign::Fortress => "fortress",
+            TowerDesign::Pagoda => "pagoda",
+            TowerDesign::LanternTower => "lantern_tower",
+            TowerDesign::GateTowers => "gate_towers",
         }
     }
 
@@ -256,10 +329,21 @@ impl TowerDesign {
         for (i, x) in w.iter().enumerate() {
             acc += x;
             if r < acc {
-                return TowerDesign::ALL[i];
+                return TowerDesign::NEUTRAL[i];
             }
         }
         TowerDesign::Needle
+    }
+
+    /// [r25-stories] The design for a tower of `height` on land of `story`:
+    /// one of the story's three supertalls (by its seed: no world draws), or
+    /// on plain land (no story, or a story with a landmark instead) the
+    /// neutral four as before.
+    pub fn for_story(seed: u64, height: f32, story: Option<crate::stories::Story>) -> TowerDesign {
+        match story.map(|s| s.def().skyline) {
+            Some(crate::story_defs::Skyline::Supertalls(three)) => three[(unit(seed ^ 0x5707_1E5) * 3.0).min(2.0) as usize],
+            _ => TowerDesign::for_seed(seed, height),
+        }
     }
 }
 

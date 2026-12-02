@@ -104,6 +104,8 @@ pub fn group(s: Style) -> &'static str {
         VenueTower | KaraokeTower | BarFlats => "Afterglow Mile",
         // [r25-stories] The Empire District's look.
         Brownstone | WalkUp | CastIronLoft | PreWarBlock | DecoSetback | Bodega | ChromeDiner => "Empire District",
+        // [r25-stories] The height-limited stories' landmarks.
+        TownHallClock | Glasshouse | WaterTowerMarket | TimberTower | LighthouseHotel => "Attractions",
         // [r4-leisure-places]
         Diner | NoodleBar | PizzaPlace | DriveThrough | FoodHallShed | StreetFoodLot | FineDining | BubbleTea | Pub | KaraokeBoxes | Multiplex | Theatre | MusicHall | BowlingAlley | GameArcade | Gym | ComedyClub => "Eat and go out",
         #[allow(unreachable_patterns)]
@@ -351,7 +353,7 @@ pub fn geometry(e: &Entry, v: Variant, rules: &BuildingRules, palette: &Palette)
     let lot = lot(w, d, e.land_use);
     let tower = (e.style == Style::Supertall).then(|| nd_sim::towers::Tower {
         height: (v.floors as f32 * 4.0).clamp(120.0, 900.0),
-        design: nd_sim::towers::TowerDesign::ALL[(v.seed % 4) as usize],
+        design: nd_sim::towers::TowerDesign::ALL[(v.seed % nd_sim::towers::TowerDesign::ALL.len() as u64) as usize],
         seed: v.seed,
         started_day: 0,
         topped_out_day: Some(1),

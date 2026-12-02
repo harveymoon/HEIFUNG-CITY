@@ -24,6 +24,7 @@ Facts block is written by hand.
   - shops and offices: dome hall, dome campus, saucer stack, capsule tower, twin domes, stilt dome, stilt tower
   - nights out: dome hall, saucer stack, stilt dome, twin domes
   - industry: as anywhere in the city
+- **Skyline:** supertalls of its own: pod tower, saucer spire, bubble stack
 - **Street kit:** none yet (the plain street)
 - **Night:** windows keep the look's own colours
 - **Malls:** 0.5 x as readily as with no story

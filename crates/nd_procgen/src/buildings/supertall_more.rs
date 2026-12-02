@@ -202,7 +202,7 @@ pub(super) fn antenna(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &Tower, 
     let ring = circle(seat, ring_r, 16, 0.0);
     extrude(g, f, Glass, &ring, top, top + 9.0, mul(glass, 1.3));
     let lit = scale_poly(&ring, 1.01);
-    super::parts::band(g, f, Glow, &lit, &lit, top + 3.0, top + 6.0, [0.4, 2.2, 2.6]);
+    crate::buildings::parts::band(g, f, Glow, &lit, &lit, top + 3.0, top + 6.0, [0.4, 2.2, 2.6]);
     glow_outline(g, c, &offset_poly(&ring, -0.3), top + 9.4, 1.0, neon);
     // The lattice antenna: four legs closing in, braced, then the mast.
     let ytop = t.height - 12.0;
@@ -279,7 +279,7 @@ pub(super) fn slant_top(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &Tower
     let mut y = base + FH * 2.0;
     while y < top {
         let e = offset_poly(&plan, -0.08);
-        super::parts::band(g, f, Metal, &e, &e, y - 0.35, y, steel);
+        crate::buildings::parts::band(g, f, Metal, &e, &e, y - 0.35, y, steel);
         y += FH * 2.0;
     }
     // The wedge: the roof falling from the back edge to the front.
@@ -410,7 +410,7 @@ pub(super) fn pod_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &Tower
     aviation_up(g, c, |_| core.clone(), base, top);
     // A cap: a white dome with a coloured stripe and a mast.
     let ax = Axis::vertical(f, seat, top);
-    revolve(g.part(Concrete), &ax, &super::kit::dome_profile(core_r + pod, 0.0, core_r * 0.8, 6), 16, None, rgba(white));
+    revolve(g.part(Concrete), &ax, &crate::buildings::kit::dome_profile(core_r + pod, 0.0, core_r * 0.8, 6), 16, None, rgba(white));
     g.part(Glow).band(&f.poly3(&circle(seat, core_r + pod + 0.1, 16, 0.0), top + 0.3), &f.poly3(&circle(seat, core_r + pod + 0.1, 16, 0.0), top + 1.1), rgba(mul(neon, 0.9)));
     mast(g, c, seat, 0.8, top + core_r * 0.7, t.height, neon, false);
 }
@@ -472,7 +472,8 @@ pub(super) fn bubble_stack(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &To
     }
     let ax = Axis::vertical(f, seat, 0.0);
     revolve(g.part(Glow), &ax, &ball_profile(2.2, 2.2, y + 2.0, 6), 12, None, rgba(mul(neon, 1.3)));
-    aviation_light_local(g, f, c.palette, seat.x, y + 4.8, seat.y, 1.0);
+    // A slim mast from the pearl to the tower's height.
+    mast(g, c, seat, 0.5, y + 4.0, t.height.max(y + 8.0), neon, false);
 }
 
 // ── The Walled Quarter ──────────────────────────────────────────────────────
@@ -495,7 +496,7 @@ pub(super) fn megastack(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &Tower
         let p = seat + off * (i > 0) as i32 as f32;
         let plan = rect(p.x, p.y, hw, hd);
         let grey = mul([0.5, 0.49, 0.46], 0.8 + 0.25 * nd_sim::towers::unit(nd_sim::hash::mix(t.seed, i + 300)));
-        extrude(g, f, WornConcrete, &plan, y, y + h, grey);
+        extrude(g, f, Concrete, &plan, y, y + h, grey);
         lights(g, c, rng, &plan, y, y + h, None);
         antenna_forest(g, c, rng, &offset_poly(&plan, 1.0), y + h, 0.4);
         y += h;
@@ -531,7 +532,7 @@ pub(super) fn spine_cluster(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &T
         let plan = rect(p.x, p.y, s, s);
         let grey = mul([0.55, 0.53, 0.5], 0.85 + 0.05 * i as f32);
         let top = if i == 0 { h - 25.0 } else { *h };
-        extrude(g, f, WornConcrete, &plan, base, top, grey);
+        extrude(g, f, Concrete, &plan, base, top, grey);
         lights(g, c, rng, &plan, base, top, None);
         antenna_forest(g, c, rng, &plan, top, 0.6);
         aviation(g, c, &plan, top + 0.5);
@@ -560,7 +561,7 @@ pub(super) fn fortress(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &Tower,
     let hw = (t.height / 9.0).max(15.0).min(room * 0.92);
     let plan = rect(seat.x, seat.y, hw, hw);
     let grey = [0.42, 0.41, 0.39];
-    extrude(g, f, WornConcrete, &plan, base, top, grey);
+    extrude(g, f, Concrete, &plan, base, top, grey);
     // Slit windows: thin vertical lit strips.
     for face in c.faces(&plan) {
         let n = ((face.len / 2.2) as i32).max(3);
@@ -581,7 +582,7 @@ pub(super) fn fortress(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &Tower,
     // Corner turrets a little taller.
     for p in &plan {
         let tp = rect(p.x - (p.x - seat.x).signum() * 2.0, p.y - (p.y - seat.y).signum() * 2.0, 2.5, 2.5);
-        extrude(g, f, WornConcrete, &tp, top, top + 6.0, mul(grey, 0.9));
+        extrude(g, f, Concrete, &tp, top, top + 6.0, mul(grey, 0.9));
     }
     antenna_forest(g, c, rng, &offset_poly(&plan, 2.0), top, 1.0);
     if let Some(face) = c.faces(&plan).first() {
@@ -601,7 +602,7 @@ fn eaves(g: &mut Geometry, c: &Ctx, plan: &[Vec2], y: f32, out: f32, roof: [f32;
     if wide.len() < 3 {
         return;
     }
-    super::parts::loft(g, f, Panel, &wide, &offset_poly(plan, out * 0.2), y, y + 1.6, roof);
+    crate::buildings::parts::loft(g, f, Panel, &wide, &offset_poly(plan, out * 0.2), y, y + 1.6, roof);
     let centre = plan.iter().copied().sum::<Vec2>() / plan.len() as f32;
     for p in &wide {
         let d = (*p - centre).normalize_or_zero();
@@ -663,7 +664,7 @@ pub(super) fn lantern_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &T
         let (k0, k1) = ((y - base) / (top - base), (y1 - base) / (top - base));
         let a = circle(seat, prof(k0), 16, 0.0);
         let b = circle(seat, prof(k1), 16, 0.0);
-        loft(g, f, Wood, &a, &b, y, y1, wood);
+        loft(g, f, Panel, &a, &b, y, y1, wood);
         // The paper band: glowing, a little inside the timber ribs.
         let a2 = circle(seat, prof(k0) + 0.1, 16, 0.0);
         let b2 = circle(seat, prof(k1) + 0.1, 16, 0.0);
@@ -671,7 +672,7 @@ pub(super) fn lantern_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &T
         g.part(Glow).band(&f.poly3(&a2, y + 1.2), &f.poly3(&b2, y1 - 1.2), rgba(mul(paper[i % 2], 0.75)));
         mark_glow(g, from, NIGHT_MARK);
         for p in a.iter().step_by(2) {
-            f.bx(g, Wood, p.x, (y + y1) * 0.5, p.y, Vec3::new(0.5, y1 - y, 0.5), wood);
+            f.bx(g, Panel, p.x, (y + y1) * 0.5, p.y, Vec3::new(0.5, y1 - y, 0.5), wood);
         }
         y = y1;
         i += 1;
@@ -679,7 +680,7 @@ pub(super) fn lantern_tower(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, t: &T
     lights(g, c, rng, &circle(seat, prof(0.0) * 0.98, 16, 0.0), base, base + 12.0, None);
     // The cap and the gold finial with a tassel of light.
     let ax = Axis::vertical(f, seat, top);
-    revolve(g.part(Wood), &ax, &super::kit::dome_profile(prof(1.0) + 0.5, 0.0, r * 0.5, 5), 16, None, rgba(wood));
+    revolve(g.part(Panel), &ax, &crate::buildings::kit::dome_profile(prof(1.0) + 0.5, 0.0, r * 0.5, 5), 16, None, rgba(wood));
     revolve(g.part(Metal), &ax, &[(1.5, r * 0.45), (0.8, r * 0.45 + 6.0), (0.0, r * 0.45 + 10.0)], 8, None, rgba([0.75, 0.58, 0.2]));
     aviation(g, c, &circle(seat, prof(1.0), 4, 0.0), top - 1.0);
     mast(g, c, seat, 0.4, top + r * 0.45 + 10.0, t.height, neon, false);

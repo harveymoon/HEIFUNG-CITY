@@ -24,6 +24,7 @@ Facts block is written by hand.
   - shops and offices: sign-covered venue tower, karaoke tower, neon tower, flats over bars
   - nights out: sign-covered venue tower, karaoke tower
   - industry: as anywhere in the city
+- **Skyline:** supertalls of its own: needle tower, ring-stack tower, screen slab
 - **Street kit:** twin lantern lamps 18-22 m apart (0% dead), festoons across the street, lit sign boards and vending machines, a neon arch
 - **Night:** windows keep the look's own colours, its own sign colours, its own window colours, its own awnings
 - **Malls:** 1.3 x as readily as with no story

@@ -112,7 +112,7 @@ pub fn command(cmd: &Value, w: &mut World) -> Result<Value, String> {
             let order = TowerOrder {
                 height: opt_f32(cmd, "height")?,
                 design: match field(cmd, "design").and_then(|v| v.as_str()) {
-                    Some(s) => Some(TowerDesign::parse(s).ok_or("design: deco_spire|bundled|twist|needle")?),
+                    Some(s) => Some(TowerDesign::parse(s).ok_or_else(|| format!("design: {}", TowerDesign::ALL.iter().map(|d| d.key()).collect::<Vec<_>>().join("|")))?),
                     None => None,
                 },
                 near: field(cmd, "at").map(vec2_of).transpose()?,

@@ -120,6 +120,9 @@ fn pick_style(lot: &Lot, land_use: LandUse, floors: u8, tier: Tier, seed: u64, r
         (Some(PowerPlantKind::Geothermal), _) => Style::PowerGeothermal,
         (None, Some(_)) if tier == Tier::Low || floors < 2 => Style::ParkingLot,
         (None, Some(_)) => Style::CarPark,
+        // [r25-stories] A height-limited story's landmark (its district's
+        // biggest shop or hall) in the story's landmark style.
+        (None, None) if !extras.rooftop_pad && extras.landmark.is_some() => extras.landmark.unwrap(),
         // [economy] The new trades wear their own look whatever the zone or
         // the district: a car dealer is a car dealer in any architecture.
         // [r4-harbour] The front's own hotel, seafood shack and fish market

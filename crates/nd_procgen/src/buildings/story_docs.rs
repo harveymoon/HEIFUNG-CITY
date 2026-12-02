@@ -18,7 +18,7 @@ pub const FACTS_END: &str = "<!-- doc-guard: story facts end -->";
 /// The styles a story builds for a land use, every tier, most used first
 /// (its own menu over its look's).
 pub fn story_builds(story: Story, lu: LandUse) -> Vec<Style> {
-    let mut d = District { id: 1, name: String::new(), color: 0, residential: None, commercial: None, industry: None, historic: false, created_tick: 0, height_limit: None, story: None, policies: Default::default(), books: Default::default() };
+    let mut d = District::new(1, String::new(), 0, 0);
     d.apply_story(Some(story));
     let mut weights: Vec<(Style, f32)> = Vec::new();
     for tier in Tier::ALL {
@@ -61,11 +61,15 @@ pub fn story_facts(story: Story) -> String {
     for lu in [LandUse::Residential, LandUse::Commercial, LandUse::Entertainment, LandUse::Industrial] {
         s += &format!("  - {}: {}\n", lu_label(lu), labels(&story_builds(story, lu)));
     }
-    let mut dist = District { id: 1, name: String::new(), color: 0, residential: None, commercial: None, industry: None, historic: false, created_tick: 0, height_limit: None, story: None, policies: Default::default(), books: Default::default() };
+    let mut dist = District::new(1, String::new(), 0, 0);
     dist.apply_story(Some(story));
     if let Some(m) = dist.look_for(LandUse::Residential).and_then(look_mansion) {
         s += &format!("  - big houses: {}\n", m.label());
     }
+    s += &format!("- **Skyline:** {}\n", match d.skyline {
+        nd_sim::story_defs::Skyline::Supertalls(three) => format!("supertalls of its own: {}", three.iter().map(|t| t.label()).collect::<Vec<_>>().join(", ")),
+        nd_sim::story_defs::Skyline::Landmark { label, .. } => format!("no supertalls (its height limit); its landmark is {label}"),
+    });
     s += &format!("- **Street kit:** {}\n", kit_words(story));
     let n = &d.night;
     let mut night = Vec::new();

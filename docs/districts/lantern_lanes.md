@@ -24,6 +24,7 @@ Facts block is written by hand.
   - shops and offices: lantern shophouses, stall rows, food court hall, tea house, lantern night market
   - nights out: lantern night market, tea house, stall rows, food court hall
   - industry: alley workshops, back-alley kitchens
+- **Skyline:** supertalls of its own: pagoda tower, lantern tower, gate towers
 - **Street kit:** none yet (the plain street)
 - **Night:** the city's room-by-room lamps
 - **Malls:** 0.3 x as readily as with no story

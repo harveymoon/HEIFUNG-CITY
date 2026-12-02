@@ -25,6 +25,7 @@ Facts block is written by hand.
   - nights out: repair café, glass market hall, co-op store
   - industry: greenhouse rows, vertical farm, cargo-bike depot
   - big houses: planted solar villa
+- **Skyline:** no supertalls (its height limit); its landmark is a timber tower under planted terraces
 - **Street kit:** none yet (the plain street)
 - **Night:** the city's room-by-room lamps
 - **Malls:** 0.5 x as readily as with no story

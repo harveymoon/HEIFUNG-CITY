@@ -89,6 +89,12 @@ fn foot(t: &Tower, room: f32) -> f32 {
         TowerDesign::Bundled => (t.height / 11.0).max(12.0).min(room * 0.95),
         TowerDesign::Twist => (t.height / 15.0).max(10.0).min(room * 0.95),
         TowerDesign::Needle => (t.height / 16.0).max(9.0).min(room * 0.95),
+        // [r25-stories] the new forms size their own base; the podium wraps
+        // a base about this wide
+        TowerDesign::SlabSetback | TowerDesign::ScreenSlab | TowerDesign::Megastack | TowerDesign::Fortress => (t.height / 8.0).max(15.0).min(room * 0.95),
+        TowerDesign::Pencil => (t.height / 26.0).clamp(7.0, 16.0).min(room * 0.9),
+        TowerDesign::SkyTwins | TowerDesign::GateTowers | TowerDesign::SpineCluster => (t.height / 10.0).max(14.0).min(room * 0.95),
+        _ => (t.height / 13.0).max(10.0).min(room * 0.95),
     }
 }
 
@@ -108,6 +114,7 @@ fn spire_share(d: TowerDesign) -> f32 {
         TowerDesign::Bundled => 0.2,
         TowerDesign::Twist => 0.06,
         TowerDesign::Needle => 0.24,
+        _ => 0.1,
     }
 }
 
@@ -127,8 +134,30 @@ pub fn tower(g: &mut Geometry, c: &Ctx, t: &Tower) {
         TowerDesign::Bundled => bundled(g, c, rng, t, seat, room, ph, neon),
         TowerDesign::Twist => twist(g, c, rng, t, seat, room, ph, neon),
         TowerDesign::Needle => needle(g, c, rng, t, seat, room, ph, neon),
+        // [r25-stories] the stories' own (`supertall_more.rs`)
+        TowerDesign::SlabSetback => more::slab_setback(g, c, rng, t, seat, room, ph, neon),
+        TowerDesign::Pencil => more::pencil(g, c, rng, t, seat, room, ph, neon),
+        TowerDesign::SkyTwins => more::sky_twins(g, c, rng, t, seat, room, ph, neon),
+        TowerDesign::Antenna => more::antenna(g, c, rng, t, seat, room, ph, neon),
+        TowerDesign::Diagrid => more::diagrid(g, c, rng, t, seat, room, ph, neon),
+        TowerDesign::SlantTop => more::slant_top(g, c, rng, t, seat, room, ph, neon),
+        TowerDesign::RingStack => more::ring_stack(g, c, rng, t, seat, room, ph, neon),
+        TowerDesign::ScreenSlab => more::screen_slab(g, c, rng, t, seat, room, ph, neon),
+        TowerDesign::PodTower => more::pod_tower(g, c, rng, t, seat, room, ph, neon),
+        TowerDesign::SaucerSpire => more::saucer_spire(g, c, rng, t, seat, room, ph, neon),
+        TowerDesign::BubbleStack => more::bubble_stack(g, c, rng, t, seat, room, ph, neon),
+        TowerDesign::Megastack => more::megastack(g, c, rng, t, seat, room, ph, neon),
+        TowerDesign::SpineCluster => more::spine_cluster(g, c, rng, t, seat, room, ph, neon),
+        TowerDesign::Fortress => more::fortress(g, c, rng, t, seat, room, ph, neon),
+        TowerDesign::Pagoda => more::pagoda(g, c, rng, t, seat, room, ph, neon),
+        TowerDesign::LanternTower => more::lantern_tower(g, c, rng, t, seat, room, ph, neon),
+        TowerDesign::GateTowers => more::gate_towers(g, c, rng, t, seat, room, ph, neon),
     }
 }
+
+/// [r25-stories] The district stories' own supertalls.
+#[path = "supertall_more.rs"]
+mod more;
 
 /// The tower's own neon: one of the city's sign colours, by its seed.
 fn neon_colour(c: &Ctx, seed: u64) -> [f32; 3] {
@@ -779,6 +808,8 @@ pub fn site(g: &mut Geometry, c: &Ctx, t: &Tower, progress: f32) {
         TowerDesign::Bundled => (t.height / 11.0).max(12.0).min(room * 0.95) * 0.75,
         TowerDesign::Twist => (t.height / 15.0).max(10.0).min(room * 0.95),
         TowerDesign::Needle => (t.height / 16.0).max(9.0).min(room * 0.95),
+        // [r25-stories] the stories' own: the base `foot` gives them
+        _ => foot(t, room) * 0.8,
     };
     let plan = match t.design {
         TowerDesign::DecoSpire => rect(seat.x, seat.y, r, r * 0.78),

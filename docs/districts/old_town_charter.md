@@ -25,6 +25,7 @@ Facts block is written by hand.
   - nights out: old inn, guild hall, clock tower, market arcade
   - industry: cobbled yard, tannery, old mill
   - big houses: stone manor
+- **Skyline:** no supertalls (its height limit); its landmark is the town hall and its clock tower
 - **Street kit:** none yet (the plain street)
 - **Night:** the city's room-by-room lamps
 - **Malls:** 0.0 x as readily as with no story

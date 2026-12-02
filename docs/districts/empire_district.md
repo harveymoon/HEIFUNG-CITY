@@ -28,6 +28,7 @@ is written by hand.
   - nights out: cast-iron loft, walk-up with fire escapes, corner bodega
   - industry: as anywhere in the city
   - big houses: brownstone row
+- **Skyline:** supertalls of its own: Art Deco spire, slab setback tower, pencil tower
 - **Street kit:** cobra-head sodium lamps 24-30 m apart (3% dead), no wires, hydrants, newspaper boxes, rubbish bags, steam stacks and yellow cabs at the kerb, no gate
 - **Night:** windows keep the look's own colours
 - **Malls:** 0.6 x as readily as with no story

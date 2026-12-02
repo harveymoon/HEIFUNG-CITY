@@ -69,6 +69,8 @@ mod walled;
 pub mod district;
 /// [r25-stories] The Empire District's look.
 mod empire;
+/// [r25-stories] The height-limited stories' landmarks.
+mod story_landmarks;
 /// [r25-stories] The story docs' facts block and its doc guard.
 pub mod story_docs;
 mod entertainment;
