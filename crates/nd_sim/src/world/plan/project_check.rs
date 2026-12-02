@@ -225,6 +225,17 @@ impl World {
             }
             out.rezoned = rezoned.into_iter().filter(|(b, _)| !out.lost.contains(b)).collect();
         }
+        // [r25-roadfix] (A5) Losses far from every road the project changes.
+        if roads_change {
+            let changed: Vec<&[Vec2]> = pv.planned_roads.iter().map(|(_, pts, ..)| &pts[..]).chain(replaced.iter().map(|p| &p[..])).filter(|p| !p.is_empty()).collect();
+            for &b in out.lost.iter().filter(|b| !out.unzoned.contains(b)) {
+                let Some(at) = self.buildings.get(b).and_then(|x| self.lots.get(x.lot)).map(|l| l.center) else { continue };
+                let d = changed.iter().map(|p| if p.len() == 1 { p[0].distance(at) } else { crate::geom::distance_to_polyline(at, p) }).fold(f32::INFINITY, f32::min);
+                if d.is_finite() && d >= super::FAR_LOSS {
+                    out.far_lost.push((b, d));
+                }
+            }
+        }
         out.blocks.sort_by_key(|k| k.building);
         out.blockers = out.blocks.iter().map(|k| k.building).collect();
         // An end left in the air is the plainer problem: say it first.

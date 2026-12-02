@@ -238,6 +238,7 @@ pub(super) fn plan(ctx: &Ctx) -> Value {
     };
     v["demolitions"] = rows(&impact.lost);
     v["demolitions"]["summary"] = json!(impact.lost_line());
+    v["demolitions"]["far_warning"] = json!(impact.far_line());
     v["rezoned_staying"] = rows(&impact.staying);
     v["rezoned_staying"]["summary"] = json!(impact.staying_line());
     v

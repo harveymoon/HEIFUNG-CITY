@@ -20,6 +20,9 @@ pub const RECUT_REACH: f32 = 14.0;
 
 /// Samples along a changed road piece, metres apart.
 const SAMPLE_STEP: f32 = 8.0;
+/// [r25-roadfix] (A5) A road piece whose ends both moved less than this
+/// (same width and kind) changed only at its ends (`CutBasis::changes_to`).
+pub const NUDGE_LOCAL: f32 = 1.5;
 
 /// The land round the changes a recut looks at, metres past them: every
 /// chunk the changes reach must lie inside it to be recut whole.
@@ -66,6 +69,27 @@ impl CutPiece {
     fn key(&self) -> [u32; 6] {
         let (a, b) = if (self.a.x, self.a.y) <= (self.b.x, self.b.y) { (self.a, self.b) } else { (self.b, self.a) };
         [a.x.to_bits(), a.y.to_bits(), b.x.to_bits(), b.y.to_bits(), self.hw.to_bits(), self.flags]
+    }
+
+    /// [r25-roadfix] (A5) Is `other` this piece moved a little: the same
+    /// corridor and flags, each end within `NUDGE_LOCAL` of one of this
+    /// piece's (and not both onto the same one)?
+    fn nudged(&self, other: &CutPiece) -> bool {
+        if self.hw.to_bits() != other.hw.to_bits() || self.flags != other.flags {
+            return false;
+        }
+        let straight = self.a.distance(other.a) < NUDGE_LOCAL && self.b.distance(other.b) < NUDGE_LOCAL;
+        let crossed = self.a.distance(other.b) < NUDGE_LOCAL && self.b.distance(other.a) < NUDGE_LOCAL;
+        (straight || crossed) && self.a.distance(self.b) > 2.0 * NUDGE_LOCAL
+    }
+
+    /// This piece's ends paired with `twin`'s nearest (`nudged` pieces).
+    fn ends_against(&self, twin: &CutPiece) -> [(Vec2, Vec2); 2] {
+        if self.a.distance(twin.a) + self.b.distance(twin.b) <= self.a.distance(twin.b) + self.b.distance(twin.a) {
+            [(self.a, twin.a), (self.b, twin.b)]
+        } else {
+            [(self.a, twin.b), (self.b, twin.a)]
+        }
     }
 
     /// Does `other` lie along this piece (the same corridor, collinear and
@@ -167,6 +191,23 @@ impl CutBasis {
         // joined at a node) changes nothing but at its own ends; one not
         // covered by such pieces changed along its whole length.
         let sample = |p: &CutPiece, others: &[CutPiece], out: &mut Vec<Change>| {
+            // [r25-roadfix] (A5) The same piece nudged: its counterpart has
+            // the same corridor and flags and each end within
+            // `NUDGE_LOCAL` of this one's. It changed only at its ends (a
+            // lot beside it stays within the 3 m a lot's outline may shift).
+            // Every implement lays all roads again and every snap is decided
+            // again, so a corner dragged on Harvey's Nakamura Boulevard moved
+            // a walkway joint 2.1 m and tilted a 565 m leg by under a metre
+            // and a quarter: the whole leg counted as changed and buildings
+            // 60-100 m away and 500 m along fell as road works.
+            if let Some(twin) = others.iter().find(|o| o.nudged(p)) {
+                for (e, f) in p.ends_against(twin) {
+                    if e.distance(f) > 0.02 {
+                        out.push(Change { at: e, hw: p.hw, along: false });
+                    }
+                }
+                return;
+            }
             if let Some(big) = others.iter().find(|o| o.covers(p)) {
                 for e in [p.a, p.b] {
                     if e.distance(big.a) > 0.02 && e.distance(big.b) > 0.02 {

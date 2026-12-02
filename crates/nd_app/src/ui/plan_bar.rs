@@ -159,6 +159,10 @@ fn show_inner(ctx: &egui::Context, p: &mut UiCtx, top: f32, confirm: &mut bool) 
                             list_open = !list_open;
                         }
                     });
+                    // [r25-roadfix] (A5) Losses far from the edit, said.
+                    if let Some(far) = impact.far_line() {
+                        ui.label(egui::RichText::new(far).small().color(WARN));
+                    }
                     if asking {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new("Demolish them?").color(WARN));

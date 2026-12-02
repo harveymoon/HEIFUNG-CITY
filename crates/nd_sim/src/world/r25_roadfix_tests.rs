@@ -221,3 +221,23 @@ fn the_parts_left_of_a_bulldozed_road_keep_its_use() {
         assert!(matches!(p, crate::plan::Gesture::Road { car_only: Some(true), .. }));
     }
 }
+
+/// (A5) A road piece nudged less than `NUDGE_LOCAL` at its ends, of the
+/// same width and kind, changed only at its ends: the lots along its
+/// middle are not judged again. A piece moved further changed all along.
+#[test]
+fn a_piece_nudged_under_a_metre_and_a_half_changes_only_at_its_ends() {
+    use crate::zoning::{CutBasis, CutPiece};
+    let basis = |pieces: Vec<CutPiece>| CutBasis { pieces, degrees: Vec::new(), clip: None, shore_reach: None, water: 0, valid: true };
+    let piece = |a: Vec2, b: Vec2| CutPiece { a, b, hw: 9.0, flags: 7 };
+    let old = basis(vec![piece(Vec2::new(0.0, 0.0), Vec2::new(565.0, 0.0))]);
+    let nudged = basis(vec![piece(Vec2::new(0.0, 0.0), Vec2::new(565.0, 1.2))]);
+    let ch = old.changes_to(&nudged).unwrap();
+    assert!(!ch.is_empty() && ch.iter().all(|c| !c.along && c.at.x > 560.0), "only the end that moved: {ch:?}");
+    let moved = basis(vec![piece(Vec2::new(0.0, 0.0), Vec2::new(565.0, 4.0))]);
+    let ch = old.changes_to(&moved).unwrap();
+    assert!(ch.iter().any(|c| c.along && (c.at.x - 280.0).abs() < 10.0), "a real move changes the middle: {ch:?}");
+    // Another width is another road, nudged or not.
+    let wider = basis(vec![CutPiece { hw: 12.0, ..piece(Vec2::new(0.0, 0.0), Vec2::new(565.0, 1.2)) }]);
+    assert!(old.changes_to(&wider).unwrap().iter().any(|c| c.along));
+}

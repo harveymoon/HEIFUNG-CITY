@@ -256,7 +256,11 @@ impl World {
                 // [r25-keep] Its ground went to the works (a road over it,
                 // or no way left to front): bought out, and said so. Only
                 // ground the player unzoned is his own bulldozing.
-                None => demolish.push((bid, old.center, !civic && hold.taken.contains(&bid))),
+                // [r25-roadfix] (A5) And a zoned building whose ground the
+                // re-cut along changed roads did not give back is road works
+                // too, as the plan listed it: Onyx Habitat on Harvey's day-108
+                // city was listed "road works" and pulled down "bulldozed".
+                None => demolish.push((bid, old.center, !civic && (hold.taken.contains(&bid) || (roads_changed && hold.lots.contains(&old_id))))),
             }
         }
         // [land] Extras follow their building; bought plots still waiting
