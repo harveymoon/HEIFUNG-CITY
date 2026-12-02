@@ -89,6 +89,11 @@ fn main() {
     let (mut ticks, mut worst, mut spent) = (0u64, 0.0f64, 0.0f64);
     let mut day = w.clock.day();
     let mut gone: BTreeMap<String, u32> = BTreeMap::new();
+    // Each demolition once, by reason, as it starts (checked every tick,
+    // outside the timing).
+    let mut started: BTreeMap<String, u32> = BTreeMap::new();
+    let mut down_now: std::collections::BTreeSet<nd_sim::BuildingId> = w.buildings.iter().filter(|(_, b)| b.demolition.is_some()).map(|(id, _)| id).collect();
+    let (mut homeless_sum, mut homeless_max, mut days_n) = (0usize, 0usize, 0usize);
     while w.clock.day() < end {
         let t = Instant::now();
         w.tick(&mut m);
@@ -100,12 +105,28 @@ fn main() {
             }
         }
         let el = t.elapsed().as_secs_f64() * 1000.0;
+        for (id, b) in w.buildings.iter() {
+            match &b.demolition {
+                Some(d) => {
+                    if down_now.insert(id) {
+                        *started.entry(format!("{:?}", d.reason)).or_default() += 1;
+                    }
+                }
+                None => {
+                    down_now.remove(&id);
+                }
+            }
+        }
         spent += el;
         worst = worst.max(el);
         ticks += 1;
         if w.clock.day() != day {
             day = w.clock.day();
             println!("{}", line(&w));
+            let h = w.homeless_people();
+            homeless_sum += h;
+            homeless_max = homeless_max.max(h);
+            days_n += 1;
         }
     }
     let ms = spent / ticks.max(1) as f64;
@@ -116,6 +137,7 @@ fn main() {
         println!("saved {out}");
     }
     println!("after {days} days: {ms:.2} ms a tick (worst {worst:.0}); change events on demolitions starting, by reason (rough): {gone:?}");
+    println!("demolitions started (each building once): {started:?}; homeless mean {:.1} max {homeless_max} last {}", homeless_sum as f64 / days_n.max(1) as f64, w.homeless_people());
     if let Some((x, y, r)) = spot {
         around(&w, x, y, r);
     }
