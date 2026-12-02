@@ -109,7 +109,7 @@ fn the_walled_quarter_is_dark_wired_and_gated_and_afterglow_warm() {
 fn every_story_without_a_kit_keeps_the_plain_street() {
     for s in Story::ALL {
         let has = kit_for(s).is_some();
-        assert_eq!(has, matches!(s, Story::WalledQuarter | Story::AfterglowMile), "{s:?}");
+        assert_eq!(has, matches!(s, Story::WalledQuarter | Story::AfterglowMile | Story::EmpireDistrict), "{s:?}");
         if let Some(k) = kit_for(s) {
             assert_eq!(k.story, s);
             assert_eq!(k.lamp.models.len(), k.lamp.rgb.len());

@@ -189,6 +189,12 @@ impl World {
         self.district_of_lot(lot).and_then(|d| d.look_for(lu))
     }
 
+    /// [r25-stories] May new industry go up on `lot`? Not in a story whose
+    /// table row says no industry (the Empire District).
+    pub fn industry_allowed(&self, lot: LotId) -> bool {
+        self.district_of_lot(lot).and_then(|d| d.story).is_none_or(|s| s.def().factors.industry)
+    }
+
     /// Standing buildings on this lot keep their tier (Historic).
     pub fn district_frozen(&self, lot: LotId) -> bool {
         self.district_of_lot(lot).is_some_and(|d| d.historic)
@@ -285,8 +291,11 @@ impl World {
                 let want = district.as_ref().and_then(|d| d.look_for(LandUse::Industrial));
                 // [r4-oldstone] Not in a historic district: its works keep
                 // what stands, as its homes and shops do (new ones are
-                // built in the Old Stone look).
-                if b.look != want && !district.as_ref().is_some_and(|d| d.historic) {
+                // built in the Old Stone look). [r25-stories] Nor in a story
+                // with no industry (the Empire District): an old Foundry
+                // Row's works stand as built until they are rebuilt.
+                let no_industry = district.as_ref().and_then(|d| d.story).is_some_and(|s| !s.def().factors.industry);
+                if b.look != want && !district.as_ref().is_some_and(|d| d.historic) && !no_industry {
                     self.buildings[id].look = want;
                     self.events.push(SimEvent::BuildingChanged(id));
                 }

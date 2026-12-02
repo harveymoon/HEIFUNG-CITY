@@ -2865,6 +2865,9 @@ pub fn build_type(f: &SiteFacts) -> BuildType {
             }
         }
         Some(L::GlassCampus | L::SkylineLuxe | L::TechCampus) if n >= 3 => B::GlassTower,
+        // [r25-stories] Brownstones and walk-ups in brick; the towers stone.
+        Some(L::Empire) if n <= 7 => B::BrickRow,
+        Some(L::Empire) => B::ConcreteTower,
         Some(L::BrickSteel | L::Historic | L::Lantern | L::NightMarket) if n <= 5 => B::BrickRow,
         Some(L::Garden | L::Suburban) if n <= 3 => B::TimberHouse,
         Some(L::SolarpunkGreen | L::Eco) if n <= 8 => B::TimberHouse,

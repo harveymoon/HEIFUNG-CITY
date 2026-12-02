@@ -83,7 +83,7 @@ pub fn group(s: Style) -> &'static str {
         BeachResort | WaterfrontHotel | PierRestaurant | BeachBar | BoatRental => "Waterfront",
         DomeHouse | SaucerHouse | PopsicleDome | TwinDomes | DomePods | CapsuleTower | SaucerStack | StiltTower | DomeHall | DomeCampus => "Capsule district",
         StripMall | Mall | MegaMall => "Malls",
-        // [r4-brick] Foundry Row's look.
+        // [r4-brick] Brick & Steel (Foundry Row's look until it became the Empire District; custom districts).
         BrickRow | WarehouseLoft | MillLofts | BrickWorkshop | CornerPub | UnionHall | SawtoothFactory | FoundryWorks | GasWorks | LoftEstate => "Brick & Steel",
         LanternShophouse | AlleyWalkups | StallRows | FoodCourt | TeaHouse | LanternMarket | AlleyWorkshops | BackKitchens | LanternCompound => "Lantern Alley",
         GardenHouse | Bungalow | CulDeSac | ShoppingParade | GardenCentre | CornerCafe | GardenManor => "Garden suburb",
@@ -102,6 +102,8 @@ pub fn group(s: Style) -> &'static str {
         // [r25-walled] The two stories' own buildings.
         FusedBlock | ClinicRow => "Walled Quarter",
         VenueTower | KaraokeTower | BarFlats => "Afterglow Mile",
+        // [r25-stories] The Empire District's look.
+        Brownstone | WalkUp | CastIronLoft | PreWarBlock | DecoSetback | Bodega | ChromeDiner => "Empire District",
         // [r4-leisure-places]
         Diner | NoodleBar | PizzaPlace | DriveThrough | FoodHallShed | StreetFoodLot | FineDining | BubbleTea | Pub | KaraokeBoxes | Multiplex | Theatre | MusicHall | BowlingAlley | GameArcade | Gym | ComedyClub => "Eat and go out",
         #[allow(unreachable_patterns)]
@@ -110,7 +112,7 @@ pub fn group(s: Style) -> &'static str {
 }
 
 /// Every section, in catalogue order.
-pub const GROUPS: [&str; 32] = [
+pub const GROUPS: [&str; 33] = [
     "Residential",
     "Commercial",
     "Industrial",
@@ -141,6 +143,7 @@ pub const GROUPS: [&str; 32] = [
     "Skyline Luxe",
     "Walled Quarter",
     "Afterglow Mile",
+    "Empire District",
     "Eat and go out",
     "Other",
 ];
@@ -148,7 +151,7 @@ pub const GROUPS: [&str; 32] = [
 /// The land use a section's forced styles are drawn for.
 fn group_land_use(g: &str) -> LandUse {
     match g {
-        "Residential" | "Homes and estates" | "Capsule district" | "Brick & Steel" | "Lantern Alley" | "Garden suburb" | "Harbour Pastel" | "Solarpunk Green" | "Old Stone" | "Glass Campus" | "Patchwork" | "Skyline Luxe" | "Walled Quarter" | "Afterglow Mile" => LandUse::Residential,
+        "Residential" | "Homes and estates" | "Capsule district" | "Brick & Steel" | "Lantern Alley" | "Garden suburb" | "Harbour Pastel" | "Solarpunk Green" | "Old Stone" | "Glass Campus" | "Patchwork" | "Skyline Luxe" | "Walled Quarter" | "Afterglow Mile" | "Empire District" => LandUse::Residential,
         "Commercial" | "Shops and trades" | "Malls" | "Parking" | "League towers" => LandUse::Commercial,
         "Entertainment" | "Waterfront" | "Eat and go out" => LandUse::Entertainment,
         "Civic" | "City services" | "Attractions" | "Transit and rail" => LandUse::Civic,

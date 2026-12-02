@@ -644,6 +644,22 @@ styles! {
     KaraokeTower { label: "karaoke tower", family: Night, cluster: 0.4, draw: |g, c, r, _| afterglow::venue_towers(g, c, r, true) },
     /// Flats in warm brick and render over a bar with lanterns and an awning.
     BarFlats { label: "flats over bars", family: Walkup, cluster: 1.0, draw: |g, c, r, _| afterglow::bar_flats(g, c, r) },
+    // -- [r25-stories] The Empire District's look (`buildings/empire.rs`),
+    // drawn only from its look's menus; appended so `ALL` keeps its order. --
+    /// A row of brownstones behind their areaways, high stoops, bracketed cornices.
+    Brownstone { label: "brownstone row", family: Walkup, cluster: 1.2, draw: |g, c, r, e| empire::brownstone(g, c, r, e.form.is_some_and(|f| f.owner_occupied())) },
+    /// A brick walk-up with a fire escape down its front, shops under, a water tower.
+    WalkUp { label: "walk-up with fire escapes", family: Walkup, cluster: 0.9, draw: |g, c, r, _| empire::walk_up(g, c, r) },
+    /// A cast-iron loft: painted iron columns and arched bays, plate-glass shops.
+    CastIronLoft { label: "cast-iron loft", family: Walkup, cluster: 0.7, draw: |g, c, r, _| empire::cast_iron_loft(g, c, r) },
+    /// A pre-war apartment block: a limestone base, brick shaft, doorman's canopy.
+    PreWarBlock { label: "pre-war apartment block", family: Slab, cluster: 0.5, draw: |g, c, r, _| empire::pre_war_block(g, c, r) },
+    /// An Art Deco setback tower: tiers stepping back, piers, a lit crown.
+    DecoSetback { label: "Art Deco setback tower", family: Spire, cluster: -0.6, draw: |g, c, r, _| empire::deco_setback(g, c, r) },
+    /// The corner bodega or deli: a lit shop under a bright awning, flats over.
+    Bodega { label: "corner bodega", family: Retail, cluster: 0.3, draw: |g, c, r, _| empire::bodega(g, c, r) },
+    /// The chrome railcar diner with a neon sign.
+    ChromeDiner { label: "chrome diner", family: Retail, cluster: -0.5, draw: |g, c, r, _| empire::diner(g, c, r) },
 }
 
 impl Style {
@@ -689,6 +705,8 @@ impl Style {
     pub const WALLED: [Style; 2] = [Style::FusedBlock, Style::ClinicRow];
     /// [r25-walled] Afterglow Mile's own styles.
     pub const AFTERGLOW: [Style; 3] = [Style::VenueTower, Style::KaraokeTower, Style::BarFlats];
+    /// [r25-stories] The Empire District's styles.
+    pub const EMPIRE: [Style; 7] = [Style::Brownstone, Style::WalkUp, Style::CastIronLoft, Style::PreWarBlock, Style::DecoSetback, Style::Bodega, Style::ChromeDiner];
     /// [r4-skyline] Skyline Luxe's styles (Neo Tokyo Heights).
     pub const SKYLINE_LUXE: [Style; 7] = [Style::LuxeTower, Style::TwinTowers, Style::PoolTower, Style::HelipadTower, Style::MallPodium, Style::BoutiqueRow, Style::SkyVilla];
     /// [r4-leisure-places] The places to eat and go out, in `ALL` order.

@@ -137,11 +137,14 @@ pub struct StreetDressing {
     pub puddles: MeshData,
     /// The kit lamps' lights by [`lamp_key`]; a lamp not here is a plain one.
     pub lamp_tones: HashMap<(i32, i32), LampTone>,
+    /// [r25-stories] Where steam rises from the street (the top of each
+    /// steam stack over a manhole): the renderer puffs it.
+    pub steam: Vec<Vec3>,
 }
 
 impl StreetDressing {
     pub fn is_empty(&self) -> bool {
-        self.cells.is_empty() && self.puddles.is_empty() && self.lamp_tones.is_empty()
+        self.cells.is_empty() && self.puddles.is_empty() && self.lamp_tones.is_empty() && self.steam.is_empty()
     }
 }
 
@@ -564,6 +567,82 @@ pub(super) fn strip_clutter(g: &mut Geometry, len: f32, hw: f32, seed: u64, at: 
     }
 }
 
+/// [r25-stories] The Empire District's pavements and kerbs: fire hydrants,
+/// newspaper boxes, rubbish bags, a yellow cab pulled in at the kerb, and
+/// now and then an orange-and-white steam stack over a manhole in the road
+/// (its top goes to `steam` for the renderer's puffs).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn grid_clutter(g: &mut Geometry, steam: &mut Vec<Vec3>, len: f32, hw: f32, seed: u64, at: &dyn Fn(f32, f32, f32) -> (Vec2, Vec2, Vec2), ok: &dyn Fn(Vec2, f32, f32) -> bool) {
+    const YELLOW: [f32; 3] = [0.95, 0.68, 0.05];
+    for side in [-1.0f32, 1.0] {
+        let mut s = 3.0 + 5.0 * unit(mix(seed ^ 0xE3, side.to_bits() as u64));
+        while s < len - 3.0 {
+            let hh = unit(mix(seed ^ 0xE5u64, (s.to_bits() as u64) ^ side.to_bits() as u64));
+            let kind = (hh * 10.0) as u32;
+            let off = match kind {
+                0..=1 => hw + 0.55,
+                2..=3 => hw - 1.15,
+                4 => hw * 0.45,
+                _ => hw + SIDEWALK - 0.6,
+            };
+            let (p, d, right) = at(s, side, off);
+            if ok(p, s, side) {
+                let yaw = d.y.atan2(d.x);
+                let out = Vec3::new(-right.x, 0.0, -right.y) * side;
+                let a3 = Vec3::new(d.x, 0.0, d.y);
+                match kind {
+                    0..=1 => {
+                        // A fire hydrant at the kerb: red or yellow.
+                        let col = if hh * 100.0 % 2.0 < 1.0 { [0.62, 0.05, 0.04] } else { YELLOW };
+                        let q = p;
+                        g.part(Metal).cylinder(q, 0.15, 0.13, 0.0, 0.62, 8, rgba(col));
+                        g.part(Metal).cylinder_capped(q, 0.17, 0.08, 0.62, 0.8, 8, false, true, rgba(col));
+                        g.part(Metal).boxed(Vec3::new(p.x, 0.45, p.y), Vec3::new(0.42, 0.1, 0.1), yaw, rgba(col));
+                    }
+                    2..=3 => {
+                        // A yellow cab pulled in at the kerb.
+                        let c = Vec3::new(p.x, 0.52, p.y);
+                        g.part(Metal).boxed(c, Vec3::new(4.6, 0.75, 1.8), yaw, rgba(YELLOW));
+                        g.part(Glass).boxed(c + Vec3::Y * 0.6 - a3 * 0.2, Vec3::new(2.3, 0.55, 1.62), yaw, rgba([0.06, 0.07, 0.08]));
+                        g.part(Matte).boxed(c + Vec3::Y * 0.02, Vec3::new(4.62, 0.12, 1.82), yaw, rgba([0.04, 0.04, 0.04]));
+                        g.part(Glow).boxed(c + Vec3::Y * 0.96 - a3 * 0.2, Vec3::new(0.7, 0.22, 0.3), yaw, rgba([2.8, 2.2, 0.6]));
+                        for (fx, fz) in [(1.45f32, 0.86f32), (1.45, -0.86), (-1.45, 0.86), (-1.45, -0.86)] {
+                            let w = c - Vec3::Y * 0.2 + a3 * fx + out * fz;
+                            g.part(Matte).boxed(w, Vec3::new(0.62, 0.62, 0.2), yaw, rgba([0.03, 0.03, 0.03]));
+                        }
+                    }
+                    4 => {
+                        // A steam stack over a manhole: an orange cone with
+                        // white bands, steam puffing out of its top.
+                        let q = p;
+                        g.part(Matte).cylinder(q, 0.5, 0.18, 0.0, 1.9, 10, rgba([0.95, 0.4, 0.05]));
+                        for y in [0.55f32, 1.25] {
+                            g.part(Matte).cylinder_capped(q, 0.5 - y * 0.17 + 0.02, 0.5 - (y + 0.22) * 0.17 + 0.02, y, y + 0.22, 10, false, false, rgba([0.92, 0.92, 0.9]));
+                        }
+                        steam.push(Vec3::new(p.x, 1.95, p.y));
+                    }
+                    5..=6 => {
+                        // Newspaper boxes in a row against the kerb side.
+                        for k in 0..3 {
+                            let col = [[0.1, 0.2, 0.55], [0.75, 0.1, 0.08], [0.9, 0.85, 0.75], [0.1, 0.4, 0.2]][((hh * 37.0) as usize + k) % 4];
+                            let c = Vec3::new(p.x, 0.55, p.y) + a3 * (k as f32 * 0.55 - 0.55);
+                            g.part(Metal).boxed(c, Vec3::new(0.48, 1.1, 0.42), yaw, rgba(col));
+                        }
+                    }
+                    _ => {
+                        // Rubbish bags piled at the kerb side, black and grey.
+                        for k in 0..4 {
+                            let c = Vec3::new(p.x, 0.3, p.y) + a3 * (k as f32 * 0.5 - 0.75) + out * (0.15 * (k % 2) as f32);
+                            g.part(Matte).boxed(c, Vec3::new(0.55, 0.6, 0.5), yaw + k as f32 * 0.4, rgba(if k % 3 == 0 { [0.35, 0.35, 0.36] } else { [0.04, 0.04, 0.05] }));
+                        }
+                    }
+                }
+            }
+            s += 6.0 + 9.0 * hh;
+        }
+    }
+}
+
 // ── puddles ─────────────────────────────────────────────────────────────────
 
 /// Puddles on a run's carriageway and pavements: irregular flat shapes a
@@ -682,9 +761,11 @@ pub(super) fn dress_run(kit: &StreetKit, dress: &mut StreetDressing, walk: &[Vec
         Wires::Festoons => festoons(g, len, hw, seed, at, ok),
         Wires::None => {}
     });
+    let mut steam = Vec::new();
     g.lod(Lod::Near, |g| match kit.clutter {
         Clutter::Alley => alley_clutter(g, walk, len, hw, seed, at, ok),
         Clutter::Strip => strip_clutter(g, len, hw, seed, at, ok),
+        Clutter::Grid => grid_clutter(g, &mut steam, len, hw, seed, at, ok),
         Clutter::None => {}
     });
     let mut pud = MeshData::default();
@@ -700,7 +781,11 @@ pub(super) fn dress_run(kit: &StreetKit, dress: &mut StreetDressing, walk: &[Vec
         for p in pud.positions.iter_mut() {
             p[1] += h(Vec2::new(p[0], p[2]));
         }
+        for p in steam.iter_mut() {
+            p.y += h(Vec2::new(p.x, p.z));
+        }
     }
+    dress.steam.extend(steam);
     if g.parts.iter().any(|m| !m.is_empty()) || g.has_detail() {
         dress.cells.push(g);
     }

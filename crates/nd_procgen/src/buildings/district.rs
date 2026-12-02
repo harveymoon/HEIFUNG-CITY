@@ -132,6 +132,17 @@ pub fn look_styles(look: Look, lu: LandUse, tier: Tier) -> Option<Menu> {
         (Look::BrickSteel, Industrial, Low) => &[(S::SawtoothFactory, 0.55), (S::FoundryWorks, 0.25), (S::GasWorks, 0.2)],
         (Look::BrickSteel, Industrial, Mid) => &[(S::SawtoothFactory, 0.45), (S::FoundryWorks, 0.35), (S::GasWorks, 0.2)],
         (Look::BrickSteel, Industrial, High) => &[(S::FoundryWorks, 0.4), (S::SawtoothFactory, 0.35), (S::GasWorks, 0.25)],
+        // [r25-stories] Empire: brownstones and walk-ups for homes, pre-war
+        // blocks and Deco towers where the land is dear; bodegas, cast-iron
+        // lofts and Deco offices for shops (the diner is drawn for a diner:
+        // `choose::empire_trade`); no industry of its own.
+        (Look::Empire, Residential, Low) => &[(S::Brownstone, 0.4), (S::WalkUp, 0.45), (S::WarehouseLoft, 0.15)],
+        (Look::Empire, Residential, Mid) => &[(S::WalkUp, 0.3), (S::PreWarBlock, 0.3), (S::Brownstone, 0.25), (S::CastIronLoft, 0.15)],
+        (Look::Empire, Residential, High) => &[(S::PreWarBlock, 0.45), (S::DecoSetback, 0.3), (S::Brownstone, 0.1), (S::CastIronLoft, 0.15)],
+        (Look::Empire, Commercial, Low) => &[(S::Bodega, 0.4), (S::WalkUp, 0.3), (S::CastIronLoft, 0.3)],
+        (Look::Empire, Commercial, Mid) => &[(S::CastIronLoft, 0.4), (S::Bodega, 0.2), (S::DecoSetback, 0.25), (S::WalkUp, 0.15)],
+        (Look::Empire, Commercial, High) => &[(S::DecoSetback, 0.6), (S::CastIronLoft, 0.25), (S::PreWarBlock, 0.15)],
+        (Look::Empire, Entertainment, _) => &[(S::CastIronLoft, 0.45), (S::WalkUp, 0.35), (S::Bodega, 0.2)],
         // [lantern] Shophouses and alleys for homes; stalls, halls and tea
         // houses for shops and nights out; workshops and kitchens for its
         // small industry.
@@ -226,6 +237,8 @@ pub fn look_mansion(look: Look) -> Option<Style> {
         Look::Patchwork => Some(Style::BigManCompound),
         // [r4-skyline] A sky villa in Neo Tokyo Heights.
         Look::SkylineLuxe => Some(Style::SkyVilla),
+        // [r25-stories] A double-width brownstone in the Empire District.
+        Look::Empire => Some(Style::Brownstone),
         _ => None,
     }
 }
@@ -379,6 +392,21 @@ pub fn tint(look: Look) -> Tint {
             signage: None,
             sign_scale: 0.5,
             grime: Some((0.6, 0.5)),
+        },
+        // [r25-stories] Brownstone, red and buff brick, limestone trim; warm
+        // windows; bodega neon (red, white, yellow, green); a fair few signs.
+        // The styles carry their own stone and brick (`buildings/empire.rs`).
+        Look::Empire => Tint {
+            walls: &[[0.34, 0.21, 0.15], [0.45, 0.20, 0.13], [0.58, 0.46, 0.32]],
+            trim: Some([0.70, 0.66, 0.58]),
+            windows: &[[1.35, 0.95, 0.55], [1.25, 1.05, 0.7], [1.3, 0.85, 0.45]],
+            signs: &[[2.8, 0.3, 0.25], [2.4, 2.4, 2.3], [2.8, 2.2, 0.4], [0.4, 2.6, 0.6]],
+            awnings: Some(&[[0.62, 0.06, 0.05], [0.06, 0.38, 0.14], [0.85, 0.66, 0.05], [0.07, 0.18, 0.48]]),
+            brick: Some(&[[0.45, 0.20, 0.13], [0.38, 0.17, 0.12], [0.58, 0.46, 0.32]]),
+            plaster: None,
+            signage: None,
+            sign_scale: 0.8,
+            grime: Some((0.35, 0.3)),
         },
         // [lantern] Stained render and faded tile (cream, jade, ochre,
         // dusty pink), dark red trim, warm windows; red, amber and jade
@@ -567,6 +595,7 @@ mod tests {
                 Look::GlassCampus => &[LandUse::Residential, LandUse::Commercial, LandUse::Entertainment, LandUse::Industrial],
                 Look::Patchwork => &[LandUse::Residential, LandUse::Commercial, LandUse::Entertainment, LandUse::Industrial],
                 Look::SkylineLuxe => &[LandUse::Residential, LandUse::Commercial, LandUse::Entertainment],
+                Look::Empire => &[LandUse::Residential, LandUse::Commercial, LandUse::Entertainment],
             };
             for &lu in uses {
                 for tier in Tier::ALL {

@@ -120,6 +120,7 @@ fn kit_words(story: Story) -> String {
         Clutter::None => "no clutter",
         Clutter::Alley => "alley clutter",
         Clutter::Strip => "lit sign boards and vending machines",
+        Clutter::Grid => "hydrants, newspaper boxes, rubbish bags, steam stacks and yellow cabs at the kerb",
     };
     let gate = match k.gate {
         None => "no gate",

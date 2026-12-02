@@ -19,7 +19,7 @@ The review these sheets come from: `docs/review/district_stories_2026-11-30.md`.
 | Old Town Charter | `old_town_charter` | Old Stone | 24 m | [old_town_charter.md](old_town_charter.md) |
 | Quiet Acres | `quiet_acres` | Garden Suburb | 18 m | [quiet_acres.md](quiet_acres.md) |
 | The Promenade | `promenade` | Harbour Pastel | 60 m | [promenade.md](promenade.md) |
-| Foundry Row | `foundry_row` | Brick & Steel | none | [foundry_row.md](foundry_row.md) |
+| Empire District | `empire_district` | Empire | none | [empire_district.md](empire_district.md) |
 | Lantern Lanes | `lantern_lanes` | Lantern Alley | none | [lantern_lanes.md](lantern_lanes.md) |
 | Riverbank Shantytown | `shantytown` | Patchwork | 12 m | [shantytown.md](shantytown.md) |
 | Neo Tokyo Heights | `neo_tokyo_heights` | Skyline Luxe | none | [neo_tokyo_heights.md](neo_tokyo_heights.md) |

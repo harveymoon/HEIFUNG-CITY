@@ -136,6 +136,9 @@ fn pick_style(lot: &Lot, land_use: LandUse, floors: u8, tier: Tier, seed: u64, r
         // [r4-skyline] In Neo Tokyo Heights a hotel is a tower with a helipad
         // (a pad of its own, so a flagged one keeps it too).
         (None, None) if extras.look == Some(nd_sim::districts::Look::SkylineLuxe) && skyline::trade_style(extras.business).is_some() => skyline::trade_style(extras.business).unwrap(),
+        // [r25-stories] The Empire District's diner is the chrome diner, its
+        // grocer and baker the corner bodega (other trades keep theirs).
+        (None, None) if !extras.rooftop_pad && extras.look == Some(nd_sim::districts::Look::Empire) && empire_trade(extras.business).is_some() => empire_trade(extras.business).unwrap(),
         (None, None) if extras.business.is_some_and(business_look_wins) => {
             let options = industry_styles(extras.business.unwrap(), tier).unwrap();
             pick_industry_style(options, extras.neighbours, &mut rng)
@@ -300,6 +303,16 @@ pub fn industry_styles(kind: nd_sim::BusinessKind, tier: Tier) -> Option<&'stati
         },
         _ => return None,
     })
+}
+
+/// [r25-stories] The Empire District's own trade looks.
+fn empire_trade(kind: Option<nd_sim::BusinessKind>) -> Option<Style> {
+    use nd_sim::BusinessKind as B;
+    match kind? {
+        B::Diner => Some(Style::ChromeDiner),
+        B::Grocery | B::Bakery => Some(Style::Bodega),
+        _ => None,
+    }
 }
 
 /// [economy] Businesses whose own look wins over a district's look and

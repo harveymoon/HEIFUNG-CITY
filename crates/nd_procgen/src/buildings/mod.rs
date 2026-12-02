@@ -67,6 +67,8 @@ mod afterglow;
 mod walled;
 /// [districts] District looks: style menus and palettes, hotels.
 pub mod district;
+/// [r25-stories] The Empire District's look.
+mod empire;
 /// [r25-stories] The story docs' facts block and its doc guard.
 pub mod story_docs;
 mod entertainment;
@@ -375,6 +377,8 @@ mod garden_tests;
 
 #[cfg(test)]
 mod brick_tests;
+#[cfg(test)]
+mod empire_tests;
 #[cfg(test)]
 mod island_site_tests;
 

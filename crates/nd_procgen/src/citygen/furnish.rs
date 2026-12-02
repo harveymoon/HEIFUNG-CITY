@@ -773,7 +773,7 @@ fn beach(cx: &mut Ctx) {
 /// Districts with their stories: plain mid-rise homes up to 60 m across the
 /// north (no story), Quiet Acres by the farms, the Walled Quarter by the
 /// railway, the Promenade on the sea front, Afterglow Mile in midtown,
-/// Founders' Campus downtown, Foundry Row at the works and an Eco Village
+/// Founders' Campus downtown, Brick & Steel (once Foundry Row) at the works and an Eco Village
 /// over the farms.
 fn districts(cx: &mut Ctx) {
     // [stories] Each district a story, with the demo's own height limit.
@@ -795,7 +795,17 @@ fn districts(cx: &mut Ctx) {
         ("Sea Front", rect(Vec2::new(farm_x, lo.y - 80.0), Vec2::new(works_x, rail - 120.0)), story(Story::Promenade, Some(60.0))),
         ("Midtown", circle(mt, 240.0), story(Story::AfterglowMile, None)),
         ("Downtown", circle(dt + Vec2::new(0.0, 130.0), 300.0), story(Story::FoundersCampus, None)),
-        ("Eastworks", rect(Vec2::new(works_x, lo.y - 60.0), Vec2::new(hi.x + 60.0, hi.y + 60.0)), story(Story::FoundryRow, None)),
+        // [r25-stories] Foundry Row became the Empire District, which has no
+        // works: the works district keeps Foundry Row's dials and policies
+        // as a custom district (Brick & Steel, manufacturing).
+        ("Eastworks", rect(Vec2::new(works_x, lo.y - 60.0), Vec2::new(hi.x + 60.0, hi.y + 60.0)), PolicyChange {
+            residential: Some(Some(nd_sim::districts::ResidentialSpec::BrickSteel)),
+            commercial: Some(Some(nd_sim::districts::CommercialSpec::BrickSteel)),
+            industry: Some(Some(nd_sim::industry::IndustryKind::Manufacturing)),
+            policies: vec![(nd_sim::stories::Policy::PollutionLevy, 0.05), (nd_sim::stories::Policy::RentSupport, 0.10)],
+            height_limit: Some(None),
+            ..Default::default()
+        }),
         ("West Farms", rect(Vec2::new(lo.x - 60.0, lo.y - 60.0), Vec2::new(farm_x, hi.y + 60.0)), story(Story::EcoVillage, Some(18.0))),
     ];
     for (name, area, change) in ds {

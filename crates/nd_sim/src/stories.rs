@@ -249,7 +249,10 @@ pub enum Story {
     OldTownCharter,
     QuietAcres,
     Promenade,
-    FoundryRow,
+    /// [r25-stories] The Empire District, a New York story; it replaced
+    /// Foundry Row (Harvey 2026-12-01), whose saves load as it.
+    #[serde(alias = "FoundryRow")]
+    EmpireDistrict,
     LanternLanes,
     Shantytown,
     NeoTokyoHeights,
@@ -274,7 +277,7 @@ impl Story {
         Story::OldTownCharter,
         Story::QuietAcres,
         Story::Promenade,
-        Story::FoundryRow,
+        Story::EmpireDistrict,
         Story::LanternLanes,
         Story::Shantytown,
         Story::NeoTokyoHeights,
@@ -292,6 +295,10 @@ impl Story {
     pub fn parse(s: &str) -> Option<Story> {
         let s = s.trim().to_ascii_lowercase();
         let k = s.replace([' ', '-'], "_").replace('\'', "");
+        // [r25-stories] Foundry Row became the Empire District.
+        if k == "foundry_row" || k == "foundryrow" {
+            return Some(Story::EmpireDistrict);
+        }
         Story::ALL.into_iter().find(|x| x.key() == k || x.label().to_ascii_lowercase() == s || x.key().trim_start_matches("the_") == k.trim_start_matches("the_"))
     }
 

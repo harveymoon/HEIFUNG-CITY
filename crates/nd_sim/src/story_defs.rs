@@ -126,6 +126,9 @@ pub struct Factors {
     /// Cheap self-built homes stand here on dense blocks (the Stacks and
     /// the shacks may stay, whatever the land: `world/estate/density.rs`).
     pub self_built: bool,
+    /// New industry may go up on industrial land here (`world/develop.rs`):
+    /// the Empire District has none (homes, shops, offices, services).
+    pub industry: bool,
 }
 
 // ── street kits ─────────────────────────────────────────────────────────────
@@ -183,6 +186,10 @@ pub enum Clutter {
     Alley,
     /// Lit sign boards, vending machines, bollards with lit tops, planters.
     Strip,
+    /// [r25-stories] New York's: fire hydrants, newspaper boxes, rubbish
+    /// bags at the kerb, an orange-and-white steam stack over a manhole,
+    /// yellow cabs pulled in at the kerb.
+    Grid,
 }
 
 /// The gate a kit raises over a street where it enters the district.
@@ -266,6 +273,27 @@ pub const AFTERGLOW_KIT: StreetKit = StreetKit {
     plain_poles: false,
 };
 
+/// [r25-stories] The Empire District: cobra-head lamps on both sides of a
+/// wide street, fresh paint (crosswalks and lane lines), grey paving,
+/// street trees, the grid's clutter (hydrants, newspaper boxes, rubbish
+/// bags, steam stacks over the manholes, yellow cabs at the kerb), no wires.
+pub const EMPIRE_KIT: StreetKit = StreetKit {
+    story: Story::EmpireDistrict,
+    asphalt: [0.62, 0.62, 0.64],
+    paving: [0.86, 0.86, 0.84],
+    kerb: [0.8, 0.8, 0.78],
+    worn: false,
+    grime: 0.35,
+    markings: 1.0,
+    puddles: 1.5,
+    lamp: LampKit { models: &[(LampModel::Cobra, 1.0)], rgb: &[[1.0, 0.78, 0.5]], brightness: 1.05, spacing: (24.0, 30.0), dead: 0.03, flicker: 0.02, paired: false },
+    wires: Wires::None,
+    clutter: Clutter::Grid,
+    gate: None,
+    trees: true,
+    plain_poles: false,
+};
+
 // ── night palettes ──────────────────────────────────────────────────────────
 
 /// [r25-walled] Afterglow Mile's warm signs and windows (amber, red,
@@ -282,7 +310,7 @@ const AFTERGLOW_NIGHT: NightPalette = NightPalette {
 const P: Policies = Policies { rent_support: 0.0, nightlife_levy: 0.0, late_hours: false, pollution_levy: 0.0, heritage_grant: 0.0, business_rate: 0.0, bed_levy: 0.0, air_rights: false };
 
 const fn factors(mall_bias: f32) -> Factors {
-    Factors { mall_bias, nightlife: false, self_built: false }
+    Factors { mall_bias, nightlife: false, self_built: false, industry: true }
 }
 
 const fn old(residential: Option<ResidentialSpec>, commercial: Option<CommercialSpec>, industry: Option<IndustryKind>) -> OldDials {
@@ -472,23 +500,27 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         // Eco homes and the Tourist quarter.
         old_dials: &[old(Some(R::Eco), Some(C::Tourist), None)],
     },
-    // [r4-brick] Brick & Steel.
+    // [r25-stories] The Empire District replaced Foundry Row (Harvey
+    // 2026-12-01): a New York story with no factories. Homes, shops,
+    // offices and services; no industry zoning, no pollution levy, no
+    // manufacturing (small makers open as shops: clothes, books). Rent
+    // support stays as rent-stabilised flats; air rights on (density item 7).
     StoryDef {
-        story: Story::FoundryRow,
-        key: "foundry_row",
-        name: "Foundry Row",
-        pitch: "Brick, steel and furnace glow: the works and the rows of workers' homes beside them. A pollution levy pays for the filters; key workers get rent support.",
-        look_name: "Brick & Steel",
-        residential: Some(R::BrickSteel),
-        commercial: Some(C::BrickSteel),
-        industry: Some(IndustryKind::Manufacturing),
+        story: Story::EmpireDistrict,
+        key: "empire_district",
+        name: "Empire District",
+        pitch: "Brownstones and stoops, walk-ups with fire escapes, a bodega on every corner and Deco towers over the grid. A lot of people, a lot of shops, no factories. Rent-stabilised flats keep some rents down; towers must buy their neighbours' air rights.",
+        look_name: "Empire",
+        residential: Some(R::Empire),
+        commercial: Some(C::Empire),
+        industry: None,
         historic: false,
         height_limit: None,
-        policies: Policies { pollution_levy: 0.05, rent_support: 0.10, ..P },
+        policies: Policies { rent_support: 0.10, air_rights: true, ..P },
         styles: &[],
-        street_kit: None,
+        street_kit: Some(EMPIRE_KIT),
         night: NightPalette::OWN,
-        factors: factors(0.8),
+        factors: Factors { industry: false, ..factors(0.6) },
         old_dials: &[],
     },
     // [lantern] Lantern Alley.

@@ -98,7 +98,7 @@ More on the [project page](https://harveymoon.github.io/HEIFUNG-CITY/), all take
 
 ### Districts and looks
 - Paint **districts** with a brush or polygon, give each one of twelve **stories** (Lantern Lanes,
-  Foundry Row, The Promenade, Quiet Acres, Eco Village, Riverbank Shantytown, ...) and its
+  Empire District, The Promenade, Quiet Acres, Eco Village, Riverbank Shantytown, ...) and its
   **policies** (rent support, nightlife levy, heritage grant, ...).
 - Each story grows its own **procedural look**: Kowloon stacks, Brick & Steel, Lantern Alley,
   Garden Suburb, Harbour Pastel, Old Stone, Solarpunk Green, Glass Campus, Patchwork, Skyline Luxe,

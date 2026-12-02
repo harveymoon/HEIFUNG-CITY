@@ -900,6 +900,12 @@ impl World {
             if any_policy {
                 chance *= self.district_pull(lot_id, lu);
             }
+            // [r25-stories] A story with no industry (the Empire District)
+            // builds none on its industrial land (the draw below is kept,
+            // so the stream is as before).
+            if lu == LandUse::Industrial && !self.industry_allowed(lot_id) {
+                chance = 0.0;
+            }
             // [r4-decks] Under a raised road the ground goes to low uses
             // first: few want a home in the shade and din of a deck.
             if decks && lu == LandUse::Residential && self.deck_cap(lot_id).is_some() {
