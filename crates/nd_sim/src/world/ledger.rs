@@ -54,6 +54,13 @@ impl World {
 
     /// Who the rent of `bid` goes to: its owner's account, or the
     /// independent landlords when no owner record holds it.
+    /// [r25-viewdeck] Does the city own and run `bid`: a structure of its
+    /// own (a ferry terminal, a service, a civic building) with no owner
+    /// record? Rent from units let in it is the city's.
+    pub fn city_owns(&self, bid: BuildingId) -> bool {
+        self.buildings.get(bid).is_some_and(|b| b.plot.owner.is_none() && (b.port.is_some() || b.service.is_some() || b.land_use == LandUse::Civic))
+    }
+
     pub fn landlord_of(&self, bid: BuildingId) -> Account {
         match self.buildings.get(bid).and_then(|b| b.plot.owner).filter(|o| self.estate.owners.contains_key(*o)) {
             Some(o) => self.owner_account(o),

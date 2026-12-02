@@ -489,6 +489,14 @@ pub const FERRY_ROOF_SPRING: f32 = 0.45;
 pub const FERRY_ROOF_THICK: f32 = 0.25;
 pub const FERRY_EAVE: f32 = 0.5;
 
+/// [r25-viewdeck] The ferry terminal's hall, lot-local (what
+/// [`ferry_terminal`] draws, for its shop row's signs).
+pub fn ferry_hall(c: &Ctx) -> Option<Vec<Vec2>> {
+    let (lo, hi) = bounds(&c.poly);
+    let (w, d) = (hi.x - lo.x, hi.y - lo.y);
+    Some(fit_inside(c, &rect((lo.x + hi.x) * 0.5, lo.y + d * 0.55, w * 0.32, d * 0.2)))
+}
+
 /// A glazed waiting hall with a curved roof, a canopy to the gangway, a
 /// forecourt with a taxi rank, and a timetable board.
 pub fn ferry_terminal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
@@ -497,7 +505,7 @@ pub fn ferry_terminal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let yard = yard(g, c, 0.3, Paving, mul(pal.paving, 1.0));
     let (lo, hi) = bounds(&c.poly);
     let (w, d) = (hi.x - lo.x, hi.y - lo.y);
-    let hall = fit_inside(c, &rect((lo.x + hi.x) * 0.5, lo.y + d * 0.55, w * 0.32, d * 0.2));
+    let hall = ferry_hall(c).unwrap_or_default();
     let h = 7.0;
     let glass = pick(rng, &pal.glass);
     extrude(g, f, Glass, &hall, 0.0, h, glass);
@@ -541,6 +549,9 @@ pub fn ferry_terminal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             entrance(g, c, rng, &face, 0.0, 4.0, 3.2);
         }
     }
+    // [r25-viewdeck] (PT30-4) The ground floor's shops on the street side:
+    // the ticket office, and the cafe and kiosk the terminal lets.
+    shop_row(g, c, rng, &hall);
     // Canopy from the hall to the back edge, where the gangway meets the pier.
     let v0 = hhi.y;
     let v1 = hi.y - 0.5;
@@ -562,11 +573,98 @@ pub fn ferry_terminal(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             lamp_post_in(g, c, p, 4.5, pal.lamp);
         }
     }
-    let taxi = Vec2::new(lo.x + w * 0.22, lo.y + d * 0.32);
+    // The taxi rank by the street, clear of the shops.
+    let taxi = Vec2::new(lo.x + w * 0.22, lo.y + d * 0.1);
     if vehicle_fits(c, taxi, 0.0, Vehicle::Car) {
         vehicle(g, f, pal, rng, taxi, 0.0, 0.0, Vehicle::Car, [0.9, 0.75, 0.1]);
     }
     sign_board(g, c, rng, &front, -front.len * 0.25, 3.0, (front.len * 0.3).min(9.0), 0.9);
+}
+
+/// [r25-viewdeck] How deep the ferry hall's row of shops is, how high, and
+/// the bays along it: the passage to the hall's doors in the middle, the
+/// ticket office on one side, the cafe and the kiosk on the other (wide,
+/// m, at full size; a short hall scales them down to [`SHOP_ROW_MIN`]).
+pub const SHOP_ROW_DEPTH: f32 = 4.5;
+pub const SHOP_ROW_H: f32 = 4.0;
+pub const SHOP_PASSAGE: f32 = 5.0;
+pub const SHOP_BAYS: [f32; 3] = [6.0, 8.0, 4.5];
+pub const SHOP_ROW_MIN: f32 = 0.6;
+
+/// [r25-viewdeck] The ferry hall's shop row as laid out on `hall` (lot-local):
+/// its street face, and each bay's middle and width along it: [ticket
+/// office, cafe, kiosk]. None for a hall too short for the row.
+pub fn ferry_shop_bays(hall: &[Vec2]) -> Option<(super::Face, [(f32, f32); 3])> {
+    let (hlo, hhi) = bounds(hall);
+    let half = (hhi.x - hlo.x) * 0.5 - 0.5;
+    let full = SHOP_PASSAGE * 0.5 + SHOP_BAYS[1] + SHOP_BAYS[2];
+    let k = (half / full).min(1.0);
+    if k < SHOP_ROW_MIN {
+        return None;
+    }
+    let v = hlo.y - SHOP_ROW_DEPTH;
+    let front = super::Face::new(Vec2::new(hlo.x, v), Vec2::new(hhi.x, v), Vec2::new(0.0, -1.0));
+    let p = SHOP_PASSAGE * 0.5;
+    let [office, cafe, kiosk] = SHOP_BAYS.map(|b| b * k);
+    Some((front, [(-(p + office * 0.5), office), (p + cafe * 0.5, cafe), (p + cafe + kiosk * 0.5, kiosk)]))
+}
+
+/// [r25-viewdeck] The hall's ground-floor shops: a single-storey row along
+/// its street face with the passage to its doors open in the middle; each
+/// bay a shopfront of glass on a stall riser under a fascia, lit inside
+/// after dark (window lights), with piers between. The ticket office (the
+/// terminal's own) has its sign here; the cafe's and the kiosk's are their
+/// tenants' (`shopfronts::draw_signs`, from `generate_building`).
+fn shop_row(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, hall: &[Vec2]) {
+    let Some((front, bays)) = ferry_shop_bays(hall) else { return };
+    let f = &c.frame;
+    let pal = c.palette;
+    let wall = mul(pal.steel, 0.75);
+    let warm = [1.0, 0.78, 0.5];
+    for (k, &(t, w)) in bays.iter().enumerate() {
+        // The bay's box, back to the hall's wall.
+        front.bx(g, f, Panel, t, SHOP_ROW_H * 0.5, -SHOP_ROW_DEPTH * 0.5, Vec3::new(w, SHOP_ROW_H, SHOP_ROW_DEPTH), wall);
+        front.bx(g, f, Metal, t, SHOP_ROW_H + 0.1, -SHOP_ROW_DEPTH * 0.5 + 0.1, Vec3::new(w + 0.2, 0.2, SHOP_ROW_DEPTH + 0.2), mul(pal.steel, 0.6));
+        // Piers at its ends, the stall riser, the glass, lit inside.
+        for e in [-0.5f32, 0.5] {
+            front.bx(g, f, Concrete, t + e * (w - 0.3), SHOP_ROW_H * 0.5, 0.08, Vec3::new(0.3, SHOP_ROW_H, 0.16), mul(pal.stone, 0.9));
+        }
+        front.bx(g, f, Matte, t, 0.25, 0.07, Vec3::new(w - 0.6, 0.5, 0.14), DARK);
+        let (gw, gy, gh) = (w - 0.7, 0.5 + 1.15, 2.3);
+        front.glaze(g, c, t, gy, 0.125, gw, gh, Pane::Dark);
+        // Lit inside after dark (the shop's lights, on while the terminal
+        // runs: not a home's window that may be dark).
+        let col = mul(warm, if k == 1 { 1.3 } else { 1.1 });
+        let from = g.get(Glow).positions.len();
+        front.decal(g, f, Glow, t, gy, 0.145, gw * 0.96, gh * 0.94, col);
+        super::parts::mark_glow(g, from, super::parts::NIGHT_MARK);
+        // Mullions: a door at one end, panes over the rest.
+        let n = ((gw / 2.2).round() as i32).max(1);
+        for j in 1..n {
+            let x = t - gw * 0.5 + gw * j as f32 / n as f32;
+            front.bx(g, f, Metal, x, gy, 0.17, Vec3::new(0.08, gh, 0.06), DARK);
+        }
+        // The fascia the signs hang on.
+        front.bx(g, f, Matte, t, 3.3, 0.06, Vec3::new(w - 0.3, 0.9, 0.12), mul(DARK, 1.2));
+    }
+    // The ticket office's own sign and its window hatch.
+    let (t, w) = bays[0];
+    front.bx(g, f, Matte, t, 3.3, 0.35, Vec3::new((w * 0.8).min(5.0), 0.8, 0.16), DARK);
+    super::eatout::neon_word(g, c, &front, t, 3.3, 0.45, (w * 0.12).min(0.42), b"TICKETS", [0.4, 1.6, 2.4]);
+    front.bx(g, f, Metal, t + w * 0.25, 1.05, 0.3, Vec3::new(1.2, 0.08, 0.45), mul(pal.steel, 1.1));
+    // A cafe's awning and its two tables out front when there is room.
+    let (t, w) = bays[1];
+    if c.reach_out(&front) > 3.5 {
+        awning(g, c, rng, &front, t, 2.9, w * 0.9);
+        for e in [-0.25f32, 0.25] {
+            let p = front.at(t + e * w, 1.6);
+            let wp = f.to_world(p.x, p.y);
+            g.part(Metal).cylinder(wp, 0.04, 0.04, 0.0, 0.72, 6, rgba(DARK));
+            g.part(Metal).cylinder_capped(wp, 0.35, 0.35, 0.72, 0.76, 10, false, true, rgba(mul(pal.steel, 1.1)));
+        }
+    }
+    // The passage's canopy over the hall's doors.
+    front.bx(g, f, Glass, 0.0, SHOP_ROW_H - 0.15, -SHOP_ROW_DEPTH * 0.5, Vec3::new(SHOP_PASSAGE, 0.1, SHOP_ROW_DEPTH), pal.glass_dark);
 }
 
 #[cfg(test)]

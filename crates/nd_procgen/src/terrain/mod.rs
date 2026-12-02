@@ -251,6 +251,9 @@ pub fn raise_geometry(geo: &mut Geometry, dy: f32) {
     for c in geo.parked.iter_mut() {
         c.at.y += dy;
     }
+    for d in geo.domes.iter_mut() {
+        d.at.y += dy;
+    }
     for rig in geo.games.iter_mut() {
         raise_geometry(&mut rig.stands, dy);
         raise_geometry(&mut rig.pitch, dy);

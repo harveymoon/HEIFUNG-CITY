@@ -1207,6 +1207,24 @@ pub fn observatory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         g.part(Plaster).cylinder_capped(wv(c, *p), *r, *r, h, h + drum, 24, false, false, rgba(white));
         dome(g, c, *p, *r, h + drum, Metal, if *main { COPPER } else { SILVER });
         neon_ring(g, c, *p, *r + 0.06, h + drum, if k == 0 { NEON_GREEN } else { NEON_VIOLET });
+        // [r25-viewdeck] (PT30-8) In the city the slit, its shutter and the
+        // telescope are the renderer's: the shutter opens at dusk, the dome
+        // turns and the telescope tilts through the night (`DomeRig`,
+        // `dome_rig_parts`). Elsewhere (thumbnails, the viewer) drawn open,
+        // as before.
+        if *main {
+            // The night beam, straight up from the crown. [r25-viewdeck fix]
+            // Drawn before the animated-dome `continue` so the city keeps it.
+            let crown = w3(c, *p, h + drum + *r);
+            let from = g.get(Glow).positions.len();
+            g.part(Glow).tube(crown, crown + Vec3::Y * 70.0, 0.12, 4, rgba(mul(NEON_GREEN, 0.8)));
+            // [w1-render] Only after dark: it stood over the hill all day.
+            super::parts::mark_glow(g, from, super::parts::NIGHT_MARK);
+        }
+        if c.animated_rotors {
+            g.domes.push(crate::surface::DomeRig { at: w3(c, *p, h + drum), radius: *r, main: *main });
+            continue;
+        }
         // The slit, open to the sky, and the telescope in it.
         let toward = Vec2::new(0.3, -1.0).normalize();
         for j in 0..6 {
@@ -1217,14 +1235,6 @@ pub fn observatory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let base = w3(c, *p, h + drum + *r * 0.35);
         let tip = w3(c, *p + toward * *r * 1.05, h + drum + *r * 1.0);
         g.part(Metal).tube(base, tip, *r * 0.13, 10, rgba([0.2, 0.22, 0.25]));
-        if *main {
-            // The night beam, straight up from the crown.
-            let crown = w3(c, *p, h + drum + *r);
-            let from = g.get(Glow).positions.len();
-            g.part(Glow).tube(crown, crown + Vec3::Y * 70.0, 0.12, 4, rgba(mul(NEON_GREEN, 0.8)));
-            // [w1-render] Only after dark: it stood over the hill all day.
-            super::parts::mark_glow(g, from, super::parts::NIGHT_MARK);
-        }
     }
     // Telescopes on the terrace and a ringed planet on a plinth.
     for k in 0..3 {
@@ -1239,6 +1249,7 @@ pub fn observatory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             g.part(Metal).tube(Vec3::new(w.x - dir.x * 0.6, 1.1, w.y - dir.y * 0.6), Vec3::new(w.x + dir.x * 0.6, 1.9, w.y + dir.y * 0.6), 0.14, 6, rgba(SILVER));
         }
     }
+    city_viewers(g, c, &wall);
     let pl = share_pt(c, 0.12, 0.5);
     if fits(c, pl, 3.0, 0.4) {
         let w = wv(c, pl);
@@ -1251,6 +1262,100 @@ pub fn observatory(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     front_lamps(g, c, 3);
+}
+
+/// [r25-viewdeck] Coin-op viewers along the observatory's parapet: up to
+/// four on its longest side away from the street (the view over the
+/// city), [`VIEWER_GAP`] apart, a metre in from the wall, each a post with
+/// a binocular head tipped a little down over the parapet. Where each
+/// one's user stands goes to the renderer (`Geometry::viewers`), which
+/// stands the real visitors there.
+fn city_viewers(g: &mut Geometry, c: &Ctx, wall: &[Vec2]) {
+    let f = &c.frame;
+    let Some(face) = c.faces(wall).into_iter().filter(|x| x.out.y > -0.5 && x.len >= 5.0).max_by(|a, b| (a.len + a.out.y * 4.0).total_cmp(&(b.len + b.out.y * 4.0))) else { return };
+    let n = (((face.len - 2.0) / VIEWER_GAP).floor() as i32 + 1).clamp(1, 4);
+    let dark = rgba(mul([0.16, 0.42, 0.36], 1.0));
+    for k in 0..n {
+        let t = (k as f32 - (n - 1) as f32 * 0.5) * VIEWER_GAP;
+        let foot = face.at(t, -1.0);
+        if !c.inside_local(foot) {
+            continue;
+        }
+        let out = Vec2::new(face.out.x, face.out.y);
+        let w = wv(c, foot);
+        let o3 = f.dir3(out);
+        let out_w = Vec2::new(o3.x, o3.z).normalize_or_zero();
+        // The post and its foot.
+        g.part(Metal).cylinder_capped(w, 0.16, 0.12, 0.0, 0.12, 8, false, true, dark);
+        g.part(Metal).tube(Vec3::new(w.x, 0.0, w.y), Vec3::new(w.x, 1.12, w.y), 0.06, 8, dark);
+        // The head: a housing tipped down 10 degrees, two eyepieces facing
+        // the user, two lenses facing the view, a coin box on the post.
+        let yaw = f.yaw() + out.to_angle();
+        let head = Vec3::new(w.x, 1.3, w.y);
+        g.part(Metal).boxed(head, Vec3::new(0.42, 0.24, 0.34), yaw, dark);
+        let side = Vec2::new(-out_w.y, out_w.x);
+        for s in [-0.08f32, 0.08] {
+            let lens = head + Vec3::new(out_w.x * 0.21 + side.x * s, -0.03, out_w.y * 0.21 + side.y * s);
+            g.part(Metal).tube(lens, lens + Vec3::new(out_w.x * 0.1, -0.02, out_w.y * 0.1), 0.065, 8, rgba(DARK));
+            let eye = head + Vec3::new(-out_w.x * 0.21 + side.x * s, 0.02, -out_w.y * 0.21 + side.y * s);
+            g.part(Matte).tube(eye, eye - Vec3::new(out_w.x * 0.07, 0.0, out_w.y * 0.07), 0.03, 6, rgba(DARK));
+        }
+        g.part(Metal).boxed(Vec3::new(w.x, 0.9, w.y) - Vec3::new(out_w.x, 0.0, out_w.y) * 0.09, Vec3::new(0.1, 0.16, 0.08), yaw, rgba(SILVER));
+        // Its user stands at the eyepieces, facing out.
+        g.viewers.push(crate::surface::ViewerSpot { at: w - out_w * 0.62, out: out_w });
+    }
+}
+
+/// [r25-viewdeck] Metres between two coin-op viewers on a deck.
+pub const VIEWER_GAP: f32 = 2.6;
+
+/// [r25-viewdeck] Share of the dome's height arc the slit runs up, from
+/// the springing (just past the crown, as a real up-and-over shutter's).
+pub const SLIT_ARC: f32 = FRAC_PI_2 * 1.06;
+/// [r25-viewdeck] The slit's width as a share of the dome's radius (a 6 m
+/// dome's slit is about 1.3 m: a 1 m telescope's aperture and room).
+pub const SLIT_WIDTH: f32 = 0.22;
+
+/// [r25-viewdeck] An observatory dome's moving parts, each in its own
+/// coordinates with the dome's centre (its springing) at the origin and
+/// the slit facing +x: the slit (dark, a faint red work light inside it
+/// after dark), the shutter that covers it closed (turned about z by the
+/// renderer to open it, up and over the crown) and the telescope (a tube
+/// one metre long along +x from its pivot, stretched by the renderer to
+/// its length and tilted about z to its altitude).
+pub fn dome_rig_parts(r: f32, main: bool) -> (Geometry, Geometry, Geometry) {
+    let metal = if main { COPPER } else { SILVER };
+    let strip = |m: &mut crate::mesh::MeshData, rad: f32, hw: f32, e0: f32, e1: f32, col: [f32; 4]| {
+        let n = 10;
+        for k in 0..n {
+            let (a, b) = (e0 + (e1 - e0) * k as f32 / n as f32, e0 + (e1 - e0) * (k + 1) as f32 / n as f32);
+            let p = |e: f32, z: f32| Vec3::new(e.cos() * rad, e.sin() * rad, z);
+            let mid = (a + b) * 0.5;
+            m.quad_facing([p(a, -hw), p(b, -hw), p(b, hw), p(a, hw)], Vec3::new(mid.cos(), mid.sin(), 0.0), col);
+        }
+    };
+    let hw = r * SLIT_WIDTH * 0.5;
+    let mut slit = Geometry::default();
+    strip(slit.part(Matte), r + 0.04, hw, 0.0, SLIT_ARC - 0.04, rgba(DARK));
+    let from = slit.get(Glow).positions.len();
+    strip(slit.part(Glow), r + 0.05, hw * 0.45, 0.05, SLIT_ARC * 0.7, rgba([0.9, 0.12, 0.06]));
+    super::parts::mark_glow(&mut slit, from, super::parts::NIGHT_MARK);
+    let mut shutter = Geometry::default();
+    let sw = hw + r * 0.03;
+    strip(shutter.part(Metal), r + 0.12, sw, -0.01, SLIT_ARC, rgba(mul(metal, 0.92)));
+    // Its edges, down to the dome, so it reads as a raised leaf.
+    for z in [-sw, sw] {
+        let n = 10;
+        for k in 0..n {
+            let (a, b) = (SLIT_ARC * k as f32 / n as f32, SLIT_ARC * (k + 1) as f32 / n as f32);
+            let p = |e: f32, rad: f32| Vec3::new(e.cos() * rad, e.sin() * rad, z);
+            shutter.part(Metal).quad_facing([p(a, r), p(b, r), p(b, r + 0.12), p(a, r + 0.12)], Vec3::new(0.0, 0.0, z.signum()), rgba(mul(metal, 0.7)));
+        }
+    }
+    let mut scope = Geometry::default();
+    scope.part(Metal).tube(Vec3::new(-0.2, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), r * 0.12, 12, rgba([0.86, 0.87, 0.88]));
+    scope.part(Matte).tube(Vec3::new(0.97, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), r * 0.125, 12, rgba(DARK));
+    (slit, shutter, scope)
 }
 
 /// An aquarium: a hall under a rolling wave of a roof, its glass front

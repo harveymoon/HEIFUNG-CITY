@@ -643,6 +643,12 @@ pub(crate) fn clear_of_parked_cars(w: &nd_sim::World, p: Vec2) -> Vec2 {
 /// path or the shore's pavement beside it. Nowhere near a footway, the
 /// spot stands, unless it is on water: then the nearest dry ground.
 pub(crate) fn walk_footing(w: &nd_sim::World, p: Vec2) -> Vec2 {
+    // [r25-viewdeck] On a pier's deck (a ferry terminal's, a quay): stand
+    // there, as the riders waiting for the boat do; it is not a footway, so
+    // the eye was moved to the street at its gate.
+    if w.pier_deck_at(p).is_some() {
+        return p;
+    }
     let g = &w.walk;
     // A public way: a node with an edge that is not inside a lot (an
     // alley, a yard, a gate) nor raised.
@@ -993,7 +999,9 @@ pub(crate) fn control_camera(
         walk.pos.x = walk.pos.x.clamp(lo.x, hi.x);
         walk.pos.z = walk.pos.z.clamp(lo.y, hi.y);
         // Eyes above whatever is underfoot: hills, bridge decks.
-        walk.pos.y = EYE_HEIGHT + sim.world.surface_height(Vec2::new(walk.pos.x, walk.pos.z));
+        // [r25-viewdeck] On a pier, its deck (over the water under it).
+        let at = Vec2::new(walk.pos.x, walk.pos.z);
+        walk.pos.y = EYE_HEIGHT + sim.world.surface_height(at).max(sim.world.pier_deck_at(at).unwrap_or(f32::MIN));
         let (sp, cp) = walk.pitch.sin_cos();
         let look = Vec3::new(sy * cp, sp, cy * cp);
         tf.translation = walk.pos;

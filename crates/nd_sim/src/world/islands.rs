@@ -309,6 +309,10 @@ impl World {
         Some(p.pier[0].lerp(p.pier[1], t) + p.along * side)
     }
 
+    /// [r25-viewdeck] Riders an older save left waiting this far off a
+    /// pier's edge (in the water beside it) are moved onto its deck, m.
+    pub(in crate::world) const DECK_REACH: f32 = 6.0;
+
     /// [r25-flags] Everyone waiting for a ferry stands at their own spot
     /// on the pier's deck (`pier_spot`): after a load, for saves made when
     /// the spots were all on its edge.
@@ -320,8 +324,16 @@ impl World {
                 let Activity::Waiting { at } = c.activity else { return None };
                 let Some(crate::transit::TransitTrip { leg: crate::transit::TransitLeg::Ferry { board, .. }, .. }) = c.transit else { return None };
                 let spot = self.pier_spot(board, c.seed)?;
-                // Only those out on the pier (not a queue held back at the gate).
-                (self.ports.port_of(board)?.on_pier(at) && at.distance(spot) > 0.05).then_some((id, spot))
+                let port = self.ports.port_of(board)?;
+                // Those out on the pier, and (r25-viewdeck fix) those an
+                // older save left standing in the water: beside the deck
+                // (within `DECK_REACH` of its edge) or anywhere wet. Not a
+                // queue held back at the gate on dry land.
+                let off_edge = crate::roads::project_on_segment(at, port.pier[0], port.pier[1]).1.distance(at) - port.kind.pier().1 * 0.5;
+                let at_gate = self.building_entrance(board).is_some_and(|g| g.distance(at) < 1.0);
+                let wet = !self.landscape.is_flat() && self.landscape.is_water(at);
+                let stray = wet || (off_edge <= Self::DECK_REACH && !at_gate);
+                ((port.on_pier(at) || stray) && at.distance(spot) > 0.05).then_some((id, spot))
             })
             .collect();
         for (id, spot) in moved {
@@ -336,11 +348,13 @@ impl World {
     /// quay, a marina's main pontoon): its height, as drawn. None off the
     /// piers, on a pier not yet built, and in a flat city. The renderer
     /// stood everyone on the ground or the water under the deck.
+    /// [r25-viewdeck] The higher of the deck and the ground: at the pier's
+    /// root the bank can stand above the deck, and walkers there sank into it.
     pub fn pier_deck_at(&self, p: Vec2) -> Option<f32> {
         if !self.relief || self.landscape.is_flat() {
             return None;
         }
-        self.ports.ports.values().find(|port| !port.site && port.on_pier(p)).map(|port| port.deck_height())
+        self.ports.ports.values().find(|port| !port.site && port.on_pier(p)).map(|port| port.deck_height().max(self.ground_height(p)))
     }
 
     /// [r25-flags] Does the leg `from`..`to` pass within `reach` of a pier
