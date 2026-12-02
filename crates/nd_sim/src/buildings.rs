@@ -843,6 +843,14 @@ pub fn split_homes(tier: Tier, split: u8) -> u16 {
     }
 }
 
+/// [r25-dense] (Harvey's answer 3) A block of homes of `from` at `split`
+/// refitted to `to` keeps at least its homes a floor: the least split of
+/// `to` that does, or `None` (a Mid floor of 2 would hold one High flat).
+pub fn refit_split(from: Tier, split: u8, to: Tier) -> Option<u8> {
+    let had = split_homes(from, split);
+    (0..=2u8).find(|s| split_homes(to, *s) >= had)
+}
+
 /// [r25-tall] (Harvey flag 10) Land value from which nothing new is built in
 /// a bottom-tier style (the Stacks and the other slum looks, shacks,
 /// trailers, huts): half way up the middle band, well under the high tier
@@ -1218,6 +1226,10 @@ impl Building {
     /// 3.2 -> 6 x 0.6 = 3.6), so rent per m² rises as in Hong Kong's
     /// subdivided flats.
     pub fn split_rent_factor(&self) -> f32 {
+        // (High flats are never split.)
+        if self.tier == Tier::High {
+            return 1.0;
+        }
         match self.split.min(2) {
             0 => 1.0,
             1 => 0.8,

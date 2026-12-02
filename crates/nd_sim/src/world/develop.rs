@@ -743,9 +743,21 @@ impl World {
                     && !keeps_cheap;
                 if refit && full && self.rng.random::<f32>() < 0.15 {
                     let b = &mut self.buildings[bid];
-                    b.tier = tier.up();
-                    b.condition = 1.0;
-                    changed = true;
+                    // [r25-dense] (Harvey's answer 3) A full block of homes
+                    // is refitted a tier up only without a net loss of homes:
+                    // its flats split as far as it takes (a Low floor of 3
+                    // becomes a Mid floor of 3, split once); a Mid block,
+                    // whose floors would hold one High flat each, stays.
+                    // (Refits up of full blocks, fewer and dearer flats, were
+                    // most of r25-tall's lost homes and dearer rents.)
+                    let up = tier.up();
+                    let keep = if lu == LandUse::Residential { crate::buildings::refit_split(tier, b.split, up) } else { Some(b.split) };
+                    if let Some(split) = keep {
+                        b.tier = up;
+                        b.split = split;
+                        b.condition = 1.0;
+                        changed = true;
+                    }
                 } else if target < tier && self.rng.random::<f32>() < 0.06 {
                     let b = &mut self.buildings[bid];
                     b.tier = tier.down();

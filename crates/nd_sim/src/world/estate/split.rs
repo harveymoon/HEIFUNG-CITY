@@ -141,17 +141,13 @@ impl World {
     pub fn set_split(&mut self, bid: BuildingId, split: u8) {
         let Some(b) = self.buildings.get(bid) else { return };
         let value = self.lot_value(b.lot);
-        let (tick, pos, name, was) = (self.clock.tick, self.lots.get(b.lot).map(|l| l.center).unwrap_or_default(), b.name.clone(), b.homes_per_floor());
         let b = &mut self.buildings[bid];
-        let up = split > b.split;
         b.split = split.min(2);
         b.recompute_capacity();
         b.update_rent(value);
-        let now = b.homes_per_floor();
+        // (No news item: dozens a day in a crowded city; the building card
+        // and `inspect` say it.)
         self.events.push(SimEvent::BuildingChanged(bid));
-        if up {
-            self.skyline.push_news(tick, format!("{name}'s landlord splits its flats: {now} a floor where there were {was}"), pos, Some(bid));
-        }
     }
 
     /// `add` storeys on `bid`'s roof (`stacked`: the Walled Quarter's

@@ -11,6 +11,19 @@ fn main() {
     let w = World::from_save_bytes(&std::fs::read(&args[1]).unwrap()).expect("load");
     let s = &w.estate.stats;
     println!("day {}: split {} joined {} rooftops {} stacked up {} held for homes {} holdouts {} sold {} air rights plots {}", w.clock.day(), s.splits_total, s.unsplits_total, s.rooftops_total, s.stacks_grown_total, s.held_for_homes_total, s.holdouts_total, s.holdouts_sold_total, s.air_rights_plots_total);
+    // Homes by tier (standing), sites going up, homes of real boxes.
+    let (mut by_tier, mut sites, mut site_floors) = ([0u32; 3], 0u32, 0u32);
+    let mut prime = 0u32;
+    for b in w.buildings.values().filter(|b| b.land_use == LandUse::Residential) {
+        if b.construction.is_some() {
+            sites += 1;
+            site_floors += b.floors as u32;
+        } else if b.operating() {
+            by_tier[b.tier.index()] += b.homes as u32;
+        }
+        prime += b.prime_site as u32;
+    }
+    println!("homes Low/Mid/High {by_tier:?}; residential sites {sites} ({site_floors} floors); box homes {}; no-slum-look flags {prime}", w.containers.homes.len());
     let pos = |id| w.buildings.get(id).and_then(|b| w.lots.get(b.lot)).map(|l| l.center).unwrap_or_default();
     for (id, b) in w.buildings.iter() {
         let p = pos(id);

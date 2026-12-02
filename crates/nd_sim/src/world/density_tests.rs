@@ -403,3 +403,17 @@ fn air_rights_districts_make_a_supertall_buy_the_air_over_its_neighbours() {
     let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
     assert!(back.air_rights_at(lots[4]), "saved");
 }
+
+/// [r25-dense] A full block of homes refitted a tier up keeps its homes:
+/// a Low floor of 3 becomes a Mid floor of 3 (split once); a Mid block is
+/// not refitted to High (one flat a floor). r25-tall's lost homes and
+/// dearer rents were mostly such refits.
+#[test]
+fn a_refit_up_keeps_the_homes() {
+    use crate::buildings::refit_split;
+    assert_eq!(refit_split(Tier::Low, 0, Tier::Mid), Some(1));
+    assert_eq!(refit_split(Tier::Low, 1, Tier::Mid), Some(2));
+    assert_eq!(refit_split(Tier::Low, 2, Tier::Mid), None, "six a floor: no Mid split holds them");
+    assert_eq!(refit_split(Tier::Mid, 0, Tier::High), None);
+    assert_eq!(refit_split(Tier::Mid, 0, Tier::Mid), Some(0));
+}
