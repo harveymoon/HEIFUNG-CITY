@@ -233,6 +233,8 @@ mod walk_crossings_tests;
 #[cfg(test)]
 mod bridge_riders_tests;
 #[cfg(test)]
+mod r25_roadfix_tests;
+#[cfg(test)]
 mod trip_review_tests;
 #[cfg(test)]
 mod site_access_tests;
