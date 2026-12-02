@@ -197,6 +197,8 @@ pub struct RemotePick {
     pub site: Option<std::path::PathBuf>,
     /// [r25-site] Where to put the start square (east, north; metres).
     pub offset: Option<[f32; 2]>,
+    /// [r25-stories] The city story card to pick (Random or a story).
+    pub story: Option<super::city_story::StoryPick>,
 }
 
 impl RemotePick {
@@ -252,6 +254,9 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: egui::Rect) {
         }
         if let Some(o) = pick.offset {
             draft.place.offset = o;
+        }
+        if let Some(st) = pick.story {
+            draft.story = st;
         }
     }
     let mut open = true;
@@ -528,20 +533,25 @@ fn review_step(ui: &mut egui::Ui, draft: &mut Draft) {
     row(ui, "Land", format!("{} {}{site}", draft.params.climate.label(), draft.params.preset.label().to_lowercase()));
     row(ui, "Land seed", draft.params.seed.to_string());
     row(ui, "Starting city", draft.city.map_or_else(|| "empty map".to_string(), |c| c.label().to_string()));
-    // [r25-stories] The city story, and its height limit city-wide.
-    let story = match draft.story {
-        super::city_story::StoryPick::Random => "Random (picked on Start)".to_string(),
-        super::city_story::StoryPick::Story(s) => s.def().height_limit.map_or_else(|| s.label().to_string(), |m| format!("{} (its {m:.0} m height limit city-wide)", s.label())),
-    };
-    row(ui, "City story", story);
+    // [r25-stories] The city story (Random as the story it settles on for
+    // this land and name), its height limit city-wide and its cautions.
+    let seed = story_seed(draft);
+    row(ui, "City story", super::city_story::review_text(draft.story, seed));
+    super::city_story::review_cautions(ui, draft.story, seed);
     hint(ui, "Start makes it; Back changes anything.");
 }
 
 /// [r25-site] Start what the draft describes; `false` when a real place
 /// could not be started (the reason is put in the draft, on the review).
+/// [r25-stories] What Random is settled by: the land's seed and the name
+/// (the review shows the same story Start makes).
+fn story_seed(draft: &Draft) -> u64 {
+    nd_sim::hash::mix(draft.params.seed, nd_sim::hash::fnv_bytes(draft.name.bytes()))
+}
+
 fn start_draft(p: &mut UiCtx, draft: &mut Draft) -> bool {
     // [r25-stories] Random settled by the land's seed and the name.
-    let story = draft.story.resolve(nd_sim::hash::mix(draft.params.seed, nd_sim::hash::fnv_bytes(draft.name.bytes())));
+    let story = draft.story.resolve(story_seed(draft));
     if !draft.real {
         start(p, draft.params.clone(), draft.city, &draft.name, story);
         return true;

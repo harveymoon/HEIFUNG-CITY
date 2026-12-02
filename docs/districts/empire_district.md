@@ -69,9 +69,10 @@ towers over the grid. A lot of people, a lot of shops, no factories.
   kerb. Subway entrances are the city's metro entrances, wherever the player builds the metro.
 - **People and rules.** Rent support 10% (rent-stabilised flats). Air rights on: a supertall here must
   buy its neighbours' air rights before it rises (density.md, answer 7). No pollution levy.
-- **Sim effects.** No industry: industrial land in the district builds nothing new
-  (`World::industry_allowed`); a Foundry Row district from an old save keeps its works standing as
-  they were built (the daily facelift leaves them) until they are rebuilt. Shops lean to grocers and
+- **Sim effects.** No industry: industrial land in the district builds makers' shops and offices
+  instead of works (`World::industry_allowed`, `build_on_named`); a forced industrial trade is refused
+  and no works is rebuilt there (`redevelop_with`). A Foundry Row district from an old save keeps its
+  works standing as they were built (the daily facelift leaves them) until they come down. Shops lean to grocers and
   bakers (drawn as the bodega), diners (the chrome diner), pizza, offices, theatres, comedy, bars,
   clothes shops and bookshops (the small makers: garment showrooms, print shops). Malls 0.6 x. The
   brownstone streets lift the land a little (120 m, 0.04).
@@ -79,8 +80,8 @@ towers over the grid. A lot of people, a lot of shops, no factories.
   Side walk-ups, SoHo's cast-iron district, Upper West Side pre-war blocks, Midtown's 1930s towers.
   All names in the game are made up.
 - **Old saves.** A district saved as Foundry Row (`story: Some(FoundryRow)`) loads as the Empire
-  District (a serde alias): its looks become Empire's, its industry sub-zone goes, its policies
-  become the Empire District's (no pollution levy, air rights on), its height limit stays. Its homes
+  District (a serde alias): its looks become Empire's, its industry sub-zone goes, its pollution levy
+  goes and air rights come on; every other dial the player set and its height limit stay. Its homes
   and shops take the new look over the next days (the facelift, a quarter a day); its works stand.
 
 ## Decided (2026-12-02)
@@ -89,4 +90,5 @@ towers over the grid. A lot of people, a lot of shops, no factories.
   tower and a pencil tower), shared with no other story. See the Facts block.
 - **City story.** It can be the whole city's story, picked at New Game (or Random). A city story's
   policies apply city-wide, so an Empire city has air rights and rent support everywhere and builds
-  no new industry outside districts that allow it.
+  no new works outside districts that allow them (its industrial land builds shops). The New Game
+  screen warns about this, and Random never picks it.

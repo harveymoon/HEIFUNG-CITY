@@ -61,13 +61,15 @@ pub fn town_hall_clock(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         }
     }
     // The clock tower on the front, centred.
-    let tw = (r.w().min(r.d()) * 0.28).clamp(4.5, 7.5);
+    // [r25-stories fix] A tower that reads over the whole 24 m town: a
+    // 34 m shaft, the belfry and a tall copper spire (about 55 m in all).
+    let tw = (r.w().min(r.d()) * 0.3).clamp(5.5, 8.5);
     let tc = Vec2::new(r.c().x, r.v0 + tw * 0.5 + 0.2);
     let tr = R::new(tc.x - tw * 0.5, tc.x + tw * 0.5, tc.y - tw * 0.5, tc.y + tw * 0.5);
-    let shaft = 23.0;
+    let shaft = 34.0;
     block(g, c, Stone, &tr, 0.0, shaft, mul(stone, 1.03));
-    for k in 1..4 {
-        cornice(g, c, &tr.poly(), k as f32 * 6.0, 0.3, 0.12, Stone, mul(stone, 0.9));
+    for k in 1..5 {
+        cornice(g, c, &tr.poly(), k as f32 * 6.8, 0.3, 0.12, Stone, mul(stone, 0.9));
     }
     let from = g.get(Glow).colors.len();
     for face in tr.faces() {
@@ -85,8 +87,8 @@ pub fn town_hall_clock(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     // The copper spire (a slender top over the limit) and its vane.
     let p = tr.c();
     let w = f.to_world(p.x, p.y);
-    g.part(Metal).cylinder(w, tw * 0.5, 0.15, shaft + 4.2, shaft + 4.2 + tw * 1.6, 4, rgba([0.3, 0.52, 0.42]));
-    g.lod(Lod::Mid, |g| g.part(Matte).cylinder(w, 0.05, 0.05, shaft + 4.2 + tw * 1.6, shaft + 6.0 + tw * 1.6, 4, rgba([0.1, 0.1, 0.1])));
+    g.part(Metal).cylinder(w, tw * 0.5, 0.15, shaft + 4.2, shaft + 4.2 + tw * 2.2, 4, rgba([0.3, 0.52, 0.42]));
+    g.lod(Lod::Mid, |g| g.part(Matte).cylinder(w, 0.05, 0.05, shaft + 4.2 + tw * 2.2, shaft + 6.0 + tw * 2.2, 4, rgba([0.1, 0.1, 0.1])));
     let front = tr.front();
     front.decal(g, f, Wood, 0.0, 1.8, FRAME, 2.2, 3.4, [0.3, 0.16, 0.08]);
 }

@@ -276,7 +276,14 @@ pub(super) fn window(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
                 Some(_) => return Err("offset is [east, north] in metres from the site's centre".into()),
                 None => None,
             };
-            if pick.step.is_some() || pick.city.is_some() || pick.real.is_some() || pick.site.is_some() || pick.offset.is_some() {
+            // [r25-stories] `story`: the Story step's card, a story key or
+            // name or `random` (picked as by hand, for screenshots).
+            pick.story = match opt_str(cmd, "story")? {
+                None => None,
+                Some(k) if k.eq_ignore_ascii_case("random") => Some(crate::ui::city_story::StoryPick::Random),
+                Some(k) => Some(crate::ui::city_story::StoryPick::Story(nd_sim::stories::Story::parse(k).ok_or_else(|| format!("unknown story {k:?}"))?)),
+            };
+            if pick.step.is_some() || pick.city.is_some() || pick.real.is_some() || pick.site.is_some() || pick.offset.is_some() || pick.story.is_some() {
                 ctx.windows.new_game_pick = Some(pick);
             }
             Ok(json!({ "window": "new game", "open": open }))

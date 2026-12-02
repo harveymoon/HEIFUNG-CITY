@@ -994,6 +994,12 @@ impl World {
     /// firm rebuilding bigger, `keep_business` (no change of trade).
     pub(super) fn redevelop_with(&mut self, bid: BuildingId, tier: Tier, floors: u8, value: f32, memory: String, keep_business: bool) {
         let Some(b) = self.buildings.get(bid) else { return };
+        // [r25-stories] No works is rebuilt in a story with no industry
+        // (the Empire District): an old Foundry Row's works stand as built
+        // until they come down, and the lot then builds a shop.
+        if b.land_use == LandUse::Industrial && !self.industry_allowed(b.lot) {
+            return;
+        }
         // A site already coming down keeps its demolition; a site still
         // being built has only a storey to clear.
         let old = match (&b.construction, &b.demolition) {

@@ -25,3 +25,39 @@ The review these sheets come from: `docs/review/district_stories_2026-11-30.md`.
 | Neo Tokyo Heights | `neo_tokyo_heights` | Skyline Luxe | none | [neo_tokyo_heights.md](neo_tokyo_heights.md) |
 
 <!-- doc-guard: story facts end -->
+
+## The city story (what spreads city-wide and what does not)
+
+[r25-stories fix pass, 2026-12-02] A city story is the district with id 0 that holds every cell no
+painted district holds (`Districts::city`, read through `Districts::story_at`). Harvey's decisions
+(c) and (d) spread its height limit and its policies over the whole city; with them go its looks,
+styles, street kit, skyline or landmark and its gameplay factors (malls, the nightlife lean,
+self-built homes, no industry). Two rules hold only in districts the player paints, never city-wide:
+
+- **The Historic freeze** (`World::district_frozen` reads painted districts only). An Old Town city
+  story builds in the Old Stone look under its 24 m limit, but tier upgrades, malls' rebuilds, corps,
+  campuses and merged tower sites go on as in a plain city.
+- **An industry sub-zone** (`World::industry_bias_at` reads painted districts only). An Eco Village
+  city story does not turn every works in the city into a farm.
+
+**Cautions.** `Story::city_cautions` lists what a city story does to the whole city that the player
+must know before starting: a height limit (no towers anywhere), no factories (the Empire District:
+industrial land builds makers' shops and showrooms instead), no malls (Old Town). The New Game
+Story step, its Review, the District tool's City story row and the old-save offer show them in
+warning colour.
+
+**Random** picks only among the stories with no cautions (`Story::random_pool`: Capsule, The Walled
+Quarter, Afterglow Mile, Founders' Campus, Lantern Lanes, Neo Tokyo Heights), by a hash of the land's
+seed and the city's name; the Review names the story it settles on before Start.
+
+**Plain land keeps the neutral skyline.** Land with no story (no painted district and no city
+story, as every save from before) picks its supertalls from the four first forms (Art Deco spire,
+bundled tubes, twist, needle: `TowerDesign::NEUTRAL`), as it always has, so old cities keep their
+look. Those four are also the Empire District's, Neo Tokyo Heights', Founders' Campus' and Afterglow
+Mile's first forms: "no style shared" holds between stories, and plain land is not a story. If
+Harvey wants plain land to have forms of its own, that is a filed follow-up in `todo.md`.
+
+**Old Foundry Row districts** load as the Empire District (`#[serde(alias = "FoundryRow")]`, then
+`Districts::adopt_stories`): its looks, no pollution levy, air rights on; every other dial the player
+set and the height limit are kept. Its works stand until they come down (they are never rebuilt as
+works); the lots then build shops and offices in the Empire look.

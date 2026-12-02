@@ -11,6 +11,7 @@ use crate::districts::Look;
 use crate::mind::IdleMind;
 use crate::stories::{Policy, Story};
 use crate::world::test_util::square;
+use crate::buildings::Tier;
 
 #[test]
 fn the_city_story_holds_outside_the_districts() {
@@ -40,10 +41,27 @@ fn the_city_story_holds_outside_the_districts() {
     w.remove_district(id);
     assert_eq!(w.district_look_for(lot, LandUse::Residential), Some(Look::Empire));
 
-    // A height-limited city story caps the whole city.
+    // A height-limited city story caps the whole city; the Old Town's look
+    // spreads, its Historic freeze does not (it holds only where painted).
     w.set_city_story(Some(Story::OldTownCharter));
     assert_eq!(w.height_limit_at(lot), Some(24.0));
-    assert!(w.district_frozen(lot), "the Old Town's freeze holds city-wide too");
+    assert_eq!(w.district_look_for(lot, LandUse::Residential), Some(Look::Historic));
+    assert!(!w.district_frozen(lot), "the Old Town's freeze stays in painted districts");
+    let old = w.create_district(Some("Old Quarter".into())).unwrap();
+    w.paint_district_polygon(&square(-half, -half, 2.0 * half), old).unwrap();
+    w.set_district_policy(old, PolicyChange { story: Some(Some(Story::OldTownCharter)), ..Default::default() }).unwrap();
+    assert!(w.district_frozen(lot), "a painted Old Town keeps what stands");
+    w.remove_district(old);
+
+    // Eco Village's farming dial holds in a painted district, not city-wide.
+    w.set_city_story(Some(Story::EcoVillage));
+    let c = w.lots[lot].center;
+    assert_eq!(w.industry_bias_at(c), None, "the city story turns no works to farming");
+    let eco = w.create_district(Some("Allotments".into())).unwrap();
+    w.paint_district_polygon(&square(-half, -half, 2.0 * half), eco).unwrap();
+    w.set_district_policy(eco, PolicyChange { story: Some(Some(Story::EcoVillage)), ..Default::default() }).unwrap();
+    assert_eq!(w.industry_bias_at(c), Some(Some(crate::industry::IndustryKind::Farming)));
+    w.remove_district(eco);
 
     // Days pass: standing buildings outside districts keep their look (the
     // story reaches them when rebuilt), the city's policies are booked to
@@ -74,17 +92,76 @@ fn the_city_story_holds_outside_the_districts() {
     assert_eq!(w.district_look_for(lot, LandUse::Residential), None);
 }
 
-/// [r25-stories] A random story is one of the twelve and the same for the
-/// same seed; over many seeds every story comes up.
+/// [r25-stories] A random story is the same for the same seed and only
+/// ever one that suits a whole city (no height limit, builds industry and
+/// malls: nothing the New Game screen would have to warn about); over many
+/// seeds every one of those comes up. The others carry their cautions.
 #[test]
-fn a_random_story_is_any_of_the_twelve_by_seed() {
+fn a_random_story_suits_a_whole_city() {
+    let pool = Story::random_pool();
+    assert_eq!(pool, vec![Story::Capsule, Story::WalledQuarter, Story::AfterglowMile, Story::FoundersCampus, Story::LanternLanes, Story::NeoTokyoHeights]);
     let mut seen = std::collections::HashSet::new();
     for seed in 0..400u64 {
         let s = World::random_story(seed);
         assert_eq!(s, World::random_story(seed));
+        assert!(s.city_cautions().is_empty(), "{s:?}");
         seen.insert(s);
     }
-    assert_eq!(seen.len(), Story::COUNT);
+    assert_eq!(seen.len(), pool.len());
+    for s in [Story::OldTownCharter, Story::QuietAcres, Story::Shantytown, Story::EcoVillage, Story::Promenade, Story::EmpireDistrict] {
+        assert!(!s.city_cautions().is_empty(), "{s:?} is warned about");
+    }
+    assert!(Story::EmpireDistrict.city_cautions().iter().any(|c| c.contains("no factories")));
+    assert!(Story::OldTownCharter.city_cautions().iter().any(|c| c.contains("no malls")));
+}
+
+/// [r25-stories] No new works goes up in an Empire District, by any path:
+/// a vacant industrial lot builds a shop (a forced industrial trade is
+/// refused), a standing works is never rebuilt (tier upgrades, firms
+/// growing, towers all go through `redevelop_with`), and over days of the
+/// town growing under it no industrial trade opens in a new building.
+#[test]
+fn an_empire_city_builds_no_new_industry_by_any_path() {
+    let mut w = World::from_ron(&super::legacy_save_text()).expect("the town loads");
+    let works: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Industrial && b.demolition.is_none() && b.business.is_some()).map(|(id, _)| id).collect();
+    assert!(works.len() >= 2, "the town has works: {}", works.len());
+    w.set_city_story(Some(Story::EmpireDistrict));
+    // A works is not rebuilt.
+    let keep = works[0];
+    let floors = w.buildings[keep].floors;
+    w.redevelop(keep, Tier::High, floors + 4, 1.0);
+    assert!(w.buildings[keep].demolition.is_none() && w.buildings[keep].floors == floors, "a works in the Empire District is not rebuilt");
+    // Clear another: its lot builds a shop, never a works.
+    let gone = works[1];
+    let lot = w.buildings[gone].lot;
+    let kind = w.buildings[gone].business.as_ref().unwrap().kind;
+    w.demolish(gone);
+    w.finish_demolition(gone);
+    assert!(w.lots[lot].building.is_none(), "the works' lot is vacant");
+    assert_eq!(w.lots[lot].land_use, LandUse::Industrial);
+    assert!(kind.industry().is_some());
+    assert!(w.build_on_as(lot, Some(kind)).is_none(), "a forced industrial trade is refused");
+    w.build_on(lot);
+    let shop = w.lots[lot].building.expect("a maker's shop goes up");
+    assert!(matches!(w.buildings[shop].land_use, LandUse::Commercial | LandUse::Entertainment), "{:?}", w.buildings[shop].land_use);
+    assert_eq!(w.buildings[shop].look.map(|l| l == Look::Empire), Some(true));
+    // Days pass: nothing industrial opens in a building that was not there.
+    let before: std::collections::HashSet<BuildingId> = w.buildings.keys().collect();
+    let mut m = IdleMind;
+    for _ in 0..6 {
+        for _ in 0..crate::clock::MINUTES_PER_DAY {
+            w.tick(&mut m);
+        }
+    }
+    let new_works: Vec<String> = w
+        .buildings
+        .iter()
+        .filter(|(id, b)| !before.contains(id) && (b.land_use == LandUse::Industrial && b.business.as_ref().is_none_or(|z| z.kind.industry().is_some())))
+        .map(|(_, b)| b.name.clone())
+        .collect();
+    assert!(new_works.is_empty(), "new works in the Empire District: {new_works:?}");
+    let rebuilt: Vec<String> = w.buildings.iter().filter(|(id, b)| before.contains(id) && b.land_use == LandUse::Industrial && b.construction.is_some() && b.demolition.is_some()).map(|(_, b)| b.name.clone()).collect();
+    assert!(rebuilt.is_empty(), "works being rebuilt: {rebuilt:?}");
 }
 
 /// [r25-stories] A city with no story simulates exactly as before: the

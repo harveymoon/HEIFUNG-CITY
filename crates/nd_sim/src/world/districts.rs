@@ -193,9 +193,12 @@ impl World {
     }
 
     /// [r25-stories] A story for a new city picked "at random": by a hash
-    /// of `seed` (no world draws), over the twelve.
+    /// of `seed` (no world draws), over the stories that suit a whole city
+    /// (`Story::random_pool`: no height limit, builds industry and malls),
+    /// so a random start is never a city with no towers or no works.
     pub fn random_story(seed: u64) -> crate::stories::Story {
-        crate::stories::Story::ALL[(crate::hash::mix(seed, 0xC17E_5707) % crate::stories::Story::COUNT as u64) as usize]
+        let pool = crate::stories::Story::random_pool();
+        pool[(crate::hash::mix(seed, 0xC17E_5707) % pool.len() as u64) as usize]
     }
 
     /// The look a new building of `lu` on `lot` takes.
@@ -283,8 +286,12 @@ impl World {
     }
 
     /// Standing buildings on this lot keep their tier (Historic).
+    /// [r25-stories] Only in a district the player painted: the city story
+    /// spreads the Old Town's look and height limit, never its freeze (no
+    /// tier upgrades, malls, corps or tower sites anywhere would cripple a
+    /// whole city).
     pub fn district_frozen(&self, lot: LotId) -> bool {
-        self.district_of_lot(lot).is_some_and(|d| d.historic)
+        self.lots.get(lot).and_then(|l| self.districts.at(l.center)).is_some_and(|d| d.historic)
     }
 
     // ── growth hooks ────────────────────────────────────────────────────────

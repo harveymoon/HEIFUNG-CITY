@@ -39,6 +39,9 @@ Facts block is written by hand.
 - **Skyline.** A height limit of 24 m: no supertalls. Instead the story gets one big landmark of its own (Harvey 2026-12-02). See the Facts block for which.
 - **City story.** It can be the whole city's story, picked at New Game (or Random): the city builds in it
   wherever no district says otherwise. A city story's height limit and policies apply city-wide.
+  [fix pass] As the city story it spreads its Old Stone look, its 24 m limit, its policies and its
+  no-malls factor, but not its Historic freeze: that holds only in districts painted with it. The
+  New Game screen warns about the limit and the malls, and Random never picks it.
 - **One place.** Its looks, styles, height limit, policies, street kit, night palette, skyline and
   gameplay factors are its row in the story table.
 

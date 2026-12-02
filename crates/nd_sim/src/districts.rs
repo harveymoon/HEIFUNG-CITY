@@ -1217,15 +1217,18 @@ impl Districts {
                 let p = s.preset();
                 // [r25-stories] A Foundry Row district (its works dials, or
                 // the Brick & Steel ones) became the Empire District, a
-                // different story: its policies too (no pollution levy, air
-                // rights on); the height limit stays the player's.
+                // different story: no pollution levy (it has no works to
+                // levy) and air rights on; every other dial the player set
+                // (rent support, grants, rates, levies) and the height limit
+                // stay the player's.
                 let replaced = s == crate::stories::Story::EmpireDistrict && d.industry == Some(IndustryKind::Manufacturing);
                 d.residential = p.residential;
                 d.commercial = p.commercial;
                 d.industry = p.industry;
                 d.historic = p.historic;
                 if replaced {
-                    d.policies = p.policies;
+                    d.policies.pollution_levy = p.policies.pollution_levy;
+                    d.policies.air_rights = p.policies.air_rights;
                 }
                 n += 1;
             }
@@ -1352,8 +1355,9 @@ mod tests {
     /// and the works and keeps the district low (a custom district since
     /// Foundry Row became the Empire District). [r25-stories] A Foundry Row
     /// district saved before (its works dials, or the Brick & Steel ones)
-    /// loads as the Empire District: its looks, no industry, its policies
-    /// (no pollution levy, air rights on), the player's height limit.
+    /// loads as the Empire District: its looks, no industry, no pollution
+    /// levy and air rights on; the player's other dials (here a tuned rent
+    /// support and heritage grant) and height limit kept.
     #[test]
     fn brick_steel_look_and_old_foundry_row() {
         use crate::stories::Story;
@@ -1390,8 +1394,8 @@ mod tests {
         // As saved before the Brick & Steel look (manufacturing alone) and
         // with it: both Foundry Row, both load as the Empire District.
         for old in [
-            "(id: 3, name: \"Eastworks\", color: 2, residential: None, commercial: None, industry: Some(Manufacturing), historic: false, height_limit: Some(30.0), story: Some(FoundryRow), policies: (pollution_levy: 0.12, rent_support: 0.1))",
-            "(id: 3, name: \"Eastworks\", color: 2, residential: Some(BrickSteel), commercial: Some(BrickSteel), industry: Some(Manufacturing), historic: false, height_limit: Some(30.0), story: Some(FoundryRow), policies: (pollution_levy: 0.12, rent_support: 0.1))",
+            "(id: 3, name: \"Eastworks\", color: 2, residential: None, commercial: None, industry: Some(Manufacturing), historic: false, height_limit: Some(30.0), story: Some(FoundryRow), policies: (pollution_levy: 0.12, rent_support: 0.17, heritage_grant: 25.0))",
+            "(id: 3, name: \"Eastworks\", color: 2, residential: Some(BrickSteel), commercial: Some(BrickSteel), industry: Some(Manufacturing), historic: false, height_limit: Some(30.0), story: Some(FoundryRow), policies: (pollution_levy: 0.12, rent_support: 0.17, heritage_grant: 25.0))",
         ] {
             let back: District = ron::from_str(old).expect("old district loads");
             let mut ds = Districts::default();
@@ -1405,6 +1409,7 @@ mod tests {
             assert_eq!(got.height_limit, Some(30.0));
             assert_eq!(got.policies.pollution_levy, 0.0);
             assert!(got.policies.air_rights);
+            assert_eq!((got.policies.rent_support, got.policies.heritage_grant), (0.17, 25.0), "the player's dials are kept");
             // Run again (every load): nothing more to do.
             assert_eq!(ds.adopt_stories(), 0);
         }

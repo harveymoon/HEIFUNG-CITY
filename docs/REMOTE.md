@@ -443,9 +443,10 @@ list, climate, levers, mini-map), 2 starting city (an empty map or one of the ge
 drawn on the mini-map, laid on the land from step 1; [r19-ui3] only the Perfect AI City, marked
 "own site", swaps in its own land and hands the player's back when anything else is picked),
 [r25-stories] 3 the city story (Random or one of the twelve, a picture and a pitch each; a story's
-height limit holds city-wide, which the step says), 4 the city's name (required), 5 review and
+height limit, no factories or no malls hold city-wide, which the step and the review say in warning
+colour; Random picks only among the six with none of those, and the review names its pick), 4 the city's name (required), 5 review and
 Start. [r19-ui3] `step` land / city / story / name / review and `city` empty / grid_plaza / coastal_river / old_town / twin_centres / perfect_city pick as by
-hand (for screenshots).
+hand (for screenshots); [r25-stories] `story` (a story key or name, or `random`) picks the Story step's card.
 
 **Generated cities** (`nd_procgen::citygen`, after Chen et al. 2008, "Interactive Procedural
 Street Modeling", the method ProbableTrain's MapGenerator uses). Streets are traced through a
@@ -2378,7 +2379,7 @@ Reply:
 | --- | --- | --- |
 | `list` (default) | | `districts`: id, name, policy, residential, commercial, industry, historic, height_limit, landmark, area_m2, centroid, lots, vacant_lots, buildings, under_construction, by_land_use, by_tier, in_look (buildings already in the district's look), homes, residents, jobs, workers, businesses_open, hotels, beds, tourists_staying, land_value_avg, rent_avg, attraction; [stories] `story` (key or null), `story_label` (the story, "Custom" or "No story"), `closest_story` (a custom district's nearest story), `policies` {rent_support, nightlife_levy, late_hours (0/1), pollution_levy, heritage_grant, business_rate, bed_levy}, `policy_money_today` / `policy_money_yesterday` (by policy; positive to the city, negative paid by it), `levied_yesterday`, `spent_yesterday`, `growth_pull` (land uses whose new buildings go up more (>1) or less readily) |
 | `stories` | | [stories] `stories` [{key, label, backstory, sets, planned_look}], `policies` [{key, label, range, help}] |
-| `city_story` | `story` (a story key or name, `random` or `none`; omitted: read only) | [r25-stories] the city story: `story` (key or null), `label`, `pitch`, `sets`, `height_limit`, `policies`, `air_rights`, `landmark`, `levied_yesterday`, `spent_yesterday`, `asked`. The whole city outside painted districts builds in it (looks, styles, street kit, skyline, height limit, policies city-wide, booked as the district "City (story)"); a change reaches new building and rebuilds, standing buildings keep their look. `new_game` and `generate_city` take `city_story` too (default none; `random` is picked by the city's seed). An older save loads with no story and the game offers one once |
+| `city_story` | `story` (a story key or name, `random` or `none`; omitted: read only) | [r25-stories] the city story: `story` (key or null), `label`, `pitch`, `sets`, `height_limit`, `policies`, `air_rights`, `landmark`, `levied_yesterday`, `spent_yesterday`, `asked`. The whole city outside painted districts builds in it (looks, styles, street kit, skyline, height limit, policies city-wide, booked as the district "City (story)"); a change reaches new building and rebuilds, standing buildings keep their look. `new_game` and `generate_city` take `city_story` too (default none; `random` is picked by the city's seed among the stories that suit a whole city: no height limit, builds industry and malls). A Historic freeze and an industry sub-zone hold only in painted districts, never city-wide. An older save loads with no story and the game offers one once |
 | `create` | `name` optional (generated otherwise) | `id`, `name` |
 | `paint` | `id` (or `district`: id or name; none starts a new district, `new_name`), then `at` `[x,y]` + `radius` (default 40), `polygon`, or `rect` `[[x0,y0],[x1,y1]]`; `erase` | `id`, `cells_changed` (16 m cells) |
 | `erase` | `at` + `radius`, `polygon` or `rect` | `cells_changed` |

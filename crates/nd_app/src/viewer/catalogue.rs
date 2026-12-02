@@ -332,7 +332,21 @@ pub fn entries(rules: &BuildingRules) -> Vec<Entry> {
                 tiers = vec![Tier::Low, Tier::Mid, Tier::High];
             }
             let mut variants = Vec::new();
+            // [r25-stories] The league tower shows every design in turn
+            // (`geometry` takes the design from the seed): variant 2k and
+            // 2k+1 are design k (`TowerDesign::ALL`), low and tall.
+            if style == Style::Supertall {
+                let n = nd_sim::towers::TowerDesign::ALL.len() as u64;
+                for d in 0..n {
+                    for floors in [60u8, 120] {
+                        variants.push(Variant { tier: Tier::High, floors, seed: n * (0x5EED_7000 + floors as u64) + d });
+                    }
+                }
+            }
             for &tier in &tiers {
+                if style == Style::Supertall {
+                    break;
+                }
                 for &floors in heights(style, def.family) {
                     for k in 0..SEEDS {
                         // A seed of its own per style, tier, height and k.

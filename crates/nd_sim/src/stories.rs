@@ -345,6 +345,38 @@ impl Story {
         format!("{}; {}", v.join(", "), p.policies.summary())
     }
 
+    /// [r25-stories] What taking this story as the city story does to the
+    /// whole city that the player is told before starting (the New Game
+    /// screen, the District tool): its height limit (no towers anywhere),
+    /// no new industry, no malls. The city story spreads only its looks,
+    /// height limit, policies and these factors: a Historic freeze and an
+    /// industry sub-zone hold only in districts the player paints.
+    pub fn city_cautions(self) -> Vec<String> {
+        let d = self.def();
+        let mut v = Vec::new();
+        if let Some(m) = d.height_limit {
+            v.push(format!("{}'s {m:.0} m height limit holds over the whole city: no towers.", d.name));
+        }
+        if !d.factors.industry {
+            v.push(format!("{} builds no factories: industrial land builds makers' shops and showrooms instead. Paint a district with another story for works.", d.name));
+        }
+        if d.factors.mall_bias <= 0.0 {
+            v.push(format!("{} builds no malls.", d.name));
+        }
+        v
+    }
+
+    /// [r25-stories] A story Random may pick for a whole city: one with
+    /// nothing to warn about (no height limit, builds industry and malls).
+    pub fn suits_random_city(self) -> bool {
+        self.city_cautions().is_empty()
+    }
+
+    /// [r25-stories] The stories Random picks from for a new city.
+    pub fn random_pool() -> Vec<Story> {
+        Story::ALL.into_iter().filter(|s| s.suits_random_city()).collect()
+    }
+
     /// Whether `d`'s building-type dials are exactly this story's.
     pub fn fits(self, d: &District) -> bool {
         let p = self.preset();

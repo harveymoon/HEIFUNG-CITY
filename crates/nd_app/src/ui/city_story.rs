@@ -1,6 +1,7 @@
 //! [r25-stories] The city story in the UI (Harvey 2026-12-01: "when we make
 //! a new game we can pick a 'city story' or let it pick one randomly"):
-//! - the New Game wizard's Story step: the twelve stories and Random, each
+//! - the New Game wizard's Story step: the twelve stories and Random (among
+//!   the six that suit a whole city, named on Review), each
 //!   a card with its picture and pitch (`story_step`);
 //! - the District tool's City story row: change it later; it reaches new
 //!   building and rebuilds, standing buildings keep their look (`city_row`);
@@ -71,10 +72,27 @@ fn picture(ctx: &egui::Context, key: &str) -> Option<egui::TextureHandle> {
 fn hover(s: Story) -> String {
     let d = s.def();
     let mut t = format!("{}\n\n{}", d.pitch, s.sets());
-    if let Some(m) = d.height_limit {
-        t += &format!("\n\nAs the city story its {m:.0} m height limit holds over the whole city (outside districts you paint with another story): no towers.");
+    let c = s.city_cautions();
+    if !c.is_empty() {
+        t += &format!("\n\nAs the city story (outside districts you paint with another story): {}", c.join(" "));
+    }
+    if d.historic {
+        t += "\n\nIts Old Stone look spreads over the city; its Historic freeze holds only in districts you paint with it.";
     }
     t
+}
+
+/// [r25-stories] The cautions of a story as the city story, in warning
+/// colour (none for the stories Random picks from).
+fn cautions(ui: &mut egui::Ui, s: Story) {
+    for c in s.city_cautions() {
+        ui.colored_label(WARN, c);
+    }
+}
+
+/// [r25-stories] The stories Random picks from, in words.
+fn random_pool_words() -> String {
+    Story::random_pool().iter().map(|s| s.label()).collect::<Vec<_>>().join(", ")
 }
 
 /// One card: the picture, the name, the pitch's first sentence.
@@ -91,7 +109,9 @@ fn card(ui: &mut egui::Ui, key: &str, name: &str, pitch: &str, chosen: bool, tip
                 }
                 let t = egui::RichText::new(name).strong();
                 clicked |= ui.selectable_label(chosen, if chosen { t.color(GOLD) } else { t }).on_hover_text(tip).clicked();
-                let first = pitch.split_inclusive('.').next().unwrap_or(pitch);
+                // The first sentence, or the clause before a colon.
+                let first = pitch.split_inclusive(['.', ':']).next().unwrap_or(pitch).trim_end_matches(':');
+                let first = if first.ends_with('.') { first.to_string() } else { format!("{first}.") };
                 ui.label(egui::RichText::new(first).small().color(egui::Color32::from_gray(170)));
             });
         })
@@ -112,7 +132,8 @@ pub fn story_step(ui: &mut egui::Ui, pick: &mut StoryPick) {
             }
             done
         };
-        if card(ui, "random", "Random", "One of the twelve, picked for you.", *pick == StoryPick::Random, "Let the game pick one of the twelve stories") {
+        let random_tip = format!("Let the game pick one of the stories that suit a whole city (no height limit, builds industry and malls): {}. The pick is shown on Review.", random_pool_words());
+        if card(ui, "random", "Random", "One of the stories that suit a whole city, picked for you.", *pick == StoryPick::Random, &random_tip) {
             *pick = StoryPick::Random;
         }
         put(ui, true);
@@ -123,14 +144,29 @@ pub fn story_step(ui: &mut egui::Ui, pick: &mut StoryPick) {
             put(ui, true);
         }
     });
-    if let StoryPick::Story(s) = pick {
-        if let Some(m) = s.def().height_limit {
-            ui.colored_label(WARN, format!("{}'s height limit ({m:.0} m) holds over the whole city: no towers.", s.label()));
-        }
-        if !s.def().factors.industry {
-            ui.colored_label(WARN, format!("{} builds no industry: zone it in a district with another story.", s.label()));
-        }
+    match pick {
+        StoryPick::Story(s) => cautions(ui, *s),
+        StoryPick::Random => hint(ui, &format!("Random picks one of {} (no height limit, builds industry and malls); the pick is shown on Review.", random_pool_words())),
     }
+}
+
+/// [r25-stories] The New Game review's City story row: Random shown as
+/// the story it settles on for this land and name.
+pub fn review_text(pick: StoryPick, seed: u64) -> String {
+    let s = pick.resolve(seed);
+    let name = match pick {
+        StoryPick::Random => format!("Random: {}", s.label()),
+        StoryPick::Story(_) => s.label().to_string(),
+    };
+    match s.def().height_limit {
+        Some(m) => format!("{name} (its {m:.0} m height limit city-wide)"),
+        None => name,
+    }
+}
+
+/// [r25-stories] The cautions under the review's City story row.
+pub fn review_cautions(ui: &mut egui::Ui, pick: StoryPick, seed: u64) {
+    cautions(ui, pick.resolve(seed));
 }
 
 /// The District tool's City story row: the city's story, to change.
@@ -145,7 +181,7 @@ pub fn city_row(ui: &mut egui::Ui, sim: &mut crate::sim::Sim) {
                 ui.selectable_value(&mut want, Some(s), s.label()).on_hover_text(hover(s));
             }
         });
-        if ui.small_button("Random").on_hover_text("Pick a story at random").clicked() {
+        if ui.small_button("Random").on_hover_text("Pick one of the stories that suit a whole city at random").clicked() {
             let seed = nd_sim::hash::mix(sim.world.config.seed, sim.world.clock.tick);
             want = Some(nd_sim::World::random_story(seed));
         }
@@ -155,6 +191,9 @@ pub fn city_row(ui: &mut egui::Ui, sim: &mut crate::sim::Sim) {
     })
     .response
     .on_hover_text("The story of the whole city outside the districts you paint. A change reaches what is built from now on and what is rebuilt; standing buildings keep their look.");
+    if let Some(s) = cur {
+        cautions(ui, s);
+    }
     if let Some(c) = sim.world.districts.city.as_ref() {
         hint(ui, &format!("{}; {}", c.height_limit.map_or("no height limit".to_string(), |m| format!("{m:.0} m height limit city-wide")), c.policies.summary()));
         let b = &c.books;
@@ -168,7 +207,9 @@ pub fn city_row(ui: &mut egui::Ui, sim: &mut crate::sim::Sim) {
 /// reaches new building and rebuilds) or keep the plain city.
 pub fn offer_window(ctx: &egui::Context, p: &mut UiCtx, content: egui::Rect) {
     let w = &p.sim.world;
-    if w.districts.city_story_asked || w.districts.city.is_some() || p.saves.title || w.buildings.is_empty() {
+    // Not over the title or the New Game screen: it is about the city
+    // loaded, once the player is in it.
+    if w.districts.city_story_asked || w.districts.city.is_some() || p.saves.title || w.buildings.is_empty() || super::newgame::is_open(ctx) {
         return;
     }
     let id = egui::Id::new("city_story_offer_pick");
@@ -189,6 +230,7 @@ pub fn offer_window(ctx: &egui::Context, p: &mut UiCtx, content: egui::Rect) {
             });
             if let Some(s) = pick {
                 hint(ui, s.backstory());
+                cautions(ui, s);
             }
             ui.horizontal(|ui| {
                 if ui.button(egui::RichText::new("Use this story").strong()).clicked() {
