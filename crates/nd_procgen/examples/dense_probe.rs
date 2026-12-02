@@ -54,6 +54,26 @@ fn line(w: &World) -> String {
     )
 }
 
+/// [r25-dense fix pass] Homes, free homes and mean rent by tier, and the
+/// rent market's mean markup by tier.
+fn tiers(w: &World) -> String {
+    let mut t = [(0u32, 0u32, 0.0f64, 0u32); 3];
+    for b in w.buildings.values() {
+        if b.land_use != LandUse::Residential || !b.operating() || b.construction.is_some() {
+            continue;
+        }
+        let x = &mut t[b.tier.index()];
+        x.0 += b.homes as u32;
+        x.1 += b.free_homes() as u32;
+        let n = b.households.len().min(b.homes as usize);
+        x.2 += b.rent as f64 * n as f64;
+        x.3 += n as u32;
+    }
+    let names = ["Low", "Mid", "High"];
+    let parts: Vec<String> = (0..3).map(|i| format!("{} {} homes {} free rent {:.1} adj {:+.2}", names[i], t[i].0, t[i].1, t[i].2 / t[i].3.max(1) as f64, w.liveability.rent_adj_mean[i])).collect();
+    parts.join(" | ")
+}
+
 fn towers(w: &World) -> Vec<(BuildingId, glam::Vec2, String, f32)> {
     w.buildings.iter().filter_map(|(id, b)| b.plot.tower.as_ref().and_then(|t| w.lots.get(b.lot).map(|l| (id, l.center, b.name.clone(), t.height)))).collect()
 }
@@ -107,6 +127,26 @@ fn end_report(w: &World, tower: &str) {
         list.push(format!("    '{}' {:?} {} fl by '{tname}' ({th:.0} m), boxes {}", b.name, style, b.floors, w.containers.homes.contains_key(&id)));
     }
     println!("bottom-tier looks within 60 m of a league tower (not Walled Quarter / Shantytown): {near:?}; in those two districts: {exempt}");
+    // [r25-dense fix pass] ... and on high-value land anywhere (flag 10).
+    let (mut dear, mut dear_q, mut dear_boxes) = (BTreeMap::<String, u32>::new(), 0u32, 0u32);
+    for (id, b) in w.buildings.iter() {
+        if b.land_use != LandUse::Residential || b.plot.tower.is_some() || b.is_tenant() || w.lot_value(b.lot) < Tier::HIGH_FROM {
+            continue;
+        }
+        let Some(style) = building_style(w, id, &rules, None) else { continue };
+        if !matches!(style, Style::Stacks | Style::Shacks | Style::Huts | Style::TrailerPark) {
+            continue;
+        }
+        let story = w.district_of_lot(b.lot).and_then(|d| d.story);
+        let quarter = matches!(story, Some(nd_sim::stories::Story::WalledQuarter | nd_sim::stories::Story::Shantytown)) || matches!(b.look, Some(nd_sim::districts::Look::Kowloon | nd_sim::districts::Look::Patchwork));
+        if quarter {
+            dear_q += 1;
+            continue;
+        }
+        dear_boxes += w.containers.homes.contains_key(&id) as u32;
+        *dear.entry(format!("{style:?}")).or_default() += 1;
+    }
+    println!("bottom-tier looks on high-value land (not Walled Quarter / Shantytown): {dear:?} (of them built of boxes {dear_boxes}); in those two: {dear_q}");
     for l in list.iter().take(20) {
         println!("{l}");
     }
@@ -119,6 +159,8 @@ fn main() {
     let mut w = World::from_save_bytes(&std::fs::read(&args[1]).unwrap()).expect("load");
     let mut m = RuleBasedMind::default();
     println!("load {}", line(&w));
+    println!("load tiers {}", tiers(&w));
+    println!("load stats {:?}", w.estate.stats);
     end_report(&w, &tower);
     let towers0: BTreeSet<BuildingId> = towers(&w).into_iter().map(|t| t.0).collect();
     let hq0 = headquarters(&w);
@@ -152,6 +194,9 @@ fn main() {
         if w.clock.day() != day {
             day = w.clock.day();
             println!("{}", line(&w));
+            if day % 5 == 0 {
+                println!("  tiers {}", tiers(&w));
+            }
             let h = w.homeless_people();
             homeless_sum += h;
             homeless_max = homeless_max.max(h);
@@ -177,5 +222,7 @@ fn main() {
     println!("after {days} days: {ms:.2} ms a tick (worst {worst:.0}); towers started {}, headquarters started {}", new_towers.len(), new_hq.len());
     println!("demolitions started (each building once): {started:?}; homeless mean {:.1} max {homeless_max} last {}", homeless_sum as f64 / days_n.max(1) as f64, w.homeless_people());
     println!("end {}", line(&w));
+    println!("end tiers {}", tiers(&w));
+    println!("end stats {:?}", w.estate.stats);
     end_report(&w, &tower);
 }

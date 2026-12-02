@@ -108,8 +108,11 @@ impl World {
     /// the Shantytown, is no longer drawn in a bottom-tier style: its
     /// landlord refaces it (the Stacks beside Kalexa Tower were there
     /// before the tower; under the land market they would stand for
-    /// years). A home built of real boxes stays the Stacks until it is
-    /// sold. Returns how many were refaced.
+    /// years). A home built of real boxes is reclad: its boxes go back to
+    /// the yards (`salvage_home`) and it stands on as a walk-up with the
+    /// same homes and tenants (the fix pass: Marrow Block, three floors of
+    /// boxes beside Kalexa Tower, stood for 30 days). Returns how many
+    /// were refaced.
     pub(in crate::world) fn reface_by_towers(&mut self) -> usize {
         let towers = self.tower_spots();
         if towers.is_empty() {
@@ -117,7 +120,8 @@ impl World {
         }
         let mut ids: Vec<BuildingId> = Vec::new();
         for (id, b) in self.buildings.iter() {
-            if b.prime_site || b.land_use != LandUse::Residential || b.tier != Tier::Low || b.plot.tower.is_some() || b.is_tenant() || self.containers.homes.contains_key(&id) || self.estate.holdouts.contains_key(&id) {
+            let boxes = self.containers.homes.get(&id).map(|h| h.done);
+            if (b.prime_site && boxes.is_none()) || boxes == Some(false) || b.land_use != LandUse::Residential || b.tier != Tier::Low || b.plot.tower.is_some() || b.is_tenant() || self.estate.holdouts.contains_key(&id) {
                 continue;
             }
             let Some(l) = self.lots.get(b.lot) else { continue };
@@ -127,6 +131,10 @@ impl World {
             ids.push(id);
         }
         for id in &ids {
+            if self.containers.homes.contains_key(id) {
+                self.salvage_home(*id);
+                self.estate.stats.box_homes_reclad_total += 1;
+            }
             self.buildings[*id].prime_site = true;
             self.events.push(SimEvent::BuildingChanged(*id));
         }
@@ -169,9 +177,12 @@ impl World {
     /// [r25-dense] (Harvey's answer 5) May a building going up on `lot`
     /// (with the district look `look`) be drawn in a bottom-tier style
     /// (the Stacks, shacks, trailers, huts, the slum family)? Only on a
-    /// low-density block and not within `TOWER_SHADOW_M` of a tower, or
-    /// anywhere in the Walled Quarter and the Shantytown. Before the first
-    /// midnight count, by land value as r25-tall did.
+    /// low-density block, on land under `SLUM_MAX_LAND_VALUE` (Harvey's
+    /// flag 10: never on high-value land; the fix pass: an empty or new
+    /// block downtown counts as low density, and got the Stacks again),
+    /// and not within `TOWER_SHADOW_M` of a tower; or anywhere in the
+    /// Walled Quarter and the Shantytown. Before the first midnight count,
+    /// by land value alone, as r25-tall did.
     pub fn slum_look_allowed(&self, lot: LotId, look: Option<crate::districts::Look>, value: f32) -> bool {
         if self.stacks_quarter(lot, look) {
             return true;
@@ -180,22 +191,23 @@ impl World {
         if self.tower_spots().iter().any(|(_, p)| p.distance(l.center) <= super::TOWER_SHADOW_M) {
             return false;
         }
-        match self.lot_block(lot) {
-            Some(d) => d.low_density(),
-            None => value < crate::buildings::SLUM_MAX_LAND_VALUE,
-        }
+        value < crate::buildings::SLUM_MAX_LAND_VALUE && self.lot_block(lot).is_none_or(|d| d.low_density())
     }
 
     /// [r25-dense] The tier a district look builds at on `lot`: as
     /// `Look::tier`, but the Walled Quarter's and the Shantytown's looks
-    /// (Kowloon, Patchwork) keep the Low tier on dear land once the block
-    /// has been counted (they built Mid there: even the Walled Quarter
-    /// could not keep cheap homes on dear land). Their cheap blocks grow
-    /// denser instead (`daily_split`), never torn down for a dearer tier
-    /// (Harvey's answer 5). Before the first count, as before.
+    /// (Kowloon, Patchwork) keep the Low tier on dear land where the block
+    /// is dense, cheap and full (they built Mid there: even the Walled
+    /// Quarter could not keep cheap homes on dear land). Their cheap
+    /// blocks grow denser instead (`daily_split`), never torn down for a
+    /// dearer tier (Harvey's answer 5). [r25-dense fix pass] Only there, as
+    /// the brief asked: on any counted block (an empty one too) the two
+    /// quarters built every new block of homes cheap, three flats a floor
+    /// where main built two, and the island's cheap homes stood a fifth
+    /// empty (its rents fell 10% under main's).
     pub fn look_tier_at(&self, look: crate::districts::Look, tier: Tier, lot: LotId) -> Tier {
         use crate::districts::Look;
-        if matches!(look, Look::Kowloon | Look::Patchwork) && self.lot_block(lot).is_some() {
+        if matches!(look, Look::Kowloon | Look::Patchwork) && self.lot_block(lot).is_some_and(|d| d.dense_poor_full()) {
             return Tier::Low;
         }
         look.tier(tier)
@@ -218,22 +230,52 @@ impl World {
 
     /// [r25-dense] (Harvey's answer 3) The tier a block of homes is rebuilt
     /// at: `tier`, or lower, so that the new building holds at least as
-    /// many homes as the old (no net loss): every home on a dense block,
-    /// the lived-in ones elsewhere (a half-empty row of shacks on dear
-    /// land may still become fewer, dearer flats: the review's "dear land,
-    /// low density: strong pressure"). On a dense, full, cheap block the
-    /// Low tier. `None`: no tier keeps the homes at `floors` (the rebuild
-    /// waits).
+    /// many homes as the old (no net loss): every home it has, taken or
+    /// free, on any block (the review's fix pass: counting only the
+    /// lived-in ones let a half-empty cheap block become fewer, dearer
+    /// flats). On a dense, full, cheap block the Low tier. `None`: no tier
+    /// keeps the homes at `floors` (the rebuild waits).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn rebuild_tier_keeping_homes(&self, bid: BuildingId, tier: Tier, floors: u8) -> Option<Tier> {
         let b = self.buildings.get(bid)?;
         if b.land_use != LandUse::Residential {
             return Some(tier);
         }
         let mut t = if self.keeps_cheap(b.lot) && b.tier == Tier::Low { Tier::Low } else { tier };
-        let old = if self.lot_block(b.lot).is_some_and(|d| d.dense()) { b.homes } else { (b.households.len() as u16).min(b.homes) };
+        let old = b.homes;
         loop {
             if self.homes_if_rebuilt(bid, t, floors) >= old {
                 return Some(t);
+            }
+            if t == Tier::Low {
+                return None;
+            }
+            t = t.down();
+        }
+    }
+
+    /// [r25-dense fix pass] As [`World::rebuild_tier_keeping_homes`], but
+    /// a developer may build higher, up to `cap` floors, to keep the homes
+    /// at the dearer tier (a one-storey row of six cheap homes on dear land
+    /// becomes six floors of dear flats, not two). The tier and floors, or
+    /// `None` when no tier keeps the homes within `cap`.
+    pub fn rebuild_keeping_homes(&self, bid: BuildingId, tier: Tier, floors: u8, cap: u8) -> Option<(Tier, u8)> {
+        let b = self.buildings.get(bid)?;
+        if b.land_use != LandUse::Residential {
+            return Some((tier, floors));
+        }
+        let old = b.homes;
+        let mut t = if self.keeps_cheap(b.lot) && b.tier == Tier::Low { Tier::Low } else { tier };
+        loop {
+            let at = self.homes_if_rebuilt(bid, t, floors);
+            if at >= old {
+                return Some((t, floors));
+            }
+            // Homes grow with the floors: the floors that would hold them.
+            let per = (at as f32 / floors.max(1) as f32).max(0.5);
+            let need = (old as f32 / per).ceil().min(255.0) as u8;
+            if need > floors && need <= cap && self.homes_if_rebuilt(bid, t, need) >= old {
+                return Some((t, need));
             }
             if t == Tier::Low {
                 return None;

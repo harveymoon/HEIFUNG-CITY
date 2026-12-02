@@ -425,16 +425,40 @@ impl World {
                 continue;
             }
             let lot = self.buildings[hold].lot;
-            let price = self.sale_price(hold) * crate::towers::HOLDOUT_PREMIUM;
+            // The asking price is paid as in every sale (`settle_sale_to`,
+            // inside `take_plots_for`); the premium over it comes out of
+            // the tower developer's own money, to the holdout's owner.
+            let asking = self.sale_price(hold);
+            let premium = asking * (crate::towers::HOLDOUT_PREMIUM - 1.0);
+            let seller = self.buildings[hold].plot.owner;
             let (tname, name) = (self.buildings[h.tower].name.clone(), self.buildings[hold].name.clone());
             let memory = format!("We held out against {tname} for {} days. In the end they paid twice the asking.", today - h.day);
             self.take_plots_for(h.tower, &[lot], &memory, crate::buildings::DemolitionReason::Landmark);
-            if let Some(o) = self.buildings[h.tower].plot.owner {
-                self.give_to(h.tower, o, price);
+            if let Some(o) = seller.filter(|o| Some(*o) != self.buildings[h.tower].plot.owner) {
+                let from = self.tower_account(h.tower);
+                let to = self.owner_account(o);
+                let paid = self.transfer64(from, to, premium, Kind::PropertySale);
+                if let Some(x) = self.estate.owners.get_mut(o) {
+                    x.earned += paid;
+                }
+                if let Some(t) = self.buildings[h.tower].plot.owner.and_then(|t| self.estate.owners.get_mut(t)) {
+                    t.spent += paid;
+                }
+                self.estate.stats.holdout_premiums_paid += paid;
             }
             self.estate.stats.holdouts_sold_total += 1;
             let (tick, pos) = (self.clock.tick, self.lots.get(lot).map(|l| l.center).unwrap_or_default());
             self.skyline.push_news(tick, format!("{name} sells to {tname} after {} days, for twice the asking: the money won", today - h.day), pos, Some(h.tower));
+        }
+    }
+
+    /// [r25-dense] The account a tower's developer pays from (its firm's
+    /// `Account::Tower`), out of town when no developer owns it.
+    pub(in crate::world) fn tower_account(&self, tower: BuildingId) -> Account {
+        let owner = self.buildings.get(tower).and_then(|b| b.plot.owner);
+        match owner.and_then(|o| self.skyline.developers.iter().position(|d| d.owner == Some(o))) {
+            Some(dev) => Account::Tower(dev as u16),
+            None => Account::Outside,
         }
     }
 
@@ -616,7 +640,10 @@ impl World {
                 continue;
             }
             let record_bid = record_bid && height > record;
-            let air_price = self.plots_price(&air) * crate::towers::AIR_RIGHTS_SHARE;
+            // Each neighbour's owner is paid its share (`AIR_RIGHTS_SHARE` of
+            // what its building sells for).
+            let air_shares: Vec<(Option<OwnerId>, f64)> = air.iter().filter_map(|l| self.lots.get(*l).and_then(|x| x.building)).map(|b| (self.buildings.get(b).and_then(|x| x.plot.owner), self.sale_price(b) * crate::towers::AIR_RIGHTS_SHARE)).collect();
+            let air_price: f64 = air_shares.iter().map(|a| a.1).sum();
             let price: f64 = self.plots_price(&plots) + air_price;
             let cost = structure_cost(height) + price;
             if !order.force && cost > capital {
@@ -624,6 +651,16 @@ impl World {
                 continue;
             }
             let bid = self.break_ground(dev, &plots, height, order.design, record_bid && height > record, price);
+            let mut air_paid = 0.0;
+            for (o, share) in air_shares.iter().filter_map(|(o, p)| o.map(|o| (o, *p))) {
+                let to = self.owner_account(o);
+                let paid = self.transfer64(Account::Tower(dev as u16), to, share, Kind::PropertySale);
+                if let Some(x) = self.estate.owners.get_mut(o) {
+                    x.earned += paid;
+                }
+                air_paid += paid;
+            }
+            self.estate.stats.air_rights_paid += air_paid;
             if !air.is_empty() {
                 self.estate.stats.air_rights_plots_total += air.len() as u32;
                 let (tick, pos, name) = (self.clock.tick, self.lots[site.lot].center, self.buildings[bid].name.clone());
@@ -634,7 +671,8 @@ impl World {
             }
             // [ledger] The plots and the build, paid out of town (what a
             // forced order cannot afford, the bank covers).
-            let pay = cost.min(self.skyline.developers[dev].capital.max(0.0));
+            // (The air rights were paid to their owners above.)
+            let pay = (cost - air_paid).max(0.0).min(self.skyline.developers[dev].capital.max(0.0));
             self.transfer64(Account::Tower(dev as u16), Account::Outside, pay, Kind::Building);
             return Ok(bid);
         }

@@ -983,7 +983,6 @@ impl World {
     /// Tear a building down and put up its successor on the same lot: the
     /// tenants and staff leave now, the wrecking crew clears the old
     /// building, then the new one (at `tier`, `floors` high) is built.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn redevelop(&mut self, bid: BuildingId, tier: Tier, floors: u8, value: f32) {
         let Some(b) = self.buildings.get(bid) else { return };
         let memory = format!("{} was torn down and rebuilt for richer tenants. The rent went up with it.", b.name);

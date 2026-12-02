@@ -732,6 +732,20 @@ impl World {
                 let b = &mut self.buildings[bid];
                 b.high_land_days = if tier == Tier::Low && target == Tier::High { b.high_land_days.saturating_add(1) } else { 0 };
             }
+            // [r25-dense fix pass] ... a block of homes. A cheap shop,
+            // workshop or venue on high-tier land is still rebuilt at the
+            // land's tier on its third day there, as on main: nobody is put
+            // out of a home, and it is how a fast-growing town's jobs keep
+            // up with its people. Under the land market's slow rate the
+            // demo town's days 18-22 unemployment rose from 7.1% to 10.2%
+            // over 16 seeds; with this rule back it is 6.6% (bisected:
+            // `docs/density.md`).
+            if lu != LandUse::Park && lu != LandUse::Residential && !special && self.buildings[bid].high_land_days >= REDEVELOP_DAYS && self.buildings[bid].notice_until.is_none() && self.buildings[bid].redev_offer.is_none() {
+                let floors = self.pick_floors(lot, lu, target);
+                self.redevelop(bid, target, floors.max(1), value);
+                self.estate.stats.business_rebuilds_total += 1;
+                continue;
+            }
             if lu != LandUse::Park && !special {
                 // A one-step upgrade in place (refit, tenants stay). A cheap
                 // building on dear land two tiers up is not refitted: it

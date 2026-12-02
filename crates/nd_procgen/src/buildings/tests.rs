@@ -1631,3 +1631,30 @@ fn no_bottom_tier_style_on_dear_land() {
     let s = choose_style(lot, LandUse::Residential, 3, Tier::Low, 7, &rules, &Extras { boxes_of: Some((&c, home, 0)), ..prime });
     assert!(!choose::bottom_tier(s), "{s:?}");
 }
+
+/// [r25-dense fix pass] Split flats (cages, washing, air conditioners) and
+/// rooftop storeys are drawn on every residential style, not only the
+/// walk-up tenement (none of the split blocks in Harvey's cities were
+/// tenements, so they looked as before).
+#[test]
+fn split_and_rooftop_blocks_are_drawn_on_every_style() {
+    let rules = BuildingRules::default();
+    let pal = Palette::default();
+    let zone = vec![Vec2::new(-100.0, -20.0), Vec2::new(100.0, -20.0), Vec2::new(100.0, 120.0), Vec2::new(-100.0, 120.0)];
+    let lots = lots(zone, LandUse::Residential);
+    let lot = lots.iter().max_by(|a, b| a.area().total_cmp(&b.area())).unwrap();
+    let draw = |style: Style, split: u8, rooftop: u8, floors: u8| generate_styled_extras(lot, LandUse::Residential, floors, Tier::Mid, 0.8, 7, style, &rules, &pal, &Extras { split, rooftop, ..Extras::default() });
+    let top = |g: &Geometry| g.iter().flat_map(|(_, m)| m.positions.iter().map(|p| p[1])).fold(0.0f32, f32::max);
+    for style in [Style::Brutalist, Style::BalconySlab, Style::Courtyard] {
+        let plain = draw(style, 0, 0, 6);
+        let split = draw(style, 2, 0, 6);
+        check_mesh(&split, "split");
+        assert!(split.triangle_count() > plain.triangle_count(), "{style:?}: cages and air conditioners");
+        assert!(split.washing.len() > plain.washing.len(), "{style:?}: washing poles");
+        let roof = draw(style, 0, 1, 6);
+        check_mesh(&roof, "rooftop");
+        assert!(roof.triangle_count() > draw(style, 0, 0, 5).triangle_count(), "{style:?}: rooms on the roof");
+        // (Roof gear on some styles stands as high as the rooms.)
+        assert!(top(&roof) >= top(&draw(style, 0, 0, 5)), "{style:?}: the rooms stand on the roof, not under it");
+    }
+}

@@ -76,7 +76,9 @@ impl World {
                 continue;
             }
             let b = &self.buildings[bid];
-            if !self.split_candidate(b) {
+            // (A home built of real boxes holds what its boxes make: its
+            // landlord neither splits nor adds to it.)
+            if !self.split_candidate(b) || self.containers.homes.contains_key(&bid) {
                 continue;
             }
             let Some(block) = self.lot_block(b.lot) else { continue };

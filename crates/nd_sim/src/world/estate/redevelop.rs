@@ -179,6 +179,13 @@ impl World {
         if !(tier > b.tier || first_in_line || tower_shadow || non_conforming) {
             return None;
         }
+        // [r25-dense fix pass] A shop, workshop or venue the land has
+        // outgrown is rebuilt by its third day on high-tier land, as on
+        // main (`daily_update`); the market presses on businesses only in
+        // a tower's shadow and on ground zoned for another use.
+        if b.land_use != LandUse::Residential && !tower_shadow && !non_conforming {
+            return None;
+        }
         let tier = tier.max(b.tier);
         // As a buy-out builds: towards what the land density allows, up to
         // three times as tall and two floors.
@@ -188,7 +195,7 @@ impl World {
         let floors = self.pressure_floors(b.lot).min(cap).min(step).max(old.saturating_add(1)).min(cap.max(old.saturating_add(1)));
         // [r25-dense] A block of homes rebuilt dearer only without a net
         // loss of homes (else no case).
-        let tier = self.rebuild_tier_keeping_homes(bid, tier, floors)?;
+        let (tier, floors) = self.rebuild_keeping_homes(bid, tier, floors, cap.max(old.saturating_add(1)))?;
         let gain = (self.value_of_new(bid, tier, floors) / self.sale_price(bid).max(1.0)) as f32;
         if gain < if non_conforming { REDEV_MIN_GAIN_REZONED } else { REDEV_MIN_GAIN } {
             return None;

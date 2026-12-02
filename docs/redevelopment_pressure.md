@@ -162,6 +162,20 @@ The review of this lane asked for these, done on the density lane built on top (
 - What a sale rebuilds now also reads the block: a dense, full block of cheap homes is rebuilt cheap,
   and no rebuild loses homes (see `docs/density.md`).
 
+- [r25-dense fix pass] **Businesses are rebuilt on their third day again, as on main.** A cheap shop,
+  workshop or venue on high-tier land is rebuilt at the land's tier on its third day there
+  (`daily_update`, `EstateStats::business_rebuilds_total`); the land market presses on a business only in
+  a tower's shadow or on ground zoned for another use. The calibrated rate above is for blocks of
+  homes. Why: the demo town's days 18-22 unemployment had risen from 7.1% (main) to 10.2% over 16 seeds
+  with the land market; bisected with switches (each off in turn: the density rules, split flats, the
+  style rule, densifying on occupied blocks; main's three-day rule back for everything, and for
+  businesses only), only the business rule brought it back (6.6%, 16 seeds; the lane after the fix
+  7.1%). In a fast-growing town shops that the land has outgrown are where new jobs come from; at a few
+  a year (and none under 12 game days old) the jobs fell behind the people.
+- [r25-dense fix pass] A rebuild may rise higher than its step (up to the plot's and the street's cap)
+  to keep the homes at the dearer tier (`World::rebuild_keeping_homes`); every home counts, taken or
+  free (Harvey's answer 3, binding).
+
 ## Measured (Harvey's two cities, headless, `examples/r25_tall_probe.rs`)
 
 Copies of his island city (blas62, loaded on day 64) and the big city (big82, day 81), run with main

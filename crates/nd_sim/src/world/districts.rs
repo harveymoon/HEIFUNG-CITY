@@ -127,8 +127,6 @@ impl World {
         self.districts.remove(id)
     }
 
-    /// Change a district's name or policies. The standing buildings follow
-    /// over the next days (`daily_districts`).
     /// [r25-dense] (Harvey's answer 7) Air rights in district `id`: a
     /// supertall there buys its neighbours' air rights before it rises.
     pub fn set_district_air_rights(&mut self, id: u16, on: bool) -> Result<(), String> {
@@ -142,6 +140,8 @@ impl World {
         self.district_of_lot(lot).is_some_and(|d| d.policies.air_rights)
     }
 
+    /// Change a district's name or policies. The standing buildings follow
+    /// over the next days (`daily_districts`).
     pub fn set_district_policy(&mut self, id: u16, change: PolicyChange) -> Result<(), String> {
         let d = self.districts.get_mut(id).ok_or_else(|| format!("no district {id}"))?;
         if let Some(s) = change.story {

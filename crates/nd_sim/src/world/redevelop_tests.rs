@@ -51,6 +51,26 @@ fn old_street(lu: LandUse, both: bool) -> (World, Vec<BuildingId>) {
     (w, all)
 }
 
+/// [r25-dense fix pass] `old_street` on both sides, the far side twelve
+/// floors of dear flats: room for a rebuild at the land's tier to keep the
+/// near side's cheap houses' homes (Harvey's answer 3: no net loss, every
+/// home counted). The near side is returned.
+fn old_street_by_flats() -> (World, Vec<BuildingId>) {
+    let (mut w, all) = old_street(LandUse::Residential, true);
+    let mut near = Vec::new();
+    for b in all {
+        if w.lots[w.buildings[b].lot].center.y < 0.0 {
+            let x = &mut w.buildings[b];
+            x.floors = 12;
+            x.tier = Tier::High;
+            x.recompute_capacity();
+        } else {
+            near.push(b);
+        }
+    }
+    (w, near)
+}
+
 fn coming_down(w: &World, b: BuildingId) -> bool {
     w.buildings.get(b).is_none_or(|x| x.demolition.is_some())
 }
@@ -59,7 +79,7 @@ fn coming_down(w: &World, b: BuildingId) -> bool {
 
 #[test]
 fn a_cheap_building_on_dear_land_is_under_pressure_and_first_in_line() {
-    let (mut w, homes) = old_street(LandUse::Residential, false);
+    let (mut w, homes) = old_street_by_flats();
     assert!(homes.len() >= 10, "a street: {}", homes.len());
     // Cheap land: what stands is what the land supports.
     land(&mut w, 0.3);
@@ -88,7 +108,7 @@ fn a_cheap_building_on_dear_land_is_under_pressure_and_first_in_line() {
 
 #[test]
 fn new_buildings_towers_parks_and_the_citys_own_are_never_under_pressure() {
-    let (mut w, homes) = old_street(LandUse::Residential, false);
+    let (mut w, homes) = old_street_by_flats();
     land(&mut w, 0.9);
     // Built this year: nobody pulls down a new building.
     let tick = w.clock.tick;
@@ -251,10 +271,11 @@ fn a_cheap_business_is_bought_out_at_its_price_and_a_thriving_one_is_too_dear() 
     let (cheap, thriving) = (with[0], with[1]);
     w.buildings[cheap].business.as_mut().unwrap().books = vec![DayBook { revenue: 100.0, spend: 100.0, ..Default::default() }; 4];
     w.buildings[thriving].business.as_mut().unwrap().books = vec![DayBook { revenue: 9000.0, spend: 1000.0, ..Default::default() }; 4];
-    let case = w.redev_case(cheap).expect("a shop making nothing on dear land");
-    assert!(case.gain >= REDEV_MIN_GAIN);
-    assert!(w.redev_case(thriving).is_none(), "its goodwill is in the price: {:.0} against {:.0}", w.sale_price(thriving), w.sale_price(cheap));
-    assert!(w.sale_price(thriving) > w.sale_price(cheap) * 3.0);
+    // [r25-dense fix pass] A cheap business on dear land is rebuilt on its
+    // third day there (`daily_update`, as main), not by the land market.
+    assert!(w.redev_case(cheap).is_none() && w.redev_case(thriving).is_none(), "a business on dear land is not the market's");
+    // Its goodwill is in the price.
+    assert!(w.sale_price(thriving) > w.sale_price(cheap) * 3.0, "{:.0} against {:.0}", w.sale_price(thriving), w.sale_price(cheap));
     // The cheap one is bought at its price by a builder, who pays for it.
     let price = w.sale_price(cheap);
     let buyouts = w.estate.stats.buyouts_total;
@@ -566,7 +587,7 @@ fn a_save_from_before_the_rule_has_its_old_notices_withdrawn_not_carried_out() {
 
 #[test]
 fn a_pressure_sale_rebuilds_at_the_lands_tier_even_while_cheap_homes_are_short() {
-    let (mut w, homes) = old_street(LandUse::Residential, false);
+    let (mut w, homes) = old_street_by_flats();
     land(&mut w, 0.9);
     let bid = homes[3];
     let case = w.redev_case(bid).expect("a cheap house on dear land");
@@ -721,4 +742,26 @@ fn a_tower_site_near_other_towers_scores_higher() {
     w.buildings[far].floors = 40;
     let after = w.tower_sites(true).into_iter().find(|s| s.lot == a.lot).expect("the same site").score;
     assert!(after > before * 1.2, "near a tower: {before:.1} -> {after:.1}");
+}
+
+/// [r25-dense fix pass] (the demo town's unemployment, bisected) A cheap
+/// shop on high-tier land is rebuilt at the land's tier on its third day
+/// there, as on main; a block of homes waits for the land market.
+#[test]
+fn a_cheap_business_on_dear_land_is_rebuilt_on_its_third_day_as_on_main() {
+    let (mut w, shops) = old_street(LandUse::Commercial, false);
+    let (mut h, homes) = old_street(LandUse::Residential, false);
+    land(&mut w, 0.9);
+    land(&mut h, 0.9);
+    for _ in 0..REDEVELOP_DAYS {
+        land(&mut w, 0.9);
+        w.daily_update();
+        land(&mut h, 0.9);
+        h.daily_update();
+    }
+    let rebuilt = shops.iter().filter(|b| w.buildings.get(**b).is_none_or(|x| x.demolition.is_some() || x.construction.is_some())).count();
+    assert!(rebuilt * 2 > shops.len(), "the cheap shops on dear land are rebuilt: {rebuilt} of {}", shops.len());
+    assert_eq!(w.estate.stats.business_rebuilds_total as usize, rebuilt);
+    assert!(homes.iter().all(|b| !coming_down(&h, *b)), "homes are the land market's, a few a year");
+    assert_eq!(h.estate.stats.business_rebuilds_total, 0);
 }

@@ -170,6 +170,19 @@ fn a_rebuild_at_a_higher_tier_keeps_at_least_as_many_homes() {
     // On a dense, full, cheap block: Low whatever is asked.
     let (w2, homes2) = dense_poor_street();
     assert_eq!(w2.rebuild_tier_keeping_homes(homes2[3], Tier::High, 20), Some(Tier::Low));
+    // [r25-dense fix pass] Off dense blocks too every home counts, taken or
+    // free (answer 3): a block a third full is not rebuilt into fewer,
+    // dearer flats (it was: only the lived-in homes counted).
+    let (mut w3, homes3) = street(6);
+    land(&mut w3, 0.9);
+    fill(&mut w3, homes3[0], 0.3, 3);
+    w3.daily_density();
+    assert!(!w3.lot_block(w3.buildings[homes3[0]].lot).unwrap().dense());
+    assert_eq!(w3.rebuild_tier_keeping_homes(homes3[0], Tier::High, 9), Some(Tier::Mid), "18 homes stood: nine High flats are too few");
+    // A developer may build higher to keep them at the dearer tier, up to
+    // the cap; past it, a tier lower.
+    assert_eq!(w3.rebuild_keeping_homes(homes3[0], Tier::High, 9, 30), Some((Tier::High, 18)));
+    assert_eq!(w3.rebuild_keeping_homes(homes3[0], Tier::High, 9, 12), Some((Tier::Mid, 9)));
 }
 
 #[test]
@@ -183,9 +196,11 @@ fn the_walled_quarter_keeps_cheap_homes_on_dense_dear_land() {
     let (mut w3, homes3) = street(2);
     let lot3 = w3.buildings[homes3[2]].lot;
     assert_eq!(w3.look_tier_at(Look::Kowloon, Tier::High, lot3), Tier::Mid, "not counted yet: as before");
-    // Counted, even an empty block: the quarters keep their cheap homes.
+    // [r25-dense fix pass] Counted but empty: as the look builds (the
+    // quarters built every new block cheap on any counted block, and the
+    // cheap homes stood empty).
     w3.daily_density();
-    assert_eq!(w3.look_tier_at(Look::Kowloon, Tier::High, lot3), Tier::Low);
+    assert_eq!(w3.look_tier_at(Look::Kowloon, Tier::High, lot3), Tier::Mid);
     w3.buildings[homes3[2]].look = Some(Look::Kowloon);
     land(&mut w3, 0.9);
     assert!(w3.redev_case(homes3[2]).is_none_or(|c| c.tier == Tier::Low && !c.first_in_line), "never sold for a dearer tier");
@@ -198,10 +213,12 @@ fn the_stacks_only_on_low_density_blocks_or_in_their_quarters() {
     let lot = w.buildings[homes[2]].lot;
     // Not counted yet: by land value, as r25-tall did.
     assert!(w.slum_look_allowed(lot, None, 0.2) && !w.slum_look_allowed(lot, None, 0.8));
-    // Low density (empty homes): allowed, however dear the land.
+    // Low density (empty homes): allowed on cheap land, never on dear
+    // land (flag 10; the fix pass: an empty block downtown is low density).
     w.daily_density();
     assert!(w.lot_block(lot).unwrap().low_density());
-    assert!(w.slum_look_allowed(lot, None, 0.9));
+    assert!(w.slum_look_allowed(lot, None, 0.2));
+    assert!(!w.slum_look_allowed(lot, None, 0.9), "low density, dear land: no Stacks");
     // Dense: not, but in the Walled Quarter and the Shantytown always.
     let (w2, homes2) = dense_poor_street();
     let lot2 = w2.buildings[homes2[2]].lot;
@@ -416,4 +433,128 @@ fn a_refit_up_keeps_the_homes() {
     assert_eq!(refit_split(Tier::Low, 2, Tier::Mid), None, "six a floor: no Mid split holds them");
     assert_eq!(refit_split(Tier::Mid, 0, Tier::High), None);
     assert_eq!(refit_split(Tier::Mid, 0, Tier::Mid), Some(0));
+}
+
+/// [r25-dense fix pass] A quarter of dear residential blocks either side
+/// of an avenue, `floors` high, `share` of their homes taken (stand-in
+/// households of three), all owned by one landlord; a tower developer
+/// with money. For driving `start_tower` itself.
+fn dear_quarter(floors: u8, share: f32) -> (World, Vec<BuildingId>, OwnerId) {
+    let mut w = town();
+    w.add_road(&[Vec2::new(-760.0, 0.0), Vec2::new(760.0, 0.0)], 2, 2);
+    w.add_zone(rect(-700.0, 10.0, 1400.0, 90.0), LandUse::Residential);
+    w.add_zone(rect(-700.0, -100.0, 1400.0, 90.0), LandUse::Residential);
+    let lots: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.usable() && l.land_use == LandUse::Residential && l.car_access()).map(|(id, _)| id).collect();
+    let mut all = Vec::new();
+    for l in lots {
+        all.extend(built(&mut w, l));
+    }
+    let o = w.new_owner("Harbour Lettings".into(), OwnerKind::Developer);
+    for &b in &all {
+        let x = &mut w.buildings[b];
+        x.floors = floors;
+        x.tier = Tier::Mid;
+        x.built_tick = 0;
+        x.recompute_capacity();
+        w.give_to(b, o, 0.0);
+        fill(&mut w, b, share, 3);
+    }
+    land(&mut w, 0.9);
+    w.clock = crate::clock::SimClock::starting_at(30, 1, 0);
+    w.skyline.always = true;
+    w.skyline.last_start_day = Some(30);
+    w.daily_towers();
+    for d in &mut w.skyline.developers {
+        d.capital = 5e9;
+    }
+    (w, all, o)
+}
+
+/// [r25-dense fix pass] The whole path (answer 6): `start_tower` meets a
+/// block that will not sell, rises round it, and the holdout sells to it
+/// days later at twice the asking price, paid through the ledger (the
+/// asking from the sale, the premium from the tower's developer).
+#[test]
+fn a_tower_rises_round_a_holdout_which_sells_in_the_end_at_twice_its_price() {
+    let (base, _, o) = dear_quarter(10, 0.35);
+    let mut found = None;
+    for k in 0..300u64 {
+        let mut w = base.clone();
+        w.clock = crate::clock::SimClock::starting_at(30 + k, 1, 0);
+        if let Ok(bid) = w.start_tower(TowerOrder { height: Some(200.0), near: None, force: false, design: None }) {
+            if let Some((h, x)) = w.estate.holdouts.iter().map(|(h, x)| (*h, *x)).next() {
+                assert_eq!(x.tower, bid);
+                found = Some((w, bid, h, x));
+                break;
+            }
+        }
+    }
+    let (mut w, tower, hold, x) = found.expect("some day a block refuses and the tower rises round it");
+    let lot = w.buildings[hold].lot;
+    let site: Vec<LotId> = std::iter::once(w.buildings[tower].lot).chain(w.buildings[tower].plot.extra_lots.iter().copied()).chain(w.buildings[tower].plot.pending_lots.iter().copied()).collect();
+    assert!(!site.contains(&lot) && !w.estate.reserved.contains_key(&lot), "the holdout is not part of the site");
+    assert!(w.buildings[hold].operating() && w.buildings[hold].demolition.is_none());
+    assert!(w.skyline.news.iter().any(|n| n.headline.starts_with("Holdout")), "a news item");
+    assert!(x.sell_day >= x.day + crate::towers::HOLDOUT_MIN_DAYS);
+    // Its day comes: it sells at twice the asking price.
+    w.clock = crate::clock::SimClock::starting_at(x.sell_day, 1, 0);
+    let asking = w.sale_price(hold);
+    let (earned0, bal0) = (w.estate.owners[o].earned, w.economy.bank.balance(w.owner_account(o)));
+    let dev0 = w.economy.bank.balance(w.tower_account(tower));
+    w.settle_holdouts();
+    assert_eq!(w.estate.stats.holdouts_sold_total, 1);
+    let earned = w.estate.owners[o].earned - earned0;
+    let paid = w.economy.bank.balance(w.owner_account(o)) - bal0;
+    assert!((earned - 2.0 * asking).abs() < asking * 0.01 + 1.0, "earned {earned:.0} for an asking price of {asking:.0}");
+    assert!((paid - 2.0 * asking).abs() < asking * 0.01 + 1.0, "paid {paid:.0} for an asking price of {asking:.0}");
+    assert!((w.estate.stats.holdout_premiums_paid - asking).abs() < asking * 0.01 + 1.0);
+    let dev = dev0 - w.economy.bank.balance(w.tower_account(tower));
+    assert!((dev - asking).abs() < asking * 0.01 + 1.0, "the premium came from the tower's developer: {dev:.0}");
+    assert_eq!(w.estate.reserved.get(&lot), Some(&tower), "its plot goes to the tower");
+    assert!(w.buildings[tower].plot.pending_lots.contains(&lot));
+    assert!(w.skyline.news.iter().any(|n| n.headline.contains("the money won")));
+    // Its households' notice runs; then it comes down and its plot joins
+    // the tower's.
+    for _ in 0..crate::citizens::EVICTION_NOTICE_DAYS + 1 {
+        w.clock.tick += 1440;
+        w.redevelopment_pressure();
+    }
+    assert!(w.buildings.get(hold).is_none_or(|b| b.demolition.is_some()), "the holdout comes down at last");
+}
+
+/// [r25-dense fix pass] Air rights through `start_tower` (answer 7): in an
+/// air-rights district a supertall pays each neighbour's owner
+/// `AIR_RIGHTS_SHARE` of its building's price (not out of town); with the
+/// policy off nothing is paid. The same city, the same tower, both ways.
+#[test]
+fn a_supertall_pays_its_neighbours_for_their_air_rights_only_where_the_district_asks() {
+    let (base, all, o) = dear_quarter(10, 0.0);
+    let d = {
+        let mut w = base.clone();
+        w.create_district(Some("Midtown".into())).unwrap()
+    };
+    let near = base.lots[base.buildings[all[all.len() / 2]].lot].center;
+    let raise = |air: bool| {
+        let mut w = base.clone();
+        let id = w.create_district(Some("Midtown".into())).unwrap();
+        assert_eq!(id, d);
+        w.paint_district_circle(near, 900.0, id).unwrap();
+        w.set_district_air_rights(id, air).unwrap();
+        let earned0 = w.estate.owners[o].earned;
+        let bid = w.start_tower(TowerOrder { height: Some(330.0), near: Some(near), force: true, design: None }).expect("a supertall");
+        let earned = w.estate.owners[o].earned - earned0;
+        (w, bid, earned)
+    };
+    let (off, toff, earned_off) = raise(false);
+    let (on, ton, earned_on) = raise(true);
+    assert_eq!(off.estate.stats.air_rights_plots_total, 0);
+    assert_eq!(off.estate.stats.air_rights_paid, 0.0);
+    assert!(!off.skyline.news.iter().any(|n| n.headline.contains("air rights")));
+    assert_eq!(off.buildings[toff].lot, on.buildings[ton].lot, "the same site both ways");
+    let n = on.estate.stats.air_rights_plots_total;
+    let paid = on.estate.stats.air_rights_paid;
+    assert!(n > 0 && paid > 0.0, "{n} plots, {paid:.0}");
+    assert!(on.skyline.news.iter().any(|x| x.headline.contains("air rights")), "a news item");
+    // The neighbours' owner got exactly the air rights on top of the sale.
+    assert!(((earned_on - earned_off) - paid).abs() < paid * 0.01 + 1.0, "{earned_on:.0} - {earned_off:.0} vs {paid:.0}");
 }

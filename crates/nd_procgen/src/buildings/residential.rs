@@ -21,8 +21,9 @@ pub fn tenement(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
     let pal = c.palette;
     let fh = c.fh();
-    // [r25-dense] Rooftop storeys are drawn as a shack layer on the roof.
-    let floors = (c.floors.saturating_sub(c.rooftop) as i32).clamp(3, 7);
+    // [r25-dense] Rooftop storeys are drawn as a shack layer on the roof
+    // (`c.floors` is already the mass under them).
+    let floors = (c.floors as i32).clamp(3, 7);
     let h = floors as f32 * fh;
     let brick = mul(pick(rng, &pal.brick), 1.0 - 0.25 * c.wear);
     let poly = &c.poly;
@@ -137,7 +138,7 @@ fn split_dress(g: &mut Geometry, c: &Ctx, face: &Face, floors: i32, fh: f32) {
 /// [r25-dense] Rooftop storeys on a full walk-up: a layer of tin and
 /// board rooms over most of the roof, a step in from the parapet, one
 /// layer a storey.
-fn rooftop_shacks(g: &mut Geometry, c: &Ctx, poly: &[Vec2], h: f32, storeys: u8) {
+pub(super) fn rooftop_shacks(g: &mut Geometry, c: &Ctx, poly: &[Vec2], h: f32, storeys: u8) {
     let f = &c.frame;
     let (lo, hi) = bounds(&offset_poly(poly, 1.2));
     if hi.x - lo.x < 4.0 || hi.y - lo.y < 4.0 {
@@ -162,7 +163,7 @@ fn rooftop_shacks(g: &mut Geometry, c: &Ctx, poly: &[Vec2], h: f32, storeys: u8)
             let col = tin[(r * 3.0) as usize % 3];
             f.bx(g, if r < 0.5 { Metal } else { Wood }, x, y0 + sh * 0.5, z, Vec3::new(w * 0.92, sh, d), col);
             // A lit window in each room.
-            f.bx(g, Matte, x, y0 + sh * 0.55, z - d * 0.5 - 0.02, Vec3::new(0.8, 0.7, 0.04), [1.0, 0.85, 0.55]);
+            f.bx(g, Glow, x, y0 + sh * 0.55, z - d * 0.5 - 0.02, Vec3::new(0.8, 0.7, 0.04), mul(c.palette.lamp, 0.8));
         }
     }
 }

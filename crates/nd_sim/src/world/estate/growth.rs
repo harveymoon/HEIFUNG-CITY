@@ -559,7 +559,7 @@ impl World {
         // [r25-dense] (Harvey's answer 3) A block of homes is rebuilt at a
         // higher tier only if it keeps at least as many homes; on a dense,
         // full, cheap block it stays Low. No tier keeps them: no sale.
-        let Some(tier) = self.rebuild_tier_keeping_homes(bid, tier, floors) else {
+        let Some((tier, floors)) = self.rebuild_keeping_homes(bid, tier, floors, cap.max(old_floors + 1)) else {
             self.estate.stats.held_for_homes_total += 1;
             return DealStep::Off;
         };

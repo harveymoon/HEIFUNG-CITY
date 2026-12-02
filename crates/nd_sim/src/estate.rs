@@ -573,6 +573,20 @@ pub struct EstateStats {
     pub holdouts_sold_total: u32,
     #[serde(default)]
     pub air_rights_plots_total: u32,
+    /// [r25-dense] Dollars paid: holdouts' premiums over the asking price,
+    /// and air rights, each from the tower's developer to the owners.
+    #[serde(default)]
+    pub holdout_premiums_paid: f64,
+    /// [r25-dense fix pass] Cheap businesses on high-tier land rebuilt at
+    /// the land's tier on their third day there (`daily_update`, as main).
+    #[serde(default)]
+    pub business_rebuilds_total: u32,
+    /// [r25-dense] Homes built of real boxes within a tower's shadow
+    /// reclad as walk-ups (`World::reface_by_towers`).
+    #[serde(default)]
+    pub box_homes_reclad_total: u32,
+    #[serde(default)]
+    pub air_rights_paid: f64,
 }
 
 // ── the pressure grid ────────────────────────────────────────────────────────
@@ -891,10 +905,6 @@ pub struct EstateMarket {
     pub holdouts: BTreeMap<BuildingId, Holdout>,
 }
 
-/// [r25-tall] A densifying developer's deal on `World::densify`'s anchor
-/// building: agreed on `day`, the households given notice; `lots` the
-/// neighbours' plots an assembly takes with it (empty: a rebuild of the
-/// one building).
 /// [r25-dense] A block that would not sell to a tower's site.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Holdout {
@@ -905,6 +915,10 @@ pub struct Holdout {
     pub sell_day: u64,
 }
 
+/// [r25-tall] A densifying developer's deal on `World::densify`'s anchor
+/// building: agreed on `day`, the households given notice; `lots` the
+/// neighbours' plots an assembly takes with it (empty: a rebuild of the
+/// one building).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DensifyDeal {
     pub day: u64,

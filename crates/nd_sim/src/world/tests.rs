@@ -850,6 +850,11 @@ fn cheap_buildings_on_dear_land_are_redeveloped_and_price_people_out() {
     let b = &w.buildings[bid];
     assert!(b.tier > Tier::Low, "the building left the low tier: {:?}", b.tier);
     assert!(b.rent > rent0 * 2.0, "rent rose from {rent0:.0} to {:.0}", b.rent);
+    // [r25-dense fix pass] Main asserted "no one new moved in yet". Under
+    // the land market (r25-tall) the deal closes the night the notice is
+    // up, so the new building can open and let before this point: whoever
+    // lives there now is new, none of the old tenants.
+    assert!(b.residents.iter().all(|c| !residents.contains(c)), "the old tenants are gone; anyone living there moved into the new building");
     assert!(w.citizens.values().any(|c| c.memories.iter().any(|m| m.text.contains("rebuilt for richer tenants") || m.text.contains("Notice given"))));
     // Torn down, not refitted: the old tenants left when the wrecking crew
     // came, and the new building opens at the new rent.

@@ -137,6 +137,11 @@ fn walls(g: &Geometry) -> Vec<Wall> {
     out
 }
 
+/// [r25-dense] The walls, for `denser::dress`.
+pub(super) fn walls_of(g: &Geometry) -> Vec<Wall> {
+    walls(g)
+}
+
 #[cfg(test)]
 pub(super) fn walls_for_test(g: &Geometry) -> Vec<Wall> {
     walls(g)
