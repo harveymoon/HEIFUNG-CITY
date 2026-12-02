@@ -276,6 +276,8 @@ struct Key {
     role: u16,
     rooftop: bool,
     look: Option<nd_sim::districts::Look>,
+    /// [r25-walled] The Walled Quarter or Afterglow Mile (their own menus).
+    story: Option<nd_sim::stories::Story>,
     /// [megacorp] The owner's headquarters (a tower style is forced).
     hq: bool,
     annex: Option<nd_sim::corp::Annex>,
@@ -393,6 +395,7 @@ impl StyleBook {
             role: role(b),
             rooftop: world.air.has_rooftop(id),
             look: b.look,
+            story: story_of(world, b),
             hq: world.brand_mark(id).is_some_and(|m| m.role == nd_sim::corp::BrandRole::Headquarters),
             annex: b.annex,
             tower: b.plot.tower.is_some(),
@@ -451,6 +454,14 @@ impl StyleBook {
     }
 }
 
+/// [r25-walled] The story a building's style follows beyond its look: the
+/// Walled Quarter's or Afterglow Mile's (`district::story_styles`), else
+/// `None` (so no other building is restyled when a story changes).
+fn story_of(world: &World, b: &nd_sim::Building) -> Option<nd_sim::stories::Story> {
+    use nd_sim::stories::Story as S;
+    world.district_of_lot(b.lot).and_then(|d| d.story).filter(|s| matches!(s, S::WalledQuarter | S::AfterglowMile))
+}
+
 /// The inputs of a building that decide its style, and nothing else:
 /// plants, car parks, depots, rail, docks, services, metro entrances, the
 /// business (industry looks, hotels, a taxi yard drawn as a car park), a
@@ -483,6 +494,8 @@ pub fn style_extras<'a>(world: &'a World, id: BuildingId, neighbours: &'a [Neigh
         service: b.service.map(|s| s.kind),
         business: b.business.as_ref().map(|z| z.kind),
         look: b.look,
+        // [r25-walled] the Walled Quarter's and Afterglow Mile's own menus
+        story: story_of(world, b),
         // [r25-art] a story with its own night light keeps its window colours
         // (the neon strip's offices and flats only as an accent: Harvey's
         // flag PT30-7 was an office tower on an Afterglow Mile)

@@ -68,6 +68,8 @@ pub(super) fn sync_roads(
     // racks redrew the streets every hour).
     existing: Query<Entity, Or<(With<RoadsTag>, (With<holo::TunnelTag>, Without<super::subway::MetroTunnelTag>, Without<super::subway::MetroCarTag>), With<holo::GhostRoadTag>)>>,
     mut racks: Local<(Option<u64>, u64)>,
+    mut kits: Local<KitKey>,
+    mut std_mats: ResMut<Assets<StandardMaterial>>,
 ) {
     let _t = crate::frame_stats::span("sync_roads");
     // [r19-feat3] Racks moved (a shop opened or shut: the hourly refresh)
@@ -85,7 +87,7 @@ pub(super) fn sync_roads(
     let joined: Vec<(nd_sim::roads::NodeId, nd_sim::roads::NodeId)> = sim.world.walk.footbridges.iter().filter_map(|f| f.path_join.map(|(_, r, n)| (r, n))).collect();
     // [fix/roads-tools] Signals switched on in the Intersection editor
     // repaint them too: their poles are part of the street mesh.
-    let closed_key = signals_key(closed_hash(&closed), sim.world.traffic.net.signals_version) ^ racks.1.rotate_left(17);
+    let closed_key = signals_key(closed_hash(&closed), sim.world.traffic.net.signals_version) ^ racks.1.rotate_left(17) ^ kits.key(&sim.world.districts, sim.generation).rotate_left(29);
     if version == state.roads_version && closed_key == state.closed_roads && !existing.is_empty() && !assets.palette_changed && !sim.full_rebuild {
         return;
     }
@@ -100,10 +102,21 @@ pub(super) fn sync_roads(
     // bins keep clear of them (racks change with the shops, hourly; the
     // streets take them in whenever they are drawn).
     let keep_clear = rack_strips(&w.vehicles.bikes);
-    let geo = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &assets.palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: nd_procgen::street::StreetLayer::Surface, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear });
-    stats.street_triangles = geo.triangle_count();
+    // [r25-walled] With the district stories' street kits.
+    let (geo, dress) = nd_procgen::street::generate_street_dressed(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &assets.palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: nd_procgen::street::StreetLayer::Surface, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear }, Some(&w.districts));
+    stats.street_triangles = geo.triangle_count() + dress.cells.iter().map(|c| c.triangle_count()).sum::<usize>();
     lamps.lamps.clone_from(&geo.lamps);
+    lamps.tones = dress.lamp_tones;
     lamps.version += 1;
+    // [r25-walled] Each kit run's wires and poles (Mid band) and clutter
+    // (Near band), and the puddles in a dark mirror.
+    for cell in &dress.cells {
+        spawn_geometry(&mut commands, &mut meshes, &mats, cell, RoadsTag);
+    }
+    if !dress.puddles.is_empty() {
+        let m = kits.puddle.get_or_insert_with(|| std_mats.add(StandardMaterial { base_color: Color::srgb(0.02, 0.022, 0.026), perceptual_roughness: 0.04, reflectance: 0.9, ..default() })).clone();
+        commands.spawn((Mesh3d(meshes.add(to_mesh(&dress.puddles, false))), MeshMaterial3d(m), Transform::IDENTITY, NotShadowCaster, RoadsTag));
+    }
     for (s, data) in geo.iter() {
         let mesh = meshes.add(to_mesh(data, !s.is_glow()));
         let mut e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, RoadsTag));
@@ -130,6 +143,45 @@ pub(super) fn sync_roads(
         for (s, data) in geo.iter() {
             commands.spawn((Mesh3d(meshes.add(to_mesh(data, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, holo::TunnelTag, Visibility::Hidden, NotShadowCaster));
         }
+    }
+}
+
+/// [r25-walled] What the street kits were last drawn from: the district grid
+/// and the stories with a kit (redrawn when a kit story is set or cleared,
+/// or the districts are repainted while one is on the map).
+#[derive(Default)]
+pub(super) struct KitKey {
+    seen: Option<(u64, u64)>,
+    key: u64,
+    puddle: Option<Handle<StandardMaterial>>,
+    /// Key on the kit stories alone, not where their districts are painted.
+    pub(super) stories_only: bool,
+}
+
+impl KitKey {
+    pub(super) fn key(&mut self, d: &nd_sim::districts::Districts, generation: u64) -> u64 {
+        if self.seen == Some((d.version, generation)) {
+            return self.key;
+        }
+        self.seen = Some((d.version, generation));
+        use std::hash::{Hash, Hasher};
+        let kit: Vec<(u16, nd_sim::stories::Story)> = d.list.iter().filter_map(|x| x.story.filter(|s| nd_procgen::street::kit::kit_for(*s).is_some()).map(|s| (x.id, s))).collect();
+        self.key = if kit.is_empty() {
+            0
+        } else {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            kit.hash(&mut h);
+            (d.grid.cols, d.grid.rows, d.grid.col0, d.grid.row0).hash(&mut h);
+            // Only the cells of the kit districts matter (not for the
+            // buildings: a repaint stroke must not redraw the whole city).
+            for (i, id) in d.grid.ids.iter().enumerate().filter(|_| !self.stories_only) {
+                if *id != 0 && kit.iter().any(|(k, _)| k == id) {
+                    (i, *id).hash(&mut h);
+                }
+            }
+            h.finish() | 1
+        };
+        self.key
     }
 }
 

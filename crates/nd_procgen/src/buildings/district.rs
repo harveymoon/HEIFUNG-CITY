@@ -21,6 +21,44 @@ use rand::Rng;
 
 type Menu = &'static [(Style, f32)];
 
+/// [r25-walled] The styles a district story builds for a land use and tier
+/// over its look's menu, or `None` to keep the look's. Only the Walled
+/// Quarter and Afterglow Mile have their own (their looks were shared with
+/// the plain city); their new styles are on no other menu. The Walled
+/// Quarter keeps the Stacks (Harvey 2026-12-01: it may have them; lane
+/// r25-tall decides how long they last there).
+pub fn story_styles(story: nd_sim::stories::Story, lu: LandUse, tier: Tier) -> Option<Menu> {
+    use nd_sim::stories::Story as St;
+    use LandUse::*;
+    use Style as S;
+    use Tier::*;
+    Some(match (story, lu, tier) {
+        (St::WalledQuarter, Residential, Low) => &[(S::FusedBlock, 0.6), (S::Stacks, 0.3), (S::WalledCity, 0.1)],
+        (St::WalledQuarter, Residential, Mid) => &[(S::FusedBlock, 0.65), (S::Stacks, 0.2), (S::WalledCity, 0.15)],
+        (St::WalledQuarter, Residential, High) => &[(S::FusedBlock, 0.6), (S::Megastructure, 0.25), (S::PencilTower, 0.15)],
+        (St::WalledQuarter, Commercial, _) => &[(S::ClinicRow, 0.6), (S::NightMarket, 0.25), (S::MarketHall, 0.15)],
+        (St::WalledQuarter, Entertainment, _) => &[(S::ClinicRow, 0.4), (S::NightMarket, 0.4), (S::ShackBar, 0.2)],
+        (St::AfterglowMile, Residential, Low) => &[(S::BarFlats, 0.8), (S::VenueTower, 0.2)],
+        (St::AfterglowMile, Residential, Mid) => &[(S::BarFlats, 0.6), (S::VenueTower, 0.4)],
+        (St::AfterglowMile, Residential, High) => &[(S::VenueTower, 0.5), (S::BarFlats, 0.3), (S::NeonTower, 0.2)],
+        (St::AfterglowMile, Commercial, Low) => &[(S::VenueTower, 0.45), (S::BarFlats, 0.3), (S::KaraokeTower, 0.25)],
+        (St::AfterglowMile, Commercial, _) => &[(S::VenueTower, 0.5), (S::KaraokeTower, 0.35), (S::NeonTower, 0.15)],
+        (St::AfterglowMile, Entertainment, _) => &[(S::KaraokeTower, 0.5), (S::VenueTower, 0.5)],
+        _ => return None,
+    })
+}
+
+/// [r25-walled] Afterglow Mile's warm signs and windows over a finish.
+pub fn warm_afterglow(mut ts: TierStyle, r: LandUseRules, mut p: Palette) -> (TierStyle, LandUseRules, Palette) {
+    const SIGNS: [[f32; 3]; 5] = [[2.8, 1.2, 0.25], [2.8, 0.3, 0.25], [2.6, 0.4, 1.8], [2.8, 0.7, 0.8], [2.7, 2.0, 0.5]];
+    const WINDOWS: [[f32; 3]; 3] = [[1.45, 0.85, 0.4], [1.4, 0.55, 0.45], [1.35, 0.5, 0.95]];
+    p.sign_colors = SIGNS.to_vec();
+    p.led_colors = SIGNS.iter().map(|c| c.map(|x| x * 1.1)).collect();
+    p.awning_colors = vec![[0.6, 0.08, 0.1], [0.75, 0.4, 0.06], [0.5, 0.06, 0.35]];
+    ts.window_colors = WINDOWS.to_vec();
+    (ts, r, p)
+}
+
 /// The styles a look builds for a land use and tier, or `None` to keep the
 /// land use's own menu (industry, civic and parks have none).
 pub fn look_styles(look: Look, lu: LandUse, tier: Tier) -> Option<Menu> {
@@ -589,5 +627,38 @@ mod tests {
             let s = pick(menu, &Site { floors: 6, frontage: 20.0 }, &[], &mut rng);
             assert!(menu.iter().any(|(m, _)| *m == s));
         }
+    }
+
+    /// [r25-walled] The Walled Quarter's and Afterglow Mile's own styles
+    /// are on their story's menus and on no look's: the plain city never
+    /// builds them. Other stories keep their looks' menus.
+    #[test]
+    fn story_styles_are_their_storys_alone() {
+        use nd_sim::stories::Story;
+        let own: Vec<Style> = Style::WALLED.into_iter().chain(Style::AFTERGLOW).collect();
+        for look in Look::ALL {
+            for lu in [LandUse::Residential, LandUse::Commercial, LandUse::Entertainment, LandUse::Industrial] {
+                for tier in [Tier::Low, Tier::Mid, Tier::High] {
+                    if let Some(menu) = look_styles(look, lu, tier) {
+                        assert!(menu.iter().all(|(s, _)| !own.contains(s)), "{look:?} {lu:?} {tier:?} has a story's own style");
+                    }
+                }
+            }
+        }
+        for st in Story::ALL {
+            for lu in [LandUse::Residential, LandUse::Commercial, LandUse::Entertainment, LandUse::Industrial, LandUse::Civic] {
+                for tier in [Tier::Low, Tier::Mid, Tier::High] {
+                    let m = story_styles(st, lu, tier);
+                    assert_eq!(m.is_some(), matches!(st, Story::WalledQuarter | Story::AfterglowMile) && matches!(lu, LandUse::Residential | LandUse::Commercial | LandUse::Entertainment), "{st:?} {lu:?}");
+                    if let Some(m) = m {
+                        assert!((m.iter().map(|x| x.1).sum::<f32>() - 1.0).abs() < 1e-4);
+                    }
+                }
+            }
+        }
+        // The Walled Quarter keeps the Stacks (Harvey 2026-12-01).
+        assert!(story_styles(Story::WalledQuarter, LandUse::Residential, Tier::Low).unwrap().iter().any(|(s, _)| *s == Style::Stacks));
+        // Afterglow's homes are its own: flats over bars.
+        assert_eq!(story_styles(Story::AfterglowMile, LandUse::Residential, Tier::Low).unwrap()[0].0, Style::BarFlats);
     }
 }

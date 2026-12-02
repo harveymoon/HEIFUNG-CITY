@@ -30,9 +30,15 @@
   },
   "3897a91a3245": {
    "bucket": "running",
-   "note": "Coordinator: lane r25-tall PARKED 2026-12-01 18:00 (second review: do not merge). Slow, realistic redevelopment works, but after 30 days rents +22%, homes -5/-10%, island population -8%; likely from an extra rule (all new cheap homes on dear land built mid-tier). Waiting for Harvey: second fix pass?",
+   "note": "Coordinator: folded into lane r25-dense (merge together).",
    "rank": 0.0,
    "title": "A supertall HQ next to the Stacks"
+  },
+  "3f130e8b5298": {
+   "bucket": "running",
+   "note": "Coordinator: lane r25-dense started (built on the parked r25-tall), phases 0-5 with calibration as the merge gate.",
+   "rank": 30.0,
+   "title": "Density: value, class and density as separate things"
   },
   "7568541723f9": {
    "bucket": "soon",
@@ -40,9 +46,9 @@
    "title": "Campgrounds"
   },
   "8373b31a78e7": {
-   "bucket": "next",
-   "note": "Harvey flag 2026-12-01 19:30. Coordinator: small lane, can start on your go.",
-   "rank": -1.0,
+   "bucket": "running",
+   "note": "Coordinator: lane r25-buses started on Harvey's \"go buses\".",
+   "rank": 20.0,
    "title": "Buses make U-turns on their route"
   },
   "848d22728759": {
@@ -74,11 +80,11 @@
    "title": "Import app: the Map tab becomes a globe when zoomed out"
   },
   "ec47f4a8e255": {
-   "bucket": "running",
-   "note": "Coordinator: lane r25-walled started 17:31: street-kit groundwork + Walled Quarter (dark, wires) + Afterglow Mile (Phase 1).",
-   "rank": 10.0,
+   "bucket": "next",
+   "note": "Phase 1 merged 2026-12-01 (r25-walled: street kits, Walled Quarter, Afterglow Mile). Next phases wait for Harvey.",
+   "rank": 0.0,
    "title": "District stories: work scope"
   }
  },
- "updated": "2026-12-01T19:33:47"
+ "updated": "2026-12-01T21:17:28"
 }

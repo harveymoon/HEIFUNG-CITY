@@ -17,7 +17,6 @@ pub(super) struct StreetCtx<'a> {
     pub(super) edge_c: [f32; 4],
     pub(super) centre_c: [f32; 4],
     pub(super) divider_c: [f32; 4],
-    pub(super) paving_c: [f32; 4],
     pub(super) kerb_c: [f32; 4],
     pub(super) kerb_cols: KerbColours,
     pub(super) runs: &'a [Run],
@@ -48,6 +47,13 @@ pub(super) struct StreetCtx<'a> {
     /// [r23-roads] (GAP-6) Each approach's control by (node, segment),
     /// found once for the arm marks (not a scan of every approach per arm).
     pub(super) controls: HashMap<(u32, u32), nd_sim::traffic::Control>,
+    /// [r25-walled] Each run's street-kit story (`kit::run_stories`); empty
+    /// (no kits anywhere) when drawn without districts.
+    pub(super) run_story: Vec<Option<nd_sim::stories::Story>>,
+    /// [r25-walled] Each junction's kit story (`kit::node_stories`).
+    pub(super) node_story: HashMap<u32, nd_sim::stories::Story>,
+    /// [r25-walled] What the kits draw beside the street mesh.
+    pub(super) dress: std::cell::RefCell<super::kit::StreetDressing>,
 }
 
 impl<'a> StreetCtx<'a> {
@@ -112,7 +118,6 @@ impl<'a> StreetCtx<'a> {
             edge_c: rgba(pal.lane_marker),
             centre_c: rgba(pal.centre_line),
             divider_c: rgba(pal.lane_divider),
-            paving_c,
             kerb_c,
             kerb_cols: KerbColours { kerb: kerb_c, paving: paving_c, tactile: rgba(pal.tactile), grime: 0.0 },
             runs,
@@ -127,6 +132,37 @@ impl<'a> StreetCtx<'a> {
             gores,
             joints,
             controls: net.approaches.iter().map(|a| ((a.node.0, a.segment.0), a.control)).collect(),
+            run_story: Vec::new(),
+            node_story: HashMap::new(),
+            dress: Default::default(),
+        }
+    }
+
+    /// [r25-walled] The street kit run `ri` is drawn with (`None`: plain).
+    pub(super) fn kit(&self, ri: usize) -> Option<&'static super::kit::StreetKit> {
+        self.run_story.get(ri).copied().flatten().and_then(super::kit::kit_for)
+    }
+
+    /// [r25-walled] The street kit of junction `n` (`None`: plain).
+    pub(super) fn node_kit(&self, n: u32) -> Option<&'static super::kit::StreetKit> {
+        self.node_story.get(&n).copied().and_then(super::kit::kit_for)
+    }
+
+    /// [r25-walled] Run `ri`'s asphalt (its kit's tint).
+    pub(super) fn asphalt_run(&self, ri: usize) -> [f32; 4] {
+        self.kit(ri).map_or(self.asphalt_c, |k| k.asphalt_c(self.pal))
+    }
+
+    /// [r25-walled] Junction `n`'s asphalt.
+    pub(super) fn asphalt_node(&self, n: u32) -> [f32; 4] {
+        self.node_kit(n).map_or(self.asphalt_c, |k| k.asphalt_c(self.pal))
+    }
+
+    /// [r25-walled] Kerb and paving colours under a kit.
+    pub(super) fn kerb_cols_kit(&self, kit: Option<&super::kit::StreetKit>) -> KerbColours {
+        match kit {
+            None => self.kerb_cols,
+            Some(k) => KerbColours { kerb: k.kerb_c(self.pal), paving: k.paving_c(self.pal), grime: self.kerb_cols.grime.max(k.grime), ..self.kerb_cols },
         }
     }
 
@@ -292,11 +328,30 @@ pub(super) fn zebra(g: &mut Geometry, pal: &Palette, c0: Vec2, c1: Vec2, right: 
 }
 
 pub fn generate_street(inp: &StreetInput) -> Geometry {
+    generate_street_dressed(inp, None).0
+}
+
+/// [r25-walled] [`generate_street`] with the district stories' street kits
+/// (`kit.rs`): streets in a district whose story has a kit are drawn in it,
+/// and what the kits add beside the street mesh (wires, clutter, puddles,
+/// lamp tones) comes back as the [`super::kit::StreetDressing`]. Without
+/// districts, or with no kit story on the map, the street is exactly
+/// [`generate_street`]'s.
+pub fn generate_street_dressed(inp: &StreetInput, districts: Option<&nd_sim::districts::Districts>) -> (Geometry, super::kit::StreetDressing) {
     let mut g = Geometry::default();
     let runs = build_runs(inp.roads);
     let node_z = |n: NodeId| inp.heights.get(n.0 as usize).copied().unwrap_or(0.0);
     let profiles: Vec<(Vec<Vec2>, Vec<f32>)> = if inp.heights.is_empty() { Vec::new() } else { runs.iter().map(|r| run_profile(inp.roads, r, &node_z, inp.inner)).collect() };
-    let cx = StreetCtx::new(inp, &runs, &profiles);
+    let mut cx = StreetCtx::new(inp, &runs, &profiles);
+    if let Some(d) = districts.filter(|d| d.list.iter().any(|x| x.story.is_some_and(|s| super::kit::kit_for(s).is_some()))) {
+        cx.run_story = super::kit::run_stories(inp.roads, &runs, d);
+        cx.node_story = super::kit::node_stories(inp.roads, &cx.arm_run, &cx.run_story);
+        for (ri, k) in cx.run_story.iter().enumerate() {
+            if k.is_some_and(|s| super::kit::kit_for(s).is_some_and(|k| k.worn)) {
+                cx.run_worn[ri] = true;
+            }
+        }
+    }
     draw_runs(&cx, &mut g);
     draw_roundabout_aprons(&cx, &mut g);
     draw_nodes(&cx, &mut g);
@@ -306,7 +361,7 @@ pub fn generate_street(inp: &StreetInput) -> Geometry {
     draw_signals(&cx, &mut g);
     // [r23-roads] (GAP-6) Stop and give-way signs and markings.
     super::road_signs::draw_priority_signs(&cx, &mut g);
-    g
+    (g, cx.dress.into_inner())
 }
 
 /// Every run: carriageway, markings, kerbs, pavements and furniture, each
@@ -384,7 +439,8 @@ pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run, d
     // Cheap streets are neglected: faded markings, potholes, cracked
     // slabs and litter. The land value in the middle of the run decides.
     let lv_mid = cx.inp.land_value.at(point_along(pts, path_length(pts) * 0.5).0);
-    let grit = lv_mid < 0.35;
+    let kit = cx.kit(ri);
+    let grit = lv_mid < 0.35 || kit.is_some_and(|k| k.worn);
     if grit {
         *worn_from = Some(worn_marks(g));
     }
@@ -461,7 +517,10 @@ pub(super) fn draw_run(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run, d
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_carriageway(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run, pts: &Vec<Vec2>, hw: f32, grit: bool, ring_out: Option<f32>) {
     let total = run.lanes_fwd as f32 + run.lanes_bwd as f32;
-    let fade = |c: [f32; 4]| if grit { [c[0] * 0.5, c[1] * 0.5, c[2] * 0.5, c[3]] } else { c };
+    // [r25-walled] A kit's paint: faded in the Walled Quarter.
+    let paint_k = cx.kit(ri).map_or(1.0, |k| k.markings);
+    let fade = |c: [f32; 4]| if grit { [c[0] * 0.5 * paint_k, c[1] * 0.5 * paint_k, c[2] * 0.5 * paint_k, c[3]] } else if paint_k != 1.0 { [c[0] * paint_k, c[1] * paint_k, c[2] * paint_k, c[3]] } else { c };
+    let asphalt_c = cx.asphalt_run(ri);
     // The carriageway stops at each junction's mouth, where the pad takes
     // over, and the markings at the stop line (`junction::mouths`); a
     // ramp's at the point it is clear of the highway it joins.
@@ -484,14 +543,14 @@ pub(super) fn draw_carriageway(cx: &StreetCtx, g: &mut Geometry, ri: usize, run:
     if carriage.len() >= 2 {
         let cuts = [(s0 == 0.0).then(|| cx.joint_cut(ri, true)).flatten(), (s1 == 0.0).then(|| cx.joint_cut(ri, false)).flatten()];
         if cuts.iter().any(|c| c.is_some()) {
-            mitred_strip(g.part(Asphalt), &carriage, hw, ASPHALT_Y, cx.asphalt_c, cuts);
+            mitred_strip(g.part(Asphalt), &carriage, hw, ASPHALT_Y, asphalt_c, cuts);
         } else {
-            g.part(Asphalt).path_strip(&carriage, 0.0, hw * 2.0, ASPHALT_Y, cx.asphalt_c);
+            g.part(Asphalt).path_strip(&carriage, 0.0, hw * 2.0, ASPHALT_Y, asphalt_c);
         }
     }
     for under in [(s0 > c0 + 0.1).then(|| trim(pts, c0, (run_len - s0).max(0.0))), (s1 > c1 + 0.1).then(|| trim(pts, (run_len - s1).max(0.0), c1))].into_iter().flatten() {
         if under.len() >= 2 {
-            g.part(Asphalt).path_strip(&under, 0.0, hw * 2.0, ASPHALT_Y - 0.03, cx.asphalt_c);
+            g.part(Asphalt).path_strip(&under, 0.0, hw * 2.0, ASPHALT_Y - 0.03, asphalt_c);
         }
     }
     // Round a ring only the outer edge line is broken at the arms.
@@ -672,7 +731,8 @@ pub(super) fn draw_kerbs(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &Run,
     // node to node. A small roundabout's inside is its apron.
     let big_ring = ring_out.is_some() && roads.ring_of_segment(run.first).and_then(|k| roads.rings.get(k)).is_some_and(|r| r.radius >= BIG_RING_RADIUS);
     // [r12-grime] The pavements wear with the street's land value.
-    let cols = KerbColours { grime: crate::weathering::street_grime(cx.inp.land_value.at(point_along(pts, path_length(pts) * 0.5).0)), ..cx.kerb_cols };
+    let base = cx.kerb_cols_kit(cx.kit(ri));
+    let cols = KerbColours { grime: crate::weathering::street_grime(cx.inp.land_value.at(point_along(pts, path_length(pts) * 0.5).0)).max(cx.kit(ri).map_or(0.0, |k| k.grime)), ..base };
     for side in [-1.0f32, 1.0] {
         if ring_out.is_some_and(|o| o != side) {
             if big_ring {
@@ -778,9 +838,36 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
     };
     let kerbed = |s: f32, side: f32| kerbed_by(s, side, 0.8);
     let mut lamp_ts: Vec<(f32, f32)> = Vec::new();
+    // [r25-walled] A street kit's own lamps, wires, clutter and puddles.
+    let kit = cx.kit(ri);
+    if let Some(kit) = kit {
+        let at_dyn = |s: f32, side: f32, off: f32| at(s, side, off);
+        let ok_lamp = |p: Vec2, s: f32, side: f32| free(p) && kerbed(s, side) && clear(p, 0.4) && !cx.under_deck(ri, p, 0.8, 9.0);
+        lamp_ts = super::kit::kit_lamps(kit, g, &mut cx.dress.borrow_mut(), len, &at_dyn, &ok_lamp, hw);
+        let ok_any = |p: Vec2, s: f32, side: f32| free(p) && kerbed(s, side) && clear(p, 0.6) && !cx.under_deck(ri, p, 1.0, 12.0) && !lamp_ts.iter().any(|(lt, ls)| *ls == side && (lt - s).abs() < 1.5);
+        let seed = cx.inp.seed ^ (run.first.0 as u64).wrapping_mul(0x9E37_79B9);
+        let lift = cx.lifts.get(ri).and_then(Option::as_ref);
+        let hf = |p: Vec2| lift.map_or(0.0, |l| l.height(p));
+        super::kit::dress_run(kit, &mut cx.dress.borrow_mut(), walk, hw, seed, &at_dyn, &ok_any, lift.map(|_| &hf as &dyn Fn(Vec2) -> f32));
+        // A gate where the street enters the district: an end whose
+        // junction has a street of another kit (or none).
+        if let Some(gk) = kit.gate {
+            for (start, node) in [(true, run.start_node), (false, run.end_node)] {
+                let entry = roads.node(node).segments.iter().any(|sg| {
+                    let seg = roads.segment(*sg);
+                    seg.alive && seg.is_street() && Some(*sg) != run.end_segs[if start { 0 } else { 1 }] && cx.arm_run.get(&(node.0, sg.0)).is_some_and(|&o| cx.kit(o).map(|k| k.story) != Some(kit.story))
+                });
+                if entry && len > 30.0 {
+                    let s = if start { 5.0 } else { len - 5.0 };
+                    let (p, d) = walk_line.at(s);
+                    super::kit::gate(g, gk, p, d, hw, seed ^ node.0 as u64);
+                }
+            }
+        }
+    }
     let mut s = 6.0;
     let mut side = 1.0;
-    while s < len - 4.0 {
+    while kit.is_none() && s < len - 4.0 {
         let (p, _, _) = at(s, side, lamp_off);
         if free(p) && kerbed(s, side) && clear(p, 0.4) && !cx.under_deck(ri, p, 0.8, 9.0) {
             lamp_post_world(g, p, STREET_LAMP_H, pal.street_lamp);
@@ -810,7 +897,7 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
     let tree_off = hw + TREE_KERB;
     let tree_facade = SIDEWALK + 0.3 - TREE_KERB;
     let mut tree_ts: Vec<(f32, f32)> = Vec::new();
-    if lv_mid > 0.42 {
+    if lv_mid > 0.42 && kit.is_none_or(|k| k.trees) {
         let mut s = 4.0;
         while s < len - 3.0 {
             for side in [-1.0f32, 1.0] {
@@ -842,7 +929,7 @@ pub(super) fn draw_furniture(cx: &StreetCtx, g: &mut Geometry, ri: usize, run: &
             s += 13.0 + rng.random_range(0.0..3.0);
         }
     }
-    if lv_mid < 0.4 {
+    if lv_mid < 0.4 && kit.is_none_or(|k| k.plain_poles) {
         let mut prev: Option<Vec3> = None;
         let mut s = 2.0;
         while s < len - 1.0 {
@@ -1101,9 +1188,10 @@ pub(super) fn draw_pad(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_
         }
     };
     let ring: Vec<Vec3> = outline.iter().map(|pp| Vec3::new(pp.p.x, ASPHALT_Y + 0.01 + local(pp), pp.p.y)).collect();
-    let worn = cx.inp.land_value.at(node.pos) < 0.35;
+    let worn = cx.inp.land_value.at(node.pos) < 0.35 || cx.node_kit(i).is_some_and(|k| k.worn);
     let (v, ix) = (g.get(Asphalt).positions.len(), g.get(Asphalt).indices.len());
-    g.part(Asphalt).ground_fan(Vec3::new(node.pos.x, ASPHALT_Y + 0.01, node.pos.y), &ring, cx.asphalt_c);
+    let asphalt_c = cx.asphalt_node(i);
+    g.part(Asphalt).ground_fan(Vec3::new(node.pos.x, ASPHALT_Y + 0.01, node.pos.y), &ring, asphalt_c);
     // [pt-visual] On a slope the pad's edge runs straight between a few
     // points while the corners' aprons beside it follow their arms' profiles,
     // so at a steep junction the two part by a vertical sliver and the
@@ -1117,7 +1205,7 @@ pub(super) fn draw_pad(cx: &StreetCtx, g: &mut Geometry, nid: NodeId, node: &nd_
             let mid = (a + b) * 0.5 - c;
             let out = Vec3::new(mid.x, 0.0, mid.z).normalize_or_zero();
             let drop = 0.9;
-            g.part(Asphalt).quad_facing([a - Vec3::Y * drop, b - Vec3::Y * drop, b, a], out, cx.asphalt_c);
+            g.part(Asphalt).quad_facing([a - Vec3::Y * drop, b - Vec3::Y * drop, b, a], out, asphalt_c);
         }
     }
     if worn {
@@ -1199,12 +1287,14 @@ pub(super) fn draw_corners(cx: &StreetCtx, g: &mut Geometry) {
         for corner in list {
             let from = marks(g);
             let corner_cuts: Vec<Cut> = corner.arms.iter().flat_map(|a| cx.cuts.get(&a.2 .0).into_iter().flatten().copied()).collect();
-            kerb_ribbon(g, &corner.kerb, Some(&corner.normals), -1.0, CORNER_RIBBON, false, corner.stub, &corner_cuts, &cx.kerb_cols);
+            // [r25-walled] In the junction's street kit.
+            let cols = cx.kerb_cols_kit(cx.node_kit(node));
+            kerb_ribbon(g, &corner.kerb, Some(&corner.normals), -1.0, CORNER_RIBBON, false, corner.stub, &corner_cuts, &cols);
             if corner.apron.len() >= 3 {
-                g.part(Asphalt).ground_polygon(&corner.apron, ASPHALT_Y + 0.01, cx.asphalt_c);
+                g.part(Asphalt).ground_polygon(&corner.apron, ASPHALT_Y + 0.01, cx.asphalt_node(node));
             }
             if corner.fill.len() >= 3 {
-                corner_fill(g, corner, centre, cx.paving_c);
+                corner_fill(g, corner, centre, cols.paving);
             }
             // Bollards on the corner of a junction proper, behind the kerb
             // where turning lorries cut it.
@@ -1221,7 +1311,7 @@ pub(super) fn draw_corners(cx: &StreetCtx, g: &mut Geometry) {
                 lift_since(g, &from, |p| cx.corner_z(nid, corner, p));
             }
         }
-        if cx.inp.land_value.at(centre) < 0.35 {
+        if cx.inp.land_value.at(centre) < 0.35 || cx.node_kit(node).is_some_and(|k| k.worn) {
             weather_tail(g, worn);
         }
     }

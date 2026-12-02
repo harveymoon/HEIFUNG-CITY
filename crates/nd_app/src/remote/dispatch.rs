@@ -1224,6 +1224,24 @@ mod dispatch_tests {
         app
     }
 
+    /// [r25-camwalk] (P25-2) In walk mode a `camera` with a distance is an
+    /// orbit's: it leaves the walk and the orbit keeps the pose given; a
+    /// `look_at` alone moves the walk.
+    #[test]
+    fn a_camera_distance_leaves_walk_mode() {
+        let mut app = app();
+        app.world_mut().spawn((crate::camera::OrbitCamera { target: Vec3::ZERO, yaw: 0.7, pitch: 0.85, distance: 400.0, lift: 0.0 }, Transform::default()));
+        *app.world_mut().resource_mut::<CameraMode>() = CameraMode::Walk;
+        let (code, body) = send(&mut app, json!({"cmd": "camera", "look_at": [40.0, 30.0]}));
+        assert_eq!(code, 200, "{body}");
+        assert_eq!(body["camera"]["mode"], json!("walk"));
+        let (code, body) = send(&mut app, json!({"cmd": "camera", "look_at": [40.0, 30.0], "distance": 200.0}));
+        assert_eq!(code, 200, "{body}");
+        assert_eq!(body["camera"]["mode"], json!("orbit"), "{body}");
+        assert_eq!(body["camera"]["distance"], json!(200.0));
+        assert!(app.world().resource::<WalkState>().keep_orbit);
+    }
+
     /// [sound] `audio` reads the mixer, sets sliders (refusing nonsense)
     /// and names its cues; with no sound card it says so.
     #[test]

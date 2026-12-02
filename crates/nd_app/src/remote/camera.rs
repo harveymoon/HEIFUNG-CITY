@@ -23,9 +23,8 @@ pub(super) fn camera_pose(ctx: &Ctx) -> Value {
                 // The eye as `control_camera` will place it from these
                 // parameters; the transform itself lags a frame behind a
                 // remote camera command.
-                let (sy, cy) = cam.yaw.sin_cos();
-                let (sp, cp) = cam.pitch.sin_cos();
-                let eye = cam.target + Vec3::new(sy * cp, sp, cy * cp) * cam.distance;
+                // [r25-camwalk] (P25-1) Kept over the ground as drawn.
+                let eye = crate::camera::lifted_eye(&ctx.sim.world, ctx.tools.depth, cam);
                 json!({
                     "mode": "orbit", "target": [round(cam.target.x), round(cam.target.z)], "distance": round(cam.distance),
                     "yaw": round(cam.yaw), "pitch": round(cam.pitch), "eye": [round(eye.x), round(eye.y), round(eye.z)],
@@ -65,6 +64,7 @@ pub(super) fn camera(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         crate::camera_bookmarks::recall(&ctx.sim, s, &mut ctx.fly);
         return Ok(json!({ "bookmark": n, "flying_to": v }));
     }
+    let was = *ctx.mode;
     if let Some(mode) = opt_str(cmd, "mode")? {
         *ctx.mode = match mode.to_ascii_lowercase().as_str() {
             "orbit" => CameraMode::Orbit,
@@ -72,6 +72,18 @@ pub(super) fn camera(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             "drive" => CameraMode::Drive,
             _ => return Err(format!("unknown camera mode {mode:?}; orbit, walk or drive")),
         };
+    } else if was == CameraMode::Walk && field(cmd, "distance").is_some() {
+        // [r25-camwalk] (P25-2) A distance is an orbit's: it leaves walk
+        // mode for the orbit view (the photographer's "orbit" pictures
+        // came out at street level).
+        *ctx.mode = CameraMode::Orbit;
+    }
+    // [r25-camwalk] Out of the street view into the orbit with a pose
+    // given: the orbit keeps that pose (not the one over where the walk
+    // or the drive ended).
+    let posed = ["look_at", "x", "z", "y", "distance", "yaw", "pitch"].iter().any(|k| field(cmd, k).is_some());
+    if was.street() && *ctx.mode == CameraMode::Orbit && posed {
+        ctx.walk.keep_orbit = true;
     }
     let w = &ctx.sim.world;
     let mut follow: Option<Selection> = None;
@@ -214,12 +226,11 @@ pub(super) fn camera(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             walk.pos.z = z;
         }
         // [r14-photofix] Never inside a parked car. [r17-fixes] On a
-        // footway, not in a tree or on the lake (photo F8).
+        // footway, not in a tree or on the lake (photo F8). [r25-camwalk]
+        // (P25-2) On open pavement, clear of walls and columns.
         if look_at.is_some() || x.is_some() || z.is_some() {
-            let p = crate::camera::walk_footing(&ctx.sim.world, Vec2::new(walk.pos.x, walk.pos.z));
-            let p = crate::camera::clear_of_parked_cars(&ctx.sim.world, p);
-            walk.pos.x = p.x;
-            walk.pos.z = p.y;
+            let (p, _) = crate::camera::walk_start(&ctx.sim.world, Vec2::new(walk.pos.x, walk.pos.z));
+            walk.pos = Vec3::new(p.x, crate::camera::walk_eye_at(&ctx.sim.world, p), p.y);
         }
         if let Some(y) = yaw {
             walk.yaw = y;
