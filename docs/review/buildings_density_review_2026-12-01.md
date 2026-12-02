@@ -22,7 +22,7 @@ Real cities do not work like that. Sham Shui Po and Mong Kok in Hong Kong, the K
 2. **A flat-size step on each building ("split").** A Low block can hold 3, 4 or 6 homes a floor. Each home is cheap, but rent per m² is high.
 3. **Dense, full, poor blocks on dear land stay cheap.** They get denser (split flats, add floors, rebuild taller at the same tier) instead of being rebuilt as Mid or High.
 4. **Towers read occupancy.** A site full of households is expensive and slow to assemble, and towers get a bonus for standing near other towers. Supertalls end up with supertalls, and the Stacks stay away because of occupancy, as you suggested.
-5. **Stacks become the cheap, low-density form.** On dense land the poor live in tenements, walled-city blocks and pencil towers, not container boxes.
+5. **Stacks become the cheap, low-density form.** On dense land the poor live in tenements and pencil towers, not container boxes. Your 2026-12-01 district-stories decisions still hold: the Walled Quarter and the Shantytown may have container Stacks, and in the denser Walled Quarter they do not last long. There they are rebuilt as the Walled Quarter's own dense cheap blocks, not as Mid flats.
 
 Size: about four medium pieces of work after one small decision (drop r25-tall's Low→Mid rule). See section 7.
 
@@ -37,8 +37,8 @@ Size: about four medium pieces of work after one small decision (drop r25-tall's
 - **Will this empty lot build?** It depends on demand for the zone, scaled by housing tax, dirty industry nearby, district levies and decks (`nd_sim/src/world/develop.rs:827-931`).
 - **Tier (class)** comes from land value: Low under 0.38, Mid under 0.58, High above (`buildings.rs:72-86`). Three things can nudge it:
   - **Town-wide demand.** A housing crisis makes every new home Low, and unmet demand for cheaper homes pulls the tier down (`develop.rs:1120-1139`). None of this is local: the game never asks who lives around this lot.
-  - **The district look** (`nd_sim/src/districts.rs:371-400`). Kowloon and Patchwork build Low, **but Mid on High land**. So even your Walled Quarter cannot keep cheap homes on dear land. Suburban, Capsule, Harbour and GlassCampus are never Low. SkylineLuxe and TechCampus build a tier up.
-- **Floors** start from a random base (homes 2-7). Tier raises them: Mid +1, High ×1.8 +2. They are then pulled up toward the "pressure floors" set by people density (`nd_sim/src/world/mod.rs:1496-1538`). The cap comes from the floors of every building within 150 m (`mod.rs:1464-1492`).
+  - **The district look** (`nd_sim/src/districts.rs:371-400`). The Kowloon look (the Walled Quarter story) and the Patchwork look (the Shantytown story) build Low, **but Mid on High land**. So even your Walled Quarter cannot keep cheap homes on dear land. Suburban, Capsule, Harbour and GlassCampus are never Low. SkylineLuxe and TechCampus build a tier up.
+- **Floors** start from a random base (homes 2-7). Tier raises them: Mid +1, High ×1.8 +2. They are then pulled up toward the "pressure floors" set by people density (`nd_sim/src/world/mod.rs:1496-1538`). The cap comes from the floors of every building within 150 m plus the lot's footfall (`mod.rs:1464-1492`).
 - **Homes** = floors × 3 / 2 / 1 by tier, times the number of merged plots. **Lot area is ignored**: a 300 m² plot and a 1,100 m² plot of the same tier and height hold the same number of homes.
 - **Rent per home** = 18 / 42 / 110 × (0.6 + land value) × condition × local vacancy (`buildings.rs:1122`). A Low home on land worth 0.8 rents for about 25 a day; a High home there rents for about 150. **Cheap rent on dear land is already possible in the formula.** The other rules are what stop it.
 - **Who moves in.** Each household takes the best tier it can afford at 35% of its income. One household takes one home, whatever its size (`nd_sim/src/world/trips/household.rs:354-416`). Crowding exists only as a stress figure (room for 3 / 4 / 5 people by tier, `world/stress.rs:293-299`).
@@ -50,8 +50,8 @@ Size: about four medium pieces of work after one small decision (drop r25-tall's
 
   Each option is weighed by the neighbours within 60 m, but **only buildings built earlier** (`adjacency.rs:152-200`). Supertalls are in the "Special" family, which counts as neutral, so the Stacks do not avoid them. A tower that arrives later never changes the Stacks already beside it.
 - **Every day after that** (`develop.rs:685-765`):
-  - **Low on High land.** After 3 days (`REDEVELOP_DAYS`, `mod.rs:536`) the block is torn down and rebuilt at the land's tier. It does not matter how full it is.
-  - **Full buildings** refit one tier up (15% a day).
+  - **Low on High land.** After 3 days (`REDEVELOP_DAYS`, `mod.rs:536`) the block is torn down and rebuilt at the land's tier (`develop.rs:723-760`). How full it is matters in one way only: it waits while the town has no free homes for its tenants, and it waits during a cheap-homes crisis. It never asks whether the block is dense or how many people would lose a cheap home.
+  - **Full buildings** refit one tier up in place (15% a day), but not from Low on High land, and not homes while the town is short of cheap homes (`develop.rs:762-770`). Blocks above their land's tier step down (6% a day).
   - **Densify** rebuilds taller where pressure floors are far above the building's floors (`world/estate/growth.rs:11-217`).
   - **Half-empty Mid or High blocks** are sold a tier down (`growth.rs:268-316`). This is the only rule that reads occupancy.
 - **League towers** need land value of 0.6 or more, pressure floors of 9 or more, and 50 neighbour floors within 160 m (`nd_sim/src/world/towers.rs:140-325`). The site grows from the cheapest touching plots. Once built, the tower lifts land value by 0.04-0.14 within up to 460 m (`towers.rs:526-538`). That pushes the cheap blocks around it into "Low on High land", which is how flag 10 (Kalexa Tower beside Stacks) came about.
@@ -68,7 +68,7 @@ Size: about four medium pieces of work after one small decision (drop r25-tall's
 | Occupancy (full or empty) | foreclosing half-empty Mid/High blocks, rent vacancy, stress | building, rebuilding, tower sites |
 | Neighbours | floors within 150 m (height), land-value splats, style within 60 m (render only) | neighbours' class or how full they are, in any siting rule |
 
-One detail matters for later: **land value never looks at people.** A 20-floor Low block full of families lowers nearby land value by the same 0.07 as a one-storey shack (`develop.rs:452-459`).
+One detail matters for later: **land value does not count who lives in a building or how full it is.** (It does read crime, homeless camps and rubbish.) A 20-floor Low block full of families lowers nearby land value by the same 0.07 as a one-storey shack (`develop.rs:452-459`).
 
 <!-- pagebreak -->
 
@@ -89,10 +89,10 @@ Measured from the saves without running the game (scripts and CSVs in `Q:/BUILD_
 
 What the data says:
 
-- **The density pattern is upside down compared with Hong Kong.**
-  - In big82 the densest hectares are Low blocks of 17-20 floors on land worth about 0. They hold up to 587 people/ha gross, at about 8 a day rent.
+- **In big82 the density pattern is upside down compared with Hong Kong.**
+  - The densest hectares are Low blocks of 17-20 floors on land worth about 0. They hold up to 587 people/ha gross, at about 8 a day rent.
   - Lived-in hectares average 271 people/ha on cheap land, but only 71 on land of 0.75 and up.
-  - In blas60 the dense dear hectares are Mid blocks at 400-700 people/ha, not High ones.
+- **The island city is the other way round, but its dense dear land is not poor.** Lived-in hectares on land of 0.75 and up average 179 people/ha on day 59 and 319 on day 94 (main), against 75 and 88 on cheap land. The dense dear hectares are Mid blocks and the Kalexa City Block megablock at 400-700 people/ha, not Low ones.
 - **Luxury stands empty.** High homes on dear land are 6-44% occupied. In big82, 163 of the 283 High blocks have nobody living in them.
 - **Poor households are smaller, not more crowded.** People per home: Low 1.6-2.0, Mid 2.3-3.0, High 3.0-3.7. That is the opposite of "whole families in small flats".
 - **None of the 30 most valuable plots** in either city holds a Low home or a likely Stacks.
@@ -111,7 +111,8 @@ What the data says:
 
 - The branch mostly turned **Mid into High**: on dear land, Mid blocks fell from 395 to 129 (big) and from 384 to 165 (island). The new High blocks run about 61% full.
 - **Kalexa's ring:** 1,702 people lived within 150 m on day 59. On day 94 it was 1,471 on main and 921 on r25-tall, which is 37% fewer than main.
-- Dense dear hectares on the island fell from 319 to 244 people/ha.
+- Lived-in hectares on island land of 0.75 and up fell from 319 to 244 people/ha on average.
+- Part of the Kalexa ring's loss moved next door: the Kalexa City Block megablock, 197 m from the tower and just outside the ring, held 370 people on main and 2,531 on r25-tall. The island lost 8% of its people overall (21,967 to 20,196), the big city 1% (21,520 to 21,347).
 
 <!-- pagebreak -->
 
@@ -121,17 +122,17 @@ These figures come from web research and are rounded. Where sources disagree, th
 
 1. **Hong Kong's subdivided flats (2016 by-census).** The median subdivided flat is 10 m², or **5.3 m² per person**; for all households the figure is 15 m². About 210,000-220,000 people live in them, over half in Kowloon (Yau Tsim Mong, Sham Shui Po). Rent per ft² is **higher** than for ordinary small flats: about HK$39 against 28-37. *Lesson: poor people on dear land buy less space. Their rent per home is low and their rent per m² is the highest in town.* (LegCo research brief 2018; SCMP 2022)
 2. **Income and land value do not line up.** Median household income in 2022: Central & Western HK$42,300; Sham Shui Po HK$22,800. Mong Kok once reached about 130,000 people/km². (The Standard; SCMP; Wikipedia)
-3. **Kowloon Walled City.** About 33,000 people on 2.6 ha (1987 survey), or roughly 1.25 million/km². About 300-350 buildings went up without architects. **The airport flight path capped them at 13-14 storeys**, not money. *Lesson: informal building fills every lot up to a height cap.* (Wikipedia; ArchDaily)
+3. **Kowloon Walled City.** About 33,000 people on 2.6 ha (1987 survey), or roughly 1.25 million/km². About 300-350 buildings went up without architects. **The airport flight path capped them at about 13-14 storeys** (one paper says 17), not money. *Lesson: informal building fills every lot up to a height cap.* (Wikipedia; ArchDaily)
 4. **Dharavi, Mumbai.** About 2.1-2.6 km² and up to about 1 million people (density estimates disagree), next to India's richest business district. Under the slum rehabilitation scheme, each household gets a free 300 ft² flat, and the developer is paid in extra floor area it can sell: for example FSI 3.0, with 63% sold and 37% kept for rehousing. *Lesson: redeveloping a dense poor block keeps its people, in small flats, inside a taller mixed building.* (Wikipedia; Al Jazeera; housing.com; PMAY)
-5. **Assembling a site takes consent.** Hong Kong forces the sale of a whole lot only once a buyer holds 90% of the shares (80% for some older buildings). Mumbai needs 70% of tenants to agree. *Lesson: the more households a block holds, the harder it is to clear for a tower.* (Mayer Brown 2022; DEVB; Architexturez)
+5. **Assembling a site takes consent.** Hong Kong forces the sale of a whole lot only once a buyer holds 90% of the shares in a building under 50 years old. Since the 2024 amendment (in force December 2024) older buildings need less: 80% down to 65%, by age and area. Mumbai needs 70% of tenants to agree. *Lesson: the more households a block holds, the harder it is to clear for a tower.* (LegCo; Mayer Brown 2022 and 2024; Architexturez)
 6. **Holdouts are real but rare.** Macy's in New York built its store around a corner it could not buy (1900-1911). The Chongqing "nail house" stood alone in a dug-out pit in 2007. *Lesson: a shack beside a supertall should be a rare event with a story, not the normal case.*
 7. **Supertalls cluster because of zoning.** New York's 1961 zoning set a floor-area ratio per district and let unused floor area ("air rights") move to neighbouring lots. Towers go where many floors are allowed. (Skyscraper Museum; NYC Planning)
 8. **Tokyo** has 13 national zones, each with a floor-area ratio and height limits, and building within them needs no special approval. Micro-houses go up on lots as narrow as 2 m next to tall buildings. *Lesson: small, cheap lots can sit beside towers when the zone allows both.*
 9. **Old New York and the SRO.** The Lower East Side held 650-700 people per acre around 1900, over 1,000 on some blocks. New York banned new single-room buildings in 1955 and lost about 87% of its SRO units between 1970 and 1983. Rented homes "filter" down the income ladder at about 2.5% a year (Rosenthal 2014). *Lesson: when tiny cheap units are removed, the poor lose homes.*
-10. **Why the poor stay central:** transit. In the US, 19% of central-city residents are poor against 7.5% in suburbs (Glaeser, Kahn and Rappaport 2008).
-11. **When prime land is cleared by force** (Lagos 2016-17: more than 30,000 people evicted from the Lekki waterfront), the poor do not vanish; they move somewhere worse.
+10. **Why the poor stay central:** transit. In the US in 2000, 19.9% of central-city residents were poor against 7.5% in suburbs (Glaeser, Kahn and Rappaport 2008).
+11. **When prime land is cleared by force** (Lagos, November 2016 to April 2017: more than 30,000 people evicted from Otodo-Gbame on the Lekki waterfront, by Amnesty International's count), the poor do not vanish; they move somewhere worse.
 
-**Soft numbers:** Dharavi's density, the nail-house settlement, Tokyo lot sizes beyond the one 2 m example, and whether Hong Kong's 2022 compulsory-sale proposal became law.
+**Soft numbers:** Dharavi's density, the nail-house settlement, the Walled City's height cap, and Tokyo lot sizes beyond the one 2 m example.
 
 <!-- pagebreak -->
 
@@ -145,12 +146,12 @@ Treat **value**, **class** and **density** as three numbers that can combine fre
 
 | land value | density | who | real example | how it is built in the game |
 |---|---|---|---|---|
-| dear | high | poor | Sham Shui Po, the Walled Quarter | Low tier, split flats (4-6 homes a floor), families of 3-5 per home, tenements, walled-city blocks, pencil towers up to the cap. About 20-27 rent per home, the highest rent per m². Slow to redevelop. |
+| dear | high | poor | Sham Shui Po, the Walled Quarter | Low tier, split flats (4-6 homes a floor), families of 3-5 per home, tenements and pencil towers up to the cap (walled-city blocks in the Walled Quarter). About 20-27 rent per home, the highest rent per m². Slow to redevelop. |
 | dear | high | rich | Central | High tier towers and offices, 1-2 homes a floor. Supertalls next to supertalls. |
 | dear | low | anyone | car parks, empty luxury, one-storey shops | **the** tower and redevelopment site: few people to move |
 | middle | high / mid | mixed | old Kowloon streets, tenements | Mid blocks and tenements; old buildings slowly filter down a tier |
 | cheap | high | poor | outer estates (big82's 17-20 floor Low blocks) | Low towers; fine as they are |
-| cheap | low | poor | the edge, Shantytown | Shacks, trailers, huts and **Stacks** |
+| cheap | low | poor | the edge, the Shantytown | Shacks, trailers, huts and **Stacks** |
 | middle | low | well-off | suburbs, Quiet Acres | Suburb and McMansion |
 
 ### The new numbers (only two)
@@ -175,11 +176,11 @@ Treat **value**, **class** and **density** as three numbers that can combine fre
 When a cell is crowded and its Low homes are almost full, try the cheapest step first:
 
 1. **Split flats.** Raise `split` by one, up to 2. Nothing is rebuilt.
-2. **Add floors.** Add 1-2 rooftop floors, up to the height cap. Kowloon and Walled Quarter may already go 4 floors over (`districts.rs:319`).
+2. **Add floors.** Add 1-2 rooftop floors, up to the height cap. The Walled Quarter (Kowloon look) may already go 4 floors over (`districts.rs:319`).
 3. **Rebuild tall at the same tier.** `densify` and `buy_out_and_rebuild` (`growth.rs:11-397`) keep Low when the cell is dense and mostly Low (for example `crowding` > 1 and `low_share` > 0.6), instead of using the land's tier.
 4. **Rarely, a mixed rebuild at the land's tier.** This is allowed only if the new building holds **at least as many homes as the old one** (no net loss). Otherwise the rebuild waits.
 
-**Stacks are not on this ladder.** They are the cheap, low-density form for the edge and for empty lots on cheap land. In a dense cell, cheap housing is drawn as Tenement, WalledCity or PencilTower.
+**Stacks are not on this ladder.** They are the cheap, low-density form for the edge and for empty lots on cheap land. In a dense cell, cheap housing is drawn as Tenement or PencilTower; in the Walled Quarter, as its own walled blocks. Container Stacks may still go up in the Walled Quarter and the Shantytown, as you decided on 2026-12-01; in the dense Walled Quarter they are among the first to be rebuilt, at the same Low tier and denser.
 
 ### How neighbours fit
 
@@ -187,8 +188,8 @@ When a cell is crowded and its Low homes are almost full, try the cheapest step 
 - **Occupancy keeps the Stacks away, as you suggested.** Divide the tower site score by the number of households that would have to move (`1 + households / K`). Sites full of families score low. Car parks, empty luxury and one-storey shops score high. Towers therefore drift toward the empty dear land and other towers, away from the full poor blocks.
 - **Site assembly needs consent.** A plot full of households joins a tower site only if the buyer wins most of them over. The chance falls as households rise, like Hong Kong's 80-90% rule. If one small plot refuses, the tower may be built around it once in a while: a **holdout** with a news item. That is the rare, deliberate version of flag 10.
 - **The renderer gets the cell's density.** Pass the density and `low_share` to the style picker (`nd_procgen/src/buildings/choose.rs`, through `Extras`, as r25-tall did with `prime_site`):
-  - dense cells, cheap or dear: Tenement, WalledCity, PencilTower;
-  - Stacks, Shacks and Huts only on low-density cells.
+  - dense cells, cheap or dear: Tenement and PencilTower; WalledCity only in the Walled Quarter (district stories phase 1 takes its styles out of the plain city's menus);
+  - Stacks, Shacks and Huts only on low-density cells, apart from container Stacks in the Walled Quarter and the Shantytown.
 
   Also move the league tower style from the neutral "Special" family to "Spire", so the existing Slum–Spire dislike (`adjacency.rs:98`) applies.
 - **Land value can learn about people (optional, later).** The −0.07 for Low homes (`develop.rs:452-459`) could depend on how full they are, and footfall could help shops. This needs care, because the tier thresholds read this grid.
@@ -221,9 +222,9 @@ When a cell is crowded and its Low homes are almost full, try the cheapest step 
 **Change:**
 
 - **The rebuild tier at the end of a redevelopment sale.** It currently rebuilds at the land's tier "whatever the town is short of" (`redevelop.rs:338` → `buy_out_step`, `growth.rs:480-518`). It should read the block density: keep Low in a dense, mostly Low cell, and otherwise apply the no-net-loss test. **This change alone should cancel most of the +22% rent and −5 to −10% homes.**
-- **The "no slum styles on land worth 0.5 or more" swap** (`SLUM_MAX_LAND_VALUE`, `buildings.rs:825`; `choose.rs:15-62`). Base it on density instead of land value: dense cells get tenements and walled-city forms, and Stacks only go on low-density cells. Exempt Kowloon and Walled Quarter districts from the swap. Today it turns them into pencil towers and twin slabs.
+- **The "no slum styles on land worth 0.5 or more" swap** (`SLUM_MAX_LAND_VALUE`, r25-tall `nd_sim/src/buildings.rs:825`; r25-tall `nd_procgen/src/buildings/choose.rs:10-50`). Base it on density instead of land value: dense cells get tenements and pencil towers, and Stacks only go on low-density cells. Exempt the Walled Quarter (Kowloon look) and the Shantytown (Patchwork look), which keep their own looks and their container Stacks. Today the swap turns the Walled Quarter's cheap homes into pencil towers and twin slabs.
 - **The tower "ring" buy-in** (`tower_site`, r25-tall `world/towers.rs:308-353`). It buys every low-rise (6 floors or fewer) touching the site, or drops the site. Make it consent-based on households, with a rare holdout. Make the tower-shadow ×1.5 rate (`redevelop.rs:36-63`) depend on how full the shadowed blocks are.
-- **The Kowloon/Patchwork look on High land** (`districts.rs:373, 377` on main). Keep Low when the cell is dense, instead of building Mid.
+- **The Kowloon look (Walled Quarter) and Patchwork look (Shantytown) on High land** (`districts.rs:373, 377` on main). Keep Low when the cell is dense, instead of building Mid.
 
 **Recommendation:** keep r25-tall parked. Start the density lane from r25-tall with the Low→Mid rule removed, and merge the two together once the calibration targets in section 7 are met.
 
@@ -251,13 +252,18 @@ When a cell is crowded and its Low homes are almost full, try the cheapest step 
 - High homes on dear land at 70% occupancy or more;
 - no likely Stacks within 60 m of a league tower except recorded holdouts.
 
+### How this fits what you already decided
+
+- **District stories (todo.md, decisions of 2026-12-01).** Decision 6 says the Walled Quarter and the Shantytown may have container Stacks and the Walled Quarter's should not last long. This plan keeps that: Stacks stay allowed there, and in the dense Walled Quarter they are rebuilt early, as denser Low blocks. Phase 1 of that work gives the Walled Quarter its own look and takes its styles out of the plain city's menus, so this plan draws dense cheap blocks elsewhere as tenements and pencil towers, not walled-city blocks.
+- **Later (not scheduled).** Nothing here touches the items you put off (one time scale, the military base).
+
 ### Questions for Harvey (recommended answers)
 
 1. **Drop r25-tall's rule that makes new Low homes on High land into Mid?** Recommended: **yes**, drop it.
 2. **Measure density as people living on the block (residents per hectare), not people passing through?** Recommended: **yes**. Count residents from homes. Keep the existing people-present figure for height.
 3. **Should a dense, full, poor block on dear land stay cheap for good?** Recommended: **it stays cheap, and redevelopment is slow.** A rebuild only goes ahead if it keeps at least as many homes as before.
 4. **Add flat splitting (3 → 4 → 6 homes a floor, cheaper per home, dearer per m²)?** Recommended: **yes**. It is the Hong Kong mechanism and the cheapest way to add homes.
-5. **Where may Stacks appear?** Recommended: **only on low-density cells.** On dense land, dear or cheap, poor housing is drawn as tenements, walled-city blocks and pencil towers. Walled Quarter and Kowloon districts keep their walled-city look on any land.
+5. **Where may Stacks appear?** Recommended: **on low-density cells, plus the Walled Quarter and the Shantytown as you decided on 2026-12-01.** On dense land elsewhere, dear or cheap, poor housing is drawn as tenements and pencil towers. The Walled Quarter keeps its own walled look on any land, and its Stacks are rebuilt soon as denser Low blocks, not as Mid.
 6. **Allow rare holdouts (a small poor block a tower is built around), with a news item?** Recommended: **yes**, at most one per tower, and rare.
 7. **Should towers prefer to stand near other towers?** Recommended: **yes**, a clustering bonus within about 300 m, keeping the 45 m minimum gap.
 8. **Should a household's size matter when it picks a home (big poor families crowd into small flats)?** Recommended: **later**, after phases 1-5.
@@ -272,6 +278,7 @@ When a cell is crowded and its Low homes are almost full, try the cheapest step 
 - Six saves plus blas62, read directly without the game.
 - About 20 web searches.
 - Spot checks of the key lines for this document: tier thresholds, homes per floor, rent, `Look::tier`, the 3-day rule, the Homes land-value splat, and r25-tall `develop.rs:1112`.
+- A second reader re-opened every code reference on main and on r25-tall, recomputed the Kalexa ring (1,702 / 1,471 / 921 people, nearest Low block 17 m, 6 container-built), the 163 empty High blocks out of 283 in big82, the big82 tier table, the Mid-to-High shift (395 to 129, 384 to 165) and the rent and homes changes from the saved CSVs, and checked five sources (Hong Kong subdivided flats, Walled City, Hong Kong compulsory sale, Glaeser et al., Otodo-Gbame).
 
 **Not checked:**
 
