@@ -545,6 +545,9 @@ struct State {
     /// The options column's width, set by dragging the divider left of it
     /// (`None`: `INFO_WIDTH`).
     info_w: Option<f32>,
+    /// [r25-buildtext] A size the remote API holds the window at (layout
+    /// checks and screenshots), until it is cleared.
+    forced: Option<(f32, f32)>,
     /// [r19-buildsearch] What is typed in the search box: while it holds a
     /// word the grid shows the matches from every section.
     query: String,
@@ -580,6 +583,21 @@ pub fn show_sub(ctx: &egui::Context, cat: Cat, sub: Option<&'static str>) {
     st.sub = sub;
     ctx.data_mut(|d| d.insert_temp(state_id(), st));
     set_open(ctx, true);
+}
+
+/// [r25-buildtext] Set the info column's width (points), as dragging the
+/// divider does; clamped to what the window allows when drawn.
+pub fn set_info_width(ctx: &egui::Context, w: f32) {
+    let mut st: State = ctx.data(|d| d.get_temp(state_id())).unwrap_or_default();
+    st.info_w = Some(w.max(INFO_MIN_WIDTH));
+    ctx.data_mut(|d| d.insert_temp(state_id(), st));
+}
+
+/// [r25-buildtext] Hold the window at a size (points), or let it go (None).
+pub fn set_forced_size(ctx: &egui::Context, size: Option<(f32, f32)>) {
+    let mut st: State = ctx.data(|d| d.get_temp(state_id())).unwrap_or_default();
+    st.forced = size;
+    ctx.data_mut(|d| d.insert_temp(state_id(), st));
 }
 
 /// [r19-buildsearch] Type into the search box (the remote API's `tool
@@ -693,15 +711,20 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: Rect) {
     let mut st: State = ctx.data(|d| d.get_temp(state_id())).unwrap_or_default();
     let mut keep = true;
     let size = egui::vec2(940.0f32.min(content.width() - 24.0), 440.0f32.min(content.height() - 24.0));
-    egui::Window::new("Build")
+    let mut win = egui::Window::new("Build")
         .id(egui::Id::new("build_window"))
         .title_bar(false)
         .resizable(true)
         .constrain_to(content)
         .default_pos(egui::pos2(content.left() + 12.0, content.bottom() - size.y - 12.0))
         .default_size(size)
-        .min_size(egui::vec2(560.0, 260.0))
-        .show(ctx, |ui| {
+        .min_size(egui::vec2(560.0, 260.0));
+    // [r25-buildtext] Held at a size by the remote API.
+    if let Some((w, h)) = st.forced {
+        let f = egui::vec2(w.min(content.width() - 24.0), h.min(content.height() - 24.0));
+        win = win.fixed_size(f).current_pos(egui::pos2(content.left() + 12.0, content.bottom() - f.y - 12.0));
+    }
+    win.show(ctx, |ui| {
             keep = pane::title_bar(ui, "Build", None);
             // [r19-buildsearch] The search box, over all three columns.
             let (esc, focus_key) = search_keys(ui.ctx());
@@ -1150,6 +1173,9 @@ fn icon(painter: &egui::Painter, r: Rect, item: Item, col: Color32) {
 }
 
 /// What an item costs and does: the hovered one, else the one picked.
+/// [r25-buildtext] Its name, the figures (one labelled grid, nothing said
+/// twice), what it is and does for the city (`build_text`), then live
+/// figures from the city.
 fn info(ui: &mut egui::Ui, p: &mut UiCtx, item: Item, hovered: bool) {
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(item.label()).color(GOLD).strong().font(crate::ui::theme::lead()));
@@ -1162,165 +1188,313 @@ fn info(ui: &mut egui::Ui, p: &mut UiCtx, item: Item, hovered: bool) {
             let picked = current_item(p.tools).is_some_and(|c| c.same(item)) && p.tools.tool == Tool::Buildings;
             let shown = if picked { pl.with_tier(p.tools.build_tier) } else { pl };
             figures(ui, shown);
-            // The picked item's notes are in the options below.
-            if !picked {
-                super::tools::placeable_info(ui, p.sim, shown);
-            }
         }
-        Item::RailPiece(f) => {
-            figures(ui, Placeable::Rail(f));
-            let (w, d) = nd_sim::Facility::size(f);
-            row(ui, "footprint", format!("{w:.0} × {d:.0} m, track on one side, a street on the other"));
-        }
-        Item::Road(label) => {
-            hint(ui, super::tools::preset_hint(label));
-            if label == "Roundabout" {
-                hint(ui, help::ROAD_ROUNDABOUT);
-            } else if label == "Interchange" {
-                hint(ui, help::ROAD_INTERCHANGE);
-            } else if label == "Path" {
-                hint(ui, help::ROAD_PATH);
-            }
-        }
-        Item::Track => hint(ui, help::ROAD_RAIL),
-        Item::Beach => {
-            let n = p.sim.world.shore.beaches.len();
-            let open = p.sim.world.shore.beaches.values().filter(|b| b.usable()).count();
-            row(ui, "beaches", format!("{n} ({open} open and reachable) · {} on the sand now", p.sim.world.shore.bathers()));
-            hint(ui, BEACH_NOTE);
-        }
-        Item::NaturePark => {
-            let n = p.sim.world.lots.values().filter(|l| l.shore.nature).count();
-            row(ui, "nature park plots", format!("{n}"));
-            hint(ui, NATURE_NOTE);
-        }
+        Item::RailPiece(f) => figures(ui, Placeable::Rail(f)),
         Item::Zone(lu) => {
             // [r4-leisure] Commercial: the highest of its sub-zones'.
             let demand = if lu == LandUse::Commercial { p.sim.world.commercial_demand_overall() } else { p.sim.world.economy.demand_for(lu) };
             let col = super::theme::rgb_f(crate::map_layers::zone_hue(lu));
             ui.add(egui::ProgressBar::new(demand).text(format!("demand {:.0}%", demand * 100.0)).fill(col.gamma_multiply(0.7)).desired_height(18.0));
-            // [civic-demand] What the city is short of, for civic and parks.
-            if let Some(r) = p.sim.world.economy.demand_reason(lu) {
-                hint(ui, &r);
-            }
-            hint(ui, zone_note(lu));
-        }
-        Item::District => hint(ui, super::districts::TOOL_HINT),
-        Item::BusLines => {
-            let t = &p.sim.world.economy.transit;
-            row(ui, "network", format!("{} lines · {} depots for {} buses", p.sim.world.transit.routes.len(), t.depots, t.depot_capacity));
-            ui.label(egui::RichText::new(help::tool_short(Tool::Transit)).small().weak()).on_hover_text(help::tool_hint(Tool::Transit));
-            if t.depots == 0 {
-                hint(ui, "Buses need a depot first: Transit, Buses, Bus depot.");
-            }
-            let taxis = p.sim.world.taxis.counts();
-            hint(ui, &format!("Taxis run themselves: a company opens where people want cabs ({} cabs now).", taxis.cabs));
-        }
-        Item::CableLines => {
-            let s = &p.sim.world.cable.stats;
-            row(ui, "network", format!("{} lines · {} stations · {:.1} km of rope", s.lines, s.stations, s.rope_m / 1000.0));
-            hint(ui, &format!("Gondola: a loop of 10-seat cabins, short waits, spans up to {:.0} m, may turn at stations. Aerial tramway: two 100-seat cabins between two stations, spans up to {:.1} km. Stations go on roofs, lots or hillsides; pylons rise to clear what is below.", nd_sim::cable::GONDOLA.max_span, nd_sim::cable::TRAMWAY.max_span / 1000.0));
-            hint(ui, &format!("Station {:.0} ({:.0}/day with its staff); rope {:.0}/m; pylons from {:.0}. Best up a hill or across water, where the streets go round.", nd_sim::cable::GONDOLA.station_cost, nd_sim::cable::GONDOLA.station_upkeep, nd_sim::cable::GONDOLA.cost_per_m, nd_sim::cable::GONDOLA.pylon_cost));
         }
         Item::MetroLines => {
-            let s = &p.sim.world.subway.stats;
-            row(ui, "network", format!("{} stations · {} lines · {:.1} km", s.stations, s.lines, s.tunnel_m / 1000.0 + 0.0));
-            // [metro-ux]
-            hint(ui, "Click stations in order on the Metro layer (M); the tunnel to each is drawn as you go. Click the first station again for a loop; Enter or Finish lays the line.");
-            if s.stations < 2 {
-                hint(ui, "Place two metro stations first: Transit, Metro, Metro station.");
+            use nd_sim::subway as m;
+            rows(
+                ui,
+                &[
+                    ("tunnel", format!("{} a metre, {} a km a day", money(m::TUNNEL_COST_PER_M), money(m::TUNNEL_UPKEEP_PER_KM))),
+                    ("trains", format!("every {} min each way, 05:00 to midnight", m::DEFAULT_HEADWAY)),
+                    ("fare", format!("${:.2}", m::FARE)),
+                ],
+            );
+        }
+        Item::CableLines => {
+            use nd_sim::cable::{GONDOLA, TRAMWAY};
+            rows(
+                ui,
+                &[
+                    ("station", format!("{}, {} a day", money(GONDOLA.station_cost), money(GONDOLA.station_upkeep))),
+                    ("rope", format!("{} a metre, pylons from {}", money(GONDOLA.cost_per_m), money(GONDOLA.pylon_cost))),
+                    ("gondola", format!("10-seat cabins, spans up to {:.0} m", GONDOLA.max_span)),
+                    ("tramway", format!("two 100-seat cabins, spans up to {:.1} km", TRAMWAY.max_span / 1000.0)),
+                ],
+            );
+        }
+        Item::BusLines => rows(ui, &[("buses", format!("up to {} a depot", nd_sim::transit::DEPOT_CAPACITY))]),
+        _ => {}
+    }
+    super::build_text::show(ui, &super::build_text::about(item));
+    live(ui, p, item);
+}
+
+/// "$1,200".
+fn money(x: f32) -> String {
+    crate::ui::fmt::dollars(x as f64)
+}
+
+/// [r25-buildtext] What the city has of it now, under the text.
+fn live(ui: &mut egui::Ui, p: &mut UiCtx, item: Item) {
+    let w = &p.sim.world;
+    let mut out: Vec<(&str, String)> = Vec::new();
+    match item {
+        Item::Beach => {
+            let n = w.shore.beaches.len();
+            let open = w.shore.beaches.values().filter(|b| b.usable()).count();
+            out.push(("beaches", format!("{n} ({open} open and reachable) · {} on the sand now", w.shore.bathers())));
+        }
+        Item::NaturePark => out.push(("nature park plots", format!("{}", w.lots.values().filter(|l| l.shore.nature).count()))),
+        Item::BusLines => {
+            let t = &w.economy.transit;
+            out.push(("network", format!("{} lines · {} depots for {} buses", w.transit.routes.len(), t.depots, t.depot_capacity)));
+            out.push(("taxis", format!("{} cabs", w.taxis.counts().cabs)));
+        }
+        Item::CableLines => {
+            let s = &w.cable.stats;
+            out.push(("network", format!("{} lines · {} stations · {:.1} km of rope", s.lines, s.stations, s.rope_m / 1000.0)));
+        }
+        Item::MetroLines => {
+            let s = &w.subway.stats;
+            out.push(("network", format!("{} stations · {} lines · {:.1} km", s.stations, s.lines, s.tunnel_m / 1000.0)));
+        }
+        Item::Place(Placeable::Toll(_)) if !w.tolls.booths.is_empty() => {
+            let t = &w.tolls;
+            out.push(("tolls", format!("{} booths · {} cars paid today · {} taken", t.booths.len(), t.paid_today, money(t.revenue_today()))));
+        }
+        Item::Place(Placeable::Service(k, _)) if k.is_landmark() => {
+            if let Some(b) = w.landmark(k).and_then(|b| w.buildings.get(b)) {
+                out.push(("built", b.name.clone()));
             }
         }
+        Item::Place(Placeable::Dock(_)) => {
+            let s = &w.ports.stats;
+            out.push(("docks", format!("{} port{} · {} terminal{} · {} ship{} out", s.ports, super::fmt::s(s.ports), s.terminals, super::fmt::s(s.terminals), s.ships_out, super::fmt::s(s.ships_out))));
+            out.push(("today", format!("{} loads landed, {} waiting · {} ferry riders, {} cars · fares {}", s.freight_landed_today, s.waiting_cargo, s.ferry_riders_today, s.cars_ferried_today, money(s.ferry_fares_today))));
+        }
+        Item::RailPiece(_) => {
+            let r = &w.rail.stats;
+            out.push(("rail", format!("{} station{} · {} yard{} · {} train{} out · {} riders today", r.stations, super::fmt::s(r.stations), r.yards, super::fmt::s(r.yards), r.trains, super::fmt::s(r.trains), r.riders_today)));
+        }
+        Item::Zone(lu) => {
+            // [civic-demand] What the city is short of, for civic and parks.
+            if let Some(r) = w.economy.demand_reason(lu) {
+                ui.add_space(6.0);
+                section(ui, "IN THE CITY NOW");
+                ui.label(egui::RichText::new(r).small().color(IVORY));
+            }
+        }
+        _ => {}
+    }
+    if !out.is_empty() {
+        ui.add_space(6.0);
+        section(ui, "IN THE CITY NOW");
+        rows(ui, &out);
     }
 }
 
-/// Cost, upkeep, jobs, size and coverage of a placeable, as a small table.
-fn figures(ui: &mut egui::Ui, what: Placeable) {
-    egui::Grid::new(("build_figures", format!("{what:?}"))).num_columns(2).spacing(egui::vec2(10.0, 1.0)).show(ui, |ui| {
-        let mut r = |label: &str, value: String| {
-            ui.label(egui::RichText::new(label).small().weak());
-            ui.label(egui::RichText::new(value).small());
-            ui.end_row();
-        };
-        // [plant-groups] Solar and wind: per 1,000 m² of lot; the card by
-        // the pointer shows the figures for the lot under it.
-        let per = match what {
-            Placeable::Plant(k) => k.reference_area().map(|a| 1000.0 / a),
-            _ => None,
-        };
-        match per {
-            Some(f) => {
-                r("cost", format!("{} per 1,000 m²", crate::ui::fmt::dollars((what.cost() * f) as f64)));
-                r("upkeep", format!("{} a day per 1,000 m²", crate::ui::fmt::dollars((what.upkeep() * f) as f64)));
-            }
-            None => {
-                r("cost", crate::ui::fmt::dollars(what.cost() as f64));
-                r("upkeep", format!("{} a day", crate::ui::fmt::dollars(what.upkeep() as f64)));
-            }
+/// [r25-buildtext] How strongly a building moves the land value near it.
+fn land_value_row(radius: f32, weight: f32) -> Option<(&'static str, String)> {
+    if radius <= 0.0 || weight == 0.0 {
+        return None;
+    }
+    let how = match weight.abs() {
+        x if x >= 0.25 => "strongly ",
+        x if x >= 0.1 => "",
+        _ => "slightly ",
+    };
+    let verb = if weight > 0.0 { "raises" } else { "lowers" };
+    Some(("land value", format!("{how}{verb} it within {radius:.0} m")))
+}
+
+/// Cost, upkeep, jobs, size and every other figure of a placeable, as
+/// labelled rows. [r25-buildtext] The one place figures are shown: the
+/// text under them (`build_text`) never repeats them.
+pub fn figure_rows(what: Placeable) -> Vec<(&'static str, String)> {
+    let mut out: Vec<(&'static str, String)> = Vec::new();
+    // [plant-groups] Solar and wind: per 1,000 m² of lot; the card by
+    // the pointer shows the figures for the lot under it.
+    let per = match what {
+        Placeable::Plant(k) => k.reference_area().map(|a| 1000.0 / a),
+        _ => None,
+    };
+    match per {
+        Some(f) => {
+            out.push(("cost", format!("{} per 1,000 m²", money(what.cost() * f))));
+            out.push(("upkeep", format!("{} a day per 1,000 m²", money(what.upkeep() * f))));
         }
-        if what.jobs() > 0 {
-            r("jobs", format!("{}", what.jobs()));
+        None => {
+            out.push(("cost", money(what.cost())));
+            out.push(("upkeep", format!("{} a day", money(what.upkeep()))));
         }
-        if what.min_area() > 0.0 {
-            r("lot", format!("{:.0} m² or more", what.min_area()));
-        }
-        if let Placeable::Plant(k) = what {
+    }
+    if what.jobs() > 0 {
+        out.push(("jobs", format!("{}", what.jobs())));
+    }
+    if what.min_area() > 0.0 {
+        out.push(("lot", format!("{:.0} m² or more", what.min_area())));
+    }
+    match what {
+        Placeable::Plant(k) => {
             match per {
                 // [plant-scale] Thermal plants: sized to their site, capped.
                 Some(f) if k.sized_when_built() => {
                     let (lo, hi) = k.size_range();
-                    r("output", format!("{:.0} MW per 1000 m²: {:.0} MW on {:.0} m² up to {:.0} MW on {:.0} m² (more ground is yard)", k.capacity_mw() * f, k.capacity_at(lo), k.min_area(), k.capacity_at(hi), k.max_area()));
+                    out.push(("output", format!("{:.0} MW per 1,000 m²: {:.0} MW on {:.0} m² up to {:.0} MW on {:.0} m² (more ground is yard)", k.capacity_mw() * f, k.capacity_at(lo), k.min_area(), k.capacity_at(hi), k.max_area())));
                 }
                 Some(f) => {
-                    r("output", format!("{:.0} MW per 1000 m², up to {:.0} MW a lot", k.capacity_mw() * f, k.capacity_mw() * nd_sim::power::MAX_LOT_SCALE));
-                    r("groups", format!("touching lots join one {} (+{:.0}% a lot, up to +{:.0}%)", if k == nd_sim::PowerPlantKind::Solar { "Sunfield" } else { "Wind Park" }, nd_sim::world::plant_groups::PLANT_GROUP_BONUS_PER_LOT * 100.0, nd_sim::world::plant_groups::PLANT_GROUP_BONUS_MAX * 100.0));
+                    out.push(("output", format!("{:.0} MW per 1,000 m², up to {:.0} MW a lot", k.capacity_mw() * f, k.capacity_mw() * nd_sim::power::MAX_LOT_SCALE)));
+                    out.push(("groups", format!("touching lots join one {} (+{:.0}% a lot, up to +{:.0}%)", if k == nd_sim::PowerPlantKind::Solar { "Sunfield" } else { "Wind Park" }, nd_sim::world::plant_groups::PLANT_GROUP_BONUS_PER_LOT * 100.0, nd_sim::world::plant_groups::PLANT_GROUP_BONUS_MAX * 100.0)));
                 }
-                None => r("output", format!("{:.0} MW (fixed size)", k.capacity_mw())),
+                None => out.push(("output", format!("{:.0} MW (fixed size)", k.capacity_mw()))),
             }
+            let (r, w) = k.pollution();
+            out.extend(land_value_row(r, w));
         }
-        if let Placeable::Service(k, t) = what {
+        Placeable::Battery(k) => {
+            out.push(("stores", format!("{:.0} MWh", k.capacity_mwh())));
+            out.push(("power", format!("charges or delivers up to {:.0} MW", k.max_mw())));
+            out.push(("round trip", format!("{:.0}% comes back out", nd_sim::power::BATTERY_CHARGE_EFF * nd_sim::power::BATTERY_DISCHARGE_EFF * 100.0)));
+        }
+        Placeable::Service(k, t) => {
+            use nd_sim::waste as wa;
             if k.radius(t) > 0.0 {
-                r("coverage", format!("{:.0} m", k.radius(t)));
+                let how = if matches!(k, ServiceKind::TrashDepot | ServiceKind::ParkingEnforcement) { "around" } else { "by road" };
+                out.push(("coverage", format!("{:.0} m {how}", k.radius(t))));
             }
             if k.units(t) > 0 {
-                r("units", format!("{} {}", k.units(t), k.unit_kind().map_or("", |u| u.label())));
+                out.push(("units", format!("{} {}{}", k.units(t), k.unit_kind().map_or("", |u| u.label()), super::fmt::s(k.units(t)))));
             }
-            if k.capacity(t) > 0 {
-                r("capacity", format!("{}", k.capacity(t)));
+            let cap = k.capacity(t);
+            if cap > 0 {
+                let (label, unit) = match k {
+                    ServiceKind::Health => ("beds", ""),
+                    ServiceKind::Stadium => ("seats", ""),
+                    ServiceKind::Jail => ("cells", ""),
+                    ServiceKind::School => ("pupils", ""),
+                    ServiceKind::University => ("students", ""),
+                    k if k.is_landmark() => ("visitors", " at once"),
+                    _ => ("capacity", ""),
+                };
+                out.push((label, format!("{cap}{unit}")));
+            }
+            let ti = t.index();
+            match k {
+                ServiceKind::Landfill => {
+                    out.push(("holds", format!("{} t, then it is full", super::fmt::group_digits(&format!("{:.0}", wa::LANDFILL_T[ti])))));
+                    out.push(("tipping", format!("{} a tonne", money(wa::COST_LANDFILL))));
+                }
+                ServiceKind::Incinerator => {
+                    out.push(("burns", format!("{:.0} t a day", wa::BURN_T_DAY[ti])));
+                    out.push(("power", format!("{:.1} MWh a tonne to the grid", wa::MWH_PER_T)));
+                    out.push(("burning", format!("{} a tonne", money(wa::COST_BURN))));
+                }
+                ServiceKind::RecyclingPlant => {
+                    out.push(("sorts", format!("{:.0} t a day", wa::SORT_T_DAY[ti])));
+                    out.push(("sorting", format!("{} a tonne", money(wa::COST_SORT))));
+                }
+                ServiceKind::TransferStation => {
+                    out.push(("takes", format!("{:.0} t a day", wa::TRANSFER_T_DAY[ti])));
+                    out.push(("shipping", format!("{} a tonne by rail or ship, {} by road", money(wa::COST_SHIP), money(wa::COST_TRANSFER_ROAD))));
+                }
+                ServiceKind::TrashDepot => out.push(("trucks", format!("two crew each, {:02}:00 to {:02}:00", nd_sim::trash::SHIFT.0, nd_sim::trash::SHIFT.1))),
+                _ => {}
+            }
+            if k.is_landmark() {
+                out.push(("open", help::hours_label(k.hours())));
+                out.push(("admission", if k.admission() > 0.0 { money(k.admission()) } else { "free".to_string() }));
+                out.push(("tourist draw", format!("{:.0} points", k.tourist_pull())));
+            }
+            let (r, w) = k.land_value(t);
+            out.extend(land_value_row(r, w));
+        }
+        Placeable::BusDepot => out.push(("buses", format!("up to {}", nd_sim::transit::DEPOT_CAPACITY))),
+        Placeable::MetroStation => {
+            out.push(("tunnel", format!("{} a metre to lay lines", money(nd_sim::subway::TUNNEL_COST_PER_M))));
+            out.push(("fare", format!("${:.2}", nd_sim::subway::FARE)));
+        }
+        Placeable::ParkingLot(s) => {
+            let m2 = if s.surface() { nd_sim::enforcement::SURFACE_M2_PER_SPACE } else { nd_sim::enforcement::DECK_M2_PER_SPACE };
+            out.push(("spaces", format!("one per {m2:.0} m² of plot{}", if s.surface() { "" } else { " on every deck" })));
+            out.push(("fee", format!("${:.2} a visit (you can change it)", s.default_price())));
+        }
+        Placeable::BikePark(s) => {
+            let a = s.min_area() * 3.0;
+            out.push(("racks", format!("about {} bikes on {a:.0} m²", s.capacity_for(a))));
+            out.push(("roof", if s.covered() { "yes" } else { "no, open racks" }.to_string()));
+        }
+        Placeable::Toll(s) => {
+            out.push(("toll", format!("${:.2} a car (you can change it)", s.default_price())));
+            out.push(("speed through", format!("{:.0} km/h", s.speed() * 3.6)));
+            out.push(("needs", format!("a straight run of {:.0} m", s.clearance() * 2.0 + 2.0)));
+        }
+        Placeable::CargoHub => {
+            use nd_sim::cargo_hub as h;
+            out.push(("serves", format!("businesses within {}", super::fmt::group_digits(&format!("{:.0} m", h::HUB_REACH)))));
+            out.push(("port or yard", format!("one within {:.0} m unloads straight in", h::SIDING_REACH)));
+            out.push(("road imports", format!("{:.0}% cheaper", (1.0 - h::ROAD_IMPORT_FACTOR) * 100.0)));
+            out.push(("exports", format!("{:.0}% more", (h::EXPORT_BONUS - 1.0) * 100.0)));
+        }
+        Placeable::Airport(s) => {
+            let (l, d) = s.size();
+            out.push(("site", format!("about {l:.0} × {d:.0} m")));
+            out.push(("levelling", format!("up to {:.0} m of cut or fill", nd_sim::airport::MAX_EARTHWORK)));
+            out.push(("approaches", format!("clear, rising 1 in {:.0} off the runway ends", 1.0 / nd_sim::airport::APPROACH_SLOPE)));
+        }
+        Placeable::Rail(f) => {
+            let (w, d) = nd_sim::Facility::size(f);
+            out.push(("footprint", format!("{w:.0} × {d:.0} m, track on one side, a street on the other")));
+            match f {
+                RailFacility::Station => out.push(("trips", format!("people ride for trips over {:.0} m", nd_sim::rail::RAIL_TRIP_MIN))),
+                RailFacility::Central => out.push(("reach", format!("people walk {:.0} m to it", nd_sim::rail::CENTRAL_REACH))),
+                RailFacility::FreightYard => {
+                    out.push(("imports", format!("{:.0}% cheaper by rail", (1.0 - nd_sim::rail::RAIL_IMPORT_FACTOR) * 100.0)));
+                    out.push(("exports", format!("{:.0}% more", (nd_sim::rail::RAIL_EXPORT_BONUS - 1.0) * 100.0)));
+                }
             }
         }
-        if let Placeable::Dock(k) = what {
+        Placeable::Dock(k) => {
             let (w, d) = k.size();
-            r("footprint", format!("{w:.0} × {d:.0} m"));
-            if k == PortKind::ShippingPort {
-                r("water", format!("{:.0} m wide or the sea", k.min_width()));
+            out.push(("footprint", format!("{w:.0} × {d:.0} m")));
+            match k {
+                PortKind::ShippingPort => {
+                    out.push(("water", format!("{:.0} m wide or the sea", k.min_width())));
+                    out.push(("imports", format!("{:.0}% cheaper by ship", (1.0 - nd_sim::ports::SHIP_IMPORT_FACTOR) * 100.0)));
+                    out.push(("exports", format!("{:.0}% more", (nd_sim::ports::SHIP_EXPORT_BONUS - 1.0) * 100.0)));
+                }
+                PortKind::FerryTerminal => out.push(("fare", money(nd_sim::ports::FERRY_FARE))),
+                PortKind::FerryTerminalLarge => {
+                    out.push(("water", format!("{:.0} m wide or more", k.min_width())));
+                    out.push(("a sailing", format!("{} people and {} cars", k.ferry_capacity(), k.car_deck())));
+                    out.push(("fares", format!("{} a head, {} a car", money(nd_sim::ports::FERRY_FARE), money(nd_sim::ports::CAR_FERRY_FARE))));
+                }
+                _ => {}
             }
             // [economy]
             if k.berths() > 0 {
-                r("berths", format!("{}", k.berths()));
-                r("water", format!("{:.0} m wide, a lake or the sea", k.min_width()));
+                out.push(("berths", format!("{}", k.berths())));
+                if k.is_marina() {
+                    out.push(("water", format!("{:.0} m wide, a lake or the sea", k.min_width())));
+                }
             }
         }
-    });
+    }
+    out
 }
 
-fn row(ui: &mut egui::Ui, label: &str, value: String) {
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(label).small().weak());
-        ui.label(egui::RichText::new(value).small());
-    });
+/// The figures as a small labelled table.
+fn figures(ui: &mut egui::Ui, what: Placeable) {
+    let r = figure_rows(what);
+    egui::Grid::new(("build_figures", format!("{what:?}"))).num_columns(2).spacing(egui::vec2(10.0, 1.0)).show(ui, |ui| grid_rows(ui, &r));
 }
 
-fn zone_note(lu: LandUse) -> &'static str {
-    match lu {
-        LandUse::Residential => "Homes. Newcomers move in when there are jobs; rents follow land value.",
-        LandUse::Commercial => "Shops, offices and nightlife: jobs, groceries and goods, nights out. Needs a street out front. Pick a sub-zone in the options (neighbourhood, retail, offices, leisure), or leave it on auto and the city decides lot by lot.",
-        LandUse::Industrial => "Works yards and plants: jobs and goods, noise and pollution. Pick a sub-zone in the options.",
-        LandUse::Entertainment => "Bars, clubs, cinemas: nightlife and jobs, some noise at night.",
-        LandUse::Civic => "Public offices (halls, courts, agencies): well-paid jobs, lift land value around them. The town needs more floor space of them as it grows.",
-        LandUse::Park => "Open green: lifts land value and mood nearby; goes anywhere, rough ground too. The town wants about 6 m² of park a head.",
-        #[allow(unreachable_patterns)]
-        _ => "",
+/// Labelled rows outside a placeable (lines, the city now).
+fn rows(ui: &mut egui::Ui, r: &[(&str, String)]) {
+    egui::Grid::new(ui.next_auto_id()).num_columns(2).spacing(egui::vec2(10.0, 1.0)).show(ui, |ui| grid_rows(ui, r));
+}
+
+fn grid_rows(ui: &mut egui::Ui, r: &[(&str, String)]) {
+    for (label, value) in r {
+        ui.label(egui::RichText::new(*label).small().weak());
+        ui.add(egui::Label::new(egui::RichText::new(value).small()).wrap());
+        ui.end_row();
     }
 }
 
@@ -1411,8 +1585,3 @@ mod tests {
         assert!(groups(Cat::Rail).iter().any(|g| g.items.contains(&Item::Track)));
     }
 }
-
-/// [waterfront] What a public beach is, for the Build window.
-/// [r19-nature]
-pub const NATURE_NOTE: &str = "Nature park: paint it on any park ground, flat or a steep hillside. The ground is left exactly as it lies: no levelling, no retaining walls, no terraces. Trails follow the contours and zig-zag up steep slopes at a walkable grade to a viewpoint deck at the best spot; native woodland, shrubs and meadow fill the rest, with benches looking down the slope and a trailhead board at the street. It is a park like any other: built by the city, it covers the homes round it, lifts mood and land value, draws visitors and costs the same upkeep. A park on ground too steep to level becomes one by itself.";
-pub const BEACH_NOTE: &str = "Public beach: paint it on parcels that run down to the water (a sliver between two beaches too). The city starts it as a building site on the hour after it is built, like every beach, and it opens when the works are done. People walk to it from a street or path it fronts, or through a park next to it (without one it stays empty: no access). Warm, dry afternoons fill it; cold, rain and night empty it, and Arctic beaches stay deserted. Fouled water from dirty industry closes it. Open beaches lift land value and mood nearby, draw tourists and bring beach bars.";

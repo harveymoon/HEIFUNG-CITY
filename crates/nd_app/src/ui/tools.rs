@@ -3,7 +3,7 @@
 
 use bevy_egui::egui;
 use nd_sim::roads::RoadKind;
-use nd_sim::{BuildCategory, Gesture, LandUse, Placeable, RailFacility, ServiceKind, Tier};
+use nd_sim::{BuildCategory, Gesture, LandUse, Placeable, ServiceKind, Tier};
 
 use super::help;
 use super::{hint, icons, section, WARN};
@@ -762,12 +762,8 @@ fn rail(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState) {
     tools.dock = None;
     ui.label(egui::RichText::new(format!("Placing: {}", tools.rail_kind.label())).strong());
     let r = &sim.world.rail.stats;
-    let (w, d) = nd_sim::Facility::size(tools.rail_kind);
-    hint(ui, &match tools.rail_kind {
-        RailFacility::Station => format!("A piece with track along one side and a street along the other, {w:.0} by {d:.0} m. Click anywhere: set beside track or a street it fuses to them, otherwise it lays stubs for you to join. {:.0} to build, {:.0}/day. People ride between stations for trips over {:.0} m; newcomers arrive by train.", nd_sim::rail::STATION_COST, nd_sim::rail::STATION_UPKEEP_PER_DAY, nd_sim::rail::RAIL_TRIP_MIN),
-        RailFacility::Central => format!("The city's grand terminus, {w:.0} by {d:.0} m: intercity platforms under a vaulted glass hall, a metro station below (lay metro lines to it with Transit, Metro lines) and a bus terminal at its front. People walk {:.0} m to it. One per city; {:.0} to build, {:.0}/day.", nd_sim::rail::CENTRAL_REACH, nd_sim::rail::CENTRAL_COST, nd_sim::rail::CENTRAL_UPKEEP_PER_DAY),
-        RailFacility::FreightYard => format!("A yard with sidings along one side and a street for lorries along the other, {w:.0} by {d:.0} m, anywhere you like. {:.0} to build, {:.0}/day. Once connected, imports come by rail at {:.0}% of the price and exports earn {:.0}% more.", nd_sim::rail::YARD_COST, nd_sim::rail::YARD_UPKEEP_PER_DAY, nd_sim::rail::RAIL_IMPORT_FACTOR * 100.0, (nd_sim::rail::RAIL_EXPORT_BONUS - 1.0) * 100.0),
-    });
+    // [r25-buildtext] What each piece is and its figures are in the
+    // Build window's info column (`build_text`).
     hint(ui, help::tool_hint(Tool::Rail));
     hint(ui, &format!("{} station{} · {} yard{} · {} train{} out · next passenger train in {} min · {} waiting · {} riding · {} riders today · fares {:.0} · {:.0} units of freight in today, {:.0} waiting at yards · upkeep {:.0}/day", r.stations, super::fmt::s(r.stations), r.yards, super::fmt::s(r.yards), r.trains, super::fmt::s(r.trains), r.next_passenger_in, r.waiting, r.riding, r.riders_today, r.fares_today, r.freight_in_today, r.freight_waiting, r.upkeep_today));
 }
@@ -803,7 +799,9 @@ fn buildings(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState) {
             }
         }
     });
-    placeable_info(ui, sim, tools.build_item());
+    // [r25-buildtext] What it is and does is in the Build window's info
+    // column above (`build_text`), with its figures; here only the tier
+    // and what a click under the pointer would do.
     // [ferries] (D6) What a ferry terminal under the pointer would carry
     // (worked out again when the pointer moves 8 m or the docks change).
     if let (Placeable::Dock(k), Some(p)) = (tools.build_item(), tools.hover_ground) {
@@ -866,117 +864,6 @@ pub fn site_note(w: &nd_sim::World, k: nd_sim::PowerPlantKind, p: nd_sim::Vec2) 
             format!("Under the pointer: sun {sun:.0}% of the desert's ({} climate, site ×{:.2}); a solar field here makes {now:.0}% of nameplate now. The Solar resource layer (K) maps it.", land.params.climate.label(), s.sun)
         }
     }
-}
-
-/// What a placeable costs and does, in a line or two; for docks how the
-/// docks are doing.
-pub fn placeable_info(ui: &mut egui::Ui, sim: &mut Sim, what: Placeable) {
-    let mut line = format!("{} · costs {:.0} to build, {:.0}/day to run, {} jobs", what.label(), what.cost(), what.upkeep(), what.jobs());
-    if what.min_area() > 0.0 {
-        line += &format!(", needs {:.0} m²", what.min_area());
-    }
-    match what {
-        Placeable::Plant(k) => {
-            if let Some(a) = k.reference_area() {
-                if k.sized_when_built() {
-                    // [plant-scale] Sized to the site, within a range.
-                    let (lo, hi) = k.size_range();
-                    line += &format!(" (for a {a:.0} m² site: output, cost, upkeep and jobs scale with the site, from {:.0} MW on {:.0} m² to {:.0} MW on {:.0} m²; more ground than that is yard). The hover shows what it would be before you click", k.capacity_at(lo), k.min_area(), k.capacity_at(hi), k.max_area());
-                } else {
-                    line += &format!(" (for a {a:.0} m² lot: output, cost and upkeep scale with the lot's size, up to {:.0}× on one lot). Touching lots of the same kind run as one {}; a lot too small on its own may join one next door.", nd_sim::power::MAX_LOT_SCALE, if k == nd_sim::PowerPlantKind::Solar { "Sunfield" } else { "Wind Park" });
-                }
-            }
-            line += help::power_note(k);
-            line += &format!(" Goes {}.", k.site_hint());
-        }
-        Placeable::Service(k, t) => {
-            if k.radius(t) > 0.0 {
-                line += &format!(", covers {:.0} m {}", k.radius(t), if matches!(k, nd_sim::ServiceKind::TrashDepot | nd_sim::ServiceKind::ParkingEnforcement) { "around" } else { "by road" });
-            }
-            if k.units(t) > 0 {
-                line += &format!(", {} {}{}", k.units(t), k.unit_kind().map_or("", |u| u.label()), super::fmt::s(k.units(t)));
-            }
-            let cap = k.capacity(t);
-            if cap > 0 {
-                line += &format!(", {cap} {}", match k { ServiceKind::Health => "beds", ServiceKind::Stadium => "seats", ServiceKind::Jail => "cells", k if k.is_landmark() => "visitors at once", _ => "places" });
-            }
-            line += ". ";
-            line += help::service_note(k);
-            // [attractions] One per city, the site it needs, what it is worth.
-            if k.is_landmark() {
-                line += " ";
-                line += &help::landmark_rules(k);
-                if let Some(b) = sim.world.landmark(k).and_then(|b| sim.world.buildings.get(b)) {
-                    line += &format!(" The city has one: {}.", b.name);
-                }
-            }
-        }
-        Placeable::Battery(k) => {
-            line += &format!(
-                ". Stores {:.0} MWh and charges or delivers up to {:.0} MW: it soaks up the plants' surplus before any is exported and covers shortfalls before power is imported; about {:.0}% comes back out. Any land but parks.",
-                k.capacity_mwh(),
-                k.max_mw(),
-                nd_sim::power::BATTERY_CHARGE_EFF * nd_sim::power::BATTERY_DISCHARGE_EFF * 100.0
-            );
-        }
-        Placeable::BusDepot => line += &format!(". {}", help::TRANSIT_DEPOT),
-        Placeable::Rail(_) => line += ". Set beside track or a street it fuses to them; otherwise it lays stubs to join.",
-        Placeable::Dock(_) => {}
-        Placeable::MetroStation => line += &format!(". An entrance on its plaza, the platform underground; join stations into lines with Transit, Metro lines (tunnel {:.0}/m). Lifts land value round it.", nd_sim::subway::TUNNEL_COST_PER_M),
-        Placeable::ParkingLot(s) => line += &format!(": it fills the plot it is put on, about {:.0} m² a space{}, priced by the plot's area; one next to the city's own lot joins it. Run by the city: drivers pay {:.1} a visit to the treasury (set the fee in the inspector or with the API).", if s.surface() { nd_sim::enforcement::SURFACE_M2_PER_SPACE } else { nd_sim::enforcement::DECK_M2_PER_SPACE }, if s.surface() { "" } else { " on each of its decks" }, s.default_price()),
-        // [bike-parking]
-        Placeable::BikePark(s) => line += &format!(": racks fill the plot it is put on (about {} bikes on {:.0} m²){}. Free to use: cyclists lock up here when the racks and loops at the door are full, and bike and ride to the stops nearby. {:.0} a day upkeep.", s.capacity_for(s.min_area() * 3.0), s.min_area() * 3.0, if s.covered() { ", under a roof" } else { "" }, s.upkeep_per_day()),
-        // [tolls]
-        Placeable::Toll(s) => {
-            line += &format!(
-                ". Click a road: it sits across the carriageway (both ways) on a straight run of {:.0} m or more, a kiosk for every lane, priced by the road (widening the road adds kiosks, paid by the works). Every car pays {:.1} (lorries double, buses and emergencies free) and slows to {:.0} km/h through it; drivers weigh the toll and some take another way. Set prices in City Data, Economy, Taxes.",
-                s.clearance() * 2.0 + 2.0,
-                s.default_price(),
-                s.speed() * 3.6
-            );
-            let t = &sim.world.tolls;
-            if !t.booths.is_empty() {
-                line += &format!(" {} booths: {} cars paid today, {:.0} taken.", t.booths.len(), t.paid_today, t.revenue_today());
-            }
-        }
-        // [airport]
-        Placeable::Airport(s) => {
-            let (l, d) = s.size();
-            line += &format!(
-                ". Needs about {l:.0} by {d:.0} m of dry ground off the roads; a click fits it there at the best heading and levels the field (at most {:.0} m of cut or fill). Nothing tall may stand in the approaches off the runway ends (rising 1:{:.0}), and they stay height limit zones. Planes from towns off the map bring visitors for the hotels and take residents and business travellers away, more as the city grows; dear goods fly in and out. Landing and passenger fees pay for it; the flight paths are loud and cheapen the land under them. Draw a road to its forecourt road to open it.",
-                nd_sim::airport::MAX_EARTHWORK,
-                1.0 / nd_sim::airport::APPROACH_SLOPE
-            );
-        }
-        Placeable::CargoHub => {
-            line += &format!(
-                ". Freight terminal: businesses within {:.0} m import through it, by sea or rail when a port or yard works (one within {:.0} m unloads straight in), else in shared semis from the edge instead of one lorry each; its own lorries deliver on and park in its bays.",
-                nd_sim::cargo_hub::HUB_REACH,
-                nd_sim::cargo_hub::SIDING_REACH
-            )
-        }
-    }
-    hint(ui, &line);
-    if let Placeable::Dock(k) = what {
-        dock_hint(ui, sim, k);
-    }
-}
-
-/// What a dock is and how the docks are doing (moved here from the Rail tool).
-fn dock_hint(ui: &mut egui::Ui, sim: &mut Sim, k: nd_sim::PortKind) {
-        let (w, d) = k.size();
-        let s = &sim.world.ports.stats;
-        hint(ui, &match k {
-            nd_sim::PortKind::ShippingPort => format!("A container port, {w:.0} by {d:.0} m, on a river at least {:.0} m wide or on the sea; it builds a pier out into the water and a street along its landward side. {:.0} to build, {:.0}/day. Imports come by ship at {:.0}% of the price, exports earn {:.0}% more.", k.min_width(), k.cost(), k.upkeep_per_day(), nd_sim::ports::SHIP_IMPORT_FACTOR * 100.0, (nd_sim::ports::SHIP_EXPORT_BONUS - 1.0) * 100.0),
-            nd_sim::PortKind::FerryTerminal => format!("A ferry terminal, {w:.0} by {d:.0} m, on any water; ferries run to every other terminal on connected water, or out to elsewhere. {:.0} to build, {:.0}/day, fare {:.0}.", k.cost(), k.upkeep_per_day(), nd_sim::ports::FERRY_FARE),
-            // [ferries] (D6)
-            nd_sim::PortKind::FerryTerminalLarge => format!("A large ferry terminal, {w:.0} by {d:.0} m, on water at least {:.0} m wide: car ferries take {} passengers and {} cars a sailing to the other terminals on connected water, or out to elsewhere. {:.0} to build, {:.0}/day, fare {:.0} a head, {:.0} a car (cars need a road to the terminal).", k.min_width(), k.ferry_capacity(), k.car_deck(), k.cost(), k.upkeep_per_day(), nd_sim::ports::FERRY_FARE, nd_sim::ports::CAR_FERRY_FARE),
-            // [economy]
-            nd_sim::PortKind::MarinaSmall | nd_sim::PortKind::MarinaLarge => format!("A recreational marina, {w:.0} by {d:.0} m, at the water's edge (a lake will do; rivers {:.0} m wide): {} berths let to the wealthy households around{}. Lifts the land value nearby and draws seafood restaurants. The city builds the quay ({:.0}, {:.0}/day); an operator runs it on the berth fees.", k.min_width(), k.berths(), if k.is_large() { ", yachts from all over town, and a clubhouse to go out to" } else { "" }, k.cost(), k.upkeep_per_day()),
-            nd_sim::PortKind::FishingPortSmall | nd_sim::PortKind::FishingPortLarge => format!("A fishing port, {w:.0} by {d:.0} m, at the water's edge: {} trawlers put out before dawn and land fish by early afternoon. Fish gutting sheds, a fish-stick factory and fish markets open near it. The city builds the quay ({:.0}, {:.0}/day); an operator sells the catch.", k.berths(), k.cost(), k.upkeep_per_day()),
-        });
-        // [ferries] (D6) What a terminal under the pointer would carry.
-        hint(ui, &format!("{} port{} · {} terminal{} · {} ship{} out · {} loads landed today, {} waiting · {} ferry riders today, {} cars, fares {:.0}", s.ports, super::fmt::s(s.ports), s.terminals, super::fmt::s(s.terminals), s.ships_out, super::fmt::s(s.ships_out), s.freight_landed_today, s.waiting_cargo, s.ferry_riders_today, s.cars_ferried_today, s.ferry_fares_today));
 }
 
 /// Tooltip for a road preset button.

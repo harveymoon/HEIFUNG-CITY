@@ -3,7 +3,6 @@
 //! systems in one glance. The Help window shows most of it.
 
 use crate::tools::Tool;
-use nd_sim::PowerPlantKind;
 
 /// [r5-drive] Drive mode's keys (the HUD and the top bar show them).
 pub const CAMERA_DRIVE: &str = "W/↑ throttle · S/↓ brake, then reverse · A D or ←→ steer · Space handbrake · H horn · Q/E look left/right · R/F look up/down · C look behind · . , zoom · V bonnet view · L lane assist · right-drag looks round · Esc or Tab: back to Orbit here";
@@ -72,64 +71,8 @@ pub const SEED_EXISTING: &str = "The map already has buildings: the demo is laid
 pub const SAVES: &str = "Save as writes saves/<name>.ron with a map picture of the city (saves/<name>.png) and its day and population; Save writes saves/city.ron (always the latest) and a dated slot, the newest eight kept. The title screen at startup shows each game as a card (the last played first and largest); pick one to see its saves (quick saves, the autosave, its history), then Load. Saves are compressed and live in the game's home folder (%APPDATA%\\HEIFUNG_CITY on Windows; Settings shows where). The autosave runs at the start of each day and every few minutes of play or building (Settings), keeping the last few as autosave.1.ron and on; a crash writes a rescue save. The title screen renames and deletes saves and whole cities (it asks first). Esc with nothing selected opens the menu (Resume, Save, Load, Title, Settings, Quit); quitting with unsaved changes asks first. Load on a running city asks first, then comes up paused with the tools reset.";
 pub const ASSETS_RELOAD: &str = "assets/palette.ron and assets/rules/buildings.ron hot-reload while running.";
 
-pub fn power_note(k: PowerPlantKind) -> &'static str {
-    match k {
-        PowerPlantKind::Coal => ". Cheap and steady; the haze drags land value down for hundreds of metres.",
-        PowerPlantKind::Solar => ". Any lot but parks and civic. Hexagonal panels on trackers that turn to face the sun; clean, but only by day and dimmed by cloud.",
-        PowerPlantKind::Wind => ". Any vacant lot. Clean; output follows the wind.",
-        PowerPlantKind::Nuclear => ". Enormous, steady, expensive, and the neighbours are nervous.",
-        PowerPlantKind::Hydro => ". On a lot beside a river or stream with a current of 0.8 m/s or more; output follows the current, and a bigger site holds more turbine bays (one to eight). Then draw its dam: click the bank by the plant and the far bank; the wall shows its length, cost and power as you go. It makes nothing until the wall stands. A dam carries a footpath, never a road.",
-        PowerPlantKind::Tidal => ". On the sea shore. Clean; output rises and falls with the two tides a day, and a bigger site holds more turbine bays (one to eight).",
-        PowerPlantKind::Geothermal => ". Over a geothermal hot spot (yellow ground, steaming vents). Steady; output follows the heat.",
-    }
-}
-
-/// One line on what a service or attraction does, for the Buildings pane.
-pub fn service_note(k: nd_sim::ServiceKind) -> &'static str {
-    use nd_sim::ServiceKind as K;
-    match k {
-        K::Police => "Patrol cars answer crimes; coverage cuts crime and arrests come quicker.",
-        K::Fire => "Engines put out fires before they spread; coverage cuts fire risk.",
-        K::Health => "Ambulances take the sick to its beds; coverage keeps people healthy.",
-        K::School => "Workers living in its district earn more (night classes, a trade).",
-        K::Dispatch => "Its staff answer 911: with a dispatcher at the desk units go out in minutes, without one calls go to the slow regional line.",
-        K::Monument => "Lifts land value around it; people come to look.",
-        K::Stadium => "Hosts games some evenings: crowds come, tickets pay into the treasury.",
-        K::Jail => "Arrested suspects serve days here; without one they are held a few hours at a police station and let go early.",
-        K::TrashDepot => "Garbage trucks (two crew each) empty the bins of every building within its radius, 06:00 to 18:00, and take it to a landfill, incinerator, recycling plant or transfer station within 3 km; with none in reach they unload in the depot's yard and a contractor lorries it out of town, the dearest way (120 a tonne). Without a depot only the rich pay a private hauler; everyone else's trash overflows onto the pavement.",
-        // [r5-trash] where the trash goes (`nd_sim::waste`)
-        K::Landfill => "The depots' trucks tip here (14 a tonne, the cheapest). It fills up (900 / 2,600 / 6,500 t by size) and a full one takes nothing: build another. It stinks for the homes round it, takes land value off, soaks the ground with leachate, rats from it make neighbours ill, and people sleeping rough scavenge it at night.",
-        K::Incinerator => "Burns 20 / 50 / 120 t a day with its furnace crews and puts 0.7 MWh a tonne on the grid; 50 a tonne. Smoke from the stack, fallout on the ground downwind, and a fifth of the weight left as ash for the landfill.",
-        K::RecyclingPlant => "Sorting lines (many jobs) take 10 / 28 / 70 t a day at 40 a tonne and recover about two fifths: metal to the scrap yards, plastics to the works that use them, paper and glass sold out of town. The rest goes on to a landfill, an incinerator or out of town.",
-        K::TransferStation => "Compacts the trucks' loads into sealed boxes and ships them out of town: by rail or ship (45 a tonne) when the city has a freight yard or a shipping port, else by road (80). Takes 50 / 140 / 350 t a day.",
-        K::Vertiport => "Base for the air taxi company's drones: the rich fly between vertiports and rooftop pads, above the traffic. Noisy neighbours.",
-        K::ParkingEnforcement => "Officers (two a car) patrol the streets in its radius 07:00 to 21:00: a ticket for cars over the two-hour kerb limit (residents near home have permits), the tow truck after an hour more, or at once for illegal parking. Fines go to the treasury.",
-        K::University => "A campus: enrols the town's 18-24s and brings students to dorms, buys nearby homes for dorms, builds offices, a theatre, sports and frats nearby and claims parks as plazas. Pizza places, cafés, bookshops and bars near it do well.",
-        // [attractions] the landmarks: what each is (`nd_sim::attractions::about`)
-        k => nd_sim::attractions::about(k),
-    }
-}
-
-/// [attractions] How a landmark is placed and what it is worth, for the
-/// Buildings pane and the inspector.
-pub fn landmark_rules(k: nd_sim::ServiceKind) -> String {
-    use nd_sim::ServiceKind as K;
-    let (r, w) = k.land_value(nd_sim::Tier::Mid);
-    let site = match k {
-        K::Pier => " Only on the sea shore: the site must reach the sea, with open water off it for the deck (60 to 120 m out on piles).".to_string(),
-        K::Observatory => format!(" Only on high ground: the site must stand {:.0} m or more above the middle of town (the median ground height of every lot).", nd_sim::attractions::OBSERVATORY_RISE),
-        _ => String::new(),
-    };
-    format!(
-        "One per city. Needs a site of {:.0} m² or more: several plots, joined when it is put down (what grew on them is bought out).{site} Open {}; admission {}; lifts land value up to +{:.2} within {:.0} m (more when fully staffed); draws {:.0} points of tourist pull.",
-        k.min_area(nd_sim::Tier::Mid),
-        hours_label(k.hours()),
-        if k.admission() > 0.0 { format!("{:.0}", k.admission()) } else { "free".to_string() },
-        w,
-        r,
-        k.tourist_pull()
-    )
-}
+// [r25-buildtext] What each plant, service and landmark is and does lives
+// in `super::build_text` (the Build window's table of texts).
 
 /// "10:00-19:00", "all hours".
 pub fn hours_label(h: nd_sim::Hours) -> String {
