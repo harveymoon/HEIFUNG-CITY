@@ -111,6 +111,35 @@ fn touching_plants_are_drawn_as_one_field() {
     }
 }
 
+/// [r25-quickfix] PT31-19: a tower crane is one of the standard models,
+/// whole (a 30, 40 or 50 m jib), on every lot however tight: no toy crane
+/// with its jib cut at the fence. Its counter-jib is in proportion.
+#[test]
+fn tower_cranes_come_in_standard_jibs() {
+    assert_eq!(crane_jib(12.0, 45.0), 30.0);
+    assert_eq!(crane_jib(33.0, 45.0), 40.0);
+    assert_eq!(crane_jib(12.0, 70.0), 40.0);
+    assert_eq!(crane_jib(12.0, 120.0), 50.0);
+    assert_eq!(crane_jib(80.0, 45.0), 50.0, "never past the longest model");
+    let rules = BuildingRules::default();
+    let pal = Palette::default();
+    let zone = vec![Vec2::new(-100.0, -20.0), Vec2::new(100.0, -20.0), Vec2::new(100.0, 120.0), Vec2::new(-100.0, 120.0)];
+    let all = lots(zone, LandUse::Commercial);
+    let mut seen = 0;
+    for (i, lot) in all.iter().enumerate() {
+        let g = generate_building(lot, LandUse::Commercial, 15, Tier::High, 1.0, 7 + i as u64, &rules, &pal, &Extras { construction: Some(0.5), animated_cranes: true, ..Extras::default() });
+        for rig in &g.cranes {
+            seen += 1;
+            // The head about the mast: the jib along +x, the counter-jib along -x.
+            let xs = rig.head.iter().flat_map(|(_, m)| m.positions.iter()).map(|p| p[0]);
+            let (lo, hi) = xs.fold((0.0f32, 0.0f32), |(lo, hi), x| (lo.min(x), hi.max(x)));
+            assert!(CRANE_JIBS.iter().any(|j| (hi - j).abs() < 2.5), "lot {i} ({:.0} m2): a jib of {hi:.1} m is no standard model", lot.area());
+            assert!(-lo >= hi * 0.25 && -lo <= hi * 0.4, "lot {i}: counter-jib {:.1} m for a {hi:.1} m jib", -lo);
+        }
+    }
+    assert!(seen >= all.len() / 2, "tower cranes on {seen} of {} fifteen-storey sites", all.len());
+}
+
 /// A tall job's tower crane: its head goes to the renderer when asked
 /// (and is missing from the site's mesh), paints vary from site to
 /// site, some carry a lit billboard, and the slew is a pure function of

@@ -30,11 +30,13 @@ impl Plugin for SitesLayerPlugin {
 }
 
 /// A site kind's colour (linear, over 1 so it blooms over the dimmed city).
+/// [r25-quickfix] Brighter since the city under the layer is lit
+/// (`focus::Focus::clay`): the outlines must still stand out by day.
 pub fn site_color(kind: SiteKind) -> [f32; 3] {
     match kind {
-        SiteKind::GoingUp => [0.25, 1.9, 2.4],
-        SiteKind::Replacing => [2.4, 1.3, 0.15],
-        SiteKind::Clearing => [2.4, 0.25, 0.2],
+        SiteKind::GoingUp => [0.4, 3.0, 3.8],
+        SiteKind::Replacing => [3.8, 2.05, 0.25],
+        SiteKind::Clearing => [3.8, 0.4, 0.32],
     }
 }
 
@@ -88,7 +90,7 @@ fn site_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res<super::Ligh
     for s in sites {
         let c = site_color(s.kind);
         let bright = Color::linear_rgb(c[0], c[1], c[2]);
-        let faint = Color::linear_rgb(c[0] * 0.3, c[1] * 0.3, c[2] * 0.3);
+        let faint = Color::linear_rgb(c[0] * 0.4, c[1] * 0.4, c[2] * 0.4);
         let closed = || s.ring.iter().copied().chain(s.ring.first().copied());
         gizmos.linestrip(closed(), bright);
         let Some((h, built)) = s.top else { continue };

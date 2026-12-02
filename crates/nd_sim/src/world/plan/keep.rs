@@ -39,6 +39,10 @@ pub struct PlanImpact {
     pub lost: Vec<ImpactRow>,
     /// Buildings on ground the project rezones: they stay, non-conforming.
     pub staying: Vec<ImpactRow>,
+    /// [r25-roadfix] (A5) How many of `lost` stand `FAR_LOSS` or more from
+    /// the roads the project changes, and the farthest (name, metres).
+    pub far: usize,
+    pub farthest: Option<(String, f32)>,
 }
 
 impl PlanImpact {
@@ -56,6 +60,18 @@ impl PlanImpact {
         let (homes, jobs, people, value) = Self::totals(&self.lost);
         let n = self.lost.len();
         Some(format!("{n} building{} would be demolished: {homes} homes, {jobs} jobs, {people} people displaced, buy-out {}", if n == 1 { "" } else { "s" }, money(value)))
+    }
+
+    /// [r25-roadfix] (A5) "3 of them stand 40 m or more from the roads you
+    /// changed (Onyx Habitat, 95 m): ..." (None when none).
+    pub fn far_line(&self) -> Option<String> {
+        let (name, d) = self.farthest.as_ref()?;
+        let n = self.far;
+        Some(format!(
+            "{n} of them stand{} {:.0} m or more from the roads you changed (the farthest: {name}, {d:.0} m): laying the roads again reaches further than the edit. Check the red outlines, or make the edit smaller.",
+            if n == 1 { "s" } else { "" },
+            super::FAR_LOSS
+        ))
     }
 
     /// "Rezoning: 14 buildings (40 homes, 96 people, 12 jobs) stay as they
@@ -102,12 +118,18 @@ impl World {
     /// people and the buy-out: the list the plan bar and the remote API
     /// show before implementing.
     pub fn plan_impact(&self, check: &ProjectCheck) -> PlanImpact {
-        let why = |bid: &BuildingId| if check.unzoned.contains(bid) { "its zoning is erased".to_string() } else { "road works".to_string() };
+        let far = |bid: &BuildingId| check.far_lost.iter().find(|(b, _)| b == bid).map(|(_, d)| *d);
+        let why = |bid: &BuildingId| match far(bid) {
+            _ if check.unzoned.contains(bid) => "its zoning is erased".to_string(),
+            Some(d) => format!("road works, {d:.0} m from the roads changed"),
+            None => "road works".to_string(),
+        };
         let mut lost: Vec<ImpactRow> = check.lost.iter().filter_map(|b| self.impact_row(*b, why(b))).collect();
         lost.sort_by(|a, b| b.residents.cmp(&a.residents).then(b.jobs.cmp(&a.jobs)).then(a.building.cmp(&b.building)));
         let mut staying: Vec<ImpactRow> = check.rezoned.iter().filter_map(|(b, to)| self.impact_row(*b, format!("rezoned {}", to.label()))).collect();
         staying.sort_by(|a, b| b.residents.cmp(&a.residents).then(b.jobs.cmp(&a.jobs)).then(a.building.cmp(&b.building)));
-        PlanImpact { lost, staying }
+        let farthest = check.far_lost.iter().max_by(|a, b| a.1.total_cmp(&b.1)).and_then(|(b, d)| self.buildings.get(*b).map(|x| (x.name.clone(), *d)));
+        PlanImpact { lost, staying, far: check.far_lost.len(), farthest }
     }
 
     /// `plan_impact` of the active project.

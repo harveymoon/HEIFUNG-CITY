@@ -74,6 +74,9 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
 
     // The raft, and the structure on it.
     let poly = &c.poly;
+    // [r25-quickfix] PT31-19: a job too low or too tight for a tower crane
+    // (`tower_crane` says) gets a mobile crane.
+    let mut mobile = false;
     if let Some(mut shell) = shell {
         // [K39] The building's own shape up to the cut.
         if progress < LANDSCAPE_FROM {
@@ -96,7 +99,7 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
             g.parts[k].append(m);
         }
         if height >= 18.0 && progress > 0.06 && progress < 0.98 {
-            tower_crane(g, c, &mut sub(c, 3), poly, built, height);
+            mobile = !tower_crane(g, c, &mut sub(c, 3), poly, built, height);
         }
     } else if poly.len() >= 3 {
         extrude(g, f, Concrete, poly, 0.0, 0.35, mul(pal.concrete(0), 0.7));
@@ -106,7 +109,7 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
                 scaffolding(g, c, &mut sub(c, 2), poly, (built + 2.5).min(height + 1.5), steel);
             }
             if c.floors >= 6 && progress > 0.06 && progress < 0.98 {
-                tower_crane(g, c, &mut sub(c, 3), poly, built, height);
+                mobile = !tower_crane(g, c, &mut sub(c, 3), poly, built, height);
             }
         } else {
             // Landscaping: the raft is a plaza base; spoil heaps around it.
@@ -199,7 +202,7 @@ fn construction_site_of(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, progress:
 
     // [r23-islands] A crawler crane brought over on the barge for a
     // low-rise island job (a tower crane stands on the tall ones).
-    if water && !landscaping && c.floors < 6 && shell_top.is_none_or(|h| h < 18.0) && progress > 0.02 && progress < 0.97 && poly.len() >= 3 {
+    if (mobile || (water && !landscaping && c.floors < 6 && shell_top.is_none_or(|h| h < 18.0) && progress > 0.02 && progress < 0.97)) && poly.len() >= 3 {
         crawler_site_crane(g, c, &clear, poly, built, deck_y);
     }
 
@@ -650,13 +653,44 @@ fn crane_billboard(g: &mut Geometry, rng: &mut impl Rng, centre: Vec3, along: Ve
     }
 }
 
+/// [r25-quickfix] PT31-19: the standard tower crane models' jib lengths
+/// (m). A crane is hired in one of these and erected whole: its jib is
+/// never cut down to fit the lot (it slews over the street and lower
+/// neighbours, as real ones do). A tight site got a 3 m toy jib before.
+pub const CRANE_JIBS: [f32; 3] = [30.0, 40.0, 50.0];
+/// [r25-quickfix] How far past the site's edge a tower crane's jib may
+/// swing (about the longest jib from a mast by the footprint): the
+/// neighbours within it set how high the jib must stand
+/// ([`Ctx::crane_clear`]).
+pub const CRANE_SWEEP: f32 = 45.0;
+/// [r25-quickfix] Highest a tower crane's slewing ring is raised over the
+/// building's own top to clear a neighbour (m).
+pub const CRANE_CLEAR_OVER: f32 = 30.0;
+/// [r25-quickfix] Below this height (m) a job with no room for a tower
+/// crane beside it, or one too small to need its reach, gets a mobile
+/// crane.
+pub const MOBILE_CRANE_BELOW: f32 = 30.0;
+
+/// [r25-quickfix] The standard jib for a job: the shortest model that
+/// reaches `need` m (mast to the far side of the work), and longer for the
+/// tall jobs (their cranes are the big models), never past the longest.
+pub fn crane_jib(need: f32, height: f32) -> f32 {
+    let least = if height >= 100.0 { 50.0 } else if height >= 60.0 { 40.0 } else { 30.0 };
+    CRANE_JIBS.iter().copied().find(|&j| j >= need.max(least)).unwrap_or(CRANE_JIBS[CRANE_JIBS.len() - 1])
+}
+
 /// A tower crane standing clear of the footprint, jib reaching over it
 /// ([r25-art] the one crane model, `super::crane`). The mast is drawn into
 /// `g`; the head that slews goes to the renderer in `Geometry::cranes`
 /// when it animates them ([`Ctx::animated_cranes`]), into `g` otherwise.
 /// The mast climbs with the building (14 m over the height built) and is
 /// tied to the frame once it is taller than it may stand free.
-fn tower_crane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], built: f32, height: f32) {
+/// [r25-quickfix] PT31-19: one of the standard models ([`crane_jib`]),
+/// its jib whole and its counter-jib in proportion, the jib raised over
+/// the tallest neighbour in its sweep. Returns false (and draws nothing)
+/// for a low job with no room beside it or too small to need a tower
+/// crane's reach: the caller brings a mobile crane instead.
+fn tower_crane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], built: f32, height: f32) -> bool {
     let paint = crane_paint(c.seed);
     let centre = poly_center(poly);
     // Stand by the footprint on the side with the most room.
@@ -673,16 +707,19 @@ fn tower_crane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], bui
     }
     // No room beside it: the crane climbs inside the core.
     let base = best.map(|(_, p)| p).unwrap_or(centre);
-    let mast_h = (built + 14.0).min(height + 16.0).max(18.0);
     let dir = {
         let d = centre - base;
         if d.length() > 0.5 { d.normalize() } else { Vec2::new(rng.random_range(-1.0..1.0), rng.random_range(-1.0..1.0)).normalize_or(Vec2::X) }
     };
     let far = poly.iter().map(|p| (*p - base).dot(dir)).fold(0.0, f32::max) + 4.0;
-    // Reach over the footprint, but never past the fence.
-    // ([r25-art] Across its width too: the lattice jib and the counter-jib's
-    // deck and counterweights are about 2 m wide, and a slanted fence cut
-    // their corners.)
+    // A low job on a tight lot (no room for the mast beside it) or a small
+    // one: a mobile crane does it.
+    if height < MOBILE_CRANE_BELOW && (best.is_none() || far < 14.0) {
+        return false;
+    }
+    // A crane drawn standing still (`Ctx::animated_cranes` off: previews
+    // and the lot tests, never the game) keeps inside its fence, as all
+    // did before; the game's slewing cranes are whole.
     let reach = |d: Vec2, want: f32, least: f32| {
         let side = Vec2::new(-d.y, d.x);
         let mut len = want;
@@ -691,13 +728,21 @@ fn tower_crane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], bui
         }
         len.max(least)
     };
-    let jib_len = reach(dir, far.min(40.0), 3.0);
+    let jib_len = if c.animated_cranes { crane_jib(far, height) } else { reach(dir, far.min(40.0), 3.0) };
+    // The jib clears whatever it may swing over: the building as built
+    // and the tallest neighbour in its sweep (a crane is erected above
+    // the roofs round it).
+    let mast_h = (built + 14.0).min(height + 16.0).max(18.0);
+    // A neighbour far above the job (a tower next to a mid-rise) is not
+    // cleared: no crane is put up twice the building's height; one there
+    // works with its slewing limited, as real ones by a tower do.
+    let clear = if c.crane_clear > 0.0 && c.crane_clear + 3.0 <= height + CRANE_CLEAR_OVER { c.crane_clear + 3.0 } else { 0.0 };
+    let mast_h = mast_h.max(clear);
     let mut crane = super::crane::TowerCrane::new(c.palette, paint, mast_h, jib_len);
-    // Counter-jib with its counterweights. A crane the renderer slews
-    // swings it over the street anyway, so there it is not cut short at the
-    // fence: a real counter-jib is about a third of the jib. A crane drawn
-    // standing still keeps it inside the fence.
-    crane.counter = if c.animated_cranes { (jib_len * 0.35).clamp(5.0, 12.0) } else { reach(-dir, (jib_len * 0.35).clamp(5.0, 12.0), 2.0) };
+    // Counter-jib with its counterweights: 0.3 of the jib on every model
+    // (9, 12 and 15 m), whole like the jib (it swings over the fence too);
+    // a still one inside the fence.
+    crane.counter = if c.animated_cranes { jib_len * 0.3 } else { reach(-dir, (jib_len * 0.35).clamp(5.0, 12.0), 2.0) };
     // A tight site: the foundation block as wide as the lot has room for.
     crane.foot = (distance_to_boundary(base, &c.lot_poly) * 2.0).clamp(super::crane::MAST_W + 0.6, super::crane::FOOT);
     if !c.animated_cranes {
@@ -707,8 +752,12 @@ fn tower_crane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], bui
         let over = |s: f32| [0.2f32, 2.2].iter().all(|x| c.inside_local(base + dir * (super::crane::MAST_W * 0.5 + *x) + side * s * (super::crane::CAB_OUT + 0.75)));
         crane.cab_z = if over(1.0) { super::crane::CAB_OUT } else if over(-1.0) { -super::crane::CAB_OUT } else { 0.0 };
     }
-    // The trolley, and the hook with a load swinging over the slab.
-    crane.trolley = rng.random_range(0.45..0.85);
+    // The trolley, and the hook with a load swinging over the slab: over
+    // the footprint, wherever the jib ends (a long jib's tip is out over
+    // the street).
+    let near = poly.iter().map(|p| (*p - base).dot(dir)).fold(f32::INFINITY, f32::min).max(2.5);
+    let over_far = (far - 4.0).max(near + 1.0);
+    crane.trolley = ((near + (over_far - near) * rng.random_range(0.15..0.85)) / jib_len).clamp(0.1, 0.9);
     crane.hook_y = (built + 4.0 + rng.random_range(0.0..5.0)).min(crane.jib_y() - 2.5);
     if rng.random_bool(0.7) {
         // A swinging steel bundle is 3.6 m long: only where it clears the fence.
@@ -743,6 +792,7 @@ fn tower_crane(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, poly: &[Vec2], bui
         crane_billboard(&mut head, &mut ad, Vec3::new(mid, crane.jib_y() + 1.2 + bh * 0.5 + 0.35, 0.0), -Vec3::X, bw, bh);
     }
     stand_crane(g, c, &crane, head, base, dir, c.seed);
+    true
 }
 
 /// [r25-art] Stand a tower crane at lot-local `base` with its jib along
@@ -1329,7 +1379,7 @@ fn demolition_machine(g: &mut Geometry, c: &Ctx, s: f32, hull: &[Vec2], cut: f32
             // Tall job: the machine works on the roof, a tower crane lowers
             // the pieces.
             on_roof(g, rng);
-            tower_crane(g, c, &mut sub(c, 3), poly, cut, top);
+            let _ = tower_crane(g, c, &mut sub(c, 3), poly, cut, top);
         } else if standing {
             // A high-reach excavator on the ground facing the building, its
             // arm at the cut; on a lot with no room beside the building, a

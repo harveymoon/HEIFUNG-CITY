@@ -45,6 +45,20 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
             ui.label(egui::RichText::new(&b.name).font(crate::ui::theme::title()).color(IVORY).strong());
         }
     }
+    // [tenants] [r25-quickfix] PT31-18: a tenant says first which building
+    // it is in (a click on the map picks the host, so this card is reached
+    // from the host's Units list or a search).
+    if let Some(host) = b.unit_of.filter(|h| w.buildings.contains_key(*h)) {
+        let h = &w.buildings[host];
+        let place = h.units.iter().filter(|u| u.occupant == nd_sim::Occupant::Tenant(id)).map(|u| u.place()).collect::<Vec<_>>().join(", ");
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(egui::RichText::new(if place.is_empty() { "In".to_string() } else { format!("Rents {place} in") }).color(IVORY));
+            if ui.link(egui::RichText::new(&h.name).color(GOLD).strong()).on_hover_text("Open the building it is in").clicked() {
+                *selection = Selection::Building(host);
+            }
+        });
+    }
     // [free-placement] A city building reads Civic (its ground is out of the zoning).
     let shown = w.shown_use(id);
     let zone_col = crate::ui::theme::rgb_f(crate::map_layers::zone_hue(shown));
@@ -331,23 +345,14 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
                     ui.label(egui::RichText::new(format!("needs {}: {:.0} in stock (target {:.0})", r.label(), bz.stock_of(*r), bz.target_input(*r, b.jobs))).small());
                 }
                 for (r, _) in recipe.outputs {
-                    ui.label(egui::RichText::new(format!("sells {}: {:.0} in stock at {:.1}", r.label(), bz.stock_of(*r), bz.sell_price(*r, b.jobs))).small());
+                    ui.label(egui::RichText::new(format!("sells {}: {:.0} in stock at {:.1}", nd_sim::catalogue::sold_as(bz.kind, *r), bz.stock_of(*r), bz.sell_price(*r, b.jobs))).small());
                 }
             });
         }
     }
 
     // ── [tenants] A tenant's building, a building's units ──
-    if let Some(host) = b.unit_of.filter(|h| w.buildings.contains_key(*h)) {
-        let h = &w.buildings[host];
-        let place = h.units.iter().filter(|u| u.occupant == nd_sim::Occupant::Tenant(id)).map(|u| u.place()).collect::<Vec<_>>().join(", ");
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(format!("Rents {place} of")).small());
-            if ui.link(egui::RichText::new(&h.name).small()).clicked() {
-                *selection = Selection::Building(host);
-            }
-        });
-    }
+    // (A tenant's host is named under its header.)
     // [p2-look] A mall's units are in its own section above.
     if !b.units.is_empty() && !b.plot.form.is_some_and(|f| f.is_mall()) {
         let vacant = b.vacant_units();

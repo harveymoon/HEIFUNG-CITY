@@ -132,6 +132,40 @@ pub(super) fn append_building(geo: &mut Geometry, cells: &mut [Geometry], world:
     Some((top, ghost_tris, yard))
 }
 
+/// [r25-quickfix] PT31-19: the top, over this lot's pad, of the tallest
+/// other building within a tower crane's sweep of the site
+/// (`nd_procgen::buildings::CRANE_SWEEP` from its footprint's edge): the
+/// site's crane stands its jib above it, as cranes in a city are erected
+/// over the roofs round them. A neighbour going up counts as far as it is
+/// built. 0 when nothing near stands above the pad.
+fn crane_clearance(world: &World, id: BuildingId, poly: &[nd_sim::Vec2]) -> f32 {
+    let Some(b) = world.buildings.get(id) else { return 0.0 };
+    if poly.is_empty() {
+        return 0.0;
+    }
+    let n = poly.len() as f32;
+    let centre = poly.iter().fold(nd_sim::Vec2::ZERO, |a, p| a + *p) / n;
+    let radius = poly.iter().map(|p| p.distance(centre)).fold(0.0, f32::max);
+    let pad = world.lot_pad(b.lot);
+    let mut top = 0.0f32;
+    for (oid, o) in world.buildings.iter() {
+        if oid == id || o.lot == b.lot || o.unit_of.is_some() {
+            continue;
+        }
+        let Some(lot) = world.lots.get(o.lot) else { continue };
+        let r = lot.polygon.iter().map(|p| p.distance(lot.center)).fold(0.0, f32::max);
+        if lot.center.distance(centre) - r - radius > nd_procgen::buildings::CRANE_SWEEP {
+            continue;
+        }
+        let mut h = world.building_height(oid);
+        if let Some(c) = &o.construction {
+            h *= ((c.progress - 0.08) / 0.84).clamp(0.0, 1.0);
+        }
+        top = top.max(world.lot_pad(o.lot) + h - pad);
+    }
+    top
+}
+
 /// [r12-grime] How much grime a building's walls show: its age, condition,
 /// tier, land use and style (`weathering::building_grime`).
 pub(super) fn building_wear(world: &World, styles: &StyleBook, id: BuildingId) -> f32 {
@@ -195,6 +229,8 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
         // [r23-islands] Island sites (loads by barge) and the crew hired.
         site_by_water: b.construction.is_some() && world.island_site(id),
         site_crew: if b.construction.is_some() { b.workers.len().min(255) as u8 } else { 0 },
+        // [r25-quickfix] PT31-19: what a tower crane's jib must clear.
+        site_clear: if b.construction.is_some() || b.demolition.is_some() { crane_clearance(world, id, &lot.polygon) } else { 0.0 },
         ads: Some(nd_procgen::ads::AdSource(&ad_source)),
         shop_marks: &shop_marks,
         own: own.as_ref(),

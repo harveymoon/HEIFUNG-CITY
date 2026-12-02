@@ -39,6 +39,9 @@ fn bulldoze(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState) {
         }
     });
     if !tools.cleanup {
+        // [r25-roadfix] (A2) By piece unless asked: Whole road takes all of
+        // the road clicked in one click.
+        ui.checkbox(&mut tools.bulldoze_whole, "Whole road").on_hover_text("Off: a click takes the piece of road between the junctions either side of it (red), and a road with no junction along it asks for a second click. On: a click takes the whole road.");
         short_hint(ui, Tool::Bulldoze);
         return;
     }

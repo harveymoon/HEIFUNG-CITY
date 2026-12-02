@@ -73,6 +73,8 @@ pub struct Ctx<'a> {
     /// [r23-islands] See [`Extras::site_by_water`] and [`Extras::site_crew`].
     pub by_water: bool,
     pub crew: u8,
+    /// [r25-quickfix] See [`Extras::site_clear`].
+    pub crane_clear: f32,
     /// [r17-logos] See [`Extras::ads`].
     pub ads: Option<crate::ads::AdSource<'a>>,
     /// [r17-logos] See [`Extras::own`].
@@ -398,6 +400,11 @@ pub struct Extras<'a> {
     /// [r23-islands] The crew a site has hired (drawn while it has one,
     /// also while it waits for materials).
     pub site_crew: u8,
+    /// [r25-quickfix] PT31-19: the top (m over this lot's pad) of the
+    /// tallest other building a tower crane's jib could swing over from
+    /// this site (within [`super::CRANE_SWEEP`]):
+    /// the mast is raised so the jib clears it. 0: nothing near.
+    pub site_clear: f32,
     /// [r17-logos] Where the building's billboards and LED screens get
     /// their ads (`ads::ads_for` over the world); `None`: fictional
     /// brands (`ads::fallback_ads`).
@@ -421,7 +428,7 @@ pub struct Extras<'a> {
 
 impl Default for Extras<'_> {
     fn default() -> Self {
-        Self { prime_site: false, split: 0, rooftop: 0, plant_scale: 1.0, parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, story: None, night_story: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_by_water: false, site_crew: 0, site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, ground: None }
+        Self { prime_site: false, split: 0, rooftop: 0, plant_scale: 1.0, parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, story: None, night_story: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_by_water: false, site_crew: 0, site_clear: 0.0, site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, ground: None }
     }
 }
 
@@ -498,6 +505,7 @@ impl<'a> Ctx<'a> {
             pile: extras.site_pile.to_vec(),
             by_water: extras.site_by_water,
             crew: extras.site_crew,
+            crane_clear: extras.site_clear,
             ads: extras.ads,
             own: extras.own,
             signs: SignPlan::new(style, land_use, (1.0 - condition).clamp(0.0, 1.0), extras),

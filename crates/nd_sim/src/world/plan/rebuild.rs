@@ -256,7 +256,11 @@ impl World {
                 // [r25-keep] Its ground went to the works (a road over it,
                 // or no way left to front): bought out, and said so. Only
                 // ground the player unzoned is his own bulldozing.
-                None => demolish.push((bid, old.center, !civic && hold.taken.contains(&bid))),
+                // [r25-roadfix] (A5) And a zoned building whose ground the
+                // re-cut along changed roads did not give back is road works
+                // too, as the plan listed it: Onyx Habitat on Harvey's day-108
+                // city was listed "road works" and pulled down "bulldozed".
+                None => demolish.push((bid, old.center, !civic && (hold.taken.contains(&bid) || (roads_changed && hold.lots.contains(&old_id))))),
             }
         }
         // [land] Extras follow their building; bought plots still waiting
@@ -593,6 +597,36 @@ impl World {
         moved
     }
 
+    /// [r25-roadfix] (A2) A network laid before its pieces knew their road
+    /// (`Segment::way`, an older save): the plan laid again, and each piece
+    /// takes the road of the piece laid between the same two points. Only
+    /// that field changes. Pieces with no match keep None (Bulldoze then
+    /// goes by the drawn line, as it did).
+    pub(in crate::world) fn fill_road_ways(&mut self) {
+        if !self.roads.segments.iter().any(|s| s.alive && s.way.is_none()) || self.roads.segments.iter().any(|s| s.alive && s.way.is_some()) {
+            return;
+        }
+        let (laid, _) = self.lay_roads(&self.master);
+        let key = |a: Vec2, b: Vec2| {
+            let (a, b) = if (a.x, a.y) <= (b.x, b.y) { (a, b) } else { (b, a) };
+            [a.x.to_bits(), a.y.to_bits(), b.x.to_bits(), b.y.to_bits()]
+        };
+        let ways: HashMap<[u32; 4], u64> = laid
+            .alive_segments()
+            .filter_map(|(sid, s)| {
+                let (a, b) = laid.segment_points(sid);
+                s.way.map(|w| (key(a, b), w))
+            })
+            .collect();
+        for i in 0..self.roads.segments.len() {
+            if !self.roads.segments[i].alive {
+                continue;
+            }
+            let (a, b) = self.roads.segment_points(crate::roads::SegmentId(i as u32));
+            self.roads.segments[i].way = ways.get(&key(a, b)).copied();
+        }
+    }
+
     pub(in crate::world) fn lay_roads(&self, plan: &Plan) -> LaidRoads {
         let mut roads = RoadNetwork::default();
         // Roundabouts cut the roads entering them and join them to their
@@ -659,8 +693,11 @@ impl World {
             let landed = crate::prof!("lr_as_built", way.map(|_| roads.as_built(&points, &levels, kind)));
             // [sc-street] A way of an older save keeps its old clearance.
             roads.laying_legacy = self.legacy_ways.as_ref().is_some_and(|l| l.contains(&gid));
+            // [r25-roadfix] (A2) Each piece knows the way it was laid for.
+            roads.laying_way = Some(gid.0);
             crate::prof!("lr_add_polyline", roads.add_polyline_use(&points, &levels, fwd, bwd, kind, car_only));
             roads.laying_legacy = false;
+            roads.laying_way = None;
             if let (Some(key), Some((pts, lv))) = (way, landed) {
                 raised.push((key, pts, lv, super::deck_half_width_use(kind, fwd, bwd, car_only)));
             }

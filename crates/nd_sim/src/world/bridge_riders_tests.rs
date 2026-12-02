@@ -17,7 +17,7 @@ fn flat() -> World {
 
 /// A few homes north-west of the avenue with people in them, everyone
 /// indoors and still, and no cars.
-fn people(w: &mut World) {
+pub(super) fn people(w: &mut World) {
     w.add_zone(square(-150.0, 10.0, 100.0, 60.0), LandUse::Residential);
     let lots: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.usable()).map(|(id, _)| id).collect();
     for lot in lots.into_iter().take(4) {
