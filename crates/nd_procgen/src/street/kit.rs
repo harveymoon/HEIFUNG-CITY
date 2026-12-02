@@ -501,6 +501,23 @@ pub(super) fn wire_tangle(g: &mut Geometry, len: f32, hw: f32, seed: u64, at: &d
             }
         }
     }
+    // Facade to facade across the street every 4-8 m, 6-12 m up: the
+    // loose cables strung by hand between the blocks.
+    let mut s = 2.0;
+    while s < len - 2.0 {
+        let hh = unit(mix(seed ^ 0xFAC, s.to_bits() as u64));
+        let (a, _, _) = at(s, -1.0, facade);
+        let (b, _, _) = at((s + (hh - 0.5) * 6.0).clamp(0.0, len), 1.0, facade);
+        if ok(a, s, -1.0) && ok(b, s, 1.0) {
+            for j in 0..1 + (hh * 3.0) as u32 {
+                let ya = 6.0 + 6.0 * unit(mix(seed ^ 0xFA1, (s.to_bits() as u64) << 3 | j as u64));
+                let yb = 6.0 + 6.0 * unit(mix(seed ^ 0xFA2, (s.to_bits() as u64) << 3 | j as u64));
+                let sag = (0.4 + 1.6 * hh).min(ya.min(yb) - 6.0 + 0.6).max(0.2);
+                g.part(Matte).wire(Vec3::new(a.x, ya, a.y), Vec3::new(b.x, yb, b.y), sag, 0.06, cable_c(unit(mix(seed, j as u64 ^ 0xF))));
+            }
+        }
+        s += 4.0 + 4.0 * hh;
+    }
     // Across the street: each pole to the nearest far poles, and some on
     // to the next (the tangle).
     for a in &poles[0] {
@@ -687,7 +704,7 @@ pub(super) fn puddles(m: &mut MeshData, per_100m: f32, len: f32, hw: f32, seed: 
         // Two in three in the gutter or the road, the rest on the paving.
         let (off, y) = if h(3) < 0.66 { (hw - 0.4 - h(4) * hw * 0.8, ASPHALT_Y + 0.012) } else { (hw + 0.6 + h(4) * (SIDEWALK - 1.2), KERB_H + 0.012) };
         let (c, d, right) = at(s, side, off);
-        let r = 0.5 + 1.2 * h(5);
+        let r = if y > ASPHALT_Y + 0.05 { 0.3 + 0.5 * h(5) } else { 0.5 + 1.0 * h(5) };
         let ring: Vec<Vec2> = (0..9)
             .map(|k| {
                 let a = k as f32 / 9.0 * std::f32::consts::TAU;
