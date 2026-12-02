@@ -39,6 +39,12 @@
    "rank": 0.0,
    "title": "Campgrounds"
   },
+  "8373b31a78e7": {
+   "bucket": "next",
+   "note": "Harvey flag 2026-12-01 19:30. Coordinator: small lane, can start on your go.",
+   "rank": -1.0,
+   "title": "Buses make U-turns on their route"
+  },
   "848d22728759": {
    "bucket": "running",
    "note": "Coordinator: lane r25-camwalk started 17:31.",
@@ -74,5 +80,5 @@
    "title": "District stories: work scope"
   }
  },
- "updated": "2026-12-01T17:45:54"
+ "updated": "2026-12-01T19:33:47"
 }
