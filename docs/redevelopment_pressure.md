@@ -146,40 +146,50 @@ tenants' notice is up, day 68".
 
 ## Measured (Harvey's two cities, headless, `examples/r25_tall_probe.rs`)
 
-Copies of his island city (blas62, loaded on day 64) and the big city (big82, day 81), run with the
-game before this change (round 24) and after it (final rules). The 1-day tick times were measured
-side by side under the same load; the 30-day runs before and after ran at different times on a
-machine shared with other builds, so their tick times are not compared.
+Copies of his island city (blas62, loaded on day 64) and the big city (big82, day 81), run with main
+(0b3bedbf, the old three-day rule) and with this branch after the review's fix pass, all four 30-day
+runs at the same time on the same machine (so the tick times compare); the one-day runs likewise.
+Demolitions are counted once per building as they start (the first pass counted change events,
+several per building).
 
-| | island, 1 day before | after | island, 30 days before | after | big, 1 day before | after | big, 30 days before | after |
+| | island 1 day, main | branch | island 30 days, main | branch | big 1 day, main | branch | big 30 days, main | branch |
 |---|---|---|---|---|---|---|---|---|
-| population | 18,925 | 18,923 | 20,486 | 23,434 | 17,177 | 17,177 | 21,392 | 22,251 |
-| homes (free) | 9,344 (1,526) | 9,370 (1,553) | 10,454 (1,911) | 13,326 (3,619) | 10,330 (1,891) | 10,330 (1,891) | 13,737 (3,852) | 15,084 (4,832) |
-| homeless (last day; 30-day mean, max) | 2 | 2 | 4 (18, 247) | 23 (7, 41) | 13 | 13 | 10 (28, 198) | 52 (19, 55) |
-| mean rent | 42.0 | 42.1 | 37.6 | 35.8 | 33.8 | 33.8 | 35.8 | 36.0 |
-| treasury | 3,858,023 | 3,858,156 | 7,713,426 | 8,440,607 | 5,464,092 | 5,464,092 | 8,658,677 | 8,785,874 |
-| ms a tick | 85.7 | 86.1 | | | 90.3 | 92.4 | | |
+| population | 18,952 | 18,952 | 21,968 | 20,204 | 17,249 | 17,249 | 21,593 | 21,360 |
+| homes (free) | 9,337 (1,511) | 9,345 (1,506) | 10,666 (1,542) | 10,167 (2,023) | 10,330 (1,874) | 10,330 (1,874) | 13,637 (3,714) | 12,223 (2,543) |
+| homeless: last day | 3 | 3 | 14 | 10 | 13 | 13 | 11 | 13 |
+| homeless: 30-day mean, max | | | 13.0, 157 | 8.8, 44 | | | 38.1, 466 | 25.7, 131 |
+| mean rent | 41.9 | 42.1 | 37.3 | 45.6 | 33.8 | 33.8 | 35.3 | 43.4 |
+| treasury | 3,858,060 | 3,857,426 | 8,269,750 | 7,810,827 | 5,465,971 | 5,465,971 | 8,673,411 | 8,814,184 |
+| ms a tick (worst) | 74.4 (1,411) | 73.0 (1,818) | 92.0 (1,547) | 82.0 (1,693) | 82.4 (862) | 81.3 (890) | 87.1 (1,100) | 86.2 (1,097) |
+| low-tier homes on high-value land, end | 41 (540) | 44 (612) | 8 bldgs (129 homes) | 21 (489) | 44 (618) | 44 (618) | 24 (511) | 51 (732) |
+| Redevelopment demolitions | | | 79 | 141 | | | 95 | 83 |
+| Assembly demolitions | | | 0 | 35 | | | 2 | 23 |
 
-- Over the 30 days the land market made 102 offers on the island (of about 290-380 buildings under
-  pressure: 3.5 a game day, 14-18 a real year of them) and 112 in the big city; 1 fell through,
-  none was held for want of homes. The densifying developers' deals close the same way (sold, with
-  them: 148 and 116).
-- Before, the three-day rule rebuilt whole streets in a night (island: 10 redevelopments on day 65,
-  13-14 on days 68-69, 247 people on the street on day 77); after, the sales come a few a day, every
-  day, and the homeless peaks are a fifth to a quarter of before (mean 7 and 19 against 18 and 28).
-- Nothing empties: more people, more homes (the rebuilds are taller), more free homes, rents within
-  a few percent, treasury higher. Tick time about 1-2% higher on the day after loading.
-- Round Kalexa Tower (island): the four low-rise blocks of homes within 60 m of it (2-4 floors, the
-  bottom tier on high land) were all sold and rebuilt within the 30 days (7.5 game years).
-- "Low tier on high land" ends higher after (island 55 buildings, 2,295 homes): while the town is
-  short of cheap homes a cheap block is rebuilt cheap and taller (14-40 floors of cheap homes, an old
-  rule kept), never in a bottom-tier style.
-- The demo town (`demo_sweep`, seeds 1-8, days 18-20 unemployment): 7.1% on main, 8.6% after (12.3%
-  with the densifying developers kept off occupied blocks, which an earlier pass of this work did;
-  they buy them again, with notice). `demo_city`'s best-day bound is 10% (its seed: 1.5% on main,
-  12.7% after; best day 9.2%).
+- The land market's own offers over 30 days: 63 on the island, 64 in the big city (2 a game day),
+  all but two sold, 6 held for want of homes. Densifying developers' deals that waited on a notice:
+  48 (45 closed, 2 off) and 24 (22 closed, 2 off). Main has almost no assemblies: there every
+  notice a densifying developer gave was withdrawn the next midnight.
+- Low-tier homes on high-value land. The first pass ended at 55 buildings (2,295 homes) on the
+  island and 84 (1,905) in the big city; now 21 (489) and 51 (732). Main ends lower (8 and 24)
+  because its three-day rule rebuilt every such building, new ones too, three days after the land
+  rose. The ones left now are either young (under 12 days, the market leaves new buildings alone)
+  waiting their turn at the real rate, or not the market's to buy (owner-occupied, a corp's); none is
+  rebuilt cheap on purpose any more.
+- The cost: dearer and fewer homes. Rents are about a fifth higher, homes 5% (island) and 10% (big
+  city) fewer, the island's population 8% lower after 30 days. Homeless peaks are a third (island)
+  and under a third (big city) of main's, the means lower. Treasury within 6%.
+- Tick time: the same or lower on average side by side (the midnight pass draws first and works out
+  a case only for the few buildings whose draw could hit). The island's worst tick, the midnight
+  after load, is 0.3-0.4 s higher.
+- The demo town (`demo_sweep`, seeds 1-8, days 18-20 unemployment, run side by side): main 7.1% (1.5
+  to 13.8%), branch 9.3% (1.7 to 23.3%). `demo_city` is back to its 8% best-day bound and passes (its
+  seed: best day 2.2%). The towns part before day 8 (day-8 unemployment differs on every seed)
+  and the gap is not the new market: with the land market's offers off, or the densifying
+  developers' notice deals off, or the headquarters ring rule off, the 8-seed mean stays at 9.3-10%.
 
-Pictures (`Q:/BUILD_CACHE/Heifung_District/shots/r25-tall`): `tall_blas_before_start_*` (the island
+Pictures (`Q:/BUILD_CACHE/Heifung_District/shots/r25-tall`), fix pass: `fix_blas_main_30d_*` and
+`fix_blas_branch_30d_*` (the island 30 game days on, main and this branch, the same game build
+drawing both), `fix_big_main_30d_*` and `fix_big_branch_30d_*`; first pass: `tall_blas_before_start_*` (the island
 on load), `tall_blas_before_30d_*` and `tall_blas_after_30d_*` (30 game days later, at Harvey's
 flag target (-157, 530): `_flag`, `_flag_close`, `_skyline`); the big city the same at its three
 supertalls (620, 600): `tall_big_before_start_*`, `tall_big_before_30d_*`, `tall_big_after_30d_*`.
