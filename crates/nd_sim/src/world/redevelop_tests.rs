@@ -705,3 +705,20 @@ fn a_rebuild_is_held_to_what_its_plot_carries() {
         assert!(c.floors <= w.rebuild_floor_cap(bid).max(w.buildings[bid].floors + 1), "{c:?}");
     }
 }
+
+/// [r25-dense] (Harvey's answer 7) Towers prefer to stand near towers:
+/// a site's score rises with the tall buildings within 300 m.
+#[test]
+fn a_tower_site_near_other_towers_scores_higher() {
+    let mut w = downtown();
+    w.skyline.always = true;
+    let sites = w.tower_sites(true);
+    let a = sites.iter().find(|s| w.lots[s.lot].center.x.abs() < 60.0).expect("a site mid-street").clone();
+    let before = a.score;
+    // A 40-floor building 150-250 m away.
+    let pa = w.lots[a.lot].center;
+    let far = w.buildings.iter().find(|(_, b)| w.lots.get(b.lot).is_some_and(|l| (150.0..250.0).contains(&l.center.distance(pa)))).map(|(id, _)| id).expect("a building 150-250 m away");
+    w.buildings[far].floors = 40;
+    let after = w.tower_sites(true).into_iter().find(|s| s.lot == a.lot).expect("the same site").score;
+    assert!(after > before * 1.2, "near a tower: {before:.1} -> {after:.1}");
+}

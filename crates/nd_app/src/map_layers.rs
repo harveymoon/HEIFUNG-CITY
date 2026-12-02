@@ -86,6 +86,8 @@ pub const MAP_LAYERS: &[MapLayer] = &[
     MapLayer { key: "parking", label: "Parking", group: "Traffic", hotkey: "", hint: "Streets by the legal parking a driver finds (kerbs and public lots in walking reach); every public lot with how full it is; bike racks and loops by how full they are", flag: |o| &mut o.parking, legend: legend_parking },
     MapLayer { key: "trails", label: "Trails", group: "People", hotkey: "", hint: "A long exposure: everything that moves leaves a fading streak over a darkened city", flag: |o| &mut o.trails, legend: legend_trails },
     MapLayer { key: "density", label: "Land density", group: "City", hotkey: "", hint: "Foot traffic and people per block, smoothed over days: quiet suburbs dark, busy main streets hot, where developers build taller", flag: |o| &mut o.density, legend: legend_density },
+    // [r25-dense] (render/pt_layers.rs `living_density_gizmos`)
+    MapLayer { key: "living_density", label: "Density", group: "City", hotkey: "", hint: "People living on each block (residents a hectare, counted at midnight), not people passing: dark few, hot crowded; a white inner ring where the block is dense, mostly cheap homes and full (it stays cheap and gets denser)", flag: |o| &mut o.living_density, legend: legend_living_density },
     // [park-access] (render/pt_layers.rs `park_access_gizmos`)
     MapLayer { key: "park_access", label: "Park access", group: "People", hotkey: "", hint: "Walking minutes from every building to the nearest open park: green close, red far, homes with no park in reach ringed", flag: |o| &mut o.park_access, legend: legend_park_access },
     // [r18-hunger] (render/hunger_layer.rs)
@@ -865,6 +867,24 @@ fn legend_density(ui: &mut egui::Ui, _: &LegendCtx) {
         linear([c[0], c[1], c[2]])
     }, "low", "dense");
     small(ui, "people out on foot and in the buildings, smoothed over days: where it is hot developers buy up small plots and build taller");
+}
+
+/// [r25-dense] The Density layer's key.
+fn legend_living_density(ui: &mut egui::Ui, cx: &LegendCtx) {
+    ramp(ui, |t| {
+        let c = heat_color(t);
+        linear([c[0], c[1], c[2]])
+    }, "0", &format!("{:.0}+ a hectare", crate::render::pt_layers::LIVING_DENSITY_FULL));
+    let w = cx.world;
+    let p = &w.estate.pressure;
+    let cells: Vec<nd_sim::estate::BlockDensity> = p.blocks.iter().map(nd_sim::estate::BlockDensity::from_cell).filter(|b| b.homes > 0).collect();
+    if cells.is_empty() {
+        small(ui, "counted at midnight: nothing counted yet");
+        return;
+    }
+    let dense = cells.iter().filter(|b| b.dense()).count();
+    let poor = cells.iter().filter(|b| b.dense_poor_full()).count();
+    small(ui, &format!("{} lived-in blocks · {dense} dense ({:.0}+ a hectare) · {poor} dense, cheap and full (white ring)", cells.len(), nd_sim::estate::DENSE_PER_HA));
 }
 
 fn legend_people(ui: &mut egui::Ui, _: &LegendCtx) {

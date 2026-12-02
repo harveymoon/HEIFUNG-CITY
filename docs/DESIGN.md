@@ -533,6 +533,7 @@ Citizens are rendered from their simulated positions every frame.
   never the market's blind pick. A business pays a share of its staff's wages each night;
   five days deep in debt (under -300) it closes, its staff are laid off, and a week later the
   building is demolished; a cheap building on dear land is bought out and rebuilt by the land market, a few such buildings in a hundred a year ([r25-tall], `docs/redevelopment_pressure.md`; it was every one of them on its third day).
+  [r25-dense] Land value, class and density are separate: a dense, full block of cheap homes on dear land stays cheap and gets denser in place (split flats, rooftop storeys), a rebuild keeps at least as many homes, the Stacks stand only on low-density blocks (and in the Walled Quarter and the Shantytown, where cheap blocks stack up), towers prefer towers and shun blocks full of families, rare holdouts, an air-rights district policy (`docs/density.md`).
 - **Business pressure** (`nd_sim::pressure`, `world/pressure.rs`): pressures open the trades
   a city needs for reasons the market does not see. At midnight each reads a cause, smoothed
   (40% of today), into `wanted` (businesses the cause would keep busy) against `have` (open

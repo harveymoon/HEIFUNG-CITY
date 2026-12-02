@@ -40,7 +40,7 @@ pub(super) struct PtLayersPlugin;
 impl Plugin for PtLayersPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Trails>()
-            .add_systems(Update, (parking_gizmos, sync_trails, density_gizmos, park_access_gizmos, trash_gizmos).in_set(SimSet::Sync).after(super::lift_movers))
+            .add_systems(Update, (parking_gizmos, sync_trails, density_gizmos, living_density_gizmos, park_access_gizmos, trash_gizmos).in_set(SimSet::Sync).after(super::lift_movers))
             .add_systems(bevy_egui::EguiPrimaryContextPass, (parking_labels, trash_labels).after(crate::ui::side_panel));
     }
 }
@@ -466,6 +466,56 @@ fn density_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res<super::L
                 })
                 .collect();
             out.push((pts, Color::linear_rgb(c[0] * 1.8, c[1] * 1.8, c[2] * 1.8)));
+        }
+        *cache = Some((now, out));
+    }
+    if let Some((_, v)) = cache.as_ref() {
+        for (pts, c) in v {
+            gizmos.linestrip(pts.iter().copied(), *c);
+        }
+    }
+}
+
+// ── density (people living) ────────────────────────────────────────────────
+
+/// [r25-dense] Residents a hectare at which the Density layer reads hot.
+pub const LIVING_DENSITY_FULL: f32 = 600.0;
+
+/// [r25-dense] The Density layer: every plot with homes outlined by the
+/// residents a hectare of its block (`World::lot_block`, counted at
+/// midnight), a white inner ring where the block is dense, mostly cheap
+/// homes and full (`BlockDensity::dense_poor_full`); over a dimmed city.
+fn living_density_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res<super::Lighting>, time: Res<Time>, mut cache: Local<Option<(f32, Vec<(Vec<Vec3>, Color)>)>>, mut gizmos: Gizmos<super::layers::LoadGizmos>) {
+    if lighting.heat || !overlays.living_density {
+        *cache = None;
+        return;
+    }
+    let now = time.elapsed_secs();
+    if cache.as_ref().is_none_or(|(at, _)| now - at >= 4.0) || sim.full_rebuild {
+        let w = &sim.world;
+        let mut out = Vec::new();
+        for l in w.lots.values() {
+            let Some(bid) = l.building else { continue };
+            if w.buildings.get(bid).is_none_or(|b| b.land_use != nd_sim::LandUse::Residential || b.homes == 0) {
+                continue;
+            }
+            let Some(d) = w.lot_block_at(l) else { continue };
+            let t = (d.per_ha / LIVING_DENSITY_FULL).clamp(0.02, 1.0);
+            let c = heat_color(t);
+            let ring = |inset: f32| -> Vec<Vec3> {
+                l.polygon
+                    .iter()
+                    .chain(l.polygon.first())
+                    .map(|p| {
+                        let q = *p + (l.center - *p).normalize_or_zero() * inset;
+                        Vec3::new(q.x, w.surface_height(q) + 0.8, q.y)
+                    })
+                    .collect()
+            };
+            out.push((ring(1.2), Color::linear_rgb(c[0] * 1.8, c[1] * 1.8, c[2] * 1.8)));
+            if d.dense_poor_full() {
+                out.push((ring(3.5), Color::linear_rgb(2.0, 2.0, 2.0)));
+            }
         }
         *cache = Some((now, out));
     }

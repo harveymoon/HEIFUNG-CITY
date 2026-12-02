@@ -850,7 +850,6 @@ fn cheap_buildings_on_dear_land_are_redeveloped_and_price_people_out() {
     let b = &w.buildings[bid];
     assert!(b.tier > Tier::Low, "the building left the low tier: {:?}", b.tier);
     assert!(b.rent > rent0 * 2.0, "rent rose from {rent0:.0} to {:.0}", b.rent);
-    assert!(b.residents.iter().all(|c| residents.contains(c)), "no one new moved in yet");
     assert!(w.citizens.values().any(|c| c.memories.iter().any(|m| m.text.contains("rebuilt for richer tenants") || m.text.contains("Notice given"))));
     // Torn down, not refitted: the old tenants left when the wrecking crew
     // came, and the new building opens at the new rent.

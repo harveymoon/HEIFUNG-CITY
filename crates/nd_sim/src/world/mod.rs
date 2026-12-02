@@ -102,6 +102,8 @@ mod growth_tests;
 /// [r25-tall] Redevelopment pressure, tower sites, nothing slum on dear land.
 #[cfg(test)]
 mod redevelop_tests;
+#[cfg(test)]
+mod density_tests;
 pub use estate::{escort_model, police_escort_model, supercar};
 pub use estate::{redev_base_rate, RedevCase, LOW_RISE_FLOORS, REDEV_FIRST_IN_LINE, REDEV_FULL_GAIN, REDEV_MIN_AGE_DAYS, REDEV_MIN_GAIN, REDEV_MIN_GAIN_REZONED, REDEV_NON_CONFORMING, REDEV_RATE_AT_LINE, REDEV_RATE_FULL, REDEV_RATE_MAX, REDEV_TOWER_SHADOW, TOWER_SHADOW_FLOORS, TOWER_SHADOW_M};
 mod history;

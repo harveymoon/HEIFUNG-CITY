@@ -1013,6 +1013,7 @@ impl World {
             Some(cap) => floors.min(cap.max(1)),
             None => floors,
         };
+        let prime = !self.slum_look_allowed(b.lot, b.look, value);
         self.vacate(bid, Some(memory), None);
         let seed = self.fresh_seed();
         let tick = self.clock.tick;
@@ -1022,7 +1023,11 @@ impl World {
         // [r25-tall] Any offer is done with; a rebuild on dear land is
         // never in a bottom-tier style.
         b.redev_offer = None;
-        b.prime_site = value >= crate::buildings::SLUM_MAX_LAND_VALUE;
+        b.prime_site = prime;
+        // [r25-dense] ... and no bottom-tier style off a low-density block
+        // (outside the Walled Quarter and the Shantytown).
+        b.split = 0;
+        b.rooftop = 0;
         b.tier = tier;
         b.floors = floors.max(1);
         b.condition = 1.0;

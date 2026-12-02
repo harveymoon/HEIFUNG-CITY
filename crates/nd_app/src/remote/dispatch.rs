@@ -648,6 +648,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("industry", "farming|oil|refinery|manufacturing|logistics|fishing|tech|none"),
         ("historic", "bool"),
         ("height_limit", "metres (null or 0 lifts it): nothing new rises over it in the district"),
+        ("air_rights", "bool (set): a supertall here buys the air rights over its neighbours"),
         ("rename", "new name"),
         ("on", "bool (layer)"),
     ] },

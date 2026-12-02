@@ -144,6 +144,24 @@ tenants' notice is up, day 68".
 - Buildings standing before the rule keep their look (the flag is false in old saves): the Stacks
   that land value has overtaken are first in line under the pressure rule.
 
+## Changed by the density lane [r25-dense]
+
+The review of this lane asked for these, done on the density lane built on top (`docs/density.md`):
+- The rule that made new cheap homes on high-tier land middle-tier unless the town was short of them is
+  gone (Harvey's answer 1).
+- A market rebuild goes no higher than its plot carries (`towers::floors_for_plot`, the
+  `site_area_for` curve: a 136 m² plot carries 12 floors, never more than 29 on one plot; 30 and up only
+  on an assembled site). The first fix pass rebuilt a 136 m² plot from 6 floors to 40.
+- Densifying developers buy only blocks nobody lives in: an occupied block is the land market's, at the
+  calibrated rate above (they had doubled redevelopment on the island outside it).
+- A tower or headquarters site with a low-rise of another use against it is taken only when no clean
+  site can be found (`other_use_low_rises_against`).
+- A land market sale whose case has gone by closing day still rebuilds at the land's tier
+  (`sale_tier`), not at what the tenants' own searches asked for.
+- `short_of_cheap_homes` is worked out once a tick (`short_of_cheap_homes_now`).
+- What a sale rebuilds now also reads the block: a dense, full block of cheap homes is rebuilt cheap,
+  and no rebuild loses homes (see `docs/density.md`).
+
 ## Measured (Harvey's two cities, headless, `examples/r25_tall_probe.rs`)
 
 Copies of his island city (blas62, loaded on day 64) and the big city (big82, day 81), run with main

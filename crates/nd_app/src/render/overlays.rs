@@ -54,6 +54,10 @@ pub struct Overlays {
     pub trails: bool,
     /// [pt-ux] Land density: how densely each plot is built (`pt_layers`).
     pub density: bool,
+    /// [r25-dense] Density: people living on each block (residents a
+    /// hectare of its 64 m cell, counted at midnight), not passers-by
+    /// (`pt_layers::living_density_gizmos`).
+    pub living_density: bool,
     /// [park-access] Walking minutes to the nearest park, per lot (`pt_layers`).
     pub park_access: bool,
     /// [w1] Construction: building sites going up and coming down, over a
@@ -96,7 +100,7 @@ pub struct Overlays {
 
 impl Default for Overlays {
     fn default() -> Self {
-        Self { land_value: false, paths: false, zoning: false, projects: true, traffic: false, traffic_types: false, people: false, pollution: false, land: None, districts: false, crime: false, map: false, danger: false, road_condition: false, metro: false, parking: false, trails: false, density: false, park_access: false, construction: false, walk_networks: false, land_tiles: false, trash: false, foot_wear: false, hunger: false, power: false, mood: false, commute: false, jobless: false, sickness: false, stress: false, route_view: false }
+        Self { land_value: false, paths: false, zoning: false, projects: true, traffic: false, traffic_types: false, people: false, pollution: false, land: None, districts: false, crime: false, map: false, danger: false, road_condition: false, metro: false, parking: false, trails: false, density: false, living_density: false, park_access: false, construction: false, walk_networks: false, land_tiles: false, trash: false, foot_wear: false, hunger: false, power: false, mood: false, commute: false, jobless: false, sickness: false, stress: false, route_view: false }
     }
 }
 

@@ -55,6 +55,10 @@ pub const REDEV_TOWER_SHADOW: f32 = 1.5;
 pub const REDEV_NON_CONFORMING: f32 = 1.5;
 /// The yearly rate is never over this.
 pub const REDEV_RATE_MAX: f32 = 0.15;
+/// [r25-dense] On a dense, full, cheap block the rate is divided by
+/// `1 + households / this`: a full block of 20 families goes at half the
+/// rate (a block full of families is the slowest and dearest to clear).
+pub const REDEV_HOUSEHOLDS_HALF: f32 = 20.0;
 /// A tower presses on the low-rises this near its plot's middle (m).
 pub const TOWER_SHADOW_M: f32 = 60.0;
 /// Floors from which a building casts that shadow (league towers always).
@@ -120,8 +124,11 @@ impl World {
     /// land's, the district's look counted, never under what stands.
     pub fn sale_tier(&self, bid: BuildingId) -> Tier {
         let Some(b) = self.buildings.get(bid) else { return Tier::Low };
+        if b.land_use == LandUse::Residential && b.tier == Tier::Low && self.keeps_cheap(b.lot) {
+            return Tier::Low;
+        }
         let land = Tier::for_land_value(self.lot_value(b.lot));
-        b.look.map_or(land, |l| l.tier(land)).max(b.tier)
+        b.look.map_or(land, |l| self.look_tier_at(l, land, b.lot)).max(b.tier)
     }
 
     /// The land market's case for rebuilding `bid`, or `None` when nothing
@@ -141,8 +148,9 @@ impl World {
         if !non_conforming && !matches!(b.land_use, LandUse::Residential | LandUse::Commercial | LandUse::Entertainment) {
             return None;
         }
-        // Promised to a tower's site: that deal is done.
-        if self.estate.reserved.contains_key(&b.lot) || b.is_tenant() || !self.buyable(bid) {
+        // Promised to a tower's site: that deal is done. [r25-dense] A
+        // holdout sells to its tower in its own time (`settle_holdouts`).
+        if self.estate.reserved.contains_key(&b.lot) || b.is_tenant() || !self.buyable(bid) || self.estate.holdouts.contains_key(&bid) {
             return None;
         }
         // [r18-jobs] A firm that has just grown in place is left alone.
@@ -153,8 +161,17 @@ impl World {
         let value = self.lot_value(b.lot);
         let land_tier = Tier::for_land_value(value);
         // [districts] What the district's look builds on such land.
-        let tier = b.look.map_or(land_tier, |l| l.tier(land_tier));
-        let first_in_line = b.tier == Tier::Low && land_tier == Tier::High;
+        // [r25-dense] (the Walled Quarter's on a dense block: Low)
+        let tier = b.look.map_or(land_tier, |l| self.look_tier_at(l, land_tier, b.lot));
+        // [r25-dense] (Harvey's answer 3) A cheap block of homes on a
+        // dense, full, cheap block stays cheap: no pressure to a dearer
+        // tier, and what does press on it (a tower's shadow, a rezoning)
+        // presses the slower the more households would have to move.
+        // [r25-dense] ... and in the Walled Quarter and the Shantytown a
+        // cheap block is never sold for a dearer tier (it stacks up).
+        let keeps_cheap = b.land_use == LandUse::Residential && b.tier == Tier::Low && (self.keeps_cheap(b.lot) || (self.stacks_quarter(b.lot, b.look) && self.lot_block(b.lot).is_some()));
+        let tier = if keeps_cheap { Tier::Low } else { tier };
+        let first_in_line = b.tier == Tier::Low && land_tier == Tier::High && !keeps_cheap;
         let tower_shadow = b.floors <= LOW_RISE_FLOORS && towers.iter().any(|(t, p)| *t != bid && p.distance(lot.center) <= TOWER_SHADOW_M);
         // (A building far lower than the street's foot traffic asks for is
         // the densifying developers', `World::densify`, a few a day.)
@@ -169,6 +186,9 @@ impl World {
         let cap = self.height_cap(b.lot).min(self.rebuild_floor_cap(bid));
         let step = old.saturating_mul(3).saturating_add(2);
         let floors = self.pressure_floors(b.lot).min(cap).min(step).max(old.saturating_add(1)).min(cap.max(old.saturating_add(1)));
+        // [r25-dense] A block of homes rebuilt dearer only without a net
+        // loss of homes (else no case).
+        let tier = self.rebuild_tier_keeping_homes(bid, tier, floors)?;
         let gain = (self.value_of_new(bid, tier, floors) / self.sale_price(bid).max(1.0)) as f32;
         if gain < if non_conforming { REDEV_MIN_GAIN_REZONED } else { REDEV_MIN_GAIN } {
             return None;
@@ -182,6 +202,9 @@ impl World {
         }
         if non_conforming {
             rate *= REDEV_NON_CONFORMING;
+        }
+        if keeps_cheap {
+            rate /= 1.0 + b.households.len() as f32 / REDEV_HOUSEHOLDS_HALF;
         }
         Some(RedevCase { gain, tier, floors, first_in_line, tower_shadow, non_conforming, rate_per_year: rate.min(REDEV_RATE_MAX) })
     }

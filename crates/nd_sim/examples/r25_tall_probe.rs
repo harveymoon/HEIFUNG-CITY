@@ -36,7 +36,9 @@ fn line(w: &World) -> String {
     let cases: Vec<nd_sim::world::RedevCase> = w.redev_cases().into_iter().map(|(_, c)| c).collect();
     let per_year: f32 = cases.iter().map(|c| c.rate_per_year).sum();
     let s = &w.estate.stats;
-    let press = format!(" | under pressure {} (first in line {}, tower shadow {}, non-conforming {}; {:.1} sales a real year = {:.2} a game day) offers {} sold {} fell through {} held {} | densify deals {} closed {} off {}", cases.len(), cases.iter().filter(|c| c.first_in_line).count(), cases.iter().filter(|c| c.tower_shadow).count(), cases.iter().filter(|c| c.non_conforming).count(), per_year, per_year / 4.0, s.redev_offers_total, s.redev_sales_total, s.redev_lapsed_total, s.redev_held_total, s.densify_deals_total, s.densify_deals_closed_total, s.densify_deals_off_total);
+    let press = format!(" | under pressure {} (first in line {}, tower shadow {}, non-conforming {}; {:.1} sales a real year = {:.2} a game day) offers {} sold {} fell through {} held {} | densify deals {} closed {} off {}", cases.len(), cases.iter().filter(|c| c.first_in_line).count(), cases.iter().filter(|c| c.tower_shadow).count(), cases.iter().filter(|c| c.non_conforming).count(), per_year, per_year / 4.0, s.redev_offers_total, s.redev_sales_total, s.redev_lapsed_total, s.redev_held_total, s.densify_deals_total, s.densify_deals_closed_total, s.densify_deals_off_total)
+        // [r25-dense] density in place, holdouts, air rights
+        + &format!(" | split {} joined {} rooftops {} stacked up {} | rebuilds held for homes {} | holdouts {} sold {} | air rights plots {} | split buildings {}", s.splits_total, s.unsplits_total, s.rooftops_total, s.stacks_grown_total, s.held_for_homes_total, s.holdouts_total, s.holdouts_sold_total, s.air_rights_plots_total, w.buildings.values().filter(|b| b.split > 0).count());
     format!(
         "day {}: pop {} homes {homes} free {free} homeless {} mean rent {:.1} treasury {:.0} | low homes on high land {cheap_dear} ({cheap_dear_homes} homes) | coming down: {}",
         w.clock.day(),

@@ -10,6 +10,7 @@
 //! hash-seeded generators (`erng`), never the world's own stream.
 
 use super::*;
+use slotmap::Key;
 use crate::estate::{lots_touch, merged_lot_within, Form, OwnerId, OwnerKind};
 use crate::land_value::LandValueBuilder;
 use crate::services::ServiceKind;
@@ -241,6 +242,11 @@ impl World {
         let pressure = self.pressure_active();
         let mut out: Vec<TowerSite> = Vec::new();
         let towers: Vec<Vec2> = self.buildings.values().filter(|b| b.plot.tower.is_some()).filter_map(|b| self.lots.get(b.lot).map(|l| l.center)).collect();
+        // [r25-dense] Towers and buildings of 30 floors and up (the
+        // cluster bonus), and the households living round each site (the
+        // movers), bucketed once.
+        let tall: Vec<Vec2> = self.tower_spots().into_iter().map(|(_, p)| p).collect();
+        let movers = self.households_by_cell(crate::towers::TOWER_MOVERS_M);
         let mut grid = None;
         for (lid, l) in self.lots.iter() {
             if !matches!(l.land_use, LandUse::Commercial | LandUse::Residential) || !l.usable() || !l.car_access() || l.landlocked {
@@ -270,6 +276,11 @@ impl World {
                 continue;
             }
             let score = value * (pf.min(40) as f32 + nf as f32 / 12.0) * if l.land_use == LandUse::Commercial { 1.15 } else { 1.0 };
+            // [r25-dense] (Harvey's answer 7) Near other towers, and (the
+            // review) away from blocks full of families.
+            let cluster = tall.iter().filter(|t| t.distance(l.center) <= crate::towers::TOWER_CLUSTER_M).count().min(4) as f32;
+            let moving = Self::households_near(&movers, l.center, crate::towers::TOWER_MOVERS_M) as f32;
+            let score = score * (1.0 + crate::towers::TOWER_CLUSTER_BONUS * cluster) / (1.0 + moving / crate::towers::TOWER_MOVERS_HALF);
             out.push(TowerSite { lot: lid, score, value, neighbour_floors: nf, limit });
         }
         out.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.lot.cmp(&b.lot)));
@@ -293,6 +304,138 @@ impl World {
     /// the land market's pressure (`redev_case`'s tower shadow).
     pub(super) fn low_rise_on(&self, lid: LotId, lu: LandUse) -> bool {
         self.lots.get(lid).filter(|l| l.land_use == lu).and_then(|l| l.building).and_then(|b| self.buildings.get(b)).is_some_and(|b| b.is_grown() && b.operating() && b.construction.is_none() && b.floors <= super::estate::LOW_RISE_FLOORS)
+    }
+
+    /// [r25-dense] Households in residential buildings, bucketed in cells
+    /// of `cell` m (for [`World::households_near`]).
+    pub(super) fn households_by_cell(&self, cell: f32) -> (f32, std::collections::HashMap<(i32, i32), Vec<(Vec2, u32)>>) {
+        let mut m: std::collections::HashMap<(i32, i32), Vec<(Vec2, u32)>> = std::collections::HashMap::new();
+        for b in self.buildings.values().filter(|b| b.land_use == LandUse::Residential && !b.households.is_empty()) {
+            if let Some(l) = self.lots.get(b.lot) {
+                m.entry(((l.center.x / cell).floor() as i32, (l.center.y / cell).floor() as i32)).or_default().push((l.center, b.households.len() as u32));
+            }
+        }
+        (cell, m)
+    }
+
+    /// [r25-dense] Households living within `r` of `p` (r up to the cell).
+    pub(super) fn households_near(grid: &(f32, std::collections::HashMap<(i32, i32), Vec<(Vec2, u32)>>), p: Vec2, r: f32) -> u32 {
+        let (cell, m) = grid;
+        let (cx, cy) = ((p.x / cell).floor() as i32, (p.y / cell).floor() as i32);
+        let mut n = 0;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for (q, h) in m.get(&(cx + dx, cy + dy)).map(|v| v.as_slice()).unwrap_or(&[]) {
+                    if q.distance(p) <= r {
+                        n += h;
+                    }
+                }
+            }
+        }
+        n
+    }
+
+    /// [r25-dense] (Harvey's answer 6) Do the households on a tower's site
+    /// agree to sell? Each plot with homes on it refuses with a chance that
+    /// grows with its households (`REFUSE_PER_HOUSEHOLD`, at most
+    /// `REFUSE_MAX`; a hash of the plot and the day, no draws). One
+    /// refusal off the primary plot is, now and then (`HOLDOUT_SHARE`),
+    /// built round: the site without it, if it is still one compact block
+    /// big enough for a skyscraper, and the refusing block is the holdout.
+    /// Otherwise the site is passed over. A forced order always agrees.
+    pub(super) fn site_consent(&self, plots: &[LotId], force: bool) -> Option<(Vec<LotId>, Option<BuildingId>)> {
+        if force {
+            return Some((plots.to_vec(), None));
+        }
+        let day = self.clock.day();
+        let seed = self.stream_seed(Stream::Estate) ^ 0xC0_5E47;
+        let mut refusing: Vec<LotId> = Vec::new();
+        for &l in plots {
+            let Some(b) = self.lots.get(l).and_then(|x| x.building).and_then(|b| self.buildings.get(b)) else { continue };
+            if b.land_use != LandUse::Residential || b.households.is_empty() {
+                continue;
+            }
+            let p = (b.households.len() as f32 * crate::towers::REFUSE_PER_HOUSEHOLD).min(crate::towers::REFUSE_MAX);
+            if crate::hash::hash01(seed, l.data().as_ffi(), day) < p {
+                refusing.push(l);
+            }
+        }
+        if refusing.is_empty() {
+            return Some((plots.to_vec(), None));
+        }
+        let primary = plots[0];
+        if refusing.len() > 1 || refusing[0] == primary || crate::hash::hash01(seed ^ 0x401D, refusing[0].data().as_ffi(), day) >= crate::towers::HOLDOUT_SHARE {
+            return None;
+        }
+        let rest: Vec<LotId> = plots.iter().copied().filter(|l| *l != refusing[0]).collect();
+        let others: Vec<&Lot> = rest.iter().skip(1).filter_map(|l| self.lots.get(*l)).collect();
+        let area: f32 = rest.iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum();
+        if merged_lot_within(&self.lots[primary], &others, TOWER_HULL_SLACK).is_none() || area < crate::towers::site_area_for(SKYSCRAPER_M) {
+            return None;
+        }
+        let hold = self.lots[refusing[0]].building?;
+        Some((rest, Some(hold)))
+    }
+
+    /// [r25-dense] (answer 7) The plots whose air rights a supertall on
+    /// `plots` must buy: every plot against the site with a building on it
+    /// (the city's own and parks need none). `None` if one is not for sale.
+    pub(super) fn air_rights_for(&self, plots: &[LotId]) -> Option<Vec<LotId>> {
+        let mine: Vec<&Lot> = plots.iter().filter_map(|l| self.lots.get(*l)).collect();
+        let mut out = Vec::new();
+        for (lid, l) in self.lots.iter() {
+            if plots.contains(&lid) || !mine.iter().any(|m| m.center.distance(l.center) < 140.0 && lots_touch(m, l)) {
+                continue;
+            }
+            let Some((bid, b)) = l.building.and_then(|b| self.buildings.get(b).map(|x| (b, x))) else { continue };
+            if !b.is_grown() || b.land_use == LandUse::Park || b.plot.tower.is_some() {
+                continue;
+            }
+            if !self.buyable(bid) {
+                return None;
+            }
+            out.push(lid);
+        }
+        Some(out)
+    }
+
+    /// [r25-dense] `hold` would not sell to `tower`'s site: the tower rises
+    /// round it. It sells in the end (`settle_holdouts`).
+    pub(super) fn start_holdout(&mut self, hold: BuildingId, tower: BuildingId) {
+        let day = self.clock.day();
+        let extra = (crate::hash::hash01(self.stream_seed(Stream::Estate) ^ 0x401D_5E11, hold.data().as_ffi(), day) * crate::towers::HOLDOUT_MIN_DAYS as f32) as u64;
+        self.estate.holdouts.insert(hold, crate::estate::Holdout { tower, day, sell_day: day + crate::towers::HOLDOUT_MIN_DAYS + extra });
+        self.estate.stats.holdouts_total += 1;
+        let (tick, pos) = (self.clock.tick, self.building_lot(hold).map(|l| l.center).unwrap_or_default());
+        let (name, tname) = (self.buildings[hold].name.clone(), self.buildings[tower].name.clone());
+        let n = self.buildings[hold].households.len();
+        self.skyline.push_news(tick, format!("Holdout: the {n} households of {name} would not sell to {tname}. The tower will rise round them."), pos, Some(hold));
+    }
+
+    /// [r25-dense] Every midnight: a holdout whose day has come sells, at
+    /// a premium, to the tower round it (its households get the usual
+    /// notice; the plot joins the tower's plaza). A holdout whose tower is
+    /// gone is let be.
+    pub(in crate::world) fn settle_holdouts(&mut self) {
+        let today = self.clock.day();
+        let due: Vec<(BuildingId, crate::estate::Holdout)> = self.estate.holdouts.iter().map(|(b, h)| (*b, *h)).filter(|(b, h)| today >= h.sell_day || !self.buildings.contains_key(*b) || !self.buildings.contains_key(h.tower)).collect();
+        for (hold, h) in due {
+            self.estate.holdouts.remove(&hold);
+            if !self.buildings.contains_key(hold) || !self.buildings.contains_key(h.tower) || !self.buyable(hold) {
+                continue;
+            }
+            let lot = self.buildings[hold].lot;
+            let price = self.sale_price(hold) * crate::towers::HOLDOUT_PREMIUM;
+            let (tname, name) = (self.buildings[h.tower].name.clone(), self.buildings[hold].name.clone());
+            let memory = format!("We held out against {tname} for {} days. In the end they paid twice the asking.", today - h.day);
+            self.take_plots_for(h.tower, &[lot], &memory, crate::buildings::DemolitionReason::Landmark);
+            if let Some(o) = self.buildings[h.tower].plot.owner {
+                self.give_to(h.tower, o, price);
+            }
+            self.estate.stats.holdouts_sold_total += 1;
+            let (tick, pos) = (self.clock.tick, self.lots.get(lot).map(|l| l.center).unwrap_or_default());
+            self.skyline.push_news(tick, format!("{name} sells to {tname} after {} days, for twice the asking: the money won", today - h.day), pos, Some(h.tower));
+        }
     }
 
     /// [r25-dense] Low-rises of another use the market built (a shop row
@@ -447,6 +590,25 @@ impl World {
                 why = format!("every {} site has a low building of another use against it", league.label());
                 continue;
             }
+            // [r25-dense] The households on the site must mostly agree to
+            // sell; one that will not is, rarely, built round (a holdout).
+            let Some((plots, holdout)) = self.site_consent(&plots, order.force) else {
+                why = "the families on every site would not sell".into();
+                continue;
+            };
+            // [r25-dense] (answer 7) In an air-rights district a supertall
+            // buys the air over every building against its site.
+            let air = if height >= crate::towers::SUPERTALL_FROM_M && self.air_rights_at(site.lot) {
+                match self.air_rights_for(&plots) {
+                    Some(n) => n,
+                    None => {
+                        why = "air rights: a neighbour of the site will not sell its air rights".into();
+                        continue;
+                    }
+                }
+            } else {
+                Vec::new()
+            };
             let site_area: f32 = plots.iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum();
             let height = height.min(crate::towers::height_for_site(site_area));
             if height < SKYSCRAPER_M {
@@ -454,13 +616,22 @@ impl World {
                 continue;
             }
             let record_bid = record_bid && height > record;
-            let price: f64 = self.plots_price(&plots);
+            let air_price = self.plots_price(&air) * crate::towers::AIR_RIGHTS_SHARE;
+            let price: f64 = self.plots_price(&plots) + air_price;
             let cost = structure_cost(height) + price;
             if !order.force && cost > capital {
                 why = format!("the richest developer has ${:.0}M of the ${:.0}M it would take", capital / 1e6, cost / 1e6);
                 continue;
             }
             let bid = self.break_ground(dev, &plots, height, order.design, record_bid && height > record, price);
+            if !air.is_empty() {
+                self.estate.stats.air_rights_plots_total += air.len() as u32;
+                let (tick, pos, name) = (self.clock.tick, self.lots[site.lot].center, self.buildings[bid].name.clone());
+                self.skyline.push_news(tick, format!("{name} buys the air rights over {} neighbouring plots for ${:.1}M", air.len(), air_price / 1e6), pos, Some(bid));
+            }
+            if let Some(h) = holdout {
+                self.start_holdout(h, bid);
+            }
             // [ledger] The plots and the build, paid out of town (what a
             // forced order cannot afford, the bank covers).
             let pay = cost.min(self.skyline.developers[dev].capital.max(0.0));

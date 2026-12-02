@@ -21,7 +21,8 @@ pub fn tenement(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let f = &c.frame;
     let pal = c.palette;
     let fh = c.fh();
-    let floors = (c.floors as i32).clamp(3, 7);
+    // [r25-dense] Rooftop storeys are drawn as a shack layer on the roof.
+    let floors = (c.floors.saturating_sub(c.rooftop) as i32).clamp(3, 7);
     let h = floors as f32 * fh;
     let brick = mul(pick(rng, &pal.brick), 1.0 - 0.25 * c.wear);
     let poly = &c.poly;
@@ -37,7 +38,8 @@ pub fn tenement(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     spec.w = 1.0;
     spec.h = 1.5;
     spec.spacing = 2.4;
-    spec.ac = 0.35 + 0.3 * c.wear;
+    // [r25-dense] Split flats: a unit (and a window) per room.
+    spec.ac = 0.35 + 0.3 * c.wear + 0.22 * c.split as f32;
     spec.boarded = 0.15 + 0.5 * c.wear;
     let faces = c.faces(poly);
     for face in &faces {
@@ -48,6 +50,9 @@ pub fn tenement(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         grime(g, c, rng, face, 0.0, h, 2.5);
         graffiti(g, c, rng, face, 0.0, fh, 1.3);
         downpipes(g, c, rng, face, h);
+        if c.split > 0 {
+            split_dress(g, c, face, floors, fh);
+        }
     }
     let front = c.front_face(poly);
     // Stoop and door.
@@ -82,11 +87,82 @@ pub fn tenement(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
             }
         }
     }
-    if rng.random_bool(0.4) {
+    if c.rooftop > 0 {
+        rooftop_shacks(g, c, poly, h, c.rooftop);
+    }
+    if c.rooftop == 0 && rng.random_bool(0.4) {
         let p = Vec2::new((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5);
         let bw = (hi.x - lo.x).min(9.0);
         if [-0.5f32, 0.5].iter().all(|s| nd_sim::zoning::point_in_polygon(p + Vec2::new(s * bw, 0.0), poly)) {
             billboard(g, c, rng, p, 0.0, h, bw, 3.0);
+        }
+    }
+}
+
+/// [r25-dense] (Harvey's answer 4) A walk-up whose flats are split: steel
+/// cages over the windows (the poor's balconies), a washing pole out of
+/// the window above each, from the first floor up; more of them the
+/// further it is split. Hashed per slot (no draws: the rest of the style
+/// stays as it was).
+fn split_dress(g: &mut Geometry, c: &Ctx, face: &Face, floors: i32, fh: f32) {
+    if face.len < 4.0 {
+        return;
+    }
+    let f = &c.frame;
+    let slots = ((face.len - 1.4) / 2.4).floor().max(1.0) as i32;
+    let step = (face.len - 1.4) / slots as f32;
+    let share = 0.25 * c.split.min(2) as f32;
+    let cage = mul(c.palette.steel, 0.55);
+    for k in 1..floors {
+        for i in 0..slots {
+            let r = nd_sim::hash::hash01(c.seed ^ 0x5B11_7C46, (k * 64 + i) as u64, face.a.x.to_bits() as u64);
+            if r >= share {
+                continue;
+            }
+            let t = -(face.len - 1.4) * 0.5 + (i as f32 + 0.5) * step;
+            let y = k as f32 * fh + 0.15;
+            // The cage: a floor, a roof and the bars' grille, 0.5 m proud.
+            face.bx(g, f, Metal, t, y, 0.28, Vec3::new(1.5, 0.06, 0.56), cage);
+            face.bx(g, f, Metal, t, y + 1.55, 0.28, Vec3::new(1.5, 0.06, 0.56), cage);
+            face.decal(g, f, Matte, t, y + 0.78, 0.56, 1.5, 1.5, mul(cage, 0.8));
+            // The washing pole above it.
+            let a = f.at2(face.at(t - 0.4, 0.6), y + 1.7);
+            let b = f.at2(face.at(t + 0.4, 1.4), y + 1.75);
+            g.part(Matte).wire(a, b, 0.0, 0.025, rgba(DARK));
+            g.washing.push(crate::surface::WashLine { a, b, sag: 0.05, window: true });
+        }
+    }
+}
+
+/// [r25-dense] Rooftop storeys on a full walk-up: a layer of tin and
+/// board rooms over most of the roof, a step in from the parapet, one
+/// layer a storey.
+fn rooftop_shacks(g: &mut Geometry, c: &Ctx, poly: &[Vec2], h: f32, storeys: u8) {
+    let f = &c.frame;
+    let (lo, hi) = bounds(&offset_poly(poly, 1.2));
+    if hi.x - lo.x < 4.0 || hi.y - lo.y < 4.0 {
+        return;
+    }
+    let tin = [mul(c.palette.steel, 0.8), [0.42, 0.36, 0.30], [0.30, 0.38, 0.42]];
+    let sh = 2.7;
+    for s in 0..storeys.min(2) {
+        let y0 = h + 0.3 + s as f32 * sh;
+        let inset = s as f32 * 1.0;
+        let (x0, x1, z0, z1) = (lo.x + inset, hi.x - inset, lo.y + inset, hi.y - inset);
+        let cols = ((x1 - x0) / 3.5).floor().max(1.0) as i32;
+        let w = (x1 - x0) / cols as f32;
+        for i in 0..cols {
+            let r = nd_sim::hash::hash01(c.seed ^ 0x2007_5AC4, (s as i32 * 32 + i) as u64, 0);
+            let x = x0 + (i as f32 + 0.5) * w;
+            let d = (z1 - z0) * (0.55 + 0.35 * r);
+            let z = z0 + d * 0.5;
+            if !c.inside_local(Vec2::new(x, z)) {
+                continue;
+            }
+            let col = tin[(r * 3.0) as usize % 3];
+            f.bx(g, if r < 0.5 { Metal } else { Wood }, x, y0 + sh * 0.5, z, Vec3::new(w * 0.92, sh, d), col);
+            // A lit window in each room.
+            f.bx(g, Matte, x, y0 + sh * 0.55, z - d * 0.5 - 0.02, Vec3::new(0.8, 0.7, 0.04), [1.0, 0.85, 0.55]);
         }
     }
 }

@@ -21,6 +21,7 @@ mod growth;
 pub use growth::DealStep;
 mod redevelop;
 pub use redevelop::*;
+mod split;
 mod elite;
 mod convoys;
 
@@ -63,12 +64,19 @@ impl World {
         self.estate.stats.buyouts_today = 0;
         self.prune_estate();
         self.daily_mobility();
+        // [r25-dense] Who lives where, before anything reads it.
+        self.daily_density();
+        self.reface_by_towers();
+        // [r25-dense] Full cheap blocks get denser in place.
+        self.daily_split();
         // [pt-growth] Half-empty blocks change hands first, then the
         // developers build where the land density asks for more.
         self.foreclose_empty();
         // [r25-tall] The land market's own pressure: buildings on land
         // worth far more than them are sold and rebuilt, a few a year.
         self.redevelopment_pressure();
+        // [r25-dense] Holdouts whose day has come sell to their tower.
+        self.settle_holdouts();
         self.densify();
         self.expand_firms();
         // [r18-jobs] Busy firms short of room grow in place while they

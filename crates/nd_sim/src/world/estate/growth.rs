@@ -289,7 +289,7 @@ impl World {
             }
         }
         if let Some(l) = self.buildings[bid].look {
-            tier = self.look_tier(l, lu, tier);
+            tier = self.look_tier_on(l, lu, tier, lot);
         }
         // [r25-dense] No higher than the assembled block carries.
         let carry = crate::towers::floors_for_plot(ours.iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum(), lu, true);
@@ -312,6 +312,14 @@ impl World {
             Tier::Mid => 40_000.0,
             Tier::High => 120_000.0,
         };
+        // [r25-dense] No net loss of homes: the new block holds at least
+        // the homes standing on its plots.
+        if lu == LandUse::Residential {
+            let old: u32 = std::iter::once(bid).chain(picked.iter().filter_map(|l| self.lots.get(*l).and_then(|l| l.building))).filter_map(|b| self.buildings.get(b)).map(|b| b.homes as u32).sum();
+            if (n.homes as u32) < old {
+                return off;
+            }
+        }
         let worth = area as f64 * (25.0 + 400.0 * value.max(0.0) as f64) + (n.homes as f64 + n.jobs as f64) * per_unit;
         if worth < price * 1.2 {
             return off;
@@ -534,7 +542,7 @@ impl World {
                     }
                 }
                 if let Some(l) = self.buildings[bid].look {
-                    tier = self.look_tier(l, lu, tier);
+                    tier = self.look_tier_on(l, lu, tier, lot);
                 }
                 tier
             }
@@ -548,6 +556,13 @@ impl World {
         let cap = self.height_cap(lot).min(self.rebuild_floor_cap(bid));
         let want = self.pressure_floors(lot).min(cap).min(old_floors.saturating_mul(3).saturating_add(2));
         let floors = self.pick_floors(lot, lu, tier).max(old_floors + 1).max(want).min(cap.max(old_floors + 1)).min(old_floors.saturating_mul(3).saturating_add(2).max(old_floors + 1));
+        // [r25-dense] (Harvey's answer 3) A block of homes is rebuilt at a
+        // higher tier only if it keeps at least as many homes; on a dense,
+        // full, cheap block it stays Low. No tier keeps them: no sale.
+        let Some(tier) = self.rebuild_tier_keeping_homes(bid, tier, floors) else {
+            self.estate.stats.held_for_homes_total += 1;
+            return DealStep::Off;
+        };
         // A better use, or no sale: what the new building is worth (land
         // and structure, no goodwill yet) must clear the price by a fifth.
         // A thriving business's goodwill keeps it off the market.

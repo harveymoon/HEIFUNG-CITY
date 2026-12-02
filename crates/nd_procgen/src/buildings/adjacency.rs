@@ -286,6 +286,12 @@ struct Key {
     /// [waterfront] The lot is a beach, or on the water (a hotel there).
     beach: bool,
     waterfront: bool,
+    /// [r25-dense] No bottom-tier style here (`Building::prime_site`: a
+    /// block refaced beside a tower is styled again), and how far its
+    /// flats are split and how many rooftop storeys it has (drawn).
+    prime: bool,
+    split: u8,
+    roof_storeys: u8,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -401,6 +407,9 @@ impl StyleBook {
             tower: b.plot.tower.is_some(),
             beach: world.lots.get(b.lot).is_some_and(|l| l.shore.beach),
             waterfront: world.lots.get(b.lot).is_some_and(|l| l.shore.is_waterfront()),
+            prime: b.prime_site,
+            split: b.split,
+            roof_storeys: b.rooftop,
         };
         let mut pending: Vec<BuildingId> = world
             .buildings
@@ -516,6 +525,9 @@ pub fn style_extras<'a>(world: &'a World, id: BuildingId, neighbours: &'a [Neigh
         megablock: b.plot.megablock,
         // [r25-tall] dear land when it was built: no bottom-tier style
         prime_site: b.prime_site,
+        // [r25-dense] split flats and rooftop storeys
+        split: b.split,
+        rooftop: b.rooftop,
         // [attractions] a pier's deck over the water
         pier: world.attractions.piers.get(&id),
         // [parks] litter and dealers in a park let go

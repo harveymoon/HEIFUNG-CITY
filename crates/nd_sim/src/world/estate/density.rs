@@ -74,6 +74,174 @@ impl World {
         }
     }
 
+    /// [r25-dense] Once a day, before the land market: who lives on each
+    /// 64 m cell (residents, homes, their room, Low homes and the
+    /// households in them; `estate::BlockCell`). One pass over the
+    /// buildings, no draws. Density is the people living on a block, not
+    /// the people passing (Harvey's answer 2).
+    pub(in crate::world) fn daily_density(&mut self) {
+        if !self.estate.pressure.ready() {
+            return;
+        }
+        let p = &self.estate.pressure;
+        let mut cells: Vec<[u32; 5]> = vec![[0; 5]; p.value.len()];
+        for b in self.buildings.values() {
+            if b.land_use != LandUse::Residential || b.homes == 0 || b.construction.is_some() || b.is_tenant() {
+                continue;
+            }
+            let Some(i) = self.lots.get(b.lot).and_then(|l| p.index(l.center)) else { continue };
+            let c = &mut cells[i];
+            c[crate::estate::BLOCK_RESIDENTS] += b.residents.len() as u32;
+            c[crate::estate::BLOCK_HOMES] += b.homes as u32;
+            c[crate::estate::BLOCK_ROOM] += (b.homes as f32 * b.room_per_home()).round() as u32;
+            if b.tier == Tier::Low {
+                c[crate::estate::BLOCK_LOW_HOMES] += b.homes as u32;
+                c[crate::estate::BLOCK_LOW_TAKEN] += b.households.len().min(b.homes as usize) as u32;
+            }
+        }
+        let sat = |x: u32| x.min(u16::MAX as u32) as u16;
+        self.estate.pressure.blocks = cells.into_iter().map(|c| [sat(c[0]), sat(c[1]), sat(c[2]), sat(c[3]), sat(c[4])]).collect();
+    }
+
+    /// [r25-dense] (Harvey's answer 5) Once a day: a cheap block of homes
+    /// within `TOWER_SHADOW_M` of a tower, outside the Walled Quarter and
+    /// the Shantytown, is no longer drawn in a bottom-tier style: its
+    /// landlord refaces it (the Stacks beside Kalexa Tower were there
+    /// before the tower; under the land market they would stand for
+    /// years). A home built of real boxes stays the Stacks until it is
+    /// sold. Returns how many were refaced.
+    pub(in crate::world) fn reface_by_towers(&mut self) -> usize {
+        let towers = self.tower_spots();
+        if towers.is_empty() {
+            return 0;
+        }
+        let mut ids: Vec<BuildingId> = Vec::new();
+        for (id, b) in self.buildings.iter() {
+            if b.prime_site || b.land_use != LandUse::Residential || b.tier != Tier::Low || b.plot.tower.is_some() || b.is_tenant() || self.containers.homes.contains_key(&id) || self.estate.holdouts.contains_key(&id) {
+                continue;
+            }
+            let Some(l) = self.lots.get(b.lot) else { continue };
+            if !towers.iter().any(|(t, p)| *t != id && p.distance(l.center) <= super::TOWER_SHADOW_M) || self.stacks_quarter(b.lot, b.look) {
+                continue;
+            }
+            ids.push(id);
+        }
+        for id in &ids {
+            self.buildings[*id].prime_site = true;
+            self.events.push(SimEvent::BuildingChanged(*id));
+        }
+        ids.len()
+    }
+
+    /// [r25-dense] How the block at `p` is lived in (`None` before the
+    /// first midnight count).
+    pub fn block_density_at(&self, p: Vec2) -> Option<crate::estate::BlockDensity> {
+        self.estate.pressure.block_at(p)
+    }
+
+    /// [r25-dense] ... the block a lot stands on.
+    pub fn lot_block(&self, lot: LotId) -> Option<crate::estate::BlockDensity> {
+        self.lots.get(lot).and_then(|l| self.estate.pressure.block_at(l.center))
+    }
+
+    /// [r25-dense] ... the block of a lot given.
+    pub fn lot_block_at(&self, lot: &Lot) -> Option<crate::estate::BlockDensity> {
+        self.estate.pressure.block_at(lot.center)
+    }
+
+    /// [r25-dense] The block `lot` stands on is dense, mostly cheap homes,
+    /// and those full: it stays cheap (Harvey's answer 3). Its rebuilds,
+    /// refits and district looks keep the Low tier; it gets denser instead
+    /// (split flats, rooftop storeys).
+    pub fn keeps_cheap(&self, lot: LotId) -> bool {
+        self.lot_block(lot).is_some_and(|d| d.dense_poor_full())
+    }
+
+    /// [r25-dense] The Walled Quarter and the Shantytown: by their looks
+    /// (Kowloon, Patchwork) or their stories. Their Stacks may stand on
+    /// any block, and grow into denser types there (answer 5).
+    pub fn stacks_quarter(&self, lot: LotId, look: Option<crate::districts::Look>) -> bool {
+        use crate::districts::Look;
+        use crate::stories::Story;
+        matches!(look, Some(Look::Kowloon | Look::Patchwork)) || self.district_of_lot(lot).and_then(|d| d.story).is_some_and(|s| matches!(s, Story::WalledQuarter | Story::Shantytown))
+    }
+
+    /// [r25-dense] (Harvey's answer 5) May a building going up on `lot`
+    /// (with the district look `look`) be drawn in a bottom-tier style
+    /// (the Stacks, shacks, trailers, huts, the slum family)? Only on a
+    /// low-density block and not within `TOWER_SHADOW_M` of a tower, or
+    /// anywhere in the Walled Quarter and the Shantytown. Before the first
+    /// midnight count, by land value as r25-tall did.
+    pub fn slum_look_allowed(&self, lot: LotId, look: Option<crate::districts::Look>, value: f32) -> bool {
+        if self.stacks_quarter(lot, look) {
+            return true;
+        }
+        let Some(l) = self.lots.get(lot) else { return true };
+        if self.tower_spots().iter().any(|(_, p)| p.distance(l.center) <= super::TOWER_SHADOW_M) {
+            return false;
+        }
+        match self.lot_block(lot) {
+            Some(d) => d.low_density(),
+            None => value < crate::buildings::SLUM_MAX_LAND_VALUE,
+        }
+    }
+
+    /// [r25-dense] The tier a district look builds at on `lot`: as
+    /// `Look::tier`, but the Walled Quarter's and the Shantytown's looks
+    /// (Kowloon, Patchwork) keep the Low tier on dear land once the block
+    /// has been counted (they built Mid there: even the Walled Quarter
+    /// could not keep cheap homes on dear land). Their cheap blocks grow
+    /// denser instead (`daily_split`), never torn down for a dearer tier
+    /// (Harvey's answer 5). Before the first count, as before.
+    pub fn look_tier_at(&self, look: crate::districts::Look, tier: Tier, lot: LotId) -> Tier {
+        use crate::districts::Look;
+        if matches!(look, Look::Kowloon | Look::Patchwork) && self.lot_block(lot).is_some() {
+            return Tier::Low;
+        }
+        look.tier(tier)
+    }
+
+    /// [r25-dense] Homes `bid` would hold rebuilt at `tier` with `floors`
+    /// (its plots as they are).
+    pub fn homes_if_rebuilt(&self, bid: BuildingId, tier: Tier, floors: u8) -> u16 {
+        let Some(b) = self.buildings.get(bid) else { return 0 };
+        let mut n = b.clone();
+        n.tier = tier;
+        n.floors = floors.max(1);
+        n.construction = None;
+        n.demolition = None;
+        n.split = 0;
+        n.rooftop = 0;
+        n.recompute_capacity();
+        n.homes
+    }
+
+    /// [r25-dense] (Harvey's answer 3) The tier a block of homes is rebuilt
+    /// at: `tier`, or lower, so that the new building holds at least as
+    /// many homes as the old (no net loss): every home on a dense block,
+    /// the lived-in ones elsewhere (a half-empty row of shacks on dear
+    /// land may still become fewer, dearer flats: the review's "dear land,
+    /// low density: strong pressure"). On a dense, full, cheap block the
+    /// Low tier. `None`: no tier keeps the homes at `floors` (the rebuild
+    /// waits).
+    pub fn rebuild_tier_keeping_homes(&self, bid: BuildingId, tier: Tier, floors: u8) -> Option<Tier> {
+        let b = self.buildings.get(bid)?;
+        if b.land_use != LandUse::Residential {
+            return Some(tier);
+        }
+        let mut t = if self.keeps_cheap(b.lot) && b.tier == Tier::Low { Tier::Low } else { tier };
+        let old = if self.lot_block(b.lot).is_some_and(|d| d.dense()) { b.homes } else { (b.households.len() as u16).min(b.homes) };
+        loop {
+            if self.homes_if_rebuilt(bid, t, floors) >= old {
+                return Some(t);
+            }
+            if t == Tier::Low {
+                return None;
+            }
+            t = t.down();
+        }
+    }
+
     /// [pt-growth] The land density score at `p` (people present and out
     /// on foot, smoothed): what developers build to, and the Land density
     /// map layer.

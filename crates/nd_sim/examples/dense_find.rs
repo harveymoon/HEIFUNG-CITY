@@ -1,0 +1,40 @@
+//! [r25-dense] Where to look in a save: the buildings with split flats,
+//! rooftop storeys, the holdouts and their towers, the league towers, and
+//! the cheap blocks of the Walled Quarter and the Shantytown that stacked
+//! up; with the land market's density counters. For the camera.
+//! `cargo run --profile fast -p nd_sim --example dense_find -- <save.ron>`
+
+use nd_sim::{LandUse, World};
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let w = World::from_save_bytes(&std::fs::read(&args[1]).unwrap()).expect("load");
+    let s = &w.estate.stats;
+    println!("day {}: split {} joined {} rooftops {} stacked up {} held for homes {} holdouts {} sold {} air rights plots {}", w.clock.day(), s.splits_total, s.unsplits_total, s.rooftops_total, s.stacks_grown_total, s.held_for_homes_total, s.holdouts_total, s.holdouts_sold_total, s.air_rights_plots_total);
+    let pos = |id| w.buildings.get(id).and_then(|b| w.lots.get(b.lot)).map(|l| l.center).unwrap_or_default();
+    for (id, b) in w.buildings.iter() {
+        let p = pos(id);
+        if let Some(t) = &b.plot.tower {
+            println!("tower {:?} '{}' {:.0} m at ({:.0}, {:.0})", id, b.name, t.height, p.x, p.y);
+        }
+        if b.land_use == LandUse::Residential && (b.split > 0 || b.rooftop > 0) {
+            let blk = w.lot_block(b.lot).map(|d| format!("{:.0}/ha low {:.0}% full {:.0}%", d.per_ha, d.low_share * 100.0, d.low_full * 100.0)).unwrap_or_default();
+            println!("split {:?} '{}' {:?} {} fl split {} rooftop {} homes {} hh {} rent {:.1} at ({:.0}, {:.0}) look {:?} block {blk}", id, b.name, b.tier, b.floors, b.split, b.rooftop, b.homes, b.households.len(), b.rent, p.x, p.y, b.look);
+        }
+    }
+    for (h, x) in &w.estate.holdouts {
+        let p = pos(*h);
+        println!("holdout {:?} '{}' by tower '{}' at ({:.0}, {:.0}), sells day {}", h, w.buildings[*h].name, w.buildings.get(x.tower).map_or("?", |t| t.name.as_str()), p.x, p.y, x.sell_day + 1);
+    }
+    let mut d: Vec<(f32, String)> = w.estate.pressure.blocks.iter().enumerate().filter(|(_, c)| c[0] > 0).map(|(i, c)| {
+        let b = nd_sim::estate::BlockDensity::from_cell(c);
+        let p = w.estate.pressure.cell_center(i);
+        (b.per_ha, format!("{:.0}/ha low {:.0}% full {:.0}% at ({:.0}, {:.0})", b.per_ha, b.low_share * 100.0, b.low_full * 100.0, p.x, p.y))
+    }).collect();
+    d.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let dense = d.iter().filter(|x| x.0 >= nd_sim::estate::DENSE_PER_HA).count();
+    println!("lived-in blocks {}, dense {dense}; densest:", d.len());
+    for x in d.iter().take(8) {
+        println!("  {}", x.1);
+    }
+}

@@ -173,6 +173,17 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     if let Some(note) = w.redev_note(id) {
         ui.label(egui::RichText::new(capitalise(&note)).color(WARN)).on_hover_text("A building on land worth far more than it (a cheap block on dear land, a low-rise beside a tower, a use the zoning no longer allows) gets developers' offers: a few such buildings in a hundred are sold and rebuilt each year (a game year is 4 days). Tenants get notice first. The city's own buildings, parks, historic districts and towers are never sold this way.");
     }
+    // [r25-dense] (Harvey's answer 4) Split flats and rooftop storeys.
+    if b.split > 0 && b.land_use == nd_sim::LandUse::Residential {
+        let was = nd_sim::buildings::split_homes(b.tier, 0);
+        ui.label(format!("Split flats: {} per floor (was {was})", b.homes_per_floor())).on_hover_text("Its landlord divided the flats smaller while cheap homes were short: more, smaller homes on the same floors, each cheaper (x0.8, x0.6), dearer a square metre. Joined again, slowly, when the shortage is over and the homes stand free.");
+    }
+    if b.rooftop > 0 {
+        ui.label(format!("Rooftop storeys: {} added on the roof", b.rooftop)).on_hover_text("A full cheap block on a crowded block grows a storey or two on its roof where the height limit allows: the cheapest new homes after splitting flats.");
+    }
+    if let Some(d) = w.lot_block(b.lot).filter(|_| b.land_use == nd_sim::LandUse::Residential) {
+        ui.label(format!("Block: {:.0} people a hectare, {:.0}% cheap homes{}", d.per_ha, d.low_share * 100.0, if d.dense_poor_full() { ", full: stays cheap" } else { "" })).on_hover_text("Who lives on this 64 m block, counted at midnight (the Density map layer). A dense block full of cheap homes stays cheap whatever the land is worth: its flats are split and storeys added before anything is rebuilt, and a rebuild keeps at least as many homes.");
+    }
     // [pt-growth] A demolition: why, how far, and when the lot is clear.
     if let Some(d) = &b.demolition {
         let ready = w.clock.after_work_hours(d.work_hours_left());

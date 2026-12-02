@@ -711,10 +711,16 @@ impl World {
                 self.keep_up_shop(bid);
             }
             let mut target = Tier::for_land_value(value);
+            let lot = self.buildings[bid].lot;
             // [districts] the stacks stay cheap, campuses reach up
+            // [r25-dense] (the Walled Quarter's on a dense block too)
             if let Some(look) = self.buildings[bid].look {
-                target = look.tier(target);
+                target = self.look_tier_at(look, target, lot);
             }
+            // [r25-dense] (Harvey's answer 3) A cheap block of homes on a
+            // dense, full, cheap block stays cheap: never refitted up
+            // (fewer, dearer flats).
+            let keeps_cheap = lu == LandUse::Residential && tier == Tier::Low && self.keeps_cheap(lot);
             let mut changed = false;
             // [r25-tall] A cheap building on dear land does not last, but it
             // is no longer rebuilt on its third day there (whole streets
@@ -733,7 +739,8 @@ impl World {
                 let refit = target > tier && !(tier == Tier::Low && target == Tier::High)
                     // [pt-growth] A full block of homes is not refitted up
                     // (fewer, dearer flats) while people cannot afford one.
-                    && !(lu == LandUse::Residential && short_of_cheap);
+                    && !(lu == LandUse::Residential && short_of_cheap)
+                    && !keeps_cheap;
                 if refit && full && self.rng.random::<f32>() < 0.15 {
                     let b = &mut self.buildings[bid];
                     b.tier = tier.up();
@@ -1115,8 +1122,19 @@ impl World {
     /// crisis its homes are never built dearer than the demand asked for
     /// (a suburb or a capsule district puts up starter homes), though a
     /// cheap look still lowers it.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn look_tier(&self, look: crate::districts::Look, lu: LandUse, tier: Tier) -> Tier {
-        let t = look.tier(tier);
+        self.look_tier_with(look.tier(tier), lu, tier)
+    }
+
+    /// [r25-dense] `look_tier` on `lot`: the Walled Quarter's and the
+    /// Shantytown's looks keep the Low tier on a dense block
+    /// (`look_tier_at`).
+    pub(super) fn look_tier_on(&self, look: crate::districts::Look, lu: LandUse, tier: Tier, lot: LotId) -> Tier {
+        self.look_tier_with(self.look_tier_at(look, tier, lot), lu, tier)
+    }
+
+    fn look_tier_with(&self, t: Tier, lu: LandUse, tier: Tier) -> Tier {
         if lu == LandUse::Residential && self.cheap_homes_crisis() {
             t.min(tier)
         } else {
@@ -1178,7 +1196,7 @@ impl World {
         // tier and height that go with it.
         let look = self.district_look_for(lot_id, lu);
         if let Some(l) = look {
-            tier = self.look_tier(l, lu, tier);
+            tier = self.look_tier_on(l, lu, tier, lot_id);
         }
         let mut floors = self.pick_floors(lot_id, lu, tier);
         if let Some(l) = look {
@@ -1192,6 +1210,10 @@ impl World {
         };
         let mut b = Building::new(lot_id, lu, floors, tier, seed, name, self.clock.tick, value);
         b.look = look;
+        // [r25-dense] (Harvey's answer 5) No Stacks, shacks or huts but on
+        // a low-density block away from the towers, or in the Walled
+        // Quarter and the Shantytown.
+        b.prime_site = !self.slum_look_allowed(lot_id, look, value);
         if !self.lots[lot_id].car_access() {
             b.parking_capacity = 0;
         }

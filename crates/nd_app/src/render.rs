@@ -81,7 +81,7 @@ pub use plot_hover::{hover_site, plot_hover_label};
 mod junction_view;
 mod layers;
 /// [pt-ux] Parking, Trails and Land density layers.
-mod pt_layers;
+pub(crate) mod pt_layers;
 /// [w1] The Construction layer.
 pub mod sites_layer;
 /// [r18-hunger] The Hunger layer.
