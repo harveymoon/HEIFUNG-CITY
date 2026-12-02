@@ -6,14 +6,16 @@ HEIFUNG://CITY, 2026-12-01. Written for Harvey after his day-108 island city ("i
 
 **Partly yes. Most of the jam is the game's fault, and the game can fix it without you redrawing anything.** Three things are wrong, and none of them is really your layout:
 
-1. **When you placed the roundabout, the game laid it badly.** Nakamura Boulevard's corner sat 8 cm outside the ring. The game did not treat that as "a road meeting a roundabout". It glued both halves of the boulevard onto the ring at two points only 10 m apart, with no proper entry or exit. Traffic from the NE leg heading SE now has to drive almost the whole way round the ring (about 355-386 m of its 396 m).
-2. **Your footbridges made traffic worse, through a bug.** Cyclists riding over the footbridge decks are treated as if they were crossing the road at street level. Drivers stop for them. In one measured hour there were 40 stops for "someone on a bike crossing the road (no crosswalk)". That is the delivery van's 1,872 minutes.
-3. **The editing tools fought you.** Bulldoze is meant to take one piece between junctions, but at this junction it quietly falls back to the whole 1.7 km road. Moving one corner with Edit tears down buildings hundreds of metres away, because unrelated walkways get re-snapped. And there is no tool to split a road or detach its end.
+1. **When you placed the roundabout, the game laid it badly.** Nakamura Boulevard's corner sat 8 cm outside the ring. The game did not treat that as "a road meeting a roundabout". It glued both halves of the boulevard onto the ring at two points only 10 m apart, with no proper entry or exit. Traffic from the NE leg heading SE now has to drive almost the whole way round the ring (about 385 m of its 395 m, or 335 m if it takes your slip 376 into the ring).
+2. **Your footbridges made traffic worse, through a bug.** Cyclists riding over the footbridge decks are treated as if they were crossing the road at street level. Drivers stop for them. In one measured hour (traffic sampled once a game minute), 40 of the stopped drivers' reasons were "braking for someone on a bike, crossing the road (no crosswalk)". That is the reason your delivery van gave too: on the road 1,872 minutes for a 53-minute trip, braking for a cyclist.
+3. **The editing tools fought you.** Bulldoze is meant to take one piece between junctions, but at this junction it falls back to the whole 1.7 km road. The red preview shows that, but it never says why and offers nothing smaller. Moving one corner with Edit tears down buildings hundreds of metres away, because unrelated walkways get re-snapped. And there is no tool to split a road or detach its end.
 
 **What the back end can do on its own:**
-- Fix the cyclist bug. In a test copy, removing the footbridges by hand (the same effect) plus your extra slips was the best layout of all: the ring went from 45 cars queued to 4 within the hour, with **0 buildings demolished**.
+- Fix the cyclist bug. In a test copy, removing the footbridges by hand (close to the same effect) plus your extra slips was the best layout of all: by the end of the hour 4 cars were queued on the ring instead of 29 without the change (26 instead of 45 on average over the hour), with **0 buildings demolished**.
 - Lay a road that touches a roundabout properly: keep it outside with one clean connection, or give it two real arms well apart.
 - Make Bulldoze take only the piece you clicked, and never the whole road without asking.
+
+These must not change other cities behind the player's back: see "Where an automatic fix could surprise a player" in section 5.
 
 **What still needs you:** choosing between "boulevard passes by the ring" and "boulevard enters the ring" for this junction. The game should offer that as one click (section 5B), not as a redraw.
 
@@ -27,10 +29,10 @@ HEIFUNG://CITY, 2026-12-01. Written for Harvey after his day-108 island city ("i
 
 **Step 2: the road was then snapped onto the ring anyway.** Rings are laid first, roads second (`nd_sim/src/plan.rs:559`, `world/plan/rebuild.rs:599`). When the boulevard was laid:
 - its corner snapped onto ring point n33, 1.5 m away (5 m snap rule, `roads/build.rs:53`);
-- its NE leg passed 4.8 m from ring point n34 and was cut there too (`build.rs:669-693`);
+- its NE leg passed 4.9 m from ring point n34 and was cut there too (`build.rs:669-693`);
 - the 10 m of boulevard between n34 and n33 was swapped for the ring's own one-way piece (`build.rs:413-415`).
 
-So the boulevard became **two arms joined to the ring 10 m apart**, and the NE leg was bent up to 4.8 m off the line you drew. Real design guides rule this out: an entry and the next exit should be about a quarter of the ring apart (72-90°, here about 80-100 m of arc), and arms should point at the centre. Your NE leg meets the ring 71° off the centre line, almost tangent.
+So the boulevard became **two arms joined to the ring 10 m apart**. The NE leg's built line now runs straight from its start to n34 instead of to your corner, so it drifts off the line you drew a little more every metre: 2.6 m off at the slip 376 junction (72 m along), 3.4 m at the bypass 399 junction (95 m), 4.5 m where ramp 53 lands (123 m), 4.9 m at the ring (133 m). Real design guides rule this out: an entry and the next exit should be about a quarter of the ring apart (72-90°, here about 80-100 m of arc), and arms should point at the centre. Your NE leg meets the ring 71° off the centre line, almost tangent.
 
 **Step 3: the lane arrows followed the roundabout rules.** Every arm lane may only turn right onto the ring (`traffic/roundabout.rs:262-269`). At 126 m across, the ring counts as a "ring road", so only its outer lane may leave (`roundabout.rs:248, 259`). The "ring exit with no lanes" in the intersection editor is just the one-way ring piece; it is not a bug.
 
@@ -39,7 +41,7 @@ So the boulevard became **two arms joined to the ring 10 m apart**, and the NE l
 - A driver entering the ring looks back about 111 m for gaps (`roundabout.rs:161`). Full-circle traffic keeps that gap closed, so the NE entry jams and the queue runs back into the boulevard.
 - Bypass 399 runs SE → NE. That was already the short trip (10 m of ring), so it saves nothing. Reversing it made no difference in the test.
 
-**Step 5: the footbridges made it worse.** A crossing that a footbridge replaces counts as an unmarked crossing (`world/pedestrians.rs:213-229`). The rider's height check only knows raised *roads*, not footbridge decks (`world/junctions.rs:475-505`, used at `world/riders.rs:396-400`). So a cyclist up on the deck is treated as being on the road below, and drivers stop for them (`traffic/crosswalk.rs:32-34`). A Line 7 bus sat under footbridge 627 for over 155 seconds braking for one cyclist after another. The footbridges at the junction counted 284 cyclists over and 0 people crossing at street level.
+**Step 5: the footbridges made it worse.** A crossing that a footbridge replaces counts as an unmarked crossing (`world/pedestrians.rs:213-229`). The rider's height check only knows raised *roads*, not footbridge decks (`world/junctions.rs:475-505`, used at `world/riders.rs:396-400`). Riders do go over the decks (`world/riders.rs:174`, `bike_over_footbridges`). So a cyclist up on the deck is treated as being on the road below, and drivers stop for them (`traffic/crosswalk.rs:32-34`). A Line 7 bus sat under footbridge 627 for over 155 seconds braking for one cyclist after another. Reader 3's live count at the junction's footbridges: 284 cyclists over, 0 people crossing at street level.
 
 Measured in one game hour (23:54-00:54, from the save):
 
@@ -62,20 +64,20 @@ Measured in one game hour (23:54-00:54, from the save):
 
 ### Bulldoze took the whole road
 
-Bulldoze is designed to take the stretch between two junctions (`world/plan/projects.rs:310-343`, `road_piece_span`). But it **silently** falls back to the whole road in three cases:
-- no live piece under the click (`:318`);
+Bulldoze is designed to take the stretch between two junctions (`world/plan/projects.rs:310-343`, `road_piece_span`). But it falls back to the whole road, with no message saying why, in three cases:
+- no live piece under the click (`:318`), which includes any click inside a junction's area (`nd_app/src/road_select.rs:27`: a click at (-740, 559), on the boulevard's junction with slip 376, also takes the whole road);
 - the clicked piece's middle is more than 3 m from the line you drew (`:322`);
 - the piece's end junctions are all more than 3 m from that line (`:331`, `:339`).
 
 Your click at (-767.5, 581.8) hit two of these at once:
-- **It picked the wrong thing.** The highest piece under the cursor wins, and that was ramp 53's footpath, 10.7 m up, above the boulevard. Its middle is 7.8 m from the boulevard's line, so the answer was "whole road".
-- **It would have failed anyway.** Step 2 bent the last 60 m of the NE leg 3.4-4.8 m off your line. Every junction there is past the 3 m tolerance.
+- **It picked the wrong thing.** The road to remove is chosen by the line you drew (`nearest_gesture`), but the piece is chosen separately, and the highest piece under the cursor wins (`road_select.rs:25-51`). That was ramp 53's footpath on its way down, about 2.5 m above the boulevard there (10.7 m above sea level against 8.1 m). Its middle is 7.8 m from the boulevard's line, so the answer was "whole road".
+- **It would have failed anyway.** On the boulevard's own piece there (n2276 to n1670) the middle is 4.0 m off your line and both ends 3.4 and 4.5 m off (step 2), all past the 3 m tolerance. Two probes agree on this.
 
-Further from the ring it works as designed. A click at (-720, 544) takes 0-72 m; at (-700, 695) it takes 203-349 m. Both the in-game tool (`nd_app/src/tools/bulldoze.rs:84-89`) and the remote API (`nd_app/src/remote/planning.rs:668-680`) remove whatever comes back, with no warning.
+Further from the ring it works as designed. A click at (-720, 544) takes 0-72 m; at (-700, 695) it takes 203-349 m. Both the in-game tool (`nd_app/src/tools/bulldoze.rs:84-89`) and the remote API (`nd_app/src/remote/planning.rs:668-680`) remove whatever comes back. In game the red preview does show the whole road (`bulldoze.rs:110-135`), which is what you saw; it just gives no reason and no smaller choice.
 
 ### Moving one corner reached hundreds of metres
 
-Dragging the corner to (-768.4, 616.0) planned 16 buildings down, including Onyx Habitat, Umbra Towers and Namara Capital 60-100 m from the road. The road itself did not change down there: past 355 m, not one of the boulevard's own pieces moved. The chain was:
+Dragging the corner to (-768.4, 616.0) planned 16 lots lost. Ten of them are plots of the Tide Greenway park and three are buildings next to the NE leg, which does move. The other three are Onyx Habitat, Umbra Towers and Namara Capital, 60-100 m from the road and 490-670 m along it. (The drag to (-756, 590) was worse: 21-22 lost, and in the probe the project was refused at implement because The Glass Sails Concert Hall would lose its street.) The road itself did not change down there: past 355 m, not one of the boulevard's own pieces moved. The chain was:
 1. Every implement lays **all** roads again from scratch (`rebuild.rs:65`), and every snap is decided again.
 2. Walkways 51, 52 and 53 meet at a point near the new leg. That point moved 2.1 m, although none of the three was edited.
 3. That tilted walkway 51's 565 m straight leg, and the ramps hanging off it (54, 57, 70, 71) moved 0.3-1.2 m.
@@ -88,7 +90,7 @@ By contrast, **bulldozing the whole boulevard and redrawing it in the same proje
 
 ### No point insertion
 
-Shift+click on a road adds a point in game (`tools/edit.rs:197-207`). A plain drag on a straight part only selects the road. The remote `edit_drag` cannot add a point at all, which is why the coordinator's drag grabbed nothing.
+Shift+click on a road adds a point in game (`tools/edit.rs:197-207`), but nothing on screen tells you so. A plain drag on a straight part only selects the road. The remote `edit_drag` cannot add a point at all, which is why the coordinator's drag grabbed nothing.
 
 ### No split, no detach
 
@@ -124,11 +126,11 @@ Each one works without the player doing anything new.
 **A2. Bulldoze by piece, never the whole road by surprise** (S).
 - Code: `world/plan/projects.rs:310-343`, `nd_app/src/tools/bulldoze.rs`, `nd_app/src/remote/planning.rs:668-680`.
 - Pick only pieces that belong to the road you hover, not a ramp above it.
-- Measure on the road as it was built, not the drawn line. Best: each built piece remembers which road it came from (set in `rebuild.rs:596-685`). Failing that, a 6 m tolerance instead of 3 m.
-- If no piece is found, take the stretch to the nearest junctions either side of the click.
-- The whole road goes only through an explicit "whole road" choice or a confirmation.
+- Measure on the road as it was built, not the drawn line. Best: each built piece remembers which road it came from (set in `rebuild.rs:596-685`). A wider tolerance alone (say 6 m) is a weaker fix: it can catch a parallel road's piece.
+- If no piece is found (a click inside a junction too), take the stretch to the nearest junctions either side of the click.
+- The whole road goes only through an explicit "whole road" choice or a confirmation (the todo item already asks for a "piece / whole road" toggle and a hint that Bulldoze works by piece).
 - Keep the Car-only setting on the leftover parts (`plan.rs:930` resets it today).
-- You see: hovering highlights the exact stretch that will go. Your click takes 28.6 m (n2276 to n1670), a second click 9.6 m (n1670 to the ring).
+- You see: the red preview you already have, now on the right stretch, and a line saying "whole road" whenever it is. Your click takes 28.6 m (n2276 to n1670), a second click 9.6 m (n1670 to the ring).
 
 **A3. A road touching or crossing a roundabout gets proper arms** (M-L).
 - Code: `roads/ring.rs:296-355` (`layout_rings_levels`, before `clip`), `plan.rs:437-466` (`ring_effect`, so the preview matches), `roads/build.rs:53, 413, 669-693`.
@@ -151,14 +153,24 @@ Each one works without the player doing anything new.
 - Full fix (L): when re-laying, roads you did not touch keep the joins they had last time (`roads/build.rs`). Only touched roads re-snap.
 - You see: dragging a corner takes only buildings next to the road that moved.
 
+### Where an automatic fix could surprise a player
+
+Every implement lays **all** roads again from the plan (`rebuild.rs:65`). So a new laying rule does not wait for the player to touch the junction: in every existing city it takes effect at the next implement of any project, anywhere on the map, and may move arms, change lane arrows or demolish buildings by the junction. That is the main risk of Part A.
+- **A3 and A4 change existing layouts.** Gate them per road, the way `legacy_ways` already keeps old ways on the old rule (`rebuild.rs:661`): roads and rings laid before the change keep the old layout until the player edits that road or ring, or presses a "re-lay this junction" button that shows the preview and the project check first.
+- **"Roads stop snapping onto ring points" can cut existing arms off.** Players' arms that end near a ring (within the 5-9 m snaps) and rely on that snap would become dead ends. Only with the gate above.
+- **Moving junctions changes lane arrows.** The r25-buses short-link rule lets a lane go straight on when the next junction is within 60 m (`traffic.rs:216`, `traffic/build.rs:733`; ring junctions are left out). Merging or moving junctions (A4) or adding connectors changes which links count as short, and the added straight-on arrow is a one-way ratchet (todo, r25-buses follow-up (b)). Arrows the player set (`fixed` approaches) must stay as set.
+- **Moving crossings and stair landings changes walking routes.** A move of a few metres on a long arm is harmless; on a short arm (under about 25 m) there is no room 7.5 m back, so warn instead.
+- **A1 changes every city with footbridges,** in the intended direction: fewer stops under footbridges. Check that cyclists coming down the stairs to ground level still count at the crossings they really use.
+- **A2 and A5** only change what an edit or a click does, not built layouts. The A5 guard keeps lots beside a piece that moved under 1.5 m; that is inside the 3 m the game already allows a lot outline to shift without demolition (`world/mod.rs:533`).
+
 ### Part B: the Edit tool modes you asked for
 
-All live under Edit (`nd_app/src/tools/edit.rs`), with matching remote commands (`nd_app/src/remote/tool.rs`).
+All live under Edit (`nd_app/src/tools/edit.rs`), with matching remote commands (`nd_app/src/remote/tool.rs`), each one undo step. Your list in todo.md had Intersections, Road edit, Detach and Connectors; "Road edit" is the present Edit behaviour (move points and ends) plus Insert point below.
 
 | Mode | What it does | Size | How it fixes your junction |
 |---|---|---|---|
 | **Segment bulldoze** | Bulldoze takes the highlighted junction-to-junction piece (A2); Shift+drag takes any length you mark. | S | Two clicks remove the boulevard's last 38 m before the ring. |
-| **Insert point** | Plain drag on a straight part adds a point and drags it; remote `edit_insert`. | S | Lets you bend the leg away from the ring without touching the far end. |
+| **Insert point** | Plain drag on a straight part adds a point and drags it (Shift+click already adds one, unannounced); remote `edit_insert`. | S | Lets you bend the leg away from the ring without touching the far end. |
 | **Split road** | Click a spot: one road becomes two at that point, nothing else changes. New `World::split_road` built on `cut_out`; keeps Car-only, curve, crossing rules, footbridges, path links and dams (`junctions.rs:275-290`, `world/grounds.rs:29-33`, `dams.rs:47`). | M | Split the boulevard at both ends of bypass 399. |
 | **Detach** | Click a road where it meets a junction: a short gap is cut and the loose end is kept clear of the junction (more than 9 m, or marked "do not snap"). Built on Split. | M | One click on each leg pulls the boulevard off the ring. |
 | **Connectors** | Pick a road and a junction (or ring): the game draws one-way in and out slips, aimed and spaced by the A3/A4 rules. | M-L | After detaching, one click adds the slip into the ring and one out of it. |
@@ -171,8 +183,8 @@ All live under Edit (`nd_app/src/tools/edit.rs`), with matching remote commands 
 3. **A5 quick guard** and the label fix (S).
 4. **Insert point** remote command and drag-to-insert (S).
 5. **Split road**, then **Detach** (M + M).
-6. **A3 roundabout arms** (M-L), with its preview and warning.
-7. **A4 spacing and landings** (M).
+6. **A3 roundabout arms** (M-L), with its preview and warning, gated so existing cities keep their layout (see above).
+7. **A4 spacing and landings** (M), gated the same way.
 8. **Connectors** and the **Intersections** panel (M-L).
 9. **A5 full fix**: untouched roads keep their joins (L).
 
@@ -197,10 +209,13 @@ Result in the test hour:
 
 | | Before | After clean-up |
 |---|---|---|
-| Ring cars / queued | 59 / 45 | 42 / 26 at the start, 34 / 4 by the end |
-| Queued on the SE leg | 49 | 37 by the end |
+| Ring cars / queued, average over the hour | 59 / 45 | 42 / 26 |
+| Ring cars / queued at the end of the hour | 49 / 29 | 34 / 4 |
+| Queued on the SE leg, average / at the end | 49 / 55 | 49 / 37 |
 | Vehicles through the junction | 64 | 97 |
 | Stuck 10+ minutes | 194 | 149 |
+
+Both runs start from the same jam (64 cars queued on the ring). The SE leg only began to clear late in the hour. In the clean-up run, 7 samples showed a car "stopped for no reason the sim knows", a separate bug worth a look.
 
 ![After the clean-up, close.](Q:/BUILD_CACHE/Heifung_District/shots/r25-junction/r3_c_cleanup_close.png)
 
@@ -211,7 +226,7 @@ Result in the test hour:
 ![Detach test, from above.](Q:/BUILD_CACHE/Heifung_District/shots/r25-junction/r3_a_detach_top.png)
 
 **Avoid:**
-- Edit-dragging the corner: 16-22 buildings, up to 163 homes.
+- Edit-dragging the corner: 16-22 lots lost (some of them park plots), up to 163 homes.
 - Bulldozing on the corner: the whole road, 46 buildings, 568 homes.
 - A smaller ring (radius 40): refused, it would take 21 buildings and 156 homes and leave Eastgate Waste Management without a street.
 
@@ -219,10 +234,11 @@ Result in the test hour:
 
 ## 7. Decisions for Harvey
 
-1. **Start with the two small fixes (footbridge riders, segment bulldoze) before any new tools?** Recommended: yes. They remove most of the jam and the "whole road" surprise.
+1. **Start with the two small fixes (footbridge riders, segment bulldoze) before any new tools?** Recommended: yes. The cyclist fix should remove much of the jam (the clean-up that had the same effect did; the fix itself is not yet tested), and the bulldoze fix ends the "whole road" surprise.
 2. **Should Bulldoze ever take a whole road from one click?** Recommended: no. Only through an explicit "whole road" option or a confirmation.
 3. **When a road touches a roundabout, which default: pass by (spur) or enter (two arms)?** Recommended: pass by when both legs point away from the ring, enter when the road crosses it, and offer the other in the preview.
 4. **Should the game move or merge junctions that are too close on its own, or only warn?** Recommended: move small things on its own (landings, crossings, under 10 m); warn for junctions.
 5. **Footbridge stairs landing inside a junction: move them or refuse them?** Recommended: move them back 7.5-15 m; refuse only if there is no room.
 6. **Which Edit modes first after Split?** Recommended: Detach, then Connectors, then the Intersections panel.
 7. **Fix your save now with the clean-up (0 buildings), or wait for the back-end fixes?** Recommended: do the clean-up now; it does not get in the way of the later fixes.
+8. **Should the new roundabout and spacing rules (A3, A4) change junctions already built in existing cities?** Recommended: no. Old roads keep their layout until you edit them or press "re-lay this junction", which shows the preview and what it would demolish first.
