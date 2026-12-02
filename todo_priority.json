@@ -30,7 +30,7 @@
   },
   "3897a91a3245": {
    "bucket": "running",
-   "note": "Coordinator: lane r25-tall, in its fix pass (review blocked it: rebuilt blocks stayed cheap on dear land).",
+   "note": "Coordinator: lane r25-tall PARKED 2026-12-01 18:00 (second review: do not merge). Slow, realistic redevelopment works, but after 30 days rents +22%, homes -5/-10%, island population -8%; likely from an extra rule (all new cheap homes on dear land built mid-tier). Waiting for Harvey: second fix pass?",
    "rank": 0.0,
    "title": "A supertall HQ next to the Stacks"
   },
@@ -74,5 +74,5 @@
    "title": "District stories: work scope"
   }
  },
- "updated": "2026-12-01T17:32:02"
+ "updated": "2026-12-01T17:45:54"
 }
