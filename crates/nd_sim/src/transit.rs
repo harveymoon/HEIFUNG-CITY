@@ -104,6 +104,32 @@ pub const RIDE_SLACK: f32 = 200.0;
 /// included, for a leg no bus has timed yet (about 22 km/h).
 pub const BUS_ESTIMATE_SPEED: f32 = 6.0;
 
+/// [r25-buses] A leg's drive more than this many times the shortest legal
+/// one, and at least [`DETOUR_SLACK`] metres more, is flagged as a detour
+/// (`LineProblem::Detour`).
+pub const DETOUR_FACTOR: f32 = 1.3;
+pub const DETOUR_SLACK: f32 = 50.0;
+
+/// [r25-buses] What is odd about leg `i` driven on `lanes` (`line` its
+/// polyline): turning back (only when there is no other way:
+/// `turns_back`), or a detour against the shortest legal drive.
+pub fn leg_note(net: &LaneNetwork, i: usize, lanes: &[LaneId], s0: f32, s1: f32, line: &[Vec2], turns_back: bool) -> Option<LineProblem> {
+    if turns_back {
+        let back = lanes.iter().map(|&l| &net.lanes[l as usize]).find(|l| l.uturn || l.turnaround)?;
+        return Some(LineProblem::TurnsBack { leg: i, at: back.points[0], circle: !back.uturn });
+    }
+    let (first, last) = (*lanes.first()?, *lanes.last()?);
+    let metres = crate::geom::path_length(line);
+    let (shortest, way) = net.legal_metres(first, s0, last, s1)?;
+    if metres <= shortest * DETOUR_FACTOR || metres < shortest + DETOUR_SLACK {
+        return None;
+    }
+    // Where it leaves the shortest way: the end of the last lane driven on it.
+    let off = lanes.iter().position(|l| !way.contains(l)).unwrap_or(0);
+    let at = lanes.get(off.saturating_sub(1)).and_then(|&l| net.lanes[l as usize].points.last().copied()).unwrap_or(line[0]);
+    Some(LineProblem::Detour { leg: i, metres, shortest, at })
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct BusStop {
     pub segment: SegmentId,
@@ -290,6 +316,11 @@ pub struct BusRoute {
     /// so a bus drives the line that is drawn. `None` for a broken leg.
     #[serde(skip)]
     pub leg_lanes: Vec<Option<(Vec<LaneId>, f32, f32)>>,
+    /// [r25-buses] What is odd about the legs' drives, worked out with
+    /// them: a leg that can only turn back (`LineProblem::TurnsBack`) or
+    /// goes well round the shortest legal drive (`LineProblem::Detour`).
+    #[serde(skip)]
+    pub leg_notes: Vec<LineProblem>,
     /// [pt-transit] Tick before which no further bus of this line leaves a
     /// depot: buses go out a headway apart, not all at once.
     #[serde(default)]
@@ -356,6 +387,16 @@ pub enum LineProblem {
     OneWayAgainst { leg: usize },
     /// The bus has to go a long way round between these stops.
     LongWayRound { leg: usize, metres: f32, direct: f32 },
+    /// [r25-buses] No way from stop `leg` to the next but turning back: a
+    /// U-turn at a junction, or (`circle`) round a dead end's turning
+    /// circle, at `at`. Buses never turn back where any other way exists.
+    TurnsBack { leg: usize, at: Vec2, circle: bool },
+    /// [r25-buses] The leg's drive (`metres`) is more than `DETOUR_FACTOR`
+    /// times the shortest legal one (`shortest`: permitted turns, no
+    /// U-turn, no lane change across a junction's solid line); `at` is
+    /// where it leaves that way. A turn the bus is not let into, or a lane
+    /// it cannot reach in time.
+    Detour { leg: usize, metres: f32, shortest: f32, at: Vec2 },
     /// The line is set to run no buses.
     NoBuses,
     /// No depot to send buses from.
@@ -384,7 +425,16 @@ impl LineProblem {
     /// The leg it is about, for marking on the map or the strip.
     pub fn leg(&self) -> Option<usize> {
         match self {
-            LineProblem::NoRoad { leg } | LineProblem::OneWayAgainst { leg } | LineProblem::LongWayRound { leg, .. } => Some(*leg),
+            LineProblem::NoRoad { leg } | LineProblem::OneWayAgainst { leg } | LineProblem::LongWayRound { leg, .. } | LineProblem::TurnsBack { leg, .. } | LineProblem::Detour { leg, .. } => Some(*leg),
+            _ => None,
+        }
+    }
+
+    /// [r25-buses] Where on the map it is, for a fly-to: the U-turn, or
+    /// where the detour leaves the shortest way.
+    pub fn at(&self) -> Option<Vec2> {
+        match self {
+            LineProblem::TurnsBack { at, .. } | LineProblem::Detour { at, .. } => Some(*at),
             _ => None,
         }
     }
@@ -396,6 +446,8 @@ impl LineProblem {
             LineProblem::NoRoad { .. } => "no_road",
             LineProblem::OneWayAgainst { .. } => "one_way_against",
             LineProblem::LongWayRound { .. } => "long_way_round",
+            LineProblem::TurnsBack { .. } => "turns_back",
+            LineProblem::Detour { .. } => "detour",
             LineProblem::NoBuses => "no_buses",
             LineProblem::NoDepot => "no_depot",
             LineProblem::DepotUnreachable => "depot_unreachable",
@@ -415,6 +467,9 @@ impl std::fmt::Display for LineProblem {
             LineProblem::NoRoad { leg } => write!(f, "no road from stop {} to the next: move one of them, or join the streets", leg + 1),
             LineProblem::OneWayAgainst { leg } => write!(f, "stop {} to the next runs against a one-way street (buses only drive one-way streets and ramps the way they go): swap the two stops round, or add a stop on a street that leads back", leg + 1),
             LineProblem::LongWayRound { leg, metres, direct } => write!(f, "stop {} to the next is a {:.0} m drive for {:.0} m apart (a one-way street, or a stop on the far kerb?)", leg + 1, metres, direct),
+            LineProblem::TurnsBack { leg, circle: false, .. } => write!(f, "stop {} to the next has no way but a U-turn: move a stop, or join the streets so the bus can go round the block", leg + 1),
+            LineProblem::TurnsBack { leg, circle: true, .. } => write!(f, "stop {} to the next has no way but round a dead end's turning circle: move a stop, or join the streets so the bus can go round the block", leg + 1),
+            LineProblem::Detour { leg, metres, shortest, .. } => write!(f, "stop {} to the next is a {:.0} m drive where {:.0} m would do: a turn there the bus is not let into, or a lane it cannot reach in time (lane arrows?)", leg + 1, metres, shortest),
             LineProblem::NoBuses => write!(f, "set to run no buses"),
             LineProblem::NoDepot => write!(f, "no bus depot: build one, buses start and end the day there"),
             LineProblem::DepotUnreachable => write!(f, "no depot can reach the first stop by road"),
@@ -440,6 +495,7 @@ impl BusRoute {
             broken: Vec::new(),
             against: Vec::new(),
             leg_lanes: Vec::new(),
+            leg_notes: Vec::new(),
             next_release: 0,
             dispatch: None,
             riders_yesterday: 0,
@@ -521,9 +577,13 @@ impl BusRoute {
             }
             let direct = self.stops[i].pos.distance(self.stops[(i + 1) % n].pos);
             let metres = self.leg_length(i);
-            if self.legs.len() == n && metres > direct * LONG_WAY_FACTOR + LONG_WAY_SLACK {
+            let long = self.legs.len() == n && metres > direct * LONG_WAY_FACTOR + LONG_WAY_SLACK;
+            if long {
                 out.push(LineProblem::LongWayRound { leg: i, metres, direct });
             }
+            // [r25-buses] Turning back, or a detour (said once: not as well
+            // as the long way round).
+            out.extend(self.leg_notes.iter().filter(|p| p.leg() == Some(i) && !(long && matches!(p, LineProblem::Detour { .. }))).cloned());
         }
         out
     }
@@ -713,30 +773,39 @@ impl Transit {
     pub fn refresh_legs(&mut self, net: &LaneNetwork) {
         self.version += 1;
         for route in self.routes.values_mut() {
-            route.legs.clear();
-            route.broken.clear();
-            route.against.clear();
-            route.leg_lanes.clear();
-            let n = route.stops.len();
-            if n < 2 {
-                continue;
-            }
-            for (i, leg) in Self::plan_legs(net, &route.stops).into_iter().enumerate() {
-                let a = route.stops[i];
-                let b = route.stops[(i + 1) % n];
-                match leg {
-                    Some((lanes, s0, s1)) => {
-                        route.legs.push(net.polyline(&lanes, s0, s1));
-                        route.leg_lanes.push(Some((lanes, s0, s1)));
+            Self::lay_legs(net, route);
+        }
+    }
+
+    /// [r25-buses] Lay a line's legs on the lanes (polylines, lanes, broken
+    /// and one-way legs, and what is odd about each: `leg_notes`).
+    fn lay_legs(net: &LaneNetwork, route: &mut BusRoute) {
+        route.legs.clear();
+        route.broken.clear();
+        route.against.clear();
+        route.leg_lanes.clear();
+        route.leg_notes.clear();
+        let n = route.stops.len();
+        if n < 2 {
+            return;
+        }
+        for (i, leg) in Self::plan_bus_legs(net, &route.stops).into_iter().enumerate() {
+            let a = route.stops[i];
+            let b = route.stops[(i + 1) % n];
+            match leg {
+                Some(((lanes, s0, s1), turns_back)) => {
+                    let line = net.polyline(&lanes, s0, s1);
+                    route.leg_notes.extend(leg_note(net, i, &lanes, s0, s1, &line, turns_back));
+                    route.legs.push(line);
+                    route.leg_lanes.push(Some((lanes, s0, s1)));
+                }
+                None => {
+                    route.legs.push(vec![a.pos, b.pos]);
+                    route.broken.push(i);
+                    if net.find_route_round(b.segment, b.pos, a.segment, a.pos).is_some() {
+                        route.against.push(i);
                     }
-                    None => {
-                        route.legs.push(vec![a.pos, b.pos]);
-                        route.broken.push(i);
-                        if net.find_route_round(b.segment, b.pos, a.segment, a.pos).is_some() {
-                            route.against.push(i);
-                        }
-                        route.leg_lanes.push(None);
-                    }
+                    route.leg_lanes.push(None);
                 }
             }
         }
@@ -746,7 +815,14 @@ impl Transit {
     /// `i` to `i + 1`, the last back to the first), `None` where no road
     /// joins them. Each leg starts on the lane its stop stands by, so a bus
     /// that has driven one leg is on the lane the next begins with.
+    /// [r25-buses] Never turning back where any other way exists.
     pub fn plan_legs(net: &LaneNetwork, stops: &[BusStop]) -> Vec<Option<(Vec<LaneId>, f32, f32)>> {
+        Self::plan_bus_legs(net, stops).into_iter().map(|l| l.map(|(r, _)| r)).collect()
+    }
+
+    /// [r25-buses] `plan_legs`, and whether each leg can only turn back
+    /// (`LaneNetwork::find_bus_leg`).
+    pub fn plan_bus_legs(net: &LaneNetwork, stops: &[BusStop]) -> Vec<Option<((Vec<LaneId>, f32, f32), bool)>> {
         let n = stops.len();
         if n < 2 {
             return Vec::new();
@@ -754,7 +830,7 @@ impl Transit {
         (0..n)
             .map(|i| {
                 let (a, b) = (stops[i], stops[(i + 1) % n]);
-                net.find_route_round(a.segment, a.pos, b.segment, b.pos)
+                net.find_bus_leg(a.segment, a.pos, b.segment, b.pos)
             })
             .collect()
     }
@@ -767,19 +843,7 @@ impl Transit {
     pub fn check_stops(net: &LaneNetwork, stops: &[BusStop]) -> Vec<LineProblem> {
         let mut r = BusRoute::new(String::new(), 0);
         r.stops = stops.to_vec();
-        for (i, leg) in Self::plan_legs(net, stops).into_iter().enumerate() {
-            match leg {
-                Some((lanes, s0, s1)) => r.legs.push(net.polyline(&lanes, s0, s1)),
-                None => {
-                    let (a, b) = (stops[i], stops[(i + 1) % stops.len()]);
-                    r.legs.push(vec![a.pos, b.pos]);
-                    r.broken.push(i);
-                    if net.find_route_round(b.segment, b.pos, a.segment, a.pos).is_some() {
-                        r.against.push(i);
-                    }
-                }
-            }
-        }
+        Self::lay_legs(net, &mut r);
         r.route_problems()
     }
 

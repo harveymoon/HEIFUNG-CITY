@@ -1218,7 +1218,8 @@ pub fn line_detail(w: &World, id: RouteId) -> Value {
 /// `Transit::check_stops`): kind, the leg it is on (stop index it leaves
 /// from), whether it stops the line running, and the text.
 pub fn line_problems_json(problems: &[nd_sim::LineProblem]) -> Value {
-    json!(problems.iter().map(|p| json!({ "kind": p.kind(), "leg": p.leg(), "blocks": p.blocks(), "text": p.to_string() })).collect::<Vec<_>>())
+    // [r25-buses] `at`: where a U-turn or detour is (`LineProblem::at`).
+    json!(problems.iter().map(|p| json!({ "kind": p.kind(), "leg": p.leg(), "blocks": p.blocks(), "text": p.to_string(), "at": p.at().map(|a| [a.x, a.y]) })).collect::<Vec<_>>())
 }
 
 /// The remote-API name of something the Buildings tool places: a plant

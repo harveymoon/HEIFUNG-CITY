@@ -87,6 +87,8 @@ enum Act {
     Preset(LineRef, Preset),
     DefaultPreset(Option<Preset>, bool),
     PickOther(Option<LineRef>),
+    /// [r25-buses] Fly the camera to a line's problem (a U-turn, a detour).
+    FlyTo(Vec2),
 }
 
 /// [r4-timetable] The rail or ferry row open in the window (bus and metro
@@ -493,12 +495,21 @@ fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Probl
     {
         *act = Some(Act::TwoWay(rid, two_way));
     }
-    // Problems: all of them while editing; otherwise the ones that stop it.
-    let shown: Vec<&problems::Problem> = probs.iter().filter(|p| edit.is_some() || p.blocks).collect();
+    // Problems: all of them while editing; otherwise the ones that stop it
+    // and [r25-buses] the ones about the way it drives (a U-turn, a detour),
+    // each with a button to fly there.
+    let shown: Vec<&problems::Problem> = probs.iter().filter(|p| edit.is_some() || p.blocks || p.route).collect();
     if !shown.is_empty() {
         egui::Frame::new().fill(Color32::from_rgba_unmultiplied(60, 20, 20, 120)).corner_radius(4.0).inner_margin(6.0).show(ui, |ui| {
             for pr in shown {
-                ui.label(egui::RichText::new(format!("{} {}", if pr.blocks { "✖" } else { "!" }, pr.text)).small().color(if pr.blocks { WARN } else { AMBER }));
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(format!("{} {}", if pr.blocks { "✖" } else { "!" }, pr.text)).small().color(if pr.blocks { WARN } else { AMBER }));
+                    if let Some(at) = pr.at.filter(|_| pr.route) {
+                        if ui.small_button("show").on_hover_text("Fly the camera there").clicked() {
+                            *act = Some(Act::FlyTo(Vec2::new(at.x, at.y)));
+                        }
+                    }
+                });
             }
         });
     } else if edit.is_some() {
@@ -533,7 +544,9 @@ fn bus_line(ui: &mut egui::Ui, p: &UiCtx, rid: RouteId, probs: &[problems::Probl
             .map(|i| {
                 let broken = r.broken.contains(&i) || probs.iter().any(|p| p.blocks && p.leg == Some(i));
                 let (mins, timed) = r.leg_minutes(i, tsp);
-                Leg { text: if broken && r.against.contains(&i) { "ONE-WAY".into() } else if broken { "NO ROAD".into() } else { format!("{}{:.0} min", if timed { "" } else { "~" }, mins.max(1.0)) }, broken }
+                // [r25-buses] A leg that turns back or goes round: marked.
+                let odd = probs.iter().any(|p| p.route && p.leg == Some(i));
+                Leg { text: if broken && r.against.contains(&i) { "ONE-WAY".into() } else if broken { "NO ROAD".into() } else { format!("{}{}{:.0} min", if odd { "! " } else { "" }, if timed { "" } else { "~" }, mins.max(1.0)) }, broken }
             })
             .collect()
     };
@@ -745,6 +758,7 @@ fn apply(p: &mut UiCtx, act: Option<Act>) {
             p.tools.stop_sel = None;
         }
         Act::PickMetro(l) => p.tools.metro_sel = l,
+        Act::FlyTo(at) => p.fly_to = Some(at),
         Act::SelectStop(r, i, at) => {
             p.tools.route_sel = Some(r);
             p.tools.stop_sel = Some((r, i));

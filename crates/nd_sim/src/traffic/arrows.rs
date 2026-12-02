@@ -196,5 +196,11 @@ impl Traffic {
                 *c *= 0.5;
             }
         }
+        // [r25-buses] An approach before a short link follows the arrows
+        // just revised at the junction after it.
+        for ai in 0..self.net.approaches.len() {
+            let a = self.net.approaches[ai].arrows.clone();
+            self.net.set_arrows(ai, a);
+        }
     }
 }

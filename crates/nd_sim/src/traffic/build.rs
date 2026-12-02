@@ -483,6 +483,12 @@ impl LaneNetwork {
         }
         self.ramp_profiles(roads);
         self.apply_roundabouts(roads);
+        // [r25-buses] Now every junction is known: the lanes straight on
+        // over short links (`through_short_link`).
+        for ai in 0..self.approaches.len() {
+            let a = self.approaches[ai].arrows.clone();
+            self.set_arrows(ai, a);
+        }
         self.apply_signals();
         self.refresh_uturns();
         self.mark_traps();
@@ -667,7 +673,12 @@ impl LaneNetwork {
         changed
     }
 
-    pub fn set_arrows(&mut self, approach: usize, arrows: Vec<u8>) {
+    /// The arrows of an approach's lanes, leftmost first. [r25-buses] On
+    /// one the player has not set, a lane is also let straight on where
+    /// the street ahead is a short link to the next junction and only it
+    /// leads to the lane a turn there needs (`through_short_link`).
+    pub fn set_arrows(&mut self, approach: usize, mut arrows: Vec<u8>) {
+        self.through_short_link(approach, &mut arrows);
         let Some(ap) = self.approaches.get_mut(approach) else { return };
         if ap.arrows == arrows {
             return;
@@ -683,5 +694,71 @@ impl LaneNetwork {
             }
         }
         self.arrows_version += 1;
+    }
+
+    /// [r25-buses] The approach lane at the next junction straight on from
+    /// road lane `l` (through bends), if its stop line is within `limit`
+    /// metres of `l`'s start.
+    fn approach_lane_ahead(&self, l: LaneId, limit: f32) -> Option<LaneId> {
+        let mut d = 0.0;
+        let mut cur = l;
+        for _ in 0..16 {
+            let here = self.lanes.get(cur as usize)?;
+            d += here.length;
+            if d > limit {
+                return None;
+            }
+            if self.ends_at_junction(cur) {
+                return Some(cur);
+            }
+            let [conn] = here.next[..] else { return None };
+            d += self.lanes[conn as usize].length;
+            cur = *self.lanes[conn as usize].next.first()?;
+        }
+        None
+    }
+
+    /// [r25-buses] Lane arrows over a short link (Harvey's flag 2 of
+    /// 2026-12-01: his bus U-turned under the highway at (-671,366)). Two
+    /// T junctions 24 m apart at (-631,502) and (-666,501): the first's
+    /// left lane was left-only, so going straight on was the right lane's
+    /// alone, and the second's left turn was from the left lane only; the
+    /// 24 m between is all solid line, so straight on and then left could
+    /// not be driven, and the bus went on, round and back by a U-turn.
+    /// On an approach the player has not set (not a roundabout's), a lane
+    /// with a straight connector is also let straight on when the street
+    /// ahead reaches the next junction within `SHORT_LINK` metres and the
+    /// lane it leads into there offers a turn that none of the lanes
+    /// already straight on lead to.
+    fn through_short_link(&self, ai: usize, arrows: &mut [u8]) {
+        let Some(ap) = self.approaches.get(ai) else { return };
+        if ap.fixed || self.rings.nodes.contains_key(&ap.node) || arrows.len() != ap.lanes.len() || ap.lanes.len() < 2 {
+            return;
+        }
+        // Where each lane's straight connectors lead at the next junction.
+        let ahead: Vec<Vec<LaneId>> = ap
+            .lanes
+            .iter()
+            .map(|&l| {
+                self.lanes[l as usize]
+                    .next
+                    .iter()
+                    .map(|&c| &self.lanes[c as usize])
+                    .filter(|c| c.turn == 0 && !c.uturn && !c.turnaround)
+                    .filter_map(|c| c.next.first().and_then(|&out| self.approach_lane_ahead(out, SHORT_LINK)))
+                    .filter(|&t| !self.rings.nodes.contains_key(&self.lanes[t as usize].end_node))
+                    .collect()
+            })
+            .collect();
+        let offered = |arrows: &[u8]| (0..arrows.len()).filter(|&j| arrows[j] & STRAIGHT != 0).flat_map(|j| ahead[j].iter()).fold(0u8, |acc, &t| acc | self.lanes[t as usize].arrows);
+        for k in 0..arrows.len() {
+            if arrows[k] & STRAIGHT != 0 || ahead[k].is_empty() {
+                continue;
+            }
+            let need = ahead[k].iter().fold(0u8, |acc, &t| acc | self.lanes[t as usize].arrows);
+            if need & !offered(arrows) != 0 {
+                arrows[k] |= STRAIGHT;
+            }
+        }
     }
 }

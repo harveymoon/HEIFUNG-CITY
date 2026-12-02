@@ -14,12 +14,26 @@ pub struct Problem {
     pub leg: Option<usize>,
     /// It keeps the line from running at all (else a warning).
     pub blocks: bool,
+    /// [r25-buses] About the shape of the line's drive (a U-turn, a detour,
+    /// the long way round): shown even when not editing, with a fly-to.
+    pub route: bool,
+    /// [r25-buses] Where to fly to: the U-turn, where the detour leaves the
+    /// shortest way, or the stop the leg leaves.
+    pub at: Option<nd_sim::Vec2>,
 }
 
 /// Everything keeping line `rid` from running as drawn, or worth a
 /// warning: the sim's own `World::line_problems`.
 pub fn bus_line(w: &World, rid: RouteId) -> Vec<Problem> {
-    w.line_problems(rid).into_iter().map(|p| Problem { text: p.to_string(), leg: p.leg(), blocks: p.blocks() }).collect()
+    let stops = w.transit.routes.get(rid).map(|r| r.stops.as_slice()).unwrap_or(&[]);
+    w.line_problems(rid)
+        .into_iter()
+        .map(|p| {
+            let route = matches!(p, nd_sim::LineProblem::TurnsBack { .. } | nd_sim::LineProblem::Detour { .. } | nd_sim::LineProblem::LongWayRound { .. });
+            let at = p.at().or_else(|| p.leg().and_then(|i| stops.get(i)).map(|s| s.pos));
+            Problem { text: p.to_string(), leg: p.leg(), blocks: p.blocks(), route, at }
+        })
+        .collect()
 }
 
 /// The problems of every line, worked out once per edit of the lines (the
