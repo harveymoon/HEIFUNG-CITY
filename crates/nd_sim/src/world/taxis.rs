@@ -338,10 +338,10 @@ impl World {
         let frail = matches!(c.stage(), crate::citizens::LifeStage::Retiree);
         let drunk = c.drunk >= crate::citizens::DRUNK;
         let comfort = taxi::comfort(hedonism, drunk, taxi::late_night(self.clock.hour() as u8), frail);
-        let time_w = 0.7 + 0.6 * ambition;
+        let time_w = super::trips::time_weight(ambition);
         let money_w = self.money_weight(id);
         let pain = c.commute.pain_of(TripMode::Taxi);
-        let cost = minutes * time_w + fare * money_w + comfort + super::trips::PAIN_WEIGHT * pain;
+        let cost = super::trips::option_cost(minutes, time_w, fare, money_w, comfort, pain);
         Some(ModeOption { mode: TripMode::Taxi, minutes, money: fare, comfort, pain, cost, plan: ModePlan::Taxi { segment, at, wait_at } })
     }
 

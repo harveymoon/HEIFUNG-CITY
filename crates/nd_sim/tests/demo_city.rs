@@ -112,6 +112,10 @@ fn demo_city_stays_fed_housed_and_employed_through_fast_growth() {
             // this branch with the old scale put back: 0.7% day 8).
             // So day 8 bounds the dip, and the old bound is checked on the
             // days after it (below).
+            // [r25-realmin] Commute stress in real minutes, over seeds 1-20
+            // (`seed_sweep_unemployment`, after main took r25-site2): main
+            // 15.3% (6.9% to 32.5%, seed 2 over this bound; this seed
+            // 15.0%), the branch 16.6% (11.0% to 24.6%; this seed 11.0%).
             assert!(unemployment < 0.25, "day 8: {:.1}% of working-age adults out of work", unemployment * 100.0);
             // 8%, not 5%: until the highway's map-edge lane funnel was fixed
             // (`Traffic::drop_dead_end_changes`), lorries queuing there kept

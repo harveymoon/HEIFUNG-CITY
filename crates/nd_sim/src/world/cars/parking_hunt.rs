@@ -327,9 +327,37 @@ impl World {
     }
 
     /// Money per minute of a citizen's time, as they see it: the poor count
-    /// every coin. Minute-equivalents per unit of money.
+    /// every coin. Minute-equivalents per unit of money, as every mode and
+    /// parking choice weighs it (`trips::option_cost`).
+    /// [r25-realmin] Off the clock for now (`REAL_VALUE_OF_TIME` is off):
+    /// see `real_money_weight`.
     pub(in crate::world) fn money_weight(&self, id: CitizenId) -> f32 {
+        if REAL_VALUE_OF_TIME {
+            self.real_money_weight(id)
+        } else {
+            Self::value_of_time(self.citizens.get(id).map_or(60.0, |c| c.income))
+        }
+    }
+
+    /// [r25-realmin] The money weight with the value of time a real one: a
+    /// day's income is worth about 300 real minutes (some 3 to 5 minutes a
+    /// dollar), so a dollar is weighed against real minutes and returned as
+    /// the clock minutes those take (`WorldConfig::clock_minutes`), since
+    /// every other part of a choice (the minutes, comfort, remembered pain,
+    /// the habit costs) is reckoned on the clock and keeps its balance with
+    /// the rest. Read off the clock, a $2 fare weighs like 40 seconds of a
+    /// person's real time. Measured over 10 days (r25-realmin): in cities
+    /// this small every trip is 2-12 real minutes, so with fares weighed
+    /// this way the metro lost 72-86% of its riders and the buses 88-93%,
+    /// to bikes; the island city lost twice as many people. Not switched
+    /// on until the time scale is decided (todo.md).
+    pub(in crate::world) fn real_money_weight(&self, id: CitizenId) -> f32 {
         let income = self.citizens.get(id).map_or(60.0, |c| c.income);
+        self.config.clock_minutes(Self::value_of_time(income))
+    }
+
+    /// Minutes a unit of money is worth to someone earning `income` a day.
+    fn value_of_time(income: f32) -> f32 {
         (300.0 / income.max(25.0)).clamp(1.0, 12.0)
     }
 
@@ -647,3 +675,9 @@ impl World {
         c.activity = Activity::Traveling { to, purpose, path, idx: 0 };
     }
 }
+
+/// [r25-realmin] Weigh money against real minutes in every mode and parking
+/// choice (`World::real_money_weight`). Off: measured, it took most riders
+/// off the buses and the metro in today's small cities (see the doc there);
+/// on once the time scale is decided.
+pub(in crate::world) const REAL_VALUE_OF_TIME: bool = false;
