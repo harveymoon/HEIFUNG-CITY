@@ -3802,3 +3802,63 @@ versions; what each round did is in `todo.md` ("Agents running") and, for finish
 - **Anything drawn on a lofted (twisting or tapering) wall goes on `LoftFacet`** (`parts/facades.rs`), which follows the wall's two triangles. Flat panes on a mid-floor outline cut through the glass.
 - **One tower crane:** `buildings/crane.rs` `TowerCrane` (mast and slewing head as separate geometry, in mast coordinates), stood with `construction::stand_crane`. The crawler crane is the only other site crane.
 - **`TunnelTag` is shared** by road tunnels and the metro's tunnels and cars (the Underground view shows them all). Whoever despawns by it must leave out the other owner's entities (`MetroTunnelTag`, `MetroCarTag`). `ND_DESPAWN_TRACE=1` logs every entity that goes with its components, to look up the id in a Bevy 'Entity despawned' warning.
+
+## District stories: street kits [r25-walled]
+
+Phase 1 of the district stories work (todo "District stories: work scope"), groundwork for Phase 3
+("District stories change the streets too"). Looks only: nothing here touches the sim or the save.
+
+- **One place per story: `nd_procgen::street::kit`** (`crates/nd_procgen/src/street/kit.rs`). A
+  `StreetKit` says how a story dresses its streets: asphalt, paving and kerb tints, worn or not, kerb
+  grime, road-paint brightness, puddles per 100 m, the lamp (`LampKit`: models by weight with their
+  light colours, brightness against a plain lamp, spacing range, dead and flickering shares, paired or
+  alternating), overhead wires (`Wires::None / Festoons / Tangle`), clutter (`Clutter::None / Alley /
+  Strip`), a gate where the street enters the district (`Gate::Walled / Neon`), and whether the plain
+  street trees and wooden poles stay. `kit_for(story)` gives the kit or `None`; today only the Walled
+  Quarter (`WALLED`) and Afterglow Mile (`AFTERGLOW`) have one. `None` takes every old code path, so a
+  city with no kit story draws exactly as before (test `a_city_without_a_kit_story_draws_exactly_as_before`).
+- **Which kit a street takes** (`kit::run_stories`): each run (junction to junction) samples the
+  district grid on both sides every 8 m, just inside the lots; the kit story with the most samples wins
+  if it holds at least half, ties to the first in `Story::ALL`. Inside a district: its kit; on the
+  border: the district's side all along; grazing a corner: plain. Junctions take the kit most of their
+  arms have (`node_stories`), so pads and corners match. Deterministic, from the grid alone.
+- **Drawing.** `generate_street_dressed(inp, Some(&districts))` (the app's `sync_roads`) returns the
+  street mesh and a `StreetDressing`: per kit run a geometry with poles and wires in `Lod::Mid` (700 m)
+  and clutter in `Lod::Near` (320 m), puddles (one mesh, a dark mirror material in the app), and
+  `lamp_tones` (colour, brightness, flicker by lamp position) that `street_look` reads for the real
+  lights and the ground pools. Lamps and gates go in the street mesh as all lamps do. The streets
+  redraw when a kit story is set or cleared or a kit district is repainted (`streets::KitKey`), and
+  the buildings redraw once then too (their story styles follow at once).
+- **The Walled Quarter's kit**: dark worn wet ground with puddles, faded paint, cobra-head sodium and
+  bare cold fluorescent tubes 25-40 m apart (a quarter dead, a fifth flickering, 45 % bright), concrete
+  and wooden poles both sides 14-20 m apart (8-11 m tall) with transformers and junction boxes, bundles
+  of cable along each side, cables across the street 6-12 m up (none below 6 m), service drops to the
+  facades, alley clutter (rubbish bags, crates, stools, gas bottles, hand carts, tanks, a pipe along
+  the wall), a gate of rough piers and a steel lintel hung with hand-painted boards.
+- **Afterglow Mile's kit**: warm bright paired lantern posts 18-22 m apart with banners, festoons of
+  bulbs and banners across the strip, lit A-boards, vending machines, planters and lit bollards, a lit
+  arch with the district's name.
+- **Buildings** (`buildings/walled.rs`, `buildings/afterglow.rs`; menus `district::story_styles`,
+  picked in `choose.rs` before the look's menu, by the district's story, not the building's saved
+  look, so the sim's looks and floors are untouched): the fused perimeter block and the clinic and
+  workshop row (Walled Quarter; the Stacks stay on its menu), the sign-covered venue tower, the
+  karaoke tower and flats over bars (Afterglow Mile; homes included). These styles are on no look's
+  menu (test `story_styles_are_their_storys_alone`). Afterglow's signs, LEDs, awnings and windows take a
+  warm palette whatever the look (`district::warm_afterglow`), set apart from Neo Tokyo Heights' cold.
+
+**Plan for Phase 3 (no rewrite needed).**
+1. *More kits*: add a `StreetKit` per story in `kit.rs` and a line in `kit_for` (Old Town cobbles and
+   heritage lanterns, Eco Village light cool paving and painted bike lanes, Quiet Acres dim porch-lit
+   verges, Lantern Lanes lanterns strung across, Shantytown unpaved). New looks that need new drawing
+   become new enum values (`LampModel`, `Wires`, `Clutter`, `Gate`) and a match arm each; surfaces that
+   need a new material (cobbles, painted bike lane) a new `Surface` or a `StreetDressing` mesh like the
+   puddles.
+2. *Rules beside the looks*: a `StreetRules` per story in **nd_sim** (`stories.rs`: speed limit factor,
+   bike lane, crossing kind, traffic calming, fear/crime factor), `#[serde(default)]` where saved. The
+   sim needs the same street-to-story answer: move `run_stories`' rule into nd_sim as a per-segment
+   function over `Districts` (cached by `districts.version`), and have `kit.rs` call it, so the sim's
+   speed limits and the drawn kerbs never disagree. The rule is per run today; per segment gives the
+   same answer on a run that stays in one district.
+3. *Gameplay hooks*: speed limits in the lane network's segment speed, bike lanes in mode choice (lane
+   r25-realmin's area), crossings in the walk graph, fear in `stress.rs`/`crime.rs`; each reads
+   `StreetRules` for the segment's story. Old saves: no story, plain rules, unchanged.

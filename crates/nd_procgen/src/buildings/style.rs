@@ -630,6 +630,20 @@ styles! {
     /// [bike-parking] The city's bike parks: open racks, and a covered shelter (at the end: older styles keep their indices).
     BikePark { label: "bike park", family: Special, cluster: 0.0, draw: |g, c, r, _| parking::bike_park(g, c, r, false) },
     BikeShelter { label: "covered bike park", family: Special, cluster: 0.0, draw: |g, c, r, _| parking::bike_park(g, c, r, true) },
+    // -- [r25-walled] The Walled Quarter's and Afterglow Mile's own
+    // buildings (`buildings/walled.rs`, `buildings/afterglow.rs`), drawn only
+    // from those stories' menus (`district::story_styles`); appended so
+    // `ALL` keeps its order. --
+    /// The lot built out as one wall of flats of mismatched heights, a dark alley through it, walkways over.
+    FusedBlock { label: "fused perimeter block", family: Slum, cluster: 1.3, draw: |g, c, r, _| walled::fused_block(g, c, r, false) },
+    /// Open workshops and clinics under stacked hand-painted boards, flats over.
+    ClinicRow { label: "clinic and workshop row", family: Retail, cluster: 1.0, draw: |g, c, r, _| walled::fused_block(g, c, r, true) },
+    /// Narrow towers of one venue a floor, painted name boards, a blade of signs, a roof billboard.
+    VenueTower { label: "sign-covered venue tower", family: Night, cluster: 0.9, draw: |g, c, r, _| afterglow::venue_towers(g, c, r, false) },
+    /// Floors of small lit karaoke rooms, a tall KTV blade.
+    KaraokeTower { label: "karaoke tower", family: Night, cluster: 0.4, draw: |g, c, r, _| afterglow::venue_towers(g, c, r, true) },
+    /// Flats in warm brick and render over a bar with lanterns and an awning.
+    BarFlats { label: "flats over bars", family: Walkup, cluster: 1.0, draw: |g, c, r, _| afterglow::bar_flats(g, c, r) },
 }
 
 impl Style {
@@ -671,6 +685,10 @@ impl Style {
 
     /// [r4-patchwork] Patchwork's styles (Riverbank Shantytown).
     pub const PATCHWORK: [Style; 9] = [Style::TinShacks, Style::StiltHouses, Style::PatchStack, Style::TarpMarket, Style::CornerKiosk, Style::Shebeen, Style::ScrapYard, Style::LeanToWorkshop, Style::BigManCompound];
+    /// [r25-walled] The Walled Quarter's own styles.
+    pub const WALLED: [Style; 2] = [Style::FusedBlock, Style::ClinicRow];
+    /// [r25-walled] Afterglow Mile's own styles.
+    pub const AFTERGLOW: [Style; 3] = [Style::VenueTower, Style::KaraokeTower, Style::BarFlats];
     /// [r4-skyline] Skyline Luxe's styles (Neo Tokyo Heights).
     pub const SKYLINE_LUXE: [Style; 7] = [Style::LuxeTower, Style::TwinTowers, Style::PoolTower, Style::HelipadTower, Style::MallPodium, Style::BoutiqueRow, Style::SkyVilla];
     /// [r4-leisure-places] The places to eat and go out, in `ALL` order.

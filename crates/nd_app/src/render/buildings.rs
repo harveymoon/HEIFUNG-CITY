@@ -324,10 +324,19 @@ pub(super) fn sync_buildings(
     mats: Res<Materials>,
     mut state: ResMut<RenderState>,
     mut stats: ResMut<RenderStats>,
+    mut stories: Local<(Option<u64>, super::streets::KitKey)>,
 ) {
     let _t = crate::frame_stats::span("sync_buildings");
     let frame_began = Instant::now();
-    let rebuild_all = sim.full_rebuild || assets.rules_changed || assets.palette_changed;
+    // [r25-walled] A district set to (or from) the Walled Quarter or
+    // Afterglow Mile redraws the city's buildings once (a repaint does not:
+    // those buildings take the story when next redrawn):
+    // their own styles follow the story at once (`district::story_styles`).
+    stories.1.stories_only = true;
+    let story_key = stories.1.key(&sim.world.districts, sim.generation);
+    let story_moved = stories.0.is_some_and(|k| k != story_key) && !sim.full_rebuild;
+    stories.0 = Some(story_key);
+    let rebuild_all = sim.full_rebuild || assets.rules_changed || assets.palette_changed || story_moved;
     if sim.full_rebuild || assets.rules_changed {
         // Every building's resolved style and the older neighbours it was
         // picked against live in `Sim::styles` (`nd_procgen::buildings::
