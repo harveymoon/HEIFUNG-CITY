@@ -1083,6 +1083,11 @@ Found in nd_procgen outside `src/buildings/` and judged too risky or too big for
 - [ ] [r25-quickfix] (found) A tower crane next to a tower far taller than its job (over 30 m above it) is not raised to clear it and its jib may slew through the tower's walls; real ones there have a slewing limit: give `crane_slew` a per-site range from the neighbours. Small (S).
 - [ ] [r25-quickfix] (found) The data layers switch from lit (day) to flat (night) at 06:00 and 19:00 fixed (`focus::DAWN/DUSK`): follow the sun's own rise and set by climate. Small (S).
 
+- [ ] [r25-stories finding] A white sliver like a thin wedge stands near the foot of some supertalls in the twelve-story test city at night (stories12_after/lantern_lanes_skyline_night.png, middle): likely the slant-top tower's roof wedge or its lit bands drawn at the wrong height; check `supertall_more::slant_top` on a few sites.
+- [ ] [r25-stories finding] The New Game Story step's pictures are compiled in (assets/stories/*.jpg, 320x180, from the test city at day 27): reshoot them on a waterside test city once the Promenade and the Shantytown have their street kits; Random is a collage of four.
+- [ ] [r25-stories finding] Only three stories have a street kit (Walled Quarter, Afterglow Mile, Empire District); the story table has a `street_kit` field ready for the other nine. Subway entrances are not restyled per story (the Empire District uses the city's metro entrances).
+- [ ] [r25-stories finding] Young city-story cities (day 8, desert haze) read alike from far above; the story shows most at street level and in the skyline. Worth a look once they grow (city_story_*.ron saves in runs/r25-stories).
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
