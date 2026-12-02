@@ -81,8 +81,38 @@ fn main() {
         let mut m = nd_minds::RuleBasedMind::default();
         let t0 = std::time::Instant::now();
         let ticks = days as u64 * 1440;
+        // Every bus's legs as driven: (line, leg) -> minutes each run.
+        let mut on_leg: std::collections::HashMap<nd_sim::CarId, (usize, u64)> = Default::default();
+        let mut runs: std::collections::BTreeMap<(String, usize), Vec<u64>> = Default::default();
         for _ in 0..ticks {
             w.tick(&mut m);
+            let now = w.clock.tick;
+            for (id, c) in &w.traffic.cars {
+                let Some(b) = c.bus.as_ref() else { continue };
+                let Some(r) = w.transit.routes.get(b.route) else { continue };
+                let n = r.stops.len();
+                match on_leg.get(&id).copied() {
+                    Some((next, t0)) if next != b.next_stop => {
+                        if t0 != u64::MAX && next != usize::MAX && b.next_stop == (next + 1) % n.max(1) {
+                            runs.entry((format!("{:?}", b.route), (next + n - 1) % n)).or_default().push(now - t0);
+                        }
+                        on_leg.insert(id, (b.next_stop, now));
+                    }
+                    None => {
+                        on_leg.insert(id, (b.next_stop, u64::MAX));
+                    }
+                    _ => {}
+                }
+            }
+            on_leg.retain(|id, _| w.traffic.cars.contains_key(*id));
+        }
+        for ((line, leg), v) in &runs {
+            let v: Vec<u64> = v.iter().copied().filter(|&x| x < 100_000).collect();
+            if v.is_empty() {
+                continue;
+            }
+            let mean = v.iter().sum::<u64>() as f64 / v.len() as f64;
+            println!("  driven {line} leg {}->{}: {} runs, mean {:.0} min, max {} min", leg + 1, leg + 2, v.len(), mean, v.iter().max().unwrap());
         }
         let ms = t0.elapsed().as_secs_f64() * 1000.0 / ticks as f64;
         let bus = w.vehicles.stats.trips_yesterday[nd_sim::citizens::TripMode::Bus.index()];
