@@ -3117,6 +3117,28 @@ pub fn business(k: BusinessKind) -> &'static BusinessRow {
     &BUSINESSES[business_index(k)]
 }
 
+/// [r25-quickfix] PT31-18: what a business's counter sells of the good `r`,
+/// as its card says it. Every eatery's walk-in trade is the one good
+/// `BakedGoods` (food made on the premises), so a bubble-tea bar's card read
+/// "sells baked goods"; each kind names its own wares here. The good itself
+/// (its stock, its price, the trade between kinds) is unchanged.
+pub fn sold_as(k: BusinessKind, r: Resource) -> &'static str {
+    if r != R::BakedGoods {
+        return r.label();
+    }
+    match k {
+        K::BubbleTea => "bubble tea and juice",
+        K::Cafe => "coffee and pastries",
+        K::Diner => "meals",
+        K::NoodleBar => "noodles",
+        K::PizzaPlace => "pizza",
+        K::FastFood => "burgers and fries",
+        K::FoodHall => "hot food",
+        K::StreetFood | K::FoodTruck => "street food",
+        _ => r.label(),
+    }
+}
+
 /// The kinds that make `r` (it is among their recipe's outputs), and
 /// [r14-materials] those whose output is sold as it (`local_from`).
 pub fn makers(r: Resource) -> impl Iterator<Item = BusinessKind> {
@@ -3132,6 +3154,20 @@ pub fn users(r: Resource) -> impl Iterator<Item = BusinessKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [r25-quickfix] PT31-18: a bubble-tea bar sells bubble tea, not baked
+    /// goods; a bakery still sells baked goods and a shop its own good.
+    #[test]
+    fn a_counter_names_its_own_wares() {
+        assert_eq!(sold_as(K::BubbleTea, R::BakedGoods), "bubble tea and juice");
+        assert_eq!(sold_as(K::Bakery, R::BakedGoods), R::BakedGoods.label());
+        assert_eq!(sold_as(K::Grocery, R::Groceries), R::Groceries.label());
+        for b in BUSINESSES {
+            for (r, _) in b.outputs {
+                assert!(!sold_as(b.kind, *r).is_empty());
+            }
+        }
+    }
 
     /// Every good has its row, at its own index, with a name, a price and
     /// a sensible place in the chains.
