@@ -149,6 +149,7 @@ pub(super) fn swap_materials(
     overlays: Res<Overlays>,
     mats: Res<Materials>,
     tools: Option<Res<crate::tools::ToolState>>,
+    sim: Option<Res<crate::sim::Sim>>,
     mut state: ResMut<SwapState>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut window_materials: ResMut<Assets<WindowMaterial>>,
@@ -158,6 +159,11 @@ pub(super) fn swap_materials(
     mut paints: Query<(Entity, &mut MeshMaterial3d<CarPaintMaterial>, Option<&SwapOriginalPaint>, HeatTags, FocusTags, GhostTags, Has<super::vehicles::CarDetail>)>,
 ) {
     let want = View::wanted(&overlays, &lighting, tools.as_deref().and_then(Ghost::wanted));
+    // [r25-quickfix] A data layer's lit city by day, flat after dark.
+    let want = match (want, sim.as_deref()) {
+        (View::Focus(f), Some(sim)) => View::Focus(f.at_hour(lighting.shown_hour(&sim.world.clock))),
+        (v, _) => v,
+    };
     let changed = want != state.active;
     if want == View::Normal && !changed {
         return;

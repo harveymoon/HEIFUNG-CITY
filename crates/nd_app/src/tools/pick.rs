@@ -83,8 +83,32 @@ pub(crate) fn pick_click(sim: &Sim, click: &Click) -> Selection {
     // from the road onto the scene and back).
     match pick_any(sim, ground, click.ray, click.depth, reach(click.view_dist)) {
         Selection::Car(id) => sim.world.services.unit_of_car(id).map_or(Selection::Car(id), Selection::Unit),
+        s => host_of(&sim.world, s),
+    }
+}
+
+/// [r25-quickfix] PT31-18: a tenant (a shop in a unit of another building,
+/// `unit_of` set) is its own record on its host's lot, but on the map it is
+/// part of the host: a click there picks the host, whose card lists its
+/// units with a link to each tenant. (A ferry terminal's concession won the
+/// click over the terminal.) Every pick path ends here.
+pub(crate) fn host_of(w: &World, s: Selection) -> Selection {
+    match s {
+        Selection::Building(b) => Selection::Building(host_building(w, b)),
         s => s,
     }
+}
+
+/// The building a click on `b` means: its host when `b` is a tenant (a
+/// chain of hosts is followed a few steps, never forever).
+pub(crate) fn host_building(w: &World, mut b: BuildingId) -> BuildingId {
+    for _ in 0..4 {
+        match w.buildings.get(b).and_then(|x| x.unit_of).filter(|h| w.buildings.contains_key(*h)) {
+            Some(h) => b = h,
+            None => break,
+        }
+    }
+    b
 }
 
 /// An aircraft or a building the ray meets before it reaches the ground.
@@ -116,7 +140,7 @@ fn pick_on_ray(sim: &Sim, click: &Click) -> Option<Selection> {
     match (air, bld) {
         (Some((ta, a)), Some((tb, _))) if ta <= tb => Some(Selection::Drone(a)),
         (Some((_, a)), None) => Some(Selection::Drone(a)),
-        (_, Some((_, b))) => Some(Selection::Building(b)),
+        (_, Some((_, b))) => Some(Selection::Building(host_building(w, b))),
         _ => None,
     }
 }
@@ -152,7 +176,13 @@ fn building_on_ray(w: &World, tops: &crate::fire_scene::BuildingTops, o: Vec3, d
     let o2 = SVec2::new(o.x, o.z);
     let d2 = SVec2::new(d.x, d.z).normalize_or_zero();
     let mut best: Option<(f32, BuildingId)> = None;
-    for (id, _) in w.buildings.iter() {
+    for (id, b) in w.buildings.iter() {
+        // [r25-quickfix] PT31-18: a tenant has no walls of its own (it is
+        // drawn as part of its host); its prism (Commercial inset, its own
+        // height) could win the ray over the host's.
+        if b.unit_of.is_some() {
+            continue;
+        }
         let Some(lot) = w.footprint(id) else { continue };
         // Cheap reject: the lot's centre far off the ray's line on the map.
         if d2 != SVec2::ZERO {
@@ -590,6 +620,44 @@ mod park_pick_tests {
         for l in &lots {
             let c = w.lots[*l].center;
             assert!(matches!(pick(&sim, c, Depth::Ground), Selection::Building(b) if w.buildings[b].land_use == LandUse::Park), "plot at {c}");
+        }
+    }
+    /// [r25-quickfix] PT31-18: Harvey clicked his ferry terminal and got
+    /// its cafe. A tenant is its own record on its host's lot; a click on
+    /// the lot, a ray at the walls (the tenant's prism the tallest there)
+    /// and a remote pick all select the host, never the tenant.
+    #[test]
+    fn a_click_on_a_building_with_tenants_picks_the_host() {
+        let mut cfg = WorldConfig { landscape: nd_sim::LandscapeParams::flat(), ..WorldConfig::default() };
+        cfg.emergencies = false;
+        cfg.social = false;
+        let mut w = World::new(cfg);
+        w.economy.treasury = 1.0e6;
+        w.add_road(&[SVec2::new(-200.0, 0.0), SVec2::new(200.0, 0.0)], 1, 1);
+        w.add_zone(vec![SVec2::new(-40.0, 6.0), SVec2::new(40.0, 6.0), SVec2::new(40.0, 46.0), SVec2::new(-40.0, 46.0)], LandUse::Commercial);
+        let lot = w.lots.iter().filter(|(_, l)| l.land_use == LandUse::Commercial && !l.landlocked).map(|(id, _)| id).next().expect("a plot");
+        let host = w.build_on_as(lot, None).expect("built");
+        w.finish_construction(host);
+        let h = w.buildings[host].clone();
+        // A tenant on the host's lot, drawn as part of the host; its own
+        // record is taller than the host, so its prism would win the ray.
+        let mut t = nd_sim::Building::new(h.lot, LandUse::Commercial, h.floors.saturating_add(10), h.tier, 99, "Juiced Up".into(), 0, h.land_value);
+        t.unit_of = Some(host);
+        let tid = w.buildings.insert(t);
+        let mut sim = Sim::new();
+        sim.world.replace(w);
+        let w = &sim.world;
+        let c = w.lots[lot].center;
+        assert_eq!(host_building(w, tid), host);
+        assert!(matches!(host_of(w, Selection::Building(tid)), Selection::Building(b) if b == host));
+        assert!(matches!(pick(&sim, c, Depth::Ground), Selection::Building(b) if b == host), "a ground click on the lot");
+        // A ray from above and from the side at the walls.
+        let top = building_prism(w, &sim.building_tops, host).map_or(10.0, |(_, _, t)| t);
+        for eye in [Vec3::new(c.x, top + 80.0, c.y + 0.1), Vec3::new(c.x, top * 0.5, c.y - 60.0), Vec3::new(c.x, top + 30.0, c.y + 90.0)] {
+            let aim = Vec3::new(c.x, top * 0.5, c.y);
+            let d = (aim - eye).normalize();
+            let sel = pick_click(&sim, &Click { ground: Some(c), depth: Depth::Ground, ray: Some((eye, d)), view_dist: eye.distance(aim) });
+            assert!(matches!(sel, Selection::Building(b) if b == host), "a ray from {eye} picked something else");
         }
     }
 }

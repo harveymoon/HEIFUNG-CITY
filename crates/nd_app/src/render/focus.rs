@@ -32,6 +32,11 @@ pub(super) enum Focus {
     Density,
     /// [w1] The Construction layer: the city dimmed under the sites.
     Sites,
+    /// [r25-quickfix] Land density, the home maps or Construction at night:
+    /// a lit model of the city goes dark with the night (and a glow added
+    /// to it flattens it to fog), so after dark these layers show the city
+    /// flat and unlit, as all of them did before, but lighter.
+    DataNight,
 }
 
 impl Focus {
@@ -60,18 +65,55 @@ impl Focus {
     }
 
     /// Brightness of the dimmed city: lit surfaces, glow, window lights.
+    /// [r25-quickfix] Harvey 2026-12-02: "the construction layer dims down
+    /// the buildings too much. I like the outlines but we should still see
+    /// the city beneath it", and yes to lightening every data layer. A
+    /// [`clay`](Focus::clay) view's surfaces stay lit by the sun or the
+    /// night (`lit` is a share of their own colour, not a flat grey); the
+    /// others are flat and unlit, as before.
     pub(super) fn dim(self) -> (f32, f32, f32) {
         match self {
-            Focus::Traffic => (0.05, 0.035, 0.05),
-            Focus::Crime => (0.075, 0.05, 0.08),
-            Focus::Metro => (0.07, 0.045, 0.07),
-            Focus::Walk => (0.09, 0.06, 0.08),
+            Focus::Traffic => (0.08, 0.05, 0.07),
+            Focus::Crime => (0.11, 0.07, 0.1),
+            Focus::Metro => (0.1, 0.065, 0.09),
+            Focus::Walk => (0.13, 0.085, 0.11),
             Focus::Trails => (0.03, 0.02, 0.03),
-            Focus::Density => (0.16, 0.1, 0.12),
-            Focus::Sites => (0.16, 0.1, 0.12),
+            Focus::Density => (0.55, 0.16, 0.35),
+            Focus::Sites => (0.55, 0.16, 0.35),
+            Focus::DataNight => (0.24, 0.14, 0.3),
         }
     }
+
+    /// [r25-quickfix] The view as drawn at `hour` (0..24): a clay view
+    /// turns to [`Focus::DataNight`] from dusk to dawn.
+    pub(super) fn at_hour(self, hour: f32) -> Focus {
+        if self.clay() && !(DAWN..DUSK).contains(&hour) {
+            Focus::DataNight
+        } else {
+            self
+        }
+    }
+
+    /// [r25-quickfix] The city drawn as a lit model in muted colour (its
+    /// shape and shading read; its signs, glow and colour quiet) under the
+    /// layer, rather than flat grey: the data layers (Land density and the
+    /// home maps that share its view) and Construction. The views that
+    /// light up what moves (Traffic, Crime, Metro, Pedestrians, Trails)
+    /// stay flat and dark, a little lighter than before: their glowing
+    /// vehicles and people need the dark (by day a lit city drowned them).
+    pub(super) fn clay(self) -> bool {
+        matches!(self, Focus::Density | Focus::Sites)
+    }
 }
+
+/// [r25-quickfix] The hours a clay view is drawn lit (by day).
+const DAWN: f32 = 6.0;
+const DUSK: f32 = 19.0;
+
+/// [r25-quickfix] How much a clay view keeps of a surface's own hue (the
+/// rest goes to its grey): enough to tell grass, water and roof from
+/// each other, little enough that the layer's colours stand out.
+const CLAY_HUE: f32 = 0.35;
 
 /// The light blue every vehicle turns in the Traffic load view (linear,
 /// over 1 so it blooms a little against the dark).
@@ -102,6 +144,23 @@ pub(super) fn stand_in(o: &StandardMaterial, class: Class) -> StandardMaterial {
     let alpha = o.base_color.alpha();
     let base = StandardMaterial { alpha_mode: o.alpha_mode, double_sided: o.double_sided, cull_mode: o.cull_mode, fog_enabled: o.fog_enabled, ..default() };
     match class {
+        Class::Dim(f) if f.clay() => {
+            let (lit, glow, _) = f.dim();
+            let c = o.base_color.to_linear();
+            let grey = 0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue;
+            let mix = |x: f32| (grey + (x - grey) * CLAY_HUE) * if o.unlit { glow } else { lit };
+            StandardMaterial {
+                base_color: Color::linear_rgba(mix(c.red), mix(c.green), mix(c.blue), alpha),
+                base_color_texture: o.base_color_texture.clone(),
+                uv_transform: o.uv_transform,
+                normal_map_texture: o.normal_map_texture.clone(),
+                perceptual_roughness: o.perceptual_roughness.max(0.7),
+                metallic: 0.0,
+                reflectance: 0.3,
+                unlit: o.unlit,
+                ..base
+            }
+        }
         Class::Dim(f) => {
             let (lit, glow, _) = f.dim();
             let opaque = matches!(o.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_));
@@ -162,4 +221,21 @@ pub(super) fn focus_fog(lighting: Res<Lighting>, overlays: Res<Overlays>, mut wa
         render.glow_key = None;
     }
     *was_on = on;
+}
+
+/// [r25-quickfix] Width of the layers' lines (`layers::LoadGizmos`, px):
+/// as before over a dark view, wider over a [clay](Focus::clay) one, where
+/// the lit city behind them takes some of their glow (the lines are
+/// added, not painted over).
+const LINE_W: f32 = 5.0;
+const CLAY_LINE_W: f32 = 7.0;
+
+/// [r25-quickfix] Widens the layers' lines while a clay view is on.
+pub(super) fn focus_lines(lighting: Res<Lighting>, overlays: Res<Overlays>, store: Option<ResMut<bevy::gizmos::config::GizmoConfigStore>>) {
+    let Some(mut store) = store else { return };
+    let w = if Focus::wanted(&overlays, &lighting).is_some_and(Focus::clay) { CLAY_LINE_W } else { LINE_W };
+    let (config, _) = store.config_mut::<super::layers::LoadGizmos>();
+    if config.line.width != w {
+        config.line.width = w;
+    }
 }

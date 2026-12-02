@@ -690,7 +690,7 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, airlift::sync_airlifts.in_set(SimSet::Sync));
         app.add_plugins(heat::HeatPlugin);
         // [layers] Focus views swap materials before heat vision does (heat wins).
-        app.init_resource::<swap::SwapState>().add_systems(PostUpdate, (focus::focus_fog.before(heat::apply_heat), swap::swap_materials));
+        app.init_resource::<swap::SwapState>().add_systems(PostUpdate, (focus::focus_fog.before(heat::apply_heat), focus::focus_lines, swap::swap_materials));
         // [chase-cam] After the swapper: it only ever sees the originals.
         app.add_systems(PostUpdate, cutaway::apply_cutaway.after(swap::swap_materials));
         // [r12-grime] The weathered meshes' twins shown or hidden; the
