@@ -324,8 +324,13 @@ impl Sim {
     /// Throw the city away and start again with a whole example city
     /// generated on `landscape` (`nd_procgen::citygen`): its streets, its
     /// zoning, its interchanges and a power plant, ready to grow.
-    pub fn generate_city(&mut self, preset: nd_procgen::citygen::CityPreset, landscape: nd_sim::LandscapeParams) -> (nd_procgen::citygen::CityPlan, nd_procgen::citygen::LaidCity) {
+    /// [r25-stories] Under a city story (`story`: `None` none asked,
+    /// `Some(None)` no story), set before the city is laid so it builds in
+    /// the story from the first day.
+    pub fn generate_city_story(&mut self, preset: nd_procgen::citygen::CityPreset, landscape: nd_sim::LandscapeParams, story: Option<Option<nd_sim::stories::Story>>) -> (nd_procgen::citygen::CityPlan, nd_procgen::citygen::LaidCity) {
         self.new_game(landscape);
+        let story = story.flatten();
+        self.world.set_city_story(story);
         let seed = self.world.landscape.params.seed;
         let plan = nd_procgen::citygen::generate(preset, seed, &self.world.landscape);
         let laid = nd_procgen::citygen::lay_city(&mut self.world, &plan);

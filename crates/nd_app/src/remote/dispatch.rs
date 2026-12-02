@@ -261,6 +261,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("offset", "with site: [east, north] metres from the site's centre to the middle of the 3.6 km starting map (default [0, 0]; snapped to 10 m)"),
         ("vertical_scale", "with site: heights times this (default 1)"),
         ("confirm", "true to replace a city with play time no save holds (refused without it)"),
+        ("city_story", "[r25-stories] the city's story: a story key (see stories), random or none (default none): the whole city builds in it outside painted districts"),
         ("note", "throws the city away; omitted levers take the preset's"),
     ] },
     Cmd { name: "generate_city", aliases: &[], effect: Replace(city::generate_city_replaces), run: city::generate_city, help: &[
@@ -272,6 +273,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("branching", "0..1"),
         ("climate", "temperate|desert|tropical|arctic|volcanic (default: the city preset's, desert)"),
         ("confirm", "true to replace a city with play time no save holds (refused without it)"),
+        ("city_story", "[r25-stories] the city's story: a story key, random or none (default none); the reply has city_story"),
         ("note", "throws the city away: a new game with a whole generated city (tensor-field streets, zoning, highway interchanges, a coal plant); returns the landscape summary and city {arterial, collector, local, zones, lots, interchanges, way_in, centres}"),
     ] },
     Cmd { name: "terrain_at", aliases: &[], effect: Read, run: |cmd, ctx| Ok(land::terrain_at(&ctx.sim.world, req_point(cmd)?)), help: &[
@@ -635,6 +637,11 @@ pub(super) static COMMANDS: &[Cmd] = &[
     Cmd { name: "rebuild_roads", aliases: &[], effect: Dev, run: dev::rebuild_roads, help: &[
         ("returns", "segments_before, segments, roads_version"),
         ("note", "dev: lays the roads, lots and lanes again from the plan as an implement does, with the current road-building rules (nothing in the plan changes)"),
+    ] },
+    Cmd { name: "city_story", aliases: &["citystory"], effect: Game, run: city_story::command, help: &[
+        ("story", "[r25-stories] a story key or name, random or none; omitted: read only"),
+        ("returns", "story (key or null), label, pitch, sets, height_limit, policies, air_rights, landmark, levied_yesterday, spent_yesterday, asked (the player has picked or been offered one)"),
+        ("note", "the whole city outside painted districts builds in the story (looks, styles, street kit, skyline, height limit, policies city-wide); a change reaches new building and rebuilds, standing buildings keep their look"),
     ] },
     Cmd { name: "district", aliases: &["districts"], effect: Game, run: |cmd, ctx| districts::district(cmd, &mut ctx.sim.world, &mut ctx.overlays, &mut ctx.tools), help: &[
         ("action", "list (default)|create|paint|erase|set|remove|at|select|layer"),

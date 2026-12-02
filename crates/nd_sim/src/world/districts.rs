@@ -181,12 +181,99 @@ impl World {
 
     /// The district a lot is in (by its centre).
     pub fn district_of_lot(&self, lot: LotId) -> Option<&District> {
-        self.lots.get(lot).and_then(|l| self.districts.at(l.center))
+        // [r25-stories] the city story's outside the painted districts
+        self.lots.get(lot).and_then(|l| self.districts.story_at(l.center))
+    }
+
+    /// [r25-stories] Set the city story (`None`: the plain city): new
+    /// building and rebuilds take it, standing buildings keep their look
+    /// (no facelift outside districts).
+    pub fn set_city_story(&mut self, story: Option<crate::stories::Story>) {
+        self.districts.set_city_story(story);
+    }
+
+    /// [r25-stories] A story for a new city picked "at random": by a hash
+    /// of `seed` (no world draws), over the twelve.
+    pub fn random_story(seed: u64) -> crate::stories::Story {
+        crate::stories::Story::ALL[(crate::hash::mix(seed, 0xC17E_5707) % crate::stories::Story::COUNT as u64) as usize]
     }
 
     /// The look a new building of `lu` on `lot` takes.
     pub fn district_look_for(&self, lot: LotId, lu: LandUse) -> Option<Look> {
         self.district_of_lot(lot).and_then(|d| d.look_for(lu))
+    }
+
+    /// [r25-stories] The landmark style (the story table's name for it) a
+    /// building is drawn in: its district's landmark, in a story whose
+    /// skyline is a landmark.
+    pub fn story_landmark_style(&self, id: BuildingId) -> Option<&'static str> {
+        let b = self.buildings.get(id)?;
+        let d = self.district_of_lot(b.lot)?;
+        if d.landmark != Some(id) {
+            return None;
+        }
+        match d.story?.def().skyline {
+            crate::story_defs::Skyline::Landmark { style, .. } => Some(style),
+            _ => None,
+        }
+    }
+
+    /// [r25-stories] Each district whose story has a landmark (a height
+    /// limit) keeps one: its biggest operating shop, hall or night out
+    /// (by plot area, then the oldest id), chosen once and kept while it
+    /// stands there. No world draws; the building is redrawn when it
+    /// becomes (or stops being) the landmark.
+    pub(super) fn daily_landmarks(&mut self) {
+        let wants: Vec<u16> = self.districts.all().filter(|d| d.story.is_some_and(|s| matches!(s.def().skyline, crate::story_defs::Skyline::Landmark { .. }))).map(|d| d.id).collect();
+        // Districts that no longer want one drop theirs.
+        let drop: Vec<(u16, BuildingId)> = self.districts.all().filter(|d| !wants.contains(&d.id)).filter_map(|d| d.landmark.map(|b| (d.id, b))).collect();
+        for (did, b) in drop {
+            if let Some(d) = self.districts.get_story_mut(did) {
+                d.landmark = None;
+            }
+            self.events.push(SimEvent::BuildingChanged(b));
+        }
+        if wants.is_empty() {
+            return;
+        }
+        let holds = |w: &World, id: BuildingId, did: u16| -> bool {
+            w.buildings.get(id).is_some_and(|b| b.operating() && b.is_grown() && b.plot.tower.is_none() && matches!(b.land_use, LandUse::Commercial | LandUse::Entertainment) && w.lots.get(b.lot).and_then(|l| w.districts.story_at(l.center)).is_some_and(|d| d.id == did))
+        };
+        let mut need: Vec<u16> = Vec::new();
+        for &did in &wants {
+            let cur = self.districts.get_story(did).and_then(|d| d.landmark);
+            if cur.is_none_or(|b| !holds(self, b, did)) {
+                need.push(did);
+            }
+        }
+        if need.is_empty() {
+            return;
+        }
+        let mut best: std::collections::HashMap<u16, (f32, BuildingId)> = std::collections::HashMap::new();
+        for (id, b) in self.buildings.iter() {
+            if !(b.operating() && b.is_grown() && b.plot.tower.is_none() && matches!(b.land_use, LandUse::Commercial | LandUse::Entertainment)) {
+                continue;
+            }
+            let Some(d) = self.lots.get(b.lot).and_then(|l| self.districts.story_at(l.center)) else { continue };
+            if !need.contains(&d.id) {
+                continue;
+            }
+            let area: f32 = b.plot.lots(b.lot).iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum();
+            let e = best.entry(d.id).or_insert((area, id));
+            if area > e.0 || (area == e.0 && id < e.1) {
+                *e = (area, id);
+            }
+        }
+        for did in need {
+            let old = self.districts.get_story(did).and_then(|d| d.landmark);
+            let new = best.get(&did).map(|x| x.1);
+            if let Some(d) = self.districts.get_story_mut(did) {
+                d.landmark = new;
+            }
+            for b in [old, new].into_iter().flatten() {
+                self.events.push(SimEvent::BuildingChanged(b));
+            }
+        }
     }
 
     /// [r25-stories] May new industry go up on `lot`? Not in a story whose
@@ -267,6 +354,7 @@ impl World {
     /// sub-zone. Deterministic: each building rolls on its own seed and the
     /// day.
     pub(super) fn daily_districts(&mut self) {
+        self.daily_landmarks();
         if self.districts.list.is_empty() && self.buildings.values().all(|b| b.look.is_none()) {
             return;
         }
@@ -280,6 +368,12 @@ impl World {
             }
             let Some(lot) = self.lots.get(b.lot) else { continue };
             let district = self.districts.at(lot.center).cloned();
+            // [r25-stories] Outside the painted districts under a city
+            // story, standing buildings keep their look: the city story
+            // reaches them when they are rebuilt (Harvey's answer a).
+            if district.is_none() && self.districts.city.is_some() {
+                continue;
+            }
             let mut rng = crate::rng_for(b.seed ^ 0xFACE, day);
             if !rng.random_bool(FACELIFT_SHARE) {
                 continue;

@@ -614,7 +614,7 @@ impl World {
         crate::prof!("du_close_ledger_day", self.close_ledger_day());
         self.economy.ledger.roll();
         // [stories] Districts' policy books close with the ledger's day.
-        for d in self.districts.list.iter_mut() {
+        for d in self.districts.all_mut() {
             d.books.roll();
         }
         // [tax] The tax book closes with the ledger: what is collected below

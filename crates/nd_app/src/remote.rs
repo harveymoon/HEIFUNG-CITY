@@ -38,6 +38,8 @@ mod nav;
 /// [r5-drive] Drive mode.
 mod drive;
 mod city;
+/// [r25-stories] The city story.
+mod city_story;
 mod dev;
 mod files;
 mod flags;

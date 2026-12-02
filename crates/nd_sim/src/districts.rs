@@ -541,6 +541,11 @@ pub struct District {
     /// [stories] What the policies moved, today and yesterday.
     #[serde(default)]
     pub books: DistrictBooks,
+    /// [r25-stories] Its landmark, in a story with a height limit (the
+    /// story table's `Skyline::Landmark`): its biggest shop or hall, drawn as
+    /// the story's landmark (`World::daily_landmarks`). Kept while it stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landmark: Option<crate::BuildingId>,
 }
 
 /// [stories] A district's money from its policies, by policy (positive:
@@ -571,6 +576,11 @@ impl DistrictBooks {
 }
 
 impl District {
+    /// A new district with nothing set.
+    pub fn new(id: u16, name: String, color: u8, tick: u64) -> District {
+        District { id, name, color, residential: None, commercial: None, industry: None, historic: false, created_tick: tick, height_limit: None, story: None, policies: Default::default(), books: Default::default(), landmark: None }
+    }
+
     /// The look a new building of `lu` gets here, if the district gives one.
     pub fn look_for(&self, lu: LandUse) -> Option<Look> {
         // [r4-oldstone] Historic is the Old Stone look, which builds the
@@ -1029,6 +1039,18 @@ pub struct Districts {
     /// Bumped on every change, so the renderer redraws the layer only then.
     #[serde(skip)]
     pub version: u64,
+    /// [r25-stories] The city story (Harvey 2026-12-01: "when we make a new
+    /// game we can pick a 'city story' ... every region is in that district
+    /// story unless we explicitly create a new district"): a district with
+    /// id 0 over every cell no painted district holds, with the story's
+    /// dials, height limit and policies (city-wide, in the budget as its own
+    /// row). `None`: no story, the plain city (every save from before).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<District>,
+    /// [r25-stories] The player has picked a city story or been offered
+    /// one: a new game sets it; an older save offers the choice once on load.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub city_story_asked: bool,
 }
 
 impl Districts {
@@ -1040,12 +1062,64 @@ impl Districts {
         self.list.iter_mut().find(|d| d.id == id)
     }
 
-    /// The district at a point.
+    /// The district at a point (a painted one: `None` outside them).
     pub fn at(&self, p: Vec2) -> Option<&District> {
         match self.grid.at(p) {
             0 => None,
             id => self.get(id),
         }
+    }
+
+    /// [r25-stories] The district whose story holds at a point: the painted
+    /// one, else the city story's (`None`: no story there). What the sim and
+    /// the drawing read for looks, policies, limits and kits.
+    pub fn story_at(&self, p: Vec2) -> Option<&District> {
+        match self.grid.at(p) {
+            0 => self.city.as_ref(),
+            id => self.get(id),
+        }
+    }
+
+    /// [r25-stories] A district by id, the city story's being 0.
+    pub fn get_story(&self, id: u16) -> Option<&District> {
+        if id == 0 { self.city.as_ref() } else { self.get(id) }
+    }
+
+    pub fn get_story_mut(&mut self, id: u16) -> Option<&mut District> {
+        if id == 0 { self.city.as_mut() } else { self.get_mut(id) }
+    }
+
+    /// [r25-stories] Every district and the city story's.
+    pub fn all(&self) -> impl Iterator<Item = &District> {
+        self.list.iter().chain(self.city.iter())
+    }
+
+    pub fn all_mut(&mut self) -> impl Iterator<Item = &mut District> {
+        self.list.iter_mut().chain(self.city.iter_mut())
+    }
+
+    /// [r25-stories] The city's story (`None`: no story, the plain city).
+    pub fn city_story(&self) -> Option<crate::stories::Story> {
+        self.city.as_ref().and_then(|d| d.story)
+    }
+
+    /// [r25-stories] Set the city story: its dials, height limit and
+    /// policies over the whole city outside the painted districts; `None`
+    /// back to the plain city. Its books and landmark carry over a change.
+    /// Applies to what is built from now on (standing buildings keep their
+    /// look until rebuilt).
+    pub fn set_city_story(&mut self, story: Option<crate::stories::Story>) {
+        match story {
+            None => self.city = None,
+            Some(s) => {
+                let mut d = self.city.take().unwrap_or_else(|| District::new(0, String::new(), 6, 0));
+                d.name = format!("City ({})", s.label());
+                d.apply_story(Some(s));
+                self.city = Some(d);
+            }
+        }
+        self.city_story_asked = true;
+        self.version += 1;
     }
 
     /// By id (as a number or string) or by name, case-insensitive.
@@ -1066,7 +1140,7 @@ impl Districts {
         self.next_id = self.next_id.max(self.list.iter().map(|d| d.id).max().unwrap_or(0)) + 1;
         let id = self.next_id;
         let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| default_name(seed, id));
-        self.list.push(District { id, name, color: ((id - 1) as usize % COLORS.len()) as u8, residential: None, commercial: None, industry: None, historic: false, created_tick: tick, height_limit: None, story: None, policies: Default::default(), books: Default::default() });
+        self.list.push(District::new(id, name, ((id - 1) as usize % COLORS.len()) as u8, tick));
         self.version += 1;
         Some(id)
     }
@@ -1156,7 +1230,7 @@ impl Districts {
                 n += 1;
             }
         }
-        for d in self.list.iter_mut() {
+        for d in self.list.iter_mut().chain(self.city.iter_mut()) {
             d.policies = d.policies.clamped();
         }
         if n > 0 {
@@ -1167,7 +1241,8 @@ impl Districts {
 
     /// [stories] The policies of the district at `p`, when any is set.
     pub fn policies_at(&self, p: Vec2) -> Option<(u16, crate::stories::Policies)> {
-        self.at(p).filter(|d| !d.policies.is_none()).map(|d| (d.id, d.policies))
+        // [r25-stories] the city story's outside the districts
+        self.story_at(p).filter(|d| !d.policies.is_none()).map(|d| (d.id, d.policies))
     }
 }
 

@@ -24,6 +24,9 @@ pub const TOOL_HINT: &str = "Drag to paint the selected district (a new one star
 
 /// The District tool's parameters.
 pub fn sub_pane(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState) {
+    // [r25-stories] The city's story, over everything no district holds.
+    super::city_story::city_row(ui, sim);
+    ui.separator();
     ui.horizontal_wrapped(|ui| {
         for (m, label) in [(DistrictMode::Brush, "Brush"), (DistrictMode::Polygon, "Polygon")] {
             if ui.selectable_label(tools.district.mode == m, label).clicked() {

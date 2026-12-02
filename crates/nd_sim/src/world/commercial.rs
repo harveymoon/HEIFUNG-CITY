@@ -81,7 +81,7 @@ impl World {
             .filter(|(_, c)| c.distance_squared(l.center) <= HOMES_REACH * HOMES_REACH)
             .map(|(h, _)| h as f32)
             .sum();
-        let nightlife = self.districts.at(l.center).is_some_and(|d| d.policies.late_hours || d.story.is_some_and(crate::stories::Story::is_nightlife));
+        let nightlife = self.districts.story_at(l.center).is_some_and(|d| d.policies.late_hours || d.story.is_some_and(crate::stories::Story::is_nightlife));
         Some(AutoSite {
             lanes,
             homes_near,
@@ -138,7 +138,7 @@ impl World {
     pub(super) fn commercial_demand_at(&self, lot: &Lot) -> f32 {
         let shops = self.economy.demand_for(LandUse::Commercial);
         if self.commercial_bias.is_empty() || self.commercial_bias_at(lot.center).flatten().is_none() {
-            let nightlife = self.districts.at(lot.center).is_some_and(|d| d.policies.late_hours || d.story.is_some_and(crate::stories::Story::is_nightlife));
+            let nightlife = self.districts.story_at(lot.center).is_some_and(|d| d.policies.late_hours || d.story.is_some_and(crate::stories::Story::is_nightlife));
             if nightlife {
                 return shops.max(self.economy.demand_for(LandUse::Entertainment));
             }

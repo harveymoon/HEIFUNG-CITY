@@ -69,7 +69,8 @@ pub(super) fn run_stories(roads: &RoadNetwork, runs: &[Run], districts: &Distric
                 let right = Vec2::new(-d.y, d.x);
                 for side in [-1.0f32, 1.0] {
                     total += 1;
-                    if let Some(st) = districts.at(p + right * side * reach).and_then(|x| x.story).filter(|st| kit_for(*st).is_some()) {
+                    // [r25-stories] the city story's kit outside the districts
+                    if let Some(st) = districts.story_at(p + right * side * reach).and_then(|x| x.story).filter(|st| kit_for(*st).is_some()) {
                         counts[Story::ALL.iter().position(|x| *x == st).unwrap_or(0)] += 1;
                     }
                 }

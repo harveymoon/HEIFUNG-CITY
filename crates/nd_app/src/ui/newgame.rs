@@ -47,17 +47,20 @@ pub enum Step {
     #[default]
     Landscape,
     Town,
+    /// [r25-stories] The city story.
+    Story,
     Name,
     Review,
 }
 
 impl Step {
-    pub const ALL: [Step; 4] = [Step::Landscape, Step::Town, Step::Name, Step::Review];
+    pub const ALL: [Step; 5] = [Step::Landscape, Step::Town, Step::Story, Step::Name, Step::Review];
 
     pub fn label(self) -> &'static str {
         match self {
             Step::Landscape => "Land",
             Step::Town => "City",
+            Step::Story => "Story",
             Step::Name => "Name",
             Step::Review => "Review",
         }
@@ -96,11 +99,13 @@ struct Draft {
     /// [r25-site] "Real place" is picked on step 1 (not made-up land).
     real: bool,
     place: super::real_place::RealPlace,
+    /// [r25-stories] The city story (Random to start with).
+    story: super::city_story::StoryPick,
 }
 
 impl Draft {
     fn new(params: LandscapeParams) -> Self {
-        Self { params, city: None, drawn: None, confirm: false, name: String::new(), step: Step::Landscape, town_picked: false, kept_land: None, real: false, place: Default::default() }
+        Self { params, city: None, drawn: None, confirm: false, name: String::new(), step: Step::Landscape, town_picked: false, kept_land: None, real: false, place: Default::default(), story: Default::default() }
     }
 
     /// [r25-site] May Next be pressed on this step? As [`step_done`], and
@@ -166,7 +171,7 @@ fn made_for(city: CityPreset) -> String {
 /// once typed (or rolled). The review starts.
 fn step_done(step: Step, town_picked: bool, name: &str) -> bool {
     match step {
-        Step::Landscape | Step::Review => true,
+        Step::Landscape | Step::Story | Step::Review => true,
         Step::Town => town_picked,
         Step::Name => !nd_sim::identity::clean_name(name).is_empty(),
     }
@@ -201,9 +206,10 @@ impl RemotePick {
             Some(s) => Some(match s.to_ascii_lowercase().as_str() {
                 "land" | "landscape" | "1" => Step::Landscape,
                 "city" | "town" | "starting_city" | "2" => Step::Town,
-                "name" | "3" => Step::Name,
-                "review" | "4" => Step::Review,
-                _ => return Err(format!("unknown step {s:?}; one of land, city, name, review")),
+                "story" | "city_story" | "3" => Step::Story,
+                "name" | "4" => Step::Name,
+                "review" | "5" => Step::Review,
+                _ => return Err(format!("unknown step {s:?}; one of land, city, story, name, review")),
             }),
         };
         let city = match city {
@@ -295,10 +301,11 @@ fn body(ui: &mut egui::Ui, p: &mut UiCtx, draft: &mut Draft, max_h: f32) {
     steps_row(ui, draft.step);
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
-            ui.set_width(if draft.real { 310.0 } else { 270.0 });
+            ui.set_width(if draft.real { 310.0 } else if draft.step == Step::Story { 500.0 } else { 270.0 });
             egui::ScrollArea::vertical().id_salt("new_game_step").max_height(max_h).auto_shrink([false, true]).show(ui, |ui| match draft.step {
                 Step::Landscape => landscape_step(ui, draft),
                 Step::Town => town_step(ui, draft),
+                Step::Story => super::city_story::story_step(ui, &mut draft.story),
                 Step::Name => name_step(ui, draft),
                 Step::Review => review_step(ui, draft),
             });
@@ -521,14 +528,22 @@ fn review_step(ui: &mut egui::Ui, draft: &mut Draft) {
     row(ui, "Land", format!("{} {}{site}", draft.params.climate.label(), draft.params.preset.label().to_lowercase()));
     row(ui, "Land seed", draft.params.seed.to_string());
     row(ui, "Starting city", draft.city.map_or_else(|| "empty map".to_string(), |c| c.label().to_string()));
+    // [r25-stories] The city story, and its height limit city-wide.
+    let story = match draft.story {
+        super::city_story::StoryPick::Random => "Random (picked on Start)".to_string(),
+        super::city_story::StoryPick::Story(s) => s.def().height_limit.map_or_else(|| s.label().to_string(), |m| format!("{} (its {m:.0} m height limit city-wide)", s.label())),
+    };
+    row(ui, "City story", story);
     hint(ui, "Start makes it; Back changes anything.");
 }
 
 /// [r25-site] Start what the draft describes; `false` when a real place
 /// could not be started (the reason is put in the draft, on the review).
 fn start_draft(p: &mut UiCtx, draft: &mut Draft) -> bool {
+    // [r25-stories] Random settled by the land's seed and the name.
+    let story = draft.story.resolve(nd_sim::hash::mix(draft.params.seed, nd_sim::hash::fnv_bytes(draft.name.bytes())));
     if !draft.real {
-        start(p, draft.params.clone(), draft.city, &draft.name);
+        start(p, draft.params.clone(), draft.city, &draft.name, story);
         return true;
     }
     let Some((bytes, site_start)) = draft.place.start(draft.params.seed) else {
@@ -537,6 +552,7 @@ fn start_draft(p: &mut UiCtx, draft: &mut Draft) -> bool {
     };
     match p.sim.new_game_on_site(&bytes, &site_start) {
         Ok(()) => {
+            p.sim.world.set_city_story(Some(story));
             p.sim.set_city_name(&draft.name);
             let named = p.sim.world.identity.display_name().to_string();
             let label = p.sim.world.landscape.site_ground().map(|s| s.label.clone()).unwrap_or_default();
@@ -551,13 +567,16 @@ fn start_draft(p: &mut UiCtx, draft: &mut Draft) -> bool {
     }
 }
 
-fn start(p: &mut UiCtx, params: LandscapeParams, city: Option<CityPreset>, name: &str) {
+fn start(p: &mut UiCtx, params: LandscapeParams, city: Option<CityPreset>, name: &str, story: nd_sim::stories::Story) {
     let label = format!("{} {}", params.climate.label().to_lowercase(), params.preset.label().to_lowercase());
     match city {
         Some(c) => {
-            p.sim.generate_city(c, params);
+            p.sim.generate_city_story(c, params, Some(Some(story)));
         }
-        None => p.sim.new_game(params),
+        None => {
+            p.sim.new_game(params);
+            p.sim.world.set_city_story(Some(story));
+        }
     }
     p.sim.set_city_name(name);
     let named = p.sim.world.identity.display_name().to_string();
@@ -678,7 +697,9 @@ mod tests {
         assert!(!step_done(Step::Name, true, "   \t "), "blank is no name");
         assert!(step_done(Step::Name, true, "Neon Bay"));
         assert_eq!(Step::Landscape.next(), Step::Town);
-        assert_eq!(Step::Town.next(), Step::Name);
+        assert_eq!(Step::Town.next(), Step::Story);
+        assert_eq!(Step::Story.next(), Step::Name);
+        assert!(step_done(Step::Story, true, ""));
         assert_eq!(Step::Name.next(), Step::Review);
         assert_eq!(Step::Review.next(), Step::Review);
         assert_eq!(Step::Landscape.back(), Step::Landscape);

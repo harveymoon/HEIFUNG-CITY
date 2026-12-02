@@ -36,7 +36,7 @@ impl World {
     /// The district (id and policies) a building stands in, when its
     /// district has any policy.
     pub fn district_policies_of(&self, bid: BuildingId) -> Option<(u16, Policies)> {
-        if self.districts.list.is_empty() {
+        if self.districts.list.is_empty() && self.districts.city.is_none() {
             return None;
         }
         let lot = self.lots.get(self.buildings.get(bid)?.lot)?;
@@ -46,18 +46,18 @@ impl World {
     /// [stories] Whether any district has a policy set (most cities none:
     /// every hook below is skipped then).
     pub fn any_district_policy(&self) -> bool {
-        self.districts.list.iter().any(|d| !d.policies.is_none())
+        self.districts.all().any(|d| !d.policies.is_none())
     }
 
     /// Tally `amount` (to the city positive) on district `id`'s books.
     fn book_district(&mut self, id: u16, p: Policy, amount: f32) {
-        if let Some(d) = self.districts.get_mut(id) {
+        if let Some(d) = self.districts.get_story_mut(id) {
             d.books.today[p.index()] += amount;
         }
     }
 
     fn district_item(&self, id: u16, p: Policy) -> Item {
-        let name = self.districts.get(id).map_or("a district", |d| d.name.as_str());
+        let name = self.districts.get_story(id).map_or("a district", |d| d.name.as_str());
         Item::Named(format!("{name}: {}", p.label()))
     }
 
@@ -155,7 +155,7 @@ impl World {
     pub(super) fn daily_stories(&mut self) {
         // Nothing to do with no district (and no licence left over from a
         // district since removed).
-        if self.districts.list.is_empty() && self.buildings.values().all(|b| b.business.as_ref().is_none_or(|z| z.late_hours == 0)) {
+        if self.districts.list.is_empty() && self.districts.city.is_none() && self.buildings.values().all(|b| b.business.as_ref().is_none_or(|z| z.late_hours == 0)) {
             return;
         }
         let ids: Vec<BuildingId> = self.buildings.keys().collect();

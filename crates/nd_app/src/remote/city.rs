@@ -30,6 +30,7 @@ pub(super) fn new_game_replaces(cmd: &Value, _: &Ctx) -> Result<Replaces, String
     }
     land::params_from(cmd)?;
     opt_str(cmd, "name")?;
+    super::city_story::parse(cmd, 0)?;
     Ok(Replaces::IfUnsaved)
 }
 
@@ -42,6 +43,9 @@ pub(super) fn new_game(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let t = std::time::Instant::now();
         ctx.sim.new_game_on_site(&bytes, &start)?;
+        // [r25-stories] the city story asked for (none by default)
+        let seed = ctx.sim.world.config.seed;
+        ctx.sim.world.set_city_story(super::city_story::parse(cmd, seed)?.flatten());
         ctx.saves.title = false;
         ctx.sim.paused = false;
         if let Some(name) = name {
@@ -60,6 +64,9 @@ pub(super) fn new_game(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     ctx.saves.title = false;
     ctx.sim.paused = false;
     ctx.sim.new_game(params);
+    // [r25-stories] the city story asked for (none by default)
+    let seed = ctx.sim.world.config.seed;
+    ctx.sim.world.set_city_story(super::city_story::parse(cmd, seed)?.flatten());
     if let Some(name) = name {
         ctx.sim.set_city_name(name);
     }
@@ -74,6 +81,7 @@ pub(super) fn new_game(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
 pub(super) fn generate_city_replaces(cmd: &Value, _: &Ctx) -> Result<Replaces, String> {
     land::city_params_from(cmd)?;
     opt_str(cmd, "name")?;
+    super::city_story::parse(cmd, 0)?;
     Ok(Replaces::IfUnsaved)
 }
 
@@ -83,7 +91,9 @@ pub(super) fn generate_city(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String>
     ctx.saves.title = false;
     ctx.sim.paused = false;
     let start = std::time::Instant::now();
-    let (plan, laid) = ctx.sim.generate_city(preset, params);
+    // `random`: by the new city's seed (the same city, the same story).
+    let story = super::city_story::parse(cmd, params.seed)?;
+    let (plan, laid) = ctx.sim.generate_city_story(preset, params, story);
     if let Some(name) = name {
         ctx.sim.set_city_name(name);
     }
@@ -106,6 +116,7 @@ pub(super) fn generate_city(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String>
         "took_ms": start.elapsed().as_millis() as u64,
     });
     v["identity"] = identity::identity_json(&ctx.sim.world);
+    v["city_story"] = super::city_story::json_of(&ctx.sim.world);
     Ok(v)
 }
 

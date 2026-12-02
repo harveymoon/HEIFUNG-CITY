@@ -166,7 +166,7 @@ impl KitKey {
         }
         self.seen = Some((d.version, generation));
         use std::hash::{Hash, Hasher};
-        let kit: Vec<(u16, nd_sim::stories::Story)> = d.list.iter().filter_map(|x| x.story.filter(|s| nd_procgen::street::kit::kit_for(*s).is_some()).map(|s| (x.id, s))).collect();
+        let kit: Vec<(u16, nd_sim::stories::Story)> = d.all().filter_map(|x| x.story.filter(|s| nd_procgen::street::kit::kit_for(*s).is_some()).map(|s| (x.id, s))).collect();
         self.key = if kit.is_empty() {
             0
         } else {

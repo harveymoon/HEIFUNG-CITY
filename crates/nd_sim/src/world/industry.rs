@@ -113,7 +113,8 @@ impl World {
             .find(|b| b.polygon.len() >= 3 && point_in_polygon(p, &b.polygon))
             .map(|b| b.kind)
             // [districts] a district's industry policy, under any drawn bias
-            .or_else(|| self.districts.at(p).and_then(|d| d.industry).map(Some))
+            // [r25-stories] or the city story's
+            .or_else(|| self.districts.story_at(p).and_then(|d| d.industry).map(Some))
     }
 
     /// Set (or with `None` clear) the industry sub-zone of one lot or of
