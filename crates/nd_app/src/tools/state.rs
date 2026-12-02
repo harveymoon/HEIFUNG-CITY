@@ -48,6 +48,8 @@ pub struct ToolState {
     /// [r25-roadfix] (A2) Bulldoze tool: what a click on the hovered road
     /// takes, for the box beside the pointer: (whole road, title, lines).
     pub bulldoze_note: Option<(bool, String, Vec<String>)>,
+    /// [r25-roadfix] Bulldoze tool: where the pointer (or the remote pin) is.
+    pub bulldoze_at: Option<nd_sim::Vec2>,
     /// [r25-roadfix] Edit tool: the left button went down on the picked
     /// road's line away from its points (road, where): dragged further than
     /// `INSERT_DRAG`, a point is put into the road there and dragged.
@@ -895,6 +897,7 @@ impl Default for ToolState {
             bulldoze_whole: false,
             bulldoze_confirm: None,
             bulldoze_note: None,
+            bulldoze_at: None,
             insert_press: None,
             cleanup: false,
             cleanup_radius: 80.0,

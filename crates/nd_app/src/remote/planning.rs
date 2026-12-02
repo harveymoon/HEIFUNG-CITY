@@ -679,7 +679,7 @@ pub(super) fn bulldoze(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         if whole_asked {
             (a, b) = (0.0, ctx.sim.world.road_length(id).unwrap_or(b));
         } else if ctx.sim.world.road_piece_whole(id, (a, b)) {
-            let name = ctx.sim.world.road_name(id).unwrap_or_else(|| format!("road {}", id.0));
+            let name = ctx.sim.world.road_name(id, at).unwrap_or_else(|| format!("road {}", id.0));
             return Err(format!("this takes the whole of {name} ({:.0} m, no junction along it to stop at): send whole: true to mark the whole road", (b - a).abs()));
         }
         let left = ctx.sim.world.remove_road_piece(id, a, b);

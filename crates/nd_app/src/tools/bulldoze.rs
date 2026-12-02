@@ -39,7 +39,8 @@ fn piece_of(sim: &Sim, id: nd_sim::GestureId, p: SVec2, depth: super::Depth) -> 
 /// words for the box beside the pointer: (whole road, title, lines).
 fn piece_note(sim: &Sim, tools: &ToolState, (id, a, b): (nd_sim::GestureId, f32, f32)) -> (bool, String, Vec<String>) {
     let w = &sim.world;
-    let name = w.road_name(id).unwrap_or_else(|| "this road".into());
+    let at = tools.cursor_pin.or(tools.bulldoze_at).unwrap_or_default();
+    let name = w.road_name(id, at).unwrap_or_else(|| "this road".into());
     let len = (b - a).abs();
     if tools.bulldoze_whole || w.road_piece_whole(id, (a, b)) {
         let why = if tools.bulldoze_whole {
@@ -67,6 +68,7 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _selection:
     let Frame { click, ground, plan, .. } = *f;
     // [pt-ux] What the pointer is over (or the remote API's pin, for the preview).
     let hover = tools.cursor_pin.or(ground);
+    tools.bulldoze_at = hover;
     tools.hover_gesture = hover.and_then(|p| nearest_gesture(plan, p)).map(|(id, _)| id);
     // [free-placement] A city building under the pointer is what a
     // click takes, before the zone or road around it.
@@ -116,7 +118,7 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _selection:
             let whole = sim.world.road_piece_whole(id, (a, b));
             if whole && !tools.bulldoze_whole && tools.bulldoze_confirm != Some(id) {
                 tools.bulldoze_confirm = Some(id);
-                let name = sim.world.road_name(id).unwrap_or_else(|| "this road".into());
+                let name = sim.world.road_name(id, ground.unwrap_or_default()).unwrap_or_else(|| "this road".into());
                 tools.status = format!("This takes the whole of {name} ({:.0} m): it has no junction along it to stop at. Click it again to mark it for removal.", (b - a).abs());
                 tools.bulldoze_note = Some(piece_note(sim, tools, (id, a, b)));
                 return;

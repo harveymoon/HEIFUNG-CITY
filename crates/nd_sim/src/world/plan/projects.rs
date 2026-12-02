@@ -404,10 +404,19 @@ impl World {
         Some(line.windows(2).map(|w| w[0].distance(w[1])).sum())
     }
 
-    /// [r25-roadfix] The street name road `id` is built as, if any (its
-    /// first piece's street).
-    pub fn road_name(&self, id: GestureId) -> Option<String> {
-        self.roads.alive_segments().find(|(_, s)| s.way == Some(id.0)).and_then(|(sid, _)| self.streets.of(sid)).map(|st| st.name.clone())
+    /// [r25-roadfix] The street name road `id` is built as by `at` (a road
+    /// may run through several named streets): its piece nearest there.
+    pub fn road_name(&self, id: GestureId, at: Vec2) -> Option<String> {
+        self.roads
+            .alive_segments()
+            .filter(|(_, s)| s.way == Some(id.0))
+            .map(|(sid, _)| {
+                let (a, b) = self.roads.segment_points(sid);
+                (crate::geom::project_on_segment(at, a, b).1.distance(at), sid)
+            })
+            .min_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)))
+            .and_then(|(_, sid)| self.streets.of(sid))
+            .map(|st| st.name.clone())
     }
 
     /// [pt-ux] The older rule, for a network whose pieces do not know their
