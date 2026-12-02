@@ -183,7 +183,8 @@ fn a_trip_begun_away_from_the_door_is_not_from_home() {
     let key = w.wheels_key(id);
     w.citizens[id].commute.note_work_trip_between(150, key);
     let h = crate::stress::HomeExposure::default();
-    assert_eq!(w.stress_day(id, &w.citizens[id], &h, 1).commute_min, 150.0);
+    // [r25-realmin] Read in real minutes: 150 clock minutes at 4 s a tick.
+    assert_eq!(w.stress_day(id, &w.citizens[id], &h, 1).commute_min, 10.0);
     w.citizens[id].commute.work_key = key ^ 1;
     assert_eq!(w.stress_day(id, &w.citizens[id], &h, 1).commute_min, 0.0, "measured for another home or job");
 }
@@ -287,4 +288,112 @@ fn every_reader_drops_the_old_trip_after_a_new_job_and_old_saves_take_a_key_on_l
     w.citizens[id2].work = Some(job);
     w.after_load();
     assert_eq!(w.citizens[id2].commute.work_key, 0);
+}
+
+/// [r25-realmin] Commute stress reads real minutes: a trip of 105 clock
+/// minutes is 7 real minutes (no strain), one of 900 clock minutes is an
+/// hour (half the strain, the real-world anchors of 30 to 90 kept), and
+/// the card says "7-minute commute", not "105-minute".
+#[test]
+fn commute_stress_is_judged_in_real_minutes() {
+    let mut w = street();
+    let home = building(&mut w, Vec2::new(1000.0, 30.0), LandUse::Residential);
+    let job = building(&mut w, Vec2::new(0.0, 30.0), LandUse::Commercial);
+    let (id, _) = person(&mut w, home, 5);
+    w.citizens[id].work = Some(job);
+    assert_eq!(w.config.traffic_seconds_per_tick, 4.0, "the clock runs 15 times faster than the motion");
+    let key = w.wheels_key(id);
+    let h = crate::stress::HomeExposure::default();
+    let commute_part = |w: &World| {
+        let d = w.stress_day(id, &w.citizens[id], &h, 1);
+        let (_, parts) = crate::stress::day_load(&d);
+        (d.commute_min, parts.iter().find(|p| p.0 == Cause::Commute).map_or(0.0, |p| p.1))
+    };
+    w.citizens[id].commute.note_work_trip_between(105, key);
+    assert_eq!(commute_part(&w), (7.0, 0.0), "a 7-minute commute is no strain");
+    w.citizens[id].commute.work_minutes = 900;
+    let (m, part) = commute_part(&w);
+    assert_eq!(m, 60.0);
+    assert!((part - crate::stress::W_COMMUTE * 0.5).abs() < 1e-5, "an hour each way: half the strain ({part})");
+    w.citizens[id].commute.work_minutes = 1500;
+    assert!((commute_part(&w).1 - crate::stress::W_COMMUTE).abs() < 1e-5, "100 real minutes: the full strain");
+    // The card quotes real minutes.
+    w.citizens[id].commute.work_minutes = 105;
+    w.citizens[id].stress.level = 0.0;
+    w.daily_stress();
+    assert_eq!(w.citizens[id].stress.commute_min, 7);
+    // A save from before held the card's clock minutes: read as real on
+    // load, and loading again leaves it.
+    w.citizens[id].stress.commute_min = 105;
+    w.after_load();
+    assert_eq!(w.citizens[id].stress.commute_min, 7);
+    w.after_load();
+    assert_eq!(w.citizens[id].stress.commute_min, 7);
+    // Shift lead stays on the clock: they still set off 130 clock minutes ahead.
+    assert_eq!(w.citizens[id].shift_lead(), 105 + 10 + 15);
+}
+
+/// [r25-realmin] The one conversion: at 4 s a tick a clock minute is a
+/// fifteenth of a real one; at real time (60 s a tick) the factor is 1 and
+/// every judgement reads the clock as it is (the old numbers' meaning:
+/// stress anchors in clock minutes, a dollar worth `300 / income`
+/// minutes).
+#[test]
+fn real_minutes_are_the_clock_at_real_time() {
+    let c = WorldConfig::default();
+    assert_eq!(c.real_minutes(150.0), 10.0);
+    assert_eq!(c.clock_minutes(10.0), 150.0);
+    assert_eq!(c.real_minutes_shown(105), 7);
+    assert_eq!(c.real_minutes_shown(3), 1, "any trip at least a minute");
+    assert_eq!(c.real_minutes_shown(0), 0);
+    let real_time = WorldConfig { traffic_seconds_per_tick: 60.0, ..WorldConfig::default() };
+    assert_eq!(real_time.real_minutes(150.0), 150.0);
+    assert_eq!(real_time.clock_minutes(7.0), 7.0);
+    let mut w = street();
+    let home = building(&mut w, Vec2::new(1000.0, 30.0), LandUse::Residential);
+    let (id, _) = person(&mut w, home, 6);
+    w.citizens[id].income = 80.0;
+    // 300 / 80 = 3.75 real minutes a dollar, 56.25 clock minutes.
+    assert!((w.real_money_weight(id) - 56.25).abs() < 1e-3, "{}", w.real_money_weight(id));
+    // The choices weigh it so only with the switch on (off for now).
+    let used = if super::cars::REAL_VALUE_OF_TIME { 56.25 } else { 3.75 };
+    assert!((w.money_weight(id) - used).abs() < 1e-3, "{}", w.money_weight(id));
+    w.config.traffic_seconds_per_tick = 60.0;
+    assert!((w.real_money_weight(id) - 3.75).abs() < 1e-4, "at real time, the old weight: {}", w.real_money_weight(id));
+    assert!((w.money_weight(id) - 3.75).abs() < 1e-4);
+    // And a 90-minute commute at real time is the full old strain.
+    let job = building(&mut w, Vec2::new(0.0, 30.0), LandUse::Commercial);
+    w.citizens[id].work = Some(job);
+    let key = w.wheels_key(id);
+    w.citizens[id].commute.note_work_trip_between(90, key);
+    let h = crate::stress::HomeExposure::default();
+    assert_eq!(w.stress_day(id, &w.citizens[id], &h, 1).commute_min, 90.0);
+}
+
+/// [r25-realmin] The weighing formula only (`trips::option_cost` with
+/// `real_money_weight`), not a real mode choice: the game ships with
+/// `REAL_VALUE_OF_TIME` off and weighs money on the clock, so this checks
+/// what the switch would do, on hand-picked options. A bus 30 clock
+/// minutes (2 real) slower than the drive but $3.50 cheaper costs less;
+/// with the clock weight the car does (the fare weighed like 40 seconds of
+/// real time). A bus far slower in real minutes still costs more.
+#[test]
+fn the_real_money_weight_formula_favours_a_cheaper_bus_when_real_minutes_differ_little() {
+    use super::trips::{option_cost, time_weight};
+    let mut w = street();
+    let home = building(&mut w, Vec2::new(1000.0, 30.0), LandUse::Residential);
+    let (id, _) = person(&mut w, home, 7);
+    w.citizens[id].income = 80.0;
+    let tw = time_weight(0.5);
+    let mw = w.real_money_weight(id);
+    // The bus: 150 clock minutes door to door, a $2.50 fare, a crowd.
+    // The car: 120 clock minutes, $1 of fuel and a $5 space, a nice seat.
+    let bus = option_cost(150.0, tw, 2.5, mw, 3.0, 0.0);
+    let car = option_cost(120.0, tw, 6.0, mw, -8.0, 0.0);
+    assert!(bus < car, "the cheaper bus: bus {bus:.0} car {car:.0}");
+    // Read off the clock (the old weighing), the car won.
+    let old_mw = 300.0 / 80.0;
+    assert!(option_cost(120.0, tw, 6.0, old_mw, -8.0, 0.0) < option_cost(150.0, tw, 2.5, old_mw, 3.0, 0.0), "the old weighing took the car");
+    // A bus 600 clock minutes (40 real) slower still loses to the car.
+    assert!(option_cost(720.0, tw, 2.5, mw, 3.0, 0.0) > car, "a far slower bus loses");
 }

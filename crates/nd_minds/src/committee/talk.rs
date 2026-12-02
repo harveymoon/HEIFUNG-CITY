@@ -180,7 +180,7 @@ impl TalkCard {
         };
         // The commute and why.
         if let Some(cc) = w.commute_choice(id) {
-            let opts: Vec<String> = cc.options.iter().take(4).map(|o| format!("{} about {:.0} min{}", mode_words(&o.mode), o.minutes, if o.money >= 0.5 { format!(" and ${:.0}", o.money) } else { String::new() })).collect();
+            let opts: Vec<String> = cc.options.iter().take(4).map(|o| format!("{} about {:.0} min{}", mode_words(&o.mode), o.real_minutes.round().max(1.0), if o.money >= 0.5 { format!(" and ${:.0}", o.money) } else { String::new() })).collect();
             card.commute.push(format!("Home to work is {:.1} km as the crow flies.", cc.metres / 1000.0));
             if let Some(best) = cc.options.first() {
                 card.commute.push(format!("What suits you best for work right now: {} (weighing time, money, comfort and how it felt lately).", mode_words(&best.mode)));
@@ -197,7 +197,8 @@ impl TalkCard {
         }
         card.commute.push(format!("You {} a car and {} a bike.", if c.owns_car { "own" } else { "do not own" }, if c.owns_bike { "own" } else { "do not own" }));
         if let Some(m) = c.commute.last_mode {
-            card.commute.push(format!("Your last trip: {} for {} minutes.", mode_words(m.key()), c.commute.last_minutes));
+            // [r25-realmin] Real minutes, as they felt it.
+            card.commute.push(format!("Your last trip: {} for {} minutes.", mode_words(m.key()), w.config.real_minutes_shown(c.commute.last_minutes)));
         }
         for m in nd_sim::citizens::TripMode::ALL {
             if c.commute.trips[m.index()] > 0.3 {

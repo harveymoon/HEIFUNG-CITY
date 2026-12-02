@@ -31,6 +31,8 @@ pub(in crate::world) use kerbs::{SQUEEZE_REACH, SQUEEZE_SLOT};
 mod parking;
 #[cfg(test)]
 pub(in crate::world) use parking::parking_band;
+#[cfg(test)]
+pub(in crate::world) use parking_hunt::REAL_VALUE_OF_TIME;
 mod vehicle_routes;
 mod parking_hunt;
 mod car_market;

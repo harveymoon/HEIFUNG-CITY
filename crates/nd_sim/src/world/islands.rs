@@ -509,7 +509,7 @@ impl World {
         let _ = walk;
         let comfort = 3.0 - 6.0 * sociable * 0.5 - 4.0 * curiosity;
         let pain = c.commute.pain_of(TripMode::Ferry);
-        let cost = minutes * (0.7 + 0.6 * ambition) + ports::FERRY_FARE * self.money_weight(id) + comfort + trips::PAIN_WEIGHT * pain;
+        let cost = trips::option_cost(minutes, trips::time_weight(ambition), ports::FERRY_FARE, self.money_weight(id), comfort, pain);
         Some(ModeOption { mode: TripMode::Ferry, minutes, money: ports::FERRY_FARE, comfort, pain, cost, plan: ModePlan::Ferry { board: p.board, alight: p.alight, stop: p.stop } })
     }
 

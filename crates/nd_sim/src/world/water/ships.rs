@@ -33,7 +33,10 @@ impl World {
         // to a berth another is lying at (or about to leave) holds off
         // until it is clear instead of sailing into it (Harvey: "boats are
         // overlapping, there should be a queue").
-        let lying: Vec<(crate::ports::ShipId, Vec2, f32)> = self.ports.ships.iter().filter(|(_, s)| s.kind.is_big()).map(|(id, s)| (id, s.pose().0, s.length())).collect();
+        // [r25-realmin] Worked out for all of them at once (`berth_holds`),
+        // so two that would each wait for the other do not stand there for
+        // good.
+        let holds = self.berth_holds();
         // [r19-port] (F13) Room left on each shipping port's quay for a
         // freighter's imports.
         let quay_free: BTreeMap<BuildingId, usize> = self.quay_free_room();
@@ -76,19 +79,8 @@ impl World {
             if ship.kind.is_big() {
                 // The berth it is making for: the far one, then home.
                 let goal_s = if ship.docked { total } else { ship.berth_s };
-                let (goal, len) = (ship.pose_at(goal_s).0, ship.length());
                 let to_go = goal_s - ship.s;
-                // [ferry-islands] Only for a ship nearer the berth than
-                // this one (ties by id): two coming in to the same pier used
-                // to hold off for each other for good (two car ferries home
-                // at once, each within the other's room at the berth).
-                let mine = ship.pose().0.distance(goal);
-                // [r19-flags] Flag 29: ferries lie alongside, either side of
-                // the pier: one on the far side leaves room (their beams, not
-                // their lengths, apart).
-                let room = |l: f32| if ship.home_quay.is_some() { 0.3 * 0.5 * (len + l) + BERTH_CLEAR } else { 0.5 * (len + l) + BERTH_CLEAR };
-                let busy = lying.iter().any(|&(o, p, l)| o != id && p.distance(goal) < room(l) && (p.distance(goal), o) < (mine, id));
-                if busy && to_go > 0.0 && to_go <= BERTH_HOLD + ship.speed {
+                if holds.contains(&id) && to_go > 0.0 && to_go <= BERTH_HOLD + ship.speed {
                     continue;
                 }
                 // [r19-port] (F13) No room on the quay for its imports: it
@@ -182,6 +174,45 @@ impl World {
             self.ports.crane_held.remove(&id);
         }
         self.ports.stats.ships_out = self.ports.ships.len() as u32;
+    }
+
+    /// [r4-flags-sim] The big ships that hold off this tick: within
+    /// `BERTH_HOLD` of the berth they make for (the far one, then home)
+    /// while another big ship lies there, nearer it than they are (ties by
+    /// id; [ferry-islands] two coming in to the same pier used to hold off
+    /// for each other for good). [r19-flags] Ferries lie alongside, either
+    /// side of the pier: one on the far side leaves room (their beams, not
+    /// their lengths, apart). [r25-realmin] Two making for different
+    /// berths can still each be nearer the other's than its own (two car
+    /// ferries home to one terminal, crossing to their own sides): of such
+    /// a pair the lower id goes in, so they never wait on each other.
+    pub(in crate::world) fn berth_holds(&self) -> std::collections::BTreeSet<crate::ports::ShipId> {
+        struct Big {
+            id: crate::ports::ShipId,
+            at: Vec2,
+            len: f32,
+            goal: Vec2,
+            near: bool,
+            alongside: bool,
+        }
+        let big: Vec<Big> = self
+            .ports
+            .ships
+            .iter()
+            .filter(|(_, s)| s.kind.is_big())
+            .map(|(id, s)| {
+                let goal_s = if s.docked { crate::geom::path_length(&s.path) } else { s.berth_s };
+                let to_go = goal_s - s.s;
+                Big { id, at: s.pose().0, len: s.length(), goal: s.pose_at(goal_s).0, near: s.dwell == 0 && !s.home && to_go > 0.0 && to_go <= BERTH_HOLD + s.speed, alongside: s.home_quay.is_some() }
+            })
+            .collect();
+        // Would `a` hold off for `b`?
+        let waits = |a: &Big, b: &Big| {
+            let room = if a.alongside { 0.3 * 0.5 * (a.len + b.len) + BERTH_CLEAR } else { 0.5 * (a.len + b.len) + BERTH_CLEAR };
+            let d = b.at.distance(a.goal);
+            a.near && a.id != b.id && d < room && (d, b.id) < (a.at.distance(a.goal), a.id)
+        };
+        big.iter().filter(|a| big.iter().any(|b| waits(a, b) && !(waits(b, a) && a.id < b.id))).map(|a| a.id).collect()
     }
 
     pub(super) fn dispatch_ships(&mut self) {
