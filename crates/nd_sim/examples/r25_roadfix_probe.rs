@@ -199,6 +199,10 @@ fn drag(w: &mut World, to: Vec2) {
     println!("drag Nakamura Boulevard's corner to {to:?}");
     lost_report(w, &line);
     let standing: Vec<nd_sim::BuildingId> = w.buildings.iter().filter(|(_, b)| b.demolition.is_none()).map(|(id, _)| id).collect();
+    let pieces = |w: &World| -> Vec<(Vec2, Vec2, f32, bool)> { w.roads.alive_segments().map(|(sid, s)| { let (a, b) = w.roads.segment_points(sid); (a, b, s.half_width(), s.is_street()) }).collect() };
+    let before = pieces(w);
+    let far_lots: Vec<(String, Vec<Vec2>, Vec2)> = { let c = w.active_project_check(); c.lost.iter().filter_map(|b| w.buildings.get(*b).and_then(|x| w.lots.get(x.lot).map(|l| (x.name.clone(), l.polygon.clone(), l.center)))).filter(|(_, _, p)| nd_sim::geom::distance_to_polyline(*p, &line) > 55.0).collect() };
+    let far: Vec<Vec2> = { let c = w.active_project_check(); c.lost.iter().filter_map(|b| w.buildings.get(*b).and_then(|x| w.lots.get(x.lot)).map(|l| l.center)).filter(|p| nd_sim::geom::distance_to_polyline(*p, &line) > 55.0).collect() };
     let t = std::time::Instant::now();
     let r = w.try_implement();
     println!("  implement {:?} in {:.2}s", r.is_ok(), t.elapsed().as_secs_f32());
@@ -211,6 +215,27 @@ fn drag(w: &mut World, to: Vec2) {
         }
     }
     println!("  pulled down at implement, by reason: {by:?}");
+    for (name, poly, at) in &far_lots {
+        let area = |p: &[Vec2]| nd_sim::geom::polygon_area(p).abs();
+        let near = w.lots.values().filter(|l| l.contains(*at) || l.center.distance(*at) < 8.0).map(|l| {
+            let shift = poly.iter().map(|p| l.polygon.iter().map(|q| q.distance(*p)).fold(f32::MAX, f32::min)).fold(0.0f32, f32::max);
+            let b = l.building.and_then(|b| w.buildings.get(b));
+            let floors = b.map_or(0, |b| b.floors);
+            format!("demolition {:?} floors {floors} pillars_on {} deck_cap {:?}; lot at ({:.0},{:.0}) holds {:?} contains {} area {:.0} vs {:.0}, outline shift {:.1}, fronts {}", b.and_then(|b| b.demolition.as_ref().map(|d| d.reason)), w.pillars_on(&l.polygon), w.lots.iter().find(|(_, x)| x.center == l.center).and_then(|(id, _)| w.deck_cap(id)), l.center.x, l.center.y, l.building.map(|b| w.buildings.get(b).map(|x| x.name.clone())), l.contains(*at), area(&l.polygon), area(poly), shift, nd_sim::zoning::fronts_a_way(&l.polygon, &w.roads))
+        }).collect::<Vec<_>>();
+        println!("    far loss {name} at ({:.0},{:.0}): {near:?}", at.x, at.y);
+    }
+    // Pieces that changed near the far losses, and how far their ends moved.
+    let after = pieces(w);
+    let same = |x: &(Vec2, Vec2, f32, bool), y: &(Vec2, Vec2, f32, bool)| (x.0 == y.0 && x.1 == y.1) || (x.0 == y.1 && x.1 == y.0);
+    for g in before.iter().filter(|g| !after.iter().any(|h| same(g, h))) {
+        let mid = (g.0 + g.1) * 0.5;
+        if !far.iter().any(|p| nd_sim::geom::distance_to_polyline(*p, &[g.0, g.1]) < 140.0) {
+            continue;
+        }
+        let best = after.iter().filter(|h| !before.iter().any(|x| same(x, h))).map(|h| (h, g.0.distance(h.0).max(g.1.distance(h.1)).min(g.0.distance(h.1).max(g.1.distance(h.0))))).min_by(|a, b| a.1.total_cmp(&b.1));
+        println!("    gone piece ({:.1},{:.1})-({:.1},{:.1}) len {:.0} hw {:.1} street {} mid ({:.0},{:.0}); nearest new piece ends moved {:?}", g.0.x, g.0.y, g.1.x, g.1.y, g.0.distance(g.1), g.2, g.3, mid.x, mid.y, best.map(|b| (b.1, b.0 .2, b.0 .0.distance(b.0 .1))));
+    }
 }
 
 /// One game day at a time: population, treasury, tick time, and the
