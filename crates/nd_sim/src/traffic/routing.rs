@@ -121,6 +121,78 @@ impl LaneNetwork {
         out
     }
 
+    /// [r25-buses] The shortest drive in metres from `s0` along `start` to
+    /// `s1` along `goal` by the rules of the road: permitted turns only, no
+    /// U-turn, no dead end's turning circle, lane changes only where there
+    /// is room before the junction's solid line (`CHANGE_ROOM_MIN`). With
+    /// the lanes it drives (lane changes included). What a bus line's leg
+    /// is measured against for a detour (`Transit::refresh_legs`). `start`
+    /// is entered again only as the goal (a leg round the block).
+    pub fn legal_metres(&self, start: LaneId, s0: f32, goal: LaneId, s1: f32) -> Option<(f32, Vec<LaneId>)> {
+        if start == goal && s1 >= s0 {
+            return Some((s1 - s0, vec![start]));
+        }
+        let n = self.lanes.len();
+        let (start_u, goal_u) = (start as usize, goal as usize);
+        if start_u >= n || goal_u >= n {
+            return None;
+        }
+        let rooms = self.room.get(self);
+        // Metres to the end of each lane reached, and the lane before.
+        let mut dist = vec![f32::INFINITY; n];
+        let mut came = vec![LaneId::MAX; n];
+        let mut heap: BinaryHeap<std::cmp::Reverse<(u64, LaneId)>> = BinaryHeap::new();
+        dist[start_u] = (self.lanes[start_u].length - s0).max(0.0);
+        heap.push(std::cmp::Reverse(((dist[start_u] * 100.0) as u64, start)));
+        let mut best: Option<(f32, LaneId)> = None;
+        while let Some(std::cmp::Reverse((_, l))) = heap.pop() {
+            let d = dist[l as usize];
+            if best.is_some_and(|(b, _)| d >= b) {
+                break;
+            }
+            let lane = &self.lanes[l as usize];
+            let ahead = lane.next.iter().filter(|&&c| {
+                let c = &self.lanes[c as usize];
+                c.permitted && !c.uturn && !c.turnaround
+            });
+            let steps = ahead.map(|&c| (c, self.lanes[c as usize].length, false));
+            let (ring, room) = rooms.lanes.get(l as usize).copied().unwrap_or_else(|| self.lane_room(l));
+            let may_change = ring || room >= CHANGE_ROOM_MIN;
+            let beside = [lane.left, lane.right].into_iter().flatten().filter(|_| may_change).map(|b| (b, (self.lanes[b as usize].length - lane.length).max(0.0), true));
+            for (c, add, _) in steps.chain(beside) {
+                let nd = d + add;
+                if c == goal {
+                    let at = nd - (self.lanes[goal_u].length - s1);
+                    // Onto the goal beside the start: not behind where it is.
+                    let behind = l == start && self.lanes[start_u].is_beside(goal) && s1 < s0 + 1.0;
+                    if !behind && at >= 0.0 && best.is_none_or(|(b, _)| at < b) {
+                        best = Some((at, l));
+                    }
+                }
+                if c == start || self.trap.get(c as usize).copied().unwrap_or(false) && !self.trap.get(start_u).copied().unwrap_or(false) {
+                    continue;
+                }
+                if nd < dist[c as usize] - 0.01 {
+                    dist[c as usize] = nd;
+                    came[c as usize] = l;
+                    heap.push(std::cmp::Reverse(((nd * 100.0) as u64, c)));
+                }
+            }
+        }
+        let (metres, last) = best?;
+        let mut route = vec![goal, last];
+        let mut cur = last;
+        while cur != start {
+            cur = came[cur as usize];
+            if cur == LaneId::MAX || route.len() > n {
+                return None;
+            }
+            route.push(cur);
+        }
+        route.reverse();
+        Some((metres, route))
+    }
+
     /// A* over lanes from a point on one segment to a point on another.
     pub fn find_route(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2) -> Option<(Vec<LaneId>, f32, f32)> {
         let (start, s_start, _) = self.nearest_lane_on(from_seg, from)?;
@@ -147,20 +219,37 @@ impl LaneNetwork {
     /// back along the street they started on; other vehicles look for
     /// another way to start instead.
     pub fn find_route_round(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2) -> Option<(Vec<LaneId>, f32, f32)> {
-        if let Some(r) = self.find_route(from_seg, from, to_seg, to) {
-            return Some(r);
+        self.find_route_round_by(from_seg, from, to_seg, to, false)
+    }
+
+    /// [r25-buses] A bus line's leg: [`Self::find_route_round`] never
+    /// turning back (no U-turn, no dead end's turning circle) where there
+    /// is any other way; else the way that does, and `true` with it (the
+    /// line says so: `LineProblem::TurnsBack`).
+    pub fn find_bus_leg(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2) -> Option<((Vec<LaneId>, f32, f32), bool)> {
+        if let Some(r) = self.find_route_round_by(from_seg, from, to_seg, to, true) {
+            return Some((r, false));
         }
+        self.find_route_round_by(from_seg, from, to_seg, to, false).map(|r| (r, true))
+    }
+
+    fn find_route_round_by(&self, from_seg: SegmentId, from: Vec2, to_seg: SegmentId, to: Vec2, no_turnback: bool) -> Option<(Vec<LaneId>, f32, f32)> {
         let (start, s_start, _) = self.nearest_lane_on(from_seg, from)?;
         let (goal, s_end, _) = self.nearest_lane_on(to_seg, to)?;
+        let lanes = |a: LaneId, sa: f32| if no_turnback { self.route_lanes_no_turnback(a, sa, goal, s_end) } else { self.route_lanes(a, sa, goal, s_end) };
+        if let Some(r) = lanes(start, s_start) {
+            return Some(r);
+        }
         if start != goal {
             return None;
         }
         let mut best: Option<(f32, Vec<LaneId>)> = None;
         for &n in &self.lanes.get(start as usize)?.next {
-            if !self.lanes[n as usize].permitted {
+            let nl = &self.lanes[n as usize];
+            if !nl.permitted || (no_turnback && (nl.uturn || nl.turnaround)) {
                 continue;
             }
-            let Some((rest, _, _)) = self.route_lanes(n, 0.0, goal, s_end) else { continue };
+            let Some((rest, _, _)) = lanes(n, 0.0) else { continue };
             let len: f32 = rest.iter().map(|&l| self.lanes[l as usize].length).sum();
             if best.as_ref().is_none_or(|(b, _)| len < *b) {
                 best = Some((len, rest));
@@ -199,7 +288,21 @@ impl LaneNetwork {
     /// turning circle or a junction U-turn), so the car is not sent out and
     /// back down the nearest stub into the same jam (K52).
     pub fn route_replan(&self, start: LaneId, s_start: f32, goal: LaneId, s_end: f32, avoid: &[LaneId], avoid_step: Option<(LaneId, LaneId)>) -> Option<(Vec<LaneId>, f32, f32)> {
-        self.route_search(start, s_start, goal, s_end, &Detour { lanes: avoid, step: avoid_step, queue_cost: REPLAN_QUEUE_COST, turnback_cost: TURNBACK_COST, tolls: true, into_traps: false })
+        self.route_search(start, s_start, goal, s_end, &Detour { lanes: avoid, step: avoid_step, queue_cost: REPLAN_QUEUE_COST, turnback_cost: TURNBACK_COST, ..Detour::PLAIN })
+    }
+
+    /// [r25-buses] `route_replan` for a bus: never a U-turn or a turning
+    /// circle while another way exists (Harvey 2026-12-01: "busses should
+    /// never do u-turns in their route"); with none, the plain re-plan.
+    pub fn route_replan_bus(&self, start: LaneId, s_start: f32, goal: LaneId, s_end: f32, avoid: &[LaneId], avoid_step: Option<(LaneId, LaneId)>) -> Option<(Vec<LaneId>, f32, f32)> {
+        self.route_search(start, s_start, goal, s_end, &Detour { lanes: avoid, step: avoid_step, queue_cost: REPLAN_QUEUE_COST, turnback_cost: TURNBACK_COST, no_turnback: true, ..Detour::PLAIN })
+            .or_else(|| self.route_replan(start, s_start, goal, s_end, avoid, avoid_step))
+    }
+
+    /// [r25-buses] `route_lanes` that never turns back (no U-turn, no
+    /// dead end's turning circle): a bus line's leg.
+    pub fn route_lanes_no_turnback(&self, start: LaneId, s_start: f32, goal: LaneId, s_end: f32) -> Option<(Vec<LaneId>, f32, f32)> {
+        self.route_search(start, s_start, goal, s_end, &Detour { no_turnback: true, ..Detour::PLAIN })
     }
 
     /// The A* behind `route_avoiding`.
@@ -366,7 +469,7 @@ impl LaneNetwork {
             let gl = sc.g(lane).expect("a lane on the heap has a cost");
             let here = &self.lanes[lane as usize];
             // [tolls] A toll counts as the detour a driver would take to avoid it.
-            let ahead = here.next.iter().filter(|&&n| self.lanes[n as usize].permitted).map(|&n| {
+            let ahead = here.next.iter().filter(|&&n| self.lanes[n as usize].permitted && !(d.no_turnback && (self.lanes[n as usize].uturn || self.lanes[n as usize].turnaround))).map(|&n| {
                 let l = &self.lanes[n as usize];
                 let back = if d.turnback_cost > 0.0 && (l.uturn || l.turnaround) { d.turnback_cost } else { 0.0 };
                 // [r2-traffic] A U-turn is slow and waits on the oncoming
@@ -608,11 +711,14 @@ pub struct Detour<'a> {
     /// is in it (a lorry with a building site's materials: it is taken off
     /// the road when it has delivered, `send_truck_back`).
     pub into_traps: bool,
+    /// [r25-buses] Never a U-turn nor a dead end's turning circle (a bus
+    /// line's legs and a bus's re-plans).
+    pub no_turnback: bool,
 }
 
 impl Detour<'static> {
     /// The plain search: nothing avoided, the usual weights.
-    pub const PLAIN: Detour<'static> = Detour { lanes: &[], step: None, queue_cost: QUEUE_COST, turnback_cost: 0.0, tolls: true, into_traps: false };
+    pub const PLAIN: Detour<'static> = Detour { lanes: &[], step: None, queue_cost: QUEUE_COST, turnback_cost: 0.0, tolls: true, into_traps: false, no_turnback: false };
 }
 
 thread_local! {
@@ -914,13 +1020,15 @@ impl Traffic {
     /// destination, keeping its place in the lane. False when no route
     /// exists (the destination is behind it on its own lane, say).
     pub(super) fn replan_from_here(&mut self, id: CarId) -> bool {
-        let (here, s, goal, s_end, avoid) = {
+        let (here, s, goal, s_end, avoid, bus) = {
             let c = &self.cars[id];
-            (c.route[c.idx], c.s, *c.route.last().expect("route[idx] is there"), c.s_end, c.avoided.iter().map(|&(l, _)| l).collect::<Vec<_>>())
+            (c.route[c.idx], c.s, *c.route.last().expect("route[idx] is there"), c.s_end, c.avoided.iter().map(|&(l, _)| l).collect::<Vec<_>>(), c.bus.is_some())
         };
         // [r2-traffic] Queues weighed, turning back costed, and not back
         // into what it gave up on (with no way round those, any way).
-        let found = self.net.route_replan(here, s, goal, s_end, &avoid, None).or_else(|| self.net.route_lanes(here, s, goal, s_end));
+        // [r25-buses] A bus never turns back while another way exists.
+        let replan = if bus { self.net.route_replan_bus(here, s, goal, s_end, &avoid, None) } else { self.net.route_replan(here, s, goal, s_end, &avoid, None) };
+        let found = replan.or_else(|| self.net.route_lanes(here, s, goal, s_end));
         // [insight] For the history.
         self.note_replan(id, crate::insight::Why::Stuck, None, found.as_ref().map(|r| &r.0[..]));
         let Some((route, _, _)) = found else { return false };
@@ -944,9 +1052,12 @@ impl Traffic {
 
     /// [carlife] The route a car would take from where it stands to `goal`
     /// at `s_end`, beginning with its own lane.
+    /// [r25-buses] A bus's route never turns back while another way exists.
     pub fn route_from_here(&self, id: CarId, goal: LaneId, s_end: f32) -> Option<Vec<LaneId>> {
         let c = self.cars.get(id)?;
-        self.net.route_lanes(c.route[c.idx], c.s, goal, s_end).map(|r| r.0)
+        let (here, s) = (c.route[c.idx], c.s);
+        let bus = c.bus.is_some().then(|| self.net.route_lanes_no_turnback(here, s, goal, s_end)).flatten();
+        bus.or_else(|| self.net.route_lanes(here, s, goal, s_end)).map(|r| r.0)
     }
 
     /// [carlife] Metres a car would drive on `route` (from where it stands
@@ -1061,11 +1172,13 @@ impl Traffic {
             let (goal, s_end, s) = (*c.route.last().expect("route[idx] is there"), c.s_end, c.s);
             let mut avoid: Vec<LaneId> = c.avoided.iter().map(|&(l, _)| l).filter(|&l| l != goal).collect();
             avoid.extend(avoid_lane);
-            let mut found = self.net.route_replan(here, s, goal, s_end, &avoid, avoid_step);
+            // [r25-buses] A bus never turns back while another way exists.
+            let replan = |avoid: &[LaneId]| if c.bus.is_some() { self.net.route_replan_bus(here, s, goal, s_end, avoid, avoid_step) } else { self.net.route_replan(here, s, goal, s_end, avoid, avoid_step) };
+            let mut found = replan(&avoid);
             if found.is_none() && !c.avoided.is_empty() {
                 // Every way left goes back into one it gave up on before:
                 // then only the one ahead now is avoided.
-                found = self.net.route_replan(here, s, goal, s_end, &avoid[avoid.len() - avoid_lane.iter().count()..], avoid_step);
+                found = replan(&avoid[avoid.len() - avoid_lane.iter().count()..]);
             }
             // [rage] Round a full exit only by a modest detour; otherwise it
             // waits its turn in the queue (the exit clears). [r2-traffic]

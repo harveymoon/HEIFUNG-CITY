@@ -208,6 +208,12 @@ const CUT_IN_COST: f32 = 6.0;
 const SOLID_LINE_MIN: f32 = 20.0;
 const SOLID_LINE_SECONDS: f32 = 2.0;
 const SOLID_LINE_MAX: f32 = 32.0;
+/// [r25-buses] A street from one junction to the next shorter than this
+/// (to the next stop line) is a short link: too short to change lanes on
+/// in time (`SOLID_LINE_MAX` of solid line and less than `SHORT_CHANGE_LEN`
+/// of room), so the lanes going straight on into it are the lanes drivers
+/// have at the next junction (`LaneNetwork::through_short_link`).
+const SHORT_LINK: f32 = 60.0;
 /// A lane change glides over this many seconds of driving (at least
 /// `GLIDE_MIN` metres, at most `GLIDE_MAX`).
 const GLIDE_SECONDS: f32 = 3.0;
