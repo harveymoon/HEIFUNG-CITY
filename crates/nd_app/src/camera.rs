@@ -826,7 +826,8 @@ pub(crate) fn walk_start(w: &nd_sim::World, target: Vec2) -> (Vec2, f32) {
 
 /// [`walk_start`] over the ground `ground` (tests pass the sim's).
 pub(crate) fn walk_start_on(w: &nd_sim::World, ground: &dyn Fn(Vec2) -> f32, target: Vec2) -> (Vec2, f32) {
-    let stairs = raised_walkways(w, target, 160.0);
+    let mut stairs = raised_walkways(w, target, 160.0);
+    stairs.extend(raised_ways(w, target, 160.0));
     let columns = span_columns(w, target, 160.0);
     let column_at = |q: Vec2, r: f32| columns.iter().any(|c| c.distance_squared(q) < r * r);
     let clear = |q: Vec2| walk_spot_clear(w, ground, q) && !stairs_at(&stairs, q, WALK_ROOM + 1.0) && !column_at(q, WALK_COLUMN);
@@ -971,14 +972,34 @@ pub(crate) fn walk_spot_clear(w: &nd_sim::World, ground: &dyn Fn(Vec2) -> f32, p
 /// [r25-camwalk] (P25-2) The raised walkways (footbridges, their stairs,
 /// skywalks) within `reach` of `near`: each leg's ends with their levels
 /// over the ground.
-pub(crate) fn raised_walkways(w: &nd_sim::World, near: Vec2, reach: f32) -> Vec<(Vec2, Vec2, f32, f32)> {
+pub(crate) fn raised_walkways(w: &nd_sim::World, near: Vec2, reach: f32) -> Vec<(Vec2, Vec2, f32, f32, f32)> {
     let g = &w.walk;
     w.walk
         .raised
         .iter()
         .filter_map(|&(a, b)| {
             let (a, b) = (g.nodes.get(a as usize)?, g.nodes.get(b as usize)?);
-            (a.pos.distance_squared(near) < reach * reach || b.pos.distance_squared(near) < reach * reach).then_some((a.pos, b.pos, a.level, b.level))
+            (a.pos.distance_squared(near) < reach * reach || b.pos.distance_squared(near) < reach * reach).then_some((a.pos, b.pos, a.level, b.level, 1.0))
+        })
+        .collect()
+}
+
+/// [r25-camwalk] (P25-2) The raised ways (viaducts: streets, paths, their
+/// ramps) within `reach` of `near`, as [`raised_walkways`]: each piece's
+/// ends with the deck's height over the ground there, and its half width.
+/// A raised path's ramp coming down beside the pavement filled the walk
+/// view at (-176,640) on the island city.
+pub(crate) fn raised_ways(w: &nd_sim::World, near: Vec2, reach: f32) -> Vec<(Vec2, Vec2, f32, f32, f32)> {
+    let roads = &w.roads;
+    let r = Vec2::splat(reach);
+    roads
+        .segments_in_box(near - r, near + r)
+        .filter(|&sid| roads.segment(sid).viaduct)
+        .map(|sid| {
+            let seg = roads.segment(sid);
+            let (a, b) = roads.segment_points(sid);
+            let hw = seg.half_width() + if seg.is_street() && !seg.is_motorway() { nd_sim::zoning::SIDEWALK } else { 0.5 };
+            (a, b, w.road_height(sid, 0.0) - w.ground_height(a), w.road_height(sid, 1.0) - w.ground_height(b), hw)
         })
         .collect()
 }
@@ -1020,11 +1041,11 @@ pub(crate) fn span_columns(w: &nd_sim::World, near: Vec2, reach: f32) -> Vec<Vec
 /// `q` low enough to be in the face (its underside under about 4.5 m)? The
 /// photographer's "concrete column" by the south pier (4,940) was the
 /// underside of a footbridge's stair coming down onto the pavement.
-pub(crate) fn stairs_at(stairs: &[(Vec2, Vec2, f32, f32)], q: Vec2, r: f32) -> bool {
-    stairs.iter().any(|&(a, b, la, lb)| {
+pub(crate) fn stairs_at(stairs: &[(Vec2, Vec2, f32, f32, f32)], q: Vec2, r: f32) -> bool {
+    stairs.iter().any(|&(a, b, la, lb, hw)| {
         let (t, p) = nd_sim::roads::project_on_segment(q, a, b);
         let level = la + (lb - la) * t;
-        p.distance_squared(q) < r * r && level > 0.2 && level < EYE_HEIGHT + 2.8
+        p.distance_squared(q) < (r + hw) * (r + hw) && level > 0.2 && level < EYE_HEIGHT + 2.8
     })
 }
 
@@ -2070,7 +2091,7 @@ mod r25_camwalk_tests {
     /// ground nor where the deck is well overhead.
     #[test]
     fn a_footbridge_stair_is_in_the_way_where_it_is_low() {
-        let stair = [(Vec2::new(0.0, 0.0), Vec2::new(20.0, 0.0), 0.0, 6.0)];
+        let stair = [(Vec2::new(0.0, 0.0), Vec2::new(20.0, 0.0), 0.0, 6.0, 0.0)];
         assert!(!stairs_at(&stair, Vec2::new(0.5, 0.5), 1.5), "where it meets the ground");
         assert!(stairs_at(&stair, Vec2::new(8.0, 1.0), 1.5), "the underside at 2.4 m");
         assert!(!stairs_at(&stair, Vec2::new(19.0, 1.0), 1.5), "overhead at 5.7 m");
