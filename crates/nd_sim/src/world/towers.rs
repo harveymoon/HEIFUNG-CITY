@@ -295,6 +295,24 @@ impl World {
         self.lots.get(lid).filter(|l| l.land_use == lu).and_then(|l| l.building).and_then(|b| self.buildings.get(b)).is_some_and(|b| b.is_grown() && b.operating() && b.construction.is_none() && b.floors <= super::estate::LOW_RISE_FLOORS)
     }
 
+    /// [r25-dense] Low-rises of another use the market built (a shop row
+    /// beside a residential tower, a walk-up beside an office tower) left
+    /// hard against `plots`: the ring buys only plots of the site's own use
+    /// (a building stands on plots of one use), so a site with these
+    /// against it is taken only when no clean one can be assembled
+    /// (r25-tall's review: a residential tower rose beside a commercial
+    /// walk-up).
+    pub fn other_use_low_rises_against(&self, plots: &[LotId]) -> usize {
+        let Some(lu) = plots.first().and_then(|l| self.lots.get(*l)).map(|l| l.land_use) else { return 0 };
+        let mine: Vec<&Lot> = plots.iter().filter_map(|l| self.lots.get(*l)).collect();
+        self.lots
+            .iter()
+            .filter(|(lid, l)| !plots.contains(lid) && l.land_use != lu && matches!(l.land_use, LandUse::Residential | LandUse::Commercial | LandUse::Entertainment | LandUse::Industrial))
+            .filter(|(lid, _)| self.low_rise_on(*lid, self.lots[*lid].land_use))
+            .filter(|(_, l)| mine.iter().any(|m| m.center.distance(l.center) < 140.0 && lots_touch(m, l)))
+            .count()
+    }
+
     /// [r25-tall] (Harvey flag 10) The site for a tower on `primary`: the
     /// primary and touching plots of its land use (vacant first, then the
     /// cheapest; the buildings on them are bought), until it has
@@ -387,6 +405,9 @@ impl World {
             return Err("no site: towers need dense, dear downtown land (commercial or residential, land value 0.6+, busy streets, tall neighbours)".into());
         }
         let mut why = String::from("no site could be assembled");
+        // [r25-dense] Two passes: first only sites with no low-rise of
+        // another use against them, then any (`other_use_low_rises_against`).
+        for clean in [true, false] {
         for site in sites.iter().take(40) {
             let limit = site.limit.unwrap_or(TOWER_MAX_M).min(pop_cap);
             // Land: roughly what the plots will cost (the primary's own
@@ -422,6 +443,10 @@ impl World {
                 why = format!("no {} site could be assembled (a tower needs about {:.0} m² for its base and podium, and no low building left against it)", league.label(), crate::towers::site_area_for(height));
                 continue;
             };
+            if clean && self.other_use_low_rises_against(&plots) > 0 {
+                why = format!("every {} site has a low building of another use against it", league.label());
+                continue;
+            }
             let site_area: f32 = plots.iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum();
             let height = height.min(crate::towers::height_for_site(site_area));
             if height < SKYSCRAPER_M {
@@ -441,6 +466,7 @@ impl World {
             let pay = cost.min(self.skyline.developers[dev].capital.max(0.0));
             self.transfer64(Account::Tower(dev as u16), Account::Outside, pay, Kind::Building);
             return Ok(bid);
+        }
         }
         Err(why)
     }

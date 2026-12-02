@@ -107,6 +107,23 @@ impl World {
             .collect()
     }
 
+    /// [r25-dense] The most floors a market rebuild of `bid` may have on
+    /// the ground it stands on (`towers::floors_for_plot`).
+    pub fn rebuild_floor_cap(&self, bid: BuildingId) -> u8 {
+        let Some(b) = self.buildings.get(bid) else { return crate::towers::PENCIL_FLOORS };
+        let lots = b.plot.lots(b.lot);
+        let area: f32 = lots.iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum();
+        crate::towers::floors_for_plot(area, b.land_use, lots.len() > 1)
+    }
+
+    /// [r25-dense] The tier a land market sale of `bid` rebuilds at: the
+    /// land's, the district's look counted, never under what stands.
+    pub fn sale_tier(&self, bid: BuildingId) -> Tier {
+        let Some(b) = self.buildings.get(bid) else { return Tier::Low };
+        let land = Tier::for_land_value(self.lot_value(b.lot));
+        b.look.map_or(land, |l| l.tier(land)).max(b.tier)
+    }
+
     /// The land market's case for rebuilding `bid`, or `None` when nothing
     /// presses on it (or it is not the market's to buy).
     pub fn redev_case(&self, bid: BuildingId) -> Option<RedevCase> {
@@ -148,7 +165,8 @@ impl World {
         let tier = tier.max(b.tier);
         // As a buy-out builds: towards what the land density allows, up to
         // three times as tall and two floors.
-        let cap = self.height_cap(b.lot);
+        // [r25-dense] ... and what the plot carries.
+        let cap = self.height_cap(b.lot).min(self.rebuild_floor_cap(bid));
         let step = old.saturating_mul(3).saturating_add(2);
         let floors = self.pressure_floors(b.lot).min(cap).min(step).max(old.saturating_add(1)).min(cap.max(old.saturating_add(1)));
         let gain = (self.value_of_new(bid, tier, floors) / self.sale_price(bid).max(1.0)) as f32;
@@ -336,7 +354,11 @@ impl World {
         // the four plots next door would be five times the yearly rate;
         // the densifying developers assemble, `World::densify`). Rebuilt
         // at the tier the land supports, whatever the town is short of.
-        let step = self.buy_out_step(bid, &mut rng, case.map(|c| c.tier));
+        // [r25-dense] With no case left on closing day (the gain fell
+        // under the line while the notice ran), still the land's tier, not
+        // the demand of the tenants' own searches.
+        let tier = case.map(|c| c.tier).unwrap_or_else(|| self.sale_tier(bid));
+        let step = self.buy_out_step(bid, &mut rng, Some(tier));
         if step == super::growth::DealStep::Done {
             if let Some(b) = self.buildings.get_mut(bid) {
                 b.redev_offer = None;

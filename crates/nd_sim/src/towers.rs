@@ -55,6 +55,29 @@ pub fn height_for_site(area: f32) -> f32 {
         (15.0 * (area.max(0.0).sqrt() / 2.0 - 5.0)).max(0.0)
     }
 }
+/// [r25-dense] A market rebuild on one plot goes no higher than this
+/// however big the plot: 30 floors and up need an assembled site (a
+/// densifying developer's block, a tower's site).
+pub const ONE_PLOT_MAX_FLOORS: u8 = 29;
+/// [r25-dense] ... and any plot carries a pencil tower this tall (Hong
+/// Kong's walk-ups and pencil towers stand on 100-150 m² plots).
+pub const PENCIL_FLOORS: u8 = 12;
+
+/// [r25-dense] The floors a market rebuild may have on `area` m² of
+/// `lu` ground (the [`site_area_for`] curve: a 136 m² plot carries 12,
+/// 400 m² about 24, 900 m² 29 on one plot; more only on `assembled`
+/// sites). r25-tall's review: a 136 m² plot was rebuilt from 6 floors to
+/// 40 by the land market, a pencil tower 93 m from Kalexa Tower.
+pub fn floors_for_plot(area: f32, lu: crate::LandUse, assembled: bool) -> u8 {
+    let curve = (height_for_site(area) / FLOOR_M[lu.index()]).floor().clamp(0.0, 255.0) as u8;
+    let cap = curve.max(PENCIL_FLOORS);
+    if assembled {
+        cap
+    } else {
+        cap.min(ONE_PLOT_MAX_FLOORS)
+    }
+}
+
 /// A tower site may be a little less compact than a firm's merge: the
 /// podium fills the corners.
 pub const TOWER_HULL_SLACK: f32 = 1.18;

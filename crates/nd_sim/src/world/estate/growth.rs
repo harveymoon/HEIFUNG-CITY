@@ -50,6 +50,14 @@ impl World {
             if b.notice_until.is_some() || b.redev_offer.is_some() || self.in_densify_deal(id) {
                 continue;
             }
+            // [r25-dense] Only blocks nobody lives in: an occupied block is
+            // the land market's, at its calibrated rate
+            // (`redevelopment_pressure`). r25-tall let these developers buy
+            // occupied blocks too, outside that rate: redevelopment on the
+            // island went from 79 to 141 a month plus 35 assemblies.
+            if !b.households.is_empty() {
+                continue;
+            }
             // [r18-jobs] A firm that has just grown in place is not sold
             // to be pulled down (two groceries were, two days after their
             // new floors).
@@ -223,6 +231,10 @@ impl World {
             if ob.plot.form.is_some() || tick.saturating_sub(ob.built_tick) < 3 * 1440 || ob.redev_offer.is_some() {
                 return false;
             }
+            // [r25-dense] Nor a block people live in (see `densify`).
+            if !ob.households.is_empty() && !mine {
+                return false;
+            }
             mine || (ob.notice_until.is_none() && !w.in_densify_deal(o))
         };
         let picked: Vec<LotId> = match fixed {
@@ -272,14 +284,16 @@ impl World {
         let mut tier = Tier::for_land_value(value);
         if lu == LandUse::Residential {
             tier = self.residential_tier(tier);
-            if self.short_of_cheap_homes() {
+            if self.short_of_cheap_homes_now() {
                 tier = tier.min(self.buildings[bid].tier);
             }
         }
         if let Some(l) = self.buildings[bid].look {
             tier = self.look_tier(l, lu, tier);
         }
-        let floors = self.pick_floors(lot, lu, tier).max(want.min(ASSEMBLY_MIN_FLOORS + 2)).clamp(ASSEMBLY_MIN_FLOORS, cap.max(ASSEMBLY_MIN_FLOORS));
+        // [r25-dense] No higher than the assembled block carries.
+        let carry = crate::towers::floors_for_plot(ours.iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum(), lu, true);
+        let floors = self.pick_floors(lot, lu, tier).max(want.min(ASSEMBLY_MIN_FLOORS + 2)).clamp(ASSEMBLY_MIN_FLOORS, cap.min(carry).max(ASSEMBLY_MIN_FLOORS));
         // The sum must pay: every plot at its price against the new block
         // (its land and the homes or jobs across all the plots).
         let price = self.sale_price(bid) + self.plots_price(&picked);
@@ -387,6 +401,22 @@ impl World {
         }
         let waiting = self.households.values().filter(|h| h.home.is_none() && !h.members.is_empty()).count() as f32;
         (self.free_cheap_homes() as f32) < waiting.max(demand)
+    }
+
+    /// [r25-dense] [`World::short_of_cheap_homes`] once a tick: the
+    /// builders' and developers' passes ask it for every building they
+    /// put up, and it counts every household and building (r25-tall's
+    /// review).
+    pub(in crate::world) fn short_of_cheap_homes_now(&mut self) -> bool {
+        let tick = self.clock.tick;
+        if let Some((t, v)) = self.estate.short_cheap_memo {
+            if t == tick {
+                return v;
+            }
+        }
+        let v = self.short_of_cheap_homes();
+        self.estate.short_cheap_memo = Some((tick, v));
+        v
     }
 
     /// [r25-tall] Free homes in open low-tier blocks.
@@ -499,7 +529,7 @@ impl World {
                     tier = self.residential_tier(tier);
                     // [pt-growth] While people cannot afford a home, cheap
                     // homes are rebuilt cheap (taller, more of them).
-                    if self.short_of_cheap_homes() {
+                    if self.short_of_cheap_homes_now() {
                         tier = tier.min(self.buildings[bid].tier);
                     }
                 }
@@ -513,7 +543,9 @@ impl World {
         // to three times as tall (and two floors) as what stood, never past
         // what it and the neighbours allow, so a street of walk-ups becomes
         // mid-rise and only later (rebuilt again as it gets busier) towers.
-        let cap = self.height_cap(lot);
+        // [r25-dense] No higher than the plot carries (a 136 m² plot was
+        // rebuilt to 40 floors: r25-tall's review).
+        let cap = self.height_cap(lot).min(self.rebuild_floor_cap(bid));
         let want = self.pressure_floors(lot).min(cap).min(old_floors.saturating_mul(3).saturating_add(2));
         let floors = self.pick_floors(lot, lu, tier).max(old_floors + 1).max(want).min(cap.max(old_floors + 1)).min(old_floors.saturating_mul(3).saturating_add(2).max(old_floors + 1));
         // A better use, or no sale: what the new building is worth (land

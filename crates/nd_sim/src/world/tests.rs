@@ -844,11 +844,6 @@ fn cheap_buildings_on_dear_land_are_redeveloped_and_price_people_out() {
     assert!(!w.make_offer(bid), "notice first");
     for _ in 0..(REDEVELOP_DAYS as usize + crate::citizens::EVICTION_NOTICE_DAYS as usize + 1) * 1440 {
         w.land_value.fill(0.95);
-        // [r25-tall] The town is not short of cheap homes (the tenants'
-        // own failed searches during their notice would otherwise count
-        // as demand, and a cheap block is then rebuilt cheap: tested in
-        // redevelop_tests).
-        w.economy.housing_demand_by_tier = [0.0; 3];
         fed(&mut w);
         w.tick(&mut minds);
     }
@@ -2377,19 +2372,18 @@ fn low_income_demand_builds_low_tier_homes() {
     let low = picks(&mut w);
     assert!(low > 120, "low-income demand pulls dear land down to cheap housing ({low}/200)");
     assert_eq!(w.residential_tier(Tier::Low), Tier::Low);
-    // [r25-tall] ... while the town is short of cheap homes: with cheap
-    // homes standing free for those searching, the middle tier at most.
-    let lot = w.lots.keys().next();
-    if let Some(lot) = lot {
-        let mut b = Building::new(lot, LandUse::Residential, 8, Tier::Low, 1, "spare".into(), 0, 0.2);
-        b.recompute_capacity();
-        let homes = b.homes;
-        assert!(homes > 20, "{homes}");
-        w.buildings.insert(b);
-        assert!(!w.short_of_cheap_homes());
-        assert_eq!(picks(&mut w), 0, "no cheap homes on dear land while cheap homes stand free");
-        assert!((0..50).any(|_| w.residential_tier(Tier::High) == Tier::Mid), "the middle tier instead");
-    }
+    // [r25-dense] (Harvey 2026-12-01, answer 1) ... whether or not cheap
+    // homes stand free elsewhere: r25-tall's rule that made them middle
+    // tier on dear land unless the town was short of them is gone.
+    // (The test town has no plots; the count reads the building alone.)
+    let mut b = Building::new(LotId::default(), LandUse::Residential, 8, Tier::Low, 1, "spare".into(), 0, 0.2);
+    b.recompute_capacity();
+    let homes = b.homes;
+    assert!(homes > 20, "{homes}");
+    w.buildings.insert(b);
+    assert!(!w.short_of_cheap_homes());
+    let low = picks(&mut w);
+    assert!(low > 120, "cheap homes stand free, the demand still builds them on dear land ({low}/200)");
 }
 
 #[test]

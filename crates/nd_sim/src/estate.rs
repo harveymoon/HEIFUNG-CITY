@@ -764,6 +764,11 @@ pub struct EstateMarket {
     /// lapses. Each counts against the day's few on the day it is made.
     #[serde(default)]
     pub deals: BTreeMap<BuildingId, DensifyDeal>,
+    /// [r25-dense] `World::short_of_cheap_homes` worked out once a tick
+    /// (it counts every household and building): the tick and the answer.
+    /// Not saved: worked out again on the first call after a load.
+    #[serde(skip)]
+    pub short_cheap_memo: Option<(u64, bool)>,
 }
 
 /// [r25-tall] A densifying developer's deal on `World::densify`'s anchor

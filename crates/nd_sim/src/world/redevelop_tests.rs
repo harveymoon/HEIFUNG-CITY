@@ -657,7 +657,15 @@ fn a_site_is_not_spoiled_by_a_low_rise_of_another_use_and_hq_and_towers_agree() 
     assert!(!w.low_rise_on(low, LandUse::Commercial) && w.low_rise_on(low, LandUse::Residential));
     let site = w.tower_site(primary, site_area_for(200.0), 1).expect("still a site: a walk-up of another use beside it does not spoil it");
     assert!(!site.contains(&low));
+    // [r25-dense] ... but it counts against the site: a tower or a
+    // headquarters takes such a site only when no clean one is found.
+    assert!(w.other_use_low_rises_against(&site) >= 1, "the walk-up of another use is counted against the site");
+    let clean = w.lots.iter().filter(|(_, l)| l.center.y > 0.0 && l.center.x > 400.0 && l.building.is_some()).map(|(id, _)| id).next().expect("a plot far down the street");
+    let far = w.tower_site(clean, site_area_for(200.0), 1).expect("a site far from the walk-up");
+    assert_eq!(w.other_use_low_rises_against(&far), 0);
     assert!(w.hq_site().is_some(), "a headquarters site too, by the same rule");
+    let hq = w.hq_site().unwrap();
+    assert_eq!(w.other_use_low_rises_against(&hq), 0, "the headquarters takes a clean site while there is one");
     // A commercial walk-up against the site that cannot be bought: the
     // tower site is passed over, and so is any headquarters site with it
     // against its wall (no 18-floor fallback beside it any more).
@@ -673,5 +681,27 @@ fn a_site_is_not_spoiled_by_a_low_rise_of_another_use_and_hq_and_towers_agree() 
     }
     if let Some(hq) = w.hq_site() {
         assert!(!hq.contains(&low2) && !against(&w, &hq).contains(&low2), "no headquarters against a walk-up it could not buy");
+    }
+}
+
+/// [r25-dense] A market rebuild goes no higher than its plot carries:
+/// r25-tall rebuilt a 136 m² plot to 40 floors. 30 floors and up only on
+/// an assembled site.
+#[test]
+fn a_rebuild_is_held_to_what_its_plot_carries() {
+    assert_eq!(floors_for_plot(136.0, LandUse::Residential, false), PENCIL_FLOORS);
+    assert!(floors_for_plot(400.0, LandUse::Residential, false) > PENCIL_FLOORS);
+    assert_eq!(floors_for_plot(2_000.0, LandUse::Residential, false), ONE_PLOT_MAX_FLOORS);
+    assert!(floors_for_plot(2_000.0, LandUse::Residential, true) >= 30, "an assembled block may go to 30 and over");
+    // The land market's case and a buy-out on a small plot keep to it.
+    let mut w = downtown();
+    let bid = w.buildings.iter().find(|(_, b)| b.land_use == LandUse::Commercial).map(|(id, _)| id).unwrap();
+    assert!(w.rebuild_floor_cap(bid) <= ONE_PLOT_MAX_FLOORS);
+    let lot = w.buildings[bid].lot;
+    let area = w.lots[lot].area();
+    assert_eq!(w.rebuild_floor_cap(bid), floors_for_plot(area, LandUse::Commercial, false));
+    w.estate.pressure.always = true;
+    if let Some(c) = w.redev_case(bid) {
+        assert!(c.floors <= w.rebuild_floor_cap(bid).max(w.buildings[bid].floors + 1), "{c:?}");
     }
 }

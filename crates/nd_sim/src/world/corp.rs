@@ -590,6 +590,9 @@ impl World {
             .collect();
         cands.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         let max = HQ_MAX_PLOTS.min(MAX_MERGED_LOTS);
+        // [r25-dense] A site with a low-rise of another use against it
+        // (`other_use_low_rises_against`) only if no clean one is found.
+        let mut fallback: Option<Vec<LotId>> = None;
         for (_, primary) in cands.into_iter().take(24) {
             let p = &self.lots[primary];
             let mut ours = vec![primary];
@@ -638,10 +641,15 @@ impl World {
                 }
             };
             if ringed {
-                return Some(ours);
+                if self.other_use_low_rises_against(&ours) == 0 {
+                    return Some(ours);
+                }
+                if fallback.is_none() {
+                    fallback = Some(ours);
+                }
             }
         }
-        None
+        fallback
     }
 
     /// Build the corp's headquarters downtown: buy the site, pull down what
