@@ -47,11 +47,20 @@ fn main() {
     let (mut stood, mut long, mut samples) = (0u64, 0u64, 0u64);
     let (mut hw, mut hw_stalled) = (0u64, 0u64);
     let mut finished = 0u64;
+    // (Review of r26) What the vehicles leaving the road were: driven in at
+    // a lot's gate, or lifted out by the city's airlift.
+    let (mut drove_in, mut airlifts) = (0u64, 0u64);
     let mut heads: std::collections::BTreeMap<String, u64> = Default::default();
     let t0 = std::time::Instant::now();
     for k in 0..minutes {
         w.tick(&mut m);
         finished += w.traffic.gone.len() as u64;
+        drove_in += w.traffic.gone.iter().filter(|g| g.drove_in).count() as u64;
+        for e in w.drain_events() {
+            if let nd_sim::SimEvent::Airlift { .. } = e {
+                airlifts += 1;
+            }
+        }
         if k % 120 == 119 {
             println!("  {} near standing {stood} stalled {long}; highways stalled {hw_stalled}", w.clock.format_hhmm());
         }
@@ -91,7 +100,7 @@ fn main() {
     // still on the road at the end (a long detour keeps them out there).
     let mt = &w.traffic.missed_turns;
     println!(
-        "missed turns {} (+{:.0} m in all, {:.0} m each); on highways {} (+{:.0} m, {:.0} m each); buses {}; vehicles on the road at the end {}",
+        "missed turns {} (+{:.0} m in all, {:.0} m each); on highways {} (+{:.0} m, {:.0} m each); buses {}; vehicles on the road at the end {}; of those off the road: drove in at a gate {drove_in}; airlift events {airlifts}",
         mt.count,
         mt.extra_m,
         mt.extra_m / mt.count.max(1) as f64,
