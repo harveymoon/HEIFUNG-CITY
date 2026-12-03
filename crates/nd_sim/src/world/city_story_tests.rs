@@ -122,6 +122,23 @@ fn barred_here(w: &World, b: &crate::buildings::Building) -> bool {
     b.business.as_ref().is_some_and(|z| !w.trade_allowed(b.lot, z.kind))
 }
 
+/// [r25-empireind] A business of `kind` packed up at `from`, looking for
+/// an industrial lot of any size.
+fn packed(kind: BusinessKind, from: Vec2) -> crate::estate::Moving {
+    crate::estate::Moving { business: crate::market::Business::new(kind, 8), name: "Test Works".into(), land_use: LandUse::Industrial, from, area: 1.0, jobs: 8, owner: None, staff: Vec::new(), why: "a test".into(), from_words: String::new(), since_tick: 0 }
+}
+
+/// [r25-empireind] Up to `n` vacant lots with a street out front, zoned
+/// industrial for the test (the legacy town has few vacant works lots and
+/// only a handful of small works).
+fn works_lots(w: &mut World, n: usize) -> Vec<LotId> {
+    let ids: Vec<LotId> = w.lots.iter().filter(|(id, l)| l.building.is_none() && !l.shore.beach && l.park.is_none() && matches!(l.land_use, LandUse::Residential | LandUse::Commercial | LandUse::Industrial) && w.lot_free_for(*id, SiteRule::STREET)).map(|(id, _)| id).take(n).collect();
+    for id in &ids {
+        w.lots[*id].land_use = LandUse::Industrial;
+    }
+    ids
+}
+
 /// [r25-empireind] Operating works of the legacy town, ordinary ones.
 fn plain_works(w: &World) -> Vec<BuildingId> {
     w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Industrial && b.operating() && b.is_grown() && !b.is_special() && b.construction.is_none() && b.demolition.is_none() && b.business.is_some()).map(|(id, _)| id).collect()
@@ -129,7 +146,7 @@ fn plain_works(w: &World) -> Vec<BuildingId> {
 
 /// [r25-empireind] The policy kind by kind: every industry business has a
 /// call, light ones are allowed, heavy ones barred, trades that are not
-/// industry always allowed; the light fallback menu is light.
+/// industry always allowed.
 #[test]
 fn the_light_policy_calls_every_kind() {
     use crate::story_defs::IndustryPolicy as P;
@@ -145,9 +162,6 @@ fn the_light_policy_calls_every_kind() {
     }
     for k in [K::GrainFarm, K::Dairy, K::CowFarm, K::ChickenFarm, K::Slaughterhouse, K::OilWell, K::Refinery, K::ChemicalWorks, K::SawMill, K::TextileMill, K::StripMine, K::Quarry, K::CementWorks, K::Smelter, K::Feedlot] {
         assert!(!P::Light.allows(k), "{k:?} is heavy");
-    }
-    for k in crate::industry::LIGHT_INDUSTRY {
-        assert!(P::Light.allows(*k));
     }
     use crate::industry::IndustryKind as I;
     for (k, any) in [(I::Farming, true), (I::OilExtraction, false), (I::Refinery, false), (I::Manufacturing, true), (I::Logistics, true), (I::Fishing, true), (I::Tech, true), (I::Mining, true), (I::Smelting, false), (I::FactoryFarming, false)] {
@@ -201,16 +215,20 @@ fn an_empire_city_builds_light_industry_never_heavy() {
     let half = crate::landscape::MAP_EDGE;
     let n = w.set_industry_bias(crate::world::IndustryArea::Polygon(square(-half, -half, 2.0 * half)), Some(crate::industry::IndustryKind::Smelting)).unwrap();
     assert_eq!(n, 0, "no works retooled to a smelter");
-    let vacant: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.building.is_none() && l.land_use == LandUse::Industrial).map(|(id, _)| id).take(12).collect();
-    let mut built = 0;
+    let vacant = works_lots(&mut w, 12);
+    let (mut built, mut light) = (0, 0);
     for lid in vacant {
         if let Some(b) = w.build_on_as(lid, None) {
             built += 1;
-            assert!(!barred_here(&w, &w.buildings[b]), "a heavy trade on a vacant lot: {:?}", w.buildings[b].business.as_ref().map(|z| z.kind));
+            let kind = w.buildings[b].business.as_ref().map(|z| z.kind);
+            assert!(!barred_here(&w, &w.buildings[b]), "a heavy trade on a vacant lot: {kind:?}");
             assert_eq!(w.buildings[b].land_use, LandUse::Industrial, "industrial land builds a works");
+            if kind.is_some_and(|k| k.industry().is_some() && w.trade_fits(lid, k)) {
+                light += 1;
+            }
         }
     }
-    let _ = built;
+    assert!(built > 0 && light == built, "the vacant industrial lots build light works: {light} of {built}");
     w.set_industry_bias(crate::world::IndustryArea::Polygon(square(-half, -half, 2.0 * half)), None).unwrap();
     // Days pass: no heavy trade opens anywhere it was not before.
     let before: std::collections::HashSet<BuildingId> = w.buildings.iter().filter(|(_, b)| barred_here(&w, b)).map(|(id, _)| id).collect();
@@ -235,7 +253,7 @@ fn an_empire_heavy_works_refuses_every_deal_and_converts_to_shops() {
     let mut w = World::from_ron(&super::legacy_save_text()).expect("the town loads");
     w.set_city_story(Some(Story::EmpireDistrict));
     let works: Vec<BuildingId> = plain_works(&w).into_iter().filter(|id| w.buildings[*id].business.as_ref().is_some_and(|z| !z.closed)).collect();
-    assert!(works.len() >= 2, "the town has works: {}", works.len());
+    assert!(works.len() >= 3, "the town has works: {}", works.len());
     let bid = works[0];
     let lot = w.buildings[bid].lot;
     w.dev_change_trade(bid, Some(BusinessKind::Smelter)).unwrap();
@@ -287,16 +305,16 @@ fn an_empire_heavy_works_refuses_every_deal_and_converts_to_shops() {
     assert_eq!(w.estate.stats.works_converted_total, 1);
     assert_eq!(w.ledger_sum(), 0, "the books balance");
     assert!(!w.convert_works(bid), "once");
-    // The smelter packed up moves nowhere in the Empire city; a light
-    // trade moving finds an Empire lot.
-    if let Some(m) = w.estate.moving.iter().find(|m| m.business.kind == BusinessKind::Smelter) {
-        assert_eq!(w.relocation_lot(m), None, "a smelter does not move within the Empire city");
-        let mut light_move = m.clone();
-        light_move.business = crate::market::Business::new(BusinessKind::Fab, m.jobs);
-        if let Some(l) = w.relocation_lot(&light_move) {
-            assert!(w.trade_allowed(l, BusinessKind::Fab));
-        }
-    }
+    // A smelter moving moves nowhere in the Empire city; a light trade
+    // moving finds an Empire lot (a vacant works lot, cleared for it).
+    let gone = works[1..].iter().copied().find(|id| *id != light).expect("another works");
+    let from = w.lots[w.buildings[gone].lot].center;
+    w.demolish(gone);
+    w.finish_demolition(gone);
+    let smelter = packed(BusinessKind::Smelter, from);
+    assert_eq!(w.relocation_lot(&smelter), None, "a smelter does not move within the Empire city");
+    let l = w.relocation_lot(&packed(BusinessKind::Fab, from)).expect("a fab moves within the Empire city");
+    assert!(w.trade_allowed(l, BusinessKind::Fab));
     // Days pass: it opens as shops, the books still balance, the light
     // works is still a works.
     let mut m = IdleMind;
@@ -426,14 +444,29 @@ fn the_city_landmark_is_central_and_wears_the_story() {
 fn corps_pressures_and_yards_in_an_empire_city_stay_light() {
     let mut w = World::from_ron(&super::legacy_save_text()).expect("the town loads");
     w.set_city_story(Some(Story::EmpireDistrict));
-    let lots: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.land_use == LandUse::Industrial && l.building.is_none()).map(|(id, _)| id).collect();
-    if !w.corps.corps.is_empty() {
-        for &lid in lots.iter().take(8) {
-            if let Some(b) = w.corp_build_on(lid, 0) {
-                assert!(!barred_here(&w, &w.buildings[b]), "a corp built a heavy works: {:?}", w.buildings[b].business.as_ref().map(|z| z.kind));
-            }
+    // A corp of a heavy trade: a smelter promoted to a mega-corp.
+    let ci = plain_works(&w)
+        .into_iter()
+        .find_map(|id| {
+            let mut t = w.clone();
+            t.dev_change_trade(id, Some(BusinessKind::Smelter)).ok()?;
+            let ci = t.promote_to_corp(id).ok()?;
+            w = t;
+            Some(ci)
+        })
+        .expect("a works becomes a corp");
+    assert_eq!(w.corps.corps[ci].origin, BusinessKind::Smelter);
+    let lots = works_lots(&mut w, 8);
+    let mut corp_built = 0;
+    for &lid in lots.iter().take(8) {
+        if let Some(b) = w.corp_build_on(lid, ci) {
+            corp_built += 1;
+            let kind = w.buildings[b].business.as_ref().map(|z| z.kind);
+            assert!(!barred_here(&w, &w.buildings[b]), "a corp built a heavy works: {kind:?}");
+            assert!(kind.is_some_and(|k| k.industry().is_some()), "a corp's works on industrial land: {kind:?}");
         }
     }
+    assert!(corp_built > 0, "the smelting corp builds light works on {} vacant lots", lots.len());
     let vacant: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.building.is_none()).map(|(id, _)| id).collect();
     use crate::pressure::PressureKind as PK;
     for heavy in [PK::Slaughterhouse, PK::Quarry, PK::CementWorks, PK::SawMill, PK::TextileMill] {
@@ -446,6 +479,12 @@ fn corps_pressures_and_yards_in_an_empire_city_stay_light() {
         if let Some(z) = w.buildings[bid].business.as_mut() {
             z.closed = true;
         }
+    }
+    // (The legacy town has no box terminal, so no yard is wanted: the
+    // conversion's own filter, `trade_allowed(lot, ContainerYard)`, holds
+    // on every works lot of the Empire city.)
+    for &bid in &works {
+        assert!(w.trade_allowed(w.buildings[bid].lot, BusinessKind::ContainerYard), "a container yard is light industry");
     }
     if let Some(y) = w.convert_to_storage_yard("test") {
         assert!(!barred_here(&w, &w.buildings[y]));
@@ -490,4 +529,147 @@ fn forced_openings_in_an_empire_city_are_never_heavy() {
     let b = w.build_on_as(lot, Some(BusinessKind::Assembly)).expect("a light works goes up");
     assert_eq!(w.buildings[b].land_use, LandUse::Industrial, "a light works goes up as a works");
     let _ = light;
+}
+
+/// [r25-empireind] (review blocker) The light pick follows demand: a new
+/// works in an Empire city opens only as a light trade the market would
+/// open now (`light_trades_viable`: a first one to try it, or more of one
+/// that pays and sells), never a second of a trade still being tried; with
+/// none viable a lot waits for the builders' round. A trade losing money
+/// is not opened again. The fish trades stand only on the water. The swap
+/// every other path shares (growth, rebuilds, reopening) gives a light
+/// trade that fits the lot.
+#[test]
+fn the_light_pick_follows_demand_and_keeps_fish_on_the_water() {
+    let mut w = World::from_ron(&super::legacy_save_text()).expect("the town loads");
+    w.set_city_story(Some(Story::EmpireDistrict));
+    let vacant: Vec<LotId> = works_lots(&mut w, 16).into_iter().filter(|l| w.lots[*l].shore.frontage <= 0.0).collect();
+    assert!(vacant.len() >= 4, "vacant inland works lots: {}", vacant.len());
+    let inland = vacant[0];
+    assert!(!w.trade_fits(inland, BusinessKind::Fishery) && !w.trade_fits(inland, BusinessKind::FishPlant), "no fishery inland");
+    assert!(w.trade_fits(inland, BusinessKind::Fab) && w.trade_allowed(inland, BusinessKind::Fishery));
+    if let Some((shore, _)) = w.lots.iter().find(|(_, l)| l.shore.frontage > 0.0 && l.land_use == LandUse::Industrial) {
+        assert!(w.trade_fits(shore, BusinessKind::Fishery), "a fish market on the water");
+    }
+    // The shared swap: a heavy trade or an inland fishery becomes a light
+    // trade that fits.
+    for k in [BusinessKind::Smelter, BusinessKind::GrainFarm, BusinessKind::Fishery] {
+        let got = w.allowed_or_light(inland, Some(k), 16).expect("a light trade");
+        assert!(got.industry().is_some() && w.trade_fits(inland, got), "{k:?} -> {got:?}");
+    }
+    assert_eq!(w.allowed_or_light(inland, Some(BusinessKind::Fab), 16), Some(BusinessKind::Fab));
+    // A trade losing money with works open is not viable.
+    let open: Vec<BusinessKind> = w.buildings.values().filter_map(|b| b.business.as_ref().filter(|z| !z.closed && b.construction.is_none()).map(|z| z.kind)).filter(|k| k.industry().is_some() && w.trade_fits(inland, *k)).collect();
+    let losing = *open.first().expect("a light trade open in town");
+    w.economy.business_cover[losing.index()] = 0.3;
+    w.economy.business_cover_seen[losing.index()] = true;
+    assert!(!w.light_trades_viable(inland).contains(&losing), "{losing:?} loses money: not opened again");
+    // Build lot after lot: each works is a viable light trade, and no trade
+    // gets a second site while its first is still going up.
+    let mut seen: Vec<BusinessKind> = Vec::new();
+    let mut waited = false;
+    for lid in vacant {
+        let viable = w.light_trades_viable(lid);
+        if viable.is_empty() {
+            assert!(w.light_lot_waits(lid, &w.light_trades_viable_anywhere()), "a lot with no light trade wanted waits");
+            waited = true;
+            break;
+        }
+        let b = w.build_on_as(lid, None).expect("a works goes up");
+        let kind = w.buildings[b].business.as_ref().map(|z| z.kind).expect("a trade");
+        assert!(viable.contains(&kind), "{kind:?} is one the market wants: {viable:?}");
+        assert!(kind != losing, "not the trade losing money");
+        assert!(kind.industry() != Some(crate::industry::IndustryKind::Fishing), "no fish trade inland");
+        assert!(!w.light_trades_viable(lid).contains(&kind) || seen.contains(&kind) || w.economy.cover_of(kind).is_some(), "{kind:?} is tried once before more open");
+        seen.push(kind);
+    }
+    assert!(!seen.is_empty(), "light works went up");
+    let _ = waited;
+}
+
+/// [r25-empireind] (review) An empty works shell in the Empire District
+/// (nothing trades in it) is barred and turned into shops sooner, as a
+/// shut heavy works is; a shut light works is not (it waits for the market
+/// as any shut works does). Where all industry is allowed an empty shell is
+/// never barred.
+#[test]
+fn an_empty_works_shell_in_the_empire_district_converts() {
+    let mut w = World::from_ron(&super::legacy_save_text()).expect("the town loads");
+    let ids = plain_works(&w);
+    assert!(ids.len() >= 2);
+    let (shell, shut_light) = (ids[0], ids[1]);
+    w.buildings[shell].business = None;
+    assert!(!w.works_barred(shell), "no story: an empty shell is not barred");
+    w.set_city_story(Some(Story::EmpireDistrict));
+    assert!(w.works_barred(shell), "an empty shell in the Empire District is barred");
+    w.dev_change_trade(shut_light, Some(BusinessKind::Fab)).unwrap();
+    if let Some(z) = w.buildings[shut_light].business.as_mut() {
+        z.closed = true;
+    }
+    assert!(!w.works_barred(shut_light), "a shut light works is not barred");
+    assert!(w.convert_works(shell), "the shell is rebuilt as shops");
+    assert_eq!(w.buildings[shell].land_use, LandUse::Commercial);
+    assert!(!w.convert_works(shut_light));
+    assert_eq!(w.ledger_sum(), 0);
+}
+
+/// [r25-empireind] (review) An Empire district painted inside a city that
+/// allows all industry: outside it heavy works trade and grow as before;
+/// a heavy works at the edge grows into no plot of the district, a light
+/// one may; a heavy works moving never lands inside it, a light one may;
+/// the heavy works inside convert, the ones outside do not.
+#[test]
+fn a_painted_empire_district_inside_an_all_industry_city() {
+    let mut w = World::from_ron(&super::legacy_save_text()).expect("the town loads");
+    // A works with an industrial plot next door: paint the district over
+    // that plot alone.
+    let (works, next) = plain_works(&w)
+        .into_iter()
+        .find_map(|id| {
+            let b = &w.buildings[id];
+            let ours = b.plot.lots(b.lot);
+            let next = w.plots_next_to(&ours, LandUse::Industrial, u8::MAX, b.plot.owner).into_iter().map(|(_, l)| l).find(|l| w.lots[*l].center.distance(w.lots[b.lot].center) > 2.0 * crate::districts::CELL)?;
+            Some((id, next))
+        })
+        .expect("a works with a plot next door");
+    let lot = w.buildings[works].lot;
+    let id = w.create_district(Some("Empire Blocks".into())).unwrap();
+    let poly: Vec<Vec2> = {
+        // The district cell under the plot's centre (one cell of the grid).
+        let (col, row) = w.districts.grid.cell_of(w.lots[next].center).expect("on the grid");
+        let (c, h) = (w.districts.grid.center(col, row), crate::districts::CELL * 0.25);
+        square(c.x - h, c.y - h, 2.0 * h)
+    };
+    w.paint_district_polygon(&poly, id).unwrap();
+    w.set_district_policy(id, PolicyChange { story: Some(Some(Story::EmpireDistrict)), ..Default::default() }).unwrap();
+    assert!(!w.trade_allowed(next, BusinessKind::Smelter), "the painted plot bars heavy trades");
+    assert!(w.trade_allowed(lot, BusinessKind::Smelter), "the works next door is outside it");
+    // Growing over the edge.
+    let ours = w.buildings[works].plot.lots(lot);
+    let owner = w.buildings[works].plot.owner;
+    w.dev_change_trade(works, Some(BusinessKind::Fab)).unwrap();
+    assert!(w.plots_next_to(&ours, LandUse::Industrial, u8::MAX, owner).iter().any(|(_, l)| *l == next), "a light works may grow into the district");
+    w.dev_change_trade(works, Some(BusinessKind::Smelter)).unwrap();
+    assert!(!w.works_barred(works), "a heavy works outside the district trades on");
+    assert!(!w.plots_next_to(&ours, LandUse::Industrial, u8::MAX, owner).iter().any(|(_, l)| *l == next), "a heavy works grows into no plot of the district");
+    // Moving across the edge: a vacant works lot with a street, painted
+    // into the district too.
+    let spots = works_lots(&mut w, 2);
+    assert_eq!(spots.len(), 2);
+    let spot = spots[0];
+    let (col, row) = w.districts.grid.cell_of(w.lots[spot].center).expect("on the grid");
+    let (c, h) = (w.districts.grid.center(col, row), crate::districts::CELL * 0.25);
+    w.paint_district_polygon(&square(c.x - h, c.y - h, 2.0 * h), id).unwrap();
+    assert!(!w.trade_allowed(spot, BusinessKind::Smelter));
+    assert!(w.trade_allowed(spots[1], BusinessKind::Smelter), "the second lot is outside the district");
+    let from = w.lots[spot].center;
+    assert_eq!(w.relocation_lot(&packed(BusinessKind::Fab, from)), Some(spot), "a light works moves into the district");
+    let heavy = w.relocation_lot(&packed(BusinessKind::Smelter, from));
+    assert!(heavy.is_some_and(|l| l != spot && w.trade_allowed(l, BusinessKind::Smelter)), "a smelter moves outside the district: {heavy:?}");
+    // The daily conversion: the heavy works outside stays.
+    for _ in 0..30 {
+        w.clock.tick += crate::clock::MINUTES_PER_DAY as u64;
+        w.convert_empire_works();
+    }
+    assert_eq!(w.buildings[works].land_use, LandUse::Industrial, "a heavy works outside the district is not converted");
 }

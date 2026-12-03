@@ -18,6 +18,7 @@ use super::*;
 use crate::ground::{self, GroundSample};
 use crate::industry::{self, IndustryBias, IndustryKind, IndustrySite};
 use crate::ports::PortKind;
+use crate::story_defs::IndustryPolicy;
 use crate::vehicle::VehicleModel;
 
 /// A truck that has delivered parks at a truck and bus lot with room
@@ -154,9 +155,9 @@ impl World {
             let roll = self.rng.random::<f32>();
             // [r25-empireind] A drawn area retools no works to a trade the
             // story bars there (a smelter area over the Empire District
-            // leaves its works as they are; light trades of the kind only).
-            let pol = self.industry_policy(lot);
-            let options: Vec<(BusinessKind, f32)> = industry::business_weights(kind, &site).into_iter().filter(|(b, _)| pol.allows(*b)).collect();
+            // leaves its works as they are; light trades of the kind only,
+            // the fish trades only on the water: `trade_fits`).
+            let options: Vec<(BusinessKind, f32)> = industry::business_weights(kind, &site).into_iter().filter(|(b, _)| self.trade_fits(lot, *b)).collect();
             let Some(bk) = industry::pick_business(&options, roll) else { continue };
             let b = &mut self.buildings[id];
             let jobs = b.jobs;
@@ -213,7 +214,6 @@ impl World {
                 w[k.index()] = 0.0;
             }
         }
-        light_mix(pol, &mut w);
         Some(w)
     }
 
@@ -235,22 +235,118 @@ impl World {
         if small {
             weights[IndustryKind::Mining.index()] = 0.0;
         }
-        // [r25-empireind] Where the story bars heavy industry (the Empire
-        // District): no weight on a kind with no light trade, a drawn bias
-        // to one ignored, and within the kind only its light trades. (No
-        // change, and the same draws, where all industry is allowed.)
-        let pol = self.industry_policy(lot_id);
-        let forced = forced.filter(|k| pol.allows_kind(*k));
-        for k in IndustryKind::ALL {
-            if !pol.allows_kind(k) {
-                weights[k.index()] = 0.0;
-            }
-        }
-        light_mix(pol, &mut weights);
         let kind = forced.unwrap_or_else(|| industry::pick(&weights, roll));
         let roll = self.rng.random::<f32>();
-        let options: Vec<(BusinessKind, f32)> = industry::business_weights(kind, &site).into_iter().filter(|(b, _)| pol.allows(*b)).collect();
-        industry::pick_business(&options, roll).filter(|k| !(small && matches!(*k, BusinessKind::StripMine | BusinessKind::Quarry)))
+        industry::pick_business(&industry::business_weights(kind, &site), roll).filter(|k| !(small && matches!(*k, BusinessKind::StripMine | BusinessKind::Quarry)))
+    }
+
+    /// [r25-empireind] The light trades that could open on `lot_id` where
+    /// the story allows light industry only, each with the ground's weight
+    /// for it: its kind's weight (`industry::weights`, the tax pull and the
+    /// player's drawn bias as for any lot) times its share within the kind
+    /// (`industry::business_weights`). A barred trade's share is dropped,
+    /// not handed to the others, and only trades that fit the site
+    /// ([`World::trade_fits`]: the fish trades on the water) are listed.
+    fn light_options(&self, lot_id: LotId) -> Vec<(BusinessKind, f32)> {
+        let Some(site) = self.industry_site(lot_id) else { return Vec::new() };
+        let mut weights = industry::weights(&site);
+        if !self.economy.taxes.is_standard() || self.economy.taxes.import_duty > 0.0 {
+            for k in IndustryKind::ALL {
+                weights[k.index()] *= self.economy.taxes.pull(crate::tax::TaxCategory::of_industry(k)) * self.economy.taxes.import_substitution(k);
+            }
+        }
+        if self.lots[lot_id].area() < industry::STRIP_MINE_MIN_AREA {
+            weights[IndustryKind::Mining.index()] = 0.0;
+        }
+        let pol = self.industry_policy(lot_id);
+        if let Some(Some(k)) = self.industry_bias_at(self.lots[lot_id].center).filter(|k| k.is_some_and(|k| pol.allows_kind(k))) {
+            weights = [0.0; IndustryKind::COUNT];
+            weights[k.index()] = 1.0;
+        }
+        let mut out = Vec::new();
+        for k in IndustryKind::ALL {
+            let wk = weights[k.index()];
+            if wk <= 0.0 || !pol.allows_kind(k) {
+                continue;
+            }
+            let shares = industry::business_weights(k, &site);
+            let total: f32 = shares.iter().map(|s| s.1.max(0.0)).sum();
+            if total <= 0.0 {
+                continue;
+            }
+            for (b, w) in shares {
+                if w > 0.0 && self.trade_fits(lot_id, b) {
+                    out.push((b, wk * w / total));
+                }
+            }
+        }
+        out
+    }
+
+    /// [r25-empireind] The light trades the market would open now
+    /// anywhere (`World::kinds_viable`: a first one to try it, or more of
+    /// a trade that pays and sells what it makes). Read once per builders'
+    /// round (`develop.rs`); [`World::light_trades_viable`] for one lot.
+    pub(super) fn light_trades_viable_anywhere(&self) -> Vec<BusinessKind> {
+        let menu: Vec<BusinessKind> = crate::catalogue::INDUSTRIAL.iter().copied().filter(|k| k.industry().is_some() && IndustryPolicy::Light.allows(*k)).collect();
+        self.kinds_viable(&menu, None)
+    }
+
+    /// [r25-empireind] [`World::light_trades_viable_anywhere`], of those
+    /// that fit `lot_id` ([`World::trade_fits`]).
+    pub(super) fn light_trades_viable(&self, lot_id: LotId) -> Vec<BusinessKind> {
+        let mut v = self.light_trades_viable_anywhere();
+        v.retain(|k| self.trade_fits(lot_id, *k));
+        v
+    }
+
+    /// [r25-empireind] Has the player drawn an industry area over `lot_id`
+    /// for a kind its story allows (the light pick keeps to it and does not
+    /// wait on the market, as a drawn area does anywhere)?
+    pub(super) fn light_bias(&self, lot_id: LotId) -> bool {
+        let pol = self.industry_policy(lot_id);
+        self.lots.get(lot_id).and_then(|l| self.industry_bias_at(l.center)).flatten().is_some_and(|k| pol.allows_kind(k))
+    }
+
+    /// [r25-empireind] Does a light industrial lot wait for now? Yes while
+    /// the market wants none of the light trades that fit it and no drawn
+    /// area asks for one (`viable`: [`World::light_trades_viable_anywhere`]).
+    pub(super) fn light_lot_waits(&self, lot_id: LotId, viable: &[BusinessKind]) -> bool {
+        !viable.iter().any(|k| self.trade_fits(lot_id, *k)) && !self.light_bias(lot_id)
+    }
+
+    /// [r25-empireind] The business a new works on `lot_id` opens as where
+    /// the story allows light industry only (the Empire District). The
+    /// pick follows demand, as a shop's does (`World::pick_business_kind`):
+    /// among the light trades the market would open now
+    /// ([`World::light_trades_viable`]), weighted by the ground
+    /// ([`World::light_options`]); a viable trade the ground gives no
+    /// weight still opens before none. Under a drawn area, its kind's light
+    /// trades by the ground alone. With none viable (a player or a script
+    /// building anyway; the builders' round waits instead), the light trade
+    /// doing best, by its market cover, that fits the site. One draw, only
+    /// here.
+    pub(super) fn light_trade_for(&mut self, lot_id: LotId) -> Option<BusinessKind> {
+        let options = self.light_options(lot_id);
+        if self.light_bias(lot_id) && !options.is_empty() {
+            let roll = self.rng.random::<f32>();
+            return industry::pick_business(&options, roll);
+        }
+        let viable = self.light_trades_viable(lot_id);
+        if !viable.is_empty() {
+            let mut options: Vec<(BusinessKind, f32)> = options.into_iter().filter(|(b, _)| viable.contains(b)).collect();
+            if options.is_empty() {
+                options = viable.iter().map(|b| (*b, 1.0)).collect();
+            }
+            let roll = self.rng.random::<f32>();
+            return industry::pick_business(&options, roll);
+        }
+        let e = &self.economy;
+        crate::catalogue::INDUSTRIAL
+            .iter()
+            .copied()
+            .filter(|k| k.industry().is_some() && !k.needs_site() && self.trade_fits(lot_id, *k))
+            .max_by(|a, b| e.cover_of(*a).unwrap_or(1.0).total_cmp(&e.cover_of(*b).unwrap_or(1.0)))
     }
 
     // ── land value ──────────────────────────────────────────────────────────
@@ -860,14 +956,3 @@ fn fleet_bucket(n: u16, cap: u16) -> u8 {
 #[cfg(test)]
 #[path = "industry_tests.rs"]
 mod tests;
-
-/// [r25-empireind] Where only light industry may go up, the mix leans the
-/// way New York's industrial zones do: warehouses and depots first, food
-/// plants (no fields: the farming kind is its indoor farms, food plants and
-/// drinks) less than the open ground would say.
-fn light_mix(pol: crate::story_defs::IndustryPolicy, w: &mut [f32; IndustryKind::COUNT]) {
-    if pol == crate::story_defs::IndustryPolicy::Light {
-        w[IndustryKind::Farming.index()] *= 0.3;
-        w[IndustryKind::Logistics.index()] *= 2.0;
-    }
-}

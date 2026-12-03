@@ -861,7 +861,7 @@ impl World {
         let area = lot.area();
         // [r25-stories] [r25-empireind] Only trades the story allows here
         // (no heavy works in the Empire District).
-        let spec: Vec<BusinessKind> = self.corps.corps[ci].specialty().builds(lu).iter().copied().filter(|k| area >= crate::companies::min_area(*k) && self.trade_allowed(lid, *k)).collect();
+        let spec: Vec<BusinessKind> = self.corps.corps[ci].specialty().builds(lu).iter().copied().filter(|k| area >= crate::companies::min_area(*k) && self.trade_fits(lid, *k)).collect();
         let kind = if !spec.is_empty() {
             Some(self.corp_new_kind(ci, &spec, h))
         } else { match lu {
@@ -874,7 +874,7 @@ impl World {
             // range or a café, what it does not run yet first.
             LandUse::Entertainment => Some(self.corp_new_kind(ci, &[BusinessKind::Venue, BusinessKind::GolfRange, BusinessKind::Cafe], h)),
             LandUse::Industrial => Some(match self.corps.corps[ci].origin {
-                k if k.industry().is_some() && !k.needs_site() && self.trade_allowed(lid, k) => k,
+                k if k.industry().is_some() && !k.needs_site() && self.trade_fits(lid, k) => k,
                 _ => [BusinessKind::Fab, BusinessKind::Assembly, BusinessKind::Mill][(h % 3) as usize],
             }),
             LandUse::Civic | LandUse::Park => return None,

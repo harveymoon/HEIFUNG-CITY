@@ -338,24 +338,48 @@ impl World {
         self.industry_policy(lot).allows(kind)
     }
 
-    /// [r25-stories] [r25-empireind] A works whose trade may not stand on
-    /// its lot (a heavy works in the Empire District): no deal grows,
-    /// merges, sells or rebuilds it as a works (`buyable`,
-    /// `expand_into_neighbours`, `grow_site_in_place` refuse it); it is
-    /// turned into shops by its owner over time (`convert_empire_works`),
-    /// and any ordinary rebuild makes it commercial (`redevelop_with`).
-    /// Light works there are not barred: they stay and grow as anywhere.
-    pub fn works_barred(&self, bid: BuildingId) -> bool {
-        self.buildings.get(bid).is_some_and(|b| b.land_use == LandUse::Industrial && b.business.as_ref().is_some_and(|z| !self.trade_allowed(b.lot, z.kind)))
+    /// [r25-empireind] May a works of `kind` open on `lot` here, the site
+    /// as well as the trade? [`World::trade_allowed`], and where only light
+    /// industry may go up (the Empire District) the fish trades only on a
+    /// lot on the water (a fish market on the waterfront, never a fishery
+    /// six blocks inland). Where all industry is allowed, the trade alone.
+    pub fn trade_fits(&self, lot: LotId, kind: BusinessKind) -> bool {
+        match self.industry_policy(lot) {
+            IndustryPolicy::All => true,
+            pol => pol.allows(kind) && (kind.industry() != Some(IndustryKind::Fishing) || self.lots.get(lot).is_some_and(|l| l.shore.frontage > 0.0)),
+        }
     }
 
-    /// [r25-empireind] `kind` if it may open on `lot`, else a light trade
-    /// the market can carry ([`crate::industry::LIGHT_INDUSTRY`]), else
-    /// none. Draws only when it swaps (only where the story bars a trade),
-    /// so every other city's stream is as before.
-    pub(super) fn allowed_or_light(&mut self, lot: LotId, kind: Option<BusinessKind>, jobs: u16) -> Option<BusinessKind> {
+    /// [r25-stories] [r25-empireind] A works whose trade may not stand on
+    /// its lot (a heavy works in the Empire District), or an empty works
+    /// shell there (no business: nothing trades in it, and the land's light
+    /// trades open on vacant lots): no deal grows, merges, sells or
+    /// rebuilds it as a works (`buyable`, `expand_into_neighbours`,
+    /// `grow_site_in_place` refuse it); it is turned into shops by its
+    /// owner over time (`convert_empire_works`, a shut or empty one
+    /// sooner), and any ordinary rebuild makes it commercial
+    /// (`redevelop_with`). Light works there, trading or shut, are not
+    /// barred: they stay and grow as anywhere, and a shut one waits for the
+    /// market like any shut works. City structures (power, depots, docks)
+    /// are never barred.
+    pub fn works_barred(&self, bid: BuildingId) -> bool {
+        self.buildings.get(bid).is_some_and(|b| {
+            b.land_use == LandUse::Industrial
+                && !b.is_city_structure()
+                && match &b.business {
+                    Some(z) => !self.trade_allowed(b.lot, z.kind),
+                    None => self.industry_policy(b.lot) != IndustryPolicy::All,
+                }
+        })
+    }
+
+    /// [r25-empireind] `kind` if it may open on `lot` ([`World::trade_fits`]),
+    /// else the light trade the market wants there
+    /// ([`World::light_trade_for`]). Draws only when it swaps (only where
+    /// the story bars a trade), so every other city's stream is as before.
+    pub(super) fn allowed_or_light(&mut self, lot: LotId, kind: Option<BusinessKind>, _jobs: u16) -> Option<BusinessKind> {
         match kind {
-            Some(k) if !self.trade_allowed(lot, k) => self.pick_business_kind_from(crate::industry::LIGHT_INDUSTRY, jobs).filter(|k| self.trade_allowed(lot, *k)),
+            Some(k) if !self.trade_fits(lot, k) => self.light_trade_for(lot),
             k => k,
         }
     }

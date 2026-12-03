@@ -118,7 +118,7 @@ impl World {
             .filter(|(id, l)| {
                 // [r25-stories] [r25-empireind] A heavy works moves out of
                 // the Empire District, never within it; a light one may.
-                l.land_use == m.land_use && l.area() >= m.area * 0.5 && self.lot_free_for(*id, SiteRule::STREET) && self.trade_allowed(*id, m.business.kind)
+                l.land_use == m.land_use && l.area() >= m.area * 0.5 && self.lot_free_for(*id, SiteRule::STREET) && self.trade_fits(*id, m.business.kind)
             })
             .map(|(id, l)| (l.center.distance(m.from), id))
             .filter(|(d, _)| *d <= RELOCATE_REACH)

@@ -112,13 +112,13 @@ and offices; some waterfront industrial land was rezoned for homes. Harvey: "Ya 
 So the story table's industry factor is a policy (`IndustryPolicy` in `story_defs.rs`): `All` (every
 other story, as before) or `Light` (the Empire District). "None" was dropped: no story needs it.
 Every path that opens, moves, grows, retools or rebuilds a business asks `World::trade_allowed(lot,
-kind)`: the ground's pick on new industrial land (`pick_industrial_business`: kinds with no light
-trade get no weight, a drawn bias to one is ignored, within a kind only its light trades), forced
+kind)` (or `trade_fits`, which also keeps the fish trades on the water under Light): the pick on new
+industrial land (`light_trade_for`, below), forced
 openings (`build_on_named`), pressures (`lot_fit`, `retool_for_chain`), corps (`corp_build_on`),
 relocation (`relocation_lot`), works growing into the plots next door (`plots_next_to`), rebuilds and
 reopenings (`allowed_or_light`), the drawn industry area (`set_industry_bias`) and the district's
 retooling, container yards (`convert_to_storage_yard`). `works_barred` (a heavy works where it may
-not stand) keeps every deal off it and lets the owner convert it.
+not stand, or an empty works shell there) keeps every deal off it and lets the owner convert it.
 
 Every industry business, with the call (`IndustryPolicy::light_trade`):
 
@@ -150,12 +150,29 @@ Trades that are not industry (the mechanic, the builders' merchant, the contract
 the freight forwarder, the cargo hub, parking, taxis, art studios, the fish market shop) are always
 allowed. The game has no film studio trade: the studio block is the look of the clean-tech trades.
 
-When a pick would be heavy anyway (the plain industrial menu, a rebuild), it is swapped for a trade
-from `industry::LIGHT_INDUSTRY` (fab, assembly, garment workshop, drug maker, container yard, truck
-lot, brewery, distillery, bottler, protein vats, vertical farm) the market can carry. These swaps
-draw only where the policy is Light, so every other city's stream is as before. Under Light the ground's pick also leans the way New York's
-industrial zones do (`light_mix`): the farming kind (indoor farms, food plants, drinks) at 0.3 of its
-weight, logistics at twice.
+**The pick follows demand (fix pass after review, 2026-12-02).** The first version zeroed the barred
+kinds' weights and let the ground pick among what was left. In a new Empire city every industrial lot
+then went up in the first days, before any works had a market reading, piled onto a few trades
+(clean tech, fishing, logistics). By day 15, 73 of 154 works had closed: 18 assembly halls with
+unsold electronics, fisheries six blocks from the water with unsold fish, container yards and tow
+yards with no work. So under Light a new works opens as a shop does (`World::kinds_viable`): only a
+light trade the market would open now, a first one to try it or more of one that pays (cover at
+least 1.05) and sells what it makes, weighted among those by the ground (`light_options`: the kind's
+weight times the trade's share within the kind; a barred trade's share is dropped, not handed to
+the others). The fish trades open only on a lot on the water (`trade_fits`). While the market wants
+none of the light trades that fit a lot, the lot waits (the builders' round skips it, as a commercial
+sub-zone waits), unless the player drew an industry area there (then its kind's light trades, as a
+drawn area does anywhere). A player or a script building anyway gets the light trade doing best. When
+a pick from another menu would be heavy or would not fit (a rebuild, growth, a reopening), it is
+swapped the same way (`allowed_or_light`). The first version's mix tuning (farming at 0.3, logistics
+at twice) is gone: it moved the glut onto the yards. All of this draws only where the policy is
+Light, so every other city's stream is as before.
+
+**Empty and shut works.** A shut heavy works converts sooner than a trading one, as before. An empty
+works shell (no business at all) in the Empire District counts as barred too and converts sooner:
+nothing trades in it, and the land's light trades open on vacant lots by demand. A shut light works
+is not barred: it waits for the market as a shut works does anywhere (reopened, sold or demolished
+when it runs down).
 
 ## Decided (2026-12-02)
 
@@ -163,5 +180,6 @@ weight, logistics at twice.
   tower and a pencil tower), shared with no other story. See the Facts block.
 - **City story.** It can be the whole city's story, picked at New Game (or Random). A city story's
   policies apply city-wide, so an Empire city has air rights and rent support everywhere and builds
-  no new works outside districts that allow them (its industrial land builds shops). The New Game
+  only light works (warehouses, food, makers, studios) on its industrial land, as the market wants
+  them, no heavy ones. The New Game
   screen warns about this, and Random never picks it.

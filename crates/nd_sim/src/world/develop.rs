@@ -863,6 +863,7 @@ impl World {
         // while the market wants none of its kinds.
         let subs_viable = if self.commercial_bias.is_empty() { [true; 4] } else { self.commercial_subs_viable(None) };
         let decks = self.roads.alive_segments().any(|(sid, _)| self.roads.spans_lots(sid));
+        let mut light_viable: Option<Vec<BusinessKind>> = None;
         for i in 0..vacant.len() {
             if built >= self.config.max_builds_per_interval {
                 break;
@@ -900,9 +901,20 @@ impl World {
             if any_policy {
                 chance *= self.district_pull(lot_id, lu);
             }
-            // [r25-empireind] (The Empire District's industrial land builds
-            // light industry as readily as any: `build_on_named` keeps the
-            // heavy trades off it.)
+            // [r25-empireind] The Empire District's industrial land builds
+            // light industry as readily as any (`build_on_named` keeps the
+            // heavy trades off it), but only while the market wants a light
+            // trade that fits the lot (the pick follows demand, as a
+            // commercial sub-zone waits above); read once a round and again
+            // after each light works goes up. (Only where a story allows
+            // light industry only: elsewhere the stream is as before.)
+            let light = lu == LandUse::Industrial && self.industry_policy(lot_id) != crate::story_defs::IndustryPolicy::All;
+            if light {
+                let v = light_viable.get_or_insert_with(|| self.light_trades_viable_anywhere());
+                if self.light_lot_waits(lot_id, v) {
+                    continue;
+                }
+            }
             // [r4-decks] Under a raised road the ground goes to low uses
             // first: few want a home in the shade and din of a deck.
             if decks && lu == LandUse::Residential && self.deck_cap(lot_id).is_some() {
@@ -916,6 +928,9 @@ impl World {
                     self.build_on(lot_id);
                 }
                 built += 1;
+                if light {
+                    light_viable = None;
+                }
             }
         }
     }
@@ -1374,6 +1389,12 @@ impl World {
         // [sweep-sim] Cafés and bookshops on dear downtown streets.
         if let Some(k) = self.downtown_business(lot_id, lu) {
             return Some(k);
+        }
+        // [r25-empireind] Where the story allows light industry only (the
+        // Empire District), the light trade the market wants (the pick
+        // follows demand: `light_trade_for`).
+        if lu == LandUse::Industrial && self.industry_policy(lot_id) != crate::story_defs::IndustryPolicy::All {
+            return self.light_trade_for(lot_id);
         }
         if lu == LandUse::Industrial {
             let forced = self.lots.get(lot_id).and_then(|l| self.industry_bias_at(l.center)).flatten().is_some();
