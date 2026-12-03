@@ -50,6 +50,9 @@ pub(super) struct StreetLamps {
     /// [r25-walled] The street kits' lamps (`nd_procgen::street::kit`): their
     /// colour, brightness and flicker by `lamp_key`; the rest are plain.
     pub tones: HashMap<(i32, i32), nd_procgen::street::kit::LampTone>,
+    /// [r25-stories] The tops of the street kits' steam stacks
+    /// (`street_steam.rs` puffs steam out of them).
+    pub steam: Vec<Vec3>,
 }
 
 impl StreetLamps {

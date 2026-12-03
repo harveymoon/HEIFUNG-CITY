@@ -113,6 +113,9 @@ impl World {
             .find(|b| b.polygon.len() >= 3 && point_in_polygon(p, &b.polygon))
             .map(|b| b.kind)
             // [districts] a district's industry policy, under any drawn bias
+            // [r25-stories] (a painted district's only: the city story's
+            // dial does not turn every works in the city to its trade, as
+            // Eco Village's farming would)
             .or_else(|| self.districts.at(p).and_then(|d| d.industry).map(Some))
     }
 

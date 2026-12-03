@@ -353,7 +353,9 @@ impl World {
         self.redevelop_with(bid, tier, floors, value, memory, false);
         self.tag_demolition(bid, crate::buildings::DemolitionReason::Assembly);
         if had_business || lu == LandUse::Commercial {
-            let jobs = self.buildings[bid].planned_capacity().1;
+            // [r25-stories] What the rebuild is now (a works rebuilt where
+            // no industry may go up is commercial: `redevelop_with`).
+            let (jobs, lu) = (self.buildings[bid].planned_capacity().1, self.buildings[bid].land_use);
             let kind = self.pick_business_kind(lu, jobs);
             self.set_business(bid, kind.map(|k| Business::new(k, jobs)));
         }
@@ -604,8 +606,10 @@ impl World {
         self.tag_demolition(bid, crate::buildings::DemolitionReason::Redevelopment);
         if had_business {
             // The old business closes with the sale; the new building
-            // opens as what the market wants now.
-            let jobs = self.buildings[bid].planned_capacity().1;
+            // opens as what the market wants now ([r25-stories] for what
+            // the rebuild is: `redevelop_with` makes a works commercial
+            // where no industry may go up).
+            let (jobs, lu) = (self.buildings[bid].planned_capacity().1, self.buildings[bid].land_use);
             let kind = self.pick_business_kind(lu, jobs);
             self.set_business(bid, kind.map(|k| Business::new(k, jobs)));
             self.fit_business_name(bid);
@@ -726,8 +730,9 @@ impl World {
             return false;
         }
         // [r25-tall] A firm on ground since zoned for another use does not
-        // rebuild bigger in its old use there.
-        if self.estate.rezoned.contains_key(&b.lot) {
+        // rebuild bigger in its old use there; [r25-stories] nor a works
+        // where no industry may go up (the Empire District).
+        if self.estate.rezoned.contains_key(&b.lot) || self.works_barred(bid) {
             return false;
         }
         // [land-assembly] Open-ground trades spread over the land round

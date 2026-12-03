@@ -107,6 +107,7 @@ pub(super) fn sync_roads(
     stats.street_triangles = geo.triangle_count() + dress.cells.iter().map(|c| c.triangle_count()).sum::<usize>();
     lamps.lamps.clone_from(&geo.lamps);
     lamps.tones = dress.lamp_tones;
+    lamps.steam = dress.steam;
     lamps.version += 1;
     // [r25-walled] Each kit run's wires and poles (Mid band) and clutter
     // (Near band), and the puddles in a dark mirror.
@@ -165,7 +166,7 @@ impl KitKey {
         }
         self.seen = Some((d.version, generation));
         use std::hash::{Hash, Hasher};
-        let kit: Vec<(u16, nd_sim::stories::Story)> = d.list.iter().filter_map(|x| x.story.filter(|s| nd_procgen::street::kit::kit_for(*s).is_some()).map(|s| (x.id, s))).collect();
+        let kit: Vec<(u16, nd_sim::stories::Story)> = d.all().filter_map(|x| x.story.filter(|s| nd_procgen::street::kit::kit_for(*s).is_some()).map(|s| (x.id, s))).collect();
         self.key = if kit.is_empty() {
             0
         } else {

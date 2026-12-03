@@ -36,7 +36,7 @@ impl World {
     /// The district (id and policies) a building stands in, when its
     /// district has any policy.
     pub fn district_policies_of(&self, bid: BuildingId) -> Option<(u16, Policies)> {
-        if self.districts.list.is_empty() {
+        if self.districts.list.is_empty() && self.districts.city.is_none() {
             return None;
         }
         let lot = self.lots.get(self.buildings.get(bid)?.lot)?;
@@ -46,18 +46,18 @@ impl World {
     /// [stories] Whether any district has a policy set (most cities none:
     /// every hook below is skipped then).
     pub fn any_district_policy(&self) -> bool {
-        self.districts.list.iter().any(|d| !d.policies.is_none())
+        self.districts.all().any(|d| !d.policies.is_none())
     }
 
     /// Tally `amount` (to the city positive) on district `id`'s books.
     fn book_district(&mut self, id: u16, p: Policy, amount: f32) {
-        if let Some(d) = self.districts.get_mut(id) {
+        if let Some(d) = self.districts.get_story_mut(id) {
             d.books.today[p.index()] += amount;
         }
     }
 
     fn district_item(&self, id: u16, p: Policy) -> Item {
-        let name = self.districts.get(id).map_or("a district", |d| d.name.as_str());
+        let name = self.districts.get_story(id).map_or("a district", |d| d.name.as_str());
         Item::Named(format!("{name}: {}", p.label()))
     }
 
@@ -140,7 +140,22 @@ impl World {
 
     /// [stories] Share of a building's wear its heritage grant takes away.
     pub fn heritage_wear_cut(&self, bid: BuildingId) -> f32 {
+        // [r25-stories] Only where the grant is paid (`heritage_paid_on`).
+        if !self.buildings.get(bid).is_some_and(|b| self.heritage_paid_on(b.lot)) {
+            return 0.0;
+        }
         self.district_policies_of(bid).map_or(0.0, |(_, p)| HERITAGE_WEAR_CUT * p.heritage_grant / crate::stories::MAX_HERITAGE_GRANT)
+    }
+
+    /// [r25-stories] Is a heritage grant paid on `lot`? Only in a district
+    /// the player painted (for an Old Town that is where its Historic
+    /// freeze holds, `district_frozen`): the city story spreads the Old
+    /// Town's look and height limit, not its freeze, and the grant is the
+    /// price of the freeze (an Old Town city story paid 40 a building a day
+    /// to every owner in the city). A grant the player dials on a painted
+    /// district of another story is still paid there.
+    pub fn heritage_paid_on(&self, lot: LotId) -> bool {
+        self.lots.get(lot).and_then(|l| self.districts.at(l.center)).is_some()
     }
 
     /// [stories] How much cleaner a dirty plant in the district runs.
@@ -155,7 +170,7 @@ impl World {
     pub(super) fn daily_stories(&mut self) {
         // Nothing to do with no district (and no licence left over from a
         // district since removed).
-        if self.districts.list.is_empty() && self.buildings.values().all(|b| b.business.as_ref().is_none_or(|z| z.late_hours == 0)) {
+        if self.districts.list.is_empty() && self.districts.city.is_none() && self.buildings.values().all(|b| b.business.as_ref().is_none_or(|z| z.late_hours == 0)) {
             return;
         }
         let ids: Vec<BuildingId> = self.buildings.keys().collect();
@@ -185,7 +200,7 @@ impl World {
             // A grant for every standing building with a private owner (the
             // city's own are kept by their upkeep; tenants' units are the
             // host's).
-            if p.heritage_grant > 0.0 && b.operating() && b.is_grown() && !b.is_tenant() && !Self::is_civic_structure(b) {
+            if p.heritage_grant > 0.0 && b.operating() && b.is_grown() && !b.is_tenant() && !Self::is_civic_structure(b) && self.heritage_paid_on(b.lot) {
                 let owner = self.landlord_of(bid);
                 self.district_pays(id, Policy::HeritageGrant, owner, p.heritage_grant);
             }

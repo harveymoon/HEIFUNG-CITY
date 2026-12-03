@@ -614,7 +614,7 @@ impl World {
         crate::prof!("du_close_ledger_day", self.close_ledger_day());
         self.economy.ledger.roll();
         // [stories] Districts' policy books close with the ledger's day.
-        for d in self.districts.list.iter_mut() {
+        for d in self.districts.all_mut() {
             d.books.roll();
         }
         // [tax] The tax book closes with the ledger: what is collected below
@@ -899,6 +899,14 @@ impl World {
             // and relief draw them.
             if any_policy {
                 chance *= self.district_pull(lot_id, lu);
+            }
+            // [r25-stories] A story with no industry (the Empire District)
+            // builds none on its industrial land: makers' shops and
+            // showrooms go up there instead, as readily as shops are wanted
+            // (`build_on_named`; the draw below is kept, so the stream is as
+            // before).
+            if lu == LandUse::Industrial && !self.industry_allowed(lot_id) {
+                chance = self.commercial_demand_at(&self.lots[lot_id]) * 0.06;
             }
             // [r4-decks] Under a raised road the ground goes to low uses
             // first: few want a home in the shade and din of a deck.
@@ -1199,7 +1207,22 @@ impl World {
         if lot.building.is_some() || !self.site_clear(lot_id, SiteRule::STREET) {
             return None;
         }
-        let lu = self.lots[lot_id].land_use;
+        let mut lu = self.lots[lot_id].land_use;
+        // [r25-stories] Industrial land in a story with no industry (the
+        // Empire District) builds a shop or an office (the makers' shops,
+        // print shops and garment showrooms of a New York loft block); never
+        // a works, whoever asks: a forced industrial trade is refused on any
+        // land there (a logistics yard on a shop plot too), and any other
+        // trade on its industrial land goes up on commercial terms (a
+        // mechanic's or a builders' merchant's shopfront, not a works).
+        if !self.industry_allowed(lot_id) {
+            if forced.is_some_and(|k| k.industry().is_some()) {
+                return None;
+            }
+            if lu == LandUse::Industrial {
+                lu = LandUse::Commercial;
+            }
+        }
         // [r4-leisure] Commercial land goes up as its sub-zone: the
         // player's, else the city's pick; leisure is a night out.
         let sub = if forced.is_none() && lu == LandUse::Commercial { self.commercial_sub_for_new_building(lot_id, None) } else { None };

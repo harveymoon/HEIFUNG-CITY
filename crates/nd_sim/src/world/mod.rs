@@ -139,6 +139,8 @@ mod stories;
 #[cfg(test)]
 mod stories_tests;
 #[cfg(test)]
+mod city_story_tests;
+#[cfg(test)]
 mod districts_tests;
 mod driving;
 mod industry;

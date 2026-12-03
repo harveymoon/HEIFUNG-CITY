@@ -170,8 +170,8 @@ impl World {
     /// any block, and grow into denser types there (answer 5).
     pub fn stacks_quarter(&self, lot: LotId, look: Option<crate::districts::Look>) -> bool {
         use crate::districts::Look;
-        use crate::stories::Story;
-        matches!(look, Some(Look::Kowloon | Look::Patchwork)) || self.district_of_lot(lot).and_then(|d| d.story).is_some_and(|s| matches!(s, Story::WalledQuarter | Story::Shantytown))
+        // [r25-stories] the stories whose table row says `self_built`
+        matches!(look, Some(Look::Kowloon | Look::Patchwork)) || self.district_of_lot(lot).and_then(|d| d.story).is_some_and(|s| s.def().factors.self_built)
     }
 
     /// [r25-dense] (Harvey's answer 5) May a building going up on `lot`

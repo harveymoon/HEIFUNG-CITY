@@ -202,7 +202,8 @@ impl World {
     /// [malls] How readily malls go up on `lot`: its district's story
     /// (`Story::mall_bias`), 1 elsewhere.
     pub fn mall_bias(&self, lot: LotId) -> f32 {
-        self.district_of_lot(lot).and_then(|d| d.story).map_or(1.0, |s| s.mall_bias())
+        // [r25-stories] a custom district's own bias first
+        self.district_of_lot(lot).and_then(|d| d.mall_bias.or(d.story.map(|s| s.mall_bias()))).unwrap_or(1.0)
     }
 
     /// [malls] Whether a new commercial building on `lot_id` at `tier`

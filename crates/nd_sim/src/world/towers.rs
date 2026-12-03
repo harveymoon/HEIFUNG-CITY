@@ -107,7 +107,8 @@ impl World {
     pub fn height_limit_at(&self, lot: LotId) -> Option<f32> {
         let l = self.lots.get(lot)?;
         let mut lim = self.skyline.limit;
-        if let Some(d) = self.districts.at(l.center).and_then(|d| d.height_limit) {
+        // [r25-stories] the city story's limit outside the districts
+        if let Some(d) = self.districts.story_at(l.center).and_then(|d| d.height_limit) {
             lim = Some(lim.map_or(d, |x| x.min(d)));
         }
         // [airport] Under an approach surface: the surface's height over the lot.
@@ -391,7 +392,7 @@ impl World {
             if !b.is_grown() || b.land_use == LandUse::Park || b.plot.tower.is_some() {
                 continue;
             }
-            if !self.buyable(bid) {
+            if !self.air_rights_sellable(bid) {
                 return None;
             }
             out.push(lid);
@@ -705,7 +706,9 @@ impl World {
         let lu = self.lots[primary].land_use;
         let value = self.lot_value(primary);
         let day = self.clock.day() as u32;
-        let tower = Tower { height, design: design.unwrap_or_else(|| TowerDesign::for_seed(seed, height)), seed, started_day: day, topped_out_day: None, record_bid };
+        // [r25-stories] The story's own supertalls (the neutral four on plain land).
+        let story = self.district_of_lot(primary).and_then(|d| d.story);
+        let tower = Tower { height, design: design.unwrap_or_else(|| TowerDesign::for_story(seed, height, story)), seed, started_day: day, topped_out_day: None, record_bid };
         let floors = tower.floors();
         let memory = format!("Our block was bought by {dev_name} for {name}. We had to go.");
         let bid = match self.lots[primary].building {

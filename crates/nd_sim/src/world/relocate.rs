@@ -116,7 +116,9 @@ impl World {
         self.lots
             .iter()
             .filter(|(id, l)| {
-                l.land_use == m.land_use && l.area() >= m.area * 0.5 && self.lot_free_for(*id, SiteRule::STREET)
+                // [r25-stories] A works moves out of the Empire District,
+                // never within it (its lots build no works).
+                l.land_use == m.land_use && l.area() >= m.area * 0.5 && self.lot_free_for(*id, SiteRule::STREET) && (m.land_use != LandUse::Industrial || self.industry_allowed(*id))
             })
             .map(|(id, l)| (l.center.distance(m.from), id))
             .filter(|(d, _)| *d <= RELOCATE_REACH)

@@ -2,6 +2,7 @@
 //! corners, mid-block crossings, signals).
 
 use super::*;
+use super::kit::KitColours;
 
 /// Everything the passes of [`generate_street`] share, worked out once:
 /// the runs and their height profiles, the junction corners, the tapers,
@@ -343,7 +344,7 @@ pub fn generate_street_dressed(inp: &StreetInput, districts: Option<&nd_sim::dis
     let node_z = |n: NodeId| inp.heights.get(n.0 as usize).copied().unwrap_or(0.0);
     let profiles: Vec<(Vec<Vec2>, Vec<f32>)> = if inp.heights.is_empty() { Vec::new() } else { runs.iter().map(|r| run_profile(inp.roads, r, &node_z, inp.inner)).collect() };
     let mut cx = StreetCtx::new(inp, &runs, &profiles);
-    if let Some(d) = districts.filter(|d| d.list.iter().any(|x| x.story.is_some_and(|s| super::kit::kit_for(s).is_some()))) {
+    if let Some(d) = districts.filter(|d| d.all().any(|x| x.story.is_some_and(|s| super::kit::kit_for(s).is_some()))) {
         cx.run_story = super::kit::run_stories(inp.roads, &runs, d);
         cx.node_story = super::kit::node_stories(inp.roads, &cx.arm_run, &cx.run_story);
         for (ri, k) in cx.run_story.iter().enumerate() {

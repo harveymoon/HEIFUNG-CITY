@@ -383,7 +383,7 @@ impl World {
             .filter(|(id, l)| l.land_use == LandUse::Commercial && self.lot_free_for(*id, SiteRule::STREET))
             .map(|(id, l)| {
                 // [r4-harbour] (Harbour Pastel is one too.)
-                let quarter = self.districts.at(l.center).is_some_and(|d| d.commercial.is_some_and(crate::districts::CommercialSpec::tourist_quarter));
+                let quarter = self.districts.story_at(l.center).is_some_and(|d| d.commercial.is_some_and(crate::districts::CommercialSpec::tourist_quarter));
                 let pull: f32 = sights.iter().map(|(p, s)| s / (1.0 + p.distance(l.center) / 300.0)).sum();
                 // [waterfront] Rooms with a view: a hotel on the water first
                 // (after a tourist quarter), drawn as a waterfront hotel.

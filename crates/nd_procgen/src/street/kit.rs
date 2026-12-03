@@ -36,148 +36,14 @@ use nd_sim::districts::Districts;
 use nd_sim::hash::{mix, unit};
 use nd_sim::stories::Story;
 
-/// A street lamp's shape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LampModel {
-    /// A concrete pole with a cobra head out over the road (sodium).
-    Cobra,
-    /// A steel pipe on a short bracket with a bare fluorescent tube.
-    Tube,
-    /// A black post with a crossbar, two warm globes and a banner.
-    Lanterns,
-}
-
-/// How a kit lights its street.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LampKit {
-    /// The models used, by weight (picked per lamp by a hash of its place).
-    pub models: &'static [(LampModel, f32)],
-    /// Light colour (linear) per model, in `models` order.
-    pub rgb: &'static [[f32; 3]],
-    /// Brightness against a plain street lamp (1).
-    pub brightness: f32,
-    /// Metres between lamps along the street (lamps alternate sides),
-    /// low and high: each gap is picked between them.
-    pub spacing: (f32, f32),
-    /// Share of lamps that are dead (a post, no light).
-    pub dead: f32,
-    /// Share of lamps that flicker.
-    pub flicker: f32,
-    /// Both sides at each stop (a lit strip) instead of alternating.
-    pub paired: bool,
-}
-
-/// Overhead wires.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wires {
-    None,
-    /// Festoons of bulbs and banners strung across the street.
-    Festoons,
-    /// Poles both sides, cables along and across, service drops to the
-    /// facades, transformers and junction boxes: a tangle.
-    Tangle,
-}
-
-/// What stands on the pavement besides the plain furniture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Clutter {
-    None,
-    /// Rubbish bags, crates, stacked stools, gas bottles, hand carts and
-    /// water pipes along the walls.
-    Alley,
-    /// Lit sign boards, vending machines, bollards with lit tops, planters.
-    Strip,
-}
-
-/// The gate a kit raises over a street where it enters the district.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Gate {
-    /// Rough concrete piers and a steel lintel hung with hand-painted boards.
-    Walled,
-    /// A tall lit arch with the district's name.
-    Neon,
-}
-
-/// A story's street kit (looks only).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct StreetKit {
-    pub story: Story,
-    /// Multipliers on the palette's asphalt, paving and kerb colours.
-    pub asphalt: [f32; 3],
-    pub paving: [f32; 3],
-    pub kerb: [f32; 3],
-    /// Worn surfaces (cracks, patches, grit) whatever the land value.
-    pub worn: bool,
-    /// Kerb grime at least this (0..1).
-    pub grime: f32,
-    /// Road paint brightness (1: fresh).
-    pub markings: f32,
-    /// Puddles per 100 m of street.
-    pub puddles: f32,
-    pub lamp: LampKit,
-    pub wires: Wires,
-    pub clutter: Clutter,
-    pub gate: Option<Gate>,
-    /// Street trees as on a plain street of that land value.
-    pub trees: bool,
-    /// The plain street's wooden poles on a cheap street.
-    pub plain_poles: bool,
-}
-
-/// Sodium orange.
-const SODIUM: [f32; 3] = [1.0, 0.52, 0.16];
-/// Cold fluorescent, a little green.
-const FLUORESCENT: [f32; 3] = [0.72, 0.95, 0.86];
-/// Warm amber.
-const AMBER: [f32; 3] = [1.0, 0.62, 0.28];
-
-/// [r25-walled] The Walled Quarter: dark and scary, lots of wires. Few dim
-/// lamps 25-40 m apart, a quarter dead and some flickering; dark, worn,
-/// wet ground with puddles; faded paint; a tangle of cables overhead.
-pub static WALLED: StreetKit = StreetKit {
-    story: Story::WalledQuarter,
-    asphalt: [0.55, 0.56, 0.58],
-    paving: [0.52, 0.52, 0.5],
-    kerb: [0.6, 0.6, 0.58],
-    worn: true,
-    grime: 0.85,
-    markings: 0.3,
-    puddles: 7.0,
-    lamp: LampKit { models: &[(LampModel::Cobra, 0.55), (LampModel::Tube, 0.45)], rgb: &[SODIUM, FLUORESCENT], brightness: 0.45, spacing: (25.0, 40.0), dead: 0.25, flicker: 0.2, paired: false },
-    wires: Wires::Tangle,
-    clutter: Clutter::Alley,
-    gate: Some(Gate::Walled),
-    trees: false,
-    plain_poles: false,
-};
-
-/// [r25-walled] Afterglow Mile: warm bright lamps in pairs, lit sign boards
-/// and busy pavements, festoons across the strip, an arch at each end.
-pub static AFTERGLOW: StreetKit = StreetKit {
-    story: Story::AfterglowMile,
-    asphalt: [0.62, 0.58, 0.6],
-    paving: [0.95, 0.82, 0.78],
-    kerb: [0.9, 0.85, 0.82],
-    worn: false,
-    grime: 0.0,
-    markings: 1.0,
-    puddles: 0.0,
-    lamp: LampKit { models: &[(LampModel::Lanterns, 1.0)], rgb: &[AMBER], brightness: 1.35, spacing: (18.0, 22.0), dead: 0.0, flicker: 0.0, paired: true },
-    wires: Wires::Festoons,
-    clutter: Clutter::Strip,
-    gate: Some(Gate::Neon),
-    trees: true,
-    plain_poles: false,
-};
+// [r25-stories] The kits' data (lamps, wires, clutter, gates, colours) is
+// the story table's `street_kit` (`nd_sim::story_defs`); this file draws it.
+pub use nd_sim::story_defs::{Clutter, Gate, LampKit, LampModel, StreetKit, Wires, AMBER, FLUORESCENT, SODIUM};
 
 /// The street kit of a story, or `None`: the plain street (every story
-/// without a kit yet, and no story).
+/// without a kit yet, and no story). From the story table.
 pub fn kit_for(story: Story) -> Option<&'static StreetKit> {
-    match story {
-        Story::WalledQuarter => Some(&WALLED),
-        Story::AfterglowMile => Some(&AFTERGLOW),
-        _ => None,
-    }
+    story.def().street_kit.as_ref()
 }
 
 /// The story of each run's kit (`None`: the plain street): see the module
@@ -203,7 +69,8 @@ pub(super) fn run_stories(roads: &RoadNetwork, runs: &[Run], districts: &Distric
                 let right = Vec2::new(-d.y, d.x);
                 for side in [-1.0f32, 1.0] {
                     total += 1;
-                    if let Some(st) = districts.at(p + right * side * reach).and_then(|x| x.story).filter(|st| kit_for(*st).is_some()) {
+                    // [r25-stories] the city story's kit outside the districts
+                    if let Some(st) = districts.story_at(p + right * side * reach).and_then(|x| x.story).filter(|st| kit_for(*st).is_some()) {
                         counts[Story::ALL.iter().position(|x| *x == st).unwrap_or(0)] += 1;
                     }
                 }
@@ -271,11 +138,14 @@ pub struct StreetDressing {
     pub puddles: MeshData,
     /// The kit lamps' lights by [`lamp_key`]; a lamp not here is a plain one.
     pub lamp_tones: HashMap<(i32, i32), LampTone>,
+    /// [r25-stories] Where steam rises from the street (the top of each
+    /// steam stack over a manhole): the renderer puffs it.
+    pub steam: Vec<Vec3>,
 }
 
 impl StreetDressing {
     pub fn is_empty(&self) -> bool {
-        self.cells.is_empty() && self.puddles.is_empty() && self.lamp_tones.is_empty()
+        self.cells.is_empty() && self.puddles.is_empty() && self.lamp_tones.is_empty() && self.steam.is_empty()
     }
 }
 
@@ -283,14 +153,21 @@ fn tint(c: [f32; 3], k: [f32; 3]) -> [f32; 3] {
     [c[0] * k[0], c[1] * k[1], c[2] * k[2]]
 }
 
-impl StreetKit {
-    pub fn asphalt_c(&self, pal: &Palette) -> [f32; 4] {
+/// A kit's ground colours over a palette.
+pub trait KitColours {
+    fn asphalt_c(&self, pal: &Palette) -> [f32; 4];
+    fn paving_c(&self, pal: &Palette) -> [f32; 4];
+    fn kerb_c(&self, pal: &Palette) -> [f32; 4];
+}
+
+impl KitColours for StreetKit {
+    fn asphalt_c(&self, pal: &Palette) -> [f32; 4] {
         rgba(tint(pal.asphalt, self.asphalt))
     }
-    pub fn paving_c(&self, pal: &Palette) -> [f32; 4] {
+    fn paving_c(&self, pal: &Palette) -> [f32; 4] {
         rgba(tint(pal.paving, self.paving))
     }
-    pub fn kerb_c(&self, pal: &Palette) -> [f32; 4] {
+    fn kerb_c(&self, pal: &Palette) -> [f32; 4] {
         rgba(tint(pal.curb, self.kerb))
     }
 }
@@ -691,6 +568,82 @@ pub(super) fn strip_clutter(g: &mut Geometry, len: f32, hw: f32, seed: u64, at: 
     }
 }
 
+/// [r25-stories] The Empire District's pavements and kerbs: fire hydrants,
+/// newspaper boxes, rubbish bags, a yellow cab pulled in at the kerb, and
+/// now and then an orange-and-white steam stack over a manhole in the road
+/// (its top goes to `steam` for the renderer's puffs).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn grid_clutter(g: &mut Geometry, steam: &mut Vec<Vec3>, len: f32, hw: f32, seed: u64, at: &dyn Fn(f32, f32, f32) -> (Vec2, Vec2, Vec2), ok: &dyn Fn(Vec2, f32, f32) -> bool) {
+    const YELLOW: [f32; 3] = [0.95, 0.68, 0.05];
+    for side in [-1.0f32, 1.0] {
+        let mut s = 3.0 + 5.0 * unit(mix(seed ^ 0xE3, side.to_bits() as u64));
+        while s < len - 3.0 {
+            let hh = unit(mix(seed ^ 0xE5u64, (s.to_bits() as u64) ^ side.to_bits() as u64));
+            let kind = (hh * 10.0) as u32;
+            let off = match kind {
+                0..=1 => hw + 0.55,
+                2..=3 => hw - 1.15,
+                4 => hw * 0.45,
+                _ => hw + SIDEWALK - 0.6,
+            };
+            let (p, d, right) = at(s, side, off);
+            if ok(p, s, side) {
+                let yaw = d.y.atan2(d.x);
+                let out = Vec3::new(-right.x, 0.0, -right.y) * side;
+                let a3 = Vec3::new(d.x, 0.0, d.y);
+                match kind {
+                    0..=1 => {
+                        // A fire hydrant at the kerb: red or yellow.
+                        let col = if hh * 100.0 % 2.0 < 1.0 { [0.62, 0.05, 0.04] } else { YELLOW };
+                        let q = p;
+                        g.part(Metal).cylinder(q, 0.15, 0.13, 0.0, 0.62, 8, rgba(col));
+                        g.part(Metal).cylinder_capped(q, 0.17, 0.08, 0.62, 0.8, 8, false, true, rgba(col));
+                        g.part(Metal).boxed(Vec3::new(p.x, 0.45, p.y), Vec3::new(0.42, 0.1, 0.1), yaw, rgba(col));
+                    }
+                    2..=3 => {
+                        // A yellow cab pulled in at the kerb.
+                        let c = Vec3::new(p.x, 0.52, p.y);
+                        g.part(Metal).boxed(c, Vec3::new(4.6, 0.75, 1.8), yaw, rgba(YELLOW));
+                        g.part(Glass).boxed(c + Vec3::Y * 0.6 - a3 * 0.2, Vec3::new(2.3, 0.55, 1.62), yaw, rgba([0.06, 0.07, 0.08]));
+                        g.part(Matte).boxed(c + Vec3::Y * 0.02, Vec3::new(4.62, 0.12, 1.82), yaw, rgba([0.04, 0.04, 0.04]));
+                        g.part(Glow).boxed(c + Vec3::Y * 0.96 - a3 * 0.2, Vec3::new(0.7, 0.22, 0.3), yaw, rgba([2.8, 2.2, 0.6]));
+                        for (fx, fz) in [(1.45f32, 0.86f32), (1.45, -0.86), (-1.45, 0.86), (-1.45, -0.86)] {
+                            let w = c - Vec3::Y * 0.2 + a3 * fx + out * fz;
+                            g.part(Matte).boxed(w, Vec3::new(0.62, 0.62, 0.2), yaw, rgba([0.03, 0.03, 0.03]));
+                        }
+                    }
+                    4 => {
+                        // A steam stack over a manhole: an orange cone with
+                        // white bands, steam puffing out of its top.
+                        let q = p;
+                        g.part(Matte).cylinder(q, 0.5, 0.18, 0.0, 1.9, 10, rgba([0.95, 0.4, 0.05]));
+                        for y in [0.55f32, 1.25] {
+                            g.part(Matte).cylinder_capped(q, 0.5 - y * 0.17 + 0.02, 0.5 - (y + 0.22) * 0.17 + 0.02, y, y + 0.22, 10, false, false, rgba([0.92, 0.92, 0.9]));
+                        }
+                        steam.push(Vec3::new(p.x, 1.95, p.y));
+                    }
+                    5..=6 => {
+                        // Newspaper boxes in a row against the kerb side.
+                        for k in 0..3 {
+                            let col = [[0.1, 0.2, 0.55], [0.75, 0.1, 0.08], [0.9, 0.85, 0.75], [0.1, 0.4, 0.2]][((hh * 37.0) as usize + k) % 4];
+                            let c = Vec3::new(p.x, 0.55, p.y) + a3 * (k as f32 * 0.55 - 0.55);
+                            g.part(Metal).boxed(c, Vec3::new(0.48, 1.1, 0.42), yaw, rgba(col));
+                        }
+                    }
+                    _ => {
+                        // Rubbish bags piled at the kerb side, black and grey.
+                        for k in 0..4 {
+                            let c = Vec3::new(p.x, 0.3, p.y) + a3 * (k as f32 * 0.5 - 0.75) + out * (0.15 * (k % 2) as f32);
+                            g.part(Matte).boxed(c, Vec3::new(0.55, 0.6, 0.5), yaw + k as f32 * 0.4, rgba(if k % 3 == 0 { [0.35, 0.35, 0.36] } else { [0.04, 0.04, 0.05] }));
+                        }
+                    }
+                }
+            }
+            s += 6.0 + 9.0 * hh;
+        }
+    }
+}
+
 // ── puddles ─────────────────────────────────────────────────────────────────
 
 /// Puddles on a run's carriageway and pavements: irregular flat shapes a
@@ -809,9 +762,11 @@ pub(super) fn dress_run(kit: &StreetKit, dress: &mut StreetDressing, walk: &[Vec
         Wires::Festoons => festoons(g, len, hw, seed, at, ok),
         Wires::None => {}
     });
+    let mut steam = Vec::new();
     g.lod(Lod::Near, |g| match kit.clutter {
         Clutter::Alley => alley_clutter(g, walk, len, hw, seed, at, ok),
         Clutter::Strip => strip_clutter(g, len, hw, seed, at, ok),
+        Clutter::Grid => grid_clutter(g, &mut steam, len, hw, seed, at, ok),
         Clutter::None => {}
     });
     let mut pud = MeshData::default();
@@ -827,7 +782,11 @@ pub(super) fn dress_run(kit: &StreetKit, dress: &mut StreetDressing, walk: &[Vec
         for p in pud.positions.iter_mut() {
             p[1] += h(Vec2::new(p[0], p[2]));
         }
+        for p in steam.iter_mut() {
+            p.y += h(Vec2::new(p.x, p.z));
+        }
     }
+    dress.steam.extend(steam);
     if g.parts.iter().any(|m| !m.is_empty()) || g.has_detail() {
         dress.cells.push(g);
     }

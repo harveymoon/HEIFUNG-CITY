@@ -120,6 +120,9 @@ fn pick_style(lot: &Lot, land_use: LandUse, floors: u8, tier: Tier, seed: u64, r
         (Some(PowerPlantKind::Geothermal), _) => Style::PowerGeothermal,
         (None, Some(_)) if tier == Tier::Low || floors < 2 => Style::ParkingLot,
         (None, Some(_)) => Style::CarPark,
+        // [r25-stories] A height-limited story's landmark (its district's
+        // biggest shop or hall) in the story's landmark style.
+        (None, None) if !extras.rooftop_pad && extras.landmark.is_some() => extras.landmark.unwrap(),
         // [economy] The new trades wear their own look whatever the zone or
         // the district: a car dealer is a car dealer in any architecture.
         // [r4-harbour] The front's own hotel, seafood shack and fish market
@@ -136,6 +139,9 @@ fn pick_style(lot: &Lot, land_use: LandUse, floors: u8, tier: Tier, seed: u64, r
         // [r4-skyline] In Neo Tokyo Heights a hotel is a tower with a helipad
         // (a pad of its own, so a flagged one keeps it too).
         (None, None) if extras.look == Some(nd_sim::districts::Look::SkylineLuxe) && skyline::trade_style(extras.business).is_some() => skyline::trade_style(extras.business).unwrap(),
+        // [r25-stories] The Empire District's diner is the chrome diner, its
+        // grocer and baker the corner bodega (other trades keep theirs).
+        (None, None) if !extras.rooftop_pad && extras.look == Some(nd_sim::districts::Look::Empire) && empire_trade(extras.business).is_some() => empire_trade(extras.business).unwrap(),
         (None, None) if extras.business.is_some_and(business_look_wins) => {
             let options = industry_styles(extras.business.unwrap(), tier).unwrap();
             pick_industry_style(options, extras.neighbours, &mut rng)
@@ -302,15 +308,22 @@ pub fn industry_styles(kind: nd_sim::BusinessKind, tier: Tier) -> Option<&'stati
     })
 }
 
+/// [r25-stories] The Empire District's own trade looks.
+fn empire_trade(kind: Option<nd_sim::BusinessKind>) -> Option<Style> {
+    use nd_sim::BusinessKind as B;
+    match kind? {
+        B::Diner => Some(Style::ChromeDiner),
+        B::Grocery | B::Bakery => Some(Style::Bodega),
+        _ => None,
+    }
+}
+
 /// [economy] Businesses whose own look wins over a district's look and
 /// the land use's menu: the trades the economy opens by pressure.
 pub fn business_look_wins(kind: nd_sim::BusinessKind) -> bool {
-    use nd_sim::BusinessKind as B;
-    matches!(
-        kind,
-        B::Mechanic | B::CarDealer | B::TrashCompany | B::BikeShop | B::CowFarm | B::ChickenFarm | B::Slaughterhouse | B::StripMine | B::Marina | B::FishingPort | B::FishGutting | B::FishStickFactory | B::FishMarket | B::SeafoodRestaurant | B::GolfRange | B::ArtStudio | B::Gallery | B::Smelter | B::Feedlot | B::ChemicalWorks | B::BeachResort | B::PierRestaurant | B::BeachBar | B::BoatRental | B::ScrapYard | B::FreightForwarder | B::Contractor | B::BuildersMerchant
-            | B::Brewery | B::Distillery | B::Bottler | B::DrugMaker | B::Quarry | B::CementWorks | B::BatchingPlant | B::SawMill | B::TextileMill | B::GarmentWorkshop | B::FashionWholesaler
-    ) || kind.is_eat_or_go_out()
+    // [r25-stories] The list lives in the sim (a story's landmark is never
+    // one of these trades).
+    kind.wears_own_look()
 }
 
 /// Weighted pick among an industry's looks, clustering by neighbours (not

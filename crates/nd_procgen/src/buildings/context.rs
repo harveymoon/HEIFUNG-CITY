@@ -326,6 +326,9 @@ pub struct Extras<'a> {
     /// of them, [`RoomLight::Own`]; the neon strip's offices and flats keep
     /// one pane in eight, see [`NEON_STRIP_ACCENT`]). `None`: no story.
     pub night_story: Option<f32>,
+    /// [r25-stories] The story's landmark style when the building is its
+    /// district's landmark (`World::story_landmark_style`).
+    pub landmark: Option<super::Style>,
     /// [power] A grid battery: size, share full and flow (see
     /// [`Ctx::battery`]).
     pub battery: Option<(nd_sim::BatteryKind, f32, f32)>,
@@ -428,7 +431,7 @@ pub struct Extras<'a> {
 
 impl Default for Extras<'_> {
     fn default() -> Self {
-        Self { prime_site: false, split: 0, rooftop: 0, plant_scale: 1.0, parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, story: None, night_story: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_by_water: false, site_crew: 0, site_clear: 0.0, site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, ground: None }
+        Self { prime_site: false, split: 0, rooftop: 0, plant_scale: 1.0, parking: None, plant: None, powered: 1.0, park: None, depot: false, rail: None, port: None, construction: None, demolition: None, neighbours: &[], service: None, animated_rotors: false, field: None, animated_cranes: false, dynamic_lights: false, business: None, fleet: 0.5, rooftop_pad: false, look: None, story: None, night_story: None, landmark: None, metro: false, cable: false, battery: None, form: None, tower: None, megablock: None, brand: None, annex: None, shore: None, pier: None, park_look: None, units: &[], boxes_of: None, real_boxes: false, overhead: &[], waste_fill: 0.0, site: None, ghost_signs: &[], site_pile: &[], site_by_water: false, site_crew: 0, site_clear: 0.0, site_builder: None, fleet_colour: None, ads: None, shop_marks: &[], own: None, live_parked: false, bike_park: None, ground: None }
     }
 }
 

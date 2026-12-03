@@ -97,7 +97,7 @@ pub fn surroundings(w: &nd_sim::World, lighting: &Lighting, underground: bool, e
         }
         n += 1.0;
         floors += b.floors.max(1) as f32;
-        let look = w.districts.at(lot.center).and_then(|d| d.look_for(b.land_use));
+        let look = w.districts.story_at(lot.center).and_then(|d| d.look_for(b.land_use));
         use nd_sim::districts::Look;
         use nd_sim::LandUse;
         neon += match (b.land_use, look) {

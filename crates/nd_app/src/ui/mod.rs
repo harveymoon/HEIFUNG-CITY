@@ -58,6 +58,8 @@ mod inspector;
 /// [ledger] Accounts in the inspectors, Economy, Money flow.
 mod ledger;
 pub mod newgame;
+/// [r25-stories] The city story: New Game's Story step, the District tool's row, the offer on loading an older city.
+pub mod city_story;
 /// [r25-site] New Game, Real place: the site picker and its picture.
 pub mod real_place;
 /// [r25-site] The data credits window.
@@ -372,6 +374,7 @@ pub(crate) fn side_panel(
     toll::window(ctx, &mut p, content);
     road::window(ctx, &mut p, content);
     newgame::window(ctx, &mut p, content);
+    city_story::offer_window(ctx, &mut p, content);
     history::window(ctx, &mut p, content);
     title::screen(ctx, &mut p);
     credits::window(ctx, &mut p);

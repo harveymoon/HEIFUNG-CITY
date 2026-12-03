@@ -83,7 +83,7 @@ pub fn group(s: Style) -> &'static str {
         BeachResort | WaterfrontHotel | PierRestaurant | BeachBar | BoatRental => "Waterfront",
         DomeHouse | SaucerHouse | PopsicleDome | TwinDomes | DomePods | CapsuleTower | SaucerStack | StiltTower | DomeHall | DomeCampus => "Capsule district",
         StripMall | Mall | MegaMall => "Malls",
-        // [r4-brick] Foundry Row's look.
+        // [r4-brick] Brick & Steel (Foundry Row's look until it became the Empire District; custom districts).
         BrickRow | WarehouseLoft | MillLofts | BrickWorkshop | CornerPub | UnionHall | SawtoothFactory | FoundryWorks | GasWorks | LoftEstate => "Brick & Steel",
         LanternShophouse | AlleyWalkups | StallRows | FoodCourt | TeaHouse | LanternMarket | AlleyWorkshops | BackKitchens | LanternCompound => "Lantern Alley",
         GardenHouse | Bungalow | CulDeSac | ShoppingParade | GardenCentre | CornerCafe | GardenManor => "Garden suburb",
@@ -102,6 +102,10 @@ pub fn group(s: Style) -> &'static str {
         // [r25-walled] The two stories' own buildings.
         FusedBlock | ClinicRow => "Walled Quarter",
         VenueTower | KaraokeTower | BarFlats => "Afterglow Mile",
+        // [r25-stories] The Empire District's look.
+        Brownstone | WalkUp | CastIronLoft | PreWarBlock | DecoSetback | Bodega | ChromeDiner => "Empire District",
+        // [r25-stories] The height-limited stories' landmarks.
+        TownHallClock | Glasshouse | WaterTowerMarket | TimberTower | LighthouseHotel => "Attractions",
         // [r4-leisure-places]
         Diner | NoodleBar | PizzaPlace | DriveThrough | FoodHallShed | StreetFoodLot | FineDining | BubbleTea | Pub | KaraokeBoxes | Multiplex | Theatre | MusicHall | BowlingAlley | GameArcade | Gym | ComedyClub => "Eat and go out",
         #[allow(unreachable_patterns)]
@@ -110,7 +114,7 @@ pub fn group(s: Style) -> &'static str {
 }
 
 /// Every section, in catalogue order.
-pub const GROUPS: [&str; 32] = [
+pub const GROUPS: [&str; 33] = [
     "Residential",
     "Commercial",
     "Industrial",
@@ -141,6 +145,7 @@ pub const GROUPS: [&str; 32] = [
     "Skyline Luxe",
     "Walled Quarter",
     "Afterglow Mile",
+    "Empire District",
     "Eat and go out",
     "Other",
 ];
@@ -148,7 +153,7 @@ pub const GROUPS: [&str; 32] = [
 /// The land use a section's forced styles are drawn for.
 fn group_land_use(g: &str) -> LandUse {
     match g {
-        "Residential" | "Homes and estates" | "Capsule district" | "Brick & Steel" | "Lantern Alley" | "Garden suburb" | "Harbour Pastel" | "Solarpunk Green" | "Old Stone" | "Glass Campus" | "Patchwork" | "Skyline Luxe" | "Walled Quarter" | "Afterglow Mile" => LandUse::Residential,
+        "Residential" | "Homes and estates" | "Capsule district" | "Brick & Steel" | "Lantern Alley" | "Garden suburb" | "Harbour Pastel" | "Solarpunk Green" | "Old Stone" | "Glass Campus" | "Patchwork" | "Skyline Luxe" | "Walled Quarter" | "Afterglow Mile" | "Empire District" => LandUse::Residential,
         "Commercial" | "Shops and trades" | "Malls" | "Parking" | "League towers" => LandUse::Commercial,
         "Entertainment" | "Waterfront" | "Eat and go out" => LandUse::Entertainment,
         "Civic" | "City services" | "Attractions" | "Transit and rail" => LandUse::Civic,
@@ -327,7 +332,21 @@ pub fn entries(rules: &BuildingRules) -> Vec<Entry> {
                 tiers = vec![Tier::Low, Tier::Mid, Tier::High];
             }
             let mut variants = Vec::new();
+            // [r25-stories] The league tower shows every design in turn
+            // (`geometry` takes the design from the seed): variant 2k and
+            // 2k+1 are design k (`TowerDesign::ALL`), low and tall.
+            if style == Style::Supertall {
+                let n = nd_sim::towers::TowerDesign::ALL.len() as u64;
+                for d in 0..n {
+                    for floors in [60u8, 120] {
+                        variants.push(Variant { tier: Tier::High, floors, seed: n * (0x5EED_7000 + floors as u64) + d });
+                    }
+                }
+            }
             for &tier in &tiers {
+                if style == Style::Supertall {
+                    break;
+                }
                 for &floors in heights(style, def.family) {
                     for k in 0..SEEDS {
                         // A seed of its own per style, tier, height and k.
@@ -348,7 +367,7 @@ pub fn geometry(e: &Entry, v: Variant, rules: &BuildingRules, palette: &Palette)
     let lot = lot(w, d, e.land_use);
     let tower = (e.style == Style::Supertall).then(|| nd_sim::towers::Tower {
         height: (v.floors as f32 * 4.0).clamp(120.0, 900.0),
-        design: nd_sim::towers::TowerDesign::ALL[(v.seed % 4) as usize],
+        design: nd_sim::towers::TowerDesign::ALL[(v.seed % nd_sim::towers::TowerDesign::ALL.len() as u64) as usize],
         seed: v.seed,
         started_day: 0,
         topped_out_day: Some(1),

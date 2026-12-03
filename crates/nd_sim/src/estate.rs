@@ -497,6 +497,9 @@ impl Convoy {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EstateStats {
+    /// [r25-stories] Works in the Empire District rebuilt as shops by their
+    /// owners (`World::convert_works`).
+    pub works_converted_total: u32,
     pub buyouts_total: u32,
     pub merges_total: u32,
     pub branches_total: u32,

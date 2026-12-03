@@ -72,6 +72,10 @@ pub enum ResidentialSpec {
     /// the rich over a hectic podium of shops, twin towers on a sky bridge,
     /// pools on the roofs. Appended.
     SkylineLuxe,
+    /// [r25-stories] The Empire District (New York): brownstones with
+    /// stoops, brick walk-ups with fire escapes, cast-iron lofts, pre-war
+    /// apartment blocks, Art Deco setback towers. Appended.
+    Empire,
 }
 
 /// How the shops in a district grow.
@@ -121,10 +125,14 @@ pub enum CommercialSpec {
     /// bakeries first). A spec of its own: the Neon strip keeps its towers
     /// for Afterglow Mile and custom districts. Appended.
     SkylineLuxe,
+    /// [r25-stories] The Empire District's street: bodegas and delis on the
+    /// corners, the chrome diner, cast-iron lofts with shops under them,
+    /// Art Deco office towers. Appended.
+    Empire,
 }
 
 impl ResidentialSpec {
-    pub const ALL: [ResidentialSpec; 12] = [ResidentialSpec::Kowloon, ResidentialSpec::Suburban, ResidentialSpec::Eco, ResidentialSpec::Capsule, ResidentialSpec::BrickSteel, ResidentialSpec::Lantern, ResidentialSpec::Garden, ResidentialSpec::HarbourPastel, ResidentialSpec::SolarpunkGreen, ResidentialSpec::GlassCampus, ResidentialSpec::Patchwork, ResidentialSpec::SkylineLuxe];
+    pub const ALL: [ResidentialSpec; 13] = [ResidentialSpec::Kowloon, ResidentialSpec::Suburban, ResidentialSpec::Eco, ResidentialSpec::Capsule, ResidentialSpec::BrickSteel, ResidentialSpec::Lantern, ResidentialSpec::Garden, ResidentialSpec::HarbourPastel, ResidentialSpec::SolarpunkGreen, ResidentialSpec::GlassCampus, ResidentialSpec::Patchwork, ResidentialSpec::SkylineLuxe, ResidentialSpec::Empire];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -140,6 +148,7 @@ impl ResidentialSpec {
             ResidentialSpec::GlassCampus => "Glass Campus",
             ResidentialSpec::Patchwork => "Patchwork",
             ResidentialSpec::SkylineLuxe => "Skyline Luxe",
+            ResidentialSpec::Empire => "Empire",
         }
     }
 
@@ -157,6 +166,7 @@ impl ResidentialSpec {
             ResidentialSpec::GlassCampus => "glass_campus",
             ResidentialSpec::Patchwork => "patchwork",
             ResidentialSpec::SkylineLuxe => "skyline_luxe",
+            ResidentialSpec::Empire => "empire",
         }
     }
 
@@ -166,7 +176,7 @@ impl ResidentialSpec {
 }
 
 impl CommercialSpec {
-    pub const ALL: [CommercialSpec; 13] = [CommercialSpec::NeonStrip, CommercialSpec::TechCampus, CommercialSpec::NightMarket, CommercialSpec::Tourist, CommercialSpec::Capsule, CommercialSpec::BrickSteel, CommercialSpec::Lantern, CommercialSpec::Garden, CommercialSpec::HarbourPastel, CommercialSpec::SolarpunkGreen, CommercialSpec::GlassCampus, CommercialSpec::Patchwork, CommercialSpec::SkylineLuxe];
+    pub const ALL: [CommercialSpec; 14] = [CommercialSpec::NeonStrip, CommercialSpec::TechCampus, CommercialSpec::NightMarket, CommercialSpec::Tourist, CommercialSpec::Capsule, CommercialSpec::BrickSteel, CommercialSpec::Lantern, CommercialSpec::Garden, CommercialSpec::HarbourPastel, CommercialSpec::SolarpunkGreen, CommercialSpec::GlassCampus, CommercialSpec::Patchwork, CommercialSpec::SkylineLuxe, CommercialSpec::Empire];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -183,6 +193,7 @@ impl CommercialSpec {
             CommercialSpec::GlassCampus => "Glass Campus",
             CommercialSpec::Patchwork => "Patchwork",
             CommercialSpec::SkylineLuxe => "Skyline Luxe",
+            CommercialSpec::Empire => "Empire",
         }
     }
 
@@ -201,6 +212,7 @@ impl CommercialSpec {
             CommercialSpec::GlassCampus => "glass_campus",
             CommercialSpec::Patchwork => "patchwork",
             CommercialSpec::SkylineLuxe => "skyline_luxe",
+            CommercialSpec::Empire => "empire",
         }
     }
 
@@ -280,10 +292,15 @@ pub enum Look {
     /// under neon; a sky villa for its mansions. Floors light one at a time
     /// after dark, big lit brand signs. Appended.
     SkylineLuxe,
+    /// [r25-stories] Empire (the Empire District, New York): brownstones
+    /// with stoops, walk-ups with fire escapes, cast-iron lofts, pre-war
+    /// blocks, Art Deco setback towers, bodegas, delis and diners on the
+    /// corners, water towers on the roofs. Appended.
+    Empire,
 }
 
 impl Look {
-    pub const ALL: [Look; 17] = [Look::Kowloon, Look::Suburban, Look::Eco, Look::NeonStrip, Look::TechCampus, Look::NightMarket, Look::Tourist, Look::Historic, Look::Capsule, Look::BrickSteel, Look::Lantern, Look::Garden, Look::HarbourPastel, Look::SolarpunkGreen, Look::GlassCampus, Look::Patchwork, Look::SkylineLuxe];
+    pub const ALL: [Look; 18] = [Look::Kowloon, Look::Suburban, Look::Eco, Look::NeonStrip, Look::TechCampus, Look::NightMarket, Look::Tourist, Look::Historic, Look::Capsule, Look::BrickSteel, Look::Lantern, Look::Garden, Look::HarbourPastel, Look::SolarpunkGreen, Look::GlassCampus, Look::Patchwork, Look::SkylineLuxe, Look::Empire];
 
     pub fn index(self) -> usize {
         self as usize
@@ -308,6 +325,7 @@ impl Look {
             Look::GlassCampus => "glass campus",
             Look::Patchwork => "patchwork",
             Look::SkylineLuxe => "skyline luxe",
+            Look::Empire => "empire",
         }
     }
 
@@ -350,6 +368,10 @@ impl Look {
             // rose (the Eco homes' ten-storey cap gone), and never under a
             // podium and two floors of flats where the block allows them.
             Look::SkylineLuxe => (floors + 1).max(3).min(cap.max(1) + 1),
+            // [r25-stories] Walk-ups and brownstones of three to five
+            // storeys at least where the block allows, towers a floor over
+            // the block as the old Brick & Steel lofts (no ten-storey cap).
+            Look::Empire => floors.max(3).min(cap.max(1) + 1),
         };
         f.max(1)
     }
@@ -407,6 +429,9 @@ impl Look {
             Look::NightMarket => &[(BusinessKind::Grocery, 3.0), (BusinessKind::Bakery, 4.0), (BusinessKind::StreetFood, 6.0), (BusinessKind::NoodleBar, 4.0), (BusinessKind::BubbleTea, 3.0), (BusinessKind::KaraokeBox, 2.0)],
             Look::Tourist => &[(BusinessKind::Hotel, 6.0), (BusinessKind::GadgetShop, 2.0), (BusinessKind::Bakery, 2.0), (BusinessKind::Theatre, 4.0), (BusinessKind::FineDining, 3.0), (BusinessKind::FoodHall, 2.0), (BusinessKind::ConcertHall, 2.0)],
             Look::Capsule => &[(BusinessKind::Office, 4.0), (BusinessKind::GadgetShop, 3.0), (BusinessKind::Arcade, 2.0), (BusinessKind::BubbleTea, 2.0)],
+            // [r25-stories] The bodega, the deli, the diner and the pizza
+            // place; theatres and comedy downtown; offices in the towers.
+            Look::Empire => &[(BusinessKind::Grocery, 4.0), (BusinessKind::Bakery, 2.0), (BusinessKind::Diner, 4.0), (BusinessKind::PizzaPlace, 4.0), (BusinessKind::Office, 2.0), (BusinessKind::Theatre, 3.0), (BusinessKind::ComedyClub, 2.0), (BusinessKind::Bar, 2.0), (BusinessKind::ClothesShop, 2.0), (BusinessKind::Bookshop, 1.5), (BusinessKind::Cafe, 2.0)],
             // [r4-brick] Workers' shops: the baker and the grocer.
             Look::BrickSteel => &[(BusinessKind::Bakery, 2.0), (BusinessKind::Grocery, 2.0), (BusinessKind::Bar, 4.0), (BusinessKind::ConcertHall, 3.0), (BusinessKind::Diner, 2.0), (BusinessKind::BowlingAlley, 2.0), (BusinessKind::ComedyClub, 2.0)],
             // [lantern] Food first: grocers, bakers and kitchens open late.
@@ -471,6 +496,8 @@ impl Look {
             // [r4-skyline] The Eco homes' lift, which it replaces on Neo
             // Tokyo Heights.
             Look::SkylineLuxe => Some((140.0, 0.06)),
+            // [r25-stories] Brownstone streets lift the land a little.
+            Look::Empire => Some((120.0, 0.04)),
             _ => None,
         }
     }
@@ -514,6 +541,17 @@ pub struct District {
     /// [stories] What the policies moved, today and yesterday.
     #[serde(default)]
     pub books: DistrictBooks,
+    /// [r25-stories] Its landmark, in a story with a height limit (the
+    /// story table's `Skyline::Landmark`): its biggest shop or hall, drawn as
+    /// the story's landmark (`World::daily_landmarks`). Kept while it stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landmark: Option<crate::BuildingId>,
+    /// [r25-stories] How readily malls go up here, set on a custom
+    /// district (`World::set_district_mall_bias`): over the story's
+    /// (`Story::mall_bias`). Picking a story clears it. The demo city's
+    /// Eastworks keeps Foundry Row's 0.8 this way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mall_bias: Option<f32>,
 }
 
 /// [stories] A district's money from its policies, by policy (positive:
@@ -544,6 +582,11 @@ impl DistrictBooks {
 }
 
 impl District {
+    /// A new district with nothing set.
+    pub fn new(id: u16, name: String, color: u8, tick: u64) -> District {
+        District { id, name, color, residential: None, commercial: None, industry: None, historic: false, created_tick: tick, height_limit: None, story: None, policies: Default::default(), books: Default::default(), landmark: None, mall_bias: None }
+    }
+
     /// The look a new building of `lu` gets here, if the district gives one.
     pub fn look_for(&self, lu: LandUse) -> Option<Look> {
         // [r4-oldstone] Historic is the Old Stone look, which builds the
@@ -566,6 +609,7 @@ impl District {
                 ResidentialSpec::GlassCampus => Look::GlassCampus,
                 ResidentialSpec::Patchwork => Look::Patchwork,
                 ResidentialSpec::SkylineLuxe => Look::SkylineLuxe,
+                ResidentialSpec::Empire => Look::Empire,
             }),
             // Nightlife on a strip or in a market takes the street's look.
             LandUse::Commercial | LandUse::Entertainment => self.commercial.and_then(|s| match s {
@@ -592,6 +636,8 @@ impl District {
                 // [r4-skyline] The strip's nights out too: the mall's and
                 // the boutique row's bars.
                 CommercialSpec::SkylineLuxe => Some(Look::SkylineLuxe),
+                // [r25-stories] The diner and the bars are the nights out.
+                CommercialSpec::Empire => Some(Look::Empire),
                 _ => None,
             }),
             // [r4-brick] Brick & Steel builds its works in brick too.
@@ -616,6 +662,7 @@ impl District {
     /// the height limit, which stays).
     pub fn apply_story(&mut self, story: Option<crate::stories::Story>) {
         self.story = story;
+        self.mall_bias = None;
         match story {
             Some(s) => {
                 let p = s.preset();
@@ -999,6 +1046,18 @@ pub struct Districts {
     /// Bumped on every change, so the renderer redraws the layer only then.
     #[serde(skip)]
     pub version: u64,
+    /// [r25-stories] The city story (Harvey 2026-12-01: "when we make a new
+    /// game we can pick a 'city story' ... every region is in that district
+    /// story unless we explicitly create a new district"): a district with
+    /// id 0 over every cell no painted district holds, with the story's
+    /// dials, height limit and policies (city-wide, in the budget as its own
+    /// row). `None`: no story, the plain city (every save from before).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<District>,
+    /// [r25-stories] The player has picked a city story or been offered
+    /// one: a new game sets it; an older save offers the choice once on load.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub city_story_asked: bool,
 }
 
 impl Districts {
@@ -1010,12 +1069,64 @@ impl Districts {
         self.list.iter_mut().find(|d| d.id == id)
     }
 
-    /// The district at a point.
+    /// The district at a point (a painted one: `None` outside them).
     pub fn at(&self, p: Vec2) -> Option<&District> {
         match self.grid.at(p) {
             0 => None,
             id => self.get(id),
         }
+    }
+
+    /// [r25-stories] The district whose story holds at a point: the painted
+    /// one, else the city story's (`None`: no story there). What the sim and
+    /// the drawing read for looks, policies, limits and kits.
+    pub fn story_at(&self, p: Vec2) -> Option<&District> {
+        match self.grid.at(p) {
+            0 => self.city.as_ref(),
+            id => self.get(id),
+        }
+    }
+
+    /// [r25-stories] A district by id, the city story's being 0.
+    pub fn get_story(&self, id: u16) -> Option<&District> {
+        if id == 0 { self.city.as_ref() } else { self.get(id) }
+    }
+
+    pub fn get_story_mut(&mut self, id: u16) -> Option<&mut District> {
+        if id == 0 { self.city.as_mut() } else { self.get_mut(id) }
+    }
+
+    /// [r25-stories] Every district and the city story's.
+    pub fn all(&self) -> impl Iterator<Item = &District> {
+        self.list.iter().chain(self.city.iter())
+    }
+
+    pub fn all_mut(&mut self) -> impl Iterator<Item = &mut District> {
+        self.list.iter_mut().chain(self.city.iter_mut())
+    }
+
+    /// [r25-stories] The city's story (`None`: no story, the plain city).
+    pub fn city_story(&self) -> Option<crate::stories::Story> {
+        self.city.as_ref().and_then(|d| d.story)
+    }
+
+    /// [r25-stories] Set the city story: its dials, height limit and
+    /// policies over the whole city outside the painted districts; `None`
+    /// back to the plain city. Its books and landmark carry over a change.
+    /// Applies to what is built from now on (standing buildings keep their
+    /// look until rebuilt).
+    pub fn set_city_story(&mut self, story: Option<crate::stories::Story>) {
+        match story {
+            None => self.city = None,
+            Some(s) => {
+                let mut d = self.city.take().unwrap_or_else(|| District::new(0, String::new(), 6, 0));
+                d.name = format!("City ({})", s.label());
+                d.apply_story(Some(s));
+                self.city = Some(d);
+            }
+        }
+        self.city_story_asked = true;
+        self.version += 1;
     }
 
     /// By id (as a number or string) or by name, case-insensitive.
@@ -1036,7 +1147,7 @@ impl Districts {
         self.next_id = self.next_id.max(self.list.iter().map(|d| d.id).max().unwrap_or(0)) + 1;
         let id = self.next_id;
         let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| default_name(seed, id));
-        self.list.push(District { id, name, color: ((id - 1) as usize % COLORS.len()) as u8, residential: None, commercial: None, industry: None, historic: false, created_tick: tick, height_limit: None, story: None, policies: Default::default(), books: Default::default() });
+        self.list.push(District::new(id, name, ((id - 1) as usize % COLORS.len()) as u8, tick));
         self.version += 1;
         Some(id)
     }
@@ -1111,14 +1222,25 @@ impl Districts {
         for d in self.list.iter_mut() {
             if let Some(s) = d.story.filter(|s| !s.fits(d)) {
                 let p = s.preset();
+                // [r25-stories] A Foundry Row district (its works dials, or
+                // the Brick & Steel ones) became the Empire District, a
+                // different story: no pollution levy (it has no works to
+                // levy) and air rights on; every other dial the player set
+                // (rent support, grants, rates, levies) and the height limit
+                // stay the player's.
+                let replaced = s == crate::stories::Story::EmpireDistrict && d.industry == Some(IndustryKind::Manufacturing);
                 d.residential = p.residential;
                 d.commercial = p.commercial;
                 d.industry = p.industry;
                 d.historic = p.historic;
+                if replaced {
+                    d.policies.pollution_levy = p.policies.pollution_levy;
+                    d.policies.air_rights = p.policies.air_rights;
+                }
                 n += 1;
             }
         }
-        for d in self.list.iter_mut() {
+        for d in self.list.iter_mut().chain(self.city.iter_mut()) {
             d.policies = d.policies.clamped();
         }
         if n > 0 {
@@ -1129,7 +1251,8 @@ impl Districts {
 
     /// [stories] The policies of the district at `p`, when any is set.
     pub fn policies_at(&self, p: Vec2) -> Option<(u16, crate::stories::Policies)> {
-        self.at(p).filter(|d| !d.policies.is_none()).map(|d| (d.id, d.policies))
+        // [r25-stories] the city story's outside the districts
+        self.story_at(p).filter(|d| !d.policies.is_none()).map(|d| (d.id, d.policies))
     }
 }
 
@@ -1236,43 +1359,69 @@ mod tests {
     }
 
     /// [r4-brick] Brick & Steel gives its look to homes, shops, nights out
-    /// and the works; it keeps the district low; and a Foundry Row district
-    /// saved before the look (dials: manufacturing only) takes it on load,
-    /// keeping the player's policies and height limit.
+    /// and the works and keeps the district low (a custom district since
+    /// Foundry Row became the Empire District). [r25-stories] A Foundry Row
+    /// district saved before (its works dials, or the Brick & Steel ones)
+    /// loads as the Empire District: its looks, no industry, no pollution
+    /// levy and air rights on; the player's other dials (here a tuned rent
+    /// support and heritage grant) and height limit kept.
     #[test]
     fn brick_steel_look_and_old_foundry_row() {
         use crate::stories::Story;
         let mut d = Districts::default();
         let id = d.create(None, 1, 0).unwrap();
         let dist = d.get_mut(id).unwrap();
-        dist.apply_story(Some(Story::FoundryRow));
+        dist.residential = Some(ResidentialSpec::BrickSteel);
+        dist.commercial = Some(CommercialSpec::BrickSteel);
         for lu in [LandUse::Residential, LandUse::Commercial, LandUse::Entertainment, LandUse::Industrial] {
             assert_eq!(dist.look_for(lu), Some(Look::BrickSteel), "{lu:?}");
         }
-        assert_eq!(dist.industry, Some(IndustryKind::Manufacturing));
         assert_eq!(Look::BrickSteel.floors(30, 40), 10);
         assert_eq!(Look::BrickSteel.floors(3, 2), 3);
         assert_eq!(ResidentialSpec::parse("brick_steel"), Some(ResidentialSpec::BrickSteel));
         assert_eq!(CommercialSpec::parse("Brick & Steel"), Some(CommercialSpec::BrickSteel));
         assert_eq!(Look::ALL[Look::BrickSteel.index()], Look::BrickSteel);
+        // The Empire District: its looks for homes, shops and nights out,
+        // none for the works, no industry sub-zone, air rights on.
+        let e = d.create(None, 3, 0).unwrap();
+        let ed = d.get_mut(e).unwrap();
+        ed.apply_story(Some(Story::EmpireDistrict));
+        for lu in [LandUse::Residential, LandUse::Commercial, LandUse::Entertainment] {
+            assert_eq!(ed.look_for(lu), Some(Look::Empire), "{lu:?}");
+        }
+        assert_eq!(ed.look_for(LandUse::Industrial), None);
+        assert_eq!(ed.industry, None);
+        assert!(ed.policies.air_rights && ed.policies.pollution_levy == 0.0);
+        assert!(!Story::EmpireDistrict.def().factors.industry);
+        assert_eq!(Look::ALL[Look::Empire.index()], Look::Empire);
         // Other districts' works keep no look.
         let other = d.create(None, 2, 0).unwrap();
         d.get_mut(other).unwrap().apply_story(Some(Story::Capsule));
         assert_eq!(d.get(other).unwrap().look_for(LandUse::Industrial), None);
-        // As saved before the look: Foundry Row with manufacturing alone.
-        let old = "(id: 3, name: \"Eastworks\", color: 2, residential: None, commercial: None, industry: Some(Manufacturing), historic: false, height_limit: Some(30.0), story: Some(FoundryRow), policies: (pollution_levy: 0.12, rent_support: 0.1))";
-        let back: District = ron::from_str(old).expect("old district loads");
-        let mut ds = Districts::default();
-        ds.list.push(back);
-        assert_eq!(ds.adopt_stories(), 1);
-        let got = &ds.list[0];
-        assert_eq!(got.story, Some(Story::FoundryRow));
-        assert!(Story::FoundryRow.fits(got));
-        assert_eq!(got.residential, Some(ResidentialSpec::BrickSteel));
-        assert_eq!(got.height_limit, Some(30.0));
-        assert_eq!(got.policies.pollution_levy, 0.12);
-        // Run again (every load): nothing more to do.
-        assert_eq!(ds.adopt_stories(), 0);
+        // As saved before the Brick & Steel look (manufacturing alone) and
+        // with it: both Foundry Row, both load as the Empire District.
+        for old in [
+            "(id: 3, name: \"Eastworks\", color: 2, residential: None, commercial: None, industry: Some(Manufacturing), historic: false, height_limit: Some(30.0), story: Some(FoundryRow), policies: (pollution_levy: 0.12, rent_support: 0.17, heritage_grant: 25.0))",
+            "(id: 3, name: \"Eastworks\", color: 2, residential: Some(BrickSteel), commercial: Some(BrickSteel), industry: Some(Manufacturing), historic: false, height_limit: Some(30.0), story: Some(FoundryRow), policies: (pollution_levy: 0.12, rent_support: 0.17, heritage_grant: 25.0))",
+        ] {
+            let back: District = ron::from_str(old).expect("old district loads");
+            let mut ds = Districts::default();
+            ds.list.push(back);
+            assert_eq!(ds.adopt_stories(), 1);
+            let got = &ds.list[0];
+            assert_eq!(got.story, Some(Story::EmpireDistrict));
+            assert!(Story::EmpireDistrict.fits(got));
+            assert_eq!(got.residential, Some(ResidentialSpec::Empire));
+            assert_eq!(got.industry, None);
+            assert_eq!(got.height_limit, Some(30.0));
+            assert_eq!(got.policies.pollution_levy, 0.0);
+            assert!(got.policies.air_rights);
+            assert_eq!((got.policies.rent_support, got.policies.heritage_grant), (0.17, 25.0), "the player's dials are kept");
+            // Run again (every load): nothing more to do.
+            assert_eq!(ds.adopt_stories(), 0);
+        }
+        assert_eq!(Story::parse("Foundry Row"), Some(Story::EmpireDistrict));
+        assert_eq!(Story::parse("empire_district"), Some(Story::EmpireDistrict));
     }
 
     /// [lantern] The Lantern spec gives Lantern Alley to homes, shops,
