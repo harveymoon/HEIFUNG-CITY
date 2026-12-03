@@ -36,6 +36,7 @@ mod crash;
 mod crosswalk;
 mod diverge;
 pub use diverge::FLOW_PLANS;
+mod eta;
 mod driver;
 mod follow;
 mod gridlock;
