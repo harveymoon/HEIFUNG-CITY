@@ -297,7 +297,7 @@ impl World {
             // a column at its edge) is built on the rest: the strip under
             // the road is cut off and left to the undercroft (Harvey
             // 2026-12-02: "build on the rest").
-            if under && !p.rough {
+            if under && !p.rough && !crate::pillars::DECK_CLIP_OFF.load(std::sync::atomic::Ordering::Relaxed) {
                 if let Some(rest) = self.clip_off_decks(&p.polygon) {
                     crate::zoning::reshape_parcel(p, rest, &self.roads);
                     continue;
