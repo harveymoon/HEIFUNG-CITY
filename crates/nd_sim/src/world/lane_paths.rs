@@ -118,7 +118,7 @@ impl World {
         let now = paths[lane].contains(&exit);
         let want = on.unwrap_or(!now);
         if want == now {
-            return Ok(format!("lane {} {} already {}.", lane + 1, if now { "may" } else { "may not" }, gerund_plain(p.turn, p.uturn)));
+            return Ok(format!("lane {} already {} {}.", lane + 1, if now { "may" } else { "may not" }, gerund_plain(p.turn, p.uturn)));
         }
         if want {
             paths[lane].push(exit);

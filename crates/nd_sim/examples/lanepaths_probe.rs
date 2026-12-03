@@ -47,17 +47,31 @@ fn main() {
     let (mut stood, mut long, mut samples) = (0u64, 0u64, 0u64);
     let (mut hw, mut hw_stalled) = (0u64, 0u64);
     let mut finished = 0u64;
+    let mut heads: std::collections::BTreeMap<String, u64> = Default::default();
     let t0 = std::time::Instant::now();
     for k in 0..minutes {
         w.tick(&mut m);
         finished += w.traffic.gone.len() as u64;
+        if k % 120 == 119 {
+            println!("  {} near standing {stood} stalled {long}; highways stalled {hw_stalled}", w.clock.format_hhmm());
+        }
         if k % 5 == 0 {
-            for c in w.traffic.cars.values() {
+            for (id, c) in w.traffic.cars.iter() {
                 let l = &w.traffic.net.lanes[c.route[c.idx] as usize];
                 if (l.highway || l.ramp) && c.pos.distance(p) < 400.0 {
                     samples += 1;
                     stood += (c.v < 0.5) as u64;
                     long += (c.stalled > 60.0) as u64;
+                }
+                if (l.highway || l.ramp || l.is_connector()) && c.pos.distance(p) < 400.0 && c.stalled > 60.0 {
+                    let r = w.traffic.stop_reason(id);
+                    if !matches!(r, nd_sim::traffic::StopReason::Queued { .. }) {
+                        let lane = match l.kind {
+                            LaneKind::Road { segment, index, .. } => format!("{}.{}", segment.0, index),
+                            _ => format!("conn->{:?}", l.next.first().map(|&o| match w.traffic.net.lanes[o as usize].kind { LaneKind::Road { segment, index, .. } => format!("{}.{}", segment.0, index), _ => String::new() })),
+                        };
+                        *heads.entry(format!("{} on {lane} next {:?}", r.key(), c.route.get(c.idx + 1).map(|&n| match w.traffic.net.lanes[n as usize].kind { LaneKind::Road { segment, index, .. } => format!("{}.{}", segment.0, index), _ => "conn".into() }))).or_insert(0u64) += 1;
+                    }
                 }
                 if l.highway {
                     hw += 1;
@@ -72,5 +86,10 @@ fn main() {
         w.economy.treasury,
         t0.elapsed().as_secs_f64() * 1000.0 / minutes as f64
     );
+    let mut h: Vec<_> = heads.into_iter().collect();
+    h.sort_by(|a, b| b.1.cmp(&a.1));
+    for (k, n) in h.into_iter().take(15) {
+        println!("  head of a stall {n}: {k}");
+    }
 }
 
