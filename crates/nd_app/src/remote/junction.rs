@@ -23,7 +23,12 @@ pub fn view_json(w: &World, v: &IntersectionView) -> Value {
                 "lanes": a.arrows.iter().map(|&x| arrows_label(x)).collect::<Vec<_>>(), "offered": arrows_label(a.exits),
                 "set_by_player": a.fixed, "left_forbidden": a.no_left, "priority": a.priority.label(), "control": format!("{:?}", a.control).to_lowercase(), "left_possible": a.left_possible, "queued": a.queued,
                 // [pt-ux] Each arriving lane's stop line and its moves (the editor's arrows).
-                "lane_ends": a.lanes.iter().map(|l| json!({ "end": v2(l.end), "dir": v2(l.dir), "moves": l.moves.iter().map(|m| json!({ "move": arrows_label(m.bit), "allowed": m.permitted })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+                "lane_ends": a.lanes.iter().map(|l| json!({ "end": v2(l.end), "dir": v2(l.dir), "moves": l.moves.iter().map(|m| json!({
+                    "move": if m.uturn { "U".to_string() } else { arrows_label(m.bit) }, "allowed": m.permitted,
+                    // [r26-lanepaths] The path it belongs to: the exit street (approach index), on or off.
+                    "exit": v.approaches.iter().position(|x| x.segment == m.exit), "exit_street": v.approaches.iter().find(|x| x.segment == m.exit).map(|x| x.name.clone()), "uturn": m.uturn, "path_on": m.on,
+                })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+                "set_by_paths": a.paths,
             })
         })
         .collect();
@@ -207,6 +212,32 @@ pub fn command(cmd: &Value, w: &mut World, tools: &mut ToolState) -> Result<Valu
         w.set_lane_permissions(k, view.approaches[ai].segment, arrows)?;
         done.push(format!("lanes of {}", view.approaches[ai].name));
     }
+    // [r26-lanepaths] One lane's paths: {"approach", "lane", "path": exit, "on": bool (default: flip)}
+    // or {"approach", "lane", "moves": "L+S"} (only that lane changes).
+    if field(cmd, "path").is_some() || field(cmd, "moves").is_some() {
+        let view = w.intersection_view(at).ok_or("the junction is gone")?;
+        let k = view.intersection.ok_or("a lone crosswalk has no lanes")?;
+        let ai = approach_index(&view, field(cmd, "approach").ok_or("path/moves needs \"approach\": its index or [x,y]")?)?;
+        let lane = opt_u64(cmd, "lane")?.ok_or("path/moves needs \"lane\": 0 the leftmost")? as usize;
+        let a = &view.approaches[ai];
+        let msg = if let Some(spec) = field(cmd, "path") {
+            let exit = path_exit(&view, ai, lane, spec)?;
+            w.set_lane_path(k, a.segment, lane, exit, opt_bool(cmd, "on")?)?
+        } else {
+            let text = opt_str(cmd, "moves")?.ok_or("moves: \"L\", \"S+R\", ...")?;
+            let bits = parse_arrows(text).ok_or_else(|| format!("moves like \"L\", \"S+R\", got {text}"))?;
+            w.set_lane_moves(k, a.segment, lane, bits)?
+        };
+        done.push(msg);
+    }
+    // [r26-lanepaths] Every crosswalk of the junction at once: "footbridge" (Footbridge all lanes), "none" or "button".
+    if let Some(u) = opt_str(cmd, "all_crossings")? {
+        let upgrade = match CrossingUpgrade::parse(u) {
+            Some(x @ (CrossingUpgrade::Footbridge | CrossingUpgrade::None | CrossingUpgrade::Button)) => x,
+            _ => return Err("all_crossings: footbridge|none|button".into()),
+        };
+        done.push(w.set_all_crossings(at, upgrade)?);
+    }
     // A crosswalk upgrade: {"crossing": index or [x,y], "upgrade": "none|button|footbridge"}.
     if let Some(u) = opt_str(cmd, "upgrade")? {
         let upgrade = CrossingUpgrade::parse(u).ok_or("upgrade: none|button|footbridge|removed")?;
@@ -249,6 +280,19 @@ pub fn command(cmd: &Value, w: &mut World, tools: &mut ToolState) -> Result<Valu
             e.hover_lane = pick;
         }
     }
+    // [r26-lanepaths] `path_pin`: one path of the picked lane (`lane_menu`)
+    // drawn as under the pointer (exit as for `path`), null clears.
+    if let Some(x) = field(cmd, "path_pin") {
+        let e = tools.junction_editor.as_mut().ok_or("path_pin needs the editor open (open: true)")?;
+        e.path_pin = match x {
+            Value::Null => None,
+            spec => {
+                let (ai, lane) = e.lane_menu.ok_or("path_pin needs a lane picked (lane_menu: [approach, lane])")?;
+                let view = w.intersection_view(e.at).ok_or("the junction is gone")?;
+                Some(path_exit(&view, ai, lane, spec)?)
+            }
+        };
+    }
     if let (Some(e), Some(x)) = (tools.junction_editor.as_mut(), opt_f32(cmd, "extent")?) {
         e.extent = x.clamp(crate::ui::junction::EXTENT_MIN, crate::ui::junction::EXTENT_MAX);
     }
@@ -258,6 +302,39 @@ pub fn command(cmd: &Value, w: &mut World, tools: &mut ToolState) -> Result<Valu
     let view = w.intersection_view(at).ok_or("the junction is gone")?;
     let level = view.node.and_then(|n| w.level_crossings().iter().position(|c| c.node == n)).map(|k| super::crossings::crossing_json(w, k, &w.level_crossings()[k]));
     Ok(json!({ "intersection": view_json(w, &view), "level_crossing": level, "done": done, "editor_open": tools.junction_editor.is_some() }))
+}
+
+/// [r26-lanepaths] The exit street a path of lane `lane` of approach `ai`
+/// goes into: an approach index or a point on the street, "uturn", or
+/// "left" / "straight" / "right" (when the lane has one such path).
+fn path_exit(v: &IntersectionView, ai: usize, lane: usize, spec: &Value) -> Result<nd_sim::roads::SegmentId, String> {
+    let l = v.approaches[ai].lanes.get(lane).ok_or_else(|| format!("no lane {lane}: lanes are 0..{}", v.approaches[ai].lanes.len()))?;
+    let mut exits: Vec<(nd_sim::roads::SegmentId, u8, bool)> = Vec::new();
+    for m in &l.moves {
+        if !exits.iter().any(|e| e.0 == m.exit) {
+            exits.push((m.exit, m.bit, m.uturn));
+        }
+    }
+    let pick = match spec {
+        Value::String(s) => {
+            let s = s.to_ascii_lowercase();
+            let found: Vec<_> = match s.as_str() {
+                "u" | "uturn" | "u-turn" | "u_turn" => exits.iter().filter(|e| e.2).collect(),
+                _ => {
+                    let bit = parse_arrows(&s).ok_or("path: an approach index, [x,y], \"uturn\", \"left\", \"straight\" or \"right\"")?;
+                    exits.iter().filter(|e| !e.2 && e.1 == bit).collect()
+                }
+            };
+            match found[..] {
+                [one] => one.0,
+                [] => return Err(format!("lane {lane} has no {s} path")),
+                _ => return Err(format!("lane {lane} has several {s} paths: name the exit by its approach index")),
+            }
+        }
+        Value::Number(_) => v.approaches.get(approach_index(v, spec)?).map(|a| a.segment).ok_or("no such approach")?,
+        _ => v.approaches[approach_index(v, spec)?].segment,
+    };
+    exits.iter().any(|e| e.0 == pick).then_some(pick).ok_or_else(|| format!("lane {lane} has no path into that street"))
 }
 
 /// A stretch with no room for a column.

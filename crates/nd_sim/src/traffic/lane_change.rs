@@ -128,7 +128,9 @@ impl Traffic {
             // ([pt-transit] Nor does a bus give up its turn there: it waits
             // for its gap, so it keeps to its line instead of finding
             // another way round the blocks.)
-            let solid = !c.siren && c.bus.is_none() && self.net.to_junction(&c.route, c.idx, c.s, zone + 1.0) <= zone;
+            // [r26-lanepaths] (PT31-24) On a highway a bus too goes on to the
+            // next exit rather than stop in a through lane for its gap.
+            let solid = !c.siren && (c.bus.is_none() || lane.highway) && self.net.to_junction(&c.route, c.idx, c.s, zone + 1.0) <= zone;
             if let Some(target) = c.change_pending(&self.net) {
                 // (Retried every `SOLID_RETRY` when there was no other way;
                 // a longer back-off from elsewhere does not hold it at the

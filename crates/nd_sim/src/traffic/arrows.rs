@@ -102,6 +102,12 @@ pub struct LaneUseRule {
     pub at: Option<Vec2>,
     #[serde(default)]
     pub away: Option<Vec2>,
+    /// [r26-lanepaths] The player's paths, per lane (leftmost first): the
+    /// unit directions the exit streets it may drive into leave the
+    /// junction in (its own street's for the U-turn). Over `arrows` when
+    /// set; None in older saves and for rules set by arrows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths: Option<Vec<Vec<Vec2>>>,
 }
 
 impl Traffic {
@@ -134,7 +140,12 @@ impl Traffic {
                     return Err("some exit would be reachable from no lane".into());
                 }
                 let a: Vec<u8> = a.iter().map(|&x| x & ap.exits).collect();
-                self.lane_use.push(LaneUseRule { segment, node, arrows: a.clone(), at: None, away: None });
+                // [r26-lanepaths] Lanes never cross each other's turns.
+                if let Some((i, j)) = arrows_cross(&a) {
+                    return Err(format!("lanes {} and {} would cross each other's turns", i + 1, j + 1));
+                }
+                self.lane_use.push(LaneUseRule { segment, node, arrows: a.clone(), at: None, away: None, paths: None });
+                self.net.approaches[ai].paths = None;
                 self.net.approaches[ai].fixed = true;
                 self.net.set_arrows(ai, a);
             }
@@ -142,7 +153,12 @@ impl Traffic {
                 let ap = &self.net.approaches[ai];
                 let a = default_arrows(ap.lanes.len(), ap.exits, None, None);
                 self.net.approaches[ai].fixed = false;
+                self.net.approaches[ai].paths = None;
+                // [r26-lanepaths] Back from paths: the connectors follow the arrows again.
+                self.net.approaches[ai].arrows.clear();
                 self.net.set_arrows(ai, a);
+                self.net.refresh_uturns();
+                self.replan_forbidden_turns();
             }
         }
         Ok(())
