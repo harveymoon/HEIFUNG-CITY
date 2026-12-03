@@ -161,6 +161,20 @@ impl World {
         // home (it was left behind in the park, and the bike trips with it).
         let q = TripQuery { from: walk_from, to: entrance, target, purpose, allow_transit: allow_bus, allow_car, allow_bike: !seated || self.bike_waiting_here(id, walk_from) };
         let ranked = crate::prof!("tt_choose_mode", self.choose_mode(id, &q));
+        // [r26-traffic] (PT31-23) A long walk because there is no other way
+        // (no car or bike at hand, no line, no cab): an outing that can
+        // wait is given up; anything else is walked, and the trip card
+        // says why.
+        let far = walk_from.distance(entrance);
+        let no_other_way = fresh && far > WALK_FAR && !is_leisure(purpose) && !ranked.is_empty() && ranked.iter().all(|o| o.mode == TripMode::Walk);
+        if no_other_way && origin.is_some() && can_wait(purpose) {
+            self.vehicles.stats.stayed_no_way_today += 1;
+            let tick = self.clock.tick;
+            let c = &mut self.citizens[id];
+            c.thought = format!("{:.1} km on foot, and no car, no bus, no cab. Not today.", far / 1000.0);
+            c.next_decision_tick = c.next_decision_tick.max(tick + STAY_AFTER_NO_WAY);
+            return;
+        }
         // [taxis] A trip that would have gone by cab had one been in reach
         // is the demand a taxi company opens on.
         if fresh {
@@ -228,7 +242,12 @@ impl World {
                 }
             }
             self.note_trip(id, &modes, k, purpose, target, fresh);
-            let bits = if matches!(opt.plan, ModePlan::Lift { .. }) { crate::travel_log::MODE_LIFT | crate::travel_log::mode_bit(opt.mode) } else { crate::travel_log::mode_bit(opt.mode) };
+            let mut bits = if matches!(opt.plan, ModePlan::Lift { .. }) { crate::travel_log::MODE_LIFT | crate::travel_log::mode_bit(opt.mode) } else { crate::travel_log::mode_bit(opt.mode) };
+            if no_other_way && opt.mode == TripMode::Walk {
+                bits |= crate::travel_log::MODE_NO_OTHER_WAY;
+                self.vehicles.stats.walked_no_other_way_today += 1;
+                self.citizens[id].thought = format!("{:.1} km on foot. No car, no bus, no cab: no other way.", far / 1000.0);
+            }
             self.log_leg(id, log_from, target, purpose, bits, fresh);
             if fresh {
                 self.begin_trip(id, opt.mode, dist);
@@ -329,6 +348,12 @@ impl World {
     /// each would cost them (`ModeOption`). Extend here for a new mode (air
     /// taxis, say): push an option with its own `ModePlan`.
     pub fn mode_options(&self, id: CitizenId, q: &TripQuery) -> Vec<ModeOption> {
+        self.mode_options_with(id, q, &mut Vec::new())
+    }
+
+    /// [r26-traffic] `mode_options`, with the drive ETAs worked out on the
+    /// way put in `fresh` (for `keep_etas`).
+    pub(in crate::world) fn mode_options_with(&self, id: CitizenId, q: &TripQuery, fresh: &mut crate::world::cars::EtaFresh) -> Vec<ModeOption> {
         let Some(c) = self.citizens.get(id) else { return Vec::new() };
         let dist = q.from.distance(q.to);
         let secs = self.config.traffic_seconds_per_tick;
@@ -497,30 +522,20 @@ impl World {
                 let to = self.building_lot(q.target).and_then(|l| l.car_segment);
                 matches!((from, to), (Some((a, _)), Some(b)) if self.may_drive_between(a, b))
             });
-            if let Some((car, at)) = ready {
-                // [r18-parking] Or its car park on the plot behind.
-                let own_space = self.own_space_at(q.target).is_some();
-                let fee = if own_space {
-                    0.0
-                } else {
-                    self.buildings.values().filter(|b| b.is_parking() && b.parking_free() > 0).filter_map(|b| self.lots.get(b.lot).map(|l| (l.center.distance(q.to), b.parking_price))).filter(|(d, _)| *d < 180.0).map(|(_, p)| p).fold(f32::INFINITY, f32::min)
-                };
-                let fee = if fee.is_finite() { fee * 0.5 } else { 0.0 };
-                // [r22-traffic] (CL14) What parking has cost drivers there
-                // lately (the hunt and the walk back), with their own memory.
-                let search = if own_space { 0.0 } else { self.expected_parking(q.to, 2.0 + c.commute.parking_pain * 10.0) };
+            // [r26-traffic] (PT31-23) The drive as a navigation app times
+            // it: its route at the roads' speeds now, to where it will
+            // park (`plan_parking`: its own space, a car park with room
+            // near the door, a free kerb slot, else the hunt), and the
+            // walk from there. No route, no car: the trip is not offered.
+            // (The town-wide "drive overhead" this replaced was two hours
+            // on Harvey's DC2, poisoned by a few cars circling for hours.)
+            let lots = q.purpose != Purpose::ToStop;
+            let drive = ready.and_then(|(car, at)| self.car_trip_eta(id, car, q.target, q.to, lots, lots, fresh).map(|(m, plan)| (car, at, m, plan)));
+            if let Some((car, at, drive_min, plan)) = drive {
                 // [r18-motion] Ridden to, when far and they have a bike.
                 let to_car = at.distance(q.from);
                 let to_car = if c.owns_bike && to_car > crate::world::cars::RIDE_TO_CAR_OVER { to_car * 1.2 / bike + 1.0 } else { to_car / walk };
-                // [r21-trips] Plus what drives in this town really take over
-                // free flow (`CarStats::drive_overhead`): on Harvey's day-82
-                // city a 285 m drive took 100 minutes against the 14
-                // reckoned, so short hops went by car and took 212 minutes
-                // door to door where walking takes 64.
-                // [r22-traffic] (CL14) Not one town-wide figure any more: the
-                // overhead drives have had at this hour, scaled by the jams
-                // between here and there now (`expected_drive_overhead`).
-                let minutes = to_car + dist * 1.3 / (9.0 * secs) + 3.0 + search + self.expected_drive_overhead(q.from, q.to);
+                let minutes = to_car + drive_min + plan.minutes;
                 // [taxis] With a cab to be had, fewer drunks risk the wheel.
                 let bravado = if !drunk_drive {
                     0.0
@@ -530,7 +545,7 @@ impl World {
                     -40.0
                 };
                 // [tolls] The tolls a car trip has cost lately.
-                push(TripMode::Car, minutes, dist / 1000.0 * 0.5 + fee + c.commute.toll_avg, -4.0 - 8.0 * hedonism + bravado, ModePlan::Car { car, at });
+                push(TripMode::Car, minutes, dist / 1000.0 * 0.5 + plan.fee + c.commute.toll_avg, -4.0 - 8.0 * hedonism + bravado, ModePlan::Car { car, at });
             }
         }
         // [passengers] A lift: family or a coworker setting off by car from
@@ -539,8 +554,14 @@ impl World {
         // jams and the walk from wherever they park are the same.
         if q.allow_car && dist >= self.config.drive_threshold * 0.5 {
             if let Some((driver, dest)) = self.lift_on_offer(id, q) {
-                let minutes = dist * 1.3 / (9.0 * secs) + 3.0 + self.expected_drive_overhead(q.from, q.to) + dest.distance(q.to) / walk;
-                push(TripMode::Car, minutes, 0.0, -6.0 - 6.0 * sociable, ModePlan::Lift { driver });
+                // [r26-traffic] The driver's drive as they will make it
+                // (their car's route now and where they will park), then
+                // the walk on from their door.
+                let lift = self.citizens.get(driver).and_then(|x| x.to_car).and_then(|tc| self.car_trip_eta(driver, tc.car, tc.to, dest, true, true, fresh));
+                if let Some((drive_min, plan)) = lift {
+                    let minutes = drive_min + plan.minutes + dest.distance(q.to) * 1.25 / walk;
+                    push(TripMode::Car, minutes, 0.0, -6.0 - 6.0 * sociable, ModePlan::Lift { driver });
+                }
             }
         }
         // [taxis] A cab, when a company has one on duty within reach.
@@ -618,6 +639,25 @@ impl World {
                 }
             }
         }
+        // [r26-traffic] (PT31-23) Walking is for short trips, the bike for
+        // middling ones (Harvey: "no one will walk voluntarily that long
+        // they must use other forms of transit"). Past `WALK_EASY` a walk
+        // grows steeply less attractive, and past `WALK_FAR`, with any
+        // other way to go, it is out (kept last, should every other way
+        // fall through when tried); past `BIKE_EASY` the bike likewise
+        // falls off. A walk for its own sake (a stroll, a bench, the park)
+        // is exempt.
+        let leisure = is_leisure(q.purpose);
+        let other_way = out.iter().any(|o| o.mode != TripMode::Walk);
+        for o in out.iter_mut() {
+            let extra = match o.mode {
+                TripMode::Walk if !leisure => (dist - WALK_EASY).max(0.0) / 100.0 * WALK_FAR_COST + if other_way && dist > WALK_FAR { WALK_RULED_OUT } else { 0.0 },
+                TripMode::Bike if !leisure => (dist - BIKE_EASY).max(0.0) / 1000.0 * BIKE_FAR_COST,
+                _ => 0.0,
+            };
+            o.comfort += extra;
+            o.cost += extra;
+        }
         out
     }
 
@@ -625,7 +665,9 @@ impl World {
     /// whim so habits are not clockwork.
     pub fn choose_mode(&mut self, id: CitizenId, q: &TripQuery) -> Vec<ModeOption> {
         crate::prof_scope!("choose_mode");
-        let mut options = self.mode_options(id, q);
+        let mut fresh = Vec::new();
+        let mut options = self.mode_options_with(id, q, &mut fresh);
+        self.keep_etas(fresh);
         for o in &mut options {
             o.cost *= self.rng.random_range(0.85..1.15f32);
         }
@@ -885,6 +927,36 @@ impl World {
             }
         }
     }
+}
+
+/// [r26-traffic] (PT31-23) A walk longer than this (crow metres) grows
+/// steeply less attractive: `WALK_FAR_COST` cost points every 100 m on.
+pub const WALK_EASY: f32 = 1000.0;
+pub const WALK_FAR_COST: f32 = 15.0;
+/// [r26-traffic] Past this a walk is out when any other way exists
+/// (`WALK_RULED_OUT` on its cost: last, kept only for when every other
+/// way falls through), and with none an outing that can wait is given up.
+pub const WALK_FAR: f32 = 3000.0;
+pub const WALK_RULED_OUT: f32 = 10_000.0;
+/// [r26-traffic] A ride longer than this falls off: `BIKE_FAR_COST` cost
+/// points every kilometre on.
+pub const BIKE_EASY: f32 = 5000.0;
+pub const BIKE_FAR_COST: f32 = 40.0;
+/// [r26-traffic] Clock minutes before someone who gave up an outing for
+/// want of a way to get there thinks of going out again.
+const STAY_AFTER_NO_WAY: u64 = 90;
+
+/// [r26-traffic] A walk or ride for its own sake: a stroll, a bench, the
+/// park. No distance makes these less attractive.
+pub fn is_leisure(p: Purpose) -> bool {
+    matches!(p, Purpose::Wander | Purpose::Sit | Purpose::Visit(LandUse::Park))
+}
+
+/// [r26-traffic] A trip that can wait for another day: going out to
+/// shops, venues, friends (not home, work, groceries, a bus stop, a
+/// civic errand).
+pub fn can_wait(p: Purpose) -> bool {
+    matches!(p, Purpose::Visit(LandUse::Commercial | LandUse::Entertainment | LandUse::Residential | LandUse::Industrial))
 }
 
 /// [r18-parking] What a fully car-light neighbourhood takes off a walk or a

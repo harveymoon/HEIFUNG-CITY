@@ -359,14 +359,18 @@ impl World {
         let from = door;
         let lu = self.buildings.get(school).map_or(LandUse::Civic, |b| b.land_use);
         let origin = self.citizens[parent].inside;
+        // [r26-traffic] The stop on the way is known before the car pulls
+        // out: it drives to the school's door, not to a car park near it
+        // (`start_drive` plans parking only for a drive with no stop).
+        self.rides.onward.push(OnwardLeg { driver: parent, stop: school, to: then, purpose: then_purpose });
         if at.distance(from) > 25.0 {
             self.walk_to_car(parent, car, at, school, Purpose::Visit(lu), from);
         } else if !self.start_drive(parent, car, school, Purpose::Visit(lu)) {
+            self.rides.take_onward(parent);
             return false;
         }
         self.begin_trip(parent, TripMode::Car, from.distance(gate));
         self.log_leg(parent, origin, school, Purpose::Visit(lu), crate::travel_log::mode_bit(TripMode::Car), true);
-        self.rides.onward.push(OnwardLeg { driver: parent, stop: school, to: then, purpose: then_purpose });
         if !self.join_ride(kid, parent, school, purpose, RideKind::SchoolRun, true) {
             return false;
         }

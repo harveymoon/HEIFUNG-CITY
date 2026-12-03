@@ -159,6 +159,9 @@ impl World {
                 if t.events & ev::TRANSIT_FAILED != 0 {
                     events.push("waited hours for transit that never came".into());
                 }
+                if t.modes & crate::travel_log::MODE_NO_OTHER_WAY != 0 {
+                    events.push("walked: no car, no line, no cab".into());
+                }
                 // An open trip that is not the one under way never ended
                 // where it was going (a ride that fell through, a plan dropped).
                 let dropped = open && !(last && traveling);

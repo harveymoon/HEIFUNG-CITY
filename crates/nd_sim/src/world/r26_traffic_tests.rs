@@ -1,0 +1,291 @@
+//! [r26-traffic] (PT31-23) Traffic truth: the drive timed by its route at
+//! the roads' speeds now (no town-wide overhead), parking planned with the
+//! route (a car park with room near the door is driven to straight away),
+//! and walking and cycling for the trips they suit.
+
+use super::*;
+use crate::citizens::TripMode;
+use crate::market::Resource;
+use crate::mind::IdleMind;
+use crate::vehicle::{CarEvent, CarPlace, Errand, ParkKind, VehicleId};
+use crate::world::test_util::{finish_all, run, square};
+use crate::world::trips::{TripQuery, WALK_FAR, WALK_RULED_OUT};
+
+/// Two streets crossing: nothing else.
+fn cross() -> World {
+    let mut w = World::new(WorldConfig { emergencies: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+    w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
+    w.add_road(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 1, 1);
+    let mut minds = IdleMind;
+    w.tick(&mut minds);
+    w
+}
+
+/// As `car_tests::town`: a main road, shops and a car park west of a cross
+/// street, homes east of it; `far`: a road on east to a shop over 3 km off.
+fn town(far: bool) -> (World, BuildingId, BuildingId, Option<BuildingId>) {
+    let half_extent = if far { 4200.0 } else { 900.0 };
+    let mut w = World::new(WorldConfig { emergencies: false, half_extent, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+    w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
+    w.add_road(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 1, 1);
+    if far {
+        w.add_road(&[Vec2::new(400.0, 0.0), Vec2::new(3900.0, 0.0)], 1, 1);
+        w.add_zone(square(3600.0, 10.0, 190.0), LandUse::Commercial);
+    }
+    w.add_zone(square(-200.0, 10.0, 190.0), LandUse::Commercial);
+    w.add_zone(square(10.0, 10.0, 190.0), LandUse::Residential);
+    let lots: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.usable() && l.land_use == LandUse::Commercial && l.car_access() && l.center.x < 0.0).map(|(id, _)| id).collect();
+    assert!(lots.len() >= 2);
+    w.build_on(lots[0]);
+    let shop = w.lots[lots[0]].building.unwrap();
+    w.buildings[shop].plot.form = None;
+    w.buildings[shop].floors = w.buildings[shop].floors.min(2);
+    w.finish_construction(shop);
+    let lot = w.build_parking(lots[1]).expect("parking lot opens");
+    let far_shop = far.then(|| {
+        let l = w.lots.iter().filter(|(_, l)| l.usable() && l.land_use == LandUse::Commercial && l.car_access() && l.center.x > 3000.0).map(|(id, _)| id).next().expect("a plot out east");
+        w.build_on(l);
+        let b = w.lots[l].building.unwrap();
+        w.buildings[b].plot.form = None;
+        w.finish_construction(b);
+        b
+    });
+    run(&mut w, 12 * 60);
+    finish_all(&mut w);
+    run(&mut w, 60);
+    (w, shop, lot, far_shop)
+}
+
+/// A grown-up at home with no bike and no car.
+fn resident(w: &mut World) -> CitizenId {
+    let id = w.citizens.iter().find(|(_, c)| c.home.is_some() && c.can_work()).map(|(id, _)| id).expect("someone moved in");
+    if let Some(vid) = w.citizens[id].car {
+        w.drop_car(vid, CarEvent::Sold);
+    }
+    let home = w.citizens[id].home.unwrap();
+    let c = &mut w.citizens[id];
+    c.owns_bike = false;
+    c.activity = Activity::AtHome;
+    c.inside = Some(home);
+    c.savings = 200.0;
+    c.income = 80.0;
+    c.next_decision_tick = u64::MAX;
+    id
+}
+
+fn no_kerbs(w: &mut World) {
+    w.refresh_no_kerb();
+    let all: Vec<SegmentId> = w.roads.alive_segments().map(|(id, _)| id).collect();
+    w.vehicles.no_kerb.1.extend(all);
+}
+
+fn until_parked(w: &mut World, vid: VehicleId, limit: usize) -> Option<Errand> {
+    let mut minds = IdleMind;
+    let mut errand = None;
+    for _ in 0..limit {
+        w.tick(&mut minds);
+        match w.vehicles.cars[vid].place {
+            CarPlace::Driving(cid) => {
+                errand.get_or_insert(w.traffic.cars[cid].errand);
+            }
+            CarPlace::Parked(_) if errand.is_some() => break,
+            CarPlace::Parked(_) => {}
+        }
+    }
+    errand
+}
+
+fn query(w: &World, c: CitizenId, to: BuildingId, purpose: Purpose) -> TripQuery {
+    let home = w.citizens[c].home.unwrap();
+    TripQuery { from: w.building_entrance(home).unwrap(), to: w.building_entrance(to).unwrap(), target: to, purpose, allow_transit: true, allow_car: true, allow_bike: true }
+}
+
+// ── 1. the navigation ETA ───────────────────────────────────────────────
+
+#[test]
+fn the_eta_reads_each_lane_at_its_speed_now() {
+    let mut w = cross();
+    let (fseg, _, fpt) = w.roads.nearest_street(Vec2::new(-250.0, 2.0)).unwrap();
+    let (tseg, _, tpt) = w.roads.nearest_street(Vec2::new(250.0, 2.0)).unwrap();
+    let (route, s0, s1) = w.drive_route((fseg, fpt), (tseg, tpt), false).expect("a route");
+    let empty = w.traffic.route_eta_seconds(&route, s0, s1);
+    let last = w.traffic.net.lanes[*route.last().unwrap() as usize].length;
+    let metres = w.traffic.net.route_length(&route, s0) - (last - s1).max(0.0);
+    let limit = w.traffic.net.lanes[route[0] as usize].speed_limit;
+    // Empty streets: about free flow, and the wait at the junction.
+    assert!(empty >= metres / limit && empty <= metres / (limit * 0.6) + 20.0, "{empty:.0} s for {metres:.0} m at {limit} m/s");
+    // The first lane full of crawling cars: the same route takes longer now.
+    let lane = route[0];
+    let len = w.traffic.net.lanes[lane as usize].length;
+    let mut s = 5.0;
+    while s < len - 5.0 {
+        let id = w.traffic.spawn_car(CitizenId::default(), None, vec![lane], s, s, 0);
+        let c = &mut w.traffic.cars[id];
+        c.entering = false;
+        c.v = 0.5;
+        if !w.traffic.net.lanes[lane as usize].cars.contains(&id) {
+            w.traffic.net.lanes[lane as usize].cars.push(id);
+        }
+        s += 7.0;
+    }
+    let jammed = w.traffic.route_eta_seconds(&route, s0, s1);
+    assert!(jammed > empty * 2.0, "a crawl: {jammed:.0} s against {empty:.0} s empty");
+    assert!(w.traffic.lane_speed_now(lane) < 1.5);
+    assert!(w.traffic.lane_speed_now(*route.last().unwrap()) > limit * 0.8, "an empty lane at free flow");
+}
+
+#[test]
+fn the_car_is_timed_by_its_route_not_a_town_wide_overhead() {
+    let (mut w, shop, _lot, _) = town(false);
+    let c = resident(&mut w);
+    let home = w.citizens[c].home.unwrap();
+    w.give_car_parked(c, w.building_entrance(home).unwrap());
+    let q = query(&w, c, shop, Purpose::Shop(Resource::Goods));
+    let car = |w: &World| w.mode_options(c, &q).into_iter().find(|o| o.mode == TripMode::Car).map(|o| o.minutes);
+    let before = car(&w).expect("the car is an option");
+    // Two hours of "overhead" learned from cars circling for hours: the
+    // estimate does not move (it is a report only now).
+    let st = &mut w.vehicles.stats;
+    st.drive_overhead = 500.0;
+    st.overhead_by_hour = [500.0; 24];
+    st.overhead_by_hour_n = [200; 24];
+    let after = car(&w).unwrap();
+    assert_eq!(before, after);
+    assert!(before < 150.0, "a drive of a few hundred metres, parking and the walks: {before:.0} clock minutes");
+}
+
+#[test]
+fn the_driver_pulls_out_on_the_route_its_eta_timed() {
+    let (mut w, shop, _lot, _) = town(false);
+    let c = resident(&mut w);
+    let home = w.citizens[c].home.unwrap();
+    let vid = w.give_car_parked(c, w.building_entrance(home).unwrap());
+    let spot = *w.vehicles.cars[vid].spot().unwrap();
+    let door = w.building_entrance(shop).unwrap();
+    let plan = w.plan_parking(c, shop, door, true, None).expect("a plan");
+    let from = w.spot_exit(&spot).unwrap();
+    let planned = w.drive_route(from, plan.stop, true).expect("a route");
+    w.citizens[c].inside = None;
+    w.citizens[c].pos = spot.pos;
+    assert!(w.start_drive(c, vid, shop, Purpose::Shop(Resource::Goods)));
+    let CarPlace::Driving(cid) = w.vehicles.cars[vid].place else { panic!("driving") };
+    let car = &w.traffic.cars[cid];
+    assert_eq!(car.route, planned.0, "the route the ETA timed");
+    let eta = w.citizens[c].commute.eta_drive;
+    assert!(eta > 0.0, "set off with an ETA");
+    let want = w.traffic.route_eta_seconds(&planned.0, planned.1, planned.2) / w.config.traffic_seconds_per_tick;
+    assert!((eta - want).abs() < want * 0.2 + 1.0, "{eta} vs {want}");
+}
+
+#[test]
+fn etas_are_kept_a_few_minutes_and_saved() {
+    let (mut w, shop, _lot, _) = town(false);
+    let c = resident(&mut w);
+    let home = w.citizens[c].home.unwrap();
+    w.give_car_parked(c, w.building_entrance(home).unwrap());
+    let q = query(&w, c, shop, Purpose::Shop(Resource::Goods));
+    w.choose_mode(c, &q);
+    assert!(!w.vehicles.eta.map.is_empty(), "the drive's ETA is kept");
+    let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
+    assert_eq!(back.vehicles.eta.map, w.vehicles.eta.map, "and saved");
+    run(&mut w, (crate::world::cars::ETA_TTL * 3) as usize);
+    w.choose_mode(c, &q);
+    let tick = w.clock.tick;
+    assert!(w.vehicles.eta.map.values().all(|(t, _)| tick - t < 2 * crate::world::cars::ETA_TTL), "stale ones forgotten");
+}
+
+// ── 2. parking that uses the car parks ──────────────────────────────────
+
+#[test]
+fn a_driver_plans_the_car_park_and_drives_straight_in() {
+    let (mut w, shop, lot, _) = town(false);
+    no_kerbs(&mut w);
+    let c = resident(&mut w);
+    let home = w.citizens[c].home.unwrap();
+    w.buildings[shop].parking_capacity = 0;
+    let vid = w.give_car_parked(c, w.building_entrance(home).unwrap());
+    let door = w.building_entrance(shop).unwrap();
+    let plan = w.plan_parking(c, shop, door, true, None).expect("a plan");
+    assert_eq!(plan.lot, Some(lot), "the car park with room by the shop");
+    w.travel_to(c, Some(shop), Purpose::Shop(Resource::Goods));
+    let errand = until_parked(&mut w, vid, 900).expect("it drove");
+    assert_eq!(errand, Errand::ToLot(lot), "straight to the car park");
+    let spot = *w.vehicles.cars[vid].spot().expect("parked");
+    assert_eq!((spot.kind, spot.building), (ParkKind::Lot, Some(lot)));
+    assert_eq!(w.citizens[c].commute.searched, 0.0, "no hunt");
+}
+
+#[test]
+fn a_car_park_is_planned_only_within_a_few_minutes_walk_and_after_the_own_space() {
+    let (mut w, shop, lot, _) = town(false);
+    let c = resident(&mut w);
+    let reach = crate::world::cars::PLAN_LOT_WALK;
+    for (b, _) in w.buildings.iter() {
+        let Some(door) = w.building_entrance(b) else { continue };
+        if let Some(p) = w.plan_parking(c, b, door, true, None) {
+            if let Some(l) = p.lot {
+                assert!(w.lots[w.buildings[l].lot].center.distance(door) <= reach);
+            }
+        }
+    }
+    // Its own spaces first.
+    w.buildings[shop].parking_capacity = 10;
+    w.buildings[shop].parking_used = 0;
+    let door = w.building_entrance(shop).unwrap();
+    let plan = w.plan_parking(c, shop, door, true, None).unwrap();
+    assert_eq!(plan.lot, None, "its own space");
+    assert_eq!(plan.fee, 0.0);
+    // Not on a run with a stop on the way.
+    w.buildings[shop].parking_capacity = 0;
+    no_kerbs(&mut w);
+    assert_eq!(w.plan_parking(c, shop, door, true, None).unwrap().lot, Some(lot));
+    assert_eq!(w.plan_parking(c, shop, door, false, None).unwrap().lot, None);
+}
+
+// ── 3. walking and cycling for the right trips ──────────────────────────
+
+#[test]
+fn walks_fall_off_past_a_kilometre_and_are_out_past_a_few_with_another_way() {
+    let (mut w, shop, _lot, _) = town(false);
+    let c = resident(&mut w);
+    w.citizens[c].owns_bike = true;
+    w.vehicles.bikes.disabled = true;
+    let door = w.building_entrance(shop).unwrap();
+    let at = |d: f32, purpose: Purpose| TripQuery { from: door - Vec2::new(d, 0.0), to: door, target: shop, purpose, allow_transit: true, allow_car: false, allow_bike: true };
+    let walk = |w: &World, q: &TripQuery| w.mode_options(c, q).into_iter().find(|o| o.mode == TripMode::Walk).unwrap();
+    let bike = |w: &World, q: &TripQuery| w.mode_options(c, q).into_iter().find(|o| o.mode == TripMode::Bike).unwrap();
+    // Per metre a 2 km walk weighs more than a 600 m one.
+    let (near, mid) = (walk(&w, &at(600.0, Purpose::Work)), walk(&w, &at(2000.0, Purpose::Work)));
+    assert!(mid.cost / 2000.0 > near.cost / 600.0 * 1.15, "{} vs {}", mid.cost, near.cost);
+    // Past a few km, with a bike at hand, walking is out.
+    let far = at(WALK_FAR + 500.0, Purpose::Work);
+    assert!(walk(&w, &far).cost >= WALK_RULED_OUT);
+    let ranked = w.mode_options(c, &far);
+    assert_eq!(ranked.iter().min_by(|a, b| a.cost.total_cmp(&b.cost)).unwrap().mode, TripMode::Bike);
+    // A stroll in the park is not.
+    assert!(walk(&w, &at(WALK_FAR + 500.0, Purpose::Visit(LandUse::Park))).cost < WALK_RULED_OUT);
+    // The bike falls off past 5 km.
+    let (b4, b9) = (bike(&w, &at(4000.0, Purpose::Work)), bike(&w, &at(9000.0, Purpose::Work)));
+    assert!(b9.cost / 9000.0 > b4.cost / 4000.0 * 1.1, "{} vs {}", b9.cost, b4.cost);
+}
+
+#[test]
+fn with_no_other_way_an_outing_that_can_wait_is_given_up_and_a_walk_to_work_says_so() {
+    let (mut w, _shop, _lot, far) = town(true);
+    let far = far.unwrap();
+    let c = resident(&mut w);
+    let home = w.citizens[c].home.unwrap();
+    assert!(w.building_entrance(home).unwrap().distance(w.building_entrance(far).unwrap()) > WALK_FAR);
+    w.travel_to(c, Some(far), Purpose::Visit(LandUse::Commercial));
+    assert!(matches!(w.citizens[c].activity, Activity::AtHome), "stays home: {:?}", w.citizens[c].activity);
+    assert_eq!(w.vehicles.stats.stayed_no_way_today, 1);
+    assert!(w.citizens[c].thought.contains("Not today"), "{}", w.citizens[c].thought);
+    // Work cannot wait: walked, and the trip card says why.
+    w.citizens[c].next_decision_tick = u64::MAX;
+    w.travel_to(c, Some(far), Purpose::Work);
+    assert!(w.citizens[c].activity.is_traveling(), "walks: {:?}", w.citizens[c].activity);
+    assert_eq!(w.vehicles.stats.walked_no_other_way_today, 1);
+    let t = w.travel.trips(c).last().expect("logged");
+    assert!(t.modes & crate::travel_log::MODE_NO_OTHER_WAY != 0);
+    assert!(w.travel_lines(c, 1).iter().any(|l| l.contains("no car, no line")), "{:?}", w.travel_lines(c, 1));
+}

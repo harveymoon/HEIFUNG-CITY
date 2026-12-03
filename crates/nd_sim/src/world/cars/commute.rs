@@ -42,7 +42,22 @@ impl World {
         // [r22-traffic] (CL15) Off either side of the street, to either
         // side at the far end; not to a pier or a stop (the car ferry's lanes
         // are on their own side).
-        let Some(car) = self.drive_from_spot_with(vid, ct_seg, ct_pt, id, Errand::Trip, purpose != Purpose::ToStop) else { return false };
+        let either = purpose != Purpose::ToStop;
+        // [r26-traffic] (PT31-23) Parking planned with the route: a car
+        // park with room a few minutes' walk from the door is driven to
+        // straight away (`plan_parking`), not found after a hunt. Not on
+        // a run with a stop on the way (the school) or to a bus stop.
+        let lots = either && !self.rides.onward.iter().any(|l| l.driver == id);
+        let door = lot.entrance();
+        let to_lot = if lots { self.plan_parking(id, target, door, true, spot.and_then(|s| s.building)).and_then(|p| p.lot.map(|b| (p.stop, b))) } else { None };
+        let car = match to_lot {
+            Some(((seg, pt), b)) => self.drive_from_spot_with(vid, seg, pt, id, Errand::ToLot(b), either),
+            None => None,
+        };
+        let Some(car) = car.or_else(|| self.drive_from_spot_with(vid, ct_seg, ct_pt, id, Errand::Trip, either)) else { return false };
+        // [r26-traffic] The ETA of the route it pulls out on, at the roads'
+        // speeds now: what the trip card's drive is timed against.
+        let eta = self.traffic.cars.get(car).map_or(0.0, |c| self.traffic.route_eta_seconds(&c.route, c.s, c.s_end) / self.config.traffic_seconds_per_tick.max(0.1));
         // [parking] Fetching it from the pound: pay to get it out.
         // [r7-citizen-story] The way there (on foot, by bike, by bus) is a
         // trip of its own, over at the pound: the drive on is the next one,
@@ -78,6 +93,7 @@ impl World {
         c.vehicle = Some(model);
         c.to_car = None;
         c.commute.drive_since = self.clock.tick.max(1);
+        c.commute.eta_drive = eta;
         c.activity = Activity::Driving { car, to: Some(target), purpose };
         true
     }
@@ -167,6 +183,11 @@ impl World {
         c.commute.walk_after = 0.0;
         c.commute.rage = 0.0;
         c.commute.expected_drive = 0.0;
+        // [r26-traffic] A drive under way already (from the car at the
+        // door) keeps the ETA it set off with.
+        if !matches!(c.activity, Activity::Driving { .. }) {
+            c.commute.eta_drive = 0.0;
+        }
         self.vehicles.stats.trips_today[mode.index()] += 1;
     }
 
@@ -197,6 +218,7 @@ impl World {
         let Some(c) = self.citizens.get_mut(id) else { return };
         let Some(mode) = c.commute.mode.take() else { return };
         let mut overhead: Option<f32> = None;
+        let mut eta: Option<(f32, f32)> = None;
         let started = c.commute.started;
         let minutes = tick.saturating_sub(c.commute.started) as f32;
         let d = c.commute.distance;
@@ -226,7 +248,12 @@ impl World {
                 // timed only).
                 if c.commute.drive_minutes > 0.0 {
                     let o = &mut overhead;
-                    *o = Some((driving - free).clamp(0.0, 600.0));
+                    *o = Some((driving - free).clamp(0.0, super::jam::OVERHEAD_CAP));
+                    // [r26-traffic] The drive against the navigation ETA it
+                    // set off with (a report: `CarStats::eta_*`).
+                    if c.commute.eta_drive > 0.0 {
+                        eta = Some((c.commute.eta_drive, driving.max(0.0)));
+                    }
                 }
                 let jam = (driving - free * 2.0 - 5.0).max(0.0) / 30.0;
                 let search = c.commute.searched / secs / 20.0;
@@ -249,6 +276,12 @@ impl World {
             let k = (1.0 / st.drive_overhead_n as f32).max(DRIVE_OVERHEAD_RATE);
             st.drive_overhead += (x - st.drive_overhead) * k;
             self.learn_drive_hour(started, x);
+        }
+        if let Some((e, d)) = eta {
+            let st = &mut self.vehicles.stats;
+            st.eta_drives_today += 1;
+            st.eta_minutes_today += e;
+            st.eta_drove_today += d;
         }
         // [economy] A long walk: a bike would have helped (bike shops).
         if mode == TripMode::Walk && minutes >= 25.0 {

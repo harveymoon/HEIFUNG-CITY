@@ -34,6 +34,7 @@ mod arrows;
 mod build;
 mod crash;
 mod crosswalk;
+mod eta;
 mod driver;
 mod follow;
 mod gridlock;
