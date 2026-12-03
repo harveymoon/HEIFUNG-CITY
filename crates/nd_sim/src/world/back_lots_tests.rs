@@ -415,19 +415,22 @@ fn a_field_buys_a_held_yard_from_its_holder_when_it_spreads_over_it() {
     assert_eq!(w.estate.stats.back_resales_total, resales + 1, "not paid twice");
 }
 
-/// [r26-backlots] (review) A house's yard from the city costs its owner a
-/// share of the land price, from the owner's own money, booked as a land
-/// sale (not property tax, not a loan from out of town).
+/// [r26-backlots] (review) A house's yard from the city: its owner puts the
+/// deposit down from its own money, booked as a land sale (not property
+/// tax); the bank's loan for the rest moves no money from out of town.
 #[test]
 fn a_house_yard_is_a_land_sale_paid_by_its_owner() {
     let mut w = block(LandUse::Residential);
     let (front, back) = front_with_backland(&w, LandUse::Residential);
     let (house, u) = house_wanting_a_yard(&mut w, front, back);
-    let price = w.back_land_price(back) * super::back_lots::HOME_YARD_PRICE_SHARE;
+    let price = w.back_land_price(back);
+    let deposit = price * super::land_assembly::LAND_DEPOSIT;
+    let outside = w.economy.bank.balance(Account::Outside);
     let tax = w.economy.ledger.today_of(crate::economy::Flow::PropertyTax);
     assert!(w.take_back_lot(house, back, u.use_));
     let sold = w.economy.ledger.today_of(crate::economy::Flow::LandSales) as f64;
-    assert!((sold - price).abs() < 1.0, "booked as a land sale: {sold} vs {price}");
+    assert!((sold - deposit).abs() < 1.0, "the deposit booked as a land sale: {sold} vs {deposit}");
+    assert_eq!(w.economy.bank.balance(Account::Outside), outside, "no money from out of town");
     assert_eq!(w.economy.ledger.today_of(crate::economy::Flow::PropertyTax), tax, "not property tax");
     assert!((w.estate.backlots[&back].paid as f64 - price).abs() < 1.0);
     assert_eq!(w.reconcile_ledger(), 0);

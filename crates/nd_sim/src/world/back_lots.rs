@@ -32,7 +32,7 @@
 //!   or beds (`Building::back_homes`, `back_beds`).
 //!
 //! Who gets it: any neighbour may buy; the first buys from the city (the
-//! price goes to the treasury), a later one from the neighbour holding it
+//! buyer's deposit goes to the treasury as a land sale), a later one from the neighbour holding it
 //! (`resell_back_lots`, at [`BACK_RESALE_MARKUP`] over the land price),
 //! when it would use it for more (a building or a car park over a yard or
 //! a garden). A tower's, a works' or a field's site may take a plot in
@@ -82,11 +82,6 @@ pub const BACK_WING_MAX_JOBS: u16 = 40;
 /// mark-up over the land price the holder asks.
 pub const BACK_RESALES_A_NIGHT: usize = 3;
 pub const BACK_RESALE_MARKUP: f64 = 1.5;
-/// [r26-backlots] (review) Share of the back land price a house or a block
-/// of flats pays the city for open ground (a yard, a garden), from its
-/// owner's own money: r23 gave gardens away; the full price, 90% of it
-/// lent from out of town, would be a windfall to the treasury.
-pub const HOME_YARD_PRICE_SHARE: f64 = 0.25;
 /// [r26-backlots] Yards, gardens and house yards a night (cheap uses that
 /// would otherwise fill the night before anyone who wants to build).
 pub const BACK_YARDS_A_NIGHT: usize = 6;
@@ -470,24 +465,23 @@ impl World {
         };
         let business = self.buildings[bid].business.is_some();
         let price = self.back_lot_price_for(lid, bid);
-        // [r26-backlots] (review) A house's or a block's open ground (a yard,
-        // a garden) from the city at a share of the land price, paid by its
-        // owner out of its own money (no loan from out of town).
-        let yard = !business && holder.is_none() && !use_.builds();
-        let price = if yard { price * HOME_YARD_PRICE_SHARE } else { price };
         let till = self.back_lot_cost(bid, lid, use_, price);
-        // [ledger] The land: the buyer's deposit and its bank's loan (out of
-        // town), to the city (a meadow, booked as a land sale) or to the
-        // holder; the build out of town. A house or a block pays from its
-        // owner's account (`World::landlord_of`).
+        // [ledger] (review) As in land assembly, the buyer puts
+        // [`LAND_DEPOSIT`](super::land_assembly::LAND_DEPOSIT) of the price
+        // down from its own money and its bank lends the rest (not moved:
+        // no money from out of town). The deposit goes to the city (a
+        // meadow, booked as a land sale) or to the holder; the build out of
+        // town. A house or a block pays from its owner's account
+        // (`World::landlord_of`). r26's first cut booked the whole price,
+        // 90% of it from out of town, as property tax: on Harvey's big city
+        // the treasury grew 520k a day more than on main.
         let payer = if business { Account::Business(bid) } else { self.landlord_of(bid) };
-        let deposit = if yard { price } else { price * super::land_assembly::LAND_DEPOSIT };
+        let deposit = price * super::land_assembly::LAND_DEPOSIT;
         match holder {
             None => {
                 let item = || Some(Item::Named("back plots sold to their neighbours".into()));
                 let a = self.pay_city(payer, Flow::LandSales, deposit as f32, item());
-                let b = self.pay_city(Account::Outside, Flow::LandSales, (price - deposit) as f32, item());
-                self.estate.stats.back_land_to_city_total += (a + b) as f64;
+                self.estate.stats.back_land_to_city_total += a as f64;
             }
             Some(h) => {
                 self.pay_back_lot_holder(lid, h, payer, price);
@@ -588,15 +582,15 @@ impl World {
         self.resell_back_lots();
     }
 
-    /// [r26-backlots] (review) Holder `h` of back plot `lid` is paid
-    /// `price` for it: `payer` puts down the deposit, its bank lends the
-    /// rest (out of town), the whole to the holder (its till, or its
-    /// owner's account for homes). Counted as a resale.
+    /// [r26-backlots] (review) Holder `h` of back plot `lid` is paid for
+    /// it at `price`: `payer` hands over the deposit
+    /// ([`LAND_DEPOSIT`](super::land_assembly::LAND_DEPOSIT) of it) from its
+    /// own money, to the holder (its till, or its owner's account for
+    /// homes); the buyer's bank lends the rest, which moves no money in
+    /// town (as in land assembly). Counted as a resale.
     fn pay_back_lot_holder(&mut self, _lid: LotId, h: BuildingId, payer: Account, price: f64) {
         let seller = if self.buildings.get(h).is_some_and(|x| x.business.is_some()) { Account::Business(h) } else { self.landlord_of(h) };
-        let deposit = price * super::land_assembly::LAND_DEPOSIT;
-        self.transfer64(payer, seller, deposit, Kind::PropertySale);
-        self.transfer64(Account::Outside, seller, price - deposit, Kind::PropertySale);
+        self.transfer64(payer, seller, price * super::land_assembly::LAND_DEPOSIT, Kind::PropertySale);
         self.estate.stats.back_resales_total += 1;
     }
 
