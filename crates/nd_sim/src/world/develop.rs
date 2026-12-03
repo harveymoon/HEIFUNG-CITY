@@ -1211,13 +1211,16 @@ impl World {
         // [r25-stories] Industrial land in a story with no industry (the
         // Empire District) builds a shop or an office (the makers' shops,
         // print shops and garment showrooms of a New York loft block); never
-        // a works, whoever asks (a forced industrial trade is refused; a
-        // city service such as a truck yard or a car park may still go up).
-        if lu == LandUse::Industrial && !self.industry_allowed(lot_id) {
-            match forced {
-                Some(k) if k.industry().is_some() => return None,
-                Some(_) => {}
-                None => lu = LandUse::Commercial,
+        // a works, whoever asks: a forced industrial trade is refused on any
+        // land there (a logistics yard on a shop plot too), and any other
+        // trade on its industrial land goes up on commercial terms (a
+        // mechanic's or a builders' merchant's shopfront, not a works).
+        if !self.industry_allowed(lot_id) {
+            if forced.is_some_and(|k| k.industry().is_some()) {
+                return None;
+            }
+            if lu == LandUse::Industrial {
+                lu = LandUse::Commercial;
             }
         }
         // [r4-leisure] Commercial land goes up as its sub-zone: the

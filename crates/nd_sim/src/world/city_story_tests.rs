@@ -157,7 +157,7 @@ fn an_empire_city_builds_no_new_industry_by_any_path() {
     let new_works: Vec<String> = w
         .buildings
         .iter()
-        .filter(|(id, b)| !before.contains(id) && (b.land_use == LandUse::Industrial && b.business.as_ref().is_none_or(|z| z.kind.industry().is_some())))
+        .filter(|(id, b)| !before.contains(id) && (b.land_use == LandUse::Industrial || b.business.as_ref().is_some_and(|z| z.kind.industry().is_some())))
         .map(|(_, b)| b.name.clone())
         .collect();
     assert!(new_works.is_empty(), "new works in the Empire District: {new_works:?}");
@@ -363,4 +363,25 @@ fn no_corp_works_and_no_storage_yard_in_an_empire_city() {
     let _ = w.convert_to_storage_yard("test");
     let yards_after = w.buildings.values().filter(|b| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::ContainerYard)).count();
     assert_eq!(yards_before, yards_after, "no works turned into a container yard");
+}
+
+/// [r25-stories] (third review) Forced openings where the story allows no
+/// industry: an industry trade is refused on any land, any other trade on
+/// industrial land goes up on commercial terms.
+#[test]
+fn forced_openings_in_an_empire_city_are_never_works() {
+    let mut w = World::from_ron(&super::legacy_save_text()).expect("the town loads");
+    w.set_city_story(Some(Story::EmpireDistrict));
+    let vacant: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.building.is_none() && matches!(l.land_use, LandUse::Commercial | LandUse::Industrial)).map(|(id, _)| id).collect();
+    let mut tried = 0;
+    for lid in vacant {
+        if tried >= 6 {
+            break;
+        }
+        tried += 1;
+        assert!(w.build_on_as(lid, Some(BusinessKind::Assembly)).is_none(), "no works trade on any land");
+        if let Some(b) = w.build_on_as(lid, Some(BusinessKind::ScrapYard)) {
+            assert_ne!(w.buildings[b].land_use, LandUse::Industrial, "no industrial-land building");
+        }
+    }
 }

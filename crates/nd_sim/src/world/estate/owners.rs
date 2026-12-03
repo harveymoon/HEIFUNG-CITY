@@ -476,6 +476,11 @@ impl World {
             if self.estate.rezoned.contains_key(&lid) {
                 continue;
             }
+            // [r25-stories] A works next door grows into no plot where the
+            // story allows no industry (the Empire District's edge).
+            if lu == LandUse::Industrial && !self.industry_allowed(lid) {
+                continue;
+            }
             // [r4-decks] A plot under a raised road joins no bigger building.
             if !mine.iter().any(|m| m.center.distance(l.center) < 120.0 && lots_touch(m, l)) || self.under_a_deck(lid) {
                 continue;

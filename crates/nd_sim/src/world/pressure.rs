@@ -834,6 +834,12 @@ impl World {
         if !p.uses.contains(&lot.land_use) {
             return LotFit::WrongUse;
         }
+        // [r25-stories] Where the story allows no industry (the Empire
+        // District): no industrial land at all, and no industry trade on
+        // any land; the pressure looks elsewhere.
+        if !self.industry_allowed(id) && (lot.land_use == LandUse::Industrial || kind.business().is_some_and(|b| b.industry().is_some())) {
+            return LotFit::WrongUse;
+        }
         // [waterfront] The shore's trades only on the water; a pier or a
         // pontoon only where boats can work.
         if let Some(bk) = kind.business().filter(|b| b.wants_waterfront()) {
