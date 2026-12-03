@@ -153,7 +153,9 @@ allowed. The game has no film studio trade: the studio block is the look of the 
 When a pick would be heavy anyway (the plain industrial menu, a rebuild), it is swapped for a trade
 from `industry::LIGHT_INDUSTRY` (fab, assembly, garment workshop, drug maker, container yard, truck
 lot, brewery, distillery, bottler, protein vats, vertical farm) the market can carry. These swaps
-draw only where the policy is Light, so every other city's stream is as before.
+draw only where the policy is Light, so every other city's stream is as before. Under Light the ground's pick also leans the way New York's
+industrial zones do (`light_mix`): the farming kind (indoor farms, food plants, drinks) at 0.3 of its
+weight, logistics at twice.
 
 ## Decided (2026-12-02)
 
