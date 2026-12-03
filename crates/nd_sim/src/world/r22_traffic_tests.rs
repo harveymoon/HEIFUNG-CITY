@@ -35,8 +35,11 @@ fn a_short_drive_back_along_the_street_does_not_go_round_the_block() {
     assert!(plain.is_none_or(|p| p + 1.0 >= m), "never longer than the plain route: {m:.0} vs {plain:?}");
 }
 
+/// [r26-traffic] The jam grid's route factor still reads the roads (a
+/// report); the drive estimate itself is the route's navigation ETA now
+/// (`r26_traffic_tests`).
 #[test]
-fn jams_on_the_way_scale_the_drive_estimate() {
+fn jams_on_the_way_read_on_the_jam_grid() {
     let mut g = JamGrid::default();
     assert_eq!(g.route_factor(Vec2::ZERO, Vec2::new(1000.0, 0.0)), 1.0, "no traffic: the town's figure");
     // A jam east of town, nothing west; the average vehicle sits in the jam.
@@ -47,17 +50,6 @@ fn jams_on_the_way_scale_the_drive_estimate() {
     let east = g.route_factor(Vec2::new(10.0, 10.0), Vec2::new(990.0, 10.0));
     let west = g.route_factor(Vec2::new(-10.0, 10.0), Vec2::new(-990.0, 10.0));
     assert!(east > 0.9 && west < 0.1, "east {east} west {west}");
-    let mut w = cross();
-    w.vehicles.stats.drive_overhead = 40.0;
-    let h = (w.clock.minute_of_day() / 60) as usize % 24;
-    w.vehicles.stats.overhead_by_hour[h] = 120.0;
-    w.vehicles.stats.overhead_by_hour_n[h] = 20;
-    w.vehicles.jam = g;
-    let jammed = w.expected_drive_overhead(Vec2::new(10.0, 10.0), Vec2::new(990.0, 10.0));
-    let quiet = w.expected_drive_overhead(Vec2::new(-10.0, 10.0), Vec2::new(-990.0, 10.0));
-    // The hour's figure half trusted (20 drives): 80; a quiet route keeps the fixed share.
-    assert!((jammed - 80.0).abs() < 8.0, "{jammed}");
-    assert!(quiet < jammed * 0.5 && quiet >= 80.0 * 0.35 - 0.01, "{quiet}");
 }
 
 #[test]
@@ -74,6 +66,14 @@ fn the_hour_and_the_parking_are_learned() {
     assert_eq!(w.expected_parking(p, 6.0), 6.0, "nobody parked there yet: their own memory");
     w.learn_parking(p, 30.0);
     assert!((w.expected_parking(p, 6.0) - 18.0).abs() < 0.01);
+    // [r26-traffic] An hours-long hunt counts as no more than the cap.
+    let q = Vec2::new(950.0, 20.0);
+    w.learn_parking(q, 600.0);
+    assert!(w.expected_parking(q, 0.0) <= 0.5 * crate::world::cars::PARKING_LEARN_CAP + 0.01);
+    // [r26-traffic] The hour's overhead report: one car circling for
+    // hours is capped.
+    w.learn_drive_hour(3 * 60, 5000.0);
+    assert!(w.vehicles.stats.overhead_by_hour[3] <= 120.0 + 0.01);
 }
 
 #[test]

@@ -2276,9 +2276,21 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   until the first fare is timed) and a busy fleet frees up at the ticks a pickup and a fare really
   take (`fare_ticks`, `pickup_ticks`); the dispatcher sends a cab only as far as it gets in 60
   ticks at that pace (at most 1.1 km), and a rider whose cab is on its way waits up to 100 ticks
-  from setting off (`WAIT_ON_WAY`). Drives in general: the mode choice adds the town's
-  `CarStats::drive_overhead` (a running average of what finished drives took over free flow,
-  the hunt for a space left out) to every car and lift it prices.
+  from setting off (`WAIT_ON_WAY`). Drives in general: [r26-traffic] (PT31-23) a navigation ETA
+  (`world/cars/eta.rs`, `traffic/eta.rs`): the car's route planned with the drivers' own search
+  (the route it then pulls out on), each lane timed at the speed of the cars moving on it now (free
+  flow, 85% of the limit, when empty), the queue standing on it (each car a few seconds through the
+  junction, by its control), the junction waits, and blended with the time vehicles lately took
+  to drive that lane end to end (`EtaCache::lanes`, fresh for 30 clock minutes, and a slow usual
+  time); kept 10 clock minutes by the 100 m cells of the two ends (saved). Parking is planned with
+  it (`plan_parking`): the building's own space, a car park with room within 400 m (walk and fee,
+  driven to straight away, `Errand::ToLot`), a free kerb slot by the door, else the hunt
+  (`expected_parking`, each parking capped at 60 minutes). Lifts and cabs use the same ETA. The
+  old town-wide `CarStats::drive_overhead` is a report only (each drive capped at 120 minutes);
+  `CarStats::eta_*` compare each drive with the ETA it set off with. Walking grows costly past
+  1 km and is out past 3 km when another way exists (strolls, benches and parks exempt); the bike
+  falls off past 5 km; with no other way an outing that can wait is given up and a needed long
+  walk is flagged on the trip card (`MODE_NO_OTHER_WAY`).
   A cab done with a fare takes the nearest unserved rider, else waits at a rank with room (4 cabs
   each: station forecourts, the six busiest open venues, its own gate), else goes home. The rota
   puts a share of each fleet on duty by the hour (all from 20:00 to 03:00, 80% in the evening rush,

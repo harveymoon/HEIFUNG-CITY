@@ -11,10 +11,16 @@
 //! - an arrow at the stop line of every arriving lane, showing where the
 //!   lane may go (left, straight, right). Hovering it draws the lane's
 //!   moves through the junction (bright: allowed, faint: offered but not
-//!   allowed); clicking it opens a small menu of the lane's options, and
-//!   the street's automatic arrows and banned left;
+//!   allowed); clicking it picks the lane: its paths stay drawn as blue
+//!   lines, and [r26-lanepaths] a click on a line turns that path on or
+//!   off (`World::set_lane_path`: a move no lane makes any more is banned
+//!   from the street, never handed to another lane; a path crossing a
+//!   lane beside it is refused, saying why). A small menu beside it has the
+//!   lane's options as arrows, the street's automatic arrows and its left
+//!   turns;
 //! - a dot on each crosswalk: click it for its upgrade (push-button signal
-//!   or footbridge).
+//!   or footbridge); [r26-lanepaths] "Footbridge all lanes" in the panel
+//!   bridges every crosswalk of the junction in one step.
 //!
 //! Beside the box, a compact panel: signals on or off, the protected left
 //! turn as a toggle, left turns allowed, the signal timing folded away, the
@@ -27,7 +33,7 @@
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use nd_sim::junctions::{CrossingUpgrade, JunctionRule, LeftArrow, SignalMode, ARROW_MAX_SECONDS, ARROW_MIN_SECONDS, GREEN_MAX, GREEN_MIN};
-use nd_sim::traffic::{arrows_label, LEFT, RIGHT, STRAIGHT};
+use nd_sim::traffic::{LEFT, RIGHT, STRAIGHT};
 use nd_sim::{IntersectionView, Vec2 as SVec2, World};
 
 use super::{UiCtx, WARN};
@@ -62,6 +68,9 @@ pub struct EditorState {
     /// [pt-ux] A lane shown as hovered (the remote API's pin; the real
     /// pointer wins when it is over a lane).
     pub hover_lane: Option<(usize, usize)>,
+    /// [r26-lanepaths] The remote API's pin on one path (its exit street)
+    /// of the picked lane, drawn as under the pointer.
+    pub path_pin: Option<nd_sim::roads::SegmentId>,
 }
 
 impl EditorState {
@@ -69,7 +78,7 @@ impl EditorState {
     pub fn open(w: &World, p: SVec2) -> Option<Self> {
         let v = w.intersection_view(p)?;
         let extent = (v.radius * 2.0 + 36.0).clamp(48.0, 120.0);
-        Some(Self { at: v.at, extent, framed: false, approach: None, crossing: v.crossings.first().filter(|_| v.node.is_none()).map(|c| c.index), message: None, lane_menu: None, hover_lane: None })
+        Some(Self { at: v.at, extent, framed: false, approach: None, crossing: v.crossings.first().filter(|_| v.node.is_none()).map(|c| c.index), message: None, lane_menu: None, hover_lane: None, path_pin: None })
     }
 
     /// [r1-roads] The corners of the box round the junction on the ground.
@@ -153,39 +162,6 @@ pub fn next_choice(cur: u8, exits: u8) -> u8 {
     }
 }
 
-/// [pt-ux] An approach's arrows with lane `lane` set to `want`, the others
-/// fitted so that every move the junction offers is still reachable from
-/// some lane (the sim refuses arrows that strand an exit): a move no lane
-/// has any more goes back on the lane nearest its side (left on the
-/// leftmost, right on the rightmost, straight on the middle), not the lane
-/// just set unless it is the only one.
-pub fn fit_lanes(arrows: &[u8], lane: usize, want: u8, exits: u8) -> Vec<u8> {
-    let n = arrows.len();
-    let mut a: Vec<u8> = arrows.iter().map(|x| if x & exits == 0 { exits } else { x & exits }).collect();
-    if lane >= n {
-        return a;
-    }
-    a[lane] = if want & exits == 0 { exits } else { want & exits };
-    for bit in [LEFT, STRAIGHT, RIGHT] {
-        if exits & bit == 0 || a.iter().any(|x| x & bit != 0) {
-            continue;
-        }
-        let order: Vec<usize> = match bit {
-            LEFT => (0..n).collect(),
-            RIGHT => (0..n).rev().collect(),
-            _ => {
-                let mid = (n as f32 - 1.0) * 0.5;
-                let mut o: Vec<usize> = (0..n).collect();
-                o.sort_by(|x, y| (*x as f32 - mid).abs().total_cmp(&(*y as f32 - mid).abs()));
-                o
-            }
-        };
-        let pick = order.iter().copied().find(|&i| i != lane).unwrap_or(lane);
-        a[pick] |= bit;
-    }
-    a
-}
-
 /// "Left only", "Straight or right", ...
 pub fn choice_label(a: u8) -> &'static str {
     match a {
@@ -249,7 +225,7 @@ pub fn hover_button(
     ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("junction_offer_line"))).line_segment([screen, area.response.rect.left_bottom()], egui::Stroke::new(1.5, CYAN.gamma_multiply(0.7)));
     if open {
         tools.junction_editor = EditorState::open(w, at);
-        tools.status = "Intersection editor: click a lane's arrow to change where it may go.".into();
+        tools.status = "Intersection editor: click a lane's arrow, then its blue lines to turn its paths on or off.".into();
         *shown = None;
     }
     Ok(())
@@ -285,7 +261,7 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx) {
         .show(ctx, |ui| {
             ui.set_width(300.0);
             ui.label(egui::RichText::new(title(&view)).weak());
-            ui.label(egui::RichText::new("Editing on the road, in the box: hover a lane's arrow to see its moves, click it for its options (right click: next option); click a crosswalk's dot to upgrade it. Time stands still until Done.").small().weak());
+            ui.label(egui::RichText::new("Editing on the road, in the box: click a lane's arrow to pick it, then click its blue lines to turn each path on or off (right click on the arrow: next option); click a crosswalk's dot to upgrade it. Time stands still until Done.").small().weak());
             ui.separator();
             if controls(ui, &mut p.sim.world, &mut st, &view) {
                 close = true;
@@ -411,12 +387,16 @@ fn paint_glyph(painter: &egui::Painter, c: egui::Pos2, fwd: egui::Vec2, left: eg
 }
 
 /// A move through the junction on the view: a line with a head at its end.
-fn paint_move(painter: &egui::Painter, sc: &Screen, path: &[SVec2], allowed: bool) {
+/// [r26-lanepaths] Brighter and wider under the pointer (`lit`).
+fn paint_move_lit(painter: &egui::Painter, sc: &Screen, path: &[SVec2], allowed: bool, lit: bool) {
     if path.len() < 2 {
         return;
     }
     let pts: Vec<egui::Pos2> = path.iter().map(|&q| sc.at(q)).collect();
-    if allowed {
+    if lit {
+        painter.add(egui::Shape::line(pts.clone(), egui::Stroke::new(10.0, egui::Color32::from_black_alpha(170))));
+        painter.add(egui::Shape::line(pts.clone(), egui::Stroke::new(5.0, if allowed { egui::Color32::WHITE } else { egui::Color32::from_rgb(255, 200, 90) })));
+    } else if allowed {
         painter.add(egui::Shape::line(pts.clone(), egui::Stroke::new(6.0, egui::Color32::from_black_alpha(160))));
         painter.add(egui::Shape::line(pts.clone(), egui::Stroke::new(3.0, CYAN)));
     } else {
@@ -495,14 +475,45 @@ fn road_view(ctx: &egui::Context, w: &mut World, st: &mut EditorState, v: &Inter
     let on_dot = |p: egui::Pos2| v.crossings.iter().any(|c| p.distance(sc.at(c.mid)) < DOT_PICK);
     let hovered = pointer.filter(|&p| !on_dot(p)).and_then(|p| spots.iter().filter(|sp| inside(sp, p)).min_by(|a, b| a.centre.distance(p).total_cmp(&b.centre.distance(p)))).map(|sp| (sp.approach, sp.lane));
     let shown = hovered.or(st.lane_menu).or(st.hover_lane);
-    // The shown lane's moves under the arrows.
+    // [r26-lanepaths] The picked lane's path under the pointer (or the
+    // remote API's pin): a click on it turns that path on or off.
+    let picked = st.lane_menu.or(st.hover_lane.filter(|_| st.path_pin.is_some()));
+    let path_hit = picked.and_then(|(ai, li)| {
+        let l = v.approaches.get(ai)?.lanes.get(li)?;
+        if let Some(e) = st.path_pin {
+            return l.moves.iter().position(|m| m.exit == e);
+        }
+        let p = pointer.filter(|&p| hovered.is_none() && !on_dot(p))?;
+        l.moves
+            .iter()
+            .enumerate()
+            .map(|(k, m)| (k, polyline_distance(&m.path.iter().map(|&q| sc.at(q)).collect::<Vec<_>>(), p)))
+            .filter(|&(_, d)| d < 9.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(k, _)| k)
+    });
+    let lit_exit = picked.zip(path_hit).and_then(|((ai, li), k)| v.approaches.get(ai)?.lanes.get(li)?.moves.get(k).map(|m| m.exit));
+    // The shown lane's moves under the arrows: on paths solid, off ones dashed.
     if let Some((ai, li)) = shown {
         if let Some(l) = v.approaches.get(ai).and_then(|a| a.lanes.get(li)) {
-            for m in l.moves.iter().filter(|m| !m.permitted) {
-                paint_move(&painter, sc, &m.path, false);
+            for m in l.moves.iter().filter(|m| !m.on) {
+                paint_move_lit(&painter, sc, &m.path, false, Some(m.exit) == lit_exit && shown == picked);
             }
-            for m in l.moves.iter().filter(|m| m.permitted) {
-                paint_move(&painter, sc, &m.path, true);
+            for m in l.moves.iter().filter(|m| m.on) {
+                paint_move_lit(&painter, sc, &m.path, true, Some(m.exit) == lit_exit && shown == picked);
+            }
+        }
+    }
+    if let (Some((ai, li)), Some(k)) = (picked, path_hit) {
+        if let Some(m) = v.approaches.get(ai).and_then(|a| a.lanes.get(li)).and_then(|l| l.moves.get(k)) {
+            let a = &v.approaches[ai];
+            let to = v.approaches.iter().find(|x| x.segment == m.exit).map(|x| x.name.clone()).unwrap_or_else(|| "the street".into());
+            let what = if m.uturn { "U-turn".to_string() } else { format!("{} onto {to}", move_word(m.bit)) };
+            if pointer.is_some() {
+                use crate::ui::cursor_info::{submit, CursorInfo, Line, Priority};
+                let closed = if m.on && !m.permitted && m.uturn { " (U-turns open only while the junction has signals)" } else { "" };
+                let text = format!("{}, lane {}: {what} is {}{closed}. Click to turn it {}.", a.name, li + 1, if m.on { "on" } else { "off" }, if m.on { "off" } else { "on" });
+                submit(ctx, CursorInfo::new("junction_path", Priority::Editor, format!("Path: {what}"), vec![Line::plain(text)]));
             }
         }
     }
@@ -565,13 +576,20 @@ fn road_view(ctx: &egui::Context, w: &mut World, st: &mut EditorState, v: &Inter
     if let (true, Some((ai, li)), Some(k)) = (right_click, hovered, v.intersection) {
         let a = &v.approaches[ai];
         let next = next_choice(a.arrows.get(li).copied().unwrap_or(0), a.exits);
-        let arrows = fit_lanes(&a.arrows, li, next, a.exits);
-        st.message = Some(match w.set_lane_permissions(k, a.segment, Some(arrows)) {
-            Ok(()) => (format!("{}, lane {}: {}.", a.name, li + 1, choice_label(next).to_lowercase()), true),
-            Err(e) => (format!("Not done: {e}."), false),
+        st.message = Some(match w.set_lane_moves(k, a.segment, li, next) {
+            Ok(msg) => (msg, true),
+            Err(e) => (format!("Not allowed: {e}."), false),
         });
     }
-    if let (Some(_), Some(h)) = (click, hovered) {
+    let path_click = click.is_some() && hovered.is_none() && !on_crossing && st.path_pin.is_none();
+    if let (true, Some((ai, li)), Some(k), Some(j)) = (path_click, picked, path_hit, v.intersection) {
+        if let Some(m) = v.approaches.get(ai).and_then(|a| a.lanes.get(li)).and_then(|l| l.moves.get(k)) {
+            st.message = Some(match w.set_lane_path(j, v.approaches[ai].segment, li, m.exit, None) {
+                Ok(msg) => (msg, true),
+                Err(e) => (format!("Not allowed: {e}."), false),
+            });
+        }
+    } else if let (Some(_), Some(h)) = (click, hovered) {
         st.lane_menu = if st.lane_menu == Some(h) { None } else { Some(h) };
         st.approach = Some(h.0);
     } else if click.is_some() && !on_crossing {
@@ -630,6 +648,7 @@ fn lane_menu(ctx: &egui::Context, w: &mut World, st: &mut EditorState, v: &Inter
                 }
             });
             ui.label(egui::RichText::new(choice_label(cur)).small());
+            ui.label(egui::RichText::new("Or click a blue line on the road: that path on or off (dashed: off). U-turns and each exit are paths of their own.").small().weak());
             ui.separator();
             if a.fixed {
                 if ui.button("Automatic arrows for this street").on_hover_text("Let the junction set this street's lanes from how people turn.").clicked() {
@@ -655,11 +674,12 @@ fn lane_menu(ctx: &egui::Context, w: &mut World, st: &mut EditorState, v: &Inter
     if close {
         st.lane_menu = None;
     }
+    // [r26-lanepaths] Only this lane changes: a move no lane has any more
+    // is banned from the street (the message says so), never moved over.
     if let Some(c) = pick {
-        let arrows = fit_lanes(&a.arrows, sp.lane, c, a.exits);
-        st.message = Some(match w.set_lane_permissions(k, a.segment, Some(arrows.clone())) {
-            Ok(()) => (format!("{}: lanes now {}.", a.name, arrows.iter().map(|&x| arrows_label(x)).collect::<Vec<_>>().join(" | ")), true),
-            Err(e) => (format!("Not done: {e}."), false),
+        st.message = Some(match w.set_lane_moves(k, a.segment, sp.lane, c) {
+            Ok(msg) => (msg, true),
+            Err(e) => (format!("Not allowed: {e}."), false),
         });
     }
     if auto {
@@ -726,6 +746,34 @@ fn controls(ui: &mut egui::Ui, w: &mut World, st: &mut EditorState, v: &Intersec
             ui.label(egui::RichText::new(format!("Click a crosswalk's dot on the view to upgrade it ({} here).", v.crossings.len())).small().weak());
         }
         Some(c) => crossing_controls(ui, w, st, c),
+    }
+    // [r26-lanepaths] Every crosswalk of the junction at once.
+    if v.node.is_some() && !v.crossings.is_empty() {
+        let open: Vec<&nd_sim::CrossingView> = v.crossings.iter().filter(|c| c.upgrade != CrossingUpgrade::Footbridge).collect();
+        let bridged = v.crossings.len() - open.len();
+        ui.horizontal_wrapped(|ui| {
+            if !open.is_empty() {
+                let cost = open.len() as f32 * CrossingUpgrade::Footbridge.cost();
+                if ui.button(format!("Footbridge all lanes ${cost:.0}")).on_hover_text("A footbridge over every crosswalk of this junction, in one go (any that would stand in another's way is left out).").clicked() {
+                    st.message = Some(match w.set_all_crossings(v.at, CrossingUpgrade::Footbridge) {
+                        Ok(m) => (m, true),
+                        Err(e) => (format!("Not done: {e}."), false),
+                    });
+                }
+            }
+            if bridged > 0 && ui.button("Crosswalks back on all arms").on_hover_text("Take every footbridge here down; plain crosswalks again.").clicked() {
+                st.message = Some(match w.set_all_crossings(v.at, CrossingUpgrade::None) {
+                    Ok(m) => (m, true),
+                    Err(e) => (format!("Not done: {e}."), false),
+                });
+            }
+            if w.crossings_undo_at().is_some_and(|a| a.distance(v.at) < 3.0) && ui.button("Undo").on_hover_text("Take the last all-crosswalks step back, money and all (Ctrl+Z does the same).").clicked() {
+                st.message = Some(match w.undo_all_crossings() {
+                    Ok(m) => (m, true),
+                    Err(e) => (format!("Not done: {e}."), false),
+                });
+            }
+        });
     }
     ui.add_space(8.0);
     ui.separator();
@@ -965,6 +1013,27 @@ fn short(name: &str) -> String {
     name.split_whitespace().next().unwrap_or(name).to_string()
 }
 
+/// [r26-lanepaths] Screen distance from `p` to a polyline.
+fn polyline_distance(pts: &[egui::Pos2], p: egui::Pos2) -> f32 {
+    pts.windows(2)
+        .map(|w| {
+            let (a, b) = (w[0], w[1]);
+            let ab = b - a;
+            let t = if ab.length_sq() > 1e-6 { ((p - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0) } else { 0.0 };
+            (a + ab * t).distance(p)
+        })
+        .fold(f32::INFINITY, f32::min)
+}
+
+/// "Left", "Straight on", "Right".
+fn move_word(bit: u8) -> &'static str {
+    match bit {
+        b if b == LEFT => "Left",
+        b if b == RIGHT => "Right",
+        _ => "Straight on",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -980,36 +1049,5 @@ mod tests {
         assert_eq!(next_choice(LEFT, all), STRAIGHT);
         assert_eq!(next_choice(LEFT | STRAIGHT | RIGHT, all), LEFT);
         assert_eq!(next_choice(0, all), LEFT);
-    }
-
-    #[test]
-    fn fitting_keeps_every_exit_reachable() {
-        let all = LEFT | STRAIGHT | RIGHT;
-        // Two lanes, L | S+R: the right lane made straight only, so the
-        // right turn moves to the other lane.
-        assert_eq!(fit_lanes(&[LEFT, STRAIGHT | RIGHT], 1, STRAIGHT, all), vec![LEFT | RIGHT, STRAIGHT]);
-        // The left lane made straight: the left turn moves to the other lane.
-        assert_eq!(fit_lanes(&[LEFT, STRAIGHT | RIGHT], 0, STRAIGHT, all), vec![STRAIGHT, LEFT | STRAIGHT | RIGHT]);
-        // A change that strands nothing changes only that lane.
-        assert_eq!(fit_lanes(&[LEFT, STRAIGHT, STRAIGHT | RIGHT], 1, LEFT | STRAIGHT, all), vec![LEFT, LEFT | STRAIGHT, STRAIGHT | RIGHT]);
-        // Three lanes, the middle one loses straight: straight on goes to
-        // another lane.
-        let a = fit_lanes(&[LEFT, STRAIGHT, RIGHT], 1, LEFT, all);
-        assert!(a.iter().any(|x| x & STRAIGHT != 0) && a[1] == LEFT);
-        // One lane must carry every move.
-        assert_eq!(fit_lanes(&[all], 0, LEFT, all), vec![all]);
-        // Bits the junction does not offer are dropped.
-        assert_eq!(fit_lanes(&[LEFT | STRAIGHT, STRAIGHT | RIGHT], 0, LEFT | STRAIGHT, STRAIGHT | RIGHT), vec![STRAIGHT, STRAIGHT | RIGHT]);
-        // Every result is one the sim accepts, with the lane as chosen.
-        for arrows in [vec![LEFT, STRAIGHT | RIGHT], vec![LEFT, STRAIGHT, STRAIGHT | RIGHT], vec![LEFT | STRAIGHT, RIGHT]] {
-            for lane in 0..arrows.len() {
-                for c in lane_choices(all) {
-                    let f = fit_lanes(&arrows, lane, c, all);
-                    assert!(f.iter().all(|x| *x != 0 && x & !all == 0));
-                    assert_eq!(f.iter().fold(0, |acc, x| acc | x), all, "{arrows:?} lane {lane} -> {c}: {f:?}");
-                    assert_eq!(f[lane], c);
-                }
-            }
-        }
     }
 }

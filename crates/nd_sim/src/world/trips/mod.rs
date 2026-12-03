@@ -16,6 +16,8 @@ mod decide;
 pub(in crate::world) use decide::WANDER_REACH;
 mod arrive;
 mod travel;
+#[cfg(test)]
+pub(in crate::world) use travel::{WALK_FAR, WALK_RULED_OUT};
 
 /// Most households in one arrival, however empty the town.
 const MAX_ARRIVALS: u32 = 12;

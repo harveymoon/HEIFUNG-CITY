@@ -258,6 +258,9 @@ mod crossing_anchors;
 mod crossing_anchor_tests;
 pub use crossing_anchors::MIGRATE_REACH;
 mod junctions;
+mod lane_paths;
+#[cfg(test)]
+mod lane_paths_tests;
 pub use junctions::{ApproachView, CrossingView, IntersectionView, LaneView, MoveView, PhaseView};
 mod riders;
 mod places;
@@ -307,6 +310,8 @@ pub mod metro_edit;
 mod car_tests;
 #[cfg(test)]
 mod r22_traffic_tests;
+#[cfg(test)]
+mod r26_traffic_tests;
 #[cfg(test)]
 mod elevation_tests;
 #[cfg(test)]
@@ -401,6 +406,8 @@ mod metro_loop_tests;
 pub use transit_report::{CommuteChoice, CommuteOption, RidershipReport};
 mod tourism;
 mod trips;
+/// [r26-traffic] The mode choice's query and options, for probes.
+pub use trips::{ModeOption, ModePlan, TripQuery};
 mod water;
 pub use water::hulls::{overlapping_pairs, Hull, HullId};
 mod ferry;

@@ -717,6 +717,11 @@ impl World {
     /// left of the highway, anything else parks or is stranded there.
     pub(in crate::world) fn carry_traffic(&mut self) {
         let report = self.traffic.rebuild_carrying(&self.roads);
+        // [r26-lanepaths] Lane paths the junction no longer fits: said.
+        for (at, seg, why) in std::mem::take(&mut self.traffic.dropped_lane_paths) {
+            let street = self.streets.of(seg).map(|s| s.name.clone()).unwrap_or_default();
+            self.events.push(SimEvent::LanePathsDropped { at, street, why: why.to_string() });
+        }
         self.apply_tolls();
         // [events] Wear follows the pieces that are still there.
         self.apply_road_wear();

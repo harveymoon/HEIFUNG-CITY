@@ -24,6 +24,9 @@ pub const TRIPS_KEPT: usize = 14;
 pub const MODE_AIR: u16 = 1 << 8;
 /// Bit of `TripEntry::modes` for a seat in someone else's car.
 pub const MODE_LIFT: u16 = 1 << 9;
+/// [r26-traffic] Bit of `TripEntry::modes` for a long walk made for want of
+/// any other way (no car or bike at hand, no line, no cab).
+pub const MODE_NO_OTHER_WAY: u16 = 1 << 10;
 /// Format of the saved store.
 const FORMAT: u8 = 1;
 
