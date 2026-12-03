@@ -250,44 +250,62 @@ impl Traffic {
         }
         self.lane_use.retain(|r| !(r.segment == segment && r.node == node));
         let dirs: Vec<Vec<Vec2>> = paths.iter().map(|p| p.iter().map(|&s| exit_dir(roads, s, node)).collect()).collect();
+        let exits: Vec<Vec2> = self.net.approach_exits(ai).into_iter().map(|(s, ..)| exit_dir(roads, s, node)).collect();
         self.net.approaches[ai].fixed = true;
         self.net.approaches[ai].paths = Some(paths);
         self.net.apply_paths(ai);
         let arrows = self.net.approaches[ai].arrows.clone();
         let (at, away) = (roads.node(node).pos, exit_dir(roads, segment, node));
-        self.lane_use.push(LaneUseRule { segment, node, arrows, at: Some(at), away: Some(away), paths: Some(dirs) });
+        self.lane_use.push(LaneUseRule { segment, node, arrows, at: Some(at), away: Some(away), paths: Some(dirs), exits: Some(exits) });
         self.replan_forbidden_turns();
         Ok(())
     }
 
     /// Put a saved rule's paths (exit directions per lane) on approach
-    /// `ai`; false when they no longer fit (another lane count, a lane
-    /// left with no path).
-    pub(super) fn resolve_paths(&mut self, roads: &RoadNetwork, ai: usize, dirs: &[Vec<Vec2>]) -> bool {
+    /// `ai`; Err (why, in words) when they no longer fit: another lane
+    /// count, an exit added or taken away (`exits`, when the rule has
+    /// them), a path whose exit turned past matching (about 11 degrees), a
+    /// lane left with no path.
+    pub(super) fn resolve_paths(&mut self, roads: &RoadNetwork, ai: usize, dirs: &[Vec<Vec2>], saved_exits: Option<&[Vec2]>) -> Result<(), &'static str> {
         let ap = &self.net.approaches[ai];
-        if ap.lanes.len() != dirs.len() || self.net.rings.nodes.contains_key(&ap.node) {
-            return false;
+        if self.net.rings.nodes.contains_key(&ap.node) {
+            return Err("it is part of a roundabout now");
+        }
+        if ap.lanes.len() != dirs.len() {
+            return Err("the street has another number of lanes there now");
         }
         let node = ap.node;
         let exits: Vec<(SegmentId, Vec2)> = self.net.approach_exits(ai).into_iter().map(|(s, ..)| (s, exit_dir(roads, s, node))).collect();
+        let matches = |a: Vec2, b: Vec2| a.dot(b) > 0.98;
+        if let Some(saved) = saved_exits {
+            let added = exits.iter().any(|(_, e)| !saved.iter().any(|&d| matches(*e, d)));
+            let gone = saved.iter().any(|&d| !exits.iter().any(|(_, e)| matches(*e, d)));
+            if added || gone || saved.len() != exits.len() {
+                return Err("its exits changed");
+            }
+        }
         let mut paths: Vec<Vec<SegmentId>> = Vec::with_capacity(dirs.len());
         for (k, ds) in dirs.iter().enumerate() {
             let offered: Vec<SegmentId> = self.net.lane_paths(ai, k).into_iter().map(|p| p.exit).collect();
-            let mut p: Vec<SegmentId> = ds
-                .iter()
-                .filter_map(|d| exits.iter().filter(|(_, e)| e.dot(*d) > 0.98).max_by(|a, b| a.1.dot(*d).total_cmp(&b.1.dot(*d))).map(|(s, _)| *s))
-                .filter(|s| offered.contains(s))
-                .collect();
+            let mut p: Vec<SegmentId> = Vec::with_capacity(ds.len());
+            for d in ds {
+                let Some(s) = exits.iter().filter(|(_, e)| matches(*e, *d)).max_by(|a, b| a.1.dot(*d).total_cmp(&b.1.dot(*d))).map(|(s, _)| *s) else {
+                    return Err("one of its exits turned");
+                };
+                if offered.contains(&s) {
+                    p.push(s);
+                }
+            }
             p.sort();
             p.dedup();
             if p.is_empty() {
-                return false;
+                return Err("a lane would have nowhere to go");
             }
             paths.push(p);
         }
         self.net.approaches[ai].fixed = true;
         self.net.approaches[ai].paths = Some(paths);
         self.net.apply_paths(ai);
-        true
+        Ok(())
     }
 }

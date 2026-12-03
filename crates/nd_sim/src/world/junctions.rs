@@ -328,7 +328,18 @@ impl World {
     /// first), or back to the defaults with None.
     pub fn set_lane_permissions(&mut self, k: usize, segment: SegmentId, arrows: Option<Vec<u8>>) -> Result<(), String> {
         let node = self.traffic.net.intersections.get(k).ok_or("no such junction")?.node;
-        self.traffic.set_lane_use(segment, node, arrows)
+        let auto = arrows.is_none();
+        self.traffic.set_lane_use(segment, node, arrows)?;
+        // [r26-lanepaths] Back to automatic arrows: the junction's own rule
+        // (a left ban the player set) goes on again, so lefts do not come
+        // back unasked (review of r26).
+        if auto {
+            let at = self.roads.node(node).pos;
+            if let Some(rule) = self.traffic.junction_rule(at).cloned() {
+                self.traffic.set_junction_rule(&self.roads, rule);
+            }
+        }
+        Ok(())
     }
 
     /// Upgrade crosswalk `k` (or take its upgrade away), paying for it.

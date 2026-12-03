@@ -148,3 +148,95 @@ fn footbridge_all_lanes_in_one_step_and_back() {
     assert!(w.walk.footbridges.is_empty(), "{msg}");
     assert!(w.junction_view(k).crossings.iter().all(|c| c.upgrade == CrossingUpgrade::None));
 }
+
+/// (Review of r26) A left ban set on the junction survives the street's
+/// lanes being set by paths and then handed back to the automatic arrows.
+#[test]
+fn a_left_ban_outlives_paths_and_automatic_arrows() {
+    let mut w = crossroads();
+    let (k, seg, ai) = west(&w);
+    let node = w.traffic.net.approaches[ai].node;
+    let mut rule = w.junction_view(k).rule.clone();
+    rule.set_left_forbidden(crate::traffic::exit_dir(&w.roads, seg, node), true);
+    w.set_junction_rule(rule).unwrap();
+    assert!(!routes_turn_left(&w), "lefts banned");
+    // Paths on the right lane (no lefts anywhere).
+    w.set_lane_moves(k, seg, 1, STRAIGHT).expect("allowed");
+    assert!(w.traffic.net.approaches[ai].paths.is_some());
+    assert!(!routes_turn_left(&w));
+    // "Automatic arrows for this street".
+    w.set_lane_permissions(k, seg, None).unwrap();
+    assert!(w.traffic.net.approaches[ai].arrows.iter().all(|&a| a & LEFT == 0), "{:?}", w.traffic.net.approaches[ai].arrows);
+    assert!(!routes_turn_left(&w), "the ban the player set is still there");
+    let dir = crate::traffic::exit_dir(&w.roads, seg, node);
+    assert!(w.junction_view(k).rule.left_forbidden(dir));
+    w.rebuild_from_plan();
+    assert!(!routes_turn_left(&w), "and after a rebuild");
+    // Giving a lane its left path back lifts the ban (the player asked).
+    let mut w = crossroads();
+    let (k, seg, _) = west(&w);
+    let mut rule = w.junction_view(k).rule.clone();
+    rule.set_left_forbidden(dir, true);
+    w.set_junction_rule(rule).unwrap();
+    let left = exit(&w, 0, -1, false);
+    w.set_lane_path(k, seg, 0, left, Some(true)).expect("allowed");
+    assert!(routes_turn_left(&w));
+    assert!(!w.junction_view(k).rule.left_forbidden(dir));
+}
+
+/// (Review of r26) A street added at a junction whose approach is set by
+/// paths: the paths go (automatic again, the player told), so the new
+/// street is not banned from that approach unasked.
+#[test]
+fn a_new_arm_at_a_junction_set_by_paths_drops_them_and_says_so() {
+    let mut w = flat();
+    w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 2, 2);
+    w.add_road(&[Vec2::new(0.0, 0.0), Vec2::new(0.0, -300.0)], 2, 2);
+    let (k, seg, ai) = west(&w);
+    w.set_lane_moves(k, seg, 1, STRAIGHT).expect("allowed");
+    assert!(w.traffic.net.approaches[ai].paths.is_some());
+    w.events.clear();
+    w.add_road(&[Vec2::new(0.0, 0.0), Vec2::new(0.0, 300.0)], 2, 2);
+    let (_, _, ai) = west(&w);
+    assert!(w.traffic.net.approaches[ai].paths.is_none(), "the paths no longer fit");
+    assert!(w.traffic.lane_use.iter().all(|r| r.paths.is_none()));
+    assert!(w.events.iter().any(|e| matches!(e, SimEvent::LanePathsDropped { why, .. } if why.contains("exits"))), "the player is told");
+    // Every exit is reached from the west arm again.
+    let ap = &w.traffic.net.approaches[ai];
+    let n = w.traffic.net.approach_exits(ai).iter().filter(|e| !e.1).count();
+    let reached = w.traffic.net.approach_exits(ai).iter().filter(|e| !e.1).filter(|e| ap.lanes.iter().any(|&l| w.traffic.net.lanes[l as usize].next.iter().any(|&c| w.traffic.net.lanes[c as usize].permitted && w.traffic.net.exit_segment(c) == Some(e.0)))).count();
+    assert_eq!((n, reached), (3, 3));
+    // A rebuild that changes nothing keeps paths.
+    let (k, seg, ai) = west(&w);
+    w.set_lane_moves(k, seg, 1, STRAIGHT).expect("allowed");
+    w.rebuild_from_plan();
+    let (_, _, ai2) = west(&w);
+    assert!(w.traffic.net.approaches[ai2].paths.is_some(), "{ai} {ai2}");
+}
+
+/// (Review of r26) "Footbridge all lanes" is one undo step, money and
+/// all; and the money is checked after the crossings left out.
+#[test]
+fn footbridge_all_lanes_undoes_in_one_step_and_charges_only_what_is_built() {
+    let mut w = crossroads();
+    let each = CrossingUpgrade::Footbridge.cost();
+    w.economy.treasury = 1.0e6;
+    let k = w.junction_at(Vec2::ZERO, 2.0).unwrap();
+    let before = w.economy.treasury;
+    w.set_all_crossings(Vec2::ZERO, CrossingUpgrade::Footbridge).expect("bridged");
+    assert!(!w.walk.footbridges.is_empty());
+    let msg = w.undo_all_crossings().expect("undone");
+    assert!(w.walk.footbridges.is_empty(), "{msg}");
+    assert!(w.junction_view(k).crossings.iter().all(|c| c.upgrade == CrossingUpgrade::None));
+    assert!((w.economy.treasury - before).abs() < 1.0, "refunded: {msg}");
+    assert!(w.undo_all_crossings().is_err(), "one step");
+    // Money for one and a half: one is built, the message says why not more.
+    w.economy.treasury = 1.5 * each;
+    let msg = w.set_all_crossings(Vec2::ZERO, CrossingUpgrade::Footbridge).expect("one built");
+    assert_eq!(w.walk.footbridges.len(), 1, "{msg}");
+    assert!(msg.contains("not enough money"), "{msg}");
+    assert!((w.economy.treasury - 0.5 * each).abs() < 1.0);
+    // A plan step after it is the newest: undo is the plan's then.
+    w.add_road(&[Vec2::new(-300.0, 100.0), Vec2::new(-200.0, 100.0)], 1, 1);
+    assert!(w.crossings_undo_at().is_none());
+}

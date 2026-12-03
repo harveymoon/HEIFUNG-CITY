@@ -86,6 +86,21 @@ fn main() {
         w.economy.treasury,
         t0.elapsed().as_secs_f64() * 1000.0 / minutes as f64
     );
+    // (Review of r26) Turns missed at the solid line (a new way found
+    // rather than stop for a gap) and the metres they added; vehicles
+    // still on the road at the end (a long detour keeps them out there).
+    let mt = &w.traffic.missed_turns;
+    println!(
+        "missed turns {} (+{:.0} m in all, {:.0} m each); on highways {} (+{:.0} m, {:.0} m each); buses {}; vehicles on the road at the end {}",
+        mt.count,
+        mt.extra_m,
+        mt.extra_m / mt.count.max(1) as f64,
+        mt.highway,
+        mt.highway_extra_m,
+        mt.highway_extra_m / mt.highway.max(1) as f64,
+        mt.buses,
+        w.traffic.cars.len()
+    );
     let mut h: Vec<_> = heads.into_iter().collect();
     h.sort_by(|a, b| b.1.cmp(&a.1));
     for (k, n) in h.into_iter().take(15) {

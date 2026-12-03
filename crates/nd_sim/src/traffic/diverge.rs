@@ -70,9 +70,13 @@ struct Arm {
     lanes: usize,
     mid: Vec2,
     dir: Vec2,
+    /// How much of a main road it is: a carriageway before a slip road,
+    /// a highway before a street, then more lanes before fewer
+    /// (`order` picks the main road by it, straightness only breaks ties).
+    rank: (bool, bool),
 }
 
-fn arms(net: &LaneNetwork, set: &[(LaneId, SegmentId)], incoming: bool) -> Vec<Arm> {
+fn arms(net: &LaneNetwork, roads: &RoadNetwork, set: &[(LaneId, SegmentId)], incoming: bool) -> Vec<Arm> {
     let mut out: Vec<Arm> = Vec::new();
     for &(l, s) in set {
         let lane = &net.lanes[l as usize];
@@ -82,7 +86,10 @@ fn arms(net: &LaneNetwork, set: &[(LaneId, SegmentId)], incoming: bool) -> Vec<A
                 a.mid += p;
                 a.lanes += 1;
             }
-            None => out.push(Arm { seg: s, lanes: 1, mid: p, dir: d }),
+            None => {
+                let seg = roads.segment(s);
+                out.push(Arm { seg: s, lanes: 1, mid: p, dir: d, rank: (!seg.ramp, seg.is_highway()) })
+            }
         }
     }
     for a in &mut out {
@@ -96,7 +103,7 @@ pub(super) fn flow_plan(net: &LaneNetwork, roads: &RoadNetwork, approaches: &[Se
     if !FLOW_PLANS.load(AtomicOrdering::Relaxed) || approaches.len() < 3 || !approaches.iter().any(|&s| roads.segment(s).is_highway() || roads.segment(s).ramp) {
         return None;
     }
-    let (ins, outs) = (arms(net, incoming, true), arms(net, outgoing, false));
+    let (ins, outs) = (arms(net, roads, incoming, true), arms(net, roads, outgoing, false));
     // Every street one way here.
     if ins.iter().any(|a| outs.iter().any(|b| b.seg == a.seg)) || ins.is_empty() || outs.is_empty() {
         return None;
@@ -111,7 +118,10 @@ pub(super) fn flow_plan(net: &LaneNetwork, roads: &RoadNetwork, approaches: &[Se
 }
 
 /// Order `arms` left to right as seen along `dir` from `at`, and find the
-/// main one (the straightest, then the widest).
+/// main one: not a slip road, then a highway, then the most lanes; only
+/// then the straightest. (Review of r26: picked by straightness alone, a
+/// three-lane highway curving away from a one-lane slip road that carries
+/// straight on lost a through lane to the slip road.)
 /// `heading`: +1 for streets leaving (their direction says which side
 /// they go off to), -1 for streets arriving (a slip road from the right
 /// heads left).
@@ -120,7 +130,8 @@ fn order(mut arms: Vec<Arm>, at: Vec2, dir: Vec2, heading: f32) -> (Vec<Arm>, us
     let side = |a: &Arm| dir.perp_dot(a.mid - at) + heading * 4.0 * dir.perp_dot(a.dir);
     arms.sort_by(|a, b| side(a).total_cmp(&side(b)).then(a.seg.cmp(&b.seg)));
     let bend = |a: &Arm| dir.perp_dot(a.dir).atan2(dir.dot(a.dir)).abs();
-    let main = (0..arms.len()).min_by(|&x, &y| bend(&arms[x]).total_cmp(&bend(&arms[y])).then(arms[y].lanes.cmp(&arms[x].lanes))).unwrap_or(0);
+    let key = |a: &Arm| (a.rank.0, a.rank.1, a.lanes);
+    let main = (0..arms.len()).min_by(|&x, &y| key(&arms[y]).cmp(&key(&arms[x])).then(bend(&arms[x]).total_cmp(&bend(&arms[y])))).unwrap_or(0);
     (arms, main)
 }
 
@@ -206,7 +217,11 @@ mod tests {
     use super::*;
 
     fn arm(seg: u32, lanes: usize, mid: Vec2, dir: Vec2) -> Arm {
-        Arm { seg: SegmentId(seg), lanes, mid, dir }
+        Arm { seg: SegmentId(seg), lanes, mid, dir, rank: (true, lanes >= 3) }
+    }
+
+    fn ramp(seg: u32, lanes: usize, mid: Vec2, dir: Vec2) -> Arm {
+        Arm { seg: SegmentId(seg), lanes, mid, dir, rank: (false, false) }
     }
 
     /// Lanes of `from` reaching street `to`, by lane.
@@ -236,6 +251,32 @@ mod tests {
         let p = diverge(&inc, vec![arm(2, 1, Vec2::new(10.0, 0.0), Vec2::X), arm(3, 1, Vec2::new(10.0, 6.0), Vec2::new(0.95, 0.3).normalize())]);
         assert_eq!(reach(&p, 1, 1, 3, 1), vec![vec![0]]);
         assert_eq!(reach(&p, 1, 1, 2, 1), vec![vec![0]]);
+    }
+
+    #[test]
+    fn a_highway_curving_away_from_a_straight_slip_road_stays_the_main_road() {
+        // Three lanes heading +x; the highway bends off to the left (-y)
+        // while a one-lane slip road carries straight on to the right.
+        let inc = arm(1, 3, Vec2::ZERO, Vec2::X);
+        let p = diverge(&inc, vec![arm(2, 3, Vec2::new(10.0, -2.0), Vec2::new(0.9, -0.43).normalize()), ramp(3, 1, Vec2::new(10.0, 5.0), Vec2::X)]);
+        assert_eq!(reach(&p, 1, 3, 2, 3), vec![vec![0], vec![1], vec![2]], "every highway lane goes on along the highway");
+        assert_eq!(reach(&p, 1, 3, 3, 1), vec![vec![], vec![], vec![0]], "only the nearside lane takes the slip road");
+    }
+
+    #[test]
+    fn a_slip_road_ending_on_a_one_way_arterial_joins_its_nearside_lane() {
+        // A two-lane one-way arterial heading +x, bending in from the
+        // left; the slip road comes in straight from the right. The
+        // arterial is the main road although the slip road is straighter.
+        let out = arm(9, 2, Vec2::ZERO, Vec2::X);
+        let p = merge(vec![arm(1, 2, Vec2::new(-10.0, -4.0), Vec2::new(0.9, 0.43).normalize()), ramp(2, 1, Vec2::new(-10.0, 3.0), Vec2::X)], &out);
+        assert_eq!(reach(&p, 1, 2, 9, 2), vec![vec![0], vec![1]], "the arterial keeps both its lanes");
+        assert_eq!(reach(&p, 2, 1, 9, 2), vec![vec![1]], "the slip road joins the nearside lane");
+        // And the slip road off it, going straight on while the arterial bends.
+        let inc = arm(1, 2, Vec2::ZERO, Vec2::X);
+        let p = diverge(&inc, vec![arm(2, 2, Vec2::new(10.0, -2.0), Vec2::new(0.9, -0.43).normalize()), ramp(3, 1, Vec2::new(10.0, 4.0), Vec2::X)]);
+        assert_eq!(reach(&p, 1, 2, 2, 2), vec![vec![0], vec![1]]);
+        assert_eq!(reach(&p, 1, 2, 3, 1), vec![vec![], vec![0]]);
     }
 
     #[test]

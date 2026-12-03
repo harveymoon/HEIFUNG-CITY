@@ -153,6 +153,17 @@ impl Traffic {
                     }
                     match found {
                         Some((route, _, _)) => {
+                            // [r26-lanepaths] Counted (probes): how often and how far.
+                            let c = &self.cars[id];
+                            let extra = (self.net.route_length(&route, s) - self.net.route_length(&c.route[c.idx..], s)) as f64;
+                            let m = &mut self.missed_turns;
+                            m.count += 1;
+                            m.extra_m += extra;
+                            if lane.highway {
+                                m.highway += 1;
+                                m.highway_extra_m += extra;
+                            }
+                            m.buses += c.bus.is_some() as u64;
                             let c = &mut self.cars[id];
                             c.route = route;
                             c.idx = 0;

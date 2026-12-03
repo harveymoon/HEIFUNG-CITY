@@ -767,6 +767,12 @@ fn controls(ui: &mut egui::Ui, w: &mut World, st: &mut EditorState, v: &Intersec
                     Err(e) => (format!("Not done: {e}."), false),
                 });
             }
+            if w.crossings_undo_at().is_some_and(|a| a.distance(v.at) < 3.0) && ui.button("Undo").on_hover_text("Take the last all-crosswalks step back, money and all (Ctrl+Z does the same).").clicked() {
+                st.message = Some(match w.undo_all_crossings() {
+                    Ok(m) => (m, true),
+                    Err(e) => (format!("Not done: {e}."), false),
+                });
+            }
         });
     }
     ui.add_space(8.0);

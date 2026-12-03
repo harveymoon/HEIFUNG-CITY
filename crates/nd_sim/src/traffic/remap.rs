@@ -223,7 +223,14 @@ impl Traffic {
             // [r26-lanepaths] A rule by paths: its paths, where they still fit.
             if let Some(dirs) = r.paths.clone() {
                 let ap = &self.net.approaches[ai];
-                if self.lane_use.iter().any(|o| o.segment == ap.segment && o.node == ap.node) || !self.resolve_paths(roads, ai, &dirs) {
+                if self.lane_use.iter().any(|o| o.segment == ap.segment && o.node == ap.node) {
+                    continue;
+                }
+                // (Review of r26) Paths that no longer fit go, and the
+                // player is told: a new street is never banned unasked.
+                if let Err(why) = self.resolve_paths(roads, ai, &dirs, r.exits.as_deref()) {
+                    let ap = &self.net.approaches[ai];
+                    self.dropped_lane_paths.push((roads.node(ap.node).pos, ap.segment, why));
                     continue;
                 }
                 let ap = &self.net.approaches[ai];

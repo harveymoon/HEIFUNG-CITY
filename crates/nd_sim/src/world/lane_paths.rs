@@ -64,10 +64,14 @@ impl World {
         let segment = net.approaches[ai].segment;
         let before = net.current_paths(ai);
         let exits = net.approach_exits(ai);
+        let lefts = paths.iter().flatten().any(|s| exits.iter().any(|e| e.0 == *s && e.2 < 0));
         self.traffic.set_lane_paths(&self.roads, segment, node, Some(paths))?;
-        // A ban on lefts from this street is now in its paths.
+        // A ban on lefts from this street is lifted only when the player
+        // gives a lane a left (or U-turn) path again; otherwise the rule
+        // keeps it, so "Automatic arrows for this street" later does not
+        // bring lefts back unasked (review of r26).
         let k = self.traffic.net.node_intersection.get(node.0 as usize).copied().unwrap_or(usize::MAX);
-        if let Some(inter) = self.traffic.net.intersections.get(k) {
+        if let (true, Some(inter)) = (lefts, self.traffic.net.intersections.get(k)) {
             let at = self.roads.node(inter.node).pos;
             let dir = crate::traffic::exit_dir(&self.roads, segment, node);
             if let Some(r) = self.traffic.junction_rules.iter_mut().find(|r| r.at.distance(at) < 3.0) {
@@ -203,7 +207,10 @@ impl World {
     /// back to plain crosswalks): one bill for all of them, each under the
     /// rules of a single one (a footbridge where it would stand in another's
     /// way is left out and named; a push button not where the signals give
-    /// walk lights). Returns what was done.
+    /// walk lights). The money is checked crossing by crossing after that
+    /// filter, so one left out is never charged for or counted against the
+    /// treasury. The step can be taken back whole (`undo_all_crossings`).
+    /// Returns what was done.
     pub fn set_all_crossings(&mut self, at: Vec2, upgrade: CrossingUpgrade) -> Result<String, String> {
         let v = self.intersection_view(at).ok_or("no junction there")?;
         if v.node.is_none() {
@@ -213,12 +220,11 @@ impl World {
         if todo.is_empty() {
             return Ok(format!("every crosswalk here is already {}.", upgrade_word(upgrade)));
         }
-        let cost: f32 = todo.len() as f32 * upgrade.cost();
-        if cost > 0.0 && self.economy.treasury < cost {
-            return Err(format!("not enough money: {} {}s cost {cost:.0}", todo.len(), upgrade.label()));
-        }
+        let each = upgrade.cost();
         let mut done = 0usize;
+        let mut short = 0usize;
         let mut skipped: Vec<String> = Vec::new();
+        let mut was: Vec<(Vec2, Vec2, CrossingUpgrade)> = Vec::new();
         for c in &todo {
             // The walk graph's index of this crossing now (it is laid again after each).
             let Some(k) = self.crosswalk_at(c.mid, 2.5) else { continue };
@@ -231,17 +237,25 @@ impl World {
                     }
                 }
             }
+            if each > 0.0 && self.economy.treasury < (done + 1) as f32 * each {
+                short += 1;
+                continue;
+            }
             self.crosswalks.set(c.mid, c.dir, upgrade);
             self.rebuild_walk();
+            was.push((c.mid, c.dir, c.upgrade));
             done += 1;
         }
-        let paid = done as f32 * upgrade.cost();
+        let paid = done as f32 * each;
         if paid > 0.0 {
             self.economy.debit_item(Flow::Construction, paid, Item::Named(format!("{}s", upgrade.label())));
         }
-        self.peds.buttons.clear();
-        self.refresh_crossings_now();
-        self.events.push(SimEvent::RoadsChanged);
+        if done > 0 {
+            self.crosswalks.undo = Some(crate::junctions::CrossingsUndo { at: v.at, was, paid, label: upgrade.label().to_string() });
+            self.peds.buttons.clear();
+            self.refresh_crossings_now();
+            self.events.push(SimEvent::RoadsChanged);
+        }
         let mut msg = format!("{done} crosswalk{} now {}", if done == 1 { "" } else { "s" }, upgrade_word(upgrade));
         if paid > 0.0 {
             msg.push_str(&format!(" for {paid:.0}"));
@@ -249,11 +263,49 @@ impl World {
         if !skipped.is_empty() {
             msg.push_str(&format!("; left as they were: {}", skipped.join("; ")));
         }
+        if short > 0 {
+            msg.push_str(&format!("; not enough money for {short} more ({each:.0} each)"));
+        }
         msg.push('.');
         if done == 0 {
             return Err(msg);
         }
         Ok(msg)
+    }
+
+    /// [r26-lanepaths] Take back the last "Footbridge all lanes" (or
+    /// "Crosswalks back on all arms") as one step: every crossing it
+    /// changed goes back to what it was and its bill is refunded. Only
+    /// while it is the newest step (a change to the plan clears it, so
+    /// Ctrl+Z undoes the newest thing first); a crossing that is gone by
+    /// then is skipped.
+    pub fn undo_all_crossings(&mut self) -> Result<String, String> {
+        let u = self.crosswalks.undo.take().ok_or("nothing to undo here")?;
+        let mut back = 0usize;
+        for &(mid, dir, upgrade) in &u.was {
+            if self.crosswalk_at(mid, 2.5).is_some() {
+                self.crosswalks.set(mid, dir, upgrade);
+                back += 1;
+            }
+        }
+        self.rebuild_walk();
+        if u.paid > 0.0 {
+            self.economy.credit_item(Flow::Construction, u.paid, Item::Named(format!("{}s", u.label)));
+        }
+        self.peds.buttons.clear();
+        self.refresh_crossings_now();
+        self.events.push(SimEvent::RoadsChanged);
+        let mut msg = format!("undone: {back} crosswalk{} as they were", if back == 1 { "" } else { "s" });
+        if u.paid > 0.0 {
+            msg.push_str(&format!(", {:.0} refunded", u.paid));
+        }
+        msg.push('.');
+        Ok(msg)
+    }
+
+    /// The junction the pending crossings undo is for, if any.
+    pub fn crossings_undo_at(&self) -> Option<Vec2> {
+        self.crosswalks.undo.as_ref().map(|u| u.at)
     }
 }
 

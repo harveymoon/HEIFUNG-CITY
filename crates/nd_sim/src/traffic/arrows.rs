@@ -108,6 +108,13 @@ pub struct LaneUseRule {
     /// set; None in older saves and for rules set by arrows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paths: Option<Vec<Vec<Vec2>>>,
+    /// [r26-lanepaths] The directions every exit of the approach left the
+    /// junction in when the paths were set (the U-turn's too). A rebuild
+    /// that adds or takes away an exit, or turns one past matching, drops
+    /// the paths (back to automatic, the player told) rather than leave a
+    /// new street banned from this approach unasked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exits: Option<Vec<Vec2>>,
 }
 
 impl Traffic {
@@ -144,7 +151,7 @@ impl Traffic {
                 if let Some((i, j)) = arrows_cross(&a) {
                     return Err(format!("lanes {} and {} would cross each other's turns", i + 1, j + 1));
                 }
-                self.lane_use.push(LaneUseRule { segment, node, arrows: a.clone(), at: None, away: None, paths: None });
+                self.lane_use.push(LaneUseRule { segment, node, arrows: a.clone(), at: None, away: None, paths: None, exits: None });
                 self.net.approaches[ai].paths = None;
                 self.net.approaches[ai].fixed = true;
                 self.net.set_arrows(ai, a);

@@ -417,6 +417,27 @@ pub struct Traffic {
     /// [r5-drive] Seconds into the current step (the player's prediction).
     #[serde(skip)]
     player_clock: f32,
+    /// [r26-lanepaths] Lane path rules a rebuild dropped because the
+    /// junction changed under them: (the junction, the street, why); the
+    /// world tells the player (`SimEvent::LanePathsDropped`).
+    #[serde(skip)]
+    pub dropped_lane_paths: Vec<(Vec2, SegmentId, &'static str)>,
+    /// [r26-lanepaths] Turns missed at the solid line before a junction
+    /// (the driver found another way rather than stop for a gap) since
+    /// the counter was read, and the metres those new ways added; on
+    /// highways separately. Measurement only (probes).
+    #[serde(skip)]
+    pub missed_turns: MissedTurns,
+}
+
+/// [r26-lanepaths] See `Traffic::missed_turns`.
+#[derive(Clone, Debug, Default)]
+pub struct MissedTurns {
+    pub count: u64,
+    pub extra_m: f64,
+    pub highway: u64,
+    pub highway_extra_m: f64,
+    pub buses: u64,
 }
 
 impl Traffic {

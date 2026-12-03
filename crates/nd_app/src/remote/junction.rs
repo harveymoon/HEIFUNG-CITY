@@ -220,23 +220,34 @@ pub fn command(cmd: &Value, w: &mut World, tools: &mut ToolState) -> Result<Valu
         let ai = approach_index(&view, field(cmd, "approach").ok_or("path/moves needs \"approach\": its index or [x,y]")?)?;
         let lane = opt_u64(cmd, "lane")?.ok_or("path/moves needs \"lane\": 0 the leftmost")? as usize;
         let a = &view.approaches[ai];
-        let msg = if let Some(spec) = field(cmd, "path") {
+        let res = if let Some(spec) = field(cmd, "path") {
             let exit = path_exit(&view, ai, lane, spec)?;
-            w.set_lane_path(k, a.segment, lane, exit, opt_bool(cmd, "on")?)?
+            w.set_lane_path(k, a.segment, lane, exit, opt_bool(cmd, "on")?)
         } else {
             let text = opt_str(cmd, "moves")?.ok_or("moves: \"L\", \"S+R\", ...")?;
             let bits = parse_arrows(text).ok_or_else(|| format!("moves like \"L\", \"S+R\", got {text}"))?;
-            w.set_lane_moves(k, a.segment, lane, bits)?
+            w.set_lane_moves(k, a.segment, lane, bits)
         };
-        done.push(msg);
+        // The open editor says what happened, as a click there would.
+        if let Some(e) = tools.junction_editor.as_mut() {
+            e.message = Some(match &res {
+                Ok(m) => (m.clone(), true),
+                Err(x) => (format!("Not done: {x}."), false),
+            });
+        }
+        done.push(res?);
     }
     // [r26-lanepaths] Every crosswalk of the junction at once: "footbridge" (Footbridge all lanes), "none" or "button".
     if let Some(u) = opt_str(cmd, "all_crossings")? {
-        let upgrade = match CrossingUpgrade::parse(u) {
-            Some(x @ (CrossingUpgrade::Footbridge | CrossingUpgrade::None | CrossingUpgrade::Button)) => x,
-            _ => return Err("all_crossings: footbridge|none|button".into()),
-        };
-        done.push(w.set_all_crossings(at, upgrade)?);
+        if u == "undo" {
+            done.push(w.undo_all_crossings()?);
+        } else {
+            let upgrade = match CrossingUpgrade::parse(u) {
+                Some(x @ (CrossingUpgrade::Footbridge | CrossingUpgrade::None | CrossingUpgrade::Button)) => x,
+                _ => return Err("all_crossings: footbridge|none|button|undo".into()),
+            };
+            done.push(w.set_all_crossings(at, upgrade)?);
+        }
     }
     // A crosswalk upgrade: {"crossing": index or [x,y], "upgrade": "none|button|footbridge"}.
     if let Some(u) = opt_str(cmd, "upgrade")? {
