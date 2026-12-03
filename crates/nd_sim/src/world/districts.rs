@@ -24,6 +24,7 @@
 use super::*;
 use crate::districts::{CommercialSpec, District, Look, ResidentialSpec, MAX_DISTRICTS};
 use crate::industry::IndustryKind;
+use crate::story_defs::IndustryPolicy;
 use crate::land_value::LandValueBuilder;
 
 /// Share of the buildings out of step with their district refitted a day.
@@ -34,7 +35,8 @@ const FACELIFT_SHARE: f64 = 0.25;
 pub const LANDMARK_FALLOFF_M: f32 = 300.0;
 
 /// [r25-stories] The daily chance that the owner of a works still trading
-/// where no industry may go up (the Empire District) closes it and rebuilds
+/// where its trade may not stand ([r25-empireind] a heavy works in the
+/// Empire District, `World::works_barred`) closes it and rebuilds
 /// it as shops: about one works in 80 a day, so an old Foundry Row's works
 /// turn over across a season, not in a night.
 pub const WORKS_CONVERT_OPEN_CHANCE: f64 = 1.0 / 80.0;
@@ -322,24 +324,44 @@ impl World {
         b.operating() && b.is_grown() && b.plot.tower.is_none() && b.plot.form.is_none_or(|f| f == crate::estate::Form::Merged) && !b.is_special() && matches!(b.land_use, LandUse::Commercial | LandUse::Entertainment) && b.business.as_ref().is_none_or(|z| !z.kind.wears_own_look())
     }
 
-    /// [r25-stories] May new industry go up on `lot`? Not in a story whose
-    /// table row says no industry (the Empire District).
-    pub fn industry_allowed(&self, lot: LotId) -> bool {
-        self.district_of_lot(lot).and_then(|d| d.story).is_none_or(|s| s.def().factors.industry)
+    /// [r25-empireind] The industry policy on `lot`: its story's (a painted
+    /// district's, else the city story's), else all industry.
+    pub fn industry_policy(&self, lot: LotId) -> IndustryPolicy {
+        self.district_of_lot(lot).and_then(|d| d.story).map_or(IndustryPolicy::All, |s| s.def().factors.industry)
     }
 
-    /// [r25-stories] An industrial building on a lot where no industry may
-    /// go up (the Empire District): no deal grows, merges, sells or
-    /// rebuilds it as a works (`buyable`, `expand_into_neighbours`,
-    /// `grow_site_in_place` refuse it); it is turned into shops by its owner
-    /// over time (`convert_empire_works`), and any ordinary rebuild makes
-    /// it commercial (`redevelop_with`).
+    /// [r25-empireind] May a business of `kind` open on `lot` (or a works
+    /// of that kind stand there)? Every path that opens, moves, grows,
+    /// retools or rebuilds a business asks this: in the Empire District
+    /// light industry yes, heavy industry no (`IndustryPolicy::light_trade`).
+    pub fn trade_allowed(&self, lot: LotId, kind: BusinessKind) -> bool {
+        self.industry_policy(lot).allows(kind)
+    }
+
+    /// [r25-stories] [r25-empireind] A works whose trade may not stand on
+    /// its lot (a heavy works in the Empire District): no deal grows,
+    /// merges, sells or rebuilds it as a works (`buyable`,
+    /// `expand_into_neighbours`, `grow_site_in_place` refuse it); it is
+    /// turned into shops by its owner over time (`convert_empire_works`),
+    /// and any ordinary rebuild makes it commercial (`redevelop_with`).
+    /// Light works there are not barred: they stay and grow as anywhere.
     pub fn works_barred(&self, bid: BuildingId) -> bool {
-        self.buildings.get(bid).is_some_and(|b| b.land_use == LandUse::Industrial && !self.industry_allowed(b.lot))
+        self.buildings.get(bid).is_some_and(|b| b.land_use == LandUse::Industrial && b.business.as_ref().is_some_and(|z| !self.trade_allowed(b.lot, z.kind)))
     }
 
-    /// [r25-stories] Once a day: old works where no industry may go up
-    /// (the Empire District) are turned into shops by their owners, a few at
+    /// [r25-empireind] `kind` if it may open on `lot`, else a light trade
+    /// the market can carry ([`crate::industry::LIGHT_INDUSTRY`]), else
+    /// none. Draws only when it swaps (only where the story bars a trade),
+    /// so every other city's stream is as before.
+    pub(super) fn allowed_or_light(&mut self, lot: LotId, kind: Option<BusinessKind>, jobs: u16) -> Option<BusinessKind> {
+        match kind {
+            Some(k) if !self.trade_allowed(lot, k) => self.pick_business_kind_from(crate::industry::LIGHT_INDUSTRY, jobs).filter(|k| self.trade_allowed(lot, *k)),
+            k => k,
+        }
+    }
+
+    /// [r25-stories] Once a day: old heavy works where only light industry
+    /// may go up (the Empire District) are turned into shops by their owners, a few at
     /// a time (shut or empty ones sooner: [`WORKS_CONVERT_SHUT_CHANCE`], a
     /// trading one [`WORKS_CONVERT_OPEN_CHANCE`]), at most
     /// [`WORKS_CONVERT_PER_DAY`]. By hash: no world draws for the choice.
@@ -388,7 +410,7 @@ impl World {
         }
         let floors = self.pick_floors(lot, LandUse::Commercial, tier).clamp(1, self.height_cap(lot).max(1));
         self.pack_business(bid, "the works closing for shops");
-        let memory = format!("{name} closed: the works is being rebuilt as shops. Nobody makes things here any more.");
+        let memory = format!("{name} closed: the works is being rebuilt as shops. Heavy industry is gone from here.");
         self.redevelop_with(bid, tier, floors, value, memory, false);
         self.tag_demolition(bid, crate::buildings::DemolitionReason::Redevelopment);
         self.estate.stats.works_converted_total += 1;
@@ -504,11 +526,13 @@ impl World {
                 let want = district.as_ref().and_then(|d| d.look_for(LandUse::Industrial));
                 // [r4-oldstone] Not in a historic district: its works keep
                 // what stands, as its homes and shops do (new ones are
-                // built in the Old Stone look). [r25-stories] Nor in a story
-                // with no industry (the Empire District): an old Foundry
-                // Row's works stand as built until they are rebuilt.
-                let no_industry = district.as_ref().and_then(|d| d.story).is_some_and(|s| !s.def().factors.industry);
-                if b.look != want && !district.as_ref().is_some_and(|d| d.historic) && !no_industry {
+                // built in the Old Stone look). [r25-stories] Nor a heavy
+                // works where only light industry may stand (the Empire
+                // District): an old Foundry Row's foundry stands as built
+                // until it is rebuilt as shops. [r25-empireind] Its light
+                // works take the Empire look.
+                let barred = self.works_barred(id);
+                if b.look != want && !district.as_ref().is_some_and(|d| d.historic) && !barred {
                     self.buildings[id].look = want;
                     self.events.push(SimEvent::BuildingChanged(id));
                 }
@@ -522,6 +546,10 @@ impl World {
                 let lot_id = b.lot;
                 let Some(site) = self.industry_site(lot_id) else { continue };
                 let Some(bk) = crate::industry::pick_business(&crate::industry::business_weights(kind, &site), rng.random::<f32>()) else { continue };
+                // [r25-empireind] Never to a trade the story bars here.
+                if !self.trade_allowed(lot_id, bk) {
+                    continue;
+                }
                 let b = &mut self.buildings[id];
                 let jobs = b.jobs;
                 let old = b.business.take();

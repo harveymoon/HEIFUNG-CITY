@@ -15,6 +15,7 @@ Facts block is written by hand.
 - **Homes look:** Capsule
 - **Shops look:** Capsule
 - **Industry sub-zone:** none (industry by the ground)
+- **Industry allowed:** all industry
 - **Historic freeze:** no
 - **Height limit:** none
 - **Policies to start with:** business rate 3% relief

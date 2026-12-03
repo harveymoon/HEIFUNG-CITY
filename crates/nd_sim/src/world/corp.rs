@@ -771,10 +771,8 @@ impl World {
             if l.land_use == LandUse::Residential && !wants_homes {
                 continue;
             }
-            // [r25-stories] No new works where the story allows no industry.
-            if l.land_use == LandUse::Industrial && !self.industry_allowed(lid) {
-                continue;
-            }
+            // [r25-stories] [r25-empireind] (Where the story bars heavy
+            // industry the corp builds a light trade: `corp_build_on`.)
             let d = self.drive_to_lot(&table, oseg, l);
             if d.is_finite() && d <= MAX_DRIVE_M {
                 out.push((d * 1.6 + 250.0, Buy::Land(lid)));
@@ -852,10 +850,6 @@ impl World {
     pub(super) fn corp_build_on(&mut self, lid: LotId, ci: usize) -> Option<BuildingId> {
         let lot = self.lots.get(lid)?;
         let lu = lot.land_use;
-        // [r25-stories] No new works where the story allows no industry.
-        if lu == LandUse::Industrial && !self.industry_allowed(lid) {
-            return None;
-        }
         let lot = self.lots.get(lid)?;
         let car = lot.car_access();
         let value = self.lot_value(lid);
@@ -865,7 +859,9 @@ impl World {
         // enough for it (a dealer's forecourt); otherwise what any corp
         // builds.
         let area = lot.area();
-        let spec: Vec<BusinessKind> = self.corps.corps[ci].specialty().builds(lu).iter().copied().filter(|k| area >= crate::companies::min_area(*k)).collect();
+        // [r25-stories] [r25-empireind] Only trades the story allows here
+        // (no heavy works in the Empire District).
+        let spec: Vec<BusinessKind> = self.corps.corps[ci].specialty().builds(lu).iter().copied().filter(|k| area >= crate::companies::min_area(*k) && self.trade_allowed(lid, *k)).collect();
         let kind = if !spec.is_empty() {
             Some(self.corp_new_kind(ci, &spec, h))
         } else { match lu {
@@ -878,7 +874,7 @@ impl World {
             // range or a café, what it does not run yet first.
             LandUse::Entertainment => Some(self.corp_new_kind(ci, &[BusinessKind::Venue, BusinessKind::GolfRange, BusinessKind::Cafe], h)),
             LandUse::Industrial => Some(match self.corps.corps[ci].origin {
-                k if k.industry().is_some() && !k.needs_site() => k,
+                k if k.industry().is_some() && !k.needs_site() && self.trade_allowed(lid, k) => k,
                 _ => [BusinessKind::Fab, BusinessKind::Assembly, BusinessKind::Mill][(h % 3) as usize],
             }),
             LandUse::Civic | LandUse::Park => return None,

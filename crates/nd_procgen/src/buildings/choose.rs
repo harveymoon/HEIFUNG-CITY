@@ -142,6 +142,13 @@ fn pick_style(lot: &Lot, land_use: LandUse, floors: u8, tier: Tier, seed: u64, r
         // [r25-stories] The Empire District's diner is the chrome diner, its
         // grocer and baker the corner bodega (other trades keep theirs).
         (None, None) if !extras.rooftop_pad && extras.look == Some(nd_sim::districts::Look::Empire) && empire_trade(extras.business).is_some() => empire_trade(extras.business).unwrap(),
+        // [r25-empireind] Its light industry in the Empire look: makers in
+        // lofts and workshops, food plants in the market hall, warehouses
+        // with loading docks, the studio block (yards and the town's own
+        // trades keep their looks).
+        (None, None) if !extras.rooftop_pad && land_use == LandUse::Industrial && extras.look == Some(nd_sim::districts::Look::Empire) && extras.business.and_then(empire_works).is_some() => {
+            pick_industry_style(empire_works(extras.business.unwrap()).unwrap(), extras.neighbours, &mut rng)
+        }
         (None, None) if extras.business.is_some_and(business_look_wins) => {
             let options = industry_styles(extras.business.unwrap(), tier).unwrap();
             pick_industry_style(options, extras.neighbours, &mut rng)
@@ -316,6 +323,25 @@ fn empire_trade(kind: Option<nd_sim::BusinessKind>) -> Option<Style> {
         B::Grocery | B::Bakery => Some(Style::Bodega),
         _ => None,
     }
+}
+
+/// [r25-empireind] The Empire District's light industry, trade by trade:
+/// `None` keeps the trade's own look (a truck lot, a tow yard, a brewery,
+/// the batching plant, the town's own trades).
+pub fn empire_works(kind: nd_sim::BusinessKind) -> Option<&'static [(Style, f32)]> {
+    use nd_sim::BusinessKind as B;
+    Some(match kind {
+        // Small makers: the cast-iron lofts and the brick workshops.
+        B::Fab | B::GarmentWorkshop => &[(Style::CastIronLoft, 0.4), (Style::BrickWorkshop, 0.35), (Style::WarehouseLoft, 0.25)],
+        // Clean tech and media: the studio block, lofts.
+        B::Assembly | B::DrugMaker => &[(Style::StudioBlock, 0.5), (Style::CastIronLoft, 0.25), (Style::WarehouseLoft, 0.25)],
+        // Warehouses and last-mile depots.
+        B::ContainerYard => &[(Style::NyWarehouse, 0.75), (Style::ContainerYard, 0.25)],
+        // Food processing and the fish market on the water.
+        B::Mill | B::ProteinVat | B::Bottler | B::VertFarm => &[(Style::FoodMarket, 0.5), (Style::NyWarehouse, 0.5)],
+        B::Fishery | B::FishPlant | B::FishGutting | B::FishStickFactory => &[(Style::FoodMarket, 0.7), (Style::NyWarehouse, 0.3)],
+        _ => return None,
+    })
 }
 
 /// [economy] Businesses whose own look wins over a district's look and

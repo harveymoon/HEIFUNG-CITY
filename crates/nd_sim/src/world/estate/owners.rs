@@ -464,6 +464,9 @@ impl World {
     /// buy that is no taller than `max_floors`. Cheapest first, vacant first.
     pub(in crate::world) fn plots_next_to(&self, ours: &[LotId], lu: LandUse, max_floors: u8, owner: Option<OwnerId>) -> Vec<(f64, LotId)> {
         let mine: Vec<&Lot> = ours.iter().filter_map(|l| self.lots.get(*l)).collect();
+        // [r25-empireind] The trade of the building that grows (on the first
+        // of our plots that holds one).
+        let trade = ours.iter().find_map(|l| self.lots.get(*l)?.building).and_then(|b| self.buildings.get(b)?.business.as_ref().map(|z| z.kind));
         let mut out: Vec<(f64, LotId)> = Vec::new();
         for (lid, l) in self.lots.iter() {
             if l.land_use != lu || ours.contains(&lid) || !self.site_clear(lid, SiteRule::ANY) {
@@ -476,9 +479,10 @@ impl World {
             if self.estate.rezoned.contains_key(&lid) {
                 continue;
             }
-            // [r25-stories] A works next door grows into no plot where the
-            // story allows no industry (the Empire District's edge).
-            if lu == LandUse::Industrial && !self.industry_allowed(lid) {
+            // [r25-stories] [r25-empireind] A works grows into no plot where
+            // the story bars its trade (a smelter at the Empire District's
+            // edge); a light works grows there as anywhere.
+            if trade.is_some_and(|k| !self.trade_allowed(lid, k)) {
                 continue;
             }
             // [r4-decks] A plot under a raised road joins no bigger building.

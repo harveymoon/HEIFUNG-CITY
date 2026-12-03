@@ -357,6 +357,8 @@ impl World {
             // no industry may go up is commercial: `redevelop_with`).
             let (jobs, lu) = (self.buildings[bid].planned_capacity().1, self.buildings[bid].land_use);
             let kind = self.pick_business_kind(lu, jobs);
+            // [r25-empireind] Not a trade the story bars here.
+            let kind = self.allowed_or_light(self.buildings[bid].lot, kind, jobs);
             self.set_business(bid, kind.map(|k| Business::new(k, jobs)));
         }
         self.give_to(bid, dev, price);
@@ -611,6 +613,8 @@ impl World {
             // where no industry may go up).
             let (jobs, lu) = (self.buildings[bid].planned_capacity().1, self.buildings[bid].land_use);
             let kind = self.pick_business_kind(lu, jobs);
+            // [r25-empireind] Not a trade the story bars here.
+            let kind = self.allowed_or_light(self.buildings[bid].lot, kind, jobs);
             self.set_business(bid, kind.map(|k| Business::new(k, jobs)));
             self.fit_business_name(bid);
         }

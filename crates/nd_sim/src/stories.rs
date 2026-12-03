@@ -333,7 +333,11 @@ impl Story {
         let mut v = vec![
             format!("homes: {}", p.residential.map_or("any", |r| r.label())),
             format!("shops: {}", p.commercial.map_or("any", |c| c.label())),
-            format!("industry: {}", p.industry.map_or("by the ground", |i| i.label())),
+            // [r25-empireind] A story's industry policy, when it bars some.
+            match self.def().factors.industry {
+                crate::story_defs::IndustryPolicy::All => format!("industry: {}", p.industry.map_or("by the ground", |i| i.label())),
+                pol => format!("industry: {}", pol.label()),
+            },
         ];
         if p.historic {
             v.push("Historic freeze".into());
@@ -357,8 +361,8 @@ impl Story {
         if let Some(m) = d.height_limit {
             v.push(format!("{}'s {m:.0} m height limit holds over the whole city: no towers.", d.name));
         }
-        if !d.factors.industry {
-            v.push(format!("{} builds no factories: industrial land builds makers' shops and showrooms instead. Paint a district with another story for works.", d.name));
+        if d.factors.industry != crate::story_defs::IndustryPolicy::All {
+            v.push(format!("{}: {} anywhere in the city. Paint a district with another story for refineries, mines, smelters and farms.", d.name, d.factors.industry.label()));
         }
         if d.factors.mall_bias <= 0.0 {
             v.push(format!("{} builds no malls.", d.name));

@@ -900,14 +900,9 @@ impl World {
             if any_policy {
                 chance *= self.district_pull(lot_id, lu);
             }
-            // [r25-stories] A story with no industry (the Empire District)
-            // builds none on its industrial land: makers' shops and
-            // showrooms go up there instead, as readily as shops are wanted
-            // (`build_on_named`; the draw below is kept, so the stream is as
-            // before).
-            if lu == LandUse::Industrial && !self.industry_allowed(lot_id) {
-                chance = self.commercial_demand_at(&self.lots[lot_id]) * 0.06;
-            }
+            // [r25-empireind] (The Empire District's industrial land builds
+            // light industry as readily as any: `build_on_named` keeps the
+            // heavy trades off it.)
             // [r4-decks] Under a raised road the ground goes to low uses
             // first: few want a home in the shade and din of a deck.
             if decks && lu == LandUse::Residential && self.deck_cap(lot_id).is_some() {
@@ -1100,6 +1095,9 @@ impl World {
             Some(m) => self.pick_business_kind_from(m, jobs),
             None => self.pick_business_kind(lu, jobs),
         };
+        // [r25-empireind] Not a trade the story bars here.
+        let lot = self.buildings[bid].lot;
+        let new = self.allowed_or_light(lot, new, jobs);
         if let Some(new) = new.filter(|k| *k != kind) {
             self.set_business(bid, Some(Business::new(new, jobs)));
             self.fit_business_name(bid);
@@ -1207,21 +1205,12 @@ impl World {
         if lot.building.is_some() || !self.site_clear(lot_id, SiteRule::STREET) {
             return None;
         }
-        let mut lu = self.lots[lot_id].land_use;
-        // [r25-stories] Industrial land in a story with no industry (the
-        // Empire District) builds a shop or an office (the makers' shops,
-        // print shops and garment showrooms of a New York loft block); never
-        // a works, whoever asks: a forced industrial trade is refused on any
-        // land there (a logistics yard on a shop plot too), and any other
-        // trade on its industrial land goes up on commercial terms (a
-        // mechanic's or a builders' merchant's shopfront, not a works).
-        if !self.industry_allowed(lot_id) {
-            if forced.is_some_and(|k| k.industry().is_some()) {
-                return None;
-            }
-            if lu == LandUse::Industrial {
-                lu = LandUse::Commercial;
-            }
+        let lu = self.lots[lot_id].land_use;
+        // [r25-stories] [r25-empireind] A trade the story bars here (a heavy
+        // works in the Empire District) is refused whoever asks, on any
+        // land; its industrial land builds light industry (the pick below).
+        if forced.is_some_and(|k| !self.trade_allowed(lot_id, k)) {
+            return None;
         }
         // [r4-leisure] Commercial land goes up as its sub-zone: the
         // player's, else the city's pick; leisure is a night out.
@@ -1270,6 +1259,10 @@ impl World {
             Some(k) => Some(k),
             None => self.business_for_new_building(lot_id, lu, b.jobs, sub, auto),
         };
+        // [r25-empireind] Whatever menu it came from (the ground's pick, a
+        // drawn bias, the plain industrial menu), a trade the story bars
+        // here is swapped for a light one the market can carry.
+        kind = self.allowed_or_light(lot_id, kind, b.jobs);
         // [r4-decks] Under a raised road an office opens as a shop or a
         // market stall instead (the first shop kind the market wants), as
         // under Shanghai's and Hong Kong's walkways.

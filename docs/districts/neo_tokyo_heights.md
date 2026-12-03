@@ -15,6 +15,7 @@ Facts block is written by hand.
 - **Homes look:** Skyline Luxe
 - **Shops look:** Skyline Luxe
 - **Industry sub-zone:** none (industry by the ground)
+- **Industry allowed:** all industry
 - **Historic freeze:** no
 - **Height limit:** none
 - **Policies to start with:** late licence on, business rate 3%

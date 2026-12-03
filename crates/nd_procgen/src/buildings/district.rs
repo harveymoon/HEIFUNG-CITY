@@ -135,7 +135,10 @@ pub fn look_styles(look: Look, lu: LandUse, tier: Tier) -> Option<Menu> {
         // [r25-stories] Empire: brownstones and walk-ups for homes, pre-war
         // blocks and Deco towers where the land is dear; bodegas, cast-iron
         // lofts and Deco offices for shops (the diner is drawn for a diner:
-        // `choose::empire_trade`); no industry of its own.
+        // `choose::empire_trade`). [r25-empireind] Its light industry:
+        // brick warehouses with loading docks, makers' lofts and workshops,
+        // the food market and the studio block (each trade's own pick:
+        // `choose::empire_works`).
         (Look::Empire, Residential, Low) => &[(S::Brownstone, 0.4), (S::WalkUp, 0.45), (S::WarehouseLoft, 0.15)],
         (Look::Empire, Residential, Mid) => &[(S::WalkUp, 0.3), (S::PreWarBlock, 0.3), (S::Brownstone, 0.25), (S::CastIronLoft, 0.15)],
         (Look::Empire, Residential, High) => &[(S::PreWarBlock, 0.45), (S::DecoSetback, 0.3), (S::Brownstone, 0.1), (S::CastIronLoft, 0.15)],
@@ -143,6 +146,9 @@ pub fn look_styles(look: Look, lu: LandUse, tier: Tier) -> Option<Menu> {
         (Look::Empire, Commercial, Mid) => &[(S::CastIronLoft, 0.4), (S::Bodega, 0.2), (S::DecoSetback, 0.25), (S::WalkUp, 0.15)],
         (Look::Empire, Commercial, High) => &[(S::DecoSetback, 0.6), (S::CastIronLoft, 0.25), (S::PreWarBlock, 0.15)],
         (Look::Empire, Entertainment, _) => &[(S::CastIronLoft, 0.45), (S::WalkUp, 0.35), (S::Bodega, 0.2)],
+        (Look::Empire, Industrial, Low) => &[(S::NyWarehouse, 0.4), (S::BrickWorkshop, 0.3), (S::FoodMarket, 0.15), (S::StudioBlock, 0.15)],
+        (Look::Empire, Industrial, Mid) => &[(S::NyWarehouse, 0.35), (S::CastIronLoft, 0.2), (S::WarehouseLoft, 0.15), (S::FoodMarket, 0.15), (S::StudioBlock, 0.15)],
+        (Look::Empire, Industrial, High) => &[(S::NyWarehouse, 0.3), (S::CastIronLoft, 0.25), (S::StudioBlock, 0.25), (S::WarehouseLoft, 0.2)],
         // [lantern] Shophouses and alleys for homes; stalls, halls and tea
         // houses for shops and nights out; workshops and kitchens for its
         // small industry.
@@ -595,7 +601,8 @@ mod tests {
                 Look::GlassCampus => &[LandUse::Residential, LandUse::Commercial, LandUse::Entertainment, LandUse::Industrial],
                 Look::Patchwork => &[LandUse::Residential, LandUse::Commercial, LandUse::Entertainment, LandUse::Industrial],
                 Look::SkylineLuxe => &[LandUse::Residential, LandUse::Commercial, LandUse::Entertainment],
-                Look::Empire => &[LandUse::Residential, LandUse::Commercial, LandUse::Entertainment],
+                // [r25-empireind] Its light industry too.
+                Look::Empire => &[LandUse::Residential, LandUse::Commercial, LandUse::Entertainment, LandUse::Industrial],
             };
             for &lu in uses {
                 for tier in Tier::ALL {
@@ -609,8 +616,9 @@ mod tests {
             // its mill, tannery and yards; [r4-solarpunk] Solarpunk Green its
             // farms and bike depot; [r4-glass] Glass Campus its research labs
             // and server halls; [r4-patchwork] Patchwork its scrap yard and
-            // workshops. No other look dresses industry.
-            assert_eq!(look_styles(look, LandUse::Industrial, Tier::Mid).is_some(), matches!(look, Look::BrickSteel | Look::Lantern | Look::HarbourPastel | Look::Historic | Look::SolarpunkGreen | Look::GlassCampus | Look::Patchwork));
+            // workshops; [r25-empireind] Empire its warehouses, market,
+            // lofts and studios. No other look dresses industry.
+            assert_eq!(look_styles(look, LandUse::Industrial, Tier::Mid).is_some(), matches!(look, Look::BrickSteel | Look::Lantern | Look::HarbourPastel | Look::Historic | Look::SolarpunkGreen | Look::GlassCampus | Look::Patchwork | Look::Empire));
         }
     }
 

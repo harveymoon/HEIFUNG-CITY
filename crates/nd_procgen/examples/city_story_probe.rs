@@ -98,6 +98,11 @@ fn main() {
         let t = Instant::now();
         let mut ticks = 0u64;
         let mut fault = "no faults".to_string();
+        // [r25-empireind] Money on goods bought from outside and sold out,
+        // and local deals, summed over the days (each day's last reading).
+        let (mut imp, mut exp, mut deals) = (0.0f64, 0.0f64, 0u64);
+        let mut day_seen = w.clock.day();
+        let mut last = (0.0f32, 0.0f32, 0u32);
         while w.clock.day() < end {
             if let Err(e) = catch_unwind(AssertUnwindSafe(|| w.tick(&mut m))) {
                 fault = format!("FAULT on day {}: {}", w.clock.day(), e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default());
@@ -105,9 +110,38 @@ fn main() {
             }
             w.events.clear();
             ticks += 1;
+            if w.clock.day() != day_seen {
+                imp += last.0 as f64;
+                exp += last.1 as f64;
+                deals += last.2 as u64;
+                day_seen = w.clock.day();
+            }
+            let mk = &w.economy.market;
+            last = (mk.imports_today, mk.exports_today, mk.deals_today);
         }
         let ms = t.elapsed().as_secs_f64() * 1000.0 / ticks.max(1) as f64;
         println!("{} ({:.0} s)", line(&w, &label, works0, ms, &fault), t0.elapsed().as_secs_f32());
+        // [r25-empireind] Industry jobs by kind (filled / offered), and the
+        // goods trade over the run.
+        let mut by: std::collections::BTreeMap<&str, (u32, u32, u32)> = Default::default();
+        let mut staff: std::collections::HashMap<nd_sim::BuildingId, u32> = Default::default();
+        for c in w.citizens.values() {
+            if let Some(b) = c.work {
+                *staff.entry(b).or_default() += 1;
+            }
+        }
+        for (bid, b) in w.buildings.iter() {
+            let Some(z) = b.business.as_ref() else { continue };
+            let Some(k) = z.kind.industry() else { continue };
+            let e = by.entry(k.label()).or_default();
+            e.0 += 1;
+            e.1 += b.jobs as u32;
+            e.2 += staff.get(&bid).copied().unwrap_or(0);
+        }
+        let kinds: Vec<String> = by.iter().map(|(k, (n, j, s))| format!("{k} {n} works {s}/{j} jobs")).collect();
+        println!("   industry by kind: {}", if kinds.is_empty() { "none".to_string() } else { kinds.join("; ") });
+        let d = days.max(1) as f64;
+        println!("   goods: imports ${:.0}/day, exports ${:.0}/day, local deals {:.0}/day", imp / d, exp / d, deals as f64 / d);
         // `ND_PROBE_SAVE=<dir>`: keep the city to look at in the game.
         if let Ok(dir) = std::env::var("ND_PROBE_SAVE") {
             let key = story.map_or("none", |s| s.key());

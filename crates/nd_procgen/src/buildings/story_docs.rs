@@ -52,6 +52,8 @@ pub fn story_facts(story: Story) -> String {
     s += &format!("- **Homes look:** {}\n", d.residential.map_or("none of its own (homes as anywhere)", |r| r.label()));
     s += &format!("- **Shops look:** {}\n", d.commercial.map_or("none of its own (shops as anywhere)", |c| c.label()));
     s += &format!("- **Industry sub-zone:** {}\n", d.industry.map_or("none (industry by the ground)", |i| i.label()));
+    // [r25-empireind] The story's industry policy.
+    s += &format!("- **Industry allowed:** {}\n", d.factors.industry.label());
     s += &format!("- **Historic freeze:** {}\n", if d.historic { "yes" } else { "no" });
     s += &format!("- **Height limit:** {}\n", d.height_limit.map_or("none".to_string(), |m| format!("{m:.0} m")));
     let pols: Vec<String> = Policy::ALL.iter().filter(|p| d.policies.get(**p) != 0.0).map(|p| format!("{} {}", p.label(), d.policies.value_label(*p))).collect();

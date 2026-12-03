@@ -221,6 +221,25 @@ impl IndustryKind {
 /// land behind it.
 pub const STRIP_MINE_MIN_AREA: f32 = 1500.0;
 
+/// [r25-empireind] The light trades a works opens as where a story bars the
+/// heavy ones and the pick fell on one (`World::allowed_or_light`): makers,
+/// clean tech, warehouses and truck yards, food plants and drinks. (The
+/// fish trades and the batching plant are light too but want the water or
+/// the rock, so they come from the ground's pick, not this menu.)
+pub const LIGHT_INDUSTRY: &[BusinessKind] = &[
+    BusinessKind::Fab,
+    BusinessKind::Assembly,
+    BusinessKind::GarmentWorkshop,
+    BusinessKind::DrugMaker,
+    BusinessKind::ContainerYard,
+    BusinessKind::FleetLot,
+    BusinessKind::Brewery,
+    BusinessKind::Distillery,
+    BusinessKind::Bottler,
+    BusinessKind::ProteinVat,
+    BusinessKind::VertFarm,
+];
+
 /// The player's industry sub-zone over an area: newer entries win. `kind:
 /// None` hands the area back to the ground over an older bias.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

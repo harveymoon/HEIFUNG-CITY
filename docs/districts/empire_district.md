@@ -13,11 +13,12 @@ is written by hand.
 ## Facts (from the story table)
 
 - **Key:** `empire_district`
-- **Pitch (in game):** Brownstones and stoops, walk-ups with fire escapes, a bodega on every corner and Deco towers over the grid. A lot of people, a lot of shops, no factories. Rent-stabilised flats keep some rents down; towers must buy their neighbours' air rights.
+- **Pitch (in game):** Brownstones and stoops, walk-ups with fire escapes, a bodega on every corner and Deco towers over the grid. A lot of people, a lot of shops; on the industrial land warehouses, food plants and makers' lofts, no heavy industry. Rent-stabilised flats keep some rents down; towers must buy their neighbours' air rights.
 - **Architecture:** Empire
 - **Homes look:** Empire
 - **Shops look:** Empire
 - **Industry sub-zone:** none (industry by the ground)
+- **Industry allowed:** light industry only: warehouses, food, makers, studios; no heavy industry
 - **Historic freeze:** no
 - **Height limit:** none
 - **Policies to start with:** rent support 10%
@@ -26,7 +27,7 @@ is written by hand.
   - homes: brownstone row, walk-up with fire escapes, pre-war apartment block, cast-iron loft, Art Deco setback tower, warehouse loft
   - shops and offices: cast-iron loft, Art Deco setback tower, corner bodega, walk-up with fire escapes, pre-war apartment block
   - nights out: cast-iron loft, walk-up with fire escapes, corner bodega
-  - industry: as anywhere in the city
+  - industry: brick warehouse with loading dock, studio block, cast-iron loft, warehouse loft, brick workshop, food market hall
   - big houses: brownstone row
 - **Skyline:** supertalls of its own: Art Deco spire, slab setback tower, pencil tower
 - **Street kit:** cobra-head sodium lamps 24-30 m apart (3% dead), no wires, hydrants, newspaper boxes, rubbish bags, steam stacks and yellow cabs at the kerb, no gate
@@ -40,7 +41,8 @@ is written by hand.
 ## The sheet
 
 **Pitch.** Brownstones and stoops, walk-ups with fire escapes, a bodega on every corner and Deco
-towers over the grid. A lot of people, a lot of shops, no factories.
+towers over the grid. A lot of people, a lot of shops; on the land zoned for it, New York's light
+industry (warehouses, food, makers, studios), no heavy industry.
 
 - **Architecture.** The Empire look (`crates/nd_procgen/src/buildings/empire.rs`), seven styles of its
   own: the brownstone row (sandstone houses behind an areaway, a high stoop with iron rails up to the
@@ -54,7 +56,19 @@ towers over the grid. A lot of people, a lot of shops, no factories.
   with its name, OPEN 24 HRS and LOTTO signs, fruit and flowers out front, flats over) and the chrome
   diner (a stainless railcar with a coloured stripe, a neon DINER sign and a pole sign). From Brick &
   Steel it keeps the warehouse loft (low homes), ghost signs, fire escapes and the water towers.
-- **What it left behind.** The works, foundry, gas works and saw-tooth factories, the union hall and
+- **Its industry (r25-empireind).** Three works of its own, drawn in the Empire look
+  (`empire.rs`, end of file): the brick warehouse with its loading dock (a concrete dock along the
+  front, roll-up doors under a steel canopy, pallets, steel windows above, a painted name band, a
+  ghost sign, the water tower), the food market hall (a long brick hall under a glass clerestory,
+  a deep canopy over the loading bays, crates, a lit MARKET sign, bays lit through the night) and the
+  studio block (a tall blank sound stage with STAGE n painted on it, an elephant door, roof plant, a
+  brick office wing, a lit STUDIOS sign). Makers work in the cast-iron lofts and in Brick & Steel's
+  brick workshops and warehouse lofts. Trade by trade (`choose::empire_works`): fabs and garment
+  makers in lofts and workshops; assembly and drug makers in the studio block or a loft; container
+  yards behind a loading dock (now and then the open yard); food plants and the fish trades in the
+  market hall or a warehouse. Truck lots, tow yards, breweries, the batching plant and the town's own
+  trades (mechanic, builders' merchant, scrap yard, trash company) keep their own looks.
+- **What it left behind.** The foundry, gas works and saw-tooth factories, the union hall and
   the corner pub. They stay in the game as the Brick & Steel look, which a custom district can still
   pick (the demo city's works district "Eastworks" is one).
 - **Materials and colours.** Brownstone in four browns; red, dark red, brown and buff brick;
@@ -69,10 +83,10 @@ towers over the grid. A lot of people, a lot of shops, no factories.
   kerb. Subway entrances are the city's metro entrances, wherever the player builds the metro.
 - **People and rules.** Rent support 10% (rent-stabilised flats). Air rights on: a supertall here must
   buy its neighbours' air rights before it rises (density.md, answer 7). No pollution levy.
-- **Sim effects.** No industry: industrial land in the district builds makers' shops and offices
-  instead of works (`World::industry_allowed`, `build_on_named`); a forced industrial trade is refused
-  and no works is rebuilt there (`redevelop_with`). A Foundry Row district from an old save keeps its
-  works standing as they were built (the daily facelift leaves them) until they come down. Shops lean to grocers and
+- **Sim effects.** Light industry only (the industry policy `Light`, below): industrial land in the
+  district builds light works as anywhere, never a heavy one (`World::trade_allowed`). A heavy works
+  standing there (an old Foundry Row's foundry) is turned into shops by its owner, a few a day
+  (`convert_empire_works`); light works stay and grow like any works. Shops lean to grocers and
   bakers (drawn as the bodega), diners (the chrome diner), pizza, offices, theatres, comedy, bars,
   clothes shops and bookshops (the small makers: garment showrooms, print shops). Malls 0.6 x. The
   brownstone streets lift the land a little (120 m, 0.04).
@@ -81,8 +95,65 @@ towers over the grid. A lot of people, a lot of shops, no factories.
   All names in the game are made up.
 - **Old saves.** A district saved as Foundry Row (`story: Some(FoundryRow)`) loads as the Empire
   District (a serde alias): its looks become Empire's, its industry sub-zone goes, its pollution levy
-  goes and air rights come on; every other dial the player set and its height limit stay. Its homes
-  and shops take the new look over the next days (the facelift, a quarter a day); its works stand.
+  goes and air rights come on; every other dial the player set and its height limit stay. Its homes,
+  shops and light works take the new look over the next days (the facelift, a quarter a day); its
+  heavy works stand in Brick & Steel until their owners turn them into shops.
+
+## Industry: light only (r25-empireind, 2026-12-02)
+
+Harvey asked what New York's industrial areas really do today. The answer: the outer-borough
+waterfront Industrial Business Zones hold last-mile and distribution warehouses (Red Hook, Sunset
+Park, the Bronx), food wholesale and processing (Hunts Point, bakeries, breweries), small makers and
+light manufacturing (Brooklyn Navy Yard, Industry City), film and TV studios, bus and subway depots,
+waste transfer and recycling, concrete and builders' supply, auto repair and power plants. Heavy
+industry (steel, big foundries, refineries, big factories) is gone; Manhattan's lofts became homes
+and offices; some waterfront industrial land was rezoned for homes. Harvey: "Ya let's do that".
+
+So the story table's industry factor is a policy (`IndustryPolicy` in `story_defs.rs`): `All` (every
+other story, as before) or `Light` (the Empire District). "None" was dropped: no story needs it.
+Every path that opens, moves, grows, retools or rebuilds a business asks `World::trade_allowed(lot,
+kind)`: the ground's pick on new industrial land (`pick_industrial_business`: kinds with no light
+trade get no weight, a drawn bias to one is ignored, within a kind only its light trades), forced
+openings (`build_on_named`), pressures (`lot_fit`, `retool_for_chain`), corps (`corp_build_on`),
+relocation (`relocation_lot`), works growing into the plots next door (`plots_next_to`), rebuilds and
+reopenings (`allowed_or_light`), the drawn industry area (`set_industry_bias`) and the district's
+retooling, container yards (`convert_to_storage_yard`). `works_barred` (a heavy works where it may
+not stand) keeps every deal off it and lets the owner convert it.
+
+Every industry business, with the call (`IndustryPolicy::light_trade`):
+
+| Industry kind | Business | Light? | Why |
+|---|---|---|---|
+| Farming | vertical farm | yes | the game's indoor or rooftop greenhouse farm (Gotham Greens) |
+| Farming | protein vats | yes | an indoor food plant |
+| Farming | mill (flour) | yes | food processing, a food plant |
+| Farming | brewery, distillery, bottler | yes | Brooklyn's breweries and distilleries, drinks plants |
+| Farming | grain farm, dairy, cow farm, chicken farm | no | open fields and livestock |
+| Farming | slaughterhouse | no | heavy food processing with its livestock |
+| Oil extraction | oil well | no | heavy |
+| Refinery | refinery, chemical works | no | heavy |
+| Manufacturing | parts fab | yes | small makers and fabs (Navy Yard, Industry City) |
+| Manufacturing | garment workshop | yes | the garment makers |
+| Manufacturing | saw mill, textile mill | no | big mills |
+| Logistics | container yard | yes | warehouses and last-mile depots (Red Hook, Sunset Park) |
+| Logistics | truck and bus lot | yes | depots |
+| Logistics | tow yard | yes | auto trades |
+| Logistics | trash company | yes | waste transfer |
+| Fishing | fishery, fish plant, gutting, fish-stick factory | yes | the fish market and food plants on the water (Hunts Point, Fulton) |
+| Tech | assembly, drug maker | yes | clean light industry |
+| Mining | concrete batching plant | yes | concrete and builders' supply on the waterfront |
+| Mining | strip mine, quarry, cement works | no | heavy |
+| Smelting | smelter and foundry | no | heavy |
+| Factory farming | feedlot | no | heavy |
+
+Trades that are not industry (the mechanic, the builders' merchant, the contractor, the scrap yard,
+the freight forwarder, the cargo hub, parking, taxis, art studios, the fish market shop) are always
+allowed. The game has no film studio trade: the studio block is the look of the clean-tech trades.
+
+When a pick would be heavy anyway (the plain industrial menu, a rebuild), it is swapped for a trade
+from `industry::LIGHT_INDUSTRY` (fab, assembly, garment workshop, drug maker, container yard, truck
+lot, brewery, distillery, bottler, protein vats, vertical farm) the market can carry. These swaps
+draw only where the policy is Light, so every other city's stream is as before.
 
 ## Decided (2026-12-02)
 

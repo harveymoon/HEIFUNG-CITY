@@ -653,6 +653,9 @@ impl District {
             LandUse::Industrial if self.commercial == Some(CommercialSpec::GlassCampus) => Some(Look::GlassCampus),
             // [r4-patchwork] The scrap yard and the lean-to workshops.
             LandUse::Industrial if self.commercial == Some(CommercialSpec::Patchwork) => Some(Look::Patchwork),
+            // [r25-empireind] New York's light industry: brick warehouses with
+            // loading docks, the food market, makers' lofts, the studio block.
+            LandUse::Industrial if self.commercial == Some(CommercialSpec::Empire) => Some(Look::Empire),
             _ => None,
         }
     }
@@ -1381,18 +1384,17 @@ mod tests {
         assert_eq!(ResidentialSpec::parse("brick_steel"), Some(ResidentialSpec::BrickSteel));
         assert_eq!(CommercialSpec::parse("Brick & Steel"), Some(CommercialSpec::BrickSteel));
         assert_eq!(Look::ALL[Look::BrickSteel.index()], Look::BrickSteel);
-        // The Empire District: its looks for homes, shops and nights out,
-        // none for the works, no industry sub-zone, air rights on.
+        // The Empire District: its looks for homes, shops, nights out and
+        // [r25-empireind] its light works, no industry sub-zone, air rights on.
         let e = d.create(None, 3, 0).unwrap();
         let ed = d.get_mut(e).unwrap();
         ed.apply_story(Some(Story::EmpireDistrict));
-        for lu in [LandUse::Residential, LandUse::Commercial, LandUse::Entertainment] {
+        for lu in [LandUse::Residential, LandUse::Commercial, LandUse::Entertainment, LandUse::Industrial] {
             assert_eq!(ed.look_for(lu), Some(Look::Empire), "{lu:?}");
         }
-        assert_eq!(ed.look_for(LandUse::Industrial), None);
         assert_eq!(ed.industry, None);
         assert!(ed.policies.air_rights && ed.policies.pollution_levy == 0.0);
-        assert!(!Story::EmpireDistrict.def().factors.industry);
+        assert_eq!(Story::EmpireDistrict.def().factors.industry, crate::story_defs::IndustryPolicy::Light);
         assert_eq!(Look::ALL[Look::Empire.index()], Look::Empire);
         // Other districts' works keep no look.
         let other = d.create(None, 2, 0).unwrap();

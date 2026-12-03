@@ -15,6 +15,7 @@ Facts block is written by hand.
 - **Homes look:** Solarpunk Green
 - **Shops look:** Solarpunk Green
 - **Industry sub-zone:** farming
+- **Industry allowed:** all industry
 - **Historic freeze:** no
 - **Height limit:** 40 m
 - **Policies to start with:** pollution levy 10%

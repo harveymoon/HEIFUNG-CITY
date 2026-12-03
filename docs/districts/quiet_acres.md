@@ -15,6 +15,7 @@ Facts block is written by hand.
 - **Homes look:** Garden suburb
 - **Shops look:** Garden suburb
 - **Industry sub-zone:** none (industry by the ground)
+- **Industry allowed:** all industry
 - **Historic freeze:** no
 - **Height limit:** 18 m
 - **Policies to start with:** noise & alcohol levy 10%

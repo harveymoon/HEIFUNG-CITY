@@ -15,6 +15,7 @@ Facts block is written by hand.
 - **Homes look:** Patchwork
 - **Shops look:** Patchwork
 - **Industry sub-zone:** none (industry by the ground)
+- **Industry allowed:** all industry
 - **Historic freeze:** no
 - **Height limit:** 12 m
 - **Policies to start with:** rent support 20%

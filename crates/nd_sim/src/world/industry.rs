@@ -152,7 +152,12 @@ impl World {
             let lot = self.buildings[id].lot;
             let Some(site) = self.industry_site(lot) else { continue };
             let roll = self.rng.random::<f32>();
-            let Some(bk) = industry::pick_business(&industry::business_weights(kind, &site), roll) else { continue };
+            // [r25-empireind] A drawn area retools no works to a trade the
+            // story bars there (a smelter area over the Empire District
+            // leaves its works as they are; light trades of the kind only).
+            let pol = self.industry_policy(lot);
+            let options: Vec<(BusinessKind, f32)> = industry::business_weights(kind, &site).into_iter().filter(|(b, _)| pol.allows(*b)).collect();
+            let Some(bk) = industry::pick_business(&options, roll) else { continue };
             let b = &mut self.buildings[id];
             let jobs = b.jobs;
             let old = b.business.take();
@@ -201,6 +206,13 @@ impl World {
             w = [0.0; crate::industry::IndustryKind::COUNT];
             w[k.index()] = 1.0;
         }
+        // [r25-empireind] None of a kind the story bars outright.
+        let pol = self.industry_policy(lot_id);
+        for k in IndustryKind::ALL {
+            if !pol.allows_kind(k) {
+                w[k.index()] = 0.0;
+            }
+        }
         Some(w)
     }
 
@@ -222,9 +234,21 @@ impl World {
         if small {
             weights[IndustryKind::Mining.index()] = 0.0;
         }
+        // [r25-empireind] Where the story bars heavy industry (the Empire
+        // District): no weight on a kind with no light trade, a drawn bias
+        // to one ignored, and within the kind only its light trades. (No
+        // change, and the same draws, where all industry is allowed.)
+        let pol = self.industry_policy(lot_id);
+        let forced = forced.filter(|k| pol.allows_kind(*k));
+        for k in IndustryKind::ALL {
+            if !pol.allows_kind(k) {
+                weights[k.index()] = 0.0;
+            }
+        }
         let kind = forced.unwrap_or_else(|| industry::pick(&weights, roll));
         let roll = self.rng.random::<f32>();
-        industry::pick_business(&industry::business_weights(kind, &site), roll).filter(|k| !(small && matches!(*k, BusinessKind::StripMine | BusinessKind::Quarry)))
+        let options: Vec<(BusinessKind, f32)> = industry::business_weights(kind, &site).into_iter().filter(|(b, _)| pol.allows(*b)).collect();
+        industry::pick_business(&options, roll).filter(|k| !(small && matches!(*k, BusinessKind::StripMine | BusinessKind::Quarry)))
     }
 
     // ── land value ──────────────────────────────────────────────────────────

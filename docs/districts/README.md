@@ -32,7 +32,7 @@ The review these sheets come from: `docs/review/district_stories_2026-11-30.md`.
 painted district holds (`Districts::city`, read through `Districts::story_at`). Harvey's decisions
 (c) and (d) spread its height limit and its policies over the whole city; with them go its looks,
 styles, street kit, skyline or landmark and its gameplay factors (malls, the nightlife lean,
-self-built homes, no industry). Two rules hold only in districts the player paints, never city-wide:
+self-built homes, the industry policy). Two rules hold only in districts the player paints, never city-wide:
 
 - **The Historic freeze** (`World::district_frozen` reads painted districts only). An Old Town city
   story builds in the Old Stone look under its 24 m limit, but tier upgrades, malls' rebuilds, corps,
@@ -41,8 +41,9 @@ self-built homes, no industry). Two rules hold only in districts the player pain
   city story does not turn every works in the city into a farm.
 
 **Cautions.** `Story::city_cautions` lists what a city story does to the whole city that the player
-must know before starting: a height limit (no towers anywhere), no factories (the Empire District:
-industrial land builds makers' shops and showrooms instead), no malls (Old Town). The New Game
+must know before starting: a height limit (no towers anywhere), light industry only (the Empire
+District: warehouses, food, makers, studios; no refineries, mines, smelters, farms or big mills
+anywhere; r25-empireind), no malls (Old Town). The New Game
 Story step, its Review, the District tool's City story row and the old-save offer show them in
 warning colour.
 
@@ -59,5 +60,5 @@ Harvey wants plain land to have forms of its own, that is a filed follow-up in `
 
 **Old Foundry Row districts** load as the Empire District (`#[serde(alias = "FoundryRow")]`, then
 `Districts::adopt_stories`): its looks, no pollution levy, air rights on; every other dial the player
-set and the height limit are kept. Its works stand until they come down (they are never rebuilt as
-works); the lots then build shops and offices in the Empire look.
+set and the height limit are kept. [r25-empireind] Its heavy works are turned into shops by their
+owners, a few a day; its light works stay, take the Empire look and grow like any works.

@@ -8,6 +8,10 @@
 //! ghost signs and fire escapes come from the Brick & Steel look it
 //! replaces (`brick.rs`, whose lofts the district keeps).
 //!
+//! [r25-empireind] Its light industry (New York's industrial areas today):
+//! the brick warehouse with its loading dock, the food market hall and the
+//! studio block, at the end of this file.
+//!
 //! Every choice comes from the building's seed (its stream and hashes of
 //! it), so the same building is the same from every camera. Fine trim
 //! (railings, sills, glazing bars) goes into the detail layers.
@@ -732,4 +736,269 @@ pub fn diner(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         f.bx(g, Glow, pole.x, 6.8, pole.y, Vec3::new(2.6, 1.0, 0.25), neon);
         mark_glow(g, from, super::NEON_MARK);
     }
+}
+
+// ── light industry ───────────────────────────────────────────────────────────
+// [r25-empireind] The Empire District's works (Harvey 2026-12-02, "Ya let's
+// do that": New York's industrial areas as they are today): the brick
+// warehouse with its loading dock (Red Hook, Sunset Park), the food market
+// hall (Hunts Point, Essex Street), and the studio block (Silvercup,
+// Steiner). Its makers work in the cast-iron lofts and Brick & Steel's
+// workshops and warehouse lofts (`choose::empire_works`).
+
+/// Concrete of a loading dock and a stage wall.
+const DOCK_CONCRETE: [f32; 3] = [0.46, 0.45, 0.43];
+/// Roll-up door paint: grey, faded green, oxide red, dark blue.
+const SHUTTERS: [[f32; 3]; 4] = [[0.42, 0.43, 0.44], [0.20, 0.32, 0.24], [0.42, 0.16, 0.11], [0.12, 0.18, 0.30]];
+/// A stage block's painted walls: pale grey, cream, putty, slate.
+const STAGE_PAINT: [[f32; 3]; 4] = [[0.62, 0.62, 0.60], [0.72, 0.68, 0.58], [0.55, 0.52, 0.46], [0.36, 0.38, 0.40]];
+
+/// A steel canopy `out` deep over a face at `y`, on hangers (detail).
+fn dock_canopy(g: &mut Geometry, c: &Ctx, face: &Face, t: f32, y: f32, w: f32, out: f32, col: [f32; 3]) {
+    let f = &c.frame;
+    let out = room_out(c, face, t, w, out);
+    if out < 0.6 || w < 1.0 {
+        return;
+    }
+    face.bx(g, f, Metal, t, y, out * 0.5, Vec3::new(w, 0.16, out), col);
+    face.bx(g, f, Metal, t, y - 0.24, out - 0.07, Vec3::new(w - 0.06, 0.34, 0.08), mul(col, 0.8));
+    g.lod(Lod::Mid, |g| {
+        let n = (w / 3.0).floor().max(1.0) as i32;
+        for k in 0..=n {
+            let tk = t - w * 0.5 + 0.1 + (w - 0.2) * k as f32 / n as f32;
+            let a = f.at2(face.at(tk, out - 0.1), y + 0.05);
+            let b = f.at2(face.at(tk, 0.05), y + 1.4);
+            g.part(Matte).beam(a, b, 0.03, rgba(IRON));
+        }
+    });
+}
+
+/// Pallets and crates stacked under a canopy (detail).
+fn crates(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, face: &Face, t0: f32, t1: f32, d: f32, y: f32) {
+    let f = &c.frame;
+    let out = room_out(c, face, (t0 + t1) * 0.5, (t1 - t0).abs(), d + 0.7);
+    if out < d + 0.5 {
+        return;
+    }
+    g.lod(Lod::Mid, |g| {
+        let n = (((t1 - t0).abs()) / 1.5).floor().clamp(0.0, 6.0) as i32;
+        for k in 0..n {
+            if !coin(rng, 0.6) {
+                continue;
+            }
+            let t = t0 + 0.75 + k as f32 * 1.5;
+            let stack = rng.random_range(1..4) as f32;
+            face.bx(g, f, Wood, t, y + 0.07, d, Vec3::new(1.1, 0.14, 1.0), [0.42, 0.32, 0.2]);
+            let col = pick(rng, &[[0.36, 0.26, 0.16], [0.7, 0.62, 0.45], [0.12, 0.3, 0.55], [0.55, 0.12, 0.08]]);
+            face.bx(g, f, Wood, t, y + 0.14 + stack * 0.22, d, Vec3::new(1.0, stack * 0.44, 0.9), col);
+        }
+    });
+}
+
+/// A brick warehouse with its loading dock: three to six storeys of brick
+/// on a concrete base, a raised dock along the street front with roll-up
+/// doors under a steel canopy, rows of steel windows above, a painted name
+/// band at the top, a ghost sign on a blank side, sodium lamps over the
+/// doors and the water tower on the roof.
+pub fn ny_warehouse(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
+    let f = &c.frame;
+    let wall = pick(rng, &NY_BRICK);
+    let pt = paint(c, rng, wall);
+    let fh = c.fh().clamp(3.6, 4.2);
+    let floors = (c.floors as i32).clamp(2, 6).max(3);
+    let h = floors as f32 * fh;
+    let area = R::of(&c.poly);
+    // The dock apron in front: the building stands back from the street.
+    let apron = (area.d() * 0.18).clamp(2.0, 6.0);
+    let Some(r) = fit(c, R::new(area.u0 + 0.3, area.u1 - 0.3, area.v0 + apron, area.v1 - 0.3), 7.0) else {
+        small(g, c, rng);
+        return;
+    };
+    let poly = r.poly();
+    block(g, c, Concrete, &r, 0.0, 1.2, DOCK_CONCRETE);
+    block(g, c, Brick, &r, 1.2, h, pt.brick);
+    let front = r.front();
+    // The loading dock: a concrete platform, roll-up doors, a canopy.
+    let doors = ((front.len - 3.0) / 4.2).floor().clamp(1.0, 6.0) as i32;
+    let span = front.len - 3.0;
+    let shutter = pick(rng, &SHUTTERS);
+    for k in 0..doors {
+        let t = -front.len * 0.5 + 1.0 + (k as f32 + 0.5) * span / doors as f32;
+        roller_door(g, c, &front, t, (span / doors as f32 - 1.0).clamp(2.4, 3.6), 1.2 + (fh * 0.85).min(3.4), mul(shutter, 1.0 - 0.3 * c.wear));
+    }
+    let dock = room_out(c, &front, 0.0, span, 1.6);
+    if dock > 0.8 {
+        front.bx(g, f, Concrete, -0.75, 0.6, dock * 0.5, Vec3::new(span, 1.2, dock), mul(DOCK_CONCRETE, 0.95));
+    }
+    dock_canopy(g, c, &front, -0.75, 1.2 + (fh * 0.85).min(3.4) + 0.9, span + 0.4, 2.6, mul(pick(rng, &IRON_PAINT), 0.7));
+    crates(g, c, rng, &front, -front.len * 0.5 + 0.6, front.len * 0.5 - 2.0, 0.8, if dock > 0.8 { 1.2 } else { 0.0 });
+    // The office door at the end, up steps.
+    front.decal(g, f, Wood, front.len * 0.5 - 1.1, 1.2 + 1.1, FRAME, 1.0, 2.2, pt.door);
+    wall_lamp(g, c, &front, front.len * 0.5 - 1.1, 3.9);
+    // Steel windows on the floors above the doors, in bays.
+    let door_top = 1.2 + (fh * 0.85).min(3.4) + 1.3;
+    let ts = bays(front.len, 3.2, 0.8);
+    for k in 1..floors {
+        let y = 1.2 + k as f32 * fh + fh * 0.5;
+        if y - fh * 0.3 < door_top {
+            continue;
+        }
+        if y + fh * 0.3 > h - 1.6 {
+            break;
+        }
+        for &t in &ts {
+            steel_window(g, c, &front, t, y, 2.0, fh * 0.55, 3, 3, light(c, rng), &pt);
+        }
+    }
+    // The painted name band (the building's sign plan: its firm's name).
+    let bw = (front.len * 0.7).min(16.0);
+    front.decal(g, f, Matte, 0.0, h - 0.9, FRAME * 0.6, bw + 0.8, 1.2, mul(pt.brick, 0.55));
+    sign_board(g, c, rng, &front, 0.0, h - 0.9, bw, 0.8);
+    for face in [r.right(), r.left(), r.back()] {
+        if face.len > 3.0 && face_is_outer(&face, &c.lot_poly) {
+            if face.len > 8.0 && coin(rng, 0.5) {
+                ghost_sign(g, c, rng, &face, 0.0, h - fh * 2.2, h - 0.8, (face.len * 0.7).min(16.0), &pt);
+            } else {
+                sash_rows(g, c, rng, &face, 1.2, floors - 1, fh, &bays(face.len, 3.6, 1.0), 1.6, 0.5, &pt);
+            }
+        }
+    }
+    flat_top(g, c, &poly, h, pt.brick);
+    roof_tank(g, c, rng, &r, h);
+    if r.w() > 14.0 && coin(rng, 0.4) {
+        chimney_stack(g, c, Vec2::new(r.u1 - 1.6, r.v1 - 1.6), h, h + 4.0, 1.1, &pt);
+    }
+    grime(g, c, rng, &front, 1.2, h, 0.8 + 1.6 * c.wear);
+}
+
+/// A food market hall: a long low hall of brick under a raised clerestory,
+/// a deep steel canopy the length of its front over the loading bays where
+/// the trucks back in at night, crates and pallets under it, a lit MARKET
+/// sign, and the bays glowing while the market works (it trades through
+/// the night, as Hunts Point does).
+pub fn food_market(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
+    let f = &c.frame;
+    let wall = pick(rng, &NY_BRICK);
+    let pt = paint(c, rng, wall);
+    let h = (c.fh().clamp(4.0, 4.6) * 1.6).max(6.5);
+    let area = R::of(&c.poly);
+    let apron = (area.d() * 0.16).clamp(2.5, 7.0);
+    let Some(r) = fit(c, R::new(area.u0 + 0.3, area.u1 - 0.3, area.v0 + apron, area.v1 - 0.4), 8.0) else {
+        small(g, c, rng);
+        return;
+    };
+    let poly = r.poly();
+    block(g, c, Brick, &r, 0.0, h, pt.brick);
+    let front = r.front();
+    // Bays: lit openings where the stalls load, alternating with brick piers.
+    let ts = bays(front.len, 4.2, 1.0);
+    let step = if ts.len() > 1 { ts[1] - ts[0] } else { front.len - 2.0 };
+    for &t in &ts {
+        let w = (step * 0.72).min(3.4);
+        let open = coin(rng, 0.45 + 0.5 * c.lit_chance());
+        if open {
+            front.glaze(g, c, t, 1.7, PANE, w, 3.2, Pane::Lit(mul([1.3, 1.2, 0.95], rng.random_range(0.55..0.9))));
+        } else {
+            roller_door(g, c, &front, t, w, 3.4, mul(pick(rng, &SHUTTERS), 1.0 - 0.3 * c.wear));
+        }
+    }
+    // The canopy, the whole length of the front, and the produce under it.
+    dock_canopy(g, c, &front, 0.0, 4.4, front.len - 0.4, 4.0, mul(pick(rng, &AWNINGS), 0.75));
+    crates(g, c, rng, &front, -front.len * 0.5 + 0.5, front.len * 0.5 - 0.5, 1.2, 0.0);
+    // The market's name, in lit letters over the canopy.
+    let names = ["MARKET", "FOOD MARKET", "PRODUCE MARKET", "MEAT MARKET", "FISH MARKET", "TERMINAL MARKET"];
+    let name = names[(c.seed % names.len() as u64) as usize];
+    neon_words(g, c, &front, 0.0, h - 0.95, (front.len * 0.6).min(14.0), 0.9, name, pick(rng, &BODEGA_NEON));
+    for face in [r.right(), r.left()] {
+        if face.len > 4.0 {
+            let w = (face.len * 0.35).min(4.0);
+            roller_door(g, c, &face, face.len * 0.2, w, 3.4, mul(pick(rng, &SHUTTERS), 0.9));
+            wall_lamp(g, c, &face, -face.len * 0.2, 4.2);
+        }
+    }
+    // The clerestory: a raised strip of glass down the middle of the roof.
+    let cw = (r.w() * 0.3).clamp(2.0, 8.0);
+    let mid = (r.u0 + r.u1) * 0.5;
+    let clere = R::new(mid - cw * 0.5, mid + cw * 0.5, r.v0 + 1.5, r.v1 - 1.5);
+    if clere.d() > 3.0 {
+        flat_top(g, c, &poly, h, pt.brick);
+        block(g, c, Glass, &clere, h + 0.05, h + 1.8, [0.16, 0.20, 0.22]);
+        ground(g, f, Metal, &clere.poly(), h + 1.82, [0.22, 0.22, 0.22]);
+        if coin(rng, 0.6 + 0.4 * c.lit_chance()) {
+            let from = g.get(Glow).colors.len();
+            for face in [clere.left(), clere.right()] {
+                face.decal(g, f, Glow, 0.0, h + 0.95, FRAME, face.len - 0.6, 1.2, mul([1.3, 1.15, 0.85], 0.45));
+            }
+            mark_glow(g, from, NIGHT_MARK);
+        }
+    } else {
+        flat_top(g, c, &poly, h, pt.brick);
+    }
+    grime(g, c, rng, &front, 0.0, h, 0.6 + 1.2 * c.wear);
+}
+
+/// A studio block: a tall windowless sound stage painted pale, its stage
+/// number big on the wall, an elephant door, roof plant, a brick office
+/// wing on the street with lit windows and a lit STUDIOS sign on the roof.
+pub fn studio_block(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
+    let f = &c.frame;
+    let wall = pick(rng, &NY_BRICK);
+    let pt = paint(c, rng, wall);
+    let area = R::of(&c.poly);
+    let Some(r) = fit(c, R::new(area.u0 + 0.3, area.u1 - 0.3, area.v0 + 0.4, area.v1 - 0.4), 10.0) else {
+        ny_warehouse(g, c, rng);
+        return;
+    };
+    // The office wing: a strip of brick on the street, two or three storeys.
+    let fh = c.fh().clamp(3.4, 3.8);
+    let of = (c.floors as i32).clamp(2, 3);
+    let oh = of as f32 * fh;
+    let wing_d = (r.d() * 0.25).clamp(4.0, 9.0);
+    let wing = R::new(r.u0, r.u1, r.v0, r.v0 + wing_d);
+    let stage = R::new(r.u0 + 0.6, r.u1 - 0.6, r.v0 + wing_d + 0.2, r.v1);
+    block(g, c, Brick, &wing, 0.0, oh, pt.brick);
+    let front = wing.front();
+    sash_rows(g, c, rng, &front, 0.0, of, fh, &bays(front.len, 2.8, 0.8), 1.5, 0.55, &pt);
+    front.decal(g, f, Wood, 0.0, 1.2, FRAME * 1.4, 2.2, 2.4, pt.door);
+    canopy(g, c, &front, 0.0, 2.8, 3.6, 1.8, mul(IRON, 2.0));
+    flat_top(g, c, &wing.poly(), oh, pt.brick);
+    if stage.d() < 6.0 || stage.w() < 8.0 {
+        roof_tank(g, c, rng, &wing, oh);
+        return;
+    }
+    // The stage: tall, blank, painted; the number big on its street side.
+    let sh = (oh + 6.0).max(13.0).min(18.0);
+    let col = mul(pick(rng, &STAGE_PAINT), 1.0 - 0.2 * c.wear);
+    block(g, c, Panel, &stage, 0.0, sh, col);
+    parapet(g, c, &stage.poly(), sh, 0.6, 0.25, Panel, mul(col, 0.85));
+    ground(g, f, Concrete, &offset_poly(&stage.poly(), 0.3), sh + 0.03, [0.2, 0.2, 0.21]);
+    let n = 1 + (c.seed % 9) as u32;
+    let up = stage.front();
+    super::eatout::face_words(g, c, &up, 0.0, (oh + sh) * 0.5 + 0.5, FRAME + 0.01, (up.len * 0.4).min(9.0), ((sh - oh) * 0.45).clamp(1.2, 3.2), &format!("STAGE {n}"), Matte, [0.92, 0.9, 0.86], 0.2, 0.0);
+    // The elephant door on a side, and a lamp over it.
+    for face in [stage.right(), stage.left()] {
+        if face.len > 8.0 && face_is_outer(&face, &c.lot_poly) {
+            let w = (face.len * 0.3).clamp(4.0, 7.0);
+            face.decal(g, f, Metal, 0.0, sh * 0.35, 0.05, w, sh * 0.7, mul(col, 0.7));
+            g.lod(Lod::Mid, |g| face.bx(g, f, Metal, 0.0, sh * 0.72, 0.15, Vec3::new(w + 0.6, 0.2, 0.3), IRON));
+            wall_lamp(g, c, &face, w * 0.5 + 0.8, 4.0);
+        }
+    }
+    // Roof plant: air handlers and ducts.
+    g.lod(Lod::Mid, |g| {
+        for k in 0..3 {
+            let u = stage.u0 + 2.0 + k as f32 * (stage.w() - 4.0) / 2.0;
+            let v = (stage.v0 + stage.v1) * 0.5;
+            if c.inside_local(Vec2::new(u, v)) {
+                f.bx(g, Metal, u, sh + 0.8, v, Vec3::new(2.2, 1.6, 1.6), [0.5, 0.5, 0.5]);
+            }
+        }
+    });
+    // The lit STUDIOS sign on the stage roof, facing the street.
+    let names = ["STUDIOS", "SOUNDSTAGES", "FILM STUDIOS", "STAGES"];
+    let name = names[(c.seed as usize / 7) % names.len()];
+    let from = g.get(Glow).colors.len();
+    super::eatout::face_words(g, c, &up, 0.0, sh + 1.3, FRAME + 0.02, (up.len * 0.6).min(14.0), 1.3, name, Glow, [2.6, 2.4, 2.0], 0.18, 0.0);
+    mark_glow(g, from, super::NEON_MARK);
+    grime(g, c, rng, &up, 0.0, sh, 0.4 + 1.2 * c.wear);
 }

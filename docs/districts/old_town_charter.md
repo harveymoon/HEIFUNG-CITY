@@ -15,6 +15,7 @@ Facts block is written by hand.
 - **Homes look:** none of its own (homes as anywhere)
 - **Shops look:** none of its own (shops as anywhere)
 - **Industry sub-zone:** none (industry by the ground)
+- **Industry allowed:** all industry
 - **Historic freeze:** yes
 - **Height limit:** 24 m
 - **Policies to start with:** heritage grant $40/building/day, bed levy 5%
