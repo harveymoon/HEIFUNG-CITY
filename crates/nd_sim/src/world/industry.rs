@@ -213,6 +213,7 @@ impl World {
                 w[k.index()] = 0.0;
             }
         }
+        light_mix(pol, &mut w);
         Some(w)
     }
 
@@ -245,6 +246,7 @@ impl World {
                 weights[k.index()] = 0.0;
             }
         }
+        light_mix(pol, &mut weights);
         let kind = forced.unwrap_or_else(|| industry::pick(&weights, roll));
         let roll = self.rng.random::<f32>();
         let options: Vec<(BusinessKind, f32)> = industry::business_weights(kind, &site).into_iter().filter(|(b, _)| pol.allows(*b)).collect();
@@ -858,3 +860,14 @@ fn fleet_bucket(n: u16, cap: u16) -> u8 {
 #[cfg(test)]
 #[path = "industry_tests.rs"]
 mod tests;
+
+/// [r25-empireind] Where only light industry may go up, the mix leans the
+/// way New York's industrial zones do: warehouses and depots first, food
+/// plants (no fields: the farming kind is its indoor farms, food plants and
+/// drinks) less than the open ground would say.
+fn light_mix(pol: crate::story_defs::IndustryPolicy, w: &mut [f32; IndustryKind::COUNT]) {
+    if pol == crate::story_defs::IndustryPolicy::Light {
+        w[IndustryKind::Farming.index()] *= 0.3;
+        w[IndustryKind::Logistics.index()] *= 2.0;
+    }
+}
