@@ -85,7 +85,7 @@ fn walkers_and_riders_in_a_tunnel_set_to_cars_only_leave_its_line() {
     // A way round at the surface opens; the tunnel's walkers carry on.
     way_round(&mut w);
     assert!(w.citizen_in_tunnel(&w.citizens[a]) && w.citizen_in_tunnel(&w.citizens[r]), "still down in the Mixed tunnel");
-    assert_eq!(w.peds.closed_way_reroutes_total, 0, "nobody's way closed yet");
+    assert_eq!(w.peds.closed_way_reroutes_total, 0, "nobody's way closed yet: {:?} (a {a:?} b {b:?} r {r:?})", w.peds.closed_way_moves);
 
     set_use(&mut w, id, true);
     // Nobody new is routed through it.
@@ -250,4 +250,97 @@ fn an_overdue_delivery_is_left_near_the_owners_home() {
     assert_ne!(spot.kind, ParkKind::Dealer);
     assert!(w.citizens[buyer].memories.iter().any(|m| m.text.contains("new car came at last")), "the owner is told");
     assert_eq!(w.vehicles.stats.deliveries_left_near_home_total, 1);
+}
+
+/// [r26-movebugs] (PT31-22, review) A rider at a street corner right over
+/// a Cars-only tunnel, on a short leg that happens to point along the
+/// bore, is on the street, not in the tunnel: a walk-graph rebuild leaves
+/// them where they are. On DC2 such riders were taken for riders down in
+/// the bore and moved 115-234 m to its portal on every load.
+#[test]
+fn a_rider_at_a_corner_over_a_cars_only_tunnel_is_not_moved_to_its_portal() {
+    let (mut w, id) = mixed_tunnel_town();
+    set_use(&mut w, id, true);
+    // On the street at y = 400, right over the bore (x = 0), turning north.
+    let path = vec![Vec2::new(-1.0, 401.0), Vec2::new(-0.5, 403.0), Vec2::new(-30.0, 403.0), Vec2::new(-200.0, 403.0)];
+    let r = traveller(&mut w, 7, TravelMode::Bike, path.clone(), 1);
+    let at = w.citizens[r].pos;
+    let before = w.peds.closed_way_reroutes_total;
+    way_round(&mut w);
+    let c = &w.citizens[r];
+    assert!(c.pos.distance(at) < 0.01, "not moved: {} -> {}", at, c.pos);
+    assert!(matches!(&c.activity, Activity::Traveling { path: p, .. } if *p == path), "the ride kept");
+    assert!(w.peds.closed_way_moves.iter().all(|m| m.id != r), "not sent on");
+    // Nobody in the city was moved far by the rebuild.
+    assert!(w.peds.closed_way_moves.iter().all(|m| m.from.distance(m.to) < 20.0 || m.way.is_some()), "{:?}", w.peds.closed_way_moves);
+    let _ = before;
+}
+
+/// [r26-movebugs] (PT31-17, review) A delivery with no driver that finds
+/// no space at the owner's home starts its own hunt clock in
+/// `look_for_space` (it used the driver's, and a delivery has none, so
+/// its hunt never timed out), and once that clock passes `HUNT_GIVE_UP`
+/// it is left near the home.
+#[test]
+fn a_driverless_delivery_hunts_by_its_own_clock_and_gives_up() {
+    let mut w = home_town();
+    let buyer = carless_residents(&mut w, 1)[0];
+    let model = crate::vehicle::VehicleModel::default();
+    w.buy_car(buyer, model, 300.0).expect("ordered");
+    let vid = w.citizens[buyer].car.unwrap();
+    assert!(w.drive_order_in(vid), "a way in");
+    let CarPlace::Driving(cid) = w.vehicles.cars[vid].place else { panic!("on the road") };
+    let home = w.citizens[buyer].home.unwrap();
+    let target = w.building_entrance(home).unwrap();
+    assert!(!w.citizens.contains_key(w.traffic.cars[cid].citizen), "no driver of the city's");
+    assert_eq!(w.traffic.cars[cid].drive.hunt_since, 0);
+    // Every kerb slot near the home taken: nothing to park in.
+    w.traffic.cars[cid].errand = Errand::Search { tries: 1 };
+    let t0 = w.clock.tick;
+    w.look_for_space(cid, vid, w.traffic.cars[cid].citizen, target, 1);
+    if let Some(c) = w.traffic.cars.get(cid) {
+        assert_eq!(c.drive.hunt_since, t0.max(1), "the car's own clock starts");
+        assert_eq!(w.hunted_for(c, t0), 0);
+        // Still looking past the give-up time: left near the home.
+        for _ in 0..(super::cars::HUNT_GIVE_UP + 2) {
+            w.clock.advance();
+        }
+        assert!(w.hunted_for(&w.traffic.cars[cid], w.clock.tick) > super::cars::HUNT_GIVE_UP);
+        let tries = match w.traffic.cars[cid].errand { Errand::Search { tries } => tries, _ => 1 };
+        w.look_for_space(cid, vid, w.traffic.cars[cid].citizen, target, tries);
+        if w.traffic.cars.contains_key(cid) {
+            // No street corner free either: the overdue rule leaves it.
+            w.finish_overdue_deliveries();
+        }
+    }
+    assert!(!w.traffic.cars.contains_key(cid), "off the road");
+    let spot = *w.vehicles.cars[vid].spot().expect("parked");
+    assert!(spot.pos.distance(target) < 300.0, "near home: {} vs {target}", spot.pos);
+    assert_ne!(spot.kind, ParkKind::Dealer);
+}
+
+/// [r26-movebugs] (PT31-24, review) An order out of town whose buyer has
+/// no home when it comes up is cancelled and the money paid back (it was
+/// scrapped, the money gone); while on order the car says so.
+#[test]
+fn a_cancelled_order_is_refunded_and_a_car_on_order_says_so() {
+    let mut w = home_town();
+    let buyer = carless_residents(&mut w, 1)[0];
+    let model = crate::vehicle::VehicleModel::default();
+    let purse = w.purse_of(buyer);
+    let before = w.economy.bank.balance(purse);
+    w.buy_car(buyer, model, 300.0).expect("ordered");
+    let paid = w.vehicles.order_price.values().copied().sum::<f32>() as f64;
+    assert!(paid > 0.0, "paid for");
+    let vid = w.citizens[buyer].car.unwrap();
+    assert!(w.car_on_order(vid));
+    assert!(w.car_whereabouts(buyer).is_some_and(|s| s.contains("on order")), "{:?}", w.car_whereabouts(buyer));
+    let _ = before;
+    let before = w.economy.bank.balance(purse);
+    w.citizens[buyer].home = None;
+    assert!(!w.drive_order_in(vid));
+    assert!(!w.vehicles.cars.contains_key(vid), "the order is gone");
+    assert!((w.economy.bank.balance(purse) - (before + paid)).abs() < 0.01, "refunded {paid}: {before} -> {}", w.economy.bank.balance(purse));
+    assert_eq!(w.vehicles.stats.events_total.get("order_cancelled"), Some(&1));
+    assert!(w.vehicles.order_price.is_empty());
 }

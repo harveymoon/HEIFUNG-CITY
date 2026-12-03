@@ -127,6 +127,7 @@ impl World {
     /// and the joined paths; joins with no grounds left are set aside for
     /// `settle_path_links`.
     pub(super) fn build_walk_graph(&mut self) {
+        crate::prof_scope!("build_walk_graph");
         // [r26-movebugs] (PT31-22) The graph as it was, to find who was
         // walking a way that is gone now.
         let old = std::mem::take(&mut self.walk);

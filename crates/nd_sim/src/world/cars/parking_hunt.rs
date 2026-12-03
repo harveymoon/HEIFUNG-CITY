@@ -369,7 +369,7 @@ impl World {
     /// No space where the car stopped: weigh a free kerb slot against a
     /// paid lot near the destination and drive to the better; with neither,
     /// circle the streets around, and after `MAX_TRIES` park anywhere.
-    pub(super) fn look_for_space(&mut self, car_id: CarId, vid: VehicleId, driver: CitizenId, target: Vec2, tries: u8) {
+    pub(in crate::world) fn look_for_space(&mut self, car_id: CarId, vid: VehicleId, driver: CitizenId, target: Vec2, tries: u8) {
         let pos = self.traffic.cars[car_id].pos;
         if tries > 0 || self.citizens.get(driver).is_some_and(|c| c.commute.search_since == 0) {
             // The search clock starts the first time the driver has to look.
@@ -588,6 +588,10 @@ impl World {
     /// The car is in its space: off the road, into the record; the driver
     /// gets out and walks the rest.
     pub(super) fn finish_park(&mut self, car_id: CarId, vid: VehicleId, spot: ParkSpot, tries: u8) {
+        // [r26-movebugs] (PT31-17) A delivery parking on its own.
+        if self.traffic.cars.get(car_id).is_some_and(|c| c.errand == Errand::Deliver) || self.delivery_hunting(car_id) {
+            self.vehicles.stats.deliveries_arrived_total += 1;
+        }
         let Some(car) = self.traffic.remove_car(car_id) else { return };
         // [r7-citizen-story] Its owner home for the night (or the new car
         // delivered there): the residents' permit covers the street it is on.

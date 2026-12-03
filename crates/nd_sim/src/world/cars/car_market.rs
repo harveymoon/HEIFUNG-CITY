@@ -44,6 +44,7 @@ impl World {
 
     /// A car leaves the city for good: sold, scrapped or driven away.
     pub(in crate::world) fn drop_car(&mut self, vid: VehicleId, event: CarEvent) {
+        self.vehicles.order_price.remove(&vid);
         if self.vehicles.cars.get(vid).and_then(|c| c.spot()).is_some() {
             self.unpark(vid);
         }
@@ -188,11 +189,13 @@ impl World {
         // Harvey's DC2) all set off at once and came in as a convoy: 15
         // "being delivered" cars queued at one off-ramp at 04:24.
         let spot = ParkSpot { kind: ParkKind::Dealer, building: None, pos: at, since: tick, ..Default::default() };
-        let _vid = self.new_car(id, model, CarPlace::Parked(spot), CarEvent::BoughtOutOfTown);
+        let vid = self.new_car(id, model, CarPlace::Parked(spot), CarEvent::BoughtOutOfTown);
         self.vehicles.stats.bought_today += 1;
         self.citizens[id].remember(tick, format!("Ordered {} from out of town. It'll be driven in during the day.", crate::names::a(&model_label(&model))));
         let purse = self.purse_of(id);
-        self.transfer(purse, Account::Outside, price, Kind::Cars);
+        let paid = self.transfer(purse, Account::Outside, price, Kind::Cars);
+        // What was really paid, back if the order is cancelled.
+        self.vehicles.order_price.insert(vid, paid);
         Some(price)
     }
 
@@ -552,7 +555,7 @@ impl World {
     pub(in crate::world) fn drive_order_in(&mut self, vid: VehicleId) -> bool {
         let owner = self.vehicles.cars[vid].owner;
         let Some(home) = self.citizens.get(owner).and_then(|c| c.home) else {
-            self.drop_car(vid, CarEvent::Scrapped);
+            self.cancel_order(vid);
             return false;
         };
         let route = self.building_lot(home).and_then(|l| l.car_segment.map(|s| (s, l.car_point))).and_then(|(seg, pt)| crate::prof!("bc_route_from_edge", self.route_from_edge(seg, pt)));
@@ -564,6 +567,7 @@ impl World {
             return false;
         };
         self.unpark(vid);
+        self.vehicles.order_price.remove(&vid);
         let color = self.vehicles.cars[vid].color;
         let model = self.vehicles.cars[vid].model;
         let car = self.traffic.spawn_car(CitizenId::default(), None, route, s0, s1, color);
@@ -573,6 +577,21 @@ impl World {
         c.owned = Some(vid);
         c.errand = Errand::Deliver;
         true
+    }
+
+    /// [r26-movebugs] (PT31-24) Cancel an order not yet driven in: the
+    /// money back to the owner (if still in town), the car never made.
+    pub(in crate::world) fn cancel_order(&mut self, vid: VehicleId) {
+        let paid = self.vehicles.order_price.remove(&vid).unwrap_or(0.0);
+        let owner = self.vehicles.cars.get(vid).map(|c| c.owner);
+        if let Some(owner) = owner.filter(|o| self.citizens.contains_key(*o)) {
+            if paid > 0.0 {
+                let purse = self.purse_of(owner);
+                self.transfer(Account::Outside, purse, paid, Kind::Cars);
+            }
+            self.citizens[owner].remember(self.clock.tick, "The car ordered from out of town was cancelled; the money came back.".to_string());
+        }
+        self.drop_car(vid, CarEvent::OrderCancelled);
     }
 
     /// [r26-movebugs] (PT31-17) Is this car a delivery to its new owner,
@@ -716,7 +735,7 @@ impl World {
             CarPlace::Parked(s) if s.booted => {}
             // [r26-movebugs] (PT31-24) Still on order: cancelled.
             CarPlace::Parked(_) if self.car_on_order(vid) => {
-                self.drop_car(vid, CarEvent::Emigrated);
+                self.cancel_order(vid);
             }
             CarPlace::Parked(_) => {
                 if self.drive_out_of_town(vid, Errand::Leave).is_none() {
