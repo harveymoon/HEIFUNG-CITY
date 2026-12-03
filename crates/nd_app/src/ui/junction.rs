@@ -511,7 +511,8 @@ fn road_view(ctx: &egui::Context, w: &mut World, st: &mut EditorState, v: &Inter
             let what = if m.uturn { "U-turn".to_string() } else { format!("{} onto {to}", move_word(m.bit)) };
             if pointer.is_some() {
                 use crate::ui::cursor_info::{submit, CursorInfo, Line, Priority};
-                let text = format!("{}, lane {}: {what} is {}. Click to turn it {}.", a.name, li + 1, if m.on { "on" } else { "off" }, if m.on { "off" } else { "on" });
+                let closed = if m.on && !m.permitted && m.uturn { " (U-turns open only while the junction has signals)" } else { "" };
+                let text = format!("{}, lane {}: {what} is {}{closed}. Click to turn it {}.", a.name, li + 1, if m.on { "on" } else { "off" }, if m.on { "off" } else { "on" });
                 submit(ctx, CursorInfo::new("junction_path", Priority::Editor, format!("Path: {what}"), vec![Line::plain(text)]));
             }
         }
