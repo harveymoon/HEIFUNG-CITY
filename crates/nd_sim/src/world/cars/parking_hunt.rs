@@ -391,8 +391,12 @@ impl World {
         // kerb slot or a lot that was taken on arrival starts that leg at
         // one try again, so only the clock tells how long the hunt has run.
         // [r26-movebugs] (PT31-17) Counted from the car's own start.
+        // A driver already at it on an earlier leg (sent to a kerb slot or
+        // a lot that was taken) keeps the clock from then.
         if self.traffic.cars[car_id].drive.hunt_since == 0 {
-            self.traffic.cars[car_id].drive.hunt_since = self.clock.tick.max(1);
+            let now = self.clock.tick.max(1);
+            let began = self.citizens.get(driver).map(|c| c.commute.search_since).filter(|&t| t > 0 && t <= now).unwrap_or(now);
+            self.traffic.cars[car_id].drive.hunt_since = began;
         }
         let hunted = self.hunted_for(&self.traffic.cars[car_id], self.clock.tick);
         // After a few fruitless rounds (or a while at it) the driver looks
