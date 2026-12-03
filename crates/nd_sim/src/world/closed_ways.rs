@@ -10,8 +10,15 @@
 //! they were drawn and wore a trail on the surface). Whenever the walk
 //! graph is laid again (any road, road-use or lot change, and on load),
 //! everyone out on foot or on a bike whose rest of the way uses a way now
-//! closed to them is sent on by an open way; anyone down in a closed tunnel
-//! comes out at its nearest portal first.
+//! closed to them is sent on by an open way; anyone who was down in a
+//! tunnel that closed (on the walk graph as it was) comes out at its
+//! nearest portal first (or, the portal over `PORTAL_JUMP` away, at the
+//! nearest walk node at the surface), and anyone at the surface goes on from where they
+//! stand (review: riders at street corners over a Cars-only tunnel were
+//! taken for riders in it and moved 115-234 m to its portal on every load
+//! of DC2). Counted in `Pedestrians::closed_way_reroutes_total`; the latest
+//! moves are kept in `Pedestrians::closed_way_moves` for the probe
+//! (`examples/r26_movebugs_probe.rs`).
 
 use super::*;
 use crate::citizens::TravelMode;
@@ -24,6 +31,12 @@ const MATCH: f32 = 0.5;
 /// Nodes visited at most looking for a tunnel's portal.
 const PORTAL_SEARCH: usize = 4000;
 
+/// The farthest (m) someone down in a bore that closed is moved to its
+/// portal; with the portal further (on DC2 riders in the tunnel at (317,
+/// 21) were moved up to 380 m), they come up at the nearest walk node at
+/// the surface instead, if one is this near.
+const PORTAL_JUMP: f32 = 60.0;
+
 /// A leg shorter than this (m) has no direction worth testing: a step
 /// round a corner or onto the road. On DC2 a rider on a 2 m leg at a
 /// street corner above a highway tunnel was taken for one riding along
@@ -34,7 +47,10 @@ const SHORT_LEG: f32 = 6.0;
 /// path to the node it was laid on (a node laid again a hair off where it
 /// was, as the roads are laid again, is the same node) and to test a leg
 /// between two of them against the graph.
-pub struct NodeCells(HashMap<(i32, i32), Vec<u32>>, HashMap<(i32, i32), Vec<(u32, u32)>>);
+pub struct NodeCells(HashMap<(i32, i32), Vec<u32>>, std::cell::OnceCell<HashMap<(i32, i32), Vec<(u32, u32)>>>);
+
+/// Cell size (m) of the closed streets' cells (`reroute_off_closed_ways`).
+const CLOSED_CELL: f32 = 32.0;
 
 /// Cell size (m) of the edge index.
 const EDGE_CELL: f32 = 16.0;
@@ -49,7 +65,16 @@ impl NodeCells {
         for (i, n) in walk.nodes.iter().enumerate() {
             at.entry(Self::cell(n.pos)).or_default().push(i as u32);
         }
-        // Every edge, in each cell its box touches.
+        NodeCells(at, std::cell::OnceCell::new())
+    }
+
+    /// Every edge, in each cell its box touches (laid the first time it is
+    /// wanted: most rebuilds never need it).
+    fn edges(&self, walk: &crate::walk::WalkGraph) -> &HashMap<(i32, i32), Vec<(u32, u32)>> {
+        self.1.get_or_init(|| Self::edge_cells(walk))
+    }
+
+    fn edge_cells(walk: &crate::walk::WalkGraph) -> HashMap<(i32, i32), Vec<(u32, u32)>> {
         let mut edges: HashMap<(i32, i32), Vec<(u32, u32)>> = HashMap::new();
         let ec = |v: f32| (v / EDGE_CELL).floor() as i32;
         for (i, adj) in walk.adj.iter().enumerate() {
@@ -63,7 +88,7 @@ impl NodeCells {
                 }
             }
         }
-        NodeCells(at, edges)
+        edges
     }
 
     /// Is there an edge below ground (a walkway in a bore) within `reach`
@@ -72,7 +97,7 @@ impl NodeCells {
         let ec = |v: f32| (v / EDGE_CELL).floor() as i32;
         for x in ec(p.x - reach)..=ec(p.x + reach) {
             for y in ec(p.y - reach)..=ec(p.y + reach) {
-                let Some(l) = self.1.get(&(x, y)) else { continue };
+                let Some(l) = self.edges(walk).get(&(x, y)) else { continue };
                 if l.iter().any(|&(a, b)| {
                     let (na, nb) = (&walk.nodes[a as usize], &walk.nodes[b as usize]);
                     (na.level < 0.0 || nb.level < 0.0) && crate::geom::project_on_segment(p, na.pos, nb.pos).1.distance(p) <= reach
@@ -87,7 +112,7 @@ impl NodeCells {
     /// Is `p` on an edge of the graph running along `u` (within `MATCH`)?
     fn on_edge_along(&self, walk: &crate::walk::WalkGraph, p: Vec2, u: Vec2) -> bool {
         let c = ((p.x / EDGE_CELL).floor() as i32, (p.y / EDGE_CELL).floor() as i32);
-        self.1.get(&c).is_some_and(|l| {
+        self.edges(walk).get(&c).is_some_and(|l| {
             l.iter().any(|&(a, b)| {
                 let (a, b) = (walk.nodes[a as usize].pos, walk.nodes[b as usize].pos);
                 (b - a).normalize_or_zero().dot(u).abs() > 0.99 && crate::geom::project_on_segment(p, a, b).1.distance(p) <= MATCH
@@ -254,10 +279,32 @@ impl World {
     pub(in crate::world) fn reroute_off_closed_ways(&mut self, old: &crate::walk::WalkGraph) -> usize {
         crate::prof_scope!("closed_ways::reroute_off_closed_ways");
         let cells = NodeCells::new(&self.walk);
-        let edge = |p: Vec2, q: Vec2| cells.joined(&self.walk, p, q);
+        // (Walkers share legs: each tested once.)
+        let joined: std::cell::RefCell<HashMap<((u32, u32), (u32, u32)), bool>> = Default::default();
+        let key = |p: Vec2| (p.x.to_bits(), p.y.to_bits());
+        let edge = |p: Vec2, q: Vec2| *joined.borrow_mut().entry((key(p), key(q))).or_insert_with(|| cells.joined(&self.walk, p, q));
         let at_node = |p: Vec2| !cells.near(&self.walk, p).is_empty();
         let old_cells = NodeCells::new(old);
         let was_node = |p: Vec2| !old_cells.near(old, p).is_empty();
+        // Where a street closed to walkers and riders runs (with its reach):
+        // only a leg there can be along one (most legs of most trips are
+        // nowhere near a highway or a Cars-only road).
+        let mut closed_cells: HashSet<(i32, i32)> = HashSet::new();
+        let cc = |v: f32| (v / CLOSED_CELL).floor() as i32;
+        for (sid, s) in self.roads.alive_segments() {
+            if !s.is_street() || s.walkable() {
+                continue;
+            }
+            let (a, b) = self.roads.segment_points(sid);
+            let r = s.half_width() + crate::zoning::SIDEWALK + 1.0;
+            let (lo, hi) = (a.min(b) - Vec2::splat(r), a.max(b) + Vec2::splat(r));
+            for x in cc(lo.x)..=cc(hi.x) {
+                for y in cc(lo.y)..=cc(hi.y) {
+                    closed_cells.insert((x, y));
+                }
+            }
+        }
+        let near_closed = |p: Vec2| closed_cells.contains(&(cc(p.x), cc(p.y)));
         // (who, the closed way they are on now, their leg or the closed
         // leg ahead, a leg ahead off the new graph)
         let mut todo: Vec<(CitizenId, Option<SegmentId>, (Vec2, Vec2), bool)> = Vec::new();
@@ -281,7 +328,8 @@ impl World {
                 None
             } else {
                 // Where they are, and the rest of this leg.
-                self.closed_way_along(c.pos, dir_of(from, to)).or_else(|| (c.pos.distance(to) > SHORT_LEG).then(|| self.closed_way_along(c.pos.lerp(to, 0.5), dir_of(from, to))).flatten())
+                let mid = c.pos.lerp(to, 0.5);
+                near_closed(c.pos).then(|| self.closed_way_along(c.pos, dir_of(from, to))).flatten().or_else(|| (c.pos.distance(to) > SHORT_LEG && near_closed(mid)).then(|| self.closed_way_along(mid, dir_of(from, to))).flatten())
             };
             if let Some(sid) = here {
                 todo.push((id, Some(sid), (from, to), false));
@@ -299,7 +347,7 @@ impl World {
                     edge_gone = true;
                     return true;
                 }
-                j > *idx && !self.leg_raised(p, q) && !on_graph(p, q) && self.closed_way_along(p.lerp(q, 0.5), dir_of(p, q)).is_some()
+                j > *idx && near_closed(p.lerp(q, 0.5)) && !self.leg_raised(p, q) && !on_graph(p, q) && self.closed_way_along(p.lerp(q, 0.5), dir_of(p, q)).is_some()
             });
             if let Some(j) = broken {
                 todo.push((id, None, (path[j - 1], path[j]), edge_gone));
@@ -349,8 +397,12 @@ impl World {
         let Some(&dest) = path.last() else { return false };
         let mode = c.mode;
         let mut pos = c.pos;
-        if let Some(p) = bore.and_then(|sid| self.tunnel_portal(sid, pos)) {
-            pos = p;
+        if let Some(sid) = bore {
+            let portal = self.tunnel_portal(sid, pos).filter(|p| p.distance(pos) <= PORTAL_JUMP);
+            let up = || self.walk.nearest(pos, PORTAL_JUMP).map(|i| self.walk.nodes[i as usize].pos);
+            if let Some(p) = portal.or_else(up).or_else(|| self.tunnel_portal(sid, pos)) {
+                pos = p;
+            }
         }
         let route: Option<Vec<Vec2>> = match mode {
             // From the node they are at (down in a tunnel still open to

@@ -717,7 +717,7 @@ fn off_way_detail(w: &World, label: &str) {
 }
 
 thread_local! {
-    static CELLS: std::cell::RefCell<(u64, usize, HashMap<(i32, i32), Vec<u32>>)> = std::cell::RefCell::new((u64::MAX, 0, HashMap::new()));
+    static CELLS: std::cell::RefCell<(u64, usize, HashMap<(i32, i32), Vec<u32>>, HashMap<(i32, i32), Vec<(u32, u32)>>)> = std::cell::RefCell::new((u64::MAX, 0, HashMap::new(), HashMap::new()));
 }
 
 /// A walker's leg off the walk graph: an end not on a walk node (within
@@ -732,7 +732,20 @@ fn leg_off_graph(w: &World, p: Vec2, q: Vec2) -> bool {
             for (i, n) in w.walk.nodes.iter().enumerate() {
                 at.entry(((n.pos.x / 0.5).floor() as i32, (n.pos.y / 0.5).floor() as i32)).or_default().push(i as u32);
             }
-            *c = (w.walk.version, w.walk.nodes.len(), at);
+            let mut edges: HashMap<(i32, i32), Vec<(u32, u32)>> = HashMap::new();
+            let ec = |v: f32| (v / 16.0).floor() as i32;
+            for (i, adj) in w.walk.adj.iter().enumerate() {
+                for e in adj {
+                    let (a, b) = (w.walk.nodes[i].pos, w.walk.nodes[e.to as usize].pos);
+                    let (lo, hi) = (a.min(b), a.max(b));
+                    for x in ec(lo.x)..=ec(hi.x) {
+                        for y in ec(lo.y)..=ec(hi.y) {
+                            edges.entry((x, y)).or_default().push((i as u32, e.to));
+                        }
+                    }
+                }
+            }
+            *c = (w.walk.version, w.walk.nodes.len(), at, edges);
         }
         let near = |x: Vec2| -> Vec<u32> {
             let (cx, cy) = ((x.x / 0.5).floor() as i32, (x.y / 0.5).floor() as i32);
@@ -747,14 +760,24 @@ fn leg_off_graph(w: &World, p: Vec2, q: Vec2) -> bool {
             v
         };
         let (from, to) = (near(p), near(q));
-        if from.is_empty() || to.is_empty() {
-            return true;
-        }
         let len = p.distance(q);
         if len < 1e-3 {
             return false;
         }
         let u = (q - p) / len;
+        if from.is_empty() || to.is_empty() {
+            // An end not a node: on the graph only if edges run along the
+            // leg at both ends and halfway (as the sim tests it).
+            let on_edge = |x: Vec2| {
+                c.3.get(&((x.x / 16.0).floor() as i32, (x.y / 16.0).floor() as i32)).is_some_and(|l| {
+                    l.iter().any(|&(a, b)| {
+                        let (a, b) = (w.walk.nodes[a as usize].pos, w.walk.nodes[b as usize].pos);
+                        (b - a).normalize_or_zero().dot(u).abs() > 0.99 && nd_sim::geom::project_on_segment(x, a, b).1.distance(x) <= 0.5
+                    })
+                })
+            };
+            return ![p, p.lerp(q, 0.5), q].iter().all(|&x| on_edge(x));
+        }
         let along = |x: Vec2| (x - p).dot(u);
         let off = |x: Vec2| (x - p - u * along(x)).length();
         let mut stack = from;
