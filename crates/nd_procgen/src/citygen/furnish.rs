@@ -814,6 +814,14 @@ fn districts(cx: &mut Ctx) {
             cx.w.set_district_policy(id, change)?;
             Ok(cells)
         });
+        // [r25-stories] Eastworks keeps Foundry Row's mall bias (0.8) too.
+        let r = r.and_then(|cells| {
+            if name == "Eastworks" {
+                let id = cx.w.districts.find(name).ok_or_else(|| "no Eastworks".to_string())?;
+                cx.w.set_district_mall_bias(id, Some(0.8))?;
+            }
+            Ok(cells)
+        });
         let line = match r {
             Ok(cells) => format!("district {name}: {cells} cells"),
             Err(e) => format!("district {name}: REFUSED ({e})"),

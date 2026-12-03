@@ -312,6 +312,16 @@ impl World {
     /// the city's, a car park, a taxi yard or cargo hub), not in a frozen
     /// historic district, not a home bought outright, not a billionaire's.
     pub(in crate::world) fn buyable(&self, bid: BuildingId) -> bool {
+        // [r25-stories] A works where no industry may go up is nobody's
+        // purchase: a buyer would rebuild it as a works (its owner turns it
+        // into shops instead, `convert_empire_works`). Its air rights may
+        // still be bought (`air_rights_sellable`): nothing is rebuilt.
+        self.air_rights_sellable(bid) && !self.works_barred(bid)
+    }
+
+    /// [r25-stories] `buyable` but for the Empire District's works: what
+    /// may sell the air over it (a supertall's neighbour keeps standing).
+    pub(in crate::world) fn air_rights_sellable(&self, bid: BuildingId) -> bool {
         let Some(b) = self.buildings.get(bid) else { return false };
         if !b.operating() || !b.is_grown() || b.land_use == LandUse::Park || b.land_use == LandUse::Civic {
             return false;

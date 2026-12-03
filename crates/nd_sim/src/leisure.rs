@@ -50,6 +50,19 @@ impl BusinessKind {
         self.row().leisure != LeisureGroup::None
     }
 
+    /// [r25-stories] A trade drawn in its own look whatever the zone or the
+    /// district (a car dealer is a car dealer in any architecture):
+    /// `nd_procgen`'s `business_look_wins` reads this, and a story's
+    /// landmark is never one of them.
+    pub fn wears_own_look(self) -> bool {
+        use BusinessKind as B;
+        matches!(
+            self,
+            B::Mechanic | B::CarDealer | B::TrashCompany | B::BikeShop | B::CowFarm | B::ChickenFarm | B::Slaughterhouse | B::StripMine | B::Marina | B::FishingPort | B::FishGutting | B::FishStickFactory | B::FishMarket | B::SeafoodRestaurant | B::GolfRange | B::ArtStudio | B::Gallery | B::Smelter | B::Feedlot | B::ChemicalWorks | B::BeachResort | B::PierRestaurant | B::BeachBar | B::BoatRental | B::ScrapYard | B::FreightForwarder | B::Contractor | B::BuildersMerchant
+                | B::Brewery | B::Distillery | B::Bottler | B::DrugMaker | B::Quarry | B::CementWorks | B::BatchingPlant | B::SawMill | B::TextileMill | B::GarmentWorkshop | B::FashionWholesaler
+        ) || self.is_eat_or_go_out()
+    }
+
     /// A new place to eat.
     pub fn is_eatery(self) -> bool {
         self.row().leisure == LeisureGroup::Eatery

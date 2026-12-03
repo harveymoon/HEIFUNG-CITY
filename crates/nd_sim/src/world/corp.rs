@@ -771,6 +771,10 @@ impl World {
             if l.land_use == LandUse::Residential && !wants_homes {
                 continue;
             }
+            // [r25-stories] No new works where the story allows no industry.
+            if l.land_use == LandUse::Industrial && !self.industry_allowed(lid) {
+                continue;
+            }
             let d = self.drive_to_lot(&table, oseg, l);
             if d.is_finite() && d <= MAX_DRIVE_M {
                 out.push((d * 1.6 + 250.0, Buy::Land(lid)));
@@ -848,6 +852,11 @@ impl World {
     pub(super) fn corp_build_on(&mut self, lid: LotId, ci: usize) -> Option<BuildingId> {
         let lot = self.lots.get(lid)?;
         let lu = lot.land_use;
+        // [r25-stories] No new works where the story allows no industry.
+        if lu == LandUse::Industrial && !self.industry_allowed(lid) {
+            return None;
+        }
+        let lot = self.lots.get(lid)?;
         let car = lot.car_access();
         let value = self.lot_value(lid);
         let tier = Tier::for_land_value(value);

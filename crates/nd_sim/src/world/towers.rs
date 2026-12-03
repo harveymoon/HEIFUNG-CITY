@@ -392,7 +392,7 @@ impl World {
             if !b.is_grown() || b.land_use == LandUse::Park || b.plot.tower.is_some() {
                 continue;
             }
-            if !self.buyable(bid) {
+            if !self.air_rights_sellable(bid) {
                 return None;
             }
             out.push(lid);

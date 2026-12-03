@@ -61,7 +61,8 @@ impl World {
     /// first, then the cheapest) that keep it one compact site, and spreads
     /// over them while it stays open. True if it bought.
     pub fn grow_site_in_place(&mut self, bid: BuildingId) -> bool {
-        if !self.grows_over_land(bid) {
+        // [r25-stories] No works spreads where no industry may go up.
+        if !self.grows_over_land(bid) || self.works_barred(bid) {
             return false;
         }
         let b = &self.buildings[bid];

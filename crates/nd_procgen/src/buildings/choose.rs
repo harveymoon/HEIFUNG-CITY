@@ -321,12 +321,9 @@ fn empire_trade(kind: Option<nd_sim::BusinessKind>) -> Option<Style> {
 /// [economy] Businesses whose own look wins over a district's look and
 /// the land use's menu: the trades the economy opens by pressure.
 pub fn business_look_wins(kind: nd_sim::BusinessKind) -> bool {
-    use nd_sim::BusinessKind as B;
-    matches!(
-        kind,
-        B::Mechanic | B::CarDealer | B::TrashCompany | B::BikeShop | B::CowFarm | B::ChickenFarm | B::Slaughterhouse | B::StripMine | B::Marina | B::FishingPort | B::FishGutting | B::FishStickFactory | B::FishMarket | B::SeafoodRestaurant | B::GolfRange | B::ArtStudio | B::Gallery | B::Smelter | B::Feedlot | B::ChemicalWorks | B::BeachResort | B::PierRestaurant | B::BeachBar | B::BoatRental | B::ScrapYard | B::FreightForwarder | B::Contractor | B::BuildersMerchant
-            | B::Brewery | B::Distillery | B::Bottler | B::DrugMaker | B::Quarry | B::CementWorks | B::BatchingPlant | B::SawMill | B::TextileMill | B::GarmentWorkshop | B::FashionWholesaler
-    ) || kind.is_eat_or_go_out()
+    // [r25-stories] The list lives in the sim (a story's landmark is never
+    // one of these trades).
+    kind.wears_own_look()
 }
 
 /// Weighted pick among an industry's looks, clustering by neighbours (not

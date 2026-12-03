@@ -546,6 +546,12 @@ pub struct District {
     /// the story's landmark (`World::daily_landmarks`). Kept while it stands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landmark: Option<crate::BuildingId>,
+    /// [r25-stories] How readily malls go up here, set on a custom
+    /// district (`World::set_district_mall_bias`): over the story's
+    /// (`Story::mall_bias`). Picking a story clears it. The demo city's
+    /// Eastworks keeps Foundry Row's 0.8 this way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mall_bias: Option<f32>,
 }
 
 /// [stories] A district's money from its policies, by policy (positive:
@@ -578,7 +584,7 @@ impl DistrictBooks {
 impl District {
     /// A new district with nothing set.
     pub fn new(id: u16, name: String, color: u8, tick: u64) -> District {
-        District { id, name, color, residential: None, commercial: None, industry: None, historic: false, created_tick: tick, height_limit: None, story: None, policies: Default::default(), books: Default::default(), landmark: None }
+        District { id, name, color, residential: None, commercial: None, industry: None, historic: false, created_tick: tick, height_limit: None, story: None, policies: Default::default(), books: Default::default(), landmark: None, mall_bias: None }
     }
 
     /// The look a new building of `lu` gets here, if the district gives one.
@@ -656,6 +662,7 @@ impl District {
     /// the height limit, which stays).
     pub fn apply_story(&mut self, story: Option<crate::stories::Story>) {
         self.story = story;
+        self.mall_bias = None;
         match story {
             Some(s) => {
                 let p = s.preset();

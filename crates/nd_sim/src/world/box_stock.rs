@@ -596,6 +596,8 @@ impl World {
             .buildings
             .iter()
             .filter(|(_, b)| b.land_use == LandUse::Industrial && b.operating() && !b.is_derelict() && !b.is_tenant() && b.port.is_none() && b.rail.is_none() && !b.is_power() && b.floors <= 3)
+            // [r25-stories] Not a works where the story allows no industry.
+            .filter(|(_, b)| self.industry_allowed(b.lot))
             .filter_map(|(id, b)| {
                 let z = b.business.as_ref()?;
                 let yard = z.kind == BusinessKind::ContainerYard;

@@ -29,6 +29,20 @@ use crate::land_value::LandValueBuilder;
 /// Share of the buildings out of step with their district refitted a day.
 const FACELIFT_SHARE: f64 = 0.25;
 
+/// [r25-stories] The city story's landmark: a site this far from the middle
+/// of the town (the Promenade's: from the water) counts as half its size.
+pub const LANDMARK_FALLOFF_M: f32 = 300.0;
+
+/// [r25-stories] The daily chance that the owner of a works still trading
+/// where no industry may go up (the Empire District) closes it and rebuilds
+/// it as shops: about one works in 80 a day, so an old Foundry Row's works
+/// turn over across a season, not in a night.
+pub const WORKS_CONVERT_OPEN_CHANCE: f64 = 1.0 / 80.0;
+/// [r25-stories] ... and of one standing shut or empty.
+pub const WORKS_CONVERT_SHUT_CHANCE: f64 = 0.25;
+/// [r25-stories] At most this many such conversions begin a day.
+pub const WORKS_CONVERT_PER_DAY: usize = 2;
+
 /// What changes about one district's policy; `None` fields stay as they are.
 #[derive(Clone, Debug, Default)]
 pub struct PolicyChange {
@@ -135,6 +149,14 @@ impl World {
         Ok(())
     }
 
+    /// [r25-stories] District `id`'s own mall bias (`None`: its story's).
+    pub fn set_district_mall_bias(&mut self, id: u16, bias: Option<f32>) -> Result<(), String> {
+        let d = self.districts.get_mut(id).ok_or_else(|| format!("no district {id}"))?;
+        d.mall_bias = bias.filter(|b| b.is_finite()).map(|b| b.clamp(0.0, 3.0));
+        self.districts.version += 1;
+        Ok(())
+    }
+
     /// [r25-dense] Do supertalls on `lot` need their neighbours' air rights?
     pub fn air_rights_at(&self, lot: LotId) -> bool {
         self.district_of_lot(lot).is_some_and(|d| d.policies.air_rights)
@@ -222,9 +244,10 @@ impl World {
     }
 
     /// [r25-stories] Each district whose story has a landmark (a height
-    /// limit) keeps one: its biggest operating shop, hall or night out
-    /// (by plot area, then the oldest id), chosen once and kept while it
-    /// stands there. No world draws; the building is redrawn when it
+    /// limit) keeps one: its biggest operating shop or hall (`landmark_fit`;
+    /// by plot area, then the oldest id; the city story's weighed towards
+    /// the middle of the town, the Promenade's towards the shore), chosen
+    /// once and kept while it stands there and fits. No world draws; the building is redrawn when it
     /// becomes (or stops being) the landmark.
     pub(super) fn daily_landmarks(&mut self) {
         let wants: Vec<u16> = self.districts.all().filter(|d| d.story.is_some_and(|s| matches!(s.def().skyline, crate::story_defs::Skyline::Landmark { .. }))).map(|d| d.id).collect();
@@ -240,7 +263,7 @@ impl World {
             return;
         }
         let holds = |w: &World, id: BuildingId, did: u16| -> bool {
-            w.buildings.get(id).is_some_and(|b| b.operating() && b.is_grown() && b.plot.tower.is_none() && matches!(b.land_use, LandUse::Commercial | LandUse::Entertainment) && w.lots.get(b.lot).and_then(|l| w.districts.story_at(l.center)).is_some_and(|d| d.id == did))
+            w.buildings.get(id).is_some_and(|b| Self::landmark_fit(b) && w.lots.get(b.lot).and_then(|l| w.districts.story_at(l.center)).is_some_and(|d| d.id == did))
         };
         let mut need: Vec<u16> = Vec::new();
         for &did in &wants {
@@ -252,19 +275,31 @@ impl World {
         if need.is_empty() {
             return;
         }
+        // [r25-stories] (second review) Where the city's landmark should
+        // stand: near the middle of the town, the Promenade's on the shore.
+        let centre = need.contains(&0).then(|| self.city_centre());
         let mut best: std::collections::HashMap<u16, (f32, BuildingId)> = std::collections::HashMap::new();
         for (id, b) in self.buildings.iter() {
-            if !(b.operating() && b.is_grown() && b.plot.tower.is_none() && matches!(b.land_use, LandUse::Commercial | LandUse::Entertainment)) {
+            if !Self::landmark_fit(b) {
                 continue;
             }
-            let Some(d) = self.lots.get(b.lot).and_then(|l| self.districts.story_at(l.center)) else { continue };
+            let Some(l) = self.lots.get(b.lot) else { continue };
+            let Some(d) = self.districts.story_at(l.center) else { continue };
             if !need.contains(&d.id) {
                 continue;
             }
             let area: f32 = b.plot.lots(b.lot).iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum();
-            let e = best.entry(d.id).or_insert((area, id));
-            if area > e.0 || (area == e.0 && id < e.1) {
-                *e = (area, id);
+            let off = if d.story == Some(crate::stories::Story::Promenade) {
+                Some(self.landscape.water_distance(l.center).max(0.0))
+            } else if d.id == 0 {
+                centre.map(|c| c.distance(l.center))
+            } else {
+                None
+            };
+            let score = off.map_or(area, |m| area / (1.0 + m / LANDMARK_FALLOFF_M));
+            let e = best.entry(d.id).or_insert((score, id));
+            if score > e.0 || (score == e.0 && id < e.1) {
+                *e = (score, id);
             }
         }
         for did in need {
@@ -279,10 +314,87 @@ impl World {
         }
     }
 
+    /// [r25-stories] May this building be its story's landmark? An
+    /// operating shop, hall or night out, not a tower, mall or other form
+    /// of its own, not a tenant, nor a trade whose own look must win (a car
+    /// dealer, a diner: `BusinessKind::wears_own_look`).
+    pub(crate) fn landmark_fit(b: &Building) -> bool {
+        b.operating() && b.is_grown() && b.plot.tower.is_none() && b.plot.form.is_none_or(|f| f == crate::estate::Form::Merged) && !b.is_special() && matches!(b.land_use, LandUse::Commercial | LandUse::Entertainment) && b.business.as_ref().is_none_or(|z| !z.kind.wears_own_look())
+    }
+
     /// [r25-stories] May new industry go up on `lot`? Not in a story whose
     /// table row says no industry (the Empire District).
     pub fn industry_allowed(&self, lot: LotId) -> bool {
         self.district_of_lot(lot).and_then(|d| d.story).is_none_or(|s| s.def().factors.industry)
+    }
+
+    /// [r25-stories] An industrial building on a lot where no industry may
+    /// go up (the Empire District): no deal grows, merges, sells or
+    /// rebuilds it as a works (`buyable`, `expand_into_neighbours`,
+    /// `grow_site_in_place` refuse it); it is turned into shops by its owner
+    /// over time (`convert_empire_works`), and any ordinary rebuild makes
+    /// it commercial (`redevelop_with`).
+    pub fn works_barred(&self, bid: BuildingId) -> bool {
+        self.buildings.get(bid).is_some_and(|b| b.land_use == LandUse::Industrial && !self.industry_allowed(b.lot))
+    }
+
+    /// [r25-stories] Once a day: old works where no industry may go up
+    /// (the Empire District) are turned into shops by their owners, a few at
+    /// a time (shut or empty ones sooner: [`WORKS_CONVERT_SHUT_CHANCE`], a
+    /// trading one [`WORKS_CONVERT_OPEN_CHANCE`]), at most
+    /// [`WORKS_CONVERT_PER_DAY`]. By hash: no world draws for the choice.
+    pub(super) fn convert_empire_works(&mut self) {
+        let day = self.clock.day();
+        let mut picks: Vec<(f64, BuildingId)> = self
+            .buildings
+            .iter()
+            .filter(|(id, b)| self.works_barred(*id) && self.works_convertible(*id, b))
+            .filter_map(|(id, b)| {
+                let shut = b.business.as_ref().is_none_or(|z| z.closed);
+                let chance = if shut { WORKS_CONVERT_SHUT_CHANCE } else { WORKS_CONVERT_OPEN_CHANCE };
+                let roll = crate::hash::hash01(b.seed, day, 0xE3B1_C0AF) as f64;
+                (roll < chance).then_some((roll, id))
+            })
+            .collect();
+        picks.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        for (_, bid) in picks.into_iter().take(WORKS_CONVERT_PER_DAY) {
+            self.convert_works(bid);
+        }
+    }
+
+    /// [r25-stories] May this works be rebuilt as shops now? Built,
+    /// standing, ordinary, nothing else under way on it.
+    fn works_convertible(&self, bid: BuildingId, b: &Building) -> bool {
+        b.operating() && b.is_grown() && !b.is_special() && b.construction.is_none() && b.demolition.is_none() && b.plot.tower.is_none() && b.plot.megablock.is_none() && b.plot.pending_lots.is_empty() && b.notice_until.is_none() && !self.estate.reserved.contains_key(&b.lot) && !self.estate.holdouts.contains_key(&bid)
+    }
+
+    /// [r25-stories] The owner of the works at `bid` (where no industry
+    /// may go up) closes it and rebuilds it as shops: its business, if it
+    /// can, moves to a works outside (`pack_business`), the works comes
+    /// down and a commercial building of the land's tier goes up in it,
+    /// opening as the shop the market wants (`redevelop_with`). The owner
+    /// keeps the building: nothing is sold, so no money changes hands but
+    /// the business's own move. True if it began.
+    pub fn convert_works(&mut self, bid: BuildingId) -> bool {
+        let Some(b) = self.buildings.get(bid) else { return false };
+        if !self.works_barred(bid) || !self.works_convertible(bid, b) {
+            return false;
+        }
+        let (lot, name, look) = (b.lot, b.name.clone(), b.look);
+        let value = self.lot_value(lot);
+        let mut tier = Tier::for_land_value(value);
+        if let Some(l) = look {
+            tier = self.look_tier_on(l, LandUse::Commercial, tier, lot);
+        }
+        let floors = self.pick_floors(lot, LandUse::Commercial, tier).clamp(1, self.height_cap(lot).max(1));
+        self.pack_business(bid, "the works closing for shops");
+        let memory = format!("{name} closed: the works is being rebuilt as shops. Nobody makes things here any more.");
+        self.redevelop_with(bid, tier, floors, value, memory, false);
+        self.tag_demolition(bid, crate::buildings::DemolitionReason::Redevelopment);
+        self.estate.stats.works_converted_total += 1;
+        let (tick, pos) = (self.clock.tick, self.lots.get(lot).map_or(Vec2::ZERO, |l| l.center));
+        self.skyline.push_news(tick, format!("{name} closes; the old works is being rebuilt as shops"), pos, Some(bid));
+        true
     }
 
     /// Standing buildings on this lot keep their tier (Historic).

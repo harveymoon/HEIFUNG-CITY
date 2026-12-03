@@ -995,9 +995,13 @@ impl World {
     pub(super) fn redevelop_with(&mut self, bid: BuildingId, tier: Tier, floors: u8, value: f32, memory: String, keep_business: bool) {
         let Some(b) = self.buildings.get(bid) else { return };
         // [r25-stories] No works is rebuilt in a story with no industry
-        // (the Empire District): an old Foundry Row's works stand as built
-        // until they come down, and the lot then builds a shop.
-        if b.land_use == LandUse::Industrial && !self.industry_allowed(b.lot) {
+        // (the Empire District): an old works rebuilt there comes back as
+        // shops (its business, if any, replaced by a commercial one below).
+        // A firm keeping its trade (`keep_business`: growing, a mall) is
+        // refused before it gets here (`works_barred`); should one slip
+        // through, nothing happens.
+        let convert = self.works_barred(bid);
+        if convert && keep_business {
             return;
         }
         // A site already coming down keeps its demolition; a site still
@@ -1023,6 +1027,9 @@ impl World {
         let seed = self.fresh_seed();
         let tick = self.clock.tick;
         let b = &mut self.buildings[bid];
+        if convert {
+            b.land_use = LandUse::Commercial;
+        }
         b.high_land_days = 0;
         b.notice_until = None;
         // [r25-tall] Any offer is done with; a rebuild on dear land is
@@ -1046,10 +1053,30 @@ impl World {
         b.update_rent(value);
         // The business that reopens in it: the same one only if it paid its
         // way (decided now, as the old one closes for the works).
-        if !keep_business {
+        if convert {
+            self.reopen_converted_works(bid);
+        } else if !keep_business {
             self.reopen_after_rebuild(bid);
         }
         self.events.push(SimEvent::BuildingChanged(bid));
+    }
+
+    /// [r25-stories] A works rebuilt as shops where no industry may go up:
+    /// its old business (any, open or shut) closes (`set_business` winds up
+    /// its till) and the shop the market wants opens in its place.
+    fn reopen_converted_works(&mut self, bid: BuildingId) {
+        let Some(b) = self.buildings.get(bid) else { return };
+        if b.business.is_none() {
+            return;
+        }
+        let jobs = b.planned_capacity().1;
+        let menu = self.commercial_sub_set(b.lot).map(|s| s.menu());
+        let kind = match menu {
+            Some(m) => self.pick_business_kind_from(m, jobs),
+            None => self.pick_business_kind(LandUse::Commercial, jobs),
+        };
+        self.set_business(bid, kind.map(|k| crate::market::Business::new(k, jobs)));
+        self.fit_business_name(bid);
     }
 
     /// [r19-flags] A city dock or station site whose ground still has a

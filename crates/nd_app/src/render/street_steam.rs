@@ -30,6 +30,8 @@ pub(super) struct SteamState {
     mat: Option<Handle<StandardMaterial>>,
     /// Spawned puffs, `PUFFS` per slot, `MAX_STACKS` slots.
     spawned: bool,
+    /// The stacks in reach this frame (kept to save an allocation a frame).
+    near: Vec<(f32, Vec3)>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -72,10 +74,12 @@ pub(super) fn sync_street_steam(
     let Some(cam) = cams.iter().next() else { return };
     let face = cam.compute_transform().rotation;
     let eye = cam.translation();
-    // The nearest stacks in reach, nearest first.
-    let mut near: Vec<(f32, Vec3)> = lamps.steam.iter().map(|p| (p.distance_squared(eye), *p)).filter(|(d, _)| *d < REACH * REACH).collect();
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    near.truncate(MAX_STACKS);
+    // The nearest `MAX_STACKS` stacks in reach, in no order: a puff's place
+    // depends only on its stack and the clock, so which slot draws a stack
+    // does not show. A partial select, not a sort of every stack in reach
+    // each frame (an Empire city has thousands).
+    let mut near = std::mem::take(&mut state.near);
+    nearest_stacks(&lamps.steam, eye, &mut near);
     let now = clock.t;
     for (puff, mut tf, mut vis) in &mut puffs {
         let slot = puff.k / PUFFS;
@@ -103,5 +107,41 @@ pub(super) fn sync_street_steam(
         tf.translation = pos;
         tf.rotation = face;
         tf.scale = Vec3::splat(size * fade);
+    }
+    state.near = near;
+}
+
+/// The nearest [`MAX_STACKS`] of `stacks` within [`REACH`] of `eye`, into
+/// `out` (cleared first), in no particular order.
+fn nearest_stacks(stacks: &[Vec3], eye: Vec3, out: &mut Vec<(f32, Vec3)>) {
+    out.clear();
+    out.extend(stacks.iter().map(|p| (p.distance_squared(eye), *p)).filter(|(d, _)| *d < REACH * REACH));
+    if out.len() > MAX_STACKS {
+        out.select_nth_unstable_by(MAX_STACKS - 1, |a, b| a.0.total_cmp(&b.0));
+        out.truncate(MAX_STACKS);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_nearest_stacks_in_reach_are_kept() {
+        // A line of stacks every 3 m: the nearest MAX_STACKS to the eye
+        // (at the far end) are kept, none out of reach.
+        let stacks: Vec<Vec3> = (0..1000).map(|i| Vec3::new(i as f32 * 3.0, 0.0, 0.0)).collect();
+        let eye = Vec3::new(3000.0, 0.0, 0.0);
+        let mut out = Vec::new();
+        nearest_stacks(&stacks, eye, &mut out);
+        assert_eq!(out.len(), MAX_STACKS);
+        let mut d: Vec<f32> = out.iter().map(|x| x.0.sqrt()).collect();
+        d.sort_by(f32::total_cmp);
+        for (k, d) in d.iter().enumerate() {
+            assert!((d - 3.0 * (k + 1) as f32).abs() < 0.01, "{k}: {d}");
+        }
+        // Few in reach: all of them, nothing past REACH.
+        nearest_stacks(&stacks, Vec3::new(-REACH + 5.0, 0.0, 0.0), &mut out);
+        assert_eq!(out.len(), 2);
     }
 }

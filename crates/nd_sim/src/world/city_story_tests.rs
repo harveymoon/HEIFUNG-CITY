@@ -12,6 +12,7 @@ use crate::mind::IdleMind;
 use crate::stories::{Policy, Story};
 use crate::world::test_util::square;
 use crate::buildings::Tier;
+use crate::world::estate::DealStep;
 
 #[test]
 fn the_city_story_holds_outside_the_districts() {
@@ -126,11 +127,11 @@ fn an_empire_city_builds_no_new_industry_by_any_path() {
     let works: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Industrial && b.demolition.is_none() && b.business.is_some()).map(|(id, _)| id).collect();
     assert!(works.len() >= 2, "the town has works: {}", works.len());
     w.set_city_story(Some(Story::EmpireDistrict));
-    // A works is not rebuilt.
+    // A works is not rebuilt as a works: an ordinary rebuild makes it shops.
     let keep = works[0];
-    let floors = w.buildings[keep].floors;
-    w.redevelop(keep, Tier::High, floors + 4, 1.0);
-    assert!(w.buildings[keep].demolition.is_none() && w.buildings[keep].floors == floors, "a works in the Empire District is not rebuilt");
+    w.redevelop(keep, Tier::High, 3, 1.0);
+    assert_eq!(w.buildings[keep].land_use, LandUse::Commercial, "a works in the Empire District is rebuilt as shops");
+    assert!(w.buildings[keep].business.as_ref().is_none_or(|z| z.kind.industry().is_none()), "no works trade in it");
     // Clear another: its lot builds a shop, never a works.
     let gone = works[1];
     let lot = w.buildings[gone].lot;
@@ -160,8 +161,114 @@ fn an_empire_city_builds_no_new_industry_by_any_path() {
         .map(|(_, b)| b.name.clone())
         .collect();
     assert!(new_works.is_empty(), "new works in the Empire District: {new_works:?}");
-    let rebuilt: Vec<String> = w.buildings.iter().filter(|(id, b)| before.contains(id) && b.land_use == LandUse::Industrial && b.construction.is_some() && b.demolition.is_some()).map(|(_, b)| b.name.clone()).collect();
+    let rebuilt: Vec<String> = w.buildings.iter().filter(|(id, b)| before.contains(id) && b.land_use == LandUse::Industrial && b.construction.is_some() && b.demolition.as_ref().is_some_and(|d| !d.clear_lot)).map(|(_, b)| format!("{} {:?}", b.name, b.demolition.as_ref().map(|d| d.reason))).collect();
+    // (A burnt-out works being cleared, `clear_lot`, is fine: its lot then
+    // builds through `build_on`, which puts up shops, checked above.)
     assert!(rebuilt.is_empty(), "works being rebuilt: {rebuilt:?}");
+    let industrial_trades: Vec<String> = w.buildings.iter().filter(|(_, b)| b.land_use != LandUse::Industrial && b.business.as_ref().is_some_and(|z| z.kind.industry().is_some())).map(|(_, b)| b.name.clone()).collect();
+    assert!(industrial_trades.is_empty(), "works trades in converted buildings: {industrial_trades:?}");
+}
+
+/// [r25-stories] (second review's blocker) Every deal that would rebuild a
+/// works in the Empire District is refused at its entry: no buy-out, no
+/// assembly, no growing over the neighbours, no tower or headquarters site
+/// on it. Nothing moves for a refused deal (no money, no business, no
+/// demolition). The owner's own conversion turns it into shops with the
+/// books in balance.
+#[test]
+fn an_empire_works_refuses_every_deal_and_converts_to_shops() {
+    let mut w = World::from_ron(&super::legacy_save_text()).expect("the town loads");
+    w.set_city_story(Some(Story::EmpireDistrict));
+    let works: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Industrial && b.operating() && b.is_grown() && !b.is_special() && b.construction.is_none() && b.demolition.is_none() && b.business.as_ref().is_some_and(|z| !z.closed)).map(|(id, _)| id).collect();
+    assert!(works.len() >= 2, "the town has works: {}", works.len());
+    let bid = works[0];
+    let lot = w.buildings[bid].lot;
+    assert!(w.works_barred(bid) && !w.industry_allowed(lot));
+    // Make every deal worth doing: a rich works wanting to grow.
+    if let Some(z) = w.buildings[bid].business.as_mut() {
+        z.wants_expand = true;
+    }
+    let snapshot = |w: &World| {
+        let b = &w.buildings[bid];
+        let acct = w.business_account(bid).map(|a| w.economy.bank.balance_units(a));
+        let demolishing = w.buildings.values().filter(|b| b.demolition.is_some()).count();
+        let s = &w.estate.stats;
+        (b.land_use, b.business.as_ref().map(|z| z.kind), b.plot.owner, b.floors, acct, w.economy.bank.balance_units(Account::Outside), demolishing, s.buyouts_total, s.merges_total, s.assemblies_total, w.estate.moving.len(), w.ledger_sum())
+    };
+    let before = snapshot(&w);
+    assert!(!w.buyable(bid), "the market may not buy it");
+    let mut rng = w.erng(0x7E57);
+    assert!(matches!(w.buy_out_step(bid, &mut rng, None), DealStep::Off), "no buy-out");
+    assert!(matches!(w.buy_out_step(bid, &mut rng, Some(Tier::High)), DealStep::Off), "no buy-out at the land market's tier");
+    assert!(matches!(w.assemble_step(bid, None, &mut rng).0, DealStep::Off), "no assembly");
+    assert!(!w.expand_into_neighbours(bid), "no growing over the neighbours");
+    assert!(!w.grow_site_in_place(bid), "no spreading over the open ground");
+    assert!(!w.tower_plot_ok(lot, LandUse::Industrial) && !w.tower_plot_ok(lot, w.lots[lot].land_use), "no tower site on it");
+    assert!(!w.hq_plot_ok(lot), "no headquarters site on it");
+    let copy = w.buildings[bid].clone();
+    assert!(!w.mall_site_ok(bid) && !w.mall_rebuild_candidate(bid, &copy), "no mall");
+    assert_eq!(snapshot(&w), before, "a refused deal moves nothing");
+    // A supertall next door may still buy the air over it (nothing is rebuilt).
+    assert!(w.air_rights_sellable(bid));
+
+    // The owner's conversion: the works comes down for shops.
+    let moving = w.estate.moving.len();
+    assert!(w.convert_works(bid));
+    let b = &w.buildings[bid];
+    assert_eq!(b.land_use, LandUse::Commercial);
+    assert!(b.demolition.is_some() && b.construction.is_some(), "it is being rebuilt");
+    assert!(b.business.as_ref().is_none_or(|z| z.kind.industry().is_none()), "a shop opens in it, not a works: {:?}", b.business.as_ref().map(|z| z.kind));
+    assert_eq!(b.plot.owner, before.2, "the owner keeps it: nothing was sold");
+    assert!(w.estate.moving.len() >= moving, "its business packs up to move");
+    assert_eq!(w.estate.stats.works_converted_total, 1);
+    assert_eq!(w.ledger_sum(), 0, "the books balance");
+    assert!(!w.convert_works(bid), "once");
+    // Days pass: it opens as shops, the moved works never lands in the
+    // Empire District, and the books still balance.
+    let mut m = IdleMind;
+    for _ in 0..4 {
+        for _ in 0..crate::clock::MINUTES_PER_DAY {
+            w.tick(&mut m);
+        }
+    }
+    assert_eq!(w.ledger_sum(), 0, "the books balance after the move");
+    let b = &w.buildings[bid];
+    assert_eq!(b.land_use, LandUse::Commercial);
+    assert!(b.business.as_ref().is_none_or(|z| z.kind.industry().is_none()));
+    let new_works: Vec<String> = w.buildings.iter().filter(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind.industry().is_some()) && !w.industry_allowed(b.lot) && b.land_use != LandUse::Industrial).map(|(_, b)| b.name.clone()).collect();
+    assert!(new_works.is_empty(), "works trades in the Empire District's shops: {new_works:?}");
+}
+
+/// [r25-stories] The daily turnover: shut works go first, a few a day, and
+/// none at all in a city whose story allows industry.
+#[test]
+fn empire_works_turn_into_shops_over_time() {
+    let mut w = World::from_ron(&super::legacy_save_text()).expect("the town loads");
+    let mut plain = w.clone();
+    w.set_city_story(Some(Story::EmpireDistrict));
+    let works = |w: &World| w.buildings.values().filter(|b| b.land_use == LandUse::Industrial && !b.is_special()).count();
+    let start = works(&w);
+    // Shut every works: they convert first.
+    let ids: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Industrial && !b.is_special()).map(|(id, _)| id).collect();
+    for id in &ids {
+        if let Some(z) = w.buildings[*id].business.as_mut() {
+            z.closed = true;
+        }
+    }
+    let mut done = 0;
+    for _ in 0..10 {
+        w.clock.tick += crate::clock::MINUTES_PER_DAY as u64;
+        w.convert_empire_works();
+        let now = w.estate.stats.works_converted_total as usize;
+        assert!(now - done <= crate::world::districts::WORKS_CONVERT_PER_DAY, "at most a few a day");
+        done = now;
+    }
+    assert!(done > 0, "shut works turn into shops");
+    assert!(works(&w) <= start - done);
+    assert_eq!(w.ledger_sum(), 0);
+    plain.set_city_story(Some(Story::OldTownCharter));
+    plain.convert_empire_works();
+    assert_eq!(plain.estate.stats.works_converted_total, 0, "no conversion where industry is allowed");
 }
 
 /// [r25-stories] A city with no story simulates exactly as before: the
@@ -171,4 +278,89 @@ fn no_city_story_is_not_written() {
     let w = World::from_ron(&super::legacy_save_text()).expect("the town loads");
     let ron = w.to_ron().unwrap();
     assert!(!ron.contains("city_story_asked") && !ron.contains("city: Some"));
+}
+
+/// [r25-stories] (second review) An Old Town city story pays no heritage
+/// grant across the city (its freeze holds only in painted districts); a
+/// painted Old Town pays its owners.
+#[test]
+fn an_old_town_city_story_pays_heritage_only_where_painted() {
+    let mut w = World::from_ron(&super::legacy_save_text()).expect("the town loads");
+    w.set_city_story(Some(Story::OldTownCharter));
+    assert!(w.districts.city.as_ref().unwrap().policies.heritage_grant > 0.0, "the Old Town's row has a grant");
+    let lot = w.buildings.values().find(|b| b.operating() && b.is_grown() && b.land_use == LandUse::Residential).map(|b| b.lot).unwrap();
+    let bid = w.lots[lot].building.unwrap();
+    assert!(!w.heritage_paid_on(lot) && w.heritage_wear_cut(bid) == 0.0);
+    let mut m = IdleMind;
+    for _ in 0..(crate::clock::MINUTES_PER_DAY + 60) {
+        w.tick(&mut m);
+    }
+    let city = w.districts.city.as_ref().unwrap();
+    let paid = city.books.yesterday[Policy::HeritageGrant.index()] + city.books.today[Policy::HeritageGrant.index()];
+    assert_eq!(paid, 0.0, "no grant city-wide");
+    // Painted, it pays.
+    let half = crate::landscape::MAP_EDGE;
+    let old = w.create_district(Some("Old Quarter".into())).unwrap();
+    w.paint_district_polygon(&square(-half, -half, 2.0 * half), old).unwrap();
+    w.set_district_policy(old, PolicyChange { story: Some(Some(Story::OldTownCharter)), ..Default::default() }).unwrap();
+    assert!(w.district_frozen(lot) && w.heritage_paid_on(lot) && w.heritage_wear_cut(bid) > 0.0);
+    for _ in 0..crate::clock::MINUTES_PER_DAY {
+        w.tick(&mut m);
+    }
+    let d = w.districts.get(old).unwrap();
+    let paid = d.books.yesterday[Policy::HeritageGrant.index()] + d.books.today[Policy::HeritageGrant.index()];
+    assert!(paid < 0.0, "a painted Old Town pays its owners: {paid}");
+    assert_eq!(w.ledger_sum(), 0);
+}
+
+/// [r25-stories] (second review) The city story's landmark stands near the
+/// middle of the town and is never a trade drawn in its own look.
+#[test]
+fn the_city_landmark_is_central_and_wears_the_story() {
+    let mut w = World::from_ron(&super::legacy_save_text()).expect("the town loads");
+    w.set_city_story(Some(Story::OldTownCharter));
+    w.daily_landmarks();
+    let lm = w.districts.city.as_ref().unwrap().landmark.expect("a landmark");
+    let b = &w.buildings[lm];
+    assert!(b.business.as_ref().is_none_or(|z| !z.kind.wears_own_look()), "{:?}", b.business.as_ref().map(|z| z.kind));
+    assert!(b.plot.form.is_none_or(|f| f == crate::estate::Form::Merged));
+    let centre = w.city_centre();
+    let d = w.lots[b.lot].center.distance(centre);
+    let mut all: Vec<f32> = w.buildings.values().filter(|x| World::landmark_fit(x)).map(|x| w.lots[x.lot].center.distance(centre)).collect();
+    all.sort_by(f32::total_cmp);
+    assert!(d <= all[all.len() / 2], "nearer the middle than half the candidates: {d} of {:?}", &all[..all.len().min(5)]);
+}
+
+/// [r25-stories] (third review) No corp builds a works on vacant industrial
+/// land, and no shut works turns into a container yard, where the story
+/// allows no industry.
+#[test]
+fn no_corp_works_and_no_storage_yard_in_an_empire_city() {
+    let mut w = World::from_ron(&super::legacy_save_text()).expect("the town loads");
+    w.set_city_story(Some(Story::EmpireDistrict));
+    let lots: Vec<LotId> = w.lots.iter().filter(|(_, l)| l.land_use == LandUse::Industrial).map(|(id, _)| id).collect();
+    for &lid in &lots {
+        assert!(!w.industry_allowed(lid));
+    }
+    if !w.corps.corps.is_empty() {
+        for &lid in lots.iter().take(8) {
+            assert!(w.corp_build_on(lid, 0).is_none(), "a corp builds no works in the Empire city");
+        }
+        for (_, buy) in w.corp_candidates(0) {
+            if let super::corp::Buy::Land(lid) = buy {
+                assert_ne!(w.lots[lid].land_use, LandUse::Industrial, "no industrial land offered to a corp");
+            }
+        }
+    }
+    // Shut every works: none may become a container yard.
+    let works: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Industrial).map(|(id, _)| id).collect();
+    for &bid in &works {
+        if let Some(z) = w.buildings[bid].business.as_mut() {
+            z.closed = true;
+        }
+    }
+    let yards_before = w.buildings.values().filter(|b| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::ContainerYard)).count();
+    let _ = w.convert_to_storage_yard("test");
+    let yards_after = w.buildings.values().filter(|b| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::ContainerYard)).count();
+    assert_eq!(yards_before, yards_after, "no works turned into a container yard");
 }

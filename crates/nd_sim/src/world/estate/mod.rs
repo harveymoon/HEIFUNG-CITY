@@ -75,6 +75,8 @@ impl World {
         // [r25-tall] The land market's own pressure: buildings on land
         // worth far more than them are sold and rebuilt, a few a year.
         self.redevelopment_pressure();
+        // [r25-stories] Old works in the Empire District become shops.
+        self.convert_empire_works();
         // [r25-dense] Holdouts whose day has come sell to their tower.
         self.settle_holdouts();
         self.densify();

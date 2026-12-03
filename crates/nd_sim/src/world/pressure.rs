@@ -508,6 +508,9 @@ impl World {
             .buildings
             .iter()
             .filter(|(_, b)| p.uses.contains(&b.land_use) && b.operating() && !b.is_derelict() && !b.is_tenant() && b.port.is_none() && b.rail.is_none() && !b.is_power() && b.construction.is_none())
+            // [r25-stories] No works reopens as an industrial trade where no
+            // industry may go up (the Empire District).
+            .filter(|(_, b)| bk.industry().is_none() || self.industry_allowed(b.lot))
             .filter_map(|(id, b)| {
                 let z = b.business.as_ref()?;
                 if z.kind == bk || z.kind.needs_site() || z.kind.row().rooted || z.kind.is_truck_lot() || matches!(z.kind, BusinessKind::Office | BusinessKind::Parking | BusinessKind::CargoHub) {

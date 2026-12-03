@@ -81,6 +81,9 @@ fn furnished_and_saved() {
     assert_eq!(w.subway.lines.len(), 2, "two metro lines");
     assert!(w.transit.routes.len() >= 4, "bus lines: {}", w.transit.routes.len());
     assert!(w.districts.list.len() >= 6, "districts");
+    // [r25-stories] Eastworks keeps Foundry Row's dials, its mall bias too.
+    let east = w.districts.list.iter().find(|d| d.name == "Eastworks").expect("Eastworks");
+    assert_eq!(east.mall_bias, Some(0.8), "Eastworks' mall bias");
     assert!(w.lots.values().any(|l| l.shore.beach), "a public beach");
     // No homes in among the works downwind.
     let works = plan.areas.iter().filter(|a| a.0 == "works").map(|a| a.1).collect::<Vec<_>>();
