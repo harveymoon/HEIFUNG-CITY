@@ -47,6 +47,12 @@ const USUAL_RATE: f32 = 0.05;
 /// How much a lane's usual time counts where it has no fresh one.
 const USUAL_WEIGHT: f32 = 0.5;
 
+/// A near-lane route longer than this times the crow distance, and
+/// `ETA_DETOUR_SLACK` metres on, is checked against both sides of the
+/// street (`drive_eta_secs`).
+const ETA_DETOUR: f32 = 1.6;
+const ETA_DETOUR_SLACK: f32 = 150.0;
+
 /// [r26-traffic] Where a drive will end and what parking there costs.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::world) struct ParkPlan {
@@ -124,6 +130,24 @@ impl World {
     pub(in crate::world) fn drive_route(&self, from: (SegmentId, Vec2), to: (SegmentId, Vec2), either: bool) -> Option<(Vec<LaneId>, f32, f32)> {
         let best = if either { self.route_either_side(from.0, from.1, to.0, to.1) } else { None };
         best.or_else(|| self.route_any_lane(from.0, from.1, to.0, to.1))
+    }
+
+    /// [r26-traffic] Metres along `route` from `s0` on its first lane to
+    /// `s1` on its last (lane changes beside count nothing).
+    pub(in crate::world) fn route_length(&self, route: &[LaneId], s0: f32, s1: f32) -> f32 {
+        let net = &self.traffic.net;
+        let last = route.len().saturating_sub(1);
+        let mut m = 0.0;
+        for (k, &l) in route.iter().enumerate() {
+            let Some(lane) = net.lanes.get(l as usize) else { continue };
+            if k > 0 && net.lanes[route[k - 1] as usize].is_beside(l) {
+                continue;
+            }
+            let from = if k == 0 { s0 } else { 0.0 };
+            let to = if k == last { s1.min(lane.length) } else { lane.length };
+            m += (to - from).max(0.0);
+        }
+        m
     }
 
     /// [r26-traffic] Every tick: the lanes the vehicles on the road drove
@@ -214,13 +238,19 @@ impl World {
         if let Some(&(_, s)) = fresh.iter().find(|(k, _)| *k == key) {
             return Some(s);
         }
-        // One search, from the near lane (`either` off: the either-side
-        // planning takes up to four, and was three quarters of the choice's
-        // time on DC2); the car at the wheel may then take the far side of
-        // a quiet street when that is shorter, never a longer way.
-        let _ = either;
+        // One search, from the near lane: the either-side planning takes up
+        // to four, and was three quarters of the choice's time on DC2. Only
+        // when that route goes the long way round (a loop round the block to
+        // turn, a far side it cannot reach) are both sides searched, as the
+        // car at the wheel will (`drive_route` with `either`): else the ETA
+        // timed a loop the driver never drives and the car lost short trips.
         let (route, s0, s1) = crate::prof!("eta_route", self.drive_route(from, to, false))?;
-        let s = crate::prof!("eta_time", self.route_eta(&route, s0, s1));
+        let mut s = crate::prof!("eta_time", self.route_eta(&route, s0, s1));
+        if either && self.route_length(&route, s0, s1) > from.1.distance(to.1) * ETA_DETOUR + ETA_DETOUR_SLACK {
+            if let Some((r2, a, b)) = crate::prof!("eta_route_either", self.route_either_side(from.0, from.1, to.0, to.1)) {
+                s = s.min(self.route_eta(&r2, a, b));
+            }
+        }
         fresh.push((key, s));
         Some(s)
     }
