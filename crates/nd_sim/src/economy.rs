@@ -83,13 +83,17 @@ pub enum Flow {
     /// services, the plants, stations, depots, ports and lots it runs),
     /// paid by the treasury net of the income tax it keeps back.
     StaffWages,
+    /// [r26-backlots] Landlocked plots the city sells to their neighbours
+    /// (`world/back_lots.rs`): a yard, a car park, a granny flat, a second
+    /// block. Appended: old rows are padded.
+    LandSales,
 }
 
 /// Number of `Flow`s; the ledger's row length.
-pub const FLOWS: usize = 31;
+pub const FLOWS: usize = 32;
 
 impl Flow {
-    pub const ALL: [Flow; FLOWS] = [Flow::IncomeTax, Flow::BusinessTax, Flow::BusFares, Flow::RailFares, Flow::PlantUpkeep, Flow::GridImport, Flow::TransitUpkeep, Flow::RailUpkeep, Flow::Construction, Flow::ServiceUpkeep, Flow::Tickets, Flow::ParkingFines, Flow::ParkingFees, Flow::TouristTax, Flow::SubwayFares, Flow::SubwayUpkeep, Flow::ImportDuty, Flow::Tolls, Flow::TollUpkeep, Flow::GridExport, Flow::Gifts, Flow::RoadMaintenance, Flow::Fines, Flow::PropertyTax, Flow::DistrictLevies, Flow::DistrictSpending, Flow::WasteDisposal, Flow::RecyclingSales, Flow::AirportFees, Flow::AirportUpkeep, Flow::StaffWages];
+    pub const ALL: [Flow; FLOWS] = [Flow::IncomeTax, Flow::BusinessTax, Flow::BusFares, Flow::RailFares, Flow::PlantUpkeep, Flow::GridImport, Flow::TransitUpkeep, Flow::RailUpkeep, Flow::Construction, Flow::ServiceUpkeep, Flow::Tickets, Flow::ParkingFines, Flow::ParkingFees, Flow::TouristTax, Flow::SubwayFares, Flow::SubwayUpkeep, Flow::ImportDuty, Flow::Tolls, Flow::TollUpkeep, Flow::GridExport, Flow::Gifts, Flow::RoadMaintenance, Flow::Fines, Flow::PropertyTax, Flow::DistrictLevies, Flow::DistrictSpending, Flow::WasteDisposal, Flow::RecyclingSales, Flow::AirportFees, Flow::AirportUpkeep, Flow::StaffWages, Flow::LandSales];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -124,6 +128,7 @@ impl Flow {
             Flow::AirportFees => "airport fees",
             Flow::AirportUpkeep => "airport upkeep",
             Flow::StaffWages => "city staff wages",
+            Flow::LandSales => "land sales",
         }
     }
 

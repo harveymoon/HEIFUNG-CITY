@@ -1155,7 +1155,7 @@ fn skatepark(g: &mut Geometry, w: Vec2, r: f32, yaw: f32, pal: &Palette) {
     }
 }
 
-fn playground(g: &mut Geometry, rng: &mut impl Rng, w: Vec2, r: f32, yaw: f32, tier: Tier, pal: &Palette) {
+pub(crate) fn playground(g: &mut Geometry, rng: &mut impl Rng, w: Vec2, r: f32, yaw: f32, tier: Tier, pal: &Palette) {
     let d = Vec2::from_angle(yaw);
     let n = d.perp();
     let bright = pick(rng, &pal.awning_colors);

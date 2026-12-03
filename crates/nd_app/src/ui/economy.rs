@@ -58,6 +58,7 @@ pub fn flow_color(f: Flow) -> Color32 {
         Flow::AirportFees => Color32::from_rgb(130, 180, 255),
         Flow::AirportUpkeep => Color32::from_rgb(120, 90, 220),
         Flow::StaffWages => Color32::from_rgb(240, 120, 110),
+        Flow::LandSales => Color32::from_rgb(150, 200, 120),
     }
 }
 

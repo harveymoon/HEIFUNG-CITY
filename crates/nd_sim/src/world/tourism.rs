@@ -27,7 +27,8 @@ impl World {
         if !bld.operating() || bld.is_derelict() {
             return 0;
         }
-        let beds = bld.floors.max(1) as u16 * tm::beds_per_floor(bld.tier);
+        // [r26-backlots] Its second block on the plot behind.
+        let beds = (bld.floors.max(1) as u16 * tm::beds_per_floor(bld.tier)).saturating_add(bld.back_beds);
         // A resort's low wings spread over its grounds: rooms by the acre.
         if kind == BusinessKind::BeachResort { beds * 2 } else { beds }
     }

@@ -36,6 +36,14 @@ pub const SITE_MAX_FLOORS_BOUGHT: u8 = 2;
 /// one that wants land looks.
 pub const SITES_PER_DAY: usize = 2;
 pub const SITE_DAILY_CHANCE: f32 = 0.15;
+/// [r26-backlots] Farms (fields, pastures, pens) on top of those: more of
+/// them a day, a likelier look, and judged on a week's books
+/// (`World::site_wants_land`); fields grew so slowly that the backland
+/// round them stayed meadows (Harvey 2026-12-02: "more farms should buy and
+/// combine plots and their back lots into larger farmland"). Mines, wells
+/// and car parks keep the rule above.
+pub const FARM_SITES_PER_DAY: usize = 2;
+pub const FARM_SITE_DAILY_CHANCE: f32 = 0.25;
 /// A site wants land after this many days open...
 pub const SITE_MIN_DAYS: u16 = 7;
 /// ... while its trade pays its way (takings over costs, the market's
@@ -164,9 +172,19 @@ impl World {
         if b.jobs > 0 && b.staffing() < 0.6 {
             return false;
         }
-        let last = &z.books[z.books.len() - 3..];
-        if !last.iter().all(|d| d.revenue >= d.spend) {
-            return false;
+        if crate::estate::is_farm(z.kind) {
+            // [r26-backlots] A farm is judged on a week's books, not each of
+            // the last three days: one slack day (a feed bill, a wage day)
+            // kept sound farms from ever growing.
+            let (rev, spend) = z.books.iter().rev().take(7).fold((0.0, 0.0), |(r, s), d| (r + d.revenue, s + d.spend));
+            if rev < spend {
+                return false;
+            }
+        } else {
+            let last = &z.books[z.books.len() - 3..];
+            if !last.iter().all(|d| d.revenue >= d.spend) {
+                return false;
+            }
         }
         self.economy.cover_of(z.kind).is_none_or(|c| c >= SITE_MIN_COVER) && z.money >= 400.0
     }
@@ -177,17 +195,24 @@ impl World {
     pub(super) fn assemble_sites(&mut self) {
         let day = self.clock.day();
         let sites: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| !b.is_special() && b.business.as_ref().is_some_and(|z| grows_in_place(z.kind))).map(|(id, _)| id).collect();
-        let mut grown = 0;
+        // [r26-backlots] Farms have their own day's budget and chance.
+        let (mut grown, mut farms) = (0, 0);
         for bid in sites {
-            if grown >= SITES_PER_DAY {
+            if grown >= SITES_PER_DAY && farms >= FARM_SITES_PER_DAY {
                 break;
             }
+            let farm = self.buildings[bid].business.as_ref().is_some_and(|z| crate::estate::is_farm(z.kind));
+            let (left, chance) = if farm { (farms < FARM_SITES_PER_DAY, FARM_SITE_DAILY_CHANCE) } else { (grown < SITES_PER_DAY, SITE_DAILY_CHANCE) };
             let seed = self.buildings[bid].seed;
-            if hash01(seed, day, 0x51_7E) >= SITE_DAILY_CHANCE || !self.site_wants_land(bid) {
+            if !left || hash01(seed, day, 0x51_7E) >= chance || !self.site_wants_land(bid) {
                 continue;
             }
             if self.grow_site_in_place(bid) {
-                grown += 1;
+                if farm {
+                    farms += 1;
+                } else {
+                    grown += 1;
+                }
             }
         }
     }

@@ -8,6 +8,11 @@ use crate::geom::{distance_to_outline, point_in_polygon};
 use crate::pillars::{self, Pillar, PillarPlan, Site, PILLAR_RADIUS};
 use std::collections::HashSet;
 
+/// [r26-backlots] How far past a low deck's edge (or a column's) a plot
+/// cut free of it stops, and the least ground worth building on.
+pub const DECK_CLEAR_M: f32 = 0.75;
+pub const DECK_REST_MIN_M2: f32 = 80.0;
+
 /// Half width of the deck of a way of this kind and these lanes: the
 /// carriageway and its pavements (a highway and its ramps have none).
 pub fn deck_half_width(kind: RoadKind, fwd: u8, bwd: u8) -> f32 {
@@ -287,8 +292,78 @@ impl World {
                     }
                 }
             }
-            p.under_deck = column || (decks && self.deck_cap_of(&p.polygon) == Some(0));
+            let under = column || (decks && self.deck_cap_of(&p.polygon) == Some(0));
+            // [r26-backlots] A plot with only a sliver under a low deck (or
+            // a column at its edge) is built on the rest: the strip under
+            // the road is cut off and left to the undercroft (Harvey
+            // 2026-12-02: "build on the rest").
+            if under && !p.rough {
+                if let Some(rest) = self.clip_off_decks(&p.polygon) {
+                    crate::zoning::reshape_parcel(p, rest, &self.roads);
+                    continue;
+                }
+            }
+            p.under_deck = under;
         }
+    }
+
+    /// [r26-backlots] `poly` less the strips under low decks
+    /// (`floors_under` 0) that reach over it and the ground round columns
+    /// at its edge: each cut along a line [`DECK_CLEAR_M`] past the deck's
+    /// edge (or the column's), on the side of the plot's middle. None when
+    /// what is left is under half the plot or under [`DECK_REST_MIN_M2`],
+    /// or still reaches a low deck or a column.
+    pub fn clip_off_decks(&self, poly: &[Vec2]) -> Option<Vec<Vec2>> {
+        if poly.len() < 3 {
+            return None;
+        }
+        let area0 = crate::geom::polygon_area(poly).abs();
+        let mid = crate::zoning::inner_center(poly);
+        let (lo, hi) = crate::geom::bounds(poly);
+        let mut out = poly.to_vec();
+        let cut = |out: &mut Vec<Vec2>, at: Vec2, away: Vec2| {
+            // Keep the side `away` points to: clip_half_plane keeps where
+            // (p - at) . keep <= 0.
+            *out = crate::geom::clip_half_plane(out, at, -away);
+        };
+        let sids: Vec<_> = self.roads.segments_in_box(lo - Vec2::splat(20.0), hi + Vec2::splat(20.0)).collect();
+        for sid in sids {
+            if !self.roads.spans_lots(sid) {
+                continue;
+            }
+            let seg = self.roads.segment(sid);
+            let (a, b) = self.roads.segment_points(sid);
+            let hw = deck_half_width(seg.kind, seg.lanes_fwd, seg.lanes_bwd);
+            let level = self.roads.node(seg.a).level.min(self.roads.node(seg.b).level);
+            if pillars::floors_under(level) > 0 || out.len() < 3 || segment_polygon_distance(a, b, &out) >= hw {
+                continue;
+            }
+            let d = (b - a).normalize_or_zero();
+            if d == Vec2::ZERO {
+                return None;
+            }
+            let mut n = d.perp();
+            if (mid - a).dot(n) < 0.0 {
+                n = -n;
+            }
+            cut(&mut out, a + n * (hw + DECK_CLEAR_M), n);
+        }
+        for p in self.pillars.iter().filter(|p| p.at.x > lo.x - 4.0 && p.at.y > lo.y - 4.0 && p.at.x < hi.x + 4.0 && p.at.y < hi.y + 4.0) {
+            if out.len() < 3 || !(point_in_polygon(p.at, &out) || distance_to_outline(p.at, &out) < PILLAR_RADIUS) {
+                continue;
+            }
+            let n = (mid - p.at).normalize_or_zero();
+            if n == Vec2::ZERO {
+                return None;
+            }
+            cut(&mut out, p.at + n * (PILLAR_RADIUS + DECK_CLEAR_M), n);
+        }
+        if out.len() < 3 {
+            return None;
+        }
+        let area = crate::geom::polygon_area(&out).abs();
+        let clear = self.deck_cap_of(&out) != Some(0) && !self.pillars_on(&out);
+        (area >= area0 * 0.5 && area >= DECK_REST_MIN_M2 && clear).then_some(out)
     }
 
     /// Floors that fit on a lot of this outline under the decks that span

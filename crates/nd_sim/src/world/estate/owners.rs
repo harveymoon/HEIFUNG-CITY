@@ -426,6 +426,9 @@ impl World {
             match lot.building {
                 Some(b) if b == bid => {}
                 None => {
+                    // [r26-backlots] A neighbour's yard or garden: bought
+                    // from it first.
+                    self.buy_back_lot_for_site(l, bid);
                     self.estate.reserved.insert(l, bid);
                     self.claim_reserved(l);
                 }
@@ -469,7 +472,9 @@ impl World {
         let trade = ours.iter().find_map(|l| self.lots.get(*l)?.building).and_then(|b| self.buildings.get(b)?.business.as_ref().map(|z| z.kind));
         let mut out: Vec<(f64, LotId)> = Vec::new();
         for (lid, l) in self.lots.iter() {
-            if l.land_use != lu || ours.contains(&lid) || !self.site_clear(lid, SiteRule::ANY) {
+            // [r26-backlots] A neighbour's yard or garden on backland is for
+            // sale too (`site_clear_for_growth`).
+            if l.land_use != lu || ours.contains(&lid) || !self.site_clear_for_growth(lid, SiteRule::ANY) {
                 continue;
             }
             // [r25-tall] A plot under a building on ground since zoned for
