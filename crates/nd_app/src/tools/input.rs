@@ -224,7 +224,15 @@ pub(crate) fn tool_input(
         tools.drag = None;
         // [fix/review-app] A brush stroke's counts end with it.
         tools.stroke = None;
-        tools.status = if sim.world.undo() { "Undid last step".into() } else { "Nothing to undo".into() };
+        // [r26-lanepaths] "Footbridge all lanes" is one undo step too, the
+        // newest one while no plan step came after it.
+        tools.status = if sim.world.crossings_undo_at().is_some() {
+            sim.world.undo_all_crossings().unwrap_or_else(|e| e)
+        } else if sim.world.undo() {
+            "Undid last step".into()
+        } else {
+            "Nothing to undo".into()
+        };
     }
     if ctrl && key(KeyCode::KeyY) {
         tools.stroke = None;

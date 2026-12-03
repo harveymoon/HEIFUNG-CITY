@@ -220,6 +220,30 @@ impl Traffic {
                 _ => self.net.approaches.iter().position(|a| a.segment == r.segment && a.node == r.node),
             };
             let Some(ai) = found else { continue };
+            // [r26-lanepaths] A rule by paths: its paths, where they still fit.
+            if let Some(dirs) = r.paths.clone() {
+                let ap = &self.net.approaches[ai];
+                if self.lane_use.iter().any(|o| o.segment == ap.segment && o.node == ap.node) {
+                    continue;
+                }
+                // (Review of r26) Paths that no longer fit go, and the
+                // player is told: a new street is never banned unasked.
+                if let Err(why) = self.resolve_paths(roads, ai, &dirs, r.exits.as_deref()) {
+                    let ap = &self.net.approaches[ai];
+                    self.dropped_lane_paths.push((roads.node(ap.node).pos, ap.segment, why));
+                    continue;
+                }
+                let ap = &self.net.approaches[ai];
+                r.segment = ap.segment;
+                r.node = ap.node;
+                r.arrows = ap.arrows.clone();
+                if let Some((at, away)) = approach_geometry(roads, ap.segment, ap.node) {
+                    r.at = Some(at);
+                    r.away = Some(away);
+                }
+                self.lane_use.push(r);
+                continue;
+            }
             let ap = &self.net.approaches[ai];
             let fits = ap.lanes.len() == r.arrows.len() && r.arrows.iter().all(|&x| x & ap.exits != 0) && r.arrows.iter().fold(0, |acc, &x| acc | x) & ap.exits == ap.exits;
             if !fits || self.lane_use.iter().any(|o| o.segment == ap.segment && o.node == ap.node) {

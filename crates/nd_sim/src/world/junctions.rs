@@ -26,6 +26,8 @@ pub struct ApproachView {
     pub exits: u8,
     /// Arrows set by the player.
     pub fixed: bool,
+    /// [r26-lanepaths] Set by the player path by path (`Approach::paths`).
+    pub paths: bool,
     /// Left turns forbidden from here by the player.
     pub no_left: bool,
     /// [r23-roads] (GAP-6) Who goes first from here without signals: the
@@ -61,6 +63,12 @@ pub struct MoveView {
     pub bit: u8,
     pub permitted: bool,
     pub path: Vec<Vec2>,
+    /// [r26-lanepaths] The street it leads into (the lane's own for a U-turn).
+    pub exit: SegmentId,
+    pub uturn: bool,
+    /// [r26-lanepaths] Its path is on (a U-turn may be on and still closed
+    /// while the junction has no signals).
+    pub on: bool,
 }
 
 /// One signal phase: the approaches (indices into `approaches`) that share
@@ -273,12 +281,14 @@ impl World {
                     arrows: ap.map(|a| a.arrows.clone()).unwrap_or_default(),
                     exits: ap.map_or(0, |a| a.exits),
                     fixed: ap.is_some_and(|a| a.fixed),
-                    no_left: rule.left_forbidden(dir),
+                    paths: ap.is_some_and(|a| a.paths.is_some()),
+                    // [r26-lanepaths] Set by paths: no lane with a left path left.
+                    no_left: rule.left_forbidden(dir) || (left_possible && ai.is_some_and(|i| net.approaches[i].paths.is_some() && net.current_paths(i).iter().enumerate().all(|(k, p)| net.lane_paths(i, k).iter().all(|lp| lp.turn >= 0 || !p.contains(&lp.exit))))),
                     priority: if rule.all_way_stop { crate::junctions::ApproachPriority::Stop } else { rule.priority_for(dir) },
                     control: ap.map_or(crate::traffic::Control::Open, |a| a.control),
                     left_possible,
                     queued: ap.map_or(0, |a| a.lanes.iter().map(|&l| net.lanes[l as usize].cars.len()).sum()),
-                    lanes: ap.map(|a| a.lanes.iter().map(|&l| lane_view(net, l)).collect()).unwrap_or_default(),
+                    lanes: ai.map(|i| (0..net.approaches[i].lanes.len()).map(|k| lane_view(net, i, k)).collect()).unwrap_or_default(),
                 }
             })
             .collect();
@@ -305,7 +315,10 @@ impl World {
         if self.roads.ring_of_node(self.traffic.net.intersections[k].node).is_some() {
             return Err("a roundabout's junctions give way by its own rules".into());
         }
-        self.traffic.set_junction_rule(&self.roads, rule);
+        let before = self.traffic.junction_rule(rule.at).cloned().unwrap_or_else(|| JunctionRule::new(rule.at));
+        self.traffic.set_junction_rule(&self.roads, rule.clone());
+        // [r26-lanepaths] Approaches set by paths follow a left ban too.
+        self.fit_paths_to_left_bans(k, &before, &rule);
         self.refresh_crossings_now();
         self.events.push(SimEvent::RoadsChanged);
         Ok(())
@@ -315,7 +328,18 @@ impl World {
     /// first), or back to the defaults with None.
     pub fn set_lane_permissions(&mut self, k: usize, segment: SegmentId, arrows: Option<Vec<u8>>) -> Result<(), String> {
         let node = self.traffic.net.intersections.get(k).ok_or("no such junction")?.node;
-        self.traffic.set_lane_use(segment, node, arrows)
+        let auto = arrows.is_none();
+        self.traffic.set_lane_use(segment, node, arrows)?;
+        // [r26-lanepaths] Back to automatic arrows: the junction's own rule
+        // (a left ban the player set) goes on again, so lefts do not come
+        // back unasked (review of r26).
+        if auto {
+            let at = self.roads.node(node).pos;
+            if let Some(rule) = self.traffic.junction_rule(at).cloned() {
+                self.traffic.set_junction_rule(&self.roads, rule);
+            }
+        }
+        Ok(())
     }
 
     /// Upgrade crosswalk `k` (or take its upgrade away), paying for it.
@@ -364,7 +388,7 @@ impl World {
     /// another? Ends within
     /// `CORNER_JOIN` of another's end join it (no stairs there), and the
     /// ground round such a corner is shared, so it is not counted.
-    fn footbridge_clash(&self, k: u32, top: [Vec2; 2], stairs: &[crate::walk::Stair; 2]) -> Option<String> {
+    pub(super) fn footbridge_clash(&self, k: u32, top: [Vec2; 2], stairs: &[crate::walk::Stair; 2]) -> Option<String> {
         use crate::walk::CORNER_JOIN;
         let clear = crate::junctions::FOOTBRIDGE_WIDTH + 0.5;
         let others: Vec<&crate::walk::Footbridge> = self.walk.footbridges.iter().filter(|f| f.crossing != k).collect();
@@ -701,8 +725,10 @@ impl World {
     }
 }
 
-/// [pt-ux] Lane `l`'s end and its moves, for the editor.
-fn lane_view(net: &crate::traffic::LaneNetwork, l: crate::traffic::LaneId) -> LaneView {
+/// [pt-ux] Lane `k` of approach `ai`: its end and its moves, for the editor.
+fn lane_view(net: &crate::traffic::LaneNetwork, ai: usize, k: usize) -> LaneView {
+    let l = net.approaches[ai].lanes[k];
+    let paths = net.lane_paths(ai, k);
     let lane = &net.lanes[l as usize];
     let n = lane.points.len();
     let end = lane.points.last().copied().unwrap_or_default();
@@ -725,7 +751,8 @@ fn lane_view(net: &crate::traffic::LaneNetwork, l: crate::traffic::LaneId) -> La
                     }
                 }
             }
-            MoveView { bit: crate::traffic::turn_bit(con.turn), permitted: con.permitted, path }
+            let p = paths.iter().find(|p| p.connectors.contains(&c));
+            MoveView { bit: crate::traffic::turn_bit(con.turn), permitted: con.permitted, path, exit: p.map_or(SegmentId(u32::MAX), |p| p.exit), uturn: con.uturn, on: p.is_some_and(|p| p.on) }
         })
         .collect();
     LaneView { end, dir, moves }

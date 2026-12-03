@@ -176,6 +176,7 @@ impl Traffic {
             if exits != self.net.approaches[ai].exits {
                 self.net.approaches[ai].exits = exits;
                 self.net.approaches[ai].fixed = false;
+                self.net.approaches[ai].paths = None;
                 let a = default_arrows(lanes.len(), exits, None, None);
                 // Force the connectors to follow even if the arrows match.
                 self.net.approaches[ai].arrows.clear();

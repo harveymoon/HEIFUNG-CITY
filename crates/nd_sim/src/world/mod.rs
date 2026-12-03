@@ -258,6 +258,9 @@ mod crossing_anchors;
 mod crossing_anchor_tests;
 pub use crossing_anchors::MIGRATE_REACH;
 mod junctions;
+mod lane_paths;
+#[cfg(test)]
+mod lane_paths_tests;
 pub use junctions::{ApproachView, CrossingView, IntersectionView, LaneView, MoveView, PhaseView};
 mod riders;
 mod places;

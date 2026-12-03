@@ -135,6 +135,9 @@ impl World {
     /// it as often as they like.
     pub(super) fn plan_changed(&mut self) {
         self.plan_version += 1;
+        // [r26-lanepaths] Undo goes back through the newest step first: a
+        // plan step after "Footbridge all lanes" is the one Ctrl+Z takes.
+        self.crosswalks.undo = None;
         let plan = match &self.project {
             Some(p) => p.apply_to(&self.master),
             None => self.master.clone(),
