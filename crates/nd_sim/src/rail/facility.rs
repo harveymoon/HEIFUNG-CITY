@@ -267,7 +267,7 @@ impl RailLink {
         let station = kind == RailFacility::Station;
         let (lo, hi) = if station { station_room(roads, polygon, others, a, d, off, (lo, hi)) } else { (lo, hi) };
         let half = (length * 0.5).min((hi - lo) * if station { 0.5 } else { 0.45 });
-        let mid_t = t.clamp(lo + half, hi - half);
+        let mid_t = mid_along(t, lo, hi, half);
         let mid = a + d * mid_t;
         // The piece of track beside the platform's middle, which is what
         // trains route to and turn at (`plan_train_route`).
@@ -378,4 +378,36 @@ pub(super) fn straight_run(roads: &RoadNetwork, segment: SegmentId) -> (f32, f32
         }
     }
     (lo, hi)
+}
+
+/// [crash 2026-12-02] Where a platform of half-length `half` centres on a
+/// straight from `lo` to `hi`, as near `t` as fits. When the platform
+/// fills the room exactly, `lo + half` can come out a hair above
+/// `hi - half` in floating point (Harvey's crash placing a passenger
+/// station: "min > max, min = 6.3165936, max = 6.316593"): then it sits in
+/// the middle.
+fn mid_along(t: f32, lo: f32, hi: f32, half: f32) -> f32 {
+    let (a, b) = (lo + half, hi - half);
+    if a <= b {
+        t.clamp(a, b)
+    } else {
+        (lo + hi) * 0.5
+    }
+}
+
+#[cfg(test)]
+mod mid_along_tests {
+    use super::mid_along;
+
+    #[test]
+    fn a_platform_that_fills_its_room_sits_in_the_middle() {
+        let (lo, hi) = (0.0f32, 12.633187);
+        let half = (hi - lo) * 0.5;
+        let m = mid_along(3.0, lo, hi, half);
+        assert!((m - hi * 0.5).abs() < 1e-3, "{m}");
+        // The values from Harvey's crash.
+        assert!(mid_along(0.0, 6.3165936 - 6.3165936, 6.316593 + 6.3165936, 6.3165936).is_finite());
+        assert_eq!(mid_along(5.0, 0.0, 100.0, 10.0), 10.0);
+        assert_eq!(mid_along(50.0, 0.0, 100.0, 10.0), 50.0);
+    }
 }
