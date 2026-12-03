@@ -86,6 +86,54 @@ fn main() {
     let (nb, hb) = built_lots_hash(&w);
     let all: Vec<_> = w.lots.iter().map(|(id, l)| (id, l.polygon.clone())).collect();
     println!("  load: lots {} built {nb} built-lot hash {hb:016x} parcels {} under a deck {} | {}", all.len(), w.parcels.parcels.len(), w.parcels.parcels.iter().filter(|p| p.under_deck).count(), farms(&w));
+    // BRANCH-ONLY: why the free backland is still empty (its readiest
+    // neighbour's reason; digits dropped so like reasons count together).
+    let mut why: BTreeMap<String, u32> = BTreeMap::new();
+    for (id, _) in w.lots.iter().filter(|(id, _)| w.back_lot_free(*id)) {
+        let ns = w.back_lot_neighbours(id);
+        let k = match ns.first() {
+            None => {
+                // Who touches it and takes none (or nobody touches it).
+                let l = &w.lots[id];
+                let mut kinds: Vec<String> = w
+                    .lots
+                    .iter()
+                    .filter(|(_, m)| m.building.is_some() && m.center.distance(l.center) < 170.0 && nd_sim::estate::lots_touch(l, m))
+                    .filter_map(|(_, m)| w.buildings.get(m.building?))
+                    .map(|b| {
+                        if b.plot.tower.is_some() {
+                            "tower".to_string()
+                        } else if b.plot.megablock.is_some() {
+                            "megablock".to_string()
+                        } else if b.is_special() || b.is_city_structure() {
+                            "special/city".to_string()
+                        } else if b.is_tenant() {
+                            "tenant".to_string()
+                        } else if b.is_parking() {
+                            "parking".to_string()
+                        } else if let Some(z) = &b.business {
+                            if nd_sim::estate::grows_in_place(z.kind) { format!("grows in place ({})", z.kind.label()) } else { format!("works on {:?} zone", l.land_use) }
+                        } else {
+                            format!("homes={} lu={:?}", b.homes, b.land_use)
+                        }
+                    })
+                    .collect();
+                kinds.sort();
+                kinds.dedup();
+                if kinds.is_empty() { "nobody touches it".to_string() } else { format!("no use: {}", kinds.join(", ")) }
+            }
+            Some(n) => match &n.why_not {
+                None => format!("ready: {}", n.use_.label()),
+                Some(r) => format!("{}: {}", n.use_.label(), r.chars().filter(|c| !c.is_ascii_digit()).collect::<String>()),
+            },
+        };
+        *why.entry(k).or_default() += 1;
+    }
+    let mut wv: Vec<_> = why.into_iter().collect();
+    wv.sort_by(|a, b| b.1.cmp(&a.1));
+    for (k, n) in wv {
+        println!("  free backland: {n:4} {k}");
+    }
     let mut max_tick = 0.0f64;
     let before = empty_back(&w);
     let start = w.clock.day();

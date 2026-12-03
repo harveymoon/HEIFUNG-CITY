@@ -100,7 +100,7 @@ impl World {
             .collect();
         cands.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.total_cmp(&b.2)).then(a.3.cmp(&b.3)));
         let mut picked: Vec<LotId> = Vec::new();
-        let mut price = 0.0f64;
+        let mut prices: Vec<f64> = Vec::new();
         for (_, _, p, lid) in cands {
             if picked.len() >= SITE_PLOTS_AT_ONCE || ours.len() + picked.len() >= cap {
                 break;
@@ -110,19 +110,42 @@ impl World {
                 continue;
             }
             // One piece: every plot joined to the rest along an edge.
+            // [r26-backlots] A farm's fields are drawn on the plots
+            // themselves, so for a farm a plot sharing an edge with the
+            // site is enough: on Harvey's cities neighbouring plots' outlines
+            // leave hairline gaps, their exact union came to half their
+            // area, and nearly no farm could take the empty plot beside it
+            // (`examples/r26_farm_gates.rs`).
             let polys: Vec<Vec<Vec2>> = std::iter::once(&self.lots[ours[0]]).chain(all.iter().copied()).map(|l| l.polygon.clone()).collect();
             let area: f32 = polys.iter().map(|p| crate::geom::polygon_area(p).abs()).sum();
-            if crate::zoning::joined_outline(&polys).is_none_or(|u| crate::geom::polygon_area(&u).abs() < area * 0.97) {
+            let joined = if crate::estate::is_farm(kind) {
+                let l = &self.lots[lid];
+                ours.iter().chain(picked.iter()).filter_map(|o| self.lots.get(*o)).any(|o| crate::estate::lots_touch(o, l))
+            } else {
+                crate::zoning::joined_outline(&polys).is_some_and(|u| crate::geom::polygon_area(&u).abs() >= area * 0.97)
+            };
+            if !joined {
                 continue;
             }
             picked.push(lid);
-            price += p;
+            prices.push(p);
+        }
+        let money = self.buildings[bid].business.as_ref().map_or(0.0, |z| z.money);
+        // [r26-backlots] A farm that cannot put down the deposit for all it
+        // picked (a neighbour's building to buy out came last) buys what it
+        // can afford of them, in pick order: the empty plots first. Each
+        // prefix of the picks passed the shape tests above.
+        if crate::estate::is_farm(kind) {
+            while picked.len() > 1 && (prices.iter().sum::<f64>() * LAND_DEPOSIT) as f32 + 200.0 > money {
+                picked.pop();
+                prices.pop();
+            }
         }
         if picked.is_empty() {
             return false;
         }
+        let price: f64 = prices.iter().sum();
         let deposit = (price * LAND_DEPOSIT) as f32;
-        let money = self.buildings[bid].business.as_ref().map_or(0.0, |z| z.money);
         if money < deposit + 200.0 {
             return false;
         }

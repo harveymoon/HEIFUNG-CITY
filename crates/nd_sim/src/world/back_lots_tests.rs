@@ -435,3 +435,32 @@ fn a_house_yard_is_a_land_sale_paid_by_its_owner() {
     assert!((w.estate.backlots[&back].paid as f64 - price).abs() < 1.0);
     assert_eq!(w.reconcile_ledger(), 0);
 }
+
+/// [r26-backlots] (review) A farm spreads over the backland behind it even
+/// when the two plots' outlines leave a hairline gap (as on Harvey's
+/// cities, where their exact union is half their area): for a field a
+/// shared edge is enough.
+#[test]
+fn a_farm_takes_the_backland_behind_it_across_a_hairline_gap() {
+    let mut w = block(LandUse::Industrial);
+    let (front, back) = front_with_backland(&w, LandUse::Industrial);
+    // Pull the back plot 0.3 m away from the front one.
+    let away = (w.lots[back].center - w.lots[front].center).normalize_or_zero() * 0.3;
+    {
+        let l = w.lots.get_mut(back).unwrap();
+        for p in l.polygon.iter_mut() {
+            *p += away;
+        }
+        l.center += away;
+    }
+    let polys = vec![w.lots[front].polygon.clone(), w.lots[back].polygon.clone()];
+    let area: f32 = polys.iter().map(|p| crate::geom::polygon_area(p).abs()).sum();
+    let union = crate::zoning::joined_outline(&polys).map_or(0.0, |u| crate::geom::polygon_area(&u).abs());
+    assert!(union < area * 0.97, "the outlines do not union into one piece: {union} of {area}");
+    assert!(crate::estate::lots_touch(&w.lots[front], &w.lots[back]), "but they share an edge");
+    let farm = trading(&mut w, front, BusinessKind::GrainFarm, 50.0);
+    assert!(w.grow_site_in_place(farm), "the field spreads");
+    let b = &w.buildings[farm];
+    assert!(b.plot.lots(b.lot).contains(&back) || b.plot.pending_lots.contains(&back), "over the backland behind it");
+    assert_eq!(w.reconcile_ledger(), 0);
+}
