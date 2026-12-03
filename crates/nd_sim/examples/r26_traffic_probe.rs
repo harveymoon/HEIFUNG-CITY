@@ -130,6 +130,9 @@ fn main() {
     let (mut speed_sum, mut speed_n, mut slow_n) = (0.0f64, 0u64, 0u64);
     let (mut peak_speed_sum, mut peak_speed_n) = (0.0f64, 0u64);
     let mut occ: Vec<String> = Vec::new();
+    // Private drives (Trip/ToLot) sampled every 10th tick: why the stopped ones stand.
+    let mut waits: HashMap<String, u64> = HashMap::new();
+    let (mut drive_samples, mut stopped_samples) = (0u64, 0u64);
     let mut seen: HashSet<(nd_sim::citizens::CitizenId, u64)> = HashSet::new();
     // mode -> (crow metres, clock minutes)
     let mut trips: HashMap<TripMode, Vec<(f32, f32)>> = HashMap::new();
@@ -222,6 +225,19 @@ fn main() {
             let (u, c) = parks(&w);
             occ.push(format!("d{} {:02}h {u}/{c} ({:.0}%)", w.clock.day(), hour, u as f32 * 100.0 / c.max(1) as f32));
         }
+        if w.clock.tick % 10 == 0 {
+            for c in w.traffic.cars.values() {
+                if c.owned.is_none() || !matches!(c.errand, nd_sim::vehicle::Errand::Trip | nd_sim::vehicle::Errand::ToLot(_)) {
+                    continue;
+                }
+                drive_samples += 1;
+                if c.v < 1.0 {
+                    stopped_samples += 1;
+                    let k = if c.entering { "entering".to_string() } else if c.hold > 0.0 { format!("hold/{:?}", c.wait) } else { format!("{:?}", c.wait) };
+                    *waits.entry(k).or_default() += 1;
+                }
+            }
+        }
         if mod_ == 17 * 60 + 30 {
             // Where the private cars on the road stand: by errand, slow or
             // not, and the 100 m cells with the most standing.
@@ -295,6 +311,9 @@ fn main() {
         slow_n as f64 * 100.0 / speed_n.max(1) as f64,
         peak_speed_sum / peak_speed_n.max(1) as f64
     );
+    let mut wv: Vec<_> = waits.into_iter().collect();
+    wv.sort_by(|a, b| b.1.cmp(&a.1));
+    println!("private drives sampled {drive_samples}, stopped (v<1) {:.0}%: {}", stopped_samples as f64 * 100.0 / drive_samples.max(1) as f64, wv.iter().map(|(k, n)| format!("{k} {:.0}%", *n as f64 * 100.0 / stopped_samples.max(1) as f64)).collect::<Vec<_>>().join(", "));
     let mut tm = tick_ms.clone();
     let mean = tick_ms.iter().sum::<f32>() / tick_ms.len().max(1) as f32;
     println!("tick ms mean {mean:.1} p50 {:.1} p95 {:.1}", q(&mut tm, 0.5), q(&mut tm, 0.95));

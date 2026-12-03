@@ -1071,6 +1071,21 @@ pub struct EtaCache {
     pub map: std::collections::BTreeMap<EtaKey, (u64, f32)>,
     /// The tick the stale ones were last forgotten.
     pub pruned: u64,
+    /// [r26-traffic] Each vehicle on the road: the lane it is on, the tick
+    /// it got onto it, and whether it came on at the lane's start (from the
+    /// lane before on its route): only those time the whole lane.
+    pub on: std::collections::BTreeMap<crate::traffic::CarId, (crate::traffic::LaneId, u64, bool)>,
+    /// [r26-traffic] Lanes lately driven end to end: seconds it took (a
+    /// running mean of the last few vehicles) and the tick of the latest,
+    /// as a navigation app reads the speeds its users' phones report.
+    pub lanes: std::collections::BTreeMap<crate::traffic::LaneId, (f32, u64)>,
+    /// [r26-traffic] Every lane ever driven end to end: a slow running
+    /// mean of the seconds it takes (the lane's usual time, as a
+    /// navigation app knows a road's typical traffic), for lanes with no
+    /// fresh time; and the lane count it was learned on (forgotten when
+    /// the lanes are rebuilt to another count).
+    pub usual: std::collections::BTreeMap<crate::traffic::LaneId, f32>,
+    pub usual_lanes: usize,
 }
 
 /// [r19-midnight] A car chosen at midnight, bought shortly after

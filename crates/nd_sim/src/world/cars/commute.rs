@@ -57,7 +57,7 @@ impl World {
         let Some(car) = car.or_else(|| self.drive_from_spot_with(vid, ct_seg, ct_pt, id, Errand::Trip, either)) else { return false };
         // [r26-traffic] The ETA of the route it pulls out on, at the roads'
         // speeds now: what the trip card's drive is timed against.
-        let eta = self.traffic.cars.get(car).map_or(0.0, |c| self.traffic.route_eta_seconds(&c.route, c.s, c.s_end) / self.config.traffic_seconds_per_tick.max(0.1));
+        let eta = self.traffic.cars.get(car).map_or(0.0, |c| self.route_eta(&c.route, c.s, c.s_end) / self.config.traffic_seconds_per_tick.max(0.1));
         // [parking] Fetching it from the pound: pay to get it out.
         // [r7-citizen-story] The way there (on foot, by bike, by bus) is a
         // trip of its own, over at the pound: the drive on is the next one,

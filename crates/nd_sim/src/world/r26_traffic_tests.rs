@@ -130,7 +130,14 @@ fn the_eta_reads_each_lane_at_its_speed_now() {
     }
     let jammed = w.traffic.route_eta_seconds(&route, s0, s1);
     assert!(jammed > empty * 2.0, "a crawl: {jammed:.0} s against {empty:.0} s empty");
-    assert!(w.traffic.lane_speed_now(lane) < 1.5);
+    assert!(w.traffic.lane_queue_secs(lane, 0.0) > 30.0, "a queue to wait through");
+    // Moving slowly instead of standing: read at their speed.
+    let ids = w.traffic.net.lanes[lane as usize].cars.clone();
+    for id in ids {
+        w.traffic.cars[id].v = 1.5;
+    }
+    assert!(w.traffic.lane_speed_now(lane) < 2.5);
+    assert!(w.traffic.route_eta_seconds(&route, s0, s1) > empty * 2.0);
     assert!(w.traffic.lane_speed_now(*route.last().unwrap()) > limit * 0.8, "an empty lane at free flow");
 }
 

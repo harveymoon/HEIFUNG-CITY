@@ -1,7 +1,8 @@
 //! [r26-traffic] (PT31-23) What a drive will take, the way a navigation
 //! app says it: when someone weighs taking the car, the route is planned
-//! on the lane graph with the drivers' own search (the very route the car
-//! then follows when it pulls out) and timed at the speeds the roads make
+//! on the lane graph with the drivers' own search (the route the car then
+//! follows when it pulls out, or a shorter one off the far side of a quiet
+//! street) and timed at the speeds the roads make
 //! now (`Traffic::route_eta_seconds`), plus the walk to the car and the
 //! parking at the far end, planned too: the driver's own space, a car park
 //! with room within a few minutes' walk, a free kerb slot by the door, and
@@ -22,7 +23,7 @@ use crate::vehicle::EtaKey;
 /// The cells the ETA cache keys on, metres.
 const ETA_CELL: f32 = 100.0;
 /// How long a worked-out ETA stands, clock minutes (ticks).
-pub(in crate::world) const ETA_TTL: u64 = 5;
+pub(in crate::world) const ETA_TTL: u64 = 10;
 /// The furthest walk from a car park a driver plans on, metres: about
 /// five minutes on foot.
 pub(in crate::world) const PLAN_LOT_WALK: f32 = 400.0;
@@ -35,6 +36,16 @@ const KERB_FIND: f32 = 3.0;
 /// at a place, and the most a driver plans on losing to it: a hunt that
 /// ran for hours is an accident, not what parking there costs.
 pub(in crate::world) const PARKING_LEARN_CAP: f32 = 60.0;
+
+/// Ticks (clock minutes) a lane's driven time stays news: after that the
+/// lane is read from the cars on it now alone.
+pub(in crate::world) const LANE_FRESH: u64 = 30;
+/// Weight of each vehicle's time in its lane's running mean, and in its
+/// usual time.
+const LANE_RATE: f32 = 0.35;
+const USUAL_RATE: f32 = 0.05;
+/// How much a lane's usual time counts where it has no fresh one.
+const USUAL_WEIGHT: f32 = 0.5;
 
 /// [r26-traffic] Where a drive will end and what parking there costs.
 #[derive(Clone, Copy, Debug)]
@@ -115,6 +126,79 @@ impl World {
         best.or_else(|| self.route_any_lane(from.0, from.1, to.0, to.1))
     }
 
+    /// [r26-traffic] Every tick: the lanes the vehicles on the road drove
+    /// end to end since the last, timed (`EtaCache::lanes`). What the ETA
+    /// reads besides the cars on each lane now: the queues that discharge
+    /// slowly, the gaps at a give-way, the pedestrians at the crossings,
+    /// the jam that will have built by the time the driver gets there.
+    pub(in crate::world) fn clock_lanes(&mut self) {
+        let tick = self.clock.tick;
+        let secs = self.config.traffic_seconds_per_tick;
+        let net = &self.traffic.net;
+        let cache = &mut self.vehicles.eta;
+        if cache.usual_lanes != net.lanes.len() {
+            cache.usual.clear();
+            cache.usual_lanes = net.lanes.len();
+        }
+        let mut on = std::collections::BTreeMap::new();
+        for (id, c) in self.traffic.cars.iter() {
+            let Some(&lane) = c.route.get(c.idx) else { continue };
+            let seen = cache.on.get(&id).copied();
+            let entry = match seen {
+                Some((l, t, whole)) if l == lane => (l, t, whole),
+                Some((l, t, whole)) => {
+                    // Onto the next lane of its route: the last one timed,
+                    // when it was driven from its start (not changed into
+                    // beside, not pulled out onto, not left mid-way).
+                    let next = net.lanes.get(l as usize).is_some_and(|x| x.next.contains(&lane));
+                    if whole && next && !c.entering && !c.bay {
+                        let took = (tick.saturating_sub(t)) as f32 * secs;
+                        let e = cache.lanes.entry(l).or_insert((took, tick));
+                        e.0 += (took - e.0) * LANE_RATE;
+                        e.1 = tick;
+                        let u = cache.usual.entry(l).or_insert(took);
+                        *u += (took - *u) * USUAL_RATE;
+                    }
+                    (lane, tick, next)
+                }
+                None => (lane, tick, false),
+            };
+            on.insert(id, entry);
+        }
+        cache.on = on;
+        if tick % LANE_FRESH == 0 {
+            cache.lanes.retain(|_, v| tick.saturating_sub(v.1) < LANE_FRESH);
+        }
+    }
+
+    /// [r26-traffic] Seconds to drive `route` now: each lane at the
+    /// speeds and queues on it now (`Traffic::route_eta_seconds`), blended
+    /// with the time vehicles lately took to drive it end to end, the
+    /// fresher the more (`clock_lanes`).
+    pub(in crate::world) fn route_eta(&self, route: &[LaneId], s0: f32, s1: f32) -> f32 {
+        let live = self.traffic.route_eta_seconds(route, s0, s1);
+        let tick = self.clock.tick;
+        let net = &self.traffic.net;
+        let last = route.len().saturating_sub(1);
+        let mut adjust = 0.0;
+        for (k, &l) in route.iter().enumerate() {
+            let Some(lane) = net.lanes.get(l as usize) else { continue };
+            if k > 0 && net.lanes[route[k - 1] as usize].is_beside(l) {
+                continue;
+            }
+            // A fresh time, the fresher the more; else the lane's usual
+            // time, half trusted; else the cars on it now alone.
+            let fresh = self.vehicles.eta.lanes.get(&l).filter(|(_, at)| tick.saturating_sub(*at) < LANE_FRESH).map(|&(took, at)| (took, 1.0 - tick.saturating_sub(at) as f32 / LANE_FRESH as f32));
+            let Some((took, w)) = fresh.or_else(|| self.vehicles.eta.usual.get(&l).map(|&u| (u, USUAL_WEIGHT))) else { continue };
+            let from = if k == 0 { s0 } else { 0.0 };
+            let to = if k == last { s1.min(lane.length) } else { lane.length };
+            let share = ((to - from) / lane.length.max(1.0)).clamp(0.0, 1.0);
+            let now = self.traffic.route_eta_seconds(&[l], from, to) + if k < last { self.traffic.lane_queue_secs(l, from) } else { 0.0 };
+            adjust += w * (took * share - now);
+        }
+        (live + adjust).max(live * 0.5)
+    }
+
     /// [r26-traffic] Seconds to drive from `from` to `to` now, by the
     /// route the car would take (`drive_route`) at the roads' speeds now;
     /// a few minutes' old answer for the same two 100 m cells stands
@@ -130,8 +214,13 @@ impl World {
         if let Some(&(_, s)) = fresh.iter().find(|(k, _)| *k == key) {
             return Some(s);
         }
-        let (route, s0, s1) = self.drive_route(from, to, either)?;
-        let s = self.traffic.route_eta_seconds(&route, s0, s1);
+        // One search, from the near lane (`either` off: the either-side
+        // planning takes up to four, and was three quarters of the choice's
+        // time on DC2); the car at the wheel may then take the far side of
+        // a quiet street when that is shorter, never a longer way.
+        let _ = either;
+        let (route, s0, s1) = crate::prof!("eta_route", self.drive_route(from, to, false))?;
+        let s = crate::prof!("eta_time", self.route_eta(&route, s0, s1));
         fresh.push((key, s));
         Some(s)
     }
@@ -146,7 +235,7 @@ impl World {
         let from = self.spot_exit(&spot)?;
         let either = either && spot.kind != ParkKind::Ferry;
         let secs = self.config.traffic_seconds_per_tick.max(0.1);
-        let plan = self.plan_parking(driver, target, door, lots, spot.building)?;
+        let plan = crate::prof!("plan_parking", self.plan_parking(driver, target, door, lots, spot.building))?;
         if let Some(s) = self.drive_eta_secs(from, plan.stop, either, fresh) {
             return Some((s / secs, plan));
         }

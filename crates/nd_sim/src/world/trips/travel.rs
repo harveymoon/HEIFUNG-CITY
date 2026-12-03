@@ -364,9 +364,12 @@ impl World {
         let time_w = time_weight(ambition);
         let money_w = self.money_weight(id);
         let mut out = Vec::new();
+        // [r26-traffic] The cheapest option so far (for `CAR_HOPELESS`).
+        let cheapest = std::cell::Cell::new(f32::INFINITY);
         let mut push = |mode: TripMode, minutes: f32, money: f32, comfort: f32, plan: ModePlan| {
             let pain = c.commute.pain_of(mode);
             let cost = option_cost(minutes, time_w, money, money_w, comfort, pain);
+            cheapest.set(cheapest.get().min(cost));
             out.push(ModeOption { mode, minutes, money, comfort, pain, cost, plan });
         };
         // On foot: always possible, tiring when long.
@@ -530,11 +533,28 @@ impl World {
             // (The town-wide "drive overhead" this replaced was two hours
             // on Harvey's DC2, poisoned by a few cars circling for hours.)
             let lots = q.purpose != Purpose::ToStop;
-            let drive = ready.and_then(|(car, at)| self.car_trip_eta(id, car, q.target, q.to, lots, lots, fresh).map(|(m, plan)| (car, at, m, plan)));
+            // [r18-motion] Ridden to, when far and they have a bike.
+            let to_car_min = |at: Vec2| {
+                let d = at.distance(q.from);
+                if c.owns_bike && d > crate::world::cars::RIDE_TO_CAR_OVER {
+                    d * 1.2 / bike + 1.0
+                } else {
+                    d / walk
+                }
+            };
+            // A drive that could not win even at its best (straight there at
+            // a highway's pace, no parking) is not planned: most trips in
+            // these towns are a few hundred metres, and the route search is
+            // the dear part of the choice. The margin covers the day's whim
+            // and what leaving the car elsewhere adds to the other ways.
+            let best_other = cheapest.get();
+            let hopeless = |at: Vec2| {
+                let lb = to_car_min(at) + dist / (crate::traffic::HIGHWAY_SPEED * secs);
+                option_cost(lb, time_w, dist / 1000.0 * 0.5, money_w, -4.0 - 8.0 * hedonism - 40.0, c.commute.pain_of(TripMode::Car)) > best_other * CAR_HOPELESS + CAR_HOPELESS_MARGIN
+            };
+            let drive = ready.filter(|&(_, at)| !hopeless(at)).and_then(|(car, at)| crate::prof!("car_trip_eta", self.car_trip_eta(id, car, q.target, q.to, lots, lots, fresh)).map(|(m, plan)| (car, at, m, plan)));
             if let Some((car, at, drive_min, plan)) = drive {
-                // [r18-motion] Ridden to, when far and they have a bike.
-                let to_car = at.distance(q.from);
-                let to_car = if c.owns_bike && to_car > crate::world::cars::RIDE_TO_CAR_OVER { to_car * 1.2 / bike + 1.0 } else { to_car / walk };
+                let to_car = to_car_min(at);
                 let minutes = to_car + drive_min + plan.minutes;
                 // [taxis] With a cab to be had, fewer drunks risk the wheel.
                 let bravado = if !drunk_drive {
@@ -928,6 +948,13 @@ impl World {
         }
     }
 }
+
+/// [r26-traffic] A drive whose best case costs more than this times the
+/// best other way, and this many points on, is not planned (no route
+/// search): the day's whim (0.85-1.15) and leaving the car elsewhere (up
+/// to `LEAVE_CAR_HOME_COST` and the car's pain) could not turn it round.
+const CAR_HOPELESS: f32 = 1.4;
+const CAR_HOPELESS_MARGIN: f32 = 60.0;
 
 /// [r26-traffic] (PT31-23) A walk longer than this (crow metres) grows
 /// steeply less attractive: `WALK_FAR_COST` cost points every 100 m on.
