@@ -127,7 +127,10 @@ impl World {
     /// and the joined paths; joins with no grounds left are set aside for
     /// `settle_path_links`.
     pub(super) fn build_walk_graph(&mut self) {
-        self.walk = crate::walk::WalkGraph::build(&self.roads, &self.lots, &self.land_value, self.walk.version + 1);
+        // [r26-movebugs] (PT31-22) The graph as it was, to find who was
+        // walking a way that is gone now.
+        let old = std::mem::take(&mut self.walk);
+        self.walk = crate::walk::WalkGraph::build(&self.roads, &self.lots, &self.land_value, old.version + 1);
         // [r4-edge-bridges] Footbridges follow their junction (moved, or its
         // legs edited) onto its crossings as laid now.
         self.fit_crossing_rules();
@@ -143,6 +146,9 @@ impl World {
         self.refresh_walk_networks();
         self.connectivity.mark_dirty();
         self.refresh_closed_grounds();
+        // [r26-movebugs] (PT31-22) Walkers and riders on a way closed to
+        // them now (a tunnel set to Cars only) go on by an open one.
+        self.reroute_off_closed_ways(&old);
         let gone: Vec<PathLink> = self.path_links.links.iter().zip(&joined).filter(|(_, ok)| !**ok).map(|(l, _)| l.clone()).collect();
         for l in gone {
             if !self.path_links.vanished.contains(&l) {

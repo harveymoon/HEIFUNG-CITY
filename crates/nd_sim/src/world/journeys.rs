@@ -528,12 +528,16 @@ impl World {
             stranger()
         };
         if !self.citizens.contains_key(car.citizen) && owner.is_some() {
+            // [r26-movebugs] (PT31-17) A delivery goes to the owner's home
+            // (also while it looks for a space there): shown as "to".
+            let home = self.delivery_home(id);
             let purpose = match car.errand {
-                Errand::Search { .. } | Errand::ToKerb | Errand::ToLot(_) => "looking for parking",
                 Errand::Deliver => "being delivered to its new owner",
+                Errand::Search { .. } | Errand::ToKerb | Errand::ToLot(_) if home.is_some() => "being delivered to its new owner, looking for parking",
+                Errand::Search { .. } | Errand::ToKerb | Errand::ToLot(_) => "looking for parking",
                 _ => "on the road",
             };
-            return Some(Journey { purpose: purpose.into(), from, to: None, driver });
+            return Some(Journey { purpose: purpose.into(), from, to: home.map(|b| self.place_of_building(b)), driver });
         }
         // [bridge-riders] A street racer, a takeover crew or a moto pack has
         // no errand of its own (Harvey's flag: a racer's status read "out

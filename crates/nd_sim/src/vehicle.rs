@@ -977,6 +977,9 @@ pub struct CarStats {
     pub trips_yesterday: [u32; MODE_SLOTS],
     /// Drivers who had to look beyond their destination for a space.
     pub circled_today: u32,
+    /// [r26-movebugs] (PT31-17) Deliveries left near the owner's home
+    /// because they were overdue (`World::finish_overdue_deliveries`).
+    pub deliveries_left_near_home_total: u32,
     /// Traffic seconds spent looking for a space today.
     pub search_seconds_today: f32,
     /// Where arriving cars parked today: [home/building, lot, kerb, overflow].

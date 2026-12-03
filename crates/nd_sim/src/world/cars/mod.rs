@@ -259,6 +259,8 @@ impl World {
             .vehicles
             .cars
             .iter()
+            // [r26-movebugs] (PT31-24) Not a car still on order out of town.
+            .filter(|(id, _)| !self.car_on_order(*id))
             .filter_map(|(id, c)| c.spot().map(|s| (id, *s)))
             .filter(|(_, s)| s.kind.uses_building() || s.kind == ParkKind::Dealer)
             .filter(|(_, s)| !s.building.is_some_and(|b| self.buildings.contains_key(b)))

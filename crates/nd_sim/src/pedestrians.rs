@@ -311,6 +311,10 @@ pub struct Pedestrians {
     /// [walk-crossings] Jaywalkers who gave up waiting for a gap in the
     /// traffic and went round by a crossing instead, ever.
     pub jay_give_ups_total: u64,
+    /// [r26-movebugs] (PT31-22) Walkers and riders sent on by an open way
+    /// because theirs closed to them (a tunnel set to Cars only), ever.
+    #[serde(default)]
+    pub closed_way_reroutes_total: u64,
 }
 
 /// [walk-crossings] One crossing's use since the survey began.

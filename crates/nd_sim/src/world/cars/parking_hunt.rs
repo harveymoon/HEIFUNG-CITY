@@ -141,7 +141,11 @@ impl World {
         };
         let owner = self.vehicles.cars[vid].owner;
         let home = self.citizens.get(owner).and_then(|c| c.home);
-        let dest = if errand == Errand::Deliver {
+        // [r26-movebugs] (PT31-17) A delivery still looking for a space at
+        // the owner's home (no driver of the city's at the wheel): it looks
+        // round the home, not round wherever the last circuit left it (a
+        // delivered pickup drove all over Harvey's city for 3.7 days).
+        let dest = if errand == Errand::Deliver || self.delivery_hunting(car_id) {
             home
         } else {
             match self.citizens.get(driver).map(|c| &c.activity) {
@@ -205,7 +209,7 @@ impl World {
             .iter()
             .filter(|(_, c)| matches!(c.errand, Errand::Search { .. } | Errand::ToKerb | Errand::ToLot(_)) && !c.entering && c.hold <= 0.0 && !c.crashed() && !c.in_stunt())
             .filter(|(_, c)| {
-                let hunted = self.citizens.get(c.citizen).filter(|z| z.commute.search_since > 0).map_or(0, |z| tick.saturating_sub(z.commute.search_since));
+                let hunted = self.hunted_for(c, tick);
                 (hunted > HUNT_GIVE_UP && c.v < 0.5 && c.stalled > HUNT_STUCK) || (hunted > HUNT_ABANDON && c.v < HUNT_ABANDON_SPEED)
             })
             .map(|(id, _)| id)
@@ -284,7 +288,8 @@ impl World {
         for (id, lane, s, errand, driver, end) in hunting {
             let target = match self.citizens.get(driver).map(|c| &c.activity) {
                 Some(Activity::Driving { to: Some(b), .. }) => self.building_entrance(*b),
-                _ => None,
+                // [r26-movebugs] (PT31-17) A delivery: the owner's home.
+                _ => self.delivery_home(id).and_then(|b| self.building_entrance(b)),
             };
             let Some(target) = target else { continue };
             let reach = LOT_WALK * 2.0;
@@ -385,7 +390,11 @@ impl World {
         // [parking] How long this driver has been at it. A driver sent to a
         // kerb slot or a lot that was taken on arrival starts that leg at
         // one try again, so only the clock tells how long the hunt has run.
-        let hunted = self.citizens.get(driver).filter(|c| c.commute.search_since > 0).map_or(0, |c| self.clock.tick.saturating_sub(c.commute.search_since));
+        // [r26-movebugs] (PT31-17) Counted from the car's own start.
+        if self.traffic.cars[car_id].drive.hunt_since == 0 {
+            self.traffic.cars[car_id].drive.hunt_since = self.clock.tick.max(1);
+        }
+        let hunted = self.hunted_for(&self.traffic.cars[car_id], self.clock.tick);
         // After a few fruitless rounds (or a while at it) the driver looks
         // further, and at slots where parking is banned (a fine, maybe the
         // tow truck).
