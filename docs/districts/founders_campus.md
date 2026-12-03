@@ -15,6 +15,7 @@ Facts block is written by hand.
 - **Homes look:** Glass Campus
 - **Shops look:** Glass Campus
 - **Industry sub-zone:** none (industry by the ground)
+- **Industry allowed:** all industry
 - **Historic freeze:** no
 - **Height limit:** none
 - **Policies to start with:** rent support 15%, business rate 2% relief

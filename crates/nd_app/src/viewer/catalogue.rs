@@ -103,7 +103,7 @@ pub fn group(s: Style) -> &'static str {
         FusedBlock | ClinicRow => "Walled Quarter",
         VenueTower | KaraokeTower | BarFlats => "Afterglow Mile",
         // [r25-stories] The Empire District's look.
-        Brownstone | WalkUp | CastIronLoft | PreWarBlock | DecoSetback | Bodega | ChromeDiner => "Empire District",
+        Brownstone | WalkUp | CastIronLoft | PreWarBlock | DecoSetback | Bodega | ChromeDiner | NyWarehouse | FoodMarket | StudioBlock => "Empire District",
         // [r25-stories] The height-limited stories' landmarks.
         TownHallClock | Glasshouse | WaterTowerMarket | TimberTower | LighthouseHotel => "Attractions",
         // [r4-leisure-places]

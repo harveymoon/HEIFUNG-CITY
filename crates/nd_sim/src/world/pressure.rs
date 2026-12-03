@@ -501,16 +501,16 @@ impl World {
     /// the land uses it takes (or one losing money, not its town's only one)
     /// is turned over to it, the nearest to the buyers first, as a shut
     /// works becomes a container yard (`convert_to_storage_yard`).
-    fn retool_for_chain(&mut self, kind: PressureKind, bk: BusinessKind, why: &str) -> Option<BuildingId> {
+    pub(super) fn retool_for_chain(&mut self, kind: PressureKind, bk: BusinessKind, why: &str) -> Option<BuildingId> {
         let p = self.placement(kind)?;
         let supply = self.pressure_supply();
         let pick = self
             .buildings
             .iter()
             .filter(|(_, b)| p.uses.contains(&b.land_use) && b.operating() && !b.is_derelict() && !b.is_tenant() && b.port.is_none() && b.rail.is_none() && !b.is_power() && b.construction.is_none())
-            // [r25-stories] No works reopens as an industrial trade where no
-            // industry may go up (the Empire District).
-            .filter(|(_, b)| bk.industry().is_none() || self.industry_allowed(b.lot))
+            // [r25-stories] [r25-empireind] No works reopens as a trade the
+            // story bars there (a heavy one in the Empire District).
+            .filter(|(_, b)| self.trade_allowed(b.lot, bk))
             .filter_map(|(id, b)| {
                 let z = b.business.as_ref()?;
                 if z.kind == bk || z.kind.needs_site() || z.kind.row().rooted || z.kind.is_truck_lot() || matches!(z.kind, BusinessKind::Office | BusinessKind::Parking | BusinessKind::CargoHub) {
@@ -834,10 +834,11 @@ impl World {
         if !p.uses.contains(&lot.land_use) {
             return LotFit::WrongUse;
         }
-        // [r25-stories] Where the story allows no industry (the Empire
-        // District): no industrial land at all, and no industry trade on
-        // any land; the pressure looks elsewhere.
-        if !self.industry_allowed(id) && (lot.land_use == LandUse::Industrial || kind.business().is_some_and(|b| b.industry().is_some())) {
+        // [r25-stories] [r25-empireind] A trade the story bars here (a heavy
+        // one in the Empire District) on no land of it; the pressure looks
+        // elsewhere. Light trades and the town's own (a scrap yard, a
+        // mechanic, a builders' merchant) open there as anywhere.
+        if kind.business().is_some_and(|b| !self.trade_allowed(id, b)) {
             return LotFit::WrongUse;
         }
         // [waterfront] The shore's trades only on the water; a pier or a

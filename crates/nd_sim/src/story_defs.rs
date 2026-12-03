@@ -22,7 +22,9 @@
 //!   district's landmark;
 //! - `factors`: malls (`world/malls.rs`), the leisure lean
 //!   (`world/commercial.rs`), the Stacks and self-built homes
-//!   (`world/estate/density.rs`), old saves' dials (`Story::matching`).
+//!   (`world/estate/density.rs`), old saves' dials (`Story::matching`),
+//!   [r25-empireind] the industry policy (`world/districts.rs`
+//!   `World::trade_allowed`, read by every path that opens or keeps a works).
 //!
 //! Each story's design doc is `docs/districts/<key>.md`; its "Facts" block is
 //! written from this table and kept in step by the doc guard
@@ -145,9 +147,82 @@ pub struct Factors {
     /// Cheap self-built homes stand here on dense blocks (the Stacks and
     /// the shacks may stay, whatever the land: `world/estate/density.rs`).
     pub self_built: bool,
-    /// New industry may go up on industrial land here (`world/develop.rs`):
-    /// the Empire District has none (homes, shops, offices, services).
-    pub industry: bool,
+    /// [r25-empireind] Which industry may go up here ([`IndustryPolicy`]):
+    /// every story that had industry keeps it all; the Empire District takes
+    /// New York's light industry only (`World::trade_allowed`).
+    pub industry: IndustryPolicy,
+}
+
+/// [r25-empireind] What industry a story lets go up (Harvey 2026-12-02,
+/// "Ya let's do that": New York's real industrial areas today). Read
+/// through `World::trade_allowed` by every path that opens, moves, grows,
+/// retools or rebuilds a works. (A "None" policy was dropped: no story
+/// needs it.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndustryPolicy {
+    /// Every kind of industry, as anywhere in the city.
+    All,
+    /// New York's modern mix only ([`IndustryPolicy::light_trade`]):
+    /// warehouses and last-mile depots, food processing and drinks, small
+    /// makers and fabs, clean tech, waste transfer, concrete and builders'
+    /// supply, auto repair; no refineries, wells, mines, smelters, feedlots,
+    /// open fields or big mills.
+    Light,
+}
+
+impl IndustryPolicy {
+    /// May a business of `kind` open (or stand as a works) here? Trades
+    /// that are not industry (shops, the mechanic, the builders' merchant,
+    /// the scrap yard, parking, taxis) are always allowed.
+    pub fn allows(self, kind: crate::market::BusinessKind) -> bool {
+        match self {
+            IndustryPolicy::All => true,
+            IndustryPolicy::Light => kind.industry().is_none() || Self::light_trade(kind),
+        }
+    }
+
+    /// May any business of this industry kind open here?
+    pub fn allows_kind(self, kind: IndustryKind) -> bool {
+        kind.businesses().iter().any(|b| self.allows(*b))
+    }
+
+    /// [r25-empireind] The light industry kinds (the call for every
+    /// industry business, listed in `docs/districts/empire_district.md`).
+    pub fn light_trade(kind: crate::market::BusinessKind) -> bool {
+        use crate::market::BusinessKind as B;
+        match kind {
+            // Food processing and drinks (Hunts Point, Brooklyn's
+            // breweries), rooftop and indoor farms (a vertical farm is the
+            // game's greenhouse farm), a flour mill as a food plant.
+            B::VertFarm | B::ProteinVat | B::Mill | B::Brewery | B::Distillery | B::Bottler => true,
+            // Small makers and fabs (Brooklyn Navy Yard, Industry City),
+            // garment makers.
+            B::Fab | B::GarmentWorkshop => true,
+            // Warehouses, last-mile depots, truck yards, tow yards, waste
+            // transfer (Red Hook, Sunset Park, the Bronx).
+            B::ContainerYard | B::FleetLot | B::TowYard | B::TrashCompany => true,
+            // The fish market and fish plants on the water.
+            B::Fishery | B::FishPlant | B::FishGutting | B::FishStickFactory => true,
+            // Clean tech: electronics assembly, drug makers.
+            B::Assembly | B::DrugMaker => true,
+            // Concrete: the ready-mix plants of the waterfront.
+            B::BatchingPlant => true,
+            // Heavy: fields and livestock, wells, refineries and chemical
+            // works, big mills, quarries and cement kilns, mines, smelters,
+            // feedlots.
+            B::GrainFarm | B::Dairy | B::CowFarm | B::ChickenFarm | B::Slaughterhouse | B::OilWell | B::Refinery | B::ChemicalWorks | B::SawMill | B::TextileMill | B::StripMine | B::Quarry | B::CementWorks | B::Smelter | B::Feedlot => false,
+            // Not industry at all.
+            _ => kind.industry().is_none(),
+        }
+    }
+
+    /// In words, for the story card, the District panel and the docs.
+    pub fn label(self) -> &'static str {
+        match self {
+            IndustryPolicy::All => "all industry",
+            IndustryPolicy::Light => "light industry only: warehouses, food, makers, studios; no heavy industry",
+        }
+    }
 }
 
 // ── street kits ─────────────────────────────────────────────────────────────
@@ -329,7 +404,7 @@ const AFTERGLOW_NIGHT: NightPalette = NightPalette {
 const P: Policies = Policies { rent_support: 0.0, nightlife_levy: 0.0, late_hours: false, pollution_levy: 0.0, heritage_grant: 0.0, business_rate: 0.0, bed_levy: 0.0, air_rights: false };
 
 const fn factors(mall_bias: f32) -> Factors {
-    Factors { mall_bias, nightlife: false, self_built: false, industry: true }
+    Factors { mall_bias, nightlife: false, self_built: false, industry: IndustryPolicy::All }
 }
 
 const fn old(residential: Option<ResidentialSpec>, commercial: Option<CommercialSpec>, industry: Option<IndustryKind>) -> OldDials {
@@ -528,15 +603,16 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         old_dials: &[old(Some(R::Eco), Some(C::Tourist), None)],
     },
     // [r25-stories] The Empire District replaced Foundry Row (Harvey
-    // 2026-12-01): a New York story with no factories. Homes, shops,
-    // offices and services; no industry zoning, no pollution levy, no
-    // manufacturing (small makers open as shops: clothes, books). Rent
-    // support stays as rent-stabilised flats; air rights on (density item 7).
+    // 2026-12-01): a New York story. Homes, shops, offices and services;
+    // [r25-empireind] New York's light industry on the land zoned for it
+    // (warehouses, food, makers, studios), no heavy industry, no pollution
+    // levy. Rent support stays as rent-stabilised flats; air rights on
+    // (density item 7).
     StoryDef {
         story: Story::EmpireDistrict,
         key: "empire_district",
         name: "Empire District",
-        pitch: "Brownstones and stoops, walk-ups with fire escapes, a bodega on every corner and Deco towers over the grid. A lot of people, a lot of shops, no factories. Rent-stabilised flats keep some rents down; towers must buy their neighbours' air rights.",
+        pitch: "Brownstones and stoops, walk-ups with fire escapes, a bodega on every corner and Deco towers over the grid. A lot of people, a lot of shops; on the industrial land warehouses, food plants and makers' lofts, no heavy industry. Rent-stabilised flats keep some rents down; towers must buy their neighbours' air rights.",
         look_name: "Empire",
         residential: Some(R::Empire),
         commercial: Some(C::Empire),
@@ -548,7 +624,7 @@ pub static STORIES: [StoryDef; Story::COUNT] = [
         street_kit: Some(EMPIRE_KIT),
         night: NightPalette::OWN,
         skyline: Skyline::Supertalls([TowerDesign::DecoSpire, TowerDesign::SlabSetback, TowerDesign::Pencil]),
-        factors: Factors { industry: false, ..factors(0.6) },
+        factors: Factors { industry: IndustryPolicy::Light, ..factors(0.6) },
         old_dials: &[],
     },
     // [lantern] Lantern Alley.

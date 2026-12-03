@@ -15,6 +15,7 @@ Facts block is written by hand.
 - **Homes look:** Kowloon stacks
 - **Shops look:** Night market
 - **Industry sub-zone:** none (industry by the ground)
+- **Industry allowed:** all industry
 - **Historic freeze:** no
 - **Height limit:** none
 - **Policies to start with:** late licence on, business rate 2% relief

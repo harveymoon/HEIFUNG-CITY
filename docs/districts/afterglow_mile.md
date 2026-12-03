@@ -15,6 +15,7 @@ Facts block is written by hand.
 - **Homes look:** none of its own (homes as anywhere)
 - **Shops look:** Neon strip
 - **Industry sub-zone:** none (industry by the ground)
+- **Industry allowed:** all industry
 - **Historic freeze:** no
 - **Height limit:** none
 - **Policies to start with:** noise & alcohol levy 8%, late licence on

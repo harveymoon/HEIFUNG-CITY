@@ -994,8 +994,8 @@ impl World {
     /// firm rebuilding bigger, `keep_business` (no change of trade).
     pub(super) fn redevelop_with(&mut self, bid: BuildingId, tier: Tier, floors: u8, value: f32, memory: String, keep_business: bool) {
         let Some(b) = self.buildings.get(bid) else { return };
-        // [r25-stories] No works is rebuilt in a story with no industry
-        // (the Empire District): an old works rebuilt there comes back as
+        // [r25-stories] [r25-empireind] No heavy works is rebuilt where the
+        // story bars it (the Empire District): one rebuilt there comes back as
         // shops (its business, if any, replaced by a commercial one below).
         // A firm keeping its trade (`keep_business`: growing, a mall) is
         // refused before it gets here (`works_barred`); should one slip

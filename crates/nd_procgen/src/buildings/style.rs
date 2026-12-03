@@ -673,6 +673,14 @@ styles! {
     TimberTower { label: "timber tower", family: Special, cluster: -2.0, draw: |g, c, r, _| story_landmarks::timber_tower(g, c, r) },
     /// The Promenade: a lighthouse hotel.
     LighthouseHotel { label: "lighthouse hotel", family: Special, cluster: -2.0, draw: |g, c, r, _| story_landmarks::lighthouse_hotel(g, c, r) },
+    // -- [r25-empireind] The Empire District's light industry
+    // (`buildings/empire.rs`); appended so `ALL` keeps its order. --
+    /// A brick warehouse with a loading dock, roll-up doors under a canopy.
+    NyWarehouse { label: "brick warehouse with loading dock", family: Heavy, cluster: 0.7, draw: |g, c, r, _| empire::ny_warehouse(g, c, r) },
+    /// A food market hall: a long canopy over the bays, a lit MARKET sign.
+    FoodMarket { label: "food market hall", family: Retail, cluster: -0.3, draw: |g, c, r, _| empire::food_market(g, c, r) },
+    /// A studio block: a tall blank sound stage behind a brick office wing.
+    StudioBlock { label: "studio block", family: Tech, cluster: -0.2, draw: |g, c, r, _| empire::studio_block(g, c, r) },
 }
 
 impl Style {
@@ -720,6 +728,8 @@ impl Style {
     pub const AFTERGLOW: [Style; 3] = [Style::VenueTower, Style::KaraokeTower, Style::BarFlats];
     /// [r25-stories] The Empire District's styles.
     pub const EMPIRE: [Style; 7] = [Style::Brownstone, Style::WalkUp, Style::CastIronLoft, Style::PreWarBlock, Style::DecoSetback, Style::Bodega, Style::ChromeDiner];
+    /// [r25-empireind] The Empire District's light industry.
+    pub const EMPIRE_WORKS: [Style; 3] = [Style::NyWarehouse, Style::FoodMarket, Style::StudioBlock];
     /// [r25-stories] The height-limited stories' landmarks.
     pub const STORY_LANDMARKS: [Style; 5] = [Style::TownHallClock, Style::Glasshouse, Style::WaterTowerMarket, Style::TimberTower, Style::LighthouseHotel];
     /// [r4-skyline] Skyline Luxe's styles (Neo Tokyo Heights).

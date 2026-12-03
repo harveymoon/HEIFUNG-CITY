@@ -15,6 +15,7 @@ Facts block is written by hand.
 - **Homes look:** Harbour Pastel
 - **Shops look:** Harbour Pastel
 - **Industry sub-zone:** none (industry by the ground)
+- **Industry allowed:** all industry
 - **Historic freeze:** no
 - **Height limit:** 60 m
 - **Policies to start with:** bed levy 5%
