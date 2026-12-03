@@ -212,6 +212,10 @@ pub struct Owner<'a> {
     pub seed: u64,
 }
 
+/// [r26-backlots] A granny flat taller than this (two storeys and a roof)
+/// is drawn as a villa instead (`back_building`).
+const ADU_MAX_TOP_M: f32 = 11.0;
+
 /// Styles a second block is never drawn in (they stand for one building
 /// on its own site): the league towers, arcologies, landmarks.
 fn copyable(s: Style) -> bool {
@@ -251,7 +255,13 @@ pub fn back_building(lot: &Lot, adu: bool, floors: u8, toward: Vec2, owner: &Own
         Some(s) => s,
         None => crate::buildings::choose_style(&site, owner.land_use, floors, owner.tier, owner.seed ^ 0xA22E, rules, extras),
     };
-    let building = generate_styled_extras(&site, owner.land_use, floors.max(1), owner.tier, owner.condition, owner.seed ^ 0xA22E, style, rules, pal, extras);
+    let mut building = generate_styled_extras(&site, owner.land_use, floors.max(1), owner.tier, owner.condition, owner.seed ^ 0xA22E, style, rules, pal, extras);
+    // [r26-backlots] (review) Some styles stand taller than the storeys
+    // asked (a 1-storey flat came out 15.9 m): a granny flat that does is
+    // drawn as a villa of its storeys instead.
+    if adu && top_of(&building) > ADU_MAX_TOP_M && style != Style::Villas {
+        building = generate_styled_extras(&site, owner.land_use, floors.max(1), owner.tier, owner.condition, owner.seed ^ 0xA22E, Style::Villas, rules, pal, extras);
+    }
     let top = top_of(&building);
     g.append(&building);
     // The way to the first: from the face toward the owner to its plot's
