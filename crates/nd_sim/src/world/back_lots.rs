@@ -251,7 +251,7 @@ impl World {
     fn store_car_park_spaces(&self, bid: BuildingId, lid: LotId) -> u16 {
         let Some(b) = self.buildings.get(bid) else { return 0 };
         let Some(z) = &b.business else { return 0 };
-        let store = b.land_use == LandUse::Commercial && z.kind.customers_per_job().is_some() && !z.kind.is_eat_or_go_out() && !z.kind.is_lodging() && !matches!(z.kind, BusinessKind::Venue | BusinessKind::Office);
+        let store = b.land_use == LandUse::Commercial && z.kind.customers_per_job().is_some() && !z.kind.is_eat_or_go_out() && !z.kind.is_lodging() && !matches!(z.kind, BusinessKind::Venue | BusinessKind::Office | BusinessKind::Cafe);
         if !store || b.plot.form.is_some_and(|f| matches!(f, crate::estate::Form::StripMall | crate::estate::Form::Mall | crate::estate::Form::MegaMall)) {
             return 0;
         }

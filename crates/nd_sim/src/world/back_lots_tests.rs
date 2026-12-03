@@ -59,7 +59,9 @@ fn a_shop_takes_the_meadow_behind_it_as_its_yard() {
     let money = w.buildings[shop].business.as_ref().unwrap().money;
     let near = w.back_lot_neighbours(back);
     let n = near.iter().find(|n| n.building == shop).expect("the shop is a neighbour");
-    assert_eq!(n.use_, BackUse::Yard, "a shop just paying its way keeps stock in a yard");
+    // [r26-backlots] A store reached by car makes it its own car park
+    // (Harvey 2026-12-02); r23 gave it a stock yard.
+    assert_eq!(n.use_, BackUse::CarPark, "a store wants parking");
     assert!(n.why_not.is_none(), "it would buy: {:?}", n.why_not);
     assert!(w.back_lot_note(back).unwrap().contains("would buy it"));
     assert!(w.take_back_lot(shop, back, BackUse::Yard));
@@ -228,6 +230,23 @@ fn homes_on(w: &mut World, lot: LotId, floors: u8, tier: Tier, let_all: bool) ->
     id
 }
 
+/// A middling two-storey house on `front` (a cheap two-storey block holds
+/// six flats: not a house) whose seed makes it want a yard, not a granny
+/// flat, on `back`.
+fn house_wanting_a_yard(w: &mut World, front: LotId, back: LotId) -> (BuildingId, super::back_lots::BackNeighbour) {
+    let house = homes_on(w, front, 2, Tier::Mid, true);
+    assert!(World::is_house(&w.buildings[house]), "a two-storey house: {} homes", w.buildings[house].homes);
+    for seed in 0..64u64 {
+        w.buildings[house].seed = seed;
+        let u = w.back_lot_neighbours(back).into_iter().find(|n| n.building == house).expect("a neighbour");
+        if matches!(u.use_, BackUse::Playground | BackUse::Pool) {
+            return (house, u);
+        }
+        assert_eq!(u.use_, BackUse::Adu, "a middling house: a yard or, by its seed, a granny flat");
+    }
+    panic!("no seed gave a yard");
+}
+
 /// A house takes the plot behind it as a fenced back yard (a playground or
 /// a pool, by its seed); a rich one builds a granny flat: one more home,
 /// kept through a recompute and a save, gone with the house. The city
@@ -236,10 +255,7 @@ fn homes_on(w: &mut World, lot: LotId, floors: u8, tier: Tier, let_all: bool) ->
 fn houses_take_back_yards_and_rich_ones_a_granny_flat() {
     let mut w = block(LandUse::Residential);
     let (front, back) = front_with_backland(&w, LandUse::Residential);
-    let house = homes_on(&mut w, front, 2, Tier::Low, true);
-    assert!(World::is_house(&w.buildings[house]), "a two-storey house");
-    let u = w.back_lot_neighbours(back).into_iter().find(|n| n.building == house).expect("a neighbour");
-    assert!(matches!(u.use_, BackUse::Playground | BackUse::Pool), "a cheap house wants a yard: {:?}", u.use_);
+    let (house, u) = house_wanting_a_yard(&mut w, front, back);
     assert!(u.why_not.is_none(), "{:?}", u.why_not);
     let mut rich = w.clone();
     let treasury = w.economy.treasury;
@@ -366,9 +382,10 @@ fn a_plot_with_a_sliver_under_a_low_deck_is_cut_free_of_it() {
 }
 
 /// [r26-backlots] (review) A field spreading over a plot a neighbour holds
-/// as its yard buys it from that neighbour when it reserves it: the holder
-/// is paid (by the farm's deposit and its bank's loan), its use ends, the
-/// plot joins the field and the ledger reconciles.
+/// as its yard buys it from that neighbour when it reserves it: the yard
+/// is on offer to the site, the holder is paid (by the farm's deposit and
+/// its bank's loan), its use ends, the plot joins the field, the ledger
+/// reconciles, and the nightly prune does not pay twice.
 #[test]
 fn a_field_buys_a_held_yard_from_its_holder_when_it_spreads_over_it() {
     let mut w = block(LandUse::Industrial);
@@ -377,17 +394,18 @@ fn a_field_buys_a_held_yard_from_its_holder_when_it_spreads_over_it() {
     let works = trading(&mut w, front, BusinessKind::Fab, 0.0);
     assert!(w.take_back_lot(works, back, BackUse::Yard));
     let farm = trading(&mut w, other, BusinessKind::GrainFarm, 50.0);
-    // Every other plot round the farm taken, so the held yard is the one it can grow on.
-    let near: Vec<LotId> = w.lots.iter().filter(|(id, l)| *id != back && *id != other && l.building.is_none() && crate::estate::lots_touch(l, &w.lots[other])).map(|(id, _)| id).collect();
-    for l in near {
-        w.estate.reserved.insert(l, BuildingId::default());
-    }
     let held = w.buildings[works].business.as_ref().unwrap().money;
     let cash = w.buildings[farm].business.as_ref().unwrap().money;
     let resales = w.estate.stats.back_resales_total;
     assert!(w.site_clear_for_growth(back, SiteRule::ANY), "a held yard is for sale to a site");
-    assert!(w.grow_site_in_place(farm), "the field spreads");
-    assert!(w.buildings[farm].plot.lots(w.buildings[farm].lot).contains(&back), "over the yard");
+    // The plots a site may buy round the farm (the field's, a works', a
+    // tower's search) list the held yard ...
+    let ours = w.buildings[farm].plot.lots(w.buildings[farm].lot);
+    assert!(w.plots_next_to(&ours, LandUse::Industrial, 2, None).iter().any(|(_, l)| *l == back), "the yard is on offer to the field");
+    // ... and the site that reserves it (`take_plots`, the path fields,
+    // works and towers buy through) pays its holder there and then.
+    w.take_plots(farm, &[back], "spread");
+    assert!(w.buildings[farm].plot.lots(w.buildings[farm].lot).contains(&back), "the field is over the yard");
     assert!(w.back_lot_use(back).is_none(), "the yard is gone");
     assert!(w.buildings[works].business.as_ref().unwrap().money > held, "the holder was paid");
     assert!(w.buildings[farm].business.as_ref().unwrap().money < cash, "the farm paid");
@@ -404,8 +422,7 @@ fn a_field_buys_a_held_yard_from_its_holder_when_it_spreads_over_it() {
 fn a_house_yard_is_a_land_sale_paid_by_its_owner() {
     let mut w = block(LandUse::Residential);
     let (front, back) = front_with_backland(&w, LandUse::Residential);
-    let house = homes_on(&mut w, front, 2, Tier::Low, true);
-    let u = w.back_lot_neighbours(back).into_iter().find(|n| n.building == house).expect("a neighbour");
+    let (house, u) = house_wanting_a_yard(&mut w, front, back);
     let price = w.back_land_price(back) * super::back_lots::HOME_YARD_PRICE_SHARE;
     let tax = w.economy.ledger.today_of(crate::economy::Flow::PropertyTax);
     assert!(w.take_back_lot(house, back, u.use_));
