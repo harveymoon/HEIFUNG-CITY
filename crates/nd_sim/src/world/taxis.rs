@@ -332,7 +332,14 @@ impl World {
         }
         let walk = self.config.walk_speed.max(0.1);
         // [r21-trips] The ride at the pace cabs make (straight line).
-        let ride = if hypothetical { metres / (9.0 * secs) } else { dist / self.taxis.pace_or(secs) };
+        // [r26-traffic] (PT31-23) Not hypothetical: the ride by its route at
+        // the roads' speeds now, as a navigation app would time it (the
+        // pace cabs made lately where no route is found).
+        let ride = if hypothetical {
+            metres / (9.0 * secs)
+        } else {
+            self.point_eta_secs((segment, at), q.target, &mut Vec::new()).map_or_else(|| dist / self.taxis.pace_or(secs), |s| s / secs.max(0.1))
+        };
         let minutes = wait_at.distance(q.from) / walk + wait + ride + 1.0;
         let [_, ambition, hedonism, _, _] = crate::vehicle::traits_of(c.seed);
         let frail = matches!(c.stage(), crate::citizens::LifeStage::Retiree);

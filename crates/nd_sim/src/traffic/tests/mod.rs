@@ -5,6 +5,7 @@ use super::*;
 mod driving;
 mod following;
 mod lane_change;
+mod lanepaths;
 mod network;
 mod player;
 mod priority;

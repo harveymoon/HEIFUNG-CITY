@@ -125,7 +125,7 @@ impl World {
     pub(super) fn private_arrived(&mut self, car_id: CarId) {
         // [passengers] A stop on the way (a child's school): let them out
         // and drive on.
-        if self.traffic.cars.get(car_id).is_some_and(|c| c.errand == Errand::Trip) && self.drop_off(car_id) {
+        if self.traffic.cars.get(car_id).is_some_and(|c| matches!(c.errand, Errand::Trip | Errand::ToLot(_))) && self.drop_off(car_id) {
             return;
         }
         let (vid, driver, errand, pos) = {

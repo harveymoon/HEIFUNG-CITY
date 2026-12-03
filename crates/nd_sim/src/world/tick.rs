@@ -16,6 +16,8 @@ impl World {
         // [r22-traffic] (CL14) The roads' fill as everyone deciding this
         // tick sees it.
         crate::prof!("refresh_jam_grid", self.refresh_jam_grid());
+        // [r26-traffic] The lanes driven end to end since, timed (the ETA).
+        crate::prof!("clock_lanes", self.clock_lanes());
         // [ledger] Every move this tick is stamped with it.
         self.economy.bank.now = tick;
         if self.clock.minute_of_day() == 0 {

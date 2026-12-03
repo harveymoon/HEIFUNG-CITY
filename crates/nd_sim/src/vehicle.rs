@@ -996,6 +996,19 @@ pub struct CarStats {
     pub fleet_bought_total: u32,
     /// Trucks and vans back at their base today.
     pub fleet_returned_today: u32,
+    /// [r26-traffic] Drives timed today against the navigation ETA they
+    /// set off with: how many, the ETAs' clock minutes and the minutes the
+    /// drives really took (pulling out to parked, the hunt left out).
+    pub eta_drives_today: u32,
+    pub eta_minutes_today: f32,
+    pub eta_drove_today: f32,
+    /// [r26-traffic] Trips walked today a long way (over `WALK_FAR`)
+    /// because there was no other way: no car or bike at hand, no line,
+    /// no cab.
+    pub walked_no_other_way_today: u32,
+    /// [r26-traffic] Outings given up today for the same reason (a long
+    /// walk for something that could wait).
+    pub stayed_no_way_today: u32,
 }
 
 /// Every private car in the city, the trucks and vans parked at their
@@ -1050,8 +1063,44 @@ pub struct Vehicles {
     /// (rebuilt at the start of every tick from the traffic).
     #[serde(skip)]
     pub jam: JamGrid,
+    /// [r26-traffic] (PT31-23) Navigation ETAs lately worked out
+    /// (`world/cars/eta.rs`). Saved, so a loaded game weighs its next
+    /// trips as the run that never stopped would.
+    #[serde(default)]
+    pub eta: EtaCache,
     #[serde(skip)]
     pub edge_ends: Option<((u64, u64, u64, usize), Vec<(crate::roads::NodeId, crate::roads::SegmentId)>, Vec<(crate::roads::NodeId, crate::roads::SegmentId)>)>,
+}
+
+/// [r26-traffic] The two 100 m cells an ETA is kept for: where the car
+/// pulls out and where it parks.
+pub type EtaKey = ((i32, i32), (i32, i32));
+
+/// [r26-traffic] (PT31-23) Drive times worked out for the mode choice
+/// (seconds of driving at the roads' speeds then), by the cells of the two
+/// ends, with the tick each was worked out; kept a few clock minutes
+/// (`world::cars::eta::ETA_TTL`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EtaCache {
+    pub map: std::collections::BTreeMap<EtaKey, (u64, f32)>,
+    /// The tick the stale ones were last forgotten.
+    pub pruned: u64,
+    /// [r26-traffic] Each vehicle on the road: the lane it is on, the tick
+    /// it got onto it, and whether it came on at the lane's start (from the
+    /// lane before on its route): only those time the whole lane.
+    pub on: std::collections::BTreeMap<crate::traffic::CarId, (crate::traffic::LaneId, u64, bool)>,
+    /// [r26-traffic] Lanes lately driven end to end: seconds it took (a
+    /// running mean of the last few vehicles) and the tick of the latest,
+    /// as a navigation app reads the speeds its users' phones report.
+    pub lanes: std::collections::BTreeMap<crate::traffic::LaneId, (f32, u64)>,
+    /// [r26-traffic] Every lane ever driven end to end: a slow running
+    /// mean of the seconds it takes (the lane's usual time, as a
+    /// navigation app knows a road's typical traffic), for lanes with no
+    /// fresh time; and the lane count it was learned on (forgotten when
+    /// the lanes are rebuilt to another count).
+    pub usual: std::collections::BTreeMap<crate::traffic::LaneId, f32>,
+    pub usual_lanes: usize,
 }
 
 /// [r19-midnight] A car chosen at midnight, bought shortly after

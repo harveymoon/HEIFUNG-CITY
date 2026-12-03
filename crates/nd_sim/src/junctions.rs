@@ -314,6 +314,21 @@ pub struct CrossingRule {
 pub struct Crosswalks {
     #[serde(default)]
     pub rules: Vec<CrossingRule>,
+    /// [r26-lanepaths] The last "Footbridge all lanes" step, to take back
+    /// whole (`World::undo_all_crossings`); never saved.
+    #[serde(skip)]
+    pub undo: Option<CrossingsUndo>,
+}
+
+/// [r26-lanepaths] What "Footbridge all lanes" changed, to take it back as
+/// one step: the junction, each crossing (its middle, its direction, its
+/// upgrade before) and the bill.
+#[derive(Clone, Debug, Default)]
+pub struct CrossingsUndo {
+    pub at: Vec2,
+    pub was: Vec<(Vec2, Vec2, CrossingUpgrade)>,
+    pub paid: f32,
+    pub label: String,
 }
 
 impl Crosswalks {

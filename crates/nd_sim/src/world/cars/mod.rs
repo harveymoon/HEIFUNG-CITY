@@ -38,6 +38,10 @@ mod parking_hunt;
 mod car_market;
 pub(in crate::world) use car_market::used_car_worth;
 mod commute;
+mod eta;
+pub(in crate::world) use eta::{EtaFresh, PARKING_LEARN_CAP};
+#[cfg(test)]
+pub(in crate::world) use eta::{ETA_TTL, PLAN_LOT_WALK};
 mod jam;
 
 /// A parked car this close to where a trip starts is walked to and driven.
@@ -299,6 +303,11 @@ impl World {
         s.search_seconds_today = 0.0;
         s.parked_today = Default::default();
         s.fleet_returned_today = 0;
+        s.eta_drives_today = 0;
+        s.eta_minutes_today = 0.0;
+        s.eta_drove_today = 0.0;
+        s.walked_no_other_way_today = 0;
+        s.stayed_no_way_today = 0;
         for c in self.citizens.values_mut() {
             c.commute.fade();
         }

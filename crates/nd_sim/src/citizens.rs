@@ -397,6 +397,10 @@ pub struct Commute {
     /// minutes the drive should have taken.
     pub rage: f32,
     pub expected_drive: f32,
+    /// [r26-traffic] The navigation ETA (clock minutes at the wheel) the
+    /// drive under way set off with; 0: none.
+    #[serde(default)]
+    pub eta_drive: f32,
     /// [carlife] The day (plus one; 0: never) this person last bought or
     /// sold a car. Nobody trades their car again for `WHEELS_HOLD_DAYS`:
     /// in a jammed city drivers sold for the jams and bought again for

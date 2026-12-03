@@ -72,6 +72,10 @@ pub struct Approach {
     /// [r23-roads] (GAP-6) Who gives way here when the junction has no
     /// signals (`LaneNetwork::assign_controls`, then the player's rule).
     pub control: Control,
+    /// [r26-lanepaths] The player's paths: per lane (leftmost first) the
+    /// exit streets it may drive into (its own for the U-turn). Over the
+    /// arrows when set (`traffic/paths.rs`).
+    pub paths: Option<Vec<Vec<SegmentId>>>,
 }
 
 /// [r23-roads] (GAP-6) An approach's part at a junction without signals.
@@ -341,6 +345,10 @@ impl LaneNetwork {
                 _ => 0,
             };
             let width = |set: &[(LaneId, SegmentId)], seg: SegmentId| set.iter().filter(|&&(_, s)| s == seg).count();
+            // [r26-lanepaths] (PT31-24) Where highway lanes split or join,
+            // which lanes lead into which: only the nearside lanes take a
+            // slip road off, a slip road joins on the nearside.
+            let flow = super::diverge::flow_plan(self, roads, &approaches, &incoming, &outgoing);
             for &(inc, inc_seg) in &incoming {
                 let approach = approaches.iter().position(|&s| s == inc_seg).unwrap_or(0);
                 let (i, n) = (lane_index(&self.lanes[inc as usize]), width(&incoming, inc_seg));
@@ -375,7 +383,11 @@ impl LaneNetwork {
                     // either lane (outer for the first exits, inner for
                     // later ones and U-turns; `apply_roundabouts`).
                     let onto_ring = n < m && !roads.segment(inc_seg).ring && roads.is_compact_ring(roads.segment(out_seg));
-                    let ok = match turn(angle) {
+                    let planned = flow.as_ref().map(|f| f.allows(inc_seg, i, out_seg, j));
+                    let ok = if let Some(p) = planned {
+                        p
+                    } else {
+                        match turn(angle) {
                         -1 => j == i.min(m - 1) || (onto_ring && i + 1 == n && j == i + 1),
                         1 => j == m - 1 - (n - 1 - i).min(m - 1) || (onto_ring && i == 0 && j + 2 == m - (n - 1).min(m - 1)),
                         _ => {
@@ -383,6 +395,7 @@ impl LaneNetwork {
                             let hi = ((i + 1) * m).div_ceil(n.max(1)).saturating_sub(1).max(lo);
                             (lo..=hi).contains(&j)
                         }
+                    }
                     };
                     if ok {
                         let id = self.push_connector(inc, out, nid, approach, radius, approaches.len());
@@ -427,7 +440,7 @@ impl LaneNetwork {
                     for &l in &lanes {
                         self.lanes[l as usize].approach = idx;
                     }
-                    self.approaches.push(Approach { node: nid, segment: sid, lanes, exits, arrows: Vec::new(), fixed: false, counts: [0.0; 3], control: Control::Open });
+                    self.approaches.push(Approach { node: nid, segment: sid, lanes, exits, arrows: Vec::new(), fixed: false, counts: [0.0; 3], control: Control::Open, paths: None });
                     self.set_arrows(idx as usize, arrows);
                 }
             }
@@ -655,7 +668,15 @@ impl LaneNetwork {
         let lane = &self.lanes[c as usize];
         let LaneKind::Connector { node, .. } = lane.kind else { return false };
         let signalled = self.node_intersection.get(node.0 as usize).and_then(|&k| self.intersections.get(k)).is_some_and(|i| i.signalized);
-        signalled && !self.rings.nodes.contains_key(&node) && lane.prev.iter().any(|&p| self.lanes[p as usize].arrows & LEFT != 0)
+        // [r26-lanepaths] On an approach set by paths the U-turn is its own path.
+        let own = |p: LaneId| match self.approach_lane(p) {
+            Some((ai, k)) => match &self.approaches[ai].paths {
+                Some(paths) => Some(paths.get(k).is_some_and(|s| s.contains(&self.approaches[ai].segment))),
+                None => None,
+            },
+            None => None,
+        };
+        signalled && !self.rings.nodes.contains_key(&node) && lane.prev.iter().any(|&p| own(p).unwrap_or(self.lanes[p as usize].arrows & LEFT != 0))
     }
 
     /// [r2-traffic] Open or close every U-turn connector by its junction's
@@ -678,6 +699,11 @@ impl LaneNetwork {
     /// the street ahead is a short link to the next junction and only it
     /// leads to the lane a turn there needs (`through_short_link`).
     pub fn set_arrows(&mut self, approach: usize, mut arrows: Vec<u8>) {
+        // [r26-lanepaths] The player's paths decide where they are set.
+        if self.approaches.get(approach).is_some_and(|a| a.paths.is_some()) {
+            self.apply_paths(approach);
+            return;
+        }
         self.through_short_link(approach, &mut arrows);
         let Some(ap) = self.approaches.get_mut(approach) else { return };
         if ap.arrows == arrows {
@@ -758,6 +784,10 @@ impl LaneNetwork {
             let need = ahead[k].iter().fold(0u8, |acc, &t| acc | self.lanes[t as usize].arrows);
             if need & !offered(arrows) != 0 {
                 arrows[k] |= STRAIGHT;
+                // [r26-lanepaths] Never so that lanes cross.
+                if arrows_cross(arrows).is_some() {
+                    arrows[k] &= !STRAIGHT;
+                }
             }
         }
     }

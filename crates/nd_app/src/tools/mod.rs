@@ -88,6 +88,12 @@ fn path_trim_toasts(sim: Res<Sim>, mut flags: ResMut<UiFlags>) {
             let over = if street.is_empty() { "the street it crossed".to_string() } else { street.clone() };
             flags.message = format!("The {what} over {over} was taken down: that street no longer meets the junction.");
         }
+        // [r26-lanepaths] Lane paths set at a junction that changed.
+        if let nd_sim::SimEvent::LanePathsDropped { at, street, why } = e {
+            let from = if street.is_empty() { "a street".to_string() } else { street.clone() };
+            flags.message = format!("The lane paths set for {from} at a junction were dropped ({why}): its lanes are automatic again.");
+            flags.message_at = Some(bevy::math::Vec2::new(at.x, at.y));
+        }
         // [r5-fixes] Why a free airlift is in the air.
         if let nd_sim::SimEvent::Airlift { text, at } = e {
             flags.message = text.clone();
