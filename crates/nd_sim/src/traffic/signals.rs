@@ -30,11 +30,18 @@ impl LaneNetwork {
             let group = inter.phases.get(inter.phase);
             for &(lane, approach) in &inter.connectors {
                 let mine = group.is_some_and(|g| g.contains(&approach));
+                let turn = self.lanes[lane as usize].turn;
                 let open = if inter.timer < inter.arrow {
                     // Protected arrow: left turns only.
-                    self.lanes[lane as usize].turn < 0
+                    turn < 0
                 } else {
-                    inter.timer < inter.arrow + inter.green()
+                    // [r29-cycling] A leading walk interval: with walkers
+                    // waiting, turning traffic (which crosses a crosswalk on
+                    // its way out) waits `LEADING_WALK_S` into the green,
+                    // so the walkers are out on the crosswalk, and seen,
+                    // before the turners come (NYC, FHWA: 13% fewer walker
+                    // crashes; research note section 7).
+                    inter.timer < inter.arrow + inter.green() && (turn == 0 || !inter.lpi || inter.timer >= inter.arrow + LEADING_WALK_S)
                 };
                 self.lanes[lane as usize].green = !inter.signalized || (mine && open);
             }

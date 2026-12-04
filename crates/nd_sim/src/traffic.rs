@@ -65,7 +65,7 @@ mod tolls;
 mod vehicle;
 mod why;
 
-pub use crosswalk::{Hold, PedTraffic, PED_CLEARANCE};
+pub use crosswalk::{Hold, PedTraffic, LEADING_WALK_S, PED_CLEARANCE};
 pub use routing::{lane_landmarks, set_lane_landmarks, Detour};
 #[cfg(any(test, feature = "probes"))]
 pub use routing::{landmark_build_stats, no_way_back_stats, record_route_searches, route_search_stats, take_capped_searches, take_route_samples};
@@ -608,6 +608,11 @@ impl Traffic {
             self.player_held.clear();
             let mut demand = crate::prof!("tr_signal_demand", self.signal_demand());
             crate::prof!("tr_ped_demand", self.ped_demand(&mut demand));
+            // [r29-cycling] Junctions with someone at a crosswalk start each
+            // green with a leading walk interval (`Intersection::lpi`).
+            for (k, inter) in self.net.intersections.iter_mut().enumerate() {
+                inter.lpi = self.peds.calls.get(k).is_some_and(|c| c.iter().any(|&x| x));
+            }
             crate::prof!("tr_step_signals", self.net.step_signals(dt, Some(&demand)));
             crate::prof!("tr_update_walk", self.update_walk(&demand));
             for lane in self.net.lanes.iter_mut().filter(|l| l.is_connector()) {

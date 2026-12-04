@@ -38,6 +38,10 @@ pub struct Intersection {
     pub arrow_len: f32,
     /// [tools] Set by a junction rule: the player chose signals or none.
     pub ruled: bool,
+    /// [r29-cycling] Someone is waiting at (or on) one of its crosswalks
+    /// (the walk calls, `PedTraffic::calls`): each green starts with a
+    /// leading walk interval (`LEADING_WALK_S`), turning traffic held.
+    pub lpi: bool,
 }
 
 impl Intersection {
@@ -490,7 +494,7 @@ impl LaneNetwork {
             }
             let incoming = incoming.iter().map(|&(l, s)| (l, approaches.iter().position(|&a| a == s).unwrap_or(0))).collect();
             let greens = vec![GREEN_SECONDS; phases.len()];
-            self.intersections.push(Intersection { node: nid, radius, approaches: approaches.len(), phases, phase: 0, opposite, arrow: 0.0, left_turns: 0, left_wait_sum: 0.0, left_wait_max: 0.0, timer: 0.0, connectors, incoming, signalized, greens, arrow_mode: Default::default(), arrow_len: ARROW_SECONDS, ruled: false });
+            self.intersections.push(Intersection { node: nid, radius, approaches: approaches.len(), phases, phase: 0, opposite, arrow: 0.0, left_turns: 0, left_wait_sum: 0.0, left_wait_max: 0.0, timer: 0.0, connectors, incoming, signalized, greens, arrow_mode: Default::default(), arrow_len: ARROW_SECONDS, ruled: false, lpi: false });
         }
         for id in 0..self.lanes.len() {
             for k in 0..self.lanes[id].next.len() {

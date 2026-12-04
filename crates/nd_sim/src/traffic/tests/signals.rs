@@ -133,3 +133,53 @@ fn a_protected_left_arrow_ends_starvation() {
     assert!(mean > 0.0 && max == mean);
     assert!(t.net.intersections[inter].left_turns == 1 && t.net.intersections[inter].left_wait_max > 0.0);
 }
+
+/// [r29-cycling] A leading walk interval: with walkers waiting at the
+/// junction, a green starts with its straight lanes going and its turning
+/// lanes held `LEADING_WALK_S`, while the walk light is already on.
+#[test]
+fn turning_traffic_waits_out_the_leading_walk_interval() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 1, 1);
+    roads.add_polyline(&[Vec2::new(0.0, -200.0), Vec2::new(0.0, 200.0)], 1, 1);
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    let centre = net.intersections.iter().position(|i| roads.node(i.node).pos.distance(Vec2::ZERO) < 1.0).expect("centre");
+    assert!(net.intersections[centre].signalized);
+    let state = |net: &LaneNetwork| {
+        let inter = &net.intersections[centre];
+        let group = &inter.phases[inter.phase];
+        let mine = |l: LaneId| inter.connectors.iter().any(|&(c, ap)| c == l && group.contains(&ap));
+        let (mut straight, mut turning) = (false, false);
+        for &(l, _) in &inter.connectors {
+            let lane = &net.lanes[l as usize];
+            if mine(l) && lane.green {
+                if lane.turn == 0 { straight = true } else { turning = true }
+            }
+        }
+        (inter.timer, straight, turning)
+    };
+    // Without anyone at a crosswalk, turners go with the green.
+    for _ in 0..(2.0 * (GREEN_SECONDS + CLEARANCE_SECONDS)) as usize {
+        net.update_signals(0.5);
+        let (timer, straight, turning) = state(&net);
+        if timer > 0.6 && timer < 3.0 {
+            assert!(straight && turning, "no walkers: everyone goes at {timer} s");
+        }
+    }
+    net.intersections[centre].lpi = true;
+    let (mut held, mut later) = (0, 0);
+    for _ in 0..(2.0 * (GREEN_SECONDS + CLEARANCE_SECONDS)) as usize {
+        net.update_signals(0.5);
+        let (timer, straight, turning) = state(&net);
+        if timer > 0.6 && timer < LEADING_WALK_S - 0.2 {
+            assert!(straight && !turning, "walkers waiting: straight on goes, turners wait at {timer} s");
+            held += 1;
+        }
+        if timer > LEADING_WALK_S + 0.2 && timer < GREEN_SECONDS - 1.0 {
+            assert!(turning, "after the leading walk the turners go at {timer} s");
+            later += 1;
+        }
+    }
+    assert!(held > 0 && later > 0);
+}

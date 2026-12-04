@@ -27,6 +27,11 @@ use std::collections::BTreeMap;
 
 /// Last seconds of a vehicle green in which nobody starts across.
 pub const PED_CLEARANCE: f32 = 4.0;
+/// [r29-cycling] Seconds of walk light before the turning traffic of the
+/// parallel green gets its green, when someone waits at the junction's
+/// crosswalks (3-7 s in practice). A tick's worth, so a walker deciding
+/// once a tick always sees one moment of it.
+pub const LEADING_WALK_S: f32 = 4.0;
 /// Hardest a driver brakes to give way to a walker, m/s per s.
 const PED_BRAKE: f32 = 5.0;
 /// An emergency stop for someone in the road where there is no crosswalk:
