@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Engine-independent city simulation for HEIFUNG://CITY"
+# [r28-hygiene] Probes are declared below and need `--features probes`, so `cargo test`
+# does not link them; only the fingerprint script (the refactor safety net) is always built.
+autoexamples = false
 
 [dependencies]
 serde = { workspace = true }
@@ -22,15 +25,491 @@ wi_site = { path = "../../tools/world_import/crates/wi_site" }
 [features]
 # Section timings (`prof!`) for examples/perf_probe.rs; off in the game.
 profile = []
-
-[[example]]
-name = "perf_probe"
-required-features = ["profile"]
-
-# [r18-water] The private boats on a saved city, with section timings.
-[[example]]
-name = "boats_probe"
-required-features = ["profile"]
+# [r28-hygiene] The probes (examples/) and the counters only they read (route search
+# stats, the back-lot night timer); off in the game and in `cargo test`.
+probes = []
+# [r28-hygiene] `nd_sim::testkit`: the shared test-city builder for other crates' tests.
+testkit = []
 
 [dev-dependencies]
 nd_minds = { workspace = true }
+# [r28-hygiene] The integration tests use `nd_sim::testkit`.
+nd_sim = { path = ".", features = ["testkit"] }
+
+# [r28-hygiene] The examples still in use. A new probe goes here with `probes`; a round's
+# probes are deleted when the round merges (git keeps them).
+
+[[example]]
+name = "bike_parking_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "boats_probe"
+required-features = ["probes", "profile"]
+
+[[example]]
+name = "box_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "bridge_air_draft_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "bridge_riders_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "carlife_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "check_timing"
+required-features = ["probes"]
+
+[[example]]
+name = "cliff_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "clone_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "cross_spots"
+required-features = ["probes"]
+
+[[example]]
+name = "crossing_area"
+required-features = ["probes"]
+
+[[example]]
+name = "crossing_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "crossings_spot"
+required-features = ["probes"]
+
+[[example]]
+name = "day_run_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "demo_rail_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "demo_seeds"
+required-features = ["probes"]
+
+[[example]]
+name = "demo_sweep"
+required-features = ["probes"]
+
+[[example]]
+name = "dense_diag"
+required-features = ["probes"]
+
+[[example]]
+name = "dense_find"
+required-features = ["probes"]
+
+[[example]]
+name = "dense_holdout"
+required-features = ["probes"]
+
+[[example]]
+name = "dense_sweep"
+required-features = ["probes"]
+
+[[example]]
+name = "edge_ring_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "fingerprint"
+
+[[example]]
+name = "food_map"
+required-features = ["probes"]
+
+[[example]]
+name = "freight_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "g2_g5_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "goods_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "growth_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "headless"
+required-features = ["probes"]
+
+[[example]]
+name = "hill_route_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "hunger_history"
+required-features = ["probes"]
+
+[[example]]
+name = "hunger_r18"
+required-features = ["probes"]
+
+[[example]]
+name = "insight_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "island_alert_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "island_setup"
+required-features = ["probes"]
+
+[[example]]
+name = "island_sites_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "jam_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "job_growth_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "land_run"
+required-features = ["probes"]
+
+[[example]]
+name = "lanepaths_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "life_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "load_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "market_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "modeshare_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "money_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "mood_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "motion_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "park_click_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "ped_highway_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "ped_roads_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "perf_probe"
+required-features = ["probes", "profile"]
+
+[[example]]
+name = "power_r19"
+required-features = ["probes"]
+
+[[example]]
+name = "r18_backlot_demo"
+required-features = ["probes"]
+
+[[example]]
+name = "r18_bikes_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r18_eboats_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r18_ferries_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r18_parking_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_civic_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_compat_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_crash_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_dock_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_feat1_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_fix3_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_fix5_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_flagss_day"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_flagss_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_jams2_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_jams_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_joint_drag_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_lorry_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_midnight_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_qa_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_ramp_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_rf_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r1_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r21_taxi_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r22_drive_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r23_backlots_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r23_drive_reach_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r23_roads_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r23_stuck_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r25_bus_legs_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r25_commute_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r25_gone_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r25_hulls_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r25_tall_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r26_backlots_finder"
+required-features = ["probes"]
+
+[[example]]
+name = "r26_backlots_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r26_deck_lots_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r26_farm_gates"
+required-features = ["probes"]
+
+[[example]]
+name = "r26_movebugs_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r26_traffic_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r27_yield_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r4_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r8_prep"
+required-features = ["probes"]
+
+[[example]]
+name = "ramp_zone_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "real_site_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "real_site_sweep"
+required-features = ["probes"]
+
+[[example]]
+name = "relay_diff"
+required-features = ["probes"]
+
+[[example]]
+name = "rider_gap_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "roundabouts_r17_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "save_bench"
+required-features = ["probes"]
+
+[[example]]
+name = "save_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "scale_cross_day"
+required-features = ["probes"]
+
+[[example]]
+name = "scale_day_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "scale_load_shape"
+required-features = ["probes"]
+
+[[example]]
+name = "shift_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "site_town_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "stories_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "stress_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "stuck_riders"
+required-features = ["probes"]
+
+[[example]]
+name = "topology_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "train_turn_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "transit_r18_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "trip_review_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "w2_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "walk_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "walkjam_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "walknet_probe"
+required-features = ["probes"]

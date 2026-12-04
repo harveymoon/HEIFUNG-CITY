@@ -12,6 +12,14 @@ Open work: `todo.md` (sorted by area; tick items with "→ DONE [branch]: what")
   most systems in `src/world/*.rs`; roads, traffic, citizens, economy, pressure, estate, pillars.
   Unit tests sit next to the code (`world/*_tests.rs`); integration tests in `tests/`
   (`demo_city`, `society_demo`, `sim_checks`, `rebuild_regressions`); probes in `examples/`.
+  [r28-hygiene] Probes are declared in the crate's `Cargo.toml` (`autoexamples = false`) and need
+  `--features probes`: `cargo run --profile fast -p nd_sim --features probes --example <name>`, so
+  `cargo test` does not link them. A new probe gets an `[[example]]` entry; a round's probes are
+  deleted when the round merges. Shared test towns: `world/test_util.rs` `TestCity`
+  (`nd_sim::testkit` for other crates, feature `testkit`).
+- [r28-hygiene] Refactor safety net: `cargo run --profile fast -p nd_sim --example fingerprint --
+  [--hours N] [--omit a,b] <save.ron | demo[:seed]>...` prints `World::fingerprint`, population,
+  treasury and tick times per city; a pure refactor must print the same fingerprints as its base.
 - `crates/nd_procgen`: meshes and generation: buildings (styles in `src/buildings/`), streets,
   kerbs, terrain, `citygen` (tensor-field example maps).
 - `crates/nd_minds`: personalities and the async LLM "minds".
