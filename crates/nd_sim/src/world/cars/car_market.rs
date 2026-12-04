@@ -14,6 +14,13 @@ const FETCH_PER_HOUR: u32 = 3;
 /// [carlife] Cars a dealer delivers an hour, and sold cars the trade out of
 /// town fetches an hour across the city when dealers cannot keep up.
 const DELIVER_PER_HOUR: u32 = 4;
+/// [r26-movebugs] (PT31-24) The hours cars ordered from out of town are
+/// driven in, the most an hour to one part of town (a square this many
+/// metres on a side) and the fewest an hour across the city.
+const ORDER_HOURS: (u64, u64) = (8, 20);
+const ORDERS_PER_AREA: u32 = 4;
+const ORDER_AREA: f32 = 400.0;
+const ORDERS_PER_HOUR_MIN: usize = 4;
 const TRADE_PER_HOUR: u32 = 12;
 
 /// [r19-fix3] What a dealer pays for a used car: half its price, at most
@@ -37,6 +44,7 @@ impl World {
 
     /// A car leaves the city for good: sold, scrapped or driven away.
     pub(in crate::world) fn drop_car(&mut self, vid: VehicleId, event: CarEvent) {
+        self.vehicles.order_price.remove(&vid);
         if self.vehicles.cars.get(vid).and_then(|c| c.spot()).is_some() {
             self.unpark(vid);
         }
@@ -174,19 +182,20 @@ impl World {
             }
         }
         let lot = self.building_lot(home)?;
-        let (ct_seg, ct_pt) = lot.car_segment.map(|s| (s, lot.car_point))?;
-        let (route, s0, s1) = crate::prof!("bc_route_from_edge", self.route_from_edge(ct_seg, ct_pt))?;
-        let color = self.rng.random_range(0..8u8);
-        let car = self.traffic.spawn_car(CitizenId::default(), None, route, s0, s1, color);
-        let vid = self.new_car(id, model, CarPlace::Driving(car), CarEvent::BoughtOutOfTown);
-        let c = &mut self.traffic.cars[car];
-        c.model = model;
-        c.owned = Some(vid);
-        c.errand = Errand::Deliver;
+        lot.car_segment?;
+        // [r26-movebugs] (PT31-24) Ordered: it is driven in during the day,
+        // when the maker's drivers work (`dispatch_car_orders`), not
+        // straight away. The cars chosen at midnight (hundreds a night on
+        // Harvey's DC2) all set off at once and came in as a convoy: 15
+        // "being delivered" cars queued at one off-ramp at 04:24.
+        let spot = ParkSpot { kind: ParkKind::Dealer, building: None, pos: at, since: tick, ..Default::default() };
+        let vid = self.new_car(id, model, CarPlace::Parked(spot), CarEvent::BoughtOutOfTown);
         self.vehicles.stats.bought_today += 1;
-        self.citizens[id].remember(tick, format!("Ordered {} from out of town. It's being driven in.", crate::names::a(&model_label(&model))));
+        self.citizens[id].remember(tick, format!("Ordered {} from out of town. It'll be driven in during the day.", crate::names::a(&model_label(&model))));
         let purse = self.purse_of(id);
-        self.transfer(purse, Account::Outside, price, Kind::Cars);
+        let paid = self.transfer(purse, Account::Outside, price, Kind::Cars);
+        // What was really paid, back if the order is cancelled.
+        self.vehicles.order_price.insert(vid, paid);
         Some(price)
     }
 
@@ -211,7 +220,8 @@ impl World {
         let car = self.vehicles.cars.get(vid)?;
         let spot = *car.spot()?;
         // [parking] Not while it is on a tow truck or in the pound.
-        if matches!(spot.kind, ParkKind::Hooked | ParkKind::Pound) || spot.booted {
+        // [r26-movebugs] (PT31-24) Nor still on order out of town.
+        if matches!(spot.kind, ParkKind::Hooked | ParkKind::Pound) || spot.booted || (spot.kind == ParkKind::Dealer && spot.building.is_none()) {
             return None;
         }
         let worth = used_car_worth(car.model).min(cap);
@@ -401,6 +411,9 @@ impl World {
     /// trade instead.
     pub(in crate::world) fn hourly_dealers(&mut self) {
         self.recall_stuck_deliveries();
+        // [r26-movebugs] (PT31-24) Cars ordered from out of town (in their
+        // own hours, `ORDER_HOURS`).
+        self.dispatch_car_orders();
         let hour = self.clock.hour();
         if !(DEALER_HOURS.0..DEALER_HOURS.1).contains(&hour) {
             return;
@@ -410,7 +423,7 @@ impl World {
         let span = DEALER_HOURS.1 - DEALER_HOURS.0;
         // Cars sold waiting on forecourts go out to their new owners, a
         // few an hour from each dealer.
-        let waiting: Vec<(VehicleId, Option<BuildingId>)> = self.vehicles.cars.iter().filter(|(_, c)| c.dealer.is_none()).filter_map(|(id, c)| c.spot().filter(|s| s.kind == ParkKind::Dealer).map(|s| (id, s.building))).collect();
+        let waiting: Vec<(VehicleId, Option<BuildingId>)> = self.vehicles.cars.iter().filter(|(_, c)| c.dealer.is_none()).filter_map(|(id, c)| c.spot().filter(|s| s.kind == ParkKind::Dealer && s.building.is_some()).map(|s| (id, s.building))).collect();
         let mut sent: std::collections::HashMap<Option<BuildingId>, u32> = std::collections::HashMap::new();
         for (vid, d) in waiting {
             let n = sent.entry(d).or_insert(0);
@@ -476,6 +489,142 @@ impl World {
         }
     }
 
+    /// [r26-movebugs] (PT31-24) Is this car ordered from out of town and
+    /// not yet driven in (`buy_car`)?
+    pub(in crate::world) fn car_on_order(&self, vid: VehicleId) -> bool {
+        self.vehicles.cars.get(vid).is_some_and(|c| c.dealer.is_none() && c.spot().is_some_and(|s| s.kind == ParkKind::Dealer && s.building.is_none()))
+    }
+
+    /// [r26-movebugs] (PT31-24) Hourly in the delivery hours: cars ordered
+    /// from out of town are driven in, each from an hour of its own (by a
+    /// hash of the car), no more than `ORDERS_PER_AREA` an hour to one
+    /// part of town (an `ORDER_AREA` square round the home) and no more
+    /// across the city than leaves the rest for the hours left, each by a
+    /// road in picked for it (`route_from_edge`). An order not out by the
+    /// end of the day goes first the next.
+    fn dispatch_car_orders(&mut self) {
+        let hour = self.clock.hour();
+        if !(ORDER_HOURS.0..ORDER_HOURS.1).contains(&hour) {
+            return;
+        }
+        let tick = self.clock.tick;
+        let mut orders: Vec<(u64, VehicleId, Vec2)> = self
+            .vehicles
+            .cars
+            .iter()
+            .filter(|(id, _)| self.car_on_order(*id))
+            .filter_map(|(id, c)| c.spot().map(|s| (s.since, id, s.pos)))
+            .collect();
+        if orders.is_empty() {
+            return;
+        }
+        orders.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        let span = ORDER_HOURS.1 - ORDER_HOURS.0;
+        let left = (ORDER_HOURS.1 - hour).max(1) as usize;
+        let cap = orders.len().div_ceil(left).max(ORDERS_PER_HOUR_MIN);
+        let area = |p: Vec2| ((p.x / ORDER_AREA).floor() as i32, (p.y / ORDER_AREA).floor() as i32);
+        // Sent this hour, by the part of town they go to.
+        let mut busy: std::collections::HashMap<(i32, i32), u32> = std::collections::HashMap::new();
+        let mut sent = 0usize;
+        for (since, vid, at) in orders {
+            if sent >= cap {
+                break;
+            }
+            // Its own hour, unless it has waited a day already.
+            let own = ORDER_HOURS.0 + crate::hash::mix2(slotmap::Key::data(&vid).as_ffi(), 0x0d3e) % span;
+            if hour < own && tick.saturating_sub(since) < 1440 {
+                continue;
+            }
+            // (One that has waited a day goes whatever else goes there.)
+            let n = busy.entry(area(at)).or_insert(0);
+            if *n >= ORDERS_PER_AREA && tick.saturating_sub(since) < 1440 {
+                continue;
+            }
+            if self.drive_order_in(vid) {
+                *n += 1;
+                sent += 1;
+            }
+        }
+    }
+
+    /// [r26-movebugs] (PT31-24) Drive a car on order in from the edge of
+    /// the map to its owner's home. With no road in to the home, the
+    /// maker's transporter leaves it near the home (`park_stranded`); with
+    /// no home any more the order is cancelled. False when it is not on
+    /// the road.
+    pub(in crate::world) fn drive_order_in(&mut self, vid: VehicleId) -> bool {
+        let owner = self.vehicles.cars[vid].owner;
+        let Some(home) = self.citizens.get(owner).and_then(|c| c.home) else {
+            self.cancel_order(vid);
+            return false;
+        };
+        let route = self.building_lot(home).and_then(|l| l.car_segment.map(|s| (s, l.car_point))).and_then(|(seg, pt)| crate::prof!("bc_route_from_edge", self.route_from_edge(seg, pt)));
+        let Some((route, s0, s1)) = route else {
+            if let Some(at) = self.building_entrance(home) {
+                self.vehicles.cars[vid].place = CarPlace::Driving(CarId::default());
+                self.park_stranded(vid, at);
+            }
+            return false;
+        };
+        self.unpark(vid);
+        self.vehicles.order_price.remove(&vid);
+        let color = self.vehicles.cars[vid].color;
+        let model = self.vehicles.cars[vid].model;
+        let car = self.traffic.spawn_car(CitizenId::default(), None, route, s0, s1, color);
+        self.vehicles.cars[vid].place = CarPlace::Driving(car);
+        let c = &mut self.traffic.cars[car];
+        c.model = model;
+        c.owned = Some(vid);
+        c.errand = Errand::Deliver;
+        true
+    }
+
+    /// [r26-movebugs] (PT31-24) Cancel an order not yet driven in: the
+    /// money back to the owner (if still in town), the car never made.
+    pub(in crate::world) fn cancel_order(&mut self, vid: VehicleId) {
+        let paid = self.vehicles.order_price.remove(&vid).unwrap_or(0.0);
+        let owner = self.vehicles.cars.get(vid).map(|c| c.owner);
+        if let Some(owner) = owner.filter(|o| self.citizens.contains_key(*o)) {
+            if paid > 0.0 {
+                let purse = self.purse_of(owner);
+                self.transfer(Account::Outside, purse, paid, Kind::Cars);
+            }
+            self.citizens[owner].remember(self.clock.tick, "The car ordered from out of town was cancelled; the money came back.".to_string());
+        }
+        self.drop_car(vid, CarEvent::OrderCancelled);
+    }
+
+    /// [r26-movebugs] (PT31-17) Is this car a delivery to its new owner,
+    /// now looking for a space at their home? Its errand says `Deliver`
+    /// until it first fails to find one there; after that only the car
+    /// says so: an owned car with nobody of the city's at the wheel.
+    pub(in crate::world) fn delivery_hunting(&self, id: CarId) -> bool {
+        self.traffic.cars.get(id).is_some_and(|c| {
+            matches!(c.errand, Errand::Search { .. } | Errand::ToKerb | Errand::ToLot(_)) && !self.citizens.contains_key(c.citizen) && c.owned.and_then(|v| self.vehicles.cars.get(v)).is_some_and(|o| self.citizens.contains_key(o.owner))
+        })
+    }
+
+    /// [r26-movebugs] (PT31-17) The home a delivery is being driven to:
+    /// its new owner's (also once it is looking for a space there).
+    pub(in crate::world) fn delivery_home(&self, id: CarId) -> Option<BuildingId> {
+        let c = self.traffic.cars.get(id)?;
+        if c.errand != Errand::Deliver && !self.delivery_hunting(id) {
+            return None;
+        }
+        let owner = self.vehicles.cars.get(c.owned?)?.owner;
+        self.citizens.get(owner)?.home
+    }
+
+    /// [r26-movebugs] (PT31-17) Minutes this car has been looking for a
+    /// space: by its own clock, else (a car on the road from an older save)
+    /// by its driver's.
+    pub(in crate::world) fn hunted_for(&self, c: &crate::traffic::Car, tick: u64) -> u64 {
+        if c.drive.hunt_since > 0 {
+            return tick.saturating_sub(c.drive.hunt_since);
+        }
+        self.citizens.get(c.citizen).filter(|z| z.commute.search_since > 0).map_or(0, |z| tick.saturating_sub(z.commute.search_since))
+    }
+
     /// [carlife] Dealer traffic stuck in a jam it made (a player's save:
     /// hundreds of deliveries queued to pull out at one dealer's door and
     /// over a thousand sold cars crawling for days towards it, from before
@@ -485,6 +634,7 @@ impl World {
     /// should be) pulls in where it is, to be fetched
     /// by the trade later. Neither leaves the city.
     fn recall_stuck_deliveries(&mut self) {
+        self.finish_overdue_deliveries();
         let tick = self.clock.tick;
         let stuck: Vec<(CarId, VehicleId, Vec2, bool)> = self
             .traffic
@@ -525,6 +675,44 @@ impl World {
         }
     }
 
+    /// [r26-movebugs] (PT31-17) A delivery overdue (four times as long on
+    /// the way as it should be, at least two hours, or an hour looking for
+    /// a space at the home) is left at the nearest space to the owner's
+    /// home (a legal kerb or a lot near it, else squeezed in on their
+    /// street, `park_stranded`), and the owner is told where. Sold cars
+    /// had this rule; deliveries had only the one for a car stuck pulling
+    /// out, so a pickup with no space at its owner's home circled Harvey's
+    /// city for 3.7 days.
+    pub(in crate::world) fn finish_overdue_deliveries(&mut self) {
+        let tick = self.clock.tick;
+        let overdue: Vec<(CarId, VehicleId, BuildingId)> = self
+            .traffic
+            .cars
+            .iter()
+            .filter(|(_, c)| c.hold <= 0.0 && !c.in_stunt() && !c.crashed() && !c.entering)
+            .filter(|(_, c)| {
+                let late = c.drive.trip_start > 0 && tick.saturating_sub(c.drive.trip_start) as f32 > (c.drive.expected_min * 4.0).max(120.0);
+                late || self.hunted_for(c, tick) > super::HUNT_GIVE_UP
+            })
+            .filter_map(|(id, c)| Some((id, c.owned?, self.delivery_home(id)?)))
+            .collect();
+        for (cid, vid, home) in overdue {
+            if !self.vehicles.cars.contains_key(vid) {
+                continue;
+            }
+            let Some(at) = self.building_entrance(home) else { continue };
+            self.traffic.remove_car(cid);
+            self.vehicles.cars[vid].place = CarPlace::Driving(CarId::default());
+            self.park_stranded(vid, at);
+            self.vehicles.stats.deliveries_left_near_home_total += 1;
+            let owner = self.vehicles.cars[vid].owner;
+            let street = self.vehicles.cars[vid].spot().map_or_else(|| "the street".to_string(), |s| self.street_name_near(s.pos));
+            if let Some(o) = self.citizens.get_mut(owner) {
+                o.remember(tick, format!("The new car came at last. They left it on {street}, near home."));
+            }
+        }
+    }
+
     /// [carlife] A used car off dealer `d`'s forecourt for a buyer wanting
     /// `class`: the same class if there is one, else any.
     fn take_stock(&self, d: BuildingId, class: VehicleClass) -> Option<VehicleId> {
@@ -545,6 +733,10 @@ impl World {
             // [boot] Clamped: left for the tow truck; unclaimed at the
             // pound, it is auctioned and driven away.
             CarPlace::Parked(s) if s.booted => {}
+            // [r26-movebugs] (PT31-24) Still on order: cancelled.
+            CarPlace::Parked(_) if self.car_on_order(vid) => {
+                self.cancel_order(vid);
+            }
             CarPlace::Parked(_) => {
                 if self.drive_out_of_town(vid, Errand::Leave).is_none() {
                     // No road out: the car leaves the record with its owner.

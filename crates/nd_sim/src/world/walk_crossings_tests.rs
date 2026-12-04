@@ -196,7 +196,10 @@ fn walkers_on_their_way_plan_again_when_a_crossing_becomes_a_footbridge() {
             break;
         }
     }
-    assert!(w.peds.replans_total >= 1, "planned again");
+    // [r26-movebugs] The walk graph laid again with the bridge sends on
+    // anyone whose way ahead is gone (closed_ways.rs) before they reach the
+    // kerb; either way they plan again.
+    assert!(w.peds.replans_total + w.peds.closed_way_reroutes_total >= 1, "planned again");
     assert!(up > 3.0, "went over the bridge: {up}");
     assert_eq!(w.peds.uses.get(&cr).map_or(0, |u| u.at_grade), 0, "nobody crossed at grade under the bridge");
     assert!(!matches!(w.citizens[id].activity, Activity::Traveling { .. }), "arrived");

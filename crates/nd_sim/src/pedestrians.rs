@@ -311,7 +311,39 @@ pub struct Pedestrians {
     /// [walk-crossings] Jaywalkers who gave up waiting for a gap in the
     /// traffic and went round by a crossing instead, ever.
     pub jay_give_ups_total: u64,
+    /// [r26-movebugs] (PT31-22) Walkers and riders sent on by an open way
+    /// because theirs closed to them (a tunnel set to Cars only), ever.
+    #[serde(default)]
+    pub closed_way_reroutes_total: u64,
+    /// [r26-movebugs] (PT31-22) Who the walk-graph rebuilds sent on by an
+    /// open way, from where to where (the latest `CLOSED_WAY_MOVES_KEPT`;
+    /// for the probe and the report).
+    #[serde(skip)]
+    pub closed_way_moves: Vec<ClosedWayMove>,
 }
+
+/// [r26-movebugs] (PT31-22) One walker or rider sent off a way closed to
+/// them: where they were, where they go on from, and why.
+#[derive(Clone, Debug)]
+pub struct ClosedWayMove {
+    pub id: CitizenId,
+    pub bike: bool,
+    pub from: Vec2,
+    pub to: Vec2,
+    /// Their leg then (from, to), or the closed leg ahead.
+    pub leg: (Vec2, Vec2),
+    /// The closed way they were on (None: a closed leg further on).
+    pub way: Option<crate::roads::SegmentId>,
+    /// They stopped to decide again (no open way on, or too far from one).
+    pub stopped: bool,
+    /// A leg ahead was off the new walk graph (else on a closed way).
+    pub edge_gone: bool,
+    /// The walk graph's version that sent them on.
+    pub version: u64,
+}
+
+/// How many `ClosedWayMove`s are kept.
+pub const CLOSED_WAY_MOVES_KEPT: usize = 8192;
 
 /// [walk-crossings] One crossing's use since the survey began.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -26,6 +26,10 @@
 
 mod air;
 mod foot_wear;
+// [r26-movebugs] (PT31-22) Walkers and riders off ways closed to them.
+mod closed_ways;
+#[cfg(test)]
+mod movebugs_tests;
 /// [r11-lot-memory] Recording what stood on each lot (`crate::lot_memory`).
 mod lot_memory;
 /// [rf-simworld] Fixtures shared by the world's test files.
