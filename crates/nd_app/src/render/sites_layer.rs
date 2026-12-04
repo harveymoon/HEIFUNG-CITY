@@ -51,10 +51,14 @@ struct SiteLines {
 }
 
 fn collect(w: &World) -> Vec<SiteLines> {
-    let mut out = Vec::new();
-    for (bid, kind, progress) in w.construction_sites() {
-        let Some(lot) = w.footprint(bid) else { continue };
-        let Some(plan) = w.site_plan(bid) else { continue };
+    w.construction_sites().into_iter().filter_map(|(bid, kind, progress)| site_lines(w, bid, kind, progress)).collect()
+}
+
+/// One site's lines (`None`: no plot or plan to draw).
+fn site_lines(w: &World, bid: nd_sim::BuildingId, kind: SiteKind, progress: f32) -> Option<SiteLines> {
+    {
+        let lot = w.footprint(bid)?;
+        let plan = w.site_plan(bid)?;
         let ground = w.surface_height(lot.center);
         let ring: Vec<Vec3> = lot
             .polygon
@@ -65,21 +69,33 @@ fn collect(w: &World) -> Vec<SiteLines> {
             })
             .collect();
         if ring.len() < 3 {
-            continue;
+            return None;
         }
         let top = plan.next.as_ref().map(|n| {
             let h = n.height_m.max(3.0);
             let built = if kind == SiteKind::GoingUp { h * progress.clamp(0.0, 1.0) } else { 0.0 };
             (h, built)
         });
-        out.push(SiteLines { ring, top, kind });
+        Some(SiteLines { ring, top, kind })
     }
-    out
 }
 
-fn site_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res<super::Lighting>, time: Res<Time>, mut cache: Local<Option<(f32, Vec<SiteLines>)>>, mut gizmos: Gizmos<super::layers::LoadGizmos>) {
-    if lighting.heat || !overlays.construction {
+fn site_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res<super::Lighting>, time: Res<Time>, selection: Res<crate::selection::Selection>, mut cache: Local<Option<(f32, Vec<SiteLines>)>>, mut gizmos: Gizmos<super::layers::LoadGizmos>) {
+    if lighting.heat {
         *cache = None;
+        return;
+    }
+    if !overlays.construction {
+        *cache = None;
+        // [2026-12-03] Without the layer, a selected building site still
+        // shows its plot and the wire box to its finished height.
+        if let crate::selection::Selection::Building(bid) = *selection {
+            if let Some(p) = sim.world.site_plan(bid) {
+                if let Some(s) = site_lines(&sim.world, bid, p.kind, p.progress) {
+                    draw_site(&mut gizmos, &s);
+                }
+            }
+        }
         return;
     }
     let now = time.elapsed_secs();
@@ -88,12 +104,20 @@ fn site_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res<super::Ligh
     }
     let Some((_, sites)) = cache.as_ref() else { return };
     for s in sites {
+        draw_site(&mut gizmos, s);
+    }
+}
+
+/// A site's plot outline and, with a plan, the wire box to its planned
+/// height with the part built so far bright.
+fn draw_site(gizmos: &mut Gizmos<super::layers::LoadGizmos>, s: &SiteLines) {
+    {
         let c = site_color(s.kind);
         let bright = Color::linear_rgb(c[0], c[1], c[2]);
         let faint = Color::linear_rgb(c[0] * 0.4, c[1] * 0.4, c[2] * 0.4);
         let closed = || s.ring.iter().copied().chain(s.ring.first().copied());
         gizmos.linestrip(closed(), bright);
-        let Some((h, built)) = s.top else { continue };
+        let Some((h, built)) = s.top else { return };
         // Planned height: a faint box; a going-up site's work so far bright.
         let up = |dy: f32| closed().map(move |p| p + Vec3::Y * dy);
         gizmos.linestrip(up(h), if s.kind == SiteKind::GoingUp { bright.with_alpha(0.8) } else { faint });
