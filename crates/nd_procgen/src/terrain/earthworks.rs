@@ -64,7 +64,7 @@ pub fn earthwork_wall_pieces(world: &World) -> Vec<Vec<WallPiece>> {
     let probe = crate::lot_ground::TerrainProbe::new(world);
     let mut runs = bench_wall_runs(world, &holds, &probe);
     for (sid, seg) in world.roads.alive_segments() {
-        if seg.tunnel || !matches!(holds[sid.0 as usize], Some(Hold::Cut) | Some(Hold::Fill)) {
+        if seg.tunnel || !cut_out(world, &holds, sid) {
             continue;
         }
         for sgn in [-1.0f32, 1.0] {
@@ -86,7 +86,7 @@ fn bench_wall_runs(world: &World, holds: &[Option<Hold>], probe: &crate::lot_gro
         let Some(hold) = holds[sid.0 as usize] else { continue };
         // [r27-junctionlook] A cutting or fill: continuous walls along the
         // edge (`held_runs`).
-        if hold != Hold::Bench {
+        if hold != Hold::Bench && cut_out(world, holds, sid) {
             continue;
         }
         let (a, b) = roads.segment_points(sid);
@@ -183,6 +183,20 @@ fn bench_wall_runs(world: &World, holds: &[Option<Hold>], probe: &crate::lot_gro
     runs
 }
 
+/// [r27-junctionlook] Whether held way `sid` is cut out of the ground mesh
+/// and walled along its edges (`held_edge`): a cutting or a fill (not a
+/// bench), not within 24 m of the map's edge (the far ground meets the
+/// map's last row of ground vertices there, which a hole would break: such
+/// a way keeps the 4 m wall pieces).
+fn cut_out(world: &World, holds: &[Option<Hold>], sid: SegmentId) -> bool {
+    if !matches!(holds.get(sid.0 as usize).copied().flatten(), Some(Hold::Cut) | Some(Hold::Fill)) {
+        return false;
+    }
+    let (a, b) = world.roads.segment_points(sid);
+    let edge = world.landscape.land_half() - 24.0;
+    [a, b].iter().all(|p| p.x.abs() < edge && p.y.abs() < edge)
+}
+
 /// [r27-junctionlook] Where a held way's wall face stands at one of its ends
 /// on side `sgn`: the face's corner, mitred with the next held cutting or
 /// fill where the way just carries on through the node (two ways meet
@@ -197,7 +211,7 @@ fn face_corner(world: &World, holds: &[Option<Hold>], sid: SegmentId, sgn: f32, 
     let (n, p, away) = if at_b { (seg.b, b, dir) } else { (seg.a, a, -dir) };
     let others: Vec<SegmentId> = roads.node(n).segments.iter().copied().filter(|&o| o != sid && roads.segment(o).alive).collect();
     if let [o] = others[..] {
-        if matches!(holds[o.0 as usize], Some(Hold::Cut) | Some(Hold::Fill)) {
+        if cut_out(world, holds, o) {
             let os = roads.segment(o);
             let (oa, ob) = roads.segment_points(o);
             let od = (ob - oa).normalize_or_zero();
@@ -335,7 +349,7 @@ pub fn earthwork_holes(world: &World) -> Vec<Vec<Vec2>> {
     let roads = &world.roads;
     roads
         .alive_segments()
-        .filter(|(sid, s)| !s.tunnel && matches!(holds[sid.0 as usize], Some(Hold::Cut) | Some(Hold::Fill)))
+        .filter(|(sid, s)| !s.tunnel && cut_out(world, &holds, *sid))
         .filter_map(|(sid, _)| {
             let (a, b) = roads.segment_points(sid);
             if a.distance(b) < 0.5 {
@@ -358,7 +372,7 @@ pub fn earthwork_walls(world: &World, g: &mut Geometry, concrete: [f32; 3]) {
     let probe = crate::lot_ground::TerrainProbe::new(world);
     {
         for (sid, seg) in world.roads.alive_segments() {
-            if seg.tunnel || !matches!(holds[sid.0 as usize], Some(Hold::Cut) | Some(Hold::Fill)) {
+            if seg.tunnel || !cut_out(world, &holds, sid) {
                 continue;
             }
             for sgn in [-1.0f32, 1.0] {
