@@ -715,6 +715,8 @@ const THUMB: f32 = 96.0;
 const TREE_WIDTH: f32 = 172.0;
 const INFO_WIDTH: f32 = 380.0;
 const INFO_MIN_WIDTH: f32 = 220.0;
+/// [2026-12-03] The District tool's options column at least this wide.
+const DISTRICT_MIN_WIDTH: f32 = 520.0;
 
 pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: Rect) {
     follow_tools(ctx, p.tools);
@@ -802,8 +804,11 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: Rect) {
             ui.allocate_rect(full, egui::Sense::hover());
             // The options column is as wide as the player drags it, leaving
             // the grid room for at least one tile.
-            let max_info = (full.width() - TREE_WIDTH - TILE.x - 30.0).max(INFO_MIN_WIDTH);
-            let info_w = st.info_w.unwrap_or(INFO_WIDTH).clamp(INFO_MIN_WIDTH, max_info);
+            // [2026-12-03] The District tool's options (story, dials) need
+            // more room than the others.
+            let min_info = if p.tools.tool == Tool::District { DISTRICT_MIN_WIDTH } else { INFO_MIN_WIDTH };
+            let max_info = (full.width() - TREE_WIDTH - TILE.x - 30.0).max(min_info);
+            let info_w = st.info_w.unwrap_or(INFO_WIDTH).clamp(min_info, max_info);
             let tree_r = Rect::from_min_size(full.min, egui::vec2(TREE_WIDTH, full.height()));
             let info_r = Rect::from_min_max(egui::pos2(full.right() - info_w, full.top()), full.max);
             let grid_r = Rect::from_min_max(egui::pos2(tree_r.right() + 8.0, full.top()), egui::pos2(info_r.left() - 8.0, full.bottom()));

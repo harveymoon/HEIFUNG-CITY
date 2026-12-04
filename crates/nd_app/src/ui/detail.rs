@@ -248,7 +248,9 @@ pub fn plant_color(k: PowerPlantKind) -> Color32 {
 
 const IMPORT: Color32 = Color32::from_rgb(200, 120, 230);
 const EXPORT: Color32 = Color32::from_rgb(120, 225, 245);
-const DEMAND: Color32 = Color32::from_rgb(255, 90, 90);
+/// [2026-12-03] White (with a dark edge, `pane::stacked_bars`): the red it
+/// was blended into the geothermal bars.
+const DEMAND: Color32 = Color32::from_rgb(250, 250, 255);
 /// Batteries: delivering (above the axis) and their charge level.
 pub const BATTERY: Color32 = Color32::from_rgb(90, 235, 170);
 /// [r13-leftovers] Incinerators in the plant table.
@@ -402,7 +404,7 @@ pub fn power(ui: &mut egui::Ui, p: &mut UiCtx) {
         let mut lg: Vec<(&str, Color32)> = series.iter().map(|s| (s.name.as_str(), s.color)).collect();
         lg.push(("demand (line)", DEMAND));
         pane::legend(ui, &lg);
-        hint(ui, "Each hour's supply stacked by source above the line: the plants by kind, the batteries giving back, what the regional grid sold. Below the line, where a surplus went: into the batteries first, then sold to the region. The red line is what the city wanted.");
+        hint(ui, "Each hour's supply stacked by source above the line: the plants by kind, the batteries giving back, what the regional grid sold. Below the line, where a surplus went: into the batteries first, then sold to the region. The white line is what the city wanted.");
 
         // [grid-weather] What power cost and how hot it was, hour by hour.
         heading(ui, "Grid price and temperature, last 72 hours");

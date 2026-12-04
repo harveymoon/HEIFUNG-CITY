@@ -216,26 +216,6 @@ impl World {
         })
     }
 
-    /// [footbridge] Keep crosswalk `k` at grade under its footbridge, or
-    /// let the bridge replace it (the default). Free either way.
-    pub fn set_crosswalk_kept(&mut self, k: u32, keep: bool) -> Result<(), String> {
-        let v = self.crossing_view(k).ok_or("no such crosswalk")?;
-        if v.upgrade != CrossingUpgrade::Footbridge {
-            return Err("only a crosswalk under a footbridge can be kept or removed".into());
-        }
-        if v.kept == keep {
-            return Ok(());
-        }
-        if !self.crosswalks.set_keep_crosswalk(v.mid, v.dir, keep) {
-            return Err("no footbridge rule there".into());
-        }
-        self.rebuild_walk();
-        self.peds.buttons.clear();
-        self.refresh_crossings_now();
-        self.events.push(SimEvent::RoadsChanged);
-        Ok(())
-    }
-
     /// [footbridge] Middles of the crosswalks replaced by footbridges: the
     /// street painter leaves their zebras (and walk lights) out.
     pub fn closed_crosswalks(&self) -> Vec<Vec2> {

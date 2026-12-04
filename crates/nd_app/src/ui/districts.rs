@@ -24,9 +24,8 @@ pub const TOOL_HINT: &str = "Drag to paint the selected district (a new one star
 
 /// The District tool's parameters.
 pub fn sub_pane(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState) {
-    // [r25-stories] The city's story, over everything no district holds.
-    super::city_story::city_row(ui, sim);
-    ui.separator();
+    // [2026-12-03] Harvey: no City story row here (the city's story is set
+    // at New Game and in City Data); Random sits by the district's own story.
     ui.horizontal_wrapped(|ui| {
         for (m, label) in [(DistrictMode::Brush, "Brush"), (DistrictMode::Polygon, "Polygon")] {
             if ui.selectable_label(tools.district.mode == m, label).clicked() {
@@ -66,6 +65,14 @@ pub fn sub_pane(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState) {
     hint(ui, TOOL_HINT);
 }
 
+/// The stories the city already has: in a district other than `except`, or
+/// as the city story.
+fn stories_in_city(w: &nd_sim::World, except: u16) -> Vec<Story> {
+    let mut v: Vec<Story> = w.districts.list.iter().filter(|d| d.id != except).filter_map(|d| d.story).collect();
+    v.extend(w.districts.city_story());
+    v
+}
+
 /// [stories] Name, story and policies of one district, editable. The story
 /// sets the building types; the policy dials and the height limit are the
 /// player's to fine-tune.
@@ -78,16 +85,36 @@ fn policy_editor(ui: &mut egui::Ui, sim: &mut Sim, id: u16, rename: &mut String)
             change.name = Some(rename.clone());
         }
         ui.label(egui::RichText::new("story").weak());
+        // [2026-12-03] The stories split by whether the city has them yet
+        // (in another district or as the city story), so the ones still
+        // missing are easy to find.
+        let in_city = stories_in_city(&sim.world, id);
         egui::ComboBox::from_id_salt(("story", id)).width(190.0).selected_text(egui::RichText::new(d.story_label()).color(GOLD)).show_ui(ui, |ui| {
             if ui.selectable_label(d.story.is_none() && !d.is_custom(), "No story").on_hover_text("Grows like the city around it; policies off").clicked() {
                 change.story = Some(None);
             }
-            for s in Story::ALL {
-                if ui.selectable_label(d.story == Some(s), s.label()).on_hover_text(format!("{}\n\nSets {}", s.backstory(), s.sets())).clicked() {
-                    change.story = Some(Some(s));
+            for (title, have) in [("NOT YET IN THE CITY", false), ("ALREADY IN THE CITY", true)] {
+                let list: Vec<Story> = Story::ALL.into_iter().filter(|s| in_city.contains(s) == have).collect();
+                if list.is_empty() {
+                    continue;
+                }
+                ui.separator();
+                ui.label(egui::RichText::new(title).small().weak());
+                for s in list {
+                    if ui.selectable_label(d.story == Some(s), s.label()).on_hover_text(format!("{}\n\nSets {}", s.backstory(), s.sets())).clicked() {
+                        change.story = Some(Some(s));
+                    }
                 }
             }
         });
+        if ui.button("Random").on_hover_text("A story at random, one the city does not have yet when there is one").clicked() {
+            let fresh: Vec<Story> = Story::ALL.into_iter().filter(|s| !in_city.contains(s) && d.story != Some(*s)).collect();
+            let pool: Vec<Story> = if fresh.is_empty() { Story::ALL.into_iter().filter(|s| d.story != Some(*s)).collect() } else { fresh };
+            if !pool.is_empty() {
+                let k = nd_sim::hash::mix2(sim.world.clock.tick, id as u64) as usize % pool.len();
+                change.story = Some(Some(pool[k]));
+            }
+        }
         // [supertall] The district's height limit.
         let mut capped = d.height_limit.is_some();
         if ui.checkbox(&mut capped, "Height limit").on_hover_text("Nothing new rises over it here: towers and ordinary buildings alike (standing ones stay)").changed() {
@@ -195,6 +222,9 @@ pub fn page(ui: &mut egui::Ui, p: &mut UiCtx) {
         pane::kpi(ui, "residents in districts", egui::RichText::new(format!("{}", stats.iter().map(|s| s.residents).sum::<u32>())));
         pane::kpi(ui, "visitors staying", egui::RichText::new(format!("{}", stats.iter().map(|s| s.tourists_staying).sum::<u32>())));
     });
+    // [r25-stories] The city's own story (moved here from the District
+    // tool's pane, 2026-12-03).
+    super::city_story::city_row(ui, p.sim);
     heading(ui, "Every district");
     if stats.is_empty() {
         hint(ui, "No districts yet. Pick the District tool (9) and paint one over the map.");

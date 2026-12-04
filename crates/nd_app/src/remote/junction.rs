@@ -257,14 +257,6 @@ pub fn command(cmd: &Value, w: &mut World, tools: &mut ToolState) -> Result<Valu
         w.set_crossing_upgrade(k, upgrade)?;
         done.push(format!("crosswalk {k}: {}", upgrade.label()));
     }
-    // [footbridge] Keep the crosswalk under a footbridge at grade (true), or
-    // let the bridge replace it (false, the default).
-    if let Some(keep) = opt_bool(cmd, "keep_crosswalk")? {
-        let view = w.intersection_view(at).ok_or("the junction is gone")?;
-        let k = pick_crossing(cmd, &view, "keep_crosswalk")?;
-        w.set_crosswalk_kept(k, keep)?;
-        done.push(format!("crosswalk {k}: {}", if keep { "kept under its footbridge" } else { "replaced by its footbridge" }));
-    }
     if opt_bool(cmd, "open")? == Some(true) {
         tools.junction_editor = crate::ui::junction::EditorState::open(w, at);
         if let (Some(e), Some(i)) = (tools.junction_editor.as_mut(), opt_u64(cmd, "select_approach")?) {

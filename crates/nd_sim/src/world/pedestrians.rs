@@ -489,6 +489,13 @@ impl World {
         p
     }
 
+    /// [r27-walkjam] What a walker at crossing `cr` sees, for probes and
+    /// the inspector: the gap in moving traffic (s), a driver standing at it
+    /// `GREEN_WAIT` or more, and one the crossing itself holds.
+    pub fn crossing_wait_why(&self, cr: u32) -> (f32, bool, bool) {
+        (self.crossing_gap(cr, 0.5), self.driver_waiting(cr, crate::pedestrians::GREEN_WAIT), self.driver_held_by_crossing(cr))
+    }
+
     /// On the way to a shift that has already started.
     pub(super) fn late_for_work(&self, id: CitizenId, purpose: Purpose) -> bool {
         if purpose != Purpose::Work {
@@ -529,6 +536,30 @@ impl World {
         let Some((mut pts, _)) = self.walk.route(from, dest) else { return false };
         if pts.last().is_none_or(|p| p.distance(dest) > 1e-3) {
             pts.push(dest);
+        }
+        *path = pts;
+        *idx = 0;
+        true
+    }
+
+    /// [r27-walkjam] `replan_walk`, round crossing `cr`: the walker has
+    /// stood at it `WALK_STUCK` ticks. Taken only when the way round is not
+    /// far longer than the rest of the walk (`DETOUR_FACTOR`).
+    fn replan_walk_avoiding(&self, path: &mut Vec<Vec2>, idx: &mut usize, cr: u32) -> bool {
+        use crate::pedestrians::{DETOUR_EXTRA, DETOUR_FACTOR};
+        if *idx == 0 || *idx >= path.len() {
+            return false;
+        }
+        let from = path[*idx - 1];
+        let Some(&dest) = path.last() else { return false };
+        let Some((mut pts, _)) = self.walk.route_avoiding(from, dest, cr) else { return false };
+        if pts.last().is_none_or(|p| p.distance(dest) > 1e-3) {
+            pts.push(dest);
+        }
+        let len = |v: &[Vec2]| v.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+        let rest = from.distance(path[*idx]) + len(&path[*idx..]);
+        if len(&pts) > rest * DETOUR_FACTOR + DETOUR_EXTRA || pts.windows(2).any(|w| self.walk.crossing_between(w[0], w[1]) == Some(cr)) {
+            return false;
         }
         *path = pts;
         *idx = 0;
@@ -583,8 +614,16 @@ impl World {
             // made the gap, so a stream of walkers round the end of a dead
             // end kept the cars turning there standing for minutes,
             // "braking for someone crossing the road" (K37, K38, K47).
-            if !jammed && self.driver_waiting(cr, crate::pedestrians::GREEN_WAIT) {
+            // [r27-walkjam] Stood here `WALK_STUCK` ticks (no way round
+            // worth taking): the standing car is not about to go, and a
+            // lawful gap will do, as at a zebra: drivers this slow stop for
+            // someone stepping out (they watch an unmarked crossing in use).
+            let stuck = self.clock.tick.saturating_sub(since) >= crate::pedestrians::WALK_STUCK;
+            if !jammed && !stuck && self.driver_waiting(cr, crate::pedestrians::GREEN_WAIT) {
                 return None;
+            }
+            if stuck {
+                return (gap >= LAWFUL_GAP).then_some(false);
             }
             // Unmarked (a dead end, a roundabout's lanes): nobody gives way,
             // so a gap long enough to get across, plus the walker's margin.
@@ -647,7 +686,7 @@ impl World {
                 let keep = KEEP_SPREAD.0 + (KEEP_SPREAD.1 - KEEP_SPREAD.0) * hash01(seed, 0x5eed, 1);
                 // [sc-people] Slower for small children and the old.
                 let pace = (PACE.0 + (PACE.1 - PACE.0) * hash01(seed, 0x9ace, 2)) * crate::pedestrians::age_pace(self.citizens[id].age);
-                Walker { key: (usize::MAX, 0, 0), base: start, side: 0.0, keep, crossing: None, waiting: None, bold: false, against: false, caution, hedonism, pace, room: (-SIDESTEP_MAX, SIDESTEP_MAX), room_leg: usize::MAX }
+                Walker { key: (usize::MAX, 0, 0), base: start, side: 0.0, keep, crossing: None, waiting: None, bold: false, against: false, caution, hedonism, pace, room: (-SIDESTEP_MAX, SIDESTEP_MAX), room_leg: usize::MAX, tried: 0 }
             }
         };
         if w.key != key {
@@ -659,6 +698,7 @@ impl World {
             w.waiting = None;
             w.against = false;
             w.room_leg = usize::MAX;
+            w.tried = 0;
         }
         // [emergency] Everyone at their own pace.
         // [social] Walking with a friend: the slower one sets the pace.
@@ -699,8 +739,23 @@ impl World {
                             let c = &self.walk.crossings[cr as usize];
                             let gone = c.closed || c.shut;
                             let tired = c.kind == CrossingKind::Jay && tick.saturating_sub(since) >= JAY_GIVE_UP;
-                            if (gone || tired) && self.replan_walk(path, idx) {
-                                if gone {
+                            // [r27-walkjam] Or stood at one that will not
+                            // open (`WALK_STUCK`): once, round it, when the
+                            // way round is not far out of the way.
+                            let lit = self.peds.crossings.get(cr as usize).is_some_and(|i| i.signal.is_some()) || c.button;
+                            let stuck_after = if lit { crate::pedestrians::WALK_STUCK_SIGNAL } else { crate::pedestrians::WALK_STUCK };
+                            let stuck = !gone && !tired && c.kind != CrossingKind::Jay && tick.saturating_sub(since) >= stuck_after && w.tried != cr + 1;
+                            if stuck {
+                                w.tried = cr + 1;
+                            }
+                            let round = stuck && self.replan_walk_avoiding(path, idx, cr);
+                            if stuck && !round {
+                                self.peds.stuck_steps_total += 1;
+                            }
+                            if round || ((gone || tired) && self.replan_walk(path, idx)) {
+                                if round {
+                                    self.peds.stuck_replans_total += 1;
+                                } else if gone {
                                     self.peds.replans_total += 1;
                                     self.peds.uses.entry(cr).or_default().replans += 1;
                                 } else {
@@ -1195,6 +1250,131 @@ mod tests {
         // follows the signal timing and so the town's traffic: a sample, so
         // a band rather than a rate.
         assert!(bold >= 3 && bold < 30, "rebels sometimes cross against the light on an empty road: {bold} of 30");
+    }
+
+    /// [r27-walkjam] Walkers coming up behind someone standing still on a
+    /// pavement with room beside them go round, not into a line behind.
+    #[test]
+    fn walkers_pass_someone_standing_on_the_pavement() {
+        let mut w = town();
+        quiet(&mut w);
+        let route = w.walk.route(Vec2::new(-250.0, -8.0), Vec2::new(-30.0, -8.0)).expect("a pavement route").0;
+        // The point of the route 100 m along: where the one standing stands.
+        let mut along = 0.0;
+        let mut stand = route[0];
+        let mut dir = Vec2::X;
+        for p in route.windows(2) {
+            let l = p[0].distance(p[1]);
+            if along + l >= 100.0 {
+                dir = (p[1] - p[0]).normalize();
+                stand = p[0] + dir * (100.0 - along);
+                break;
+            }
+            along += l;
+        }
+        let ids: Vec<CitizenId> = w.citizens.keys().take(11).collect();
+        let (still_one, others) = (ids[0], &ids[1..]);
+        let still_path = vec![stand, stand + dir * 50.0];
+        let seed = w.citizens[still_one].seed;
+        walker(&mut w, still_one, seed, still_path.clone());
+        let tick = w.clock.tick;
+        w.peds.walkers.insert(still_one, Walker { key: path_key(&still_path), base: stand, pace: 0.0, waiting: Some((0, 1, tick)), ..Default::default() });
+        for &id in others {
+            let seed = w.citizens[id].seed;
+            walker(&mut w, id, seed, route.clone());
+        }
+        let mut stood: HashMap<CitizenId, u32> = HashMap::new();
+        let mut worst = 0;
+        for _ in 0..150 {
+            run(&mut w, 1);
+            let at = w.citizens[still_one].pos;
+            for &id in others {
+                let c = &w.citizens[id];
+                if !matches!(c.activity, Activity::Traveling { .. }) {
+                    continue;
+                }
+                let behind = (at - c.pos).dot(dir);
+                let e = stood.entry(id).or_insert(0);
+                *e = if c.pos.distance(c.prev_pos) < 0.3 && behind > -0.5 && behind < 6.0 { *e + 1 } else { 0 };
+                worst = worst.max(*e);
+            }
+            if others.iter().all(|&id| !matches!(w.citizens[id].activity, Activity::Traveling { .. })) {
+                break;
+            }
+        }
+        assert!(worst <= 2, "someone stood behind the one standing still for {worst} ticks");
+        assert!(others.iter().all(|&id| !matches!(w.citizens[id].activity, Activity::Traveling { .. })), "everyone got past and there");
+    }
+
+    /// [r27-walkjam] A walker who has stood at a crossing far longer than
+    /// its light ever takes (one that will not open) plans round it, by the
+    /// junction's other crosswalks, and gets there.
+    #[test]
+    fn a_walker_at_a_crossing_that_never_opens_plans_round_it() {
+        let mut w = town();
+        quiet(&mut w);
+        run(&mut w, 1);
+        let (cr, k, ap, a, b) = crosswalk(&w);
+        let u = (b - a).normalize();
+        let (path, _) = w.walk.route(a - u * 6.0, b + u * 6.0).expect("a way over");
+        assert!(path.windows(2).any(|p| w.walk.crossing_between(p[0], p[1]) == Some(cr)), "planned over the crosswalk");
+        until_dont_walk(&mut w, k, ap);
+        let id = w.citizens.keys().next().unwrap();
+        walker(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], path);
+        let mut guard = 0;
+        while !w.peds.walkers.get(&id).is_some_and(|s| s.waiting.is_some_and(|x| x.0 == cr)) && guard < 30 {
+            run(&mut w, 1);
+            guard += 1;
+        }
+        let st = w.peds.walkers[&id];
+        let (_, i, _) = st.waiting.expect("waiting at the kerb for the walk light");
+        // As if it had stood there all along.
+        w.peds.walkers.insert(id, Walker { waiting: Some((cr, i, w.clock.tick - crate::pedestrians::WALK_STUCK_SIGNAL)), ..st });
+        run(&mut w, 1);
+        assert_eq!(w.peds.stuck_replans_total, 1, "planned round it");
+        let Activity::Traveling { path, .. } = &w.citizens[id].activity else { panic!("still walking") };
+        assert!(!path.windows(2).any(|p| w.walk.crossing_between(p[0], p[1]) == Some(cr)), "not over that crosswalk");
+        for _ in 0..300 {
+            run(&mut w, 1);
+            if !matches!(w.citizens[id].activity, Activity::Traveling { .. }) {
+                break;
+            }
+        }
+        assert!(!matches!(w.citizens[id].activity, Activity::Traveling { .. }), "got there");
+        assert_eq!(w.peds.uses.get(&cr).map_or(0, |x| x.at_grade), 0, "never over the stuck crosswalk");
+    }
+
+    /// [r27-walkjam] At an unmarked crossing a driver standing there, held
+    /// by others on it, keeps the walkers coming up back a few ticks; one
+    /// who has stood `WALK_STUCK` goes (drivers this slow stop for someone
+    /// stepping out). On Harvey's DC2 bikes standing in the road on such a
+    /// crossing held the cars, and the walkers stood for the cars for good.
+    #[test]
+    fn a_walker_stuck_at_an_unmarked_crossing_goes() {
+        let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+        w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
+        w.add_path(&[Vec2::new(0.0, 60.0), Vec2::new(0.0, 0.0)]);
+        w.add_path(&[Vec2::new(0.0, 0.0), Vec2::new(0.0, -60.0)]);
+        // The path's crossing, unmarked (as over a short street between two
+        // junctions on Harvey's DC2: nothing painted, nobody gives way).
+        let cr = w.walk.crossings.iter().position(|c| c.kind == CrossingKind::Zebra && c.mid.length() < 3.0).expect("the path's crossing") as u32;
+        w.walk.crossings[cr as usize].kind = CrossingKind::Informal;
+        w.refresh_crossings_now();
+        let (l, s) = w.peds.crossings[cr as usize].lanes[0];
+        let car = w.traffic.spawn_car(CitizenId::default(), None, vec![l], (s - 5.0).max(0.0), s + 20.0, 0);
+        let c = &mut w.traffic.cars[car];
+        c.v = 0.0;
+        c.stalled = 900.0;
+        c.wait = crate::traffic::Wait::Yield;
+        let mut holds = std::collections::BTreeMap::new();
+        holds.insert(l, vec![crate::traffic::Hold { s: s - 1.0, depth: 4.0, crossing: cr }]);
+        w.traffic.peds.holds = holds;
+        assert!(w.driver_held_by_crossing(cr), "the crossing holds the driver");
+        let walker = Walker { caution: 0.5, ..Default::default() };
+        let tick = w.clock.tick;
+        let id = CitizenId::default();
+        assert_eq!(w.may_cross(id, &walker, cr, tick - crate::pedestrians::JAM_WALK_THROUGH, false), None, "just come up: lets the driver go");
+        assert_eq!(w.may_cross(id, &walker, cr, tick - crate::pedestrians::WALK_STUCK, false), Some(false), "stood there long: goes, lawfully");
     }
 
     #[test]
