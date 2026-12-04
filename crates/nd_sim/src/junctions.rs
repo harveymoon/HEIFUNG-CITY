@@ -351,12 +351,15 @@ pub struct Crosswalks {
     pub removed_on_load: Option<(u32, u32)>,
 }
 
-/// [r27-crossings] What the Crosswalk tool's last step changed: the placed
-/// crosswalks and rules as they were, and the money (negative: refunded).
+/// [r27-crossings] What the Crosswalk tool's last step changed, and only
+/// that: the placed crosswalk it took away or moved (with its kind), the
+/// one it laid or moved it to, and the money (negative: refunded). A
+/// snapshot of every rule took back other edits made since (a junction's
+/// footbridge built in the Intersection editor vanished, unpaid).
 #[derive(Clone, Debug, Default)]
 pub struct CrosswalkToolUndo {
-    pub placed: Vec<PlacedCrossing>,
-    pub rules: Vec<CrossingRule>,
+    pub was: Option<(PlacedCrossing, CrossingUpgrade)>,
+    pub now: Option<PlacedCrossing>,
     pub paid: f32,
     pub label: String,
 }

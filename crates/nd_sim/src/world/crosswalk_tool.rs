@@ -95,15 +95,40 @@ impl World {
         })
     }
 
-    fn crosswalk_snapshot(&self, paid: f32, label: &str) -> CrosswalkToolUndo {
-        CrosswalkToolUndo { placed: self.crosswalks.placed.clone(), rules: self.crosswalks.rules.clone(), paid, label: label.to_string() }
-    }
-
     fn crosswalks_changed(&mut self) {
         self.rebuild_walk();
         self.peds.buttons.clear();
         self.refresh_crossings_now();
         self.events.push(SimEvent::RoadsChanged);
+    }
+
+    /// Lay a placed crosswalk of `kind` at `at`: refused (and nothing left
+    /// of it) where a footbridge would stand in another's way.
+    fn lay_crosswalk(&mut self, at: Vec2, dir: Vec2, kind: CrossingUpgrade) -> Result<(), String> {
+        self.crosswalks.placed.push(PlacedCrossing { at, dir });
+        self.crosswalks.set(at, dir, kind);
+        self.crosswalks_changed();
+        if kind == CrossingUpgrade::Footbridge {
+            let clash = self.crosswalk_at(at, 2.5).and_then(|k| {
+                let (top, stairs) = self.walk.footbridge_plan(k, &self.roads)?;
+                self.footbridge_clash(k, top, &stairs)
+            });
+            if let Some(e) = clash {
+                self.take_up_crosswalk(at, dir);
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    /// Take up the placed crosswalk at `at` (no rebuild).
+    fn take_up_crosswalk(&mut self, at: Vec2, dir: Vec2) {
+        self.crosswalks.placed.retain(|p| p.at.distance(at) > 0.5);
+        self.crosswalks.set(at, dir, CrossingUpgrade::None);
+    }
+
+    fn crosswalk_kind(&self, p: PlacedCrossing) -> CrossingUpgrade {
+        self.crosswalks.find(p.at, p.dir).map_or(CrossingUpgrade::None, |r| r.upgrade)
     }
 
     /// [r27-crossings] Place a crosswalk on the street at `p`: a zebra
@@ -121,44 +146,37 @@ impl World {
         if self.economy.treasury < cost {
             return Err(format!("not enough money: it costs {cost:.0}"));
         }
-        let undo = self.crosswalk_snapshot(cost, kind_label(kind));
-        self.crosswalks.placed.push(PlacedCrossing { at, dir });
-        self.crosswalks.set(at, dir, kind);
-        self.crosswalks_changed();
-        // A footbridge that would stand in another's way: not built.
-        if kind == CrossingUpgrade::Footbridge {
-            let clash = self.crosswalk_at(at, 2.5).and_then(|k| {
-                let (top, stairs) = self.walk.footbridge_plan(k, &self.roads)?;
-                self.footbridge_clash(k, top, &stairs)
-            });
-            if let Some(e) = clash {
-                self.crosswalks.placed = undo.placed;
-                self.crosswalks.rules = undo.rules;
-                self.crosswalks_changed();
-                return Err(e);
-            }
-        }
+        self.lay_crosswalk(at, dir, kind)?;
         self.economy.debit_item(Flow::Construction, cost, Item::Named("crosswalks".into()));
-        self.crosswalks.tool_undo = Some(undo);
+        self.crosswalks.tool_undo = Some(CrosswalkToolUndo { was: None, now: Some(PlacedCrossing { at, dir }), paid: cost, label: kind_label(kind).into() });
         Ok(at)
     }
 
     /// [r27-crossings] Move the placed crosswalk near `from` to the street
-    /// at `to`, keeping its kind. Free (the paint and the parts move).
+    /// at `to`, keeping its kind: built anew there (the same checks and the
+    /// same price as placing it; a footbridge may not stand in another's
+    /// way), the old one taken up (half back for its parts, as on removal).
     pub fn move_crosswalk(&mut self, from: Vec2, to: Vec2) -> Result<Vec2, String> {
         let i = self.crosswalks.placed_near(from, PICK_M).ok_or("no placed crosswalk here")?;
         let old = self.crosswalks.placed[i];
-        let kind = self.crosswalks.find(old.at, old.dir).map_or(CrossingUpgrade::None, |r| r.upgrade);
+        let kind = self.crosswalk_kind(old);
         let (at, dir) = self.crosswalk_spot(to)?;
         if self.crossing_too_close(at, dir, Some(old.at)) {
             return Err("there is a crossing over this street just here".into());
         }
-        let undo = self.crosswalk_snapshot(0.0, "move");
-        self.crosswalks.set(old.at, old.dir, CrossingUpgrade::None);
-        self.crosswalks.placed[i] = PlacedCrossing { at, dir };
-        self.crosswalks.set(at, dir, kind);
-        self.crosswalks_changed();
-        self.crosswalks.tool_undo = Some(undo);
+        let cost = ZEBRA_COST + kind.cost() - kind.cost() * 0.5;
+        if self.economy.treasury < cost {
+            return Err(format!("not enough money: moving it costs {cost:.0}"));
+        }
+        self.take_up_crosswalk(old.at, old.dir);
+        if let Err(e) = self.lay_crosswalk(at, dir, kind) {
+            self.crosswalks.placed.insert(i.min(self.crosswalks.placed.len()), old);
+            self.crosswalks.set(old.at, old.dir, kind);
+            self.crosswalks_changed();
+            return Err(e);
+        }
+        self.economy.debit_item(Flow::Construction, cost, Item::Named("crosswalks".into()));
+        self.crosswalks.tool_undo = Some(CrosswalkToolUndo { was: Some((old, kind)), now: Some(PlacedCrossing { at, dir }), paid: cost, label: "move".into() });
         Ok(at)
     }
 
@@ -167,25 +185,35 @@ impl World {
     pub fn remove_crosswalk(&mut self, p: Vec2) -> Result<(), String> {
         let i = self.crosswalks.placed_near(p, PICK_M).ok_or("no placed crosswalk here (a junction's crosswalks are set in the Intersection editor)")?;
         let old = self.crosswalks.placed[i];
-        let kind = self.crosswalks.find(old.at, old.dir).map_or(CrossingUpgrade::None, |r| r.upgrade);
+        let kind = self.crosswalk_kind(old);
         let back = kind.cost() * 0.5;
-        let undo = self.crosswalk_snapshot(-back, "removal");
-        self.crosswalks.placed.remove(i);
-        self.crosswalks.set(old.at, old.dir, CrossingUpgrade::None);
+        self.take_up_crosswalk(old.at, old.dir);
         self.crosswalks_changed();
         if back > 0.0 {
             self.economy.credit_item(Flow::Construction, back, Item::Named("crosswalks".into()));
         }
-        self.crosswalks.tool_undo = Some(undo);
+        self.crosswalks.tool_undo = Some(CrosswalkToolUndo { was: Some((old, kind)), now: None, paid: -back, label: "removal".into() });
         Ok(())
     }
 
     /// [r27-crossings] Take back the Crosswalk tool's last step (its money
-    /// too).
+    /// too), and nothing else: other crosswalk edits made since stay.
     pub fn undo_crosswalk(&mut self) -> Result<String, String> {
-        let u = self.crosswalks.tool_undo.take().ok_or("nothing to undo")?;
-        self.crosswalks.placed = u.placed;
-        self.crosswalks.rules = u.rules;
+        let u = self.crosswalks.tool_undo.clone().ok_or("nothing to undo")?;
+        if let Some(n) = u.now {
+            if self.crosswalks.placed_near(n.at, 0.5).is_none() {
+                self.crosswalks.tool_undo = None;
+                return Err("that crosswalk has been changed since".into());
+            }
+        }
+        self.crosswalks.tool_undo = None;
+        if let Some(n) = u.now {
+            self.take_up_crosswalk(n.at, n.dir);
+        }
+        if let Some((p, kind)) = u.was {
+            self.crosswalks.placed.push(p);
+            self.crosswalks.set(p.at, p.dir, kind);
+        }
         self.crosswalks_changed();
         if u.paid > 0.0 {
             self.economy.credit_item(Flow::Construction, u.paid, Item::Named("crosswalks".into()));
@@ -306,5 +334,64 @@ mod tests {
         assert!((cash - w.economy.treasury - 2.0 * ZEBRA_COST - CrossingUpgrade::Button.cost()).abs() < 1.0);
         w.undo_crosswalk().expect("undo the button");
         assert!((cash - w.economy.treasury - ZEBRA_COST).abs() < 1.0, "its money back");
+    }
+
+    /// The review's cases: a footbridge placed, moved under the same checks
+    /// and price as placing, and an undo that takes back only its own step.
+    #[test]
+    fn a_footbridge_is_placed_and_moved_under_the_same_checks_and_undo_keeps_other_edits() {
+        let mut w = street_world();
+        let cash = w.economy.treasury;
+        let price = ZEBRA_COST + CrossingUpgrade::Footbridge.cost();
+        let a = w.place_crosswalk(Vec2::new(-150.0, 0.0), CrossingUpgrade::Footbridge).expect("a footbridge");
+        assert_eq!(w.walk.footbridges.len(), 1, "built");
+        assert!((cash - w.economy.treasury - price).abs() < 1.0, "paid for");
+        let b = w.place_crosswalk(Vec2::new(150.0, 0.0), CrossingUpgrade::Footbridge).expect("a second footbridge");
+        assert_eq!(w.walk.footbridges.len(), 2);
+        // A street running beside the main one, 12 m off: a footbridge on
+        // it stands in the way of one on the main street close by (their
+        // stairs share the strip between), wherever its middle is.
+        w.add_road(&[Vec2::new(-300.0, 12.0), Vec2::new(-60.0, 12.0)], 1, 1);
+        let first = a;
+        let mut refused = 0;
+        for x in (-200..-100).step_by(5) {
+            let to = Vec2::new(x as f32, 12.0);
+            let Ok((spot, dir)) = w.crosswalk_spot(to) else { continue };
+            if w.crossing_too_close(spot, dir, None) {
+                continue;
+            }
+            // Wherever placing one is refused, moving one there is refused
+            // too (and the moved one stays, unpaid); where placing is fine,
+            // moving costs as placing, less the old one's parts.
+            let placed = w.place_crosswalk(to, CrossingUpgrade::Footbridge);
+            if placed.is_ok() {
+                w.undo_crosswalk().expect("undo the trial");
+            }
+            let before = w.economy.treasury;
+            let moved = w.move_crosswalk(b, to);
+            assert_eq!(placed.is_err(), moved.is_err(), "at {to}: place {placed:?} move {moved:?}");
+            if let Ok(at) = moved {
+                assert!((before - w.economy.treasury - (price - CrossingUpgrade::Footbridge.cost() * 0.5)).abs() < 1.0, "moving costs as placing, less the old parts");
+                assert!(w.walk.footbridges.iter().any(|f| w.walk.crossings[f.crossing as usize].mid.distance(at) < 2.0));
+                w.undo_crosswalk().expect("undo the move");
+                assert!((before - w.economy.treasury).abs() < 1.0, "its money back");
+            } else {
+                refused += 1;
+                assert!(w.walk.footbridges.iter().any(|f| w.walk.crossings[f.crossing as usize].mid.distance(b) < 2.0), "still where it was");
+                assert!((before - w.economy.treasury).abs() < 1.0, "nothing paid");
+            }
+        }
+        assert!(refused > 0, "a spot on the street beside where the first footbridge's stairs are in the way");
+        assert!(w.crosswalks.placed_near(first, 1.0).is_some());
+        assert_eq!(w.walk.footbridges.len(), 2);
+        // An edit elsewhere after the tool's last step (here a rule set the
+        // way the Intersection editor sets one) survives its undo.
+        let c = w.place_crosswalk(Vec2::new(60.0, 0.0), CrossingUpgrade::None).expect("a zebra");
+        let other = (Vec2::new(0.0, 12.0), Vec2::Y);
+        w.crosswalks.set(other.0, other.1, CrossingUpgrade::Button);
+        w.undo_crosswalk().expect("undo the zebra");
+        assert!(w.crosswalks.placed_near(c, 1.0).is_none(), "the zebra is gone");
+        assert!(w.crosswalks.find(other.0, other.1).is_some_and(|r| r.upgrade == CrossingUpgrade::Button), "the other edit stays");
+        assert!(w.crosswalks.placed_near(a, 1.0).is_some() && w.crosswalks.placed_near(b, 1.0).is_some());
     }
 }
