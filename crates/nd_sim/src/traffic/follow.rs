@@ -124,7 +124,7 @@ impl Traffic {
                         // movement crosses or merges into this one's
                         // (`traffic/conflict.rs`).
                         let barging = run.is_some() || car.drive.profile.ignores_signals;
-                        if !barging && Self::gives_way_here(ring, inter, lane) && (self.yield_legacy || dist < Self::give_way_reach(car)) && self.give_way_at(car, lane, next, inter, approach).is_some() {
+                        if !barging && Self::gives_way_here(ring, inter, lane) && (self.legacy_rules() || dist < Self::give_way_reach(car)) && self.give_way_at(car, lane, next, inter, approach).is_some() {
                             return (dist - 1.0 + IDM_MIN_GAP, 0.0, Wait::Yield, None);
                         }
                     }

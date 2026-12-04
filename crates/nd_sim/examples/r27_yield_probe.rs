@@ -174,6 +174,28 @@ fn main() {
                 let r = r.split(|ch: char| ch == '(' || ch == ' ' || ch == '{').next().unwrap_or("").to_string();
                 let on_conn = tr.net.lanes[here as usize].is_connector();
                 let mut extra = String::new();
+                if matches!(r.as_str(), "Pedestrians" | "Jaywalker") {
+                    // The crossing it stops for and how far the nearest walker
+                    // or rider on it is from where this car's lane crosses.
+                    let mut base = -c.s;
+                    let mut found = None;
+                    for k in c.idx..(c.idx + 6).min(c.route.len()) {
+                        let l = c.route[k];
+                        for m in [&tr.peds.holds, &tr.peds.watch] {
+                            if let Some(h) = m.get(&l).and_then(|hs| hs.iter().filter(|h| base + h.s >= -0.5 && base + h.s < 60.0).min_by(|a, b| a.s.total_cmp(&b.s))) {
+                                if found.is_none() {
+                                    found = Some((l, *h));
+                                }
+                            }
+                        }
+                        base += tr.net.lanes[l as usize].length;
+                    }
+                    if let Some((l, h)) = found {
+                        let (p, _) = tr.net.lanes[l as usize].point_at(h.s + h.depth * 0.5);
+                        let d = w.peds.occupants.iter().filter(|o| o.0 == h.crossing).filter_map(|o| w.citizens.get(o.1)).map(|cz| cz.pos.distance(p)).fold(f32::INFINITY, f32::min);
+                        extra = format!(" [walker {}]", if d < 3.5 { "in its lane" } else if d < 7.0 { "next lane" } else if d < 12.0 { "7-12 m" } else if d.is_finite() { "over 12 m" } else { "none on it" });
+                    }
+                }
                 if r == "GiveWay" && !on_conn {
                     let lane = &tr.net.lanes[here as usize];
                     let next_conn = c.route.get(c.idx + 1).is_some_and(|&n| tr.net.lanes[n as usize].is_connector());

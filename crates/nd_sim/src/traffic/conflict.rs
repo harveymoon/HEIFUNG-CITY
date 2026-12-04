@@ -219,7 +219,21 @@ impl LaneNetwork {
     }
 }
 
+/// [r27-yield] `ND_YIELD_LEGACY=1` in the environment: the old give-way
+/// rules in a game or probe, for before/after pictures and runs on one
+/// build (read once).
+fn legacy_env() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("ND_YIELD_LEGACY").is_ok_and(|v| v == "1"))
+}
+
 impl Traffic {
+    /// [r27-yield] The give-way rules before r27 (`yield_legacy`, or
+    /// `ND_YIELD_LEGACY=1`): measurement only.
+    pub(super) fn legacy_rules(&self) -> bool {
+        self.yield_legacy || legacy_env()
+    }
+
     /// [r27-yield] The connector car `o` will take at intersection `inter`
     /// (on its route within the next few lanes), if any.
     pub(super) fn connector_at(&self, o: &Car, inter: &Intersection) -> Option<LaneId> {
@@ -362,7 +376,7 @@ impl Traffic {
     pub(super) fn give_way_at(&self, car: &Car, lane: &Lane, conn: LaneId, inter: &Intersection, approach: usize) -> Option<(YieldRule, Option<CarId>)> {
         let nl = &self.net.lanes[conn as usize];
         let prev = car.route[car.idx];
-        if self.yield_legacy {
+        if self.legacy_rules() {
             return self.give_way_legacy(car, lane, nl, inter, approach);
         }
         if !inter.signalized {

@@ -205,7 +205,7 @@ impl Traffic {
                     nl.is_connector() && !nl.green
                 });
                 if red && car.drive.running != car.route.get(k + 1).copied() {
-                    take(base + s, PED_BRAKE, Wait::Signal);
+                    take(base + s, PED_BRAKE, if self.legacy_rules() { Wait::Yield } else { Wait::Signal });
                 }
             }
             base += self.net.lanes[l as usize].length;
