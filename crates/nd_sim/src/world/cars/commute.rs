@@ -2,10 +2,6 @@
 
 use super::*;
 
-/// [r21-trips] Weight of each finished drive in the town's running drive
-/// overhead (`CarStats::drive_overhead`): some 4,600 drives a day on
-/// Harvey's day-82 city, so about a day's worth sets it.
-const DRIVE_OVERHEAD_RATE: f32 = 0.002;
 /// [r25-commute] A trip that begins within this of the home's door set
 /// off from home (the door, the kerb, the car parked outside).
 const FROM_HOME_REACH: f32 = 80.0;
@@ -174,8 +170,7 @@ impl World {
         // [r22-traffic] (CL15) A drive begun from the car at the door was
         // already under way (`start_drive` ran first): its start was wiped
         // here, so its time was never measured (the whole trip counted as
-        // the drive, the walk from the car included) and the town's drive
-        // overhead learned only from drives fetched from a car further off.
+        // the drive, the walk from the car included).
         if !matches!(c.activity, Activity::Driving { .. }) {
             c.commute.drive_since = 0;
         }
@@ -217,9 +212,7 @@ impl World {
         let (walk, bike) = (self.config.walk_speed.max(0.1), self.config.bike_speed.max(0.1));
         let Some(c) = self.citizens.get_mut(id) else { return };
         let Some(mode) = c.commute.mode.take() else { return };
-        let mut overhead: Option<f32> = None;
         let mut eta: Option<(f32, f32)> = None;
-        let started = c.commute.started;
         let minutes = tick.saturating_sub(c.commute.started) as f32;
         let d = c.commute.distance;
         let frail = matches!(c.stage(), crate::citizens::LifeStage::Child | crate::citizens::LifeStage::Retiree);
@@ -243,17 +236,11 @@ impl World {
                 // are the parking's share.
                 let free = d * 1.3 / (9.0 * secs) + 4.0;
                 let driving = if c.commute.drive_minutes > 0.0 { c.commute.drive_minutes - c.commute.searched / secs } else { minutes };
-                // [r21-trips] How much longer than free flow drives here
-                // take, for the next driver's estimate (a drive actually
+                // [r26-traffic] The drive against the navigation ETA it set
+                // off with (a report: `CarStats::eta_*`; a drive actually
                 // timed only).
-                if c.commute.drive_minutes > 0.0 {
-                    let o = &mut overhead;
-                    *o = Some((driving - free).clamp(0.0, super::jam::OVERHEAD_CAP));
-                    // [r26-traffic] The drive against the navigation ETA it
-                    // set off with (a report: `CarStats::eta_*`).
-                    if c.commute.eta_drive > 0.0 {
-                        eta = Some((c.commute.eta_drive, driving.max(0.0)));
-                    }
+                if c.commute.drive_minutes > 0.0 && c.commute.eta_drive > 0.0 {
+                    eta = Some((c.commute.eta_drive, driving.max(0.0)));
                 }
                 let jam = (driving - free * 2.0 - 5.0).max(0.0) / 30.0;
                 let search = c.commute.searched / secs / 20.0;
@@ -270,13 +257,6 @@ impl World {
         };
         c.commute.feel(mode, pain);
         c.commute.last_minutes = minutes as u32;
-        if let Some(x) = overhead {
-            let st = &mut self.vehicles.stats;
-            st.drive_overhead_n = (st.drive_overhead_n + 1).min(500);
-            let k = (1.0 / st.drive_overhead_n as f32).max(DRIVE_OVERHEAD_RATE);
-            st.drive_overhead += (x - st.drive_overhead) * k;
-            self.learn_drive_hour(started, x);
-        }
         if let Some((e, d)) = eta {
             let st = &mut self.vehicles.stats;
             st.eta_drives_today += 1;

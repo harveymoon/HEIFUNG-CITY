@@ -2,16 +2,13 @@
 //! 2026-12-02) and "Footbridge all lanes".
 
 use super::*;
+use crate::world::test_util::TestCity;
 use crate::junctions::CrossingUpgrade;
 use crate::traffic::{LaneKind, LEFT, RIGHT, STRAIGHT};
 
-fn flat() -> World {
-    World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() })
-}
-
 /// A crossroads of two-lane-each-way streets (signals, U-turns).
 fn crossroads() -> World {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 2, 2);
     w.add_road(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 2, 2);
     w
@@ -189,7 +186,7 @@ fn a_left_ban_outlives_paths_and_automatic_arrows() {
 /// street is not banned from that approach unasked.
 #[test]
 fn a_new_arm_at_a_junction_set_by_paths_drops_them_and_says_so() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 2, 2);
     w.add_road(&[Vec2::new(0.0, 0.0), Vec2::new(0.0, -300.0)], 2, 2);
     let (k, seg, ai) = west(&w);

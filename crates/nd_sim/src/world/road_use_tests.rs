@@ -3,13 +3,8 @@
 //! lots along it; a road from before keeps what its lanes made it.
 
 use super::*;
+use crate::world::test_util::TestCity;
 use crate::roads::RoadUse;
-
-fn flat() -> World {
-    let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
-    w.economy.treasury = 5_000_000.0;
-    w
-}
 
 fn one_way(car_only: Option<bool>) -> Gesture {
     Gesture::Road { points: vec![Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], lanes_fwd: 3, lanes_bwd: 0, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only }
@@ -28,7 +23,7 @@ fn the_street(w: &World) -> &crate::roads::Segment {
 
 #[test]
 fn a_three_lane_one_way_mixed_street_keeps_its_pavements_and_lots() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().treasury(5_000_000.0).build();
     build(&mut w, one_way(Some(false)));
     let s = the_street(&w);
     assert_eq!(s.road_use(), RoadUse::Mixed);
@@ -45,13 +40,13 @@ fn a_three_lane_one_way_mixed_street_keeps_its_pavements_and_lots() {
 
 #[test]
 fn the_same_road_set_to_cars_only_is_a_highway_and_fronts_nothing() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().treasury(5_000_000.0).build();
     build(&mut w, one_way(Some(true)));
     let s = the_street(&w);
     assert_eq!(s.road_use(), RoadUse::CarOnly);
     assert!(s.is_highway() && s.fronts_nothing());
     // Two lanes, cars only: still no pavements, though not a highway.
-    let mut w2 = flat();
+    let mut w2 = TestCity::flat().quiet().treasury(5_000_000.0).build();
     build(&mut w2, Gesture::Road { points: vec![Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], lanes_fwd: 2, lanes_bwd: 0, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: Some(true) });
     let s = the_street(&w2);
     assert!(!s.is_highway() && s.is_motorway() && s.fronts_nothing());
@@ -59,7 +54,7 @@ fn the_same_road_set_to_cars_only_is_a_highway_and_fronts_nothing() {
 
 #[test]
 fn an_older_road_keeps_the_use_its_lanes_gave_it_and_loads_so() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().treasury(5_000_000.0).build();
     let id = build(&mut w, one_way(None));
     assert!(the_street(&w).is_highway(), "a 3-lane one-way road from before is a highway");
     // A save from before the field: no car_only anywhere.
@@ -97,7 +92,7 @@ fn road_use_is_read_as_before_when_unset() {
 /// Esplanade, flag day 7: "it just erased the whole industrial zoning").
 #[test]
 fn a_car_only_ramp_onto_a_zoned_avenue_keeps_the_avenue_and_its_lots() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().treasury(5_000_000.0).build();
     build(&mut w, Gesture::Road { points: vec![Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], lanes_fwd: 2, lanes_bwd: 2, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: Some(false) });
     build(&mut w, Gesture::Road { points: vec![Vec2::new(-400.0, 160.0), Vec2::new(400.0, 160.0)], lanes_fwd: 3, lanes_bwd: 0, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: Some(true) });
     w.add_zone(vec![Vec2::new(-380.0, 8.0), Vec2::new(380.0, 8.0), Vec2::new(380.0, 60.0), Vec2::new(-380.0, 60.0)], LandUse::Industrial);
@@ -146,7 +141,7 @@ fn a_car_only_ramp_onto_a_zoned_avenue_keeps_the_avenue_and_its_lots() {
 /// Mixed.
 #[test]
 fn a_car_only_setting_that_never_reached_its_pieces_keeps_the_road_open_on_load() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().treasury(5_000_000.0).build();
     let id = build(&mut w, Gesture::Road { points: vec![Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], lanes_fwd: 2, lanes_bwd: 2, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: Some(false) });
     w.add_zone(vec![Vec2::new(-380.0, 8.0), Vec2::new(380.0, 8.0), Vec2::new(380.0, 60.0), Vec2::new(-380.0, 60.0)], LandUse::Industrial);
     let lots = w.lots.values().filter(|l| l.land_use == LandUse::Industrial && l.usable()).count();

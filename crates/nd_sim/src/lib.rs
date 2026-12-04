@@ -119,6 +119,12 @@ pub(crate) mod rng_save;
 pub(crate) mod seg_match;
 /// Ready-made cities (the demo district) for the app, tests and probes.
 pub mod scenarios;
+/// [r28-hygiene] (#34) Test fixtures for other crates' tests: `cargo test` with
+/// the `testkit` feature (a dev-dependency on `nd_sim` with it).
+#[cfg(feature = "testkit")]
+pub mod testkit {
+    pub use crate::world::test_util::TestCity;
+}
 pub mod services;
 /// [waterfront] Waterfront lots, public beaches and private jetties.
 pub mod shore;

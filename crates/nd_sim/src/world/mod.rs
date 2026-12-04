@@ -32,9 +32,10 @@ mod closed_ways;
 mod movebugs_tests;
 /// [r11-lot-memory] Recording what stood on each lot (`crate::lot_memory`).
 mod lot_memory;
-/// [rf-simworld] Fixtures shared by the world's test files.
-#[cfg(test)]
-mod test_util;
+/// [rf-simworld] Fixtures shared by the world's test files; [r28-hygiene]
+/// its `TestCity` is `nd_sim::testkit::TestCity` with the `testkit` feature.
+#[cfg(any(test, feature = "testkit"))]
+pub(crate) mod test_util;
 #[cfg(test)]
 mod flags_s_tests;
 #[cfg(test)]

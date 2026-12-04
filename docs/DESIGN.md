@@ -2308,7 +2308,7 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   it (`plan_parking`): the building's own space, a car park with room within 400 m (walk and fee,
   driven to straight away, `Errand::ToLot`), a free kerb slot by the door, else the hunt
   (`expected_parking`, each parking capped at 60 minutes). Lifts and cabs use the same ETA. The
-  old town-wide `CarStats::drive_overhead` is a report only (each drive capped at 120 minutes);
+  old town-wide drive overhead and the per-tick jam grid were deleted in r28-hygiene;
   `CarStats::eta_*` compare each drive with the ETA it set off with. Walking grows costly past
   1 km and is out past 3 km when another way exists (strolls, benches and parks exempt); the bike
   falls off past 5 km; with no other way an outing that can wait is given up and a needed long

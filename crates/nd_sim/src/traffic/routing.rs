@@ -2,16 +2,31 @@
 //! and rerouting a stalled car.
 
 use super::*;
-use std::sync::atomic::{AtomicU64, Ordering as Mem};
+use std::sync::atomic::Ordering as Mem;
+#[cfg(any(test, feature = "probes"))]
+use std::sync::atomic::AtomicU64;
+
+/// [r28-hygiene] A probe counter bumped: only with the `probes` feature (and
+/// in tests); the game and the other builds skip the atomics.
+macro_rules! probe_add {
+    ($c:ident, $n:expr) => {
+        #[cfg(any(test, feature = "probes"))]
+        $c.fetch_add($n as u64, Mem::Relaxed);
+    };
+}
 
 /// [r23-roads] Route searches run, and those that gave up at the expansion
 /// cap, since the process started: for probes (`route_search_stats`).
 /// Counting only; nothing in the sim reads them.
+#[cfg(any(test, feature = "probes"))]
 static SEARCHES: AtomicU64 = AtomicU64::new(0);
+#[cfg(any(test, feature = "probes"))]
 static CAP_HITS: AtomicU64 = AtomicU64::new(0);
+#[cfg(any(test, feature = "probes"))]
 static EXPANDED: AtomicU64 = AtomicU64::new(0);
 
 /// [r23-roads] (searches, searches that hit the cap, lanes expanded) so far.
+#[cfg(any(test, feature = "probes"))]
 pub fn route_search_stats() -> (u64, u64, u64) {
     (SEARCHES.load(Mem::Relaxed), CAP_HITS.load(Mem::Relaxed), EXPANDED.load(Mem::Relaxed))
 }
@@ -39,33 +54,42 @@ pub fn set_lane_landmarks(on: bool) {
 }
 
 /// [r24-routing] Probes: record every search's lanes expanded and time.
+#[cfg(any(test, feature = "probes"))]
 static RECORD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(any(test, feature = "probes"))]
 static SAMPLES: std::sync::Mutex<Vec<(u32, f32)>> = std::sync::Mutex::new(Vec::new());
 /// [r24-routing] Landmark builds and their total microseconds.
+#[cfg(any(test, feature = "probes"))]
 static LM_BUILDS: AtomicU64 = AtomicU64::new(0);
+#[cfg(any(test, feature = "probes"))]
 static LM_BUILD_US: AtomicU64 = AtomicU64::new(0);
 
 /// [r24-routing] Start (or stop) recording each search's lanes expanded
 /// and microseconds; [`take_route_samples`] hands them over.
+#[cfg(any(test, feature = "probes"))]
 pub fn record_route_searches(on: bool) {
     RECORD.store(on, Mem::Relaxed);
 }
 
 /// [r24-routing] The recorded searches since the last call: (lanes
 /// expanded, microseconds) each.
+#[cfg(any(test, feature = "probes"))]
 pub fn take_route_samples() -> Vec<(u32, f32)> {
     SAMPLES.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
 }
 
 /// [r24-routing] Searches found to have no route by the look back from
 /// the goal (`Landmarks::reaches_back`), without a search.
+#[cfg(any(test, feature = "probes"))]
 static NO_WAY_BACK: AtomicU64 = AtomicU64::new(0);
 /// [r24-routing] Probes: the searches that hit the cap (start, goal, lanes
 /// avoided, a step avoided, start in a pocket, plain or re-plan weights).
+#[cfg(any(test, feature = "probes"))]
 static CAPPED: std::sync::Mutex<Vec<(LaneId, LaneId, usize, bool, bool, bool)>> = std::sync::Mutex::new(Vec::new());
 
 /// [r24-routing] Searches with no route found by the look back from the
 /// goal so far.
+#[cfg(any(test, feature = "probes"))]
 pub fn no_way_back_stats() -> u64 {
     NO_WAY_BACK.load(Mem::Relaxed)
 }
@@ -73,11 +97,13 @@ pub fn no_way_back_stats() -> u64 {
 /// [r24-routing] The searches that hit the cap while recording, since the
 /// last call: (start, goal, lanes avoided, a step avoided, start in a
 /// pocket, re-plan weights).
+#[cfg(any(test, feature = "probes"))]
 pub fn take_capped_searches() -> Vec<(LaneId, LaneId, usize, bool, bool, bool)> {
     CAPPED.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
 }
 
 /// [r24-routing] (landmark builds, total milliseconds) so far.
+#[cfg(any(test, feature = "probes"))]
 pub fn landmark_build_stats() -> (u64, f64) {
     (LM_BUILDS.load(Mem::Relaxed), LM_BUILD_US.load(Mem::Relaxed) as f64 / 1000.0)
 }
@@ -321,18 +347,20 @@ impl LaneNetwork {
         }
         let Some(goal_lane) = self.lanes.get(goal as usize) else { return (None, false) };
         let to = goal_lane.point_at(s_end).0;
-        let record = RECORD.load(Mem::Relaxed);
-        let t0 = record.then(std::time::Instant::now);
-        let (found, expansions, capped) = SEARCH.with(|cell| {
+        #[cfg(any(test, feature = "probes"))]
+        let t0 = RECORD.load(Mem::Relaxed).then(std::time::Instant::now);
+        let (found, _expansions, capped) = SEARCH.with(|cell| {
             let mut scratch = cell.borrow_mut();
             scratch.begin(self.lanes.len());
             self.route_search_in(&mut scratch, start, s_start, goal, s_end, to, d, alt)
         });
-        LAST_EXPANDED.with(|c| c.set(expansions as u32));
+        #[cfg(test)]
+        LAST_EXPANDED.with(|c| c.set(_expansions as u32));
+        #[cfg(any(test, feature = "probes"))]
         if let Some(t0) = t0 {
             let us = t0.elapsed().as_secs_f32() * 1e6;
             if let Ok(mut v) = SAMPLES.lock() {
-                v.push((expansions as u32, us));
+                v.push((_expansions as u32, us));
             }
         }
         if alt && crate::walk::verify_routes() {
@@ -367,7 +395,7 @@ impl LaneNetwork {
         // [r15-lots] (F10) Or the goal is in a pocket and the caller may go in.
         let start_trapped = self.trap.get(start as usize).copied().unwrap_or(false) || (d.into_traps && self.trap.get(goal as usize).copied().unwrap_or(false));
         let mut open = BinaryHeap::new();
-        SEARCHES.fetch_add(1, Mem::Relaxed);
+        probe_add!(SEARCHES, 1);
         let rooms = self.room.get(self);
         // [r24-routing] Goals no search can reach, known without one (the
         // plain search combed every lane it could reach, up to the cap,
@@ -410,7 +438,7 @@ impl LaneNetwork {
         if let Some(l) = lm {
             let budget = if d.lanes.is_empty() && d.step.is_none() { REACH_BACK_PLAIN } else { REACH_BACK_DETOUR };
             if l.reaches_back(start, goal, d.lanes, no_steps, budget) == Some(false) {
-                NO_WAY_BACK.fetch_add(1, Mem::Relaxed);
+                probe_add!(NO_WAY_BACK, 1);
                 return (None, 0, false);
             }
         }
@@ -431,7 +459,7 @@ impl LaneNetwork {
                 continue;
             }
             if lane == goal && expanded > 0 {
-                EXPANDED.fetch_add(expansions as u64, Mem::Relaxed);
+                probe_add!(EXPANDED, expansions);
                 let mut route = vec![goal];
                 let mut cur = goal;
                 while let Some(prev) = sc.came(cur) {
@@ -450,20 +478,21 @@ impl LaneNetwork {
             if expansions == REACH_BACK_AT {
                 if let Some(l) = lm {
                     if l.reaches_back(start, goal, d.lanes, no_steps, usize::MAX) == Some(false) {
-                        NO_WAY_BACK.fetch_add(1, Mem::Relaxed);
-                        EXPANDED.fetch_add(expansions as u64, Mem::Relaxed);
+                        probe_add!(NO_WAY_BACK, 1);
+                        probe_add!(EXPANDED, expansions);
                         return (None, expansions, false);
                     }
                 }
             }
             if expansions > cap {
-                CAP_HITS.fetch_add(1, Mem::Relaxed);
+                probe_add!(CAP_HITS, 1);
+                #[cfg(any(test, feature = "probes"))]
                 if RECORD.load(Mem::Relaxed) {
                     if let Ok(mut v) = CAPPED.lock() {
                         v.push((start, goal, d.lanes.len(), d.step.is_some(), start_trapped, d.queue_cost != QUEUE_COST));
                     }
                 }
-                EXPANDED.fetch_add(expansions as u64, Mem::Relaxed);
+                probe_add!(EXPANDED, expansions);
                 return (None, expansions, true);
             }
             let gl = sc.g(lane).expect("a lane on the heap has a cost");
@@ -521,19 +550,8 @@ impl LaneNetwork {
                 }
             }
         }
-        EXPANDED.fetch_add(expansions as u64, Mem::Relaxed);
+        probe_add!(EXPANDED, expansions);
         (None, expansions, false)
-    }
-
-    /// [r24-routing] For probes: one search, by landmarks or plain, as a
-    /// trip (`replan` false) or a stalled car's re-plan weighs it: (the
-    /// route and its cost, gave up at the cap, lanes expanded).
-    #[doc(hidden)]
-    pub fn probe_route(&self, start: LaneId, s_start: f32, goal: LaneId, s_end: f32, replan: bool, alt: bool) -> (Option<(Vec<LaneId>, f32)>, bool, u32) {
-        let d = if replan { Detour { queue_cost: REPLAN_QUEUE_COST, turnback_cost: TURNBACK_COST, ..Detour::PLAIN } } else { Detour::PLAIN };
-        LAST_EXPANDED.with(|c| c.set(0));
-        let (r, capped) = self.route_search_by(start, s_start, goal, s_end, &d, alt);
-        (r, capped, LAST_EXPANDED.with(|c| c.get()))
     }
 
     /// [r24-routing] The landmarks the route searches use on this network
@@ -724,6 +742,7 @@ impl Detour<'static> {
 thread_local! {
     /// [r24-routing] Lanes expanded by the last search on this thread (for
     /// tests).
+    #[cfg(test)]
     pub(super) static LAST_EXPANDED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// [review] Scratch for the lane A*, reused across searches instead of
     /// two fresh hash maps per call.
@@ -789,6 +808,7 @@ impl Rooms {
             Some(LANE_CHANGE_COST + change_cost(ring, room).1)
         };
         let lm = super::landmarks::Landmarks::build(net, ahead, beside);
+        #[cfg(any(test, feature = "probes"))]
         if let Some(l) = &lm {
             LM_BUILDS.fetch_add(1, Mem::Relaxed);
             LM_BUILD_US.fetch_add((l.build_ms * 1000.0) as u64, Mem::Relaxed);

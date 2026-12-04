@@ -107,6 +107,7 @@ const TOUCH_REACH: f32 = 170.0;
 const SALT: u64 = 0xBAC_C107;
 /// [r26-backlots] (review) Wall time spent in the nightly back-lot pass
 /// (prune, offers, resales), for probes; not saved, not read by the sim.
+#[cfg(feature = "probes")]
 static NIGHT_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// A neighbour of a back plot and what it would make of it: `why_not`
@@ -554,14 +555,17 @@ impl World {
     /// hash to offer them again: the other neighbours (or the business that
     /// moved into the building) now get the first look the same night.
     pub(super) fn use_back_lots_with(&mut self, returned: &[LotId]) {
+        #[cfg(feature = "probes")]
         let t = std::time::Instant::now();
         self.use_back_lots_inner(returned);
+        #[cfg(feature = "probes")]
         NIGHT_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// [r26-backlots] For probes: milliseconds spent in the nightly
     /// back-lot pass so far in this process (`use_back_lots`, `prune_back_lots`).
     #[doc(hidden)]
+    #[cfg(feature = "probes")]
     pub fn back_lots_night_ms() -> f64 {
         NIGHT_NS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6
     }
@@ -702,8 +706,10 @@ impl World {
     /// went under (closed, run down) goes back to the city.
     /// Returns the plots the city took back tonight (in key order).
     pub(super) fn prune_back_lots(&mut self) -> Vec<LotId> {
+        #[cfg(feature = "probes")]
         let t = std::time::Instant::now();
         let back = self.prune_back_lots_inner();
+        #[cfg(feature = "probes")]
         NIGHT_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
         back
     }

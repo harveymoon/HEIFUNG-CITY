@@ -4,18 +4,14 @@
 //! old saves.
 
 use super::*;
-use crate::landscape::LandscapeParams;
+use crate::world::test_util::TestCity;
 use crate::mind::IdleMind;
 use crate::pressure::PressureKind;
-
-fn flat() -> World {
-    World::new(WorldConfig { landscape: LandscapeParams::flat(), ..WorldConfig::test_town() })
-}
 
 /// A grid of streets with industrial, commercial and residential blocks:
 /// plenty of vacant lots of every kind a pressure might want.
 fn town() -> World {
-    let mut w = flat();
+    let mut w = TestCity::flat().build();
     for i in -2..=2 {
         let c = i as f32 * 160.0;
         w.add_road(&[Vec2::new(-360.0, c), Vec2::new(360.0, c)], 1, 1);
@@ -388,7 +384,7 @@ fn a_lot_need_reads_as_what_to_zone() {
 /// lists them, too small.
 #[test]
 fn a_pressure_held_for_want_of_a_lot_says_what_lot() {
-    let mut w = flat();
+    let mut w = TestCity::flat().build();
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
     let sq = |x0: f32, y0: f32, s: f32| vec![Vec2::new(x0, y0), Vec2::new(x0 + s, y0), Vec2::new(x0 + s, y0 + s), Vec2::new(x0, y0 + s)];
     w.add_zone(sq(-200.0, 8.0, 18.0), LandUse::Industrial);

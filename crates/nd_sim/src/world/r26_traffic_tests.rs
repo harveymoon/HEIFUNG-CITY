@@ -142,22 +142,13 @@ fn the_eta_reads_each_lane_at_its_speed_now() {
 }
 
 #[test]
-fn the_car_is_timed_by_its_route_not_a_town_wide_overhead() {
+fn the_car_is_timed_by_its_route() {
     let (mut w, shop, _lot, _) = town(false);
     let c = resident(&mut w);
     let home = w.citizens[c].home.unwrap();
     w.give_car_parked(c, w.building_entrance(home).unwrap());
     let q = query(&w, c, shop, Purpose::Shop(Resource::Goods));
-    let car = |w: &World| w.mode_options(c, &q).into_iter().find(|o| o.mode == TripMode::Car).map(|o| o.minutes);
-    let before = car(&w).expect("the car is an option");
-    // Two hours of "overhead" learned from cars circling for hours: the
-    // estimate does not move (it is a report only now).
-    let st = &mut w.vehicles.stats;
-    st.drive_overhead = 500.0;
-    st.overhead_by_hour = [500.0; 24];
-    st.overhead_by_hour_n = [200; 24];
-    let after = car(&w).unwrap();
-    assert_eq!(before, after);
+    let before = w.mode_options(c, &q).into_iter().find(|o| o.mode == TripMode::Car).map(|o| o.minutes).expect("the car is an option");
     assert!(before < 150.0, "a drive of a few hundred metres, parking and the walks: {before:.0} clock minutes");
 }
 

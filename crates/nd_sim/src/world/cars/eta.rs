@@ -8,8 +8,7 @@
 //! with room within a few minutes' walk, a free kerb slot by the door, and
 //! only where none of those is there the hunt (what parking has cost
 //! drivers there lately). This replaced the town-wide "drive overhead"
-//! learned from finished drives (`CarStats::drive_overhead`, now a report
-//! only): a few pathological drives (cars circling for hours, a delivered
+//! learned from finished drives (deleted in r28-hygiene): a few pathological drives (cars circling for hours, a delivered
 //! pickup) poisoned it to two hours on Harvey's DC2, and almost nobody
 //! drove.
 //!
