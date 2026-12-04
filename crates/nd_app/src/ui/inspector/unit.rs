@@ -25,7 +25,7 @@ pub(super) fn unit(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, 
         nd_sim::UnitKind::PoliceCar => egui::Color32::from_rgb(90, 150, 255),
         nd_sim::UnitKind::Ambulance => egui::Color32::from_rgb(240, 240, 240),
     };
-    ui.label(egui::RichText::new(format!("{} {}", u.kind.call_sign(), u.number)).font(crate::ui::theme::lead()).color(IVORY).strong());
+    crate::ui::card::title(ui, &format!("{} {}", u.kind.call_sign(), u.number));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         tag(ui, &capitalise(u.kind.label()), kind_col);

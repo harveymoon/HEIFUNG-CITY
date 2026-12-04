@@ -8,7 +8,7 @@ use bevy_egui::egui;
 use nd_sim::world::ferry_routes::{LineEnd, LineKind};
 use nd_sim::{BuildingId, World};
 
-use super::{hint, neon, section, WARN};
+use super::{hint, section, WARN};
 use crate::tools::Selection;
 
 const FLY_KEY: &str = "ferry_route_fly";
@@ -137,7 +137,7 @@ pub fn ship_card(ui: &mut egui::Ui, w: &World, selection: &mut Selection, id: nd
         *selection = Selection::None;
         return;
     };
-    neon(ui, &crate::ferry_select::ship_title(w, id));
+    crate::ui::card::title(ui, &crate::ferry_select::ship_title(w, id));
     ui.label(crate::ferry_select::ship_doing(w, id));
     match s.kind {
         nd_sim::ShipKind::Freighter => {

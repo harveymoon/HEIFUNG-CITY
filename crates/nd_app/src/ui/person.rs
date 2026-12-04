@@ -3,8 +3,7 @@
 
 use bevy_egui::egui;
 use nd_minds::Personality;
-use nd_sim::citizens::TravelMode;
-use nd_sim::{Activity, Citizen, CitizenId, World};
+use nd_sim::{Citizen, CitizenId, World};
 
 use super::hint;
 use super::fmt::capitalise;
@@ -12,88 +11,105 @@ use crate::camera::{CameraFly, CameraFollow, CameraMode};
 use crate::sim::Sim;
 use crate::tools::{Selection, ToolState};
 
-/// Who they are, what they are doing and where they are going, their means
-/// and their current thought: the block both the inspector and the person
-/// pane open with.
-fn citizen_summary(ui: &mut egui::Ui, w: &World, id: nd_sim::CitizenId, c: &Citizen) {
-    let name_of = |b: Option<nd_sim::BuildingId>| b.and_then(|b| w.buildings.get(b)).map(|b| b.name.as_str());
-    let home = name_of(c.home).unwrap_or("none");
-    let work = name_of(c.work).unwrap_or("unemployed");
-    let via_transit = name_of(c.transit.map(|t| t.target));
-    let destination = match &c.activity {
-        Activity::Traveling { to, .. } | Activity::Driving { to, .. } => name_of(*to).or(via_transit),
-        Activity::Waiting { .. } | Activity::Riding { .. } | Activity::OnTrain { .. } => via_transit,
-        _ => None,
+/// [r27-panes] What they are, in one line under the name: "34, clerk at
+/// Halcyon Partners  ·  high class  ·  here since day 40".
+fn who_line(w: &World, c: &Citizen) -> String {
+    use nd_sim::citizens::LifeStage;
+    let job = c.work.and_then(|b| w.buildings.get(b)).map(|b| match c.role {
+        Some(r) => format!("{} at {}", r.label().to_lowercase(), b.name),
+        None => format!("works at {}", b.name),
+    });
+    let doing = match (c.stage(), job) {
+        (_, Some(j)) => j,
+        (LifeStage::Child, None) => "a child".to_string(),
+        (LifeStage::Retiree, None) => "retired".to_string(),
+        (LifeStage::Adult, None) if !c.can_work() => "a student".to_string(),
+        (LifeStage::Adult, None) => "out of work".to_string(),
     };
-    let rent = c.home.and_then(|h| w.buildings.get(h)).map_or(0.0, |b| b.rent);
-    let how = if c.mode == TravelMode::Bike && c.activity.is_traveling() { "  ·  by bike" } else { "" };
+    let home = if c.home.is_none() { "  ·  homeless" } else { "" };
+    format!("{}, {doing}  ·  {} class{home}  ·  here since day {}", c.age, c.class().label(), super::fmt::day(c.arrived_tick))
+}
 
-    ui.label(egui::RichText::new(Personality::from_seed(c.seed).summary()).small());
-    look_line(ui, c);
-    let _ = (destination, how);
-    // [r19-ui] Home and work are buttons at the top of the pane when they
-    // exist; the line says only what is missing.
-    if c.home.is_none() || c.work.is_none() {
-        ui.label(format!("home: {home}  ·  work: {work}"));
+/// [r27-panes] Their personality in words: the archetype and their two
+/// strongest leanings ("Survivor: careful, curious").
+fn personality_words(c: &Citizen) -> String {
+    let p = Personality::from_seed(c.seed);
+    let mut traits = [(p.sociability, "sociable"), (p.ambition, "ambitious"), (p.hedonism, "fun-loving"), (p.caution, "careful"), (p.curiosity, "curious")];
+    traits.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let strong: Vec<&str> = traits.iter().filter(|t| t.0 >= 0.5).take(2).map(|t| t.1).collect();
+    let shy = if p.sociability < 0.2 { ", keeps to themselves" } else { "" };
+    if strong.is_empty() {
+        format!("{}: easy-going{shy}", p.archetype)
+    } else {
+        format!("{}: {}{shy}", p.archetype, strong.join(", "))
     }
-    // [r19-staff] What they do there: "Truck driver at Vantage Freight".
-    if let Some(job) = c.work.and_then(|b| w.buildings.get(b)).map(|b| match c.role {
-        Some(r) => format!("{} at {}", r.label(), b.name),
-        None => format!("Works at {}", b.name),
-    }) {
-        // [r25-realmin] "7 min to work": the measured trip in real minutes,
-        // as the person feels it (the clock runs 15 times faster than the
-        // traffic), and when they set off before a shift, on the clock.
-        let to_work = c.work_trip_minutes();
-        let job = if to_work > 0 { format!("{job}  ·  {} min to work, sets off {} before the shift", w.config.real_minutes_shown(to_work), super::fmt::hours_min(c.shift_lead() as u64)) } else { job };
-        ui.label(egui::RichText::new(job).color(super::IVORY));
-    }
-    // [economy] the art scene's people
-    if nd_sim::world::is_artist(c) {
-        let studio = c.work.and_then(|b| w.buildings.get(b)).and_then(|b| b.business.as_ref()).is_some_and(|z| matches!(z.kind, nd_sim::BusinessKind::ArtStudio | nd_sim::BusinessKind::Gallery));
-        ui.label(egui::RichText::new(if studio { "Artist, working in the art scene" } else { "Artist, painting after a day job" }).small().color(egui::Color32::from_rgb(220, 150, 255)));
-    }
-    ui.label(format!(
-        "mood {:.0}%  ·  satiety {:.0}%  ·  {} class  ·  arrived day {}",
-        c.mood * 100.0,
-        c.satiety * 100.0,
-        c.class().label(),
-        super::fmt::day(c.arrived_tick)
-    ));
-    // [r24-stress] "stressed: noisy street, 90-minute commute, night shifts".
-    if let Some(line) = c.stress.line() {
-        let col = if c.stress.level >= nd_sim::stress::STRESSED { egui::Color32::from_rgb(255, 140, 90) } else { egui::Color32::from_rgb(230, 200, 120) };
-        let mut text = format!("{line}  ({:.0}%)", c.stress.level * 100.0);
-        if c.stress.off_sick(w.clock.day()) {
-            text += "  ·  off sick today";
-        }
-        ui.label(egui::RichText::new(text).color(col));
-    }
-    ui.label(format!(
-        "income ${:.0}/day  ·  rent ${:.0}/day  ·  savings ${:.0}{}",
-        c.income,
-        rent,
-        c.savings,
-        if c.rent_stress_days > 0 { format!("  ·  rent stress {}d", c.rent_stress_days) } else { String::new() }
-    ));
-    // [r21-homeless] Notice to leave their home.
+}
+
+/// [r27-panes] What needs the player's eye now, under the header: an
+/// eviction notice, off sick, hungry, behind on the rent.
+fn person_alerts(w: &World, c: &Citizen) -> Vec<(String, egui::Color32)> {
+    let mut out = Vec::new();
     if let Some(n) = c.household.and_then(|h| w.households.get(h)).and_then(|h| h.notice) {
         let left = n.days_left(w.clock.day());
-        ui.label(egui::RichText::new(format!("eviction notice: {left} day{} left ({})", if left == 1 { "" } else { "s" }, n.reason.label())).color(egui::Color32::from_rgb(255, 140, 90)));
+        out.push((format!("Eviction notice: {left} day{} left ({})", if left == 1 { "" } else { "s" }, n.reason.label()), super::WARN));
     }
-    ui.label(format!(
-        "meals at home {:.0}{}  ·  {}  ·  {}",
-        c.groceries,
-        if c.hungry_days > 0 { format!("  ·  hungry {}d", c.hungry_days) } else { String::new() },
-        if c.owns_car { "owns a car" } else { "no car" },
-        if c.owns_bike { "owns a bike" } else { "no bike" }
-    ));
+    if c.stress.off_sick(w.clock.day()) {
+        out.push(("Off sick today (stress)".to_string(), super::theme::AMBER));
+    }
+    if c.hungry_days > 0 {
+        out.push((format!("Hungry for {} day{}", c.hungry_days, if c.hungry_days == 1 { "" } else { "s" }), super::theme::AMBER));
+    }
+    if c.rent_stress_days > 0 {
+        out.push((format!("Struggling with the rent for {} day{}", c.rent_stress_days, if c.rent_stress_days == 1 { "" } else { "s" }), super::theme::AMBER));
+    }
+    out
+}
+
+/// [r27-panes] The key facts, in words: mood, stress, money, food, the
+/// commute and how they get about (the numbers on hover and in Details).
+fn person_facts(w: &World, id: CitizenId, c: &Citizen) -> Vec<super::card::Fact> {
+    use super::card::{fed_word, good_col, mood_word, Fact};
+    let mut rows = vec![Fact::col("Mood", mood_word(c.mood), good_col(c.mood)).hover(format!("{:.0}%", c.mood * 100.0))];
+    // [r24-stress] "a bit stressed: under the flight path, crime nearby".
+    match c.stress.line() {
+        Some(line) => {
+            let col = if c.stress.level >= nd_sim::stress::STRESSED { egui::Color32::from_rgb(255, 140, 90) } else { egui::Color32::from_rgb(230, 200, 120) };
+            rows.push(Fact::col("Stress", line, col).hover(format!("{:.0}%", c.stress.level * 100.0)));
+        }
+        None => rows.push(Fact::col("Stress", "calm", super::theme::GOOD)),
+    }
+    let rent = c.home.and_then(|h| w.buildings.get(h)).map_or(0.0, |b| b.rent);
+    let money = if c.stage() == nd_sim::citizens::LifeStage::Child {
+        format!("{} pocket money", super::fmt::money(c.savings as f64))
+    } else {
+        let earns = if c.income >= 0.5 { format!("earns {} a day", super::fmt::money(c.income as f64)) } else { "no income".to_string() };
+        let rent = if rent >= 0.5 { format!(", rent {} a day", super::fmt::money(rent as f64)) } else { String::new() };
+        format!("{earns}{rent}; {} saved", super::fmt::money(c.savings as f64))
+    };
+    rows.push(Fact::new("Money", money));
+    let meals = if c.groceries >= 0.5 { format!(", {:.0} meals at home", c.groceries) } else { ", nothing in the cupboard".to_string() };
+    rows.push(Fact::col("Food", format!("{}{meals}", fed_word(c.satiety)), good_col(c.satiety)).hover(format!("satiety {:.0}%", c.satiety * 100.0)));
+    // [r25-realmin] "7 min to work": the measured trip in real minutes, as
+    // the person feels it, and when they set off before a shift.
+    if c.work.is_some() {
+        let to_work = c.work_trip_minutes();
+        if to_work > 0 {
+            rows.push(Fact::new("Commute", format!("{} min, sets off {} before the shift", w.config.real_minutes_shown(to_work), super::fmt::hours_min(c.shift_lead() as u64))));
+        }
+    }
+    let mut about = match (c.owns_car, c.owns_bike) {
+        (true, true) => "has a car and a bike",
+        (true, false) => "has a car",
+        (false, true) => "has a bike",
+        (false, false) => "on foot and transit",
+    }
+    .to_string();
     // [bike-parking] Where the bike is.
     if let Some(at) = w.bike_whereabouts(id) {
-        ui.label(egui::RichText::new(format!("bike: {at}")).small());
+        about += &format!("; bike {at}");
     }
-    ui.add_space(4.0);
-    ui.label(egui::RichText::new(format!("“{}”", c.thought)).italics().color(egui::Color32::from_rgb(220, 190, 140)));
+    rows.push(Fact::new("Gets about", about));
+    rows
 }
 
 /// [clarity] What they are doing, large: "Going home to Habitat 21F", the
@@ -105,8 +121,7 @@ fn activity_heading(ui: &mut egui::Ui, w: &World, id: CitizenId) -> Option<nd_si
         return None;
     }
     let mut pick = None;
-    let col = egui::Color32::from_rgb(120, 220, 255);
-    ui.label(egui::RichText::new(capitalise(&line)).font(crate::ui::theme::lead()).color(col).strong());
+    super::card::status(ui, &line, None);
     let from = w.citizen_origin(id);
     let to = w.citizen_destination(id);
     if from.is_some() || to.is_some() {
@@ -201,11 +216,17 @@ fn memory_line(ui: &mut egui::Ui, m: &nd_sim::Memory) {
     ui.label(egui::RichText::new(format!("d{} {}  {}", super::fmt::day(m.tick), super::fmt::hhmm(m.tick), m.text)).small());
 }
 
-/// A draggable window on the selected citizen: who they are, what they are
-/// doing, where they are going, and everything they remember. The star keeps
-/// them in City Data's People, Favourites; closing the pane deselects them.
-/// `content` is the map area between the bars the window stays inside.
+/// [r27-panes] The pane on the selected citizen, in the side pane's one
+/// design (`ui/card.rs`): the header (name and favourite star, what they
+/// are, what they are doing now and where to, any alarm), the actions
+/// (Follow, Zoom to, Talk, Diary, Gift, Flag), home, work and what they own
+/// as buttons, the key facts in words and their thought; then the chat when
+/// Talk is on, and the sections they open: Life (job, household, money),
+/// Travel, Social, Memories, Who they are, Details (the raw numbers and the
+/// LLM spotlight). Closing the pane deselects them. `content` is the map
+/// area between the bars the window stays inside.
 pub fn pane(ctx: &egui::Context, sim: &mut Sim, tools: &mut ToolState, selection: &mut Selection, flags: &mut super::UiFlags, content: egui::Rect, cam: (&mut CameraFollow, &mut CameraFly, &mut CameraMode), mut committee: Option<&mut crate::committee::CommitteeRt>) {
+    use super::card;
     let (follow, fly, mode) = cam;
     let Selection::Citizen(id) = *selection else { return };
     if !sim.world.citizens.contains_key(id) {
@@ -216,81 +237,114 @@ pub fn pane(ctx: &egui::Context, sim: &mut Sim, tools: &mut ToolState, selection
     let mut go_to: Option<nd_sim::BuildingId> = None;
     let mut go_person: Option<CitizenId> = None;
     let mut open = true;
-    let title = sim.world.citizens[id].name.clone();
-    egui::Window::new(egui::RichText::new(title).color(super::IVORY).strong())
-        .id(egui::Id::new("person_pane"))
-        .open(&mut open)
-        .default_pos(egui::pos2(content.right() - 372.0, content.top() + 12.0))
-        .default_width(340.0)
-        .constrain_to(content)
-        .resizable(false)
-        .show(ctx, |ui| {
-            let star = if is_fav { "★ favourite" } else { "☆ favourite" };
-            ui.horizontal(|ui| {
-                if ui.selectable_label(is_fav, star).on_hover_text("Keep this person in the favourites list (City Data, People, Favourites)").clicked() {
+    card::show(ctx, "Person", content, &mut open, |ui| {
+        // ── Header ──
+        {
+            let w = &sim.world;
+            let c = &w.citizens[id];
+            card::title_with(ui, &c.name, |ui| {
+                let star = if is_fav { "★" } else { "☆" };
+                if ui.selectable_label(is_fav, egui::RichText::new(star).font(super::theme::lead()).color(super::GOLD)).on_hover_text("Favourite: keep this person in City Data, People, Favourites").clicked() {
                     toggle_fav = true;
                 }
-                // [voices] Their diary of today, beside the pane.
-                super::diary::button(ui);
-                // [talk] Chat with them, in the pane.
-                if committee.is_some() {
-                    super::talk::button(ui);
-                }
-                if ui.small_button("Flag for Claude (F8)").on_hover_text("Bookmark this person with a note; the remote API's `flags` command lists it").clicked() {
-                    flags.want_flag = true;
-                }
             });
-            // [camera] Follow, zoom to, a gift; their places as buttons.
-            ui.horizontal(|ui| {
-                super::follow::camera_buttons(ui, sim, Selection::Citizen(id), follow, fly, mode);
-                if let Some(msg) = super::follow::gift_button(ui, sim, id, false) {
-                    flags.message = msg;
-                }
-            });
-            if let Some(b) = places_row(ui, &sim.world, id) {
-                go_to = Some(b);
-            }
-            ui.separator();
-            if let Some(open) = committee.as_deref_mut().and_then(|rt| rt.talk_open_request.take()) {
-                super::talk::set_open(ui.ctx(), open);
-            }
-            if let Some(rt) = committee.as_deref_mut().filter(|_| super::talk::is_open(ui.ctx())) {
-                super::talk::section(ui, &mut sim.world, rt, id);
-                ui.separator();
-            }
-            let w = &sim.world;
+            card::what(ui, &who_line(w, c));
             if let Some(b) = activity_heading(ui, w, id) {
                 go_to = Some(b);
             }
-            citizen_summary(ui, w, id, &w.citizens[id]);
-            super::estate::citizen_line(ui, w, id);
-            // [ledger] The household's purse and their own pocket.
-            if let Some(h) = w.citizens[id].household.filter(|h| w.households.contains_key(*h)) {
-                super::ledger::account_section(ui, w, nd_sim::bank::Account::Household(h), "household purse");
+            for (text, col) in person_alerts(w, c) {
+                card::alert(ui, &text, col);
             }
-            super::ledger::account_section(ui, w, nd_sim::bank::Account::Person(id), "pocket");
-            spotlight_toggle(ui, &mut sim.world, id, "Spotlight: route through the LLM mind");
-            ui.separator();
-            // [r7-citizen-story] Where the car is, and the trips of today and yesterday.
-            if let Some(b) = travel_section(ui, &sim.world, id) {
-                go_to = Some(b);
+        }
+        // ── Actions ──
+        card::actions(ui, |ui| {
+            super::follow::camera_buttons(ui, sim, Selection::Citizen(id), follow, fly, mode);
+            // [talk] Chat with them, in the pane.
+            if committee.is_some() {
+                super::talk::button(ui);
             }
+            // [voices] Their diary of today, beside the pane.
+            super::diary::button(ui);
+            if let Some(msg) = super::follow::gift_button(ui, sim, id, false) {
+                flags.message = msg;
+            }
+            if ui.button("Flag (F8)").on_hover_text("Flag for Claude: bookmark this person with a note; the remote API's `flags` command lists it").clicked() {
+                flags.want_flag = true;
+            }
+        });
+        // [camera] Home, work and what they own, as buttons.
+        if let Some(b) = places_row(ui, &sim.world, id) {
+            go_to = Some(b);
+        }
+        // ── Key facts ──
+        {
+            let w = &sim.world;
+            let c = &w.citizens[id];
+            card::facts(ui, "person", person_facts(w, id, c));
+            ui.add_space(2.0);
+            card::quote(ui, &c.thought);
+        }
+        // ── Talk: the chat, while Talk is on ──
+        if let Some(open) = committee.as_deref_mut().and_then(|rt| rt.talk_open_request.take()) {
+            super::talk::set_open(ui.ctx(), open);
+        }
+        if let Some(rt) = committee.as_deref_mut().filter(|_| super::talk::is_open(ui.ctx())) {
             ui.separator();
-            super::places::citizen_places(ui, &sim.world, id);
-            // [social] Friends, rivals, groups, conversations.
-            match super::social::citizen_social(ui, &sim.world, id) {
-                Some(super::social::Pick::Citizen(c)) => go_person = Some(c),
+            super::talk::section(ui, &mut sim.world, rt, id);
+        }
+        ui.separator();
+        // ── Sections ──
+        {
+            let w = &sim.world;
+            let c = &w.citizens[id];
+            let job_note = c.work.and_then(|b| w.buildings.get(b)).map_or(String::new(), |b| b.name.clone());
+            match card::section(ui, "person", "life", "Life", &job_note, true, |ui| life_section(ui, w, id)).flatten() {
+                Some(super::social::Pick::Citizen(p)) => go_person = Some(p),
                 Some(super::social::Pick::Building(b)) => go_to = Some(b),
                 None => {}
             }
-            let c = &sim.world.citizens[id];
-            hint(ui, &format!("memories, newest first ({})", c.memories.len()));
-            egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
-                for m in c.memories.iter().rev() {
-                    memory_line(ui, m);
-                }
+            let trips = w.travel_history(id, 2).len();
+            let travel_note = format!("{trips} trip{} today and yesterday", super::fmt::s(trips));
+            if let Some(b) = card::section(ui, "person", "travel", "Travel", &travel_note, false, |ui| travel_section(ui, w, id)).flatten() {
+                go_to = Some(b);
+            }
+            let friends = w.circle_of(id).map_or(0, |k| k.friends().count());
+            let known = c.places.places.len();
+            let social_note = format!("{friends} friend{}, {known} place{} known", super::fmt::s(friends), super::fmt::s(known));
+            let social = card::section(ui, "person", "social", "Social", &social_note, false, |ui| {
+                // [social] Friends, rivals, groups, conversations.
+                let pick = super::social::citizen_social(ui, w, id);
+                super::places::citizen_places(ui, w, id);
+                pick
             });
+            match social.flatten() {
+                Some(super::social::Pick::Citizen(p)) => go_person = Some(p),
+                Some(super::social::Pick::Building(b)) => go_to = Some(b),
+                None => {}
+            }
+            card::section(ui, "person", "memories", "Memories", &format!("{}", c.memories.len()), false, |ui| {
+                egui::ScrollArea::vertical().id_salt("person_memories").max_height(220.0).show(ui, |ui| {
+                    for m in c.memories.iter().rev() {
+                        memory_line(ui, m);
+                    }
+                });
+            });
+            let words = personality_words(c);
+            card::section(ui, "person", "who", "Who they are", &words, false, |ui| {
+                card::line(ui, &words);
+                look_line(ui, c);
+            });
+        }
+        let details = {
+            let c = &sim.world.citizens[id];
+            (Personality::from_seed(c.seed).summary(), format!("mood {:.0}%  ·  satiety {:.0}%  ·  stress {:.0}%  ·  arrived day {}", c.mood * 100.0, c.satiety * 100.0, c.stress.level * 100.0, super::fmt::day(c.arrived_tick)))
+        };
+        card::section(ui, "person", "details", "Details", "the numbers, LLM spotlight", false, |ui| {
+            card::note(ui, &details.0);
+            card::note(ui, &details.1);
+            spotlight_toggle(ui, &mut sim.world, id, "Spotlight: route through the LLM mind");
         });
+    });
     if toggle_fav {
         if is_fav {
             tools.favorites.retain(|f| *f != id);
@@ -307,6 +361,48 @@ pub fn pane(ctx: &egui::Context, sim: &mut Sim, tools: &mut ToolState, selection
     if let Some(c) = go_person {
         *selection = Selection::Citizen(c);
     }
+}
+
+/// [r27-panes] Life: the job, the household (faces that select them) and
+/// its purse, their own pocket, the art scene and a super-elite's estate.
+fn life_section(ui: &mut egui::Ui, w: &World, id: CitizenId) -> Option<super::social::Pick> {
+    use super::card;
+    let c = &w.citizens[id];
+    let mut pick = None;
+    // [r19-staff] What they do there: "Truck driver at Vantage Freight".
+    if let Some(job) = c.work.and_then(|b| w.buildings.get(b)).map(|b| match c.role {
+        Some(r) => format!("{} at {}", r.label(), b.name),
+        None => format!("Works at {}", b.name),
+    }) {
+        card::line(ui, &job);
+    }
+    // [economy] the art scene's people
+    if nd_sim::world::is_artist(c) {
+        let studio = c.work.and_then(|b| w.buildings.get(b)).and_then(|b| b.business.as_ref()).is_some_and(|z| matches!(z.kind, nd_sim::BusinessKind::ArtStudio | nd_sim::BusinessKind::Gallery));
+        ui.label(egui::RichText::new(if studio { "Artist, working in the art scene" } else { "Artist, painting after a day job" }).color(egui::Color32::from_rgb(220, 150, 255)));
+    }
+    super::estate::citizen_line(ui, w, id);
+    // The household: who else lives with them, as faces that select them.
+    if let Some(h) = c.household.and_then(|h| w.households.get(h)) {
+        let others: Vec<CitizenId> = h.members.iter().copied().filter(|m| *m != id).collect();
+        if !others.is_empty() {
+            card::sub(ui, &format!("LIVES WITH  ·  {}", others.len()));
+            let mut sel = Selection::Citizen(id);
+            crate::ui::portrait::grid(ui, w, &others, 8, &mut sel);
+            if let Selection::Citizen(p) = sel {
+                if p != id {
+                    pick = Some(super::social::Pick::Citizen(p));
+                }
+            }
+        }
+    }
+    // [ledger] The household's purse and their own pocket.
+    card::sub(ui, "ACCOUNTS");
+    if let Some(h) = c.household.filter(|h| w.households.contains_key(*h)) {
+        super::ledger::account_section(ui, w, nd_sim::bank::Account::Household(h), "household purse");
+    }
+    super::ledger::account_section(ui, w, nd_sim::bank::Account::Person(id), "pocket");
+    pick
 }
 
 /// [r7-citizen-story] The car's whereabouts and the travel history: each

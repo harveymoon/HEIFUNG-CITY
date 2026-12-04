@@ -13,7 +13,7 @@ pub(super) fn card(ui: &mut egui::Ui, sim: &Sim, selection: &mut Selection, id: 
         *selection = Selection::None;
         return;
     };
-    neon(ui, &b.name);
+    crate::ui::card::title(ui, &b.name);
     let (l, _) = b.kind.size();
     ui.label(egui::RichText::new(format!("{}  ·  {:.0} m", capitalise(b.kind.label()), l)).weak());
     ui.label(capitalise(&crate::boat_select::doing(w, id)));

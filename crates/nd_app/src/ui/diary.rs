@@ -43,7 +43,7 @@ pub fn window_system(mut contexts: EguiContexts, sim: Res<Sim>, mut rt: ResMut<C
     egui::Window::new(egui::RichText::new(format!("Diary of {name}")).color(GOLD))
         .id(egui::Id::new("diary_window"))
         .open(&mut open)
-        .default_pos(egui::pos2(content.right() - 372.0 - 340.0, content.top() + 12.0))
+        .default_pos(egui::pos2(content.right() - super::card::width(content) - 36.0 - 340.0, content.top() + 12.0))
         .default_width(320.0)
         .constrain_to(content)
         .show(ctx, |ui| show(ui, &rt.voices, id, &rt.courier.backend_name(), &mut refresh));

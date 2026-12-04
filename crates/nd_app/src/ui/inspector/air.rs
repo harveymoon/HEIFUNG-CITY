@@ -10,7 +10,7 @@ pub(super) fn drone(ui: &mut egui::Ui, w: &nd_sim::World, selection: &mut Select
         *selection = Selection::None;
         return;
     };
-    neon(ui, &crate::air_select::title(w, id));
+    crate::ui::card::title(ui, &crate::air_select::title(w, id));
     ui.label(egui::RichText::new(capitalise(d.craft.label())).weak());
     ui.label(crate::air_select::doing(w, id));
     ui.horizontal(|ui| {
@@ -61,7 +61,7 @@ pub(super) fn rv(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, se
         return;
     };
     let now = w.clock.tick;
-    neon(ui, &crate::rv_select::title(w, seed));
+    crate::ui::card::title(ui, &crate::rv_select::title(w, seed));
     match r.abandoned {
         Some(since) => {
             let owner = crate::rv_select::owner_name(w, &r).map(|n| format!(" by {n}'s household")).unwrap_or_default();

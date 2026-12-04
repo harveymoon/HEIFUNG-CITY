@@ -17,7 +17,7 @@ pub(super) fn card(ui: &mut egui::Ui, w: &nd_sim::World, selection: &mut Selecti
         return;
     };
     let row = t.kind.row();
-    neon(ui, &t.name);
+    crate::ui::card::title(ui, &t.name);
     ui.label(egui::RichText::new(format!("{}  ·  {}", capitalise(row.label), row.menu)).weak());
     let doing = match (t.place, t.job) {
         (TruckPlace::Pitch { open: true, .. }, _) => {

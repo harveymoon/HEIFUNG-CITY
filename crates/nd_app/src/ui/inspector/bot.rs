@@ -12,7 +12,7 @@ pub(super) fn bot(ui: &mut egui::Ui, w: &nd_sim::World, selection: &mut Selectio
     };
     let [r, g, bl] = nd_sim::bots::fleet_colour(b.shop);
     let fleet = egui::Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, (bl * 255.0) as u8);
-    ui.label(egui::RichText::new(nd_sim::bots::bot_name(w, id)).font(crate::ui::theme::lead()).color(IVORY).strong());
+    crate::ui::card::title(ui, &nd_sim::bots::bot_name(w, id));
     let size = w.bots.fleet_of(b.shop).len();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;

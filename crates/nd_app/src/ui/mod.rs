@@ -65,6 +65,8 @@ pub mod real_place;
 /// [r25-site] The data credits window.
 pub mod credits;
 pub mod pane;
+/// [r27-panes] The side pane's one design: header, actions, facts, sections.
+pub mod card;
 pub mod people;
 mod person;
 /// [camera] A selected person's home / work / owned pins.
