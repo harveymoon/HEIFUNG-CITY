@@ -141,6 +141,7 @@ fn an_older_save_keeps_every_building_and_switches_city_lots_on_load() {
     w.lots[lot].zone = zone;
     w.buildings[station].land_use = LandUse::Residential;
     let before: Vec<(BuildingId, Vec2)> = w.buildings.iter().map(|(id, b)| (id, w.lots[b.lot].center)).collect();
+    w.as_old_save();
 
     let mut loaded = World::from_ron(&w.to_ron().unwrap()).unwrap();
     for (id, at) in &before {

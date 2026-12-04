@@ -223,6 +223,7 @@ fn an_old_save_is_laid_again_and_keeps_its_footbridges() {
     for r in &mut w.crosswalks.rules {
         r.at.x -= 5.0;
     }
+    w.as_old_save();
     let text = w.to_save_ron().expect("save");
     let back = World::from_ron(&text).expect("load");
     assert!(!back.roads.alive_segments().any(|(_, s)| s.kind == RoadKind::Path), "the stray piece is gone: laid from the plan");

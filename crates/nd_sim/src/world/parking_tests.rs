@@ -596,6 +596,7 @@ fn a_road_stops_at_a_parking_lot_the_player_placed() {
     assert!(w.structures_in_way(&pts, &[0.0, 0.0], 1, 1, crate::roads::RoadKind::Street).contains(&b), "the player's lot blocks a road through it");
     // A save from before the flag: the city's lots learn it on load.
     w.buildings[b].city_parking = false;
+    w.as_old_save();
     let w = World::from_ron(&w.to_ron().expect("saves")).expect("loads");
     assert!(w.buildings[b].city_parking);
 }

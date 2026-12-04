@@ -138,7 +138,7 @@ fn context() -> String {
 
 /// Where the logs go: beside the saves.
 fn log_dir() -> PathBuf {
-    PathBuf::from(crate::ui::saves::DIR)
+    PathBuf::from(crate::saves::DIR)
 }
 
 /// `crash.log`, or the `n`th older one.

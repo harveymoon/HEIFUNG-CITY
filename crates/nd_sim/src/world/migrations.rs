@@ -1,0 +1,429 @@
+//! [r28-saves] Save versions. Every fix-up an older save needs is one
+//! numbered [`Migration`] in [`MIGRATIONS`], run once: only for a save whose
+//! `version` is older than the migration's. What a load rebuilds every time
+//! (caches that are not saved) is `World::rebuild_derived` (`save.rs`).
+//!
+//! A new fix-up is a new row at the end with the next number; `SAVE_VERSION`
+//! follows the table. Tests that fake an older save set `world.version` to
+//! the version before the migration they test.
+//!
+//! A row is only for a save format that play no longer makes. A fix for a
+//! state play can still leave (a newcomer with no birth day yet, job
+//! titles out of step since the hourly pass, a ferry rider off the deck,
+//! a car-only setting its pieces never took) is a repair in `after_load`
+//! that runs on every load:
+//! `perf_probe livecheck <save> <ticks>` plays a city on with this build and
+//! loads it again as every older version, and a row that changes it is a
+//! repair, not a migration.
+//!
+//! Dropped eras (Harvey 2026-12-04, "drop very old save eras: yes"): the
+//! oldest save still in use is the October 8 format of the committed
+//! `tests/fixtures/legacy_town.ron`. Saves from before it lose these
+//! fix-ups: one household per citizen made from nothing but a repair
+//! (`repair_households`), looks for people saved without one, the first
+//! project numbered and named, docks retiered by an old daily update, and
+//! the lenient first rebuild of a save from before lots were cut from parcels.
+
+use super::*;
+
+/// When a migration runs in the load (`World::after_load`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Stage {
+    /// On the saved data, before the caches are rebuilt.
+    Data,
+    /// After the caches are rebuilt (it reads them: ports, the land value
+    /// inputs, lot footprints), before the economy settles.
+    Settled,
+}
+
+/// One save fix-up: runs on a save whose version is below `version`.
+pub(super) struct Migration {
+    pub version: u32,
+    pub name: &'static str,
+    pub stage: Stage,
+    pub run: fn(&mut World),
+}
+
+/// Every save fix-up, oldest first. Versions rise by one per row.
+pub(super) const MIGRATIONS: &[Migration] = &[
+    Migration { version: 2, name: "commute trip keys and real minutes", stage: Stage::Data, run: World::migrate_commute_minutes },
+    Migration { version: 3, name: "legacy ways keep their old clearance", stage: Stage::Data, run: World::migrate_legacy_ways },
+    Migration { version: 4, name: "business names that fit their trade", stage: Stage::Data, run: World::migrate_business_names },
+    Migration { version: 5, name: "district stories", stage: Stage::Data, run: World::migrate_district_stories },
+    Migration { version: 6, name: "player car parks are the city's", stage: Stage::Data, run: World::migrate_city_parking },
+    Migration { version: 7, name: "road pieces learn their road", stage: Stage::Data, run: World::fill_road_ways },
+    Migration { version: 8, name: "parks planned as one ground", stage: Stage::Data, run: World::migrate_park_grounds },
+    Migration { version: 9, name: "neighbouring grounds joined", stage: Stage::Data, run: World::join_neighbouring_grounds },
+    Migration { version: 10, name: "city ground under city buildings", stage: Stage::Data, run: World::migrate_city_ground },
+    Migration { version: 11, name: "civic halls at most five storeys", stage: Stage::Settled, run: World::migrate_civic_floors },
+    Migration { version: 12, name: "rescaled land value", stage: Stage::Settled, run: World::migrate_land_value },
+    Migration { version: 13, name: "buildings cut into units", stage: Stage::Settled, run: World::migrate_units },
+];
+
+/// The newest migration's version: what a save is written as.
+pub const LATEST: u32 = {
+    let mut v = 1;
+    let mut i = 0;
+    while i < MIGRATIONS.len() {
+        if MIGRATIONS[i].version > v {
+            v = MIGRATIONS[i].version;
+        }
+        i += 1;
+    }
+    v
+};
+
+/// [r28-saves] The version of the rules that lay a city's roads and judge
+/// its lots (`lay_roads`, `make_lot`, the shore marks). A save records the
+/// version it was laid by (`World::laid_by`); a load lays the roads again
+/// and judges the lots again only when this is newer. Bump it with any
+/// change to the laying that changes what an existing plan lays (the guard
+/// test `the_laying_rules_version_follows_the_laying` fails until you do).
+pub const LAYING_RULES: u32 = 1;
+
+/// [r28-saves] What a load changed beyond rebuilding caches: the save's
+/// version, the migrations it ran and, when the laying rules were newer
+/// than the save's, what laying the roads again did.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LoadReport {
+    pub from_version: u32,
+    pub migrations: Vec<&'static str>,
+    pub relay: Option<RelayReport>,
+}
+
+/// [r28-saves] What laying a city's roads again by today's rules does (or
+/// did): road pieces, lots and buildings before and after, the buildings
+/// that came down and the money it cost. `World::relay_dry_run` works it
+/// out on a copy; a load whose laying rules changed keeps it in
+/// `World::load_report`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RelayReport {
+    pub laid_by: u32,
+    pub relaid: bool,
+    pub pieces: (usize, usize),
+    pub lots: (usize, usize),
+    pub buildings: (usize, usize),
+    /// Buildings gone: id, name and the centre of the lot they stood on.
+    pub demolished: Vec<(BuildingId, String, Vec2)>,
+    pub treasury: (f64, f64),
+}
+
+impl RelayReport {
+    /// One line for a log or a load message.
+    pub fn line(&self) -> String {
+        if !self.relaid {
+            return format!("laying rules {} -> {LAYING_RULES}: roads unchanged", self.laid_by);
+        }
+        let names: Vec<&str> = self.demolished.iter().take(5).map(|(_, n, _)| n.as_str()).collect();
+        format!(
+            "laying rules {} -> {LAYING_RULES}: roads laid again ({} -> {} pieces), lots {} -> {}, {} building(s) demolished{}{}, treasury {:+.0}",
+            self.laid_by,
+            self.pieces.0,
+            self.pieces.1,
+            self.lots.0,
+            self.lots.1,
+            self.demolished.len(),
+            if names.is_empty() { "" } else { ": " },
+            names.join(", "),
+            self.treasury.1 - self.treasury.0
+        )
+    }
+}
+
+impl World {
+    /// Run the migrations of `stage` that a save of `from` needs, in order;
+    /// their names go into the load report.
+    pub(super) fn migrate(&mut self, from: u32, stage: Stage) {
+        for m in MIGRATIONS.iter().filter(|m| m.stage == stage && m.version > from) {
+            crate::prof!(m.name, (m.run)(self));
+            if let Some(r) = self.load_report.as_mut() {
+                r.migrations.push(m.name);
+            }
+        }
+    }
+
+    /// [r25-commute] A save from before the trip minutes had a home and job:
+    /// they are for the ones each person has now. [r25-realmin] One from
+    /// before the stress card's commute was in real minutes holds the clock
+    /// minutes of the trip it shows: read as real now.
+    fn migrate_commute_minutes(&mut self) {
+        for c in self.citizens.values_mut() {
+            let key = c.home_job_key();
+            c.commute.adopt_work_key(key);
+            let clock = c.work_trip_minutes();
+            let real = self.config.real_minutes_shown(clock).min(u16::MAX as u32) as u16;
+            if c.stress.commute_min > 0 && c.stress.commute_min as u32 == clock.min(u16::MAX as u32) && c.stress.commute_min != real {
+                c.stress.commute_min = real;
+            }
+        }
+    }
+
+    /// [sc-street] A save from before the scale pass: its ways keep the
+    /// clearance their crossings were built to (`legacy_ways`).
+    fn migrate_legacy_ways(&mut self) {
+        if self.legacy_ways.is_none() {
+            self.legacy_ways = Some(self.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { .. } | Gesture::Roundabout { .. })).map(|(id, _)| *id).collect());
+        }
+    }
+
+    /// [pt-visual] Generic names that do not fit the business (F38).
+    fn migrate_business_names(&mut self) {
+        let ids: Vec<BuildingId> = self.buildings.keys().collect();
+        for id in ids {
+            self.fit_business_name(id);
+        }
+    }
+
+    /// [stories] Districts from before stories take the story their dials
+    /// are (or stay custom); stories whose looks changed since, their looks.
+    fn migrate_district_stories(&mut self) {
+        self.districts.adopt_stories();
+    }
+
+    /// A parking lot the player placed before the flag existed is one of
+    /// the city's own: roads stop at it instead of buying it out.
+    fn migrate_city_parking(&mut self) {
+        let city_lots: Vec<BuildingId> = self.vehicles.city_lots.keys().copied().collect();
+        for id in city_lots {
+            if let Some(b) = self.buildings.get_mut(id) {
+                b.city_parking = true;
+            }
+        }
+    }
+
+    /// Park layouts are saved with their lots; a save from before parks
+    /// were serialised has park lots without one, and [r8-parks] one from
+    /// before parks were planned as one ground has no park key on its lots:
+    /// its park lots regroup and the city renames and builds them as one.
+    fn migrate_park_grounds(&mut self) {
+        if self.lots.values().any(|l| l.land_use == LandUse::Park && l.polygon.len() >= 3 && l.park.as_ref().is_none_or(|p| p.cluster.is_none())) {
+            let links: Vec<Vec2> = self.path_links.links.iter().map(|l| l.pos).collect();
+            crate::park::plan_parks_wild(&mut self.lots, &self.land_value, &links, &self.parks.preserves);
+            crate::nature_park::plan_nature_parks(&mut self.lots, &self.landscape);
+            self.plan_attraction_grounds();
+            self.refresh_parks();
+        }
+    }
+
+    /// [free-placement] A save from before city ground: the lots under the
+    /// city's buildings leave their zones (nothing moves).
+    fn migrate_city_ground(&mut self) {
+        self.settle_city_ground(&[], false);
+    }
+
+    /// [pt-growth] (F8) Civic halls are two to five storeys (what their
+    /// styles draw): an older save's taller ones are cut down to that,
+    /// their staff kept about as they were.
+    fn migrate_civic_floors(&mut self) {
+        for b in self.buildings.values_mut() {
+            if b.land_use == LandUse::Civic && b.is_grown() && b.service.is_none() && b.plot.tower.is_none() && b.construction.is_none() && b.floors > 5 {
+                b.floors = 5;
+                b.recompute_capacity();
+            }
+        }
+    }
+
+    /// [pt-growth] A save from before the rescaled land value reads 1.0
+    /// almost everywhere: computed now, not two hours in.
+    fn migrate_land_value(&mut self) {
+        if self.land_value.raw.is_empty() && !self.buildings.is_empty() {
+            self.update_land_value();
+        }
+    }
+
+    /// [tenants] A save from before units: every building that can be let
+    /// in parts is cut into units, its business keeping all it needs for
+    /// its staff (nobody laid off), the rest to let.
+    fn migrate_units(&mut self) {
+        let ids: Vec<BuildingId> = self.buildings.keys().collect();
+        for id in ids {
+            self.plan_units(id, true);
+        }
+    }
+
+    /// [r28-saves] A save laid by older rules than [`LAYING_RULES`]: its
+    /// lots judged again, its shore marked again, and its roads laid again
+    /// from the plan (`relay_roads_after_load`), with a report of what that
+    /// did. A save laid by today's rules keeps its roads and lots as saved;
+    /// only a car-only setting its built pieces never took goes back to
+    /// Mixed (`keep_built_road_use_after_load`, a repair on every load: the
+    /// play bugs that left such settings are not shown gone).
+    pub(super) fn relay_if_rules_changed(&mut self) {
+        if self.laid_by >= LAYING_RULES {
+            crate::prof!("al_keep_built_road_use_after_load", self.keep_built_road_use_after_load());
+            return;
+        }
+        // [r15-lots] (F1) Lots dead for their outline's crumbs come back.
+        crate::prof!("al_rejudge_lots", self.rejudge_lots());
+        // [waterfront] frontage on the water; [r19-nature] the nature parks
+        // (a save whose park lots are too steep to level has them laid out
+        // and left as they lie now).
+        let nature_before = self.nature_lots_now();
+        crate::prof!("al_mark_shore_lots", self.mark_shore_lots());
+        crate::prof!("al_nature_changed_on_load", self.nature_changed_on_load(&nature_before));
+        // [r4-crossings] Roads laid by older rules are laid again from the
+        // plan; [r25-flags] built car-only streets that lots front first
+        // open again.
+        let before = self.relay_counts();
+        crate::prof!("al_keep_built_road_use_after_load", self.keep_built_road_use_after_load());
+        let relaid = crate::prof!("al_relay_roads_after_load", self.relay_roads_after_load());
+        let report = self.relay_report(before, relaid);
+        if let Some(r) = self.load_report.as_mut() {
+            r.relay = Some(report);
+        }
+        self.laid_by = LAYING_RULES;
+    }
+
+    /// The counts a relay report compares.
+    fn relay_counts(&self) -> (usize, usize, Vec<(BuildingId, String, Vec2)>, f64) {
+        let pieces = self.roads.segments.iter().filter(|s| s.alive).count();
+        let buildings = self.buildings.iter().map(|(id, b)| (id, b.name.clone(), self.lots.get(b.lot).map_or(Vec2::ZERO, |l| l.center))).collect();
+        (pieces, self.lots.len(), buildings, self.economy.treasury as f64)
+    }
+
+    fn relay_report(&self, before: (usize, usize, Vec<(BuildingId, String, Vec2)>, f64), relaid: bool) -> RelayReport {
+        let (pieces, lots, buildings, treasury) = before;
+        let built = buildings.len();
+        let demolished = buildings.into_iter().filter(|(id, _, _)| !self.buildings.contains_key(*id)).collect();
+        RelayReport {
+            laid_by: self.laid_by,
+            relaid,
+            pieces: (pieces, self.roads.segments.iter().filter(|s| s.alive).count()),
+            lots: (lots, self.lots.len()),
+            buildings: (built, self.buildings.len()),
+            demolished,
+            treasury: (treasury, self.economy.treasury as f64),
+        }
+    }
+
+    /// [r28-saves] What laying this city's roads again by today's rules
+    /// would do, worked out on a copy (this world is not touched): the
+    /// report a load would make if the save were laid by older rules.
+    pub fn relay_dry_run(&self) -> RelayReport {
+        let mut copy = self.exact_copy();
+        copy.laid_by = 0;
+        copy.load_report = Some(LoadReport::default());
+        copy.relay_if_rules_changed();
+        let mut r = copy.load_report.and_then(|r| r.relay).unwrap_or_default();
+        r.laid_by = self.laid_by;
+        r
+    }
+}
+
+#[cfg(test)]
+impl World {
+    /// For tests that fake a save from before a fix-up: written as the
+    /// oldest version, laid by no rules, so every migration and the relay
+    /// run on its load.
+    pub(crate) fn as_old_save(&mut self) {
+        self.version = 1;
+        self.laid_by = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Versions rise by one per row from 2, so `SAVE_VERSION` is the last.
+    #[test]
+    fn migrations_are_numbered_in_order() {
+        for (i, m) in MIGRATIONS.iter().enumerate() {
+            assert_eq!(m.version, i as u32 + 2, "{}", m.name);
+        }
+        assert_eq!(SAVE_VERSION, LATEST);
+        assert_eq!(LATEST, MIGRATIONS.last().unwrap().version);
+    }
+
+    fn fnv(text: &str) -> u64 {
+        let mut h = crate::hash::FNV_OFFSET;
+        for b in text.bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(crate::hash::FNV_PRIME);
+        }
+        h
+    }
+
+    /// The guard on [`LAYING_RULES`]: what today's laying makes of three
+    /// fixed plans (the demo district with its highway, rail and ramps, the
+    /// legacy town as a load lays and judges it again, and a coast street
+    /// zoned down to the sea): the road pieces, and the lots as judged
+    /// (outlines, dead or usable, frontage, shore marks). When this fails the
+    /// laying or the lot judging changed what an existing plan gets: bump
+    /// `LAYING_RULES` (old saves are then laid and judged again on load) and
+    /// put the new hashes here.
+    #[test]
+    fn the_laying_rules_version_follows_the_laying() {
+        let mut demo = World::new(WorldConfig::default());
+        crate::scenarios::demo_district(&mut demo);
+        let legacy = World::from_ron(&crate::world::legacy_save_text()).expect("legacy loads");
+        let (mut coast, p, inland, along, _) = super::super::shore_tests::coast_town(7, 75.0, true);
+        super::super::shore_tests::zone_both_sides(&mut coast, p, inland, along, LandUse::Residential);
+        assert!(coast.lots.values().filter(|l| l.shore.is_waterfront()).count() >= 3, "the coast plan has lots on the water");
+        let roads = |w: &World| fnv(&ron::to_string(&w.lay_roads(&w.master).0).expect("ron"));
+        let lots = |w: &World| {
+            let judged: Vec<_> = w.lots.values().map(|l| (l.land_use, &l.polygon, l.front_segment, l.car_segment, l.landlocked, l.usable(), &l.shore)).collect();
+            fnv(&ron::to_string(&judged).expect("ron"))
+        };
+        let got = [roads(&demo), roads(&legacy), roads(&coast), lots(&demo), lots(&legacy), lots(&coast)];
+        let want: [u64; 6] = [0x9d37b093329296a3, 0x13d61ac4cb222e9e, 0x22ab5aaa4b265997, 0x9127cc0e0340a2e3, 0x5acffb6cb076c4ca, 0x0a1ecb86ada21625];
+        assert_eq!((LAYING_RULES, got), (1, want), "the laying or the lot judging changed: bump LAYING_RULES and update the hashes (got {got:#x?})");
+    }
+
+    /// An older save runs every migration once; saved again it runs none,
+    /// and a second load gives the same world as the first.
+    #[test]
+    fn a_save_migrates_once_and_a_second_load_changes_nothing() {
+        let first = World::from_ron(&crate::world::legacy_save_text()).expect("legacy loads");
+        let r = first.load_report.clone().expect("a load report");
+        assert_eq!(r.from_version, 1);
+        assert_eq!(r.migrations, MIGRATIONS.iter().map(|m| m.name).collect::<Vec<_>>());
+        assert!(r.relay.is_some(), "a save from before the laying version is laid again");
+        assert_eq!((first.version, first.laid_by), (SAVE_VERSION, LAYING_RULES));
+        let second = World::from_ron(&first.to_ron().unwrap()).expect("loads again");
+        let r2 = second.load_report.clone().unwrap();
+        assert!(r2.migrations.is_empty() && r2.relay.is_none(), "{r2:?}");
+        // The city itself is the same. (Not compared: counters a load bumps,
+        // `plan_version` and cache versions, and the day's ledger tallies,
+        // where every load books the opening balances again: filed.)
+        let city = |w: &World| ron::to_string(&(&*w.roads, &*w.lots, &*w.buildings, &w.citizens, &w.households, &w.master, w.economy.treasury, w.ledger_sum(), &w.legacy_ways)).unwrap();
+        assert!(city(&first) == city(&second), "a second load changed the city");
+    }
+
+    /// [r28-saves] States play still makes are repaired on every load, a
+    /// save of today's version too (`perf_probe livecheck` found them on
+    /// cities played a day with this build): a role kept after the job
+    /// ended (job titles are put in step on every load), a newcomer with
+    /// no birth day yet.
+    #[test]
+    fn a_save_of_today_still_gets_the_repairs_play_needs() {
+        let mut w = World::from_ron(&crate::world::legacy_save_text()).expect("legacy loads");
+        assert_eq!(w.version, SAVE_VERSION);
+        let id = w.citizens.keys().next().expect("people");
+        let c = &mut w.citizens[id];
+        c.work = None;
+        c.role = Some(crate::roles::Role::Cashier);
+        c.born_day = None;
+        let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
+        assert!(back.load_report.as_ref().unwrap().migrations.is_empty());
+        assert_eq!(back.citizens[id].role, None, "nobody without a job holds a role");
+        assert!(back.citizens[id].born_day.is_some(), "a birth day from the age");
+    }
+
+    /// A save laid by older rules is laid again on load, and the dry run
+    /// says beforehand what that does; one laid by today's rules is not.
+    #[test]
+    fn roads_are_laid_again_only_when_the_rules_are_newer() {
+        let mut w = World::new(WorldConfig::default());
+        crate::scenarios::demo_district(&mut w);
+        let now = World::from_ron(&w.to_ron().unwrap()).unwrap();
+        assert!(now.load_report.as_ref().unwrap().relay.is_none());
+        let dry = now.relay_dry_run();
+        w.laid_by = 0;
+        let older = World::from_ron(&w.to_ron().unwrap()).unwrap();
+        let mut done = older.load_report.unwrap().relay.expect("laid again");
+        done.laid_by = LAYING_RULES;
+        assert_eq!(dry, done);
+        assert!(!dry.relaid && dry.demolished.is_empty(), "the demo district lays as it was laid: {}", dry.line());
+    }
+}

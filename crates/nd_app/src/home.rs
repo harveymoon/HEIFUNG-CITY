@@ -306,7 +306,7 @@ pub fn migrate_with(old: &Path, new: &Path, background: bool) -> Result<Option<S
         let s = finish(log);
         eprintln!("home folder: {s}");
         COPYING.store(false, Ordering::SeqCst);
-        crate::ui::saves::disk_changed();
+        crate::saves::disk_changed();
     });
     if spawned.is_err() {
         COPYING.store(false, Ordering::SeqCst);
@@ -341,7 +341,7 @@ impl Log {
         for e in errs {
             self.text += &format!("  FAILED {e}\n");
         }
-        crate::ui::saves::disk_changed();
+        crate::saves::disk_changed();
     }
 }
 

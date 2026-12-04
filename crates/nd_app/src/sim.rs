@@ -266,7 +266,7 @@ impl Sim {
         world.drain_events();
         // [identity] Every new game is a game of its own, unnamed until
         // the player names it.
-        world.identity = nd_sim::CityIdentity { name: String::new(), game_id: crate::ui::saves::new_game_id() };
+        world.identity = nd_sim::CityIdentity { name: String::new(), game_id: crate::saves::new_game_id() };
         world
     }
 
@@ -278,7 +278,7 @@ impl Sim {
         world.economy.treasury = 60_000.0;
         world.economy.ledger = Default::default();
         world.drain_events();
-        world.identity = nd_sim::CityIdentity { name: String::new(), game_id: crate::ui::saves::new_game_id() };
+        world.identity = nd_sim::CityIdentity { name: String::new(), game_id: crate::saves::new_game_id() };
         // What was done to fit the place into the game, however the city
         // was started (the switch, the remote command, the New Game screen).
         if let Some(s) = world.landscape.site_ground() {
@@ -307,7 +307,7 @@ impl Sim {
 
     /// [identity] Name the city (tidied, see `nd_sim::identity::clean_name`).
     pub fn set_city_name(&mut self, name: &str) -> String {
-        crate::ui::saves::rename_city(&mut self.world, name)
+        crate::saves::rename_city(&mut self.world, name)
     }
 
     /// Throw the city away and start again on a new landscape.

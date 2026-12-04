@@ -42,6 +42,7 @@ fn old_save_districts_take_the_story_their_dials_are() {
     let plain = set(&mut w, "Static Gardens", PolicyChange { height_limit: Some(Some(90.0)), ..Default::default() });
     // Dials set by hand leave the districts with no story, as an old save's.
     assert!(w.districts.list.iter().all(|d| d.story.is_none()));
+    w.as_old_save();
     let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
     let get = |id: u16| back.districts.get(id).unwrap();
     assert_eq!(get(campus).story, Some(Story::FoundersCampus));
