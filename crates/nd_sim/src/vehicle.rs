@@ -1079,10 +1079,16 @@ pub struct EtaCache {
     /// [r26-traffic] Every lane ever driven end to end: a slow running
     /// mean of the seconds it takes (the lane's usual time, as a
     /// navigation app knows a road's typical traffic), for lanes with no
-    /// fresh time; and the lane count it was learned on (forgotten when
-    /// the lanes are rebuilt to another count).
+    /// fresh time.
     pub usual: std::collections::BTreeMap<crate::traffic::LaneId, f32>,
-    pub usual_lanes: usize,
+    /// [r28-hygiene] (#16) The lane network (`LaneNetwork::version`) the
+    /// lane ids in `on`, `lanes` and `usual` belong to: a rebuild renumbers
+    /// the lanes, and all three are forgotten (they keyed on the lane count
+    /// before, so an edit that kept the count read times off the wrong
+    /// lanes). Not saved: a loaded game's lanes are laid again from the same
+    /// roads, so `None` takes the network it finds as its own.
+    #[serde(skip)]
+    pub net_version: Option<u64>,
 }
 
 /// [r19-midnight] A car chosen at midnight, bought shortly after

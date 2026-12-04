@@ -192,6 +192,32 @@ fn etas_are_kept_a_few_minutes_and_saved() {
     assert!(w.vehicles.eta.map.values().all(|(t, _)| tick - t < 2 * crate::world::cars::ETA_TTL), "stale ones forgotten");
 }
 
+/// [r28-hygiene] (#16) Lane times are for the lanes they were learned on: a
+/// rebuilt lane network (renumbered lanes, even with the same count)
+/// forgets them, a loaded game keeps them.
+#[test]
+fn lane_times_are_forgotten_when_the_lanes_are_rebuilt() {
+    let (mut w, _shop, _lot, _) = town(false);
+    run(&mut w, 2);
+    let n = w.traffic.net.lanes.len() as crate::traffic::LaneId;
+    assert!(n > 2);
+    let tick = w.clock.tick;
+    w.vehicles.eta.lanes.insert(n - 1, (30.0, tick));
+    w.vehicles.eta.usual.insert(n - 1, 30.0);
+    // A load: the same lanes, laid again.
+    let mut back = World::from_ron(&w.to_ron().unwrap()).unwrap();
+    assert_eq!(back.vehicles.eta.usual.get(&(n - 1)), Some(&30.0), "saved");
+    back.clock_lanes();
+    // (A car on it may have moved its time on.)
+    assert!(back.vehicles.eta.usual.contains_key(&(n - 1)), "a loaded game keeps them");
+    // The same roads laid again: as many lanes, new ids.
+    let roads = w.roads.clone();
+    w.traffic.rebuild(&roads);
+    assert_eq!(w.traffic.net.lanes.len() as crate::traffic::LaneId, n);
+    w.clock_lanes();
+    assert!(w.vehicles.eta.usual.is_empty() && w.vehicles.eta.lanes.is_empty(), "forgotten after the rebuild");
+}
+
 // ── 2. parking that uses the car parks ──────────────────────────────────
 
 #[test]
