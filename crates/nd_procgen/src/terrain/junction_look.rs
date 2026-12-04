@@ -298,7 +298,7 @@ fn covering_surfaces(w: &World) -> Vec<[Vec3; 3]> {
     let pal = crate::palette::Palette::default();
     let heights: &[f32] = if w.relief { &w.road_z } else { &[] };
     let inner: &[Vec<(f32, f32)>] = if w.relief { &w.road_inner } else { &[] };
-    let streets = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[] });
+    let streets = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras() });
     let works = super::waterworks(w, &pal);
     let (floors, _) = crate::lot_ground::lot_ground(w, &pal);
     let mut tris = Vec::new();
