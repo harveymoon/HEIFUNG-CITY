@@ -246,14 +246,23 @@ impl World {
         for &(cr, pid) in &occ {
             let (Some(crossing), Some(info), Some(c)) = (self.walk.crossings.get(cr as usize), self.peds.crossings.get(cr as usize), self.citizens.get(pid)) else { continue };
             let into = if crossing.marked() { &mut holds } else { &mut watch };
-            // Where they will be a tick from now: on as they go, or (standing
-            // at the kerb, about to step out) a walker's tick over the road.
-            let moved = c.pos - c.prev_pos;
-            let step = if moved.length() > 0.05 { moved } else { (crossing.mid - c.pos).normalize_or_zero() * walk_step };
-            // The rest of their way over: as far as the crossing is long, in
-            // the way they go (`crossing_rule::person_in_lane`).
-            let over = self.walk.nodes.get(crossing.a as usize).zip(self.walk.nodes.get(crossing.b as usize)).map_or(20.0, |(a, b)| a.pos.distance(b.pos) + 2.0);
-            let step = step.normalize_or_zero() * over.max(step.length());
+            // The rest of their way over (`crossing_rule::person_in_lane`):
+            // towards the far end of the crossing, the end further from where
+            // they were a tick ago (or, standing at a kerb about to step out,
+            // from where they stand). Not the way they moved last tick: a
+            // walker coming along the pavement onto a crosswalk moved along
+            // the street, and the lanes ahead were not held until the next
+            // tick (people met cars too late to stop).
+            let (Some(na), Some(nb)) = (self.walk.nodes.get(crossing.a as usize), self.walk.nodes.get(crossing.b as usize)) else { continue };
+            let (pa, pb) = (na.pos, nb.pos);
+            let len = pa.distance(pb).max(0.1);
+            let t_of = |p: Vec2| (p - pa).dot(pb - pa) / (len * len);
+            let (t, t_was) = (t_of(c.pos), t_of(c.prev_pos));
+            // Heading for b (true) or a: as they moved over it, or, standing,
+            // the end further from them.
+            let to_b = if (t - t_was).abs() * len > 0.05 { t > t_was } else { t < 0.5 };
+            let past = if to_b { t >= 1.0 } else { t <= 0.0 };
+            let step = if past { Vec2::ZERO } else { ((if to_b { pb } else { pa }) - c.pos).normalize_or_zero() * (len + 2.0).max(walk_step) };
             for &(lane, s) in &info.lanes {
                 let Some(l) = self.traffic.net.lanes.get(lane as usize) else { continue };
                 let (mid, dir) = l.point_at(s + HOLD_DEPTH * 0.5);
