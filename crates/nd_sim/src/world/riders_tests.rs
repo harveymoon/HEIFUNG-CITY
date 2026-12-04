@@ -1114,3 +1114,33 @@ fn under_montreals_rule_a_careful_cyclist_waits_to_turn_right() {
     assert_eq!(w.peds.bike_red_give_ways_total, 0, "no lawful turn on red here");
     assert_eq!(w.peds.red_lights_run_total, 0, "and a careful rider runs none");
 }
+
+/// [r29-cycling] The right hook: a rider riding straight on into the
+/// junction on its green holds the right turn from its own way (the
+/// drivers turning across its line give way); the straight lanes go on.
+#[test]
+fn drivers_turning_right_give_way_to_a_cyclist_going_straight_on() {
+    let mut w = town();
+    let (cr, k, ap, centre, out) = arm(&w);
+    let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+    let mut guard = 0;
+    while !w.approach_green(k, ap) && guard < 400 {
+        run(&mut w, 1);
+        guard += 1;
+    }
+    let id = w.citizens.keys().next().unwrap();
+    let path = shoulder(&w, centre, out, mid_out + CROSSWALK_HALF + 6.0, -80.0);
+    rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], path);
+    run(&mut w, 1);
+    let inter = &w.traffic.net.intersections[k];
+    let right: Vec<crate::traffic::LaneId> = inter.connectors.iter().filter(|&&(l, a)| a == ap && w.traffic.net.lanes[l as usize].turn > 0).map(|&(l, _)| l).collect();
+    let straight: Vec<crate::traffic::LaneId> = inter.connectors.iter().filter(|&&(l, a)| a == ap && w.traffic.net.lanes[l as usize].turn == 0).map(|&(l, _)| l).collect();
+    assert!(!right.is_empty() && !straight.is_empty());
+    assert!(right.iter().all(|l| w.traffic.peds.holds.get(l).is_some_and(|h| h.iter().any(|h| h.crossing == cr))), "the right turn from its way waits for the rider");
+    assert!(straight.iter().all(|l| w.traffic.peds.holds.get(l).is_none_or(|h| !h.iter().any(|h| h.crossing == cr))), "straight on is not held");
+    // Gone through: the hold is let go.
+    for _ in 0..6 {
+        run(&mut w, 1);
+    }
+    assert!(right.iter().all(|l| w.traffic.peds.holds.get(l).is_none_or(|h| !h.iter().any(|h| h.crossing == cr))), "let go once the rider is through");
+}

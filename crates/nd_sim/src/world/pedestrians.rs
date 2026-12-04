@@ -95,6 +95,10 @@ pub(super) struct Feet {
     queue: HashMap<(u32, u32), u32>,
     /// Crossings someone is on, stepping onto, or waiting at (a zebra).
     pub(super) occupied: Vec<(u32, CitizenId)>,
+    /// [r29-cycling] Riders going straight on into a junction this tick, by
+    /// the crosswalk of the way they come in: drivers from that way turning
+    /// right (across their line) give way to them (`World::feet_end`).
+    pub(super) straight_on: Vec<u32>,
     /// Walk calls per intersection and approach.
     pub(super) calls: Vec<Vec<bool>>,
     waiting: u32,
@@ -236,7 +240,7 @@ impl World {
             self.peds.uses.clear();
             self.peds.uses_key = self.walk.version;
         }
-        Feet { grid, riders_waiting: 0, bikes, box_claims: HashMap::new(), box_waiters, ridden: Default::default(), deferred: Vec::new(), may_defer: true, queue: HashMap::new(), occupied: Vec::new(), calls, waiting: 0, presses: Vec::new() }
+        Feet { grid, riders_waiting: 0, bikes, box_claims: HashMap::new(), box_waiters, ridden: Default::default(), deferred: Vec::new(), may_defer: true, queue: HashMap::new(), occupied: Vec::new(), straight_on: Vec::new(), calls, waiting: 0, presses: Vec::new() }
     }
 
     /// After the walkers moved: the crossings in use become stop points for
@@ -313,6 +317,22 @@ impl World {
                         add(if marked { &mut holds } else { &mut watch }, lane, hold);
                         add(&mut in_lane, lane, hold);
                     }
+                }
+            }
+        }
+        // [r29-cycling] The right hook: a driver turning right gives way to
+        // a cyclist going straight on beside it (StVO 9(3)). Its turn waits
+        // at the start of the junction while a rider from its own way rides
+        // straight on into the junction.
+        let mut straight = feet.straight_on;
+        straight.sort_unstable();
+        straight.dedup();
+        for cr in straight {
+            let Some((k, ap)) = self.crossing_approach(cr) else { continue };
+            let Some(inter) = self.traffic.net.intersections.get(k) else { continue };
+            for &(lane, a) in &inter.connectors {
+                if a == ap && self.traffic.net.lanes.get(lane as usize).is_some_and(|l| l.turn > 0) {
+                    add(&mut holds, lane, Hold { s: 0.0, depth: HOLD_DEPTH, crossing: cr });
                 }
             }
         }

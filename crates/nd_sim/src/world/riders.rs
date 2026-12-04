@@ -702,6 +702,11 @@ impl World {
                     }
                     Some(Stop { at, cr, side: 0.0, box_cols })
                 } else {
+                    // [r29-cycling] Going straight on into the junction:
+                    // drivers from this way turning right give way.
+                    if entering && crossing.node.and_then(|n| self.ride_exit(n, rest)).is_some_and(|e| e.dot(dir) > 0.8) {
+                        feet.straight_on.push(cr);
+                    }
                     None
                 }
             } else if along <= ACROSS {
@@ -799,6 +804,21 @@ impl World {
             let (at, side) = self.queue_spot(id, pos, dir, s.at, s.box_cols, feet);
             Stop { at, cr: s.cr, side, box_cols: s.box_cols }
         })
+    }
+
+    /// [r29-cycling] The junction and approach whose arm crosswalk `cr`
+    /// crosses (`Intersection::connectors` count approaches the same way),
+    /// signals or not.
+    pub(super) fn crossing_approach(&self, cr: u32) -> Option<(usize, usize)> {
+        let c = self.walk.crossings.get(cr as usize)?;
+        let n = c.node?;
+        let k = *self.traffic.net.node_intersection.get(n.0 as usize)?;
+        let inter = self.traffic.net.intersections.get(k)?;
+        if self.roads.nodes.len() <= n.0 as usize {
+            return None;
+        }
+        let ap = self.roads.node(n).segments.iter().copied().filter(|&s| self.roads.segment(s).alive && self.roads.segment(s).is_street()).position(|s| s == c.segment)?;
+        (ap < inter.approaches).then_some((k, ap))
     }
 
     /// [r29-cycling] The way a ride over junction `n` leaves it: from the
