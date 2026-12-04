@@ -550,7 +550,10 @@ pub(super) fn sync_vacant(
     let w = &sim.world;
     let rebuild_all = assets.palette_changed || sim.full_rebuild;
     // [r11-lot-memory] Old slabs follow the lot history and fade by the day.
-    if state.vacant_gate.same((sim.generation, w.lots.version(), w.land_value.version(), w.config.seed, w.lot_memory.version, w.clock.day(), w.estate.backlots.len())) && !rebuild_all {
+    // [r26-backlots] (re-review) And the styles resolved: after a load the
+    // lots are drawn before the buildings' styles are, so a granny flat or
+    // second block drawn then is drawn again in its owner's style.
+    if state.vacant_gate.same((sim.generation, w.lots.version(), w.land_value.version(), w.config.seed, w.lot_memory.version, w.clock.day(), w.estate.backlots.len(), sim.styles.len())) && !rebuild_all {
         return;
     }
     // Per chunk: the lots in it and a hash of what their dressing depends on.

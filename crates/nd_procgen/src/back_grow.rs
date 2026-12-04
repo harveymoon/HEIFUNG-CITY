@@ -249,6 +249,7 @@ pub fn back_building(lot: &Lot, adu: bool, floors: u8, toward: Vec2, owner: &Own
     }
     // A granny flat is a small house: at most 9 m by 8 m, set back from
     // the fence; a second block fills the room (1.5 m kept for a path).
+    let full = half;
     let half = if adu { Vec2::new(half.x.min(4.5), half.y.min(4.0)) } else { Vec2::new((half.x - 0.75).max(3.0), (half.y - 0.75).max(3.0)) };
     let site = rect_lot(lot, c, half, yaw, to_owner);
     let style = match owner.style.filter(|s| copyable(*s)) {
@@ -256,6 +257,23 @@ pub fn back_building(lot: &Lot, adu: bool, floors: u8, toward: Vec2, owner: &Own
         None => crate::buildings::choose_style(&site, owner.land_use, floors, owner.tier, owner.seed ^ 0xA22E, rules, extras),
     };
     let mut building = generate_styled_extras(&site, owner.land_use, floors.max(1), owner.tier, owner.condition, owner.seed ^ 0xA22E, style, rules, pal, extras);
+    // [r26-backlots] (re-review) Some house styles (the McMansion, the
+    // mansion) set the house back behind a front garden: on a granny flat's
+    // 9 m by 8 m they drew the gate, hedge and palms and no house. The
+    // flat's ground is then made bigger (up to the plot's room) until the
+    // style draws its house.
+    let mut half = half;
+    if adu && roofed_area(&building) < ADU_MIN_ROOF_M2 {
+        for (hx, hy) in [(6.0f32, 5.5f32), (8.0, 7.0), (10.0, 9.0), (13.0, 11.0)] {
+            let h = Vec2::new(full.x.min(hx), full.y.min(hy));
+            let g = generate_styled_extras(&rect_lot(lot, c, h, yaw, to_owner), owner.land_use, floors.max(1), owner.tier, owner.condition, owner.seed ^ 0xA22E, style, rules, pal, extras);
+            let done = roofed_area(&g) >= ADU_MIN_ROOF_M2;
+            (building, half) = (g, h);
+            if done || h.x >= full.x && h.y >= full.y {
+                break;
+            }
+        }
+    }
     // [r26-backlots] (re-review) Some styles stand taller than the
     // storeys asked (they draw at least 3 or 4: a 1-storey flat in the
     // balcony-slab look came out 15.9 m). Such a granny flat is a low
@@ -330,7 +348,29 @@ const LOW_ROOF_M: f32 = 4.5;
 fn low_variant(g: &mut Geometry, floors: u8) {
     let top = top_of(g);
     let cut = floors as f32 * LOW_STOREY_M;
-    let roof = LOW_ROOF_M.min((ADU_MAX_TOP_M - cut).max(1.0)).min(top - cut);
+    // The main roof: the height with the most upward-facing area (not
+    // leaves or trunks). All of it and what stands on it is kept when that
+    // fits under the cap; else only the top of the crown.
+    let mut by_h: std::collections::BTreeMap<i32, f32> = std::collections::BTreeMap::new();
+    for (surf, m) in g.iter() {
+        if matches!(surf, Foliage | Wood | Glow) {
+            continue;
+        }
+        for t in m.indices.chunks_exact(3) {
+            let [p, q, r] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+            let n = (q - p).cross(r - p);
+            if n.y > 0.0 && n.y / n.length().max(1e-6) > 0.9 && p.y > cut {
+                *by_h.entry((p.y * 10.0).round() as i32).or_default() += n.length() * 0.5;
+            }
+        }
+    }
+    let main_roof = by_h.iter().max_by(|a, b| a.1.total_cmp(b.1).then(a.0.cmp(b.0))).map(|(h, _)| *h as f32 / 10.0);
+    let room = (ADU_MAX_TOP_M - cut).max(1.0);
+    let roof = match main_roof {
+        Some(h) if top - h + 0.1 <= room => top - h + 0.1,
+        _ => LOW_ROOF_M.min(room),
+    }
+    .min(top - cut);
     if roof <= 0.0 {
         return;
     }
@@ -365,6 +405,32 @@ fn low_variant(g: &mut Geometry, floors: u8) {
     for gu in &mut g.gutters {
         (gu.a.y, gu.b.y) = (map(gu.a.y), map(gu.b.y));
     }
+}
+
+/// [r26-backlots] A granny flat drawn with less roof than this has no
+/// house (only its style's garden, gate or trees).
+const ADU_MIN_ROOF_M2: f32 = 15.0;
+
+/// Roof over `g` (m2): upward-facing faces above 2.5 m that are not leaves,
+/// wood (trunks, fences), lamps or signs.
+fn roofed_area(g: &Geometry) -> f32 {
+    let mut a = 0.0;
+    for (surf, m) in g.iter() {
+        if matches!(surf, Foliage | Wood | Glow) {
+            continue;
+        }
+        for t in m.indices.chunks_exact(3) {
+            let [p, q, r] = [t[0], t[1], t[2]].map(|i| Vec3::from(m.positions[i as usize]));
+            if p.y.min(q.y).min(r.y) < 2.5 {
+                continue;
+            }
+            let n = (q - p).cross(r - p);
+            if n.length() > 0.0 && n.y.abs() / n.length() > 0.5 {
+                a += n.length() * 0.5;
+            }
+        }
+    }
+    a
 }
 
 /// Every vertex of `g`, its detail layers too.
@@ -480,6 +546,7 @@ mod adu_low_variant_tests {
     /// [r26-backlots] (re-review) A granny flat behind a house whose style
     /// draws taller than its storeys (the balcony slab draws at least four)
     /// is that same building made low: under the cap, its walls' colours
+    /// (the house styles a house, however far back they set it)
     /// all the style's own, its roof kept; and every style that can be
     /// copied comes out under the cap.
     #[test]
@@ -496,6 +563,11 @@ mod adu_low_variant_tests {
             let before = LOW_VARIANTS.load(std::sync::atomic::Ordering::Relaxed);
             let flat = back_building(&lot, true, 1, Vec2::new(15.0, -15.0), &owner, &rules, &pal, &Extras::default());
             assert!(top_of(&flat) <= ADU_MAX_TOP_M + 0.01 && flat.triangle_count() > 0, "{s:?}: a granny flat is low: {}", top_of(&flat));
+            // The house styles draw a house, not only their front garden
+            // (the McMansion drew its gate and palms and no house).
+            if matches!(s, Style::McMansion | Style::Mansion | Style::Villas | Style::Suburb | Style::BalconySlab | Style::Brutalist | Style::Stacks) {
+                assert!(roofed_area(&flat) >= ADU_MIN_ROOF_M2, "{s:?}: a granny flat has a house: {} m2 of roof", roofed_area(&flat));
+            }
             if s == Style::BalconySlab {
                 assert!(LOW_VARIANTS.load(std::sync::atomic::Ordering::Relaxed) > before, "the balcony slab's flat is its low version");
                 // The same building drawn tall, in its own colours.
@@ -511,5 +583,26 @@ mod adu_low_variant_tests {
             }
         }
         assert_eq!(low, 1);
+    }
+}
+
+#[cfg(test)]
+mod adu_size_probe {
+    use super::*;
+    /// Probe: each style's granny flat, its height and roof.
+    /// `cargo test -p nd_procgen adu_sizes -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn adu_sizes() {
+        let pal = Palette::default();
+        let rules = BuildingRules::default();
+        let back = vec![Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0), Vec2::new(40.0, 35.0), Vec2::new(0.0, 35.0)];
+        let own = vec![Vec2::new(0.0, -30.0), Vec2::new(40.0, -30.0), Vec2::new(40.0, 0.0), Vec2::new(0.0, 0.0)];
+        let lot = super::tests::lot_of_pub(back);
+        for s in Style::ALL.into_iter().filter(|s| copyable(*s)) {
+            let owner = Owner { footprint: &own, top: 9.0, style: Some(s), land_use: LandUse::Residential, floors: 2, tier: Tier::High, condition: 1.0, seed: 11 };
+            let g = back_building(&lot, true, 1, Vec2::new(20.0, -15.0), &owner, &rules, &pal, &Extras::default());
+            println!("{s:?}: top {:.1} roof {:.0}", top_of(&g), roofed_area(&g));
+        }
     }
 }
