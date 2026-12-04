@@ -129,8 +129,8 @@ impl Traffic {
                 }
                 // [pedestrians] Someone on a crossing ahead, or the stop line
                 // (sirens included: they slow for people in the road).
-                if let Some(g) = self.crosswalk_gap(car).filter(|&g| g < gap) {
-                    (gap, lead_v, why) = (g, 0.0, Wait::Yield);
+                if let Some((g, w)) = self.crosswalk_gap(car).filter(|&(g, _)| g < gap) {
+                    (gap, lead_v, why) = (g, 0.0, w);
                 }
                 // [rail-crossing] A level crossing ahead with its lights on.
                 if self.net.rail_closed_any {

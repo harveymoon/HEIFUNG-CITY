@@ -124,6 +124,18 @@ Citizens are rendered from their simulated positions every frame.
   on the road; junction curves stay inside the junction; cars refuse to enter a
   junction whose exit lane is full; a vehicle 30 traffic minutes on one route replans from where it stands, and nothing is ever taken off the road for being slow: jams are part of the city and drivers feel them. Pedestrians walk on the
   right-hand pavement.
+  [r27-yield] (PT31-26) Giving way at a junction goes by the junction's conflict table
+  (`traffic/conflict.rs`, built with the lanes): per connector, the connectors from other lanes
+  whose path crosses or comes within 1.8 m of its own, or that end in the same exit lane (a merge),
+  with the point along each. A driver about to enter gives way only to a vehicle whose movement
+  meets its own: in the box, while that vehicle is on the point (one stood there for over a minute
+  is passed, as before) or moving towards it (one standing short of it, queued behind others, is
+  not in the way); on a side road, to a main-road vehicle whose next movement there meets its own
+  within 4 s of the point; turning left, to an oncoming vehicle going straight or right into its
+  path. The decision is taken within stopping distance of the line plus 25 m (at least 60 m).
+  The stop line before a crossing at a red counts as a red light, not giving way.
+  `ND_YIELD_LEGACY=1` (or `Traffic::yield_legacy`) runs the old rules for before/after runs;
+  `examples/r27_yield_probe.rs` is the census of who gives way to whom.
 - **Roundabouts** (`Gesture::Roundabout { center, radius, lanes }`, Road tool preset): a
   one-way ring of 1 to 3 lanes, 24 to 240 m across, traffic keeping the middle on its left
   (anticlockwise on screen). The gesture is stamped over the plan and never edits road
