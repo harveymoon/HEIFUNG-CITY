@@ -343,18 +343,6 @@ impl Crosswalks {
             self.rules.push(CrossingRule { at, dir, upgrade, keep_crosswalk: false, anchor: None });
         }
     }
-
-    /// [footbridge] Keep (or take away) the crosswalk under the footbridge
-    /// at `at`; false where there is no footbridge rule there.
-    pub fn set_keep_crosswalk(&mut self, at: Vec2, dir: Vec2, keep: bool) -> bool {
-        match self.rules.iter_mut().find(|r| r.at.distance(at) < 2.0 && r.dir.dot(dir).abs() > 0.9 && r.upgrade == CrossingUpgrade::Footbridge) {
-            Some(r) => {
-                r.keep_crosswalk = keep;
-                true
-            }
-            None => false,
-        }
-    }
 }
 
 /// Height of a footbridge's walkway above the street (headroom for a

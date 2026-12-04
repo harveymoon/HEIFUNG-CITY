@@ -113,6 +113,23 @@ pub const TURN_GAP_WAIT: f32 = 30.0;
 /// A car this close before the zebra (m) is the one waiting at it.
 pub const ZEBRA_WAIT_REACH: f32 = 14.0;
 
+/// [r27-walkjam] Ticks a walker stands at a crossing without lights before
+/// taking it for one that will not open (a gap in steady traffic that never
+/// comes, a driver held there by others): they plan round it once, by
+/// another crossing if that is not far out of the way, and otherwise step
+/// out in a lawful gap as at a zebra (slow drivers stop for someone in the
+/// road). On Harvey's DC2 walkers stood 40 minutes and more at the unmarked
+/// crossing by (310,165) in a stream of cars at 15-18 km/h.
+pub const WALK_STUCK: u64 = 10;
+/// [r27-walkjam] The same at a crossing with walk lights: longer than any
+/// cycle, so only a walk light that never comes.
+pub const WALK_STUCK_SIGNAL: u64 = 40;
+/// [r27-walkjam] A way round a crossing that will not open is taken when
+/// it is at most this many times the rest of the walk, plus `DETOUR_EXTRA`
+/// metres.
+pub const DETOUR_FACTOR: f32 = 1.4;
+pub const DETOUR_EXTRA: f32 = 120.0;
+
 /// A conflict faster than this (m/s) can hurt; the chance grows with speed.
 pub const HURT_SPEED: f32 = 4.0;
 
@@ -177,13 +194,17 @@ pub struct Walker {
     /// (m, - left, + right), and the leg it was found for.
     pub room: (f32, f32),
     pub room_leg: usize,
+    /// [r27-walkjam] The crossing (index + 1; 0 none) this walk has already
+    /// tried to plan round after standing at it too long (`WALK_STUCK`), so
+    /// it is tried once.
+    pub tried: u32,
 }
 
 impl Default for Walker {
     /// A walker with no state yet: the path key and the room are worked
     /// out afresh (`usize::MAX`), at the standard pace.
     fn default() -> Self {
-        Walker { key: (usize::MAX, 0, 0), base: Vec2::ZERO, side: 0.0, keep: 0.0, crossing: None, waiting: None, bold: false, against: false, caution: 0.5, hedonism: 0.5, pace: 1.0, room: (-SIDESTEP_MAX, SIDESTEP_MAX), room_leg: usize::MAX }
+        Walker { key: (usize::MAX, 0, 0), base: Vec2::ZERO, side: 0.0, keep: 0.0, crossing: None, waiting: None, bold: false, against: false, caution: 0.5, hedonism: 0.5, pace: 1.0, room: (-SIDESTEP_MAX, SIDESTEP_MAX), room_leg: usize::MAX, tried: 0 }
     }
 }
 
@@ -311,6 +332,14 @@ pub struct Pedestrians {
     /// [walk-crossings] Jaywalkers who gave up waiting for a gap in the
     /// traffic and went round by a crossing instead, ever.
     pub jay_give_ups_total: u64,
+    /// [r27-walkjam] Walkers who stood at a crossing that would not open
+    /// (`WALK_STUCK`) and planned round it, ever; and those who found no
+    /// way round worth taking (at an unmarked crossing they then step out
+    /// in a lawful gap; elsewhere they wait on).
+    #[serde(default)]
+    pub stuck_replans_total: u64,
+    #[serde(default)]
+    pub stuck_steps_total: u64,
     /// [r26-movebugs] (PT31-22) Walkers and riders sent on by an open way
     /// because theirs closed to them (a tunnel set to Cars only), ever.
     #[serde(default)]

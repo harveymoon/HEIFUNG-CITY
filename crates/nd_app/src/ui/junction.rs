@@ -847,16 +847,6 @@ fn crossing_controls(ui: &mut egui::Ui, w: &mut World, st: &mut EditorState, c: 
         let name = if streets.is_empty() { format!("({:.0}, {:.0})", at.x, at.y) } else { streets.join(" / ") };
         ui.label(egui::RichText::new(format!("part of the junction {name}: moves with it")).small().weak());
     }
-    // [footbridge] The crosswalk under a footbridge goes, unless kept.
-    if c.upgrade == CrossingUpgrade::Footbridge {
-        let mut keep = c.kept;
-        if toggle_row(ui, &mut keep, "Keep the crosswalk under it") {
-            st.message = Some(match w.set_crosswalk_kept(c.index, keep) {
-                Ok(()) => (format!("Crosswalk across {street}: {}.", if keep { "kept under the footbridge" } else { "replaced by the footbridge" }), true),
-                Err(e) => (format!("Not done: {e}."), false),
-            });
-        }
-    }
 }
 
 fn upgrade_label(u: CrossingUpgrade) -> &'static str {

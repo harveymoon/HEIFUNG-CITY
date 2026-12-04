@@ -904,7 +904,6 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("lanes", "[\"L\", \"S+R\", ...] leftmost first, or \"reset\""),
         ("crossing", "index or [x,y]"),
         ("upgrade", "none|button|footbridge|removed (with crossing; a footbridge replaces the crosswalk under it and its close neighbours over the same street; removed: no crossing there at all, walkers go round)"),
-        ("keep_crosswalk", "bool (with crossing): keep the crosswalk at grade under its footbridge (default false: the bridge replaces it)"),
         ("open", "bool: show the Intersection editor modal"),
         ("close", "bool"),
         ("select_approach", "index (open)"),
