@@ -995,3 +995,122 @@ fn a_cyclist_rides_a_turn_with_a_heading_that_never_swings_back() {
         }
     }
 }
+
+/// [r29-cycling] A ride in along `out`'s arm to the stop line and round the
+/// corner to the right, out along the next arm: (path, the right arm's
+/// unit vector out of the junction).
+fn right_turn(w: &World, centre: Vec2, out: Vec2, from: f32) -> (Vec<Vec2>, Vec2) {
+    let d = -out;
+    let right = Vec2::new(-d.y, d.x);
+    let a = shoulder(w, centre, out, from, 2.0);
+    let b = shoulder(w, centre, right, 2.0, 80.0);
+    (vec![a[0], a[1], b[0], b[1]], right)
+}
+
+/// [r29-cycling] Right on red for cyclists, as a give-way (France's M12,
+/// Germany's sign 721, Denmark): a careful rider turning right at a red
+/// goes on when nobody is on the crosswalk and the street it turns into is
+/// clear, lawfully (not a red light run).
+#[test]
+fn a_cyclist_turns_right_on_red_giving_way() {
+    let mut w = town();
+    let (cr, k, ap, centre, out) = arm(&w);
+    let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+    until_red(&mut w, k, ap);
+    let id = w.citizens.keys().next().unwrap();
+    let (path, right) = right_turn(&w, centre, out, mid_out + CROSSWALK_HALF + 6.0);
+    rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], path);
+    let line = mid_out + CROSSWALK_HALF;
+    let (mut over_on_red, mut round) = (None, false);
+    for _ in 0..30 {
+        let red = !w.approach_green(k, ap);
+        let before = out_of(w.citizens[id].pos, centre, out);
+        run(&mut w, 1);
+        let c = &w.citizens[id];
+        if over_on_red.is_none() && before > line && out_of(c.pos, centre, out) <= line {
+            over_on_red = Some(red && !w.approach_green(k, ap));
+        }
+        round |= (c.pos - centre).dot(right) > 15.0;
+        if !c.activity.is_traveling() {
+            break;
+        }
+    }
+    assert_eq!(over_on_red, Some(true), "went over its stop line while its light was red");
+    assert!(round, "and round the corner");
+    assert!(w.peds.bike_red_give_ways_total >= 1, "counted as a lawful give-way");
+    assert_eq!(w.peds.red_lights_run_total, 0, "not a red light run");
+}
+
+/// [r29-cycling] Turning right on red, the rider gives way to someone on
+/// the crosswalk it rides over (their walk light is on), then goes.
+#[test]
+fn a_cyclist_turning_right_on_red_waits_for_a_walker_on_the_crosswalk() {
+    let mut w = town();
+    let (cr, k, ap, centre, out) = arm(&w);
+    let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+    until_red(&mut w, k, ap);
+    let mut ids = w.citizens.keys();
+    let (id, walker) = (ids.next().unwrap(), ids.next().unwrap());
+    let (path, right) = right_turn(&w, centre, out, mid_out + CROSSWALK_HALF + 6.0);
+    let at = meets(&w, &path[..2], cr);
+    rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], path);
+    for t in 0..3 {
+        on_crosswalk(&mut w, walker, cr, at);
+        run(&mut w, 1);
+        if w.approach_green(k, ap) {
+            break;
+        }
+        let c = &w.citizens[id];
+        assert!(out_of(c.pos, centre, out) > mid_out + CROSSWALK_HALF - 0.1, "tick {t}: waits short of the crosswalk for the walker");
+    }
+    w.citizens[walker].pos = Vec2::new(-500.0, -500.0);
+    w.peds.walkers.remove(&walker);
+    w.peds.occupants.clear();
+    let mut gone = false;
+    for _ in 0..6 {
+        run(&mut w, 1);
+        if (w.citizens[id].pos - centre).dot(right) > 15.0 {
+            gone = true;
+            break;
+        }
+    }
+    assert!(gone, "turned once the crosswalk was clear");
+    assert_eq!(w.peds.red_lights_run_total, 0);
+}
+
+/// [r29-cycling] Montreal's rule (`Policies::no_bike_turn_on_red`): a
+/// careful rider turning right waits for its green like everyone else.
+#[test]
+fn under_montreals_rule_a_careful_cyclist_waits_to_turn_right() {
+    let mut w = town();
+    w.set_city_story(Some(crate::stories::Story::QuietAcres));
+    w.set_district_no_bike_turn_on_red(0, true).unwrap();
+    let (cr, k, ap, centre, out) = arm(&w);
+    let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+    until_red(&mut w, k, ap);
+    let id = w.citizens.keys().next().unwrap();
+    let (path, _) = right_turn(&w, centre, out, mid_out + CROSSWALK_HALF + 6.0);
+    rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], path);
+    let line = mid_out + CROSSWALK_HALF;
+    let (mut waited, mut over) = (0, None);
+    for _ in 0..200 {
+        let red = !w.approach_green(k, ap);
+        let before = out_of(w.citizens[id].pos, centre, out);
+        run(&mut w, 1);
+        let c = &w.citizens[id];
+        let now = out_of(c.pos, centre, out);
+        if over.is_none() && before > line && now <= line {
+            over = Some(red && !w.approach_green(k, ap));
+        }
+        if over.is_none() && red && c.pos.distance(c.prev_pos) < 0.01 {
+            waited += 1;
+        }
+        if over.is_some() {
+            break;
+        }
+    }
+    assert!(waited >= 1, "waited at the red");
+    assert_eq!(over, Some(false), "went over its line on a green, not the red");
+    assert_eq!(w.peds.bike_red_give_ways_total, 0, "no lawful turn on red here");
+    assert_eq!(w.peds.red_lights_run_total, 0, "and a careful rider runs none");
+}

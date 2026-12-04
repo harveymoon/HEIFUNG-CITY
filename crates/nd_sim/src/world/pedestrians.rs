@@ -191,6 +191,7 @@ impl World {
             p.near_misses_today = 0;
             p.collisions_today = 0;
             p.red_lights_run_today = 0;
+            p.bike_red_give_ways_today = 0;
             let citizens = &self.citizens;
             p.walkers.retain(|id, _| citizens.contains_key(*id));
             p.riders.retain(|id, _| citizens.contains_key(*id));

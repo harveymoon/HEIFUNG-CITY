@@ -656,6 +656,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("historic", "bool"),
         ("height_limit", "metres (null or 0 lifts it): nothing new rises over it in the district"),
         ("air_rights", "bool (set): a supertall here buys the air rights over its neighbours"),
+        ("no_bike_turn_on_red", "bool (set): Montreal's rule, no right turn on red for cyclists (default off: they may, giving way)"),
         ("rename", "new name"),
         ("on", "bool (layer)"),
     ] },

@@ -108,6 +108,7 @@ fn main() {
     });
     let (pop0, cash0) = (w.citizens.len(), w.economy.treasury);
     let p0 = (w.peds.red_lights_run_total, w.peds.jaywalks_total, w.peds.near_misses_total, w.peds.collisions_total, w.peds.stuck_steps_total, w.peds.stuck_replans_total);
+    let give_ways0 = w.peds.bike_red_give_ways_total;
     let mut minds = nd_minds::RuleBasedMind::default();
     let start = w.clock.tick;
     let end = start + hours * 60;
@@ -445,6 +446,7 @@ fn main() {
     let p = &w.peds;
     println!("=== over {hours} h ===");
     println!("cyclist red lights run {}", p.red_lights_run_total - p0.0);
+    println!("cyclist lawful turns on red (right, or straight at the top of a T, giving way) {}", p.bike_red_give_ways_total - give_ways0);
     println!("jaywalks {}", p.jaywalks_total - p0.1);
     println!("near misses {} people hit {}; close passes (positions) {close_passes}", p.near_misses_total - p0.2, p.collisions_total - p0.3);
     for (cause, [near, hit]) in &by_cause {

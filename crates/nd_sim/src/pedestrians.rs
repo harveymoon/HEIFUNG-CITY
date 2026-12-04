@@ -317,6 +317,11 @@ pub struct Pedestrians {
     /// [cyclists] Red lights (and walk lights) cyclists rode against.
     pub red_lights_run_today: u32,
     pub red_lights_run_total: u64,
+    /// [r29-cycling] Cyclists who turned right (or went straight at the top
+    /// of a T) at a red where it is allowed, giving way: lawful, not
+    /// counted with the red lights run.
+    pub bike_red_give_ways_today: u32,
+    pub bike_red_give_ways_total: u64,
     /// [cyclists] Riders stopped at a light or for a walker this tick.
     #[serde(skip)]
     pub riders_waiting_now: u32,

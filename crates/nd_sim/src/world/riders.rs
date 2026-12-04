@@ -63,6 +63,19 @@ const RED_RUN_SHARE: f32 = 0.02;
 const RED_RUN_CLEAR_S: f32 = 20.0;
 /// Salt of a rider's red-light dice, apart from a walker's.
 const RED_SALT: u64 = 0xb1cc;
+/// [r29-cycling] Where a right turn on red is not allowed (Montreal), a
+/// bold rider turning right does it anyway at this share of its boldness
+/// per roll: far likelier than running a red going straight (German riders
+/// filmed from their own bikes ran 44% of reds turning right, 15% going
+/// straight; research note section 1).
+const RIGHT_ON_RED_SHARE: f32 = 0.5;
+/// [r29-cycling] Seconds of clear road a rider going on at a red (a give-way:
+/// right, or straight at the top of a T) wants on the street it rides into:
+/// about the gap a cyclist takes to cross a street (FHWA, 3.2 s).
+const RED_GIVE_WAY_GAP_S: f32 = 3.0;
+/// [r29-cycling] A rider going on at a red gives way to walkers on the
+/// crosswalk it rides into within this many metres of where it meets it.
+const RED_GIVE_WAY_WALKER_M: f32 = 5.0;
 /// [r14-photofix] A rider keeps this far behind the bike ahead (a bike's
 /// length and a little), metres.
 pub(super) const FOLLOW_GAP: f32 = 2.5;
@@ -185,6 +198,14 @@ struct Stop {
     side: f32,
     /// Columns of bike box this stop has (0: none).
     box_cols: u8,
+}
+
+/// [r29-cycling] A move at a red a rider may make as a give-way
+/// (`World::red_give_way`): allowed here, and the way clear now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct GiveWay {
+    lawful: bool,
+    clear: bool,
 }
 
 /// `p` hit along the ray `o + d * t`, `t` in `[0, reach]`, by the segment
@@ -611,10 +632,31 @@ impl World {
                         Some((c, t)) if c == cr => t,
                         _ => tick,
                     };
+                    let roll = hash01(seed, since + (tick - since) / RED_ROLL_TICKS, cr as u64 ^ RED_SALT);
+                    // [r29-cycling] A right turn (or straight on at the top
+                    // of a T) at a red, as a give-way where the story allows
+                    // it; where not, the bold turn right anyway.
+                    let give_way = crossing.node.and_then(|n| self.red_give_way(id, n, cr, pos, dir, t, rest));
+                    if let Some(GiveWay { lawful, clear }) = give_way {
+                        let bold = !lawful && roll < self.rider_boldness(id, r, late) * RIGHT_ON_RED_SHARE;
+                        if clear && (lawful || bold) {
+                            if r.ran != Some(cr) {
+                                r.ran = Some(cr);
+                                if lawful {
+                                    self.peds.bike_red_give_ways_today += 1;
+                                    self.peds.bike_red_give_ways_total += 1;
+                                } else {
+                                    self.peds.red_lights_run_today += 1;
+                                    self.peds.red_lights_run_total += 1;
+                                }
+                            }
+                            continue;
+                        }
+                    }
                     // [r27-crossings] At most a rare offence, never into
                     // moving traffic (`RED_RUN_SHARE`, `RED_RUN_CLEAR_S`).
                     let p = self.rider_boldness(id, r, late) * RED_RUN_SHARE;
-                    let bold = p > 0.0 && hash01(seed, since + (tick - since) / RED_ROLL_TICKS, cr as u64 ^ RED_SALT) < p;
+                    let bold = p > 0.0 && roll < p;
                     let gap = self.cross_traffic_gap(crossing.node, crossing.segment);
                     if bold && gap >= RED_RUN_CLEAR_S && !self.crossing_taken(cr, id) {
                         if r.ran != Some(cr) {
@@ -757,6 +799,91 @@ impl World {
             let (at, side) = self.queue_spot(id, pos, dir, s.at, s.box_cols, feet);
             Stop { at, cr: s.cr, side, box_cols: s.box_cols }
         })
+    }
+
+    /// [r29-cycling] The way a ride over junction `n` leaves it: from the
+    /// junction's middle toward the first point of the ride (`rest`) past
+    /// its nearest approach to the middle and clear of the junction.
+    fn ride_exit(&self, n: NodeId, rest: &[Vec2]) -> Option<Vec2> {
+        let centre = self.roads.node(n).pos;
+        let clear = self.junction_box(n).map_or(8.0, |(_, r)| r) + 2.0 * CROSSWALK_HALF + 1.0;
+        let mut along = 0.0;
+        let mut closest = (0, f32::INFINITY);
+        for (i, p) in rest.iter().enumerate() {
+            if i > 0 {
+                along += rest[i - 1].distance(*p);
+            }
+            if along > BOX_LOOK_M {
+                break;
+            }
+            let d = p.distance(centre);
+            if d < closest.1 {
+                closest = (i, d);
+            }
+        }
+        rest[closest.0..].iter().find(|p| p.distance(centre) > clear).map(|p| (*p - centre).normalize_or_zero())
+    }
+
+    /// [r29-cycling] Bike rules at a red: may the rider at `pos` heading
+    /// `dir`, `t` metres short of crosswalk `cr` (its way into junction `n`)
+    /// go on at the red as a give-way? Only a right turn, or straight on at
+    /// the top of a T (no street comes in from the right): moves that cross
+    /// no stream of traffic. `None`: not such a move. Else whether it is
+    /// allowed here (not under Montreal's rule, `Policies::no_bike_turn_on_red`;
+    /// never onto a street whose traffic all comes toward the junction) and
+    /// whether the way is clear: nobody walking on the crosswalk where the
+    /// rider rides over it nor on the one it rides into near its line, and
+    /// `RED_GIVE_WAY_GAP_S` before traffic reaches the latter.
+    #[allow(clippy::too_many_arguments)]
+    fn red_give_way(&self, id: CitizenId, n: NodeId, cr: u32, pos: Vec2, dir: Vec2, t: f32, rest: &[Vec2]) -> Option<GiveWay> {
+        let e = self.ride_exit(n, rest)?;
+        let right = Vec2::new(-dir.y, dir.x);
+        let centre = self.roads.node(n).pos;
+        // Streets out of the junction other than the one ridden in on.
+        let arms: Vec<(SegmentId, Vec2)> = self
+            .roads
+            .neighbors(n)
+            .filter(|&(_, sid)| self.roads.segment(sid).is_street())
+            .map(|(o, sid)| (sid, (self.roads.node(o).pos - centre).normalize_or_zero()))
+            .filter(|&(_, a)| a.dot(-dir) < 0.9)
+            .collect();
+        let turning_right = e.dot(right) > 0.7;
+        let t_top = e.dot(dir) > 0.8 && !arms.iter().any(|&(_, a)| a.dot(right) > 0.6);
+        if !turning_right && !t_top {
+            return None;
+        }
+        let by_story = !self.districts.story_at(centre).is_some_and(|d| d.policies.no_bike_turn_on_red);
+        // The way out: its crosswalk and the street.
+        let (out_seg, _) = arms.iter().copied().max_by(|a, b| a.1.dot(e).total_cmp(&b.1.dot(e)))?;
+        let s = self.roads.segment(out_seg);
+        let leaving = if s.a == n { s.lanes_fwd } else { s.lanes_bwd };
+        let lawful = by_story && leaving > 0;
+        // Walkers on the crosswalk ridden over, in the rider's way.
+        let mut clear = !self.crossing_in_path(cr, id, pos + dir * t);
+        if clear {
+            let at = self.roads.node(n).pos;
+            let reach = Vec2::splat(30.0);
+            let out_cr = self.peds.cross_grid.in_box(at - reach, at + reach).into_iter().find(|&k| self.walk.crossings.get(k as usize).is_some_and(|c| c.node == Some(n) && c.segment == out_seg && !c.closed && c.kind != CrossingKind::Jay));
+            if let Some(k) = out_cr {
+                let c = &self.walk.crossings[k as usize];
+                let (a, b) = (self.walk.nodes[c.a as usize].pos, self.walk.nodes[c.b as usize].pos);
+                // The rider keeps to the kerb: it meets the crosswalk at the
+                // end on its own side.
+                let near_end = if (a - centre).dot(right) > (b - centre).dot(right) { a } else { b };
+                let occ = &self.peds.occupants;
+                let from = occ.partition_point(|x| x.0 < k);
+                let walkers = occ[from..].iter().take_while(|x| x.0 == k).any(|x| x.1 != id && self.citizens.get(x.1).is_some_and(|p| p.mode == TravelMode::Walk && p.pos.distance(near_end) < RED_GIVE_WAY_WALKER_M));
+                let gap = self.peds.crossings.get(k as usize).map_or(f32::INFINITY, |info| {
+                    info.lanes
+                        .iter()
+                        .filter(|&&(l, _)| self.traffic.net.lanes.get(l as usize).is_some_and(|l| l.end_node != n))
+                        .map(|&(l, sx)| self.traffic.time_to_crossing(l, sx, CROSSWALK_HALF * 2.0 + 0.6))
+                        .fold(f32::INFINITY, f32::min)
+                });
+                clear = !walkers && gap >= RED_GIVE_WAY_GAP_S;
+            }
+        }
+        Some(GiveWay { lawful, clear })
     }
 
     /// [r27-crossings] Columns of bike box at the stop line of `seg` for a
