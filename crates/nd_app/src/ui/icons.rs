@@ -183,6 +183,16 @@ pub fn road(painter: &Painter, rect: Rect, kind: RoadKind, fwd: u8, bwd: u8, col
 /// size tilts it for ramps.
 /// [interchange] A diamond interchange from above: the highway across, the
 /// cross street up the middle and the four ramps making a diamond.
+/// [r27-crossings] A zebra over a street.
+pub fn crosswalk(painter: &Painter, rect: Rect, color: Color32) {
+    let f = Frame::new(rect);
+    painter.add(f.line(&[(0.0, 0.5), (1.0, 0.5)], Stroke::new(f.s(0.5), ASPHALT)));
+    for i in 0..5 {
+        let y = 0.3 + i as f32 * 0.1;
+        painter.add(f.line(&[(0.4, y), (0.6, y)], Stroke::new(f.s(0.05), color)));
+    }
+}
+
 pub fn interchange(painter: &Painter, rect: Rect, color: Color32) {
     let f = Frame::new(rect);
     // The highway across, the cross street under it, the ramps a diamond.

@@ -85,6 +85,10 @@ pub struct StreetInput<'a> {
     /// with its reach `r` either side. No tree, lamp, pole, bin, bench,
     /// kiosk or phone box stands in one. Empty for none.
     pub keep_clear: &'a [KeepClear],
+    /// [r27-crossings] The mid-block zebras (street, where along it 0..1):
+    /// the player's (`World::midblock_zebras`). There are no automatic
+    /// ones any more.
+    pub midblock: &'a [(nd_sim::roads::SegmentId, f32)],
 }
 
 /// [r19-feat3] A strip of pavement kept clear of street furniture (a row of

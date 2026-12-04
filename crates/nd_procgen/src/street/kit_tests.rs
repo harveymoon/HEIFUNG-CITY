@@ -22,7 +22,7 @@ fn city() -> (RoadNetwork, LaneNetwork) {
 }
 
 fn input<'a>(roads: &'a RoadNetwork, net: &'a LaneNetwork, lv: &'a LandValue, pal: &'a Palette) -> StreetInput<'a> {
-    StreetInput { roads, net, land_value: lv, palette: pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[] }
+    StreetInput { roads, net, land_value: lv, palette: pal, seed: 5, heights: &[], inner: &[], layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] }
 }
 
 /// Districts: one over the east of the grid with `story`, one over the

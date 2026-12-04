@@ -80,6 +80,7 @@ fn town() -> World {
     w.add_road(&[Vec2::new(0.0, -200.0), Vec2::new(0.0, 200.0)], 1, 1);
     w.add_zone(square(-650.0, 10.0, 180.0), LandUse::Commercial);
     w.add_zone(square(470.0, 10.0, 180.0), LandUse::Residential);
+    w.place_old_midblock_crosswalks();
     run(&mut w, 10 * 60);
     finish_all(&mut w);
     run(&mut w, 60);

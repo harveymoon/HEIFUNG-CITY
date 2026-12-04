@@ -290,6 +290,7 @@ pub(crate) fn tool_input(
     let (sim, tools, selection) = (&mut *sim, &mut *tools, &mut *selection);
     match tools.tool {
         Tool::Road if tools.roundabout => road::roundabout_input(&f, sim, tools, selection),
+        Tool::Road if tools.crosswalk => super::crosswalk::input(&f, sim, tools),
         Tool::Road => road::input(&f, sim, tools, selection),
         Tool::Zone => zone::input(&f, sim, tools, selection),
         Tool::Edit => edit::input(&f, sim, tools, selection),

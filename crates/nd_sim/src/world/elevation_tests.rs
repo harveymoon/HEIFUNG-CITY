@@ -546,7 +546,7 @@ fn tunnels_front_nothing_and_take_no_parking() {
         assert!(!w.kerb_physical(sid) && !w.kerb_allowed(sid), "kerb parking in tunnel {sid:?}");
     }
     assert!(w.lots.values().all(|l| !tunnels.contains(&l.front_segment)), "a lot fronts a tunnel");
-    assert!(crate::walk::midblock_crossings(&w.roads).iter().all(|(s, _)| !tunnels.contains(s)));
+    assert!(crate::walk::legacy_midblock_crossings(&w.roads).iter().all(|(s, _)| !tunnels.contains(s)));
 }
 
 /// A long street drawn as one leg over the hills follows the land through

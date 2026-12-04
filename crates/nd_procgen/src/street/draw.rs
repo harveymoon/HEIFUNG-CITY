@@ -84,7 +84,7 @@ impl<'a> StreetCtx<'a> {
                 lane_taper_at(roads, runs, n, &alive).map(|(ri, path, h0, h1)| (n, ri, path, h0, h1))
             })
             .collect();
-        let cuts = crossing_cuts(roads);
+        let cuts = crossing_cuts(roads, inp.midblock);
         let pad_mouths: HashMap<u32, Vec<Mouth>> = (0..roads.nodes.len() as u32).filter(|&i| pad_node(roads, NodeId(i))).map(|i| (i, mouths(roads, net, NodeId(i)))).collect();
         let gores: HashMap<u32, (SegmentId, f32)> = (0..roads.nodes.len() as u32)
             .filter_map(|i| {
@@ -1368,7 +1368,7 @@ pub(super) fn corner_fill(g: &mut Geometry, corner: &Corner, centre: Vec2, pavin
 /// each kerb.
 pub(super) fn draw_midblock(cx: &StreetCtx, g: &mut Geometry) {
     let (pal, roads) = (cx.pal, cx.roads);
-    for (sid, t) in nd_sim::walk::midblock_crossings(roads) {
+    for &(sid, t) in cx.inp.midblock {
         let seg = roads.segment(sid);
         // Each layer draws only its own roads' crossings: these used to be
         // drawn in every layer, so the underground view showed zebras and

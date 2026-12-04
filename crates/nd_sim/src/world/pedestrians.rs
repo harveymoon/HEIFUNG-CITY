@@ -1437,6 +1437,7 @@ mod tests {
     fn a_crowd_spreads_out_and_overtakes_instead_of_walking_single_file() {
         let mut w = town();
         quiet(&mut w);
+        w.place_old_midblock_crosswalks();
         let route = w.walk.route(Vec2::new(-250.0, -8.0), Vec2::new(-30.0, -8.0)).expect("a pavement route").0;
         let ids: Vec<CitizenId> = w.citizens.keys().take(12).collect();
         for &id in &ids {

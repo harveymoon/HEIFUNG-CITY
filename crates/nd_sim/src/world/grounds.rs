@@ -131,7 +131,9 @@ impl World {
         // [r26-movebugs] (PT31-22) The graph as it was, to find who was
         // walking a way that is gone now.
         let old = std::mem::take(&mut self.walk);
-        self.walk = crate::walk::WalkGraph::build(&self.roads, &self.lots, &self.land_value, old.version + 1);
+        // [r27-crossings] Mid-block zebras only where the player placed them.
+        let zebras = crate::walk::placed_crossings(&self.roads, &self.crosswalks.placed);
+        self.walk = crate::walk::WalkGraph::build(&self.roads, &self.lots, &self.land_value, old.version + 1, &zebras);
         // [r4-edge-bridges] Footbridges follow their junction (moved, or its
         // legs edited) onto its crossings as laid now.
         self.fit_crossing_rules();

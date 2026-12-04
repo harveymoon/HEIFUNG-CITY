@@ -6,7 +6,7 @@ fn main() {
     let w = nd_sim::World::read_save(&path).expect("load");
     let pal = nd_procgen::Palette::default();
     let heights: &[f32] = if w.relief { &w.road_z } else { &[] };
-    let inp = StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[] };
+    let inp = StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] };
     let t = std::time::Instant::now();
     let (g, d) = generate_street_dressed(&inp, Some(&w.districts));
     let ms = t.elapsed().as_millis();

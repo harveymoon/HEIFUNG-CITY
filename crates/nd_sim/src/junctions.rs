@@ -309,15 +309,52 @@ pub struct CrossingRule {
     pub anchor: Option<CrossingAnchor>,
 }
 
+/// [r27-crossings] A mid-block crosswalk the player placed (the Crosswalk
+/// tool): where on a street, by position, so it stays put however the
+/// street is re-laid. Its upgrade (a push button, a footbridge) is a
+/// `CrossingRule` at the same spot.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlacedCrossing {
+    /// The crossing's middle, on the street's centre line.
+    pub at: Vec2,
+    /// Unit direction of the street crossed (either way along it).
+    pub dir: Vec2,
+}
+
 /// Every crosswalk upgrade in the city.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Crosswalks {
     #[serde(default)]
     pub rules: Vec<CrossingRule>,
+    /// [r27-crossings] Mid-block crosswalks the player placed. There are no
+    /// automatic ones any more (Harvey: "crosswalks every N length of road
+    /// is a part of the problem"): junctions keep theirs, and the player
+    /// paints one where it is wanted.
+    #[serde(default)]
+    pub placed: Vec<PlacedCrossing>,
+    /// [r27-crossings] The automatic mid-block crosswalks of an older save
+    /// have been taken away (those the player had set up kept as placed
+    /// ones). False only in a save from before; a new city starts true.
+    #[serde(default)]
+    pub auto_midblock_removed: bool,
     /// [r26-lanepaths] The last "Footbridge all lanes" step, to take back
     /// whole (`World::undo_all_crossings`); never saved.
     #[serde(skip)]
     pub undo: Option<CrossingsUndo>,
+    /// [r27-crossings] The Crosswalk tool's last step, to take back whole
+    /// (`World::undo_crosswalk`); never saved.
+    #[serde(skip)]
+    pub tool_undo: Option<CrosswalkToolUndo>,
+}
+
+/// [r27-crossings] What the Crosswalk tool's last step changed: the placed
+/// crosswalks and rules as they were, and the money (negative: refunded).
+#[derive(Clone, Debug, Default)]
+pub struct CrosswalkToolUndo {
+    pub placed: Vec<PlacedCrossing>,
+    pub rules: Vec<CrossingRule>,
+    pub paid: f32,
+    pub label: String,
 }
 
 /// [r26-lanepaths] What "Footbridge all lanes" changed, to take it back as
@@ -332,6 +369,11 @@ pub struct CrossingsUndo {
 }
 
 impl Crosswalks {
+    /// [r27-crossings] The placed crosswalk at `at` (within `reach` metres).
+    pub fn placed_near(&self, at: Vec2, reach: f32) -> Option<usize> {
+        self.placed.iter().enumerate().filter(|(_, p)| p.at.distance(at) <= reach).min_by(|a, b| a.1.at.distance(at).total_cmp(&b.1.at.distance(at))).map(|(i, _)| i)
+    }
+
     /// The rule for a crossing at `at` across a street running along `dir`.
     pub fn find(&self, at: Vec2, dir: Vec2) -> Option<&CrossingRule> {
         self.rules.iter().find(|r| r.at.distance(at) < 2.0 && r.dir.dot(dir).abs() > 0.9)

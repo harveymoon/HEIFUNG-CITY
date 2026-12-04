@@ -435,6 +435,7 @@ fn zebra_town() -> (World, u32) {
     for c in cars {
         w.traffic.remove_car(c);
     }
+    w.place_old_midblock_crosswalks();
     let cr = w.walk.crossings.iter().position(|c| c.kind == crate::walk::CrossingKind::Zebra).expect("a mid-block zebra") as u32;
     (w, cr)
 }

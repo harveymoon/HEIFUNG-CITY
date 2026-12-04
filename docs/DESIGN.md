@@ -1251,6 +1251,17 @@ Citizens are rendered from their simulated positions every frame.
   aside for anyone else within 0.75 m (0.5 m in a crowd), using a 2 m grid of walkers per
   tick. `report.traffic.pedestrians` counts walkers waiting, jaywalkers, near misses and
   collisions today.
+  [r27-crossings] One crossing rule (`crossing_rule.rs`, `crossing_decision`) for walkers and for
+  riders crossing a street as walkers do: nobody crosses a signalled crosswalk or a push-button
+  crossing against its light; a zebra in a lawful gap (1.6 s); an unmarked crossing in a gap long
+  enough to get over; a jaywalk (planned only by the bold) only over a street of two lanes or
+  fewer; nobody with lights and sirens coming. Drivers give way to a person only on the lane they
+  are in or stepping into within the tick (`person_in_lane`), and go once they are clear; the
+  same for jaywalkers' emergency stops. Cyclists on the road are vehicles: they stop at their own
+  approach's stop line on red (running one is a rare offence, never into moving traffic), clear
+  a junction once in it, queue a bike's length apart. No automatic mid-block zebras: the player
+  places them (Road tool, Crosswalk; `crosswalk` remote command; `World::place_crosswalk`); an
+  older save's automatic ones go once on load, those the player set up stay.
   Crowds are not queues: each person walks at their own pace (0.86-1.14x) and prefers a place
   across the path spread from left of centre to well right; the width they have is the pavement
   between kerb and building line, the zebra's depth, or 2.6 m either side on lot paths, parks and

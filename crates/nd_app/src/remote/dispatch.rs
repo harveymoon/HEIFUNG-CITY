@@ -912,6 +912,12 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("hover_lane", "[approach, lane] or null: show that lane's moves as hovered"),
         ("returns", "intersection: at, signalized, rule, approaches (lanes, offered, left_forbidden), phases (green_s, running), crossings (upgrade, signalised, button_light, crosswalk_kept, crosswalk_removed); done; editor_open"),
     ] },
+    Cmd { name: "crosswalk", aliases: &["crosswalks"], effect: Game, run: |cmd, ctx| crosswalk::command(cmd, &mut ctx.sim.world), help: &[
+        ("action", "list (default)|place|move|remove|undo: the Crosswalk tool's mid-block crosswalks (r27-crossings)"),
+        ("at", "[x,y]: a street (place) or a placed crosswalk (move, remove)"),
+        ("to", "[x,y]: where to move it"),
+        ("kind", "zebra (default)|button|footbridge"),
+    ] },
     Cmd { name: "level_crossings", aliases: &["level_crossing", "crossings", "rail_crossings"], effect: Read, run: |cmd, ctx| crossings::command(cmd, &ctx.sim.world), help: &[
         ("at", "[x,y]: the nearest level crossing (within radius, default 60 m)"),
         ("index", "int: that crossing"),

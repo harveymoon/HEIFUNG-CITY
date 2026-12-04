@@ -19,7 +19,8 @@ pub fn lane_arrows(roads: &RoadNetwork, net: &LaneNetwork, heights: &[f32], inne
     let mut g = Geometry::default();
     let c = rgba(mul(pal.lane_marker, 1.25));
     let y = MARK_Y + 0.003;
-    let cuts = crossing_cuts(roads);
+    // Arrows stand by the junctions: the mid-block zebras are far off.
+    let cuts = crossing_cuts(roads, &[]);
     let radius = |n: NodeId| net.node_radius.get(n.0 as usize).copied().unwrap_or(4.0);
     // [interchange] Where an arm's lanes end at a node (further out at a
     // sharp fork: `LaneNetwork::stop_back`).

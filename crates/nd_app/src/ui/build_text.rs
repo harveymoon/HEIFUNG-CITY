@@ -134,6 +134,15 @@ fn road(label: &str) -> About {
             "A ready-made diamond junction: a street passes under the highway, with a ramp on and a ramp off each side. It joins a highway to the town in two clicks.",
             &["Click one side of the highway, then the other, where the street should cross.", "The preview shows exactly what will be built. A red pin marks anything in the way.", "The lanes you set are the cross street's."],
         ),
+        "Crosswalk" => about_of(
+            "Paint a crosswalk across a street where people should cross: a zebra, a push-button crossing or a footbridge. Streets get none on their own between junctions. Junctions keep theirs.",
+            &[
+                "Click a street to place one (choose the kind in the Road options).",
+                "Drag one to move it; click it to take it away. Undo takes back the last step.",
+                "Drivers stop only for someone in their lane, and go once they are clear.",
+                "A junction's own crosswalks are set in the Intersection editor.",
+            ],
+        ),
         "Roundabout" => about_of(
             "A one-way ring where entering cars give way to the cars already on it. It keeps a busy junction moving without traffic lights.",
             &[

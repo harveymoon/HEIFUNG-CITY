@@ -13,6 +13,7 @@ fn town() -> World {
     w.economy.treasury = 5_000_000.0;
     w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
     w.add_road(&[Vec2::new(-400.0, 220.0), Vec2::new(400.0, 220.0)], 1, 1);
+    w.place_old_midblock_crosswalks();
     // Painted with the brush, as a player would.
     let ids = w.parcels.in_polygon(&square(-200.0, 8.0, 120.0, 50.0));
     w.paint_parcels(&ids, Some(LandUse::Park), None);
