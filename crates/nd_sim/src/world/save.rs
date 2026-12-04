@@ -203,6 +203,10 @@ impl World {
         self.version = SAVE_VERSION;
         self.rebuild_derived();
         self.migrate(from, super::migrations::Stage::Settled);
+        // [r25-flags] Ferry riders waiting off their pier's deck stand at
+        // their spot on it (a repair: play still leaves some off it). It
+        // reads the ports, so after the rebuild.
+        crate::prof!("al_riders_onto_the_deck", self.riders_onto_the_deck());
         self.settle_after_load();
         self.relay_if_rules_changed();
         crate::prof!("al_plan_changed", self.plan_changed());
@@ -242,6 +246,13 @@ impl World {
         crate::prof!("al_through_cars", self.repair_through_cars());
         // [people] Everyone belongs to a household that lists them.
         crate::prof!("al_repair_households", self.repair_households());
+        // [r23-life] Newcomers since midnight have no birth day yet (the
+        // midnight pass gives them one): from their age, children linked
+        // to their parents.
+        crate::prof!("al_fill_birth_days", self.fill_birth_days());
+        // [r19-staff] Job titles in step with who works where (the hourly
+        // pass), nobody without a job holding one.
+        crate::prof!("al_staff_roles", self.staff_roles());
     }
 
     /// [r28-saves] Everything a load rebuilds because it is not saved (or

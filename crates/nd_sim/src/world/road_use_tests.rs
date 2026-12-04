@@ -156,7 +156,6 @@ fn a_car_only_setting_that_never_reached_its_pieces_keeps_the_road_open_on_load(
     if let Some(Gesture::Road { car_only, .. }) = w.master.gestures.get_mut(&id) {
         *car_only = Some(true);
     }
-    w.as_old_save();
     let loaded = World::from_ron(&w.to_ron().expect("saved")).expect("loaded");
     assert_eq!(the_street(&loaded).road_use(), RoadUse::Mixed, "the road stays as built");
     assert!(matches!(loaded.gesture(id), Some(Gesture::Road { car_only: Some(false), .. })), "its setting reads Mixed");

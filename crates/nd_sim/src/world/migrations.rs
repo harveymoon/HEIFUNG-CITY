@@ -7,6 +7,15 @@
 //! follows the table. Tests that fake an older save set `world.version` to
 //! the version before the migration they test.
 //!
+//! A row is only for a save format that play no longer makes. A fix for a
+//! state play can still leave (a newcomer with no birth day yet, job
+//! titles out of step since the hourly pass, a ferry rider off the deck,
+//! a car-only setting its pieces never took) is a repair in `after_load`
+//! that runs on every load:
+//! `perf_probe livecheck <save> <ticks>` plays a city on with this build and
+//! loads it again as every older version, and a row that changes it is a
+//! repair, not a migration.
+//!
 //! Dropped eras (Harvey 2026-12-04, "drop very old save eras: yes"): the
 //! oldest save still in use is the October 8 format of the committed
 //! `tests/fixtures/legacy_town.ron`. Saves from before it lose these
@@ -40,18 +49,15 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 2, name: "commute trip keys and real minutes", stage: Stage::Data, run: World::migrate_commute_minutes },
     Migration { version: 3, name: "legacy ways keep their old clearance", stage: Stage::Data, run: World::migrate_legacy_ways },
     Migration { version: 4, name: "business names that fit their trade", stage: Stage::Data, run: World::migrate_business_names },
-    Migration { version: 5, name: "birth days from ages", stage: Stage::Data, run: World::fill_birth_days },
-    Migration { version: 6, name: "job titles", stage: Stage::Data, run: World::staff_roles },
-    Migration { version: 7, name: "district stories", stage: Stage::Data, run: World::migrate_district_stories },
-    Migration { version: 8, name: "player car parks are the city's", stage: Stage::Data, run: World::migrate_city_parking },
-    Migration { version: 9, name: "road pieces learn their road", stage: Stage::Data, run: World::fill_road_ways },
-    Migration { version: 10, name: "parks planned as one ground", stage: Stage::Data, run: World::migrate_park_grounds },
-    Migration { version: 11, name: "neighbouring grounds joined", stage: Stage::Data, run: World::join_neighbouring_grounds },
-    Migration { version: 12, name: "city ground under city buildings", stage: Stage::Data, run: World::migrate_city_ground },
-    Migration { version: 13, name: "civic halls at most five storeys", stage: Stage::Settled, run: World::migrate_civic_floors },
-    Migration { version: 14, name: "rescaled land value", stage: Stage::Settled, run: World::migrate_land_value },
-    Migration { version: 15, name: "buildings cut into units", stage: Stage::Settled, run: World::migrate_units },
-    Migration { version: 16, name: "ferry riders onto the pier deck", stage: Stage::Settled, run: World::riders_onto_the_deck },
+    Migration { version: 5, name: "district stories", stage: Stage::Data, run: World::migrate_district_stories },
+    Migration { version: 6, name: "player car parks are the city's", stage: Stage::Data, run: World::migrate_city_parking },
+    Migration { version: 7, name: "road pieces learn their road", stage: Stage::Data, run: World::fill_road_ways },
+    Migration { version: 8, name: "parks planned as one ground", stage: Stage::Data, run: World::migrate_park_grounds },
+    Migration { version: 9, name: "neighbouring grounds joined", stage: Stage::Data, run: World::join_neighbouring_grounds },
+    Migration { version: 10, name: "city ground under city buildings", stage: Stage::Data, run: World::migrate_city_ground },
+    Migration { version: 11, name: "civic halls at most five storeys", stage: Stage::Settled, run: World::migrate_civic_floors },
+    Migration { version: 12, name: "rescaled land value", stage: Stage::Settled, run: World::migrate_land_value },
+    Migration { version: 13, name: "buildings cut into units", stage: Stage::Settled, run: World::migrate_units },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -238,9 +244,13 @@ impl World {
     /// [r28-saves] A save laid by older rules than [`LAYING_RULES`]: its
     /// lots judged again, its shore marked again, and its roads laid again
     /// from the plan (`relay_roads_after_load`), with a report of what that
-    /// did. A save laid by today's rules is left as it was saved.
+    /// did. A save laid by today's rules keeps its roads and lots as saved;
+    /// only a car-only setting its built pieces never took goes back to
+    /// Mixed (`keep_built_road_use_after_load`, a repair on every load: the
+    /// play bugs that left such settings are not shown gone).
     pub(super) fn relay_if_rules_changed(&mut self) {
         if self.laid_by >= LAYING_RULES {
+            crate::prof!("al_keep_built_road_use_after_load", self.keep_built_road_use_after_load());
             return;
         }
         // [r15-lots] (F1) Lots dead for their outline's crumbs come back.
@@ -334,19 +344,30 @@ mod tests {
         h
     }
 
-    /// The guard on [`LAYING_RULES`]: what today's laying makes of two
-    /// fixed plans (the demo district with its highway, rail and ramps, and
-    /// the legacy town). When this fails the laying changed what an
-    /// existing plan lays: bump `LAYING_RULES` (old saves are then laid
-    /// again on load) and put the new hashes here.
+    /// The guard on [`LAYING_RULES`]: what today's laying makes of three
+    /// fixed plans (the demo district with its highway, rail and ramps, the
+    /// legacy town as a load lays and judges it again, and a coast street
+    /// zoned down to the sea): the road pieces, and the lots as judged
+    /// (outlines, dead or usable, frontage, shore marks). When this fails the
+    /// laying or the lot judging changed what an existing plan gets: bump
+    /// `LAYING_RULES` (old saves are then laid and judged again on load) and
+    /// put the new hashes here.
     #[test]
     fn the_laying_rules_version_follows_the_laying() {
         let mut demo = World::new(WorldConfig::default());
         crate::scenarios::demo_district(&mut demo);
         let legacy = World::from_ron(&crate::world::legacy_save_text()).expect("legacy loads");
-        let hash = |w: &World| fnv(&ron::to_string(&w.lay_roads(&w.master).0).expect("ron"));
-        let got = (hash(&demo), hash(&legacy));
-        assert_eq!((LAYING_RULES, got), (1, (0x9d37b093329296a3, 0x13d61ac4cb222e9e)), "the laying changed: bump LAYING_RULES and update the hashes (got {:#x}, {:#x})", got.0, got.1);
+        let (mut coast, p, inland, along, _) = super::super::shore_tests::coast_town(7, 75.0, true);
+        super::super::shore_tests::zone_both_sides(&mut coast, p, inland, along, LandUse::Residential);
+        assert!(coast.lots.values().filter(|l| l.shore.is_waterfront()).count() >= 3, "the coast plan has lots on the water");
+        let roads = |w: &World| fnv(&ron::to_string(&w.lay_roads(&w.master).0).expect("ron"));
+        let lots = |w: &World| {
+            let judged: Vec<_> = w.lots.values().map(|l| (l.land_use, &l.polygon, l.front_segment, l.car_segment, l.landlocked, l.usable(), &l.shore)).collect();
+            fnv(&ron::to_string(&judged).expect("ron"))
+        };
+        let got = [roads(&demo), roads(&legacy), roads(&coast), lots(&demo), lots(&legacy), lots(&coast)];
+        let want: [u64; 6] = [0x9d37b093329296a3, 0x13d61ac4cb222e9e, 0x22ab5aaa4b265997, 0x9127cc0e0340a2e3, 0x5acffb6cb076c4ca, 0x0a1ecb86ada21625];
+        assert_eq!((LAYING_RULES, got), (1, want), "the laying or the lot judging changed: bump LAYING_RULES and update the hashes (got {got:#x?})");
     }
 
     /// An older save runs every migration once; saved again it runs none,
@@ -367,6 +388,26 @@ mod tests {
         // where every load books the opening balances again: filed.)
         let city = |w: &World| ron::to_string(&(&*w.roads, &*w.lots, &*w.buildings, &w.citizens, &w.households, &w.master, w.economy.treasury, w.ledger_sum(), &w.legacy_ways)).unwrap();
         assert!(city(&first) == city(&second), "a second load changed the city");
+    }
+
+    /// [r28-saves] States play still makes are repaired on every load, a
+    /// save of today's version too (`perf_probe livecheck` found them on
+    /// cities played a day with this build): a role kept after the job
+    /// ended (job titles are put in step on every load), a newcomer with
+    /// no birth day yet.
+    #[test]
+    fn a_save_of_today_still_gets_the_repairs_play_needs() {
+        let mut w = World::from_ron(&crate::world::legacy_save_text()).expect("legacy loads");
+        assert_eq!(w.version, SAVE_VERSION);
+        let id = w.citizens.keys().next().expect("people");
+        let c = &mut w.citizens[id];
+        c.work = None;
+        c.role = Some(crate::roles::Role::Cashier);
+        c.born_day = None;
+        let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
+        assert!(back.load_report.as_ref().unwrap().migrations.is_empty());
+        assert_eq!(back.citizens[id].role, None, "nobody without a job holds a role");
+        assert!(back.citizens[id].born_day.is_some(), "a birth day from the age");
     }
 
     /// A save laid by older rules is laid again on load, and the dry run

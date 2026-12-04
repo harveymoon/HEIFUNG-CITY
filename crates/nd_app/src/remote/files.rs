@@ -194,11 +194,7 @@ pub(super) fn load_replaces(cmd: &Value, _: &Ctx) -> Result<Replaces, String> {
 /// `load {path, confirm?}`.
 pub(super) fn load(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let path = allowed_path(req_str(cmd, "path")?, "ron", false)?;
-    let loaded = crate::saves::load(&path, &mut ctx.sim);
-    ctx.flags.message = match &loaded {
-        Ok(m) | Err(m) => m.clone(),
-    };
-    let message = loaded?;
+    let message = crate::ui::saves::load_now(&path, &mut ctx.sim, &mut ctx.flags)?;
     ctx.saves.mark_dirty();
     ctx.saves.title = false;
     ctx.history.follow_city(ctx.sim.generation, &ctx.sim.world, "city loaded");

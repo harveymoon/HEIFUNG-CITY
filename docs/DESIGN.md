@@ -3604,7 +3604,11 @@ trait MindProvider {
   save's `laid_by` (the test `the_laying_rules_version_follows_the_laying` fails when the laying
   changes until the number is bumped). What a load changed is `World::load_report` (the remote
   `load` reply's `load_report`); `World::relay_dry_run` says on a copy what laying the roads
-  again would demolish. A new fix-up is a new row, never new code in `after_load`. Eras dropped
+  again would demolish (`perf_probe dryrun <save>`). A new fix-up for an old format is a new row,
+  never new code in `after_load`; a fix for a state play can still make is a repair that runs on
+  every load (`repair`, or after the rebuild: ferry riders onto the pier deck, a car-only setting
+  its pieces never took). `perf_probe livecheck <save> <ticks>` plays a city on, then loads it as
+  each older version: a row that changes such a save is a repair, not a migration. Eras dropped
   (older than the 2026-10-08 `tests/fixtures/legacy_town.ron`): see the module notes.
 - **Save storage** [r28-saves] (`nd_app/src/saves.rs`): the files (slots, sidecars, autosave
   rotation, rescue saves, delete and rename, loading with the identity rules); the UI
