@@ -18,7 +18,8 @@ use std::path::PathBuf;
 
 use bevy_egui::egui::{self, Color32, Rect};
 
-use super::saves::{age, Game, SaveState, SlotKind, StateKind};
+use super::saves::age;
+use crate::saves::{Game, SaveState, SlotKind, StateKind};
 use super::{hint, section, UiCtx, GOLD, IVORY};
 
 /// The newest game's card: picture side.
@@ -190,10 +191,10 @@ pub fn screen(ctx: &egui::Context, p: &mut UiCtx) {
                     // history is still being copied in.
                     let mixed = game.is_mixed();
                     let copying = crate::home::copy_progress().is_some();
-                    if ui.add_enabled(!mixed, egui::Button::new("Rename city…").small()).on_hover_text("Every save of this game takes the new name").on_disabled_hover_text(super::saves::MIXED).clicked() {
+                    if ui.add_enabled(!mixed, egui::Button::new("Rename city…").small()).on_hover_text("Every save of this game takes the new name").on_disabled_hover_text(crate::saves::MIXED).clicked() {
                         pending = Pending::RenameGame(game.key.clone(), game.city.clone());
                     }
-                    if ui.add_enabled(!mixed && !copying, egui::Button::new("Delete city…").small()).on_hover_text("Every save of this game, its history too (asks first)").on_disabled_hover_text(if mixed { super::saves::MIXED } else { "Waiting for the old history to finish copying" }).clicked() {
+                    if ui.add_enabled(!mixed && !copying, egui::Button::new("Delete city…").small()).on_hover_text("Every save of this game, its history too (asks first)").on_disabled_hover_text(if mixed { crate::saves::MIXED } else { "Waiting for the old history to finish copying" }).clicked() {
                         pending = Pending::DeleteGame(game.key.clone());
                     }
                 });
@@ -259,7 +260,7 @@ fn confirm(ui: &mut egui::Ui, p: &mut UiCtx, game: &Game, pending: Pending) -> P
             let mut out = Pending::DeleteSave(path.clone());
             ui.horizontal(|ui| {
                 if ui.button(egui::RichText::new("Delete it").strong()).clicked() {
-                    let r = super::saves::delete_save(&path).map(|()| format!("deleted {}", st.label));
+                    let r = crate::saves::delete_save(&path).map(|()| format!("deleted {}", st.label));
                     out = done(p, r);
                 }
                 if ui.button("Cancel").clicked() {
@@ -276,7 +277,7 @@ fn confirm(ui: &mut egui::Ui, p: &mut UiCtx, game: &Game, pending: Pending) -> P
             let mut out = Pending::DeleteGame(key.clone());
             ui.horizontal(|ui| {
                 if ui.button(egui::RichText::new(format!("Delete {}", game.city)).strong()).clicked() {
-                    let r = super::saves::delete_game(game).map(|n| format!("deleted the city {} ({n} saves)", game.city));
+                    let r = crate::saves::delete_game(game).map(|n| format!("deleted the city {} ({n} saves)", game.city));
                     out = done(p, r);
                 }
                 if ui.button("Cancel").clicked() {
@@ -294,7 +295,7 @@ fn confirm(ui: &mut egui::Ui, p: &mut UiCtx, game: &Game, pending: Pending) -> P
                 let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(200.0).hint_text("the city's new name"));
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if ui.button(egui::RichText::new("Rename").strong()).clicked() || enter {
-                    let r = super::saves::rename_game(game, &name).map(|n| format!("renamed the city to {n} ({} saves)", game.states.len()));
+                    let r = crate::saves::rename_game(game, &name).map(|n| format!("renamed the city to {n} ({} saves)", game.states.len()));
                     out = Some(done(p, r));
                 }
                 if ui.button("Cancel").clicked() {
@@ -310,7 +311,7 @@ fn confirm(ui: &mut egui::Ui, p: &mut UiCtx, game: &Game, pending: Pending) -> P
                 let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(200.0).hint_text(if st.kind == StateKind::Named { "the save's name" } else { "a name for this moment (empty: none)" }));
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if ui.button(egui::RichText::new("Rename").strong()).clicked() || enter {
-                    let r = super::saves::rename_save(st, &name).map(|()| format!("renamed {} to {name}", st.label));
+                    let r = crate::saves::rename_save(st, &name).map(|()| format!("renamed {} to {name}", st.label));
                     out = Some(done(p, r));
                 }
                 if ui.button("Cancel").clicked() {

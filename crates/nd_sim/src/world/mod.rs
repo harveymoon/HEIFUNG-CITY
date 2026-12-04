@@ -170,6 +170,7 @@ pub use edge_ring::LAND_REBUILD;
 #[cfg(test)]
 mod edge_ring_tests;
 mod save;
+pub mod migrations;
 mod save_parallel;
 /// [saves] Compressed saves: reading either form.
 pub use save::{is_compressed, save_text, GZIP_MAGIC};
@@ -565,9 +566,10 @@ pub const DENSITY_RADIUS: f32 = 150.0;
 /// `WorldConfig` are derived from these through `traffic_seconds_per_tick`.
 pub const WALK_MPS: f32 = 1.4;
 pub const BIKE_MPS: f32 = 4.5;
-/// Save format version written into every snapshot. Bump it when a load
-/// needs migration; `World::after_load` upgrades older saves.
-pub const SAVE_VERSION: u32 = 1;
+/// Save format version written into every snapshot: the newest save
+/// migration's (`migrations::MIGRATIONS`). An older save runs the
+/// migrations it is missing once, on load.
+pub const SAVE_VERSION: u32 = migrations::LATEST;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -785,11 +787,15 @@ pub struct World {
     /// Land use of each parcel under the effective plan (`planned_zoning`).
     #[serde(skip)]
     planned: Vec<Option<LandUse>>,
-    /// Lots are cut from the parcels. False for a save from before that:
-    /// its next rebuild moves buildings onto the new lots without eminent
-    /// domain.
+    /// [r28-saves] The laying rules (`migrations::LAYING_RULES`) this
+    /// city's roads and lots were laid by; 0 in a save from before. A load
+    /// lays them again only when the rules are newer.
     #[serde(default)]
-    parcel_lots: bool,
+    pub laid_by: u32,
+    /// [r28-saves] What the last load changed beyond its caches (the
+    /// migrations it ran, a relay); None for a world that was not loaded.
+    #[serde(skip)]
+    pub load_report: Option<migrations::LoadReport>,
     next_gesture: u64,
     /// Bumped whenever master or project changes.
     pub plan_version: u64,
@@ -1275,7 +1281,8 @@ impl World {
             parcels: crate::zoning::ParcelMap::default(),
             parcel_cut: Default::default(),
             planned: Vec::new(),
-            parcel_lots: true,
+            laid_by: migrations::LAYING_RULES,
+            load_report: None,
             next_gesture: 1,
             plan_version: 0,
             plan_cache: None,

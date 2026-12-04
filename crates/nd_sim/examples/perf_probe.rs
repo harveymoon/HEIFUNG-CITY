@@ -248,6 +248,61 @@ fn main() {
             w.write_ron_gz(f).expect("save");
             println!("saved {out} at day {} {}", w.clock.day() + 1, w.clock.format_hhmm());
         }
+        // [r28-saves] `livecheck <city.ron> <ticks> [dump dir]`: play a city
+        // on with this build, then load what it would save at today's
+        // version and again as each older version (so the migrations from
+        // there on run) and laid by no rules. A migration that changes such
+        // a save is a repair play still needs, not a one-time fix-up.
+        Some("livecheck") => {
+            let path = args.get(2).expect("save path");
+            let ticks: u64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1440);
+            let dump = args.get(4).cloned();
+            let mut w = World::read_save(path).expect("load");
+            for _ in 0..ticks {
+                w.tick(minds);
+            }
+            let latest = w.version;
+            let load_as = |version: u32, laid_by: u32| {
+                let mut copy = w.exact_copy();
+                copy.version = version;
+                copy.laid_by = laid_by;
+                let t = Instant::now();
+                let loaded = World::from_ron(&copy.to_ron().expect("save")).expect("load");
+                (loaded.fingerprint().expect("fp").0, t.elapsed().as_secs_f64(), loaded)
+            };
+            let (now, secs, now_w) = load_as(latest, w.laid_by);
+            println!("played {ticks} ticks; saved as version {latest} laid_by {}: fingerprint {now:016x} (load {secs:.1} s)", w.laid_by);
+            if let Some(d) = &dump {
+                std::fs::write(format!("{d}/live_now.ron"), now_w.to_ron().expect("ron")).expect("dump");
+            }
+            let mut prev = now;
+            for v in (1..latest).rev() {
+                let (h, secs, lw) = load_as(v, w.laid_by);
+                let names: Vec<&str> = lw.load_report.as_ref().map(|r| r.migrations.clone()).unwrap_or_default();
+                println!("as version {v:>2}: {h:016x} {} ({} migration(s), newest '{}', load {secs:.1} s)", if h == prev { "same" } else { "CHANGED" }, names.len(), names.first().copied().unwrap_or(""));
+                if h != prev {
+                    if let Some(d) = &dump {
+                        std::fs::write(format!("{d}/live_v{v}.ron"), lw.to_ron().expect("ron")).expect("dump");
+                    }
+                }
+                prev = h;
+            }
+            let (h, _, _) = load_as(1, 0);
+            println!("as version 1, laid by no rules: {h:016x} {}", if h == prev { "same as version 1" } else { "CHANGED by the relay" });
+            println!("RESULT {}", if h == now { "a save of this build loads the same with every migration run again" } else { "DIFFERS" });
+        }
+        // [r28-saves] `dryrun <city.ron>`: what laying the city's roads again
+        // by today's rules would demolish (`World::relay_dry_run`).
+        Some("dryrun") => {
+            let path = args.get(2).expect("save path");
+            let w = World::read_save(path).expect("load");
+            let t = Instant::now();
+            let r = w.relay_dry_run();
+            println!("{} ({:.1} s)", r.line(), t.elapsed().as_secs_f64());
+            for (id, name, at) in &r.demolished {
+                println!("  would demolish {id:?} {name} at ({:.0}, {:.0})", at.x, at.y);
+            }
+        }
         // [r6-perf] What drawing the people costs per frame: each world
         // query the renderer's `sync_citizens` makes, over everyone outdoors.
         Some("people") => {

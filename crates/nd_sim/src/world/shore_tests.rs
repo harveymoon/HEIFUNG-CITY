@@ -71,7 +71,7 @@ fn level_shore(w: &mut World, at: Vec2, inland: Vec2) {
 
 /// A street along the coast `gap` metres inland, 300 m long. Returns the
 /// shore point, inland and along units, and the street's middle.
-fn coast_town(seed: u64, gap: f32, reach_water: bool) -> (World, Vec2, Vec2, Vec2, Vec2) {
+pub(super) fn coast_town(seed: u64, gap: f32, reach_water: bool) -> (World, Vec2, Vec2, Vec2, Vec2) {
     let mut w = coast_world(seed);
     w.shore.reach_water = reach_water;
     let (p, inland, along) = coast_spot(&w);
@@ -82,7 +82,7 @@ fn coast_town(seed: u64, gap: f32, reach_water: bool) -> (World, Vec2, Vec2, Vec
 }
 
 /// A zone on both sides of the coast street, from the water to 90 m inland.
-fn zone_both_sides(w: &mut World, p: Vec2, inland: Vec2, along: Vec2, lu: LandUse) {
+pub(super) fn zone_both_sides(w: &mut World, p: Vec2, inland: Vec2, along: Vec2, lu: LandUse) {
     let a = p - inland * 30.0 - along * 140.0;
     let b = p - inland * 30.0 + along * 140.0;
     let far = SHORE_GAP + 90.0;

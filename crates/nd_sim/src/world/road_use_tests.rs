@@ -126,6 +126,7 @@ fn a_car_only_ramp_onto_a_zoned_avenue_keeps_the_avenue_and_its_lots() {
     for s in hit.roads.segments.iter_mut().filter(|s| s.alive && s.lanes_fwd == 2 && s.lanes_bwd == 2) {
         s.car_only = Some(true);
     }
+    hit.as_old_save();
     let fixed = World::from_ron(&hit.to_ron().expect("saved")).expect("loaded");
     for (_, s) in fixed.roads.alive_segments().filter(|(_, s)| s.lanes_fwd == 2 && s.lanes_bwd == 2) {
         assert_eq!(s.road_use(), RoadUse::Mixed, "the avenue is Mixed again after loading");

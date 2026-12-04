@@ -170,7 +170,7 @@ struct Settings {
     nature: Option<String>,
     /// [r23-saves] The timed autosave and how many old saves are kept.
     #[serde(default)]
-    saves: Option<super::saves::SaveSettings>,
+    saves: Option<crate::saves::SaveSettings>,
     /// [r25-site2] One more folder of site files (`.hfsite`) for New Game,
     /// Real place, beside `sites` in the game's home. Set by hand.
     #[serde(default)]
@@ -186,12 +186,12 @@ pub fn saved_sites_dir() -> Option<String> {
 }
 
 /// [r23-saves] The save settings kept last run, if any.
-pub fn saved_save_settings() -> Option<super::saves::SaveSettings> {
+pub fn saved_save_settings() -> Option<crate::saves::SaveSettings> {
     load_settings().saves
 }
 
 /// [r23-saves] Keep the save settings for the next run.
-pub fn save_save_settings(v: &super::saves::SaveSettings) {
+pub fn save_save_settings(v: &crate::saves::SaveSettings) {
     let mut settings = load_settings();
     settings.saves = Some(v.clone());
     save_settings(&settings);

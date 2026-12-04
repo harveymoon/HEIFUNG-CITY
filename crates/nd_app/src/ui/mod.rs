@@ -123,7 +123,7 @@ use crate::render::{Lighting, Overlays, RenderStats, Thumbs};
 use crate::sim::{Sim, SimSet};
 use crate::tools::{EffectivePlan, Selection, Tool, ToolState};
 
-pub use saves::{load_now, save_as, save_now, Saves, LATEST};
+pub use saves::{save_as, save_now, Saves};
 /// For the remote API's `window` command.
 pub use windows::Info;
 /// For the remote API's car detail: everyone aboard a vehicle.

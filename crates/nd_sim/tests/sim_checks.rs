@@ -199,6 +199,8 @@ fn workers_hold_job_titles_and_firms_lorries_have_their_own_drivers() {
     for c in old.citizens.values_mut() {
         c.role = None;
     }
+    // Written as a save from before the roles migration.
+    old.version = 1;
     let back = World::from_ron(&old.to_ron().unwrap()).unwrap();
     let roleless = back.citizens.values().filter(|c| c.work.is_some() && c.role.is_none()).count();
     assert_eq!(roleless, 0, "every worker has a role after loading an old save");

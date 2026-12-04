@@ -12,7 +12,8 @@ use super::dispatch::Replaces;
 use super::files::{absolute, allowed_path, slash};
 use super::status::clock;
 use crate::ui::history;
-use crate::ui::saves::{self, DIR};
+use crate::saves::DIR;
+use crate::ui::saves;
 
 /// The city's name and id as every reply carries them.
 pub fn identity_json(w: &nd_sim::World) -> Value {

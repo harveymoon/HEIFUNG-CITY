@@ -18,13 +18,14 @@
 //!   entries stay, so a revert can itself be undone from the list.
 //!
 //! The storage functions take the saves folder as a parameter so the tests
-//! run in a temporary one; the game passes [`super::saves::DIR`].
+//! run in a temporary one; the game passes [`crate::saves::DIR`].
 
 use std::path::{Path, PathBuf};
 
 use bevy_egui::egui;
 
-use super::saves::{age, file_stem, meta_path, SaveMeta};
+use super::saves::age;
+use crate::saves::{file_stem, meta_path, SaveMeta};
 use super::{hint, section, UiCtx, GOLD, IVORY, WARN};
 
 /// The history folder inside the saves folder.
@@ -117,7 +118,7 @@ pub fn set_bookmark(entry: &Path, label: Option<&str>) -> Result<SaveMeta, Strin
     meta.bookmark = label;
     let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
     crate::sim::write_atomic(&mp, text.as_bytes()).map_err(|e| e.to_string())?;
-    super::saves::disk_changed();
+    crate::saves::disk_changed();
     Ok(meta)
 }
 
@@ -143,7 +144,7 @@ pub fn prune_thinned(saves: &Path, game_id: &str, kept: usize, spaced: usize, sp
         gone += 1;
     }
     if gone > 0 {
-        super::saves::disk_changed();
+        crate::saves::disk_changed();
     }
     gone
 }
@@ -341,7 +342,7 @@ mod tests {
     use super::*;
 
     fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("nd_history_test_{tag}_{}_{}", std::process::id(), super::super::saves::new_game_id()));
+        let d = std::env::temp_dir().join(format!("nd_history_test_{tag}_{}_{}", std::process::id(), crate::saves::new_game_id()));
         std::fs::create_dir_all(&d).unwrap();
         d
     }
