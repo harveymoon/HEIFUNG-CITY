@@ -55,31 +55,18 @@ pub const JAM_WALK_THROUGH_TICKS: u64 = 4;
 pub const TURN_GAP_WAIT_S: f32 = 30.0;
 /// A car this many metres before the crossing is the one waiting at it.
 pub const ZEBRA_WAIT_REACH_M: f32 = 14.0;
-/// [r27-crossings] At a walk light or a push button, cars crawling over the
-/// crosswalk are a jam to walk through only once one has stood at it this
-/// long, seconds; before that a car rolling off is one the walkers ahead
-/// just let go, and stepping out in front of it is how people were hit.
-pub const JAM_STANDING_S: f32 = 20.0;
 /// [r27-walkjam] Ticks at a crossing without lights before taking it for
 /// one that will not open (plan round it once, or step out in a lawful gap).
 pub const WALK_STUCK_TICKS: u64 = 10;
 /// [r27-walkjam] The same at a crossing with walk lights.
 pub const WALK_STUCK_SIGNAL_TICKS: u64 = 40;
-/// Cars crawling slower than this (m/s) across a crossing with the walk
-/// light on are a jam to weave through, not traffic to wait for.
-pub const JAM_CRAWL_MPS: f32 = 2.0;
 /// Vehicles slower than this (m/s) are standing, not coming.
 pub const MOVING_MPS: f32 = 0.5;
-/// [r27-crossings] A jaywalk only over a street of fewer than this many
-/// lanes (both ways together), as on main.
-pub const JAY_MAX_LANES: u8 = 5;
-/// [r27-crossings] A jaywalk over more lanes than this wants time to get
-/// over the lanes beyond them on top of the jaywalker's own margin: people
-/// jaywalk freely over a quiet street and seldom over a fast, busy one
-/// (Harvey 2026-12-04: their own caution, not drivers stopping for them).
-pub const JAY_QUIET_LANES: u8 = 2;
-/// Width of a traffic lane, metres.
-pub const LANE_WIDTH_M: f32 = 3.5;
+/// [r27-crossings] A jaywalk only over a quiet street: at most this many
+/// lanes, both ways together (fix 3: fix 2 allowed four and jaywalks rose;
+/// Harvey: "why were people J walking"). Wider streets are crossed at a
+/// crossing.
+pub const JAY_MAX_LANES: u8 = 2;
 
 /// [r27-crossings] Half the width of a traffic lane, metres.
 pub const LANE_HALF_M: f32 = 1.75;
@@ -119,9 +106,9 @@ pub struct Crosser {
 /// What the person sees of the traffic. Asked lazily: only what the rule
 /// needs is looked up.
 pub trait Traffic {
-    /// Seconds before the first vehicle moving at `min_mps` or more
+    /// Seconds before the first vehicle moving (at `MOVING_MPS` or more)
     /// reaches the crossing.
-    fn gap_s(&self, min_mps: f32) -> f32;
+    fn gap_s(&self) -> f32;
     /// A driver has stood at the crossing (on one of its lanes) `secs`.
     fn driver_standing(&self, secs: f32) -> bool;
     /// A driver has stood `secs` held by the crossing itself (people on
@@ -167,7 +154,6 @@ pub fn crossing_decision(control: Control, who: &Crosser, waited_ticks: u64, sir
     // unless the crossing itself is what holds it.
     let jammed = || waited_ticks >= JAM_WALK_THROUGH_TICKS && !t.driver_held_by_it(GREEN_WAIT_S);
     let go = |ok: bool| if ok { Decision::Go } else { Decision::Wait };
-    let lit_jam = || t.driver_standing(JAM_STANDING_S) && !t.driver_held_by_it(GREEN_WAIT_S);
     match control {
         // [r27-crossings] Harvey: "pedestrians need the crossing signal at
         // intersections to cross a street". Never against the light.
@@ -178,18 +164,20 @@ pub fn crossing_decision(control: Control, who: &Crosser, waited_ticks: u64, sir
             if t.driver_held_by_it(TURN_GAP_WAIT_S) {
                 return Decision::Wait;
             }
-            // With the walk light on, a jam standing or crawling across the
-            // crosswalk is walked through (between the cars), once a car has
-            // stood at it `JAM_STANDING_S` (not held by the crosswalk itself).
-            go(t.gap_s(if lit_jam() { JAM_CRAWL_MPS } else { MOVING_MPS }) >= LAWFUL_GAP_S)
+            // [r27-crossings] With the walk light on, walkers step out once
+            // the cars are stopped (a standing jam over the crosswalk is
+            // walked through between the cars), never in front of one still
+            // rolling. Fix 2 waited until a car had stood there 20 s, and
+            // stands of 15+ minutes at kerbs doubled.
+            go(t.gap_s() >= LAWFUL_GAP_S)
         }
-        Control::Button { .. } => go(t.gap_s(if lit_jam() { JAM_CRAWL_MPS } else { MOVING_MPS }) >= LAWFUL_GAP_S),
+        Control::Button { .. } => go(t.gap_s() >= LAWFUL_GAP_S),
         Control::Zebra => {
             // [w1-roads] A driver kept waiting at a zebra gets to go.
             if !jammed() && t.driver_standing(ZEBRA_PATIENCE_S) {
                 return Decision::Wait;
             }
-            go(t.gap_s(MOVING_MPS) >= LAWFUL_GAP_S)
+            go(t.gap_s() >= LAWFUL_GAP_S)
         }
         Control::Unmarked { across_m } => {
             // [r2-traffic] Nobody steps out in front of a car standing at
@@ -200,7 +188,7 @@ pub fn crossing_decision(control: Control, who: &Crosser, waited_ticks: u64, sir
             if !stuck && !jammed() && t.driver_standing(GREEN_WAIT_S) {
                 return Decision::Wait;
             }
-            let gap = t.gap_s(MOVING_MPS);
+            let gap = t.gap_s();
             if stuck {
                 return go(gap >= LAWFUL_GAP_S);
             }
@@ -210,13 +198,10 @@ pub fn crossing_decision(control: Control, who: &Crosser, waited_ticks: u64, sir
         }
         Control::Jay { lanes } => {
             // [r23-roads] Never in front of a driver the spot has held.
-            if lanes >= JAY_MAX_LANES || t.driver_held_by_it(ZEBRA_PATIENCE_S) {
+            if lanes > JAY_MAX_LANES || t.driver_held_by_it(ZEBRA_PATIENCE_S) {
                 return Decision::Wait;
             }
-            // [r27-crossings] Over a wide street, time to get over the
-            // extra lanes too: nobody stops for a jaywalker.
-            let wide_s = lanes.saturating_sub(JAY_QUIET_LANES) as f32 * LANE_WIDTH_M / who.speed_mps.max(0.5);
-            if t.gap_s(MOVING_MPS) * who.gap_seen >= gap_needed(who.caution, who.late) + wide_s {
+            if t.gap_s() * who.gap_seen >= gap_needed(who.caution, who.late) {
                 Decision::GoAgainst
             } else {
                 Decision::Wait
@@ -287,18 +272,13 @@ mod tests {
     /// Traffic as a table: the gap, and the drivers standing so long.
     struct Seen {
         gap: f32,
-        crawl_gap: f32,
         standing: f32,
         held: f32,
     }
 
     impl Traffic for Seen {
-        fn gap_s(&self, min_mps: f32) -> f32 {
-            if min_mps >= JAM_CRAWL_MPS {
-                self.crawl_gap
-            } else {
-                self.gap
-            }
+        fn gap_s(&self) -> f32 {
+            self.gap
         }
         fn driver_standing(&self, secs: f32) -> bool {
             self.standing >= secs
@@ -308,7 +288,7 @@ mod tests {
         }
     }
 
-    const CLEAR: Seen = Seen { gap: 99.0, crawl_gap: 99.0, standing: 0.0, held: 0.0 };
+    const CLEAR: Seen = Seen { gap: 99.0, standing: 0.0, held: 0.0 };
 
     fn person() -> Crosser {
         Crosser { caution: 0.3, late: false, gap_seen: 1.0, speed_mps: 1.4 }
@@ -332,13 +312,17 @@ mod tests {
     }
 
     #[test]
-    fn the_walk_light_is_walked_through_a_standing_jam_but_not_a_moving_car() {
-        let jam = Seen { gap: 0.0, crawl_gap: 99.0, standing: 0.0, held: 0.0 };
-        assert_eq!(crossing_decision(Control::Signal { walk: true }, &person(), 0, false, &Seen { standing: JAM_STANDING_S, ..jam }), Decision::Go);
-        // A car just rolling off is no jam yet, however long they waited
-        // for the light: wait for it.
-        assert_eq!(crossing_decision(Control::Signal { walk: true }, &person(), 40, false, &jam), Decision::Wait);
-        let car = Seen { gap: 0.5, crawl_gap: 0.5, standing: 0.0, held: 0.0 };
+    fn the_walk_light_is_walked_through_stopped_cars_but_not_a_moving_one() {
+        // Every car over the crosswalk is stopped: go at once, between them.
+        let stopped = Seen { gap: 99.0, standing: 0.0, held: 0.0 };
+        for c in [Control::Signal { walk: true }, Control::Button { walk: true }] {
+            assert_eq!(crossing_decision(c, &person(), 0, false, &stopped), Decision::Go, "{c:?}");
+        }
+        // A car still rolling (crawling or just pulling off): wait for it,
+        // however long they waited for the light.
+        let rolling = Seen { gap: 0.8, standing: 30.0, held: 0.0 };
+        assert_eq!(crossing_decision(Control::Signal { walk: true }, &person(), 40, false, &rolling), Decision::Wait);
+        let car = Seen { gap: 0.5, standing: 0.0, held: 0.0 };
         assert_eq!(crossing_decision(Control::Signal { walk: true }, &person(), 0, false, &car), Decision::Wait);
         // A turning driver the crosswalk has held half a minute gets a gap.
         let turner = Seen { held: TURN_GAP_WAIT_S, ..CLEAR };
@@ -374,13 +358,14 @@ mod tests {
     }
 
     #[test]
-    fn jaywalkers_want_a_longer_gap_over_a_wider_street() {
+    fn jaywalkers_cross_only_quiet_streets_in_a_gap_they_like() {
         let gap = Seen { gap: 10.0, ..CLEAR };
+        assert_eq!(crossing_decision(Control::Jay { lanes: 1 }, &person(), 0, false, &gap), Decision::GoAgainst);
         assert_eq!(crossing_decision(Control::Jay { lanes: 2 }, &person(), 0, false, &gap), Decision::GoAgainst);
-        // Four lanes: 7 m more to get over (5 s at a walk) on top of their margin.
-        assert_eq!(crossing_decision(Control::Jay { lanes: 4 }, &person(), 0, false, &Seen { gap: 8.0, ..CLEAR }), Decision::Wait);
-        assert_eq!(crossing_decision(Control::Jay { lanes: 4 }, &person(), 0, false, &gap), Decision::GoAgainst);
-        assert_eq!(crossing_decision(Control::Jay { lanes: 6 }, &person(), 0, false, &Seen { gap: 99.0, ..CLEAR }), Decision::Wait);
+        // Three lanes or more is no quiet street, however clear.
+        for lanes in [3, 4, 6] {
+            assert_eq!(crossing_decision(Control::Jay { lanes }, &person(), 0, false, &Seen { gap: 99.0, ..CLEAR }), Decision::Wait, "{lanes} lanes");
+        }
         assert_eq!(crossing_decision(Control::Jay { lanes: 2 }, &person(), 0, false, &Seen { gap: 2.0, ..CLEAR }), Decision::Wait);
         // Drink makes a short gap look long enough.
         let drunk = Crosser { gap_seen: 3.0, ..person() };

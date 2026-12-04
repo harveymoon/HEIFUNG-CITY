@@ -101,8 +101,8 @@ struct AtCrossing<'a> {
 }
 
 impl rule::Traffic for AtCrossing<'_> {
-    fn gap_s(&self, min_mps: f32) -> f32 {
-        self.w.crossing_gap(self.cr, min_mps)
+    fn gap_s(&self) -> f32 {
+        self.w.crossing_gap(self.cr, rule::MOVING_MPS)
     }
     fn driver_standing(&self, secs: f32) -> bool {
         self.w.driver_waiting(self.cr, secs)

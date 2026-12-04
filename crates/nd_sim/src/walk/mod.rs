@@ -94,10 +94,6 @@ pub const JAY_REMOVED_SHADOW: f32 = 30.0;
 /// its street (same way, middles this close), unless the player set them
 /// up themselves: walkers there go over the bridge.
 pub const FOOTBRIDGE_REPLACES: f32 = 30.0;
-/// [walk-crossings] What jaywalking over each lane beyond the second adds
-/// to the route, metres; none at all over `crossing_rule::JAY_MAX_LANES`
-/// lanes or more.
-pub const JAY_LANE_PENALTY: f32 = 12.0;
 /// [walk-crossings] What an unmarked crossing of a roundabout's own lanes
 /// (out to its island) costs a route over its length, metres: the walk
 /// goes round the outside, crossing the arms at their crosswalks, unless
@@ -273,8 +269,8 @@ impl Crossing {
     }
 
     /// [walk-crossings] What a route pays over the edge's length to cross
-    /// here (None: it may not): a jaywalk only for a jaywalker, and dearer
-    /// over a wide street; a roundabout's ring at a premium; never one shut
+    /// here (None: it may not): a jaywalk only for a jaywalker over a quiet street;
+    /// a roundabout's ring at a premium; never one shut
     /// or closed.
     pub fn route_cost(&self, jaywalk: bool) -> Option<f32> {
         if self.closed || self.shut {
@@ -282,10 +278,12 @@ impl Crossing {
         }
         let mut cost = 0.0;
         if self.kind == CrossingKind::Jay {
-            if !jaywalk || self.lanes >= crate::crossing_rule::JAY_MAX_LANES {
+            // [r27-crossings] Never over more than
+            // `crossing_rule::JAY_MAX_LANES` lanes (a quiet street).
+            if !jaywalk || self.lanes > crate::crossing_rule::JAY_MAX_LANES {
                 return None;
             }
-            cost += JAY_PENALTY + JAY_LANE_PENALTY * self.lanes.saturating_sub(2) as f32;
+            cost += JAY_PENALTY;
         }
         if self.ring && self.kind == CrossingKind::Informal {
             cost += RING_CROSS_PENALTY;
