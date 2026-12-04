@@ -213,7 +213,7 @@ pub struct Owner<'a> {
 }
 
 /// [r26-backlots] A granny flat taller than this (two storeys and a roof)
-/// is drawn as a villa instead (`back_building`).
+/// is drawn as a low variant of its style (`low_variant`).
 const ADU_MAX_TOP_M: f32 = 11.0;
 
 /// Styles a second block is never drawn in (they stand for one building
@@ -256,11 +256,16 @@ pub fn back_building(lot: &Lot, adu: bool, floors: u8, toward: Vec2, owner: &Own
         None => crate::buildings::choose_style(&site, owner.land_use, floors, owner.tier, owner.seed ^ 0xA22E, rules, extras),
     };
     let mut building = generate_styled_extras(&site, owner.land_use, floors.max(1), owner.tier, owner.condition, owner.seed ^ 0xA22E, style, rules, pal, extras);
-    // [r26-backlots] (review) Some styles stand taller than the storeys
-    // asked (a 1-storey flat came out 15.9 m): a granny flat that does is
-    // drawn as a villa of its storeys instead.
-    if adu && top_of(&building) > ADU_MAX_TOP_M && style != Style::Villas {
-        building = generate_styled_extras(&site, owner.land_use, floors.max(1), owner.tier, owner.condition, owner.seed ^ 0xA22E, Style::Villas, rules, pal, extras);
+    // [r26-backlots] (re-review) Some styles stand taller than the
+    // storeys asked (they draw at least 3 or 4: a 1-storey flat in the
+    // balcony-slab look came out 15.9 m). Such a granny flat is a low
+    // version of the same building: its ground storey and its roof, the
+    // storeys between left out (`low_variant`), so it keeps the house's
+    // own walls, windows and roof (Harvey's rule: "an ADU in the house's
+    // own style"), never another style.
+    if adu && top_of(&building) > ADU_MAX_TOP_M {
+        low_variant(&mut building, floors.max(1));
+        LOW_VARIANTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     let top = top_of(&building);
     g.append(&building);
@@ -306,6 +311,62 @@ pub fn back_building(lot: &Lot, adu: bool, floors: u8, toward: Vec2, owner: &Own
     g
 }
 
+/// [r26-backlots] Granny flats drawn as a low variant of their style so
+/// far in this process (`low_variant`), for the log and probes.
+pub static LOW_VARIANTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Storey height a low variant keeps per storey asked, and the most of the
+/// top (roof, parapet, crown) it keeps over them.
+const LOW_STOREY_M: f32 = 3.2;
+const LOW_ROOF_M: f32 = 4.5;
+
+/// [r26-backlots] (re-review) `g`, a building drawn taller than `floors`
+/// storeys, made low: everything up to `floors` storeys stays as drawn, the
+/// top [`LOW_ROOF_M`] (the roof, its parapet and gear) is lowered onto
+/// them, and what lay between is folded to nothing. The height map is
+/// continuous and never decreasing, so walls stay closed: the ground
+/// storey keeps its windows and doors, the roof its form, both in the
+/// style's own materials.
+fn low_variant(g: &mut Geometry, floors: u8) {
+    let top = top_of(g);
+    let cut = floors as f32 * LOW_STOREY_M;
+    let roof = LOW_ROOF_M.min((ADU_MAX_TOP_M - cut).max(1.0)).min(top - cut);
+    if roof <= 0.0 {
+        return;
+    }
+    let from = top - roof;
+    let drop = from - cut;
+    let map = |y: f32| {
+        if y <= cut {
+            y
+        } else if y < from {
+            cut
+        } else {
+            y - drop
+        }
+    };
+    // What lies wholly between (a middle storey's balconies, windows,
+    // signs) is left out; walls that run through are folded.
+    let between = |y: f32| y > cut + 0.05 && y < from - 0.05;
+    for m in g.parts.iter_mut().chain(g.detail.iter_mut().flatten()) {
+        let pos = &m.positions;
+        let keep: Vec<u32> = m.indices.chunks_exact(3).filter(|t| !t.iter().all(|&i| between(pos[i as usize][1]))).flatten().copied().collect();
+        m.indices = keep;
+        for p in &mut m.positions {
+            p[1] = map(p[1]);
+        }
+    }
+    for p in g.lamps.iter_mut().chain(g.pads.iter_mut()) {
+        p.y = map(p.y);
+    }
+    for w in &mut g.washing {
+        (w.a.y, w.b.y) = (map(w.a.y), map(w.b.y));
+    }
+    for gu in &mut g.gutters {
+        (gu.a.y, gu.b.y) = (map(gu.a.y), map(gu.b.y));
+    }
+}
+
 /// Every vertex of `g`, its detail layers too.
 fn positions(g: &Geometry) -> impl Iterator<Item = [f32; 3]> + '_ {
     g.iter().flat_map(|(_, m)| m.positions.iter().copied()).chain(g.detail.iter().flatten().flat_map(|m| m.positions.iter().copied()))
@@ -339,6 +400,10 @@ fn ray_to_outline(from: Vec2, dir: Vec2, poly: &[Vec2]) -> Option<Vec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) fn lot_of_pub(poly: Vec<Vec2>) -> Lot {
+        lot_of(poly)
+    }
 
     fn lot_of(poly: Vec<Vec2>) -> Lot {
         use nd_sim::roads::RoadNetwork;
@@ -405,5 +470,46 @@ mod tests {
         assert!(high_in_gap(&tall) && !high_in_gap(&low), "a skybridge between tall blocks only");
         let flat = back_building(&lot, true, 1, Vec2::new(15.0, -15.0), &mk(2, 7.0), &rules, &pal, &Extras::default());
         assert!(top(&flat) < 12.0 && flat.triangle_count() > 0, "a granny flat is a small house: {}", top(&flat));
+    }
+}
+
+#[cfg(test)]
+mod adu_low_variant_tests {
+    use super::*;
+
+    /// [r26-backlots] (re-review) A granny flat behind a house whose style
+    /// draws taller than its storeys (the balcony slab draws at least four)
+    /// is that same building made low: under the cap, its walls' colours
+    /// all the style's own, its roof kept; and every style that can be
+    /// copied comes out under the cap.
+    #[test]
+    fn a_granny_flat_too_tall_in_its_style_is_a_low_version_of_that_style() {
+        let pal = Palette::default();
+        let rules = BuildingRules::default();
+        let back = vec![Vec2::new(0.0, 0.0), Vec2::new(30.0, 0.0), Vec2::new(30.0, 25.0), Vec2::new(0.0, 25.0)];
+        let own = vec![Vec2::new(0.0, -30.0), Vec2::new(30.0, -30.0), Vec2::new(30.0, 0.0), Vec2::new(0.0, 0.0)];
+        let lot = super::tests::lot_of_pub(back);
+        let colours = |g: &Geometry| -> std::collections::BTreeSet<[u32; 4]> { g.iter().flat_map(|(_, m)| m.colors.iter().map(|c| c.map(f32::to_bits))).collect() };
+        let mut low = 0;
+        for s in Style::ALL.into_iter().filter(|s| copyable(*s)) {
+            let owner = Owner { footprint: &own, top: 7.0, style: Some(s), land_use: LandUse::Residential, floors: 2, tier: Tier::Mid, condition: 1.0, seed: 11 };
+            let before = LOW_VARIANTS.load(std::sync::atomic::Ordering::Relaxed);
+            let flat = back_building(&lot, true, 1, Vec2::new(15.0, -15.0), &owner, &rules, &pal, &Extras::default());
+            assert!(top_of(&flat) <= ADU_MAX_TOP_M + 0.01 && flat.triangle_count() > 0, "{s:?}: a granny flat is low: {}", top_of(&flat));
+            if s == Style::BalconySlab {
+                assert!(LOW_VARIANTS.load(std::sync::atomic::Ordering::Relaxed) > before, "the balcony slab's flat is its low version");
+                // The same building drawn tall, in its own colours.
+                let Some((c, half, yaw)) = nd_sim::estate::back_wing_rect(&lot.polygon, Vec2::new(15.0, -15.0)) else { panic!("a rect") };
+                let site = rect_lot(&lot, c, Vec2::new(half.x.min(4.5), half.y.min(4.0)), yaw, (Vec2::new(15.0, -15.0) - c).normalize_or(Vec2::Y));
+                let tall = generate_styled_extras(&site, LandUse::Residential, 1, Tier::Mid, 1.0, 11 ^ 0xA22E, s, &rules, &pal, &Extras::default());
+                let (own_c, flat_c) = (colours(&tall), colours(&flat));
+                let alien = flat_c.iter().filter(|c| !own_c.contains(*c)).count();
+                // The yard's lawn, fence and path are the flat's ground, not its walls.
+                assert!(alien <= 8, "the flat's walls and roof are the slab's own: {alien} other colours");
+                assert!(top_of(&flat) > 5.0, "it keeps its roof over the storey: {}", top_of(&flat));
+                low += 1;
+            }
+        }
+        assert_eq!(low, 1);
     }
 }

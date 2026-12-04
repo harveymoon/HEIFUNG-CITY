@@ -256,6 +256,16 @@ fn houses_take_back_yards_and_rich_ones_a_granny_flat() {
     let mut w = block(LandUse::Residential);
     let (front, back) = front_with_backland(&w, LandUse::Residential);
     let (house, u) = house_wanting_a_yard(&mut w, front, back);
+    // [r26-backlots] (re-review) Its owner must have the deposit to hand
+    // (the independent landlords only past the float that pays dividends).
+    let payer = w.landlord_of(house);
+    let float = if payer == Account::Landlords { super::ledger::OUT_OF_TOWN_FLOAT } else { 0.0 };
+    if w.economy.bank.balance(payer) < float + 1_000.0 {
+        assert!(u.why_not.as_deref().is_some_and(|r| r.starts_with("its owner has")), "an owner with no money buys nothing: {:?}", u.why_not);
+        let top_up = float + 50_000.0 - w.economy.bank.balance(payer);
+        w.transfer(Account::Outside, payer, top_up as f32, Kind::Investment);
+    }
+    let u = w.back_lot_neighbours(back).into_iter().find(|n| n.building == house).expect("a neighbour");
     assert!(u.why_not.is_none(), "{:?}", u.why_not);
     let mut rich = w.clone();
     let treasury = w.economy.treasury;
@@ -463,4 +473,83 @@ fn a_farm_takes_the_backland_behind_it_across_a_hairline_gap() {
     let b = &w.buildings[farm];
     assert!(b.plot.lots(b.lot).contains(&back) || b.plot.pending_lots.contains(&back), "over the backland behind it");
     assert_eq!(w.reconcile_ledger(), 0);
+}
+
+/// A low raised street (level 6 m: no storey fits under it) whose deck
+/// reaches `into` metres over the bottom edge of a 30 m square plot at
+/// (1000, 1000), far from the block's streets; and the plot.
+fn low_deck_over_a_plot_edge(w: &mut World, into: f32) -> (Vec<Vec2>, f32) {
+    let hw = super::pillars::deck_half_width(crate::roads::RoadKind::Street, 1, 1);
+    let y = 1000.0 - hw + into;
+    w.roads.add_polyline_levels(&[Vec2::new(960.0, y), Vec2::new(1070.0, y)], &[6.0, 6.0], 1, 1, crate::roads::RoadKind::Street);
+    (vec![Vec2::new(1000.0, 1000.0), Vec2::new(1030.0, 1000.0), Vec2::new(1030.0, 1030.0), Vec2::new(1000.0, 1030.0)], hw)
+}
+
+/// [r26-backlots] (re-review) A plot whose edge lies under a real low deck
+/// (not only a column) is cut free of it: what is left starts
+/// `DECK_CLEAR_M` past the deck's edge, has the area that leaves, and no
+/// deck too low for a storey over it.
+#[test]
+fn a_plot_with_a_sliver_under_a_real_low_deck_keeps_the_rest() {
+    let mut w = block(LandUse::Commercial);
+    let (poly, _) = low_deck_over_a_plot_edge(&mut w, 4.0);
+    assert_eq!(w.deck_cap_of(&poly), Some(0), "the deck is too low for a storey over the plot's edge");
+    let rest = w.clip_off_decks(&poly).expect("built on the rest");
+    let want = 30.0 * (30.0 - 4.0 - super::pillars::DECK_CLEAR_M);
+    let area = crate::geom::polygon_area(&rest).abs();
+    assert!((area - want).abs() < 1.0, "the strip under the deck cut off: {area} m2, want {want}");
+    assert!(rest.iter().all(|p| p.y >= 1000.0 + 4.0 + super::pillars::DECK_CLEAR_M - 0.01), "the cut runs past the deck's edge: {rest:?}");
+    assert_ne!(w.deck_cap_of(&rest), Some(0), "nothing too low over what is left");
+    // Most of the plot under the deck: no plot.
+    let mut w = block(LandUse::Commercial);
+    let (poly, _) = low_deck_over_a_plot_edge(&mut w, 20.0);
+    assert!(w.clip_off_decks(&poly).is_none(), "under half left: no plot");
+}
+
+/// [r26-backlots] (re-review) Only parcels a road change cut anew are cut
+/// free of a deck: a parcel carried over (and so every parcel of a loaded
+/// save) keeps its outline, its key and its lot.
+#[test]
+fn only_fresh_parcels_are_cut_free_of_a_deck() {
+    let mut w = block(LandUse::Commercial);
+    let (poly, _) = low_deck_over_a_plot_edge(&mut w, 4.0);
+    let mut p = w.parcels.parcels[0].clone();
+    p.polygon = poly.clone();
+    p.center = Vec2::new(1015.0, 1015.0);
+    p.rough = false;
+    let mut kept = vec![p.clone()];
+    assert_eq!(w.clip_fresh_under_decks(&mut kept, &[false]), 0);
+    assert_eq!(kept[0].polygon, poly, "a parcel carried over keeps its outline");
+    let mut fresh = vec![p];
+    assert_eq!(w.clip_fresh_under_decks(&mut fresh, &[true]), 1);
+    assert!(crate::geom::polygon_area(&fresh[0].polygon).abs() < 900.0 - 100.0 && !fresh[0].under_deck, "a fresh one is cut: {:?}", fresh[0].polygon);
+}
+
+/// [r26-backlots] (re-review) A saved city with a low deck over the edge of
+/// a zoned plot and back plots in neighbours' use loads with every lot
+/// under its key and outline, every parcel's outline as saved, and every
+/// back plot with its holder: the deck cut never runs on a load (r26's
+/// first cut re-keyed lots on Harvey's big city at load).
+#[test]
+fn a_save_with_a_low_deck_and_held_back_plots_loads_with_the_same_lots() {
+    let mut w = block(LandUse::Commercial);
+    let (front, back) = front_with_backland(&w, LandUse::Commercial);
+    let shop = trading(&mut w, front, BusinessKind::GadgetShop, 0.0);
+    assert!(w.take_back_lot(shop, back, BackUse::Yard));
+    // A low deck laid over the edge of a zoned plot of the block (the
+    // parcels as they stand: only a recut would cut it free).
+    let edge = w.lots.iter().filter(|(_, l)| l.building.is_none() && !l.landlocked && l.center.y > 20.0).map(|(id, l)| (id, l.center)).min_by(|a, b| a.0.cmp(&b.0)).expect("a zoned plot");
+    let (lo, hi) = crate::geom::bounds(&w.lots[edge.0].polygon);
+    let hw = super::pillars::deck_half_width(crate::roads::RoadKind::Street, 1, 1);
+    let x = lo.x - hw + 3.0;
+    w.roads.add_polyline_levels(&[Vec2::new(x, lo.y - 40.0), Vec2::new(x, hi.y + 40.0)], &[6.0, 6.0], 1, 1, crate::roads::RoadKind::Street);
+    assert_eq!(w.deck_cap_of(&w.lots[edge.0].polygon), Some(0), "the plot's edge is under the low deck");
+    let lots = |w: &World| -> Vec<(LotId, Vec<Vec2>, Option<BuildingId>)> { w.lots.iter().map(|(id, l)| (id, l.polygon.clone(), l.building)).collect() };
+    let parcels = |w: &World| -> Vec<Vec<Vec2>> { w.parcels.parcels.iter().map(|p| p.polygon.clone()).collect() };
+    let held = |w: &World| -> Vec<(LotId, BuildingId, BackUse)> { w.estate.backlots.iter().map(|(l, r)| (*l, r.by, r.use_)).collect() };
+    let w2 = World::from_ron(&w.to_ron().unwrap()).unwrap();
+    assert_eq!(lots(&w2), lots(&w), "every lot under its key and outline");
+    assert_eq!(parcels(&w2), parcels(&w), "every parcel as saved");
+    assert_eq!(held(&w2), held(&w), "every back plot with its holder");
+    assert_eq!(w2.back_lot_use(back).map(|r| r.by), Some(shop));
 }

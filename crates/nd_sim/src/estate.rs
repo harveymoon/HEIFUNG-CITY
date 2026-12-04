@@ -97,7 +97,9 @@ pub const MAX_MERGED_LOTS: usize = 4;
 /// fields, a car park) grows to at most this many plots...
 pub const BIG_SITE_LOTS: usize = 8;
 /// ... the rest of industry (a factory, a refinery) to this many.
-pub const INDUSTRY_SITE_LOTS: usize = 8;
+/// [r26-backlots] (re-review) Kept at 6 until the Empire District's
+/// industry rule is done: r26 raised it to 8 without measuring it.
+pub const INDUSTRY_SITE_LOTS: usize = 6;
 /// [r26-backlots] Farms (fields, pasture, pens) spread over many plots:
 /// Harvey 2026-12-02 "factories and farms grow much larger".
 pub const FARM_SITE_LOTS: usize = 16;

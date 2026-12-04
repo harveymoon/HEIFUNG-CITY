@@ -645,7 +645,14 @@ fn back_use_geometry(w: &World, styles: &nd_procgen::StyleBook, assets: &GameAss
             // The owner's look and story, none of its signs, units or pads.
             let full = nd_procgen::style_extras(w, r.by, &[]);
             let extras = nd_procgen::Extras { look: full.look, story: full.story, night_story: full.night_story, business: full.business, prime_site: full.prime_site, split: full.split, ..nd_procgen::Extras::default() };
-            nd_procgen::back_grow::back_building(lot, r.use_ == U::Adu, r.floors.max(1), toward, &owner, &assets.rules, pal, &extras)
+            let low = nd_procgen::back_grow::LOW_VARIANTS.load(std::sync::atomic::Ordering::Relaxed);
+            let g = nd_procgen::back_grow::back_building(lot, r.use_ == U::Adu, r.floors.max(1), toward, &owner, &assets.rules, pal, &extras);
+            // [r26-backlots] (re-review) Counted in the log: a granny flat
+            // drawn as the low version of its owner's style.
+            if nd_procgen::back_grow::LOW_VARIANTS.load(std::sync::atomic::Ordering::Relaxed) != low {
+                bevy::log::info!("[r26-backlots] granny flat behind {:?} drawn as a low {:?} (low versions so far: {})", r.by, owner.style, low + 1);
+            }
+            g
         }
         u => nd_procgen::vacant::generate_back_use(lot, u, toward, works, seed, pal),
     }

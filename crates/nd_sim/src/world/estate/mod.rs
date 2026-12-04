@@ -92,9 +92,9 @@ impl World {
         // once the town is past its first rush of building. Uses whose
         // building or plot is gone are dropped every night, whatever the
         // size of the town (a stale one would block its plot).
-        self.prune_back_lots();
+        let returned = self.prune_back_lots();
         if self.citizens.len() >= super::back_lots::BACK_LOTS_FROM_PEOPLE {
-            self.use_back_lots();
+            self.use_back_lots_with(&returned);
         }
         self.grow_malls();
         self.rebuild_strip_malls();

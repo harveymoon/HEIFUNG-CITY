@@ -8,6 +8,12 @@ use crate::geom::{distance_to_outline, point_in_polygon};
 use crate::pillars::{self, Pillar, PillarPlan, Site, PILLAR_RADIUS};
 use std::collections::HashSet;
 
+/// Columns are looked up by this cell (32 m).
+fn column_cell(p: Vec2) -> (i32, i32) {
+    const CELL: f32 = 32.0;
+    ((p.x / CELL).floor() as i32, (p.y / CELL).floor() as i32)
+}
+
 /// [r26-backlots] How far past a low deck's edge (or a column's) a plot
 /// cut free of it stops, and the least ground worth building on.
 pub const DECK_CLEAR_M: f32 = 0.75;
@@ -266,45 +272,70 @@ impl World {
     /// (in Harvey's day-2 city 23 parcels by a cloverleaf were zoned under
     /// its ramps, lost their lots and kept their plan hologram for good).
     pub(in crate::world) fn mark_under_decks(&self, parcels: &mut [crate::zoning::Parcel]) {
+        let Some(grid) = self.deck_column_grid() else { return };
+        for p in parcels.iter_mut() {
+            p.under_deck = self.under_deck_with(&grid, &p.polygon);
+        }
+    }
+
+    /// [r26-backlots] Columns by 32 m cell (so a parcel looks only at those
+    /// near it) and whether any deck spans lots; None when there are
+    /// neither columns nor such decks.
+    fn deck_column_grid(&self) -> Option<(bool, HashMap<(i32, i32), Vec<usize>>)> {
         let decks = self.roads.alive_segments().any(|(sid, _)| self.roads.spans_lots(sid));
         if self.pillars.is_empty() && !decks {
-            return;
+            return None;
         }
-        // Columns by 32 m cell, so a parcel looks only at those near it.
-        const CELL: f32 = 32.0;
-        let cell = |p: Vec2| ((p.x / CELL).floor() as i32, (p.y / CELL).floor() as i32);
         let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
         for (k, p) in self.pillars.iter().enumerate() {
-            grid.entry(cell(p.at)).or_default().push(k);
+            grid.entry(column_cell(p.at)).or_default().push(k);
         }
-        for p in parcels.iter_mut() {
-            let (lo, hi) = crate::geom::bounds(&p.polygon);
-            let (a, b) = (cell(lo - Vec2::splat(PILLAR_RADIUS)), cell(hi + Vec2::splat(PILLAR_RADIUS)));
-            let mut column = false;
-            'cells: for x in a.0..=b.0 {
-                for y in a.1..=b.1 {
-                    for &k in grid.get(&(x, y)).map_or(&[][..], |v| &v[..]) {
-                        let at = self.pillars[k].at;
-                        if point_in_polygon(at, &p.polygon) || distance_to_outline(at, &p.polygon) < PILLAR_RADIUS {
-                            column = true;
-                            break 'cells;
-                        }
+        Some((decks, grid))
+    }
+
+    /// A column on `poly` (or at its edge), or a deck too low over it for
+    /// a storey (`mark_under_decks`).
+    fn under_deck_with(&self, (decks, grid): &(bool, HashMap<(i32, i32), Vec<usize>>), poly: &[Vec2]) -> bool {
+        let (lo, hi) = crate::geom::bounds(poly);
+        let (a, b) = (column_cell(lo - Vec2::splat(PILLAR_RADIUS)), column_cell(hi + Vec2::splat(PILLAR_RADIUS)));
+        for x in a.0..=b.0 {
+            for y in a.1..=b.1 {
+                for &k in grid.get(&(x, y)).map_or(&[][..], |v| &v[..]) {
+                    let at = self.pillars[k].at;
+                    if point_in_polygon(at, poly) || distance_to_outline(at, poly) < PILLAR_RADIUS {
+                        return true;
                     }
                 }
             }
-            let under = column || (decks && self.deck_cap_of(&p.polygon) == Some(0));
-            // [r26-backlots] A plot with only a sliver under a low deck (or
-            // a column at its edge) is built on the rest: the strip under
-            // the road is cut off and left to the undercroft (Harvey
-            // 2026-12-02: "build on the rest").
-            if under && !p.rough && !crate::pillars::DECK_CLIP_OFF.load(std::sync::atomic::Ordering::Relaxed) {
-                if let Some(rest) = self.clip_off_decks(&p.polygon) {
-                    crate::zoning::reshape_parcel(p, rest, &self.roads);
-                    continue;
-                }
-            }
-            p.under_deck = under;
         }
+        *decks && self.deck_cap_of(poly) == Some(0)
+    }
+
+    /// [r26-backlots] A plot with only a sliver under a low deck (or a
+    /// column at its edge) is built on the rest: the strip under the road
+    /// is cut off and left to the undercroft (Harvey 2026-12-02: "build on
+    /// the rest"). Only parcels this cut made new (`fresh`: a road change
+    /// cut or recut them), never those carried over and never on a load:
+    /// a saved city keeps every parcel, and so every lot and its key, as it
+    /// was (the r26 review: cutting on load re-keyed lots on Harvey's big
+    /// city). The cut outline is what the parcel is from now on, saved
+    /// with the others. Returns how many were cut.
+    pub(in crate::world) fn clip_fresh_under_decks(&self, parcels: &mut [crate::zoning::Parcel], fresh: &[bool]) -> usize {
+        if crate::pillars::DECK_CLIP_OFF.load(std::sync::atomic::Ordering::Relaxed) || !fresh.iter().any(|f| *f) {
+            return 0;
+        }
+        let Some(grid) = self.deck_column_grid() else { return 0 };
+        let mut cut = 0;
+        for (p, _) in parcels.iter_mut().zip(fresh).filter(|(p, f)| **f && !p.rough) {
+            if !self.under_deck_with(&grid, &p.polygon) {
+                continue;
+            }
+            if let Some(rest) = self.clip_off_decks(&p.polygon) {
+                crate::zoning::reshape_parcel(p, rest, &self.roads);
+                cut += 1;
+            }
+        }
+        cut
     }
 
     /// [r26-backlots] `poly` less the strips under low decks
