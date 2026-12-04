@@ -138,7 +138,7 @@ fn road(label: &str) -> About {
             "Paint a crosswalk across a street where people should cross: a zebra, a push-button crossing or a footbridge. Streets get none on their own between junctions. Junctions keep theirs.",
             &[
                 "Click a street to place one (choose the kind in the Road options).",
-                "Drag one to move it; click it to take it away. Undo takes back the last step.",
+                "Drag one to move it. Click it to take it away. Undo takes back the last step.",
                 "Drivers stop only for someone in their lane, and go once they are clear.",
                 "A junction's own crosswalks are set in the Intersection editor.",
             ],

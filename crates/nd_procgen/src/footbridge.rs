@@ -573,7 +573,8 @@ mod tests {
             let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: 1, heights: &[], inner: &[], layer: StreetLayer::Surface, closed, joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras() });
             // The street runs along x: the zebra's stripes lie across it.
             let paint = g.get(Surface::Paint).positions.iter().filter(|p| (p[0] - mid.x).abs() < 1.4 && (p[2] - mid.y).abs() < 9.0).count();
-            let beacons = g.get(Surface::Glow).positions.iter().filter(|p| Vec2::new(p[0], p[2]).distance(mid) < 12.0).count();
+            // The beacons' lamps (2.6-2.9 m up), not a street lamp's glow nearby.
+            let beacons = g.get(Surface::Glow).positions.iter().filter(|p| Vec2::new(p[0], p[2]).distance(mid) < 12.0 && (2.5..3.0).contains(&p[1])).count();
             (paint, beacons)
         };
         let (paint, beacons) = paint_near(&[]);
