@@ -1115,7 +1115,7 @@ fn under_montreals_rule_a_careful_cyclist_waits_to_turn_right() {
     assert_eq!(w.peds.red_lights_run_total, 0, "and a careful rider runs none");
 }
 
-/// [r29-cycling] The right hook: a rider riding straight on into the
+/// [r29-cycling] The right hook: a rider moving off straight on into the
 /// junction on its green holds the right turn from its own way (the
 /// drivers turning across its line give way); the straight lanes go on.
 #[test]
@@ -1143,4 +1143,43 @@ fn drivers_turning_right_give_way_to_a_cyclist_going_straight_on() {
         run(&mut w, 1);
     }
     assert!(right.iter().all(|l| w.traffic.peds.holds.get(l).is_none_or(|h| !h.iter().any(|h| h.crossing == cr))), "let go once the rider is through");
+}
+
+/// [r29-cycling] Held behind a rider stopped inside a junction (one giving
+/// way to a walker on the way out), a rider goes round it after
+/// `BOX_GAP_PATIENCE` ticks, not after the half minute it waits its turn
+/// in a queue outside a junction: riders squeeze past to clear the box.
+#[test]
+fn a_rider_held_inside_a_junction_goes_round_soon() {
+    let mut w = town();
+    let (cr, _, _, centre, out) = arm(&w);
+    let mut ids = w.citizens.keys();
+    let (front, back, walker) = (ids.next().unwrap(), ids.next().unwrap(), ids.next().unwrap());
+    let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+    let mut path = shoulder(&w, centre, out, 1.0, mid_out + 60.0);
+    path[0] = centre + (path[0] - centre) * 0.5;
+    let d = (path[1] - path[0]).normalize();
+    let at = meets(&w, &path, cr);
+    let riders = seeds(|c, _| c < 0.1, 2);
+    rider(&mut w, front, riders[0], path.clone());
+    let back_path = vec![path[0] - d * FOLLOW_GAP, path[1]];
+    assert!(w.in_junction_box(back_path[0]), "set down inside the junction");
+    rider(&mut w, back, riders[1], back_path);
+    if w.rider_slot(back) != w.rider_slot(front) {
+        let (caution, hedonism) = driver_traits(riders[1]);
+        w.peds.riders.insert(back, Rider { caution, hedonism, lane: 1, ..Default::default() });
+    }
+    assert_eq!(w.rider_slot(back), w.rider_slot(front), "one behind the other");
+    let lane0 = w.peds.riders.get(&back).map_or(0, |r| r.lane);
+    let mut went_round = None;
+    for t in 0..10u16 {
+        on_crosswalk(&mut w, walker, cr, at);
+        run(&mut w, 1);
+        if w.peds.riders.get(&back).is_some_and(|r| r.lane != lane0) {
+            went_round = Some(t);
+            break;
+        }
+    }
+    let t = went_round.expect("went round the rider stopped ahead");
+    assert!(t <= BOX_GAP_PATIENCE + 2, "after about {BOX_GAP_PATIENCE} ticks held: {t}");
 }

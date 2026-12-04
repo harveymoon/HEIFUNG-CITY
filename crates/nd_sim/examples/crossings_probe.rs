@@ -59,13 +59,23 @@ fn spot(w: &World, at: glam::Vec2) {
                 let along = glam::Vec2::from_angle(c.heading).dot((s1 - s0).normalize_or_zero()).abs();
                 format!("cr {cr} {:?} sig {:?} along {along:.2} mid ({:.0},{:.0}) waited {}", x.kind, info.and_then(|i| i.signal), x.mid.x, x.mid.y, w.clock.tick - since)
             }
-            None => format!("queue {} held {}", r.map_or(0, |r| r.queue), r.map_or(0, |r| r.held)),
+            None => format!("queue {} held {} by {:?}", r.map_or(0, |r| r.queue), r.map_or(0, |r| r.held), w.peds.held_by.get(&id).map(|o| w.citizens.get(*o).map(|c| (c.pos.x.round(), c.pos.y.round())))),
         };
+        let why = format!("{why}{}", if r.is_some_and(|r| r.box_wait.is_some()) { " BOXWAIT" } else { "" });
         let inside = c.pos.distance(centre) < radius;
         lines.push(format!("    rider ({:.1},{:.1}) {:.1} m from the junction middle{} heading {:.2}: {why}", c.pos.x, c.pos.y, c.pos.distance(centre), if inside { " INSIDE" } else { "" }, c.heading));
     }
     lines.sort();
     println!("   {} riders standing (junction r {radius:.1} at ({:.0},{:.0}))", lines.len(), centre.x, centre.y);
+    // [r29-cycling] The crosswalks round it.
+    if w.clock.minute_of_day() == 17 * 60 {
+        for (k, x) in w.walk.crossings.iter().enumerate() {
+            if x.mid.distance(at) < 45.0 {
+                let (a, b) = (w.walk.nodes[x.a as usize].pos, w.walk.nodes[x.b as usize].pos);
+                println!("    crossing {k} {:?} closed {} node {:?} mid ({:.1},{:.1}) a ({:.1},{:.1}) b ({:.1},{:.1}) signal {:?}", x.kind, x.closed, x.node.map(|n| (n.0, w.roads.node(n).pos)), x.mid.x, x.mid.y, a.x, a.y, b.x, b.y, w.peds.crossings.get(k).and_then(|i| i.signal));
+            }
+        }
+    }
     for l in lines.iter().take(30) {
         println!("{l}");
     }
@@ -293,7 +303,10 @@ fn main() {
                                 if lit && behind && x.node.is_some_and(|n| n.0 == node) {
                                     "in a two-stage turn box".to_string()
                                 } else {
-                                    format!("waiting at a {:?} crossing{}", x.kind, if lit { " with lights" } else { "" })
+                                    // [r29-cycling] Whose crossing, and why.
+                                    let whose = if x.node.is_some_and(|n| n.0 == node) { "this junction's" } else { "another junction's" };
+                                    let why = if r.is_some_and(|r| r.box_wait.is_some()) { ", for room past it" } else { "" };
+                                    format!("waiting at {whose} {:?} crossing{}{why}", x.kind, if lit { " with lights" } else { "" })
                                 }
                             }
                             None if r.is_some_and(|r| r.queue > 0) => format!("queued behind a waiting rider ({})", head_of(&w, id, node)),
