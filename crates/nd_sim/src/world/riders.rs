@@ -36,6 +36,16 @@ const RING_DETOUR: f32 = 90.0;
 /// [r4-hunger] Ticks a rider gives way to a zebra that never empties
 /// before wheeling through among the walkers.
 const ZEBRA_PATIENCE: u64 = 5;
+/// [r27-walkjam] Riding along a street over a zebra, a rider gives way to
+/// walkers out on it within this many metres of its own line (the lane it
+/// rides in), not to the whole crossing: a zebra over Signal Circus, eight
+/// lanes wide, had someone on it (or waiting at its kerb) every tick, and
+/// 99 riders stood behind it on Harvey's DC2.
+const YIELD_REACH: f32 = 2.5;
+/// [r27-walkjam] Two crossings over one street this close (a crosswalk a
+/// footbridge closed and the one laid beside it) are one place to a rider
+/// crossing the street: only the open one counts.
+const TWIN_REACH: f32 = 4.0;
 /// A bold rider rolls the dice on a red once per this many ticks.
 const RED_ROLL_TICKS: u64 = 5;
 /// Salt of a rider's red-light dice, apart from a walker's.
@@ -362,6 +372,28 @@ impl World {
         occ[from..].iter().take_while(|x| x.0 == cr).any(|x| x.1 != id && self.citizens.get(x.1).is_some_and(|c| c.mode == TravelMode::Walk))
     }
 
+    /// [r27-walkjam] Someone on foot out on crossing `cr` (stepped onto
+    /// it, not waiting at its kerb) within `YIELD_REACH` of `at`, where a
+    /// rider riding along the street meets it: in the rider's way.
+    fn crossing_in_path(&self, cr: u32, id: CitizenId, at: Vec2) -> bool {
+        let occ = &self.peds.occupants;
+        let from = occ.partition_point(|x| x.0 < cr);
+        occ[from..].iter().take_while(|x| x.0 == cr).any(|x| {
+            x.1 != id
+                && self.citizens.get(x.1).is_some_and(|c| c.mode == TravelMode::Walk && c.pos.distance(at) < YIELD_REACH)
+                && self.peds.walkers.get(&x.1).is_some_and(|w| w.crossing.is_some_and(|(k, _)| k == cr))
+        })
+    }
+
+    /// [r27-walkjam] A closed crossing with an open one over the same
+    /// street within `TWIN_REACH`: the place is the open one's.
+    fn closed_twin(&self, c: &crate::walk::Crossing) -> bool {
+        c.closed
+            && self.peds.cross_grid.in_box(c.mid - Vec2::splat(TWIN_REACH), c.mid + Vec2::splat(TWIN_REACH)).into_iter().any(|k| {
+                self.walk.crossings.get(k as usize).is_some_and(|o| !o.closed && !o.shut && o.kind != CrossingKind::Jay && o.segment == c.segment && o.mid.distance(c.mid) < TWIN_REACH)
+            })
+    }
+
     /// Seconds before cross traffic reaches junction `node`: the nearest
     /// moving vehicle over the crosswalks of every arm but `arm`'s own.
     fn cross_traffic_gap(&self, node: Option<NodeId>, arm: SegmentId) -> f32 {
@@ -512,12 +544,13 @@ impl World {
                         r.waiting = Some((cr, tick));
                     }
                     Some(Stop { at, cr })
-                } else if self.crossing_taken(cr, id) {
+                } else if self.crossing_in_path(cr, id, pos + dir * t) {
                     // Somebody is on the zebra: give way. [r4-hunger] Not
                     // for good: a zebra in front of a busy grocer never
                     // emptied and a hundred riders stood at it all day, so
                     // after a few minutes the rider wheels through among
-                    // the walkers.
+                    // the walkers. [r27-walkjam] Only to walkers out on it
+                    // in the rider's own way (`crossing_in_path`).
                     let since = match r.waiting {
                         Some((c, t)) if c == cr => t,
                         _ => {
@@ -531,6 +564,14 @@ impl World {
                 }
             } else if along <= ACROSS {
                 // Straight over the street on a footpath's line: as a walker.
+                // [r27-walkjam] Not over a closed crosswalk beside an open
+                // one: on Harvey's DC2 (-5,624) the riders on the open one
+                // held the drivers, and those behind stood in the road
+                // before the closed one 2 m on, waiting for the drivers they
+                // held to go: 140 bikes and the street stood for hours.
+                if self.closed_twin(crossing) {
+                    continue;
+                }
                 let to_mid = crossing.mid - pos;
                 let t_mid = to_mid.dot(dir);
                 if to_mid.perp_dot(dir).abs() > 3.0 || t_mid < -12.0 || t_mid > reach + 12.0 || self.rides_along_street(crossing, pos + dir * t_mid, dir) {
@@ -885,6 +926,7 @@ impl World {
             }
         }
         let arrived = *idx >= path.len();
+        let rode = pos.distance(self.citizens[id].pos) > 1e-3;
         feet.ridden.insert(id);
         self.citizens[id].activity = act;
         {
@@ -900,7 +942,11 @@ impl World {
         }
         if stopped.is_some() {
             feet.riders_waiting += 1;
-        } else {
+        } else if rode || arrived {
+            // [r27-walkjam] Held still behind a rider at the same stop (two
+            // on one point swap who is in front), the wait goes on: cleared
+            // each such tick, no rider at the zebra over Signal Circus ever
+            // reached `ZEBRA_PATIENCE` and the queue behind it grew to 99.
             r.waiting = None;
         }
         if arrived {
@@ -1029,6 +1075,26 @@ mod tests {
             guard += 1;
         }
         assert!(!w.approach_green(k, ap), "the light turned red");
+    }
+
+    /// [r27-walkjam] `walker` out on crossing `cr` at `at` (stepped onto
+    /// it, standing still there), as last tick's occupants say.
+    fn on_crosswalk(w: &mut World, walker: CitizenId, cr: u32, at: Vec2) {
+        let c = &mut w.citizens[walker];
+        c.mode = TravelMode::Walk;
+        c.pos = at;
+        c.prev_pos = at;
+        w.peds.walkers.insert(walker, crate::pedestrians::Walker { crossing: Some((cr, 1)), ..Default::default() });
+        w.peds.occupants = vec![(cr, walker)];
+    }
+
+    /// Where a rider on `path` (a straight shoulder line) meets crossing `cr`.
+    fn meets(w: &World, path: &[Vec2], cr: u32) -> Vec2 {
+        let c = &w.walk.crossings[cr as usize];
+        let (a, b) = (w.walk.nodes[c.a as usize].pos, w.walk.nodes[c.b as usize].pos);
+        let d = (path[1] - path[0]).normalize();
+        let t = ray_hits(path[0], d, 1000.0, a, b).expect("the ride meets the crosswalk");
+        path[0] + d * t
     }
 
     /// How far out along the arm a point is.
@@ -1216,15 +1282,159 @@ mod tests {
         let (id, walker) = (ids.next().unwrap(), ids.next().unwrap());
         let _ = (k, ap);
         let path = shoulder(&w, centre, out, mid_out - 6.0, mid_out + 60.0);
+        let at = meets(&w, &path, cr);
         rider(&mut w, id, seeds(|c, _| c < 0.1, 1)[0], path);
         for _ in 0..4 {
-            w.peds.occupants = vec![(cr, walker)];
+            on_crosswalk(&mut w, walker, cr, at);
             run(&mut w, 1);
             let at = out_of(w.citizens[id].pos, centre, out);
             assert!(at < mid_out - CROSSWALK_HALF, "held short of the occupied zebra: {at} m out, zebra at {mid_out}");
         }
         run(&mut w, 3);
         assert!(out_of(w.citizens[id].pos, centre, out) > mid_out + CROSSWALK_HALF || !matches!(w.citizens[id].activity, Activity::Traveling { .. }), "rode on once the zebra was clear");
+    }
+
+    /// [r27-walkjam] Riding along the street over a crosswalk, a rider
+    /// gives way to someone out on it in the rider's own way, not to people
+    /// across the street at its far end, nor to those waiting at its kerb:
+    /// a zebra over Signal Circus (eight lanes) always had someone on it,
+    /// and 99 riders stood behind it on Harvey's DC2.
+    #[test]
+    fn a_cyclist_rides_on_past_walkers_out_of_its_way() {
+        let mut w = town();
+        let (cr, _, _, centre, out) = arm(&w);
+        let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+        let mut ids = w.citizens.keys();
+        let (id, walker) = (ids.next().unwrap(), ids.next().unwrap());
+        let path = shoulder(&w, centre, out, mid_out - 6.0, mid_out + 60.0);
+        let at = meets(&w, &path, cr);
+        // The far end of the crosswalk: the other side of the street.
+        let c = &w.walk.crossings[cr as usize];
+        let (a, b) = (w.walk.nodes[c.a as usize].pos, w.walk.nodes[c.b as usize].pos);
+        let far = if a.distance(at) > b.distance(at) { a } else { b };
+        assert!(far.distance(at) > YIELD_REACH + 1.0, "a crosswalk wider than a lane: {}", far.distance(at));
+        rider(&mut w, id, seeds(|c, _| c < 0.1, 1)[0], path.clone());
+        for _ in 0..3 {
+            on_crosswalk(&mut w, walker, cr, far);
+            run(&mut w, 1);
+        }
+        assert!(out_of(w.citizens[id].pos, centre, out) > mid_out + CROSSWALK_HALF, "rode on past the walker across the street");
+        // One waiting at the kerb right beside the ride is not in the road.
+        rider(&mut w, id, seeds(|c, _| c < 0.1, 1)[0], path);
+        for _ in 0..3 {
+            on_crosswalk(&mut w, walker, cr, at);
+            w.peds.walkers.insert(walker, crate::pedestrians::Walker { waiting: Some((cr, 1, 0)), ..Default::default() });
+            run(&mut w, 1);
+        }
+        assert!(out_of(w.citizens[id].pos, centre, out) > mid_out + CROSSWALK_HALF, "rode on past one waiting at the kerb");
+    }
+
+    /// [r27-walkjam] Riders queued on one point at a crosswalk someone
+    /// stays on keep counting their wait while one in front of them is the
+    /// one held: each goes through after `ZEBRA_PATIENCE`, not one in turn
+    /// for good. Cleared every tick a rider was held by another on the
+    /// same point, no rider at the zebra over Signal Circus ever went.
+    #[test]
+    fn riders_stacked_at_a_busy_crosswalk_all_get_through() {
+        let mut w = town();
+        let (cr, _, _, centre, out) = arm(&w);
+        let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+        let ids: Vec<CitizenId> = w.citizens.keys().take(4).collect();
+        assert_eq!(ids.len(), 4);
+        let walker = ids[3];
+        let path = shoulder(&w, centre, out, mid_out - 6.0, mid_out + 60.0);
+        let at = meets(&w, &path, cr);
+        for (k, &id) in ids[..3].iter().enumerate() {
+            rider(&mut w, id, seeds(|c, _| c < 0.1, 3)[k], path.clone());
+        }
+        let mut through = 0;
+        for t in 0..40u64 {
+            on_crosswalk(&mut w, walker, cr, at);
+            run(&mut w, 1);
+            through = ids[..3].iter().filter(|&&id| out_of(w.citizens[id].pos, centre, out) > mid_out + CROSSWALK_HALF || !matches!(w.citizens[id].activity, Activity::Traveling { .. })).count();
+            if through == 3 {
+                assert!(t >= ZEBRA_PATIENCE - 1, "gave way first ({t} ticks)");
+                break;
+            }
+        }
+        assert_eq!(through, 3, "all three riders got past the walker standing on the crosswalk");
+    }
+
+    /// [r27-walkjam] A rider waiting at a crosswalk who is held a tick by
+    /// another that came up onto the same point (a lower id goes first)
+    /// keeps its wait: on Harvey's DC2 each newcomer at the zebra over
+    /// Signal Circus wiped the wait of the one before, none reached
+    /// `ZEBRA_PATIENCE`, and the queue behind grew to 99.
+    #[test]
+    fn a_rider_held_at_the_stop_keeps_its_wait() {
+        let mut w = town();
+        let (cr, _, _, centre, out) = arm(&w);
+        let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+        let mut ids: Vec<CitizenId> = w.citizens.keys().take(3).collect();
+        ids.sort();
+        let (low, high, walker) = (ids[0], ids[1], ids[2]);
+        let path = shoulder(&w, centre, out, mid_out - 6.0, mid_out + 60.0);
+        let at = meets(&w, &path, cr);
+        let dir = (path[1] - path[0]).normalize();
+        let stop = at - dir * (CROSSWALK_HALF + STOP_SHORT);
+        let tick = w.clock.tick;
+        for (id, k) in [(high, 1u64), (low, 2)] {
+            rider(&mut w, id, seeds(|c, _| c < 0.1, 2)[k as usize - 1], vec![stop, path[1]]);
+        }
+        // Both on the stop point, in one place abreast; the higher id has
+        // waited three ticks, the lower one has just come up.
+        let lane_low = 0;
+        let lane_high = bike_slot(low, 0) ^ bike_slot(high, 0);
+        w.peds.riders.insert(high, Rider { waiting: Some((cr, tick - 3)), lane: lane_high, ..Default::default() });
+        w.peds.riders.insert(low, Rider { waiting: Some((cr, tick)), lane: lane_low, queue: 0, ..Default::default() });
+        assert_eq!(w.rider_slot(low), w.rider_slot(high));
+        on_crosswalk(&mut w, walker, cr, at);
+        run(&mut w, 1);
+        let r = w.peds.riders[&high];
+        assert_eq!(r.waiting.map(|x| x.1), Some(tick - 3), "kept its wait: {r:?}");
+    }
+
+    /// [r27-walkjam] A rider crossing a street on a footpath's line does not
+    /// stop at a closed crosswalk laid beside an open one (a footbridge's
+    /// old crosswalk 2 m from the new): a driver standing there for the
+    /// riders on the open one is no reason to hold back in the road before
+    /// it. At Harvey's DC2 (-5,624) 140 bikes stood so, and the cars.
+    #[test]
+    fn a_rider_crossing_ignores_a_closed_twin_crosswalk() {
+        let mut w = town();
+        let (cr, _, _, _, _) = arm(&w);
+        let open = w.walk.crossings[cr as usize].clone();
+        let (s0, s1) = w.roads.segment_points(open.segment);
+        let along = (s1 - s0).normalize();
+        let mut twin = open.clone();
+        twin.closed = true;
+        twin.mid += along * 2.0;
+        w.walk.crossings.push(twin);
+        let twin_cr = (w.walk.crossings.len() - 1) as u32;
+        w.refresh_crossings_now();
+        // A car before the crosswalks, standing for good, held by the twin.
+        let (l, s) = w.peds.crossings[twin_cr as usize].lanes[0];
+        let driver = w.citizens.keys().next().unwrap();
+        let car = w.traffic.spawn_car(driver, None, vec![l], (s - 5.0).max(0.0), s + 20.0, 0);
+        {
+            let c = &mut w.traffic.cars[car];
+            c.v = 0.0;
+            c.stalled = 900.0;
+            c.wait = crate::traffic::Wait::Yield;
+        }
+        let mut holds = std::collections::BTreeMap::new();
+        holds.insert(l, vec![crate::traffic::Hold { s: s - 1.0, depth: 4.0, crossing: twin_cr }]);
+        w.traffic.peds.holds = holds;
+        assert!(w.driver_held_by_crossing_for(twin_cr, crate::pedestrians::ZEBRA_PATIENCE), "the twin holds the driver");
+        // A rider about to cross the street on the open crosswalk's line.
+        let (a, b) = (w.walk.nodes[open.a as usize].pos, w.walk.nodes[open.b as usize].pos);
+        let dir = (b - a).normalize();
+        let id = w.citizens.keys().nth(1).unwrap();
+        let mut r = crate::pedestrians::Rider::default();
+        let pos = a - dir * 1.5;
+        let mut feet = w.feet_begin();
+        let stop = w.rider_stop(id, &mut r, pos, dir, 10.0, false, (pos - dir * 20.0, b + dir * 20.0), &mut feet).map(|s| s.cr);
+        assert_ne!(stop, Some(twin_cr), "no stop for the closed twin (the open one's light may stop it)");
     }
 
     /// [walk-networks] A rider gives way to people on a crossing, not to
