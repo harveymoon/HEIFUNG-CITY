@@ -1134,6 +1134,8 @@ Found in nd_procgen outside `src/buildings/` and judged too risky or too big for
 - [ ] 2026-12-04 [r27-crossings fix 2] **Riders' two-stage left turn and an advance stop box** (Harvey 2026-12-04, Berlin/Montreal) not built: riders wait at the stop line on the kerb side two abreast and go on the green, but a left turn at a big junction is ridden as one move and the stop line is shared with the cars'. Filed with the flag 19 item.
 - [ ] 2026-12-04 [r27-crossings fix 2] People hit on roundabout rings (unmarked crossings to the island): drivers now brake only for someone in their lane there; DC2 had 1-2 a run. A roundabout's ring crossing could be a zebra by default (the player can place one) or the island path closed.
 
+- [ ] 2026-12-04 [r27-crossings fix 2] `world::economy_tests::pressure_is_deterministic` fails on this branch at its last check (the run is still deterministic: both runs match): "the forced tows opened a tow company in the run". The tow company's pressure is at full strength (gap 2.3, nothing holding it) after six days, but in this run the test town has no vacant lot left when development looks for one (the slaughterhouse and trash company say "vacant industrial lots: 6 taken"), so it never opens. The run differs from main because walkers, riders and drivers move differently now; find why the lots fill earlier or give the test town a spare lot.
+
 ## Follow-ups noted in agent reports (not started)
 
 ## Questions for Harvey (unanswered)
