@@ -1,15 +1,18 @@
 //! [cyclists] Bikes and the rules of the road. A cyclist rides the road
-//! shoulder (`route_path`), so along a street they are traffic: at a
-//! signalised junction they stop before the crosswalk while their approach
-//! has red, and anywhere they give way to people on a crossing they are
-//! about to ride over. Where a bike leaves a footpath straight across a
-//! street it crosses like a walker: the walk light, or a gap in traffic at
-//! a zebra, and drivers stop for it while it is on the zebra.
+//! shoulder (`route_path`), so along a street it is a vehicle: at a
+//! signalised junction it stops at its own approach's stop line (before the
+//! crosswalk) while that approach has red, never inside the junction, and
+//! once in a junction it clears it ([r27-crossings], Harvey's flags 17 and
+//! 19); it gives way to walkers on a crossing in its line; waiting riders
+//! queue a bike's length apart. Where a bike leaves a footpath straight
+//! across a street it crosses like a walker, by the one foot-crossing rule
+//! (`crossing_rule::crossing_decision`): the walk light, a push button, a
+//! gap at a zebra, and drivers stop for it while it is in their lane.
 //!
-//! Temperament works as for walkers (`pedestrians::jaywalk_chance`): the
-//! rebellious, the drunk and the late sometimes run a red when the cross
-//! traffic leaves a gap they like; the cautious, the old and children never
-//! do. Decisions draw from `hash01`, never the world's random stream.
+//! Running a red is a rare offence (`RED_RUN_SHARE` of the temperament
+//! walkers have, `pedestrians::jaywalk_chance`), and never into moving
+//! traffic; the cautious, the old and children never do. Decisions draw
+//! from `hash01`, never the world's random stream.
 //!
 //! The crossings a rider meets are found geometrically from the walk
 //! graph's crossings (`Pedestrians::cross_grid`), so the bike's path needs
@@ -18,7 +21,8 @@
 use super::pedestrians::Feet;
 use super::*;
 use crate::citizens::driver_traits;
-use crate::pedestrians::{gap_needed, hash01, jaywalk_chance, Rider, LAWFUL_GAP};
+use crate::crossing_rule::{gap_needed, Crosser, Decision};
+use crate::pedestrians::{hash01, jaywalk_chance, Rider};
 use crate::walk::{CrossingKind, CROSSWALK_HALF};
 
 /// How far beyond this tick's ride a cyclist looks for a crossing, metres.
@@ -33,9 +37,10 @@ const ACROSS: f32 = 0.5;
 /// [r1-roads] Most metres more than the street's width a ride round a ring
 /// of footbridge decks may take (`bike_over_footbridges`).
 const RING_DETOUR: f32 = 90.0;
-/// [r4-hunger] Ticks a rider gives way to a zebra that never empties
-/// before wheeling through among the walkers.
-const ZEBRA_PATIENCE: u64 = 5;
+/// [r4-hunger] Ticks a rider riding along a street gives way to walkers on
+/// a zebra that never empties before wheeling through among them (a road
+/// rule: a rider crossing a street as a walker keeps `crossing_rule`'s).
+const RIDER_YIELD_PATIENCE_TICKS: u64 = 5;
 /// [r27-walkjam] Riding along a street over a zebra, a rider gives way to
 /// walkers out on it within this many metres of its own line (the lane it
 /// rides in), not to the whole crossing: a zebra over Signal Circus, eight
@@ -48,6 +53,14 @@ const YIELD_REACH: f32 = 2.5;
 const TWIN_REACH: f32 = 4.0;
 /// A bold rider rolls the dice on a red once per this many ticks.
 const RED_ROLL_TICKS: u64 = 5;
+/// [r27-crossings] Cyclists obey the signals (Harvey, flag 17: "bikes need
+/// to follow the traffic rules also"; 2,193 red lights run in a day on his
+/// DC2): running one is a rare offence, this share of a rider's boldness
+/// (`jaywalk_chance`) per roll...
+const RED_RUN_SHARE: f32 = 0.02;
+/// ...and never into moving traffic: only with no moving vehicle coming
+/// over the junction for this many seconds.
+const RED_RUN_CLEAR_S: f32 = 20.0;
 /// Salt of a rider's red-light dice, apart from a walker's.
 const RED_SALT: u64 = 0xb1cc;
 /// [r14-photofix] A rider keeps this far behind the bike ahead (a bike's
@@ -83,6 +96,45 @@ const ON_WALKWAY: f32 = 0.3;
 /// [r18-bikes] How far from a slip road's junction with the streets its
 /// mouth reaches (`slip_mouth`), metres.
 const SLIP_MOUTH: f32 = 25.0;
+/// [r27-crossings] Don't block the box (flag 19: "bikers are just paused in
+/// the middle of the road"): a rider enters a junction only with room to
+/// stand clear of it on the far side, past the crosswalk there and a bike's
+/// length (`room_past_junction`). How far along its ride it looks for the
+/// far side, metres.
+const BOX_LOOK_M: f32 = 70.0;
+/// [r27-crossings] A rider moving up a queue at most this far in a tick
+/// is still standing in it (`Rider::stood_since`), metres.
+const STAND_INCH_M: f32 = FOLLOW_GAP + 0.5;
+/// How far past a junction's box a rider about to enter it looks for
+/// riders standing (a queue reaching back), metres.
+const LANDING_LOOK_M: f32 = 40.0;
+/// Ticks a rider waits at the stop line for room past the junction before
+/// going in anyway (a ring of queues each waiting for the next would
+/// otherwise stand for good).
+const BOX_PATIENCE_TICKS: u64 = 6;
+/// [r27-crossings] The advance stop box (bike box) at a signalled
+/// junction's stop line: riders waiting there spread across the car lane in
+/// front of the cars, in columns this far apart (two places abreast each, so
+/// riders stand 0.8 m apart side by side), metres...
+const BIKE_BOX_COLUMN_M: f32 = 2.0 * crate::rider_pose::ABREAST;
+/// ...in up to this many columns beside the bike line (one per car lane the
+/// approach has, so a narrow street has none)...
+const BIKE_BOX_COLUMNS: u8 = 2;
+/// ...and this many rows deep.
+const BIKE_BOX_ROWS: u8 = 2;
+/// [r27-crossings] A two-stage left turn (turning across the traffic) at a
+/// signalled junction where either street has at least this many lanes
+/// (both ways together): over on the way in's green to the turn box, then
+/// on with the way out's traffic on its green, as in Berlin and Montreal.
+const TWO_STAGE_LANES: u8 = 6;
+/// The turn box stands this far to the kerb side of the way in's bike line
+/// (on the way out's), clear of the riders going straight on, metres.
+pub(in crate::world) const TURN_BOX_SHIFT_M: f32 = 1.2;
+/// Ticks a rider waits in a turn box at most before going on anyway.
+const TURN_BOX_PATIENCE_TICKS: u64 = 10;
+/// A turn box lies in the junction's corner, up to this much further out
+/// than its nearest crosswalk's inner edge, metres.
+const TURN_BOX_REACH_M: f32 = 4.0;
 
 /// [r18-motion] Which of the two places abreast a rider keeps to on its
 /// line (0 or 1, by its id; the other one once it has gone round one
@@ -112,6 +164,11 @@ impl World {
 struct Stop {
     at: f32,
     cr: u32,
+    /// [r27-crossings] Metres toward the middle of the road the rider
+    /// stands at the stop: a place in the bike box (`BIKE_BOX_COLUMN_M`).
+    side: f32,
+    /// Columns of bike box this stop has (0: none).
+    box_cols: u8,
 }
 
 /// `p` hit along the ray `o + d * t`, `t` in `[0, reach]`, by the segment
@@ -429,7 +486,10 @@ impl World {
     /// elevated path or a viaduct over a street, its crossings are nothing
     /// to the rider, nor the rider anything to its drivers.
     #[allow(clippy::too_many_arguments)]
-    fn rider_stop(&mut self, id: CitizenId, r: &mut Rider, pos: Vec2, dir: Vec2, reach: f32, late: bool, leg: (Vec2, Vec2), feet: &mut Feet) -> Option<Stop> {
+    ///
+    /// `rest`: the ride on from here (the path from the leg's end), for
+    /// the room past a junction (`room_past_junction`).
+    fn rider_stop(&mut self, id: CitizenId, r: &mut Rider, pos: Vec2, dir: Vec2, reach: f32, late: bool, leg: (Vec2, Vec2), rest: &[Vec2], feet: &mut Feet) -> Option<Stop> {
         let tick = self.clock.tick;
         let seed = self.citizens[id].seed;
         let end = pos + dir * reach;
@@ -480,6 +540,7 @@ impl World {
                 None => own_arm.push((n, along)),
             }
         }
+        let inside = self.in_junction_box(pos);
         let mut best: Option<Stop> = None;
         for cr in near {
             let Some(crossing) = self.walk.crossings.get(cr as usize) else { continue };
@@ -503,7 +564,9 @@ impl World {
                 // Into the junction, with lights: the approach's signal.
                 let entering = crossing.node.is_some_and(|n| (self.roads.node(n).pos - crossing.mid).dot(dir) > 0.0);
                 let own = crossing.node.is_none_or(|n| own_arm.iter().any(|(m, best)| *m == n && along >= *best));
-                let entering = entering && own;
+                // [r27-crossings] Once inside a junction, no light stops
+                // the rider: it clears the junction (flag 19).
+                let entering = entering && own && !inside;
                 // [r4-hunger] In on an arm no light faces: no green comes,
                 // so in a gap in the cross traffic, as where there are no
                 // lights.
@@ -512,8 +575,11 @@ impl World {
                     Some((k, ap)) if entering && !unlit && !self.approach_green(k as usize, ap as usize) => Some((k, ap)),
                     _ => None,
                 };
+                // [r27-crossings] The bike box: at a signalled junction's
+                // stop line, columns across the approach's car lanes.
+                let box_cols = if entering && signal.is_some() && !unlit { self.bike_box_columns(crossing.segment, dir) } else { 0 };
                 if unlit && self.cross_traffic_gap(crossing.node, crossing.segment) < gap_needed(r.caution, late) {
-                    Some(Stop { at, cr })
+                    Some(Stop { at, cr, side: 0.0, box_cols: 0 })
                 } else if let Some((k, ap)) = red {
                     // Call the bike's phase: a detector would see it.
                     if let Some(inter) = self.traffic.net.intersections.get(k as usize) {
@@ -529,10 +595,12 @@ impl World {
                         Some((c, t)) if c == cr => t,
                         _ => tick,
                     };
-                    let p = self.rider_boldness(id, r, late);
+                    // [r27-crossings] At most a rare offence, never into
+                    // moving traffic (`RED_RUN_SHARE`, `RED_RUN_CLEAR_S`).
+                    let p = self.rider_boldness(id, r, late) * RED_RUN_SHARE;
                     let bold = p > 0.0 && hash01(seed, since + (tick - since) / RED_ROLL_TICKS, cr as u64 ^ RED_SALT) < p;
                     let gap = self.cross_traffic_gap(crossing.node, crossing.segment);
-                    if bold && gap >= gap_needed(r.caution, late) && !self.crossing_taken(cr, id) {
+                    if bold && gap >= RED_RUN_CLEAR_S && !self.crossing_taken(cr, id) {
                         if r.ran != Some(cr) {
                             r.ran = Some(cr);
                             self.peds.red_lights_run_today += 1;
@@ -543,7 +611,7 @@ impl World {
                     if r.waiting.is_none_or(|(c, _)| c != cr) {
                         r.waiting = Some((cr, tick));
                     }
-                    Some(Stop { at, cr })
+                    Some(Stop { at, cr, side: 0.0, box_cols })
                 } else if self.crossing_in_path(cr, id, pos + dir * t) {
                     // Somebody is on the zebra: give way. [r4-hunger] Not
                     // for good: a zebra in front of a busy grocer never
@@ -558,7 +626,25 @@ impl World {
                             tick
                         }
                     };
-                    (tick.saturating_sub(since) < ZEBRA_PATIENCE).then_some(Stop { at, cr })
+                    // [r27-crossings] Inside a junction too: a rider turning
+                    // out of it gives way to walkers crossing on their walk
+                    // light, as a turning driver does (it rode through them
+                    // after one tick before).
+                    (tick.saturating_sub(since) < RIDER_YIELD_PATIENCE_TICKS).then_some(Stop { at, cr, side: 0.0, box_cols: 0 })
+                } else if entering && crossing.node.is_some_and(|n| !self.room_past_junction(id, r, n, pos, t + CROSSWALK_HALF, rest, feet)) {
+                    // [r27-crossings] Don't block the box: no room past the
+                    // junction for this rider, so it waits at the stop line
+                    // (a queue from the next junction reached back to this
+                    // one, and the riders who rode in stood inside it: flag
+                    // 19). Not for good (`BOX_PATIENCE_TICKS`).
+                    let since = match r.waiting {
+                        Some((c, t)) if c == cr => t,
+                        _ => {
+                            r.waiting = Some((cr, tick));
+                            tick
+                        }
+                    };
+                    (tick.saturating_sub(since) < BOX_PATIENCE_TICKS).then_some(Stop { at, cr, side: 0.0, box_cols })
                 } else {
                     None
                 }
@@ -587,37 +673,26 @@ impl World {
                     feet.occupied.push((cr, id));
                     continue;
                 }
-                let lawful = match signal {
-                    Some((k, ap)) => self.traffic.peds.walk_shown(k as usize, ap as usize),
-                    None => true,
+                // [r27-crossings] The one foot-crossing rule, as for walkers
+                // (`World::foot_crossing`): the walk light (never against
+                // it), a push button, a lawful gap at a zebra, time to get
+                // over an unmarked crossing, lights and sirens.
+                let since = match r.waiting {
+                    Some((c, t)) if c == cr => t,
+                    _ => tick,
                 };
-                let gap = self.crossing_gap(cr, 0.5);
-                // [r23-roads] Like walkers: a driver held at this crossing
-                // (a zebra: `ZEBRA_PATIENCE`; on the walk light, turning
-                // across it: `TURN_GAP_WAIT`) gets a gap. Riders crossing
-                // as walkers kept a box at the zebra by (662,676) on
-                // Harvey's day-81 city standing for minutes.
-                // Only a driver held by the crossing itself, not by a jam
-                // beyond it (riders would wait on that for good).
-                let kept = self.driver_held_by_crossing_for(cr, if signal.is_some() { crate::pedestrians::TURN_GAP_WAIT } else { crate::pedestrians::ZEBRA_PATIENCE });
-                let go = if lawful {
-                    gap >= LAWFUL_GAP && !kept
-                } else {
-                    let p = self.rider_boldness(id, r, late);
-                    // [r23-roads] Never out in front of a driver standing
-                    // at the line on its green (as walkers, `may_cross`).
-                    let bold = p > 0.0 && hash01(seed, tick / RED_ROLL_TICKS, cr as u64 ^ RED_SALT) < p && !(signal.is_some() && self.driver_waiting(cr, crate::pedestrians::GREEN_WAIT));
-                    if bold && gap >= gap_needed(r.caution, late) && r.ran != Some(cr) {
-                        r.ran = Some(cr);
-                        self.peds.red_lights_run_today += 1;
-                        self.peds.red_lights_run_total += 1;
-                    }
-                    bold && gap >= gap_needed(r.caution, late)
-                };
+                let speed_mps = self.config.bike_speed / self.config.traffic_seconds_per_tick.max(0.1);
+                let who = Crosser { caution: r.caution, late, gap_seen: 1.0, speed_mps };
+                // [r27-crossings] Stood in a queue for it already: that
+                // counts as waiting here too (`Rider::stood_since`).
+                let since = if r.stood_since > 0 { since.min(r.stood_since) } else { since };
+                let go = self.foot_crossing(cr, &who, since) != Decision::Wait;
                 if let Some((k, ap)) = signal {
                     if let Some(x) = feet.calls.get_mut(k as usize).and_then(|v| v.get_mut(ap as usize)) {
                         *x = true;
                     }
+                } else if crossing.button && !go {
+                    feet.presses.push(cr);
                 }
                 if go {
                     if entry < reach {
@@ -625,7 +700,10 @@ impl World {
                     }
                     None
                 } else {
-                    Some(Stop { at: (entry - 0.5).max(0.0), cr })
+                    if r.waiting.is_none_or(|(c, _)| c != cr) {
+                        r.waiting = Some((cr, tick));
+                    }
+                    Some(Stop { at: (entry - 0.5).max(0.0), cr, side: 0.0, box_cols: 0 })
                 }
             } else {
                 None
@@ -636,7 +714,346 @@ impl World {
                 }
             }
         }
-        best
+        // [r27-crossings] A two-stage left turn: wait in the turn box for
+        // the way out's green (the only light that stops a rider inside a
+        // junction, out of the way of the riders going straight on).
+        if let (Some(&v), Some(&next)) = (rest.first(), rest.get(1)) {
+            let to_v = (v - pos).dot(dir);
+            if (-0.1..=reach + 0.1).contains(&to_v) {
+                if let Some((cr, _, _)) = self.turn_box(leg.0, v, next).filter(|&(_, k, ap)| !self.approach_green(k, ap)) {
+                    let since = match r.waiting {
+                        Some((c, t)) if c == cr => t,
+                        _ => {
+                            r.waiting = Some((cr, tick));
+                            tick
+                        }
+                    };
+                    // Not for good: a light that never comes round (a
+                    // phase skipped for want of calls) lets it go on.
+                    let at = (to_v - 0.05).max(0.0);
+                    if tick.saturating_sub(since) < TURN_BOX_PATIENCE_TICKS && best.as_ref().is_none_or(|b| at < b.at) {
+                        best = Some(Stop { at, cr, side: 0.0, box_cols: 0 });
+                    }
+                }
+            }
+        }
+        // [r27-crossings] Waiting riders queue a bike's length apart, not
+        // on one spot (flag 19: "drawn on top of each other").
+        best.map(|s| {
+            let (at, side) = self.queue_spot(id, pos, dir, s.at, s.box_cols, feet);
+            Stop { at, cr: s.cr, side, box_cols: s.box_cols }
+        })
+    }
+
+    /// [r27-crossings] Columns of bike box at the stop line of `seg` for a
+    /// rider riding `dir` along it: one per car lane its way (at most
+    /// `BIKE_BOX_COLUMNS`); none against a one-way or on a footpath.
+    fn bike_box_columns(&self, seg: SegmentId, dir: Vec2) -> u8 {
+        let Some(s) = self.roads.try_segment(seg) else { return 0 };
+        if s.kind != crate::roads::RoadKind::Street {
+            return 0;
+        }
+        let (s0, s1) = self.roads.segment_points(seg);
+        let lanes = if dir.dot(s1 - s0) >= 0.0 { s.lanes_fwd } else { s.lanes_bwd };
+        lanes.min(BIKE_BOX_COLUMNS)
+    }
+
+    /// [r27-crossings] Don't block the box: is there room for this rider
+    /// past the junction it is about to enter (the crosswalk it meets
+    /// `enter_m` metres on is its way in)? Room is the far side's crosswalk
+    /// and a bike's length beyond it with no rider standing there in the
+    /// rider's place abreast; with only the other place free, the rider
+    /// filters into that one (`Rider::lane`). Read along the ride itself
+    /// (`rest`), so a turn looks down the street it turns into.
+    #[allow(clippy::too_many_arguments)]
+    fn room_past_junction(&self, id: CitizenId, r: &mut Rider, node: NodeId, pos: Vec2, enter_m: f32, rest: &[Vec2], feet: &mut Feet) -> bool {
+        if rest.is_empty() || feet.bikes.is_empty() {
+            return true;
+        }
+        let Some((centre, radius)) = self.junction_box(node) else { return true };
+        let in_box = |p: Vec2| p.distance(centre) < radius - 0.3;
+        // The ride ahead as points a metre apart, from the far edge of the
+        // crosswalk in, up to `BOX_LOOK_M`.
+        let mut pts: Vec<Vec2> = Vec::new();
+        let mut from = pos;
+        let mut along = 0.0f32;
+        let mut next = enter_m;
+        for &to in rest {
+            let len = from.distance(to);
+            while next <= along + len && next <= BOX_LOOK_M {
+                pts.push(from + (to - from) * ((next - along) / len.max(1e-3)));
+                next += 1.0;
+            }
+            along += len;
+            from = to;
+            if next > BOX_LOOK_M {
+                break;
+            }
+        }
+        // A two-stage left turn here: room is a free place in the turn box.
+        let my_slot = self.rider_slot(id);
+        let mut prev = pos;
+        for w in rest.windows(2) {
+            if w[0].distance(centre) >= radius {
+                if prev.distance(centre) < radius {
+                    break;
+                }
+                prev = w[0];
+                continue;
+            }
+            if self.turn_box(prev, w[0], w[1]).is_some() {
+                let mut spots = [1u16; 2];
+                let (cx, cy) = super::pedestrians::bike_cell(w[0]);
+                for x in cx - 1..=cx + 1 {
+                    for y in cy - 1..=cy + 1 {
+                        for snap in feet.bikes.get(&(x, y)).into_iter().flatten() {
+                            if snap.id != id && snap.level.abs() <= ON_WALKWAY && snap.moved.length() <= 0.05 && snap.pos.distance(w[0]) < FOLLOW_GAP {
+                                spots[self.rider_slot(snap.id) as usize] = 0;
+                            }
+                        }
+                    }
+                }
+                return Self::claim_room(feet, node, w[0] - centre, spots, r, my_slot);
+            }
+            prev = w[0];
+        }
+        // In, then out: the stretch past the junction box, as far as
+        // `LANDING_LOOK_M`.
+        let Some(first_in) = pts.iter().position(|&p| in_box(p)) else { return true };
+        let Some(out) = pts[first_in..].iter().position(|&p| !in_box(p)).map(|k| k + first_in) else { return true };
+        let stretch = &pts[out..(out + LANDING_LOOK_M as usize).min(pts.len())];
+        if stretch.is_empty() {
+            return true;
+        }
+        // How far along it each place abreast is clear of riders standing
+        // there (a queue reaching back), metres; and the riders still
+        // moving in it, short of that, who will stand at its tail.
+        let mut free = [f32::INFINITY; 2];
+        let mut moving: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
+        let (lo, hi) = stretch.iter().fold((stretch[0], stretch[0]), |(a, b), p| (a.min(*p), b.max(*p)));
+        let ((x0, y0), (x1, y1)) = (super::pedestrians::bike_cell(lo), super::pedestrians::bike_cell(hi));
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                let Some(ids) = feet.bikes.get(&(x, y)) else { continue };
+                for snap in ids {
+                    if snap.id == id || snap.level.abs() > ON_WALKWAY {
+                        continue;
+                    }
+                    if let Some(k) = stretch.iter().position(|z| z.distance(snap.pos) <= FOLLOW_LANE + 0.3) {
+                        let s = self.rider_slot(snap.id) as usize;
+                        if snap.moved.length() > 0.05 {
+                            moving[s].push(k as f32);
+                        } else {
+                            free[s] = free[s].min(k as f32);
+                        }
+                    }
+                }
+            }
+        }
+        // Room to stand clear past the far crosswalk, a bike's length
+        // behind the last one standing: so many riders may go in now.
+        let need = 2.0 * CROSSWALK_HALF + FOLLOW_GAP;
+        let spots: [u16; 2] = std::array::from_fn(|s| {
+            let f = free[s];
+            if f.is_infinite() {
+                return u16::MAX;
+            }
+            let ahead = moving[s].iter().filter(|&&k| k < f).count() as u16;
+            if f >= need { (1 + ((f - need) / FOLLOW_GAP) as u16).saturating_sub(ahead) } else { 0 }
+        });
+        Self::claim_room(feet, node, stretch[0] - centre, spots, r, my_slot)
+    }
+
+    /// [r27-crossings] Take one of `spots` places (by place abreast) past
+    /// junction `node` on the way out lying `out` from its middle, counting
+    /// the riders who took one earlier this tick (`Feet::box_claims`: they
+    /// all saw the same riders standing at the start of the tick, and a
+    /// column of them rode in together and stood inside). The rider's own
+    /// place abreast first, else the other one, which it filters into
+    /// (`Rider::lane`).
+    fn claim_room(feet: &mut Feet, node: NodeId, out: Vec2, spots: [u16; 2], r: &mut Rider, my_slot: u8) -> bool {
+        let bearing = ((out.y.atan2(out.x) / std::f32::consts::TAU * 16.0).round() as i32).rem_euclid(16) as u8;
+        for slot in [my_slot, my_slot ^ 1] {
+            let taken = feet.box_claims.entry((node.0, bearing, slot)).or_insert(0);
+            if *taken < spots[slot as usize] {
+                *taken += 1;
+                if slot != my_slot {
+                    r.lane ^= 1;
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// [r27-crossings] Where a rider at `pos` heading `dir` stops for a stop
+    /// `at` metres on: `FOLLOW_GAP` behind the last rider in its place
+    /// abreast already standing at or just short of that point.
+    ///
+    /// [r27-crossings] With a bike box (`box_cols` columns), a rider still
+    /// coming up to the stop takes the front-most free place in it instead
+    /// when that is further on: (metres on, metres toward the road's middle).
+    fn queue_spot(&self, id: CitizenId, pos: Vec2, dir: Vec2, at: f32, box_cols: u8, feet: &Feet) -> (f32, f32) {
+        let line = self.line_spot(id, pos, dir, at, feet);
+        if box_cols == 0 || at < 0.5 || line >= at - 0.05 {
+            return (line, 0.0);
+        }
+        let slot = self.rider_slot(id);
+        let centre = Vec2::new(dir.y, -dir.x);
+        let stop = pos + dir * at;
+        let r = 1;
+        let (cx, cy) = super::pedestrians::bike_cell(stop);
+        let mut standing: Vec<Vec2> = Vec::new();
+        for x in cx - r..=cx + r {
+            for y in cy - r..=cy + r {
+                let Some(ids) = feet.bikes.get(&(x, y)) else { continue };
+                for snap in ids {
+                    if snap.id != id && snap.level.abs() <= ON_WALKWAY && snap.moved.length() <= 0.05 && self.rider_slot(snap.id) == slot {
+                        standing.push(snap.pos);
+                    }
+                }
+            }
+        }
+        for row in 0..BIKE_BOX_ROWS {
+            let ahead = at - row as f32 * FOLLOW_GAP;
+            if ahead <= line + 0.05 {
+                break;
+            }
+            for col in 1..=box_cols {
+                let side = col as f32 * BIKE_BOX_COLUMN_M;
+                let spot = stop - dir * (row as f32 * FOLLOW_GAP) + centre * side;
+                if standing.iter().all(|p| p.distance(spot) > FOLLOW_GAP * 0.8) {
+                    return (ahead, side);
+                }
+            }
+        }
+        (line, 0.0)
+    }
+
+    /// The place in the queue on the bike line itself (`queue_spot`).
+    fn line_spot(&self, id: CitizenId, pos: Vec2, dir: Vec2, at: f32, feet: &Feet) -> f32 {
+        let slot = self.rider_slot(id);
+        let mut spot = at;
+        let r = ((at + FOLLOW_GAP) / super::pedestrians::BIKE_CELL).ceil() as i32;
+        let (cx, cy) = super::pedestrians::bike_cell(pos);
+        for x in cx - r..=cx + r {
+            for y in cy - r..=cy + r {
+                let Some(ids) = feet.bikes.get(&(x, y)) else { continue };
+                for snap in ids {
+                    if snap.id == id || snap.place != 1 || snap.level.abs() > ON_WALKWAY || self.rider_slot(snap.id) != slot {
+                        continue;
+                    }
+                    let rel = snap.pos - pos;
+                    let along = rel.dot(dir);
+                    if along > 0.05 && along <= at + 0.5 && rel.perp_dot(dir).abs() <= FOLLOW_LANE {
+                        spot = spot.min(along - FOLLOW_GAP);
+                    }
+                }
+            }
+        }
+        spot.max(0.0)
+    }
+
+    /// [r27-crossings] Does a ride from `prev` over junction `n` to `next`,
+    /// heading `d` in and `e` out, turn there in two stages? A turn across
+    /// the traffic (away from the kerb, more than 60 degrees) at a junction
+    /// with signals where either street is a big one (`TWO_STAGE_LANES`).
+    pub(in crate::world) fn two_stage_left(&self, n: NodeId, prev: NodeId, next: NodeId, d: Vec2, e: Vec2) -> bool {
+        if d.dot(e) > 0.5 || e.dot(Vec2::new(-d.y, d.x)) > -0.5 {
+            return false;
+        }
+        let lanes = |a: NodeId| self.roads.neighbors(n).find(|(o, _)| *o == a).map_or(0, |(_, sid)| self.roads.segment(sid).lanes_fwd + self.roads.segment(sid).lanes_bwd);
+        if lanes(prev).max(lanes(next)) < TWO_STAGE_LANES {
+            return false;
+        }
+        self.junction_signal_towards(n, -e).is_some_and(|(_, k, ap)| !self.approach_unlit(k, ap))
+    }
+
+    /// [r27-crossings] The signalled crosswalk over the arm of junction `n`
+    /// lying `toward` from its middle, and its light (crossing,
+    /// intersection, approach).
+    fn junction_signal_towards(&self, n: NodeId, toward: Vec2) -> Option<(u32, usize, usize)> {
+        if self.roads.nodes.len() <= n.0 as usize {
+            return None;
+        }
+        let at = self.roads.node(n).pos;
+        let reach = Vec2::splat(30.0);
+        let mut best: Option<(f32, u32, usize, usize)> = None;
+        for k in self.peds.cross_grid.in_box(at - reach, at + reach) {
+            let Some(c) = self.walk.crossings.get(k as usize).filter(|c| c.node == Some(n) && c.kind == CrossingKind::Junction && !c.closed) else { continue };
+            let Some((i, ap)) = self.peds.crossings.get(k as usize).and_then(|x| x.signal) else { continue };
+            let along = (c.mid - at).normalize_or_zero().dot(toward);
+            if along > 0.7 && best.is_none_or(|b| along > b.0) {
+                best = Some((along, k, i as usize, ap as usize));
+            }
+        }
+        best.map(|b| (b.1, b.2, b.3))
+    }
+
+    /// [r27-crossings] A two-stage left turn's turn box at path point `v`
+    /// (ridden in from `from`, on to `next`): the crosswalk whose light the
+    /// riders there wait for (the way out's traffic comes over it) and that
+    /// light. Recognised from the path's shape alone (a sharp turn across
+    /// the traffic inside a signalled junction: `route_path` rounds every
+    /// other turn), so old rides and saves need nothing.
+    fn turn_box(&self, from: Vec2, v: Vec2, next: Vec2) -> Option<(u32, usize, usize)> {
+        let (d, e) = ((v - from).normalize_or_zero(), (next - v).normalize_or_zero());
+        if d.dot(e) > 0.5 || e.dot(Vec2::new(-d.y, d.x)) > -0.5 {
+            return None;
+        }
+        let reach = Vec2::splat(30.0);
+        let n = self
+            .peds
+            .cross_grid
+            .in_box(v - reach, v + reach)
+            .into_iter()
+            .filter_map(|k| self.walk.crossings.get(k as usize))
+            .filter(|c| c.kind == CrossingKind::Junction && !c.closed)
+            .filter_map(|c| c.node)
+            .find(|&n| self.junction_box(n).is_some_and(|(at, r)| v.distance(at) < r + TURN_BOX_REACH_M))?;
+        // A way out no light ever serves (a one-way street out of the
+        // junction): no turn box, or its riders would wait there for good.
+        self.junction_signal_towards(n, -e).filter(|&(_, k, ap)| !self.approach_unlit(k, ap))
+    }
+
+    /// [r27-crossings] A junction's box: its middle and how far out its
+    /// nearest crosswalk's inner edge is (None: no crosswalks).
+    fn junction_box(&self, n: NodeId) -> Option<(Vec2, f32)> {
+        if self.roads.nodes.len() <= n.0 as usize {
+            return None;
+        }
+        let at = self.roads.node(n).pos;
+        let reach = Vec2::splat(30.0);
+        self.peds
+            .cross_grid
+            .in_box(at - reach, at + reach)
+            .into_iter()
+            .filter_map(|k| self.walk.crossings.get(k as usize))
+            .filter(|c| c.node == Some(n) && c.kind == CrossingKind::Junction && !c.closed)
+            .map(|c| c.mid.distance(at) - CROSSWALK_HALF)
+            .reduce(f32::min)
+            .map(|r| (at, r))
+    }
+
+    /// [r27-crossings] Is `pos` inside a junction: nearer its middle than
+    /// any of its crosswalks (past every approach's stop line)?
+    fn in_junction_box(&self, pos: Vec2) -> bool {
+        let reach = Vec2::splat(30.0);
+        let mut radius: Vec<(NodeId, Vec2, f32)> = Vec::new();
+        for k in self.peds.cross_grid.in_box(pos - reach, pos + reach) {
+            let Some(c) = self.walk.crossings.get(k as usize) else { continue };
+            let Some(n) = c.node.filter(|_| c.kind == CrossingKind::Junction && !c.closed) else { continue };
+            if self.roads.nodes.len() <= n.0 as usize {
+                continue;
+            }
+            let at = self.roads.node(n).pos;
+            let r = c.mid.distance(at) - CROSSWALK_HALF;
+            match radius.iter_mut().find(|x| x.0 == n) {
+                Some(x) => x.2 = x.2.min(r),
+                None => radius.push((n, at, r)),
+            }
+        }
+        radius.iter().any(|&(_, at, r)| pos.distance(at) < r - 0.3)
     }
 
     /// One tick of riding for `id` (by bike, `Activity::Traveling`): true
@@ -777,7 +1194,7 @@ impl World {
         };
         let mut r = self.peds.riders.get(&id).copied().unwrap_or_else(|| {
             let (caution, hedonism) = driver_traits(seed);
-            Rider { waiting: None, ran: None, caution, hedonism, bridges: 0, held: 0, queue: 0, lane: 0 }
+            Rider { waiting: None, ran: None, caution, hedonism, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0 }
         });
         let mut pos = self.citizens[id].pos;
         let mut heading = self.citizens[id].heading;
@@ -895,9 +1312,11 @@ impl World {
                 let off_street = below || self.leg_raised(from, target);
                 if rules && !off_street {
                     let reach = d.min(budget + LOOK_AHEAD);
-                    if let Some(s) = self.rider_stop(id, &mut r, pos, dir, reach, late, (from, target), feet) {
+                    if let Some(s) = self.rider_stop(id, &mut r, pos, dir, reach, late, (from, target), &path[*idx..], feet) {
                         if s.at <= budget {
-                            pos += dir * s.at.min(d);
+                            // [r27-crossings] A place in the bike box is
+                            // beside the bike line, toward the road's middle.
+                            pos += dir * s.at.min(d) + Vec2::new(dir.y, -dir.x) * s.side;
                             stopped = Some(s.cr);
                             break;
                         }
@@ -926,7 +1345,14 @@ impl World {
             }
         }
         let arrived = *idx >= path.len();
-        let rode = pos.distance(self.citizens[id].pos) > 1e-3;
+        let ridden_m = pos.distance(self.citizens[id].pos);
+        let rode = ridden_m > 1e-3;
+        // [r27-crossings] Standing, or inching up a queue: the stand goes on.
+        if ridden_m > STAND_INCH_M {
+            r.stood_since = 0;
+        } else if r.stood_since == 0 {
+            r.stood_since = self.clock.tick.max(1);
+        }
         feet.ridden.insert(id);
         self.citizens[id].activity = act;
         {
@@ -946,7 +1372,7 @@ impl World {
             // [r27-walkjam] Held still behind a rider at the same stop (two
             // on one point swap who is in front), the wait goes on: cleared
             // each such tick, no rider at the zebra over Signal Circus ever
-            // reached `ZEBRA_PATIENCE` and the queue behind it grew to 99.
+            // reached `RIDER_YIELD_PATIENCE_TICKS` and the queue behind it grew to 99.
             r.waiting = None;
         }
         if arrived {
@@ -1331,7 +1757,7 @@ mod tests {
 
     /// [r27-walkjam] Riders queued on one point at a crosswalk someone
     /// stays on keep counting their wait while one in front of them is the
-    /// one held: each goes through after `ZEBRA_PATIENCE`, not one in turn
+    /// one held: each goes through after `RIDER_YIELD_PATIENCE_TICKS`, not one in turn
     /// for good. Cleared every tick a rider was held by another on the
     /// same point, no rider at the zebra over Signal Circus ever went.
     #[test]
@@ -1353,7 +1779,7 @@ mod tests {
             run(&mut w, 1);
             through = ids[..3].iter().filter(|&&id| out_of(w.citizens[id].pos, centre, out) > mid_out + CROSSWALK_HALF || !matches!(w.citizens[id].activity, Activity::Traveling { .. })).count();
             if through == 3 {
-                assert!(t >= ZEBRA_PATIENCE - 1, "gave way first ({t} ticks)");
+                assert!(t >= RIDER_YIELD_PATIENCE_TICKS - 1, "gave way first ({t} ticks)");
                 break;
             }
         }
@@ -1364,7 +1790,7 @@ mod tests {
     /// another that came up onto the same point (a lower id goes first)
     /// keeps its wait: on Harvey's DC2 each newcomer at the zebra over
     /// Signal Circus wiped the wait of the one before, none reached
-    /// `ZEBRA_PATIENCE`, and the queue behind grew to 99.
+    /// `RIDER_YIELD_PATIENCE_TICKS`, and the queue behind grew to 99.
     #[test]
     fn a_rider_held_at_the_stop_keeps_its_wait() {
         let mut w = town();
@@ -1425,7 +1851,7 @@ mod tests {
         let mut holds = std::collections::BTreeMap::new();
         holds.insert(l, vec![crate::traffic::Hold { s: s - 1.0, depth: 4.0, crossing: twin_cr }]);
         w.traffic.peds.holds = holds;
-        assert!(w.driver_held_by_crossing_for(twin_cr, crate::pedestrians::ZEBRA_PATIENCE), "the twin holds the driver");
+        assert!(w.driver_held_by_crossing_for(twin_cr, crate::crossing_rule::ZEBRA_PATIENCE_S), "the twin holds the driver");
         // A rider about to cross the street on the open crosswalk's line.
         let (a, b) = (w.walk.nodes[open.a as usize].pos, w.walk.nodes[open.b as usize].pos);
         let dir = (b - a).normalize();
@@ -1433,7 +1859,7 @@ mod tests {
         let mut r = crate::pedestrians::Rider::default();
         let pos = a - dir * 1.5;
         let mut feet = w.feet_begin();
-        let stop = w.rider_stop(id, &mut r, pos, dir, 10.0, false, (pos - dir * 20.0, b + dir * 20.0), &mut feet).map(|s| s.cr);
+        let stop = w.rider_stop(id, &mut r, pos, dir, 10.0, false, (pos - dir * 20.0, b + dir * 20.0), &[], &mut feet).map(|s| s.cr);
         assert_ne!(stop, Some(twin_cr), "no stop for the closed twin (the open one's light may stop it)");
     }
 
@@ -1517,8 +1943,314 @@ mod tests {
             w.peds.red_lights_run_total
         };
         assert_eq!(trials(&seeds(|c, _| c > CAUTIOUS, 20)), 0, "the cautious wait");
+        // [r27-crossings] Cyclists obey the signals: running a red is a
+        // rare offence (Harvey's DC2: 2,193 a day before).
         let bold = trials(&seeds(|c, h| c < 0.15 && h > 0.8, 30));
-        assert!(bold >= 2 && bold < 30, "rebels sometimes run a red on an empty junction: {bold} of 30");
+        assert!(bold <= 2, "even rebels all but never run a red: {bold} of 30");
+    }
+
+    /// [r27-crossings] Flag 19: once inside a junction a rider clears it.
+    /// Set down in the middle of the crossroads heading for an arm whose
+    /// approach is red, it rides out, never waiting inside.
+    #[test]
+    fn a_cyclist_inside_a_junction_clears_it_on_a_red() {
+        let mut w = town();
+        let (cr, k, ap, centre, out) = arm(&w);
+        let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+        until_red(&mut w, k, ap);
+        let id = w.citizens.keys().next().unwrap();
+        // From just past the middle out over this arm's crosswalk (the
+        // shoulder line, riding out: the arm's light faces riders coming in,
+        // so this is a rider who came in on another arm's green).
+        let mut path = shoulder(&w, centre, -out, -2.0, -(mid_out + 30.0));
+        path[0] = centre + (path[0] - centre) * 0.3;
+        assert!(w.in_junction_box(path[0]), "set down inside the junction");
+        rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], path);
+        for t in 0..6 {
+            run(&mut w, 1);
+            let c = &w.citizens[id];
+            if !c.activity.is_traveling() {
+                break;
+            }
+            assert!(!(w.in_junction_box(c.pos) && c.pos.distance(c.prev_pos) < 0.01), "tick {t}: stood inside the junction at {:?}", c.pos);
+        }
+    }
+
+    /// [r27-crossings] Inside a junction a rider riding out over an arm's
+    /// crosswalk still gives way to a walker in its path there (it rode
+    /// through them after one tick before).
+    #[test]
+    fn a_cyclist_leaving_a_junction_gives_way_to_a_walker_in_its_path() {
+        let mut w = town();
+        let (cr, _, _, centre, out) = arm(&w);
+        let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+        let mut ids = w.citizens.keys();
+        let (id, walker) = (ids.next().unwrap(), ids.next().unwrap());
+        let mut path = shoulder(&w, centre, out, 1.0, mid_out + 60.0);
+        path[0] = centre + (path[0] - centre) * 0.5;
+        assert!(w.in_junction_box(path[0]), "set down inside the junction");
+        let at = meets(&w, &path, cr);
+        rider(&mut w, id, seeds(|c, _| c < 0.1, 1)[0], path);
+        for t in 0..3 {
+            on_crosswalk(&mut w, walker, cr, at);
+            run(&mut w, 1);
+            let o = out_of(w.citizens[id].pos, centre, out);
+            assert!(o < mid_out - CROSSWALK_HALF, "tick {t}: held short of the walker: {o} m out, crosswalk at {mid_out}");
+        }
+    }
+
+    /// [r27-crossings] Flag 19: riders waiting at a red stand a bike's
+    /// length apart, not drawn on one spot.
+    #[test]
+    fn riders_waiting_at_a_red_queue_a_bike_length_apart() {
+        let mut w = town();
+        let (cr, k, ap, centre, out) = arm(&w);
+        let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+        until_red(&mut w, k, ap);
+        let cautious = seeds(|c, _| c > 0.85, 40);
+        let ids: Vec<CitizenId> = w.citizens.keys().take(6).collect();
+        // One after another up to the line, a tick apart.
+        let path = shoulder(&w, centre, out, mid_out + CROSSWALK_HALF + 30.0, -80.0);
+        for (n, &id) in ids.iter().enumerate() {
+            rider(&mut w, id, cautious[n], path.clone());
+            run(&mut w, 1);
+        }
+        let mut most = 0;
+        for _ in 0..12 {
+            run(&mut w, 1);
+            if w.approach_green(k, ap) {
+                break;
+            }
+            let standing: Vec<(Vec2, u8)> = ids.iter().filter(|&&id| w.citizens[id].activity.is_traveling() && w.citizens[id].pos.distance(w.citizens[id].prev_pos) < 0.01).map(|&id| (w.citizens[id].pos, w.rider_slot(id))).collect();
+            most = most.max(standing.len());
+            // One behind the other in a place abreast (the bike line, or a
+            // column of the bike box beside it), a bike's length apart.
+            let d = (path[1] - path[0]).normalize();
+            for i in 0..standing.len() {
+                for j in i + 1..standing.len() {
+                    let rel = standing[i].0 - standing[j].0;
+                    if standing[i].1 == standing[j].1 && rel.perp_dot(d).abs() < BIKE_BOX_COLUMN_M * 0.5 {
+                        let gap = rel.length();
+                        assert!(gap >= FOLLOW_GAP - 0.3, "two waiting riders in one place abreast {gap} m apart");
+                    }
+                }
+            }
+        }
+        assert!(most >= 2 || w.approach_green(k, ap), "riders queued at the red: at most {most} stood at once");
+    }
+
+    /// The point `v` metres out along the arm on a straight shoulder `path`.
+    fn on_path(path: &[Vec2], centre: Vec2, out: Vec2, v: f32) -> Vec2 {
+        let d = (path[1] - path[0]).normalize();
+        path[0] + d * ((out_of(path[0], centre, out) - v) / -d.dot(out))
+    }
+
+    /// Two riders standing at `at`, one in each place abreast (set back
+    /// there before every tick, as a queue standing still would be).
+    fn stand(w: &mut World, ids: &[CitizenId], at: Vec2, d: Vec2) {
+        for (n, &b) in ids.iter().enumerate() {
+            rider(w, b, 7 + n as u64, vec![at, at + d * 200.0]);
+            if w.rider_slot(b) as usize != n % 2 {
+                let (caution, hedonism) = driver_traits(7 + n as u64);
+                w.peds.riders.insert(b, Rider { caution, hedonism, lane: 1, ..Default::default() });
+            }
+        }
+    }
+
+    /// [r27-crossings] Flag 19, don't block the box: with riders standing
+    /// just past the far side of the junction in both places abreast, a
+    /// rider with the green waits at its own stop line, never inside the
+    /// junction; once there is room it rides on.
+    #[test]
+    fn a_rider_waits_at_the_stop_line_while_the_far_side_of_the_junction_is_full() {
+        let mut w = town();
+        let (cr, k, ap, centre, out) = arm(&w);
+        let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+        let mut guard = 0;
+        while !w.approach_green(k, ap) && guard < 400 {
+            run(&mut w, 1);
+            guard += 1;
+        }
+        let ids: Vec<CitizenId> = w.citizens.keys().take(3).collect();
+        let path = shoulder(&w, centre, out, mid_out + CROSSWALK_HALF + 8.0, -80.0);
+        let d = (path[1] - path[0]).normalize();
+        let far = on_path(&path, centre, out, -(mid_out + CROSSWALK_HALF + 1.0));
+        rider(&mut w, ids[0], seeds(|c, _| c > 0.85, 1)[0], path);
+        let mut held_on_green = 0;
+        // Within its patience (`BOX_PATIENCE_TICKS`).
+        for t in 0..BOX_PATIENCE_TICKS - 1 {
+            stand(&mut w, &ids[1..], far, d);
+            let green = w.approach_green(k, ap);
+            run(&mut w, 1);
+            let c = &w.citizens[ids[0]];
+            assert!(!w.in_junction_box(c.pos), "tick {t}: rode into the junction with no room past it, at {:?}", c.pos);
+            assert!(out_of(c.pos, centre, out) > mid_out + CROSSWALK_HALF - 0.1, "tick {t}: stands at its own stop line");
+            if green && c.pos.distance(c.prev_pos) < 0.01 {
+                held_on_green += 1;
+            }
+        }
+        assert!(held_on_green >= 1, "held at the line on a green for want of room");
+        // The far side clears: on it goes.
+        for &b in &ids[1..] {
+            w.citizens[b].activity = Activity::Idle;
+            w.peds.riders.remove(&b);
+        }
+        let mut passed = false;
+        for _ in 0..120 {
+            run(&mut w, 1);
+            let c = &w.citizens[ids[0]];
+            if !c.activity.is_traveling() || out_of(c.pos, centre, out) < -(mid_out + CROSSWALK_HALF + 2.0) {
+                passed = true;
+                break;
+            }
+        }
+        assert!(passed, "rode on once there was room");
+    }
+
+    /// [r27-crossings] The bike box: riders waiting at a red fill the
+    /// place in front of the cars beside the bike line, so the queue on the
+    /// line is shorter, and nobody stands inside the junction.
+    #[test]
+    fn riders_at_a_red_fill_the_bike_box_beside_the_line() {
+        let mut w = town();
+        let (cr, k, ap, centre, out) = arm(&w);
+        let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+        until_red(&mut w, k, ap);
+        let cautious = seeds(|c, _| c > 0.85, 40);
+        let ids: Vec<CitizenId> = w.citizens.keys().take(6).collect();
+        let path = shoulder(&w, centre, out, mid_out + CROSSWALK_HALF + 30.0, -80.0);
+        let d = (path[1] - path[0]).normalize();
+        for (n, &id) in ids.iter().enumerate() {
+            rider(&mut w, id, cautious[n], path.clone());
+            run(&mut w, 1);
+        }
+        let (mut in_box, mut deepest) = (0, 0.0f32);
+        for _ in 0..4 {
+            if w.approach_green(k, ap) {
+                break;
+            }
+            run(&mut w, 1);
+            for &id in &ids {
+                let c = &w.citizens[id];
+                if !c.activity.is_traveling() || c.pos.distance(c.prev_pos) > 0.01 {
+                    continue;
+                }
+                assert!(!w.in_junction_box(c.pos), "a waiting rider stood inside the junction");
+                let side = (c.pos - path[0]).perp_dot(d).abs();
+                if side > BIKE_BOX_COLUMN_M - 0.2 {
+                    in_box += 1;
+                }
+                deepest = deepest.max(out_of(c.pos, centre, out) - (mid_out + CROSSWALK_HALF));
+            }
+        }
+        assert!(in_box >= 1 || w.approach_green(k, ap), "riders took places in the bike box");
+        // Six riders, two abreast, on the line alone stand three deep (6 m
+        // back); with the box beside it, at most two.
+        assert!(deepest < STOP_SHORT + 2.0 * FOLLOW_GAP + 0.2, "the queue reached {deepest} m back");
+    }
+
+    /// [r27-crossings] A rider's stand (`Rider::stood_since`) runs from
+    /// when it came to a stand in a queue, through inching up it, to when
+    /// it rides on: at a crossing taken as a walker that is how long it has
+    /// waited for it.
+    #[test]
+    fn a_rider_in_a_queue_keeps_its_stand_time_until_it_rides_on() {
+        let mut w = town();
+        let (cr, k, ap, centre, out) = arm(&w);
+        let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+        until_red(&mut w, k, ap);
+        let cautious = seeds(|c, _| c > 0.85, 10);
+        let ids: Vec<CitizenId> = w.citizens.keys().take(4).collect();
+        let mut since: std::collections::HashMap<CitizenId, u64> = Default::default();
+        let check = |w: &World, since: &mut std::collections::HashMap<CitizenId, u64>| {
+            for &id in &ids {
+                let Some(r) = w.peds.riders.get(&id) else { continue };
+                if w.citizens[id].activity.is_traveling() && w.citizens[id].pos.distance(w.citizens[id].prev_pos) < 0.01 {
+                    assert!(r.stood_since > 0, "a standing rider has a stand time");
+                    let first = *since.entry(id).or_insert(r.stood_since);
+                    assert_eq!(r.stood_since, first, "the stand time holds while it stands");
+                }
+            }
+        };
+        // All four set off at once, a few metres apart, just short of the line.
+        for (n, &id) in ids.iter().enumerate() {
+            let path = shoulder(&w, centre, out, mid_out + CROSSWALK_HALF + 4.0 + 3.0 * n as f32, -80.0);
+            rider(&mut w, id, cautious[n], path);
+        }
+        while !w.approach_green(k, ap) {
+            run(&mut w, 1);
+            check(&w, &mut since);
+        }
+        assert!(!since.is_empty(), "riders stood at the red");
+        let mut rode = 0;
+        for _ in 0..6 {
+            run(&mut w, 1);
+            for &id in &ids {
+                let c = &w.citizens[id];
+                if c.activity.is_traveling() && c.pos.distance(c.prev_pos) > STAND_INCH_M + 0.1 {
+                    assert_eq!(w.peds.riders[&id].stood_since, 0, "riding on ends the stand");
+                    rode += 1;
+                }
+            }
+        }
+        assert!(rode >= 1, "riders rode on at the green");
+    }
+
+    /// [r27-crossings] A two-stage left turn at a big signalled junction
+    /// (three lanes each way): over on its own green to the turn box, where
+    /// it waits for the cross street's green, then on. A turn to the kerb
+    /// side is one curve as before.
+    #[test]
+    fn a_cyclist_turns_across_a_big_junction_in_two_stages() {
+        let mut w = town_of(&[(vec![Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 3, 3), (vec![Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 3, 3)]);
+        let near = |w: &World, p: Vec2| NodeId(w.roads.nodes.iter().position(|n| n.pos.distance(p) < 1.0 && !n.segments.is_empty()).unwrap() as u32);
+        let centre = Vec2::ZERO;
+        let mut two_stage = Vec::new();
+        for to in [Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)] {
+            let nodes = w.roads.foot_path(near(&w, Vec2::new(-300.0, 0.0)), near(&w, to)).unwrap();
+            let path = w.route_path(&nodes, TravelMode::Bike);
+            let turn = (1..path.len() - 1).find(|&i| w.turn_box(path[i - 1], path[i], path[i + 1]).is_some());
+            two_stage.push((path, turn));
+        }
+        assert_eq!(two_stage.iter().filter(|x| x.1.is_some()).count(), 1, "one of the two turns (the one across the traffic) is in two stages");
+        let (path, v) = two_stage.into_iter().find_map(|(p, t)| t.map(|i| (p.clone(), p[i]))).unwrap();
+        let (cross_cr, ck, cap) = {
+            let i = path.iter().position(|&p| p == v).unwrap();
+            w.turn_box(path[i - 1], v, path[i + 1]).unwrap()
+        };
+        assert!(w.walk.crossings[cross_cr as usize].node.is_some());
+        assert!(v.distance(centre) < 20.0, "the turn box is at the junction");
+        assert!(!w.in_junction_box(v), "the turn box is in the junction's corner, out of the way through it");
+        // In on the west arm's green.
+        let (_, k, ap) = w.junction_signal_towards(near(&w, centre), Vec2::NEG_X).expect("the west arm has lights");
+        let mut guard = 0;
+        while !w.approach_green(k, ap) && guard < 400 {
+            run(&mut w, 1);
+            guard += 1;
+        }
+        let start = path.iter().position(|p| p.distance(centre) < 40.0).unwrap();
+        let id = w.citizens.keys().next().unwrap();
+        rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], path[start..].to_vec());
+        let mut waited = 0;
+        let mut arrived = false;
+        for t in 0..200 {
+            let cross_green = w.approach_green(ck, cap);
+            run(&mut w, 1);
+            let c = &w.citizens[id];
+            if !c.activity.is_traveling() {
+                arrived = true;
+                break;
+            }
+            if c.pos.distance(c.prev_pos) < 0.01 {
+                assert!(!w.in_junction_box(c.pos), "tick {t}: stood in the junction at {:?}", c.pos);
+                if c.pos.distance(v) < 0.5 {
+                    assert!(!cross_green || !w.approach_green(ck, cap), "tick {t}: waited in the turn box on the cross street's green");
+                    waited += 1;
+                }
+            }
+        }
+        assert!(waited >= 1, "waited in the turn box for the cross street's green");
+        assert!(arrived, "and rode on to the end");
     }
 
     /// [trip-review] Over a left turn at the crossroads a rider's heading
@@ -1555,6 +2287,6 @@ impl World {
     /// [r25-roadfix] `rider_stop` for the tests in `world/r25_roadfix_tests.rs`:
     /// whether the rider stops, and the claims go to `feet`.
     pub(super) fn rider_stop_for_tests(&mut self, id: CitizenId, r: &mut Rider, pos: Vec2, dir: Vec2, reach: f32, leg: (Vec2, Vec2), feet: &mut Feet) -> bool {
-        self.rider_stop(id, r, pos, dir, reach, false, leg, feet).is_some()
+        self.rider_stop(id, r, pos, dir, reach, false, leg, &[], feet).is_some()
     }
 }

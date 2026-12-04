@@ -59,6 +59,9 @@ pub enum SimEvent {
     /// removed crosswalk) went with the leg of its junction it crossed:
     /// where the junction was, what it was, the street's name.
     CrossingRuleRemoved { at: glam::Vec2, upgrade: crate::junctions::CrossingUpgrade, street: String },
+    /// [r27-crossings] An older save's automatic mid-block crosswalks were
+    /// taken away on load (`removed`); `kept` the player had set up stay.
+    AutoCrosswalksRemoved { removed: u32, kept: u32 },
     /// [r5-fixes] The city sent a free airlift (a vehicle trapped in a
     /// pocket with no way out, or stranded): where, and why in words.
     Airlift { at: glam::Vec2, text: String },

@@ -445,11 +445,11 @@ fn world_meshes(out: &Out, tag: &str, w: &World, previews: &[Vec<Vec2>]) {
     let closed = [Vec2::new(-600.0, -550.0)];
     for (ln, layer) in [("surface", StreetLayer::Surface), ("underground", StreetLayer::Underground), ("all", StreetLayer::All)] {
         for (cn, closed) in [("", &[][..]), (" closed", &closed[..])] {
-            let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer, closed, joined_ramps: &[], keep_clear: &[] });
+            let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer, closed, joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras() });
             out.geo(format!("{tag} street {ln}{cn}"), &g);
         }
     }
-    out.geo(format!("{tag} lane_arrows"), &lane_arrows(&w.roads, &w.traffic.net, heights, inner, &pal));
+    out.geo(format!("{tag} lane_arrows"), &lane_arrows(&w.roads, &w.traffic.net, heights, inner, &w.midblock_zebras(), &pal));
     out.debug(format!("{tag} signal_posts"), &signal_posts(&w.roads, &w.traffic.net));
     out.debug(format!("{tag} ped_signal_posts"), &ped_signal_posts(&w.roads, &w.traffic.net));
     out.geo(format!("{tag} waterworks"), &crate::terrain::waterworks(w, &pal));

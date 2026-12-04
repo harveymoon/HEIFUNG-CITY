@@ -513,3 +513,8 @@ required-features = ["probes"]
 [[example]]
 name = "walknet_probe"
 required-features = ["probes"]
+
+# [r27-crossings] Crossings census (walkers, riders, give-way, near misses, crashes) before/after.
+[[example]]
+name = "crossings_probe"
+required-features = ["probes"]

@@ -126,7 +126,7 @@ fn walkers_cut_through_blocks_and_shops_see_them() {
     let mut lots = SlotMap::with_key();
     generate_lots(ZoneId::default(), &zone, &roads, &mut lots, &[]);
     let lv = LandValue::new(400.0, 32.0);
-    let g = WalkGraph::build(&roads, &lots, &lv, 1);
+    let g = WalkGraph::build(&roads, &lots, &lv, 1, &legacy_midblock_crossings(&roads));
     assert!(g.nodes.len() > 50);
     assert!(g.adj.iter().any(|e| e.iter().any(|x| x.interior)), "lots have interior paths");
     // Crossing the block from the south pavement to the north one goes
@@ -168,7 +168,7 @@ fn crossing_town() -> (RoadNetwork, SlotMap<LotId, Lot>, WalkGraph) {
         generate_lots(ZoneId::default(), &zone, &roads, &mut lots, &[]);
     }
     let lv = LandValue::new(400.0, 32.0);
-    let g = WalkGraph::build(&roads, &lots, &lv, 1);
+    let g = WalkGraph::build(&roads, &lots, &lv, 1, &legacy_midblock_crossings(&roads));
     (roads, lots, g)
 }
 
@@ -210,7 +210,7 @@ fn walkers_cross_streets_only_at_crossings() {
     let end = Vec2::new(70.0, 200.0);
     assert!(!g.crossings.iter().any(|c| c.mid.distance(end) < 4.0), "no crossing over the dead end");
     // The long streets get mid-block zebras, the 140 m blocks none.
-    assert!(!midblock_crossings(&roads).is_empty());
+    assert!(!legacy_midblock_crossings(&roads).is_empty());
     // Lawful routes never jaywalk; a jaywalker's may.
     let (from, to) = (Vec2::new(-20.0, -62.0), Vec2::new(-20.0, -78.0));
     let lawful = g.route(from, to).unwrap().1;
@@ -235,7 +235,7 @@ fn dump_walk_graph_for_inspection() {
     let mut lots = SlotMap::with_key();
     generate_lots(ZoneId::default(), &zone, &roads, &mut lots, &[]);
     let lv = LandValue::new(400.0, 32.0);
-    let g = WalkGraph::build(&roads, &lots, &lv, 1);
+    let g = WalkGraph::build(&roads, &lots, &lv, 1, &legacy_midblock_crossings(&roads));
     let mut out = String::new();
     for l in lots.values() {
         let pts: Vec<String> = l.polygon.iter().map(|p| format!("{},{}", p.x, p.y)).collect();
@@ -308,13 +308,13 @@ fn no_midblock_zebra_on_a_deck_or_bridge() {
     let mut roads = RoadNetwork::default();
     let pts: Vec<Vec2> = (0..=6).map(|k| Vec2::new(-300.0 + 100.0 * k as f32, 0.0)).collect();
     roads.add_polyline(&pts, 1, 1);
-    let before = midblock_crossings(&roads).len();
+    let before = legacy_midblock_crossings(&roads).len();
     assert!(before >= 3, "a 600 m run gets its zebras ({before})");
     let raised: Vec<SegmentId> = roads.alive_segments().filter(|(_, s)| { let m = (roads.node(s.a).pos.x + roads.node(s.b).pos.x) * 0.5; m.abs() < 150.0 }).map(|(id, _)| id).collect();
     for (k, &s) in raised.iter().enumerate() {
         if k % 2 == 0 { roads.segments[s.0 as usize].viaduct = true } else { roads.segments[s.0 as usize].bridge = true }
     }
-    let after = midblock_crossings(&roads);
+    let after = legacy_midblock_crossings(&roads);
     assert!(after.iter().all(|(s, _)| !raised.contains(s)), "a zebra on the deck: {after:?}");
     assert!(!after.is_empty() && after.len() < before, "the ground's zebras stay ({} of {before})", after.len());
 }
@@ -409,7 +409,7 @@ fn avenue_with_path(path: &[Vec2], levels: &[f32], path_first: bool, car_only: b
         }
     }
     let lots = SlotMap::with_key();
-    let mut g = WalkGraph::build(&roads, &lots, &LandValue::new(400.0, 32.0), 1);
+    let mut g = WalkGraph::build(&roads, &lots, &LandValue::new(400.0, 32.0), 1, &legacy_midblock_crossings(&roads));
     g.compute_components();
     (roads, g)
 }
@@ -489,7 +489,7 @@ fn landlocked_lots_gated_only_to_each_other_get_one_way_out() {
         l.park = None;
         lots.insert(l);
     }
-    let mut g = WalkGraph::build(&roads, &lots, &LandValue::new(400.0, 32.0), 1);
+    let mut g = WalkGraph::build(&roads, &lots, &LandValue::new(400.0, 32.0), 1, &legacy_midblock_crossings(&roads));
     g.compute_components();
     let pavement = comp_near(&g, Vec2::new(-150.0, 6.8)).0;
     for (id, _) in lots.iter() {

@@ -38,6 +38,7 @@ fn town(level: f32, people: bool) -> World {
     let pts = [Vec2::new(-440.0, -70.0), Vec2::new(-330.0, -70.0), Vec2::new(330.0, -70.0), Vec2::new(440.0, -70.0)];
     try_build(&mut w, way(&pts, &[0.0, level, level, 0.0], RoadKind::Street, 1)).expect("the raised street is built");
     assert!(w.pillars.len() >= 20, "columns along it: {}", w.pillars.len());
+    w.place_old_midblock_crosswalks();
     if people {
         w.add_zone(square(-300.0, 10.0, 290.0, 200.0), LandUse::Residential);
         w.add_zone(square(10.0, 10.0, 290.0, 200.0), LandUse::Residential);

@@ -86,7 +86,7 @@ pub(super) fn segment_between(roads: &RoadNetwork, na: NodeId, nb: NodeId) -> Op
 /// a junction's crosswalk across each arm (where `nd_sim::walk` puts it and
 /// the paint goes), mid-block zebras, and the zebra where a footpath
 /// crosses a street. The kerbs drop wherever these meet them.
-pub(crate) fn crossing_cuts(roads: &RoadNetwork) -> HashMap<u32, Vec<Cut>> {
+pub(crate) fn crossing_cuts(roads: &RoadNetwork, midblock: &[(SegmentId, f32)]) -> HashMap<u32, Vec<Cut>> {
     let mut out: HashMap<u32, Vec<Cut>> = HashMap::new();
     let mut add = |sid: SegmentId, mid: Vec2, along: Vec2, half: f32| {
         let reach = roads.segment(sid).half_width() + SIDEWALK + 0.5;
@@ -125,7 +125,7 @@ pub(crate) fn crossing_cuts(roads: &RoadNetwork) -> HashMap<u32, Vec<Cut>> {
             add(sid, node.pos + away * nd_sim::walk::crosswalk_setback(roads, nid, sid), away, nd_sim::walk::CROSSWALK_HALF);
         }
     }
-    for (sid, t) in nd_sim::walk::midblock_crossings(roads) {
+    for &(sid, t) in midblock {
         let (a, b) = roads.segment_points(sid);
         add(sid, a.lerp(b, t), (b - a).normalize_or_zero(), nd_sim::walk::CROSSWALK_HALF);
     }

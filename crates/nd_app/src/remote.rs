@@ -69,6 +69,7 @@ mod corp;
 mod megablock;
 /// [rail-crossing] Level crossings.
 mod crossings;
+mod crosswalk;
 /// [directory] `directory`: City Data's Directory rows, sorted and filtered.
 mod directory;
 /// [districts] [tourism] `district` and `tourism`.

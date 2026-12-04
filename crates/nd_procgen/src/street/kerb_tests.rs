@@ -11,7 +11,7 @@ fn rich() -> LandValue {
 fn draw(roads: &RoadNetwork, net: &LaneNetwork, heights: &[f32]) -> Geometry {
     let lv = rich();
     let pal = Palette::default();
-    generate_street(&StreetInput { roads, net, land_value: &lv, palette: &pal, seed: 4, heights, inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[] })
+    generate_street(&StreetInput { roads, net, land_value: &lv, palette: &pal, seed: 4, heights, inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &nd_sim::walk::legacy_midblock_crossings(roads) })
 }
 
 /// Junctions of every shape: a crossroads of a wide and a narrow street,
@@ -154,7 +154,7 @@ fn junction_corners_leave_no_bare_ground() {
 /// met but not dropped, stands full height across the crosswalk, or has
 /// no tactile pad behind it.
 fn crosswalk_ends_without_kerb(roads: &RoadNetwork, g: &Geometry) -> Vec<(Vec2, f32)> {
-    let cuts = crossing_cuts(roads);
+    let cuts = crossing_cuts(roads, &nd_sim::walk::legacy_midblock_crossings(roads));
     let all: Vec<(u32, Cut)> = cuts.iter().flat_map(|(s, v)| v.iter().map(move |c| (*s, *c))).collect();
     let kerb = g.get(Concrete);
     let pads = g.get(Tactile);
@@ -188,14 +188,14 @@ fn crosswalk_ends_without_kerb(roads: &RoadNetwork, g: &Geometry) -> Vec<(Vec2, 
 fn every_crosswalk_end_gets_a_kerb_drop_and_a_tactile_pad() {
     let (roads, net) = junctions();
     let g = draw(&roads, &net, &[]);
-    let cuts = crossing_cuts(&roads);
+    let cuts = crossing_cuts(&roads, &nd_sim::walk::legacy_midblock_crossings(&roads));
     let all: Vec<(u32, Cut)> = cuts.iter().flat_map(|(s, v)| v.iter().map(move |c| (*s, *c))).collect();
     let kinds = (
         all.iter().filter(|(_, c)| c.half == nd_sim::walk::CROSSWALK_HALF).count(),
         all.iter().filter(|(_, c)| c.half == 1.3).count(),
     );
     assert!(kinds.0 >= 10 && kinds.1 >= 2, "junction, mid-block and path crossings: {kinds:?}");
-    assert!(!nd_sim::walk::midblock_crossings(&roads).is_empty(), "the long block has a mid-block zebra");
+    assert!(!nd_sim::walk::legacy_midblock_crossings(&roads).is_empty(), "the long block has a mid-block zebra");
     let no_kerb = crosswalk_ends_without_kerb(&roads, &g);
     assert!(no_kerb.is_empty(), "crosswalk ends that meet no kerb: {no_kerb:?}");
     // The pads lie low, on the landing behind the dropped kerb.
@@ -218,7 +218,7 @@ fn a_sharp_corner_gets_its_curb_cuts() {
         let mut net = LaneNetwork::default();
         net.rebuild(&roads);
         let g = draw(&roads, &net, &[]);
-        assert_eq!(crossing_cuts(&roads).values().map(Vec::len).sum::<usize>(), 3, "three crosswalks");
+        assert_eq!(crossing_cuts(&roads, &nd_sim::walk::legacy_midblock_crossings(&roads)).values().map(Vec::len).sum::<usize>(), 3, "three crosswalks");
         let no_kerb = crosswalk_ends_without_kerb(&roads, &g);
         assert!(no_kerb.is_empty(), "{deg} degrees: crosswalk ends that meet no kerb: {no_kerb:?}");
     }
@@ -247,7 +247,7 @@ fn kerbs_stay_within_the_triangle_budget() {
     let n: usize = corners.by_node.values().map(|v| v.len()).sum();
     assert!(n >= 4 + 3 + 3, "{n} corners");
     let g = draw(&roads, &net, &[]);
-    let crossings: usize = crossing_cuts(&roads).values().map(|v| v.len()).sum();
+    let crossings: usize = crossing_cuts(&roads, &nd_sim::walk::legacy_midblock_crossings(&roads)).values().map(|v| v.len()).sum();
     let tactile = g.get(Tactile).indices.len() / 3;
     assert!(tactile <= crossings * 2 * 8, "{tactile} pad triangles for {crossings} crossings");
     for list in corners.by_node.values() {
@@ -358,9 +358,9 @@ fn street_triangles_of_a_save() {
     let inner: &[Vec<(f32, f32)>] = if w.relief { &w.road_inner } else { &[] };
     let pal = Palette::default();
     let t = std::time::Instant::now();
-    let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[] });
+    let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras() });
     let ms = t.elapsed().as_millis();
-    let cuts: usize = crossing_cuts(&w.roads).values().map(|v| v.len()).sum();
+    let cuts: usize = crossing_cuts(&w.roads, &nd_sim::walk::legacy_midblock_crossings(&w.roads)).values().map(|v| v.len()).sum();
     let corners: usize = junction_corners(&w.roads, &w.traffic.net, &build_runs(&w.roads)).by_node.values().map(|v| v.len()).sum();
     println!("street triangles {} (tactile {}), {cuts} crossings, {corners} corners, {ms} ms", g.triangle_count(), g.get(Tactile).indices.len() / 3);
     if let Ok(n) = std::env::var("ND_STREET_NODE") {
@@ -385,13 +385,13 @@ fn street_triangles_of_a_save() {
         for (k, n) in w.roads.nodes.iter().enumerate().filter(|(k, _)| w.roads.street_degree(NodeId(*k as u32)) == 3).take(3) {
             println!("T {:?} z {}", n.pos, heights.get(k).copied().unwrap_or(0.0));
         }
-        for (s, t) in nd_sim::walk::midblock_crossings(&w.roads).into_iter().take(3) {
+        for (s, t) in nd_sim::walk::legacy_midblock_crossings(&w.roads).into_iter().take(3) {
             let (a, b) = w.roads.segment_points(s);
             let sg = w.roads.segment(s);
             let dz = (heights.get(sg.a.0 as usize).copied().unwrap_or(0.0) - heights.get(sg.b.0 as usize).copied().unwrap_or(0.0)).abs() / a.distance(b);
             println!("zebra {:?} slope {dz}", a.lerp(b, t));
         }
-        let mut steep: Vec<(f32, Vec2)> = crossing_cuts(&w.roads)
+        let mut steep: Vec<(f32, Vec2)> = crossing_cuts(&w.roads, &nd_sim::walk::legacy_midblock_crossings(&w.roads))
             .iter()
             .map(|(s, v)| {
                 let sg = w.roads.segment(SegmentId(*s));

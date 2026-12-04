@@ -66,6 +66,17 @@ fn civic_structures_never_decay_or_burn_down_and_fire_damage_is_repaired() {
 
     // Fire: no fire station in town; set the hospital (and the coal plant) alight.
     let fires: Vec<(&str, BuildingId)> = [("hospital", Some(health)), ("power plant", plant)].into_iter().filter_map(|(n, b)| b.map(|b| (n, b))).collect();
+    // [r27-crossings] The town has its own fires (`emergencies` is on): one
+    // that caught the hospital or the plant first (so `start_fire` would
+    // refuse) burns out before this one is set, every target still set
+    // alight. A change to the run (r27-crossings) once had the plant
+    // already burning here.
+    for _ in 0..3000 {
+        if !fires.iter().any(|(_, b)| w.services.is_burning(*b)) {
+            break;
+        }
+        w.tick(&mut minds);
+    }
     let mut incidents = Vec::new();
     for (_, b) in &fires {
         let r = w.start_fire(*b);

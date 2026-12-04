@@ -70,6 +70,10 @@ pub struct PedTraffic {
     /// jaywalking): drivers do not stop for them, but a car that goes over
     /// one with someone on it is still a near miss or worse.
     pub watch: BTreeMap<LaneId, Vec<Hold>>,
+    /// [r27-crossings] The lanes someone is in right now (not merely about
+    /// to step into): a car going over one of these at speed is a near
+    /// miss or worse (`conflicts`).
+    pub in_lane: BTreeMap<LaneId, Vec<Hold>>,
     /// Stop lines before signalised crosswalks, per incoming lane: where
     /// a car waiting at a red stops.
     pub stop_lines: HashMap<LaneId, f32>,
@@ -93,6 +97,7 @@ impl Traffic {
     pub fn set_pedestrians(&mut self, holds: BTreeMap<LaneId, Vec<Hold>>, calls: Vec<Vec<bool>>) {
         self.peds.holds = holds;
         self.peds.watch.clear();
+        self.peds.in_lane.clear();
         self.peds.calls = calls;
         self.peds.seen.retain_mut(|x| {
             x.2 += 1;
@@ -104,6 +109,12 @@ impl Traffic {
     /// set after `set_pedestrians`.
     pub fn set_unmarked(&mut self, watch: BTreeMap<LaneId, Vec<Hold>>) {
         self.peds.watch = watch;
+    }
+
+    /// [r27-crossings] The lanes someone is in now (see
+    /// `PedTraffic::in_lane`); set after `set_pedestrians`.
+    pub fn set_in_lane(&mut self, in_lane: BTreeMap<LaneId, Vec<Hold>>) {
+        self.peds.in_lane = in_lane;
     }
 
     /// Walkers waiting at a crosswalk call every phase that would give
@@ -180,9 +191,26 @@ impl Traffic {
         // many lanes that is: three lanes of a street drawn in short pieces
         // was 10-25 m, and drivers saw a walker on the zebra too late to stop
         // (most of the people hit in Harvey's 9.5k city).
+        let mut prev_base = base;
         for k in car.idx..(car.idx + FEEDER_DEPTH).min(car.route.len()) {
             let l = car.route[k];
             if k > car.idx && self.net.lanes[car.route[k - 1] as usize].is_beside(l) {
+                // [r27-crossings] A lane change ahead: the lane it moves
+                // into runs beside this one, so someone on a crossing over
+                // it is as far on. Drivers looked only down their own lane
+                // and changed lanes over a crosswalk into someone walking
+                // there (most of the people hit on crosswalks once drivers
+                // stopped holding every lane of a crossing).
+                if let Some(hs) = self.peds.holds.get(&l) {
+                    for h in hs {
+                        take(prev_base + h.s, PED_BRAKE, Wait::Yield);
+                    }
+                }
+                if let Some(hs) = self.peds.watch.get(&l) {
+                    for h in hs {
+                        take(prev_base + h.s, PED_EMERGENCY_BRAKE, Wait::Yield);
+                    }
+                }
                 break;
             }
             if let Some(hs) = self.peds.holds.get(&l) {
@@ -208,6 +236,7 @@ impl Traffic {
                     take(base + s, PED_BRAKE, if self.legacy_rules() { Wait::Yield } else { Wait::Signal });
                 }
             }
+            prev_base = base;
             base += self.net.lanes[l as usize].length;
             if base > PED_LOOKAHEAD {
                 break;
@@ -218,11 +247,14 @@ impl Traffic {
 
     /// Cars driving over an occupied crossing at speed, after a substep.
     pub(super) fn crosswalk_conflicts(&mut self) {
-        if self.peds.holds.is_empty() && self.peds.watch.is_empty() {
+        // [r27-crossings] Only over a lane someone is in now: a driver no
+        // longer stops on every lane of a crossing, and going over a lane
+        // the person has not reached (or has left) is no near miss.
+        if self.peds.in_lane.is_empty() {
             return;
         }
         let mut found: Vec<(CarId, u32, f32)> = Vec::new();
-        for (&lane, hs) in self.peds.holds.iter().chain(self.peds.watch.iter()) {
+        for (&lane, hs) in self.peds.in_lane.iter() {
             let Some(l) = self.net.lanes.get(lane as usize) else { continue };
             for h in hs {
                 for &cid in &l.cars {
@@ -373,6 +405,8 @@ mod tests {
         for _ in 0..4 {
             t.set_pedestrians(BTreeMap::new(), Vec::new());
             t.set_unmarked(watch.clone());
+            // [r27-crossings] They are in this lane: a car over it counts.
+            t.set_in_lane(watch.clone());
             t.step(1.0, 4);
         }
         assert!(t.peds.conflicts.iter().any(|c| c.0 == car && c.1 == 7), "ran into them: {:?}", t.peds.conflicts);

@@ -83,11 +83,14 @@ pub(super) fn sync_roads(
     // [footbridge] A footbridge built (or its crosswalk kept) repaints the
     // streets: its zebra goes or comes back.
     let closed = sim.world.closed_crosswalks();
+    // [r27-crossings] The player's mid-block zebras: placing one repaints.
+    let midblock = sim.world.midblock_zebras();
+    let midblock_key = closed_hash(&sim.world.crosswalks.placed.iter().map(|p| p.at).collect::<Vec<_>>());
     // [r1-roads] (K14) Path ramps a footbridge took over.
     let joined: Vec<(nd_sim::roads::NodeId, nd_sim::roads::NodeId)> = sim.world.walk.footbridges.iter().filter_map(|f| f.path_join.map(|(_, r, n)| (r, n))).collect();
     // [fix/roads-tools] Signals switched on in the Intersection editor
     // repaint them too: their poles are part of the street mesh.
-    let closed_key = signals_key(closed_hash(&closed), sim.world.traffic.net.signals_version) ^ racks.1.rotate_left(17) ^ kits.key(&sim.world.districts, sim.generation).rotate_left(29);
+    let closed_key = signals_key(closed_hash(&closed), sim.world.traffic.net.signals_version) ^ racks.1.rotate_left(17) ^ kits.key(&sim.world.districts, sim.generation).rotate_left(29) ^ midblock_key.rotate_left(41);
     if version == state.roads_version && closed_key == state.closed_roads && !existing.is_empty() && !assets.palette_changed && !sim.full_rebuild {
         return;
     }
@@ -103,7 +106,7 @@ pub(super) fn sync_roads(
     // streets take them in whenever they are drawn).
     let keep_clear = rack_strips(&w.vehicles.bikes);
     // [r25-walled] With the district stories' street kits.
-    let (geo, dress) = nd_procgen::street::generate_street_dressed(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &assets.palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: nd_procgen::street::StreetLayer::Surface, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear }, Some(&w.districts));
+    let (geo, dress) = nd_procgen::street::generate_street_dressed(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &assets.palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: nd_procgen::street::StreetLayer::Surface, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear, midblock: &midblock }, Some(&w.districts));
     stats.street_triangles = geo.triangle_count() + dress.cells.iter().map(|c| c.triangle_count()).sum::<usize>();
     lamps.lamps.clone_from(&geo.lamps);
     lamps.tones = dress.lamp_tones;
@@ -139,7 +142,7 @@ pub(super) fn sync_roads(
     }
     // The tunnels on their own, shown in the underground view.
     if w.roads.alive_segments().any(|(_, s)| s.tunnel) {
-        let geo = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &assets.palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: nd_procgen::street::StreetLayer::Underground, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear });
+        let geo = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &assets.palette, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: nd_procgen::street::StreetLayer::Underground, closed: &closed, joined_ramps: &joined, keep_clear: &keep_clear, midblock: &midblock });
         stats.street_triangles += geo.triangle_count();
         for (s, data) in geo.iter() {
             commands.spawn((Mesh3d(meshes.add(to_mesh(data, !s.is_glow()))), MeshMaterial3d(mats.surface(s)), Transform::IDENTITY, holo::TunnelTag, Visibility::Hidden, NotShadowCaster));
@@ -214,7 +217,8 @@ pub(super) fn sync_lane_arrows(
     // Set at their own road's height (not lifted in `lift_spawned`).
     let w = &sim.world;
     let heights: &[f32] = if w.relief { &w.road_z } else { &[] };
-    let geo = nd_procgen::street::lane_arrows(&w.roads, net, heights, if w.relief { &w.road_inner } else { &[] }, &assets.palette);
+    let zebras = w.midblock_zebras();
+    let geo = nd_procgen::street::lane_arrows(&w.roads, net, heights, if w.relief { &w.road_inner } else { &[] }, &zebras, &assets.palette);
     spawn_geometry(&mut commands, &mut meshes, &mats, &geo, LaneArrowsTag);
 }
 

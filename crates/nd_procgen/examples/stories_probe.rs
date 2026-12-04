@@ -65,7 +65,7 @@ fn main() {
         }
         println!("building meshes {mh:016x} ({n} in {:.1} s)", t.elapsed().as_secs_f32());
         let heights: &[f32] = if w.relief { &w.road_z } else { &[] };
-        let inp = StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[] };
+        let inp = StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: w.config.seed, heights, inner: if w.relief { &w.road_inner } else { &[] }, layer: StreetLayer::Surface, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] };
         let (g, d) = generate_street_dressed(&inp, Some(&w.districts));
         let mut sh = 0u64;
         geo_hash(&mut sh, &g);

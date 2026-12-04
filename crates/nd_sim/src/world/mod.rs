@@ -260,6 +260,9 @@ mod undercroft;
 mod undercroft_tests;
 pub use pillars::{deck_half_width, deck_half_width_use};
 mod crossing_anchors;
+pub mod crosswalk_tool;
+mod people_danger;
+pub use people_danger::StreetDanger;
 #[cfg(test)]
 mod crossing_anchor_tests;
 pub use crossing_anchors::MIGRATE_REACH;
@@ -1365,7 +1368,7 @@ impl World {
             pillars: Vec::new(),
             pillar_gaps: Vec::new(),
             undercroft: Default::default(),
-            crosswalks: Default::default(),
+            crosswalks: crate::junctions::Crosswalks { auto_midblock_removed: true, ..Default::default() },
             estate: Default::default(),
             skyline: Default::default(),
             pressure: Default::default(),

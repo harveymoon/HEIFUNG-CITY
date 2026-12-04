@@ -38,6 +38,7 @@ fn avenue_town() -> (World, u32) {
     }
     assert!(w.citizens.len() >= 12, "people moved in: {}", w.citizens.len());
     still(&mut w);
+    w.place_old_midblock_crosswalks();
     let cr = w.walk.crossings.iter().position(|c| c.kind == CrossingKind::Zebra).expect("a mid-block zebra") as u32;
     (w, cr)
 }

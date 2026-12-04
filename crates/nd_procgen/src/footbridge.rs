@@ -542,8 +542,10 @@ mod tests {
         let mut w = World::new(WorldConfig { landscape: nd_sim::landscape::LandscapeParams::flat(), ..WorldConfig::default() });
         w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
         w.add_zone(vec![Vec2::new(-200.0, 8.0), Vec2::new(200.0, 8.0), Vec2::new(200.0, 60.0), Vec2::new(-200.0, 60.0)], LandUse::Residential);
-        let cr = w.walk.crossings.iter().position(|c| c.kind == nd_sim::walk::CrossingKind::Zebra).expect("a zebra") as u32;
+        // [r27-crossings] No automatic mid-block zebras: paint one.
         w.economy.treasury = 1.0e6;
+        w.place_crosswalk(Vec2::new(100.0, 0.0), CrossingUpgrade::None).expect("a zebra placed");
+        let cr = w.walk.crossings.iter().position(|c| c.kind == nd_sim::walk::CrossingKind::Zebra).expect("a zebra") as u32;
         w.set_crossing_upgrade(cr, CrossingUpgrade::Footbridge).unwrap();
         let g = footbridges(&w, &Palette::default());
         let top = g.iter().flat_map(|(_, m)| m.positions.iter().map(|p| p[1])).fold(f32::MIN, f32::max);
@@ -559,18 +561,20 @@ mod tests {
         let mut w = World::new(WorldConfig { landscape: nd_sim::landscape::LandscapeParams::flat(), ..WorldConfig::default() });
         w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 2, 2);
         w.add_zone(vec![Vec2::new(-200.0, 8.0), Vec2::new(200.0, 8.0), Vec2::new(200.0, 60.0), Vec2::new(-200.0, 60.0)], LandUse::Residential);
+        w.economy.treasury = 1.0e6;
+        w.place_crosswalk(Vec2::new(100.0, 0.0), CrossingUpgrade::None).expect("a zebra placed");
         let cr = w.walk.crossings.iter().position(|c| c.kind == nd_sim::walk::CrossingKind::Zebra).expect("a zebra") as u32;
         let mid = w.walk.crossings[cr as usize].mid;
-        w.economy.treasury = 1.0e6;
         w.set_crossing_upgrade(cr, CrossingUpgrade::Footbridge).unwrap();
         let closed = w.closed_crosswalks();
         assert_eq!(closed, vec![mid]);
         let pal = Palette::default();
         let paint_near = |closed: &[Vec2]| {
-            let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: 1, heights: &[], inner: &[], layer: StreetLayer::Surface, closed, joined_ramps: &[], keep_clear: &[] });
+            let g = generate_street(&StreetInput { roads: &w.roads, net: &w.traffic.net, land_value: &w.land_value, palette: &pal, seed: 1, heights: &[], inner: &[], layer: StreetLayer::Surface, closed, joined_ramps: &[], keep_clear: &[], midblock: &w.midblock_zebras() });
             // The street runs along x: the zebra's stripes lie across it.
             let paint = g.get(Surface::Paint).positions.iter().filter(|p| (p[0] - mid.x).abs() < 1.4 && (p[2] - mid.y).abs() < 9.0).count();
-            let beacons = g.get(Surface::Glow).positions.iter().filter(|p| Vec2::new(p[0], p[2]).distance(mid) < 12.0).count();
+            // The beacons' lamps (2.6-2.9 m up), not a street lamp's glow nearby.
+            let beacons = g.get(Surface::Glow).positions.iter().filter(|p| Vec2::new(p[0], p[2]).distance(mid) < 12.0 && (2.5..3.0).contains(&p[1])).count();
             (paint, beacons)
         };
         let (paint, beacons) = paint_near(&[]);

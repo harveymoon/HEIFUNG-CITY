@@ -271,6 +271,9 @@ impl World {
         crate::prof!("al_sync_park_bays", self.sync_park_bays());
         // [tools] Footbridges and push buttons on the crossings; [park-paths]
         // paths joined to the parks.
+        // [r27-crossings] An older save's automatic mid-block zebras go
+        // (those the player set up stay, as placed ones).
+        self.remove_auto_midblock();
         crate::prof!("al_build_walk_graph", self.build_walk_graph());
         // [tools] Columns for raised roads.
         crate::prof!("al_pillars_after_load", self.pillars_after_load());

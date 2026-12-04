@@ -24,7 +24,7 @@ use crate::tools::{Tool, ToolState, TransitMode, ROAD_PRESETS};
 /// is drawn (in the options): a lane or an avenue is a street of 1 or 3
 /// lanes each way, a highway ramp a one-way road of one lane, a tunnel any
 /// road deep enough. The special roads stamp a layout of their own.
-const ROADS: [&str; 6] = ["Path", "Street", "On-ramp", "Highway", "Interchange", "Roundabout"];
+const ROADS: [&str; 7] = ["Path", "Street", "On-ramp", "Highway", "Interchange", "Roundabout", "Crosswalk"];
 
 /// A section of the tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -250,7 +250,7 @@ fn make_groups(cat: Cat) -> Vec<Group> {
         Cat::Roads => {
             for r in ROADS {
                 let group = match r {
-                    "Interchange" | "Roundabout" => "Special",
+                    "Interchange" | "Roundabout" | "Crosswalk" => "Special",
                     _ => "Road type",
                 };
                 add(group, Item::Road(r));
@@ -306,6 +306,8 @@ pub fn current_item(t: &ToolState) -> Option<Item> {
             Item::Road("Roundabout")
         } else if t.interchange {
             Item::Road("Interchange")
+        } else if t.crosswalk {
+            Item::Road("Crosswalk")
         } else {
             match t.road_type() {
                 "Rail" => Item::Track,
@@ -370,6 +372,7 @@ pub fn activate(item: Item, t: &mut ToolState) {
         Item::Road("Roundabout") => {
             t.roundabout = true;
             t.interchange = false;
+            t.crosswalk = false;
             t.tunnel = false;
             t.points.clear();
         }
@@ -1111,6 +1114,7 @@ fn icon(painter: &egui::Painter, r: Rect, item: Item, col: Color32) {
     match item {
         Item::Road("Roundabout") => icons::roundabout(painter, r, col),
         Item::Road("Interchange") => icons::interchange(painter, r, col),
+        Item::Road("Crosswalk") => icons::crosswalk(painter, r, col),
         Item::Road("Tunnel") => {
             icons::road(painter, r, RoadKind::Street, 2, 2, col);
             painter.rect_stroke(r.shrink(r.width() * 0.08), r.width() * 0.3, egui::Stroke::new(1.5, Color32::from_rgb(170, 160, 150)), egui::StrokeKind::Inside);

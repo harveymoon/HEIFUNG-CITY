@@ -152,6 +152,15 @@ pub struct ToolState {
     /// [interchange] Road tool, Interchange preset: two clicks across the
     /// highway lay a diamond interchange (`World::plan_diamond`).
     pub interchange: bool,
+    /// [r27-crossings] Road tool, Crosswalk: click a street to place a
+    /// crosswalk (`crosswalk_kind`), drag one to move it, click one to
+    /// take it away (`tools::crosswalk`).
+    pub crosswalk: bool,
+    /// What the Crosswalk tool places: a zebra (`None`), a push-button
+    /// crossing or a footbridge.
+    pub crosswalk_kind: nd_sim::junctions::CrossingUpgrade,
+    /// A placed crosswalk pressed on, to move or take away on release.
+    pub crosswalk_drag: Option<SVec2>,
     /// [w1-roads] The interchange's layout: the street under the highway
     /// or over it.
     pub interchange_layout: nd_sim::world::interchange::InterchangeLayout,
@@ -626,7 +635,21 @@ impl ToolState {
     /// the depth it is built at; the view follows (tunnels underground,
     /// everything else on the ground).
     pub fn pick_preset(&mut self, label: &str) -> bool {
+        // [r27-crossings] The Crosswalk tool: clicks on streets.
+        if label.eq_ignore_ascii_case("crosswalk") {
+            self.roundabout = false;
+            self.interchange = false;
+            self.crosswalk = true;
+            self.crosswalk_drag = None;
+            self.points.clear();
+            self.point_levels.clear();
+            if self.depth == Depth::Underground {
+                self.depth = Depth::Ground;
+            }
+            return true;
+        }
         if label.eq_ignore_ascii_case("interchange") {
+            self.crosswalk = false;
             // [interchange] A diamond: the cross street is a two-way street
             // of the lanes set (a Street unless two-way lanes are set).
             self.roundabout = false;
@@ -649,6 +672,7 @@ impl ToolState {
             return true;
         }
         self.interchange = false;
+        self.crosswalk = false;
         if label.eq_ignore_ascii_case("tunnel") {
             self.roundabout = false;
             self.kind = RoadKind::Street;
@@ -809,6 +833,7 @@ impl ToolState {
         self.car_only = c;
         self.roundabout = false;
         self.interchange = false;
+        self.crosswalk = false;
     }
 
     /// [w1-roads] The use stored on a road drawn now (`Gesture::Road`).
@@ -826,6 +851,7 @@ impl ToolState {
         }
         self.roundabout = false;
         self.interchange = false;
+        self.crosswalk = false;
         self.tunnel = false;
         let Some((k, f, b, c)) = preset_values(ty) else { return false };
         self.kind = k;
@@ -936,6 +962,9 @@ impl Default for ToolState {
             nature: false,
             roundabout: false,
             interchange: false,
+            crosswalk: false,
+            crosswalk_kind: nd_sim::junctions::CrossingUpgrade::None,
+            crosswalk_drag: None,
             interchange_layout: Default::default(),
             interchange_refusal: None,
             ring_radius: 20.0,

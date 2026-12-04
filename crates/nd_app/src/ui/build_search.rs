@@ -57,6 +57,7 @@ fn keywords(item: Item, group: &str) -> &'static str {
         Item::Road("Highway") => "road motorway freeway",
         Item::Road("Interchange") => "road junction highway motorway",
         Item::Road("Roundabout") => "road junction circle",
+        Item::Road("Crosswalk") => "crossing zebra pedestrian walk footbridge button pelican",
         Item::Road(_) => "road",
         Item::Track => "railway train trains line",
         Item::Zone(LandUse::Park) => "green garden zone",

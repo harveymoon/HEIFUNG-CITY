@@ -912,6 +912,12 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("hover_lane", "[approach, lane] or null: show that lane's moves as hovered"),
         ("returns", "intersection: at, signalized, rule, approaches (lanes, offered, left_forbidden), phases (green_s, running), crossings (upgrade, signalised, button_light, crosswalk_kept, crosswalk_removed); done; editor_open"),
     ] },
+    Cmd { name: "crosswalk", aliases: &["crosswalks"], effect: Game, run: |cmd, ctx| crosswalk::command(cmd, &mut ctx.sim.world), help: &[
+        ("action", "list (default)|place|move|remove|undo: the Crosswalk tool's mid-block crosswalks (r27-crossings)"),
+        ("at", "[x,y]: a street (place) or a placed crosswalk (move, remove)"),
+        ("to", "[x,y]: where to move it"),
+        ("kind", "zebra (default)|button|footbridge"),
+    ] },
     Cmd { name: "level_crossings", aliases: &["level_crossing", "crossings", "rail_crossings"], effect: Read, run: |cmd, ctx| crossings::command(cmd, &ctx.sim.world), help: &[
         ("at", "[x,y]: the nearest level crossing (within radius, default 60 m)"),
         ("index", "int: that crossing"),
@@ -1395,13 +1401,27 @@ mod dispatch_tests {
         let mut app = app();
         send(&mut app, json!({ "cmd": "seed_demo" }));
         send(&mut app, json!({ "cmd": "step", "ticks": 2880 }));
+        // [r27-crossings] "wreck" is there only on a wrecked car: inspect
+        // one (wreck a moving car if the run has none), not whichever car
+        // comes first (which depends on the run).
+        {
+            let mut sim = app.world_mut().resource_mut::<Sim>();
+            let w = &mut sim.world;
+            if w.driving.wrecks.is_empty() {
+                let moving = w.traffic.cars.iter().filter(|(_, c)| c.v > 3.0 && !c.crashed()).map(|(id, _)| id).next().expect("a car on the move");
+                w.traffic.crash(vec![moving], nd_sim::traffic::CrashCause::OffRoad, 30.0);
+            }
+        }
+        send(&mut app, json!({ "cmd": "step", "ticks": 1 }));
         let (citizen, building, car) = {
             let w = &app.world().resource::<Sim>().world;
             let c = w.citizens.iter().max_by_key(|(_, c)| (c.work.is_some(), c.home.is_some())).map(|(id, _)| super::view::key_str(id)).expect("a resident");
             let b = w.buildings.iter().max_by_key(|(_, b)| b.business.is_some()).map(|(id, _)| super::view::key_str(id)).expect("a building");
-            let car = w.traffic.cars.iter().next().map(|(id, _)| super::view::key_str(id));
+            let car = w.driving.wrecks.first().map(|r| super::view::key_str(r.car));
             (c, b, car)
         };
+        let car = car.expect("a wrecked car to inspect");
+
         let keys = |v: &Value| -> Vec<String> { v.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default() };
         let check = |what: &str, v: &Value, want: &[&str]| {
             let have = keys(v);
@@ -1414,11 +1434,9 @@ mod dispatch_tests {
         let (status, body) = send(&mut app, json!({ "cmd": "inspect", "building": building }));
         assert_eq!(status, 200, "{body}");
         check("building", &body["building"], BUILDING_FIELDS);
-        if let Some(car) = car {
-            let (status, body) = send(&mut app, json!({ "cmd": "inspect", "car": car }));
-            assert_eq!(status, 200, "{body}");
-            check("car", &body["car"], CAR_FIELDS);
-        }
+        let (status, body) = send(&mut app, json!({ "cmd": "inspect", "car": car }));
+        assert_eq!(status, 200, "{body}");
+        check("car", &body["car"], CAR_FIELDS);
     }
 
     /// [r27-panes] Every field `inspect` gives today (filled from a run on

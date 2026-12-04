@@ -377,7 +377,7 @@ mod tests {
     fn draw(roads: &RoadNetwork, net: &LaneNetwork) -> Geometry {
         let lv = rich();
         let pal = Palette::default();
-        generate_street(&StreetInput { roads, net, land_value: &lv, palette: &pal, seed: 4, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[] })
+        generate_street(&StreetInput { roads, net, land_value: &lv, palette: &pal, seed: 4, heights: &[], inner: &[], layer: StreetLayer::All, closed: &[], joined_ramps: &[], keep_clear: &[], midblock: &[] })
     }
 
     /// Junctions of the shapes the QA walk found wrong: a crossroads, a T,
@@ -564,8 +564,8 @@ mod tests {
         roads.add_polyline(&[fork, fork + Vec2::from_angle(25f32.to_radians()) * 150.0], 1, 1);
         let mut net = LaneNetwork::default();
         net.rebuild(&roads);
-        let g = lane_arrows(&roads, &net, &[], &[], &Palette::default());
-        let all: Vec<Cut> = crossing_cuts(&roads).values().flatten().copied().collect();
+        let g = lane_arrows(&roads, &net, &[], &[], &[], &Palette::default());
+        let all: Vec<Cut> = crossing_cuts(&roads, &[]).values().flatten().copied().collect();
         let m = g.get(Paint);
         assert!(m.positions.len() > 20, "arrows are drawn");
         for p in &m.positions {

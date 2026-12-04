@@ -85,6 +85,37 @@ pub(super) fn acute_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -
     need
 }
 
+/// [r27-crossings] The mid-block crosswalks the player placed
+/// (`Crosswalks::placed`), on the streets as laid now: (street, where along
+/// it, 0..1). A placed one with no walkable street under it (the street was
+/// taken away or moved off) is left out until a street is there again.
+pub fn placed_crossings(roads: &RoadNetwork, placed: &[crate::junctions::PlacedCrossing]) -> Vec<(SegmentId, f32)> {
+    let mut out: Vec<(SegmentId, f32)> = Vec::new();
+    for p in placed {
+        let Some((sid, _, _)) = roads.nearest_street(p.at) else { continue };
+        let seg = roads.segment(sid);
+        if !seg.walkable() || seg.viaduct || seg.bridge || seg.tunnel {
+            continue;
+        }
+        let (a, b) = roads.segment_points(sid);
+        let len = a.distance(b).max(1e-3);
+        let (t, q) = crate::geom::project_on_segment(p.at, a, b);
+        if q.distance(p.at) > seg.half_width() + 1.0 || ((b - a) / len).dot(p.dir).abs() < 0.7 {
+            continue;
+        }
+        let t = t.clamp(0.05, 0.95);
+        if !out.iter().any(|&(s, u)| s == sid && (u - t).abs() * len < 3.0) {
+            out.push((sid, t));
+        }
+    }
+    out
+}
+
+/// [r27-crossings] Where the automatic mid-block zebras of an older save
+/// were (about every `MIDBLOCK_EVERY` m on a run over `MIDBLOCK_MIN` m):
+/// only to take them away on load (`World::remove_auto_midblock`), keeping
+/// those the player had set up. New streets get none.
+///
 /// Mid-block zebras on long runs of street, as `(segment, t from a to b)`.
 /// A run is a chain of street segments through plain bends (nodes where
 /// two streets and nothing else meet); highways get none, and nor do
@@ -94,7 +125,7 @@ pub(super) fn acute_setback(roads: &RoadNetwork, node: NodeId, seg: SegmentId) -
 /// bridge: a zebra painted over the highway on an overpass's span led
 /// nowhere (nothing fronts a deck); the run's zebra that would fall there
 /// is left out.
-pub fn midblock_crossings(roads: &RoadNetwork) -> Vec<(SegmentId, f32)> {
+pub fn legacy_midblock_crossings(roads: &RoadNetwork) -> Vec<(SegmentId, f32)> {
     let plain = |n: NodeId| roads.node(n).segments.iter().filter(|&&s| roads.segment(s).alive).count() == 2 && roads.street_degree(n) == 2;
     let ok = |s: SegmentId| {
         let sg = roads.segment(s);

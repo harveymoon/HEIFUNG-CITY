@@ -12,6 +12,7 @@ use crate::tools::{EffectivePlan, Tool, ToolState, TransitMode, ZoneMode, BRUSH_
 
 pub fn sub_pane(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut EffectivePlan) {
     match tools.tool {
+        Tool::Road if tools.crosswalk => crosswalk(ui, sim, tools),
         Tool::Road => road(ui, tools),
         Tool::Zone => zone(ui, sim, tools),
         Tool::Edit => edit(ui, sim, tools, plan),
@@ -52,6 +53,33 @@ fn bulldoze(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState) {
         hint(ui, &format!("Crews at work: {}", jobs.join(" · ")));
     }
     hint(ui, &format!("Click contaminated ground: a crew digs it out from the middle over 2 to 6 days, {:.0} per cell of full contamination, paid when sent. The pointer shows the area, the cost and the days (red when the ground is clean or the treasury short). The Contamination layer (K) shows where.", nd_sim::world::CLEANUP_COST));
+}
+
+/// [r27-crossings] The Crosswalk tool's options: what a click places, and
+/// the undo of the last step.
+fn crosswalk(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState) {
+    use nd_sim::junctions::CrossingUpgrade;
+    ui.label(egui::RichText::new("Crosswalk").strong());
+    ui.horizontal_wrapped(|ui| {
+        for (u, name, tip) in [
+            (CrossingUpgrade::None, "Zebra", "Painted stripes: drivers stop for someone in their lane"),
+            (CrossingUpgrade::Button, "Push button", "A light the walkers call: traffic gets a red only when someone presses"),
+            (CrossingUpgrade::Footbridge, "Footbridge", "Stairs and a deck over the street: nobody waits in the road"),
+        ] {
+            let cost = nd_sim::world::crosswalk_tool::ZEBRA_COST + u.cost();
+            if ui.selectable_label(tools.crosswalk_kind == u, format!("{name} ${cost:.0}")).on_hover_text(tip).clicked() {
+                tools.crosswalk_kind = u;
+            }
+        }
+    });
+    ui.label(egui::RichText::new(format!("{} placed in the city.", sim.world.crosswalks.placed.len())).small());
+    if ui.add_enabled(sim.world.crosswalks.tool_undo.is_some(), egui::Button::new("Undo last crosswalk step")).clicked() {
+        tools.status = match sim.world.undo_crosswalk() {
+            Ok(m) => format!("Crosswalk {m}."),
+            Err(e) => format!("Nothing undone: {e}."),
+        };
+    }
+    hint(ui, "Click a street between junctions to place one. Drag a placed one to move it; click it to take it away. A junction's crosswalks are set in the Intersection editor.");
 }
 
 fn road(ui: &mut egui::Ui, tools: &mut ToolState) {
@@ -897,6 +925,9 @@ pub fn depth_switch(ui: &mut egui::Ui, tools: &mut ToolState) {
 pub fn road_label(tools: &ToolState) -> String {
     if tools.roundabout {
         return "Roundabout".into();
+    }
+    if tools.crosswalk {
+        return "Crosswalk".into();
     }
     if tools.interchange {
         return format!("Interchange (diamond), cross street {} + {} lanes", tools.lanes_fwd, tools.lanes_bwd);

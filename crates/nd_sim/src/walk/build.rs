@@ -205,7 +205,9 @@ impl WalkGraph {
         }
     }
 
-    pub fn build(roads: &RoadNetwork, lots: &SlotMap<LotId, Lot>, land_value: &LandValue, version: u64) -> Self {
+    /// `zebras`: the mid-block crosswalks (street, where along it), the
+    /// player's (`placed_crossings`).
+    pub fn build(roads: &RoadNetwork, lots: &SlotMap<LotId, Lot>, land_value: &LandValue, version: u64, zebras_at: &[(SegmentId, f32)]) -> Self {
         let mut g = WalkGraph { version, ..Default::default() };
 
         // ── streets and paths ────────────────────────────────────────────
@@ -226,7 +228,7 @@ impl WalkGraph {
         // [r10-walk-kerb] Each street's pavement nodes per side, in order
         // along it, for footpath ends left at its kerb (`join_kerb_ends`).
         let mut pavements: HashMap<SegmentId, [Vec<u32>; 2]> = HashMap::new();
-        for (s, t) in midblock_crossings(roads) {
+        for &(s, t) in zebras_at {
             zebras.entry(s).or_default().push(t);
         }
         // How far back from a node a street's pavements end: at the

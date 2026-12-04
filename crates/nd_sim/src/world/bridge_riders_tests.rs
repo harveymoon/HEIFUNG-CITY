@@ -208,10 +208,16 @@ fn a_car_stopping_for_someone_names_them() {
     set_off(&mut w, id, TravelMode::Walk, walk);
     let mut named = None;
     for _ in 0..120 {
-        if w.peds.occupants.iter().any(|&(k, who)| k == cr && who == id) {
+        // [r27-crossings] Out in the road (drivers stop only for someone in
+        // their lane).
+        if w.peds.occupants.iter().any(|&(k, who)| k == cr && who == id) && w.citizens[id].pos.y.abs() < 3.5 {
             // Slowed to a crawl there, with a car coming up to the zebra.
             w.config.walk_speed = 0.02;
-            let car = car_through(&mut w, Vec2::ZERO, true, 35.0);
+            // [r27-crossings] In the lane the walker stepped into (from
+            // the north kerb: the westbound lanes); a driver in another
+            // lane does not stop.
+            let east = w.citizens[id].pos.y < 0.0;
+            let car = car_through(&mut w, Vec2::ZERO, east, 35.0);
             for _ in 0..30 {
                 run(&mut w, 1);
                 if let Some((p, _)) = w.stopped_for(car).filter(|_| w.traffic.cars[car].v < 0.5) {

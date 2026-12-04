@@ -8,7 +8,8 @@
 //! every arm of a junction of three or more streets, set back where
 //! `nd_procgen::street` paints its zebra (signalised with the junction, see
 //! `traffic/crosswalk.rs`); a zebra where a footpath meets a street and
-//! every 120 m or so along a long block (`midblock_crossings`); and the end
+//! where the player painted one ([r27-crossings] `placed_crossings`: no
+//! automatic mid-block zebras any more); and the end
 //! of a dead end, unmarked. Pavements meet round the corners of a junction,
 //! never through its middle. Opposite lot fronts are also joined by `Jay`
 //! edges, which only jaywalkers' routes may use (`route_with`).
@@ -68,8 +69,9 @@ pub const CROSSWALK_HALF: f32 = 1.2;
 /// arm (`nd_procgen::street`): the nose of a sharp fork is rounded tightly
 /// rather than over tens of metres.
 pub const CORNER_TANGENT_MAX: f32 = 4.0;
-/// A run of street between junctions longer than this gets mid-block
-/// zebras, about one every `MIDBLOCK_EVERY` metres.
+/// [r27-crossings] An older save's runs of street longer than this had
+/// automatic mid-block zebras, about one every `MIDBLOCK_EVERY` metres
+/// (`legacy_midblock_crossings`, used only to take them away).
 pub const MIDBLOCK_MIN: f32 = 170.0;
 pub const MIDBLOCK_EVERY: f32 = 120.0;
 /// Jaywalking edges join lot fronts across a street at most this far apart
@@ -92,10 +94,6 @@ pub const JAY_REMOVED_SHADOW: f32 = 30.0;
 /// its street (same way, middles this close), unless the player set them
 /// up themselves: walkers there go over the bridge.
 pub const FOOTBRIDGE_REPLACES: f32 = 30.0;
-/// [walk-crossings] What jaywalking over each lane beyond the second adds
-/// to the route, metres; none at all over this many lanes or more.
-pub const JAY_LANE_PENALTY: f32 = 12.0;
-pub const JAY_MAX_LANES: u8 = 5;
 /// [walk-crossings] What an unmarked crossing of a roundabout's own lanes
 /// (out to its island) costs a route over its length, metres: the walk
 /// goes round the outside, crossing the arms at their crosswalks, unless
@@ -271,8 +269,8 @@ impl Crossing {
     }
 
     /// [walk-crossings] What a route pays over the edge's length to cross
-    /// here (None: it may not): a jaywalk only for a jaywalker, and dearer
-    /// over a wide street; a roundabout's ring at a premium; never one shut
+    /// here (None: it may not): a jaywalk only for a jaywalker over a quiet street;
+    /// a roundabout's ring at a premium; never one shut
     /// or closed.
     pub fn route_cost(&self, jaywalk: bool) -> Option<f32> {
         if self.closed || self.shut {
@@ -280,10 +278,12 @@ impl Crossing {
         }
         let mut cost = 0.0;
         if self.kind == CrossingKind::Jay {
-            if !jaywalk || self.lanes >= JAY_MAX_LANES {
+            // [r27-crossings] Never over more than
+            // `crossing_rule::JAY_MAX_LANES` lanes (a quiet street).
+            if !jaywalk || self.lanes > crate::crossing_rule::JAY_MAX_LANES {
                 return None;
             }
-            cost += JAY_PENALTY + JAY_LANE_PENALTY * self.lanes.saturating_sub(2) as f32;
+            cost += JAY_PENALTY;
         }
         if self.ring && self.kind == CrossingKind::Informal {
             cost += RING_CROSS_PENALTY;

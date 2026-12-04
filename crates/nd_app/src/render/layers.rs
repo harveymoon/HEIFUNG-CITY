@@ -170,6 +170,66 @@ pub(super) fn danger_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Re
     }
 }
 
+/// [r27-crossings] Colours of the Danger to people layer: a ring for a
+/// person hit, a smaller one for a near miss, and each street coloured from
+/// amber (near misses only) to deep red (people hit).
+pub const PEOPLE_HIT: [f32; 3] = [3.2, 0.15, 0.2];
+pub const PEOPLE_NEAR: [f32; 3] = [2.2, 1.3, 0.15];
+
+pub fn people_danger_color(t: f32) -> [f32; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [PEOPLE_NEAR[0] + (PEOPLE_HIT[0] - PEOPLE_NEAR[0]) * t, PEOPLE_NEAR[1] + (PEOPLE_HIT[1] - PEOPLE_NEAR[1]) * t, PEOPLE_NEAR[2] + (PEOPLE_HIT[2] - PEOPLE_NEAR[2]) * t]
+}
+
+/// [r27-crossings] The Danger to people layer: every street with near
+/// misses or people hit this week, thick and coloured by how bad (people
+/// hit count five near misses), a ring where each happened; over
+/// everything. Refreshed every two seconds.
+pub(super) fn people_danger_gizmos(sim: Res<Sim>, overlays: Res<Overlays>, lighting: Res<super::Lighting>, time: Res<Time>, mut cache: Local<(f32, Vec<(Vec3, Vec3, Color)>, Vec<(Vec3, bool)>)>, mut gizmos: Gizmos<LoadGizmos>) {
+    if lighting.heat || overlays.map || !overlays.people_danger {
+        cache.1.clear();
+        cache.2.clear();
+        return;
+    }
+    let w = &sim.world;
+    let now = time.elapsed_secs();
+    if (cache.1.is_empty() && cache.2.is_empty()) || now - cache.0 >= 2.0 || sim.full_rebuild {
+        cache.0 = now;
+        cache.1.clear();
+        for s in w.people_danger() {
+            let Some(seg) = w.roads.try_segment(s.segment) else { continue };
+            if !seg.alive {
+                continue;
+            }
+            let (a, b) = w.roads.segment_points(s.segment);
+            let (za, zb) = (w.road_height(s.segment, 0.0), w.road_height(s.segment, 1.0));
+            let score = s.hit * 5 + s.near_misses;
+            let c = people_danger_color(if s.hit > 0 { 0.6 + 0.4 * (s.hit as f32 / 4.0).min(1.0) } else { (s.near_misses as f32 / 12.0).min(0.5) });
+            let col = Color::linear_rgba(c[0], c[1], c[2], 0.85);
+            let d = (b - a).normalize_or_zero();
+            let side = SVec2::new(-d.y, d.x);
+            let strokes = 1 + (score.min(16) / 4) as i32;
+            for k in -strokes..=strokes {
+                let o = side * (k as f32 * 0.9);
+                cache.1.push((Vec3::new(a.x + o.x, za + 1.0, a.y + o.y), Vec3::new(b.x + o.x, zb + 1.0, b.y + o.y), col));
+            }
+        }
+        cache.2 = w.peds.danger.iter().map(|d| (Vec3::new(d.pos.x, w.surface_height(d.pos) + 1.2, d.pos.y), d.hurt)).collect();
+    }
+    for (a, b, c) in &cache.1 {
+        gizmos.line(*a, *b, *c);
+    }
+    let hit = Color::linear_rgba(PEOPLE_HIT[0], PEOPLE_HIT[1], PEOPLE_HIT[2], 0.9);
+    let near = Color::linear_rgba(PEOPLE_NEAR[0], PEOPLE_NEAR[1], PEOPLE_NEAR[2], 0.7);
+    for (p, hurt) in &cache.2 {
+        if *hurt {
+            gizmos.circle(ground_ring(*p), 3.5, hit);
+        } else {
+            gizmos.circle(ground_ring(*p), 1.6, near);
+        }
+    }
+}
+
 /// [clarity] The Traffic load layer's lines (refreshed twice a second) and
 /// a big pulsing marker at every crash still in the road: a ring, a cross
 /// and a beacon up into the sky, all over everything.
