@@ -739,7 +739,10 @@ pub fn stacked_bars(ui: &mut egui::Ui, labels: &[String], series: &[Series], hei
     if let Some(o) = overlay {
         let pts: Vec<Pos2> = (0..n).map(|i| egui::pos2(plot.left() + (i as f32 + 0.5) * bw, y_of(at(o, i)))).collect();
         if pts.len() > 1 {
-            painter.line(pts, Stroke::new(1.6, o.color));
+            // [2026-12-03] A dark edge under the line so it reads over any
+            // bar colour (it blended into the geothermal red).
+            painter.line(pts.clone(), Stroke::new(4.2, Color32::from_rgba_unmultiplied(10, 10, 16, 220)));
+            painter.line(pts, Stroke::new(2.2, o.color));
         } else {
             painter.circle_filled(pts[0], 2.5, o.color);
         }
