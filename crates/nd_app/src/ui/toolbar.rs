@@ -259,7 +259,7 @@ fn project(ui: &mut egui::Ui, p: &mut UiCtx) {
         }
         // [tools] What implementing would refuse on, before it is tried
         // (the plan view marks the spot red with a pin).
-        if let Some(check) = tools.plan_check.as_ref() {
+        if let Some(check) = tools.plan.shown(&sim.world) {
             if let Some(why) = &check.refusal {
                 // Wrapped, "show" first: a refusal naming a road and a
                 // structure runs long, and the button must stay on screen.
@@ -296,7 +296,9 @@ pub(super) fn implement_active(sim: &mut crate::sim::Sim, tools: &mut crate::too
         return;
     }
     let roads = sim.world.preview().planned_roads.len();
-    let warnings = crate::road_select::keeping_road(&mut sim.world, selection, |w| w.implement_project(id)).unwrap_or_default();
+    // [r28-plancheck] The active project goes in as its check built it.
+    let plan = &mut tools.plan;
+    let warnings = crate::road_select::keeping_road(&mut sim.world, selection, |core| crate::render::plan_check::implement_project(core, plan, id)).unwrap_or_default();
     tools.points.clear();
     // [tools] A refusal is not a warning: nothing was built.
     tools.status = match sim.world.implement_refused.clone() {

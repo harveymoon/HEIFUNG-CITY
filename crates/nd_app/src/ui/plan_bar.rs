@@ -107,11 +107,13 @@ fn show_inner(ctx: &egui::Context, p: &mut UiCtx, top: f32, confirm: &mut bool) 
     };
     let (id, name, what) = (pr.id, pr.name.clone(), summary(pr));
     let at = centre(pr, w);
-    let refusal = p.tools.plan_check.as_ref().and_then(|c| c.refusal.clone());
+    let refusal = p.tools.plan.shown(w).and_then(|c| c.refusal.clone());
     // [r25-keep] (PT30-13) What it would pull down, and what a rezoning
     // leaves standing, before it is built.
     let key = (id, w.plan_version);
-    let impact = p.tools.plan_impact.as_ref().filter(|(i, v, _)| (*i, *v) == key).map(|(_, _, i)| i.clone());
+    let impact = p.tools.plan.current(w).map(|(_, i)| i.clone()).filter(|i| !i.lost.is_empty() || !i.staying.is_empty());
+    // [r28-plancheck] The check of this version is still running.
+    let checking = p.tools.plan.pending(w);
     let asking = p.tools.demolish_ask == Some(key) && impact.as_ref().is_some_and(|i| !i.lost.is_empty());
     let mut list_open = p.tools.impact_list;
     let mut go_ahead = false;
@@ -150,6 +152,9 @@ fn show_inner(ctx: &egui::Context, p: &mut UiCtx, top: f32, confirm: &mut bool) 
             });
             if let Some(why) = refusal {
                 ui.label(egui::RichText::new(format!("Will be refused: {}", why.trim_start_matches("Not implemented: "))).small().color(WARN));
+            }
+            if checking {
+                ui.label(egui::RichText::new("Checking what it takes...").small().weak());
             }
             if let Some(impact) = &impact {
                 if let Some(line) = impact.lost_line() {

@@ -353,6 +353,31 @@ impl Grid {
         g
     }
 
+    /// [r28-plancheck] Add the next item (index `len()`) with box `b`: an
+    /// empty or non-finite box is kept and never returned. False when `b`
+    /// reaches past the grid's extent (the caller builds it afresh): queries
+    /// answer exactly as a grid built with the item from the start.
+    pub fn push(&mut self, b: (Vec2, Vec2)) -> bool {
+        self.boxes.push(b);
+        let valid = b.0.is_finite() && b.1.is_finite() && b.0.x <= b.1.x && b.0.y <= b.1.y;
+        if !valid {
+            return true;
+        }
+        let grid_hi = self.origin + Vec2::new(self.nx as f32, self.ny as f32) * self.cell;
+        if self.cells.is_empty() || b.0.x < self.origin.x || b.0.y < self.origin.y || b.1.x >= grid_hi.x || b.1.y >= grid_hi.y {
+            return false;
+        }
+        let i = (self.boxes.len() - 1) as u32;
+        let (x0, y0) = self.cell_of(b.0);
+        let (x1, y1) = self.cell_of(b.1);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                self.cells[(y * self.nx + x) as usize].push(i);
+            }
+        }
+        true
+    }
+
     /// Number of items given at build time (including ones left out).
     pub fn len(&self) -> usize {
         self.boxes.len()

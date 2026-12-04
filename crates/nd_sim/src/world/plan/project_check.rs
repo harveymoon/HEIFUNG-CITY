@@ -4,6 +4,49 @@
 
 use super::*;
 
+/// [r28-plancheck] The city a check was made on: the project, the plan's
+/// version, the clock and the change counts of the roads, lots and
+/// buildings. A check (and its trial world) answers for a city with the
+/// same key; the game also holds it to its own count of edits, which sees
+/// every change (`Trial`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CheckKey {
+    pub project: u64,
+    pub plan_version: u64,
+    pub tick: u64,
+    pub roads: u64,
+    pub lots: u64,
+    pub buildings: u64,
+}
+
+/// [r28-plancheck] A project implemented on an exact copy of the city: what
+/// implementing it does (`check`), and the copy as it stands after, ready
+/// to become the city (`World::accept_trial`). The one trial there is: the
+/// plan view, the plan bar's list, the remote `plan` and implementing all
+/// read it, so a plan shown clear always implements, and implementing the
+/// plan checked costs nothing more.
+pub struct Trial {
+    pub key: CheckKey,
+    pub check: ProjectCheck,
+    /// Why implementing refuses (the check's refusal first), if it does.
+    pub refusal: Option<String>,
+    /// The city after implementing; None when the project changes no road
+    /// (zoning only: implementing in place is cheap and needs no copy).
+    world: Option<Box<World>>,
+}
+
+impl Trial {
+    /// Whether it carries the city after implementing.
+    pub fn has_world(&self) -> bool {
+        self.world.is_some()
+    }
+
+    /// Drop the city it carries (on the caller's thread), keeping the check.
+    pub fn forget_world(&mut self) -> Option<Box<World>> {
+        self.world.take()
+    }
+}
+
 impl World {
     /// Apply the project to the master plan and rebuild roads, zones, lots and
     /// lanes. Buildings whose lot survives are kept; the rest are demolished.
@@ -22,39 +65,116 @@ impl World {
     /// with no street to stand on) is refused until the road is moved or
     /// the structure bulldozed. The tools outline those structures in red
     /// while the road is planned (`project_blockers`).
+    ///
+    /// [r28-plancheck] Implemented once, on a copy (`active_trial`), which
+    /// then becomes the city: the trial is the implement.
     pub fn try_implement(&mut self) -> Result<(), String> {
-        self.try_implement_with(true, false)
+        match self.active_trial() {
+            Some(trial) => {
+                if let Some(world) = self.accept_trial(trial)? {
+                    *self = *world;
+                }
+                Ok(())
+            }
+            None => self.implement_now(false),
+        }
     }
 
-    /// [r19-midnight] `implement` without the project check's trial
-    /// rebuild (a copy of the city and a rebuild on it): for works that
-    /// check the outcome themselves and undo it (`cut_alley`).
+    /// [r28-plancheck] The key of the active project's check (None: no
+    /// project).
+    pub fn check_key(&self) -> Option<CheckKey> {
+        let p = self.project.as_ref()?;
+        Some(CheckKey { project: p.id, plan_version: self.plan_version, tick: self.clock.tick, roads: self.roads.version(), lots: self.lots.version(), buildings: self.buildings.version() })
+    }
+
+    /// [r28-plancheck] The active project implemented on a copy of the city
+    /// (`Trial`). None when there is no project.
+    pub fn active_trial(&self) -> Option<Trial> {
+        let key = self.check_key()?;
+        let project = self.project.as_ref()?;
+        Some(self.trial_of(project, key))
+    }
+
+    /// [r28-plancheck] Make `trial` (of this very city: the caller vouches
+    /// for it, the key is checked) the outcome of implementing. Refused: the
+    /// reason, also in `implement_refused`, and the project stays pending.
+    /// Else the city to put in this one's place (`Some`: the copy the
+    /// project was implemented on), or None when the project changes no
+    /// road and was implemented here in place.
+    pub fn accept_trial(&mut self, mut trial: Trial) -> Result<Option<Box<World>>, String> {
+        if self.check_key() != Some(trial.key) {
+            // Not this city's: implement afresh (a fresh trial has its key).
+            drop(trial);
+            return match self.active_trial() {
+                Some(t) => self.accept_trial(t),
+                None => self.implement_now(false).map(|_| None),
+            };
+        }
+        if let Some(why) = trial.refusal.take() {
+            // A plan the build itself refused (a point off the map) leaves
+            // the warnings the build made, as implementing here did.
+            if let Some(w) = trial.world.as_ref().filter(|_| trial.check.refusal.is_none()) {
+                self.plan_warnings = w.plan_warnings.clone();
+            }
+            self.implement_refused = Some(why.clone());
+            return Err(why);
+        }
+        match trial.world.take() {
+            Some(world) => Ok(Some(world)),
+            None => self.implement_now(false).map(|_| None),
+        }
+    }
+
+    /// [r28-plancheck] `project` implemented on an exact copy of the city
+    /// (as the active project: a parked one is checked the same way), when
+    /// it changes roads that something could be lost to; else checked
+    /// without a copy (zoning alone is worked out from the plan).
+    fn trial_of(&self, project: &Project, key: CheckKey) -> Trial {
+        let pv = preview(&self.master, project);
+        if project.is_empty() || !self.needs_trial(&pv) {
+            let check = self.check_with(project, &pv, None);
+            return Trial { key, refusal: check.refusal.clone(), check, world: None };
+        }
+        let mut world = Box::new(crate::prof!("check.copy", self.exact_copy()));
+        if world.project.as_ref().map(|p| p.id) != Some(project.id) {
+            world.project = Some(project.clone());
+        }
+        let built = world.implement_now(false);
+        let check = self.check_with(project, &pv, Some(&world));
+        let refusal = check.refusal.clone().or(built.err());
+        Trial { key, check, refusal, world: Some(world) }
+    }
+
+    /// [r28-plancheck] Whether checking takes a trial: the project changes
+    /// roads, and there are buildings they could take or columns to place.
+    fn needs_trial(&self, pv: &PlanPreview) -> bool {
+        let roads_change = !pv.planned_roads.is_empty() || !pv.removed_roads.is_empty() || !pv.planned_rings.is_empty() || !pv.removed_rings.is_empty();
+        let raised_new = pv.planned_levels.iter().any(|l| crate::pillars::is_raised(l));
+        roads_change && (!self.buildings.is_empty() || raised_new || !self.pillars.is_empty())
+    }
+
+    /// [r19-midnight] `implement` without the project check (no copy, no
+    /// trial): for works that check the outcome themselves and undo it
+    /// (`cut_alley`).
     pub(in crate::world) fn implement_unchecked(&mut self) {
-        let _ = self.try_implement_with(false, false);
+        let _ = self.implement_now(false);
     }
 
     /// [r19-midnight] `implement_unchecked` only as far as the lots and
     /// buildings (`rebuild_from_master_with(true)`): what a trial asks of
     /// the works, on a world that is put back after (`cut_alley`).
     pub(in crate::world) fn implement_trial(&mut self) {
-        let _ = self.try_implement_with(false, true);
+        let _ = self.implement_now(true);
     }
 
-    fn try_implement_with(&mut self, check: bool, trial: bool) -> Result<(), String> {
+    /// Implement the active project here, unchecked (a plan with a point off
+    /// the map is still refused). `trial`: only as far as the lots and
+    /// buildings.
+    fn implement_now(&mut self, trial: bool) -> Result<(), String> {
         let Some(project) = self.project.take() else {
             self.implement_refused = None;
             return Ok(());
         };
-        if check && !project.is_empty() {
-            // One trial rebuild answers both: the structures the project
-            // would take, and [tools] whether every raised road has room
-            // for its columns. The plan view shows this same check.
-            if let Some(why) = self.project_check(&project).refusal {
-                self.project = Some(project);
-                self.implement_refused = Some(why.clone());
-                return Err(why);
-            }
-        }
         self.implement_refused = None;
         self.plan_warnings = crate::prof!("impl.conflicts", self.conflict_warnings(&project));
         if project.is_empty() {
@@ -132,27 +252,11 @@ impl World {
         }
     }
 
-    /// [tools] Why `project` cannot be built for want of room for the
-    /// columns of a raised road, if so (`project_check`).
-    pub fn pillar_refusal(&self, project: &Project) -> Option<String> {
-        self.project_check(project).pillar_refusal
-    }
-
     /// [tools] `project_check` of the active project (none: all clear).
     pub fn active_project_check(&self) -> ProjectCheck {
-        match &self.project {
-            Some(p) if !p.is_empty() => self.project_check(p),
-            _ => ProjectCheck::default(),
-        }
+        self.active_trial().map(|t| t.check).unwrap_or_default()
     }
 
-    /// Everything that would refuse `project`, as implementing checks it:
-    /// the structures its roads would take, and [tools] the stretches of
-    /// its raised roads (or of a viaduct a road it lays runs under) with no
-    /// room for a column. The raised roads are planned as the Road tool
-    /// previews them, then the whole project on a copy of the world (the
-    /// trial rebuild), so the plan view, the hologram and the refusal all
-    /// say the same thing.
     /// Whether a stretch with no room for a column lies on or under one of
     /// `roads` (within a wide deck's width of it).
     pub(in crate::world) fn gap_touches(g: &crate::pillars::Gap, roads: &[&[Vec2]]) -> bool {
@@ -165,9 +269,23 @@ impl World {
         })
     }
 
+    /// Everything that would refuse `project`, as implementing checks it:
+    /// the structures its roads would take, and [tools] the stretches of
+    /// its raised roads (or of a viaduct a road it lays runs under) with no
+    /// room for a column. The raised roads are planned as the Road tool
+    /// previews them, then [r28-plancheck] the project is implemented on a
+    /// copy of the world (`Trial`), so the plan view, the hologram and the
+    /// refusal all say the same thing. A parked project is checked as if it
+    /// were active.
     pub fn project_check(&self, project: &Project) -> ProjectCheck {
-        let pv = preview(&self.master, project);
-        let mut out = ProjectCheck { blocks: self.road_blocks(&pv), ..Default::default() };
+        let key = self.check_key().unwrap_or(CheckKey { project: project.id, plan_version: self.plan_version, tick: self.clock.tick, roads: 0, lots: 0, buildings: 0 });
+        self.trial_of(project, key).check
+    }
+
+    /// The check of `project` (previewed as `pv`) against `trial`, the city
+    /// after implementing it (None: no roads change, nothing to try).
+    fn check_with(&self, project: &Project, pv: &PlanPreview, trial: Option<&World>) -> ProjectCheck {
+        let mut out = ProjectCheck { blocks: self.road_blocks(pv), ..Default::default() };
         let roads_change = !pv.planned_roads.is_empty() || !pv.removed_roads.is_empty() || !pv.planned_rings.is_empty() || !pv.removed_rings.is_empty();
         out.roads = pv.planned_roads.len();
         let raised_new = pv.planned_levels.iter().any(|l| crate::pillars::is_raised(l));
@@ -179,16 +297,11 @@ impl World {
         }
         // [fix/roads-tools] Any building: the trial also says which grown
         // buildings the works would take, for the red outlines.
-        let civic = !self.buildings.is_empty();
         let check_pillars = raised_new || !self.pillars.is_empty();
-        if roads_change && (civic || check_pillars) {
-            let mut trial = crate::prof!("check.clone", self.clone());
-            trial.project = None;
-            trial.master = project.apply_to(&trial.master);
-            trial.rebuild_from_master_with(true);
+        if let Some(trial) = trial {
             for (id, b) in self.buildings.iter() {
                 if Self::is_civic_structure(b) && !trial.buildings.contains_key(id) && !out.blocks.iter().any(|k| k.building == id) {
-                    out.blocks.push(self.lost_block(id, &pv));
+                    out.blocks.push(self.lost_block(id, pv));
                 } else if !Self::is_civic_structure(b) && !trial.buildings.get(id).is_some_and(|t| t.demolition.is_none()) && b.demolition.is_none() {
                     out.lost.push(id);
                 }

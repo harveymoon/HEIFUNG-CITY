@@ -2695,7 +2695,11 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   it joins and needs no column at that end; an end left in the air needs one within 10 m, and its
   refusal says so ("ends in the air over a road at ..."), apart from the span gaps. The plan view
   runs the very check implementing runs (`World::project_check`, the trial rebuild included) on
-  the active project whenever it changes: what would be refused is red on the map with a red pin
+  the active project whenever it changes ([r28-plancheck] the check is the implement itself on an
+  exact copy of the city, `nd_sim::Trial`, run off the frame once the plan has rested 300 ms and no
+  drag or stroke is going on, `nd_app/src/render/plan_check.rs`; the last result shows until the
+  new one is in, and implementing swaps in the trial's city when the city has not changed since):
+  what would be refused is red on the map with a red pin
   and a label at the spot, and the toolbar says "Will be refused: ..." with a button that flies the
   camera there; a refused implement reads "Project 1: 0 of 1 roads built, nothing changed. ...".
   The preview shows the columns where they will stand, orange (with the lot outlined and the
