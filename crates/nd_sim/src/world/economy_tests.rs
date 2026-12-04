@@ -315,14 +315,19 @@ fn pressure_is_deterministic() {
         }
         let mut b: Vec<(String, String)> = w.buildings.values().map(|b| (b.name.clone(), b.business.as_ref().map(|z| z.kind.key()).unwrap_or_default())).collect();
         b.sort();
-        (b, format!("{:?}", w.pressure.readings), w.economy.treasury)
+        let tows_opened = w.pressure.opened_total.get("tow_company").copied().unwrap_or(0);
+        (b, format!("{:?}", w.pressure.readings), w.economy.treasury, tows_opened)
     };
     let a = run();
     let b = run();
     assert_eq!(a.0, b.0);
     assert_eq!(a.1, b.1);
     assert_eq!(a.2, b.2);
-    assert!(a.0.iter().any(|(_, k)| k == "tow_company"), "the forced tows opened a tow company in the run");
+    assert_eq!(a.3, b.3);
+    // [r27-crossings] Count the opening, not the yard still standing on the
+    // last day: the town's own fires can burn it down after it opened (one
+    // run had an industrial block fire on day 5 take it with five others).
+    assert!(a.3 > 0, "the forced tows opened a tow company in the run");
 }
 
 #[test]
@@ -409,3 +414,4 @@ fn a_pressure_held_for_want_of_a_lot_says_what_lot() {
     let need = w.lot_need(PressureKind::TrashCompany).unwrap();
     assert_eq!((need.uses.clone(), need.min_area, need.needs_street, need.reach), (vec![LandUse::Industrial], 600.0, true, None));
 }
+
