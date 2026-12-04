@@ -2077,7 +2077,8 @@ mod tests {
         let far = on_path(&path, centre, out, -(mid_out + CROSSWALK_HALF + 1.0));
         rider(&mut w, ids[0], seeds(|c, _| c > 0.85, 1)[0], path);
         let mut held_on_green = 0;
-        for t in 0..8 {
+        // Within its patience (`BOX_PATIENCE_TICKS`).
+        for t in 0..BOX_PATIENCE_TICKS - 1 {
             stand(&mut w, &ids[1..], far, d);
             let green = w.approach_green(k, ap);
             run(&mut w, 1);
