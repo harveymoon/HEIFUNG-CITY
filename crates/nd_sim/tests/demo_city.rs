@@ -145,8 +145,20 @@ fn demo_city_stays_fed_housed_and_employed_through_fast_growth() {
             // 16.5%; this seed 8.7%) and sc-vehicles 15.4% (12.2% to 18.2%;
             // this seed 13.4%): real-length lorries and buses take more
             // road, a little more congestion.
+            // 15% since [r27-walkjam] (riders give way only to walkers in
+            // their own way at a crosswalk and keep their wait while held
+            // at the stop): over seeds 1-10 (`seed_sweep_unemployment`)
+            // main before it (2801fb95) broke 13.7% (5.9% to 19.1%; this
+            // seed 10.4%), its parent (2aea0284) 14.2% (10.3% to 18.5%;
+            // this seed 11.5%) and r27-walkjam 15.2% (13.1% to 19.1%; this
+            // seed 14.2%), main with r26-backlots the same to day 8. Over
+            // 40 seeds the parent broke 14.5% and r27-walkjam 14.4% (days
+            // 18-22 out of work 7.2% and 8.0%, within the spread): no worse
+            // on average, this seed unlucky. Of its changes only those two
+            // rider rules touch the demo; with them off every seed runs as
+            // on the parent.
             let late = broke_late as f32 / open_late.max(1) as f32;
-            assert!(late < 0.14, "days 6-8: {broke_late} of {open_late} business-days broke ({broke} of {open} on day 8, {:.1}%)", broke_share * 100.0);
+            assert!(late < 0.15, "days 6-8: {broke_late} of {open_late} business-days broke ({broke} of {open} on day 8, {:.1}%)", broke_share * 100.0);
         }
     }
     // [delivery-hours] Days 18-22: the rebuilt blocks have opened and
@@ -422,11 +434,15 @@ fn removing_the_next_stop_never_teleports_the_bus() {
 /// seeds from `SEED0` (default 1), for judging a change against the
 /// borderline threshold above rather than one seed:
 /// `SEED0=1 cargo test --profile fast -p nd_sim --test demo_city -- seed_sweep --ignored --nocapture`
+/// [r27-demofix] `SWEEP_DAYS=22` runs on to day 22 and adds the days 18-22
+/// unemployment (the late check below); `SWEEP_SEEDS` sets how many seeds.
 #[test]
 #[ignore]
 fn seed_sweep_unemployment() {
-    let s0: u64 = std::env::var("SEED0").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
-    for seed in s0..s0 + 10 {
+    let env = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<u64>().ok());
+    let s0 = env("SEED0").unwrap_or(1);
+    let last_day = env("SWEEP_DAYS").unwrap_or(8).max(8);
+    for seed in s0..s0 + env("SWEEP_SEEDS").unwrap_or(10) {
         // [r18-jobs] `ND_COMMUTE_MIN_POP` sets the town size from which the
         // commute and locals-first rules apply (huge: off), for A/B sweeps.
         let mut config = nd_sim::WorldConfig { seed, ..nd_sim::WorldConfig::default() };
@@ -438,23 +454,31 @@ fn seed_sweep_unemployment() {
         nd_sim::scenarios::demo_district(&mut world);
         let mut minds = RuleBasedMind::default();
         let (mut bl, mut ol) = (0usize, 0usize);
-        for day in 1..=8 {
+        let mut late: Vec<f32> = Vec::new();
+        for day in 1..=last_day {
             loop {
                 world.tick(&mut minds);
                 if world.clock.minute_of_day() == 0 {
                     break;
                 }
             }
-            if day >= 6 {
-                let (_, _, open, broke) = sample_jobs(&world);
+            let (adults, idle, open, broke) = sample_jobs(&world);
+            if (6..=8).contains(&day) {
                 bl += broke;
                 ol += open;
             }
+            if day == 8 {
+                eprintln!("BROKE seed {seed}: {bl} of {ol} = {:.2}%", bl as f32 / ol.max(1) as f32 * 100.0);
+                let e = &world.economy;
+                eprintln!("SWEEP seed {seed}: {:.2}% adults {adults} jobs {} free {} pop {} cars {} buses {} treasury {:.0} trips {:?}", idle as f32 / adults.max(1) as f32 * 100.0, e.jobs_total, e.jobs_free, world.citizens.len(), world.traffic.cars.len(), world.traffic.cars.values().filter(|c| c.bus.is_some()).count(), e.treasury, world.vehicles.stats.trips_yesterday);
+            }
+            if day >= 18 {
+                late.push(idle as f32 / adults.max(1) as f32 * 100.0);
+            }
         }
-        eprintln!("BROKE seed {seed}: {bl} of {ol} = {:.2}%", bl as f32 / ol.max(1) as f32 * 100.0);
-        let (adults, idle, _, _) = sample_jobs(&world);
-        let e = &world.economy;
-        eprintln!("SWEEP seed {seed}: {:.2}% adults {adults} jobs {} free {} pop {} cars {} buses {} treasury {:.0} trips {:?}", idle as f32 / adults.max(1) as f32 * 100.0, e.jobs_total, e.jobs_free, world.citizens.len(), world.traffic.cars.len(), world.traffic.cars.values().filter(|c| c.bus.is_some()).count(), e.treasury, world.vehicles.stats.trips_yesterday);
+        if !late.is_empty() {
+            eprintln!("LATE seed {seed}: days 18-{last_day} out of work {:.2}% on average, best {:.2}%", late.iter().sum::<f32>() / late.len() as f32, late.iter().copied().fold(f32::MAX, f32::min));
+        }
     }
 }
 
