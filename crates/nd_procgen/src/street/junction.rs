@@ -564,7 +564,7 @@ mod tests {
         roads.add_polyline(&[fork, fork + Vec2::from_angle(25f32.to_radians()) * 150.0], 1, 1);
         let mut net = LaneNetwork::default();
         net.rebuild(&roads);
-        let g = lane_arrows(&roads, &net, &[], &[], &Palette::default());
+        let g = lane_arrows(&roads, &net, &[], &[], &[], &Palette::default());
         let all: Vec<Cut> = crossing_cuts(&roads, &[]).values().flatten().copied().collect();
         let m = g.get(Paint);
         assert!(m.positions.len() > 20, "arrows are drawn");

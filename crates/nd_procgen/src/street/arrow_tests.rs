@@ -11,7 +11,7 @@ fn junction_lanes_get_readable_arrows() {
     roads.add_polyline(&[Vec2::new(0.0, -200.0), Vec2::new(0.0, 200.0)], 2, 2);
     let mut net = LaneNetwork::default();
     net.rebuild(&roads);
-    let g = lane_arrows(&roads, &net, &[], &[], &Palette::default());
+    let g = lane_arrows(&roads, &net, &[], &[], &[], &Palette::default());
     assert!(g.get(Glow).is_empty(), "arrows are paint, not glow");
     let paint = g.get(Paint);
     assert!(!paint.is_empty());
@@ -42,4 +42,32 @@ fn arrow_heads_follow_the_allowed_movements() {
     assert!(s0 > -0.7 && s1 < 0.7, "straight stays in line: {s0} {s1}");
     let (b0, b1) = extent(LEFT | STRAIGHT | RIGHT);
     assert!(b0 < -0.9 && b1 > 0.9);
+}
+
+/// [r27-crossings] A crosswalk the player placed a few metres past a
+/// junction's setback gets no arrow painted over it (the arrows used to
+/// know only the junctions' own crosswalks).
+#[test]
+fn no_arrow_is_painted_over_a_placed_crosswalk() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 2, 2);
+    roads.add_polyline(&[Vec2::new(0.0, -200.0), Vec2::new(0.0, 200.0)], 2, 2);
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    let plain = lane_arrows(&roads, &net, &[], &[], &[], &Palette::default());
+    // The arm out east and where its arrows lie (the nearest to the
+    // junction, on that arm's lanes).
+    let east = (0..roads.segments.len()).map(|i| nd_sim::roads::SegmentId(i as u32)).find(|&s| {
+        let (a, b) = roads.segment_points(s);
+        roads.segment(s).alive && a.y.abs() < 0.1 && b.y.abs() < 0.1 && a.x.min(b.x) > -0.1
+    }).expect("the east arm");
+    let (a, b) = roads.segment_points(east);
+    let x = plain.get(Paint).positions.iter().filter(|p| p[0] > 1.0 && p[2].abs() < 8.0).map(|p| p[0]).fold(f32::INFINITY, f32::min);
+    assert!(x.is_finite() && x < 40.0, "an arrow on the east arm near the junction: {x}");
+    let at = Vec2::new(x + 2.0, 0.0);
+    let t = (at - a).dot(b - a) / a.distance_squared(b);
+    let placed = lane_arrows(&roads, &net, &[], &[], &[(east, t)], &Palette::default());
+    let over: Vec<f32> = placed.get(Paint).positions.iter().filter(|p| p[2].abs() < 8.0 && (p[0] - at.x).abs() < 1.5).map(|p| p[0]).collect();
+    assert!(over.is_empty(), "paint over the crosswalk at x {:.1}: {over:?}", at.x);
+    assert!(placed.get(Paint).positions.iter().any(|p| p[0] > 1.0 && p[2].abs() < 8.0), "the arrows moved back, not gone");
 }

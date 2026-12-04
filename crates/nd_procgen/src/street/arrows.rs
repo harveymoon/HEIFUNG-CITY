@@ -15,12 +15,15 @@ use super::*;
 /// top-down camera or in daylight. A lane of 9 m or more gets one; long
 /// lanes get a second 25 m further back, as real approaches do, so the
 /// arrows are seen before the queue covers the first.
-pub fn lane_arrows(roads: &RoadNetwork, net: &LaneNetwork, heights: &[f32], inner: &[Vec<(f32, f32)>], pal: &Palette) -> Geometry {
+///
+/// [r27-crossings] `midblock`: the player's placed crosswalks
+/// (`World::midblock_zebras`): one may stand a few metres past a
+/// junction's setback, and no arrow is painted over it.
+pub fn lane_arrows(roads: &RoadNetwork, net: &LaneNetwork, heights: &[f32], inner: &[Vec<(f32, f32)>], midblock: &[(SegmentId, f32)], pal: &Palette) -> Geometry {
     let mut g = Geometry::default();
     let c = rgba(mul(pal.lane_marker, 1.25));
     let y = MARK_Y + 0.003;
-    // Arrows stand by the junctions: the mid-block zebras are far off.
-    let cuts = crossing_cuts(roads, &[]);
+    let cuts = crossing_cuts(roads, midblock);
     let radius = |n: NodeId| net.node_radius.get(n.0 as usize).copied().unwrap_or(4.0);
     // [interchange] Where an arm's lanes end at a node (further out at a
     // sharp fork: `LaneNetwork::stop_back`).

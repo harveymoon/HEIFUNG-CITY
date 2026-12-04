@@ -217,7 +217,8 @@ pub(super) fn sync_lane_arrows(
     // Set at their own road's height (not lifted in `lift_spawned`).
     let w = &sim.world;
     let heights: &[f32] = if w.relief { &w.road_z } else { &[] };
-    let geo = nd_procgen::street::lane_arrows(&w.roads, net, heights, if w.relief { &w.road_inner } else { &[] }, &assets.palette);
+    let zebras = w.midblock_zebras();
+    let geo = nd_procgen::street::lane_arrows(&w.roads, net, heights, if w.relief { &w.road_inner } else { &[] }, &zebras, &assets.palette);
     spawn_geometry(&mut commands, &mut meshes, &mats, &geo, LaneArrowsTag);
 }
 
