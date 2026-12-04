@@ -1352,10 +1352,14 @@ mod tests {
     #[test]
     fn a_walker_stuck_at_an_unmarked_crossing_goes() {
         let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
-        w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(0.0, 0.0)], 1, 1);
-        w.add_road(&[Vec2::new(0.0, 0.0), Vec2::new(300.0, 40.0)], 1, 1);
+        w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
+        w.add_path(&[Vec2::new(0.0, 60.0), Vec2::new(0.0, 0.0)]);
+        w.add_path(&[Vec2::new(0.0, 0.0), Vec2::new(0.0, -60.0)]);
+        // The path's crossing, unmarked (as over a short street between two
+        // junctions on Harvey's DC2: nothing painted, nobody gives way).
+        let cr = w.walk.crossings.iter().position(|c| c.kind == CrossingKind::Zebra && c.mid.length() < 3.0).expect("the path's crossing") as u32;
+        w.walk.crossings[cr as usize].kind = CrossingKind::Informal;
         w.refresh_crossings_now();
-        let cr = w.walk.crossings.iter().position(|c| c.kind == CrossingKind::Informal && !c.closed && !c.shut).expect("an unmarked crossing at the bend") as u32;
         let (l, s) = w.peds.crossings[cr as usize].lanes[0];
         let car = w.traffic.spawn_car(CitizenId::default(), None, vec![l], (s - 5.0).max(0.0), s + 20.0, 0);
         let c = &mut w.traffic.cars[car];
