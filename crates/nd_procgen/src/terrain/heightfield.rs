@@ -292,6 +292,13 @@ fn open_grass(c: [f32; 3]) -> [f32; 3] {
     mix(mix(c, [lum, lum, lum], 0.22), [lum * 1.22, lum * 1.08, lum * 0.62], 0.1)
 }
 
+/// [r27-junctionlook] The open ground's grass as the ground mesh draws it
+/// on the flat (mid variation): for banks drawn beside the mesh.
+pub(crate) fn open_ground_colour(palette: &Palette) -> [f32; 3] {
+    let g = open_grass(palette.ground);
+    [0, 1, 2].map(|k| g[k] + palette.ground_variation[k] * 0.5)
+}
+
 impl LandColours {
     fn new(world: &World, palette: &Palette) -> Self {
         Self::for_land(&world.landscape, palette)
@@ -614,10 +621,20 @@ fn keep_under_streets(world: &World, cell: f32, n: usize, heights: &mut [f32]) {
                     continue;
                 }
                 let k = j * n + i;
-                heights[k] = heights[k].min(world.road_height(sid, t) - 0.08);
+                heights[k] = heights[k].min(street_hold_height(world, sid, a.distance(b), t, cell));
             }
         }
     }
+}
+
+/// [r27-junctionlook] The height a ground vertex projecting onto street
+/// `sid` (`len` long) at `t` is held under: the street's lowest within a
+/// cell's diagonal along it, 8 cm down. Held at the street's height at `t`
+/// alone, a vertex up the slope of a steep street stood over the asphalt
+/// lower down the cell, and the grass came through the road between.
+pub(crate) fn street_hold_height(world: &World, sid: nd_sim::roads::SegmentId, len: f32, t: f32, cell: f32) -> f32 {
+    let d = cell * std::f32::consts::SQRT_2 / len.max(1e-3);
+    [t, (t - d).max(0.0), (t + d).min(1.0), (t - d * 0.5).max(0.0), (t + d * 0.5).min(1.0)].iter().map(|&u| world.road_height(sid, u)).fold(f32::MAX, f32::min) - 0.08
 }
 
 /// How far from its centre line the street `sid` holds the ground mesh's
