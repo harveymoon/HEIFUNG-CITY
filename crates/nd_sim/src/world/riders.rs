@@ -111,7 +111,7 @@ const LANDING_LOOK_M: f32 = 40.0;
 /// Ticks a rider waits at the stop line for room past the junction before
 /// going in anyway (a ring of queues each waiting for the next would
 /// otherwise stand for good).
-const BOX_PATIENCE_TICKS: u64 = 30;
+const BOX_PATIENCE_TICKS: u64 = 6;
 /// [r27-crossings] The advance stop box (bike box) at a signalled
 /// junction's stop line: riders waiting there spread across the car lane in
 /// front of the cars, in columns this far apart (two places abreast each, so
@@ -130,6 +130,8 @@ const TWO_STAGE_LANES: u8 = 6;
 /// The turn box stands this far to the kerb side of the way in's bike line
 /// (on the way out's), clear of the riders going straight on, metres.
 pub(in crate::world) const TURN_BOX_SHIFT_M: f32 = 1.2;
+/// Ticks a rider waits in a turn box at most before going on anyway.
+const TURN_BOX_PATIENCE_TICKS: u64 = 10;
 /// A turn box lies in the junction's corner, up to this much further out
 /// than its nearest crosswalk's inner edge, metres.
 const TURN_BOX_REACH_M: f32 = 4.0;
@@ -719,11 +721,17 @@ impl World {
             let to_v = (v - pos).dot(dir);
             if (-0.1..=reach + 0.1).contains(&to_v) {
                 if let Some((cr, _, _)) = self.turn_box(leg.0, v, next).filter(|&(_, k, ap)| !self.approach_green(k, ap)) {
-                    if r.waiting.is_none_or(|(c, _)| c != cr) {
-                        r.waiting = Some((cr, tick));
-                    }
+                    let since = match r.waiting {
+                        Some((c, t)) if c == cr => t,
+                        _ => {
+                            r.waiting = Some((cr, tick));
+                            tick
+                        }
+                    };
+                    // Not for good: a light that never comes round (a
+                    // phase skipped for want of calls) lets it go on.
                     let at = (to_v - 0.05).max(0.0);
-                    if best.as_ref().is_none_or(|b| at < b.at) {
+                    if tick.saturating_sub(since) < TURN_BOX_PATIENCE_TICKS && best.as_ref().is_none_or(|b| at < b.at) {
                         best = Some(Stop { at, cr, side: 0.0, box_cols: 0 });
                     }
                 }
@@ -958,7 +966,7 @@ impl World {
         if lanes(prev).max(lanes(next)) < TWO_STAGE_LANES {
             return false;
         }
-        self.junction_signal_towards(n, -e).is_some()
+        self.junction_signal_towards(n, -e).is_some_and(|(_, k, ap)| !self.approach_unlit(k, ap))
     }
 
     /// [r27-crossings] The signalled crosswalk over the arm of junction `n`
@@ -1003,7 +1011,9 @@ impl World {
             .filter(|c| c.kind == CrossingKind::Junction && !c.closed)
             .filter_map(|c| c.node)
             .find(|&n| self.junction_box(n).is_some_and(|(at, r)| v.distance(at) < r + TURN_BOX_REACH_M))?;
-        self.junction_signal_towards(n, -e)
+        // A way out no light ever serves (a one-way street out of the
+        // junction): no turn box, or its riders would wait there for good.
+        self.junction_signal_towards(n, -e).filter(|&(_, k, ap)| !self.approach_unlit(k, ap))
     }
 
     /// [r27-crossings] A junction's box: its middle and how far out its

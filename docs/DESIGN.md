@@ -1271,7 +1271,7 @@ Citizens are rendered from their simulated positions every frame.
   junction too, and queue a bike's length apart, two abreast. [r27-crossings fix 3] Flag 19, as
   real cities do: a rider does not block the box (it goes into a junction only with room to
   stand clear past the far side's crosswalk, counting the riders already standing there and those
-  going in the same tick; else it waits at its own stop line, at most 30 ticks:
+  going in the same tick; else it waits at its own stop line, at most 6 ticks:
   `room_past_junction`); a bike box at a signalled stop line with car lanes (waiting riders take
   places across the lane in front of the cars, up to two columns beside the bike line and two rows,
   0.8 m apart side by side: `queue_spot`); a turn across the traffic at a signalled junction where
