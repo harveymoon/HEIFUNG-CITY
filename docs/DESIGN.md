@@ -1267,9 +1267,8 @@ Citizens are rendered from their simulated positions every frame.
   on the "Danger to people" map layer (`people_danger`), a person hit is in the news, and the
   remote `crosswalk {action: danger}` lists them. Cyclists on the road are vehicles: they stop at
   their own approach's stop line on red (running one is a rare offence, never into moving
-  traffic), never stop inside a junction for a light, do not ride into a junction where riders
-  going their way stand (`box_blocked`: they wait at the line), give way to walkers in their path
-  inside a junction too, and queue a bike's length apart, two abreast. No automatic mid-block zebras: the player
+  traffic), never stop inside a junction for a light, give way to walkers in their path inside a
+  junction too, and queue a bike's length apart, two abreast. No automatic mid-block zebras: the player
   places them (Road tool, Crosswalk; `crosswalk` remote command; `World::place_crosswalk`); an
   older save's automatic ones go once on load, those the player set up stay.
   Crowds are not queues: each person walks at their own pace (0.86-1.14x) and prefers a place
