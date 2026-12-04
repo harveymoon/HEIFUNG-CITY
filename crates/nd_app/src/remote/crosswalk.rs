@@ -24,7 +24,7 @@ pub fn command(cmd: &Value, w: &mut World) -> Result<Value, String> {
                 },
             };
             let p = w.place_crosswalk(at, kind)?;
-            Some(json!({ "placed": v2(p), "kind": kind.label() }))
+            Some(json!({ "placed": v2(p), "kind": kind_label(kind) }))
         }
         "move" => {
             let at = opt_vec2(cmd, "at")?.ok_or("move: at [x,y] (a placed crosswalk) and to [x,y]")?;
@@ -40,6 +40,14 @@ pub fn command(cmd: &Value, w: &mut World) -> Result<Value, String> {
         "undo" => Some(json!({ "undone": w.undo_crosswalk()? })),
         other => return Err(format!("unknown action {other:?}: list|place|move|remove|undo")),
     };
-    let placed: Vec<Value> = w.placed_crosswalks().into_iter().map(|(at, dir, u)| json!({ "at": v2(at), "dir": v2(dir), "kind": u.label() })).collect();
+    let placed: Vec<Value> = w.placed_crosswalks().into_iter().map(|(at, dir, u)| json!({ "at": v2(at), "dir": v2(dir), "kind": kind_label(u) })).collect();
     Ok(json!({ "ok": true, "done": done, "placed": placed, "treasury": round(w.economy.treasury), "undo": w.crosswalks.tool_undo.as_ref().map(|u| u.label.clone()) }))
+}
+
+/// A placed crosswalk's kind as the command takes it.
+fn kind_label(u: CrossingUpgrade) -> &'static str {
+    match u {
+        CrossingUpgrade::None => "zebra",
+        u => u.label(),
+    }
 }

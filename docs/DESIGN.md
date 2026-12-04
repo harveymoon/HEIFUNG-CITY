@@ -1256,7 +1256,7 @@ Citizens are rendered from their simulated positions every frame.
   crossing against its light; a zebra in a lawful gap (1.6 s); an unmarked crossing in a gap long
   enough to get over; a jaywalk (planned only by the bold) only over a street of two lanes or
   fewer; nobody with lights and sirens coming. Drivers give way to a person only on the lane they
-  are in or stepping into within the tick (`person_in_lane`), and go once they are clear; the
+  are in or have still to cross on their way over (`person_in_lane`), and go once they are clear; the
   same for jaywalkers' emergency stops. Cyclists on the road are vehicles: they stop at their own
   approach's stop line on red (running one is a rare offence, never into moving traffic), clear
   a junction once in it, queue a bike's length apart. No automatic mid-block zebras: the player

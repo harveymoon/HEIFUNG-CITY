@@ -345,6 +345,10 @@ pub struct Crosswalks {
     /// (`World::undo_crosswalk`); never saved.
     #[serde(skip)]
     pub tool_undo: Option<CrosswalkToolUndo>,
+    /// [r27-crossings] This load took the automatic mid-block crosswalks
+    /// away: (removed, kept), for the game's one-time note; never saved.
+    #[serde(skip)]
+    pub removed_on_load: Option<(u32, u32)>,
 }
 
 /// [r27-crossings] What the Crosswalk tool's last step changed: the placed

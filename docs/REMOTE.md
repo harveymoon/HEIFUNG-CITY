@@ -539,7 +539,7 @@ Every reply: `done`, `placed`, `treasury`, `undo` (what an undo would take back,
 {"cmd": "crosswalk", "action": "undo"}
 ```
 
-Crossing rules (one rule for walkers, and for riders crossing a street as walkers do): at a signalled crosswalk only on the walk light (nobody crosses against it), at a push button on its light, at a zebra in a lawful gap, at an unmarked crossing in a gap long enough to get over; a jaywalk only over a quiet street (two lanes or fewer). Drivers give way only to someone in their lane or stepping into it within the tick, and go once they are clear. Cyclists on the road obey signals (running a red is a rare offence, never into moving traffic), stop at their own approach's stop line, clear a junction once in it, and queue a bike's length apart.
+Crossing rules (one rule for walkers, and for riders crossing a street as walkers do): at a signalled crosswalk only on the walk light (nobody crosses against it), at a push button on its light, at a zebra in a lawful gap, at an unmarked crossing in a gap long enough to get over; a jaywalk only over a quiet street (two lanes or fewer). Drivers give way only to someone in their lane or still to cross it on their way over (not for lanes they have left, nor for someone gone off down the street), and go once they are clear. Cyclists on the road obey signals (running a red is a rare offence, never into moving traffic), stop at their own approach's stop line, clear a junction once in it, and queue a bike's length apart.
 
 ### Placing buildings
 

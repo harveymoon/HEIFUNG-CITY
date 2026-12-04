@@ -53,6 +53,7 @@ impl World {
             }
         }
         if removed + kept > 0 {
+            self.crosswalks.removed_on_load = Some((removed, kept));
             self.events.push(SimEvent::AutoCrosswalksRemoved { removed, kept });
         }
     }

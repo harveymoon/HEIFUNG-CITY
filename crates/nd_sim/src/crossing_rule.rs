@@ -15,9 +15,10 @@
 //! are not here.
 //!
 //! The driver's side (`person_in_lane`): a driver stops for a walker or a
-//! rider only while that person is in its lane, or stepping into it within
-//! the next tick, and lets go the moment they are clear; never for someone
-//! on another part of the crossing, or someone already gone.
+//! rider only while that person is in its lane, or has it still to cross on
+//! their way over, and lets go the moment they are clear of it; never for
+//! someone who has crossed its lane already, someone waiting on the far
+//! side, or someone already gone off down the street.
 //!
 //! Before this, walkers (`may_cross`) and riders (`rider_stop`) each had a
 //! copy of these rules that had drifted apart (riders ignored buttons,
@@ -209,8 +210,12 @@ pub fn crossing_decision(control: Control, who: &Crosser, waited_ticks: u64, sir
 /// [r27-crossings] Must a driver in a lane give way to this person? The
 /// lane passes over the crossing at `lane_mid` heading `lane_dir` (unit);
 /// the crossing is `depth_half` metres deep either side of that point
-/// along the lane. The person is at `at` and will move `step` over the
-/// next tick. Yes while they are in the lane, or stepping into it within
+/// along the lane. The person is at `at` and `step` is the way they still
+/// have to go over (`World::feet_end` passes the rest of their way across:
+/// held only a tick or two ahead of their pace, drivers met people stepping
+/// in too late to stop, and on the big city near misses went from 10 to
+/// 210 and people hit from 0 to 25 in two days; a car covers 40-50 m a
+/// tick and needs about 20 m to stop). Yes while they are in the lane, or stepping into it within
 /// the tick; no once they are clear of it (gone on across, or off down the
 /// street), and never for someone elsewhere on the crossing.
 pub fn person_in_lane(lane_mid: Vec2, lane_dir: Vec2, depth_half: f32, at: Vec2, step: Vec2) -> bool {

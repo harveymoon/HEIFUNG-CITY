@@ -234,13 +234,14 @@ impl World {
         // watched for cars going over someone (an emergency stop if there
         // is room for one).
         // [r27-crossings] Either way only on the lanes someone is in, or
-        // stepping into within the tick (`crossing_rule::person_in_lane`),
+        // still ahead of them on their way over (`crossing_rule::person_in_lane`),
         // and only while they are: a driver held every lane of a crossing
         // while anyone was anywhere on it (about 72% of all give-way time on
         // Harvey's DC2), and a rider who had ridden off down the street kept
         // a car standing 18 s (flag 20).
         let mut holds: BTreeMap<LaneId, Vec<Hold>> = BTreeMap::new();
         let mut watch: BTreeMap<LaneId, Vec<Hold>> = BTreeMap::new();
+        let mut in_lane: BTreeMap<LaneId, Vec<Hold>> = BTreeMap::new();
         let walk_step = self.config.walk_speed;
         for &(cr, pid) in &occ {
             let (Some(crossing), Some(info), Some(c)) = (self.walk.crossings.get(cr as usize), self.peds.crossings.get(cr as usize), self.citizens.get(pid)) else { continue };
@@ -249,15 +250,26 @@ impl World {
             // at the kerb, about to step out) a walker's tick over the road.
             let moved = c.pos - c.prev_pos;
             let step = if moved.length() > 0.05 { moved } else { (crossing.mid - c.pos).normalize_or_zero() * walk_step };
+            // The rest of their way over: as far as the crossing is long, in
+            // the way they go (`crossing_rule::person_in_lane`).
+            let over = self.walk.nodes.get(crossing.a as usize).zip(self.walk.nodes.get(crossing.b as usize)).map_or(20.0, |(a, b)| a.pos.distance(b.pos) + 2.0);
+            let step = step.normalize_or_zero() * over.max(step.length());
             for &(lane, s) in &info.lanes {
                 let Some(l) = self.traffic.net.lanes.get(lane as usize) else { continue };
                 let (mid, dir) = l.point_at(s + HOLD_DEPTH * 0.5);
                 if !rule::person_in_lane(mid, dir, HOLD_DEPTH * 0.5, c.pos, step) {
                     continue;
                 }
+                let hold = Hold { s, depth: HOLD_DEPTH, crossing: cr };
                 let v = into.entry(lane).or_default();
                 if !v.iter().any(|h| h.crossing == cr) {
-                    v.push(Hold { s, depth: HOLD_DEPTH, crossing: cr });
+                    v.push(hold);
+                }
+                if rule::person_in_lane(mid, dir, HOLD_DEPTH * 0.5, c.pos, Vec2::ZERO) {
+                    let v = in_lane.entry(lane).or_default();
+                    if !v.iter().any(|h| h.crossing == cr) {
+                        v.push(hold);
+                    }
                 }
             }
         }
@@ -296,6 +308,7 @@ impl World {
         self.peds.riders_waiting_now = feet.riders_waiting;
         self.traffic.set_pedestrians(holds, feet.calls);
         self.traffic.set_unmarked(watch);
+        self.traffic.set_in_lane(in_lane);
     }
 
     /// Match the walk graph's crossings to the lane network: which are

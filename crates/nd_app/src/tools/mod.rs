@@ -68,7 +68,17 @@ pub(crate) const POINT_PICK_RADIUS: f32 = 8.0;
 
 /// [park-paths] A path cut back because the park (or other grounds) it was
 /// joined to went: say so.
-fn path_trim_toasts(sim: Res<Sim>, mut flags: ResMut<UiFlags>) {
+fn path_trim_toasts(sim: Res<Sim>, mut flags: ResMut<UiFlags>, mut generation: Local<Option<u64>>) {
+    // [r27-crossings] Once, on loading a city from before: the automatic
+    // mid-block crosswalks are gone (the load's events do not reach the
+    // frame, so the world keeps the note for the city just loaded).
+    if *generation != Some(sim.generation) {
+        *generation = Some(sim.generation);
+        if let Some((removed, kept)) = sim.world.crosswalks.removed_on_load {
+            let kept = if kept > 0 { format!(" The {kept} you had set up (push buttons, footbridges, removed ones) stay.") } else { String::new() };
+            flags.message = format!("Streets no longer get automatic mid-block crosswalks: {removed} were taken away.{kept} Place your own with the Crosswalk tool (Build, Roads, Special).");
+        }
+    }
     for e in &sim.events {
         if let nd_sim::SimEvent::PathTrimmed { removed, grounds, .. } = e {
             flags.message = if *removed {
@@ -88,12 +98,6 @@ fn path_trim_toasts(sim: Res<Sim>, mut flags: ResMut<UiFlags>) {
             };
             let over = if street.is_empty() { "the street it crossed".to_string() } else { street.clone() };
             flags.message = format!("The {what} over {over} was taken down: that street no longer meets the junction.");
-        }
-        // [r27-crossings] Once, loading a city from before: the automatic
-        // mid-block crosswalks are gone.
-        if let nd_sim::SimEvent::AutoCrosswalksRemoved { removed, kept } = e {
-            let kept = if *kept > 0 { format!(" The {kept} you had set up (push buttons, footbridges, removed ones) stay.") } else { String::new() };
-            flags.message = format!("Streets no longer get automatic mid-block crosswalks: {removed} were taken away.{kept} Paint your own with the Crosswalk tool (Roads).");
         }
         // [r26-lanepaths] Lane paths set at a junction that changed.
         if let nd_sim::SimEvent::LanePathsDropped { at, street, why } = e {
