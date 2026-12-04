@@ -3124,14 +3124,23 @@ trait MindProvider {
   with its top on the drawn ground just behind it at every 2 m and every bend of the mesh (one
   unbroken line, never under 0.6 m over a cutting's way or a 0.9 m parapet on a fill, its back
   face down to the ground), an end face where it stops, and a skirt closing the ground's edge
-  where another way's paving or wall band takes the place. Ground vertices held under a street
-  are held at its lowest within a cell's diagonal along it (`street_hold_height`: steep streets
-  showed grass on the asphalt). An underpass's wing walls beyond the upper way's deck are a wall
+  where another way's paving or wall band takes the place. [fix pass] The hole runs 0.3 m past a
+  node where the way does not carry on, and a floor (`FLOOR_DROP`, 4 cm under the road) is drawn
+  under the whole hole in strips, so a junction's corner never shows the sky; a gap of up to 6 m
+  in a wall (stations where the coping would lie on another way) is walled over with a thin
+  coping (`BRIDGE_GAP`), and a run still under 8 m (`SHORT_RUN`) not carried on by the next held
+  way's wall is drawn as a skirt flush with the ground (no loose blocks with end faces at a
+  junction's corners). Ground vertices held under a street are held at its height abreast,
+  lowered by any sag of its profile below the straight grade within a cell's diagonal
+  (`street_hold_height`; a sag's chord stood over the asphalt; the first pass's lowest-within-
+  the-diagonal dug the ground out beside the footways of every steep street). An underpass's wing walls beyond the upper way's deck are a wall
   with a coping and a grass bank (the land's colour) down to the ground at the cut's edge, not a
   flat concrete apron; under the deck they stay solid as the bridge seat. Probe
   `examples/junction_look_probe.rs` (`complex_junctions`, `junction_look_defects`: ground over a
-  road, loose and floating wall pieces, aprons), test `sunken_avenue_is_clean`. Benches keep their
-  own walls.
+  road, loose and floating wall pieces, aprons; `uncovered_hole_samples`: points of the holes no
+  drawn surface covers; `footway_edge_dips`; the walls before r27 counted the same way with
+  `earthwork_wall_pieces_4m`), tests `sunken_avenue_is_clean`, `sunken_avenue_junction_is_clean`,
+  `sunken_slip_road_has_no_loose_blocks`. Benches keep their own walls.
 - Water drawn where the sim says water [r15-water]: the sim's water is exact (`Landscape::is_water`),
   but the works beside it (a town raised to its bridges' 7 m decks, a quay street on fill) spread
   their side slopes over the river's free ground cells and filled 14 m streams to 4-7 m, drawn as a

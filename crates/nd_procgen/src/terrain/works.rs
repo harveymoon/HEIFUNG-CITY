@@ -624,7 +624,6 @@ pub fn tunnel_works(world: &World, g: &mut Geometry, concrete: [f32; 3], steel: 
             continue;
         }
         let dir = (b - a) / len;
-        let _side = ();
         let yaw = dir.y.atan2(dir.x);
         if seg.tunnel {
             // Portals: where this tunnel piece meets a way that is not one.

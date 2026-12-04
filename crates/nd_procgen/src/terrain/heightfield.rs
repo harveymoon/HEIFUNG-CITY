@@ -633,9 +633,26 @@ fn keep_under_streets(world: &World, cell: f32, n: usize, heights: &mut [f32]) {
 /// alone, a vertex up the slope of a steep street stood over the asphalt
 /// lower down the cell, and the grass came through the road between.
 pub(crate) fn street_hold_height(world: &World, sid: nd_sim::roads::SegmentId, len: f32, t: f32, cell: f32) -> f32 {
+    let mode = PROBE_STREET_HOLD_MODE.load(std::sync::atomic::Ordering::Relaxed);
+    if mode == 1 {
+        return world.road_height(sid, t) - 0.08;
+    }
     let d = cell * std::f32::consts::SQRT_2 / len.max(1e-3);
-    [t, (t - d).max(0.0), (t + d).min(1.0), (t - d * 0.5).max(0.0), (t + d * 0.5).min(1.0)].iter().map(|&u| world.road_height(sid, u)).fold(f32::MAX, f32::min) - 0.08
+    if mode == 2 {
+        return [t, (t - d).max(0.0), (t + d).min(1.0), (t - d * 0.5).max(0.0), (t + d * 0.5).min(1.0)].iter().map(|&u| world.road_height(sid, u)).fold(f32::MAX, f32::min) - 0.08;
+    }
+    let r = world.road_height(sid, t);
+    let (lo, hi) = ((t - d).max(0.0), (t + d).min(1.0));
+    let grade = if hi > lo { (world.road_height(sid, hi) - world.road_height(sid, lo)) / (hi - lo) } else { 0.0 };
+    let sag = [lo, (t - d * 0.5).max(0.0), (t + d * 0.5).min(1.0), hi].iter().map(|&u| world.road_height(sid, u) - (r + grade * (u - t))).fold(0.0f32, f32::min);
+    r + sag - 0.08
 }
+
+/// [r27-junctionlook] For probes comparing with the ground before r27
+/// (`junction_look_probe`): hold the ground at the street's height abreast
+/// only, as before. Never set by the game.
+#[doc(hidden)]
+pub static PROBE_STREET_HOLD_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// How far from its centre line the street `sid` holds the ground mesh's
 /// vertices down to its own height (`keep_under_streets`), or `None` when
