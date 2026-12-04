@@ -1123,6 +1123,12 @@ fn an_owner_fetches_a_car_left_far_from_home_and_parks_it_legally() {
     }
     let mut set_off = false;
     for _ in 0..8 * 60 {
+        // [r27-crossings] No street takeover tonight: its crew is drawn from
+        // car owners free at 22:00, and in one run it took this owner's car
+        // into the show at the junction (never parked again by 01:00). The
+        // takeover is a night event of its own, not what this checks.
+        w.driving.takeovers.rolled_day = w.clock.day();
+        w.driving.takeovers.planned = None;
         run(&mut w, 1);
         set_off |= w.citizens[id].to_car.is_some();
         if set_off && w.vehicles.cars[vid].spot().is_some_and(|s| s.pos.distance(door) < PERMIT_RADIUS) && !w.citizens[id].activity.is_traveling() {
