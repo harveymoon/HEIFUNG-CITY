@@ -80,6 +80,8 @@ mod estates;
 mod industrial;
 pub mod kit;
 mod park;
+/// [r26-backlots] A house's back-yard playground (`back_grow`).
+pub(crate) use park::playground as park_playground;
 mod parking;
 pub mod parts;
 mod power;

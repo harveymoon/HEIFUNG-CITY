@@ -276,6 +276,11 @@ pub struct ParcelCut {
     pub saved: Vec<Vec<Vec2>>,
     /// The last cut made new parcels (not only carried the old ones).
     pub recut_some: bool,
+    /// [r26-backlots] (re-review) A save is being loaded (`World::after_load`):
+    /// no parcel is cut free of a low deck, whatever the load recuts (a
+    /// road laid again from the plan recut 37 parcels on Harvey's big
+    /// city). Not saved.
+    pub loading: bool,
 }
 
 impl ParcelCut {
@@ -293,7 +298,7 @@ struct SavedCut {
 
 impl From<SavedCut> for ParcelCut {
     fn from(s: SavedCut) -> Self {
-        ParcelCut { raw: Vec::new(), basis: CutBasis::default(), saved: s.outlines, recut_some: false }
+        ParcelCut { raw: Vec::new(), basis: CutBasis::default(), saved: s.outlines, recut_some: false, loading: false }
     }
 }
 

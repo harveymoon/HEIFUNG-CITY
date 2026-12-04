@@ -832,6 +832,21 @@ impl World {
                 s.lot = map.get(&s.lot).copied().or_else(|| lot_at(s.centre)).unwrap_or_default();
             }
         }
+        // [r26-backlots] (review) Back plots in a neighbour's use follow
+        // their plot to its new key, and only while it still touches a lot
+        // of the building holding it: a key that now names some other plot
+        // (across the map) is dropped, not kept with its homes and jobs.
+        let held = std::mem::take(&mut self.estate.backlots);
+        let lots = &self.lots;
+        let touches = |lid: LotId, by: BuildingId| {
+            let Some(l) = lots.get(lid) else { return false };
+            lots.values().any(|m| m.building == Some(by) && m.center.distance(l.center) < 200.0 && crate::estate::lots_touch(l, m))
+        };
+        for (old, r) in held {
+            if let Some(n) = map.get(&old).copied().filter(|n| touches(*n, r.by)) {
+                self.estate.backlots.entry(n).or_insert(r);
+            }
+        }
     }
 
     /// Union-find over the alive street and path segments: two nodes share

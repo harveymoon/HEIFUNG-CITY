@@ -560,6 +560,29 @@ pub(super) fn chunk_block(block: Polygon<f64>, roads: &RoadNetwork) -> Vec<Polyg
     pieces
 }
 
+/// [r26-backlots] `p` cut down to `poly` (the part of it clear of a low
+/// deck, `World::clip_off_decks`): its outline, centre, area and frontage
+/// judged again; its key (and so its zoning) kept.
+pub fn reshape_parcel(p: &mut Parcel, poly: Vec<Vec2>, roads: &RoadNetwork) {
+    let poly = ccw(&poly);
+    if poly.len() < 3 {
+        return;
+    }
+    let center = inner_center(&poly);
+    let home = make_lot(ZoneId::default(), PARCEL_USE, poly.clone(), center, roads);
+    let street = make_lot(ZoneId::default(), LandUse::Commercial, poly.clone(), center, roads).is_some_and(|l| !l.landlocked);
+    p.area = polygon_area(&poly).abs();
+    p.center = center;
+    if let Some(h) = &home {
+        p.front_edge = h.front_edge;
+    }
+    p.path_frontage = home.as_ref().is_some_and(|h| !h.landlocked);
+    p.street_frontage = street;
+    p.awkward = home.as_ref().is_none_or(|h| h.landlocked) && fronts_a_way(&poly, roads);
+    p.under_deck = false;
+    p.polygon = poly;
+}
+
 /// A parcel from an outline, with its frontage judged for homes and for
 /// everything else. None when there is no road anywhere to hang it on.
 pub(super) fn parcel_of(poly: Vec<Vec2>, roads: &RoadNetwork) -> Option<Parcel> {
