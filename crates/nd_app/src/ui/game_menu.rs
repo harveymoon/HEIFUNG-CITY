@@ -113,7 +113,7 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx) {
             if ui.add(big("Resume")).clicked() {
                 p.flags.esc_menu = false;
             }
-            if ui.add(big("Save")).on_hover_text(format!("Quick save: {} and a dated slot", super::LATEST)).clicked() {
+            if ui.add(big("Save")).on_hover_text(format!("Quick save: {} and a dated slot", crate::saves::LATEST)).clicked() {
                 super::saves::save_now_in_background(p.sim, p.saves, p.flags);
                 p.flags.esc_menu = false;
             }
