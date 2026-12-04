@@ -308,17 +308,16 @@ impl Traffic {
             return StopReason::Roundabout;
         }
         let Some(inter) = self.net.node_intersection.get(node.0 as usize).and_then(|&i| self.net.intersections.get(i)) else { return StopReason::GiveWay { to: None } };
-        let in_junction = |from: &dyn Fn(usize, &Lane) -> bool| -> Option<CarId> {
-            inter.connectors.iter().filter(|&&(lid, ap)| from(ap, &lanes[lid as usize])).flat_map(|&(lid, _)| lanes[lid as usize].cars.iter().copied()).find(|&o| self.cars.get(o).is_some_and(|x| !x.crashed()))
-        };
-        if inter.signalized && nl.turn < 0 {
-            let opp = inter.opposite.get(approach).copied().flatten();
-            let to = opp.and_then(|opp| {
-                in_junction(&|ap, l| ap == opp && l.turn >= 0).or_else(|| inter.incoming.iter().filter(|&&(_, ap)| ap == opp).find_map(|&(lid, _)| lanes[lid as usize].cars.last().copied()))
-            });
-            return StopReason::TurningLeft { to };
+        // [r27-yield] (PT31-26) The vehicle the give-way rules held it for
+        // (`traffic/conflict.rs`), not whoever happened to be in the box:
+        // Harvey's panel named a motorcycle queued on a turn the other way.
+        let held = Self::gives_way_here(false, inter, &lanes[here as usize]).then(|| self.give_way_at(c, &lanes[here as usize], next, inter, approach)).flatten();
+        match held {
+            Some((super::conflict::YieldRule::Oncoming, to)) => StopReason::TurningLeft { to },
+            Some((_, to)) => StopReason::GiveWay { to },
+            None if inter.signalized && nl.turn < 0 => StopReason::TurningLeft { to: None },
+            None => StopReason::GiveWay { to: None },
         }
-        StopReason::GiveWay { to: in_junction(&|ap, _| ap != approach) }
     }
 
     /// The vehicle in the lane a car wants to move into that is in its way

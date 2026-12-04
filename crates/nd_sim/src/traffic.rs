@@ -32,6 +32,8 @@ use std::collections::{BinaryHeap, HashMap, VecDeque};
 
 mod arrows;
 mod build;
+mod conflict;
+pub use conflict::{Conflict, ConflictKind, JunctionKind, YieldRule, YieldSample};
 mod crash;
 mod crosswalk;
 mod diverge;
@@ -429,6 +431,11 @@ pub struct Traffic {
     /// highways separately. Measurement only (probes).
     #[serde(skip)]
     pub missed_turns: MissedTurns,
+    /// [r27-yield] Give way by the rules before r27-yield (to anyone in
+    /// the junction box, any main-road car, any oncoming car, whatever
+    /// their path). Measurement only: probes set it for the "before".
+    #[serde(skip)]
+    pub yield_legacy: bool,
 }
 
 /// [r26-lanepaths] See `Traffic::missed_turns`.

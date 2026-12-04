@@ -145,6 +145,10 @@ pub struct LaneNetwork {
     pub(super) room: super::routing::RoomCache,
     /// [r23-fix] Which lanes reach which (`LaneNetwork::may_reach`).
     pub(super) reach: super::reach::ReachCache,
+    /// [r27-yield] Per lane (connectors only): the connectors of its
+    /// junction whose path crosses or merges into its own
+    /// (`build_conflicts`).
+    pub conflicts: Vec<Vec<super::conflict::Conflict>>,
 }
 
 /// [r2-traffic] A street wide enough for a U-turn at its junctions: two
@@ -505,6 +509,7 @@ impl LaneNetwork {
         self.apply_signals();
         self.refresh_uturns();
         self.mark_traps();
+        self.build_conflicts();
     }
 
     /// [r4-flags-sim] Lanes no vehicle could drive out of again (`trap`):

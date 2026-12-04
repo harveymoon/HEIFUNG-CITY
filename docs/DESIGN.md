@@ -124,6 +124,18 @@ Citizens are rendered from their simulated positions every frame.
   on the road; junction curves stay inside the junction; cars refuse to enter a
   junction whose exit lane is full; a vehicle 30 traffic minutes on one route replans from where it stands, and nothing is ever taken off the road for being slow: jams are part of the city and drivers feel them. Pedestrians walk on the
   right-hand pavement.
+  [r27-yield] (PT31-26) Giving way at a junction goes by the junction's conflict table
+  (`traffic/conflict.rs`, built with the lanes): per connector, the connectors from other lanes
+  whose path crosses or comes within 1.8 m of its own, or that end in the same exit lane (a merge),
+  with the point along each. A driver about to enter gives way only to a vehicle whose movement
+  meets its own: in the box, while that vehicle is on the point (one stood there for over a minute
+  is passed, as before) or moving towards it (one standing short of it, queued behind others, is
+  not in the way); on a side road, to a main-road vehicle whose next movement there meets its own
+  within 4 s of the point; turning left, to an oncoming vehicle going straight or right into its
+  path. The decision is taken within stopping distance of the line plus 25 m (at least 60 m).
+  The stop line before a crossing at a red counts as a red light, not giving way.
+  `ND_YIELD_LEGACY=1` (or `Traffic::yield_legacy`) runs the old rules for before/after runs;
+  `examples/r27_yield_probe.rs` is the census of who gives way to whom.
 - **Roundabouts** (`Gesture::Roundabout { center, radius, lanes }`, Road tool preset): a
   one-way ring of 1 to 3 lanes, 24 to 240 m across, traffic keeping the middle on its left
   (anticlockwise on screen). The gesture is stamped over the plan and never edits road
@@ -1246,12 +1258,22 @@ Citizens are rendered from their simulated positions every frame.
   it fits; walkers only fall in behind when boxed in. With the walk light on, cars standing or
   crawling (under 2 m/s) across a crossing do not hold walkers back: they weave round the ends of
   the stopped cars.
+  [r27-walkjam] A walker who stands 10 ticks at a crossing without lights (40 at one with walk
+  lights) takes it for one that will not open: once, they plan round it (`WalkGraph::route_avoiding`)
+  when the way round is at most 1.4x the rest of the walk plus 120 m; otherwise, at an unmarked
+  crossing, they step out in a lawful gap (1.6 s) as at a zebra, the standing car no reason to wait.
+  Counted in `peds.stuck_replans_total` / `stuck_steps_total`. Probe: `examples/walkjam_probe.rs`
+  (standing walkers and riders, the head of each queue and why it stands).
 
   Cyclists (`world/riders.rs`) ride the road shoulder and keep the rules too: into a
   signalised junction they stop short of the crosswalk while their approach has red (and call
   their phase, as a detector would), anywhere they give way to people on a crosswalk they are
   about to ride over, and straight over a street on a footpath's line they cross like a walker
-  (walk light or a gap at a zebra, and drivers stop for them on it). The rebellious, drunk or
+  (walk light or a gap at a zebra, and drivers stop for them on it). [r27-walkjam] Riding along
+  a street over a crosswalk they give way only to walkers out on it within 2.5 m of their own line
+  (not the far side of an eight-lane zebra, nor people waiting at its kerb), a rider held still
+  behind another at that stop keeps its wait (so `ZEBRA_PATIENCE` is reached), and crossing a
+  street they ignore a closed crosswalk lying within 4 m of an open one over the same street. The rebellious, drunk or
   late may run a red when the cross traffic leaves a gap (`red_lights_run_today`); the
   cautious, old and young never do. [r14-photofix] A rider keeps 2.5 m behind the bike ahead on
   the same line (within 0.9 m across it, heading the same way: `room_ahead`), so riders who set

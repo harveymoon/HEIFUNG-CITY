@@ -13,6 +13,7 @@ mod routing;
 mod signals;
 mod uturns;
 mod bus_legs;
+mod yielding;
 
 pub(super) fn cross() -> RoadNetwork {
     let mut net = RoadNetwork::default();
