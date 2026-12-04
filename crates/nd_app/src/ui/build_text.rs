@@ -139,7 +139,7 @@ fn road(label: &str) -> About {
             &[
                 "Click a street to place one (choose the kind in the Road options).",
                 "Drag one to move it. Click it to take it away. Undo takes back the last step.",
-                "Drivers stop only for someone in their lane, and go once they are clear.",
+                "Drivers stop for people on a crosswalk. Where there is none, people jaywalk at their own risk: the Danger to people layer shows where.",
                 "A junction's own crosswalks are set in the Intersection editor.",
             ],
         ),
