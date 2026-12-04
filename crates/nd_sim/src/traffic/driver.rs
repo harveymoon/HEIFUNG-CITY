@@ -248,6 +248,11 @@ pub struct DriveState {
     /// `World::step_rage` times every car the tick after it appears).
     pub trip_start: u64,
     pub expected_min: f32,
+    /// [r26-movebugs] (PT31-17) The tick this car began looking for a
+    /// space (0: not yet). The car's own clock: a delivery or a car whose
+    /// driver is gone has no commute to keep it, and a hunt counted from
+    /// the driver's clock never ended for them.
+    pub hunt_since: u64,
     /// [rage] The driver's own profile before any anger, kept so anger can
     /// be applied on top of it. `None`: a professional or a takeover pack,
     /// who do not get road rage.

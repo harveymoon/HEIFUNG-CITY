@@ -456,6 +456,20 @@ pub fn highlight_kinds(cat: Cat, sub: Option<&str>) -> Vec<Placeable> {
 /// the picked item (if it is one of them) strongly.
 pub fn highlight_sel(cat: Option<Cat>, sub: Option<&'static str>, tools: &ToolState) -> Option<crate::build_highlight::HighlightSel> {
     let cat = cat?;
+    // [2026-12-03] Drawing a bus, metro or cable line shows only that
+    // line's own buildings (bus depots, metro stations), not the whole
+    // Transit section: every car park and bike park lit up while Harvey
+    // laid out a bus line.
+    let sub = if tools.tool == Tool::Transit {
+        match current_item(tools) {
+            Some(Item::BusLines) => Some("Buses"),
+            Some(Item::MetroLines) => Some("Metro"),
+            Some(Item::CableLines) => Some("Cable car"),
+            _ => sub,
+        }
+    } else {
+        sub
+    };
     let kinds = highlight_kinds(cat, sub);
     if kinds.is_empty() {
         return None;
@@ -1577,6 +1591,17 @@ mod tests {
         assert_eq!(sel.focus, Some(Placeable::Service(ServiceKind::Health, Tier::Mid)));
         assert_eq!(highlight_sel(Some(Cat::Services), Some("Safety"), &t).unwrap().focus, None);
         assert!(highlight_sel(Some(Cat::Roads), None, &t).is_none());
+    }
+
+    #[test]
+    fn drawing_a_bus_line_highlights_only_bus_depots() {
+        let mut t = ToolState::default();
+        activate(Item::BusLines, &mut t);
+        assert_eq!(t.tool, Tool::Transit);
+        let sel = highlight_sel(Some(Cat::Transit), None, &t).expect("the bus depots are shown");
+        assert_eq!(sel.sub, Some("Buses"));
+        let kinds = highlight_kinds(sel.cat, sel.sub);
+        assert!(kinds.iter().all(|p| matches!(p, Placeable::BusDepot)), "{kinds:?}");
     }
 
     #[test]

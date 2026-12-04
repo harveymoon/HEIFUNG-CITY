@@ -224,6 +224,8 @@ impl World {
             // [r18-ferries]
             ParkKind::Ferry if spot.slot == crate::world::car_ferry::ABOARD_SLOT => format!("on the car deck of the ferry to {}", name(spot.building).unwrap_or_else(|| "the far side".into())),
             ParkKind::Ferry => format!("in the lanes for the car ferry at {}", name(spot.building).unwrap_or_else(|| "the terminal".into())),
+            // [r26-movebugs] (PT31-24) Ordered from out of town, not here yet.
+            ParkKind::Dealer if spot.building.is_none() && self.vehicles.cars.get(vid).is_some_and(|c| c.dealer.is_none()) => "on order from out of town: it will be driven in during the day (08:00-20:00)".into(),
             ParkKind::Dealer => "on a dealer's forecourt".into(),
             ParkKind::Home => format!("parked in a space at home ({})", name(spot.building).unwrap_or_default()),
             ParkKind::Building => format!("parked off the street at {}", name(spot.building).unwrap_or_else(|| "a building".into())),
