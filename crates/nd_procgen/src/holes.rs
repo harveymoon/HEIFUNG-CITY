@@ -232,6 +232,8 @@ pub fn ground_holes(world: &nd_sim::World) -> Vec<Vec<Vec2>> {
         .filter_map(|(id, _)| world.footprint(id).and_then(|lot| crate::buildings::strip_mine_hole(&lot)))
         .collect();
     out.extend(bench_holes(world));
+    // [r27-junctionlook] The held cuttings and fills, out to their walls.
+    out.extend(crate::terrain::earthwork_holes(world));
     // [r15-hillside] Every lot whose ground mesh leaves its floor (the
     // stepped lots among them): its floor and sides are drawn
     // (`lot_ground`).

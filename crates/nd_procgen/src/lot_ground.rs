@@ -95,7 +95,7 @@ impl<'a> TerrainProbe<'a> {
                 if q.distance(p) > reach {
                     continue;
                 }
-                h = h.min(w.road_height(sid, t) - 0.08);
+                h = h.min(crate::terrain::street_hold_height(w, sid, a.distance(b), t, self.cell));
             }
         }
         self.cache.borrow_mut().insert((i, j), h);

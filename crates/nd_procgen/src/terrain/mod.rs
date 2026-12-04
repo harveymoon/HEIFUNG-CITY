@@ -16,14 +16,18 @@ use nd_sim::ShipKind;
 use nd_sim::{PowerPlantKind, World};
 
 mod docks;
+mod earthworks;
 pub mod forest;
 mod heightfield;
+mod junction_look;
 mod retaining;
 mod water;
 mod works;
 
 pub use docks::*;
+pub use earthworks::*;
 pub use heightfield::*;
+pub use junction_look::*;
 pub use retaining::*;
 pub use water::*;
 pub use works::*;
