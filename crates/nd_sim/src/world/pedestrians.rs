@@ -489,6 +489,13 @@ impl World {
         p
     }
 
+    /// [r27-walkjam] What a walker at crossing `cr` sees, for probes and
+    /// the inspector: the gap in moving traffic (s), a driver standing at it
+    /// `GREEN_WAIT` or more, and one the crossing itself holds.
+    pub fn crossing_wait_why(&self, cr: u32) -> (f32, bool, bool) {
+        (self.crossing_gap(cr, 0.5), self.driver_waiting(cr, crate::pedestrians::GREEN_WAIT), self.driver_held_by_crossing(cr))
+    }
+
     /// On the way to a shift that has already started.
     pub(super) fn late_for_work(&self, id: CitizenId, purpose: Purpose) -> bool {
         if purpose != Purpose::Work {
