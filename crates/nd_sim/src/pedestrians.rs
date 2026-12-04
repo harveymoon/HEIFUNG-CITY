@@ -86,44 +86,9 @@ pub const OPEN_ROOM: f32 = 2.6;
 pub const KERB_MARGIN: f32 = 0.35;
 /// In a crush, people spill this far beyond the path's usual width.
 pub const CRUSH_SPILL: f32 = 0.9;
-/// Cars crawling slower than this (m/s) across a crossing with the walk
-/// light on are a jam to weave through, not traffic to wait for.
-pub const JAM_CRAWL: f32 = 2.0;
-/// Seconds of clear road a lawful walker wants before stepping onto a
-/// crossing: drivers further off than that can stop for them.
-pub const LAWFUL_GAP: f32 = 1.6;
-/// [w1-roads] Seconds a driver waits at a zebra with no lights before the
-/// walkers coming up to it hold back and let the queue through: a steady
-/// stream of walkers kept cars standing there for five minutes and more
-/// (Harvey's city on a game evening), a queue back across the junctions
-/// behind. Walkers already on the zebra cross on.
-pub const ZEBRA_PATIENCE: f32 = 20.0;
-/// [w1-roads] Seconds a car stands at the line on its green before the
-/// walkers about to cross against the light leave it the road (sooner
-/// than that it is only pulling up).
-pub const GREEN_WAIT: f32 = 5.0;
-/// [r4-hunger] Ticks a walker holds back at a crossing with no lights for a
-/// driver standing at it before taking that driver for stuck in a jam and
-/// walking through between the cars.
-pub const JAM_WALK_THROUGH: u64 = 4;
-/// [r23-roads] Seconds a driver stands held by people on a signalised
-/// crosswalk (turning across it on its green) before the walkers coming up
-/// leave it a gap; those already on it cross on.
-pub const TURN_GAP_WAIT: f32 = 30.0;
-/// A car this close before the zebra (m) is the one waiting at it.
-pub const ZEBRA_WAIT_REACH: f32 = 14.0;
-
-/// [r27-walkjam] Ticks a walker stands at a crossing without lights before
-/// taking it for one that will not open (a gap in steady traffic that never
-/// comes, a driver held there by others): they plan round it once, by
-/// another crossing if that is not far out of the way, and otherwise step
-/// out in a lawful gap as at a zebra (slow drivers stop for someone in the
-/// road). On Harvey's DC2 walkers stood 40 minutes and more at the unmarked
-/// crossing by (310,165) in a stream of cars at 15-18 km/h.
-pub const WALK_STUCK: u64 = 10;
-/// [r27-walkjam] The same at a crossing with walk lights: longer than any
-/// cycle, so only a walk light that never comes.
-pub const WALK_STUCK_SIGNAL: u64 = 40;
+/// [r27-crossings] The crossing rule's constants (gaps, patience, the
+/// stuck walker's ticks) and `gap_needed` are in `crate::crossing_rule`,
+/// shared by walkers and riders.
 /// [r27-walkjam] A way round a crossing that will not open is taken when
 /// it is at most this many times the rest of the walk, plus `DETOUR_EXTRA`
 /// metres.
@@ -154,12 +119,6 @@ pub fn jaywalk_chance(age: u8, caution: f32, hedonism: f32, drunk: f32, late: bo
 /// viaduct over it, or down in a tunnel under it.
 pub const LEVEL_APART: f32 = 3.0;
 
-/// Seconds of clear road a jaywalker wants before going: the careful want
-/// more, someone late less.
-pub fn gap_needed(caution: f32, late: bool) -> f32 {
-    (3.0 + 4.0 * caution) * if late { 0.75 } else { 1.0 }
-}
-
 /// A stable `0..1` from a few numbers, for decisions that must not draw
 /// from (and so shift) the world's random stream.
 pub use crate::hash::hash01;
@@ -181,9 +140,7 @@ pub struct Walker {
     pub crossing: Option<(u32, usize)>,
     /// Waiting at the kerb for that crossing since this tick.
     pub waiting: Option<(u32, usize, u64)>,
-    /// Will jaywalk the crossing they are waiting at (decided once per wait).
-    pub bold: bool,
-    /// On a crossing against the light, or mid-block.
+    /// On a crossing jaywalking (mid-block).
     pub against: bool,
     /// Personality, from the seed: caution, hedonism.
     pub caution: f32,
@@ -204,7 +161,7 @@ impl Default for Walker {
     /// A walker with no state yet: the path key and the room are worked
     /// out afresh (`usize::MAX`), at the standard pace.
     fn default() -> Self {
-        Walker { key: (usize::MAX, 0, 0), base: Vec2::ZERO, side: 0.0, keep: 0.0, crossing: None, waiting: None, bold: false, against: false, caution: 0.5, hedonism: 0.5, pace: 1.0, room: (-SIDESTEP_MAX, SIDESTEP_MAX), room_leg: usize::MAX, tried: 0 }
+        Walker { key: (usize::MAX, 0, 0), base: Vec2::ZERO, side: 0.0, keep: 0.0, crossing: None, waiting: None, against: false, caution: 0.5, hedonism: 0.5, pace: 1.0, room: (-SIDESTEP_MAX, SIDESTEP_MAX), room_leg: usize::MAX, tried: 0 }
     }
 }
 

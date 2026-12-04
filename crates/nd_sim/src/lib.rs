@@ -87,6 +87,7 @@ pub mod parks;
 pub mod parking_layout;
 /// [r18-parking] Parking demand, lots and garages, back-lot car parks, car-light districts.
 pub mod parking_market;
+pub mod crossing_rule;
 pub mod pedestrians;
 pub mod rider_pose;
 pub mod pillars;

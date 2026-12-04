@@ -1,15 +1,18 @@
 //! [cyclists] Bikes and the rules of the road. A cyclist rides the road
-//! shoulder (`route_path`), so along a street they are traffic: at a
-//! signalised junction they stop before the crosswalk while their approach
-//! has red, and anywhere they give way to people on a crossing they are
-//! about to ride over. Where a bike leaves a footpath straight across a
-//! street it crosses like a walker: the walk light, or a gap in traffic at
-//! a zebra, and drivers stop for it while it is on the zebra.
+//! shoulder (`route_path`), so along a street it is a vehicle: at a
+//! signalised junction it stops at its own approach's stop line (before the
+//! crosswalk) while that approach has red, never inside the junction, and
+//! once in a junction it clears it ([r27-crossings], Harvey's flags 17 and
+//! 19); it gives way to walkers on a crossing in its line; waiting riders
+//! queue a bike's length apart. Where a bike leaves a footpath straight
+//! across a street it crosses like a walker, by the one foot-crossing rule
+//! (`crossing_rule::crossing_decision`): the walk light, a push button, a
+//! gap at a zebra, and drivers stop for it while it is in their lane.
 //!
-//! Temperament works as for walkers (`pedestrians::jaywalk_chance`): the
-//! rebellious, the drunk and the late sometimes run a red when the cross
-//! traffic leaves a gap they like; the cautious, the old and children never
-//! do. Decisions draw from `hash01`, never the world's random stream.
+//! Running a red is a rare offence (`RED_RUN_SHARE` of the temperament
+//! walkers have, `pedestrians::jaywalk_chance`), and never into moving
+//! traffic; the cautious, the old and children never do. Decisions draw
+//! from `hash01`, never the world's random stream.
 //!
 //! The crossings a rider meets are found geometrically from the walk
 //! graph's crossings (`Pedestrians::cross_grid`), so the bike's path needs
@@ -18,7 +21,8 @@
 use super::pedestrians::Feet;
 use super::*;
 use crate::citizens::driver_traits;
-use crate::pedestrians::{gap_needed, hash01, jaywalk_chance, Rider, LAWFUL_GAP};
+use crate::crossing_rule::{gap_needed, Crosser, Decision};
+use crate::pedestrians::{hash01, jaywalk_chance, Rider};
 use crate::walk::{CrossingKind, CROSSWALK_HALF};
 
 /// How far beyond this tick's ride a cyclist looks for a crossing, metres.
@@ -33,9 +37,10 @@ const ACROSS: f32 = 0.5;
 /// [r1-roads] Most metres more than the street's width a ride round a ring
 /// of footbridge decks may take (`bike_over_footbridges`).
 const RING_DETOUR: f32 = 90.0;
-/// [r4-hunger] Ticks a rider gives way to a zebra that never empties
-/// before wheeling through among the walkers.
-const ZEBRA_PATIENCE: u64 = 5;
+/// [r4-hunger] Ticks a rider riding along a street gives way to walkers on
+/// a zebra that never empties before wheeling through among them (a road
+/// rule: a rider crossing a street as a walker keeps `crossing_rule`'s).
+const RIDER_YIELD_PATIENCE_TICKS: u64 = 5;
 /// [r27-walkjam] Riding along a street over a zebra, a rider gives way to
 /// walkers out on it within this many metres of its own line (the lane it
 /// rides in), not to the whole crossing: a zebra over Signal Circus, eight
@@ -48,6 +53,20 @@ const YIELD_REACH: f32 = 2.5;
 const TWIN_REACH: f32 = 4.0;
 /// A bold rider rolls the dice on a red once per this many ticks.
 const RED_ROLL_TICKS: u64 = 5;
+/// [r27-crossings] Cyclists obey the signals (Harvey, flag 17: "bikes need
+/// to follow the traffic rules also"; 2,193 red lights run in a day on his
+/// DC2): running one is a rare offence, this share of a rider's boldness
+/// (`jaywalk_chance`) per roll...
+const RED_RUN_SHARE: f32 = 0.02;
+/// ...and never into moving traffic: only with no moving vehicle coming
+/// over the junction for this many seconds.
+const RED_RUN_CLEAR_S: f32 = 20.0;
+/// [r27-crossings] Inside a junction (past its own approach's stop line)
+/// a rider clears it (flag 19: a dozen riders stood together in the middle
+/// of Canal Broadway's junction, at the light of a second junction node a
+/// few metres on): it stops for no light there, and gives way to a walker
+/// in its line for at most this many ticks.
+const RIDER_IN_BOX_PATIENCE_TICKS: u64 = 1;
 /// Salt of a rider's red-light dice, apart from a walker's.
 const RED_SALT: u64 = 0xb1cc;
 /// [r14-photofix] A rider keeps this far behind the bike ahead (a bike's
@@ -480,6 +499,7 @@ impl World {
                 None => own_arm.push((n, along)),
             }
         }
+        let inside = self.in_junction_box(pos);
         let mut best: Option<Stop> = None;
         for cr in near {
             let Some(crossing) = self.walk.crossings.get(cr as usize) else { continue };
@@ -503,7 +523,9 @@ impl World {
                 // Into the junction, with lights: the approach's signal.
                 let entering = crossing.node.is_some_and(|n| (self.roads.node(n).pos - crossing.mid).dot(dir) > 0.0);
                 let own = crossing.node.is_none_or(|n| own_arm.iter().any(|(m, best)| *m == n && along >= *best));
-                let entering = entering && own;
+                // [r27-crossings] Once inside a junction, no light stops
+                // the rider: it clears the junction (flag 19).
+                let entering = entering && own && !inside;
                 // [r4-hunger] In on an arm no light faces: no green comes,
                 // so in a gap in the cross traffic, as where there are no
                 // lights.
@@ -529,10 +551,12 @@ impl World {
                         Some((c, t)) if c == cr => t,
                         _ => tick,
                     };
-                    let p = self.rider_boldness(id, r, late);
+                    // [r27-crossings] At most a rare offence, never into
+                    // moving traffic (`RED_RUN_SHARE`, `RED_RUN_CLEAR_S`).
+                    let p = self.rider_boldness(id, r, late) * RED_RUN_SHARE;
                     let bold = p > 0.0 && hash01(seed, since + (tick - since) / RED_ROLL_TICKS, cr as u64 ^ RED_SALT) < p;
                     let gap = self.cross_traffic_gap(crossing.node, crossing.segment);
-                    if bold && gap >= gap_needed(r.caution, late) && !self.crossing_taken(cr, id) {
+                    if bold && gap >= RED_RUN_CLEAR_S && !self.crossing_taken(cr, id) {
                         if r.ran != Some(cr) {
                             r.ran = Some(cr);
                             self.peds.red_lights_run_today += 1;
@@ -558,7 +582,8 @@ impl World {
                             tick
                         }
                     };
-                    (tick.saturating_sub(since) < ZEBRA_PATIENCE).then_some(Stop { at, cr })
+                    let patience = if inside { RIDER_IN_BOX_PATIENCE_TICKS } else { RIDER_YIELD_PATIENCE_TICKS };
+                    (tick.saturating_sub(since) < patience).then_some(Stop { at, cr })
                 } else {
                     None
                 }
@@ -587,37 +612,23 @@ impl World {
                     feet.occupied.push((cr, id));
                     continue;
                 }
-                let lawful = match signal {
-                    Some((k, ap)) => self.traffic.peds.walk_shown(k as usize, ap as usize),
-                    None => true,
+                // [r27-crossings] The one foot-crossing rule, as for walkers
+                // (`World::foot_crossing`): the walk light (never against
+                // it), a push button, a lawful gap at a zebra, time to get
+                // over an unmarked crossing, lights and sirens.
+                let since = match r.waiting {
+                    Some((c, t)) if c == cr => t,
+                    _ => tick,
                 };
-                let gap = self.crossing_gap(cr, 0.5);
-                // [r23-roads] Like walkers: a driver held at this crossing
-                // (a zebra: `ZEBRA_PATIENCE`; on the walk light, turning
-                // across it: `TURN_GAP_WAIT`) gets a gap. Riders crossing
-                // as walkers kept a box at the zebra by (662,676) on
-                // Harvey's day-81 city standing for minutes.
-                // Only a driver held by the crossing itself, not by a jam
-                // beyond it (riders would wait on that for good).
-                let kept = self.driver_held_by_crossing_for(cr, if signal.is_some() { crate::pedestrians::TURN_GAP_WAIT } else { crate::pedestrians::ZEBRA_PATIENCE });
-                let go = if lawful {
-                    gap >= LAWFUL_GAP && !kept
-                } else {
-                    let p = self.rider_boldness(id, r, late);
-                    // [r23-roads] Never out in front of a driver standing
-                    // at the line on its green (as walkers, `may_cross`).
-                    let bold = p > 0.0 && hash01(seed, tick / RED_ROLL_TICKS, cr as u64 ^ RED_SALT) < p && !(signal.is_some() && self.driver_waiting(cr, crate::pedestrians::GREEN_WAIT));
-                    if bold && gap >= gap_needed(r.caution, late) && r.ran != Some(cr) {
-                        r.ran = Some(cr);
-                        self.peds.red_lights_run_today += 1;
-                        self.peds.red_lights_run_total += 1;
-                    }
-                    bold && gap >= gap_needed(r.caution, late)
-                };
+                let speed_mps = self.config.bike_speed / self.config.traffic_seconds_per_tick.max(0.1);
+                let who = Crosser { caution: r.caution, late, gap_seen: 1.0, speed_mps };
+                let go = self.foot_crossing(cr, &who, since) != Decision::Wait;
                 if let Some((k, ap)) = signal {
                     if let Some(x) = feet.calls.get_mut(k as usize).and_then(|v| v.get_mut(ap as usize)) {
                         *x = true;
                     }
+                } else if crossing.button && !go {
+                    feet.presses.push(cr);
                 }
                 if go {
                     if entry < reach {
@@ -625,6 +636,9 @@ impl World {
                     }
                     None
                 } else {
+                    if r.waiting.is_none_or(|(c, _)| c != cr) {
+                        r.waiting = Some((cr, tick));
+                    }
                     Some(Stop { at: (entry - 0.5).max(0.0), cr })
                 }
             } else {
@@ -636,7 +650,56 @@ impl World {
                 }
             }
         }
-        best
+        // [r27-crossings] Waiting riders queue a bike's length apart, not
+        // on one spot (flag 19: "drawn on top of each other").
+        best.map(|s| Stop { at: self.queue_spot(id, pos, dir, s.at, feet), cr: s.cr })
+    }
+
+    /// [r27-crossings] Where a rider at `pos` heading `dir` stops for a stop
+    /// `at` metres on: `FOLLOW_GAP` behind the last rider in its place
+    /// abreast already standing at or just short of that point.
+    fn queue_spot(&self, id: CitizenId, pos: Vec2, dir: Vec2, at: f32, feet: &Feet) -> f32 {
+        let slot = self.rider_slot(id);
+        let mut spot = at;
+        let r = ((at + FOLLOW_GAP) / super::pedestrians::BIKE_CELL).ceil() as i32;
+        let (cx, cy) = super::pedestrians::bike_cell(pos);
+        for x in cx - r..=cx + r {
+            for y in cy - r..=cy + r {
+                let Some(ids) = feet.bikes.get(&(x, y)) else { continue };
+                for snap in ids {
+                    if snap.id == id || snap.place != 1 || snap.level.abs() > ON_WALKWAY || self.rider_slot(snap.id) != slot {
+                        continue;
+                    }
+                    let rel = snap.pos - pos;
+                    let along = rel.dot(dir);
+                    if along > 0.05 && along <= at + 0.5 && rel.perp_dot(dir).abs() <= FOLLOW_LANE {
+                        spot = spot.min(along - FOLLOW_GAP);
+                    }
+                }
+            }
+        }
+        spot.max(0.0)
+    }
+
+    /// [r27-crossings] Is `pos` inside a junction: nearer its middle than
+    /// any of its crosswalks (past every approach's stop line)?
+    fn in_junction_box(&self, pos: Vec2) -> bool {
+        let reach = Vec2::splat(30.0);
+        let mut radius: Vec<(NodeId, Vec2, f32)> = Vec::new();
+        for k in self.peds.cross_grid.in_box(pos - reach, pos + reach) {
+            let Some(c) = self.walk.crossings.get(k as usize) else { continue };
+            let Some(n) = c.node.filter(|_| c.kind == CrossingKind::Junction && !c.closed) else { continue };
+            if self.roads.nodes.len() <= n.0 as usize {
+                continue;
+            }
+            let at = self.roads.node(n).pos;
+            let r = c.mid.distance(at) - CROSSWALK_HALF;
+            match radius.iter_mut().find(|x| x.0 == n) {
+                Some(x) => x.2 = x.2.min(r),
+                None => radius.push((n, at, r)),
+            }
+        }
+        radius.iter().any(|&(_, at, r)| pos.distance(at) < r - 0.3)
     }
 
     /// One tick of riding for `id` (by bike, `Activity::Traveling`): true
@@ -946,7 +1009,7 @@ impl World {
             // [r27-walkjam] Held still behind a rider at the same stop (two
             // on one point swap who is in front), the wait goes on: cleared
             // each such tick, no rider at the zebra over Signal Circus ever
-            // reached `ZEBRA_PATIENCE` and the queue behind it grew to 99.
+            // reached `RIDER_YIELD_PATIENCE_TICKS` and the queue behind it grew to 99.
             r.waiting = None;
         }
         if arrived {
@@ -1331,7 +1394,7 @@ mod tests {
 
     /// [r27-walkjam] Riders queued on one point at a crosswalk someone
     /// stays on keep counting their wait while one in front of them is the
-    /// one held: each goes through after `ZEBRA_PATIENCE`, not one in turn
+    /// one held: each goes through after `RIDER_YIELD_PATIENCE_TICKS`, not one in turn
     /// for good. Cleared every tick a rider was held by another on the
     /// same point, no rider at the zebra over Signal Circus ever went.
     #[test]
@@ -1353,7 +1416,7 @@ mod tests {
             run(&mut w, 1);
             through = ids[..3].iter().filter(|&&id| out_of(w.citizens[id].pos, centre, out) > mid_out + CROSSWALK_HALF || !matches!(w.citizens[id].activity, Activity::Traveling { .. })).count();
             if through == 3 {
-                assert!(t >= ZEBRA_PATIENCE - 1, "gave way first ({t} ticks)");
+                assert!(t >= RIDER_YIELD_PATIENCE_TICKS - 1, "gave way first ({t} ticks)");
                 break;
             }
         }
@@ -1364,7 +1427,7 @@ mod tests {
     /// another that came up onto the same point (a lower id goes first)
     /// keeps its wait: on Harvey's DC2 each newcomer at the zebra over
     /// Signal Circus wiped the wait of the one before, none reached
-    /// `ZEBRA_PATIENCE`, and the queue behind grew to 99.
+    /// `RIDER_YIELD_PATIENCE_TICKS`, and the queue behind grew to 99.
     #[test]
     fn a_rider_held_at_the_stop_keeps_its_wait() {
         let mut w = town();
@@ -1425,7 +1488,7 @@ mod tests {
         let mut holds = std::collections::BTreeMap::new();
         holds.insert(l, vec![crate::traffic::Hold { s: s - 1.0, depth: 4.0, crossing: twin_cr }]);
         w.traffic.peds.holds = holds;
-        assert!(w.driver_held_by_crossing_for(twin_cr, crate::pedestrians::ZEBRA_PATIENCE), "the twin holds the driver");
+        assert!(w.driver_held_by_crossing_for(twin_cr, crate::crossing_rule::ZEBRA_PATIENCE_S), "the twin holds the driver");
         // A rider about to cross the street on the open crosswalk's line.
         let (a, b) = (w.walk.nodes[open.a as usize].pos, w.walk.nodes[open.b as usize].pos);
         let dir = (b - a).normalize();
@@ -1517,8 +1580,73 @@ mod tests {
             w.peds.red_lights_run_total
         };
         assert_eq!(trials(&seeds(|c, _| c > CAUTIOUS, 20)), 0, "the cautious wait");
+        // [r27-crossings] Cyclists obey the signals: running a red is a
+        // rare offence (Harvey's DC2: 2,193 a day before).
         let bold = trials(&seeds(|c, h| c < 0.15 && h > 0.8, 30));
-        assert!(bold >= 2 && bold < 30, "rebels sometimes run a red on an empty junction: {bold} of 30");
+        assert!(bold <= 2, "even rebels all but never run a red: {bold} of 30");
+    }
+
+    /// [r27-crossings] Flag 19: once inside a junction a rider clears it.
+    /// Set down in the middle of the crossroads heading for an arm whose
+    /// approach is red, it rides out, never waiting inside.
+    #[test]
+    fn a_cyclist_inside_a_junction_clears_it_on_a_red() {
+        let mut w = town();
+        let (cr, k, ap, centre, out) = arm(&w);
+        let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+        until_red(&mut w, k, ap);
+        let id = w.citizens.keys().next().unwrap();
+        // From just past the middle out over this arm's crosswalk (the
+        // shoulder line, riding out: the arm's light faces riders coming in,
+        // so this is a rider who came in on another arm's green).
+        let mut path = shoulder(&w, centre, -out, -2.0, -(mid_out + 30.0));
+        path[0] = centre + (path[0] - centre) * 0.3;
+        assert!(w.in_junction_box(path[0]), "set down inside the junction");
+        rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], path);
+        for t in 0..6 {
+            run(&mut w, 1);
+            let c = &w.citizens[id];
+            if !c.activity.is_traveling() {
+                break;
+            }
+            assert!(!(w.in_junction_box(c.pos) && c.pos.distance(c.prev_pos) < 0.01), "tick {t}: stood inside the junction at {:?}", c.pos);
+        }
+    }
+
+    /// [r27-crossings] Flag 19: riders waiting at a red stand a bike's
+    /// length apart, not drawn on one spot.
+    #[test]
+    fn riders_waiting_at_a_red_queue_a_bike_length_apart() {
+        let mut w = town();
+        let (cr, k, ap, centre, out) = arm(&w);
+        let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+        until_red(&mut w, k, ap);
+        let cautious = seeds(|c, _| c > 0.85, 40);
+        let ids: Vec<CitizenId> = w.citizens.keys().take(6).collect();
+        // One after another up to the line, a tick apart.
+        let path = shoulder(&w, centre, out, mid_out + CROSSWALK_HALF + 30.0, -80.0);
+        for (n, &id) in ids.iter().enumerate() {
+            rider(&mut w, id, cautious[n], path.clone());
+            run(&mut w, 1);
+        }
+        let mut most = 0;
+        for _ in 0..12 {
+            run(&mut w, 1);
+            if w.approach_green(k, ap) {
+                break;
+            }
+            let standing: Vec<(Vec2, u8)> = ids.iter().filter(|&&id| w.citizens[id].activity.is_traveling() && w.citizens[id].pos.distance(w.citizens[id].prev_pos) < 0.01).map(|&id| (w.citizens[id].pos, w.rider_slot(id))).collect();
+            most = most.max(standing.len());
+            for i in 0..standing.len() {
+                for j in i + 1..standing.len() {
+                    if standing[i].1 == standing[j].1 {
+                        let d = standing[i].0.distance(standing[j].0);
+                        assert!(d >= FOLLOW_GAP - 0.3, "two waiting riders in one place abreast {d} m apart");
+                    }
+                }
+            }
+        }
+        assert!(most >= 2 || w.approach_green(k, ap), "riders queued at the red: at most {most} stood at once");
     }
 
     /// [trip-review] Over a left turn at the crossroads a rider's heading

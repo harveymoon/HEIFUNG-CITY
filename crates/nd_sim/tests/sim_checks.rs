@@ -33,7 +33,7 @@ fn a_save_mid_walk_and_mid_land_value_cycle_keeps_both() {
     assert_eq!(a.peds.walkers.len(), b.peds.walkers.len(), "every walker's state is saved");
     for (id, x) in &a.peds.walkers {
         let y = b.peds.walkers.get(id).expect("the same walkers");
-        assert_eq!((x.key, x.crossing, x.waiting, x.bold, x.against), (y.key, y.crossing, y.waiting, y.bold, y.against));
+        assert_eq!((x.key, x.crossing, x.waiting, x.against), (y.key, y.crossing, y.waiting, y.against));
         assert!(x.base.distance(y.base) < 1e-3 && (x.side - y.side).abs() < 1e-4);
     }
     let v = a.land_value.version;

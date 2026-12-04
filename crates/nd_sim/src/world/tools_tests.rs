@@ -871,7 +871,7 @@ fn walkers_held_back_for_a_driver_stuck_in_a_jam_walk_through() {
     let walker = crate::pedestrians::Walker { caution: 0.5, ..Default::default() };
     let tick = w.clock.tick;
     assert_eq!(w.may_cross(id, &walker, cr, tick, false), None, "just come up: holds back for the driver kept waiting");
-    let since = tick - crate::pedestrians::JAM_WALK_THROUGH;
+    let since = tick - crate::crossing_rule::JAM_WALK_THROUGH_TICKS;
     assert_eq!(w.may_cross(id, &walker, cr, since, false), Some(false), "minutes later: walks through between the standing cars");
 }
 
@@ -897,6 +897,6 @@ fn walkers_hold_back_for_a_driver_the_zebra_itself_holds() {
     assert!(matches!(w.traffic.stop_reason(car), crate::traffic::StopReason::Pedestrians { crossing: Some(x) } if x == cr));
     let id = w.citizens.keys().next().unwrap();
     let walker = crate::pedestrians::Walker { caution: 0.5, ..Default::default() };
-    let since = w.clock.tick - crate::pedestrians::JAM_WALK_THROUGH;
+    let since = w.clock.tick - crate::crossing_rule::JAM_WALK_THROUGH_TICKS;
     assert_eq!(w.may_cross(id, &walker, cr, since, false), None, "the zebra holds the driver: the walkers coming up let it go");
 }
