@@ -1270,11 +1270,38 @@ Citizens are rendered from their simulated positions every frame.
   traffic), never stop inside a junction for a light, give way to walkers in their path inside a
   junction too, and queue a bike's length apart, two abreast. [r27-crossings fix 3] Flag 19, as
   real cities do: a rider does not block the box (it goes into a junction only with room to
-  stand clear past the far side's crosswalk, counting the riders already standing there and those
-  going in the same tick; else it waits at its own stop line, at most 6 ticks:
-  `room_past_junction`); a bike box at a signalled stop line with car lanes (waiting riders take
-  places across the lane in front of the cars, up to two columns beside the bike line and two rows,
-  0.8 m apart side by side: `queue_spot`); a turn across the traffic at a signalled junction where
+  stand clear past the far side's crosswalk and out of every junction's box (a close next
+  junction's stop line can lie inside this one's: then only on that junction's green, and with
+  nobody standing between), counting the riders already standing there, those
+  inching up a queue there and those going in the same tick; else it waits at its own stop line
+  as long as it takes, [r29-cycling] and riders already waiting there go first when room opens
+  (`Rider::box_wait`, `claim_room`); only gridlock, a rider that has waited `BOX_RING_TICKS` behind
+  a far side that has stood as long, goes in: `room_past_junction`); a bike box at a signalled
+  stop line with car lanes (waiting riders take places across the approach's full width in front
+  of the cars, two columns to a car lane, at most six, and two rows, 0.8 m apart side by side:
+  `queue_spot`). [r29-cycling] A queue leaves the green one after another: the first rider
+  loses 1 s getting going, each one behind 0.5 s more than the one ahead (`START_UP_S`,
+  `FOLLOW_START_S`: about 1.2 riders a second per metre of width, the dense end of the Delft and
+  London counts; not inside a junction, where it is rolling out of the way). A rider held behind
+  one stopped inside a junction goes round it after `BOX_GAP_PATIENCE` (1) tick, not the 6 or
+  30 it waits elsewhere: riders squeeze past to clear the box. The way in to a junction is the
+  crosswalk best aligned with the ride among those into it (a ride straight through meets the
+  way out's too). Right on red for cyclists, as a give-way (France's M12, Germany's sign 721,
+  Denmark): a rider turning right at a red, or going straight on at the top of a T (no street
+  coming in from the right), goes on when nobody walks on the crosswalk where it rides over it or
+  near its line on the one it rides into, and the traffic on the street it rides into is 3 s off
+  (`World::red_give_way`; counted in `peds.bike_red_give_ways_total`, not as red lights run). A
+  district on Montreal's rule (`Policies::no_bike_turn_on_red`, remote `district`
+  `no_bike_turn_on_red`) has none; there the bold turn right on red anyway, as an offence (half
+  their boldness per roll, against 2% going straight). The right hook: drivers turning right
+  give way to a rider moving off straight on into the junction from their own way as the light
+  turns green (off the line or out of the bike box: their turn waits at the junction's start,
+  `Feet::straight_on`); held for every rider riding through, a city of cyclists kept its right
+  turns waiting most of each green. A leading walk interval: at a signalled junction
+  with someone at a crosswalk, each green starts with the walk light on and its turning traffic
+  held `LEADING_WALK_S` (4 s), so walkers are out on the crosswalk before the turners come
+  (`Intersection::lpi`). Research: `docs/review/cycling_research_2026-12-04.md`. A turn across
+  the traffic at a signalled junction where
   a street has six lanes or more is taken in two stages (straight over on its own green to a turn
   box in the far corner beside the bike line, then on with the cross street's green:
   `route_path`, `World::turn_box`). A rider crossing a street as a walker counts its wait from
