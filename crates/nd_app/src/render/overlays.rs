@@ -39,6 +39,8 @@ pub struct Overlays {
     /// [clarity] Traffic danger: crashes on the record per street segment,
     /// drawn over everything (`layers::load_gizmos`).
     pub danger: bool,
+    /// [r27-crossings] The Danger to people layer.
+    pub people_danger: bool,
     /// [events] Road condition: every street piece green to red by its
     /// wear (`nights::sync_road_wear`).
     pub road_condition: bool,
@@ -100,7 +102,7 @@ pub struct Overlays {
 
 impl Default for Overlays {
     fn default() -> Self {
-        Self { land_value: false, paths: false, zoning: false, projects: true, traffic: false, traffic_types: false, people: false, pollution: false, land: None, districts: false, crime: false, map: false, danger: false, road_condition: false, metro: false, parking: false, trails: false, density: false, living_density: false, park_access: false, construction: false, walk_networks: false, land_tiles: false, trash: false, foot_wear: false, hunger: false, power: false, mood: false, commute: false, jobless: false, sickness: false, stress: false, route_view: false }
+        Self { land_value: false, paths: false, zoning: false, projects: true, traffic: false, traffic_types: false, people: false, pollution: false, land: None, districts: false, crime: false, map: false, danger: false, people_danger: false, road_condition: false, metro: false, parking: false, trails: false, density: false, living_density: false, park_access: false, construction: false, walk_networks: false, land_tiles: false, trash: false, foot_wear: false, hunger: false, power: false, mood: false, commute: false, jobless: false, sickness: false, stress: false, route_view: false }
     }
 }
 

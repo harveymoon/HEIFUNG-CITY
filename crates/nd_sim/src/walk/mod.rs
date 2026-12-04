@@ -95,8 +95,8 @@ pub const JAY_REMOVED_SHADOW: f32 = 30.0;
 /// up themselves: walkers there go over the bridge.
 pub const FOOTBRIDGE_REPLACES: f32 = 30.0;
 /// [walk-crossings] What jaywalking over each lane beyond the second adds
-/// to the route, metres ([r27-crossings] none at all over a street wider
-/// than `crossing_rule::JAY_QUIET_LANES`).
+/// to the route, metres; none at all over `crossing_rule::JAY_MAX_LANES`
+/// lanes or more.
 pub const JAY_LANE_PENALTY: f32 = 12.0;
 /// [walk-crossings] What an unmarked crossing of a roundabout's own lanes
 /// (out to its island) costs a route over its length, metres: the walk
@@ -282,8 +282,7 @@ impl Crossing {
         }
         let mut cost = 0.0;
         if self.kind == CrossingKind::Jay {
-            // [r27-crossings] Only over a quiet street.
-            if !jaywalk || self.lanes > crate::crossing_rule::JAY_QUIET_LANES {
+            if !jaywalk || self.lanes >= crate::crossing_rule::JAY_MAX_LANES {
                 return None;
             }
             cost += JAY_PENALTY + JAY_LANE_PENALTY * self.lanes.saturating_sub(2) as f32;

@@ -14,11 +14,16 @@
 //! road's rules (its own approach's signal, giving way like a car), which
 //! are not here.
 //!
-//! The driver's side (`person_in_lane`): a driver stops for a walker or a
-//! rider only while that person is in its lane, or has it still to cross on
-//! their way over, and lets go the moment they are clear of it; never for
-//! someone who has crossed its lane already, someone waiting on the far
-//! side, or someone already gone off down the street.
+//! The driver's side (`lane_to_person`, Harvey 2026-12-04: "dont expect
+//! cars to stop for you, the streets are dangerous"): on a crosswalk (a
+//! zebra, a walk light, a push button) a driver stops for a walker or a
+//! rider while that person is in its lane or still has it to cross, and
+//! lets go the moment they are clear of it; never for someone who has
+//! crossed its lane already or gone off down the street. Off a crosswalk
+//! (jaywalking, an unmarked crossing) a driver only brakes, as hard as it
+//! can, for someone actually in its lane: not for people at the kerb or
+//! about to step out. A jaywalker carries that risk; the player sees it on
+//! the "Danger to people" map layer (`World::people_danger`).
 //!
 //! Before this, walkers (`may_cross`) and riders (`rider_stop`) each had a
 //! copy of these rules that had drifted apart (riders ignored buttons,
@@ -50,6 +55,11 @@ pub const JAM_WALK_THROUGH_TICKS: u64 = 4;
 pub const TURN_GAP_WAIT_S: f32 = 30.0;
 /// A car this many metres before the crossing is the one waiting at it.
 pub const ZEBRA_WAIT_REACH_M: f32 = 14.0;
+/// [r27-crossings] At a walk light or a push button, cars crawling over the
+/// crosswalk are a jam to walk through only once one has stood at it this
+/// long, seconds; before that a car rolling off is one the walkers ahead
+/// just let go, and stepping out in front of it is how people were hit.
+pub const JAM_STANDING_S: f32 = 20.0;
 /// [r27-walkjam] Ticks at a crossing without lights before taking it for
 /// one that will not open (plan round it once, or step out in a lawful gap).
 pub const WALK_STUCK_TICKS: u64 = 10;
@@ -60,17 +70,21 @@ pub const WALK_STUCK_SIGNAL_TICKS: u64 = 40;
 pub const JAM_CRAWL_MPS: f32 = 2.0;
 /// Vehicles slower than this (m/s) are standing, not coming.
 pub const MOVING_MPS: f32 = 0.5;
-/// [r27-crossings] A jaywalk only over a street of at most this many
-/// lanes (both ways together): a quiet street.
+/// [r27-crossings] A jaywalk only over a street of fewer than this many
+/// lanes (both ways together), as on main.
+pub const JAY_MAX_LANES: u8 = 5;
+/// [r27-crossings] A jaywalk over more lanes than this wants time to get
+/// over the lanes beyond them on top of the jaywalker's own margin: people
+/// jaywalk freely over a quiet street and seldom over a fast, busy one
+/// (Harvey 2026-12-04: their own caution, not drivers stopping for them).
 pub const JAY_QUIET_LANES: u8 = 2;
+/// Width of a traffic lane, metres.
+pub const LANE_WIDTH_M: f32 = 3.5;
 
 /// [r27-crossings] Half the width of a traffic lane, metres.
 pub const LANE_HALF_M: f32 = 1.75;
 /// [r27-crossings] Half a person's width (or a bike's), metres.
 pub const BODY_HALF_M: f32 = 0.45;
-/// [r27-crossings] How far along the lane beyond the crossing's own depth
-/// someone still counts as on it (a walker at the zebra's edge), metres.
-pub const STRIP_SLACK_M: f32 = 1.0;
 
 /// What controls a crossing, as the person at its kerb sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,6 +167,7 @@ pub fn crossing_decision(control: Control, who: &Crosser, waited_ticks: u64, sir
     // unless the crossing itself is what holds it.
     let jammed = || waited_ticks >= JAM_WALK_THROUGH_TICKS && !t.driver_held_by_it(GREEN_WAIT_S);
     let go = |ok: bool| if ok { Decision::Go } else { Decision::Wait };
+    let lit_jam = || t.driver_standing(JAM_STANDING_S) && !t.driver_held_by_it(GREEN_WAIT_S);
     match control {
         // [r27-crossings] Harvey: "pedestrians need the crossing signal at
         // intersections to cross a street". Never against the light.
@@ -164,10 +179,11 @@ pub fn crossing_decision(control: Control, who: &Crosser, waited_ticks: u64, sir
                 return Decision::Wait;
             }
             // With the walk light on, a jam standing or crawling across the
-            // crosswalk is walked through (between the cars).
-            go(t.gap_s(JAM_CRAWL_MPS) >= LAWFUL_GAP_S)
+            // crosswalk is walked through (between the cars), once a car has
+            // stood at it `JAM_STANDING_S` (not held by the crosswalk itself).
+            go(t.gap_s(if lit_jam() { JAM_CRAWL_MPS } else { MOVING_MPS }) >= LAWFUL_GAP_S)
         }
-        Control::Button { .. } => go(t.gap_s(JAM_CRAWL_MPS) >= LAWFUL_GAP_S),
+        Control::Button { .. } => go(t.gap_s(if lit_jam() { JAM_CRAWL_MPS } else { MOVING_MPS }) >= LAWFUL_GAP_S),
         Control::Zebra => {
             // [w1-roads] A driver kept waiting at a zebra gets to go.
             if !jammed() && t.driver_standing(ZEBRA_PATIENCE_S) {
@@ -193,12 +209,14 @@ pub fn crossing_decision(control: Control, who: &Crosser, waited_ticks: u64, sir
             go(gap >= across_m / who.speed_mps.max(0.5) + gap_needed(who.caution, who.late))
         }
         Control::Jay { lanes } => {
-            // [r27-crossings] Only over a quiet street, and [r23-roads]
-            // never in front of a driver the spot has held.
-            if lanes > JAY_QUIET_LANES || t.driver_held_by_it(ZEBRA_PATIENCE_S) {
+            // [r23-roads] Never in front of a driver the spot has held.
+            if lanes >= JAY_MAX_LANES || t.driver_held_by_it(ZEBRA_PATIENCE_S) {
                 return Decision::Wait;
             }
-            if t.gap_s(MOVING_MPS) * who.gap_seen >= gap_needed(who.caution, who.late) {
+            // [r27-crossings] Over a wide street, time to get over the
+            // extra lanes too: nobody stops for a jaywalker.
+            let wide_s = lanes.saturating_sub(JAY_QUIET_LANES) as f32 * LANE_WIDTH_M / who.speed_mps.max(0.5);
+            if t.gap_s(MOVING_MPS) * who.gap_seen >= gap_needed(who.caution, who.late) + wide_s {
                 Decision::GoAgainst
             } else {
                 Decision::Wait
@@ -207,30 +225,59 @@ pub fn crossing_decision(control: Control, who: &Crosser, waited_ticks: u64, sir
     }
 }
 
-/// [r27-crossings] Must a driver in a lane give way to this person? The
-/// lane passes over the crossing at `lane_mid` heading `lane_dir` (unit);
-/// the crossing is `depth_half` metres deep either side of that point
-/// along the lane. The person is at `at` and `step` is the way they still
-/// have to go over (`World::feet_end` passes the rest of their way across:
-/// held only a tick or two ahead of their pace, drivers met people stepping
-/// in too late to stop, and on the big city near misses went from 10 to
-/// 210 and people hit from 0 to 25 in two days; a car covers 40-50 m a
-/// tick and needs about 20 m to stop). Yes while they are in the lane, or stepping into it within
-/// the tick; no once they are clear of it (gone on across, or off down the
-/// street), and never for someone elsewhere on the crossing.
-pub fn person_in_lane(lane_mid: Vec2, lane_dir: Vec2, depth_half: f32, at: Vec2, step: Vec2) -> bool {
-    let rel = at - lane_mid;
-    if rel.dot(lane_dir).abs() > depth_half + STRIP_SLACK_M {
-        return false;
+/// [r27-crossings] How far off a crossing's line (metres) someone still
+/// counts as on it: a walker at the kerb of a zebra, a rider wheeling over.
+/// Further off they have gone on down the street (flag 20: a car held 18 s
+/// by a cyclist who had ridden away).
+pub const OFF_CROSSING_M: f32 = 4.0;
+
+/// Where a lane passing over a crossing is to a person on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaneToPerson {
+    /// They are in it now (a driver over it is a near miss or worse).
+    In,
+    /// They step into it within `reach_m` (a tick's walk): out in the road,
+    /// it is theirs before a driver could see them in it.
+    Next,
+    /// They still have it to cross on their way over, further on.
+    Ahead,
+    /// Crossed already, or they are not on the crossing at all.
+    Clear,
+}
+
+/// [r27-crossings] Where the lane meeting crossing `pa..pb` at `lane_at`
+/// is to a person at `at` going over it towards `pb` (`to_b`) or `pa`,
+/// who covers `reach_m` metres before the next look.
+/// Measured along the crossing's own line, so a lane meeting it at an
+/// angle (an angled junction arm, a roundabout's ring) is held as soon as
+/// anyone starts over, not when they are almost in it. The first version
+/// measured along each lane and dropped anyone more than 2.5 m "along" it,
+/// which on a skewed crossing was most of the far lanes: drivers there met
+/// people too late to stop (near misses 31 -> 249 and people hit 2 -> 8 in
+/// two days on Harvey's DC2).
+pub fn lane_to_person(pa: Vec2, pb: Vec2, lane_at: Vec2, at: Vec2, to_b: bool, reach_m: f32) -> LaneToPerson {
+    let len = pa.distance(pb);
+    if len < 0.1 {
+        return LaneToPerson::Clear;
     }
-    let across = Vec2::new(-lane_dir.y, lane_dir.x);
-    let off = rel.dot(across);
-    let edge = LANE_HALF_M + BODY_HALF_M;
-    if off.abs() <= edge {
-        return true;
+    let u = (pb - pa) / len;
+    let rel = at - pa;
+    if rel.perp_dot(u).abs() > OFF_CROSSING_M {
+        return LaneToPerson::Clear;
     }
-    let toward = -step.dot(across) * off.signum();
-    toward > 0.0 && off.abs() - edge <= toward
+    let (up, ul) = (rel.dot(u), (lane_at - pa).dot(u));
+    if (ul - up).abs() <= LANE_HALF_M + BODY_HALF_M {
+        return LaneToPerson::In;
+    }
+    if (to_b && ul > up) || (!to_b && ul < up) {
+        if (ul - up).abs() <= LANE_HALF_M + BODY_HALF_M + reach_m {
+            LaneToPerson::Next
+        } else {
+            LaneToPerson::Ahead
+        }
+    } else {
+        LaneToPerson::Clear
+    }
 }
 
 #[cfg(test)]
@@ -285,9 +332,12 @@ mod tests {
     }
 
     #[test]
-    fn the_walk_light_is_walked_through_a_crawling_jam_but_not_a_moving_car() {
+    fn the_walk_light_is_walked_through_a_standing_jam_but_not_a_moving_car() {
         let jam = Seen { gap: 0.0, crawl_gap: 99.0, standing: 0.0, held: 0.0 };
-        assert_eq!(crossing_decision(Control::Signal { walk: true }, &person(), 0, false, &jam), Decision::Go);
+        assert_eq!(crossing_decision(Control::Signal { walk: true }, &person(), 0, false, &Seen { standing: JAM_STANDING_S, ..jam }), Decision::Go);
+        // A car just rolling off is no jam yet, however long they waited
+        // for the light: wait for it.
+        assert_eq!(crossing_decision(Control::Signal { walk: true }, &person(), 40, false, &jam), Decision::Wait);
         let car = Seen { gap: 0.5, crawl_gap: 0.5, standing: 0.0, held: 0.0 };
         assert_eq!(crossing_decision(Control::Signal { walk: true }, &person(), 0, false, &car), Decision::Wait);
         // A turning driver the crosswalk has held half a minute gets a gap.
@@ -324,10 +374,13 @@ mod tests {
     }
 
     #[test]
-    fn jaywalking_only_over_a_quiet_street_in_a_gap_they_like() {
+    fn jaywalkers_want_a_longer_gap_over_a_wider_street() {
         let gap = Seen { gap: 10.0, ..CLEAR };
         assert_eq!(crossing_decision(Control::Jay { lanes: 2 }, &person(), 0, false, &gap), Decision::GoAgainst);
-        assert_eq!(crossing_decision(Control::Jay { lanes: 4 }, &person(), 0, false, &gap), Decision::Wait);
+        // Four lanes: 7 m more to get over (5 s at a walk) on top of their margin.
+        assert_eq!(crossing_decision(Control::Jay { lanes: 4 }, &person(), 0, false, &Seen { gap: 8.0, ..CLEAR }), Decision::Wait);
+        assert_eq!(crossing_decision(Control::Jay { lanes: 4 }, &person(), 0, false, &gap), Decision::GoAgainst);
+        assert_eq!(crossing_decision(Control::Jay { lanes: 6 }, &person(), 0, false, &Seen { gap: 99.0, ..CLEAR }), Decision::Wait);
         assert_eq!(crossing_decision(Control::Jay { lanes: 2 }, &person(), 0, false, &Seen { gap: 2.0, ..CLEAR }), Decision::Wait);
         // Drink makes a short gap look long enough.
         let drunk = Crosser { gap_seen: 3.0, ..person() };
@@ -335,21 +388,25 @@ mod tests {
     }
 
     #[test]
-    fn a_driver_gives_way_only_to_someone_in_or_stepping_into_its_lane() {
-        // A lane heading +x through the crossing at the origin; across is +y.
-        let (mid, dir, half) = (Vec2::ZERO, Vec2::X, 1.8);
-        // In the lane.
-        assert!(person_in_lane(mid, dir, half, Vec2::new(0.3, 1.0), Vec2::ZERO));
-        // Two lanes over, walking away: no.
-        assert!(!person_in_lane(mid, dir, half, Vec2::new(0.0, 7.0), Vec2::new(0.0, 5.6)));
-        // Two lanes over, walking this way at a walker's tick: stepping in.
-        assert!(person_in_lane(mid, dir, half, Vec2::new(0.0, 7.0), Vec2::new(0.0, -5.6)));
-        // Standing still on the far side of the crossing: no.
-        assert!(!person_in_lane(mid, dir, half, Vec2::new(0.0, -7.0), Vec2::ZERO));
-        // Just past the lane, going on across: released.
-        assert!(!person_in_lane(mid, dir, half, Vec2::new(0.0, -2.6), Vec2::new(0.0, -5.6)));
-        // Flag 20: a rider who rode off down the street, 15 m beyond the
-        // crossing and in the lane's line: not on the crossing any more.
-        assert!(!person_in_lane(mid, dir, half, Vec2::new(15.0, 0.5), Vec2::new(16.0, 0.0)));
+    fn a_lane_is_held_from_when_someone_starts_over_until_they_are_past_it() {
+        use LaneToPerson::*;
+        // A crossing from (0,0) to (0,14): four lanes at y = 1.75, 5.25, 8.75, 12.25.
+        let (pa, pb) = (Vec2::ZERO, Vec2::new(0.0, 14.0));
+        let lanes = [1.75, 5.25, 8.75, 12.25].map(|y| Vec2::new(0.0, y));
+        let at = |p: Vec2, to_b: bool| lanes.map(|l| lane_to_person(pa, pb, l, p, to_b, 3.5));
+        // At the kerb about to go: every lane is ahead, the first one in reach.
+        assert_eq!(at(Vec2::new(0.0, -0.3), true), [In, Next, Ahead, Ahead]);
+        // Half way over: the lanes behind are free.
+        assert_eq!(at(Vec2::new(0.0, 7.0), true), [Clear, In, In, Next]);
+        // Going the other way, the same spot frees the other side.
+        assert_eq!(at(Vec2::new(0.0, 7.0), false), [Next, In, In, Clear]);
+        // Past the far kerb: nothing held.
+        assert_eq!(at(Vec2::new(0.0, 15.0), true), [Clear; 4]);
+        // Flag 20: ridden off down the street, 15 m from the crossing's line.
+        assert_eq!(at(Vec2::new(15.0, 7.0), true), [Clear; 4]);
+        // The review's case: a skewed lane meeting the crossing far from
+        // its own middle point is still ahead of someone starting over.
+        let skew = Vec2::new(3.0, 10.0);
+        assert_eq!(lane_to_person(pa, pb, skew, Vec2::new(0.0, 0.5), true, 2.0), Ahead);
     }
 }

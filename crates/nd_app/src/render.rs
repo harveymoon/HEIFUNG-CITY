@@ -115,7 +115,7 @@ mod swap;
 /// [layers] Map view: a flat street map with names and pins.
 mod mapview;
 pub use focus::{POLICE_GLOW, TRAFFIC_BLUE};
-pub use layers::danger_color;
+pub use layers::{danger_color, people_danger_color, PEOPLE_HIT, PEOPLE_NEAR};
 pub use nights::road_wear_color;
 pub use foot_wear::{pave_wear as foot_pave_wear, PAVE_FULL as FOOT_PAVE_FULL, PAVE_START as FOOT_PAVE_START};
 pub use mapview::{zone_tint as map_zone_tint, PIN_KEY as MAP_PIN_KEY, ROAD_KEY as MAP_ROAD_KEY};
@@ -705,6 +705,7 @@ impl Plugin for RenderPlugin {
         app.insert_gizmo_config(layers::LoadGizmos, bevy::gizmos::config::GizmoConfig { depth_bias: -1.0, line: bevy::gizmos::config::GizmoLineConfig { width: 5.0, ..default() }, ..default() });
         app.add_systems(Update, layers::load_gizmos.in_set(SimSet::Sync).after(lift_movers));
         app.add_systems(Update, layers::danger_gizmos.in_set(SimSet::Sync).after(lift_movers));
+        app.add_systems(Update, layers::people_danger_gizmos.in_set(SimSet::Sync).after(lift_movers));
         app.init_resource::<land_tiles::PickedTile>().add_systems(Update, land_tiles::land_tile_gizmos.in_set(SimSet::Sync).after(lift_movers));
         app.add_systems(Update, walk_network_gizmos.in_set(SimSet::Sync).after(lift_movers));
         app.add_plugins(pt_layers::PtLayersPlugin);

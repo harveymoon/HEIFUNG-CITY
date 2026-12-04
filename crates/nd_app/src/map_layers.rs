@@ -67,6 +67,8 @@ pub const MAP_LAYERS: &[MapLayer] = &[
     MapLayer { key: "traffic_types", label: "Traffic types", group: "Traffic", hotkey: "L", hint: "A disc under every vehicle by type", flag: |o| &mut o.traffic_types, legend: legend_traffic_types },
     // [clarity] (render/layers.rs `danger_gizmos`)
     MapLayer { key: "danger", label: "Traffic danger", group: "Traffic", hotkey: "", hint: "Crashes on the record per street: where accidents keep happening", flag: |o| &mut o.danger, legend: legend_danger },
+    // [r27-crossings] (render/layers.rs `people_danger_gizmos`)
+    MapLayer { key: "people_danger", label: "Danger to people", group: "Traffic", hotkey: "", hint: "Near misses and people hit by cars this week, per street: where people jaywalk for want of a crossing, and crosswalks drivers do not stop at", flag: |o| &mut o.people_danger, legend: legend_people_danger },
     MapLayer { key: "paths", label: "Pedestrian network", group: "Traffic", hotkey: "P", hint: "Lot loops, alleys and gates people walk", flag: |o| &mut o.paths, legend: legend_paths },
     // [walk-networks] (render/overlays.rs `sync_walk_networks`)
     MapLayer { key: "walk_networks", label: "Walk networks", group: "Traffic", hotkey: "", hint: "Every walkway coloured by the network it belongs to: places people cannot walk between show in different colours; buildings off the main network outlined", flag: |o| &mut o.walk_networks, legend: legend_walk_networks },
@@ -366,6 +368,22 @@ fn legend_danger(ui: &mut egui::Ui, ctx: &LegendCtx) {
     small(ui, &format!("per street, drawn over everything; rings are the crashes. From {} on a street, people living on it complain of a dangerous street", nd_sim::world::journeys::DANGEROUS_STREET));
     let worst = ctx.world.crashes_per_segment().first().map_or(0, |x| x.1);
     small(ui, &format!("{} crashes on the record; the worst street has {worst}", ctx.world.journeys.crash_sites.len()));
+}
+
+/// [r27-crossings] The Danger to people layer's key, and the worst streets
+/// in words ("Elm Street: dangerous for people: 12 near misses, 2 hit this
+/// week, most jaywalking: no crossing within 300 m").
+fn legend_people_danger(ui: &mut egui::Ui, ctx: &LegendCtx) {
+    ramp(ui, |t| linear(crate::render::people_danger_color(t)), "a near miss", "people hit");
+    swatches(ui, &[(linear(crate::render::PEOPLE_HIT), "a person hit".into()), (linear(crate::render::PEOPLE_NEAR), "a near miss".into())], false);
+    small(ui, "this week, per street. Drivers stop for people on crosswalks, not for jaywalkers: paint a crosswalk (Build, Roads, Crosswalk) where people cross, or slow the street");
+    let streets = ctx.world.people_danger();
+    if streets.is_empty() {
+        small(ui, "nobody hit or nearly hit this week");
+    }
+    for s in streets.iter().take(4) {
+        small(ui, &format!("{}: {}", s.name, s.summary()));
+    }
 }
 
 fn legend_crime(ui: &mut egui::Ui, _: &LegendCtx) {

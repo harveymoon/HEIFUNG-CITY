@@ -209,6 +209,28 @@ pub struct CrossingInfo {
     pub lanes: Vec<(LaneId, f32)>,
 }
 
+/// [r27-crossings] Where a person was hit or nearly hit: on a crosswalk
+/// (a zebra, a walk light, a push button: drivers must stop there), on an
+/// unmarked crossing (a dead end, a roundabout's lanes: nobody gives way),
+/// or jaywalking (no crossing at all: the walker's own risk).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum PedCause {
+    #[default]
+    Crosswalk,
+    Unmarked,
+    Jaywalk,
+}
+
+impl PedCause {
+    pub fn label(self) -> &'static str {
+        match self {
+            PedCause::Crosswalk => "on a crosswalk",
+            PedCause::Unmarked => "on an unmarked crossing",
+            PedCause::Jaywalk => "jaywalking",
+        }
+    }
+}
+
 /// A pedestrian hit or nearly hit, for the record.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PedIncident {
@@ -219,7 +241,29 @@ pub struct PedIncident {
     pub hurt: bool,
     /// Crossing against the light or mid-block.
     pub jaywalking: bool,
+    /// [r27-crossings] Where it happened (see `PedCause`).
+    #[serde(default)]
+    pub cause: PedCause,
 }
+
+/// [r27-crossings] A near miss or a person hit, kept a week by street for
+/// the "Danger to people" map layer and `World::people_danger`.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct DangerMark {
+    pub tick: u64,
+    pub pos: Vec2,
+    /// The street (road segment index) it happened on.
+    pub segment: u32,
+    pub hurt: bool,
+    pub cause: PedCause,
+    /// The driver broke the rules (did not stop for someone on a
+    /// crosswalk); otherwise the person took the risk (jaywalking, an
+    /// unmarked crossing in too short a gap).
+    pub driver_fault: bool,
+}
+
+/// [r27-crossings] How long danger marks are kept, ticks (a week).
+pub const DANGER_KEEP_TICKS: u64 = 7 * 24 * 60;
 
 /// The city's pedestrians: the day's counts and the walkers' state.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -233,6 +277,16 @@ pub struct Pedestrians {
     pub near_misses_total: u64,
     pub collisions_total: u64,
     pub recent: Vec<PedIncident>,
+    /// [r27-crossings] The last week's near misses and people hit, by
+    /// street (`DangerMark`).
+    #[serde(default)]
+    pub danger: Vec<DangerMark>,
+    /// [r27-crossings] Ever, by cause: near misses and people hit
+    /// (`[crosswalk, unmarked, jaywalk]`, `PedCause as usize`).
+    #[serde(default)]
+    pub near_by_cause: [u64; 3],
+    #[serde(default)]
+    pub hit_by_cause: [u64; 3],
     /// Walkers standing at a kerb waiting to cross, last tick.
     #[serde(skip)]
     pub waiting_now: u32,

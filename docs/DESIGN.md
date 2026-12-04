@@ -1254,12 +1254,22 @@ Citizens are rendered from their simulated positions every frame.
   [r27-crossings] One crossing rule (`crossing_rule.rs`, `crossing_decision`) for walkers and for
   riders crossing a street as walkers do: nobody crosses a signalled crosswalk or a push-button
   crossing against its light; a zebra in a lawful gap (1.6 s); an unmarked crossing in a gap long
-  enough to get over; a jaywalk (planned only by the bold) only over a street of two lanes or
-  fewer; nobody with lights and sirens coming. Drivers give way to a person only on the lane they
-  are in or have still to cross on their way over (`person_in_lane`), and go once they are clear; the
-  same for jaywalkers' emergency stops. Cyclists on the road are vehicles: they stop at their own
-  approach's stop line on red (running one is a rare offence, never into moving traffic), clear
-  a junction once in it, queue a bike's length apart. No automatic mid-block zebras: the player
+  enough to get over; a jaywalk (planned only by the bold) over fewer than five lanes, in a gap
+  that grows with the street's width (people jaywalk over quiet streets, seldom over busy ones);
+  nobody with lights and sirens coming; at a walk light a crawling jam is walked through only
+  once a car has stood there 20 s (`JAM_STANDING_S`). Drivers (Harvey 2026-12-04: "dont expect
+  cars to stop for you, the streets are dangerous"): on a crosswalk they stop for a person on
+  the lanes the person is in or still has to cross, measured along the crossing's own line
+  (`lane_to_person`), and go once each lane is clear; off one (jaywalking, unmarked) they only
+  brake hard for someone in their lane or stepping into it within a tick; they also look into
+  the lane they are changing into. Near misses and people hit are kept a week by street and
+  cause (crosswalk, unmarked, jaywalk; `World::people_danger`, `world/people_danger.rs`), shown
+  on the "Danger to people" map layer (`people_danger`), a person hit is in the news, and the
+  remote `crosswalk {action: danger}` lists them. Cyclists on the road are vehicles: they stop at
+  their own approach's stop line on red (running one is a rare offence, never into moving
+  traffic), never stop inside a junction for a light, do not ride into a junction where riders
+  going their way stand (`box_blocked`: they wait at the line), give way to walkers in their path
+  inside a junction too, and queue a bike's length apart, two abreast. No automatic mid-block zebras: the player
   places them (Road tool, Crosswalk; `crosswalk` remote command; `World::place_crosswalk`); an
   older save's automatic ones go once on load, those the player set up stay.
   Crowds are not queues: each person walks at their own pace (0.86-1.14x) and prefers a place

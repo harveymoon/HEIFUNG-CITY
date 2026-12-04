@@ -191,9 +191,26 @@ impl Traffic {
         // many lanes that is: three lanes of a street drawn in short pieces
         // was 10-25 m, and drivers saw a walker on the zebra too late to stop
         // (most of the people hit in Harvey's 9.5k city).
+        let mut prev_base = base;
         for k in car.idx..(car.idx + FEEDER_DEPTH).min(car.route.len()) {
             let l = car.route[k];
             if k > car.idx && self.net.lanes[car.route[k - 1] as usize].is_beside(l) {
+                // [r27-crossings] A lane change ahead: the lane it moves
+                // into runs beside this one, so someone on a crossing over
+                // it is as far on. Drivers looked only down their own lane
+                // and changed lanes over a crosswalk into someone walking
+                // there (most of the people hit on crosswalks once drivers
+                // stopped holding every lane of a crossing).
+                if let Some(hs) = self.peds.holds.get(&l) {
+                    for h in hs {
+                        take(prev_base + h.s, PED_BRAKE, Wait::Yield);
+                    }
+                }
+                if let Some(hs) = self.peds.watch.get(&l) {
+                    for h in hs {
+                        take(prev_base + h.s, PED_EMERGENCY_BRAKE, Wait::Yield);
+                    }
+                }
                 break;
             }
             if let Some(hs) = self.peds.holds.get(&l) {
@@ -219,6 +236,7 @@ impl Traffic {
                     take(base + s, PED_BRAKE, if self.legacy_rules() { Wait::Yield } else { Wait::Signal });
                 }
             }
+            prev_base = base;
             base += self.net.lanes[l as usize].length;
             if base > PED_LOOKAHEAD {
                 break;

@@ -527,9 +527,10 @@ Streets get no automatic mid-block crosswalks: junctions keep theirs (set in the
 `crosswalk` with `action`:
 - `list` (default): the placed crosswalks (`placed: [{at, dir, kind}]`).
 - `place`: `at` [x, y] on a street, `kind` `zebra` (default, $400) | `button` (+$1,500) | `footbridge` (+$18,000). Refused near a junction (its crosswalks are the editor's), within 12 m of another crossing over the street, on a highway, bridge, deck or in a tunnel, or without the money.
-- `move`: `at` (a placed crosswalk, within 6 m), `to` [x, y]: it keeps its kind; free.
+- `move`: `at` (a placed crosswalk, within 6 m), `to` [x, y]: it keeps its kind; built anew there under the same checks and price as `place` (a footbridge may not stand in another's way), less half the old one's button or footbridge (as on `remove`).
 - `remove`: `at`: half a button's or footbridge's price back.
-- `undo`: takes back the last place, move or remove (and its money).
+- `undo`: takes back the last place, move or remove (and its money), and nothing else: other crosswalk edits since (the Intersection editor's) stay.
+- `danger`: danger to people this week, by street, worst first (`streets: [{segment, name, at, near_misses, hit, by_cause {crosswalk, unmarked, jaywalk}, driver_fault, nearest_crossing_m, summary}]`) and the totals ever (`near_misses_by_cause`, `hit_by_cause`). The map layer `people_danger` ("Danger to people") shows the same; a person hit is in the news.
 
 Every reply: `done`, `placed`, `treasury`, `undo` (what an undo would take back, or null).
 
@@ -539,7 +540,7 @@ Every reply: `done`, `placed`, `treasury`, `undo` (what an undo would take back,
 {"cmd": "crosswalk", "action": "undo"}
 ```
 
-Crossing rules (one rule for walkers, and for riders crossing a street as walkers do): at a signalled crosswalk only on the walk light (nobody crosses against it), at a push button on its light, at a zebra in a lawful gap, at an unmarked crossing in a gap long enough to get over; a jaywalk only over a quiet street (two lanes or fewer). Drivers give way only to someone in their lane or still to cross it on their way over (not for lanes they have left, nor for someone gone off down the street), and go once they are clear. Cyclists on the road obey signals (running a red is a rare offence, never into moving traffic), stop at their own approach's stop line, clear a junction once in it, and queue a bike's length apart.
+Crossing rules (one rule for walkers, and for riders crossing a street as walkers do): at a signalled crosswalk only on the walk light (nobody crosses against it), at a push button on its light, at a zebra in a lawful gap, at an unmarked crossing in a gap long enough to get over; a jaywalk over fewer than five lanes, in a gap long enough for the jaywalker's caution and the street's width (people jaywalk over quiet streets, seldom over fast busy ones). On a crosswalk drivers stop for someone in their lane or still to cross it (not for lanes they have left, nor for someone gone off down the street); off one (jaywalking, an unmarked crossing) they only brake for someone actually in their lane, so jaywalkers carry the risk (Harvey: "dont expect cars to stop for you"). Cyclists on the road obey signals (running a red is a rare offence, never into moving traffic), wait at their own approach's stop line, never stop inside a junction for a signal, give way to walkers in their path, and queue a bike's length apart.
 
 ### Placing buildings
 

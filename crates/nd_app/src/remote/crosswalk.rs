@@ -38,10 +38,31 @@ pub fn command(cmd: &Value, w: &mut World) -> Result<Value, String> {
             Some(json!({ "removed": v2(at) }))
         }
         "undo" => Some(json!({ "undone": w.undo_crosswalk()? })),
-        other => return Err(format!("unknown action {other:?}: list|place|move|remove|undo")),
+        "danger" => return Ok(danger(w)),
+        other => return Err(format!("unknown action {other:?}: list|place|move|remove|undo|danger")),
     };
     let placed: Vec<Value> = w.placed_crosswalks().into_iter().map(|(at, dir, u)| json!({ "at": v2(at), "dir": v2(dir), "kind": kind_label(u) })).collect();
     Ok(json!({ "ok": true, "done": done, "placed": placed, "treasury": round(w.economy.treasury), "undo": w.crosswalks.tool_undo.as_ref().map(|u| u.label.clone()) }))
+}
+
+/// [r27-crossings] `action: danger`: the week's near misses and people hit
+/// by street (worst first) and the totals ever by cause.
+fn danger(w: &World) -> Value {
+    let causes = ["crosswalk", "unmarked", "jaywalk"];
+    let streets: Vec<Value> = w
+        .people_danger()
+        .iter()
+        .map(|s| {
+            json!({
+                "segment": s.segment.0, "name": s.name, "at": v2(s.at), "near_misses": s.near_misses, "hit": s.hit,
+                "by_cause": causes.iter().zip(s.by_cause).map(|(k, n)| (k.to_string(), json!(n))).collect::<serde_json::Map<_, _>>(),
+                "driver_fault": s.driver_fault, "nearest_crossing_m": round(s.nearest_crossing_m.min(1.0e6)), "summary": s.summary(),
+            })
+        })
+        .collect();
+    let p = &w.peds;
+    let by = |v: [u64; 3]| causes.iter().zip(v).map(|(k, n)| (k.to_string(), json!(n))).collect::<serde_json::Map<_, _>>();
+    json!({ "ok": true, "streets": streets, "near_misses_by_cause": by(p.near_by_cause), "hit_by_cause": by(p.hit_by_cause), "near_misses_total": p.near_misses_total, "hit_total": p.collisions_total })
 }
 
 /// A placed crosswalk's kind as the command takes it.
