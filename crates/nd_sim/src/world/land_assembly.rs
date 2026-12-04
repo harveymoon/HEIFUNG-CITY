@@ -135,8 +135,17 @@ impl World {
         // picked (a neighbour's building to buy out came last) buys what it
         // can afford of them, in pick order: the empty plots first. Each
         // prefix of the picks passed the shape tests above.
+        // [r26-backlots] (re-review) And keeps a week's running costs in
+        // hand after the deposit: buying down to its last $200 left farms
+        // that grew unable to pay their way (blas62: 8 of 31 farms closed in
+        // 30 days against main's 3).
+        let reserve = if crate::estate::is_farm(kind) {
+            self.buildings[bid].business.as_ref().map_or(0.0, |z| z.books.iter().rev().take(7).map(|d| d.spend).sum::<f32>()).max(200.0)
+        } else {
+            200.0
+        };
         if crate::estate::is_farm(kind) {
-            while picked.len() > 1 && (prices.iter().sum::<f64>() * LAND_DEPOSIT) as f32 + 200.0 > money {
+            while picked.len() > 1 && (prices.iter().sum::<f64>() * LAND_DEPOSIT) as f32 + reserve > money {
                 picked.pop();
                 prices.pop();
             }
@@ -146,7 +155,7 @@ impl World {
         }
         let price: f64 = prices.iter().sum();
         let deposit = (price * LAND_DEPOSIT) as f32;
-        if money < deposit + 200.0 {
+        if money < deposit + reserve {
             return false;
         }
         let firm = self.firm_of(bid);
