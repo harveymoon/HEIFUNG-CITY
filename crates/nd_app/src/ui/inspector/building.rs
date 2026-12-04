@@ -3,12 +3,16 @@
 
 use super::*;
 
-/// A selected building, most important first: its name, then what it is
-/// (zone, business, district, tier) as coloured tags, then only the
-/// sections that apply to it. A business shows its books and a cash-flow
-/// sparkline and no homes; a block of flats shows its homes; the people in
-/// it are a grid of faces that select them.
-pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, assets: &GameAssets, id: nd_sim::BuildingId) {
+/// [r27-panes] A selected building in the side pane's one design
+/// (`ui/card.rs`): the header (its name, what it is as coloured chips, what
+/// it is doing now in one line, the alarms), the actions (`act`: Follow,
+/// Zoom to, Flag; Bulldoze and Rush where they apply), the key facts as a
+/// grid of words, then the sections the player opens, each remembered per
+/// card: Construction (a site or a demolition), the shopping centre or
+/// joined site, Business, Units, What it does (service, plant, transit,
+/// park, parking), People, Money, Pollution, Place and land, History.
+pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, assets: &GameAssets, id: nd_sim::BuildingId, act: &mut dyn FnMut(&mut egui::Ui, &Sim)) {
+    use crate::ui::card;
     // [free-placement] A bulldoze confirmed last frame: it goes, and its
     // ground back to the zoning plan.
     // [fix/review-app] Keyed by the city too: a loaded city reuses ids, and
@@ -38,12 +42,10 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     let group = w.plant_group_of(id);
     match &group {
         Some(g) => {
-            ui.label(egui::RichText::new(&g.name).font(crate::ui::theme::title()).color(IVORY).strong());
-            hint(ui, &format!("{} lots run as one; this one is {}", g.members.len(), b.name));
+            card::title(ui, &g.name);
+            card::note(ui, &format!("{} lots run as one; this one is {}", g.members.len(), b.name));
         }
-        None => {
-            ui.label(egui::RichText::new(&b.name).font(crate::ui::theme::title()).color(IVORY).strong());
-        }
+        None => card::title(ui, &b.name),
     }
     // [tenants] [r25-quickfix] PT31-18: a tenant says first which building
     // it is in (a click on the map picks the host, so this card is reached
@@ -63,8 +65,7 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     let shown = w.shown_use(id);
     let zone_col = crate::ui::theme::rgb_f(crate::map_layers::zone_hue(shown));
     let style = nd_procgen::building_style(w, id, &assets.rules, Some(&sim.styles));
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
+    card::chips(ui, |ui| {
         tag(ui, shown.label(), zone_col);
         if let Some(bz) = &b.business {
             tag(ui, &capitalise(bz.kind.label()), GOLD);
@@ -88,47 +89,115 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
             tag(ui, &d.name, egui::Color32::from_rgb(200, 140, 230));
         }
     });
-    // [pt-growth] (F25) While the old building comes down the fields
-    // already describe its successor: say which is which, so a hut being
-    // pulled down does not read as "9 floors".
-    // [w1] With the planned height, and on a plain demolition whatever is
-    // planned for the plot.
-    let next = w.site_plan(id).and_then(|p| p.next);
-    match &b.demolition {
-        Some(d) if d.clear_lot => {
-            let then = next.as_ref().map_or(String::new(), |n| format!("  ·  then {}{}{}", if n.joins { "part of " } else { "" }, n.name, size_after(", ", n.floors, n.height_m)));
-            hint(ui, &format!("coming down: {} floor{} {} {}{then}", d.floors, crate::ui::fmt::s(d.floors), d.tier.label().to_lowercase(), d.land_use.label().to_lowercase()));
-        }
-        Some(d) => hint(ui, &format!("coming down: {} floor{} {} {}  ·  then {}{}", d.floors, crate::ui::fmt::s(d.floors), d.tier.label().to_lowercase(), d.land_use.label().to_lowercase(), style.map_or("a new building", |s| s.label()), size_after(", ", b.floors, w.building_height(id)))),
-        None => {
-            let started = if b.construction.is_some() { "started" } else { "built" };
-            // [r19-ui] The style only when it says more than the tag above
-            // (a police station's style is "police station").
-            let kind = b.service.map(|s| s.kind.label()).or(b.plant.map(|k| k.label()));
-            let style = style.map(|s| s.label()).filter(|s| !kind.is_some_and(|k| k.eq_ignore_ascii_case(s)));
-            let style = style.map_or(String::new(), |s| format!("{s}  ·  "));
-            // [r19-qa2] A beach or a park has no floors to count.
-            let floors = if b.floors == 0 { String::new() } else { format!("{} floor{}  ·  ", b.floors, crate::ui::fmt::s(b.floors)) };
-            hint(ui, &format!("{style}{floors}{started} day {}", fmt::day(b.built_tick)));
-        }
-    }
+    // What it is doing now, in one line.
+    let (now, now_col) = building_status(w, id, b);
+    card::status(ui, &now, now_col);
+    // Alarms, before anything else.
     // [pt-walk] Cut off from the rest of the city on foot or by road.
     for line in w.lot_link_warnings(b.lot) {
         ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(&line).color(egui::Color32::from_rgb(255, 130, 80)).strong());
+            card::alert(ui, &line, egui::Color32::from_rgb(255, 130, 80));
             // [walk-networks] Which places it is joined to on foot.
             if line.contains("pedestrian") {
                 crate::map_layers::walk_networks_button(ui);
             }
         });
     }
-    // [feat/pt-ux] What it is and what it does for the city, first.
+    if b.is_derelict() {
+        // [r15-polish] Worn past use, not empty (F11): nobody new moves in or
+        // shops here, but those already living or working here stay.
+        card::alert(ui, "Dilapidated: nobody new moves in", WARN).on_hover_text("Worn past use (condition under 30%): nobody new moves in, opens up or shops here; people already living or working here stay until it is refitted or rebuilt.");
+    }
+    if b.plant.is_none() && b.powered < 0.98 && b.construction.is_none() {
+        card::alert(ui, &format!("Underpowered: {:.0}% of {:.1} MW, {} dark hours today", b.powered * 100.0, nd_sim::power::demand_mw(b), b.unpowered_hours_today), WARN);
+    }
+    // [r25-keep] (PT30-13) Standing on ground since zoned for another use.
+    if let Some(note) = w.rezoned_note(id).filter(|_| b.demolition.is_none()) {
+        card::alert(ui, &capitalise(&note), crate::ui::theme::AMBER).on_hover_text("The zoning changed under this building. It stays as it is; when it is sold to a developer, abandoned, burned down or bulldozed, the lot takes the new zone and what that zone wants is built.");
+    }
+    // [r25-tall] (Harvey flag 10) The land market pressing on it, or sold.
+    // [r25-dense] Worked out once a game hour, not every frame (it looks
+    // for the towers over the whole city).
+    let note_key = egui::Id::new(("inspector_redev_note", sim.generation, id));
+    let hour = w.clock.tick / 60;
+    let redev = match ui.ctx().data(|d| d.get_temp::<(u64, Option<String>)>(note_key)) {
+        Some((h, n)) if h == hour => n,
+        _ => {
+            let n = w.redev_note(id);
+            ui.ctx().data_mut(|d| d.insert_temp(note_key, (hour, n.clone())));
+            n
+        }
+    };
+    if let Some(note) = redev {
+        card::alert(ui, &capitalise(&note), crate::ui::theme::AMBER).on_hover_text("A building on land worth far more than it (a cheap block on dear land, a low-rise beside a tower, a use the zoning no longer allows) gets developers' offers: a few such buildings in a hundred are sold and rebuilt each year (a game year is 4 days). Tenants get notice first. The city's own buildings, parks, historic districts and towers are never sold this way.");
+    }
+    // [events] A rave on tonight (or the scene round an old warehouse).
+    crate::ui::nights::rave_line(ui, w, id);
+    // ── Actions ──
+    card::actions(ui, |ui| {
+        act(ui, sim);
+        // [free-placement] The city's own: its ground is out of the zoning,
+        // and the player may bulldoze it (a second click confirms).
+        if w.is_city_building(id) && b.rail.is_none() && b.port.is_none() {
+            let armed = ui.ctx().data(|d| d.get_temp::<bool>(bulldoze)).unwrap_or(false);
+            if !armed {
+                if ui.button("Bulldoze").on_hover_text("City ground, out of the zoning: pull it down; its ground goes back to whatever the zoning plan has there").clicked() {
+                    ui.ctx().data_mut(|d| d.insert_temp(bulldoze, true));
+                }
+            } else {
+                if ui.button(egui::RichText::new("Confirm bulldoze").color(WARN)).clicked() {
+                    ui.ctx().data_mut(|d| {
+                        d.remove::<bool>(bulldoze);
+                        d.insert_temp(bulldoze.with("go"), true);
+                    });
+                }
+                if ui.button("Cancel").clicked() {
+                    ui.ctx().data_mut(|d| d.remove::<bool>(bulldoze));
+                }
+            }
+        }
+        // [r19-civic] One of the city's own: a rush opens it now for a
+        // share of its price.
+        if b.construction.as_ref().is_some_and(|c| c.civic.is_some()) && b.demolition.is_none() {
+            if let Some(price) = w.rush_price(id) {
+                let afford = w.economy.treasury >= price;
+                if ui.add_enabled(afford, egui::Button::new(format!("Rush: open now for {price:.0}"))).on_hover_text("Double shifts and materials by courier: the site opens at once, paid from the treasury.").clicked() {
+                    ui.ctx().data_mut(|d| d.insert_temp(rush_id, true));
+                }
+            }
+        }
+    });
+    if let Some(err) = ui.ctx().data(|d| d.get_temp::<String>(bulldoze.with("err"))) {
+        ui.label(egui::RichText::new(format!("Not bulldozed: {err}")).small().color(WARN));
+    }
+    // [feat/pt-ux] What it is and what it does for the city.
     if let Some((what, gives)) = super::about::about(w, id) {
         egui::Frame::new().fill(egui::Color32::from_rgba_unmultiplied(40, 34, 20, 140)).corner_radius(4.0).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new(what).color(IVORY));
-            ui.label(egui::RichText::new(gives).small().color(egui::Color32::from_gray(190)));
+            ui.add(egui::Label::new(egui::RichText::new(what).color(IVORY)).wrap());
+            ui.add(egui::Label::new(egui::RichText::new(gives).small().color(card::SOFT)).wrap());
         });
+    }
+    // ── Key facts ──
+    card::facts(ui, "building", building_facts(b, style.map(|s| s.label())));
+    ui.separator();
+
+    // ── Sections ──
+    let mut pick: Option<Selection> = None;
+    // [pt-growth] A demolition or a building site: how far, when, why.
+    let next = w.site_plan(id).and_then(|p| p.next);
+    if b.demolition.is_some() || b.construction.is_some() {
+        let title = if b.demolition.is_some() { "Demolition" } else { "Construction" };
+        let pct = b.demolition.as_ref().map(|d| d.progress).or(b.construction.as_ref().map(|c| c.progress)).unwrap_or(0.0);
+        card::section(ui, "building", "construction", title, &format!("{:.0}%", pct * 100.0), true, |ui| {
+            if let Some(y) = construction_lines(ui, w, id, b, next.as_ref()) {
+                pick = Some(Selection::Building(y));
+            }
+        });
+    }
+    if let Some(s) = pick.take() {
+        *selection = s;
+        return;
     }
     // [p2-look] A mall's shops, anchors, food court, owner, car park and
     // reach; a site grown over the plots next door.
@@ -142,360 +211,391 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
         return;
     }
     super::site::joined_site_section(ui, w, id);
-    // [free-placement] The city's own: its ground is out of the zoning, and
-    // the player may bulldoze it (a second click confirms).
-    if w.is_city_building(id) && b.rail.is_none() && b.port.is_none() {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new("City ground, out of the zoning").small().weak());
-            let armed = ui.ctx().data(|d| d.get_temp::<bool>(bulldoze)).unwrap_or(false);
-            if !armed {
-                if ui.small_button("Bulldoze").on_hover_text("Pull it down; its ground goes back to whatever the zoning plan has there").clicked() {
-                    ui.ctx().data_mut(|d| d.insert_temp(bulldoze, true));
-                }
-            } else {
-                if ui.small_button(egui::RichText::new("Confirm bulldoze").color(WARN)).clicked() {
-                    ui.ctx().data_mut(|d| {
-                        d.remove::<bool>(bulldoze);
-                        d.insert_temp(bulldoze.with("go"), true);
-                    });
-                }
-                if ui.small_button("Cancel").clicked() {
-                    ui.ctx().data_mut(|d| d.remove::<bool>(bulldoze));
-                }
-            }
-            if let Some(err) = ui.ctx().data(|d| d.get_temp::<String>(bulldoze.with("err"))) {
-                ui.label(egui::RichText::new(format!("Not bulldozed: {err}")).small().color(WARN));
-            }
-        });
-    }
-    // [events] A rave on tonight (or the scene round an old warehouse).
-    crate::ui::nights::rave_line(ui, w, id);
-    // Alarms, before anything else.
-    if w.services.is_burning(id) {
-        ui.label(egui::RichText::new("ON FIRE").strong().color(egui::Color32::from_rgb(255, 110, 60)));
-    }
-    if b.is_derelict() {
-        // [r15-polish] Worn past use, not empty (F11): nobody new moves in or
-        // shops here, but those already living or working here stay.
-        ui.label(egui::RichText::new("DILAPIDATED").strong().color(WARN)).on_hover_text("Worn past use (condition under 30%): nobody new moves in, opens up or shops here; people already living or working here stay until it is refitted or rebuilt.");
-    }
-    // [r25-keep] (PT30-13) Standing on ground since zoned for another use.
-    if let Some(note) = w.rezoned_note(id).filter(|_| b.demolition.is_none()) {
-        ui.label(egui::RichText::new(capitalise(&note)).color(WARN)).on_hover_text("The zoning changed under this building. It stays as it is; when it is sold to a developer, abandoned, burned down or bulldozed, the lot takes the new zone and what that zone wants is built.");
-    }
-    // [r25-tall] (Harvey flag 10) The land market pressing on it, or sold.
-    // [r25-dense] Worked out once a game hour, not every frame (it looks
-    // for the towers over the whole city).
-    let note_key = egui::Id::new(("inspector_redev_note", sim.generation, id));
-    let hour = w.clock.tick / 60;
-    let note = match ui.ctx().data(|d| d.get_temp::<(u64, Option<String>)>(note_key)) {
-        Some((h, n)) if h == hour => n,
-        _ => {
-            let n = w.redev_note(id);
-            ui.ctx().data_mut(|d| d.insert_temp(note_key, (hour, n.clone())));
-            n
-        }
-    };
-    if let Some(note) = note {
-        ui.label(egui::RichText::new(capitalise(&note)).color(WARN)).on_hover_text("A building on land worth far more than it (a cheap block on dear land, a low-rise beside a tower, a use the zoning no longer allows) gets developers' offers: a few such buildings in a hundred are sold and rebuilt each year (a game year is 4 days). Tenants get notice first. The city's own buildings, parks, historic districts and towers are never sold this way.");
-    }
-    // [r25-dense] (Harvey's answer 4) Split flats and rooftop storeys.
-    if b.split > 0 && b.land_use == nd_sim::LandUse::Residential {
-        let was = nd_sim::buildings::split_homes(b.tier, 0);
-        ui.label(format!("Split flats: {} per floor (was {was})", b.homes_per_floor())).on_hover_text("Its landlord divided the flats smaller while cheap homes were short: more, smaller homes on the same floors, each cheaper (x0.8, x0.6), dearer a square metre. Joined again, slowly, when the shortage is over and the homes stand free.");
-    }
-    if b.rooftop > 0 {
-        ui.label(format!("Rooftop storeys: {} added on the roof", b.rooftop)).on_hover_text("A full cheap block on a crowded block grows a storey or two on its roof where the height limit allows: the cheapest new homes after splitting flats.");
-    }
-    if let Some(d) = w.lot_block(b.lot).filter(|_| b.land_use == nd_sim::LandUse::Residential) {
-        ui.label(format!("Block: {:.0} people a hectare, {:.0}% cheap homes{}", d.per_ha, d.low_share * 100.0, if d.dense_poor_full() { ", full: stays cheap" } else { "" })).on_hover_text("Who lives on this 64 m block, counted at midnight (the Density map layer). A dense block full of cheap homes stays cheap whatever the land is worth: its flats are split and storeys added before anything is rebuilt, and a rebuild keeps at least as many homes.");
-    }
-    // [pt-growth] A demolition: why, how far, and when the lot is clear.
-    if let Some(d) = &b.demolition {
-        let ready = w.clock.after_work_hours(d.work_hours_left());
-        // [r19-qa3] The bar says only how far (the clear time ran past the
-        // pane, as the construction bar's did: r19-qa2 QA5).
-        ui.add(egui::ProgressBar::new(d.progress).desired_height(18.0).fill(egui::Color32::from_rgb(190, 90, 60)).text(format!("BEING DEMOLISHED {:.0}%", d.progress * 100.0)));
-        let then = match next.as_ref() {
-            _ if !d.clear_lot => format!("then the new building goes up{}", size_after(": ", b.floors, w.building_height(id))),
-            Some(n) if n.joins => format!("then part of {}{}", n.name, size_after(": ", n.floors, n.height_m)),
-            Some(n) => format!("then {}{}", n.name, size_after(": ", n.floors, n.height_m)),
-            None => "then a vacant lot (nothing planned yet)".to_string(),
-        };
-        ui.label(egui::RichText::new(format!("Clear about day {} {}  ·  {}  ·  {then}  ·  wrecking crew {}/{}  ·  rubble {} of {} loads hauled  ·  crews work 08:00-17:00", fmt::day(ready), fmt::hhmm(ready), capitalise(d.reason.label()), b.workers.len(), b.jobs, d.loads, nd_sim::Demolition::loads_for(d.floors))).small());
-    }
-    if let Some(c) = b.construction.as_ref().filter(|_| b.demolition.is_none()) {
-        let (homes, jobs) = b.planned_capacity();
-        // [pt-growth] Sites work the working day only: when it should be done.
-        let carry = if w.site_carried(id) { nd_sim::world::CARRY_PACE } else { 1.0 };
-        let ready = w.clock.after_work_hours(c.work_hours_left() / carry);
-        let left = format!("done about day {} {}", fmt::day(ready), fmt::hhmm(ready));
-        let status = if c.blocked.is_some() { ", on hold" } else if c.waiting_for_materials() { if c.ordered { ", waiting for materials (truck on its way)" } else { ", waiting for materials" } } else { "" };
-        // [r2-traffic] A site no truck can get to says so (K6).
-        if let Some(k) = c.blocked {
-            ui.label(egui::RichText::new(format!("! {}: the site waits until a road leads here", capitalise(k.text()))).strong().color(egui::Color32::from_rgb(255, 130, 80)));
-        }
-        // [r19-qa2] The bar says only how far; when and why on the line
-        // under it (the whole sentence in the bar ran past the pane).
-        ui.add(egui::ProgressBar::new(c.progress).desired_height(18.0).fill(egui::Color32::from_rgb(200, 150, 60)).text(format!("UNDER CONSTRUCTION {:.0}%", c.progress * 100.0)));
-        ui.label(egui::RichText::new(format!("{}{status}", capitalise(&left))).small());
-        // [r25-flags] (PT30-6, Harvey: "0% built, how can I check its
-        // progress? is it stalled?") What it is doing or waiting for, in
-        // one line: the stage, and when it waits, for what and where that is.
-        if let Some((key, text)) = w.site_holdup(id) {
-            let col = match key {
-                "building" => GOOD,
-                "night" => egui::Color32::from_gray(170),
-                "access" => egui::Color32::from_rgb(255, 130, 80),
-                _ => GOLD,
-            };
-            ui.label(egui::RichText::new(text).small().strong().color(col));
-        }
-        // [r22-islands] No road at all: by works barge.
-        if let Some(n) = w.site_barge_note(id) {
-            ui.label(egui::RichText::new(n).small().color(egui::Color32::from_rgb(120, 220, 245)));
-        }
-        // [r19-flagsS] (Harvey FL15) No road to the door: carried up by hand.
-        if let Some(k) = w.carried_site(id) {
-            let up = if k.climb_m >= 1.0 { format!(", {:.0} m up", k.climb_m) } else { String::new() };
-            ui.label(egui::RichText::new(format!("No road to the door: the lorries stop on {} and the crew carries everything up the path and steps by hand ({:.0} m{up}). Slower and dearer: the work takes a quarter longer and the labour costs a quarter more.", k.street, k.metres)).small().color(egui::Color32::from_rgb(120, 220, 245)));
-        }
-        // [w1] What it will be when it tops out.
-        if let Some(n) = next.as_ref() {
-            if n.floors > 0 {
-                ui.label(egui::RichText::new(format!("Planned: {} floor{}, about {:.0} m high when finished", n.floors, crate::ui::fmt::s(n.floors), n.height_m)).strong().color(egui::Color32::from_rgb(120, 220, 245)));
-            }
-        }
-        ui.label(egui::RichText::new(format!("{} of {} deliveries in  ·  {:.1} days of work in all  ·  site crew {}/{}  ·  will have {} home{} and {} job{}", c.deliveries, nd_sim::Construction::DELIVERIES, c.days, b.workers.len(), b.jobs, homes, crate::ui::fmt::s(homes), jobs, crate::ui::fmt::s(jobs))).small());
-        // [r19-civic] One of the city's own: it works once it opens; a rush
-        // opens it now for a share of its price.
-        if c.civic.is_some() {
-            ui.label(egui::RichText::new("The city's own building: no service, power, staff or transit until it opens. Paid for when placed; the builder is paid out of that.").small().color(egui::Color32::from_rgb(120, 220, 245)));
-            if let Some(price) = w.rush_price(id) {
-                let afford = w.economy.treasury >= price;
-                let rush = ui.add_enabled(afford, egui::Button::new(format!("Rush: open it now for {price:.0}"))).on_hover_text("Double shifts and materials by courier: the site opens at once, paid from the treasury.");
-                if rush.clicked() {
-                    ui.ctx().data_mut(|d| d.insert_temp(rush_id, true));
-                }
-            }
-        }
-        // [r14-builders] Who is building it ([r16-docs] above the long
-        // materials table, so it shows at the default inspector height).
-        if let Some(yard) = builders::site_builder(ui, w, id) {
-            *selection = Selection::Building(yard);
-            return;
-        }
-        // [r14-materials] What it is built of, stage by stage, and the pile.
-        materials_section(ui, w, id);
-    }
-    if b.plant.is_none() && b.powered < 0.98 && b.construction.is_none() {
-        ui.label(egui::RichText::new(format!("UNDERPOWERED: {:.0}% of {:.1} MW, {} dark hours today", b.powered * 100.0, nd_sim::power::demand_mw(b), b.unpowered_hours_today)).color(WARN));
-    }
-    // [dirty-industry] Dirty itself, dirty neighbours, poisoned ground.
-    let pick = dirt_lines(ui, w, id);
-    if let Some(src) = pick {
-        *selection = Selection::Building(src);
-        return;
-    }
-
-    // [supertall] height, rank, and a league tower's record, up top
-    crate::ui::skyline::building_section(ui, w, id, selection, &sim.building_tops, &assets.rules);
 
     // ── The business ──
     if let Some(bz) = &b.business {
         // [r15-lots] (F10) A site's business is not open yet, and the
         // people on its payroll are the building crew, not its staff.
         let site = b.construction.is_some();
-        section(ui, if site { "BUSINESS  ·  OPENS WHEN BUILT" } else if bz.closed { "BUSINESS  ·  CLOSED" } else { "BUSINESS" });
-        ui.horizontal_wrapped(|ui| {
-            // [r19-ui] Dollars, separators, and no "+0" / "-0" on a quiet day.
-            let flow = |sign: &str, v: f32| if v.round() == 0.0 { "0".to_string() } else { format!("{sign}{}", fmt::dollars(v as f64)) };
-            figure(ui, "cash", fmt::dollars(bz.money as f64), if bz.money < 0.0 { WARN } else { IVORY });
-            figure(ui, "today in", flow("+", bz.revenue_today), GOOD);
-            figure(ui, "today out", flow("-", bz.spend_today), WARN);
-            figure(ui, if site { "site crew" } else { "staff" }, format!("{}/{}", b.workers.len(), b.jobs), IVORY);
-        });
-        cashflow(ui, &bz.books, (bz.revenue_today, bz.spend_today));
-        // [ledger] Its rent and its account.
-        if bz.rent_day > 0.0 {
-            hint(ui, &format!("rent {:.0}/day for {:.0} m² to {}", bz.rent_day, w.business_area(id), crate::remote::ledger::account_name(w, w.landlord_of(w.host_of(id)))));
-        }
-        crate::ui::ledger::account_section(ui, w, nd_sim::bank::Account::Business(id), "account");
-        // [relocate] A business that lost its old building to a buyout.
-        if let Some(from) = &bz.moved_from {
-            ui.label(egui::RichText::new(format!("moved from {from}")).small().color(GOLD));
-        }
-        // [economy] why it is here and how it is doing
-        crate::ui::pressure::business_story(ui, w, id);
-        // [r14-builders] A builder's jobs and yard; a merchant's counter.
-        match bz.kind {
-            nd_sim::BusinessKind::Contractor => {
-                if let Some(s) = builders::contractor(ui, w, id) {
-                    *selection = Selection::Building(s);
-                    return;
-                }
+        let state = if site { "opens when built" } else if bz.closed { "closed" } else { "open" };
+        card::section(ui, "building", "business", "Business", &format!("{}  ·  {state}", capitalise(bz.kind.label())), true, |ui| {
+            // [economy] why it is here and how it is doing
+            crate::ui::pressure::business_story(ui, w, id);
+            cashflow(ui, &bz.books, (bz.revenue_today, bz.spend_today));
+            // [relocate] A business that lost its old building to a buyout.
+            if let Some(from) = &bz.moved_from {
+                ui.label(egui::RichText::new(format!("moved from {from}")).small().color(GOLD));
             }
-            nd_sim::BusinessKind::BuildersMerchant => builders::merchant(ui, w, id),
-            _ => {}
-        }
-        let recipe = bz.kind.recipe();
-        if !recipe.inputs.is_empty() || !recipe.outputs.is_empty() {
-            egui::CollapsingHeader::new(egui::RichText::new(format!("stock  ·  {} deals so far", bz.deals)).small()).id_salt(("inspector_stock", id)).show(ui, |ui| {
+            // [r14-builders] A builder's jobs and yard; a merchant's counter.
+            match bz.kind {
+                nd_sim::BusinessKind::Contractor => {
+                    if let Some(s) = builders::contractor(ui, w, id) {
+                        pick = Some(Selection::Building(s));
+                    }
+                }
+                nd_sim::BusinessKind::BuildersMerchant => builders::merchant(ui, w, id),
+                _ => {}
+            }
+            let recipe = bz.kind.recipe();
+            if !recipe.inputs.is_empty() || !recipe.outputs.is_empty() {
+                card::sub(ui, &format!("STOCK  ·  {} deals so far", bz.deals));
                 for (r, _) in recipe.inputs {
-                    ui.label(egui::RichText::new(format!("needs {}: {:.0} in stock (target {:.0})", r.label(), bz.stock_of(*r), bz.target_input(*r, b.jobs))).small());
+                    card::note(ui, &format!("needs {}: {:.0} in stock (target {:.0})", r.label(), bz.stock_of(*r), bz.target_input(*r, b.jobs)));
                 }
                 for (r, _) in recipe.outputs {
-                    ui.label(egui::RichText::new(format!("sells {}: {:.0} in stock at {:.1}", nd_sim::catalogue::sold_as(bz.kind, *r), bz.stock_of(*r), bz.sell_price(*r, b.jobs))).small());
+                    card::note(ui, &format!("sells {}: {:.0} in stock at {:.1}", nd_sim::catalogue::sold_as(bz.kind, *r), bz.stock_of(*r), bz.sell_price(*r, b.jobs)));
                 }
-            });
-        }
-    }
-
-    // ── [tenants] A tenant's building, a building's units ──
-    // (A tenant's host is named under its header.)
-    // [p2-look] A mall's units are in its own section above.
-    if !b.units.is_empty() && !b.plot.form.is_some_and(|f| f.is_mall()) {
-        let vacant = b.vacant_units();
-        section(ui, &format!("UNITS  ·  {} let, {} to let", b.units.len() - vacant, vacant));
-        let mut pick = None;
-        egui::Grid::new(("inspector_units", id)).num_columns(4).spacing([8.0, 2.0]).show(ui, |ui| {
-            for u in &b.units {
-                ui.label(egui::RichText::new(format!("{}{}", if u.shopfront { "shop · " } else { "" }, u.place())).small());
-                ui.label(egui::RichText::new(format!("{:.0} m²", u.area)).small().weak());
-                ui.label(egui::RichText::new(format!("{} job{}", u.jobs, crate::ui::fmt::s(u.jobs))).small().weak());
-                match u.occupant {
-                    nd_sim::Occupant::Vacant => {
-                        let days = w.clock.tick.saturating_sub(u.vacant_since) / 1440;
-                        ui.label(egui::RichText::new(format!("to let, {days} day{}", crate::ui::fmt::s(days))).small().color(WARN));
-                    }
-                    nd_sim::Occupant::Main => {
-                        ui.label(egui::RichText::new(b.business.as_ref().map_or("its own", |z| z.kind.label())).small().color(GOLD));
-                    }
-                    nd_sim::Occupant::Tenant(t) => match w.buildings.get(t) {
-                        Some(tb) => {
-                            let shut = tb.business.as_ref().is_some_and(|z| z.closed);
-                            let text = format!("{} ({}){}", tb.name, tb.business.as_ref().map_or("", |z| z.kind.label()), if shut { ", shut" } else { "" });
-                            if ui.link(egui::RichText::new(text).small()).clicked() {
-                                pick = Some(t);
-                            }
-                        }
-                        None => {
-                            ui.label(egui::RichText::new("?").small());
-                        }
-                    },
-                }
-                ui.end_row();
             }
         });
-        if let Some(t) = pick {
-            *selection = Selection::Building(t);
+        if let Some(s) = pick.take() {
+            *selection = s;
             return;
         }
     }
 
-    // ── Homes: only where people live and there is no business ──
-    if b.business.is_none() && b.homes > 0 {
-        section(ui, "HOMES");
-        ui.horizontal_wrapped(|ui| {
-            figure(ui, "homes let", format!("{}/{}", b.households.len(), b.homes), IVORY);
-            figure(ui, "residents", format!("{}", b.residents.len()), IVORY);
-            figure(ui, "rent/day", format!("{:.0}", b.rent), IVORY);
+    // ── [tenants] A building's units ──
+    // [p2-look] A mall's units are in its own section above.
+    if !b.units.is_empty() && !b.plot.form.is_some_and(|f| f.is_mall()) {
+        let vacant = b.vacant_units();
+        // A tower's dozens of floors fold away; a few units show.
+        card::section(ui, "building", "units", "Units", &format!("{} let, {} to let", b.units.len() - vacant, vacant), b.units.len() <= 6, |ui| {
+            egui::Grid::new(("inspector_units", id)).num_columns(4).spacing([8.0, 2.0]).show(ui, |ui| {
+                for u in &b.units {
+                    ui.label(egui::RichText::new(format!("{}{}", if u.shopfront { "shop · " } else { "" }, u.place())).small());
+                    ui.label(egui::RichText::new(format!("{:.0} m²", u.area)).small().weak());
+                    ui.label(egui::RichText::new(format!("{} job{}", u.jobs, crate::ui::fmt::s(u.jobs))).small().weak());
+                    match u.occupant {
+                        nd_sim::Occupant::Vacant => {
+                            let days = w.clock.tick.saturating_sub(u.vacant_since) / 1440;
+                            ui.label(egui::RichText::new(format!("to let, {days} day{}", crate::ui::fmt::s(days))).small().color(WARN));
+                        }
+                        nd_sim::Occupant::Main => {
+                            ui.label(egui::RichText::new(b.business.as_ref().map_or("its own", |z| z.kind.label())).small().color(GOLD));
+                        }
+                        nd_sim::Occupant::Tenant(t) => match w.buildings.get(t) {
+                            Some(tb) => {
+                                let shut = tb.business.as_ref().is_some_and(|z| z.closed);
+                                let text = format!("{} ({}){}", tb.name, tb.business.as_ref().map_or("", |z| z.kind.label()), if shut { ", shut" } else { "" });
+                                if ui.link(egui::RichText::new(text).small()).clicked() {
+                                    pick = Some(Selection::Building(t));
+                                }
+                            }
+                            None => {
+                                ui.label(egui::RichText::new("?").small());
+                            }
+                        },
+                    }
+                    ui.end_row();
+                }
+            });
         });
-    } else if b.business.is_none() && b.jobs > 0 && b.construction.is_none() {
-        section(ui, "JOBS");
-        ui.label(format!("{}/{} filled  ·  wage {:.0}/day", b.workers.len(), b.jobs, b.wage()));
+        if let Some(s) = pick.take() {
+            *selection = s;
+            return;
+        }
     }
 
     // ── What the place does, where it applies ──
-    service_and_transit(ui, w, id, b);
-    if let Some(lot) = w.lots.get(b.lot) {
-        if let Some(park) = &lot.park {
-            section(ui, "PARK");
-            // [r8-parks] The whole park's: what it holds over all its lots.
-            let (features, bays) = w.park_contents(b.lot);
-            let here: Vec<&str> = park.features.iter().map(|f| f.kind.label()).collect();
-            ui.label(format!("A {}-lot park of {:.0} m²{}{}", park.cluster_lots, park.cluster_area, if features.is_empty() { String::new() } else { format!(": {}", features.join(", ")) }, if bays > 0 { format!("; a car park of {bays} spaces") } else { String::new() }));
-            hint(ui, &format!("This lot: {} benches, {} paths, {} ways in{}", park.benches.len(), park.paths.len(), park.entrances.len(), if here.is_empty() { String::new() } else { format!(", {}", here.join(", ")) }));
-            let sitting = w.citizens.values().filter(|c| matches!(c.activity, nd_sim::Activity::Sitting { park: p, .. } if Some(p) == lot.building)).count();
-            // [benches] Seats held (sitting or on the way) out of all of them.
-            let (seats, held) = w.seats_in(b.lot);
-            if sitting > 0 || held > 0 {
-                ui.label(format!("{sitting} sitting on the benches  ·  {held} of {seats} seats taken{}", if seats > 0 && held >= seats { "  ·  FULL" } else { "" }));
+    let park = w.lots.get(b.lot).and_then(|l| l.park.as_ref());
+    let racks = w.bike_racks_of(id);
+    let does = b.service.is_some() || b.plant.is_some() || b.battery.is_some() || b.airport.is_some() || b.rail.is_some() || b.metro || b.depot || park.is_some() || b.parking_capacity > 0 || !racks.is_empty() || w.access_problem(id).is_some() || w.access_note(id).is_some() || w.fleet(id).is_some() || crate::ferry_select::is_route_dock(w, id) || w.cable.stations.values().any(|s| s.building == Some(id));
+    if does {
+        let what = b.service.map(|s| capitalise(s.kind.label())).or(b.plant.map(|k| capitalise(k.label()))).unwrap_or_default();
+        card::section(ui, "building", "does", "What it does", &what, true, |ui| {
+            service_and_transit(ui, w, id, b);
+            if let Some(park) = park {
+                card::sub(ui, "PARK");
+                // [r8-parks] The whole park's: what it holds over all its lots.
+                let (features, bays) = w.park_contents(b.lot);
+                let here: Vec<&str> = park.features.iter().map(|f| f.kind.label()).collect();
+                card::line(ui, &format!("A {}-lot park of {:.0} m²{}{}", park.cluster_lots, park.cluster_area, if features.is_empty() { String::new() } else { format!(": {}", features.join(", ")) }, if bays > 0 { format!("; a car park of {bays} spaces") } else { String::new() }));
+                card::note(ui, &format!("This lot: {} benches, {} paths, {} ways in{}", park.benches.len(), park.paths.len(), park.entrances.len(), if here.is_empty() { String::new() } else { format!(", {}", here.join(", ")) }));
+                let lot_building = w.lots.get(b.lot).and_then(|l| l.building);
+                let sitting = w.citizens.values().filter(|c| matches!(c.activity, nd_sim::Activity::Sitting { park: p, .. } if Some(p) == lot_building)).count();
+                // [benches] Seats held (sitting or on the way) out of all of them.
+                let (seats, held) = w.seats_in(b.lot);
+                if sitting > 0 || held > 0 {
+                    card::line(ui, &format!("{sitting} sitting on the benches  ·  {held} of {seats} seats taken{}", if seats > 0 && held >= seats { "  ·  FULL" } else { "" }));
+                }
             }
+            if b.parking_capacity > 0 {
+                card::line(ui, &format!("Parking {}/{} spaces{}", b.parking_used, b.parking_capacity, if b.is_parking() { format!("  ·  {:.1} per visit", b.parking_price) } else { "  ·  for residents and workers".to_string() }));
+            }
+            // [bike-parking] Its racks (own, loops out front, station racks, a bike park).
+            if !racks.is_empty() {
+                let (used, cap) = racks.iter().fold((0u32, 0u32), |(u, c), r| (u + r.used as u32, c + r.capacity as u32));
+                let kinds: Vec<&str> = racks.iter().map(|r| r.kind.label()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+                card::line(ui, &format!("Bikes {used}/{cap} at the {}{}", kinds.join(", "), if used >= cap { "  ·  FULL" } else { "" }));
+            }
+        });
+    }
+
+    // ── People ──
+    let inside: Vec<nd_sim::CitizenId> = w.citizens.iter().filter(|(_, c)| c.inside == Some(id)).map(|(cid, _)| cid).collect();
+    if !b.residents.is_empty() || !b.workers.is_empty() || !inside.is_empty() || b.jobs > 0 {
+        let mut bits = Vec::new();
+        if !b.residents.is_empty() {
+            bits.push(format!("{} live here", b.residents.len()));
+        }
+        if !b.workers.is_empty() {
+            bits.push(format!("{} work here", b.workers.len()));
+        }
+        if !inside.is_empty() {
+            bits.push(format!("{} in now", inside.len()));
+        }
+        let mut sel = *selection;
+        card::section(ui, "building", "people", "People", &bits.join(", "), false, |ui| {
+            // [r19-staff] Staff by role, and loads waiting for a driver.
+            super::staff::staff_section(ui, w, id, &mut sel);
+            let groups: [(&str, &[nd_sim::CitizenId]); 3] = [("LIVE HERE", &b.residents), ("WORK HERE", &b.workers), ("IN THE BUILDING NOW", &inside)];
+            for (title, ids) in groups {
+                if ids.is_empty() {
+                    continue;
+                }
+                card::sub(ui, &format!("{title}  ·  {}", ids.len()));
+                crate::ui::portrait::grid(ui, w, ids, 18, &mut sel);
+            }
+            // [r12-yards] What the households put out front and in the
+            // yard, each a link to whose it is.
+            if b.homes > 0 && !b.households.is_empty() {
+                let laundry = nd_sim::yards::laundry_out(&w.weather, w.clock.hour());
+                let ctx = nd_sim::yards::home_ctx(w, id, &nd_sim::yards::beaches(w));
+                let wishes = nd_sim::yards::home_wishes(w, id, laundry, ctx);
+                if !wishes.is_empty() {
+                    let block = nd_sim::yards::is_block(b.homes, b.floors);
+                    card::sub(ui, if block { "AT THE WINDOWS AND THE DOOR" } else { "OUT FRONT AND IN THE YARD" });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        for wish in wishes.iter().take(24) {
+                            if ui.link(egui::RichText::new(nd_sim::yards::line(w, wish)).small()).on_hover_text("Select them").clicked() {
+                                sel = Selection::Citizen(wish.owner);
+                            }
+                        }
+                    });
+                    if wishes.len() > 24 {
+                        hint(ui, &format!("and {} more", wishes.len() - 24));
+                    }
+                }
+            }
+        });
+        if sel != *selection {
+            *selection = sel;
+            return;
         }
     }
-    if b.parking_capacity > 0 {
-        ui.label(format!("parking {}/{} spaces{}", b.parking_used, b.parking_capacity, if b.is_parking() { format!("  ·  {:.1} per visit", b.parking_price) } else { "  ·  for residents and workers".to_string() }));
+
+    // ── Money: its rent and its account ──
+    if let Some(bz) = &b.business {
+        card::section(ui, "building", "money", "Money", &format!("{} cash", fmt::dollars(bz.money as f64)), false, |ui| {
+            // [ledger] Its rent and its account.
+            if bz.rent_day > 0.0 {
+                card::line(ui, &format!("Rent {:.0} a day for {:.0} m² to {}", bz.rent_day, w.business_area(id), crate::remote::ledger::account_name(w, w.landlord_of(w.host_of(id)))));
+            }
+            crate::ui::ledger::account_section(ui, w, nd_sim::bank::Account::Business(id), "account");
+        });
     }
-    // [bike-parking] Its racks (own, loops out front, station racks, a bike park).
-    let racks = w.bike_racks_of(id);
-    if !racks.is_empty() {
-        let (used, cap) = racks.iter().fold((0u32, 0u32), |(u, c), r| (u + r.used as u32, c + r.capacity as u32));
-        let kinds: Vec<&str> = racks.iter().map(|r| r.kind.label()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-        ui.label(format!("bikes {used}/{cap} at the {}{}", kinds.join(", "), if used >= cap { "  ·  FULL" } else { "" }));
+
+    // [dirty-industry] Dirty itself, dirty neighbours, poisoned ground.
+    let dirty = w.dirty.iter().any(|s| s.building == id) || !w.unhappy_neighbours(id).is_empty() || w.lots.get(b.lot).is_some_and(|l| w.contamination.over(l.center, &l.polygon) >= 0.02);
+    if dirty {
+        if let Some(Some(src)) = card::section(ui, "building", "pollution", "Pollution", "dirty industry, neighbours, ground", true, |ui| dirt_lines(ui, w, id)) {
+            *selection = Selection::Building(src);
+            return;
+        }
     }
-    crate::ui::places::building_place(ui, w, id);
-    // [land] owner, price, plots and the owner's other properties
-    crate::ui::estate::building_section(ui, w, id, selection);
+
+    // ── Place and land: what it is like, the owner, the lot's figures ──
+    let mut sel = *selection;
+    card::section(ui, "building", "place", "Place and land", &crate::ui::estate::owner_text(w, id), false, |ui| {
+        // [supertall] height, rank, and a league tower's record
+        crate::ui::skyline::building_section(ui, w, id, &mut sel, &sim.building_tops, &assets.rules);
+        crate::ui::places::building_place(ui, w, id);
+        // [land] owner, price, plots and the owner's other properties
+        crate::ui::estate::building_section(ui, w, id, &mut sel);
+        // [r25-dense] (Harvey's answer 4) Split flats and rooftop storeys.
+        if b.split > 0 && b.land_use == nd_sim::LandUse::Residential {
+            let was = nd_sim::buildings::split_homes(b.tier, 0);
+            ui.label(format!("Split flats: {} per floor (was {was})", b.homes_per_floor())).on_hover_text("Its landlord divided the flats smaller while cheap homes were short: more, smaller homes on the same floors, each cheaper (x0.8, x0.6), dearer a square metre. Joined again, slowly, when the shortage is over and the homes stand free.");
+        }
+        if b.rooftop > 0 {
+            ui.label(format!("Rooftop storeys: {} added on the roof", b.rooftop)).on_hover_text("A full cheap block on a crowded block grows a storey or two on its roof where the height limit allows: the cheapest new homes after splitting flats.");
+        }
+        if let Some(d) = w.lot_block(b.lot).filter(|_| b.land_use == nd_sim::LandUse::Residential) {
+            ui.label(format!("Block: {:.0} people a hectare, {:.0}% cheap homes{}", d.per_ha, d.low_share * 100.0, if d.dense_poor_full() { ", full: stays cheap" } else { "" })).on_hover_text("Who lives on this 64 m block, counted at midnight (the Density map layer). A dense block full of cheap homes stays cheap whatever the land is worth: its flats are split and storeys added before anything is rebuilt, and a rebuild keeps at least as many homes.");
+        }
+        card::sub(ui, "THE LOT");
+        card::note(ui, &format!("land value {:.2}  ·  rent {:.0}/day  ·  wage {:.0}/day  ·  condition {:.0}%", b.land_value, b.rent, b.wage(), b.condition * 100.0));
+        card::note(ui, &format!("visitors {}  ·  power {:.1} MW ({:.0}% served)", b.visitors, nd_sim::power::demand_mw(b), b.powered * 100.0));
+        if let Some(lot) = w.lots.get(b.lot) {
+            card::note(ui, &format!("foot traffic today {}  ·  this hour {}{}", lot.footfall_today, lot.footfall_hour, if lot.car_access() { "" } else { "  ·  on a footpath: cars stop at the street, residents park nearby" }));
+        }
+    });
+    if sel != *selection {
+        *selection = sel;
+        return;
+    }
+
+    // ── History: what stood on the lot before ──
     // [r11-lot-memory] What stood on the lot before, and the trades that
     // changed in what stands.
     let history = w.lot_history(b.lot);
     if !history.is_empty() {
-        section(ui, "WHAT STOOD HERE");
-        for t in history {
-            hint(ui, &t.line());
-        }
-    }
-
-    // [r12-yards] What the households put out front and in the yard, each
-    // a link to whose it is.
-    if b.homes > 0 && !b.households.is_empty() {
-        let laundry = nd_sim::yards::laundry_out(&w.weather, w.clock.hour());
-        let ctx = nd_sim::yards::home_ctx(w, id, &nd_sim::yards::beaches(w));
-        let wishes = nd_sim::yards::home_wishes(w, id, laundry, ctx);
-        if !wishes.is_empty() {
-            let block = nd_sim::yards::is_block(b.homes, b.floors);
-            section(ui, if block { "AT THE WINDOWS AND THE DOOR" } else { "OUT FRONT AND IN THE YARD" });
-            let mut pick = None;
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                for wish in wishes.iter().take(24) {
-                    if ui.link(egui::RichText::new(nd_sim::yards::line(w, wish)).small()).on_hover_text("Select them").clicked() {
-                        pick = Some(wish.owner);
-                    }
-                }
-            });
-            if wishes.len() > 24 {
-                hint(ui, &format!("and {} more", wishes.len() - 24));
+        card::section(ui, "building", "history", "History", &format!("{} before this", history.len()), false, |ui| {
+            for t in history {
+                card::note(ui, &t.line());
             }
-            if let Some(c) = pick {
-                *selection = Selection::Citizen(c);
-            }
+        });
+    }
+}
+
+/// [r27-panes] What a building is doing now, in one line: on fire, coming
+/// down, going up, open or shut and how staffed, how full its homes are.
+fn building_status(w: &nd_sim::World, id: nd_sim::BuildingId, b: &nd_sim::Building) -> (String, Option<egui::Color32>) {
+    if w.services.is_burning(id) {
+        return ("On fire".into(), Some(egui::Color32::from_rgb(255, 110, 60)));
+    }
+    if let Some(d) = &b.demolition {
+        return (format!("Being demolished: {:.0}%", d.progress * 100.0), Some(egui::Color32::from_rgb(230, 140, 100)));
+    }
+    if let Some(c) = &b.construction {
+        let why = if c.blocked.is_some() { ", on hold" } else if c.waiting_for_materials() { ", waiting for materials" } else { "" };
+        return (format!("Under construction: {:.0}%{why}", c.progress * 100.0), Some(GOLD));
+    }
+    if let Some(bz) = &b.business {
+        if bz.closed {
+            return ("Closed".into(), Some(WARN));
+        }
+        // The staff and the takings are in the facts just under.
+        return (if b.workers.len() * 2 < b.jobs as usize { "Open, short of staff".into() } else { "Open".into() }, None);
+    }
+    if b.homes > 0 {
+        let empty = (b.homes as usize).saturating_sub(b.households.len());
+        return (if empty == 0 { "Full: every home let".into() } else { format!("{empty} home{} empty", crate::ui::fmt::s(empty)) }, None);
+    }
+    if b.jobs > 0 {
+        return (format!("{} of {} jobs filled", b.workers.len(), b.jobs), None);
+    }
+    (String::new(), None)
+}
+
+/// [r27-panes] A building's key facts in words: homes or the business,
+/// staff, the day's takings, what it is (style, floors, when built), its
+/// condition and its owner.
+fn building_facts(b: &nd_sim::Building, style: Option<&str>) -> Vec<crate::ui::card::Fact> {
+    use crate::ui::card::{condition_word, good_col, Fact};
+    let mut rows = Vec::new();
+    if let Some(bz) = &b.business {
+        // [r19-ui] Dollars, separators, and no "+0" / "-0" on a quiet day.
+        let flow = |sign: &str, v: f32| if v.round() == 0.0 { "0".to_string() } else { format!("{sign}{}", fmt::dollars(v as f64)) };
+        let site = b.construction.is_some();
+        rows.push(Fact::new(if site { "Site crew" } else { "Staff" }, format!("{} of {}  ·  wage {:.0} a day", b.workers.len(), b.jobs, b.wage())));
+        rows.push(Fact::col("Today", format!("took {}, spent {}", flow("+", bz.revenue_today), flow("-", bz.spend_today)), if bz.revenue_today >= bz.spend_today { GOOD } else { crate::ui::theme::AMBER }));
+        rows.push(Fact::col("Cash", fmt::dollars(bz.money as f64), if bz.money < 0.0 { WARN } else { IVORY }));
+    } else if b.homes > 0 {
+        rows.push(Fact::new("Homes", format!("{} of {} let  ·  {} residents", b.households.len(), b.homes, b.residents.len())));
+        rows.push(Fact::new("Rent", format!("{:.0} a day", b.rent)));
+    } else if b.jobs > 0 && b.construction.is_none() {
+        rows.push(Fact::new("Jobs", format!("{} of {} filled  ·  wage {:.0} a day", b.workers.len(), b.jobs, b.wage())));
+    }
+    // [r19-ui] The style only when it says more than the tag above (a
+    // police station's style is "police station"); [r19-qa2] a beach or a
+    // park has no floors to count.
+    let kind = b.service.map(|s| s.kind.label()).or(b.plant.map(|k| k.label()));
+    let style = style.filter(|s| !kind.is_some_and(|k| k.eq_ignore_ascii_case(s)));
+    let mut built = Vec::new();
+    if let Some(s) = style {
+        built.push(capitalise(s));
+    }
+    if b.floors > 0 {
+        built.push(format!("{} floor{}", b.floors, crate::ui::fmt::s(b.floors)));
+    }
+    if b.demolition.is_none() {
+        built.push(format!("{} day {}", if b.construction.is_some() { "started" } else { "built" }, fmt::day(b.built_tick)));
+    }
+    rows.push(Fact::new("Building", built.join("  ·  ")));
+    if b.construction.is_none() && b.demolition.is_none() {
+        rows.push(Fact::col("Condition", condition_word(b.condition), good_col(b.condition)).hover(format!("{:.0}%", b.condition * 100.0)));
+    }
+    rows
+}
+
+/// [r27-panes] The Construction (or Demolition) section: the bar, when it
+/// is done, what holds it up, how the materials get there, what it will
+/// be, the builder and the bill of materials. Returns the builder's yard
+/// when clicked.
+fn construction_lines(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::BuildingId, b: &nd_sim::Building, next: Option<&nd_sim::world::sites::PlannedBuilding>) -> Option<nd_sim::BuildingId> {
+    use crate::ui::card;
+    let style_next = |floors: u8, h: f32| size_after(", ", floors, h);
+    // [pt-growth] (F25) While the old building comes down the fields
+    // already describe its successor: say which is which.
+    if let Some(d) = &b.demolition {
+        card::note(ui, &format!("Coming down: {} floor{} {} {}", d.floors, crate::ui::fmt::s(d.floors), d.tier.label().to_lowercase(), d.land_use.label().to_lowercase()));
+        let ready = w.clock.after_work_hours(d.work_hours_left());
+        // [r19-qa3] The bar says only how far.
+        ui.add(egui::ProgressBar::new(d.progress).desired_height(18.0).fill(egui::Color32::from_rgb(190, 90, 60)).text(format!("BEING DEMOLISHED {:.0}%", d.progress * 100.0)));
+        let then = match next {
+            _ if !d.clear_lot => format!("then the new building goes up{}", size_after(": ", b.floors, w.building_height(id))),
+            Some(n) if n.joins => format!("then part of {}{}", n.name, size_after(": ", n.floors, n.height_m)),
+            Some(n) => format!("then {}{}", n.name, size_after(": ", n.floors, n.height_m)),
+            None => "then a vacant lot (nothing planned yet)".to_string(),
+        };
+        card::line(ui, &format!("Clear about day {} {}  ·  {}", fmt::day(ready), fmt::hhmm(ready), capitalise(d.reason.label())));
+        card::line(ui, &capitalise(&then));
+        card::note(ui, &format!("Wrecking crew {}/{}  ·  rubble {} of {} loads hauled  ·  crews work 08:00-17:00", b.workers.len(), b.jobs, d.loads, nd_sim::Demolition::loads_for(d.floors)));
+        return None;
+    }
+    let c = b.construction.as_ref()?;
+    let (homes, jobs) = b.planned_capacity();
+    // [pt-growth] Sites work the working day only: when it should be done.
+    let carry = if w.site_carried(id) { nd_sim::world::CARRY_PACE } else { 1.0 };
+    let ready = w.clock.after_work_hours(c.work_hours_left() / carry);
+    let left = format!("done about day {} {}", fmt::day(ready), fmt::hhmm(ready));
+    let status = if c.blocked.is_some() { ", on hold" } else if c.waiting_for_materials() { if c.ordered { ", waiting for materials (truck on its way)" } else { ", waiting for materials" } } else { "" };
+    // [r2-traffic] A site no truck can get to says so (K6).
+    if let Some(k) = c.blocked {
+        card::alert(ui, &format!("{}: the site waits until a road leads here", capitalise(k.text())), egui::Color32::from_rgb(255, 130, 80));
+    }
+    // [r19-qa2] The bar says only how far; when and why on the line under it.
+    ui.add(egui::ProgressBar::new(c.progress).desired_height(18.0).fill(egui::Color32::from_rgb(200, 150, 60)).text(format!("UNDER CONSTRUCTION {:.0}%", c.progress * 100.0)));
+    card::line(ui, &format!("{}{status}", capitalise(&left)));
+    // [r25-flags] (PT30-6) What it is doing or waiting for, in one line.
+    if let Some((key, text)) = w.site_holdup(id) {
+        let col = match key {
+            "building" => GOOD,
+            "night" => egui::Color32::from_gray(170),
+            "access" => egui::Color32::from_rgb(255, 130, 80),
+            _ => GOLD,
+        };
+        ui.add(egui::Label::new(egui::RichText::new(text).strong().color(col)).wrap());
+    }
+    // [r22-islands] No road at all: by works barge.
+    if let Some(n) = w.site_barge_note(id) {
+        ui.add(egui::Label::new(egui::RichText::new(n).small().color(egui::Color32::from_rgb(120, 220, 245))).wrap());
+    }
+    // [r19-flagsS] (Harvey FL15) No road to the door: carried up by hand.
+    if let Some(k) = w.carried_site(id) {
+        let up = if k.climb_m >= 1.0 { format!(", {:.0} m up", k.climb_m) } else { String::new() };
+        ui.add(egui::Label::new(egui::RichText::new(format!("No road to the door: the lorries stop on {} and the crew carries everything up the path and steps by hand ({:.0} m{up}). Slower and dearer: the work takes a quarter longer and the labour costs a quarter more.", k.street, k.metres)).small().color(egui::Color32::from_rgb(120, 220, 245))).wrap());
+    }
+    // [w1] What it will be when it tops out.
+    if let Some(n) = next {
+        if n.floors > 0 {
+            card::line(ui, &format!("Planned: {}{}", n.name, style_next(n.floors, n.height_m)));
         }
     }
-
-    // [r19-staff] Staff by role, and loads waiting for a driver.
-    super::staff::staff_section(ui, w, id, selection);
-
-    // ── People ──
-    let inside: Vec<nd_sim::CitizenId> = w.citizens.iter().filter(|(_, c)| c.inside == Some(id)).map(|(cid, _)| cid).collect();
-    let groups: [(&str, &[nd_sim::CitizenId]); 3] = [("LIVE HERE", &b.residents), ("WORK HERE", &b.workers), ("IN THE BUILDING NOW", &inside)];
-    for (title, ids) in groups {
-        if ids.is_empty() {
-            continue;
-        }
-        section(ui, &format!("{title}  ·  {}", ids.len()));
-        crate::ui::portrait::grid(ui, w, ids, 18, selection);
+    card::note(ui, &format!("{} of {} deliveries in  ·  {:.1} days of work in all  ·  site crew {}/{}  ·  will have {} home{} and {} job{}", c.deliveries, nd_sim::Construction::DELIVERIES, c.days, b.workers.len(), b.jobs, homes, crate::ui::fmt::s(homes), jobs, crate::ui::fmt::s(jobs)));
+    // [r19-civic] One of the city's own: it works once it opens (the Rush
+    // button is in the actions row).
+    if c.civic.is_some() {
+        card::note(ui, "The city's own building: no service, power, staff or transit until it opens. Paid for when placed; the builder is paid out of that.");
     }
-
-    // ── The site, last and folded: figures the header does not need ──
-    egui::CollapsingHeader::new(egui::RichText::new("site").small()).id_salt(("inspector_site", id)).show(ui, |ui| {
-        ui.label(egui::RichText::new(format!("land value {:.2}  ·  rent {:.0}/day  ·  wage {:.0}/day  ·  condition {:.0}%", b.land_value, b.rent, b.wage(), b.condition * 100.0)).small());
-        ui.label(egui::RichText::new(format!("visitors {}  ·  power {:.1} MW ({:.0}% served)", b.visitors, nd_sim::power::demand_mw(b), b.powered * 100.0)).small());
-        if let Some(lot) = w.lots.get(b.lot) {
-            ui.label(egui::RichText::new(format!("foot traffic today {}  ·  this hour {}{}", lot.footfall_today, lot.footfall_hour, if lot.car_access() { "" } else { "  ·  on a footpath: cars stop at the street, residents park nearby" })).small());
-        }
-    });
+    // [r14-builders] Who is building it, above the long materials table.
+    if let Some(yard) = builders::site_builder(ui, w, id) {
+        return Some(yard);
+    }
+    // [r14-materials] What it is built of, stage by stage, and the pile.
+    materials_section(ui, w, id);
+    None
 }
 
 /// Services, plants, rail, metro and depots: what the building does for

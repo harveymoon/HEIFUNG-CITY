@@ -227,7 +227,9 @@ impl World {
         let Some(l) = self.lots.get(lid) else { return false };
         // [r4-decks] Nor under a raised road.
         // [r25-tall] Nor ground since zoned for another use.
-        if l.land_use != lu || !self.site_clear(lid, SiteRule::ANY_NOT_HISTORIC) || self.under_a_deck(lid) || self.estate.rezoned.contains_key(&lid) {
+        // [r26-backlots] Backland a neighbour keeps as a yard or a garden is
+        // up for grabs too (bought from it).
+        if l.land_use != lu || !self.site_clear_for_growth(lid, SiteRule::ANY_NOT_HISTORIC) || self.under_a_deck(lid) || self.estate.rezoned.contains_key(&lid) {
             return false;
         }
         match l.building {

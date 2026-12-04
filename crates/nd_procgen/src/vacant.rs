@@ -577,6 +577,15 @@ mod tests {
 /// or office wing.
 pub fn generate_back_use(lot: &Lot, use_: nd_sim::estate::BackUse, toward: Vec2, works: bool, seed: u64, palette: &Palette) -> Geometry {
     use nd_sim::estate::BackUse as U;
+    // [r26-backlots] The uses that follow their building (`back_grow`):
+    // drawn here without it (a granny flat or a second block needs its
+    // owner's look: the app draws those, `render/lots.rs`).
+    match use_ {
+        U::Playground | U::Pool => return crate::back_grow::back_yard(lot, toward, use_ == U::Pool, nd_sim::Tier::Mid, seed, palette),
+        U::CarPark => return crate::back_grow::back_car_park(lot, 0.55, seed, palette),
+        U::Adu | U::Annex => return generate_back_use(lot, U::Garden, toward, works, seed, palette),
+        _ => {}
+    }
     let mut g = Geometry::default();
     let mut rng = rng_for(seed, 37);
     let mut poly = lot.polygon.clone();
@@ -706,7 +715,7 @@ pub fn generate_back_use(lot: &Lot, use_: nd_sim::estate::BackUse, toward: Vec2,
                 }
             });
         }
-        U::Garden => {
+        U::Garden | U::Playground | U::Pool | U::CarPark | U::Adu | U::Annex => {
             g.part(Foliage).ground_polygon(&site.inner, 0.04, rgba(mix(pal.foliage, pal.foliage_dry, 0.15)));
             for (a, b, inward) in &edges {
                 let d = (*b - *a).normalize_or_zero();

@@ -22,24 +22,17 @@ const ROUND: Color32 = Color32::from_rgb(255, 90, 110);
 pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: egui::Rect) {
     let Selection::Toll(id) = *p.selection else { return };
     let mut open = true;
-    egui::Window::new(egui::RichText::new("Inspector").color(GOLD).strong())
-        .id(egui::Id::new("inspector_window"))
-        .open(&mut open)
-        .default_pos(egui::pos2(content.right() - 392.0, content.top() + 12.0))
-        .default_width(360.0)
-        // Tall enough for the chart without scrolling.
-        .default_height((content.height() - 24.0).min(780.0))
-        .constrain_to(content)
-        .max_height(content.height() - 24.0)
-        .vscroll(true)
-        .show(ctx, |ui| {
-            show(ui, p.sim, p.selection, id);
-            ui.separator();
+    // [r27-panes] The side pane (`ui/card.rs`), as every card.
+    super::card::show(ctx, "Toll booth", content, &mut open, |ui| {
+        show(ui, p.sim, p.selection, id);
+        ui.separator();
+        super::card::actions(ui, |ui| {
             super::follow::camera_buttons(ui, p.sim, *p.selection, p.follow, p.fly, p.mode);
-            if ui.button("Flag for Claude (F8)").on_hover_text("Bookmark this with a note; the remote API's `flags` command lists it").clicked() {
+            if ui.button("Flag (F8)").on_hover_text("Flag for Claude: bookmark this with a note; the remote API's `flags` command lists it").clicked() {
                 p.flags.want_flag = true;
             }
         });
+    });
     if !open {
         *p.selection = Selection::None;
     }
@@ -51,7 +44,7 @@ pub fn show(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, id: u32
         *selection = Selection::None;
         return;
     };
-    ui.label(egui::RichText::new(&b.name).font(crate::ui::theme::lead()).color(IVORY).strong());
+    crate::ui::card::title(ui, &b.name);
     let (road, ways) = crate::toll_select::road(w, b);
     let lanes: u8 = ways.iter().map(|(_, n)| n).sum();
     let kiosks = b.size.booths(lanes);

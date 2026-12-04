@@ -97,7 +97,12 @@ pub const MAX_MERGED_LOTS: usize = 4;
 /// fields, a car park) grows to at most this many plots...
 pub const BIG_SITE_LOTS: usize = 8;
 /// ... the rest of industry (a factory, a refinery) to this many.
+/// [r26-backlots] (re-review) Kept at 6 until the Empire District's
+/// industry rule is done: r26 raised it to 8 without measuring it.
 pub const INDUSTRY_SITE_LOTS: usize = 6;
+/// [r26-backlots] Farms (fields, pasture, pens) spread over many plots:
+/// Harvey 2026-12-02 "factories and farms grow much larger".
+pub const FARM_SITE_LOTS: usize = 16;
 /// [land-assembly] An open-ground site need not be a neat block: its plots'
 /// hull may be this much bigger than they are (it is drawn on the plots
 /// themselves, `World::footprint`).
@@ -243,7 +248,9 @@ pub fn expansion_form(kind: BusinessKind) -> Option<Form> {
 /// included): open-ground trades (pits, fields, wells, pens, car parks)
 /// spread furthest, the rest of industry further than a shop.
 pub fn site_cap(kind: BusinessKind) -> usize {
-    if grows_in_place(kind) {
+    if is_farm(kind) {
+        FARM_SITE_LOTS
+    } else if grows_in_place(kind) {
         BIG_SITE_LOTS
     } else if kind.industry().is_some() {
         INDUSTRY_SITE_LOTS
@@ -256,6 +263,12 @@ pub fn site_cap(kind: BusinessKind) -> usize {
 /// the empty plots they buy (a pit dug wider, more wells, more fields,
 /// more bays) while they stay open; the rest close and rebuild across the
 /// plots bought.
+/// [r26-backlots] A farm: fields, pastures, pens (`FARM_SITE_LOTS`).
+pub fn is_farm(kind: BusinessKind) -> bool {
+    use BusinessKind as K;
+    matches!(kind, K::GrainFarm | K::Dairy | K::CowFarm | K::ChickenFarm | K::Feedlot)
+}
+
 pub fn grows_in_place(kind: BusinessKind) -> bool {
     use BusinessKind as K;
     matches!(kind, K::StripMine | K::OilWell | K::GrainFarm | K::Dairy | K::CowFarm | K::ChickenFarm | K::Feedlot | K::Parking)
@@ -536,6 +549,16 @@ pub struct EstateStats {
     /// (`BackUse::ALL` order), and the jobs the extensions added.
     pub back_lots_by_use: [u32; 4],
     pub back_lot_jobs_total: u32,
+    /// [r26-backlots] Back plots taken, by use in `BackUse::ALL` order (all
+    /// nine), homes and beds added, sales between neighbours, plots the
+    /// city took back from an owner gone under, and what the city sold
+    /// backland for.
+    pub back_uses_total: Vec<u32>,
+    pub back_homes_total: u32,
+    pub back_beds_total: u32,
+    pub back_resales_total: u32,
+    pub back_returned_total: u32,
+    pub back_land_to_city_total: f64,
     /// [r25-tall] Redevelopment pressure (`world/estate/redevelop.rs`):
     /// offers accepted, sales closed (the building came down), offers that
     /// fell through, and offers not made because the tenants would have
@@ -942,7 +965,12 @@ pub struct Rezoned {
 }
 
 /// [r23-backlots] What a neighbour does with the landlocked plot it bought.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// [r26-backlots] Each building grows in its own way (Harvey 2026-12-02):
+/// a house a fenced back yard (a playground or a pool) or, a richer one, a
+/// granny flat in its own style; a store its own car park; a hotel or a
+/// block of flats a second block in its style, joined to the first.
+/// Appended, so saved uses keep their names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum BackUse {
     /// A one- or two-storey wing over the plot: more room, more jobs.
     Extension,
@@ -953,10 +981,25 @@ pub enum BackUse {
     Terrace,
     /// A garden: the residents' courtyard, an office's lawn.
     Garden,
+    /// [r26-backlots] A house's back yard: a white fence round a lawn and
+    /// a children's playground.
+    Playground,
+    /// [r26-backlots] A house's back yard with a swimming pool.
+    Pool,
+    /// [r26-backlots] A granny flat (an accessory dwelling unit) in the
+    /// house's own style: one more home.
+    Adu,
+    /// [r26-backlots] A store's own car park: paved bays for its customers
+    /// (`Building::back_spaces`).
+    CarPark,
+    /// [r26-backlots] A hotel's or a block of flats' second building in its
+    /// own style, joined by a link block (a skybridge when both are tall):
+    /// more homes or rooms (`Building::back_homes`, `back_beds`).
+    Annex,
 }
 
 impl BackUse {
-    pub const ALL: [BackUse; 4] = [BackUse::Extension, BackUse::Yard, BackUse::Terrace, BackUse::Garden];
+    pub const ALL: [BackUse; 9] = [BackUse::Extension, BackUse::Yard, BackUse::Terrace, BackUse::Garden, BackUse::Playground, BackUse::Pool, BackUse::Adu, BackUse::CarPark, BackUse::Annex];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -964,7 +1007,23 @@ impl BackUse {
             BackUse::Yard => "yard",
             BackUse::Terrace => "terrace",
             BackUse::Garden => "garden",
+            BackUse::Playground => "back yard with a playground",
+            BackUse::Pool => "back yard with a pool",
+            BackUse::Adu => "granny flat",
+            BackUse::CarPark => "car park",
+            BackUse::Annex => "second block",
         }
+    }
+
+    /// [r26-backlots] A building stands on the plot (a wing, a granny flat,
+    /// a second block): the land is not sold on while it stands.
+    pub fn builds(self) -> bool {
+        matches!(self, BackUse::Extension | BackUse::Adu | BackUse::Annex)
+    }
+
+    /// [r26-backlots] Its index in [`BackUse::ALL`].
+    pub fn index(self) -> usize {
+        BackUse::ALL.iter().position(|u| *u == self).unwrap_or(0)
     }
 }
 
@@ -1034,6 +1093,23 @@ pub struct BackLot {
     /// Jobs the use adds to the building (an extension's).
     #[serde(default)]
     pub jobs: u16,
+    /// [r26-backlots] Homes it adds (a granny flat's one, a second block's),
+    /// hotel beds (a hotel's second block), car park spaces (a store's
+    /// car park), and the storeys of what it built.
+    #[serde(default)]
+    pub homes: u16,
+    #[serde(default)]
+    pub beds: u16,
+    #[serde(default)]
+    pub spaces: u16,
+    #[serde(default)]
+    pub floors: u8,
+    /// [r26-backlots] What it paid for the land (from the city, or from
+    /// the neighbour that held it before), and from whom.
+    #[serde(default)]
+    pub paid: f32,
+    #[serde(default)]
+    pub from_city: bool,
 }
 
 /// [relocate] A business bought out of its building (road works, a city

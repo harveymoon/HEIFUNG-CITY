@@ -550,7 +550,10 @@ pub(super) fn sync_vacant(
     let w = &sim.world;
     let rebuild_all = assets.palette_changed || sim.full_rebuild;
     // [r11-lot-memory] Old slabs follow the lot history and fade by the day.
-    if state.vacant_gate.same((sim.generation, w.lots.version(), w.land_value.version(), w.config.seed, w.lot_memory.version, w.clock.day(), w.estate.backlots.len())) && !rebuild_all {
+    // [r26-backlots] (re-review) And the styles resolved: after a load the
+    // lots are drawn before the buildings' styles are, so a granny flat or
+    // second block drawn then is drawn again in its owner's style.
+    if state.vacant_gate.same((sim.generation, w.lots.version(), w.land_value.version(), w.config.seed, w.lot_memory.version, w.clock.day(), w.estate.backlots.len(), sim.styles.len())) && !rebuild_all {
         return;
     }
     // Per chunk: the lots in it and a hash of what their dressing depends on.
@@ -564,7 +567,13 @@ pub(super) fn sync_vacant(
         id.hash(h);
         meadow.hash(h);
         // [r23-backlots] A neighbour's yard, wing, terrace or garden.
-        w.back_lot_use(id).map(|r| (r.use_, r.by)).hash(h);
+        // [r26-backlots] A granny flat or a second block follows its first
+        // block's look (style, storeys, tier).
+        w.back_lot_use(id).map(|r| (r.use_, r.by, r.floors)).hash(h);
+        if let Some(r) = w.back_lot_use(id).filter(|r| r.use_.builds()) {
+            let b = &w.buildings[r.by];
+            (sim.styles.style(r.by).map(|s| s as u32), b.floors, b.tier as u8, b.look.map(|l| l as u8)).hash(h);
+        }
         vacant_bucket(w.land_value.at(lot.center)).hash(h);
         hash_f32s(h, lot.polygon.iter().copied());
         nd_procgen::lot_memory::slab_trace(w, lot).map(|(t, s)| (t.id, s)).hash(h);
@@ -595,7 +604,7 @@ pub(super) fn sync_vacant(
                         let owner = w.buildings.get(r.by);
                         let toward = owner.and_then(|b| w.lots.get(b.lot)).map_or(lot.center, |l| l.center);
                         let works = owner.is_some_and(|b| b.land_use == nd_sim::LandUse::Industrial);
-                        geo.append(&nd_procgen::vacant::generate_back_use(lot, r.use_, toward, works, seed, pal));
+                        geo.append(&back_use_geometry(w, &sim.styles, &assets, lot, r, toward, works, seed));
                     }
                     None => geo.append(&nd_procgen::generate_backland(lot, seed, pal)),
                 }
@@ -616,6 +625,39 @@ pub(super) fn sync_vacant(
         nd_procgen::climate::snow_cover(&mut geo, pal.snow);
         let ents = if geo.triangle_count() > 0 { spawn_geometry(&mut commands, &mut meshes, &mats, &geo, VacantTag) } else { Vec::new() };
         state.vacant_chunks.insert(k, (key, ents));
+    }
+}
+
+/// [r26-backlots] A neighbour's back plot as drawn: a house's yard (a
+/// playground or a pool), a store's car park, a granny flat or a second
+/// block in the owner's own style (`nd_procgen::back_grow`); r23's wing,
+/// yard, terrace and garden as before (`generate_back_use`).
+#[allow(clippy::too_many_arguments)]
+fn back_use_geometry(w: &World, styles: &nd_procgen::StyleBook, assets: &GameAssets, lot: &nd_sim::Lot, r: &nd_sim::estate::BackLot, toward: nd_sim::Vec2, works: bool, seed: u64) -> nd_procgen::Geometry {
+    use nd_sim::estate::BackUse as U;
+    let pal = &assets.palette;
+    let Some(b) = w.buildings.get(r.by) else { return nd_procgen::Geometry::default() };
+    match r.use_ {
+        U::Playground | U::Pool => nd_procgen::back_grow::back_yard(lot, toward, r.use_ == U::Pool, b.tier, seed, pal),
+        // Cars in about half the bays by day: the store's customers.
+        U::CarPark => nd_procgen::back_grow::back_car_park(lot, 0.55, seed, pal),
+        U::Adu | U::Annex => {
+            let foot = w.footprint(r.by);
+            let poly: Vec<nd_sim::Vec2> = foot.as_ref().map_or_else(|| w.lots.get(b.lot).map_or(Vec::new(), |l| l.polygon.clone()), |l| l.polygon.clone());
+            let owner = nd_procgen::back_grow::Owner { footprint: &poly, top: w.building_height(r.by), style: styles.style(r.by), land_use: b.land_use, floors: b.floors, tier: b.tier, condition: b.condition, seed: b.seed };
+            // The owner's look and story, none of its signs, units or pads.
+            let full = nd_procgen::style_extras(w, r.by, &[]);
+            let extras = nd_procgen::Extras { look: full.look, story: full.story, night_story: full.night_story, business: full.business, prime_site: full.prime_site, split: full.split, ..nd_procgen::Extras::default() };
+            let low = nd_procgen::back_grow::LOW_VARIANTS.load(std::sync::atomic::Ordering::Relaxed);
+            let g = nd_procgen::back_grow::back_building(lot, r.use_ == U::Adu, r.floors.max(1), toward, &owner, &assets.rules, pal, &extras);
+            // [r26-backlots] (re-review) Counted in the log: a granny flat
+            // drawn as the low version of its owner's style.
+            if nd_procgen::back_grow::LOW_VARIANTS.load(std::sync::atomic::Ordering::Relaxed) != low {
+                bevy::log::info!("[r26-backlots] granny flat behind {:?} drawn as a low {:?} (low versions so far: {})", r.by, owner.style, low + 1);
+            }
+            g
+        }
+        u => nd_procgen::vacant::generate_back_use(lot, u, toward, works, seed, pal),
     }
 }
 

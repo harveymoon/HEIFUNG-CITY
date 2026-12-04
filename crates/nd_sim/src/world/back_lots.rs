@@ -18,6 +18,27 @@
 //! - **garden**: offices and civic halls; a block of homes, mostly let,
 //!   takes one as its residents' courtyard garden.
 //!
+//! [r26-backlots] Pass 2 (Harvey 2026-12-02: "I was hoping it would
+//! extend each architecture in a similar way ... It seems like you just
+//! generated new 'back lot' architecture instead of considering the
+//! origon"): each building grows in its own way.
+//!
+//! - **houses**: a fenced back yard with a playground or a pool; a richer
+//!   home a granny flat in its own style (one more home);
+//! - **stores and grocers**: their own car park (`Building::back_spaces`),
+//!   the normal store use, not only when drivers miss a space;
+//! - **hotels and blocks of flats**: a second block in the same style,
+//!   joined by a link block (a skybridge when both are tall); more homes
+//!   or beds (`Building::back_homes`, `back_beds`).
+//!
+//! Who gets it: any neighbour may buy; the first buys from the city (the
+//! buyer's deposit goes to the treasury as a land sale), a later one from the neighbour holding it
+//! (`resell_back_lots`, at [`BACK_RESALE_MARKUP`] over the land price),
+//! when it would use it for more (a building or a car park over a yard or
+//! a garden). A tower's, a works' or a field's site may take a plot in
+//! such a use too (`World::back_lot_sellable`), paying the holder. The city
+//! takes the plot back when the business holding it goes under.
+//!
 //! The land is paid at a quarter of its street value (`World::back_land_price`): the business
 //! puts [`LAND_DEPOSIT`](super::land_assembly::LAND_DEPOSIT) down (the bank
 //! lends the rest, out of town), a wing's build on top; a garden is
@@ -27,17 +48,17 @@
 use super::*;
 use crate::estate::{grows_in_place, lots_touch, BackLot, BackUse};
 use crate::hash::hash01;
+use crate::economy::{Flow, Item};
 
 /// Towns smaller than this are still filling their road plots: backland
 /// waits (in the demo's fast growth a business's deposit and wing cost
 /// pushed late unemployment from under 8% to 8.9%).
 pub const BACK_LOTS_FROM_PEOPLE: usize = 5000;
 /// Backland plots looked at a night, at most, and taken a night.
-pub const BACK_LOT_LOOKS: usize = 60;
-pub const BACK_LOTS_A_NIGHT: usize = 10;
-/// Of those, gardens at most: a business that wants the room goes first
-/// (gardens cost the landlord nothing and used to fill the night).
-pub const BACK_GARDENS_A_NIGHT: usize = 3;
+/// [r26-backlots] 60 and 10 in r23: a month took about 150 of Harvey's
+/// 600 meadows.
+pub const BACK_LOT_LOOKS: usize = 90;
+pub const BACK_LOTS_A_NIGHT: usize = 14;
 /// Days of books a buyer is judged on: a week, so one slack day (a
 /// restock, a wage day, a rainy day) does not rule a sound firm out.
 pub const BACK_LOT_BOOK_DAYS: usize = 7;
@@ -57,9 +78,36 @@ pub const BACK_WING_COST_M2: f64 = 4.0;
 pub const BACK_WING_M2_PER_JOB: f32 = 30.0;
 pub const BACK_WING_M2_PER_JOB_WORKS: f32 = 60.0;
 pub const BACK_WING_MAX_JOBS: u16 = 40;
+/// [r26-backlots] Resales between neighbours a night, at most, and the
+/// mark-up over the land price the holder asks.
+pub const BACK_RESALES_A_NIGHT: usize = 3;
+pub const BACK_RESALE_MARKUP: f64 = 1.5;
+/// [r26-backlots] Yards, gardens and house yards a night (cheap uses that
+/// would otherwise fill the night before anyone who wants to build).
+pub const BACK_YARDS_A_NIGHT: usize = 6;
+/// [r26-backlots] A house: one or two storeys and at most this many homes
+/// (or a family's own house, `Form::owner_occupied`).
+pub const HOUSE_MAX_HOMES: u16 = 4;
+/// [r26-backlots] Floor area a granny flat needs (the rectangle that fits
+/// the plot), and a second block.
+pub const ADU_MIN_M2: f32 = 36.0;
+pub const ANNEX_MIN_M2: f32 = 140.0;
+/// [r26-backlots] A block of flats this tall or taller builds a second
+/// block; a second block stands at most this tall.
+pub const ANNEX_MIN_FLOORS: u8 = 3;
+pub const ANNEX_MAX_FLOORS: u8 = 16;
+/// [r26-backlots] A second block's build per m² of floor (the bank lends
+/// all but [`super::land_assembly::LAND_DEPOSIT`] of it), and a granny
+/// flat's, paid by the household's lender out of town.
+pub const ANNEX_COST_M2: f64 = 20.0;
+/// [r26-backlots] A store's car park needs room for this many cars.
+pub const CAR_PARK_MIN_SPACES: u16 = 6;
 /// How far apart two lots' centres may be and still touch (a quick cut).
 const TOUCH_REACH: f32 = 170.0;
 const SALT: u64 = 0xBAC_C107;
+/// [r26-backlots] (review) Wall time spent in the nightly back-lot pass
+/// (prune, offers, resales), for probes; not saved, not read by the sim.
+static NIGHT_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// A neighbour of a back plot and what it would make of it: `why_not`
 /// is None when it would buy tonight if offered.
@@ -106,13 +154,29 @@ impl World {
     /// (None: it takes none). A wing only on plot `lid` when it is busy
     /// and one fits there ([`crate::estate::back_wing_rect`], the test the
     /// renderer draws by); with no plot (a parcel), no wing.
+    /// [r26-backlots] Each building in its own way: a house a back yard
+    /// (a playground or a pool) or a granny flat, a full block of flats or
+    /// a hotel a second block, a store its car park.
     pub(crate) fn back_use_for(&self, bid: BuildingId, lu: LandUse, lid: Option<LotId>) -> Option<BackUse> {
         let b = self.buildings.get(bid)?;
         if b.is_special() || b.is_tenant() || b.is_city_structure() || b.plot.tower.is_some() || b.plot.megablock.is_some() || b.is_parking() {
             return None;
         }
+        let room = |min: f32| lid.is_some_and(|l| self.back_wing_area(bid, l).is_some_and(|a| a >= min));
         let Some(z) = &b.business else {
-            return (b.homes > 0 && b.land_use == LandUse::Residential).then_some(BackUse::Garden);
+            if b.homes == 0 || b.land_use != LandUse::Residential {
+                return None;
+            }
+            if Self::is_house(b) {
+                if lu != LandUse::Industrial && Self::house_is_rich(b) && room(ADU_MIN_M2) {
+                    return Some(BackUse::Adu);
+                }
+                return Some(if Self::house_pool(b) { BackUse::Pool } else { BackUse::Playground });
+            }
+            if b.floors >= ANNEX_MIN_FLOORS && lu != LandUse::Industrial && Self::flats_full(b) && room(ANNEX_MIN_M2) {
+                return Some(BackUse::Annex);
+            }
+            return Some(BackUse::Garden);
         };
         let kind = z.kind;
         // Pits, fields and car parks spread over it themselves.
@@ -123,6 +187,14 @@ impl World {
         // No works' yard on a plot zoned for homes.
         if works && lu == LandUse::Residential {
             return None;
+        }
+        // [r26-backlots] A hotel's second block in its own style.
+        if kind == BusinessKind::Hotel && lu != LandUse::Industrial && b.floors >= 2 && room(ANNEX_MIN_M2) {
+            return Some(BackUse::Annex);
+        }
+        // [r26-backlots] A store's own car park, where people drive to it.
+        if lid.is_some_and(|l| self.store_car_park_spaces(bid, l) >= CAR_PARK_MIN_SPACES) {
+            return Some(BackUse::CarPark);
         }
         if b.jobs > 0 && (self.wants_to_expand(bid) || self.back_busy(bid)) && lid.is_some_and(|l| self.back_wing_area(bid, l).is_some()) {
             return Some(BackUse::Extension);
@@ -136,6 +208,78 @@ impl World {
         } else {
             BackUse::Yard
         })
+    }
+
+    /// [r26-backlots] A house: homes only, one or two storeys and a few
+    /// homes, or a family's own house.
+    pub fn is_house(b: &Building) -> bool {
+        b.business.is_none() && b.land_use == LandUse::Residential && b.homes > 0 && (b.plot.form.is_some_and(|f| f.owner_occupied()) || (b.floors <= 2 && b.homes.saturating_sub(b.back_homes) <= HOUSE_MAX_HOMES))
+    }
+
+    /// [r26-backlots] A house rich enough for a granny flat: a family's own
+    /// house, a dear one, or (by its seed) a third of the middling ones.
+    fn house_is_rich(b: &Building) -> bool {
+        b.plot.form.is_some_and(|f| f.owner_occupied()) || b.tier == Tier::High || (b.tier == Tier::Mid && hash01(b.seed, 1, SALT) < 0.35)
+    }
+
+    /// [r26-backlots] A house's yard has a pool rather than a playground:
+    /// most dear houses, some middling ones, a few cheap ones (by its seed).
+    fn house_pool(b: &Building) -> bool {
+        let share = match b.tier {
+            Tier::High => 0.75,
+            Tier::Mid => 0.45,
+            Tier::Low => 0.12,
+        };
+        hash01(b.seed, 2, SALT) < share
+    }
+
+    /// [r26-backlots] A block of flats with (almost) every home let: room
+    /// for a second block.
+    fn flats_full(b: &Building) -> bool {
+        b.homes > 0 && b.households.len() + 1 >= b.homes as usize
+    }
+
+    /// [r26-backlots] A store (a shop or a grocer that serves customers at
+    /// the door, not a place to eat or go out) reached by car and not in a
+    /// car-light neighbourhood: the spaces its car park on back plot `lid`
+    /// would hold (0: it wants none).
+    fn store_car_park_spaces(&self, bid: BuildingId, lid: LotId) -> u16 {
+        let Some(b) = self.buildings.get(bid) else { return 0 };
+        let Some(z) = &b.business else { return 0 };
+        let store = b.land_use == LandUse::Commercial && z.kind.customers_per_job().is_some() && !z.kind.is_eat_or_go_out() && !z.kind.is_lodging() && !matches!(z.kind, BusinessKind::Venue | BusinessKind::Office | BusinessKind::Cafe);
+        if !store || b.plot.form.is_some_and(|f| matches!(f, crate::estate::Form::StripMall | crate::estate::Form::Mall | crate::estate::Form::MegaMall)) {
+            return 0;
+        }
+        let Some(l) = self.lots.get(b.lot) else { return 0 };
+        if l.car_segment.is_none() || self.car_light_at(l.center) >= super::parking_market::LIGHT_NO_CAR_PARKS {
+            return 0;
+        }
+        self.lots.get(lid).map_or(0, crate::parking_layout::surface_capacity)
+    }
+
+    /// [r26-backlots] What a granny flat or a second block on back plot
+    /// `lid` holds for the building at `bid`: (storeys, homes, beds, jobs).
+    pub fn back_build_size(&self, bid: BuildingId, lid: LotId, use_: BackUse) -> (u8, u16, u16, u16) {
+        let Some(b) = self.buildings.get(bid) else { return (0, 0, 0, 0) };
+        let Some(area) = self.back_wing_area(bid, lid) else { return (0, 0, 0, 0) };
+        match use_ {
+            BackUse::Adu => (self.deck_fit(lid, if area >= 70.0 { 2 } else { 1 }), 1, 0, 0),
+            BackUse::Annex => {
+                let floors = self.deck_fit(lid, b.floors.clamp(1, ANNEX_MAX_FLOORS)).max(1);
+                // Its floor plate against the first block's (a lot is about
+                // 60% built over).
+                let own: f32 = b.plot.lots(b.lot).iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum::<f32>() * 0.6;
+                let k = (area / own.max(1.0)).clamp(0.25, 1.0) * floors as f32 / b.floors.max(1) as f32;
+                if b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Hotel) {
+                    let beds = ((b.floors.max(1) as u16 * crate::tourism::beds_per_floor(b.tier)) as f32 * k).round().max(4.0) as u16;
+                    (floors, 0, beds, (beds / 4).max(1))
+                } else {
+                    let homes = (b.homes.saturating_sub(b.back_homes) as f32 * k).round().max(2.0) as u16;
+                    (floors, homes, 0, 0)
+                }
+            }
+            _ => (0, 0, 0, 0),
+        }
     }
 
     /// Its last [`BACK_LOT_BOOK_DAYS`] closed days: revenue, spend.
@@ -171,11 +315,26 @@ impl World {
         self.land_price(lid) * BACK_LAND_SHARE
     }
 
-    /// What back plot `lid` costs the building at `bid` for `use_` now
-    /// (paid by a business; a residents' garden is the landlord's).
-    pub fn back_lot_cost(&self, lid: LotId, use_: BackUse) -> f64 {
-        let land = self.back_land_price(lid) * super::land_assembly::LAND_DEPOSIT;
-        let build = if use_ == BackUse::Extension { self.lots.get(lid).map_or(0.0, |l| l.area() as f64 * BACK_WING_COST_M2) } else { 0.0 };
+    /// What back plot `lid` costs the business at `bid` for `use_` now,
+    /// from its own till: the deposit on the land (`price`, from the city
+    /// or the neighbour holding it) and its share of what it builds (a
+    /// wing all of it, a car park its paving, a second block the deposit
+    /// on the build; a granny flat the same). Homes pay from their owner's
+    /// account (`World::landlord_of`).
+    pub fn back_lot_cost(&self, bid: BuildingId, lid: LotId, use_: BackUse, price: f64) -> f64 {
+        let dep = super::land_assembly::LAND_DEPOSIT;
+        let land = price * dep;
+        let build = match use_ {
+            BackUse::Extension => self.lots.get(lid).map_or(0.0, |l| l.area() as f64 * BACK_WING_COST_M2),
+            BackUse::CarPark => self.store_car_park_spaces(bid, lid) as f64 * super::parking_market::PAVE_PER_SPACE as f64,
+            BackUse::Annex | BackUse::Adu => {
+                let (floors, ..) = self.back_build_size(bid, lid, use_);
+                // A granny flat is at most 9 m by 8 m (as drawn).
+                let area = self.back_wing_area(bid, lid).unwrap_or(0.0).min(if use_ == BackUse::Adu { 72.0 } else { f32::MAX });
+                area as f64 * floors as f64 * ANNEX_COST_M2 * dep
+            }
+            _ => 0.0,
+        };
         land + build
     }
 
@@ -189,11 +348,24 @@ impl World {
         if b.is_derelict() {
             return Some("it is run down".into());
         }
-        if self.estate.backlots.values().filter(|r| r.by == bid).count() >= BACK_LOTS_EACH {
+        if self.estate.backlots.iter().filter(|(l, r)| r.by == bid && **l != lid).count() >= BACK_LOTS_EACH {
             return Some(format!("it already uses {BACK_LOTS_EACH} back plots"));
         }
         let Some(z) = &b.business else {
-            return (b.households.len() * 4 < b.homes as usize * 3).then(|| "its flats are not mostly let".to_string());
+            if b.households.is_empty() {
+                return Some("nobody lives in it".into());
+            }
+            if use_ == BackUse::Garden && b.households.len() * 4 < b.homes as usize * 3 {
+                return Some("its flats are not mostly let".into());
+            }
+            // [r26-backlots] (re-review) Homes buy with their owner's money
+            // (`World::landlord_of`): the owner must have the deposit (and
+            // its share of a build) to hand; the independent landlords spend
+            // only what they hold past the float that pays their dividends.
+            let payer = self.landlord_of(bid);
+            let cost = self.back_lot_cost(bid, lid, use_, self.back_lot_price_for(lid, bid));
+            let have = self.economy.bank.balance(payer) - if payer == Account::Landlords { super::ledger::OUT_OF_TOWN_FLOAT } else { 0.0 };
+            return (have < cost + 200.0).then(|| format!("its owner has ${:.0} to spend and needs ${:.0}", have.max(0.0), cost + 200.0));
         };
         if z.closed {
             return Some("it is closed".into());
@@ -206,22 +378,53 @@ impl World {
             return Some(format!("it lost money over its last {} days", z.books.len().min(BACK_LOT_BOOK_DAYS)));
         }
         // An office's or hall's garden is its landlord's to buy.
-        let cost = self.back_lot_cost(lid, use_);
+        let cost = self.back_lot_cost(bid, lid, use_, self.back_lot_price_for(lid, bid));
         if use_ != BackUse::Garden && (z.money as f64) < cost + 200.0 {
             return Some(format!("it has ${:.0} and needs ${:.0}", z.money.max(0.0), cost + 200.0));
         }
         None
     }
 
+    /// [r26-backlots] What back plot `lid` costs the building at `bid`:
+    /// the city's price for a meadow, the holder's (with its mark-up) for
+    /// a plot a neighbour uses.
+    pub fn back_lot_price_for(&self, lid: LotId, bid: BuildingId) -> f64 {
+        match self.estate.backlots.get(&lid) {
+            Some(r) if r.by != bid => self.back_land_price(lid) * BACK_RESALE_MARKUP,
+            _ => self.back_land_price(lid),
+        }
+    }
+
+    /// [r26-backlots] A back plot a neighbour uses for open ground (a yard,
+    /// a terrace, a garden, a house's yard, a car park; nothing built on
+    /// it), its holder standing: a neighbour that would build, or a
+    /// tower's, a works' or a field's site, may buy it from the holder.
+    pub fn back_lot_sellable(&self, lid: LotId) -> bool {
+        self.back_lot_use(lid).is_some_and(|r| !r.use_.builds())
+    }
+
+    /// [r26-backlots] How much a use wants a plot (lower first): a
+    /// building, then a car park, then a yard or a terrace, then a garden
+    /// or a house's yard.
+    fn back_rank(u: BackUse) -> u8 {
+        match u {
+            BackUse::Extension | BackUse::Adu | BackUse::Annex => 0,
+            BackUse::CarPark => 1,
+            BackUse::Yard | BackUse::Terrace => 2,
+            BackUse::Garden | BackUse::Playground | BackUse::Pool => 3,
+        }
+    }
+
     /// The buildings whose plots touch back plot `lid` and what each would
     /// make of it, the ready ones first (an extension before other uses,
-    /// a business before homes), then by id.
+    /// a business before homes), then by id. [r26-backlots] Not its holder.
     pub fn back_lot_neighbours(&self, lid: LotId) -> Vec<BackNeighbour> {
         let Some(l) = self.lots.get(lid) else { return Vec::new() };
+        let holder = self.estate.backlots.get(&lid).map(|r| r.by);
         let mut seen: Vec<BuildingId> = Vec::new();
         for (_, m) in self.lots.iter() {
             let Some(bid) = m.building else { continue };
-            if seen.contains(&bid) || m.center.distance(l.center) > TOUCH_REACH || !lots_touch(l, m) {
+            if Some(bid) == holder || seen.contains(&bid) || m.center.distance(l.center) > TOUCH_REACH || !lots_touch(l, m) {
                 continue;
             }
             seen.push(bid);
@@ -233,7 +436,7 @@ impl World {
                 Some(BackNeighbour { building: bid, name: self.buildings[bid].name.clone(), use_, why_not: self.back_lot_why_not(bid, lid, use_) })
             })
             .collect();
-        let rank = |n: &BackNeighbour| (n.why_not.is_some(), n.use_ != BackUse::Extension, self.buildings[n.building].business.is_none());
+        let rank = |n: &BackNeighbour| (n.why_not.is_some(), Self::back_rank(n.use_), self.buildings[n.building].business.is_none());
         out.sort_by(|a, b| rank(a).cmp(&rank(b)).then(a.building.cmp(&b.building)));
         out
     }
@@ -246,35 +449,88 @@ impl World {
         ((area / per) as u16).clamp(2, BACK_WING_MAX_JOBS)
     }
 
-    /// The building at `bid` buys back plot `lid` and uses it as `use_`.
+    /// The building at `bid` buys back plot `lid` (a meadow, from the
+    /// city) and uses it as `use_`.
     pub fn take_back_lot(&mut self, bid: BuildingId, lid: LotId, use_: BackUse) -> bool {
-        if !self.back_lot_free(lid) || !self.buildings.contains_key(bid) {
+        self.take_back_lot_from(bid, lid, use_)
+    }
+
+    /// [r26-backlots] The building at `bid` buys back plot `lid` from the
+    /// city (a meadow) or from the neighbour using it (a plot in open-ground
+    /// use, at the holder's price) and uses it as `use_`.
+    pub(super) fn take_back_lot_from(&mut self, bid: BuildingId, lid: LotId, use_: BackUse) -> bool {
+        let holder = self.estate.backlots.get(&lid).map(|r| r.by);
+        let ok = match holder {
+            None => self.back_lot_free(lid),
+            Some(h) => h != bid && self.back_lot_sellable(lid),
+        };
+        if !ok || !self.buildings.contains_key(bid) {
             return false;
         }
-        // No wing fits: its stock stands out in a yard (what is drawn).
-        let use_ = if use_ == BackUse::Extension && self.back_wing_area(bid, lid).is_none() { BackUse::Yard } else { use_ };
-        let cost = self.back_lot_cost(lid, use_);
-        if self.buildings[bid].business.is_some() && use_ != BackUse::Garden {
-            // [ledger] The deposit to the seller and the wing's build, out of
-            // town; the bank lends the rest of the land.
-            let land = (self.back_land_price(lid) * super::land_assembly::LAND_DEPOSIT) as f32;
-            self.transfer(Account::Business(bid), Account::Outside, land, Kind::PropertySale);
-            if cost as f32 > land {
-                self.transfer(Account::Business(bid), Account::Outside, cost as f32 - land, Kind::Building);
+        // What is drawn decides: no wing, flat or block fits, it is open
+        // ground; too few bays, a yard.
+        let use_ = match use_ {
+            BackUse::Extension if self.back_wing_area(bid, lid).is_none() => BackUse::Yard,
+            BackUse::Adu if self.back_build_size(bid, lid, use_).0 == 0 => BackUse::Playground,
+            BackUse::Annex if self.back_build_size(bid, lid, use_).0 == 0 => BackUse::Garden,
+            BackUse::CarPark if self.store_car_park_spaces(bid, lid) < CAR_PARK_MIN_SPACES => BackUse::Yard,
+            u => u,
+        };
+        let business = self.buildings[bid].business.is_some();
+        let price = self.back_lot_price_for(lid, bid);
+        let till = self.back_lot_cost(bid, lid, use_, price);
+        // [ledger] (review) As in land assembly, the buyer puts
+        // [`LAND_DEPOSIT`](super::land_assembly::LAND_DEPOSIT) of the price
+        // down from its own money and its bank lends the rest (not moved:
+        // no money from out of town). The deposit goes to the city (a
+        // meadow, booked as a land sale) or to the holder; the build out of
+        // town. A house or a block pays from its owner's account
+        // (`World::landlord_of`). r26's first cut booked the whole price,
+        // 90% of it from out of town, as property tax: on Harvey's big city
+        // the treasury grew 520k a day more than on main.
+        let payer = if business { Account::Business(bid) } else { self.landlord_of(bid) };
+        let deposit = price * super::land_assembly::LAND_DEPOSIT;
+        match holder {
+            None => {
+                let item = || Some(Item::Named("back plots sold to their neighbours".into()));
+                let a = self.pay_city(payer, Flow::LandSales, deposit as f32, item());
+                self.estate.stats.back_land_to_city_total += a as f64;
+            }
+            Some(h) => {
+                self.pay_back_lot_holder(lid, h, payer, price);
+                let (hname, bname) = (self.buildings.get(h).map_or(String::new(), |x| x.name.clone()), self.buildings[bid].name.clone());
+                self.estate.backlots.remove(&lid);
+                if let Some(o) = self.buildings.get(h).and_then(|x| x.plot.owner).filter(|o| self.estate.owners.contains_key(*o)) {
+                    self.note_owner(o, format!("sold the plot behind {hname} to {bname}"));
+                }
             }
         }
-        let jobs = if use_ == BackUse::Extension { self.back_wing_jobs(bid, lid) } else { 0 };
-        let day = self.clock.day();
-        self.estate.backlots.insert(lid, BackLot { by: bid, use_, since_day: day, jobs });
-        let b = &mut self.buildings[bid];
-        if jobs > 0 {
-            b.back_jobs = b.back_jobs.saturating_add(jobs);
-            b.recompute_capacity();
+        // The build (its share put down now) is paid to the builders out
+        // of town, by the business or (homes) its owner.
+        if till > deposit {
+            self.transfer64(payer, Account::Outside, till - deposit, Kind::Building);
         }
-        let name = b.name.clone();
-        let i = BackUse::ALL.iter().position(|u| *u == use_).unwrap_or(0);
-        self.estate.stats.back_lots_by_use[i] += 1;
-        self.estate.stats.back_lot_jobs_total += jobs as u32;
+        let jobs = if use_ == BackUse::Extension { self.back_wing_jobs(bid, lid) } else { 0 };
+        let (floors, homes, beds, more_jobs) = self.back_build_size(bid, lid, use_);
+        let jobs = jobs + more_jobs;
+        let spaces = if use_ == BackUse::CarPark { self.store_car_park_spaces(bid, lid) } else { 0 };
+        let day = self.clock.day();
+        self.estate.backlots.insert(lid, BackLot { by: bid, use_, since_day: day, jobs, homes, beds, spaces, floors, paid: price as f32, from_city: holder.is_none() });
+        let i = use_.index();
+        let st = &mut self.estate.stats;
+        if i < st.back_lots_by_use.len() {
+            st.back_lots_by_use[i] += 1;
+        }
+        if st.back_uses_total.len() < BackUse::ALL.len() {
+            st.back_uses_total.resize(BackUse::ALL.len(), 0);
+        }
+        st.back_uses_total[i] += 1;
+        st.back_lot_jobs_total += jobs as u32;
+        st.back_homes_total += homes as u32;
+        st.back_beds_total += beds as u32;
+        // Every building's back jobs, homes, beds and spaces from what it holds.
+        self.refit_back_capacity();
+        let name = self.buildings[bid].name.clone();
         if let Some(o) = self.buildings[bid].plot.owner.filter(|o| self.estate.owners.contains_key(*o)) {
             self.note_owner(o, format!("bought the plot behind {name} for its {}", use_.label()));
         }
@@ -284,38 +540,61 @@ impl World {
 
     /// Once a night, in a big enough town (the prune,
     /// `World::prune_back_lots`, runs every night before it): offer a few
-    /// meadows to their neighbours.
+    /// meadows to their neighbours. [r26-backlots] Then a few plots in
+    /// open-ground use to neighbours that would build on them.
+    #[cfg(test)]
     pub(super) fn use_back_lots(&mut self) {
+        self.use_back_lots_with(&[]);
+    }
+
+    /// [`use_back_lots`](Self::use_back_lots), offering first the plots the
+    /// city took back tonight (`returned`, from `prune_back_lots`).
+    /// [r26-backlots] (re-review) On DC2, with about 35 closures a day, 69
+    /// plots went back to the city in 30 days and waited for the nightly
+    /// hash to offer them again: the other neighbours (or the business that
+    /// moved into the building) now get the first look the same night.
+    pub(super) fn use_back_lots_with(&mut self, returned: &[LotId]) {
+        let t = std::time::Instant::now();
+        self.use_back_lots_inner(returned);
+        NIGHT_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// [r26-backlots] For probes: milliseconds spent in the nightly
+    /// back-lot pass so far in this process (`use_back_lots`, `prune_back_lots`).
+    #[doc(hidden)]
+    pub fn back_lots_night_ms() -> f64 {
+        NIGHT_NS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6
+    }
+
+    fn use_back_lots_inner(&mut self, returned: &[LotId]) {
         let day = self.clock.day();
-        let offered: Vec<LotId> = self
+        let mut offered: Vec<LotId> = returned.iter().copied().filter(|id| self.back_lot_free(*id)).collect();
+        let hashed: Vec<LotId> = self
             .lots
             .iter()
             .filter(|(id, _)| hash01(slotmap::Key::data(id).as_ffi(), day, SALT) < BACK_LOT_CHANCE)
             .map(|(id, _)| id)
-            .filter(|id| self.back_lot_free(*id))
+            .filter(|id| !returned.contains(id) && self.back_lot_free(*id))
             .take(BACK_LOT_LOOKS)
             .collect();
-        // The ready buyer of each, a wing first, then a yard or terrace,
-        // then a garden (gardens capped a night); in offer order within.
+        offered.extend(hashed);
+        // The ready buyer of each, a building first, then a car park, then
+        // a yard or terrace, then a garden or a house's yard (capped a
+        // night); in offer order within.
         let mut picks: Vec<(u8, LotId, BuildingId, BackUse)> = offered
             .into_iter()
             .filter_map(|lid| {
                 let n = self.back_lot_neighbours(lid).into_iter().find(|n| n.why_not.is_none())?;
-                let rank = match n.use_ {
-                    BackUse::Extension => 0,
-                    BackUse::Garden => 2,
-                    _ => 1,
-                };
-                Some((rank, lid, n.building, n.use_))
+                Some((Self::back_rank(n.use_), lid, n.building, n.use_))
             })
             .collect();
         picks.sort_by_key(|p| p.0);
-        let (mut taken, mut gardens) = (0, 0);
-        for (_, lid, bid, use_) in picks {
+        let (mut taken, mut yards) = (0, 0);
+        for (rank, lid, bid, use_) in picks {
             if taken >= BACK_LOTS_A_NIGHT {
                 break;
             }
-            if use_ == BackUse::Garden && gardens >= BACK_GARDENS_A_NIGHT {
+            if rank >= 3 && yards >= BACK_YARDS_A_NIGHT {
                 continue;
             }
             // Judged again: an earlier pick tonight may have spent its cash
@@ -323,32 +602,164 @@ impl World {
             if self.back_lot_why_not(bid, lid, use_).is_some() {
                 continue;
             }
-            if self.take_back_lot(bid, lid, use_) {
+            if self.take_back_lot_from(bid, lid, use_) {
                 taken += 1;
-                gardens += (use_ == BackUse::Garden) as usize;
+                yards += (rank >= 3) as usize;
             }
+        }
+        self.resell_back_lots();
+    }
+
+    /// [r26-backlots] (review) Holder `h` of back plot `lid` is paid for
+    /// it at `price`: `payer` hands over the deposit
+    /// ([`LAND_DEPOSIT`](super::land_assembly::LAND_DEPOSIT) of it) from its
+    /// own money, to the holder (its till, or its owner's account for
+    /// homes); the buyer's bank lends the rest, which moves no money in
+    /// town (as in land assembly). Counted as a resale.
+    fn pay_back_lot_holder(&mut self, _lid: LotId, h: BuildingId, payer: Account, price: f64) {
+        let seller = if self.buildings.get(h).is_some_and(|x| x.business.is_some()) { Account::Business(h) } else { self.landlord_of(h) };
+        self.transfer64(payer, seller, price * super::land_assembly::LAND_DEPOSIT, Kind::PropertySale);
+        self.estate.stats.back_resales_total += 1;
+    }
+
+    /// [r26-backlots] (review) A site (a tower's, a works', a field's, a
+    /// firm's rebuild) reserves back plot `lid` that a neighbour holds as
+    /// open ground: the site's buyer `bid` pays the holder (at the
+    /// holder's price, [`BACK_RESALE_MARKUP`]) there and then, and the
+    /// holder's use ends. Called by `World::take_plots_for`.
+    pub(in crate::world) fn buy_back_lot_for_site(&mut self, lid: LotId, bid: BuildingId) {
+        let Some(by) = self.estate.backlots.get(&lid).map(|r| r.by) else { return };
+        if by == bid {
+            self.estate.backlots.remove(&lid);
+            self.refit_back_capacity();
+            return;
+        }
+        let price = self.back_land_price(lid) * BACK_RESALE_MARKUP;
+        let payer = if self.buildings.get(bid).is_some_and(|b| b.business.is_some()) { Account::Business(bid) } else { self.landlord_of(bid) };
+        if self.buildings.contains_key(by) {
+            self.pay_back_lot_holder(lid, by, payer, price);
+            let (hname, bname) = (self.buildings[by].name.clone(), self.buildings.get(bid).map_or(String::new(), |b| b.name.clone()));
+            if let Some(o) = self.buildings[by].plot.owner.filter(|o| self.estate.owners.contains_key(*o)) {
+                self.note_owner(o, format!("sold the plot behind {hname} to {bname}'s site"));
+            }
+        }
+        self.estate.backlots.remove(&lid);
+        self.refit_back_capacity();
+    }
+
+    /// [r26-backlots] Plots in open-ground use offered tonight (the same
+    /// hash picks) go to a neighbour that would build on them or make them
+    /// its car park, at the holder's price; [`BACK_RESALES_A_NIGHT`] at most.
+    fn resell_back_lots(&mut self) {
+        let day = self.clock.day();
+        let held: Vec<LotId> = self
+            .estate
+            .backlots
+            .keys()
+            .copied()
+            .filter(|id| hash01(slotmap::Key::data(id).as_ffi(), day, SALT ^ 0x5E11) < BACK_LOT_CHANCE)
+            .filter(|id| self.back_lot_sellable(*id))
+            .take(BACK_LOT_LOOKS)
+            .collect();
+        let mut sold = 0;
+        for lid in held {
+            if sold >= BACK_RESALES_A_NIGHT {
+                break;
+            }
+            let have = self.estate.backlots.get(&lid).map_or(3, |r| Self::back_rank(r.use_));
+            let Some(n) = self.back_lot_neighbours(lid).into_iter().find(|n| n.why_not.is_none() && Self::back_rank(n.use_) <= 1 && Self::back_rank(n.use_) < have) else { continue };
+            if self.take_back_lot_from(n.building, lid, n.use_) {
+                sold += 1;
+            }
+        }
+    }
+
+    /// [r26-backlots] Every building's back jobs, homes, beds and car park
+    /// spaces from the back plots it holds.
+    fn refit_back_capacity(&mut self) {
+        let mut want: BTreeMap<BuildingId, (u16, u16, u16, u16)> = BTreeMap::new();
+        for r in self.estate.backlots.values() {
+            let e = want.entry(r.by).or_default();
+            e.0 = e.0.saturating_add(r.jobs);
+            e.1 = e.1.saturating_add(r.homes);
+            e.2 = e.2.saturating_add(r.beds);
+            e.3 = e.3.saturating_add(r.spaces);
+        }
+        let fix: Vec<BuildingId> = self.buildings.iter().filter(|(id, b)| (b.back_jobs, b.back_homes, b.back_beds, b.back_spaces) != want.get(id).copied().unwrap_or_default()).map(|(id, _)| id).collect();
+        for bid in fix {
+            let w = want.get(&bid).copied().unwrap_or_default();
+            let b = &mut self.buildings[bid];
+            (b.back_jobs, b.back_homes, b.back_beds, b.back_spaces) = w;
+            b.recompute_capacity();
+            self.events.push(SimEvent::BuildingChanged(bid));
         }
     }
 
     /// Uses whose plot is gone or built on, or whose building is gone or
     /// coming down, are dropped; every building's wing jobs follow what it
-    /// still holds.
-    pub(super) fn prune_back_lots(&mut self) {
-        let dead: Vec<LotId> = self.estate.backlots.keys().copied().filter(|l| self.back_lot_use(*l).is_none()).collect();
+    /// still holds. [r26-backlots] A plot a site was built over (a tower,
+    /// a works, a field) was bought from its holder; a plot whose business
+    /// went under (closed, run down) goes back to the city.
+    /// Returns the plots the city took back tonight (in key order).
+    pub(super) fn prune_back_lots(&mut self) -> Vec<LotId> {
+        let t = std::time::Instant::now();
+        let back = self.prune_back_lots_inner();
+        NIGHT_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+        back
+    }
+
+    fn prune_back_lots_inner(&mut self) -> Vec<LotId> {
+        let mut dead: Vec<LotId> = Vec::new();
+        let mut sold: Vec<(LotId, BuildingId, BuildingId)> = Vec::new();
+        let mut returned = 0u32;
+        let mut back: Vec<LotId> = Vec::new();
+        for (lid, r) in self.estate.backlots.iter() {
+            if self.back_lot_use(*lid).is_none() {
+                dead.push(*lid);
+                let over = self.lots.get(*lid).and_then(|l| l.building).filter(|o| *o != r.by && self.buildings.contains_key(*o));
+                if let Some(o) = over.filter(|_| self.buildings.get(r.by).is_some_and(|b| b.demolition.is_none())) {
+                    sold.push((*lid, r.by, o));
+                }
+                continue;
+            }
+            let b = &self.buildings[r.by];
+            // [r26-backlots] (re-review) Gone under: the business closed, or
+            // homes with nobody left in them. A run-down building still
+            // trading or lived in keeps its plot: on DC2 that rule alone
+            // handed 46 plots a month back to the city (30 of them houses'
+            // gardens), and their neighbours, run down too, took none.
+            let gone_under = b.business.as_ref().is_some_and(|z| z.closed) || (b.business.is_none() && (b.homes == 0 || (b.is_derelict() && b.households.is_empty())));
+            if gone_under {
+                dead.push(*lid);
+                back.push(*lid);
+                returned += 1;
+            }
+        }
+        for (lid, h, over) in sold {
+            // [ledger] A building put over a held plot by a path that did
+            // not buy it first (`buy_back_lot_for_site` pays at the
+            // reservation): its owner pays the holder now.
+            // [r26-backlots] (re-review) Only a business or an owner's site
+            // pays: a city structure (or a building nobody owns) takes the
+            // plot back for the city, moving no money between accounts
+            // that never bought it.
+            let Some(o) = self.buildings.get(over) else { continue };
+            let payer = if o.business.is_some() && !self.city_owns(over) {
+                Account::Business(over)
+            } else if o.plot.owner.is_some_and(|x| self.estate.owners.contains_key(x)) && !self.city_owns(over) {
+                self.landlord_of(over)
+            } else {
+                continue;
+            };
+            let price = self.back_land_price(lid) * BACK_RESALE_MARKUP;
+            self.pay_back_lot_holder(lid, h, payer, price);
+        }
+        self.estate.stats.back_returned_total += returned;
         for l in dead {
             self.estate.backlots.remove(&l);
         }
-        let mut want: BTreeMap<BuildingId, u16> = BTreeMap::new();
-        for r in self.estate.backlots.values() {
-            *want.entry(r.by).or_default() += r.jobs;
-        }
-        let fix: Vec<BuildingId> = self.buildings.iter().filter(|(id, b)| b.back_jobs != want.get(id).copied().unwrap_or(0)).map(|(id, _)| id).collect();
-        for bid in fix {
-            let b = &mut self.buildings[bid];
-            b.back_jobs = want.get(&bid).copied().unwrap_or(0);
-            b.recompute_capacity();
-            self.events.push(SimEvent::BuildingChanged(bid));
-        }
+        self.refit_back_capacity();
+        back
     }
 
     /// [r23-backlots] The lot card's line on a landlocked plot: whose it is
@@ -359,7 +770,15 @@ impl World {
         if let Some(r) = self.back_lot_use(lid) {
             let name = &self.buildings[r.by].name;
             let jobs = if r.jobs > 0 { format!(", {} jobs", r.jobs) } else { String::new() };
-            return Some(format!("{name}'s {} (bought day {}{jobs})", r.use_.label(), r.since_day + 1));
+            // [r26-backlots] What it added and whom it was bought from.
+            let homes = match (r.homes, r.beds, r.spaces) {
+                (0, 0, 0) => String::new(),
+                (h, 0, 0) => format!(", {h} home{}", if h == 1 { "" } else { "s" }),
+                (0, b, 0) => format!(", {b} beds"),
+                (_, _, c) => format!(", {c} spaces"),
+            };
+            let from = if r.from_city { "from the city" } else { "from a neighbour" };
+            return Some(format!("{name}'s {} (bought {from} on day {} for ${:.0}{jobs}{homes})", r.use_.label(), r.since_day + 1, r.paid));
         }
         if !self.back_lot_free(lid) || l.building.is_some() {
             return None;
@@ -408,26 +827,30 @@ impl World {
     }
 
     /// For probes: back plots in use, by use, and the wing jobs.
+    /// [r26-backlots] All nine uses, the homes, beds and spaces they hold,
+    /// sales between neighbours, plots back to the city, land sold.
     #[doc(hidden)]
     pub fn backland_summary(&self) -> String {
-        let mut n = [0u32; 4];
-        let mut jobs = 0u32;
+        let mut n = vec![0u32; BackUse::ALL.len()];
+        let (mut jobs, mut homes, mut beds, mut spaces) = (0u32, 0u32, 0u32, 0u32);
         for r in self.estate.backlots.values() {
-            n[BackUse::ALL.iter().position(|u| *u == r.use_).unwrap_or(0)] += 1;
+            n[r.use_.index()] += 1;
             jobs += r.jobs as u32;
+            homes += r.homes as u32;
+            beds += r.beds as u32;
+            spaces += r.spaces as u32;
         }
-        let total = self.estate.stats.back_lots_by_use;
+        let st = &self.estate.stats;
+        let uses: Vec<String> = BackUse::ALL.iter().map(|u| format!("{} {}", u.label(), n[u.index()])).collect();
+        let total: Vec<String> = BackUse::ALL.iter().map(|u| format!("{} {}", u.label(), st.back_uses_total.get(u.index()).copied().unwrap_or(0))).collect();
         format!(
-            "in use {} (extension {}, yard {}, terrace {}, garden {}; wing jobs {jobs}); bought in all extension {} yard {} terrace {} garden {}",
+            "in use {} ({}; jobs {jobs}, homes {homes}, beds {beds}, car park spaces {spaces}); bought in all: {}; resold {}, back to the city {}, land sold by the city ${:.0}",
             n.iter().sum::<u32>(),
-            n[0],
-            n[1],
-            n[2],
-            n[3],
-            total[0],
-            total[1],
-            total[2],
-            total[3]
+            uses.join(", "),
+            total.join(", "),
+            st.back_resales_total,
+            st.back_returned_total,
+            st.back_land_to_city_total
         )
     }
 }

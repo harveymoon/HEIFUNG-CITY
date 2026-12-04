@@ -95,6 +95,19 @@ impl World {
         (rule.backland || !l.landlocked) && !self.estate.reserved.contains_key(&lid) && !self.services.is_rubble(lid) && self.back_lot_use(lid).is_none() && (rule.historic || !self.district_frozen(lid)) && !self.under_facility(l.center)
     }
 
+    /// [r26-backlots] [`World::site_clear`] for a site that grows over its
+    /// neighbours (a tower's, a works', a field's, a firm's rebuild): a
+    /// back plot a neighbour uses for open ground (a yard, a garden, a car
+    /// park) may be bought from it too; the holder is paid when the site
+    /// is built over it (`World::prune_back_lots`).
+    pub(crate) fn site_clear_for_growth(&self, lid: LotId, rule: SiteRule) -> bool {
+        let Some(l) = self.lots.get(lid) else { return false };
+        if !self.back_lot_sellable(lid) {
+            return self.site_clear(lid, rule);
+        }
+        (rule.backland || !l.landlocked) && !self.estate.reserved.contains_key(&lid) && !self.services.is_rubble(lid) && (rule.historic || !self.district_frozen(lid)) && !self.under_facility(l.center)
+    }
+
     /// [review] A vacant lot something new may go on: nothing stands there
     /// and [`World::site_clear`].
     pub(crate) fn lot_free_for(&self, lid: LotId, rule: SiteRule) -> bool {

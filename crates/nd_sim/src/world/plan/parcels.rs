@@ -246,7 +246,14 @@ impl World {
             }
         }
         let recut_some = cut.kept.iter().any(|k| !k);
-        self.parcel_cut = crate::zoning::ParcelCut { raw: cut.parcels.clone(), basis: cut.basis, saved: Vec::new(), recut_some };
+        // [r26-backlots] New parcels with a sliver under a low deck are cut
+        // free of it here, before they are kept (and saved): never on a load.
+        let loading = self.parcel_cut.loading;
+        if !loading {
+            let fresh: Vec<bool> = cut.kept.iter().map(|k| !k).collect();
+            self.clip_fresh_under_decks(&mut cut.parcels, &fresh);
+        }
+        self.parcel_cut = crate::zoning::ParcelCut { raw: cut.parcels.clone(), basis: cut.basis, saved: Vec::new(), recut_some, loading };
         self.published_parcels(cut.parcels)
     }
 
@@ -269,7 +276,7 @@ impl World {
             self.mark_rough(p);
         }
         let basis = crate::zoning::CutBasis::of(&self.roads, &water, clip, shore);
-        self.parcel_cut = crate::zoning::ParcelCut { raw: raw.clone(), basis, saved: Vec::new(), recut_some: false };
+        self.parcel_cut = crate::zoning::ParcelCut { raw: raw.clone(), basis, saved: Vec::new(), recut_some: false, loading: self.parcel_cut.loading };
         self.published_parcels(raw)
     }
 

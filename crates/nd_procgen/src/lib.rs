@@ -68,6 +68,8 @@ pub mod toll;
 pub mod textures;
 pub mod vehicles;
 pub mod vacant;
+/// [r26-backlots] A neighbour's back plot drawn as its building grows.
+pub mod back_grow;
 /// [r11-lot-memory] Ghosts on walls, old slabs, painted-over signs.
 pub mod lot_memory;
 // [r12-grime] Grime and soft edges: how much, and the weathering channel.

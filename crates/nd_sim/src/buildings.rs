@@ -713,6 +713,15 @@ pub struct Building {
     /// (`EstateMarket::backlots`), added to its own.
     #[serde(default)]
     pub back_jobs: u16,
+    /// [r26-backlots] Homes in a granny flat or a second block on its back
+    /// plots, hotel beds in a hotel's second block, and spaces in a store's
+    /// car park behind it: added to its own.
+    #[serde(default)]
+    pub back_homes: u16,
+    #[serde(default)]
+    pub back_beds: u16,
+    #[serde(default)]
+    pub back_spaces: u16,
     /// [land] Extra plots it spans, the form it was built in and who owns
     /// it (`crate::estate`). Default: one plot, independently owned.
     #[serde(default)]
@@ -916,6 +925,9 @@ impl Building {
             cable: false,
             annex: None,
             back_jobs: 0,
+            back_homes: 0,
+            back_beds: 0,
+            back_spaces: 0,
             extension: None,
             plot: Default::default(),
             units: Vec::new(),
@@ -1081,6 +1093,8 @@ impl Building {
                 (homes * k, jobs * k)
             }
         };
+        // [r26-backlots] A granny flat or a second block on its back plot.
+        let homes = if homes > 0 { homes.saturating_add(self.back_homes) } else { homes };
         self.homes = homes;
         self.jobs = jobs;
         // [tenants] Jobs split over the units by floor area; the building's
@@ -1113,6 +1127,8 @@ impl Building {
             Some(crate::estate::Form::MegaBlock) => self.parking_capacity = (homes as f32 * crate::megablock::PARKING_PER_HOME) as u16 + 40,
             _ => {}
         }
+        // [r26-backlots] Its own car park on the plot behind.
+        self.parking_capacity = self.parking_capacity.saturating_add(self.back_spaces);
         // [r7-citizen-story] A park has no garage: a car "in its spaces"
         // stood nowhere that is drawn (Harvey: "the car disappeared").
         // [r8-parks] A park's spaces are the bays of its car park, out in

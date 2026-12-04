@@ -175,6 +175,9 @@ struct Settings {
     /// Real place, beside `sites` in the game's home. Set by hand.
     #[serde(default)]
     sites_dir: Option<String>,
+    /// [r27-panes] The side pane's width (points), as last dragged.
+    #[serde(default)]
+    pane_width: Option<f32>,
 }
 
 /// [r25-site2] The extra folder of site files from `settings.ron`, if set.
@@ -253,6 +256,37 @@ fn set_bubbles(on: bool) {
     let mut settings = load_settings();
     settings.speech_bubbles = Some(on);
     save_settings(&settings);
+}
+
+/// [r27-panes] The side pane's width: f32 bits; 0 not read yet, 1 none saved.
+static PANE_WIDTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// [r27-panes] The side pane's width as last dragged (this run, else the
+/// settings file), if ever.
+pub fn saved_pane_width() -> Option<f32> {
+    use std::sync::atomic::Ordering;
+    let bits = match PANE_WIDTH.load(Ordering::Relaxed) {
+        0 => {
+            let bits = load_settings().pane_width.filter(|w| w.is_finite() && *w > 1.0).map_or(1, f32::to_bits);
+            PANE_WIDTH.store(bits, Ordering::Relaxed);
+            bits
+        }
+        b => b,
+    };
+    (bits != 1).then(|| f32::from_bits(bits))
+}
+
+/// [r27-panes] Keep the side pane's width for this run; `save` also writes
+/// it to the settings file for the next.
+pub fn set_pane_width(w: f32, save: bool) {
+    PANE_WIDTH.store(w.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    if save {
+        let mut settings = load_settings();
+        if settings.pane_width != Some(w) {
+            settings.pane_width = Some(w);
+            save_settings(&settings);
+        }
+    }
 }
 
 /// [settings] The graphics setting saved last run, if any.

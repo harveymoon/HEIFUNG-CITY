@@ -519,3 +519,9 @@ mod tests {
         assert_eq!(cols.map(|c| c.way), [way_key(&pts, &levels), way_key(&pts, &levels), 12345]);
     }
 }
+
+/// [r26-backlots] For probes only: parcels under a low deck are marked
+/// whole, as before r26 (`World::mark_under_decks`), to compare a save's
+/// lots both ways.
+#[doc(hidden)]
+pub static DECK_CLIP_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

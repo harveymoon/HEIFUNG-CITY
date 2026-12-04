@@ -189,6 +189,13 @@ impl World {
     /// Rebuild derived state that is not serialised, and make a save from
     /// any earlier version safe to run.
     pub(super) fn after_load(&mut self) {
+        // [r26-backlots] (re-review) No deck cut while loading.
+        self.parcel_cut.loading = true;
+        self.after_load_inner();
+        self.parcel_cut.loading = false;
+    }
+
+    fn after_load_inner(&mut self) {
         // [r25-commute] A save from before the trip minutes had a home
         // and job: they are for the ones each person has now.
         for c in self.citizens.values_mut() {

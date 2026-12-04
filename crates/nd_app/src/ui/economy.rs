@@ -58,6 +58,7 @@ pub fn flow_color(f: Flow) -> Color32 {
         Flow::AirportFees => Color32::from_rgb(130, 180, 255),
         Flow::AirportUpkeep => Color32::from_rgb(120, 90, 220),
         Flow::StaffWages => Color32::from_rgb(240, 120, 110),
+        Flow::LandSales => Color32::from_rgb(150, 200, 120),
     }
 }
 
@@ -96,6 +97,7 @@ fn flow_note(f: Flow) -> &'static str {
         Flow::AirportFees => "Landing charges for every plane, a fee for every passenger flying out and the handling fee on air cargo, by airport.",
         Flow::AirportUpkeep => "Running each airport (staff, runways, the tower, the terminal), paid at midnight.",
         Flow::StaffWages => "The pay of the city's own staff (civic buildings, services, plants, stations, depots, ports, airports and the car parks it runs), at midnight, by workplace; the income tax on it is kept back and shows under income tax.",
+        Flow::LandSales => "Landlocked back plots the city sold to a neighbour (a yard, a car park, a granny flat, a second block); a house's or a block's yard at a quarter of the back-land price, paid by its owner.",
     }
 }
 
