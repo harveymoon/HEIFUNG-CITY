@@ -11,6 +11,10 @@ use crate::camera::{Cursor, OrbitCamera};
 use crate::sim::Sim;
 use crate::tools::{Tool, ToolState, TransitMode};
 
+/// Radius of another line's stop while a line is edited (the edited
+/// line's own stops are 3.2 m rings with posts).
+const OTHER_STOP_R: f32 = 1.3;
+
 /// [rage] How close the camera must be for angry drivers' "!" marks.
 const RAGE_MARK_RANGE: f32 = 260.0;
 
@@ -52,6 +56,7 @@ pub fn bus_lines(gizmos: &mut Gizmos, tools: &ToolState, cursor: &Cursor, sim: &
     let cyan = Color::linear_rgb(1.4, 1.6, 1.8);
     let red = Color::linear_rgb(3.0, 0.2, 0.4);
     let white = Color::linear_rgb(3.0, 3.0, 3.0);
+    let other_stop = Color::linear_rgb(0.28, 0.28, 0.32);
     let lift = |p: SVec2| Vec3::new(p.x, 0.8 + sim.world.surface_height(p), p.y);
     let metro_mode = tools.tool == Tool::Transit && tools.transit_mode == TransitMode::Metro;
     // [lines] In metro mode no bus lines at all (and no metro in bus mode).
@@ -71,7 +76,7 @@ pub fn bus_lines(gizmos: &mut Gizmos, tools: &ToolState, cursor: &Cursor, sim: &
                 continue;
             }
             let c = palette[route.color as usize % palette.len()];
-            let k = if sel { 1.6 } else if editing.is_some() { 0.22 } else { 0.7 };
+            let k = if sel { 1.6 } else if editing.is_some() { 0.14 } else { 0.7 };
             let col = Color::linear_rgb(c[0] * k, c[1] * k, c[2] * k);
             for (i, leg) in route.legs.iter().enumerate() {
                 let pts: Vec<Vec3> = leg.iter().map(|&p| road_lift(p)).collect();
@@ -88,6 +93,14 @@ pub fn bus_lines(gizmos: &mut Gizmos, tools: &ToolState, cursor: &Cursor, sim: &
             for (i, s) in route.stops.iter().enumerate() {
                 let hovered = tools.hover_stop == Some((id, i));
                 let at = road_lift(s.pos);
+                // [2026-12-03] While a line is edited, the other lines'
+                // stops are only small dim grey markers (where stops
+                // already are), so the edited line's own rings stand out.
+                if editing.is_some() && !sel && !hovered && tools.stop_sel != Some((id, i)) {
+                    gizmos.circle(flat_at(at), OTHER_STOP_R, other_stop);
+                    gizmos.circle(flat_at(at), OTHER_STOP_R * 0.45, other_stop);
+                    continue;
+                }
                 gizmos.circle(flat_at(at), if hovered { 4.0 } else if sel { 3.2 } else { 2.4 }, if hovered { white } else { col });
                 if sel {
                     gizmos.line(at, at + Vec3::Y * 9.0, col);

@@ -141,7 +141,11 @@ impl World {
         };
         let owner = self.vehicles.cars[vid].owner;
         let home = self.citizens.get(owner).and_then(|c| c.home);
-        let dest = if errand == Errand::Deliver {
+        // [r26-movebugs] (PT31-17) A delivery still looking for a space at
+        // the owner's home (no driver of the city's at the wheel): it looks
+        // round the home, not round wherever the last circuit left it (a
+        // delivered pickup drove all over Harvey's city for 3.7 days).
+        let dest = if errand == Errand::Deliver || self.delivery_hunting(car_id) {
             home
         } else {
             match self.citizens.get(driver).map(|c| &c.activity) {
@@ -205,7 +209,7 @@ impl World {
             .iter()
             .filter(|(_, c)| matches!(c.errand, Errand::Search { .. } | Errand::ToKerb | Errand::ToLot(_)) && !c.entering && c.hold <= 0.0 && !c.crashed() && !c.in_stunt())
             .filter(|(_, c)| {
-                let hunted = self.citizens.get(c.citizen).filter(|z| z.commute.search_since > 0).map_or(0, |z| tick.saturating_sub(z.commute.search_since));
+                let hunted = self.hunted_for(c, tick);
                 (hunted > HUNT_GIVE_UP && c.v < 0.5 && c.stalled > HUNT_STUCK) || (hunted > HUNT_ABANDON && c.v < HUNT_ABANDON_SPEED)
             })
             .map(|(id, _)| id)
@@ -284,7 +288,8 @@ impl World {
         for (id, lane, s, errand, driver, end) in hunting {
             let target = match self.citizens.get(driver).map(|c| &c.activity) {
                 Some(Activity::Driving { to: Some(b), .. }) => self.building_entrance(*b),
-                _ => None,
+                // [r26-movebugs] (PT31-17) A delivery: the owner's home.
+                _ => self.delivery_home(id).and_then(|b| self.building_entrance(b)),
             };
             let Some(target) = target else { continue };
             let reach = LOT_WALK * 2.0;
@@ -364,7 +369,7 @@ impl World {
     /// No space where the car stopped: weigh a free kerb slot against a
     /// paid lot near the destination and drive to the better; with neither,
     /// circle the streets around, and after `MAX_TRIES` park anywhere.
-    pub(super) fn look_for_space(&mut self, car_id: CarId, vid: VehicleId, driver: CitizenId, target: Vec2, tries: u8) {
+    pub(in crate::world) fn look_for_space(&mut self, car_id: CarId, vid: VehicleId, driver: CitizenId, target: Vec2, tries: u8) {
         let pos = self.traffic.cars[car_id].pos;
         if tries > 0 || self.citizens.get(driver).is_some_and(|c| c.commute.search_since == 0) {
             // The search clock starts the first time the driver has to look.
@@ -385,7 +390,15 @@ impl World {
         // [parking] How long this driver has been at it. A driver sent to a
         // kerb slot or a lot that was taken on arrival starts that leg at
         // one try again, so only the clock tells how long the hunt has run.
-        let hunted = self.citizens.get(driver).filter(|c| c.commute.search_since > 0).map_or(0, |c| self.clock.tick.saturating_sub(c.commute.search_since));
+        // [r26-movebugs] (PT31-17) Counted from the car's own start.
+        // A driver already at it on an earlier leg (sent to a kerb slot or
+        // a lot that was taken) keeps the clock from then.
+        if self.traffic.cars[car_id].drive.hunt_since == 0 {
+            let now = self.clock.tick.max(1);
+            let began = self.citizens.get(driver).map(|c| c.commute.search_since).filter(|&t| t > 0 && t <= now).unwrap_or(now);
+            self.traffic.cars[car_id].drive.hunt_since = began;
+        }
+        let hunted = self.hunted_for(&self.traffic.cars[car_id], self.clock.tick);
         // After a few fruitless rounds (or a while at it) the driver looks
         // further, and at slots where parking is banned (a fine, maybe the
         // tow truck).
@@ -575,6 +588,10 @@ impl World {
     /// The car is in its space: off the road, into the record; the driver
     /// gets out and walks the rest.
     pub(super) fn finish_park(&mut self, car_id: CarId, vid: VehicleId, spot: ParkSpot, tries: u8) {
+        // [r26-movebugs] (PT31-17) A delivery parking on its own.
+        if self.traffic.cars.get(car_id).is_some_and(|c| c.errand == Errand::Deliver) || self.delivery_hunting(car_id) {
+            self.vehicles.stats.deliveries_arrived_total += 1;
+        }
         let Some(car) = self.traffic.remove_car(car_id) else { return };
         // [r7-citizen-story] Its owner home for the night (or the new car
         // delivered there): the residents' permit covers the street it is on.

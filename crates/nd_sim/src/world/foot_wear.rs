@@ -28,6 +28,12 @@ impl World {
                         if raised && *idx > 0 && walk.level_on_leg(path[*idx - 1], to, c.pos) > 0.05 {
                             continue;
                         }
+                        // [r26-movebugs] (PT31-22) Down in a tunnel: nothing
+                        // on the ground above (a trail wore along a street
+                        // tunnel's line over Harvey's DC2).
+                        if walk.level_at_node(to) < 0.0 || (*idx > 0 && walk.level_at_node(path[*idx - 1]) < 0.0) {
+                            continue;
+                        }
                     }
                     true
                 }
