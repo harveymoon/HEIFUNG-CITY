@@ -1254,10 +1254,10 @@ Citizens are rendered from their simulated positions every frame.
   [r27-crossings] One crossing rule (`crossing_rule.rs`, `crossing_decision`) for walkers and for
   riders crossing a street as walkers do: nobody crosses a signalled crosswalk or a push-button
   crossing against its light; a zebra in a lawful gap (1.6 s); an unmarked crossing in a gap long
-  enough to get over; a jaywalk (planned only by the bold) over fewer than five lanes, in a gap
-  that grows with the street's width (people jaywalk over quiet streets, seldom over busy ones);
-  nobody with lights and sirens coming; at a walk light a crawling jam is walked through only
-  once a car has stood there 20 s (`JAM_STANDING_S`). Drivers (Harvey 2026-12-04: "dont expect
+  enough to get over; a jaywalk (planned only by the bold) only over a quiet street of at most
+  two lanes (`JAY_MAX_LANES`), in a gap they like; nobody with lights and sirens coming; at a
+  walk light walkers step out once the cars over the crosswalk are stopped (a standing jam is
+  walked through between the cars), never in front of one still rolling. Drivers (Harvey 2026-12-04: "dont expect
   cars to stop for you, the streets are dangerous"): on a crosswalk they stop for a person on
   the lanes the person is in or still has to cross, measured along the crossing's own line
   (`lane_to_person`), and go once each lane is clear; off one (jaywalking, unmarked) they only
@@ -1268,7 +1268,18 @@ Citizens are rendered from their simulated positions every frame.
   remote `crosswalk {action: danger}` lists them. Cyclists on the road are vehicles: they stop at
   their own approach's stop line on red (running one is a rare offence, never into moving
   traffic), never stop inside a junction for a light, give way to walkers in their path inside a
-  junction too, and queue a bike's length apart, two abreast. No automatic mid-block zebras: the player
+  junction too, and queue a bike's length apart, two abreast. [r27-crossings fix 3] Flag 19, as
+  real cities do: a rider does not block the box (it goes into a junction only with room to
+  stand clear past the far side's crosswalk, counting the riders already standing there and those
+  going in the same tick; else it waits at its own stop line, at most 30 ticks:
+  `room_past_junction`); a bike box at a signalled stop line with car lanes (waiting riders take
+  places across the lane in front of the cars, up to two columns beside the bike line and two rows,
+  0.8 m apart side by side: `queue_spot`); a turn across the traffic at a signalled junction where
+  a street has six lanes or more is taken in two stages (straight over on its own green to a turn
+  box in the far corner beside the bike line, then on with the cross street's green:
+  `route_path`, `World::turn_box`). A rider crossing a street as a walker counts its wait from
+  when it came to a stand in the queue (`Rider::stood_since`), and at an unmarked crossing, quick
+  over it on the bike (`QUICK_CROSSER_MPS`), it needs only a lawful gap. No automatic mid-block zebras: the player
   places them (Road tool, Crosswalk; `crosswalk` remote command; `World::place_crosswalk`); an
   older save's automatic ones go once on load, those the player set up stay.
   Crowds are not queues: each person walks at their own pace (0.86-1.14x) and prefers a place

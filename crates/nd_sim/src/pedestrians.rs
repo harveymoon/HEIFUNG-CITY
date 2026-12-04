@@ -192,11 +192,17 @@ pub struct Rider {
     /// keeps to the other place abreast from then on (`riders::bike_slot`),
     /// not cutting back in front of those it passed.
     pub lane: u8,
+    /// [r27-crossings] The tick the rider came to a stand, waiting or held
+    /// in a queue and inching up it (0: riding). At a crossing it goes over
+    /// as a walker would, its wait counts from here (`crossing_rule`'s
+    /// stuck rule): a queue of riders at an unmarked crossing each waited
+    /// afresh at its head, and the queue backed up round a roundabout.
+    pub stood_since: u64,
 }
 
 impl Default for Rider {
     fn default() -> Self {
-        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0 }
+        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0 }
     }
 }
 

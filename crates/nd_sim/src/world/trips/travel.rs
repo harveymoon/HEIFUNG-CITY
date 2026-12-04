@@ -887,7 +887,7 @@ impl World {
             // green to the turn box on the far side, beside the bike line,
             // then on along the way out on its green
             // (`World::turn_box`, `crate::world::riders::TURN_BOX_SHIFT_M`).
-            if mode == TravelMode::Bike && m == j0 && !crate::world::riders::exp("notwo") {
+            if mode == TravelMode::Bike && m == j0 {
                 if let Some(c) = control.filter(|_| self.two_stage_left(nodes[j0], nodes[j0 - 1], nodes[j0 + 1], d, e)) {
                     out.push(c + Vec2::new(-d.y, d.x) * crate::world::riders::TURN_BOX_SHIFT_M);
                     out.push(to);

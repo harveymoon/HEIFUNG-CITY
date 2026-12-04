@@ -75,6 +75,10 @@ pub(super) struct Feet {
     /// it rode the tick before (`BikeSnap`), for the gap to be kept to
     /// where the rider ahead will be, whichever of the two moves first.
     pub(super) bikes: HashMap<(i32, i32), Vec<BikeSnap>>,
+    /// [r27-crossings] Places past a junction taken this tick by riders
+    /// riding in (`World::claim_room`): by node, bearing of the way out
+    /// and place abreast.
+    pub(super) box_claims: HashMap<(u32, u8, u8), u16>,
     /// [r18-motion] Riders who have ridden this tick already.
     pub(super) ridden: std::collections::HashSet<CitizenId>,
     /// [r18-motion] Riders put off this tick until the rider ahead has
@@ -220,7 +224,7 @@ impl World {
             self.peds.uses.clear();
             self.peds.uses_key = self.walk.version;
         }
-        Feet { grid, riders_waiting: 0, bikes, ridden: Default::default(), deferred: Vec::new(), may_defer: true, queue: HashMap::new(), occupied: Vec::new(), calls, waiting: 0, presses: Vec::new() }
+        Feet { grid, riders_waiting: 0, bikes, box_claims: HashMap::new(), ridden: Default::default(), deferred: Vec::new(), may_defer: true, queue: HashMap::new(), occupied: Vec::new(), calls, waiting: 0, presses: Vec::new() }
     }
 
     /// After the walkers moved: the crossings in use become stop points for

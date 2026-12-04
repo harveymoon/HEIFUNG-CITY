@@ -58,6 +58,13 @@ pub const ZEBRA_WAIT_REACH_M: f32 = 14.0;
 /// [r27-walkjam] Ticks at a crossing without lights before taking it for
 /// one that will not open (plan round it once, or step out in a lawful gap).
 pub const WALK_STUCK_TICKS: u64 = 10;
+/// [r27-crossings] Someone this quick over a crossing (a rider, m/s) needs
+/// only a lawful gap at an unmarked crossing, as one stuck at it does:
+/// drivers watch an unmarked crossing in use and brake for someone in their
+/// lane. With a walker's margin on top, riders crossing a busy roundabout's
+/// ring each stood minutes at its kerb and the queue backed round the ring
+/// (DC2 (6,554): 45-51k rider-minutes inside it in 2 days, main 10k).
+pub const QUICK_CROSSER_MPS: f32 = 3.0;
 /// [r27-walkjam] The same at a crossing with walk lights.
 pub const WALK_STUCK_SIGNAL_TICKS: u64 = 40;
 /// Vehicles slower than this (m/s) are standing, not coming.
@@ -184,7 +191,7 @@ pub fn crossing_decision(control: Control, who: &Crosser, waited_ticks: u64, sir
             // it: it is about to go. [r27-walkjam] Unless they have stood
             // here `WALK_STUCK_TICKS` (no way round worth taking): then a
             // lawful gap will do, as at a zebra.
-            let stuck = waited_ticks >= WALK_STUCK_TICKS;
+            let stuck = waited_ticks >= WALK_STUCK_TICKS || who.speed_mps >= QUICK_CROSSER_MPS;
             if !stuck && !jammed() && t.driver_standing(GREEN_WAIT_S) {
                 return Decision::Wait;
             }
@@ -355,6 +362,13 @@ mod tests {
         let rider = Crosser { speed_mps: 4.0, ..person() };
         assert_eq!(crossing_decision(c, &rider, 0, false, &Seen { gap: 8.0, ..CLEAR }), Decision::Go);
         assert_eq!(crossing_decision(c, &person(), 0, false, &Seen { gap: 8.0, ..CLEAR }), Decision::Wait);
+        // On a bike (`QUICK_CROSSER_MPS`): a lawful gap will do, as for
+        // one stuck there; not for a walker.
+        let ring = Control::Unmarked { across_m: 14.0 };
+        let rider = Crosser { speed_mps: 4.5, ..person() };
+        assert_eq!(crossing_decision(ring, &rider, 0, false, &Seen { gap: 2.0, ..CLEAR }), Decision::Go);
+        assert_eq!(crossing_decision(ring, &rider, 0, false, &Seen { gap: 1.0, ..CLEAR }), Decision::Wait);
+        assert_eq!(crossing_decision(ring, &person(), 0, false, &Seen { gap: 2.0, ..CLEAR }), Decision::Wait);
     }
 
     #[test]
