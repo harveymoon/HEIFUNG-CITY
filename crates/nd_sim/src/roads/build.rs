@@ -413,9 +413,17 @@ impl RoadNetwork {
         if let Some(existing) = self.find_link(a, b) {
             return existing;
         }
-        self.index.take();
         self.segments.push(Segment { a, b, lanes_fwd, lanes_bwd, alive: true, kind, bridge: false, viaduct: false, tunnel: false, ring: self.laying_ring, ramp: false, car_only: self.laying_use, full_headroom: !self.laying_legacy, way: self.laying_way });
         let id = SegmentId((self.segments.len() - 1) as u32);
+        // [r28-plancheck] The new piece goes into the segment grid as it is
+        // (laying a big city's roads rebuilt the whole grid for every piece:
+        // most of `lay_roads`); a piece past its extent rebuilds it.
+        let (pa, pb) = (self.node(a).pos, self.node(b).pos);
+        if let Some(grid) = self.index.get_mut() {
+            if grid.len() + 1 != self.segments.len() || !grid.push((pa.min(pb), pa.max(pb))) {
+                self.index.take();
+            }
+        }
         self.nodes[a.0 as usize].segments.push(id);
         self.nodes[b.0 as usize].segments.push(id);
         id
@@ -423,7 +431,7 @@ impl RoadNetwork {
 
     pub(super) fn split_segment(&mut self, sid: SegmentId, at: NodeId) {
         let s = self.segments[sid.0 as usize].clone();
-        self.index.take();
+        // The dead piece stays in the grid: every query skips dead pieces.
         self.segments[sid.0 as usize].alive = false;
         for n in [s.a, s.b] {
             self.nodes[n.0 as usize].segments.retain(|&x| x != sid);

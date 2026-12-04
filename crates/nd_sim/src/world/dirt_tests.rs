@@ -4,17 +4,13 @@
 //! from before all this still load.
 
 use super::*;
-use crate::landscape::LandscapeParams;
+use crate::world::test_util::TestCity;
 use crate::traffic::Cargo;
-
-fn flat() -> World {
-    World::new(WorldConfig { landscape: LandscapeParams::flat(), ..WorldConfig::test_town() })
-}
 
 /// A long street along y = 0 with industry north of it and homes south of
 /// it; industrial and residential lots, each sorted west to east.
 fn strip() -> (World, Vec<LotId>, Vec<LotId>) {
-    let mut w = flat();
+    let mut w = TestCity::flat().build();
     w.add_road(&[Vec2::new(-700.0, 0.0), Vec2::new(700.0, 0.0)], 1, 1);
     w.add_zone(vec![Vec2::new(-650.0, 8.0), Vec2::new(650.0, 8.0), Vec2::new(650.0, 60.0), Vec2::new(-650.0, 60.0)], LandUse::Industrial);
     w.add_zone(vec![Vec2::new(-650.0, -60.0), Vec2::new(650.0, -60.0), Vec2::new(650.0, -8.0), Vec2::new(-650.0, -8.0)], LandUse::Residential);
@@ -194,7 +190,7 @@ fn ore_lorries_wear_the_road_faster_than_cars() {
     assert!(vehicle_load(Some(&cargo(Resource::Ore, 5.0)), false) > 2.0 * HEAVY);
     assert_eq!(vehicle_load(Some(&cargo(Resource::Ore, 0.0)), false), HEAVY, "an empty lorry is just a lorry");
     // Two equal streets, a car on one and an ore lorry from the mine on the other.
-    let mut w = flat();
+    let mut w = TestCity::flat().build();
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
     w.add_road(&[Vec2::new(-300.0, 200.0), Vec2::new(300.0, 200.0)], 1, 1);
     w.set_road_funding(0.0);
@@ -317,7 +313,7 @@ fn saves_from_before_dirty_industry_load() {
 /// those days and leaves; a second order on the same spot is refused.
 #[test]
 fn a_cleanup_crew_digs_the_ground_out_over_a_few_days() {
-    let mut w = flat();
+    let mut w = TestCity::flat().build();
     let spot = Vec2::new(100.0, 100.0);
     assert!(w.cleanup_quote(spot, 80.0).is_err(), "clean ground: nothing to quote");
     w.contamination.add(spot, 90.0, 0.8);

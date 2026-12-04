@@ -75,6 +75,7 @@ pub mod climate;
 mod heat;
 /// Planned roads as holograms of the real thing; the depth view.
 mod holo;
+pub mod plan_check;
 pub use holo::gap_spot;
 pub use holo::gap_labels as holo_gap_labels;
 /// [plot-hover] The plot under the pointer while placing: outline, light wall, verdict.
@@ -578,7 +579,7 @@ impl Plugin for RenderPlugin {
         app.add_systems(Update, sync_lane_arrows.in_set(SimSet::Sync).after(sync_signals).before(lift_spawned));
         app.add_systems(Update, sync_tolls.in_set(SimSet::Sync).after(sync_roads).before(lift_spawned));
         app.add_systems(Update, sync_ring_preview.in_set(SimSet::Sync).after(sync_preview).before(lift_spawned));
-        app.add_systems(Update, (holo::sync_draw_hologram, holo::sync_plan_holograms).in_set(SimSet::Sync).after(sync_preview).before(lift_spawned));
+        app.add_systems(Update, (holo::sync_draw_hologram, (plan_check::sync_plan_check, holo::sync_plan_holograms).chain()).in_set(SimSet::Sync).after(sync_preview).before(lift_spawned));
         // [r19-hills] The way up a hill for the road being drawn.
         app.add_systems(Update, holo::sync_hill_offer.in_set(SimSet::Sync).after(holo::sync_draw_hologram).before(lift_spawned));
         app.add_systems(Update, holo::apply_depth.in_set(SimSet::Sync).after(lift_movers));

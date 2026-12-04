@@ -248,7 +248,12 @@ pub(crate) fn tool_input(
         let ask = sim.world.project.as_ref().map(|p| p.id).and_then(|id| crate::tools::demolition_guard(&sim.world, &mut tools, id, true));
         // The roads would take a depot, station or other city structure,
         // or a raised road has no room for its columns.
-        tools.status = match ask.map_or_else(|| sim.world.try_implement().map_err(|why| refused_text(&name, roads, &why)), Err) {
+        // [r28-plancheck] Built as its check built it, when it can be.
+        let done = match ask {
+            Some(ask) => Err(ask),
+            None => tools.plan.implement_active(&mut sim.world).map_err(|why| refused_text(&name, roads, &why)),
+        };
+        tools.status = match done {
             Err(text) => text,
             Ok(()) if sim.world.plan_warnings.is_empty() => "Project implemented".into(),
             Ok(()) => format!("Project implemented. {}", sim.world.plan_warnings.join(" ")),

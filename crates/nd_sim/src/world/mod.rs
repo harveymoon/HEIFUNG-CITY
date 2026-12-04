@@ -32,9 +32,10 @@ mod closed_ways;
 mod movebugs_tests;
 /// [r11-lot-memory] Recording what stood on each lot (`crate::lot_memory`).
 mod lot_memory;
-/// [rf-simworld] Fixtures shared by the world's test files.
-#[cfg(test)]
-mod test_util;
+/// [rf-simworld] Fixtures shared by the world's test files; [r28-hygiene]
+/// its `TestCity` is `nd_sim::testkit::TestCity` with the `testkit` feature.
+#[cfg(any(test, feature = "testkit"))]
+pub(crate) mod test_util;
 #[cfg(test)]
 mod flags_s_tests;
 #[cfg(test)]
@@ -281,7 +282,7 @@ mod commercial;
 mod commercial_tests;
 #[cfg(test)]
 mod leisure_places_tests;
-pub use plan::{insert_on_leg, leg_near, money, set_point_level, Blocker, ImpactRow, Joint, PlanImpact, ProjectCheck, ProjectInfo, ProjectPreview, JOINT_SAME, KEEP_TRIM_AREA, KEEP_TRIM_DIST};
+pub use plan::{insert_on_leg, leg_near, money, set_point_level, Blocker, CheckKey, ImpactRow, Joint, PlanImpact, ProjectCheck, ProjectInfo, ProjectPreview, Trial, JOINT_SAME, KEEP_TRIM_AREA, KEEP_TRIM_DIST};
 mod power;
 pub use power::{GridAsset, GridHour, PlantRow};
 pub mod plant_groups;

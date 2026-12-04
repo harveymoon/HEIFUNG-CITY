@@ -208,19 +208,19 @@ pub fn gap_labels(mut contexts: bevy_egui::EguiContexts, sim: Res<Sim>, tools: R
             submit(ctx, CursorInfo::new("interchange", Priority::Refusal, "No interchange here", vec![Line::bad(why.clone())]));
         }
     }
-    if let Some(c) = &tools.plan_check {
+    let w = &sim.world;
+    if let Some(c) = tools.plan.shown(w) {
         for g in &c.pillar_gaps {
             if !gaps.iter().any(|o| o.a.distance(g.a) < 3.0 && o.b.distance(g.b) < 3.0) {
                 gaps.push(*g);
             }
         }
     }
-    let blocks: Vec<nd_sim::Blocker> = tools.plan_check.as_ref().map(|c| c.blocks.clone()).unwrap_or_default();
+    let blocks: Vec<nd_sim::Blocker> = tools.plan.shown(w).map(|c| c.blocks.clone()).unwrap_or_default();
     if gaps.is_empty() && blocks.is_empty() {
         return Ok(());
     }
     let Some((camera, gt)) = cams.iter().next() else { return Ok(()) };
-    let w = &sim.world;
     let ctx = contexts.ctx_mut()?;
     // [city-data] The map is covered: nothing to label.
     if crate::ui::city_data::is_open(ctx) {
@@ -561,13 +561,13 @@ pub fn sync_plan_holograms(
     assets: Res<GameAssets>,
     mats: Res<Materials>,
     overlays: Res<Overlays>,
-    mut last: Local<Option<(u64, u64, bool)>>,
+    mut last: Local<Option<(u64, u64, bool, u64)>>,
     existing: Query<Entity, With<PlanHoloTag>>,
-    mut tools: ResMut<ToolState>,
+    tools: Res<ToolState>,
 ) {
     let _t = crate::frame_stats::span("sync_plan_holograms");
     let w = &sim.world;
-    let key = Some((w.plan_version, w.roads.version, overlays.projects));
+    let key = Some((w.plan_version, w.roads.version, overlays.projects, tools.plan.generation));
     if key == *last && !assets.palette_changed && !sim.full_rebuild {
         return;
     }
@@ -576,7 +576,10 @@ pub fn sync_plan_holograms(
     // [tools] The active project checked as implementing will check it
     // (the trial rebuild included), so what would be refused shows before
     // the player implements: red on the map, the reason in the toolbar.
-    let check = w.active_project_check();
+    // [r28-plancheck] The check runs off the frame (`plan_check`): the
+    // last one shows until the new one is in.
+    let none = nd_sim::ProjectCheck::default();
+    let check = tools.plan.shown(w).unwrap_or(&none);
     let mut all = MeshData::default();
     let mut red = MeshData::default();
     let mut add = |pv: &nd_sim::PlanPreview, alpha: f32, red_too: bool| {
@@ -617,11 +620,6 @@ pub fn sync_plan_holograms(
         red.ground_polygon(&l.polygon, y, [WARN_TINT[0] * 0.25, WARN_TINT[1] * 0.25, WARN_TINT[2] * 0.25, 1.0]);
         red.ground_strip(&outline, 0.7, y + 0.02, [WARN_TINT[0], WARN_TINT[1], WARN_TINT[2], 1.0]);
     }
-    // [r25-keep] (PT30-13) The same check as a list for the plan bar: what
-    // comes down, and what a rezoning leaves standing.
-    let impact = w.plan_impact(&check);
-    tools.plan_impact = w.project.as_ref().filter(|_| !impact.lost.is_empty() || !impact.staying.is_empty()).map(|p| (p.id, w.plan_version, impact));
-    tools.plan_check = check.refusal.is_some().then_some(check);
     if !all.is_empty() {
         spawn_overlay(&mut commands, &mut meshes, &mats, &all, PlanHoloTag);
     }

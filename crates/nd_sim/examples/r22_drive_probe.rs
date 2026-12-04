@@ -153,7 +153,7 @@ fn main() {
         (hh.len(), cars, carless)
     };
     let (h0, c0, l0) = owners(&w);
-    println!("start day {} {:02}:{:02} pop {} treasury {:.0} households {} cars {} ({:.2}/household, {:.0}% car-free) overhead {:.1}", w.clock.day(), w.clock.hour(), w.clock.minute_of_day() % 60, pop0, treas0, h0, c0, c0 as f32 / h0.max(1) as f32, l0 as f32 * 100.0 / h0.max(1) as f32, w.vehicles.stats.drive_overhead);
+    println!("start day {} {:02}:{:02} pop {} treasury {:.0} households {} cars {} ({:.2}/household, {:.0}% car-free)", w.clock.day(), w.clock.hour(), w.clock.minute_of_day() % 60, pop0, treas0, h0, c0, c0 as f32 / h0.max(1) as f32, l0 as f32 * 100.0 / h0.max(1) as f32);
     let t_start = w.clock.tick;
     let mut errands: BTreeMap<(u64, &'static str), u64> = BTreeMap::new();
     let mut failed = 0u32;
@@ -273,7 +273,7 @@ fn main() {
     println!("car trips whose drive never started (walked to the car, then went another way): {failed}");
     let (h1, c1, l1) = owners(&w);
     let st = &w.vehicles.stats;
-    println!("end day {} pop {} ({:+}) treasury {:.0} ({:+.0}) households {} cars {} ({:.2}/household, {:.0}% car-free) overhead {:.1} bought {} sold {}", w.clock.day(), w.citizens.len(), w.citizens.len() as i64 - pop0 as i64, w.economy.treasury, w.economy.treasury - treas0, h1, c1, c1 as f32 / h1.max(1) as f32, l1 as f32 * 100.0 / h1.max(1) as f32, st.drive_overhead, st.bought_today, st.sold_today);
+    println!("end day {} pop {} ({:+}) treasury {:.0} ({:+.0}) households {} cars {} ({:.2}/household, {:.0}% car-free) bought {} sold {}", w.clock.day(), w.citizens.len(), w.citizens.len() as i64 - pop0 as i64, w.economy.treasury, w.economy.treasury - treas0, h1, c1, c1 as f32 / h1.max(1) as f32, l1 as f32 * 100.0 / h1.max(1) as f32, st.bought_today, st.sold_today);
     println!("trips_today {:?} yesterday {:?}", st.trips_today, st.trips_yesterday);
     eprintln!("ran in {:.0}s", started.elapsed().as_secs_f32());
 }

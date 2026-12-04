@@ -5,8 +5,8 @@
 //! cargo test --profile fast -p nd_sim --test megablocks -- --nocapture
 
 use nd_minds::RuleBasedMind;
-use nd_sim::WorldConfig;
-use nd_sim::{BusinessKind, LandUse, Vec2, World};
+use nd_sim::testkit::TestCity;
+use nd_sim::{BusinessKind, LandUse, Vec2};
 
 fn rect(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
     vec![Vec2::new(x0, y0), Vec2::new(x0 + w, y0), Vec2::new(x0 + w, y0 + h), Vec2::new(x0, y0 + h)]
@@ -14,8 +14,7 @@ fn rect(x0: f32, y0: f32, w: f32, h: f32) -> Vec<Vec2> {
 
 #[test]
 fn its_people_live_work_shop_and_relax_without_leaving() {
-    let mut w = World::new(WorldConfig { emergencies: false, society: false, landscape: nd_sim::landscape::LandscapeParams::flat(), dead_ends_lead_elsewhere: true, ..WorldConfig::default() });
-    w.economy.treasury = 1e7;
+    let mut w = TestCity::flat().quiet().treasury(1e7).build();
     for y in [-100.0f32, 0.0, 100.0] {
         w.add_road(&[Vec2::new(-460.0, y), Vec2::new(460.0, y)], 1, 1);
     }

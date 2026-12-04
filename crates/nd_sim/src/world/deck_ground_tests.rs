@@ -3,13 +3,10 @@
 //! round since, and what goes up under a deck fits below it.
 
 use super::*;
+use crate::world::test_util::TestCity;
 use crate::placeable::Placeable;
 use crate::services::ServiceKind;
 use crate::world::test_util::rect as square;
-
-fn flat() -> World {
-    World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() })
-}
 
 fn way(points: &[Vec2], levels: &[f32], kind: RoadKind, lanes: u8) -> Gesture {
     Gesture::Road { points: points.to_vec(), lanes_fwd: lanes, lanes_bwd: lanes, curved: false, kind, elevation: levels.to_vec(), car_only: None }
@@ -43,7 +40,7 @@ fn grow_all(w: &mut World, lo: Vec2, hi: Vec2) -> Vec<BuildingId> {
 /// over ground then zoned as parks, which grew on the ground of its
 /// columns. Returns the world and the walkway as drawn.
 fn walkway_over_parks() -> (World, Vec<Vec2>, Vec<f32>) {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
     let pts = vec![Vec2::new(-430.0, 24.0), Vec2::new(-330.0, 24.0), Vec2::new(330.0, 24.0), Vec2::new(430.0, 24.0)];
     let levels = vec![0.0, 6.0, 6.0, 0.0];
@@ -119,7 +116,7 @@ fn an_old_raised_road_keeps_its_columns_where_the_city_built_round_them() {
 /// allowed; nothing goes on a column's ground; no tower or HQ plot.
 #[test]
 fn what_goes_up_under_a_deck_fits_below_it() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
     let pts = [Vec2::new(-430.0, 24.0), Vec2::new(-330.0, 24.0), Vec2::new(330.0, 24.0), Vec2::new(430.0, 24.0)];
     try_build(&mut w, way(&pts, &[0.0, 12.0, 12.0, 0.0], RoadKind::Street, 1)).expect("the viaduct is built");

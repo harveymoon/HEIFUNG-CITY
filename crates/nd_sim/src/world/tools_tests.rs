@@ -3,14 +3,11 @@
 //! and footbridges.
 
 use super::*;
+use crate::world::test_util::TestCity;
 use crate::junctions::{CrossingUpgrade, JunctionRule, LeftArrow, SignalMode};
 use crate::pillars::PILLAR_RADIUS;
 use crate::traffic::{LaneKind, LEFT, RIGHT, STRAIGHT};
 use crate::world::test_util::{rect as square, run};
-
-fn flat() -> World {
-    World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() })
-}
 
 fn raised(points: &[Vec2], levels: &[f32], lanes: (u8, u8)) -> Gesture {
     Gesture::Road { points: points.to_vec(), lanes_fwd: lanes.0, lanes_bwd: lanes.1, curved: false, kind: RoadKind::Street, elevation: levels.to_vec(), car_only: None }
@@ -26,7 +23,7 @@ fn try_build(w: &mut World, g: Gesture) -> Result<(), String> {
 /// Streets at y = 0 and x = 0, a residential block north-east of the
 /// crossroads, every third lot built on (one-storey buildings).
 fn block() -> World {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
     w.add_road(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 1, 1);
     w.add_zone(square(8.0, 8.0, 200.0, 200.0), LandUse::Residential);
@@ -251,7 +248,7 @@ fn pillars_and_intersection_settings_survive_save_and_load() {
 /// rebuild and kept their raised fills; a save and load keeps the marks.
 #[test]
 fn ground_under_a_low_deck_is_never_left_zoned_without_a_lot() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
     // A deck at 6 m (too low for a storey) along the north side of the
     // street, over its parcels, ramps well clear at both ends.
@@ -288,7 +285,7 @@ fn ground_under_a_low_deck_is_never_left_zoned_without_a_lot() {
 
 /// A crossroads of two-lane-each-way streets.
 fn crossroads() -> World {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 2, 2);
     w.add_road(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 2, 2);
     w
@@ -405,7 +402,7 @@ fn signal_timing_edits_change_the_phases() {
 
 /// A long street with a mid-block zebra and lots to walk between.
 fn zebra_town() -> (World, u32) {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
     w.add_zone(square(-200.0, 8.0, 400.0, 60.0), LandUse::Residential);
     w.add_zone(square(-200.0, -68.0, 400.0, 60.0), LandUse::Residential);
@@ -773,7 +770,7 @@ fn an_old_saves_footbridge_loses_its_crosswalk_on_load() {
 /// with a 16 m "gap" ending at the junction.)
 #[test]
 fn a_raised_street_ramping_down_onto_a_highway_carriageway_is_built() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     // The highway: both carriageways, a slip road joining the westbound,
     // and the carriageway piece the street lands on (as in his city).
     w.add_road(&[Vec2::new(-1000.0, 429.0), Vec2::new(1000.0, 429.0)], 3, 0);
@@ -802,7 +799,7 @@ fn a_raised_street_ramping_down_onto_a_highway_carriageway_is_built() {
 /// that reason, and the preview, the plan view and implementing agree.
 #[test]
 fn an_end_in_the_air_is_flagged_everywhere_with_the_end_reason() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     // A wide carriageway pair; the street ends between them at 6 m, more
     // than a snap away from either, with no room for a column near its end.
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 4, 0);
@@ -832,7 +829,7 @@ fn an_end_in_the_air_is_flagged_everywhere_with_the_end_reason() {
 /// them"). A timing change alone redraws nothing.
 #[test]
 fn switching_signals_on_bumps_the_signal_version() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
     w.add_road(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 1, 1);
     let k = w.junction_at(Vec2::ZERO, 2.0).expect("the crossroads");

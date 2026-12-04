@@ -8,8 +8,7 @@
 //! with room within a few minutes' walk, a free kerb slot by the door, and
 //! only where none of those is there the hunt (what parking has cost
 //! drivers there lately). This replaced the town-wide "drive overhead"
-//! learned from finished drives (`CarStats::drive_overhead`, now a report
-//! only): a few pathological drives (cars circling for hours, a delivered
+//! learned from finished drives (deleted in r28-hygiene): a few pathological drives (cars circling for hours, a delivered
 //! pickup) poisoned it to two hours on Harvey's DC2, and almost nobody
 //! drove.
 //!
@@ -160,10 +159,12 @@ impl World {
         let secs = self.config.traffic_seconds_per_tick;
         let net = &self.traffic.net;
         let cache = &mut self.vehicles.eta;
-        if cache.usual_lanes != net.lanes.len() {
+        if cache.net_version.is_some_and(|v| v != net.version) {
             cache.usual.clear();
-            cache.usual_lanes = net.lanes.len();
+            cache.lanes.clear();
+            cache.on.clear();
         }
+        cache.net_version = Some(net.version);
         let mut on = std::collections::BTreeMap::new();
         for (id, c) in self.traffic.cars.iter() {
             let Some(&lane) = c.route.get(c.idx) else { continue };
@@ -203,6 +204,11 @@ impl World {
         let live = self.traffic.route_eta_seconds(route, s0, s1);
         let tick = self.clock.tick;
         let net = &self.traffic.net;
+        // Lane times learned on another network (rebuilt this tick, before
+        // `clock_lanes` forgets them) are for other lanes.
+        if self.vehicles.eta.net_version.is_some_and(|v| v != net.version) {
+            return live;
+        }
         let last = route.len().saturating_sub(1);
         let mut adjust = 0.0;
         for (k, &l) in route.iter().enumerate() {

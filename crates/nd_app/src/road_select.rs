@@ -113,7 +113,7 @@ fn midpoint(w: &World, sid: SegmentId) -> Option<SVec2> {
 /// later in the same egui pass would otherwise find the old piece gone and
 /// drop the selection before `keep_on_rebuild` could re-point it (the
 /// toolbar's Implement lost it; Ctrl+Enter, in Input, did not).
-pub fn keeping_road<R>(w: &mut World, selection: &mut Selection, f: impl FnOnce(&mut World) -> R) -> R {
+pub fn keeping_road<W: std::ops::DerefMut<Target = World>, R>(w: &mut W, selection: &mut Selection, f: impl FnOnce(&mut W) -> R) -> R {
     let mid = match *selection {
         Selection::Road(sid) => midpoint(w, sid),
         _ => None,

@@ -5,14 +5,11 @@
 //! stay local (A5), and a point can be put into a road (insert point).
 
 use super::*;
+use crate::world::test_util::TestCity;
 use crate::citizens::TravelMode;
 use crate::junctions::CrossingUpgrade;
 use crate::walk::CrossingKind;
 use crate::world::test_util::run;
-
-fn flat() -> World {
-    World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() })
-}
 
 fn node_at(w: &World, p: Vec2) -> NodeId {
     w.roads.nodes.iter().position(|n| n.pos.distance(p) < 1.0).map(|i| NodeId(i as u32)).expect("a road node there")
@@ -21,7 +18,7 @@ fn node_at(w: &World, p: Vec2) -> NodeId {
 /// A junction of two avenues with a footbridge over each of its four
 /// crosswalks: they join at the corners into a ring of decks.
 fn ring_of_decks() -> World {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 2, 2);
     w.add_road(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 2, 2);
     w.economy.treasury = 1.0e7;
@@ -107,7 +104,7 @@ fn a_rider_on_the_walkers_way_claims_no_closed_crossing() {
 /// drivers there give way to them.
 #[test]
 fn a_rider_down_from_a_footbridge_still_counts_at_the_next_zebra() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 2, 2);
     w.add_road(&[Vec2::new(-300.0, -70.0), Vec2::new(300.0, -70.0)], 2, 2);
     w.add_path(&[Vec2::new(0.0, 120.0), Vec2::new(0.0, 0.0)]);
@@ -148,7 +145,7 @@ fn a_rider_down_from_a_footbridge_still_counts_at_the_next_zebra() {
 /// An avenue along y = 0 from x = -300 to 300 with two streets across it,
 /// at x = 0 and x = 150: (world, avenue, the street at 0).
 fn avenue_with_two_junctions() -> (World, GestureId, GestureId) {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     let avenue = w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 2, 2);
     let cross = w.add_road(&[Vec2::new(0.0, -200.0), Vec2::new(0.0, 200.0)], 1, 1);
     w.add_road(&[Vec2::new(150.0, -200.0), Vec2::new(150.0, 200.0)], 1, 1);

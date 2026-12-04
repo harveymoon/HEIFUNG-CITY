@@ -948,23 +948,9 @@ where
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CarStats {
-    /// [r21-trips] Minutes a drive in this town takes over the free-flow
-    /// reckoning (jams, the detours of one-way streets, pulling out; not the
-    /// hunt for a space, which each driver weighs from their own): a running
-    /// average over the drives lately finished, 0 until one is. The mode
-    /// choice adds it to every drive it prices.
-    pub drive_overhead: f32,
-    /// Drives that went into `drive_overhead` (to 500; a plain mean until
-    /// then, so the first few do not set it alone).
-    pub drive_overhead_n: u32,
-    /// [r22-traffic] (CL14) `drive_overhead` by the hour of the day the
-    /// drive set off, and the drives behind each (to 200): rush hour as
-    /// the town's drivers know it from experience.
-    pub overhead_by_hour: [f32; 24],
-    pub overhead_by_hour_n: [u16; 24],
     /// [r22-traffic] (CL14) Minutes lost parking at the end of a drive (the
     /// hunt for a space and the walk from it to the door), a running
-    /// average by the destination's 200 m cell (`JamGrid::cell`).
+    /// average by the destination's 200 m cell (`world/cars/jam.rs`).
     pub parking_by_cell: std::collections::BTreeMap<(i32, i32), f32>,
     /// Private cars created and destroyed since the city began.
     pub created_total: u32,
@@ -1055,19 +1041,15 @@ pub struct Vehicles {
     /// from the map edge, were a fifth of the midnight tick.
     #[serde(default)]
     pub buys_due: std::collections::VecDeque<CarBuy>,
-    /// [r19-midnight] The road ends cars come in from for `route_from_edge`
-    /// (highway entries; far road ends), for the (tick, roads version, lots
-    /// version, zones) they were found for: the same for every car bought
-    /// in one tick.
-    /// [r22-traffic] (CL14) The vehicles on the roads now, cell by cell
-    /// (rebuilt at the start of every tick from the traffic).
-    #[serde(skip)]
-    pub jam: JamGrid,
     /// [r26-traffic] (PT31-23) Navigation ETAs lately worked out
     /// (`world/cars/eta.rs`). Saved, so a loaded game weighs its next
     /// trips as the run that never stopped would.
     #[serde(default)]
     pub eta: EtaCache,
+    /// [r19-midnight] The road ends cars come in from for `route_from_edge`
+    /// (highway entries; far road ends), for the (tick, roads version, lots
+    /// version, zones) they were found for: the same for every car bought
+    /// in one tick.
     #[serde(skip)]
     pub edge_ends: Option<((u64, u64, u64, usize), Vec<(crate::roads::NodeId, crate::roads::SegmentId)>, Vec<(crate::roads::NodeId, crate::roads::SegmentId)>)>,
 }
@@ -1097,10 +1079,16 @@ pub struct EtaCache {
     /// [r26-traffic] Every lane ever driven end to end: a slow running
     /// mean of the seconds it takes (the lane's usual time, as a
     /// navigation app knows a road's typical traffic), for lanes with no
-    /// fresh time; and the lane count it was learned on (forgotten when
-    /// the lanes are rebuilt to another count).
+    /// fresh time.
     pub usual: std::collections::BTreeMap<crate::traffic::LaneId, f32>,
-    pub usual_lanes: usize,
+    /// [r28-hygiene] (#16) The lane network (`LaneNetwork::version`) the
+    /// lane ids in `on`, `lanes` and `usual` belong to: a rebuild renumbers
+    /// the lanes, and all three are forgotten (they keyed on the lane count
+    /// before, so an edit that kept the count read times off the wrong
+    /// lanes). Not saved: a loaded game's lanes are laid again from the same
+    /// roads, so `None` takes the network it finds as its own.
+    #[serde(skip)]
+    pub net_version: Option<u64>,
 }
 
 /// [r19-midnight] A car chosen at midnight, bought shortly after
@@ -1254,43 +1242,5 @@ mod tests {
         let m2 = VehicleModel { tuned: true, livery: Livery::Pizza, ..Default::default() };
         let back: VehicleModel = ron::from_str(&ron::to_string(&m2).unwrap()).unwrap();
         assert_eq!(back, m2);
-    }
-}
-
-/// [r22-traffic] (CL14) How full the roads are right now: per 200 m cell,
-/// the vehicles on the lanes there and how many of them are crawling or
-/// standing in traffic (not parked at the kerb, unloading or at a stop),
-/// and what the average vehicle sees around it. What a driver deciding
-/// whether to take the car reads of the roads ahead.
-#[derive(Clone, Debug, Default)]
-pub struct JamGrid {
-    pub cells: std::collections::HashMap<(i32, i32), (u16, u16)>,
-    /// Slow vehicles in the cell of the average vehicle on the road.
-    pub town_slow: f32,
-}
-
-impl JamGrid {
-    pub const CELL: f32 = 200.0;
-
-    pub fn cell(p: glam::Vec2) -> (i32, i32) {
-        ((p.x / Self::CELL).floor() as i32, (p.y / Self::CELL).floor() as i32)
-    }
-
-    /// Slow vehicles per cell along the straight line from `a` to `b`
-    /// (sampled every half cell), against what the average vehicle on the
-    /// road has around it: 1 on a typical route, near 0 through empty
-    /// streets, above 1 through the jams (at most 3). 1 with no traffic.
-    pub fn route_factor(&self, a: glam::Vec2, b: glam::Vec2) -> f32 {
-        if self.cells.is_empty() {
-            return 1.0;
-        }
-        let n = ((a.distance(b) / (Self::CELL * 0.5)).ceil() as usize).clamp(1, 60);
-        let mut slow = 0.0;
-        for k in 0..=n {
-            let p = a.lerp(b, k as f32 / n as f32);
-            slow += self.cells.get(&Self::cell(p)).map_or(0, |c| c.1) as f32;
-        }
-        let route = slow / (n + 1) as f32;
-        ((1.0 + route) / (1.0 + self.town_slow)).clamp(0.0, 3.0)
     }
 }

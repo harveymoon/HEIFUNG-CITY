@@ -3,11 +3,8 @@
 //! up a hillside, crosswalks by paths and dead ends.
 
 use super::*;
+use crate::world::test_util::TestCity;
 use crate::walk::CrossingKind;
-
-fn flat() -> World {
-    World::new(WorldConfig { emergencies: false, society: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() })
-}
 
 fn path(points: &[Vec2], levels: &[f32]) -> Gesture {
     Gesture::Road { points: points.to_vec(), lanes_fwd: 0, lanes_bwd: 0, curved: false, kind: RoadKind::Path, elevation: levels.to_vec(), car_only: None }
@@ -30,7 +27,7 @@ fn levels(w: &World) -> Vec<(i32, i32, i32)> {
 /// and leaves them on the ground.
 #[test]
 fn a_raised_path_too_low_to_clear_the_ways_under_it_is_refused() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[v(-200.0, 0.0), v(200.0, 0.0)], 1, 1);
     w.add_path(&[v(-200.0, 40.0), v(200.0, 40.0)]);
     let before = levels(&w);
@@ -65,7 +62,7 @@ fn a_raised_path_too_low_to_clear_the_ways_under_it_is_refused() {
 /// the street.
 #[test]
 fn raising_a_path_in_the_edit_tool_keeps_the_crossing_rules_and_columns_off_the_street() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[v(-200.0, 0.0), v(200.0, 0.0)], 1, 2);
     w.add_road(&[v(-200.0, 120.0), v(200.0, 120.0)], 1, 1);
     w.add_road(&[v(-200.0, -120.0), v(200.0, -120.0)], 1, 1);
@@ -97,7 +94,7 @@ fn raising_a_path_in_the_edit_tool_keeps_the_crossing_rules_and_columns_off_the_
 /// was built at its height, the deck through the lorries) is refused.
 #[test]
 fn a_raised_path_too_low_over_the_highway_is_refused() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[v(-400.0, 0.0), v(400.0, 0.0)], 3, 0);
     let why = w.road_refusal(&[v(0.0, -60.0), v(0.0, 60.0)], &[2.0, 2.0], RoadKind::Path, 0, 0).expect("refused");
     assert!(why.contains("passes only"), "{why}");
@@ -111,7 +108,7 @@ fn a_raised_path_too_low_over_the_highway_is_refused() {
 /// round the end).
 #[test]
 fn a_dead_end_is_walked_round_not_crossed() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[v(-200.0, 0.0), v(200.0, 0.0)], 1, 1);
     w.add_road(&[v(0.0, 0.0), v(0.0, 120.0)], 1, 1);
     w.add_road(&[v(100.0, 0.0), v(100.0, -20.0)], 2, 2);
@@ -134,7 +131,7 @@ fn a_dead_end_is_walked_round_not_crossed() {
 /// it mid-block keeps its zebra.
 #[test]
 fn a_path_by_a_junction_crosswalk_gets_no_zebra() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[v(-160.0, 0.0), v(160.0, 0.0)], 1, 1);
     w.add_road(&[v(0.0, -150.0), v(0.0, 150.0)], 1, 1);
     w.add_path(&[v(16.0, 6.0), v(16.0, 80.0)]);
@@ -150,7 +147,7 @@ fn a_path_by_a_junction_crosswalk_gets_no_zebra() {
 /// ramp down to the kerb is not walked, and only the far end has stairs.
 #[test]
 fn a_footbridge_where_a_raised_path_comes_down_joins_the_path() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     w.add_road(&[v(-200.0, 0.0), v(200.0, 0.0)], 1, 1);
     w.add_road(&[v(-200.0, -160.0), v(200.0, -160.0)], 1, 1);
     w.project = None;
@@ -179,7 +176,7 @@ fn a_footbridge_where_a_raised_path_comes_down_joins_the_path() {
 /// the curve counts.
 #[test]
 fn land_inside_a_circus_fronts_the_circus() {
-    let mut w = flat();
+    let mut w = TestCity::flat().quiet().build();
     let c = v(0.0, 0.0);
     let r = 34.0;
     let mut pts: Vec<Vec2> = (0..8).map(|k| c + Vec2::from_angle(k as f32 * std::f32::consts::TAU / 8.0) * r).collect();

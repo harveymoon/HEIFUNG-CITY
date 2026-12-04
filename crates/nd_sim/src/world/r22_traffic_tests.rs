@@ -3,10 +3,10 @@
 //! people live and work.
 
 use super::*;
-use crate::vehicle::JamGrid;
+use crate::world::test_util::TestCity;
 
 fn cross() -> World {
-    let mut w = World::new(WorldConfig { emergencies: false, landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+    let mut w = TestCity::flat().with(|c| c.emergencies = false).build();
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
     w.add_road(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 1, 1);
     let mut minds = crate::mind::IdleMind;
@@ -35,33 +35,9 @@ fn a_short_drive_back_along_the_street_does_not_go_round_the_block() {
     assert!(plain.is_none_or(|p| p + 1.0 >= m), "never longer than the plain route: {m:.0} vs {plain:?}");
 }
 
-/// [r26-traffic] The jam grid's route factor still reads the roads (a
-/// report); the drive estimate itself is the route's navigation ETA now
-/// (`r26_traffic_tests`).
 #[test]
-fn jams_on_the_way_read_on_the_jam_grid() {
-    let mut g = JamGrid::default();
-    assert_eq!(g.route_factor(Vec2::ZERO, Vec2::new(1000.0, 0.0)), 1.0, "no traffic: the town's figure");
-    // A jam east of town, nothing west; the average vehicle sits in the jam.
-    for x in 0..5 {
-        g.cells.insert((x, 0), (30, 20));
-    }
-    g.town_slow = 20.0;
-    let east = g.route_factor(Vec2::new(10.0, 10.0), Vec2::new(990.0, 10.0));
-    let west = g.route_factor(Vec2::new(-10.0, 10.0), Vec2::new(-990.0, 10.0));
-    assert!(east > 0.9 && west < 0.1, "east {east} west {west}");
-}
-
-#[test]
-fn the_hour_and_the_parking_are_learned() {
+fn the_parking_is_learned() {
     let mut w = cross();
-    for _ in 0..10 {
-        w.learn_drive_hour(8 * 60 + 5, 90.0);
-    }
-    w.learn_drive_hour(14 * 60, 10.0);
-    let st = &w.vehicles.stats;
-    assert_eq!(st.overhead_by_hour_n[8], 10);
-    assert!((st.overhead_by_hour[8] - 90.0).abs() < 0.01 && (st.overhead_by_hour[14] - 10.0).abs() < 0.01);
     let p = Vec2::new(150.0, 20.0);
     assert_eq!(w.expected_parking(p, 6.0), 6.0, "nobody parked there yet: their own memory");
     w.learn_parking(p, 30.0);
@@ -70,10 +46,6 @@ fn the_hour_and_the_parking_are_learned() {
     let q = Vec2::new(950.0, 20.0);
     w.learn_parking(q, 600.0);
     assert!(w.expected_parking(q, 0.0) <= 0.5 * crate::world::cars::PARKING_LEARN_CAP + 0.01);
-    // [r26-traffic] The hour's overhead report: one car circling for
-    // hours is capped.
-    w.learn_drive_hour(3 * 60, 5000.0);
-    assert!(w.vehicles.stats.overhead_by_hour[3] <= 120.0 + 0.01);
 }
 
 #[test]

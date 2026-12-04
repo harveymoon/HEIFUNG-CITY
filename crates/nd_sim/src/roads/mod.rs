@@ -268,9 +268,10 @@ pub struct RoadNetwork {
     pub segments: Vec<Segment>,
     /// Incremented on every change so renderers can cheaply detect updates.
     pub version: u64,
-    /// Grid over the alive segments, built on the first nearest query after
-    /// a change and dropped by the next change. Every mutation goes through
-    /// `link` or `split_segment`, which reset it.
+    /// Grid over the segments, built on the first nearest query after a
+    /// change. `link` adds each new piece to it ([r28-plancheck]); a piece
+    /// that dies stays in it (every query skips dead pieces); a weld that
+    /// moves pieces' ends drops it.
     #[serde(skip)]
     index: OnceLock<Grid>,
     /// Roundabouts built into the network (set by the world's rebuild):
