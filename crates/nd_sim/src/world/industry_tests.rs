@@ -2,19 +2,16 @@
 //! industry choice, the player's bias, contamination and fleet lots.
 
 use super::*;
+use crate::world::test_util::TestCity;
 use crate::land_value::LandValue;
 use crate::landscape::{LandscapeParams, LandscapePreset};
 use crate::mind::IdleMind;
 use crate::world::test_util::square;
 
-fn flat() -> World {
-    World::new(WorldConfig { landscape: LandscapeParams::flat(), ..WorldConfig::test_town() })
-}
-
 /// A street along y = 0 and an industrial strip north of it; lots sorted
 /// west to east.
 fn strip() -> (World, Vec<LotId>) {
-    let mut w = flat();
+    let mut w = TestCity::flat().build();
     // A loop, so lorries can turn round.
     w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
     w.add_road(&[Vec2::new(400.0, 0.0), Vec2::new(400.0, 120.0), Vec2::new(-400.0, 120.0), Vec2::new(-400.0, 0.0)], 1, 1);
@@ -72,7 +69,7 @@ fn plants_cost_land_value_coal_first_and_solar_least() {
 
 #[test]
 fn homes_by_a_coal_plant_suffer_more_than_industry() {
-    let mut w = flat();
+    let mut w = TestCity::flat().build();
     w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
     w.add_zone(square(10.0, 10.0, 190.0), LandUse::Industrial);
     w.add_zone(square(-200.0, 10.0, 190.0), LandUse::Residential);

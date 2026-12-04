@@ -1,8 +1,68 @@
 //! [rf-simworld] Fixtures the world's test files share. Each of these was
 //! pasted into up to 28 `*_tests.rs` files; one copy now.
+//! [r28-hygiene] (#34) `TestCity`, the one test-town builder, is also
+//! `nd_sim::testkit::TestCity` for other crates' tests (feature `testkit`).
+#![cfg_attr(not(test), allow(dead_code))]
 
 use super::*;
 use crate::mind::IdleMind;
+
+/// [r28-hygiene] (#34) The test town every test builds its world from: the
+/// default config with dead ends leading elsewhere (the old
+/// `WorldConfig::test_town`), and what a test changes on top said by name.
+/// `TestCity::flat().quiet().build()` is the usual one.
+#[derive(Clone)]
+pub struct TestCity {
+    config: WorldConfig,
+    treasury: Option<f32>,
+}
+
+impl TestCity {
+    /// The test town on its generated landscape.
+    pub fn new() -> Self {
+        Self { config: WorldConfig { dead_ends_lead_elsewhere: true, ..WorldConfig::default() }, treasury: None }
+    }
+
+    /// The test town on flat ground with no water or highway.
+    pub fn flat() -> Self {
+        Self::new().with(|c| c.landscape = crate::landscape::LandscapeParams::flat())
+    }
+
+    /// No emergencies and no society (crime, events): roads, traffic and
+    /// building alone.
+    pub fn quiet(self) -> Self {
+        self.with(|c| {
+            c.emergencies = false;
+            c.society = false;
+        })
+    }
+
+    /// The treasury the town starts with.
+    pub fn treasury(mut self, money: f32) -> Self {
+        self.treasury = Some(money);
+        self
+    }
+
+    /// Anything else in the config.
+    pub fn with(mut self, f: impl FnOnce(&mut WorldConfig)) -> Self {
+        f(&mut self.config);
+        self
+    }
+
+    pub fn build(self) -> World {
+        let mut w = World::new(self.config);
+        if let Some(t) = self.treasury {
+            w.economy.treasury = t;
+        }
+        w
+    }
+}
+
+impl Default for TestCity {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// A square outline, corner (`x0`, `y0`), side `size`.
 pub(super) fn square(x0: f32, y0: f32, size: f32) -> Vec<Vec2> {

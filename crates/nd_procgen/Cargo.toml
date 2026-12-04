@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Procedural generators (terrain, buildings, names) for HEIFUNG://CITY"
+# [r28-hygiene] Probes are declared below and need `--features probes`, so `cargo test`
+# does not link them.
+autoexamples = false
 
 [dependencies]
 nd_sim = { workspace = true }
@@ -13,7 +16,158 @@ rand = { workspace = true }
 rand_chacha = { workspace = true }
 noise = { workspace = true }
 
+[features]
+# [r28-hygiene] The probes (examples/): `cargo run -p nd_procgen --features probes --example <name>`.
+probes = ["nd_sim/probes"]
+
 [dev-dependencies]
 slotmap = { workspace = true }
 nd_minds = { workspace = true }
 ron = { workspace = true }
+
+# [r28-hygiene] The examples still in use. A new probe goes here with `probes`; a round's
+# probes are deleted when the round merges (git keeps them).
+
+[[example]]
+name = "ads_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "citygen_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "dense_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "depot_stock_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "geo_box_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "ground_height_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "hillground_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "junction_look_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "load_rebuild_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "logo_sheet"
+required-features = ["probes"]
+
+[[example]]
+name = "lot_bays_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "memory_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "mixer_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "perfect_city"
+required-features = ["probes"]
+
+[[example]]
+name = "plant_site_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r18_islands_city"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_audit_stuck"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_housing_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_jams_city"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_port2_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_port_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_soak_fields"
+required-features = ["probes"]
+
+[[example]]
+name = "r19_soak_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r20_night_lights_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r21_homeless_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "scale_nature_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "scale_people_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "scale_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "scale_sim_day"
+required-features = ["probes"]
+
+[[example]]
+name = "scale_street_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "sim_fingerprint"
+required-features = ["probes"]
+
+[[example]]
+name = "stories_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "street_scene"
+required-features = ["probes"]
+
+[[example]]
+name = "w1_port_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "w1_stall_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "water_probe"
+required-features = ["probes"]

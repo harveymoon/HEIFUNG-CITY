@@ -32,9 +32,10 @@ Where to look. One line each; newest facts win over older notes.
 
 ## Elsewhere
 - `tools/mcp/README.md`: the MCP server that wraps the remote API.
-- `tools/todo_split.py`: moves finished `todo.md` items to the archive (`python tools/todo_split.py`, see its docstring).
+- `tools/todo_split.py`: [r28-hygiene] moves finished `todo.md` items (checked, no open part) word for word to `docs/todo_done/todo_done_<date>.md` (`python tools/todo_split.py [--dry-run]`; see its docstring). Open and half-done items stay.
 
-## Archive (`docs/archive/`): history, not instructions
+## Archive (`docs/todo_done/`, `docs/archive/`): history, not instructions
+- `todo_done/todo_done_<date>.md`: finished `todo.md` items moved by `tools/todo_split.py` (from 2026-12-04, r28-hygiene).
 - `todo_done_2026-11-21.md`: every finished `todo.md` item, verbatim, under its old heading (up to round 12 by r13-docs; rounds 13-15 appended by r16-docs).
 - `IDEAS_2026-10.md`: the first ideas backlog (October 2026); new ideas go to `todo.md` "Extras".
 - `reviews/`: the October code reviews (`REVIEW.md`, `REVIEW2.md`, per-crate notes); all findings fixed or filed.

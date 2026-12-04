@@ -40,10 +40,6 @@ fn demo_city_stays_fed_housed_and_employed_through_fast_growth() {
     let mut world = demo_world();
     let mut minds = RuleBasedMind::default();
     let mut peak = 0usize;
-    // Businesses broke over the last three days sampled: one day's count
-    // swings with the run (a single day went from 2 to 6 of 80 on a change
-    // to how cars join lanes, with the days around it alike).
-    let (mut broke_late, mut open_late) = (0usize, 0usize);
     let mut late_unemployment: Vec<f32> = Vec::new();
     for day in 1..=22 {
         // Sample at the first tick after midnight, as the remote history does.
@@ -59,10 +55,6 @@ fn demo_city_stays_fed_housed_and_employed_through_fast_growth() {
         let broke_share = broke as f32 / open.max(1) as f32;
         if day >= 18 {
             late_unemployment.push(unemployment);
-        }
-        if (6..=8).contains(&day) {
-            broke_late += broke;
-            open_late += open;
         }
         let e = &world.economy;
         println!(
@@ -117,48 +109,8 @@ fn demo_city_stays_fed_housed_and_employed_through_fast_growth() {
             // 15.3% (6.9% to 32.5%, seed 2 over this bound; this seed
             // 15.0%), the branch 16.6% (11.0% to 24.6%; this seed 11.0%).
             assert!(unemployment < 0.25, "day 8: {:.1}% of working-age adults out of work", unemployment * 100.0);
-            // 8%, not 5%: until the highway's map-edge lane funnel was fixed
-            // (`Traffic::drop_dead_end_changes`), lorries queuing there kept
-            // the road near `MAX_TRUCKS`, past which deliveries are instant,
-            // and that hidden crutch kept businesses stocked. Over 24 seeds
-            // the share at day 8 averaged 5.7% before the fix and 7.1% after,
-            // spread 1% to 12% either way. 8.5% since [social]: friends
-            // drawn to the venues where their friends are concentrate the
-            // custom a little; over nine seeds the share went from 6.25%
-            // (127 of 2,033 business-days) to 6.53% (136 of 2,084), and this
-            // seed from 17 of 225 to 18 of 223.
-            // 11% since [pt-transit]: over 20 seeds (`seed_sweep_unemployment`)
-            // main broke 6.1% of business-days 6-8 (2.5% to 10.9%; this
-            // seed, 7, 7.4%) and fix/pt-transit 5.5% (1.9% to 13.7%; this
-            // seed 10.8%): no worse on average, this seed unlucky.
-            // 12% since [r18-jobs]: over seeds 1-10 main (with r18-bikes and
-            // r18-water) broke 14.1% of business-days 6-8 (9.4% to 20.1%;
-            // this seed 10.9%) and r18-jobs 13.1% (8.2% to 17.0%; this seed
-            // 11.5%), 13.1% with its commute and locals-first rules off: no
-            // worse on average, this seed unlucky.
-            // 13% since [r18-motion] (bikes two abreast, cars within a walk):
-            // over seeds 1-10 it broke 13.7% (9.8% to 18.0%; this seed
-            // 12.3%), between main's 13.1% and 14.1% above.
-            // 14% since [sc-vehicles] (articulated lorries 16.5 m and
-            // articulated buses 18.1 m long on the road, as drawn, instead
-            // of 9.6 m and 12 m): over seeds 1-10 main broke 14.0% (8.7% to
-            // 16.5%; this seed 8.7%) and sc-vehicles 15.4% (12.2% to 18.2%;
-            // this seed 13.4%): real-length lorries and buses take more
-            // road, a little more congestion.
-            // 15% since [r27-walkjam] (riders give way only to walkers in
-            // their own way at a crosswalk and keep their wait while held
-            // at the stop): over seeds 1-10 (`seed_sweep_unemployment`)
-            // main before it (2801fb95) broke 13.7% (5.9% to 19.1%; this
-            // seed 10.4%), its parent (2aea0284) 14.2% (10.3% to 18.5%;
-            // this seed 11.5%) and r27-walkjam 15.2% (13.1% to 19.1%; this
-            // seed 14.2%), main with r26-backlots the same to day 8. Over
-            // 40 seeds the parent broke 14.5% and r27-walkjam 14.4% (days
-            // 18-22 out of work 7.2% and 8.0%, within the spread): no worse
-            // on average, this seed unlucky. Of its changes only those two
-            // rider rules touch the demo; with them off every seed runs as
-            // on the parent.
-            let late = broke_late as f32 / open_late.max(1) as f32;
-            assert!(late < 0.15, "days 6-8: {broke_late} of {open_late} business-days broke ({broke} of {open} on day 8, {:.1}%)", broke_share * 100.0);
+            // [r28-hygiene] Businesses broke on days 6-8: over several seeds
+            // (`demo_city_businesses_broke_days_6_to_8_over_seeds`).
         }
     }
     // [delivery-hours] Days 18-22: the rebuilt blocks have opened and
@@ -179,6 +131,63 @@ fn demo_city_stays_fed_housed_and_employed_through_fast_growth() {
     assert!(peak > 1000, "the demo grows into a town ({peak})");
     let sizes = world.economy.household_sizes;
     assert!((1..=5).all(|n| sizes[n] > 0), "households of every size from one to five: {sizes:?}");
+}
+
+/// [r28-hygiene] The seeds the days 6-8 check pools, and its bound: see
+/// `demo_city_businesses_broke_days_6_to_8_over_seeds`. Seeds 1-8 broke
+/// 446 of 2,952 business-days (15.1%; one seed 13.1% to 19.1%) at r28-hygiene;
+/// a seed swings about 2 points, eight pooled under 1, so 17% is a real move.
+const BROKE_SEEDS: [u64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+const BROKE_LIMIT: f32 = 0.17;
+
+/// Businesses broke over days 6-8 of the demo's fast growth, pooled over
+/// `BROKE_SEEDS` grown at once on their own threads. [r28-hygiene] It was one
+/// seed's figure in the test above, and one seed swings 6% to 19% with the
+/// run: the bound was raised from 8% to 15% one unlucky seed at a time
+/// (history below). The pooled figure moves only when the town does.
+#[test]
+fn demo_city_businesses_broke_days_6_to_8_over_seeds() {
+    let runs: Vec<(u64, usize, usize)> = std::thread::scope(|s| {
+        let handles: Vec<_> = BROKE_SEEDS
+            .iter()
+            .map(|&seed| {
+                std::thread::Builder::new()
+                    .stack_size(256 << 20)
+                    .spawn_scoped(s, move || {
+                        let mut world = demo_world_seeded(seed);
+                        let mut minds = RuleBasedMind::default();
+                        let (mut broke, mut open) = (0usize, 0usize);
+                        for day in 1..=8 {
+                            loop {
+                                world.tick(&mut minds);
+                                if world.clock.minute_of_day() == 0 {
+                                    break;
+                                }
+                            }
+                            if day >= 6 {
+                                let (_, _, o, b) = sample_jobs(&world);
+                                broke += b;
+                                open += o;
+                            }
+                        }
+                        (seed, broke, open)
+                    })
+                    .expect("spawn")
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().expect("a seed's run")).collect()
+    });
+    let (broke, open) = runs.iter().fold((0, 0), |a, r| (a.0 + r.1, a.1 + r.2));
+    for (seed, b, o) in &runs {
+        println!("seed {seed}: days 6-8 {b} of {o} business-days broke ({:.1}%)", *b as f32 * 100.0 / (*o).max(1) as f32);
+    }
+    let share = broke as f32 / open.max(1) as f32;
+    println!("seeds {BROKE_SEEDS:?}: {broke} of {open} business-days broke ({:.1}%)", share * 100.0);
+    // The one-seed bound went from 8% to 15% (rounds 1 to r27-walkjam; the
+    // reasons are in this file's git history): each time a sweep over 10-40
+    // seeds found the average no worse and seed 7 unlucky. Over 40 seeds
+    // r27-walkjam broke 14.4% (r27-demofix).
+    assert!(share < BROKE_LIMIT, "days 6-8 over seeds {BROKE_SEEDS:?}: {broke} of {open} business-days broke ({:.1}%)", share * 100.0);
 }
 
 /// [carlife] Over three days of the demo, no private car appears or

@@ -1,70 +1,31 @@
 //! [r22-traffic] (CL14) What a driver knows when deciding whether to take
-//! the car: how jammed the roads are right now (`JamGrid`) and how long
-//! parking takes at the far end (`CarStats::parking_by_cell`).
-//! [r26-traffic] The drive itself is timed by its route at the roads'
-//! speeds now (`eta.rs`); the hourly overhead learned from finished drives
-//! (`CarStats::overhead_by_hour`) is kept as a report only.
+//! the car: how long parking takes at the far end
+//! (`CarStats::parking_by_cell`). [r26-traffic] The drive itself is timed
+//! by its route at the roads' speeds now (`eta.rs`).
 
 use super::*;
-use crate::vehicle::JamGrid;
 
-/// [r26-traffic] The most one drive adds to the overhead report, clock
-/// minutes.
-pub(in crate::world) const OVERHEAD_CAP: f32 = 120.0;
 /// Weight of each parking in its cell's running average.
 const PARKING_RATE: f32 = 0.2;
-/// A vehicle slower than this (m/s) is crawling in traffic.
-const SLOW: f32 = 2.0;
+/// The cells parking costs are learned by, metres.
+const PARKING_CELL: f32 = 200.0;
+
+/// The `PARKING_CELL` cell `p` is in.
+fn parking_cell(p: Vec2) -> (i32, i32) {
+    ((p.x / PARKING_CELL).floor() as i32, (p.y / PARKING_CELL).floor() as i32)
+}
 
 impl World {
-    /// The roads' fill now, cell by cell. Rebuilt from the traffic at the
-    /// start of every tick, so a loaded save reads the same as a run that
-    /// never stopped.
-    pub(in crate::world) fn refresh_jam_grid(&mut self) {
-        let mut cells: std::collections::HashMap<(i32, i32), (u16, u16)> = std::collections::HashMap::new();
-        for c in self.traffic.cars.values() {
-            if c.entering || c.bay {
-                continue;
-            }
-            let e = cells.entry(JamGrid::cell(c.pos)).or_default();
-            e.0 = e.0.saturating_add(1);
-            if c.v < SLOW && c.hold <= 0.0 && c.stalled > 0.0 {
-                e.1 = e.1.saturating_add(1);
-            }
-        }
-        let (mut n, mut seen) = (0.0f32, 0.0f32);
-        for &(cars, slow) in cells.values() {
-            n += cars as f32;
-            seen += cars as f32 * slow as f32;
-        }
-        let jam = &mut self.vehicles.jam;
-        jam.town_slow = if n > 0.0 { seen / n } else { 0.0 };
-        jam.cells = cells;
-    }
-
     /// Minutes the driver expects to lose parking at `to`: what parking
     /// has cost drivers there lately, half and half with their own memory
     /// of hunting for spaces (`own`); their own alone where nobody parked yet.
     /// [r26-traffic] Never more than `PARKING_LEARN_CAP` all told.
     pub(in crate::world) fn expected_parking(&self, to: Vec2, own: f32) -> f32 {
         let own = own.min(PARKING_LEARN_CAP);
-        match self.vehicles.stats.parking_by_cell.get(&JamGrid::cell(to)) {
+        match self.vehicles.stats.parking_by_cell.get(&parking_cell(to)) {
             Some(&there) => 0.5 * there.min(PARKING_LEARN_CAP) + 0.5 * own,
             None => own,
         }
-    }
-
-    /// A drive finished: fold its overhead into the hour it set off in.
-    /// [r26-traffic] A report only now (the mode choice times each drive
-    /// by its route: `world/cars/eta.rs`); each drive's overhead capped at
-    /// `OVERHEAD_CAP`, so one car circling for hours does not set the hour.
-    pub(in crate::world) fn learn_drive_hour(&mut self, started: u64, overhead: f32) {
-        let overhead = overhead.min(OVERHEAD_CAP);
-        let h = ((started % 1440) / 60) as usize;
-        let st = &mut self.vehicles.stats;
-        st.overhead_by_hour_n[h] = (st.overhead_by_hour_n[h] + 1).min(200);
-        let k = 1.0 / st.overhead_by_hour_n[h] as f32;
-        st.overhead_by_hour[h] += (overhead - st.overhead_by_hour[h]) * k;
     }
 
     /// A car parked for a trip to `dest`: the minutes it cost there.
@@ -74,7 +35,7 @@ impl World {
     /// with a driver call this (`finish_park`: never a delivered car).
     pub(in crate::world) fn learn_parking(&mut self, dest: Vec2, minutes: f32) {
         let minutes = minutes.min(PARKING_LEARN_CAP);
-        let e = self.vehicles.stats.parking_by_cell.entry(JamGrid::cell(dest)).or_insert(minutes);
+        let e = self.vehicles.stats.parking_by_cell.entry(parking_cell(dest)).or_insert(minutes);
         *e += (minutes - *e) * PARKING_RATE;
     }
 }

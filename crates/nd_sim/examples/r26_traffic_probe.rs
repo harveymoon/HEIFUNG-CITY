@@ -317,6 +317,6 @@ fn main() {
     let mut tm = tick_ms.clone();
     let mean = tick_ms.iter().sum::<f32>() / tick_ms.len().max(1) as f32;
     println!("tick ms mean {mean:.1} p50 {:.1} p95 {:.1}", q(&mut tm, 0.5), q(&mut tm, 0.95));
-    println!("end: day {} people {} (was {pop0}) treasury {:.0} (was {cash0:.0}) | drive overhead stat {:.0}", w.clock.day(), w.citizens.len(), w.economy.treasury, w.vehicles.stats.drive_overhead);
+    println!("end: day {} people {} (was {pop0}) treasury {:.0} (was {cash0:.0})", w.clock.day(), w.citizens.len(), w.economy.treasury);
     println!("  {}", planner(&w));
 }
