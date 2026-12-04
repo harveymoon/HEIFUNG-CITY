@@ -191,16 +191,25 @@ fn main() {
     // Crashes by cause (and drunk), from the crash records.
     let mut seen_crash: HashSet<u32> = w.driving.recent.iter().map(|r| r.id).collect();
     let mut crash_causes: std::collections::BTreeMap<String, u32> = Default::default();
-    let collect = |w: &World, seen: &mut HashSet<_>, mins: &mut Vec<f32>| {
+    let mut bike_trip_min: Vec<f32> = Vec::new();
+    // Car trips (any with a car leg) and bike trips (a bike and nothing
+    // else but walking to and from it), finished.
+    let collect = |w: &World, seen: &mut HashSet<_>, mins: &mut Vec<f32>, bikes: &mut Vec<f32>| {
+        let bike = nd_sim::travel_log::mode_bit(TripMode::Bike);
+        let walk = nd_sim::travel_log::mode_bit(TripMode::Walk);
         for (id, _) in w.citizens.iter() {
             for t in w.travel.trips(id) {
                 if t.depart < start || !t.done || !seen.insert((id, t.depart)) {
                     continue;
                 }
-                if t.events & nd_sim::travel_log::ev::CUT != 0 || t.modes & nd_sim::travel_log::mode_bit(TripMode::Car) == 0 || t.modes & nd_sim::travel_log::MODE_LIFT != 0 {
+                if t.events & nd_sim::travel_log::ev::CUT != 0 || t.modes & nd_sim::travel_log::MODE_LIFT != 0 {
                     continue;
                 }
-                mins.push(t.minutes as f32);
+                if t.modes & nd_sim::travel_log::mode_bit(TripMode::Car) != 0 {
+                    mins.push(t.minutes as f32);
+                } else if t.modes & bike != 0 && t.modes & !(bike | walk) == 0 {
+                    bikes.push(t.minutes as f32);
+                }
             }
         }
     };
@@ -426,13 +435,13 @@ fn main() {
             }
         }
         if (tick - start) % 360 == 0 {
-            collect(&w, &mut seen_trips, &mut car_trip_min);
+            collect(&w, &mut seen_trips, &mut car_trip_min, &mut bike_trip_min);
         }
         if (tick - start) % 720 == 0 {
             println!("  d{} {:02}h: give-way s {:.0} (people {:.0}), red lights run {}, jaywalks {}", w.clock.day(), w.clock.hour(), yield_s, yield_people.get("crossing").unwrap_or(&0.0) + yield_people.get("unmarked").unwrap_or(&0.0), w.peds.red_lights_run_total - p0.0, w.peds.jaywalks_total - p0.1);
         }
     }
-    collect(&w, &mut seen_trips, &mut car_trip_min);
+    collect(&w, &mut seen_trips, &mut car_trip_min, &mut bike_trip_min);
     let p = &w.peds;
     println!("=== over {hours} h ===");
     println!("cyclist red lights run {}", p.red_lights_run_total - p0.0);
@@ -472,6 +481,8 @@ fn main() {
     println!("private cars on the road: mean speed {:.2} m/s", speed_sum / speed_n.max(1) as f64);
     let n = car_trip_min.len();
     println!("car trips finished {n}: clock min mean {:.0} p50 {:.0} p90 {:.0}", car_trip_min.iter().sum::<f32>() / n.max(1) as f32, q(&mut car_trip_min, 0.5), q(&mut car_trip_min, 0.9));
+    let nb = bike_trip_min.len();
+    println!("bike trips finished {nb}: clock min mean {:.1} p50 {:.0} p90 {:.0}", bike_trip_min.iter().sum::<f32>() / nb.max(1) as f32, q(&mut bike_trip_min, 0.5), q(&mut bike_trip_min, 0.9));
     let tot: u32 = total.iter().sum();
     println!("trips begun {tot}: car {:.1}% bike {:.1}% walk {:.1}%", total[TripMode::Car.index()] as f64 * 100.0 / tot.max(1) as f64, total[TripMode::Bike.index()] as f64 * 100.0 / tot.max(1) as f64, total[TripMode::Walk.index()] as f64 * 100.0 / tot.max(1) as f64);
     let nd = detours.len();

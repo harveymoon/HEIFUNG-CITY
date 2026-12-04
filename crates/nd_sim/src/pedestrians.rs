@@ -198,11 +198,16 @@ pub struct Rider {
     /// stuck rule): a queue of riders at an unmarked crossing each waited
     /// afresh at its head, and the queue backed up round a roundabout.
     pub stood_since: u64,
+    /// [r29-cycling] Waiting at its own stop line for room past a junction
+    /// (don't block the box): the junction's node and the bearing of the
+    /// way out (`World::claim_room`). Riders waiting there go in before
+    /// those who come up later, when room opens.
+    pub box_wait: Option<(u32, u8)>,
 }
 
 impl Default for Rider {
     fn default() -> Self {
-        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0 }
+        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, box_wait: None }
     }
 }
 
