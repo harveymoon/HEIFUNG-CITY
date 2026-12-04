@@ -27,6 +27,16 @@ pub const STILL_CLEAR: u64 = 90;
 /// sent on after three hours, off the road after six.
 pub const QUEUED_REROUTE: u64 = 180;
 pub const QUEUED_CLEAR: u64 = 360;
+/// [r26-movebugs] (PT31-17) A tow or recovery truck, a van going back to
+/// base or a city vehicle leaving town still on the road after this many
+/// minutes (and four times as long as its route should take) is circling,
+/// not standing: on Harvey's DC2 90 tow trucks and 93 returning vans drove
+/// for over two hours, many of them round and round, and the stand-still
+/// rule never looked at them. A van going back to base or a vehicle
+/// leaving town is counted there; a truck on a job is taken off the road
+/// as a standing one is (`lift_off_road`: its job settled). Patrols drive
+/// round by design, and a unit under its siren is on a call.
+pub const OVERDUE_MIN: u64 = 240;
 
 /// Where a watched vehicle was last seen moving, since when, and whether
 /// it has been sent on already.
@@ -69,6 +79,33 @@ impl World {
                 (id, c.pos, c.in_stunt(), queued)
             })
             .collect();
+        // Circling for hours (checked hourly).
+        if tick % 60 == 0 {
+            let overdue: Vec<CarId> = self
+                .traffic
+                .cars
+                .iter()
+                .filter(|(id, c)| self.watched_vehicle(*id, c) && !matches!(c.errand, Errand::Patrol(_)) && !c.siren && !c.crashed() && !c.in_stunt())
+                .filter(|(_, c)| c.drive.trip_start > 0 && tick.saturating_sub(c.drive.trip_start) as f32 > (c.drive.expected_min * 4.0).max(OVERDUE_MIN as f32))
+                .map(|(id, _)| id)
+                .collect();
+            for id in overdue {
+                self.driving.watch.remove(&id);
+                self.driving.watchdog_overdue_total += 1;
+                // A van going back to base, or a city vehicle leaving town,
+                // is counted home as if it got there; a truck on a job is
+                // lifted off with its job settled.
+                if matches!(self.traffic.cars[id].errand, Errand::Return(_) | Errand::Out) && self.services.unit_of_car(id).is_none() {
+                    self.vehicle_arrived(id);
+                    if self.traffic.cars.contains_key(id) {
+                        self.lift_off_road(id, None);
+                    }
+                } else {
+                    self.lift_off_road(id, None);
+                }
+            }
+        }
+        let ids: Vec<(CarId, Vec2, bool, bool)> = ids.into_iter().filter(|x| self.traffic.cars.contains_key(x.0)).collect();
         let live: std::collections::BTreeSet<CarId> = ids.iter().map(|x| x.0).collect();
         self.driving.watch.retain(|k, _| live.contains(k));
         for (id, pos, stunt, queued) in ids {

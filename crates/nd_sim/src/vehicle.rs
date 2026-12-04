@@ -886,6 +886,10 @@ pub enum CarEvent {
     Scrapped,
     /// Driven out of town by an emigrating owner.
     Emigrated,
+    /// [r26-movebugs] Ordered from out of town and cancelled before it was
+    /// driven in (the owner has no home to bring it to, or left town): the
+    /// money back.
+    OrderCancelled,
 }
 
 impl CarEvent {
@@ -902,6 +906,7 @@ impl CarEvent {
             CarEvent::Sold => "sold",
             CarEvent::Scrapped => "scrapped",
             CarEvent::Emigrated => "emigrated",
+            CarEvent::OrderCancelled => "order_cancelled",
         }
     }
 }
@@ -977,6 +982,12 @@ pub struct CarStats {
     pub trips_yesterday: [u32; MODE_SLOTS],
     /// Drivers who had to look beyond their destination for a space.
     pub circled_today: u32,
+    /// [r26-movebugs] (PT31-17) Deliveries left near the owner's home
+    /// because they were overdue (`World::finish_overdue_deliveries`).
+    pub deliveries_left_near_home_total: u32,
+    /// [r26-movebugs] (PT31-17) Deliveries that parked at (or near) the
+    /// owner's home on their own.
+    pub deliveries_arrived_total: u32,
     /// Traffic seconds spent looking for a space today.
     pub search_seconds_today: f32,
     /// Where arriving cars parked today: [home/building, lot, kerb, overflow].
@@ -1010,6 +1021,10 @@ pub struct Vehicles {
     pub fleet_parked: std::collections::BTreeMap<crate::buildings::BuildingId, u16>,
     #[serde(default)]
     pub stats: CarStats,
+    /// [r26-movebugs] (PT31-24) What was paid for each car still on order
+    /// from out of town, refunded if the order is cancelled.
+    #[serde(default)]
+    pub order_price: std::collections::BTreeMap<VehicleId, f32>,
     /// Kerb slots taken, per street segment: (side, slot) → car. Rebuilt
     /// from `cars` after a load or a road rebuild.
     #[serde(skip)]

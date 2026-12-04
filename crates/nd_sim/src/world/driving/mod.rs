@@ -156,6 +156,10 @@ pub struct Driving {
     pub watch: std::collections::BTreeMap<CarId, super::watchdog::Watched>,
     pub watchdog_rerouted_total: u32,
     pub watchdog_cleared_total: u32,
+    /// [r26-movebugs] (PT31-17) Service vehicles on the move but hours
+    /// overdue (circling), taken off the road (`OVERDUE_MIN`).
+    #[serde(default)]
+    pub watchdog_overdue_total: u32,
 }
 
 /// A stable `0..1` from a car id, for its weave phase and a stranger's traits.
