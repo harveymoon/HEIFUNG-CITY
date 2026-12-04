@@ -767,6 +767,7 @@ fn an_old_city_keeps_its_crossings_on_load_and_new_ones_get_the_full_headroom() 
     for s in w.roads.segments.iter_mut() {
         s.full_headroom = false;
     }
+    w.as_old_save();
     let text = ron::to_string(&w).expect("save");
     let mut w = World::from_ron(&text).expect("load");
     assert!(w.legacy_ways.as_ref().is_some_and(|l| !l.is_empty()), "the save's ways are its old ones");

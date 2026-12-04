@@ -811,6 +811,7 @@ mod tests {
             }
         }
         w.parks = Default::default();
+        w.as_old_save();
         let text = w.to_ron().unwrap();
         let mut back_w = World::from_ron(&text).unwrap();
         let key = back_w.park_key(park_lots[0]);

@@ -131,6 +131,7 @@ fn a_car_only_ramp_onto_a_zoned_avenue_keeps_the_avenue_and_its_lots() {
     for s in hit.roads.segments.iter_mut().filter(|s| s.alive && s.lanes_fwd == 2 && s.lanes_bwd == 2) {
         s.car_only = Some(true);
     }
+    hit.as_old_save();
     let fixed = World::from_ron(&hit.to_ron().expect("saved")).expect("loaded");
     for (_, s) in fixed.roads.alive_segments().filter(|(_, s)| s.lanes_fwd == 2 && s.lanes_bwd == 2) {
         assert_eq!(s.road_use(), RoadUse::Mixed, "the avenue is Mixed again after loading");
@@ -155,6 +156,7 @@ fn a_car_only_setting_that_never_reached_its_pieces_keeps_the_road_open_on_load(
     if let Some(Gesture::Road { car_only, .. }) = w.master.gestures.get_mut(&id) {
         *car_only = Some(true);
     }
+    w.as_old_save();
     let loaded = World::from_ron(&w.to_ron().expect("saved")).expect("loaded");
     assert_eq!(the_street(&loaded).road_use(), RoadUse::Mixed, "the road stays as built");
     assert!(matches!(loaded.gesture(id), Some(Gesture::Road { car_only: Some(false), .. })), "its setting reads Mixed");

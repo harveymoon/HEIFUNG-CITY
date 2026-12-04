@@ -96,15 +96,11 @@ impl World {
 
         // Parcels along every road, the master's zoning onto them, a lot
         // for every zoned parcel; then old lots with buildings are matched
-        // to the new ones. A save from before parcels were cut ahead of
-        // zoning has lots of other shapes: its first rebuild moves every
-        // building onto the lot that now holds it, without eminent domain.
+        // to the new ones.
         // [stable-parcels] The lots stay in place while they are rebuilt:
         // those the works do not touch keep their ids, outlines and
         // buildings; `old_lots` is how everything was.
         let old_lots: SlotMap<LotId, Lot> = (*self.lots).clone();
-        let lenient = !self.parcel_lots;
-        self.parcel_lots = true;
         // (Docks, stations and yards stand on lots of their footprints, made
         // again below.)
         let lockable = |b: BuildingId| self.is_city_building(b) && self.buildings.get(b).is_some_and(|x| x.port.is_none() && x.rail.is_none() && x.airport.is_none());
@@ -116,8 +112,8 @@ impl World {
             .collect();
         // [r25-keep] (PT30-13) Every other standing building keeps its
         // ground too, unless the works really take it.
-        let hold = if lenient { HeldLots::default() } else { crate::prof!("rb.hold", self.lots_to_hold(roads_changed)) };
-        let pinned = crate::prof!("rb.lots", self.build_lots_from_parcels(&locked, &parks, !lenient, &hold));
+        let hold = crate::prof!("rb.hold", self.lots_to_hold(roads_changed));
+        let pinned = crate::prof!("rb.lots", self.build_lots_from_parcels(&locked, &parks, true, &hold));
         // Lots on ground too steep to level are left as rough land.
         crate::prof!("rb.grade", self.grade_lots());
         // [waterfront] frontage on the water, and the beaches
@@ -235,8 +231,7 @@ impl World {
                 // Eminent domain: a parcel reshaped by road or path works
                 // cannot keep its building, even if a lot is still there.
                 Some(new_lot)
-                    if !lenient
-                        && !civic
+                    if !civic
                         // [r18-parking] Not the building cutting its own alley.
                         && !self.vehicles.market.keep_through_works.contains(&bid)
                         && outlines_differ(&old.polygon, &self.lots[new_lot].polygon, EXPROPRIATE_AREA_TOL, EXPROPRIATE_DIST_TOL) =>

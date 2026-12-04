@@ -581,10 +581,11 @@ impl World {
         }
     }
 
-    /// Saves from before households: everyone becomes a household of one,
-    /// with their savings as the purse and their groceries as the pantry.
-    /// Also repairs citizens whose household went missing.
-    pub(in crate::world) fn migrate_households(&mut self) {
+    /// [people] Every load (`World::repair`): a citizen whose household
+    /// went missing (a cut or edited save) becomes a household of one, with
+    /// their savings as the purse and their groceries as the pantry, and
+    /// every building lists exactly the households that live there.
+    pub(in crate::world) fn repair_households(&mut self) {
         let ids: Vec<CitizenId> = self.citizens.keys().collect();
         for cid in ids {
             let ok = self.citizens[cid].household.is_some_and(|h| self.households.get(h).is_some_and(|hh| hh.members.contains(&cid)));
@@ -597,7 +598,6 @@ impl World {
             let hid = self.households.insert(hh);
             self.citizens[cid].household = Some(hid);
         }
-        self.migrate_looks();
         // A building lists exactly the households that live there.
         for b in self.buildings.values_mut() {
             b.households.retain(|h| self.households.contains_key(*h));
@@ -608,36 +608,6 @@ impl World {
                 if !b.households.contains(&hid) {
                     b.households.push(hid);
                 }
-            }
-        }
-    }
-
-    /// [looks] Saves from before looks: each household's members get the
-    /// looks they would have been given on arrival (children resembling
-    /// their parents). Members who already have one keep it.
-    pub(in crate::world) fn migrate_looks(&mut self) {
-        let mut fill: Vec<(CitizenId, crate::looks::Appearance)> = Vec::new();
-        for hh in self.households.values() {
-            let members: Vec<CitizenId> = hh.members.iter().copied().filter(|m| self.citizens.contains_key(*m)).collect();
-            if members.iter().all(|m| self.citizens[*m].look.is_some()) {
-                continue;
-            }
-            let earners = members.iter().filter(|m| self.citizens[**m].income > 0.0).count().max(1) as f32;
-            let income: f32 = members.iter().map(|m| self.citizens[*m].income).sum();
-            let ids: Vec<(u64, u8)> = members.iter().map(|m| (self.citizens[*m].seed, self.citizens[*m].age)).collect();
-            let looks = crate::looks::family_looks(&ids, Tier::for_income(income / earners));
-            fill.extend(members.into_iter().zip(looks));
-        }
-        for (id, look) in fill {
-            let c = &mut self.citizens[id];
-            if c.look.is_none() {
-                c.look = Some(look);
-            }
-        }
-        // Anyone still without (no household): their own look.
-        for c in self.citizens.values_mut() {
-            if c.look.is_none() {
-                c.look = Some(c.appearance());
             }
         }
     }

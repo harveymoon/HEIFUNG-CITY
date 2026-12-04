@@ -3595,7 +3595,21 @@ trait MindProvider {
 - **Map layers**: see Rendering; the top bar's Layer button is the core control, the View window
   (once Land) also has lighting and the dim-projects and bus-line switches; land value and rents
   are City Data's City › Land and rent.
-- **Saves and the title screen** (`ui/saves.rs`, `ui/title.rs`): Saves, Save as writes
+- **Save versions** [r28-saves] (`nd_sim/src/world/migrations.rs`, `world/save.rs`): a load
+  (`World::after_load`) repairs what does not hold together (`repair`: dangling references, a
+  household for everyone), runs the save fix-ups the file is missing once (`MIGRATIONS`, each a
+  numbered row; `SAVE_VERSION` is the newest row's number, so a save written today runs none),
+  rebuilds what is not saved (`rebuild_derived`, then the tenants, economy figures and parcels),
+  and lays the roads again and re-judges the lots only when `LAYING_RULES` is newer than the
+  save's `laid_by` (the test `the_laying_rules_version_follows_the_laying` fails when the laying
+  changes until the number is bumped). What a load changed is `World::load_report` (the remote
+  `load` reply's `load_report`); `World::relay_dry_run` says on a copy what laying the roads
+  again would demolish. A new fix-up is a new row, never new code in `after_load`. Eras dropped
+  (older than the 2026-10-08 `tests/fixtures/legacy_town.ron`): see the module notes.
+- **Save storage** [r28-saves] (`nd_app/src/saves.rs`): the files (slots, sidecars, autosave
+  rotation, rescue saves, delete and rename, loading with the identity rules); the UI
+  (`ui/saves.rs`, `ui/title.rs`, `ui/history.rs`) and the remote API both call it.
+- **Saves and the title screen** (`ui/saves.rs`, `ui/title.rs`; files in `saves.rs`): Saves, Save as writes
   `saves/<name>.ron` (the name made file-safe), a sidecar `<name>.meta.json` (name as typed, day,
   population, treasury, buildings, landscape, city name, game id) and a top-down picture
   `<name>.png`; quick saves and autosaves get a sidecar and picture too. [saves] Every save is

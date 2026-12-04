@@ -271,6 +271,7 @@ fn every_reader_drops_the_old_trip_after_a_new_job_and_old_saves_take_a_key_on_l
     // As an old save has it: minutes, no key.
     w.citizens[id].commute.work_minutes = 100;
     assert_eq!(w.citizens[id].commute.work_key, 0);
+    w.as_old_save();
     w.after_load();
     let key = w.wheels_key(id);
     assert_eq!(w.citizens[id].commute.work_key, key, "taken on load");
@@ -325,6 +326,7 @@ fn commute_stress_is_judged_in_real_minutes() {
     // A save from before held the card's clock minutes: read as real on
     // load, and loading again leaves it.
     w.citizens[id].stress.commute_min = 105;
+    w.as_old_save();
     w.after_load();
     assert_eq!(w.citizens[id].stress.commute_min, 7);
     w.after_load();

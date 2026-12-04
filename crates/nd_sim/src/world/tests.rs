@@ -1481,9 +1481,10 @@ fn a_save_with_dangling_ids_and_missing_fields_loads_cleanly() {
     let lot = w.lots.keys().next().unwrap();
     w.lots[lot].building = Some(ghost);
     let text = w.to_ron().unwrap();
-    assert!(text.contains("version: 1"));
+    let version = format!("version: {SAVE_VERSION},");
+    assert!(text.contains(&version));
     // An older save: no version, and a config field that did not exist yet.
-    let text = text.replacen("version: 1,", "", 1);
+    let text = text.replacen(&version, "", 1);
     let text = {
         let start = text.find("bike_threshold:").unwrap();
         let end = start + text[start..].find('\n').unwrap() + 1;
@@ -2538,7 +2539,7 @@ fn several_projects_keep_their_own_history_and_implement_in_turn() {
 }
 
 #[test]
-fn projects_survive_a_save_and_an_old_single_project_is_named() {
+fn projects_survive_a_save() {
     let mut w = flat_world();
     w.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
     let a = w.new_project(Some("North"));
@@ -2548,19 +2549,6 @@ fn projects_survive_a_save_and_an_old_single_project_is_named() {
     let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
     let list = back.projects();
     assert_eq!(list.iter().map(|i| (i.id, i.name.as_str(), i.steps, i.active)).collect::<Vec<_>>(), vec![(a, "North", 1, false), (b, "South", 1, true)]);
-    // A save from before named projects: one project, no id or name, and
-    // none of the new fields.
-    let mut old = flat_world();
-    old.add_road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], 1, 1);
-    old.add_gesture(street(100.0, 0.0, 100.0, 300.0));
-    old.project.as_mut().unwrap().id = 0;
-    old.project.as_mut().unwrap().name.clear();
-    let text = old.to_ron().unwrap();
-    let text: String = text.lines().filter(|l| !l.trim_start().starts_with("parked_projects:") && !l.trim_start().starts_with("next_project:") && !l.trim_start().starts_with("parcel_lots:")).collect::<Vec<_>>().join("\n");
-    let back = World::from_ron(&text).unwrap();
-    let p = back.project.as_ref().expect("the pending project survives");
-    assert!(p.id > 0 && p.name == "Project 1" && p.steps.len() == 1, "{} {:?}", p.id, p.name);
-    assert!(back.parked_projects.is_empty());
 }
 
 #[test]
@@ -2972,25 +2960,6 @@ fn looks_are_given_on_arrival_and_survive_save_and_load() {
     let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
     for (id, c) in w.citizens.iter() {
         assert_eq!(back.citizens[id].look, c.look, "{}'s look survives a load", c.name);
-    }
-}
-
-#[test]
-fn a_save_from_before_looks_gets_the_looks_it_would_have_had() {
-    let (mut w, _) = family_street();
-    let given: Vec<(CitizenId, crate::looks::Appearance)> = w.citizens.iter().map(|(id, c)| (id, c.look.unwrap())).collect();
-    for c in w.citizens.values_mut() {
-        c.look = None;
-    }
-    let text = w.to_ron().unwrap();
-    assert!(!text.contains("genes"), "an old save has no looks");
-    let back = World::from_ron(&text).unwrap();
-    for (id, look) in given {
-        let got = back.citizens[id].look.expect("filled on load");
-        // The cut of the clothes follows the class at the time; the rest
-        // is drawn from the seeds alone.
-        assert_eq!(got.genes, look.genes);
-        assert_eq!((got.style, got.dye, got.fav, got.build), (look.style, look.dye, look.fav, look.build));
     }
 }
 
