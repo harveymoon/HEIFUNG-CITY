@@ -57,23 +57,17 @@ pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: egui::Rect) {
                 msg = show(ui, p.sim, p.selection, sid, true);
             });
     } else {
-        egui::Window::new(egui::RichText::new("Inspector").color(GOLD).strong())
-            .id(egui::Id::new("inspector_window"))
-            .open(&mut open)
-            .default_pos(egui::pos2(content.right() - 392.0, content.top() + 12.0))
-            .default_width(360.0)
-            .default_height((content.height() - 24.0).min(820.0))
-            .constrain_to(content)
-            .max_height(content.height() - 24.0)
-            .vscroll(true)
-            .show(ctx, |ui| {
-                msg = show(ui, p.sim, p.selection, sid, false);
-                ui.separator();
+        // [r27-panes] The side pane (`ui/card.rs`), as every card.
+        super::card::show(ctx, "Road", content, &mut open, |ui| {
+            msg = show(ui, p.sim, p.selection, sid, false);
+            ui.separator();
+            super::card::actions(ui, |ui| {
                 super::follow::camera_buttons(ui, p.sim, *p.selection, p.follow, p.fly, p.mode);
-                if ui.button("Flag for Claude (F8)").on_hover_text("Bookmark this with a note; the remote API's `flags` command lists it").clicked() {
+                if ui.button("Flag (F8)").on_hover_text("Flag for Claude: bookmark this with a note; the remote API's `flags` command lists it").clicked() {
                     p.flags.want_flag = true;
                 }
             });
+        });
     }
     if let Some(m) = msg {
         p.tools.status = m;
@@ -92,8 +86,8 @@ pub fn show(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, sid: nd
         return None;
     };
     let w = &sim.world;
-    ui.label(egui::RichText::new(&card.name).font(crate::ui::theme::lead()).color(IVORY).strong());
-    hint(ui, &identity_line(&card));
+    crate::ui::card::title(ui, &card.name);
+    crate::ui::card::what(ui, &identity_line(&card));
     // [pt-walk] A piece of network cut off from the rest.
     for line in w.segment_link_warnings(sid) {
         ui.horizontal_wrapped(|ui| {

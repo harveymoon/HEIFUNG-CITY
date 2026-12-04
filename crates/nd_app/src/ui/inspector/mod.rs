@@ -27,7 +27,7 @@ use bevy_egui::egui;
 use super::fmt::{self, capitalise};
 use super::pane::tag;
 use super::theme::GOOD;
-use super::{hint, neon, section, UiCtx, GOLD, IVORY, WARN};
+use super::{hint, section, UiCtx, GOLD, IVORY, WARN};
 use crate::assets::GameAssets;
 use crate::sim::Sim;
 use crate::tools::Selection;
@@ -38,77 +38,81 @@ use vehicle::{car, parked};
 pub use vehicle::occupants;
 
 /// The inspector window on a selected building or car, on the right where
-/// the person pane opens too. Closing it deselects.
+/// the person pane opens too: [r27-panes] the side pane (`ui/card.rs`),
+/// 440 points wide by default, its edges dragging it wider or narrower.
+/// The actions (Follow, Zoom to, Flag) sit under a card's header where the
+/// card places them, else at its foot. Closing it deselects.
 pub fn window(ctx: &egui::Context, p: &mut UiCtx, content: egui::Rect) {
     if !matches!(*p.selection, Selection::Building(_) | Selection::Car(_) | Selection::Parked(_) | Selection::Bot(_) | Selection::Train(_) | Selection::Metro(_) | Selection::Unit(_) | Selection::Ship(_) | Selection::Drone(_) | Selection::Rv(_) | Selection::Box(_) | Selection::FoodTruck(_) | Selection::Boat(_)) {
         return;
     }
     let mut open = true;
-    egui::Window::new(egui::RichText::new("Inspector").color(GOLD).strong())
-        .id(egui::Id::new("inspector_window"))
-        .open(&mut open)
-        .default_pos(egui::pos2(content.right() - 392.0, content.top() + 12.0))
-        .default_width(360.0)
-        .constrain_to(content)
-        .max_height(content.height() - 24.0)
-        // [r19-ui2] (UI-03) Sized to its card, as the person pane is: the
-        // window's own vscroll opened it ~400 pt tall with most of a
-        // building's card behind the bar. The scroll is inside now, as tall
-        // as the map allows (a short card keeps a short window).
-        .resizable(false)
-        .show(ctx, |ui| {
-            // The window grows with its content only up to the room it has
-            // (its first ~400 pt): `min_scrolled_height` lets a long card
-            // take the map's height before it scrolls.
-            let tall = (content.height() - 80.0).max(200.0);
-            egui::ScrollArea::vertical().id_salt("inspector_scroll").max_height(tall).min_scrolled_height(tall).show(ui, |ui| {
-                show(ui, p.sim, p.selection, p.assets);
-                // [parks] (D5) A park: how kept, a clean-up, leave it wild.
-                if let Selection::Building(id) = *p.selection {
-                    if let Some(m) = super::parks::inspector(ui, p.sim, id) {
-                        p.flags.message = m;
-                    }
+    let sel = *p.selection;
+    let acted = std::cell::Cell::new(false);
+    let (follow, fly, mode, flags) = (&mut *p.follow, &mut *p.fly, &mut *p.mode, &mut *p.flags);
+    let mut act = |ui: &mut egui::Ui, sim: &Sim| {
+        acted.set(true);
+        // [camera] Follow it, or fly to it.
+        super::follow::camera_buttons(ui, sim, sel, follow, fly, mode);
+        if ui.button("Flag (F8)").on_hover_text("Flag for Claude: bookmark this with a note; the remote API's `flags` command lists it").clicked() {
+            flags.want_flag = true;
+        }
+    };
+    let (sim, selection, assets, tools) = (&mut *p.sim, &mut *p.selection, p.assets, &mut *p.tools);
+    let mut message = None;
+    let mut fly_to = None;
+    super::card::show(ctx, "Inspector", content, &mut open, |ui| {
+        show(ui, sim, selection, assets, &mut act);
+        // [parks] (D5) A park: how kept, a clean-up, leave it wild.
+        if let Selection::Building(id) = *selection {
+            if let Some(m) = super::parks::inspector(ui, sim, id) {
+                message = Some(m);
+            }
+        }
+        // [dams] (H1) A hydro plant with no wall drawn: draw one.
+        if let Selection::Building(id) = *selection {
+            if sim.world.buildings.get(id).is_some_and(|b| b.plant == Some(nd_sim::PowerPlantKind::Hydro)) && sim.world.dams.wall_of(id).is_none() {
+                let label = if sim.world.dams.is_pending(id) { "Draw its dam wall" } else { "Redraw its dam wall" };
+                if ui.button(label).on_hover_text("Click the bank by the plant, then the far bank: the wall shows its size, cost and power as you go. A drawn wall takes the old dam's place.").clicked() {
+                    tools.tool = crate::tools::Tool::Buildings;
+                    tools.dam = Some(crate::tools::DamStep { plant: id, a: None });
                 }
-                // [dams] (H1) A hydro plant with no wall drawn: draw one.
-                if let Selection::Building(id) = *p.selection {
-                    if p.sim.world.buildings.get(id).is_some_and(|b| b.plant == Some(nd_sim::PowerPlantKind::Hydro)) && p.sim.world.dams.wall_of(id).is_none() {
-                        let label = if p.sim.world.dams.is_pending(id) { "Draw its dam wall" } else { "Redraw its dam wall" };
-                        if ui.button(label).on_hover_text("Click the bank by the plant, then the far bank: the wall shows its size, cost and power as you go. A drawn wall takes the old dam's place.").clicked() {
-                            p.tools.tool = crate::tools::Tool::Buildings;
-                            p.tools.dam = Some(crate::tools::DamStep { plant: id, a: None });
-                        }
-                    }
-                }
-                // [ferry-routes] A click on a route flies to its far end.
-                if let Some(at) = super::ferry::take_fly(ui.ctx()) {
-                    p.fly_to = Some(at);
-                }
-                ui.separator();
-                // [camera] Follow it, or fly to it.
-                super::follow::camera_buttons(ui, p.sim, *p.selection, p.follow, p.fly, p.mode);
-                if ui.button("Flag for Claude (F8)").on_hover_text("Bookmark this with a note; the remote API's `flags` command lists it").clicked() {
-                    p.flags.want_flag = true;
-                }
-            });
-        });
+            }
+        }
+        // [ferry-routes] A click on a route flies to its far end.
+        if let Some(at) = super::ferry::take_fly(ui.ctx()) {
+            fly_to = Some(at);
+        }
+        // A card that did not place the actions has them at its foot.
+        if !acted.get() && *selection == sel {
+            ui.separator();
+            super::card::actions(ui, |ui| act(ui, sim));
+        }
+    });
+    if let Some(m) = message {
+        p.flags.message = m;
+    }
+    if let Some(at) = fly_to {
+        p.fly_to = Some(at);
+    }
     if !open {
         *p.selection = Selection::None;
     }
 }
 
-fn show(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, assets: &GameAssets) {
+fn show(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, assets: &GameAssets, act: &mut dyn FnMut(&mut egui::Ui, &Sim)) {
     match *selection {
         Selection::Building(id) => {
             if !sim.world.buildings.contains_key(id) {
                 *selection = Selection::None;
                 return;
             }
-            building(ui, sim, selection, assets, id);
+            building(ui, sim, selection, assets, id, act);
             // [K34] A depot's boxes, or the boxes a Stacks home is built of.
             boxes::building_boxes(ui, sim, selection, id);
         }
         Selection::Car(id) => {
-            car(ui, sim, selection, id);
+            car(ui, sim, selection, id, act);
             // [K34] The box on its trailer.
             boxes::truck_boxes(ui, sim, selection, id);
         }

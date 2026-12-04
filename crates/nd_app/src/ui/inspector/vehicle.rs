@@ -5,7 +5,7 @@ use super::*;
 
 /// A moving vehicle: a bus, a truck or a car, its driver, who is aboard,
 /// why it stands and the trip so far.
-pub(super) fn car(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, id: nd_sim::CarId) {
+pub(super) fn car(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, id: nd_sim::CarId, act: &mut dyn FnMut(&mut egui::Ui, &Sim)) {
     let w = &sim.world;
     let Some(car) = w.traffic.cars.get(id) else {
         *selection = Selection::None;
@@ -22,7 +22,7 @@ pub(super) fn car(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, i
     }
     if let Some(bus) = &car.bus {
         let line = w.transit.routes.get(bus.route).map(|r| r.name.clone()).unwrap_or_else(|| "a line that was removed".into());
-        neon(ui, &format!("Bus on {line}"));
+        crate::ui::card::title(ui, &format!("Bus on {line}"));
         let going = if bus.to_depot || bus.next_stop == usize::MAX { "heading back to the depot".to_string() } else { format!("next stop {}", bus.next_stop + 1) };
         ui.label(format!("{} passenger{}  ·  {going}  ·  {:.0} km/h{}", bus.passengers.len(), crate::ui::fmt::s(bus.passengers.len()), car.v * 3.6, if car.hold > 0.0 { "  ·  at a stop" } else { "" }));
         if ui.small_button("Open the line in the Lines window").clicked() {
@@ -33,7 +33,7 @@ pub(super) fn car(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, i
         // it: every material of the stage riding in this load.
         let site = w.buildings.get(cargo.to).is_some_and(|b| b.construction.is_some());
         let body = car.model.body.label().replace('_', " ");
-        neon(ui, &if site { format!("Site lorry  ·  {body}") } else { format!("Delivery truck  ·  {body}") });
+        crate::ui::card::title(ui, &if site { format!("Site lorry  ·  {body}") } else { format!("Delivery truck  ·  {body}") });
         let name = |b| w.buildings.get(b).map(|b| b.name.as_str()).unwrap_or("out of town");
         ui.label(format!("{} from {} to {}  ·  worth {:.0}  ·  {:.0} km/h", nd_sim::catalogue::describe_load(&w.load_manifest(cargo)), name(cargo.from), name(cargo.to), cargo.price, car.v * 3.6));
         // [r19-staff] Whose lorry it is, and who drives it.
@@ -49,9 +49,9 @@ pub(super) fn car(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, i
             _ => None,
         };
         match (unit, cab) {
-            (Some(u), _) => neon(ui, &format!("{} {} {}  ·  {}", capitalise(u.kind.label()), u.kind.call_sign(), u.number, w.buildings.get(u.station).map_or("", |b| b.name.as_str()))),
-            (None, Some(k)) => neon(ui, &format!("Taxi  ·  cab {}  ·  {}", k.number, car.model.body.label().replace('_', " "))),
-            (None, None) => neon(ui, &format!("Car  ·  {}", car.model.body.label().replace('_', " "))),
+            (Some(u), _) => crate::ui::card::title(ui, &format!("{} {} {}  ·  {}", capitalise(u.kind.label()), u.kind.call_sign(), u.number, w.buildings.get(u.station).map_or("", |b| b.name.as_str()))),
+            (None, Some(k)) => crate::ui::card::title(ui, &format!("Taxi  ·  cab {}  ·  {}", k.number, car.model.body.label().replace('_', " "))),
+            (None, None) => crate::ui::card::title(ui, &format!("Car  ·  {}", car.model.body.label().replace('_', " "))),
         }
         if let Some(k) = cab {
             if let Some(firm) = w.buildings.get(k.company) {
@@ -87,6 +87,8 @@ pub(super) fn car(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection, i
             return;
         }
     }
+    // [r27-panes] The actions under the header.
+    crate::ui::card::actions(ui, |ui| act(ui, sim));
     // [airlift] Stuck for good? A heavy-lift helicopter takes it away.
     if airlift_row(ui, sim, id) {
         return;
@@ -122,7 +124,7 @@ pub(super) fn parked(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selection
         *selection = Selection::None;
         return;
     };
-    neon(ui, &format!("Parked {}", owned.model.body.label().replace('_', " ")));
+    crate::ui::card::title(ui, &format!("Parked {}", owned.model.body.label().replace('_', " ")));
     let place = spot.building.and_then(|b| sim.world.buildings.get(b)).map(|b| format!(" at {}", b.name)).unwrap_or_default();
     let hours = sim.world.clock.tick.saturating_sub(spot.since) / 60;
     ui.label(format!("{}{place}  ·  parked {hours} h", spot.kind.label()));

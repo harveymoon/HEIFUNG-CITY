@@ -6,7 +6,7 @@
 
 use bevy_egui::egui;
 
-use super::super::{hint, neon, section, GOLD, IVORY};
+use super::super::{hint, section, GOLD, IVORY};
 use crate::sim::Sim;
 use crate::tools::Selection;
 use nd_sim::containers::BoxId;
@@ -17,7 +17,7 @@ pub(super) fn card(ui: &mut egui::Ui, sim: &Sim, selection: &mut Selection, id: 
         *selection = Selection::None;
         return;
     };
-    neon(ui, &s.number);
+    crate::ui::card::title(ui, &s.number);
     ui.label(egui::RichText::new(format!("{}  ·  {} {}", s.line, s.size, s.kind)).color(IVORY));
     ui.label(format!("From {}  ·  built {:.0} year{} ago", s.origin, s.built_year_ago.max(0.0).round(), if s.built_year_ago.round() == 1.0 { "" } else { "s" }));
     let wear = (s.wear * 100.0).round();

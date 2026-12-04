@@ -68,7 +68,7 @@ fn surface(ui: &mut egui::Ui, w: &World, id: nd_sim::TrainId, t: &Train, assets:
         TrainKind::Passenger => ("Passenger train", format!("{} coach{}", t.cars, if t.cars == 1 { "" } else { "es" })),
         TrainKind::Freight => ("Freight train", format!("{} wagon{}", t.cars, super::fmt::s(t.cars))),
     };
-    ui.label(egui::RichText::new(format!("{kind} {}", headcode(id, t.kind))).font(crate::ui::theme::lead()).color(IVORY).strong());
+    crate::ui::card::title(ui, &format!("{kind} {}", headcode(id, t.kind)));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         tag(ui, if t.kind == TrainKind::Passenger { "Passengers" } else { "Freight" }, if t.kind == TrainKind::Passenger { CYAN } else { GOLD });
@@ -136,7 +136,7 @@ fn metro(ui: &mut egui::Ui, w: &World, id: nd_sim::MetroTrainId, t: &nd_sim::Met
     let line = w.subway.lines.get(t.line);
     let colour = super::theme::rgb_gamma(nd_procgen::metro::line_colour(t.run.color).map(|x| x / 2.0));
     let line_name = line.map_or("A metro line".to_string(), |l| l.name.clone());
-    ui.label(egui::RichText::new(format!("{line_name} train {}", metro_code(id))).font(crate::ui::theme::lead()).color(IVORY).strong());
+    crate::ui::card::title(ui, &format!("{line_name} train {}", metro_code(id)));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         tag(ui, "Metro", CYAN);
