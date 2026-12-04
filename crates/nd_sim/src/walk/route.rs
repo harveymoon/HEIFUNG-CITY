@@ -703,6 +703,32 @@ impl WalkGraph {
         Some((pts, nodes))
     }
 
+    /// [r27-walkjam] A lawful walking route from `from` to `to` that does
+    /// not use crossing `avoid` (one a walker has stood at too long: a gap
+    /// in the traffic that never comes). Not memoised: it is asked for
+    /// rarely, by someone stuck.
+    pub fn route_avoiding(&self, from: Vec2, to: Vec2, avoid: u32) -> Option<(Vec<Vec2>, Vec<u32>)> {
+        let (a, b) = (self.snap_end(from)?, self.snap_end(to)?);
+        let n = self.nodes.len();
+        if self.comp.len() == n && self.comp[a as usize] != self.comp[b as usize] {
+            return None;
+        }
+        let index = {
+            let mut m = self.routes.0.lock().ok()?;
+            if m.index.as_ref().is_none_or(|x| x.version != self.version || x.offs.len() != n + 1) {
+                m.index = Some(std::sync::Arc::new(RouteIndex::build(self)));
+            }
+            m.index.clone().expect("built above")
+        };
+        let mut costs: Vec<f32> = self.crossings.iter().map(|c| c.route_cost(false).unwrap_or(f32::INFINITY)).collect();
+        if let Some(c) = costs.get_mut(avoid as usize) {
+            *c = f32::INFINITY;
+        }
+        let nodes = self.search_indexed(&index, &costs, a, b)?;
+        let pts = nodes.iter().map(|&i| self.nodes[i as usize].pos).collect();
+        Some((pts, nodes))
+    }
+
     /// Metres on foot from the nearest of `sources` to every node: one
     /// multi-source Dijkstra over the lawful edges (no jaywalking), plain
     /// lengths without the route preferences, `f32::INFINITY` where none of

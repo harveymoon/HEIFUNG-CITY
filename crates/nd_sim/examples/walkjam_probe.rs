@@ -131,6 +131,19 @@ fn main() {
     let mut hours: BTreeMap<u64, (u32, u32, u32, usize)> = BTreeMap::new();
     let mut tick_ms: Vec<f32> = Vec::new();
     let start_tick = w.clock.tick;
+    let (mut walk_ticks, mut walk_slowed) = (0u64, 0u64);
+    // Trips of every mode that ended (commute.mode went from Some to None).
+    let mut under_way: HashMap<CitizenId, nd_sim::citizens::TripMode> = HashMap::new();
+    let mut ended = [0u32; 9];
+    let pain = |w: &World| -> [f32; 2] {
+        let mut out = [0.0; 2];
+        for (k, o) in out.iter_mut().enumerate() {
+            let v: Vec<f32> = w.citizens.values().filter(|c| c.commute.trips[k] > 0.05).map(|c| c.commute.pain[k]).collect();
+            *o = v.iter().sum::<f32>() / v.len().max(1) as f32;
+        }
+        out
+    };
+    let pain0 = pain(&w);
     let mood0: f32 = w.citizens.values().map(|c| c.mood).sum::<f32>() / w.citizens.len().max(1) as f32;
     // WJ_TRACE_AT=x,y,from[,bike];x,y,from...: follow the one on foot (or a bike) nearest.
     let trace_at: Vec<(f32, f32, u64, i32)> = std::env::var("WJ_TRACE_AT").ok().map(|s| {
@@ -171,6 +184,12 @@ fn main() {
             if moved < 400.0 {
                 tr.len += moved;
             }
+            if mode == 0 && moved >= 0.3 && moved < 400.0 {
+                walk_ticks += 1;
+                if moved < w.config.walk_speed * 0.6 {
+                    walk_slowed += 1;
+                }
+            }
             if moved < 0.3 {
                 standing += 1;
                 tr.stood += 1;
@@ -185,6 +204,18 @@ fn main() {
                 }
                 max_streak = max_streak.max(tr.streak);
                 tr.streak = 0;
+            }
+        }
+        for (id, c) in w.citizens.iter() {
+            match c.commute.mode {
+                Some(m) => {
+                    under_way.insert(id, m);
+                }
+                None => {
+                    if let Some(m) = under_way.remove(&id) {
+                        ended[m.index()] += 1;
+                    }
+                }
             }
         }
         // Trips that ended this tick.
@@ -219,14 +250,29 @@ fn main() {
             top.sort_by_key(|(k, &v)| (std::cmp::Reverse(v), **k));
             for (&(cx, cy), &v) in top.iter().take(8) {
                 let mut k = [0u32; 4];
+                let (mut slow, mut sum_moved, mut bike_off) = (0u32, 0.0f32, 0u32);
                 for &id in &seen {
                     let c = &w.citizens[id];
                     if ((c.pos.x / 40.0).floor() as i32, (c.pos.y / 40.0).floor() as i32) == (cx, cy) {
-                        let st = c.pos.distance(c.prev_pos) < 0.3;
+                        let moved = c.pos.distance(c.prev_pos);
+                        let st = moved < 0.3;
                         k[(c.mode == TravelMode::Bike) as usize * 2 + st as usize] += 1;
+                        if c.mode == TravelMode::Bike {
+                            if let Some((sid, _, q)) = w.roads.nearest_street(c.pos) {
+                                if q.distance(c.pos) > w.roads.segment(sid).half_width() + 0.2 {
+                                    bike_off += 1;
+                                }
+                            }
+                        }
+                        if c.mode == TravelMode::Walk && !st {
+                            sum_moved += moved;
+                            if moved < w.config.walk_speed * 0.6 {
+                                slow += 1;
+                            }
+                        }
                     }
                 }
-                println!("  cell ({},{}) {v}: walk moving {} standing {}, bike moving {} standing {}", cx * 40, cy * 40, k[0], k[1], k[2], k[3]);
+                println!("  cell ({},{}) {v}: walk moving {} (mean {:.1} m/tick of {:.1}, slowed <60% {slow}) standing {}, bike moving {} standing {} (off the carriageway {bike_off})", cx * 40, cy * 40, k[0], sum_moved / k[0].max(1) as f32, w.config.walk_speed, k[1], k[2], k[3]);
             }
             // Crossings with many on them: who.
             {
@@ -349,8 +395,11 @@ fn main() {
     println!("standing person-minutes: walk {} bike {}; long stands (15+ min) ended {long_streaks}; longest {max_streak} min", stood_minutes[0], stood_minutes[1]);
     println!("still under way at end: {unfinished}; under way 3h+: {stuck_long}");
     println!("walk min/km median {:.1} p90 {:.1} (n {})", pct(&mut walk_kmmin.clone(), 50), pct(&mut walk_kmmin, 90), walk_done);
+    println!("walker-minutes moving {walk_ticks}, slowed below 60% of the walk speed {walk_slowed} ({:.1}%)", walk_slowed as f32 * 100.0 / walk_ticks.max(1) as f32);
     println!("cells>50 tick-sum {big_cells_ticks}, max at once {big_cells_max}");
-    println!("mood {:.3} -> {:.3}", mood0, mood1);
+    println!("mood {:.3} -> {:.3}; travel pain (mean, people with recent trips) walk {:.2} -> {:.2}, bike {:.2} -> {:.2}", mood0, mood1, pain0[0], pain(&w)[0], pain0[1], pain(&w)[1]);
+    let all: u32 = ended.iter().sum();
+    println!("trips ended, all modes {all}: {}", nd_sim::citizens::TripMode::ALL.iter().map(|m| format!("{} {:.1}%", m.key(), ended[m.index()] as f32 * 100.0 / all.max(1) as f32)).collect::<Vec<_>>().join(", "));
     println!("pop {} treasury {:.0}", w.citizens.len(), w.economy.treasury);
     println!("tick ms median {:.1} p90 {:.1}", pct(&mut tick_ms.clone(), 50), pct(&mut tick_ms, 90));
     println!("replans {} jay give-ups {}", w.peds.replans_total, w.peds.jay_give_ups_total);

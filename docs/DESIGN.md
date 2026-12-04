@@ -1246,12 +1246,22 @@ Citizens are rendered from their simulated positions every frame.
   it fits; walkers only fall in behind when boxed in. With the walk light on, cars standing or
   crawling (under 2 m/s) across a crossing do not hold walkers back: they weave round the ends of
   the stopped cars.
+  [r27-walkjam] A walker who stands 10 ticks at a crossing without lights (40 at one with walk
+  lights) takes it for one that will not open: once, they plan round it (`WalkGraph::route_avoiding`)
+  when the way round is at most 1.4x the rest of the walk plus 120 m; otherwise, at an unmarked
+  crossing, they step out in a lawful gap (1.6 s) as at a zebra, the standing car no reason to wait.
+  Counted in `peds.stuck_replans_total` / `stuck_steps_total`. Probe: `examples/walkjam_probe.rs`
+  (standing walkers and riders, the head of each queue and why it stands).
 
   Cyclists (`world/riders.rs`) ride the road shoulder and keep the rules too: into a
   signalised junction they stop short of the crosswalk while their approach has red (and call
   their phase, as a detector would), anywhere they give way to people on a crosswalk they are
   about to ride over, and straight over a street on a footpath's line they cross like a walker
-  (walk light or a gap at a zebra, and drivers stop for them on it). The rebellious, drunk or
+  (walk light or a gap at a zebra, and drivers stop for them on it). [r27-walkjam] Riding along
+  a street over a crosswalk they give way only to walkers out on it within 2.5 m of their own line
+  (not the far side of an eight-lane zebra, nor people waiting at its kerb), a rider held still
+  behind another at that stop keeps its wait (so `ZEBRA_PATIENCE` is reached), and crossing a
+  street they ignore a closed crosswalk lying within 4 m of an open one over the same street. The rebellious, drunk or
   late may run a red when the cross traffic leaves a gap (`red_lights_run_today`); the
   cautious, old and young never do. [r14-photofix] A rider keeps 2.5 m behind the bike ahead on
   the same line (within 0.9 m across it, heading the same way: `room_ahead`), so riders who set
