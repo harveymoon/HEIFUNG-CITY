@@ -135,15 +135,37 @@ fn main() {
         let e = inner.entry(n.0).or_insert((at, f32::INFINITY));
         e.1 = e.1.min(r);
     }
-    let mut inner_grid: HashMap<(i32, i32), Vec<(glam::Vec2, f32)>> = HashMap::new();
-    for (_, (p, r)) in inner.iter() {
-        inner_grid.entry(((p.x / 40.0).floor() as i32, (p.y / 40.0).floor() as i32)).or_default().push((*p, *r));
+    let mut inner_grid: HashMap<(i32, i32), Vec<(u32, glam::Vec2, f32)>> = HashMap::new();
+    for (n, (p, r)) in inner.iter() {
+        inner_grid.entry(((p.x / 40.0).floor() as i32, (p.y / 40.0).floor() as i32)).or_default().push((*n, *p, *r));
     }
-    let in_inner = |p: glam::Vec2| {
+    // The node of the junction box `p` stands in, if any.
+    let in_inner = |p: glam::Vec2| -> Option<u32> {
         let (cx, cy) = ((p.x / 40.0).floor() as i32, (p.y / 40.0).floor() as i32);
-        (-1..=1).any(|dx| (-1..=1).any(|dy| inner_grid.get(&(cx + dx, cy + dy)).is_some_and(|v| v.iter().any(|&(at, r)| at.distance(p) < r - 0.3))))
+        (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy))).find_map(|k| inner_grid.get(&k).and_then(|v| v.iter().find(|&&(_, at, r)| at.distance(p) < r - 0.3).map(|x| x.0)))
+    };
+    // Where a queue a rider stands in starts: the rider at its head (the
+    // `held_by` chain) and what that one waits at.
+    let head_of = |w: &World, id: CitizenId, node: u32| -> String {
+        let mut at = id;
+        for _ in 0..200 {
+            match w.peds.held_by.get(&at) {
+                Some(&o) if o != id => at = o,
+                _ => break,
+            }
+        }
+        let Some((cr, _)) = w.peds.riders.get(&at).and_then(|r| r.waiting) else { return "head not waiting".to_string() };
+        let x = &w.walk.crossings[cr as usize];
+        let lit = w.peds.crossings.get(cr as usize).is_some_and(|i| i.signal.is_some());
+        let place = match x.node {
+            Some(n) if n.0 == node => "this junction",
+            Some(_) => "another junction",
+            None => "mid-block",
+        };
+        format!("head at {place}, {:?}{}", x.kind, if lit { " lit" } else { "" })
     };
     let mut inner_why: std::collections::BTreeMap<String, u64> = Default::default();
+    let mut inner_by_node: HashMap<u32, (u64, std::collections::BTreeMap<String, u64>)> = HashMap::new();
     let mut yield_s = 0.0f64;
     let mut yield_people: HashMap<&'static str, f64> = HashMap::new();
     let mut red_s = 0.0f64;
@@ -165,6 +187,10 @@ fn main() {
     let mut by_cause: std::collections::BTreeMap<String, [u32; 2]> = Default::default();
     let mut bike_walker = 0u64;
     let mut car_trip_min: Vec<f32> = Vec::new();
+    let mut stands_by: std::collections::BTreeMap<String, u32> = Default::default();
+    // Crashes by cause (and drunk), from the crash records.
+    let mut seen_crash: HashSet<u32> = w.driving.recent.iter().map(|r| r.id).collect();
+    let mut crash_causes: std::collections::BTreeMap<String, u32> = Default::default();
     let collect = |w: &World, seen: &mut HashSet<_>, mins: &mut Vec<f32>| {
         for (id, _) in w.citizens.iter() {
             for t in w.travel.trips(id) {
@@ -191,6 +217,11 @@ fn main() {
         let cr = w.driving.crashes_today;
         crashes += if cr >= last_crash { cr - last_crash } else { cr };
         last_crash = cr;
+        for r in &w.driving.recent {
+            if seen_crash.insert(r.id) {
+                *crash_causes.entry(format!("{}{}", r.cause.label(), if r.drunk { " (drunk)" } else { "" })).or_default() += 1;
+            }
+        }
         let tick = w.clock.tick;
         walker_wait_min += w.peds.waiting_now as u64;
         rider_wait_min += w.peds.riders_waiting_now as u64;
@@ -210,8 +241,28 @@ fn main() {
                         }
                     }
                     if let Some(wk) = w.peds.walkers.get(&id) {
-                        if wk.waiting.is_some_and(|(_, _, since)| tick.saturating_sub(since) == 15) {
+                        if let Some((cr, _, _)) = wk.waiting.filter(|(_, _, since)| tick.saturating_sub(*since) == 15) {
                             stands15 += 1;
+                            let x = &w.walk.crossings[cr as usize];
+                            let lit = w.peds.crossings.get(cr as usize).is_some_and(|i| i.signal.is_some());
+                            let lanes = w.roads.try_segment(x.segment).map_or(0, |s| s.lanes_fwd + s.lanes_bwd);
+                            let what = if x.kind == nd_sim::walk::CrossingKind::Jay {
+                                "jaywalk"
+                            } else if lit {
+                                "walk light"
+                            } else if x.button {
+                                "button"
+                            } else if x.marked() {
+                                "zebra"
+                            } else {
+                                "unmarked"
+                            };
+                            let shown = match w.peds.crossings.get(cr as usize).and_then(|i| i.signal) {
+                                Some((k, ap)) if w.traffic.peds.walk_shown(k as usize, ap as usize) => " (walk on now)",
+                                Some(_) => " (walk off now)",
+                                None => "",
+                            };
+                            *stands_by.entry(format!("{what}, {lanes} lanes{shown}")).or_default() += 1;
                         }
                     }
                 }
@@ -219,18 +270,29 @@ fn main() {
                     if c.pos.distance(c.prev_pos) < 0.05 && in_box(c.pos) {
                         riders_in_box += 1;
                     }
-                    if c.pos.distance(c.prev_pos) < 0.05 && in_inner(c.pos) {
+                    if let Some(node) = in_inner(c.pos).filter(|_| c.pos.distance(c.prev_pos) < 0.05) {
                         let r = w.peds.riders.get(&id);
                         let why = match r.and_then(|r| r.waiting) {
                             Some((cr, _)) => {
                                 let x = &w.walk.crossings[cr as usize];
                                 let lit = w.peds.crossings.get(cr as usize).is_some_and(|i| i.signal.is_some());
-                                format!("waiting at a {:?} crossing{}", x.kind, if lit { " with lights" } else { "" })
+                                // A crosswalk of this junction behind the
+                                // rider, its light: a two-stage left turn's
+                                // turn box (branch only).
+                                let behind = (x.mid - c.pos).dot(glam::Vec2::from_angle(c.heading)) < 0.0;
+                                if lit && behind && x.node.is_some_and(|n| n.0 == node) {
+                                    "in a two-stage turn box".to_string()
+                                } else {
+                                    format!("waiting at a {:?} crossing{}", x.kind, if lit { " with lights" } else { "" })
+                                }
                             }
-                            None if r.is_some_and(|r| r.queue > 0) => "queued behind a waiting rider".to_string(),
+                            None if r.is_some_and(|r| r.queue > 0) => format!("queued behind a waiting rider ({})", head_of(&w, id, node)),
                             None if r.is_some_and(|r| r.held > 0) => "held behind a rider".to_string(),
                             None => "other".to_string(),
                         };
+                        let e = inner_by_node.entry(node).or_default();
+                        e.0 += 1;
+                        *e.1.entry(why.clone()).or_default() += 1;
                         *inner_why.entry(why).or_default() += 1;
                     }
                 }
@@ -381,7 +443,17 @@ fn main() {
     }
     println!("bike-walker conflicts (a moving rider through a walker on a crossing) {bike_walker}");
     println!("stuck walkers: stands of 15+ min {stands15}, stuck steps {} stuck replans {}", p.stuck_steps_total - p0.4, p.stuck_replans_total - p0.5);
+    println!("  stands of 15+ min by crossing: {stands_by:?}");
     println!("rider-minutes standing inside a junction (past its crosswalks) {}: {:?}", inner_why.values().sum::<u64>(), inner_why);
+    let mut worst: Vec<_> = inner_by_node.iter().collect();
+    worst.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(a.0.cmp(b.0)));
+    for (n, (total, why)) in worst.iter().take(8) {
+        let p = w.roads.node(nd_sim::roads::NodeId(**n)).pos;
+        let mut v: Vec<_> = why.iter().collect();
+        v.sort_by(|a, b| b.1.cmp(a.1));
+        println!("  worst junction ({:.0},{:.0}) r {:.1}: {total}: {:?}", p.x, p.y, inner.get(n).map_or(0.0, |x| x.1), &v[..v.len().min(4)]);
+    }
+    println!("  of which outside two-stage turn boxes {}", inner_why.iter().filter(|(k, _)| !k.contains("turn box")).map(|(_, v)| v).sum::<u64>());
     println!("walker-minutes waiting at kerbs {walker_wait_min}, rider-minutes waiting {rider_wait_min}, rider-minutes standing inside a junction box {riders_in_box}");
     let people = yield_people.get("crossing").unwrap_or(&0.0) + yield_people.get("unmarked").unwrap_or(&0.0);
     println!(
@@ -404,7 +476,7 @@ fn main() {
     println!("trips begun {tot}: car {:.1}% bike {:.1}% walk {:.1}%", total[TripMode::Car.index()] as f64 * 100.0 / tot.max(1) as f64, total[TripMode::Bike.index()] as f64 * 100.0 / tot.max(1) as f64, total[TripMode::Walk.index()] as f64 * 100.0 / tot.max(1) as f64);
     let nd = detours.len();
     println!("walk detours (route / straight, walks over 50 m) n {nd}: mean {:.3} p50 {:.3} p90 {:.3}", detours.iter().sum::<f32>() / nd.max(1) as f32, q(&mut detours, 0.5), q(&mut detours, 0.9));
-    println!("crashes {crashes}");
+    println!("crashes {crashes}: by cause {crash_causes:?}");
     let mean = tick_ms.iter().sum::<f32>() / tick_ms.len().max(1) as f32;
     println!("tick ms mean {mean:.1} p50 {:.1} p95 {:.1}", q(&mut tick_ms, 0.5), q(&mut tick_ms, 0.95));
     println!("end: day {} people {} (was {pop0}) treasury {:.0} (was {cash0:.0})", w.clock.day(), w.citizens.len(), w.economy.treasury);
