@@ -1401,13 +1401,27 @@ mod dispatch_tests {
         let mut app = app();
         send(&mut app, json!({ "cmd": "seed_demo" }));
         send(&mut app, json!({ "cmd": "step", "ticks": 2880 }));
+        // [r27-crossings] "wreck" is there only on a wrecked car: inspect
+        // one (wreck a moving car if the run has none), not whichever car
+        // comes first (which depends on the run).
+        {
+            let mut sim = app.world_mut().resource_mut::<Sim>();
+            let w = &mut sim.world;
+            if w.driving.wrecks.is_empty() {
+                let moving = w.traffic.cars.iter().filter(|(_, c)| c.v > 3.0 && !c.crashed()).map(|(id, _)| id).next().expect("a car on the move");
+                w.traffic.crash(vec![moving], nd_sim::traffic::CrashCause::OffRoad, 30.0);
+            }
+        }
+        send(&mut app, json!({ "cmd": "step", "ticks": 1 }));
         let (citizen, building, car) = {
             let w = &app.world().resource::<Sim>().world;
             let c = w.citizens.iter().max_by_key(|(_, c)| (c.work.is_some(), c.home.is_some())).map(|(id, _)| super::view::key_str(id)).expect("a resident");
             let b = w.buildings.iter().max_by_key(|(_, b)| b.business.is_some()).map(|(id, _)| super::view::key_str(id)).expect("a building");
-            let car = w.traffic.cars.iter().next().map(|(id, _)| super::view::key_str(id));
+            let car = w.driving.wrecks.first().map(|r| super::view::key_str(r.car));
             (c, b, car)
         };
+        let car = car.expect("a wrecked car to inspect");
+
         let keys = |v: &Value| -> Vec<String> { v.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default() };
         let check = |what: &str, v: &Value, want: &[&str]| {
             let have = keys(v);
@@ -1420,20 +1434,16 @@ mod dispatch_tests {
         let (status, body) = send(&mut app, json!({ "cmd": "inspect", "building": building }));
         assert_eq!(status, 200, "{body}");
         check("building", &body["building"], BUILDING_FIELDS);
-        if let Some(car) = car {
-            let (status, body) = send(&mut app, json!({ "cmd": "inspect", "car": car }));
-            assert_eq!(status, 200, "{body}");
-            check("car", &body["car"], CAR_FIELDS);
-        }
+        let (status, body) = send(&mut app, json!({ "cmd": "inspect", "car": car }));
+        assert_eq!(status, 200, "{body}");
+        check("car", &body["car"], CAR_FIELDS);
     }
 
     /// [r27-panes] Every field `inspect` gives today (filled from a run on
     /// the demo city, 2026-12-03).
     const CITIZEN_FIELDS: &[&str] = &["activity", "age", "appearance", "arrived_day", "artist", "asleep", "bike_at", "bike_pos", "car_whereabouts", "class", "commute", "doing", "driving_truck", "favourite", "groceries", "heading", "holdings", "home", "home_name", "household", "hungry_days", "id", "income", "inside", "job_title", "life_stage", "memories", "mode", "mood", "name", "owns_bike", "owns_car", "parked_at", "personality", "places", "pos", "pose", "raised_level", "rent", "rent_stress_days", "role", "role_label", "satiety", "savings", "social", "spotlight", "stress", "thought", "travel", "vehicles", "visible", "wakefulness", "way_height", "work", "work_name"];
     const BUILDING_FIELDS: &[&str] = &["bike_racks", "block_density", "brand", "built_day", "business", "car_access", "condition", "containers", "demand_mw", "demand_now_mw", "demolition", "depot", "dilapidated", "dirt", "district", "extension", "fishing", "floors", "footfall_hour", "footfall_today", "homes", "id", "jobs", "land", "land_use", "land_value", "look", "lot", "megablock", "name", "non_conforming", "park", "parking", "parking_office", "place", "plant", "pos", "powered", "rail", "redevelopment", "rent", "residents", "site", "split", "staff", "story", "style", "taxis_and_freight", "tenant_of", "tenants", "tier", "tow_company", "tower", "under_construction", "units", "units_vacant", "unpowered_hours_today", "use", "visitors", "wage", "what_stood_here", "workers"];
-    // [r27-crossings] Not "wreck": it is there only on a wrecked car, and
-    // which car comes first depends on the run.
-    const CAR_FIELDS: &[&str] = &["at_stop", "containers", "crew", "driver", "errand", "heading", "id", "jam", "journey", "kind", "label", "lanes", "model", "occupants", "pos", "route_lanes_left", "speed_kmh", "traffic", "trip", "why"];
+    const CAR_FIELDS: &[&str] = &["at_stop", "containers", "crew", "driver", "errand", "heading", "id", "jam", "journey", "kind", "label", "lanes", "model", "occupants", "pos", "route_lanes_left", "speed_kmh", "traffic", "trip", "why", "wreck"];
 
     /// [talk] A chat through the remote API: offline the stand-in answers
     /// at once from the citizen's state; the chat reads back and saves
