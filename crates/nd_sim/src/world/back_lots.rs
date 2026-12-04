@@ -723,7 +723,12 @@ impl World {
                 continue;
             }
             let b = &self.buildings[r.by];
-            let gone_under = b.is_derelict() || b.business.as_ref().is_some_and(|z| z.closed) || (b.business.is_none() && b.homes == 0);
+            // [r26-backlots] (re-review) Gone under: the business closed, or
+            // homes with nobody left in them. A run-down building still
+            // trading or lived in keeps its plot: on DC2 that rule alone
+            // handed 46 plots a month back to the city (30 of them houses'
+            // gardens), and their neighbours, run down too, took none.
+            let gone_under = b.business.as_ref().is_some_and(|z| z.closed) || (b.business.is_none() && (b.homes == 0 || (b.is_derelict() && b.households.is_empty())));
             if gone_under {
                 dead.push(*lid);
                 back.push(*lid);

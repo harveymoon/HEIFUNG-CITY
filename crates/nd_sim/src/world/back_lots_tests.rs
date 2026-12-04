@@ -444,6 +444,14 @@ fn a_house_yard_is_a_land_sale_paid_by_its_owner() {
     assert_eq!(w.economy.ledger.today_of(crate::economy::Flow::PropertyTax), tax, "not property tax");
     assert!((w.estate.backlots[&back].paid as f64 - price).abs() < 1.0);
     assert_eq!(w.reconcile_ledger(), 0);
+    // [r26-backlots] (re-review) Run down but lived in: it keeps its yard
+    // (it has not gone under); emptied as well, the city takes it back.
+    w.buildings[house].condition = 0.1;
+    w.prune_back_lots();
+    assert!(w.back_lot_use(back).is_some(), "a run-down house still lived in keeps its yard");
+    w.buildings[house].households.clear();
+    let back_to_city = w.prune_back_lots();
+    assert_eq!(back_to_city, vec![back], "a run-down empty house's yard goes back to the city");
 }
 
 /// [r26-backlots] (review) A farm spreads over the backland behind it even
