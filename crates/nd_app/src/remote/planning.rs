@@ -104,7 +104,8 @@ pub(super) fn project(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
                 }
             }
             let roads = if w.project.as_ref().is_some_and(|p| p.id == id) { w.preview().planned_roads.len() } else { 0 };
-            let warnings = w.implement_project(id).ok_or_else(|| format!("no project {id}"))?;
+            // [r28-plancheck] The active project goes in as its check built it.
+            let warnings = crate::render::plan_check::implement_project(w, &mut ctx.tools.plan, id).ok_or_else(|| format!("no project {id}"))?;
             ctx.tools.points.clear();
             match w.implement_refused.clone() {
                 // Its roads would take a city structure, or a raised road has
@@ -196,7 +197,13 @@ pub(super) fn paint(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     Ok(v)
 }
 
-pub(super) fn plan(ctx: &Ctx) -> Value {
+pub(super) fn plan(ctx: &mut Ctx) -> Value {
+    // [tools] What implementing the active project would refuse on, checked
+    // as implementing checks it (the trial included): [r28-plancheck] the
+    // plan view's check, waited for (or run) when this plan's is not in.
+    let none = (nd_sim::ProjectCheck::default(), nd_sim::PlanImpact::default());
+    let (check, impact) = ctx.tools.plan.now(&ctx.sim.world).map_or(none, |(c, i)| (c.clone(), i.clone()));
+    let stats = ctx.tools.plan.stats;
     let w = &ctx.sim.world;
     let gestures: Vec<Value> = w.effective_plan().gestures.iter().map(|(id, g)| gesture(*id, g)).collect();
     // Which of them are pending rather than built: anything the project touches.
@@ -205,9 +212,6 @@ pub(super) fn plan(ctx: &Ctx) -> Value {
     v["gestures"] = json!(gestures);
     v["pending_gesture_ids"] = json!(pending);
     v["master_gestures"] = json!(w.master.gestures.len());
-    // [tools] What implementing the active project would refuse on, checked
-    // now as implementing checks it (the trial rebuild included).
-    let check = w.active_project_check();
     // Exactly what Implement would answer now (None: it implements).
     v["will_refuse"] = json!(check.refusal);
     // Every structure it would refuse on, with the road that takes it.
@@ -225,7 +229,10 @@ pub(super) fn plan(ctx: &Ctx) -> Value {
     // [r25-keep] (PT30-13) What implementing would pull down, as the plan
     // bar lists it before the player confirms, and what a rezoning leaves
     // standing (non-conforming).
-    let impact = w.plan_impact(&check);
+    v["check_stats"] = json!({
+        "background": stats.background, "in_frame": stats.in_frame, "swapped": stats.swapped, "rebuilt": stats.rebuilt,
+        "waited_ms": stats.waited_ms.round(), "last_ms": stats.last_ms.round(),
+    });
     let rows = |rows: &[nd_sim::ImpactRow]| {
         let (homes, jobs, people, value) = nd_sim::PlanImpact::totals(rows);
         json!({

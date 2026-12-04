@@ -240,14 +240,11 @@ pub struct ToolState {
     /// clicked (off: a sharp bend between two legs is rounded,
     /// `round_corners`).
     pub hard_corners: bool,
-    /// [tools] What implementing the active project would refuse on,
-    /// refreshed with the plan view (None: nothing).
-    pub plan_check: Option<nd_sim::ProjectCheck>,
-    /// [r25-keep] (PT30-13) What implementing the active project would do
-    /// to the buildings that stand (those that come down, those a rezoning
-    /// leaves non-conforming), for the project and plan version it was
-    /// worked out for.
-    pub plan_impact: Option<(u64, u64, nd_sim::PlanImpact)>,
+    /// [tools] What implementing the active project would refuse on and
+    /// [r25-keep] (PT30-13) do to the buildings that stand, and
+    /// [r28-plancheck] the trial city implementing takes: the one check,
+    /// run off the frame (`render::plan_check`).
+    pub plan: crate::render::plan_check::PlanCheck,
     /// [r25-keep] The (project, plan version) whose demolitions the player
     /// was asked to confirm, and the one he confirmed.
     pub demolish_ask: Option<(u64, u64)>,
@@ -309,14 +306,13 @@ impl JointDrag {
 /// words (and the plan bar asks); None when nothing would, or he has said
 /// yes for this very plan. `again_confirms`: asking a second time for the
 /// same plan is the yes (Ctrl+Enter twice).
-pub fn demolition_guard(w: &nd_sim::World, tools: &mut ToolState, id: u64, again_confirms: bool) -> Option<String> {
+pub fn demolition_guard(core: &crate::sim_thread::SimCore, tools: &mut ToolState, id: u64, again_confirms: bool) -> Option<String> {
+    let w: &nd_sim::World = core;
     let key = (id, w.plan_version);
     let active = w.project.as_ref().is_some_and(|p| p.id == id);
     let impact = if active {
-        if !tools.plan_impact.as_ref().is_some_and(|(i, v, _)| (*i, *v) == key) {
-            tools.plan_impact = Some((id, w.plan_version, w.active_plan_impact()));
-        }
-        tools.plan_impact.as_ref().map(|(_, _, i)| i.clone())?
+        // [r28-plancheck] The plan view's check (waited for, never run twice).
+        tools.plan.now(core).map(|(_, i)| i.clone())?
     } else {
         let p = w.parked_projects.iter().find(|p| p.id == id)?;
         w.plan_impact(&w.project_check(p))
@@ -969,8 +965,7 @@ impl Default for ToolState {
             joint_drag: None,
             circle: false,
             hard_corners: false,
-            plan_check: None,
-            plan_impact: None,
+            plan: Default::default(),
             demolish_ask: None,
             demolish_ok: None,
             impact_list: true,

@@ -132,11 +132,6 @@ impl World {
         PlanImpact { lost, staying, far: check.far_lost.len(), farthest }
     }
 
-    /// `plan_impact` of the active project.
-    pub fn active_plan_impact(&self) -> PlanImpact {
-        self.plan_impact(&self.active_project_check())
-    }
-
     /// What `plan`'s zoning does to the grown buildings that stand, with
     /// no rebuild: those whose ground it leaves unzoned (they come down:
     /// erasing a zone clears it) and those it zones for another use (they
