@@ -901,6 +901,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("no_left", "[approach index or [x,y], ...]: approaches with the left forbidden (the rest allowed)"),
         ("priority", "[[approach index or [x,y], \"auto|priority|give_way|stop\"], ...] or \"reset\": who goes first without signals (r23-roads)"),
         ("all_way_stop", "bool: every approach stops, then first come first served"),
+        ("no_bike_turn_on_red", "bool: a sign forbidding cyclists' right turn on red here (default off: they may, giving way; r29-cycling)"),
         ("approach", "index or [x,y] (with lanes)"),
         ("lanes", "[\"L\", \"S+R\", ...] leftmost first, or \"reset\""),
         ("crossing", "index or [x,y]"),
@@ -1405,15 +1406,20 @@ mod dispatch_tests {
         // [r27-crossings] "wreck" is there only on a wrecked car: inspect
         // one (wreck a moving car if the run has none), not whichever car
         // comes first (which depends on the run).
-        {
-            let mut sim = app.world_mut().resource_mut::<Sim>();
-            let w = &mut sim.world;
-            if w.driving.wrecks.is_empty() {
-                let moving = w.traffic.cars.iter().filter(|(_, c)| c.v > 3.0 && !c.crashed()).map(|(id, _)| id).next().expect("a car on the move");
+        // [r29-cycling] A private car (a bus, a lorry or a siren only scrapes
+        // and leaves no wreck), and another if that one drove on.
+        for _ in 0..10 {
+            {
+                let mut sim = app.world_mut().resource_mut::<Sim>();
+                let w = &mut sim.world;
+                if !w.driving.wrecks.is_empty() {
+                    break;
+                }
+                let moving = w.traffic.cars.iter().filter(|(_, c)| c.v > 3.0 && !c.crashed() && c.owned.is_some() && c.bus.is_none() && c.cargo.is_none() && !c.siren).map(|(id, _)| id).next().expect("a car on the move");
                 w.traffic.crash(vec![moving], nd_sim::traffic::CrashCause::OffRoad, 30.0);
             }
+            send(&mut app, json!({ "cmd": "step", "ticks": 1 }));
         }
-        send(&mut app, json!({ "cmd": "step", "ticks": 1 }));
         let (citizen, building, car) = {
             let w = &app.world().resource::<Sim>().world;
             let c = w.citizens.iter().max_by_key(|(_, c)| (c.work.is_some(), c.home.is_some())).map(|(id, _)| super::view::key_str(id)).expect("a resident");

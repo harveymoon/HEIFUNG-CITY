@@ -608,10 +608,10 @@ impl Traffic {
             self.player_held.clear();
             let mut demand = crate::prof!("tr_signal_demand", self.signal_demand());
             crate::prof!("tr_ped_demand", self.ped_demand(&mut demand));
-            // [r29-cycling] Junctions with someone at a crosswalk start each
-            // green with a leading walk interval (`Intersection::lpi`).
+            // [r29-cycling] Crosswalks with someone on foot at them start
+            // each green with a leading walk interval (`Intersection::lpi`).
             for (k, inter) in self.net.intersections.iter_mut().enumerate() {
-                inter.lpi = self.peds.calls.get(k).is_some_and(|c| c.iter().any(|&x| x));
+                inter.lpi = self.peds.walk_calls.get(k).copied().unwrap_or(0);
             }
             crate::prof!("tr_step_signals", self.net.step_signals(dt, Some(&demand)));
             crate::prof!("tr_update_walk", self.update_walk(&demand));

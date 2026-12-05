@@ -36,12 +36,19 @@ impl LaneNetwork {
                     turn < 0
                 } else {
                     // [r29-cycling] A leading walk interval: with walkers
-                    // waiting, turning traffic (which crosses a crosswalk on
-                    // its way out) waits `LEADING_WALK_S` into the green,
-                    // so the walkers are out on the crosswalk, and seen,
-                    // before the turners come (NYC, FHWA: 13% fewer walker
-                    // crashes; research note section 7).
-                    inter.timer < inter.arrow + inter.green() && (turn == 0 || !inter.lpi || inter.timer >= inter.arrow + LEADING_WALK_S)
+                    // waiting at the crosswalk over the way out (its walk
+                    // light comes on with this green), a turn out over it
+                    // waits `LEADING_WALK_S` into the green, so the walkers
+                    // are out on the crosswalk, and seen, before the turners
+                    // come (NYC, FHWA: 13% fewer walker crashes; research
+                    // note section 7). Other turns go with the green.
+                    let led = turn != 0
+                        && inter.lpi != 0
+                        && self.lanes[lane as usize].next.first().and_then(|&o| match self.lanes[o as usize].kind {
+                            LaneKind::Road { segment, .. } => inter.arms.iter().position(|&s| s == segment),
+                            _ => None,
+                        }).is_some_and(|out| out < 64 && inter.lpi & (1 << out) != 0 && !group.is_some_and(|g| g.contains(&out)));
+                    inter.timer < inter.arrow + inter.green() && (!led || inter.timer >= inter.arrow + LEADING_WALK_S)
                 };
                 self.lanes[lane as usize].green = !inter.signalized || (mine && open);
             }

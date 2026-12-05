@@ -1276,15 +1276,43 @@ Citizens are rendered from their simulated positions every frame.
   nobody standing between), counting the riders already standing there, those
   inching up a queue there and those going in the same tick; else it waits at its own stop line
   as long as it takes, [r29-cycling] and riders already waiting there go first when room opens,
-  the longest waiting first (`Rider::box_wait`, `claim_room`); only gridlock, a rider that has
+  the heads of their queues first, then the longest waiting (`Rider::box_wait`, `claim_room`,
+  `riders::box_rank`: ranked by wait alone, riders at the back of a queue, who began waiting
+  earlier further back, took the places they could not use and the heads at the line never got
+  one: DC2's (-128,-615) held 138 riders with 13 places free); only gridlock, a rider that has
   waited `BOX_RING_TICKS` behind a far side that has stood as long, goes in, and as a last resort
-  one that has waited `BOX_STARVE_TICKS` (90): `room_past_junction`); a bike box at a signalled
+  one that has waited `BOX_STARVE_TICKS` (90): `room_past_junction`; both are safety nets,
+  counted in `peds.box_ring_total` and `box_starve_total`; they still fire where demand is above
+  what the lights let through, see todo). Riders waiting for one street out share one key
+  (`exit_arm`: keyed by the bearing their own rides left the box at, riders from two arms into one
+  street got two keys and the arm with the green took every place). [r29-cycling fix 2] Never
+  inside a junction: every way into a junction has a stop line. Where a junction has no open
+  crosswalk (all closed under footbridges, or none drawn), the rider's is the edge of its core
+  (`Pedestrians::cores`, the widest street's half width, as the probe measures it), where it waits
+  for its light (riders rode through every red there before), for room past the junction, and
+  for a stop it would make inside (a close next junction's red, walkers on a crosswalk in its line:
+  `stop_inside_ahead`, read only) (`World::core_stop`; its wait is keyed `RIDER_CORE_STOP` with the
+  node). At a crosswalk the rider waits at its line for a stop it would make inside too. And no
+  stop, nor the place in its queue, lies inside a junction the rider has not entered: it is that
+  core's edge instead (`short_of_cores`: DC2's (159,155), a 31 m avenue's core reaching over node
+  391's stop line 12 m from its middle, had 50k rider-minutes standing inside it over two days).
+  Riders at a core's edge stand a metre short of it; only riders inside the boxes count as
+  standing on the way through (counting the waiters at the edge, every one of them saw the others
+  standing in the junction and none ever had room). A crosswalk a footbridge replaced is no stop
+  line. A rider's wait (`Rider::waiting`) is the stop it keeps, written once a tick after the
+  nearest stop is chosen: written by every stop it looked at, two stops ahead restarted each
+  other's wait and neither patience nor the safety nets ran out. A waiter for room is keyed by
+  node, so not saved and forgotten when the roads change (`refresh_cores`). A bike box at a signalled
   stop line with car lanes (waiting riders take places across the approach's full width in front
   of the cars, two columns to a car lane, at most six, and two rows, 0.8 m apart side by side:
   `queue_spot`; [r29-cycling] rows 2 m apart; the cars' stop line on a street stands
   `BIKE_BOX_DEPTH_M`, 5 m, back from the crosswalk, behind the box: an advanced stop line, the top
   of the 3-5 m real boxes are painted at, the least that holds two rows; whether an approach has a
-  box and how deep is decided in one place, `riders::bike_box`). [r29-cycling] A queue leaves the green one after another: the first rider
+  box and how deep is decided in one place, `riders::bike_box`; [r29-cycling fix 2] riders do not
+  take places in a box a car stands in, queued back from a jam past the junction: they queue on
+  their line, `car_in_bike_box`, not on the car's roof; and a rider is drawn clear of the body of
+  any car beside it, `rider_pose::clear_of_cars`, drawing only: on a street with kerb parking the
+  bike line runs inside the outer lane). [r29-cycling] A queue leaves the green one after another: the first rider
   loses 1 s getting going, each one behind 0.5 s more than the one ahead (`START_UP_S`,
   `FOLLOW_START_S`: about 1.2 riders a second per metre of width, the dense end of the Delft and
   London counts, where the research proposed 0.8: kept because the game's queues stand dense,
@@ -1295,23 +1323,30 @@ Citizens are rendered from their simulated positions every frame.
   crosswalk best aligned with the ride among those into it (a ride straight through meets the
   way out's too). Right on red for cyclists, as a give-way (France's M12, Germany's sign 721,
   Denmark): a rider turning right at a red, or going straight on at the top of a T (no street
-  coming in from the right), goes on when nobody walks on the crosswalk where it rides over it or
-  near its line on the one it rides into, and the traffic on the street it rides into is 3 s off
-  (`World::red_give_way`; counted in `peds.bike_red_give_ways_total`, not as red lights run),
-  and only with room past the junction, as on a green (it skipped that check before). Allowed at
-  every red in a district without Montreal's rule, with only a one-way check: the Paris guide's
-  exclusions (bus stops and lanes, tram track, close exits, a bike lane across car lanes) are
-  not built (todo). A
-  district on Montreal's rule (`Policies::no_bike_turn_on_red`, remote `district`
-  `no_bike_turn_on_red`) has none; there the bold turn right on red anyway, as an offence (half
-  their boldness per roll, against 2% going straight). The right hook: drivers turning right
-  give way to a rider moving off straight on into the junction from their own way as the light
-  turns green (off the line or out of the bike box: their turn waits at the junction's start,
-  `Feet::straight_on`); held for every rider riding through, a city of cyclists kept its right
-  turns waiting most of each green. A leading walk interval: at a signalled junction
-  with someone at a crosswalk, each green starts with the walk light on and its turning traffic
-  held `LEADING_WALK_S` (4 s), so walkers are out on the crosswalk before the turners come
-  (`Intersection::lpi`). Research: `docs/review/cycling_research_2026-12-04.md`. A turn across
+  coming in from the right), goes on when nobody is out on either crosswalk it rides over (nor
+  stepping onto the one it rides in over, near its line), and the traffic coming to the street it
+  rides into is 3 s off, over that street's crosswalk or, with none, where its lanes leave the
+  junction (`World::red_give_way`, the one red-light rule for both kinds of stop line `at_red`;
+  counted in `peds.bike_red_give_ways_total`, not as red lights run), and only with room past the
+  junction, as on a green. Allowed by default (Harvey: "they usually always right turn on red"),
+  with only a one-way check: the Paris guide's exclusions (bus stops and lanes, tram track, close
+  exits, a bike lane across car lanes) are not built (todo). [r29-cycling fix 2] A junction can
+  carry a sign against it (Intersection editor "Bikes: right turn on red", remote `junction`
+  `no_bike_turn_on_red`, `JunctionRule::no_bike_turn_on_red`), and a district can take
+  Montreal's rule for all its junctions (`Policies::no_bike_turn_on_red`: District panel "no
+  right on red for bikes", remote `district`); there the bold turn right on red anyway, as an
+  offence (half their boldness per roll, against 2% going straight). The right hook (StVO 9(3)):
+  drivers turning right give way to every rider going straight on into the junction from their
+  own way this tick, rolling through the green or moving off from a stand (their turn waits at
+  the junction's start, `Feet::straight_on`; [r29-cycling fix 2] it held only riders moving off
+  from a stand, and right hooks fell 10-18%). Riding over a crosswalk a rider gives way to walkers
+  in its line and to those walking toward it within a tick's walk more (`crossing_in_path`). A
+  leading walk interval: at a signalled junction, each green starts with the walk light on and
+  the turns out over a crosswalk someone on foot waits at held `LEADING_WALK_S` (4 s), so walkers
+  are out on the crosswalk before the turners come (`Intersection::lpi`, a bit per arm from
+  `PedTraffic::walk_calls`; a rider waiting at a red calls its phase as a detector would,
+  `Feet::detector`, but holds no turns; [r29-cycling fix 2] it held every turn at the junction
+  whenever anyone waited at any of its crosswalks). Research: `docs/review/cycling_research_2026-12-04.md`. A turn across
   the traffic at a signalled junction where
   a street has six lanes or more is taken in two stages (straight over on its own green to a turn
   box in the far corner beside the bike line, then on with the cross street's green:

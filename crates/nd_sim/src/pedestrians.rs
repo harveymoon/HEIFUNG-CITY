@@ -165,12 +165,18 @@ impl Default for Walker {
     }
 }
 
+/// [r29-cycling] A `Rider::waiting` key with this bit set is a junction
+/// core's stop (the node id in the rest), not a crossing.
+pub const RIDER_CORE_STOP: u32 = 1 << 31;
+
 /// [cyclists] A cyclist's state at the crossings (`world/riders.rs`).
 /// Saved, so every field defaults.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Rider {
-    /// The crossing they are waiting at and since when.
+    /// The crossing they are waiting at and since when. [r29-cycling] Or,
+    /// with `RIDER_CORE_STOP` set, the node of the junction at whose core's
+    /// edge they wait (no crosswalk there: `World::core_stop`).
     pub waiting: Option<(u32, u64)>,
     /// The last light they ran, counted once.
     pub ran: Option<u32>,
@@ -199,9 +205,13 @@ pub struct Rider {
     /// afresh at its head, and the queue backed up round a roundabout.
     pub stood_since: u64,
     /// [r29-cycling] Waiting at its own stop line for room past a junction
-    /// (don't block the box): the junction's node and the bearing of the
+    /// (don't block the box): the junction's node and the street of the
     /// way out (`World::claim_room`). Riders waiting there go in before
-    /// those who come up later, when room opens.
+    /// those who come up later, when room opens. Keyed by a node id, so not
+    /// saved and cleared whenever the lane network or walk graph changes
+    /// (`World::refresh_crossings`): after a road edit renumbers the nodes
+    /// it would point at another junction.
+    #[serde(skip)]
     pub box_wait: Option<(u32, u8)>,
 }
 
@@ -334,6 +344,23 @@ pub struct Pedestrians {
     /// `crossings`, for a cyclist to find the ones ahead.
     #[serde(skip)]
     pub cross_grid: crate::geom::Grid,
+    /// [r29-cycling] Junction cores (three or more streets meet, not on a
+    /// roundabout): the node, its middle, the core's radius (the widest
+    /// street's half width) and whether it has no open junction crosswalk.
+    /// No rider stops inside one it has not entered (`World::short_of_cores`);
+    /// a signalled one with no crosswalk has a stop at its edge
+    /// (`World::core_stop`). Rebuilt with `crossings`.
+    #[serde(skip)]
+    pub cores: Vec<(crate::roads::NodeId, Vec2, f32, bool)>,
+    /// `cores` by `CORE_CELL` grid cell of the middle.
+    #[serde(skip)]
+    pub core_grid: std::collections::HashMap<(i32, i32), Vec<u32>>,
+    /// [r29-cycling] The safety nets of don't-block-the-box, ever: riders
+    /// let in with no room after `BOX_RING_TICKS` because the far side had
+    /// stood as long (a ring of queues), and after `BOX_STARVE_TICKS`
+    /// whatever the far side did. A working rule never needs them.
+    pub box_ring_total: u64,
+    pub box_starve_total: u64,
     /// [tools] Push-button crossings' lights, by crossing (reset when the
     /// walk graph is rebuilt).
     #[serde(skip)]

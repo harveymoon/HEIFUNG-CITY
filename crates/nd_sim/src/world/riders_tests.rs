@@ -767,8 +767,8 @@ fn a_ring_of_full_streets_is_broken_after_a_long_stand() {
 fn riders_waiting_for_room_go_first_when_it_opens() {
     let mut w = town();
     let node = w.walk.crossings[arm(&w).0 as usize].node.unwrap();
-    let out = Vec2::X;
-    let key = (node.0, 0u8);
+    let out = 0u8;
+    let key = (node.0, out);
     let tick = w.clock.tick;
     let mut feet = w.feet_begin();
     feet.box_waiters.insert(key, (vec![tick - 5], 0));
@@ -790,6 +790,14 @@ fn riders_waiting_for_room_go_first_when_it_opens() {
     let (mut old, mut young) = (Rider { box_wait: Some(key), ..Default::default() }, Rider { box_wait: Some(key), ..Default::default() });
     assert!(!World::claim_room(&mut feet, node, out, [1, 0], &mut young, 0, tick - 3), "the later one leaves the place to the earlier");
     assert!(World::claim_room(&mut feet, node, out, [1, 0], &mut old, 0, tick - 40), "the one waiting longest goes");
+    // But the head of a queue before one further back in it that began to
+    // wait earlier (it cannot use the place: the head stands in its way).
+    let mut feet = w.feet_begin();
+    let (head, back) = (box_rank(0, tick - 3), box_rank(2, tick - 40));
+    feet.box_waiters.insert(key, (vec![head, back], 0));
+    let (mut h, mut b) = (Rider { box_wait: Some(key), ..Default::default() }, Rider { box_wait: Some(key), ..Default::default() });
+    assert!(!World::claim_room(&mut feet, node, out, [1, 0], &mut b, 0, back), "the one further back leaves the place to the head");
+    assert!(World::claim_room(&mut feet, node, out, [1, 0], &mut h, 0, head), "the head of the queue goes");
 }
 
 /// [r29-cycling] A queue at a red leaves on the green one after another,
@@ -1270,4 +1278,205 @@ fn a_rider_held_inside_a_junction_goes_round_soon() {
     }
     let t = went_round.expect("went round the rider stopped ahead");
     assert!(t <= BOX_GAP_PATIENCE + 2, "after about {BOX_GAP_PATIENCE} ticks held: {t}");
+}
+
+/// [r29-cycling] A junction sign in the Intersection editor forbids the
+/// right turn on red for cyclists there: a careful rider waits for the
+/// green (elsewhere it may turn, giving way).
+#[test]
+fn a_junction_sign_forbids_a_cyclists_right_turn_on_red() {
+    let mut w = town();
+    let centre = arm(&w).3;
+    w.set_junction_rule(crate::junctions::JunctionRule { no_bike_turn_on_red: true, ..crate::junctions::JunctionRule::new(centre) }).unwrap();
+    assert!(w.traffic.junction_rule(centre).is_some_and(|j| j.no_bike_turn_on_red), "the sign is up");
+    run(&mut w, 1);
+    let (cr, k, ap, centre, out) = arm(&w);
+    let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+    until_red(&mut w, k, ap);
+    let id = w.citizens.keys().next().unwrap();
+    let (path, _) = right_turn(&w, centre, out, mid_out + CROSSWALK_HALF + 6.0);
+    rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], path);
+    let line = mid_out + CROSSWALK_HALF;
+    let mut over = None;
+    for _ in 0..200 {
+        let red = !w.approach_green(k, ap);
+        let before = out_of(w.citizens[id].pos, centre, out);
+        run(&mut w, 1);
+        if over.is_none() && before > line && out_of(w.citizens[id].pos, centre, out) <= line {
+            over = Some(red && !w.approach_green(k, ap));
+            break;
+        }
+    }
+    assert_eq!(over, Some(false), "went over its line on a green, not the red");
+    assert_eq!(w.peds.bike_red_give_ways_total, 0, "no lawful turn on red at a signed junction");
+}
+
+/// [r29-cycling] The right hook (StVO 9(3)): a rider rolling straight on
+/// through the green (never stopped) holds the right turn from its own way
+/// as it rides in, not only one moving off from a stand.
+#[test]
+fn drivers_turning_right_give_way_to_a_cyclist_rolling_straight_through() {
+    let mut w = town();
+    let (cr, k, ap, centre, out) = arm(&w);
+    let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+    // The tick its light turns green.
+    until_red(&mut w, k, ap);
+    let mut guard = 0;
+    while !w.approach_green(k, ap) && guard < 400 {
+        run(&mut w, 1);
+        guard += 1;
+    }
+    let id = w.citizens.keys().next().unwrap();
+    let path = shoulder(&w, centre, out, mid_out + CROSSWALK_HALF + 12.0, -80.0);
+    rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], path);
+    let inter = &w.traffic.net.intersections[k];
+    let right: Vec<crate::traffic::LaneId> = inter.connectors.iter().filter(|&&(l, a)| a == ap && w.traffic.net.lanes[l as usize].turn > 0).map(|&(l, _)| l).collect();
+    assert!(!right.is_empty());
+    let (mut held, mut stood) = (false, false);
+    for _ in 0..3 {
+        run(&mut w, 1);
+        let c = &w.citizens[id];
+        stood |= c.pos.distance(c.prev_pos) < 0.05 && c.activity.is_traveling();
+        held |= right.iter().all(|l| w.traffic.peds.holds.get(l).is_some_and(|h| h.iter().any(|h| h.crossing == cr)));
+    }
+    assert!(!stood, "the rider rode on through the green");
+    assert!(held, "the right turn from its way waited while it rode in");
+}
+
+/// Close every junction crosswalk round `centre` (a signalled junction
+/// with none: `Pedestrians::cores`).
+fn without_crosswalks(w: &mut World, centre: Vec2) {
+    for c in w.walk.crossings.iter_mut() {
+        if c.kind == CrossingKind::Junction && c.node.is_some_and(|n| w.roads.node(n).pos.distance(centre) < 1.0) {
+            c.closed = true;
+        }
+    }
+    w.refresh_crossings_now();
+}
+
+/// [r29-cycling] Every way into a signalled junction has a stop line: with
+/// no crosswalk to stop at, a rider waits for its green at the edge of the
+/// junction's core, never inside it, and rides through on the green (it
+/// used to ride through every red there).
+#[test]
+fn a_rider_waits_at_the_edge_of_a_signalled_junction_with_no_crosswalk() {
+    let mut w = town();
+    let (_, _, _, centre, out) = arm(&w);
+    let path = shoulder(&w, centre, out, 60.0, -80.0);
+    without_crosswalks(&mut w, centre);
+    let n = w.peds.cores.iter().find(|c| c.1.distance(centre) < 1.0 && c.3).map(|c| c.0).expect("a core with no crosswalk");
+    let radius = w.peds.cores.iter().find(|c| c.0 == n).unwrap().2;
+    let arm_seg = w.arm_ridden_in(n, path[0], (path[1] - path[0]).normalize()).expect("rides in along a street");
+    let (k, ap) = w.arm_signal(n, arm_seg).expect("signalled");
+    until_red(&mut w, k, ap);
+    let id = w.citizens.keys().next().unwrap();
+    rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], path);
+    let (mut waited, mut through) = (0, false);
+    for t in 0..200 {
+        let red = !w.approach_green(k, ap);
+        run(&mut w, 1);
+        let c = &w.citizens[id];
+        if red && !w.approach_green(k, ap) {
+            assert!(c.pos.distance(centre) > radius - 0.35 && out_of(c.pos, centre, out) > 0.0, "tick {t}: never inside the junction on its red, at {:?}", c.pos);
+            // Stopped at the edge (riding up to it, or standing there).
+            waited += (c.pos.distance(centre) < radius + 2.0) as u32;
+        }
+        if out_of(c.pos, centre, out) < -radius - 2.0 || !c.activity.is_traveling() {
+            through = true;
+            break;
+        }
+    }
+    assert!(waited >= 1, "waited at the core's edge");
+    assert!(through, "and rode through on the green");
+    assert_eq!(w.peds.red_lights_run_total, 0);
+}
+
+/// [r29-cycling] Don't block the box at a signalled junction with no
+/// crosswalk: with riders standing just past it, a rider with the green
+/// waits at the edge of its core, not inside.
+#[test]
+fn a_rider_waits_outside_a_junction_with_no_crosswalk_while_its_far_side_is_full() {
+    let mut w = town();
+    let (_, _, _, centre, out) = arm(&w);
+    let path = shoulder(&w, centre, out, 40.0, -80.0);
+    without_crosswalks(&mut w, centre);
+    let n = w.peds.cores.iter().find(|c| c.1.distance(centre) < 1.0 && c.3).map(|c| c.0).expect("a core");
+    let radius = w.peds.cores.iter().find(|c| c.0 == n).unwrap().2;
+    let arm_seg = w.arm_ridden_in(n, path[0], (path[1] - path[0]).normalize()).unwrap();
+    let (k, ap) = w.arm_signal(n, arm_seg).unwrap();
+    let mut guard = 0;
+    while !w.approach_green(k, ap) && guard < 400 {
+        run(&mut w, 1);
+        guard += 1;
+    }
+    let ids: Vec<CitizenId> = w.citizens.keys().take(3).collect();
+    let d = (path[1] - path[0]).normalize();
+    let far = on_path(&path, centre, out, -(radius + 1.0));
+    rider(&mut w, ids[0], seeds(|c, _| c > 0.85, 1)[0], path);
+    let mut held_on_green = 0;
+    for t in 0..30 {
+        stand(&mut w, &ids[1..], far, d);
+        let green = w.approach_green(k, ap);
+        run(&mut w, 1);
+        let c = &w.citizens[ids[0]];
+        assert!(c.pos.distance(centre) > radius - 0.35 && out_of(c.pos, centre, out) > 0.0, "tick {t}: rode into the junction with no room past it, at {:?}", c.pos);
+        if green && c.pos.distance(c.prev_pos) < 0.01 {
+            held_on_green += 1;
+        }
+    }
+    assert!(held_on_green >= 5, "held at the core's edge on its greens: {held_on_green}");
+}
+
+/// [r29-cycling] Review rule 4.4: a wait for room is keyed by a node id, so
+/// it is forgotten when the network changes (and never saved).
+#[test]
+fn a_wait_for_room_is_forgotten_when_the_roads_change() {
+    let mut w = town();
+    let id = w.citizens.keys().next().unwrap();
+    w.peds.riders.insert(id, Rider { box_wait: Some((3, 4)), waiting: Some((RIDER_CORE_STOP | 3, 1)), ..Default::default() });
+    w.refresh_crossings_now();
+    let r = w.peds.riders[&id];
+    assert_eq!(r.box_wait, None);
+    assert_eq!(r.waiting, None, "a wait at a junction core is keyed by node too");
+    w.peds.riders.insert(id, Rider { box_wait: Some((3, 4)), ..Default::default() });
+    let ron = ron::to_string(&w.peds.riders[&id]).unwrap();
+    assert!(!ron.contains("box_wait"), "not saved: {ron}");
+}
+
+
+/// [r29-cycling] Riders waiting for room past a junction are keyed by the
+/// street they leave by, not the bearing their own ride leaves the box at:
+/// a right turn and a straight ride into one street share the wait.
+#[test]
+fn riders_into_one_street_from_two_arms_share_the_wait_for_room() {
+    let w = town();
+    let (_, _, _, centre, out) = arm(&w);
+    let n = w.roads.nodes.iter().position(|x| x.pos.distance(centre) < 1.0).map(|i| NodeId(i as u32)).unwrap();
+    let side = Vec2::new(-out.y, out.x);
+    let a = w.exit_arm(n, out * 9.0 + side * 2.5);
+    let b = w.exit_arm(n, out * 9.0 - side * 2.5);
+    assert_eq!(a, b, "one street, one key");
+    assert_ne!(a, w.exit_arm(n, side * 9.0), "another street, another key");
+}
+
+/// [r29-cycling] No stop inside another junction: a stop that would stand
+/// inside the core of a junction the rider has not entered (a close next
+/// junction's stop line, the tail of its queue) is that core's edge; its
+/// own junction's stop line is where it is.
+#[test]
+fn a_stop_inside_another_junction_is_moved_to_its_edge() {
+    let w = town();
+    let (_, _, _, centre, out) = arm(&w);
+    let n = w.peds.cores.iter().find(|c| c.1.distance(centre) < 1.0).map(|c| c.0).expect("the crossroads' core");
+    let r = w.peds.cores.iter().find(|c| c.0 == n).unwrap().2;
+    let path = shoulder(&w, centre, out, 40.0, -40.0);
+    let d = (path[1] - path[0]).normalize();
+    let to_centre = (centre - path[0]).dot(d);
+    // A stop just short of the middle: inside the core.
+    let at = to_centre - 1.0;
+    let short = w.short_of_cores(path[0], d, at, None);
+    assert!(short < at - 1.0, "moved back: {short} < {at}");
+    assert!((path[0] + d * short).distance(centre) >= r - 0.3, "to the core's edge");
+    assert!((path[0] + d * (short + STOP_SHORT + 0.5)).distance(centre) < r + 0.5, "a metre short of it");
+    assert_eq!(w.short_of_cores(path[0], d, at, Some(n)), at, "the junction's own stop stays");
 }

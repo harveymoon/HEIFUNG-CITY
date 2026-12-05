@@ -76,14 +76,18 @@ pub(super) struct Feet {
     /// where the rider ahead will be, whichever of the two moves first.
     pub(super) bikes: HashMap<(i32, i32), Vec<BikeSnap>>,
     /// [r27-crossings] Places past a junction taken this tick by riders
-    /// riding in (`World::claim_room`): by node, bearing of the way out
+    /// riding in (`World::claim_room`): by node, way out (`exit_arm`)
     /// and place abreast.
     pub(super) box_claims: HashMap<(u32, u8, u8), u16>,
     /// [r29-cycling] Riders waiting at a stop line for room past a junction
-    /// at the start of the tick (`Rider::box_wait`), by node and bearing of
+    /// at the start of the tick (`Rider::box_wait`), by node and way out of
     /// the way out (when each began to wait, oldest first), and how many of
     /// them went in this tick: they go in first when room opens.
     pub(super) box_waiters: HashMap<(u32, u8), (Vec<u64>, u16)>,
+    /// [r29-cycling] Each of those riders' place among them
+    /// (`riders::box_rank`: the heads of queues first, then the longest
+    /// waiting), as entered in `box_waiters`.
+    pub(super) box_rank: HashMap<CitizenId, u64>,
     /// [r18-motion] Riders who have ridden this tick already.
     pub(super) ridden: std::collections::HashSet<CitizenId>,
     /// [r18-motion] Riders put off this tick until the rider ahead has
@@ -101,6 +105,16 @@ pub(super) struct Feet {
     pub(super) straight_on: Vec<u32>,
     /// Walk calls per intersection and approach.
     pub(super) calls: Vec<Vec<bool>>,
+    /// [r29-cycling] Riders waiting at a red calling their phase (a
+    /// detector would see them): (intersection, approach whose walk call
+    /// asks for that phase). Merged into `calls` for the signals, but no
+    /// crosswalk's leading walk interval (`Intersection::lpi`).
+    pub(super) detector: Vec<(usize, usize)>,
+    /// [r29-cycling] Riders let into a junction this tick by a safety net
+    /// of don't-block-the-box (rider, the ring breaker rather than the last
+    /// resort): counted once each in `Pedestrians::box_ring_total` and
+    /// `box_starve_total`.
+    pub(super) box_nets: Vec<(CitizenId, bool)>,
     waiting: u32,
     /// [tools] Push-button crossings someone pressed the button of.
     pub(super) presses: Vec<u32>,
@@ -228,13 +242,16 @@ impl World {
         // on foot) keeps its `Rider` until the day's sweep, and its stale
         // place held back every rider behind it at that junction.
         let mut box_waiters: HashMap<(u32, u8), (Vec<u64>, u16)> = HashMap::new();
+        let mut box_rank: HashMap<CitizenId, u64> = HashMap::new();
         let citizens = &self.citizens;
         for (id, r) in self.peds.riders.iter_mut() {
             if r.box_wait.is_some() && !citizens.get(*id).is_some_and(|c| c.mode == TravelMode::Bike && matches!(c.activity, Activity::Traveling { .. })) {
                 r.box_wait = None;
             }
             if let Some(k) = r.box_wait {
-                box_waiters.entry(k).or_default().0.push(r.waiting.map_or(self.clock.tick, |w| w.1));
+                let rank = super::riders::box_rank(r.queue, r.waiting.map_or(self.clock.tick, |w| w.1));
+                box_waiters.entry(k).or_default().0.push(rank);
+                box_rank.insert(*id, rank);
             }
         }
         for (v, _) in box_waiters.values_mut() {
@@ -251,7 +268,7 @@ impl World {
             self.peds.uses.clear();
             self.peds.uses_key = self.walk.version;
         }
-        Feet { grid, riders_waiting: 0, bikes, box_claims: HashMap::new(), box_waiters, ridden: Default::default(), deferred: Vec::new(), may_defer: true, queue: HashMap::new(), occupied: Vec::new(), straight_on: Vec::new(), calls, waiting: 0, presses: Vec::new() }
+        Feet { grid, riders_waiting: 0, bikes, box_claims: HashMap::new(), box_waiters, box_rank, ridden: Default::default(), deferred: Vec::new(), may_defer: true, queue: HashMap::new(), occupied: Vec::new(), straight_on: Vec::new(), calls, detector: Vec::new(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
     }
 
     /// After the walkers moved: the crossings in use become stop points for
@@ -378,9 +395,29 @@ impl World {
         self.peds.buttons.retain(|_, l| *l != ButtonLight::Idle);
         self.peds.button_reds_total += reds;
         self.peds.occupants = occ;
+        let mut nets = feet.box_nets;
+        nets.sort_unstable();
+        nets.dedup_by_key(|x| x.0);
+        for (_, ring) in nets {
+            if ring {
+                self.peds.box_ring_total += 1;
+            } else {
+                self.peds.box_starve_total += 1;
+            }
+        }
         self.peds.waiting_now = feet.waiting;
         self.peds.riders_waiting_now = feet.riders_waiting;
-        self.traffic.set_pedestrians(holds, feet.calls);
+        // [r29-cycling] The leading walk interval is the crosswalks' called
+        // on foot; then the riders' detector calls join the signals' calls.
+        let walk_calls: Vec<u64> = feet.calls.iter().map(|c| c.iter().enumerate().take(64).filter(|(_, x)| **x).fold(0u64, |m, (a, _)| m | 1 << a)).collect();
+        let mut calls = feet.calls;
+        for &(k, ap) in &feet.detector {
+            if let Some(x) = calls.get_mut(k).and_then(|v| v.get_mut(ap)) {
+                *x = true;
+            }
+        }
+        self.traffic.set_pedestrians(holds, calls);
+        self.traffic.set_walk_calls(walk_calls);
         self.traffic.set_unmarked(watch);
         self.traffic.set_in_lane(in_lane);
     }
@@ -472,6 +509,7 @@ impl World {
             }),
         );
         self.traffic.peds.stop_lines = stop_lines;
+        self.refresh_cores();
     }
 
     /// [tools] The light of push-button crossing `cr` for traffic.

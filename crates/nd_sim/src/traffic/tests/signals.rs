@@ -167,7 +167,7 @@ fn turning_traffic_waits_out_the_leading_walk_interval() {
             assert!(straight && turning, "no walkers: everyone goes at {timer} s");
         }
     }
-    net.intersections[centre].lpi = true;
+    net.intersections[centre].lpi = u64::MAX;
     let (mut held, mut later) = (0, 0);
     for _ in 0..(2.0 * (GREEN_SECONDS + CLEARANCE_SECONDS)) as usize {
         net.update_signals(0.5);
@@ -182,4 +182,49 @@ fn turning_traffic_waits_out_the_leading_walk_interval() {
         }
     }
     assert!(held > 0 && later > 0);
+}
+
+/// [r29-cycling] The leading walk interval holds only the turns out over a
+/// crosswalk someone waits at: with walkers at one arm alone, the turns out
+/// by the other arms go with the green.
+#[test]
+fn the_leading_walk_interval_holds_only_turns_over_the_called_crosswalk() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 1, 1);
+    roads.add_polyline(&[Vec2::new(0.0, -200.0), Vec2::new(0.0, 200.0)], 1, 1);
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    let centre = net.intersections.iter().position(|i| roads.node(i.node).pos.distance(Vec2::ZERO) < 1.0).expect("centre");
+    let out_of = |net: &LaneNetwork, l: LaneId| {
+        let inter = &net.intersections[centre];
+        net.lanes[l as usize].next.first().and_then(|&o| match net.lanes[o as usize].kind {
+            LaneKind::Road { segment, .. } => inter.arms.iter().position(|&s| s == segment),
+            _ => None,
+        })
+    };
+    // Walkers at the first arm that is not in the first phase.
+    let called = (0..net.intersections[centre].approaches).find(|a| !net.intersections[centre].phases[0].contains(a)).expect("a cross arm");
+    net.intersections[centre].lpi = 1 << called;
+    let (mut held, mut free) = (0, 0);
+    for _ in 0..(2.0 * (GREEN_SECONDS + CLEARANCE_SECONDS)) as usize {
+        net.update_signals(0.5);
+        let inter = &net.intersections[centre];
+        if inter.phase != 0 || inter.timer <= inter.arrow + 0.6 || inter.timer >= inter.arrow + LEADING_WALK_S - 0.2 {
+            continue;
+        }
+        for &(l, ap) in &inter.connectors {
+            let lane = &net.lanes[l as usize];
+            if lane.turn == 0 || !inter.phases[0].contains(&ap) || lane.uturn || lane.turnaround {
+                continue;
+            }
+            if out_of(&net, l) == Some(called) {
+                assert!(!lane.green, "a turn out over the called crosswalk waits");
+                held += 1;
+            } else {
+                assert!(lane.green, "a turn out by another arm goes");
+                free += 1;
+            }
+        }
+    }
+    assert!(held > 0 && free > 0, "held {held} free {free}");
 }

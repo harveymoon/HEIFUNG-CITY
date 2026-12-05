@@ -345,6 +345,8 @@ pub(super) fn sync_citizens(
         (sim.generation, w.walk.version, w.ground.version(), w.landscape.version(), w.roads.segments.len(), w.roads.nodes.len(), w.relief).hash(&mut h);
         h.finish()
     };
+    // [r29-cycling] The cars on the road, for the riders beside them.
+    let car_cells = crate::rider_pose::road_cars(w);
     for &(id, e, key, stature, _) in &outdoors {
         let Some(c) = w.citizens.get(id) else { continue };
         let Ok((mut tf, mut vis, _, mut mesh, _, way, platform, mut cache)) = q.get_mut(e) else { continue };
@@ -387,7 +389,9 @@ pub(super) fn sync_citizens(
                 }
                 None => target,
             };
-            pos + spread
+            // [r29-cycling] Clear of the cars beside it.
+            let at = pos + spread;
+            at + crate::rider_pose::clear_of_cars(&car_cells, at, heading)
         } else {
             pos
         };

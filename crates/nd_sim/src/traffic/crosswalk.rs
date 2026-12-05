@@ -69,6 +69,11 @@ pub struct PedTraffic {
     pub walk: Vec<Vec<bool>>,
     /// Per intersection, per approach: someone waiting at or crossing it.
     pub calls: Vec<Vec<bool>>,
+    /// [r29-cycling] Per intersection, the approaches (a bit each) whose
+    /// crosswalk someone on foot (or a rider crossing as one) calls: the
+    /// leading walk interval's (`Intersection::lpi`). A bike waiting at its
+    /// stop line calls its phase (`calls`) but crosses no crosswalk.
+    pub walk_calls: Vec<u64>,
     /// Occupied crossings, per lane passing over them.
     pub holds: BTreeMap<LaneId, Vec<Hold>>,
     /// Unmarked crossings someone is on (a roundabout's lanes, a dead end,
@@ -108,6 +113,12 @@ impl Traffic {
             x.2 += 1;
             x.2 < 2
         });
+    }
+
+    /// [r29-cycling] The crosswalks called on foot this step (see
+    /// `PedTraffic::walk_calls`); set after `set_pedestrians`.
+    pub fn set_walk_calls(&mut self, walk_calls: Vec<u64>) {
+        self.peds.walk_calls = walk_calls;
     }
 
     /// The unmarked crossings in use this step (see `PedTraffic::watch`);

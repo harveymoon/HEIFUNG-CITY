@@ -306,6 +306,58 @@ pub fn rider_spread(id: CitizenId, prev: SVec2, now: SVec2, heading: f32) -> SVe
     (fwd.perp() * (lane * 0.22) + fwd * (back * 0.45)) * (1.0 - moved)
 }
 
+/// [r29-cycling] The cars on the road (`World::traffic`), by 8 m cell:
+/// (front, unit heading, length), for `clear_of_cars`.
+pub type CarCells = std::collections::HashMap<(i32, i32), Vec<(SVec2, SVec2, f32)>>;
+
+/// [r29-cycling] The cars on the road, gathered once a frame.
+pub fn road_cars(w: &World) -> CarCells {
+    let mut cells = CarCells::new();
+    for (_, car) in w.traffic.cars.iter() {
+        if !car.entering {
+            cells.entry(((car.pos.x / 8.0).floor() as i32, (car.pos.y / 8.0).floor() as i32)).or_default().push((car.pos, SVec2::from_angle(car.heading), car.length()));
+        }
+    }
+    cells
+}
+
+/// [r29-cycling] Half a car's width and a rider's, metres: a rider drawn
+/// nearer a car's middle line than their sum stands on the car.
+const CAR_HALF: f32 = 0.95;
+const RIDER_HALF: f32 = 0.35;
+
+/// [r29-cycling] Where a rider at `pos` is drawn clear of the cars beside
+/// it: on a street where cars park at the kerb the bike line runs inside
+/// the outer lane (`route_path`), and a queue of riders beside a queue of
+/// cars was drawn on the cars' roofs (review of r29-cycling, item 8). The offset to add: out of the car's side the rider
+/// is on, toward the kerb when on its middle line. Drawing only.
+pub fn clear_of_cars(cars: &CarCells, pos: SVec2, heading: f32) -> SVec2 {
+    let (cx, cy) = ((pos.x / 8.0).floor() as i32, (pos.y / 8.0).floor() as i32);
+    // The kerb side (the riders' right: `riders::red_give_way`).
+    let kerb = SVec2::from_angle(heading).perp();
+    let mut push = SVec2::ZERO;
+    for dx in -1..=1 {
+        for dy in -1..=1 {
+            for &(front, fwd, len) in cars.get(&(cx + dx, cy + dy)).into_iter().flatten() {
+                let rel = pos + push - front;
+                let along = rel.dot(fwd);
+                if along > RIDER_HALF || along < -len - RIDER_HALF {
+                    continue;
+                }
+                let side = fwd.perp();
+                let lat = rel.dot(side);
+                let need = CAR_HALF + RIDER_HALF;
+                if lat.abs() >= need {
+                    continue;
+                }
+                let dir = if lat.abs() < 0.05 { if kerb.dot(side) >= 0.0 { 1.0 } else { -1.0 } } else { lat.signum() };
+                push += side * (dir * need - lat);
+            }
+        }
+    }
+    push
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,5 +415,18 @@ mod tests {
         let a = ease_spread(SVec2::ZERO, t, 1.0);
         assert!((a.x - SPREAD_RATE).abs() < 1e-5);
         assert_eq!(ease_spread(a, t, 10.0), t);
+    }
+
+    /// [r29-cycling] A rider standing on a car is drawn beside it; one
+    /// clear of every car is drawn where it is.
+    #[test]
+    fn a_standing_rider_is_drawn_beside_a_car_not_on_it() {
+        let mut cars = CarCells::new();
+        cars.entry((0, 0)).or_default().push((SVec2::new(5.0, 1.0), SVec2::X, 4.5));
+        let on = SVec2::new(3.0, 1.3);
+        let push = clear_of_cars(&cars, on, 0.0);
+        assert!(((on + push).y - 1.0).abs() >= CAR_HALF + RIDER_HALF - 1e-4, "clear of the car: {:?}", on + push);
+        assert_eq!(clear_of_cars(&cars, SVec2::new(3.0, 4.0), 0.0), SVec2::ZERO);
+        assert_eq!(clear_of_cars(&cars, SVec2::new(-2.0, 1.0), 0.0), SVec2::ZERO, "behind the car");
     }
 }

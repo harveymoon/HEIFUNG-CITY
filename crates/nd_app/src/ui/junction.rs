@@ -902,6 +902,17 @@ fn junction_controls(ui: &mut egui::Ui, w: &mut World, st: &mut EditorState, v: 
         if rule.left_arrow == LeftArrow::Auto {
             ui.label(egui::RichText::new("auto: an arrow when left turners are waiting").small().weak());
         }
+        // [r29-cycling] Cyclists may turn right on red, giving way, unless a
+        // sign here (or the district's rule) forbids it.
+        ui.horizontal(|ui| {
+            ui.label("Bikes: right turn on red").on_hover_text("On: cyclists may turn right at a red, giving way to walkers and traffic. Off: a sign tells them to wait for the green.");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut on = !rule.no_bike_turn_on_red;
+                if toggle(ui, &mut on).changed() {
+                    rule.no_bike_turn_on_red = !on;
+                }
+            });
+        });
     }
     // [r23-roads] (GAP-6) Without signals: who goes first, per street.
     if !v.signalized && !v.roundabout {
