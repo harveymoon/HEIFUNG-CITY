@@ -767,20 +767,27 @@ fn riders_waiting_for_room_go_first_when_it_opens() {
     let node = w.walk.crossings[arm(&w).0 as usize].node.unwrap();
     let out = Vec2::X;
     let key = (node.0, 0u8);
+    let tick = w.clock.tick;
     let mut feet = w.feet_begin();
-    feet.box_waiters.insert(key, (1, 0));
+    feet.box_waiters.insert(key, (vec![tick - 5], 0));
     let (mut newcomer, mut waiter) = (Rider::default(), Rider { box_wait: Some(key), ..Default::default() });
     // One place opens: the newcomer leaves it to the one waiting.
-    assert!(!World::claim_room(&mut feet, node, out, [1, 0], &mut newcomer, 0, true), "the newcomer waits");
+    assert!(!World::claim_room(&mut feet, node, out, [1, 0], &mut newcomer, 0, true, tick), "the newcomer waits");
     assert_eq!(newcomer.box_wait, Some(key), "and now waits for room itself");
-    assert!(World::claim_room(&mut feet, node, out, [1, 0], &mut waiter, 0, true), "the one waiting goes");
+    assert!(World::claim_room(&mut feet, node, out, [1, 0], &mut waiter, 0, true, tick - 5), "the one waiting goes");
     assert_eq!(waiter.box_wait, None);
     // Two places: once the one waiting has taken its, the newcomer too.
     let mut feet = w.feet_begin();
-    feet.box_waiters.insert(key, (1, 0));
+    feet.box_waiters.insert(key, (vec![tick - 5], 0));
     let (mut newcomer, mut waiter) = (Rider::default(), Rider { box_wait: Some(key), ..Default::default() });
-    assert!(World::claim_room(&mut feet, node, out, [2, 0], &mut waiter, 0, true));
-    assert!(World::claim_room(&mut feet, node, out, [2, 0], &mut newcomer, 0, true), "room for both");
+    assert!(World::claim_room(&mut feet, node, out, [2, 0], &mut waiter, 0, true, tick - 5));
+    assert!(World::claim_room(&mut feet, node, out, [2, 0], &mut newcomer, 0, true, tick), "room for both");
+    // Among those waiting, the longest waiting first, whoever rides first.
+    let mut feet = w.feet_begin();
+    feet.box_waiters.insert(key, (vec![tick - 40, tick - 3], 0));
+    let (mut old, mut young) = (Rider { box_wait: Some(key), ..Default::default() }, Rider { box_wait: Some(key), ..Default::default() });
+    assert!(!World::claim_room(&mut feet, node, out, [1, 0], &mut young, 0, true, tick - 3), "the later one leaves the place to the earlier");
+    assert!(World::claim_room(&mut feet, node, out, [1, 0], &mut old, 0, true, tick - 40), "the one waiting longest goes");
 }
 
 /// [r29-cycling] A queue at a red leaves on the green one after another,

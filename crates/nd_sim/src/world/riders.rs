@@ -133,6 +133,11 @@ const LANDING_LOOK_M: f32 = 40.0;
 /// nearest standing rider has stood as long, goes in. Ticks (longer than
 /// any light keeps a queue standing, `QUEUE_HEAD_TICKS`).
 const BOX_RING_TICKS: u64 = QUEUE_HEAD_TICKS;
+/// [r29-cycling] The last resort: a rider that has waited this long at its
+/// line for room goes in whatever the far side does, rather than miss its
+/// shift or its meal (the demo district's evening queues held some riders two
+/// to four hours and its people went hungry), ticks.
+const BOX_STARVE_TICKS: u64 = 2 * BOX_RING_TICKS;
 /// [r29-cycling] A rider moving off from a stand at the head of a queue
 /// (the first at a green) loses this many seconds of the tick's ride
 /// getting going (a game value: no measured figure was found)...
@@ -1003,7 +1008,7 @@ impl World {
                         }
                     }
                 }
-                return Self::claim_room(feet, node, w[0] - centre, spots, r, my_slot, false);
+                return Self::claim_room(feet, node, w[0] - centre, spots, r, my_slot, false, self.clock.tick);
             }
             prev = w[0];
         }
@@ -1027,7 +1032,7 @@ impl World {
             }
             through.push(b);
             if self.junction_signal_towards(b, p - at).is_some_and(|(_, k, ap)| !self.approach_unlit(k, ap) && !self.approach_green(k, ap)) {
-                return Self::claim_room(feet, node, pts[out] - centre, [0, 0], r, my_slot, true);
+                return Self::claim_room(feet, node, pts[out] - centre, [0, 0], r, my_slot, true, self.clock.tick.saturating_sub(waited));
             }
         }
         let stretch = &pts[out..(out + LANDING_LOOK_M as usize).min(pts.len())];
@@ -1098,7 +1103,7 @@ impl World {
             let ahead = moving[s].iter().filter(|&&k| k < f).count() as u16;
             if f >= need { (1 + ((f - need) / FOLLOW_GAP) as u16).saturating_sub(ahead) } else { 0 }
         });
-        if Self::claim_room(feet, node, stretch[0] - centre, spots, r, my_slot, true) {
+        if Self::claim_room(feet, node, stretch[0] - centre, spots, r, my_slot, true, self.clock.tick.saturating_sub(waited)) {
             return true;
         }
         // [r29-cycling] Gridlock: the rider has waited `BOX_RING_TICKS` and
@@ -1110,7 +1115,7 @@ impl World {
             let since = if blocked[s] { blocked_since[s] } else { free_since[s] };
             spots[s] > 0 || (since > 0 && tick.saturating_sub(since) >= BOX_RING_TICKS)
         });
-        if waited >= BOX_RING_TICKS && stuck {
+        if (waited >= BOX_RING_TICKS && stuck) || waited >= BOX_STARVE_TICKS {
             r.box_wait = None;
             return true;
         }
@@ -1126,17 +1131,19 @@ impl World {
     /// (`Rider::lane`).
     ///
     /// [r29-cycling] Riders already waiting at their line for this way out
-    /// (`Feet::box_waiters`) go first: one who comes up later takes a place
-    /// only if there are more than they need. A rider that gets none waits
-    /// for it (`Rider::box_wait`), when `wait` (a way past the junction,
-    /// not a turn box).
+    /// (`Feet::box_waiters`) go first, the longest waiting first (`since`:
+    /// when this rider began to wait): one who comes up later takes a place
+    /// only if there are more than they need. Served in the order the riders
+    /// happen to ride in, the same few lost every time and waited hours. A
+    /// rider that gets none waits for it (`Rider::box_wait`), when `wait` (a
+    /// way past the junction, not a turn box).
     #[allow(clippy::too_many_arguments)]
-    fn claim_room(feet: &mut Feet, node: NodeId, out: Vec2, spots: [u16; 2], r: &mut Rider, my_slot: u8, wait: bool) -> bool {
+    fn claim_room(feet: &mut Feet, node: NodeId, out: Vec2, spots: [u16; 2], r: &mut Rider, my_slot: u8, wait: bool, since: u64) -> bool {
         let bearing = ((out.y.atan2(out.x) / std::f32::consts::TAU * 16.0).round() as i32).rem_euclid(16) as u8;
         let key = (node.0, bearing);
         let waiter = r.box_wait == Some(key);
-        let (waiting, gone) = feet.box_waiters.get(&key).copied().unwrap_or((0, 0));
-        let ahead = if waiter { 0 } else { waiting.saturating_sub(gone) };
+        let (waiting, gone) = feet.box_waiters.get(&key).map_or((0, 0), |(v, g)| (if waiter { v.partition_point(|&s| s < since) } else { v.len() } as u16, *g));
+        let ahead = waiting.saturating_sub(gone);
         for slot in [my_slot, my_slot ^ 1] {
             let taken = feet.box_claims.entry((node.0, bearing, slot)).or_insert(0);
             if taken.saturating_add(ahead) < spots[slot as usize] {

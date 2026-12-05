@@ -81,9 +81,9 @@ pub(super) struct Feet {
     pub(super) box_claims: HashMap<(u32, u8, u8), u16>,
     /// [r29-cycling] Riders waiting at a stop line for room past a junction
     /// at the start of the tick (`Rider::box_wait`), by node and bearing of
-    /// the way out, and how many of them went in this tick: they go in
-    /// first when room opens.
-    pub(super) box_waiters: HashMap<(u32, u8), (u16, u16)>,
+    /// the way out (when each began to wait, oldest first), and how many of
+    /// them went in this tick: they go in first when room opens.
+    pub(super) box_waiters: HashMap<(u32, u8), (Vec<u64>, u16)>,
     /// [r18-motion] Riders who have ridden this tick already.
     pub(super) ridden: std::collections::HashSet<CitizenId>,
     /// [r18-motion] Riders put off this tick until the rider ahead has
@@ -223,11 +223,14 @@ impl World {
                 bikes.entry(bike_cell(c.pos)).or_default().push(BikeSnap { id, level: self.rider_level(c), place: queue, pos: c.pos, moved });
             }
         }
-        let mut box_waiters: HashMap<(u32, u8), (u16, u16)> = HashMap::new();
+        let mut box_waiters: HashMap<(u32, u8), (Vec<u64>, u16)> = HashMap::new();
         for r in self.peds.riders.values() {
             if let Some(k) = r.box_wait {
-                box_waiters.entry(k).or_default().0 += 1;
+                box_waiters.entry(k).or_default().0.push(r.waiting.map_or(self.clock.tick, |w| w.1));
             }
+        }
+        for (v, _) in box_waiters.values_mut() {
+            v.sort_unstable();
         }
         let calls = self.traffic.net.intersections.iter().map(|i| vec![false; i.approaches]).collect();
         if self.peds.buttons_key != self.walk.version {

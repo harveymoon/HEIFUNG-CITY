@@ -95,7 +95,16 @@ fn main() {
     let src = args.get(1).cloned().expect("save path");
     let hours: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(48);
     let t0 = Instant::now();
-    let mut w = World::read_save(&src).expect("load");
+    // [r29-cycling] `demo[:seed]`: the demo district, as `fingerprint`.
+    let mut w = if let Some(rest) = src.strip_prefix("demo") {
+        let seed = rest.strip_prefix(':').and_then(|s| s.parse().ok()).unwrap_or(nd_sim::WorldConfig::default().seed);
+        let mut w = World::new(nd_sim::WorldConfig { seed, ..nd_sim::WorldConfig::default() });
+        w.drain_events();
+        nd_sim::scenarios::demo_district(&mut w);
+        w
+    } else {
+        World::read_save(&src).expect("load")
+    };
     println!(
         "loaded {src} in {:.1}s: day {} {:02}:{:02} people {} treasury {:.0}; crossings {} (zebras {}, junction {}, unmarked {}, jay {}, buttons {}, footbridges {})",
         t0.elapsed().as_secs_f32(),
@@ -452,6 +461,35 @@ fn main() {
             collect(&w, &mut seen_trips, &mut car_trip_min, &mut bike_trip_min);
         }
         if (tick - start) % 720 == 0 {
+            // [r29-cycling] Riders standing now, and how long the waits for
+            // room past a junction and at a stop have run.
+            let (mut standing, mut box_waits, mut box_long, mut stop_long, mut longest) = (0u32, 0u32, 0u32, 0u32, 0u64);
+            for (id, c) in w.citizens.iter() {
+                if c.mode != TravelMode::Bike || !c.activity.is_traveling() || c.pos.distance(c.prev_pos) > 0.05 {
+                    continue;
+                }
+                standing += 1;
+                if let Some(r) = w.peds.riders.get(&id) {
+                    let waited = r.waiting.map_or(0, |(_, since)| tick.saturating_sub(since));
+                    longest = longest.max(waited);
+                    if waited >= 60 && longest == waited {
+                        if let Some((cr, _)) = r.waiting {
+                            let x = &w.walk.crossings[cr as usize];
+                            let sig = w.peds.crossings.get(cr as usize).and_then(|i| i.signal);
+                            let green = sig.map(|(k, _)| w.traffic.net.intersections.get(k as usize).map(|i| (i.phase, i.timer, i.phases.clone())));
+                            println!("    long wait {waited} min: rider at ({:.1},{:.1}) heading {:.2} cr {cr} {:?} closed {} mid ({:.1},{:.1}) node {:?} sig {:?} {:?} box_wait {:?} held {} queue {}", c.pos.x, c.pos.y, c.heading, x.kind, x.closed, x.mid.x, x.mid.y, x.node.map(|n| w.roads.node(n).pos), sig, green, r.box_wait, r.held, r.queue);
+                        }
+                    }
+                    if r.box_wait.is_some() {
+                        box_waits += 1;
+                        box_long += (waited >= 30) as u32;
+                    } else {
+                        stop_long += (waited >= 30) as u32;
+                    }
+                }
+            }
+            let hungry = w.citizens.values().filter(|c| c.satiety < 0.3).count();
+            println!("  d{} {:02}h: riders standing {standing}, waiting for room {box_waits} (30+ min {box_long}), other waits 30+ min {stop_long}, longest wait {longest} min; hungry {hungry} of {}", w.clock.day(), w.clock.hour(), w.citizens.len());
             println!("  d{} {:02}h: give-way s {:.0} (people {:.0}), red lights run {}, jaywalks {}", w.clock.day(), w.clock.hour(), yield_s, yield_people.get("crossing").unwrap_or(&0.0) + yield_people.get("unmarked").unwrap_or(&0.0), w.peds.red_lights_run_total - p0.0, w.peds.jaywalks_total - p0.1);
         }
     }

@@ -1274,9 +1274,10 @@ Citizens are rendered from their simulated positions every frame.
   junction's stop line can lie inside this one's: then only on that junction's green, and with
   nobody standing between), counting the riders already standing there, those
   inching up a queue there and those going in the same tick; else it waits at its own stop line
-  as long as it takes, [r29-cycling] and riders already waiting there go first when room opens
-  (`Rider::box_wait`, `claim_room`); only gridlock, a rider that has waited `BOX_RING_TICKS` behind
-  a far side that has stood as long, goes in: `room_past_junction`); a bike box at a signalled
+  as long as it takes, [r29-cycling] and riders already waiting there go first when room opens,
+  the longest waiting first (`Rider::box_wait`, `claim_room`); only gridlock, a rider that has
+  waited `BOX_RING_TICKS` behind a far side that has stood as long, goes in, and as a last resort
+  one that has waited `BOX_STARVE_TICKS` (90): `room_past_junction`); a bike box at a signalled
   stop line with car lanes (waiting riders take places across the approach's full width in front
   of the cars, two columns to a car lane, at most six, and two rows, 0.8 m apart side by side:
   `queue_spot`; [r29-cycling] the cars' stop line on a street stands `BIKE_BOX_DEPTH_M`, 6 m,
