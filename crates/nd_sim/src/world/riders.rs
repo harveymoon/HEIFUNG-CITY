@@ -1049,7 +1049,7 @@ impl World {
             for x in x0..=x1 {
                 for y in y0..=y1 {
                     for snap in feet.bikes.get(&(x, y)).into_iter().flatten() {
-                        if snap.id != id && snap.level.abs() <= ON_WALKWAY && snap.moved.length() <= STAND_INCH_M && span.iter().any(|z| z.distance(snap.pos) <= FOLLOW_LANE + 0.3) {
+                        if snap.id != id && snap.level.abs() <= ON_WALKWAY && snap.moved.length() <= STAND_INCH_M && span.windows(2).any(|z| z[0].distance(snap.pos) <= FOLLOW_LANE + 0.3 && self.rides_our_way(snap.id, z[1] - z[0])) {
                             let s = self.rider_slot(snap.id) as usize;
                             blocked[s] = true;
                             blocked_since[s] = blocked_since[s].max(self.peds.riders.get(&snap.id).map_or(0, |o| o.stood_since));
@@ -1074,7 +1074,13 @@ impl World {
                     if snap.id == id || snap.level.abs() > ON_WALKWAY {
                         continue;
                     }
-                    if let Some(k) = stretch.iter().position(|z| z.distance(snap.pos) <= FOLLOW_LANE + 0.3) {
+                    let on = stretch.iter().position(|z| z.distance(snap.pos) <= FOLLOW_LANE + 0.3);
+                    // [r29-cycling] Only riders going our way: one waiting at
+                    // the kerb to cross the street as a walker stands on the
+                    // shoulder line too, and held a demo junction's riders
+                    // at their lines for hours.
+                    let way = |k: usize| stretch[(k + 1).min(stretch.len() - 1)] - stretch[k.saturating_sub(1).min(k)];
+                    if let Some(k) = on.filter(|&k| self.rides_our_way(snap.id, way(k))) {
                         let s = self.rider_slot(snap.id) as usize;
                         // [r29-cycling] Inching up a queue is standing in
                         // it: counted as moving, a slow queue reaching back
@@ -1120,6 +1126,12 @@ impl World {
             return true;
         }
         false
+    }
+
+    /// [r29-cycling] Does rider `o` face along `way` (within about 60
+    /// degrees)?
+    fn rides_our_way(&self, o: CitizenId, way: Vec2) -> bool {
+        self.citizens.get(o).is_some_and(|c| Vec2::from_angle(c.heading).dot(way.normalize_or_zero()) > 0.5)
     }
 
     /// [r27-crossings] Take one of `spots` places (by place abreast) past
