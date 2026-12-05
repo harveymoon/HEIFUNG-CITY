@@ -662,6 +662,8 @@ fn on_path(path: &[Vec2], centre: Vec2, out: Vec2, v: f32) -> Vec2 {
 fn stand(w: &mut World, ids: &[CitizenId], at: Vec2, d: Vec2) {
     for (n, &b) in ids.iter().enumerate() {
         rider(w, b, 7 + n as u64, vec![at, at + d * 200.0]);
+        // Facing on along the way out, as a queue does.
+        w.citizens[b].heading = d.y.atan2(d.x);
         if w.rider_slot(b) as usize != n % 2 {
             let (caution, hedonism) = driver_traits(7 + n as u64);
             w.peds.riders.insert(b, Rider { caution, hedonism, lane: 1, ..Default::default() });
