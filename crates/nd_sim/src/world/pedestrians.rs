@@ -223,8 +223,16 @@ impl World {
                 bikes.entry(bike_cell(c.pos)).or_default().push(BikeSnap { id, level: self.rider_level(c), place: queue, pos: c.pos, moved });
             }
         }
+        // [r29-cycling] Only riders still riding wait for room: one whose
+        // ride was cut while it waited (off the bike, arrested, rerouted
+        // on foot) keeps its `Rider` until the day's sweep, and its stale
+        // place held back every rider behind it at that junction.
         let mut box_waiters: HashMap<(u32, u8), (Vec<u64>, u16)> = HashMap::new();
-        for r in self.peds.riders.values() {
+        let citizens = &self.citizens;
+        for (id, r) in self.peds.riders.iter_mut() {
+            if r.box_wait.is_some() && !citizens.get(*id).is_some_and(|c| c.mode == TravelMode::Bike && matches!(c.activity, Activity::Traveling { .. })) {
+                r.box_wait = None;
+            }
             if let Some(k) = r.box_wait {
                 box_waiters.entry(k).or_default().0.push(r.waiting.map_or(self.clock.tick, |w| w.1));
             }
@@ -435,7 +443,7 @@ impl World {
                     // cars stop `BIKE_BOX_DEPTH_M` short of the crosswalk,
                     // behind the bike box the riders wait in (they were
                     // drawn standing on the front cars).
-                    let back = if !c.ramp && roads.try_segment(c.segment).is_some_and(|sg| sg.kind == crate::roads::RoadKind::Street) { super::riders::BIKE_BOX_DEPTH_M } else { 0.0 };
+                    let back = super::riders::bike_box(roads, c).map_or(0.0, |b| b.1);
                     for &(l, s) in &lanes {
                         if net.lanes[l as usize].end_node == n {
                             stop_lines.insert(l, (s - back).max(0.0));

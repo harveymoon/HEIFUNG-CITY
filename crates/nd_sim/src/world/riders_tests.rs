@@ -774,22 +774,22 @@ fn riders_waiting_for_room_go_first_when_it_opens() {
     feet.box_waiters.insert(key, (vec![tick - 5], 0));
     let (mut newcomer, mut waiter) = (Rider::default(), Rider { box_wait: Some(key), ..Default::default() });
     // One place opens: the newcomer leaves it to the one waiting.
-    assert!(!World::claim_room(&mut feet, node, out, [1, 0], &mut newcomer, 0, true, tick), "the newcomer waits");
+    assert!(!World::claim_room(&mut feet, node, out, [1, 0], &mut newcomer, 0, tick), "the newcomer waits");
     assert_eq!(newcomer.box_wait, Some(key), "and now waits for room itself");
-    assert!(World::claim_room(&mut feet, node, out, [1, 0], &mut waiter, 0, true, tick - 5), "the one waiting goes");
+    assert!(World::claim_room(&mut feet, node, out, [1, 0], &mut waiter, 0, tick - 5), "the one waiting goes");
     assert_eq!(waiter.box_wait, None);
     // Two places: once the one waiting has taken its, the newcomer too.
     let mut feet = w.feet_begin();
     feet.box_waiters.insert(key, (vec![tick - 5], 0));
     let (mut newcomer, mut waiter) = (Rider::default(), Rider { box_wait: Some(key), ..Default::default() });
-    assert!(World::claim_room(&mut feet, node, out, [2, 0], &mut waiter, 0, true, tick - 5));
-    assert!(World::claim_room(&mut feet, node, out, [2, 0], &mut newcomer, 0, true, tick), "room for both");
+    assert!(World::claim_room(&mut feet, node, out, [2, 0], &mut waiter, 0, tick - 5));
+    assert!(World::claim_room(&mut feet, node, out, [2, 0], &mut newcomer, 0, tick), "room for both");
     // Among those waiting, the longest waiting first, whoever rides first.
     let mut feet = w.feet_begin();
     feet.box_waiters.insert(key, (vec![tick - 40, tick - 3], 0));
     let (mut old, mut young) = (Rider { box_wait: Some(key), ..Default::default() }, Rider { box_wait: Some(key), ..Default::default() });
-    assert!(!World::claim_room(&mut feet, node, out, [1, 0], &mut young, 0, true, tick - 3), "the later one leaves the place to the earlier");
-    assert!(World::claim_room(&mut feet, node, out, [1, 0], &mut old, 0, true, tick - 40), "the one waiting longest goes");
+    assert!(!World::claim_room(&mut feet, node, out, [1, 0], &mut young, 0, tick - 3), "the later one leaves the place to the earlier");
+    assert!(World::claim_room(&mut feet, node, out, [1, 0], &mut old, 0, tick - 40), "the one waiting longest goes");
 }
 
 /// [r29-cycling] A queue at a red leaves on the green one after another,
@@ -987,6 +987,73 @@ fn a_cyclist_turns_across_a_big_junction_in_two_stages() {
     }
     assert!(waited >= 1, "waited in the turn box for the cross street's green");
     assert!(arrived, "and rode on to the end");
+}
+
+/// [r29-cycling] Review finding 4: a turn box that never empties holds a
+/// rider at its stop line no longer than a far side that never empties: it
+/// waits for room there (`Rider::box_wait`), never inside the junction, and
+/// goes in at the last resort (`BOX_STARVE_TICKS`), not never.
+#[test]
+fn a_turn_box_that_stays_full_holds_a_rider_at_its_line_only_so_long() {
+    let mut w = town_of(&[(vec![Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 3, 3), (vec![Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 3, 3)]);
+    let near = |w: &World, p: Vec2| NodeId(w.roads.nodes.iter().position(|n| n.pos.distance(p) < 1.0 && !n.segments.is_empty()).unwrap() as u32);
+    let centre = Vec2::ZERO;
+    let (path, i) = [Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)]
+        .into_iter()
+        .find_map(|to| {
+            let nodes = w.roads.foot_path(near(&w, Vec2::new(-300.0, 0.0)), near(&w, to)).unwrap();
+            let path = w.route_path(&nodes, TravelMode::Bike);
+            (1..path.len() - 1).find(|&i| w.turn_box(path[i - 1], path[i], path[i + 1]).is_some()).map(|i| (path, i))
+        })
+        .expect("a two-stage turn");
+    let (v, d) = (path[i], (path[i] - path[i - 1]).normalize());
+    let (_, radius) = w.junction_box(near(&w, centre)).unwrap();
+    // From 60 m out on the way in.
+    let ride: Vec<Vec2> = std::iter::once(path[i - 1] - d * 60.0).chain(path[i - 1..].iter().copied()).collect();
+    // Enough people for the turn box full in both places abreast.
+    let want = 1 + 2 * TURN_BOX_ROWS as usize;
+    let mut guard = 0;
+    while w.citizens.len() < want && guard < 48 {
+        run(&mut w, 60);
+        guard += 1;
+    }
+    for c in w.citizens.values_mut() {
+        if let Some(h) = c.home {
+            c.activity = Activity::AtHome;
+            c.inside = Some(h);
+        }
+        c.next_decision_tick = u64::MAX;
+    }
+    let ids: Vec<CitizenId> = w.citizens.keys().take(want).collect();
+    assert_eq!(ids.len(), want, "people enough");
+    rider(&mut w, ids[0], seeds(|c, _| c > 0.85, 1)[0], ride);
+    let mut went = None;
+    let mut waited_for_room = false;
+    for t in 0..BOX_STARVE_TICKS + 60 {
+        // The turn box full: riders standing on its spot and in a line back
+        // from it, in both places abreast, as if they had just come.
+        let now = w.clock.tick;
+        for (n, &b) in ids[1..].iter().enumerate() {
+            let at = v - d * ((n / 2) as f32 * FOLLOW_GAP);
+            rider(&mut w, b, 7 + n as u64, vec![at, at + d * 0.01]);
+            w.citizens[b].heading = d.y.atan2(d.x);
+            let lane = if w.rider_slot(b) as usize != n % 2 { 1 } else { 0 };
+            w.peds.riders.insert(b, Rider { lane, stood_since: now, waiting: Some((0, now)), ..Default::default() });
+        }
+        run(&mut w, 1);
+        let c = &w.citizens[ids[0]];
+        if !c.activity.is_traveling() || c.pos.distance(centre) < radius {
+            went = Some(t);
+            break;
+        }
+        if c.pos.distance(c.prev_pos) < 0.01 {
+            assert!(!w.in_junction_box(c.pos), "tick {t}: stood in the junction at {:?} with the turn box full", c.pos);
+        }
+        waited_for_room |= w.peds.riders.get(&ids[0]).is_some_and(|r| r.box_wait.is_some());
+    }
+    assert!(waited_for_room, "waited at its line for room in the turn box");
+    let t = went.expect("went in at last");
+    assert!(t + 2 >= BOX_RING_TICKS, "not at once: went after {t} ticks");
 }
 
 /// [trip-review] Over a left turn at the crossroads a rider's heading
