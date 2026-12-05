@@ -644,8 +644,9 @@ impl World {
         // can lie within 45 degrees of the ride too; obeying both lights
         // (never green together) held every rider there for good.
         let own_arm = self.own_arms(&near, pos, dir, reach);
-        let boxes = self.junction_boxes_near(pos.min(end), pos.max(end));
-        let inside = boxes.iter().any(|&(_, at, rad)| pos.distance(at) < rad - 0.3);
+        // Inside a junction's box now: looked up only when a crosswalk is
+        // ridden along (most looks meet none).
+        let mut inside: Option<bool> = None;
         let look = Look { id, pos, dir, reach, late, rest };
         let mut best: Option<Stop> = None;
         for cr in near {
@@ -657,6 +658,7 @@ impl World {
             let sdir = (s1 - s0).normalize_or_zero();
             let along = dir.dot(sdir).abs();
             let stop = if along >= ALONG {
+                let inside = *inside.get_or_insert_with(|| self.junction_boxes_near(pos.min(end), pos.max(end)).iter().any(|&(_, at, rad)| pos.distance(at) < rad - 0.3));
                 self.stop_riding_along(&look, r, cr, &own_arm, inside, feet)
             } else if along <= ACROSS {
                 self.stop_riding_across(&look, r, cr, feet)
