@@ -1270,7 +1270,8 @@ Citizens are rendered from their simulated positions every frame.
   traffic), never stop inside a junction for a light, give way to walkers in their path inside a
   junction too, and queue a bike's length apart, two abreast. [r27-crossings fix 3] Flag 19, as
   real cities do: a rider does not block the box (it goes into a junction only with room to
-  stand clear past the far side's crosswalk and out of every junction's box (a close next
+  stand clear past the far side's crosswalk and out of every junction's box, counting only riders
+  going its way (not one waiting at the kerb to cross that street) (a close next
   junction's stop line can lie inside this one's: then only on that junction's green, and with
   nobody standing between), counting the riders already standing there, those
   inching up a queue there and those going in the same tick; else it waits at its own stop line
