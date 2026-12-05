@@ -118,6 +118,18 @@ Suggested story mapping: Eco Village takes the Copenhagen/Dutch row (it already 
 
 The `crossings_probe` numbers already used: rider-minutes standing inside junctions (target: well below main, not just r27), the worst junction (-33,-565) on DC2, walkers stuck 15+ minutes at 4- and 8-lane walk lights, rear-end crashes, plus bike trip times and how many riders take right on red (legal and not) by story.
 
+## 9. What r29-cycling built, and where it differs from section 8 (added in the review fix pass)
+
+| Proposal | Built | Why it differs |
+|---|---|---|
+| Bike box 4 m deep (8.1.6) | Cars stop `BIKE_BOX_DEPTH_M` = 5 m back; two rows 2 m apart, up to 6 columns | 5 m is the top of the 3-5 m painted in practice and the least that holds two rows of 1.8 m bikes; 4 m holds one row. |
+| Discharge about 0.8 riders/s per metre (8.1.7) | About 1.2 riders/s per metre (`START_UP_S` 1 s, `FOLLOW_START_S` 0.5 s) | Inside the measured range (London 4,300/h/m = 1.2); the game's queues stand dense and two abreast across a full-width box, and denser queues leave faster [14]. At 0.8 every bike trip in a 56%-bike city gets longer. |
+| Bike right on red, except where Paris excludes it (8.1.2) | Allowed at every red as a give-way, with a one-way check and the room check past the junction | The exclusions (bus stops and lanes, tram track, close exits, a bike lane across car lanes) need per-approach data the game does not have yet: filed as a follow-up. |
+| Montreal: bikes cross on the walk signal (8.2) | Not built | Follow-up. |
+| Germany: stop first, then go (8.2) | Not built | Follow-up, with the other per-story rows (Paris, Copenhagen/Dutch, US/Idaho); only Montreal's no-right-on-red is a district policy. |
+| Two-stage left from 4 lanes (8.1.5) | From 6 lanes (as in r27) | Each extra two-stage turn adds turn-box standing; to be measured before changing. |
+| Turn box | Holds up to 3 riders in each place abreast; a full one makes riders wait at their stop line with the same ring breaker and last resort as a full far side | A one-rider box let a busy approach turn at two riders a cycle (DC2 (314,-290) jammed for 40 game hours). |
+
 ## Sources
 
 1. Wikipedia, Idaho stop (France M12 rollout, Paris trial, counts): https://en.wikipedia.org/wiki/Idaho_stop

@@ -1281,11 +1281,15 @@ Citizens are rendered from their simulated positions every frame.
   one that has waited `BOX_STARVE_TICKS` (90): `room_past_junction`); a bike box at a signalled
   stop line with car lanes (waiting riders take places across the approach's full width in front
   of the cars, two columns to a car lane, at most six, and two rows, 0.8 m apart side by side:
-  `queue_spot`; [r29-cycling] the cars' stop line on a street stands `BIKE_BOX_DEPTH_M`, 6 m,
-  back from the crosswalk, behind the box: an advanced stop line). [r29-cycling] A queue leaves the green one after another: the first rider
+  `queue_spot`; [r29-cycling] rows 2 m apart; the cars' stop line on a street stands
+  `BIKE_BOX_DEPTH_M`, 5 m, back from the crosswalk, behind the box: an advanced stop line, the top
+  of the 3-5 m real boxes are painted at, the least that holds two rows; whether an approach has a
+  box and how deep is decided in one place, `riders::bike_box`). [r29-cycling] A queue leaves the green one after another: the first rider
   loses 1 s getting going, each one behind 0.5 s more than the one ahead (`START_UP_S`,
   `FOLLOW_START_S`: about 1.2 riders a second per metre of width, the dense end of the Delft and
-  London counts; not inside a junction, where it is rolling out of the way). A rider held behind
+  London counts, where the research proposed 0.8: kept because the game's queues stand dense,
+  two abreast across a full-width box, and denser queues leave faster (Wierbos 2021); 0.8 would
+  lengthen every bike trip for a city that is 56% bikes; not inside a junction, where it is rolling out of the way). A rider held behind
   one stopped inside a junction goes round it after `BOX_GAP_PATIENCE` (1) tick, not the 6 or
   30 it waits elsewhere: riders squeeze past to clear the box. The way in to a junction is the
   crosswalk best aligned with the ride among those into it (a ride straight through meets the
@@ -1293,7 +1297,11 @@ Citizens are rendered from their simulated positions every frame.
   Denmark): a rider turning right at a red, or going straight on at the top of a T (no street
   coming in from the right), goes on when nobody walks on the crosswalk where it rides over it or
   near its line on the one it rides into, and the traffic on the street it rides into is 3 s off
-  (`World::red_give_way`; counted in `peds.bike_red_give_ways_total`, not as red lights run). A
+  (`World::red_give_way`; counted in `peds.bike_red_give_ways_total`, not as red lights run),
+  and only with room past the junction, as on a green (it skipped that check before). Allowed at
+  every red in a district without Montreal's rule, with only a one-way check: the Paris guide's
+  exclusions (bus stops and lanes, tram track, close exits, a bike lane across car lanes) are
+  not built (todo). A
   district on Montreal's rule (`Policies::no_bike_turn_on_red`, remote `district`
   `no_bike_turn_on_red`) has none; there the bold turn right on red anyway, as an offence (half
   their boldness per roll, against 2% going straight). The right hook: drivers turning right
@@ -1307,7 +1315,14 @@ Citizens are rendered from their simulated positions every frame.
   the traffic at a signalled junction where
   a street has six lanes or more is taken in two stages (straight over on its own green to a turn
   box in the far corner beside the bike line, then on with the cross street's green:
-  `route_path`, `World::turn_box`). A rider crossing a street as a walker counts its wait from
+  `route_path`, `World::turn_box`). [r29-cycling] The turn box holds riders in a line back from
+  its spot, up to `TURN_BOX_ROWS` (3) in each place abreast where they fit in the junction's
+  corner; a rider finding it full waits at its own stop line like one finding the far side full
+  (`Rider::box_wait`, the ring breaker, the last resort: `room_past_junction`). Holding one in each
+  place with no limit on the wait, it let a busy approach on DC2 ((314,-290), all turning left in
+  two stages) turn at two riders a light cycle, and its queue grew for 40 game hours; and the
+  turn box's wait is taken only when it is the rider's stop (taken at the way in's red too, the
+  two waits restarted each other every tick). A rider crossing a street as a walker counts its wait from
   when it came to a stand in the queue (`Rider::stood_since`), and at an unmarked crossing, quick
   over it on the bike (`QUICK_CROSSER_MPS`), it needs only a lawful gap. No automatic mid-block zebras: the player
   places them (Road tool, Crosswalk; `crosswalk` remote command; `World::place_crosswalk`); an
