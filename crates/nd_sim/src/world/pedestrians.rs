@@ -428,9 +428,14 @@ impl World {
                     .map(|ls| ls.iter().map(|&l| (l, (net.lanes[l as usize].project(c.mid).0 - CROSSWALK_HALF - 0.3).max(0.0))).collect())
                     .unwrap_or_default();
                 if let (Some(_), Some(n)) = (signal, c.node) {
+                    // [r29-cycling] An advanced stop line: on a street the
+                    // cars stop `BIKE_BOX_DEPTH_M` short of the crosswalk,
+                    // behind the bike box the riders wait in (they were
+                    // drawn standing on the front cars).
+                    let back = if !c.ramp && roads.try_segment(c.segment).is_some_and(|sg| sg.kind == crate::roads::RoadKind::Street) { super::riders::BIKE_BOX_DEPTH_M } else { 0.0 };
                     for &(l, s) in &lanes {
                         if net.lanes[l as usize].end_node == n {
-                            stop_lines.insert(l, s);
+                            stop_lines.insert(l, (s - back).max(0.0));
                         }
                     }
                 }

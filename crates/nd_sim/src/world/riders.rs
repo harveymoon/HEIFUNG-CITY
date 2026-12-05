@@ -154,8 +154,12 @@ const BIKE_BOX_COLUMN_M: f32 = 2.0 * crate::rider_pose::ABREAST;
 const BIKE_BOX_COLUMNS_PER_LANE: u8 = 2;
 /// ...at most this many...
 const BIKE_BOX_COLUMNS: u8 = 6;
-/// ...and this many rows deep (about 4 m, Paris's box).
+/// ...and this many rows deep...
 const BIKE_BOX_ROWS: u8 = 2;
+/// ...[r29-cycling] with the cars' stop line this far back from the
+/// crosswalk (Paris paints 4 m; two rows of riders and the gap to the
+/// crosswalk), metres: `World::refresh_crossings`.
+pub(super) const BIKE_BOX_DEPTH_M: f32 = STOP_SHORT + BIKE_BOX_ROWS as f32 * FOLLOW_GAP;
 /// [r27-crossings] A two-stage left turn (turning across the traffic) at a
 /// signalled junction where either street has at least this many lanes
 /// (both ways together): over on the way in's green to the turn box, then

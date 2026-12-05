@@ -862,6 +862,18 @@ fn riders_at_a_red_fill_the_bike_box_beside_the_line() {
     // Six riders, two abreast, on the line alone stand three deep (6 m
     // back); with the box beside it, at most two.
     assert!(deepest < STOP_SHORT + 2.0 * FOLLOW_GAP + 0.2, "the queue reached {deepest} m back");
+    // [r29-cycling] The cars wait behind the box: their stop line stands
+    // `BIKE_BOX_DEPTH_M` short of the crosswalk.
+    let node = w.walk.crossings[cr as usize].node.unwrap();
+    let mut seen = 0;
+    for &(l, s) in &w.peds.crossings[cr as usize].lanes {
+        if w.traffic.net.lanes[l as usize].end_node == node {
+            let line = w.traffic.peds.stop_lines[&l];
+            assert!(line <= s - BIKE_BOX_DEPTH_M + 0.01, "the cars' stop line {line} m along, the crosswalk at {s}");
+            seen += 1;
+        }
+    }
+    assert!(seen >= 1, "a lane into the junction");
 }
 
 /// [r27-crossings] A rider's stand (`Rider::stood_since`) runs from
