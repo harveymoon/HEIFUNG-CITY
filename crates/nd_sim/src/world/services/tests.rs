@@ -987,7 +987,7 @@ fn a_feud_killing_is_grieved_investigated_and_the_known_killer_mostly_caught() {
             let worked = inc.resolved.unwrap() - on_scene_from.expect("the police came");
             assert!(worked as f32 >= HOMICIDE_WORK - 2.0, "a long investigation: {worked} min");
             assert!(w.services.in_custody(killer));
-            assert!(w.social.news.iter().any(|n| n.text.contains("arrested") && n.text.contains(&vname)));
+            assert!(w.social.news.iter().any(|n| n.text.contains("arrested") && n.text.contains(&vname)), "seed {seed}: the arrest is in the news");
             let c = w.services.custody.iter().find(|c| c.citizen == killer).unwrap();
             assert!(!c.jailed || c.until >= w.clock.tick + (HOMICIDE_SENTENCE_DAYS.0 - 1) * 1440, "a long sentence");
         }

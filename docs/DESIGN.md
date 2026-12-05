@@ -1279,7 +1279,8 @@ Citizens are rendered from their simulated positions every frame.
   a far side that has stood as long, goes in: `room_past_junction`); a bike box at a signalled
   stop line with car lanes (waiting riders take places across the approach's full width in front
   of the cars, two columns to a car lane, at most six, and two rows, 0.8 m apart side by side:
-  `queue_spot`). [r29-cycling] A queue leaves the green one after another: the first rider
+  `queue_spot`; [r29-cycling] the cars' stop line on a street stands `BIKE_BOX_DEPTH_M`, 6 m,
+  back from the crosswalk, behind the box: an advanced stop line). [r29-cycling] A queue leaves the green one after another: the first rider
   loses 1 s getting going, each one behind 0.5 s more than the one ahead (`START_UP_S`,
   `FOLLOW_START_S`: about 1.2 riders a second per metre of width, the dense end of the Delft and
   London counts; not inside a junction, where it is rolling out of the way). A rider held behind
