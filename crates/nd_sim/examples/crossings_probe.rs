@@ -132,18 +132,20 @@ fn main() {
     let start = w.clock.tick;
     let end = start + hours * 60;
     // Junction boxes: (centre, radius) of every node where three or more streets meet.
-    let boxes: Vec<(glam::Vec2, f32)> = (0..w.roads.nodes.len())
+    let boxes: Vec<(glam::Vec2, f32, u32)> = (0..w.roads.nodes.len())
         .map(|i| nd_sim::roads::NodeId(i as u32))
         .filter(|&n| w.roads.street_degree(n) >= 3)
-        .map(|n| (w.roads.node(n).pos, w.roads.streets_at(n).map(|s| w.roads.segment(s).half_width()).fold(0.0f32, f32::max)))
+        .map(|n| (w.roads.node(n).pos, w.roads.streets_at(n).map(|s| w.roads.segment(s).half_width()).fold(0.0f32, f32::max), n.0))
         .collect();
     let mut box_grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
-    for (i, (p, _)) in boxes.iter().enumerate() {
+    for (i, (p, _, _)) in boxes.iter().enumerate() {
         box_grid.entry(((p.x / 40.0).floor() as i32, (p.y / 40.0).floor() as i32)).or_default().push(i);
     }
-    let in_box = |p: glam::Vec2| {
+    // [r29-cycling] The node of the junction core (within the widest
+    // street's half width of the node) `p` stands in, if any.
+    let in_box = |p: glam::Vec2| -> Option<u32> {
         let (cx, cy) = ((p.x / 40.0).floor() as i32, (p.y / 40.0).floor() as i32);
-        (-1..=1).any(|dx| (-1..=1).any(|dy| box_grid.get(&(cx + dx, cy + dy)).is_some_and(|v| v.iter().any(|&i| boxes[i].0.distance(p) < boxes[i].1))))
+        (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy))).find_map(|k| box_grid.get(&k).and_then(|v| v.iter().find(|&&i| boxes[i].0.distance(p) < boxes[i].1).map(|&i| boxes[i].2)))
     };
     // Junction boxes as the game draws them: inside every junction
     // crosswalk of the node (past the stop lines), by node.
@@ -212,6 +214,10 @@ fn main() {
     let mut seen_crash: HashSet<u32> = w.driving.recent.iter().map(|r| r.id).collect();
     let mut crash_causes: std::collections::BTreeMap<String, u32> = Default::default();
     let mut bike_trip_min: Vec<f32> = Vec::new();
+    let mut core_where: std::collections::BTreeMap<&'static str, u64> = Default::default();
+    let mut unmarked_by_node: HashMap<u32, (u64, std::collections::BTreeMap<String, u64>)> = HashMap::new();
+    let mut right_hooks: HashSet<(nd_sim::traffic::CarId, CitizenId)> = HashSet::new();
+    let mut right_hook_n = 0u64;
     // Car trips (any with a car leg) and bike trips (a bike and nothing
     // else but walking to and from it), finished.
     let collect = |w: &World, seen: &mut HashSet<_>, mins: &mut Vec<f32>, bikes: &mut Vec<f32>| {
@@ -296,8 +302,39 @@ fn main() {
                     }
                 }
                 TravelMode::Bike => {
-                    if c.pos.distance(c.prev_pos) < 0.05 && in_box(c.pos) {
+                    if let Some(n) = in_box(c.pos).filter(|_| c.pos.distance(c.prev_pos) < 0.05) {
                         riders_in_box += 1;
+                        // [r29-cycling] Where in the core: past the
+                        // junction's crosswalks, short of them (at a stop
+                        // line or in its queue, inside the widest street's
+                        // half width), or at a junction with no open
+                        // junction crosswalk (a roundabout, unmarked).
+                        let ring = w.roads.node(nd_sim::roads::NodeId(n)).segments.iter().any(|&s| w.roads.try_segment(s).is_some_and(|sg| sg.ring));
+                        let what = if !inner.contains_key(&n) {
+                            if ring { "roundabout (no junction crosswalk)" } else { "no open junction crosswalk" }
+                        } else if in_inner(c.pos).is_some() {
+                            "past the crosswalks"
+                        } else {
+                            "short of the crosswalks (stop line, queue)"
+                        };
+                        *core_where.entry(what).or_default() += 1;
+                        if what == "no open junction crosswalk" {
+                            let r = w.peds.riders.get(&id);
+                            let why = match r.and_then(|r| r.waiting) {
+                                Some((cr, _)) => {
+                                    let x = &w.walk.crossings[cr as usize];
+                                    let lit = w.peds.crossings.get(cr as usize).is_some_and(|i| i.signal.is_some());
+                                    let whose = if x.node.is_some_and(|m| m.0 == n) { "this junction's" } else if x.node.is_some() { "another junction's" } else { "a mid-block" };
+                                    format!("waiting at {whose} {:?}{}{}", x.kind, if lit { " lit" } else { "" }, if r.is_some_and(|r| r.box_wait.is_some()) { ", for room" } else { "" })
+                                }
+                                None if r.is_some_and(|r| r.queue > 0) => format!("queued ({})", head_of(&w, id, n)),
+                                None if r.is_some_and(|r| r.held > 0) => "held behind a rider".to_string(),
+                                None => "other".to_string(),
+                            };
+                            let e = unmarked_by_node.entry(n).or_default();
+                            e.0 += 1;
+                            *e.1.entry(why).or_default() += 1;
+                        }
                     }
                     if let Some(node) = in_inner(c.pos).filter(|_| c.pos.distance(c.prev_pos) < 0.05) {
                         let r = w.peds.riders.get(&id);
@@ -376,6 +413,37 @@ fn main() {
                     let hit = (-1..=1).any(|dx| (-1..=1).any(|dy| walkers_on.get(&(cx + dx, cy + dy)).is_some_and(|v| v.iter().any(|&p| nd_sim::geom::project_on_segment(p, c.prev_pos, c.pos).1.distance(p) < 0.9))));
                     bike_walker += hit as u64;
                 }
+            }
+        }
+        // [r29-cycling] Right hooks: a car moving on a right-turn connector
+        // with a moving rider within 2.5 m of its body heading the way the
+        // car came in (straight on beside it), once per car and rider.
+        {
+            let mut riders_at: HashMap<(i32, i32), Vec<(CitizenId, glam::Vec2, glam::Vec2)>> = HashMap::new();
+            for (id, c) in w.citizens.iter() {
+                if c.mode == TravelMode::Bike && c.activity.is_traveling() && c.pos.distance(c.prev_pos) > 1.0 {
+                    riders_at.entry(((c.pos.x / 8.0).floor() as i32, (c.pos.y / 8.0).floor() as i32)).or_default().push((id, c.pos, (c.pos - c.prev_pos).normalize_or_zero()));
+                }
+            }
+            for lane in w.traffic.net.lanes.iter().filter(|l| l.is_connector() && l.turn > 0 && !l.cars.is_empty()) {
+                let came = lane.point_at(0.0).1;
+                for &cid in &lane.cars {
+                    let Some(car) = w.traffic.cars.get(cid).filter(|c| c.v >= 1.0) else { continue };
+                    let tail = car.pos - glam::Vec2::from_angle(car.heading) * car.length();
+                    let (cx, cy) = ((car.pos.x / 8.0).floor() as i32, (car.pos.y / 8.0).floor() as i32);
+                    for dx in -1..=1 {
+                        for dy in -1..=1 {
+                            for &(rid, p, d) in riders_at.get(&(cx + dx, cy + dy)).into_iter().flatten() {
+                                if d.dot(came) > 0.85 && nd_sim::geom::project_on_segment(p, tail, car.pos).1.distance(p) < 2.5 && right_hooks.insert((cid, rid)) {
+                                    right_hook_n += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if right_hooks.len() > 200_000 {
+                right_hooks.clear();
             }
         }
         let tr = &w.traffic;
@@ -460,12 +528,17 @@ fn main() {
         if (tick - start) % 360 == 0 {
             collect(&w, &mut seen_trips, &mut car_trip_min, &mut bike_trip_min);
         }
-        if (tick - start) % 720 == 0 {
+        if (tick - start) % 360 == 0 {
             // [r29-cycling] Riders standing now, and how long the waits for
-            // room past a junction and at a stop have run.
-            let (mut standing, mut box_waits, mut box_long, mut stop_long, mut longest) = (0u32, 0u32, 0u32, 0u32, 0u64);
+            // room past a junction and at a stop have run; riders who have
+            // stood (or inched up a queue) 60+ minutes, which must stay flat.
+            let (mut standing, mut box_waits, mut box_long, mut stop_long, mut longest, mut stood60) = (0u32, 0u32, 0u32, 0u32, 0u64, 0u32);
             for (id, c) in w.citizens.iter() {
-                if c.mode != TravelMode::Bike || !c.activity.is_traveling() || c.pos.distance(c.prev_pos) > 0.05 {
+                if c.mode != TravelMode::Bike || !c.activity.is_traveling() {
+                    continue;
+                }
+                stood60 += w.peds.riders.get(&id).is_some_and(|r| r.stood_since > 0 && tick.saturating_sub(r.stood_since) >= 60) as u32;
+                if c.pos.distance(c.prev_pos) > 0.05 {
                     continue;
                 }
                 standing += 1;
@@ -489,7 +562,7 @@ fn main() {
                 }
             }
             let hungry = w.citizens.values().filter(|c| c.satiety < 0.3).count();
-            println!("  d{} {:02}h: riders standing {standing}, waiting for room {box_waits} (30+ min {box_long}), other waits 30+ min {stop_long}, longest wait {longest} min; hungry {hungry} of {}", w.clock.day(), w.clock.hour(), w.citizens.len());
+            println!("  d{} {:02}h: riders standing {standing}, waiting for room {box_waits} (30+ min {box_long}), other waits 30+ min {stop_long}, standing 60+ min {stood60}, longest wait {longest} min; hungry {hungry} of {}", w.clock.day(), w.clock.hour(), w.citizens.len());
             println!("  d{} {:02}h: give-way s {:.0} (people {:.0}), red lights run {}, jaywalks {}", w.clock.day(), w.clock.hour(), yield_s, yield_people.get("crossing").unwrap_or(&0.0) + yield_people.get("unmarked").unwrap_or(&0.0), w.peds.red_lights_run_total - p0.0, w.peds.jaywalks_total - p0.1);
         }
     }
@@ -504,6 +577,7 @@ fn main() {
         println!("  by cause: {cause}: near misses {near} hit {hit}");
     }
     println!("bike-walker conflicts (a moving rider through a walker on a crossing) {bike_walker}");
+    println!("right hooks (a car turning right past a rider going straight on beside it, within 2.5 m) {right_hook_n}");
     println!("stuck walkers: stands of 15+ min {stands15}, stuck steps {} stuck replans {}", p.stuck_steps_total - p0.4, p.stuck_replans_total - p0.5);
     println!("  stands of 15+ min by crossing: {stands_by:?}");
     println!("rider-minutes standing inside a junction (past its crosswalks) {}: {:?}", inner_why.values().sum::<u64>(), inner_why);
@@ -517,6 +591,16 @@ fn main() {
     }
     println!("  of which outside two-stage turn boxes {}", inner_why.iter().filter(|(k, _)| !k.contains("turn box")).map(|(_, v)| v).sum::<u64>());
     println!("walker-minutes waiting at kerbs {walker_wait_min}, rider-minutes waiting {rider_wait_min}, rider-minutes standing inside a junction box {riders_in_box}");
+    println!("  junction box minutes by where: {core_where:?}");
+    let mut worst: Vec<_> = unmarked_by_node.iter().collect();
+    worst.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(a.0.cmp(b.0)));
+    for (n, (total, why)) in worst.iter().take(6) {
+        let p = w.roads.node(nd_sim::roads::NodeId(**n)).pos;
+        let lit = w.traffic.net.node_intersection.get(**n as usize).and_then(|&k| w.traffic.net.intersections.get(k)).is_some_and(|i| i.signalized);
+        let mut v: Vec<_> = why.iter().collect();
+        v.sort_by(|a, b| b.1.cmp(a.1));
+        println!("    no-crosswalk junction ({:.0},{:.0}){}: {total}: {:?}", p.x, p.y, if lit { " signalled" } else { "" }, &v[..v.len().min(4)]);
+    }
     let people = yield_people.get("crossing").unwrap_or(&0.0) + yield_people.get("unmarked").unwrap_or(&0.0);
     println!(
         "car give-way {:.0} vehicle-s; for people {:.0} s ({:.0}%: crossing {:.0}, unmarked {:.0}); person in its lane {:.0}, next lane {:.0}, 7 m+ {:.0}, nobody {:.0}; red light {:.0} s",
