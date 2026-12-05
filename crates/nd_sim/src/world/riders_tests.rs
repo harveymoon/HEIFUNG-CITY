@@ -691,7 +691,7 @@ fn a_rider_waits_at_the_stop_line_while_the_far_side_of_the_junction_is_full() {
     let d = (path[1] - path[0]).normalize();
     let far = on_path(&path, centre, out, -(mid_out + CROSSWALK_HALF + 1.0));
     rider(&mut w, ids[0], seeds(|c, _| c > 0.85, 1)[0], path);
-    let mut held_on_green = 0;
+    let (mut held_on_green, mut room_waits) = (0, 0);
     for t in 0..BOX_RING_TICKS + 20 {
         stand(&mut w, &ids[1..], far, d);
         let green = w.approach_green(k, ap);
@@ -701,10 +701,13 @@ fn a_rider_waits_at_the_stop_line_while_the_far_side_of_the_junction_is_full() {
         assert!(out_of(c.pos, centre, out) > mid_out + CROSSWALK_HALF - 0.1, "tick {t}: stands at its own stop line");
         if green && c.pos.distance(c.prev_pos) < 0.01 {
             held_on_green += 1;
+            // [third fix pass] Waiting for room while the room check holds
+            // it (set afresh each tick: not left over from an earlier one).
+            room_waits += w.peds.riders[&ids[0]].box_wait.is_some() as u32;
         }
     }
     assert!(held_on_green >= 10, "held at the line on its greens for want of room: {held_on_green} ticks");
-    assert!(w.peds.riders[&ids[0]].box_wait.is_some(), "waiting for room past the junction");
+    assert!(room_waits >= 10, "waiting for room past the junction: {room_waits} ticks");
     // The far side clears: on it goes.
     for &b in &ids[1..] {
         w.citizens[b].activity = Activity::Idle;
@@ -774,30 +777,30 @@ fn riders_waiting_for_room_go_first_when_it_opens() {
     feet.box_waiters.insert(key, (vec![tick - 5], 0));
     let (mut newcomer, mut waiter) = (Rider::default(), Rider { box_wait: Some(key), ..Default::default() });
     // One place opens: the newcomer leaves it to the one waiting.
-    assert!(!World::claim_room(&mut feet, node, out, [1, 0], &mut newcomer, 0, tick), "the newcomer waits");
+    assert!(!World::claim_room(&mut feet, key, [1, 0], &mut newcomer, 0, tick, false), "the newcomer waits");
     assert_eq!(newcomer.box_wait, Some(key), "and now waits for room itself");
-    assert!(World::claim_room(&mut feet, node, out, [1, 0], &mut waiter, 0, tick - 5), "the one waiting goes");
+    assert!(World::claim_room(&mut feet, key, [1, 0], &mut waiter, 0, tick - 5, true), "the one waiting goes");
     assert_eq!(waiter.box_wait, None);
     // Two places: once the one waiting has taken its, the newcomer too.
     let mut feet = w.feet_begin();
     feet.box_waiters.insert(key, (vec![tick - 5], 0));
     let (mut newcomer, mut waiter) = (Rider::default(), Rider { box_wait: Some(key), ..Default::default() });
-    assert!(World::claim_room(&mut feet, node, out, [2, 0], &mut waiter, 0, tick - 5));
-    assert!(World::claim_room(&mut feet, node, out, [2, 0], &mut newcomer, 0, tick), "room for both");
+    assert!(World::claim_room(&mut feet, key, [2, 0], &mut waiter, 0, tick - 5, true));
+    assert!(World::claim_room(&mut feet, key, [2, 0], &mut newcomer, 0, tick, false), "room for both");
     // Among those waiting, the longest waiting first, whoever rides first.
     let mut feet = w.feet_begin();
     feet.box_waiters.insert(key, (vec![tick - 40, tick - 3], 0));
     let (mut old, mut young) = (Rider { box_wait: Some(key), ..Default::default() }, Rider { box_wait: Some(key), ..Default::default() });
-    assert!(!World::claim_room(&mut feet, node, out, [1, 0], &mut young, 0, tick - 3), "the later one leaves the place to the earlier");
-    assert!(World::claim_room(&mut feet, node, out, [1, 0], &mut old, 0, tick - 40), "the one waiting longest goes");
+    assert!(!World::claim_room(&mut feet, key, [1, 0], &mut young, 0, tick - 3, true), "the later one leaves the place to the earlier");
+    assert!(World::claim_room(&mut feet, key, [1, 0], &mut old, 0, tick - 40, true), "the one waiting longest goes");
     // But the head of a queue before one further back in it that began to
     // wait earlier (it cannot use the place: the head stands in its way).
     let mut feet = w.feet_begin();
     let (head, back) = (box_rank(0, tick - 3), box_rank(2, tick - 40));
     feet.box_waiters.insert(key, (vec![head, back], 0));
     let (mut h, mut b) = (Rider { box_wait: Some(key), ..Default::default() }, Rider { box_wait: Some(key), ..Default::default() });
-    assert!(!World::claim_room(&mut feet, node, out, [1, 0], &mut b, 0, back), "the one further back leaves the place to the head");
-    assert!(World::claim_room(&mut feet, node, out, [1, 0], &mut h, 0, head), "the head of the queue goes");
+    assert!(!World::claim_room(&mut feet, key, [1, 0], &mut b, 0, back, true), "the one further back leaves the place to the head");
+    assert!(World::claim_room(&mut feet, key, [1, 0], &mut h, 0, head, true), "the head of the queue goes");
 }
 
 /// [r29-cycling] A queue at a red leaves on the green one after another,
@@ -1479,4 +1482,105 @@ fn a_stop_inside_another_junction_is_moved_to_its_edge() {
     assert!((path[0] + d * short).distance(centre) >= r - 0.3, "to the core's edge");
     assert!((path[0] + d * (short + STOP_SHORT + 0.5)).distance(centre) < r + 0.5, "a metre short of it");
     assert_eq!(w.short_of_cores(path[0], d, at, Some(n)), at, "the junction's own stop stays");
+}
+
+/// [third fix pass] A compound junction: two signalled junctions with no
+/// crosswalk 20 m apart on a street, where two avenues cross it, their
+/// cores overlapping over the street's bike line. A rider at
+/// the first one's edge sees the second one's red as no room past the
+/// first (it would stand inside the first at the second's edge: DC2's node
+/// 391 and (159,155)), and room once it is green.
+#[test]
+fn a_close_junctions_red_holds_a_rider_at_the_first_ones_edge() {
+    let mut w = town_of(&[
+        (vec![Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1),
+        (vec![Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 3, 3),
+        (vec![Vec2::new(20.0, -300.0), Vec2::new(20.0, 300.0)], 3, 3),
+    ]);
+    without_crosswalks(&mut w, Vec2::ZERO);
+    without_crosswalks(&mut w, Vec2::new(20.0, 0.0));
+    let core = |w: &World, p: Vec2| w.peds.cores.iter().find(|c| c.1.distance(p) < 1.0 && c.3).map(|c| (c.0, c.2)).expect("a core with no crosswalk");
+    let ((n1, r1), (n2, r2)) = (core(&w, Vec2::ZERO), core(&w, Vec2::new(20.0, 0.0)));
+    assert!(r1 + r2 > 20.0, "the cores overlap: {r1} + {r2}");
+    // Eastbound on the avenue's shoulder.
+    let d = Vec2::X;
+    let street = w.roads.segment(w.roads.nearest_where(Vec2::new(-40.0, 0.0), |s| s.is_street()).expect("the street").0).half_width();
+    let side = Vec2::new(-d.y, d.x) * (street - crate::roads::SHOULDER * 0.5);
+    let edge = |r: f32| (r * r - side.length_squared()).max(0.0).sqrt();
+    assert!(20.0 - edge(r2) < edge(r1), "the second's edge on the bike line lies inside the first");
+    let start = Vec2::new(-edge(r1) - 1.5, 0.0) + side;
+    let rest = vec![Vec2::new(120.0, 0.0) + side];
+    let into2 = Vec2::new(20.0 - edge(r2) + 0.5, 0.0) + side;
+    let arm2 = w.arm_ridden_in(n2, into2, d).expect("rides into the second along the avenue");
+    let (k, ap) = w.arm_signal(n2, arm2).expect("the second is signalled");
+    let id = w.citizens.keys().next().unwrap();
+    until_red(&mut w, k, ap);
+    // At the first one's edge (in the tick's snapshot of riders).
+    rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], vec![start, rest[0]]);
+    assert!(w.red_into(n2, into2, d), "the second's light is red for the ride");
+    let mut feet = w.feet_begin();
+    let mut r = Rider::default();
+    assert!(!w.room_past_junction(id, &mut r, n1, start, 1.0, &rest, 0, false, &mut feet), "no room past the first: the ride would stop inside it");
+    assert!(r.box_wait.is_some(), "it waits for room at its edge (bounded by the safety nets)");
+    let mut guard = 0;
+    while !w.approach_green(k, ap) && guard < 400 {
+        run(&mut w, 1);
+        guard += 1;
+    }
+    rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], vec![start, rest[0]]);
+    let mut feet = w.feet_begin();
+    let mut r = Rider::default();
+    assert!(w.room_past_junction(id, &mut r, n1, start, 1.0, &rest, 0, false, &mut feet), "room on the second's green");
+}
+
+/// [third fix pass] A wait for room lasts only while the room check holds
+/// the rider: one that waited for room and now stands at a red (no room
+/// check) is no longer among those waiting, so it holds no place past the
+/// junction against riders on the green.
+#[test]
+fn a_rider_at_a_red_holds_no_place_past_the_junction() {
+    let mut w = town();
+    let (cr, k, ap, centre, out) = arm(&w);
+    let mid_out = out_of(w.walk.crossings[cr as usize].mid, centre, out);
+    until_red(&mut w, k, ap);
+    let id = w.citizens.keys().next().unwrap();
+    let node = w.walk.crossings[cr as usize].node.unwrap();
+    let path = shoulder(&w, centre, out, mid_out + CROSSWALK_HALF + 3.0, -80.0);
+    rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], path);
+    w.peds.riders.insert(id, Rider { box_wait: Some((node.0, 0)), ..Default::default() });
+    run(&mut w, 1);
+    assert!(!w.approach_green(k, ap), "still red");
+    assert_eq!(w.peds.riders[&id].box_wait, None, "waiting at the red, not for room");
+    assert!(!w.feet_begin().box_rank.contains_key(&id), "not among those waiting for room");
+}
+
+/// [third fix pass] Route choice round a chronic jam: a junction where the
+/// riders who stopped have been waiting several light cycles costs a ride
+/// through it as much riding as the wait (`World::bike_route`); one that
+/// keeps nobody longer than a cycle costs nothing, and the cost fades.
+#[test]
+fn riders_choose_a_way_round_a_junction_that_keeps_them_waiting() {
+    let mut w = town_of(&[
+        (vec![Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1),
+        (vec![Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 1, 1),
+        (vec![Vec2::new(-100.0, 0.0), Vec2::new(-100.0, 60.0), Vec2::new(100.0, 60.0), Vec2::new(100.0, 0.0)], 1, 1),
+    ]);
+    let near = |w: &World, p: Vec2| NodeId(w.roads.nodes.iter().position(|n| n.pos.distance(p) < 1.0 && !n.segments.is_empty()).expect("a node there") as u32);
+    let (a, b, mid) = (near(&w, Vec2::new(-100.0, 0.0)), near(&w, Vec2::new(100.0, 0.0)), near(&w, Vec2::ZERO));
+    let straight = w.bike_route(a, b).expect("a way");
+    assert!(straight.contains(&mid), "straight through the crossroads");
+    // A wait of about a light cycle: no cost.
+    w.note_junction_wait(RIDER_CORE_STOP | mid.0, JAM_FREE_TICKS as u64 - 2);
+    assert_eq!(w.junction_delay_m(mid), 0.0);
+    assert!(w.bike_route(a, b).unwrap().contains(&mid));
+    // Riders there wait an hour: the way round.
+    for _ in 0..20 {
+        w.note_junction_wait(RIDER_CORE_STOP | mid.0, 60);
+    }
+    assert!(w.junction_delay_m(mid) > 120.0, "worth more than the way round: {}", w.junction_delay_m(mid));
+    assert!(!w.bike_route(a, b).unwrap().contains(&mid), "round the jam");
+    // Forgotten a day later with nobody stopping there.
+    run(&mut w, 24 * 60);
+    assert!(w.junction_delay_m(mid) < 1.0, "faded: {}", w.junction_delay_m(mid));
+    assert!(w.bike_route(a, b).unwrap().contains(&mid));
 }

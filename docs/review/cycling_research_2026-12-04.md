@@ -133,6 +133,18 @@ The `crossings_probe` numbers already used: rider-minutes standing inside juncti
 | Turn box | Holds up to 3 riders in each place abreast; a full one makes riders wait at their stop line with the same ring breaker and last resort as a full far side | A one-rider box let a busy approach turn at two riders a cycle (DC2 (314,-290) jammed for 40 game hours). |
 | Stop at the stop line, never in the junction (8.1.1) | Second fix pass: a signalled junction with no open crosswalk gets a stop line at the edge of its core (riders rode through its reds before), and a stop ahead that would stand inside it holds the rider at its edge | DC2's (159,155): 50k rider-minutes in two days stood inside it at the next junction's stop line 12 m from its middle. |
 
+### 9.1 Third fix pass (2026-12-05): where the waits went, and what was changed
+
+Measured with `crossings_probe` 48 h on the three test cities; numbers are d02122cf / fix 2 / fix 3.
+
+- **Compound junctions.** Junctions whose boxes touch are one box to a rider: the room check reads the light of every junction the way through crosses, with or without a crosswalk (`red_into`), and any stop on the way through (`way_through_stop`). Before, the light of a junction with no crosswalk was never read from the junction before it (DC2 node 391 and (159,155)).
+- **Stops inside a junction are now part of the room check**, so the safety nets bound them. Before, `stop_inside_ahead` was a hold of its own with no limit, and the core-edge wait was keyed by a stop the rider was not waiting for: waits of 2-3 hours.
+- **Stale waits for room.** A rider that had waited for room and then stood at a red kept its place among the waiters, and riders with the green stood behind it. Now a wait for room lasts only the tick its check holds the rider.
+- **Arms with no crosswalk at a junction that has crosswalks** get a stop line at the core's edge, as bare junctions have.
+- **Route choice round chronic jams** (research 8.1.8, the reroute half): a junction's smoothed wait beyond a light cycle counts as that much riding. Measured effect is small (DC2 rider-minutes waiting 666k without it, 641k with it). The other half of 8.1.8 (dismount and cross on the walk light) is not built.
+- **Where the extra waiting is.** It is mostly lights riders now obey. A variant that let riders through the reds of signalled junctions with no crosswalk, as d02122cf did, had 572k / 164k / 352k rider-minutes waiting against 641k / 248k / 373k. Those junctions number 24 on DC2, 19 on the big city and 4 on the island. The rest comes from waiting outside full junctions and from giving way to walkers stepping into the rider's line (fix 2: about 33k on the big city).
+- **Right hook.** A driver from the rider's own way now also gives way while the rider waits at the red to go straight on. Traffic moves before riders in a tick, so the hold set as the rider rode in came a tick late. Measured right hooks: 8,047 / 7,258 / 6,562 on DC2.
+
 ## Sources
 
 1. Wikipedia, Idaho stop (France M12 rollout, Paris trial, counts): https://en.wikipedia.org/wiki/Idaho_stop

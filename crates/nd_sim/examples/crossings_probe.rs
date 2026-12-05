@@ -68,6 +68,31 @@ fn spot(w: &World, at: glam::Vec2) {
     }
     lines.sort();
     println!("   {} riders standing (junction r {radius:.1} at ({:.0},{:.0}))", lines.len(), centre.x, centre.y);
+    // [third fix pass] The lights of the junctions near: each approach's
+    // street (heading out of the junction) and whether it has the green to
+    // go straight or right now.
+    for i in 0..w.roads.nodes.len() {
+        let n = nd_sim::roads::NodeId(i as u32);
+        if w.roads.street_degree(n) < 3 || w.roads.node(n).pos.distance(at) > 40.0 {
+            continue;
+        }
+        let Some(&k) = w.traffic.net.node_intersection.get(i) else { continue };
+        let Some(inter) = w.traffic.net.intersections.get(k).filter(|x| x.signalized) else { continue };
+        let at_n = w.roads.node(n).pos;
+        let arms: Vec<String> = inter
+            .arms
+            .iter()
+            .enumerate()
+            .map(|(ap, &sid)| {
+                let sg = w.roads.segment(sid);
+                let o = if sg.a == n { sg.b } else { sg.a };
+                let out = (w.roads.node(o).pos - at_n).normalize_or_zero();
+                let green = inter.connectors.iter().any(|&(l, a)| a == ap && w.traffic.net.lanes[l as usize].turn >= 0 && w.traffic.net.lanes[l as usize].green);
+                format!("ap{ap} out {:.2} {}", out.y.atan2(out.x), if green { "GREEN" } else { "red" })
+            })
+            .collect();
+        println!("    lights at node {i} ({:.0},{:.0}): phase {} of {:?} timer {:.1}: {}", at_n.x, at_n.y, inter.phase, inter.phases, inter.timer, arms.join(", "));
+    }
     // [r29-cycling] The crosswalks round it.
     if w.clock.minute_of_day() == 17 * 60 {
         for (k, x) in w.walk.crossings.iter().enumerate() {
@@ -77,7 +102,7 @@ fn spot(w: &World, at: glam::Vec2) {
             }
         }
     }
-    for l in lines.iter().take(30) {
+    for l in lines.iter().take(80) {
         println!("{l}");
     }
     for (id, c) in w.traffic.cars.iter() {
@@ -222,6 +247,7 @@ fn main() {
     let mut bike_trip_min: Vec<f32> = Vec::new();
     let mut core_where: std::collections::BTreeMap<&'static str, u64> = Default::default();
     let mut wait_at: std::collections::BTreeMap<String, u64> = Default::default();
+    let mut core_edge_by: HashMap<u32, (u64, u64)> = HashMap::new();
     let mut core_why: std::collections::BTreeMap<(&'static str, String), u64> = Default::default();
     let mut unmarked_by_node: HashMap<u32, (u64, std::collections::BTreeMap<String, u64>)> = HashMap::new();
     let mut right_hooks: HashSet<(nd_sim::traffic::CarId, CitizenId)> = HashSet::new();
@@ -316,6 +342,10 @@ fn main() {
                             if let Some((k, _)) = r.waiting {
                                 let room = if r.box_wait.is_some() { ", for room" } else { "" };
                                 let what = if k & nd_sim::pedestrians::RIDER_CORE_STOP != 0 {
+                                    // [third fix pass] By node too.
+                                    let e = core_edge_by.entry(k & !nd_sim::pedestrians::RIDER_CORE_STOP).or_default();
+                                    e.0 += 1;
+                                    e.1 += r.box_wait.is_some() as u64;
                                     format!("a junction's core edge (no crosswalk){room}")
                                 } else {
                                     let x = &w.walk.crossings[k as usize];
@@ -564,8 +594,36 @@ fn main() {
         }
         if let Some(at) = spot_at {
             let m = w.clock.minute_of_day();
+            // [third fix pass] From `ND_SPOT_HOUR` (default 17) for 3 hours.
+            let h0: u32 = std::env::var("ND_SPOT_HOUR").ok().and_then(|s| s.parse().ok()).unwrap_or(17);
+            let m = (m as u32 + 24 * 60 - (h0 - 17) * 60) % (24 * 60);
             if (17 * 60..=20 * 60).contains(&m) && m % 20 == 0 {
                 spot(&w, at);
+            }
+            // [third fix pass] Each tick from 18:40 to 19:00: the riders
+            // that rode into the junction's core (from outside it) by the way
+            // they came, the lights, and those standing within 30 m.
+            if (18 * 60 + 40..19 * 60).contains(&m) {
+                if let Some(n) = (0..w.roads.nodes.len()).map(|i| nd_sim::roads::NodeId(i as u32)).filter(|&n| w.roads.street_degree(n) >= 3).min_by(|a, b| w.roads.node(*a).pos.distance(at).total_cmp(&w.roads.node(*b).pos.distance(at))) {
+                    let c0 = w.roads.node(n).pos;
+                    let r0 = w.roads.streets_at(n).map(|s| w.roads.segment(s).half_width()).fold(0.0f32, f32::max);
+                    let mut by: std::collections::BTreeMap<i32, u32> = Default::default();
+                    let mut standing = 0;
+                    for (_, c) in w.citizens.iter() {
+                        if c.mode != TravelMode::Bike || !c.activity.is_traveling() || c.pos.distance(c0) > 30.0 {
+                            continue;
+                        }
+                        if c.pos.distance(c.prev_pos) < 0.05 {
+                            standing += 1;
+                        }
+                        if c.prev_pos.distance(c0) >= r0 && nd_sim::geom::project_on_segment(c0, c.prev_pos, c.pos).1.distance(c0) < r0 {
+                            let from = c.prev_pos - c0;
+                            *by.entry((from.y.atan2(from.x) * 10.0).round() as i32).or_default() += 1;
+                        }
+                    }
+                    let lights = w.traffic.net.node_intersection.get(n.0 as usize).and_then(|&k| w.traffic.net.intersections.get(k)).map(|inter| (0..inter.arms.len()).map(|ap| if inter.connectors.iter().any(|&(l, a)| a == ap && w.traffic.net.lanes[l as usize].turn >= 0 && w.traffic.net.lanes[l as usize].green) { 'G' } else { 'r' }).collect::<String>());
+                    println!("    tick {m}: lights {lights:?} standing {standing} in from (bearing x10: riders) {by:?}");
+                }
             }
         }
         if (tick - start) % 360 == 0 {
@@ -639,6 +697,22 @@ fn main() {
     println!("  of which outside two-stage turn boxes {}", inner_why.iter().filter(|(k, _)| !k.contains("turn box")).map(|(_, v)| v).sum::<u64>());
     println!("walker-minutes waiting at kerbs {walker_wait_min}, rider-minutes waiting {rider_wait_min}, rider-minutes standing inside a junction box {riders_in_box}");
     println!("  junction box minutes by where: {core_where:?}");
+    {
+        // [third fix pass] Where the stands at core edges are, and what the
+        // riders' route choice now counts each such junction (its smoothed
+        // wait, ticks).
+        let mut v: Vec<(u32, (u64, u64))> = core_edge_by.iter().map(|(k, x)| (*k, *x)).collect();
+        v.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(a.0.cmp(&b.0)));
+        for (n, (all, room)) in v.iter().take(8) {
+            let id = nd_sim::roads::NodeId(*n);
+            let sig = w.traffic.net.node_intersection.get(*n as usize).and_then(|&k| w.traffic.net.intersections.get(k)).is_some_and(|i| i.signalized);
+            let p = w.roads.nodes.get(*n as usize).map_or(glam::Vec2::ZERO, |x| x.pos);
+            println!("    core edge stands at node {n} ({:.0},{:.0}){}: {all} (for room {room}); smoothed wait now {:?}", p.x, p.y, if sig { " signalled" } else { "" }, w.peds.junction_wait.get(&id.0).map(|x| x.0.round()));
+        }
+        let mut jw: Vec<(u32, f32)> = w.peds.junction_wait.iter().map(|(k, x)| (*k, x.0)).collect();
+        jw.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        println!("  junctions with a smoothed rider wait over 10 ticks at the end: {} of {}; top {:?}", jw.iter().filter(|x| x.1 > 10.0).count(), jw.len(), jw.iter().take(6).map(|(n, x)| (*n, x.round())).collect::<Vec<_>>());
+    }
     println!("  rider-minutes standing at a stop, by stop: {wait_at:?}; signalled junctions with no crosswalk {}", w.peds.cores.iter().filter(|c| c.3 && w.traffic.net.node_intersection.get(c.0 .0 as usize).and_then(|&k| w.traffic.net.intersections.get(k)).is_some_and(|i| i.signalized)).count());
     for (what, _) in core_where.iter() {
         let mut v: Vec<(&String, &u64)> = core_why.iter().filter(|((w2, _), _)| w2 == what).map(|((_, k), n)| (k, n)).collect();

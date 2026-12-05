@@ -84,10 +84,14 @@ pub(super) struct Feet {
     /// the way out (when each began to wait, oldest first), and how many of
     /// them went in this tick: they go in first when room opens.
     pub(super) box_waiters: HashMap<(u32, u8), (Vec<u64>, u16)>,
-    /// [r29-cycling] Each of those riders' place among them
-    /// (`riders::box_rank`: the heads of queues first, then the longest
-    /// waiting), as entered in `box_waiters`.
-    pub(super) box_rank: HashMap<CitizenId, u64>,
+    /// [r29-cycling] Each of those riders' way out (as in `box_waiters`) and
+    /// place among them (`riders::box_rank`: the heads of queues first, then
+    /// the longest waiting). [third fix pass] Read from here, not from
+    /// `Rider::box_wait`, which each rider clears as it starts its tick: a
+    /// wait for room that is no longer the rider's stop (its light turned
+    /// red, it went another way) held places past the junction for it, and
+    /// the riders with the green stood behind riders waiting at a red.
+    pub(super) box_rank: HashMap<CitizenId, ((u32, u8), u64)>,
     /// [r18-motion] Riders who have ridden this tick already.
     pub(super) ridden: std::collections::HashSet<CitizenId>,
     /// [r18-motion] Riders put off this tick until the rider ahead has
@@ -242,7 +246,7 @@ impl World {
         // on foot) keeps its `Rider` until the day's sweep, and its stale
         // place held back every rider behind it at that junction.
         let mut box_waiters: HashMap<(u32, u8), (Vec<u64>, u16)> = HashMap::new();
-        let mut box_rank: HashMap<CitizenId, u64> = HashMap::new();
+        let mut box_rank: HashMap<CitizenId, ((u32, u8), u64)> = HashMap::new();
         let citizens = &self.citizens;
         for (id, r) in self.peds.riders.iter_mut() {
             if r.box_wait.is_some() && !citizens.get(*id).is_some_and(|c| c.mode == TravelMode::Bike && matches!(c.activity, Activity::Traveling { .. })) {
@@ -251,7 +255,7 @@ impl World {
             if let Some(k) = r.box_wait {
                 let rank = super::riders::box_rank(r.queue, r.waiting.map_or(self.clock.tick, |w| w.1));
                 box_waiters.entry(k).or_default().0.push(rank);
-                box_rank.insert(*id, rank);
+                box_rank.insert(*id, (k, rank));
             }
         }
         for (v, _) in box_waiters.values_mut() {

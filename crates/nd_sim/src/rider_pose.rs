@@ -311,15 +311,30 @@ pub fn rider_spread(id: CitizenId, prev: SVec2, now: SVec2, heading: f32) -> SVe
 pub type CarCells = std::collections::HashMap<(i32, i32), Vec<(SVec2, SVec2, f32)>>;
 
 /// [r29-cycling] The cars on the road, gathered once a frame.
+/// [third fix pass] And the cars parked at the kerb: the review's queue shot
+/// at DC2 (-27,-588) had riders on the roofs of four cars parked along the
+/// kerb (the remote `find cars` there found no traffic car), where the bike
+/// line runs over the parking strip.
 pub fn road_cars(w: &World) -> CarCells {
     let mut cells = CarCells::new();
+    let mut add = |front: SVec2, fwd: SVec2, len: f32| cells.entry(((front.x / 8.0).floor() as i32, (front.y / 8.0).floor() as i32)).or_default().push((front, fwd, len));
     for (_, car) in w.traffic.cars.iter() {
         if !car.entering {
-            cells.entry(((car.pos.x / 8.0).floor() as i32, (car.pos.y / 8.0).floor() as i32)).or_default().push((car.pos, SVec2::from_angle(car.heading), car.length()));
+            add(car.pos, SVec2::from_angle(car.heading), car.length());
+        }
+    }
+    for (_, car) in w.vehicles.cars.iter() {
+        if let Some(spot) = car.spot().filter(|s| s.kind.on_street()) {
+            let fwd = SVec2::from_angle(spot.heading);
+            add(spot.pos + fwd * (PARKED_LEN * 0.5), fwd, PARKED_LEN);
         }
     }
     cells
 }
+
+/// [third fix pass] A parked car's length for `clear_of_cars` (a car or van
+/// at the kerb, about its middle), metres.
+const PARKED_LEN: f32 = 4.8;
 
 /// [r29-cycling] Half a car's width and a rider's, metres: a rider drawn
 /// nearer a car's middle line than their sum stands on the car.

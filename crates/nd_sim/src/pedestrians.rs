@@ -361,6 +361,14 @@ pub struct Pedestrians {
     /// whatever the far side did. A working rule never needs them.
     pub box_ring_total: u64,
     pub box_starve_total: u64,
+    /// [third fix pass] What a stop at each junction costs a rider, for the
+    /// ride's route (`World::bike_route`): by node, the smoothed wait (ticks)
+    /// of the riders who stopped there and the tick it was last updated
+    /// (it fades from then: `World::junction_delay_m`). A chronic jam is
+    /// ridden round, as riders who know their city do. Keyed by node, so
+    /// not saved and cleared with `cores` when the roads change.
+    #[serde(skip)]
+    pub junction_wait: BTreeMap<u32, (f32, u64)>,
     /// [tools] Push-button crossings' lights, by crossing (reset when the
     /// walk graph is rebuilt).
     #[serde(skip)]
