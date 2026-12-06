@@ -1436,6 +1436,26 @@ pub fn lot_pads(roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], 
     if land.is_flat() {
         return (0.0, None);
     }
+    // [r30-junctions] (PT31-33) Never under the water: a lot on a street
+    // going down into a tunnel (or along any sunken street) was levelled
+    // down to it, metres under the river beside it (Harvey's park in DC2,
+    // dug 7 m into the bank, the water drawn over it). Its pad stays at the
+    // bank's height at least, as the land itself counts (`walled_terrace`);
+    // the street runs past below it. A dock's yard is levelled apart
+    // (`World::rebuild_ground`'s `pad_at`).
+    let (pad, step) = lot_pads_by_street(roads, node_z, inner, lot, land);
+    let step = step.map(|st| PadStep { back: st.back.max(PAD_FLOOR), ..st });
+    (pad.max(PAD_FLOOR), step)
+}
+
+/// [r30-junctions] (PT31-33) The lowest a lot's pad lies on a map with
+/// relief: the land at the water's edge (`BANK_HEIGHT`), over the water
+/// surface (`WATER_LEVEL`).
+pub const PAD_FLOOR: f32 = BANK_HEIGHT;
+
+/// `lot_pads` before the floor: levelled to the street, within the walls
+/// (what every lot was levelled to before r30; the probes count by it).
+pub fn lot_pads_by_street(roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lot: &Lot, land: &Landscape) -> (f32, Option<PadStep>) {
     let street = match roads.try_segment(lot.front_segment) {
         Some(seg) if !seg.bridge => way_height(roads, node_z, inner, lot.front_segment, lot.front_t),
         _ => return (land.height(lot.center).max(BANK_HEIGHT), None),

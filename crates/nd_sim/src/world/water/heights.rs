@@ -946,6 +946,18 @@ impl World {
         }
     }
 
+    /// [r30-junctions] (PT31-33) Built lots whose pad lies under the water
+    /// surface: a lot dug down under the river beside it, the water drawn
+    /// over it. None should be (`landscape::PAD_FLOOR`); a dock's yard,
+    /// levelled at the waterside on purpose, is left out.
+    pub fn lots_under_water(&self) -> Vec<LotId> {
+        if self.landscape.is_flat() {
+            return Vec::new();
+        }
+        let docks: std::collections::HashSet<LotId> = self.ports.ports.values().filter_map(|p| p.lot).collect();
+        self.lots.iter().filter(|(id, l)| l.building.is_some() && !docks.contains(id) && self.lot_pad(*id) < crate::landscape::WATER_LEVEL).map(|(id, _)| id).collect()
+    }
+
     /// The pad a lot is levelled to.
     pub fn lot_pad(&self, lot: LotId) -> f32 {
         if let Some(&h) = self.ground.pads.get(&lot) {
