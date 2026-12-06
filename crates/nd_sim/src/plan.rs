@@ -532,6 +532,22 @@ impl Plan {
         }
     }
 
+    /// [r30-roads] (PT31-29) The road ends the rings moved under laying
+    /// rules 1 (`roads::ring_moved_ends`): (road, end drawn, end built).
+    pub fn ring_moved_ends(&self) -> Vec<(GestureId, Vec2, Vec2)> {
+        let rings: Vec<(Ring, u64)> = self.roundabouts().map(|(id, r)| (r, id.0)).collect();
+        if rings.is_empty() {
+            return Vec::new();
+        }
+        let roads: Vec<(GestureId, Vec<Vec2>, u8, u8, RoadKind)> = self.roads().collect();
+        let levels_of = |id: &GestureId, p: &[Vec2]| match self.gestures.get(id) {
+            Some(g) if g.is_elevated() => g.road_levels(),
+            _ => vec![0.0; p.len()],
+        };
+        let input: Vec<(Vec<Vec2>, Option<Vec<f32>>, u64)> = roads.iter().map(|(id, p, f, b, k)| (p.clone(), crate::roads::WaySpec::new(*k, *f, *b, self.car_only(*id)).laying().ring_cuts().then(|| levels_of(id, p)), id.0)).collect();
+        crate::roads::ring_moved_ends(&rings, &input).into_iter().map(|(i, from, to)| (roads[i].0, from, to)).collect()
+    }
+
     fn built_roads_flat(&self) -> (Vec<(GestureId, Vec<Vec2>, u8, u8, RoadKind)>, Vec<Ring>) {
         let rings: Vec<(Ring, u64)> = self.roundabouts().map(|(id, r)| (r, id.0)).collect();
         let roads: Vec<(GestureId, Vec<Vec2>, u8, u8, RoadKind)> = self.roads().collect();

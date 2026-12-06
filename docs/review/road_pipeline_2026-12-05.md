@@ -1,0 +1,142 @@
+# The road pipeline, 2026-12-05 (r30-roads, refactor Step 4)
+
+Harvey asked (PT31-29 note) for a map of every function that runs when a road
+is planned (each pointer move while drawing, each Edit drag, Enter) and when it
+is implemented, with the time each step takes on DC2 at day 68 (27,143 people,
+3,431 buildings, 4,031 lots, 6,032 road pieces), and for the places that snap,
+join, cut, re-lay or reroute roads more than once.
+
+Times: `examples/check_timing.rs` with `--features probes,profile` on a copy of
+`dc2_d68.ron`, two roads drawn (a short street off a built street), on main's
+code as this branch found it (`timing_before.txt` in
+`Q:/BUILD_CACHE/Heifung_District/runs/r30-roads`),. The
+drawing side (section 1) runs in the app per pointer move and was not timed
+in this lane: its rows say what each step clones and lays.
+The machine was shared with four other lanes, so a number is good to about
+20%. "x2" is two calls. App-side steps (meshes, egui) are not in the sim's
+profiler; their numbers are from the refactor review where it has them.
+
+## 1. While drawing (every pointer move that changes the road)
+
+The Road tool's hologram (`render/holo.rs sync_draw_hologram`), regenerated
+when the pointer moves a quarter metre or more.
+
+| Function | File | When | ms on DC2 | Duplicate of |
+|---|---|---|---|---|
+| `ToolState::road_snap_level` -> `RoadNetwork::snap_point_level` / `pavement_snap` / `grounds_snap` | nd_app tools/state.rs, nd_sim roads/build.rs | each point and the pointer | < 0.1 | the build's `end_target` (same radius since r30, `POINT_PICK_RADIUS = END_SNAP_RADIUS`; the tool's reach adds the road's half width because it puts the point on the centre line) |
+| `World::plan_road` (corner rounding, curve sampling, `road_grade_warnings`, `road_refusal`) | world/plan/draw.rs, roads/rules.rs | each move | not timed | one place since Step 3 |
+| `World::road_trap_warnings` -> `road_traps` (clones the network, `add_polyline_levels`, `traps()` twice) | world/plan/project_check.rs | inside `plan_road`, each move | not timed | a second laying of the road being drawn (left: for the performance pass) |
+| `World::lay_preview` -> `lay_way` (clones the network, ring cut, `pin_ring_join`, the build's laying steps, `weld_close_street_nodes`) | world/plan/lay.rs | each move, per road shown | not timed | **was** `ease_ramp_way` + `as_built` in holo.rs and procgen preview.rs: removed |
+| `steep_legs`, `road_pillar_plan_replacing`, `road_takes`, `structures_in_way` | roads/rules.rs, world/pillars.rs, project_check.rs | each move | not timed | `road_takes` is the old estimate of what comes down (r25-keep (1)); the trial says what really does |
+| `nd_procgen::preview::road_preview_with` (clones the network again, `add_polyline_use`, a mini network, `generate_street`) | nd_procgen preview.rs | each move | app side, not measured | a third laying of the road (left: it could take the `LaidPreview` network) |
+| `sync_hill_offer` -> `hill_route_along`, `hill_tunnel` | holo.rs, world/hills | after the pointer rests 0.18 s | a few to tens of ms (r19-hills) | - |
+
+## 2. Enter (the road goes into the project) and the plan check
+
+| Function | File | When | ms on DC2 | Duplicate of |
+|---|---|---|---|---|
+| `World::add_gesture` -> `plan_changed` | world/plan/projects.rs | Enter | 1 | - |
+| `PlanCheck` (app) -> `World::active_trial` -> `trial_of`: `exact_copy` | world/plan/project_check.rs | off the frame after the debounce | 43-48 (`check.copy`) | - |
+| `implement_now(trial = true)`: `conflict_warnings` | project_check.rs | in the trial | < 1 | - |
+| `mend_curves_through_laid` -> **`lay_roads`** (all 496 ways) | world/plan/joints.rs, lay.rs | in the trial | 54-66 (`impl.mend_curves`; `lr_add_polyline` 103-122 over the whole check) | re-lay #1 |
+| `traps()` before | roads/traps.rs | in the trial | 1 | - |
+| `rebuild_from_master_laid(trial)`: `same_layout`, `mark_bridges`, `rebuild_road_components`, `streets.update`, `place_pillars`, `lots_to_hold` (3), `build_lots_from_parcels` (37-222: `cut.recut` 1-180, `rc.region` 1-142), `grade_lots` (2), `mark_shore_lots` (3-4) | world/plan/rebuild.rs | in the trial, stops after the lots | about 50-260 | - |
+| `check_with` (blocks, lost, pillar gaps, zoning effects) | project_check.rs | after the trial | < 5 | - |
+| The plan holograms: `sync_plan_holograms` -> `hologram` per planned road (section 1 per road) | holo.rs | on each plan or road version | per road as in section 1 | - |
+
+Whole check on DC2: 1,256 and 1,408 ms (two roads). The trial is the
+implement (Step 1): accepting it costs nothing more when nothing changed.
+
+## 3. Implement (`try_implement` -> `accept_trial`, else `implement_now(false)`)
+
+| Function | File | When | ms on DC2 | Duplicate of |
+|---|---|---|---|---|
+| `mend_curves_through_laid` -> `lay_roads` | joints.rs | implement | 54-66 | re-lay #1 (its laying is handed to the rebuild when it mends nothing, else the rebuild lays again: re-lay #1b) |
+| `rebuild_from_master_laid(false)`: the trial's steps above, then | rebuild.rs | implement | 912-1,019 in all (`rebuild`) | - |
+| - `remap_lot_keys` | rebuild.rs | | 3-4 (`rb.remap`) | one of the ~10 re-anchor-by-position systems (review #3, #27) |
+| - `settle_city_ground`, `rebuild_ground` (`gb.build` 242-301, `gb.grade` 123-140, `gb.natural` 16-22) | water/heights.rs | | 248-301 (`rb.ground`) | whole-map regrade on any road change (performance pass) |
+| - `charge_bridges` | | | < 1 | - |
+| - `remap_kerb_slots`, `carry_traffic` -> `traffic.rebuild_carrying` (lanes, lane paths, signals, the route caches built afresh), `apply_tolls`, `apply_road_wear`, stranded cars | rebuild.rs, traffic/remap.rs | roads changed | 215-251 (`rb.traffic`) | lanes rebuilt for the whole city, not the pieces that changed (review #3, Step 6.3 RoadDiff) |
+| - `clear_trains`, `resnap_bus_stops` (`BusStop::snap` by position) | rebuild.rs | roads changed | < 1 | a position snap of its own (bus stops) |
+| - `refresh_kerbs` | | | 1 | - |
+| - `refresh_rail_links`, `refresh_port_links`, `refresh_airport_links` | | | 3-5 (`rb.links`) | - |
+| - `rebuild_walk` -> `build_walk_graph` (340-402), `walk_route_index` (34-44), `closed_ways::reroute_off_closed_ways` (194-239) | world/mod.rs, walk/, closed_ways.rs | | 357-425 (`rb.walk`) + 194-239 | the walk graph is built whole; `reanchor_crossing_rules` may build it a **second** time |
+| - `reanchor_crossing_rules` (+ `build_walk_graph` again) | | roads changed and a rule moved | 0 or ~340 | duplicate walk-graph build |
+| - `move_camps_on`, `refresh_coverage`, `settle_path_links` | | | 0-2 | - |
+| `mend_junctions` -> **`lay_roads`** again, `same_geometry` | joints.rs | implement, after the rebuild | 94-117 (`impl.mend_junctions`) | re-lay #2: edits the master after the build (geometry neutral) |
+| `apply_industry_strokes`, `traps()` after | | | 1 | - |
+| ETA cache (`world/cars/eta.rs`) | | next ETA asked | keyed on lane count only (review #16) | stale after edits: Traffic lane |
+| Street meshes (`render/streets.rs`) | nd_app | `RoadsChanged` | ~350 on day 81 (review #18) | every street redrawn |
+| Ground and lot meshes | nd_app | `roads.version` | not measured | - |
+
+Whole implement on DC2: 1,175-1,291 ms. Two ticks after it: 304 ms against
+276 ms as loaded (walkers re-plan round the changed streets).
+
+An Edit drag (`check_timing` "drag"): 1,175-1,220 ms per frame on DC2, each
+frame a full trial rebuild in this probe (the game debounces it since
+r28-plancheck: the drag frame shows only the laid preview).
+
+## 4. Places that snap, join, cut, re-lay or reroute roads
+
+| Rule | Where | Notes |
+|---|---|---|
+| **Snap** an end onto a road | `RoadNetwork::end_target` (node within `SNAP_RADIUS` 5 m, a way within `END_SNAP_RADIUS` 9 m, level first) | the build's one rule; `as_built`, `end_landing_at`, `path_end_join` call it |
+| Snap a drawn point | `snap_point_level`, `snap_point_kind`, `pavement_snap`, `grounds_snap` (tool) | **merged the radius**: 8 m -> `END_SNAP_RADIUS` (r30). Still its own function (reach = half width + radius): it puts the point on the centre line, where `end_target` finds it at 0 m |
+| Snap an inner vertex | `get_or_add_node_kind` (`SNAP_RADIUS`, `SNAP_EXACT` 1 m) | build only |
+| Join ends after laying | `weld_close_street_nodes` (once, after every way), `weld_own_ends` | in `lay_roads` and `lay_preview` |
+| Join arms to a ring | `layout_rings_levels` (ring vertices at the joins, `RING_JOIN_MERGE` 8 m, arm ends moved onto them) | **PT31-29 bug here** (fixed in 4b): ends of roads that did not meet the ring were moved too |
+| Join at a ring in a preview | `RoadNetwork::pin_ring_join` (new, r30) | the preview does not lay the ring again; pins the end where the rebuild puts the ring's vertex |
+| Joint points (Edit tool) | `joints.rs` `JOINT_SAME` 0.5 m, `THROUGH_REACH` 0.75 m | reads control points: why `mend_junctions` edits the plan |
+| **Cut** | ring `clip` (older roads inside a ring), `split_at_water`, `split_segment`, `Gesture::cut_out` (Bulldoze), `parcels` recut | distinct jobs; no duplicate found |
+| **Re-lay** the plan | `lay_roads` in: `mend_curves_through_laid`, `rebuild_from_master_laid` (when mend_curves changed the plan), `mend_junctions` (check), `relay_roads_after_load` (only when `LAYING_RULES` rose), `fill_road_ways` (old saves), the migrations guard test | implement lays the whole plan 2-3 times (performance pass: make `mend_junctions` a pure function of the laid network and skip its re-lay; `mend_curves` before the lay) |
+| Lay one road | `lay_way` (build and previews), `road_traps` (clone + `add_polyline_levels`), `road_preview_with` (clone + `add_polyline_use`) | the last two are the left duplicates (section 1) |
+| **Reroute** | `carry_traffic` (`rebuild_carrying`), `resume_through_car`, `strand_car`, `closed_ways::reroute_off_closed_ways` (walkers), route caches rebuilt with the lanes, ETA cache (stale, #16) | each re-finds its things by position (review #3) |
+| Re-anchor by position | `anchor_lane_use` (arrows), `remap_lot_keys`, `remap_kerb_slots`, `resnap_bus_stops`, `reanchor_crossing_rules`, `road_select::keep_on_rebuild` (app) | Step 6 (stable ids) |
+
+## 5. Fixed in this lane (r30-roads, Step 4)
+
+- `lay_way` (world/plan/lay.rs): the one laying function. `lay_roads` lays the
+  plan through it; `World::lay_preview` lays one road through it into the city
+  as it stands (the holograms of the road being drawn, of a project's roads, of
+  the interchange preset and of the way up the hill).
+- Removed: the hologram's own `ease_ramp_way` + `as_built`, procgen
+  preview's own `ease_ramp_way`, and `roads::ease_ramp_way` itself.
+- One snap radius (`POINT_PICK_RADIUS = END_SNAP_RADIUS`, 9 m).
+- Bulldoze draws the pieces built for the road (`World::road_piece_lines`),
+  not the line drawn.
+- PT31-29 and flag 31's jump: a ring moved the end of every road lying on its
+  circle onto its nearest join, also of roads that did not meet the ring (a
+  road with any point above or below the ground passes a ring at grade by):
+  Garden Avenue (DC2, an underpass at its start) jumped 232 m to Ferreira
+  Boulevard's join and was built across all three rings. Fixed in
+  `layout_rings_levels`, `LAYING_RULES` 2. Cities laid by the old rule keep
+  their roads as built (save migration 14 `keep_ring_moved_ends` puts such an
+  end in the plan where it was built: 8 ends on DC2 d63, 9 on d68, 4 on big82,
+  15 on blas62; relaying them as drawn pulled down 24 buildings on DC2 d68,
+  the Neon Fire Station among them).
+- Preview against build for every road of the saves drawn again now
+  (`r30_rings_probe --all`): before 4b DC2 d68 198 of 239 within 1.5 m, after
+  206; d63 172 -> 178 of 212, big82 161 -> 163 of 196, blas62 148 -> 161 of 183
+  (the rest are rail or roads with no pieces of their own). Left: ends of
+  arms within `RING_JOIN_MERGE` of another arm's join (2-11 m, the preview
+  pins to the nearest join, the rebuild to the one the angle order keeps),
+  and three long roads off by 13-96 m (big82 road 292, blas62 roads 239 and
+  274), not looked into.
+
+## 6. Left for the performance pass
+
+1. Implement lays the whole plan two or three times (`mend_curves`, the
+   rebuild when mend_curves changed something, `mend_junctions`): about
+   150-230 ms on DC2. Make `mend_junctions` a reading of the laid network
+   (no second lay); move the mends inside `lay_roads` so the plan is never
+   edited after the build (needs the Edit tool's joints to read the network:
+   Step 6).
+2. The hologram lays the road three times per pointer move: `lay_preview`,
+   `road_traps` (in `plan_road`) and procgen `road_preview_with`, each on its
+   own clone of the 6,000-piece network. Hand the `LaidPreview` network to
+   both.
+3. `rebuild_ground` regrades the whole map (250-300 ms) and the walk graph is
+   built whole (340-400 ms, twice when crossing rules move) on any road change.
+4. `carry_traffic` rebuilds every lane (215-250 ms); Step 6.3's RoadDiff.
+5. `reroute_off_closed_ways` (195-240 ms) on every implement.
+6. Street meshes redrawn whole (review #18).

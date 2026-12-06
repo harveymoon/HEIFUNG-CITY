@@ -58,6 +58,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 11, name: "civic halls at most five storeys", stage: Stage::Settled, run: World::migrate_civic_floors },
     Migration { version: 12, name: "rescaled land value", stage: Stage::Settled, run: World::migrate_land_value },
     Migration { version: 13, name: "buildings cut into units", stage: Stage::Settled, run: World::migrate_units },
+    Migration { version: 14, name: "roads keep the ends a ring moved", stage: Stage::Settled, run: World::keep_ring_moved_ends },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -79,7 +80,11 @@ pub const LATEST: u32 = {
 /// and judges the lots again only when this is newer. Bump it with any
 /// change to the laying that changes what an existing plan lays (the guard
 /// test `the_laying_rules_version_follows_the_laying` fails until you do).
-pub const LAYING_RULES: u32 = 1;
+/// - 2 [r30-roads] (PT31-29, flag 31) A ring moves onto its joins only the
+///   ends of the roads that meet it: the end of a road passing the ring by
+///   (another level) that lay on its circle was moved to the ring's nearest
+///   join, however far.
+pub const LAYING_RULES: u32 = 2;
 
 /// [r28-saves] What a load changed beyond rebuilding caches: the save's
 /// version, the migrations it ran and, when the laying rules were newer
@@ -146,6 +151,29 @@ impl World {
     /// they are for the ones each person has now. [r25-realmin] One from
     /// before the stress card's commute was in real minutes holds the clock
     /// minutes of the trip it shows: read as real now.
+    /// [r30-roads] (PT31-29) Laying rules 2 no longer move the end of a
+    /// road that passes a ring by onto the ring's nearest join. A city laid
+    /// before keeps its roads as built: such an end is put in the plan
+    /// where it was built, so laying the roads again changes nothing (DC2:
+    /// re-laid as drawn, 24 buildings and the Neon Fire Station came down).
+    /// The road then shows (Bulldoze, Edit) as it stands.
+    pub(in crate::world) fn keep_ring_moved_ends(&mut self) {
+        let moves = self.master.ring_moved_ends();
+        let mut kept = 0;
+        for (id, from, to) in moves {
+            let Some(g @ Gesture::Road { .. }) = self.master.gestures.get_mut(&id) else { continue };
+            let n = g.points().len();
+            if let Some(i) = [0, n.saturating_sub(1)].into_iter().find(|&i| g.points().get(i).is_some_and(|p| p.distance(from) < 1e-3)) {
+                g.move_point(i, to);
+                kept += 1;
+            }
+        }
+        if kept > 0 {
+            eprintln!("[load] {kept} road end(s) kept where a ring had moved them (laying rules 2)");
+            self.plan_changed();
+        }
+    }
+
     fn migrate_commute_minutes(&mut self) {
         for c in self.citizens.values_mut() {
             let key = c.home_job_key();
@@ -367,7 +395,7 @@ mod tests {
         };
         let got = [roads(&demo), roads(&legacy), roads(&coast), lots(&demo), lots(&legacy), lots(&coast)];
         let want: [u64; 6] = [0x9d37b093329296a3, 0x13d61ac4cb222e9e, 0x22ab5aaa4b265997, 0x9127cc0e0340a2e3, 0x5acffb6cb076c4ca, 0x0a1ecb86ada21625];
-        assert_eq!((LAYING_RULES, got), (1, want), "the laying or the lot judging changed: bump LAYING_RULES and update the hashes (got {got:#x?})");
+        assert_eq!((LAYING_RULES, got), (2, want), "the laying or the lot judging changed: bump LAYING_RULES and update the hashes (got {got:#x?})");
     }
 
     /// An older save runs every migration once; saved again it runs none,

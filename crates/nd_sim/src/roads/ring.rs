@@ -343,6 +343,21 @@ pub fn ring_meets(ring: &Ring, pts: &[Vec2], levels: &[f32]) -> bool {
 
 /// [w1-roads] [`layout_rings`] with each road's levels (None: never cut).
 pub fn layout_rings_levels(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>>, u64)]) -> RingLayout {
+    layout_rings_with(rings, roads, false).0
+}
+
+/// [r30-roads] (PT31-29) The road ends the rings moved before laying rules
+/// 2: an end of a road passing a ring by (another level) lying on its
+/// circle, moved onto the ring's nearest join however far. Per move: the
+/// road's input index, where the end was, where it was moved to. A save
+/// laid by those rules keeps its roads as built (`World::keep_ring_moved_ends`).
+pub fn ring_moved_ends(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>>, u64)]) -> Vec<(usize, Vec2, Vec2)> {
+    layout_rings_with(rings, roads, true).1
+}
+
+#[allow(clippy::type_complexity)]
+fn layout_rings_with(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>>, u64)], old_rule: bool) -> (RingLayout, Vec<(usize, Vec2, Vec2)>) {
+    let mut moved: Vec<(usize, Vec2, Vec2)> = Vec::new();
     let mut chosen: Vec<(Ring, u64)> = Vec::new();
     for r in rings {
         if !chosen.iter().any(|o| o.0.overlaps(&r.0)) {
@@ -352,6 +367,8 @@ pub fn layout_rings_levels(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Ve
     let on = |ring: &Ring, p: Vec2| (p.distance(ring.center) - ring.radius).abs() < 1e-2;
     let mut out = RingLayout::default();
     let mut joins: Vec<Vec<Vec2>> = vec![Vec::new(); chosen.len()];
+    // [r30-roads] (PT31-29) The rings each road meets: only those join it.
+    let mut met: Vec<Vec<usize>> = vec![Vec::new(); roads.len()];
     for (i, (pts, levels, age)) in roads.iter().enumerate() {
         let Some(levels) = levels else {
             out.kept.push((i, pts.clone()));
@@ -362,6 +379,7 @@ pub fn layout_rings_levels(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Ve
             if !ring_meets(ring, pts, levels) {
                 continue;
             }
+            met[i].push(k);
             let older = age < ring_age;
             let mut next = Vec::new();
             for p in pieces {
@@ -387,12 +405,23 @@ pub fn layout_rings_levels(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Ve
     // Rings get their vertices; arm ends move onto the vertex they share.
     for (k, (ring, _)) in chosen.iter().enumerate() {
         let (poly, placed) = ring.polyline(&joins[k]);
-        for (_, pts) in out.kept.iter_mut() {
+        for (i, pts) in out.kept.iter_mut() {
+            // [r30-roads] (PT31-29) Only the ring's own arms: an end of a
+            // road that passes the ring by (another level) lying on its
+            // circle was moved to the ring's nearest join, Garden Avenue
+            // 232 m on to Ferreira Boulevard's, across all three rings.
+            let own = met[*i].contains(&k);
+            if !own && !old_rule {
+                continue;
+            }
             let last = pts.len() - 1;
             for end in [0, last] {
                 let p = pts[end];
                 if on(ring, p) {
                     if let Some(q) = placed.iter().min_by(|a, b| a.distance(p).total_cmp(&b.distance(p))) {
+                        if !own && *q != p {
+                            moved.push((*i, p, *q));
+                        }
                         pts[end] = *q;
                     }
                 }
@@ -400,5 +429,5 @@ pub fn layout_rings_levels(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Ve
         }
         out.rings.push((*ring, poly, placed));
     }
-    out
+    (out, moved)
 }
