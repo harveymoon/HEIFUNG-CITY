@@ -20,7 +20,8 @@
 //! a structure's grade of each other and only the hill between is in the
 //! way, a bored tunnel with a portal ramp at each end.
 
-use super::water::{land_grade, land_grade_label, way_grade, BENCH_EARTHWORK, LOCAL_STREET_GRADE, TERRAIN_FIT_WARN, TERRAIN_REFUSE};
+use super::water::{land_grade, land_grade_label, way_grade, BENCH_EARTHWORK, LOCAL_STREET_GRADE};
+use crate::roads::{TERRAIN_FIT_WARN, TERRAIN_REFUSE};
 use super::*;
 use crate::roads::RoadKind;
 use std::cmp::Ordering;

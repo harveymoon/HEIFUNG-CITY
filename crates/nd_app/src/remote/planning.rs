@@ -291,48 +291,18 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     // Points snap onto a road at about their level; an end takes the level
     // of the road it snaps onto (a ramp or portal), [r4-ramp] whatever level
     // it was given, as the network lays it (`RoadNetwork::as_built`).
-    let mut end_snapped = [false; 2];
+    let mut snapped = vec![false; pts.len()];
     if opt_bool(cmd, "snap")?.unwrap_or(true) {
         let last = pts.len() - 1;
         for (i, p) in pts.iter_mut().enumerate() {
             let end = i == 0 || i == last;
-            let (q, snapped, l) = ToolState::road_snap_level(&ctx.sim, *p, kind, levels[i], end);
+            let (q, on_road, l) = ToolState::road_snap_level(&ctx.sim, *p, kind, levels[i], end);
             *p = q;
-            if snapped {
+            if on_road {
                 levels[i] = l;
-                if i == 0 {
-                    end_snapped[0] = true;
-                }
-                if i == last {
-                    end_snapped[1] = true;
-                }
+                snapped[i] = true;
             }
         }
-    }
-    // [r18-bikes] As the Road tool: a path at grade across the highway
-    // goes over it (`over_highway: false` keeps it at grade), one at the
-    // tunnel level keeps its ends at grade (portals).
-    let mut path_note: Option<String> = None;
-    // [RA3] Not for a curved path (the deck would sit on the straight
-    // control line, beside the curve that is built).
-    let curved_path = opt_bool(cmd, "curved")?.unwrap_or(false) && pts.len() >= 3;
-    if kind == RoadKind::Path && levels.iter().all(|l| *l == 0.0) && !curved_path && opt_bool(cmd, "over_highway")?.unwrap_or(true) {
-        match ctx.sim.world.path_over_highways(&pts, &levels) {
-            Ok(Some(over)) if ctx.sim.world.road_refusal(&over.points, &over.levels, nd_sim::roads::WaySpec::new(kind, 0, 0, None)).is_none() => {
-                path_note = Some(format!("over the highway on a deck {:.1} m up", over.deck));
-                pts = over.points;
-                levels = over.levels;
-            }
-            Err(why) => path_note = Some(format!("at grade under the highway: {why}")),
-            _ => {}
-        }
-    } else if kind == RoadKind::Path && levels.iter().all(|l| *l <= nd_sim::roads::TUNNEL_LEVEL) && !opt_bool(cmd, "curved")?.unwrap_or(false) {
-        // [RA2] Snapped ends keep their level (a tunnel joined at its depth);
-        // the bore keeps a deeper level given.
-        let (p, l) = nd_sim::world::path_over::tunnel_with_portals_keeping(&pts, &levels, [!end_snapped[0], !end_snapped[1]]);
-        pts = p;
-        levels = l;
-        path_note = Some("a tunnel with its ends at grade (portals)".into());
     }
     // [w1-roads] `use` (mixed | car_only) is stored on the road; without
     // it the road's use is read from its lanes as before.
@@ -343,29 +313,39 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         _ => None,
     };
     let spec = nd_sim::roads::WaySpec::new(kind, lf, lb, car_only);
-    let curved = opt_bool(cmd, "curved")?.unwrap_or(false) && pts.len() >= 3;
-    let mut warnings = ctx.sim.world.road_grade_warnings(&pts, &levels, spec);
-    if curved {
-        warnings.retain(|m| !m.starts_with("turns "));
-    }
-    // As the Road tool: a crossing with the railway off grade is refused.
-    let (bp, bl) = if curved { (nd_sim::plan::sample_curve(&pts), nd_sim::plan::sample_curve_levels(&pts, &levels)) } else { (pts.clone(), levels.clone()) };
-    if let Some(why) = ctx.sim.world.road_refusal(&bp, &bl, spec) {
-        // [r19-hills] Said with the way up the hill, if one fits (send
-        // `hill_route` for its points).
-        let advice = if curved { None } else {
-            match ctx.sim.world.hill_route_along(&pts, &levels, spec) {
-                Some(Ok(r)) => Some(format!("a way up the hill fits: {} (hill_route gives its points)", r.summary())),
-                Some(Err(no)) => Some(no),
-                None => None,
-            }
-        };
-        return Err(match advice { Some(a) => format!("{why}; {a}"), None => why });
-    }
-    // [r5-fixes] As the Road tool: one-way streets into a pocket with no way out.
-    warnings.extend(ctx.sim.world.road_trap_warnings(&bp, &bl, kind, lf, lb));
-    let elevation = if levels.iter().any(|l| *l != 0.0) { levels } else { Vec::new() };
-    let id = ctx.sim.world.add_gesture(Gesture::Road { points: pts, lanes_fwd: lf, lanes_bwd: lb, curved, kind, elevation, car_only });
+    // [r30-roads] As the Road tool (`World::plan_road`): a path at grade
+    // across the highway goes over it (`over_highway: false` keeps it at
+    // grade), one at the tunnel level keeps its free ends at grade
+    // (portals); off-grade railway crossings and the like are refused.
+    let mut req = nd_sim::DrawRequest::new(pts.clone(), levels.clone(), kind, lf, lb, car_only);
+    req.snapped = snapped;
+    req.curved = opt_bool(cmd, "curved")?.unwrap_or(false);
+    req.over_highway = opt_bool(cmd, "over_highway")?.unwrap_or(true);
+    req.hard_corners = true;
+    let road = match ctx.sim.world.plan_road(&req) {
+        Ok(road) => road,
+        Err(no) => {
+            // [r19-hills] Said with the way up the hill, if one fits (send
+            // `hill_route` for its points).
+            let advice = if req.curved && pts.len() >= 3 {
+                None
+            } else {
+                match ctx.sim.world.hill_route_along(&pts, &levels, spec) {
+                    Some(Ok(r)) => Some(format!("a way up the hill fits: {} (hill_route gives its points)", r.summary())),
+                    Some(Err(no)) => Some(no),
+                    None => None,
+                }
+            };
+            return Err(match advice { Some(a) => format!("{}; {a}", no.why), None => no.why });
+        }
+    };
+    let path_note = road.path.as_ref().map(|p| match p {
+        nd_sim::PathLevel::OverHighway { deck } => format!("over the highway on a deck {deck:.1} m up"),
+        nd_sim::PathLevel::UnderHighway(why) => format!("at grade under the highway: {why}"),
+        nd_sim::PathLevel::Portals => "a tunnel with its ends at grade (portals)".into(),
+    });
+    let warnings = road.warnings;
+    let id = ctx.sim.world.add_gesture(road.gesture);
     let implemented = opt_bool(cmd, "implement")?.unwrap_or(false);
     if implemented {
         ctx.sim.world.implement();

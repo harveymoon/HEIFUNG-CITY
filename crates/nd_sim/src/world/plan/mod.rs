@@ -89,6 +89,10 @@ impl Blocker {
 }
 use crate::zoning::{inner_center, join_parcels, make_lot, Parcel, ParcelKey, ParcelMap};
 
+mod draw;
+pub use draw::{DrawRequest, PathLevel, PlannedRoad, RoadRefusal};
+#[cfg(test)]
+mod draw_tests;
 mod joints;
 pub use joints::{insert_on_leg, leg_near, set_point_level, Joint, JOINT_SAME};
 mod projects;

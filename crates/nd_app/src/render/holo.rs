@@ -58,15 +58,6 @@ fn drawn_road(tools: &ToolState, sim: &Sim, cursor: Option<SVec2>) -> Option<(Ve
     (pts.len() >= 2).then_some((pts, levels))
 }
 
-/// The built polyline of control points and levels.
-fn built(pts: &[SVec2], levels: &[f32], curved: bool) -> (Vec<SVec2>, Vec<f32>) {
-    if curved && pts.len() >= 3 {
-        (nd_sim::plan::sample_curve(pts), nd_sim::plan::sample_curve_levels(pts, levels))
-    } else {
-        (pts.to_vec(), levels.to_vec())
-    }
-}
-
 /// A road's hologram and the red outlines of what it takes. A raised road
 /// shows its columns where they would stand (`World::road_pillar_plan`):
 /// the deck red over a stretch with no room for one, the buildings a
@@ -349,11 +340,6 @@ pub fn sync_draw_hologram(
         }
         return;
     }
-    // [r19-flags] Flag 32: judged as laid (sharp bends rounded).
-    tools.grade_warnings = {
-        let (rp, rl) = tools.round_corners(&ctrl, &ctrl_levels);
-        w.road_grade_warnings(&rp, &rl, nd_sim::roads::WaySpec::new(kind, f, b, tools.car_only_flag()))
-    };
     // [r4-hillside] [r19-hills] Legs on the ground too steep for the
     // kind: a way up the hill is offered (the pane's button), found once the pointer rests
     // (`sync_hill_offer`). For the points clicked, or the first and the
@@ -380,29 +366,27 @@ pub fn sync_draw_hologram(
         tools.hill = None;
         tools.hill_tunnel = None;
     }
-    // [pt-visual] A curved road bends through its points: no sharp corners.
-    let curved = tools.curved || tools.circle;
-    if curved {
-        tools.grade_warnings.retain(|m| !m.starts_with("turns "));
-    }
-    let (pts, levels) = built(&ctrl, &ctrl_levels, curved);
-    // [r19-flags] Flag 32: as it will be laid, its sharp bends rounded.
-    let (pts, levels) = tools.round_corners(&pts, &levels);
-    // [r22-hills] Topology aware: the road as Enter lays it, winding up the
-    // hill with its hairpins (laid as found, not rounded), judged as that
-    // road; it used to draw the straight leg, the way up only faint beside it.
-    let (pts, levels) = match topology_way(&tools) {
-        Some(r) => {
-            let (p, l) = (r.points.clone(), r.levels.clone());
-            let mut warn = w.road_grade_warnings(&p, &l, nd_sim::roads::WaySpec::new(kind, f, b, tools.car_only_flag()));
-            crate::tools::road::fold_steep(&mut warn);
-            tools.grade_warnings = warn;
-            (p, l)
+    // [r30-roads] The road as Enter lays it (`World::plan_road`): a path
+    // over the highway or up at its portals, sharp bends rounded (flag 32),
+    // a curve sampled, judged by the same rules. [r22-hills] Topology
+    // aware: the way up found, winding up the hill with its hairpins (laid
+    // as found, not rounded).
+    let topology = topology_way(&tools).map(|r| (r.points.clone(), r.levels.clone()));
+    let req = match &topology {
+        Some((p, l)) => {
+            let mut q = tools.draw_request(p, l);
+            q.snapped.clear();
+            q.as_found = true;
+            q
         }
-        None => (pts, levels),
+        None => tools.draw_request(&ctrl, &ctrl_levels),
     };
-    // [r5-fixes] One-way streets into a pocket with no way out.
-    tools.grade_warnings.extend(w.road_trap_warnings(&pts, &levels, kind, f, b));
+    let road = w.plan_road(&req).unwrap_or_else(|no| no.road);
+    tools.grade_warnings = road.warnings;
+    if topology.is_some() {
+        crate::tools::road::fold_steep(&mut tools.grade_warnings);
+    }
+    let (pts, levels) = (road.built, road.built_levels);
     let (mesh, red, plan) = hologram(w, &assets.palette, &pts, &levels, f, b, kind, tools.car_only_flag(), 0.55, &[]);
     // [tools] The columns, for the sub-pane and the remote API.
     tools.pillars = crate::tools::PillarNote::of(w, &plan);

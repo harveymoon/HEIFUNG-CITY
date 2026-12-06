@@ -247,7 +247,7 @@ pub struct ToolState {
     pub circle: bool,
     /// [r19-flags] Flag 32: Road tool, Straight: keep the corners hard as
     /// clicked (off: a sharp bend between two legs is rounded,
-    /// `round_corners`).
+    /// `World::plan_road`).
     pub hard_corners: bool,
     /// [tools] What implementing the active project would refuse on and
     /// [r25-keep] (PT30-13) do to the buildings that stand, and
@@ -508,7 +508,7 @@ impl ToolState {
     }
 
     /// [AR1] Backspace: drop the last point, with its level and its click
-    /// (the clicks fell out of step, so `round_corners` took every point as
+    /// (the clicks fell out of step, so `draw_request` took every point as
     /// put and rounded a corner snapped onto a road: the junction was lost).
     pub fn pop_point(&mut self) {
         self.points.pop();
@@ -766,19 +766,21 @@ impl ToolState {
         self.topology = m == super::DrawMethod::Topology;
     }
 
-    /// [r19-flags] Flag 32: a straight street's sharp bends rounded to its
-    /// kind's radius (`nd_sim::plan::fillet_corners`), as the preview shows
-    /// and the road is laid; points snapped onto another road and the ends
-    /// stay put. Curved, circles, paths, track, the interchange preset and
-    /// Hard corners are left as drawn.
-    pub fn round_corners(&self, pts: &[SVec2], levels: &[f32]) -> (Vec<SVec2>, Vec<f32>) {
-        if self.kind != RoadKind::Street || self.curved || self.circle || self.interchange || self.hard_corners || pts.len() < 3 || self.is_laid_route(pts) {
-            return (pts.to_vec(), levels.to_vec());
+    /// [r30-roads] The road being drawn along `pts` at `levels` (the
+    /// points clicked, perhaps with the pointer's), as a request for
+    /// `World::plan_road`: the kind, lanes, use and draw method picked, the
+    /// points snapped onto roads (kept, not rounded), Hard corners, and
+    /// whether it is the way up laid as found.
+    pub fn draw_request(&self, pts: &[SVec2], levels: &[f32]) -> nd_sim::DrawRequest {
+        let mut r = nd_sim::DrawRequest::new(pts.to_vec(), levels.to_vec(), self.kind, self.lanes_fwd, self.lanes_bwd, self.car_only_flag());
+        // The clicks name the points clicked; a point past them (the pointer) is an end.
+        if self.point_clicks.len() == self.points.len() {
+            r.snapped = (0..pts.len()).map(|i| self.point_clicks.get(i).is_some_and(|c| c.snapped)).collect();
         }
-        let clicks = self.point_clicks.len() == self.points.len();
-        let keep: Vec<bool> = (0..pts.len()).map(|i| clicks && self.point_clicks.get(i).is_some_and(|c| c.snapped)).collect();
-        let r = nd_sim::plan::fillet_radius(self.kind, self.lanes_fwd, self.lanes_bwd);
-        nd_sim::plan::fillet_corners(pts, levels, r, &keep)
+        r.curved = self.curved || self.circle;
+        r.hard_corners = self.hard_corners || self.interchange;
+        r.as_found = self.is_laid_route(pts);
+        r
     }
 
     /// [r19-hillx] `pts` is (or starts with) the way up X laid.
@@ -1139,8 +1141,8 @@ mod road_use_tests {
         t.push_point(SVec2::new(200.0, 100.0), 0.0);
         t.pop_point();
         assert_eq!((t.points.len(), t.point_levels.len(), t.point_clicks.len()), (3, 3, 3));
-        let (pts, _) = t.round_corners(&t.points.clone(), &t.point_levels.clone());
-        assert!(pts.iter().any(|p| p.distance(SVec2::new(100.0, 0.0)) < 0.01), "the snapped corner kept: {pts:?}");
+        let r = t.draw_request(&t.points.clone(), &t.point_levels.clone());
+        assert_eq!(r.snapped, vec![false, true, false], "the snapped corner is kept (not rounded off it)");
     }
 }
 

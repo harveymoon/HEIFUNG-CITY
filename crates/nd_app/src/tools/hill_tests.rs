@@ -63,7 +63,7 @@ fn the_button_lays_the_way_up_as_found() {
         t.switchback_asked = true;
         assert!(super::road::zigzag_asked(&sim.world, &mut t), "the button takes the way up");
         assert_eq!(t.points, route);
-        let (rp, _) = t.round_corners(&t.points.clone(), &t.levels());
+        let rp = sim.world.plan_road(&t.draw_request(&t.points.clone(), &t.levels())).map_or_else(|r| r.road, |r| r).points_levels().0;
         assert_eq!(rp, route, "the way up is not rounded");
         let before = sim.world.effective_plan().gestures.len();
         super::road::finish_road(&mut sim, &mut t);
@@ -77,6 +77,7 @@ fn the_button_lays_the_way_up_as_found() {
         assert!(!t.status.contains("(the Road pane's way up)"), "the way up is not told to zig-zag again: {}", t.status);
     }
     // A road drawn by hand still has its sharp bends rounded.
+    let sim = super::ramp_tests::ramp_town();
     let mut t = ToolState::default();
     t.tool = Tool::Road;
     t.kind = RoadKind::Street;
@@ -84,7 +85,7 @@ fn the_button_lays_the_way_up_as_found() {
     let v = |x: f32, y: f32| SVec2::new(x, y);
     t.points = vec![v(0.0, 0.0), v(200.0, 0.0), v(200.0, 200.0)];
     t.point_levels = vec![0.0; 3];
-    let (rp, _) = t.round_corners(&t.points.clone(), &t.levels());
+    let rp = sim.world.plan_road(&t.draw_request(&t.points.clone(), &t.levels())).map_or_else(|r| r.road, |r| r).points_levels().0;
     assert!(rp.len() > 3, "a hand-drawn corner is rounded");
 }
 

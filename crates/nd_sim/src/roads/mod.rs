@@ -16,12 +16,14 @@ mod path;
 mod profile;
 mod ramps;
 mod ring;
+mod rules;
 mod traps;
 
 pub use grade::*;
 pub use profile::*;
 pub use ramps::*;
 pub use ring::*;
+pub use rules::{CROSSING_LEVEL_SLACK, SHARP_TURN_WARN, TERRAIN_FIT_WARN, TERRAIN_REFUSE};
 pub use traps::*;
 
 /// Cell size of the segment index. Road pieces are 7 m (curves) to a few

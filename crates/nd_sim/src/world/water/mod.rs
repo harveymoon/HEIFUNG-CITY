@@ -3,13 +3,13 @@
 //! traffic, and the docks with their ships.
 
 use super::*;
-use crate::landscape::{BRIDGE_CLEARANCE, HIGHWAY_HALF_GAP, HIGHWAY_LANES, HIGHWAY_Y, UNDERPASS_CLEARANCE, WATER_LEVEL};
+use crate::landscape::{BRIDGE_CLEARANCE, HIGHWAY_HALF_GAP, HIGHWAY_LANES, HIGHWAY_Y, WATER_LEVEL};
 use crate::ports::{self, Port, PortId, PortKind, Ship, ShipKind};
 use crate::zoning::WaterMask;
 
 mod heights;
 /// [r19-hills] The earthwork limits, for the hill route search.
-pub(crate) use heights::{BENCH_EARTHWORK, TERRAIN_FIT_WARN, TERRAIN_REFUSE};
+pub(crate) use heights::BENCH_EARTHWORK;
 mod bridges;
 mod highway;
 mod dock_access;
@@ -48,31 +48,6 @@ pub const MAX_THROUGH_CARS: usize = 100;
 pub const THROUGH_CHANCE: f64 = 0.45;
 /// How far a bridge deck reaches onto each bank.
 const ABUTMENT: f32 = 5.0;
-
-/// A way of `mine` kind at level `mine_level` meeting one of `theirs` kind
-/// at `their_level`, where one of them is the railway: refused (with the
-/// reason) unless they pass one over the other or meet at grade, within a
-/// metre. A level crossing has to be level: the track cannot follow a road
-/// down a portal ramp or up to a deck.
-fn rail_crossing_refusal(mine: RoadKind, theirs: RoadKind, highway: bool, mine_level: f32, their_highway: bool, their_level: f32) -> Option<String> {
-    if (mine == RoadKind::Rail) == (theirs == RoadKind::Rail) {
-        return None;
-    }
-    let gap = mine_level - their_level;
-    if crate::roads::grade_separated(highway, mine_level, their_highway, their_level) || gap.abs() < 1.0 {
-        return None;
-    }
-    // [sc-street] Enough to clear it, not just to stop meeting it.
-    let need = UNDERPASS_CLEARANCE - gap.abs();
-    let (what, other) = if mine == RoadKind::Rail { ("the track", "the road") } else { ("the road", "the railway") };
-    let (way, verb) = if gap < 0.0 { ("below", "lower") } else { ("above", "raise") };
-    Some(format!(
-        "{what} meets {other} {:.1} m {way} it: a level crossing must be at grade. {} {what} {need:.1} m more there to pass {} it, or start the ramp past the crossing",
-        gap.abs(),
-        if verb == "lower" { "Lower" } else { "Raise" },
-        if gap < 0.0 { "under" } else { "over" }
-    ))
-}
 
 /// Spacing of the inner height samples along a long street or path.
 pub const INNER_STEP: f32 = 30.0;

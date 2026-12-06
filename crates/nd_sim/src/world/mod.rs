@@ -282,6 +282,7 @@ mod commercial;
 mod commercial_tests;
 #[cfg(test)]
 mod leisure_places_tests;
+pub use plan::{DrawRequest, PathLevel, PlannedRoad, RoadRefusal};
 pub use plan::{insert_on_leg, leg_near, money, set_point_level, Blocker, CheckKey, ImpactRow, Joint, PlanImpact, ProjectCheck, ProjectInfo, ProjectPreview, Trial, JOINT_SAME, KEEP_TRIM_AREA, KEEP_TRIM_DIST};
 mod power;
 pub use power::{GridAsset, GridHour, PlantRow};
@@ -416,7 +417,7 @@ mod tourism;
 mod trips;
 /// [r26-traffic] The mode choice's query and options, for probes.
 pub use trips::{ModeOption, ModePlan, TripQuery};
-mod water;
+pub(crate) mod water;
 pub use water::hulls::{overlapping_pairs, Hull, HullId};
 mod ferry;
 /// [ferry-routes] Ferry routes and shipping lanes as lines on the water.
