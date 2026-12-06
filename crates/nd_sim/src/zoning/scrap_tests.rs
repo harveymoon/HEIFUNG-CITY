@@ -84,3 +84,35 @@ fn scraps_are_folded_into_the_lot_beside_them() {
 }
 
 
+
+/// [r30-ringlots] (PT31-30) A band of land round a hole (the ground
+/// between two ring roads with nothing crossing it) whose hole starts at
+/// its leftmost corner: a cut there only grazes the hole. It is sliced
+/// whole, not lost at the depth limit, and every slice is fronted.
+#[test]
+fn a_band_round_a_hole_is_sliced_whole() {
+    let mut roads = RoadNetwork::default();
+    let circle = |r: f32, n: usize| -> Vec<Vec2> { (0..=n).map(|k| Vec2::from_angle(std::f32::consts::PI + k as f32 / n as f32 * std::f32::consts::TAU) * r).collect() };
+    roads.add_polyline(&circle(120.0, 48), 1, 1);
+    roads.add_polyline(&circle(69.0, 32), 1, 1);
+    let hw = roads.segment(roads.alive_segments().next().unwrap().0).corridor_half_width();
+    let outer: Vec<Vec2> = circle(120.0 - hw, 96).into_iter().take(96).collect();
+    // The hole's first corner is its leftmost point: (-77, 0).
+    let hole: Vec<Vec2> = circle(69.0 + hw, 64).into_iter().take(64).collect();
+    let band = Polygon::new(to_geo(&outer).exterior().clone(), vec![to_geo(&hole).exterior().clone()]);
+    let want = area_f(&band);
+    let mut rng = crate::rng_for(1, 5);
+    let mut out = Vec::new();
+    subdivide(band.clone(), PARCEL_USE, &roads, &mut rng, 0, &mut out);
+    let got: f32 = out.iter().map(|p| polygon_area(p).abs()).sum();
+    assert!(got > want * 0.97, "sliced {got:.0} of {want:.0} m2 in {} pieces", out.len());
+    // The holed cut helper opens the hole whatever corner it starts at.
+    let pieces = cut_through_hole(&band).expect("a cut through the middle of the hole");
+    assert_eq!(holes(&pieces), 0);
+    assert!((pieces.iter().map(area_f).sum::<f32>() - want).abs() < want * 0.02);
+    // And a chunk sliced for parcels misses nothing either.
+    let parcels = slice_chunk(band, &roads, &WaterMask::default(), None, CutRules::CURRENT);
+    let got: f32 = parcels.iter().map(|p| p.area).sum();
+    assert!(got > want * 0.97, "parcels {got:.0} of {want:.0} m2");
+    assert!(parcels.iter().filter(|p| p.path_frontage).count() >= 30, "{} usable", parcels.iter().filter(|p| p.path_frontage).count());
+}

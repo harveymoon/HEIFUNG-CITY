@@ -58,6 +58,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 11, name: "civic halls at most five storeys", stage: Stage::Settled, run: World::migrate_civic_floors },
     Migration { version: 12, name: "rescaled land value", stage: Stage::Settled, run: World::migrate_land_value },
     Migration { version: 13, name: "buildings cut into units", stage: Stage::Settled, run: World::migrate_units },
+    Migration { version: 14, name: "parcels on land a cut left bare", stage: Stage::Settled, run: World::migrate_parcel_gaps },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -239,6 +240,13 @@ impl World {
         for id in ids {
             self.plan_units(id, true);
         }
+    }
+
+    /// [r30-ringlots] (PT31-30) Land a recut left with no parcel (a band
+    /// between two ring roads) gets its parcels (`fill_parcel_gaps`, once
+    /// the saved parcels are restored later in the load).
+    fn migrate_parcel_gaps(&mut self) {
+        self.parcel_cut.fill_gaps = true;
     }
 
     /// [r28-saves] A save laid by older rules than [`LAYING_RULES`]: its

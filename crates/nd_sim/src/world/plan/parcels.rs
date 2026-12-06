@@ -186,7 +186,7 @@ impl World {
     }
 
     /// The square parcels are cut in, the water and the shore reach.
-    pub(super) fn cut_inputs(&self) -> (crate::zoning::WaterMask, Option<(Vec2, Vec2)>, Option<f32>) {
+    pub fn cut_inputs(&self) -> (crate::zoning::WaterMask, Option<(Vec2, Vec2)>, Option<f32>) {
         let water = self.water_mask();
         // [island-lots] The square grows to take in streets drawn past the
         // configured one (an island off the coast): parcels used to be cut
@@ -253,7 +253,7 @@ impl World {
             let fresh: Vec<bool> = cut.kept.iter().map(|k| !k).collect();
             self.clip_fresh_under_decks(&mut cut.parcels, &fresh);
         }
-        self.parcel_cut = crate::zoning::ParcelCut { raw: cut.parcels.clone(), basis: cut.basis, saved: Vec::new(), recut_some, loading };
+        self.parcel_cut = crate::zoning::ParcelCut { raw: cut.parcels.clone(), basis: cut.basis, saved: Vec::new(), recut_some, loading, fill_gaps: false };
         self.published_parcels(cut.parcels)
     }
 
@@ -276,7 +276,7 @@ impl World {
             self.mark_rough(p);
         }
         let basis = crate::zoning::CutBasis::of(&self.roads, &water, clip, shore);
-        self.parcel_cut = crate::zoning::ParcelCut { raw: raw.clone(), basis, saved: Vec::new(), recut_some: false, loading: self.parcel_cut.loading };
+        self.parcel_cut = crate::zoning::ParcelCut { raw: raw.clone(), basis, saved: Vec::new(), recut_some: false, loading: self.parcel_cut.loading, fill_gaps: self.parcel_cut.fill_gaps };
         self.published_parcels(raw)
     }
 
@@ -297,6 +297,10 @@ impl World {
             }
         }
         self.refresh_planned_zoning();
+        // [r30-ringlots] (PT31-30) A save from before the gap repair.
+        if std::mem::take(&mut self.parcel_cut.fill_gaps) {
+            self.fill_parcel_gaps();
+        }
     }
 
     /// [r15-lots] (F1) Why lot `id` is landlocked, in words (None when it
@@ -785,13 +789,85 @@ impl World {
                 if d <= crate::zoning::SIDEWALK + 0.5 {
                     None
                 } else if d <= crate::zoning::PARCEL_REACH {
-                    Some("a scrap of land too small to be a parcel")
+                    // [r30-ringlots] (PT31-30) What the cutter left here and
+                    // why, from the land itself: it was assumed a scrap,
+                    // and said so over a wide band between two rings.
+                    self.gap_why_at(p)
                 } else {
                     Some("too far from a street or path: land is zoned along roads")
                 }
             }
             None => Some("no street or path here: draw a road to zone along it"),
         }
+    }
+}
+
+impl World {
+    /// [r30-ringlots] (PT31-30) Why the land at `p` (no parcel on it,
+    /// within reach of a street) has no parcel: the gap it lies in
+    /// (`zoning::parcel_gaps`, the land the cut would parcel less the
+    /// parcels and lots), judged by its size and shape. None on a road.
+    /// Remembered per 48 m cell while the parcels and roads stay as they
+    /// are, as the Zone tool asks every frame.
+    fn gap_why_at(&self, p: Vec2) -> Option<&'static str> {
+        use std::sync::Mutex;
+        static LAST: Mutex<Option<(Vec<u64>, Vec<crate::zoning::ParcelGap>)>> = Mutex::new(None);
+        const CELL: f32 = 48.0;
+        const PAD: f32 = 90.0;
+        let cell = ((p.x / CELL).floor(), (p.y / CELL).floor());
+        let lo = Vec2::new(cell.0, cell.1) * CELL - Vec2::splat(PAD);
+        let hi = lo + Vec2::splat(CELL + PAD * 2.0);
+        let near: Vec<usize> = self.parcels.in_box(lo, hi);
+        let key: Vec<u64> = [self.parcels.version, self.parcels.len() as u64, self.roads.segments.len() as u64, self.roads.nodes.len() as u64, cell.0.to_bits() as u64, cell.1.to_bits() as u64]
+            .into_iter()
+            .chain(near.iter().map(|&i| self.parcels.parcels[i].area.to_bits() as u64))
+            .collect();
+        let hit = LAST.lock().ok().and_then(|l| l.as_ref().filter(|(k, _)| *k == key).map(|(_, g)| g.clone()));
+        let gaps = match hit {
+            Some(g) => g,
+            None => {
+                let (water, clip, shore) = self.cut_inputs();
+                let lots: Vec<&[Vec2]> = self.lots.values().filter(|l| crate::geom::boxes_overlap(crate::geom::bounds(&l.polygon), (lo, hi), 1.0)).map(|l| l.polygon.as_slice()).collect();
+                let covered: Vec<&[Vec2]> = near.iter().map(|&i| self.parcels.parcels[i].polygon.as_slice()).chain(lots).collect();
+                let g = crate::zoning::parcel_gaps(&self.roads, &water, clip, shore, &covered, Some((lo, hi)));
+                if let Ok(mut l) = LAST.lock() {
+                    *l = Some((key, g.clone()));
+                }
+                g
+            }
+        };
+        if let Some(g) = gaps.iter().find(|g| point_in_polygon(p, &g.outline)) {
+            return Some(g.why);
+        }
+        // Not land the cut would parcel: a road's own ground, or a seam.
+        let on_road = self.roads.nearest_where(p, |_| true).is_some_and(|(sid, _, q)| q.distance(p) <= self.roads.segment(sid).corridor_half_width() + 0.5);
+        (!on_road).then_some("a scrap of land too small to be a parcel")
+    }
+
+    /// [r30-ringlots] (PT31-30) A save from before the cut filled what it
+    /// lost: land within reach of a street that no parcel or lot covers
+    /// (the band between two ring roads a recut left bare) is cut into
+    /// parcels now. Nothing is demolished or rezoned; returns how many
+    /// parcels were added.
+    pub(in crate::world) fn fill_parcel_gaps(&mut self) -> usize {
+        let (water, clip, shore) = self.cut_inputs();
+        let lots: Vec<Vec<Vec2>> = self.lots.values().map(|l| l.polygon.clone()).collect();
+        let covered: Vec<&[Vec2]> = self.parcel_cut.raw.iter().map(|p| p.polygon.as_slice()).chain(lots.iter().map(|l| l.as_slice())).collect();
+        let mut new = crate::zoning::fill_parcel_gaps(&self.roads, &water, clip, shore, &covered, None);
+        if new.is_empty() {
+            return 0;
+        }
+        for p in &mut new {
+            self.mark_rough(p);
+        }
+        self.parcel_cut.raw.extend(new.iter().cloned());
+        let published = self.published_parcels(new);
+        let n = published.len();
+        let mut all = std::mem::take(&mut self.parcels.parcels);
+        all.extend(published);
+        self.parcels = ParcelMap::new(all, self.parcels.version + 1);
+        self.refresh_planned_zoning();
+        n
     }
 }
 
@@ -831,3 +907,7 @@ fn commercial_paint(land_use: Option<LandUse>, sub: Option<&str>) -> (Option<Lan
         _ => (land_use, sub),
     }
 }
+
+#[cfg(test)]
+#[path = "ring_parcel_tests.rs"]
+mod ring_parcel_tests;

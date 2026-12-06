@@ -173,6 +173,11 @@ impl ParcelMap {
         self.grid.in_box(p, p).into_iter().map(|i| i as usize).find(|&i| self.parcels[i].contains(p))
     }
 
+    /// [r30-ringlots] Parcels whose bounds meet the box `lo`..`hi`.
+    pub fn in_box(&self, lo: Vec2, hi: Vec2) -> Vec<usize> {
+        self.grid.in_box(lo, hi).into_iter().map(|i| i as usize).collect()
+    }
+
     /// Parcels a brush of radius `r` at `c` touches.
     pub fn in_circle(&self, c: Vec2, r: f32) -> Vec<usize> {
         self.grid
@@ -447,6 +452,7 @@ pub(super) fn slice_chunk(chunk: Polygon<f64>, roads: &RoadNetwork, water: &Wate
         return Vec::new();
     }
     let chunk = canonical(chunk);
+    let whole = chunk.clone();
     let mut rng = crate::rng_for(block_seed(&chunk), 5);
     let mut pieces: Vec<Vec<Vec2>> = Vec::new();
     // [waterfront] A chunk on the water that took in shore land is
@@ -472,6 +478,8 @@ pub(super) fn slice_chunk(chunk: Polygon<f64>, roads: &RoadNetwork, water: &Wate
             chop_backland(piece, roads, 0, &mut polys);
         }
     }
+    // [r30-ringlots] (PT31-30) Nothing of the chunk is lost on the way.
+    fill_gaps(&whole, &mut polys, roads);
     let mut out = Vec::new();
     for poly in polys {
         if let Some(mut p) = parcel_of(poly, roads) {
@@ -610,4 +618,118 @@ pub(super) fn parcel_of(poly: Vec<Vec2>, roads: &RoadNetwork) -> Option<Parcel> 
         lot: None,
         polygon: poly,
     })
+}
+
+/// [r30-ringlots] (PT31-30) Land smaller than this (m²) or thinner than
+/// [`GAP_THIN`] (m) left between parcels is a scrap, not a gap to fill.
+pub const GAP_MIN_AREA: f32 = MIN_AREA * 2.0;
+pub const GAP_THIN: f32 = 3.0;
+
+/// [r30-ringlots] (PT31-30) Ground of `chunk` its slicing lost (a piece
+/// with a hole the subdivision could not open, a remainder dropped) is
+/// sliced again and added to `polys`, so a block is parcelled whole.
+/// Cheap when nothing was lost: the areas are compared first.
+pub(super) fn fill_gaps(chunk: &Polygon<f64>, polys: &mut Vec<Vec<Vec2>>, roads: &RoadNetwork) {
+    let have: f32 = polys.iter().map(|p| polygon_area(p).abs()).sum();
+    if area_f(chunk) - have < GAP_MIN_AREA {
+        return;
+    }
+    let cover: Vec<Polygon<f64>> = polys.iter().filter(|p| p.len() >= 3).map(|p| to_geo(p)).collect();
+    let left = if cover.is_empty() { MultiPolygon(vec![chunk.clone()]) } else { chunk.difference(&geo::unary_union(&cover)) };
+    for piece in left.0 {
+        if area_f(&piece) < GAP_MIN_AREA || thickness(&piece) < GAP_THIN {
+            continue;
+        }
+        let mut rng = crate::rng_for(block_seed(&piece), 6);
+        let mut pieces = Vec::new();
+        subdivide(piece, PARCEL_USE, roads, &mut rng, 0, &mut pieces);
+        for p in merge_backland(pieces, PARCEL_USE, roads) {
+            chop_backland(p, roads, 0, polys);
+        }
+    }
+}
+
+/// [r30-ringlots] (PT31-30) A stretch of land within reach of a road that
+/// no parcel covers, and why the cutter left it so.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParcelGap {
+    pub outline: Vec<Vec2>,
+    pub area: f32,
+    pub why: &'static str,
+}
+
+/// [r30-ringlots] The words for a gap of this shape: a scrap or a strip
+/// too small or thin to be a parcel, land no road edge fronts, or land
+/// that would be parcels and was missed (cut at the next road change near
+/// it, or by the load's repair).
+pub fn gap_why(piece: &Polygon<f64>, roads: &RoadNetwork) -> &'static str {
+    let a = area_f(piece);
+    if a < MIN_AREA {
+        return "a scrap of land too small to be a parcel";
+    }
+    if thickness(piece) < GAP_THIN {
+        return "a strip of land too thin to be a parcel";
+    }
+    if a < GAP_MIN_AREA {
+        return "a scrap of land too small to be a parcel";
+    }
+    let pts = from_geo(piece);
+    if frontage_runs(&pts, roads, true).is_empty() && nearest_road(roads, inner_center(&pts), true).is_none_or(|(_, _, d)| d > PARCEL_REACH * 2.0) {
+        return "land no street or path reaches: land is zoned along roads";
+    }
+    "open land the parcels missed: it is cut into parcels when a road near it changes"
+}
+
+/// [r30-ringlots] (PT31-30) The land within `window` that the cut would
+/// parcel (within reach of a street or path, off every corridor and the
+/// water) but no outline in `covered` (the parcels, and lots) covers:
+/// each piece with its area and [`gap_why`]. Pieces thinner than a metre
+/// (the seams the boolean ops leave between parcels) are left out.
+pub fn parcel_gaps(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, Vec2)>, shore_reach: Option<f32>, covered: &[&[Vec2]], window: Option<(Vec2, Vec2)>) -> Vec<ParcelGap> {
+    gap_land(roads, water, clip, shore_reach, covered, window)
+        .0
+        .into_iter()
+        .filter(|p| area_f(p) >= 1.0 && thickness(p) >= 1.0)
+        .map(|p| ParcelGap { area: area_f(&p), why: gap_why(&p, roads), outline: from_geo(&p) })
+        .collect()
+}
+
+/// The land of [`parcel_gaps`] as one multipolygon.
+fn gap_land(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, Vec2)>, shore_reach: Option<f32>, covered: &[&[Vec2]], window: Option<(Vec2, Vec2)>) -> MultiPolygon<f64> {
+    let Some(region) = cut_region(roads, water, clip, shore_reach, window) else { return MultiPolygon(vec![]) };
+    uncovered(region, covered, window)
+}
+
+/// `region` (within `window`) less the `covered` outlines.
+pub(super) fn uncovered(mut region: MultiPolygon<f64>, covered: &[&[Vec2]], window: Option<(Vec2, Vec2)>) -> MultiPolygon<f64> {
+    if let Some((lo, hi)) = window {
+        region = region.intersection(&MultiPolygon(vec![to_geo(&[lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)])]));
+    }
+    let cover: Vec<Polygon<f64>> = covered
+        .iter()
+        .filter(|p| p.len() >= 3 && window.is_none_or(|(lo, hi)| boxes_overlap(bounds_of(p), (lo, hi), 1.0)))
+        .map(|p| to_geo(p))
+        .collect();
+    if cover.is_empty() {
+        region
+    } else {
+        region.difference(&geo::unary_union(&cover))
+    }
+}
+
+/// [r30-ringlots] (PT31-30) Parcels for the gaps of [`parcel_gaps`] big
+/// enough to fill (over [`GAP_MIN_AREA`], at least [`GAP_THIN`] thick):
+/// what a recut or an older save left unparcelled, sliced as a fresh cut
+/// slices land. Nothing covered is touched.
+pub fn fill_parcel_gaps(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, Vec2)>, shore_reach: Option<f32>, covered: &[&[Vec2]], window: Option<(Vec2, Vec2)>) -> Vec<Parcel> {
+    fill_land(gap_land(roads, water, clip, shore_reach, covered, window), roads, water, shore_reach)
+}
+
+/// The pieces of gap `land` big enough to fill, sliced into parcels.
+pub(super) fn fill_land(land: MultiPolygon<f64>, roads: &RoadNetwork, water: &WaterMask, shore_reach: Option<f32>) -> Vec<Parcel> {
+    let big: Vec<Polygon<f64>> = land.0.into_iter().filter(|p| area_f(p) >= GAP_MIN_AREA && thickness(p) >= GAP_THIN).collect();
+    if big.is_empty() {
+        return Vec::new();
+    }
+    slice_region(MultiPolygon(big), roads, water, shore_reach, CutRules::CURRENT)
 }

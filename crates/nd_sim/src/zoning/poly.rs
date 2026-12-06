@@ -322,3 +322,28 @@ fn simplify_ring(ring: &[Vec2], tol: f32) -> Vec<Vec2> {
     let out: Vec<Vec2> = (0..n).filter(|&i| keep[i]).map(|i| ring[i]).collect();
     if out.len() < 3 { ring.to_vec() } else { out }
 }
+
+/// [r30-ringlots] Holes in a set of pieces.
+pub(super) fn holes(pieces: &[Polygon<f64>]) -> usize {
+    pieces.iter().map(|p| p.interiors().len()).sum()
+}
+
+/// [r30-ringlots] (PT31-30) A piece with a hole (the band round a ring
+/// road's inside, land round a parcel kept whole) cut in two by a line
+/// through the middle of its first hole, so both halves open it. Tried
+/// across, along and on the diagonals; None when no line gives pieces with
+/// fewer holes.
+pub(super) fn cut_through_hole(poly: &Polygon<f64>) -> Option<Vec<Polygon<f64>>> {
+    use geo::InteriorPoint;
+    let hole = poly.interiors().first()?;
+    let ip = Polygon::new(hole.clone(), vec![]).interior_point()?;
+    let origin = Vec2::new(ip.x() as f32, ip.y() as f32);
+    let d = std::f32::consts::FRAC_1_SQRT_2;
+    for normal in [Vec2::X, Vec2::Y, Vec2::new(d, d), Vec2::new(d, -d)] {
+        let pieces = cut(poly, origin, normal);
+        if pieces.len() >= 2 && holes(&pieces) < poly.interiors().len() {
+            return Some(pieces);
+        }
+    }
+    None
+}

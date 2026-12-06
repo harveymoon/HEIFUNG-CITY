@@ -73,11 +73,23 @@ pub(super) fn subdivide_sized(poly: Polygon<f64>, lu: LandUse, (lw, ld): (f32, f
         if let Some(c) = hole.0.first() {
             let origin = Vec2::new(c.x as f32, c.y as f32);
             let pieces = cut(&poly, origin, Vec2::X);
-            if pieces.is_empty() {
+            // [r30-ringlots] (PT31-30) A cut at the hole's first corner
+            // that leaves the hole whole (the line only grazes it at its
+            // leftmost or rightmost point) or that fails used to recurse on
+            // the same piece until the depth limit dropped it, or gave up:
+            // a band of land round a ring road (an annulus, or a block
+            // round a kept parcel) went unparcelled. Such a piece is cut
+            // through the hole's middle instead, which always opens it.
+            if pieces.len() >= 2 && holes(&pieces) < poly.interiors().len() {
+                for piece in pieces {
+                    subdivide_sized(piece, lu, (lw, ld), roads, rng, depth + 1, out);
+                }
                 return;
             }
-            for piece in pieces {
-                subdivide_sized(piece, lu, (lw, ld), roads, rng, depth + 1, out);
+            if let Some(pieces) = cut_through_hole(&poly) {
+                for piece in pieces {
+                    subdivide_sized(piece, lu, (lw, ld), roads, rng, depth + 1, out);
+                }
             }
             return;
         }
