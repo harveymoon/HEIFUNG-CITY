@@ -2692,7 +2692,7 @@ way ahead of it on its approach is neither held nor ignored (`Rail::leads_on_app
   road it is dropped on). A path end lands on the highway or a ramp only with no other way in reach. Ramp easing
   (`ease_ramp_ends`) scales the lead to the ramp: 45% of how far the ramp's next point lies along
   the highway, 15 to 40 m, then rounds the bend with a few points; it is idempotent and the
-  holograms ease what they draw (`ease_ramp_way`), so the preview is what is built (a fixed 40 m
+  holograms lay what they draw through the build's own `lay_way` (`World::lay_preview`, r30-roads), so the preview is what is built (a fixed 40 m
   lead on a short diamond ran each ramp alongside the highway up to the street under it and then
   hairpinned onto it over the street's asphalt). A gore's hatching stops where the ramp's first
   piece ends. The Road tool's **Interchange** preset (Build window, Roads > Highways) lays a diamond

@@ -140,23 +140,6 @@ pub fn ease_ramp_ends(points: &[Vec2], forward: bool, roads: &RoadNetwork) -> Ve
     pts
 }
 
-/// [interchange] A way's points and levels with its ramp ends eased in, as
-/// the network lays it (`ease_ramp_ends`, levels carried onto the new
-/// points): only ways whose profile eases them ([`WayProfile::eases_ramp_ends`])
-/// that are not a roundabout's ring. The world's rebuild and the previews both use this,
-/// so the hologram shows the ramp as it will be built.
-pub fn ease_ramp_way(points: &[Vec2], levels: &[f32], spec: WaySpec, roads: &RoadNetwork) -> (Vec<Vec2>, Vec<f32>) {
-    if !spec.laying().eases_ramp_ends() || roads.is_ring_way(points, spec.lanes_fwd, spec.lanes_bwd, spec.kind) {
-        return (points.to_vec(), levels.to_vec());
-    }
-    let eased = ease_ramp_ends(points, spec.lanes_fwd > 0, roads);
-    if eased == points {
-        return (eased, levels.to_vec());
-    }
-    let lv = crate::plan::carry_levels(points, levels, &eased);
-    (eased, lv)
-}
-
 /// Spacing of the height samples along a long way (`sample_heights`).
 pub const HEIGHT_SAMPLE: f32 = 120.0;
 

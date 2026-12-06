@@ -200,7 +200,7 @@ pub use rail::{Facility, FacilityId, Rail, RailFacility, RailLink, RailStats, Tr
 pub use services::{BuildCategory, Incident, IncidentKind, Placeable, ServiceKind, ServiceSite, Services, ServiceStats, Unit, UnitId, UnitKind};
 pub use world::{CableStop, SiteWant, StationSite};
 pub use world::HillRoute;
-pub use world::{DrawRequest, PathLevel, PlannedRoad, RoadRefusal};
+pub use world::{DrawRequest, LaidPreview, LaidWay, PreviewCheck, PathLevel, PlannedRoad, RoadRefusal};
 pub use world::{GridAsset, PlacementSite, PlantGroup, PlantJoin, PlantPreview, PlantRow, World, WorldConfig, RIGHTING_MIN};
 pub use world::{ApproachView, Blocker, Joint, CrossingView, ImpactRow, IntersectionView, LaneView, MoveView, PhaseView, PlanImpact, ProjectCheck, CheckKey, Trial};
 /// [camera]

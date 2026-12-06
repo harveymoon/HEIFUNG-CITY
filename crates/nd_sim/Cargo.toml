@@ -134,6 +134,10 @@ name = "fingerprint"
 name = "r30_profile_probe"
 
 [[example]]
+name = "r30_rings_probe"
+required-features = ["probes"]
+
+[[example]]
 name = "food_map"
 required-features = ["probes"]
 

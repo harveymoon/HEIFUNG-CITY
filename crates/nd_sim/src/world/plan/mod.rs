@@ -91,6 +91,8 @@ use crate::zoning::{inner_center, join_parcels, make_lot, Parcel, ParcelKey, Par
 
 mod draw;
 pub use draw::{DrawRequest, PathLevel, PlannedRoad, RoadRefusal};
+mod lay;
+pub use lay::{LaidPreview, LaidWay, PreviewCheck};
 #[cfg(test)]
 mod draw_tests;
 mod joints;
@@ -244,3 +246,5 @@ mod trap_tests;
 mod joint_tests;
 #[cfg(test)]
 mod point_level_tests;
+#[cfg(test)]
+mod lay_tests;

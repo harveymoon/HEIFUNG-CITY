@@ -390,6 +390,25 @@ impl World {
         if lo < hi { Some((lo, hi)) } else { whole }
     }
 
+    /// [r30-roads] The built pieces of road `id` (`Segment::way`) in the
+    /// stretch `span` (metres along its drawn line, as `road_piece_span`
+    /// gives it): what a Bulldoze click there takes, as Bulldoze shows it.
+    /// Empty for a road only planned.
+    pub fn road_piece_lines(&self, id: GestureId, span: (f32, f32)) -> Vec<(Vec2, Vec2)> {
+        let Some(g) = self.gesture(id).filter(|g| g.is_road()) else { return Vec::new() };
+        let line = g.road_polyline();
+        let within = |p: Vec2| {
+            let a = crate::plan::arc_of(&line, p);
+            a >= span.0 - 0.5 && a <= span.1 + 0.5
+        };
+        self.roads
+            .alive_segments()
+            .filter(|(_, s)| s.way == Some(id.0))
+            .map(|(sid, _)| self.roads.segment_points(sid))
+            .filter(|&(a, b)| within(a) && within(b))
+            .collect()
+    }
+
     /// [r25-roadfix] Does the stretch `span` of road `id` take all of it?
     /// The tools then say "whole road" and ask first.
     pub fn road_piece_whole(&self, id: GestureId, span: (f32, f32)) -> bool {

@@ -44,6 +44,55 @@ impl RoadNetwork {
         self.rings.iter().position(|r| s.lanes_fwd == r.lanes && r.on_circle(a) && r.on_circle(b))
     }
 
+    /// [r30-roads] Where a road's end dropped on `ring`'s circle at `p`
+    /// joins the ring as laid: an arm's join within `RING_JOIN_MERGE` (the
+    /// rebuild puts both ends on one vertex), else `p` on the ring piece
+    /// under it, the piece split there (a ring node within `SNAP_EXACT`
+    /// is taken as it is). The end is then laid to the point returned
+    /// (`World::lay_preview`: the ring is not laid again for a preview, so
+    /// the end must not snap to a ring vertex a few metres off).
+    pub fn pin_ring_join(&mut self, p: Vec2, ring: &Ring) -> Vec2 {
+        let Some(k) = self.rings.iter().position(|r| r == ring) else { return p };
+        let is_ring_piece = |net: &Self, s: SegmentId| net.ring_of_segment(s) == Some(k);
+        let reach = Vec2::splat(RING_JOIN_MERGE + RING_PIECE);
+        let mut near: Vec<NodeId> = self.segments_in_box(p - reach, p + reach).flat_map(|s| [self.segment(s).a, self.segment(s).b]).filter(|&n| self.node(n).pos.distance(p) <= RING_JOIN_MERGE).collect();
+        near.sort();
+        near.dedup();
+        let joins: Vec<(f32, NodeId)> = near
+            .into_iter()
+            .filter(|&n| {
+                let segs: Vec<SegmentId> = self.node(n).segments.iter().copied().filter(|&s| self.try_segment(s).is_some()).collect();
+                segs.iter().any(|&s| is_ring_piece(self, s)) && segs.iter().any(|&s| !is_ring_piece(self, s))
+            })
+            .map(|n| (self.node(n).pos.distance(p), n))
+            .collect();
+        if let Some(&(_, n)) = joins.iter().min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))) {
+            return self.node(n).pos;
+        }
+        let lo = p - Vec2::splat(RING_PIECE * 2.0);
+        let hi = p + Vec2::splat(RING_PIECE * 2.0);
+        let best = self
+            .segments_in_box(lo, hi)
+            .filter(|&s| is_ring_piece(self, s))
+            .map(|s| {
+                let (a, b) = self.segment_points(s);
+                let (t, q) = crate::geom::project_on_segment(p, a, b);
+                (q.distance(p), s, t, q)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let Some((_, sid, t, q)) = best else { return p };
+        let s = self.segment(sid);
+        for n in [s.a, s.b] {
+            if self.node(n).pos.distance(q) <= SNAP_EXACT {
+                return self.node(n).pos;
+            }
+        }
+        let level = self.segment_level(sid, t);
+        let id = self.push_node(q, level);
+        self.split_segment(sid, id);
+        q
+    }
+
     /// The roundabout a node sits on (any node with a ring piece).
     pub fn ring_of_node(&self, n: NodeId) -> Option<usize> {
         if self.rings.is_empty() {

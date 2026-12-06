@@ -164,9 +164,21 @@ pub(super) fn preview(gizmos: &mut Gizmos, p: &Preview) {
                 let d = (q - p).normalize_or_zero();
                 SVec2::new(-d.y, d.x)
             };
-            for k in -3..=3 {
-                let off = half * 0.85 * k as f32 / 3.0;
-                gizmos.linestrip(piece.iter().enumerate().map(|(i, &p)| lift(p + side(i) * off) + Vec3::Y * 0.5), red);
+            // [r30-roads] The pieces built for it there, as the click takes
+            // them (the drawn line for a road only planned).
+            let built = sim.world.road_piece_lines(id, (a, b));
+            if built.is_empty() {
+                for k in -3..=3 {
+                    let off = half * 0.85 * k as f32 / 3.0;
+                    gizmos.linestrip(piece.iter().enumerate().map(|(i, &p)| lift(p + side(i) * off) + Vec3::Y * 0.5), red);
+                }
+            }
+            for (p, q) in built {
+                let n = (q - p).normalize_or_zero().perp();
+                for k in -3..=3 {
+                    let off = n * (half * 0.85 * k as f32 / 3.0);
+                    gizmos.line(lift(p + off) + Vec3::Y * 0.5, lift(q + off) + Vec3::Y * 0.5, red);
+                }
             }
             for i in [0, piece.len().saturating_sub(1)] {
                 let end = piece[i];
