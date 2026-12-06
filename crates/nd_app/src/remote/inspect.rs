@@ -263,6 +263,9 @@ pub(super) fn inspect(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         let id = key_from(v)?;
         let b = w.buildings.get(id).ok_or("no such building")?;
         let mut v = building_detail(w, id, b, building_style(&ctx.sim, id, &ctx.assets));
+        // [r30-junctions] (PT31-32) the storeys its style draws (the card's
+        // floors), beside the sim's `floors`
+        v["storeys_drawn"] = json!(ctx.sim.styles.style(id).and_then(|s| nd_procgen::drawn_storeys(s, b.floors)).unwrap_or(b.floors));
         // [K34] a depot's boxes, or the boxes a Stacks home is built of
         v["containers"] = super::containers::building_boxes(w, id);
         v["place"] = places::building_place(w, id);
