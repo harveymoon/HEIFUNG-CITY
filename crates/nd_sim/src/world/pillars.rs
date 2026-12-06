@@ -19,23 +19,10 @@ fn column_cell(p: Vec2) -> (i32, i32) {
 pub const DECK_CLEAR_M: f32 = 0.75;
 pub const DECK_REST_MIN_M2: f32 = 80.0;
 
-/// Half width of the deck of a way of this kind and these lanes: the
-/// carriageway and its pavements (a highway and its ramps have none).
+/// Half width of the deck of a way of this kind and these lanes, its use
+/// read from its lanes ([`crate::roads::Widths::deck`]).
 pub fn deck_half_width(kind: RoadKind, fwd: u8, bwd: u8) -> f32 {
-    deck_half_width_use(kind, fwd, bwd, None)
-}
-
-/// [w1-roads] [`deck_half_width`] with the road's use set.
-pub fn deck_half_width_use(kind: RoadKind, fwd: u8, bwd: u8, car_only: Option<bool>) -> f32 {
-    match kind {
-        RoadKind::Street => {
-            let (f, b) = if fwd == 0 && bwd == 0 { (1, 1) } else { (fwd, bwd) };
-            let motorway = crate::roads::is_highway_use(kind, f, b, car_only) || crate::roads::is_ramp_use(kind, f, b, car_only);
-            (f + b) as f32 * crate::roads::LANE_WIDTH * 0.5 + crate::roads::SHOULDER + if motorway { 0.6 } else { crate::zoning::SIDEWALK }
-        }
-        RoadKind::Path => crate::roads::PATH_HALF_WIDTH + 0.6,
-        RoadKind::Rail => crate::roads::RAIL_HALF_WIDTH + 0.6,
-    }
+    crate::roads::WaySpec::new(kind, fwd, bwd, None).widths().deck
 }
 
 /// Distance from segment `a`-`b` to a polygon (0 when they touch).

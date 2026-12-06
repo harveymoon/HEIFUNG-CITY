@@ -464,7 +464,7 @@ fn edit(ui: &mut egui::Ui, sim: &mut Sim, tools: &mut ToolState, plan: &mut Effe
             // pavements back here), and the lanes never change the Use.
             // A road from before the Use was stored keeps the use its
             // lanes gave it until it is changed here.
-            let mut co = nd_sim::roads::RoadUse::of(k, f, b, car_only) == nd_sim::roads::RoadUse::CarOnly && k == RoadKind::Street;
+            let mut co = nd_sim::roads::WaySpec::new(k, f, b, car_only).road_use() == nd_sim::roads::RoadUse::CarOnly && k == RoadKind::Street;
             let ty = crate::tools::road_type_of(k, f, b, co);
             if k != RoadKind::Rail {
                 ui.horizontal_wrapped(|ui| {

@@ -8,7 +8,7 @@
 use super::*;
 use crate::geom::{point_in_polygon, segment_distance_between};
 use crate::pillars::SPAN_LEVEL;
-use crate::roads::{half_width_spec, RoadKind, TUNNEL_LEVEL};
+use crate::roads::{RoadKind, TUNNEL_LEVEL};
 
 /// How far a carriageway may reach onto a footprint before it counts as
 /// built over: the kerb and a sliver of the outer lane (a dock's front
@@ -50,7 +50,7 @@ fn way_word(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> &'static str {
     match kind {
         RoadKind::Rail => "railway",
         RoadKind::Path => "path",
-        RoadKind::Street if crate::roads::is_highway_spec(kind, lanes_fwd, lanes_bwd) => "highway",
+        RoadKind::Street if crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).laying().highway => "highway",
         RoadKind::Street => "road",
     }
 }
@@ -79,7 +79,7 @@ impl World {
             if kind == RoadKind::Path || (kind == RoadKind::Rail && !rail) {
                 continue;
             }
-            let hw = half_width_spec(kind, lanes.0, lanes.1);
+            let hw = crate::roads::WaySpec::new(kind, lanes.0, lanes.1, None).widths().carriageway;
             for (i, w) in pts.windows(2).enumerate() {
                 let (la, lb) = (levels.get(i).copied().unwrap_or(0.0), levels.get(i + 1).copied().unwrap_or(0.0));
                 if (la <= TUNNEL_LEVEL && lb <= TUNNEL_LEVEL) || (la >= SPAN_LEVEL && lb >= SPAN_LEVEL) {

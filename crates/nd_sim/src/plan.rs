@@ -421,16 +421,6 @@ pub struct RingEffect {
     pub blocked: bool,
 }
 
-/// May a ring cut this road and join it? Streets (not highways, which pass
-/// over) and paths; never the railway.
-pub fn ring_cuts(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8, car_only: Option<bool>) -> bool {
-    match kind {
-        RoadKind::Street => !crate::roads::is_highway_use(kind, lanes_fwd, lanes_bwd, car_only),
-        RoadKind::Path => true,
-        RoadKind::Rail => false,
-    }
-}
-
 /// The effect of stamping `ring` onto `plan`, laid out exactly as the
 /// rebuild will lay it (other roundabouts in the plan come first; one this
 /// ring would overlap blocks it).
@@ -443,7 +433,10 @@ pub fn ring_effect(plan: &Plan, ring: Ring) -> RingEffect {
     // to be stamped is the newest gesture of all.
     let age = plan.roundabouts().find(|(_, r)| *r == ring).map_or(u64::MAX, |(id, _)| id.0);
     let rings = [(ring, age)];
-    let roads: Vec<(GestureId, Vec<Vec2>, bool, f32)> = plan.roads().map(|(id, pts, f, b, k)| (id, pts, ring_cuts(k, f, b, plan.car_only(id)), crate::roads::half_width_spec(k, f, b) * 2.0)).collect();
+    let roads: Vec<(GestureId, Vec<Vec2>, bool, f32)> = plan.roads().map(|(id, pts, f, b, k)| {
+        let spec = crate::roads::WaySpec::new(k, f, b, plan.car_only(id));
+        (id, pts, spec.laying().ring_cuts(), spec.widths().carriageway * 2.0)
+    }).collect();
     let levels_of = |id: &GestureId, p: &[Vec2]| match plan.gestures.get(id) {
         Some(g) if g.is_elevated() => g.road_levels(),
         _ => vec![0.0; p.len()],
@@ -551,7 +544,7 @@ impl Plan {
             Some(g) if g.is_elevated() => g.road_levels(),
             _ => vec![0.0; p.len()],
         };
-        let input: Vec<(Vec<Vec2>, Option<Vec<f32>>, u64)> = roads.iter().map(|(id, p, f, b, k)| (p.clone(), ring_cuts(*k, *f, *b, self.car_only(*id)).then(|| levels_of(id, p)), id.0)).collect();
+        let input: Vec<(Vec<Vec2>, Option<Vec<f32>>, u64)> = roads.iter().map(|(id, p, f, b, k)| (p.clone(), crate::roads::WaySpec::new(*k, *f, *b, self.car_only(*id)).laying().ring_cuts().then(|| levels_of(id, p)), id.0)).collect();
         let layout = crate::roads::layout_rings_levels(&rings, &input);
         let ids: Vec<GestureId> = self.roundabouts().filter(|(_, r)| layout.rings.iter().any(|(x, ..)| x == r)).map(|(id, _)| id).collect();
         let mut out: Vec<(GestureId, Vec<Vec2>, u8, u8, RoadKind)> = Vec::new();

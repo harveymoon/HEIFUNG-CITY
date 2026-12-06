@@ -84,7 +84,7 @@ fn hologram(w: &World, pal: &nd_procgen::Palette, pts: &[SVec2], levels: &[f32],
     // [interchange] A ramp as it will be built (`roads::ease_ramp_way`): the
     // hologram used to show the line as drawn while the build ran it
     // alongside the highway first.
-    let (pts, levels) = nd_sim::roads::ease_ramp_way(pts, levels, f, b, kind, &w.roads);
+    let (pts, levels) = nd_sim::roads::ease_ramp_way(pts, levels, nd_sim::roads::WaySpec::new(kind, f, b, None), &w.roads);
     // [r4-ramp] Its ends where and at the height the network lays them (an
     // end on a road at that road's height), so the steep legs shown red are
     // the ones built, as the columns (`road_pillar_plan`) and the warnings

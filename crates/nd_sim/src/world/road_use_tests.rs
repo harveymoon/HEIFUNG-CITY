@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::world::test_util::TestCity;
-use crate::roads::RoadUse;
+use crate::roads::{RoadUse, WaySpec};
 
 fn one_way(car_only: Option<bool>) -> Gesture {
     Gesture::Road { points: vec![Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], lanes_fwd: 3, lanes_bwd: 0, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only }
@@ -75,11 +75,11 @@ fn an_older_road_keeps_the_use_its_lanes_gave_it_and_loads_so() {
 
 #[test]
 fn road_use_is_read_as_before_when_unset() {
-    assert_eq!(RoadUse::of(RoadKind::Street, 3, 0, None), RoadUse::CarOnly);
-    assert_eq!(RoadUse::of(RoadKind::Street, 2, 0, None), RoadUse::Mixed);
-    assert_eq!(RoadUse::of(RoadKind::Street, 3, 0, Some(false)), RoadUse::Mixed);
-    assert_eq!(RoadUse::of(RoadKind::Street, 1, 1, Some(true)), RoadUse::CarOnly);
-    assert_eq!(RoadUse::of(RoadKind::Path, 0, 0, None), RoadUse::Pedestrian);
+    assert_eq!(WaySpec::new(RoadKind::Street, 3, 0, None).road_use(), RoadUse::CarOnly);
+    assert_eq!(WaySpec::new(RoadKind::Street, 2, 0, None).road_use(), RoadUse::Mixed);
+    assert_eq!(WaySpec::new(RoadKind::Street, 3, 0, Some(false)).road_use(), RoadUse::Mixed);
+    assert_eq!(WaySpec::new(RoadKind::Street, 1, 1, Some(true)).road_use(), RoadUse::CarOnly);
+    assert_eq!(WaySpec::new(RoadKind::Path, 0, 0, None).road_use(), RoadUse::Pedestrian);
     assert_eq!(RoadUse::parse("car_only"), Some(RoadUse::CarOnly));
     assert_eq!(RoadUse::parse("Mixed"), Some(RoadUse::Mixed));
     assert_eq!(RoadUse::parse("pedestrian"), Some(RoadUse::Pedestrian));

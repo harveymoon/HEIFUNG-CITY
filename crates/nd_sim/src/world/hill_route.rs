@@ -265,7 +265,7 @@ impl World {
         }
         let grade = land_grade(kind, lanes_fwd, lanes_bwd);
         let target = grade * STEP_SLACK;
-        let hw = crate::roads::half_width_spec(kind, lanes_fwd, lanes_bwd);
+        let hw = crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).widths().carriageway;
         let d = a.distance(b);
         let rise = (land.height(b).max(floor) - land.height(a).max(floor)).abs();
         let need = rise / target;

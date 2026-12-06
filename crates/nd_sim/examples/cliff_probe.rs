@@ -15,7 +15,7 @@ fn grade(w: &World, sid: nd_sim::roads::SegmentId) -> f32 {
     match s.kind {
         RoadKind::Rail => 0.03,
         RoadKind::Path => 0.6,
-        RoadKind::Street if structure || nd_sim::roads::is_highway_spec(s.kind, s.lanes_fwd, s.lanes_bwd) => 0.07,
+        RoadKind::Street if structure || s.is_highway() => 0.07,
         RoadKind::Street if s.lanes_fwd + s.lanes_bwd >= 4 || (s.lanes_fwd >= 2 && s.lanes_bwd >= 2) => 0.11,
         RoadKind::Street => 0.25,
     }
@@ -84,7 +84,7 @@ fn stats(w: &World) {
             continue;
         }
         cuts.push((land(w, n.pos) - w.road_z[k], k));
-        let town = n.segments.iter().all(|&s| { let s = w.roads.segment(s); !s.alive || (!s.is_motorway() && !s.is_rail() && !s.bridge && !s.tunnel && !s.ramp && !nd_sim::roads::is_highway_spec(s.kind, s.lanes_fwd, s.lanes_bwd)) });
+        let town = n.segments.iter().all(|&s| { let s = w.roads.segment(s); !s.alive || (!s.is_motorway() && !s.is_rail() && !s.bridge && !s.tunnel && !s.ramp && !s.is_highway()) });
         if town {
             town_cuts.push(land(w, n.pos) - w.road_z[k]);
         }

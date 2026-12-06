@@ -378,7 +378,7 @@ impl World {
         // that climbs or falls far faster than the grade will be cut deep
         // into the hill or stand high on a fill; a motorway turning sharply
         // makes the strange corners an interchange should not have.
-        let highway = crate::roads::is_highway_spec(kind, lanes_fwd, lanes_bwd);
+        let highway = crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).laying().highway;
         if !land.is_flat() && kind != RoadKind::Path {
             for i in 0..points.len() - 1 {
                 if lv(i) != 0.0 || lv(i + 1) != 0.0 {
@@ -464,7 +464,7 @@ impl World {
     /// The Road tool and the API refuse it instead, saying what would work.
     pub fn road_refusal(&self, points: &[Vec2], levels: &[f32], kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Option<String> {
         let lv = |i: usize| levels.get(i).copied().filter(|l| l.is_finite()).unwrap_or(0.0);
-        let highway = crate::roads::is_highway_spec(kind, lanes_fwd, lanes_bwd);
+        let highway = crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).laying().highway;
         // [pt-visual] F31: an at-grade way that would carve the land deeper
         // than `TERRAIN_REFUSE` (or pile it that high) is not built: it
         // reshaped whole hillsides. A tunnel, a viaduct or a route along
@@ -527,7 +527,7 @@ impl World {
             return None;
         }
         let lv = |i: usize| levels.get(i).copied().filter(|l| l.is_finite()).unwrap_or(0.0);
-        let class = crate::roads::WayClass::laying(kind, lanes_fwd, lanes_bwd, false);
+        let class = crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).laying().class();
         let (first, last) = (points[0], points[points.len() - 1]);
         let is_replaced = |sid: SegmentId| {
             let (p0, p1) = self.roads.segment_points(sid);
@@ -637,7 +637,7 @@ impl World {
     /// between its ends' heights; a street follows the land within its
     /// grade from either end (as `inner_heights` lays it).
     pub fn leg_earthwork(&self, a: Vec2, b: Vec2, za: f32, zb: f32, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> f32 {
-        let highway = crate::roads::is_highway_spec(kind, lanes_fwd, lanes_bwd);
+        let highway = crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).laying().highway;
         let land = &self.landscape;
         let floor = if land.is_flat() { 0.0 } else { crate::landscape::BANK_HEIGHT };
         let len = a.distance(b);
@@ -782,7 +782,7 @@ impl World {
         let v = u.perp();
         let need = rise / grade;
         // Half the zig-zag's width: room for a hairpin turn.
-        let hw = crate::roads::half_width_spec(kind, lanes_fwd, lanes_bwd);
+        let hw = crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).widths().carriageway;
         let half = if kind == RoadKind::Path { 14.0 } else { (hw * 5.0).max(24.0) };
         let leg_len = |n: usize, w: f32| {
             let along = d / n as f32;

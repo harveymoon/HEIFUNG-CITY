@@ -300,17 +300,17 @@ fn ramp_easing_is_idempotent_and_shows_in_the_preview() {
     let mut w = flat_world();
     highway(&mut w);
     let pts = [Vec2::new(-200.0, 9.0), Vec2::new(-120.0, 80.0)];
-    let (eased, lv) = crate::roads::ease_ramp_way(&pts, &[], 1, 0, RoadKind::Street, &w.roads);
+    let (eased, lv) = crate::roads::ease_ramp_way(&pts, &[], crate::roads::WaySpec::street(1, 0), &w.roads);
     assert!(eased.len() > 2, "a lead and a rounded bend: {eased:?}");
     assert_eq!(lv.len(), eased.len());
-    let (again, _) = crate::roads::ease_ramp_way(&eased, &lv, 1, 0, RoadKind::Street, &w.roads);
+    let (again, _) = crate::roads::ease_ramp_way(&eased, &lv, crate::roads::WaySpec::street(1, 0), &w.roads);
     assert_eq!(again, eased, "easing twice changes nothing");
     // The lead never runs past where the ramp is going along the highway.
     for p in &eased {
         assert!(p.x <= -120.0 + 0.01, "{p:?} past the ramp's far end");
     }
     // A two-way street is never eased.
-    let (plain, _) = crate::roads::ease_ramp_way(&pts, &[], 1, 1, RoadKind::Street, &w.roads);
+    let (plain, _) = crate::roads::ease_ramp_way(&pts, &[], crate::roads::WaySpec::street(1, 1), &w.roads);
     assert_eq!(plain, pts.to_vec());
 }
 

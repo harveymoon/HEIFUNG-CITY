@@ -662,15 +662,15 @@ impl World {
             // merge (after a diverge) brings the last piece alongside.
             // (A roundabout's ring is a one-way street too, but no ramp.)
             let ring = crate::prof!("lr_ring", roads.is_ring_way(&points, fwd, bwd, kind));
-            let points = crate::prof!("lr_ramp", if crate::roads::is_ramp_use(kind, fwd, bwd, car_only) && !ring { crate::roads::ease_ramp_ends(&points, fwd > 0, &roads) } else { points });
+            let profile = crate::roads::WaySpec { kind, lanes_fwd: fwd, lanes_bwd: bwd, car_only, ring }.laying();
+            let points = crate::prof!("lr_ramp", if profile.eases_ramp_ends() { crate::roads::ease_ramp_ends(&points, fwd > 0, &roads) } else { points });
             // Breaks at every waterline, so a bridge is exactly the span.
             let points = crate::prof!("lr_water", self.split_at_water(&points));
             // A height sample every so often, so a long straight way follows
             // the land instead of running dead straight between its ends.
             // Only ways that front nothing (highways, track): a street's
             // vertices decide where its parcels are cut.
-            let sampled = kind == RoadKind::Rail || (crate::roads::is_highway_use(kind, fwd, bwd, car_only) && !ring);
-            let points = if sampled { crate::roads::sample_heights(&points, crate::roads::HEIGHT_SAMPLE) } else { points };
+            let points = if profile.sampled_heights() { crate::roads::sample_heights(&points, crate::roads::HEIGHT_SAMPLE) } else { points };
             if let Some(why) = crate::plan::line_fault(&points) {
                 roads.faults.push(format!("a {what} was not laid: as built, {why}"));
                 continue;
@@ -694,7 +694,7 @@ impl World {
             roads.laying_legacy = false;
             roads.laying_way = None;
             if let (Some(key), Some((pts, lv))) = (way, landed) {
-                raised.push((key, pts, lv, super::deck_half_width_use(kind, fwd, bwd, car_only)));
+                raised.push((key, pts, lv, crate::roads::WaySpec::new(kind, fwd, bwd, car_only.filter(|&c| !c)).widths().deck));
             }
         }
         // [r4-flags-sim] Street ends left a few metres off a junction join it.

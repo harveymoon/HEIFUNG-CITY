@@ -101,7 +101,7 @@ impl Ring {
     pub fn widened(ring: Ring, lanes: u8) -> Ring {
         let lanes = lanes.clamp(1, RING_MAX_LANES);
         let outer = ring.radius + ring.half_width();
-        let hw = half_width_spec(RoadKind::Street, lanes, 0);
+        let hw = WaySpec::ring(lanes).widths().carriageway;
         Ring::new(ring.center, outer - hw, lanes).at_level(ring.level)
     }
 
@@ -111,7 +111,7 @@ impl Ring {
     }
 
     pub fn half_width(&self) -> f32 {
-        half_width_spec(RoadKind::Street, self.lanes, 0)
+        WaySpec::ring(self.lanes).widths().carriageway
     }
 
     /// Radius of the ring's inner kerb: inside it the ground is open land.

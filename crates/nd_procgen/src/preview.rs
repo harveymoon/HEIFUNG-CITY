@@ -53,13 +53,13 @@ pub fn road_preview_with(world: &World, points: &[Vec2], levels: &[f32], lanes_f
     };
     // [interchange] A ramp as it will be built: its ends on the highway
     // eased in (a no-op when the caller eased it already).
-    let (points, levels) = nd_sim::roads::ease_ramp_way(points, levels, lanes_fwd, lanes_bwd, kind, &world.roads);
+    let (points, levels) = nd_sim::roads::ease_ramp_way(points, levels, nd_sim::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None), &world.roads);
     let (points, levels) = (&points[..], &levels[..]);
     let level = |i: usize| levels.get(i).copied().unwrap_or(0.0);
     // Lay it into a copy of the network to see where it joins and crosses.
     let mut net = world.roads.clone();
     let made = net.add_polyline_use(points, levels, lanes_fwd, lanes_bwd, kind, car_only);
-    let class = nd_sim::roads::WayClass::laying_use(kind, lanes_fwd, lanes_bwd, false, car_only);
+    let class = nd_sim::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, car_only).laying().class();
     let separated = crossings_near(&net, &made);
     for &sid in &made {
         let s = net.segment(sid);

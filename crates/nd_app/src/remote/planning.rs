@@ -469,7 +469,7 @@ pub(super) fn road_use(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     if kind == RoadKind::Rail {
         return Err("a railway has no use to set".into());
     }
-    let was = RoadUse::of(kind, lanes_fwd, lanes_bwd, car_only);
+    let was = nd_sim::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, car_only).road_use();
     let mut co = was == RoadUse::CarOnly;
     let (mut k, mut f, mut b) = (kind, lanes_fwd, lanes_bwd);
     if let Some(u) = opt_str(cmd, "use")? {
@@ -492,7 +492,7 @@ pub(super) fn road_use(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     if opt_bool(cmd, "implement")?.unwrap_or(false) {
         ctx.sim.world.implement();
     }
-    Ok(json!({ "gesture": id.0, "use": RoadUse::of(k, f, b, car_only).key(), "was": was.key(), "lanes_fwd": f, "lanes_bwd": b, "implement_refused": ctx.sim.world.implement_refused }))
+    Ok(json!({ "gesture": id.0, "use": nd_sim::roads::WaySpec::new(k, f, b, car_only).road_use().key(), "was": was.key(), "lanes_fwd": f, "lanes_bwd": b, "implement_refused": ctx.sim.world.implement_refused }))
 }
 
 /// `add_roundabout {center, radius | diameter, lanes, implement?}`: stamp a

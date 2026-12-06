@@ -357,7 +357,7 @@ impl World {
         // [dams] (H1) No road on a dam: dams carry footpaths only.
         out.dam_refusal = pv.planned_roads.iter().enumerate().find_map(|(i, (_, pts, f, b, k))| {
             let levels = pv.planned_levels.get(i).map_or(&[][..], |l| &l[..]);
-            self.road_over_dam(pts, levels, *k, crate::roads::half_width_spec(*k, *f, *b))
+            self.road_over_dam(pts, levels, *k, crate::roads::WaySpec::new(*k, *f, *b, None).widths().carriageway)
         });
         // [r1-roads] (K12, K13) A road changed in the Edit tool (raised,
         // lowered) is held to the Road tool's rules: where it crosses a way

@@ -186,7 +186,7 @@ pub fn way_grade(kind: RoadKind) -> f32 {
 /// road too, `segment_grade`), rail and paths their own.
 pub fn land_grade(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> f32 {
     match kind {
-        RoadKind::Street if crate::roads::is_highway_spec(kind, lanes_fwd, lanes_bwd) => STREET_GRADE,
+        RoadKind::Street if crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).laying().highway => STREET_GRADE,
         RoadKind::Street if lanes_fwd + lanes_bwd >= 4 || (lanes_fwd >= 2 && lanes_bwd >= 2) => AVENUE_GRADE,
         RoadKind::Street => LOCAL_STREET_GRADE,
         _ => way_grade(kind),
@@ -199,7 +199,7 @@ pub fn land_grade_label(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> &'stati
     match kind {
         RoadKind::Rail => "a railway",
         RoadKind::Path => "a path's stairs",
-        RoadKind::Street if crate::roads::is_highway_spec(kind, lanes_fwd, lanes_bwd) => "a highway",
+        RoadKind::Street if crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).laying().highway => "a highway",
         RoadKind::Street if land_grade(kind, lanes_fwd, lanes_bwd) == AVENUE_GRADE => "an avenue",
         RoadKind::Street => "a local street",
     }
@@ -255,7 +255,7 @@ pub(in crate::world) fn node_earthwork_band(roads: &crate::roads::RoadNetwork, n
         }
         any = true;
         let structure = s.bridge || s.viaduct || s.tunnel || s.ramp || s.is_motorway() || s.is_rail() || roads.node(s.a).level != 0.0 || roads.node(s.b).level != 0.0;
-        if structure || (!s.ring && crate::roads::is_highway_spec(s.kind, s.lanes_fwd, s.lanes_bwd)) {
+        if structure || (crate::roads::WaySpec { car_only: None, ..s.spec() }).laying().highway {
             return free;
         }
     }

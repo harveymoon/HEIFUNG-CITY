@@ -537,7 +537,7 @@ impl RoadNetwork {
         let mut out = Vec::new();
         let last = points.len().saturating_sub(1);
         self.laying_ring = crate::prof!("ap_ring_way", self.is_ring_way(points, lanes_fwd, lanes_bwd, kind));
-        let class = WayClass::laying_use(kind, lanes_fwd, lanes_bwd, self.laying_ring, self.laying_use);
+        let class = WaySpec { kind, lanes_fwd, lanes_bwd, car_only: self.laying_use, ring: self.laying_ring }.laying().class();
         let level = |i: usize| levels.get(i).copied().filter(|l| l.is_finite()).unwrap_or(0.0);
         for (i, w) in points.windows(2).enumerate() {
             if w[0].distance(w[1]) < 0.5 {
@@ -639,7 +639,7 @@ impl RoadNetwork {
         // candidates are fixed before splitting starts, in ascending id
         // order, so the junction nodes come out as a full scan makes them.
         let candidates = self.grid().in_box(pa.min(pb), pa.max(pb));
-        let class = WayClass::laying_use(kind, lanes_fwd, lanes_bwd, self.laying_ring, self.laying_use);
+        let class = WaySpec { kind, lanes_fwd, lanes_bwd, car_only: self.laying_use, ring: self.laying_ring }.laying().class();
         for i in candidates {
             let s = self.segments[i as usize].clone();
             if !s.alive || s.a == a || s.a == b || s.b == a || s.b == b {

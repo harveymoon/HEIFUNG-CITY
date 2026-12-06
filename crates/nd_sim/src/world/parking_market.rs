@@ -628,7 +628,7 @@ impl World {
 /// [r18-parking] How far inside the owner's plot an alley's centre line
 /// runs: its carriageway and pavement stay on the owner's ground.
 pub fn alley_inset() -> f32 {
-    crate::roads::half_width_spec(RoadKind::Street, 1, 1) + crate::zoning::SIDEWALK + 0.3
+    crate::roads::WaySpec::street(1, 1).widths().corridor + 0.3
 }
 
 impl World {
