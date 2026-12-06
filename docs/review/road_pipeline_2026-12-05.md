@@ -9,9 +9,12 @@ join, cut, re-lay or reroute roads more than once.
 Times: `examples/check_timing.rs` with `--features probes,profile` on a copy of
 `dc2_d68.ron`, two roads drawn (a short street off a built street), on main's
 code as this branch found it (`timing_before.txt` in
-`Q:/BUILD_CACHE/Heifung_District/runs/r30-roads`),. The
-drawing side (section 1) runs in the app per pointer move and was not timed
-in this lane: its rows say what each step clones and lays.
+`Q:/BUILD_CACHE/Heifung_District/runs/r30-roads`). [fix pass 2026-12-06] The
+drawing side (section 1) is timed by `r30_rings_probe --draw` on the same
+save (six of its roads drawn again as new ones, from a 2-point street to the
+193-point highway, median of 5 runs each; `draw_timing_fix.txt` in the runs
+folder). The meshes the app builds from it (`road_preview_laid`,
+`generate_street` for the road alone) are app side and not in these numbers.
 The machine was shared with four other lanes, so a number is good to about
 20%. "x2" is two calls. App-side steps (meshes, egui) are not in the sim's
 profiler; their numbers are from the refactor review where it has them.
@@ -24,11 +27,10 @@ when the pointer moves a quarter metre or more.
 | Function | File | When | ms on DC2 | Duplicate of |
 |---|---|---|---|---|
 | `ToolState::road_snap_level` -> `RoadNetwork::snap_point_level` / `pavement_snap` / `grounds_snap` | nd_app tools/state.rs, nd_sim roads/build.rs | each point and the pointer | < 0.1 | the build's `end_target` (same radius since r30, `POINT_PICK_RADIUS = END_SNAP_RADIUS`; the tool's reach adds the road's half width because it puts the point on the centre line) |
-| `World::plan_road` (corner rounding, curve sampling, `road_grade_warnings`, `road_refusal`) | world/plan/draw.rs, roads/rules.rs | each move | not timed | one place since Step 3 |
-| `World::road_trap_warnings` -> `road_traps` (clones the network, `add_polyline_levels`, `traps()` twice) | world/plan/project_check.rs | inside `plan_road`, each move | not timed | a second laying of the road being drawn (left: for the performance pass) |
-| `World::lay_preview` -> `lay_way` (clones the network, ring cut, `pin_ring_join`, the build's laying steps, `weld_close_street_nodes`) | world/plan/lay.rs | each move, per road shown | not timed | **was** `ease_ramp_way` + `as_built` in holo.rs and procgen preview.rs: removed |
-| `steep_legs`, `road_pillar_plan_replacing`, `road_takes`, `structures_in_way` | roads/rules.rs, world/pillars.rs, project_check.rs | each move | not timed | `road_takes` is the old estimate of what comes down (r25-keep (1)); the trial says what really does |
-| `nd_procgen::preview::road_preview_with` (clones the network again, `add_polyline_use`, a mini network, `generate_street`) | nd_procgen preview.rs | each move | app side, not measured | a third laying of the road (left: it could take the `LaidPreview` network) |
+| `World::plan_road_laid` (corner rounding, curve sampling, `road_grade_warnings`, `road_refusal`, and the road laid once with `lay_preview`; its pockets judged on that network, `traps_made_in`) | world/plan/draw.rs, roads/rules.rs, project_check.rs | each move | 2.2 mean, 4.4 max (the 193-point highway) | one place since Step 3; [fix pass] the pockets were a second laying on a clone (`road_traps`): gone |
+| of it: `World::lay_preview` -> `lay_way` (clones the network: 0.7 ms; ring cut, `pin_ring_join`, the build's laying steps, `weld_close_street_nodes_from` the new nodes) | world/plan/lay.rs | each move, and per planned road shown | 1.3 mean, 3.4 max; the weld of the whole network was 0.5, of the new nodes about 0 | **was** `ease_ramp_way` + `as_built` in holo.rs and procgen preview.rs: removed |
+| `steep_legs`, `road_pillar_plan_replacing`, `road_takes`, `structures_in_way` | roads/rules.rs, world/pillars.rs, project_check.rs | each move | < 0.1, < 0.1, 0.5 (2.7 max), 0.1 | `road_takes` is the old estimate of what comes down (r25-keep (1)); the trial says what really does |
+| `nd_procgen::preview::road_preview_laid` (the `LaidPreview` network handed on: no clone; a mini network of the road's pieces, `generate_street`) | nd_procgen preview.rs | each move | app side, not measured | [fix pass] was `road_preview_with`, a third laying on its own clone (1.2 ms on DC2); `road_preview_with` is kept for a road that could not be laid |
 | `sync_hill_offer` -> `hill_route_along`, `hill_tunnel` | holo.rs, world/hills | after the pointer rests 0.18 s | a few to tens of ms (r19-hills) | - |
 
 ## 2. Enter (the road goes into the project) and the plan check
@@ -115,13 +117,23 @@ r28-plancheck: the drag frame shows only the laid preview).
   15 on blas62; relaying them as drawn pulled down 24 buildings on DC2 d68,
   the Neon Fire Station among them).
 - Preview against build for every road of the saves drawn again now
-  (`r30_rings_probe --all`): before 4b DC2 d68 198 of 239 within 1.5 m, after
-  206; d63 172 -> 178 of 212, big82 161 -> 163 of 196, blas62 148 -> 161 of 183
-  (the rest are rail or roads with no pieces of their own). Left: ends of
-  arms within `RING_JOIN_MERGE` of another arm's join (2-11 m, the preview
-  pins to the nearest join, the rebuild to the one the angle order keeps),
-  and three long roads off by 13-96 m (big82 road 292, blas62 roads 239 and
-  274), not looked into.
+  (`r30_rings_probe --all`). [fix pass 2026-12-06, corrected] The totals
+  counted the roundabouts, which the check does not compare: of the roads
+  themselves, DC2 d68 206 of 216 within 1.5 m (10 not), d63 178 of 189 (11),
+  big82 163 of 167 (4), blas62 161 of 166 (5); 30 roads in all, every one
+  listed with its gap in the probe's `KNOWN` table, and
+  `r30_rings_probe --all --expect <saves>` fails on any other road or on one
+  of these grown worse (the regression check; the repo's own legacy town and
+  the demo are the unit test `the_preview_of_every_road_is_the_road_built`).
+  The 30: ends of arms within `RING_JOIN_MERGE` of another arm's join (2-11
+  m: the preview pins to the nearest join, the rebuild to the one the angle
+  order keeps; DC2 roads 81-90, 122, 339, blas62 24, 39, 50, big82 123, 253),
+  big82 road 167 (the preview runs 29.6 m past the built road's end at
+  (-397,328), 62 m shown against 43 m built), big82 road 292 (96 m) and
+  blas62 roads 239 and 274 (13-18 m: the build runs on 64-80 m past the
+  preview). Not looked into: Step 4 stays open for them.
+- Not done, so Step 4 is partly done: `mend_curves` and `mend_junctions` still
+  edit the plan after the build (section 6.1).
 
 ## 6. Left for the performance pass
 
@@ -131,10 +143,16 @@ r28-plancheck: the drag frame shows only the laid preview).
    (no second lay); move the mends inside `lay_roads` so the plan is never
    edited after the build (needs the Edit tool's joints to read the network:
    Step 6).
-2. The hologram lays the road three times per pointer move: `lay_preview`,
-   `road_traps` (in `plan_road`) and procgen `road_preview_with`, each on its
-   own clone of the 6,000-piece network. Hand the `LaidPreview` network to
-   both.
+2. ~~The hologram lays the road three times per pointer move~~ [fix pass
+   2026-12-06] once now (`plan_road_laid` hands its `LaidPreview` to the
+   rules and to the mesh): about 2.2 ms a move on DC2 where it was about 3.7
+   (three clones and layings). Left: `sync_plan_holograms` and the
+   interchange preset still lay each planned road on its own copy (1.3 ms
+   each, about 10 ms for an 8-road interchange); one copy per frame for all
+   of them needs the roads laid together, which the trial already does.
+7. Enter (the road into a project) runs the trial check: about 1.2 s on
+   DC2 (1.19 mean, 1.66 max over six roads), the rebuild of section 3 on a
+   copy. It is the biggest cost of drawing.
 3. `rebuild_ground` regrades the whole map (250-300 ms) and the walk graph is
    built whole (340-400 ms, twice when crossing rules move) on any road change.
 4. `carry_traffic` rebuilds every lane (215-250 ms); Step 6.3's RoadDiff.

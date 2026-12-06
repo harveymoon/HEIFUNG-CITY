@@ -107,3 +107,36 @@ fn a_road_end_a_ring_moved_is_kept_where_it_was_built_in_an_old_city() {
     assert_eq!(*points.last().unwrap(), mv.2);
     assert!(w.master.ring_moved_ends().is_empty());
 }
+
+/// [r30-roads] Flag 31: a ramp drawn from a deck down to a ring "jumped on
+/// Apply" to another spot on the ring. The same rule as PT31-29: a road
+/// with a raised point passes the ring by, so the old layout moved its end
+/// on the ring's circle to the ring's nearest join (here the boulevard's,
+/// a quarter of the ring away). The ramp now ends where it was aimed, in
+/// the preview and as built, and the old rule is what moved it.
+#[test]
+fn a_ramp_from_a_deck_down_to_a_ring_lands_where_it_was_aimed() {
+    let mut w = flat();
+    w.add_gesture(Gesture::Roundabout { center: Vec2::ZERO, radius: 60.0, lanes: 2, level: 0.0 });
+    w.add_gesture(Gesture::Road { points: vec![Vec2::new(60.0, 0.0), Vec2::new(400.0, 0.0)], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: Some(false) });
+    w.implement();
+    let aim = Vec2::new(0.0, -60.0);
+    let pts = vec![Vec2::new(0.0, -330.0), Vec2::new(0.0, -200.0), aim];
+    let levels = vec![8.0, 4.0, 0.0];
+    let id = w.add_gesture(Gesture::Road { points: pts.clone(), lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: levels.clone(), car_only: Some(false) });
+    // The old rule moved it onto the boulevard's join.
+    let moved = w.effective_plan().ring_moved_ends();
+    assert!(moved.iter().any(|m| m.0 == id && m.2.distance(Vec2::new(60.0, 0.0)) < 1.0), "the old layout moved the ramp's end to the boulevard's join: {moved:?}");
+    let pv = w.lay_preview(Some(id), &pts, &levels, WaySpec::street(1, 1));
+    let (shown, _) = pv.lines().pop().expect("laid");
+    let shown = *shown.last().unwrap();
+    assert!(shown.distance(aim) <= crate::roads::SNAP_RADIUS, "the preview lands where it was aimed: {shown:?}");
+    w.implement();
+    let ends: Vec<Vec2> = w.roads.alive_segments().filter(|(_, s)| s.way == Some(id.0)).flat_map(|(sid, _)| { let (a, b) = w.roads.segment_points(sid); [a, b] }).collect();
+    assert!(!ends.is_empty(), "the ramp is built");
+    let nearest = ends.iter().map(|p| p.distance(aim)).fold(f32::INFINITY, f32::min);
+    assert!(nearest <= crate::roads::SNAP_RADIUS, "built down to the point aimed at ({nearest:.1} m off)");
+    assert!(ends.iter().all(|p| p.distance(Vec2::new(60.0, 0.0)) > 20.0), "no piece runs on to the boulevard's join");
+    let node = w.roads.node_near(shown, 0.5).expect("built where the preview ends");
+    assert!(w.roads.ring_of_node(node).is_some(), "the ramp joins the ring there");
+}
