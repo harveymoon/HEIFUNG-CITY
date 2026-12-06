@@ -154,16 +154,23 @@ impl World {
     }
 }
 
+/// [r30-roads] Two nodes this close (metres, across and up) are the same
+/// place to `same_layout`.
+const SAME_PLACE: f32 = 1e-3;
+
 /// Do two road networks have the same layout: the same nodes where they
 /// were, the same pieces between them with the same lanes, kind and
 /// classification, the same rings? Only what the plan decides is compared,
 /// not what the world derives afterwards (bridges, decks, heights), so a
 /// network rebuilt from an unchanged plan compares equal to the one built.
+/// [r30-roads] Places and levels within [`SAME_PLACE`]: a level carried
+/// along a moved point again comes out a rounding off (DC2 d63: one node
+/// 1e-7 m lower), and that alone renumbered the city and rebuilt it on load.
 fn same_layout(a: &RoadNetwork, b: &RoadNetwork) -> bool {
     a.nodes.len() == b.nodes.len()
         && a.segments.len() == b.segments.len()
         && a.rings == b.rings
-        && a.nodes.iter().zip(&b.nodes).all(|(x, y)| x.pos == y.pos && x.level == y.level && x.segments == y.segments)
+        && a.nodes.iter().zip(&b.nodes).all(|(x, y)| x.pos.distance(y.pos) <= SAME_PLACE && (x.level - y.level).abs() <= SAME_PLACE && x.segments == y.segments)
         && a.segments.iter().zip(&b.segments).all(|(x, y)| x.a == y.a && x.b == y.b && x.lanes_fwd == y.lanes_fwd && x.lanes_bwd == y.lanes_bwd && x.alive == y.alive && x.kind == y.kind && x.ring == y.ring && x.ramp == y.ramp && x.car_only == y.car_only)
 }
 
