@@ -318,6 +318,14 @@ impl WaterGraph {
     }
 
     pub(super) fn nearest(&self, l: &Landscape, p: Vec2) -> Option<usize> {
+        // [r30-water] On a real site, in a river's water: that river (a
+        // wide water's side arm lies nearer other lines than its own).
+        if let Some(w) = l.site.as_ref().and_then(|_| l.water_at(p)).filter(|w| matches!(w.kind, WaterKind::River | WaterKind::Stream)) {
+            if let Some(r) = l.rivers.get(w.index) {
+                let base: usize = l.rivers[..w.index].iter().map(|r| r.points.len()).sum();
+                return Some(base + r.nearest(p).0);
+            }
+        }
         let mut best: Option<(f32, usize)> = None;
         for (ri, r) in l.rivers.iter().enumerate() {
             let (seg, _, d) = r.nearest(p);

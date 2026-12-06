@@ -58,6 +58,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 11, name: "civic halls at most five storeys", stage: Stage::Settled, run: World::migrate_civic_floors },
     Migration { version: 12, name: "rescaled land value", stage: Stage::Settled, run: World::migrate_land_value },
     Migration { version: 13, name: "buildings cut into units", stage: Stage::Settled, run: World::migrate_units },
+    Migration { version: 14, name: "real-site lakes that are a river's water", stage: Stage::Data, run: World::migrate_river_lakes },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -241,6 +242,17 @@ impl World {
         }
     }
 
+    /// [r30-water] (PT31-20) A city on a real site from before rules 3: a
+    /// lake that a river runs into and that runs off the site (the tidal
+    /// Potomac on Harvey's DC map) is river water, so ships reach it
+    /// (`Landscape::upgrade_site_water`). Nothing built moves: the
+    /// waterline is the same, only what the water is changes.
+    fn migrate_river_lakes(&mut self) {
+        if let Some(what) = self.landscape.upgrade_site_water() {
+            eprintln!("load: {what}");
+        }
+    }
+
     /// [r28-saves] A save laid by older rules than [`LAYING_RULES`]: its
     /// lots judged again, its shore marked again, and its roads laid again
     /// from the plan (`relay_roads_after_load`), with a report of what that
@@ -377,7 +389,9 @@ mod tests {
         let first = World::from_ron(&crate::world::legacy_save_text()).expect("legacy loads");
         let r = first.load_report.clone().expect("a load report");
         assert_eq!(r.from_version, 1);
-        assert_eq!(r.migrations, MIGRATIONS.iter().map(|m| m.name).collect::<Vec<_>>());
+        // (In the order they run: the data stage's, then the settled stage's.)
+        let want: Vec<&str> = [Stage::Data, Stage::Settled].iter().flat_map(|st| MIGRATIONS.iter().filter(move |m| m.stage == *st).map(|m| m.name)).collect();
+        assert_eq!(r.migrations, want);
         assert!(r.relay.is_some(), "a save from before the laying version is laid again");
         assert_eq!((first.version, first.laid_by), (SAVE_VERSION, LAYING_RULES));
         let second = World::from_ron(&first.to_ron().unwrap()).expect("loads again");

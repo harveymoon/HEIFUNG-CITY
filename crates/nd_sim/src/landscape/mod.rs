@@ -32,6 +32,7 @@ mod params;
 mod raster;
 mod routing;
 pub mod site;
+pub mod shoreline;
 pub mod site_info;
 pub mod tiles;
 
@@ -235,6 +236,9 @@ fn extend_off_map(pts: &mut Vec<Vec2>) {
 }
 
 const CELL: f32 = 10.0;
+/// [r30-water] A site's water outlines (outer, holes) for cutting lots and
+/// its shore lines, from one smooth waterline.
+type SiteShore = (Vec<(Vec<Vec2>, Vec<Vec<Vec2>>)>, Vec<Vec<Vec2>>);
 /// How far from the water the banks blend into the hills.
 const BANK_REACH: f32 = 160.0;
 const FAR: f32 = BANK_REACH + 1.0;
@@ -258,9 +262,10 @@ pub struct Landscape {
     /// a generated map. The site file travels with the save.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) site: Option<SiteGround>,
-    /// [r25-site] The site's water round the land owned, as outlines.
+    /// [r25-site] The site's water round the land owned, as outlines;
+    /// [r30-water] and its shore lines (`shoreline`).
     #[serde(skip)]
-    site_polys: OnceLock<Vec<(Vec<Vec2>, Vec<Vec<Vec2>>)>>,
+    site_polys: OnceLock<SiteShore>,
     #[serde(skip)]
     raster: OnceLock<Raster>,
     /// [r4-tiles] The coast and rivers carried on past the map ([`far`]).

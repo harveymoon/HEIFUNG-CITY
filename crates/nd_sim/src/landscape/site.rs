@@ -51,7 +51,12 @@ const RIVER_MIN_WIDTH: f32 = 14.0;
 ///   thinning out where it ends in a marked sink). The second day's builds
 ///   already worked this way but still wrote 1: a save marked 1 is settled
 ///   when it is loaded ([`Landscape::settle_site_rules`]).
-const RULES: u32 = 2;
+/// - 3 [r30-water] (PT31-20): a lake that a river runs into and that runs
+///   off the site is river water ([`river_lakes`]). A save of rules 2 is
+///   moved on by a save migration ([`Landscape::upgrade_site_water`]).
+const RULES: u32 = 3;
+/// The rules [`Landscape::settle_site_rules`] settles a rules-1 save on.
+const RULES_SETTLED: u32 = 2;
 /// A stream no wider than this may run through the middle of the starting
 /// map (the city bridges it); wider water there refuses the start.
 pub const CENTRE_STREAM_MAX: f32 = 12.0;
@@ -275,6 +280,9 @@ pub struct SiteField {
     /// [r25-site2] Per kept river (the index in its label): a stream no
     /// wider than [`CENTRE_STREAM_MAX`].
     narrow: Vec<bool>,
+    /// [r30-water] Per lake (the index in its label): what [`river_lakes`]
+    /// found ([`LAKE_EDGE`], [`LAKE_JOINED`], [`LAKE_RIVER`] bits).
+    lake_rule: Vec<u8>,
 }
 
 /// [r25-site] What covers the ground at a point of a real site (ESA
@@ -694,6 +702,302 @@ fn signed_area(r: &[Vec2]) -> f32 {
     (0..n).map(|k| r[k].perp_dot(r[(k + 1) % n])).sum::<f32>() * 0.5
 }
 
+/// [r30-water] A lake reaches the edge of the site (its water runs on
+/// past it).
+pub const LAKE_EDGE: u8 = 1;
+/// A river (not a stream) runs into the lake.
+pub const LAKE_JOINED: u8 = 2;
+/// The lake is river water (PT31-20).
+pub const LAKE_RIVER: u8 = 4;
+
+/// [r30-water] (PT31-20) Lakes that are a river's water. The importer
+/// stored the whole tidal Potomac (a kilometre wide, running off the map)
+/// as a lake, so ships could not reach it. From rules 3 a lake that
+/// reaches the site's edge and that a river (not a stream) runs into is
+/// river water: a new river runs down the middle of it from where the
+/// river comes in to where it leaves the site, as wide as the water there,
+/// carrying that river's water on (its current along the channel); a pond
+/// joined to such water (the Tidal Basin) belongs to it too. Every lake's
+/// findings are returned (for the ports' reasons), whether or not
+/// `convert` changes anything.
+#[allow(clippy::too_many_arguments)]
+fn river_lakes(n: usize, origin: Vec2, label: &mut [u16], d: &[f32], lake_count: u16, rivers: &mut Vec<River>, narrow: &mut Vec<bool>, convert: bool, notes: &mut Vec<String>) -> Vec<u8> {
+    let lc = lake_count as usize;
+    let pos = |k: usize| origin + Vec2::new((k % n) as f32, (k / n) as f32) * CELL;
+    let is_lake = |l: u16| (L_LAKE..L_PENDING).contains(&l);
+    let mut rule = vec![0u8; lc];
+    // Per lake: the joining rivers (river -> contacts, a lake node and the
+    // river node beside it), the lakes beside it, its nodes.
+    let mut joins: Vec<std::collections::BTreeMap<usize, (u32, usize)>> = vec![Default::default(); lc];
+    let mut beside: Vec<std::collections::BTreeSet<usize>> = vec![Default::default(); lc];
+    let mut nodes: Vec<Vec<usize>> = vec![Vec::new(); lc];
+    for k in 0..n * n {
+        let l = label[k];
+        if !is_lake(l) {
+            continue;
+        }
+        let li = (l - L_LAKE) as usize;
+        nodes[li].push(k);
+        let (i, j) = (k % n, k / n);
+        if i == 0 || j == 0 || i + 1 == n || j + 1 == n {
+            rule[li] |= LAKE_EDGE;
+        }
+        let ns = [(i > 0).then(|| k - 1), (i + 1 < n).then(|| k + 1), (j > 0).then(|| k - n), (j + 1 < n).then(|| k + n)];
+        for q in ns.into_iter().flatten() {
+            let lq = label[q];
+            if lq >= L_RIVER {
+                let ri = (lq - L_RIVER) as usize;
+                if rivers.get(ri).is_some_and(|r| !r.stream) {
+                    rule[li] |= LAKE_JOINED;
+                    joins[li].entry(ri).or_insert((0, k)).0 += 1;
+                }
+            } else if is_lake(lq) && lq != l {
+                beside[li].insert((lq - L_LAKE) as usize);
+            }
+        }
+    }
+    if !convert {
+        return rule;
+    }
+    let first_new = rivers.len();
+    let mut river_of: Vec<Option<u16>> = vec![None; lc];
+    let mut arms: Vec<(Vec<usize>, u16)> = Vec::new();
+    let on_edge = |k: usize| {
+        let (i, j) = (k % n, k / n);
+        i == 0 || j == 0 || i + 1 == n || j + 1 == n
+    };
+    // A channel down the middle of lake `li` to the nodes `exit` allows.
+    let channel = |li: usize, exit: &dyn Fn(usize) -> bool, current: f32, rivers: &mut Vec<River>, narrow: &mut Vec<bool>| -> Option<u16> {
+        let line = channel_line(n, &nodes[li], d, exit)?;
+        let points: Vec<Vec2> = line.iter().map(|&k| pos(k)).collect();
+        let points = smooth_line(&points);
+        // As wide as the water on average: its area over the channel's
+        // length (the distance to the shore is capped, so it cannot say).
+        let length = points.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>().max(CELL);
+        let width = (nodes[li].len() as f32 * CELL * CELL / length).max(RIVER_MIN_WIDTH);
+        // The same water through a wider channel: slower.
+        rivers.push(River { points, width, current: (current / width).clamp(0.15, 3.0), stream: false });
+        narrow.push(width <= CENTRE_STREAM_MAX);
+        Some(L_RIVER + (rivers.len() - 1) as u16)
+    };
+    for li in 0..lc {
+        if rule[li] & (LAKE_EDGE | LAKE_JOINED) != LAKE_EDGE | LAKE_JOINED {
+            continue;
+        }
+        // The river coming in: the widest joining one (then the most
+        // contact, then the lowest index); its flow carries on.
+        let Some((&ri, _)) = joins[li].iter().max_by(|a, b| rivers[*a.0].width.total_cmp(&rivers[*b.0].width).then(a.1 .0.cmp(&b.1 .0)).then(b.0.cmp(a.0))) else { continue };
+        let flow = rivers[ri].current * rivers[ri].width;
+        river_of[li] = channel(li, &on_edge, flow, rivers, narrow);
+        if let Some(main) = river_of[li] {
+            let r = &rivers[(main - L_RIVER) as usize];
+            let (line, reach) = (r.points.clone(), (r.width * 0.6).max(ARM_REACH));
+            arms.extend(side_arms(n, &nodes[li], d, &pos, &line, reach, rivers, narrow));
+        }
+    }
+    // Ponds joined to that water (the Washington Channel beside the
+    // Potomac) are river water too, with a channel of their own out into it.
+    loop {
+        let mut changed = false;
+        for li in 0..lc {
+            if river_of[li].is_some() || !beside[li].iter().any(|&o| river_of[o].is_some()) {
+                continue;
+            }
+            let into: std::collections::HashSet<usize> = beside[li].iter().filter(|&&o| river_of[o].is_some()).flat_map(|&o| nodes[o].iter().copied()).collect();
+            let mouth = |k: usize| {
+                let (i, j) = (k % n, k / n);
+                [(i > 0).then(|| k - 1), (i + 1 < n).then(|| k + 1), (j > 0).then(|| k - n), (j + 1 < n).then(|| k + n)].into_iter().flatten().any(|q| into.contains(&q))
+            };
+            river_of[li] = channel(li, &mouth, 0.0, rivers, narrow);
+            changed |= river_of[li].is_some();
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut moved = 0usize;
+    for li in 0..lc {
+        if let Some(l) = river_of[li] {
+            rule[li] |= LAKE_RIVER;
+            for &k in &nodes[li] {
+                label[k] = l;
+            }
+            moved += nodes[li].len();
+        }
+    }
+    for (ks, l) in arms {
+        for k in ks {
+            label[k] = l;
+        }
+    }
+    if rivers.len() > first_new {
+        let widths: Vec<String> = rivers[first_new..].iter().map(|r| format!("{:.0} m", r.width)).collect();
+        notes.push(format!("{} lakes ({:.2} km²) that a river runs into and that run off the site are river water ({} channels, {} wide)", river_of.iter().filter(|r| r.is_some()).count(), moved as f32 * CELL * CELL / 1e6, rivers.len() - first_new, widths.join(", ")));
+    }
+    rule
+}
+
+/// [r30-water] The middle of a lake's water from its far end to where it
+/// leaves: from the node farthest through the water from the exit (the
+/// deepest node `exit` allows: on the site's edge, beside the water a pond
+/// runs into), the path through its nodes
+/// that keeps farthest from the shore. Nodes in order; None when the lake
+/// has no node on the edge. (Every river running into the water is joined
+/// to this line by the water graph: it passes within half the water's
+/// width of their mouths.)
+fn channel_line(n: usize, nodes: &[usize], d: &[f32], exit: &dyn Fn(usize) -> bool) -> Option<Vec<usize>> {
+    let exit = nodes.iter().copied().filter(|&k| exit(k)).min_by(|&a, &b| d[a].total_cmp(&d[b]).then(a.cmp(&b)))?;
+    let deepest = nodes.iter().map(|&k| -d[k]).fold(CELL, f32::max);
+    let index: std::collections::HashMap<usize, usize> = nodes.iter().enumerate().map(|(i, &k)| (k, i)).collect();
+    let mut dist = vec![f32::INFINITY; nodes.len()];
+    let mut prev = vec![usize::MAX; nodes.len()];
+    #[derive(PartialEq)]
+    struct Q(f32, usize);
+    impl Eq for Q {}
+    impl PartialOrd for Q {
+        fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+            Some(self.cmp(o))
+        }
+    }
+    impl Ord for Q {
+        fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+            o.0.total_cmp(&self.0).then(o.1.cmp(&self.1))
+        }
+    }
+    let goal = index[&exit];
+    // The far end: the most steps through the water from the exit.
+    let mut steps = vec![u32::MAX; nodes.len()];
+    steps[goal] = 0;
+    let mut queue = std::collections::VecDeque::from([goal]);
+    while let Some(a) = queue.pop_front() {
+        let k = nodes[a];
+        let (i, j) = (k % n, k / n);
+        for q in [(i > 0).then(|| k - 1), (i + 1 < n).then(|| k + 1), (j > 0).then(|| k - n), (j + 1 < n).then(|| k + n)].into_iter().flatten() {
+            if let Some(&b) = index.get(&q) {
+                if steps[b] == u32::MAX {
+                    steps[b] = steps[a] + 1;
+                    queue.push_back(b);
+                }
+            }
+        }
+    }
+    let s = (0..nodes.len()).filter(|&a| steps[a] != u32::MAX).max_by(|&a, &b| steps[a].cmp(&steps[b]).then(b.cmp(&a)))?;
+    dist[s] = 0.0;
+    let mut heap = std::collections::BinaryHeap::new();
+    heap.push(Q(0.0, s));
+    while let Some(Q(c, a)) = heap.pop() {
+        if c > dist[a] {
+            continue;
+        }
+        if a == goal {
+            break;
+        }
+        let k = nodes[a];
+        let (i, j) = ((k % n) as i64, (k / n) as i64);
+        for (di, dj) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            let (x, y) = (i + di, j + dj);
+            if x < 0 || y < 0 || x >= n as i64 || y >= n as i64 {
+                continue;
+            }
+            let Some(&b) = index.get(&(y as usize * n + x as usize)) else { continue };
+            let clear = -d[nodes[b]];
+            let step = if di != 0 && dj != 0 { std::f32::consts::SQRT_2 } else { 1.0 };
+            // Keep to the middle: a step near the shore costs far more.
+            let cost = c + step * (deepest / (clear.max(0.0) + CELL * 0.5)).powi(2);
+            if cost < dist[b] {
+                dist[b] = cost;
+                prev[b] = a;
+                heap.push(Q(cost, b));
+            }
+        }
+    }
+    if !dist[goal].is_finite() {
+        return None;
+    }
+    let mut path = vec![goal];
+    while prev[*path.last()?] != usize::MAX {
+        path.push(prev[*path.last()?]);
+    }
+    path.reverse();
+    Some(path.into_iter().map(|a| nodes[a]).collect())
+}
+
+/// [r30-water] The side arms of a wide water whose middle is `line`: each
+/// stretch of it farther than `reach` (at least [`ARM_REACH`]) from the line (the Washington
+/// Channel beside the Potomac) gets a channel of its own, from its far end
+/// out to the main water, so ships find their way in (the water graph
+/// knows a river only near its line). Returns each arm's nodes and label.
+#[allow(clippy::too_many_arguments)]
+fn side_arms(n: usize, nodes: &[usize], d: &[f32], pos: &dyn Fn(usize) -> Vec2, line: &[Vec2], reach: f32, rivers: &mut Vec<River>, narrow: &mut Vec<bool>) -> Vec<(Vec<usize>, u16)> {
+    let far: std::collections::HashSet<usize> = nodes.iter().copied().filter(|&k| line.windows(2).map(|w| project_on_segment(pos(k), w[0], w[1]).1.distance(pos(k))).fold(f32::INFINITY, f32::min) > reach).collect();
+    let mut seen: std::collections::HashSet<usize> = Default::default();
+    let mut out = Vec::new();
+    let all: std::collections::HashSet<usize> = nodes.iter().copied().collect();
+    let around = |k: usize| {
+        let (i, j) = (k % n, k / n);
+        [(i > 0).then(|| k - 1), (i + 1 < n).then(|| k + 1), (j > 0).then(|| k - n), (j + 1 < n).then(|| k + n)].into_iter().flatten()
+    };
+    for &k0 in nodes {
+        if !far.contains(&k0) || !seen.insert(k0) {
+            continue;
+        }
+        let mut comp = vec![k0];
+        let mut head = 0;
+        while head < comp.len() {
+            let k = comp[head];
+            head += 1;
+            for q in around(k) {
+                if far.contains(&q) && seen.insert(q) {
+                    comp.push(q);
+                }
+            }
+        }
+        if comp.len() < 200 {
+            continue;
+        }
+        let set: std::collections::HashSet<usize> = comp.iter().copied().collect();
+        let mouth = |k: usize| around(k).any(|q| all.contains(&q) && !set.contains(&q));
+        let Some(path) = channel_line(n, &comp, d, &mouth) else { continue };
+        let points = smooth_line(&path.iter().map(|&k| pos(k)).collect::<Vec<_>>());
+        let length = points.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>().max(CELL);
+        let width = (comp.len() as f32 * CELL * CELL / length).max(RIVER_MIN_WIDTH);
+        rivers.push(River { points, width, current: 0.15, stream: false });
+        narrow.push(width <= CENTRE_STREAM_MAX);
+        comp.sort_unstable();
+        out.push((comp, L_RIVER + (rivers.len() - 1) as u16));
+    }
+    out
+}
+
+/// Water at least this far from a wide water's middle line (and over 0.6
+/// of its width) is a side arm.
+const ARM_REACH: f32 = 300.0;
+
+/// A channel's middle line smoothed (ends kept) and thinned to a point
+/// every 40 m or so.
+fn smooth_line(pts: &[Vec2]) -> Vec<Vec2> {
+    let mut p = pts.to_vec();
+    for _ in 0..6 {
+        let q = p.clone();
+        for k in 1..p.len().saturating_sub(1) {
+            p[k] = (q[k - 1] + q[k] * 2.0 + q[k + 1]) * 0.25;
+        }
+    }
+    let mut out = vec![p[0]];
+    for &q in &p[1..p.len() - 1] {
+        if q.distance(*out.last().unwrap_or(&q)) >= 40.0 {
+            out.push(q);
+        }
+    }
+    if let Some(&l) = p.last() {
+        if out.len() >= 2 && out.last().is_some_and(|o| o.distance(l) < 15.0) {
+            out.pop();
+        }
+        out.push(l);
+    }
+    out
+}
+
 /// What deriving a site gives: the field, and at a new game the features.
 struct Derived {
     field: SiteField,
@@ -893,7 +1197,13 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool, rules
                 for i in i0..=i1 {
                     let k = j * n + i;
                     let d = project_on_segment(pos(k), w[0], w[1]).1.distance(pos(k));
-                    if d <= hw && d < rdist[k] && (label[k] == L_NONE || label[k] == L_PENDING || label[k] >= L_RIVER) {
+                    // [r30-water] From rules 3 the wider river's water wins
+                    // (a stream's line running on through a wide river's
+                    // water to meet its line is that river's water).
+                    let wider = |l: u16| rules >= 3 && l >= L_RIVER && rivers.get((l - L_RIVER) as usize).is_some_and(|o| o.width > r.width);
+                    let narrower = |l: u16| rules >= 3 && l >= L_RIVER && rivers.get((l - L_RIVER) as usize).is_some_and(|o| o.width < r.width);
+                    let better = if rules >= 3 { !wider(label[k]) && (narrower(label[k]) || d < rdist[k]) } else { d < rdist[k] };
+                    if d <= hw && better && (label[k] == L_NONE || label[k] == L_PENDING || label[k] >= L_RIVER) {
                         rdist[k] = d;
                         label[k] = L_RIVER + ri as u16;
                     }
@@ -901,13 +1211,31 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool, rules
             }
         }
     }
-    // The rest of a wide channel belongs to the river running through it.
-    let mut queue: std::collections::VecDeque<usize> = (0..total).filter(|&k| label[k] >= L_RIVER).collect();
-    while let Some(k) = queue.pop_front() {
-        for q in neighbours(k) {
-            if label[q] == L_PENDING {
-                label[q] = label[k];
-                queue.push_back(q);
+    // The rest of a wide channel belongs to the river running through it:
+    // [r30-water] from rules 3 the widest first (it takes its water whole;
+    // the nearest line's water had straight edges across a wide river, and
+    // a stream's line through it made part of it a stream).
+    let mut order: Vec<usize> = (0..rivers.len()).collect();
+    if rules >= 3 {
+        order.sort_by(|&a, &b| rivers[b].width.total_cmp(&rivers[a].width).then(a.cmp(&b)));
+    }
+    let mut seeds: Vec<Vec<usize>> = vec![Vec::new(); rivers.len()];
+    for k in 0..total {
+        if label[k] >= L_RIVER {
+            if let Some(v) = seeds.get_mut((label[k] - L_RIVER) as usize) {
+                v.push(k);
+            }
+        }
+    }
+    let waves: Vec<Vec<usize>> = if rules >= 3 { order.iter().map(|&ri| std::mem::take(&mut seeds[ri])).collect() } else { vec![(0..total).filter(|&k| label[k] >= L_RIVER).collect()] };
+    for wave in waves {
+        let mut queue: std::collections::VecDeque<usize> = wave.into();
+        while let Some(k) = queue.pop_front() {
+            for q in neighbours(k) {
+                if label[q] == L_PENDING {
+                    label[q] = label[k];
+                    queue.push_back(q);
+                }
             }
         }
     }
@@ -982,6 +1310,9 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool, rules
     // The signed distance and the ground.
     let wet: Vec<bool> = label.iter().map(|&l| l != L_NONE).collect();
     let (d, to_wet) = signed_distance(&wet, n, n, CELL, FAR);
+    // [r30-water] (PT31-20) A lake that is really a river's water (one a
+    // river runs into and that runs off the site) becomes river water.
+    let lake_rule = river_lakes(n, Vec2::new(x0, y0), &mut label, &d, lake_count, &mut rivers, &mut narrow, rules >= 3, &mut notes);
     for k in 0..total {
         if !wet[k] && d[k] < FAR && to_wet[k] != u32::MAX {
             label[k] = label[to_wet[k] as usize];
@@ -1064,7 +1395,7 @@ fn derive(site: &wi_site::Site, offset: [f32; 2], vs: f32, features: bool, rules
             *dry.select_nth_unstable_by(k, f32::total_cmp).1
         }
     };
-    let field = SiteField { n, x0, y0, h, d, label, far, tree, cover, climate: Some(site.climate.clone()), h_ref, narrow };
+    let field = SiteField { n, x0, y0, h, d, label, far, tree, cover, climate: Some(site.climate.clone()), h_ref, narrow, lake_rule };
     if !features {
         return Derived { field, rivers: Vec::new(), lakes: Vec::new(), sea: None, notes, detail };
     }
@@ -1159,11 +1490,17 @@ impl SiteWater {
 
     /// The game's water on `site` (takes a moment: once per site opened).
     pub fn of(site: &wi_site::Site) -> SiteWater {
+        Self::of_rules(site, RULES)
+    }
+
+    /// [r30-water] The water as the game made it under the water rules
+    /// `rules` (for before/after pictures).
+    pub fn of_rules(site: &wi_site::Site, rules: u32) -> SiteWater {
         let n = site.height.spec.nx as usize;
         if site.height.spec.ny as usize != n || n < 2 || site.water.data.len() != n * n {
             return SiteWater { n: 0, kind: Vec::new() };
         }
-        let f = derive(site, [0.0, 0.0], 1.0, false, RULES).field;
+        let f = derive(site, [0.0, 0.0], 1.0, false, rules).field;
         let mut kind = vec![Self::DRY; n * n];
         for k in 0..n * n {
             if f.d[k] >= 0.0 {
@@ -1284,7 +1621,7 @@ impl SiteGround {
             // (`Landscape::check_site`); a bad file gives bare flat ground.
             match self.site() {
                 Ok(site) => Arc::new(derive(&site, self.offset, self.vertical_scale, false, self.rules).field),
-                Err(_) => Arc::new(SiteField { n: 2, x0: -CELL, y0: -CELL, h: vec![SITE_LAND_MIN; 4], d: vec![FAR; 4], label: vec![L_NONE; 4], far: None, tree: Vec::new(), cover: Vec::new(), climate: None, h_ref: 0.0, narrow: Vec::new() }),
+                Err(_) => Arc::new(SiteField { n: 2, x0: -CELL, y0: -CELL, h: vec![SITE_LAND_MIN; 4], d: vec![FAR; 4], label: vec![L_NONE; 4], far: None, tree: Vec::new(), cover: Vec::new(), climate: None, h_ref: 0.0, narrow: Vec::new(), lake_rule: Vec::new() }),
             }
         })
     }
@@ -1476,24 +1813,97 @@ impl Landscape {
     /// saved with the city is kept, so its water stays where it was.
     pub fn settle_site_rules(&mut self) {
         let Some(s) = self.site.as_ref() else { return };
-        if s.rules >= RULES || s.field.get().is_some() {
+        if s.rules >= RULES_SETTLED || s.field.get().is_some() {
             return;
         }
         let Ok(site) = s.site() else { return };
         let (offset, vs) = (s.offset, s.vertical_scale);
         let differ = (vs - 1.0).abs() > 1e-6 || site.rivers.iter().any(|r| r.seasonal);
-        let now = derive(&site, offset, vs, differ, RULES);
+        let now = derive(&site, offset, vs, differ, RULES_SETTLED);
         let fits = |d: &Derived| d.lakes.len() == self.lakes.len() && d.rivers.len() == self.rivers.len();
         let (rules, field) = if !differ || fits(&now) {
-            (RULES, now.field)
+            (RULES_SETTLED, now.field)
         } else {
             let old = derive(&site, offset, vs, true, 1);
-            if fits(&old) { (1, old.field) } else { (RULES, now.field) }
+            if fits(&old) { (1, old.field) } else { (RULES_SETTLED, now.field) }
         };
         if let Some(s) = self.site.as_mut() {
             s.rules = rules;
             s.field = OnceLock::new();
             let _ = s.field.set(Arc::new(field));
+        }
+        // [r30-water] Then on to rules 3 where the water allows (a save this
+        // old also runs save migration 14, which finds nothing left to do).
+        self.upgrade_site_water();
+    }
+
+    /// [r30-water] (PT31-20) Move a site city's water on to today's rules
+    /// (a save migration): a lake that a river runs into and that runs off
+    /// the site becomes river water ([`river_lakes`]). The new channels are
+    /// added after the saved rivers and the lakes that became river lose
+    /// their outlines (they keep their place in the list), exactly as a new
+    /// game on the site has them; nothing else of the water moves (the
+    /// waterline is the same). None when there is nothing to do; else what
+    /// changed, in words. A save whose features do not match the site's
+    /// (hand-edited) is left as it is.
+    pub fn upgrade_site_water(&mut self) -> Option<String> {
+        let s = self.site.as_ref()?;
+        if s.rules < RULES_SETTLED || s.rules >= RULES || s.file_missing() {
+            return None;
+        }
+        let site = s.site().ok()?;
+        let (offset, vs) = (s.offset, s.vertical_scale);
+        let now = derive(&site, offset, vs, true, RULES);
+        let kept = now.rivers.len().checked_sub(self.rivers.len())?;
+        let same = now.lakes.len() == self.lakes.len() && self.rivers.iter().zip(&now.rivers).all(|(a, b)| a.points.len() == b.points.len() && a.points.iter().zip(&b.points).all(|(p, q)| p.distance(*q) < 0.05));
+        if !same {
+            return None;
+        }
+        let mut emptied = 0;
+        for (mine, new) in self.lakes.iter_mut().zip(&now.lakes) {
+            if new.outline.is_empty() && !mine.outline.is_empty() {
+                mine.outline.clear();
+                mine.center = new.center;
+                emptied += 1;
+            }
+        }
+        let added: Vec<River> = now.rivers[self.rivers.len()..].to_vec();
+        self.rivers.extend(added);
+        let s = self.site.as_mut()?;
+        s.rules = RULES;
+        s.notes.extend(now.notes.iter().filter(|n| n.contains("are river water")).cloned());
+        s.field = OnceLock::new();
+        let _ = s.field.set(Arc::new(now.field));
+        self.site_polys = OnceLock::new();
+        self.far = OnceLock::new();
+        self.water_cache = WaterCache::default();
+        (kept > 0 || emptied > 0).then(|| format!("{emptied} lakes are river water now ({kept} new channels)"))
+    }
+
+    /// [r30-water] Why no ship reaches the water at `p` (a dock's berth)
+    /// from off the map, in words: which rule refused. None when one does.
+    pub fn way_out_problem(&self, p: Vec2) -> Option<String> {
+        if self.water_route(p, None).is_some() {
+            return None;
+        }
+        Some(match self.water_at(p) {
+            None => "its berth is not on the water".into(),
+            Some(w) if w.kind == WaterKind::Lake => format!("it is on a lake: {}", self.lake_rule(w.index)),
+            Some(w) if w.kind == WaterKind::Sea => "this sea does not reach the map's edge".into(),
+            Some(w) => format!("this {} does not run off the map or into water that does", w.kind.label()),
+        })
+    }
+
+    /// [r30-water] Why ships cannot use lake `index`, in words: which rule
+    /// refused (it does not reach the map's edge, no river runs into it).
+    pub fn lake_rule(&self, index: usize) -> &'static str {
+        let rule = self.site_field().and_then(|f| f.lake_rule.get(index).copied());
+        match rule {
+            None => "this lake has no river out of it",
+            Some(r) if r & LAKE_EDGE == 0 && r & LAKE_JOINED == 0 => "this lake does not reach the map's edge and no river runs into it",
+            Some(r) if r & LAKE_EDGE == 0 => "a river runs into this lake but the lake does not reach the map's edge",
+            Some(r) if r & LAKE_JOINED == 0 => "this lake runs off the map but no river runs into it (only streams, if any)",
+            Some(_) => "this lake's channel could not be traced",
         }
     }
 
@@ -1596,44 +2006,133 @@ impl Landscape {
     }
 
     /// The water round the land owned on a site, as outlines with holes
-    /// for cutting lots: traced from the grid in blocks of 600 m.
+    /// for cutting lots: [r30-water] the smooth waterline ([`super::shoreline`])
+    /// in blocks of 600 m.
     pub(super) fn site_water_polygons(&self, f: &SiteField) -> Vec<(Vec<Vec2>, Vec<Vec<Vec2>>)> {
-        self.site_polys
-            .get_or_init(|| {
-                const BLOCK: usize = 60;
-                let n = f.n;
-                let reach = self.land_half() + 300.0;
-                let lo = |o: f32| ((-reach - o) / CELL).floor().clamp(0.0, (n - 1) as f32) as usize;
-                let hi = |o: f32| ((reach - o) / CELL).ceil().clamp(0.0, (n - 1) as f32) as usize + 1;
-                let (i0, i1, j0, j1) = (lo(f.x0), hi(f.x0).min(n), lo(f.y0), hi(f.y0).min(n));
-                let corner = |c: (i32, i32)| Vec2::new(f.x0 + (c.0 as f32 - 0.5) * CELL, f.y0 + (c.1 as f32 - 0.5) * CELL);
-                let wet = |i: usize, j: usize| f.d[j * n + i] < 0.0;
-                let mut out = Vec::new();
-                let mut bj = j0;
-                while bj < j1 {
-                    let ej = (bj + BLOCK).min(j1);
-                    let mut bi = i0;
-                    while bi < i1 {
-                        let ei = (bi + BLOCK).min(i1);
-                        let rings: Vec<Vec<Vec2>> = trace_rings(bi, bj, ei, ej, &wet).into_iter().map(|r| simplify_ring(&r.into_iter().map(corner).collect::<Vec<_>>(), 3.6)).collect();
-                        let first = out.len();
-                        for r in rings.iter().filter(|r| signed_area(r) > 0.0) {
-                            out.push((r.clone(), Vec::new()));
-                        }
-                        for hole in rings.iter().filter(|r| signed_area(r) <= 0.0) {
-                            // The smallest outline holding it.
-                            let host = (first..out.len()).filter(|&k| point_in_polygon(hole[0], &out[k].0)).min_by(|&a, &b| signed_area(&out[a].0).total_cmp(&signed_area(&out[b].0)));
-                            if let Some(k) = host {
-                                out[k].1.push(hole.clone());
-                            }
-                        }
-                        bi = ei;
-                    }
-                    bj = ej;
+        self.site_shore(f).0.clone()
+    }
+
+    /// [r30-water] The outlines lots were cut against before r30 (traced
+    /// along the grid cells' edges, thinned by 3.6 m), for the probes'
+    /// before/after numbers.
+    #[cfg(feature = "probes")]
+    pub fn site_water_polygons_stair(&self) -> Option<Vec<(Vec<Vec2>, Vec<Vec<Vec2>>)>> {
+        const BLOCK: usize = 60;
+        let f = self.site_field()?;
+        let n = f.n;
+        let reach = self.land_half() + 300.0;
+        let lo = |o: f32| ((-reach - o) / CELL).floor().clamp(0.0, (n - 1) as f32) as usize;
+        let hi = |o: f32| ((reach - o) / CELL).ceil().clamp(0.0, (n - 1) as f32) as usize + 1;
+        let (i0, i1, j0, j1) = (lo(f.x0), hi(f.x0).min(n), lo(f.y0), hi(f.y0).min(n));
+        let corner = |c: (i32, i32)| Vec2::new(f.x0 + (c.0 as f32 - 0.5) * CELL, f.y0 + (c.1 as f32 - 0.5) * CELL);
+        let wet = |i: usize, j: usize| f.d[j * n + i] < 0.0;
+        let mut out = Vec::new();
+        let mut bj = j0;
+        while bj < j1 {
+            let ej = (bj + BLOCK).min(j1);
+            let mut bi = i0;
+            while bi < i1 {
+                let ei = (bi + BLOCK).min(i1);
+                let rings: Vec<Vec<Vec2>> = trace_rings(bi, bj, ei, ej, &wet).into_iter().map(|r| simplify_ring(&r.into_iter().map(corner).collect::<Vec<_>>(), 3.6)).collect();
+                let first = out.len();
+                for r in rings.iter().filter(|r| signed_area(r) > 0.0) {
+                    out.push((r.clone(), Vec::new()));
                 }
-                out
-            })
-            .clone()
+                for hole in rings.iter().filter(|r| signed_area(r) <= 0.0) {
+                    let host = (first..out.len()).filter(|&k| point_in_polygon(hole[0], &out[k].0)).min_by(|&a, &b| signed_area(&out[a].0).total_cmp(&signed_area(&out[b].0)));
+                    if let Some(k) = host {
+                        out[k].1.push(hole.clone());
+                    }
+                }
+                bi = ei;
+            }
+            bj = ej;
+        }
+        Some(out)
+    }
+
+    /// [r30-water] Debug: the rings of the block of the lot outlines that
+    /// holds `q`.
+    #[cfg(feature = "probes")]
+    pub fn site_shore_debug(&self, q: Vec2) -> Vec<String> {
+        use super::shoreline::{area, smooth, trace_block};
+        const BLOCK: usize = 60;
+        let Some(f) = self.site_field() else { return Vec::new() };
+        let n = f.n;
+        let reach = self.land_half() + 300.0;
+        let lo = |o: f32| ((-reach - o) / CELL).floor().clamp(0.0, (n - 1) as f32) as usize;
+        let hi = |o: f32| ((reach - o) / CELL).ceil().clamp(0.0, (n - 1) as f32) as usize;
+        let (i0, i1, j0, j1) = (lo(f.x0), hi(f.x0), lo(f.y0), hi(f.y0));
+        let origin = Vec2::new(f.x0, f.y0);
+        let v = |i: usize, j: usize| f.d[j * n + i] - super::shoreline::SETBACK;
+        let (qi, qj) = (((q.x - f.x0) / CELL) as usize, ((q.y - f.y0) / CELL) as usize);
+        let bi = i0 + (qi - i0) / BLOCK * BLOCK;
+        let bj = j0 + (qj - j0) / BLOCK * BLOCK;
+        let (ei, ej) = ((bi + BLOCK).min(i1), (bj + BLOCK).min(j1));
+        let (blo, bhi) = (origin + Vec2::new(bi as f32, bj as f32) * CELL, origin + Vec2::new(ei as f32, ej as f32) * CELL);
+        let mut out = vec![format!("block {bi}..{ei} x {bj}..{ej} ({blo} - {bhi})")];
+        for r in trace_block(bi, bj, ei, ej, origin, CELL, &v) {
+            let sm = smooth(&r, blo, bhi);
+            out.push(format!("ring {} pts area {:.0} holds {}; smoothed {} pts area {:.0} holds {}", r.pts.len(), area(&r.pts), point_in_polygon(q, &r.pts), sm.pts.len(), area(&sm.pts), point_in_polygon(q, &sm.pts)));
+        }
+        out
+    }
+
+    /// [r30-water] The drawn shore of a site: the same smooth waterline the
+    /// lots are cut against, as open lines (water on the left). None on a
+    /// generated map.
+    pub fn site_shore_lines(&self) -> Option<Vec<Vec<Vec2>>> {
+        let f = self.site_field()?;
+        Some(self.site_shore(f).1.clone())
+    }
+
+    /// The lot-cutting outlines and the shore lines, made once.
+    fn site_shore(&self, f: &SiteField) -> &SiteShore {
+        self.site_polys.get_or_init(|| {
+            use super::shoreline::{area, shore_runs, smooth, trace_block};
+            const BLOCK: usize = 60;
+            let n = f.n;
+            let reach = self.land_half() + 300.0;
+            let lo = |o: f32| ((-reach - o) / CELL).floor().clamp(0.0, (n - 1) as f32) as usize;
+            let hi = |o: f32| ((reach - o) / CELL).ceil().clamp(0.0, (n - 1) as f32) as usize;
+            let (i0, i1, j0, j1) = (lo(f.x0), hi(f.x0), lo(f.y0), hi(f.y0));
+            let origin = Vec2::new(f.x0, f.y0);
+            // Half a metre up the bank: lots stop just short of the water.
+            let v = |i: usize, j: usize| f.d[j * n + i] - super::shoreline::SETBACK;
+            let mut polys = Vec::new();
+            let mut shores = Vec::new();
+            let mut bj = j0;
+            while bj < j1 {
+                let ej = (bj + BLOCK).min(j1);
+                let mut bi = i0;
+                while bi < i1 {
+                    let ei = (bi + BLOCK).min(i1);
+                    let (blo, bhi) = (origin + Vec2::new(bi as f32, bj as f32) * CELL, origin + Vec2::new(ei as f32, ej as f32) * CELL);
+                    let rings: Vec<Vec<Vec2>> = trace_block(bi, bj, ei, ej, origin, CELL, &v)
+                        .into_iter()
+                        .map(|r| {
+                            let r = smooth(&r, blo, bhi);
+                            shores.extend(shore_runs(&r, blo, bhi));
+                            r.pts
+                        })
+                        .collect();
+                    let first = polys.len();
+                    for r in rings.iter().filter(|r| area(r) > 0.0) {
+                        polys.push((r.clone(), Vec::new()));
+                    }
+                    for hole in rings.iter().filter(|r| area(r) <= 0.0) {
+                        // The smallest outline holding it.
+                        let host = (first..polys.len()).filter(|&k| point_in_polygon(hole[0], &polys[k].0)).min_by(|&a, &b| area(&polys[a].0).total_cmp(&area(&polys[b].0)));
+                        if let Some(k) = host {
+                            polys[k].1.push(hole.clone());
+                        }
+                    }
+                    bi = ei;
+                }
+                bj = ej;
+            }
+            (polys, shores)
+        })
     }
 
     /// Can tile `t` be bought as far as the site goes: all of it inside

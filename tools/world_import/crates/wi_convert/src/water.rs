@@ -620,6 +620,7 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     let mut ponds = 0usize;
     let mut joined_sea = 0usize;
     let mut estuary_river = 0usize;
+    let mut river_lakes = 0usize;
     // Narrow water a traced line runs along is river.
     for (ci, comp) in narrow_comps.iter().enumerate() {
         let along_m = on_comp[ci + 1] as f64 * RIVER_STEP_M;
@@ -636,10 +637,14 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     let (still_label, still_comps) = components(spec, &still);
     let channel = mask_river.clone();
     let mut on_still = vec![0u32; still_comps.len() + 1];
-    for pts in &lines {
+    // [r30-water] The largest flow of a line through each piece, m³/s.
+    let mut flow_still = vec![0.0f32; still_comps.len() + 1];
+    for (l, pts) in links.iter().zip(&lines) {
         for &(x, y) in pts {
             if let Some(k) = cell_at(spec, x, y) {
                 on_still[still_label[k] as usize] += 1;
+                let c = still_label[k] as usize;
+                flow_still[c] = flow_still[c].max(l.flow_m3s);
             }
         }
     }
@@ -659,6 +664,16 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
                 sea[k] = true;
             }
             joined_sea += comp.len();
+        } else if river_water(along_map_m, on_still[ci + 1] as f64 * RIVER_STEP_M, comp.iter().any(|&k| on_border(k, nx, ny)), flow_still[ci + 1]) {
+            // [r30-water] (PT31-20) A river's own water, not a lake: a
+            // mapped river runs through it, or a river runs into it and it
+            // runs off the map (a tidal river whose sea is past the edge:
+            // the Potomac at Washington was a lake). Its lines are centred
+            // on it and take its width below.
+            for &k in &comp {
+                mask_river[k] = true;
+            }
+            river_lakes += comp.len();
         } else if comp.len() <= 1000 && on_still[ci + 1] as f64 * RIVER_STEP_M >= 100.0 && comp.iter().any(|&k| neighbours4(k, nx, ny).any(|m| channel[m])) {
             // A wide spot (a basin, a pool; up to 10 ha) of a river channel
             // that was seen, with the line through it, stays river.
@@ -1160,7 +1175,7 @@ pub fn apply(site: &mut Site, work: &mut Work, data: &FetchedArea, opts: &Conver
     ));
     site.notes.push(match (guide, opts.osm_guide) {
         (Some(g), _) => format!(
-            "rivers: traced on the heights with OpenStreetMap waterways as a guide ({} mapped rivers and streams, {} canals, drains and ditches in the area; the lines themselves are not in this file): {mapped_links} traced channels follow a mapped river or stream; {:.1} km of traced channel left out where no water was seen and the map shows no river (flat or built-up ground, or along a mapped canal, drain or ditch); no river is left ending there: {} such stretches ({:.1} km) put back to join the channel above to its course below, {sink_reaches} dry beds end in a marked sink, {} stubs ({:.1} km) dropped; {estuary_river} cells of tidal river kept as river{}",
+            "rivers: traced on the heights with OpenStreetMap waterways as a guide ({} mapped rivers and streams, {} canals, drains and ditches in the area; the lines themselves are not in this file): {mapped_links} traced channels follow a mapped river or stream; {:.1} km of traced channel left out where no water was seen and the map shows no river (flat or built-up ground, or along a mapped canal, drain or ditch); no river is left ending there: {} such stretches ({:.1} km) put back to join the channel above to its course below, {sink_reaches} dry beds end in a marked sink, {} stubs ({:.1} km) dropped; {estuary_river} cells of tidal river kept as river; {river_lakes} cells of wide water a river runs through kept as river{}",
             g.natural_ways,
             g.artificial_ways,
             dropped_m / 1000.0,
@@ -1417,6 +1432,22 @@ fn bank_m(width: f32) -> f32 {
     width.max(30.0)
 }
 
+/// [r30-water] Is a wide or still piece of water (not touching the sea) a
+/// river's own water? `mapped_m`: metres of it along a mapped river (the
+/// map's river lines: OpenStreetMap waterway=river, which includes tidal
+/// rivers); `traced_m`: metres of traced river line in it; `at_edge`: it
+/// runs off the map; `flow`: the largest flow of a line through it.
+/// Mapped along 300 m with a traced line through it, or running off the
+/// map with 300 m of a river (not a stream) through it.
+pub fn river_water(mapped_m: f64, traced_m: f64, at_edge: bool, flow: f32) -> bool {
+    traced_m >= 100.0 && (mapped_m >= 300.0 || (at_edge && traced_m >= 300.0 && flow >= STREAM_FLOW_M3S))
+}
+
+fn on_border(k: usize, nx: usize, ny: usize) -> bool {
+    let (i, j) = (k % nx, k / nx);
+    i == 0 || j == 0 || i + 1 == nx || j + 1 == ny
+}
+
 fn neighbours4(k: usize, nx: usize, ny: usize) -> impl Iterator<Item = usize> {
     let (i, j) = (k % nx, k / nx);
     [(i > 0).then(|| k - 1), (i + 1 < nx).then(|| k + 1), (j > 0).then(|| k - nx), (j + 1 < ny).then(|| k + nx)].into_iter().flatten()
@@ -1464,6 +1495,20 @@ fn resample_line(pts: &[(f64, f64)], step: f64) -> Vec<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_river_s_wide_water_is_river_not_lake() {
+        // The tidal Potomac: mapped as a river the whole way, runs off the map.
+        assert!(river_water(4000.0, 5000.0, true, 300.0));
+        // Mapped river through a pool inside the map.
+        assert!(river_water(600.0, 600.0, false, 30.0));
+        // A lake a stream runs into, running off the map: still a lake.
+        assert!(!river_water(0.0, 800.0, true, 0.5));
+        // A lake inside the map a river runs into but no map line: a lake.
+        assert!(!river_water(0.0, 2000.0, false, 50.0));
+        // Off the map, a river line only clips it: a lake.
+        assert!(!river_water(0.0, 60.0, true, 50.0));
+    }
 
     #[test]
     fn centres_lines_on_the_mask_channel() {
