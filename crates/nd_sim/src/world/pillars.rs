@@ -19,12 +19,6 @@ fn column_cell(p: Vec2) -> (i32, i32) {
 pub const DECK_CLEAR_M: f32 = 0.75;
 pub const DECK_REST_MIN_M2: f32 = 80.0;
 
-/// Half width of the deck of a way of this kind and these lanes, its use
-/// read from its lanes ([`crate::roads::Widths::deck`]).
-pub fn deck_half_width(kind: RoadKind, fwd: u8, bwd: u8) -> f32 {
-    crate::roads::WaySpec::new(kind, fwd, bwd, None).widths().deck
-}
-
 /// Distance from segment `a`-`b` to a polygon (0 when they touch).
 fn segment_polygon_distance(a: Vec2, b: Vec2, poly: &[Vec2]) -> f32 {
     if point_in_polygon(a, poly) || point_in_polygon(b, poly) {
@@ -161,18 +155,18 @@ impl World {
     /// The plan for a road as the tools draw it (lanes and kind as given),
     /// with its ends where and at the level the network will lay them (an
     /// end dropped on a road ramps down to it: no column there).
-    pub fn road_pillar_plan(&self, pts: &[Vec2], levels: &[f32], fwd: u8, bwd: u8, kind: RoadKind) -> PillarPlan {
-        self.road_pillar_plan_replacing(pts, levels, fwd, bwd, kind, &[])
+    pub fn road_pillar_plan(&self, pts: &[Vec2], levels: &[f32], spec: crate::roads::WaySpec) -> PillarPlan {
+        self.road_pillar_plan_replacing(pts, levels, spec, &[])
     }
 
     /// [r1-roads] (K13) `road_pillar_plan` for a road replacing the roads
     /// along `replaced` (the Edit tool's road as it was): they are not in
     /// the way of its columns, and its own old columns hold nothing up.
-    pub fn road_pillar_plan_replacing(&self, pts: &[Vec2], levels: &[f32], fwd: u8, bwd: u8, kind: RoadKind, replaced: &[Vec<Vec2>]) -> PillarPlan {
-        let (pts, levels) = self.roads.as_built(pts, levels, kind);
+    pub fn road_pillar_plan_replacing(&self, pts: &[Vec2], levels: &[f32], spec: crate::roads::WaySpec, replaced: &[Vec<Vec2>]) -> PillarPlan {
+        let (pts, levels) = self.roads.as_built(pts, levels, spec.kind);
         let old: Vec<u64> = replaced.iter().map(|r| r.as_slice()).filter_map(|r| self.pillars.iter().find(|p| crate::geom::distance_to_polyline(p.at, r) < 0.5).map(|p| p.way)).collect();
         let held: Vec<Vec2> = self.pillars.iter().filter(|p| !old.contains(&p.way)).map(|p| p.at).collect();
-        self.plan_pillars_replacing(&pts, &levels, deck_half_width(kind, fwd, bwd), &held, replaced)
+        self.plan_pillars_replacing(&pts, &levels, spec.laying().widths().deck, &held, replaced)
     }
 
     /// The columns of every raised way (`ways`: built polyline, levels and
@@ -351,7 +345,7 @@ impl World {
             }
             let seg = self.roads.segment(sid);
             let (a, b) = self.roads.segment_points(sid);
-            let hw = deck_half_width(seg.kind, seg.lanes_fwd, seg.lanes_bwd);
+            let hw = seg.widths().deck;
             let level = self.roads.node(seg.a).level.min(self.roads.node(seg.b).level);
             if pillars::floors_under(level) > 0 || out.len() < 3 || segment_polygon_distance(a, b, &out) >= hw {
                 continue;
@@ -398,7 +392,7 @@ impl World {
             }
             let seg = self.roads.segment(sid);
             let (a, b) = self.roads.segment_points(sid);
-            let hw = deck_half_width(seg.kind, seg.lanes_fwd, seg.lanes_bwd);
+            let hw = seg.widths().deck;
             if segment_polygon_distance(a, b, poly) < hw {
                 let level = self.roads.node(seg.a).level.min(self.roads.node(seg.b).level);
                 let f = pillars::floors_under(level);
@@ -422,7 +416,7 @@ impl World {
             let seg = self.roads.segment(sid);
             seg.alive && seg.viaduct && !seg.tunnel && {
                 let (a, b) = self.roads.segment_points(sid);
-                segment_polygon_distance(a, b, poly) < deck_half_width(seg.kind, seg.lanes_fwd, seg.lanes_bwd)
+                segment_polygon_distance(a, b, poly) < seg.widths().deck
             }
         });
         if !any {
@@ -448,7 +442,7 @@ impl World {
                         }
                         let (a, b) = self.roads.segment_points(sid);
                         let (t, p) = crate::roads::project_on_segment(q, a, b);
-                        (p.distance(q) < deck_half_width(seg.kind, seg.lanes_fwd, seg.lanes_bwd)).then(|| self.roads.segment_level(sid, t))
+                        (p.distance(q) < seg.widths().deck).then(|| self.roads.segment_level(sid, t))
                     }).filter(|&z| z > 1.0).reduce(f32::min)
                 };
                 if let Some(z) = z {
@@ -494,10 +488,13 @@ impl World {
     /// corridor where it is at grade or low, and under a deck high enough
     /// to span over them, those whose building is too tall for the
     /// headroom. Not in a tunnel. (What the Road tool outlines in red.)
-    pub fn road_takes(&self, pts: &[Vec2], levels: &[f32], fwd: u8, bwd: u8, kind: RoadKind) -> Vec<LotId> {
-        let half = deck_half_width(kind, fwd, bwd);
+    /// At grade the way takes its corridor, as the parcels are cut
+    /// (`Widths::corridor`); a spanning deck its deck.
+    pub fn road_takes(&self, pts: &[Vec2], levels: &[f32], spec: crate::roads::WaySpec) -> Vec<LotId> {
+        let widths = spec.laying().widths();
         let (lo, hi) = crate::geom::bounds(pts);
-        let (lo, hi) = (lo - Vec2::splat(half + 40.0), hi + Vec2::splat(half + 40.0));
+        let reach = widths.corridor.max(widths.deck) + 40.0;
+        let (lo, hi) = (lo - Vec2::splat(reach), hi + Vec2::splat(reach));
         self.lots
             .iter()
             .filter(|(_, l)| l.building.is_some() && l.center.x > lo.x && l.center.y > lo.y && l.center.x < hi.x && l.center.y < hi.y)
@@ -508,11 +505,13 @@ impl World {
                         return false;
                     }
                     let (_, q) = crate::roads::project_on_segment(l.center, s[0], s[1]);
+                    let spans = la.min(lb) >= pillars::SPAN_LEVEL;
+                    let half = if spans { widths.deck } else { widths.corridor };
                     let under = l.contains(q) || crate::geom::distance_to_outline(q, &l.polygon) < half;
                     if !under {
                         return false;
                     }
-                    if la.min(lb) >= pillars::SPAN_LEVEL {
+                    if spans {
                         let floors = l.building.and_then(|b| self.buildings.get(b)).map_or(0, |b| b.floors);
                         return floors > pillars::floors_under(la.min(lb));
                     }
@@ -547,11 +546,11 @@ impl World {
         built
             .into_iter()
             .filter(|(_, _, levels, ..)| pillars::is_raised(levels))
-            .map(|(_, pts, levels, f, b, k)| {
+            .map(|(gid, pts, levels, f, b, k)| {
                 let key = pillars::way_key(&pts, &levels);
                 // Built already: each end's node says where it landed.
                 let (pts, levels) = self.roads.as_built(&pts, &levels, k);
-                (key, pts, levels, deck_half_width(k, f, b))
+                (key, pts, levels, crate::roads::WaySpec::new(k, f, b, self.master.car_only(gid)).widths().deck)
             })
             .collect()
     }

@@ -307,7 +307,7 @@ mod tests {
             assert!((l - over.deck).abs() < 0.2, "at y {y}: level {l}, deck {}", over.deck);
         }
         // What it lays is not refused.
-        assert_eq!(w.road_refusal(&over.points, &over.levels, RoadKind::Path, 0, 0), None);
+        assert_eq!(w.road_refusal(&over.points, &over.levels, crate::roads::WaySpec::new(RoadKind::Path, 0, 0, None)), None);
         // Drawn at a level of its own (a tunnel), it is left as drawn.
         assert_eq!(w.path_over_highways(&pts, &[-8.0, -8.0]), Ok(None));
         // Too short to climb before the highway: said why.

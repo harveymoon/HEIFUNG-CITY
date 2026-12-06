@@ -91,7 +91,7 @@ fn a_junction_moves_as_one() {
 fn grade_warnings_follow_a_points_height() {
     let w = flat();
     let pts = [Vec2::new(0.0, 0.0), Vec2::new(40.0, 0.0), Vec2::new(200.0, 0.0)];
-    let steep = |levels: &[f32]| w.road_grade_warnings(&pts, levels, RoadKind::Street, 1, 1).into_iter().filter(|m| m.starts_with("too steep")).collect::<Vec<_>>();
+    let steep = |levels: &[f32]| w.road_grade_warnings(&pts, levels, crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None)).into_iter().filter(|m| m.starts_with("too steep")).collect::<Vec<_>>();
     assert!(steep(&[0.0, 0.0, 0.0]).is_empty());
     let up = steep(&[0.0, 8.0, 0.0]);
     assert_eq!(up.len(), 1, "8 m over 40 m is too steep, 8 m over 160 m is not: {up:?}");
@@ -110,7 +110,7 @@ fn a_two_leg_connector_is_brought_within_grade_by_its_middle_point() {
     build(&mut w, &[road(&[Vec2::new(-200.0, 0.0), low_end], &[]), road(&[high_end, Vec2::new(450.0, 0.0)], &[10.0, 10.0])]);
     let mid = Vec2::new(125.0, 60.0);
     let pts = [low_end, mid, high_end];
-    let steep = |w: &World, m: f32| w.road_grade_warnings(&pts, &[0.0, m, 10.0], RoadKind::Street, 1, 1).into_iter().filter(|x| x.starts_with("too steep")).count();
+    let steep = |w: &World, m: f32| w.road_grade_warnings(&pts, &[0.0, m, 10.0], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None)).into_iter().filter(|x| x.starts_with("too steep")).count();
     assert_eq!(steep(&w, 0.0), 1, "the middle on the ground: the second leg climbs 10 m in 139 m");
     assert_eq!(steep(&w, 5.0), 0, "halfway up: both legs 5 m in 139 m");
     w.project = None;

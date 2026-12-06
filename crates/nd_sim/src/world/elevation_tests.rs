@@ -160,7 +160,7 @@ fn streets_still_pass_under_the_highway_and_over_it_when_raised() {
     for c in &over {
         assert!(!w.roads.segment(c.upper.0).is_highway(), "the street goes over");
         let (zu, zl) = (w.road_height(c.upper.0, c.upper.1), w.road_height(c.lower.0, c.lower.1));
-        assert!(zu - zl >= crate::landscape::UNDERPASS_CLEARANCE - 0.05, "{zu} over {zl}: {:?}", w.road_grade_warnings(&pts, &[0.0, up, up, 0.0], RoadKind::Street, 1, 1));
+        assert!(zu - zl >= crate::landscape::UNDERPASS_CLEARANCE - 0.05, "{zu} over {zl}: {:?}", w.road_grade_warnings(&pts, &[0.0, up, up, 0.0], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None)));
     }
     // Traffic on the highway does not ride up onto the overpass: its lanes
     // are on the highway segment, so its height is the highway's.
@@ -205,13 +205,13 @@ fn steep_ramps_and_half_height_crossings_are_warned_about() {
     let mut w = flat_world();
     w.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
     // 8 m up in 40 m: 20%.
-    let warn = w.road_grade_warnings(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, -260.0)], &[0.0, 8.0], RoadKind::Street, 1, 1);
+    let warn = w.road_grade_warnings(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, -260.0)], &[0.0, 8.0], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None));
     assert!(warn.iter().any(|m| m.contains("too steep")), "{warn:?}");
     // 8 m up over 150 m is fine.
-    let ok = w.road_grade_warnings(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, -150.0)], &[0.0, 8.0], RoadKind::Street, 1, 1);
+    let ok = w.road_grade_warnings(&[Vec2::new(0.0, -300.0), Vec2::new(0.0, -150.0)], &[0.0, 8.0], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None));
     assert!(ok.is_empty(), "{ok:?}");
     // 3 m over a street: neither a junction nor a flyover.
-    let half = w.road_grade_warnings(&[Vec2::new(30.0, -200.0), Vec2::new(30.0, 200.0)], &[3.0, 3.0], RoadKind::Street, 1, 1);
+    let half = w.road_grade_warnings(&[Vec2::new(30.0, -200.0), Vec2::new(30.0, 200.0)], &[3.0, 3.0], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None));
     assert!(half.iter().any(|m| m.contains("at grade")), "{half:?}");
     // Built anyway, a steep ramp is eased: its foot is lifted onto an
     // embankment so no piece is steeper than the grade.
@@ -519,18 +519,18 @@ fn a_portal_ramp_meeting_the_railway_off_grade_is_refused() {
     let mut w = flat_world();
     build(&mut w, road(&[Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], (0, 0), RoadKind::Rail, &[]));
     let ramp = [Vec2::new(0.0, -150.0), Vec2::new(0.0, 150.0)];
-    let why = w.road_refusal(&ramp, &[0.0, T], RoadKind::Street, 1, 1).expect("a ramp halfway down at the track is refused");
+    let why = w.road_refusal(&ramp, &[0.0, T], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None)).expect("a ramp halfway down at the track is refused");
     assert!(why.contains("level crossing") && why.contains("under"), "{why}");
     // The other way round: track laid over a portal ramp that is there.
     build(&mut w, road(&[Vec2::new(200.0, -150.0), Vec2::new(200.0, 150.0)], (1, 1), RoadKind::Street, &[0.0, T]));
-    assert!(w.road_refusal(&[Vec2::new(150.0, 40.0), Vec2::new(250.0, 40.0)], &[], RoadKind::Rail, 0, 0).is_some(), "track over the ramp at its middle");
+    assert!(w.road_refusal(&[Vec2::new(150.0, 40.0), Vec2::new(250.0, 40.0)], &[], crate::roads::WaySpec::new(RoadKind::Rail, 0, 0, None)).is_some(), "track over the ramp at its middle");
     // Its warnings say so too, while drawing.
-    assert!(w.road_grade_warnings(&ramp, &[0.0, T], RoadKind::Street, 1, 1).iter().any(|m| m.contains("level crossing")));
+    assert!(w.road_grade_warnings(&ramp, &[0.0, T], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None)).iter().any(|m| m.contains("level crossing")));
     // At grade: a level crossing. Deep: under the track. Both fine.
-    assert!(w.road_refusal(&ramp, &[], RoadKind::Street, 1, 1).is_none());
-    assert!(w.road_refusal(&ramp, &[T, T], RoadKind::Street, 1, 1).is_none());
+    assert!(w.road_refusal(&ramp, &[], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None)).is_none());
+    assert!(w.road_refusal(&ramp, &[T, T], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None)).is_none());
     // A street that starts its ramp past the track is fine too.
-    assert!(w.road_refusal(&[Vec2::new(-100.0, -150.0), Vec2::new(-100.0, 20.0), Vec2::new(-100.0, 150.0)], &[0.0, 0.0, T], RoadKind::Street, 1, 1).is_none());
+    assert!(w.road_refusal(&[Vec2::new(-100.0, -150.0), Vec2::new(-100.0, 20.0), Vec2::new(-100.0, 150.0)], &[0.0, 0.0, T], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None)).is_none());
 }
 
 /// Tunnels are ways for traffic only, like the highway's ramps: no kerb

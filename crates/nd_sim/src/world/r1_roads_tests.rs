@@ -32,7 +32,7 @@ fn a_raised_path_too_low_to_clear_the_ways_under_it_is_refused() {
     w.add_path(&[v(-200.0, 40.0), v(200.0, 40.0)]);
     let before = levels(&w);
     let pts = [v(-60.0, -80.0), v(-60.0, 120.0)];
-    let why = w.road_refusal(&pts, &[4.0, 4.0], RoadKind::Path, 0, 0).expect("refused at 4 m");
+    let why = w.road_refusal(&pts, &[4.0, 4.0], crate::roads::WaySpec::new(RoadKind::Path, 0, 0, None)).expect("refused at 4 m");
     assert!(why.contains("too close to pass over"), "{why}");
     // Planned anyway (the API, a script): implementing refuses with the reason.
     w.project = None;
@@ -43,7 +43,7 @@ fn a_raised_path_too_low_to_clear_the_ways_under_it_is_refused() {
     w.discard_project();
     assert_eq!(levels(&w), before, "the ways under it are as they were");
     // At 8 m (6.45 m clears a road: the deck and 5 m headroom) it clears both and is built; they stay on the ground.
-    assert_eq!(w.road_refusal(&pts, &[8.0, 8.0], RoadKind::Path, 0, 0), None);
+    assert_eq!(w.road_refusal(&pts, &[8.0, 8.0], crate::roads::WaySpec::new(RoadKind::Path, 0, 0, None)), None);
     w.project = None;
     w.add_gesture(path(&pts, &[8.0, 8.0]));
     w.try_implement().expect("built at 8 m");
@@ -96,11 +96,11 @@ fn raising_a_path_in_the_edit_tool_keeps_the_crossing_rules_and_columns_off_the_
 fn a_raised_path_too_low_over_the_highway_is_refused() {
     let mut w = TestCity::flat().quiet().build();
     w.add_road(&[v(-400.0, 0.0), v(400.0, 0.0)], 3, 0);
-    let why = w.road_refusal(&[v(0.0, -60.0), v(0.0, 60.0)], &[2.0, 2.0], RoadKind::Path, 0, 0).expect("refused");
+    let why = w.road_refusal(&[v(0.0, -60.0), v(0.0, 60.0)], &[2.0, 2.0], crate::roads::WaySpec::new(RoadKind::Path, 0, 0, None)).expect("refused");
     assert!(why.contains("passes only"), "{why}");
-    assert_eq!(w.road_refusal(&[v(0.0, -60.0), v(0.0, 60.0)], &[8.0, 8.0], RoadKind::Path, 0, 0), None);
+    assert_eq!(w.road_refusal(&[v(0.0, -60.0), v(0.0, 60.0)], &[8.0, 8.0], crate::roads::WaySpec::new(RoadKind::Path, 0, 0, None)), None);
     // At grade it goes under (the highway is lifted over it), as before.
-    assert_eq!(w.road_refusal(&[v(0.0, -60.0), v(0.0, 60.0)], &[], RoadKind::Path, 0, 0), None);
+    assert_eq!(w.road_refusal(&[v(0.0, -60.0), v(0.0, 60.0)], &[], crate::roads::WaySpec::new(RoadKind::Path, 0, 0, None)), None);
 }
 
 /// K47, K48: a dead end has a pavement round its end, not a crossing over

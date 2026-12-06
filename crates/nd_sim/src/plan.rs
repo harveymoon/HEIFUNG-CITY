@@ -681,6 +681,16 @@ impl Project {
         plan
     }
 
+    /// The use (`Gesture::Road::car_only`) of road `id` once this project
+    /// is applied to `master`.
+    pub fn car_only(&self, master: &Plan, id: GestureId) -> Option<bool> {
+        match self.steps.iter().rev().find_map(|s| s.get(&id)) {
+            Some(Some(Gesture::Road { car_only, .. })) => *car_only,
+            Some(_) => None,
+            None => master.car_only(id),
+        }
+    }
+
     /// Ids this project touches.
     pub fn touched(&self) -> impl Iterator<Item = GestureId> + '_ {
         self.steps.iter().flat_map(|s| s.keys().copied())

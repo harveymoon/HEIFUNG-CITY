@@ -84,7 +84,7 @@ fn hologram(w: &World, pal: &nd_procgen::Palette, pts: &[SVec2], levels: &[f32],
     // [interchange] A ramp as it will be built (`roads::ease_ramp_way`): the
     // hologram used to show the line as drawn while the build ran it
     // alongside the highway first.
-    let (pts, levels) = nd_sim::roads::ease_ramp_way(pts, levels, nd_sim::roads::WaySpec::new(kind, f, b, None), &w.roads);
+    let (pts, levels) = nd_sim::roads::ease_ramp_way(pts, levels, nd_sim::roads::WaySpec::new(kind, f, b, car_only), &w.roads);
     // [r4-ramp] Its ends where and at the height the network lays them (an
     // end on a road at that road's height), so the steep legs shown red are
     // the ones built, as the columns (`road_pillar_plan`) and the warnings
@@ -94,11 +94,11 @@ fn hologram(w: &World, pal: &nd_procgen::Palette, pts: &[SVec2], levels: &[f32],
     let steep = w.steep_legs(pts, levels, kind);
     // [r1-roads] (K13) A road changed in the Edit tool: the road as it was
     // is not in the way of its own new columns.
-    let plan = w.road_pillar_plan_replacing(pts, levels, f, b, kind, replaced);
+    let plan = w.road_pillar_plan_replacing(pts, levels, nd_sim::roads::WaySpec::new(kind, f, b, car_only), replaced);
     let raised = nd_sim::pillars::is_raised(levels);
     let pv = road_preview_with(w, pts, levels, f, b, kind, car_only, pal, &steep, pal.preview, WARN_TINT, alpha, raised.then_some(&plan));
     let mut red = MeshData::default();
-    for lot in w.road_takes(pts, levels, f, b, kind) {
+    for lot in w.road_takes(pts, levels, nd_sim::roads::WaySpec::new(kind, f, b, car_only)) {
         let Some(l) = w.lots.get(lot) else { continue };
         let y = w.lot_pad(lot) + 0.35;
         let mut outline = l.polygon.clone();
@@ -360,7 +360,7 @@ pub fn sync_draw_hologram(
     // [r19-flags] Flag 32: judged as laid (sharp bends rounded).
     tools.grade_warnings = {
         let (rp, rl) = tools.round_corners(&ctrl, &ctrl_levels);
-        w.road_grade_warnings(&rp, &rl, kind, f, b)
+        w.road_grade_warnings(&rp, &rl, nd_sim::roads::WaySpec::new(kind, f, b, tools.car_only_flag()))
     };
     // [r4-hillside] [r19-hills] Legs on the ground too steep for the
     // kind: a way up the hill is offered (the pane's button), found once the pointer rests
@@ -371,7 +371,7 @@ pub fn sync_draw_hologram(
     // being placed).
     let want = if !tools.curved && !tools.circle && kind != RoadKind::Rail && !tools.interchange {
         let (p, l) = if tools.points.len() >= 2 && !tools.topology { (tools.points.clone(), tools.levels()) } else { (ctrl.clone(), ctrl_levels.clone()) };
-        Some(crate::tools::HillRequest { points: p, levels: l, kind, lanes_fwd: f, lanes_bwd: b })
+        Some(crate::tools::HillRequest { points: p, levels: l, kind, lanes_fwd: f, lanes_bwd: b, car_only: tools.car_only_flag() })
     } else {
         None
     };
@@ -402,7 +402,7 @@ pub fn sync_draw_hologram(
     let (pts, levels) = match topology_way(&tools) {
         Some(r) => {
             let (p, l) = (r.points.clone(), r.levels.clone());
-            let mut warn = w.road_grade_warnings(&p, &l, kind, f, b);
+            let mut warn = w.road_grade_warnings(&p, &l, nd_sim::roads::WaySpec::new(kind, f, b, tools.car_only_flag()));
             crate::tools::road::fold_steep(&mut warn);
             tools.grade_warnings = warn;
             (p, l)
@@ -534,9 +534,9 @@ pub fn sync_hill_offer(
         return;
     };
     if fresh {
-        tools.hill = w.hill_route_along(&req.points, &req.levels, req.kind, req.lanes_fwd, req.lanes_bwd);
+        tools.hill = w.hill_route_along(&req.points, &req.levels, req.spec());
         tools.switchback = tools.hill.as_ref().and_then(|h| h.as_ref().ok()).map(|r| r.points.clone());
-        tools.hill_tunnel = if req.points.len() == 2 && req.levels.iter().all(|l| *l == 0.0) { w.hill_tunnel(req.points[0], req.points[1], req.kind, req.lanes_fwd, req.lanes_bwd) } else { None };
+        tools.hill_tunnel = if req.points.len() == 2 && req.levels.iter().all(|l| *l == 0.0) { w.hill_tunnel(req.points[0], req.points[1], req.spec()) } else { None };
     }
     // [r22-hills] Topology aware draws the way up as the road itself
     // (`sync_draw_hologram`), not faint beside it.

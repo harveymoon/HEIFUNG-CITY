@@ -655,10 +655,10 @@ pub fn point_grade_notes(world: &nd_sim::World, at: SVec2) -> Vec<String> {
     let many = joint.gestures().len() > 1;
     let mut out = Vec::new();
     for id in joint.gestures() {
-        let Some(Gesture::Road { points, elevation, kind, lanes_fwd, lanes_bwd, curved, .. }) = plan.gestures.get(&id) else { continue };
+        let Some(Gesture::Road { points, elevation, kind, lanes_fwd, lanes_bwd, curved, car_only }) = plan.gestures.get(&id) else { continue };
         let levels: Vec<f32> = (0..points.len()).map(|i| elevation.get(i).copied().unwrap_or(0.0)).collect();
         let (pts, levels) = if *curved { (nd_sim::plan::sample_curve(points), nd_sim::plan::sample_curve_levels(points, &levels)) } else { (points.clone(), levels) };
-        for w in world.road_grade_warnings(&pts, &levels, *kind, *lanes_fwd, *lanes_bwd) {
+        for w in world.road_grade_warnings(&pts, &levels, nd_sim::roads::WaySpec::new(*kind, *lanes_fwd, *lanes_bwd, *car_only)) {
             if w.starts_with("too steep") {
                 out.push(if many { format!("road {}: {w}", id.0) } else { w });
             }

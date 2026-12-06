@@ -258,7 +258,6 @@ mod pillars;
 mod undercroft;
 #[cfg(test)]
 mod undercroft_tests;
-pub use pillars::deck_half_width;
 mod crossing_anchors;
 pub mod crosswalk_tool;
 mod people_danger;

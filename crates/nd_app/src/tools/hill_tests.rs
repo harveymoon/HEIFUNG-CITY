@@ -38,7 +38,7 @@ fn offered(t: &mut ToolState) -> Vec<SVec2> {
     let v = |x: f32, y: f32| SVec2::new(x, y);
     let pts = vec![v(0.0, -900.0), v(160.0, -860.0), v(-160.0, -800.0), v(160.0, -740.0), v(0.0, -700.0)];
     let route = nd_sim::HillRoute { points: pts.clone(), levels: vec![0.0; pts.len()], length: 1000.0, rise: 40.0, steepest: 0.2, grade: 0.25, hairpins: 2, earthwork: 0.0, buildings: 0 };
-    t.hill_request = Some(HillRequest { points: vec![v(0.0, -900.0), v(0.0, -700.0)], levels: vec![0.0, 0.0], kind: RoadKind::Street, lanes_fwd: 1, lanes_bwd: 1 });
+    t.hill_request = Some(HillRequest { points: vec![v(0.0, -900.0), v(0.0, -700.0)], levels: vec![0.0, 0.0], kind: RoadKind::Street, lanes_fwd: 1, lanes_bwd: 1, car_only: None });
     t.switchback = Some(pts.clone());
     t.hill = Some(Ok(route));
     pts
@@ -149,7 +149,7 @@ fn a_steep_leg_gives_one_message() {
 #[test]
 fn the_hill_request_holds_while_the_pointer_drifts() {
     let v = |x: f32, y: f32| SVec2::new(x, y);
-    let r = |end: SVec2| HillRequest { points: vec![v(0.0, 0.0), end], levels: vec![0.0, 0.0], kind: RoadKind::Street, lanes_fwd: 1, lanes_bwd: 1 };
+    let r = |end: SVec2| HillRequest { points: vec![v(0.0, 0.0), end], levels: vec![0.0, 0.0], kind: RoadKind::Street, lanes_fwd: 1, lanes_bwd: 1, car_only: None };
     let a = r(v(0.0, 300.0));
     assert!(a.near(&r(v(2.0, 301.5))), "a small drift keeps it");
     assert!(!a.near(&r(v(0.0, 340.0))), "a real move looks again");
@@ -181,7 +181,7 @@ fn topology_aware_lays_a_steep_leg_up_the_hill() {
         assert_eq!(t.draw_method() == DrawMethod::Topology, topology);
         t.points = vec![a, b];
         t.point_levels = vec![0.0, 0.0];
-        let route = sim.world.hill_route_along(&t.points, &t.levels(), RoadKind::Street, 1, 1);
+        let route = sim.world.hill_route_along(&t.points, &t.levels(), nd_sim::roads::WaySpec::new(RoadKind::Street, 1, 1, None));
         let Some(Ok(route)) = route else { panic!("no way up the valley side: {route:?}") };
         let before = sim.world.effective_plan().gestures.len();
         super::road::finish_road(&mut sim, &mut t);

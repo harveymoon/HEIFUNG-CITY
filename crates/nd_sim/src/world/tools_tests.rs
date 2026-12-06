@@ -112,7 +112,7 @@ fn pillars_dodge_the_roads_and_buildings_under_a_raised_road() {
     // the parcels it passes like any street.)
     let pts = [Vec2::new(-330.0, y), Vec2::new(-230.0, y), Vec2::new(330.0, y), Vec2::new(430.0, y)];
     let levels = [0.0, 12.0, 12.0, 0.0];
-    let preview = w.road_pillar_plan(&pts, &levels, 1, 1, RoadKind::Street);
+    let preview = w.road_pillar_plan(&pts, &levels, crate::roads::WaySpec::street(1, 1));
     assert!(preview.ok(), "room for the columns: {:?}", preview.refusal());
     assert!(preview.buyouts.is_empty(), "empty lots and open ground were in reach: {:?}", preview.buyouts);
     // Columns at a plain 24 m spacing would have stood on a building or
@@ -162,7 +162,7 @@ fn a_raised_road_with_no_room_for_pillars_is_refused() {
     let pts = [Vec2::new(-420.0, 0.0), Vec2::new(-340.0, 0.0), Vec2::new(340.0, 0.0), Vec2::new(420.0, 0.0)];
     let levels = [0.0, 12.0, 12.0, 0.0];
     let g = raised(&pts, &levels, (1, 1));
-    let plan = w.road_pillar_plan(&pts, &levels, 1, 1, RoadKind::Street);
+    let plan = w.road_pillar_plan(&pts, &levels, crate::roads::WaySpec::street(1, 1));
     assert!(plan.gaps.iter().any(|g| !g.end), "a mid-span gap: {:?}", plan.gaps);
     assert!(!plan.ok(), "the preview shows the gap");
     let segs = w.roads.alive_segments().count();
@@ -182,7 +182,7 @@ fn pillars_never_take_a_protected_building() {
     let stations = protect(&mut w, &row, usize::MAX);
     assert!(stations.len() >= 4, "{}", stations.len());
     let pts = [Vec2::new(60.0, y), Vec2::new(200.0, y)];
-    let plan = w.road_pillar_plan(&pts, &[12.0, 12.0], 1, 1, RoadKind::Street);
+    let plan = w.road_pillar_plan(&pts, &[12.0, 12.0], crate::roads::WaySpec::street(1, 1));
     assert!(plan.buyouts.iter().all(|(_, b)| !stations.contains(b)), "a depot would be bought out");
     assert!(!plan.ok(), "no room but on the depots");
     let err = try_build(&mut w, raised(&pts, &[12.0, 12.0], (1, 1))).expect_err("refused");
@@ -202,7 +202,7 @@ fn pillars_never_take_a_protected_building() {
             }
         }
     }
-    let plan = w.road_pillar_plan(&pts, &[12.0, 12.0], 1, 1, RoadKind::Street);
+    let plan = w.road_pillar_plan(&pts, &[12.0, 12.0], crate::roads::WaySpec::street(1, 1));
     assert!(plan.ok() && !plan.buyouts.is_empty(), "grown buildings are bought out: {:?}", plan.refusal());
     let taken: Vec<BuildingId> = plan.buyouts.iter().map(|x| x.1).collect();
     try_build(&mut w, raised(&pts, &[12.0, 12.0], (1, 1))).expect("built");
@@ -784,7 +784,7 @@ fn a_raised_street_ramping_down_onto_a_highway_carriageway_is_built() {
     // Laid as built: the last point lands on the carriageway at grade.
     let (_, built) = w.roads.as_built(&pts, &levels, RoadKind::Street);
     assert!(built[3].abs() < 0.5, "the end lands at the carriageway's level: {built:?}");
-    let plan = w.road_pillar_plan(&pts, &levels, 1, 1, RoadKind::Street);
+    let plan = w.road_pillar_plan(&pts, &levels, crate::roads::WaySpec::street(1, 1));
     assert!(plan.ok(), "the preview finds room: {:?}", plan.gaps);
     w.project = None;
     w.add_gesture(raised(&pts, &levels, (1, 1)));
@@ -808,7 +808,7 @@ fn an_end_in_the_air_is_flagged_everywhere_with_the_end_reason() {
     let levels = [0.0, 6.0, 6.0, 6.0];
     let (_, built) = w.roads.as_built(&pts, &levels, RoadKind::Street);
     assert!((built[3] - 6.0).abs() < 1e-3, "the end stays in the air: {built:?}");
-    let plan = w.road_pillar_plan(&pts, &levels, 1, 1, RoadKind::Street);
+    let plan = w.road_pillar_plan(&pts, &levels, crate::roads::WaySpec::street(1, 1));
     let g = plan.gaps.iter().find(|g| g.end).expect("the end is flagged in the preview");
     assert!(g.over_road && g.b.distance(Vec2::new(0.0, 10.0)) < 1.0, "{g:?}");
     let why = plan.refusal().unwrap();

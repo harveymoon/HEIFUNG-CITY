@@ -138,12 +138,13 @@ impl World {
     /// [r19-hills] Does a straight at-grade leg from `a` to `b` need a way
     /// round: the land between climbs faster than the kind takes, or the
     /// leg would be refused for its earthworks?
-    pub fn leg_needs_route(&self, a: Vec2, b: Vec2, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> bool {
+    pub fn leg_needs_route(&self, a: Vec2, b: Vec2, spec: crate::roads::WaySpec) -> bool {
+        let kind = spec.kind;
         let land = &self.landscape;
         if land.is_flat() || kind == RoadKind::Rail || a.distance(b) < 10.0 {
             return false;
         }
-        let grade = land_grade(kind, lanes_fwd, lanes_bwd);
+        let grade = land_grade(spec);
         if self.land_climb(a, b) > grade + 0.005 {
             return true;
         }
@@ -152,7 +153,7 @@ impl World {
         }
         let floor = crate::landscape::BANK_HEIGHT;
         let (za, zb) = (land.height(a).max(floor), land.height(b).max(floor));
-        self.leg_earthwork(a, b, za, zb, kind, lanes_fwd, lanes_bwd).abs() >= TERRAIN_REFUSE
+        self.leg_earthwork(a, b, za, zb, spec).abs() >= TERRAIN_REFUSE
     }
 
     /// [r19-hills] A way up (or down) the hill between `a` and `b` for a
@@ -160,11 +161,11 @@ impl World {
     /// `None` when the straight leg will do (or the land is flat, or it is
     /// track); `Some(Err(why))` when no way within the grade fits on dry
     /// land near the line, saying how steep and what would work.
-    pub fn hill_route(&self, a: Vec2, b: Vec2, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Option<Result<HillRoute, String>> {
-        if !self.leg_needs_route(a, b, kind, lanes_fwd, lanes_bwd) {
+    pub fn hill_route(&self, a: Vec2, b: Vec2, spec: crate::roads::WaySpec) -> Option<Result<HillRoute, String>> {
+        if !self.leg_needs_route(a, b, spec) {
             return None;
         }
-        Some(self.search_hill_route(a, b, kind, lanes_fwd, lanes_bwd).ok_or_else(|| self.no_route_why(a, b, kind, lanes_fwd, lanes_bwd)))
+        Some(self.search_hill_route(a, b, spec).ok_or_else(|| self.no_route_why(a, b, spec)))
     }
 
     /// [r19-hills] The road drawn along `points` at `levels` with every
@@ -172,17 +173,17 @@ impl World {
     /// up the hill (`hill_route`): `None` when no leg needs one (or the
     /// road is curved: the caller passes straight roads only);
     /// `Some(Err(why))` for the first leg no way fits, said with which leg.
-    pub fn hill_route_along(&self, points: &[Vec2], levels: &[f32], kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Option<Result<HillRoute, String>> {
+    pub fn hill_route_along(&self, points: &[Vec2], levels: &[f32], spec: crate::roads::WaySpec) -> Option<Result<HillRoute, String>> {
         if points.len() < 2 {
             return None;
         }
         let lv = |i: usize| levels.get(i).copied().unwrap_or(0.0);
         let floor = crate::landscape::BANK_HEIGHT;
-        let mut out = HillRoute { points: vec![points[0]], levels: vec![lv(0)], length: 0.0, rise: 0.0, steepest: 0.0, grade: land_grade(kind, lanes_fwd, lanes_bwd), hairpins: 0, earthwork: 0.0, buildings: 0 };
+        let mut out = HillRoute { points: vec![points[0]], levels: vec![lv(0)], length: 0.0, rise: 0.0, steepest: 0.0, grade: land_grade(spec), hairpins: 0, earthwork: 0.0, buildings: 0 };
         let mut any = false;
         for i in 0..points.len() - 1 {
             let (a, b) = (points[i], points[i + 1]);
-            let routed = if lv(i) == 0.0 && lv(i + 1) == 0.0 { self.hill_route(a, b, kind, lanes_fwd, lanes_bwd) } else { None };
+            let routed = if lv(i) == 0.0 && lv(i + 1) == 0.0 { self.hill_route(a, b, spec) } else { None };
             match routed {
                 None => {
                     out.points.push(b);
@@ -215,11 +216,12 @@ impl World {
     }
 
     /// Why no way up was found, and what would work.
-    fn no_route_why(&self, a: Vec2, b: Vec2, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> String {
+    fn no_route_why(&self, a: Vec2, b: Vec2, spec: crate::roads::WaySpec) -> String {
+        let kind = spec.kind;
         let land = &self.landscape;
         let floor = crate::landscape::BANK_HEIGHT;
-        let grade = land_grade(kind, lanes_fwd, lanes_bwd);
-        let what = land_grade_label(kind, lanes_fwd, lanes_bwd);
+        let grade = land_grade(spec);
+        let what = land_grade_label(spec);
         let d = a.distance(b);
         let rise = (land.height(b).max(floor) - land.height(a).max(floor)).abs();
         let climb = self.land_climb(a, b);
@@ -253,19 +255,20 @@ impl World {
     /// The search, with hairpins; where the way found does not hold on the
     /// land as it lies (a bend too steep between grid points), again
     /// winding round the hill without them.
-    fn search_hill_route(&self, a: Vec2, b: Vec2, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Option<HillRoute> {
-        self.search_hill_route_with(a, b, kind, lanes_fwd, lanes_bwd, true).or_else(|| self.search_hill_route_with(a, b, kind, lanes_fwd, lanes_bwd, false))
+    fn search_hill_route(&self, a: Vec2, b: Vec2, spec: crate::roads::WaySpec) -> Option<HillRoute> {
+        self.search_hill_route_with(a, b, spec, true).or_else(|| self.search_hill_route_with(a, b, spec, false))
     }
 
-    fn search_hill_route_with(&self, a: Vec2, b: Vec2, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8, pins: bool) -> Option<HillRoute> {
+    fn search_hill_route_with(&self, a: Vec2, b: Vec2, spec: crate::roads::WaySpec, pins: bool) -> Option<HillRoute> {
+        let kind = spec.kind;
         let land = &self.landscape;
         let floor = crate::landscape::BANK_HEIGHT;
         if land.is_water(a) || land.is_water(b) {
             return None;
         }
-        let grade = land_grade(kind, lanes_fwd, lanes_bwd);
+        let grade = land_grade(spec);
         let target = grade * STEP_SLACK;
-        let hw = crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).widths().carriageway;
+        let hw = spec.widths().carriageway;
         let d = a.distance(b);
         let rise = (land.height(b).max(floor) - land.height(a).max(floor)).abs();
         let need = rise / target;
@@ -523,12 +526,12 @@ impl World {
             raw.push(b);
         }
         raw.dedup_by(|x, y| x.distance(*y) < 0.5);
-        let points = self.merge_route_legs(&raw, grade, kind, lanes_fwd, lanes_bwd, cell * 0.6);
+        let points = self.merge_route_legs(&raw, grade, spec, cell * 0.6);
         // Checked on the land as it lies; [r22-hills] a hairpin's short bend
         // at the grade the network eases it to on its bench.
         let flat_levels = vec![0.0; points.len()];
-        let eased = self.eased_profile(&points, &flat_levels, kind, lanes_fwd, lanes_bwd);
-        let steepest = (0..points.len().saturating_sub(1)).map(|i| self.benched_climb(&points, eased.as_deref(), i, kind, lanes_fwd, lanes_bwd).unwrap_or_else(|| self.land_climb(points[i], points[i + 1]))).fold(0.0f32, f32::max);
+        let eased = self.eased_profile(&points, &flat_levels, spec);
+        let steepest = (0..points.len().saturating_sub(1)).map(|i| self.benched_climb(&points, eased.as_deref(), i, spec).unwrap_or_else(|| self.land_climb(points[i], points[i + 1]))).fold(0.0f32, f32::max);
         if steepest > grade + LEG_TOLERANCE {
             return None;
         }
@@ -544,7 +547,7 @@ impl World {
             }
         }
         let z = |p: Vec2| land.height(p).max(floor);
-        let earthwork = if kind == RoadKind::Path { 0.0 } else { points.windows(2).map(|w| self.leg_earthwork(w[0], w[1], z(w[0]), z(w[1]), kind, lanes_fwd, lanes_bwd).abs()).fold(0.0f32, f32::max) };
+        let earthwork = if kind == RoadKind::Path { 0.0 } else { points.windows(2).map(|w| self.leg_earthwork(w[0], w[1], z(w[0]), z(w[1]), spec).abs()).fold(0.0f32, f32::max) };
         if earthwork >= TERRAIN_REFUSE {
             return None;
         }
@@ -584,7 +587,8 @@ impl World {
     /// The route's grid steps merged into as few straight legs as keep
     /// within `tol` of the steps' line, within the grade on the land and
     /// off the water. Hairpins keep their points (the line bends sharply).
-    fn merge_route_legs(&self, raw: &[Vec2], grade: f32, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8, tol: f32) -> Vec<Vec2> {
+    fn merge_route_legs(&self, raw: &[Vec2], grade: f32, spec: crate::roads::WaySpec, tol: f32) -> Vec<Vec2> {
+        let kind = spec.kind;
         if raw.len() <= 2 {
             return raw.to_vec();
         }
@@ -600,7 +604,7 @@ impl World {
                 if self.land_climb(p, q) > grade * 0.97 || self.leg_crosses_water(p, q) {
                     return false;
                 }
-                if kind != RoadKind::Path && self.leg_earthwork(p, q, z(p), z(q), kind, lanes_fwd, lanes_bwd).abs() >= TERRAIN_FIT_WARN {
+                if kind != RoadKind::Path && self.leg_earthwork(p, q, z(p), z(q), spec).abs() >= TERRAIN_FIT_WARN {
                     return false;
                 }
             }
@@ -625,9 +629,10 @@ impl World {
     /// (a portal point a ramp in from each end) and their levels, or None
     /// when the ends are too far apart in height for any tunnel, or a
     /// leg would still be too steep.
-    pub fn hill_tunnel(&self, a: Vec2, b: Vec2, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Option<(Vec<Vec2>, Vec<f32>)> {
+    pub fn hill_tunnel(&self, a: Vec2, b: Vec2, spec: crate::roads::WaySpec) -> Option<(Vec<Vec2>, Vec<f32>)> {
+        let kind = spec.kind;
         let land = &self.landscape;
-        if land.is_flat() || kind == RoadKind::Rail || !self.leg_needs_route(a, b, kind, lanes_fwd, lanes_bwd) {
+        if land.is_flat() || kind == RoadKind::Rail || !self.leg_needs_route(a, b, spec) {
             return None;
         }
         let floor = crate::landscape::BANK_HEIGHT;
@@ -663,7 +668,7 @@ impl World {
         if points[0].distance(points[1]) < 1.0 || points[2].distance(points[3]) < 1.0 || !self.steep_legs(&points, &levels, kind).is_empty() {
             return None;
         }
-        if self.road_refusal(&points, &levels, kind, lanes_fwd, lanes_bwd).is_some() {
+        if self.road_refusal(&points, &levels, spec).is_some() {
             return None;
         }
         Some((points, levels))

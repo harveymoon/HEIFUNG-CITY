@@ -46,11 +46,12 @@ impl Footprint<'_> {
 }
 
 /// What a crossing way is, for the refusal.
-fn way_word(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> &'static str {
-    match kind {
+fn way_word(p: crate::roads::WayProfile) -> &'static str {
+    match p.spec.kind {
+        _ if p.spec.ring => "roundabout",
         RoadKind::Rail => "railway",
         RoadKind::Path => "path",
-        RoadKind::Street if crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).laying().highway => "highway",
+        RoadKind::Street if p.highway => "highway",
         RoadKind::Street => "road",
     }
 }
@@ -71,7 +72,7 @@ impl World {
             let (p0, p1) = self.roads.segment_points(sid);
             if fp.takes(p0, p1, s.half_width()) {
                 let at = crate::geom::project_on_segment((lo + hi) * 0.5, p0, p1).1;
-                let way = if s.ring { "roundabout" } else { way_word(s.kind, s.lanes_fwd, s.lanes_bwd) };
+                let way = way_word(s.profile());
                 return Some(format!("a {way} runs across the site at ({:.0}, {:.0}): nothing may be built over a {way}; move the {what} off it", at.x, at.y));
             }
         }
@@ -86,7 +87,7 @@ impl World {
                     continue;
                 }
                 if fp.takes(w[0], w[1], hw) {
-                    let way = way_word(kind, lanes.0, lanes.1);
+                    let way = way_word(crate::roads::WaySpec::new(kind, lanes.0, lanes.1, None).laying());
                     let at = crate::geom::project_on_segment((lo + hi) * 0.5, w[0], w[1]).1;
                     return Some(format!("a {way} planned in this project runs across the site at ({:.0}, {:.0}): move the {what} or change the plan", at.x, at.y));
                 }

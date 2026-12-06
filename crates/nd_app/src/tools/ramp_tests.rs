@@ -52,7 +52,7 @@ fn click(t: &mut ToolState, sim: &Sim, x: f32, y: f32) {
 }
 
 fn steep(sim: &Sim, t: &ToolState) -> Vec<String> {
-    sim.world.road_grade_warnings(&t.points, &t.levels(), t.kind, 1, 1).into_iter().filter(|m| m.starts_with("too steep")).collect()
+    sim.world.road_grade_warnings(&t.points, &t.levels(), nd_sim::roads::WaySpec::new(t.kind, 1, 1, None)).into_iter().filter(|m| m.starts_with("too steep")).collect()
 }
 
 fn near(a: f32, b: f32) -> bool {

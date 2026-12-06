@@ -603,10 +603,10 @@ impl ToolState {
             return;
         }
         let Some(req) = self.hill_request.clone() else { return };
-        self.hill = w.hill_route_along(&req.points, &req.levels, req.kind, req.lanes_fwd, req.lanes_bwd);
+        self.hill = w.hill_route_along(&req.points, &req.levels, req.spec());
         self.switchback = self.hill.as_ref().and_then(|h| h.as_ref().ok()).map(|r| r.points.clone());
         if self.hill_tunnel.is_none() && req.points.len() == 2 && req.levels.iter().all(|l| *l == 0.0) {
-            self.hill_tunnel = w.hill_tunnel(req.points[0], req.points[1], req.kind, req.lanes_fwd, req.lanes_bwd);
+            self.hill_tunnel = w.hill_tunnel(req.points[0], req.points[1], req.spec());
         }
     }
 
@@ -1153,14 +1153,21 @@ pub struct HillRequest {
     pub kind: nd_sim::roads::RoadKind,
     pub lanes_fwd: u8,
     pub lanes_bwd: u8,
+    /// The road's use (`Segment::car_only`).
+    pub car_only: Option<bool>,
 }
 
 impl HillRequest {
+    /// What the road is drawn as.
+    pub fn spec(&self) -> nd_sim::roads::WaySpec {
+        nd_sim::roads::WaySpec::new(self.kind, self.lanes_fwd, self.lanes_bwd, self.car_only)
+    }
+
     /// [r19-hillx] The same road up to a small move of the pointer: the
     /// offer is kept (and its rest timer runs on) while the mouse drifts a
     /// few metres, instead of being thrown away every frame.
     pub fn near(&self, o: &HillRequest) -> bool {
-        if self.kind != o.kind || self.lanes_fwd != o.lanes_fwd || self.lanes_bwd != o.lanes_bwd || self.points.len() != o.points.len() || self.levels != o.levels {
+        if self.spec() != o.spec() || self.points.len() != o.points.len() || self.levels != o.levels {
             return false;
         }
         let span = self.points.first().zip(self.points.last()).map_or(0.0, |(a, b)| a.distance(*b));

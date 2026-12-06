@@ -341,7 +341,8 @@ impl World {
     /// Steep legs are still built: the end on the ground is raised (or
     /// lowered) until the grade holds, which takes ground beside it.
     /// [pt-visual] See `TERRAIN_FIT_WARN`.
-    pub fn road_grade_warnings(&self, points: &[Vec2], levels: &[f32], kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Vec<String> {
+    pub fn road_grade_warnings(&self, points: &[Vec2], levels: &[f32], spec: crate::roads::WaySpec) -> Vec<String> {
+        let kind = spec.kind;
         let mut out = Vec::new();
         if points.len() < 2 {
             return out;
@@ -378,13 +379,13 @@ impl World {
         // that climbs or falls far faster than the grade will be cut deep
         // into the hill or stand high on a fill; a motorway turning sharply
         // makes the strange corners an interchange should not have.
-        let highway = crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).laying().highway;
+        let highway = spec.laying().highway;
         if !land.is_flat() && kind != RoadKind::Path {
             for i in 0..points.len() - 1 {
                 if lv(i) != 0.0 || lv(i + 1) != 0.0 {
                     continue;
                 }
-                let e = self.leg_earthwork(points[i], points[i + 1], z(i), z(i + 1), kind, lanes_fwd, lanes_bwd);
+                let e = self.leg_earthwork(points[i], points[i + 1], z(i), z(i + 1), spec);
                 if e.abs() >= TERRAIN_FIT_WARN && e.abs() < TERRAIN_REFUSE {
                     out.push(format!(
                         "between points {} and {} it {} up to {:.0} m: it will run in a walled {}; follow the slope, or use a {} there",
@@ -402,16 +403,16 @@ impl World {
         // what to do (a zig-zag, a stair street) rather than left to show
         // as cuttings and fills.
         if !land.is_flat() && kind != RoadKind::Rail {
-            let limit = land_grade(kind, lanes_fwd, lanes_bwd);
-            let eased = self.eased_profile(points, levels, kind, lanes_fwd, lanes_bwd);
+            let limit = land_grade(spec);
+            let eased = self.eased_profile(points, levels, spec);
             for i in 0..points.len() - 1 {
                 if lv(i) != 0.0 || lv(i + 1) != 0.0 {
                     continue;
                 }
                 let g = self.land_climb(points[i], points[i + 1]);
                 // [r22-hills] A hairpin's short bend eased onto a bench within the grade.
-                if g > limit + 0.005 && self.benched_climb(points, eased.as_deref(), i, kind, lanes_fwd, lanes_bwd).is_none() {
-                    let what = land_grade_label(kind, lanes_fwd, lanes_bwd);
+                if g > limit + 0.005 && self.benched_climb(points, eased.as_deref(), i, spec).is_none() {
+                    let what = land_grade_label(spec);
                     let tail = match kind {
                         RoadKind::Path => "it will run on a bench cut into the slope; zig-zag up it (the Road pane's way up)".to_string(),
                         _ if limit < LOCAL_STREET_GRADE => format!("it will be eased onto cuttings and fills; zig-zag up the slope (the Road pane's way up), or use a local street (to {:.0}%)", LOCAL_STREET_GRADE * 100.0),
@@ -450,7 +451,7 @@ impl World {
                 }
             }
         }
-        out.extend(self.road_refusal(points, levels, kind, lanes_fwd, lanes_bwd));
+        out.extend(self.road_refusal(points, levels, spec));
         out.dedup();
         out
     }
@@ -462,9 +463,10 @@ impl World {
     /// level, so a portal ramp halfway down to a tunnel dragged the track
     /// down into its cutting (and a ramp up to a viaduct hoisted it).
     /// The Road tool and the API refuse it instead, saying what would work.
-    pub fn road_refusal(&self, points: &[Vec2], levels: &[f32], kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Option<String> {
+    pub fn road_refusal(&self, points: &[Vec2], levels: &[f32], spec: crate::roads::WaySpec) -> Option<String> {
+        let kind = spec.kind;
         let lv = |i: usize| levels.get(i).copied().filter(|l| l.is_finite()).unwrap_or(0.0);
-        let highway = crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).laying().highway;
+        let highway = spec.laying().highway;
         // [pt-visual] F31: an at-grade way that would carve the land deeper
         // than `TERRAIN_REFUSE` (or pile it that high) is not built: it
         // reshaped whole hillsides. A tunnel, a viaduct or a route along
@@ -477,7 +479,7 @@ impl World {
                 if lv(i) != 0.0 || lv(i + 1) != 0.0 {
                     continue;
                 }
-                let e = self.leg_earthwork(points[i], points[i + 1], z(i), z(i + 1), kind, lanes_fwd, lanes_bwd);
+                let e = self.leg_earthwork(points[i], points[i + 1], z(i), z(i + 1), spec);
                 if e.abs() >= TERRAIN_REFUSE {
                     return Some(format!(
                         "between points {} and {} the land {} {:.0} m: too much to {} at grade (at most {TERRAIN_REFUSE:.0} m); follow the slope, or raise or lower the road there ({})",
@@ -505,7 +507,7 @@ impl World {
                 }
             }
         }
-        self.crossing_refusal(points, levels, kind, lanes_fwd, lanes_bwd, &[])
+        self.crossing_refusal(points, levels, spec, &[])
     }
 
     /// [r1-roads] (K1, K12) Why a way drawn along `points` at `levels`
@@ -522,12 +524,13 @@ impl World {
     /// counted, nor ways the railway refusal covers. `replaced`: polylines
     /// of roads being replaced (the Edit tool's road as it was), whose
     /// pieces are left out.
-    pub fn crossing_refusal(&self, points: &[Vec2], levels: &[f32], kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8, replaced: &[Vec<Vec2>]) -> Option<String> {
+    pub fn crossing_refusal(&self, points: &[Vec2], levels: &[f32], spec: crate::roads::WaySpec, replaced: &[Vec<Vec2>]) -> Option<String> {
+        let kind = spec.kind;
         if points.len() < 2 {
             return None;
         }
         let lv = |i: usize| levels.get(i).copied().filter(|l| l.is_finite()).unwrap_or(0.0);
-        let class = crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).laying().class();
+        let class = spec.laying().class();
         let (first, last) = (points[0], points[points.len() - 1]);
         let is_replaced = |sid: SegmentId| {
             let (p0, p1) = self.roads.segment_points(sid);
@@ -636,8 +639,9 @@ impl World {
     /// sim would build. A highway, a railway or a slip road runs straight
     /// between its ends' heights; a street follows the land within its
     /// grade from either end (as `inner_heights` lays it).
-    pub fn leg_earthwork(&self, a: Vec2, b: Vec2, za: f32, zb: f32, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> f32 {
-        let highway = crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).laying().highway;
+    pub fn leg_earthwork(&self, a: Vec2, b: Vec2, za: f32, zb: f32, spec: crate::roads::WaySpec) -> f32 {
+        let kind = spec.kind;
+        let highway = spec.laying().highway;
         let land = &self.landscape;
         let floor = if land.is_flat() { 0.0 } else { crate::landscape::BANK_HEIGHT };
         let len = a.distance(b);
@@ -645,7 +649,7 @@ impl World {
             return 0.0;
         }
         // [r4-hillside] A town street follows the land at its own grade.
-        let grade = land_grade(kind, lanes_fwd, lanes_bwd);
+        let grade = land_grade(spec);
         let straight = highway || kind == RoadKind::Rail;
         let n = (len / 8.0).ceil().max(1.0) as usize;
         let mut worst = 0.0f32;
@@ -675,7 +679,8 @@ impl World {
     /// `STREET_EARTHWORK_MAX` band), each at-grade leg within `land_grade`
     /// where that fits, kept as close to the land as it can. A point the
     /// player set at a level stays at it. None where no such heights fit.
-    pub fn eased_profile(&self, points: &[Vec2], levels: &[f32], kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Option<Vec<f32>> {
+    pub fn eased_profile(&self, points: &[Vec2], levels: &[f32], spec: crate::roads::WaySpec) -> Option<Vec<f32>> {
+        let kind = spec.kind;
         let land = &self.landscape;
         let floor = if land.is_flat() { 0.0 } else { crate::landscape::BANK_HEIGHT };
         let n = points.len();
@@ -684,7 +689,7 @@ impl World {
         }
         let lv = |i: usize| levels.get(i).copied().filter(|l| l.is_finite()).unwrap_or(0.0);
         let nat: Vec<f32> = points.iter().map(|p| land.height(*p).max(floor)).collect();
-        let grade = land_grade(kind, lanes_fwd, lanes_bwd);
+        let grade = land_grade(spec);
         let mut lo: Vec<f32> = (0..n).map(|i| if lv(i) != 0.0 { nat[i] + lv(i) } else { nat[i] - BENCH_EARTHWORK }).collect();
         let mut hi: Vec<f32> = (0..n).map(|i| if lv(i) != 0.0 { nat[i] + lv(i) } else { nat[i] + BENCH_EARTHWORK }).collect();
         let step = |i: usize| -> f32 {
@@ -715,14 +720,14 @@ impl World {
     /// steeper than the kind takes over, which the network still lays within
     /// the grade by easing its ends onto a small bench (`eased_profile`):
     /// the way's grade there. None for a long leg or one that does not fit.
-    pub fn benched_climb(&self, points: &[Vec2], z: Option<&[f32]>, i: usize, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Option<f32> {
+    pub fn benched_climb(&self, points: &[Vec2], z: Option<&[f32]>, i: usize, spec: crate::roads::WaySpec) -> Option<f32> {
         let z = z?;
         let len = points[i].distance(points[i + 1]);
         if !(1.0..=BENCH_LEG).contains(&len) || z.len() != points.len() {
             return None;
         }
         let g = (z[i + 1] - z[i]).abs() / len;
-        let ok = g <= land_grade(kind, lanes_fwd, lanes_bwd) + 0.005 && self.leg_earthwork(points[i], points[i + 1], z[i], z[i + 1], kind, lanes_fwd, lanes_bwd).abs() < TERRAIN_FIT_WARN;
+        let ok = g <= land_grade(spec) + 0.005 && self.leg_earthwork(points[i], points[i + 1], z[i], z[i + 1], spec).abs() < TERRAIN_FIT_WARN;
         ok.then_some(g)
     }
 
@@ -754,22 +759,23 @@ impl World {
     /// [r19-hills] The route search (`World::hill_route`: any reachable
     /// hill, winding with hairpins, round the city's buildings) first; the
     /// fixed zig-zag below only where that finds nothing.
-    pub fn switchback(&self, a: Vec2, b: Vec2, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Option<Vec<Vec2>> {
-        match self.hill_route(a, b, kind, lanes_fwd, lanes_bwd) {
+    pub fn switchback(&self, a: Vec2, b: Vec2, spec: crate::roads::WaySpec) -> Option<Vec<Vec2>> {
+        match self.hill_route(a, b, spec) {
             Some(Ok(r)) => Some(r.points),
-            _ => self.fixed_switchback(a, b, kind, lanes_fwd, lanes_bwd),
+            _ => self.fixed_switchback(a, b, spec),
         }
     }
 
     /// [r4-hillside] The fixed zig-zag: a straight two-point leg at most
     /// 3 hairpin widths wide and 16 legs, every leg within the grade.
-    pub fn fixed_switchback(&self, a: Vec2, b: Vec2, kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Option<Vec<Vec2>> {
+    pub fn fixed_switchback(&self, a: Vec2, b: Vec2, spec: crate::roads::WaySpec) -> Option<Vec<Vec2>> {
+        let kind = spec.kind;
         let land = &self.landscape;
         if land.is_flat() || kind == RoadKind::Rail {
             return None;
         }
         let floor = crate::landscape::BANK_HEIGHT;
-        let grade = land_grade(kind, lanes_fwd, lanes_bwd) * 0.85;
+        let grade = land_grade(spec) * 0.85;
         let d = a.distance(b);
         if d < 10.0 {
             return None;
@@ -782,7 +788,7 @@ impl World {
         let v = u.perp();
         let need = rise / grade;
         // Half the zig-zag's width: room for a hairpin turn.
-        let hw = crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).widths().carriageway;
+        let hw = spec.widths().carriageway;
         let half = if kind == RoadKind::Path { 14.0 } else { (hw * 5.0).max(24.0) };
         let leg_len = |n: usize, w: f32| {
             let along = d / n as f32;

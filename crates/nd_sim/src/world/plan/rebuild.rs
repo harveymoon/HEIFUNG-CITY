@@ -694,7 +694,7 @@ impl World {
             roads.laying_legacy = false;
             roads.laying_way = None;
             if let (Some(key), Some((pts, lv))) = (way, landed) {
-                raised.push((key, pts, lv, crate::roads::WaySpec::new(kind, fwd, bwd, car_only.filter(|&c| !c)).widths().deck));
+                raised.push((key, pts, lv, profile.widths().deck));
             }
         }
         // [r4-flags-sim] Street ends left a few metres off a junction join it.

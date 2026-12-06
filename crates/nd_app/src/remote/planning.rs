@@ -318,7 +318,7 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let curved_path = opt_bool(cmd, "curved")?.unwrap_or(false) && pts.len() >= 3;
     if kind == RoadKind::Path && levels.iter().all(|l| *l == 0.0) && !curved_path && opt_bool(cmd, "over_highway")?.unwrap_or(true) {
         match ctx.sim.world.path_over_highways(&pts, &levels) {
-            Ok(Some(over)) if ctx.sim.world.road_refusal(&over.points, &over.levels, kind, 0, 0).is_none() => {
+            Ok(Some(over)) if ctx.sim.world.road_refusal(&over.points, &over.levels, nd_sim::roads::WaySpec::new(kind, 0, 0, None)).is_none() => {
                 path_note = Some(format!("over the highway on a deck {:.1} m up", over.deck));
                 pts = over.points;
                 levels = over.levels;
@@ -334,18 +334,27 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         levels = l;
         path_note = Some("a tunnel with its ends at grade (portals)".into());
     }
+    // [w1-roads] `use` (mixed | car_only) is stored on the road; without
+    // it the road's use is read from its lanes as before.
+    let car_only = match opt_str(cmd, "use")?.map(|u| nd_sim::roads::RoadUse::parse(u).ok_or_else(|| format!("unknown use {u:?}; pedestrian, mixed or car_only"))).transpose()? {
+        Some(nd_sim::roads::RoadUse::CarOnly) if kind == RoadKind::Street => Some(true),
+        Some(nd_sim::roads::RoadUse::Mixed) if kind == RoadKind::Street => Some(false),
+        Some(u) if kind == RoadKind::Street || u != nd_sim::roads::RoadUse::Pedestrian => return Err(format!("use {} needs kind {}", u.key(), if u == nd_sim::roads::RoadUse::Pedestrian { "path" } else { "street" })),
+        _ => None,
+    };
+    let spec = nd_sim::roads::WaySpec::new(kind, lf, lb, car_only);
     let curved = opt_bool(cmd, "curved")?.unwrap_or(false) && pts.len() >= 3;
-    let mut warnings = ctx.sim.world.road_grade_warnings(&pts, &levels, kind, lf, lb);
+    let mut warnings = ctx.sim.world.road_grade_warnings(&pts, &levels, spec);
     if curved {
         warnings.retain(|m| !m.starts_with("turns "));
     }
     // As the Road tool: a crossing with the railway off grade is refused.
     let (bp, bl) = if curved { (nd_sim::plan::sample_curve(&pts), nd_sim::plan::sample_curve_levels(&pts, &levels)) } else { (pts.clone(), levels.clone()) };
-    if let Some(why) = ctx.sim.world.road_refusal(&bp, &bl, kind, lf, lb) {
+    if let Some(why) = ctx.sim.world.road_refusal(&bp, &bl, spec) {
         // [r19-hills] Said with the way up the hill, if one fits (send
         // `hill_route` for its points).
         let advice = if curved { None } else {
-            match ctx.sim.world.hill_route_along(&pts, &levels, kind, lf, lb) {
+            match ctx.sim.world.hill_route_along(&pts, &levels, spec) {
                 Some(Ok(r)) => Some(format!("a way up the hill fits: {} (hill_route gives its points)", r.summary())),
                 Some(Err(no)) => Some(no),
                 None => None,
@@ -356,14 +365,6 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     // [r5-fixes] As the Road tool: one-way streets into a pocket with no way out.
     warnings.extend(ctx.sim.world.road_trap_warnings(&bp, &bl, kind, lf, lb));
     let elevation = if levels.iter().any(|l| *l != 0.0) { levels } else { Vec::new() };
-    // [w1-roads] `use` (mixed | car_only) is stored on the road; without
-    // it the road's use is read from its lanes as before.
-    let car_only = match opt_str(cmd, "use")?.map(|u| nd_sim::roads::RoadUse::parse(u).ok_or_else(|| format!("unknown use {u:?}; pedestrian, mixed or car_only"))).transpose()? {
-        Some(nd_sim::roads::RoadUse::CarOnly) if kind == RoadKind::Street => Some(true),
-        Some(nd_sim::roads::RoadUse::Mixed) if kind == RoadKind::Street => Some(false),
-        Some(u) if kind == RoadKind::Street || u != nd_sim::roads::RoadUse::Pedestrian => return Err(format!("use {} needs kind {}", u.key(), if u == nd_sim::roads::RoadUse::Pedestrian { "path" } else { "street" })),
-        _ => None,
-    };
     let id = ctx.sim.world.add_gesture(Gesture::Road { points: pts, lanes_fwd: lf, lanes_bwd: lb, curved, kind, elevation, car_only });
     let implemented = opt_bool(cmd, "implement")?.unwrap_or(false);
     if implemented {
@@ -400,7 +401,7 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     // as the points (with `hill_route.levels`) to lay it; `hill_route` has
     // its numbers, or `why` none fits.
     if let Some(Gesture::Road { points, elevation, curved: false, .. }) = ctx.sim.world.gesture(id) {
-        if let Some(r) = ctx.sim.world.hill_route_along(&points, &elevation, kind, lf, lb) {
+        if let Some(r) = ctx.sim.world.hill_route_along(&points, &elevation, spec) {
             if let Ok(r) = &r {
                 v["switchback"] = json!(r.points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>());
             }
@@ -445,15 +446,15 @@ pub(super) fn hill_route(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let (lf, lb) = if kind == RoadKind::Street { (opt_u64(cmd, "lanes_fwd")?.unwrap_or(1).min(4) as u8, opt_u64(cmd, "lanes_bwd")?.unwrap_or(1).min(4) as u8) } else { (0, 0) };
     let w = &ctx.sim.world;
     let t0 = std::time::Instant::now();
-    let route = w.hill_route_along(&pts, &levels, kind, lf, lb);
+    let route = w.hill_route_along(&pts, &levels, nd_sim::roads::WaySpec::new(kind, lf, lb, None));
     let ms = t0.elapsed().as_secs_f32() * 1000.0;
-    let tunnel = if pts.len() == 2 { w.hill_tunnel(pts[0], pts[1], kind, lf, lb) } else { None };
+    let tunnel = if pts.len() == 2 { w.hill_tunnel(pts[0], pts[1], nd_sim::roads::WaySpec::new(kind, lf, lb, None)) } else { None };
     Ok(json!({
         "needed": route.is_some(),
         "route": route.as_ref().map(hill_json),
         "tunnel": tunnel.map(|(p, l)| json!({ "points": p.iter().map(|q| [q.x, q.y]).collect::<Vec<_>>(), "levels": l })),
-        "grade_warnings": w.road_grade_warnings(&pts, &levels, kind, lf, lb),
-        "refused": w.road_refusal(&pts, &levels, kind, lf, lb),
+        "grade_warnings": w.road_grade_warnings(&pts, &levels, nd_sim::roads::WaySpec::new(kind, lf, lb, None)),
+        "refused": w.road_refusal(&pts, &levels, nd_sim::roads::WaySpec::new(kind, lf, lb, None)),
         "search_ms": ms,
     }))
 }

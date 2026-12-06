@@ -26,18 +26,18 @@ fn main() {
     println!("from {p:?} ({:.0} m) to {q:?} ({:.0} m), {:.0} m apart; land climbs {:.0}%", w.landscape.height(p), w.landscape.height(q), p.distance(q), w.land_climb(p, q) * 100.0);
     for (name, kind, f, b) in [("local street", RoadKind::Street, 1u8, 1u8), ("avenue", RoadKind::Street, 2, 2), ("highway", RoadKind::Street, 3, 0), ("path", RoadKind::Path, 0, 0)] {
         let t = std::time::Instant::now();
-        let r = w.hill_route(p, q, kind, f, b);
+        let r = w.hill_route(p, q, nd_sim::roads::WaySpec::new(kind, f, b, None));
         let ms = t.elapsed().as_secs_f32() * 1000.0;
         match r {
-            None => println!("{name}: no route needed ({ms:.0} ms); refused straight: {:?}", w.road_refusal(&[p, q], &[], kind, f, b)),
+            None => println!("{name}: no route needed ({ms:.0} ms); refused straight: {:?}", w.road_refusal(&[p, q], &[], nd_sim::roads::WaySpec::new(kind, f, b, None))),
             Some(Ok(r)) => {
                 println!("{name}: {} ({} points, {ms:.0} ms)", r.summary(), r.points.len());
                 println!("   {:?}", r.points.iter().map(|v| (v.x.round() as i32, v.y.round() as i32)).collect::<Vec<_>>());
-                println!("   refused: {:?}; warnings: {:?}", w.road_refusal(&r.points, &[], kind, f, b), w.road_grade_warnings(&r.points, &[], kind, f, b));
+                println!("   refused: {:?}; warnings: {:?}", w.road_refusal(&r.points, &[], nd_sim::roads::WaySpec::new(kind, f, b, None)), w.road_grade_warnings(&r.points, &[], nd_sim::roads::WaySpec::new(kind, f, b, None)));
             }
             Some(Err(why)) => println!("{name}: none ({ms:.0} ms): {why}"),
         }
-        if let Some((tp, tl)) = w.hill_tunnel(p, q, kind, f, b) {
+        if let Some((tp, tl)) = w.hill_tunnel(p, q, nd_sim::roads::WaySpec::new(kind, f, b, None)) {
             println!("   tunnel: {:?} levels {:?}", tp.iter().map(|v| (v.x.round() as i32, v.y.round() as i32)).collect::<Vec<_>>(), tl);
         }
     }

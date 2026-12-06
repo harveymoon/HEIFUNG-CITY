@@ -53,7 +53,7 @@ pub fn road_preview_with(world: &World, points: &[Vec2], levels: &[f32], lanes_f
     };
     // [interchange] A ramp as it will be built: its ends on the highway
     // eased in (a no-op when the caller eased it already).
-    let (points, levels) = nd_sim::roads::ease_ramp_way(points, levels, nd_sim::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None), &world.roads);
+    let (points, levels) = nd_sim::roads::ease_ramp_way(points, levels, nd_sim::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, car_only), &world.roads);
     let (points, levels) = (&points[..], &levels[..]);
     let level = |i: usize| levels.get(i).copied().unwrap_or(0.0);
     // Lay it into a copy of the network to see where it joins and crosses.

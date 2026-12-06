@@ -184,9 +184,10 @@ pub fn way_grade(kind: RoadKind) -> f32 {
 /// land: a local street [`LOCAL_STREET_GRADE`], an avenue
 /// [`AVENUE_GRADE`], a highway [`STREET_GRADE`] as before (a built slip
 /// road too, `segment_grade`), rail and paths their own.
-pub fn land_grade(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> f32 {
+pub fn land_grade(spec: crate::roads::WaySpec) -> f32 {
+    let crate::roads::WaySpec { kind, lanes_fwd, lanes_bwd, .. } = spec;
     match kind {
-        RoadKind::Street if crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).laying().highway => STREET_GRADE,
+        RoadKind::Street if spec.laying().highway => STREET_GRADE,
         RoadKind::Street if lanes_fwd + lanes_bwd >= 4 || (lanes_fwd >= 2 && lanes_bwd >= 2) => AVENUE_GRADE,
         RoadKind::Street => LOCAL_STREET_GRADE,
         _ => way_grade(kind),
@@ -195,12 +196,13 @@ pub fn land_grade(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> f32 {
 
 /// [r4-hillside] What the grade limit of [`land_grade`] is called, for the
 /// Road tool's warnings.
-pub fn land_grade_label(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> &'static str {
+pub fn land_grade_label(spec: crate::roads::WaySpec) -> &'static str {
+    let kind = spec.kind;
     match kind {
         RoadKind::Rail => "a railway",
         RoadKind::Path => "a path's stairs",
-        RoadKind::Street if crate::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, None).laying().highway => "a highway",
-        RoadKind::Street if land_grade(kind, lanes_fwd, lanes_bwd) == AVENUE_GRADE => "an avenue",
+        RoadKind::Street if spec.laying().highway => "a highway",
+        RoadKind::Street if land_grade(spec) == AVENUE_GRADE => "an avenue",
         RoadKind::Street => "a local street",
     }
 }
@@ -219,7 +221,7 @@ pub fn segment_grade(roads: &crate::roads::RoadNetwork, s: &crate::roads::Segmen
         // A one-way ring of three lanes is no highway: an avenue's grade.
         if s.lanes_fwd >= 3 { AVENUE_GRADE } else { LOCAL_STREET_GRADE }
     } else {
-        land_grade(s.kind, s.lanes_fwd, s.lanes_bwd)
+        land_grade(s.spec())
     }
 }
 
@@ -255,7 +257,7 @@ pub(in crate::world) fn node_earthwork_band(roads: &crate::roads::RoadNetwork, n
         }
         any = true;
         let structure = s.bridge || s.viaduct || s.tunnel || s.ramp || s.is_motorway() || s.is_rail() || roads.node(s.a).level != 0.0 || roads.node(s.b).level != 0.0;
-        if structure || (crate::roads::WaySpec { car_only: None, ..s.spec() }).laying().highway {
+        if structure || s.is_highway() {
             return free;
         }
     }

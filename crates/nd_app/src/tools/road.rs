@@ -157,7 +157,7 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
                 if levels.iter().all(|l| *l == 0.0) && !tools.curved {
                     match sim.world.path_over_highways(&points, &levels) {
                         Ok(Some(over)) => {
-                            if sim.world.road_refusal(&over.points, &over.levels, kind, 0, 0).is_none() {
+                            if sim.world.road_refusal(&over.points, &over.levels, nd_sim::roads::WaySpec::new(kind, 0, 0, None)).is_none() {
                                 path_note = format!(" It crosses the highway, so it goes over on a footbridge deck {:.1} m up with a ramp each side (draw it at the Tunnel level to go under instead).", over.deck);
                                 points = over.points;
                                 levels = over.levels;
@@ -186,7 +186,7 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
             // the track would have to dip or climb to.
             let built = if curved { nd_sim::plan::sample_curve(&points) } else { points.clone() };
             let built_levels = if curved { nd_sim::plan::sample_curve_levels(&points, &levels) } else { levels };
-            if let Some(why) = sim.world.road_refusal(&built, &built_levels, kind, lf, lb) {
+            if let Some(why) = sim.world.road_refusal(&built, &built_levels, nd_sim::roads::WaySpec::new(kind, lf, lb, tools.car_only_flag())) {
                 // [r19-hills] The road drawn is kept (it used to be cleared,
                 // so the player lost the plan): what would work is said.
                 keep = true;
@@ -210,7 +210,7 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
                 sim.world.add_gesture(g);
                 // [r19-hills] The warnings of the road laid (a way up the hill
                 // put in by the pane's button replaces the road the preview warned about).
-                let laid = sim.world.road_grade_warnings(&built, &built_levels, kind, lf, lb);
+                let laid = sim.world.road_grade_warnings(&built, &built_levels, nd_sim::roads::WaySpec::new(kind, lf, lb, tools.car_only_flag()));
                 let mut laid: Vec<String> = if tools.curved { laid.into_iter().filter(|m| !m.starts_with("turns ")).collect() } else { laid };
                 // [r19-hillx] The way up laid by the button is not told to zig-zag again.
                 if was_laid {
@@ -269,7 +269,7 @@ pub(crate) fn topology_route(w: &nd_sim::World, t: &mut ToolState) -> bool {
         return false;
     }
     let (lf, lb) = if t.kind != RoadKind::Street { (0, 0) } else { (t.lanes_fwd, t.lanes_bwd) };
-    let Some(Ok(r)) = w.hill_route_along(&t.points, &t.levels(), t.kind, lf, lb) else { return false };
+    let Some(Ok(r)) = w.hill_route_along(&t.points, &t.levels(), nd_sim::roads::WaySpec::new(t.kind, lf, lb, None)) else { return false };
     let levels = r.levels.clone();
     t.switchback = Some(r.points.clone());
     t.hill = Some(Ok(r));
@@ -366,7 +366,7 @@ fn circle_input(click: bool, finish: bool, ground: Option<SVec2>, sim: &mut Sim,
     let built = nd_sim::plan::sample_curve(&pts);
     let built_levels = nd_sim::plan::sample_curve_levels(&pts, &levels);
     let r = center.distance(pts[0]);
-    tools.status = if let Some(why) = sim.world.road_refusal(&built, &built_levels, kind, lf, lb) {
+    tools.status = if let Some(why) = sim.world.road_refusal(&built, &built_levels, nd_sim::roads::WaySpec::new(kind, lf, lb, tools.car_only_flag())) {
         format!("Not added: {why}.")
     } else {
         sim.world.add_gesture(Gesture::Road { points: pts, lanes_fwd: lf, lanes_bwd: lb, curved: true, kind, elevation, car_only: tools.car_only_flag() });
