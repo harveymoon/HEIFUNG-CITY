@@ -203,6 +203,10 @@ impl World {
         if let Some(legacy) = self.legacy_ways.as_mut() {
             legacy.retain(|id| !touched.contains(id));
         }
+        // [r30-roads] and to today's deck (`legacy_decks`).
+        if let Some(legacy) = self.legacy_decks.as_mut() {
+            legacy.retain(|id| !touched.contains(id));
+        }
         let (_, laid) = crate::prof!("impl.mend_curves", self.mend_curves_through_laid(&touched));
         // [r5-fixes] Pockets of streets with no way out the works make.
         let traps_before = crate::prof!("impl.traps", self.roads.traps());

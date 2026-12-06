@@ -6,8 +6,8 @@
 //! the build cannot disagree about a road.
 //!
 //! The inputs: the kind, the lanes each way, the use the player set
-//! (`car_only`, `None` for roads from before it was set: then a one-way
-//! street of three lanes or more is a highway), whether it is a
+//! (`car_only`, `None` for roads with none set: then a one-way street of
+//! three lanes or more is a highway), whether it is a
 //! roundabout's ring, and where it sits in the network ([`Topology`]: a
 //! built slip road or tunnel; a road being drawn has no topology yet).
 
@@ -113,9 +113,24 @@ impl WaySpec {
         profile(self, Topology::Built { ramp, tunnel })
     }
 
-    /// Its half widths (they do not depend on where it is built).
+    /// Its half widths as it is drawn. They are a built piece's
+    /// ([`Segment::widths`]) for every piece but one: a one-way street with
+    /// no use set (`car_only` None) that the network makes a slip road
+    /// drops its pavements when built, which a road being drawn cannot
+    /// know. The build's columns are judged on the pieces as built
+    /// (`World::lay_roads`).
     pub fn widths(self) -> Widths {
         self.laying().widths()
+    }
+
+    /// [r30-roads] The deck half width of a way laid before r30
+    /// (`World::legacy_decks`): read from the lanes alone, a one-way street
+    /// counted as a highway (a 0.6 m parapet, no pavements) whatever its
+    /// use. The sim cleared lots under, and stood columns for, decks this
+    /// wide; a city laid then keeps them so loading it takes no building.
+    pub fn legacy_deck(self) -> f32 {
+        let old = WaySpec { car_only: Some(self.is_street() && self.one_way()), ring: false, ..self };
+        old.laying().widths().deck
     }
 
     /// What it carries, as the player sees it: its kind, and for a street
@@ -137,12 +152,10 @@ pub fn profile(spec: WaySpec, topology: Topology) -> WayProfile {
         // [w1-roads] A road set to cars only fronts nothing whatever its
         // lanes; one set to Mixed is a street even joined to a highway.
         Some(car_only) => car_only && street && !spec.ring,
-        // Roads from before the use was set: built, the highway and its
-        // slip roads; being drawn, any one-way street could become one.
-        None => match topology {
-            Topology::Built { .. } => ramp || highway,
-            Topology::Laying => street && !spec.ring && spec.one_way(),
-        },
+        // Roads with no use set: the highway and (built) its slip roads. A
+        // road being drawn is not a slip road yet: as the build lays it
+        // unless the network makes it one.
+        None => ramp || highway,
     };
     WayProfile { spec, topology, highway, motorway, ramp, tunnel }
 }

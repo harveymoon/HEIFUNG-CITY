@@ -345,7 +345,7 @@ impl World {
             }
             let seg = self.roads.segment(sid);
             let (a, b) = self.roads.segment_points(sid);
-            let hw = seg.widths().deck;
+            let hw = self.deck_half(seg);
             let level = self.roads.node(seg.a).level.min(self.roads.node(seg.b).level);
             if pillars::floors_under(level) > 0 || out.len() < 3 || segment_polygon_distance(a, b, &out) >= hw {
                 continue;
@@ -392,7 +392,7 @@ impl World {
             }
             let seg = self.roads.segment(sid);
             let (a, b) = self.roads.segment_points(sid);
-            let hw = seg.widths().deck;
+            let hw = self.deck_half(seg);
             if segment_polygon_distance(a, b, poly) < hw {
                 let level = self.roads.node(seg.a).level.min(self.roads.node(seg.b).level);
                 let f = pillars::floors_under(level);
@@ -416,7 +416,7 @@ impl World {
             let seg = self.roads.segment(sid);
             seg.alive && seg.viaduct && !seg.tunnel && {
                 let (a, b) = self.roads.segment_points(sid);
-                segment_polygon_distance(a, b, poly) < seg.widths().deck
+                segment_polygon_distance(a, b, poly) < self.deck_half(seg)
             }
         });
         if !any {
@@ -442,7 +442,7 @@ impl World {
                         }
                         let (a, b) = self.roads.segment_points(sid);
                         let (t, p) = crate::roads::project_on_segment(q, a, b);
-                        (p.distance(q) < seg.widths().deck).then(|| self.roads.segment_level(sid, t))
+                        (p.distance(q) < self.deck_half(seg)).then(|| self.roads.segment_level(sid, t))
                     }).filter(|&z| z > 1.0).reduce(f32::min)
                 };
                 if let Some(z) = z {
@@ -540,9 +540,10 @@ impl World {
 
     /// Every raised way of the master plan: its key (`pillars::way_key` of
     /// the polyline and levels as drawn), polyline, levels and deck half
-    /// width.
+    /// width (its built pieces' `deck_half`).
     pub(super) fn raised_ways(&self) -> Vec<(u64, Vec<Vec2>, Vec<f32>, f32)> {
         let (built, _) = self.master.built_roads_levels();
+        let decks = self.way_decks(&self.roads);
         built
             .into_iter()
             .filter(|(_, _, levels, ..)| pillars::is_raised(levels))
@@ -550,8 +551,43 @@ impl World {
                 let key = pillars::way_key(&pts, &levels);
                 // Built already: each end's node says where it landed.
                 let (pts, levels) = self.roads.as_built(&pts, &levels, k);
-                (key, pts, levels, crate::roads::WaySpec::new(k, f, b, self.master.car_only(gid)).widths().deck)
+                let deck = decks.get(&gid.0).copied().unwrap_or_else(|| crate::roads::WaySpec::new(k, f, b, self.master.car_only(gid)).widths().deck);
+                (key, pts, levels, deck)
             })
             .collect()
+    }
+
+    /// [r30-roads] The deck half width the sim clears lots under and holds
+    /// up on columns for built piece `seg`: its profile's deck
+    /// (`Segment::widths`), or for a piece of a way laid before r30
+    /// (`World::legacy_decks`) the deck it was built to then
+    /// (`WaySpec::legacy_deck`), so loading an older city takes no
+    /// building from under its decks. Every deck the sim measures reads
+    /// this.
+    pub fn deck_half(&self, seg: &crate::roads::Segment) -> f32 {
+        deck_half_in(self.legacy_decks.as_ref(), seg)
+    }
+
+    /// The widest `deck_half` of each way's live pieces in `roads`, by the
+    /// way's gesture number: a raised way's columns stand for its deck as
+    /// built (a one-way street with no use set the network made a slip road
+    /// has no pavements).
+    pub(in crate::world) fn way_decks(&self, roads: &crate::roads::RoadNetwork) -> HashMap<u64, f32> {
+        let mut out: HashMap<u64, f32> = HashMap::new();
+        for (_, s) in roads.alive_segments() {
+            if let Some(w) = s.way {
+                let d = self.deck_half(s);
+                out.entry(w).and_modify(|x| *x = x.max(d)).or_insert(d);
+            }
+        }
+        out
+    }
+}
+
+/// `World::deck_half` with the world's `legacy_decks`.
+pub(in crate::world) fn deck_half_in(legacy: Option<&std::collections::BTreeSet<GestureId>>, seg: &crate::roads::Segment) -> f32 {
+    match seg.way {
+        Some(w) if legacy.is_some_and(|l| l.contains(&GestureId(w))) => seg.spec().legacy_deck(),
+        _ => seg.widths().deck,
     }
 }

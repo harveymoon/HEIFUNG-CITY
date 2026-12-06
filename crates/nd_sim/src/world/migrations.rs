@@ -59,6 +59,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 12, name: "rescaled land value", stage: Stage::Settled, run: World::migrate_land_value },
     Migration { version: 13, name: "buildings cut into units", stage: Stage::Settled, run: World::migrate_units },
     Migration { version: 14, name: "roads keep the ends a ring moved", stage: Stage::Settled, run: World::keep_ring_moved_ends },
+    Migration { version: 15, name: "decks keep the width they were built to", stage: Stage::Data, run: World::migrate_legacy_decks },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -191,6 +192,14 @@ impl World {
     fn migrate_legacy_ways(&mut self) {
         if self.legacy_ways.is_none() {
             self.legacy_ways = Some(self.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { .. } | Gesture::Roundabout { .. })).map(|(id, _)| *id).collect());
+        }
+    }
+
+    /// [r30-roads] A save from before r30: its ways keep the decks they
+    /// were built to (`legacy_decks`), so no building comes off its lot.
+    fn migrate_legacy_decks(&mut self) {
+        if self.legacy_decks.is_none() {
+            self.legacy_decks = Some(self.master.gestures.iter().filter(|(_, g)| g.is_road()).map(|(id, _)| *id).collect());
         }
     }
 
@@ -405,7 +414,9 @@ mod tests {
         let first = World::from_ron(&crate::world::legacy_save_text()).expect("legacy loads");
         let r = first.load_report.clone().expect("a load report");
         assert_eq!(r.from_version, 1);
-        assert_eq!(r.migrations, MIGRATIONS.iter().map(|m| m.name).collect::<Vec<_>>());
+        // Each stage in table order: the data fix-ups, then the settled ones.
+        let order: Vec<&str> = [Stage::Data, Stage::Settled].iter().flat_map(|st| MIGRATIONS.iter().filter(move |m| m.stage == *st).map(|m| m.name)).collect();
+        assert_eq!(r.migrations, order);
         assert!(r.relay.is_some(), "a save from before the laying version is laid again");
         assert_eq!((first.version, first.laid_by), (SAVE_VERSION, LAYING_RULES));
         let second = World::from_ron(&first.to_ron().unwrap()).expect("loads again");
@@ -436,6 +447,31 @@ mod tests {
         assert!(back.load_report.as_ref().unwrap().migrations.is_empty());
         assert_eq!(back.citizens[id].role, None, "nobody without a job holds a role");
         assert!(back.citizens[id].born_day.is_some(), "a birth day from the age");
+    }
+
+    /// [r30-roads] A city laid before r30 keeps the decks it was built to
+    /// (migration 15): a raised one-way street set to Mixed was measured
+    /// as a highway's deck, 2.6 m narrower than drawn, and buildings stand
+    /// under the rest. A new city, or a way redrawn since, gets the drawn deck.
+    #[test]
+    fn an_older_citys_decks_keep_the_width_they_were_built_to() {
+        let mut w = World::new(WorldConfig { landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+        let id = w.add_gesture(Gesture::Road { points: vec![Vec2::new(0.0, 0.0), Vec2::new(300.0, 0.0)], lanes_fwd: 2, lanes_bwd: 0, curved: false, kind: crate::roads::RoadKind::Street, elevation: vec![8.0, 8.0], car_only: Some(false) });
+        w.implement();
+        let seg = w.roads.alive_segments().find(|(_, s)| s.way == Some(id.0)).map(|(_, s)| s.clone()).expect("laid");
+        assert!(seg.widths().deck > seg.spec().legacy_deck() + 2.0, "the drawn deck has pavements: {} against {}", seg.widths().deck, seg.spec().legacy_deck());
+        assert_eq!(w.deck_half(&seg), seg.widths().deck, "a new city measures the drawn deck");
+        w.legacy_decks = None;
+        w.migrate_legacy_decks();
+        assert_eq!(w.deck_half(&seg), seg.spec().legacy_deck(), "an older city keeps the deck it was built to");
+        // Redrawn (a project touches it), it is measured as drawn.
+        let mut g = w.gesture(id).expect("the road");
+        let end = g.points()[1];
+        g.move_point(1, end + Vec2::new(0.0, 5.0));
+        w.set_gesture(id, g, true);
+        w.implement();
+        let seg = w.roads.alive_segments().find(|(_, s)| s.way == Some(id.0)).map(|(_, s)| s.clone()).expect("laid again");
+        assert_eq!(w.deck_half(&seg), seg.widths().deck, "a way redrawn since gets the drawn deck");
     }
 
     /// A save laid by older rules is laid again on load, and the dry run

@@ -932,6 +932,17 @@ pub struct World {
     /// (`after_load`); a new city starts with none.
     #[serde(default)]
     pub legacy_ways: Option<std::collections::BTreeSet<GestureId>>,
+    /// [r30-roads] The ways (road, path and railway gestures, roundabouts)
+    /// of a city laid before r30, whose decks the sim measures as they were
+    /// then (`WaySpec::legacy_deck`, read through `World::deck_half`): a
+    /// one-way street set to Mixed counted as a highway, its deck 2.6 m
+    /// narrower than drawn. Clearing lots under the wider deck on load
+    /// would take buildings that stand there (big82: see the r30 report).
+    /// A way the player lays or redraws since is not in it. `None` in a
+    /// save from before it: every way is put in (migration 15); a new city
+    /// starts with none.
+    #[serde(default)]
+    pub legacy_decks: Option<std::collections::BTreeSet<GestureId>>,
     /// Heights inside long streets and paths between their nodes, per
     /// segment id: `(t, z)` in rising `t`, empty for a straight line
     /// (`water::inner_heights`). Read through `road_height`.
@@ -1330,6 +1341,7 @@ impl World {
             fishing: Default::default(),
             road_z: Vec::new(),
             legacy_ways: Some(Default::default()),
+            legacy_decks: Some(Default::default()),
             road_inner: Vec::new(),
             relief: false,
             ground: Default::default(),

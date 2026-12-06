@@ -30,7 +30,9 @@ pub struct LaidWay {
     /// The pieces laid for it, in order.
     pub pieces: Vec<SegmentId>,
     /// [tools] A raised way, for its columns: key, line with its ends as
-    /// the network lays them, levels, deck half width.
+    /// the network lays them, levels, deck half width (as laid here; the
+    /// callers put in the deck of its pieces once the network is classified,
+    /// `World::way_decks`).
     pub raised: Option<(u64, Vec<Vec2>, Vec<f32>, f32)>,
 }
 
@@ -211,6 +213,11 @@ impl World {
         for w in ways.iter_mut() {
             w.pieces.retain(|&s| roads.try_segment(s).is_some_and(|x| x.alive && x.way == Some(way.0)));
         }
+        // Its columns hold up its deck as built, as `lay_roads` has them.
+        let deck = ways.iter().flat_map(|w| w.pieces.iter()).map(|&s| self.deck_half(roads.segment(s))).reduce(f32::max);
+        for r in ways.iter_mut().filter_map(|w| w.raised.as_mut()) {
+            r.3 = deck.unwrap_or(r.3);
+        }
         LaidPreview { roads, ways }
     }
 
@@ -250,10 +257,10 @@ impl World {
         let mut roads = RoadNetwork::default();
         let (built, rings) = crate::prof!("lr_built", plan.built_roads_levels());
         roads.rings = rings;
-        let mut raised: Vec<(u64, Vec<Vec2>, Vec<f32>, f32)> = Vec::new();
+        let mut raised: Vec<(GestureId, (u64, Vec<Vec2>, Vec<f32>, f32))> = Vec::new();
         for (gid, drawn, levels, fwd, bwd, kind) in built {
             match self.lay_way(&mut roads, gid, &drawn, &levels, fwd, bwd, kind, plan.car_only(gid)) {
-                Ok(w) => raised.extend(w.raised),
+                Ok(w) => raised.extend(w.raised.map(|r| (gid, r))),
                 Err(why) => roads.faults.push(why),
             }
         }
@@ -261,6 +268,9 @@ impl World {
         if crate::prof!("lr_weld", roads.weld_close_street_nodes()) {
             roads.classify();
         }
+        // The columns hold up each deck as built (`deck_half`).
+        let decks = self.way_decks(&roads);
+        let raised = raised.into_iter().map(|(gid, (k, p, l, d))| (k, p, l, decks.get(&gid.0).copied().unwrap_or(d))).collect();
         (roads, raised)
     }
 }
