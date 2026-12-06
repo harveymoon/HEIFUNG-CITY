@@ -321,7 +321,9 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     req.snapped = snapped;
     req.curved = opt_bool(cmd, "curved")?.unwrap_or(false);
     req.over_highway = opt_bool(cmd, "over_highway")?.unwrap_or(true);
-    req.hard_corners = true;
+    // [r30-roads] Sharp bends rounded as the Road tool rounds them (a
+    // point snapped onto a road kept), unless `hard_corners`.
+    req.hard_corners = opt_bool(cmd, "hard_corners")?.unwrap_or(false);
     let road = match ctx.sim.world.plan_road(&req) {
         Ok(road) => road,
         Err(no) => {
