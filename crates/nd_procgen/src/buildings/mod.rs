@@ -158,6 +158,9 @@ use nd_sim::{LandUse, Lot, Tier};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
+/// [r30-junctions] (PT31-32) The storeys each style draws for its floors.
+mod storeys;
+pub use storeys::drawn_storeys;
 mod choose;
 mod context;
 mod frame;
@@ -415,6 +418,9 @@ mod coplanar_tests;
 
 #[cfg(test)]
 pub(crate) mod sweep_tests;
+
+#[cfg(test)]
+mod storeys_tests;
 
 #[cfg(test)]
 mod tests;
