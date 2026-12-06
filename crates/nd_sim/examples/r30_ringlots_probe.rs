@@ -10,15 +10,8 @@ use nd_sim::World;
 use std::time::Instant;
 
 fn load(path: &str) -> World {
-    let mut text = String::new();
-    let bytes = std::fs::read(path).expect("read");
-    if bytes.starts_with(&[0x1f, 0x8b]) {
-        use std::io::Read;
-        flate2::read::GzDecoder::new(&bytes[..]).read_to_string(&mut text).expect("gunzip");
-    } else {
-        text = String::from_utf8(bytes).expect("utf8");
-    }
-    World::from_ron(&text).expect("load")
+    // As the game loads it: a real-place save finds its `sites/` beside it.
+    World::read_save(path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
 fn stats(w: &World, within: impl Fn(Vec2) -> bool) -> (usize, f32, usize, f32) {
