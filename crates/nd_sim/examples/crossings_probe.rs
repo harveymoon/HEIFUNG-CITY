@@ -40,6 +40,29 @@ fn q(v: &mut [f32], f: f32) -> f32 {
 }
 
 /// The riders standing near `at` and the cars held for people there.
+/// [final pass] Where a rear-end at `at` happened: the lane of the wrecks
+/// there, the one furthest along it (the car run into).
+fn rear_end_place(w: &World, at: glam::Vec2) -> &'static str {
+    let Some(c) = w.traffic.cars.values().filter(|c| c.crashed() && c.pos.distance(at) < 8.0).max_by(|a, b| a.s.total_cmp(&b.s)) else { return "unknown" };
+    let Some(&l) = c.route.get(c.idx) else { return "unknown" };
+    let lane = &w.traffic.net.lanes[l as usize];
+    if lane.is_connector() {
+        return "in a junction";
+    }
+    let inter = w.traffic.net.node_intersection.get(lane.end_node.0 as usize).and_then(|&k| w.traffic.net.intersections.get(k)).filter(|i| i.signalized);
+    let Some(inter) = inter else { return if lane.length - c.s < 60.0 { "within 60 m of an unsignalled junction" } else { "elsewhere" } };
+    if lane.length - c.s > 60.0 {
+        return "elsewhere";
+    }
+    let boxed = w.traffic.peds.stop_lines.get(&l).is_some_and(|&s| s < lane.length - 3.0);
+    match (boxed, inter.ext > 0.0) {
+        (true, true) => "up to a light: advanced stop line, green stretched for riders",
+        (true, false) => "up to a light: advanced stop line",
+        (false, true) => "up to a light: green stretched for riders",
+        (false, false) => "up to a light",
+    }
+}
+
 fn spot(w: &World, at: glam::Vec2) {
     println!("  spot ({:.0},{:.0}) d{} {:02}:{:02}", at.x, at.y, w.clock.day(), w.clock.hour(), w.clock.minute_of_day() % 60);
     let node = (0..w.roads.nodes.len()).map(|i| nd_sim::roads::NodeId(i as u32)).filter(|&n| w.roads.street_degree(n) >= 3).min_by(|a, b| w.roads.node(*a).pos.distance(at).total_cmp(&w.roads.node(*b).pos.distance(at)));
@@ -105,6 +128,30 @@ fn spot(w: &World, at: glam::Vec2) {
     for l in lines.iter().take(80) {
         println!("{l}");
     }
+    if std::env::var("ND_SPOT_PATHS").is_ok() {
+        for n in 0..w.roads.nodes.len() {
+            let nn = nd_sim::roads::NodeId(n as u32);
+            if w.roads.node(nn).pos.distance(at) < 40.0 {
+                let segs: Vec<String> = w.roads.neighbors(nn).map(|(o, s)| format!("seg {} to ({:.0},{:.0}) hw {:.1} street {} fwd {} bwd {}", s.0, w.roads.node(o).pos.x, w.roads.node(o).pos.y, w.roads.segment(s).half_width(), w.roads.segment(s).is_street(), w.roads.segment(s).lanes_fwd, w.roads.segment(s).lanes_bwd)).collect();
+                println!("    node {n} ({:.1},{:.1}): {}", w.roads.node(nn).pos.x, w.roads.node(nn).pos.y, segs.join("; "));
+            }
+        }
+        let mut k = 0;
+        for (id, c) in w.citizens.iter() {
+            if c.mode != TravelMode::Bike || c.pos.distance(at) > 30.0 || k > 12 {
+                continue;
+            }
+            let Some(r) = w.peds.riders.get(&id) else { continue };
+            if !r.waiting.is_some_and(|x| x.0 & nd_sim::pedestrians::RIDER_CORE_STOP != 0) {
+                continue;
+            }
+            if let Activity::Traveling { path, idx, .. } = &c.activity {
+                k += 1;
+                let pts: Vec<String> = path[idx.saturating_sub(1)..(*idx + 8).min(path.len())].iter().map(|p| format!("({:.1},{:.1})", p.x, p.y)).collect();
+                println!("    path of rider at ({:.1},{:.1}) moved {:.2}: {}", c.pos.x, c.pos.y, c.pos.distance(c.prev_pos), pts.join(" "));
+            }
+        }
+    }
     for (id, c) in w.traffic.cars.iter() {
         if c.pos.distance(at) > 40.0 || c.v > 0.5 {
             continue;
@@ -131,6 +178,12 @@ fn main() {
     } else {
         World::read_save(&src).expect("load")
     };
+    // [final pass] `ND_SEED=n`: another run of the same save (the traffic's
+    // dice turned by n), to see how much a count varies run to run.
+    if let Some(n) = std::env::var("ND_SEED").ok().and_then(|s| s.parse::<u64>().ok()) {
+        w.traffic.rng ^= n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        println!("traffic dice turned by seed {n}");
+    }
     println!(
         "loaded {src} in {:.1}s: day {} {:02}:{:02} people {} treasury {:.0}; crossings {} (zebras {}, junction {}, unmarked {}, jay {}, buttons {}, footbridges {})",
         t0.elapsed().as_secs_f32(),
@@ -159,7 +212,7 @@ fn main() {
     // junction (branch from the fourth fix pass only).
     let why0 = w.peds.rider_wait_why;
     let nets_by0 = w.peds.box_nets_by_node.clone();
-    let dis0 = w.peds.dismounts_total;
+    let dis0 = (w.peds.dismounts_total, w.peds.dismounts_room_total);
     let mut minds = nd_minds::RuleBasedMind::default();
     let start = w.clock.tick;
     let end = start + hours * 60;
@@ -249,6 +302,7 @@ fn main() {
     // Crashes by cause (and drunk), from the crash records.
     let mut seen_crash: HashSet<u32> = w.driving.recent.iter().map(|r| r.id).collect();
     let mut crash_causes: std::collections::BTreeMap<String, u32> = Default::default();
+    let mut rear_where: std::collections::BTreeMap<&'static str, u32> = Default::default();
     let mut bike_trip_min: Vec<f32> = Vec::new();
     let mut core_where: std::collections::BTreeMap<&'static str, u64> = Default::default();
     let mut wait_at: std::collections::BTreeMap<String, u64> = Default::default();
@@ -294,6 +348,13 @@ fn main() {
         for r in &w.driving.recent {
             if seen_crash.insert(r.id) {
                 *crash_causes.entry(format!("{}{}", r.cause.label(), if r.drunk { " (drunk)" } else { "" })).or_default() += 1;
+                // [final pass] Where the rear-ends happen: the car run into,
+                // on a lane up to a light (its stop line moved back for a
+                // bike box or not; the light's green stretched for riders
+                // now or not), in a junction, or elsewhere.
+                if r.cause.label() == "rear-end" {
+                    *rear_where.entry(rear_end_place(&w, r.pos)).or_default() += 1;
+                }
             }
         }
         let tick = w.clock.tick;
@@ -700,7 +761,8 @@ fn main() {
         println!("  safety nets by junction (ring breaker/last resort), {} junctions: {}", v.len(), s.join(", "));
         let why: Vec<String> = nd_sim::pedestrians::RIDER_WAIT_WHY.iter().enumerate().map(|(i, l)| format!("{l} {}", w.peds.rider_wait_why[i] - why0[i])).collect();
         println!("rider-minutes waiting by why: {}", why.join(", "));
-        println!("riders who got off and walked across a junction they were held at two cycles: {}", w.peds.dismounts_total - dis0);
+        let room = w.peds.dismounts_room_total - dis0.1;
+        println!("riders who got off and walked across a junction they were held at two cycles: {} (at its red {}, for room past it {room})", w.peds.dismounts_total - dis0.0, w.peds.dismounts_total - dis0.0 - room);
     }
     println!("right hooks (a car turning right past a rider going straight on beside it, within 2.5 m) {right_hook_n}");
     println!("stuck walkers: stands of 15+ min {stands15}, stuck steps {} stuck replans {}", p.stuck_steps_total - p0.4, p.stuck_replans_total - p0.5);
@@ -772,6 +834,7 @@ fn main() {
     let nd = detours.len();
     println!("walk detours (route / straight, walks over 50 m) n {nd}: mean {:.3} p50 {:.3} p90 {:.3}", detours.iter().sum::<f32>() / nd.max(1) as f32, q(&mut detours, 0.5), q(&mut detours, 0.9));
     println!("crashes {crashes}: by cause {crash_causes:?}");
+    println!("  rear-ends by where the car run into stood: {rear_where:?}");
     let mean = tick_ms.iter().sum::<f32>() / tick_ms.len().max(1) as f32;
     println!("tick ms mean {mean:.1} p50 {:.1} p95 {:.1}", q(&mut tick_ms, 0.5), q(&mut tick_ms, 0.95));
     println!("end: day {} people {} (was {pop0}) treasury {:.0} (was {cash0:.0})", w.clock.day(), w.citizens.len(), w.economy.treasury);

@@ -256,7 +256,8 @@ impl World {
                 r.box_wait = None;
             }
             if let Some(k) = r.box_wait {
-                let rank = super::riders::box_rank(r.queue, r.waiting.map_or(self.clock.tick, |w| w.1));
+                let at = self.roads.nodes.get(k.0 as usize).map_or(0.0, |n| citizens[*id].pos.distance(n.pos));
+                let rank = super::riders::box_rank(at, r.waiting.map_or(self.clock.tick, |w| w.1));
                 box_waiters.entry(k).or_default().0.push(rank);
                 box_rank.insert(*id, (k, rank));
             }

@@ -207,6 +207,14 @@ pub struct Rider {
     /// stuck rule): a queue of riders at an unmarked crossing each waited
     /// afresh at its head, and the queue backed up round a roundabout.
     pub stood_since: u64,
+    /// [final pass] The tick the rider came to stand at its stop line
+    /// itself, at the head of its queue there (0: not at it). Don't block
+    /// the box's safety nets count the wait from here (`World::line_wait`):
+    /// counted from when the stop first came in sight, the time spent
+    /// inching up a long queue to it set them off for riders who had only
+    /// just reached the line (and for riders far back, who could not use the
+    /// room they were let into).
+    pub line_since: u64,
     /// [r29-cycling] Waiting at its own stop line for room past a junction
     /// (don't block the box): the junction's node and the street of the
     /// way out (`World::claim_room`). Riders waiting there go in before
@@ -224,7 +232,7 @@ pub struct Rider {
 
 impl Default for Rider {
     fn default() -> Self {
-        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, box_wait: None, afoot: None }
+        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, line_since: 0, box_wait: None, afoot: None }
     }
 }
 
@@ -372,6 +380,10 @@ pub struct Pedestrians {
     /// for two cycles and walked their bikes across with the walkers, ever.
     #[serde(default)]
     pub dismounts_total: u64,
+    /// [final pass] Of those, the riders held for room past the junction
+    /// (the rest were held by its red).
+    #[serde(default)]
+    pub dismounts_room_total: u64,
     /// [fourth fix pass] The same by junction node (ring breaker, last
     /// resort), to find what they end. Keyed by node: not saved, cleared
     /// with `cores`.

@@ -98,7 +98,10 @@ Citizens are rendered from their simulated positions every frame.
   phase waits it runs on past its set length as long as its bike queue needs
   (`signals::bike_green`: 2 s start plus 1.5 riders a second, at most `MAX_GREEN` 40 s;
   `Intersection::ext` is the stretch). Only cars held a green before: a busy bike approach with
-  few cars got 5 s greens in a cycle of four ticks. A green opens with a protected left
+  few cars got 5 s greens in a cycle of four ticks. The walk lights do not come on again during
+  the stretch (it begins after the walkers' clearance), so walkers going the same way as the
+  riders wait up to about 35 s longer for the next green; that is how detector-stretched greens
+  work in practice. A green opens with a protected left
   arrow (up to 7 s, oncoming red) when left turners queue in a lane of their own and
   their head has been yielding, or when any left turner has yielded 20 s; a starving
   left also ends an endless green. On a one-lane approach a car going straight or right
@@ -1283,12 +1286,16 @@ Citizens are rendered from their simulated positions every frame.
   nobody standing between), counting the riders already standing there, those
   inching up a queue there and those going in the same tick; else it waits at its own stop line
   as long as it takes, [r29-cycling] and riders already waiting there go first when room opens,
-  the heads of their queues first, then the longest waiting (`Rider::box_wait`, `claim_room`,
-  `riders::box_rank`: ranked by wait alone, riders at the back of a queue, who began waiting
-  earlier further back, took the places they could not use and the heads at the line never got
-  one: DC2's (-128,-615) held 138 riders with 13 places free); only gridlock, a rider that has
-  waited `BOX_RING_TICKS` behind a far side that has stood as long, goes in, and as a last resort
-  one that has waited `BOX_STARVE_TICKS` (90): `room_past_junction`; both are safety nets,
+  [final pass] in the order they stand: the nearest the junction first, then the longest waiting
+  (`Rider::box_wait`, `claim_room`, `riders::box_rank`: ranked by wait alone, riders at the back
+  of a queue, who began waiting earlier further back, took the places they could not use and the
+  heads at the line never got one: DC2's (-128,-615) held 138 riders with 13 places free; ranked
+  by place in the queue, a head that had waited past `QUEUE_HEAD_TICKS` lost its place and the
+  same happened at DC2's (-114,-644)); only gridlock, a rider that has stood at the line itself
+  `BOX_RING_TICKS` behind a far side that has stood as long, goes in, and as a last resort one
+  that has stood there `BOX_STARVE_TICKS` (90) (`Rider::line_since`, `World::line_wait`: [final
+  pass] counted from when the stop first came in sight, the time spent inching up a long queue set
+  the nets off for riders who had just reached the line): `room_past_junction`; both are safety nets,
   counted in `peds.box_ring_total` and `box_starve_total`; they still fire where demand is above
   what the lights let through, see todo). Riders waiting for one street out share one key
   (`exit_arm`: keyed by the bearing their own rides left the box at, riders from two arms into one
@@ -1316,7 +1323,13 @@ Citizens are rendered from their simulated positions every frame.
   crosswalks on their walk lights, and gets back on past the junction (`World::dismount_across`,
   `Rider::afoot`; research 8.1.8, Quebec lets riders use the walk signal): about 900 to 3,400
   riders in two game days on the test cities, and the safety nets fall from hundreds to a handful
-  except at crosswalk-less cores. Rider time waiting is counted by why
+  except at crosswalk-less cores. [final pass] Held for room, it gets off only where the way to
+  where it gets back on (and a bike's length on) is clear of riders standing there: else it would
+  walk across only to stand in the queue that held it, past the junction instead of before it.
+  Red and room dismounts are counted apart (`peds.dismounts_total`, `dismounts_room_total`).
+  `Rider::afoot` holds only while its point to get back on is still ahead on the ride: a ride
+  replaced part way over (a closed way's reroute, a new trip) drops it, where it used to leave the
+  rider riding on at a walk and past the reds of junctions with no crosswalk. Rider time waiting is counted by why
   (`Pedestrians::rider_wait_why`) and the safety nets by junction
   (`Pedestrians::box_nets_by_node`) for the crossings probe. A junction with crosswalks but
   none over the arm a rider rides in on has a stop line at its core's edge on that arm, as a bare

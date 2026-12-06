@@ -196,10 +196,18 @@ pub(super) fn bike_box(roads: &crate::roads::RoadNetwork, c: &crate::walk::Cross
 const CORE_CELL: f32 = 32.0;
 const CORE_REACH: f32 = 24.0;
 /// [r29-cycling] A rider's place among those waiting for room past a
-/// junction (`World::claim_room`, lower first): the head of a queue (`queue`
-/// 0) before those behind, then the longest waiting (`since`).
-pub(super) fn box_rank(queue: u16, since: u64) -> u64 {
-    ((queue as u64) << 40) | since.min((1 << 40) - 1)
+/// junction (`World::claim_room`, lower first): the nearest to the
+/// junction's middle (`dist_m`, to the decimetre) before those further back,
+/// then the longest waiting (`since`).
+/// [final pass] By where it stands, as a queue goes in: ranked by its place
+/// in its queue (`Rider::queue`, 0 once the head had waited past
+/// `QUEUE_HEAD_TICKS`) and then by how long each had waited, the riders at
+/// the back of DC2's (-114,-644) (who began waiting earlier, further back)
+/// took the places that opened and could not use them, while the riders at
+/// the line waited up to 95 minutes and the safety nets fired 58/466 times
+/// in two days.
+pub(super) fn box_rank(dist_m: f32, since: u64) -> u64 {
+    (((dist_m.max(0.0) * 10.0) as u64).min((1 << 23) - 1) << 40) | since.min((1 << 40) - 1)
 }
 
 /// [r29-cycling] A rider's stop at the edge of junction `n`'s core (no
@@ -782,6 +790,7 @@ impl World {
         if let Some(s) = &best {
             if r.waiting.is_none_or(|(c, _)| c != s.cr) {
                 r.waiting = Some((s.cr, self.clock.tick));
+                r.line_since = 0;
             }
         }
         // [r27-crossings] Waiting riders queue a bike's length apart, not
@@ -793,9 +802,23 @@ impl World {
             // place in its queue) that would stand inside a junction the
             // rider has not yet entered is that junction's edge instead.
             let short = self.short_of_cores(pos, dir, at, self.stop_node(s.cr));
+            // [final pass] At the line itself now (nobody ahead in its place).
+            if s.at < 0.5 && short >= s.at - 0.05 && r.line_since == 0 {
+                r.line_since = self.clock.tick.max(1);
+            }
             // The box as used: none where a car stands in it.
             Stop { at: short, cr: s.cr, side: if short < at { 0.0 } else { side }, box_cols, why: s.why }
         })
+    }
+
+    /// [final pass] How long rider `r` has stood at its stop line `key`
+    /// itself, at the head of its queue (`Rider::line_since`): the wait the
+    /// room check's safety nets count (`room_past_junction`).
+    fn line_wait(&self, r: &Rider, key: u32) -> u64 {
+        match r.waiting {
+            Some((k, _)) if k == key && r.line_since > 0 => self.clock.tick.saturating_sub(r.line_since),
+            _ => 0,
+        }
     }
 
     /// [r29-cycling] The junction a stop keyed `key` (`Stop::cr`) belongs
@@ -952,7 +975,7 @@ impl World {
             && crossing.node.is_some_and(|n| {
                 // [r29-cycling] Nor in for a stop it would make inside
                 // (`way_through_stop`, part of the room check).
-                !self.room_past_junction(id, r, n, pos, t + CROSSWALK_HALF, rest, r.waiting.filter(|w| w.0 == cr).map_or(0, |w| tick.saturating_sub(w.1)), false, feet)
+                !self.room_past_junction(id, r, n, pos, t + CROSSWALK_HALF, rest, self.line_wait(r, cr), false, feet)
             })
         {
             // [r27-crossings] Don't block the box: no room past the
@@ -1063,7 +1086,7 @@ impl World {
             let bold = !lawful && roll < self.rider_boldness(id, r, late) * RIGHT_ON_RED_SHARE;
             // Only with room past the junction, as on a green (don't block
             // the box).
-            let waited = tick.saturating_sub(since);
+            let waited = self.line_wait(r, key);
             if clear && (lawful || bold) && self.room_past_junction(id, r, n, pos, t + CROSSWALK_HALF, rest, waited, false, feet) {
                 if r.ran != Some(key) {
                     r.ran = Some(key);
@@ -1109,7 +1132,6 @@ impl World {
     /// (13k rider-minutes in two days).
     fn core_stop(&mut self, look: &Look, r: &mut Rider, nearest: Option<f32>, feet: &mut Feet) -> Option<Stop> {
         let Look { pos, dir, reach, rest, .. } = *look;
-        let tick = self.clock.tick;
         let end = pos + dir * reach;
         let mut best: Option<Stop> = None;
         for (n, centre, radius, bare) in self.cores_in(pos.min(end), pos.max(end), true) {
@@ -1148,7 +1170,7 @@ impl World {
                 continue;
             }
             let key = core_stop_key(n);
-            let waited = r.waiting.filter(|w| w.0 == key).map_or(0, |w| tick.saturating_sub(w.1));
+            let waited = self.line_wait(r, key);
             // Its light, riding into it along one of its streets (on its
             // carriageway), where it has signals.
             let signal = arm.and_then(|a| self.arm_signal(n, a).filter(|&(k, ap)| !self.approach_unlit(k, ap)).map(|s| (a, s)));
@@ -1552,8 +1574,8 @@ impl World {
         let exit = self.exit_arm(node, room.out) | if turn_box { 0x80 } else { 0 };
         let key = (node.0, exit);
         let (waiter, rank) = match feet.box_rank.get(&id) {
-            Some(&(k, rank)) => (k == key, rank),
-            None => (false, box_rank(0, tick.saturating_sub(waited))),
+            Some(&(k, rank)) if k == key => (true, rank),
+            _ => (false, box_rank(pos.distance(self.roads.node(node).pos), tick.saturating_sub(waited))),
         };
         if Self::claim_room(feet, key, room.spots, r, self.rider_slot(id), rank, waiter) {
             return true;
@@ -1774,19 +1796,17 @@ impl World {
     /// (`Rider::lane`).
     ///
     /// [r29-cycling] Riders already waiting at their line for this way out
-    /// (`Feet::box_waiters`) go first: one who comes up later takes a place
-    /// only if there are more than they need. Served in the order the riders
-    /// happen to ride in, the same few lost every time and waited hours.
-    /// Among those waiting, the heads of their queues first, the longest
-    /// waiting first (`rank`, `box_rank`): by how long each had waited
-    /// alone, the riders at the back of a queue (who began waiting earlier,
-    /// further back) took the places and could not use them, and the heads
-    /// at the line never got one (DC2's (-128,-615): 138 riders waiting for
-    /// room with 13 places free). A rider that gets none waits for it
-    /// (`Rider::box_wait`).
+    /// (`Feet::box_waiters`) and nearer the junction go first (`rank`,
+    /// `box_rank`): one who comes up later, behind them, takes a place only
+    /// if there are more than they need. Served in the order the riders
+    /// happen to ride in, the same few lost every time and waited hours; by
+    /// how long each had waited alone, the riders at the back of a queue
+    /// took the places and could not use them (DC2's (-128,-615): 138
+    /// riders waiting for room with 13 places free). A rider that gets none
+    /// waits for it (`Rider::box_wait`).
     fn claim_room(feet: &mut Feet, key: (u32, u8), spots: [u16; 2], r: &mut Rider, my_slot: u8, rank: u64, waiter: bool) -> bool {
         let (node, exit) = key;
-        let (waiting, gone) = feet.box_waiters.get(&key).map_or((0, 0), |(v, g)| (if waiter { v.partition_point(|&s| s < rank) } else { v.len() } as u16, *g));
+        let (waiting, gone) = feet.box_waiters.get(&key).map_or((0, 0), |(v, g)| (v.partition_point(|&s| s < rank) as u16, *g));
         let ahead = waiting.saturating_sub(gone);
         for slot in [my_slot, my_slot ^ 1] {
             let taken = feet.box_claims.entry((node, exit, slot)).or_insert(0);
@@ -2121,7 +2141,14 @@ impl World {
     /// riders everywhere get off and walk round a jam. A rider turning right
     /// walks round its own corner. Whether it did; `path` from `idx` is the
     /// ride left.
-    fn dismount_across(&self, r: &mut Rider, cr: u32, pos: Vec2, path: &mut Vec<Vec2>, idx: usize) -> bool {
+    ///
+    /// [final pass] `room`: held for room past the junction. Then only where
+    /// the ride from the junction to where it gets back on, and a bike's
+    /// length on, is clear of riders standing there (its queue reaches back
+    /// no further): else it would walk across only to stand in the queue
+    /// that held it, past the junction instead of before it.
+    #[allow(clippy::too_many_arguments)]
+    fn dismount_across(&self, id: CitizenId, r: &mut Rider, cr: u32, pos: Vec2, path: &mut Vec<Vec2>, idx: usize, room: bool, feet: &Feet) -> bool {
         if cr & RIDER_CORE_STOP != 0 || idx >= path.len() {
             return false;
         }
@@ -2148,6 +2175,18 @@ impl World {
         }
         let Some(out) = (near..rest.len()).find(|&i| rest[i].distance(centre) > radius + DISMOUNT_OUT_M) else { return false };
         let to = rest[out];
+        if room {
+            // `out > near`: the nearest point lies within the box.
+            let on = to + (to - rest[out - 1]).normalize_or_zero() * FOLLOW_GAP;
+            let ride: Vec<Vec2> = rest[near..=out].iter().copied().chain(std::iter::once(on)).collect();
+            let (lo, hi) = ride.iter().fold((ride[0], ride[0]), |(a, b), p| (a.min(*p), b.max(*p)));
+            let queued = self.bikes_in(lo, hi, feet).any(|snap| {
+                snap.id != id && snap.level.abs() <= ON_WALKWAY && snap.moved.length() <= STAND_INCH_M && ride.windows(2).any(|z| crate::geom::project_on_segment(snap.pos, z[0], z[1]).1.distance(snap.pos) <= FOLLOW_LANE + 0.3 && self.rides_our_way(snap.id, z[1] - z[0]))
+            });
+            if queued {
+                return false;
+            }
+        }
         let Some((pts, _)) = self.walk.route(pos, to) else { return false };
         let len: f32 = std::iter::once(pos).chain(pts.iter().copied()).collect::<Vec<_>>().windows(2).map(|w| w[0].distance(w[1])).sum();
         if pts.len() < 2 || pts[0].distance(pos) > radius || len > DISMOUNT_DETOUR * pos.distance(to) + 20.0 {
@@ -2264,6 +2303,14 @@ impl World {
         let patience = if boxed { BOX_GAP_PATIENCE } else if r.queue > 0 { QUEUE_PATIENCE } else { GAP_PATIENCE };
         let queue_before = r.queue;
         r.queue = 0;
+        // [final pass] Off the bike only on the walk across it got off for:
+        // its point to get back on still ahead on the ride. A ride replaced
+        // part way over (a closed way's reroute, a new trip after one cut
+        // short) leaves it behind, and the rider rode on at a walk, with no
+        // following gap and past the reds of junctions with no crosswalk.
+        if r.afoot.is_some_and(|p| !path[(*idx).saturating_sub(1)..].iter().any(|q| q.distance(p) < 1e-3)) {
+            r.afoot = None;
+        }
         if r.afoot.is_some() {
             // [fourth fix pass] Walking the bike across with the walkers: at
             // a walk, and keeping no following gap (as on a footbridge).
@@ -2382,10 +2429,13 @@ impl World {
         if r.afoot.is_some_and(|p| *idx > 0 && path[*idx - 1].distance(p) < 1e-3) {
             r.afoot = None;
         }
-        if let (Some(cr), Some(WaitWhy::Red | WaitWhy::Room)) = (stopped, why) {
+        if let (Some(cr), Some(w @ (WaitWhy::Red | WaitWhy::Room))) = (stopped, why) {
             let held = r.waiting;
-            if r.afoot.is_none() && self.dismount_across(&mut r, cr, pos, path, *idx) {
+            if r.afoot.is_none() && self.dismount_across(id, &mut r, cr, pos, path, *idx, w == WaitWhy::Room, feet) {
                 self.peds.dismounts_total += 1;
+                if w == WaitWhy::Room {
+                    self.peds.dismounts_room_total += 1;
+                }
                 if let Some((key, since)) = held {
                     let since = if stood0 > 0 { since.min(stood0) } else { since };
                     self.note_junction_wait(key, self.clock.tick.saturating_sub(since));
@@ -2429,6 +2479,7 @@ impl World {
                 let since = if stood0 > 0 { since.min(stood0) } else { since };
                 self.note_junction_wait(key, self.clock.tick.saturating_sub(since));
             }
+            r.line_since = 0;
         }
         if arrived {
             self.peds.riders.remove(&id);
