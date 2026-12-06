@@ -638,7 +638,7 @@ fn the_ground_stays_under_the_lanes_where_ramps_join() {
         }
         let d = (b - a).normalize_or_zero();
         let side = Vec2::new(-d.y, d.x);
-        let half = s.lanes() as f32 * crate::roads::LANE_WIDTH * 0.5 - 0.3;
+        let half = s.widths().lanes - 0.3;
         for i in 0..=40 {
             let t = i as f32 / 40.0;
             for k in [-1.0f32, -0.5, 0.0, 0.5, 1.0] {

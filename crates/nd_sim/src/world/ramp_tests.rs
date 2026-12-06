@@ -81,7 +81,7 @@ fn slip_roads_front_no_parcels_and_nobody_walks_on_them() {
     }));
     // No pavement runs along a ramp: no walk node within a pavement's
     // reach of one, away from where it meets the street.
-    let reach = LANE_WIDTH * 0.5 + crate::roads::SHOULDER + crate::zoning::SIDEWALK + 0.5;
+    let reach = crate::roads::WaySpec::street(1, 0).widths().corridor + 0.5;
     for n in &w.walk.nodes {
         if n.pos.y > -140.0 && n.pos.y < -10.0 {
             assert!(to_ramp(&w, n.pos) > reach, "a walk node beside a ramp at {:?}", n.pos);
@@ -91,7 +91,6 @@ fn slip_roads_front_no_parcels_and_nobody_walks_on_them() {
     assert!(w.walk.nodes.iter().any(|n| n.pos.y < -150.0));
 }
 
-use crate::roads::LANE_WIDTH;
 
 /// Every ramp lane's limits, in driving order from the highway (an
 /// off-ramp) or to it (an on-ramp): `(start, end)` limits of each lane

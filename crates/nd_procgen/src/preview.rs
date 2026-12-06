@@ -127,7 +127,7 @@ pub fn road_preview_with(world: &World, points: &[Vec2], levels: &[f32], lanes_f
             continue;
         }
         let (a, b) = mini.segment_points(sid);
-        let hw = s.half_width() + if s.is_street() { nd_sim::zoning::SIDEWALK } else { 0.6 };
+        let hw = s.widths().deck;
         crate::terrain::viaduct_span(&mut geo, a, b, z[s.a.0 as usize], z[s.b.0 as usize], hw, &ground, concrete, palette.steel, pillars.is_none());
     }
     // [tools] The planned columns, at the deck's height over each.

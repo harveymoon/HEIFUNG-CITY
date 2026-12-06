@@ -59,7 +59,7 @@ pub(super) fn nearest_gesture(plan: &Plan, p: SVec2) -> Option<(GestureId, usize
     for (id, g) in &plan.gestures {
         match g {
             Gesture::Road { points, lanes_fwd, lanes_bwd, curved, kind, .. } => {
-                let hw = if *kind != RoadKind::Street { 4.0 } else { (*lanes_fwd + *lanes_bwd) as f32 * nd_sim::roads::LANE_WIDTH * 0.5 + 3.0 };
+                let hw = (nd_sim::roads::WaySpec::new(*kind, *lanes_fwd, *lanes_bwd, None).widths().carriageway + nd_sim::roads::SHOULDER).max(4.0);
                 let built = g.road_polyline();
                 for (i, w) in built.windows(2).enumerate() {
                     let (_, q) = project_on_segment(p, w[0], w[1]);

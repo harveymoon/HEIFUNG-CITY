@@ -96,7 +96,7 @@ fn crack_mesh(w: &nd_sim::World) -> MeshData {
         }
         let dir = (b - a) / len;
         let f = Frame { w, sid, a, dir, side: SVec2::new(-dir.y, dir.x), len };
-        let half = ((s.lanes_fwd + s.lanes_bwd).max(1) as f32 * nd_sim::roads::LANE_WIDTH * 0.5 - 0.4).max(1.0);
+        let half = (s.widths().lanes - 0.4).max(1.0);
         let mid = (a + b) * 0.5;
         let seed = mix((mid.x * 4.0).round() as i64 as u64, (mid.y * 4.0).round() as i64 as u64);
         // Cracks: short zigzags, some along the wheel tracks, some across.

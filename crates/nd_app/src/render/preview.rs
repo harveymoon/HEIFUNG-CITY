@@ -249,9 +249,5 @@ pub(super) fn sync_ring_preview(
 }
 
 pub(super) fn preview_width(kind: nd_sim::roads::RoadKind, fwd: u8, bwd: u8) -> f32 {
-    match kind {
-        nd_sim::roads::RoadKind::Path => nd_sim::roads::PATH_HALF_WIDTH * 2.0,
-        nd_sim::roads::RoadKind::Rail => nd_sim::roads::RAIL_HALF_WIDTH * 2.0,
-        nd_sim::roads::RoadKind::Street => (fwd + bwd) as f32 * LANE_WIDTH + SHOULDER * 2.0,
-    }
+    nd_sim::roads::WaySpec::new(kind, fwd, bwd, None).widths().carriageway * 2.0
 }

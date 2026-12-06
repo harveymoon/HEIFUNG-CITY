@@ -86,8 +86,8 @@ fn a_lane_drop_at_a_joint_tapers() {
             (q, q[0].min(q[1]).min(q[2]), q[0].max(q[1]).max(q[2]))
         })
         .collect();
-    let ramp_hw = LANE_WIDTH * 0.5 + SHOULDER;
-    let highway_hw = 2.0 * LANE_WIDTH + SHOULDER;
+    let ramp_hw = nd_sim::roads::WaySpec::street(1, 0).widths().carriageway;
+    let highway_hw = nd_sim::roads::WaySpec::street(4, 0).widths().carriageway;
     let beside = (ramp_hw + highway_hw) * 0.5;
     assert!(covered(&tris, Vec2::new(-2.0, beside)) && covered(&tris, Vec2::new(-2.0, -beside)), "the joint widens out to the highway");
     assert!(!covered(&tris, Vec2::new(-100.0, beside)), "the ramp further on keeps its width");
@@ -142,8 +142,8 @@ fn junction_corners_leave_no_bare_ground() {
     assert!(checked > 3000, "{checked} points checked");
     // The corners are rounded: at the crossroads no kerb stands at the
     // sharp corner where the kerb lines meet, and the asphalt reaches it.
-    let wide = 2.0 * LANE_WIDTH + SHOULDER;
-    let narrow = LANE_WIDTH + SHOULDER;
+    let wide = nd_sim::roads::WaySpec::street(2, 2).widths().carriageway;
+    let narrow = nd_sim::roads::WaySpec::street(1, 1).widths().carriageway;
     let tip = Vec2::new(narrow, wide);
     let kerb_near_tip = g.get(Concrete).positions.iter().any(|p| Vec2::new(p[0], p[2]).distance(tip) < 0.6);
     assert!(!kerb_near_tip, "the crossroads' corner is rounded off");

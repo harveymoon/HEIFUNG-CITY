@@ -461,11 +461,7 @@ impl World {
         if civic.is_empty() {
             return out;
         }
-        let hw = match kind {
-            RoadKind::Street => (fwd + bwd).max(2) as f32 * crate::roads::LANE_WIDTH * 0.5 + crate::roads::SHOULDER,
-            RoadKind::Path => crate::roads::PATH_HALF_WIDTH,
-            RoadKind::Rail => crate::roads::RAIL_HALF_WIDTH,
-        };
+        let hw = crate::roads::WaySpec::new(kind, fwd, bwd, None).widths().carriageway;
         for (i, w) in pts.windows(2).enumerate() {
             let (la, lb) = (levels.get(i).copied().unwrap_or(0.0), levels.get(i + 1).copied().unwrap_or(0.0));
             let n = (w[0].distance(w[1]).ceil() as usize).max(1);

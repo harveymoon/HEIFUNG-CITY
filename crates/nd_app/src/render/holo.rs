@@ -67,14 +67,6 @@ fn built(pts: &[SVec2], levels: &[f32], curved: bool) -> (Vec<SVec2>, Vec<f32>) 
     }
 }
 
-fn half_width(kind: RoadKind, f: u8, b: u8) -> f32 {
-    match kind {
-        RoadKind::Street => (f.max(1) + b) as f32 * nd_sim::roads::LANE_WIDTH * 0.5 + nd_sim::roads::SHOULDER + nd_sim::zoning::SIDEWALK,
-        RoadKind::Path => nd_sim::roads::PATH_HALF_WIDTH + 1.0,
-        RoadKind::Rail => nd_sim::roads::RAIL_HALF_WIDTH + 1.0,
-    }
-}
-
 /// A road's hologram and the red outlines of what it takes. A raised road
 /// shows its columns where they would stand (`World::road_pillar_plan`):
 /// the deck red over a stretch with no room for one, the buildings a
@@ -133,7 +125,7 @@ fn hologram(w: &World, pal: &nd_procgen::Palette, pts: &[SVec2], levels: &[f32],
         red.ground_strip(&ring, if on_building { 0.6 } else { 0.3 }, w.ground_height(p.at) + 0.5, [c[0], c[1], c[2], 1.0]);
     }
     // No room for a column: the stretch red, with a pin at the spot.
-    let deck_w = half_width(kind, f, b) * 2.0;
+    let deck_w = nd_sim::roads::WaySpec::new(kind, f, b, car_only).laying().widths().deck * 2.0;
     for g in &plan.gaps {
         gap_marks(w, g, deck_w, &mut red);
     }

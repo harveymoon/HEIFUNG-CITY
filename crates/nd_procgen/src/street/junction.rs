@@ -529,7 +529,7 @@ mod tests {
                 let q = Vec2::new(p[0], p[2]);
                 let on = roads.alive_segments().filter(|(_, sg)| sg.is_street()).any(|(sid, sg)| {
                     let (a, b) = roads.segment_points(sid);
-                    nd_sim::roads::project_on_segment(q, a, b).1.distance(q) < sg.lanes() as f32 * LANE_WIDTH * 0.5 - 0.2
+                    nd_sim::roads::project_on_segment(q, a, b).1.distance(q) < sg.widths().lanes - 0.2
                 });
                 assert!(!on, "{s:?} at {:?} stands on the lanes", p);
             }
@@ -595,7 +595,7 @@ mod tests {
         let mut net = LaneNetwork::default();
         net.rebuild(&roads);
         let g = draw(&roads, &net);
-        let (wide, narrow) = (2.0 * LANE_WIDTH + SHOULDER, LANE_WIDTH + SHOULDER);
+        let (wide, narrow) = (nd_sim::roads::WaySpec::street(2, 2).widths().carriageway, nd_sim::roads::WaySpec::street(1, 1).widths().carriageway);
         // The kerb face: none standing across the joint at its middle.
         let across = g.get(Concrete).positions.iter().filter(|p| (p[1] - KERB_H).abs() < 1e-3 && p[0] > -0.4 && p[0] < 0.4 && p[2].abs() > narrow + 0.3 && p[2].abs() < wide - 0.3).count();
         assert_eq!(across, 0, "the kerb steps across the joint");
@@ -634,7 +634,7 @@ mod tests {
         let mut net = LaneNetwork::default();
         net.rebuild(&roads);
         let g = draw(&roads, &net);
-        let (road, hw) = (LANE_WIDTH + SHOULDER, LANE_WIDTH + SHOULDER + SIDEWALK);
+        let (road, hw) = (nd_sim::roads::WaySpec::street(1, 1).widths().carriageway, nd_sim::roads::WaySpec::street(1, 1).widths().corridor);
         for s in [Dirt, Wood, Metal] {
             for p in &g.get(s).positions {
                 // Nothing over the carriageway but the flush panel and

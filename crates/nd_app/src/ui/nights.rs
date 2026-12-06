@@ -142,7 +142,7 @@ pub fn road_card(ctx: &egui::Context, w: &nd_sim::World, ground: nd_sim::Vec2) {
     use super::cursor_info::{submit, CursorInfo, Line, Priority, Tone};
     let Some((sid, _, q)) = w.roads.nearest_on_network(ground) else { return };
     let Some(seg) = w.roads.try_segment(sid) else { return };
-    let half = (seg.lanes_fwd + seg.lanes_bwd).max(1) as f32 * nd_sim::roads::LANE_WIDTH * 0.5 + 1.0;
+    let half = seg.widths().lanes + 1.0;
     if q.distance(ground) > half || !road_wear::wears(&w.roads, sid.0 as usize) {
         return;
     }
