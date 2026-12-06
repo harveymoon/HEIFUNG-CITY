@@ -391,8 +391,7 @@ impl World {
                     (ap < inter.approaches).then_some((k as u32, ap as u32))
                 });
                 let lanes: Vec<(LaneId, f32)> = net
-                    .segment_lanes
-                    .get(&c.segment)
+                    .lanes_on(&c.segment)
                     .map(|ls| ls.iter().map(|&l| (l, (net.lanes[l as usize].project(c.mid).0 - CROSSWALK_HALF - 0.3).max(0.0))).collect())
                     .unwrap_or_default();
                 if let (Some(_), Some(n)) = (signal, c.node) {

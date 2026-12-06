@@ -4,15 +4,30 @@
 //! the player's lane rules and junction rules there; then the vehicles near
 //! the point with their routes ahead.
 //! `cargo run --profile fast -p nd_sim --features probes --example r30_junction_probe -- <save.ron> <x> <y> [radius]`
+//! With only the save: the cars on the road after the load, and what the
+//! load did with them (taken off, carried by migration 14).
 
 use nd_sim::traffic::LaneKind;
 use nd_sim::{Vec2, World};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    let w = World::read_save(&args[1]).expect("load");
+    let rep = w.load_report.as_ref();
+    println!(
+        "{}: cars on the road {} (dropped on load {}, carried kept/rerouted/lost {:?}), swallowed pieces {}, from version {:?}",
+        args[1],
+        w.traffic.cars.len(),
+        rep.map_or(0, |r| r.cars_dropped),
+        rep.and_then(|r| r.cars_carried),
+        w.traffic.net.swallowed.len(),
+        rep.map(|r| r.from_version)
+    );
+    if args.len() < 4 {
+        return;
+    }
     let p = Vec2::new(args[2].parse().unwrap(), args[3].parse().unwrap());
     let r: f32 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(60.0);
-    let w = World::from_save_bytes(&std::fs::read(&args[1]).unwrap()).expect("load");
     let net = &w.traffic.net;
     let name = |l: u32| -> String {
         match net.lanes.get(l as usize).map(|x| &x.kind) {

@@ -120,7 +120,7 @@ impl World {
             let end = self.roads.node(en).pos;
             let Some((start_lane, s0, _)) = self.traffic.net.nearest_lane_on(sid, start) else { continue };
             // Spread over the lanes.
-            let lanes: Vec<crate::traffic::LaneId> = self.traffic.net.segment_lanes.get(&sid).cloned().unwrap_or_default();
+            let lanes: Vec<crate::traffic::LaneId> = self.traffic.net.lanes_on(&sid).cloned().unwrap_or_default();
             let start_lane = lanes.choose(&mut self.rng).copied().unwrap_or(start_lane);
             if self.traffic.net.lanes[start_lane as usize].cars.first().is_some_and(|&c| self.traffic.cars[c].s < 12.0) {
                 continue;

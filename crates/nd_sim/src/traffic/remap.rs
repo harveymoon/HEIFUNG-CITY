@@ -93,13 +93,19 @@ impl Traffic {
     pub fn rebuild_carrying(&mut self, roads: &RoadNetwork) -> CarryReport {
         let old = std::mem::take(&mut self.net.lanes);
         self.rebuild(roads);
-        self.carry_from(&old)
+        self.carry_from(&old, false)
     }
 
     /// [r30-junctions] Carry every vehicle from the lanes `old` (on which
     /// its route was planned) onto the network as now built, as
-    /// `rebuild_carrying` does across an edit: by geometry.
-    pub fn carry_from(&mut self, old: &[Lane]) -> CarryReport {
+    /// `rebuild_carrying` does across an edit: by geometry. With
+    /// `renumber` (a load, `World::rebuild_derived`), a car keeps its route
+    /// numbered anew, with only the lanes that changed spliced over by the
+    /// new lanes between the ones kept (`splice`); a route is kept as saved
+    /// even where it does not join up on the lanes a load builds (many
+    /// saved routes do not, on main too). A car that cannot be spliced is
+    /// carried as across an edit.
+    pub fn carry_from(&mut self, old: &[Lane], renumber: bool) -> CarryReport {
         for lane in &mut self.net.lanes {
             lane.cars.clear();
         }
@@ -113,7 +119,7 @@ impl Traffic {
         let mut report = CarryReport::default();
         let ids: Vec<CarId> = self.cars.keys().collect();
         for id in ids {
-            match self.carry(old, id, &same) {
+            match self.carry(old, id, &same, renumber) {
                 Some((route, s, s_end, rerouted)) => {
                     let car = &mut self.cars[id];
                     let lane = route[0];
@@ -153,13 +159,14 @@ impl Traffic {
 
     /// Where car `id` goes on the new lanes: `(route, s, s_end, rerouted)`,
     /// or None when there is no lane left under it or no way on.
-    fn carry(&self, old: &[Lane], id: CarId, same: &impl Fn(LaneId) -> Option<LaneId>) -> Option<(Vec<LaneId>, f32, f32, bool)> {
+    fn carry(&self, old: &[Lane], id: CarId, same: &impl Fn(LaneId) -> Option<LaneId>, renumber: bool) -> Option<(Vec<LaneId>, f32, f32, bool)> {
         let car = &self.cars[id];
         let &here = car.route.get(car.idx)?;
         // The lane under it: the same one, or the lanes running its way
         // under it, nearest first ([r30-junctions] a car inside a junction
         // stands over every turn's connector: the first of them that keeps
-        // its route, else the one with the shortest way on).
+        // its route; else a new route from the nearest, as before, trying
+        // the others only when there is no way on from it).
         let under: Vec<(LaneId, f32, bool)> = match same(here) {
             Some(l) => vec![(l, car.s.min(self.net.lanes[l as usize].length), false)],
             None => {
@@ -167,6 +174,11 @@ impl Traffic {
                 self.net.lanes_near(car.pos, heading, CARRY_REACH).into_iter().take(4).map(|(l, s, _)| (l, s, true)).collect()
             }
         };
+        if renumber {
+            if let Some(carried) = self.splice(car, &under, same) {
+                return Some(carried);
+            }
+        }
         // The rest of the route, if every lane of it is still there and
         // still joined up; otherwise a new route to where it was going.
         // (A car on its last lane that was reshaped measures its end anew.)
@@ -180,16 +192,62 @@ impl Traffic {
                 return Some((route, s, car.s_end, moved));
             }
         }
-        let mut best: Option<(f32, Vec<LaneId>, f32, f32)> = None;
-        for &(lane, s, _) in &under {
-            if let Some((route, s_end)) = self.route_to_old_goal(old, car, lane, s, same) {
-                let metres = self.net.route_length(&route, s);
-                if best.as_ref().is_none_or(|b| metres < b.0 - 0.01) {
-                    best = Some((metres, route, s, s_end));
+        // A new route to where it was going: from the nearest lane as
+        // before r30, and only if there is none from there, from the next.
+        under.iter().find_map(|&(lane, s, _)| self.route_to_old_goal(old, car, lane, s, same).map(|(route, s_end)| (route, s, s_end, true)))
+    }
+
+    /// [r30-junctions] The car's route ahead on the new lanes, numbered
+    /// anew: each lane still there (same geometry) kept, and each run of
+    /// lanes that changed (at a junction now built over short pieces)
+    /// replaced by the shortest way on the new lanes from the lane before
+    /// it to the lane after it. A run at the car itself starts from the
+    /// lane under it (`under`). None when a run is at the route's end or
+    /// has no way through: the car is carried as across an edit.
+    fn splice(&self, car: &Car, under: &[(LaneId, f32, bool)], same: &impl Fn(LaneId) -> Option<LaneId>) -> Option<(Vec<LaneId>, f32, f32, bool)> {
+        let ahead: Vec<Option<LaneId>> = car.route[car.idx..].iter().map(|&l| same(l)).collect();
+        if ahead.last()?.is_none() {
+            return None;
+        }
+        let changed = ahead.iter().any(|l| l.is_none());
+        let mut route: Vec<LaneId> = Vec::with_capacity(ahead.len() + 4);
+        let mut k;
+        let s = match ahead[0] {
+            Some(l) => {
+                route.push(l);
+                k = 1;
+                car.s.min(self.net.lanes[l as usize].length)
+            }
+            None => {
+                // From the lane under the car to the next lane kept.
+                let next = ahead.iter().position(|l| l.is_some())?;
+                let goal = ahead[next]?;
+                let (path, s) = under.iter().find_map(|&(l, s, _)| self.net.route_lanes(l, s, goal, 0.0).map(|(r, _, _)| (r, s)))?;
+                route.extend(path);
+                k = next + 1;
+                s
+            }
+        };
+        while k < ahead.len() {
+            match ahead[k] {
+                Some(l) => {
+                    route.push(l);
+                    k += 1;
+                }
+                None => {
+                    let next = k + ahead[k..].iter().position(|l| l.is_some())?;
+                    let from = *route.last()?;
+                    let to = ahead[next]?;
+                    let (path, _, _) = self.net.route_lanes(from, self.net.lanes[from as usize].length, to, 0.0)?;
+                    if path.first() != Some(&from) || path.last() != Some(&to) {
+                        return None;
+                    }
+                    route.extend_from_slice(&path[1..]);
+                    k = next + 1;
                 }
             }
         }
-        best.map(|(_, route, s, s_end)| (route, s, s_end, true))
+        Some((route, s, car.s_end, changed))
     }
 
     /// A route from `lane` at `s` to where the car's old route ended: the

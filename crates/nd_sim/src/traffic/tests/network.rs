@@ -274,3 +274,43 @@ fn a_junction_on_short_pieces_turns_without_loops() {
     let (a, b) = roads.segment_points(piece);
     assert!(t.net.nearest_lane_on(piece, (a + b) * 0.5).is_some());
 }
+
+/// [r30-junctions] (review) Two T junctions of wide streets 28 m apart,
+/// joined by 7 m pieces: each takes in the short pieces on its side, never
+/// a node the other has taken in, so they stay two junctions (not merged
+/// into one), each at its own node, and every piece taken in stands for a
+/// piece that has lanes.
+#[test]
+fn two_junctions_a_few_short_pieces_apart_stay_two() {
+    let mut roads = RoadNetwork::default();
+    let through: Vec<Vec2> = [-60.0f32, 0.0, 7.0, 14.0, 21.0, 28.0, 88.0].iter().map(|&x| Vec2::new(x, 0.0)).collect();
+    roads.add_polyline(&through, 4, 4);
+    for x in [0.0f32, 28.0] {
+        let stem: Vec<Vec2> = (0..6).map(|k| Vec2::new(x, 7.0 * k as f32)).collect();
+        roads.add_polyline(&stem, 4, 4);
+    }
+    let mut t = Traffic::default();
+    t.rebuild(&roads);
+    let ts: Vec<_> = t.net.intersections.iter().filter(|i| i.approaches >= 3).collect();
+    assert_eq!(ts.len(), 2, "two junctions, not one: {:?}", ts.iter().map(|i| (roads.node(i.node).pos, i.approaches)).collect::<Vec<_>>());
+    for x in [0.0f32, 28.0] {
+        assert!(ts.iter().any(|i| roads.node(i.node).pos.distance(Vec2::new(x, 0.0)) < 0.01 && i.approaches == 3), "the T at x {x} is built at its node with three arms");
+    }
+    assert!(!t.net.swallowed.is_empty(), "the short pieces are taken in");
+    for (&piece, &keeper) in &t.net.swallowed {
+        assert!(t.net.segment_lanes.contains_key(&keeper), "piece {} stands for piece {}, which has lanes", piece.0, keeper.0);
+        assert!(t.net.lanes_on(&piece).is_some_and(|l| !l.is_empty()));
+    }
+    // Every connector turns sensibly at both.
+    for inter in &ts {
+        for lane in t.net.lanes.iter().filter(|l| l.is_connector() && l.end_node == inter.node) {
+            let mut sweep = 0.0f32;
+            for k in 1..lane.points.len().saturating_sub(1) {
+                let (d0, d1) = (lane.points[k] - lane.points[k - 1], lane.points[k + 1] - lane.points[k]);
+                sweep += d0.perp_dot(d1).atan2(d0.dot(d1));
+            }
+            let max = if lane.uturn { 200.0 } else { 120.0 };
+            assert!(sweep.to_degrees().abs() <= max, "connector (turn {}) sweeps {:.0} degrees", lane.turn, sweep.to_degrees());
+        }
+    }
+}

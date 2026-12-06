@@ -194,6 +194,20 @@ pub fn arm_room(roads: &RoadNetwork, node: NodeId, arms: &[SegmentId]) -> Vec<f3
 }
 
 
+/// How far a piece `len` long cuts its lanes back from each end for the
+/// room its junctions need (`ra` at its start, `rb` at its end): all of it,
+/// or on a piece too short for both (under 2 m of lane left) each end's
+/// share. [r30-junctions] One rule for the lanes (`rebuild`) and for the
+/// room an arm keeps (`swallow_short_arms`).
+pub(super) fn cut_back(len: f32, ra: f32, rb: f32) -> (f32, f32) {
+    if len - ra - rb < 2.0 {
+        let k = ((len - 2.0) / (ra + rb).max(1e-3)).clamp(0.0, 1.0);
+        (ra * k, rb * k)
+    } else {
+        (ra, rb)
+    }
+}
+
 /// [r2-traffic] A street wide enough for a U-turn at its junctions: two
 /// or more lanes each way, not a highway, slip road or roundabout.
 pub(super) fn uturn_street(roads: &RoadNetwork, seg: SegmentId) -> bool {
@@ -270,13 +284,7 @@ impl LaneNetwork {
             if back_b > 0.0 {
                 self.stop_back.insert((seg.b, sid), back_b);
             }
-            let mut ra = self.node_radius[seg.a.0 as usize] + back_a;
-            let mut rb = self.node_radius[seg.b.0 as usize] + back_b;
-            if len - ra - rb < 2.0 {
-                let k = ((len - 2.0) / (ra + rb).max(1e-3)).clamp(0.0, 1.0);
-                ra *= k;
-                rb *= k;
-            }
+            let (ra, rb) = cut_back(len, self.node_radius[seg.a.0 as usize] + back_a, self.node_radius[seg.b.0 as usize] + back_b);
             let p0 = pa + dir * ra;
             let p1 = pb - dir * rb;
             // Right-hand traffic. The sim plane maps to world XZ with y up, so the
@@ -721,6 +729,10 @@ impl LaneNetwork {
             !x.is_highway() && !x.ramp && !x.ring
         };
         let crossing = |n: NodeId| crate::level_crossing::stop_radius(roads, n).is_some();
+        // Nodes already taken into a junction, and by which: two junctions
+        // a few short pieces apart never take in the same node (their
+        // groups would merge into one junction) nor each other's pieces.
+        let mut grouped: HashMap<NodeId, NodeId> = HashMap::new();
         for ni in 0..roads.nodes.len() {
             let j = NodeId(ni as u32);
             let arms = streets(j);
@@ -742,7 +754,7 @@ impl LaneNetwork {
                     }
                     let far_streets = streets(far);
                     let Some(next) = far_streets.iter().copied().find(|&s| s != seg) else { break };
-                    if far_streets.len() != 2 || crossing(far) || !plain(next) {
+                    if far_streets.len() != 2 || crossing(far) || !plain(next) || grouped.get(&far).is_some_and(|&g| g != j) {
                         break;
                     }
                     let (pa, pb) = roads.segment_points(seg);
@@ -750,7 +762,7 @@ impl LaneNetwork {
                     let r_far = self.node_radius[far.0 as usize];
                     // The room left on this piece once `rebuild` shares a
                     // piece too short for both ends' radii.
-                    let kept = if len - room - r_far < 2.0 { ((len - 2.0) / (room + r_far).max(1e-3)).clamp(0.0, 1.0) * room } else { room };
+                    let kept = cut_back(len, room, r_far).0;
                     if acc + kept >= need[k] {
                         break;
                     }
@@ -760,8 +772,13 @@ impl LaneNetwork {
                     near = far;
                     seg = next;
                 }
-                if chain.is_empty() {
+                // (A keeper that another junction took in: leave the arm be.)
+                if chain.is_empty() || self.swallowed.contains_key(&seg) {
+                    joins.truncate(joins.len() - chain.len());
                     continue;
+                }
+                for &(_, n) in &joins[joins.len() - chain.len()..] {
+                    grouped.insert(n, j);
                 }
                 // The piece that keeps its lanes ends them where the room ends.
                 let r = &mut self.node_radius[near.0 as usize];
@@ -784,6 +801,15 @@ impl LaneNetwork {
             return segment;
         }
         roads.streets_at(node).find(|s| self.swallowed.get(s) == Some(&segment)).unwrap_or(segment)
+    }
+
+    /// [r30-junctions] The lanes of a street piece: its own, or for a piece
+    /// taken into a junction (`swallow_short_arms`) those of the street
+    /// arriving in its place. Every lookup of a piece's lanes outside the
+    /// build goes through this, so the drive mode, tolls, the road
+    /// inspector, kerbs and the rest see lanes on such a piece.
+    pub fn lanes_on(&self, segment: &SegmentId) -> Option<&Vec<LaneId>> {
+        self.segment_lanes.get(segment).or_else(|| self.segment_lanes.get(self.swallowed.get(segment)?))
     }
 
     /// [r30-junctions] The street whose lanes stand for `segment`: itself,

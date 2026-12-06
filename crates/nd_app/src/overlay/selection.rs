@@ -790,10 +790,12 @@ fn car_past(pens: &mut Pens, w: &World, id: CarId, car: &nd_sim::Car, f: f32) {
     if trail.is_empty() {
         return;
     }
-    let lift = |q: SVec2| Vec3::new(q.x, 0.8 + w.surface_height(q), q.y);
+    // [r30-junctions] (PT31-31) A tunnel's stretch at the tunnel's road
+    // height (`World::trail_height_at`), not up on the street over it.
+    let lift = |q: SVec2, t: bool| Vec3::new(q.x, 0.8 + w.trail_height_at(q, t), q.y);
     let here = car.body_pose_at(f).0;
-    let mut pts: Vec<(Vec3, bool)> = trail.iter().map(|&(q, t)| (lift(q), t)).collect();
-    pts.push((lift(here), w.car_in_tunnel(car)));
+    let mut pts: Vec<(Vec3, bool)> = trail.iter().map(|&(q, t)| (lift(q, t), t)).collect();
+    pts.push((Vec3::new(here.x, 0.8 + w.car_height_at(car, here), here.y), w.car_in_tunnel(car)));
     for pair in pts.windows(2) {
         let ((a, ta), (b, tb)) = (pair[0], pair[1]);
         if ta || tb {

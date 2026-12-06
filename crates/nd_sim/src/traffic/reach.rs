@@ -157,7 +157,7 @@ impl LaneNetwork {
     /// joined at their nodes may still not be: a one-way slip road out.)
     /// True when either has no lanes (nothing to say).
     pub fn may_reach(&self, from: SegmentId, to: SegmentId) -> bool {
-        let (Some(a), Some(b)) = (self.segment_lanes.get(&from), self.segment_lanes.get(&to)) else { return true };
+        let (Some(a), Some(b)) = (self.lanes_on(&from), self.lanes_on(&to)) else { return true };
         if a.is_empty() || b.is_empty() {
             return true;
         }
