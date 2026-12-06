@@ -281,10 +281,6 @@ pub struct ParcelCut {
     /// road laid again from the plan recut 37 parcels on Harvey's big
     /// city). Not saved.
     pub loading: bool,
-    /// [r30-ringlots] (PT31-30) The parcels restored on this load are
-    /// checked for land no parcel covers, and that is parcelled
-    /// (`World::fill_parcel_gaps`; set by the save migration). Not saved.
-    pub fill_gaps: bool,
 }
 
 impl ParcelCut {
@@ -302,7 +298,7 @@ struct SavedCut {
 
 impl From<SavedCut> for ParcelCut {
     fn from(s: SavedCut) -> Self {
-        ParcelCut { raw: Vec::new(), basis: CutBasis::default(), saved: s.outlines, recut_some: false, loading: false, fill_gaps: false }
+        ParcelCut { raw: Vec::new(), basis: CutBasis::default(), saved: s.outlines, recut_some: false, loading: false }
     }
 }
 
@@ -618,22 +614,6 @@ fn recut_now(prev: &[Parcel], prev_basis: &CutBasis, roads: &RoadNetwork, water:
             land = land.difference(&geo_union(&blockers));
         }
         for p in slice_region(land, roads, water, shore_reach, CutRules::CURRENT) {
-            parcels.push(p);
-            kept.push(false);
-        }
-    }
-    // [r30-ringlots] (PT31-30) Land round the changes that no parcel
-    // covers after all that (a band between two ring roads left bare by a
-    // recut) is cut into parcels too.
-    {
-        let near: Vec<&[Vec2]> = parcels
-            .iter()
-            .map(|p| p.polygon.as_slice())
-            .chain(locked.iter().map(|l| l.as_slice()))
-            .filter(|p| boxes_overlap(bounds_of(p), (clo, chi), 1.0))
-            .collect();
-        let gaps = uncovered(region.clone(), &near, Some((clo, chi)));
-        for p in fill_land(gaps, roads, water, shore_reach) {
             parcels.push(p);
             kept.push(false);
         }

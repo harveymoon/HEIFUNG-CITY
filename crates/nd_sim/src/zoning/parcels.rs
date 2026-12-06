@@ -151,13 +151,51 @@ pub struct ParcelMap {
     pub(super) grid: Grid,
     /// Bumped every time the parcels are cut again.
     pub version: u64,
+    /// [r30-ringlots] The Zone tool's gaps near the pointer, kept for
+    /// this cut only (`gaps_cached`).
+    gap_cache: GapCache,
 }
+
+/// [r30-ringlots] (PT31-30) The land with no parcel near the last few
+/// cells the Zone tool asked about, and the water mask it was cut against
+/// (built once per map). Lives in its `ParcelMap`, so a new cut (a new
+/// map) starts it empty; so does a copy, but for the screen's exact copy
+/// of the same city (`versioned::exact_clone`), which carries it over.
+#[derive(Default)]
+struct GapCache(std::sync::Mutex<GapCells>);
+
+#[derive(Clone, Default)]
+struct GapCells {
+    water: Option<std::sync::Arc<WaterMask>>,
+    cells: Vec<(Vec<u64>, Vec<ParcelGap>)>,
+}
+
+impl Clone for GapCache {
+    /// Empty, but for [`crate::versioned::exact_clone`]: the same gaps.
+    fn clone(&self) -> Self {
+        if crate::versioned::cloning_exact() {
+            if let Ok(c) = self.0.lock() {
+                return GapCache(std::sync::Mutex::new(c.clone()));
+            }
+        }
+        GapCache::default()
+    }
+}
+
+impl std::fmt::Debug for GapCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GapCache")
+    }
+}
+
+/// [r30-ringlots] Cells of gaps kept (the pointer's recent path).
+const GAP_CELLS_KEPT: usize = 24;
 
 impl ParcelMap {
     pub fn new(parcels: Vec<Parcel>, version: u64) -> Self {
         let by_key = parcels.iter().enumerate().map(|(i, p)| (p.key, i)).collect();
         let grid = Grid::new(48.0, parcels.iter().map(|p| bounds_of(&p.polygon)));
-        ParcelMap { parcels, by_key, grid, version }
+        ParcelMap { parcels, by_key, grid, version, gap_cache: GapCache::default() }
     }
 
     pub fn len(&self) -> usize {
@@ -176,6 +214,28 @@ impl ParcelMap {
     /// [r30-ringlots] Parcels whose bounds meet the box `lo`..`hi`.
     pub fn in_box(&self, lo: Vec2, hi: Vec2) -> Vec<usize> {
         self.grid.in_box(lo, hi).into_iter().map(|i| i as usize).collect()
+    }
+
+    /// [r30-ringlots] (PT31-30) The gaps for `key` (a cell and what
+    /// shapes it) from the cache, or `compute`d against the water mask
+    /// (`water` builds it, once per map) and kept.
+    pub fn gaps_cached(&self, key: Vec<u64>, water: impl FnOnce() -> WaterMask, compute: impl FnOnce(&WaterMask) -> Vec<ParcelGap>) -> Vec<ParcelGap> {
+        let Ok(mut c) = self.gap_cache.0.lock() else {
+            return compute(&water());
+        };
+        if let Some(at) = c.cells.iter().position(|(k, _)| *k == key) {
+            let hit = c.cells.remove(at);
+            let gaps = hit.1.clone();
+            c.cells.push(hit);
+            return gaps;
+        }
+        let water = c.water.get_or_insert_with(|| std::sync::Arc::new(water())).clone();
+        let gaps = compute(&water);
+        if c.cells.len() >= GAP_CELLS_KEPT {
+            c.cells.remove(0);
+        }
+        c.cells.push((key, gaps.clone()));
+        gaps
     }
 
     /// Parcels a brush of radius `r` at `c` touches.
@@ -461,6 +521,10 @@ pub(super) fn slice_chunk(chunk: Polygon<f64>, roads: &RoadNetwork, water: &Wate
         Some(size) => subdivide_sized(chunk, PARCEL_USE, size, roads, &mut rng, 0, &mut pieces),
         None => subdivide(chunk, PARCEL_USE, roads, &mut rng, 0, &mut pieces),
     }
+    // [r30-ringlots] (PT31-30) Land the subdivision lost is sliced again,
+    // before the backland, mending and size cap that every piece goes
+    // through.
+    fill_gaps(&whole, &mut pieces, roads, water, shore_reach);
     let pieces = merge_backland(pieces, PARCEL_USE, roads);
     if rules.mend {
         // [parcel-size] Slivers and the backland behind them mended,
@@ -478,8 +542,6 @@ pub(super) fn slice_chunk(chunk: Polygon<f64>, roads: &RoadNetwork, water: &Wate
             chop_backland(piece, roads, 0, &mut polys);
         }
     }
-    // [r30-ringlots] (PT31-30) Nothing of the chunk is lost on the way.
-    fill_gaps(&whole, &mut polys, roads);
     let mut out = Vec::new();
     for poly in polys {
         if let Some(mut p) = parcel_of(poly, roads) {
@@ -625,28 +687,52 @@ pub(super) fn parcel_of(poly: Vec<Vec2>, roads: &RoadNetwork) -> Option<Parcel> 
 pub const GAP_MIN_AREA: f32 = MIN_AREA * 2.0;
 pub const GAP_THIN: f32 = 3.0;
 
-/// [r30-ringlots] (PT31-30) Ground of `chunk` its slicing lost (a piece
-/// with a hole the subdivision could not open, a remainder dropped) is
-/// sliced again and added to `polys`, so a block is parcelled whole.
-/// Cheap when nothing was lost: the areas are compared first.
-pub(super) fn fill_gaps(chunk: &Polygon<f64>, polys: &mut Vec<Vec<Vec2>>, roads: &RoadNetwork) {
-    let have: f32 = polys.iter().map(|p| polygon_area(p).abs()).sum();
+/// [r30-ringlots] (PT31-30) Ground of `chunk` its subdivision lost (a
+/// piece with a hole it could not open, so dropped at the depth limit) is
+/// subdivided again (sized for the shore as the chunk is) and added to
+/// `pieces`, so a block is parcelled whole. Only the subdivision is
+/// checked: merging, mending and the size cap lose nothing. Cheap when
+/// nothing was lost: the areas are compared first.
+pub(super) fn fill_gaps(chunk: &Polygon<f64>, pieces: &mut Vec<Vec<Vec2>>, roads: &RoadNetwork, water: &WaterMask, shore_reach: Option<f32>) {
+    let have: f32 = pieces.iter().map(|p| polygon_area(p).abs()).sum();
     if area_f(chunk) - have < GAP_MIN_AREA {
         return;
     }
-    let cover: Vec<Polygon<f64>> = polys.iter().filter(|p| p.len() >= 3).map(|p| to_geo(p)).collect();
+    #[cfg(feature = "probes")]
+    {
+        if GAP_REFILL_OFF.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        GAP_REFILLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    let cover: Vec<Polygon<f64>> = pieces.iter().filter(|p| p.len() >= 3).map(|p| to_geo(p)).collect();
     let left = if cover.is_empty() { MultiPolygon(vec![chunk.clone()]) } else { chunk.difference(&geo::unary_union(&cover)) };
     for piece in left.0 {
         if area_f(&piece) < GAP_MIN_AREA || thickness(&piece) < GAP_THIN {
             continue;
         }
         let mut rng = crate::rng_for(block_seed(&piece), 6);
-        let mut pieces = Vec::new();
-        subdivide(piece, PARCEL_USE, roads, &mut rng, 0, &mut pieces);
-        for p in merge_backland(pieces, PARCEL_USE, roads) {
-            chop_backland(p, roads, 0, polys);
+        match shore_reach.and_then(|_| shore_lot_size(&piece, water, roads)) {
+            Some(size) => subdivide_sized(piece, PARCEL_USE, size, roads, &mut rng, 0, pieces),
+            None => subdivide(piece, PARCEL_USE, roads, &mut rng, 0, pieces),
         }
     }
+}
+
+/// [r30-ringlots] Chunks whose lost land [`fill_gaps`] sliced again
+/// (probes only: how often the safety net is needed).
+#[cfg(feature = "probes")]
+pub static GAP_REFILLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// [r30-ringlots] Probes only: [`fill_gaps`] turned off, to time a cut
+/// without it.
+#[cfg(feature = "probes")]
+pub static GAP_REFILL_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// [r30-ringlots] Probes only: a whole cut, past the cache of recent cuts.
+#[cfg(feature = "probes")]
+pub fn cut_parcels_uncached(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, Vec2)>, shore_reach: Option<f32>) -> Vec<Parcel> {
+    cut_parcels(roads, water, clip, shore_reach)
 }
 
 /// [r30-ringlots] (PT31-30) A stretch of land within reach of a road that
@@ -660,8 +746,9 @@ pub struct ParcelGap {
 
 /// [r30-ringlots] The words for a gap of this shape: a scrap or a strip
 /// too small or thin to be a parcel, land no road edge fronts, or land
-/// that would be parcels and was missed (cut at the next road change near
-/// it, or by the load's repair).
+/// that would be parcels and was missed (a fault: on Harvey's saves a whole
+/// cut of the same roads parcels all of it, so a local recut after a road
+/// change left it).
 pub fn gap_why(piece: &Polygon<f64>, roads: &RoadNetwork) -> &'static str {
     let a = area_f(piece);
     if a < MIN_AREA {
@@ -677,7 +764,7 @@ pub fn gap_why(piece: &Polygon<f64>, roads: &RoadNetwork) -> &'static str {
     if frontage_runs(&pts, roads, true).is_empty() && nearest_road(roads, inner_center(&pts), true).is_none_or(|(_, _, d)| d > PARCEL_REACH * 2.0) {
         return "land no street or path reaches: land is zoned along roads";
     }
-    "open land the parcels missed: it is cut into parcels when a road near it changes"
+    "open land a road change left without parcels: a fault, not a rule"
 }
 
 /// [r30-ringlots] (PT31-30) The land within `window` that the cut would
@@ -701,7 +788,7 @@ fn gap_land(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, Vec2)>, 
 }
 
 /// `region` (within `window`) less the `covered` outlines.
-pub(super) fn uncovered(mut region: MultiPolygon<f64>, covered: &[&[Vec2]], window: Option<(Vec2, Vec2)>) -> MultiPolygon<f64> {
+fn uncovered(mut region: MultiPolygon<f64>, covered: &[&[Vec2]], window: Option<(Vec2, Vec2)>) -> MultiPolygon<f64> {
     if let Some((lo, hi)) = window {
         region = region.intersection(&MultiPolygon(vec![to_geo(&[lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)])]));
     }
@@ -715,21 +802,4 @@ pub(super) fn uncovered(mut region: MultiPolygon<f64>, covered: &[&[Vec2]], wind
     } else {
         region.difference(&geo::unary_union(&cover))
     }
-}
-
-/// [r30-ringlots] (PT31-30) Parcels for the gaps of [`parcel_gaps`] big
-/// enough to fill (over [`GAP_MIN_AREA`], at least [`GAP_THIN`] thick):
-/// what a recut or an older save left unparcelled, sliced as a fresh cut
-/// slices land. Nothing covered is touched.
-pub fn fill_parcel_gaps(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, Vec2)>, shore_reach: Option<f32>, covered: &[&[Vec2]], window: Option<(Vec2, Vec2)>) -> Vec<Parcel> {
-    fill_land(gap_land(roads, water, clip, shore_reach, covered, window), roads, water, shore_reach)
-}
-
-/// The pieces of gap `land` big enough to fill, sliced into parcels.
-pub(super) fn fill_land(land: MultiPolygon<f64>, roads: &RoadNetwork, water: &WaterMask, shore_reach: Option<f32>) -> Vec<Parcel> {
-    let big: Vec<Polygon<f64>> = land.0.into_iter().filter(|p| area_f(p) >= GAP_MIN_AREA && thickness(p) >= GAP_THIN).collect();
-    if big.is_empty() {
-        return Vec::new();
-    }
-    slice_region(MultiPolygon(big), roads, water, shore_reach, CutRules::CURRENT)
 }
