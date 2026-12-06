@@ -1453,13 +1453,35 @@ pub fn lot_pads(roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], 
 /// surface (`WATER_LEVEL`).
 pub const PAD_FLOOR: f32 = BANK_HEIGHT;
 
-/// `lot_pads` before the floor: levelled to the street, within the walls
-/// (what every lot was levelled to before r30; the probes count by it).
+/// `lot_pads` before the floor: levelled to the street, within the walls;
+/// a street below grade (`sunken_front`) by where it is at grade.
 pub fn lot_pads_by_street(roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lot: &Lot, land: &Landscape) -> (f32, Option<PadStep>) {
     let street = match roads.try_segment(lot.front_segment) {
+        // [r30-junctions] (PT31-33) A street going down into a tunnel, or
+        // sunk in a cutting, is not what the lot is levelled to: it was dug
+        // down to the carriageway, metres under the land (and under the
+        // river beside Harvey's park in DC2). It takes the street where it
+        // is at grade: the top of the ramp, else the land at its front.
+        Some(seg) if !seg.bridge && sunken_front(roads, lot.front_segment) => {
+            let (a, b) = (roads.node(seg.a), roads.node(seg.b));
+            let z = |n: crate::roads::NodeId| node_z.get(n.0 as usize).copied();
+            match (a.level >= 0.0 && !seg.tunnel, b.level >= 0.0 && !seg.tunnel) {
+                (true, false) => z(seg.a),
+                (false, true) => z(seg.b),
+                _ => None,
+            }
+            .unwrap_or_else(|| land.height(lot.front_edge[0].lerp(lot.front_edge[1], 0.5)))
+            .max(BANK_HEIGHT)
+        }
         Some(seg) if !seg.bridge => way_height(roads, node_z, inner, lot.front_segment, lot.front_t),
         _ => return (land.height(lot.center).max(BANK_HEIGHT), None),
     };
+    lot_pads_at(land, lot, street)
+}
+
+/// A lot's pads levelled to a street at height `street`, within the walls
+/// of its own ground (`walled_terrace`, `lot_step`).
+pub fn lot_pads_at(land: &Landscape, lot: &Lot, street: f32) -> (f32, Option<PadStep>) {
     if !walled_terrace(land, lot, street) {
         return (street, None);
     }
@@ -1473,6 +1495,12 @@ pub fn lot_pads_by_street(roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32
         .map(|p| land.height(p).max(BANK_HEIGHT))
         .fold((f32::MAX, f32::MIN), |(lo, hi), h| (lo.min(h), hi.max(h)));
     (pad_within(street, lo, hi), None)
+}
+
+/// [r30-junctions] (PT31-33) A street piece below grade: a tunnel's, or one
+/// with an end drawn into a cutting (a portal ramp, a sunken street).
+pub fn sunken_front(roads: &RoadNetwork, sid: crate::roads::SegmentId) -> bool {
+    roads.try_segment(sid).is_some_and(|seg| seg.tunnel || roads.node(seg.a).level < -0.5 || roads.node(seg.b).level < -0.5)
 }
 
 /// Height of a way at `t` along segment `sid`: between its nodes' heights
