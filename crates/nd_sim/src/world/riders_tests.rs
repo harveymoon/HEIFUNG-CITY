@@ -980,6 +980,10 @@ fn a_cyclist_turns_across_a_big_junction_in_two_stages() {
     rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], path[start..].to_vec());
     let mut waited = 0;
     let mut arrived = false;
+    // [fourth fix pass] The rider in the turn box calls the cross street's
+    // green (`Feet::bike_calls`), so with nobody else about it comes a tick
+    // after the rider got there: it stops there on the red that tick.
+    let mut stopped_at_box = false;
     for t in 0..200 {
         let cross_green = w.approach_green(ck, cap);
         run(&mut w, 1);
@@ -988,6 +992,7 @@ fn a_cyclist_turns_across_a_big_junction_in_two_stages() {
             arrived = true;
             break;
         }
+        stopped_at_box |= c.pos.distance(v) < 0.5 && !w.approach_green(ck, cap);
         if c.pos.distance(c.prev_pos) < 0.01 {
             assert!(!w.in_junction_box(c.pos), "tick {t}: stood in the junction at {:?}", c.pos);
             if c.pos.distance(v) < 0.5 {
@@ -996,7 +1001,7 @@ fn a_cyclist_turns_across_a_big_junction_in_two_stages() {
             }
         }
     }
-    assert!(waited >= 1, "waited in the turn box for the cross street's green");
+    assert!(waited >= 1 || stopped_at_box, "waited in the turn box for the cross street's green");
     assert!(arrived, "and rode on to the end");
 }
 
@@ -1583,4 +1588,31 @@ fn riders_choose_a_way_round_a_junction_that_keeps_them_waiting() {
     run(&mut w, 24 * 60);
     assert!(w.junction_delay_m(mid) < 1.0, "faded: {}", w.junction_delay_m(mid));
     assert!(w.bike_route(a, b).unwrap().contains(&mid));
+}
+
+/// [fourth fix pass] The junctions' smoothed rider waits steer the riders'
+/// routes, so a saved and loaded game keeps them (as the running game does),
+/// and loses them only when the roads change.
+#[test]
+fn junction_waits_survive_a_save_and_go_with_a_road_change() {
+    let mut w = town_of(&[
+        (vec![Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1),
+        (vec![Vec2::new(0.0, -300.0), Vec2::new(0.0, 300.0)], 1, 1),
+        (vec![Vec2::new(-100.0, 0.0), Vec2::new(-100.0, 60.0), Vec2::new(100.0, 60.0), Vec2::new(100.0, 0.0)], 1, 1),
+    ]);
+    run(&mut w, 2);
+    let mid = NodeId(w.roads.nodes.iter().position(|n| n.pos.distance(Vec2::ZERO) < 1.0 && !n.segments.is_empty()).expect("the crossroads") as u32);
+    for _ in 0..20 {
+        w.note_junction_wait(RIDER_CORE_STOP | mid.0, 60);
+    }
+    let before = w.peds.junction_wait.clone();
+    let mut back = World::from_ron(&w.to_ron().expect("saves")).expect("loads");
+    run(&mut back, 1);
+    run(&mut w, 1);
+    assert_eq!(back.peds.junction_wait.get(&mid.0), w.peds.junction_wait.get(&mid.0), "the loaded game kept the junction's wait");
+    assert!(back.peds.junction_wait.get(&mid.0).is_some_and(|x| x.0 > 30.0), "{before:?}");
+    // A new street: node ids may name other junctions now.
+    back.add_road(&[Vec2::new(-200.0, -150.0), Vec2::new(200.0, -150.0)], 1, 1);
+    run(&mut back, 1);
+    assert!(back.peds.junction_wait.get(&mid.0).is_none_or(|x| x.0 < 30.0), "forgotten with the road change");
 }

@@ -71,9 +71,14 @@ pub struct PedTraffic {
     pub calls: Vec<Vec<bool>>,
     /// [r29-cycling] Per intersection, the approaches (a bit each) whose
     /// crosswalk someone on foot (or a rider crossing as one) calls: the
-    /// leading walk interval's (`Intersection::lpi`). A bike waiting at its
-    /// stop line calls its phase (`calls`) but crosses no crosswalk.
+    /// leading walk interval's (`Intersection::lpi`). A bike at its stop
+    /// line calls its own phase (`bikes`) and crosses no crosswalk.
     pub walk_calls: Vec<u64>,
+    /// [fourth fix pass] Per intersection, per approach: the riders a
+    /// detector loop at its stop line counts (waiting there, riding up to it,
+    /// and the queue standing behind them: `World::feet_end`). The signals
+    /// weigh them as demand (`LaneNetwork::step_signals`).
+    pub bikes: Vec<Vec<u16>>,
     /// Occupied crossings, per lane passing over them.
     pub holds: BTreeMap<LaneId, Vec<Hold>>,
     /// Unmarked crossings someone is on (a roundabout's lanes, a dead end,
@@ -121,6 +126,12 @@ impl Traffic {
         self.peds.walk_calls = walk_calls;
     }
 
+    /// [fourth fix pass] The riders at each approach's stop line (see
+    /// `PedTraffic::bikes`).
+    pub fn set_bike_queue(&mut self, bikes: Vec<Vec<u16>>) {
+        self.peds.bikes = bikes;
+    }
+
     /// The unmarked crossings in use this step (see `PedTraffic::watch`);
     /// set after `set_pedestrians`.
     pub fn set_unmarked(&mut self, watch: BTreeMap<LaneId, Vec<Hold>>) {
@@ -164,7 +175,7 @@ impl Traffic {
             if !inter.signalized || inter.phases.is_empty() {
                 continue;
             }
-            let green_end = inter.arrow + inter.green();
+            let green_end = inter.green_end();
             if inter.timer < inter.arrow || inter.timer >= green_end {
                 continue;
             }

@@ -169,6 +169,9 @@ impl Default for Walker {
 /// core's stop (the node id in the rest), not a crossing.
 pub const RIDER_CORE_STOP: u32 = 1 << 31;
 
+/// [fourth fix pass] Labels of `Pedestrians::rider_wait_why`, in its order.
+pub const RIDER_WAIT_WHY: [&str; 8] = ["red at a crosswalk", "red at a core edge", "room past the junction (crosswalk)", "room or a stop inside (core edge)", "giving way to walkers", "crossing as a walker", "two-stage turn box", "gap at an unlit arm"];
+
 /// [cyclists] A cyclist's state at the crossings (`world/riders.rs`).
 /// Saved, so every field defaults.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -213,11 +216,15 @@ pub struct Rider {
     /// it would point at another junction.
     #[serde(skip)]
     pub box_wait: Option<(u32, u8)>,
+    /// [fourth fix pass] Off the bike and walking it across a junction with
+    /// the walkers (`World::dismount_across`) up to this point, where it gets
+    /// back on (None: riding).
+    pub afoot: Option<Vec2>,
 }
 
 impl Default for Rider {
     fn default() -> Self {
-        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, box_wait: None }
+        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, box_wait: None, afoot: None }
     }
 }
 
@@ -361,14 +368,33 @@ pub struct Pedestrians {
     /// whatever the far side did. A working rule never needs them.
     pub box_ring_total: u64,
     pub box_starve_total: u64,
+    /// [fourth fix pass] Riders who got off at a junction they were held at
+    /// for two cycles and walked their bikes across with the walkers, ever.
+    #[serde(default)]
+    pub dismounts_total: u64,
+    /// [fourth fix pass] The same by junction node (ring breaker, last
+    /// resort), to find what they end. Keyed by node: not saved, cleared
+    /// with `cores`.
+    #[serde(skip)]
+    pub box_nets_by_node: BTreeMap<u32, (u32, u32)>,
+    /// [fourth fix pass] Rider-ticks waiting at a stop, by why
+    /// (`RIDER_WAIT_WHY`), ever since the game started or loaded. Not saved.
+    #[serde(skip)]
+    pub rider_wait_why: [u64; 8],
     /// [third fix pass] What a stop at each junction costs a rider, for the
     /// ride's route (`World::bike_route`): by node, the smoothed wait (ticks)
     /// of the riders who stopped there and the tick it was last updated
     /// (it fades from then: `World::junction_delay_m`). A chronic jam is
     /// ridden round, as riders who know their city do. Keyed by node, so
-    /// not saved and cleared with `cores` when the roads change.
-    #[serde(skip)]
+    /// [fourth fix pass] Saved, so a loaded game routes its riders as the
+    /// running one did (keep the sim deterministic); cleared with `cores`
+    /// only when the roads changed since it was gathered
+    /// (`junction_wait_roads`, the roads' version then), so node ids still
+    /// name the same junctions.
+    #[serde(default)]
     pub junction_wait: BTreeMap<u32, (f32, u64)>,
+    #[serde(default)]
+    pub junction_wait_roads: u64,
     /// [tools] Push-button crossings' lights, by crossing (reset when the
     /// walk graph is rebuilt).
     #[serde(skip)]

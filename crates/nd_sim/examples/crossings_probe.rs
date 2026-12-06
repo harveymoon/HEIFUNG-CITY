@@ -155,6 +155,11 @@ fn main() {
     let p0 = (w.peds.red_lights_run_total, w.peds.jaywalks_total, w.peds.near_misses_total, w.peds.collisions_total, w.peds.stuck_steps_total, w.peds.stuck_replans_total);
     let give_ways0 = w.peds.bike_red_give_ways_total;
     let nets0 = (w.peds.box_ring_total, w.peds.box_starve_total);
+    // [fourth fix pass] Rider time waiting by why, and the safety nets by
+    // junction (branch from the fourth fix pass only).
+    let why0 = w.peds.rider_wait_why;
+    let nets_by0 = w.peds.box_nets_by_node.clone();
+    let dis0 = w.peds.dismounts_total;
     let mut minds = nd_minds::RuleBasedMind::default();
     let start = w.clock.tick;
     let end = start + hours * 60;
@@ -682,6 +687,21 @@ fn main() {
     }
     println!("bike-walker conflicts (a moving rider through a walker on a crossing) {bike_walker}, of which near a light the rider went on at (a turn on red, a red run) {bike_walker_red}");
     println!("don't-block-the-box safety nets: ring breaker {} last resort {}", p.box_ring_total - nets0.0, p.box_starve_total - nets0.1);
+    {
+        let mut v: Vec<(u32, (u32, u32))> = w.peds.box_nets_by_node.iter().map(|(n, x)| {
+            let b = nets_by0.get(n).copied().unwrap_or((0, 0));
+            (*n, (x.0 - b.0, x.1 - b.1))
+        }).filter(|x| x.1 .0 + x.1 .1 > 0).collect();
+        v.sort_by(|a, b| (b.1 .0 + b.1 .1).cmp(&(a.1 .0 + a.1 .1)).then(a.0.cmp(&b.0)));
+        let s: Vec<String> = v.iter().take(10).map(|(n, (ring, last))| {
+            let p = w.roads.nodes.get(*n as usize).map_or(glam::Vec2::ZERO, |x| x.pos);
+            format!("({:.0},{:.0}) {ring}/{last}", p.x, p.y)
+        }).collect();
+        println!("  safety nets by junction (ring breaker/last resort), {} junctions: {}", v.len(), s.join(", "));
+        let why: Vec<String> = nd_sim::pedestrians::RIDER_WAIT_WHY.iter().enumerate().map(|(i, l)| format!("{l} {}", w.peds.rider_wait_why[i] - why0[i])).collect();
+        println!("rider-minutes waiting by why: {}", why.join(", "));
+        println!("riders who got off and walked across a junction they were held at two cycles: {}", w.peds.dismounts_total - dis0);
+    }
     println!("right hooks (a car turning right past a rider going straight on beside it, within 2.5 m) {right_hook_n}");
     println!("stuck walkers: stands of 15+ min {stands15}, stuck steps {} stuck replans {}", p.stuck_steps_total - p0.4, p.stuck_replans_total - p0.5);
     println!("  stands of 15+ min by crossing: {stands_by:?}");

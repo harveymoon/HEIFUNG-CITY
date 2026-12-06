@@ -15,6 +15,17 @@ pub struct SignalDemand {
     pub dedicated: Vec<bool>,
     /// The left turner at the head has been yielding to oncoming traffic.
     pub left_yielding: Vec<bool>,
+    /// [fourth fix pass] Riders the approach's detector loop counts
+    /// (`PedTraffic::bikes`): a queue at the stop line, or riding up to it.
+    pub bikes: Vec<u16>,
+}
+
+/// [fourth fix pass] How long a green must run to let a queue of `riders`
+/// leave one stop line: the first rider's start, then `BIKE_FLOW` riders a
+/// second (about 2,000 bikes an hour of green per bike lane, two abreast;
+/// research note section 4), at most `MAX_GREEN`.
+pub fn bike_green(riders: u16) -> f32 {
+    (BIKE_START_S + riders as f32 / BIKE_FLOW).min(MAX_GREEN)
 }
 
 /// Whether a junction gets signals by default from its shape: three
@@ -48,7 +59,7 @@ impl LaneNetwork {
                             LaneKind::Road { segment, .. } => inter.arms.iter().position(|&s| s == segment),
                             _ => None,
                         }).is_some_and(|out| out < 64 && inter.lpi & (1 << out) != 0 && !group.is_some_and(|g| g.contains(&out)));
-                    inter.timer < inter.arrow + inter.green() && (!led || inter.timer >= inter.arrow + LEADING_WALK_S)
+                    inter.timer < inter.green_end() && (!led || inter.timer >= inter.arrow + LEADING_WALK_S)
                 };
                 self.lanes[lane as usize].green = !inter.signalized || (mine && open);
             }
@@ -67,6 +78,16 @@ impl LaneNetwork {
     /// approach is waiting, a green is held while only its own approach
     /// wants it, and phases nobody waits for are skipped. Without demand
     /// anywhere the plain fixed cycle runs.
+    ///
+    /// [fourth fix pass] Riders are demand like cars (`SignalDemand::bikes`,
+    /// a detector loop's count, as Copenhagen's and Montreal's bike
+    /// detectors call and extend a green): a green is not cut short while
+    /// its riders still leave, and while another phase waits it runs on past
+    /// its set length for as long as its bike queue needs to clear
+    /// (`bike_green`, at most `MAX_GREEN`). Before, only cars held a green:
+    /// a junction with 100-150 riders queued and few cars cut every green to
+    /// `MIN_GREEN`, a cycle of four ticks, and riders saw one green tick in
+    /// four (the big city's (168,25), DC2's (159,155)). The one signal rule.
     pub(super) fn step_signals(&mut self, dt: f32, demand: Option<&[SignalDemand]>) {
         for (k, inter) in self.intersections.iter_mut().enumerate() {
             if !inter.signalized || inter.phases.is_empty() {
@@ -82,20 +103,28 @@ impl LaneNetwork {
                 if inter.timer < inter.arrow && inter.timer >= ARROW_MIN && inter.phases[inter.phase].iter().all(|&ap| d.left_queue[ap] == 0) {
                     inter.arrow = inter.timer;
                 }
-                let green_end = inter.arrow + inter.green();
+                let green_end = inter.green_end();
                 // A left turner starving in an endless oncoming stream: end
                 // this green so the next one can open with an arrow.
                 let starving = inter.phases[inter.phase].iter().any(|&ap| d.left_starved[ap]);
+                // The longest bike queue this green serves, and the green it
+                // needs (never less than the set green).
+                let bikes = inter.phases[inter.phase].iter().map(|&ap| d.bikes.get(ap).copied().unwrap_or(0)).max().unwrap_or(0);
+                let needed = bike_green(bikes).max(inter.green());
                 if inter.timer >= inter.arrow && inter.timer < green_end {
                     if inter.timer >= inter.arrow + MIN_GREEN && ((!mine && others) || starving) {
                         inter.timer = green_end;
                     } else if mine && !others && inter.timer > green_end - 1.0 {
                         inter.timer = green_end - 1.0;
+                    } else if others && bikes > 0 && inter.timer > green_end - 1.0 && inter.green() + inter.ext < needed {
+                        // Riders still leaving: the green runs on.
+                        inter.ext = (inter.ext + dt).min(needed - inter.green());
                     }
                 }
             }
-            if inter.timer >= inter.arrow + inter.green() + CLEARANCE_SECONDS {
+            if inter.timer >= inter.green_end() + CLEARANCE_SECONDS {
                 inter.timer = 0.0;
+                inter.ext = 0.0;
                 let n = inter.phases.len();
                 let mut next = (inter.phase + 1) % n;
                 if let Some(d) = d {
@@ -151,10 +180,18 @@ impl Traffic {
         self.net
             .intersections
             .iter()
-            .map(|inter| {
+            .enumerate()
+            .map(|(k, inter)| {
                 let n = if inter.signalized { inter.approaches } else { 0 };
-                let mut d = SignalDemand { any: vec![false; n], left_queue: vec![0; n], left_starved: vec![false; n], dedicated: vec![false; n], left_yielding: vec![false; n] };
+                let mut d = SignalDemand { any: vec![false; n], left_queue: vec![0; n], left_starved: vec![false; n], dedicated: vec![false; n], left_yielding: vec![false; n], bikes: vec![0; n] };
                 if inter.signalized {
+                    // [fourth fix pass] The riders at each stop line.
+                    if let Some(b) = self.peds.bikes.get(k) {
+                        for (ap, &x) in b.iter().enumerate().take(n) {
+                            d.bikes[ap] = x;
+                            d.any[ap] |= x > 0;
+                        }
+                    }
                     for &(lid, ap) in &inter.incoming {
                         let lane = &self.net.lanes[lid as usize];
                         if lane.arrows == LEFT {

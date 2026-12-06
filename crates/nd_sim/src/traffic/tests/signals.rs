@@ -228,3 +228,48 @@ fn the_leading_walk_interval_holds_only_turns_over_the_called_crosswalk() {
     }
     assert!(held > 0 && free > 0, "held {held} free {free}");
 }
+
+/// [fourth fix pass] Riders are demand: a bike queue keeps its green from
+/// being cut short, and while the cross street waits the green runs on as
+/// long as the queue needs to leave (`bike_green`), never past `MAX_GREEN`.
+#[test]
+fn a_bike_queue_holds_and_stretches_its_green() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 1, 1);
+    roads.add_polyline(&[Vec2::new(0.0, -200.0), Vec2::new(0.0, 200.0)], 1, 1);
+    // The seconds the first green runs (with its clearance) for `bikes`
+    // riders at its stop lines and a car waiting across.
+    let first_green = |bikes: u16| {
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let centre = net.intersections.iter().position(|i| roads.node(i.node).pos.distance(Vec2::ZERO) < 1.0).expect("centre");
+        let (n, phase) = (net.intersections[centre].approaches, net.intersections[centre].phase);
+        let mine = net.intersections[centre].phases[phase].clone();
+        let demand: Vec<SignalDemand> = (0..net.intersections.len())
+            .map(|k| {
+                let mut d = SignalDemand { any: vec![false; n], left_queue: vec![0; n], left_starved: vec![false; n], dedicated: vec![false; n], left_yielding: vec![false; n], bikes: vec![0; n] };
+                if k == centre {
+                    for ap in 0..n {
+                        d.any[ap] = !mine.contains(&ap) || bikes > 0;
+                        d.bikes[ap] = if mine.contains(&ap) { bikes } else { 0 };
+                    }
+                }
+                d
+            })
+            .collect();
+        let mut t = 0.0;
+        while net.intersections[centre].phase == phase && t < 200.0 {
+            net.step_signals(0.5, Some(&demand));
+            t += 0.5;
+        }
+        t
+    };
+    let none = first_green(0);
+    assert!(none <= MIN_GREEN + CLEARANCE_SECONDS + 1.0, "nobody to serve: cut short ({none} s)");
+    let few = first_green(3);
+    assert!((GREEN_SECONDS..=GREEN_SECONDS + CLEARANCE_SECONDS + 1.0).contains(&few), "a few riders: the set green ({few} s)");
+    let queue = first_green(40);
+    assert!(queue >= bike_green(40) + CLEARANCE_SECONDS - 1.0 && queue > few + 10.0, "a queue of 40 keeps its green until it has left ({queue} s)");
+    let huge = first_green(500);
+    assert!(huge <= MAX_GREEN + CLEARANCE_SECONDS + 1.0, "never past the longest green ({huge} s)");
+}

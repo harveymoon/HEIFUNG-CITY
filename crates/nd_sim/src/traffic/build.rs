@@ -48,9 +48,25 @@ pub struct Intersection {
     /// approach a connector leads out by, a bike's way in at a junction
     /// with no crosswalk).
     pub arms: Vec<SegmentId>,
+    /// [fourth fix pass] Seconds this green has been stretched past its
+    /// set length for a bike queue still leaving its stop line
+    /// (`LaneNetwork::step_signals`); 0 at each phase's start.
+    pub ext: f32,
 }
 
 impl Intersection {
+    /// [fourth fix pass] One cycle of its lights at their set greens, with
+    /// the clearances (seconds).
+    pub fn cycle_s(&self) -> f32 {
+        (0..self.phases.len()).map(|k| self.green_of(k) + CLEARANCE_SECONDS).sum()
+    }
+
+    /// When the green now running ends (the arrow, the set green and any
+    /// stretch for a bike queue).
+    pub fn green_end(&self) -> f32 {
+        self.arrow + self.green() + self.ext
+    }
+
     /// Green seconds of the phase now running.
     pub fn green(&self) -> f32 {
         self.green_of(self.phase)
@@ -500,7 +516,7 @@ impl LaneNetwork {
             }
             let incoming = incoming.iter().map(|&(l, s)| (l, approaches.iter().position(|&a| a == s).unwrap_or(0))).collect();
             let greens = vec![GREEN_SECONDS; phases.len()];
-            self.intersections.push(Intersection { node: nid, radius, approaches: approaches.len(), phases, phase: 0, opposite, arrow: 0.0, left_turns: 0, left_wait_sum: 0.0, left_wait_max: 0.0, timer: 0.0, connectors, incoming, signalized, greens, arrow_mode: Default::default(), arrow_len: ARROW_SECONDS, ruled: false, lpi: 0, arms: approaches.clone() });
+            self.intersections.push(Intersection { node: nid, radius, approaches: approaches.len(), phases, phase: 0, opposite, arrow: 0.0, left_turns: 0, left_wait_sum: 0.0, left_wait_max: 0.0, timer: 0.0, connectors, incoming, signalized, greens, arrow_mode: Default::default(), arrow_len: ARROW_SECONDS, ruled: false, lpi: 0, arms: approaches.clone(), ext: 0.0 });
         }
         for id in 0..self.lanes.len() {
             for k in 0..self.lanes[id].next.len() {

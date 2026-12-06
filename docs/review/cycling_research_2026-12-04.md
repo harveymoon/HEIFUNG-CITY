@@ -127,7 +127,7 @@ The `crossings_probe` numbers already used: rider-minutes standing inside juncti
 | Bike right on red, except where Paris excludes it (8.1.2) | Allowed by default as a give-way (Harvey: "they usually always right turn on red"), with a one-way check, the room check past the junction, nobody on either crosswalk it rides over and a 3 s gap in the traffic coming to the way out (with or without a crosswalk there). Second fix pass: a per-junction sign forbids it (Intersection editor, `JunctionRule::no_bike_turn_on_red`), as the German and French signs are per light; Montreal's district rule stays, now also in the District panel | The Paris exclusions (bus stops and lanes, tram track, close exits, a bike lane across car lanes) need per-approach data the game does not have yet: filed as a follow-up. The player can sign them by hand. |
 | Right hook: drivers turning give way to cyclists going straight on (StVO 9(3), 8.1.4) | Second fix pass: every rider going straight on into the junction from the driver's own way holds the right turn that tick (it held only riders moving off from a stand) | |
 | Leading walk interval (section 7) | Second fix pass: only the turns out over a crosswalk someone on foot waits at are held 4 s (it held every turn at the junction) | |
-| Montreal: bikes cross on the walk signal (8.2) | Not built | Follow-up. |
+| Montreal: bikes cross on the walk signal (8.2) | Fourth fix pass: as an escape only (a rider held two cycles gets off and walks across on the walk light, `World::dismount_across`); riding across on the walk signal is not built | Follow-up. |
 | Germany: stop first, then go (8.2) | Not built | Follow-up, with the other per-story rows (Paris, Copenhagen/Dutch, US/Idaho); only Montreal's no-right-on-red is a district policy. |
 | Two-stage left from 4 lanes (8.1.5) | From 6 lanes (as in r27) | Each extra two-stage turn adds turn-box standing; to be measured before changing. |
 | Turn box | Holds up to 3 riders in each place abreast; a full one makes riders wait at their stop line with the same ring breaker and last resort as a full far side | A one-rider box let a busy approach turn at two riders a cycle (DC2 (314,-290) jammed for 40 game hours). |
@@ -144,6 +144,29 @@ Measured with `crossings_probe` 48 h on the three test cities; numbers are d0212
 - **Route choice round chronic jams** (research 8.1.8, the reroute half): a junction's smoothed wait beyond a light cycle counts as that much riding. Measured effect is small (DC2 rider-minutes waiting 666k without it, 641k with it). The other half of 8.1.8 (dismount and cross on the walk light) is not built.
 - **Where the extra waiting is.** It is mostly lights riders now obey. A variant that let riders through the reds of signalled junctions with no crosswalk, as d02122cf did, had 572k / 164k / 352k rider-minutes waiting against 641k / 248k / 373k. Those junctions number 24 on DC2, 19 on the big city and 4 on the island. The rest comes from waiting outside full junctions and from giving way to walkers stepping into the rider's line (fix 2: about 33k on the big city).
 - **Right hook.** A driver from the rider's own way now also gives way while the rider waits at the red to go straight on. Traffic moves before riders in a tick, so the hold set as the rider rode in came a tick late. Measured right hooks: 8,047 / 7,258 / 6,562 on DC2.
+
+### 9.2 Fourth fix pass (2026-12-05): lights that see bikes, the walk-across escape, and the real split of the extra waiting
+
+**Signal timing for bikes, from practice.** Actuated signals call and extend a green from detectors; for bikes this needs bike detection (loops or video at the stop line, plus advance detection that can call or extend the green) [32]. NACTO prefers a minimum bike green of 8 s (4 s at the least) and longer at big junctions, sized to the time a standing rider needs to cross; Portland uses 5 s where bikes may be present and 8 s on major bikeways, with bike extensions of about 2-3 s like vehicle extensions [33][34]. Copenhagen and Amsterdam coordinate green waves at about 20 km/h (Nørrebrogade: 17% shorter bike trips out of town) [21][35]. A queue leaves at about 2,000 bikes per hour of green per bike lane (section 4).
+
+**What the game did.** The actuated controller (`traffic/signals.rs`) counted cars only: a junction with 100-150 riders and few cars cut every green to `MIN_GREEN` (5 s), a cycle of four ticks, and a rider saw one green tick in four. Now each stop line has a detector loop count of riders (waiting, riding up to it, and the queue behind them), a green is not cut while its riders leave, and while the cross street waits it runs on as long as its queue needs (2 s start plus 1.5 riders a second, at most 40 s). The green wave (8.3) is not built.
+
+**Walk-across escape (8.1.8).** Built: a rider held at a junction crosswalk's stop line for two cycles of its lights gets off and walks across with the walkers (on the walk light) and gets back on past the junction. 940 / 2,440 / 3,350 riders did so in two days (big city / DC2 / island).
+
+**The real split of the extra waiting** (rider-minutes waiting at a stop over 48 h, by why, fix 4; d02122cf had no core-edge stops and no room check):
+
+| | DC2 | Big city | Island |
+|---|---|---|---|
+| d02122cf total | 450k | 111k | 266k |
+| fix 4 total | 607k | 237k | 346k |
+| red at a crosswalk stop line | 207k | 58k | 147k |
+| red at a core edge (signalled junction with no crosswalk on the arm; ridden through before) | 77k | 83k | 15k |
+| no room past the junction (crosswalk / core edge) | 51k + 62k | 12k + 4k | 33k + 11k |
+| giving way to walkers in the rider's line | 142k | 61k | 91k |
+| crossing a street as a walker | 26k | 16k | 34k |
+| two-stage turn box | 25k | 3k | 14k |
+
+The two rules d02122cf did not have, obeying the lights at signalled junctions with no crosswalk and not riding into a full junction, add 190k / 99k / 60k on their own: more than the whole extra over d02122cf on DC2 (157k) and most of it on the big city (126k) and the island (80k). The 5% allowance of the bar is 22k / 6k / 13k. Giving way to walkers is the other large term (the walkers d02122cf's riders rode through: bike-walker conflicts were the safety problem). So "d02122cf + 5%" is not reachable while riders obey those lights and keep junctions clear; what it would cost is letting riders run the reds of crosswalk-less signalled junctions (24 / 19 / 4 of them) and roll into full junctions again, as before.
 
 ## Sources
 
@@ -180,3 +203,7 @@ Measured with `crossings_probe` 48 h on the three test cities; numbers are d0212
 31. FHWA, Medians and pedestrian refuge islands: https://highways.dot.gov/sites/fhwa.dot.gov/files/2022-08/16_Medians%20and%20Pedestrian%20Refuge%20Islands_508.pdf ; FHWA safety benefits of raised medians and refuge areas: https://highways.dot.gov/safety/pedestrian-bicyclist/background-resources/safety-benefits-raised-medians-and-pedestrian
 
 Not verified online this time: the French passing distance (1 m in town, 1.5 m outside, R414-4), a measured bicycle start-up time, the exact Raksuntorn and Khan saturation values, and NACTO's bike box page (it refused automated reading).
+32. NACTO, Bicycle signal detection and actuation: https://nacto.org/treatments/bicycle-signals/signal-detection-and-actuation
+33. NACTO, Signal operations (minimum green, red extension): https://nacto.org/publication/urban-bikeway-design-guide/designing-safe-intersections/signal-phasing-and-timing-strategies/signal-operations/
+34. ITE, Signal timing and phasing for bicycles (Portland minimum greens and extensions): https://www.ite.org/technical-resources/topics/complete-streets/bicycle-signals/signal-timing-and-phasing-for-bicycles/
+35. Centre for Public Impact, Green waves for bicycles in Copenhagen: https://www.centreforpublicimpact.org/case-study/green-waves-bicycles-copenhagen ; Streetsblog, Amsterdam bike green wave on Raadhuisstraat: https://nyc.streetsblog.org/2007/11/12/in-amsterdam-cyclists-always-get-the-green-light

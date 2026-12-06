@@ -91,7 +91,14 @@ Citizens are rendered from their simulated positions every frame.
   the markings read dark grey on sunlit asphalt. Junctions with three or more approaches run an
   actuated signal: opposite approaches share a green (left turns yield to oncoming
   traffic), a green with nobody left to serve is cut after 5 s when another approach
-  waits, and phases nobody waits for are skipped. A green opens with a protected left
+  waits, and phases nobody waits for are skipped. [r29-cycling fix 4] Riders are demand like
+  cars: each stop line has a detector loop that counts the riders waiting at it, riding up to
+  it and standing in the queue behind them (`PedTraffic::bikes`, from `Feet::bike_calls` and
+  the `held_by` chains); a green is not cut while its riders still leave, and while another
+  phase waits it runs on past its set length as long as its bike queue needs
+  (`signals::bike_green`: 2 s start plus 1.5 riders a second, at most `MAX_GREEN` 40 s;
+  `Intersection::ext` is the stretch). Only cars held a green before: a busy bike approach with
+  few cars got 5 s greens in a cycle of four ticks. A green opens with a protected left
   arrow (up to 7 s, oncoming red) when left turners queue in a lane of their own and
   their head has been yielding, or when any left turner has yielded 20 s; a starving
   left also ends an endless green. On a one-lane approach a car going straight or right
@@ -1300,14 +1307,26 @@ Citizens are rendered from their simulated positions every frame.
   not wait for, so riders stood 2-3 hours at DC2's (159,155). Junctions whose boxes touch are one
   compound junction to a rider: a red at the second, or no room past both, holds it at the first's
   way in (DC2's node 391 and (159,155), 21 m apart: riders rode into 391 on its green and stood in
-  it at (159,155)'s red, which was never read without a crosswalk). A junction with crosswalks but
+  it at (159,155)'s red, which was never read without a crosswalk). [r29-cycling fix 4] A core
+  stops only a ride into it along one of its own streets: a ride on the next junction's arm that
+  cuts through a wide junction's core circle was held at its edge with no room ever and let go
+  only by the last resort (DC2 (159,155): 745 in two days). A rider held at a junction
+  crosswalk's stop line (its red, or room past the junction) for two cycles of the junction's
+  lights (17 ticks without lights) gets off and walks the bike across with the walkers, over the
+  crosswalks on their walk lights, and gets back on past the junction (`World::dismount_across`,
+  `Rider::afoot`; research 8.1.8, Quebec lets riders use the walk signal): about 900 to 3,400
+  riders in two game days on the test cities, and the safety nets fall from hundreds to a handful
+  except at crosswalk-less cores. Rider time waiting is counted by why
+  (`Pedestrians::rider_wait_why`) and the safety nets by junction
+  (`Pedestrians::box_nets_by_node`) for the crossings probe. A junction with crosswalks but
   none over the arm a rider rides in on has a stop line at its core's edge on that arm, as a bare
   junction has. A wait for room lasts only the tick its room check holds the rider
   (`Rider::box_wait` is cleared as each rider starts its tick, the waiters' order kept in
   `Feet::box_rank`): a rider that had waited for room and then stood at a red kept its place among
   the waiters, and the riders with the green stood behind riders waiting at a red. Route choice:
   each junction keeps the smoothed wait of the riders who stopped there (from when they came to a
-  stand in its queue: `Pedestrians::junction_wait`, fading by half in two game hours, not saved),
+  stand in its queue: `Pedestrians::junction_wait`, fading by half in two game hours; [r29-cycling
+  fix 4] saved, and cleared only when the roads' version changed since it was gathered),
   and a ride counts the wait beyond `JAM_FREE_TICKS` (10, about a light cycle) at each junction on
   the way as that much more riding (`World::bike_route`, `RoadNetwork::bike_path_with`), so a
   chronic jam is ridden round. And no
@@ -1365,8 +1384,8 @@ Citizens are rendered from their simulated positions every frame.
   leading walk interval: at a signalled junction, each green starts with the walk light on and
   the turns out over a crosswalk someone on foot waits at held `LEADING_WALK_S` (4 s), so walkers
   are out on the crosswalk before the turners come (`Intersection::lpi`, a bit per arm from
-  `PedTraffic::walk_calls`; a rider waiting at a red calls its phase as a detector would,
-  `Feet::detector`, but holds no turns; [r29-cycling fix 2] it held every turn at the junction
+  `PedTraffic::walk_calls`; riders call their own phase through the detector count,
+  `PedTraffic::bikes`, and hold no turns; [r29-cycling fix 2] it held every turn at the junction
   whenever anyone waited at any of its crosswalks). Research: `docs/review/cycling_research_2026-12-04.md`. A turn across
   the traffic at a signalled junction where
   a street has six lanes or more is taken in two stages (straight over on its own green to a turn

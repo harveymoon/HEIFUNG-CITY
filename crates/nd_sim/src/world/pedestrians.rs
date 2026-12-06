@@ -109,16 +109,19 @@ pub(super) struct Feet {
     pub(super) straight_on: Vec<u32>,
     /// Walk calls per intersection and approach.
     pub(super) calls: Vec<Vec<bool>>,
-    /// [r29-cycling] Riders waiting at a red calling their phase (a
-    /// detector would see them): (intersection, approach whose walk call
-    /// asks for that phase). Merged into `calls` for the signals, but no
-    /// crosswalk's leading walk interval (`Intersection::lpi`).
-    pub(super) detector: Vec<(usize, usize)>,
+    /// [fourth fix pass] Riders a signalled stop line's detector loop sees
+    /// this tick (waiting at it, or riding up to it within their look
+    /// ahead): rider, (intersection, approach). With the queues standing
+    /// behind them (`Pedestrians::held_by`) they are the signals' bike
+    /// demand (`PedTraffic::bikes`). They replace the one boolean call a
+    /// rider at a red made for its phase, which no green ever stayed on for.
+    pub(super) bike_calls: HashMap<CitizenId, (usize, usize)>,
     /// [r29-cycling] Riders let into a junction this tick by a safety net
     /// of don't-block-the-box (rider, the ring breaker rather than the last
     /// resort): counted once each in `Pedestrians::box_ring_total` and
     /// `box_starve_total`.
-    pub(super) box_nets: Vec<(CitizenId, bool)>,
+    /// [fourth fix pass] With the junction's node, for the count by node.
+    pub(super) box_nets: Vec<(CitizenId, bool, u32)>,
     waiting: u32,
     /// [tools] Push-button crossings someone pressed the button of.
     pub(super) presses: Vec<u32>,
@@ -272,7 +275,7 @@ impl World {
             self.peds.uses.clear();
             self.peds.uses_key = self.walk.version;
         }
-        Feet { grid, riders_waiting: 0, bikes, box_claims: HashMap::new(), box_waiters, box_rank, ridden: Default::default(), deferred: Vec::new(), may_defer: true, queue: HashMap::new(), occupied: Vec::new(), straight_on: Vec::new(), calls, detector: Vec::new(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
+        Feet { grid, riders_waiting: 0, bikes, box_claims: HashMap::new(), box_waiters, box_rank, ridden: Default::default(), deferred: Vec::new(), may_defer: true, queue: HashMap::new(), occupied: Vec::new(), straight_on: Vec::new(), calls, bike_calls: HashMap::new(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
     }
 
     /// After the walkers moved: the crossings in use become stop points for
@@ -402,28 +405,60 @@ impl World {
         let mut nets = feet.box_nets;
         nets.sort_unstable();
         nets.dedup_by_key(|x| x.0);
-        for (_, ring) in nets {
+        for (_, ring, node) in nets {
+            let e = self.peds.box_nets_by_node.entry(node).or_default();
             if ring {
                 self.peds.box_ring_total += 1;
+                e.0 += 1;
             } else {
                 self.peds.box_starve_total += 1;
+                e.1 += 1;
             }
         }
         self.peds.waiting_now = feet.waiting;
         self.peds.riders_waiting_now = feet.riders_waiting;
         // [r29-cycling] The leading walk interval is the crosswalks' called
-        // on foot; then the riders' detector calls join the signals' calls.
+        // on foot.
         let walk_calls: Vec<u64> = feet.calls.iter().map(|c| c.iter().enumerate().take(64).filter(|(_, x)| **x).fold(0u64, |m, (a, _)| m | 1 << a)).collect();
-        let mut calls = feet.calls;
-        for &(k, ap) in &feet.detector {
-            if let Some(x) = calls.get_mut(k).and_then(|v| v.get_mut(ap)) {
-                *x = true;
-            }
-        }
-        self.traffic.set_pedestrians(holds, calls);
+        let bikes = self.bike_queues(&feet.bike_calls);
+        self.traffic.set_pedestrians(holds, feet.calls);
         self.traffic.set_walk_calls(walk_calls);
+        self.traffic.set_bike_queue(bikes);
         self.traffic.set_unmarked(watch);
         self.traffic.set_in_lane(in_lane);
+    }
+
+    /// [fourth fix pass] The signals' bike demand: per intersection and
+    /// approach, the riders its stop line's detector loop sees (`calls`) and
+    /// every rider standing in a queue behind one of them (the `held_by`
+    /// chain to its head). A count, not a flag: the green a queue gets is
+    /// sized to it (`traffic::bike_green`).
+    fn bike_queues(&self, calls: &HashMap<CitizenId, (usize, usize)>) -> Vec<Vec<u16>> {
+        let mut out: Vec<Vec<u16>> = self.traffic.net.intersections.iter().map(|i| vec![0; if i.signalized { i.approaches } else { 0 }]).collect();
+        let mut add = |(k, ap): (usize, usize)| {
+            if let Some(x) = out.get_mut(k).and_then(|v| v.get_mut(ap)) {
+                *x = x.saturating_add(1);
+            }
+        };
+        for &at in calls.values() {
+            add(at);
+        }
+        for &id in self.peds.held_by.keys() {
+            if calls.contains_key(&id) {
+                continue;
+            }
+            let mut head = id;
+            for _ in 0..256 {
+                match self.peds.held_by.get(&head) {
+                    Some(&o) if o != id => head = o,
+                    _ => break,
+                }
+            }
+            if let Some(&at) = calls.get(&head) {
+                add(at);
+            }
+        }
+        out
     }
 
     /// Match the walk graph's crossings to the lane network: which are
