@@ -21,6 +21,7 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, selection: 
                 match sim.world.ports.port_of(id) {
                     Some(port) if port.works() => format!("{} built with its pier. Ships call from the next sailing.", dock.label()),
                     Some(port) if !port.road_connected => format!("{} built with its pier and an access road. Not connected to the road network yet: draw a road to the marked end.", dock.label()),
+                    Some(port) if port.reaches_elsewhere => format!("{} being built with its pier. Ships reach it from off the map and call once it opens.", dock.label()),
                     // [r30-water] With the rule that keeps the ships out.
                     Some(port) => match sim.world.landscape.way_out_problem(port.berth) {
                         Some(why) => format!("{} built, but no ship can reach it from off the map: {why}.", dock.label()),

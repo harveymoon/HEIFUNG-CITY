@@ -76,7 +76,14 @@ pub(super) fn place(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             let note = match port {
                 Some(p) if p.works() => format!("{} built with its pier; ships call from the next sailing", dock.label()),
                 Some(p) if !p.road_connected => format!("{} built with its pier and an access road; not connected to the road network: draw a road to the marked end of its stub (road_access.stub_ends)", dock.label()),
-                _ => format!("{} built, but no ship can reach it from off the map", dock.label()),
+                // [r30-water] Still being built: it was said to be out of
+                // ships' reach.
+                Some(p) if p.reaches_elsewhere => format!("{} being built with its pier; ships reach it from off the map and call once it opens", dock.label()),
+                Some(p) => match w.landscape.way_out_problem(p.berth) {
+                    Some(why) => format!("{} built, but no ship can reach it from off the map: {why}", dock.label()),
+                    None => format!("{} built, but no ship can reach it from off the map", dock.label()),
+                },
+                None => format!("{} built", dock.label()),
             };
             (id, note)
         }
