@@ -702,13 +702,17 @@ fn car_route_end(w: &World, car: &nd_sim::Car) -> Option<SVec2> {
 /// [pt-walk] A car's lane route between two places on it (lane `k0` at
 /// `s0` to lane `k1` at `s1`, indices into `car.route`) as pieces, each
 /// marked whether it runs in a tunnel (a junction between tunnels counts).
-fn route_pieces(w: &World, car: &nd_sim::Car, k0: usize, s0: f32, k1: usize, s1: f32) -> Vec<(Vec<SVec2>, bool)> {
+/// [r30-junctions] (PT31-31) Each point at its own lane's level
+/// (`World::lane_height_at`), `lift` over it: never the ground or the deck
+/// nearest, which put a route through a tunnel under a street up on the
+/// street, or flipping between the two.
+fn route_pieces(w: &World, car: &nd_sim::Car, k0: usize, s0: f32, k1: usize, s1: f32, lift: f32) -> Vec<(Vec<Vec3>, bool)> {
     let net = &w.traffic.net;
     let tunnel = |l: u32| match net.lanes.get(l as usize).map(|x| &x.kind) {
         Some(nd_sim::traffic::LaneKind::Road { segment, .. }) => Some(w.roads.try_segment(*segment).is_some_and(|s| s.tunnel)),
         _ => None,
     };
-    let mut out: Vec<(Vec<SVec2>, bool)> = Vec::new();
+    let mut out: Vec<(Vec<Vec3>, bool)> = Vec::new();
     let mut last = false;
     for k in k0..=k1.min(car.route.len().saturating_sub(1)) {
         let l = car.route[k];
@@ -717,12 +721,12 @@ fn route_pieces(w: &World, car: &nd_sim::Car, k0: usize, s0: f32, k1: usize, s1:
         let b = if k == k1 { s1 } else { lane.length };
         let hid = tunnel(l).unwrap_or_else(|| last && car.route.get(k + 1).and_then(|&n| tunnel(n)).unwrap_or(last));
         last = hid;
-        let pts = lane.points_between(a.min(b), b.max(a));
+        let pts = lane.points_between(a.min(b), b.max(a)).into_iter().map(|q| Vec3::new(q.x, lift + w.lane_height_at(l, q), q.y));
         match out.last_mut() {
             Some((p, h)) if *h == hid => p.extend(pts),
             _ => {
                 // Start where the last piece ended, so there is no gap.
-                let mut p: Vec<SVec2> = out.last().and_then(|(q, _)| q.last().copied()).into_iter().collect();
+                let mut p: Vec<Vec3> = out.last().and_then(|(q, _)| q.last().copied()).into_iter().collect();
                 p.extend(pts);
                 out.push((p, hid));
             }
@@ -741,10 +745,8 @@ fn car_route(gizmos: &mut Gizmos, pens: &mut Pens, w: &World, car: &nd_sim::Car,
     if car.idx >= car.route.len() || car.route.iter().any(|&l| l as usize >= net.lanes.len()) {
         return;
     }
-    let lift = |q: SVec2| Vec3::new(q.x, 1.0 + w.surface_height(q), q.y);
     let top = col.with_alpha(0.55);
-    for (pts, tunnel) in route_pieces(w, car, car.idx, car.s, car.route.len() - 1, car.s_end) {
-        let pts: Vec<Vec3> = pts.into_iter().map(lift).collect();
+    for (pts, tunnel) in route_pieces(w, car, car.idx, car.s, car.route.len() - 1, car.s_end, 1.0) {
         if pts.len() < 2 {
             continue;
         }

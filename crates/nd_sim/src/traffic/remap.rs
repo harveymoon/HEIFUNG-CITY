@@ -93,6 +93,16 @@ impl Traffic {
     pub fn rebuild_carrying(&mut self, roads: &RoadNetwork) -> CarryReport {
         let old = std::mem::take(&mut self.net.lanes);
         self.rebuild(roads);
+        self.carry_from(&old)
+    }
+
+    /// [r30-junctions] Carry every vehicle from the lanes `old` (on which
+    /// its route was planned) onto the network as now built, as
+    /// `rebuild_carrying` does across an edit: by geometry.
+    pub fn carry_from(&mut self, old: &[Lane]) -> CarryReport {
+        for lane in &mut self.net.lanes {
+            lane.cars.clear();
+        }
         let mut by_key: HashMap<LaneKey, LaneId> = HashMap::with_capacity(self.net.lanes.len());
         for (i, l) in self.net.lanes.iter().enumerate() {
             if l.points.len() >= 2 {
@@ -103,7 +113,7 @@ impl Traffic {
         let mut report = CarryReport::default();
         let ids: Vec<CarId> = self.cars.keys().collect();
         for id in ids {
-            match self.carry(&old, id, &same) {
+            match self.carry(old, id, &same) {
                 Some((route, s, s_end, rerouted)) => {
                     let car = &mut self.cars[id];
                     let lane = route[0];
@@ -146,30 +156,40 @@ impl Traffic {
     fn carry(&self, old: &[Lane], id: CarId, same: &impl Fn(LaneId) -> Option<LaneId>) -> Option<(Vec<LaneId>, f32, f32, bool)> {
         let car = &self.cars[id];
         let &here = car.route.get(car.idx)?;
-        // The lane under it: the same one, or the nearest running its way.
-        let (lane, s, moved) = match same(here) {
-            Some(l) => (l, car.s.min(self.net.lanes[l as usize].length), false),
+        // The lane under it: the same one, or the lanes running its way
+        // under it, nearest first ([r30-junctions] a car inside a junction
+        // stands over every turn's connector: the first of them that keeps
+        // its route, else the one with the shortest way on).
+        let under: Vec<(LaneId, f32, bool)> = match same(here) {
+            Some(l) => vec![(l, car.s.min(self.net.lanes[l as usize].length), false)],
             None => {
                 let heading = Vec2::new(car.heading.cos(), car.heading.sin());
-                let &(l, s, _) = self.net.lanes_near(car.pos, heading, CARRY_REACH).first()?;
-                (l, s, true)
+                self.net.lanes_near(car.pos, heading, CARRY_REACH).into_iter().take(4).map(|(l, s, _)| (l, s, true)).collect()
             }
         };
         // The rest of the route, if every lane of it is still there and
         // still joined up; otherwise a new route to where it was going.
         // (A car on its last lane that was reshaped measures its end anew.)
         let rest: Option<Vec<LaneId>> = car.route[car.idx + 1..].iter().map(|&l| same(l)).collect();
-        let joined = rest.filter(|r| (!moved || !r.is_empty()) && std::iter::once(lane).chain(r.iter().copied()).zip(r.iter().copied()).all(|(a, b)| self.net.steps_to(a, b)));
-        match joined {
-            Some(r) => {
-                let unchanged = !moved;
+        for &(lane, s, moved) in &under {
+            let joined = rest.as_ref().filter(|r| (!moved || !r.is_empty()) && std::iter::once(lane).chain(r.iter().copied()).zip(r.iter().copied()).all(|(a, b)| self.net.steps_to(a, b)));
+            if let Some(r) = joined {
                 let mut route = Vec::with_capacity(r.len() + 1);
                 route.push(lane);
-                route.extend(r);
-                Some((route, s, car.s_end, !unchanged))
+                route.extend(r.iter().copied());
+                return Some((route, s, car.s_end, moved));
             }
-            None => self.route_to_old_goal(old, car, lane, s, same).map(|(route, s_end)| (route, s, s_end, true)),
         }
+        let mut best: Option<(f32, Vec<LaneId>, f32, f32)> = None;
+        for &(lane, s, _) in &under {
+            if let Some((route, s_end)) = self.route_to_old_goal(old, car, lane, s, same) {
+                let metres = self.net.route_length(&route, s);
+                if best.as_ref().is_none_or(|b| metres < b.0 - 0.01) {
+                    best = Some((metres, route, s, s_end));
+                }
+            }
+        }
+        best.map(|(_, route, s, s_end)| (route, s, s_end, true))
     }
 
     /// A route from `lane` at `s` to where the car's old route ended: the
@@ -196,7 +216,7 @@ impl Traffic {
     /// so `rebuild` can find it again on the renumbered network.
     pub fn anchor_lane_use(&mut self, roads: &RoadNetwork) {
         for r in &mut self.lane_use {
-            if let Some((at, away)) = approach_geometry(roads, r.segment, r.node) {
+            if let Some((at, away)) = approach_geometry(roads, self.net.arm_at(roads, r.segment, r.node), r.node) {
                 r.at = Some(at);
                 r.away = Some(away);
             }
@@ -215,7 +235,7 @@ impl Traffic {
         for mut r in rules {
             let found = match (r.at, r.away) {
                 (Some(at), Some(away)) => self.net.approaches.iter().position(|a| {
-                    approach_geometry(roads, a.segment, a.node).is_some_and(|(p, d)| p.distance(at) < 1.0 && d.dot(away) > 0.98)
+                    approach_geometry(roads, self.net.arm_at(roads, a.segment, a.node), a.node).is_some_and(|(p, d)| p.distance(at) < 1.0 && d.dot(away) > 0.98)
                 }),
                 _ => self.net.approaches.iter().position(|a| a.segment == r.segment && a.node == r.node),
             };
@@ -237,7 +257,7 @@ impl Traffic {
                 r.segment = ap.segment;
                 r.node = ap.node;
                 r.arrows = ap.arrows.clone();
-                if let Some((at, away)) = approach_geometry(roads, ap.segment, ap.node) {
+                if let Some((at, away)) = approach_geometry(roads, self.net.arm_at(roads, ap.segment, ap.node), ap.node) {
                     r.at = Some(at);
                     r.away = Some(away);
                 }
@@ -251,7 +271,7 @@ impl Traffic {
             }
             r.segment = ap.segment;
             r.node = ap.node;
-            if let Some((at, away)) = approach_geometry(roads, ap.segment, ap.node) {
+            if let Some((at, away)) = approach_geometry(roads, self.net.arm_at(roads, ap.segment, ap.node), ap.node) {
                 r.at = Some(at);
                 r.away = Some(away);
             }

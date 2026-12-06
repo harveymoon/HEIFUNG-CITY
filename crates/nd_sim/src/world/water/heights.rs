@@ -926,6 +926,26 @@ impl World {
         self.surface_height_near(p, self.ground_height(p))
     }
 
+    /// [r30-junctions] (PT31-31) The height of the road a lane runs on at
+    /// `p` (a point on the lane): its own street's level there, or for a
+    /// connector the junction's. Never the ground or the nearest deck: a
+    /// tunnel's lane under a street stays at the tunnel's level, so a route
+    /// drawn through it no longer jumps up to the street over it.
+    pub fn lane_height_at(&self, lane: crate::traffic::LaneId, p: Vec2) -> f32 {
+        if !self.relief {
+            return 0.0;
+        }
+        match self.traffic.net.lanes.get(lane as usize).map(|l| &l.kind) {
+            Some(crate::traffic::LaneKind::Road { segment, .. }) if self.roads.try_segment(*segment).is_some() => {
+                let (a, b) = self.roads.segment_points(*segment);
+                let (t, _) = crate::geom::project_on_segment(p, a, b);
+                self.road_height(*segment, t)
+            }
+            Some(crate::traffic::LaneKind::Connector { node, .. }) if (node.0 as usize) < self.road_z.len() => self.road_z[node.0 as usize],
+            _ => self.surface_height(p),
+        }
+    }
+
     /// The pad a lot is levelled to.
     pub fn lot_pad(&self, lot: LotId) -> f32 {
         if let Some(&h) = self.ground.pads.get(&lot) {

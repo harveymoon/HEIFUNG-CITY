@@ -149,7 +149,50 @@ pub struct LaneNetwork {
     /// junction whose path crosses or merges into its own
     /// (`build_conflicts`).
     pub conflicts: Vec<Vec<super::conflict::Conflict>>,
+    /// [r30-junctions] (PT31-31) Street pieces taken into a junction
+    /// (`swallow_short_arms`): too short to hold the junction's room, they
+    /// have no lanes and the junction is built over them. Each maps to the
+    /// street whose lanes arrive at the junction in its place (the first
+    /// piece of the arm that kept its lanes).
+    pub swallowed: HashMap<SegmentId, SegmentId>,
+    /// [r30-junctions] Build as before r30, with no pieces taken into
+    /// junctions: the lanes a save from then numbered its cars' routes by
+    /// (`World::migrate_swallowed_arms`).
+    pub legacy_arms: bool,
 }
+
+/// [r30-junctions] (PT31-31) The room each arm of a junction needs (by
+/// `arms` order): how far out along it its kerb lane crosses the kerb lane
+/// of the arm next to it on either side, plus a metre. Two arms at a right
+/// angle need the other's kerb lane offset; a sharp corner more, a wide
+/// one less, and arms more than 175 degrees apart nothing.
+pub fn arm_room(roads: &RoadNetwork, node: NodeId, arms: &[SegmentId]) -> Vec<f32> {
+    let dirs: Vec<Vec2> = arms.iter().map(|&s| roads.away_dir(s, node)).collect();
+    let angle = |v: Vec2| v.y.atan2(v.x);
+    // The kerb lane's middle, from the street's middle.
+    let kerb = |s: SegmentId| (roads.segment(s).lanes() as f32 * 0.5 - 0.5).max(0.0) * LANE_WIDTH;
+    let mut order: Vec<usize> = (0..arms.len()).collect();
+    order.sort_by(|&a, &b| angle(dirs[a]).total_cmp(&angle(dirs[b])).then(a.cmp(&b)));
+    let mut need = vec![0.0f32; arms.len()];
+    let n = order.len();
+    for k in 0..n {
+        let (a, b) = (order[k], order[(k + 1) % n]);
+        // The corner from arm a round to arm b (anticlockwise).
+        let mut gap = angle(dirs[b]) - angle(dirs[a]);
+        if gap <= 0.0 {
+            gap += std::f32::consts::TAU;
+        }
+        if gap >= 175f32.to_radians() {
+            continue;
+        }
+        let (wa, wb) = (kerb(arms[a]), kerb(arms[b]));
+        let (sin, cos) = gap.sin_cos();
+        need[a] = need[a].max((wb + wa * cos) / sin + 1.0);
+        need[b] = need[b].max((wa + wb * cos) / sin + 1.0);
+    }
+    need
+}
+
 
 /// [r2-traffic] A street wide enough for a U-turn at its junctions: two
 /// or more lanes each way, not a highway, slip road or roundabout.
@@ -203,9 +246,12 @@ impl LaneNetwork {
             }
         }
         self.rail_closed_any = false;
+        // [r30-junctions] (PT31-31) Short pieces in a junction's room go
+        // into the junction (before the lanes are cut back to the radii).
+        let swallow_joins = self.swallow_short_arms(roads);
 
         for (sid, seg) in roads.alive_segments() {
-            if !seg.is_street() {
+            if !seg.is_street() || self.swallowed.contains_key(&sid) {
                 continue;
             }
             let (pa, pb) = roads.segment_points(sid);
@@ -286,12 +332,21 @@ impl LaneNetwork {
             n
         }
         for (sid, seg) in roads.alive_segments() {
-            if seg.is_street() && !self.segment_lanes.contains_key(&sid) {
+            if seg.is_street() && !self.segment_lanes.contains_key(&sid) && !self.swallowed.contains_key(&sid) {
                 let (ra, rb) = (root(&mut group_of, seg.a.0), root(&mut group_of, seg.b.0));
                 if ra != rb {
                     let (lo, hi) = (ra.min(rb), ra.max(rb));
                     group_of[hi as usize] = lo;
                 }
+            }
+        }
+        // [r30-junctions] A swallowed arm's nodes join its junction, which
+        // is built at the junction's own node (so the player's rules, found
+        // by its position, still find it).
+        for &(j, b) in &swallow_joins {
+            let (rj, rb) = (root(&mut group_of, j.0), root(&mut group_of, b.0));
+            if rj != rb {
+                group_of[rb as usize] = rj;
             }
         }
         let mut members: HashMap<u32, Vec<NodeId>> = HashMap::new();
@@ -626,6 +681,116 @@ impl LaneNetwork {
             }
         }
         self.trap = reach.into_iter().map(|r| !r).collect();
+    }
+
+    /// [r30-junctions] (PT31-31) A junction whose arms run on as short
+    /// pieces (a curving tunnel or street drawn with a node every few
+    /// metres) has no room on them: the lanes were cut back to a fraction of
+    /// its radius, so on a wide street the kerb lanes of two arms crossed
+    /// inside it, and a right turn from the kerb lane began past where the
+    /// lane it turned into started. Its connector looped round (Harvey's
+    /// tunnel T in DC2: every right turn a loop of 240-260 degrees). Such a
+    /// piece, when cutting its lanes back would leave the arm less room than
+    /// its kerb lanes need to clear the next arms' (`arm_room`), is taken
+    /// into the junction instead: it gets no lanes, its far node joins the
+    /// junction's group (built at the junction's node), and the next piece
+    /// out ends its lanes where the room ends. Junctions with a highway,
+    /// slip road, roundabout or level crossing are left as they are, and so
+    /// is every arm with room enough (nearly all). Returns the (junction,
+    /// node) pairs to group.
+    fn swallow_short_arms(&mut self, roads: &RoadNetwork) -> Vec<(NodeId, NodeId)> {
+        self.swallowed.clear();
+        let mut joins = Vec::new();
+        if self.legacy_arms {
+            return joins;
+        }
+        let streets = |n: NodeId| -> Vec<SegmentId> {
+            roads
+                .node(n)
+                .segments
+                .iter()
+                .copied()
+                .filter(|&s| {
+                    let x = roads.segment(s);
+                    x.alive && x.is_street()
+                })
+                .collect()
+        };
+        let plain = |s: SegmentId| {
+            let x = roads.segment(s);
+            !x.is_highway() && !x.ramp && !x.ring
+        };
+        let crossing = |n: NodeId| crate::level_crossing::stop_radius(roads, n).is_some();
+        for ni in 0..roads.nodes.len() {
+            let j = NodeId(ni as u32);
+            let arms = streets(j);
+            if arms.len() < 3 || !arms.iter().all(|&s| plain(s)) || crossing(j) {
+                continue;
+            }
+            let r_j = self.node_radius[ni];
+            let need = arm_room(roads, j, &arms);
+            for (k, &arm) in arms.iter().enumerate() {
+                let target = r_j.max(need[k]);
+                let (mut seg, mut near, mut acc) = (arm, j, 0.0f32);
+                let mut chain: Vec<SegmentId> = Vec::new();
+                loop {
+                    let x = roads.segment(seg);
+                    let far = if x.a == near { x.b } else { x.a };
+                    let room = target - acc;
+                    if far == j || room <= 1.0 || self.swallowed.contains_key(&seg) || chain.contains(&seg) {
+                        break;
+                    }
+                    let far_streets = streets(far);
+                    let Some(next) = far_streets.iter().copied().find(|&s| s != seg) else { break };
+                    if far_streets.len() != 2 || crossing(far) || !plain(next) {
+                        break;
+                    }
+                    let (pa, pb) = roads.segment_points(seg);
+                    let len = pa.distance(pb);
+                    let r_far = self.node_radius[far.0 as usize];
+                    // The room left on this piece once `rebuild` shares a
+                    // piece too short for both ends' radii.
+                    let kept = if len - room - r_far < 2.0 { ((len - 2.0) / (room + r_far).max(1e-3)).clamp(0.0, 1.0) * room } else { room };
+                    if acc + kept >= need[k] {
+                        break;
+                    }
+                    chain.push(seg);
+                    joins.push((j, far));
+                    acc += len;
+                    near = far;
+                    seg = next;
+                }
+                if chain.is_empty() {
+                    continue;
+                }
+                // The piece that keeps its lanes ends them where the room ends.
+                let r = &mut self.node_radius[near.0 as usize];
+                *r = r.max(target - acc);
+                for c in chain {
+                    self.swallowed.insert(c, seg);
+                }
+            }
+        }
+        joins
+    }
+
+    /// [r30-junctions] The piece of an approach's arm that touches `node`:
+    /// the street itself, or for an arm with swallowed pieces
+    /// (`swallow_short_arms`) the piece at the junction. Directions and
+    /// anchors of an approach are taken from it.
+    pub fn arm_at(&self, roads: &RoadNetwork, segment: SegmentId, node: NodeId) -> SegmentId {
+        let touches = |s: SegmentId| roads.segments.get(s.0 as usize).is_some_and(|x| x.a == node || x.b == node);
+        if touches(segment) || self.swallowed.is_empty() {
+            return segment;
+        }
+        roads.streets_at(node).find(|s| self.swallowed.get(s) == Some(&segment)).unwrap_or(segment)
+    }
+
+    /// [r30-junctions] The street whose lanes stand for `segment`: itself,
+    /// or for a piece taken into a junction the street arriving in its
+    /// place.
+    pub fn lanes_of(&self, segment: SegmentId) -> SegmentId {
+        self.swallowed.get(&segment).copied().unwrap_or(segment)
     }
 
     pub(super) fn push_connector(&mut self, inc: LaneId, out: LaneId, nid: NodeId, approach: usize, radius: f32, approaches: usize) -> LaneId {

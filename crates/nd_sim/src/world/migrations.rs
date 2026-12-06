@@ -58,6 +58,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 11, name: "civic halls at most five storeys", stage: Stage::Settled, run: World::migrate_civic_floors },
     Migration { version: 12, name: "rescaled land value", stage: Stage::Settled, run: World::migrate_land_value },
     Migration { version: 13, name: "buildings cut into units", stage: Stage::Settled, run: World::migrate_units },
+    Migration { version: 14, name: "cars carried onto junctions built over short pieces", stage: Stage::Settled, run: World::migrate_swallowed_arms },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -234,6 +235,25 @@ impl World {
     /// [tenants] A save from before units: every building that can be let
     /// in parts is cut into units, its business keeping all it needs for
     /// its staff (nobody laid off), the rest to let.
+    /// [r30-junctions] (PT31-31) Junctions whose arms run on as short
+    /// pieces are built over them now (`LaneNetwork::swallow_short_arms`),
+    /// which numbers the lanes differently: the cars of an older save, whose
+    /// routes are lane numbers on the network as it was built then, are
+    /// carried onto the new lanes by geometry (`Traffic::carry_from`, as
+    /// across an edit). A city with no such junction is numbered as before.
+    fn migrate_swallowed_arms(&mut self) {
+        if self.traffic.net.swallowed.is_empty() {
+            return;
+        }
+        let mut old = crate::traffic::LaneNetwork::default();
+        old.legacy_arms = true;
+        old.rebuild(&self.roads);
+        let report = self.traffic.carry_from(&old.lanes);
+        for (_, car) in report.lost {
+            self.strand_car(car);
+        }
+    }
+
     fn migrate_units(&mut self) {
         let ids: Vec<BuildingId> = self.buildings.keys().collect();
         for id in ids {
