@@ -298,7 +298,8 @@ impl World {
         }
         self.refresh_planned_zoning();
         // [r30-ringlots] (PT31-30) A save from before the gap repair.
-        if std::mem::take(&mut self.parcel_cut.fill_gaps) {
+        // (`ND_NO_GAP_REPAIR` set: left out, for the probe's before.)
+        if std::mem::take(&mut self.parcel_cut.fill_gaps) && std::env::var_os("ND_NO_GAP_REPAIR").is_none() {
             self.fill_parcel_gaps();
         }
     }

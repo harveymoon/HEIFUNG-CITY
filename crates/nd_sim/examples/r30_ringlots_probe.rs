@@ -1,5 +1,5 @@
 //! [r30-ringlots] (PT31-30) Parcels round ring roads in a saved city,
-//! before the load's gap repair (the save read as already migrated) and
+//! before the load's gap repair (the `ND_NO_GAP_REPAIR`) and
 //! after it: parcels and usable (home-zonable) area within each group of
 //! rings and over the whole map, and the land within reach of a road that
 //! no parcel covers.
@@ -17,7 +17,9 @@ fn load(path: &str, skip_repair: bool) -> World {
         text = String::from_utf8(bytes).expect("utf8");
     }
     if skip_repair {
-        text = text.replacen("version: 13,", "version: 14,", 1);
+        std::env::set_var("ND_NO_GAP_REPAIR", "1");
+    } else {
+        std::env::remove_var("ND_NO_GAP_REPAIR");
     }
     World::from_ron(&text).expect("load")
 }
