@@ -81,11 +81,16 @@ pub const FILLET_MIN_TURN: f32 = 0.35;
 /// [r19-flags] Flag 32: the radius a straight road's sharp bend is rounded
 /// to, by what it is: a path 5 m, a two-lane street 16 m, an avenue 24 m,
 /// up to 40 m for the widest. Track keeps its own easing (`rail::track`).
-pub fn fillet_radius(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> f32 {
-    match kind {
+/// [r30-roads] A road for cars only (a highway, a slip road) is rounded at
+/// least as wide as an avenue (24 m): it is driven fast.
+pub fn fillet_radius(spec: crate::roads::WaySpec) -> f32 {
+    match spec.kind {
         RoadKind::Path => 5.0,
         RoadKind::Rail => 0.0,
-        RoadKind::Street => (8.0 + 4.0 * (lanes_fwd + lanes_bwd) as f32).clamp(14.0, 40.0),
+        RoadKind::Street => {
+            let r = (8.0 + 4.0 * spec.lanes() as f32).clamp(14.0, 40.0);
+            if spec.laying().motorway { r.max(24.0) } else { r }
+        }
     }
 }
 
@@ -972,7 +977,7 @@ mod tests {
     #[test]
     fn a_sharp_bend_is_rounded_and_a_kept_one_is_not() {
         let pts = [Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0), Vec2::new(100.0, 100.0)];
-        let r = fillet_radius(RoadKind::Street, 1, 1);
+        let r = fillet_radius(crate::roads::WaySpec::street(1, 1));
         assert!((r - 16.0).abs() < 1e-3);
         let (out, lv) = fillet_corners(&pts, &[], r, &[]);
         assert!(lv.is_empty());

@@ -120,6 +120,14 @@ impl World {
     /// or say why it cannot be built. Nothing is changed: the caller adds
     /// `gesture` to the project.
     pub fn plan_road(&self, req: &DrawRequest) -> Result<PlannedRoad, RoadRefusal> {
+        self.plan_road_laid(req).0
+    }
+
+    /// [r30-roads] `plan_road` and the road laid into the city as it
+    /// stands (`lay_preview` of its line as laid): what the hologram draws.
+    /// The pocket warnings are judged on that network, so one copy of the
+    /// city's roads serves the rules and the hologram.
+    pub fn plan_road_laid(&self, req: &DrawRequest) -> (Result<PlannedRoad, RoadRefusal>, super::lay::LaidPreview) {
         let kind = req.kind;
         let n = req.points.len();
         let mut points = req.points.clone();
@@ -154,7 +162,7 @@ impl World {
         // [r19-flags] Flag 32: a straight street's sharp bends rounded.
         if kind == RoadKind::Street && !req.curved && !req.hard_corners && !req.as_found && points.len() >= 3 {
             let keep: Vec<bool> = (0..points.len()).map(|i| req.snapped_at(i)).collect();
-            let r = crate::plan::fillet_radius(kind, req.lanes_fwd, req.lanes_bwd);
+            let r = crate::plan::fillet_radius(req.spec());
             (points, levels) = crate::plan::fillet_corners(&points, &levels, r, &keep);
         }
         let curved = req.curved && points.len() >= 3;
@@ -164,13 +172,15 @@ impl World {
         if req.curved {
             warnings.retain(|m| !m.starts_with("turns "));
         }
-        warnings.extend(self.road_trap_warnings(&built, &built_levels, kind, req.lanes_fwd, req.lanes_bwd));
+        let laid = crate::prof!("pr_lay_preview", self.lay_preview(None, &built, &built_levels, spec));
+        warnings.extend(self.traps_made_in(&laid.roads, spec).iter().map(crate::roads::trap_warning));
         let elevation = if levels.iter().any(|l| *l != 0.0) { levels } else { Vec::new() };
         let gesture = Gesture::Road { points, lanes_fwd: req.lanes_fwd, lanes_bwd: req.lanes_bwd, curved, kind, elevation, car_only: req.car_only };
         let road = PlannedRoad { gesture, built, built_levels, warnings, path };
-        match self.road_refusal(&road.built, &road.built_levels, spec) {
+        let out = match self.road_refusal(&road.built, &road.built_levels, spec) {
             Some(why) => Err(RoadRefusal { why, road }),
             None => Ok(road),
-        }
+        };
+        (out, laid)
     }
 }

@@ -230,19 +230,21 @@ impl World {
     /// streets nothing leads out of) that laying it would make, in words.
     /// Traffic is never routed into such a pocket (`LaneNetwork::trap`),
     /// so whatever stands there gets no deliveries, visits or services.
-    pub fn road_trap_warnings(&self, points: &[Vec2], levels: &[f32], kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Vec<String> {
-        self.road_traps(points, levels, kind, lanes_fwd, lanes_bwd).iter().map(crate::roads::trap_warning).collect()
+    /// [r30-roads] The road's use is laid with it (a one-way street set to
+    /// Mixed never becomes a slip road).
+    /// It is judged on the road as the build lays it (`lay_preview`).
+    pub fn road_trap_warnings(&self, points: &[Vec2], levels: &[f32], spec: crate::roads::WaySpec) -> Vec<String> {
+        let laid = self.lay_preview(None, points, levels, spec);
+        self.traps_made_in(&laid.roads, spec).iter().map(crate::roads::trap_warning).collect()
     }
 
-    /// [r5-fixes] `road_trap_warnings`' pockets.
-    pub fn road_traps(&self, points: &[Vec2], levels: &[f32], kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Vec<crate::roads::Trap> {
-        if kind != RoadKind::Street || points.len() < 2 || lanes_fwd + lanes_bwd == 0 {
+    /// [r5-fixes] The pockets a street of `spec` laid into `roads` (the
+    /// city's network with it, `lay_preview`) makes that the city has not.
+    pub fn traps_made_in(&self, roads: &crate::roads::RoadNetwork, spec: crate::roads::WaySpec) -> Vec<crate::roads::Trap> {
+        if spec.kind != RoadKind::Street || spec.lanes() == 0 {
             return Vec::new();
         }
-        let before = self.roads.traps();
-        let mut roads = self.roads.clone();
-        roads.add_polyline_levels(points, levels, lanes_fwd, lanes_bwd, kind);
-        new_traps(&before, &roads.traps())
+        new_traps(&self.roads.traps(), &roads.traps())
     }
 
     /// The city's own structures (`is_civic_structure`) that the active

@@ -177,7 +177,8 @@ impl World {
 
     /// `lay_preview` onto the network `base`, the rings' ages from `plan`.
     fn lay_preview_on(&self, base: &RoadNetwork, plan: &Plan, id: Option<GestureId>, pts: &[Vec2], levels: &[f32], spec: WaySpec) -> LaidPreview {
-        let mut roads: RoadNetwork = base.clone();
+        let mut roads: RoadNetwork = crate::prof!("lp_clone", base.clone());
+        let first_new = roads.nodes.len();
         let way = id.unwrap_or(GestureId(u64::MAX));
         let levels: Vec<f32> = (0..pts.len()).map(|i| levels.get(i).copied().unwrap_or(0.0)).collect();
         let mut stretches: Vec<(Vec<Vec2>, Vec<f32>)> = vec![(pts.to_vec(), levels.clone())];
@@ -204,7 +205,8 @@ impl World {
                 ways.push(w);
             }
         }
-        if roads.weld_close_street_nodes() {
+        // The city is welded already: only the nodes the road laid.
+        if crate::prof!("lp_weld", roads.weld_close_street_nodes_from(first_new)) {
             roads.classify();
         }
         // Its own pieces only: a stretch it shares with a way already there

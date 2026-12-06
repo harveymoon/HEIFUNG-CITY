@@ -465,21 +465,39 @@ impl RoadNetwork {
     /// Two street nodes this close always share asphalt. Whether any were
     /// joined.
     pub fn weld_close_street_nodes(&mut self) -> bool {
+        self.weld_close_street_nodes_from(0)
+    }
+
+    /// [r30-roads] `weld_close_street_nodes` for the nodes from `from` on
+    /// (a way just laid into a network welded already: the preview), each
+    /// welded with any node near it: the pairs the whole pass would weld,
+    /// without visiting every node of the city.
+    pub fn weld_close_street_nodes_from(&mut self, from: usize) -> bool {
         let street_at = |net: &Self, n: usize| net.nodes[n].segments.iter().any(|&s| {
             let g = net.segment(s);
             g.alive && g.is_street() && !g.is_motorway()
         });
+        let near = |net: &Self, p: Vec2| -> Vec<usize> {
+            net.segments_in_box(p - Vec2::splat(WELD_RADIUS + 1.0), p + Vec2::splat(WELD_RADIUS + 1.0)).flat_map(|s| [net.segment(s).a.0 as usize, net.segment(s).b.0 as usize]).collect()
+        };
+        let firsts: Vec<usize> = if from == 0 {
+            (0..self.nodes.len()).collect()
+        } else {
+            let mut v: Vec<usize> = (from..self.nodes.len()).flat_map(|n| near(self, self.nodes[n].pos).into_iter().chain([n])).collect();
+            v.sort_unstable();
+            v.dedup();
+            v
+        };
         let mut welded = false;
-        for a in 0..self.nodes.len() {
+        for a in firsts {
             if !street_at(self, a) {
                 continue;
             }
             let pa = self.nodes[a].pos;
             let la = self.nodes[a].level;
-            let close: Vec<usize> = self
-                .segments_in_box(pa - Vec2::splat(WELD_RADIUS + 1.0), pa + Vec2::splat(WELD_RADIUS + 1.0))
-                .flat_map(|s| [self.segment(s).a.0 as usize, self.segment(s).b.0 as usize])
-                .filter(|&b| b > a && self.nodes[b].pos.distance(pa) < WELD_RADIUS && (self.nodes[b].level - la).abs() < 0.5)
+            let close: Vec<usize> = near(self, pa)
+                .into_iter()
+                .filter(|&b| b > a && (a >= from || b >= from) && self.nodes[b].pos.distance(pa) < WELD_RADIUS && (self.nodes[b].level - la).abs() < 0.5)
                 .collect();
             for b in close {
                 if self.nodes[b].segments.is_empty() || !street_at(self, b) {
