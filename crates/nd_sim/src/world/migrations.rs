@@ -399,7 +399,10 @@ mod tests {
         let first = World::from_ron(&crate::world::legacy_save_text()).expect("legacy loads");
         let r = first.load_report.clone().expect("a load report");
         assert_eq!(r.from_version, 1);
-        assert_eq!(r.migrations, MIGRATIONS.iter().map(|m| m.name).collect::<Vec<_>>());
+        // Every one, in table order within its stage (the Data stage runs
+        // before the caches are rebuilt, the Settled after).
+        let order: Vec<&str> = [Stage::Data, Stage::Settled].iter().flat_map(|&st| MIGRATIONS.iter().filter(move |m| m.stage == st).map(|m| m.name)).collect();
+        assert_eq!(r.migrations, order);
         assert!(r.relay.is_some(), "a save from before the laying version is laid again");
         assert_eq!((first.version, first.laid_by), (SAVE_VERSION, LAYING_RULES));
         let second = World::from_ron(&first.to_ron().unwrap()).expect("loads again");
