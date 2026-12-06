@@ -31,6 +31,8 @@ mod noise;
 mod params;
 mod raster;
 mod routing;
+#[cfg(feature = "probes")]
+pub use routing::PROBE_OLD_NEAREST;
 pub mod site;
 pub mod shoreline;
 pub mod site_info;
@@ -266,6 +268,10 @@ pub struct Landscape {
     /// [r30-water] and its shore lines (`shoreline`).
     #[serde(skip)]
     site_polys: OnceLock<SiteShore>,
+    /// [r30-water] The site's water outlines as lots were cut against
+    /// before r30 (`site_water_polygons_stair`).
+    #[serde(skip)]
+    stair_polys: OnceLock<Vec<(Vec<Vec2>, Vec<Vec<Vec2>>)>>,
     #[serde(skip)]
     raster: OnceLock<Raster>,
     /// [r4-tiles] The coast and rivers carried on past the map ([`far`]).
@@ -288,7 +294,7 @@ pub struct Landscape {
 impl Default for Landscape {
     /// The flat map an old save had: no water, hills only outside the basin.
     fn default() -> Self {
-        Self { params: LandscapeParams::flat(), rivers: Vec::new(), lakes: Vec::new(), sea: None, hot_spots: Vec::new(), tiles: Vec::new(), site: None, site_polys: OnceLock::new(), raster: OnceLock::new(), far: OnceLock::new(), grown_sea: OnceLock::new(), water_cache: WaterCache::default(), owned_half: OnceLock::new() }
+        Self { params: LandscapeParams::flat(), rivers: Vec::new(), lakes: Vec::new(), sea: None, hot_spots: Vec::new(), tiles: Vec::new(), site: None, site_polys: OnceLock::new(), stair_polys: OnceLock::new(), raster: OnceLock::new(), far: OnceLock::new(), grown_sea: OnceLock::new(), water_cache: WaterCache::default(), owned_half: OnceLock::new() }
     }
 }
 

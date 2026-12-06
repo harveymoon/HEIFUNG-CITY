@@ -318,9 +318,14 @@ impl WaterGraph {
     }
 
     pub(super) fn nearest(&self, l: &Landscape, p: Vec2) -> Option<usize> {
-        // [r30-water] On a real site, in a river's water: that river (a
-        // wide water's side arm lies nearer other lines than its own).
-        if let Some(w) = l.site.as_ref().and_then(|_| l.water_at(p)).filter(|w| matches!(w.kind, WaterKind::River | WaterKind::Stream)) {
+        #[cfg(feature = "probes")]
+        let own = !PROBE_OLD_NEAREST.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(feature = "probes"))]
+        let own = true;
+        // [r30-water] On a real site under the water rules 3, in a river's
+        // water: that river (a wide water's side arm lies nearer other
+        // lines than its own). Older rules keep the nearest line.
+        if let Some(w) = l.site.as_ref().filter(|s| own && s.rules >= 3).and_then(|_| l.water_at(p)).filter(|w| matches!(w.kind, WaterKind::River | WaterKind::Stream)) {
             if let Some(r) = l.rivers.get(w.index) {
                 let base: usize = l.rivers[..w.index].iter().map(|r| r.points.len()).sum();
                 return Some(base + r.nearest(p).0);
@@ -539,3 +544,8 @@ impl WaterGraph {
         Some(out)
     }
 }
+
+/// [r30-water] Probes only: route from the nearest line as before r30
+/// (for the before/after route numbers).
+#[cfg(feature = "probes")]
+pub static PROBE_OLD_NEAREST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

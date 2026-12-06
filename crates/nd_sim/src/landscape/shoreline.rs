@@ -223,11 +223,41 @@ pub fn smooth(ring: &Ring, lo: Vec2, hi: Vec2) -> Ring {
             m += 1;
         }
     }
-    let bad = out.len() < 3 || area(&out).abs() < 1.0 || area(&out).signum() != area(orig).signum() || (out.len() <= 4000 && crate::geom::self_intersects(&out));
+    let bad = out.len() < 3 || area(&out).abs() < 1.0 || area(&out).signum() != area(orig).signum() || crosses_itself(&out);
     if bad {
         return ring.clone();
     }
     Ring { pts: out, side }
+}
+
+/// Does a ring cross itself? Its edges are put in 20 m squares and only
+/// edges sharing a square are tested, so a long ring is checked as well as
+/// a short one (a crossing ring is dropped by the lot cutter's mask).
+pub fn crosses_itself(pts: &[Vec2]) -> bool {
+    let n = pts.len();
+    if n < 4 {
+        return false;
+    }
+    if n <= 64 {
+        return crate::geom::self_intersects(pts);
+    }
+    const SQ: f32 = 20.0;
+    let mut grid: std::collections::HashMap<(i32, i32), Vec<usize>> = Default::default();
+    for e in 0..n {
+        let (a, b) = (pts[e], pts[(e + 1) % n]);
+        let (lo, hi) = (a.min(b), a.max(b));
+        for y in (lo.y / SQ).floor() as i32..=(hi.y / SQ).floor() as i32 {
+            for x in (lo.x / SQ).floor() as i32..=(hi.x / SQ).floor() as i32 {
+                grid.entry((x, y)).or_default().push(e);
+            }
+        }
+    }
+    let adjacent = |e: usize, f: usize| (e + 1) % n == f || (f + 1) % n == e;
+    grid.values().any(|es| {
+        es.iter().enumerate().any(|(k, &e)| {
+            es[k + 1..].iter().any(|&f| e != f && !adjacent(e, f) && crate::geom::segments_cross(pts[e], pts[(e + 1) % n], pts[f], pts[(f + 1) % n]))
+        })
+    })
 }
 
 /// Douglas-Peucker on an open run: every point but the last.
@@ -288,6 +318,20 @@ pub fn shore_runs(ring: &Ring, lo: Vec2, hi: Vec2) -> Vec<Vec<Vec2>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_ring_that_crosses_itself_is_caught() {
+        // A ring of 5000 points round a 500 m circle: fine; with two of its
+        // points swapped far apart it crosses itself.
+        let ring: Vec<Vec2> = (0..5000).map(|k| Vec2::from_angle(k as f32 / 5000.0 * std::f32::consts::TAU) * 250.0).collect();
+        assert!(!crosses_itself(&ring));
+        let mut bad = ring.clone();
+        bad.swap(100, 2600);
+        assert!(crosses_itself(&bad));
+        // Short rings: the plain check.
+        let bow = [Vec2::ZERO, Vec2::new(10.0, 10.0), Vec2::new(10.0, 0.0), Vec2::new(0.0, 10.0)];
+        assert!(crosses_itself(&bow));
+    }
 
     /// A disc of water of radius `r` round `c` as a signed distance.
     fn disc(c: Vec2, r: f32) -> impl Fn(usize, usize) -> f32 {

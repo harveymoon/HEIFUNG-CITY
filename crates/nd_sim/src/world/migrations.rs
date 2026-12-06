@@ -59,6 +59,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 12, name: "rescaled land value", stage: Stage::Settled, run: World::migrate_land_value },
     Migration { version: 13, name: "buildings cut into units", stage: Stage::Settled, run: World::migrate_units },
     Migration { version: 14, name: "real-site lakes that are a river's water", stage: Stage::Data, run: World::migrate_river_lakes },
+    Migration { version: 15, name: "real-site lots keep their waterfront", stage: Stage::Data, run: World::migrate_stair_lots },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -250,6 +251,17 @@ impl World {
     fn migrate_river_lakes(&mut self) {
         if let Some(what) = self.landscape.upgrade_site_water() {
             eprintln!("load: {what}");
+        }
+    }
+
+    /// [r30-water] A city on a real site from before the smooth waterline:
+    /// its lots were cut against the stair-stepped outlines, so their
+    /// frontage on the water keeps being judged by those
+    /// (`ShoreState::stair_lots`, `mark_shore_lots`); only lots cut since
+    /// are judged by the smooth line.
+    fn migrate_stair_lots(&mut self) {
+        if self.landscape.site_ground().is_some() {
+            self.shore.stair_lots = self.lots.keys().collect();
         }
     }
 

@@ -684,9 +684,10 @@ Citizens are rendered from their simulated positions every frame.
   (`upgrade_site_water`). Ports and docks say which rule refused (`lake_rule`, `way_out_problem`).
   The waterline lots are cut against and the shore drawn along is one: marching squares on the
   signed water distance (0.5 m up the bank), smoothed (no point moved over 2.5 m) and thinned
-  (1.5 m), in 600 m blocks (`water_polygons`, `site_shore_lines`). The importer (wi_convert
-  `river_water`) keeps still water a mapped river runs through, or that runs off the map with a
-  river through it, as river.
+  (1.5 m), in 600 m blocks (`water_polygons`, `site_shore_lines`). Lots of a site city from before
+  (save migration 15, `ShoreState::stair_lots`) keep judging their water frontage by the old stair
+  outlines they were cut against (`mark_shore_lots`), so a load changes no lot's waterfront. Under
+  rules 3 a boat in a river's water joins the water graph on that river's own line.
 - **The shore** (`nd_sim::shore`, `world/shore.rs`, [waterfront]). *Waterfront lots*: where a
   street or path runs within 80 m (`zoning::SHORE_REACH`, from its corridor) of a river, lake or
   the sea, the land past the usual 60 m reach that runs down to the water (and borders the road's

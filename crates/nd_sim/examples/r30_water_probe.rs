@@ -10,7 +10,16 @@
 //! - `lots <save.ron> [stores_dir]`: cut the parcels afresh against the old
 //!   (stair-stepped, sites only) and the new water outlines: waterside
 //!   parcels, slivers, shards, how far their shore side is from the drawn
-//!   waterline, area over the water.
+//!   waterline, area over the water; where the parcels that went went;
+//!   with `ND_PICS=<dir>` pictures of the three stretches of shore with
+//!   the most waterside parcels, before | after.
+//! - `routes <site.hfsite>...`: a new game's water on each site; boat
+//!   routes from docks on its rivers and streams (out to the map's edge
+//!   and dock to dock) with the water graph's nearest node as before r30
+//!   and as now: how many change and by how much.
+//! - `shore <save.ron> [stores_dir]`: load a save and print what the
+//!   remote `shore` command counts (waterfront lots, vacant ones, frontage)
+//!   and how many lots are still judged by the old outlines.
 use nd_sim::landscape::site::SiteWater;
 use nd_sim::landscape::WaterKind;
 use nd_sim::ports::{Port, PortKind};
@@ -24,7 +33,9 @@ fn main() {
         Some("maps") => maps(&args[2], &args[3..]),
         Some("port") => port(&load(&args[2], args.get(3))),
         Some("lots") => lots(&load(&args[2], args.get(3))),
-        _ => eprintln!("usage: maps <out_dir> <site>... | port <save> [stores] | lots <save> [stores]"),
+        Some("shore") => shore(&load(&args[2], args.get(3))),
+        Some("routes") => routes(&args[2..]),
+        _ => eprintln!("usage: maps <out_dir> <site>... | port <save> [stores] | lots <save> [stores] | shore <save> [stores]"),
     }
 }
 
@@ -147,7 +158,7 @@ fn port(w: &World) {
 }
 
 /// Numbers for the parcels cut against one set of water outlines.
-fn measure(w: &World, polys: &[(Vec<Vec2>, Vec<Vec<Vec2>>)], tag: &str) {
+fn measure(w: &World, polys: &[(Vec<Vec2>, Vec<Vec<Vec2>>)], tag: &str) -> Vec<Parcel> {
     let land = &w.landscape;
     let mask = WaterMask::new(polys);
     let h = w.parcel_half();
@@ -224,16 +235,171 @@ fn measure(w: &World, polys: &[(Vec<Vec2>, Vec<Vec<Vec2>>)], tag: &str) {
         gap,
         wet_area
     );
+    parcels
+}
+
+/// Is a parcel on the water (by the mask it was cut against)?
+fn waterside(p: &Parcel, mask: &WaterMask) -> bool {
+    p.water_frontage > 0.5 || mask.touches(&p.polygon, 1.2)
+}
+
+fn sliver(p: &Parcel) -> bool {
+    let perim = (0..p.polygon.len()).map(|k| p.polygon[k].distance(p.polygon[(k + 1) % p.polygon.len()])).sum::<f32>();
+    p.area >= 150.0 && 4.0 * std::f32::consts::PI * p.area / perim.powi(2) < 0.2
+}
+
+/// Parcels by 50 m square, for finding which holds a point.
+fn index(ps: &[Parcel]) -> std::collections::HashMap<(i32, i32), Vec<usize>> {
+    let mut g: std::collections::HashMap<(i32, i32), Vec<usize>> = Default::default();
+    for (i, p) in ps.iter().enumerate() {
+        let (lo, hi) = nd_sim::geom::bounds(&p.polygon);
+        for y in (lo.y / 50.0).floor() as i32..=(hi.y / 50.0).floor() as i32 {
+            for x in (lo.x / 50.0).floor() as i32..=(hi.x / 50.0).floor() as i32 {
+                g.entry((x, y)).or_default().push(i);
+            }
+        }
+    }
+    g
+}
+
+fn holder(ps: &[Parcel], g: &std::collections::HashMap<(i32, i32), Vec<usize>>, q: Vec2) -> Option<usize> {
+    g.get(&((q.x / 50.0).floor() as i32, (q.y / 50.0).floor() as i32))?.iter().copied().find(|&i| nd_sim::geom::point_in_polygon(q, &ps[i].polygon))
+}
+
+/// Where the parcels of the old cut that have no parcel of the new cut
+/// at their centre went (and the other way round).
+fn explain(w: &World, before: &[Parcel], old: &WaterMask, after: &[Parcel], new: &WaterMask) {
+    let land = &w.landscape;
+    let (gb, ga) = (index(before), index(after));
+    let area = |ps: &[Parcel], m: &WaterMask, side: bool| ps.iter().filter(|p| !side || waterside(p, m)).map(|p| p.area).sum::<f32>();
+    println!("  parcels {} -> {} ({:+}); their area {:.1} -> {:.1} ha; waterside {} -> {}, area {:.1} -> {:.1} ha",
+        before.len(), after.len(), after.len() as i64 - before.len() as i64,
+        area(before, old, false) / 1e4, area(after, new, false) / 1e4,
+        before.iter().filter(|p| waterside(p, old)).count(), after.iter().filter(|p| waterside(p, new)).count(),
+        area(before, old, true) / 1e4, area(after, new, true) / 1e4);
+    let mut gone: std::collections::BTreeMap<&str, (usize, f32)> = Default::default();
+    for (bi, p) in before.iter().enumerate() {
+        let into = holder(after, &ga, p.center);
+        let why = match into {
+            // Kept (perhaps reshaped): the new parcel's centre is in it too.
+            Some(i) if after[i].center.distance(p.center) < 1.0 || holder(before, &gb, after[i].center) == Some(bi) => continue,
+            Some(_) => if waterside(p, old) { "waterside, merged into a neighbour (its centre lies in a bigger new parcel)" } else { "inland, merged into a neighbour" },
+            None if land.is_water(p.center) => "its centre is over the water (a pocket of the stair outline)",
+            None if p.area < 150.0 => "a shard (under 150 m²) with no parcel there now",
+            None => "no parcel there now (the cut left the ground as shore)",
+        };
+        let e = gone.entry(why).or_default();
+        e.0 += 1;
+        e.1 += p.area;
+    }
+    for (why, (n, a)) in &gone {
+        println!("    old parcels gone: {n} ({:.0} m²): {why}", a);
+    }
+    let fresh = after.iter().filter(|p| holder(before, &gb, p.center).is_none()).count();
+    println!("    new parcels where the old cut had none at their centre: {fresh}");
+}
+
+/// Before | after pictures of the stretches of shore with the most
+/// waterside parcels (1 m a pixel, 500 m square).
+type Polys = [(Vec<Vec2>, Vec<Vec<Vec2>>)];
+
+#[allow(clippy::too_many_arguments)]
+fn pictures(w: &World, dir: &str, tag: &str, before: &[Parcel], old: &WaterMask, old_polys: &Polys, after: &[Parcel], new: &WaterMask, new_polys: &Polys) {
+    std::fs::create_dir_all(dir).ok();
+    let land = &w.landscape;
+    let mut count: std::collections::HashMap<(i32, i32), usize> = Default::default();
+    for p in before.iter().filter(|p| waterside(p, old)) {
+        *count.entry(((p.center.x / 500.0).floor() as i32, (p.center.y / 500.0).floor() as i32)).or_default() += 1;
+    }
+    let mut cells: Vec<((i32, i32), usize)> = count.into_iter().collect();
+    cells.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let mut picked: Vec<(i32, i32)> = Vec::new();
+    for (c, _) in cells {
+        if picked.iter().all(|p| (p.0 - c.0).abs() > 1 || (p.1 - c.1).abs() > 1) {
+            picked.push(c);
+        }
+        if picked.len() == 3 {
+            break;
+        }
+    }
+    const S: usize = 500;
+    for (n, c) in picked.iter().enumerate() {
+        let lo = Vec2::new(c.0 as f32 * 500.0, c.1 as f32 * 500.0);
+        let mut px = vec![[0u8; 3]; (2 * S + 10) * S];
+        for (panel, (ps, mask, polys)) in [(before, old, old_polys), (after, new, new_polys)].into_iter().enumerate() {
+            let g = index(ps);
+            let x0 = panel * (S + 10);
+            for row in 0..S {
+                for col in 0..S {
+                    let q = lo + Vec2::new(col as f32 + 0.5, (S - 1 - row) as f32 + 0.5);
+                    let rgb = match holder(ps, &g, q) {
+                        Some(_) if land.is_water(q) => [200, 40, 200],
+                        Some(i) if ps[i].area < 150.0 && waterside(&ps[i], mask) => [240, 140, 30],
+                        Some(i) if sliver(&ps[i]) && waterside(&ps[i], mask) => [220, 40, 40],
+                        Some(i) if waterside(&ps[i], mask) => [235, 220, 120],
+                        Some(_) => [190, 210, 170],
+                        None if land.is_water(q) => [50, 90, 170],
+                        None => [120, 120, 120],
+                    };
+                    px[row * (2 * S + 10) + x0 + col] = rgb;
+                }
+            }
+            let mut plot = |p: Vec2, rgb: [u8; 3]| {
+                let (cx, cy) = ((p.x - lo.x).floor() as i64, (S as f32 - 1.0 - (p.y - lo.y)).floor() as i64);
+                if cx >= 0 && cy >= 0 && (cx as usize) < S && (cy as usize) < S {
+                    px[cy as usize * (2 * S + 10) + x0 + cx as usize] = rgb;
+                }
+            };
+            let mut line = |a: Vec2, b: Vec2, rgb: [u8; 3]| {
+                let steps = (a.distance(b) * 2.0).ceil().max(1.0) as usize;
+                for k in 0..=steps {
+                    plot(a.lerp(b, k as f32 / steps as f32), rgb);
+                }
+            };
+            for p in ps {
+                let m = p.polygon.len();
+                for k in 0..m {
+                    line(p.polygon[k], p.polygon[(k + 1) % m], [40, 40, 40]);
+                }
+            }
+            // The outline the parcels were cut against.
+            for (o, holes) in polys {
+                for r in std::iter::once(o).chain(holes.iter()) {
+                    let m = r.len();
+                    for k in 0..m {
+                        line(r[k], r[(k + 1) % m], [0, 230, 230]);
+                    }
+                }
+            }
+        }
+        let path = format!("{dir}/{tag}_lots_{n}_at_{:.0}_{:.0}.ppm", lo.x + 250.0, lo.y + 250.0);
+        let mut f = std::fs::File::create(&path).unwrap();
+        write!(f, "P6\n{} {S}\n255\n", 2 * S + 10).unwrap();
+        f.write_all(&px.concat()).unwrap();
+        println!("  picture {path} (left: old cut, right: new; yellow waterside, red sliver, orange shard, magenta parcel over the water, cyan the outline cut against)");
+    }
+}
+
+/// What the remote `shore` command counts, after the load.
+fn shore(w: &World) {
+    let lots: Vec<&nd_sim::Lot> = w.lots.values().filter(|l| l.shore.is_waterfront()).collect();
+    println!(
+        "  waterfront lots {}, vacant {}, frontage {:.2} m; lots judged by the old outlines {} of {}",
+        lots.len(),
+        lots.iter().filter(|l| l.building.is_none() && l.usable() && !l.shore.beach).count(),
+        lots.iter().map(|l| l.shore.frontage).sum::<f32>(),
+        w.shore.stair_lots.len(),
+        w.lots.len()
+    );
 }
 
 fn lots(w: &World) {
     let land = &w.landscape;
-    #[cfg(feature = "probes")]
-    if let Some(old) = land.site_water_polygons_stair() {
+    let before = land.site_water_polygons_stair().map(|old| {
         let v: usize = old.iter().map(|p| p.0.len() + p.1.iter().map(|h| h.len()).sum::<usize>()).sum();
         println!("  old outlines: {} pieces, {v} points", old.len());
-        measure(w, &old, "before (stair-stepped outlines)");
-    }
+        (measure(w, old, "before (stair-stepped outlines)"), WaterMask::new(old), old.to_vec())
+    });
     let new = land.water_polygons();
     let v: usize = new.iter().map(|p| p.0.len() + p.1.iter().map(|h| h.len()).sum::<usize>()).sum();
     println!("  new outlines: {} pieces, {v} points", new.len());
@@ -263,9 +429,67 @@ fn lots(w: &World) {
             }
         }
     }
-    measure(w, &new, if land.site_ground().is_some() { "after (smooth waterline)" } else { "generated map (outlines unchanged)" });
+    let after = measure(w, &new, if land.site_ground().is_some() { "after (smooth waterline)" } else { "generated map (outlines unchanged)" });
+    if let Some((before, old, old_polys)) = &before {
+        let new_mask = WaterMask::new(&new);
+        explain(w, before, old, &after, &new_mask);
+        if let Ok(dir) = std::env::var("ND_PICS") {
+            let tag = std::env::var("ND_TAG").unwrap_or_else(|_| "save".into());
+            pictures(w, &dir, &tag, before, old, old_polys, &after, &new_mask, &new);
+        }
+    }
     // The lots as saved: how many front the water.
     let mask = WaterMask::new(&new);
     let saved = w.lots.values().filter(|l| mask.touches(&l.polygon, 1.2)).count();
     println!("  saved lots touching the water: {saved} of {}", w.lots.len());
+}
+
+fn routes(sites: &[String]) {
+    use std::sync::atomic::Ordering;
+    for path in sites {
+        let bytes = std::fs::read(path).expect("site");
+        let start = [[0.0f32, 0.0], [1200.0, 0.0], [-1200.0, 0.0], [0.0, 1200.0], [0.0, -1200.0], [2400.0, 2400.0], [-2400.0, -2400.0]]
+            .iter()
+            .find_map(|o| nd_sim::landscape::Landscape::from_site(&bytes, &nd_sim::landscape::site::SiteStart { offset: *o, ..Default::default() }).ok());
+        let Some(land) = start else {
+            println!("{path}: no start fits");
+            continue;
+        };
+        let rules = land.site_ground().map_or(0, |s| s.rules);
+        // Docks: a point 12 m out from the shore of a river or stream,
+        // every 120 m of the land owned.
+        let half = land.land_half() - 60.0;
+        let mut docks = Vec::new();
+        let mut y = -half;
+        while y < half {
+            let mut x = -half;
+            while x < half {
+                if let Some(s) = land.nearest_shore(Vec2::new(x, y), 60.0) {
+                    let q = s.point + s.seaward * 12.0;
+                    if matches!(s.water.kind, WaterKind::River | WaterKind::Stream) && land.is_water(q) && docks.iter().all(|d: &Vec2| d.distance(q) > 80.0) {
+                        docks.push(q);
+                    }
+                }
+                x += 120.0;
+            }
+            y += 120.0;
+        }
+        let pairs: Vec<(Vec2, Option<Vec2>)> = (0..docks.len()).map(|k| (docks[k], Some(docks[(k * 7 + 3) % docks.len()]))).filter(|(a, b)| b.is_some_and(|b| b.distance(*a) > 300.0)).collect();
+        let len = |r: &Option<Vec<Vec2>>| r.as_ref().map(|r| r.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>());
+        let mut res = Vec::new();
+        for old in [true, false] {
+            nd_sim::landscape::PROBE_OLD_NEAREST.store(old, Ordering::Relaxed);
+            let (to, outs) = land.water_routes_batch(&pairs, &docks);
+            res.push((to.iter().map(len).collect::<Vec<_>>(), outs.iter().map(|o| o.first().map(|(_, r)| r.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>())).collect::<Vec<_>>()));
+        }
+        nd_sim::landscape::PROBE_OLD_NEAREST.store(false, Ordering::Relaxed);
+        let cmp = |a: &[Option<f32>], b: &[Option<f32>]| {
+            let found = (a.iter().filter(|x| x.is_some()).count(), b.iter().filter(|x| x.is_some()).count());
+            let changed: Vec<f32> = a.iter().zip(b).filter_map(|(x, y)| match (x, y) { (Some(x), Some(y)) if (x - y).abs() > 1.0 => Some(y - x), _ => None }).collect();
+            let lost = a.iter().zip(b).filter(|(x, y)| x.is_some() != y.is_some()).count();
+            let worst = changed.iter().fold(0.0f32, |m, d| if d.abs() > m.abs() { *d } else { m });
+            format!("found {} -> {}, {} changed by over 1 m (largest {:+.0} m), {} found by one rule only", found.0, found.1, changed.len(), worst, lost)
+        };
+        println!("{}: rules {rules}, {} docks on rivers and streams; dock to dock ({} pairs): {}; out to the edge: {}", std::path::Path::new(path).file_stem().unwrap().to_string_lossy(), docks.len(), pairs.len(), cmp(&res[0].0, &res[1].0), cmp(&res[0].1, &res[1].1));
+    }
 }

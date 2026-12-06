@@ -952,7 +952,7 @@ fn side_arms(n: usize, nodes: &[usize], d: &[f32], pos: &dyn Fn(usize) -> Vec2, 
                 }
             }
         }
-        if comp.len() < 200 {
+        if comp.len() < ARM_MIN_NODES {
             continue;
         }
         let set: std::collections::HashSet<usize> = comp.iter().copied().collect();
@@ -972,6 +972,9 @@ fn side_arms(n: usize, nodes: &[usize], d: &[f32], pos: &dyn Fn(usize) -> Vec2, 
 /// Water at least this far from a wide water's middle line (and over 0.6
 /// of its width) is a side arm.
 const ARM_REACH: f32 = 300.0;
+/// A side arm holds at least this many nodes past that reach (2 ha): less
+/// is a bay of the main water, which its own channel serves.
+const ARM_MIN_NODES: usize = 200;
 
 /// A channel's middle line smoothed (ends kept) and thinned to a point
 /// every 40 m or so.
@@ -1875,6 +1878,7 @@ impl Landscape {
         s.field = OnceLock::new();
         let _ = s.field.set(Arc::new(now.field));
         self.site_polys = OnceLock::new();
+        self.stair_polys = OnceLock::new();
         self.far = OnceLock::new();
         self.water_cache = WaterCache::default();
         (kept > 0 || emptied > 0).then(|| format!("{emptied} lakes are river water now ({kept} new channels)"))
@@ -1903,6 +1907,10 @@ impl Landscape {
             Some(r) if r & LAKE_EDGE == 0 && r & LAKE_JOINED == 0 => "this lake does not reach the map's edge and no river runs into it",
             Some(r) if r & LAKE_EDGE == 0 => "a river runs into this lake but the lake does not reach the map's edge",
             Some(r) if r & LAKE_JOINED == 0 => "this lake runs off the map but no river runs into it (only streams, if any)",
+            // [r30-water] Today's rules make it river water, but this
+            // city's water could not be moved on to them (its saved rivers
+            // and lakes do not match the site file, or the file is missing).
+            Some(r) if r & LAKE_RIVER == 0 && self.site.as_ref().is_some_and(|s| s.rules < RULES) => "this lake would be river water by today's rules, but this city's water was saved by older ones and could not be moved on (its rivers and lakes do not match the site file)",
             Some(_) => "this lake's channel could not be traced",
         }
     }
@@ -2013,12 +2021,17 @@ impl Landscape {
     }
 
     /// [r30-water] The outlines lots were cut against before r30 (traced
-    /// along the grid cells' edges, thinned by 3.6 m), for the probes'
-    /// before/after numbers.
-    #[cfg(feature = "probes")]
-    pub fn site_water_polygons_stair(&self) -> Option<Vec<(Vec<Vec2>, Vec<Vec<Vec2>>)>> {
-        const BLOCK: usize = 60;
+    /// along the grid cells' edges, thinned by 3.6 m): lots cut against
+    /// them keep judging their frontage on the water by them
+    /// (`World::mark_shore_lots`), and the probes' before/after numbers.
+    /// None on a generated map.
+    pub fn site_water_polygons_stair(&self) -> Option<&[(Vec<Vec2>, Vec<Vec<Vec2>>)]> {
         let f = self.site_field()?;
+        Some(self.stair_polys.get_or_init(|| self.trace_stair_polygons(f)))
+    }
+
+    fn trace_stair_polygons(&self, f: &SiteField) -> Vec<(Vec<Vec2>, Vec<Vec<Vec2>>)> {
+        const BLOCK: usize = 60;
         let n = f.n;
         let reach = self.land_half() + 300.0;
         let lo = |o: f32| ((-reach - o) / CELL).floor().clamp(0.0, (n - 1) as f32) as usize;
@@ -2048,7 +2061,7 @@ impl Landscape {
             }
             bj = ej;
         }
-        Some(out)
+        out
     }
 
     /// [r30-water] Debug: the rings of the block of the lot outlines that
@@ -2174,6 +2187,71 @@ impl Landscape {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [r30-water] A wide water on a 10 m grid: a band `band` nodes tall
+    /// across the grid (its middle line along y = 100 nodes) and an arm
+    /// `arm_w` nodes wide running `arm_l` nodes on north from its top, as
+    /// (nodes, signed distance, middle line).
+    fn band_with_arm(arm_w: usize, arm_l: usize) -> (usize, Vec<usize>, Vec<f32>, Vec<Vec2>) {
+        let n = 220;
+        let band = 60;
+        let (b0, b1) = (100 - band / 2, 100 + band / 2);
+        let wet = |i: usize, j: usize| (b0..b1).contains(&j) || ((100..100 + arm_w).contains(&i) && (b1..b1 + arm_l).contains(&j));
+        let nodes: Vec<usize> = (0..n * n).filter(|&k| wet(k % n, k / n)).collect();
+        // Distance to the nearest dry node, in metres (negative in the water).
+        let mut d = vec![CELL; n * n];
+        for &k in &nodes {
+            let (i, j) = ((k % n) as i64, (k / n) as i64);
+            let mut m = 40.0f32;
+            for y in (j - 40).max(0)..(j + 40).min(n as i64) {
+                for x in (i - 40).max(0)..(i + 40).min(n as i64) {
+                    if !wet(x as usize, y as usize) {
+                        m = m.min((((x - i).pow(2) + (y - j).pow(2)) as f32).sqrt());
+                    }
+                }
+            }
+            d[k] = -m * CELL;
+        }
+        let line = vec![Vec2::new(0.0, 100.0 * CELL), Vec2::new((n - 1) as f32 * CELL, 100.0 * CELL)];
+        (n, nodes, d, line)
+    }
+
+    fn arms_of(arm_w: usize, arm_l: usize) -> (Vec<(Vec<usize>, u16)>, Vec<River>) {
+        let (n, nodes, d, line) = band_with_arm(arm_w, arm_l);
+        let pos = |k: usize| Vec2::new((k % n) as f32, (k / n) as f32) * CELL;
+        let width = 600.0;
+        let mut rivers = vec![River { points: line.clone(), width, current: 1.0, stream: false }];
+        let mut narrow = vec![false];
+        let arms = side_arms(n, &nodes, &d, &pos, &line, (width * 0.6).max(ARM_REACH), &mut rivers, &mut narrow);
+        (arms, rivers)
+    }
+
+    #[test]
+    fn a_long_side_arm_of_a_wide_water_gets_its_own_channel() {
+        // A 200 m wide arm running 600 m on past a 600 m wide water (the
+        // Washington Channel beside the Potomac, smaller).
+        let (arms, rivers) = arms_of(20, 60);
+        assert_eq!(arms.len(), 1, "one side arm");
+        let r = &rivers[1];
+        assert!(!r.stream && r.width >= 150.0 && r.width <= 250.0, "about as wide as the arm: {}", r.width);
+        // From the arm's far end out to the main water, down its middle.
+        let (a, b) = (r.points[0], *r.points.last().unwrap());
+        assert!(a.y >= 1800.0 && b.y <= 1400.0, "runs out of the arm: {a} -> {b}");
+        // Inside the arm, and down its middle away from its ends.
+        assert!(r.points.iter().all(|p| (1000.0..=1190.0).contains(&p.x)), "in the arm: {:?}", r.points);
+        assert!(r.points.iter().filter(|p| (1450.0..=1750.0).contains(&p.y)).all(|p| (p.x - 1095.0).abs() <= 20.0), "down the middle: {:?}", r.points);
+        assert_eq!(arms[0].1, L_RIVER + 1);
+    }
+
+    #[test]
+    fn a_short_bay_or_a_small_arm_stays_with_the_main_water() {
+        // A bay that never reaches past 0.6 of the width from the middle.
+        let (arms, rivers) = arms_of(20, 5);
+        assert!(arms.is_empty() && rivers.len() == 1, "a bay is no arm");
+        // An arm past the reach but under 2 ha there (10 x 19 nodes).
+        let (arms, rivers) = arms_of(10, 25);
+        assert!(arms.is_empty() && rivers.len() == 1, "a small arm is no arm");
+    }
 
     #[test]
     fn base64_round_trips() {
