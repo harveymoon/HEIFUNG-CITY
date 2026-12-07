@@ -101,7 +101,7 @@ fn the_far_landscape_is_deterministic_per_seed() {
         let far = FarLand::new(&w.landscape);
         let exits: Vec<Vec2> = way_ends(w).iter().map(|e| e.dir).collect();
         let t = place(&far, &exits, &|p| far.natural(p));
-        let sk: Vec<MeshData> = t.iter().flat_map(|t| { let s = skyline(t, &|o| far.natural(t.pos + o) - t.ground); [s.towers, s.lights, s.glow] }).collect();
+        let sk: Vec<MeshData> = t.iter().flat_map(|t| { let s = skyline(t, &|o| far.natural(t.pos + o) - t.ground); [s.towers, s.base, s.lights, s.glow] }).collect();
         (format!("{t:?}"), hash(&sk))
     };
     assert_eq!(ground(&a), ground(&b));
@@ -258,6 +258,45 @@ fn towns_stand_where_the_ways_lead() {
             assert!(towns.iter().any(|t| t.on_way && t.pos.x > 3000.0), "{preset:?}: no town east: {towns:?}");
             assert!(towns.iter().any(|t| t.on_way && t.pos.x < -3000.0), "{preset:?}: no town west: {towns:?}");
         }
+    }
+}
+
+/// [r31-faraway] (P25-3, "far towns float") Past the fog a town fades
+/// into the haze from its ground up: no block shows at its foot, the low
+/// sprawl is faint, the tall towers come out of it; street lights are dim.
+/// The solid copy (`base`) is the same blocks at full alpha.
+#[test]
+fn a_far_town_fades_into_the_haze_from_the_ground_up() {
+    let w = world(LandscapePreset::RiverValley, 2, Climate::Temperate);
+    let far = FarLand::new(&w.landscape);
+    let exits: Vec<Vec2> = way_ends(&w).iter().map(|e| e.dir).collect();
+    let towns = place(&far, &exits, &|p| far.natural(p));
+    assert!(!towns.is_empty());
+    for t in &towns {
+        let ground = |o: Vec2| far.natural(t.pos + o) - t.ground;
+        let s = skyline(t, &ground);
+        let (m, b) = (&s.towers, &s.base);
+        assert_eq!(m.positions, b.positions, "the same blocks");
+        assert_eq!(m.indices, b.indices);
+        assert!(b.colors.iter().all(|c| c[3] == 1.0), "the base is solid");
+        let mut tall_tops = 0;
+        for (p, c) in m.positions.iter().zip(&m.colors) {
+            let above = p[1] - ground(Vec2::new(p[0], p[2]));
+            // Nothing solid down at the ground (within a block's width of
+            // slope), and only what stands well up shows fully.
+            // (Feet are shaded 1, roofs darker.)
+            if c[0] == 1.0 {
+                assert_eq!(c[3], 0.0, "a block's foot shows at {above:.1} m");
+            } else if above < 8.0 && above > -1.0 {
+                assert!(c[3] < 0.3, "a low roof shows at {above:.1} m: {}", c[3]);
+            }
+            if c[3] > 0.99 {
+                assert!(above > towns::HAZE_LAYER - 30.0, "solid only high up: {above:.1} m");
+                tall_tops += 1;
+            }
+        }
+        assert!(tall_tops > 0 || t.peak < towns::HAZE_LAYER, "the towers come out of the haze");
+        assert!(towns::haze_fade(0.0) == 0.0 && towns::haze_fade(towns::HAZE_LAYER) == 1.0);
     }
 }
 

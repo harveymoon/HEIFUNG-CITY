@@ -1619,6 +1619,17 @@ fn trees_on_steep_ground_are_short() {
     let mid = steep_tree_scale(|p| p.x * 0.6, Vec2::ZERO);
     assert!(mid > 0.65 && mid < 0.8, "{mid}");
     assert_eq!(steep_tree_scale(|p| p.x * 0.7 + p.y * 0.8, Vec2::ZERO), 0.4);
+    // [r31-faraway] (r25-flags review) Short, but not wider than tall:
+    // the smallest crag tree of each kind (height range low end x 0.4)
+    // against the widest crown (radius range high end).
+    let c = super::park::steep_crown_scale(0.4);
+    for (h, r) in [(10.0, 2.4), (12.0, 3.4), (12.0, 4.5)] {
+        let (tall, wide) = (h * 0.4, 2.0 * r * c);
+        // (It was 0.53 for the round tree: a 4.8 m tree with a 9 m crown.)
+        assert!(tall / wide >= 0.8, "{tall} m tall, {wide} m wide");
+    }
+    // A full-grown round tree's shape is the same on the level.
+    assert_eq!(super::park::steep_crown_scale(1.0), 1.0);
 }
 
 /// [r25-tall] (Harvey flag 10) Nothing built on dear land is drawn in a

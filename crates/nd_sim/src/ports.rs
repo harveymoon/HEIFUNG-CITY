@@ -431,7 +431,6 @@ impl Port {
         }
     }
 
-    /// Works when the street reaches the city and ships can get to it.
     /// [r25-flags] (PT30-9) The top of the pier's deck, where people stand
     /// on it: a marina's pontoon floats just off the water, every other
     /// pier stands `PIER_DECK` over the bank. The renderer draws the deck

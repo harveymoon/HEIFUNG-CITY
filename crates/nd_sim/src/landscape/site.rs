@@ -191,6 +191,11 @@ pub struct SiteGround {
     /// Which rules derived the water and the ground (see [`RULES`]).
     #[serde(default = "rules_first")]
     pub rules: u32,
+    /// [r31-faraway] A rules-1 save whose water [`Landscape::settle_site_rules`]
+    /// checked and kept on rules 1: later loads skip the check (it derived
+    /// the site's water twice on every load).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rules_kept: bool,
     /// The Köppen climate code of the place ("Csa").
     #[serde(default)]
     pub koppen: String,
@@ -1711,6 +1716,7 @@ impl Landscape {
             offset,
             vertical_scale: vs,
             rules: RULES,
+            rules_kept: false,
             koppen: site.climate.koppen_code.clone(),
             highway: Vec::new(),
             trunk: Vec::new(),
@@ -1816,7 +1822,7 @@ impl Landscape {
     /// saved with the city is kept, so its water stays where it was.
     pub fn settle_site_rules(&mut self) {
         let Some(s) = self.site.as_ref() else { return };
-        if s.rules >= RULES_SETTLED || s.field.get().is_some() {
+        if s.rules >= RULES_SETTLED || s.rules_kept || s.field.get().is_some() {
             return;
         }
         let Ok(site) = s.site() else { return };
@@ -1832,6 +1838,7 @@ impl Landscape {
         };
         if let Some(s) = self.site.as_mut() {
             s.rules = rules;
+            s.rules_kept = rules < RULES_SETTLED;
             s.field = OnceLock::new();
             let _ = s.field.set(Arc::new(field));
         }

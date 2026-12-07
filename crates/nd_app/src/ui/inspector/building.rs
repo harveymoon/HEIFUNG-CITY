@@ -565,7 +565,8 @@ fn construction_lines(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::Building
     ui.add(egui::ProgressBar::new(c.progress).desired_height(18.0).fill(egui::Color32::from_rgb(200, 150, 60)).text(format!("UNDER CONSTRUCTION {:.0}%", c.progress * 100.0)));
     card::line(ui, &format!("{}{status}", capitalise(&left)));
     // [r25-flags] (PT30-6) What it is doing or waiting for, in one line.
-    if let Some((key, text)) = w.site_holdup(id) {
+    let (holdup, barge_note) = site_lines_cached(w, id);
+    if let Some((key, text)) = holdup {
         let col = match key {
             "building" => GOOD,
             "night" => egui::Color32::from_gray(170),
@@ -575,7 +576,7 @@ fn construction_lines(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::Building
         ui.add(egui::Label::new(egui::RichText::new(text).strong().color(col)).wrap());
     }
     // [r22-islands] No road at all: by works barge.
-    if let Some(n) = w.site_barge_note(id) {
+    if let Some(n) = barge_note {
         ui.add(egui::Label::new(egui::RichText::new(n).small().color(egui::Color32::from_rgb(120, 220, 245))).wrap());
     }
     // [r19-flagsS] (Harvey FL15) No road to the door: carried up by hand.
@@ -612,6 +613,30 @@ fn construction_lines(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::Building
 /// [r19-qa3] "<sep>N floors, about H m" for what goes up next; nothing for
 /// a thing with no floors (a bike park, a beach, a park: "0 floors, about
 /// 0 m" read as a broken number).
+/// [r31-faraway] (r25-flags review) The site's hold-up line and barge
+/// note, worked out once per sim tick and not every frame: a site off the
+/// roads asks for a water route search (`barge_refusal`) and the city's
+/// supply networks to write them.
+fn site_lines_cached(w: &nd_sim::World, id: nd_sim::BuildingId) -> (Option<(&'static str, String)>, Option<String>) {
+    type Key = (nd_sim::BuildingId, u64, u64, usize, u64);
+    type Lines = (Option<(&'static str, String)>, Option<String>);
+    thread_local! {
+        static CACHE: std::cell::RefCell<Option<(Key, Lines)>> = const { std::cell::RefCell::new(None) };
+    }
+    let key: Key = (id, w.clock.tick, w.roads.version(), w.boats.boats.len(), w.buildings.version());
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        match c.as_ref() {
+            Some((k, lines)) if *k == key => lines.clone(),
+            _ => {
+                let lines = (w.site_holdup(id), w.site_barge_note(id));
+                *c = Some((key, lines.clone()));
+                lines
+            }
+        }
+    })
+}
+
 fn size_after(sep: &str, floors: u8, height_m: f32) -> String {
     if floors == 0 {
         return String::new();

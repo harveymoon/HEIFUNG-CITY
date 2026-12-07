@@ -443,3 +443,70 @@ fn a_tile_bought_inside_the_lands_square_keeps_the_ground_and_the_city() {
     assert_eq!(w.road_z, full.road_z);
     assert!(took.as_secs_f32() < 5.0, "{took:?}");
 }
+
+/// [r31-faraway] (r25-site2 review) A save from before the ring-4 cap that
+/// already owns ring 5 tiles keeps them through a save and load; land
+/// past the cap is still not for sale beside them.
+#[test]
+fn a_save_owning_land_past_the_ring_cap_keeps_it() {
+    use crate::landscape::{tile_ring, LAND_HALF, SITE_MAX_RING, TILE};
+    let site = example(15_600.0);
+    let land = land_on(&site, [0.0, 0.0], 1.0);
+    let past = SITE_MAX_RING + 1;
+    let row: Vec<_> = (2..=past).map(|i| (i, 0)).collect();
+    let w = World::new_on_site(WorldConfig::default(), land.with_tiles(&row));
+    assert!(w.landscape.owns_tile((past, 0)), "the old save's tile past the cap is owned");
+    let back = World::from_ron(&w.to_save_ron().unwrap()).expect("loads");
+    for &t in &row {
+        assert!(back.landscape.owns_tile(t), "{t:?} kept through the load");
+    }
+    assert!(back.landscape.owned_half() >= LAND_HALF + TILE * (past - 1) as f32 - 1.0);
+    assert_eq!(back.landscape.land_half(), w.landscape.land_half());
+    // Beside it, but past the cap: refused, and not offered.
+    let next = (past + 1, 0);
+    let err = back.tile_offer(next).unwrap_err();
+    assert!(err.contains("site"), "{err}");
+    assert!(back.land_tiles().iter().all(|t| tile_ring(t.tile()) <= SITE_MAX_RING || back.landscape.owns_tile(t.tile())), "nothing past the cap is for sale");
+    assert!(back.tile_offer((past, 1)).is_err(), "ring {past} beside owned land is past the cap too");
+}
+
+/// [r31-faraway] (r25-site2 review) A first-builds save whose water only
+/// the old rules give (a seasonal river kept as water) stays on rules 1,
+/// and says so in the save: the next load does not derive the site's
+/// water twice to find that out again.
+#[test]
+fn a_save_kept_on_the_first_rules_is_settled_once() {
+    let mut site = example(10_800.0);
+    site.rivers.clear();
+    for w in site.water.data.iter_mut() {
+        if *w == wi_site::WaterKind::River as u8 {
+            *w = wi_site::WaterKind::Land as u8;
+        }
+    }
+    let pts: Vec<wi_site::RiverPoint> = (0..60).map(|k| wi_site::RiverPoint { x: -1500.0 + k as f32 * 50.0, y: 2400.0, width_m: 30.0, surface_m: 1.0, bed_m: -0.5 }).collect();
+    let river = |seasonal: bool| wi_site::River { source_id: 7, stream: false, order: 2, mean_flow_m3s: 12.0, upstream_area_km2: 300.0, points: pts.clone(), seasonal, next_down: 0 };
+    site.rivers = vec![river(false)];
+    let wet = land_on(&site, [0.0, 3000.0], 1.0);
+    site.rivers = vec![river(true)];
+    let mut w = World::new_on_site(WorldConfig::default(), land_on(&site, [0.0, 3000.0], 1.0));
+    assert!(w.landscape.rivers.is_empty(), "today's rules: a dry wash");
+    // As the first builds saved it: the seasonal river was water.
+    w.landscape.rivers = wet.rivers.clone();
+    let now = format!("rules: {},", crate::landscape::site::rules_now());
+    let text = w.to_save_ron().unwrap();
+    assert!(!text.contains("rules_kept"), "not written while false");
+    let old = text.replacen(&now, "rules: 1,", 1);
+    let back = World::from_ron(&old).expect("the old save loads");
+    let g = back.landscape.site_ground().unwrap();
+    assert_eq!((g.rules, g.rules_kept), (1, true), "kept on the old rules, and marked");
+    let mid = g.to_game(0.0, 2400.0);
+    assert!(back.landscape.is_water(mid), "its river is still water");
+    // Saved again: the mark goes with it, and the next load keeps rules 1
+    // without settling again.
+    let again = back.to_save_ron().unwrap();
+    assert!(again.contains("rules_kept: true"));
+    let third = World::from_ron(&again).expect("loads");
+    let g3 = third.landscape.site_ground().unwrap();
+    assert_eq!((g3.rules, g3.rules_kept), (1, true));
+    assert!(third.landscape.is_water(mid));
+}

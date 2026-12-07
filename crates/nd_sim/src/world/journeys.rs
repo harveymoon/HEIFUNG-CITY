@@ -464,7 +464,7 @@ impl World {
                     format!("empty, driving to park until its next job{whose}")
                 }
             } else {
-                format!("delivering {:.0} {}", c.amount, c.resource.label())
+                delivering_text(car.model.body, c.amount, c.resource)
             };
             // [r19-staff] The firm's own driver, an agency driver, or a
             // haulier from out of town.
@@ -735,4 +735,15 @@ mod tests {
         let old: crate::tax::TaxBook = ron::from_str("(rates: [])").unwrap();
         assert_eq!(old.tourist_tax(), TOURIST_TAX);
     }
+}
+
+/// [r31-faraway] (r25-flagsb review) What a laden lorry's card says it is
+/// delivering. Concrete from anyone but a batching plant goes as cement in
+/// a bulk tanker (`VehicleModel::mixer_or_tanker`), mixed on the site: the
+/// card says so instead of "delivering 12 concrete".
+pub(crate) fn delivering_text(body: crate::vehicle::BodyType, amount: f32, resource: crate::market::Resource) -> String {
+    if body == crate::vehicle::BodyType::CementTanker && resource == crate::market::Resource::Concrete {
+        return format!("delivering cement for {amount:.0} concrete, to be mixed on the site");
+    }
+    format!("delivering {amount:.0} {}", resource.label())
 }
