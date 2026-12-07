@@ -945,9 +945,9 @@ pub(super) struct Rolling {
     turn: f32,
     /// [r31-vehicles] Steered this frame by the steering model.
     last_posed: bool,
-    /// [r31-vehicles] The trailer's body and its joint's pivot: wheels
-    /// behind the pivot turn with the trailer.
-    trailer: Option<(Entity, f32)>,
+    /// [r31-vehicles] The trailer's body: the wheels drawn as part of the
+    /// trailer ([`nd_procgen::vehicles::WheelSpot::trailer`]) turn with it.
+    trailer: Option<Entity>,
 }
 
 /// [r18-detail] The road vehicles' turning wheels.
@@ -1011,7 +1011,7 @@ pub(super) fn roll_wheels(
         if n.wheels.is_empty() {
             continue;
         }
-        let trailer = vr.trailers.get(id).zip(v.gear.joint).map(|(t, j)| (t[0], j.pivot));
+        let trailer = vr.trailers.get(id).map(|t| t[0]);
         st.rolling.insert(*id, Rolling { body: ents[0], wheels: n.wheels.clone(), spawned: Vec::new(), last: None, spin: 0.0, steer: 0.0, drum: n.drum.clone(), drum_e: None, turn: 0.0, trailer, last_posed: false });
     }
     // [r31-vehicles] (PT31-4) The front wheels point along the path: the
@@ -1070,8 +1070,11 @@ pub(super) fn roll_wheels(
                 continue;
             }
             for (mesh, spot, tris) in r.wheels.iter() {
+                // [r31-fix] By where the wheel was drawn, not by which side
+                // of the kingpin it sits: a tractor's drive axle is just
+                // behind its kingpin and stays on the tractor.
                 let on = match r.trailer {
-                    Some((t, pivot)) if spot.centre.x < pivot => t,
+                    Some(t) if spot.trailer => t,
                     _ => r.body,
                 };
                 let e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(paint.clone()), Transform::from_translation(spot.centre), NotShadowCaster, near_visibility(), CarDetail(*tris), WheelTag, ChildOf(on))).id();

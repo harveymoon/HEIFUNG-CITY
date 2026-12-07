@@ -2441,6 +2441,40 @@ mod tests {
         assert!(vehicle_mesh(&VehicleModel { body: BodyType::Sedan, ..Default::default() }).articulated().is_none());
     }
 
+    /// [r31-fix] A near lorry's wheels ride on the body they were drawn
+    /// with: the tractor's steer and drive axles on the front (the drive
+    /// axle sits just behind the kingpin, so which side of the pivot a
+    /// wheel is on does not say), the trailer's bogie on the trailer.
+    #[test]
+    fn near_tractor_axles_stay_on_the_tractor() {
+        let pal = crate::palette::default_palette();
+        let mut models: Vec<VehicleModel> = catalogue().into_iter().filter(|m| matches!(m.body, BodyType::Semi | BodyType::ArticulatedBus)).collect();
+        for boxed in [0, nd_sim::vehicle::CHASSIS_20, nd_sim::vehicle::CHASSIS_40] {
+            for livery in [Livery::None, Livery::Corp(2, 3)] {
+                models.push(VehicleModel { body: BodyType::Semi, boxed, livery, ..Default::default() });
+            }
+        }
+        models.push(VehicleModel { body: BodyType::ArticulatedBus, ..Default::default() });
+        for m in &models {
+            for step in 1..=NearDetail::MAX {
+                let Some(v) = vehicle_mesh_near(m, pal, NearDetail(step)) else { continue };
+                if v.wheels.is_empty() {
+                    continue;
+                }
+                let g = v.gear;
+                let j = g.joint.unwrap_or_else(|| panic!("{m:?} has no joint"));
+                let on_axle = |x: f32, a: f32| (x - a).abs() < 0.05;
+                let tractor: Vec<_> = v.wheels.iter().filter(|w| on_axle(w.centre.x, g.front) || on_axle(w.centre.x, g.rear)).collect();
+                assert!(tractor.len() >= 4, "step {step} {m:?}: tractor wheels {tractor:?} gear {g:?}");
+                assert!(tractor.iter().all(|w| !w.trailer), "step {step} {m:?}: a tractor wheel is on the trailer: {tractor:?} gear {g:?}");
+                let trailer: Vec<_> = v.wheels.iter().filter(|w| w.trailer).collect();
+                assert!(!trailer.is_empty(), "step {step} {m:?}: no trailer wheels");
+                assert!(trailer.iter().all(|w| w.centre.x < j.pivot - 2.0), "step {step} {m:?}: {trailer:?} {j:?}");
+                assert_eq!(tractor.len() + trailer.len(), v.wheels.len(), "step {step} {m:?}: a wheel on neither axle group");
+            }
+        }
+    }
+
     /// [r31-vehicles] Every motorcycle and scooter kind is drawn, apart
     /// from the others: lamps front, back and at the corners, a rider, two
     /// near wheels with the front one steering, and its own shape.
