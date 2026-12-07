@@ -196,9 +196,10 @@ pub(super) fn bike_box(roads: &crate::roads::RoadNetwork, c: &crate::walk::Cross
 const CORE_CELL: f32 = 32.0;
 const CORE_REACH: f32 = 24.0;
 /// [r29-cycling] A rider's place among those waiting for room past a
-/// junction (`World::claim_room`, lower first): the nearest to the
-/// junction's middle before those further back, then the longest waiting
-/// (`since`).
+/// junction (`World::claim_room`, lower first): those nearest their own
+/// stop line (`line_m`, in rows) before those further back in their queue,
+/// then the longest waiting (`since`). The heads of all approaches rank
+/// level, however far each one's line is from the junction's middle.
 /// [final pass] By where it stands, as a queue goes in: ranked by its place
 /// in its queue (`Rider::queue`, 0 once the head had waited past
 /// `QUEUE_HEAD_TICKS`) and then by how long each had waited, the riders at

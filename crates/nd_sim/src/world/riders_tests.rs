@@ -811,53 +811,118 @@ fn riders_waiting_for_room_go_first_when_it_opens() {
     assert!(World::claim_room(&mut feet, key, [2, 0], &mut h, 0, head, true), "the head of the queue goes");
 }
 
-/// [r29 box fairness] Two approaches share one way out, one stop line 8 m
-/// from the junction's middle (a narrow street), the other 20 m (a wide
-/// avenue with an advanced stop line). One place opens at a time: the heads
-/// of both queues rank by how long each has stood at its line, not by how
-/// far its line is from the middle, so both approaches get turns; within
-/// each queue the head still goes before the riders behind it.
+/// [r29 box fairness] Two approaches share one way out, one stop line about
+/// 9.5 m from the junction's middle (a narrow street), the other 12 m
+/// further out (a wide avenue with an advanced stop line). One place opens at a time past the
+/// junction. Through the real room check (`room_past_junction`, each rider
+/// at its own place in its queue) and the real waiters' places
+/// (`feet_begin`, from `Rider::box_rank`): the heads of both queues rank by
+/// how long each has stood at its line, not by how far its line is from the
+/// middle, so both approaches get turns; within each queue the head still
+/// goes before the riders behind it. Ranked by distance to the middle (as
+/// before), the nearer approach took every place.
 #[test]
 fn two_approaches_at_different_stop_line_distances_share_a_way_out_fairly() {
     let mut w = town();
-    let node = w.walk.crossings[arm(&w).0 as usize].node.unwrap();
-    let key = (node.0, 0u8);
+    let (cr, ..) = arm(&w);
+    let node = w.walk.crossings[cr as usize].node.unwrap();
+    let centre = w.roads.node(node).pos;
+    let (_, radius) = w.junction_box(node).unwrap();
+    // The narrow street's stop line at its crosswalk's outer edge (about
+    // 9.5 m out in this town); the avenue's 12 m further out.
+    let near = radius + 2.0 * CROSSWALK_HALF;
+    let lines = [near, near + 12.0];
+    // Approach 0 from the west, straight on east; approach 1 from the north,
+    // turning right onto it (the near corner: from the south it would be a
+    // two-stage left turn, waiting in the turn box). Both leave on the east
+    // arm's shoulder.
+    let outs = [-Vec2::X, Vec2::Y];
+    let offs: Vec<Vec2> = (0..2).map(|a| shoulder(&w, centre, outs[a], lines[a], -80.0)[0] - (centre + outs[a] * lines[a])).collect();
+    let east = |m: f32| centre + Vec2::X * m + offs[0];
+    let rests = [vec![east(80.0)], vec![Vec2::new(centre.x + offs[1].x, east(0.0).y), east(80.0)]];
+    let place = |a: usize, i: usize| centre + outs[a] * (lines[a] + i as f32 * FOLLOW_GAP) + offs[a];
+    // People enough: two queues of four and two riders standing past the
+    // junction (one in each place abreast).
+    const Q: usize = 4;
+    let mut k = 0;
+    while w.citizens.len() < 2 * Q + 2 {
+        w.citizens.insert(Citizen::newcomer(format!("Rider {k}"), 7000 + k, 30, None, None, centre, 0));
+        k += 1;
+    }
+    let ids: Vec<CitizenId> = w.citizens.keys().take(2 * Q + 2).collect();
+    let (blockers, riders) = ids.split_at(2);
+    for (s, &b) in blockers.iter().enumerate() {
+        let at = east(radius + 1.5);
+        rider(&mut w, b, 7 + s as u64, vec![at, at + Vec2::X * 200.0]);
+        w.citizens[b].heading = 0.0;
+        if w.rider_slot(b) as usize != s {
+            w.peds.riders.insert(b, Rider { lane: 1, ..Default::default() });
+        }
+    }
     let start = w.clock.tick;
-    // Each approach: a queue of riders, metres back from its own stop line
-    // (`FOLLOW_GAP` apart), since when each has waited; the stop line's
-    // distance from the middle only places them.
-    let lines = [8.0f32, 20.0];
-    let mut queues: Vec<Vec<(f32, u64)>> = (0..2).map(|_| (0..6).map(|i| (i as f32 * FOLLOW_GAP, start)).collect()).collect();
+    // Each queue, head first: (rider, since when it has stood at its place).
+    let mut queues: Vec<Vec<(CitizenId, u64)>> = (0..2).map(|a| riders[a * Q..(a + 1) * Q].iter().map(|&id| (id, start)).collect()).collect();
+    for a in 0..2 {
+        for (i, &(id, _)) in queues[a].iter().enumerate() {
+            let p = place(a, i);
+            rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], std::iter::once(p).chain(rests[a].iter().copied()).collect());
+            w.citizens[id].heading = (-outs[a].y).atan2(-outs[a].x);
+        }
+    }
     let mut turns = [0u32; 2];
-    for step in 0..20u64 {
-        let tick = start + 1 + step;
-        // The waiters at the start of the tick, as `feet_begin` keeps them.
-        let mut feet = w.feet_begin();
-        let ranks: Vec<Vec<u64>> = queues.iter().map(|q| q.iter().map(|&(back, since)| box_rank(back, since)).collect()).collect();
-        let mut all: Vec<u64> = ranks.iter().flatten().copied().collect();
-        all.sort_unstable();
-        feet.box_waiters.insert(key, (all, 0));
-        // Every rider tries for the one place, the far approach first.
-        let mut went = None;
-        for a in [1usize, 0] {
-            for (i, &rank) in ranks[a].iter().enumerate() {
-                let mut r = Rider { box_wait: Some(key), ..Default::default() };
-                if World::claim_room(&mut feet, key, [1, 0], &mut r, 0, rank, true) {
-                    assert!(went.is_none(), "one place, one rider");
-                    went = Some((a, i));
-                }
+    for step in 0..21u64 {
+        let now = start + step;
+        // The first tick the far side is full (every rider starts to wait
+        // for room); then one place opens past it each tick.
+        // One place: the rider standing there a bike's length past where
+        // the ride leaves the box (it rides along the shoulder, off the
+        // middle) and the far crosswalk (`far_side_room`).
+        let leaves = ((radius - 0.3).powi(2) - offs[0].y.powi(2)).max(0.0).sqrt() - radius;
+        let gap = if step == 0 { 1.5 } else { leaves + 1.2 + 2.0 * CROSSWALK_HALF + 1.25 * FOLLOW_GAP };
+        // (The one in place abreast 0; the other stays a metre and a half
+        // past the junction, its place full.)
+        let at = east(radius + gap);
+        w.citizens[blockers[0]].pos = at;
+        w.citizens[blockers[0]].prev_pos = at;
+        for a in 0..2 {
+            for (i, &(id, since)) in queues[a].iter().enumerate() {
+                let p = place(a, i);
+                w.citizens[id].pos = p;
+                w.citizens[id].prev_pos = p;
+                let r = w.peds.riders.entry(id).or_default();
+                r.waiting = Some((cr, since));
             }
         }
-        let (a, i) = went.expect("the place is taken");
+        let mut feet = w.feet_begin();
+        if step == 1 {
+            assert_eq!(feet.box_waiters.len(), 1, "one way out for both approaches: {:?}", feet.box_waiters.keys().collect::<Vec<_>>());
+            assert_eq!(feet.box_waiters.values().next().unwrap().0.len(), 2 * Q, "every rider waits for room");
+        }
+        let mut went = Vec::new();
+        for a in [1usize, 0] {
+            for (i, &(id, _)) in queues[a].iter().enumerate() {
+                let mut r = w.peds.riders[&id];
+                let pos = place(a, i);
+                let enter = (pos.distance(centre) - radius - CROSSWALK_HALF).max(0.0);
+                if w.room_past_junction(id, &mut r, node, pos, enter, i as f32 * FOLLOW_GAP, &rests[a], 0, false, &mut feet) {
+                    went.push((a, i));
+                }
+                w.peds.riders.insert(id, r);
+            }
+        }
+        if step == 0 {
+            assert!(went.is_empty(), "no room past the junction: {went:?}");
+            continue;
+        }
+        assert_eq!(went.len(), 1, "one place, one rider: {went:?}");
+        let (a, i) = went[0];
         assert_eq!(i, 0, "the head of its queue goes, not a rider behind it (approach at {} m)", lines[a]);
         turns[a] += 1;
-        // The queue moves up; the new head has stood at its line from now.
-        queues[a].remove(0);
-        for q in queues[a].iter_mut() {
-            q.0 -= FOLLOW_GAP;
-        }
-        queues[a][0].1 = tick;
-        queues[a].push((5.0 * FOLLOW_GAP, tick));
+        // The queue moves up; the new head has stood at its line from now,
+        // and the one that went comes round again at the back.
+        let (id, _) = queues[a].remove(0);
+        queues[a][0].1 = now;
+        queues[a].push((id, now));
     }
     assert!(turns[0] >= 8 && turns[1] >= 8, "both approaches get turns: {turns:?} (stop lines {lines:?} m from the middle)");
 }
