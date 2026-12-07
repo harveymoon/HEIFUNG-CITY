@@ -514,7 +514,7 @@ impl Port {
         let shore = land.nearest_shore(p, SHORE_REACH).ok_or_else(|| format!("{} must be built at the water's edge", crate::names::a(kind.label())))?;
         let w = shore.water;
         match (kind, w.kind) {
-            (PortKind::ShippingPort, WaterKind::Lake) => return Err("ships cannot reach a lake: build the port on a river or the sea".into()),
+            (PortKind::ShippingPort, WaterKind::Lake) => return Err(format!("ships cannot reach this lake: {}; build the port on a river or the sea", land.lake_rule(w.index))),
             (PortKind::ShippingPort, WaterKind::Stream) => return Err("a stream is too narrow for freighters".into()),
             _ => {}
         }

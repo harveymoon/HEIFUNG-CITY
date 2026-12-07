@@ -86,7 +86,7 @@ impl World {
     /// (a footpath or a pedestrians-only street has none, and no vehicle
     /// flow to count).
     pub fn carries_vehicles(&self, sid: SegmentId) -> bool {
-        self.traffic.net.segment_lanes.get(&sid).is_some_and(|ls| ls.iter().any(|&l| matches!(self.traffic.net.lanes[l as usize].kind, LaneKind::Road { .. })))
+        self.traffic.net.lanes_on(&sid).is_some_and(|ls| ls.iter().any(|&l| matches!(self.traffic.net.lanes[l as usize].kind, LaneKind::Road { .. })))
     }
 
     pub fn road_now(&self, sid: SegmentId) -> RoadNow {
@@ -96,7 +96,7 @@ impl World {
         out.lane_m = lane_metres(&self.roads, sid.0 as usize);
         let rough = road_wear::slow_factor(road_wear::roughness(self.road_wear.wear_of(sid.0 as usize)));
         let (mut v_sum, mut limit_sum, mut lanes) = (0.0f32, 0.0f32, 0u32);
-        for &lid in self.traffic.net.segment_lanes.get(&sid).map(|v| v.as_slice()).unwrap_or(&[]) {
+        for &lid in self.traffic.net.lanes_on(&sid).map(|v| v.as_slice()).unwrap_or(&[]) {
             let lane = &self.traffic.net.lanes[lid as usize];
             if !matches!(lane.kind, LaneKind::Road { .. }) {
                 continue;

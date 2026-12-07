@@ -795,3 +795,32 @@ fn an_old_city_keeps_its_crossings_on_load_and_new_ones_get_the_full_headroom() 
         assert!((a - b).abs() < 0.01, "the old crossing is as it was: {a} vs {b}");
     }
 }
+
+/// [r30-junctions] (PT31-31) A route or trail drawn through a tunnel under
+/// a street stays at the tunnel's level where it passes under the street:
+/// the lane's own road height (`lane_height_at`) and a tunnel trail point
+/// (`trail_height_at`), never the street over it. Before, the selected
+/// car's route line jumped up to the street wherever it passed under one.
+#[test]
+fn a_route_through_a_tunnel_is_drawn_at_the_tunnel_level() {
+    let (w, _) = tunnel_town();
+    // Under the south street at (0, 0).
+    let p = Vec2::new(0.0, 0.0);
+    assert!(w.surface_height(p) > -1.0, "the street is at grade there");
+    let (s0, _, _) = w.roads.nearest_street(Vec2::new(-350.0, 0.0)).unwrap();
+    let (s1, _, _) = w.roads.nearest_street(Vec2::new(300.0, 400.0)).unwrap();
+    let (route, _, _) = w.traffic.net.find_route(s0, Vec2::new(-350.0, 0.0), s1, Vec2::new(300.0, 400.0)).expect("a route");
+    let under = route
+        .iter()
+        .copied()
+        .find(|&l| {
+            let lane = &w.traffic.net.lanes[l as usize];
+            matches!(lane.kind, LaneKind::Road { segment, .. } if w.roads.segment(segment).tunnel) && lane.project(p).1 < 3.0
+        })
+        .expect("the route's tunnel lane under the street");
+    let (s, _) = w.traffic.net.lanes[under as usize].project(p);
+    let q = w.traffic.net.lanes[under as usize].point_at(s).0;
+    assert!(w.lane_height_at(under, q) < T + 1.0, "the route under the street at {}", w.lane_height_at(under, q));
+    assert!(w.trail_height_at(q, true) < T + 1.0, "the trail under the street at {}", w.trail_height_at(q, true));
+    assert!((w.trail_height_at(q, false) - w.surface_height(q)).abs() < 0.01, "out of a tunnel the trail keeps to the surface");
+}

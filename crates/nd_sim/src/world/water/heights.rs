@@ -618,6 +618,91 @@ impl World {
         self.surface_height_near(p, self.ground_height(p))
     }
 
+    /// [r30-junctions] (PT31-31) The height of the road a lane runs on at
+    /// `p` (a point on the lane): its own street's level there, or for a
+    /// connector the junction's. Never the ground or the nearest deck: a
+    /// tunnel's lane under a street stays at the tunnel's level, so a route
+    /// drawn through it no longer jumps up to the street over it.
+    pub fn lane_height_at(&self, lane: crate::traffic::LaneId, p: Vec2) -> f32 {
+        if !self.relief {
+            return 0.0;
+        }
+        match self.traffic.net.lanes.get(lane as usize).map(|l| &l.kind) {
+            Some(crate::traffic::LaneKind::Road { segment, .. }) if self.roads.try_segment(*segment).is_some() => {
+                let (a, b) = self.roads.segment_points(*segment);
+                let (t, _) = crate::geom::project_on_segment(p, a, b);
+                self.road_height(*segment, t)
+            }
+            Some(crate::traffic::LaneKind::Connector { node, .. }) if (node.0 as usize) < self.road_z.len() => self.road_z[node.0 as usize],
+            _ => self.surface_height(p),
+        }
+    }
+
+    /// [r30-junctions] (PT31-31) The height a point of a car's past trail
+    /// is drawn at: in a tunnel, the road height of the nearest tunnel piece
+    /// (never the street over it); elsewhere the top surface, as before.
+    pub fn trail_height_at(&self, p: Vec2, tunnel: bool) -> f32 {
+        if !self.relief {
+            return 0.0;
+        }
+        if tunnel {
+            let mut best: Option<(f32, f32)> = None;
+            for sid in self.roads.segments_near(p, 12.0) {
+                let seg = self.roads.segment(sid);
+                if !seg.tunnel || !seg.is_street() {
+                    continue;
+                }
+                let (a, b) = self.roads.segment_points(sid);
+                let (t, q) = crate::geom::project_on_segment(p, a, b);
+                let d = q.distance(p);
+                if d <= seg.half_width() + 4.0 && best.is_none_or(|(bd, _)| d < bd) {
+                    best = Some((d, self.road_height(sid, t)));
+                }
+            }
+            if let Some((_, h)) = best {
+                return h;
+            }
+        }
+        self.surface_height(p)
+    }
+
+    /// [r30-junctions] (PT31-33) Built lots standing under the water beside
+    /// them: water within reach of the lot (`Landscape::water_distance`)
+    /// and the ground as built under it (the ground grid, not the pad it
+    /// was asked for) below the water's surface, so the river is drawn
+    /// over it. None should be; a dock's yard, levelled at the waterside on
+    /// purpose, is left out. It measures what was built, so it does not
+    /// hold by construction of the pad rule (`landscape::lot_pads`).
+    pub fn lots_under_water(&self) -> Vec<LotId> {
+        if self.landscape.is_flat() {
+            return Vec::new();
+        }
+        let docks: std::collections::HashSet<LotId> = self.ports.ports.values().filter_map(|p| p.lot).collect();
+        self.lots.iter().filter(|(id, l)| l.building.is_some() && !docks.contains(id) && self.lot_under_water(l)).map(|(id, _)| id).collect()
+    }
+
+    /// [r30-junctions] `lots_under_water` for one lot: the river or sea
+    /// within 20 m of it, and the built ground at its middle or part way in
+    /// from any corner under the water's surface, on dry land (a point over
+    /// the river itself, where a lot's outline reaches into it, is the
+    /// river bed, not the lot dug under the water) and off the street's own
+    /// corridor (a big lot's outline running along a sunken street: that
+    /// ground is the street's cutting).
+    pub fn lot_under_water(&self, l: &crate::zoning::Lot) -> bool {
+        let reach = l.polygon.iter().map(|p| p.distance(l.center)).fold(0.0f32, f32::max) + 20.0;
+        if self.landscape.water_distance(l.center) > reach {
+            return false;
+        }
+        let on_street = |p: Vec2| {
+            self.roads.segments_near(p, 25.0).into_iter().any(|sid| {
+                let seg = self.roads.segment(sid);
+                let (a, b) = self.roads.segment_points(sid);
+                seg.is_street() && crate::geom::project_on_segment(p, a, b).1.distance(p) < seg.corridor_half_width() + 2.0
+            })
+        };
+        l.polygon.iter().map(|p| p.lerp(l.center, 0.25)).chain(std::iter::once(l.center)).any(|p| !self.landscape.is_water(p) && self.ground_height(p) < crate::landscape::WATER_LEVEL - 0.05 && !on_street(p))
+    }
+
     /// The pad a lot is levelled to.
     pub fn lot_pad(&self, lot: LotId) -> f32 {
         if let Some(&h) = self.ground.pads.get(&lot) {

@@ -514,6 +514,8 @@ Road works never take the city's own structures (depots, stations, yards, plants
 
 [r25-tall] `inspect` of a building has `redevelopment`: `note` (the card's line, null when nothing presses on it), `offer_day` (a developer's offer accepted: it comes down when the tenants' notice is up), `prime_site` (built on dear land: never a bottom-tier style) and `case` (`gain`, `tier`, `floors`, `first_in_line`, `tower_shadow`, `non_conforming`, `percent_per_year`); see `docs/redevelopment_pressure.md`.
 
+[r30-junctions] `inspect` of a building has `storeys_drawn`: the storeys its style draws (what the card and the hover show), beside `floors`, the sim's count its homes, rent and height go by (a garden suburb house counted at 5 floors draws 3).
+
 [r25-dense] `district` `set` takes `air_rights` (bool): a supertall (300 m and up) in the district must buy the air rights over every building against its site (a third of each one's price) and cannot rise where a neighbour will not sell; `list` and `set` report it. `inspect` of a building also has `split` (`level` 0-2, `homes_per_floor`, `was`, `rooftop_storeys`).
 
 [r25-dense] `inspect` of a building has `block_density`: how the 64 m block it stands on is lived in, counted at midnight (null before the first count): `residents_per_ha` (gross), `crowding` (residents over the room their homes are meant for), `low_share` (share of Low homes), `low_full` (share of Low homes taken), `residents`, `homes`, `low_homes`, `dense` (250+ a hectare), `dense_poor_full` (dense, mostly Low and full: it stays cheap and gets denser), `low_density` (under 120: where the Stacks may stand). The map layer `living_density` ("Density") shows the same; see `docs/density.md`.

@@ -35,7 +35,9 @@ impl LaneNetwork {
     /// node's alive streets).
     pub fn approach_dirs(&self, roads: &RoadNetwork, k: usize) -> Vec<(SegmentId, Vec2)> {
         let Some(inter) = self.intersections.get(k) else { return Vec::new() };
-        roads.streets_at(inter.node).map(|s| (s, roads.away_dir(s, inter.node))).collect()
+        // [r30-junctions] An arm taken into the junction stands for the
+        // street arriving in its place.
+        roads.streets_at(inter.node).map(|s| (self.lanes_of(s), roads.away_dir(s, inter.node))).collect()
     }
 
     /// [r23-roads] (GAP-6) Priority by road class at every junction: where
@@ -73,6 +75,7 @@ impl LaneNetwork {
         let main = ranks.iter().filter(|r| r.1 == top).count();
         let ruled = !ring && self.intersections[k].approaches >= 3 && main >= 2 && main < ranks.len();
         let majors = if ruled { main_pair(&ranks.iter().filter(|r| r.1 == top).map(|&(s, _)| (s, roads.away_dir(s, node))).collect::<Vec<_>>()) } else { Vec::new() };
+        let majors: Vec<SegmentId> = majors.into_iter().map(|s| self.lanes_of(s)).collect();
         for &ai in aps {
             let ap = &mut self.approaches[ai];
             ap.control = if !ruled {

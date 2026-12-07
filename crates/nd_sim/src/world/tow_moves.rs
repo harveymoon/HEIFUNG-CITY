@@ -127,7 +127,7 @@ impl World {
             if other == seg {
                 continue;
             }
-            for &l in self.traffic.net.segment_lanes.get(&other).into_iter().flatten() {
+            for &l in self.traffic.net.lanes_on(&other).into_iter().flatten() {
                 let lane = &self.traffic.net.lanes[l as usize];
                 if matches!(lane.kind, LaneKind::Road { .. }) && lane.end().distance(at) < 25.0 {
                     ins.push((l, lane.length));
@@ -175,7 +175,7 @@ impl World {
         let (pos, heading, s) = (c.pos, c.heading, c.s);
         let here = self.traffic.net.route_lanes(lane, s, goal.0, goal.1);
         // The nearest lane the other way on the same street.
-        let opp = self.traffic.net.segment_lanes.get(&segment).into_iter().flatten().copied().filter(|&l| matches!(self.traffic.net.lanes[l as usize].kind, LaneKind::Road { forward: f, .. } if f != forward)).map(|l| {
+        let opp = self.traffic.net.lanes_on(&segment).into_iter().flatten().copied().filter(|&l| matches!(self.traffic.net.lanes[l as usize].kind, LaneKind::Road { forward: f, .. } if f != forward)).map(|l| {
             let (os, d) = self.traffic.net.lanes[l as usize].project(pos);
             (l, os, d)
         }).min_by(|x, y| x.2.total_cmp(&y.2));
@@ -228,8 +228,7 @@ impl World {
             let cost = |r: &(Vec<LaneId>, f32, f32)| self.route_len(r) + r.0.iter().take(8).map(|&l| net.lanes[l as usize].cars.len() as f32 * RAGE_QUEUE_M).sum::<f32>();
             let Some(here) = net.route_lanes(lane, s, goal, s_end) else { continue };
             let opp = net
-                .segment_lanes
-                .get(&segment)
+                .lanes_on(&segment)
                 .into_iter()
                 .flatten()
                 .copied()
@@ -383,8 +382,7 @@ impl World {
         };
         let net = &self.traffic.net;
         let best = net
-            .segment_lanes
-            .get(&seg)
+            .lanes_on(&seg)
             .into_iter()
             .flatten()
             .copied()
@@ -414,7 +412,7 @@ impl World {
     /// while it stands, else the nearest ordinary street (not a highway,
     /// motorway or slip road), else any.
     pub(super) fn street_under(&self, pos: Vec2, hint: Option<SegmentId>) -> Option<SegmentId> {
-        if let Some(s) = hint.filter(|&s| self.roads.try_segment(s).is_some_and(|g| g.alive && g.is_street()) && self.traffic.net.segment_lanes.get(&s).is_some_and(|l| !l.is_empty())) {
+        if let Some(s) = hint.filter(|&s| self.roads.try_segment(s).is_some_and(|g| g.alive && g.is_street()) && self.traffic.net.lanes_on(&s).is_some_and(|l| !l.is_empty())) {
             return Some(s);
         }
         let plain = self.roads.nearest_where(pos, |s| s.is_street() && !s.is_highway() && !s.is_motorway() && !s.ramp).filter(|(_, _, q)| q.distance(pos) < 30.0);

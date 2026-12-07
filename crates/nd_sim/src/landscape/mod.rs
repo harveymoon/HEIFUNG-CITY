@@ -31,7 +31,10 @@ mod noise;
 mod params;
 mod raster;
 mod routing;
+#[cfg(feature = "probes")]
+pub use routing::PROBE_OLD_NEAREST;
 pub mod site;
+pub mod shoreline;
 pub mod site_info;
 pub mod tiles;
 
@@ -235,6 +238,9 @@ fn extend_off_map(pts: &mut Vec<Vec2>) {
 }
 
 const CELL: f32 = 10.0;
+/// [r30-water] A site's water outlines (outer, holes) for cutting lots and
+/// its shore lines, from one smooth waterline.
+type SiteShore = (Vec<(Vec<Vec2>, Vec<Vec<Vec2>>)>, Vec<Vec<Vec2>>);
 /// How far from the water the banks blend into the hills.
 const BANK_REACH: f32 = 160.0;
 const FAR: f32 = BANK_REACH + 1.0;
@@ -258,9 +264,14 @@ pub struct Landscape {
     /// a generated map. The site file travels with the save.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) site: Option<SiteGround>,
-    /// [r25-site] The site's water round the land owned, as outlines.
+    /// [r25-site] The site's water round the land owned, as outlines;
+    /// [r30-water] and its shore lines (`shoreline`).
     #[serde(skip)]
-    site_polys: OnceLock<Vec<(Vec<Vec2>, Vec<Vec<Vec2>>)>>,
+    site_polys: OnceLock<SiteShore>,
+    /// [r30-water] The site's water outlines as lots were cut against
+    /// before r30 (`site_water_polygons_stair`).
+    #[serde(skip)]
+    stair_polys: OnceLock<Vec<(Vec<Vec2>, Vec<Vec<Vec2>>)>>,
     #[serde(skip)]
     raster: OnceLock<Raster>,
     /// [r4-tiles] The coast and rivers carried on past the map ([`far`]).
@@ -283,7 +294,7 @@ pub struct Landscape {
 impl Default for Landscape {
     /// The flat map an old save had: no water, hills only outside the basin.
     fn default() -> Self {
-        Self { params: LandscapeParams::flat(), rivers: Vec::new(), lakes: Vec::new(), sea: None, hot_spots: Vec::new(), tiles: Vec::new(), site: None, site_polys: OnceLock::new(), raster: OnceLock::new(), far: OnceLock::new(), grown_sea: OnceLock::new(), water_cache: WaterCache::default(), owned_half: OnceLock::new() }
+        Self { params: LandscapeParams::flat(), rivers: Vec::new(), lakes: Vec::new(), sea: None, hot_spots: Vec::new(), tiles: Vec::new(), site: None, site_polys: OnceLock::new(), stair_polys: OnceLock::new(), raster: OnceLock::new(), far: OnceLock::new(), grown_sea: OnceLock::new(), water_cache: WaterCache::default(), owned_half: OnceLock::new() }
     }
 }
 

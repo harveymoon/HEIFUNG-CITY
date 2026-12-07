@@ -58,8 +58,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 11, name: "civic halls at most five storeys", stage: Stage::Settled, run: World::migrate_civic_floors },
     Migration { version: 12, name: "rescaled land value", stage: Stage::Settled, run: World::migrate_land_value },
     Migration { version: 13, name: "buildings cut into units", stage: Stage::Settled, run: World::migrate_units },
-    Migration { version: 14, name: "roads keep the ends a ring moved", stage: Stage::Settled, run: World::keep_ring_moved_ends },
-    Migration { version: 15, name: "decks keep the width they were built to", stage: Stage::Data, run: World::migrate_legacy_decks },
+    Migration { version: 14, name: "real-site lakes that are a river's water", stage: Stage::Data, run: World::migrate_river_lakes },
+    Migration { version: 15, name: "real-site lots keep their waterfront", stage: Stage::Data, run: World::migrate_stair_lots },
+    Migration { version: 16, name: "cars carried onto junctions built over short pieces", stage: Stage::Data, run: World::migrate_swallowed_arms },
+    Migration { version: 17, name: "roads keep the ends a ring moved", stage: Stage::Settled, run: World::keep_ring_moved_ends },
+    Migration { version: 18, name: "decks keep the width they were built to", stage: Stage::Data, run: World::migrate_legacy_decks },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -95,6 +98,13 @@ pub struct LoadReport {
     pub from_version: u32,
     pub migrations: Vec<&'static str>,
     pub relay: Option<RelayReport>,
+    /// [r30-junctions] Vehicles a load took off the road because their
+    /// saved route named lanes the network no longer has.
+    pub cars_dropped: usize,
+    /// [r30-junctions] Migration 16 (`migrate_swallowed_arms`): vehicles
+    /// carried from the old lanes onto the new, as (kept as they were, on a
+    /// new lane or route, taken off the road).
+    pub cars_carried: Option<(usize, usize, usize)>,
 }
 
 /// [r28-saves] What laying a city's roads again by today's rules does (or
@@ -268,6 +278,20 @@ impl World {
         }
     }
 
+    /// [r30-junctions] (PT31-31) Junctions whose arms run on as short
+    /// pieces are built over them now (`LaneNetwork::swallow_short_arms`),
+    /// which numbers the lanes differently. The cars of an older save hold
+    /// routes as lane numbers on the network as it was built then, so the
+    /// load first builds the lanes the old way (`legacy_arms`), seats the
+    /// cars on them as saved, and then carries them onto today's lanes by
+    /// geometry, as across a road edit (`World::rebuild_derived`). Before,
+    /// the new numbering was used straight away and every car with a lane
+    /// number past the new count was taken off the road (405 of 909 in
+    /// Harvey's DC2).
+    fn migrate_swallowed_arms(&mut self) {
+        self.traffic.net.legacy_arms = true;
+    }
+
     /// [tenants] A save from before units: every building that can be let
     /// in parts is cut into units, its business keeping all it needs for
     /// its staff (nobody laid off), the rest to let.
@@ -275,6 +299,28 @@ impl World {
         let ids: Vec<BuildingId> = self.buildings.keys().collect();
         for id in ids {
             self.plan_units(id, true);
+        }
+    }
+
+    /// [r30-water] (PT31-20) A city on a real site from before rules 3: a
+    /// lake that a river runs into and that runs off the site (the tidal
+    /// Potomac on Harvey's DC map) is river water, so ships reach it
+    /// (`Landscape::upgrade_site_water`). Nothing built moves: the
+    /// waterline is the same, only what the water is changes.
+    fn migrate_river_lakes(&mut self) {
+        if let Some(what) = self.landscape.upgrade_site_water() {
+            eprintln!("load: {what}");
+        }
+    }
+
+    /// [r30-water] A city on a real site from before the smooth waterline:
+    /// its lots were cut against the stair-stepped outlines, so their
+    /// frontage on the water keeps being judged by those
+    /// (`ShoreState::stair_lots`, `mark_shore_lots`); only lots cut since
+    /// are judged by the smooth line.
+    fn migrate_stair_lots(&mut self) {
+        if self.landscape.site_ground().is_some() {
+            self.shore.stair_lots = self.lots.keys().collect();
         }
     }
 
@@ -414,8 +460,9 @@ mod tests {
         let first = World::from_ron(&crate::world::legacy_save_text()).expect("legacy loads");
         let r = first.load_report.clone().expect("a load report");
         assert_eq!(r.from_version, 1);
-        // Each stage in table order: the data fix-ups, then the settled ones.
-        let order: Vec<&str> = [Stage::Data, Stage::Settled].iter().flat_map(|st| MIGRATIONS.iter().filter(move |m| m.stage == *st).map(|m| m.name)).collect();
+        // Every one, in table order within its stage (the Data stage runs
+        // before the caches are rebuilt, the Settled after).
+        let order: Vec<&str> = [Stage::Data, Stage::Settled].iter().flat_map(|&st| MIGRATIONS.iter().filter(move |m| m.stage == st).map(|m| m.name)).collect();
         assert_eq!(r.migrations, order);
         assert!(r.relay.is_some(), "a save from before the laying version is laid again");
         assert_eq!((first.version, first.laid_by), (SAVE_VERSION, LAYING_RULES));
