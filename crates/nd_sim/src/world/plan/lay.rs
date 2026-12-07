@@ -186,11 +186,12 @@ impl World {
             let ages: Vec<(Ring, u64)> = plan.roundabouts().map(|(g, r)| (r, g.0)).collect();
             let rings: Vec<(Ring, u64)> = roads.rings.iter().map(|r| (*r, ages.iter().find(|(o, _)| o == r).map_or(0, |a| a.1))).collect();
             // [r30-roads] A project's road a load found laid by older rules
-            // keeps the old ring rule (`legacy_ways`), as the build lays it;
-            // a road of the city redrawn is laid by today's (implementing
-            // forgets it, `project_check`).
-            let old_rule = id.is_some_and(|g| !self.master.gestures.contains_key(&g) && self.old_ring_rule_ways().contains(&g));
-            let layout = crate::roads::layout_rings_old_rule(&rings, &[(pts.to_vec(), Some(levels.clone()), way.0)], &|_| old_rule);
+            // keeps its ring ends where the old rule put them
+            // (`legacy_ways`), as the build lays it; a road of the city
+            // redrawn is laid by today's (implementing forgets it,
+            // `project_check`).
+            let kept = |p: Vec2| id.filter(|g| !self.master.gestures.contains_key(g)).and_then(|g| self.legacy_ways.as_ref()?.ring_end(g, p));
+            let layout = crate::roads::layout_rings_kept(&rings, &[(pts.to_vec(), Some(levels.clone()), way.0)], &|_, p| kept(p));
             stretches = layout.kept.into_iter().map(|(_, p)| {
                 let l = if p == pts { levels.clone() } else { crate::plan::carry_levels(pts, &levels, &p) };
                 (p, l)
@@ -200,11 +201,12 @@ impl World {
                 for i in [0, n - 1] {
                     // An end on a ring the road meets (judged on the whole
                     // road, as the layout judges it) joins it by the one
-                    // ring-join rule; an end the old rule moves too.
+                    // ring-join rule; a kept end joins where it was built.
                     if let Some(ring) = rings.iter().map(|r| r.0).find(|r| (p[i].distance(r.center) - r.radius).abs() < 1e-2) {
-                        let own = crate::roads::ring_meets(&ring, pts, &levels);
-                        if own || old_rule {
-                            p[i] = roads.pin_ring_join(p[i], &ring, own);
+                        if crate::roads::ring_meets(&ring, pts, &levels) {
+                            p[i] = roads.pin_ring_join(p[i], &ring, true, p[i]);
+                        } else if let Some(b) = kept(p[i]) {
+                            p[i] = roads.pin_ring_join(p[i], &ring, false, b);
                         }
                     }
                 }
@@ -222,9 +224,12 @@ impl World {
         }
         // Its own pieces only: a stretch it shares with a way already there
         // (track run along track to a switch) is that way's; a piece a weld
-        // merged away is gone.
+        // merged away is gone. [r30-roads] A piece split later (the way
+        // crossing itself further on: a looped path) is its two halves:
+        // the build has them (big82 road 292, blas62 roads 239 and 274 were
+        // drawn 64-211 m shorter than built for this).
         for w in ways.iter_mut() {
-            w.pieces.retain(|&s| roads.try_segment(s).is_some_and(|x| x.alive && x.way == Some(way.0)));
+            w.pieces = w.pieces.iter().flat_map(|&s| roads.live_pieces_of(s)).filter(|&s| roads.segment(s).way == Some(way.0)).collect();
         }
         // Its columns hold up its deck as built, as `lay_roads` has them.
         let deck = ways.iter().flat_map(|w| w.pieces.iter()).map(|&s| self.deck_half(roads.segment(s))).reduce(f32::max);

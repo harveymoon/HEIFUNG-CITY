@@ -28,7 +28,7 @@ fn decks(city: &str, hours: u64) {
     let legacy = old(&kept);
     let mut today = kept.exact_copy();
     // Only the clearance of the ways from before the scale pass is kept.
-    today.legacy_ways = kept.legacy_ways.as_ref().map(|l| nd_sim::LaidBy(l.0.iter().filter(|(_, &v)| v < nd_sim::world::RULES_FULL_HEADROOM).map(|(k, v)| (*k, *v)).collect()));
+    today.legacy_ways = kept.legacy_ways.as_ref().map(|l| nd_sim::LaidBy(l.0.iter().filter(|(_, v)| v.rules < nd_sim::world::RULES_FULL_HEADROOM).map(|(k, v)| (*k, v.clone())).collect()));
     let today = today;
     // Standing buildings whose lot a deck now reaches or caps lower.
     let mut under = Vec::new();

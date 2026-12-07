@@ -429,6 +429,30 @@ impl RoadNetwork {
         id
     }
 
+    /// [r30-roads] Piece `sid` as it is now, in order from its `a` to its
+    /// `b`: itself while it is alive; split since (`split_segment`), the
+    /// live pieces of its two halves. Empty when it is gone otherwise.
+    pub fn live_pieces_of(&self, sid: SegmentId) -> Vec<SegmentId> {
+        let Some(s) = self.segments.get(sid.0 as usize) else { return Vec::new() };
+        if s.alive {
+            return vec![sid];
+        }
+        // `split_segment` links (a, at) then (at, b) right after it died.
+        let n = self.segments.len() as u32;
+        let first = (sid.0 + 1..n.saturating_sub(1)).find(|&i| {
+            let (x, y) = (&self.segments[i as usize], &self.segments[i as usize + 1]);
+            x.a == s.a && y.b == s.b && x.b == y.a && x.way == s.way && y.way == s.way
+        });
+        match first {
+            Some(i) => {
+                let mut out = self.live_pieces_of(SegmentId(i));
+                out.extend(self.live_pieces_of(SegmentId(i + 1)));
+                out
+            }
+            None => Vec::new(),
+        }
+    }
+
     pub(super) fn split_segment(&mut self, sid: SegmentId, at: NodeId) {
         let s = self.segments[sid.0 as usize].clone();
         // The dead piece stays in the grid: every query skips dead pieces.

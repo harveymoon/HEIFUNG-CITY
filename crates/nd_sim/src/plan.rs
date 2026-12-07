@@ -504,23 +504,22 @@ impl Plan {
     /// [`Plan::built_roads`] with the level of every built point.
     #[allow(clippy::type_complexity)]
     pub fn built_roads_levels(&self) -> (Vec<(GestureId, Vec<Vec2>, Vec<f32>, u8, u8, RoadKind)>, Vec<Ring>) {
-        self.built_roads_levels_by(&std::collections::BTreeSet::new())
+        self.built_roads_levels_by(&BTreeMap::new())
     }
 
-    /// [r30-roads] [`Plan::built_roads_levels`] with the roads of `old`
-    /// laid by the ring rule before laying rules 2 (PT31-29: an end on a
-    /// ring's circle the ring does not meet is moved onto its nearest
-    /// join): the ways a city laid by those rules keeps as built
-    /// (`World::built_ways`).
+    /// [r30-roads] [`Plan::built_roads_levels`] with the road ends in
+    /// `kept` (by road: as drawn, as built) laid where the ring rule before
+    /// laying rules 2 built them (PT31-29): a city laid by those rules
+    /// keeps them (`World::built_ways`).
     #[allow(clippy::type_complexity)]
-    pub fn built_roads_levels_by(&self, old: &std::collections::BTreeSet<GestureId>) -> (Vec<(GestureId, Vec<Vec2>, Vec<f32>, u8, u8, RoadKind)>, Vec<Ring>) {
+    pub fn built_roads_levels_by(&self, kept: &BTreeMap<GestureId, Vec<(Vec2, Vec2)>>) -> (Vec<(GestureId, Vec<Vec2>, Vec<f32>, u8, u8, RoadKind)>, Vec<Ring>) {
         let levels: BTreeMap<GestureId, Vec<f32>> = self.gestures.iter().filter(|(_, g)| g.is_elevated()).map(|(id, g)| (*id, g.road_levels())).collect();
         let level_of = |id: GestureId, src: &[Vec2], pts: &[Vec2]| match levels.get(&id) {
             Some(l) if src.len() == pts.len() && src == pts => l.clone(),
             Some(l) => carry_levels(src, l, pts),
             None => vec![0.0; pts.len()],
         };
-        let (roads, rings) = self.built_roads_flat(old);
+        let (roads, rings) = self.built_roads_flat(kept);
         let sources: BTreeMap<GestureId, Vec<Vec2>> = self.roads().map(|(id, pts, ..)| (id, pts)).collect();
         let out = roads
             .into_iter()
@@ -563,7 +562,7 @@ impl Plan {
         crate::roads::ring_moved_ends(&rings, &input).into_iter().map(|(i, from, to)| (roads[i].0, from, to)).collect()
     }
 
-    fn built_roads_flat(&self, old: &std::collections::BTreeSet<GestureId>) -> (Vec<(GestureId, Vec<Vec2>, u8, u8, RoadKind)>, Vec<Ring>) {
+    fn built_roads_flat(&self, kept: &BTreeMap<GestureId, Vec<(Vec2, Vec2)>>) -> (Vec<(GestureId, Vec<Vec2>, u8, u8, RoadKind)>, Vec<Ring>) {
         let rings: Vec<(Ring, u64)> = self.roundabouts().map(|(id, r)| (r, id.0)).collect();
         let roads: Vec<(GestureId, Vec<Vec2>, u8, u8, RoadKind)> = self.roads().collect();
         if rings.is_empty() {
@@ -576,7 +575,8 @@ impl Plan {
             _ => vec![0.0; p.len()],
         };
         let input: Vec<(Vec<Vec2>, Option<Vec<f32>>, u64)> = roads.iter().map(|(id, p, f, b, k)| (p.clone(), crate::roads::WaySpec::new(*k, *f, *b, self.car_only(*id)).laying().ring_cuts().then(|| levels_of(id, p)), id.0)).collect();
-        let layout = crate::roads::layout_rings_old_rule(&rings, &input, &|age| old.contains(&GestureId(age)));
+        let built_at = |age: u64, p: Vec2| kept.get(&GestureId(age)).and_then(|v| v.iter().find(|e| e.0.distance(p) < 1e-3)).map(|e| e.1);
+        let layout = crate::roads::layout_rings_kept(&rings, &input, &built_at);
         let ids: Vec<GestureId> = self.roundabouts().filter(|(_, r)| layout.rings.iter().any(|(x, ..)| x == r)).map(|(id, _)| id).collect();
         let mut out: Vec<(GestureId, Vec<Vec2>, u8, u8, RoadKind)> = Vec::new();
         for ((ring, poly, _), id) in layout.rings.iter().zip(ids) {

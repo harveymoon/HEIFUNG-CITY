@@ -49,13 +49,13 @@ impl RoadNetwork {
     /// uses (`Ring::placed_joins`, `Ring::nearest_join`): the ring's joins
     /// (its nodes with a piece of another way) with `p` among them when the
     /// end is one of the ring's own arms (`own`), merged as the layout
-    /// merges them; the end goes to the nearest. An end the old ring rule
-    /// moves (`own` false: a road laid before laying rules 2 passing the
-    /// ring by) goes to the nearest join there is. A join not laid yet is
+    /// merges them; the end goes to the one nearest `toward` (`p` for an
+    /// arm). An end kept where the old ring rule built it (`own` false,
+    /// `toward` where it was built) goes to the join there. A join not laid yet is
     /// made by splitting the ring piece under it (a ring node within
     /// `SNAP_EXACT` is taken as it is). Returns where the end is laid
     /// (`World::lay_preview`: the ring is not laid again for a preview).
-    pub fn pin_ring_join(&mut self, p: Vec2, ring: &Ring, own: bool) -> Vec2 {
+    pub fn pin_ring_join(&mut self, p: Vec2, ring: &Ring, own: bool, toward: Vec2) -> Vec2 {
         let Some(k) = self.rings.iter().position(|r| r == ring) else { return p };
         let is_ring_piece = |net: &Self, s: SegmentId| net.ring_of_segment(s) == Some(k);
         let reach = Vec2::splat(ring.radius + RING_PIECE);
@@ -68,10 +68,8 @@ impl RoadNetwork {
             .map(|n| self.node(n).pos)
             .collect();
         let mut at = joins.clone();
-        if own {
-            at.push(p);
-        }
-        let Some(q) = Ring::nearest_join(&ring.placed_joins(&at), p) else { return p };
+        at.push(if own { p } else { toward });
+        let Some(q) = Ring::nearest_join(&ring.placed_joins(&at), toward) else { return p };
         if let Some(j) = joins.iter().find(|j| j.distance(q) <= SNAP_EXACT) {
             return *j;
         }
@@ -371,15 +369,17 @@ pub fn ring_meets(ring: &Ring, pts: &[Vec2], levels: &[f32]) -> bool {
 
 /// [w1-roads] [`layout_rings`] with each road's levels (None: never cut).
 pub fn layout_rings_levels(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>>, u64)]) -> RingLayout {
-    layout_rings_with(rings, roads, &|_| false).0
+    layout_rings_with(rings, roads, &|_, _| None, false).0
 }
 
-/// [r30-roads] [`layout_rings_levels`] with the roads whose age `old`
-/// names laid by the ring rule before laying rules 2: an end of theirs on
-/// the circle of a ring they pass by is moved onto its nearest join, as it
-/// was built (`World::legacy_ways`).
-pub fn layout_rings_old_rule(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>>, u64)], old: &dyn Fn(u64) -> bool) -> RingLayout {
-    layout_rings_with(rings, roads, old).0
+/// [r30-roads] (PT31-29) [`layout_rings_levels`] with the road ends the
+/// ring rule before laying rules 2 built elsewhere than drawn kept where
+/// they were built: `kept(age, end)` is where the end of road `age` drawn
+/// at `end` (on the circle of a ring it passes by) was built. The ring
+/// keeps a join there and the end goes to it, whatever arms the ring has
+/// now (`World::legacy_ways`).
+pub fn layout_rings_kept(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>>, u64)], kept: &dyn Fn(u64, Vec2) -> Option<Vec2>) -> RingLayout {
+    layout_rings_with(rings, roads, kept, false).0
 }
 
 /// [r30-roads] (PT31-29) The road ends the rings moved before laying rules
@@ -389,11 +389,11 @@ pub fn layout_rings_old_rule(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<
 /// laid by those rules keeps its roads as built: its ways keep the old rule
 /// (`World::legacy_ways`, `plan::RULES_R30`) and the load lists them.
 pub fn ring_moved_ends(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>>, u64)]) -> Vec<(usize, Vec2, Vec2)> {
-    layout_rings_with(rings, roads, &|_| true).1
+    layout_rings_with(rings, roads, &|_, _| None, true).1
 }
 
 #[allow(clippy::type_complexity)]
-fn layout_rings_with(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>>, u64)], old_rule: &dyn Fn(u64) -> bool) -> (RingLayout, Vec<(usize, Vec2, Vec2)>) {
+fn layout_rings_with(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>>, u64)], kept: &dyn Fn(u64, Vec2) -> Option<Vec2>, old_rule: bool) -> (RingLayout, Vec<(usize, Vec2, Vec2)>) {
     let mut moved: Vec<(usize, Vec2, Vec2)> = Vec::new();
     let mut chosen: Vec<(Ring, u64)> = Vec::new();
     for r in rings {
@@ -437,6 +437,15 @@ fn layout_rings_with(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>
             }
             pieces = next;
         }
+        // [r30-roads] (PT31-29) A kept end keeps its join on the ring it
+        // was built to.
+        for end in [pts[0], *pts.last().expect("a road")] {
+            if let Some(b) = kept(*age, end) {
+                if let Some(k) = chosen.iter().position(|(r, _)| on(r, b)).filter(|k| !met[i].contains(k)) {
+                    joins[k].push(b);
+                }
+            }
+        }
         out.kept.extend(pieces.into_iter().map(|p| (i, p)));
     }
     // Rings get their vertices; arm ends move onto the vertex they share.
@@ -448,19 +457,23 @@ fn layout_rings_with(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>
             // circle was moved to the ring's nearest join, Garden Avenue
             // 232 m on to Ferreira Boulevard's, across all three rings.
             let own = met[*i].contains(&k);
-            if !own && !old_rule(roads[*i].2) {
-                continue;
-            }
+            let age = roads[*i].2;
             let last = pts.len() - 1;
             for end in [0, last] {
                 let p = pts[end];
-                if on(ring, p) {
-                    if let Some(q) = Ring::nearest_join(&placed, p) {
-                        if !own && q != p {
-                            moved.push((*i, p, q));
-                        }
-                        pts[end] = q;
+                if !on(ring, p) {
+                    continue;
+                }
+                // An arm's end goes to the nearest join; [r30-roads] a kept
+                // end to its join as built (the old rule: any end on the
+                // circle to the nearest join).
+                let toward = if own || old_rule { Some(p) } else { kept(age, p).filter(|b| on(ring, *b)) };
+                let Some(t) = toward else { continue };
+                if let Some(q) = Ring::nearest_join(&placed, t) {
+                    if !own && q != p {
+                        moved.push((*i, p, q));
                     }
+                    pts[end] = q;
                 }
             }
         }

@@ -181,7 +181,7 @@ impl World {
     /// clearance their crossings were built to (`legacy_ways`).
     fn migrate_legacy_ways(&mut self) {
         if self.legacy_ways.is_none() {
-            self.legacy_ways = Some(super::plan::LaidBy(self.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { .. } | Gesture::Roundabout { .. })).map(|(id, _)| (*id, 0)).collect()));
+            self.legacy_ways = Some(super::plan::LaidBy(self.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { .. } | Gesture::Roundabout { .. })).map(|(id, _)| (*id, Default::default())).collect()));
         }
     }
 

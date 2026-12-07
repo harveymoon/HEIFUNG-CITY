@@ -132,6 +132,25 @@ r28-plancheck: the drag frame shows only the laid preview).
   (-397,328), 62 m shown against 43 m built), big82 road 292 (96 m) and
   blas62 roads 239 and 274 (13-18 m: the build runs on 64-80 m past the
   preview). Not looked into: Step 4 stays open for them.
+- [second fix pass 2026-12-06] Harvey's answers: PT31-29 "keep + list
+  them", old decks "keep". Save migration 14 (`keep_ring_moved_ends`) and
+  `legacy_decks` are gone. One set, `World::legacy_ways` (`plan::LaidBy`): each
+  way laid by older rules with the rules it was laid by and, laid before
+  `RULES_R30`, each ring end the old rule built elsewhere (as drawn, as built).
+  `Plan::built_roads_levels_by` / `layout_rings_kept` lay such an end where it
+  was built (the ring keeps a join there), the gesture keeps the end as
+  drawn, and the load lists them (`LoadReport::ring_kept`).
+- [second fix pass] One ring-join rule: `Ring::placed_joins` +
+  `Ring::nearest_join`, used by the layout (`layout_rings_with`, through
+  `Ring::polyline`) and by the preview (`RoadNetwork::pin_ring_join`, which
+  merges the new end with the ring's joins as the layout would).
+- [second fix pass] The preview counts the pieces a road splits itself
+  (`RoadNetwork::live_pieces_of`): big82 road 292 and blas62 roads 239 and 274
+  ("built 64-211 m beyond the preview") were looped paths built exactly as
+  drawn whose preview left out the first stretch.
+- [second fix pass] Preview == build over the regression saves: DC2 d68 208
+  of 216, d63 181 of 189, big82 164 of 167, blas62 166 of 166; 19 known
+  exceptions left (30 before), listed in the probe's `KNOWN` with why.
 - Not done, so Step 4 is partly done: `mend_curves` and `mend_junctions` still
   edit the plan after the build (section 6.1).
 

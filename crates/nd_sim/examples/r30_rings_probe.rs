@@ -17,9 +17,17 @@ use std::time::Instant;
 
 /// [r30-roads] The regression saves' roads whose preview is known not to be
 /// the road built (save file stem, road), worst gap in metres as last
-/// measured (fix pass of 2026-12-06): `--all --expect` fails on any other
-/// road, or on one of these grown more than 1 m worse. Filed in todo.md
-/// ("preview == build leftovers"); delete a row when its road matches.
+/// measured (second fix pass, 2026-12-06): `--all --expect` fails on any
+/// other road, or on one of these grown more than 1 m worse. Filed in
+/// todo.md ("preview == build leftovers"); delete a row when its road
+/// matches. 19 left (30 before the second fix pass: the ring join is one
+/// rule, a piece the road splits itself is counted, kept ring ends hold).
+/// - DC2 81-90 (both days): arms of one ring whose joins the build merges
+///   and spaces again when the road is laid as the newest (other arms move
+///   up to 11 m); the preview pins to the ring as it stands.
+/// - big82 167: a one-way street starting inside a ring (a 20 m chord the
+///   build drops); 253: a 7 m end off; 292: a looped path, every piece in
+///   place (0.0 m) but the preview counts one stretch twice (15 m).
 const KNOWN: &[(&str, u64, f32)] = &[
     ("dc2_d68", 90, 11.2),
     ("dc2_d68", 84, 8.4),
@@ -28,29 +36,18 @@ const KNOWN: &[(&str, u64, f32)] = &[
     ("dc2_d68", 85, 5.8),
     ("dc2_d68", 82, 3.6),
     ("dc2_d68", 86, 2.8),
-    ("dc2_d68", 122, 2.3),
     ("dc2_d68", 83, 2.0),
-    ("dc2_d68", 88, 1.9),
     ("dc2_d63_pt31_29", 90, 11.2),
     ("dc2_d63_pt31_29", 84, 8.4),
     ("dc2_d63_pt31_29", 89, 8.0),
     ("dc2_d63_pt31_29", 81, 6.4),
     ("dc2_d63_pt31_29", 85, 5.8),
     ("dc2_d63_pt31_29", 82, 3.6),
-    ("dc2_d63_pt31_29", 339, 3.3),
     ("dc2_d63_pt31_29", 86, 2.8),
-    ("dc2_d63_pt31_29", 122, 2.3),
     ("dc2_d63_pt31_29", 83, 2.0),
-    ("dc2_d63_pt31_29", 88, 1.9),
-    ("big82", 292, 95.9),
     ("big82", 167, 29.6),
     ("big82", 253, 7.3),
-    ("big82", 123, 1.6),
-    ("blas62", 274, 18.2),
-    ("blas62", 239, 13.0),
-    ("blas62", 50, 5.0),
-    ("blas62", 39, 4.9),
-    ("blas62", 24, 2.7),
+    ("big82", 292, 7.5),
 ];
 
 fn all(path: &str, expect: bool) -> bool {
@@ -190,8 +187,43 @@ fn as_drawn(path: &str) {
     }
 }
 
+/// `--road <save.ron> <id>...`: one road of the known list in detail: its
+/// gesture, the rings near it, the pieces built for it in the city as
+/// saved, and the preview against the build as the check lays them.
+fn road(path: &str, ids: &[u64]) {
+    let w = World::read_save(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    for &id in ids {
+        let gid = nd_sim::plan::GestureId(id);
+        let Some(g) = w.master.gestures.get(&gid) else { println!("road {id}: none"); continue };
+        let Gesture::Road { points, lanes_fwd, lanes_bwd, kind, elevation, car_only, curved } = g else { continue };
+        println!("road {id}: {kind:?} {lanes_fwd}+{lanes_bwd} use {car_only:?} curved {curved} legacy {:?}", w.legacy_ways.as_ref().and_then(|l| l.0.get(&gid)));
+        for (i, p) in points.iter().enumerate() {
+            println!("  point {i} ({:.1},{:.1}) level {:.2}", p.x, p.y, elevation.get(i).copied().unwrap_or(0.0));
+        }
+        let line = g.road_polyline();
+        for (rid, r) in w.master.roundabouts() {
+            let d = line.iter().map(|p| (p.distance(r.center) - r.radius).abs()).fold(f32::INFINITY, f32::min);
+            if d < 30.0 {
+                println!("  ring {} at ({:.0},{:.0}) r {:.0} level {:.1}: line comes {:.1} m from its circle; meets {}", rid.0, r.center.x, r.center.y, r.radius, r.level, d, nd_sim::roads::ring_meets(&r, &line, &g.road_levels()));
+            }
+        }
+        let built: Vec<_> = w.roads.alive_segments().filter(|(_, s)| s.way == Some(id)).map(|(sid, _)| w.roads.segment_points(sid)).collect();
+        let len: f32 = built.iter().map(|(a, b)| a.distance(*b)).sum();
+        println!("  built in the city: {} pieces, {:.0} m", built.len(), len);
+        for (a, b) in &built {
+            println!("    ({:.1},{:.1})-({:.1},{:.1})", a.x, a.y, b.x, b.y);
+        }
+        println!("  check: {:?}", w.preview_vs_build(gid));
+    }
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    if a[0] == "--road" {
+        let ids: Vec<u64> = a[2..].iter().map(|x| x.parse().expect("road id")).collect();
+        road(&a[1], &ids);
+        return;
+    }
     if a[0] == "--highways" {
         // Highway pieces at grade, long and straight: where to draw a path
         // across one for the hologram shots.
