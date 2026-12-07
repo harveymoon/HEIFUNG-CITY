@@ -99,12 +99,20 @@ pub(super) fn sync_scatter(
     existing: Query<Entity, With<ScatterTag>>,
     mut stats: ResMut<RenderStats>,
     tiles: Query<(Entity, &ForestTile)>,
+    mut cleared_key: Local<(u64, u64)>,
 ) {
     let _t = crate::frame_stats::span("sync_scatter");
     let w = &sim.world;
+    // [r31-island] The cleared ground's key, read again only when the city
+    // on screen changed.
+    if cleared_key.0 != w.changes() || cleared_key.1 == 0 {
+        *cleared_key = (w.changes(), w.cleared_ground_key() | 1);
+    }
     // [r25-site2] And the land: a tile bought on a real place leaves the
     // roads as they were, and its forest and scrub must still be grown.
-    let signature = (w.roads.version, w.zones.len(), w.landscape.version());
+    // [r31-island] (PT31-1) And the ground cleared for what is built
+    // outside the zones: an airfield, a port, a car park put down.
+    let signature = (w.roads.version, w.zones.len(), w.landscape.version(), cleared_key.1);
     if state.scatter_signature == Some(signature) && !assets.palette_changed && !sim.full_rebuild {
         return;
     }
@@ -116,14 +124,20 @@ pub(super) fn sync_scatter(
     // network's own nearest queries treat them separately, so bin them all.
     let ways = NearWays::new(&w.roads, REACH, cfg.half_size, |_| true);
     // Zone polygons with bounding boxes so most samples skip the point test.
+    // [r31-island] (PT31-1) With the ground of every large paved facility
+    // (an airfield's whole field, a port, a yard, a car park, a stadium):
+    // no tree or rock through the tarmac, from the day its site starts.
+    let cleared = w.cleared_ground();
     let zones: Vec<(SVec2, SVec2, &[SVec2])> = w
         .zones
         .values()
-        .filter(|z| !z.polygon.is_empty())
-        .map(|z| {
-            let lo = z.polygon.iter().copied().fold(SVec2::splat(f32::MAX), SVec2::min);
-            let hi = z.polygon.iter().copied().fold(SVec2::splat(f32::MIN), SVec2::max);
-            (lo, hi, z.polygon.as_slice())
+        .map(|z| z.polygon.as_slice())
+        .chain(cleared.iter().map(|p| p.as_slice()))
+        .filter(|poly| !poly.is_empty())
+        .map(|poly| {
+            let lo = poly.iter().copied().fold(SVec2::splat(f32::MAX), SVec2::min);
+            let hi = poly.iter().copied().fold(SVec2::splat(f32::MIN), SVec2::max);
+            (lo, hi, poly)
         })
         .collect();
     let zone_bins = ZoneBins::new(&zones, cfg.half_size, FOREST_CITY * 0.5);
