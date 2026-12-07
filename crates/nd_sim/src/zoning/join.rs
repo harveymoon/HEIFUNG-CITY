@@ -85,7 +85,8 @@ pub fn grow_site_steps(polys: &[Vec<Vec2>], start: usize, need: f32, min_thick: 
             }
             // [attractions] Notches, yes; a C wrapped round a plot it could
             // not take, no: the site fills most of its convex hull.
-            if concave && hull_fill(&up) < CONCAVE_MIN_FILL {
+            let fill = if concave { hull_fill(&up) } else { 1.0 };
+            if fill < CONCAVE_MIN_FILL {
                 continue;
             }
             let shared = (per + perimeter(pj) - perimeter(&up)) * 0.5;
@@ -94,7 +95,15 @@ pub fn grow_site_steps(polys: &[Vec<Vec2>], start: usize, need: f32, min_thick: 
                 continue;
             }
             let front = fronted(&up);
-            let (rank, score) = if au >= need && front { (2u8, -au) } else { (u8::from(front && !has_front), shared) };
+            // [r31-island] (PT31-3) A big site grows by the most ground each
+            // step (kept to its hull): by the longest shared boundary alone
+            // it ran along the front row of small plots until the reach
+            // ended, and then no deep plot behind could join without leaving
+            // the hull (an art museum's 0.7 ha stalled at 18 plots, 0.62 ha,
+            // in a block of plenty). Taking the deep plots as it goes, it
+            // grows as a block.
+            let grow = if concave { au } else { shared };
+            let (rank, score) = if au >= need && front { (2u8, -au) } else { (u8::from(front && !has_front), grow) };
             if best.as_ref().is_none_or(|b| (rank, score) > (b.0, b.1)) {
                 best = Some((rank, score, j, up));
             }

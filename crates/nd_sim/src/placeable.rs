@@ -320,6 +320,9 @@ impl Placeable {
     pub fn join_steps(self) -> usize {
         match self {
             Placeable::Service(k, _) if k.is_landmark() => 48,
+            // [r31-island] (PT31-3) A stadium at a real size (1-2 ha) spans
+            // as many plots as a landmark.
+            Placeable::Service(ServiceKind::Stadium, _) => 48,
             _ => 12,
         }
     }

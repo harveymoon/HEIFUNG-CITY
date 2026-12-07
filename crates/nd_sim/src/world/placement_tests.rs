@@ -188,7 +188,10 @@ fn a_city_building_keeps_its_own_use_whatever_the_ground() {
 #[test]
 fn a_stadium_takes_several_plots_to_reach_its_size() {
     let mut w = town();
-    let what = Placeable::Service(ServiceKind::Stadium, Tier::Mid);
+    // [r31-island] (PT31-3) The sports ground (1.05 ha): the town's one row
+    // of 28 m plots holds 1.2 ha within a site's reach, short of a Mid
+    // stadium's real 1.4 ha.
+    let what = Placeable::Service(ServiceKind::Stadium, Tier::Low);
     let lot = home_lot(&w, 0.0);
     assert!(w.lots[lot].area() < what.min_area(), "one plot is too small ({:.0} m²)", w.lots[lot].area());
     // Something grew next door: it is bought out.
