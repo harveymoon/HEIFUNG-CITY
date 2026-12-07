@@ -101,7 +101,11 @@ pub fn shore_lines(land: &Landscape) -> Vec<Vec<ShorePiece>> {
             })
             .collect()
     };
-    for r in &land.rivers {
+    // [r30-water] On a real site the shore is the smooth waterline the lots
+    // are cut against (the rivers' centre lines and widths only roughly
+    // follow its banks): water on each line's left.
+    let site = land.site_shore_lines();
+    for r in land.rivers.iter().filter(|_| site.is_none()) {
         if r.points.len() < 2 {
             continue;
         }
@@ -115,14 +119,17 @@ pub fn shore_lines(land: &Landscape) -> Vec<Vec<ShorePiece>> {
         }
     }
     let mut rings: Vec<Vec<Vec2>> = Vec::new();
-    for l in &land.lakes {
+    if let Some(lines) = site {
+        rings = lines;
+    }
+    for l in land.lakes.iter().filter(|_| land.site_ground().is_none()) {
         let mut ring = l.outline.clone();
         if let Some(&f) = ring.first() {
             ring.push(f);
         }
         rings.push(ring);
     }
-    if let Some(sea) = land.sea_now() {
+    if let Some(sea) = land.sea_now().filter(|_| land.site_ground().is_none()) {
         rings.extend(sea.shores());
     }
     for line in rings {

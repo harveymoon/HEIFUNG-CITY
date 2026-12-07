@@ -312,3 +312,45 @@ fn two_cities_on_one_site_are_the_same_after_a_day() {
     assert_eq!(a.fingerprint().unwrap(), b.fingerprint().unwrap());
     assert!(a.buildings.len() > 3, "the demo district is building: {}", a.buildings.len());
 }
+
+/// [r30-water] (PT31-20) A lake that a river runs into and that runs off
+/// the site is river water (a channel down it, navigable, a shipping port
+/// on it); a lake neither joined nor at the edge stays a lake and a port
+/// on it says which rule refused.
+#[test]
+fn a_lake_a_river_runs_through_off_the_site_is_river() {
+    let mut site = example(3600.0);
+    let half = 1800.0f64;
+    // A wide water at the north edge round the river's first stretch.
+    site.lakes.push(wi_site::Lake { id: 2, level_m: 0.0, area_m2: 0.0, max_depth_m: 4.0, source: "test".into() });
+    let n = site.height.spec.nx;
+    let rx = -0.1 * half;
+    for j in 0..n {
+        for i in 0..n {
+            let (x, y) = site.height.spec.pos(i, j);
+            if y > 0.7 * half && (x - rx).abs() < 350.0 {
+                site.water.set(i, j, wi_site::WaterKind::Lake as u8);
+                site.lake_id.set(i, j, 2);
+                site.height.set(i, j, -3.0);
+            }
+        }
+    }
+    let land = land_on(&site, [0.0, 0.0], 1.0);
+    let g = land.site_ground().unwrap();
+    let p = g.to_game(rx as f32, (0.85 * half) as f32);
+    let w = land.water_at(p).expect("the wide water is water");
+    assert_eq!(w.kind, WaterKind::River, "{w:?}");
+    assert!(w.width > 300.0, "as wide as the water: {}", w.width);
+    assert!(land.lakes[1].outline.is_empty(), "the lake that became river keeps its place with no outline");
+    assert!(land.water_route(p, None).is_some(), "ships reach it from off the map");
+    assert!(g.notes.iter().any(|n| n.contains("are river water")), "{:?}", g.notes);
+    // The example's own lake (not at the edge, no river into it) stays.
+    assert!(!land.lakes[0].outline.is_empty());
+    assert!(land.lake_rule(0).contains("does not reach the map's edge"), "{}", land.lake_rule(0));
+    // The old rules (a save before r30) still see a lake there.
+    let old = crate::landscape::site::SiteWater::of_rules(&site, 2);
+    let now = crate::landscape::site::SiteWater::of_rules(&site, 3);
+    let (i, j) = (((rx + half) / 10.0) as usize, ((0.85 * half + half) / 10.0) as usize);
+    let k = j * old.n + i;
+    assert_eq!((old.kind[k], now.kind[k]), (crate::landscape::site::SiteWater::LAKE, crate::landscape::site::SiteWater::RIVER));
+}

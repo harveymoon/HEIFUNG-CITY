@@ -358,7 +358,9 @@ fn land_bases(land: &Landscape, rail_y: f32) -> Vec<Basis> {
         let (size, weight) = if r.stream { (60.0, 0.8) } else { (150.0, 1.8) };
         out.push(Basis::Line { points: r.points.clone(), size, weight });
     }
-    for l in &land.lakes {
+    // [r30-water] (A lake that is a river's water keeps its place with no
+    // outline.)
+    for l in land.lakes.iter().filter(|l| !l.outline.is_empty()) {
         let mut ring = l.outline.clone();
         ring.push(l.outline[0]);
         out.push(Basis::Line { points: ring, size: 90.0, weight: 1.2 });

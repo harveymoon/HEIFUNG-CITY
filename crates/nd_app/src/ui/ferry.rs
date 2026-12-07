@@ -65,6 +65,12 @@ pub fn dock_routes(ui: &mut egui::Ui, w: &World, id: BuildingId) {
     }
     if w.ports.port_of(id).is_some_and(|p| !p.works()) {
         let why = if w.ports.port_of(id).is_some_and(|p| !p.road_connected && !p.walk_connected) { "join its street stub to the city's roads" } else if w.ports.port_of(id).is_some_and(|p| !p.road_connected) { "goods need a road to its street stub (a path is not enough)" } else { "no ship can reach it from off the map" };
+        // [r30-water] Which rule keeps the ships out.
+        let rule = w.ports.port_of(id).filter(|p| p.road_connected && !p.reaches_elsewhere).and_then(|p| w.landscape.way_out_problem(p.berth));
+        let why = match &rule {
+            Some(r) => format!("{why} ({r})"),
+            None => why.to_string(),
+        };
         ui.label(egui::RichText::new(format!("not running: {why}")).color(WARN));
     }
     let (_, net) = crate::ferry_select::net(w);
