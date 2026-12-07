@@ -702,6 +702,10 @@ impl World {
             }
         }
         options.sort_by(|a, b| a.cost.total_cmp(&b.cost));
+        // [r31-people] A mode a chat with the mayor talked them into.
+        if !self.talk_effects.nudges.is_empty() {
+            self.apply_nudge(id, &mut options);
+        }
         options
     }
 

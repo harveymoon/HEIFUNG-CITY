@@ -498,6 +498,9 @@ mod economy_tests;
 mod ledger_tests;
 #[cfg(test)]
 mod wander_kerb_tests;
+// [r31-people] Chats that lead to actions; gifts that ease money worries.
+mod talk_actions;
+pub use talk_actions::action_phrase as talk_action_phrase;
 
 use crate::buildings::{Building, BuildingId, Construction, Tier};
 use crate::citizens::{Activity, Citizen, CitizenId, Household, HouseholdId, Purpose};
@@ -1243,6 +1246,12 @@ pub struct World {
     /// the marinas' let berths fill on the first step.
     #[serde(default)]
     pub boats: crate::boats::PrivateBoats,
+    /// [r31-people] What chats with the mayor and the city's gifts still
+    /// change: a mode a chat talked someone into, a gift easing a
+    /// household's money worries (`crate::talk::TalkEffects`,
+    /// `world/talk_actions.rs`). Old saves load with none.
+    #[serde(default)]
+    pub talk_effects: crate::talk::TalkEffects,
     /// [r14-builders] Each contractor's sites under way, rebuilt on the hour
     /// and when a job is let (`World::refresh_builder_sites`): where its
     /// crews go to work. Not saved.
@@ -1399,6 +1408,7 @@ impl World {
             // [K34] A new city keeps records from its first box.
             containers: crate::containers::Containers { live: true, ..Default::default() },
             talks: Default::default(),
+            talk_effects: Default::default(),
             builders: Default::default(),
             goods: Default::default(),
             job_growth: Default::default(),

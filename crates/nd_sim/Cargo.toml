@@ -531,3 +531,7 @@ required-features = ["probes"]
 [[example]]
 name = "r30_lots_probe"
 required-features = ["probes"]
+
+[[example]]
+name = "r31_people_probe"
+required-features = ["probes"]

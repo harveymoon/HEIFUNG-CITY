@@ -99,6 +99,23 @@ pub struct TalkCard {
     /// last `MEMORIES_IN_PROMPT` are all benches and walks.
     #[serde(default)]
     pub notable: Vec<String>,
+    /// [r31-people] The household's shared money (the gift goes there; the
+    /// card used to show the pocket only, `savings`).
+    #[serde(default)]
+    pub household_money: f32,
+    /// [r31-people] A gift from the city easing the rent, in words.
+    #[serde(default)]
+    pub gift: Option<String>,
+    /// [r31-people] What they could do now if the conversation leads there
+    /// ("taxi: take a cab to Mercury Plaza now, about $14"), and what they
+    /// could not, with why (`World::talk_offers`).
+    #[serde(default)]
+    pub actions: Vec<String>,
+    #[serde(default)]
+    pub cannot: Vec<String>,
+    /// The keys of `actions` (the only ones a reply may carry out).
+    #[serde(default)]
+    pub action_keys: Vec<String>,
 }
 
 /// Words for `NoBus::key`.
@@ -216,6 +233,23 @@ impl TalkCard {
         let recent_from = n.saturating_sub(MEMORIES_IN_PROMPT);
         card.notable = c.memories.iter().enumerate().filter(|(i, m)| *i < recent_from && m.tick >= since && super::voices::is_key(&m.text)).map(|(_, m)| format!("day {} {}: {}", m.tick / 1440 + 1, hhmm(m.tick), m.text)).collect();
         card.car = w.car_whereabouts(id);
+        // [r31-people] The household's money, a gift's cushion, and what a
+        // chat could lead them to do.
+        if let Some(hid) = c.household {
+            card.household_money = w.households.get(hid).map_or(0.0, |h| h.money);
+            if let Some((left, days)) = w.gift_cushion(hid) {
+                card.gift = Some(format!("The city's gift is easing the money worries: ${left:.0} of it left, covering the rent gap for about {days} more days"));
+            }
+        }
+        for o in w.talk_offers(id) {
+            match o.why_not {
+                None => {
+                    card.actions.push(format!("{}: {}", o.action.key(), o.words));
+                    card.action_keys.push(o.action.key().to_string());
+                }
+                Some(why) => card.cannot.push(format!("{} ({why})", o.action.key())),
+            }
+        }
         card.troubles = troubles_of(w, id, card.car.as_deref());
         // Places.
         let lu = |l: nd_sim::LandUse| l.label().to_ascii_lowercase();
@@ -248,12 +282,16 @@ impl TalkCard {
         s.push_str(&format!("Mood {:.0}%. On your mind: \"{}\"\n", self.mood * 100.0, self.thought));
         s.push_str(&format!("Home: {}{}. Work: {}.\n", self.home.as_deref().unwrap_or("none (homeless)"), if self.household > 0 { format!(", living with {} other(s)", self.household) } else { String::new() }, self.work.as_deref().unwrap_or("none (out of work)")));
         s.push_str(&format!(
-            "Money: income ${:.0} a day, rent ${:.0} a day, savings ${:.0}{}.\n",
+            "Money: income ${:.0} a day, rent ${:.0} a day, the household's money ${:.0}, your own pocket ${:.0}{}.\n",
             self.income,
             self.rent,
+            self.household_money,
             self.savings,
             if self.rent_stress_days > 0 { format!("; the rent has strained you for {} days", self.rent_stress_days) } else { String::new() }
         ));
+        if let Some(g) = &self.gift {
+            s.push_str(&format!("{g}.\n"));
+        }
         s.push_str(&format!("Food: {:.0}% fed, {:.0} meals at home{}.\n", self.satiety * 100.0, self.meals_at_home, if self.hungry_days > 0 { format!(", hungry {} days running", self.hungry_days) } else { String::new() }));
         s.push_str("Getting around:\n");
         for l in &self.commute {
@@ -287,6 +325,15 @@ impl TalkCard {
         }
         for m in &self.memories {
             s.push_str(&format!("- {m}\n"));
+        }
+        if !self.actions.is_empty() {
+            s.push_str("Things you could do right now, if the conversation leads there:\n");
+            for a in &self.actions {
+                s.push_str(&format!("- {a}\n"));
+            }
+        }
+        if !self.cannot.is_empty() {
+            s.push_str(&format!("Things you cannot do right now: {}.\n", self.cannot.join("; ")));
         }
         s
     }
@@ -372,12 +419,23 @@ pub fn chat_system(city: &str, who: &TalkCard) -> String {
 Answer as {first}, in character, in the first person, as spoken words: 1 to 3 short sentences, at most 60 words. Let your personality, mood and worries colour how you speak.\n\
 You know only what is written below about yourself and the city: your state, your memories, your places and the people you know. Anything listed as wrong for you right now (your car towed, no home, no job, hunger) is on your mind: let it show in how you answer, and bring it up if the mayor asks how you are or what happened. If asked about anything else, say you don't know, or guess vaguely in character. Never invent figures, names, places or events.\n\
 Everyone and everything here is fictional: never mention real people, real companies, brands or real-world places. Do not break character or mention being an AI, a model or a game. No stage directions, no quotation marks, no name prefix.\n\
+{acts}\
 \n\
 About you:\n{card}",
         name = who.name,
         first = who.first(),
-        card = who.describe()
+        card = who.describe(),
+        acts = actions_rule(who)
     )
+}
+
+/// [r31-people] The rule for actions: only the ones listed, only when the
+/// talk leads there, refusing in character is fine; one line at the end.
+pub fn actions_rule(who: &TalkCard) -> String {
+    if who.actions.is_empty() {
+        return String::new();
+    }
+    "You may act on the conversation: if, and only if, you decide to do one of the things listed under 'Things you could do right now' (because the mayor asked or the talk leads there and it suits you), end your reply with one more line, exactly: ACTION: <key> | <your reason in a few words>. For go_to write the place's name after the key: ACTION: go_to <place name> | <reason>. At most one action. You may refuse in character instead, and then write no ACTION line. Never promise something you cannot do; if asked for something you cannot do, say why.\n".to_string()
 }
 
 /// The chat's user prompt: the conversation so far and the mayor's line.
@@ -695,13 +753,13 @@ impl Talker {
         }
         let history = w.talks.lines(id).to_vec();
         let req = talk_request(w, id, &said, &history, settings.talk_max_tokens).ok_or("no such citizen")?;
-        w.talks.push(id, TalkLine { tick: w.clock.tick, mayor: true, text: said.clone(), stand_in: false });
+        w.talks.push(id, TalkLine { tick: w.clock.tick, mayor: true, text: said.clone(), stand_in: false, action: None });
         self.sent += 1;
         let budget = settings.talk_daily_budget;
         let over = !courier.is_mock() && self.used_today() >= budget;
         if courier.is_mock() || over {
             let reply = MockCommittee::default().answer(&req);
-            self.answer(w, id, &said, &reply.text, true, memory);
+            self.answer(w, id, &said, &reply.text, true, memory, &[]);
             if over {
                 self.over_budget += 1;
                 return Ok(Sent::OverBudget);
@@ -719,21 +777,28 @@ impl Talker {
     pub fn take(&mut self, w: &mut World, d: &Delivered) -> bool {
         let Some((id, memory)) = self.asks.remove(&d.id) else { return false };
         self.typing.remove(&id);
-        let said = match &d.req.task {
-            Task::Chat { said, .. } => said.clone(),
-            _ => String::new(),
+        let (said, allowed) = match &d.req.task {
+            Task::Chat { said, who, .. } => (said.clone(), who.action_keys.clone()),
+            _ => (String::new(), Vec::new()),
         };
-        self.answer(w, id, &said, &d.reply.text, d.fell_back.is_some(), memory);
+        self.answer(w, id, &said, &d.reply.text, d.fell_back.is_some(), memory, &allowed);
         true
     }
 
-    fn answer(&mut self, w: &mut World, id: CitizenId, said: &str, text: &str, stand_in: bool, memory: bool) {
+    fn answer(&mut self, w: &mut World, id: CitizenId, said: &str, text: &str, stand_in: bool, memory: bool, allowed: &[String]) {
         if !w.citizens.contains_key(id) {
             return;
         }
-        let text = clean_reply(text);
+        // [r31-people] An action line, if the model chose one it was offered.
+        let (words, act) = nd_sim::talk::split_action(text);
+        let text = clean_reply(&words);
         let text = if text.is_empty() { "...".to_string() } else { text };
-        w.talks.push(id, TalkLine { tick: w.clock.tick, mayor: false, text, stand_in });
+        let action = if stand_in { None } else { act.filter(|(a, _)| allowed.iter().any(|k| k == a.key())) };
+        let action = action.map(|(a, reason)| match w.talk_act(id, &a, &reason) {
+            Ok(done) => done,
+            Err(why) => format!("Couldn't {}: {why}", nd_sim::world::talk_action_phrase(&a)),
+        });
+        w.talks.push(id, TalkLine { tick: w.clock.tick, mayor: false, text, stand_in, action });
         if memory {
             leave_memory(w, id, said);
         }

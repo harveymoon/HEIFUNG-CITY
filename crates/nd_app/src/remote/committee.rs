@@ -392,7 +392,7 @@ pub fn talk(cmd: &Value, sim: &mut Sim, rt: &mut CommitteeRt) -> Result<Value, S
         "citizen": key_str(id), "name": sim.world.citizens[id].name,
         "sent": sent.map(|s| match s { Sent::Model => "model", Sent::StandIn => "stand_in", Sent::OverBudget => "over_budget" }),
         "reply": reply, "typing": typing,
-        "lines": lines.iter().map(|l| json!({ "day": l.tick / 1440 + 1, "tick": l.tick, "who": if l.mayor { "mayor" } else { "citizen" }, "text": l.text, "stand_in": l.stand_in })).collect::<Vec<_>>(),
+        "lines": lines.iter().map(|l| json!({ "day": l.tick / 1440 + 1, "tick": l.tick, "who": if l.mayor { "mayor" } else { "citizen" }, "text": l.text, "stand_in": l.stand_in, "action": l.action })).collect::<Vec<_>>(),
         "status": rt.talk_status(), "backend": rt.courier.backend_name(),
         "model_messages_today": used, "daily_budget": rt.settings.talk_daily_budget, "memories": rt.settings.talk_memories,
     }))

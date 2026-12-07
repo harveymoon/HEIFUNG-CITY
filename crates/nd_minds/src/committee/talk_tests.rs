@@ -209,3 +209,98 @@ fn a_fresh_tow_is_on_their_mind_when_the_mayor_talks_to_them() {
     let reply = mock_chat(who, said, 1, true);
     assert!(reply.contains("My car was towed"), "the stand-in reacts: {reply}");
 }
+
+/// A model that answers every line with fixed words (an action line, say).
+struct Scripted(&'static str, Vec<u64>);
+
+impl CommitteeBackend for Scripted {
+    fn submit(&mut self, id: u64, _req: TurnRequest) {
+        self.1.push(id);
+    }
+    fn poll(&mut self) -> Vec<(u64, Result<TurnReply, String>)> {
+        let text = self.0;
+        self.1.drain(..).map(|id| (id, Ok(TurnReply { text: text.into(), json: None }))).collect()
+    }
+    fn name(&self) -> String {
+        "scripted".into()
+    }
+}
+
+fn chat_with(w: &mut World, id: CitizenId, reply: &'static str) -> nd_sim::talk::TalkLine {
+    let mut courier = Courier::new(Box::new(Scripted(reply, Vec::new())), Duration::from_secs(60));
+    let settings = CommitteeSettings::default();
+    let mut t = Talker::default();
+    assert_eq!(t.send(w, id, "You look tired. Why not head home?", &mut courier, &settings, false), Ok(Sent::Model));
+    for d in courier.poll() {
+        assert!(t.take(w, &d));
+    }
+    w.talks.lines(id).last().unwrap().clone()
+}
+
+/// [r31-people] (PT31-27 (b)) A chat can lead to an action: the model is
+/// offered what the person could do now, picks one with its reason, and the
+/// sim carries it out through the normal trip code; the action line is
+/// never shown as speech and the reason is kept as a memory.
+#[test]
+fn a_chat_can_send_them_home_through_the_normal_trip_code() {
+    let mut w = grown().clone();
+    let id = w.citizens.iter().find(|(_, c)| c.home.is_some() && c.inside.is_some() && c.inside != c.home && matches!(c.activity, nd_sim::Activity::Working | nd_sim::Activity::Visiting(_))).map(|(id, _)| id).expect("someone out");
+    let req = talk_request(&w, id, "Why not head home?", &[], 300).unwrap();
+    let sys = system_prompt(&req);
+    assert!(sys.contains("Things you could do right now") && sys.contains("go_home: head home"), "offered: {sys}");
+    assert!(sys.contains("ACTION: <key> | <your reason"), "the rule: {sys}");
+    assert!(sys.contains("the household's money"), "the purse is on the card: {sys}");
+    let line = chat_with(&mut w, id, "You're right, I'm beat.\nACTION: go_home | long day, the mayor says rest");
+    assert_eq!(line.text, "You're right, I'm beat.", "the action line is not speech");
+    let done = line.action.expect("an action");
+    assert!(done.contains("home"), "{done}");
+    let c = &w.citizens[id];
+    assert!(matches!(c.activity, nd_sim::Activity::Traveling { purpose: nd_sim::Purpose::Home, .. } | nd_sim::Activity::Driving { purpose: nd_sim::Purpose::Home, .. }) || c.to_car.is_some(), "on the way home: {:?}", c.activity);
+    assert!(c.memories.iter().any(|m| m.text.contains("Talked with the mayor") && m.text.contains("long day")), "the reason is remembered");
+}
+
+/// Only what was offered: an unknown key, or an action they could not do
+/// (a car they do not own), is ignored or refused, never free-form.
+#[test]
+fn a_chat_cannot_make_them_do_what_was_not_offered() {
+    let mut w = grown().clone();
+    let id = w.citizens.iter().find(|(_, c)| !c.owns_car && c.home.is_some() && c.inside.is_some()).map(|(id, _)| id).expect("someone without a car");
+    let mems = w.citizens[id].memories.len();
+    let line = chat_with(&mut w, id, "Fine.\nACTION: drive | why not");
+    assert_eq!(line.action, None, "no car: drive was not offered");
+    let line = chat_with(&mut w, id, "Sure.\nACTION: fly_to_moon | fun");
+    assert_eq!(line.action, None);
+    assert_eq!(w.citizens[id].memories.len(), mems, "nothing happened");
+    assert!(w.talk_effects.nudges.is_empty());
+    // Checked by the sim too: asked directly, it refuses with a reason.
+    let r = w.talk_act(id, &nd_sim::talk::TalkAction::Drive, "");
+    assert!(r.is_err_and(|e| e.contains("don't own a car")));
+}
+
+/// The offline stand-in never acts.
+#[test]
+fn the_stand_in_picks_no_action() {
+    let mut w = grown().clone();
+    let id = worker(&w);
+    let mut t = Talker::default();
+    t.send(&mut w, id, "Take a cab home!", &mut Courier::mock(), &CommitteeSettings::default(), true).unwrap();
+    assert_eq!(w.talks.lines(id).last().unwrap().action, None);
+    assert!(w.talk_effects.nudges.is_empty() && w.talk_effects.acted == 0);
+}
+
+/// A mode a chat talked them into is the mode choice's first pick for the
+/// next trip (the normal choice, re-ordered), then used up.
+#[test]
+fn a_talked_into_mode_is_taken_for_the_next_trip() {
+    let mut w = grown().clone();
+    let id = w.citizens.iter().find(|(_, c)| c.home.is_some() && c.work.is_some() && c.inside == c.home && matches!(c.activity, nd_sim::Activity::AtHome)).map(|(id, _)| id).expect("someone at home with a job");
+    let r = w.talk_act(id, &nd_sim::talk::TalkAction::Walk, "the mayor says it's a nice day");
+    assert!(r.as_ref().is_ok_and(|s| s.contains("walk")), "{r:?}");
+    let c = &w.citizens[id];
+    let (home, work) = (c.home.unwrap(), c.work.unwrap());
+    let (from, to) = (w.building_entrance(home).unwrap(), w.building_entrance(work).unwrap());
+    let q = nd_sim::world::TripQuery { from, to, target: work, purpose: nd_sim::Purpose::Work, allow_transit: true, allow_car: true, allow_bike: true };
+    let first = w.choose_mode(id, &q);
+    assert_eq!(first[0].mode, nd_sim::citizens::TripMode::Walk, "walked, as promised");
+    assert!(w.talk_effects.nudges.is_empty(), "used up");
+}
