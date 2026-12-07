@@ -630,6 +630,7 @@ impl B<'_> {
             let rr = r * 0.66;
             self.body.boxed(Vec3::new(x - rr * 0.45, r + rr * 0.45, z_out - s * 0.11), Vec3::new(0.12, 0.12, 0.05), 0.0, c4(cc));
         }
+        self.note_axle(x);
         self.wheels.push(WheelPart { centre: Vec3::new(x, r, z_out - s * w * 0.5), radius: r, mesh: m });
     }
 }

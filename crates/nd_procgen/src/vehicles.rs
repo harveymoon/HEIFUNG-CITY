@@ -53,6 +53,94 @@ pub struct VehicleMesh {
     /// cement mixer's drum and its fins), left out of `body` so the
     /// renderer can turn it. `None` on far models and other bodies.
     pub spinner: Option<Spinner>,
+    /// [r31-vehicles] (PT31-4) Where its axles are, for the renderer's
+    /// steering model.
+    pub gear: Gear,
+    /// [r31-vehicles] (PT31-4) The vertex ranges of `body` and `lights`
+    /// that belong to the trailer (an articulated lorry's trailer, the back
+    /// half of an articulated bus): the renderer draws them as a second
+    /// body turning about [`Joint::pivot`]. Empty on rigid vehicles.
+    pub trailer_body: Vec<std::ops::Range<u32>>,
+    pub trailer_lights: Vec<std::ops::Range<u32>>,
+}
+
+/// [r31-vehicles] (PT31-4) A vehicle's running gear as the renderer steers
+/// it (a bicycle model): the x (body frame, + forward) of the steered
+/// front axle and of the fixed rear axle (the middle of a tandem or
+/// tri-axle bogie), and for an articulated vehicle its joint. Turning, the
+/// rear axle follows the front one (it can only roll along the body), so
+/// the back of the car swings in through a corner and the front wheels
+/// point along the path.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Gear {
+    pub front: f32,
+    pub rear: f32,
+    pub joint: Option<Joint>,
+}
+
+/// [r31-vehicles] (PT31-4) The coupling of an articulated vehicle: the x of
+/// the pivot (a lorry's kingpin over the tractor's fifth wheel, a bus's
+/// turntable under the bellows) and of the trailer's own axle (the middle
+/// of its bogie), both in the body frame with the trailer straight.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Joint {
+    pub pivot: f32,
+    pub axle: f32,
+}
+
+impl Gear {
+    /// Front to rear axle (m), never under 0.5.
+    pub fn wheelbase(&self) -> f32 {
+        (self.front - self.rear).max(0.5)
+    }
+
+    /// The gear of axles at `xs` (front group: those within 1.6 m of the
+    /// foremost axle), or a third of the length each side when there are
+    /// fewer than two groups (robots, aircraft).
+    fn from_axles(xs: &[f32], len: f32) -> Gear {
+        let fallback = Gear { front: len * 0.3, rear: -len * 0.3, joint: None };
+        let Some(top) = xs.iter().copied().reduce(f32::max) else { return fallback };
+        let (f, r): (Vec<f32>, Vec<f32>) = xs.iter().partition(|&&x| x > top - 1.6);
+        if r.is_empty() {
+            return fallback;
+        }
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+        Gear { front: mean(&f), rear: mean(&r), joint: None }
+    }
+}
+
+/// [r31-vehicles] Split a mesh in two by vertex: the triangles whose
+/// vertices lie in `ranges` and the rest, each with only its own vertices.
+pub fn split_mesh(m: &MeshData, ranges: &[std::ops::Range<u32>]) -> (MeshData, MeshData) {
+    let inside = |i: u32| ranges.iter().any(|r| r.contains(&i));
+    let mut out = (MeshData::default(), MeshData::default());
+    let mut map: Vec<(bool, u32)> = vec![(false, u32::MAX); m.positions.len()];
+    for tri in m.indices.chunks_exact(3) {
+        let back = inside(tri[0]);
+        let o = if back { &mut out.1 } else { &mut out.0 };
+        for &i in tri {
+            let slot = &mut map[i as usize];
+            if slot.1 == u32::MAX || slot.0 != back {
+                let n = o.positions.len() as u32;
+                let i = i as usize;
+                o.positions.push(m.positions[i]);
+                o.normals.push(m.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]));
+                o.colors.push(m.colors.get(i).copied().unwrap_or([1.0; 4]));
+                if !m.uvs.is_empty() {
+                    o.uvs.push(m.uvs.get(i).copied().unwrap_or([0.0; 2]));
+                }
+                if !m.tangents.is_empty() {
+                    o.tangents.push(m.tangents.get(i).copied().unwrap_or([1.0, 0.0, 0.0, 1.0]));
+                }
+                if !m.aux.is_empty() {
+                    o.aux.push(m.aux.get(i).copied().unwrap_or([0.0; 2]));
+                }
+                *slot = (back, n);
+            }
+            o.indices.push(slot.1);
+        }
+    }
+    out
 }
 
 /// [r23-fix] A part that turns about `axis` through `centre` (body frame);
@@ -65,6 +153,20 @@ pub struct Spinner {
 }
 
 impl VehicleMesh {
+    /// [r31-vehicles] (PT31-4) An articulated vehicle's body (without its
+    /// road wheels) and lights cut at the joint: `[front body, trailer
+    /// body, front lights, trailer lights]`, each in the body frame.
+    /// `None` for a rigid vehicle.
+    pub fn articulated(&self) -> Option<[MeshData; 4]> {
+        self.gear.joint?;
+        if self.trailer_body.is_empty() {
+            return None;
+        }
+        let (fb, tb) = split_mesh(&self.body, &self.trailer_body);
+        let (fl, tl) = split_mesh(&self.lights, &self.trailer_lights);
+        Some([fb, tb, fl, tl])
+    }
+
     pub fn triangles(&self) -> usize {
         (self.body.indices.len() + self.lights.indices.len() + self.fx.indices.len()) / 3 + self.wheels.iter().map(|w| self.wheel_meshes[w.mesh].indices.len() / 3).sum::<usize>() + self.spinner.as_ref().map_or(0, |s| s.mesh.indices.len() / 3)
     }
@@ -366,9 +468,40 @@ struct B<'a> {
     /// [r23-fix] A near model's turning part: centre, axis and its mesh
     /// (in the body's frame until `build` centres it).
     spinner: Option<(Vec3, Vec3, MeshData)>,
+    /// [r31-vehicles] (PT31-4) The axles drawn so far (x), the tractor's
+    /// and the trailer's apart, whether a trailer is being drawn, its
+    /// vertex ranges, and the joint's pivot.
+    axles: Vec<f32>,
+    trailer_axles: Vec<f32>,
+    in_trailer: Option<(u32, u32)>,
+    trailer_body: Vec<std::ops::Range<u32>>,
+    trailer_lights: Vec<std::ops::Range<u32>>,
+    pivot: Option<f32>,
 }
 
 impl B<'_> {
+    /// [r31-vehicles] An axle at `x` (once, however many wheels it has).
+    fn note_axle(&mut self, x: f32) {
+        let v = if self.in_trailer.is_some() { &mut self.trailer_axles } else { &mut self.axles };
+        if !v.iter().any(|a| (a - x).abs() < 0.05) {
+            v.push(x);
+        }
+    }
+
+    /// [r31-vehicles] What is drawn from here to [`Self::trailer_end`] is
+    /// the trailer, turning about `pivot`.
+    fn trailer_begin(&mut self, pivot: f32) {
+        self.pivot = Some(pivot);
+        self.in_trailer = Some((self.body.positions.len() as u32, self.lights.positions.len() as u32));
+    }
+
+    fn trailer_end(&mut self) {
+        if let Some((b0, l0)) = self.in_trailer.take() {
+            self.trailer_body.push(b0..self.body.positions.len() as u32);
+            self.trailer_lights.push(l0..self.lights.positions.len() as u32);
+        }
+    }
+
     /// A side silhouette `(x, y)` extruded from `-hw` to `hw` across.
     fn ext(&mut self, pts: &[(f32, f32)], hw: f32, col: [f32; 3]) {
         ext_into(&mut self.body, pts, hw, col);
@@ -412,6 +545,7 @@ impl B<'_> {
 
     /// A pair of wheels on an axle at `x`, tyre outer faces at `|z| = hw`.
     fn axle(&mut self, x: f32, hw: f32, r: f32, w: f32) {
+        self.note_axle(x);
         if !self.detail {
             // Parked at low detail: one dark block per axle.
             self.body.boxed(Vec3::new(x, r * 0.9, 0.0), Vec3::new(r * 1.8, r * 1.8, hw * 2.0), 0.0, c4(TYRE));
@@ -494,7 +628,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
         }
         h.0
     };
-    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, loft: None, wheels: Vec::new(), spinner: None };
+    let mut b = B { m, pal, body: MeshData::default(), lights: MeshData::default(), fx: MeshData::default(), rng: rand_chacha::ChaCha8Rng::seed_from_u64(seed), detail, near, loft: None, wheels: Vec::new(), spinner: None, axles: Vec::new(), trailer_axles: Vec::new(), in_trailer: None, trailer_body: Vec::new(), trailer_lights: Vec::new(), pivot: None };
     // Body colour: livery first, else paint, dulled by wear.
     let livery = livery_colors(m.livery, m.paint, pal);
     let mut col = livery.map(|l| l.0).unwrap_or(paint);
@@ -558,7 +692,13 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
     // body (dirt by the body's height) and shared where alike.
     let (wheels, wheel_meshes) = near::finish_wheels(b.wheels, m, pal, top);
     let spinner = b.spinner.map(|(centre, axis, mesh)| near::finish_spinner(mesh, centre, axis, m, pal, top));
-    VehicleMesh { body, lights: b.lights, fx: b.fx, wheels, wheel_meshes, spinner }
+    // [r31-vehicles] (PT31-4) The running gear the renderer steers by.
+    let len = if m.body == BodyType::Semi { nd_sim::vehicle::semi_length(m.boxed) } else { body_length(m.body) };
+    let mut gear = Gear::from_axles(&b.axles, len);
+    if let (Some(pivot), false) = (b.pivot, b.trailer_axles.is_empty()) {
+        gear.joint = Some(Joint { pivot, axle: b.trailer_axles.iter().sum::<f32>() / b.trailer_axles.len() as f32 });
+    }
+    VehicleMesh { body, lights: b.lights, fx: b.fx, wheels, wheel_meshes, spinner, gear, trailer_body: b.trailer_body, trailer_lights: b.trailer_lights }
 }
 
 // ── cars ────────────────────────────────────────────────────────────────────
@@ -1335,12 +1475,21 @@ fn semi(b: &mut B, col: [f32; 3]) {
         // A roof fairing over the cab.
         b.ext(&[(cr + 0.1, 3.2), (fx - 0.6, 3.2), (cr + 0.4, 3.75), (cr + 0.1, 3.75)], hw - 0.15, cab_col);
     }
+    // [r31-vehicles] (PT31-4) The trailer turns on its kingpin over the
+    // fifth wheel, just ahead of the tractor's drive axle, and at least
+    // 0.4 m behind the trailer's front.
+    let front = match nd_sim::vehicle::chassis_of(m.boxed) {
+        Some(forty) => rx + if forty { CHASSIS_40_LEN } else { CHASSIS_20_LEN },
+        None => cr - 0.7,
+    };
+    b.trailer_begin((tr + 1.4).min(front - 0.4));
     match nd_sim::vehicle::chassis_of(m.boxed) {
         Some(forty) => skeletal_chassis(b, rx, if forty { CHASSIS_40_LEN } else { CHASSIS_20_LEN }, forty),
         // [sc-vehicles] A standard 13.6 m trailer, its front 0.7 m behind
         // the cab (the kingpin over the fifth wheel).
         None => curtain_trailer(b, rx, cr - 0.7, col),
     }
+    b.trailer_end();
     b.wear_marks(cr, fx - 0.2, 1.0, 2.8, hw - 0.05);
 }
 
@@ -1630,6 +1779,9 @@ fn articulated_bus(b: &mut B, col: [f32; 3]) {
     let front = fx - j1;
     let back = j0 + fx;
     bubble_bus(b, col, j1 + front * 0.5, front, false, &[ax_f, ax_m]);
+    // [r31-vehicles] (PT31-4) The back section and the bellows turn on the
+    // turntable in the middle of the bellows.
+    b.trailer_begin((j0 + j1) * 0.5);
     bubble_bus(b, col, -fx + back * 0.5, back, false, &[ax_r]);
     // Bellows.
     b.ext(&[(j0, 0.5), (j1, 0.5), (j1, 2.95), (j0, 2.95)], 1.18, [0.08, 0.08, 0.09]);
@@ -1638,6 +1790,7 @@ fn articulated_bus(b: &mut B, col: [f32; 3]) {
             b.sides(j0 + (j1 - j0) * k as f32 / 4.0, 1.7, 1.18, 0.04, 2.3, [0.18, 0.18, 0.2]);
         }
     }
+    b.trailer_end();
 }
 
 // ── two wheels and robots ───────────────────────────────────────────────────
@@ -1668,6 +1821,7 @@ fn bike(b: &mut B, col: [f32; 3]) {
     let (fx, rx) = (len * 0.5, -len * 0.5);
     let r = if scooter { 0.22 } else { 0.32 };
     let wheel = |b: &mut B, x: f32| {
+        b.note_axle(x);
         // 14 sides: an 8-sided wheel reads as a nut close up. [round-wheels]
         // [r17-cars] Rounder near, with a rim on each side.
         let sides = if b.near.is_some() { 22 } else { 14 };
@@ -1722,6 +1876,7 @@ fn akira(b: &mut B) {
     let (fx, rx) = (len * 0.5, -len * 0.5);
     let r = 0.36;
     for x in [fx - 0.45, rx + 0.42] {
+        b.note_axle(x);
         b.body.pipe(Vec2::new(x, 0.0), Vec2::Y, 0.22, r, r, if b.near.is_some() { 22 } else { 10 }, c4(TYRE));
         for s in [-1.0f32, 1.0] {
             b.body.decal(Vec3::new(x, r, s * 0.115), Vec3::X, Vec3::Y, 0.5, 0.5, Vec3::Z * s, c4(red));
@@ -2098,7 +2253,12 @@ fn livery_marks(b: &mut B, accent: [f32; 3], sign: [f32; 3]) {
             // [megacorp] The logo on the trailer (a bare chassis has none).
             if let Livery::Corp(colour, mark) = m.livery {
                 if nd_sim::vehicle::chassis_of(m.boxed).is_none() {
+                    // [r31-vehicles] On the trailer, turning with it.
+                    if let Some(p) = b.pivot {
+                        b.trailer_begin(p);
+                    }
                     corp_logo(b, -1.4, 2.3, 1.25, 1.9, colour, mark);
+                    b.trailer_end();
                 }
             }
         }
@@ -2286,6 +2446,50 @@ pub fn draw_parked(g: &mut Geometry, pal: &Palette, rng: &mut impl Rng, at: Vec2
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [r31-vehicles] (PT31-4) Cars steer by their front axle and follow
+    /// with the rear; an articulated lorry's and bus's trailers come apart
+    /// at the joint with every triangle on one side, the trailer's axle
+    /// behind the pivot and the tractor's drive axle near it.
+    #[test]
+    fn running_gear_and_trailers_split_at_the_joint() {
+        for m in catalogue() {
+            let v = vehicle_mesh(&m);
+            let g = v.gear;
+            assert!(g.front > g.rear && g.wheelbase() > 0.4, "{m:?}: {g:?}");
+            let len = body_length(m.body);
+            if !m.body.flies() && m.body != BodyType::DeliveryBot && m.body != BodyType::Semi {
+                assert!(g.front < len * 0.5 && g.rear > -len * 0.5, "{m:?}: axles {g:?} outside {len}");
+            }
+        }
+        let bus = vehicle_mesh(&VehicleModel { body: BodyType::BubbleBus, ..Default::default() });
+        // A 12 m bus's long overhangs: 2.8 m ahead, 3.4 m behind.
+        assert!((bus.gear.front - (bus_len() * 0.5 - 2.8)).abs() < 0.01 && (bus.gear.rear + bus_len() * 0.5 - 3.4).abs() < 0.01, "{:?}", bus.gear);
+        for (body, boxed) in [(BodyType::Semi, 0), (BodyType::Semi, nd_sim::vehicle::CHASSIS_20), (BodyType::Semi, nd_sim::vehicle::CHASSIS_40), (BodyType::ArticulatedBus, 0)] {
+            let model = VehicleModel { body, boxed, livery: Livery::Corp(2, 3), ..Default::default() };
+            for v in [vehicle_mesh(&model), vehicle_mesh_near(&model, crate::palette::default_palette(), NearDetail(3)).unwrap()] {
+                let j = v.gear.joint.unwrap_or_else(|| panic!("{model:?} has no joint"));
+                assert!(j.axle < j.pivot - 3.0, "{model:?}: {j:?}");
+                assert!(j.pivot < v.gear.front && (j.pivot - v.gear.rear).abs() < 1.5, "{model:?}: pivot {j:?} gear {:?}", v.gear);
+                let [fb, tb, fl, tl] = v.articulated().expect("cut");
+                assert_eq!(fb.indices.len() + tb.indices.len(), v.body.indices.len());
+                assert_eq!(fl.indices.len() + tl.indices.len(), v.lights.indices.len());
+                assert!(!tb.indices.is_empty() && !fb.indices.is_empty() && !tl.indices.is_empty());
+                // The front is the cab end, the trailer the back.
+                let mean_x = |m: &MeshData| m.positions.iter().map(|p| p[0]).sum::<f32>() / m.positions.len() as f32;
+                assert!(mean_x(&fb) > mean_x(&tb), "{model:?}");
+                for m in [&fb, &tb, &fl, &tl] {
+                    assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
+                    assert_eq!(m.positions.len(), m.colors.len());
+                }
+            }
+        }
+        assert!(vehicle_mesh(&VehicleModel { body: BodyType::Sedan, ..Default::default() }).articulated().is_none());
+    }
+
+    fn bus_len() -> f32 {
+        body_length(BodyType::BubbleBus)
+    }
 
     #[test]
     fn every_variant_is_finite_and_under_budget() {
