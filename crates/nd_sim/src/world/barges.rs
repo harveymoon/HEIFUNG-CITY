@@ -379,6 +379,7 @@ impl World {
             duty: None,
             barge: Some(BargeRun { site, from: plan.from, from_name: plan.from_name, landing: plan.landing, path: plan.path, loads: vec![cargo], phase: BargePhase::Loading, until: tick + wait, crew: 0, hire: 0.0 }),
             clear: Default::default(),
+            ..Default::default()
         });
         self.barge_accepted(site);
         true

@@ -344,6 +344,45 @@ mod tests {
         assert_eq!(w.seats_in(lot).1, seats - 1);
     }
 
+    /// [r31-people] (PT31-27 (c)) Parks shut at night: no visits planned
+    /// for closed hours, people sitting there leave at closing, someone
+    /// arriving at a shut gate goes home; a lit park stays open.
+    #[test]
+    fn parks_close_at_night_and_their_visitors_go_home() {
+        let (mut w, small, big) = town();
+        let lot = w.buildings[small].lot;
+        let day = w.clock.tick / 1440 + 1;
+        w.clock.tick = day * 1440 + 20 * 60 + 30;
+        assert_eq!(w.park_hours(small), crate::clock::Hours::new(crate::parks::PARK_OPENS, crate::parks::PARK_CLOSES), "no story: shut at 22");
+        assert!(w.park_open_for_visits(lot));
+        let visitors: Vec<CitizenId> = w.citizens.keys().take(3).collect();
+        for &id in &visitors {
+            w.citizens[id].activity = Activity::Idle;
+            w.citizens[id].inside = None;
+            w.travel_to(id, Some(small), Purpose::Visit(LandUse::Park));
+        }
+        run(&mut w, 60);
+        let sitting = |w: &World| visitors.iter().filter(|id| matches!(w.citizens[**id].activity, Activity::Sitting { park, .. } if park == small)).count();
+        assert!(sitting(&w) >= 1, "sitting before closing");
+        // Past 22:00: they leave, for home.
+        let left0 = w.parks.closing_left_total;
+        while w.clock.hour() < 22 || w.clock.minute_of_day() % 60 != 40 {
+            run(&mut w, 1);
+        }
+        assert_eq!(sitting(&w), 0, "nobody stays after closing");
+        assert!(w.parks.closing_left_total > left0);
+        assert!(visitors.iter().any(|id| matches!(w.citizens[*id].activity, Activity::Traveling { purpose: Purpose::Home, .. })), "on their way home");
+        assert!(!w.park_open_for_visits(lot), "no visits planned now");
+        let id = visitors[0];
+        assert_eq!(w.choose_place(id, LandUse::Park, false), None, "no park is chosen at night");
+        // A lit, night-safe park stays open.
+        w.set_park_lit(big, true).unwrap();
+        assert!(w.park_open_for_visits(w.buildings[big].lot));
+        // Morning: open again.
+        w.clock.tick = (w.clock.tick / 1440 + 1) * 1440 + 7 * 60;
+        assert!(w.park_open_for_visits(lot));
+    }
+
     #[test]
     fn bench_neighbours_may_get_talking() {
         let (mut w, small, _) = town();

@@ -2638,7 +2638,9 @@ members}, `kept` {at (the marina or the home), name, mooring marina / home_dock,
 `at`, `speed_knots`, `heading_deg` (compass, clockwise from north), `heading` (N, NE, ...),
 `out`, `trip` {purpose, purpose_label, to, place (a building: the restaurant, beach or marina),
 leg out / there / back, started, turns_home_by, length_m, along_m, stay_min_left, end},
-`trips_total`. `select {boat: id}`, `follow {boat: id}` and `camera {follow: {boat: id}}` pick
+`trips_total`, [r31-people] `aboard` [{citizen, name}] (the owner first: a private boat never
+sails empty) and `boarding` {citizen, name} (its owner on the way to the marina to take it out).
+`select {boat: id}`, `follow {boat: id}` and `camera {follow: {boat: id}}` pick
 and follow one as a car (the chase camera rides behind it; Walk view stands at the helm);
 `selected` gives the same detail.
 
@@ -2990,6 +2992,10 @@ button) does.
   ("Talked to the mayor about ..."), one a game day; default the setting. A line holding an API
   key is refused. Without `text` it only reads the chat; `clear: true` forgets it; `open: true`
   opens Talk in the person pane (select the citizen to show it).
+  [r31-people] Each citizen line may carry `action`: what they did because of the chat ("Hailed a
+  cab to Mercury Plaza instead", "Couldn't take a cab: ..."), see AI_COMMITTEE.md "Talk with
+  actions". `inspect {citizen}` also gives `boats` (their household's boats: `boat`, `text` with
+  the berth and its fee) and `aboard` (the boat they are out on, or null).
 - `voices {limit?}`: conversations of spotlit or favourite citizens that got a model's line
   (`serial`, `a`, `b`, names, `topic`, `template` (the sim's line), `line` (the model's)), and
   `lines_written`, `diaries_written`. With the stand-in no lines are asked (the template is the

@@ -68,6 +68,11 @@ impl World {
             }
         }
         self.citizens[citizen].remember(tick, format!("The city sent us a gift of ${amount:.0}. Somebody up there likes me."));
+        // [r31-people] The gift eases the money worries for a while: pocket
+        // debts paid, the rest a cushion for the rent (`gift_eases`).
+        if let Some(h) = household {
+            self.gift_eases(h, amount);
+        }
         Ok(Gift { citizen, household, amount, treasury: self.economy.treasury })
     }
 
@@ -187,6 +192,39 @@ mod tests {
         assert!(w.economy.ledger.items_today.iter().any(|e| e.flow == Flow::Gifts && e.item == Item::Named("Mara Voss".into())), "itemised by who got it");
         assert!(w.citizens[id].mood > 0.5, "they are pleased");
         assert!(w.citizens[id].memories.iter().any(|m| m.text.contains("gift")), "and remember it");
+    }
+
+    /// [r31-people] (PT31-27 (a)) Harvey's $1,000 to Sable "didnt
+    /// register": the rent strain, the pocket debt and the card's money
+    /// were untouched. Now the gift pays the pocket debt, lifts the rent
+    /// strain at once and carries the rent's shortfall day by day while it
+    /// lasts; without a gift the strain goes on.
+    #[test]
+    fn a_gift_eases_the_rent_strain_and_debts_for_a_while() {
+        let (mut w, id, hid, home, _) = town();
+        w.economy.treasury = 5000.0;
+        w.buildings[home].rent = 100.0; // income 80: 60 a day over half of it
+        w.households[hid].rent_stress_days = 3;
+        w.citizens[id].rent_stress_days = 3;
+        w.citizens[id].savings = -30.0;
+        let mut control = w.clone();
+        control.daily_household(hid);
+        assert_eq!(control.citizens[id].rent_stress_days, 4, "without a gift the rent strains on");
+        w.gift(id, GIFT_AMOUNT).unwrap();
+        assert_eq!(w.citizens[id].rent_stress_days, 0, "the strain is lifted at once");
+        assert!(w.citizens[id].savings >= 0.0, "the pocket debt is paid");
+        let (left, days) = w.gift_cushion(hid).expect("a cushion");
+        assert!((left - 970.0).abs() < 1.0, "the rest is the cushion: {left}");
+        assert!((10..=20).contains(&days), "about 16 days of the 60 shortfall: {days}");
+        w.daily_household(hid);
+        assert_eq!(w.citizens[id].rent_stress_days, 0, "the gift carries the shortfall");
+        let (after, _) = w.gift_cushion(hid).unwrap();
+        assert!((left - after - 60.0).abs() < 1.0, "one day's shortfall drawn: {left} -> {after}");
+        // Spent: the strain comes back.
+        w.talk_effects.cushions.get_mut(&hid).unwrap().left = 10.0;
+        w.daily_household(hid);
+        assert_eq!(w.citizens[id].rent_stress_days, 1);
+        assert!(w.gift_cushion(hid).is_none());
     }
 
     #[test]

@@ -1110,6 +1110,10 @@ impl Building {
             self.jobs = self.jobs.saturating_add(self.back_jobs);
         }
         let jobs = if has_wing_firm { jobs.saturating_add(self.back_jobs) } else { jobs };
+        // [r31-people] A contractor's hired crews, out on the sites.
+        if let Some(n) = self.business.as_ref().filter(|z| z.kind == crate::market::BusinessKind::Contractor).map(|z| z.crews_hired).filter(|n| *n > 0) {
+            self.jobs = self.jobs.saturating_add(n * crate::builders::CREW_SIZE);
+        }
         // Towers bring their own parking; middle blocks squeeze in a few spaces.
         self.parking_capacity = match self.tier {
             Tier::High => (homes + jobs) / 2 + 2,

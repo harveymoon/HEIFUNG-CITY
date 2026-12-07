@@ -86,7 +86,7 @@ impl World {
         self.social.circles.get(&id).map_or(Vec::new(), |c| c.ties.iter().filter(|t| matches!(t.bond(), Bond::CloseFriend | Bond::Partner)).map(|t| t.who).take(4).collect())
     }
 
-    pub(super) fn free_for_outing(&self, cid: CitizenId) -> bool {
+    pub(in crate::world) fn free_for_outing(&self, cid: CitizenId) -> bool {
         let hour = self.clock.hour() as u8;
         let Some(c) = self.citizens.get(cid) else { return false };
         let on_shift = c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| b.shift_of(c.seed, c.role).contains(hour));
@@ -103,7 +103,7 @@ impl World {
 
     /// A shared favourite of `a` and `b` that is open now: a venue or a
     /// park both like (or one's regular spot the other has nothing against).
-    pub(super) fn shared_place(&self, a: CitizenId, b: CitizenId) -> Option<(BuildingId, LandUse)> {
+    pub(in crate::world) fn shared_place(&self, a: CitizenId, b: CitizenId) -> Option<(BuildingId, LandUse)> {
         let hour = self.clock.hour() as u8;
         let tick = self.clock.tick;
         let (ca, cb) = (self.citizens.get(a)?, self.citizens.get(b)?);

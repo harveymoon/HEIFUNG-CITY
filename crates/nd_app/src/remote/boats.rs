@@ -28,6 +28,9 @@ pub fn boat_json(w: &World, id: BoatId, f: f32) -> Option<Value> {
         "kept": { "at": key_str(b.dock), "name": w.buildings.get(b.dock).map(|x| x.name.clone()), "mooring": match b.mooring { Mooring::Marina => "marina", Mooring::Home => "home_dock", Mooring::Station => "station", Mooring::Works => "works_barge" }, "berth": b.slot.saturating_add(1), "text": crate::boat_select::home_berth(w, id) },
         "at": [p.x.round(), p.y.round()], "speed_knots": (kn * 10.0).round() / 10.0, "heading_deg": deg.round(), "heading": point,
         "out": b.trip.is_some(), "trip": trip, "trips_total": b.trips,
+        // [r31-people] (PT31-28) Who is aboard, and an owner on the way to take it out.
+        "aboard": b.aboard.iter().filter_map(|c| w.citizens.get(*c).map(|x| json!({ "citizen": key_str(*c), "name": x.name }))).collect::<Vec<_>>(),
+        "boarding": b.boarding.and_then(|(c, _)| w.citizens.get(c).map(|x| json!({ "citizen": key_str(c), "name": x.name }))),
         "emergency": b.kind.is_emergency(), "duty": duty_json(w, id),
     }))
 }
