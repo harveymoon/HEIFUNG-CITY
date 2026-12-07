@@ -15,13 +15,13 @@ fn try_leg(w: &World, p: Vec2, q: Vec2) {
     println!("leg ({:.0},{:.0}) {:.0} m -> ({:.0},{:.0}) {:.0} m, {:.0} m apart, land climbs {:.0}% at most", p.x, p.y, land.height(p), q.x, q.y, land.height(q), p.distance(q), w.land_climb(p, q) * 100.0);
     for (name, kind, f, b) in [("local street", RoadKind::Street, 1u8, 1u8), ("avenue", RoadKind::Street, 2, 2), ("path", RoadKind::Path, 0, 0)] {
         let t = std::time::Instant::now();
-        let r = w.hill_route_along(&[p, q], &[0.0, 0.0], kind, f, b);
+        let r = w.hill_route_along(&[p, q], &[0.0, 0.0], nd_sim::roads::WaySpec::new(kind, f, b, None));
         let ms = t.elapsed().as_secs_f32() * 1000.0;
         match r {
-            None => println!("  {name}: none needed ({ms:.0} ms); straight refused: {:?}", w.road_refusal(&[p, q], &[0.0, 0.0], kind, f, b)),
+            None => println!("  {name}: none needed ({ms:.0} ms); straight refused: {:?}", w.road_refusal(&[p, q], &[0.0, 0.0], nd_sim::roads::WaySpec::new(kind, f, b, None))),
             Some(Ok(r)) => {
                 println!("  {name}: {} ({} points, {ms:.0} ms)", r.summary(), r.points.len());
-                println!("     refused as laid: {:?}", w.road_refusal(&r.points, &r.levels, kind, f, b));
+                println!("     refused as laid: {:?}", w.road_refusal(&r.points, &r.levels, nd_sim::roads::WaySpec::new(kind, f, b, None)));
             }
             Some(Err(why)) => println!("  {name}: NO ROUTE ({ms:.0} ms): {why}"),
         }

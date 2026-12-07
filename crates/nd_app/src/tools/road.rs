@@ -5,7 +5,7 @@
 
 use bevy::prelude::*;
 use nd_sim::roads::RoadKind;
-use nd_sim::{Gesture, Vec2 as SVec2};
+use nd_sim::Vec2 as SVec2;
 
 use super::input::Frame;
 use super::{elevation_label, Preview, Tool, ToolState};
@@ -137,56 +137,20 @@ pub(super) fn input(f: &Frame, sim: &mut Sim, tools: &mut ToolState, _selection:
 /// points (the player's plan is never just cleared).
 pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
     topology_route(&sim.world, tools);
-    {
-        let mut keep = false;
-        if tools.points.len() >= 2 {
-            let kind = tools.kind;
-            let (lf, lb) = if kind != RoadKind::Street { (0, 0) } else { (tools.lanes_fwd, tools.lanes_bwd) };
-            let mut levels = tools.levels();
-            // [r18-bikes] (flags 1, 2) A path drawn at grade across the
-            // highway goes over it on a footbridge deck with ramps (it
-            // used to be laid at grade and the highway lifted over it, the
-            // path down in a walled cut); one drawn at the tunnel level
-            // keeps its ends at grade with a ramp down to the bore at each
-            // (it used to end in the earth).
-            let mut path_note = String::new();
-            let mut points = tools.points.clone();
-            if kind == RoadKind::Path && !tools.circle {
-                // [RA3] Not for a curved path: the deck would be placed for
-                // the straight control line, not the curve that is built.
-                if levels.iter().all(|l| *l == 0.0) && !tools.curved {
-                    match sim.world.path_over_highways(&points, &levels) {
-                        Ok(Some(over)) => {
-                            if sim.world.road_refusal(&over.points, &over.levels, kind, 0, 0).is_none() {
-                                path_note = format!(" It crosses the highway, so it goes over on a footbridge deck {:.1} m up with a ramp each side (draw it at the Tunnel level to go under instead).", over.deck);
-                                points = over.points;
-                                levels = over.levels;
-                            }
-                        }
-                        Ok(None) => {}
-                        Err(why) => path_note = format!(" Laid at grade under the highway: {why}."),
-                    }
-                } else if levels.iter().all(|l| *l <= nd_sim::roads::TUNNEL_LEVEL) && !tools.curved {
-                    // [RA2] An end snapped onto another road (a tunnel it
-                    // continues) keeps its level; only free ends ramp up.
-                    let n = points.len();
-                    let snapped = |i: usize| tools.point_clicks.get(i).is_some_and(|c| c.snapped) && tools.point_clicks.len() == n;
-                    let (p, l) = nd_sim::world::path_over::tunnel_with_portals_keeping(&points, &levels, [!snapped(0), !snapped(n - 1)]);
-                    points = p;
-                    levels = l;
-                    path_note = " Its ends come up to the ground on ramps (portals), so it joins the paths and pavements there.".into();
-                }
-            }
-            // [r19-flags] Flag 32: sharp bends of a straight street rounded.
-            let (points, levels) = tools.round_corners(&points, &levels);
-            let elevation = if levels.iter().any(|l| *l != 0.0) { levels.clone() } else { Vec::new() };
-            let curved = tools.curved && points.len() >= 3;
-            // A crossing with the railway that is neither at grade
-            // nor clear of it is refused, not built as a crossing
-            // the track would have to dip or climb to.
-            let built = if curved { nd_sim::plan::sample_curve(&points) } else { points.clone() };
-            let built_levels = if curved { nd_sim::plan::sample_curve_levels(&points, &levels) } else { levels };
-            if let Some(why) = sim.world.road_refusal(&built, &built_levels, kind, lf, lb) {
+    let mut keep = false;
+    if tools.points.len() >= 2 {
+        let kind = tools.kind;
+        // [r30-roads] The one drawing sequence (`World::plan_road`): a path
+        // over the highway or with portals, sharp bends rounded, the rules.
+        let req = tools.draw_request(&tools.points.clone(), &tools.levels());
+        let path_note = |r: &nd_sim::PlannedRoad| match &r.path {
+            Some(nd_sim::PathLevel::OverHighway { deck }) => format!(" It crosses the highway, so it goes over on a footbridge deck {deck:.1} m up with a ramp each side (draw it at the Tunnel level to go under instead)."),
+            Some(nd_sim::PathLevel::UnderHighway(why)) => format!(" Laid at grade under the highway: {why}."),
+            Some(nd_sim::PathLevel::Portals) => " Its ends come up to the ground on ramps (portals), so it joins the paths and pavements there.".into(),
+            None => String::new(),
+        };
+        match sim.world.plan_road(&req) {
+            Err(nd_sim::RoadRefusal { why, road }) => {
                 // [r19-hills] The road drawn is kept (it used to be cleared,
                 // so the player lost the plan): what would work is said.
                 keep = true;
@@ -195,7 +159,7 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
                 // offered says only that (its own advice to raise the road
                 // contradicted the offer); the way up laid as found and
                 // still refused says so (X again would lay the same).
-                let laid_route = tools.is_laid_route(&points);
+                let laid_route = tools.is_laid_route(&road.points_levels().0);
                 tools.status = if laid_route {
                     format!("Not added: {why}. The way up was laid as found but this stretch is still refused: move a point, or use the Tunnel level there.")
                 } else if is_steep_warning(&why) && matches!(tools.hill, Some(Ok(_))) {
@@ -203,29 +167,26 @@ pub(crate) fn finish_road(sim: &mut Sim, tools: &mut ToolState) {
                 } else {
                     format!("Not added: {why}. {} Your points are kept: move them (Backspace drops the last), or Esc clears.", hill_advice(tools))
                 };
-            } else {
-                let n = points.len();
-                let was_laid = tools.is_laid_route(&points);
-                let g = Gesture::Road { points, lanes_fwd: lf, lanes_bwd: lb, curved, kind, elevation, car_only: tools.car_only_flag() };
-                sim.world.add_gesture(g);
-                // [r19-hills] The warnings of the road laid (a way up the hill
-                // put in by the pane's button replaces the road the preview warned about).
-                let laid = sim.world.road_grade_warnings(&built, &built_levels, kind, lf, lb);
-                let mut laid: Vec<String> = if tools.curved { laid.into_iter().filter(|m| !m.starts_with("turns ")).collect() } else { laid };
+            }
+            Ok(road) => {
+                let note = path_note(&road);
+                let n = road.points_levels().0.len();
+                let was_laid = req.as_found;
+                let mut laid = road.warnings;
                 // [r19-hillx] The way up laid by the button is not told to zig-zag again.
                 if was_laid {
                     laid.retain(|m| !m.contains("(the Road pane's way up)"));
                 }
                 fold_steep(&mut laid);
-                laid.extend(sim.world.road_trap_warnings(&built, &built_levels, kind, lf, lb));
+                sim.world.add_gesture(road.gesture);
                 let warn = if laid.is_empty() { String::new() } else { format!(" Warning: {}.", laid.join("; ")) };
-                tools.status = format!("{} {} added to project ({n} points). Ctrl+Enter implements.{path_note}{warn}", if tools.curved { "Curved" } else { "Straight" }, match kind { RoadKind::Path => "path", RoadKind::Rail => "track", RoadKind::Street if tools.tunnel => "tunnel", RoadKind::Street => "road" });
+                tools.status = format!("{} {} added to project ({n} points). Ctrl+Enter implements.{note}{warn}", if tools.curved { "Curved" } else { "Straight" }, match kind { RoadKind::Path => "path", RoadKind::Rail => "track", RoadKind::Street if tools.tunnel => "tunnel", RoadKind::Street => "road" });
             }
         }
-        if !keep {
-            tools.points.clear();
-            tools.point_levels.clear();
-        }
+    }
+    if !keep {
+        tools.points.clear();
+        tools.point_levels.clear();
     }
 }
 
@@ -269,7 +230,7 @@ pub(crate) fn topology_route(w: &nd_sim::World, t: &mut ToolState) -> bool {
         return false;
     }
     let (lf, lb) = if t.kind != RoadKind::Street { (0, 0) } else { (t.lanes_fwd, t.lanes_bwd) };
-    let Some(Ok(r)) = w.hill_route_along(&t.points, &t.levels(), t.kind, lf, lb) else { return false };
+    let Some(Ok(r)) = w.hill_route_along(&t.points, &t.levels(), nd_sim::roads::WaySpec::new(t.kind, lf, lb, None)) else { return false };
     let levels = r.levels.clone();
     t.switchback = Some(r.points.clone());
     t.hill = Some(Ok(r));
@@ -359,18 +320,16 @@ fn circle_input(click: bool, finish: bool, ground: Option<SVec2>, sim: &mut Sim,
     }
     let center = tools.points[0];
     let pts = super::circle_road(center, p);
-    let kind = tools.kind;
-    let (lf, lb) = if kind != RoadKind::Street { (0, 0) } else { (tools.lanes_fwd, tools.lanes_bwd) };
     let levels = vec![tools.elevation; pts.len()];
-    let elevation = if tools.elevation != 0.0 { levels.clone() } else { Vec::new() };
-    let built = nd_sim::plan::sample_curve(&pts);
-    let built_levels = nd_sim::plan::sample_curve_levels(&pts, &levels);
     let r = center.distance(pts[0]);
-    tools.status = if let Some(why) = sim.world.road_refusal(&built, &built_levels, kind, lf, lb) {
-        format!("Not added: {why}.")
-    } else {
-        sim.world.add_gesture(Gesture::Road { points: pts, lanes_fwd: lf, lanes_bwd: lb, curved: true, kind, elevation, car_only: tools.car_only_flag() });
-        format!("Circular {} {:.0} m across added to project. Ctrl+Enter implements.", if kind == RoadKind::Path { "path" } else { "road" }, r * 2.0)
+    let mut req = nd_sim::DrawRequest::new(pts, levels, tools.kind, tools.lanes_fwd, tools.lanes_bwd, tools.car_only_flag());
+    req.curved = true;
+    tools.status = match sim.world.plan_road(&req) {
+        Err(no) => format!("Not added: {}.", no.why),
+        Ok(road) => {
+            sim.world.add_gesture(road.gesture);
+            format!("Circular {} {:.0} m across added to project. Ctrl+Enter implements.", if tools.kind == RoadKind::Path { "path" } else { "road" }, r * 2.0)
+        }
     };
     tools.points.clear();
     tools.point_levels.clear();

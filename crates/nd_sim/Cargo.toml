@@ -135,6 +135,14 @@ required-features = ["probes"]
 name = "fingerprint"
 
 [[example]]
+name = "r30_profile_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r30_rings_probe"
+required-features = ["probes"]
+
+[[example]]
 name = "food_map"
 required-features = ["probes"]
 
@@ -521,6 +529,15 @@ required-features = ["probes"]
 # [r27-crossings] Crossings census (walkers, riders, give-way, near misses, crashes) before/after.
 [[example]]
 name = "crossings_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r30_ringlots_probe"
+required-features = ["probes"]
+
+# [r30-merge] A load and one day after it dumped for comparing two builds: parcels, zoning keys, lots, buildings, population, treasury.
+[[example]]
+name = "r30_merge_probe"
 required-features = ["probes"]
 
 # [r30-water] Before/after water maps of sites, a shipping port on a save's river water, waterside parcels cut against old/new outlines.

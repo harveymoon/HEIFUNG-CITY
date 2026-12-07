@@ -42,24 +42,40 @@ pub fn road_preview(world: &World, points: &[Vec2], levels: &[f32], lanes_fwd: u
 /// room for a column) tinted as conflicts.
 #[allow(clippy::too_many_arguments)]
 pub fn road_preview_with(world: &World, points: &[Vec2], levels: &[f32], lanes_fwd: u8, lanes_bwd: u8, kind: RoadKind, car_only: Option<bool>, palette: &Palette, steep: &[usize], tint: [f32; 3], warn: [f32; 3], alpha: f32, pillars: Option<&nd_sim::pillars::PillarPlan>) -> RoadPreview {
+    if points.len() < 2 {
+        return RoadPreview::default();
+    }
+    let (f, b) = lanes_or_two(kind, lanes_fwd, lanes_bwd);
+    // Lay it into a copy of the network to see where it joins and crosses.
+    let mut net = world.roads.clone();
+    let made = net.add_polyline_use(points, levels, f, b, kind, car_only);
+    road_preview_laid(world, &net, &made, points, levels, lanes_fwd, lanes_bwd, kind, car_only, palette, steep, tint, warn, alpha, pillars)
+}
+
+/// A street drawn with no lanes is laid with one each way.
+fn lanes_or_two(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> (u8, u8) {
+    match kind {
+        RoadKind::Street if lanes_fwd == 0 && lanes_bwd == 0 => (1, 1),
+        RoadKind::Street => (lanes_fwd, lanes_bwd),
+        _ => (0, 0),
+    }
+}
+
+/// [r30-roads] `road_preview_with` of a road laid already: `net` is the
+/// city's network with it in (`World::lay_preview`, which the rules judged
+/// too), `made` its pieces along `points`. No copy of the city's roads.
+#[allow(clippy::too_many_arguments)]
+pub fn road_preview_laid(world: &World, net: &RoadNetwork, made: &[nd_sim::SegmentId], points: &[Vec2], levels: &[f32], lanes_fwd: u8, lanes_bwd: u8, kind: RoadKind, car_only: Option<bool>, palette: &Palette, steep: &[usize], tint: [f32; 3], warn: [f32; 3], alpha: f32, pillars: Option<&nd_sim::pillars::PillarPlan>) -> RoadPreview {
     let mut out = RoadPreview::default();
     if points.len() < 2 {
         return out;
     }
-    let (lanes_fwd, lanes_bwd) = match kind {
-        RoadKind::Street if lanes_fwd == 0 && lanes_bwd == 0 => (1, 1),
-        RoadKind::Street => (lanes_fwd, lanes_bwd),
-        _ => (0, 0),
-    };
-    // [interchange] A ramp as it will be built: its ends on the highway
-    // eased in (a no-op when the caller eased it already).
-    let (points, levels) = nd_sim::roads::ease_ramp_way(points, levels, lanes_fwd, lanes_bwd, kind, &world.roads);
-    let (points, levels) = (&points[..], &levels[..]);
+    let (lanes_fwd, lanes_bwd) = lanes_or_two(kind, lanes_fwd, lanes_bwd);
+    // [r30-roads] `points` is the line as laid (`World::lay_preview`: ramp
+    // ends eased, ends landed), so it is drawn as it comes.
     let level = |i: usize| levels.get(i).copied().unwrap_or(0.0);
-    // Lay it into a copy of the network to see where it joins and crosses.
-    let mut net = world.roads.clone();
-    let made = net.add_polyline_use(points, levels, lanes_fwd, lanes_bwd, kind, car_only);
-    let class = nd_sim::roads::WayClass::laying_use(kind, lanes_fwd, lanes_bwd, false, car_only);
+    let made = made.to_vec();
+    let class = nd_sim::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, car_only).laying().class();
     let separated = crossings_near(&net, &made);
     for &sid in &made {
         let s = net.segment(sid);
@@ -127,7 +143,7 @@ pub fn road_preview_with(world: &World, points: &[Vec2], levels: &[f32], lanes_f
             continue;
         }
         let (a, b) = mini.segment_points(sid);
-        let hw = s.half_width() + if s.is_street() { nd_sim::zoning::SIDEWALK } else { 0.6 };
+        let hw = s.widths().deck;
         crate::terrain::viaduct_span(&mut geo, a, b, z[s.a.0 as usize], z[s.b.0 as usize], hw, &ground, concrete, palette.steel, pillars.is_none());
     }
     // [tools] The planned columns, at the deck's height over each.

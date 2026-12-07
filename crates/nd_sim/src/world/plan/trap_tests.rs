@@ -20,7 +20,7 @@ fn a_one_way_street_into_a_pocket_with_no_way_out_is_warned_of() {
     assert!(w.roads.traps().is_empty());
     // Drawing a one-way street into it is fine: the two-way one leads out.
     let into = [Vec2::new(-100.0, 0.0), Vec2::new(-100.0, 100.0)];
-    assert!(w.road_trap_warnings(&into, &[], RoadKind::Street, 1, 0).is_empty());
+    assert!(w.road_trap_warnings(&into, &[], crate::roads::WaySpec::street(1, 0)).is_empty());
     // Built so, still no warning.
     let mut v = w.clone();
     v.add_road(&into, 1, 0);
@@ -28,19 +28,19 @@ fn a_one_way_street_into_a_pocket_with_no_way_out_is_warned_of() {
     assert!(v.plan_warnings.is_empty(), "{:?}", v.plan_warnings);
     let over = [Vec2::new(100.0, 0.0), Vec2::new(100.0, 100.0)];
     // A second street, one-way the other way out of it, is fine.
-    assert!(v.road_trap_warnings(&[Vec2::new(0.0, 100.0), Vec2::new(0.0, 0.0)], &[], RoadKind::Street, 1, 0).is_empty());
+    assert!(v.road_trap_warnings(&[Vec2::new(0.0, 100.0), Vec2::new(0.0, 0.0)], &[], crate::roads::WaySpec::street(1, 0)).is_empty());
     // The side street alone, cut off from its two-way link, with a new
     // one-way street drawn in: a pocket.
     let mut p = flat();
     p.add_road(&[Vec2::new(-300.0, 0.0), Vec2::new(300.0, 0.0)], 1, 1);
     p.add_road(&[Vec2::new(-100.0, 100.0), Vec2::new(100.0, 100.0)], 1, 1);
     p.implement();
-    let warn = p.road_trap_warnings(&over, &[], RoadKind::Street, 1, 0);
+    let warn = p.road_trap_warnings(&over, &[], crate::roads::WaySpec::street(1, 0));
     assert_eq!(warn.len(), 1, "{warn:?}");
     assert!(warn[0].starts_with("no way out at ("), "{}", warn[0]);
     // Two-way, or one-way out of it: no warning.
-    assert!(p.road_trap_warnings(&over, &[], RoadKind::Street, 1, 1).is_empty());
-    assert!(p.road_trap_warnings(&[over[1], over[0]], &[], RoadKind::Street, 1, 0).is_empty());
+    assert!(p.road_trap_warnings(&over, &[], crate::roads::WaySpec::street(1, 1)).is_empty());
+    assert!(p.road_trap_warnings(&[over[1], over[0]], &[], crate::roads::WaySpec::street(1, 0)).is_empty());
     // Built anyway: implementing says so too, and the lanes agree.
     p.add_road(&over, 1, 0);
     p.implement();

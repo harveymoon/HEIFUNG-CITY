@@ -38,10 +38,8 @@ impl World {
         let lot_grid = crate::geom::Grid::new(48.0, lot_list.iter().map(|l| crate::geom::bounds(&l.polygon)));
         let flat = self.landscape.is_flat();
         let raised = |s: SegmentId| roads.try_segment(s).is_some_and(|sg| sg.alive && sg.viaduct && !sg.tunnel);
-        let hw_of = |s: SegmentId| {
-            let sg = roads.segment(s);
-            deck_half_width(sg.kind, sg.lanes_fwd, sg.lanes_bwd)
-        };
+        let legacy = self.legacy_ways.as_ref();
+        let hw_of = |s: SegmentId| super::pillars::deck_half_in(legacy, roads.segment(s));
         // The piece a run carries on into past node `n` from `from`: the
         // node's only other live way, raised and of the same deck (a curve
         // is drawn as many short pieces; its bays run along the curve).
@@ -296,7 +294,7 @@ impl World {
     pub fn bays_under(&self, sid: SegmentId) -> Vec<&Bay> {
         let Some(s) = self.roads.try_segment(sid) else { return Vec::new() };
         let (a, b) = self.roads.segment_points(sid);
-        let hw = deck_half_width(s.kind, s.lanes_fwd, s.lanes_bwd);
+        let hw = self.deck_half(s);
         self.undercroft.bays.iter().filter(|bay| crate::roads::project_on_segment(bay.pos, a, b).1.distance(bay.pos) < hw).collect()
     }
 

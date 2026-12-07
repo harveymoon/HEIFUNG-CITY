@@ -429,6 +429,30 @@ impl RoadNetwork {
         id
     }
 
+    /// [r30-roads] Piece `sid` as it is now, in order from its `a` to its
+    /// `b`: itself while it is alive; split since (`split_segment`), the
+    /// live pieces of its two halves. Empty when it is gone otherwise.
+    pub fn live_pieces_of(&self, sid: SegmentId) -> Vec<SegmentId> {
+        let Some(s) = self.segments.get(sid.0 as usize) else { return Vec::new() };
+        if s.alive {
+            return vec![sid];
+        }
+        // `split_segment` links (a, at) then (at, b) right after it died.
+        let n = self.segments.len() as u32;
+        let first = (sid.0 + 1..n.saturating_sub(1)).find(|&i| {
+            let (x, y) = (&self.segments[i as usize], &self.segments[i as usize + 1]);
+            x.a == s.a && y.b == s.b && x.b == y.a && x.way == s.way && y.way == s.way
+        });
+        match first {
+            Some(i) => {
+                let mut out = self.live_pieces_of(SegmentId(i));
+                out.extend(self.live_pieces_of(SegmentId(i + 1)));
+                out
+            }
+            None => Vec::new(),
+        }
+    }
+
     pub(super) fn split_segment(&mut self, sid: SegmentId, at: NodeId) {
         let s = self.segments[sid.0 as usize].clone();
         // The dead piece stays in the grid: every query skips dead pieces.
@@ -465,21 +489,39 @@ impl RoadNetwork {
     /// Two street nodes this close always share asphalt. Whether any were
     /// joined.
     pub fn weld_close_street_nodes(&mut self) -> bool {
+        self.weld_close_street_nodes_from(0)
+    }
+
+    /// [r30-roads] `weld_close_street_nodes` for the nodes from `from` on
+    /// (a way just laid into a network welded already: the preview), each
+    /// welded with any node near it: the pairs the whole pass would weld,
+    /// without visiting every node of the city.
+    pub fn weld_close_street_nodes_from(&mut self, from: usize) -> bool {
         let street_at = |net: &Self, n: usize| net.nodes[n].segments.iter().any(|&s| {
             let g = net.segment(s);
             g.alive && g.is_street() && !g.is_motorway()
         });
+        let near = |net: &Self, p: Vec2| -> Vec<usize> {
+            net.segments_in_box(p - Vec2::splat(WELD_RADIUS + 1.0), p + Vec2::splat(WELD_RADIUS + 1.0)).flat_map(|s| [net.segment(s).a.0 as usize, net.segment(s).b.0 as usize]).collect()
+        };
+        let firsts: Vec<usize> = if from == 0 {
+            (0..self.nodes.len()).collect()
+        } else {
+            let mut v: Vec<usize> = (from..self.nodes.len()).flat_map(|n| near(self, self.nodes[n].pos).into_iter().chain([n])).collect();
+            v.sort_unstable();
+            v.dedup();
+            v
+        };
         let mut welded = false;
-        for a in 0..self.nodes.len() {
+        for a in firsts {
             if !street_at(self, a) {
                 continue;
             }
             let pa = self.nodes[a].pos;
             let la = self.nodes[a].level;
-            let close: Vec<usize> = self
-                .segments_in_box(pa - Vec2::splat(WELD_RADIUS + 1.0), pa + Vec2::splat(WELD_RADIUS + 1.0))
-                .flat_map(|s| [self.segment(s).a.0 as usize, self.segment(s).b.0 as usize])
-                .filter(|&b| b > a && self.nodes[b].pos.distance(pa) < WELD_RADIUS && (self.nodes[b].level - la).abs() < 0.5)
+            let close: Vec<usize> = near(self, pa)
+                .into_iter()
+                .filter(|&b| b > a && (a >= from || b >= from) && self.nodes[b].pos.distance(pa) < WELD_RADIUS && (self.nodes[b].level - la).abs() < 0.5)
                 .collect();
             for b in close {
                 if self.nodes[b].segments.is_empty() || !street_at(self, b) {
@@ -537,7 +579,7 @@ impl RoadNetwork {
         let mut out = Vec::new();
         let last = points.len().saturating_sub(1);
         self.laying_ring = crate::prof!("ap_ring_way", self.is_ring_way(points, lanes_fwd, lanes_bwd, kind));
-        let class = WayClass::laying_use(kind, lanes_fwd, lanes_bwd, self.laying_ring, self.laying_use);
+        let class = WaySpec { kind, lanes_fwd, lanes_bwd, car_only: self.laying_use, ring: self.laying_ring }.laying().class();
         let level = |i: usize| levels.get(i).copied().filter(|l| l.is_finite()).unwrap_or(0.0);
         for (i, w) in points.windows(2).enumerate() {
             if w[0].distance(w[1]) < 0.5 {
@@ -639,7 +681,7 @@ impl RoadNetwork {
         // candidates are fixed before splitting starts, in ascending id
         // order, so the junction nodes come out as a full scan makes them.
         let candidates = self.grid().in_box(pa.min(pb), pa.max(pb));
-        let class = WayClass::laying_use(kind, lanes_fwd, lanes_bwd, self.laying_ring, self.laying_use);
+        let class = WaySpec { kind, lanes_fwd, lanes_bwd, car_only: self.laying_use, ring: self.laying_ring }.laying().class();
         for i in candidates {
             let s = self.segments[i as usize].clone();
             if !s.alive || s.a == a || s.a == b || s.b == a || s.b == b {

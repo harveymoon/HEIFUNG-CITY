@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::world::test_util::TestCity;
-use crate::roads::RoadUse;
+use crate::roads::{RoadUse, WaySpec};
 
 fn one_way(car_only: Option<bool>) -> Gesture {
     Gesture::Road { points: vec![Vec2::new(-400.0, 0.0), Vec2::new(400.0, 0.0)], lanes_fwd: 3, lanes_bwd: 0, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only }
@@ -75,11 +75,11 @@ fn an_older_road_keeps_the_use_its_lanes_gave_it_and_loads_so() {
 
 #[test]
 fn road_use_is_read_as_before_when_unset() {
-    assert_eq!(RoadUse::of(RoadKind::Street, 3, 0, None), RoadUse::CarOnly);
-    assert_eq!(RoadUse::of(RoadKind::Street, 2, 0, None), RoadUse::Mixed);
-    assert_eq!(RoadUse::of(RoadKind::Street, 3, 0, Some(false)), RoadUse::Mixed);
-    assert_eq!(RoadUse::of(RoadKind::Street, 1, 1, Some(true)), RoadUse::CarOnly);
-    assert_eq!(RoadUse::of(RoadKind::Path, 0, 0, None), RoadUse::Pedestrian);
+    assert_eq!(WaySpec::new(RoadKind::Street, 3, 0, None).road_use(), RoadUse::CarOnly);
+    assert_eq!(WaySpec::new(RoadKind::Street, 2, 0, None).road_use(), RoadUse::Mixed);
+    assert_eq!(WaySpec::new(RoadKind::Street, 3, 0, Some(false)).road_use(), RoadUse::Mixed);
+    assert_eq!(WaySpec::new(RoadKind::Street, 1, 1, Some(true)).road_use(), RoadUse::CarOnly);
+    assert_eq!(WaySpec::new(RoadKind::Path, 0, 0, None).road_use(), RoadUse::Pedestrian);
     assert_eq!(RoadUse::parse("car_only"), Some(RoadUse::CarOnly));
     assert_eq!(RoadUse::parse("Mixed"), Some(RoadUse::Mixed));
     assert_eq!(RoadUse::parse("pedestrian"), Some(RoadUse::Pedestrian));
@@ -155,4 +155,48 @@ fn a_car_only_setting_that_never_reached_its_pieces_keeps_the_road_open_on_load(
     assert_eq!(the_street(&loaded).road_use(), RoadUse::Mixed, "the road stays as built");
     assert!(matches!(loaded.gesture(id), Some(Gesture::Road { car_only: Some(false), .. })), "its setting reads Mixed");
     assert_eq!(loaded.lots.values().filter(|l| l.land_use == LandUse::Industrial && l.usable()).count(), lots, "every lot along it stays");
+}
+
+/// [r30-roads] One profile for a road being drawn and for its built
+/// pieces: the same spec answers alike, and the use set wins over lanes.
+#[test]
+fn the_profile_of_a_drawn_road_matches_its_built_pieces() {
+    use crate::roads::WayClass;
+    for car_only in [None, Some(false), Some(true)] {
+        let mut w = TestCity::flat().build();
+        build(&mut w, one_way(car_only));
+        let s = the_street(&w).clone();
+        let drawn = WaySpec::new(RoadKind::Street, 3, 0, car_only).laying();
+        let built = s.profile();
+        assert_eq!(drawn.highway, built.highway, "{car_only:?}: highway");
+        assert_eq!(drawn.motorway, built.motorway, "{car_only:?}: cars only");
+        assert_eq!(drawn.fronts_lots(), built.fronts_lots(), "{car_only:?}: fronts lots");
+        assert_eq!(drawn.walkable(), built.walkable(), "{car_only:?}: walkable");
+        assert_eq!(drawn.widths(), built.widths(), "{car_only:?}: widths");
+    }
+    let mixed = WaySpec::new(RoadKind::Street, 3, 0, Some(false)).laying();
+    assert!(!mixed.highway && mixed.class() == WayClass::Street && mixed.widths().pavement > 0.0);
+    let cars = WaySpec::new(RoadKind::Street, 1, 1, Some(true)).laying();
+    assert!(cars.motorway && cars.widths().pavement == 0.0 && cars.widths().deck < WaySpec::street(1, 1).widths().deck);
+    assert!(WaySpec::ring(3).laying().ring_cuts() && !WaySpec::ring(3).laying().highway);
+}
+
+/// [r30-roads] The rule functions read the use: a three-lane one-way
+/// street set to Mixed is a street (it meets the streets it crosses at a
+/// junction and climbs as a local street), not a highway.
+#[test]
+fn a_mixed_three_lane_one_way_is_not_refused_as_a_highway() {
+    use crate::roads::{separated, WayClass};
+    let mut w = TestCity::flat().build();
+    w.add_gesture(Gesture::Road { points: vec![Vec2::new(0.0, -200.0), Vec2::new(0.0, 200.0)], lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: Some(false) });
+    w.try_implement().expect("the cross street");
+    let pts = [Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)];
+    let mixed = WaySpec::new(RoadKind::Street, 3, 0, Some(false));
+    let cars = WaySpec::new(RoadKind::Street, 3, 0, Some(true));
+    assert_eq!(w.crossing_refusal(&pts, &[], mixed, &[]), None, "a Mixed one-way meets the street at grade");
+    assert!(!separated(mixed.laying().class(), 0.0, WayClass::Street, 0.0), "Mixed: a junction with the street");
+    assert!(separated(cars.laying().class(), 0.0, WayClass::Street, 0.0), "cars only: a highway passes over");
+    assert_eq!(super::water::land_grade(mixed), super::water::LOCAL_STREET_GRADE);
+    assert_eq!(super::water::land_grade(cars), super::water::STREET_GRADE);
+    assert_eq!(super::water::land_grade(WaySpec::new(RoadKind::Street, 3, 0, None)), super::water::STREET_GRADE);
 }

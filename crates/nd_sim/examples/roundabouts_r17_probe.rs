@@ -57,7 +57,7 @@ fn main() {
             // By hand (outer edge kept), so the probe also builds on main.
             let Some((id, pr)) = w.effective_plan().roundabouts().filter(|(_, x)| x.center.distance(r.center) < 1.0 && (x.radius - r.radius).abs() < 0.5).next() else { continue };
             let outer = pr.radius + pr.half_width();
-            let radius = outer - nd_sim::roads::half_width_spec(nd_sim::roads::RoadKind::Street, lanes, 0);
+            let radius = outer - nd_sim::roads::WaySpec::ring(lanes).widths().carriageway;
             w.set_gesture(id, nd_sim::Gesture::Roundabout { center: pr.center, radius, lanes, level: pr.level }, true);
             println!("  widen ring {k} at ({:.0},{:.0}) r {:.1} lanes {} -> r {radius:.2} lanes {lanes}", r.center.x, r.center.y, r.radius, r.lanes);
         }

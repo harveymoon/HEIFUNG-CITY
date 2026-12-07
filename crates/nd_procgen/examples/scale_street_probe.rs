@@ -10,7 +10,7 @@ use nd_procgen::buildings::parts::{bench_world, bin_world, bollard_world, lamp_p
 use nd_procgen::citygen::{self, CityPreset};
 use nd_procgen::palette::Palette;
 use nd_procgen::surface::Geometry;
-use nd_sim::roads::{half_width_spec, RoadKind, LANE_WIDTH, SHOULDER};
+use nd_sim::roads::{RoadKind, WaySpec, LANE_WIDTH, SHOULDER};
 
 fn bbox(g: &Geometry) -> (Vec3, Vec3) {
     let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
@@ -68,7 +68,7 @@ fn main() {
     println!("\n== road cross-sections (sim) ==");
     println!("lane width {LANE_WIDTH}  shoulder {SHOULDER}  pavement {}  path half {}  rail half {}", nd_sim::zoning::SIDEWALK, nd_sim::roads::PATH_HALF_WIDTH, nd_sim::roads::RAIL_HALF_WIDTH);
     for (f, b, what) in [(1u8, 1u8, "street 1+1"), (2, 2, "avenue 2+2"), (1, 0, "ramp / one-way 1"), (3, 0, "highway carriageway 3"), (4, 4, "avenue 4+4")] {
-        let hw = half_width_spec(RoadKind::Street, f, b);
+        let hw = WaySpec::new(RoadKind::Street, f, b, None).widths().carriageway;
         println!("{what:<24} kerb to kerb {:>5.1} m, outer lane edge to kerb {:.2} m", hw * 2.0, SHOULDER);
     }
     println!("grade separation {}  underpass clearance {}  footbridge level {}  bridge deck over water {}", nd_sim::roads::GRADE_SEPARATION, nd_sim::landscape::UNDERPASS_CLEARANCE, nd_sim::junctions::FOOTBRIDGE_LEVEL, nd_sim::landscape::BRIDGE_CLEARANCE);

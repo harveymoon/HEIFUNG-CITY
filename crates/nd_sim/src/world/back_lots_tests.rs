@@ -487,7 +487,7 @@ fn a_farm_takes_the_backland_behind_it_across_a_hairline_gap() {
 /// reaches `into` metres over the bottom edge of a 30 m square plot at
 /// (1000, 1000), far from the block's streets; and the plot.
 fn low_deck_over_a_plot_edge(w: &mut World, into: f32) -> (Vec<Vec2>, f32) {
-    let hw = super::pillars::deck_half_width(crate::roads::RoadKind::Street, 1, 1);
+    let hw = crate::roads::WaySpec::street(1, 1).widths().deck;
     let y = 1000.0 - hw + into;
     w.roads.add_polyline_levels(&[Vec2::new(960.0, y), Vec2::new(1070.0, y)], &[6.0, 6.0], 1, 1, crate::roads::RoadKind::Street);
     (vec![Vec2::new(1000.0, 1000.0), Vec2::new(1030.0, 1000.0), Vec2::new(1030.0, 1030.0), Vec2::new(1000.0, 1030.0)], hw)
@@ -548,7 +548,7 @@ fn a_save_with_a_low_deck_and_held_back_plots_loads_with_the_same_lots() {
     // parcels as they stand: only a recut would cut it free).
     let edge = w.lots.iter().filter(|(_, l)| l.building.is_none() && !l.landlocked && l.center.y > 20.0).map(|(id, l)| (id, l.center)).min_by(|a, b| a.0.cmp(&b.0)).expect("a zoned plot");
     let (lo, hi) = crate::geom::bounds(&w.lots[edge.0].polygon);
-    let hw = super::pillars::deck_half_width(crate::roads::RoadKind::Street, 1, 1);
+    let hw = crate::roads::WaySpec::street(1, 1).widths().deck;
     let x = lo.x - hw + 3.0;
     w.roads.add_polyline_levels(&[Vec2::new(x, lo.y - 40.0), Vec2::new(x, hi.y + 40.0)], &[6.0, 6.0], 1, 1, crate::roads::RoadKind::Street);
     assert_eq!(w.deck_cap_of(&w.lots[edge.0].polygon), Some(0), "the plot's edge is under the low deck");

@@ -199,6 +199,11 @@ impl World {
         self.load_report = Some(super::migrations::LoadReport { from_version: from, ..Default::default() });
         self.derive_settings();
         self.repair();
+        // [r30-roads] A city laid by older rules keeps its ways as built
+        // (`legacy_ways`), before anything is measured or laid (migration 7
+        // lays the roads to give old pieces their way).
+        let laid_by = self.laid_by;
+        self.mark_ways_laid_by();
         self.migrate(from, super::migrations::Stage::Data);
         self.version = SAVE_VERSION;
         self.rebuild_derived();
@@ -211,6 +216,14 @@ impl World {
         self.relay_if_rules_changed();
         crate::prof!("al_plan_changed", self.plan_changed());
         self.events.push(SimEvent::PlanChanged);
+        // [r30-roads] (PT31-29) The load that brings in today's rules lists
+        // the road ends the old ring rule built elsewhere than drawn.
+        if laid_by < super::migrations::LAYING_RULES {
+            let kept = crate::prof!("al_ring_kept", self.ring_kept());
+            if let Some(r) = self.load_report.as_mut() {
+                r.ring_kept = kept;
+            }
+        }
         // [ledger] Every balance into its account (an older save's money
         // fields become the opening balances).
         crate::prof!("al_open_ledger", self.open_ledger());

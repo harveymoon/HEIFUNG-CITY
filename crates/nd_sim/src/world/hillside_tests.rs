@@ -98,10 +98,10 @@ fn a_path_across_a_steep_hillside_lies_in_a_narrow_bench() {
 /// avenue to 11%; highways and rail as before; a ramp off a deck keeps 7%.
 #[test]
 fn local_streets_climb_steeper_than_avenues_and_highways() {
-    assert_eq!(land_grade(RoadKind::Street, 1, 1), LOCAL_STREET_GRADE);
-    assert_eq!(land_grade(RoadKind::Street, 2, 2), AVENUE_GRADE);
-    assert_eq!(land_grade(RoadKind::Street, 3, 0), STREET_GRADE);
-    assert_eq!(land_grade(RoadKind::Path, 0, 0), PATH_GRADE);
+    assert_eq!(land_grade(crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None)), LOCAL_STREET_GRADE);
+    assert_eq!(land_grade(crate::roads::WaySpec::new(RoadKind::Street, 2, 2, None)), AVENUE_GRADE);
+    assert_eq!(land_grade(crate::roads::WaySpec::new(RoadKind::Street, 3, 0, None)), STREET_GRADE);
+    assert_eq!(land_grade(crate::roads::WaySpec::new(RoadKind::Path, 0, 0, None)), PATH_GRADE);
     for (lanes, follows) in [(1u8, true), (2, false)] {
         let mut w = hilly_world();
         let at = dry_spot(&w);
@@ -125,7 +125,7 @@ fn local_streets_climb_steeper_than_avenues_and_highways() {
                 worst = worst.max((z - natural(&w, a.lerp(b, t))).abs());
             }
         }
-        let limit = land_grade(RoadKind::Street, lanes, lanes);
+        let limit = land_grade(crate::roads::WaySpec::new(RoadKind::Street, lanes, lanes, None));
         if follows {
             assert!(steepest <= limit + 0.01, "{lanes}+{lanes}: climbs {steepest} past its {limit}");
             assert!(worst < 0.5, "a local street lies on a 20% hill ({worst:.1} m off it)");
@@ -146,27 +146,27 @@ fn the_tool_warns_past_each_kinds_limit_and_offers_a_switchback() {
     let at = dry_spot(&w);
     plane(&mut w, at, 0.35);
     let (a, b) = (at - Vec2::new(0.0, 60.0), at + Vec2::new(0.0, 60.0));
-    let warn = w.road_grade_warnings(&[a, b], &[], RoadKind::Street, 1, 1);
+    let warn = w.road_grade_warnings(&[a, b], &[], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None));
     assert!(warn.iter().any(|m| m.contains("steeper than a local street takes (25% at most)") && m.contains("zig-zag up the slope")), "{warn:?}");
-    let avenue = w.road_grade_warnings(&[a, b], &[], RoadKind::Street, 2, 2);
+    let avenue = w.road_grade_warnings(&[a, b], &[], crate::roads::WaySpec::new(RoadKind::Street, 2, 2, None));
     assert!(avenue.iter().any(|m| m.contains("steeper than an avenue takes (11% at most)")), "{avenue:?}");
     // A path climbs it in flights of steps: no warning.
-    let path = w.road_grade_warnings(&[a, b], &[], RoadKind::Path, 0, 0);
+    let path = w.road_grade_warnings(&[a, b], &[], crate::roads::WaySpec::new(RoadKind::Path, 0, 0, None));
     assert!(!path.iter().any(|m| m.contains("steeper than")), "{path:?}");
     // Along the contour a street is fine.
-    let along = w.road_grade_warnings(&[at - Vec2::new(60.0, 0.0), at + Vec2::new(60.0, 0.0)], &[], RoadKind::Street, 1, 1);
+    let along = w.road_grade_warnings(&[at - Vec2::new(60.0, 0.0), at + Vec2::new(60.0, 0.0)], &[], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None));
     assert!(!along.iter().any(|m| m.contains("steeper than")), "{along:?}");
-    let z = w.switchback(a, b, RoadKind::Street, 1, 1).expect("a zig-zag is offered");
+    let z = w.switchback(a, b, crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None)).expect("a zig-zag is offered");
     assert!(z.len() >= 3 && z[0] == a && z[z.len() - 1] == b, "{z:?}");
     // [r22-hills] At the heights the network eases it to (a hairpin's bend
     // on a bench a few metres off the 35% slope).
-    let eased = w.eased_profile(&z, &[], RoadKind::Street, 1, 1).expect("it fits within its benches");
+    let eased = w.eased_profile(&z, &[], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None)).expect("it fits within its benches");
     for (i, leg) in z.windows(2).enumerate() {
         let g = (eased[i + 1] - eased[i]).abs() / leg[0].distance(leg[1]);
         assert!(g <= LOCAL_STREET_GRADE + 0.01, "a leg climbs {g}");
     }
-    assert!(w.switchback(at - Vec2::new(60.0, 0.0), at + Vec2::new(60.0, 0.0), RoadKind::Street, 1, 1).is_none(), "none needed along the contour");
-    assert!(w.switchback(a, b, RoadKind::Path, 0, 0).is_none(), "a path takes 35% as it is");
+    assert!(w.switchback(at - Vec2::new(60.0, 0.0), at + Vec2::new(60.0, 0.0), crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None)).is_none(), "none needed along the contour");
+    assert!(w.switchback(a, b, crate::roads::WaySpec::new(RoadKind::Path, 0, 0, None)).is_none(), "a path takes 35% as it is");
 }
 
 /// [r4-hillside] Cars slow on a climb, buses and lorries more, and brake

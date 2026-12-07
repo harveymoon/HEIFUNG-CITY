@@ -322,3 +322,112 @@ fn simplify_ring(ring: &[Vec2], tol: f32) -> Vec<Vec2> {
     let out: Vec<Vec2> = (0..n).filter(|&i| keep[i]).map(|i| ring[i]).collect();
     if out.len() < 3 { ring.to_vec() } else { out }
 }
+
+/// [r30-ringlots] Holes in a set of pieces.
+pub(super) fn holes(pieces: &[Polygon<f64>]) -> usize {
+    pieces.iter().map(|p| p.interiors().len()).sum()
+}
+
+/// [r30-ringlots] (PT31-30) A piece with a hole (the band round a ring
+/// road's inside, land round a parcel kept whole) cut in two by a line
+/// through the middle of its first hole, so both halves open it. Tried
+/// across, along and on the diagonals; None when no line gives pieces with
+/// fewer holes.
+pub(super) fn cut_through_hole(poly: &Polygon<f64>) -> Option<Vec<Polygon<f64>>> {
+    use geo::InteriorPoint;
+    let hole = poly.interiors().first()?;
+    let ip = Polygon::new(hole.clone(), vec![]).interior_point()?;
+    let origin = Vec2::new(ip.x() as f32, ip.y() as f32);
+    let d = std::f32::consts::FRAC_1_SQRT_2;
+    for normal in [Vec2::X, Vec2::Y, Vec2::new(d, d), Vec2::new(d, -d)] {
+        let pieces = cut(poly, origin, normal);
+        if pieces.len() >= 2 && holes(&pieces) < poly.interiors().len() {
+            return Some(pieces);
+        }
+    }
+    None
+}
+
+/// [r30-ringlots] (PT31-30) A ring split at its self-crossings into simple
+/// loops (each at least a square metre), so a bow-tie or a twisted spike
+/// in an outline is a region again. A simple ring comes back as it is.
+pub(super) fn untangle(poly: &[Vec2]) -> Vec<Vec<Vec2>> {
+    let mut out = Vec::new();
+    untangle_into(poly.to_vec(), 0, &mut out);
+    out
+}
+
+fn untangle_into(ring: Vec<Vec2>, depth: u32, out: &mut Vec<Vec<Vec2>>) {
+    let n = ring.len();
+    if n < 3 {
+        return;
+    }
+    if depth < 32 && n >= 4 {
+        for i in 0..n {
+            for j in (i + 2)..n {
+                if i == 0 && j == n - 1 {
+                    continue;
+                }
+                let (a, b, c, d) = (ring[i], ring[(i + 1) % n], ring[j], ring[(j + 1) % n]);
+                if !geom::segments_cross(a, b, c, d) {
+                    continue;
+                }
+                let x = match geom::segment_intersection_closed(a, b, c, d, 1e-3) {
+                    Some((t, _)) => a.lerp(b, t),
+                    None => continue,
+                };
+                // Two loops meeting at the crossing: i+1..=j, and the rest.
+                let inner: Vec<Vec2> = std::iter::once(x).chain(ring[i + 1..=j].iter().copied()).collect();
+                let outer: Vec<Vec2> = ring[..=i].iter().copied().chain(std::iter::once(x)).chain(ring[j + 1..].iter().copied()).collect();
+                untangle_into(inner, depth + 1, out);
+                untangle_into(outer, depth + 1, out);
+                return;
+            }
+        }
+    }
+    // (A bow-tie's signed area may be nothing: judged once simple.)
+    if polygon_area(&ring).abs() >= 1.0 {
+        out.push(ring);
+    }
+}
+
+/// [r30-ringlots] (PT31-30) The union of outlines, robust to a bad one: a
+/// self-crossing outline is untangled first (`untangle`), as one such
+/// outline made `geo::unary_union` of a whole set come out EMPTY (geo
+/// 0.30): a recut then lost the ground of every parcel it took (36 parcels,
+/// 20,000 m2 on DC2 for one dead-end street), which is how Harvey's cities
+/// came to have open land with no parcel. Should the union still come out
+/// smaller than its biggest outline, the outlines are joined one by one
+/// and any that would shrink the union is left out.
+pub(super) fn union_robust<'a>(polys: impl IntoIterator<Item = &'a [Vec2]>) -> MultiPolygon<f64> {
+    let mut g: Vec<Polygon<f64>> = Vec::new();
+    for p in polys {
+        if p.len() < 3 {
+            continue;
+        }
+        if geom::self_intersects(p) {
+            g.extend(untangle(p).iter().map(|q| to_geo(q)));
+        } else {
+            g.push(to_geo(p));
+        }
+    }
+    if g.is_empty() {
+        return MultiPolygon(vec![]);
+    }
+    let biggest = g.iter().map(area_f).fold(0.0f32, f32::max);
+    let u = geo::unary_union(&g);
+    if u.0.iter().map(area_f).sum::<f32>() >= biggest * 0.99 {
+        return u;
+    }
+    let mut acc = MultiPolygon(vec![]);
+    let mut have = 0.0f32;
+    for p in g {
+        let next = acc.union(&p);
+        let a: f32 = next.0.iter().map(area_f).sum();
+        if a + 0.5 >= have {
+            acc = next;
+            have = a;
+        }
+    }
+    acc
+}

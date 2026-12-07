@@ -4,12 +4,6 @@
 
 use super::*;
 
-/// Whether a way with these lanes is a highway carriageway (see
-/// [`Segment::is_highway`]).
-pub fn is_highway_spec(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> bool {
-    kind == RoadKind::Street && (lanes_fwd == 0 || lanes_bwd == 0) && lanes_fwd + lanes_bwd >= 3
-}
-
 /// [w1-roads] What a road carries, set on the road by the player (not read
 /// from its lanes): walkers and bikes only (a path), cars and walkers (a
 /// street: pavements, street speed, lots along it), or cars only (a
@@ -49,40 +43,6 @@ impl RoadUse {
             _ => None,
         }
     }
-
-    /// The use of a way as built: its kind, and for a street the explicit
-    /// car-only flag, or (`None`, roads from before it was set) what its
-    /// lanes made it: a one-way street of three lanes or more was a highway.
-    pub fn of(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8, car_only: Option<bool>) -> RoadUse {
-        match kind {
-            RoadKind::Path => RoadUse::Pedestrian,
-            RoadKind::Rail => RoadUse::CarOnly,
-            RoadKind::Street => match car_only {
-                Some(true) => RoadUse::CarOnly,
-                Some(false) => RoadUse::Mixed,
-                None if is_highway_spec(kind, lanes_fwd, lanes_bwd) => RoadUse::CarOnly,
-                None => RoadUse::Mixed,
-            },
-        }
-    }
-}
-
-/// [w1-roads] A highway carriageway, with the road's own use: a one-way
-/// street of three lanes or more that is not set to Mixed.
-pub fn is_highway_use(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8, car_only: Option<bool>) -> bool {
-    car_only != Some(false) && is_highway_spec(kind, lanes_fwd, lanes_bwd)
-}
-
-/// [w1-roads] A slip road in the making, with the road's own use: a one-way
-/// street too narrow for a highway that is not set to Mixed.
-pub fn is_ramp_use(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8, car_only: Option<bool>) -> bool {
-    car_only != Some(false) && (is_ramp_spec(kind, lanes_fwd, lanes_bwd) || (car_only == Some(true) && kind == RoadKind::Street && (lanes_fwd == 0) != (lanes_bwd == 0) && !is_highway_spec(kind, lanes_fwd, lanes_bwd)))
-}
-
-/// A ramp: a one-way street too narrow to be a highway (slip roads on and
-/// off the highway, and any one-way link).
-pub fn is_ramp_spec(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> bool {
-    kind == RoadKind::Street && (lanes_fwd == 0) != (lanes_bwd == 0) && !is_highway_spec(kind, lanes_fwd, lanes_bwd)
 }
 
 /// How far back from a merge (or on from a diverge) a ramp runs alongside
@@ -137,7 +97,7 @@ pub fn ease_ramp_ends(points: &[Vec2], forward: bool, roads: &RoadNetwork) -> Ve
         let side = Vec2::new(-travel.y, travel.x);
         let side = if side.dot(away) >= 0.0 { side } else { -side };
         // Beside the carriageway: half its width, half the ramp's, a margin.
-        let gap = s.half_width() + LANE_WIDTH * 0.5 + SHOULDER + 1.0;
+        let gap = s.half_width() + WaySpec::street(1, 0).widths().carriageway + 1.0;
         let (ra, rb) = ((next - q).dot(along), (next - q).dot(side));
         // Already beside the carriageway, ahead of the join: a lead.
         if ra > 0.0 && rb <= gap + 0.5 {
@@ -178,23 +138,6 @@ pub fn ease_ramp_ends(points: &[Vec2], forward: bool, roads: &RoadNetwork) -> Ve
         }
     }
     pts
-}
-
-/// [interchange] A way's points and levels with its ramp ends eased in, as
-/// the network lays it (`ease_ramp_ends`, levels carried onto the new
-/// points): only one-way streets narrower than a highway that are not a
-/// roundabout's ring. The world's rebuild and the previews both use this,
-/// so the hologram shows the ramp as it will be built.
-pub fn ease_ramp_way(points: &[Vec2], levels: &[f32], lanes_fwd: u8, lanes_bwd: u8, kind: RoadKind, roads: &RoadNetwork) -> (Vec<Vec2>, Vec<f32>) {
-    if !is_ramp_spec(kind, lanes_fwd, lanes_bwd) || roads.is_ring_way(points, lanes_fwd, lanes_bwd, kind) {
-        return (points.to_vec(), levels.to_vec());
-    }
-    let eased = ease_ramp_ends(points, lanes_fwd > 0, roads);
-    if eased == points {
-        return (eased, levels.to_vec());
-    }
-    let lv = crate::plan::carry_levels(points, levels, &eased);
-    (eased, lv)
 }
 
 /// Spacing of the height samples along a long way (`sample_heights`).
@@ -255,7 +198,7 @@ impl RoadNetwork {
             self.segments[i].ring = ring;
             self.segments[i].ramp = false;
         }
-        let one_way = |s: &Segment| s.alive && s.is_street() && !s.ring && !s.is_highway() && s.car_only != Some(false) && (s.lanes_fwd == 0) != (s.lanes_bwd == 0);
+        let one_way = |s: &Segment| s.alive && s.spec().laying().eases_ramp_ends();
         let mut stack: Vec<SegmentId> = Vec::new();
         for n in &self.nodes {
             if n.segments.iter().any(|&s| self.segments[s.0 as usize].alive && self.segments[s.0 as usize].is_highway()) {

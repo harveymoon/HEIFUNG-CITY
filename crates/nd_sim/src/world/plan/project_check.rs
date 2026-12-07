@@ -197,12 +197,16 @@ impl World {
         // [w1-roads] Curved roads through the project's junctions get their
         // point there before they are built.
         let touched: std::collections::BTreeSet<GestureId> = self.master.gestures.iter().filter(|(id, g)| before.gestures.get(*id) != Some(*g)).map(|(id, _)| *id).collect();
-        drop(before);
-        // [sc-street] A way of an older save the player redraws is laid
-        // to today's clearance from now on (`legacy_ways`).
+        // [sc-street] A way of an older save the player redraws is laid by
+        // today's rules from now on (`legacy_ways`). [r30-roads] Only
+        // built roads are in it (`mark_ways_laid_by`): a new road of the
+        // project is laid by today's rules, as its preview showed it.
         if let Some(legacy) = self.legacy_ways.as_mut() {
-            legacy.retain(|id| !touched.contains(id));
+            for id in touched.iter().filter(|id| before.gestures.contains_key(id)) {
+                legacy.forget(*id);
+            }
         }
+        drop(before);
         let (_, laid) = crate::prof!("impl.mend_curves", self.mend_curves_through_laid(&touched));
         // [r5-fixes] Pockets of streets with no way out the works make.
         let traps_before = crate::prof!("impl.traps", self.roads.traps());
@@ -226,19 +230,21 @@ impl World {
     /// streets nothing leads out of) that laying it would make, in words.
     /// Traffic is never routed into such a pocket (`LaneNetwork::trap`),
     /// so whatever stands there gets no deliveries, visits or services.
-    pub fn road_trap_warnings(&self, points: &[Vec2], levels: &[f32], kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Vec<String> {
-        self.road_traps(points, levels, kind, lanes_fwd, lanes_bwd).iter().map(crate::roads::trap_warning).collect()
+    /// [r30-roads] The road's use is laid with it (a one-way street set to
+    /// Mixed never becomes a slip road).
+    /// It is judged on the road as the build lays it (`lay_preview`).
+    pub fn road_trap_warnings(&self, points: &[Vec2], levels: &[f32], spec: crate::roads::WaySpec) -> Vec<String> {
+        let laid = self.lay_preview(None, points, levels, spec);
+        self.traps_made_in(&laid.roads, spec).iter().map(crate::roads::trap_warning).collect()
     }
 
-    /// [r5-fixes] `road_trap_warnings`' pockets.
-    pub fn road_traps(&self, points: &[Vec2], levels: &[f32], kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> Vec<crate::roads::Trap> {
-        if kind != RoadKind::Street || points.len() < 2 || lanes_fwd + lanes_bwd == 0 {
+    /// [r5-fixes] The pockets a street of `spec` laid into `roads` (the
+    /// city's network with it, `lay_preview`) makes that the city has not.
+    pub fn traps_made_in(&self, roads: &crate::roads::RoadNetwork, spec: crate::roads::WaySpec) -> Vec<crate::roads::Trap> {
+        if spec.kind != RoadKind::Street || spec.lanes() == 0 {
             return Vec::new();
         }
-        let before = self.roads.traps();
-        let mut roads = self.roads.clone();
-        roads.add_polyline_levels(points, levels, lanes_fwd, lanes_bwd, kind);
-        new_traps(&before, &roads.traps())
+        new_traps(&self.roads.traps(), &roads.traps())
     }
 
     /// The city's own structures (`is_civic_structure`) that the active
@@ -291,8 +297,9 @@ impl World {
         let raised_new = pv.planned_levels.iter().any(|l| crate::pillars::is_raised(l));
         let replaced: Vec<Vec<Vec2>> = pv.removed_roads.iter().map(|(_, pts, ..)| pts.clone()).collect();
         if roads_change && raised_new {
-            for ((_, pts, f, b, k), levels) in pv.planned_roads.iter().zip(&pv.planned_levels) {
-                out.pillar_gaps.extend(self.road_pillar_plan_replacing(pts, levels, *f, *b, *k, &replaced).gaps);
+            for ((gid, pts, f, b, k), levels) in pv.planned_roads.iter().zip(&pv.planned_levels) {
+                let spec = crate::roads::WaySpec::new(*k, *f, *b, project.car_only(&self.master, *gid));
+                out.pillar_gaps.extend(self.road_pillar_plan_replacing(pts, levels, spec, &replaced).gaps);
             }
         }
         // [fix/roads-tools] Any building: the trial also says which grown
@@ -357,15 +364,15 @@ impl World {
         // [dams] (H1) No road on a dam: dams carry footpaths only.
         out.dam_refusal = pv.planned_roads.iter().enumerate().find_map(|(i, (_, pts, f, b, k))| {
             let levels = pv.planned_levels.get(i).map_or(&[][..], |l| &l[..]);
-            self.road_over_dam(pts, levels, *k, crate::roads::half_width_spec(*k, *f, *b))
+            self.road_over_dam(pts, levels, *k, crate::roads::WaySpec::new(*k, *f, *b, None).widths().carriageway)
         });
         // [r1-roads] (K12, K13) A road changed in the Edit tool (raised,
         // lowered) is held to the Road tool's rules: where it crosses a way
         // at a height that is neither a junction nor clear of it, it is
         // refused with the reason, not built through the other.
-        out.crossing_refusal = pv.planned_roads.iter().enumerate().find_map(|(i, (_, pts, f, b, k))| {
+        out.crossing_refusal = pv.planned_roads.iter().enumerate().find_map(|(i, (gid, pts, f, b, k))| {
             let levels = pv.planned_levels.get(i).map_or(&[][..], |l| &l[..]);
-            self.crossing_refusal(pts, levels, *k, *f, *b, &replaced).map(|why| format!("Not implemented: {} ({}).", why, self.planned_road_label(pts)))
+            self.crossing_refusal(pts, levels, crate::roads::WaySpec::new(*k, *f, *b, project.car_only(&self.master, *gid)), &replaced).map(|why| format!("Not implemented: {} ({}).", why, self.planned_road_label(pts)))
         });
         out.refusal = Self::blocks_refusal(&out.blocks).or_else(|| out.dam_refusal.clone()).or_else(|| out.crossing_refusal.clone()).or_else(|| out.pillar_refusal.clone());
         out
@@ -443,13 +450,14 @@ impl World {
     /// implementing. Points on a road already built are skipped (a junction
     /// onto the street in front is no trespass), and so are bored tunnels,
     /// which leave the ground alone.
-    pub fn structures_in_way(&self, pts: &[Vec2], levels: &[f32], fwd: u8, bwd: u8, kind: RoadKind) -> Vec<BuildingId> {
-        self.structures_in_way_at(pts, levels, fwd, bwd, kind).into_iter().map(|(id, ..)| id).collect()
+    /// [r30-roads] `spec`: the road's kind, lanes and use.
+    pub fn structures_in_way(&self, pts: &[Vec2], levels: &[f32], spec: crate::roads::WaySpec) -> Vec<BuildingId> {
+        self.structures_in_way_at(pts, levels, spec).into_iter().map(|(id, ..)| id).collect()
     }
 
     /// `structures_in_way`, each with the stretch of the road over it
     /// (the first and last points found on its ground).
-    pub fn structures_in_way_at(&self, pts: &[Vec2], levels: &[f32], fwd: u8, bwd: u8, kind: RoadKind) -> Vec<(BuildingId, Vec2, Vec2)> {
+    pub fn structures_in_way_at(&self, pts: &[Vec2], levels: &[f32], spec: crate::roads::WaySpec) -> Vec<(BuildingId, Vec2, Vec2)> {
         let civic: Vec<(BuildingId, &Lot)> = self
             .buildings
             .iter()
@@ -460,11 +468,7 @@ impl World {
         if civic.is_empty() {
             return out;
         }
-        let hw = match kind {
-            RoadKind::Street => (fwd + bwd).max(2) as f32 * crate::roads::LANE_WIDTH * 0.5 + crate::roads::SHOULDER,
-            RoadKind::Path => crate::roads::PATH_HALF_WIDTH,
-            RoadKind::Rail => crate::roads::RAIL_HALF_WIDTH,
-        };
+        let hw = spec.widths().carriageway;
         for (i, w) in pts.windows(2).enumerate() {
             let (la, lb) = (levels.get(i).copied().unwrap_or(0.0), levels.get(i + 1).copied().unwrap_or(0.0));
             let n = (w[0].distance(w[1]).ceil() as usize).max(1);
@@ -509,13 +513,28 @@ impl World {
         out
     }
 
+    /// [r30-roads] The use set on planned road `gid`: its newest version in
+    /// the open or a parked project, else the master plan's.
+    fn planned_car_only(&self, gid: GestureId) -> Option<bool> {
+        let road = |g: &Gesture| match g {
+            Gesture::Road { car_only, .. } => Some(*car_only),
+            _ => None,
+        };
+        self.project
+            .iter()
+            .chain(self.parked_projects.iter())
+            .find_map(|p| p.steps.iter().rev().find_map(|s| s.get(&gid).and_then(|g| g.as_ref()).and_then(road)))
+            .unwrap_or_else(|| self.master.car_only(gid))
+    }
+
     /// `road_blockers`, each with the road that takes it and where.
     pub(super) fn road_blocks(&self, pv: &PlanPreview) -> Vec<Blocker> {
         let mut out: Vec<Blocker> = Vec::new();
         let at = |id: BuildingId| self.buildings.get(id).and_then(|b| self.lots.get(b.lot)).map_or(Vec2::ZERO, |l| l.center);
         let name = |id: BuildingId| self.buildings.get(id).map(|b| b.name.clone()).unwrap_or_default();
         for ((gid, pts, fwd, bwd, kind), levels) in pv.planned_roads.iter().zip(&pv.planned_levels) {
-            for (id, a, b) in self.structures_in_way_at(pts, levels, *fwd, *bwd, *kind) {
+            let spec = crate::roads::WaySpec::new(*kind, *fwd, *bwd, self.planned_car_only(*gid));
+            for (id, a, b) in self.structures_in_way_at(pts, levels, spec) {
                 if !out.iter().any(|k| k.building == id) {
                     out.push(Blocker { building: id, name: name(id), at: at(id), road: Some(*gid), road_label: self.planned_road_label(pts), a, b, runs_over: true });
                 }

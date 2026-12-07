@@ -61,6 +61,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 14, name: "real-site lakes that are a river's water", stage: Stage::Data, run: World::migrate_river_lakes },
     Migration { version: 15, name: "real-site lots keep their waterfront", stage: Stage::Data, run: World::migrate_stair_lots },
     Migration { version: 16, name: "cars carried onto junctions built over short pieces", stage: Stage::Data, run: World::migrate_swallowed_arms },
+    Migration { version: 17, name: "legacy ways keyed by laying rules", stage: Stage::Data, run: World::migrate_legacy_ways_keyed },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -82,7 +83,13 @@ pub const LATEST: u32 = {
 /// and judges the lots again only when this is newer. Bump it with any
 /// change to the laying that changes what an existing plan lays (the guard
 /// test `the_laying_rules_version_follows_the_laying` fails until you do).
-pub const LAYING_RULES: u32 = 1;
+/// - 2 [r30-roads] (PT31-29, flag 31) A ring moves onto its joins only the
+///   ends of the roads that meet it: the end of a road passing the ring by
+///   (another level) that lay on its circle was moved to the ring's nearest
+///   join, however far. And a deck is measured as drawn (a raised one-way
+///   street set to Mixed has its pavements). A way laid before keeps both
+///   until redrawn (`World::legacy_ways`, `plan::RULES_R30`).
+pub const LAYING_RULES: u32 = 2;
 
 /// [r28-saves] What a load changed beyond rebuilding caches: the save's
 /// version, the migrations it ran and, when the laying rules were newer
@@ -99,6 +106,9 @@ pub struct LoadReport {
     /// carried from the old lanes onto the new, as (kept as they were, on a
     /// new lane or route, taken off the road).
     pub cars_carried: Option<(usize, usize, usize)>,
+    /// [r30-roads] (PT31-29) Road ends the old ring rule built elsewhere
+    /// than drawn, kept as built (Harvey 2026-12-06: "keep + list them").
+    pub ring_kept: Vec<super::plan::RingKept>,
 }
 
 /// [r28-saves] What laying a city's roads again by today's rules does (or
@@ -169,12 +179,17 @@ impl World {
     }
 
     /// [sc-street] A save from before the scale pass: its ways keep the
-    /// clearance their crossings were built to (`legacy_ways`).
-    fn migrate_legacy_ways(&mut self) {
-        if self.legacy_ways.is_none() {
-            self.legacy_ways = Some(self.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { .. } | Gesture::Roundabout { .. })).map(|(id, _)| *id).collect());
-        }
-    }
+    /// clearance their crossings were built to (`legacy_ways`). [r30-roads]
+    /// Done before the migrations now, by `World::mark_ways_laid_by` (such
+    /// a save is laid by older rules: its built ways are put in as laid by
+    /// rules 0); the row stays so the versions keep their numbers.
+    fn migrate_legacy_ways(&mut self) {}
+
+    /// [r30-roads] `legacy_ways` is saved as a map of way to the laying
+    /// rules it was laid by (it was a set): nothing to change on the data
+    /// (`LaidBy` reads both), the row raises the save version so that an
+    /// older build refuses a save in the new format cleanly.
+    fn migrate_legacy_ways_keyed(&mut self) {}
 
     /// [pt-visual] Generic names that do not fit the business (F38).
     fn migrate_business_names(&mut self) {
@@ -413,7 +428,7 @@ mod tests {
         };
         let got = [roads(&demo), roads(&legacy), roads(&coast), lots(&demo), lots(&legacy), lots(&coast)];
         let want: [u64; 6] = [0x9d37b093329296a3, 0x13d61ac4cb222e9e, 0x22ab5aaa4b265997, 0x9127cc0e0340a2e3, 0x5acffb6cb076c4ca, 0x0a1ecb86ada21625];
-        assert_eq!((LAYING_RULES, got), (1, want), "the laying or the lot judging changed: bump LAYING_RULES and update the hashes (got {got:#x?})");
+        assert_eq!((LAYING_RULES, got), (2, want), "the laying or the lot judging changed: bump LAYING_RULES and update the hashes (got {got:#x?})");
     }
 
     /// An older save runs every migration once; saved again it runs none,
@@ -457,6 +472,30 @@ mod tests {
         assert!(back.load_report.as_ref().unwrap().migrations.is_empty());
         assert_eq!(back.citizens[id].role, None, "nobody without a job holds a role");
         assert!(back.citizens[id].born_day.is_some(), "a birth day from the age");
+    }
+
+    /// [r30-roads] A city laid before r30 keeps the decks it was built to
+    /// (its ways laid before `RULES_R30` in `legacy_ways`): a raised one-way street set to Mixed was measured
+    /// as a highway's deck, 2.6 m narrower than drawn, and buildings stand
+    /// under the rest. A new city, or a way redrawn since, gets the drawn deck.
+    #[test]
+    fn an_older_citys_decks_keep_the_width_they_were_built_to() {
+        let mut w = World::new(WorldConfig { landscape: crate::landscape::LandscapeParams::flat(), ..WorldConfig::test_town() });
+        let id = w.add_gesture(Gesture::Road { points: vec![Vec2::new(0.0, 0.0), Vec2::new(300.0, 0.0)], lanes_fwd: 2, lanes_bwd: 0, curved: false, kind: crate::roads::RoadKind::Street, elevation: vec![8.0, 8.0], car_only: Some(false) });
+        w.implement();
+        let seg = w.roads.alive_segments().find(|(_, s)| s.way == Some(id.0)).map(|(_, s)| s.clone()).expect("laid");
+        assert!(seg.widths().deck > seg.spec().legacy_deck() + 2.0, "the drawn deck has pavements: {} against {}", seg.widths().deck, seg.spec().legacy_deck());
+        assert_eq!(w.deck_half(&seg), seg.widths().deck, "a new city measures the drawn deck");
+        w.legacy_ways.as_mut().unwrap().mark(id, 1);
+        assert_eq!(w.deck_half(&seg), seg.spec().legacy_deck(), "an older city keeps the deck it was built to");
+        // Redrawn (a project touches it), it is measured as drawn.
+        let mut g = w.gesture(id).expect("the road");
+        let end = g.points()[1];
+        g.move_point(1, end + Vec2::new(0.0, 5.0));
+        w.set_gesture(id, g, true);
+        w.implement();
+        let seg = w.roads.alive_segments().find(|(_, s)| s.way == Some(id.0)).map(|(_, s)| s.clone()).expect("laid again");
+        assert_eq!(w.deck_half(&seg), seg.widths().deck, "a way redrawn since gets the drawn deck");
     }
 
     /// A save laid by older rules is laid again on load, and the dry run

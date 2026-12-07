@@ -105,7 +105,7 @@ fn motorway_barriers_never_stand_on_another_motorways_lanes() {
     let lanes = |p: Vec2| {
         roads.alive_segments().any(|(sid, s)| {
             let (a, b) = roads.segment_points(sid);
-            nd_sim::roads::project_on_segment(p, a, b).1.distance(p) < s.lanes() as f32 * LANE_WIDTH * 0.5 - 0.3
+            nd_sim::roads::project_on_segment(p, a, b).1.distance(p) < s.widths().lanes - 0.3
         })
     };
     // Barrier tops (0.8 m up) never stand over any lane.
