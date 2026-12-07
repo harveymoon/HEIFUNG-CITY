@@ -77,6 +77,7 @@ pub fn district_json(w: &World) -> Value {
                 "historic": d.is_some_and(|d| d.historic),
                 "height_limit": d.and_then(|d| d.height_limit),
                 "air_rights": d.is_some_and(|d| d.policies.air_rights),
+                "no_bike_turn_on_red": d.is_some_and(|d| d.policies.no_bike_turn_on_red),
                 "landmark": d.is_some_and(|d| d.is_landmark()),
                 "story": d.and_then(|d| d.story).map(|s| s.key()),
                 "story_label": d.map(|d| d.story_label()),
@@ -177,8 +178,12 @@ pub fn district(cmd: &Value, w: &mut World, overlays: &mut Overlays, tools: &mut
             if let Some(on) = opt_bool(cmd, "air_rights")? {
                 w.set_district_air_rights(id, on)?;
             }
+            // [r29-cycling] Montreal's rule: no right turn on red for bikes
+            if let Some(on) = opt_bool(cmd, "no_bike_turn_on_red")? {
+                w.set_district_no_bike_turn_on_red(id, on)?;
+            }
             let d = w.districts.get(id).ok_or("no such district")?;
-            json!({ "id": id, "name": d.name, "policy": d.policy_label(), "story": d.story.map(|s| s.key()), "policies": d.policies.summary(), "air_rights": d.policies.air_rights })
+            json!({ "id": id, "name": d.name, "policy": d.policy_label(), "story": d.story.map(|s| s.key()), "policies": d.policies.summary(), "air_rights": d.policies.air_rights, "no_bike_turn_on_red": d.policies.no_bike_turn_on_red })
         }
         "remove" | "delete" => {
             let id = district_id(cmd, w)?.ok_or("missing id (or district name)")?;

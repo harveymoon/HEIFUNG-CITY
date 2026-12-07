@@ -536,7 +536,7 @@ impl World {
     pub(in crate::world) fn bike_and_ride(&mut self, id: CitizenId, stop: Vec2, leg: TransitLeg, target: BuildingId, purpose: Purpose, count: bool) {
         let from_node = self.origin_for(id).map(|o| o.2);
         let to_node = self.roads.nearest_where(stop, |s| s.is_street() && !s.fronts_nothing()).map(|(sid, t, _)| self.roads.nearest_endpoint(sid, t));
-        let streets = from_node.zip(to_node).and_then(|(a, b)| self.roads.bike_path(a, b).or_else(|| self.roads.foot_path(a, b)));
+        let streets = from_node.zip(to_node).and_then(|(a, b)| self.bike_route(a, b).or_else(|| self.roads.foot_path(a, b)));
         self.walk_to_transit(id, stop, leg, target, purpose, count);
         let Some(nodes) = streets.filter(|n| n.len() >= 2) else { return };
         if !matches!(self.citizens[id].activity, Activity::Traveling { purpose: Purpose::ToStop, .. }) {

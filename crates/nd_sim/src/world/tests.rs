@@ -547,6 +547,7 @@ fn trains_call_at_stations_and_yards_bring_freight() {
     }
     let money0 = w.buildings[buyer].business.as_ref().unwrap().money;
     let queued0 = w.rail.orders_for(yard).0;
+    let placed = w.clock.tick;
     w.import(buyer, Resource::Parts, 10.0, 100.0);
     assert_eq!(w.rail.orders_for(yard).0, queued0 + 1, "the order waits out of town for a train to the yard");
     assert_eq!(w.rail.orders_for(lone).0, 0, "the unconnected yard gets nothing");
@@ -561,13 +562,18 @@ fn trains_call_at_stations_and_yards_bring_freight() {
         w.tick(&mut minds);
         if let Some((tid, t)) = w.rail.trains.iter().find(|(_, t)| t.kind == TrainKind::Freight) {
             freight_seen = true;
-            let aboard = t.cargo.iter().any(|c| c.to == buyer && c.from == yard);
+            let aboard = t.cargo.iter().any(|c| c.to == buyer && c.from == yard && c.resource == Resource::Parts);
             if aboard {
                 aboard_seen = true;
                 // (This order of parts: the shop, or another business, may
                 // have ordered something else by rail since the train set
                 // off, and that waits for the next one.)
-                let waiting = w.rail.orders.iter().filter(|o| o.cargo.from == yard && o.cargo.to == buyer && o.cargo.resource == Resource::Parts).count();
+                // [r29-cycling] This order (the parts), and only orders from
+                // before it: the shop may order again after the train set off
+                // (it did once the cyclists' rules changed its customers'
+                // timing, with another load aboard for it), and that waits
+                // for the next train.
+                let waiting = w.rail.orders.iter().filter(|o| o.cargo.from == yard && o.cargo.to == buyer && o.cargo.resource == Resource::Parts && o.since <= placed).count();
                 assert_eq!(waiting, 0, "loaded at the edge of the map, not left waiting");
                 let m = w.freight_manifest(tid).expect("a freight train has a manifest");
                 assert!(m.aboard >= 10.0 && m.capacity >= m.aboard && m.wagons >= crate::rail::MIN_WAGONS, "{m:?}");
@@ -581,7 +587,7 @@ fn trains_call_at_stations_and_yards_bring_freight() {
             break;
         }
     }
-    let parts_waiting = w.rail.orders.iter().filter(|o| o.cargo.from == yard && o.cargo.to == buyer && o.cargo.resource == Resource::Parts).count();
+    let parts_waiting = w.rail.orders.iter().filter(|o| o.cargo.from == yard && o.cargo.to == buyer && o.cargo.resource == Resource::Parts && o.since <= placed).count();
     assert!(freight_seen && aboard_seen && parts_waiting == 0 && w.rail.aboard_for(yard) == 0.0, "freight train {freight_seen}, aboard {aboard_seen}, waiting {:?}", w.rail.orders_for(yard));
     assert!(manifest_seen, "the freight train's manifest listed the shop's parts");
     if let Some((tid, _)) = w.rail.trains.iter().find(|(_, t)| t.kind == TrainKind::Freight) {

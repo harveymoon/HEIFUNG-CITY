@@ -167,6 +167,12 @@ pub struct JunctionRule {
     /// first there goes first. Over `priority`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub all_way_stop: bool,
+    /// [r29-cycling] A "no right turn on red for cyclists" sign: riders wait
+    /// for the green here even to turn right (by default they may, giving
+    /// way: Harvey, "they usually always right turn on red"; a district can
+    /// take Montreal's rule for all its junctions).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_bike_turn_on_red: bool,
 }
 
 impl JunctionRule {
@@ -176,7 +182,7 @@ impl JunctionRule {
 
     /// Nothing set: the junction as the game would make it.
     pub fn is_default(&self) -> bool {
-        self.signal == SignalMode::Auto && self.greens.is_empty() && self.left_arrow == LeftArrow::Auto && self.arrow_seconds <= 0.0 && self.no_left.is_empty() && self.priority.is_empty() && !self.all_way_stop
+        self.signal == SignalMode::Auto && self.greens.is_empty() && self.left_arrow == LeftArrow::Auto && self.arrow_seconds <= 0.0 && self.no_left.is_empty() && self.priority.is_empty() && !self.all_way_stop && !self.no_bike_turn_on_red
     }
 
     /// [r23-roads] The priority set for the approach leaving in `dir`.

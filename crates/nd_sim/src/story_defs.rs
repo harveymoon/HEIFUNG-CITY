@@ -25,6 +25,10 @@
 //!   (`world/estate/density.rs`), old saves' dials (`Story::matching`),
 //!   [r25-empireind] the industry policy (`world/districts.rs`
 //!   `World::trade_allowed`, read by every path that opens or keeps a works).
+//! - `policies`: [r29-cycling] also whether cyclists may turn right (or go
+//!   straight on at the top of a T) at a red, giving way (`world/riders.rs`
+//!   `World::red_give_way`); every story allows it, as most of Europe signs
+//!   it; a district can take Montreal's rule (`no_bike_turn_on_red`).
 //!
 //! Each story's design doc is `docs/districts/<key>.md`; its "Facts" block is
 //! written from this table and kept in step by the doc guard
@@ -401,7 +405,7 @@ const AFTERGLOW_NIGHT: NightPalette = NightPalette {
 
 // ── the table ───────────────────────────────────────────────────────────────
 
-const P: Policies = Policies { rent_support: 0.0, nightlife_levy: 0.0, late_hours: false, pollution_levy: 0.0, heritage_grant: 0.0, business_rate: 0.0, bed_levy: 0.0, air_rights: false };
+const P: Policies = Policies { rent_support: 0.0, nightlife_levy: 0.0, late_hours: false, pollution_levy: 0.0, heritage_grant: 0.0, business_rate: 0.0, bed_levy: 0.0, air_rights: false, no_bike_turn_on_red: false };
 
 const fn factors(mall_bias: f32) -> Factors {
     Factors { mall_bias, nightlife: false, self_built: false, industry: IndustryPolicy::All }
