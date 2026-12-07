@@ -39,6 +39,9 @@ pub struct ShoreLook {
     pub bank: f32,
     /// A public beach's crowd and state.
     pub beach: Option<BeachLook>,
+    /// [r31-island] (PT31-8) After sunset (`nd_sim::shore::umbrellas_down`):
+    /// the trades' umbrellas furled.
+    pub night: bool,
 }
 
 /// A beach as the hour leaves it.
@@ -51,7 +54,12 @@ pub struct BeachLook {
     /// Fouled: a sign and tape across the way in.
     pub closed: bool,
     /// After dark: the boardwalk lights and the tower lamp on.
+    /// [r31-island] (PT31-8) From half an hour after sunset
+    /// (`nd_sim::shore::umbrellas_down`): umbrellas furled and packed away.
     pub night: bool,
+    /// [r31-island] (PT31-8) Tonight's bonfire (world metres x 10), drawn
+    /// on the lot it stands on.
+    pub fire: Option<[i32; 2]>,
 }
 
 const SAND: [f32; 3] = [0.74, 0.66, 0.48];
@@ -78,11 +86,16 @@ use crate::hash::hash2 as hash;
 
 // ── small props (lot frame) ──────────────────────────────────────────────
 
-/// A beach umbrella: pole and a striped canopy.
-fn umbrella(g: &mut Geometry, f: &Frame, p: Vec2, y: f32, color: [f32; 3]) {
+/// A beach umbrella: pole and a striped canopy. [r31-island] (PT31-8)
+/// Furled after sunset: the canopy closed round the pole.
+fn umbrella(g: &mut Geometry, f: &Frame, p: Vec2, y: f32, color: [f32; 3], furled: bool) {
     f.bx(g, Matte, p.x, y + 1.1, p.y, Vec3::new(0.05, 2.2, 0.05), WHITE);
     let w = f.to_world(p.x, p.y);
-    g.part(Tarp).cylinder(w, 1.4, 0.08, y + 1.95, y + 2.4, 8, rgba(color));
+    if furled {
+        g.part(Tarp).cylinder(w, 0.07, 0.13, y + 1.15, y + 2.3, 6, rgba(color));
+    } else {
+        g.part(Tarp).cylinder(w, 1.4, 0.08, y + 1.95, y + 2.4, 8, rgba(color));
+    }
 }
 
 /// A sun lounger, its head towards `yaw` (lot frame, radians).
@@ -144,7 +157,7 @@ fn sand_strip(g: &mut Geometry, c: &Ctx, from_v: f32) -> Option<R> {
 }
 
 /// Rows of umbrellas and loungers over a rectangle of sand or deck.
-fn umbrella_rows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y: f32, max: usize) {
+fn umbrella_rows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y: f32, max: usize, furled: bool) {
     let f = &c.frame;
     let nu = ((r.w() - 1.0) / 4.5).floor().max(0.0) as usize;
     let nv = ((r.d() - 1.0) / 5.0).floor().max(0.0) as usize;
@@ -159,7 +172,7 @@ fn umbrella_rows(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, r: &R, y: f32, m
                 continue;
             }
             let col = BRIGHT[rng.random_range(0..BRIGHT.len())];
-            umbrella(g, f, p, y, col);
+            umbrella(g, f, p, y, col, furled);
             lounger(g, f, p + Vec2::new(0.9, 0.4), y, FRAC_PI_2, WHITE);
             if rng.random_bool(0.6) {
                 lounger(g, f, p + Vec2::new(-0.9, 0.4), y, FRAC_PI_2, WHITE);
@@ -290,7 +303,7 @@ pub fn beach_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Option<
                 }
             }
             if i % 3 == 1 && on_lot(c, Vec2::new(u, pr.v0 - 2.6), 0.8) {
-                umbrella(g, f, Vec2::new(u, pr.v0 - 2.6), 0.1, BRIGHT[(i as usize) % BRIGHT.len()]);
+                umbrella(g, f, Vec2::new(u, pr.v0 - 2.6), 0.1, BRIGHT[(i as usize) % BRIGHT.len()], look.is_some_and(|l| l.night));
             }
         }
         // String lights across the pool, palms at its corners.
@@ -314,7 +327,7 @@ pub fn beach_resort(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Option<
                 cabana(g, f, p, 0.05, BRIGHT[(i as usize + t) % BRIGHT.len()]);
             }
         }
-        umbrella_rows(g, c, rng, &R::new(b.u0, b.u1, b.v0 + 3.5, b.v1), 0.05, 10);
+        umbrella_rows(g, c, rng, &R::new(b.u0, b.u1, b.v0 + 3.5, b.v1), 0.05, 10, look.is_some_and(|l| l.night));
         for k in 0..(b.w() / 6.0).floor() as i32 {
             let p = Vec2::new(b.u0 + 1.0 + k as f32 * 6.0, b.v0 + 0.4);
             if on_lot(c, p, 0.3) {
@@ -404,7 +417,7 @@ pub fn waterfront_hotel(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Opt
         }
     }
     if let Some(b) = beach {
-        umbrella_rows(g, c, rng, &b, 0.05, 8);
+        umbrella_rows(g, c, rng, &b, 0.05, 8, look.is_some_and(|l| l.night));
     }
 }
 
@@ -470,7 +483,7 @@ pub fn pier_restaurant(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, _look: Opt
 /// A beach bar: a shack with a thatched roof and a bar along the water
 /// side, stools, a deck, tiki torches, string lights, loungers and
 /// umbrellas on the sand and a rack of surfboards.
-pub fn beach_bar(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, _look: Option<ShoreLook>) {
+pub fn beach_bar(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, look: Option<ShoreLook>) {
     let f = &c.frame;
     let pal = c.palette;
     yard(g, c, 0.25, Dirt, SAND);
@@ -541,7 +554,7 @@ pub fn beach_bar(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, _look: Option<Sh
         }
         return;
     }
-    umbrella_rows(g, c, rng, &sand, 0.05, 8);
+    umbrella_rows(g, c, rng, &sand, 0.05, 8, look.is_some_and(|l| l.night));
     for _ in 0..2 {
         if let Some(p) = c.random_inside(rng, 1.5) {
             palm(g, c, p, rng.random_range(5.0..8.0));
@@ -711,6 +724,12 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
     }
     let seed = c.seed;
     beach_crowd(g, benches, seed, state.night);
+    if let Some([x, y]) = state.fire {
+        let at = Vec2::new(x as f32, y as f32) * 0.1;
+        if nd_sim::zoning::point_in_polygon(at, &lot) {
+            bonfire(g, at, seed);
+        }
+    }
     beach_water(g, look.is_some(), &state, seed, drop, sea, across, (u0, u1), v1);
     if anchor {
         lifeguard_tower(g, pal, &state, &lot, sea, across, (u0, u1), v1);
@@ -770,6 +789,25 @@ fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, night: bool
             }
         }
     }
+}
+
+/// [r31-island] (PT31-8) A bonfire on the sand after dark: a ring of
+/// stones, crossed logs and the flames, glowing.
+fn bonfire(g: &mut Geometry, at: Vec2, seed: u64) {
+    let stone = rgba([0.32, 0.3, 0.28]);
+    for k in 0..9 {
+        let a = k as f32 / 9.0 * std::f32::consts::TAU;
+        let p = at + Vec2::from_angle(a) * 0.75;
+        g.part(Matte).boxed(Vec3::new(p.x, 0.1, p.y), Vec3::new(0.28, 0.2, 0.22), a, stone);
+    }
+    let wood = rgba([0.3, 0.2, 0.12]);
+    for k in 0..4 {
+        let a = k as f32 * 0.8 + (seed % 7) as f32;
+        let d = Vec2::from_angle(a) * 0.5;
+        g.part(Matte).tube_capped(Vec3::new(at.x - d.x, 0.08, at.y - d.y), Vec3::new(at.x + d.x * 0.3, 0.45, at.y + d.y * 0.3), 0.06, 5, true, true, wood);
+    }
+    g.part(Glow).cylinder_capped(at, 0.42, 0.04, 0.1, 1.1, 7, false, true, rgba(TORCH));
+    g.part(Glow).cylinder_capped(at, 0.25, 0.02, 0.3, 1.5, 5, false, true, rgba(WARM));
 }
 
 /// Swimmers off the shore and the buoys of the swimming area (only on a
@@ -1080,10 +1118,11 @@ pub fn shore_look(world: &nd_sim::World, id: nd_sim::BuildingId) -> Option<Shore
             bathers: visitors.saturating_sub(swimmers).saturating_sub(here).min(400) as u16,
             swimmers: swimmers.min(200) as u16,
             closed: s.is_some_and(|s| !s.open),
-            night: !(7..20).contains(&world.clock.hour()),
+            night: nd_sim::shore::umbrellas_down(world.clock.minute_of_day() as f32 / 60.0),
+            fire: s.and_then(|s| s.fire).map(|f| [(f.x * 10.0).round() as i32, (f.y * 10.0).round() as i32]),
         }
     });
-    Some(ShoreLook { seaward: lot.shore.seaward, drop, bank: bank_width(world, lot), beach })
+    Some(ShoreLook { seaward: lot.shore.seaward, drop, bank: bank_width(world, lot), beach, night: nd_sim::shore::umbrellas_down(world.clock.minute_of_day() as f32 / 60.0) })
 }
 
 /// [r14-photofix] Most bank a jetty is run out over to reach the water.
@@ -1300,7 +1339,7 @@ mod swimmer_tests {
     #[test]
     fn swimmers_are_not_boxes_on_the_water() {
         let mut g = Geometry::default();
-        let state = BeachLook { bathers: 0, swimmers: 12, closed: false, night: false };
+        let state = BeachLook { bathers: 0, swimmers: 12, closed: false, night: false, fire: None };
         beach_water(&mut g, true, &state, 7, 1.0, Vec2::Y, Vec2::X, (0.0, 60.0), 10.0);
         let skin: Vec<[f32; 4]> = SKIN.iter().map(|c| rgba(*c)).collect();
         let m = g.get(Matte);

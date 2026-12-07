@@ -41,6 +41,8 @@ pub fn beach_json(w: &World, b: BuildingId, s: &BeachState) -> Value {
         "appeal": round(s.appeal), "contamination": round(s.contamination),
         "peak_today": s.peak_today, "visits_today": s.visits_today, "visits_yesterday": s.visits_yesterday,
         "towel_spots": lot.and_then(|l| l.park.as_ref()).map(|p| p.benches.len()),
+        // [r31-island] (PT31-8) Tonight's bonfire, if the beach has one.
+        "fire": s.fire.map(|f| [round(f.x), round(f.y)]),
     })
 }
 

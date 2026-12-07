@@ -86,15 +86,51 @@ pub fn beach_weather(temp_c: f32, cloud: f32, spell: Spell, hour: f32) -> f32 {
     // Heavy cloud reads as rain.
     let sky = if cloud > 0.82 { 0.15 } else if cloud > 0.6 { 0.55 } else { 1.0 - 0.3 * cloud };
     let h = hour.rem_euclid(24.0);
-    let day = if (7.0..21.0).contains(&h) {
-        // Up from the morning, a peak 12-16, down into the evening.
-        let up = smooth(7.0, 12.0, h);
-        let down = 1.0 - smooth(16.0, 21.0, h);
-        0.08 + 0.92 * up.min(down)
+    // [r31-island] (PT31-8) By the sun (up at 06:00, down at 18:00,
+    // `power::sun_direction`): the crowd builds through the morning to a
+    // peak 11-16, thins through the late afternoon and is gone by dusk; it
+    // went on to 21:00 (a fifth of the peak at 20:00) and kept 3% all night.
+    let day = if (7.0..BEACH_DUSK).contains(&h) {
+        let up = smooth(7.0, 11.0, h);
+        let down = 1.0 - smooth(16.0, BEACH_DUSK, h);
+        0.06 + 0.94 * up.min(down)
     } else {
-        0.03
+        0.0
     };
     (warm * sky * day).clamp(0.0, 1.0)
+}
+
+/// [r31-island] (PT31-8) Hour (of the day, fractional) the sand empties:
+/// an hour after sunset (18:00), the last light.
+pub const BEACH_DUSK: f32 = 19.0;
+/// [r31-island] (PT31-8) Umbrellas are furled and packed away from half an
+/// hour after sunset until the morning.
+pub const UMBRELLAS_DOWN: f32 = 18.5;
+pub const UMBRELLAS_UP: f32 = 7.0;
+/// [r31-island] (PT31-8) Most people round a beach's bonfire after dark,
+/// and the hour it is put out.
+pub const BONFIRE_GROUP: usize = 6;
+pub const BONFIRE_OUT: f32 = 23.5;
+
+/// [r31-island] (PT31-8) Umbrellas furled and towels packed away (the
+/// hour of the day, fractional): after sunset and before the morning.
+pub fn umbrellas_down(hour: f32) -> bool {
+    let h = hour.rem_euclid(24.0);
+    !(UMBRELLAS_UP..UMBRELLAS_DOWN).contains(&h)
+}
+
+/// [r31-island] (PT31-8) After dusk: nobody stays on the sand but a
+/// bonfire group or two (and walkers passing along the boardwalk).
+pub fn beach_dark(hour: f32) -> bool {
+    let h = hour.rem_euclid(24.0);
+    !(6.0..BEACH_DUSK).contains(&h)
+}
+
+/// [r31-island] (PT31-8) Whether a beach has a bonfire tonight: about one
+/// big beach in three, a hash of the beach and the day; never on a small
+/// strip of sand.
+pub fn bonfire_tonight(beach_seed: u64, day: u64, area: f32) -> bool {
+    area >= 1500.0 && crate::hash::hash01(beach_seed, day, 0xF12E) < 0.35
 }
 
 /// Is this water a boat can work: the sea, a lake, or a river wide enough?
@@ -440,6 +476,9 @@ pub struct BeachState {
     pub members: Vec<BuildingId>,
     pub lots: Vec<crate::zoning::LotId>,
     pub area: f32,
+    /// [r31-island] (PT31-8) Tonight's bonfire on the sand, if the beach
+    /// has one: the group that stays after dark sits round it.
+    pub fire: Option<Vec2>,
 }
 
 impl BeachState {
@@ -472,6 +511,11 @@ pub struct ShoreState {
     /// The walk graph version beach access was last read for.
     #[serde(skip)]
     pub access_version: u64,
+    /// [r31-island] (PT31-8) Whether the waterfront trades' umbrellas were
+    /// last drawn furled (they are redrawn when that changes, at dusk and
+    /// in the morning). Not saved: a load draws them as the hour has them.
+    #[serde(skip)]
+    pub umbrellas_furled: Option<bool>,
     /// [r30-water] Lots of a real-site city cut against the water outlines
     /// from before r30 (stair-stepped along the grid): their frontage on
     /// the water is still judged by those outlines, so loading an older
@@ -529,6 +573,28 @@ mod tests {
         assert_eq!(beach_weather(30.0, 0.1, Spell::Storm, 14.0), 0.0);
         assert!(beach_weather(30.0, 0.1, Spell::Normal, 2.0) < 0.05, "night");
         assert!(beach_weather(30.0, 0.1, Spell::Normal, 9.0) < best, "morning builds");
+    }
+
+    /// [r31-island] (PT31-8) Crowds by day, nobody after dusk; umbrellas
+    /// down after sunset.
+    #[test]
+    fn the_sand_empties_at_dusk_and_the_umbrellas_come_down() {
+        let at = |h: f32| beach_weather(28.0, 0.1, Spell::Normal, h);
+        let peak = at(14.0);
+        assert!(at(18.0) < peak * 0.45, "late afternoon thins: {} vs {peak}", at(18.0));
+        assert!(at(19.0) < peak * 0.12, "dusk: {}", at(19.0));
+        for h in [19.5, 20.0, 21.0, 23.0, 0.5, 3.0, 5.5] {
+            assert_eq!(at(h), 0.0, "{h}:00");
+            assert!(beach_dark(h) && umbrellas_down(h), "{h}:00");
+        }
+        for h in [8.0, 12.0, 17.0] {
+            assert!(!beach_dark(h) && !umbrellas_down(h), "{h}:00");
+        }
+        assert!(umbrellas_down(18.75) && !beach_dark(18.75), "packed away at sunset, the last people leaving");
+        // A fire on some big beaches, never on a strip of sand.
+        let fires = (0..100).filter(|d| bonfire_tonight(7, *d, 3000.0)).count();
+        assert!((15..55).contains(&fires), "{fires}");
+        assert!((0..100).all(|d| !bonfire_tonight(7, d, 800.0)));
     }
 
     #[test]
