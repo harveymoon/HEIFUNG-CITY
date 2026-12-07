@@ -313,6 +313,23 @@ fn recut_edits(w: World) {
         v.sort_by(|a, b| (a.x, a.y).partial_cmp(&(b.x, b.y)).unwrap());
         v
     };
+    // `PROBE_TWISTED=1`: the dead ends go from the street nearest each
+    // self-crossing parcel into it (a recut then takes it).
+    if std::env::var_os("PROBE_TWISTED").is_some() {
+        let mut twisted: Vec<Vec2> = w.parcels.parcels.iter().filter(|p| nd_sim::geom::self_intersects(&p.polygon)).map(|p| p.center).collect();
+        twisted.sort_by(|a, b| (a.x, a.y).partial_cmp(&(b.x, b.y)).unwrap());
+        streets = twisted
+            .iter()
+            .filter_map(|&c| {
+                let (sid, _, q) = w.roads.nearest_where(c, |s| s.is_street() && !s.ring && !s.bridge && !s.viaduct && !s.tunnel)?;
+                let d = (c - q).normalize_or_zero();
+                // A segment `a`-`b` whose mid point is `q` and whose side
+                // points at the parcel.
+                let t = Vec2::new(d.y, -d.x);
+                Some((sid, q - t * 10.0, q + t * 10.0))
+            })
+            .collect();
+    }
     let mut tot = [0f32; 3];
     let mut done = 0;
     for k in 0..n {
