@@ -77,10 +77,17 @@ pub(super) fn near_range() -> std::ops::Range<f32> {
     (m * 0.8)..m
 }
 
-/// The far model's range: drawn from where the near one fades out.
+/// The far model's range: drawn from where the near one fades out
+/// [r31-island] to [`MOVERS_FAR`] (a car there is under a pixel; with the
+/// orbit camera pulled back to 8 km every car in a big city was drawn).
 pub(super) fn far_visibility() -> VisibilityRange {
-    VisibilityRange { start_margin: near_range(), end_margin: f32::MAX..f32::MAX, use_aabb: false }
+    VisibilityRange { start_margin: near_range(), end_margin: MOVERS_FAR, use_aabb: false }
 }
+
+/// [r31-island] (Zoom out further) How far from the eye cars, buses and
+/// trucks are drawn, metres: past it they are under a pixel. Beyond the old
+/// zoom cap (2,500 m) with room for a city seen at a slant.
+pub(super) const MOVERS_FAR: std::ops::Range<f32> = 4200.0..4500.0;
 
 /// The near model's range: up to the hand-over.
 pub(super) fn near_visibility() -> VisibilityRange {
