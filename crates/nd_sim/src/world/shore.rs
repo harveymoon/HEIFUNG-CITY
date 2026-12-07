@@ -189,10 +189,12 @@ impl World {
 
     /// Can people go to the park on this lot now? Always for an ordinary
     /// park; a beach must be open, reachable and not deserted by the weather.
+    /// [r31-people] And within the park's opening hours (`park_hours`).
     pub fn park_open_for_visits(&self, lot: LotId) -> bool {
         match self.lots.get(lot) {
             Some(l) if l.shore.beach => self.beach_on(lot).is_some_and(|(_, s)| s.usable() && s.appeal > 0.08),
-            _ => true,
+            Some(l) => l.building.is_none_or(|b| self.park_open_for_an_outing(b)),
+            None => true,
         }
     }
 

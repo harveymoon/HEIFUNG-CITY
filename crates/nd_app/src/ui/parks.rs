@@ -47,6 +47,17 @@ fn actions(ui: &mut egui::Ui, w: &mut crate::sim_thread::SimCore, id: BuildingId
             Err(e) => format!("Cannot: {e}."),
         });
     }
+    // [r31-people] (PT31-27 (c)) Parks shut at night (by the district's
+    // story); a lit park, kept safe, stays open round the clock.
+    let h = w.park_hours(id);
+    let hours = if h.always() { "open round the clock".to_string() } else { format!("open {:02}:00-{:02}:00", h.open, h.close) };
+    let label = if s.lit { "Turn the night lights off" } else { "Light it for the night" };
+    if ui.button(label).on_hover_text(format!("Now {hours}. Lit and kept safe, a park stays open all night; otherwise it shuts at dusk or about 22:00 (round the clock in the night-life stories and on the Promenade)")).clicked() {
+        msg = Some(match w.set_park_lit(id, !s.lit) {
+            Ok(()) => if s.lit { format!("{} shuts at night again.", s.name) } else { format!("{} is lit and open all night.", s.name) },
+            Err(e) => format!("Cannot: {e}."),
+        });
+    }
     msg
 }
 

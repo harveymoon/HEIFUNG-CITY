@@ -79,6 +79,21 @@ impl World {
         // [under-construction] A park that is a site (or coming down) has
         // no benches to sit on: the visit ends at the gate, below.
         let park_open = to.and_then(|b| self.buildings.get(b)).is_some_and(|b| b.operating());
+        // [r31-people] Shut for the night by the time they got there: home.
+        if let (Purpose::Visit(LandUse::Park) | Purpose::Sit, Some(b), true) = (purpose, to, park_open) {
+            if !self.park_open_now(b) && self.buildings.get(b).is_some_and(|x| x.land_use == LandUse::Park) {
+                let name = self.buildings[b].name.clone();
+                self.citizens[id].thought = format!("{name} has shut for the night.");
+                self.citizens[id].activity = Activity::Idle;
+                self.citizens[id].inside = None;
+                self.parks.closed_turned_away_total += 1;
+                let home = self.citizens[id].home;
+                if home.is_some() {
+                    self.travel_to(id, home, Purpose::Home);
+                }
+                return;
+            }
+        }
         if let (Purpose::Visit(LandUse::Park), Some(b), true) = (purpose, to, park_open) {
             let lot = self.buildings.get(b).map(|bld| bld.lot);
             let pick = self.rng.random_range(0..64usize);

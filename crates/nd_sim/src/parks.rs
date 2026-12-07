@@ -73,11 +73,14 @@ pub struct ParkState {
     /// Tick of the last clean-up, and how many there have been.
     pub cleaned: Option<u64>,
     pub cleanups: u32,
+    /// [r31-people] Lit and kept safe at night: open round the clock
+    /// (`World::park_hours`). Old saves load unlit.
+    pub lit: bool,
 }
 
 impl Default for ParkState {
     fn default() -> Self {
-        Self { name: String::new(), members: Vec::new(), lots: Vec::new(), area: 0.0, trash: 0.0, dealers: 0, campers: 0, homeless_today: 0, homeless: 0, kept: 1.0, visits_today: 0, visits_yesterday: 0, preserve: false, cleaned: None, cleanups: 0 }
+        Self { name: String::new(), members: Vec::new(), lots: Vec::new(), area: 0.0, trash: 0.0, dealers: 0, campers: 0, homeless_today: 0, homeless: 0, kept: 1.0, visits_today: 0, visits_yesterday: 0, preserve: false, cleaned: None, cleanups: 0, lit: false }
     }
 }
 
@@ -131,7 +134,17 @@ pub struct Parks {
     /// Member building to the building holding its park's state.
     #[serde(skip)]
     pub anchor_of: HashMap<BuildingId, BuildingId>,
+    /// [r31-people] People sent out of a park at closing, and turned away
+    /// at a shut gate, all time.
+    pub closing_left_total: u32,
+    pub closed_turned_away_total: u32,
 }
+
+/// [r31-people] When most parks open and shut.
+pub const PARK_OPENS: u8 = 6;
+pub const PARK_CLOSES: u8 = 22;
+/// [r31-people] The quiet stories' parks shut at dusk.
+pub const PARK_CLOSES_AT_DUSK: u8 = 20;
 
 impl Parks {
     /// The park a park building is part of: its state's holder.
