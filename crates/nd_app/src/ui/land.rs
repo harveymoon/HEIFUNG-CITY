@@ -48,10 +48,8 @@ pub fn land_window(
     }
     let tiles = sim.world.land_tiles();
     let treasury = sim.world.economy.treasury;
-    // [r25-site2] On a real place the tiles are named by the real compass
-    // (north is -y there).
-    let on_site = sim.world.landscape.site_ground().is_some();
-    let tile_direction = |t: Tile| if on_site { nd_sim::landscape::tile_direction((t.0, -t.1)) } else { nd_sim::landscape::tile_direction(t) };
+    // [r25-site2] [r31-faraway] Tiles are named by `Landscape::tile_direction`
+    // (the real compass on a real place, north is -y there): one rule.
     // The labels on the map.
     if let Some((camera, gt)) = cams.iter().next() {
         let w = &sim.world;
@@ -82,7 +80,7 @@ pub fn land_window(
                             ui.vertical_centered(|ui| {
                                 ui.label(egui::RichText::new(text).strong().color(col));
                                 if !t.owned {
-                                    ui.label(egui::RichText::new(tile_direction(t.tile())).small().color(egui::Color32::from_gray(190)));
+                                    ui.label(egui::RichText::new(sim.world.landscape.tile_direction(t.tile())).small().color(egui::Color32::from_gray(190)));
                                 }
                             });
                         })
@@ -119,7 +117,7 @@ pub fn land_window(
         ui.separator();
         let pick = picked.0.and_then(|p| tiles.iter().find(|t| t.tile() == p && !t.owned));
         match pick {
-            Some(t) => detail(ui, t, tile_direction(t.tile()), treasury, &mut buy, &mut go),
+            Some(t) => detail(ui, t, sim.world.landscape.tile_direction(t.tile()), treasury, &mut buy, &mut go),
             None => {
                 ui.label(egui::RichText::new("Pick a tile below, or click its price on the map.").small());
             }
@@ -136,7 +134,7 @@ pub fn land_window(
         egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
             for t in sale {
                 let on = picked.0 == Some(t.tile());
-                let text = format!("{:<11} {:>10}   {}", tile_direction(t.tile()), money(t.price), short(t));
+                let text = format!("{:<11} {:>10}   {}", sim.world.landscape.tile_direction(t.tile()), money(t.price), short(t));
                 if ui.add(egui::Button::selectable(on, egui::RichText::new(text).small().color(if t.price <= treasury { rgb(FOR_SALE) } else { egui::Color32::from_gray(150) }))).on_hover_text(t.summary()).clicked() {
                     picked.0 = Some(t.tile());
                 }
@@ -155,7 +153,7 @@ pub fn land_window(
         said.0 = match sim.world.buy_tile(t) {
             Ok(price) => {
                 picked.0 = None;
-                format!("Bought the {} tile for {}: it is the city's to build on.", tile_direction(t), money(price))
+                format!("Bought the {} tile for {}: it is the city's to build on.", sim.world.landscape.tile_direction(t), money(price))
             }
             Err(why) => format!("Not bought: {why}."),
         };

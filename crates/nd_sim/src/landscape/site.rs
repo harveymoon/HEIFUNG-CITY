@@ -57,6 +57,10 @@ const RIVER_MIN_WIDTH: f32 = 14.0;
 const RULES: u32 = 3;
 /// The rules [`Landscape::settle_site_rules`] settles a rules-1 save on.
 const RULES_SETTLED: u32 = 2;
+
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
 /// A stream no wider than this may run through the middle of the starting
 /// map (the city bridges it); wider water there refuses the start.
 pub const CENTRE_STREAM_MAX: f32 = 12.0;
@@ -191,6 +195,13 @@ pub struct SiteGround {
     /// Which rules derived the water and the ground (see [`RULES`]).
     #[serde(default = "rules_first")]
     pub rules: u32,
+    /// [r31-faraway] A rules-1 save whose water [`Landscape::settle_site_rules`]
+    /// checked and kept on rules 1: the settle rule ([`RULES_SETTLED`]) that
+    /// kept it, 0 none. Later loads under the same rule skip the check (it
+    /// derived the site's water twice on every load); should the settle
+    /// rule move on, the save is checked again.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rules_kept_by: u32,
     /// The Köppen climate code of the place ("Csa").
     #[serde(default)]
     pub koppen: String,
@@ -1711,6 +1722,7 @@ impl Landscape {
             offset,
             vertical_scale: vs,
             rules: RULES,
+            rules_kept_by: 0,
             koppen: site.climate.koppen_code.clone(),
             highway: Vec::new(),
             trunk: Vec::new(),
@@ -1816,7 +1828,7 @@ impl Landscape {
     /// saved with the city is kept, so its water stays where it was.
     pub fn settle_site_rules(&mut self) {
         let Some(s) = self.site.as_ref() else { return };
-        if s.rules >= RULES_SETTLED || s.field.get().is_some() {
+        if s.rules >= RULES_SETTLED || s.rules_kept_by == RULES_SETTLED || s.field.get().is_some() {
             return;
         }
         let Ok(site) = s.site() else { return };
@@ -1832,6 +1844,7 @@ impl Landscape {
         };
         if let Some(s) = self.site.as_mut() {
             s.rules = rules;
+            s.rules_kept_by = if rules < RULES_SETTLED { RULES_SETTLED } else { 0 };
             s.field = OnceLock::new();
             let _ = s.field.set(Arc::new(field));
         }

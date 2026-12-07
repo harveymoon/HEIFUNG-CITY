@@ -77,6 +77,9 @@ fn the_new_chains_are_in_the_catalogue() {
             assert_eq!(VehicleModel::for_cargo(Resource::Concrete, Some(seller), to_site, long_haul, &mut rng).body, BodyType::CementTanker, "{seller:?} sends no mixer lorry");
         }
     }
+    // [r31-faraway] A tanker's card says cement, not "delivering N concrete".
+    assert_eq!(crate::world::journeys::delivering_text(BodyType::CementTanker, 12.0, Resource::Concrete), "delivering cement for 12 concrete, to be mixed on the site");
+    assert_eq!(crate::world::journeys::delivering_text(BodyType::Mixer, 12.0, Resource::Concrete), format!("delivering 12 {}", Resource::Concrete.label()));
     let logs = VehicleModel::for_cargo(Resource::Logs, None, false, true, &mut rng);
     assert_eq!((logs.body, Load::from_code(logs.boxed)), (BodyType::Flatbed, Some(Load::Logs)), "logs come in on a log lorry, not in a box");
     assert_eq!(VehicleModel::for_cargo(Resource::NuclearFuel, None, false, true, &mut rng).body, BodyType::FlaskCarrier);
