@@ -302,6 +302,10 @@ pub(super) struct DrivingIn {
     heading: f32,
     started: std::time::Instant,
     secs: f32,
+    /// [r31-fix] Its trailer's entities and the hitch angle it turned in
+    /// with: the trailer straightens out behind it over the drive in.
+    trailer: Vec<Entity>,
+    hitch: f32,
 }
 
 /// [r25-flagsb] Where a vehicle turning in at a gate is `x` (0 to 1) of the
@@ -613,7 +617,12 @@ pub(super) fn sync_cars(
             // driving onto the lot (4 m/s) before it goes.
             if let Some(d) = traffic.drive_ins.iter().find(|d| d.car == id) {
                 let secs = ((d.from.distance(d.to) + d.length * 0.5) / 4.0).clamp(1.5, 8.0);
-                vr.driving_in.push(DrivingIn { ents: ents.to_vec(), from: d.from, to: d.to, heading: d.heading, started: std::time::Instant::now(), secs });
+                // [r31-fix] From where the steering model last drew it (no
+                // jump), its trailer still at its hitch angle.
+                let pose = vr.poses.remove(&id);
+                let (from, heading, hitch) = pose.map_or((d.from, d.heading, 0.0), |p| (p.centre, p.heading, p.hitch));
+                let trailer = vr.trailers.remove(&id).map_or(Vec::new(), |t| t.to_vec());
+                vr.driving_in.push(DrivingIn { ents: ents.to_vec(), from, to: d.to, heading, started: std::time::Instant::now(), secs, trailer, hitch });
                 continue;
             }
             for e in ents {
@@ -636,6 +645,13 @@ pub(super) fn sync_cars(
                 tf.translation.x = p.x;
                 tf.translation.z = p.y;
                 tf.rotation = Quat::from_rotation_y(-heading);
+            }
+        }
+        // [r31-fix] The trailer straightens over the first part of the way.
+        let k = 1.0 - (x / 0.6).min(1.0);
+        for e in &d.trailer {
+            if let Ok((mut tf, t)) = trailer_q.get_mut(*e) {
+                *tf = hitch_transform(t.pivot, d.hitch * k * k);
             }
         }
         still_in.push(d);
@@ -748,6 +764,9 @@ pub(super) fn sync_cars(
         for e in ents.iter().copied().chain(fx) {
             if let Ok((mut tf, depth)) = q.get_mut(e) {
                 tf.translation = Vec3::new(pos.x, lift + 0.05 + if selected { SELECTED_LIFT } else { 0.0 }, pos.y);
+                // [r31-fix] A tuned bike's underglow is a pad on the road:
+                // it stays flat while the bike leans over it.
+                let lean = if Some(e) == fx { 0.0 } else { lean };
                 tf.rotation = Quat::from_rotation_y(-heading) * Quat::from_rotation_x(lean);
                 if let Some(mut d) = depth.filter(|d| d.0 != tunnel) {
                     d.0 = tunnel;

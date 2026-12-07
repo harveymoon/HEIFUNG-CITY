@@ -1788,15 +1788,24 @@ fn articulated_bus(b: &mut B, col: [f32; 3]) {
     let front = fx - j1;
     let back = j0 + fx;
     bubble_bus(b, col, j1 + front * 0.5, front, false, &[ax_f, ax_m]);
-    // [r31-vehicles] (PT31-4) The back section and the bellows turn on the
-    // turntable in the middle of the bellows.
-    b.trailer_begin((j0 + j1) * 0.5);
-    bubble_bus(b, col, -fx + back * 0.5, back, false, &[ax_r]);
-    // Bellows.
-    b.ext(&[(j0, 0.5), (j1, 0.5), (j1, 2.95), (j0, 2.95)], 1.18, [0.08, 0.08, 0.09]);
+    // [r31-fix] The bellows in two halves split at the turntable, each
+    // on its own section and reaching 0.15 m past the split (the front
+    // half a hair narrower), so a bend folds them without a gap.
+    let pm = (j0 + j1) * 0.5;
+    let bellows = [0.08, 0.08, 0.09];
+    let rib = [0.18, 0.18, 0.2];
+    b.ext(&[(pm - 0.15, 0.5), (j1, 0.5), (j1, 2.95), (pm - 0.15, 2.95)], 1.16, bellows);
     if b.detail {
-        for k in 1..4 {
-            b.sides(j0 + (j1 - j0) * k as f32 / 4.0, 1.7, 1.18, 0.04, 2.3, [0.18, 0.18, 0.2]);
+        b.sides(j0 + (j1 - j0) * 0.75, 1.7, 1.16, 0.04, 2.3, rib);
+    }
+    // [r31-vehicles] (PT31-4) The back section turns on the turntable in
+    // the middle of the bellows.
+    b.trailer_begin(pm);
+    bubble_bus(b, col, -fx + back * 0.5, back, false, &[ax_r]);
+    b.ext(&[(j0, 0.5), (pm + 0.15, 0.5), (pm + 0.15, 2.95), (j0, 2.95)], 1.18, bellows);
+    if b.detail {
+        for k in 1..3 {
+            b.sides(j0 + (j1 - j0) * k as f32 / 4.0, 1.7, 1.18, 0.04, 2.3, rib);
         }
     }
     b.trailer_end();
