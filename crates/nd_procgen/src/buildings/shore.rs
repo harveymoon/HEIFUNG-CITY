@@ -710,7 +710,7 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
         }
     }
     let seed = c.seed;
-    beach_crowd(g, benches, seed, state.bathers as usize, state.night);
+    beach_crowd(g, benches, seed, state.night);
     beach_water(g, look.is_some(), &state, seed, drop, sea, across, (u0, u1), v1);
     if anchor {
         lifeguard_tower(g, pal, &state, &lot, sea, across, (u0, u1), v1);
@@ -731,11 +731,14 @@ pub fn beach(g: &mut Geometry, c: &Ctx, look: Option<ShoreLook>) {
     }
 }
 
-/// A beach's towels, umbrellas and loungers, and `bathers` of the crowd
-/// lying on them. [beaches] (H2) After dark the umbrellas and towels are
-/// packed away: only the loungers stay out, stacked in pairs.
-fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, bathers: usize, night: bool) {
-    let mut lying = bathers;
+/// A beach's towels, umbrellas and loungers. [beaches] (H2) After dark the
+/// umbrellas and towels are packed away: only the loungers stay out,
+/// stacked in pairs. [r31-island] (PT31-6) No figures: the bathers were
+/// three boxes each baked into the sand (a real citizen sitting on the
+/// same towel sat inside one); the sim's people on the sand are drawn as
+/// themselves, and the rest of the hour's crowd by the renderer with
+/// today's figure on the towels nobody real holds (`render/beach_crowd.rs`).
+fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, night: bool) {
     for (i, (p, yaw)) in benches.iter().enumerate() {
         let h = hash(seed, i as u64);
         let col = BRIGHT[(h % BRIGHT.len() as u64) as usize];
@@ -747,11 +750,6 @@ fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, bathers: us
                     let y = 0.32 + k as f32 * 0.14;
                     g.part(Matte).boxed(Vec3::new(p.x, y, p.y), Vec3::new(0.65, 0.08, 1.9), towel_yaw, rgba(WHITE));
                 }
-            }
-            if lying > 0 && h % 7 != 3 {
-                lying -= 1;
-                let skin = SKIN[((h >> 16) % 4) as usize];
-                g.part(Matte).boxed(Vec3::new(p.x, 0.18, p.y), Vec3::new(0.4, 0.2, 1.55), towel_yaw, rgba(skin));
             }
             continue;
         }
@@ -770,15 +768,6 @@ fn beach_crowd(g: &mut Geometry, benches: &[(Vec2, f32)], seed: u64, bathers: us
             _ => {
                 g.part(Paint).boxed(Vec3::new(p.x, 0.08, p.y), Vec3::new(0.9, 0.02, 1.9), towel_yaw, rgba(col));
             }
-        }
-        if lying > 0 && h % 7 != 3 {
-            lying -= 1;
-            let skin = SKIN[((h >> 16) % 4) as usize];
-            let suit = BRIGHT[((h >> 20) % BRIGHT.len() as u64) as usize];
-            let y = if h % 5 == 2 { 0.42 } else { 0.18 };
-            g.part(Matte).boxed(Vec3::new(p.x, y, p.y), Vec3::new(0.4, 0.2, 1.55), towel_yaw, rgba(skin));
-            g.part(Matte).boxed(Vec3::new(p.x + along.x * 0.05, y + 0.06, p.y + along.y * 0.05), Vec3::new(0.42, 0.18, 0.4), towel_yaw, rgba(suit));
-            g.part(Matte).boxed(Vec3::new(p.x - along.x * 0.85, y + 0.06, p.y - along.y * 0.85), Vec3::new(0.22, 0.2, 0.24), towel_yaw, rgba(skin));
         }
     }
 }
