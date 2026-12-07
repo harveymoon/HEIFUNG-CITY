@@ -181,7 +181,11 @@ impl World {
             self.island_job_quit(m);
         }
         let money = self.households[hid].money;
-        let stressed = home.is_some() && rent > income * RENT_STRESS_SHARE;
+        let mut stressed = home.is_some() && rent > income * RENT_STRESS_SHARE;
+        // [r31-people] A gift from the city carries the shortfall while it lasts.
+        if stressed && !self.talk_effects.cushions.is_empty() && self.gift_covers_rent(hid, rent - income * RENT_STRESS_SHARE) {
+            stressed = false;
+        }
         let stress = {
             let hh = &mut self.households[hid];
             hh.members = members.clone();
