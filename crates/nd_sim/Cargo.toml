@@ -531,6 +531,11 @@ required-features = ["probes"]
 name = "r30_ringlots_probe"
 required-features = ["probes"]
 
+# [r30-merge] A load and one day after it dumped for comparing two builds: parcels, zoning keys, lots, buildings, population, treasury.
+[[example]]
+name = "r30_merge_probe"
+required-features = ["probes"]
+
 # [r30-water] Before/after water maps of sites, a shipping port on a save's river water, waterside parcels cut against old/new outlines.
 [[example]]
 name = "r30_water_probe"
