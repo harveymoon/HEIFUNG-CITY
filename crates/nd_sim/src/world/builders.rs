@@ -151,7 +151,8 @@ impl World {
             }
             let crews = bld::crews(b.workers.len());
             let busy = load.get(&id).copied().unwrap_or(0);
-            if crews == 0 || busy >= crews {
+            // [r31-people] Two sites a crew at once (`SITES_PER_CREW`).
+            if crews == 0 || busy >= crews * bld::SITES_PER_CREW {
                 continue;
             }
             let Some(l) = self.lots.get(b.lot) else { continue };
@@ -666,7 +667,43 @@ impl World {
             }
         }
         self.builders.today = t;
+        // [r31-people] (PT31-21) Jobs went out of town today while a
+        // contractor's crews were all taken: it hires another crew if it
+        // has the money (they work on the sites, not in the yard).
+        if t.let_outside > 0 {
+            self.contractors_hire();
+        }
         self.builders.roll(self.clock.day() as u32);
+    }
+
+    /// [r31-people] Each contractor with every crew's sites taken and
+    /// money in hand takes on one more crew (`Business::crews_hired`), up
+    /// to `MAX_HIRED_CREWS`; the jobs are filled by the town's job search.
+    fn contractors_hire(&mut self) {
+        let load = self.contractor_load();
+        let ids: Vec<BuildingId> = self
+            .buildings
+            .iter()
+            .filter(|(_, b)| b.operating())
+            .filter(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Contractor && !z.closed && z.crews_hired < bld::MAX_HIRED_CREWS))
+            .map(|(id, _)| id)
+            .collect();
+        for id in ids {
+            let b = &self.buildings[id];
+            let z = b.business.as_ref().unwrap();
+            let crews = bld::crews(b.workers.len());
+            let busy = load.get(&id).copied().unwrap_or(0);
+            // Staffed up to what it has (no crew still to fill) and full.
+            let staffed = b.free_jobs() < bld::CREW_SIZE;
+            if crews == 0 || !staffed || busy < crews * bld::SITES_PER_CREW || z.money < bld::HIRE_CUSHION * (crews + 1) as f32 {
+                continue;
+            }
+            if let Some(z) = self.buildings[id].business.as_mut() {
+                z.crews_hired += 1;
+            }
+            self.buildings[id].recompute_capacity();
+            self.builders.today.crews_hired += 1;
+        }
     }
 
     /// A business shut for good today: a contractor going bust gives its

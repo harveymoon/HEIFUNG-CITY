@@ -36,8 +36,18 @@ use serde::{Deserialize, Serialize};
 
 // ── tuning ───────────────────────────────────────────────────────────────────
 
-/// Staff per crew: a contractor runs one site per crew at a time.
+/// Staff per crew.
 pub const CREW_SIZE: u16 = 4;
+/// [r31-people] (PT31-21) Sites one crew has on at once (the groundworks of
+/// one while the frame of another waits for its deliveries): one a crew
+/// held 31 crews to 31 of DC2's 1,260 sites.
+pub const SITES_PER_CREW: u16 = 2;
+/// [r31-people] Crews a contractor may hire beyond what its yard holds
+/// (they work out on the sites), one at a time while jobs go out of town.
+pub const MAX_HIRED_CREWS: u16 = 10;
+/// [r31-people] Money a contractor keeps in hand a crew before it hires
+/// another (about ten days of the new crew's pay).
+pub const HIRE_CUSHION: f32 = 1500.0;
 /// A contractor this far (m) from a site does not bid for it.
 pub const LOCAL_REACH: f32 = 4500.0;
 /// A local contractor's price over the job's estimate.
@@ -138,6 +148,8 @@ pub struct BuildersDay {
     pub merchant_loads: u32,
     pub maker_loads: u32,
     pub scrap_loads: u32,
+    /// [r31-people] Crews the contractors took on today.
+    pub crews_hired: u32,
     pub import_loads: u32,
     /// [r25-flags] Loads a site waited for that were nowhere on their way
     /// and were ordered again (`World::site_loads_went_missing`).
