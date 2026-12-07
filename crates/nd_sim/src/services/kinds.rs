@@ -680,8 +680,12 @@ impl ServiceKind {
         let base = match self {
             ServiceKind::Monument => 250.0,
             // [big-sites] A stadium wants a big footprint: several plots,
-            // joined when it is put down.
-            ServiceKind::Stadium => 2400.0,
+            // joined when it is put down. [r31-island] (PT31-3) At a real
+            // size: a football pitch alone is 105 x 68 m (0.71 ha) and the
+            // smallest real stadiums cover about 2 ha, so 1.4 ha at Mid
+            // (1.05 ha grounds, 2.2 ha mega-arena); was 0.24 ha, a bowl
+            // with a 50 x 37 m pitch.
+            ServiceKind::Stadium => 14000.0,
             ServiceKind::Jail => 450.0,
             ServiceKind::Dispatch => 250.0,
             ServiceKind::TrashDepot => 500.0,
@@ -820,7 +824,19 @@ impl ServiceKind {
 /// [attractions] The smallest site each landmark attraction goes on, m²,
 /// in `ServiceKind::LANDMARKS` order: well over an ordinary plot (a
 /// parcel along a street is some 400 to 900 m²), so each takes several.
-pub const ATTRACTION_AREA: [f32; 20] = [2200.0, 2600.0, 1800.0, 1200.0, 7000.0, 5200.0, 1500.0, 2400.0, 3800.0, 2600.0, 6000.0, 3200.0, 2000.0, 3600.0, 1600.0, 2000.0, 1400.0, 2400.0, 2000.0, 2800.0];
+/// [r31-island] (PT31-3) The grand civic buildings at real sizes
+/// (`docs/scale/buildings.md`, "Grand civic buildings"): the opera and
+/// concert hall 1.2 ha (Sydney Opera House 1.8 ha, Walt Disney Concert
+/// Hall's block 1.5 ha, the Elbphilharmonie ~1 ha; was 0.26 ha), the
+/// museums 0.7-0.8 ha (Natural History Museum London 1.7 ha, Tate Modern
+/// 1.4 ha, a city art museum 0.5-1 ha; were 0.18-0.26 ha), the aquarium
+/// 0.6 ha, the convention centre 1.6 ha (exhibition centres 1.5-10 ha;
+/// was 0.32 ha), the cathedral 0.7 ha with its square (Notre-Dame 0.55 ha
+/// of church), the casino resort 1.2 ha, the house of culture (a fan of
+/// concert halls) 0.5 ha. The parks, the zoo, the pier, the observatory and
+/// the architects' smaller pieces keep their sizes. A building already
+/// standing keeps its lot; a new one or a rebuild asks for this much.
+pub const ATTRACTION_AREA: [f32; 20] = [7000.0, 8000.0, 8000.0, 1200.0, 7000.0, 5200.0, 1500.0, 6000.0, 3800.0, 12000.0, 6000.0, 16000.0, 7000.0, 12000.0, 1600.0, 2000.0, 1400.0, 2400.0, 2000.0, 5000.0];
 
 /// The service a building provides, stored on the building.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
