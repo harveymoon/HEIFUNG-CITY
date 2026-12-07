@@ -145,7 +145,8 @@ fn a_loading_barge_takes_the_neighbouring_sites_loads() {
         assert!(w.queue_barge_load(load(home)));
     }
     assert_eq!(barges(&w), b0 + 1, "a full barge's worth on one barge");
-    assert!(w.queue_barge_load(load(home)));
+    // (The first site's: the neighbour has no barge run of its own here.)
+    assert!(w.queue_barge_load(load(isle)));
     assert_eq!(barges(&w), b0 + 2, "the load past a full barge goes on the next one");
     assert!(w.boats.boats.values().filter_map(|b| b.barge.as_ref()).all(|r| r.loads.len() <= crate::world::barges::BARGE_LOADS));
     // With every barge out, a site with no barge of its own nearby is told why.
