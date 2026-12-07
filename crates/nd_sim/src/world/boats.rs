@@ -15,6 +15,18 @@ const HOME_BOATS: u16 = 3;
 const ROUND: u64 = 10;
 /// Minutes ashore after a trip before the same boat goes out again.
 const REST: u64 = 90;
+/// [r31-people] (PT31-28) Minutes an owner on the way to the marina has to
+/// get there before the outing is called off.
+const BOARD_WITHIN: u64 = 150;
+/// [r31-people] How near (m) the marina's door the owner must be to board.
+const BOARD_REACH: f32 = 90.0;
+/// [r31-people] Who can keep what. A small boat: a household of the high
+/// income tier with money in hand; a yacht (and a yacht berth): the truly
+/// wealthy, by money and income, not the "high" class a cashier can reach.
+pub const BOAT_MONEY: f32 = 1500.0;
+pub const BOAT_INCOME: f32 = 140.0;
+pub const YACHT_MONEY: f32 = 20_000.0;
+pub const YACHT_INCOME: f32 = 220.0;
 
 /// The way from the centre toward `d`, in words: "north", "south-east".
 pub fn compass_word(d: Vec2) -> &'static str {
@@ -35,6 +47,21 @@ impl World {
     /// `MARINA_CATCHMENT` of it, nearest first; a large marina also takes
     /// yachts from the rich anywhere in town. (Shared by the berth fees,
     /// `waterfront_daily`, and the boats, `sync_private_boats`.)
+    /// [r31-people] (PT31-28) What boat a household can keep: 0 none, 1 a
+    /// small boat, 2 a yacht. A boat goes (is sold) when its owners can no
+    /// longer keep it (`sync_private_boats` drops it on the next pass).
+    pub fn boat_means(&self, h: crate::citizens::HouseholdId) -> u8 {
+        let Some(hh) = self.households.get(h) else { return 0 };
+        let income = self.household_income(h);
+        if hh.money >= YACHT_MONEY && income >= YACHT_INCOME {
+            2
+        } else if hh.money >= BOAT_MONEY && income >= BOAT_INCOME {
+            1
+        } else {
+            0
+        }
+    }
+
     pub(super) fn marina_owners(&self) -> Vec<(BuildingId, Vec<(crate::citizens::HouseholdId, f32)>)> {
         use super::waterfront::{BERTH_FEE, MARINA_CATCHMENT, YACHT_FEE};
         let docks: Vec<(BuildingId, PortKind, Vec2)> = self.ports.ports.values().filter(|p| p.kind.is_marina()).filter_map(|p| p.building.map(|b| (b, p.kind, p.center))).collect();
@@ -44,7 +71,7 @@ impl World {
         let rich: Vec<(crate::citizens::HouseholdId, Vec2)> = self
             .households
             .iter()
-            .filter(|(h, _)| self.household_class(*h) == Tier::High)
+            .filter(|(h, _)| self.household_class(*h) == Tier::High && self.boat_means(*h) >= 1)
             .filter_map(|(h, hh)| hh.home.and_then(|b| self.building_lot(b)).map(|l| (h, l.center)))
             .collect();
         let mut out = Vec::new();
@@ -58,7 +85,8 @@ impl World {
             let mut owners: Vec<(crate::citizens::HouseholdId, f32)> = near.into_iter().take(berths).map(|(_, h)| (h, BERTH_FEE)).collect();
             if kind == PortKind::MarinaLarge {
                 let yachts = (rich.len() / 12).min(berths.saturating_sub(owners.len()));
-                let mut far: Vec<crate::citizens::HouseholdId> = rich.iter().map(|(h, _)| *h).filter(|h| !owners.iter().any(|o| o.0 == *h)).collect();
+                // [r31-people] Only the truly wealthy keep a yacht.
+                let mut far: Vec<crate::citizens::HouseholdId> = rich.iter().map(|(h, _)| *h).filter(|h| !owners.iter().any(|o| o.0 == *h) && self.boat_means(*h) >= 2).collect();
                 far.sort_by_key(|h| crate::hash::mix2(slotmap::Key::data(h).as_ffi(), slotmap::Key::data(&b).as_ffi()));
                 owners.extend(far.into_iter().take(yachts).map(|h| (h, YACHT_FEE)));
             }
@@ -188,10 +216,11 @@ impl World {
                     }
                     let roll = crate::hash::mix2(key64(h), 0xB0A7) % 6;
                     let tier = self.household_class(h);
+                    let means = self.boat_means(h);
                     let keeps = match tier {
-                        Tier::High => true,
-                        Tier::Mid => roll < 3,
-                        Tier::Low => roll == 0,
+                        Tier::High => means >= 1,
+                        Tier::Mid => roll < 3 && self.households.get(h).is_some_and(|x| x.money >= 0.0),
+                        Tier::Low => roll == 0 && self.households.get(h).is_some_and(|x| x.money >= 0.0),
                     };
                     if !keeps {
                         continue;
@@ -203,6 +232,7 @@ impl World {
                         Tier::Low => if seed % 2 == 0 { BoatKind::FishingBoat } else { BoatKind::JetSki },
                         _ => kind_for_berth(seed, false),
                     };
+                    let _ = means;
                     let mut found = home_berth(lot, &self.landscape, slot, kind);
                     if found.is_none() {
                         kind = BoatKind::JetSki;
@@ -230,6 +260,8 @@ impl World {
             };
             let dock_gone = !self.buildings.contains_key(b.dock) || (b.mooring == Mooring::Marina && self.ports.port_of(b.dock).is_none());
             if !keep && (b.trip.is_none() || dock_gone) {
+                // [r31-people] Anyone aboard (or on the way to it) is let go.
+                self.boat_release(id);
                 self.boats.boats.remove(id);
             }
         }
@@ -245,9 +277,10 @@ impl World {
                 }
                 None => {
                     let seed = crate::hash::mix2(crate::hash::mix2(key64(dock), slot as u64), key64(owner));
-                    let kind = kind.unwrap_or_else(|| kind_for_berth(seed, berth.yacht));
+                    // [r31-people] A yacht berth's boat is a yacht only for the truly wealthy.
+                    let kind = kind.unwrap_or_else(|| kind_for_berth(seed, berth.yacht && self.boat_means(owner) >= 2));
                     let name = boat_name(seed, kind);
-                    self.boats.boats.insert(Boat { kind, name, owner, dock, slot, mooring, jetty, berth: berth.pos, berth_yaw: berth.yaw, seed, trip: None, trips: 0, last_home: 0, port: None, duty: None, barge: None, clear: Default::default() });
+                    self.boats.boats.insert(Boat { kind, name, owner, dock, slot, mooring, jetty, berth: berth.pos, berth_yaw: berth.yaw, seed, trip: None, trips: 0, last_home: 0, port: None, duty: None, barge: None, clear: Default::default(), aboard: Vec::new(), boarding: None });
                 }
             }
         }
@@ -260,6 +293,8 @@ impl World {
         b.trips_yesterday = b.trips_today;
         b.trips_today = 0;
         b.most_out_today = 0;
+        b.boarding_today = 0;
+        b.called_off_today = 0;
         if !self.ports.ports.values().any(|p| p.kind.is_marina()) && self.boats.boats.is_empty() {
             return;
         }
@@ -283,6 +318,7 @@ impl World {
         let mpt = self.config.traffic_seconds_per_tick;
         // [r18-eboats] A boat on fire stops where it is.
         let burning: Vec<BoatId> = self.services.active().filter_map(|i| i.afloat).collect();
+        let mut home_again: Vec<BoatId> = Vec::new();
         for (id, b) in self.boats.boats.iter_mut() {
             let kind = b.kind;
             if !b.mooring.is_private() || (!burning.is_empty() && burning.contains(&id)) {
@@ -318,11 +354,20 @@ impl World {
                     if t.s <= 0.0 {
                         b.trip = None;
                         b.last_home = tick;
+                        if !b.aboard.is_empty() {
+                            home_again.push(id);
+                        }
                     }
                 }
             }
         }
+        // [r31-people] Back at the berth: the people aboard come ashore.
+        for id in home_again {
+            self.boat_release(id);
+        }
         if tick % ROUND == 3 {
+            // [r31-people] Owners who reached the marina board and sail.
+            self.boats_board();
             self.boats_set_out();
         }
         let out = self.boats.out() as u32;
@@ -397,7 +442,7 @@ impl World {
             .boats
             .iter()
             .filter(|(id, _)| !burning.contains(id))
-            .filter(|(_, b)| b.mooring.is_private() && b.trip.is_none() && (b.last_home / 1440 != today || tick >= b.last_home + REST))
+            .filter(|(_, b)| b.mooring.is_private() && b.trip.is_none() && b.boarding.is_none() && (b.last_home / 1440 != today || tick >= b.last_home + REST))
             .filter(|(_, b)| self.households.contains_key(b.owner))
             .filter(|(_, b)| (crate::hash::mix2(b.seed, tick) % 100_000) as f32 / 100_000.0 < chance)
             .map(|(id, _)| id)
@@ -422,15 +467,198 @@ impl World {
                 Mooring::Home => None,
                 Mooring::Station | Mooring::Works => continue,
             };
+            // [r31-people] (PT31-28) Its owner (or someone of the
+            // household) free for an outing takes it out: aboard at once
+            // from a home dock, else off to the marina to board there.
+            let owner = self.boats.boats[id].owner;
+            let mooring = self.boats.boats[id].mooring;
+            let Some(who) = self.boat_skipper(owner, mooring, dock) else { continue };
+            if mooring == Mooring::Marina && !self.near_dock(who, dock) {
+                let lu = self.buildings.get(dock).map_or(LandUse::Commercial, |x| x.land_use);
+                self.travel_to(who, Some(dock), crate::citizens::Purpose::Visit(lu));
+                if !self.citizens[who].activity.is_traveling() && !matches!(self.citizens[who].activity, Activity::Driving { .. }) && !self.near_dock(who, dock) {
+                    continue;
+                }
+                let name = self.boats.boats[id].name.clone();
+                self.citizens[who].thought = format!("Off to the marina to take the {} '{name}' out.", self.boats.boats[id].kind.label());
+                self.boats.boats[id].boarding = Some((who, tick));
+                self.boats.boarding_today += 1;
+                *per_dock.entry(dock).or_insert(0) += 1;
+                out += 1;
+                continue;
+            }
             let h = crate::hash::mix2(seed ^ 0x7219, tick);
             let Some(trip) = self.plan_boat_trip(id, port.as_ref(), h) else { continue };
-            let b = &mut self.boats.boats[id];
-            b.trip = Some(trip);
-            b.trips += 1;
-            self.boats.trips_today += 1;
+            self.boat_sail(id, trip, who);
             *per_dock.entry(dock).or_insert(0) += 1;
             out += 1;
         }
+    }
+
+    /// [r31-people] Who of household `h` takes its boat out now: the eldest
+    /// grown-up who is free (awake, not working or due at work, not out on
+    /// a trip, not in hospital or custody), at home for a home dock.
+    fn boat_skipper(&self, h: crate::citizens::HouseholdId, mooring: Mooring, dock: BuildingId) -> Option<CitizenId> {
+        let hh = self.households.get(h)?;
+        let hour = self.clock.hour() as u8;
+        let minute = self.clock.minute_of_day();
+        let mut free: Vec<(u8, CitizenId)> = hh
+            .members
+            .iter()
+            .filter_map(|m| self.citizens.get(*m).map(|c| (*m, c)))
+            .filter(|(_, c)| c.age >= 18 && !c.asleep && c.wakefulness > crate::citizens::TIRED + 0.15 && c.to_car.is_none())
+            .filter(|(_, c)| matches!(c.activity, Activity::AtHome | Activity::Idle | Activity::Visiting(_)))
+            .filter(|(_, c)| mooring != Mooring::Home || c.inside == Some(dock))
+            .filter(|(_, c)| {
+                !c.work.and_then(|w| self.buildings.get(w)).is_some_and(|b| {
+                    let sh = b.shift_of(c.seed, c.role);
+                    sh.contains(hour) || (!sh.always() && (sh.open as u64 * 60 + 1440 - minute % 1440) % 1440 <= 240)
+                })
+            })
+            .filter(|(m, _)| !self.services.in_custody(*m) && !self.is_patient(*m) && !self.on_a_boat(*m))
+            .map(|(m, c)| (c.age, m))
+            .collect();
+        free.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        free.first().map(|f| f.1)
+    }
+
+    fn near_dock(&self, who: CitizenId, dock: BuildingId) -> bool {
+        let Some(c) = self.citizens.get(who) else { return false };
+        if c.inside == Some(dock) {
+            return true;
+        }
+        let at = self.building_entrance(dock).or_else(|| self.building_lot(dock).map(|l| l.center));
+        !c.activity.is_traveling() && !matches!(c.activity, Activity::Driving { .. } | Activity::Passenger { .. }) && at.is_some_and(|p| p.distance(c.pos) <= BOARD_REACH)
+    }
+
+    /// [r31-people] Owners who have reached their marina board and sail;
+    /// one who has not come within `BOARD_WITHIN` (or went elsewhere)
+    /// calls the outing off.
+    fn boats_board(&mut self) {
+        let tick = self.clock.tick;
+        let waiting: Vec<(BoatId, CitizenId, u64)> = self.boats.boats.iter().filter_map(|(id, b)| b.boarding.map(|(c, t)| (id, c, t))).collect();
+        for (id, who, since) in waiting {
+            let dock = self.boats.boats[id].dock;
+            let alive = self.citizens.contains_key(who);
+            let heading = alive && match &self.citizens[who].activity {
+                Activity::Traveling { to, .. } | Activity::Driving { to, .. } | Activity::Passenger { to, .. } => *to == Some(dock),
+                _ => false,
+            };
+            if alive && self.near_dock(who, dock) {
+                self.boats.boats[id].boarding = None;
+                let port = self.ports.port_of(dock).filter(|p| p.works()).cloned();
+                let seed = self.boats.boats[id].seed;
+                let h = crate::hash::mix2(seed ^ 0x7219, tick);
+                match port.and_then(|p| self.plan_boat_trip(id, Some(&p), h)) {
+                    Some(trip) => self.boat_sail(id, trip, who),
+                    None => {
+                        let c = &mut self.citizens[who];
+                        c.thought = "Too late in the day to take the boat out after all.".into();
+                        c.next_decision_tick = tick;
+                    }
+                }
+            } else if !alive || !heading || tick > since + BOARD_WITHIN {
+                self.boats.boats[id].boarding = None;
+                self.boats.called_off_today += 1;
+            }
+        }
+    }
+
+    /// [r31-people] Boat `id` sets out on `trip` with `who` at the helm
+    /// (and anyone of the household with them at a home dock); they are
+    /// out on the water until it is back (`boat_release`).
+    fn boat_sail(&mut self, id: BoatId, trip: Trip, who: CitizenId) {
+        let tick = self.clock.tick;
+        let (dock, owner, mooring) = {
+            let b = &self.boats.boats[id];
+            (b.dock, b.owner, b.mooring)
+        };
+        let mut crew = vec![who];
+        // Family at home with them come along.
+        if mooring == Mooring::Home {
+            if let Some(hh) = self.households.get(owner) {
+                for &m in &hh.members {
+                    if m != who && crew.len() < 4 && self.citizens.get(m).is_some_and(|c| c.inside == Some(dock) && matches!(c.activity, Activity::AtHome) && !c.asleep) && !self.on_a_boat(m) {
+                        crew.push(m);
+                    }
+                }
+            }
+        }
+        let until = trip.turn_by.saturating_add(90);
+        let to = trip.to.clone();
+        let (kind, name) = (self.boats.boats[id].kind, self.boats.boats[id].name.clone());
+        for &m in &crew {
+            if mooring == Mooring::Marina && self.citizens[m].inside != Some(dock) {
+                // Out of sight on the boat: at the marina's door, inside.
+                self.leave_building(m);
+                if let Some(p) = self.building_entrance(dock) {
+                    let c = &mut self.citizens[m];
+                    c.pos = p;
+                    c.prev_pos = p;
+                }
+                self.citizens[m].inside = Some(dock);
+                self.citizens[m].activity = Activity::Visiting(dock);
+                if let Some(b) = self.buildings.get_mut(dock) {
+                    b.visitors += 1;
+                }
+            }
+            let c = &mut self.citizens[m];
+            c.next_decision_tick = c.next_decision_tick.max(until);
+            c.thought = format!("Out on the {} '{name}': {to}.", kind.label());
+            if m == who {
+                c.remember(tick, format!("Took the {} '{name}' out: {to}.", kind.label()));
+            }
+        }
+        let b = &mut self.boats.boats[id];
+        b.trip = Some(trip);
+        b.trips += 1;
+        b.aboard = crew;
+        self.boats.trips_today += 1;
+    }
+
+    /// [r31-people] The people aboard boat `id` come ashore (it is back,
+    /// or gone): free to decide again now; the way-to-the-marina called off.
+    fn boat_release(&mut self, id: BoatId) {
+        let tick = self.clock.tick;
+        let Some(b) = self.boats.boats.get_mut(id) else { return };
+        let crew = std::mem::take(&mut b.aboard);
+        b.boarding = None;
+        let name = b.name.clone();
+        for m in crew {
+            if let Some(c) = self.citizens.get_mut(m) {
+                c.next_decision_tick = c.next_decision_tick.min(tick);
+                c.thought = format!("Back from a trip on '{name}'.");
+            }
+        }
+    }
+
+    /// [r31-people] Is `who` aboard a boat out on the water now?
+    pub fn on_a_boat(&self, who: CitizenId) -> bool {
+        self.boat_aboard(who).is_some()
+    }
+
+    /// [r31-people] The boat `who` is out on now, if any.
+    pub fn boat_aboard(&self, who: CitizenId) -> Option<BoatId> {
+        self.boats.boats.iter().find(|(_, b)| b.trip.is_some() && b.aboard.contains(&who)).map(|(id, _)| id)
+    }
+
+    /// [r31-people] The boats `who`'s household keeps, with where and the
+    /// fee a day (for the person card, holdings and the chat).
+    pub fn boats_of(&self, who: CitizenId) -> Vec<(BoatId, String)> {
+        let Some(h) = self.citizens.get(who).and_then(|c| c.household) else { return Vec::new() };
+        let mut out = Vec::new();
+        for (id, b) in self.boats.boats.iter().filter(|(_, b)| b.owner == h && b.mooring.is_private()) {
+            let place = self.buildings.get(b.dock).map_or_else(|| "its berth".to_string(), |x| x.name.clone());
+            let text = match b.mooring {
+                Mooring::Marina => {
+                    let fee = if self.boat_means(h) >= 2 && b.kind == BoatKind::Yacht { super::waterfront::YACHT_FEE } else { super::waterfront::BERTH_FEE };
+                    format!("the {} '{}' ({:.0} m), berth {} at {place}, ${fee:.0} a day", b.kind.label(), b.name, b.kind.size().0, b.slot + 1)
+                }
+                _ => format!("the {} '{}' ({:.0} m) at the home dock", b.kind.label(), b.name, b.kind.size().0),
+            };
+            out.push((id, text));
+        }
+        out
     }
 
     /// A trip for boat `id` from its marina `port`, or None when there is

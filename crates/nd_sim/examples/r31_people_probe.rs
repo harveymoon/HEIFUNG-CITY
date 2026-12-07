@@ -22,6 +22,19 @@ fn main() {
     let days: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(1);
     let mut w = World::read_save(&args[1]).expect("load");
     println!("loaded: day {} {} pop {} treasury {:.0}", w.clock.day() + 1, w.clock.format_hhmm(), w.citizens.len(), w.economy.treasury);
+    if args.iter().any(|a| a == "why") {
+        let k = nd_sim::pressure::PressureKind::Contractor;
+        let i = k.index();
+        println!("contractor: held_days {:?} cooldown {:?} last_opened {:?}", w.pressure.held_days.get(i), w.pressure.cooldown.get(i), w.pressure.last_opened_day.get(i));
+        let mut tally: std::collections::BTreeMap<String, u32> = Default::default();
+        for (_, f) in w.lot_need_lots(k) {
+            *tally.entry(format!("{f:?}")).or_default() += 1;
+        }
+        println!("lots: {tally:?}");
+        for r in w.pressure.readings.iter().filter(|r| r.wants_more()) {
+            println!("  wants {:?} gap {:.1} held {:?}", r.kind, r.gap, r.held);
+        }
+    }
     let mut m = RuleBasedMind::default();
     for _ in 0..days {
         let t0 = Instant::now();
@@ -62,6 +75,13 @@ fn main() {
             r.map_or(0.0, |r| r.gap),
             r.and_then(|r| r.held.clone())
         );
+        let sup = w.pressure_supply();
+        let ci = nd_sim::market::BusinessKind::Contractor.index();
+        let hired: u32 = w.buildings.values().filter_map(|b| b.business.as_ref()).filter(|z| z.kind == nd_sim::market::BusinessKind::Contractor && !z.closed).map(|z| z.crews_hired as u32).sum();
+        let local_sites = w.buildings.values().filter(|b| b.construction.as_ref().and_then(|c| c.contract.as_ref()).is_some_and(|k| k.local().is_some())).count();
+        let out_sites = w.buildings.values().filter(|b| b.construction.as_ref().and_then(|c| c.contract.as_ref()).is_some_and(|k| k.local().is_none())).count();
+        println!("  contractors open {} being built {} crews hired (all) {} | sites now local {} out of town {}", sup.open[ci], sup.building[ci], hired, local_sites, out_sites);
+        println!("  parks: sent out at closing (all time) {} turned away at a shut gate {} | boats: owners sent to the marina {} called off {} trips {}", w.parks.closing_left_total, w.parks.closed_turned_away_total, w.boats.boarding_today, w.boats.called_off_today, w.boats.trips_yesterday);
         println!("  in parks by hour: {:?}", parks);
         println!("  boats out by hour: {:?}", boats);
         println!("  people aboard by hour: {:?}", aboard);
@@ -69,6 +89,6 @@ fn main() {
 }
 
 /// People aboard the boats out (none before r31-people: boats sailed empty).
-fn nd_people_aboard(_w: &World) -> u32 {
-    0
+fn nd_people_aboard(w: &World) -> u32 {
+    w.boats.boats.values().filter(|b| b.trip.is_some()).map(|b| b.aboard.len() as u32).sum()
 }

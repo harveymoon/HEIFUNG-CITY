@@ -241,6 +241,9 @@ pub(super) fn inspect(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         v["places"] = places::citizen_places(w, id);
         v["social"] = social::citizen_social(w, id);
         v["holdings"] = follow::holdings_json(w, id);
+        // [r31-people] (PT31-28) Their household's boats, and the one they are out on.
+        v["boats"] = json!(w.boats_of(id).into_iter().map(|(b, t)| json!({ "boat": key_str(b), "text": t })).collect::<Vec<_>>());
+        v["aboard"] = json!(w.boat_aboard(id).map(key_str));
         // [r7-citizen-story] Today's and yesterday's trips, and the car.
         v["travel"] = travel_json(w, id);
         v["car_whereabouts"] = json!(w.car_whereabouts(id));

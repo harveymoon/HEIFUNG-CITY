@@ -265,6 +265,12 @@ impl World {
             return line;
         }
         let name = |b: BuildingId| self.buildings.get(b).map(|b| b.name.clone());
+        // [r31-people] (PT31-28) Out on their own boat.
+        if let Some(bid) = self.boat_aboard(id) {
+            let b = &self.boats.boats[bid];
+            let to = b.trip.as_ref().map_or(String::new(), |t| format!(": {} to {}", t.purpose.label(), t.to));
+            return format!("out on the {} '{}'{to}", b.kind.label(), b.name);
+        }
         // [r7-citizen-story] On the way to the pound for the car: say so
         // (the trip is a "wander" to the yard as far as the mode choice goes).
         if let Some(spot) = c.to_car.filter(|_| c.activity.is_traveling()).and_then(|t| self.vehicles.cars.get(t.car)).and_then(|v| v.spot()).filter(|s| s.kind == crate::vehicle::ParkKind::Pound) {

@@ -116,6 +116,10 @@ pub struct TalkCard {
     /// The keys of `actions` (the only ones a reply may carry out).
     #[serde(default)]
     pub action_keys: Vec<String>,
+    /// [r31-people] (PT31-28) The household's boats: "the motor yacht
+    /// 'Water Colour' (22 m), berth 2 at Greyhaven Yacht Club, $32 a day".
+    #[serde(default)]
+    pub boats: Vec<String>,
 }
 
 /// Words for `NoBus::key`.
@@ -241,6 +245,7 @@ impl TalkCard {
                 card.gift = Some(format!("The city's gift is easing the money worries: ${left:.0} of it left, covering the rent gap for about {days} more days"));
             }
         }
+        card.boats = w.boats_of(id).into_iter().map(|(_, t)| t).collect();
         for o in w.talk_offers(id) {
             match o.why_not {
                 None => {
@@ -306,6 +311,9 @@ impl TalkCard {
         s.push_str(&format!("Faces you see at your regular spots: {}.\n", none(&self.acquaintances)));
         if let Some(car) = &self.car {
             s.push_str(&format!("Your car: {car}.\n"));
+        }
+        if !self.boats.is_empty() {
+            s.push_str(&format!("Your household's boat: {}.\n", self.boats.join("; ")));
         }
         if !self.troubles.is_empty() {
             s.push_str("What is wrong for you right now (on your mind):\n");

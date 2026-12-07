@@ -47,6 +47,16 @@ pub(super) fn card(ui: &mut egui::Ui, sim: &Sim, selection: &mut Selection, id: 
             }
         }
     }
+    // [r31-people] (PT31-28) Who is aboard (a boat never sails empty), or
+    // its owner on the way to take it out.
+    if !b.aboard.is_empty() {
+        section(ui, "NOW ABOARD");
+        let people: Vec<nd_sim::CitizenId> = b.aboard.iter().copied().filter(|c| w.citizens.contains_key(*c)).collect();
+        crate::ui::portrait::grid(ui, w, &people, 6, selection);
+    } else if let Some((c, _)) = b.boarding.filter(|(c, _)| w.citizens.contains_key(*c)) {
+        section(ui, "GOING OUT");
+        hint(ui, &format!("{} is on the way to the marina to take it out", w.citizens[c].name));
+    }
     section(ui, "KEPT AT");
     ui.label(crate::boat_select::home_berth(w, id));
     if ui.small_button("Select the dock").on_hover_text("Where it is kept: the marina, or its owner's home").clicked() {
