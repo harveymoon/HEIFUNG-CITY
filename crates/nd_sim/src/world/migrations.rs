@@ -61,6 +61,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 14, name: "real-site lakes that are a river's water", stage: Stage::Data, run: World::migrate_river_lakes },
     Migration { version: 15, name: "real-site lots keep their waterfront", stage: Stage::Data, run: World::migrate_stair_lots },
     Migration { version: 16, name: "cars carried onto junctions built over short pieces", stage: Stage::Data, run: World::migrate_swallowed_arms },
+    Migration { version: 17, name: "parcels on land a recut left bare", stage: Stage::Settled, run: World::migrate_bare_land },
 ];
 
 /// The newest migration's version: what a save is written as.

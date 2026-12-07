@@ -38,6 +38,13 @@ pub(super) fn run_band(pts: &[Vec2], chain: &[usize], d: f32) -> MultiPolygon<f6
     acc.unwrap_or(MultiPolygon(vec![]))
 }
 
+thread_local! {
+    /// [r30-ringlots] Set while a `CutRules::LEGACY` cut slices a chunk
+    /// (`slice_chunk`): a piece with a hole is cut at the hole's first
+    /// corner as before r30, not through its middle.
+    pub(super) static LEGACY_HOLE_CUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Slice a block into parcels. Rows one lot deep are peeled off every road
 /// frontage at once (a union of strips along the road edges, so curved roads
 /// get curved rows and nothing can fold over); the first frontage claims the
@@ -80,6 +87,18 @@ pub(super) fn subdivide_sized(poly: Polygon<f64>, lu: LandUse, (lw, ld): (f32, f
             // a band of land round a ring road (an annulus, or a block
             // round a kept parcel) went unparcelled. Such a piece is cut
             // through the hole's middle instead, which always opens it.
+            // A LEGACY cut (a save from before saved parcels) keeps the
+            // old cut, so its parcels are the ones its lots were made of.
+            let legacy = LEGACY_HOLE_CUT.with(|l| l.get());
+            if legacy {
+                if pieces.is_empty() {
+                    return;
+                }
+                for piece in pieces {
+                    subdivide_sized(piece, lu, (lw, ld), roads, rng, depth + 1, out);
+                }
+                return;
+            }
             if pieces.len() >= 2 && holes(&pieces) < poly.interiors().len() {
                 for piece in pieces {
                     subdivide_sized(piece, lu, (lw, ld), roads, rng, depth + 1, out);

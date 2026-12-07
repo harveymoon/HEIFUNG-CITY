@@ -116,3 +116,55 @@ fn a_band_round_a_hole_is_sliced_whole() {
     assert!(got > want * 0.97, "parcels {got:.0} of {want:.0} m2");
     assert!(parcels.iter().filter(|p| p.path_frontage).count() >= 30, "{} usable", parcels.iter().filter(|p| p.path_frontage).count());
 }
+
+/// [r30-ringlots] (PT31-30) The union of a set of outlines with a bow-tie
+/// among them keeps all the ground: the bow-tie is untangled into its two
+/// loops (`geo::unary_union` of such a set came out empty on Harvey's DC2).
+#[test]
+fn a_union_with_a_bow_tie_keeps_every_outline() {
+    let sq = |x: f32, y: f32| vec![Vec2::new(x, y), Vec2::new(x + 20.0, y), Vec2::new(x + 20.0, y + 20.0), Vec2::new(x, y + 20.0)];
+    let bow = vec![Vec2::new(40.0, 0.0), Vec2::new(60.0, 20.0), Vec2::new(60.0, 0.0), Vec2::new(40.0, 20.0)];
+    assert!(crate::geom::self_intersects(&bow));
+    let loops = untangle(&bow);
+    assert_eq!(loops.len(), 2);
+    assert!(loops.iter().all(|l| !crate::geom::self_intersects(l)));
+    let polys = [sq(0.0, 0.0), sq(20.0, 0.0), bow, sq(80.0, 0.0)];
+    let u = union_robust(polys.iter().map(|p| p.as_slice()));
+    let a: f32 = u.0.iter().map(area_f).sum();
+    assert!(a >= 1200.0 - 1.0 && a <= 1400.0 + 1.0, "{a:.0} m2");
+    assert_eq!(untangle(&sq(0.0, 0.0)), vec![sq(0.0, 0.0)]);
+}
+
+/// [r30-ringlots] The LEGACY cut (a save from before saved parcels) keeps
+/// the old cut of a piece with a hole (`LEGACY_HOLE_CUT`), so its parcels
+/// are the ones its lots were made of; the switch is set only while a
+/// LEGACY chunk is sliced.
+#[test]
+fn the_legacy_cut_keeps_the_old_hole_cut() {
+    let mut roads = RoadNetwork::default();
+    let circle = |r: f32, n: usize| -> Vec<Vec2> { (0..=n).map(|k| Vec2::from_angle(std::f32::consts::PI + k as f32 / n as f32 * std::f32::consts::TAU) * r).collect() };
+    roads.add_polyline(&circle(120.0, 48), 1, 1);
+    roads.add_polyline(&circle(69.0, 32), 1, 1);
+    let hw = roads.segment(roads.alive_segments().next().unwrap().0).corridor_half_width();
+    let outer: Vec<Vec2> = circle(120.0 - hw, 96).into_iter().take(96).collect();
+    let hole: Vec<Vec2> = circle(69.0 + hw, 64).into_iter().take(64).collect();
+    let band = Polygon::new(to_geo(&outer).exterior().clone(), vec![to_geo(&hole).exterior().clone()]);
+    let want = area_f(&band);
+    // The band as one piece whose hole starts at its leftmost corner: a cut
+    // there only grazes the hole.
+    let sliced = |legacy: bool| -> f32 {
+        let was = LEGACY_HOLE_CUT.with(|l| l.replace(legacy));
+        let mut out = Vec::new();
+        subdivide(band.clone(), PARCEL_USE, &roads, &mut crate::rng_for(1, 5), 0, &mut out);
+        LEGACY_HOLE_CUT.with(|l| l.set(was));
+        out.iter().map(|p| polygon_area(p).abs()).sum()
+    };
+    let (legacy, current) = (sliced(true), sliced(false));
+    assert!(current > want * 0.97, "current {current:.0} of {want:.0}");
+    // (This band the old cut slices whole too: its first cut splits the
+    // outer ring as well. The old cut is kept as it was, not re-proven.)
+    assert!(legacy <= current + 1.0, "legacy {legacy:.0}, current {current:.0}");
+    // A LEGACY slice of a chunk puts the switch back.
+    let _ = slice_chunk(band, &roads, &WaterMask::default(), None, CutRules::LEGACY);
+    assert!(!LEGACY_HOLE_CUT.with(|l| l.get()), "the switch is put back");
+}

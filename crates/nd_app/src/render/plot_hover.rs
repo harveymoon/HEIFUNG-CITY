@@ -117,7 +117,9 @@ pub fn hover_site(w: &World, tools: &ToolState, p: SVec2) -> Option<HoverSite> {
             // cursor (water, too far from a road, past the buildable land)
             // rather than show nothing, as a click there does nothing.
             let Some(i) = w.parcels.at(p) else {
-                let why = w.no_parcel_why(p)?;
+                // [r30-ringlots] The gaps near the pointer are kept in the
+                // tool state: the world is a new copy every batch.
+                let why = w.no_parcel_why_cached(p, &tools.zone_gaps)?;
                 return Some(HoverSite { outline: Vec::new(), verdict: Err(why.to_string()), zone: true, warning: None, cleanup: false });
             };
             let parcel = w.parcels.parcels.get(i)?;
