@@ -14,7 +14,7 @@
 
 use super::*;
 use crate::tools::{Depth, Tool, ToolState};
-use nd_procgen::preview::road_preview_with;
+use nd_procgen::preview::{road_preview_laid, road_preview_with};
 use nd_sim::roads::RoadKind;
 
 /// The tunnel layer of the streets (only shown underground).
@@ -58,47 +58,67 @@ fn drawn_road(tools: &ToolState, sim: &Sim, cursor: Option<SVec2>) -> Option<(Ve
     (pts.len() >= 2).then_some((pts, levels))
 }
 
-/// The built polyline of control points and levels.
-fn built(pts: &[SVec2], levels: &[f32], curved: bool) -> (Vec<SVec2>, Vec<f32>) {
-    if curved && pts.len() >= 3 {
-        (nd_sim::plan::sample_curve(pts), nd_sim::plan::sample_curve_levels(pts, levels))
-    } else {
-        (pts.to_vec(), levels.to_vec())
-    }
-}
-
-fn half_width(kind: RoadKind, f: u8, b: u8) -> f32 {
-    match kind {
-        RoadKind::Street => (f.max(1) + b) as f32 * nd_sim::roads::LANE_WIDTH * 0.5 + nd_sim::roads::SHOULDER + nd_sim::zoning::SIDEWALK,
-        RoadKind::Path => nd_sim::roads::PATH_HALF_WIDTH + 1.0,
-        RoadKind::Rail => nd_sim::roads::RAIL_HALF_WIDTH + 1.0,
-    }
-}
-
 /// A road's hologram and the red outlines of what it takes. A raised road
 /// shows its columns where they would stand (`World::road_pillar_plan`):
 /// the deck red over a stretch with no room for one, the buildings a
 /// column would buy out outlined in orange with a marker where it stands.
 #[allow(clippy::too_many_arguments)]
-fn hologram(w: &World, pal: &nd_procgen::Palette, pts: &[SVec2], levels: &[f32], f: u8, b: u8, kind: RoadKind, car_only: Option<bool>, alpha: f32, replaced: &[Vec<SVec2>]) -> (MeshData, MeshData, nd_sim::pillars::PillarPlan) {
-    // [interchange] A ramp as it will be built (`roads::ease_ramp_way`): the
-    // hologram used to show the line as drawn while the build ran it
-    // alongside the highway first.
-    let (pts, levels) = nd_sim::roads::ease_ramp_way(pts, levels, f, b, kind, &w.roads);
-    // [r4-ramp] Its ends where and at the height the network lays them (an
-    // end on a road at that road's height), so the steep legs shown red are
-    // the ones built, as the columns (`road_pillar_plan`) and the warnings
-    // (`road_grade_warnings`) see them.
-    let (pts, levels) = w.roads.as_built(&pts, &levels, kind);
-    let (pts, levels) = (&pts[..], &levels[..]);
+fn hologram(w: &World, pal: &nd_procgen::Palette, id: Option<nd_sim::GestureId>, pts: &[SVec2], levels: &[f32], f: u8, b: u8, kind: RoadKind, car_only: Option<bool>, alpha: f32, replaced: &[Vec<SVec2>], takes: bool) -> (MeshData, MeshData, nd_sim::pillars::PillarPlan) {
+    let laid = w.lay_preview(id, pts, levels, nd_sim::roads::WaySpec::new(kind, f, b, car_only));
+    hologram_laid(w, pal, &laid, pts, levels, f, b, kind, car_only, alpha, replaced, takes)
+}
+
+/// `hologram` of a road laid already (`World::lay_preview`, or the one
+/// `World::plan_road_laid` judged): the one copy of the city's roads it is
+/// drawn from.
+#[allow(clippy::too_many_arguments)]
+fn hologram_laid(w: &World, pal: &nd_procgen::Palette, laid: &nd_sim::LaidPreview, pts: &[SVec2], levels: &[f32], f: u8, b: u8, kind: RoadKind, car_only: Option<bool>, alpha: f32, replaced: &[Vec<SVec2>], takes: bool) -> (MeshData, MeshData, nd_sim::pillars::PillarPlan) {
+    // [r30-roads] The road as the build lays it (`World::lay_preview`, the
+    // build's own `lay_way`): cut and joined by the rings, run on at the
+    // map edge, a ramp eased in beside the highway, broken at the water,
+    // its ends where and at the height the network lays them (an end on a
+    // road at that road's height), so the steep legs shown red are the ones
+    // built, as the columns (`road_pillar_plan`) and the warnings see them.
+    let pieces: Vec<&[nd_sim::SegmentId]> = laid.ways.iter().filter(|w| !w.pieces.is_empty()).map(|w| w.pieces.as_slice()).collect();
+    let mut lines = laid.lines();
+    if lines.is_empty() {
+        lines.push((pts.to_vec(), levels.to_vec()));
+    }
+    let (mut mesh, mut red, mut plan) = (MeshData::default(), MeshData::default(), nd_sim::pillars::PillarPlan::default());
+    for (i, (pts, levels)) in lines.iter().enumerate() {
+        let made = pieces.get(i).copied().unwrap_or(&[]);
+        let (m, r, p) = hologram_line(w, pal, &laid.roads, made, pts, levels, f, b, kind, car_only, alpha, replaced, takes);
+        mesh.append(&m);
+        red.append(&r);
+        plan.pillars.extend(p.pillars);
+        plan.buyouts.extend(p.buyouts);
+        plan.lots.extend(p.lots);
+        plan.gaps.extend(p.gaps);
+    }
+    (mesh, red, plan)
+}
+
+/// One stretch of a road's hologram, its line as laid.
+#[allow(clippy::too_many_arguments)]
+fn hologram_line(w: &World, pal: &nd_procgen::Palette, net: &nd_sim::roads::RoadNetwork, made: &[nd_sim::SegmentId], pts: &[SVec2], levels: &[f32], f: u8, b: u8, kind: RoadKind, car_only: Option<bool>, alpha: f32, replaced: &[Vec<SVec2>], takes: bool) -> (MeshData, MeshData, nd_sim::pillars::PillarPlan) {
     let steep = w.steep_legs(pts, levels, kind);
     // [r1-roads] (K13) A road changed in the Edit tool: the road as it was
     // is not in the way of its own new columns.
-    let plan = w.road_pillar_plan_replacing(pts, levels, f, b, kind, replaced);
+    let plan = w.road_pillar_plan_replacing(pts, levels, nd_sim::roads::WaySpec::new(kind, f, b, car_only), replaced);
     let raised = nd_sim::pillars::is_raised(levels);
-    let pv = road_preview_with(w, pts, levels, f, b, kind, car_only, pal, &steep, pal.preview, WARN_TINT, alpha, raised.then_some(&plan));
+    // (A road that could not be laid is drawn as it was drawn.)
+    let pv = if made.is_empty() {
+        road_preview_with(w, pts, levels, f, b, kind, car_only, pal, &steep, pal.preview, WARN_TINT, alpha, raised.then_some(&plan))
+    } else {
+        road_preview_laid(w, net, made, pts, levels, f, b, kind, car_only, pal, &steep, pal.preview, WARN_TINT, alpha, raised.then_some(&plan))
+    };
     let mut red = MeshData::default();
-    for lot in w.road_takes(pts, levels, f, b, kind) {
+    // [r30-roads] (r25-keep follow-up) The corridor's estimate of what comes
+    // down, only while no trial says (a project checked shows the trial's
+    // list: a whole row painted red over a widening that takes one
+    // building was this estimate drawn on top of the true outlines).
+    let estimate = if takes { w.road_takes(pts, levels, nd_sim::roads::WaySpec::new(kind, f, b, car_only)) } else { Vec::new() };
+    for lot in estimate {
         let Some(l) = w.lots.get(lot) else { continue };
         let y = w.lot_pad(lot) + 0.35;
         let mut outline = l.polygon.clone();
@@ -109,7 +129,7 @@ fn hologram(w: &World, pal: &nd_procgen::Palette, pts: &[SVec2], levels: &[f32],
     // The city's own structures in the way: implementing is refused until
     // the road is moved (`World::try_implement`), so they get a wide,
     // bright border that cannot be mistaken for an ordinary buy-out.
-    for bid in w.structures_in_way(pts, levels, f, b, kind) {
+    for bid in w.structures_in_way(pts, levels, nd_sim::roads::WaySpec::new(kind, f, b, car_only)) {
         let Some(lot) = w.buildings.get(bid).map(|b| b.lot) else { continue };
         let Some(l) = w.lots.get(lot) else { continue };
         let y = w.lot_pad(lot) + 0.45;
@@ -133,7 +153,10 @@ fn hologram(w: &World, pal: &nd_procgen::Palette, pts: &[SVec2], levels: &[f32],
         red.ground_strip(&ring, if on_building { 0.6 } else { 0.3 }, w.ground_height(p.at) + 0.5, [c[0], c[1], c[2], 1.0]);
     }
     // No room for a column: the stretch red, with a pin at the spot.
-    let deck_w = half_width(kind, f, b) * 2.0;
+    // [r30-roads] As wide as the deck its columns hold up (the pieces as
+    // laid, `World::deck_half`: an older city's deck as it was built).
+    let deck_half = made.iter().filter_map(|&s| net.try_segment(s)).map(|s| w.deck_half(s)).reduce(f32::max);
+    let deck_w = deck_half.unwrap_or_else(|| nd_sim::roads::WaySpec::new(kind, f, b, car_only).widths().deck) * 2.0;
     for g in &plan.gaps {
         gap_marks(w, g, deck_w, &mut red);
     }
@@ -335,14 +358,14 @@ pub fn sync_draw_hologram(
                 for g in &plan.gestures {
                     if let nd_sim::Gesture::Road { points, lanes_fwd, lanes_bwd, kind, car_only, .. } = g {
                         // [w1-roads] At their planned heights (a street-over layout climbs).
-                        let (m, r, _) = hologram(w, &assets.palette, points, &(0..points.len()).map(|i| g.level(i)).collect::<Vec<f32>>(), *lanes_fwd, *lanes_bwd, *kind, *car_only, 0.55, &[]);
+                        let (m, r, _) = hologram(w, &assets.palette, None, points, &(0..points.len()).map(|i| g.level(i)).collect::<Vec<f32>>(), *lanes_fwd, *lanes_bwd, *kind, *car_only, 0.55, &[], true);
                         mesh.append(&m);
                         red.append(&r);
                     }
                 }
             }
             Err(r) => {
-                let (m, _, _) = hologram(w, &assets.palette, &[a, z], &[0.0, 0.0], f.max(1), b.max(1), kind, Some(false), 0.35, &[]);
+                let (m, _, _) = hologram(w, &assets.palette, None, &[a, z], &[0.0, 0.0], f.max(1), b.max(1), kind, Some(false), 0.35, &[], true);
                 mesh.append(&m);
                 let line = nd_sim::pillars::Gap { a: r.at, b: r.at, level: 0.0, end: true, over_road: false };
                 gap_marks(w, &line, 6.0, &mut red);
@@ -357,11 +380,6 @@ pub fn sync_draw_hologram(
         }
         return;
     }
-    // [r19-flags] Flag 32: judged as laid (sharp bends rounded).
-    tools.grade_warnings = {
-        let (rp, rl) = tools.round_corners(&ctrl, &ctrl_levels);
-        w.road_grade_warnings(&rp, &rl, kind, f, b)
-    };
     // [r4-hillside] [r19-hills] Legs on the ground too steep for the
     // kind: a way up the hill is offered (the pane's button), found once the pointer rests
     // (`sync_hill_offer`). For the points clicked, or the first and the
@@ -371,7 +389,7 @@ pub fn sync_draw_hologram(
     // being placed).
     let want = if !tools.curved && !tools.circle && kind != RoadKind::Rail && !tools.interchange {
         let (p, l) = if tools.points.len() >= 2 && !tools.topology { (tools.points.clone(), tools.levels()) } else { (ctrl.clone(), ctrl_levels.clone()) };
-        Some(crate::tools::HillRequest { points: p, levels: l, kind, lanes_fwd: f, lanes_bwd: b })
+        Some(crate::tools::HillRequest { points: p, levels: l, kind, lanes_fwd: f, lanes_bwd: b, car_only: tools.car_only_flag() })
     } else {
         None
     };
@@ -388,30 +406,31 @@ pub fn sync_draw_hologram(
         tools.hill = None;
         tools.hill_tunnel = None;
     }
-    // [pt-visual] A curved road bends through its points: no sharp corners.
-    let curved = tools.curved || tools.circle;
-    if curved {
-        tools.grade_warnings.retain(|m| !m.starts_with("turns "));
-    }
-    let (pts, levels) = built(&ctrl, &ctrl_levels, curved);
-    // [r19-flags] Flag 32: as it will be laid, its sharp bends rounded.
-    let (pts, levels) = tools.round_corners(&pts, &levels);
-    // [r22-hills] Topology aware: the road as Enter lays it, winding up the
-    // hill with its hairpins (laid as found, not rounded), judged as that
-    // road; it used to draw the straight leg, the way up only faint beside it.
-    let (pts, levels) = match topology_way(&tools) {
-        Some(r) => {
-            let (p, l) = (r.points.clone(), r.levels.clone());
-            let mut warn = w.road_grade_warnings(&p, &l, kind, f, b);
-            crate::tools::road::fold_steep(&mut warn);
-            tools.grade_warnings = warn;
-            (p, l)
+    // [r30-roads] The road as Enter lays it (`World::plan_road`): a path
+    // over the highway or up at its portals, sharp bends rounded (flag 32),
+    // a curve sampled, judged by the same rules. [r22-hills] Topology
+    // aware: the way up found, winding up the hill with its hairpins (laid
+    // as found, not rounded).
+    let topology = topology_way(&tools).map(|r| (r.points.clone(), r.levels.clone()));
+    let req = match &topology {
+        Some((p, l)) => {
+            let mut q = tools.draw_request(p, l);
+            q.snapped.clear();
+            q.as_found = true;
+            q
         }
-        None => (pts, levels),
+        None => tools.draw_request(&ctrl, &ctrl_levels),
     };
-    // [r5-fixes] One-way streets into a pocket with no way out.
-    tools.grade_warnings.extend(w.road_trap_warnings(&pts, &levels, kind, f, b));
-    let (mesh, red, plan) = hologram(w, &assets.palette, &pts, &levels, f, b, kind, tools.car_only_flag(), 0.55, &[]);
+    // One copy of the city's roads per move: the rules judge the road laid
+    // into it and the hologram draws it from it.
+    let (road, laid) = w.plan_road_laid(&req);
+    let road = road.unwrap_or_else(|no| no.road);
+    tools.grade_warnings = road.warnings;
+    if topology.is_some() {
+        crate::tools::road::fold_steep(&mut tools.grade_warnings);
+    }
+    let (pts, levels) = (road.built, road.built_levels);
+    let (mesh, red, plan) = hologram_laid(w, &assets.palette, &laid, &pts, &levels, f, b, kind, tools.car_only_flag(), 0.55, &[], true);
     // [tools] The columns, for the sub-pane and the remote API.
     tools.pillars = crate::tools::PillarNote::of(w, &plan);
     if !mesh.is_empty() {
@@ -534,9 +553,9 @@ pub fn sync_hill_offer(
         return;
     };
     if fresh {
-        tools.hill = w.hill_route_along(&req.points, &req.levels, req.kind, req.lanes_fwd, req.lanes_bwd);
+        tools.hill = w.hill_route_along(&req.points, &req.levels, req.spec());
         tools.switchback = tools.hill.as_ref().and_then(|h| h.as_ref().ok()).map(|r| r.points.clone());
-        tools.hill_tunnel = if req.points.len() == 2 && req.levels.iter().all(|l| *l == 0.0) { w.hill_tunnel(req.points[0], req.points[1], req.kind, req.lanes_fwd, req.lanes_bwd) } else { None };
+        tools.hill_tunnel = if req.points.len() == 2 && req.levels.iter().all(|l| *l == 0.0) { w.hill_tunnel(req.points[0], req.points[1], req.spec()) } else { None };
     }
     // [r22-hills] Topology aware draws the way up as the road itself
     // (`sync_draw_hologram`), not faint beside it.
@@ -544,7 +563,7 @@ pub fn sync_hill_offer(
         return;
     }
     if let Some(Ok(r)) = &tools.hill {
-        let (mesh, _, _) = hologram(w, &assets.palette, &r.points, &r.levels, req.lanes_fwd, req.lanes_bwd, req.kind, tools.car_only_flag(), 0.3, &[]);
+        let (mesh, _, _) = hologram(w, &assets.palette, None, &r.points, &r.levels, req.lanes_fwd, req.lanes_bwd, req.kind, tools.car_only_flag(), 0.3, &[], true);
         if !mesh.is_empty() {
             spawn_overlay(&mut commands, &mut meshes, &mats, &mesh, HillHoloTag);
         }
@@ -582,11 +601,12 @@ pub fn sync_plan_holograms(
     let check = tools.plan.shown(w).unwrap_or(&none);
     let mut all = MeshData::default();
     let mut red = MeshData::default();
+    let takes = tools.plan.shown(w).is_none();
     let mut add = |pv: &nd_sim::PlanPreview, alpha: f32, red_too: bool| {
         let replaced: Vec<Vec<SVec2>> = pv.removed_roads.iter().map(|(_, pts, ..)| pts.clone()).collect();
         for (i, (gid, pts, f, b, kind)) in pv.planned_roads.iter().enumerate() {
             let levels = pv.planned_levels.get(i).cloned().unwrap_or_else(|| vec![0.0; pts.len()]);
-            let (m, r, _) = hologram(w, &assets.palette, pts, &levels, *f, *b, *kind, w.effective_plan().car_only(*gid), alpha, &replaced);
+            let (m, r, _) = hologram(w, &assets.palette, Some(*gid), pts, &levels, *f, *b, *kind, w.effective_plan().car_only(*gid), alpha, &replaced, takes);
             all.append(&m);
             if red_too {
                 red.append(&r);

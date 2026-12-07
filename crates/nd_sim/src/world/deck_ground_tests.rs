@@ -99,7 +99,7 @@ fn an_old_raised_road_keeps_its_columns_where_the_city_built_round_them() {
     // Planned afresh (its own columns not counted), the walkway would
     // have no room: the depots fill the ground under it.
     let (bp, bl) = w.roads.as_built(&pts, &levels, RoadKind::Path);
-    let fresh = w.plan_pillars(&bp, &bl, super::pillars::deck_half_width(RoadKind::Path, 0, 0), &[]);
+    let fresh = w.plan_pillars(&bp, &bl, crate::roads::WaySpec::new(RoadKind::Path, 0, 0, None).widths().deck, &[]);
     assert!(fresh.gaps.iter().any(|g| !g.end), "the test needs a stretch with no room now: {:?}", fresh.gaps);
     let before = w.pillars.clone();
     try_build(&mut w, way(&[Vec2::new(-200.0, -150.0), Vec2::new(200.0, -150.0)], &[], RoadKind::Street, 1)).expect("a street elsewhere is implemented");

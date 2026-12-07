@@ -142,7 +142,7 @@ pub fn deck_quads(world: &nd_sim::World, poly: &[Vec2]) -> Vec<[Vec2; 4]> {
         .map(|s| {
             let sg = roads.segment(s);
             let (a, b) = roads.segment_points(s);
-            let hw = nd_sim::world::deck_half_width(sg.kind, sg.lanes_fwd, sg.lanes_bwd) + 0.5;
+            let hw = sg.widths().deck + 0.5;
             let n = (b - a).normalize_or_zero().perp() * hw;
             [a - n, b - n, b + n, a + n]
         })

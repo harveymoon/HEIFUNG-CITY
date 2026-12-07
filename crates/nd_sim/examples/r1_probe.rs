@@ -93,8 +93,8 @@ fn main() {
             // drawpath x0 y0 x1 y1 [x y ...]: a path at grade, built, then the
             // ground along it, its heights and any columns.
             let pts: Vec<Vec2> = args[3..].chunks(2).filter(|c| c.len() == 2).map(|c| Vec2::new(c[0].parse().unwrap(), c[1].parse().unwrap())).collect();
-            let refuse = w.road_refusal(&pts, &[], nd_sim::roads::RoadKind::Path, 0, 0);
-            let warn = w.road_grade_warnings(&pts, &[], nd_sim::roads::RoadKind::Path, 0, 0);
+            let refuse = w.road_refusal(&pts, &[], nd_sim::roads::WaySpec::new(nd_sim::roads::RoadKind::Path, 0, 0, None));
+            let warn = w.road_grade_warnings(&pts, &[], nd_sim::roads::WaySpec::new(nd_sim::roads::RoadKind::Path, 0, 0, None));
             println!("refusal {refuse:?} warnings {warn:?}");
             for k in 0..=20 {
                 let q = pts[0].lerp(pts[pts.len() - 1], k as f32 / 20.0);

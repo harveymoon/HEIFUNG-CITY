@@ -389,6 +389,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("kind", "street|path|rail"),
         ("use", "mixed|car_only (streets): stored on the road; omitted, the use follows the lanes as before (a one-way street of 3+ lanes is a highway)"),
         ("curved", "bool"),
+        ("hard_corners", "bool, default false: a straight street's sharp bends are rounded as the Road tool rounds them (points snapped onto a road kept); true keeps them as given"),
         ("snap", "bool, default true (a path end also snaps onto a park gate)"),
         ("from_junction", "path only: start on this grounds_junctions index"),
         ("to_junction", "path only: end on this index"),
@@ -1537,6 +1538,52 @@ mod dispatch_tests {
         let w = &app.world().resource::<Sim>().world;
         let g = w.gesture(id).expect("the gesture");
         assert!((g.level(0) - 12.0).abs() < 0.5 && g.level(1).abs() < 0.5, "{:?}", (g.level(0), g.level(1)));
+    }
+
+    /// [r30-roads] A road drawn through the API and the same clicks in the
+    /// Road tool give the same planned road (`World::plan_road`): sharp
+    /// bends rounded, ends snapped onto the streets they reach, the same
+    /// warnings; `hard_corners` keeps the corners as given.
+    #[test]
+    fn a_road_through_the_api_is_the_road_the_tool_lays() {
+        let v = |x: f32, y: f32| nd_sim::Vec2::new(x, y);
+        let clicks = [v(-200.0, 2.0), v(-200.0, 60.0), v(0.0, 60.0), v(0.0, 118.0)];
+        // The tool: each point clicked, then Enter.
+        let mut sim = crate::tools::ramp_tests::ramp_town();
+        let mut t = crate::tools::ToolState::default();
+        t.tool = crate::tools::Tool::Road;
+        assert!(t.pick_type("Street"));
+        for p in clicks {
+            t.click_road_point(&sim, p, 0.0);
+        }
+        let planned = sim.world.plan_road(&t.draw_request(&t.points.clone(), &t.levels())).expect("planned");
+        crate::tools::road::finish_road(&mut sim, &mut t);
+        assert!(t.status.contains("added to project"), "{}", t.status);
+        let by_tool = sim.world.effective_plan().gestures.last_key_value().map(|(_, g)| g.clone()).expect("a gesture");
+        assert_eq!(by_tool, planned.gesture);
+        let nd_sim::Gesture::Road { points, .. } = &by_tool else { panic!("not a road") };
+        assert!(points.len() > clicks.len(), "the corners are rounded: {points:?}");
+        // The API, the same points.
+        let mut app = app();
+        {
+            let town = crate::tools::ramp_tests::ramp_town().world.to_world();
+            app.world_mut().resource_mut::<Sim>().world.replace(town);
+        }
+        let pts: Vec<[f32; 2]> = clicks.iter().map(|p| [p.x, p.y]).collect();
+        let (lf, lb, mixed) = (t.lanes_fwd, t.lanes_bwd, t.car_only_flag() == Some(false));
+        assert!(mixed);
+        let (s, body) = send(&mut app, json!({"cmd": "add_road", "points": pts, "lanes_fwd": lf, "lanes_bwd": lb, "use": "mixed"}));
+        assert_eq!(s, 200, "{body}");
+        let id = nd_sim::GestureId(body["gesture_id"].as_u64().unwrap() as _);
+        let by_api = app.world().resource::<Sim>().world.gesture(id).expect("the gesture");
+        assert_eq!(by_api, by_tool, "the API lays the road the tool lays");
+        assert_eq!(body["grade_warnings"], json!(planned.warnings));
+        // Hard corners: as given (the ends still snapped).
+        let (s, body) = send(&mut app, json!({"cmd": "add_road", "points": pts, "lanes_fwd": lf, "lanes_bwd": lb, "use": "mixed", "hard_corners": true}));
+        assert_eq!(s, 200, "{body}");
+        let id = nd_sim::GestureId(body["gesture_id"].as_u64().unwrap() as _);
+        let Some(nd_sim::Gesture::Road { points, .. }) = app.world().resource::<Sim>().world.gesture(id) else { panic!("not a road") };
+        assert_eq!(points.len(), clicks.len(), "kept hard: {points:?}");
     }
 
     /// city building and a catalogue style are picked, a note is left on

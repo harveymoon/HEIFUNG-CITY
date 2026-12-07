@@ -258,7 +258,6 @@ mod pillars;
 mod undercroft;
 #[cfg(test)]
 mod undercroft_tests;
-pub use pillars::{deck_half_width, deck_half_width_use};
 mod crossing_anchors;
 pub mod crosswalk_tool;
 mod people_danger;
@@ -283,6 +282,7 @@ mod commercial;
 mod commercial_tests;
 #[cfg(test)]
 mod leisure_places_tests;
+pub use plan::{DrawRequest, LaidBy, LaidPreview, LaidWay, PreviewCheck, PathLevel, PlannedRoad, RingKept, RoadRefusal, RULES_FULL_HEADROOM, RULES_R30};
 pub use plan::{insert_on_leg, leg_near, money, set_point_level, Blocker, CheckKey, ImpactRow, Joint, PlanImpact, ProjectCheck, ProjectInfo, ProjectPreview, Trial, JOINT_SAME, KEEP_TRIM_AREA, KEEP_TRIM_DIST};
 mod power;
 pub use power::{GridAsset, GridHour, PlantRow};
@@ -417,7 +417,7 @@ mod tourism;
 mod trips;
 /// [r26-traffic] The mode choice's query and options, for probes.
 pub use trips::{ModeOption, ModePlan, TripQuery};
-mod water;
+pub(crate) mod water;
 pub use water::hulls::{overlapping_pairs, Hull, HullId};
 mod ferry;
 /// [ferry-routes] Ferry routes and shipping lanes as lines on the water.
@@ -930,8 +930,16 @@ pub struct World {
     /// is not in it, and its crossings get the full headroom. `None` in a
     /// save from before it: every way of that save is put in on load
     /// (`after_load`); a new city starts with none.
+    /// [r30-roads] One set for every way laid by older laying rules, each
+    /// with the rules it was laid by (`plan::LaidBy`): a way laid before the
+    /// scale pass (rules 0) keeps its crossings' old clearance; one laid
+    /// before r30 (`RULES_R30`) keeps its ends on rings it passes by where
+    /// the old ring rule built them and its deck as measured then. Put in
+    /// on the load of a city laid by older rules (`mark_ways_laid_by`); a
+    /// way the player redraws since leaves it. A save from before r30 has
+    /// the old list of ways from before the scale pass (read as rules 0).
     #[serde(default)]
-    pub legacy_ways: Option<std::collections::BTreeSet<GestureId>>,
+    pub legacy_ways: Option<plan::LaidBy>,
     /// Heights inside long streets and paths between their nodes, per
     /// segment id: `(t, z)` in rising `t`, empty for a straight line
     /// (`water::inner_heights`). Read through `road_height`.

@@ -81,11 +81,16 @@ pub const FILLET_MIN_TURN: f32 = 0.35;
 /// [r19-flags] Flag 32: the radius a straight road's sharp bend is rounded
 /// to, by what it is: a path 5 m, a two-lane street 16 m, an avenue 24 m,
 /// up to 40 m for the widest. Track keeps its own easing (`rail::track`).
-pub fn fillet_radius(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> f32 {
-    match kind {
+/// [r30-roads] A road for cars only (a highway, a slip road) is rounded at
+/// least as wide as an avenue (24 m): it is driven fast.
+pub fn fillet_radius(spec: crate::roads::WaySpec) -> f32 {
+    match spec.kind {
         RoadKind::Path => 5.0,
         RoadKind::Rail => 0.0,
-        RoadKind::Street => (8.0 + 4.0 * (lanes_fwd + lanes_bwd) as f32).clamp(14.0, 40.0),
+        RoadKind::Street => {
+            let r = (8.0 + 4.0 * spec.lanes() as f32).clamp(14.0, 40.0);
+            if spec.laying().motorway { r.max(24.0) } else { r }
+        }
     }
 }
 
@@ -421,16 +426,6 @@ pub struct RingEffect {
     pub blocked: bool,
 }
 
-/// May a ring cut this road and join it? Streets (not highways, which pass
-/// over) and paths; never the railway.
-pub fn ring_cuts(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8, car_only: Option<bool>) -> bool {
-    match kind {
-        RoadKind::Street => !crate::roads::is_highway_use(kind, lanes_fwd, lanes_bwd, car_only),
-        RoadKind::Path => true,
-        RoadKind::Rail => false,
-    }
-}
-
 /// The effect of stamping `ring` onto `plan`, laid out exactly as the
 /// rebuild will lay it (other roundabouts in the plan come first; one this
 /// ring would overlap blocks it).
@@ -443,7 +438,10 @@ pub fn ring_effect(plan: &Plan, ring: Ring) -> RingEffect {
     // to be stamped is the newest gesture of all.
     let age = plan.roundabouts().find(|(_, r)| *r == ring).map_or(u64::MAX, |(id, _)| id.0);
     let rings = [(ring, age)];
-    let roads: Vec<(GestureId, Vec<Vec2>, bool, f32)> = plan.roads().map(|(id, pts, f, b, k)| (id, pts, ring_cuts(k, f, b, plan.car_only(id)), crate::roads::half_width_spec(k, f, b) * 2.0)).collect();
+    let roads: Vec<(GestureId, Vec<Vec2>, bool, f32)> = plan.roads().map(|(id, pts, f, b, k)| {
+        let spec = crate::roads::WaySpec::new(k, f, b, plan.car_only(id));
+        (id, pts, spec.laying().ring_cuts(), spec.widths().carriageway * 2.0)
+    }).collect();
     let levels_of = |id: &GestureId, p: &[Vec2]| match plan.gestures.get(id) {
         Some(g) if g.is_elevated() => g.road_levels(),
         _ => vec![0.0; p.len()],
@@ -506,13 +504,22 @@ impl Plan {
     /// [`Plan::built_roads`] with the level of every built point.
     #[allow(clippy::type_complexity)]
     pub fn built_roads_levels(&self) -> (Vec<(GestureId, Vec<Vec2>, Vec<f32>, u8, u8, RoadKind)>, Vec<Ring>) {
+        self.built_roads_levels_by(&BTreeMap::new())
+    }
+
+    /// [r30-roads] [`Plan::built_roads_levels`] with the road ends in
+    /// `kept` (by road: as drawn, as built) laid where the ring rule before
+    /// laying rules 2 built them (PT31-29): a city laid by those rules
+    /// keeps them (`World::built_ways`).
+    #[allow(clippy::type_complexity)]
+    pub fn built_roads_levels_by(&self, kept: &BTreeMap<GestureId, Vec<(Vec2, Vec2)>>) -> (Vec<(GestureId, Vec<Vec2>, Vec<f32>, u8, u8, RoadKind)>, Vec<Ring>) {
         let levels: BTreeMap<GestureId, Vec<f32>> = self.gestures.iter().filter(|(_, g)| g.is_elevated()).map(|(id, g)| (*id, g.road_levels())).collect();
         let level_of = |id: GestureId, src: &[Vec2], pts: &[Vec2]| match levels.get(&id) {
             Some(l) if src.len() == pts.len() && src == pts => l.clone(),
             Some(l) => carry_levels(src, l, pts),
             None => vec![0.0; pts.len()],
         };
-        let (roads, rings) = self.built_roads_flat();
+        let (roads, rings) = self.built_roads_flat(kept);
         let sources: BTreeMap<GestureId, Vec<Vec2>> = self.roads().map(|(id, pts, ..)| (id, pts)).collect();
         let out = roads
             .into_iter()
@@ -539,7 +546,23 @@ impl Plan {
         }
     }
 
-    fn built_roads_flat(&self) -> (Vec<(GestureId, Vec<Vec2>, u8, u8, RoadKind)>, Vec<Ring>) {
+    /// [r30-roads] (PT31-29) The road ends the rings moved under laying
+    /// rules 1 (`roads::ring_moved_ends`): (road, end drawn, end built).
+    pub fn ring_moved_ends(&self) -> Vec<(GestureId, Vec2, Vec2)> {
+        let rings: Vec<(Ring, u64)> = self.roundabouts().map(|(id, r)| (r, id.0)).collect();
+        if rings.is_empty() {
+            return Vec::new();
+        }
+        let roads: Vec<(GestureId, Vec<Vec2>, u8, u8, RoadKind)> = self.roads().collect();
+        let levels_of = |id: &GestureId, p: &[Vec2]| match self.gestures.get(id) {
+            Some(g) if g.is_elevated() => g.road_levels(),
+            _ => vec![0.0; p.len()],
+        };
+        let input: Vec<(Vec<Vec2>, Option<Vec<f32>>, u64)> = roads.iter().map(|(id, p, f, b, k)| (p.clone(), crate::roads::WaySpec::new(*k, *f, *b, self.car_only(*id)).laying().ring_cuts().then(|| levels_of(id, p)), id.0)).collect();
+        crate::roads::ring_moved_ends(&rings, &input).into_iter().map(|(i, from, to)| (roads[i].0, from, to)).collect()
+    }
+
+    fn built_roads_flat(&self, kept: &BTreeMap<GestureId, Vec<(Vec2, Vec2)>>) -> (Vec<(GestureId, Vec<Vec2>, u8, u8, RoadKind)>, Vec<Ring>) {
         let rings: Vec<(Ring, u64)> = self.roundabouts().map(|(id, r)| (r, id.0)).collect();
         let roads: Vec<(GestureId, Vec<Vec2>, u8, u8, RoadKind)> = self.roads().collect();
         if rings.is_empty() {
@@ -551,8 +574,9 @@ impl Plan {
             Some(g) if g.is_elevated() => g.road_levels(),
             _ => vec![0.0; p.len()],
         };
-        let input: Vec<(Vec<Vec2>, Option<Vec<f32>>, u64)> = roads.iter().map(|(id, p, f, b, k)| (p.clone(), ring_cuts(*k, *f, *b, self.car_only(*id)).then(|| levels_of(id, p)), id.0)).collect();
-        let layout = crate::roads::layout_rings_levels(&rings, &input);
+        let input: Vec<(Vec<Vec2>, Option<Vec<f32>>, u64)> = roads.iter().map(|(id, p, f, b, k)| (p.clone(), crate::roads::WaySpec::new(*k, *f, *b, self.car_only(*id)).laying().ring_cuts().then(|| levels_of(id, p)), id.0)).collect();
+        let built_at = |age: u64, p: Vec2| kept.get(&GestureId(age)).and_then(|v| v.iter().find(|e| e.0.distance(p) < 1e-3)).map(|e| e.1);
+        let layout = crate::roads::layout_rings_kept(&rings, &input, &built_at);
         let ids: Vec<GestureId> = self.roundabouts().filter(|(_, r)| layout.rings.iter().any(|(x, ..)| x == r)).map(|(id, _)| id).collect();
         let mut out: Vec<(GestureId, Vec<Vec2>, u8, u8, RoadKind)> = Vec::new();
         for ((ring, poly, _), id) in layout.rings.iter().zip(ids) {
@@ -686,6 +710,16 @@ impl Project {
             }
         }
         plan
+    }
+
+    /// The use (`Gesture::Road::car_only`) of road `id` once this project
+    /// is applied to `master`.
+    pub fn car_only(&self, master: &Plan, id: GestureId) -> Option<bool> {
+        match self.steps.iter().rev().find_map(|s| s.get(&id)) {
+            Some(Some(Gesture::Road { car_only, .. })) => *car_only,
+            Some(_) => None,
+            None => master.car_only(id),
+        }
     }
 
     /// Ids this project touches.
@@ -953,7 +987,7 @@ mod tests {
     #[test]
     fn a_sharp_bend_is_rounded_and_a_kept_one_is_not() {
         let pts = [Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0), Vec2::new(100.0, 100.0)];
-        let r = fillet_radius(RoadKind::Street, 1, 1);
+        let r = fillet_radius(crate::roads::WaySpec::street(1, 1));
         assert!((r - 16.0).abs() < 1e-3);
         let (out, lv) = fillet_corners(&pts, &[], r, &[]);
         assert!(lv.is_empty());

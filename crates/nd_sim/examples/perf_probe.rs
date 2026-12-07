@@ -296,6 +296,14 @@ fn main() {
         Some("dryrun") => {
             let path = args.get(2).expect("save path");
             let w = World::read_save(path).expect("load");
+            // [r30-roads] A save laid by older rules was laid again on this
+            // load: what that did.
+            if let Some(r) = w.load_report.as_ref().and_then(|l| l.relay.as_ref()) {
+                println!("on load: {}", r.line());
+                for (id, name, at) in &r.demolished {
+                    println!("  demolished on load {id:?} {name} at ({:.0}, {:.0})", at.x, at.y);
+                }
+            }
             let t = Instant::now();
             let r = w.relay_dry_run();
             println!("{} ({:.1} s)", r.line(), t.elapsed().as_secs_f64());

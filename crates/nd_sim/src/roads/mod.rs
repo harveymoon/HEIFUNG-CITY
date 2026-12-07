@@ -13,13 +13,17 @@ pub use crate::geom::{project_on_segment, segment_intersection, segment_intersec
 mod build;
 mod grade;
 mod path;
+mod profile;
 mod ramps;
 mod ring;
+mod rules;
 mod traps;
 
 pub use grade::*;
+pub use profile::*;
 pub use ramps::*;
 pub use ring::*;
+pub use rules::{CROSSING_LEVEL_SLACK, SHARP_TURN_WARN, TERRAIN_FIT_WARN, TERRAIN_REFUSE};
 pub use traps::*;
 
 /// Cell size of the segment index. Road pieces are 7 m (curves) to a few
@@ -172,93 +176,54 @@ impl Segment {
         self.kind == RoadKind::Rail
     }
 
-    /// A one-way street of three or more lanes: a highway carriageway. It is
-    /// fast, fronts no lots, and is grade-separated: other ways cross it
-    /// without a junction unless an end is dropped on it (a ramp).
+    /// A highway carriageway ([`WayProfile::highway`]): fast, fronts no
+    /// lots, and grade-separated: other ways cross it without a junction
+    /// unless an end is dropped on it (a ramp).
     pub fn is_highway(&self) -> bool {
-        !self.ring && is_highway_use(self.kind, self.lanes_fwd, self.lanes_bwd, self.car_only)
+        self.profile().highway
     }
 
-    /// [w1-roads] What it carries (`RoadUse::of`).
+    /// [w1-roads] What it carries ([`WayProfile::road_use`]).
     pub fn road_use(&self) -> RoadUse {
-        if self.ring {
-            return RoadUse::Mixed;
-        }
-        RoadUse::of(self.kind, self.lanes_fwd, self.lanes_bwd, self.car_only)
+        self.profile().road_use()
     }
 
-    /// A highway carriageway or one of its slip roads: fast road that
-    /// fronts nothing and has no pavements.
+    /// For cars only ([`WayProfile::motorway`]): a highway, a slip road, or
+    /// a street set to cars only. No pavements; fronts nothing.
     pub fn is_motorway(&self) -> bool {
-        // [w1-roads] A road set to cars only fronts nothing whatever its
-        // lanes; one set to Mixed is a street even joined to a highway.
-        match self.car_only {
-            Some(car_only) => car_only && self.kind == RoadKind::Street && !self.ring,
-            None => self.ramp || self.is_highway(),
-        }
+        self.profile().motorway
     }
 
     /// [interchange] Its part in grade separation (`separated`).
     pub fn class(&self) -> WayClass {
-        if self.is_highway() {
-            WayClass::Highway
-        } else if self.ramp {
-            WayClass::Ramp
-        } else if self.kind == RoadKind::Path {
-            WayClass::Foot
-        } else {
-            WayClass::Street
-        }
+        self.profile().class()
     }
 
-    /// A way for traffic only: the highway, its slip roads and tunnels.
-    /// None of them fronts parcels, takes kerb parking (legal or not),
-    /// carries walkers or crossings, or gets RVs, camps or litter beside
-    /// it. A tunnel is drawn on its own profile underground, so a car
-    /// "parked" at its kerb used to stand on the ground above the bore.
-    /// [r4] (K3) A bus stop may stand at its kerb: any street but a bored
-    /// tunnel or a highway carriageway (slip roads have a shoulder to pull
-    /// onto; one-way streets a kerb on either side).
+    /// A bus stop may stand at its kerb ([`WayProfile::stops`]).
     pub fn stop_allowed(&self) -> bool {
-        self.is_street() && !self.tunnel && !self.is_highway()
+        self.profile().stops()
     }
 
+    /// A way for traffic only or a bored tunnel ([`WayProfile::fronts_nothing`]):
+    /// it fronts no parcels, takes no kerb parking (legal or not), and gets
+    /// no RVs, camps or litter beside it.
     pub fn fronts_nothing(&self) -> bool {
-        self.is_motorway() || self.tunnel
+        self.profile().fronts_nothing()
     }
 
-    /// [walk-networks] People may walk (and ride) along it: a footpath at
-    /// any depth, or a street with pavements. A tunnel fronts nothing, but
-    /// a footpath bored underground is a pedestrian tunnel, and a street
-    /// tunnel the player set to Mixed has walkways along its bore. Never
-    /// the highway, its slip roads, a car-only road or the railway.
+    /// [walk-networks] People may walk (and ride) along it ([`WayProfile::walkable`]).
     pub fn walkable(&self) -> bool {
-        match self.kind {
-            RoadKind::Rail => false,
-            RoadKind::Path => true,
-            RoadKind::Street => !self.is_motorway() && (!self.tunnel || self.car_only == Some(false)),
-        }
+        self.profile().walkable()
     }
 
+    /// Half the width of its carriageway ([`Widths::carriageway`]).
     pub fn half_width(&self) -> f32 {
-        half_width_spec(self.kind, self.lanes_fwd, self.lanes_bwd)
+        self.widths().carriageway
     }
 
-    /// Half the corridor the way takes from the land: the carriageway and
-    /// its pavement (streets), or a metre of verge. Where parcels start and
-    /// how wide the built ground is graded.
+    /// Half the corridor the way takes from the land ([`Widths::corridor`]).
     pub fn corridor_half_width(&self) -> f32 {
-        self.half_width() + if self.is_street() { crate::zoning::SIDEWALK } else { 1.0 }
-    }
-}
-
-/// Half the width of a way of `kind` with these lanes, as built
-/// ([`Segment::half_width`]); also a ring's and a planned road's.
-pub fn half_width_spec(kind: RoadKind, lanes_fwd: u8, lanes_bwd: u8) -> f32 {
-    match kind {
-        RoadKind::Street => (lanes_fwd + lanes_bwd) as f32 * LANE_WIDTH * 0.5 + SHOULDER,
-        RoadKind::Path => PATH_HALF_WIDTH,
-        RoadKind::Rail => RAIL_HALF_WIDTH,
+        self.widths().corridor
     }
 }
 

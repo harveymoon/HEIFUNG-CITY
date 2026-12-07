@@ -316,6 +316,17 @@ pub fn save_now_in_background(sim: &mut Sim, saves: &mut Saves, flags: &mut UiFl
 /// `flags.message`.
 pub fn load_now(path: &Path, sim: &mut Sim, flags: &mut UiFlags) -> Result<String, String> {
     let result = crate::saves::load(path, sim);
+    // [r30-roads] (PT31-29) Each road kept as built across rings goes in
+    // the Alerts window with its place (the message lists the first few);
+    // the toast's Zoom to goes to the first.
+    if result.is_ok() {
+        let kept = sim.world.load_report.as_ref().map(|r| r.ring_kept.clone()).unwrap_or_default();
+        let tick = sim.world.clock.tick;
+        for k in &kept {
+            super::alerts::push(&mut flags.log, super::alerts::Logged { text: k.line(), tick, at: Some(Vec2::new(k.drawn.x, k.drawn.y)), street: None });
+        }
+        flags.message_at = kept.first().map(|k| Vec2::new(k.drawn.x, k.drawn.y));
+    }
     flags.message = match &result {
         Ok(m) | Err(m) => m.clone(),
     };

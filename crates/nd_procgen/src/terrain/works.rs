@@ -260,10 +260,11 @@ fn park_footing(g: &mut Geometry, at: Vec2, yaw: f32, w: f32, foot: f32, concret
 }
 
 /// The deck's half width for a raised street or highway piece: a street's
-/// carriageway and pavements, a motorway's lanes and shoulders.
+/// carriageway and pavements, a motorway's lanes and shoulders. [r30-roads]
+/// The road profile's deck (`Segment::widths`), the one the sim clears
+/// lots under: a raised ring has its pavements as every ring does.
 fn street_deck_half_width(seg: &nd_sim::Segment) -> f32 {
-    let motorway = seg.is_motorway() || seg.ring;
-    seg.half_width() + if seg.is_street() && !motorway { nd_sim::zoning::SIDEWALK } else { 0.6 }
+    seg.widths().deck
 }
 
 /// [r4-flags-look] (flag day 3 at (974,417), "this overpass looks

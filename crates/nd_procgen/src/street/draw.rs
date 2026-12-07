@@ -1469,7 +1469,7 @@ pub(super) fn draw_signals(cx: &StreetCtx, g: &mut Geometry) {
 /// ground inside the ring is left open, as land like any other.
 pub(super) fn roundabout_apron(g: &mut Geometry, pal: &Palette, ring: &nd_sim::roads::Ring) {
     use std::f32::consts::TAU;
-    let r = ring.radius - ring.lanes as f32 * LANE_WIDTH * 0.5 - SHOULDER * 0.5;
+    let r = ring.radius - nd_sim::roads::WaySpec::ring(ring.lanes).widths().lanes - SHOULDER * 0.5;
     let n = ((TAU * r / 3.0) as usize).clamp(24, 256);
     let mut edge: Vec<Vec2> = (0..n).map(|k| ring.center + Vec2::from_angle(k as f32 / n as f32 * TAU) * r).collect();
     edge.push(edge[0]);

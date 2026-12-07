@@ -20,7 +20,7 @@
 //! into an interchange).
 
 use super::*;
-use crate::roads::{segment_intersection, segment_intersection_closed, RoadKind, Segment, LANE_WIDTH, RAMP_LEAD, SHOULDER};
+use crate::roads::{segment_intersection, segment_intersection_closed, RoadKind, Segment, RAMP_LEAD};
 
 /// How far before (off-ramp) and after (on-ramp) the crossing a ramp joins
 /// its carriageway: clear of the hump the highway makes over the cross
@@ -195,7 +195,7 @@ impl World {
         let mut plan = InterchangePlan { kept_street: existing.is_some(), crossings: cws.iter().map(|c| c.at).collect(), ..Default::default() };
         if existing.is_none() && !over {
             let (f, bk) = (lanes.0.max(1), lanes.1);
-            if crate::roads::is_highway_spec(RoadKind::Street, f, bk) || crate::roads::is_ramp_spec(RoadKind::Street, f, bk) {
+            if crate::roads::WaySpec::street(f, bk).one_way() {
                 return Err(InterchangeRefusal::new("the cross street must be a two-way street", mid));
             }
             plan.gestures.push(Gesture::Road { points: vec![a, b], lanes_fwd: f, lanes_bwd: bk, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None });
@@ -227,7 +227,7 @@ impl World {
                     short,
                 ));
             }
-            let gap = c.half_width + LANE_WIDTH * 0.5 + SHOULDER + 1.0;
+            let gap = c.half_width + crate::roads::WaySpec::street(1, 0).widths().carriageway + 1.0;
             // Off: leave DIAMOND_SPAN before the crossing; on: join as far
             // after. Both come into the terminal square to the street.
             let q_off = c.at - c.d * DIAMOND_SPAN;
@@ -263,7 +263,7 @@ impl World {
         }
         if over {
             let (f, bk) = (lanes.0.max(1), lanes.1);
-            if crate::roads::is_highway_spec(RoadKind::Street, f, bk) || crate::roads::is_ramp_spec(RoadKind::Street, f, bk) {
+            if crate::roads::WaySpec::street(f, bk).one_way() {
                 return Err(InterchangeRefusal::new("the cross street must be a two-way street", mid));
             }
             let along = |p: Vec2| (p - a).dot(u);
@@ -388,7 +388,7 @@ impl World {
         // [w1-roads] As they will be built: a curved road's control points
         // can stand well off its line (a bend drawn across the ramp's way
         // was missed), and a planned roundabout counts as its ring.
-        self.planned_ways().into_iter().map(|(pts, kind, _, _)| (pts, kind)).collect()
+        self.planned_ways().into_iter().map(|(pts, spec, _)| (pts, spec.kind)).collect()
     }
 
     /// A road for a message: where it is (no street-name lookup).

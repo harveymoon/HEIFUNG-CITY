@@ -97,7 +97,7 @@ fn main() {
             let Gesture::Road { points, elevation, car_only, kind, lanes_fwd, lanes_bwd, .. } = g else { continue };
             let near = points.windows(2).any(|s| nd_sim::geom::project_on_segment(p, s[0], s[1]).1.distance(p) < 120.0);
             if near && elevation.iter().any(|l| *l < 0.0) {
-                println!("tunnel gesture {} {:?} {}+{} use {:?} car_only {:?} points {:?} levels {:?}", id.0, kind, lanes_fwd, lanes_bwd, nd_sim::roads::RoadUse::of(*kind, *lanes_fwd, *lanes_bwd, *car_only), car_only, points, elevation);
+                println!("tunnel gesture {} {:?} {}+{} use {:?} car_only {:?} points {:?} levels {:?}", id.0, kind, lanes_fwd, lanes_bwd, nd_sim::roads::WaySpec::new(*kind, *lanes_fwd, *lanes_bwd, *car_only).road_use(), car_only, points, elevation);
             }
         }
         for (sid, s) in w.roads.alive_segments() {

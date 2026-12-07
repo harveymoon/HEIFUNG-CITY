@@ -291,71 +291,19 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     // Points snap onto a road at about their level; an end takes the level
     // of the road it snaps onto (a ramp or portal), [r4-ramp] whatever level
     // it was given, as the network lays it (`RoadNetwork::as_built`).
-    let mut end_snapped = [false; 2];
+    let mut snapped = vec![false; pts.len()];
     if opt_bool(cmd, "snap")?.unwrap_or(true) {
         let last = pts.len() - 1;
         for (i, p) in pts.iter_mut().enumerate() {
             let end = i == 0 || i == last;
-            let (q, snapped, l) = ToolState::road_snap_level(&ctx.sim, *p, kind, levels[i], end);
+            let (q, on_road, l) = ToolState::road_snap_level(&ctx.sim, *p, kind, levels[i], end);
             *p = q;
-            if snapped {
+            if on_road {
                 levels[i] = l;
-                if i == 0 {
-                    end_snapped[0] = true;
-                }
-                if i == last {
-                    end_snapped[1] = true;
-                }
+                snapped[i] = true;
             }
         }
     }
-    // [r18-bikes] As the Road tool: a path at grade across the highway
-    // goes over it (`over_highway: false` keeps it at grade), one at the
-    // tunnel level keeps its ends at grade (portals).
-    let mut path_note: Option<String> = None;
-    // [RA3] Not for a curved path (the deck would sit on the straight
-    // control line, beside the curve that is built).
-    let curved_path = opt_bool(cmd, "curved")?.unwrap_or(false) && pts.len() >= 3;
-    if kind == RoadKind::Path && levels.iter().all(|l| *l == 0.0) && !curved_path && opt_bool(cmd, "over_highway")?.unwrap_or(true) {
-        match ctx.sim.world.path_over_highways(&pts, &levels) {
-            Ok(Some(over)) if ctx.sim.world.road_refusal(&over.points, &over.levels, kind, 0, 0).is_none() => {
-                path_note = Some(format!("over the highway on a deck {:.1} m up", over.deck));
-                pts = over.points;
-                levels = over.levels;
-            }
-            Err(why) => path_note = Some(format!("at grade under the highway: {why}")),
-            _ => {}
-        }
-    } else if kind == RoadKind::Path && levels.iter().all(|l| *l <= nd_sim::roads::TUNNEL_LEVEL) && !opt_bool(cmd, "curved")?.unwrap_or(false) {
-        // [RA2] Snapped ends keep their level (a tunnel joined at its depth);
-        // the bore keeps a deeper level given.
-        let (p, l) = nd_sim::world::path_over::tunnel_with_portals_keeping(&pts, &levels, [!end_snapped[0], !end_snapped[1]]);
-        pts = p;
-        levels = l;
-        path_note = Some("a tunnel with its ends at grade (portals)".into());
-    }
-    let curved = opt_bool(cmd, "curved")?.unwrap_or(false) && pts.len() >= 3;
-    let mut warnings = ctx.sim.world.road_grade_warnings(&pts, &levels, kind, lf, lb);
-    if curved {
-        warnings.retain(|m| !m.starts_with("turns "));
-    }
-    // As the Road tool: a crossing with the railway off grade is refused.
-    let (bp, bl) = if curved { (nd_sim::plan::sample_curve(&pts), nd_sim::plan::sample_curve_levels(&pts, &levels)) } else { (pts.clone(), levels.clone()) };
-    if let Some(why) = ctx.sim.world.road_refusal(&bp, &bl, kind, lf, lb) {
-        // [r19-hills] Said with the way up the hill, if one fits (send
-        // `hill_route` for its points).
-        let advice = if curved { None } else {
-            match ctx.sim.world.hill_route_along(&pts, &levels, kind, lf, lb) {
-                Some(Ok(r)) => Some(format!("a way up the hill fits: {} (hill_route gives its points)", r.summary())),
-                Some(Err(no)) => Some(no),
-                None => None,
-            }
-        };
-        return Err(match advice { Some(a) => format!("{why}; {a}"), None => why });
-    }
-    // [r5-fixes] As the Road tool: one-way streets into a pocket with no way out.
-    warnings.extend(ctx.sim.world.road_trap_warnings(&bp, &bl, kind, lf, lb));
-    let elevation = if levels.iter().any(|l| *l != 0.0) { levels } else { Vec::new() };
     // [w1-roads] `use` (mixed | car_only) is stored on the road; without
     // it the road's use is read from its lanes as before.
     let car_only = match opt_str(cmd, "use")?.map(|u| nd_sim::roads::RoadUse::parse(u).ok_or_else(|| format!("unknown use {u:?}; pedestrian, mixed or car_only"))).transpose()? {
@@ -364,7 +312,42 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
         Some(u) if kind == RoadKind::Street || u != nd_sim::roads::RoadUse::Pedestrian => return Err(format!("use {} needs kind {}", u.key(), if u == nd_sim::roads::RoadUse::Pedestrian { "path" } else { "street" })),
         _ => None,
     };
-    let id = ctx.sim.world.add_gesture(Gesture::Road { points: pts, lanes_fwd: lf, lanes_bwd: lb, curved, kind, elevation, car_only });
+    let spec = nd_sim::roads::WaySpec::new(kind, lf, lb, car_only);
+    // [r30-roads] As the Road tool (`World::plan_road`): a path at grade
+    // across the highway goes over it (`over_highway: false` keeps it at
+    // grade), one at the tunnel level keeps its free ends at grade
+    // (portals); off-grade railway crossings and the like are refused.
+    let mut req = nd_sim::DrawRequest::new(pts.clone(), levels.clone(), kind, lf, lb, car_only);
+    req.snapped = snapped;
+    req.curved = opt_bool(cmd, "curved")?.unwrap_or(false);
+    req.over_highway = opt_bool(cmd, "over_highway")?.unwrap_or(true);
+    // [r30-roads] Sharp bends rounded as the Road tool rounds them (a
+    // point snapped onto a road kept), unless `hard_corners`.
+    req.hard_corners = opt_bool(cmd, "hard_corners")?.unwrap_or(false);
+    let road = match ctx.sim.world.plan_road(&req) {
+        Ok(road) => road,
+        Err(no) => {
+            // [r19-hills] Said with the way up the hill, if one fits (send
+            // `hill_route` for its points).
+            let advice = if req.curved && pts.len() >= 3 {
+                None
+            } else {
+                match ctx.sim.world.hill_route_along(&pts, &levels, spec) {
+                    Some(Ok(r)) => Some(format!("a way up the hill fits: {} (hill_route gives its points)", r.summary())),
+                    Some(Err(no)) => Some(no),
+                    None => None,
+                }
+            };
+            return Err(match advice { Some(a) => format!("{}; {a}", no.why), None => no.why });
+        }
+    };
+    let path_note = road.path.as_ref().map(|p| match p {
+        nd_sim::PathLevel::OverHighway { deck } => format!("over the highway on a deck {deck:.1} m up"),
+        nd_sim::PathLevel::UnderHighway(why) => format!("at grade under the highway: {why}"),
+        nd_sim::PathLevel::Portals => "a tunnel with its ends at grade (portals)".into(),
+    });
+    let warnings = road.warnings;
+    let id = ctx.sim.world.add_gesture(road.gesture);
     let implemented = opt_bool(cmd, "implement")?.unwrap_or(false);
     if implemented {
         ctx.sim.world.implement();
@@ -400,7 +383,7 @@ pub(super) fn add_road(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     // as the points (with `hill_route.levels`) to lay it; `hill_route` has
     // its numbers, or `why` none fits.
     if let Some(Gesture::Road { points, elevation, curved: false, .. }) = ctx.sim.world.gesture(id) {
-        if let Some(r) = ctx.sim.world.hill_route_along(&points, &elevation, kind, lf, lb) {
+        if let Some(r) = ctx.sim.world.hill_route_along(&points, &elevation, spec) {
             if let Ok(r) = &r {
                 v["switchback"] = json!(r.points.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>());
             }
@@ -445,15 +428,15 @@ pub(super) fn hill_route(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     let (lf, lb) = if kind == RoadKind::Street { (opt_u64(cmd, "lanes_fwd")?.unwrap_or(1).min(4) as u8, opt_u64(cmd, "lanes_bwd")?.unwrap_or(1).min(4) as u8) } else { (0, 0) };
     let w = &ctx.sim.world;
     let t0 = std::time::Instant::now();
-    let route = w.hill_route_along(&pts, &levels, kind, lf, lb);
+    let route = w.hill_route_along(&pts, &levels, nd_sim::roads::WaySpec::new(kind, lf, lb, None));
     let ms = t0.elapsed().as_secs_f32() * 1000.0;
-    let tunnel = if pts.len() == 2 { w.hill_tunnel(pts[0], pts[1], kind, lf, lb) } else { None };
+    let tunnel = if pts.len() == 2 { w.hill_tunnel(pts[0], pts[1], nd_sim::roads::WaySpec::new(kind, lf, lb, None)) } else { None };
     Ok(json!({
         "needed": route.is_some(),
         "route": route.as_ref().map(hill_json),
         "tunnel": tunnel.map(|(p, l)| json!({ "points": p.iter().map(|q| [q.x, q.y]).collect::<Vec<_>>(), "levels": l })),
-        "grade_warnings": w.road_grade_warnings(&pts, &levels, kind, lf, lb),
-        "refused": w.road_refusal(&pts, &levels, kind, lf, lb),
+        "grade_warnings": w.road_grade_warnings(&pts, &levels, nd_sim::roads::WaySpec::new(kind, lf, lb, None)),
+        "refused": w.road_refusal(&pts, &levels, nd_sim::roads::WaySpec::new(kind, lf, lb, None)),
         "search_ms": ms,
     }))
 }
@@ -469,7 +452,7 @@ pub(super) fn road_use(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     if kind == RoadKind::Rail {
         return Err("a railway has no use to set".into());
     }
-    let was = RoadUse::of(kind, lanes_fwd, lanes_bwd, car_only);
+    let was = nd_sim::roads::WaySpec::new(kind, lanes_fwd, lanes_bwd, car_only).road_use();
     let mut co = was == RoadUse::CarOnly;
     let (mut k, mut f, mut b) = (kind, lanes_fwd, lanes_bwd);
     if let Some(u) = opt_str(cmd, "use")? {
@@ -492,7 +475,7 @@ pub(super) fn road_use(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     if opt_bool(cmd, "implement")?.unwrap_or(false) {
         ctx.sim.world.implement();
     }
-    Ok(json!({ "gesture": id.0, "use": RoadUse::of(k, f, b, car_only).key(), "was": was.key(), "lanes_fwd": f, "lanes_bwd": b, "implement_refused": ctx.sim.world.implement_refused }))
+    Ok(json!({ "gesture": id.0, "use": nd_sim::roads::WaySpec::new(k, f, b, car_only).road_use().key(), "was": was.key(), "lanes_fwd": f, "lanes_bwd": b, "implement_refused": ctx.sim.world.implement_refused }))
 }
 
 /// `add_roundabout {center, radius | diameter, lanes, implement?}`: stamp a

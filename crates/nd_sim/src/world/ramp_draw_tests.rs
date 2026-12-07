@@ -77,14 +77,14 @@ fn the_grade_check_judges_the_ramp_as_built_and_says_how_long_it_must_be() {
     let (top, short, long) = (Vec2::new(0.0, 200.0), Vec2::new(0.0, 120.0), Vec2::new(0.0, 0.0));
     let need = DECK / STREET_GRADE;
     for end in [DECK, 0.0] {
-        let warn = w.road_grade_warnings(&[top, short], &[DECK, end], RoadKind::Street, 1, 1);
+        let warn = w.road_grade_warnings(&[top, short], &[DECK, end], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None));
         let steep = warn.iter().find(|m| m.starts_with("too steep")).unwrap_or_else(|| panic!("end at {end}: {warn:?}"));
         assert!(steep.contains(&format!("a ramp needs {need:.0} m for 12 m at 7%")), "{steep}");
-        let ok = w.road_grade_warnings(&[top, long], &[DECK, end], RoadKind::Street, 1, 1);
+        let ok = w.road_grade_warnings(&[top, long], &[DECK, end], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None));
         assert!(!ok.iter().any(|m| m.starts_with("too steep")), "end at {end}: {ok:?}");
     }
     // Both ends raised, 6 m apart over 200 m: fine.
-    let ok = w.road_grade_warnings(&[Vec2::new(0.0, 200.0), Vec2::new(0.0, 400.0)], &[DECK, LOW_DECK], RoadKind::Street, 1, 1);
+    let ok = w.road_grade_warnings(&[Vec2::new(0.0, 200.0), Vec2::new(0.0, 400.0)], &[DECK, LOW_DECK], crate::roads::WaySpec::new(RoadKind::Street, 1, 1, None));
     assert!(!ok.iter().any(|m| m.starts_with("too steep")), "{ok:?}");
 }
 
@@ -97,7 +97,7 @@ fn a_ramp_between_a_viaduct_and_a_street_is_built_at_both_heights() {
     let mut w = ramp_town();
     let pts = [Vec2::new(0.0, 200.0), Vec2::new(0.0, 0.0)];
     let levels = [DECK, 0.0];
-    let plan = w.road_pillar_plan(&pts, &levels, 1, 1, RoadKind::Street);
+    let plan = w.road_pillar_plan(&pts, &levels, crate::roads::WaySpec::street(1, 1));
     assert!(plan.ok() && !plan.pillars.is_empty(), "{:?}", plan.gaps);
     w.project = None;
     w.add_gesture(road(&pts, &levels));
