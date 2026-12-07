@@ -64,11 +64,9 @@ impl Plugin for ToolsPlugin {
     }
 }
 
-/// [r30-roads] One snap rule: a point put down this close to a road (out
-/// from its kerb) or a junction lands on it, the radius the build lands a
-/// dropped end with (`roads::END_SNAP_RADIUS`; the tool's 8 m and the
-/// build's 9 m were two numbers for one rule).
-pub(crate) const POINT_PICK_RADIUS: f32 = nd_sim::roads::END_SNAP_RADIUS;
+/// How close (metres) the cursor must be to a control point, a joint, a
+/// road or a gate for the tools to pick or snap to it.
+pub(crate) const POINT_PICK_RADIUS: f32 = 8.0;
 
 /// [park-paths] A path cut back because the park (or other grounds) it was
 /// joined to went: say so.
