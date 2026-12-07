@@ -224,6 +224,12 @@ pub struct Rider {
     /// it would point at another junction.
     #[serde(skip)]
     pub box_wait: Option<(u32, u8)>,
+    /// [r29 box fairness] Its place among those waiting there
+    /// (`riders::box_rank`: rows back from its own stop line, then since
+    /// when), as it stood when it last found no room. Not saved, as
+    /// `box_wait`.
+    #[serde(skip)]
+    pub box_rank: u64,
     /// [fourth fix pass] Off the bike and walking it across a junction with
     /// the walkers (`World::dismount_across`) up to this point, where it gets
     /// back on (None: riding).
@@ -232,7 +238,7 @@ pub struct Rider {
 
 impl Default for Rider {
     fn default() -> Self {
-        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, line_since: 0, box_wait: None, afoot: None }
+        Rider { waiting: None, ran: None, caution: 0.5, hedonism: 0.5, bridges: 0, held: 0, queue: 0, lane: 0, stood_since: 0, line_since: 0, box_wait: None, box_rank: 0, afoot: None }
     }
 }
 

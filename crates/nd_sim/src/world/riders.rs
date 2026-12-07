@@ -197,8 +197,8 @@ const CORE_CELL: f32 = 32.0;
 const CORE_REACH: f32 = 24.0;
 /// [r29-cycling] A rider's place among those waiting for room past a
 /// junction (`World::claim_room`, lower first): the nearest to the
-/// junction's middle (`dist_m`, to the decimetre) before those further back,
-/// then the longest waiting (`since`).
+/// junction's middle before those further back, then the longest waiting
+/// (`since`).
 /// [final pass] By where it stands, as a queue goes in: ranked by its place
 /// in its queue (`Rider::queue`, 0 once the head had waited past
 /// `QUEUE_HEAD_TICKS`) and then by how long each had waited, the riders at
@@ -206,8 +206,17 @@ const CORE_REACH: f32 = 24.0;
 /// took the places that opened and could not use them, while the riders at
 /// the line waited up to 95 minutes and the safety nets fired 58/466 times
 /// in two days.
-pub(super) fn box_rank(dist_m: f32, since: u64) -> u64 {
-    (((dist_m.max(0.0) * 10.0) as u64).min((1 << 23) - 1) << 40) | since.min((1 << 40) - 1)
+/// [r29 box fairness] By where it stands in its own queue, not by how far
+/// that is from the middle: `line_m` is the metres back from its own stop
+/// line, counted in rows (`BIKE_BOX_ROW_M`, half a row's slack), so the
+/// heads of every approach's queue rank level and go by wait. Ranked by
+/// distance to the middle, riders from an approach whose line sits further
+/// out (a wider street, an advanced stop line) lost every place to a nearer
+/// approach sharing the way out, whatever their wait, until the safety nets
+/// fired.
+pub(super) fn box_rank(line_m: f32, since: u64) -> u64 {
+    let rows = ((line_m.max(0.0) + 0.5) / BIKE_BOX_ROW_M) as u64;
+    (rows.min((1 << 23) - 1) << 40) | since.min((1 << 40) - 1)
 }
 
 /// [r29-cycling] A rider's stop at the edge of junction `n`'s core (no
@@ -942,7 +951,7 @@ impl World {
             Some(Stop { at, cr, side: 0.0, box_cols: 0, why: WaitWhy::Unlit })
         } else if red.is_some() {
             let (n, arm) = (crossing.node?, crossing.segment);
-            if self.at_red(look, r, cr, n, Some(cr), arm, t, feet) {
+            if self.at_red(look, r, cr, n, Some(cr), arm, t, at, feet) {
                 return None;
             }
             // [third fix pass] Waiting at the line to go straight on: drivers
@@ -975,7 +984,7 @@ impl World {
             && crossing.node.is_some_and(|n| {
                 // [r29-cycling] Nor in for a stop it would make inside
                 // (`way_through_stop`, part of the room check).
-                !self.room_past_junction(id, r, n, pos, t + CROSSWALK_HALF, rest, self.line_wait(r, cr), false, feet)
+                !self.room_past_junction(id, r, n, pos, t + CROSSWALK_HALF, at, rest, self.line_wait(r, cr), false, feet)
             })
         {
             // [r27-crossings] Don't block the box: no room past the
@@ -1062,7 +1071,7 @@ impl World {
     }
 
     /// [r29-cycling] A rider `t` metres short of its way into junction `n`
-    /// (on street `arm`) has the red:
+    /// (on street `arm`; its stop line `at` metres on) has the red:
     /// does it go on? A right turn (or straight on at the top of a T) as a
     /// give-way where allowed, the bold one where not, or a rare red run into
     /// no traffic; else it waits (`Rider::waiting` under `key`: the
@@ -1070,7 +1079,7 @@ impl World {
     /// `RIDER_CORE_STOP` key where there is none). The one red-light rule
     /// for both kinds of stop line.
     #[allow(clippy::too_many_arguments)]
-    fn at_red(&mut self, look: &Look, r: &mut Rider, key: u32, n: NodeId, cr: Option<u32>, arm: SegmentId, t: f32, feet: &mut Feet) -> bool {
+    fn at_red(&mut self, look: &Look, r: &mut Rider, key: u32, n: NodeId, cr: Option<u32>, arm: SegmentId, t: f32, at: f32, feet: &mut Feet) -> bool {
         let Look { id, pos, dir, late, rest, .. } = *look;
         let tick = self.clock.tick;
         let seed = self.citizens[id].seed;
@@ -1087,7 +1096,7 @@ impl World {
             // Only with room past the junction, as on a green (don't block
             // the box).
             let waited = self.line_wait(r, key);
-            if clear && (lawful || bold) && self.room_past_junction(id, r, n, pos, t + CROSSWALK_HALF, rest, waited, false, feet) {
+            if clear && (lawful || bold) && self.room_past_junction(id, r, n, pos, t + CROSSWALK_HALF, at, rest, waited, false, feet) {
                 if r.ran != Some(key) {
                     r.ran = Some(key);
                     if lawful {
@@ -1178,7 +1187,7 @@ impl World {
                 feet.bike_calls.insert(look.id, at);
             }
             let stop = match signal {
-                Some((arm, (k, ap))) if !self.approach_green(k, ap) => (!self.at_red(look, r, key, n, None, arm, t_in, feet)).then_some(WaitWhy::CoreRed),
+                Some((arm, (k, ap))) if !self.approach_green(k, ap) => (!self.at_red(look, r, key, n, None, arm, t_in, at, feet)).then_some(WaitWhy::CoreRed),
                 _ => {
                     // No room past it (with any stop the ride would make on
                     // the way through: `way_through_stop`), or a stop already
@@ -1186,7 +1195,7 @@ impl World {
                     // for room, so the safety nets bound it (with no limit
                     // before, riders stood 2-3 hours at DC2's (159,155)).
                     let held = nearest.is_some_and(|x| (pos + dir * x).distance(centre) < radius);
-                    (!self.room_past_junction(look.id, r, n, pos, t_in, rest, waited, held, feet)).then_some(WaitWhy::CoreRoom)
+                    (!self.room_past_junction(look.id, r, n, pos, t_in, at, rest, waited, held, feet)).then_some(WaitWhy::CoreRoom)
                 }
             };
             if let Some(why) = stop {
@@ -1552,7 +1561,7 @@ impl World {
     /// [third fix pass] `held`: a stop already found ahead would stand
     /// inside the junction; no room, but bounded as any wait for room.
     #[allow(clippy::too_many_arguments)]
-    fn room_past_junction(&self, id: CitizenId, r: &mut Rider, node: NodeId, pos: Vec2, enter_m: f32, rest: &[Vec2], waited: u64, held: bool, feet: &mut Feet) -> bool {
+    fn room_past_junction(&self, id: CitizenId, r: &mut Rider, node: NodeId, pos: Vec2, enter_m: f32, line_m: f32, rest: &[Vec2], waited: u64, held: bool, feet: &mut Feet) -> bool {
         if rest.is_empty() || feet.bikes.is_empty() {
             return true;
         }
@@ -1573,13 +1582,18 @@ impl World {
         let tick = self.clock.tick;
         let exit = self.exit_arm(node, room.out) | if turn_box { 0x80 } else { 0 };
         let key = (node.0, exit);
+        // [r29 box fairness] Its place now (`box_rank`), kept for the next
+        // tick's waiters (`Rider::box_rank`); a waiter goes by the place it
+        // had among them at the start of this one.
+        let fresh = box_rank(line_m, r.waiting.map_or(tick, |w| w.1));
         let (waiter, rank) = match feet.box_rank.get(&id) {
             Some(&(k, rank)) if k == key => (true, rank),
-            _ => (false, box_rank(pos.distance(self.roads.node(node).pos), tick.saturating_sub(waited))),
+            _ => (false, fresh),
         };
         if Self::claim_room(feet, key, room.spots, r, self.rider_slot(id), rank, waiter) {
             return true;
         }
+        r.box_rank = fresh;
         // [r29-cycling] Gridlock: the rider has waited `BOX_RING_TICKS` and
         // the far side (or the turn box) has stood as long in every place
         // abreast (no light keeps a queue that long: a ring of queues each

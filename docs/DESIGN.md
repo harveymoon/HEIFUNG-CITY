@@ -1286,7 +1286,12 @@ Citizens are rendered from their simulated positions every frame.
   nobody standing between), counting the riders already standing there, those
   inching up a queue there and those going in the same tick; else it waits at its own stop line
   as long as it takes, [r29-cycling] and riders already waiting there go first when room opens,
-  [final pass] in the order they stand: the nearest the junction first, then the longest waiting
+  [final pass] in the order they stand: the nearest their own stop line first (in rows of the
+  bike box, so the heads of every approach rank level), then the longest waiting
+  ([r29 box fairness] ranked by distance to the junction's middle, an approach whose line sits
+  further out, a wider street or an advanced stop line, lost every place to a nearer approach
+  sharing the way out until the safety nets fired; `Rider::box_rank` keeps each rider's place as
+  it stood when it last found no room)
   (`Rider::box_wait`, `claim_room`, `riders::box_rank`: ranked by wait alone, riders at the back
   of a queue, who began waiting earlier further back, took the places they could not use and the
   heads at the line never got one: DC2's (-128,-615) held 138 riders with 13 places free; ranked

@@ -774,7 +774,7 @@ fn riders_waiting_for_room_go_first_when_it_opens() {
     let out = 0u8;
     let key = (node.0, out);
     let tick = w.clock.tick;
-    // Ranked by where each stands (metres from the junction's middle), then
+    // Ranked by where each stands (metres back from its own stop line), then
     // by how long it has waited (`box_rank`).
     let waiting = box_rank(8.0, tick - 5);
     let mut feet = w.feet_begin();
@@ -809,6 +809,57 @@ fn riders_waiting_for_room_go_first_when_it_opens() {
     let mut first = Rider::default();
     assert!(World::claim_room(&mut feet, key, [2, 0], &mut first, 0, box_rank(7.0, tick), false), "a rider at the line, ahead of every waiter, goes");
     assert!(World::claim_room(&mut feet, key, [2, 0], &mut h, 0, head, true), "the head of the queue goes");
+}
+
+/// [r29 box fairness] Two approaches share one way out, one stop line 8 m
+/// from the junction's middle (a narrow street), the other 20 m (a wide
+/// avenue with an advanced stop line). One place opens at a time: the heads
+/// of both queues rank by how long each has stood at its line, not by how
+/// far its line is from the middle, so both approaches get turns; within
+/// each queue the head still goes before the riders behind it.
+#[test]
+fn two_approaches_at_different_stop_line_distances_share_a_way_out_fairly() {
+    let mut w = town();
+    let node = w.walk.crossings[arm(&w).0 as usize].node.unwrap();
+    let key = (node.0, 0u8);
+    let start = w.clock.tick;
+    // Each approach: a queue of riders, metres back from its own stop line
+    // (`FOLLOW_GAP` apart), since when each has waited; the stop line's
+    // distance from the middle only places them.
+    let lines = [8.0f32, 20.0];
+    let mut queues: Vec<Vec<(f32, u64)>> = (0..2).map(|_| (0..6).map(|i| (i as f32 * FOLLOW_GAP, start)).collect()).collect();
+    let mut turns = [0u32; 2];
+    for step in 0..20u64 {
+        let tick = start + 1 + step;
+        // The waiters at the start of the tick, as `feet_begin` keeps them.
+        let mut feet = w.feet_begin();
+        let ranks: Vec<Vec<u64>> = queues.iter().map(|q| q.iter().map(|&(back, since)| box_rank(back, since)).collect()).collect();
+        let mut all: Vec<u64> = ranks.iter().flatten().copied().collect();
+        all.sort_unstable();
+        feet.box_waiters.insert(key, (all, 0));
+        // Every rider tries for the one place, the far approach first.
+        let mut went = None;
+        for a in [1usize, 0] {
+            for (i, &rank) in ranks[a].iter().enumerate() {
+                let mut r = Rider { box_wait: Some(key), ..Default::default() };
+                if World::claim_room(&mut feet, key, [1, 0], &mut r, 0, rank, true) {
+                    assert!(went.is_none(), "one place, one rider");
+                    went = Some((a, i));
+                }
+            }
+        }
+        let (a, i) = went.expect("the place is taken");
+        assert_eq!(i, 0, "the head of its queue goes, not a rider behind it (approach at {} m)", lines[a]);
+        turns[a] += 1;
+        // The queue moves up; the new head has stood at its line from now.
+        queues[a].remove(0);
+        for q in queues[a].iter_mut() {
+            q.0 -= FOLLOW_GAP;
+        }
+        queues[a][0].1 = tick;
+        queues[a].push((5.0 * FOLLOW_GAP, tick));
+    }
+    assert!(turns[0] >= 8 && turns[1] >= 8, "both approaches get turns: {turns:?} (stop lines {lines:?} m from the middle)");
 }
 
 /// [r29-cycling] A queue at a red leaves on the green one after another,
@@ -1536,7 +1587,7 @@ fn a_close_junctions_red_holds_a_rider_at_the_first_ones_edge() {
     assert!(w.red_into(n2, into2, d), "the second's light is red for the ride");
     let mut feet = w.feet_begin();
     let mut r = Rider::default();
-    assert!(!w.room_past_junction(id, &mut r, n1, start, 1.0, &rest, 0, false, &mut feet), "no room past the first: the ride would stop inside it");
+    assert!(!w.room_past_junction(id, &mut r, n1, start, 1.0, 0.0, &rest, 0, false, &mut feet), "no room past the first: the ride would stop inside it");
     assert!(r.box_wait.is_some(), "it waits for room at its edge (bounded by the safety nets)");
     let mut guard = 0;
     while !w.approach_green(k, ap) && guard < 400 {
@@ -1546,7 +1597,7 @@ fn a_close_junctions_red_holds_a_rider_at_the_first_ones_edge() {
     rider(&mut w, id, seeds(|c, _| c > 0.85, 1)[0], vec![start, rest[0]]);
     let mut feet = w.feet_begin();
     let mut r = Rider::default();
-    assert!(w.room_past_junction(id, &mut r, n1, start, 1.0, &rest, 0, false, &mut feet), "room on the second's green");
+    assert!(w.room_past_junction(id, &mut r, n1, start, 1.0, 0.0, &rest, 0, false, &mut feet), "room on the second's green");
 }
 
 /// [third fix pass] A wait for room lasts only while the room check holds

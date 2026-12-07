@@ -86,7 +86,9 @@ pub(super) struct Feet {
     pub(super) box_waiters: HashMap<(u32, u8), (Vec<u64>, u16)>,
     /// [r29-cycling] Each of those riders' way out (as in `box_waiters`) and
     /// place among them (`riders::box_rank`: the heads of queues first, then
-    /// the longest waiting). [third fix pass] Read from here, not from
+    /// the longest waiting; [r29 box fairness] each rider's place in its own
+    /// queue, `Rider::box_rank`, so the heads of all approaches go by wait).
+    /// [third fix pass] Read from here, not from
     /// `Rider::box_wait`, which each rider clears as it starts its tick: a
     /// wait for room that is no longer the rider's stop (its light turned
     /// red, it went another way) held places past the junction for it, and
@@ -256,10 +258,8 @@ impl World {
                 r.box_wait = None;
             }
             if let Some(k) = r.box_wait {
-                let at = self.roads.nodes.get(k.0 as usize).map_or(0.0, |n| citizens[*id].pos.distance(n.pos));
-                let rank = super::riders::box_rank(at, r.waiting.map_or(self.clock.tick, |w| w.1));
-                box_waiters.entry(k).or_default().0.push(rank);
-                box_rank.insert(*id, (k, rank));
+                box_waiters.entry(k).or_default().0.push(r.box_rank);
+                box_rank.insert(*id, (k, r.box_rank));
             }
         }
         for (v, _) in box_waiters.values_mut() {
