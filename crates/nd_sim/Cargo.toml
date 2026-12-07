@@ -44,6 +44,10 @@ name = "bike_parking_probe"
 required-features = ["probes"]
 
 [[example]]
+name = "r31_lot_bays_probe"
+required-features = ["probes"]
+
+[[example]]
 name = "boats_probe"
 required-features = ["probes", "profile"]
 
@@ -547,4 +551,8 @@ required-features = ["probes"]
 
 [[example]]
 name = "r30_lots_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r31_people_probe"
 required-features = ["probes"]

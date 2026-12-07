@@ -45,6 +45,10 @@ pub struct Business {
     /// `World::wants_to_expand` (`world/estate.rs`).
     #[serde(default)]
     pub wants_expand: bool,
+    /// [r31-people] (PT31-21) A contractor's crews hired beyond its yard's
+    /// staff (they work out on the sites): `CREW_SIZE` jobs each.
+    #[serde(default)]
+    pub crews_hired: u16,
     /// [camera] The resident who owns it, when one put their money in (a
     /// taxi firm's founder). The inspector pins it among their places.
     #[serde(default)]
@@ -119,6 +123,7 @@ impl Business {
             late_hours: 0,
             rent_day: 0.0,
             livery: None,
+            crews_hired: 0,
         }
     }
 

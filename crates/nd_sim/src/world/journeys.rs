@@ -265,6 +265,12 @@ impl World {
             return line;
         }
         let name = |b: BuildingId| self.buildings.get(b).map(|b| b.name.clone());
+        // [r31-people] (PT31-28) Out on their own boat.
+        if let Some(bid) = self.boat_aboard(id) {
+            let b = &self.boats.boats[bid];
+            let to = b.trip.as_ref().map_or(String::new(), |t| format!(": {} to {}", t.purpose.label(), t.to));
+            return format!("out on the {} '{}'{to}", b.kind.label(), b.name);
+        }
         // [r7-citizen-story] On the way to the pound for the car: say so
         // (the trip is a "wander" to the yard as far as the mode choice goes).
         if let Some(spot) = c.to_car.filter(|_| c.activity.is_traveling()).and_then(|t| self.vehicles.cars.get(t.car)).and_then(|v| v.spot()).filter(|s| s.kind == crate::vehicle::ParkKind::Pound) {
@@ -464,7 +470,7 @@ impl World {
                     format!("empty, driving to park until its next job{whose}")
                 }
             } else {
-                format!("delivering {:.0} {}", c.amount, c.resource.label())
+                delivering_text(car.model.body, c.amount, c.resource)
             };
             // [r19-staff] The firm's own driver, an agency driver, or a
             // haulier from out of town.
@@ -735,4 +741,15 @@ mod tests {
         let old: crate::tax::TaxBook = ron::from_str("(rates: [])").unwrap();
         assert_eq!(old.tourist_tax(), TOURIST_TAX);
     }
+}
+
+/// [r31-faraway] (r25-flagsb review) What a laden lorry's card says it is
+/// delivering. Concrete from anyone but a batching plant goes as cement in
+/// a bulk tanker (`VehicleModel::mixer_or_tanker`), mixed on the site: the
+/// card says so instead of "delivering 12 concrete".
+pub(crate) fn delivering_text(body: crate::vehicle::BodyType, amount: f32, resource: crate::market::Resource) -> String {
+    if body == crate::vehicle::BodyType::CementTanker && resource == crate::market::Resource::Concrete {
+        return format!("delivering cement for {amount:.0} concrete, to be mixed on the site");
+    }
+    format!("delivering {amount:.0} {}", resource.label())
 }

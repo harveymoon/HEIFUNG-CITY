@@ -14,9 +14,17 @@
 //! fog would hide everything (walk view, rain). Lights are additive and
 //! shown only at night. [`update_far_look`] sets the few materials from
 //! the fog and the daylight when they change (a handful of colour writes).
+//!
+//! [r31-faraway] (P25-3) An additive light takes no fog in the shader, so
+//! the lights at the ground out there (the towns' streets, the lamps along
+//! the ways, the buoys) are shaded by the fog at their place instead, as
+//! the shader's fog curve ([`FogCurve`]) gives it from the eye: each town
+//! and each [`LAMP_CELL`] of lamps has a light material of its own. Lamps
+//! past where the fog hides the ground go out with it rather than hang in
+//! a field over a plain fog band.
 
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
-use bevy::pbr::DistanceFog;
+use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use nd_procgen::horizon::{self, towns, ways, FarLand, Seam};
 use nd_procgen::{MeshData, Surface};
@@ -38,6 +46,30 @@ pub(super) struct FarTag;
 #[derive(Component)]
 pub(super) struct FarLights;
 
+/// [r31-faraway] A town's hazed skyline or its solid base: each shown
+/// only while it has something to show (see [`update_far_look`]).
+#[derive(Component)]
+pub(super) struct TownLayer;
+
+/// [r31-faraway] Lamps along the ways are cut into squares this wide, each
+/// shaded by the fog at its middle.
+pub(super) const LAMP_CELL: f32 = 1200.0;
+
+/// [r31-faraway] One far town's materials and layers, shaded by the fog at
+/// its ground (`at`).
+pub(super) struct TownMats {
+    at: Vec3,
+    /// The hazed skyline (fog-coloured, alpha up from the ground) and its
+    /// solid base, and the entities drawing them.
+    haze: Handle<StandardMaterial>,
+    solid: Handle<StandardMaterial>,
+    haze_e: Option<Entity>,
+    base_e: Option<Entity>,
+    /// The lit windows and the street lights (additive).
+    windows: Handle<StandardMaterial>,
+    streets: Handle<StandardMaterial>,
+}
+
 #[derive(Resource, Default)]
 pub(super) struct FarRender {
     key: Option<u64>,
@@ -50,8 +82,16 @@ pub(super) struct FarRender {
     /// Additive lights and the towns' glow.
     light_mat: Option<Handle<StandardMaterial>>,
     glow_mat: Option<Handle<StandardMaterial>>,
-    /// What the materials were last set to: (fog rgb, clarity, night).
+    /// [r31-faraway] Each town's own materials, shaded by the fog at its
+    /// distance from the eye (`town_look`).
+    town_mats: Vec<TownMats>,
+    /// [r31-faraway] The lamps along the ways by [`LAMP_CELL`]: where each
+    /// cell's middle is and its light material.
+    lamp_cells: Vec<(Vec3, Handle<StandardMaterial>)>,
+    /// What the materials were last set to: (fog rgb, clarity, night),
+    /// and the fog at each town then each lamp cell (0..1, in 1/50ths).
     look: Option<([f32; 3], f32, f32)>,
+    town_fog: Vec<u8>,
     /// Triangles drawn out there.
     pub(super) triangles: usize,
     /// Where the neighbouring towns stand.
@@ -238,19 +278,46 @@ pub(super) fn sync_far(
     let ends = ways::way_ends(w);
     let exits: Vec<SVec2> = ends.iter().map(|e| e.dir).collect();
     let town_list = towns::place(&far, &exits, &height);
+    // [r31-faraway] (P25-3) Materials of its own per town (a few): each
+    // is shaded by the fog at its own distance.
+    for t in std::mem::take(&mut state.town_mats) {
+        for h in [&t.haze, &t.solid, &t.windows, &t.streets] {
+            materials.remove(h);
+        }
+    }
+    for (_, h) in std::mem::take(&mut state.lamp_cells) {
+        materials.remove(&h);
+    }
+    state.town_fog.clear();
+    let blend = || StandardMaterial { base_color: Color::NONE, unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Blend, ..default() };
+    let add = || StandardMaterial { base_color: Color::BLACK, unlit: true, fog_enabled: false, alpha_mode: AlphaMode::Add, ..default() };
     for t in &town_list {
         let sk = towns::skyline(t, &|o| height(t.pos + o) - t.ground);
         tris += sk.triangles();
         let at = Transform::from_xyz(t.pos.x, t.ground, t.pos.y);
-        for (m, mat, lights) in [(&sk.towers, &haze, false), (&sk.lights, &light, true), (&sk.glow, &glow, true)] {
+        let mut own = TownMats { at: at.translation, haze: materials.add(blend()), solid: materials.add(blend()), haze_e: None, base_e: None, windows: materials.add(add()), streets: materials.add(add()) };
+        // The hazed skyline and its solid base are drawn in the same
+        // colour (`town_look`), so where both show their blend is the same
+        // whichever is drawn first; each is hidden while it shows nothing.
+        for (m, layer) in [(&sk.base, 0), (&sk.towers, 1)] {
             if m.is_empty() {
                 continue;
             }
-            let mut e = commands.spawn((Mesh3d(meshes.add(to_mesh(m, false))), MeshMaterial3d(mat.clone()), at, NotShadowCaster, NotShadowReceiver, FarTag));
-            if lights {
-                e.insert((FarLights, Visibility::Hidden));
+            let mat = if layer == 0 { own.solid.clone() } else { own.haze.clone() };
+            let e = commands.spawn((Mesh3d(meshes.add(to_mesh(m, false))), MeshMaterial3d(mat), at, NotShadowCaster, NotShadowReceiver, TownLayer, Visibility::Hidden, FarTag)).id();
+            if layer == 0 {
+                own.base_e = Some(e);
+            } else {
+                own.haze_e = Some(e);
             }
         }
+        for (m, mat) in [(&sk.lights, &own.windows), (&sk.streets, &own.streets), (&sk.glow, &glow)] {
+            if m.is_empty() {
+                continue;
+            }
+            commands.spawn((Mesh3d(meshes.add(to_mesh(m, false))), MeshMaterial3d(mat.clone()), at, NotShadowCaster, NotShadowReceiver, FarLights, Visibility::Hidden, FarTag));
+        }
+        state.town_mats.push(own);
     }
     let (ribbons, lamps) = ways::ways(&ends, &town_list, &height);
     if !ribbons.is_empty() {
@@ -270,7 +337,14 @@ pub(super) fn sync_far(
         lit.append(&ways::lane_lights(&ways::lanes(&far, &ways::lane_starts(w))));
     }
     tris += lit.indices.len() / 3;
-    spawn_at(&mut commands, &mut meshes, &lit, &light, true);
+    // [r31-faraway] (P25-3) By squares, each shaded by the fog at it.
+    for (mid, m) in split_by_cell(&lit, LAMP_CELL) {
+        let mat = materials.add(add());
+        let y = m.positions.iter().map(|p| p[1]).sum::<f32>() / m.positions.len().max(1) as f32;
+        state.lamp_cells.push((Vec3::new(mid.x, y, mid.y), mat.clone()));
+        spawn_at(&mut commands, &mut meshes, &m, &mat, true);
+    }
+    let _ = &light;
     state.triangles = tris;
     state.towns = town_list.iter().map(|t| t.pos).collect();
     info!("horizon: far landscape built in {:.0} ms, {} triangles, {} towns", t0.elapsed().as_secs_f32() * 1000.0, tris, town_list.len());
@@ -313,10 +387,111 @@ fn near_lamps(w: &World, ground: &dyn Fn(SVec2) -> f32) -> MeshData {
     m
 }
 
+/// [r31-faraway] A mesh's triangles sorted into squares `cell` metres wide
+/// (by each triangle's first corner), each with the middle of its square.
+/// The squares come out in a fixed order.
+pub(super) fn split_by_cell(m: &MeshData, cell: f32) -> Vec<(SVec2, MeshData)> {
+    let mut cells: std::collections::BTreeMap<(i32, i32), (MeshData, std::collections::HashMap<u32, u32>)> = Default::default();
+    for tri in m.indices.chunks_exact(3) {
+        let p = m.positions[tri[0] as usize];
+        let key = ((p[0] / cell).floor() as i32, (p[2] / cell).floor() as i32);
+        let (out, map) = cells.entry(key).or_default();
+        for &i in tri {
+            let j = *map.entry(i).or_insert_with(|| {
+                let j = out.positions.len() as u32;
+                out.positions.push(m.positions[i as usize]);
+                if let Some(n) = m.normals.get(i as usize) {
+                    out.normals.push(*n);
+                }
+                if let Some(c) = m.colors.get(i as usize) {
+                    out.colors.push(*c);
+                }
+                if let Some(uv) = m.uvs.get(i as usize) {
+                    out.uvs.push(*uv);
+                }
+                j
+            });
+            out.indices.push(j);
+        }
+    }
+    cells.into_iter().map(|((x, z), (m, _))| (SVec2::new((x as f32 + 0.5) * cell, (z as f32 + 0.5) * cell), m)).collect()
+}
+
 /// How clearly the far silhouettes show: not at all when the fog closes
 /// in (walk view, heavy weather), fully in the clear orbit view.
 pub(super) fn clarity(fog_end: f32) -> f32 {
     nd_sim::geom::smoothstep(1000.0, 2500.0, fog_end)
+}
+
+/// [r31-faraway] The camera's fog as the shader draws it
+/// (`nd_city_fog` in `pbr_functions_city.wgsl`): a linear haze from
+/// `start` to `end` metres, then the low fog layer, density `mist` per
+/// metre at the water falling off over `scale` metres up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct FogCurve {
+    pub start: f32,
+    pub end: f32,
+    pub mist: f32,
+    pub scale: f32,
+}
+
+impl FogCurve {
+    /// The curve a camera fog carries (`clouds::encode_fog`, or plain
+    /// linear fog); `None` for one the city does not use.
+    pub fn of(f: &FogFalloff) -> Option<FogCurve> {
+        match f {
+            FogFalloff::Linear { start, end } => Some(FogCurve { start: *start, end: *end, mist: 0.0, scale: 1.0 }),
+            FogFalloff::Atmospheric { extinction, inscattering } => Some(FogCurve { start: extinction.x, end: extinction.y, mist: extinction.z, scale: inscattering.x }),
+            _ => None,
+        }
+    }
+
+    /// How much of what stands at `p` the fog hides from an eye at `eye`
+    /// (0 clear, 1 solid): the shader's mix weights, combined.
+    pub fn at(&self, eye: Vec3, p: Vec3) -> f32 {
+        let distance = eye.distance(p);
+        let lin = 1.0 - ((self.end - distance) / (self.end - self.start).max(1.0)).clamp(0.0, 1.0);
+        let mut mist = 0.0;
+        if self.mist > 0.0 {
+            let h = self.scale.max(0.5);
+            let (y0, y1) = (eye.y.max(0.0), p.y.max(0.0));
+            let (e0, e1) = ((-y0 / h).exp(), (-y1 / h).exp());
+            let dy = y1 - y0;
+            let od = if dy.abs() > 0.05 { self.mist * distance * h * (e0 - e1) / dy } else { self.mist * distance * e0 };
+            mist = 1.0 - (-od).exp();
+        }
+        1.0 - (1.0 - lin) * (1.0 - mist)
+    }
+}
+
+/// [r31-faraway] (P25-3) How bright a far light at the ground shows,
+/// `fog` being how much the fog hides it there: as the fog takes the
+/// ground it stands on, so it takes the light.
+pub(super) fn light_seen(fog: f32) -> f32 {
+    (1.0 - fog).clamp(0.0, 1.0)
+}
+
+/// [r31-faraway] A town's lit windows stand up out of the haze: a little
+/// of them shows through solid fog (the glow round them), all where its
+/// ground shows.
+pub(super) fn windows_seen(fog: f32) -> f32 {
+    0.45 + 0.55 * light_seen(fog)
+}
+
+/// [r31-faraway] (P25-3) A far town's two materials, as (rgba of the
+/// hazed skyline, alpha of its solid base): `fog` is how much the fog
+/// hides its ground (see [`FogCurve::at`]). In solid fog it is a haze shape in
+/// the fog's colour (its blocks fade into the haze from the ground up),
+/// `clear` showing, and the base is hidden; where its ground shows (a
+/// camera high up, the town nearer) the base shows it built on that
+/// ground, concrete grey by the daylight, mixed into the fog as the ground
+/// there is.
+pub(super) fn town_look(fog_rgb: [f32; 3], clear: f32, fog: f32, daylight: f32) -> ([f32; 4], f32) {
+    let lit = 0.10 + 0.32 * daylight;
+    let built = [lit, lit * 0.98, lit * 1.04];
+    let rgb: [f32; 3] = std::array::from_fn(|i| built[i] + (fog_rgb[i] - built[i]) * fog);
+    let seen = 1.0 - fog;
+    ([rgb[0], rgb[1], rgb[2], (clear * 0.92).max(seen).min(1.0)], seen)
 }
 
 /// How much night it is for the far lights.
@@ -326,39 +501,79 @@ pub(super) fn night(daylight: f32) -> f32 {
 
 /// The silhouettes take the fog's colour, the lights the night: a few
 /// material writes when they change.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn update_far_look(
     mut state: ResMut<FarRender>,
     look: Res<SkyLook>,
     lighting: Res<super::Lighting>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    fogs: Query<&DistanceFog, With<OrbitCamera>>,
+    fogs: Query<(&DistanceFog, &GlobalTransform), With<OrbitCamera>>,
     mut lights: Query<&mut Visibility, With<FarLights>>,
+    mut layers: Query<&mut Visibility, (With<TownLayer>, Without<FarLights>)>,
 ) {
-    let Some(fog) = fogs.iter().next() else { return };
-    let end = super::clouds::fog_range(&fog.falloff).map_or(nd_sim::landscape::SIGHT, |(_, e)| e);
+    let Some((fog, eye)) = fogs.iter().next() else { return };
+    // [r31-faraway] The shader's own fog curve; a camera with no fog the
+    // city knows sees clear.
+    let curve = FogCurve::of(&fog.falloff);
+    let eye = eye.translation();
     let c = fog.color.to_linear();
     let rgb = [c.red, c.green, c.blue];
     let heat = lighting.heat;
-    let clear = if heat { 0.0 } else { clarity(end) };
+    let clear = if heat { 0.0 } else { curve.map_or(1.0, |f| clarity(f.end)) };
     let dark = if heat { 0.0 } else { night(look.daylight) };
+    // [r31-faraway] The fog at each town's ground, then at each lamp
+    // square, in fiftieths.
+    let fog_of = |p: Vec3| (curve.map_or(0.0, |f| f.at(eye, p)) * 50.0).round() as u8;
+    let fogs_now: Vec<u8> = state.town_mats.iter().map(|t| fog_of(t.at)).chain(state.lamp_cells.iter().map(|(p, _)| fog_of(*p))).collect();
     if let Some((r0, c0, n0)) = state.look {
         let close = (0..3).all(|i| (r0[i] - rgb[i]).abs() < 0.002) && (c0 - clear).abs() < 0.01 && (n0 - dark).abs() < 0.01;
-        if close {
+        if close && fogs_now == state.town_fog {
             return;
         }
     }
     state.look = Some((rgb, clear, dark));
+    let shine = dark * (0.3 + 0.7 * clear);
+    let set_add = |materials: &mut Assets<StandardMaterial>, h: &Handle<StandardMaterial>, k: f32| {
+        if let Some(mut m) = materials.get_mut(h) {
+            m.base_color = Color::linear_rgb(k, k, k);
+        }
+    };
+    let towns = state.town_mats.len();
+    for (t, f) in state.town_mats.iter().zip(&fogs_now) {
+        let f = *f as f32 / 50.0;
+        let (c, solid) = town_look(rgb, clear, f, if heat { 0.0 } else { look.daylight });
+        if let Some(mut m) = materials.get_mut(&t.haze) {
+            m.base_color = Color::linear_rgba(c[0], c[1], c[2], c[3]);
+        }
+        if let Some(mut m) = materials.get_mut(&t.solid) {
+            m.base_color = Color::linear_rgba(c[0], c[1], c[2], solid);
+        }
+        // [r31-faraway] (review) The base only where it shows; the hazed
+        // copy not where the base is solid.
+        let (show_base, show_haze) = layer_shown(c[3], solid);
+        for (e, show) in [(t.base_e, show_base), (t.haze_e, show_haze)] {
+            if let Some(mut v) = e.and_then(|e| layers.get_mut(e).ok()) {
+                let want = if show { Visibility::Inherited } else { Visibility::Hidden };
+                if *v != want {
+                    *v = want;
+                }
+            }
+        }
+        set_add(&mut materials, &t.windows, shine * 3.0 * windows_seen(f));
+        set_add(&mut materials, &t.streets, shine * 3.0 * light_seen(f));
+    }
+    for ((_, h), f) in state.lamp_cells.iter().zip(&fogs_now[towns..]) {
+        set_add(&mut materials, h, shine * 3.0 * light_seen(*f as f32 / 50.0));
+    }
+    state.town_fog = fogs_now;
     if let Some(mut m) = state.haze_mat.as_ref().and_then(|h| materials.get_mut(h)) {
         m.base_color = Color::linear_rgba(rgb[0], rgb[1], rgb[2], clear * 0.92);
     }
-    let shine = dark * (0.3 + 0.7 * clear);
-    if let Some(mut m) = state.light_mat.as_ref().and_then(|h| materials.get_mut(h)) {
-        let k = shine * 3.0;
-        m.base_color = Color::linear_rgb(k, k, k);
+    if let Some(h) = state.light_mat.as_ref() {
+        set_add(&mut materials, h, shine * 3.0);
     }
-    if let Some(mut m) = state.glow_mat.as_ref().and_then(|h| materials.get_mut(h)) {
-        let k = shine * 0.5;
-        m.base_color = Color::linear_rgb(k, k, k);
+    if let Some(h) = state.glow_mat.as_ref() {
+        set_add(&mut materials, h, shine * 0.5);
     }
     let show = shine > 0.01;
     for mut v in &mut lights {
@@ -367,6 +582,14 @@ pub(super) fn update_far_look(
             *v = want;
         }
     }
+}
+
+/// [r31-faraway] (review) Which of a town's two layers to draw, from the
+/// hazed skyline's alpha and the solid base's: the base only where it
+/// shows at all, the hazed copy only while the base is not solid (and it
+/// has any alpha).
+pub(super) fn layer_shown(haze_alpha: f32, solid: f32) -> (bool, bool) {
+    (solid > 0.01, solid < 0.99 && haze_alpha > 0.001)
 }
 
 #[cfg(test)]
@@ -380,6 +603,85 @@ mod tests {
         assert!(clarity(1800.0) > 0.2 && clarity(1800.0) < 0.8);
         assert_eq!(night(1.0), 0.0);
         assert_eq!(night(0.0), 1.0);
+    }
+
+    /// [r31-faraway] (P25-3) A town in solid fog is a haze shape in the
+    /// fog's colour; one whose ground shows is drawn as built and solid;
+    /// in walk view (no clarity) a fogged town is gone.
+    #[test]
+    fn a_far_town_is_shaded_by_the_fog_at_its_distance() {
+        let fog = [0.6, 0.62, 0.66];
+        let lin = FogCurve { start: 1000.0, end: 5000.0, mist: 0.0, scale: 1.0 };
+        let at = |d: f32| lin.at(Vec3::ZERO, Vec3::new(d, 0.0, 0.0));
+        assert_eq!(at(500.0), 0.0);
+        assert_eq!(at(6000.0), 1.0);
+        assert!((at(3000.0) - 0.5).abs() < 1e-6);
+        let (hazed, base) = town_look(fog, 1.0, 1.0, 1.0);
+        assert_eq!(&hazed[..3], &fog[..]);
+        assert!((hazed[3] - 0.92).abs() < 1e-6);
+        assert_eq!(base, 0.0, "no solid base in solid fog");
+        let (built, base) = town_look(fog, 1.0, 0.0, 1.0);
+        assert_eq!((built[3], base), (1.0, 1.0), "solid where its ground shows");
+        assert!(built[0] < fog[0] - 0.1, "concrete, not haze: {built:?}");
+        assert_eq!(town_look(fog, 0.0, 1.0, 1.0).0[3], 0.0, "walk view: hidden in the fog");
+        let (night, _) = town_look(fog, 1.0, 0.0, 0.0);
+        assert!(night[0] < built[0], "darker by night");
+    }
+
+    /// [r31-faraway] (fix pass) The fog at a far place is the shader's:
+    /// the city's encoding read back, the low fog layer counted, thicker
+    /// low down; a fog the city does not use reads as none.
+    #[test]
+    fn the_fog_at_a_far_place_follows_the_shaders_curve() {
+        let sky = super::super::clouds::CloudSky::default();
+        let (falloff, _, _) = super::super::clouds::encode_fog(800.0, 5200.0, &sky);
+        let f = FogCurve::of(&falloff).expect("the city's fog");
+        assert_eq!((f.start, f.end), (800.0, 5200.0));
+        let eye = Vec3::new(0.0, 600.0, 0.0);
+        assert_eq!(f.at(eye, Vec3::new(9000.0, 20.0, 0.0)), 1.0, "past the end: solid");
+        let mid = f.at(eye, Vec3::new(3000.0, 20.0, 0.0));
+        assert!(mid > 0.4 && mid < 1.0, "{mid}");
+        let misty = FogCurve { mist: 0.0008, scale: 60.0, ..f };
+        assert!(misty.at(eye, Vec3::new(3000.0, 5.0, 0.0)) > mid, "the low fog layer adds");
+        assert!(misty.at(eye, Vec3::new(3000.0, 5.0, 0.0)) > misty.at(eye, Vec3::new(3000.0, 400.0, 0.0)), "thicker at the ground");
+        assert!(FogCurve::of(&FogFalloff::Exponential { density: 0.01 }).is_none());
+    }
+
+    /// [r31-faraway] (P25-3, night) Street lights and the lamps along the
+    /// ways go with the fog that hides their ground; windows keep a little
+    /// of their light up out of it.
+    #[test]
+    fn far_lights_go_with_the_fog_at_their_place() {
+        assert_eq!(light_seen(1.0), 0.0, "in solid fog the street lights are out");
+        assert_eq!(light_seen(0.0), 1.0);
+        assert!(windows_seen(1.0) > 0.3 && windows_seen(1.0) < 0.6);
+        assert_eq!(windows_seen(0.0), 1.0);
+        // Two layers: the base only where it shows, the hazed copy only
+        // where the base is not solid.
+        assert_eq!(layer_shown(0.92, 0.0), (false, true));
+        assert_eq!(layer_shown(1.0, 1.0), (true, false));
+        assert_eq!(layer_shown(0.92, 0.4), (true, true));
+        assert_eq!(layer_shown(0.0, 0.0), (false, false), "walk view: neither");
+    }
+
+    /// [r31-faraway] Lamps cut into squares keep every triangle, each with
+    /// its own corners, in a fixed order.
+    #[test]
+    fn lamps_split_by_square_keep_every_triangle() {
+        let mut m = MeshData::default();
+        for x in [100.0, 1500.0, 2900.0, -700.0] {
+            towns::light_dot(&mut m, Vec3::new(x, 10.0, 50.0), 3.0, [1.0, 0.5, 0.2]);
+        }
+        let cells = split_by_cell(&m, LAMP_CELL);
+        assert_eq!(cells.len(), 4);
+        assert_eq!(cells.iter().map(|(_, c)| c.indices.len()).sum::<usize>(), m.indices.len());
+        assert_eq!(cells.iter().map(|(_, c)| c.positions.len()).sum::<usize>(), m.positions.len());
+        for (mid, c) in &cells {
+            assert!(c.positions.iter().all(|p| (p[0] - mid.x).abs() <= LAMP_CELL * 0.5 + 3.0));
+            assert!(c.indices.iter().all(|&i| (i as usize) < c.positions.len()));
+            assert_eq!(c.colors.len(), c.positions.len());
+        }
+        assert_eq!(split_by_cell(&m, LAMP_CELL).iter().map(|(p, _)| *p).collect::<Vec<_>>(), cells.iter().map(|(p, _)| *p).collect::<Vec<_>>());
     }
 
     #[test]

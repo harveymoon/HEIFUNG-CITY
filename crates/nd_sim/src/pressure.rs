@@ -588,6 +588,16 @@ impl Pressure {
         Pressure { kind, wanted, have, struggling, gap, strength: gap.clamp(0.0, 1.0), why, held: None }
     }
 
+    /// [r31-people] As `new`, with `wanted` capped at `base` (what stands
+    /// already) plus `MAX_WANTED`, not at `MAX_WANTED` itself.
+    fn new_over(kind: PressureKind, wanted: f32, base: f32, supply: &Supply, why: String) -> Pressure {
+        let mut p = Pressure::new(kind, 0.0, supply, why);
+        p.wanted = wanted.clamp(0.0, base + MAX_WANTED);
+        p.gap = p.wanted - p.have as f32;
+        p.strength = p.gap.clamp(0.0, 1.0);
+        p
+    }
+
     /// Strong enough to open one more.
     pub fn wants_more(&self) -> bool {
         self.gap >= OPEN_GAP
@@ -749,6 +759,14 @@ pub fn assess(s: &Signals, supply: &Supply) -> Vec<Pressure> {
             }
         };
         let mut p = Pressure::new(kind, wanted, supply, why);
+        // [r31-people] (PT31-21) A contractor's want is the ones open plus
+        // the jobs going out of town: capped at `MAX_WANTED` it read "8
+        // wanted, 8 have" in DC2 with 100+ sites a day let out of town, and
+        // no ninth ever opened. The cap holds the unmet part only.
+        if kind == PressureKind::Contractor {
+            let open = supply.open[BusinessKind::Contractor.index()] as f32;
+            p = Pressure::new_over(kind, wanted, open, supply, p.why);
+        }
         // [r17-goods] The new chains: what the town imports, against what
         // the businesses standing would make (they are counted in by `have`).
         if let Some((r, per)) = import_pressure(kind) {
@@ -857,6 +875,15 @@ impl PressureState {
     /// Still waiting to see what the last one it opened does.
     pub fn settling(&self, k: PressureKind, day: u64, sites: u32) -> bool {
         let last = self.last_opened_day.get(k.index()).copied().unwrap_or(0);
+        // [r31-people] (PT31-21) A town letting its building sites out of
+        // town by the dozen starts its builders' yards two at a time, a
+        // day apart: one a fortnight (a yard is itself a site for ~13 days)
+        // never caught up.
+        if k == PressureKind::Contractor {
+            let gap = self.reading(k).map_or(0.0, |r| r.gap);
+            let at_once = if gap >= 3.0 { 2 } else { 1 };
+            return sites >= at_once || (last > 0 && day < last + 1);
+        }
         sites > 0 || (last > 0 && day < last + SETTLE_DAYS)
     }
 }
@@ -931,6 +958,29 @@ mod tests {
 
     fn get(v: &[Pressure], k: PressureKind) -> Pressure {
         v.iter().find(|p| p.kind == k).unwrap().clone()
+    }
+
+    /// [r31-people] (PT31-21) DC2 day 68: 8 contractors open and 131 sites
+    /// a day let out of town read "wanted 8, have 8, gap 0": the cap was
+    /// on the count, so a ninth never opened. The cap is on the unmet part.
+    #[test]
+    fn contractors_keep_opening_past_eight_while_jobs_go_out_of_town() {
+        let s = Signals { outside_contracts: 131.0, local_contracts: 10.0, ..Default::default() };
+        let p = get(&assess(&s, &supply_with(BusinessKind::Contractor, 8)), PressureKind::Contractor);
+        assert!(p.wants_more() && p.gap >= 7.9, "{p:?}");
+        assert!(p.wanted <= 8.0 + MAX_WANTED);
+        // Nothing going out of town: no more wanted.
+        let s = Signals { outside_contracts: 0.0, ..Default::default() };
+        assert!(!get(&assess(&s, &supply_with(BusinessKind::Contractor, 8)), PressureKind::Contractor).wants_more());
+        // Two yards may go up at once while the gap is wide, one a day.
+        let mut st = PressureState::default();
+        st.readings = assess(&Signals { outside_contracts: 131.0, ..Default::default() }, &supply_with(BusinessKind::Contractor, 8));
+        assert!(!st.settling(PressureKind::Contractor, 10, 1), "a second yard while one is built");
+        assert!(st.settling(PressureKind::Contractor, 10, 2));
+        st.last_opened_day = vec![0; PressureKind::ALL.len()];
+        st.last_opened_day[PressureKind::Contractor.index()] = 10;
+        assert!(st.settling(PressureKind::Contractor, 10, 0), "one a day");
+        assert!(!st.settling(PressureKind::Contractor, 11, 0));
     }
 
     #[test]

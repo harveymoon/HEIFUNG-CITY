@@ -157,6 +157,8 @@ mod taxis;
 mod food_trucks;
 /// [waterfront] Private jetties off waterfront lots.
 mod shore;
+/// [r31-island] (PT31-6) The hour's beach crowd drawn with today's figure.
+mod beach_crowd;
 
 // [refactor/app] render.rs split into these modules (review 3.1).
 mod mesh_util;
@@ -182,6 +184,8 @@ mod citizens;
 pub(crate) use citizens::{drawn_shop_door, ferry_queue_of, lunch_pose};
 pub(crate) use observatory::forget_city as forget_drawn_city;
 mod vehicles;
+// [r31-vehicles] (PT31-4) The steering model that poses road vehicles.
+mod vehicle_pose;
 // [r18-detail] Cars parked on lots and decks as vehicles.
 mod lot_cars;
 // [r17-cars] One paint material for every vehicle body.
@@ -409,7 +413,7 @@ struct RenderState {
     /// buckets it was generated from.
     vacant_chunks: HashMap<ChunkKey, (u64, Vec<Entity>)>,
     /// Roads version and zone count the open-ground scatter was built for.
-    scatter_signature: Option<(u64, usize, u64)>,
+    scatter_signature: Option<(u64, usize, u64, u64)>,
     /// Which chunk each drawn building sits in, so a changed or removed
     /// building can mark its chunk dirty.
     /// [r10-chunk-hitch] With the layer of the chunk it is drawn in.
@@ -587,6 +591,7 @@ impl Plugin for RenderPlugin {
         app.add_systems(PostUpdate, holo::hide_surface_extras.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate));
         app.add_systems(Update, (subway::sync_metro_tunnels, subway::sync_metro_trains).in_set(SimSet::Sync).after(sync_trains).before(holo::apply_depth));
         app.add_systems(Update, subway::sync_platform_figures.in_set(SimSet::Sync).after(holo::apply_depth));
+        app.add_systems(Update, beach_crowd::sync_beach_crowd.in_set(SimSet::Sync).after(sync_citizens).before(lift_spawned));
         app.add_systems(Update, (turbines::sync_turbines, observatory::sync_observatories, solar::sync_solar, haze::sync_haze, street_steam::sync_street_steam, gulls::sync_gulls, wildlife::sync_wildlife, ground::forest_lod, grime::sync_grime, foot_wear::sync_foot_wear, foot_wear::sync_foot_wear_layer, yards::sync_yards, layers::sync_layers, survey::sync_land_layer, lights::update_window_lights).chain().in_set(SimSet::Sync).after(sync_trains).before(update_daylight));
         app.init_resource::<yards::YardRender>();
         app.init_resource::<climate::SceneClock>().add_systems(Update, climate::tick_scene_clock.in_set(SimSet::Input));

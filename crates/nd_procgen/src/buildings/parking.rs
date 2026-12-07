@@ -180,8 +180,12 @@ mod tests {
         // [r25-flags] The decks' layout is the sim's now (`bays_in`).
         let along = nd_sim::parking_layout::bays_in(&poly, 1.8);
         assert!(along.len() >= 20, "{} bays", along.len());
-        for (p, _) in &along {
+        for (p, yaw) in &along {
             assert!(nd_sim::zoning::point_in_polygon(*p, &poly));
+            // [r31-faraway] (r25-flags review: the test lost its point)
+            // The rows run along the wedge: every car faces square to it.
+            let heading = Vec2::from_angle(*yaw);
+            assert!(heading.dot(d).abs() < 0.05, "a bay at {p} faces {yaw:.2} rad, not square to the wedge");
         }
     }
 }

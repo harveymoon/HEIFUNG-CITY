@@ -418,6 +418,8 @@ impl World {
         if self.parks.parks.is_empty() {
             return;
         }
+        // [r31-people] Closing time: everyone in a park that has shut goes.
+        self.close_parks();
         let mut here: HashMap<BuildingId, (u32, u16)> = HashMap::new();
         for c in self.citizens.values() {
             let at = match &c.activity {
@@ -436,6 +438,98 @@ impl World {
             let (v, h) = here.get(a).copied().unwrap_or_default();
             s.visits_today += v;
             s.homeless_today = s.homeless_today.max(h);
+        }
+    }
+
+    /// [r31-people] (PT31-27 (c), Harvey: "Parks in most districts close
+    /// at night") A park's opening hours by its district's story: round the
+    /// clock where the story lives at night (a late licence or the night
+    /// life: Afterglow Mile, the Walled Quarter) and on the Promenade, or
+    /// when the park is lit and kept safe (`ParkState::lit`); the quiet
+    /// stories' parks shut at dusk; the rest at about 22:00. All open at 6.
+    pub fn park_hours(&self, b: BuildingId) -> crate::clock::Hours {
+        use crate::clock::Hours;
+        use crate::parks::{PARK_CLOSES, PARK_CLOSES_AT_DUSK, PARK_OPENS};
+        let Some(bld) = self.buildings.get(b) else { return Hours::ALWAYS };
+        if bld.land_use != LandUse::Park {
+            return bld.opening_hours();
+        }
+        if self.parks.anchor(b).and_then(|a| self.parks.parks.get(&a)).is_some_and(|s| s.lit) {
+            return Hours::ALWAYS;
+        }
+        let at = self.lots.get(bld.lot).map_or(Vec2::ZERO, |l| l.center);
+        let story = self.districts.story_at(at).and_then(|d| d.story);
+        match story {
+            Some(s) => {
+                let def = s.def();
+                if def.factors.nightlife || def.policies.late_hours || def.key == "promenade" {
+                    Hours::ALWAYS
+                } else if matches!(def.key, "quiet_acres" | "eco_village" | "old_town_charter" | "founders_campus") {
+                    Hours::new(PARK_OPENS, PARK_CLOSES_AT_DUSK)
+                } else {
+                    Hours::new(PARK_OPENS, PARK_CLOSES)
+                }
+            }
+            None => Hours::new(PARK_OPENS, PARK_CLOSES),
+        }
+    }
+
+    /// [r31-people] Is park building `b` open this hour?
+    pub fn park_open_now(&self, b: BuildingId) -> bool {
+        self.park_hours(b).contains(self.clock.hour() as u8)
+    }
+
+    /// [r31-people] Open now and still in the next hour: an outing planned
+    /// now gets there and has time in it (one planned at 21:30 for a park
+    /// that shuts at 22:00 met a shut gate).
+    pub fn park_open_for_an_outing(&self, b: BuildingId) -> bool {
+        let h = self.park_hours(b);
+        let hour = self.clock.hour() as u8;
+        h.always() || (h.contains(hour) && h.contains((hour + 1) % 24))
+    }
+
+    /// [r31-people] Light a park and keep it safe at night (open round the
+    /// clock), or not. Err: not a park.
+    pub fn set_park_lit(&mut self, b: BuildingId, lit: bool) -> Result<(), String> {
+        let a = self.parks.anchor(b).ok_or("not a park")?;
+        let s = self.parks.parks.get_mut(&a).ok_or("not a park")?;
+        s.lit = lit;
+        self.parks.version += 1;
+        Ok(())
+    }
+
+    /// [r31-people] On the hour: people sitting or strolling in a park
+    /// that has shut leave for home.
+    fn close_parks(&mut self) {
+        let hour = self.clock.hour() as u8;
+        let mut shut: HashMap<BuildingId, bool> = HashMap::new();
+        let mut out: Vec<(CitizenId, BuildingId)> = Vec::new();
+        for (id, c) in self.citizens.iter() {
+            let at = match &c.activity {
+                Activity::Sitting { park, .. } => *park,
+                Activity::Visiting(b) => *b,
+                _ => continue,
+            };
+            if self.buildings.get(at).is_none_or(|b| b.land_use != LandUse::Park) {
+                continue;
+            }
+            let closed = *shut.entry(at).or_insert_with(|| !self.park_hours(at).contains(hour));
+            if closed {
+                out.push((id, at));
+            }
+        }
+        let tick = self.clock.tick;
+        for (id, park) in out {
+            let name = self.buildings[park].name.clone();
+            let home = self.citizens[id].home;
+            self.leave_building(id);
+            self.citizens[id].activity = Activity::Idle;
+            self.citizens[id].thought = format!("{name} is closing for the night.");
+            self.parks.closing_left_total += 1;
+            match home {
+                Some(h) => self.travel_to(id, Some(h), Purpose::Home),
+                None => self.citizens[id].next_decision_tick = tick,
+            }
         }
     }
 

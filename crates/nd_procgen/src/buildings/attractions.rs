@@ -418,7 +418,9 @@ pub fn art_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let pal = c.palette;
     forecourt(g, c, mul(pal.paving, 1.15));
     let hall = share_rect(c, 0.58, 0.66, 0.36, 0.28);
-    let h = 13.0;
+    // [r31-island] (PT31-3) Galleries 13 m on the old small site, up to
+    // 24 m on a real one (a gallery wing of a city museum 18-30 m).
+    let h = grand_h(c, 13.0, 0.4, 24.0);
     block(g, c, Stone, &hall, 0.0, h, WHITE_STONE);
     let glass = pick(rng, &pal.glass);
     for face in c.faces(&hall) {
@@ -502,6 +504,14 @@ fn point_in_polygon_local(poly: &[Vec2], p: Vec2) -> bool {
     nd_sim::zoning::point_in_polygon(p, poly)
 }
 
+/// [r31-island] (PT31-3) A grand building's height on its site: `base` on
+/// the small site it was drawn for before (an old one keeps its look),
+/// growing with the site (`per_m` of its inradius) to the real building's
+/// `max` on a site of the real size (`docs/scale/buildings.md`).
+fn grand_h(c: &Ctx, base: f32, per_m: f32, max: f32) -> f32 {
+    (inradius(&c.poly) * per_m).clamp(base, max.max(base))
+}
+
 /// A natural history and science museum: a long hall under a glass
 /// barrel vault, a planetarium dome ringed in neon, a sauropod skeleton
 /// on the forecourt and a rocket at the corner.
@@ -510,7 +520,8 @@ pub fn science_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let pal = c.palette;
     forecourt(g, c, mul(pal.paving, 1.05));
     let hall = share_rect(c, 0.4, 0.66, 0.3, 0.26);
-    let h = 9.0;
+    // [r31-island] (PT31-3) Up to 20 m under the vault on a real site.
+    let h = grand_h(c, 9.0, 0.32, 20.0);
     let panel = mix(pick(rng, &pal.panel), [0.85, 0.83, 0.78], 0.6);
     extrude(g, f, Panel, &hall, 0.0, h, panel);
     let (hlo, hhi) = bounds(&hall);
@@ -632,7 +643,9 @@ pub fn history_museum(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let rise = 0.3;
     plinth(g, c, &body, steps, rise, 0.6, Stone, mul(stone, 0.9));
     let base = steps as f32 * rise;
-    let h = 11.0;
+    // [r31-island] (PT31-3) Up to 24 m (the Natural History Museum's
+    // front range is ~25 m to the cornice).
+    let h = grand_h(c, 11.0, 0.4, 24.0);
     block(g, c, Stone, &body, base, base + h, stone);
     let front = c.front_face(&body);
     // The colonnade before the front face.
@@ -1530,7 +1543,9 @@ pub fn concert_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     let pal = c.palette;
     forecourt(g, c, mul(pal.paving, 1.08));
     let podium = share_rect(c, 0.5, 0.58, 0.42, 0.32);
-    let ph = 3.0;
+    // [r31-island] (PT31-3) The podium 3 m on the old small site, up to 7 m
+    // (the Opera House's stands ~6 m over the forecourt).
+    let ph = grand_h(c, 3.0, 0.1, 7.0);
     plinth(g, c, &podium, 3, 0.25, 0.9, Stone, mul(pal.stone, 1.1));
     block(g, c, Stone, &podium, 0.0, ph, mul(pal.stone, 1.15));
     let pfront = c.front_face(&podium);
@@ -1561,7 +1576,9 @@ pub fn concert_hall(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         let scale = 1.0 - 0.2 * k as f32;
         let mut bw = short * 0.46 * scale;
         let bd = long * 0.16 * scale;
-        let hgt = (short * 0.8 * scale).clamp(8.0, 30.0);
+        // [r31-island] (PT31-3) Up to the Opera House's 67 m on a real site
+        // (it was held to 30 m).
+        let hgt = (short * 0.8 * scale).clamp(8.0, 67.0 * scale);
         let c0 = mid + fwd * (long * 0.3 - k as f32 * long * 0.27);
         // Narrowed until its corners and its bulge stand on the lot.
         while bw > 2.0 && ![c0 + side * bw, c0 - side * bw, c0 - fwd * (bd * 1.5), c0 + fwd * (bd * 0.5)].iter().all(|p| fits(c, *p, 0.3, 0.4)) {
@@ -1767,7 +1784,9 @@ pub fn convention_centre(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         return;
     }
     let (lo, hi) = bounds(&hall);
-    let h = 13.0;
+    // [r31-island] (PT31-3) Exhibition halls 13 m on the old small site, up
+    // to 26 m on a real one (column-free halls 20-30 m).
+    let h = grand_h(c, 13.0, 0.36, 26.0);
     let wall = [0.78, 0.8, 0.84];
     // The back and the ends, panelled; the front all glass.
     extrude(g, f, Panel, &hall, 0.0, h, wall);
@@ -1846,7 +1865,9 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         return;
     }
     let (lo, hi) = bounds(&nave);
-    let wall_h = 16.0;
+    // [r31-island] (PT31-3) The nave's walls 16 m on the old small site, up
+    // to 30 m on a real one (Notre-Dame's vault 33 m, its towers 69 m).
+    let wall_h = grand_h(c, 16.0, 0.4, 30.0);
     block(g, c, Stone, &nave, 0.0, wall_h, stone);
     // A pitched roof of dark lead along the nave.
     let ridge = wall_h + (hi.x - lo.x) * 0.55;
@@ -1887,8 +1908,8 @@ pub fn cathedral(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
     }
     // The west front: twin towers and their spires, the rose window and
     // the doors.
-    let tower_w = ((hi.x - lo.x) * 0.38).clamp(4.0, 9.0);
-    let th = wall_h + 18.0;
+    let tower_w = ((hi.x - lo.x) * 0.38).clamp(4.0, 9.0f32.max(wall_h * 0.45));
+    let th = wall_h + 18.0f32.max(wall_h * 1.25);
     for s in [-1.0f32, 1.0] {
         let cu = mid_u + s * ((hi.x - lo.x) * 0.5 + tower_w * 0.35);
         let t = fit_inside(c, &rect(cu, lo.y + tower_w * 0.5, tower_w * 0.5, tower_w * 0.5));

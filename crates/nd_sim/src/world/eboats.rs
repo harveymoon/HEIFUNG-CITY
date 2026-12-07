@@ -321,6 +321,7 @@ impl World {
                 duty: None,
                 barge: None,
                 clear: Default::default(),
+                ..Default::default()
             });
         }
     }

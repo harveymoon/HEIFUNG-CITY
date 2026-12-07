@@ -112,9 +112,34 @@ the same ticks).
   the crane should grow with them (both files together). Its legs are 12 m apart across the quay;
   real rail gauges start at 15.24 m (50 ft).
 
+## Grand civic buildings (r31-island, PT31-3)
+
+Harvey's flag (The Glass Sails Concert Hall on the island city): "pretty small for a grand building".
+The landmarks' sites were 0.18-0.32 ha (`ATTRACTION_AREA`) and the stadium's 0.24 ha, so a museum
+stood on a few house plots and the opera's sails were held to 30 m. References (footprint or site,
+height), and what the game asks for now (`nd_sim/src/services/kinds.rs`, Mid tier; the stadium
+0.75x / 1.6x at Low / High):
+
+| Building | Real references | Site now (was) | Height now (was) |
+|---|---|---|---|
+| Opera and concert hall | Sydney Opera House 1.8 ha, sails 67 m; Walt Disney Concert Hall block 1.5 ha, 55 m; Elbphilharmonie ~1 ha | 1.2 ha (0.26) | sails to 67 m, podium to 7 m (30 m, 3 m) |
+| Art museum | Tate Modern ~1.4 ha; a city art museum 0.5-1 ha, galleries 18-30 m | 0.7 ha (0.22) | 13-24 m by site (13 m) |
+| Science museum | Science Museum London ~1.2 ha | 0.8 ha (0.26) | vault 9-20 m (9 m) |
+| History museum | Natural History Museum London 1.7 ha, front range ~25 m | 0.8 ha (0.18) | 11-24 m (11 m) |
+| Aquarium | Monterey Bay Aquarium ~1.2 ha of building | 0.6 ha (0.24) | as before |
+| Convention centre | exhibition centres 1.5-10 ha, halls 20-30 m clear | 1.6 ha (0.32) | 13-26 m (13 m) |
+| Cathedral | Notre-Dame 0.55 ha of church (128 x 48 m), vault 33 m, towers 69 m | 0.7 ha with its square (0.2) | walls 16-30 m, towers to ~68 m (34 m) |
+| Casino resort | Las Vegas resorts 5-30 ha; a city casino hotel ~1 ha | 1.2 ha (0.36) | as before |
+| House of culture | a fan of concert halls, ~0.4-0.6 ha | 0.5 ha (0.28) | as before |
+| Stadium | pitch 105 x 68 m = 0.71 ha (FIFA); smallest real stadiums ~2 ha, 20-35 m to the rim | left at 0.24 ha (see Left) | rim rises with the bowl on a bigger site, to 16 / 28 / 40 m (6 / 12 / 20 m) |
+
+The heights grow with the site (`grand_h` in `nd_procgen/src/buildings/attractions.rs`): a building
+already standing on its old small site keeps its look and its lot; a new one or a rebuild asks for
+the real site. The parks, zoo, pier, observatory and the architects' smaller pieces keep their sizes.
+
 ## Left
 
-- [ ] Stadium site size: a stadium's lot is 1,800-3,840 m² (`ServiceKind::Stadium.min_area`), but
+- [ ] (r31-island tried 1.4 ha: the example city generator's perfect city, the stadium game-day tests' towns and the site rule "a long thin strip" all refused it; those need room first) Stadium site size: a stadium's lot is 1,800-3,840 m² (`ServiceKind::Stadium.min_area`), but
   a football pitch alone is 105 x 68 m = 7,140 m² (FIFA / UEFA) and the smallest real stadiums
   cover ~2 ha. The bowl shrinks to fit the lot, so its pitch is a miniature (an ellipse about 50 x 37 m on
   a 60 x 60 m lot; 87 x 65 m even on the catalogue's 130 x 110 m one). Fixing it means a bigger `min_area` (a sim change to placement), Harvey's call.

@@ -154,7 +154,7 @@ pub(super) fn zoom_to(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     if ctx.mode.street() {
         *ctx.mode = CameraMode::Orbit;
     }
-    ctx.fly.to(goal, Some(d.clamp(12.0, 2500.0)), Some(pitch.unwrap_or(0.62)));
+    ctx.fly.to(goal, Some(d.clamp(crate::camera::ORBIT_MIN, crate::camera::orbit_max(&ctx.sim.world))), Some(pitch.unwrap_or(0.62)));
     let from = ctx.cams.iter().next().map(|c| SVec2::new(c.target.x, c.target.z));
     let trip = from.map_or(0.0, |f| f.distance(at));
     Ok(json!({ "to": what, "at": v2(at), "distance": round(d), "seconds": round((0.7 + trip / 1400.0).clamp(0.7, 2.2)) }))

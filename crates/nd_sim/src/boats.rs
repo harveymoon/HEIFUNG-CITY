@@ -412,6 +412,14 @@ pub struct Boat {
     /// tick and lies now, keeping clear of other hulls.
     #[serde(default, skip_serializing_if = "crate::ports::clear_is_zero")]
     pub clear: [Vec2; 2],
+    /// [r31-people] (PT31-28) Who is aboard on the trip out (its owner
+    /// first): a private boat never sails empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aboard: Vec<crate::citizens::CitizenId>,
+    /// [r31-people] Its owner on the way to the marina to take it out
+    /// (who, and since when).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boarding: Option<(crate::citizens::CitizenId, u64)>,
 }
 
 /// [r18-eboats] Where an emergency boat puts its crew ashore (or stands
@@ -592,6 +600,12 @@ pub struct PrivateBoats {
     pub trips_yesterday: u32,
     #[serde(default)]
     pub most_out_today: u32,
+    /// [r31-people] Owners sent to the marina to take their boat out, and
+    /// outings called off (they never got there), today.
+    #[serde(default)]
+    pub boarding_today: u32,
+    #[serde(default)]
+    pub called_off_today: u32,
     /// [r18-eboats] What the stations and docks were when the emergency
     /// boats were last placed (`World::sync_station_boats`).
     #[serde(default)]

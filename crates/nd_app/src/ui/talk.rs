@@ -60,6 +60,10 @@ pub fn section(ui: &mut egui::Ui, w: &mut crate::sim_thread::SimCore, rt: &mut C
                 if l.stand_in {
                     r.on_hover_text("Answered by the offline stand-in, from their records");
                 }
+                // [r31-people] What they did because of the chat.
+                if let Some(a) = &l.action {
+                    ui.label(egui::RichText::new(format!("  > {a}")).italics().color(GOLD)).on_hover_text("An action the chat led to, checked and carried out by the city");
+                }
             }
             ui.add_space(2.0);
         }

@@ -139,6 +139,29 @@ fn a_loading_barge_takes_the_neighbouring_sites_loads() {
     assert!(w.site_load_in_transit(home) && w.site_load_in_transit(isle));
     assert!(w.site_loads_where(home).is_some_and(|t| t.contains("1 on the works barge")), "{:?}", w.site_loads_where(home));
     assert!(w.site_barge_note(home).is_some_and(|t| t.contains("loading 1 load")), "{:?}", w.site_barge_note(home));
+    // [r31-faraway] (r25-flags review) One barge takes a deck's worth of
+    // loads; the next load starts another barge.
+    for _ in 2..crate::world::barges::BARGE_LOADS {
+        assert!(w.queue_barge_load(load(home)));
+    }
+    assert_eq!(barges(&w), b0 + 1, "a full barge's worth on one barge");
+    // (The first site's: the neighbour has no barge run of its own here.)
+    assert!(w.queue_barge_load(load(isle)));
+    assert_eq!(barges(&w), b0 + 2, "the load past a full barge goes on the next one");
+    assert!(w.boats.boats.values().filter_map(|b| b.barge.as_ref()).all(|r| r.loads.len() <= crate::world::barges::BARGE_LOADS));
+    // [r31-faraway] (fix pass) A lorry still on the road with the first
+    // site's load holds the barge that can take it, not the full one.
+    let runs: Vec<crate::world::barges::BargeRun> = w.boats.boats.values().filter_map(|b| b.barge.clone()).collect();
+    let full = runs.iter().find(|r| r.loads.len() >= crate::world::barges::BARGE_LOADS).expect("a full barge").clone();
+    let open = runs.iter().find(|r| r.loads.len() < crate::world::barges::BARGE_LOADS).expect("the next barge").clone();
+    assert_eq!((full.site, open.site), (isle, isle));
+    let lane = (0..w.traffic.net.lanes.len()).find(|&l| w.traffic.net.lanes[l].length > 1.0).expect("a lane") as crate::traffic::LaneId;
+    let car = w.traffic.spawn_car(crate::citizens::CitizenId::default(), Some(load(isle)), vec![lane], 0.0, 1.0, 0);
+    w.boats.barge_feeders.push(crate::world::barges::BargeFeeder { car, quay: full.from.unwrap_or_default(), site: isle, since: w.clock.tick });
+    assert!(!w.feeder_due(&full), "a full barge does not wait for loads it cannot take");
+    assert!(w.feeder_due(&open), "the next barge waits for its lorry");
+    w.boats.barge_feeders.clear();
+    w.traffic.remove_car(car);
     // With every barge out, a site with no barge of its own nearby is told why.
     let run = w.boats.boats.values().find_map(|b| b.barge.clone()).unwrap();
     let far = crate::world::barges::BargeRun { phase: BargePhase::Sailing, ..run };
@@ -149,4 +172,20 @@ fn a_loading_barge_takes_the_neighbouring_sites_loads() {
     let (_, own) = w.boats.boats.iter().find(|(_, b)| b.barge.as_ref().is_some_and(|r| r.phase == BargePhase::Loading)).map(|(id, b)| (id, b.clone())).unwrap();
     assert!(w.barge_refusal(home).is_none(), "the barge loading next door still takes it");
     let _ = own;
+}
+
+/// [r31-faraway] (r25-flags review) A shared barge's hire is split by the
+/// loads each site has aboard, and paid in full.
+#[test]
+fn a_shared_barges_hire_is_split_by_the_loads() {
+    let mut ids: slotmap::SlotMap<BuildingId, ()> = slotmap::SlotMap::with_key();
+    let (a, b, c) = (ids.insert(()), ids.insert(()), ids.insert(()));
+    let load = |to: BuildingId| crate::traffic::Cargo { from: BuildingId::default(), to, resource: Resource::Concrete, amount: 2.0, price: 0.0 };
+    let shares = crate::world::barges::hire_shares(a, &[load(a), load(b), load(a), load(a)], 650.0);
+    assert_eq!(shares.len(), 2);
+    assert_eq!(shares[0].0, a);
+    assert!((shares[0].1 - 487.5).abs() < 0.01 && (shares[1].1 - 162.5).abs() < 0.01, "{shares:?}");
+    let thirds = crate::world::barges::hire_shares(a, &[load(a), load(b), load(c)], 1400.0);
+    assert!((thirds.iter().map(|(_, v)| v).sum::<f32>() - 1400.0).abs() < 1e-3, "paid in full");
+    assert_eq!(crate::world::barges::hire_shares(c, &[], 650.0), vec![(c, 650.0)], "nothing aboard: the caller pays");
 }

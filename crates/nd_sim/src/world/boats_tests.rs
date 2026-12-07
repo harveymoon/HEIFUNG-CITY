@@ -37,6 +37,13 @@ fn fill_berths(w: &mut World, marina: BuildingId) -> usize {
     let (_, berths) = marina_layout(&port, &w.landscape);
     for (i, berth) in berths.iter().enumerate() {
         let owner = w.households.insert(crate::citizens::Household { money: 1e6, ..Default::default() });
+        // [r31-people] Its owner, about by the marina's door with the day
+        // free: a boat only sails with someone aboard.
+        let at = w.building_entrance(marina).unwrap();
+        let skipper = w.citizens.insert(crate::citizens::Citizen::newcomer(format!("Skipper {i}"), 500 + i as u64, 45, None, Some(owner), at, 0));
+        w.citizens[skipper].activity = Activity::Idle;
+        w.citizens[skipper].next_decision_tick = u64::MAX / 2;
+        w.households[owner].members.push(skipper);
         let seed = crate::hash::mix2(91, i as u64);
         let kind = if berth.yacht { BoatKind::Yacht } else { BoatKind::ALL[i % 5] };
         w.boats.boats.insert(Boat { kind, name: boat_name(seed, kind), owner, dock: marina, slot: i as u16, berth: berth.pos, berth_yaw: berth.yaw, seed, ..Default::default() });
@@ -84,13 +91,65 @@ fn boats_go_out_on_a_fine_saturday_and_are_home_before_dark() {
     let n = fill_berths(&mut w, marina);
     assert!(n >= 6, "a large marina has berths: {n}");
     let (trips, most, homes) = saturday(&mut w);
-    assert!(trips >= 4, "a fine Saturday: {trips} trips from {n} boats");
+    // [r31-people] Each boat needs its owner free and awake now (one
+    // skipper a household here, tiring through the day): fewer than the
+    // 4+ the boats made sailing by themselves.
+    assert!(trips >= 3, "a fine Saturday: {trips} trips from {n} boats");
     assert!(most >= 1, "out on the water: {most}");
     assert!(!homes.is_empty(), "and back");
     assert_eq!(w.boats.out(), 0, "all home by dark");
     for b in w.boats.boats.values() {
         assert!(b.trips <= 3, "{} went out {} times", b.name, b.trips);
     }
+}
+
+/// [r31-people] (PT31-28) Harvey's 'Water Colour' cruised with nobody
+/// aboard while its owner was cycling to the zoo. A boat now goes out only
+/// with its owner aboard: they walk to the marina, board, are "out on" it
+/// until it is back, then come ashore; the card lists them.
+#[test]
+fn a_boat_goes_out_only_with_its_owner_aboard() {
+    let (mut w, marina) = marina_town();
+    fill_berths(&mut w, marina);
+    w.clock = crate::clock::SimClock::starting_at(5, 6, 0);
+    let mut minds = IdleMind;
+    let mut seen_aboard = 0;
+    while w.clock.hour() < 20 {
+        w.weather.cloud = 0.2;
+        w.weather.temp_c = 24.0;
+        w.weather.wind = 0.2;
+        w.tick(&mut minds);
+        for b in w.boats.boats.values().filter(|b| b.trip.is_some()) {
+            assert!(!b.aboard.is_empty(), "{} out with nobody aboard", b.name);
+            let who = b.aboard[0];
+            assert_eq!(w.citizens[who].household, Some(b.owner), "its owner's household at the helm");
+            assert!(w.activity_line(who).starts_with("out on the"), "{}", w.activity_line(who));
+            seen_aboard += 1;
+        }
+    }
+    assert!(seen_aboard > 0, "boats went out");
+    assert!(w.boats.boats.values().all(|b| b.aboard.is_empty()), "everyone ashore when the boats are in");
+    let skipper = w.citizens.iter().find(|(_, c)| c.memories.iter().any(|m| m.text.starts_with("Took the"))).map(|(id, _)| id).expect("someone took their boat out");
+    assert!(!w.on_a_boat(skipper));
+    assert!(!w.boats_of(skipper).is_empty(), "their boat is in their holdings");
+}
+
+/// [r31-people] Who can keep what: a cashier's purse keeps no boat; a
+/// comfortable household a small one; a yacht only the truly wealthy.
+#[test]
+fn boats_fit_their_owners_means() {
+    let (mut w, _) = marina_town();
+    let mut hh = |money: f32, income: f32| {
+        let h = w.households.insert(crate::citizens::Household { money, ..Default::default() });
+        let c = w.citizens.insert(crate::citizens::Citizen::newcomer("Ash Tanaka".into(), 7, 22, None, Some(h), Vec2::ZERO, 0));
+        w.citizens[c].income = income;
+        w.households[h].members.push(c);
+        h
+    };
+    let (cashier, comfortable, wealthy) = (hh(403.0, 160.0), hh(5_000.0, 180.0), hh(60_000.0, 400.0));
+    assert_eq!(w.boat_means(cashier), 0, "no boat on $403");
+    assert_eq!(w.boat_means(comfortable), 1);
+    assert_eq!(w.boat_means(wealthy), 2);
 }
 
 #[test]

@@ -33,6 +33,10 @@ name = "ads_probe"
 required-features = ["probes"]
 
 [[example]]
+name = "far_towns_probe"
+required-features = ["probes"]
+
+[[example]]
 name = "citygen_probe"
 required-features = ["probes"]
 
@@ -170,4 +174,8 @@ required-features = ["probes"]
 
 [[example]]
 name = "water_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "bike_gallery_probe"
 required-features = ["probes"]

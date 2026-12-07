@@ -189,10 +189,13 @@ impl World {
 
     /// Can people go to the park on this lot now? Always for an ordinary
     /// park; a beach must be open, reachable and not deserted by the weather.
+    /// [r31-people] And within the park's opening hours (`park_hours`).
     pub fn park_open_for_visits(&self, lot: LotId) -> bool {
         match self.lots.get(lot) {
-            Some(l) if l.shore.beach => self.beach_on(lot).is_some_and(|(_, s)| s.usable() && s.appeal > 0.08),
-            _ => true,
+            // [r31-island] (PT31-8) Nor after dusk: the sand empties for the night.
+            Some(l) if l.shore.beach => !shore::beach_dark(self.clock.minute_of_day() as f32 / 60.0) && self.beach_on(lot).is_some_and(|(_, s)| s.usable() && s.appeal > 0.08),
+            Some(l) => l.building.is_none_or(|b| self.park_open_for_an_outing(b)),
+            None => true,
         }
     }
 
@@ -451,10 +454,119 @@ impl World {
         self.refresh_beach_list();
         if !self.shore.beaches.is_empty() {
             self.refresh_beach_access();
+            self.beach_nightfall();
             self.beach_crowds();
         }
         self.build_jetties();
         self.land_jetty_loads();
+        self.furl_umbrellas();
+    }
+
+    /// [r31-island] (PT31-8) The waterfront trades' umbrellas (a beach bar's
+    /// sand, a resort's beach, a hotel's terrace) come down after sunset
+    /// and go up in the morning: their buildings are redrawn when that
+    /// changes (`shore::umbrellas_down`).
+    fn furl_umbrellas(&mut self) {
+        let furled = shore::umbrellas_down(self.clock.minute_of_day() as f32 / 60.0);
+        if self.shore.umbrellas_furled == Some(furled) {
+            return;
+        }
+        let first = self.shore.umbrellas_furled.is_none();
+        self.shore.umbrellas_furled = Some(furled);
+        if first {
+            return;
+        }
+        let ids: Vec<BuildingId> = self
+            .buildings
+            .iter()
+            .filter(|(_, b)| b.business.is_some() && self.lots.get(b.lot).is_some_and(|l| l.shore.is_waterfront()))
+            .map(|(id, _)| id)
+            .collect();
+        for id in ids {
+            self.events.push(SimEvent::BuildingChanged(id));
+        }
+    }
+
+    /// [r31-island] (PT31-8) After dusk the sand empties: everyone sitting
+    /// out on a beach goes home (children first of all), but on a big beach
+    /// that has a bonfire tonight (`shore::bonfire_tonight`) a group of
+    /// grown-ups, the ones nearest the fire, stays round it until it is put
+    /// out (`shore::BONFIRE_OUT`). Walkers passing along the boardwalk are
+    /// travelling, not sitting, and go their way. On a beach of 21:00 in
+    /// Harvey's island city 600-700 people sat on the sand (children of
+    /// four among them) until midnight. No random draws: the group and the
+    /// fire are hashes of the beach and the day.
+    pub(super) fn beach_nightfall(&mut self) {
+        let hour = self.clock.minute_of_day() as f32 / 60.0;
+        let dark = shore::beach_dark(hour);
+        let day = self.clock.day();
+        let fire_on = dark && hour.rem_euclid(24.0) >= shore::BEACH_DUSK && hour < shore::BONFIRE_OUT;
+        let ids: Vec<BuildingId> = self.shore.beaches.keys().copied().collect();
+        // Tonight's fires.
+        for b in &ids {
+            let fire = if fire_on {
+                let seed = slotmap::Key::data(b).as_ffi();
+                let area = self.shore.beaches[b].area;
+                let usable = self.shore.beaches[b].usable();
+                (usable && shore::bonfire_tonight(seed, day, area))
+                    .then(|| {
+                        let lot = self.buildings.get(*b).and_then(|x| self.lots.get(x.lot))?;
+                        let spots = lot.park.as_ref().map(|p| p.benches.as_slice()).unwrap_or(&[]);
+                        if spots.is_empty() {
+                            return Some(lot.center);
+                        }
+                        let k = (crate::hash::hash01(seed, day, 0xF1E5) * spots.len() as f32) as usize;
+                        Some(spots[k.min(spots.len() - 1)].0)
+                    })
+                    .flatten()
+            } else {
+                None
+            };
+            if let Some(s) = self.shore.beaches.get_mut(b) {
+                if s.fire != fire {
+                    s.fire = fire;
+                    s.shown = 0;
+                }
+            }
+        }
+        if !dark {
+            return;
+        }
+        // Who sits out on each beach now: (beach, citizen, seat, grown up).
+        let mut sitting: Vec<(BuildingId, CitizenId, Vec2, bool)> = Vec::new();
+        for (id, c) in self.citizens.iter() {
+            if let Activity::Sitting { park, at } = c.activity {
+                if let Some(b) = self.shore.beach_anchor(park) {
+                    sitting.push((b, id, at, c.age >= 18));
+                }
+            }
+        }
+        if sitting.is_empty() {
+            return;
+        }
+        let mut stay: std::collections::HashSet<CitizenId> = std::collections::HashSet::new();
+        for b in &ids {
+            let Some(fire) = self.shore.beaches.get(b).and_then(|s| s.fire) else { continue };
+            let mut round: Vec<(f32, CitizenId)> = sitting.iter().filter(|(x, _, _, grown)| x == b && *grown).map(|(_, id, at, _)| (at.distance(fire), *id)).collect();
+            round.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            stay.extend(round.iter().take(shore::BONFIRE_GROUP).map(|(_, id)| *id));
+        }
+        for (_, id, _, _) in sitting {
+            if stay.contains(&id) {
+                continue;
+            }
+            let home = self.citizens[id].home;
+            if home.is_some() {
+                self.travel_to(id, home, Purpose::Home);
+                if let Some(c) = self.citizens.get_mut(id) {
+                    c.thought = "Getting dark. Time to head home.".to_string();
+                }
+            } else {
+                // Off the sand (the seat freed) and away.
+                self.leave_building(id);
+                self.wander(id);
+            }
+        }
     }
 
     /// The crowd on every beach this hour: the residents within reach who
@@ -573,10 +685,11 @@ impl World {
             s.peak_today = s.peak_today.max(total);
         }
         // Redraw a beach whose crowd, sign or lights changed.
-        let night = !(7..20).contains(&self.clock.hour());
+        // [r31-island] (PT31-8) Umbrellas down from half an hour after sunset.
+        let night = shore::umbrellas_down(self.clock.minute_of_day() as f32 / 60.0);
         let mut changed = Vec::new();
         for (b, s) in self.shore.beaches.iter_mut() {
-            let key = (s.visitors / 4).min(60) | ((s.swimmers / 4).min(60) << 8) | (u32::from(!s.open) << 16) | (u32::from(night) << 17) | (1 << 20);
+            let key = (s.visitors / 4).min(60) | ((s.swimmers / 4).min(60) << 8) | (u32::from(!s.open) << 16) | (u32::from(night) << 17) | (u32::from(s.fire.is_some()) << 18) | (1 << 20);
             if key != s.shown {
                 s.shown = key;
                 changed.push(*b);

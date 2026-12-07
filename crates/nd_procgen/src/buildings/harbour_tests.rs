@@ -207,7 +207,7 @@ fn harbour_piers_run_out_over_the_water() {
     let lot = test_lots(LandUse::Residential)[0].clone();
     let (frame, _) = Frame::lot_local(&lot);
     // Seaward: the lot's inward direction (the water behind it).
-    let shore = ShoreLook { seaward: frame.inward, drop: 1.6, bank: 0.0, beach: None };
+    let shore = ShoreLook { seaward: frame.inward, drop: 1.6, bank: 0.0, beach: None, night: false };
     let beyond = |g: &Geometry| {
         let mut far = 0.0f32;
         for (_, m) in g.iter().chain(Lod::DETAIL.into_iter().flat_map(|l| g.detail_iter(l))) {

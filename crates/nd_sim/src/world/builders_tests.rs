@@ -106,23 +106,39 @@ fn with_no_crew_free_the_job_goes_to_a_firm_from_out_of_town_at_a_markup() {
     let (materials, labour) = w.job_estimate(a);
     assert!((k.price - (materials + labour * crate::builders::OUT_OF_TOWN_MARKUP)).abs() < 1.0);
     assert_eq!(w.buildings[a].jobs, Construction::crew(w.buildings[a].floors), "its labourers are hired at the gate");
-    // A contractor with one crew takes one job; the next goes out of town.
+    // A contractor with one crew takes two jobs ([r31-people]
+    // `SITES_PER_CREW`); the next goes out of town.
     let yard = open(&mut w, LandUse::Industrial, BusinessKind::Contractor, 3);
     assert_eq!(w.contractor_crews(yard), 1);
     // (a, and the yard itself, went out of town.)
     assert_eq!((w.builders.today.let_local, w.builders.today.let_outside), (0, 2));
     let b = site(&mut w);
+    let b2 = site(&mut w);
     let c = site(&mut w);
     w.tender_site(b);
+    w.tender_site(b2);
     w.tender_site(c);
     assert_eq!(contract(&w, b).builder, SiteBuilder::Local(yard));
+    assert_eq!(contract(&w, b2).builder, SiteBuilder::Local(yard));
     assert!(matches!(contract(&w, c).builder, SiteBuilder::OutOfTown { .. }), "no crew free");
-    assert_eq!((w.builders.today.let_local, w.builders.today.let_outside), (1, 3));
+    assert_eq!((w.builders.today.let_local, w.builders.today.let_outside), (2, 3));
     // The firms from out of town were paid their fee as the materials were ordered.
     assert!(w.builders.today.outside_paid > 0.0);
     // A job let stays let: tendering again changes nothing.
     w.tender_site(c);
     assert!(matches!(contract(&w, c).builder, SiteBuilder::OutOfTown { .. }));
+    // [r31-people] (PT31-21) Jobs going out of town with every crew busy:
+    // a contractor with money takes on another crew, and its jobs grow.
+    w.buildings[yard].business.as_mut().unwrap().money = 50_000.0;
+    let jobs = w.buildings[yard].jobs;
+    w.buildings[yard].jobs = w.buildings[yard].workers.len() as u16;
+    w.builders_daily();
+    assert_eq!(w.buildings[yard].business.as_ref().unwrap().crews_hired, 1, "one crew hired");
+    let with = w.buildings[yard].jobs;
+    w.buildings[yard].business.as_mut().unwrap().crews_hired = 0;
+    w.buildings[yard].recompute_capacity();
+    assert_eq!(with, w.buildings[yard].jobs + crate::builders::CREW_SIZE, "room for the crew");
+    let _ = jobs;
 }
 
 #[test]

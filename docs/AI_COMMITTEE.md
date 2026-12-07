@@ -259,6 +259,27 @@ go in the prompt.
 - **Secrets**: the key is never in a prompt, a reply, the save, the API output or an error; a
   line holding something key-shaped (or the configured key) is refused and not kept.
 
+### Talk with actions [r31-people]
+
+Harvey (PT31-27): "since the llm is talking for the npc they can also choose actions to perform
+during the conversation". The card lists what the citizen could do right now if the talk leads
+there (`World::talk_offers`, `world/talk_actions.rs`), each with what it means now or why not:
+`taxi`, `drive`, `walk`, `ride` (for the trip they are on, planned again from where they stand,
+or the next one), `go_home`, `bench` (an open park near by with a free seat), `go_to <place>`
+(open now, within 4 km), `call_friend` (and meet up as friends do when both are free),
+`look_for_job` (a job, or one paying 10% more, within 3 km of home), `cheaper_home`, `use_gift`
+(a treat out while a gift lasts). The model may end its reply with `ACTION: <key> | <reason>`; a
+key not offered is ignored (no free-form control), the sim checks it again (possible, affordable)
+and carries it out through the normal trip and decision code (a mode is a nudge `choose_mode`
+takes first, for three clock hours), and the reason is kept as a memory ("Talked with the mayor
+and hailed a cab to ... (it's late)"); a refusal is remembered with why. The person may refuse
+in character (no line). The stand-in never acts. The pane and the remote `talk` show the action
+under the reply.
+
+**Gifts** [r31-people] (PT31-27 (a)): a gift pays the household members' pocket debts and the rest
+is a cushion that carries the rent's shortfall (over half the income) day by day for up to 30
+days: no rent strain while it lasts; the card shows the household's money and the cushion.
+
 ### Ask the committee
 
 The Committee window's **Ask** tab is a chat room between meetings (`nd_minds::committee::questions`,

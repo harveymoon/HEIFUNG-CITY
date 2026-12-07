@@ -456,13 +456,16 @@ fn nature(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Ve
         // stocky ones of a real crag (`steep_tree_scale`): 20 m poles
         // with 2 m crowns up a 1-in-1 summit read as stretched.
         let k = steep_tree_scale(|q| gh(q), w);
+        // [r31-faraway] (r25-flags review: trees on the crag came out as
+        // wide as tall) The crown shrinks too, less than the height.
+        let c = steep_crown_scale(k);
         // [sc-nature] [tree-size] Grown woodland sizes (whole height, crown radius; a
         // closed stand: `terrain::forest::size_of` has the sources).
         match pal.flora {
-            crate::climate::Flora::Palms if r < 0.4 => tree_kind(g, w, y, TreeKind::Palm, rng.random_range(10.0..20.0) * k, 2.4, mul(pal.bark, 1.3), leaf),
-            crate::climate::Flora::Conifers | crate::climate::Flora::Moss => tree_kind(g, w, y, TreeKind::Conifer, rng.random_range(12.0..22.0) * k, rng.random_range(2.2..3.4), pal.bark, leaf),
-            _ if r < if leafy { 0.3 } else { 0.15 } => tree_kind(g, w, y, TreeKind::Conifer, rng.random_range(12.0..22.0) * k, rng.random_range(2.2..3.4), pal.bark, leaf),
-            _ => tree_kind(g, w, y, TreeKind::Round, rng.random_range(12.0..22.0) * k, rng.random_range(2.5..4.5), pal.bark, leaf),
+            crate::climate::Flora::Palms if r < 0.4 => tree_kind(g, w, y, TreeKind::Palm, rng.random_range(10.0..20.0) * k, 2.4 * c, mul(pal.bark, 1.3), leaf),
+            crate::climate::Flora::Conifers | crate::climate::Flora::Moss => tree_kind(g, w, y, TreeKind::Conifer, rng.random_range(12.0..22.0) * k, rng.random_range(2.2..3.4) * c, pal.bark, leaf),
+            _ if r < if leafy { 0.3 } else { 0.15 } => tree_kind(g, w, y, TreeKind::Conifer, rng.random_range(12.0..22.0) * k, rng.random_range(2.2..3.4) * c, pal.bark, leaf),
+            _ => tree_kind(g, w, y, TreeKind::Round, rng.random_range(12.0..22.0) * k, rng.random_range(2.5..4.5) * c, pal.bark, leaf),
         }
     }
     // ── near detail: shrubs, tufts and flowers, boulders on the steep ────
@@ -512,6 +515,13 @@ fn nature(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng, park: &Park, lawn: &[Ve
 pub(crate) fn steep_tree_scale(gh: impl Fn(Vec2) -> f32, w: Vec2) -> f32 {
     let fall = Vec2::new(gh(w + Vec2::X * 2.0) - gh(w - Vec2::X * 2.0), gh(w + Vec2::Y * 2.0) - gh(w - Vec2::Y * 2.0)).length() / 4.0;
     (1.0 - (fall - 0.25).max(0.0) * 0.8).clamp(0.4, 1.0)
+}
+
+/// [r31-faraway] A crag tree's crown radius against a full-grown one's,
+/// for its height scale `k` ([`steep_tree_scale`]): the square root, so a
+/// tree cut to 0.4 of its height keeps a crown narrower than it is tall.
+pub(crate) fn steep_crown_scale(k: f32) -> f32 {
+    k.clamp(0.0, 1.0).sqrt()
 }
 
 /// [r19-nature] Draw `body` (things standing on the ground at height 0)

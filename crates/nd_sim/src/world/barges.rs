@@ -45,6 +45,9 @@ pub const YARD_HIRE: f32 = 1_400.0;
 pub const ASHORE_MAX: f32 = 400.0;
 /// Works barges on the water at once, the whole town.
 pub const MAX_BARGES: usize = 16;
+/// [r31-faraway] (r25-flags review) Lorry loads one works barge takes on a
+/// run (a deck barge's worth); more loads wait for the next barge.
+pub const BARGE_LOADS: usize = 10;
 /// [r25-flags] (PT30-12) A barge loading at a quay also takes the loads of
 /// another site whose own landing is within this of where it lands
 /// (metres): one barge serves the sites round a cove, as on real island
@@ -314,7 +317,11 @@ impl World {
     /// [r25-flags] Does barge run `r` take loads for `site`: its own site,
     /// one it already has a load for, or one whose landing is close by
     /// its own (`SHARE_LANDING`)?
+    /// [r31-faraway] Not once it holds [`BARGE_LOADS`].
     fn barge_takes(&self, r: &BargeRun, site: BuildingId) -> bool {
+        if r.loads.len() >= BARGE_LOADS {
+            return false;
+        }
         r.site == site || r.loads.iter().any(|k| k.to == site) || self.barge_landing(site).is_some_and(|l| l.at.distance(r.landing.at) <= SHARE_LANDING)
     }
 
@@ -322,7 +329,7 @@ impl World {
     /// own first, else one loading for a neighbour (`barge_takes`).
     fn barge_loading_for(&self, site: BuildingId) -> Option<BoatId> {
         let loading = |b: &Boat| b.barge.as_ref().filter(|r| r.phase == BargePhase::Loading).cloned();
-        if let Some((id, _)) = self.boats.boats.iter().find(|(_, b)| loading(b).is_some_and(|r| r.site == site)) {
+        if let Some((id, _)) = self.boats.boats.iter().find(|(_, b)| loading(b).is_some_and(|r| r.site == site && r.loads.len() < BARGE_LOADS)) {
             return Some(id);
         }
         // Only where no road reaches (a site on the roads never asks).
@@ -379,6 +386,7 @@ impl World {
             duty: None,
             barge: Some(BargeRun { site, from: plan.from, from_name: plan.from_name, landing: plan.landing, path: plan.path, loads: vec![cargo], phase: BargePhase::Loading, until: tick + wait, crew: 0, hire: 0.0 }),
             clear: Default::default(),
+            ..Default::default()
         });
         self.barge_accepted(site);
         true
@@ -578,7 +586,12 @@ impl World {
 
     /// A lorry still on the road to the quay with a load barge run `r`
     /// takes (its own site's, or a neighbour's bound for the same quay).
-    fn feeder_due(&self, r: &BargeRun) -> bool {
+    /// [r31-faraway] None once the barge is full: those loads go on the
+    /// next barge, so a full one does not wait for them.
+    pub(in crate::world) fn feeder_due(&self, r: &BargeRun) -> bool {
+        if r.loads.len() >= BARGE_LOADS {
+            return false;
+        }
         self.boats.barge_feeders.iter().any(|f| self.traffic.cars.contains_key(f.car) && (f.site == r.site || (Some(f.quay) == r.from && self.barge_takes(r, f.site))))
     }
 
@@ -626,8 +639,9 @@ impl World {
                         self.boats.boats.remove(id);
                         continue;
                     }
-                    let waiting = tick < run.until + FEEDER_WAIT && self.feeder_due(&run);
-                    if tick >= run.until && !waiting && (FIRST_SAILING..LAST_SAILING).contains(&hour) {
+                    // [r31-faraway] The lorries on their way are looked for
+                    // only once it could sail (it was every tick).
+                    if tick >= run.until && (FIRST_SAILING..LAST_SAILING).contains(&hour) && !(tick < run.until + FEEDER_WAIT && self.feeder_due(&run)) {
                         self.barge_sails(id);
                     }
                 }
@@ -693,19 +707,24 @@ impl World {
         let tick = self.clock.tick;
         let Some(run) = self.boats.boats.get(id).and_then(|b| b.barge.clone()) else { return };
         let hire = if run.from.is_some() { BARGE_HIRE } else { YARD_HIRE };
-        let civic = self.buildings.get(run.site).and_then(|b| b.construction.as_ref()).is_some_and(|c| c.civic.is_some());
-        let yard = self.buildings.get(run.site).and_then(|b| b.construction.as_ref()).and_then(|c| c.contract.as_ref()).and_then(|k| k.local()).filter(|y| self.is_contractor(*y));
-        let payer = if civic {
-            crate::bank::Account::Treasury
-        } else {
-            match yard {
-                Some(y) => crate::bank::Account::Business(y),
-                None => self.site_payer(run.site),
+        // [r31-faraway] (r25-flags review) Every site with loads aboard
+        // pays its share of the hire, by its loads (it was the calling
+        // site alone).
+        for (site, part) in hire_shares(run.site, &run.loads, hire) {
+            let civic = self.buildings.get(site).and_then(|b| b.construction.as_ref()).is_some_and(|c| c.civic.is_some());
+            let yard = self.buildings.get(site).and_then(|b| b.construction.as_ref()).and_then(|c| c.contract.as_ref()).and_then(|k| k.local()).filter(|y| self.is_contractor(*y));
+            let payer = if civic {
+                crate::bank::Account::Treasury
+            } else {
+                match yard {
+                    Some(y) => crate::bank::Account::Business(y),
+                    None => self.site_payer(site),
+                }
+            };
+            self.transfer(payer, crate::bank::Account::Outside, part, crate::bank::Kind::Building);
+            if let Some(z) = yard.and_then(|y| self.buildings.get_mut(y)).and_then(|b| b.business.as_mut()) {
+                z.spend_today += part;
             }
-        };
-        self.transfer(payer, crate::bank::Account::Outside, hire, crate::bank::Kind::Building);
-        if let Some(z) = yard.and_then(|y| self.buildings.get_mut(y)).and_then(|b| b.business.as_mut()) {
-            z.spend_today += hire;
         }
         let crew = self.buildings.get(run.site).map_or(0, |b| b.workers.len() as u16);
         let (name, site_name) = (self.boats.boats[id].name.clone(), self.buildings.get(run.site).map(|b| b.name.clone()).unwrap_or_default());
@@ -797,4 +816,29 @@ impl World {
         let out: Vec<String> = self.boats.boats.values().filter_map(|b| b.barge.as_ref().map(|r| format!("{} {} {}->{} ({} loads)", b.name, r.phase.key(), r.from_name, self.buildings.get(r.site).map_or("?".into(), |x| x.name.clone()), r.loads.len()))).collect();
         format!("barges: runs today {} (yesterday {}, all {}), loads today {} (all {}), hire today {:.0} (all {:.0}); lorries on the road to a quay {}; crew rides today {} (yesterday {}, all {}), riding now {}; out: [{}]", st.runs_today, st.runs_yesterday, st.runs_total, st.loads_today, st.loads_total, st.hire_today, st.hire_total, self.boats.barge_feeders.len(), st.crew_rides_today, st.crew_rides_yesterday, st.crew_rides_total, self.boats.crew_rides.iter().filter(|r| r.until > 0).count(), out.join("; "))
     }
+}
+
+/// [r31-faraway] A barge run's hire split between the sites it carries
+/// for, by their loads, in the order their first load came aboard (the
+/// calling site pays all of it when nothing is aboard). The shares add up
+/// to `hire`.
+pub(crate) fn hire_shares(caller: BuildingId, loads: &[Cargo], hire: f32) -> Vec<(BuildingId, f32)> {
+    let mut count: Vec<(BuildingId, usize)> = Vec::new();
+    for k in loads {
+        match count.iter_mut().find(|(s, _)| *s == k.to) {
+            Some(e) => e.1 += 1,
+            None => count.push((k.to, 1)),
+        }
+    }
+    if count.is_empty() {
+        return vec![(caller, hire)];
+    }
+    let total = loads.len() as f32;
+    let mut out: Vec<(BuildingId, f32)> = count.iter().map(|&(s, n)| (s, hire * n as f32 / total)).collect();
+    // The last takes what rounding left, so the hire is paid in full.
+    let paid: f32 = out[..out.len() - 1].iter().map(|(_, v)| v).sum();
+    if let Some(last) = out.last_mut() {
+        last.1 = hire - paid;
+    }
+    out
 }

@@ -365,6 +365,12 @@ pub(super) fn sync_citizens(
                 continue;
             }
         }
+        // [r31-island] (Zoom out further) Past the cars' reach a figure is
+        // under a pixel: not drawn (the camera now pulls back to 8 km).
+        if c.pos.distance_squared(SVec2::new(eye.x, eye.z)) + eye.y * eye.y > super::vehicles::MOVERS_FAR.end * super::vehicles::MOVERS_FAR.end {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
         // [r18-bikes] A rider along the path it rode this tick, facing
         // along it (not the chord, which cut corners and slid sideways).
         let (pos, heading) = lunch.get(&id).copied().unwrap_or_else(|| crate::rider_pose::drawn_pose(c, f));
