@@ -219,6 +219,30 @@ fn road(path: &str, ids: &[u64]) {
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    if a[0] == "--roadsdiff" {
+        // The road network as saved against as loaded: the first lines that differ.
+        let p = a[1].clone();
+        let raw = std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
+            let bytes = std::fs::read(&p).expect("read");
+            let text = nd_sim::world::save_text(&bytes).expect("text");
+            let w: World = ron::from_str(&text).expect("parse");
+            ron::ser::to_string_pretty(&*w.roads, Default::default()).expect("ron")
+        }).expect("thread").join().expect("parsed");
+        let w = World::read_save(&a[1]).unwrap_or_else(|e| panic!("{e}"));
+        let now = ron::ser::to_string_pretty(&*w.roads, Default::default()).expect("ron");
+        println!("load report: {:?}", w.load_report.as_ref().map(|r| (r.from_version, r.relay.as_ref().map(|x| x.line()))));
+        let (x, y): (Vec<&str>, Vec<&str>) = (raw.lines().collect(), now.lines().collect());
+        println!("lines saved {} loaded {}", x.len(), y.len());
+        let mut shown = 0;
+        for (i, (l, m)) in x.iter().zip(y.iter()).enumerate() {
+            if l != m && shown < 30 {
+                println!("{i}: saved {l}
+{i}: loaded {m}");
+                shown += 1;
+            }
+        }
+        return;
+    }
     if a[0] == "--road" {
         let ids: Vec<u64> = a[2..].iter().map(|x| x.parse().expect("road id")).collect();
         road(&a[1], &ids);

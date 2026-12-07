@@ -199,11 +199,12 @@ impl World {
         self.load_report = Some(super::migrations::LoadReport { from_version: from, ..Default::default() });
         self.derive_settings();
         self.repair();
-        self.migrate(from, super::migrations::Stage::Data);
         // [r30-roads] A city laid by older rules keeps its ways as built
-        // (`legacy_ways`), before anything is measured or laid.
+        // (`legacy_ways`), before anything is measured or laid (migration 7
+        // lays the roads to give old pieces their way).
         let laid_by = self.laid_by;
         self.mark_ways_laid_by();
+        self.migrate(from, super::migrations::Stage::Data);
         self.version = SAVE_VERSION;
         self.rebuild_derived();
         self.migrate(from, super::migrations::Stage::Settled);

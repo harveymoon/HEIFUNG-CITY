@@ -207,6 +207,9 @@ impl World {
             }
             ids.extend(mine);
         }
+        // A save from before the scale pass has no set yet: its ways keep
+        // their old clearance too (laid by rules 0, as migration 3 has it).
+        let rules = if self.legacy_ways.is_none() { 0 } else { rules };
         let legacy = self.legacy_ways.get_or_insert_with(Default::default);
         for id in ids {
             legacy.mark(id, rules);

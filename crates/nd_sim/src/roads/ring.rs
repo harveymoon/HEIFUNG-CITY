@@ -406,6 +406,7 @@ fn layout_rings_with(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>
     let mut joins: Vec<Vec<Vec2>> = vec![Vec::new(); chosen.len()];
     // [r30-roads] (PT31-29) The rings each road meets: only those join it.
     let mut met: Vec<Vec<usize>> = vec![Vec::new(); roads.len()];
+    let mut kept_joins: Vec<(usize, Vec2)> = Vec::new();
     for (i, (pts, levels, age)) in roads.iter().enumerate() {
         let Some(levels) = levels else {
             out.kept.push((i, pts.clone()));
@@ -438,15 +439,22 @@ fn layout_rings_with(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>
             pieces = next;
         }
         // [r30-roads] (PT31-29) A kept end keeps its join on the ring it
-        // was built to.
+        // was built to (added below when no arm joins there any more).
         for end in [pts[0], *pts.last().expect("a road")] {
             if let Some(b) = kept(*age, end) {
                 if let Some(k) = chosen.iter().position(|(r, _)| on(r, b)).filter(|k| !met[i].contains(k)) {
-                    joins[k].push(b);
+                    kept_joins.push((k, b));
                 }
             }
         }
         out.kept.extend(pieces.into_iter().map(|p| (i, p)));
+    }
+    // A kept end's join stands unless an arm's join is there already (the
+    // ring then places it exactly as it was built).
+    for (k, b) in kept_joins {
+        if !joins[k].iter().any(|j| j.distance(b) < RING_JOIN_MERGE) {
+            joins[k].push(b);
+        }
     }
     // Rings get their vertices; arm ends move onto the vertex they share.
     for (k, (ring, _)) in chosen.iter().enumerate() {
