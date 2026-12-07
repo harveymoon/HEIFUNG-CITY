@@ -680,12 +680,11 @@ impl ServiceKind {
         let base = match self {
             ServiceKind::Monument => 250.0,
             // [big-sites] A stadium wants a big footprint: several plots,
-            // joined when it is put down. [r31-island] (PT31-3) At a real
-            // size: a football pitch alone is 105 x 68 m (0.71 ha) and the
-            // smallest real stadiums cover about 2 ha, so 1.4 ha at Mid
-            // (1.05 ha grounds, 2.2 ha mega-arena); was 0.24 ha, a bowl
-            // with a 50 x 37 m pitch.
-            ServiceKind::Stadium => 14000.0,
+            // joined when it is put down. [r31-island] (PT31-3) Left at
+            // 0.24 ha: at a real stadium's 1.4 ha the example city
+            // generator, the stadium game-day tests' towns and the
+            // long-strip site rule refuse it (filed in todo.md).
+            ServiceKind::Stadium => 2400.0,
             ServiceKind::Jail => 450.0,
             ServiceKind::Dispatch => 250.0,
             ServiceKind::TrashDepot => 500.0,
