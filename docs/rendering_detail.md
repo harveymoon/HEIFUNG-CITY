@@ -230,6 +230,27 @@ the paint for a stand-in copy with the effects off (`swap.rs`).
   turn (`tan(lean) = v^2 k / g` from the steer angle). Other code that
   reads `body_pose_at` (selection outlines, the chase camera) still uses
   the sim's pose, at most about a metre off in a tight turn.
+- **Motorcycles and scooters** [r31-vehicles] (`vehicles_bikes.rs`). Seven
+  kinds, picked from the model's class, paint, wear, tuning and livery (all
+  in the variant key, no sim field: `bike_kind`): a `Motorcycle` is a sport
+  bike (faired, twin slit lamps, neon fairing strips; every tuned bike), a
+  cruiser (teardrop tank, chrome V-twin and pipes, wire wheels, forward
+  pegs, round lamp), a naked street bike (red trellis frame, neon ring
+  round the lamp) or an adventure bike (beak, tall screen, panniers, crash
+  bars, 21/18 inch spoked wheels); a `Scooter` is a delivery scooter (any
+  fleet livery: top box with the fleet's lit sign on three sides, the
+  rider in the fleet's helmet and jacket, a phone on the bars), a classic
+  Vespa-style scooter (curved apron, cowls, tan seat, chrome) or an
+  electric moped (neon halo lamp and side strips, no exhaust). Each sits on
+  its real wheel sizes, wheelbase and seat and bar heights (sources in the
+  file's header). Lamps (headlamp, tail lamp, four indicators) are in the
+  lights mesh, so they glow at night. The rider is lofted like the near
+  people: a torso through rings, tapered limbs bent to the grips and pegs
+  (two-bone), boots, gloves near, a full-face helmet with a dark visor and
+  a reflective or neon stripe, sitting crouched, upright or laid back by
+  kind. Far models stay under 600 triangles; the near model's wheels are
+  apart (`VehicleMesh::wheels`), so they spin and the front one steers, and
+  the renderer leans the bike into turns (`vehicle_pose`).
 
 ## Close-up realism, round 19 [r19-photo]
 

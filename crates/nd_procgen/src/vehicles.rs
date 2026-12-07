@@ -95,12 +95,16 @@ impl Gear {
     }
 
     /// The gear of axles at `xs` (front group: those within 1.6 m of the
-    /// foremost axle), or a third of the length each side when there are
+    /// foremost axle, and in its half of the wheelbase), or a third of the length each side when there are
     /// fewer than two groups (robots, aircraft).
     fn from_axles(xs: &[f32], len: f32) -> Gear {
         let fallback = Gear { front: len * 0.3, rear: -len * 0.3, joint: None };
         let Some(top) = xs.iter().copied().reduce(f32::max) else { return fallback };
-        let (f, r): (Vec<f32>, Vec<f32>) = xs.iter().partition(|&&x| x > top - 1.6);
+        let bottom = xs.iter().copied().fold(top, f32::min);
+        // A twin-steer lorry's two front axles are one group; a bike's two
+        // wheels (1.3 m apart) are not.
+        let reach = (0.5 * (top - bottom)).min(1.6);
+        let (f, r): (Vec<f32>, Vec<f32>) = xs.iter().partition(|&&x| x >= top - reach);
         if r.is_empty() {
             return fallback;
         }
@@ -446,6 +450,11 @@ use crate::color::{at, mix, mul, rgba as c4};
 #[path = "vehicles_goods.rs"]
 mod goods;
 
+// [r31-vehicles] Motorcycles and scooters, seven kinds.
+#[path = "vehicles_bikes.rs"]
+mod bikes;
+pub use bikes::{bike_kind, bike_model, BikeKind};
+
 // [r18-detail] The near lorries', vans' and buses' parts.
 #[path = "vehicle_near_heavy.rs"]
 mod heavy;
@@ -656,7 +665,7 @@ fn build(m: &VehicleModel, paint: [f32; 3], detail: bool, pal: &Palette, near: O
             bubble_bus(&mut b, col, 0.0, len, true, &[len * 0.5 - 2.8, -len * 0.5 + 3.4])
         }
         BodyType::ArticulatedBus => articulated_bus(&mut b, col),
-        BodyType::Motorcycle | BodyType::Scooter => bike(&mut b, col),
+        BodyType::Motorcycle | BodyType::Scooter => bikes::bike(&mut b, col),
         BodyType::AkiraBike => akira(&mut b),
         BodyType::DeliveryBot => bot(&mut b, col),
         BodyType::AirTaxi => air_taxi(&mut b, col),
@@ -1814,61 +1823,6 @@ fn rider(b: &mut B, x: f32, seat: f32, lean: f32, helmet: [f32; 3]) {
     }
 }
 
-fn bike(b: &mut B, col: [f32; 3]) {
-    let m = *b.m;
-    let scooter = m.body == BodyType::Scooter;
-    let len = body_length(m.body);
-    let (fx, rx) = (len * 0.5, -len * 0.5);
-    let r = if scooter { 0.22 } else { 0.32 };
-    let wheel = |b: &mut B, x: f32| {
-        b.note_axle(x);
-        // 14 sides: an 8-sided wheel reads as a nut close up. [round-wheels]
-        // [r17-cars] Rounder near, with a rim on each side.
-        let sides = if b.near.is_some() { 22 } else { 14 };
-        b.body.pipe(Vec2::new(x, 0.0), Vec2::Y, 0.12, r, r, sides, c4(TYRE));
-        if b.near.is_some() {
-            for s in [-1.0f32, 1.0] {
-                let ring = MeshData::ngon(Vec2::new(x, r), r * 0.7, 16, 0.0, 0.0).into_iter().map(|p| Vec3::new(p.x, p.z, s * 0.062)).collect::<Vec<_>>();
-                b.body.cap(&ring, Vec3::Z * s, c4(near::ALLOY));
-            }
-        }
-    };
-    wheel(b, fx - r);
-    wheel(b, rx + r);
-    if scooter {
-        // Floorboard, apron, seat, handlebar column.
-        b.bx((-0.1, 0.32, 0.0), (0.8, 0.08, 0.3), col);
-        b.ext(&[(fx - 0.5, 0.28), (fx - 0.3, 0.3), (fx - 0.42, 1.0), (fx - 0.55, 1.0)], 0.2, col);
-        b.ext(&[(rx + 0.1, 0.3), (rx + 0.8, 0.3), (rx + 0.75, 0.62), (rx + 0.2, 0.66)], 0.18, col);
-        b.bx((fx - 0.45, 1.05, 0.0), (0.06, 0.06, 0.6), TRIM);
-        let helmet = if m.livery == Livery::None { mix(col, [0.8, 0.8, 0.8], 0.4) } else { livery_colors(m.livery, m.paint, b.pal).map_or(col, |l| l.1) };
-        rider(b, rx + 0.5, 0.66, 0.0, helmet);
-        b.lamp(fx - 0.28, 0.85, 0.0, 0.14, 0.1, 1.0, HEAD);
-        b.lamp(rx + 0.08, 0.55, 0.0, 0.14, 0.08, -1.0, TAIL);
-        // A delivery top box.
-        if m.livery != Livery::None {
-            b.bx((rx + 0.25, 0.95, 0.0), (0.42, 0.4, 0.42), livery_colors(m.livery, m.paint, b.pal).map_or(col, |l| l.0));
-        }
-    } else {
-        // Tank, seat and tail; engine block; forks; bars.
-        b.ext(&[(-0.75, 0.62), (0.4, 0.58), (0.62, 0.92), (0.25, 1.02), (-0.35, 0.86), (-0.85, 0.9)], 0.15, col);
-        b.bx((0.0, 0.42, 0.0), (0.55, 0.32, 0.26), [0.18, 0.18, 0.2]);
-        b.body.tube(Vec3::new(fx - r, r, 0.0), Vec3::new(0.55, 1.0, 0.0), 0.04, 4, c4(CHROME));
-        b.bx((0.55, 1.05, 0.0), (0.05, 0.05, 0.62), TRIM);
-        let helmet = if m.class == VehicleClass::Cheap { [0.3, 0.3, 0.3] } else { mix(col, [1.0, 1.0, 1.0], 0.2) };
-        rider(b, -0.35, 0.86, 0.35, helmet);
-        b.lamp(0.66, 0.9, 0.0, 0.16, 0.14, 1.0, HEAD);
-        b.lamp(-0.86, 0.86, 0.0, 0.14, 0.06, -1.0, TAIL);
-        if m.tuned {
-            let neon = at(&b.pal.vehicle_neon, m.paint as usize);
-            b.underglow(1.5, 0.3, neon);
-        }
-    }
-    if m.wear >= 2 && b.detail {
-        b.body.decal(Vec3::new(-0.1, 0.75, 0.16), Vec3::X, Vec3::Y, 0.3, 0.1, Vec3::Z, c4(RUST));
-    }
-}
-
 /// Kaneda's bike, more or less: long, low, red, a rider lying flat.
 fn akira(b: &mut B) {
     let red = [0.62, 0.02, 0.02];
@@ -2245,9 +2199,9 @@ fn livery_marks(b: &mut B, accent: [f32; 3], sign: [f32; 3]) {
             };
             b.lights.boxed(Vec3::new(-0.4, roof + 0.13, 0.0), Vec3::new(0.5, 0.22, 0.12), 0.0, c4(sign));
         }
-        BodyType::Scooter | BodyType::Motorcycle => {
-            b.lit_sides(-len * 0.5 + 0.25, 0.95, 0.21, 0.3, 0.2, sign);
-        }
+        // [r31-vehicles] A delivery scooter's sign is on its top box
+        // (`bikes::delivery`).
+        BodyType::Scooter | BodyType::Motorcycle => return,
         BodyType::Semi => {
             b.lit_sides(len * 0.5 - 1.1, 2.75, 1.17, 0.9, 0.3, sign);
             // [megacorp] The logo on the trailer (a bare chassis has none).
@@ -2487,6 +2441,42 @@ mod tests {
         assert!(vehicle_mesh(&VehicleModel { body: BodyType::Sedan, ..Default::default() }).articulated().is_none());
     }
 
+    /// [r31-vehicles] Every motorcycle and scooter kind is drawn, apart
+    /// from the others: lamps front, back and at the corners, a rider, two
+    /// near wheels with the front one steering, and its own shape.
+    #[test]
+    fn every_bike_kind_is_drawn_and_its_own() {
+        let pal = Palette::default();
+        let mut shapes = Vec::new();
+        for kind in BikeKind::ALL {
+            let m = bike_model(kind);
+            assert_eq!(bike_kind(&m), Some(kind));
+            let far = vehicle_mesh(&m);
+            let near = vehicle_mesh_near(&m, &pal, NearDetail(3)).expect("near");
+            assert_eq!(near.wheels.len(), 2, "{kind:?}");
+            assert!(near.wheels.iter().filter(|w| w.steer).count() == 1, "{kind:?}: the front wheel steers");
+            for v in [&far, &near] {
+                let xs: Vec<f32> = v.lights.positions.iter().map(|p| p[0]).collect();
+                let (lo, hi) = xs.iter().fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
+                assert!(hi > 0.3 && lo < -0.5, "{kind:?}: lamps from {lo} to {hi}");
+                // A rider's helmet above 1.4 m.
+                let top = v.body.positions.iter().map(|p| p[1]).fold(0.0f32, f32::max);
+                assert!((1.4..1.9).contains(&top), "{kind:?}: top at {top}");
+            }
+            let wb = far.gear.wheelbase();
+            assert!((1.25..1.7).contains(&wb), "{kind:?}: wheelbase {wb}");
+            shapes.push((kind, (far.body.positions.len(), (wb * 100.0) as i32)));
+        }
+        for i in 0..shapes.len() {
+            for j in i + 1..shapes.len() {
+                assert_ne!(shapes[i].1, shapes[j].1, "{:?} and {:?} look alike", shapes[i].0, shapes[j].0);
+            }
+        }
+        // Every kind turns up among the models the city draws.
+        let seen: std::collections::HashSet<BikeKind> = (0..PAINTS).flat_map(|paint| [VehicleClass::Cheap, VehicleClass::Mid, VehicleClass::Expensive].into_iter().flat_map(move |class| [BodyType::Motorcycle, BodyType::Scooter].into_iter().map(move |body| VehicleModel { body, class, paint, ..Default::default() }))).chain([VehicleModel { body: BodyType::Scooter, livery: Livery::Pizza, ..Default::default() }]).filter_map(|m| bike_kind(&m)).collect();
+        assert_eq!(seen.len(), BikeKind::ALL.len());
+    }
+
     fn bus_len() -> f32 {
         body_length(BodyType::BubbleBus)
     }
@@ -2498,7 +2488,7 @@ mod tests {
             let v = vehicle_mesh(&m);
             let t = v.triangles();
             assert!(t > 0, "{m:?} is empty");
-            assert!(t <= TRI_BUDGET, "{m:?} has {t} triangles");
+            assert!(t <= TRI_BUDGET, "{m:?} ({:?}) has {t} triangles", bike_kind(&m));
             if t > worst.0 {
                 worst = (t, format!("{m:?}"));
             }

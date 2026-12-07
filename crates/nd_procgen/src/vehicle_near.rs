@@ -635,6 +635,15 @@ impl B<'_> {
     }
 }
 
+impl B<'_> {
+    /// [r31-vehicles] A road wheel built elsewhere (a bike's), its mesh
+    /// round its own axle (along z) at the origin, standing at `centre`.
+    pub(super) fn own_wheel(&mut self, centre: Vec3, radius: f32, mesh: MeshData) {
+        self.note_axle(centre.x);
+        self.wheels.push(WheelPart { centre, radius, mesh });
+    }
+}
+
 /// [r18-detail] Tag the wheels as the body (dirt against the body's `top`),
 /// share the meshes of alike wheels, and mark the front axle's as steering.
 pub(super) fn finish_wheels(parts: Vec<WheelPart>, model: &VehicleModel, pal: &Palette, top: f32) -> (Vec<WheelSpot>, Vec<MeshData>) {
