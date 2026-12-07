@@ -258,8 +258,7 @@ impl World {
             let mut lanes: Vec<(crate::traffic::LaneId, f32, f32)> = self
                 .traffic
                 .net
-                .segment_lanes
-                .get(&seg)?
+                .lanes_on(&seg)?
                 .iter()
                 .map(|&l| {
                     let (s, d) = self.traffic.net.lanes[l as usize].project(pt);

@@ -523,3 +523,11 @@ required-features = ["probes"]
 [[example]]
 name = "r30_water_probe"
 required-features = ["probes"]
+
+[[example]]
+name = "r30_junction_probe"
+required-features = ["probes"]
+
+[[example]]
+name = "r30_lots_probe"
+required-features = ["probes"]

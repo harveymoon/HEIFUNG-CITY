@@ -60,6 +60,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 13, name: "buildings cut into units", stage: Stage::Settled, run: World::migrate_units },
     Migration { version: 14, name: "real-site lakes that are a river's water", stage: Stage::Data, run: World::migrate_river_lakes },
     Migration { version: 15, name: "real-site lots keep their waterfront", stage: Stage::Data, run: World::migrate_stair_lots },
+    Migration { version: 16, name: "cars carried onto junctions built over short pieces", stage: Stage::Data, run: World::migrate_swallowed_arms },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -91,6 +92,13 @@ pub struct LoadReport {
     pub from_version: u32,
     pub migrations: Vec<&'static str>,
     pub relay: Option<RelayReport>,
+    /// [r30-junctions] Vehicles a load took off the road because their
+    /// saved route named lanes the network no longer has.
+    pub cars_dropped: usize,
+    /// [r30-junctions] Migration 16 (`migrate_swallowed_arms`): vehicles
+    /// carried from the old lanes onto the new, as (kept as they were, on a
+    /// new lane or route, taken off the road).
+    pub cars_carried: Option<(usize, usize, usize)>,
 }
 
 /// [r28-saves] What laying a city's roads again by today's rules does (or
@@ -231,6 +239,20 @@ impl World {
         if self.land_value.raw.is_empty() && !self.buildings.is_empty() {
             self.update_land_value();
         }
+    }
+
+    /// [r30-junctions] (PT31-31) Junctions whose arms run on as short
+    /// pieces are built over them now (`LaneNetwork::swallow_short_arms`),
+    /// which numbers the lanes differently. The cars of an older save hold
+    /// routes as lane numbers on the network as it was built then, so the
+    /// load first builds the lanes the old way (`legacy_arms`), seats the
+    /// cars on them as saved, and then carries them onto today's lanes by
+    /// geometry, as across a road edit (`World::rebuild_derived`). Before,
+    /// the new numbering was used straight away and every car with a lane
+    /// number past the new count was taken off the road (405 of 909 in
+    /// Harvey's DC2).
+    fn migrate_swallowed_arms(&mut self) {
+        self.traffic.net.legacy_arms = true;
     }
 
     /// [tenants] A save from before units: every building that can be let
@@ -401,9 +423,10 @@ mod tests {
         let first = World::from_ron(&crate::world::legacy_save_text()).expect("legacy loads");
         let r = first.load_report.clone().expect("a load report");
         assert_eq!(r.from_version, 1);
-        // (In the order they run: the data stage's, then the settled stage's.)
-        let want: Vec<&str> = [Stage::Data, Stage::Settled].iter().flat_map(|st| MIGRATIONS.iter().filter(move |m| m.stage == *st).map(|m| m.name)).collect();
-        assert_eq!(r.migrations, want);
+        // Every one, in table order within its stage (the Data stage runs
+        // before the caches are rebuilt, the Settled after).
+        let order: Vec<&str> = [Stage::Data, Stage::Settled].iter().flat_map(|&st| MIGRATIONS.iter().filter(move |m| m.stage == st).map(|m| m.name)).collect();
+        assert_eq!(r.migrations, order);
         assert!(r.relay.is_some(), "a save from before the laying version is laid again");
         assert_eq!((first.version, first.laid_by), (SAVE_VERSION, LAYING_RULES));
         let second = World::from_ron(&first.to_ron().unwrap()).expect("loads again");

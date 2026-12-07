@@ -467,7 +467,7 @@ impl World {
             match r.ev {
                 Ev::Start | Ev::End(_) => path.push((r.at, r.tick, None, Vec::new())),
                 Ev::Enter { segment, forward } => {
-                    let lane = self.traffic.net.segment_lanes.get(&SegmentId(segment)).into_iter().flatten().map(|&l| &self.traffic.net.lanes[l as usize]).find(|l| matches!(l.kind, crate::traffic::LaneKind::Road { forward: f, .. } if f == forward) && l.points.first().is_some_and(|p| p.distance(r.at) < 2.5));
+                    let lane = self.traffic.net.lanes_on(&SegmentId(segment)).into_iter().flatten().map(|&l| &self.traffic.net.lanes[l as usize]).find(|l| matches!(l.kind, crate::traffic::LaneKind::Road { forward: f, .. } if f == forward) && l.points.first().is_some_and(|p| p.distance(r.at) < 2.5));
                     path.push((r.at, r.tick, Some(segment), lane.map(|l| l.points[1..].to_vec()).unwrap_or_default()));
                 }
                 _ => {}

@@ -265,6 +265,33 @@ impl World {
         crate::prof!("al_streets_relink", self.streets.relink(&self.roads, self.config.seed));
         crate::prof!("al_rebuild_ground", self.rebuild_ground());
         crate::prof!("al_traffic_rebuild", self.traffic.rebuild(&self.roads));
+        // [r30-junctions] (migration 14) The lanes were built the old way,
+        // as the saved routes number them: the cars sit on them as saved and
+        // are then carried onto today's lanes by geometry: a car whose lanes
+        // ahead are all still there keeps its route (renumbered); one with a
+        // lane ahead at a junction now built over short pieces goes on from
+        // the new lane under it, as across an edit.
+        let mut off_road = Vec::new();
+        let mut carried_off = Vec::new();
+        if self.traffic.net.legacy_arms {
+            off_road = self.traffic.reattach_cars();
+            self.traffic.net.legacy_arms = false;
+            let old = std::mem::take(&mut self.traffic.net.lanes);
+            self.traffic.rebuild(&self.roads);
+            // No junction built over short pieces: the same lanes, numbered
+            // the same, and the cars stay as they are.
+            let carried = if self.traffic.net.swallowed.is_empty() {
+                (self.traffic.cars.len(), 0, 0)
+            } else {
+                let report = crate::prof!("al_carry_legacy_arms", self.traffic.carry_from(&old, true));
+                let counts = (report.kept, report.rerouted, report.lost.len());
+                carried_off = report.lost;
+                counts
+            };
+            if let Some(r) = self.load_report.as_mut() {
+                r.cars_carried = Some(carried);
+            }
+        }
         crate::prof!("al_apply_tolls", self.apply_tolls());
         // [events] Worn streets are rough again for the traffic.
         crate::prof!("al_apply_road_wear", self.apply_road_wear());
@@ -279,8 +306,20 @@ impl World {
         crate::prof!("al_pillars_after_load", self.pillars_after_load());
         // [r5-layered] The bays under the decks, on the ground as loaded.
         crate::prof!("al_undercroft_after_load", self.undercroft_after_load());
-        for (_, car) in self.traffic.reattach_cars() {
+        off_road.extend(self.traffic.reattach_cars());
+        if let Some(r) = self.load_report.as_mut() {
+            r.cars_dropped = off_road.len();
+        }
+        for (_, car) in off_road {
             crate::prof!("al_strand_car", self.strand_car(car));
+        }
+        // Carried off (as `carry_traffic`): through traffic rejoins the
+        // highway, anything else parks or is stranded there.
+        for (id, car) in carried_off {
+            if Self::is_through_car(&car) && self.services.unit_of_car(id).is_none() && self.resume_through_car(&car) {
+                continue;
+            }
+            self.strand_car(car);
         }
         crate::prof!("al_vehicles_after_load", self.vehicles_after_load());
         // [r14-foodtrucks] Crews back in their trucks.

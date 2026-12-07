@@ -266,7 +266,7 @@ impl Card {
         let s = w.roads.try_segment(sid).filter(|s| s.alive)?;
         let (a, b) = w.roads.segment_points(sid);
         let i = sid.0 as usize;
-        let limit = w.traffic.net.segment_lanes.get(&sid).map_or(0.0, |ls| ls.iter().map(|&l| w.traffic.net.lanes[l as usize].speed_limit).fold(0.0, f32::max));
+        let limit = w.traffic.net.lanes_on(&sid).map_or(0.0, |ls| ls.iter().map(|&l| w.traffic.net.lanes[l as usize].speed_limit).fold(0.0, f32::max));
         let run = w.road_run(sid);
         let run_index = run.iter().position(|&r| r == sid).unwrap_or(0);
         let run_length = run.iter().map(|&r| {

@@ -135,7 +135,7 @@ fn lane_mask(w: &World, s: Subject) -> Vec<bool> {
     let mut mask = vec![false; net.lanes.len()];
     match s {
         Subject::Street(seg) => {
-            for l in net.segment_lanes.get(&seg).into_iter().flatten() {
+            for l in net.lanes_on(&seg).into_iter().flatten() {
                 if let Some(m) = mask.get_mut(*l as usize) {
                     *m = true;
                 }

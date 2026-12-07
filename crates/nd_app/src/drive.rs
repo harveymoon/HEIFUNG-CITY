@@ -524,7 +524,7 @@ impl Drive {
 /// hand lane, facing along it.
 pub fn spawn_point(w: &nd_sim::World, near: Vec2) -> Option<DriveCar> {
     let (sid, _, q) = w.roads.nearest_street(near)?;
-    let lanes = w.traffic.net.segment_lanes.get(&sid)?;
+    let lanes = w.traffic.net.lanes_on(&sid)?;
     let lane = lanes.iter().filter_map(|&l| w.traffic.net.lanes.get(l as usize)).min_by(|a, b| a.project(q).1.total_cmp(&b.project(q).1))?;
     let (s, _) = lane.project(q);
     let (p, d) = lane.point_at(s);

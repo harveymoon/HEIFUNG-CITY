@@ -81,7 +81,7 @@ impl World {
         }
         for b in &keep {
             let Some(sid) = b.segment else { continue };
-            let lanes = self.traffic.net.segment_lanes.get(&sid).cloned().unwrap_or_default();
+            let lanes = self.traffic.net.lanes_on(&sid).cloned().unwrap_or_default();
             for l in lanes {
                 let lane = &mut self.traffic.net.lanes[l as usize];
                 let (s, _) = lane.project(b.pos);
@@ -193,7 +193,7 @@ impl World {
         let net = &self.traffic.net;
         let mut n = 0u32;
         let mut back = 0.0f32;
-        let lanes = b.segment.and_then(|s| net.segment_lanes.get(&s)).cloned().unwrap_or_default();
+        let lanes = b.segment.and_then(|s| net.lanes_on(&s)).cloned().unwrap_or_default();
         let mut look = |lane: crate::traffic::LaneId, before: f32| {
             for &c in &net.lanes[lane as usize].cars {
                 let Some(car) = self.traffic.cars.get(c) else { continue };
