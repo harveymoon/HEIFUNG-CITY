@@ -87,7 +87,7 @@ mod tests {
         let mut w = town();
         let before = w.cleared_ground_key();
         assert!(!inside_any(&w.cleared_ground(), Vec2::new(0.0, 520.0)));
-        w.place_airport(AirportSize::Airfield, Vec2::new(0.0, 520.0), Some(90.0)).expect("an airfield north of town");
+        w.place_airport(AirportSize::Airfield, Vec2::new(0.0, 520.0), Some(180.0)).expect("an airfield north of town");
         let a = w.airports.airports.values().next().expect("the airfield");
         let polys = w.cleared_ground();
         // Its corners (pulled in a little) and its middle are cleared.
