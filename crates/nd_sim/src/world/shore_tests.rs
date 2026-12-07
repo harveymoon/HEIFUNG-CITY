@@ -604,3 +604,50 @@ fn a_painted_strip_of_beach_is_one_beach_with_one_name() {
     assert_eq!(w.shore.beaches.len(), groups.len(), "one beach a run");
     assert_eq!(groups.len(), 1, "the strip is one run");
 }
+
+/// [r31-island] (PT31-8) The sand empties at dusk: children and most of the
+/// grown-ups go home, a bonfire group of grown-ups (on a big beach, on a
+/// night it has a fire) stays round the fire until it is put out; by day
+/// nobody is moved on.
+#[test]
+fn the_beach_empties_at_dusk_but_for_a_bonfire_group() {
+    let (mut w, _, beach) = beach_behind(LandUse::Park);
+    let (bid, _) = w.beach_on(beach).expect("the beach");
+    let spots: Vec<Vec2> = w.lots[beach].park.as_ref().expect("towel spots").benches.iter().map(|b| b.0).collect();
+    assert!(spots.len() >= 12, "{} towel spots", spots.len());
+    // Twelve on the sand: four children, eight grown-ups.
+    let mut sitters = Vec::new();
+    for (k, at) in spots.iter().take(12).enumerate() {
+        let age = if k < 4 { 8 } else { 30 };
+        let mut c = Citizen::newcomer(format!("Bather {k}"), 7000 + k as u64, age, None, None, *at, 0);
+        c.activity = Activity::Sitting { at: *at, park: bid };
+        sitters.push(w.citizens.insert(c));
+    }
+    let on_sand = |w: &World| sitters.iter().filter(|id| matches!(w.citizens[**id].activity, Activity::Sitting { park, .. } if park == bid)).copied().collect::<Vec<_>>();
+    // A hot afternoon: everyone stays.
+    w.beach_nightfall();
+    assert_eq!(on_sand(&w).len(), 12);
+    // A big beach on a night with a fire.
+    let seed = slotmap::Key::data(&bid).as_ffi();
+    let day = (1..400).find(|d| crate::shore::bonfire_tonight(seed, *d, 3000.0)).expect("a night with a fire");
+    w.shore.beaches.get_mut(&bid).unwrap().area = 3000.0;
+    w.clock = SimClock::starting_at(day, 20, 0);
+    w.beach_nightfall();
+    let fire = w.shore.beaches[&bid].fire.expect("a fire tonight");
+    let left = on_sand(&w);
+    assert_eq!(left.len(), crate::shore::BONFIRE_GROUP, "the group round the fire");
+    assert!(left.iter().all(|id| w.citizens[*id].age >= 18), "no children out after dark");
+    // The ones round it are the nearest the fire.
+    let far_in = left.iter().map(|id| w.citizens[*id].pos.distance(fire)).fold(0.0f32, f32::max);
+    let gone_near = sitters.iter().filter(|id| !left.contains(id) && w.citizens[**id].age >= 18).map(|id| spots[sitters.iter().position(|s| s == id).unwrap()].distance(fire)).fold(f32::MAX, f32::min);
+    assert!(far_in <= gone_near, "{far_in} {gone_near}");
+    // A small beach has no fire: everyone goes.
+    w.shore.beaches.get_mut(&bid).unwrap().area = 900.0;
+    w.beach_nightfall();
+    assert!(w.shore.beaches[&bid].fire.is_none());
+    assert!(on_sand(&w).is_empty(), "a strip of sand empties");
+    // The crowd's hour: nobody on the sand by the reckoning after dusk.
+    w.hourly_shore();
+    let s = &w.shore.beaches[&bid];
+    assert_eq!((s.visitors, s.swimmers), (0, 0), "{s:?}");
+}

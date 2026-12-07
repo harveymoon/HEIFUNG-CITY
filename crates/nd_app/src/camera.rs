@@ -158,7 +158,8 @@ pub fn ray_ground(w: &nd_sim::World, o: Vec3, dir: Vec3) -> Option<Vec2> {
 pub fn ray_march(height: impl Fn(Vec2) -> f32, o: Vec3, dir: Vec3) -> Option<Vec2> {
     const MARCH_SLOPE: f32 = 1.5;
     const MARCH_MAX: f32 = 80.0;
-    const MARCH_FAR: f32 = 4500.0;
+    // [r31-island] Past the farthest orbit eye (`ORBIT_MAX`) to the ground.
+    const MARCH_FAR: f32 = 12_000.0;
     let at = |t: f32| o + dir * t;
     let over = |t: f32| {
         let p = at(t);
@@ -1524,7 +1525,7 @@ pub(crate) fn control_camera(
     // Ctrl+wheel sizes the Road tool's roundabout instead of zooming.
     if !flags.pointer_over_ui && !tools.captures_wheel(ctrl) && !fly.flying() {
         if nav.zoom != 0.0 {
-            cam.distance = wheel_zoom(cam.distance, nav.zoom);
+            cam.distance = wheel_zoom(cam.distance, nav.zoom, orbit_max(&sim.world));
         }
         if nav.pan != Vec2::ZERO && !locked {
             drag_pan(&mut cam, nav.pan);
@@ -1544,7 +1545,7 @@ pub(crate) fn control_camera(
         cam.target += (right * km.pan.x + forward * km.pan.y) * speed;
     }
     if km.zoom != 0.0 && !fly.flying() {
-        cam.distance = (cam.distance * (-1.5 * dt * km.zoom).exp()).clamp(12.0, 2500.0);
+        cam.distance = (cam.distance * (-1.5 * dt * km.zoom).exp()).clamp(ORBIT_MIN, orbit_max(&sim.world));
     }
     cam.yaw += km.yaw * 1.2 * dt;
     if km.tilt != 0.0 {
@@ -1586,9 +1587,32 @@ pub(crate) fn drag_pan(cam: &mut OrbitCamera, d: Vec2) {
 }
 
 /// [laptop-nav] The orbit distance after `lines` of wheel zoom (+ in):
-/// 12% a notch as before, smooth for a touchpad's fractions.
-pub(crate) fn wheel_zoom(distance: f32, lines: f32) -> f32 {
-    (distance * (1.0 - lines * 0.12).max(0.2)).clamp(12.0, 2500.0)
+/// 12% a notch as before, smooth for a touchpad's fractions; up to `max`
+/// ([`orbit_max`]).
+pub(crate) fn wheel_zoom(distance: f32, lines: f32, max: f32) -> f32 {
+    (distance * (1.0 - lines * 0.12).max(0.2)).clamp(ORBIT_MIN, max)
+}
+
+/// The nearest the orbit camera comes to what it looks at, metres.
+pub(crate) const ORBIT_MIN: f32 = 12.0;
+/// [r31-island] (Zoom out further) The farthest, metres: enough to see a
+/// 10.8 km real site whole from above (it was held to 2,500 m: "its capped
+/// and I wish to move the camera higher up").
+pub(crate) const ORBIT_MAX: f32 = 8000.0;
+/// [r31-island] The old cap: no map's cap is less.
+pub(crate) const ORBIT_OLD_MAX: f32 = 2500.0;
+
+/// [r31-island] (Zoom out further) The farthest the orbit pulls back on
+/// this map: about the map's size (1.6 times its half-width, so the whole
+/// map and its edge fit the view from above), never under the old 2,500 m
+/// nor over [`ORBIT_MAX`].
+pub(crate) fn orbit_max(w: &nd_sim::World) -> f32 {
+    let (lo, hi) = w.view_extent();
+    orbit_max_for(lo.abs().max(hi.abs()).max_element())
+}
+
+pub(crate) fn orbit_max_for(half: f32) -> f32 {
+    (half * 1.6).clamp(ORBIT_OLD_MAX, ORBIT_MAX)
 }
 
 /// The steepest the orbit looks down.
@@ -1723,7 +1747,7 @@ fn follow_and_fly(
         flight.t = (flight.t + dt / flight.duration).min(1.0);
         let t = flight.t;
         let e = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-        let to_d = flight.distance.unwrap_or(from_d.min(70.0)).clamp(12.0, 2500.0);
+        let to_d = flight.distance.unwrap_or(from_d.min(70.0)).clamp(ORBIT_MIN, orbit_max(w));
         let to_p = flight.pitch.unwrap_or(0.7).clamp(0.08, 1.5);
         // Out and back in over a long trip, so the move reads as travel.
         let hop = (trip * 0.45).min(700.0) * (std::f32::consts::PI * e).sin();

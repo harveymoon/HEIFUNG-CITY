@@ -1810,7 +1810,7 @@ style, so it still reads once the building or the city is gone. Actions:
 
 `camera` takes any of:
 
-- `look_at: [x, y]` (orbit target), `distance` (12..2500), `yaw`, `pitch` (radians; pitch 0.08..1.5, or down to -1.2 in the Underground view, where the orbit may swing below the ground: it rises back over the horizon once the view leaves Underground);
+- `look_at: [x, y]` (orbit target), `distance` (12 up to the map's cap: [r31-island] 1.6 times the map's half-width, at least 2,500 and at most 8,000 m, `camera::orbit_max`; it was 2,500), `yaw`, `pitch` (radians; pitch 0.08..1.5, or down to -1.2 in the Underground view, where the orbit may swing below the ground: it rises back over the horizon once the view leaves Underground);
 - `x`, `z` (target coordinates; `y` is accepted for `z`);
 - `follow`: a citizen or car id, or `{"citizen"|"car"|"building": id}`; the target tracks it every
   frame until the next `camera` command;
@@ -2709,7 +2709,7 @@ by their frontage; open beaches lift the land around them.
 | Command | Fields | Reply |
 |---|---|---|
 | `shore` (alias `waterfront`) | | `parcels_reach_water`, `waterfront_lots`, `waterfront_vacant`, `waterfront_frontage_m`, `beaches`, `beaches_open`, `bathers_now`, `jetties`, `trades` {beach_resorts, pier_restaurants, beach_bars, boat_rentals, waterfront_hotels}, `pressures` (the waterfront trades' readings: kind, wanted, have, gap, why, held) |
-| `beaches` | | `beaches` [{building, name, pos, area_m2, access, open, usable, note (no access, closed, too cold, a storm, ...), visitors, swimmers, people_here (the sim's own citizens and tourists on the sand), draw (the hour's crowd before rounding), capacity, crowded, catchment (residents within reach), appeal (weather and hour, 0..1), contamination, peak_today, visits_today, visits_yesterday, towel_spots}], `bathers_now`, `appeal_now`, `appeal_season` |
+| `beaches` | | `beaches` [{building, name, pos, area_m2, access, open, usable, note (no access, closed, too cold, a storm, ...), visitors, swimmers, people_here (the sim's own citizens and tourists on the sand), draw (the hour's crowd before rounding), capacity, crowded, catchment (residents within reach), appeal (weather and hour, 0..1), contamination, peak_today, visits_today, visits_yesterday, towel_spots, fire ([r31-island] tonight's bonfire `[x, y]` or null)}], `bathers_now`, `appeal_now`, `appeal_season` |
 | `jetties` | | `jetties` [{building, name, business, kind (fishing jetty, cargo quay, restaurant pier, boat pontoon), root, tip, berth, water, berths, built_day, loads_landed, loads_coming}] |
 | `waterfront_parcels` | `on` (bool; omitted reads) | `on`, `parcels_on_water`, `note`. Re-cuts the parcels now; lots follow at the next implement, and a building whose parcel changes shape is pulled down |
 
@@ -2721,7 +2721,7 @@ and gets a park building named for the beach. It joins the walk graph only throu
 it fronts, or a park next to it (never across a private lot); without either it stays empty with
 the note "no access: connect a path or a road, or a park next to it". The crowd follows the
 weather and the hour (`shore::beach_weather`: nobody under 12 °C, in a storm or at night, few in
-the rain; Arctic beaches stay deserted) and the residents within 1.5 km; past its capacity it is
+the rain; Arctic beaches stay deserted; [r31-island] the crowd thins from 16:00 and the sand empties at dusk, 19:00: everyone sitting out goes home but a bonfire group of up to 6 grown-ups on about one big beach in three, round a fire until 23:30; umbrellas, the beach's and the waterfront trades', are furled from 18:30 to 07:00) and the residents within 1.5 km; past its capacity it is
 crowded. Contamination over the sand or the water off it at 20% closes it (a red sign and tape)
 until it falls under 12%. Open beaches are tourist sights (attraction kind `beach`), cheer the
 households within 700 m at midnight, and bring beach bars (pressure `beach_bar`).

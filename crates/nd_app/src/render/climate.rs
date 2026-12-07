@@ -279,6 +279,14 @@ pub(super) fn sync_precipitation(
     }
     let Some(cam) = cams.iter().next() else { return };
     let eye = cam.translation();
+    // [r31-island] (Zoom out further) Above the rain: from high up the
+    // streaks round the eye hung in the sky over the city far below.
+    if eye.y > PRECIP_CEILING {
+        for (_, _, mut vis, _) in &mut blocks {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    }
     // [scene-clock] Game time: the snow hangs still while paused.
     let t = clock.t;
     // Rain falls fast and straight; snow slowly, drifting downwind.
@@ -301,6 +309,10 @@ pub(super) fn sync_precipitation(
         *vis = Visibility::Inherited;
     }
 }
+
+/// [r31-island] The highest the eye sees rain or snow falling round it,
+/// metres (about a rain cloud's base).
+const PRECIP_CEILING: f32 = 1500.0;
 
 // ── steam over hot spots ────────────────────────────────────────────────────
 

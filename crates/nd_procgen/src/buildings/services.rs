@@ -363,7 +363,10 @@ pub fn stadium(g: &mut Geometry, c: &Ctx, rng: &mut impl Rng) {
         r *= 0.9;
         outer = oval(r);
     }
-    let h = tier_pick(c, [6.0, 12.0, 20.0]);
+    // [r31-island] (PT31-3) On a site of a real stadium's size the stands
+    // rise with the bowl (a 15-25,000 seat stadium is 20-35 m to the rim);
+    // the old small sites keep their tier's height.
+    let h = (r * 0.3).clamp(tier_pick(c, [6.0, 12.0, 20.0]), tier_pick(c, [16.0, 28.0, 40.0]));
     let inner = oval(r * 0.62);
     let panel = pick(rng, &pal.panel);
     // Pitch, raking stands from the touchline up to the rim, and the open

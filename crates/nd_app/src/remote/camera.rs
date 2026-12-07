@@ -189,7 +189,8 @@ pub(super) fn camera(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
             cam.target.z = z;
         }
         if let Some(d) = distance {
-            cam.distance = d.clamp(12.0, 2500.0);
+            // [r31-island] Up to the map's own cap (`camera::orbit_max`).
+            cam.distance = d.clamp(crate::camera::ORBIT_MIN, crate::camera::orbit_max(&ctx.sim.world));
         }
         if let Some(y) = yaw {
             cam.yaw = y;

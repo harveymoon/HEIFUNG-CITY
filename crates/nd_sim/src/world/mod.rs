@@ -1599,3 +1599,5 @@ pub(crate) fn legacy_save_text() -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("the committed legacy fixture {} is missing: {e}", path.display()))
 }
 
+/// [r31-island] (PT31-1) Ground cleared of the wild trees and scrub for what is built on it.
+mod clearings;
