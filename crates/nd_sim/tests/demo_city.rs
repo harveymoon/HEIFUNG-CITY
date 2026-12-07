@@ -110,44 +110,42 @@ fn demo_city_stays_fed_housed_and_employed_through_fast_growth() {
             // 15.0%), the branch 16.6% (11.0% to 24.6%; this seed 11.0%).
             assert!(unemployment < 0.25, "day 8: {:.1}% of working-age adults out of work", unemployment * 100.0);
             // [r28-hygiene] Businesses broke on days 6-8: over several seeds
-            // (`demo_city_businesses_broke_days_6_to_8_over_seeds`).
+            // (`demo_city_businesses_broke_and_late_unemployment_over_seeds`).
         }
     }
-    // [delivery-hours] Days 18-22: the rebuilt blocks have opened and
-    // unemployment has fallen back (under 8% on some day), and the days
-    // around it are no slump (under 15% on average). It was "under 8% on
-    // average over days 18-20", which one bad fire decides: the demo has no
-    // fire station, and when a fire spreads through a block early (this
-    // seed with delivery lorries keeping working hours: 35 buildings down
-    // on days 9-10) its rebuilds are still sites on day 18 and the town
-    // swings 0.5-22% from day to day until 22. Over seeds 1-8 the old
-    // measure averaged 3.5% on main (seed 6: 12.7%) and 4.1% with the
-    // delivery hours (seed 7: 18.7%, the rest 1.0-4.7%); day 8 averaged
-    // 22.3% and 20.1% (`examples/demo_sweep.rs`).
+    // [delivery-hours] Days 18-22: unemployment after the rebuilt blocks
+    // open. [r31-demofix] Checked over seeds now, in
+    // `demo_city_businesses_broke_and_late_unemployment_over_seeds`: this
+    // seed's figure is printed only.
     let low = late_unemployment.iter().copied().fold(f32::MAX, f32::min);
     let late = late_unemployment.iter().sum::<f32>() / late_unemployment.len().max(1) as f32;
-    assert!(low < 0.08, "days 18-22: never under 8% of working-age adults out of work (best {:.1}%)", low * 100.0);
-    assert!(late < 0.15, "days 18-22: {:.1}% of working-age adults out of work on average", late * 100.0);
+    println!("days 18-22: {:.1}% out of work on average, best day {:.1}%", late * 100.0, low * 100.0);
     assert!(peak > 1000, "the demo grows into a town ({peak})");
     let sizes = world.economy.household_sizes;
     assert!((1..=5).all(|n| sizes[n] > 0), "households of every size from one to five: {sizes:?}");
 }
 
 /// [r28-hygiene] The seeds the days 6-8 check pools, and its bound: see
-/// `demo_city_businesses_broke_days_6_to_8_over_seeds`. Seeds 1-8 broke
+/// `demo_city_businesses_broke_and_late_unemployment_over_seeds`. Seeds 1-8 broke
 /// 446 of 2,952 business-days (15.1%; one seed 13.1% to 19.1%) at r28-hygiene;
 /// a seed swings about 2 points, eight pooled under 1, so 17% is a real move.
 const BROKE_SEEDS: [u64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 const BROKE_LIMIT: f32 = 0.17;
+/// [r31-demofix] Working-age adults out of work over days 18-22, averaged
+/// over `BROKE_SEEDS`, and the seeds of them that must have some day under
+/// 8%: see the test.
+const LATE_LIMIT: f32 = 0.11;
+const LATE_LOW_SEEDS: usize = 6;
 
 /// Businesses broke over days 6-8 of the demo's fast growth, pooled over
 /// `BROKE_SEEDS` grown at once on their own threads. [r28-hygiene] It was one
 /// seed's figure in the test above, and one seed swings 6% to 19% with the
 /// run: the bound was raised from 8% to 15% one unlucky seed at a time
 /// (history below). The pooled figure moves only when the town does.
+/// [r31-demofix] The same runs go on to day 22 for the late unemployment.
 #[test]
-fn demo_city_businesses_broke_days_6_to_8_over_seeds() {
-    let runs: Vec<(u64, usize, usize)> = std::thread::scope(|s| {
+fn demo_city_businesses_broke_and_late_unemployment_over_seeds() {
+    let runs: Vec<(u64, usize, usize, f32, f32)> = std::thread::scope(|s| {
         let handles: Vec<_> = BROKE_SEEDS
             .iter()
             .map(|&seed| {
@@ -157,20 +155,26 @@ fn demo_city_businesses_broke_days_6_to_8_over_seeds() {
                         let mut world = demo_world_seeded(seed);
                         let mut minds = RuleBasedMind::default();
                         let (mut broke, mut open) = (0usize, 0usize);
-                        for day in 1..=8 {
+                        let mut late: Vec<f32> = Vec::new();
+                        for day in 1..=22 {
                             loop {
                                 world.tick(&mut minds);
                                 if world.clock.minute_of_day() == 0 {
                                     break;
                                 }
                             }
-                            if day >= 6 {
-                                let (_, _, o, b) = sample_jobs(&world);
+                            let (adults, idle, o, b) = sample_jobs(&world);
+                            if (6..=8).contains(&day) {
                                 broke += b;
                                 open += o;
                             }
+                            if day >= 18 {
+                                late.push(idle as f32 / adults.max(1) as f32);
+                            }
                         }
-                        (seed, broke, open)
+                        let low = late.iter().copied().fold(f32::MAX, f32::min);
+                        let avg = late.iter().sum::<f32>() / late.len().max(1) as f32;
+                        (seed, broke, open, avg, low)
                     })
                     .expect("spawn")
             })
@@ -178,16 +182,42 @@ fn demo_city_businesses_broke_days_6_to_8_over_seeds() {
         handles.into_iter().map(|h| h.join().expect("a seed's run")).collect()
     });
     let (broke, open) = runs.iter().fold((0, 0), |a, r| (a.0 + r.1, a.1 + r.2));
-    for (seed, b, o) in &runs {
-        println!("seed {seed}: days 6-8 {b} of {o} business-days broke ({:.1}%)", *b as f32 * 100.0 / (*o).max(1) as f32);
+    for (seed, b, o, avg, low) in &runs {
+        println!(
+            "seed {seed}: days 6-8 {b} of {o} business-days broke ({:.1}%) | days 18-22 out of work {:.1}% (best day {:.1}%)",
+            *b as f32 * 100.0 / (*o).max(1) as f32,
+            avg * 100.0,
+            low * 100.0
+        );
     }
     let share = broke as f32 / open.max(1) as f32;
-    println!("seeds {BROKE_SEEDS:?}: {broke} of {open} business-days broke ({:.1}%)", share * 100.0);
+    let late = runs.iter().map(|r| r.3).sum::<f32>() / runs.len().max(1) as f32;
+    let recovered = runs.iter().filter(|r| r.4 < 0.08).count();
+    println!("seeds {BROKE_SEEDS:?}: {broke} of {open} business-days broke ({:.1}%); days 18-22 {:.1}% out of work, {recovered} seeds under 8% some day", share * 100.0, late * 100.0);
     // The one-seed bound went from 8% to 15% (rounds 1 to r27-walkjam; the
     // reasons are in this file's git history): each time a sweep over 10-40
     // seeds found the average no worse and seed 7 unlucky. Over 40 seeds
     // r27-walkjam broke 14.4% (r27-demofix).
     assert!(share < BROKE_LIMIT, "days 6-8 over seeds {BROKE_SEEDS:?}: {broke} of {open} business-days broke ({:.1}%)", share * 100.0);
+    // [delivery-hours] Days 18-22: the rebuilt blocks have opened and
+    // unemployment has fallen back (under 8% on some day), and the days
+    // around it are no slump. It was "under 8% on average over days
+    // 18-20", which one bad fire decides: the demo has no fire station, and
+    // when a fire spreads through a block early its rebuilds are still
+    // sites on day 18 and the town swings 0.5-22% from day to day until 22.
+    // [r31-demofix] It was seed 7's figure under 15% (and some day under
+    // 8%), and one seed swings 2% to 26% (a 22-day sweep of seeds 1-20,
+    // logs in Q:/BUILD_CACHE/Heifung_District/runs/r31-demofix). Before
+    // r31-people (ce099d3e): seeds 1-8 7.0% (4.0% to 11.7%, all eight
+    // under 8% some day), seeds 1-20 8.5%, four of them over 15%. r31-people (contractors two sites a crew, the
+    // second with no jobs on it) moved it to 11.3% and 12.3% (seed 7 16.8%,
+    // six of eight under 8% some day), the town ~350 smaller. With the
+    // second site's labourers hired on it (r31-demofix): 8.5% and 8.8%,
+    // seed 7 17.3%, seven of eight under 8% some day. Eight seeds pooled
+    // swing about 1.6 points, so 11% is a real move; six of eight is the
+    // floor any of these runs kept.
+    assert!(late < LATE_LIMIT, "days 18-22 over seeds {BROKE_SEEDS:?}: {:.1}% of working-age adults out of work on average", late * 100.0);
+    assert!(recovered >= LATE_LOW_SEEDS, "days 18-22: only {recovered} of {} seeds under 8% out of work on some day", runs.len());
 }
 
 /// [carlife] Over three days of the demo, no private car appears or

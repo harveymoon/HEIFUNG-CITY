@@ -115,6 +115,13 @@ impl World {
         self.builder_sites.iter().map(|(c, v)| (*c, v.len() as u16)).collect()
     }
 
+    /// [r31-demofix] Of a contractor's sites, those its own crews work
+    /// (not run with labourers hired on the site).
+    fn own_crew_sites(&self, yard: BuildingId) -> u16 {
+        let hired = |s: &BuildingId| self.buildings.get(*s).and_then(|b| b.construction.as_ref()).and_then(|c| c.contract.as_ref()).is_some_and(|k| k.hired_labour);
+        self.builder_sites.get(&yard).map_or(0, |v| v.iter().filter(|s| !hired(s)).count() as u16)
+    }
+
     /// Does `bid` need a builder: no contract yet, or its contractor gone
     /// or shut?
     pub(super) fn needs_tender(&self, bid: BuildingId) -> bool {
@@ -143,7 +150,7 @@ impl World {
         // What is left to build: a job taken over half way costs the rest.
         let (left, deliveries_left) = self.buildings[bid].construction.as_ref().map_or((1.0, 4), |c| ((1.0 - c.progress).clamp(0.1, 1.0), Construction::DELIVERIES.saturating_sub(c.deliveries).max(1)));
         let estimate = (materials * deliveries_left as f32 / Construction::DELIVERIES as f32) + labour * left;
-        let mut best: Option<(f32, BuildingId)> = None;
+        let mut best: Option<(f32, BuildingId, bool)> = None;
         for (id, b) in self.buildings.iter() {
             let Some(z) = &b.business else { continue };
             if z.kind != BusinessKind::Contractor || z.closed || !b.operating() {
@@ -162,16 +169,22 @@ impl World {
             }
             // Nearer first; a contractor with crews idle bids keener.
             let score = d / 1000.0 + busy as f32 / crews as f32;
-            if best.is_none_or(|(s, x)| score < s || (score == s && id < x)) {
-                best = Some((score, id));
+            if best.is_none_or(|(s, x, _)| score < s || (score == s && id < x)) {
+                // [r31-demofix] Its crews all have a site of their own:
+                // this one is run with labourers hired on it.
+                best = Some((score, id, self.own_crew_sites(id) >= crews));
             }
         }
         let tick = self.clock.tick;
         let old_paid = 0.0;
         let contract = match best {
-            Some((_, yard)) => {
+            Some((_, yard, hired_labour)) => {
                 self.builders.today.let_local += 1;
-                SiteContract { builder: SiteBuilder::Local(yard), price: estimate * bld::LOCAL_MARGIN, paid: old_paid, since: tick }
+                // [r31-demofix] On a site run with hired labourers the owner
+                // pays them, as on its own site: the labour is not in the
+                // contractor's price, only its margin on it.
+                let price = if hired_labour { estimate * bld::LOCAL_MARGIN - labour * left } else { estimate * bld::LOCAL_MARGIN };
+                SiteContract { builder: SiteBuilder::Local(yard), price, paid: old_paid, since: tick, hired_labour }
             }
             None => {
                 self.builders.today.let_outside += 1;
@@ -182,12 +195,14 @@ impl World {
                     price: materials * deliveries_left as f32 / Construction::DELIVERIES as f32 + labour * left * bld::OUT_OF_TOWN_MARKUP,
                     paid: old_paid,
                     since: tick,
+                    hired_labour: false,
                 }
             }
         };
         // A job taken over keeps its start, for the build time.
         let since = self.buildings[bid].construction.as_ref().and_then(|c| c.contract.as_ref()).map(|k| k.since);
         let local = contract.local();
+        let hired_labour = contract.hired_labour;
         let name = local.and_then(|y| self.buildings.get(y)).map(|b| b.name.clone());
         let b = &mut self.buildings[bid];
         if let Some(c) = b.construction.as_mut() {
@@ -200,8 +215,9 @@ impl World {
         b.recompute_capacity();
         // A contractor's own crew: the labourers the site took on go, to
         // the contractor when it has jobs open.
+        // [r31-demofix] A site run with hired labourers keeps the ones it has.
         if let Some(yard) = local {
-            let crew = std::mem::take(&mut self.buildings[bid].workers);
+            let crew = if hired_labour { Vec::new() } else { std::mem::take(&mut self.buildings[bid].workers) };
             let site_name = self.buildings[bid].name.clone();
             let firm = name.unwrap_or_default();
             for cid in crew {

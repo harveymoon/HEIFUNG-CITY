@@ -122,6 +122,17 @@ fn with_no_crew_free_the_job_goes_to_a_firm_from_out_of_town_at_a_markup() {
     assert_eq!(contract(&w, b2).builder, SiteBuilder::Local(yard));
     assert!(matches!(contract(&w, c).builder, SiteBuilder::OutOfTown { .. }), "no crew free");
     assert_eq!((w.builders.today.let_local, w.builders.today.let_outside), (2, 3));
+    // [r31-demofix] The first is its crew's own; the second, past its one
+    // crew, is run with labourers hired on the site (it was no jobs at all,
+    // and the demo's working-age unemployment on days 18-22 rose from 7.0%
+    // to 11.3% over seeds 1-8). The owner pays them: they are not in the
+    // contractor's price.
+    assert!(!contract(&w, b).hired_labour && w.buildings[b].jobs == 0, "its own crew");
+    let k2 = contract(&w, b2);
+    assert!(k2.hired_labour, "past its crews");
+    assert_eq!(w.buildings[b2].jobs, Construction::crew(w.buildings[b2].floors), "labourers hired on the site");
+    let (materials, labour) = w.job_estimate(b2);
+    assert!((k2.price - ((materials + labour) * crate::builders::LOCAL_MARGIN - labour)).abs() < 1.0, "the labour is not in its price: {}", k2.price);
     // The firms from out of town were paid their fee as the materials were ordered.
     assert!(w.builders.today.outside_paid > 0.0);
     // A job let stays let: tendering again changes nothing.

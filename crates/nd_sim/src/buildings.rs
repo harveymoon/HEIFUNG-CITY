@@ -195,6 +195,12 @@ pub struct SiteContract {
     /// When it was let.
     #[serde(default)]
     pub since: u64,
+    /// [r31-demofix] A local contractor's site beyond its own crews (it
+    /// runs two sites a crew, `builders::SITES_PER_CREW`): the contractor
+    /// hires labourers on the site and pays them, as a firm from out of
+    /// town does, instead of bringing its yard's crew. Old saves: false.
+    #[serde(default)]
+    pub hired_labour: bool,
 }
 
 /// [r14-builders] A local contractor's yard, or a firm from out of town
@@ -1027,8 +1033,10 @@ impl Building {
             // A building site: nobody lives here yet, and the only work is
             // for the crew putting it up. [r14-builders] A contractor in
             // town brings its own crew (its staff): no jobs on the site.
+            // [r31-demofix] Unless it is one of the sites past its crews,
+            // where it hires labourers here (`SiteContract::hired_labour`).
             self.homes = 0;
-            self.jobs = if c.contract.as_ref().is_some_and(|k| k.local().is_some()) { 0 } else { Construction::crew(self.floors) };
+            self.jobs = if c.contract.as_ref().is_some_and(|k| k.local().is_some() && !k.hired_labour) { 0 } else { Construction::crew(self.floors) };
             self.parking_capacity = 0;
             return;
         }
