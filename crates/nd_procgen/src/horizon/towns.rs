@@ -15,13 +15,16 @@
 //! [r31-faraway] (P25-3, "far towns float") A town past the fog fades
 //! into the haze from the ground up, as a real skyline does in a low haze:
 //! the towers show, their feet and the low sprawl go into the haze (the
-//! far ground under them lies in solid fog), and by night the street
-//! lights are a dim shimmer under the glow and the towers' windows. The
-//! blocks drawn solid are a second mesh ([`Skyline::base`]) the renderer
-//! shows as far as the fog at the town lets the ground show (a camera
-//! high up, the town nearer): there the town stands built on its ground.
-//! (A land pad under the town was tried first: it read as a disc floating
-//! in the haze.)
+//! far ground under them lies in solid fog). By night the lights at the
+//! ground (the street lights, [`Skyline::streets`]) go as the fog at the
+//! town hides its ground, the towers' windows dim with it, and a low glow
+//! lies in the haze where the town is (the renderer shades each town's
+//! lights by the fog at its distance). The blocks drawn solid are a
+//! second mesh ([`Skyline::base`]) the renderer shows as far as the fog at
+//! the town lets the ground show (a camera high up, the town nearer):
+//! there the town stands built on its ground, its street lights lit. (A
+//! land pad under the town was tried first: it read as a disc floating in
+//! the haze.)
 
 use super::land::FarLand;
 use crate::hash::hash2_salted;
@@ -125,11 +128,10 @@ pub fn place(far: &FarLand, exits: &[Vec2], ground: &dyn Fn(Vec2) -> f32) -> Vec
 }
 
 /// [r31-faraway] Over this many metres above its ground a town's blocks
-/// come out of the haze (alpha 0 at the ground, 1 from here up).
+/// come out of the haze (alpha 0 at the ground, 1 from here up). The
+/// walls carry vertex rings at half and all of it, so the fade runs over
+/// these metres and not over a tower's whole height.
 pub const HAZE_LAYER: f32 = 70.0;
-/// [r31-faraway] Street lights out there, against how bright they were:
-/// a shimmer in the haze under the glow.
-pub const STREET_DIM: f32 = 0.3;
 
 /// [r31-faraway] How much of a block shows `above` metres over its town's
 /// ground, past the fog (see [`HAZE_LAYER`]).
@@ -146,16 +148,21 @@ pub struct Skyline {
     /// [r31-faraway] The same blocks, solid (alpha 1): what shows where the
     /// fog lets the ground at the town show.
     pub base: MeshData,
-    /// Lit windows, street lights, red lamps on the tallest roofs: drawn
-    /// additive at night.
+    /// Lit windows and red lamps on the tallest roofs: drawn additive at
+    /// night.
     pub lights: MeshData,
+    /// [r31-faraway] The street lights, at the ground: drawn additive at
+    /// night, as bright as the fog at the town lets its ground show.
+    pub streets: MeshData,
     /// The orange glow over the town at night, additive.
     pub glow: MeshData,
 }
 
 impl Skyline {
+    /// The triangles drawn for it in the haze ([`Skyline::base`] stands
+    /// in for the towers only where the town's ground shows).
     pub fn triangles(&self) -> usize {
-        (self.towers.indices.len() + self.base.indices.len() + self.lights.indices.len() + self.glow.indices.len()) / 3
+        (self.towers.indices.len() + self.lights.indices.len() + self.streets.indices.len() + self.glow.indices.len()) / 3
     }
 }
 
@@ -182,29 +189,50 @@ fn double_quad(m: &mut MeshData, q: [Vec3; 4], c: [f32; 4]) {
 }
 
 /// A box tower: four sides and a roof, `shade` from 1 at the foot to
-/// `top` at the roof (the haze is thickest low down). [r31-faraway] Alpha
-/// `fade` at the foot and the roof (`[1, 1]` solid).
+/// `top` at the roof (the haze is thickest low down). [r31-faraway]
+/// `haze`: the town's ground level, the alpha at each height being
+/// [`haze_fade`] over it, with the walls split at rings over it so the
+/// fade follows [`HAZE_LAYER`]; `None` solid.
 #[allow(clippy::too_many_arguments)]
-fn tower(m: &mut MeshData, at: Vec3, w: f32, d: f32, h: f32, yaw: f32, top: f32, fade: [f32; 2]) {
+fn tower(m: &mut MeshData, at: Vec3, w: f32, d: f32, h: f32, yaw: f32, top: f32, haze: Option<f32>) {
     let (s, c) = yaw.sin_cos();
     let rot = |x: f32, z: f32| Vec3::new(x * c - z * s, 0.0, x * s + z * c);
     let corners = [rot(-w, -d), rot(w, -d), rot(w, d), rot(-w, d)].map(|v| v * 0.5 + at);
-    let up = Vec3::Y * h;
-    let foot = [1.0, 1.0, 1.0, fade[0]];
-    let roof = [top, top, top, fade[1]];
+    let colour = |y: f32| {
+        let k = 1.0 + (top - 1.0) * (y / h.max(1e-3)).clamp(0.0, 1.0);
+        let a = haze.map_or(1.0, |g| haze_fade(at.y + y - g));
+        [k, k, k, a]
+    };
+    // The heights the walls are cut at: the foot, the haze rings, the roof.
+    let mut cuts = vec![0.0];
+    if let Some(g) = haze {
+        for ring in [HAZE_LAYER * 0.5, HAZE_LAYER] {
+            let y = g + ring - at.y;
+            if y > 0.5 && y < h - 0.5 {
+                cuts.push(y);
+            }
+        }
+    }
+    cuts.push(h);
     for k in 0..4 {
         let (a, b) = (corners[k], corners[(k + 1) % 4]);
         let n = Vec3::Y.cross(b - a).normalize_or(Vec3::X);
-        let base = m.positions.len() as u32;
-        for (p, col) in [(a, foot), (b, foot), (b + up, roof), (a + up, roof)] {
-            m.positions.push(p.to_array());
-            m.normals.push(n.to_array());
-            m.colors.push(col);
-            m.uvs.push([0.0, 0.0]);
+        for pair in cuts.windows(2) {
+            let (lo, hi) = (Vec3::Y * pair[0], Vec3::Y * pair[1]);
+            let (cl, ch) = (colour(pair[0]), colour(pair[1]));
+            let base = m.positions.len() as u32;
+            for (p, col) in [(a + lo, cl), (b + lo, cl), (b + hi, ch), (a + hi, ch)] {
+                m.positions.push(p.to_array());
+                m.normals.push(n.to_array());
+                m.colors.push(col);
+                m.uvs.push([0.0, 0.0]);
+            }
+            // (a, b+up, b) faces out.
+            m.indices.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
         }
-        // (a, b+up, b) faces out.
-        m.indices.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
     }
+    let roof = colour(h);
+    let up = Vec3::Y * h;
     let base = m.positions.len() as u32;
     for p in corners {
         m.positions.push((p + up).to_array());
@@ -235,6 +263,7 @@ pub fn skyline(t: &FarTown, ground: &dyn Fn(Vec2) -> f32) -> Skyline {
     let mut towers = MeshData::default();
     let mut base = MeshData::default();
     let mut lights = MeshData::default();
+    let mut streets = MeshData::default();
     let count = 30 + (t.size * 120.0) as u64;
     let lit = |k: u64| r(k) < 0.6;
     for i in 0..count {
@@ -261,8 +290,8 @@ pub fn skyline(t: &FarTown, ground: &dyn Fn(Vec2) -> f32) -> Skyline {
         // [r31-faraway] Out of the haze from the ground up; solid in `base`.
         let yaw = r(k + 6) * 1.6;
         let g = foot + 4.0;
-        tower(&mut towers, at, w, d, h + 4.0, yaw, top, [haze_fade(foot - g), haze_fade(foot + h + 4.0 - g)]);
-        tower(&mut base, at, w, d, h + 4.0, yaw, top, [1.0, 1.0]);
+        tower(&mut towers, at, w, d, h + 4.0, yaw, top, Some(g));
+        tower(&mut base, at, w, d, h + 4.0, yaw, top, None);
         // Lit floors: a few bands of windows on two faces.
         if h > 20.0 {
             let bands = 1 + (h / 30.0) as u64;
@@ -284,8 +313,8 @@ pub fn skyline(t: &FarTown, ground: &dyn Fn(Vec2) -> f32) -> Skyline {
         }
     }
     // Street lights along a loose grid of streets out into the sprawl.
-    let streets = 80 + (t.size * 320.0) as u64;
-    for i in 0..streets {
+    let street_count = 80 + (t.size * 320.0) as u64;
+    for i in 0..street_count {
         let k = 50_000 + i * 11;
         let ang = r(k) * std::f32::consts::TAU;
         let dist = t.radius * 1.35 * r(k + 1).sqrt();
@@ -297,21 +326,26 @@ pub fn skyline(t: &FarTown, ground: &dyn Fn(Vec2) -> f32) -> Skyline {
             off.y = (off.y / 90.0).round() * 90.0;
         }
         let c = light_colour(r(k + 3));
-        let k2 = (0.5 + 0.5 * r(k + 4)) * STREET_DIM;
-        light_dot(&mut lights, Vec3::new(off.x, ground(off) + 6.0, off.y), 11.0, [c[0] * k2, c[1] * k2, c[2] * k2]);
+        let k2 = 0.5 + 0.5 * r(k + 4);
+        light_dot(&mut streets, Vec3::new(off.x, ground(off) + 6.0, off.y), 11.0, [c[0] * k2, c[1] * k2, c[2] * k2]);
     }
-    Skyline { towers, base, lights, glow: glow_dome(t.radius * 1.7, t.radius * 0.45 + t.peak) }
+    Skyline { towers, base, lights, streets, glow: glow_dome(t.radius * 1.7, t.radius * 0.45 + t.peak) }
 }
 
-/// The warm haze of light over the town at night: two soft discs of glow
+/// The warm haze of light over the town at night: soft discs of glow
 /// hanging over it, brightest in the middle and fading to nothing at their
 /// rims, so from far off they read as a glow hugging the town and from
-/// above as a soft pool. Drawn additive, so the fade is in the colour (an
+/// above as a soft pool. [r31-faraway] (P25-3) The lowest lies just over
+/// the ground: where the fog hides the town's streets, the haze there
+/// glows with their light (the lights do not hang over a dark band). Drawn additive, so the fade is in the colour (an
 /// additive material ignores alpha), and from both sides.
+/// [r31-faraway] The lowest disc of glow, metres over the town's ground.
+pub const GLOW_LOW: f32 = 12.0;
+
 fn glow_dome(radius: f32, height: f32) -> MeshData {
     let mut m = MeshData::default();
     let (segs, rings) = (32usize, 6usize);
-    for (y, k) in [(height * 0.25, 1.0), (height * 0.7, 0.55)] {
+    for (y, k) in [(GLOW_LOW, 0.8), (height * 0.25, 1.0), (height * 0.7, 0.55)] {
         let start = m.positions.len() as u32;
         for j in 0..=rings {
             let v = j as f32 / rings as f32;
@@ -334,4 +368,45 @@ fn glow_dome(radius: f32, height: f32) -> MeshData {
         }
     }
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [r31-faraway] (fix pass) The fade runs over the lowest
+    /// [`HAZE_LAYER`] metres, not up a tower's whole height: the walls are
+    /// cut at rings there, so a tall tower is solid from 70 m up and a low
+    /// block's roof shows as much as its height says.
+    #[test]
+    fn a_towers_haze_runs_over_its_lowest_metres() {
+        let mut m = MeshData::default();
+        // A 200 m tower on ground 0, its foot 4 m under it.
+        tower(&mut m, Vec3::new(0.0, -4.0, 0.0), 30.0, 30.0, 204.0, 0.0, 0.6, Some(0.0));
+        let at = |y: f32| m.positions.iter().zip(&m.colors).filter(|(p, _)| (p[1] - y).abs() < 1e-3).map(|(_, c)| c[3]).collect::<Vec<_>>();
+        assert!(!at(HAZE_LAYER).is_empty(), "a ring at the top of the haze");
+        assert!(at(HAZE_LAYER).iter().all(|&a| a == 1.0), "solid from {HAZE_LAYER} m up");
+        assert!(at(HAZE_LAYER * 0.5).iter().all(|&a| (a - 0.5).abs() < 1e-6), "half way: half");
+        assert!(at(-4.0).iter().all(|&a| a == 0.0), "nothing at the foot");
+        for (p, c) in m.positions.iter().zip(&m.colors) {
+            assert!((c[3] - haze_fade(p[1])).abs() < 1e-6, "every vertex has its height's fade");
+        }
+        // Over the haze rings the step to the next vertex is linear: the
+        // mesh's fade is never more than a little off the smoothstep.
+        for y in (0..=70).map(|y| y as f32) {
+            let lin = if y < 35.0 { 0.5 * y / 35.0 } else { 0.5 + 0.5 * (y - 35.0) / 35.0 };
+            assert!((lin - haze_fade(y)).abs() < 0.13, "{y} m: {lin} vs {}", haze_fade(y));
+        }
+        // A 20 m block: no ring inside it, its roof as faded as 20 m says.
+        let mut b = MeshData::default();
+        tower(&mut b, Vec3::new(0.0, -4.0, 0.0), 60.0, 50.0, 24.0, 0.0, 0.8, Some(0.0));
+        assert_eq!(b.positions.len(), 4 * 4 + 4, "four walls of one quad and a roof");
+        let roof = b.colors.last().unwrap()[3];
+        assert!((roof - haze_fade(20.0)).abs() < 1e-6 && roof > 0.15, "{roof}");
+        // Solid: one quad a wall, alpha 1.
+        let mut s = MeshData::default();
+        tower(&mut s, Vec3::new(0.0, -4.0, 0.0), 30.0, 30.0, 204.0, 0.0, 0.6, None);
+        assert_eq!(s.positions.len(), 4 * 4 + 4);
+        assert!(s.colors.iter().all(|c| c[3] == 1.0));
+    }
 }

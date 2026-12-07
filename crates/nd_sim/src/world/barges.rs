@@ -585,7 +585,12 @@ impl World {
 
     /// A lorry still on the road to the quay with a load barge run `r`
     /// takes (its own site's, or a neighbour's bound for the same quay).
-    fn feeder_due(&self, r: &BargeRun) -> bool {
+    /// [r31-faraway] None once the barge is full: those loads go on the
+    /// next barge, so a full one does not wait for them.
+    pub(in crate::world) fn feeder_due(&self, r: &BargeRun) -> bool {
+        if r.loads.len() >= BARGE_LOADS {
+            return false;
+        }
         self.boats.barge_feeders.iter().any(|f| self.traffic.cars.contains_key(f.car) && (f.site == r.site || (Some(f.quay) == r.from && self.barge_takes(r, f.site))))
     }
 

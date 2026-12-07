@@ -605,14 +605,6 @@ fn construction_lines(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::Building
     None
 }
 
-/// Services, plants, rail, metro and depots: what the building does for
-/// the city, one line each, only where it applies.
-/// [attractions] A landmark's card: open now or when, who came, what the
-/// door took, how it lifts the land round it and draws tourists, and
-/// (the pier, the observatory) its site.
-/// [r19-qa3] "<sep>N floors, about H m" for what goes up next; nothing for
-/// a thing with no floors (a bike park, a beach, a park: "0 floors, about
-/// 0 m" read as a broken number).
 /// [r31-faraway] (r25-flags review) The site's hold-up line and barge
 /// note, worked out once per sim tick and not every frame: a site off the
 /// roads asks for a water route search (`barge_refusal`) and the city's
@@ -637,6 +629,9 @@ fn site_lines_cached(w: &nd_sim::World, id: nd_sim::BuildingId) -> (Option<(&'st
     })
 }
 
+/// [r19-qa3] "<sep>N floors, about H m" for what goes up next; nothing for
+/// a thing with no floors (a bike park, a beach, a park: "0 floors, about
+/// 0 m" read as a broken number).
 fn size_after(sep: &str, floors: u8, height_m: f32) -> String {
     if floors == 0 {
         return String::new();
@@ -644,6 +639,9 @@ fn size_after(sep: &str, floors: u8, height_m: f32) -> String {
     format!("{sep}{floors} floor{}, about {height_m:.0} m", crate::ui::fmt::s(floors))
 }
 
+/// [attractions] A landmark's card: open now or when, who came, what the
+/// door took, how it lifts the land round it and draws tourists, and
+/// (the pier, the observatory) its site.
 fn attraction_lines(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::BuildingId, b: &nd_sim::Building, k: nd_sim::ServiceKind) {
     section(ui, "ATTRACTION");
     let hour = w.clock.hour() as u8;

@@ -101,7 +101,7 @@ fn the_far_landscape_is_deterministic_per_seed() {
         let far = FarLand::new(&w.landscape);
         let exits: Vec<Vec2> = way_ends(w).iter().map(|e| e.dir).collect();
         let t = place(&far, &exits, &|p| far.natural(p));
-        let sk: Vec<MeshData> = t.iter().flat_map(|t| { let s = skyline(t, &|o| far.natural(t.pos + o) - t.ground); [s.towers, s.base, s.lights, s.glow] }).collect();
+        let sk: Vec<MeshData> = t.iter().flat_map(|t| { let s = skyline(t, &|o| far.natural(t.pos + o) - t.ground); [s.towers, s.base, s.lights, s.streets, s.glow] }).collect();
         (format!("{t:?}"), hash(&sk))
     };
     assert_eq!(ground(&a), ground(&b));
@@ -263,8 +263,10 @@ fn towns_stand_where_the_ways_lead() {
 
 /// [r31-faraway] (P25-3, "far towns float") Past the fog a town fades
 /// into the haze from its ground up: no block shows at its foot, the low
-/// sprawl is faint, the tall towers come out of it; street lights are dim.
-/// The solid copy (`base`) is the same blocks at full alpha.
+/// sprawl is faint, the tall towers come out of it. The solid copy
+/// (`base`) is the same blocks at full alpha; the street lights are a mesh
+/// of their own (shaded by the fog at the town) and a low glow lies in the
+/// haze at the town's streets.
 #[test]
 fn a_far_town_fades_into_the_haze_from_the_ground_up() {
     let w = world(LandscapePreset::RiverValley, 2, Climate::Temperate);
@@ -276,9 +278,8 @@ fn a_far_town_fades_into_the_haze_from_the_ground_up() {
         let ground = |o: Vec2| far.natural(t.pos + o) - t.ground;
         let s = skyline(t, &ground);
         let (m, b) = (&s.towers, &s.base);
-        assert_eq!(m.positions, b.positions, "the same blocks");
-        assert_eq!(m.indices, b.indices);
         assert!(b.colors.iter().all(|c| c[3] == 1.0), "the base is solid");
+        assert!(m.positions.len() >= b.positions.len(), "the same blocks, the hazed ones cut at the haze rings");
         let mut tall_tops = 0;
         for (p, c) in m.positions.iter().zip(&m.colors) {
             let above = p[1] - ground(Vec2::new(p[0], p[2]));
@@ -297,6 +298,10 @@ fn a_far_town_fades_into_the_haze_from_the_ground_up() {
         }
         assert!(tall_tops > 0 || t.peak < towns::HAZE_LAYER, "the towers come out of the haze");
         assert!(towns::haze_fade(0.0) == 0.0 && towns::haze_fade(towns::HAZE_LAYER) == 1.0);
+        assert!(!s.streets.is_empty(), "street lights of their own");
+        assert!(s.streets.positions.iter().all(|p| p[1] - ground(Vec2::new(p[0], p[2])) < 15.0), "at the ground");
+        assert!(s.glow.positions.iter().any(|p| (p[1] - towns::GLOW_LOW).abs() < 1e-3), "a glow low in the haze");
+        assert_eq!(s.triangles(), (m.indices.len() + s.lights.indices.len() + s.streets.indices.len() + s.glow.indices.len()) / 3, "the base is not counted as drawn");
     }
 }
 

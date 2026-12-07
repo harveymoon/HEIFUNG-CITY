@@ -494,19 +494,23 @@ fn a_save_kept_on_the_first_rules_is_settled_once() {
     w.landscape.rivers = wet.rivers.clone();
     let now = format!("rules: {},", crate::landscape::site::rules_now());
     let text = w.to_save_ron().unwrap();
-    assert!(!text.contains("rules_kept"), "not written while false");
+    assert!(!text.contains("rules_kept_by"), "not written while 0");
     let old = text.replacen(&now, "rules: 1,", 1);
     let back = World::from_ron(&old).expect("the old save loads");
     let g = back.landscape.site_ground().unwrap();
-    assert_eq!((g.rules, g.rules_kept), (1, true), "kept on the old rules, and marked");
+    assert_eq!((g.rules, g.rules_kept_by), (1, 2), "kept on the old rules, and marked with the settle rule that kept it");
     let mid = g.to_game(0.0, 2400.0);
     assert!(back.landscape.is_water(mid), "its river is still water");
     // Saved again: the mark goes with it, and the next load keeps rules 1
     // without settling again.
     let again = back.to_save_ron().unwrap();
-    assert!(again.contains("rules_kept: true"));
+    assert!(again.contains("rules_kept_by: 2"));
     let third = World::from_ron(&again).expect("loads");
     let g3 = third.landscape.site_ground().unwrap();
-    assert_eq!((g3.rules, g3.rules_kept), (1, true));
+    assert_eq!((g3.rules, g3.rules_kept_by), (1, 2));
+    // Should the settle rule move on, the mark no longer matches it and the
+    // save is checked again.
+    let stale = again.replacen("rules_kept_by: 2", "rules_kept_by: 1", 1);
+    assert_eq!(World::from_ron(&stale).expect("loads").landscape.site_ground().unwrap().rules_kept_by, 2, "re-checked under today's rule");
     assert!(third.landscape.is_water(mid));
 }

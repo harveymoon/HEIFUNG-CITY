@@ -149,6 +149,19 @@ fn a_loading_barge_takes_the_neighbouring_sites_loads() {
     assert!(w.queue_barge_load(load(isle)));
     assert_eq!(barges(&w), b0 + 2, "the load past a full barge goes on the next one");
     assert!(w.boats.boats.values().filter_map(|b| b.barge.as_ref()).all(|r| r.loads.len() <= crate::world::barges::BARGE_LOADS));
+    // [r31-faraway] (fix pass) A lorry still on the road with the first
+    // site's load holds the barge that can take it, not the full one.
+    let runs: Vec<crate::world::barges::BargeRun> = w.boats.boats.values().filter_map(|b| b.barge.clone()).collect();
+    let full = runs.iter().find(|r| r.loads.len() >= crate::world::barges::BARGE_LOADS).expect("a full barge").clone();
+    let open = runs.iter().find(|r| r.loads.len() < crate::world::barges::BARGE_LOADS).expect("the next barge").clone();
+    assert_eq!((full.site, open.site), (isle, isle));
+    let lane = (0..w.traffic.net.lanes.len()).find(|&l| w.traffic.net.lanes[l].length > 1.0).expect("a lane") as crate::traffic::LaneId;
+    let car = w.traffic.spawn_car(crate::citizens::CitizenId::default(), Some(load(isle)), vec![lane], 0.0, 1.0, 0);
+    w.boats.barge_feeders.push(crate::world::barges::BargeFeeder { car, quay: full.from.unwrap_or_default(), site: isle, since: w.clock.tick });
+    assert!(!w.feeder_due(&full), "a full barge does not wait for loads it cannot take");
+    assert!(w.feeder_due(&open), "the next barge waits for its lorry");
+    w.boats.barge_feeders.clear();
+    w.traffic.remove_car(car);
     // With every barge out, a site with no barge of its own nearby is told why.
     let run = w.boats.boats.values().find_map(|b| b.barge.clone()).unwrap();
     let far = crate::world::barges::BargeRun { phase: BargePhase::Sailing, ..run };
