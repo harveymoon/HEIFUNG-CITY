@@ -388,7 +388,7 @@ impl World {
         // [w1-roads] As they will be built: a curved road's control points
         // can stand well off its line (a bend drawn across the ramp's way
         // was missed), and a planned roundabout counts as its ring.
-        self.planned_ways().into_iter().map(|(pts, kind, _, _)| (pts, kind)).collect()
+        self.planned_ways().into_iter().map(|(pts, spec, _)| (pts, spec.kind)).collect()
     }
 
     /// A road for a message: where it is (no street-name lookup).

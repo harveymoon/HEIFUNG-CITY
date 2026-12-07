@@ -61,8 +61,6 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 14, name: "real-site lakes that are a river's water", stage: Stage::Data, run: World::migrate_river_lakes },
     Migration { version: 15, name: "real-site lots keep their waterfront", stage: Stage::Data, run: World::migrate_stair_lots },
     Migration { version: 16, name: "cars carried onto junctions built over short pieces", stage: Stage::Data, run: World::migrate_swallowed_arms },
-    Migration { version: 17, name: "roads keep the ends a ring moved", stage: Stage::Settled, run: World::keep_ring_moved_ends },
-    Migration { version: 18, name: "decks keep the width they were built to", stage: Stage::Data, run: World::migrate_legacy_decks },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -87,7 +85,9 @@ pub const LATEST: u32 = {
 /// - 2 [r30-roads] (PT31-29, flag 31) A ring moves onto its joins only the
 ///   ends of the roads that meet it: the end of a road passing the ring by
 ///   (another level) that lay on its circle was moved to the ring's nearest
-///   join, however far.
+///   join, however far. And a deck is measured as drawn (a raised one-way
+///   street set to Mixed has its pavements). A way laid before keeps both
+///   until redrawn (`World::legacy_ways`, `plan::RULES_R30`).
 pub const LAYING_RULES: u32 = 2;
 
 /// [r28-saves] What a load changed beyond rebuilding caches: the save's
@@ -105,6 +105,9 @@ pub struct LoadReport {
     /// carried from the old lanes onto the new, as (kept as they were, on a
     /// new lane or route, taken off the road).
     pub cars_carried: Option<(usize, usize, usize)>,
+    /// [r30-roads] (PT31-29) Road ends the old ring rule built elsewhere
+    /// than drawn, kept as built (Harvey 2026-12-06: "keep + list them").
+    pub ring_kept: Vec<super::plan::RingKept>,
 }
 
 /// [r28-saves] What laying a city's roads again by today's rules does (or
@@ -162,29 +165,6 @@ impl World {
     /// they are for the ones each person has now. [r25-realmin] One from
     /// before the stress card's commute was in real minutes holds the clock
     /// minutes of the trip it shows: read as real now.
-    /// [r30-roads] (PT31-29) Laying rules 2 no longer move the end of a
-    /// road that passes a ring by onto the ring's nearest join. A city laid
-    /// before keeps its roads as built: such an end is put in the plan
-    /// where it was built, so laying the roads again changes nothing (DC2:
-    /// re-laid as drawn, 24 buildings and the Neon Fire Station came down).
-    /// The road then shows (Bulldoze, Edit) as it stands.
-    pub(in crate::world) fn keep_ring_moved_ends(&mut self) {
-        let moves = self.master.ring_moved_ends();
-        let mut kept = 0;
-        for (id, from, to) in moves {
-            let Some(g @ Gesture::Road { .. }) = self.master.gestures.get_mut(&id) else { continue };
-            let n = g.points().len();
-            if let Some(i) = [0, n.saturating_sub(1)].into_iter().find(|&i| g.points().get(i).is_some_and(|p| p.distance(from) < 1e-3)) {
-                g.move_point(i, to);
-                kept += 1;
-            }
-        }
-        if kept > 0 {
-            eprintln!("[load] {kept} road end(s) kept where a ring had moved them (laying rules 2)");
-            self.plan_changed();
-        }
-    }
-
     fn migrate_commute_minutes(&mut self) {
         for c in self.citizens.values_mut() {
             let key = c.home_job_key();
@@ -201,15 +181,7 @@ impl World {
     /// clearance their crossings were built to (`legacy_ways`).
     fn migrate_legacy_ways(&mut self) {
         if self.legacy_ways.is_none() {
-            self.legacy_ways = Some(self.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { .. } | Gesture::Roundabout { .. })).map(|(id, _)| *id).collect());
-        }
-    }
-
-    /// [r30-roads] A save from before r30: its ways keep the decks they
-    /// were built to (`legacy_decks`), so no building comes off its lot.
-    fn migrate_legacy_decks(&mut self) {
-        if self.legacy_decks.is_none() {
-            self.legacy_decks = Some(self.master.gestures.iter().filter(|(_, g)| g.is_road()).map(|(id, _)| *id).collect());
+            self.legacy_ways = Some(super::plan::LaidBy(self.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { .. } | Gesture::Roundabout { .. })).map(|(id, _)| (*id, 0)).collect()));
         }
     }
 
@@ -497,7 +469,7 @@ mod tests {
     }
 
     /// [r30-roads] A city laid before r30 keeps the decks it was built to
-    /// (migration 15): a raised one-way street set to Mixed was measured
+    /// (its ways laid before `RULES_R30` in `legacy_ways`): a raised one-way street set to Mixed was measured
     /// as a highway's deck, 2.6 m narrower than drawn, and buildings stand
     /// under the rest. A new city, or a way redrawn since, gets the drawn deck.
     #[test]
@@ -508,8 +480,7 @@ mod tests {
         let seg = w.roads.alive_segments().find(|(_, s)| s.way == Some(id.0)).map(|(_, s)| s.clone()).expect("laid");
         assert!(seg.widths().deck > seg.spec().legacy_deck() + 2.0, "the drawn deck has pavements: {} against {}", seg.widths().deck, seg.spec().legacy_deck());
         assert_eq!(w.deck_half(&seg), seg.widths().deck, "a new city measures the drawn deck");
-        w.legacy_decks = None;
-        w.migrate_legacy_decks();
+        w.legacy_ways.as_mut().unwrap().mark(id, 1);
         assert_eq!(w.deck_half(&seg), seg.spec().legacy_deck(), "an older city keeps the deck it was built to");
         // Redrawn (a project touches it), it is measured as drawn.
         let mut g = w.gesture(id).expect("the road");

@@ -809,7 +809,31 @@ pub fn load(path: &Path, sim: &mut Sim) -> Result<String, String> {
     // [r28-saves] Roads laid again because the laying rules are newer
     // than the save's: said, with what came down.
     let relaid = sim.world.load_report.as_ref().and_then(|r| r.relay.as_ref()).filter(|r| r.relaid).map(|r| format!("; {}", r.line())).unwrap_or_default();
-    Ok(format!("loaded {shown} (paused){relaid}"))
+    let kept = sim.world.load_report.as_ref().map(|r| ring_kept_text(&r.ring_kept)).unwrap_or_default();
+    Ok(format!("loaded {shown} (paused){relaid}{kept}"))
+}
+
+/// [r30-roads] (PT31-29) The roads the old ring rule built across rings
+/// otherwise than drawn, kept as built (Harvey 2026-12-06: "keep + list
+/// them"): one line each under the load message (the first eight; every
+/// one goes in the Alerts window with its place, `ui::saves::load_now`).
+pub fn ring_kept_text(kept: &[nd_sim::RingKept]) -> String {
+    if kept.is_empty() {
+        return String::new();
+    }
+    const SHOWN: usize = 8;
+    let mut out = format!("
+{} road end(s) built across rings otherwise than drawn (kept as built; redraw the ones to fix):", kept.len());
+    for k in kept.iter().take(SHOWN) {
+        out.push_str("
+  ");
+        out.push_str(&k.line());
+    }
+    if kept.len() > SHOWN {
+        out.push_str(&format!("
+  and {} more (Alerts window)", kept.len() - SHOWN));
+    }
+    out
 }
 
 /// [identity] Save the city now into its game history with a name for the

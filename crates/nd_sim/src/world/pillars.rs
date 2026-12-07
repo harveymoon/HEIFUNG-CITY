@@ -527,7 +527,7 @@ impl World {
     pub(super) fn pillars_after_load(&mut self) {
         if !self.pillars.is_empty() {
             // Saves keyed by std's hasher: to the stable `way_key`.
-            let (built, _) = self.master.built_roads_levels();
+            let (built, _) = self.built_ways(&self.master);
             let raised: Vec<_> = built.into_iter().filter(|(_, _, levels, ..)| pillars::is_raised(levels)).map(|(_, pts, levels, ..)| (pts, levels)).collect();
             pillars::migrate_way_keys(&mut self.pillars, raised.iter().map(|(p, l)| (p.as_slice(), l.as_slice())));
             return;
@@ -542,7 +542,7 @@ impl World {
     /// the polyline and levels as drawn), polyline, levels and deck half
     /// width (its built pieces' `deck_half`).
     pub(super) fn raised_ways(&self) -> Vec<(u64, Vec<Vec2>, Vec<f32>, f32)> {
-        let (built, _) = self.master.built_roads_levels();
+        let (built, _) = self.built_ways(&self.master);
         let decks = self.way_decks(&self.roads);
         built
             .into_iter()
@@ -560,12 +560,12 @@ impl World {
     /// [r30-roads] The deck half width the sim clears lots under and holds
     /// up on columns for built piece `seg`: its profile's deck
     /// (`Segment::widths`), or for a piece of a way laid before r30
-    /// (`World::legacy_decks`) the deck it was built to then
+    /// (`World::legacy_ways`, laid before `plan::RULES_R30`) the deck it was built to then
     /// (`WaySpec::legacy_deck`), so loading an older city takes no
     /// building from under its decks. Every deck the sim measures reads
     /// this.
     pub fn deck_half(&self, seg: &crate::roads::Segment) -> f32 {
-        deck_half_in(self.legacy_decks.as_ref(), seg)
+        deck_half_in(self.legacy_ways.as_ref(), seg)
     }
 
     /// The widest `deck_half` of each way's live pieces in `roads`, by the
@@ -584,10 +584,10 @@ impl World {
     }
 }
 
-/// `World::deck_half` with the world's `legacy_decks`.
-pub(in crate::world) fn deck_half_in(legacy: Option<&std::collections::BTreeSet<GestureId>>, seg: &crate::roads::Segment) -> f32 {
+/// `World::deck_half` with the world's `legacy_ways`.
+pub(in crate::world) fn deck_half_in(legacy: Option<&super::plan::LaidBy>, seg: &crate::roads::Segment) -> f32 {
     match seg.way {
-        Some(w) if legacy.is_some_and(|l| l.contains(&GestureId(w))) => seg.spec().legacy_deck(),
+        Some(w) if legacy.is_some_and(|l| l.before(GestureId(w), super::plan::RULES_R30)) => seg.spec().legacy_deck(),
         _ => seg.widths().deck,
     }
 }

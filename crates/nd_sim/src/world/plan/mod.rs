@@ -93,6 +93,8 @@ mod draw;
 pub use draw::{DrawRequest, PathLevel, PlannedRoad, RoadRefusal};
 mod lay;
 pub use lay::{LaidPreview, LaidWay, PreviewCheck};
+mod laid_by;
+pub use laid_by::{LaidBy, RingKept, RULES_FULL_HEADROOM, RULES_R30};
 #[cfg(test)]
 mod draw_tests;
 mod joints;

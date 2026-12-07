@@ -5,8 +5,9 @@
 //! `cargo run --profile fast -p nd_sim --features probes --example r30_profile_probe -- <save.ron>...`
 //!
 //! `-- --decks [--hours N] <save.ron>...`: what measuring an older city's
-//! decks by today's profile (the r30 step 2b deck, `legacy_decks` emptied)
-//! does to it against keeping the decks it was built to (migration 15):
+//! decks by today's profile (the r30 step 2b deck: no way kept as laid
+//! before `RULES_R30`) does to it against keeping the decks it was built to
+//! (`legacy_ways`):
 //! the buildings standing under a deck that widened, what a relay on load
 //! would pull down (`relay_dry_run`), and both cities after N game hours
 //! (default 24): population, treasury and the buildings one has and the
@@ -23,9 +24,11 @@ fn old_deck(kind: RoadKind, fwd: u8, bwd: u8) -> f32 {
 fn decks(city: &str, hours: u64) {
     use nd_minds::{HybridMind, MockBackend};
     let kept = World::read_save(city).unwrap_or_else(|e| panic!("{city}: {e}"));
-    let legacy = kept.legacy_decks.as_ref().map_or(0, |l| l.len());
+    let old = |w: &World| w.legacy_ways.as_ref().map_or(0, |l| l.ways_before(nd_sim::world::RULES_R30).len());
+    let legacy = old(&kept);
     let mut today = kept.exact_copy();
-    today.legacy_decks = Some(Default::default());
+    // Only the clearance of the ways from before the scale pass is kept.
+    today.legacy_ways = kept.legacy_ways.as_ref().map(|l| nd_sim::LaidBy(l.0.iter().filter(|(_, &v)| v < nd_sim::world::RULES_FULL_HEADROOM).map(|(k, v)| (*k, *v)).collect()));
     let today = today;
     // Standing buildings whose lot a deck now reaches or caps lower.
     let mut under = Vec::new();
@@ -50,17 +53,17 @@ fn decks(city: &str, hours: u64) {
         return;
     }
     // Loaded by today's decks from the start (as r30 step 2b loaded it):
-    // the save with an empty `legacy_decks` written in, so migration 15
-    // keeps nothing.
+    // the save written as laid by today's rules, so the load keeps no way
+    // as laid before.
     let text = {
         let bytes = std::fs::read(city).expect("read");
         nd_sim::world::save_text(&bytes).expect("text")
     };
     let at = text.find('(').expect("a world") + 1;
-    let text = format!("{}
-legacy_decks: Some([]),{}", &text[..at], &text[at..]);
+    let _ = at;
+    let text = text.replacen("laid_by: 1,", "laid_by: 2,", 1);
     let today = std::thread::Builder::new().stack_size(1 << 30).spawn(move || World::from_ron(&text).expect("loads")).expect("thread").join().expect("loaded");
-    println!("  loaded by today's decks: {:?}; ways keeping their old deck {}", today.load_report.as_ref().and_then(|r| r.relay.as_ref()).map(|r| r.line()), today.legacy_decks.as_ref().map_or(0, |l| l.len()));
+    println!("  loaded by today's decks: {:?}; ways keeping their old deck {}", today.load_report.as_ref().and_then(|r| r.relay.as_ref()).map(|r| r.line()), old(&today));
     let kept_now: std::collections::HashSet<_> = kept.buildings.keys().collect();
     let gone_on_load: Vec<_> = kept.buildings.iter().filter(|(id, _)| !today.buildings.contains_key(*id)).collect();
     println!("  standing in the kept city, gone in today's on load: {}", gone_on_load.len());

@@ -124,7 +124,7 @@ impl WaySpec {
     }
 
     /// [r30-roads] The deck half width of a way laid before r30
-    /// (`World::legacy_decks`): read from the lanes alone, a one-way street
+    /// (`World::legacy_ways`, laid before `RULES_R30`): read from the lanes alone, a one-way street
     /// counted as a highway (a 0.6 m parapet, no pavements) whatever its
     /// use. The sim cleared lots under, and stood columns for, decks this
     /// wide; a city laid then keeps them so loading it takes no building.

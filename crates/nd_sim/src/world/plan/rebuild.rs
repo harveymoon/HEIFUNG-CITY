@@ -477,7 +477,7 @@ impl World {
     /// under a Mixed road (the ramp bug) open again, which only gives land
     /// back. Whether any setting changed.
     pub(in crate::world) fn keep_built_road_use_after_load(&mut self) -> bool {
-        let (built, _) = self.master.built_roads_levels();
+        let (built, _) = self.built_ways(&self.master);
         let fronted: std::collections::HashSet<SegmentId> = self.lots.values().flat_map(|l| [Some(l.front_segment), l.car_segment]).flatten().collect();
         let mut open: Vec<GestureId> = Vec::new();
         for (gid, drawn, _, fwd, bwd, kind) in built {

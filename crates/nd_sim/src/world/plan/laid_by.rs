@@ -1,0 +1,248 @@
+//! [r30-roads] The ways of a city laid by older laying rules
+//! (`World::legacy_ways`): one set, each way with the rules it was laid by.
+//! A way laid by older rules keeps what those rules built until the player
+//! redraws it (Harvey 2026-12-06: "keep + list them", "keep old decks"):
+//!
+//! - laid before [`RULES_FULL_HEADROOM`] (the scale pass): where two such
+//!   ways cross, the upper keeps the 4.5 m it was built to
+//!   (`Segment::full_headroom`);
+//! - laid before [`RULES_R30`]: an end lying on a ring's circle that the
+//!   ring does not meet (another level) is still moved onto the ring's
+//!   nearest join (PT31-29: Garden Avenue built 232 m on, across three
+//!   rings), and its deck is measured as it was then
+//!   (`WaySpec::legacy_deck`, read through `World::deck_half`).
+//!
+//! The gesture itself is never changed: the end as drawn stays in the plan,
+//! and the load lists every end built elsewhere (`LoadReport::ring_kept`)
+//! so the player can redraw the ones he wants. Redrawn, a way is laid by
+//! today's rules (`project_check`).
+
+use super::*;
+use crate::roads::{RoadKind, Ring};
+use crate::world::migrations::LAYING_RULES;
+use serde::{Deserialize, Serialize};
+use serde::de::{MapAccess, SeqAccess, Visitor};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A way laid by rules older than this keeps the 4.5 m clearance of the
+/// time before the scale pass. (Ways an older save listed then are put in
+/// as laid by rules 0.)
+pub const RULES_FULL_HEADROOM: u32 = 1;
+
+/// A way laid by rules older than this keeps its ends on rings it passes by
+/// moved onto the ring's nearest join, and its deck as measured then.
+pub const RULES_R30: u32 = 2;
+
+/// Each way laid by older rules, with the laying rules it was laid by. A
+/// way not in it is laid by today's rules.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct LaidBy(pub BTreeMap<GestureId, u32>);
+
+impl LaidBy {
+    /// Was `way` laid by rules older than `rules`?
+    pub fn before(&self, way: GestureId, rules: u32) -> bool {
+        self.0.get(&way).is_some_and(|&v| v < rules)
+    }
+
+    /// Every way laid by rules older than `rules`.
+    pub fn ways_before(&self, rules: u32) -> BTreeSet<GestureId> {
+        self.0.iter().filter(|(_, &v)| v < rules).map(|(id, _)| *id).collect()
+    }
+
+    /// `way` was laid by `rules` (kept if it is in already).
+    pub fn mark(&mut self, way: GestureId, rules: u32) {
+        self.0.entry(way).or_insert(rules);
+    }
+
+    /// The player redrew `way`: laid by today's rules from now on.
+    pub fn forget(&mut self, way: GestureId) {
+        self.0.remove(&way);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+/// A save from before r30 has the list of ways from before the scale pass
+/// (a set: each laid by rules 0); one since, the map.
+impl<'de> Deserialize<'de> for LaidBy {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = LaidBy;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a list of ways or a map of way to laying rules")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<LaidBy, A::Error> {
+                let mut out = BTreeMap::new();
+                while let Some(id) = seq.next_element::<GestureId>()? {
+                    out.insert(id, 0);
+                }
+                Ok(LaidBy(out))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<LaidBy, A::Error> {
+                let mut out = BTreeMap::new();
+                while let Some((id, v)) = map.next_entry::<GestureId, u32>()? {
+                    out.insert(id, v);
+                }
+                Ok(LaidBy(out))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+/// [r30-roads] (PT31-29) A road end the old ring rule builds elsewhere than
+/// drawn, kept as built (`World::list_ring_kept`): for the load message.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RingKept {
+    pub way: GestureId,
+    /// The road's street name ("" when it has none yet).
+    pub name: String,
+    /// Where the end was drawn (on a ring's circle) and where it is built.
+    pub drawn: Vec2,
+    pub built: Vec2,
+    /// The ring the end was drawn to, by its street name or centre.
+    pub drawn_to: String,
+    /// The rings the road is built across between the two.
+    pub rings_crossed: usize,
+    /// None: built in the city; Some: a road of this project, not built
+    /// yet (it will be built as its preview shows it).
+    pub project: Option<String>,
+}
+
+impl RingKept {
+    /// One line for the load message.
+    pub fn line(&self) -> String {
+        let name = if self.name.is_empty() { format!("road {}", self.way.0) } else { self.name.clone() };
+        let wher = self.project.as_ref().map(|p| format!(" (project {p})")).unwrap_or_default();
+        format!(
+            "{name}{wher} at ({:.0},{:.0}): drawn to {}, built {:.0} m on across {} ring{} to ({:.0},{:.0}); redraw to fix",
+            self.drawn.x,
+            self.drawn.y,
+            self.drawn_to,
+            self.drawn.distance(self.built),
+            self.rings_crossed,
+            if self.rings_crossed == 1 { "" } else { "s" },
+            self.built.x,
+            self.built.y
+        )
+    }
+}
+
+impl World {
+    /// The ways the old ring rule still lays (laid before [`RULES_R30`]).
+    pub(in crate::world) fn old_ring_rule_ways(&self) -> BTreeSet<GestureId> {
+        self.legacy_ways.as_ref().map(|l| l.ways_before(RULES_R30)).unwrap_or_default()
+    }
+
+    /// `plan`'s roads as built (`Plan::built_roads_levels`), the ways laid
+    /// by older rules laid as they were.
+    #[allow(clippy::type_complexity)]
+    pub(in crate::world) fn built_ways(&self, plan: &Plan) -> (Vec<(GestureId, Vec<Vec2>, Vec<f32>, u8, u8, RoadKind)>, Vec<Ring>) {
+        plan.built_roads_levels_by(&self.old_ring_rule_ways())
+    }
+
+    /// A load of a city laid by older rules: every way of it (the master
+    /// plan's, and the roads of the open and parked projects, whose
+    /// previews showed them laid by those rules) is put in `legacy_ways` as
+    /// laid by the save's rules, unless it is in already. Before the caches
+    /// are rebuilt, so every deck and column is measured as built.
+    pub(in crate::world) fn mark_ways_laid_by(&mut self) {
+        if self.laid_by >= LAYING_RULES {
+            return;
+        }
+        let rules = self.laid_by.max(RULES_FULL_HEADROOM);
+        let mut ids: Vec<GestureId> = self.master.gestures.iter().filter(|(_, g)| g.is_road()).map(|(id, _)| *id).collect();
+        for p in self.project.iter().chain(self.parked_projects.iter()) {
+            ids.extend(p.steps.iter().flat_map(|s| s.iter()).filter(|(_, g)| g.as_ref().is_some_and(|g| g.is_road())).map(|(id, _)| *id));
+        }
+        let legacy = self.legacy_ways.get_or_insert_with(Default::default);
+        for id in ids {
+            legacy.mark(id, rules);
+        }
+    }
+
+    /// [r30-roads] (PT31-29) The road ends the old ring rule builds
+    /// elsewhere than drawn, in the city and in the open and parked
+    /// projects: what the load lists (`LoadReport::ring_kept`).
+    pub fn ring_kept(&self) -> Vec<RingKept> {
+        let old = self.old_ring_rule_ways();
+        if old.is_empty() || self.master.roundabouts().next().is_none() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let rings: Vec<Ring> = self.master.roundabouts().map(|(_, r)| r).collect();
+        let add = |plan: &Plan, only: Option<&BTreeSet<GestureId>>, project: Option<String>, out: &mut Vec<RingKept>| {
+            for (way, drawn, built) in plan.ring_moved_ends() {
+                if !old.contains(&way) || only.is_some_and(|o| !o.contains(&way)) {
+                    continue;
+                }
+                let ring_at = rings.iter().find(|r| (drawn.distance(r.center) - r.radius).abs() < 1e-2);
+                let crossed = rings.iter().filter(|r| crosses_circle(drawn, built, r)).count().max(1);
+                out.push(RingKept {
+                    way,
+                    // Named where it was drawn: past the ring it runs
+                    // on as part of the street it was built to.
+                    name: self.way_name_near(way, drawn),
+                    drawn,
+                    built,
+                    drawn_to: ring_at.map(|r| self.ring_name(r)).unwrap_or_else(|| "a ring".into()),
+                    rings_crossed: crossed,
+                    project: project.clone(),
+                });
+            }
+        };
+        add(&self.master, None, None, &mut out);
+        for p in self.project.iter().chain(self.parked_projects.iter()) {
+            let mine: BTreeSet<GestureId> = p.steps.iter().flat_map(|s| s.keys().copied()).filter(|id| !self.master.gestures.contains_key(id)).collect();
+            if !mine.is_empty() {
+                add(&p.apply_to(&self.master), Some(&mine), Some(if p.name.is_empty() { format!("#{}", p.id) } else { p.name.clone() }), &mut out);
+            }
+        }
+        out
+    }
+
+    /// The street name of `way`'s piece nearest `p` ("" when none).
+    fn way_name_near(&self, way: GestureId, p: Vec2) -> String {
+        let near = self
+            .roads
+            .alive_segments()
+            .filter(|(_, s)| s.way == Some(way.0))
+            .map(|(sid, _)| {
+                let (a, b) = self.roads.segment_points(sid);
+                (crate::geom::project_on_segment(p, a, b).1.distance(p), sid)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        near.and_then(|(_, sid)| self.streets.of(sid)).map(|s| s.name.clone()).unwrap_or_default()
+    }
+
+    /// A ring by the street name of its pieces, or "the ring at (x,y)".
+    fn ring_name(&self, ring: &Ring) -> String {
+        let name = self
+            .roads
+            .alive_segments()
+            .filter(|(_, s)| s.ring)
+            .find(|(_, s)| ring.on_circle(self.roads.node(s.a).pos) && ring.on_circle(self.roads.node(s.b).pos))
+            .and_then(|(sid, _)| self.streets.of(sid))
+            .map(|s| s.name.clone())
+            .filter(|n| !n.is_empty());
+        match name {
+            Some(n) => format!("the ring {n}"),
+            None => format!("the ring at ({:.0},{:.0})", ring.center.x, ring.center.y),
+        }
+    }
+}
+
+/// Does the straight line from `a` to `b` cross or touch `ring`'s circle?
+fn crosses_circle(a: Vec2, b: Vec2, ring: &Ring) -> bool {
+    let near = crate::geom::project_on_segment(ring.center, a, b).1.distance(ring.center);
+    let far = a.distance(ring.center).max(b.distance(ring.center));
+    near <= ring.radius + 0.5 && far >= ring.radius - 0.5
+}

@@ -149,7 +149,7 @@ impl World {
         // for its columns, before it is laid.
         let landed = crate::prof!("lr_as_built", key.map(|_| roads.as_built(&points, &levels, kind)));
         // [sc-street] A way of an older save keeps its old clearance.
-        roads.laying_legacy = self.legacy_ways.as_ref().is_some_and(|l| l.contains(&way));
+        roads.laying_legacy = self.legacy_ways.as_ref().is_some_and(|l| l.before(way, super::RULES_FULL_HEADROOM));
         // [r25-roadfix] (A2) Each piece knows the way it was laid for.
         roads.laying_way = Some(way.0);
         let pieces = crate::prof!("lr_add_polyline", roads.add_polyline_use(&points, &levels, fwd, bwd, kind, car_only));
@@ -185,16 +185,27 @@ impl World {
         if spec.laying().ring_cuts() && !roads.rings.is_empty() && pts.len() >= 2 {
             let ages: Vec<(Ring, u64)> = plan.roundabouts().map(|(g, r)| (r, g.0)).collect();
             let rings: Vec<(Ring, u64)> = roads.rings.iter().map(|r| (*r, ages.iter().find(|(o, _)| o == r).map_or(0, |a| a.1))).collect();
-            let layout = crate::roads::layout_rings_levels(&rings, &[(pts.to_vec(), Some(levels.clone()), way.0)]);
+            // [r30-roads] A project's road a load found laid by older rules
+            // keeps the old ring rule (`legacy_ways`), as the build lays it;
+            // a road of the city redrawn is laid by today's (implementing
+            // forgets it, `project_check`).
+            let old_rule = id.is_some_and(|g| !self.master.gestures.contains_key(&g) && self.old_ring_rule_ways().contains(&g));
+            let layout = crate::roads::layout_rings_old_rule(&rings, &[(pts.to_vec(), Some(levels.clone()), way.0)], &|_| old_rule);
             stretches = layout.kept.into_iter().map(|(_, p)| {
                 let l = if p == pts { levels.clone() } else { crate::plan::carry_levels(pts, &levels, &p) };
                 (p, l)
             }).collect();
-            for (p, l) in stretches.iter_mut() {
+            for (p, _) in stretches.iter_mut() {
                 let n = p.len();
                 for i in [0, n - 1] {
-                    if let Some(ring) = rings.iter().map(|r| r.0).find(|r| (p[i].distance(r.center) - r.radius).abs() < 1e-2 && crate::roads::ring_meets(r, p, l)) {
-                        p[i] = roads.pin_ring_join(p[i], &ring);
+                    // An end on a ring the road meets (judged on the whole
+                    // road, as the layout judges it) joins it by the one
+                    // ring-join rule; an end the old rule moves too.
+                    if let Some(ring) = rings.iter().map(|r| r.0).find(|r| (p[i].distance(r.center) - r.radius).abs() < 1e-2) {
+                        let own = crate::roads::ring_meets(&ring, pts, &levels);
+                        if own || old_rule {
+                            p[i] = roads.pin_ring_join(p[i], &ring, own);
+                        }
                     }
                 }
             }
@@ -257,7 +268,7 @@ impl World {
     /// left a few metres off a junction join it.
     pub(in crate::world) fn lay_roads(&self, plan: &Plan) -> rebuild::LaidRoads {
         let mut roads = RoadNetwork::default();
-        let (built, rings) = crate::prof!("lr_built", plan.built_roads_levels());
+        let (built, rings) = crate::prof!("lr_built", self.built_ways(plan));
         roads.rings = rings;
         let mut raised: Vec<(GestureId, (u64, Vec<Vec2>, Vec<f32>, f32))> = Vec::new();
         for (gid, drawn, levels, fwd, bwd, kind) in built {

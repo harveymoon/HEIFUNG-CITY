@@ -45,52 +45,58 @@ impl RoadNetwork {
     }
 
     /// [r30-roads] Where a road's end dropped on `ring`'s circle at `p`
-    /// joins the ring as laid: an arm's join within `RING_JOIN_MERGE` (the
-    /// rebuild puts both ends on one vertex), else `p` on the ring piece
-    /// under it, the piece split there (a ring node within `SNAP_EXACT`
-    /// is taken as it is). The end is then laid to the point returned
-    /// (`World::lay_preview`: the ring is not laid again for a preview, so
-    /// the end must not snap to a ring vertex a few metres off).
-    pub fn pin_ring_join(&mut self, p: Vec2, ring: &Ring) -> Vec2 {
+    /// joins the ring already laid, by the one ring-join rule the layout
+    /// uses (`Ring::placed_joins`, `Ring::nearest_join`): the ring's joins
+    /// (its nodes with a piece of another way) with `p` among them when the
+    /// end is one of the ring's own arms (`own`), merged as the layout
+    /// merges them; the end goes to the nearest. An end the old ring rule
+    /// moves (`own` false: a road laid before laying rules 2 passing the
+    /// ring by) goes to the nearest join there is. A join not laid yet is
+    /// made by splitting the ring piece under it (a ring node within
+    /// `SNAP_EXACT` is taken as it is). Returns where the end is laid
+    /// (`World::lay_preview`: the ring is not laid again for a preview).
+    pub fn pin_ring_join(&mut self, p: Vec2, ring: &Ring, own: bool) -> Vec2 {
         let Some(k) = self.rings.iter().position(|r| r == ring) else { return p };
         let is_ring_piece = |net: &Self, s: SegmentId| net.ring_of_segment(s) == Some(k);
-        let reach = Vec2::splat(RING_JOIN_MERGE + RING_PIECE);
-        let mut near: Vec<NodeId> = self.segments_in_box(p - reach, p + reach).flat_map(|s| [self.segment(s).a, self.segment(s).b]).filter(|&n| self.node(n).pos.distance(p) <= RING_JOIN_MERGE).collect();
-        near.sort();
-        near.dedup();
-        let joins: Vec<(f32, NodeId)> = near
+        let reach = Vec2::splat(ring.radius + RING_PIECE);
+        let mut on_ring: Vec<NodeId> = self.segments_in_box(ring.center - reach, ring.center + reach).filter(|&s| is_ring_piece(self, s)).flat_map(|s| [self.segment(s).a, self.segment(s).b]).collect();
+        on_ring.sort();
+        on_ring.dedup();
+        let joins: Vec<Vec2> = on_ring
             .into_iter()
-            .filter(|&n| {
-                let segs: Vec<SegmentId> = self.node(n).segments.iter().copied().filter(|&s| self.try_segment(s).is_some()).collect();
-                segs.iter().any(|&s| is_ring_piece(self, s)) && segs.iter().any(|&s| !is_ring_piece(self, s))
-            })
-            .map(|n| (self.node(n).pos.distance(p), n))
+            .filter(|&n| self.node(n).segments.iter().any(|&s| self.try_segment(s).is_some() && !is_ring_piece(self, s)))
+            .map(|n| self.node(n).pos)
             .collect();
-        if let Some(&(_, n)) = joins.iter().min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))) {
-            return self.node(n).pos;
+        let mut at = joins.clone();
+        if own {
+            at.push(p);
         }
-        let lo = p - Vec2::splat(RING_PIECE * 2.0);
-        let hi = p + Vec2::splat(RING_PIECE * 2.0);
+        let Some(q) = Ring::nearest_join(&ring.placed_joins(&at), p) else { return p };
+        if let Some(j) = joins.iter().find(|j| j.distance(q) <= SNAP_EXACT) {
+            return *j;
+        }
+        let lo = q - Vec2::splat(RING_PIECE * 2.0);
+        let hi = q + Vec2::splat(RING_PIECE * 2.0);
         let best = self
             .segments_in_box(lo, hi)
             .filter(|&s| is_ring_piece(self, s))
             .map(|s| {
                 let (a, b) = self.segment_points(s);
-                let (t, q) = crate::geom::project_on_segment(p, a, b);
-                (q.distance(p), s, t, q)
+                let (t, x) = crate::geom::project_on_segment(q, a, b);
+                (x.distance(q), s, t, x)
             })
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let Some((_, sid, t, q)) = best else { return p };
+        let Some((_, sid, t, x)) = best else { return p };
         let s = self.segment(sid);
         for n in [s.a, s.b] {
-            if self.node(n).pos.distance(q) <= SNAP_EXACT {
+            if self.node(n).pos.distance(x) <= SNAP_EXACT {
                 return self.node(n).pos;
             }
         }
         let level = self.segment_level(sid, t);
-        let id = self.push_node(q, level);
+        let id = self.push_node(x, level);
         self.split_segment(sid, id);
-        q
+        x
     }
 
     /// The roundabout a node sits on (any node with a ring piece).
@@ -211,6 +217,45 @@ impl Ring {
         Vec2::new(r.y, -r.x)
     }
 
+    /// The angles of the ring's vertices at `joins`, in the direction of
+    /// travel: joins closer than `RING_JOIN_MERGE` along the circle share
+    /// one (the first met).
+    fn join_angles(&self, joins: &[Vec2]) -> Vec<f32> {
+        use std::f32::consts::TAU;
+        let c = self.center;
+        let ang = |p: Vec2| {
+            let a = (p - c).y.atan2((p - c).x);
+            if a < 0.0 { a + TAU } else { a }
+        };
+        let mut a: Vec<f32> = joins.iter().map(|&p| ang(p)).collect();
+        a.sort_by(|x, y| y.total_cmp(x));
+        let min_da = RING_JOIN_MERGE / self.radius;
+        let mut merged: Vec<f32> = Vec::new();
+        for x in a {
+            if merged.last().is_some_and(|&l| l - x < min_da) {
+                continue;
+            }
+            merged.push(x);
+        }
+        if merged.len() > 1 && (merged[merged.len() - 1] + TAU - merged[0]) < min_da {
+            merged.pop();
+        }
+        merged
+    }
+
+    /// [r30-roads] The one ring-join rule, half one: where the ring puts
+    /// its joins for the ends at `joins` (`join_angles`). The layout builds
+    /// the ring through them (`polyline`), the preview pins to them
+    /// (`RoadNetwork::pin_ring_join`).
+    pub fn placed_joins(&self, joins: &[Vec2]) -> Vec<Vec2> {
+        self.join_angles(joins).into_iter().map(|t| self.center + Vec2::new(t.cos(), t.sin()) * self.radius).collect()
+    }
+
+    /// Half two: an end at `p` goes to the nearest placed join.
+    pub fn nearest_join(placed: &[Vec2], p: Vec2) -> Option<Vec2> {
+        placed.iter().copied().min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
+    }
+
     /// Split a polyline at the circle: the pieces outside (their ends on
     /// the circle where they were cut) and the pieces inside, in order.
     pub fn clip(&self, pts: &[Vec2]) -> (Vec<Vec<Vec2>>, Vec<Vec<Vec2>>) {
@@ -257,24 +302,7 @@ impl Ring {
     pub fn polyline(&self, joins: &[Vec2]) -> (Vec<Vec2>, Vec<Vec2>) {
         use std::f32::consts::TAU;
         let (c, r) = (self.center, self.radius);
-        let ang = |p: Vec2| {
-            let a = (p - c).y.atan2((p - c).x);
-            if a < 0.0 { a + TAU } else { a }
-        };
-        let mut a: Vec<f32> = joins.iter().map(|&p| ang(p)).collect();
-        a.sort_by(|x, y| y.total_cmp(x));
-        // Merge joins closer than RING_JOIN_MERGE along the circle.
-        let min_da = RING_JOIN_MERGE / r;
-        let mut merged: Vec<f32> = Vec::new();
-        for x in a {
-            if merged.last().is_some_and(|&l| l - x < min_da) {
-                continue;
-            }
-            merged.push(x);
-        }
-        if merged.len() > 1 && (merged[merged.len() - 1] + TAU - merged[0]) < min_da {
-            merged.pop();
-        }
+        let merged = self.join_angles(joins);
         let at = |t: f32| c + Vec2::new(t.cos(), t.sin()) * r;
         let mut out: Vec<Vec2> = Vec::new();
         if merged.is_empty() {
@@ -343,20 +371,29 @@ pub fn ring_meets(ring: &Ring, pts: &[Vec2], levels: &[f32]) -> bool {
 
 /// [w1-roads] [`layout_rings`] with each road's levels (None: never cut).
 pub fn layout_rings_levels(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>>, u64)]) -> RingLayout {
-    layout_rings_with(rings, roads, false).0
+    layout_rings_with(rings, roads, &|_| false).0
+}
+
+/// [r30-roads] [`layout_rings_levels`] with the roads whose age `old`
+/// names laid by the ring rule before laying rules 2: an end of theirs on
+/// the circle of a ring they pass by is moved onto its nearest join, as it
+/// was built (`World::legacy_ways`).
+pub fn layout_rings_old_rule(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>>, u64)], old: &dyn Fn(u64) -> bool) -> RingLayout {
+    layout_rings_with(rings, roads, old).0
 }
 
 /// [r30-roads] (PT31-29) The road ends the rings moved before laying rules
 /// 2: an end of a road passing a ring by (another level) lying on its
 /// circle, moved onto the ring's nearest join however far. Per move: the
 /// road's input index, where the end was, where it was moved to. A save
-/// laid by those rules keeps its roads as built (`World::keep_ring_moved_ends`).
+/// laid by those rules keeps its roads as built: its ways keep the old rule
+/// (`World::legacy_ways`, `plan::RULES_R30`) and the load lists them.
 pub fn ring_moved_ends(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>>, u64)]) -> Vec<(usize, Vec2, Vec2)> {
-    layout_rings_with(rings, roads, true).1
+    layout_rings_with(rings, roads, &|_| true).1
 }
 
 #[allow(clippy::type_complexity)]
-fn layout_rings_with(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>>, u64)], old_rule: bool) -> (RingLayout, Vec<(usize, Vec2, Vec2)>) {
+fn layout_rings_with(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>>, u64)], old_rule: &dyn Fn(u64) -> bool) -> (RingLayout, Vec<(usize, Vec2, Vec2)>) {
     let mut moved: Vec<(usize, Vec2, Vec2)> = Vec::new();
     let mut chosen: Vec<(Ring, u64)> = Vec::new();
     for r in rings {
@@ -411,18 +448,18 @@ fn layout_rings_with(rings: &[(Ring, u64)], roads: &[(Vec<Vec2>, Option<Vec<f32>
             // circle was moved to the ring's nearest join, Garden Avenue
             // 232 m on to Ferreira Boulevard's, across all three rings.
             let own = met[*i].contains(&k);
-            if !own && !old_rule {
+            if !own && !old_rule(roads[*i].2) {
                 continue;
             }
             let last = pts.len() - 1;
             for end in [0, last] {
                 let p = pts[end];
                 if on(ring, p) {
-                    if let Some(q) = placed.iter().min_by(|a, b| a.distance(p).total_cmp(&b.distance(p))) {
-                        if !own && *q != p {
-                            moved.push((*i, p, *q));
+                    if let Some(q) = Ring::nearest_join(&placed, p) {
+                        if !own && q != p {
+                            moved.push((*i, p, q));
                         }
-                        pts[end] = *q;
+                        pts[end] = q;
                     }
                 }
             }

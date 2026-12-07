@@ -38,7 +38,7 @@ impl World {
         let lot_grid = crate::geom::Grid::new(48.0, lot_list.iter().map(|l| crate::geom::bounds(&l.polygon)));
         let flat = self.landscape.is_flat();
         let raised = |s: SegmentId| roads.try_segment(s).is_some_and(|sg| sg.alive && sg.viaduct && !sg.tunnel);
-        let legacy = self.legacy_decks.as_ref();
+        let legacy = self.legacy_ways.as_ref();
         let hw_of = |s: SegmentId| super::pillars::deck_half_in(legacy, roads.segment(s));
         // The piece a run carries on into past node `n` from `from`: the
         // node's only other live way, raised and of the same deck (a curve

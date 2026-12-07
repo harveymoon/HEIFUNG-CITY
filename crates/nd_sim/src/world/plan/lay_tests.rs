@@ -92,20 +92,65 @@ fn a_road_drawn_to_the_outer_ring_ends_there() {
 
 /// [r30-roads] The old rule moved the avenue's end (it passes the outer
 /// ring by: a point below the ground) to the ring's nearest join, the
-/// boulevard's; a city laid by it keeps that road as built when loaded
-/// (`keep_ring_moved_ends`, a save migration), so nothing comes down.
+/// boulevard's. Harvey (2026-12-06): "keep + list them". A city laid by it
+/// keeps that road as built (`legacy_ways`, laid before `RULES_R30`), the
+/// end as drawn stays in the plan, the preview and Bulldoze show the road
+/// built, the load lists it; redrawn, it is laid as drawn.
 #[test]
-fn a_road_end_a_ring_moved_is_kept_where_it_was_built_in_an_old_city() {
+fn a_road_end_a_ring_moved_is_kept_as_built_and_listed_in_an_old_city() {
     let (mut w, id) = nested_rings();
     let moves = w.effective_plan().ring_moved_ends();
     let mv = moves.iter().find(|m| m.0 == id).copied().expect("the old rule moved the avenue's end");
     let out = Vec2::new(0.64, 0.77).normalize();
     assert!(mv.2.distance(out * 120.0) < 1.0, "onto the boulevard's join on the outer ring: {mv:?}");
+    // Built by laying rules 1 (as Harvey's cities were).
+    w.laid_by = 1;
+    w.mark_ways_laid_by();
+    w.laid_by = crate::world::migrations::LAYING_RULES;
+    // The project's hologram shows it as the build lays it.
+    let Some(Gesture::Road { points, elevation, .. }) = w.gesture(id) else { panic!() };
+    let pv = w.lay_preview(Some(id), &points, &elevation, WaySpec::street(2, 2));
+    assert!(pv.pieces().iter().any(|(a, b)| a.distance(mv.2) < 1.0 || b.distance(mv.2) < 1.0), "the preview shows it built across the rings");
     w.implement();
-    w.keep_ring_moved_ends();
-    let Some(Gesture::Road { points, .. }) = w.gesture(id) else { panic!() };
-    assert_eq!(*points.last().unwrap(), mv.2);
-    assert!(w.master.ring_moved_ends().is_empty());
+    let reaches = |w: &World, p: Vec2| w.roads.alive_segments().filter(|(_, s)| s.way == Some(id.0)).any(|(sid, _)| { let (a, b) = w.roads.segment_points(sid); a.distance(p) < 1.0 || b.distance(p) < 1.0 });
+    assert!(reaches(&w, mv.2), "built as the old rule built it");
+    assert_eq!(*points.last().unwrap(), mv.1, "the end as drawn stays in the plan");
+    // Bulldoze shows every piece built for it.
+    let total = w.road_length(id).unwrap();
+    assert!(w.road_piece_lines(id, (0.0, total)).iter().any(|(a, b)| a.distance(mv.2) < 1.0 || b.distance(mv.2) < 1.0), "Bulldoze shows it built across the rings");
+    // Saved and loaded with the laying rules it was laid by: nothing is
+    // laid again, nothing comes down, and the load lists it.
+    w.laid_by = 1;
+    let loaded = World::from_ron(&w.to_ron().unwrap()).expect("loads");
+    let r = loaded.load_report.clone().expect("a load report");
+    assert!(r.relay.as_ref().is_some_and(|x| !x.relaid && x.demolished.is_empty()), "{:?}", r.relay);
+    let kept = r.ring_kept.iter().find(|k| k.way == id).expect("the load lists the avenue");
+    assert_eq!((kept.drawn, kept.built), (mv.1, mv.2));
+    assert!(kept.rings_crossed >= 1 && kept.line().contains("redraw to fix"), "{}", kept.line());
+    // Saved by today's rules, the next load lists nothing.
+    let again = World::from_ron(&loaded.to_ron().unwrap()).expect("loads again");
+    assert!(again.load_report.unwrap().ring_kept.is_empty());
+    // Redrawn (a project touches it): laid as drawn, ending at the outer ring.
+    let mut w = loaded;
+    let mut g = w.gesture(id).expect("the avenue");
+    g.move_point(1, points[1] + Vec2::new(1.0, 0.0));
+    w.set_gesture(id, g, true);
+    w.implement();
+    assert!(!w.legacy_ways.as_ref().unwrap().before(id, RULES_R30), "redrawn, it is laid by today's rules");
+    assert!(!reaches(&w, mv.2), "redrawn, it no longer runs on to the boulevard's join");
+}
+
+/// [r30-roads] A save from before r30 lists its ways from before the scale
+/// pass as a set; it loads as laid by rules 0 (old clearance).
+#[test]
+fn the_old_list_of_ways_loads_as_laid_by_rules_0() {
+    let old: Option<LaidBy> = ron::from_str("Some([(3), (7)])").expect("the old set");
+    let old = old.unwrap();
+    assert!(old.before(GestureId(3), RULES_FULL_HEADROOM) && old.before(GestureId(7), RULES_R30) && !old.before(GestureId(4), RULES_R30));
+    let mut m = old.clone();
+    m.mark(GestureId(9), 1);
+    let back: Option<LaidBy> = ron::from_str(&ron::to_string(&Some(m.clone())).unwrap()).expect("the map");
+    assert_eq!(back, Some(m));
 }
 
 /// [r30-roads] Flag 31: a ramp drawn from a deck down to a ring "jumped on

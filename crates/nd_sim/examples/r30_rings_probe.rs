@@ -144,7 +144,7 @@ fn draw(path: &str) {
         rows[6].1.push(ms(5, || w.road_pillar_plan(points, &levels, *spec)));
         rows[7].1.push(ms(5, || w.road_takes(points, &levels, *spec)));
         rows[8].1.push(ms(5, || w.steep_legs(points, &levels, spec.kind)));
-        rows[9].1.push(ms(5, || w.structures_in_way(points, &levels, spec.lanes_fwd, spec.lanes_bwd, spec.kind)));
+        rows[9].1.push(ms(5, || w.structures_in_way(points, &levels, *spec)));
         let mut c = w.exact_copy();
         c.start_project();
         let mut g2 = g.clone();
@@ -167,34 +167,22 @@ fn draw(path: &str) {
 }
 
 /// [r30-roads] `--asdrawn <save.ron>`: PT31-29's open choice. A city laid
-/// before laying rules 2 keeps the road ends a ring moved (save migration 14,
-/// `keep_ring_moved_ends`); this lists those roads and what laying them as
-/// they were drawn instead would pull down (the relay's dry run).
+/// before laying rules 2 keeps the road ends a ring moved (its ways keep the
+/// old ring rule, `legacy_ways`); this lists those roads (the load message,
+/// `World::ring_kept`) and what laying them as they were drawn instead
+/// would pull down (the relay's dry run).
 fn as_drawn(path: &str) {
-    let p = path.to_string();
-    let raw = std::thread::Builder::new()
-        .stack_size(1 << 30)
-        .spawn(move || {
-            let bytes = std::fs::read(&p).expect("read");
-            let text = nd_sim::world::save_text(&bytes).expect("text");
-            let w: World = ron::from_str(&text).expect("parse");
-            w.master.gestures.clone()
-        })
-        .expect("thread")
-        .join()
-        .expect("parsed");
     let mut w = World::read_save(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let kept = w.relay_dry_run();
-    let mut moved = Vec::new();
-    for (id, g) in raw.iter() {
-        if w.master.gestures.get(id).is_some_and(|now| now != g) {
-            let name = w.roads.alive_segments().find(|(_, s)| s.way == Some(id.0)).and_then(|(sid, _)| w.streets.of(sid).map(|s| s.name.clone())).unwrap_or_default();
-            moved.push((id.0, name));
-            w.master.gestures.insert(*id, g.clone());
+    let listed = w.load_report.as_ref().map(|r| r.ring_kept.clone()).unwrap_or_default();
+    for k in &listed {
+        println!("  {}", k.line());
+        if let Some(l) = w.legacy_ways.as_mut() {
+            l.forget(k.way);
         }
     }
     let drawn = w.relay_dry_run();
-    println!("{path}: roads whose ends migration 14 kept where the ring had moved them: {} {:?}", moved.len(), moved);
+    println!("{path}: road ends kept where the old ring rule built them (the load lists them): {} ({} in projects)", listed.len(), listed.iter().filter(|k| k.project.is_some()).count());
     println!("  kept as built: {}", kept.line());
     println!("  laid as drawn: {}", drawn.line());
     for (_, name, c) in &drawn.demolished {

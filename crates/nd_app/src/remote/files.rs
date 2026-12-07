@@ -201,6 +201,11 @@ pub(super) fn load(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     // [r28-saves] What the load changed beyond its caches: the save's
     // version, the migrations it ran, and a relay of the roads (laying
     // rules newer than the save's).
-    let report = ctx.sim.world.load_report.as_ref().map(|r| json!({ "from_version": r.from_version, "migrations": r.migrations, "relay": r.relay.as_ref().map(|x| x.line()) }));
+    // [r30-roads] (PT31-29) and the road ends the old ring rule built
+    // across rings, kept as built: where drawn, where built, in words.
+    let report = ctx.sim.world.load_report.as_ref().map(|r| {
+        let kept: Vec<_> = r.ring_kept.iter().map(|k| json!({ "road": k.way.0, "name": k.name, "drawn": [k.drawn.x, k.drawn.y], "built": [k.built.x, k.built.y], "rings_crossed": k.rings_crossed, "project": k.project, "line": k.line() })).collect();
+        json!({ "from_version": r.from_version, "migrations": r.migrations, "relay": r.relay.as_ref().map(|x| x.line()), "ring_kept": kept })
+    });
     Ok(json!({ "message": message, "clock": clock(&ctx.sim), "paused": ctx.sim.paused, "load_report": report }))
 }

@@ -129,7 +129,7 @@ fn hologram_line(w: &World, pal: &nd_procgen::Palette, net: &nd_sim::roads::Road
     // The city's own structures in the way: implementing is refused until
     // the road is moved (`World::try_implement`), so they get a wide,
     // bright border that cannot be mistaken for an ordinary buy-out.
-    for bid in w.structures_in_way(pts, levels, f, b, kind) {
+    for bid in w.structures_in_way(pts, levels, nd_sim::roads::WaySpec::new(kind, f, b, car_only)) {
         let Some(lot) = w.buildings.get(bid).map(|b| b.lot) else { continue };
         let Some(l) = w.lots.get(lot) else { continue };
         let y = w.lot_pad(lot) + 0.45;
@@ -153,7 +153,10 @@ fn hologram_line(w: &World, pal: &nd_procgen::Palette, net: &nd_sim::roads::Road
         red.ground_strip(&ring, if on_building { 0.6 } else { 0.3 }, w.ground_height(p.at) + 0.5, [c[0], c[1], c[2], 1.0]);
     }
     // No room for a column: the stretch red, with a pin at the spot.
-    let deck_w = nd_sim::roads::WaySpec::new(kind, f, b, car_only).laying().widths().deck * 2.0;
+    // [r30-roads] As wide as the deck its columns hold up (the pieces as
+    // laid, `World::deck_half`: an older city's deck as it was built).
+    let deck_half = made.iter().filter_map(|&s| net.try_segment(s)).map(|s| w.deck_half(s)).reduce(f32::max);
+    let deck_w = deck_half.unwrap_or_else(|| nd_sim::roads::WaySpec::new(kind, f, b, car_only).widths().deck) * 2.0;
     for g in &plan.gaps {
         gap_marks(w, g, deck_w, &mut red);
     }

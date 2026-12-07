@@ -76,18 +76,20 @@ impl World {
                 return Some(format!("a {way} runs across the site at ({:.0}, {:.0}): nothing may be built over a {way}; move the {what} off it", at.x, at.y));
             }
         }
-        for (pts, kind, lanes, levels) in self.planned_ways() {
+        for (pts, spec, levels) in self.planned_ways() {
+            let kind = spec.kind;
             if kind == RoadKind::Path || (kind == RoadKind::Rail && !rail) {
                 continue;
             }
-            let hw = crate::roads::WaySpec::new(kind, lanes.0, lanes.1, None).widths().carriageway;
+            // [r30-roads] As the road's use sets it.
+            let hw = spec.widths().carriageway;
             for (i, w) in pts.windows(2).enumerate() {
                 let (la, lb) = (levels.get(i).copied().unwrap_or(0.0), levels.get(i + 1).copied().unwrap_or(0.0));
                 if (la <= TUNNEL_LEVEL && lb <= TUNNEL_LEVEL) || (la >= SPAN_LEVEL && lb >= SPAN_LEVEL) {
                     continue;
                 }
                 if fp.takes(w[0], w[1], hw) {
-                    let way = way_word(crate::roads::WaySpec::new(kind, lanes.0, lanes.1, None).laying());
+                    let way = way_word(spec.laying());
                     let at = crate::geom::project_on_segment((lo + hi) * 0.5, w[0], w[1]).1;
                     return Some(format!("a {way} planned in this project runs across the site at ({:.0}, {:.0}): move the {what} or change the plan", at.x, at.y));
                 }
@@ -98,9 +100,9 @@ impl World {
 
     /// [w1-roads] The ways the active project adds or changes and has not
     /// built yet, as they will be built (a curved road along its sampled
-    /// spline, a roundabout round its ring): points, kind, lanes (forward,
-    /// back) and the level at each point.
-    pub(crate) fn planned_ways(&self) -> Vec<(Vec<Vec2>, RoadKind, (u8, u8), Vec<f32>)> {
+    /// spline, a roundabout round its ring): points, what it is (kind,
+    /// lanes, [r30-roads] use) and the level at each point.
+    pub(crate) fn planned_ways(&self) -> Vec<(Vec<Vec2>, crate::roads::WaySpec, Vec<f32>)> {
         if self.project.is_none() {
             return Vec::new();
         }
@@ -109,9 +111,9 @@ impl World {
             .iter()
             .filter(|(id, g)| self.master.gestures.get(*id) != Some(*g))
             .filter_map(|(_, g)| match g {
-                Gesture::Road { kind, lanes_fwd, lanes_bwd, .. } => {
+                Gesture::Road { kind, lanes_fwd, lanes_bwd, car_only, .. } => {
                     let pts = g.road_polyline();
-                    (pts.len() >= 2).then(|| (pts, *kind, (*lanes_fwd, *lanes_bwd), g.road_levels()))
+                    (pts.len() >= 2).then(|| (pts, crate::roads::WaySpec::new(*kind, *lanes_fwd, *lanes_bwd, *car_only), g.road_levels()))
                 }
                 Gesture::Roundabout { lanes, .. } => {
                     let mut pts = g.road_polyline();
@@ -119,7 +121,7 @@ impl World {
                         pts.push(first);
                     }
                     let n = pts.len();
-                    (n >= 2).then(|| (pts, RoadKind::Street, (*lanes, 0), vec![0.0; n]))
+                    (n >= 2).then(|| (pts, crate::roads::WaySpec::ring(*lanes), vec![0.0; n]))
                 }
                 _ => None,
             })
