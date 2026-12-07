@@ -183,6 +183,8 @@ mod citizens;
 pub(crate) use citizens::{drawn_shop_door, ferry_queue_of, lunch_pose};
 pub(crate) use observatory::forget_city as forget_drawn_city;
 mod vehicles;
+// [r31-vehicles] (PT31-4) The steering model that poses road vehicles.
+mod vehicle_pose;
 // [r18-detail] Cars parked on lots and decks as vehicles.
 mod lot_cars;
 // [r17-cars] One paint material for every vehicle body.

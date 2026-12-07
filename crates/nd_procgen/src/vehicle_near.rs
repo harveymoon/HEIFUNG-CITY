@@ -605,6 +605,9 @@ pub struct WheelSpot {
     pub radius: f32,
     pub steer: bool,
     pub mesh: usize,
+    /// [r31-vehicles] It was drawn as part of the trailer (an articulated
+    /// lorry's trailer, the back of an articulated bus) and turns with it.
+    pub trailer: bool,
 }
 
 /// A wheel as built, before it is tagged and shared.
@@ -612,6 +615,8 @@ pub(super) struct WheelPart {
     centre: Vec3,
     radius: f32,
     mesh: MeshData,
+    /// [r31-vehicles] Drawn between `trailer_begin` and `trailer_end`.
+    trailer: bool,
 }
 
 impl B<'_> {
@@ -630,7 +635,19 @@ impl B<'_> {
             let rr = r * 0.66;
             self.body.boxed(Vec3::new(x - rr * 0.45, r + rr * 0.45, z_out - s * 0.11), Vec3::new(0.12, 0.12, 0.05), 0.0, c4(cc));
         }
-        self.wheels.push(WheelPart { centre: Vec3::new(x, r, z_out - s * w * 0.5), radius: r, mesh: m });
+        self.note_axle(x);
+        let trailer = self.in_trailer.is_some();
+        self.wheels.push(WheelPart { centre: Vec3::new(x, r, z_out - s * w * 0.5), radius: r, mesh: m, trailer });
+    }
+}
+
+impl B<'_> {
+    /// [r31-vehicles] A road wheel built elsewhere (a bike's), its mesh
+    /// round its own axle (along z) at the origin, standing at `centre`.
+    pub(super) fn own_wheel(&mut self, centre: Vec3, radius: f32, mesh: MeshData) {
+        self.note_axle(centre.x);
+        let trailer = self.in_trailer.is_some();
+        self.wheels.push(WheelPart { centre, radius, mesh, trailer });
     }
 }
 
@@ -657,7 +674,7 @@ pub(super) fn finish_wheels(parts: Vec<WheelPart>, model: &VehicleModel, pal: &P
                 meshes.len() - 1
             }
         };
-        spots.push(WheelSpot { centre: w.centre, radius: w.radius, steer: front > 0.0 && front - back > 0.5 && w.centre.x > front - 0.3, mesh: k });
+        spots.push(WheelSpot { centre: w.centre, radius: w.radius, steer: front > 0.0 && front - back > 0.5 && w.centre.x > front - 0.3, mesh: k, trailer: w.trailer });
     }
     (spots, meshes)
 }
