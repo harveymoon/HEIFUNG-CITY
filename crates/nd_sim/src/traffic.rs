@@ -65,7 +65,7 @@ mod tolls;
 mod vehicle;
 mod why;
 
-pub use crosswalk::{Hold, PedTraffic, PED_CLEARANCE};
+pub use crosswalk::{Hold, PedTraffic, LEADING_WALK_S, PED_CLEARANCE};
 pub use routing::{lane_landmarks, set_lane_landmarks, Detour};
 #[cfg(any(test, feature = "probes"))]
 pub use routing::{landmark_build_stats, no_way_back_stats, record_route_searches, route_search_stats, take_capped_searches, take_route_samples};
@@ -182,6 +182,15 @@ const LEFT_WAIT_WINDOW: usize = 500;
 const MIN_GREEN: f32 = 5.0;
 /// A car this close to the stop line (or in the junction) asks for a green.
 const DEMAND_REACH: f32 = 40.0;
+/// [fourth fix pass] A bike queue's discharge for the signals
+/// (`signals::bike_green`): riders a second leaving one stop line (two
+/// abreast at about 2,000 bikes an hour of green per bike lane each, a
+/// little more out of a full box: research note section 4), the first
+/// rider's start, and the longest a green runs for riders while another
+/// phase waits (Copenhagen and Montreal run cycles of 60-100 s).
+const BIKE_FLOW: f32 = 1.5;
+const BIKE_START_S: f32 = 2.0;
+const MAX_GREEN: f32 = 40.0;
 /// Routing penalty (metres) for a lane change and per vehicle on a lane,
 /// so routes spread over parallel lanes and around queues.
 const LANE_CHANGE_COST: f32 = 8.0;
@@ -608,6 +617,11 @@ impl Traffic {
             self.player_held.clear();
             let mut demand = crate::prof!("tr_signal_demand", self.signal_demand());
             crate::prof!("tr_ped_demand", self.ped_demand(&mut demand));
+            // [r29-cycling] Crosswalks with someone on foot at them start
+            // each green with a leading walk interval (`Intersection::lpi`).
+            for (k, inter) in self.net.intersections.iter_mut().enumerate() {
+                inter.lpi = self.peds.walk_calls.get(k).copied().unwrap_or(0);
+            }
             crate::prof!("tr_step_signals", self.net.step_signals(dt, Some(&demand)));
             crate::prof!("tr_update_walk", self.update_walk(&demand));
             for lane in self.net.lanes.iter_mut().filter(|l| l.is_connector()) {

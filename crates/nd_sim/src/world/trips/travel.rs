@@ -308,7 +308,7 @@ impl World {
         if walk.is_none() {
             // [r18-bikes] A bike by the rider's costs (paths preferred,
             // one-way streets with their traffic).
-            let nodes = if mode == TravelMode::Bike { self.roads.bike_path(from_node, to_node) } else { self.roads.foot_path(from_node, to_node) };
+            let nodes = if mode == TravelMode::Bike { self.bike_route(from_node, to_node) } else { self.roads.foot_path(from_node, to_node) };
             let Some(nodes) = nodes else { return false };
             streets = nodes;
         }

@@ -133,3 +133,143 @@ fn a_protected_left_arrow_ends_starvation() {
     assert!(mean > 0.0 && max == mean);
     assert!(t.net.intersections[inter].left_turns == 1 && t.net.intersections[inter].left_wait_max > 0.0);
 }
+
+/// [r29-cycling] A leading walk interval: with walkers waiting at the
+/// junction, a green starts with its straight lanes going and its turning
+/// lanes held `LEADING_WALK_S`, while the walk light is already on.
+#[test]
+fn turning_traffic_waits_out_the_leading_walk_interval() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 1, 1);
+    roads.add_polyline(&[Vec2::new(0.0, -200.0), Vec2::new(0.0, 200.0)], 1, 1);
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    let centre = net.intersections.iter().position(|i| roads.node(i.node).pos.distance(Vec2::ZERO) < 1.0).expect("centre");
+    assert!(net.intersections[centre].signalized);
+    let state = |net: &LaneNetwork| {
+        let inter = &net.intersections[centre];
+        let group = &inter.phases[inter.phase];
+        let mine = |l: LaneId| inter.connectors.iter().any(|&(c, ap)| c == l && group.contains(&ap));
+        let (mut straight, mut turning) = (false, false);
+        for &(l, _) in &inter.connectors {
+            let lane = &net.lanes[l as usize];
+            if mine(l) && lane.green {
+                if lane.turn == 0 { straight = true } else { turning = true }
+            }
+        }
+        (inter.timer, straight, turning)
+    };
+    // Without anyone at a crosswalk, turners go with the green.
+    for _ in 0..(2.0 * (GREEN_SECONDS + CLEARANCE_SECONDS)) as usize {
+        net.update_signals(0.5);
+        let (timer, straight, turning) = state(&net);
+        if timer > 0.6 && timer < 3.0 {
+            assert!(straight && turning, "no walkers: everyone goes at {timer} s");
+        }
+    }
+    net.intersections[centre].lpi = u64::MAX;
+    let (mut held, mut later) = (0, 0);
+    for _ in 0..(2.0 * (GREEN_SECONDS + CLEARANCE_SECONDS)) as usize {
+        net.update_signals(0.5);
+        let (timer, straight, turning) = state(&net);
+        if timer > 0.6 && timer < LEADING_WALK_S - 0.2 {
+            assert!(straight && !turning, "walkers waiting: straight on goes, turners wait at {timer} s");
+            held += 1;
+        }
+        if timer > LEADING_WALK_S + 0.2 && timer < GREEN_SECONDS - 1.0 {
+            assert!(turning, "after the leading walk the turners go at {timer} s");
+            later += 1;
+        }
+    }
+    assert!(held > 0 && later > 0);
+}
+
+/// [r29-cycling] The leading walk interval holds only the turns out over a
+/// crosswalk someone waits at: with walkers at one arm alone, the turns out
+/// by the other arms go with the green.
+#[test]
+fn the_leading_walk_interval_holds_only_turns_over_the_called_crosswalk() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 1, 1);
+    roads.add_polyline(&[Vec2::new(0.0, -200.0), Vec2::new(0.0, 200.0)], 1, 1);
+    let mut net = LaneNetwork::default();
+    net.rebuild(&roads);
+    let centre = net.intersections.iter().position(|i| roads.node(i.node).pos.distance(Vec2::ZERO) < 1.0).expect("centre");
+    let out_of = |net: &LaneNetwork, l: LaneId| {
+        let inter = &net.intersections[centre];
+        net.lanes[l as usize].next.first().and_then(|&o| match net.lanes[o as usize].kind {
+            LaneKind::Road { segment, .. } => inter.arms.iter().position(|&s| s == segment),
+            _ => None,
+        })
+    };
+    // Walkers at the first arm that is not in the first phase.
+    let called = (0..net.intersections[centre].approaches).find(|a| !net.intersections[centre].phases[0].contains(a)).expect("a cross arm");
+    net.intersections[centre].lpi = 1 << called;
+    let (mut held, mut free) = (0, 0);
+    for _ in 0..(2.0 * (GREEN_SECONDS + CLEARANCE_SECONDS)) as usize {
+        net.update_signals(0.5);
+        let inter = &net.intersections[centre];
+        if inter.phase != 0 || inter.timer <= inter.arrow + 0.6 || inter.timer >= inter.arrow + LEADING_WALK_S - 0.2 {
+            continue;
+        }
+        for &(l, ap) in &inter.connectors {
+            let lane = &net.lanes[l as usize];
+            if lane.turn == 0 || !inter.phases[0].contains(&ap) || lane.uturn || lane.turnaround {
+                continue;
+            }
+            if out_of(&net, l) == Some(called) {
+                assert!(!lane.green, "a turn out over the called crosswalk waits");
+                held += 1;
+            } else {
+                assert!(lane.green, "a turn out by another arm goes");
+                free += 1;
+            }
+        }
+    }
+    assert!(held > 0 && free > 0, "held {held} free {free}");
+}
+
+/// [fourth fix pass] Riders are demand: a bike queue keeps its green from
+/// being cut short, and while the cross street waits the green runs on as
+/// long as the queue needs to leave (`bike_green`), never past `MAX_GREEN`.
+#[test]
+fn a_bike_queue_holds_and_stretches_its_green() {
+    let mut roads = RoadNetwork::default();
+    roads.add_polyline(&[Vec2::new(-200.0, 0.0), Vec2::new(200.0, 0.0)], 1, 1);
+    roads.add_polyline(&[Vec2::new(0.0, -200.0), Vec2::new(0.0, 200.0)], 1, 1);
+    // The seconds the first green runs (with its clearance) for `bikes`
+    // riders at its stop lines and a car waiting across.
+    let first_green = |bikes: u16| {
+        let mut net = LaneNetwork::default();
+        net.rebuild(&roads);
+        let centre = net.intersections.iter().position(|i| roads.node(i.node).pos.distance(Vec2::ZERO) < 1.0).expect("centre");
+        let (n, phase) = (net.intersections[centre].approaches, net.intersections[centre].phase);
+        let mine = net.intersections[centre].phases[phase].clone();
+        let demand: Vec<SignalDemand> = (0..net.intersections.len())
+            .map(|k| {
+                let mut d = SignalDemand { any: vec![false; n], left_queue: vec![0; n], left_starved: vec![false; n], dedicated: vec![false; n], left_yielding: vec![false; n], bikes: vec![0; n] };
+                if k == centre {
+                    for ap in 0..n {
+                        d.any[ap] = !mine.contains(&ap) || bikes > 0;
+                        d.bikes[ap] = if mine.contains(&ap) { bikes } else { 0 };
+                    }
+                }
+                d
+            })
+            .collect();
+        let mut t = 0.0;
+        while net.intersections[centre].phase == phase && t < 200.0 {
+            net.step_signals(0.5, Some(&demand));
+            t += 0.5;
+        }
+        t
+    };
+    let none = first_green(0);
+    assert!(none <= MIN_GREEN + CLEARANCE_SECONDS + 1.0, "nobody to serve: cut short ({none} s)");
+    let few = first_green(3);
+    assert!((GREEN_SECONDS..=GREEN_SECONDS + CLEARANCE_SECONDS + 1.0).contains(&few), "a few riders: the set green ({few} s)");
+    let queue = first_green(40);
+    assert!(queue >= bike_green(40) + CLEARANCE_SECONDS - 1.0 && queue > few + 10.0, "a queue of 40 keeps its green until it has left ({queue} s)");
+    let huge = first_green(500);
+    assert!(huge <= MAX_GREEN + CLEARANCE_SECONDS + 1.0, "never past the longest green ({huge} s)");
+}

@@ -177,6 +177,11 @@ fn policy_editor(ui: &mut egui::Ui, sim: &mut Sim, id: u16, rename: &mut String)
     if ui.checkbox(&mut air, "air rights").on_hover_text("As in New York: a supertall (300 m and up) here must buy the air rights over every building against its site before it rises, and cannot rise where a neighbour will not sell. Off: towers need no such deal.").changed() {
         let _ = sim.world.set_district_air_rights(id, air);
     }
+    // [r29-cycling] Montreal's rule for the whole district.
+    let mut no_ror = d.policies.no_bike_turn_on_red;
+    if ui.checkbox(&mut no_ror, "no right on red for bikes").on_hover_text("As on the island of Montreal: cyclists wait for the green even to turn right. Off: they may turn right on red, giving way (a junction can still carry its own sign in the Intersection editor).").changed() {
+        let _ = sim.world.set_district_no_bike_turn_on_red(id, no_ror);
+    }
     if change.name.is_some() || change.story.is_some() || !change.policies.is_empty() || change.height_limit.is_some() {
         let _ = sim.world.set_district_policy(id, change);
     }

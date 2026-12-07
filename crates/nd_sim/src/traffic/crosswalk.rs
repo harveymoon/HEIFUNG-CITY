@@ -27,6 +27,11 @@ use std::collections::BTreeMap;
 
 /// Last seconds of a vehicle green in which nobody starts across.
 pub const PED_CLEARANCE: f32 = 4.0;
+/// [r29-cycling] Seconds of walk light before the turning traffic of the
+/// parallel green gets its green, when someone waits at the junction's
+/// crosswalks (3-7 s in practice). A tick's worth, so a walker deciding
+/// once a tick always sees one moment of it.
+pub const LEADING_WALK_S: f32 = 4.0;
 /// Hardest a driver brakes to give way to a walker, m/s per s.
 const PED_BRAKE: f32 = 5.0;
 /// An emergency stop for someone in the road where there is no crosswalk:
@@ -64,6 +69,16 @@ pub struct PedTraffic {
     pub walk: Vec<Vec<bool>>,
     /// Per intersection, per approach: someone waiting at or crossing it.
     pub calls: Vec<Vec<bool>>,
+    /// [r29-cycling] Per intersection, the approaches (a bit each) whose
+    /// crosswalk someone on foot (or a rider crossing as one) calls: the
+    /// leading walk interval's (`Intersection::lpi`). A bike at its stop
+    /// line calls its own phase (`bikes`) and crosses no crosswalk.
+    pub walk_calls: Vec<u64>,
+    /// [fourth fix pass] Per intersection, per approach: the riders a
+    /// detector loop at its stop line counts (waiting there, riding up to it,
+    /// and the queue standing behind them: `World::feet_end`). The signals
+    /// weigh them as demand (`LaneNetwork::step_signals`).
+    pub bikes: Vec<Vec<u16>>,
     /// Occupied crossings, per lane passing over them.
     pub holds: BTreeMap<LaneId, Vec<Hold>>,
     /// Unmarked crossings someone is on (a roundabout's lanes, a dead end,
@@ -103,6 +118,18 @@ impl Traffic {
             x.2 += 1;
             x.2 < 2
         });
+    }
+
+    /// [r29-cycling] The crosswalks called on foot this step (see
+    /// `PedTraffic::walk_calls`); set after `set_pedestrians`.
+    pub fn set_walk_calls(&mut self, walk_calls: Vec<u64>) {
+        self.peds.walk_calls = walk_calls;
+    }
+
+    /// [fourth fix pass] The riders at each approach's stop line (see
+    /// `PedTraffic::bikes`).
+    pub fn set_bike_queue(&mut self, bikes: Vec<Vec<u16>>) {
+        self.peds.bikes = bikes;
     }
 
     /// The unmarked crossings in use this step (see `PedTraffic::watch`);
@@ -148,7 +175,7 @@ impl Traffic {
             if !inter.signalized || inter.phases.is_empty() {
                 continue;
             }
-            let green_end = inter.arrow + inter.green();
+            let green_end = inter.green_end();
             if inter.timer < inter.arrow || inter.timer >= green_end {
                 continue;
             }
