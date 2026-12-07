@@ -112,7 +112,9 @@ impl LaneNetwork {
     /// Closest lane of a segment to a point: `(lane, s, distance)`.
     pub fn nearest_lane_on(&self, segment: SegmentId, p: Vec2) -> Option<(LaneId, f32, f32)> {
         let mut best: Option<(LaneId, f32, f32)> = None;
-        for &lid in self.segment_lanes.get(&segment)? {
+        // [r30-junctions] A piece taken into a junction: the lanes of the
+        // street arriving in its place (`lanes_on`).
+        for &lid in self.lanes_on(&segment)? {
             let (s, d) = self.lanes[lid as usize].project(p);
             if best.map_or(true, |b| d < b.2) {
                 best = Some((lid, s, d));

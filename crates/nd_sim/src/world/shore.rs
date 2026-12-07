@@ -135,7 +135,16 @@ impl World {
                 }
             }
         }
+        // [r30-water] Lots cut against the outlines from before r30 are
+        // judged by them (an older city loads with its waterfront as it was).
+        let lots = &self.lots;
+        self.shore.stair_lots.retain(|id| lots.contains_key(*id));
+        let stair = if self.shore.stair_lots.is_empty() || self.landscape.is_flat() { None } else { self.landscape.site_water_polygons_stair().map(crate::zoning::WaterMask::new) };
         for (id, l) in self.lots.iter_mut() {
+            let water = match &stair {
+                Some(old) if self.shore.stair_lots.contains(&id) => old,
+                _ => &water,
+            };
             let (frontage, seaward) = if water.is_empty() { (0.0, Vec2::ZERO) } else { water.shoreline(&l.polygon) };
             l.shore.frontage = frontage;
             l.shore.seaward = seaward;

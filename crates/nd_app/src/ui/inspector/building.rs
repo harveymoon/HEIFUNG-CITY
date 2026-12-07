@@ -179,7 +179,7 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
         });
     }
     // ── Key facts ──
-    card::facts(ui, "building", building_facts(b, style.map(|s| s.label())));
+    card::facts(ui, "building", building_facts(b, style.map(|s| s.label()), style.and_then(|s| nd_procgen::drawn_storeys(s, b.floors))));
     ui.separator();
 
     // ── Sections ──
@@ -481,7 +481,7 @@ fn building_status(w: &nd_sim::World, id: nd_sim::BuildingId, b: &nd_sim::Buildi
 /// [r27-panes] A building's key facts in words: homes or the business,
 /// staff, the day's takings, what it is (style, floors, when built), its
 /// condition and its owner.
-fn building_facts(b: &nd_sim::Building, style: Option<&str>) -> Vec<crate::ui::card::Fact> {
+fn building_facts(b: &nd_sim::Building, style: Option<&str>, drawn: Option<u8>) -> Vec<crate::ui::card::Fact> {
     use crate::ui::card::{condition_word, good_col, Fact};
     let mut rows = Vec::new();
     if let Some(bz) = &b.business {
@@ -506,13 +506,19 @@ fn building_facts(b: &nd_sim::Building, style: Option<&str>) -> Vec<crate::ui::c
     if let Some(s) = style {
         built.push(capitalise(s));
     }
-    if b.floors > 0 {
-        built.push(format!("{} floor{}", b.floors, crate::ui::fmt::s(b.floors)));
+    // [r30-junctions] (PT31-32) The storeys that stand: a style may draw
+    // fewer than the sim counts (a garden suburb's house on a plot counted
+    // at five floors is two storeys and an attic). The sim's count, which
+    // the homes, rent and height cap go by, is in the hover.
+    let shown = if b.construction.is_none() && b.demolition.is_none() { drawn.unwrap_or(b.floors) } else { b.floors };
+    if shown > 0 {
+        built.push(format!("{} floor{}", shown, crate::ui::fmt::s(shown)));
     }
     if b.demolition.is_none() {
         built.push(format!("{} day {}", if b.construction.is_some() { "started" } else { "built" }, fmt::day(b.built_tick)));
     }
-    rows.push(Fact::new("Building", built.join("  ·  ")));
+    let fact = Fact::new("Building", built.join("  ·  "));
+    rows.push(if shown != b.floors { fact.hover(format!("Counted as {} floor{} (its homes, rent and height go by that); its style draws {}", b.floors, crate::ui::fmt::s(b.floors), shown)) } else { fact });
     if b.construction.is_none() && b.demolition.is_none() {
         rows.push(Fact::col("Condition", condition_word(b.condition), good_col(b.condition)).hover(format!("{:.0}%", b.condition * 100.0)));
     }

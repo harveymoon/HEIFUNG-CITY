@@ -179,7 +179,7 @@ impl World {
     pub fn drive_limit_at(&self, g: &DriveGround, pos: Vec2, heading: f32) -> Option<f32> {
         let DriveGround::Road { segment, .. } = *g else { return None };
         let dir = Vec2::new(heading.cos(), heading.sin());
-        let lanes = self.traffic.net.segment_lanes.get(&segment)?;
+        let lanes = self.traffic.net.lanes_on(&segment)?;
         lanes
             .iter()
             .filter_map(|&l| self.traffic.net.lanes.get(l as usize))
@@ -194,7 +194,7 @@ impl World {
     pub fn drive_lane(&self, g: &DriveGround, pos: Vec2, heading: f32) -> Option<(Vec2, Vec2, f32)> {
         let DriveGround::Road { segment, .. } = *g else { return None };
         let dir = Vec2::new(heading.cos(), heading.sin());
-        let lanes = self.traffic.net.segment_lanes.get(&segment)?;
+        let lanes = self.traffic.net.lanes_on(&segment)?;
         let lane = lanes
             .iter()
             .filter_map(|&l| self.traffic.net.lanes.get(l as usize))
@@ -231,7 +231,7 @@ impl World {
         let DriveGround::Road { segment, .. } = *g else { return None };
         let dir = Vec2::new(heading.cos(), heading.sin());
         let net = &self.traffic.net;
-        let lane = net.segment_lanes.get(&segment)?.iter().copied().filter(|&l| net.lanes.get(l as usize).is_some_and(|l| (l.end() - l.start()).normalize_or_zero().dot(dir) > 0.3)).min_by(|&a, &b| net.lanes[a as usize].project(pos).1.total_cmp(&net.lanes[b as usize].project(pos).1))?;
+        let lane = net.lanes_on(&segment)?.iter().copied().filter(|&l| net.lanes.get(l as usize).is_some_and(|l| (l.end() - l.start()).normalize_or_zero().dot(dir) > 0.3)).min_by(|&a, &b| net.lanes[a as usize].project(pos).1.total_cmp(&net.lanes[b as usize].project(pos).1))?;
         let conns: Vec<crate::traffic::LaneId> = net.lanes[lane as usize].next.iter().copied().filter(|&l| net.lanes.get(l as usize).is_some_and(|l| l.is_connector())).collect();
         Some(conns)
     }

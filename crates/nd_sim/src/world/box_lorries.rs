@@ -839,7 +839,7 @@ impl World {
     /// firm behind it down the street is reached by going round).
     pub(super) fn head_for(&mut self, car: CarId, b: BuildingId) -> bool {
         let Some((seg, pt)) = self.truck_stop(b) else { return false };
-        let mut lanes: Vec<(f32, crate::traffic::LaneId, f32)> = self.traffic.net.segment_lanes.get(&seg).map(|v| v.iter().map(|&l| {
+        let mut lanes: Vec<(f32, crate::traffic::LaneId, f32)> = self.traffic.net.lanes_on(&seg).map(|v| v.iter().map(|&l| {
             let (s, d) = self.traffic.net.lanes[l as usize].project(pt);
             (d, l, s)
         }).collect()).unwrap_or_default();

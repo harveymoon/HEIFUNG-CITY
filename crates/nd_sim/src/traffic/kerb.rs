@@ -185,7 +185,7 @@ impl Traffic {
         let lane = &self.net.lanes[here as usize];
         let LaneKind::Road { segment, forward, .. } = lane.kind else { return false };
         let along = (c.s / lane.length.max(0.1)).clamp(0.0, 1.0);
-        let opposite = self.net.segment_lanes.get(&segment).and_then(|ls| {
+        let opposite = self.net.lanes_on(&segment).and_then(|ls| {
             ls.iter().copied().find(|&l| {
                 let o = &self.net.lanes[l as usize];
                 matches!(o.kind, LaneKind::Road { forward: f, .. } if f != forward) && o.right.is_none()

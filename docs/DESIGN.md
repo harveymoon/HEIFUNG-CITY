@@ -676,6 +676,18 @@ Citizens are rendered from their simulated positions every frame.
   ride along; the hire goes to whoever pays for the materials (the treasury for city structures).
   Barges are gone once back. `PrivateBoats::barges` counts runs, loads and hire; the site card and
   `inspect` (`construction.barge`) say "By works barge from X: ...".
+- **Real-site water** ([r30-water], `landscape/site.rs`, `landscape/shoreline.rs`). Water rules 3
+  (PT31-20): a lake that a river (not a stream) runs into and that runs off the site is river water
+  (`river_lakes`): a channel line down its middle from its far end to the edge, as wide as the
+  water on average, side arms with channels of their own, joined ponds too; the widest river takes
+  the wide water it runs through. Rules-2 saves move on by save migration 14
+  (`upgrade_site_water`). Ports and docks say which rule refused (`lake_rule`, `way_out_problem`).
+  The waterline lots are cut against and the shore drawn along is one: marching squares on the
+  signed water distance (0.5 m up the bank), smoothed (no point moved over 2.5 m) and thinned
+  (1.5 m), in 600 m blocks (`water_polygons`, `site_shore_lines`). Lots of a site city from before
+  (save migration 15, `ShoreState::stair_lots`) keep judging their water frontage by the old stair
+  outlines they were cut against (`mark_shore_lots`), so a load changes no lot's waterfront. Under
+  rules 3 a boat in a river's water joins the water graph on that river's own line.
 - **The shore** (`nd_sim::shore`, `world/shore.rs`, [waterfront]). *Waterfront lots*: where a
   street or path runs within 80 m (`zoning::SHORE_REACH`, from its corridor) of a river, lake or
   the sea, the land past the usual 60 m reach that runs down to the water (and borders the road's

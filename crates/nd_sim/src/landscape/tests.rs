@@ -536,3 +536,53 @@ fn works_beside_the_water_never_fill_it() {
     }
     assert!(wet > 100 && quays == wet, "{wet} water cells, {quays} held as quays");
 }
+
+/// [r30-junctions] (PT31-33) A lot on a street sunk below the water (the
+/// way down into a tunnel, beside the river) is not levelled down to it:
+/// its pad stays at the bank's height, over the water, as the land itself
+/// counts. Before, it was dug down to the street, 7 m under the river.
+#[test]
+fn a_lot_on_a_sunken_street_by_the_water_stays_over_it() {
+    let land = Landscape::new(&LandscapeParams::preset(LandscapePreset::RiverValley, 1));
+    // A dry spot low on the bank, near the river.
+    let mut at = None;
+    'find: for i in -40..40 {
+        for j in -40..40 {
+            let p = Vec2::new(i as f32 * 20.0, j as f32 * 20.0);
+            if !land.is_water(p) && land.water_distance(p) < 60.0 && land.height(p) < 4.0 && !land.is_water(p + Vec2::new(0.0, 30.0)) {
+                at = Some(p);
+                break 'find;
+            }
+        }
+    }
+    let at = at.expect("a low bank by the river");
+    let mut roads = crate::roads::RoadNetwork::default();
+    let seg = roads.add_polyline(&[at - Vec2::new(40.0, 0.0), at + Vec2::new(40.0, 0.0)], 1, 1)[0];
+    // The street sunk 7 m under the water, as at a tunnel's mouth.
+    let node_z = vec![WATER_LEVEL - 6.8; roads.nodes.len()];
+    let inner: Vec<Vec<(f32, f32)>> = vec![Vec::new(); roads.segments.len()];
+    let poly = vec![at + Vec2::new(-10.0, 6.0), at + Vec2::new(10.0, 6.0), at + Vec2::new(10.0, 26.0), at + Vec2::new(-10.0, 26.0)];
+    let lot = crate::zoning::Lot {
+        zone: Default::default(),
+        land_use: crate::LandUse::Park,
+        corners: [poly[0], poly[1], poly[2], poly[3]],
+        front_edge: [poly[0], poly[1]],
+        center: at + Vec2::new(0.0, 16.0),
+        front_dir: Vec2::new(0.0, -1.0),
+        front_segment: seg,
+        front_t: 0.5,
+        access_node: roads.segment(seg).a,
+        building: None,
+        landlocked: false,
+        footfall_today: 0,
+        footfall_hour: 0,
+        car_segment: None,
+        car_point: at,
+        park: None,
+        shore: Default::default(),
+        polygon: poly,
+    };
+    let (pad, step) = lot_pads(&roads, &node_z, &inner, &lot, &land);
+    assert!(pad >= PAD_FLOOR && pad > WATER_LEVEL, "pad {pad:.2} under the water");
+    assert!(step.is_none_or(|s| s.back >= PAD_FLOOR));
+}

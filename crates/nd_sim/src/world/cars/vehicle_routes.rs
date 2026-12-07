@@ -59,7 +59,7 @@ impl World {
             let near = net.nearest_lane_on(seg, p);
             let two_way = self.roads.try_segment(seg).is_some_and(|s| s.is_street() && !s.is_highway() && !s.ring && (1..=2).contains(&s.lanes_fwd) && (1..=2).contains(&s.lanes_bwd));
             let mut out: Vec<(LaneId, f32, f32)> = near.into_iter().map(|(l, s, _)| (l, s, 0.0)).collect();
-            if let (true, Some(n), Some(lanes)) = (two_way, near, net.segment_lanes.get(&seg)) {
+            if let (true, Some(n), Some(lanes)) = (two_way, near, net.lanes_on(&seg)) {
                 // The near lane's own direction (it and the lanes beside it)...
                 let mut same = vec![n.0];
                 for step in [true, false] {
@@ -107,7 +107,7 @@ impl World {
             return Some(r);
         }
         let (goal, s_end, _) = self.traffic.net.nearest_lane_on(to_seg, to_pt)?;
-        let lanes = self.traffic.net.segment_lanes.get(&fseg)?.clone();
+        let lanes = self.traffic.net.lanes_on(&fseg)?.clone();
         lanes.into_iter().find_map(|l| {
             let (s, _) = self.traffic.net.lanes[l as usize].project(fpt);
             self.traffic.net.route_lanes(l, s, goal, s_end)
@@ -167,7 +167,7 @@ impl World {
         ends.into_iter()
             .filter_map(|(n, sid)| {
                 let at = self.roads.node(n).pos;
-                let lanes = self.traffic.net.segment_lanes.get(&sid)?;
+                let lanes = self.traffic.net.lanes_on(&sid)?;
                 let lane = *lanes.iter().min_by(|a, b| self.traffic.net.lanes[**a as usize].end().distance(at).total_cmp(&self.traffic.net.lanes[**b as usize].end().distance(at)))?;
                 Some((lane, (self.traffic.net.lanes[lane as usize].length - 1.0).max(0.0)))
             })
@@ -184,7 +184,7 @@ impl World {
         for n in leaves {
             let at = self.roads.node(n).pos;
             let Some(sid) = self.roads.node(n).segments.iter().copied().find(|&s| self.roads.segment(s).alive && self.roads.segment(s).is_street()) else { continue };
-            let Some(lanes) = self.traffic.net.segment_lanes.get(&sid) else { continue };
+            let Some(lanes) = self.traffic.net.lanes_on(&sid) else { continue };
             let Some(&lane) = lanes.iter().min_by(|a, b| self.traffic.net.lanes[**a as usize].end().distance(at).total_cmp(&self.traffic.net.lanes[**b as usize].end().distance(at))) else { continue };
             if !out.iter().any(|&(l, _)| l == lane) {
                 out.push((lane, (self.traffic.net.lanes[lane as usize].length - 1.0).max(0.0)));
@@ -302,7 +302,7 @@ impl World {
     /// A route in from the road end `n` (segment `sid`) to `s_end` on `goal`.
     pub(in crate::world) fn route_in_from(&self, n: NodeId, sid: SegmentId, goal: LaneId, s_end: f32) -> Option<(Vec<LaneId>, f32, f32)> {
         let at = self.roads.node(n).pos;
-        let lanes = self.traffic.net.segment_lanes.get(&sid)?;
+        let lanes = self.traffic.net.lanes_on(&sid)?;
         let &lane = lanes.iter().min_by(|a, b| self.traffic.net.lanes[**a as usize].start().distance(at).total_cmp(&self.traffic.net.lanes[**b as usize].start().distance(at)))?;
         let s0 = 1.0f32.min(self.traffic.net.lanes[lane as usize].length * 0.5);
         self.traffic.net.route_lanes(lane, s0, goal, s_end)

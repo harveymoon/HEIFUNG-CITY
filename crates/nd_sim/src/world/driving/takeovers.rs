@@ -144,7 +144,7 @@ impl World {
         let net = &self.traffic.net;
         let Some(inter) = net.node_intersection.get(node.0 as usize).and_then(|&i| net.intersections.get(i)) else { return false };
         let at = self.roads.node(end).pos;
-        let lanes: Vec<crate::traffic::LaneId> = self.roads.node(end).segments.iter().filter_map(|s| net.segment_lanes.get(s)).flatten().copied().collect();
+        let lanes: Vec<crate::traffic::LaneId> = self.roads.node(end).segments.iter().filter_map(|s| net.lanes_on(s)).flatten().copied().collect();
         let starts_here = |l: crate::traffic::LaneId| net.lanes[l as usize].start().distance(at) < net.lanes[l as usize].end().distance(at);
         let Some(&(junction_lane, _)) = inter.incoming.first() else { return false };
         if inbound {
@@ -204,7 +204,7 @@ impl World {
             return;
         };
         let at = self.roads.node(entry).pos;
-        let lanes: Vec<crate::traffic::LaneId> = self.traffic.net.segment_lanes.get(&sid).cloned().unwrap_or_default();
+        let lanes: Vec<crate::traffic::LaneId> = self.traffic.net.lanes_on(&sid).cloned().unwrap_or_default();
         // Lanes leaving the road end, inbound.
         let inbound: Vec<crate::traffic::LaneId> = lanes.into_iter().filter(|&l| self.traffic.net.lanes[l as usize].start().distance(at) < self.traffic.net.lanes[l as usize].end().distance(at)).collect();
         for (k, &lane) in inbound.iter().enumerate().take(2) {
@@ -427,7 +427,7 @@ impl World {
             .node(t.node)
             .segments
             .iter()
-            .filter_map(|s| self.traffic.net.segment_lanes.get(s))
+            .filter_map(|s| self.traffic.net.lanes_on(s))
             .flatten()
             .copied()
             .filter(|&l| self.traffic.net.lanes[l as usize].start().distance(t.centre) < self.traffic.net.lanes[l as usize].end().distance(t.centre))

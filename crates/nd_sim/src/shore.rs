@@ -472,6 +472,14 @@ pub struct ShoreState {
     /// The walk graph version beach access was last read for.
     #[serde(skip)]
     pub access_version: u64,
+    /// [r30-water] Lots of a real-site city cut against the water outlines
+    /// from before r30 (stair-stepped along the grid): their frontage on
+    /// the water is still judged by those outlines, so loading an older
+    /// city changes no lot's waterfront. A lot cut since (where the player
+    /// changed the roads) is judged by the smooth waterline it was cut
+    /// against. Filled by save migration 15; ids of lots gone are dropped.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub stair_lots: std::collections::BTreeSet<crate::zoning::LotId>,
 }
 
 impl ShoreState {

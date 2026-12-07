@@ -73,7 +73,7 @@ impl World {
         let at = self.roads.node(n).pos;
         let sid = *self.roads.node(n).segments.iter().find(|&&s| self.roads.segment(s).alive && self.roads.segment(s).is_street())?;
         let net = &self.traffic.net;
-        net.segment_lanes.get(&sid)?.iter().copied().filter(|&l| net.lanes[l as usize].start().distance(at) < net.lanes[l as usize].end().distance(at)).min_by_key(|&l| (net.lanes[l as usize].right.is_some(), l))
+        net.lanes_on(&sid)?.iter().copied().filter(|&l| net.lanes[l as usize].start().distance(at) < net.lanes[l as usize].end().distance(at)).min_by_key(|&l| (net.lanes[l as usize].right.is_some(), l))
     }
 
     /// The lane out to road end `n` (ending at it).
@@ -81,7 +81,7 @@ impl World {
         let at = self.roads.node(n).pos;
         let sid = *self.roads.node(n).segments.iter().find(|&&s| self.roads.segment(s).alive && self.roads.segment(s).is_street())?;
         let net = &self.traffic.net;
-        net.segment_lanes.get(&sid)?.iter().copied().filter(|&l| net.lanes[l as usize].end().distance(at) < net.lanes[l as usize].start().distance(at)).min()
+        net.lanes_on(&sid)?.iter().copied().filter(|&l| net.lanes[l as usize].end().distance(at) < net.lanes[l as usize].start().distance(at)).min()
     }
 
     /// Two legs as one route: from `from` (lane, s) by `via` to `to`.
