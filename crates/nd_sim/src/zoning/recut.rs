@@ -392,13 +392,10 @@ pub fn recut_parcels(prev: &[Parcel], prev_basis: &CutBasis, roads: &RoadNetwork
     out
 }
 
+/// The union of outlines ([`union_robust`]: a self-crossing parcel no
+/// longer empties the union of every parcel a recut takes).
 fn geo_union(polys: &[Vec<Vec2>]) -> MultiPolygon<f64> {
-    let g: Vec<Polygon<f64>> = polys.iter().filter(|p| p.len() >= 3).map(|p| to_geo(p)).collect();
-    if g.is_empty() {
-        MultiPolygon(vec![])
-    } else {
-        geo::unary_union(&g)
-    }
+    union_robust(polys.iter().map(|p| p.as_slice()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -543,18 +540,28 @@ fn recut_now(prev: &[Parcel], prev_basis: &CutBasis, roads: &RoadNetwork, water:
     // parcels within reach of a change go, and their ground, with any new
     // land near the changes, is cut again round the parcels that stay.
     let mut piece_land: Option<MultiPolygon<f64>> = None;
-    // A parcel taken for overlapping a fresh chunk whose centre lies in no
-    // chunk being recut whole leaves ground outside it: that is cut again
-    // round the parcels that stay.
-    let in_fresh = |c: Vec2| chunks.iter().zip(&fresh).any(|((q, qb, _), f)| *f && c.x >= qb.0.x && c.y >= qb.0.y && c.x <= qb.1.x && c.y <= qb.1.y && point_in_polygon(c, q));
-    let orphans: Vec<Vec<Vec2>> = prev.iter().zip(&drop).filter(|(p, d)| **d && !in_fresh(p.center)).map(|(p, _)| p.polygon.clone()).collect();
-    if !orphans.is_empty() {
-        piece_land = Some(region.intersection(&geo_union(&orphans)));
+    // [r30-ringlots] (PT31-30) Every parcel taken leaves its ground
+    // outside the chunks recut whole to be cut again round the parcels
+    // that stay. (Was: only a parcel whose centre lay in no fresh chunk;
+    // one centred in a fresh chunk that reached on into a chunk not recut,
+    // or recut only near the changes, lost that part. The bigger loss was
+    // `geo_union`: see `union_robust`.) A taken parcel's outline is the
+    // ground it held, so a strip a low deck took from it stays bare.
+    let whole: Vec<Vec<Vec2>> = chunks.iter().zip(&fresh).filter(|(_, f)| **f).map(|((q, _, _), _)| q.clone()).collect();
+    let whole = (!whole.is_empty()).then(|| geo_union(&whole));
+    let outside_whole = |land: MultiPolygon<f64>| match &whole {
+        Some(w) => land.difference(w),
+        None => land,
+    };
+    let taken: Vec<Vec<Vec2>> = prev.iter().zip(&drop).filter(|(_, d)| **d).map(|(p, _)| p.polygon.clone()).collect();
+    if !taken.is_empty() {
+        piece_land = Some(outside_whole(region.intersection(&geo_union(&taken))));
     }
     if !piecemeal.is_empty() {
         let big = MultiPolygon(piecemeal);
         let reach = reach_r + RECUT_REACH;
-        let mut near: Vec<Vec<Vec2>> = squares.clone();
+        let near: Vec<Vec<Vec2>> = squares.clone();
+        let mut taken_here: Vec<Vec<Vec2>> = Vec::new();
         for (i, p) in prev.iter().enumerate() {
             if drop[i] || !boxes_overlap(boxes[i], (clo, chi), reach) || !big.intersects(&geo::Point::new(p.center.x as f64, p.center.y as f64)) {
                 continue;
@@ -567,10 +574,16 @@ fn recut_now(prev: &[Parcel], prev_basis: &CutBasis, roads: &RoadNetwork, water:
             };
             if takes {
                 drop[i] = true;
-                near.push(p.polygon.clone());
+                taken_here.push(p.polygon.clone());
             }
         }
-        let more = big.intersection(&geo_union(&near));
+        // The change boxes within these chunks, and every parcel taken
+        // here whole (one reaching out of these chunks has its ground cut
+        // again on both sides).
+        let mut more = big.intersection(&geo_union(&near));
+        if !taken_here.is_empty() {
+            more = more.union(&outside_whole(region.intersection(&geo_union(&taken_here))));
+        }
         piece_land = Some(match piece_land {
             Some(l) => l.union(&more),
             None => more,
@@ -718,3 +731,4 @@ pub fn tidy_free_parcels(parcels: Vec<Parcel>, free: &[bool], roads: &RoadNetwor
     }
     out
 }
+

@@ -163,7 +163,8 @@ pub(super) fn paint(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     };
     // [island-lots] Nothing under the brush: why (water, too far from a
     // road, past the buildable land), as the hover says at the cursor.
-    let none_why = if ids.is_empty() { opt_vec2(cmd, "at")?.and_then(|at| w.no_parcel_why(at)) } else { None };
+    // [r30-ringlots] With what lies behind it (`no_parcel_debug`).
+    let none_why = if ids.is_empty() { opt_vec2(cmd, "at")?.and_then(|at| w.no_parcel_debug(at)) } else { None };
     let nature = super::tool::is_nature(lu_s);
     let industry = match opt_str(cmd, "industry")? {
         _ if beach => Some(nd_sim::shore::BEACH_SUBZONE),

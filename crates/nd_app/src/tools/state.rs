@@ -62,6 +62,10 @@ pub struct ToolState {
     /// site's outline. [r24-cursor] The one verdict: the cursor box, the
     /// plot wall and the Build panel's "Here:" line all read it.
     pub build_here: Option<BuildHere>,
+    /// [r30-ringlots] (PT31-30) The Zone tool's land with no parcel near
+    /// the pointer (`World::no_parcel_why_cached`), kept here as the
+    /// screen's world is a new copy after every batch of ticks.
+    pub zone_gaps: nd_sim::zoning::GapCache,
     /// [free-placement] The last site worked out, kept while the pointer
     /// stays on its parcel: (item, parcel, parcels version, lots, site).
     pub build_site: Option<(nd_sim::Placeable, usize, u64, usize, Result<nd_sim::PlacementSite, String>)>,
@@ -926,6 +930,7 @@ impl Default for ToolState {
             cleanup: false,
             cleanup_radius: 80.0,
             build_here: None,
+            zone_gaps: Default::default(),
             build_site: None,
             build_verdict: None,
             car_only: false,

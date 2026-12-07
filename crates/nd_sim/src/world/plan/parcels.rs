@@ -762,6 +762,14 @@ impl World {
     /// paint, in plain words; None where there is one, or on a street or
     /// path itself (the pointer is only between parcels).
     pub fn no_parcel_why(&self, p: Vec2) -> Option<&'static str> {
+        self.no_parcel_why_cached(p, &crate::zoning::GapCache::default())
+    }
+
+    /// [r30-ringlots] [`Self::no_parcel_why`] with the gaps near the
+    /// pointer kept in `cache` (the app's tool state: the Zone tool asks
+    /// every frame, and the screen's world is a new copy after every batch
+    /// of ticks).
+    pub fn no_parcel_why_cached(&self, p: Vec2, cache: &crate::zoning::GapCache) -> Option<&'static str> {
         if self.parcels.at(p).is_some() {
             return None;
         }
@@ -785,13 +793,135 @@ impl World {
                 if d <= crate::zoning::SIDEWALK + 0.5 {
                     None
                 } else if d <= crate::zoning::PARCEL_REACH {
-                    Some("a scrap of land too small to be a parcel")
+                    // [r30-ringlots] (PT31-30) What the cutter left here and
+                    // why, from the land itself: it was assumed a scrap,
+                    // and said so over a wide band between two rings.
+                    self.gap_why_at(p, cache)
                 } else {
                     Some("too far from a street or path: land is zoned along roads")
                 }
             }
             None => Some("no street or path here: draw a road to zone along it"),
         }
+    }
+}
+
+impl World {
+    /// [r30-ringlots] (PT31-30) Why the land at `p` (no parcel on it,
+    /// within reach of a street) has no parcel: the gap it lies in
+    /// (`zoning::parcel_gaps`, the land the cut would parcel less the
+    /// parcels as cut and the lots), judged by its size and shape. None where `p` is
+    /// in no gap: a road's or a junction's own ground, or a seam between
+    /// parcels. The gaps of each 48 m cell and the water mask are kept
+    /// with the parcels (`ParcelMap::gaps_cached`, dropped at every new
+    /// cut), as the Zone tool asks every frame.
+    fn gap_why_at(&self, p: Vec2, cache: &crate::zoning::GapCache) -> Option<&'static str> {
+        const CELL: f32 = 48.0;
+        // Round the cell: enough to judge a gap's size and shape (a scrap
+        // is under 240 m2), small to keep a miss cheap.
+        const PAD: f32 = 30.0;
+        let cell = ((p.x / CELL).floor(), (p.y / CELL).floor());
+        let lo = Vec2::new(cell.0, cell.1) * CELL - Vec2::splat(PAD);
+        let hi = lo + Vec2::splat(CELL + PAD * 2.0);
+        let near: Vec<usize> = self.parcels.in_box(lo, hi);
+        let near_lots: Vec<&Vec<Vec2>> = self.lots.values().filter(|l| crate::geom::boxes_overlap(crate::geom::bounds(&l.polygon), (lo, hi), 1.0)).map(|l| &l.polygon).collect();
+        // The city and its cut: a new cut, a road laid or a different
+        // city empties the cache.
+        let area: f64 = self.parcels.parcels.iter().map(|q| q.area as f64).sum();
+        let stamp = [self.parcels.version, self.parcels.len() as u64, area.to_bits(), self.roads.segments.len() as u64, self.roads.nodes.len() as u64, self.parcel_cut.raw.len() as u64];
+        // The cell, and the outlines of the parcels and lots near it.
+        let outline = |o: &[Vec2]| crate::hash::fnv_words(o.iter().flat_map(|v| [v.x.to_bits() as u64, v.y.to_bits() as u64]));
+        let key: Vec<u64> = [cell.0.to_bits() as u64, cell.1.to_bits() as u64, near.len() as u64, near_lots.len() as u64]
+            .into_iter()
+            .chain(near.iter().map(|&i| outline(&self.parcels.parcels[i].polygon)))
+            .chain(near_lots.iter().map(|l| outline(l)))
+            .collect();
+        let gaps = cache.gaps(&stamp, key, || self.water_mask(), |water| {
+            // As `cut_inputs`, with the water mask kept in the cache.
+            let h = self.parcel_half();
+            let clip = Some((Vec2::splat(-h), Vec2::splat(h)));
+            let shore = self.shore.reach_water.then_some(crate::zoning::SHORE_REACH);
+            // The parcels as cut (`raw`: also those then left out under a
+            // station footprint or on a tile not bought, which have their
+            // own reasons), and the lots.
+            let near_raw = self.parcel_cut.raw.iter().filter(|q| crate::geom::boxes_overlap(crate::geom::bounds(&q.polygon), (lo, hi), 1.0)).map(|q| q.polygon.as_slice());
+            let covered: Vec<&[Vec2]> = near.iter().map(|&i| self.parcels.parcels[i].polygon.as_slice()).chain(near_raw).chain(near_lots.iter().map(|l| l.as_slice())).collect();
+            crate::zoning::parcel_gaps(&self.roads, water, clip, shore, &covered, Some((lo, hi)))
+        });
+        let g = gaps.iter().find(|g| point_in_polygon(p, &g.outline))?;
+        // [r26-backlots] Ground under a low road deck (or round its
+        // columns) is left bare on purpose.
+        if g.area >= crate::zoning::GAP_MIN_AREA && (self.deck_cap_of(&g.outline) == Some(0) || self.pillars_on(&g.outline)) {
+            return Some("ground under a low road deck: left to the undercroft");
+        }
+        Some(g.why)
+    }
+
+    /// [r30-ringlots] (PT31-30) Migration 17: parcels on the open land
+    /// recuts before r30 left bare (`fill_bare_land`).
+    pub(in crate::world) fn migrate_bare_land(&mut self) {
+        let _ = crate::prof!("al_fill_bare_land", self.fill_bare_land());
+    }
+
+    /// [r30-ringlots] (PT31-30) Parcels on the open land a recut left with
+    /// none (a self-crossing parcel emptied the union of the ground a
+    /// recut took, `zoning::union_robust`): land within reach of a street
+    /// that no parcel, lot or station covers and a whole cut would parcel.
+    /// Every parcel there now stays exactly as it is (its key, its zoning
+    /// and the lot on it); the new ones are added after them. Ground under
+    /// a low deck is left to the undercroft as a recut leaves it (r26).
+    /// Returns the parcels added and their area.
+    pub(in crate::world) fn fill_bare_land(&mut self) -> (usize, f32) {
+        let (water, clip, shore) = self.cut_inputs();
+        let footprints = self.structure_footprints();
+        let lots: Vec<Vec<Vec2>> = self.lots.values().map(|l| l.polygon.clone()).collect();
+        // On a load the saved outlines are made parcels only after the
+        // migrations (`settle_after_load`): the new ones join them there.
+        let loading = !self.parcel_cut.saved.is_empty();
+        if !loading && self.parcel_cut.raw.is_empty() {
+            // A save from before parcels were saved: cut whole on restore.
+            return (0, 0.0);
+        }
+        let covered: Vec<&[Vec2]> = self.parcel_cut.raw.iter().map(|p| p.polygon.as_slice()).chain(self.parcel_cut.saved.iter().map(|o| o.as_slice())).chain(self.parcels.parcels.iter().map(|p| p.polygon.as_slice())).chain(lots.iter().map(|l| l.as_slice())).chain(footprints.iter().map(|f| f.as_slice())).collect();
+        let under_deck = |o: &[Vec2]| self.deck_cap_of(o) == Some(0) || self.pillars_on(o);
+        let mut new = crate::zoning::bare_land_parcels(&self.roads, &water, clip, shore, &covered, |o| !under_deck(o));
+        if new.is_empty() {
+            return (0, 0.0);
+        }
+        let fresh = vec![true; new.len()];
+        self.clip_fresh_under_decks(&mut new, &fresh);
+        new.retain(|p| !under_deck(&p.polygon));
+        if loading {
+            let added = (new.len(), new.iter().map(|p| p.area).sum());
+            self.parcel_cut.saved.extend(new.into_iter().map(|p| p.polygon));
+            return added;
+        }
+        for p in &mut new {
+            self.mark_rough(p);
+        }
+        self.parcel_cut.raw.extend(new.iter().cloned());
+        let published = self.published_parcels(new);
+        let added = (published.len(), published.iter().map(|p| p.area).sum());
+        if published.is_empty() {
+            return added;
+        }
+        let mut all = std::mem::take(&mut self.parcels.parcels);
+        all.extend(published);
+        self.parcels = ParcelMap::new(all, self.parcels.version + 1);
+        self.refresh_planned_zoning();
+        added
+    }
+
+    /// [r30-ringlots] (PT31-30) The Zone tool's reason at `p` with what
+    /// lies behind it, for the inspector and the remote API: the player's
+    /// words say what to do; this says why the land is bare.
+    pub fn no_parcel_debug(&self, p: Vec2) -> Option<String> {
+        let why = self.no_parcel_why(p)?;
+        Some(if why == crate::zoning::GAP_RECUT {
+            format!("{why} [open land within reach of a street that no parcel or lot covers, though a whole cut of these roads parcels it: a local recut (zoning/recut.rs) before r30 left it bare]")
+        } else {
+            why.to_string()
+        })
     }
 }
 
@@ -831,3 +961,7 @@ fn commercial_paint(land_use: Option<LandUse>, sub: Option<&str>) -> (Option<Lan
         _ => (land_use, sub),
     }
 }
+
+#[cfg(test)]
+#[path = "ring_parcel_tests.rs"]
+mod ring_parcel_tests;
