@@ -198,9 +198,9 @@ impl World {
         // point there before they are built.
         let touched: std::collections::BTreeSet<GestureId> = self.master.gestures.iter().filter(|(id, g)| before.gestures.get(*id) != Some(*g)).map(|(id, _)| *id).collect();
         // [sc-street] A way of an older save the player redraws is laid by
-        // today's rules from now on (`legacy_ways`). [r30-roads] A road of
-        // a project the load found laid by older rules keeps them: it is
-        // built as its preview showed it.
+        // today's rules from now on (`legacy_ways`). [r30-roads] Only
+        // built roads are in it (`mark_ways_laid_by`): a new road of the
+        // project is laid by today's rules, as its preview showed it.
         if let Some(legacy) = self.legacy_ways.as_mut() {
             for id in touched.iter().filter(|id| before.gestures.contains_key(id)) {
                 legacy.forget(*id);

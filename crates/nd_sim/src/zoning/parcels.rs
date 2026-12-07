@@ -752,22 +752,6 @@ pub fn parcel_gaps(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, V
         .collect()
 }
 
-/// [r30-ringlots] (PT31-30) Parcels for the open land recuts before r30
-/// left bare (`GAP_RECUT`: within reach of a street, no parcel or outline
-/// in `covered` on it, a whole cut would parcel it), each piece `keep`
-/// accepts sliced as a full cut slices land. Nothing in `covered` is
-/// touched: the new parcels lie in the gaps only. For a one-time load
-/// step (`World::fill_bare_land`).
-pub fn bare_land_parcels(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, Vec2)>, shore_reach: Option<f32>, covered: &[&[Vec2]], keep: impl Fn(&[Vec2]) -> bool) -> Vec<Parcel> {
-    let land = gap_land(roads, water, clip, shore_reach, covered, None);
-    let pieces: Vec<Polygon<f64>> = land.0.into_iter().filter(|p| area_f(p) >= GAP_MIN_AREA && gap_why(p, roads) == GAP_RECUT && keep(&from_geo(p))).collect();
-    if pieces.is_empty() {
-        return Vec::new();
-    }
-    let shore = shore_reach.filter(|r| *r > PARCEL_REACH && !water.is_empty());
-    slice_region(MultiPolygon(pieces), roads, water, shore, CutRules::CURRENT)
-}
-
 /// The land of [`parcel_gaps`] as one multipolygon.
 fn gap_land(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, Vec2)>, shore_reach: Option<f32>, covered: &[&[Vec2]], window: Option<(Vec2, Vec2)>) -> MultiPolygon<f64> {
     let region = match window {

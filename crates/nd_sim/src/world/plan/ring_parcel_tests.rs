@@ -130,31 +130,6 @@ fn a_band_left_bare_is_explained() {
     }
 }
 
-/// [r30-ringlots] (PT31-30) An older save with land a recut left bare gets
-/// parcels there on its load (migration 17), and every parcel it had keeps
-/// its key and outline.
-#[test]
-fn bare_land_is_parcelled_once_on_load() {
-    let mut w = nested();
-    bare_band(&mut w);
-    let spot = Vec2::new(-40.0, 85.0);
-    let had: Vec<(crate::zoning::ParcelKey, Vec<Vec2>)> = w.parcels.parcels.iter().map(|p| (p.key, p.polygon.clone())).collect();
-    w.version = 16;
-    let back = World::from_ron(&w.to_ron().unwrap()).expect("loads");
-    assert!(back.load_report.as_ref().unwrap().migrations.contains(&"parcels on land a recut left bare"));
-    assert!(back.parcels.at(spot).is_some(), "the bare band has parcels");
-    let (f, _) = coverage(&back, Vec2::ZERO, 94.0);
-    assert!(f > 0.9, "band {f:.2} covered");
-    for (k, poly) in &had {
-        let i = back.parcels.find(k).unwrap_or_else(|| panic!("parcel {k:?} kept"));
-        assert_eq!(back.parcels.parcels[i].key, *k);
-        assert_eq!(&back.parcels.parcels[i].polygon, poly);
-    }
-    // Saved again: no second fill.
-    let again = World::from_ron(&back.to_ron().unwrap()).unwrap();
-    assert_eq!(again.parcels.len(), back.parcels.len());
-}
-
 /// [r30-ringlots] (PT31-30) A recut that takes a parcel with a
 /// self-crossing outline cuts its ground again: such an outline used to
 /// make the union of all the ground the recut took come out empty, and the

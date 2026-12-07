@@ -143,7 +143,8 @@ pub struct RingKept {
     pub built: Vec2,
     /// The ring the end was drawn to, by its street name or centre.
     pub drawn_to: String,
-    /// The rings the road is built across between the two.
+    /// The other rings the road is built across between the two (0: moved
+    /// along the ring it was drawn to).
     pub rings_crossed: usize,
     /// None: built in the city; Some: a road of this project, not built
     /// yet (it will be built as its preview shows it).
@@ -155,17 +156,13 @@ impl RingKept {
     pub fn line(&self) -> String {
         let name = if self.name.is_empty() { format!("road {}", self.way.0) } else { self.name.clone() };
         let wher = self.project.as_ref().map(|p| format!(" (project {p})")).unwrap_or_default();
-        format!(
-            "{name}{wher} at ({:.0},{:.0}): drawn to {}, built {:.0} m on across {} ring{} to ({:.0},{:.0}); redraw to fix",
-            self.drawn.x,
-            self.drawn.y,
-            self.drawn_to,
-            self.drawn.distance(self.built),
-            self.rings_crossed,
-            if self.rings_crossed == 1 { "" } else { "s" },
-            self.built.x,
-            self.built.y
-        )
+        let (moved, to) = (self.drawn.distance(self.built), (self.built.x, self.built.y));
+        // A move round the ring it was drawn to, crossing no other ring.
+        let how = match self.rings_crossed {
+            0 => format!("moved {moved:.0} m along the ring"),
+            n => format!("built {moved:.0} m on across {n} ring{}", if n == 1 { "" } else { "s" }),
+        };
+        format!("{name}{wher} at ({:.0},{:.0}): drawn to {}, {how} to ({:.0},{:.0}); redraw to fix", self.drawn.x, self.drawn.y, self.drawn_to, to.0, to.1)
     }
 }
 
@@ -186,29 +183,24 @@ impl World {
         plan.built_roads_levels_by(&self.kept_ring_ends())
     }
 
-    /// A load of a city laid by older rules: every way of it (the master
-    /// plan's, and the roads of the open and parked projects, whose
-    /// previews showed them laid by those rules) is put in `legacy_ways` as
-    /// laid by the save's rules, unless it is in already; laid before
-    /// `RULES_R30`, each end the old ring rule built elsewhere than drawn
-    /// is kept where it was built. Before the caches are rebuilt, so every
-    /// deck and column is measured as built.
+    /// A load of a city laid by older rules: every built way of it (the
+    /// master plan's) is put in `legacy_ways` as laid by the save's rules,
+    /// unless it is in already; laid before `RULES_R30`, each end the old
+    /// ring rule built elsewhere than drawn is kept where it was built.
+    /// Harvey's decision ("keep as built", 2026-12-06) covers built roads
+    /// only: the roads of the open and parked projects are not built yet
+    /// and are laid by today's rules (their hologram shows them so). Before
+    /// the caches are rebuilt, so every deck and column is measured as
+    /// built.
     pub(in crate::world) fn mark_ways_laid_by(&mut self) {
         if self.laid_by >= LAYING_RULES {
             return;
         }
         let rules = self.laid_by.max(RULES_FULL_HEADROOM);
-        let mut ids: Vec<GestureId> = self.master.gestures.iter().filter(|(_, g)| g.is_road()).map(|(id, _)| *id).collect();
-        let mut moved: Vec<(GestureId, Vec2, Vec2)> = if rules < RULES_R30 { self.master.ring_moved_ends() } else { Vec::new() };
-        for p in self.project.iter().chain(self.parked_projects.iter()) {
-            let mine: BTreeSet<GestureId> = p.steps.iter().flat_map(|s| s.iter()).filter(|(_, g)| g.as_ref().is_some_and(|g| g.is_road())).map(|(id, _)| *id).filter(|id| !self.master.gestures.contains_key(id)).collect();
-            if rules < RULES_R30 && !mine.is_empty() {
-                moved.extend(p.apply_to(&self.master).ring_moved_ends().into_iter().filter(|m| mine.contains(&m.0)));
-            }
-            ids.extend(mine);
-        }
+        let ids: Vec<GestureId> = self.master.gestures.iter().filter(|(_, g)| g.is_road()).map(|(id, _)| *id).collect();
+        let moved: Vec<(GestureId, Vec2, Vec2)> = if rules < RULES_R30 { self.master.ring_moved_ends() } else { Vec::new() };
         // A save from before the scale pass has no set yet: its ways keep
-        // their old clearance too (laid by rules 0, as migration 3 has it).
+        // their old clearance too (laid by rules 0, as migration 3 had it).
         let rules = if self.legacy_ways.is_none() { 0 } else { rules };
         let legacy = self.legacy_ways.get_or_insert_with(Default::default);
         for id in ids {
@@ -245,7 +237,7 @@ impl World {
                     drawn,
                     built,
                     drawn_to: ring_at.map(|r| self.ring_name(r)).unwrap_or_else(|| "a ring".into()),
-                    rings_crossed: rings.iter().filter(|r| crosses_circle(drawn, built, r)).count().max(1),
+                    rings_crossed: rings.iter().filter(|r| Some(*r) != ring_at && crosses_circle(drawn, built, r)).count(),
                     project: project_of(way),
                 }
             })

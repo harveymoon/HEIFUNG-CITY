@@ -61,7 +61,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration { version: 14, name: "real-site lakes that are a river's water", stage: Stage::Data, run: World::migrate_river_lakes },
     Migration { version: 15, name: "real-site lots keep their waterfront", stage: Stage::Data, run: World::migrate_stair_lots },
     Migration { version: 16, name: "cars carried onto junctions built over short pieces", stage: Stage::Data, run: World::migrate_swallowed_arms },
-    Migration { version: 17, name: "parcels on land a recut left bare", stage: Stage::Settled, run: World::migrate_bare_land },
+    Migration { version: 17, name: "legacy ways keyed by laying rules", stage: Stage::Data, run: World::migrate_legacy_ways_keyed },
 ];
 
 /// The newest migration's version: what a save is written as.
@@ -179,12 +179,17 @@ impl World {
     }
 
     /// [sc-street] A save from before the scale pass: its ways keep the
-    /// clearance their crossings were built to (`legacy_ways`).
-    fn migrate_legacy_ways(&mut self) {
-        if self.legacy_ways.is_none() {
-            self.legacy_ways = Some(super::plan::LaidBy(self.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { .. } | Gesture::Roundabout { .. })).map(|(id, _)| (*id, Default::default())).collect()));
-        }
-    }
+    /// clearance their crossings were built to (`legacy_ways`). [r30-roads]
+    /// Done before the migrations now, by `World::mark_ways_laid_by` (such
+    /// a save is laid by older rules: its built ways are put in as laid by
+    /// rules 0); the row stays so the versions keep their numbers.
+    fn migrate_legacy_ways(&mut self) {}
+
+    /// [r30-roads] `legacy_ways` is saved as a map of way to the laying
+    /// rules it was laid by (it was a set): nothing to change on the data
+    /// (`LaidBy` reads both), the row raises the save version so that an
+    /// older build refuses a save in the new format cleanly.
+    fn migrate_legacy_ways_keyed(&mut self) {}
 
     /// [pt-visual] Generic names that do not fit the business (F38).
     fn migrate_business_names(&mut self) {

@@ -185,13 +185,12 @@ impl World {
         if spec.laying().ring_cuts() && !roads.rings.is_empty() && pts.len() >= 2 {
             let ages: Vec<(Ring, u64)> = plan.roundabouts().map(|(g, r)| (r, g.0)).collect();
             let rings: Vec<(Ring, u64)> = roads.rings.iter().map(|r| (*r, ages.iter().find(|(o, _)| o == r).map_or(0, |a| a.1))).collect();
-            // [r30-roads] A project's road a load found laid by older rules
-            // keeps its ring ends where the old rule put them
-            // (`legacy_ways`), as the build lays it; a road of the city
-            // redrawn is laid by today's (implementing forgets it,
-            // `project_check`).
-            let kept = |p: Vec2| id.filter(|g| !self.master.gestures.contains_key(g)).and_then(|g| self.legacy_ways.as_ref()?.ring_end(g, p));
-            let layout = crate::roads::layout_rings_kept(&rings, &[(pts.to_vec(), Some(levels.clone()), way.0)], &|_, p| kept(p));
+            // [r30-roads] A road previewed is laid by today's rules: only
+            // built roads keep the ring ends the old rule gave them
+            // (`legacy_ways`, `mark_ways_laid_by`); a project's road is not
+            // built yet, and a road of the city redrawn is laid by today's
+            // (implementing forgets it, `project_check`).
+            let layout = crate::roads::layout_rings_levels(&rings, &[(pts.to_vec(), Some(levels.clone()), way.0)]);
             stretches = layout.kept.into_iter().map(|(_, p)| {
                 let l = if p == pts { levels.clone() } else { crate::plan::carry_levels(pts, &levels, &p) };
                 (p, l)
@@ -201,12 +200,10 @@ impl World {
                 for i in [0, n - 1] {
                     // An end on a ring the road meets (judged on the whole
                     // road, as the layout judges it) joins it by the one
-                    // ring-join rule; a kept end joins where it was built.
+                    // ring-join rule.
                     if let Some(ring) = rings.iter().map(|r| r.0).find(|r| (p[i].distance(r.center) - r.radius).abs() < 1e-2) {
                         if crate::roads::ring_meets(&ring, pts, &levels) {
                             p[i] = roads.pin_ring_join(p[i], &ring, true, p[i]);
-                        } else if let Some(b) = kept(p[i]) {
-                            p[i] = roads.pin_ring_join(p[i], &ring, false, b);
                         }
                     }
                 }

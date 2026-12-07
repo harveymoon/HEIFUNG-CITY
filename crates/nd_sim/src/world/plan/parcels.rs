@@ -857,61 +857,6 @@ impl World {
         Some(g.why)
     }
 
-    /// [r30-ringlots] (PT31-30) Migration 17: parcels on the open land
-    /// recuts before r30 left bare (`fill_bare_land`).
-    pub(in crate::world) fn migrate_bare_land(&mut self) {
-        let _ = crate::prof!("al_fill_bare_land", self.fill_bare_land());
-    }
-
-    /// [r30-ringlots] (PT31-30) Parcels on the open land a recut left with
-    /// none (a self-crossing parcel emptied the union of the ground a
-    /// recut took, `zoning::union_robust`): land within reach of a street
-    /// that no parcel, lot or station covers and a whole cut would parcel.
-    /// Every parcel there now stays exactly as it is (its key, its zoning
-    /// and the lot on it); the new ones are added after them. Ground under
-    /// a low deck is left to the undercroft as a recut leaves it (r26).
-    /// Returns the parcels added and their area.
-    pub(in crate::world) fn fill_bare_land(&mut self) -> (usize, f32) {
-        let (water, clip, shore) = self.cut_inputs();
-        let footprints = self.structure_footprints();
-        let lots: Vec<Vec<Vec2>> = self.lots.values().map(|l| l.polygon.clone()).collect();
-        // On a load the saved outlines are made parcels only after the
-        // migrations (`settle_after_load`): the new ones join them there.
-        let loading = !self.parcel_cut.saved.is_empty();
-        if !loading && self.parcel_cut.raw.is_empty() {
-            // A save from before parcels were saved: cut whole on restore.
-            return (0, 0.0);
-        }
-        let covered: Vec<&[Vec2]> = self.parcel_cut.raw.iter().map(|p| p.polygon.as_slice()).chain(self.parcel_cut.saved.iter().map(|o| o.as_slice())).chain(self.parcels.parcels.iter().map(|p| p.polygon.as_slice())).chain(lots.iter().map(|l| l.as_slice())).chain(footprints.iter().map(|f| f.as_slice())).collect();
-        let under_deck = |o: &[Vec2]| self.deck_cap_of(o) == Some(0) || self.pillars_on(o);
-        let mut new = crate::zoning::bare_land_parcels(&self.roads, &water, clip, shore, &covered, |o| !under_deck(o));
-        if new.is_empty() {
-            return (0, 0.0);
-        }
-        let fresh = vec![true; new.len()];
-        self.clip_fresh_under_decks(&mut new, &fresh);
-        new.retain(|p| !under_deck(&p.polygon));
-        if loading {
-            let added = (new.len(), new.iter().map(|p| p.area).sum());
-            self.parcel_cut.saved.extend(new.into_iter().map(|p| p.polygon));
-            return added;
-        }
-        for p in &mut new {
-            self.mark_rough(p);
-        }
-        self.parcel_cut.raw.extend(new.iter().cloned());
-        let published = self.published_parcels(new);
-        let added = (published.len(), published.iter().map(|p| p.area).sum());
-        if published.is_empty() {
-            return added;
-        }
-        let mut all = std::mem::take(&mut self.parcels.parcels);
-        all.extend(published);
-        self.parcels = ParcelMap::new(all, self.parcels.version + 1);
-        self.refresh_planned_zoning();
-        added
-    }
-
     /// [r30-ringlots] (PT31-30) The Zone tool's reason at `p` with what
     /// lies behind it, for the inspector and the remote API: the player's
     /// words say what to do; this says why the land is bare.
