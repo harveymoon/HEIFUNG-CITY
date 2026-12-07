@@ -67,6 +67,13 @@ pub struct Policies {
     /// the books' rows (`Policy`); the District panel's toggle.
     #[serde(default)]
     pub air_rights: bool,
+    /// [r29-cycling] Montreal's rule: no right turn on red for cyclists here
+    /// (nor straight on at the top of a T), as Montreal island bans right on
+    /// red for everyone. Off, as in most of Europe: they may, giving way to
+    /// walkers and to traffic with the green (`World::red_give_way`). Bold
+    /// riders turn right on red anyway, as an offence. Not a levy.
+    #[serde(default)]
+    pub no_bike_turn_on_red: bool,
 }
 
 /// One policy dial, for the books and the UI.

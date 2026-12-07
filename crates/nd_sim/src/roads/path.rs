@@ -64,7 +64,14 @@ impl RoadNetwork {
     /// Bikes went the wrong way up one-way streets and carriageways of
     /// divided roads at the kerb, as the shortest way (trip-review).
     pub fn bike_path(&self, from: NodeId, to: NodeId) -> Option<Vec<NodeId>> {
-        self.path_costed(from, to, BIKE_PATH_COST, |s, at| {
+        self.bike_path_with(from, to, |_| 0.0)
+    }
+
+    /// [third fix pass] `bike_path` with `delay(node)` metres more for
+    /// riding through each junction on the way (`World::bike_route`: the
+    /// waits riders have been having there).
+    pub fn bike_path_with(&self, from: NodeId, to: NodeId, delay: impl Fn(NodeId) -> f32) -> Option<Vec<NodeId>> {
+        self.path_costed(from, to, BIKE_PATH_COST, delay, |s, at| {
             if !s.walkable() {
                 return None;
             }
@@ -90,8 +97,9 @@ impl RoadNetwork {
     /// A* with a cost per metre for each way (`cost(segment, node it is
     /// entered from)`, None: not taken); `least` is the cheapest cost per
     /// metre any way has, which scales the straight-line estimate so it
-    /// never overestimates.
-    pub fn path_costed(&self, from: NodeId, to: NodeId, least: f32, cost: impl Fn(&Segment, NodeId) -> Option<f32>) -> Option<Vec<NodeId>> {
+    /// never overestimates. `through(node)`: a cost (0 or more) for passing
+    /// through a node on the way (not the ends).
+    pub fn path_costed(&self, from: NodeId, to: NodeId, least: f32, through: impl Fn(NodeId) -> f32, cost: impl Fn(&Segment, NodeId) -> Option<f32>) -> Option<Vec<NodeId>> {
         if from == to {
             return Some(vec![from]);
         }
@@ -119,7 +127,7 @@ impl RoadNetwork {
             let gn = g[&node];
             for (next, sid) in self.neighbors(node) {
                 let Some(k) = cost(self.segment(sid), node) else { continue };
-                let c = gn + self.node(node).pos.distance(self.node(next).pos) * k;
+                let c = gn + self.node(node).pos.distance(self.node(next).pos) * k + if next == to { 0.0 } else { through(next).max(0.0) };
                 if g.get(&next).map_or(true, |&old| c < old) {
                     g.insert(next, c);
                     came_from.insert(next, node);

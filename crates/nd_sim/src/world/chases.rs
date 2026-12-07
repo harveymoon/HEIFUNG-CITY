@@ -314,6 +314,13 @@ impl World {
             st.chases_tagged_today += 1;
             st.chases_tagged_total += 1;
             self.take_into_custody(id, s);
+            // [r29-cycling] A killer run down after a chase is in the news
+            // and the family hear, as one taken at the scene is: only that
+            // path told them (found when the cyclists' rules changed who
+            // ran for a car in the murder test).
+            if let Some(inc) = self.services.incident(id).filter(|i| i.crime == Some(crate::services::CrimeKind::Homicide)).cloned() {
+                self.homicide_solved(&inc);
+            }
             Outcome::Arrest
         } else {
             // Lost (or called off): the fugitive calms down and drives home.

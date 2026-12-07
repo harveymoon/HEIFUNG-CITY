@@ -151,6 +151,14 @@ impl World {
         Ok(())
     }
 
+    /// [r29-cycling] Montreal's rule for district `id` (0: the city story):
+    /// no right turn on red for cyclists (`Policies::no_bike_turn_on_red`).
+    pub fn set_district_no_bike_turn_on_red(&mut self, id: u16, on: bool) -> Result<(), String> {
+        let d = self.districts.get_story_mut(id).ok_or_else(|| format!("no district {id}"))?;
+        d.policies.no_bike_turn_on_red = on;
+        Ok(())
+    }
+
     /// [r25-stories] District `id`'s own mall bias (`None`: its story's).
     pub fn set_district_mall_bias(&mut self, id: u16, bias: Option<f32>) -> Result<(), String> {
         let d = self.districts.get_mut(id).ok_or_else(|| format!("no district {id}"))?;

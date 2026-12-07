@@ -57,6 +57,7 @@ pub fn view_json(w: &World, v: &IntersectionView) -> Value {
             "no_left": r.no_left.iter().map(|d| v2(*d)).collect::<Vec<_>>(),
             "priority": r.priority.iter().map(|(d, p)| json!({ "dir": v2(*d), "set": p.label() })).collect::<Vec<_>>(),
             "all_way_stop": r.all_way_stop,
+            "no_bike_turn_on_red": r.no_bike_turn_on_red,
         },
         "approaches": approaches, "phases": phases, "crossings": crossings,
         "footbridges": w.walk.footbridges.len(), "button_presses_total": w.peds.button_presses_total,
@@ -174,6 +175,11 @@ pub fn command(cmd: &Value, w: &mut World, tools: &mut ToolState) -> Result<Valu
     }
     if let Some(b) = opt_bool(cmd, "all_way_stop")? {
         rule.all_way_stop = b;
+        rule_changed = true;
+    }
+    // [r29-cycling] The sign forbidding cyclists' right turn on red.
+    if let Some(b) = opt_bool(cmd, "no_bike_turn_on_red")? {
+        rule.no_bike_turn_on_red = b;
         rule_changed = true;
     }
     if let Some(list) = field(cmd, "priority") {
