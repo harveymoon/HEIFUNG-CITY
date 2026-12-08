@@ -288,7 +288,7 @@ impl LaneNetwork {
         self.rail_closed_any = false;
         // [r30-junctions] (PT31-31) Short pieces in a junction's room go
         // into the junction (before the lanes are cut back to the radii).
-        let swallow_joins = self.swallow_short_arms(roads);
+        let swallow_joins = crate::prof!("ln.swallow", self.swallow_short_arms(roads));
 
         for (sid, seg) in roads.alive_segments() {
             if !seg.is_street() || self.swallowed.contains_key(&sid) {
@@ -587,18 +587,18 @@ impl LaneNetwork {
                 self.lanes[next].prev.push(id as LaneId);
             }
         }
-        self.ramp_profiles(roads);
-        self.apply_roundabouts(roads);
+        crate::prof!("ln.ramp_profiles", self.ramp_profiles(roads));
+        crate::prof!("ln.roundabouts", self.apply_roundabouts(roads));
         // [r25-buses] Now every junction is known: the lanes straight on
         // over short links (`through_short_link`).
         for ai in 0..self.approaches.len() {
             let a = self.approaches[ai].arrows.clone();
             self.set_arrows(ai, a);
         }
-        self.apply_signals();
-        self.refresh_uturns();
-        self.mark_traps();
-        self.build_conflicts();
+        crate::prof!("ln.signals", self.apply_signals());
+        crate::prof!("ln.uturns", self.refresh_uturns());
+        crate::prof!("ln.traps", self.mark_traps());
+        crate::prof!("ln.conflicts", self.build_conflicts());
     }
 
     /// [r4-flags-sim] Lanes no vehicle could drive out of again (`trap`):

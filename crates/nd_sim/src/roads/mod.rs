@@ -11,6 +11,7 @@ use std::collections::{BinaryHeap, HashMap};
 pub use crate::geom::{project_on_segment, segment_intersection, segment_intersection_closed};
 
 mod build;
+mod index;
 mod grade;
 mod path;
 mod profile;
@@ -262,6 +263,18 @@ pub struct RoadNetwork {
     /// line each, for the plan's warnings. Not saved.
     #[serde(skip)]
     pub faults: Vec<String>,
+    /// [r32-edit] Grid over the nodes (`index.rs`), built on the first
+    /// query and kept up to date by `push_node`.
+    #[serde(skip)]
+    node_index: OnceLock<index::NodeGrid>,
+    /// [r32-edit] Pieces made, killed or moved since the derived flags
+    /// were last set, and the nodes and pieces pushed since (`classify`).
+    #[serde(skip)]
+    dirty: Vec<u32>,
+    #[serde(skip)]
+    pushed: (usize, usize),
+    #[serde(skip)]
+    classified: Option<index::Classified>,
 }
 
 impl RoadNetwork {

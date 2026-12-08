@@ -775,6 +775,8 @@ impl Ground {
     /// at the waterside, not at the height of the street it is reached by).
     #[allow(clippy::too_many_arguments)]
     pub fn build_with(land: &Landscape, roads: &RoadNetwork, node_z: &[f32], inner: &[Vec<(f32, f32)>], lots: &SlotMap<LotId, Lot>, half: f32, last: &[LotId], pad_at: &std::collections::HashMap<LotId, f32>) -> Ground {
+        #[cfg(feature = "profile")]
+        let _g_pads = crate::prof::Guard::new("gb.pads");
         let mut pads = std::collections::HashMap::new();
         let mut steps = std::collections::HashMap::new();
         for (id, lot) in lots.iter() {
@@ -795,6 +797,8 @@ impl Ground {
                 steps.insert(id, st);
             }
         }
+        #[cfg(feature = "profile")]
+        let _g_decks = crate::prof::Guard::new("gb.decks");
         let mut decks: Vec<(Vec2, Vec2, f32, f32, f32)> = roads
             .alive_segments()
             .filter(|(_, s)| s.bridge)
@@ -855,6 +859,8 @@ impl Ground {
             let b = (((hi + half) / GROUND_CELL).ceil().max(0.0) as usize).min(n - 1);
             (a, b)
         };
+        #[cfg(feature = "profile")]
+        let _g_roadcells = crate::prof::Guard::new("gb.roadcells");
         let seed_band = GROUND_CELL * 1.5;
         for (sid, seg) in roads.alive_segments() {
             // Water bridges leave the ground alone; a viaduct only grades
@@ -963,6 +969,8 @@ impl Ground {
                 }
             }
         }
+        #[cfg(feature = "profile")]
+        let _g_lotcells = crate::prof::Guard::new("gb.lotcells");
         // [r19-nature] The nature parks, whose ground no neighbour's
         // margin takes.
         let nature: Vec<(&[Vec2], (Vec2, Vec2))> = lots.values().filter(|l| l.shore.nature && l.polygon.len() >= 3).map(|l| (l.polygon.as_slice(), crate::geom::bounds(&l.polygon))).collect();
@@ -1017,12 +1025,14 @@ impl Ground {
             }
         }
         let mut h = crate::prof!("gb.grade", grade_free_ground(n, &natural, &fix, &set, lo, hi, &cap));
+        #[cfg(feature = "profile")]
+        let _g_finish = crate::prof::Guard::new("gb.finish");
         keep_water_open(land, n, half, &mut fix, &natural, &mut h);
         let outer_index = index_outer(&outer, land.edge_ring().ground);
         let mut g = Ground { half, n, h, fix, pads, steps, decks, underpasses, bridge_decks, outer, outer_index, retaining: Vec::new(), terraces: Vec::new(), terrace_index: Default::default() };
-        g.blend_into_outer(land);
-        g.find_retaining(roads, node_z, inner, lots);
-        g.find_terrace_walls(land, roads, lots);
+        crate::prof!("gb.blend", g.blend_into_outer(land));
+        crate::prof!("gb.retaining", g.find_retaining(roads, node_z, inner, lots));
+        crate::prof!("gb.terraces", g.find_terrace_walls(land, roads, lots));
         g
     }
 

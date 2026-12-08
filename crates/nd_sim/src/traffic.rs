@@ -461,7 +461,7 @@ pub struct MissedTurns {
 
 impl Traffic {
     pub fn rebuild(&mut self, roads: &RoadNetwork) {
-        self.net.rebuild(roads);
+        crate::prof!("tr.net", self.net.rebuild(roads));
         // [r2-traffic] Lane ids are new: what cars meant to avoid is gone.
         for c in self.cars.values_mut() {
             c.avoided.clear();
@@ -469,11 +469,11 @@ impl Traffic {
         // [tools] The player's junction settings first: a banned left
         // takes the movement away before the arrows are fitted.
         // [r23-roads] (GAP-6) Main roads by class, before the player's rules.
-        self.net.assign_controls(roads);
-        self.apply_junction_rules(roads);
+        crate::prof!("tr.assign_controls", self.net.assign_controls(roads));
+        crate::prof!("tr.apply_junction_rules", self.apply_junction_rules(roads));
         // Player arrows go back on their approaches by geometry
         // (`traffic/remap.rs`): ids are renumbered by every rebuild.
-        self.resolve_lane_use(roads);
+        crate::prof!("tr.resolve_lane_use", self.resolve_lane_use(roads));
         // [r2-traffic] U-turns follow the signals and arrows just set.
         self.net.refresh_uturns();
     }

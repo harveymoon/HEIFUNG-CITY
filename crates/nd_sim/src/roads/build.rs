@@ -27,6 +27,8 @@ impl RoadNetwork {
 
     pub(super) fn push_node(&mut self, p: Vec2, level: f32) -> NodeId {
         self.nodes.push(Node { pos: p, segments: Vec::new(), level });
+        self.index_node();
+        self.pushed.0 += 1;
         NodeId((self.nodes.len() - 1) as u32)
     }
 
@@ -34,10 +36,9 @@ impl RoadNetwork {
     /// a node of any kind nearby that the way may meet, else a new one.
     pub(super) fn get_or_add_node(&mut self, p: Vec2, level: f32, class: WayClass) -> NodeId {
         let near = self
-            .nodes
-            .iter()
-            .enumerate()
-            .map(|(i, n)| (NodeId(i as u32), n.pos.distance(p)))
+            .nodes_near(p, SNAP_RADIUS)
+            .into_iter()
+            .map(|i| (NodeId(i), self.nodes[i as usize].pos.distance(p)))
             .filter(|&(id, d)| d <= SNAP_RADIUS && self.node_accepts(id, level, class))
             .min_by(|a, b| a.1.total_cmp(&b.1));
         match near {
@@ -382,7 +383,8 @@ impl RoadNetwork {
         // vertex: a third of laying a big city's roads). The margin keeps
         // it exact: anything it skips is surely further than `radius`.
         let reach = radius * 1.001 + 0.01;
-        for (i, n) in self.nodes.iter().enumerate() {
+        for i in self.nodes_near(p, radius) {
+            let (i, n) = (i as usize, &self.nodes[i as usize]);
             if (n.pos.x - p.x).abs() > reach || (n.pos.y - p.y).abs() > reach {
                 continue;
             }
@@ -415,6 +417,8 @@ impl RoadNetwork {
         }
         self.segments.push(Segment { a, b, lanes_fwd, lanes_bwd, alive: true, kind, bridge: false, viaduct: false, tunnel: false, ring: self.laying_ring, ramp: false, car_only: self.laying_use, full_headroom: !self.laying_legacy, way: self.laying_way });
         let id = SegmentId((self.segments.len() - 1) as u32);
+        self.pushed.1 += 1;
+        self.touch(id);
         // [r28-plancheck] The new piece goes into the segment grid as it is
         // (laying a big city's roads rebuilt the whole grid for every piece:
         // most of `lay_roads`); a piece past its extent rebuilds it.
@@ -457,12 +461,15 @@ impl RoadNetwork {
         let s = self.segments[sid.0 as usize].clone();
         // The dead piece stays in the grid: every query skips dead pieces.
         self.segments[sid.0 as usize].alive = false;
+        self.touch(sid);
         for n in [s.a, s.b] {
             self.nodes[n.0 as usize].segments.retain(|&x| x != sid);
         }
         let first = self.link(s.a, at, s.lanes_fwd, s.lanes_bwd, s.kind);
         let second = self.link(at, s.b, s.lanes_fwd, s.lanes_bwd, s.kind);
         for id in [first, second] {
+            // (A piece already there between those nodes is given these too.)
+            self.touch(id);
             self.segments[id.0 as usize].bridge = s.bridge;
             self.segments[id.0 as usize].viaduct = s.viaduct;
             self.segments[id.0 as usize].tunnel = s.tunnel;
@@ -533,6 +540,7 @@ impl RoadNetwork {
                 }
                 let moved = std::mem::take(&mut self.nodes[b].segments);
                 for s in moved {
+                    self.dirty.push(s.0);
                     let seg = &mut self.segments[s.0 as usize];
                     if seg.a.0 as usize == b {
                         seg.a = NodeId(a as u32);
@@ -650,6 +658,7 @@ impl RoadNetwork {
                 let sg = self.segments[s.0 as usize].clone();
                 let (a, b) = if sg.a == m { (end, sg.b) } else { (sg.a, end) };
                 self.segments[s.0 as usize].alive = false;
+                self.touch(s);
                 for n in [sg.a, sg.b] {
                     self.nodes[n.0 as usize].segments.retain(|&x| x != s);
                 }
@@ -657,6 +666,7 @@ impl RoadNetwork {
                     continue;
                 }
                 let id = self.link(a, b, sg.lanes_fwd, sg.lanes_bwd, sg.kind);
+                self.touch(id);
                 let seg = &mut self.segments[id.0 as usize];
                 (seg.bridge, seg.viaduct, seg.tunnel, seg.ring, seg.ramp, seg.car_only, seg.full_headroom, seg.way) = (sg.bridge, sg.viaduct, sg.tunnel, sg.ring, sg.ramp, sg.car_only, sg.full_headroom, sg.way);
                 for o in out.iter_mut().filter(|o| **o == s) {
@@ -718,7 +728,13 @@ impl RoadNetwork {
         // junction, or over a vertex of another way, joins it here.
         let len = pa.distance(pb);
         if len > SNAP_RADIUS * 2.0 {
-            for i in 0..self.nodes.len() {
+            // [r32-edit] Only nodes in the piece's box (grown by the snap
+            // radius) can lie on it; in id order, as the scan of every
+            // node visited them.
+            let m = Vec2::splat(SNAP_RADIUS * 1.001 + 0.01);
+            let near = self.nodes_in_box(pa.min(pb) - m, pa.max(pb) + m).unwrap_or_else(|| (0..self.nodes.len() as u32).collect());
+            for i in near {
+                let i = i as usize;
                 let id = NodeId(i as u32);
                 if id == a || id == b || cuts.iter().any(|c| c.1 == id) {
                     continue;

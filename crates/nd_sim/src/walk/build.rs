@@ -210,6 +210,8 @@ impl WalkGraph {
     pub fn build(roads: &RoadNetwork, lots: &SlotMap<LotId, Lot>, land_value: &LandValue, version: u64, zebras_at: &[(SegmentId, f32)]) -> Self {
         let mut g = WalkGraph { version, ..Default::default() };
 
+        #[cfg(feature = "profile")]
+        let mut _ph = crate::prof::Guard::new("wb.streets");
         // ── streets and paths ────────────────────────────────────────────
         // Endpoints per road node: (node index, segment, side).
         let mut ends: Vec<Vec<End>> = vec![Vec::new(); roads.nodes.len()];
@@ -461,6 +463,8 @@ impl WalkGraph {
             }
         }
 
+        #[cfg(feature = "profile")]
+        { _ph = crate::prof::Guard::new("wb.levels"); };
         let joins_end = g.nodes.len();
         for (k, &(from, ni)) in added_at.iter().enumerate() {
             let to = added_at.get(k + 1).map_or(joins_end, |x| x.0);
@@ -486,10 +490,14 @@ impl WalkGraph {
         // [r10-walk-kerb] A footpath end left at a street's kerb with no road
         // node there joins the pavement (saves from before paths reached a
         // wide street's pavement, `RoadNetwork::end_target`).
+        #[cfg(feature = "profile")]
+        { _ph = crate::prof::Guard::new("wb.kerb"); };
         g.join_kerb_ends(roads, &ends, &mut pavements);
 
         g.close_redundant_path_zebras(roads);
 
+        #[cfg(feature = "profile")]
+        { _ph = crate::prof::Guard::new("wb.lots"); };
         // ── lots ─────────────────────────────────────────────────────────
         // Each usable lot gets a loop inset from its edges with a node at
         // every vertex and every edge midpoint; the front midpoint links to
@@ -506,7 +514,7 @@ impl WalkGraph {
             if lot.polygon.len() < 3 {
                 continue;
             }
-            let ring = geom::inset_ring(&lot.polygon, LOOP_INSET);
+            let ring = crate::prof!("wb.inset", geom::inset_ring(&lot.polygon, LOOP_INSET));
             if ring.len() != lot.polygon.len() {
                 continue;
             }
@@ -558,6 +566,8 @@ impl WalkGraph {
             loops.push(LoopInfo { lot: lid, mids, through: walkable_through(lot, land_value) });
         }
 
+        #[cfg(feature = "profile")]
+        { _ph = crate::prof::Guard::new("wb.gates"); };
         // ── gates between neighbouring lots ──────────────────────────────
         // Edges that run along each other for a few metres get a gate at the
         // shared stretch, linking the two loops' midpoint nodes.
@@ -623,6 +633,8 @@ impl WalkGraph {
         // island too (nine little walk networks of empty back lots in
         // Harvey's day-80 city, each pair joined by a gate and to nothing
         // else): the group gets one way out, from the lot nearest a pavement.
+        #[cfg(feature = "profile")]
+        { _ph = crate::prof::Guard::new("wb.landlocked"); };
         let landlocked: Vec<usize> = (0..loops.len()).filter(|&k| lots[loops[k].lot].landlocked && !lots[loops[k].lot].shore.beach).collect();
         let member: HashMap<LotId, usize> = landlocked.iter().enumerate().map(|(i, &k)| (loops[k].lot, i)).collect();
         let mut group: Vec<usize> = (0..landlocked.len()).collect();
@@ -686,6 +698,8 @@ impl WalkGraph {
             }
         }
 
+        #[cfg(feature = "profile")]
+        { _ph = crate::prof::Guard::new("wb.parks"); };
         // ── parks ────────────────────────────────────────────────────────
         // Park paths are public: every path vertex is a node, each path's
         // first point (an entrance) joins the lot loop, and benches hang
@@ -754,6 +768,8 @@ impl WalkGraph {
         for (k, b) in g.benches.iter().enumerate() {
             g.bench_lots.entry(b.1).or_default().push(k as u32);
         }
+        #[cfg(feature = "profile")]
+        { _ph = crate::prof::Guard::new("wb.reindex"); };
         g.reindex();
         g
     }

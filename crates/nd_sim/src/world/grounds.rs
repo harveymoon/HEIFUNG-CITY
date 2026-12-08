@@ -133,20 +133,20 @@ impl World {
         let old = std::mem::take(&mut self.walk);
         // [r27-crossings] Mid-block zebras only where the player placed them.
         let zebras = crate::walk::placed_crossings(&self.roads, &self.crosswalks.placed);
-        self.walk = crate::walk::WalkGraph::build(&self.roads, &self.lots, &self.land_value, old.version + 1, &zebras);
+        self.walk = crate::prof!("wg.build", crate::walk::WalkGraph::build(&self.roads, &self.lots, &self.land_value, old.version + 1, &zebras));
         // [r4-edge-bridges] Footbridges follow their junction (moved, or its
         // legs edited) onto its crossings as laid now.
-        self.fit_crossing_rules();
-        self.walk.apply_upgrades(&self.crosswalks.rules, &self.roads);
+        crate::prof!("wg.fit_rules", self.fit_crossing_rules());
+        crate::prof!("wg.upgrades", self.walk.apply_upgrades(&self.crosswalks.rules, &self.roads));
         // [r4-crossings] Crossings beside a footbridge or an underpass cost
         // more, so walkers go over or under.
-        self.walk.mark_near_bridges(&self.roads);
-        let grounds = self.grounds();
+        crate::prof!("wg.near_bridges", self.walk.mark_near_bridges(&self.roads));
+        let grounds = crate::prof!("wg.grounds", self.grounds());
         let links: Vec<Vec2> = self.path_links.links.iter().map(|l| l.pos).collect();
-        let joined = self.walk.add_grounds(&self.roads, &grounds, &links);
+        let joined = crate::prof!("wg.add_grounds", self.walk.add_grounds(&self.roads, &grounds, &links));
         // [pt-walk] The graph is complete: label its components.
-        self.walk.compute_components();
-        self.refresh_walk_networks();
+        crate::prof!("wg.components", self.walk.compute_components());
+        crate::prof!("wg.networks", self.refresh_walk_networks());
         self.connectivity.mark_dirty();
         self.refresh_closed_grounds();
         // [r26-movebugs] (PT31-22) Walkers and riders on a way closed to
