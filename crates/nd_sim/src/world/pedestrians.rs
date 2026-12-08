@@ -58,6 +58,10 @@ pub(super) struct BikeSnap {
     pub pos: Vec2,
     /// The way it rode last tick (zero waiting at a stop).
     pub moved: Vec2,
+    /// [r32-play] Its place abreast (`World::rider_slot`) at the start of
+    /// the tick: a rider's place changes only on its own ride, so until it
+    /// has ridden this is its place now (read without a map lookup).
+    pub slot: u8,
 }
 
 /// Scratch for one tick of walking.
@@ -243,7 +247,7 @@ impl World {
                     None => 0,
                 });
                 let moved = if queue == 1 { Vec2::ZERO } else { c.pos - c.prev_pos };
-                bikes.entry(bike_cell(c.pos)).or_default().push(BikeSnap { id, level: self.rider_level(c), place: queue, pos: c.pos, moved });
+                bikes.entry(bike_cell(c.pos)).or_default().push(BikeSnap { id, level: self.rider_level(c), place: queue, pos: c.pos, moved, slot: self.rider_slot(id) });
             }
         }
         // [r29-cycling] Only riders still riding wait for room: one whose
