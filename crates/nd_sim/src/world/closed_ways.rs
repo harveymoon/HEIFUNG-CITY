@@ -181,6 +181,76 @@ impl NodeCells {
     }
 }
 
+#[cfg(any(test, feature = "probes"))]
+thread_local! {
+    /// [r32-edit] Tests and probes: judge every walker, as before the
+    /// changed area (`walk_changes`), to compare with.
+    pub(in crate::world) static FULL_REROUTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(feature = "probes")]
+impl World {
+    /// [r32-edit] Probes: judge every walker after a road change (`on`),
+    /// as before the changed area, to compare with.
+    pub fn probe_full_reroute(on: bool) {
+        FULL_REROUTE.with(|f| f.set(on));
+    }
+}
+
+/// [r32-edit] (Step 6.3) Side of a cell of the walk graph's changed area.
+const WALK_DIFF_CELL: f32 = 16.0;
+
+/// [r32-edit] (Step 6.3) Where the walk graph changed from `old` to `new`:
+/// the cells (`WALK_DIFF_CELL`) whose nodes differ in place, level, deck or
+/// edges (to where, of what kind). None when there is no old graph (a
+/// load): everywhere. A leg whose box meets no such cell, and no ground the
+/// road works touched, is judged on the new graph exactly as on the old.
+pub(in crate::world) fn walk_changes(old: &crate::walk::WalkGraph, new: &crate::walk::WalkGraph) -> Option<HashSet<(i32, i32)>> {
+    if old.nodes.is_empty() {
+        return None;
+    }
+    let cell = |p: Vec2| ((p.x / WALK_DIFF_CELL).floor() as i32, (p.y / WALK_DIFF_CELL).floor() as i32);
+    let sums = |g: &crate::walk::WalkGraph| {
+        let mut m: HashMap<(i32, i32), (u64, u32)> = HashMap::new();
+        for (i, n) in g.nodes.iter().enumerate() {
+            let mut h = crate::hash::FNV_OFFSET;
+            let mut eat = |v: u64| {
+                h ^= v;
+                h = h.wrapping_mul(crate::hash::FNV_PRIME);
+            };
+            eat(n.pos.x.to_bits() as u64);
+            eat(n.pos.y.to_bits() as u64);
+            eat(n.level.to_bits() as u64 | (n.deck as u64) << 32 | (n.lifted as u64) << 33);
+            let mut edges: Vec<(u32, u32, u8)> = g.adj[i].iter().map(|e| {
+                let q = g.nodes[e.to as usize].pos;
+                (q.x.to_bits(), q.y.to_bits(), e.interior as u8 | (e.park as u8) << 1 | ((e.cross != crate::walk::NO_CROSSING) as u8) << 2 | (e.raised as u8) << 3 | (e.gate as u8) << 4)
+            }).collect();
+            edges.sort_unstable();
+            for (x, y, f) in edges {
+                eat(x as u64 | (y as u64) << 32);
+                eat(f as u64);
+            }
+            let e = m.entry(cell(n.pos)).or_default();
+            e.0 = e.0.wrapping_add(h);
+            e.1 += 1;
+        }
+        m
+    };
+    let (a, b) = (sums(old), sums(new));
+    let mut out: HashSet<(i32, i32)> = HashSet::new();
+    for (c, v) in &a {
+        if b.get(c) != Some(v) {
+            out.insert(*c);
+        }
+    }
+    for c in b.keys() {
+        if !a.contains_key(c) {
+            out.insert(*c);
+        }
+    }
+    Some(out)
+}
+
 fn dir_of(a: Vec2, b: Vec2) -> Option<Vec2> {
     let d = b - a;
     (d.length() > SHORT_LEG).then(|| d.normalize())
@@ -278,14 +348,35 @@ impl World {
     /// Returns how many were sent on.
     pub(in crate::world) fn reroute_off_closed_ways(&mut self, old: &crate::walk::WalkGraph) -> usize {
         crate::prof_scope!("closed_ways::reroute_off_closed_ways");
-        let cells = NodeCells::new(&self.walk);
+        // [r32-edit] (Step 6.3) Only someone with a leg where the walk graph
+        // or the roads changed can be on a way that closed: the rest are
+        // judged as at the rebuild before, which sent them on already.
+        let walk_changed = crate::prof!("cw.walk_diff", walk_changes(old, &self.walk));
+        #[cfg(any(test, feature = "probes"))]
+        let walk_changed = walk_changed.filter(|_| !FULL_REROUTE.with(|f| f.get()));
+        let roads_diff = std::sync::Arc::clone(&self.roads.changed);
+        let wc = |p: Vec2| ((p.x / WALK_DIFF_CELL).floor() as i32, (p.y / WALK_DIFF_CELL).floor() as i32);
+        let touched = |lo: Vec2, hi: Vec2| -> bool {
+            let Some(cells) = &walk_changed else { return true };
+            if roads_diff.touches_box(lo, hi) {
+                return true;
+            }
+            let (c0, c1) = (wc(lo - Vec2::splat(1.0)), wc(hi + Vec2::splat(1.0)));
+            if (c1.0 as i64 - c0.0 as i64 + 1) * (c1.1 as i64 - c0.1 as i64 + 1) > 4096 {
+                return true;
+            }
+            (c0.0..=c1.0).any(|x| (c0.1..=c1.1).any(|y| cells.contains(&(x, y))))
+        };
+        #[cfg(feature = "profile")]
+        let _scan = crate::prof::Guard::new("cw.scan");
+        let cells = crate::prof!("cw.cells", NodeCells::new(&self.walk));
         // (Walkers share legs: each tested once.)
         let joined: std::cell::RefCell<HashMap<((u32, u32), (u32, u32)), bool>> = Default::default();
         let key = |p: Vec2| (p.x.to_bits(), p.y.to_bits());
-        let edge = |p: Vec2, q: Vec2| *joined.borrow_mut().entry((key(p), key(q))).or_insert_with(|| cells.joined(&self.walk, p, q));
-        let at_node = |p: Vec2| !cells.near(&self.walk, p).is_empty();
-        let old_cells = NodeCells::new(old);
-        let was_node = |p: Vec2| !old_cells.near(old, p).is_empty();
+        let edge = |p: Vec2, q: Vec2| crate::prof!("cw.edge", *joined.borrow_mut().entry((key(p), key(q))).or_insert_with(|| cells.joined(&self.walk, p, q)));
+        let at_node = |p: Vec2| crate::prof!("cw.at_node", !cells.near(&self.walk, p).is_empty());
+        let old_cells = crate::prof!("cw.cells", NodeCells::new(old));
+        let was_node = |p: Vec2| crate::prof!("cw.was_node", !old_cells.near(old, p).is_empty());
         // Where a street closed to walkers and riders runs (with its reach):
         // only a leg there can be along one (most legs of most trips are
         // nowhere near a highway or a Cars-only road).
@@ -317,6 +408,12 @@ impl World {
                 continue;
             }
             let from = if *idx > 0 { path[*idx - 1] } else { c.pos };
+            // [r32-edit] Nowhere near what changed: as they were.
+            let near_works = [(c.pos, from), (c.pos, path[*idx]), (from, path[*idx])].into_iter().chain(path[*idx..].windows(2).map(|w| (w[0], w[1]))).any(|(p, q)| touched(p.min(q), p.max(q)));
+            if !near_works {
+                continue;
+            }
+            crate::prof!("cw.near_works", ());
             let walker = c.mode == TravelMode::Walk;
             // A walker's leg between two nodes of the new walk graph joined
             // there is open, whatever runs under it (a path through a lot
@@ -353,6 +450,10 @@ impl World {
                 todo.push((id, None, (path[j - 1], path[j]), edge_gone));
             }
         }
+        #[cfg(feature = "profile")]
+        drop(_scan);
+        #[cfg(feature = "profile")]
+        let _send = crate::prof::Guard::new("cw.send");
         let n = todo.len();
         let version = self.walk.version;
         for (id, way, leg, edge_gone) in todo {

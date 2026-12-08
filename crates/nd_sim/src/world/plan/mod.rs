@@ -257,3 +257,5 @@ mod joint_tests;
 mod point_level_tests;
 #[cfg(test)]
 mod lay_tests;
+#[cfg(test)]
+mod diff_tests;
