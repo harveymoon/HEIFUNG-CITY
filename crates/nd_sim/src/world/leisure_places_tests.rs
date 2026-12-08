@@ -15,7 +15,7 @@ fn vacant(w: &World, poly: &[Vec2], lu: LandUse) -> Vec<LotId> {
 }
 
 fn kind_of(w: &World, b: BuildingId) -> Option<BusinessKind> {
-    w.buildings.get(b).and_then(|x| x.business.as_ref()).map(|z| z.kind)
+    w.buildings.get(b).and_then(|x| x.business()).map(|z| z.kind)
 }
 
 /// A town: a long street, homes to the south, commercial and leisure land
@@ -100,8 +100,8 @@ fn each_sub_zone_opens_its_own_kinds() {
     assert!(kinds.iter().all(|k| CommercialSub::Leisure.menu().contains(k)), "{kinds:?}");
     assert!(kinds.iter().filter(|k| k.is_eat_or_go_out()).count() >= 3, "{kinds:?}");
     // Each is named for its trade, never a club's name.
-    for (_, b) in w.buildings.iter().filter(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind.is_eat_or_go_out())) {
-        let k = b.business.as_ref().unwrap().kind;
+    for (_, b) in w.buildings.iter().filter(|(_, b)| b.business().is_some_and(|z| z.kind.is_eat_or_go_out())) {
+        let k = b.business().unwrap().kind;
         assert!(!b.name.ends_with(" Club") || matches!(k, BusinessKind::ComedyClub | BusinessKind::Gym), "{}", b.name);
     }
 }
@@ -238,9 +238,9 @@ fn stock_and_money_flow_through_the_places() {
     let (mut w, places) = open_places(&[K::Bar, K::Cinema, K::Diner]);
     let (bar, cinema, diner) = (places[0], places[1], places[2]);
     let sum0 = w.ledger_sum();
-    w.buildings[bar].business.as_mut().unwrap().add(Resource::Drinks, 20.0);
-    w.buildings[cinema].business.as_mut().unwrap().add(Resource::Groceries, 20.0);
-    w.buildings[diner].business.as_mut().unwrap().add(Resource::BakedGoods, 10.0);
+    w.buildings[bar].business_mut().unwrap().add(Resource::Drinks, 20.0);
+    w.buildings[cinema].business_mut().unwrap().add(Resource::Groceries, 20.0);
+    w.buildings[diner].business_mut().unwrap().add(Resource::BakedGoods, 10.0);
     let people: Vec<CitizenId> = w.citizens.keys().take(3).collect();
     assert_eq!(people.len(), 3);
     w.clock = crate::clock::SimClock::starting_at(4, 20, 0);
@@ -250,30 +250,30 @@ fn stock_and_money_flow_through_the_places() {
         w.citizens[c].activity = Activity::Visiting(b);
         w.citizens[c].inside = Some(b);
     }
-    let rev = |w: &World, b: BuildingId| w.buildings[b].business.as_ref().unwrap().revenue_today;
+    let rev = |w: &World, b: BuildingId| w.buildings[b].business().unwrap().revenue_today;
     let (r_bar, r_cin) = (rev(&w, bar), rev(&w, cinema));
     let purse: f32 = people.iter().map(|c| w.citizens[*c].savings).sum();
     // [r17-goods] Bars pour drinks, not groceries.
-    let grocery = w.buildings[bar].business.as_ref().unwrap().stock_of(Resource::Drinks);
+    let grocery = w.buildings[bar].business().unwrap().stock_of(Resource::Drinks);
     w.venue_tabs();
     assert!(rev(&w, bar) > r_bar, "a round at the bar");
     assert!(rev(&w, cinema) > r_cin, "a ticket at the cinema");
-    assert!(w.buildings[bar].business.as_ref().unwrap().stock_of(Resource::Drinks) < grocery, "the drinks come out of its stock");
+    assert!(w.buildings[bar].business().unwrap().stock_of(Resource::Drinks) < grocery, "the drinks come out of its stock");
     assert!(w.economy.market.leisure.bookings_today > 0.0, "the film's distributor took its share");
     assert!(people.iter().map(|c| w.citizens[*c].savings).sum::<f32>() < purse);
     // A hungry diner is fed from the kitchen on arrival.
     let c = people[2];
     w.citizens[c].activity = Activity::Traveling { to: Some(diner), purpose: Purpose::Visit(LandUse::Entertainment), path: vec![w.building_entrance(diner).unwrap()], idx: 1 };
-    let meals = w.buildings[diner].business.as_ref().unwrap().stock_of(Resource::BakedGoods);
+    let meals = w.buildings[diner].business().unwrap().stock_of(Resource::BakedGoods);
     w.arrive(c);
     assert!(w.citizens[c].satiety > 0.6, "fed: {}", w.citizens[c].satiety);
-    assert!(w.buildings[diner].business.as_ref().unwrap().stock_of(Resource::BakedGoods) < meals);
+    assert!(w.buildings[diner].business().unwrap().stock_of(Resource::BakedGoods) < meals);
     assert_eq!(w.economy.market.leisure.meals_in_today, 1);
     // The kitchen restocks from the farms and mills (or out of town).
-    w.buildings[diner].business.as_mut().unwrap().stock.clear();
+    w.buildings[diner].business_mut().unwrap().stock.clear();
     w.clock = crate::clock::SimClock::starting_at(4, 9, 0);
     w.hourly_economy();
-    let z = w.buildings[diner].business.as_ref().unwrap();
+    let z = w.buildings[diner].business().unwrap();
     assert!(z.stock_of(Resource::Meat) + z.inbound_of(Resource::Meat) > 0.0, "meat ordered");
     assert!(z.stock_of(Resource::Flour) + z.inbound_of(Resource::Flour) > 0.0, "flour ordered");
     // Every dollar went through the door.
@@ -295,7 +295,7 @@ fn the_places_save_and_an_old_save_loads() {
     // An old save from before the new kinds: loads, keeps its kinds, and
     // the new kinds' rows start empty.
     let mut old = World::from_ron(&legacy_save_text()).expect("the legacy town loads");
-    assert!(old.buildings.values().all(|b| b.business.as_ref().is_none_or(|z| !z.kind.is_eat_or_go_out())));
+    assert!(old.buildings.values().all(|b| b.business().is_none_or(|z| !z.kind.is_eat_or_go_out())));
     assert_eq!(old.economy.market.leisure, Default::default());
     for k in &all {
         assert_eq!(old.economy.cover_of(*k), None);

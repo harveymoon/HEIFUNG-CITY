@@ -43,7 +43,7 @@ fn farm_ids(w: &nd_sim::World) -> Vec<(nd_sim::BuildingId, nd_sim::LotId)> {
     use nd_sim::BusinessKind as K;
     w.buildings
         .iter()
-        .filter(|(_, b)| b.business.as_ref().is_some_and(|z| !z.closed && matches!(z.kind, K::GrainFarm | K::Dairy | K::CowFarm | K::ChickenFarm | K::Feedlot)))
+        .filter(|(_, b)| b.business().is_some_and(|z| !z.closed && matches!(z.kind, K::GrainFarm | K::Dairy | K::CowFarm | K::ChickenFarm | K::Feedlot)))
         .map(|(id, b)| (id, b.lot))
         .collect()
 }
@@ -53,13 +53,13 @@ fn farms(w: &nd_sim::World) -> String {
     let v: Vec<usize> = w
         .buildings
         .values()
-        .filter(|b| b.business.as_ref().is_some_and(|z| matches!(z.kind, K::GrainFarm | K::Dairy | K::CowFarm | K::ChickenFarm | K::Feedlot)))
+        .filter(|b| b.business().is_some_and(|z| matches!(z.kind, K::GrainFarm | K::Dairy | K::CowFarm | K::ChickenFarm | K::Feedlot)))
         .map(|b| b.plot.lots(b.lot).len())
         .collect();
     let ha: f32 = w
         .buildings
         .values()
-        .filter(|b| b.business.as_ref().is_some_and(|z| matches!(z.kind, K::GrainFarm | K::Dairy | K::CowFarm | K::ChickenFarm | K::Feedlot)))
+        .filter(|b| b.business().is_some_and(|z| matches!(z.kind, K::GrainFarm | K::Dairy | K::CowFarm | K::ChickenFarm | K::Feedlot)))
         .flat_map(|b| b.plot.lots(b.lot))
         .filter_map(|l| w.lots.get(l))
         .map(|l| l.area())
@@ -124,7 +124,7 @@ fn main() {
                             "tenant".to_string()
                         } else if b.is_parking() {
                             "parking".to_string()
-                        } else if let Some(z) = &b.business {
+                        } else if let Some(z) = &b.business() {
                             if nd_sim::estate::grows_in_place(z.kind) { format!("grows in place ({})", z.kind.label()) } else { format!("works on {:?} zone", l.land_use) }
                         } else {
                             format!("homes={} lu={:?}", b.homes, b.land_use)
@@ -181,8 +181,8 @@ fn main() {
                 match w.buildings.get(*by) {
                     None => "holder demolished".to_string(),
                     Some(b) if b.is_derelict() => "holder run down".to_string(),
-                    Some(b) if b.business.as_ref().is_some_and(|z| z.closed) => format!("holder closed ({})", b.business.as_ref().unwrap().kind.label()),
-                    Some(b) if b.business.is_none() && b.homes == 0 => "holder empty".to_string(),
+                    Some(b) if b.business().is_some_and(|z| z.closed) => format!("holder closed ({})", b.business().unwrap().kind.label()),
+                    Some(b) if b.business().is_none() && b.homes == 0 => "holder empty".to_string(),
                     Some(_) if w.lots.get(*lid).is_some_and(|l| l.building.is_some()) => "plot built over".to_string(),
                     Some(b) if b.demolition.is_some() => "holder coming down".to_string(),
                     _ => "plot gone or changed".to_string(),
@@ -212,10 +212,10 @@ fn main() {
             Some(l) => {
                 if let Some(r) = w.back_lot_use(*lid) {
                     let b = &w.buildings[r.by];
-                    format!("back {} ({})", r.use_.label(), b.business.as_ref().map_or("homes", |z| z.kind.label()))
+                    format!("back {} ({})", r.use_.label(), b.business().map_or("homes", |z| z.kind.label()))
                 } else if let Some(b) = l.building.and_then(|b| w.buildings.get(b)) {
                     let merged = b.lot != *lid;
-                    let kind = b.business.as_ref().map_or(if b.homes > 0 { "homes" } else { "other" }, |z| z.kind.label());
+                    let kind = b.business().map_or(if b.homes > 0 { "homes" } else { "other" }, |z| z.kind.label());
                     if merged {
                         format!("site of a {kind}")
                     } else {

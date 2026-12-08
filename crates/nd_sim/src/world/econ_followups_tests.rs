@@ -56,19 +56,19 @@ fn a_business_bought_out_by_the_city_moves_with_its_owner_and_staff() {
     let founder = w.citizens.iter().find(|(id, c)| c.can_work() && !staff.contains(id)).map(|(id, _)| id).unwrap();
     w.set_business_owner(shop, founder);
     let (name, lot) = (w.buildings[shop].name.clone(), w.buildings[shop].lot);
-    w.buildings[shop].business.as_mut().unwrap().money = 2_000.0;
-    let books_before = w.buildings[shop].business.as_ref().unwrap().deals;
+    w.buildings[shop].business_mut().unwrap().money = 2_000.0;
+    let books_before = w.buildings[shop].business().unwrap().deals;
     // The city puts a car park on its lot.
     w.build_city_parking(lot, crate::enforcement::LotSize::Small).expect("the city takes the lot");
     assert_eq!(w.estate.moving.len(), 1, "the bar packed up");
     w.relocate_waiting();
     assert!(w.estate.moving.is_empty());
     assert_eq!(w.estate.stats.relocated_total, 1);
-    let new = w.buildings.iter().find(|(id, b)| *id != shop && b.name == name && b.business.is_some()).map(|(id, _)| id).expect("the bar opened a site elsewhere");
+    let new = w.buildings.iter().find(|(id, b)| *id != shop && b.name == name && b.business().is_some()).map(|(id, _)| id).expect("the bar opened a site elsewhere");
     let b = &w.buildings[new];
     assert_ne!(b.lot, lot);
     assert!(b.construction.is_some(), "a building site first");
-    let z = b.business.as_ref().unwrap();
+    let z = b.business().unwrap();
     assert_eq!(z.kind, BusinessKind::Bakery, "the same business");
     assert_eq!(z.deals, books_before, "with its books");
     assert!(z.money < 2_000.0 && z.money > 2_000.0 - super::relocate::move_cost(w.buildings[new].jobs.max(30)), "it paid the move: {}", z.money);
@@ -82,7 +82,7 @@ fn a_business_bought_out_by_the_city_moves_with_its_owner_and_staff() {
     assert!(back > 0, "staff hired back: {back} of {}", staff.len());
     // It survives a save.
     let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
-    assert_eq!(back.buildings[new].business.as_ref().unwrap().moved_from.as_deref(), Some(from.as_str()));
+    assert_eq!(back.buildings[new].business().unwrap().moved_from.as_deref(), Some(from.as_str()));
 }
 
 /// [tenants] With an empty shopfront under the flats across the avenue,
@@ -95,15 +95,15 @@ fn a_business_bought_out_moves_into_an_empty_shopfront_nearby() {
     assert!(w.buildings.values().any(|b| b.units.iter().any(|u| u.vacant() && u.shopfront)), "the flats have shops to let");
     let staff = w.buildings[shop].workers.clone();
     let (name, lot) = (w.buildings[shop].name.clone(), w.buildings[shop].lot);
-    w.buildings[shop].business.as_mut().unwrap().money = 2_000.0;
+    w.buildings[shop].business_mut().unwrap().money = 2_000.0;
     w.reconcile_ledger();
     w.build_city_parking(lot, crate::enforcement::LotSize::Small).expect("the city takes the lot");
     w.relocate_waiting();
     assert_eq!(w.estate.stats.relocated_total, 1);
-    let (new, b) = w.buildings.iter().find(|(id, b)| *id != shop && b.name == name && b.business.is_some()).expect("it moved");
+    let (new, b) = w.buildings.iter().find(|(id, b)| *id != shop && b.name == name && b.business().is_some()).expect("it moved");
     let host = b.unit_of.expect("into a unit, as a tenant");
     assert!(b.construction.is_none(), "open at once");
-    assert_eq!(b.business.as_ref().unwrap().kind, BusinessKind::Bakery);
+    assert_eq!(b.business().unwrap().kind, BusinessKind::Bakery);
     assert!(w.buildings[host].units.iter().any(|u| u.occupant == crate::buildings::Occupant::Tenant(new)));
     let back = staff.iter().filter(|c| w.citizens.get(**c).is_some_and(|c| c.work == Some(new))).count();
     assert!(back > 0, "its staff back at once: {back} of {}", staff.len());
@@ -116,17 +116,17 @@ fn a_business_that_cannot_afford_the_move_closes_as_before() {
     let (mut w, shop) = high_street();
     let lot = w.buildings[shop].lot;
     let name = w.buildings[shop].name.clone();
-    w.buildings[shop].business.as_mut().unwrap().money = 20.0;
+    w.buildings[shop].business_mut().unwrap().money = 20.0;
     w.build_city_parking(lot, crate::enforcement::LotSize::Small).expect("the city takes the lot");
     assert!(w.estate.moving.is_empty(), "nothing to move with");
     w.relocate_waiting();
-    assert!(!w.buildings.iter().any(|(_, b)| b.name == name && b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Bakery)));
+    assert!(!w.buildings.iter().any(|(_, b)| b.name == name && b.business().is_some_and(|z| z.kind == BusinessKind::Bakery)));
 }
 
 #[test]
 fn a_developer_buyout_moves_the_business_and_the_new_building_opens_another() {
     let (mut w, shop) = high_street();
-    w.buildings[shop].business.as_mut().unwrap().money = 5_000.0;
+    w.buildings[shop].business_mut().unwrap().money = 5_000.0;
     w.buildings[shop].floors = 1;
     w.buildings[shop].built_tick = 0;
     w.buildings[shop].recompute_capacity();
@@ -143,13 +143,13 @@ fn a_developer_buyout_moves_the_business_and_the_new_building_opens_another() {
     assert_eq!(w.estate.moving.len(), 1);
     assert!(w.estate.moving[0].why.contains("rebuild"));
     w.relocate_waiting();
-    assert!(w.buildings.iter().any(|(id, b)| id != shop && b.name == name && b.business.as_ref().is_some_and(|z| z.moved_from.is_some())));
+    assert!(w.buildings.iter().any(|(id, b)| id != shop && b.name == name && b.business().is_some_and(|z| z.moved_from.is_some())));
 }
 
 #[test]
 fn a_move_waits_for_a_lot_then_gives_up() {
     let (mut w, shop) = high_street();
-    w.buildings[shop].business.as_mut().unwrap().money = 2_000.0;
+    w.buildings[shop].business_mut().unwrap().money = 2_000.0;
     // No free commercial lot anywhere (nor an empty unit).
     for lot in lots_of(&w, LandUse::Commercial) {
         built(&mut w, lot);
@@ -270,7 +270,7 @@ fn circling_by_full_lots_draws_a_local_to_open_another_but_not_by_empty_ones() {
     assert!(d <= 220.0, "near the trouble: {d} {:?}", w.building_lot(new).map(|l| l.center));
     let owner = w.owner_of(new).map(|(_, o)| o.kind.clone());
     assert!(matches!(owner, Some(OwnerKind::Person { .. }) | Some(OwnerKind::Household { .. })), "a local owns it: {owner:?}");
-    assert!(w.buildings[new].business.as_ref().unwrap().money >= super::parking::PARKING_LOT_COST);
+    assert!(w.buildings[new].business().unwrap().money >= super::parking::PARKING_LOT_COST);
     assert!(w.economy.parking_street_today < 12, "the trouble counts as answered");
     // Not again right next to it within two days.
     ready(&mut w);
@@ -317,7 +317,7 @@ fn a_well_off_family_buys_a_business_then_a_second_home() {
     let (mut w, shop) = high_street();
     // The bar pays its way.
     {
-        let z = w.buildings[shop].business.as_mut().unwrap();
+        let z = w.buildings[shop].business_mut().unwrap();
         z.books = vec![crate::market::DayBook { revenue: 500.0, spend: 200.0 }; 4];
         z.closed = false;
     }
@@ -341,7 +341,7 @@ fn a_well_off_family_buys_a_business_then_a_second_home() {
     }
     let owned = w.properties_of(earner);
     assert!(owned.contains(&shop), "bought the bar: {owned:?}");
-    let homes = owned.iter().filter(|b| w.buildings[**b].business.is_none() && w.buildings[**b].homes > 0).count();
+    let homes = owned.iter().filter(|b| w.buildings[**b].business().is_none() && w.buildings[**b].homes > 0).count();
     let blocks: Vec<(u16, Tier, bool, bool)> = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Residential).map(|(id, b)| (b.homes, b.tier, b.plot.owner.is_none(), w.may(id, MarketAction::Buy).is_ok())).collect();
     assert!(homes >= 1, "and a second home: {owned:?} {blocks:?}");
     assert!(owned.len() <= super::rich::holdings_cap(income), "within what its income carries");
@@ -404,10 +404,10 @@ fn working_industry_lifts_cheap_land_a_little() {
     w.finish_construction(works);
     // Across the road, where nothing else is.
     let p = w.lots[lot].center + Vec2::new(0.0, -70.0);
-    w.buildings[works].business.as_mut().unwrap().closed = true;
+    w.buildings[works].business_mut().unwrap().closed = true;
     w.update_land_value();
     let closed = w.land_value.at(p);
-    w.buildings[works].business.as_mut().unwrap().closed = false;
+    w.buildings[works].business_mut().unwrap().closed = false;
     w.update_land_value();
     let open = w.land_value.at(p);
     assert!(open > closed, "jobs lift the land: {closed} -> {open}");
@@ -455,7 +455,7 @@ fn an_investor_is_paid_rent_and_a_share_of_profit() {
     w.give_to(shop, owner, 0.0);
     w.give_to(block, owner, 0.0);
     {
-        let z = w.buildings[shop].business.as_mut().unwrap();
+        let z = w.buildings[shop].business_mut().unwrap();
         z.owner = None;
         z.closed = false;
         z.money = 1_000.0;
@@ -475,13 +475,13 @@ fn an_investor_is_paid_rent_and_a_share_of_profit() {
     let expect = 300.0 * super::rich::INVEST_PROFIT_SHARE + rent * super::rich::INVEST_RENT_NET;
     let got = w.households[hid].money - before;
     assert!((got - expect).abs() < 0.01, "paid {got}, expected {expect}");
-    assert!((w.buildings[shop].business.as_ref().unwrap().money - (1_000.0 - 300.0 * super::rich::INVEST_PROFIT_SHARE)).abs() < 0.01, "out of the till");
+    assert!((w.buildings[shop].business().unwrap().money - (1_000.0 - 300.0 * super::rich::INVEST_PROFIT_SHARE)).abs() < 0.01, "out of the till");
     assert!((w.investment_income(cid) - expect).abs() < 0.01);
     // A founder running their own firm keeps the money in it.
-    w.buildings[shop].business.as_mut().unwrap().owner = Some(cid);
-    let till = w.buildings[shop].business.as_ref().unwrap().money;
+    w.buildings[shop].business_mut().unwrap().owner = Some(cid);
+    let till = w.buildings[shop].business().unwrap().money;
     w.pay_investors();
-    assert_eq!(w.buildings[shop].business.as_ref().unwrap().money, till);
+    assert_eq!(w.buildings[shop].business().unwrap().money, till);
 }
 
 #[test]

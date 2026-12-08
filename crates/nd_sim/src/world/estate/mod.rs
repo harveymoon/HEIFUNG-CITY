@@ -125,7 +125,7 @@ impl World {
         // Owners of nothing (and nobody's billionaire) go.
         // Founders named only on a business's books (older saves) get
         // their owner record.
-        let named: Vec<(BuildingId, CitizenId)> = self.buildings.iter().filter(|(_, b)| b.plot.owner.is_none()).filter_map(|(id, b)| b.business.as_ref().and_then(|z| z.owner).filter(|c| self.citizens.contains_key(*c)).map(|c| (id, c))).collect();
+        let named: Vec<(BuildingId, CitizenId)> = self.buildings.iter().filter(|(_, b)| b.plot.owner.is_none()).filter_map(|(id, b)| b.business().and_then(|z| z.owner).filter(|c| self.citizens.contains_key(*c)).map(|c| (id, c))).collect();
         for (b, c) in named {
             self.set_business_owner(b, c);
         }

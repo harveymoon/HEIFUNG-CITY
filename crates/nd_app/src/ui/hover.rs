@@ -39,7 +39,7 @@ pub fn card(ctx: &egui::Context, sim: &Sim, ground: Option<nd_sim::Vec2>) {
             let shown = lot.building.filter(|_| b.construction.is_none() && b.demolition.is_none()).and_then(|id| sim.styles.style(id)).and_then(|s| nd_procgen::drawn_storeys(s, b.floors)).unwrap_or(b.floors);
             lines.push(Line::plain(format!("{}  ·  {} tier  ·  {} floors{}", lot.building.map_or(b.land_use, |id| w.shown_use(id)).label(), b.tier.label(), shown, if b.is_derelict() { "  ·  dilapidated" } else { "" })));
             lines.push(Line::plain(format!("homes {}/{}  ·  jobs {}/{}", b.households.len(), b.homes, b.workers.len(), b.jobs)));
-            if let Some(bz) = &b.business {
+            if let Some(bz) = &b.business() {
                 lines.push(Line::plain(format!("{}{}", bz.kind.label(), if bz.closed { "  (closed)" } else { "" })));
             }
             b.name.clone()

@@ -58,7 +58,7 @@ pub(super) fn find(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
                 if !contains(b.land_use.label(), &f_lu) || !contains(b.tier.label(), &f_tier) || !contains(&b.name, &f_name) {
                     continue;
                 }
-                if f_biz.is_some() && !b.business.as_ref().is_some_and(|z| contains(z.kind.label(), &f_biz)) {
+                if f_biz.is_some() && !b.business().is_some_and(|z| contains(z.kind.label(), &f_biz)) {
                     continue;
                 }
                 if f_site.is_some_and(|v| v != b.construction.is_some()) || f_plant.is_some_and(|v| v != b.plant.is_some()) || f_rail.is_some_and(|v| v != b.rail.is_some()) || f_depot.is_some_and(|v| v != b.depot) || f_derelict.is_some_and(|v| v != b.is_derelict()) {

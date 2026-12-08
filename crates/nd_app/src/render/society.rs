@@ -163,7 +163,7 @@ pub(super) fn society_items(w: &World) -> Vec<(ChunkKey, u64, Piece)> {
         let racks = racks_of.get(id).map(Vec::as_slice).unwrap_or(&[]);
         let clear = |q: SVec2| racks.iter().all(|&(a, b, _)| nd_sim::roads::project_on_segment(q, a, b).1.distance(q) > 2.6);
         let p = [off, -off, len * 0.5 - 1.0, -(len * 0.5 - 1.0)].into_iter().map(|o| base + along * o).find(|q| clear(*q)).unwrap_or(base + along * off);
-        let dumpster = b.homes == 0 || b.business.is_some();
+        let dumpster = b.homes == 0 || b.business().is_some();
         let seed = w.config.seed ^ (lot.center.x.to_bits() as u64).wrapping_mul(31) ^ lot.center.y.to_bits() as u64;
         let key = piece_key(("pile", [p.x, p.y, along.x, along.y, lot.front_dir.x, lot.front_dir.y].map(f32::to_bits), step, dumpster, seed));
         items.push((cell_of(p), key, Piece::Pile { p, along, front: lot.front_dir, step, dumpster, seed }));

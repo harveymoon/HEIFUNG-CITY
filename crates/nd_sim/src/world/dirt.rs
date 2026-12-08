@@ -117,7 +117,7 @@ impl World {
             let Some(l) = self.lots.get(b.lot) else { continue };
             // (Coal plants carry their own pollution and nuisance figures,
             // `PowerPlantKind::pollution`; the table is about industry.)
-            let (as_kind, d, activity) = if let Some(z) = &b.business {
+            let (as_kind, d, activity) = if let Some(z) = &b.business() {
                 let Some(k) = z.kind.industry() else { continue };
                 let d = z.kind.dirtiness();
                 if d < industry::DIRTY {
@@ -142,7 +142,7 @@ impl World {
     /// land use.
     pub fn neighbour_use(&self, b: BuildingId) -> Option<Neighbour> {
         let bld = self.buildings.get(b)?;
-        Some(match bld.business.as_ref().and_then(|z| z.kind.industry()) {
+        Some(match bld.business().and_then(|z| z.kind.industry()) {
             Some(k) => Neighbour::Industry(k),
             None => Neighbour::Land(bld.land_use),
         })
@@ -186,7 +186,7 @@ impl World {
             .filter_map(|(i, hit, distance)| {
                 let s = &self.dirty[i];
                 let src = self.buildings.get(s.building)?;
-                let what = match (&src.business, src.plant) {
+                let what = match (&src.business(), src.plant) {
                     (Some(z), _) => z.kind.label().to_string(),
                     (None, Some(k)) => k.label().to_string(),
                     _ => src.service.map_or("plant", |s| s.kind.label()).to_string(),
@@ -206,7 +206,7 @@ impl World {
             return None;
         }
         let mut parts = Vec::new();
-        if self.buildings.get(b).and_then(|x| x.business.as_ref()).is_some_and(|z| feels_in_output(z.kind)) {
+        if self.buildings.get(b).and_then(|x| x.business()).is_some_and(|z| feels_in_output(z.kind)) {
             parts.push(format!("food output −{:.0}%", 100.0 * ADJACENCY_OUTPUT_HIT * e));
         }
         parts.push(format!("land value −{:.2}", ADJACENCY_VALUE_HIT * e));
@@ -215,7 +215,7 @@ impl World {
 
     /// The output factor of a business from its dirty neighbours (1: none).
     pub(super) fn adjacency_output_factor(&self, b: BuildingId) -> f32 {
-        match self.buildings.get(b).and_then(|x| x.business.as_ref()) {
+        match self.buildings.get(b).and_then(|x| x.business()) {
             Some(z) if feels_in_output(z.kind) => 1.0 - ADJACENCY_OUTPUT_HIT * self.building_exposure(b),
             _ => 1.0,
         }

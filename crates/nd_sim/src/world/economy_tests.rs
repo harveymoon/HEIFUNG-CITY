@@ -32,7 +32,7 @@ fn vacant(w: &World) -> Vec<LotId> {
 }
 
 fn count(w: &World, k: BusinessKind) -> usize {
-    w.buildings.values().filter(|b| b.business.as_ref().is_some_and(|z| z.kind == k && !z.closed)).count()
+    w.buildings.values().filter(|b| b.business().is_some_and(|z| z.kind == k && !z.closed)).count()
 }
 
 /// One day of pressure: the reading at midnight, then a round of
@@ -67,8 +67,8 @@ fn outside_tows_grow_a_tow_company_and_enough_of_them_stop_it() {
     assert_eq!(count(&w, BusinessKind::TowYard), 1, "the outside tows opened one tow company, and only one");
     let p = w.pressure.reading(PressureKind::TowCompany).unwrap().clone();
     assert!(!p.wants_more(), "a company in town takes the pressure off: {p:?}");
-    let yard = w.buildings.values().find(|b| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::TowYard)).unwrap();
-    assert!(yard.business.as_ref().unwrap().origin.as_deref().is_some_and(|o| o.contains("out of town")), "it says why it opened");
+    let yard = w.buildings.values().find(|b| b.business().is_some_and(|z| z.kind == BusinessKind::TowYard)).unwrap();
+    assert!(yard.business().unwrap().origin.as_deref().is_some_and(|o| o.contains("out of town")), "it says why it opened");
     assert!(matches!(w.lots[yard.lot].land_use, LandUse::Industrial | LandUse::Commercial));
     // Far more than one company can take: a second one opens.
     for _ in 0..8 {
@@ -101,7 +101,7 @@ fn wrecks_open_repair_shops_until_the_work_is_covered() {
     // 25 wrecks a day is about three shops' work.
     assert!((2..=4).contains(&n), "repair shops opened to meet the wrecks: {seen:?}");
     assert_eq!(seen[seen.len() - 6..].iter().min(), seen[seen.len() - 6..].iter().max(), "and then it stops: {seen:?}");
-    let shop = w.buildings.values().find(|b| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Mechanic)).unwrap();
+    let shop = w.buildings.values().find(|b| b.business().is_some_and(|z| z.kind == BusinessKind::Mechanic)).unwrap();
     assert!(shop.floors <= 1, "a repair shop is a one-storey garage");
     assert!(matches!(w.lots[shop.lot].land_use, LandUse::Commercial | LandUse::Industrial));
     // Calm roads: the pressure falls.
@@ -119,9 +119,9 @@ fn a_kind_that_closed_broke_waits_before_another_is_tried() {
         w.enforcement.stats.tows_out_of_town_total += 14;
         day(&mut w);
     }
-    let yard = w.buildings.iter().find(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::TowYard)).map(|(id, _)| id).expect("a tow company");
+    let yard = w.buildings.iter().find(|(_, b)| b.business().is_some_and(|z| z.kind == BusinessKind::TowYard)).map(|(id, _)| id).expect("a tow company");
     // It goes under (as `daily_businesses` shuts it: closed, the count reset).
-    let z = w.buildings[yard].business.as_mut().unwrap();
+    let z = w.buildings[yard].business_mut().unwrap();
     z.closed = true;
     z.broke_days = 0;
     w.daily_pressure();
@@ -177,7 +177,7 @@ fn trash_companies_serve_what_the_city_misses_and_compete_on_price() {
         }
         w.clock.tick += 1440 * crate::pressure::SETTLE_DAYS;
     }
-    let companies: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::TrashCompany)).map(|(id, _)| id).collect();
+    let companies: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.business().is_some_and(|z| z.kind == BusinessKind::TrashCompany)).map(|(id, _)| id).collect();
     assert!(companies.len() >= 2, "several companies: {}", companies.len());
     for &c in &companies {
         w.finish_construction(c);
@@ -194,7 +194,7 @@ fn trash_companies_serve_what_the_city_misses_and_compete_on_price() {
         h.money = 1000.0;
     }
     w.daily_trash();
-    let takings: f32 = companies.iter().map(|c| w.buildings[*c].business.as_ref().unwrap().revenue_today).sum();
+    let takings: f32 = companies.iter().map(|c| w.buildings[*c].business().unwrap().revenue_today).sum();
     assert!(takings > 0.0 || w.households.is_empty(), "fees reach the companies");
 }
 
@@ -218,18 +218,18 @@ fn livestock_farms_feed_a_slaughterhouse() {
     for id in [farm, hens, abattoir] {
         let jobs = w.buildings[id].jobs as usize;
         w.buildings[id].workers = vec![CitizenId::default(); jobs];
-        w.buildings[id].business.as_mut().unwrap().money = 5000.0;
+        w.buildings[id].business_mut().unwrap().money = 5000.0;
     }
     // Feed for the herds.
-    w.buildings[farm].business.as_mut().unwrap().add(Resource::Grain, 400.0);
-    w.buildings[hens].business.as_mut().unwrap().add(Resource::Grain, 400.0);
+    w.buildings[farm].business_mut().unwrap().add(Resource::Grain, 400.0);
+    w.buildings[hens].business_mut().unwrap().add(Resource::Grain, 400.0);
     let mut minds = IdleMind;
     for _ in 0..(3 * 24 * 60) {
         w.tick(&mut minds);
         // Keep the herds fed and the staff on.
         if w.clock.tick % 600 == 0 {
             for id in [farm, hens] {
-                w.buildings[id].business.as_mut().unwrap().add(Resource::Grain, 100.0);
+                w.buildings[id].business_mut().unwrap().add(Resource::Grain, 100.0);
             }
         }
         for id in [farm, hens, abattoir] {
@@ -239,9 +239,9 @@ fn livestock_farms_feed_a_slaughterhouse() {
             }
         }
     }
-    let sold: u32 = [farm, hens].iter().map(|id| w.buildings[*id].business.as_ref().unwrap().deals).sum();
+    let sold: u32 = [farm, hens].iter().map(|id| w.buildings[*id].business().unwrap().deals).sum();
     assert!(sold > 0, "the farms sold livestock in town");
-    let ab = w.buildings[abattoir].business.as_ref().unwrap();
+    let ab = w.buildings[abattoir].business().unwrap();
     assert!(ab.stock_of(Resource::Meat) > 0.0 || ab.books.iter().any(|d| d.revenue > 0.0), "the slaughterhouse made meat");
     // The pressure sees the livestock and the slaughterhouse meeting it.
     let s = w.pressure.signals.livestock;
@@ -259,7 +259,7 @@ fn fish_from_a_fishing_port_is_gutted_and_made_into_fish_sticks() {
     for id in [quay, gut, sticks] {
         let jobs = w.buildings[id].jobs as usize;
         w.buildings[id].workers = vec![CitizenId::default(); jobs];
-        w.buildings[id].business.as_mut().unwrap().money = 5000.0;
+        w.buildings[id].business_mut().unwrap().money = 5000.0;
     }
     let mut minds = IdleMind;
     for _ in 0..(3 * 24 * 60) {
@@ -271,9 +271,9 @@ fn fish_from_a_fishing_port_is_gutted_and_made_into_fish_sticks() {
             }
         }
     }
-    let g = w.buildings[gut].business.as_ref().unwrap();
+    let g = w.buildings[gut].business().unwrap();
     assert!(g.deals > 0 || g.stock_of(Resource::Fillets) > 0.0, "the gutting shed made fillets");
-    let f = w.buildings[sticks].business.as_ref().unwrap();
+    let f = w.buildings[sticks].business().unwrap();
     assert!(f.stock_of(Resource::Meat) > 0.0 || f.books.iter().any(|d| d.revenue > 0.0), "fish sticks made");
     assert!(w.pressure.signals.fish > 0.0 && w.pressure.signals.fillets > 0.0);
 }
@@ -286,7 +286,7 @@ fn new_kinds_never_open_as_the_market_s_blind_pick() {
         w.tick(&mut minds);
     }
     for b in w.buildings.values() {
-        let Some(z) = &b.business else { continue };
+        let Some(z) = &b.business() else { continue };
         if z.kind.needs_site() {
             assert!(z.origin.is_some() || z.kind.industry().is_some(), "{:?} opened without a reason", z.kind);
         }
@@ -309,7 +309,7 @@ fn pressure_is_deterministic() {
                 w.tick(&mut minds);
             }
         }
-        let mut b: Vec<(String, String)> = w.buildings.values().map(|b| (b.name.clone(), b.business.as_ref().map(|z| z.kind.key()).unwrap_or_default())).collect();
+        let mut b: Vec<(String, String)> = w.buildings.values().map(|b| (b.name.clone(), b.business().map(|z| z.kind.key()).unwrap_or_default())).collect();
         b.sort();
         let tows_opened = w.pressure.opened_total.get("tow_company").copied().unwrap_or(0);
         (b, format!("{:?}", w.pressure.readings), w.economy.treasury, tows_opened)
@@ -364,7 +364,7 @@ fn an_old_save_loads_and_reads_its_pressures() {
         assert!(p.strength.is_finite() && p.wanted.is_finite() && !p.why.is_empty(), "{p:?}");
     }
     // Every business can say why it is there.
-    for (id, b) in w.buildings.iter().filter(|(_, b)| b.business.is_some()).take(50) {
+    for (id, b) in w.buildings.iter().filter(|(_, b)| b.business().is_some()).take(50) {
         let s = w.business_story(id).unwrap();
         assert!(!s.why.is_empty() && !s.doing.is_empty(), "{}", b.name);
     }

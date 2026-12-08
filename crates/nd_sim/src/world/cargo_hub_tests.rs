@@ -18,7 +18,7 @@ fn town() -> (World, BuildingId, LotId) {
     let b = w.lots[shop].building.unwrap();
     w.finish_construction(b);
     let jobs = w.buildings[b].jobs;
-    w.buildings[b].business = Some(Business::new(BusinessKind::Office, jobs));
+    w.buildings[b].put_business(Some(Business::new(BusinessKind::Office, jobs)));
     let site = w.lots.iter().filter(|(_, l)| l.building.is_none() && l.usable() && l.land_use == LandUse::Industrial && l.car_access()).max_by(|a, b| a.1.area().total_cmp(&b.1.area())).map(|(id, _)| id).unwrap();
     (w, b, site)
 }
@@ -46,7 +46,7 @@ fn a_hub_brings_imports_in_one_semi_and_delivers_them_on() {
     let h = w.build_cargo_hub(site).expect("hub placed");
     assert!(w.cargo_hub_works(h));
     assert!(w.fleet_capacity(h) >= 4, "the hub has bays for its lorries");
-    let stock0 = w.buildings[buyer].business.as_ref().unwrap().stock_of(Resource::Produce);
+    let stock0 = w.buildings[buyer].business().unwrap().stock_of(Resource::Produce);
     let before = edge_semis(&w, buyer);
     for _ in 0..3 {
         w.import(buyer, Resource::Produce, 10.0, 20.0);
@@ -59,7 +59,7 @@ fn a_hub_brings_imports_in_one_semi_and_delivers_them_on() {
     for _ in 0..600 {
         w.tick(&mut minds);
         trunks = trunks.max(w.cargo_hubs.stats.trunks_in_today);
-        let s = w.buildings[buyer].business.as_ref().unwrap().stock_of(Resource::Produce);
+        let s = w.buildings[buyer].business().unwrap().stock_of(Resource::Produce);
         if s >= stock0 + 30.0 - 0.01 {
             break;
         }
@@ -67,11 +67,11 @@ fn a_hub_brings_imports_in_one_semi_and_delivers_them_on() {
     assert_eq!(trunks, 1, "one semi for all three");
     assert_eq!(w.cargo_hubs.stats.long_haul_saved_today, 2);
     assert_eq!(w.cargo_hubs.stats.forwarded_today, 3);
-    let s = w.buildings[buyer].business.as_ref().unwrap().stock_of(Resource::Produce);
+    let s = w.buildings[buyer].business().unwrap().stock_of(Resource::Produce);
     assert!((s - stock0 - 30.0).abs() < 0.01, "all delivered: {s}");
     let st = &w.cargo_hubs.hubs[&h];
     assert!(st.waiting.is_empty() && st.trunk.is_empty() && st.ready.is_empty() && st.trunk_car.is_none());
-    assert!(w.buildings[h].business.as_ref().unwrap().money > 0.0, "handling fees");
+    assert!(w.buildings[h].business().unwrap().money > 0.0, "handling fees");
 }
 
 #[test]
@@ -100,13 +100,13 @@ fn a_closed_hub_sends_on_everything_it_held() {
     for _ in 0..2 {
         w.import(buyer, Resource::Produce, 10.0, 20.0);
     }
-    w.buildings[h].business.as_mut().unwrap().closed = true;
-    let inbound0 = w.buildings[buyer].business.as_ref().unwrap().inbound_of(Resource::Produce);
+    w.buildings[h].business_mut().unwrap().closed = true;
+    let inbound0 = w.buildings[buyer].business().unwrap().inbound_of(Resource::Produce);
     run(&mut w, 2);
     assert!(!w.cargo_hubs.hubs.contains_key(&h));
     // The two loads are on lorries to the buyer (or delivered).
     let on_road = w.traffic.cars.values().filter(|c| c.cargo.is_some_and(|x| x.to == buyer)).count();
-    let inbound1 = w.buildings[buyer].business.as_ref().unwrap().inbound_of(Resource::Produce);
+    let inbound1 = w.buildings[buyer].business().unwrap().inbound_of(Resource::Produce);
     assert!(on_road == 2 || inbound1 < inbound0, "{on_road} lorries, inbound {inbound0} -> {inbound1}");
 }
 

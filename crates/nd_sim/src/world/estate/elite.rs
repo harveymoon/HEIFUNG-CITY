@@ -106,8 +106,8 @@ impl World {
             let mut v: Vec<(f32, BuildingId)> = self
                 .buildings
                 .iter()
-                .filter(|(id, b)| b.business.as_ref().is_some_and(|z| !z.closed) && b.plot.owner.is_none() && self.may(*id, MarketAction::Buy).is_ok())
-                .map(|(id, b)| (b.business.as_ref().map_or(0.0, |z| z.money), id))
+                .filter(|(id, b)| b.business().is_some_and(|z| !z.closed) && b.plot.owner.is_none() && self.may(*id, MarketAction::Buy).is_ok())
+                .map(|(id, b)| (b.business().map_or(0.0, |z| z.money), id))
                 .collect();
             v.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
             v.into_iter().take(rng.random_range(1..=3usize)).map(|(_, id)| id).collect()

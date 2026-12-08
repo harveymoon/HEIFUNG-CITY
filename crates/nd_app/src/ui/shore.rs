@@ -58,7 +58,7 @@ pub fn lines(ui: &mut egui::Ui, w: &World, id: BuildingId) {
         if let Some(j) = w.shore.jetties.get(&id) {
             let loads = if j.kind == nd_sim::shore::JettyKind::Cargo { format!(" · {} loads landed by its own coasters, {} on the way", j.loads, w.shore.inbound.iter().filter(|(x, _, _)| *x == id).count()) } else { String::new() };
             hint(ui, &format!("its own {} on the {}{loads}", j.kind.label(), j.water.label()));
-        } else if let Some(k) = b.business.as_ref().and_then(|z| World::jetty_kind_for(z.kind)) {
+        } else if let Some(k) = b.business().and_then(|z| World::jetty_kind_for(z.kind)) {
             hint(ui, &format!("no {} yet: it builds one when it has the money and boats can work the water off it", k.label()));
         }
     }

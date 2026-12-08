@@ -21,7 +21,7 @@ fn main() {
     let mut v: Vec<_> = by.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1));
     for (b, n) in v.iter().take(8) {
-        let kind = w.buildings.get(*b).and_then(|x| x.business.as_ref()).map(|z| format!("{:?}", z.kind)).unwrap_or_else(|| "none/edge".into());
+        let kind = w.buildings.get(*b).and_then(|x| x.business()).map(|z| format!("{:?}", z.kind)).unwrap_or_else(|| "none/edge".into());
         println!("fleet {n:>4} from {} ({kind})", w.buildings.get(*b).map(|x| x.name.clone()).unwrap_or_else(|| format!("{b:?}")));
     }
     if std::env::var("FLEET_ONLY").is_ok() {

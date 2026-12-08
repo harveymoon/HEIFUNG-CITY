@@ -32,7 +32,7 @@ impl World {
 
     /// A contractor's yard that is open for work.
     pub fn is_contractor(&self, bid: BuildingId) -> bool {
-        self.buildings.get(bid).is_some_and(|b| b.operating() && b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Contractor && !z.closed))
+        self.buildings.get(bid).is_some_and(|b| b.operating() && b.business().is_some_and(|z| z.kind == BusinessKind::Contractor && !z.closed))
     }
 
     /// The crews a contractor runs (its staff in crews of `CREW_SIZE`).
@@ -152,7 +152,7 @@ impl World {
         let estimate = (materials * deliveries_left as f32 / Construction::DELIVERIES as f32) + labour * left;
         let mut best: Option<(f32, BuildingId, bool)> = None;
         for (id, b) in self.buildings.iter() {
-            let Some(z) = &b.business else { continue };
+            let Some(z) = &b.business() else { continue };
             if z.kind != BusinessKind::Contractor || z.closed || !b.operating() {
                 continue;
             }
@@ -310,9 +310,9 @@ impl World {
     fn buy_site_line(&mut self, site: BuildingId, at: Vec2, q: u8, yard: Option<BuildingId>, buyer: Account, r: Resource, want: f32) -> f32 {
         // The builder's own yard stock, in its own lorry.
         if let Some(y) = yard {
-            let have = self.buildings[y].business.as_ref().map_or(0.0, |z| z.stock_of(r));
+            let have = self.buildings[y].business().map_or(0.0, |z| z.stock_of(r));
             if have >= want {
-                let got = self.buildings[y].business.as_mut().expect("it has stock, so a business").take(r, want);
+                let got = self.buildings[y].business_mut().expect("it has stock, so a business").take(r, want);
                 self.book_site_load(site, q, r, got);
                 self.queue_truck(TruckOrigin::Building(y), Cargo { from: y, to: site, resource: r, amount: got, price: 0.0 }, SITE_LORRY_COLOR);
                 self.builders.today.yard_loads += 1;
@@ -323,11 +323,11 @@ impl World {
         // [K34] Steel cut from old boxes at a scrap yard goes in first.
         if src == Some(Resource::Metal) {
             if let Some(sy) = self.scrap_steel_for(at, want) {
-                let got = self.buildings[sy].business.as_mut().expect("scrap_steel_for picks a scrap business").take(Resource::Metal, want);
+                let got = self.buildings[sy].business_mut().expect("scrap_steel_for picks a scrap business").take(Resource::Metal, want);
                 if got > 0.0 {
                     let cost = got * Resource::Metal.base_price();
                     self.pay_for_materials(buyer, yard, Account::Business(sy), cost);
-                    if let Some(z) = self.buildings[sy].business.as_mut() {
+                    if let Some(z) = self.buildings[sy].business_mut() {
                         z.revenue_today += cost;
                         z.deals += 1;
                     }
@@ -349,11 +349,11 @@ impl World {
             _ => false,
         };
         if let (true, Some((m, price))) = (use_merchant, merchant) {
-            let got = self.buildings[m].business.as_mut().expect("merchant_with picks a business").take(r, want);
+            let got = self.buildings[m].business_mut().expect("merchant_with picks a business").take(r, want);
             if got > 0.0 {
                 let cost = got * price;
                 self.pay_for_materials(buyer, yard, Account::Business(m), cost);
-                if let Some(z) = self.buildings[m].business.as_mut() {
+                if let Some(z) = self.buildings[m].business_mut() {
                     z.revenue_today += cost;
                     z.deals += 1;
                 }
@@ -367,11 +367,11 @@ impl World {
                 return want - got;
             }
         } else if let Some((seller, price, s)) = maker {
-            let got = self.buildings[seller].business.as_mut().expect("maker_of picks a business").take(s, want);
+            let got = self.buildings[seller].business_mut().expect("maker_of picks a business").take(s, want);
             if got > 0.0 {
                 let cost = got * price;
                 self.pay_for_materials(buyer, yard, Account::Business(seller), cost);
-                if let Some(z) = self.buildings[seller].business.as_mut() {
+                if let Some(z) = self.buildings[seller].business_mut() {
                     z.revenue_today += cost;
                     z.deals += 1;
                 }
@@ -398,18 +398,18 @@ impl World {
     fn merchant_with(&self, r: Resource, at: Vec2, want: f32) -> Option<(BuildingId, f32)> {
         self.buildings
             .iter()
-            .filter(|(_, b)| b.operating() && b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::BuildersMerchant && !z.closed && z.stock_of(r) >= want))
+            .filter(|(_, b)| b.operating() && b.business().is_some_and(|z| z.kind == BusinessKind::BuildersMerchant && !z.closed && z.stock_of(r) >= want))
             .filter_map(|(m, b)| self.lots.get(b.lot).map(|l| (m, b, l.center.distance(at))))
             .filter(|(_, _, d)| *d <= bld::LOCAL_REACH)
             .min_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)))
-            .map(|(m, b, _)| (m, b.business.as_ref().map_or(0.0, |z| z.sell_price(r, b.jobs))))
+            .map(|(m, b, _)| (m, b.business().map_or(0.0, |z| z.sell_price(r, b.jobs))))
     }
 
     /// The buyer of a site's materials pays the seller; a contractor books
     /// it as spending.
     fn pay_for_materials(&mut self, buyer: Account, yard: Option<BuildingId>, to: Account, cost: f32) {
         self.transfer(buyer, to, cost, Kind::Building);
-        if let Some(z) = yard.and_then(|y| self.buildings.get_mut(y)).and_then(|b| b.business.as_mut()) {
+        if let Some(z) = yard.and_then(|y| self.buildings.get_mut(y)).and_then(|b| b.business_mut()) {
             z.spend_today += cost;
         }
     }
@@ -430,7 +430,7 @@ impl World {
                     return;
                 }
                 self.transfer(payer, Account::Business(y), due, Kind::Building);
-                if let Some(z) = self.buildings.get_mut(y).and_then(|b| b.business.as_mut()) {
+                if let Some(z) = self.buildings.get_mut(y).and_then(|b| b.business_mut()) {
                     z.revenue_today += due;
                     z.deals += 1;
                 }
@@ -495,7 +495,7 @@ impl World {
             .buildings
             .iter()
             .filter(|(_, b)| b.operating())
-            .filter_map(|(id, b)| b.business.as_ref().filter(|z| !z.closed && matches!(z.kind, BusinessKind::Contractor | BusinessKind::BuildersMerchant)).map(|z| (id, z.kind)))
+            .filter_map(|(id, b)| b.business().filter(|z| !z.closed && matches!(z.kind, BusinessKind::Contractor | BusinessKind::BuildersMerchant)).map(|z| (id, z.kind)))
             .collect();
         if ids.is_empty() {
             return;
@@ -522,13 +522,13 @@ impl World {
         // line does not empty the till before the racks are all stocked.
         let short = materials
             .iter()
-            .filter(|r| self.buildings[id].business.as_ref().is_some_and(|z| z.stock_of(**r) + z.inbound_of(**r) < target * bld::MERCHANT_REORDER))
+            .filter(|r| self.buildings[id].business().is_some_and(|z| z.stock_of(**r) + z.inbound_of(**r) < target * bld::MERCHANT_REORDER))
             .count()
             .max(1) as f32;
-        let budget = self.buildings[id].business.as_ref().map_or(0.0, |z| z.money.max(0.0)) / short;
+        let budget = self.buildings[id].business().map_or(0.0, |z| z.money.max(0.0)) / short;
         for &r in materials {
             let (stock, inbound, money) = {
-                let z = self.buildings[id].business.as_ref().expect("a merchant: a business");
+                let z = self.buildings[id].business().expect("a merchant: a business");
                 (z.stock_of(r), z.inbound_of(r), z.money)
             };
             if stock + inbound >= target * bld::MERCHANT_REORDER {
@@ -544,15 +544,15 @@ impl World {
             // From a maker of what it is made from (`local_from`), else imported.
             let src = crate::catalogue::local_source(r);
             if let Some((seller, price, s)) = src.and_then(|s| self.maker_of(s, at, want, id).map(|(m, p)| (m, p, s))) {
-                let got = self.buildings[seller].business.as_mut().expect("maker_of picks a business").take(s, want);
+                let got = self.buildings[seller].business_mut().expect("maker_of picks a business").take(s, want);
                 if got > 0.0 {
                     let cost = got * price;
                     self.transfer(Account::Business(id), Account::Business(seller), cost, Kind::Supplies);
-                    if let Some(z) = self.buildings[seller].business.as_mut() {
+                    if let Some(z) = self.buildings[seller].business_mut() {
                         z.revenue_today += cost;
                         z.deals += 1;
                     }
-                    if let Some(z) = self.buildings[id].business.as_mut() {
+                    if let Some(z) = self.buildings[id].business_mut() {
                         z.spend_today += cost;
                     }
                     self.economy.market.deals_today += 1;
@@ -568,7 +568,7 @@ impl World {
                 self.pay_city(Account::Business(id), Flow::ImportDuty, duty, None);
                 self.economy.taxes.duty_today += duty;
             }
-            if let Some(z) = self.buildings[id].business.as_mut() {
+            if let Some(z) = self.buildings[id].business_mut() {
                 z.spend_today += cost + duty;
             }
             self.economy.taxes.note_import(r, want);
@@ -587,7 +587,7 @@ impl World {
                 continue;
             }
             let Some(b) = self.buildings.get(id) else { continue };
-            let Some(z) = &b.business else { continue };
+            let Some(z) = &b.business() else { continue };
             if z.closed || !b.operating() || z.kind == BusinessKind::BuildersMerchant || z.stock_of(r) < amount * 0.5 {
                 continue;
             }
@@ -610,7 +610,7 @@ impl World {
         let target = bld::YARD_UNITS_PER_CREW * crews as f32;
         for &r in materials {
             let (stock, inbound, money) = {
-                let z = self.buildings[id].business.as_ref().expect("a builder's yard: a business");
+                let z = self.buildings[id].business().expect("a builder's yard: a business");
                 (z.stock_of(r), z.inbound_of(r), z.money)
             };
             if stock + inbound >= target * 0.5 {
@@ -620,28 +620,28 @@ impl World {
             let merchant = self
                 .buildings
                 .iter()
-                .filter(|(_, b)| b.operating() && b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::BuildersMerchant && !z.closed && z.stock_of(r) >= want * 0.5))
+                .filter(|(_, b)| b.operating() && b.business().is_some_and(|z| z.kind == BusinessKind::BuildersMerchant && !z.closed && z.stock_of(r) >= want * 0.5))
                 .filter_map(|(m, b)| self.lots.get(b.lot).map(|l| (m, l.center.distance(at))))
                 .filter(|(_, d)| *d <= bld::LOCAL_REACH)
                 .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
                 .map(|(m, _)| m);
             let Some(m) = merchant else { continue };
             let jobs = self.buildings[m].jobs;
-            let price = self.buildings[m].business.as_ref().map_or(0.0, |z| z.sell_price(r, jobs));
+            let price = self.buildings[m].business().map_or(0.0, |z| z.sell_price(r, jobs));
             // What it can pay for, of what the racks hold.
-            let have = self.buildings[m].business.as_ref().map_or(0.0, |z| z.stock_of(r));
+            let have = self.buildings[m].business().map_or(0.0, |z| z.stock_of(r));
             let want = want.min(have).min(money.max(0.0) / price.max(0.01)).floor();
             if want < target * 0.25 {
                 continue;
             }
-            let got = self.buildings[m].business.as_mut().expect("merchant_with picks a business").take(r, want);
+            let got = self.buildings[m].business_mut().expect("merchant_with picks a business").take(r, want);
             let cost = got * price;
             self.transfer(Account::Business(id), Account::Business(m), cost, Kind::Supplies);
-            if let Some(z) = self.buildings[m].business.as_mut() {
+            if let Some(z) = self.buildings[m].business_mut() {
                 z.revenue_today += cost;
                 z.deals += 1;
             }
-            if let Some(z) = self.buildings[id].business.as_mut() {
+            if let Some(z) = self.buildings[id].business_mut() {
                 z.spend_today += cost;
             }
             self.builders.today.trade_sales += cost;
@@ -665,7 +665,7 @@ impl World {
         t.merchants = 0;
         t.merchant_takings = 0.0;
         for b in self.buildings.values() {
-            let Some(z) = &b.business else { continue };
+            let Some(z) = &b.business() else { continue };
             if z.closed || !b.operating() {
                 continue;
             }
@@ -701,12 +701,12 @@ impl World {
             .buildings
             .iter()
             .filter(|(_, b)| b.operating())
-            .filter(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Contractor && !z.closed && z.crews_hired < bld::MAX_HIRED_CREWS))
+            .filter(|(_, b)| b.business().is_some_and(|z| z.kind == BusinessKind::Contractor && !z.closed && z.crews_hired < bld::MAX_HIRED_CREWS))
             .map(|(id, _)| id)
             .collect();
         for id in ids {
             let b = &self.buildings[id];
-            let z = b.business.as_ref().unwrap();
+            let z = b.business().unwrap();
             let crews = bld::crews(b.workers.len());
             let busy = load.get(&id).copied().unwrap_or(0);
             // Staffed up to what it has (no crew still to fill) and full.
@@ -714,7 +714,7 @@ impl World {
             if crews == 0 || !staffed || busy < crews * bld::SITES_PER_CREW || z.money < bld::HIRE_CUSHION * (crews + 1) as f32 {
                 continue;
             }
-            if let Some(z) = self.buildings[id].business.as_mut() {
+            if let Some(z) = self.buildings[id].business_mut() {
                 z.crews_hired += 1;
             }
             self.buildings[id].recompute_capacity();

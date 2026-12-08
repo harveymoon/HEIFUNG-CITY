@@ -84,14 +84,14 @@ pub fn report(w: &World) -> Value {
                 "gallery": key_str(o.gallery), "name": w.buildings.get(o.gallery).map(|b| b.name.clone()), "from_tick": o.from, "until_tick": o.until,
                 "on_now": o.on_at(w.clock.tick), "invited": o.invited.len(), "visitors": o.visitors, "donations": round(o.donations), "sales": o.sales,
             })).collect::<Vec<_>>(),
-            "galleries_wanting_to_expand": w.buildings.iter().filter(|(_, b)| b.business.as_ref().is_some_and(|z| z.wants_expand)).map(|(id, _)| key_str(id)).collect::<Vec<_>>(),
+            "galleries_wanting_to_expand": w.buildings.iter().filter(|(_, b)| b.business().is_some_and(|z| z.wants_expand)).map(|(id, _)| key_str(id)).collect::<Vec<_>>(),
         },
         "waterfront": {
             "boats_out": sc.boats_out, "berth_fees_last_night": round(sc.berth_fees_today),
             "docks": w.ports.ports.values().filter(|p| p.kind.business().is_some()).map(|p| json!({
                 "kind": format!("{:?}", p.kind), "label": p.kind.label(), "building": p.building.map(key_str), "pos": v2(p.center), "works": p.works(),
                 "berths": p.kind.berths(), "boats_out": p.building.map_or(0, |b| w.ports.ships.values().filter(|s| s.port == b).count() + w.fleet(b).map_or(0, |f| f.at_sea()) + w.boats.boats.values().filter(|x| x.dock == b && x.trip.is_some()).count()),
-                "open": p.building.and_then(|b| w.buildings.get(b)).and_then(|b| b.business.as_ref()).is_some_and(|z| !z.closed),
+                "open": p.building.and_then(|b| w.buildings.get(b)).and_then(|b| b.business()).is_some_and(|z| !z.closed),
             })).collect::<Vec<_>>(),
         },
         "repairs_today": round(sc.repairs_today), "bike_repairs_today": round(sc.bike_repairs_today),
@@ -101,7 +101,7 @@ pub fn report(w: &World) -> Value {
 /// A building's `story`: why its business is there and how it is doing.
 pub fn story(w: &World, id: BuildingId) -> Value {
     let Some(s) = w.business_story(id) else { return Value::Null };
-    let z = w.buildings.get(id).and_then(|b| b.business.as_ref());
+    let z = w.buildings.get(id).and_then(|b| b.business());
     json!({
         "why": s.why, "doing": s.doing, "struggling": s.struggling, "wants_expand": s.wants_expand,
         "opened_by_pressure": z.and_then(|z| PressureKind::of_business(z.kind)).map(|p| p.key()),

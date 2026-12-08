@@ -172,7 +172,7 @@ impl World {
         if !b.operating() || b.is_special() || b.is_parking() || b.is_derelict() || b.land_use == LandUse::Park {
             return false;
         }
-        if b.business.as_ref().is_some_and(|z| z.closed) || (b.business.is_none() && b.homes == 0) {
+        if b.business().is_some_and(|z| z.closed) || (b.business().is_none() && b.homes == 0) {
             return false;
         }
         if self.vehicles.market.car_park_of(bid).is_some() {
@@ -206,7 +206,7 @@ impl World {
         let has_till = self.business_account(bid).is_some();
         let cost = (self.plot_price(lot_id) * super::land_assembly::LAND_DEPOSIT) as f32 + crate::parking_layout::surface_capacity(&self.lots[lot_id]) as f32 * PAVE_PER_SPACE;
         let alley = if self.lots[lot_id].landlocked { self.alley_way(bid, lot_id).map_or(0.0, |w| self.alley_cost(w)) } else { 0.0 };
-        if has_till && self.buildings[bid].business.as_ref().map_or(0.0, |z| z.money) < cost + alley + 200.0 {
+        if has_till && self.buildings[bid].business().map_or(0.0, |z| z.money) < cost + alley + 200.0 {
             return None;
         }
         // The plot behind has no street: the alley first (the ground is
@@ -256,7 +256,7 @@ impl World {
         let park = self.place_special(lot_id, name.clone(), 0, spaces, |b| {
             b.tier = tier;
             b.floors = 0;
-            b.business = Some(Business::new(BusinessKind::Parking, 0));
+            b.put_business(Some(Business::new(BusinessKind::Parking, 0)));
             b.parking_price = 0.0;
             b.land_use = if matches!(land_use, LandUse::Residential | LandUse::Commercial | LandUse::Industrial | LandUse::Entertainment) { land_use } else { LandUse::Commercial };
             b.plot.owner = owner;
@@ -269,7 +269,7 @@ impl World {
         let what = if landlocked { "the plot behind, with an alley to it," } else { "the plot next door" };
         self.social.push_news(tick, format!("🅿 {} bought {what} for a car park of its own ({spaces} spaces).", self.buildings[bid].name), pos, None);
         let by = self.buildings[bid].name.clone();
-        if let Some(z) = self.buildings[park].business.as_mut() {
+        if let Some(z) = self.buildings[park].business_mut() {
             z.origin = Some(format!("Bought by {by} for its own people: they kept circling for a space."));
         }
         Some(park)

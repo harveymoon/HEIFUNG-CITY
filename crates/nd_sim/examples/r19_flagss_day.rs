@@ -10,7 +10,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut w = nd_sim::World::read_save(&args[1]).expect("load");
     let hours: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(24);
-    let lots = |w: &nd_sim::World| w.buildings.values().filter(|b| b.business.as_ref().is_some_and(|z| z.kind == nd_sim::BusinessKind::FleetLot)).count();
+    let lots = |w: &nd_sim::World| w.buildings.values().filter(|b| b.business().is_some_and(|z| z.kind == nd_sim::BusinessKind::FleetLot)).count();
     let (pop0, cash0, lots0) = (w.citizens.len(), w.economy.treasury, lots(&w));
     println!("start day {} {:02}:{:02} people {pop0} treasury {cash0:.0} fleet lots {lots0}", w.clock.day() + 1, w.clock.hour(), w.clock.minute_of_day() % 60);
     let mut minds = HybridMind::new(Box::new(MockBackend::default()));

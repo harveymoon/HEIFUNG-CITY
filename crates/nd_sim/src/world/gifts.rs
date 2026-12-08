@@ -258,7 +258,7 @@ mod tests {
         for &b in others.iter().chain(std::iter::once(&shop)) {
             let mut z = crate::market::Business::new(crate::market::BusinessKind::Grocery, 4);
             z.owner = Some(id);
-            w.buildings[b].business = Some(z);
+            w.buildings[b].put_business(Some(z));
         }
         let h = w.holdings_of(id);
         assert_eq!(h.len(), 4, "home, work (also owned, listed once), two more: {h:?}");

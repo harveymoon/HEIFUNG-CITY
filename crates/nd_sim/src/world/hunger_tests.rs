@@ -17,7 +17,7 @@ fn clear_freight(w: &mut World) {
         w.traffic.remove_car(c);
     }
     for b in w.buildings.values_mut() {
-        if let Some(z) = b.business.as_mut() {
+        if let Some(z) = b.business_mut() {
             z.inbound.clear();
         }
     }
@@ -47,7 +47,7 @@ fn grocer_street() -> (World, BuildingId, BuildingId) {
     let ids: Vec<BuildingId> = shops.iter().map(|l| w.lots[*l].building.unwrap()).collect();
     for &b in &ids {
         let jobs = w.buildings[b].jobs;
-        w.buildings[b].business = Some(Business::new(BusinessKind::Grocery, jobs));
+        w.buildings[b].put_business(Some(Business::new(BusinessKind::Grocery, jobs)));
     }
     let mut minds = IdleMind;
     for _ in 0..900 {
@@ -69,9 +69,9 @@ fn a_lost_order_is_written_off_and_the_grocer_orders_again() {
     let (mut w, lost, real) = grocer_street();
     clear_freight(&mut w);
     for g in [lost, real] {
-        w.buildings[g].business.as_mut().unwrap().stock.insert(Resource::Produce, 0.0);
+        w.buildings[g].business_mut().unwrap().stock.insert(Resource::Produce, 0.0);
     }
-    w.buildings[lost].business.as_mut().unwrap().inbound.insert(Resource::Produce, 50.0);
+    w.buildings[lost].business_mut().unwrap().inbound.insert(Resource::Produce, 50.0);
     w.note_inbound(real, Resource::Produce, 40.0);
     let q = super::delivery_hours::QueuedTruck { due: u64::MAX, from: None, cargo: Cargo { from: BuildingId::default(), to: real, resource: Resource::Produce, amount: 40.0, price: 0.0 }, color: 0, held: 0 };
     w.freight_queue.push(q);
@@ -80,11 +80,11 @@ fn a_lost_order_is_written_off_and_the_grocer_orders_again() {
     let off = w.audit_inbound();
     assert!((off - 50.0).abs() < 0.01, "the second writes the lost order off, got {off}");
     assert_eq!(w.economy.market.food.today.written_off, off, "counted");
-    assert_eq!(w.buildings[lost].business.as_ref().unwrap().inbound_of(Resource::Produce), 0.0);
-    assert_eq!(w.buildings[real].business.as_ref().unwrap().inbound_of(Resource::Produce), 40.0, "a load on its way keeps its booking");
+    assert_eq!(w.buildings[lost].business().unwrap().inbound_of(Resource::Produce), 0.0);
+    assert_eq!(w.buildings[real].business().unwrap().inbound_of(Resource::Produce), 40.0, "a load on its way keeps its booking");
     // The next restock orders produce for the grocer again.
     w.hourly_economy();
-    let z = w.buildings[lost].business.as_ref().unwrap();
+    let z = w.buildings[lost].business().unwrap();
     assert!(z.inbound_of(Resource::Produce) + z.stock_of(Resource::Produce) > 0.0, "the grocer orders produce again");
 }
 
@@ -102,7 +102,7 @@ fn a_booking_unanswered_once_is_kept() {
     assert_eq!(w.audit_inbound(), 0.0, "unanswered once: noted");
     w.freight_queue.push(q);
     assert_eq!(w.audit_inbound(), 0.0, "answered again: nothing written off");
-    assert_eq!(w.buildings[g].business.as_ref().unwrap().inbound_of(Resource::Dairy), 30.0);
+    assert_eq!(w.buildings[g].business().unwrap().inbound_of(Resource::Dairy), 30.0);
     assert!(w.inbound_unanswered.is_empty());
 }
 
@@ -111,8 +111,8 @@ fn a_booking_unanswered_once_is_kept() {
 #[test]
 fn a_hub_load_that_never_comes_goes_by_road() {
     let (mut w, buyer, hub) = grocer_street();
-    w.buildings[buyer].business.as_mut().unwrap().inbound.clear();
-    let before = w.buildings[buyer].business.as_ref().unwrap().stock_of(Resource::Flour);
+    w.buildings[buyer].business_mut().unwrap().inbound.clear();
+    let before = w.buildings[buyer].business().unwrap().stock_of(Resource::Flour);
     w.note_inbound(buyer, Resource::Flour, 12.0);
     w.note_inbound(buyer, Resource::Flour, 7.0);
     w.clock.tick += 3 * 1440;
@@ -124,7 +124,7 @@ fn a_hub_load_that_never_comes_goes_by_road() {
     assert_eq!(w.cargo_hubs.hubs[&hub].inbound, vec![fresh], "the fresh load is still expected");
     // By road: a lorry on its way to the buyer with it, or (no road in
     // from the edge) handed over at once.
-    let z = w.buildings[buyer].business.as_ref().unwrap();
+    let z = w.buildings[buyer].business().unwrap();
     let lorry = w.traffic.cars.values().any(|c| c.cargo.is_some_and(|c| c.to == buyer && c.resource == Resource::Flour && c.amount == 12.0));
     let handed = z.stock_of(Resource::Flour) >= before + 12.0 && z.inbound_of(Resource::Flour) == 7.0;
     assert!(lorry || handed, "the late load comes by road");
@@ -195,7 +195,7 @@ fn hunger_asks_for_grocers_and_places_to_eat_where_people_are_hungry() {
     assert_eq!(w.hunger_business(lot, LandUse::Commercial, 6), None, "nobody hungry: no ask");
     // The town's head count is covered: no grocer by it alone.
     w.economy.homes_building = 0;
-    let jobs_now: f32 = w.buildings.values().filter(|b| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Grocery)).map(|b| b.jobs as f32).sum();
+    let jobs_now: f32 = w.buildings.values().filter(|b| b.business().is_some_and(|z| z.kind == BusinessKind::Grocery)).map(|b| b.jobs as f32).sum();
     assert!(jobs_now >= w.grocery_jobs_needed(), "two grocers cover this street");
     assert!(!w.kinds_viable(&[BusinessKind::Grocery], Some(6)).contains(&BusinessKind::Grocery), "fed: no more grocers");
     // Forty hungry living round the lot.
@@ -210,7 +210,7 @@ fn hunger_asks_for_grocers_and_places_to_eat_where_people_are_hungry() {
     assert!(super::food_need::FOOD_KINDS.contains(&k), "{k:?}");
     // Built on, it opens as one, and counts as opened for hunger.
     let id = w.build_on_as(lot, None).expect("built");
-    let kind = w.buildings[id].business.as_ref().map(|z| z.kind);
+    let kind = w.buildings[id].business().map(|z| z.kind);
     assert!(kind.is_some_and(|k| super::food_need::FOOD_KINDS.contains(&k)), "opened as {kind:?}");
     assert_eq!(w.food_need.opened_total, 1);
     // Not on industrial land, and not far from the hungry.
@@ -227,7 +227,7 @@ fn a_bare_grocer_where_people_are_hungry_buys_groceries_in() {
     let run = |hungry: bool| {
         let (mut w, bare, full) = grocer_street();
         for g in [bare, full] {
-            let z = w.buildings[g].business.as_mut().unwrap();
+            let z = w.buildings[g].business_mut().unwrap();
             z.stock.clear();
             z.inbound.clear();
             z.money = 10_000.0;
@@ -236,7 +236,7 @@ fn a_bare_grocer_where_people_are_hungry_buys_groceries_in() {
         for r in [Resource::Produce, Resource::Flour, Resource::Meat, Resource::Dairy] {
             w.note_inbound(bare, r, 500.0);
         }
-        w.buildings[full].business.as_mut().unwrap().add(Resource::Groceries, 5_000.0);
+        w.buildings[full].business_mut().unwrap().add(Resource::Groceries, 5_000.0);
         if hungry {
             let mut today = BTreeMap::new();
             today.insert(FoodNeed::cell_of(w.lots[w.buildings[bare].lot].center), 60.0);
@@ -244,7 +244,7 @@ fn a_bare_grocer_where_people_are_hungry_buys_groceries_in() {
         }
         w.economy.market.food.today = Default::default();
         w.hourly_economy();
-        (w.economy.market.food.today.imported, w.buildings[bare].business.as_ref().unwrap().inbound_of(Resource::Groceries))
+        (w.economy.market.food.today.imported, w.buildings[bare].business().unwrap().inbound_of(Resource::Groceries))
     };
     let (imported, inbound) = run(true);
     assert!(imported > 0.0 && inbound > 0.0, "hungry round it: groceries bought in ({imported}, {inbound})");
@@ -261,7 +261,7 @@ fn a_shut_shop_where_people_are_hungry_becomes_a_grocer() {
     let jobs = w.buildings[shop].jobs;
     let mut z = Business::new(BusinessKind::GadgetShop, jobs);
     z.closed = true;
-    w.buildings[shop].business = Some(z);
+    w.buildings[shop].put_business(Some(z));
     let c = FoodNeed::cell_of(w.lots[w.buildings[shop].lot].center);
     let hungry_at = |w: &mut World, cell: (i32, i32), hungry: u32| {
         w.food_need = FoodNeed::default();
@@ -276,7 +276,7 @@ fn a_shut_shop_where_people_are_hungry_becomes_a_grocer() {
     assert_eq!(w.daily_food_retool(), 0, "nobody hungry round the shop");
     hungry_at(&mut w, c, 300);
     assert_eq!(w.daily_food_retool(), 1, "hungry round it: it becomes a grocer");
-    let z = w.buildings[shop].business.as_ref().unwrap();
+    let z = w.buildings[shop].business().unwrap();
     assert_eq!((z.kind, z.closed), (BusinessKind::Grocery, false));
     assert!(z.origin.as_deref().is_some_and(|o| o.contains("hungry")));
     assert_eq!(w.food_need.opened_total, 1);
@@ -294,17 +294,17 @@ fn a_trading_shop_keeps_its_building_up() {
         w.buildings[b].condition = 0.25;
     }
     assert!(!w.buildings[shop].takes_customers(), "derelict: no customers");
-    w.buildings[shop].business.as_mut().unwrap().money = 1_000.0;
-    w.buildings[other].business.as_mut().unwrap().money = 5.0;
-    w.buildings[other].business.as_mut().unwrap().stock.clear();
+    w.buildings[shop].business_mut().unwrap().money = 1_000.0;
+    w.buildings[other].business_mut().unwrap().money = 5.0;
+    w.buildings[other].business_mut().unwrap().stock.clear();
     let jobs = w.buildings[shop].jobs.max(1) as f32;
     w.keep_up_shop(shop);
     w.keep_up_shop(other);
     assert!(w.buildings[shop].condition >= 0.8 && w.buildings[shop].takes_customers(), "repaired and open to customers");
-    assert!((w.buildings[shop].business.as_ref().unwrap().money - (1_000.0 - 20.0 * jobs)).abs() < 0.01, "paid for it");
+    assert!((w.buildings[shop].business().unwrap().money - (1_000.0 - 20.0 * jobs)).abs() < 0.01, "paid for it");
     assert_eq!(w.buildings[other].condition, 0.25, "nothing to pay with: it runs down");
     // Full shelves pay for it when the till is empty.
-    w.buildings[other].business.as_mut().unwrap().add(Resource::Groceries, 500.0);
+    w.buildings[other].business_mut().unwrap().add(Resource::Groceries, 500.0);
     w.keep_up_shop(other);
     assert!(w.buildings[other].condition >= 0.8, "its stock pays");
 
@@ -378,7 +378,7 @@ fn a_brownout_powers_the_food_chain_first() {
         b.tier = crate::buildings::Tier::Low;
         b.jobs = 8;
         b.floors = 1;
-        b.business = Some(Business::new(k, 8));
+        b.put_business(Some(Business::new(k, 8)));
     }
     for b in w.buildings.values_mut() {
         if b.lot != ind[0] && b.lot != ind[1] {
@@ -386,7 +386,7 @@ fn a_brownout_powers_the_food_chain_first() {
             b.tier = crate::buildings::Tier::High;
             // Towers of flats and offices: none of them feeds anyone (the
             // market may have opened a farm on the other industrial lots).
-            b.business = None;
+            b.put_business(None);
         }
     }
     let order: Vec<BuildingId> = w.power_order(18.0, 20.0).into_iter().map(|(id, _)| id).collect();
@@ -394,7 +394,7 @@ fn a_brownout_powers_the_food_chain_first() {
     assert_eq!(at(farm), 0, "the cheap farm is powered before the towers");
     assert!(at(quarry) > order.len() / 2, "the quarry after every tower");
     // The farm shut, it waits its turn by tier like anyone.
-    w.buildings[farm].business.as_mut().unwrap().closed = true;
+    w.buildings[farm].business_mut().unwrap().closed = true;
     let order: Vec<BuildingId> = w.power_order(18.0, 20.0).into_iter().map(|(id, _)| id).collect();
     assert!(order.iter().position(|x| *x == farm).unwrap() > 0);
 }
@@ -408,7 +408,7 @@ fn a_shut_tenant_where_people_are_hungry_becomes_a_grocer() {
     let jobs = w.buildings[shop].jobs;
     let mut z = Business::new(BusinessKind::NoodleBar, jobs);
     z.closed = true;
-    w.buildings[shop].business = Some(z);
+    w.buildings[shop].put_business(Some(z));
     w.buildings[shop].unit_of = Some(other);
     assert!(w.buildings[shop].is_tenant());
     let c = FoodNeed::cell_of(w.lots[w.buildings[shop].lot].center);
@@ -416,7 +416,7 @@ fn a_shut_tenant_where_people_are_hungry_becomes_a_grocer() {
     today.insert(c, 60.0);
     w.food_need.blend(&today, 300, 1000);
     assert_eq!(w.daily_food_retool(), 1, "the shut tenant turns grocer");
-    assert_eq!(w.buildings[shop].business.as_ref().map(|z| (z.kind, z.closed)), Some((BusinessKind::Grocery, false)));
+    assert_eq!(w.buildings[shop].business().map(|z| (z.kind, z.closed)), Some((BusinessKind::Grocery, false)));
     use super::food_need::{food_retools_today, FOOD_RETOOLS_MAX, FOOD_RETOOLS_PER_DAY};
     assert_eq!(food_retools_today(0), FOOD_RETOOLS_PER_DAY);
     assert_eq!(food_retools_today(3_500), FOOD_RETOOLS_PER_DAY + 3);
@@ -435,8 +435,8 @@ fn the_hunger_map_counts_homes_and_sellers() {
         c.satiety = if i % 2 == 0 { 0.1 } else { 0.9 };
         c.hungry_days = if i == 0 { 2 } else { 0 };
     }
-    w.buildings[shop].business.as_mut().unwrap().stock.clear();
-    w.buildings[other].business.as_mut().unwrap().add(Resource::Groceries, 50.0);
+    w.buildings[shop].business_mut().unwrap().stock.clear();
+    w.buildings[other].business_mut().unwrap().add(Resource::Groceries, 50.0);
     let m = w.hunger_map();
     let housed: u32 = m.homes.iter().map(|h| h.residents).sum();
     assert_eq!(housed, m.residents);

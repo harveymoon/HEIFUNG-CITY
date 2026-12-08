@@ -42,7 +42,7 @@ impl World {
     /// sends a trawler out with the fleets.
     fn jetty_fleet_wanted(&self, b: BuildingId) -> bool {
         self.shore.jetties.get(&b).is_some_and(|j| j.kind == crate::shore::JettyKind::Fishing)
-            && self.buildings.get(b).is_some_and(|x| x.operating() && x.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Fishery))
+            && self.buildings.get(b).is_some_and(|x| x.operating() && x.business().is_some_and(|z| z.kind == BusinessKind::Fishery))
     }
 
     /// Shipping lanes and ferry routes fishing grounds keep clear of.
@@ -190,7 +190,7 @@ impl World {
             }
             let Some(bld) = self.buildings.get(b) else { continue };
             let kind = if is_jetty { BusinessKind::Fishery } else { BusinessKind::FishingPort };
-            let open = port.as_ref().is_none_or(|p| p.works()) && bld.operating() && bld.business.as_ref().is_some_and(|z| !z.closed && z.kind == kind);
+            let open = port.as_ref().is_none_or(|p| p.works()) && bld.operating() && bld.business().is_some_and(|z| !z.closed && z.kind == kind);
             let staffing = bld.staffing();
             let jobs = bld.jobs;
             let mut fleet = std::mem::take(self.fishing.fleets.get_mut(&b).expect("listed"));
@@ -336,7 +336,7 @@ impl World {
         self.scene.fish_landed_today += amount;
         let Some(bld) = self.buildings.get_mut(b) else { return };
         let jobs = bld.jobs;
-        let Some(z) = bld.business.as_mut() else { return };
+        let Some(z) = bld.business_mut() else { return };
         let per = z.kind.recipe().outputs.first().map_or(3.0, |o| o.1);
         let cap = per * jobs as f32 * crate::market::JOB_RATE * 96.0;
         let room = (cap - z.stock_of(Resource::Fish)).max(0.0);

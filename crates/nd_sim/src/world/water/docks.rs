@@ -292,7 +292,7 @@ impl World {
     /// hub): the difference goes back to the buyer, who paid the road price
     /// when ordering, and off the day's import bill.
     pub(in crate::world) fn refund_import(&mut self, buyer: BuildingId, refund: f32) {
-        if let Some(bz) = self.buildings.get_mut(buyer).and_then(|b| b.business.as_mut()) {
+        if let Some(bz) = self.buildings.get_mut(buyer).and_then(|b| b.business_mut()) {
             bz.spend_today -= refund;
             self.transfer(Account::Outside, Account::Business(buyer), refund, Kind::Imports);
         }

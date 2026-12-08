@@ -55,7 +55,7 @@ impl World {
         if !b.operating() || (b.is_special() && !b.is_tenant()) {
             return;
         }
-        let Some(z) = b.business.as_ref() else { return };
+        let Some(z) = b.business() else { return };
         if z.closed || rooted(z.kind) || z.money < move_cost(b.jobs) {
             return;
         }
@@ -194,7 +194,7 @@ impl World {
     /// [relocate] A moved business's building opened: its old staff who
     /// are still out of work come back. Called when construction finishes.
     pub(super) fn rehire_moved_staff(&mut self, bid: BuildingId) {
-        let Some(staff) = self.buildings.get_mut(bid).and_then(|b| b.business.as_mut()).map(|z| std::mem::take(&mut z.rehire)) else { return };
+        let Some(staff) = self.buildings.get_mut(bid).and_then(|b| b.business_mut()).map(|z| std::mem::take(&mut z.rehire)) else { return };
         for c in staff {
             let ok = self.citizens.get(c).is_some_and(|x| x.work.is_none() && x.can_work());
             if ok && self.buildings[bid].free_jobs() > 0 {

@@ -121,7 +121,7 @@ impl World {
             .filter(|(_, l)| l.car_segment.is_some() && !l.landlocked && l.land_use != LandUse::Park && l.area() >= 350.0)
             .filter_map(|(id, l)| match l.building.and_then(|b| self.buildings.get(b)) {
                 None => Some((id, "the empty lot".to_string())),
-                Some(b) if b.floors == 0 && b.operating() && b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Parking) => Some((id, b.name.clone())),
+                Some(b) if b.floors == 0 && b.operating() && b.business().is_some_and(|z| z.kind == BusinessKind::Parking) => Some((id, b.name.clone())),
                 _ => None,
             })
             .filter(|(id, _)| !self.under_facility(self.lots[*id].center))
@@ -844,7 +844,7 @@ impl World {
                 let fee = RAVE_DOOR_FEE.min(self.citizens[cid].savings.max(0.0));
                 // [ledger] Half to whoever runs the warehouse, half to the
                 // promoter from out of town.
-                let hire = match self.buildings.get_mut(b).and_then(|x| x.business.as_mut()) {
+                let hire = match self.buildings.get_mut(b).and_then(|x| x.business_mut()) {
                     Some(z) => {
                         z.revenue_today += fee * 0.5;
                         Account::Business(b)

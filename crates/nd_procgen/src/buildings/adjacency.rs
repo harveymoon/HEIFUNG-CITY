@@ -336,12 +336,12 @@ fn role(b: &nd_sim::Building) -> u16 {
         // [economy] Six dock kinds now: kept clear of the taxi and hotel values.
         return 100 + p as u16;
     }
-    if b.business.as_ref().is_some_and(|z| matches!(z.kind, nd_sim::BusinessKind::TaxiCompany | nd_sim::BusinessKind::Hotel)) {
-        return 75 + u16::from(b.business.as_ref().is_some_and(|z| z.kind == nd_sim::BusinessKind::Hotel));
+    if b.business().is_some_and(|z| matches!(z.kind, nd_sim::BusinessKind::TaxiCompany | nd_sim::BusinessKind::Hotel)) {
+        return 75 + u16::from(b.business().is_some_and(|z| z.kind == nd_sim::BusinessKind::Hotel));
     }
     // [economy] Every business with a look of its own counts by kind (the
     // new trades are not all industries), clear of the service values.
-    if let Some(z) = b.business.as_ref().filter(|z| z.kind.industry().is_some() || super::industry_styles(z.kind, Tier::Mid).is_some()) {
+    if let Some(z) = b.business().filter(|z| z.kind.industry().is_some() || super::industry_styles(z.kind, Tier::Mid).is_some()) {
         if let Some(i) = nd_sim::BusinessKind::ALL.iter().position(|k| *k == z.kind) {
             return 2000 + i as u16;
         }
@@ -485,7 +485,7 @@ fn story_of(world: &World, b: &nd_sim::Building) -> Option<nd_sim::stories::Stor
 pub fn style_extras<'a>(world: &'a World, id: BuildingId, neighbours: &'a [Neighbour]) -> Extras<'a> {
     let Some(b) = world.buildings.get(id) else { return Extras { neighbours, ..Extras::default() } };
     // [taxis] A taxi company's yard is drawn as a surface lot with empty bays.
-    let taxi_yard = b.business.as_ref().is_some_and(|z| z.kind == nd_sim::BusinessKind::TaxiCompany);
+    let taxi_yard = b.business().is_some_and(|z| z.kind == nd_sim::BusinessKind::TaxiCompany);
     Extras {
         parking: b.parking_visual().or(taxi_yard.then_some(0.0)),
         plant: b.plant,
@@ -505,7 +505,7 @@ pub fn style_extras<'a>(world: &'a World, id: BuildingId, neighbours: &'a [Neigh
         real_boxes: world.containers.live && world.box_depot(id).is_some(),
         // Placed services (a vertiport among them) are their own style.
         service: b.service.map(|s| s.kind),
-        business: b.business.as_ref().map(|z| z.kind),
+        business: b.business().map(|z| z.kind),
         look: b.look,
         // [r25-walled] the Walled Quarter's and Afterglow Mile's own menus
         story: story_of(world, b),
@@ -544,7 +544,7 @@ pub fn style_extras<'a>(world: &'a World, id: BuildingId, neighbours: &'a [Neigh
         site: super::architects::site_look(world, id),
         // [r14-builders] the site's builder's vans; a yard's fleet colour
         site_builder: world.site_builder_livery(id).map(|(c, local)| (nd_sim::companies::fleet_rgb(c), local)),
-        fleet_colour: b.business.as_ref().filter(|z| matches!(z.kind, nd_sim::BusinessKind::Contractor | nd_sim::BusinessKind::BuildersMerchant)).map(|_| nd_sim::companies::fleet_rgb(world.fleet_colour(id).unwrap_or((nd_sim::hash::mix(b.seed, 0xF1) % 16) as u8))),
+        fleet_colour: b.business().filter(|z| matches!(z.kind, nd_sim::BusinessKind::Contractor | nd_sim::BusinessKind::BuildersMerchant)).map(|_| nd_sim::companies::fleet_rgb(world.fleet_colour(id).unwrap_or((nd_sim::hash::mix(b.seed, 0xF1) % 16) as u8))),
         ..Extras::default()
     }
 }
@@ -717,12 +717,12 @@ mod tests {
         let farms: Vec<BuildingId> = ids.iter().copied().step_by(3).collect();
         for (i, &id) in farms.iter().enumerate() {
             let kind = [B::GrainFarm, B::VertFarm, B::Dairy, B::Mill][i % 4];
-            w.buildings[id].business = Some(nd_sim::Business::new(kind, 4));
+            w.buildings[id].put_business(Some(nd_sim::Business::new(kind, 4)));
             // [malls] A farm is no strip mall (a mall's form decides its look).
             w.buildings[id].plot.form = None;
         }
         let taxi = ids[1];
-        w.buildings[taxi].business = Some(nd_sim::Business::new(B::TaxiCompany, 4));
+        w.buildings[taxi].put_business(Some(nd_sim::Business::new(B::TaxiCompany, 4)));
         let mut book = StyleBook::default();
         book.refresh(&w, &rules);
         for &id in &ids {
@@ -738,7 +738,7 @@ mod tests {
         assert!(matches!(building_style(&w, taxi, &rules, Some(&book)), Some(Style::ParkingLot | Style::CarPark)), "a taxi yard is drawn and named as a car park");
         // A building that turns into a farm is restyled on the next refresh.
         let later = ids.iter().copied().find(|id| !farms.contains(id) && *id != taxi && book.style(*id) != Some(Style::Farmstead)).unwrap();
-        w.buildings[later].business = Some(nd_sim::Business::new(B::GrainFarm, 4));
+        w.buildings[later].put_business(Some(nd_sim::Business::new(B::GrainFarm, 4)));
         w.buildings[later].plot.form = None;
         book.refresh(&w, &rules);
         assert_eq!(book.style(later), Some(Style::Farmstead));
@@ -781,7 +781,7 @@ mod tests {
         }
         for kind in nd_sim::BusinessKind::ALL {
             let mut b = base.clone();
-            b.business = Some(nd_sim::Business::new(kind, 4));
+            b.put_business(Some(nd_sim::Business::new(kind, 4)));
             if role(&b) != role(&base) {
                 probe(format!("{kind:?}"), &b);
             }

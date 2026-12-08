@@ -399,7 +399,7 @@ impl World {
     /// buildings, stations and docks keep the use they were given).
     pub fn city_use(b: &Building) -> Option<LandUse> {
         use crate::services::ServiceKind;
-        if b.is_power() || b.depot || b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::CargoHub) {
+        if b.is_power() || b.depot || b.business().is_some_and(|z| z.kind == BusinessKind::CargoHub) {
             return Some(LandUse::Industrial);
         }
         if b.metro {

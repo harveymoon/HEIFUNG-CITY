@@ -63,7 +63,7 @@ pub fn company_json(w: &World, c: BuildingId) -> Value {
         .collect();
     let (missed, missed_y) = w.taxis.missed.get(&c).copied().unwrap_or((0, 0));
     let (rides, rides_y) = w.taxis.rides_by_company.get(&c).copied().unwrap_or((0, 0));
-    let bz = b.and_then(|b| b.business.as_ref());
+    let bz = b.and_then(|b| b.business());
     json!({
         "id": key_str(c), "name": b.map(|b| b.name.clone()), "pos": w.building_lot(c).map_or(Value::Null, |l| v2(l.center)),
         "money": bz.map(|z| round(z.money)), "revenue_today": bz.map(|z| round(z.revenue_today)),
@@ -107,7 +107,7 @@ pub fn building_extra(w: &World, id: BuildingId) -> Value {
     if let Some(h) = w.cargo_hubs.hubs.get(&id) {
         return json!({ "cargo_hub": hub_json(w, id, h) });
     }
-    if w.buildings.get(id).and_then(|b| b.business.as_ref()).is_some_and(|z| z.kind == nd_sim::BusinessKind::TaxiCompany) {
+    if w.buildings.get(id).and_then(|b| b.business()).is_some_and(|z| z.kind == nd_sim::BusinessKind::TaxiCompany) {
         return json!({ "taxi_company": company_json(w, id) });
     }
     Value::Null

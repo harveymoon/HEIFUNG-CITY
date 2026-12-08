@@ -25,7 +25,7 @@ fn town() -> World {
 /// A shop on the street with an empty plot touching it (behind if there is
 /// one): the neighbours' buildings cleared to make one where needed.
 fn shop_with_plot(w: &mut World, behind: bool) -> (BuildingId, LotId) {
-    let shops: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.business.is_some() && !b.is_parking() && !b.is_special() && b.operating() && w.lots.get(b.lot).is_some_and(|l| l.car_segment.is_some() && !l.landlocked)).map(|(id, _)| id).collect();
+    let shops: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.business().is_some() && !b.is_parking() && !b.is_special() && b.operating() && w.lots.get(b.lot).is_some_and(|l| l.car_segment.is_some() && !l.landlocked)).map(|(id, _)| id).collect();
     for bid in shops {
         let lot = w.buildings[bid].lot;
         let touching: Vec<LotId> = w.lots.iter().filter(|(id, l)| *id != lot && l.landlocked == behind && l.area() >= 150.0 && crate::estate::lots_touch(&w.lots[lot], l)).map(|(id, _)| id).filter(|&p| !behind || w.alley_way(bid, p).is_some()).collect();
@@ -34,7 +34,7 @@ fn shop_with_plot(w: &mut World, behind: bool) -> (BuildingId, LotId) {
             w.buildings.remove(b);
             w.lots[plot].building = None;
         }
-        if let Some(z) = w.buildings[bid].business.as_mut() {
+        if let Some(z) = w.buildings[bid].business_mut() {
             z.money = 50_000.0;
         }
         // Nothing of its own to park in.
@@ -228,10 +228,10 @@ fn an_alley_that_would_take_a_neighbour_is_not_cut() {
 #[test]
 fn a_night_tries_only_a_few_alleys() {
     let mut w = block_with_backland();
-    let shops: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.business.is_some() && !b.is_parking() && !b.is_special() && b.operating() && w.lots.get(b.lot).is_some_and(|l| l.car_segment.is_some() && !l.landlocked)).map(|(id, _)| id).collect();
+    let shops: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.business().is_some() && !b.is_parking() && !b.is_special() && b.operating() && w.lots.get(b.lot).is_some_and(|l| l.car_segment.is_some() && !l.landlocked)).map(|(id, _)| id).collect();
     for &b in &shops {
         w.buildings[b].parking_capacity = 0;
-        if let Some(z) = w.buildings[b].business.as_mut() {
+        if let Some(z) = w.buildings[b].business_mut() {
             z.money = 50_000.0;
         }
         w.vehicles.market.missed_at.insert(b, 5.0);

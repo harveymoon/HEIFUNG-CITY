@@ -101,7 +101,7 @@ impl World {
         if let Some(c) = self.corp_of(bid) {
             let role = if c.hq == Some(bid) {
                 BrandRole::Headquarters
-            } else if b.business.is_none() && b.homes > 0 {
+            } else if b.business().is_none() && b.homes > 0 {
                 BrandRole::Housing
             } else {
                 BrandRole::Holding
@@ -150,19 +150,19 @@ impl World {
     /// Homes in the corp's staff housing (residential holdings).
     pub fn corp_homes(&self, owner: OwnerId) -> (u32, Vec<BuildingId>) {
         let Some(o) = self.estate.owners.get(owner) else { return (0, Vec::new()) };
-        let blocks: Vec<BuildingId> = o.properties.iter().copied().filter(|p| self.buildings.get(*p).is_some_and(|b| b.land_use == LandUse::Residential && b.business.is_none())).collect();
+        let blocks: Vec<BuildingId> = o.properties.iter().copied().filter(|p| self.buildings.get(*p).is_some_and(|b| b.land_use == LandUse::Residential && b.business().is_none())).collect();
         (blocks.iter().map(|p| self.buildings[*p].planned_capacity().0 as u32).sum(), blocks)
     }
 
     /// Share of the town's business takings (yesterday) that went to the
     /// corp's holdings.
     pub fn corp_market_share(&self, owner: OwnerId) -> f32 {
-        let total: f32 = self.buildings.values().filter_map(|b| b.business.as_ref()).filter_map(|z| z.books.last()).map(|d| d.revenue.max(0.0)).sum();
+        let total: f32 = self.buildings.values().filter_map(|b| b.business()).filter_map(|z| z.books.last()).map(|d| d.revenue.max(0.0)).sum();
         if total <= 0.0 {
             return 0.0;
         }
         let Some(o) = self.estate.owners.get(owner) else { return 0.0 };
-        let mine: f32 = o.properties.iter().filter_map(|p| self.buildings.get(*p)).filter_map(|b| b.business.as_ref()).filter_map(|z| z.books.last()).map(|d| d.revenue.max(0.0)).sum();
+        let mine: f32 = o.properties.iter().filter_map(|p| self.buildings.get(*p)).filter_map(|b| b.business()).filter_map(|z| z.books.last()).map(|d| d.revenue.max(0.0)).sum();
         mine / total
     }
 
@@ -266,7 +266,7 @@ impl World {
     /// records of firms and founders, and lone businesses.
     pub fn companies(&self) -> Vec<CompanySize> {
         let avg = |b: &Building| -> f32 {
-            b.business.as_ref().map_or(0.0, |z| {
+            b.business().map_or(0.0, |z| {
                 let n = z.books.len().min(3);
                 if n == 0 {
                     0.0
@@ -275,7 +275,7 @@ impl World {
                 }
             })
         };
-        let eligible = |b: &Building| b.business.as_ref().is_some_and(|z| !z.closed && !matches!(z.kind.market_role(), crate::catalogue::MarketRole::CityRun | crate::catalogue::MarketRole::CarPark)) && b.operating() && !b.is_special();
+        let eligible = |b: &Building| b.business().is_some_and(|z| !z.closed && !matches!(z.kind.market_role(), crate::catalogue::MarketRole::CityRun | crate::catalogue::MarketRole::CarPark)) && b.operating() && !b.is_special();
         let mut out: Vec<CompanySize> = Vec::new();
         for (oid, o) in self.estate.owners.iter() {
             // [companies] Local builders and property companies too.
@@ -291,7 +291,7 @@ impl World {
                 owner: Some(oid),
                 flagship,
                 name: o.name.clone(),
-                kind: fb.business.as_ref().expect("eligible: a business").kind,
+                kind: fb.business().expect("eligible: a business").kind,
                 holdings: o.properties.len(),
                 staff: held.iter().map(|(_, b)| b.workers.len()).sum(),
                 revenue: held.iter().map(|(_, b)| avg(b)).sum(),
@@ -301,7 +301,7 @@ impl World {
             if b.plot.owner.is_some() || !eligible(b) {
                 continue;
             }
-            out.push(CompanySize { owner: None, flagship: id, name: b.name.clone(), kind: b.business.as_ref().expect("eligible: a business").kind, holdings: 1, staff: b.workers.len(), revenue: avg(b) });
+            out.push(CompanySize { owner: None, flagship: id, name: b.name.clone(), kind: b.business().expect("eligible: a business").kind, holdings: 1, staff: b.workers.len(), revenue: avg(b) });
         }
         out.sort_by(|a, b| b.revenue.total_cmp(&a.revenue).then(a.flagship.cmp(&b.flagship)));
         out
@@ -324,7 +324,7 @@ impl World {
     /// fast-forward, and the daily promotion). Returns its index.
     pub fn promote_to_corp(&mut self, bid: BuildingId) -> Result<usize, String> {
         let b = self.buildings.get(bid).ok_or("no such building")?;
-        let kind = b.business.as_ref().map(|z| z.kind).ok_or("not a business")?;
+        let kind = b.business().map(|z| z.kind).ok_or("not a business")?;
         if b.is_special() {
             return Err("the city's own buildings are not companies".into());
         }
@@ -363,7 +363,7 @@ impl World {
         };
         // Its businesses answer to the corp now, not to a founder's books.
         for p in self.estate.owners[owner].properties.clone() {
-            if let Some(z) = self.buildings.get_mut(p).and_then(|b| b.business.as_mut()) {
+            if let Some(z) = self.buildings.get_mut(p).and_then(|b| b.business_mut()) {
                 z.owner = None;
             }
             self.events.push(SimEvent::BuildingChanged(p));
@@ -485,7 +485,7 @@ impl World {
         let props = self.estate.owners.get(owner).map(|o| o.properties.clone()).unwrap_or_default();
         let mut gross = 0.0f32;
         for p in props {
-            let Some(z) = self.buildings.get(p).and_then(|b| b.business.as_ref()) else { continue };
+            let Some(z) = self.buildings.get(p).and_then(|b| b.business()) else { continue };
             let Some(d) = z.books.last().copied() else { continue };
             gross += d.revenue.max(0.0);
             let profit = d.revenue - d.spend;
@@ -722,7 +722,7 @@ impl World {
         let oseg = self.building_lot(origin).and_then(|l| self.lot_access(l));
         let owner = self.corps.corps[ci].owner;
         let props = self.estate.owners.get(owner).map(|o| o.properties.clone()).unwrap_or_default();
-        let kinds: Vec<BusinessKind> = props.iter().filter_map(|p| self.buildings.get(*p)?.business.as_ref().map(|z| z.kind)).collect();
+        let kinds: Vec<BusinessKind> = props.iter().filter_map(|p| self.buildings.get(*p)?.business().map(|z| z.kind)).collect();
         // [companies] Its specialty's trades count as nearer still.
         let spec = self.corps.corps[ci].specialty();
         let staff = self.corp_staff(owner).len() as f32;
@@ -734,7 +734,7 @@ impl World {
                 continue;
             }
             let Some(lot) = self.lots.get(b.lot) else { continue };
-            let weight = match &b.business {
+            let weight = match &b.business() {
                 Some(z) => {
                     // A going concern: two days open at least, in profit over
                     // its last three.
@@ -807,7 +807,7 @@ impl World {
         let (bid, price) = match pick {
             Buy::Building(bid) => {
                 self.give_to(bid, owner, price);
-                if let Some(z) = self.buildings.get_mut(bid).and_then(|b| b.business.as_mut()) {
+                if let Some(z) = self.buildings.get_mut(bid).and_then(|b| b.business_mut()) {
                     z.owner = None;
                 }
                 let (bname, staff) = {
@@ -905,7 +905,7 @@ impl World {
         }
         b.recompute_capacity();
         let jobs = b.jobs;
-        b.business = kind.map(|k| Business::new(k, jobs));
+        b.put_business(kind.map(|k| Business::new(k, jobs)));
         b.construction = Some(Construction::new(Construction::days_for(b.floors, tier)));
         b.recompute_capacity();
         b.update_rent(value);
@@ -921,7 +921,7 @@ impl World {
     /// [sweep-sim] Of `opts`, the first from a hash-picked start that corp
     /// `ci` does not run yet (the start itself when it runs them all).
     fn corp_new_kind(&self, ci: usize, opts: &[BusinessKind], h: u64) -> BusinessKind {
-        let owned: Vec<BusinessKind> = self.estate.owners.get(self.corps.corps[ci].owner).map(|o| o.properties.iter().filter_map(|p| self.buildings.get(*p)?.business.as_ref().map(|z| z.kind)).collect()).unwrap_or_default();
+        let owned: Vec<BusinessKind> = self.estate.owners.get(self.corps.corps[ci].owner).map(|o| o.properties.iter().filter_map(|p| self.buildings.get(*p)?.business().map(|z| z.kind)).collect()).unwrap_or_default();
         let start = (h % opts.len() as u64) as usize;
         (0..opts.len()).map(|k| opts[(start + k) % opts.len()]).find(|k| !owned.contains(k)).unwrap_or(opts[start])
     }

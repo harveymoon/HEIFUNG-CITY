@@ -302,7 +302,7 @@ impl World {
         // staffed: three of Harvey's seven yards, 24 staff between them, sent
         // none (derelict), yet counted as tow companies the city had, so no
         // more were opened while 2,000 tow calls waited.
-        let ok = bld.operating() && bld.business.as_ref().is_some_and(|z| z.kind == BusinessKind::TowYard && !z.closed);
+        let ok = bld.operating() && bld.business().is_some_and(|z| z.kind == BusinessKind::TowYard && !z.closed);
         if !ok || bld.workers.is_empty() {
             return 0;
         }
@@ -698,7 +698,7 @@ impl World {
         let fee = self.release_fee(&spot);
         let to = spot.building.and_then(|b| self.business_account(b)).unwrap_or(Account::Outside);
         self.charge(owner, fee, to, Kind::Fees);
-        if let Some(bz) = spot.building.and_then(|b| self.buildings.get_mut(b)).and_then(|b| b.business.as_mut()) {
+        if let Some(bz) = spot.building.and_then(|b| self.buildings.get_mut(b)).and_then(|b| b.business_mut()) {
             bz.revenue_today += fee;
             bz.deals += 1;
         }
@@ -928,7 +928,7 @@ impl World {
         let rest = price - fee;
         let owned = self.citizens.get(owner).is_some_and(|c| c.car == Some(vid));
         let kept = if owned { fee } else { price };
-        if let Some(bz) = spot.building.and_then(|b| self.buildings.get_mut(b)).and_then(|b| b.business.as_mut()) {
+        if let Some(bz) = spot.building.and_then(|b| self.buildings.get_mut(b)).and_then(|b| b.business_mut()) {
             bz.revenue_today += kept;
             // [ledger] The buyer is out of town.
             self.transfer(Account::Outside, Account::Business(spot.building.expect("found above")), kept, Kind::Cars);

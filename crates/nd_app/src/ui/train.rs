@@ -315,7 +315,7 @@ pub fn load_purpose(w: &World, l: &FreightLoad) -> String {
     if b.construction.is_some() {
         return format!("building materials for the site at {}", b.name);
     }
-    let Some(bz) = &b.business else { return format!("for {}", b.name) };
+    let Some(bz) = &b.business() else { return format!("for {}", b.name) };
     let kind = bz.kind.label().to_lowercase();
     if bz.buys(l.resource) {
         let outs: Vec<&str> = bz.kind.recipe().outputs.iter().map(|(r, _)| r.label()).collect();

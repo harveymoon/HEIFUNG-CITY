@@ -500,7 +500,7 @@ pub fn building_row(w: &World, id: BuildingId, b: &Building) -> Value {
         "pos": w.lots.get(b.lot).map_or(Value::Null, |l| v2(l.center)), "lot": key_str(b.lot),
         "homes": b.homes, "residents": b.residents.len(), "jobs": b.jobs, "workers": b.workers.len(),
         "under_construction": b.construction.is_some() && !b.being_demolished(), "being_demolished": b.demolition.is_some(),
-        "business": b.business.as_ref().map(|z| z.kind.label()), "plant": b.plant.map(plant_name),
+        "business": b.business().map(|z| z.kind.label()), "plant": b.plant.map(plant_name),
         "depot": b.depot, "rail": b.rail.as_ref().map(|r| rail_name(r.kind)), "dilapidated": b.is_derelict(),
         "service": b.service.map(|s| format!("{}:{}", s.kind.key(), tier_key(s.tier))), "burning": w.services.is_burning(id),
         // [tenants] units let to other businesses, and the building a tenant rents in
@@ -516,8 +516,8 @@ pub fn units_json(w: &World, id: BuildingId, b: &Building) -> Value {
         .map(|u| {
             let (who, name, kind) = match u.occupant {
                 nd_sim::Occupant::Vacant => ("vacant", None, None),
-                nd_sim::Occupant::Main => ("own", Some(b.name.clone()), b.business.as_ref().map(|z| z.kind.label())),
-                nd_sim::Occupant::Tenant(t) => ("tenant", w.buildings.get(t).map(|x| x.name.clone()), w.buildings.get(t).and_then(|x| x.business.as_ref()).map(|z| z.kind.label())),
+                nd_sim::Occupant::Main => ("own", Some(b.name.clone()), b.business().map(|z| z.kind.label())),
+                nd_sim::Occupant::Tenant(t) => ("tenant", w.buildings.get(t).map(|x| x.name.clone()), w.buildings.get(t).and_then(|x| x.business()).map(|z| z.kind.label())),
             };
             json!({
                 "place": u.place(), "floors": [u.lo, u.hi], "shopfront": u.shopfront, "area_m2": round(u.area), "jobs": u.jobs,
@@ -581,11 +581,11 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
     // [tenants] `business` is the building's own business, or with none
     // its first tenant's (the old field, kept); `tenants` lists them all.
     let first = w.tenants_of(id).first().copied();
-    let (bz_id, bz_b) = match (&b.business, first.and_then(|t| w.buildings.get(t).map(|x| (t, x)))) {
+    let (bz_id, bz_b) = match (&b.business(), first.and_then(|t| w.buildings.get(t).map(|x| (t, x)))) {
         (None, Some((t, x))) => (t, x),
         _ => (id, b),
     };
-    let business = bz_b.business.as_ref().map(|z| {
+    let business = bz_b.business().map(|z| {
         let b = bz_b;
         let recipe = z.kind.recipe();
         json!({
@@ -647,7 +647,7 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
             "officers": b.workers.len(), "patrol_cars_now": w.enforcement.patrols.iter().filter(|p| p.office == id).count(), "patrol_cars_wanted": w.enforcement_cars(id),
             "radius_m": s.kind.radius(s.tier), "patrol_cars": w.enforcement.patrols.iter().filter(|p| p.office == id).map(|p| key_str(p.car)).collect::<Vec<_>>(),
         })),
-        "tow_company": b.business.as_ref().filter(|z| z.kind == nd_sim::BusinessKind::TowYard).map(|_| json!({
+        "tow_company": b.business().filter(|z| z.kind == nd_sim::BusinessKind::TowYard).map(|_| json!({
             "trucks": w.tow_trucks(id), "jobs_open": w.enforcement.jobs.iter().filter(|j| j.company == Some(id)).count(),
             "pound": w.vehicles.cars.iter().filter(|(_, c)| c.spot().is_some_and(|s| s.kind == nd_sim::ParkKind::Pound && s.building == Some(id))).map(|(v, c)| json!({ "vehicle": key_str(v), "owner": key_str(c.owner), "release_fee": round(c.spot().map_or(0.0, |s| w.release_fee(s))) })).collect::<Vec<_>>(),
         })),
@@ -684,8 +684,8 @@ pub fn building_detail(w: &World, id: BuildingId, b: &Building, style: &str) -> 
         .filter_map(|t| w.buildings.get(*t).map(|x| (t, x)))
         .map(|(t, x)| {
             json!({
-                "id": key_str(*t), "name": x.name, "kind": x.business.as_ref().map(|z| z.kind.label()), "closed": x.business.as_ref().is_some_and(|z| z.closed),
-                "jobs": x.jobs, "workers": x.workers.len(), "money": round(x.business.as_ref().map_or(0.0, |z| z.money)), "rent_per_day": round(x.business.as_ref().map_or(0.0, |z| z.rent_day)),
+                "id": key_str(*t), "name": x.name, "kind": x.business().map(|z| z.kind.label()), "closed": x.business().is_some_and(|z| z.closed),
+                "jobs": x.jobs, "workers": x.workers.len(), "money": round(x.business().map_or(0.0, |z| z.money)), "rent_per_day": round(x.business().map_or(0.0, |z| z.rent_day)),
                 "area_m2": round(w.business_area(*t)), "hours": format!("{:02}-{:02}", x.opening_hours().open, x.opening_hours().close),
             })
         })
@@ -784,12 +784,12 @@ pub fn lot_memory_json(w: &World, lot: Option<&Lot>) -> Value {
 pub fn dirt_json(w: &World, id: BuildingId) -> Value {
     let Some(b) = w.buildings.get(id) else { return Value::Null };
     let me = w.dirty.iter().find(|s| s.building == id).map(|s| {
-        json!({ "level": round(s.level), "reach_m": round(s.reach), "reads_as": s.as_kind.label(), "spill": b.business.as_ref().and_then(|z| z.kind.spill()).or_else(|| b.plant.and_then(|k| k.ground_spill())).map(|(r, a)| json!({ "radius_m": r, "per_hour": a })) })
+        json!({ "level": round(s.level), "reach_m": round(s.reach), "reads_as": s.as_kind.label(), "spill": b.business().and_then(|z| z.kind.spill()).or_else(|| b.plant.and_then(|k| k.ground_spill())).map(|(r, a)| json!({ "radius_m": r, "per_hour": a })) })
     });
     let neighbours: Vec<Value> = w.unhappy_neighbours(id).into_iter().map(|n| json!({ "building": key_str(n.source), "name": n.name, "what": n.what, "distance_m": round(n.distance), "hit": round(n.hit) })).collect();
     let contamination = w.lots.get(b.lot).map_or(0.0, |l| w.contamination.over(l.center, &l.polygon));
     json!({
-        "dirty": me, "dirtiness": round(b.business.as_ref().map_or(0.0, |z| z.kind.dirtiness())),
+        "dirty": me, "dirtiness": round(b.business().map_or(0.0, |z| z.kind.dirtiness())),
         "as_neighbour": w.neighbour_use(id).map(|n| n.label()), "exposure": round(w.building_exposure(id)),
         "unhappy_neighbours": neighbours, "costs": w.adjacency_cost(id), "ground_contamination": round(contamination),
     })

@@ -24,7 +24,7 @@ impl World {
     pub fn forwarders_open(&self) -> Vec<(BuildingId, Vec2)> {
         self.buildings
             .iter()
-            .filter(|(_, b)| b.operating() && !b.is_derelict() && b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::FreightForwarder && !z.closed))
+            .filter(|(_, b)| b.operating() && !b.is_derelict() && b.business().is_some_and(|z| z.kind == BusinessKind::FreightForwarder && !z.closed))
             .filter_map(|(id, b)| Some((id, self.lots.get(b.lot)?.center)))
             .collect()
     }
@@ -56,10 +56,10 @@ impl World {
             f.pending.push(ExportLoad { firm, resource, amount });
             f.fees_total += fee;
             f.fees_today += fee;
-            if let Some(z) = self.buildings.get_mut(firm).and_then(|b| b.business.as_mut()) {
+            if let Some(z) = self.buildings.get_mut(firm).and_then(|b| b.business_mut()) {
                 z.spend_today += fee;
             }
-            if let Some(z) = self.buildings.get_mut(fw).and_then(|b| b.business.as_mut()) {
+            if let Some(z) = self.buildings.get_mut(fw).and_then(|b| b.business_mut()) {
                 z.revenue_today += fee;
             }
             self.transfer(Account::Business(firm), Account::Business(fw), fee, crate::bank::Kind::Supplies);
@@ -187,7 +187,7 @@ impl World {
                     r.note(tick, Event::Leased, fw);
                 }
                 self.transfer(Account::Business(fw), Account::Outside, cx::LEASE_PRICE, crate::bank::Kind::Supplies);
-                if let Some(z) = self.buildings.get_mut(fw).and_then(|b| b.business.as_mut()) {
+                if let Some(z) = self.buildings.get_mut(fw).and_then(|b| b.business_mut()) {
                     z.spend_today += cx::LEASE_PRICE;
                 }
                 let j = self.containers.lorries.entry(car).or_default();
@@ -233,7 +233,7 @@ impl World {
     /// [r8] A forwarder's books, for the inspector: (loads waiting, units
     /// waiting, lorries out, the books).
     pub fn forwarder_card(&self, fw: BuildingId) -> Option<(usize, f32, usize, Forwarder)> {
-        let bz = self.buildings.get(fw)?.business.as_ref()?;
+        let bz = self.buildings.get(fw)?.business()?;
         if bz.kind != BusinessKind::FreightForwarder {
             return None;
         }

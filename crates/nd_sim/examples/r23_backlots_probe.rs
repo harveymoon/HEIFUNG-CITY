@@ -22,7 +22,7 @@ fn census(w: &nd_sim::World) {
                 continue;
             }
             t.0 = true;
-            let has_biz = b.business.as_ref().is_some_and(|z| !z.closed);
+            let has_biz = b.business().is_some_and(|z| !z.closed);
             t.1 |= has_biz;
             t.2 |= b.homes > 0;
             t.3 |= m.land_use == l.land_use;
@@ -44,7 +44,7 @@ fn census(w: &nd_sim::World) {
     let mut why = std::collections::BTreeMap::new();
     for (id, _) in &empty_back {
         for n in w.back_lot_neighbours(*id) {
-            if w.buildings[n.building].business.is_none() {
+            if w.buildings[n.building].business().is_none() {
                 continue;
             }
             let k = n.why_not.as_deref().map_or("ready".to_string(), |s| s.split_whitespace().take(if s.contains("$") { 2 } else { 4 }).collect::<Vec<_>>().join(" "));
@@ -70,7 +70,7 @@ fn census(w: &nd_sim::World) {
                 continue;
             }
             t.0 = true;
-            t.1 |= m.building.and_then(|b| w.buildings.get(b)).is_some_and(|b| b.business.is_some());
+            t.1 |= m.building.and_then(|b| w.buildings.get(b)).is_some_and(|b| b.business().is_some());
         }
         touch += t.0 as u32;
         touch_biz += t.1 as u32;
@@ -86,7 +86,7 @@ fn books(w: &nd_sim::World) {
     let mut by_day = [0u32; 7];
     let mut kinds: std::collections::BTreeMap<&str, (u32, u32, u32)> = Default::default();
     for (_, b) in w.buildings.iter() {
-        let Some(z) = &b.business else { continue };
+        let Some(z) = &b.business() else { continue };
         if z.closed || !b.operating() || z.books.len() < 7 {
             continue;
         }
@@ -135,7 +135,7 @@ fn main() {
         let s = &w.estate.stats;
         let taken: Vec<String> = back0
             .iter()
-            .filter_map(|id| w.lots.get(*id).and_then(|l| l.building).and_then(|b| w.buildings.get(b)).map(|b| format!("{} ({})", b.name, b.business.as_ref().map_or("homes", |z| z.kind.label()))))
+            .filter_map(|id| w.lots.get(*id).and_then(|l| l.building).and_then(|b| w.buildings.get(b)).map(|b| format!("{} ({})", b.name, b.business().map_or("homes", |z| z.kind.label()))))
             .collect();
         println!(
             "day {}: pop {} treasury {:.0} | backland taken {} [{}] | site plots +{} backland +{} merges +{} car-park back lots +{} | {:.0}s",
@@ -156,7 +156,7 @@ fn main() {
         census(&w);
         for (lid, r) in w.estate.backlots.iter() {
             let (Some(l), Some(b)) = (w.lots.get(*lid), w.buildings.get(r.by)) else { continue };
-            println!("  back plot at ({:.0},{:.0}) {:.0} m2: {} of {} ({})", l.center.x, l.center.y, l.area(), r.use_.label(), b.name, b.business.as_ref().map_or("homes", |z| z.kind.label()));
+            println!("  back plot at ({:.0},{:.0}) {:.0} m2: {} of {} ({})", l.center.x, l.center.y, l.area(), r.use_.label(), b.name, b.business().map_or("homes", |z| z.kind.label()));
         }
     }
     if let Ok(out) = std::env::var("ND_SAVE_OUT") {

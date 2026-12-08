@@ -298,7 +298,7 @@ impl World {
             land_use: b.land_use,
             tier: b.tier,
             floors: b.floors,
-            business: b.business.as_ref().map(|z| z.kind),
+            business: b.business().map(|z| z.kind),
             look: b.look,
             plant: b.plant.is_some() || b.battery.is_some(),
             infrastructure: b.rail.is_some() || b.port.is_some() || b.depot || b.metro || b.cable || b.service.is_some() || b.is_parking(),
@@ -822,7 +822,7 @@ impl World {
             },
         };
         if !already {
-            self.vacate(bid, memory.map(str::to_string), at);
+            self.empty_building(bid, memory.map(str::to_string), at);
         }
         let b = &mut self.buildings[bid];
         let mut d = match b.demolition.take() {
@@ -847,7 +847,7 @@ impl World {
         if b.construction.is_none() {
             b.construction = Some(Construction::new(1.0));
         }
-        b.business = None;
+        b.put_business(None);
         b.high_land_days = 0;
         b.lot = lot;
         b.recompute_capacity();
@@ -930,10 +930,11 @@ impl World {
         })
     }
 
-    /// Everyone leaves a building that is coming down: households lose
-    /// their home (with `memory`, or a plain note), staff are laid off,
-    /// anyone inside steps out.
-    pub(super) fn vacate(&mut self, bid: BuildingId, memory: Option<String>, at: Option<Vec2>) {
+    /// [r32-econ] The one way to empty a building that is coming down or
+    /// being rebuilt: tenants leave, households lose their home (with
+    /// `memory`, or a plain note), staff are laid off, anyone inside steps
+    /// out. The building itself stays (`remove_building` takes it away).
+    pub(in crate::world) fn empty_building(&mut self, bid: BuildingId, memory: Option<String>, at: Option<Vec2>) {
         // [tenants] The businesses renting units leave with everyone else.
         if self.buildings.get(bid).is_some_and(|b| !b.units.is_empty()) {
             self.evict_tenants(bid, "its building coming down");
@@ -980,6 +981,22 @@ impl World {
         }
     }
 
+    /// [r32-econ] The one way a building leaves the world: its record goes,
+    /// the lot it stood on (`lot`, while that still names it) is free, the
+    /// `BuildingRemoved` event names `lot`, and its extra plots, owner
+    /// records and any plot someone bought for it are released
+    /// (`estate_building_gone`). Whoever was in it is the caller's
+    /// business (`empty_building`). Returns the building taken away.
+    pub(in crate::world) fn remove_building(&mut self, bid: BuildingId, lot: LotId) -> Option<Building> {
+        let b = self.buildings.remove(bid)?;
+        if self.lots.get(lot).is_some_and(|l| l.building == Some(bid)) {
+            self.lots[lot].building = None;
+        }
+        self.events.push(SimEvent::BuildingRemoved(bid, lot));
+        self.estate_building_gone(bid, &b.plot, lot);
+        Some(b)
+    }
+
     /// Tear a building down and put up its successor on the same lot: the
     /// tenants and staff leave now, the wrecking crew clears the old
     /// building, then the new one (at `tier`, `floors` high) is built.
@@ -1023,7 +1040,7 @@ impl World {
             None => floors,
         };
         let prime = !self.slum_look_allowed(b.lot, b.look, value);
-        self.vacate(bid, Some(memory), None);
+        self.empty_building(bid, Some(memory), None);
         let seed = self.fresh_seed();
         let tick = self.clock.tick;
         let b = &mut self.buildings[bid];
@@ -1066,7 +1083,7 @@ impl World {
     /// its till) and the shop the market wants opens in its place.
     fn reopen_converted_works(&mut self, bid: BuildingId) {
         let Some(b) = self.buildings.get(bid) else { return };
-        if b.business.is_none() {
+        if b.business().is_none() {
             return;
         }
         let jobs = b.planned_capacity().1;
@@ -1223,7 +1240,7 @@ mod tests {
         let (lot, bid) = occupied(&mut w, Vec2::new(100.0, 20.0), LandUse::Commercial);
         let staff = w.buildings[bid].workers.clone();
         w.demolish(bid);
-        assert!(w.buildings[bid].business.is_none(), "the business goes with the staff");
+        assert!(w.buildings[bid].business().is_none(), "the business goes with the staff");
         for c in &staff {
             assert!(w.citizens.get(*c).is_none_or(|c| c.work != Some(bid)), "staff are laid off at once");
         }

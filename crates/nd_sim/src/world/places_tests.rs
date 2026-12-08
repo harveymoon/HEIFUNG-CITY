@@ -44,7 +44,7 @@ fn night_town() -> Town {
         bld.tier = tier;
         bld.condition = condition;
         bld.jobs = bld.jobs.max(4);
-        bld.business = Some(Business::new(BusinessKind::Venue, bld.jobs));
+        bld.put_business(Some(Business::new(BusinessKind::Venue, bld.jobs)));
     }
     // The dive's corner: a hot spot and bins nobody empties.
     let at = w.building_lot(dive).unwrap().center;
@@ -184,7 +184,7 @@ fn a_terrible_night_means_never_again() {
     assert_eq!(t.dive_share(old, 200, false), 0.0, "never picked again");
     assert_eq!(t.dive_share(old, 50, true), 0.0, "not even looking for somewhere new");
     // With the lounge shut there is nowhere to go, rather than back there.
-    t.w.buildings[t.lounge].business.as_mut().unwrap().closed = true;
+    t.w.buildings[t.lounge].business_mut().unwrap().closed = true;
     t.evening(20, 0);
     assert_eq!(t.w.choose_place(old, LandUse::Entertainment, false), None);
     t.w.daily_places();
@@ -230,11 +230,11 @@ fn regulars_meet_and_regulars_tip() {
     t.w.arrive(b);
     assert!(t.w.citizens[b].places.knows(a) && t.w.citizens[a].places.knows(b), "regulars at the same bar know each other");
     // The regular pays the round and a bit over.
-    let (sa, money0) = (t.w.citizens[a].savings, t.w.buildings[t.dive].business.as_ref().unwrap().money);
+    let (sa, money0) = (t.w.citizens[a].savings, t.w.buildings[t.dive].business().unwrap().money);
     t.w.venue_tabs();
     let paid = sa - t.w.citizens[a].savings;
     assert!((paid - VENUE_TAB * tab_factor(Tier::Low) * (1.0 + places::REGULAR_TIP)).abs() < 1e-3, "paid {paid}");
-    assert!(t.w.buildings[t.dive].business.as_ref().unwrap().money > money0);
+    assert!(t.w.buildings[t.dive].business().unwrap().money > money0);
     assert!(t.w.reputation(t.dive).unwrap().regular_revenue_today > 0.0);
 }
 

@@ -38,7 +38,7 @@ fn shop(w: &mut World, at: Vec2, kind: BusinessKind, jobs: u16) -> BuildingId {
     b.units.clear();
     b.jobs = jobs;
     b.workers.clear();
-    b.business = Some(Business::new(kind, jobs));
+    b.put_business(Some(Business::new(kind, jobs)));
     id
 }
 
@@ -108,7 +108,7 @@ fn a_busy_works_grows_a_floor_while_it_trades() {
         b.recompute_capacity();
         let jobs = b.jobs;
         b.workers = (0..jobs).map(|_| CitizenId::default()).collect();
-        let z = b.business.as_mut().unwrap();
+        let z = b.business_mut().unwrap();
         z.days_open = 10;
         z.money = 50_000.0;
         z.books = vec![DayBook { revenue: 900.0, spend: 400.0 }; 3];
@@ -117,9 +117,9 @@ fn a_busy_works_grows_a_floor_while_it_trades() {
     assert_eq!(w.extension_room(id), Some(1), "full, paying and with room: it grows");
     assert!(w.start_extension(id));
     let b = &w.buildings[id];
-    assert!(b.operating() && !b.business.as_ref().unwrap().closed, "open through the works");
+    assert!(b.operating() && !b.business().unwrap().closed, "open through the works");
     assert_eq!((b.floors, b.jobs), (2, jobs_before), "nothing added yet");
-    assert!(b.business.as_ref().unwrap().money < 50_000.0, "the firm paid for it");
+    assert!(b.business().unwrap().money < 50_000.0, "the firm paid for it");
     assert_eq!(w.extension_room(id), None, "one at a time");
     // Not done before its days are up.
     w.clock.tick += EXTENSION_DAYS * 1440 - 10;
@@ -149,13 +149,13 @@ fn a_losing_or_half_staffed_firm_does_not_extend() {
     {
         let b = &mut w.buildings[id];
         b.workers = (0..6).map(|_| CitizenId::default()).collect();
-        let z = b.business.as_mut().unwrap();
+        let z = b.business_mut().unwrap();
         z.days_open = 10;
         z.money = 50_000.0;
         z.books = vec![DayBook { revenue: 300.0, spend: 400.0 }; 3];
     }
     assert_eq!(w.extension_room(id), None, "losing money");
-    w.buildings[id].business.as_mut().unwrap().books = vec![DayBook { revenue: 900.0, spend: 400.0 }; 3];
+    w.buildings[id].business_mut().unwrap().books = vec![DayBook { revenue: 900.0, spend: 400.0 }; 3];
     w.buildings[id].workers.truncate(3);
     assert_eq!(w.extension_room(id), None, "posts still open");
 }

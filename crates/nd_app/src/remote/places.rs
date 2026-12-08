@@ -65,7 +65,7 @@ pub fn venue_ratings(w: &World) -> Value {
     let mut rows: Vec<(f32, Value)> = Vec::new();
     let (mut regulars, mut never, mut revenue, mut regular_revenue) = (0u32, 0u32, 0.0f32, 0.0f32);
     for (id, b) in w.buildings.iter() {
-        let Some(z) = b.business.as_ref().filter(|z| z.kind == nd_sim::BusinessKind::Venue) else { continue };
+        let Some(z) = b.business().filter(|z| z.kind == nd_sim::BusinessKind::Venue) else { continue };
         let Some(ch) = w.place_character(id) else { continue };
         let r = w.reputation(id);
         regulars += r.map_or(0, |r| r.regulars);

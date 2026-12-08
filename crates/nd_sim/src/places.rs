@@ -103,7 +103,7 @@ pub fn is_place(b: &Building) -> bool {
     if b.service.is_some() || b.is_power() || b.rail.is_some() || b.port.is_some() {
         return false;
     }
-    b.land_use == LandUse::Park || b.business.as_ref().is_some_and(|z| matches!(z.kind, BusinessKind::Venue | BusinessKind::Grocery | BusinessKind::Bakery | BusinessKind::GadgetShop | BusinessKind::Cafe | BusinessKind::Bookshop) || z.kind.is_eat_or_go_out())
+    b.land_use == LandUse::Park || b.business().is_some_and(|z| matches!(z.kind, BusinessKind::Venue | BusinessKind::Grocery | BusinessKind::Bakery | BusinessKind::GadgetShop | BusinessKind::Cafe | BusinessKind::Bookshop) || z.kind.is_eat_or_go_out())
 }
 
 /// The vibe of a place: venues by the word in their name and their tier
@@ -112,7 +112,7 @@ pub fn vibe_of(b: &Building) -> Vibe {
     if b.land_use == LandUse::Park {
         return Vibe::Park;
     }
-    match b.business.as_ref().map(|z| z.kind) {
+    match b.business().map(|z| z.kind) {
         Some(BusinessKind::Grocery) => return Vibe::Grocer,
         Some(BusinessKind::Bakery | BusinessKind::Cafe) => return Vibe::Cafe,
         Some(BusinessKind::GadgetShop | BusinessKind::Bookshop) => return Vibe::Boutique,
@@ -659,7 +659,7 @@ mod tests {
 
     fn venue(name: &str, tier: Tier, condition: f32) -> Building {
         let mut b = Building::new(LotId::default(), LandUse::Entertainment, 2, tier, 5, name.to_string(), 0, 0.3);
-        b.business = Some(crate::market::Business::new(BusinessKind::Venue, 4));
+        b.put_business(Some(crate::market::Business::new(BusinessKind::Venue, 4)));
         b.jobs = 4;
         b.condition = condition;
         b

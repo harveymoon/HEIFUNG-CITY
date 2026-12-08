@@ -630,7 +630,10 @@ pub struct Building {
     #[serde(default)]
     pub place: Option<[f32; 4]>,
     /// The business operating here, for non-residential buildings.
-    pub business: Option<Business>,
+    /// [r32-econ] Private: read with `business()`, tend its books with
+    /// `business_mut()`; a standing building changes trade only through
+    /// `World::set_business` or `World::retool_business`.
+    business: Option<Business>,
     /// Car spaces: integrated into towers, a few under middle-tier blocks,
     /// the whole point of a parking lot.
     #[serde(default)]
@@ -874,6 +877,33 @@ pub fn refit_split(from: Tier, split: u8, to: Tier) -> Option<u8> {
 pub const SLUM_MAX_LAND_VALUE: f32 = 0.5;
 
 impl Building {
+    /// The business operating here, if any.
+    pub fn business(&self) -> Option<&Business> {
+        self.business.as_ref()
+    }
+
+    /// The business operating here, to tend its books and stock (its trade
+    /// changes through `World::set_business` or `World::retool_business`).
+    pub fn business_mut(&mut self) -> Option<&mut Business> {
+        self.business.as_mut()
+    }
+
+    /// Puts `z` in (or takes the business out with `None`). Only for a building not yet standing in a world (a new
+    /// one being fitted out, a fixture) and for the world's own trade
+    /// changes (`World::set_business`, `World::retool_business`): it skips
+    /// the business's account and the lot's memory of the old trade.
+    #[doc(hidden)]
+    pub fn put_business(&mut self, z: Option<Business>) {
+        self.business = z;
+    }
+
+    /// Takes the business out, for the world's own trade changes
+    /// (`World::retool_business`): see `put_business`.
+    #[doc(hidden)]
+    pub fn take_business(&mut self) -> Option<Business> {
+        self.business.take()
+    }
+
     /// Daily pay for a labourer on a building site.
     pub const SITE_WAGE: f32 = 70.0;
 

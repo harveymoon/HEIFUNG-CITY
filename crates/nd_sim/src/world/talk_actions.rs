@@ -195,7 +195,7 @@ impl World {
         if matches!(b.land_use, LandUse::Residential | LandUse::Industrial) && c.home != Some(bid) {
             return Err(format!("{} is not a place I can just walk into", b.name));
         }
-        if !b.serves_at(hour) || b.business.as_ref().is_some_and(|z| z.closed) {
+        if !b.serves_at(hour) || b.business().is_some_and(|z| z.closed) {
             return Err(format!("{} is closed now", b.name));
         }
         if b.land_use == LandUse::Park && !self.park_open_for_visits(b.lot) {
@@ -228,7 +228,7 @@ impl World {
         let reserved = self.megablock_reserved();
         self.buildings
             .iter()
-            .filter(|(bid, b)| b.operating() && b.free_jobs() > 0 && !b.business.as_ref().is_some_and(|z| z.closed) && !reserved.contains(bid) && Some(*bid) != c.work)
+            .filter(|(bid, b)| b.operating() && b.free_jobs() > 0 && !b.business().is_some_and(|z| z.closed) && !reserved.contains(bid) && Some(*bid) != c.work)
             .filter(|(_, b)| b.wage() >= wage * BETTER_JOB)
             .filter_map(|(bid, b)| Some((self.lots.get(b.lot)?.center.distance(home), bid)))
             .filter(|(d, _)| *d <= JOB_REACH)

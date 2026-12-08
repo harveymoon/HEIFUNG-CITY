@@ -266,11 +266,11 @@ fn no_block_of_homes_is_sold_when_its_tenants_have_nowhere_to_go() {
 fn a_cheap_business_is_bought_out_at_its_price_and_a_thriving_one_is_too_dear() {
     let (mut w, shops) = old_street(LandUse::Commercial, false);
     land(&mut w, 0.9);
-    let with: Vec<BuildingId> = shops.iter().copied().filter(|b| w.buildings[*b].business.is_some()).collect();
+    let with: Vec<BuildingId> = shops.iter().copied().filter(|b| w.buildings[*b].business().is_some()).collect();
     assert!(with.len() >= 2, "shops on the street: {}", with.len());
     let (cheap, thriving) = (with[0], with[1]);
-    w.buildings[cheap].business.as_mut().unwrap().books = vec![DayBook { revenue: 100.0, spend: 100.0, ..Default::default() }; 4];
-    w.buildings[thriving].business.as_mut().unwrap().books = vec![DayBook { revenue: 9000.0, spend: 1000.0, ..Default::default() }; 4];
+    w.buildings[cheap].business_mut().unwrap().books = vec![DayBook { revenue: 100.0, spend: 100.0, ..Default::default() }; 4];
+    w.buildings[thriving].business_mut().unwrap().books = vec![DayBook { revenue: 9000.0, spend: 1000.0, ..Default::default() }; 4];
     // [r25-dense fix pass] A cheap business on dear land is rebuilt on its
     // third day there (`daily_update`, as main), not by the land market.
     assert!(w.redev_case(cheap).is_none() && w.redev_case(thriving).is_none(), "a business on dear land is not the market's");

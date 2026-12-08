@@ -93,7 +93,7 @@ impl World {
             if !b.operating() || b.is_derelict() || b.jobs == 0 {
                 continue;
             }
-            let Some(z) = b.business.as_ref().filter(|z| !z.closed) else { continue };
+            let Some(z) = b.business().filter(|z| !z.closed) else { continue };
             let Some(lot) = self.lots.get(b.lot) else { continue };
             let p = lot.center;
             let late = {
@@ -556,7 +556,7 @@ impl World {
                 .iter()
                 .filter(|(_, b)| b.operating() && !b.is_derelict())
                 .filter_map(|(bid, b)| {
-                    let z = b.business.as_ref().filter(|z| !z.closed)?;
+                    let z = b.business().filter(|z| !z.closed)?;
                     let s = z.stock_of(r);
                     (s >= 0.5).then(|| (self.lots.get(b.lot).map_or(f32::MAX, |l| l.center.distance(at)), bid, s))
                 })
@@ -567,13 +567,13 @@ impl World {
                     break;
                 }
                 let take = need.min(s * 0.5);
-                let got = self.buildings.get_mut(bid).and_then(|b| b.business.as_mut()).map_or(0.0, |z| z.take(r, take));
+                let got = self.buildings.get_mut(bid).and_then(|b| b.business_mut()).map_or(0.0, |z| z.take(r, take));
                 if got <= 0.0 {
                     continue;
                 }
                 let price = got * r.base_price() * 1.15;
                 let paid = self.transfer(Account::Household(hh), Account::Business(bid), price, Kind::Supplies);
-                if let Some(z) = self.buildings.get_mut(bid).and_then(|b| b.business.as_mut()) {
+                if let Some(z) = self.buildings.get_mut(bid).and_then(|b| b.business_mut()) {
                     z.revenue_today += paid;
                     z.deals += 1;
                 }

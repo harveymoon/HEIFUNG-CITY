@@ -77,7 +77,7 @@ impl World {
         // Who sells a bite now, and where (by 200 m cell).
         let mut sellers: HashMap<(i32, i32), Vec<(BuildingId, Vec2, bool, bool)>> = HashMap::new();
         for (id, b) in &self.buildings {
-            let Some(bz) = &b.business else { continue };
+            let Some(bz) = &b.business() else { continue };
             if !b.operating() || bz.closed || !b.serves_at(hour) {
                 continue;
             }
@@ -242,7 +242,7 @@ impl World {
         if !matches!(c.activity, Activity::Visiting(b) if b == shop) {
             return false;
         }
-        let Some(work) = c.work.filter(|w| self.buildings.get(*w).is_some_and(|b| b.operating() && b.business.as_ref().is_none_or(|z| !z.closed))) else { return false };
+        let Some(work) = c.work.filter(|w| self.buildings.get(*w).is_some_and(|b| b.operating() && b.business().is_none_or(|z| !z.closed))) else { return false };
         self.travel_with(id, Some(work), Purpose::Work, false, true, false);
         self.citizens.get(id).is_some_and(|c| c.activity.is_traveling())
     }

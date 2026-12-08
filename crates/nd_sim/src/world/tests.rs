@@ -102,9 +102,9 @@ fn supply_chain_feeds_the_city() {
     }
     let m = &w.economy.market;
     assert!(m.businesses > 3, "businesses should exist: {}", m.businesses);
-    let groceries_in_town: f32 = w.buildings.values().filter_map(|b| b.business.as_ref()).map(|bz| bz.stock_of(Resource::Groceries)).sum();
+    let groceries_in_town: f32 = w.buildings.values().filter_map(|b| b.business()).map(|bz| bz.stock_of(Resource::Groceries)).sum();
     assert!(groceries_in_town > 0.0, "grocers should have stock from local or imported inputs");
-    let deals: u32 = w.buildings.values().filter_map(|b| b.business.as_ref()).map(|bz| bz.deals).sum();
+    let deals: u32 = w.buildings.values().filter_map(|b| b.business()).map(|bz| bz.deals).sum();
     assert!(deals > 0 || m.imports_today > 0.0, "either local deals or imports must have happened");
     // Save round-trip keeps businesses and cargo.
     let back = World::from_ron(&w.to_ron().unwrap()).unwrap();
@@ -534,7 +534,7 @@ fn trains_call_at_stations_and_yards_bring_freight() {
     // Freight: an import goes to the connected yard, the buyer saves a
     // fifth, and the next freight train brings it in.
     let buyer = shop;
-    assert!(w.buildings[buyer].business.is_some(), "the shop is a business that imports");
+    assert!(w.buildings[buyer].business().is_some(), "the shop is a business that imports");
     // [r4-metroloop] The order goes out with the next train: not while
     // one already loaded at the edge is on its way in (with an earlier
     // order of the shop's aboard), which would read as this one "left
@@ -545,13 +545,13 @@ fn trains_call_at_stations_and_yards_bring_freight() {
         }
         w.tick(&mut minds);
     }
-    let money0 = w.buildings[buyer].business.as_ref().unwrap().money;
+    let money0 = w.buildings[buyer].business().unwrap().money;
     let queued0 = w.rail.orders_for(yard).0;
     let placed = w.clock.tick;
     w.import(buyer, Resource::Parts, 10.0, 100.0);
     assert_eq!(w.rail.orders_for(yard).0, queued0 + 1, "the order waits out of town for a train to the yard");
     assert_eq!(w.rail.orders_for(lone).0, 0, "the unconnected yard gets nothing");
-    assert!((w.buildings[buyer].business.as_ref().unwrap().money - money0 - 20.0).abs() < 0.01, "rail import refunds a fifth");
+    assert!((w.buildings[buyer].business().unwrap().money - money0 - 20.0).abs() < 0.01, "rail import refunds a fifth");
     let mut freight_seen = false;
     // [train-inspect] [freight] While it is on its way the load rides the
     // train and the manifest lists it: for the shop, off at the yard; a
@@ -1063,7 +1063,7 @@ fn a_site_waits_for_its_materials_and_resumes_on_delivery() {
     }
     assert!(w.buildings[id].construction.as_ref().unwrap().progress > 0.25);
     // A delivery to a site never lands on the shop's shelves.
-    let stock: f32 = w.buildings[id].business.as_ref().map_or(0.0, |bz| bz.stock_of(Resource::Parts));
+    let stock: f32 = w.buildings[id].business().map_or(0.0, |bz| bz.stock_of(Resource::Parts));
     assert_eq!(stock, 0.0);
     // Skipping the wait opens the building with its real jobs.
     let planned = w.buildings[id].planned_capacity();
@@ -1281,7 +1281,7 @@ fn imports_stranded_at_a_disconnected_yard_go_by_truck_and_sites_never_wait() {
     // A shop's order does, and it is stranded when the branch goes.
     w.import(shop, Resource::Parts, 10.0, 100.0);
     assert_eq!(w.rail.orders_for(yard).0, queued0 + 1);
-    let stock0 = w.buildings[shop].business.as_ref().unwrap().stock_of(Resource::Parts);
+    let stock0 = w.buildings[shop].business().unwrap().stock_of(Resource::Parts);
     w.start_project();
     w.remove_gesture(branch);
     w.implement();
@@ -1294,7 +1294,7 @@ fn imports_stranded_at_a_disconnected_yard_go_by_truck_and_sites_never_wait() {
     // [r14-materials] Its lorry keeps delivery hours: it may wait up to
     // `HOUR_SPREAD` minutes in the queue before it sets off.
     let arrived = |w: &World| {
-        let delivered = w.buildings[shop].business.as_ref().unwrap().stock_of(Resource::Parts) > stock0;
+        let delivered = w.buildings[shop].business().unwrap().stock_of(Resource::Parts) > stock0;
         let on_the_road = w.traffic.cars.values().any(|c| c.cargo.is_some_and(|k| k.to == shop && k.resource == Resource::Parts));
         delivered || on_the_road
     };
@@ -1524,9 +1524,9 @@ fn the_overdraft_floor_refuses_purchases_and_doors_and_the_ledger_balances() {
     let shop = w.lots[shop_lot].building.unwrap();
     let venue = w.lots[venue_lot].building.unwrap();
     finish_all(&mut w);
-    w.buildings[shop].business = Some(Business::new(BusinessKind::GadgetShop, 4));
-    w.buildings[shop].business.as_mut().unwrap().add(Resource::Goods, 5.0);
-    assert_eq!(w.buildings[venue].business.as_ref().unwrap().kind, BusinessKind::Venue);
+    w.buildings[shop].put_business(Some(Business::new(BusinessKind::GadgetShop, 4)));
+    w.buildings[shop].business_mut().unwrap().add(Resource::Goods, 5.0);
+    assert_eq!(w.buildings[venue].business().unwrap().kind, BusinessKind::Venue);
     let mut minds = IdleMind;
     for _ in 0..600 {
         if !w.citizens.is_empty() {
@@ -1539,7 +1539,7 @@ fn the_overdraft_floor_refuses_purchases_and_doors_and_the_ledger_balances() {
     w.citizens[c].savings = OVERDRAFT + 1.0;
     let mood0 = w.citizens[c].mood;
     w.buy(c, shop, Resource::Goods);
-    assert_eq!(w.buildings[shop].business.as_ref().unwrap().stock_of(Resource::Goods), 5.0, "nothing sold");
+    assert_eq!(w.buildings[shop].business().unwrap().stock_of(Resource::Goods), 5.0, "nothing sold");
     assert!(w.citizens[c].mood < mood0 && w.citizens[c].thought.contains("Skint"));
     let entrance = w.building_entrance(venue).unwrap();
     w.citizens[c].activity = Activity::Traveling { to: Some(venue), purpose: Purpose::Visit(LandUse::Entertainment), path: vec![entrance], idx: 1 };
@@ -1555,9 +1555,9 @@ fn the_overdraft_floor_refuses_purchases_and_doors_and_the_ledger_balances() {
     w.citizens[c].inside = None;
     w.citizens[c].activity = Activity::Idle;
     w.buy(c, shop, Resource::Goods);
-    assert_eq!(w.buildings[shop].business.as_ref().unwrap().stock_of(Resource::Goods), 4.0);
+    assert_eq!(w.buildings[shop].business().unwrap().stock_of(Resource::Goods), 4.0);
     // A shut venue is not somewhere to go out to.
-    w.buildings[venue].business.as_mut().unwrap().closed = true;
+    w.buildings[venue].business_mut().unwrap().closed = true;
     w.apply_decision(c, Decision { intent: Intent::Visit(LandUse::Entertainment), thought: String::new(), memory: None });
     assert!(matches!(w.citizens[c].activity, Activity::Idle), "nobody heads for a closed venue");
     // The ledger: every treasury move is booked, so the day's flows sum
@@ -1678,7 +1678,8 @@ fn a_business_that_cannot_pay_closes_goes_derelict_and_is_demolished() {
     w.build_on(home_lot);
     let shop = w.lots[shop_lot].building.unwrap();
     finish_all(&mut w);
-    w.buildings[shop].business = Some(Business::new(BusinessKind::Bakery, w.buildings[shop].jobs));
+    let jobs = w.buildings[shop].jobs;
+    w.buildings[shop].put_business(Some(Business::new(BusinessKind::Bakery, jobs)));
     let mut minds = IdleMind;
     for _ in 0..600 {
         if !w.citizens.is_empty() {
@@ -1694,14 +1695,14 @@ fn a_business_that_cannot_pay_closes_goes_derelict_and_is_demolished() {
         w.citizens[worker].work = None;
         w.assign_job(worker, shop);
     }
-    w.buildings[shop].business.as_mut().unwrap().money = -1000.0;
+    w.buildings[shop].business_mut().unwrap().money = -1000.0;
     w.drain_events();
     for day in 0..5 {
-        assert!(!w.buildings[shop].business.as_ref().unwrap().closed, "still open on day {day}");
+        assert!(!w.buildings[shop].business().unwrap().closed, "still open on day {day}");
         w.daily_businesses();
     }
     let b = &w.buildings[shop];
-    assert!(b.business.as_ref().unwrap().closed, "five broke days and it shuts");
+    assert!(b.business().unwrap().closed, "five broke days and it shuts");
     assert!(b.is_derelict(), "a shut shop is a derelict shell: condition {}", b.condition);
     assert!(b.workers.is_empty());
     assert_eq!(w.citizens[worker].work, None);
@@ -1870,16 +1871,16 @@ fn brownouts_cut_production() {
         let b = &mut w.buildings[farm];
         b.tier = Tier::Low;
         b.jobs = 8;
-        b.business = Some(Business::new(BusinessKind::Quarry, 8));
+        b.put_business(Some(Business::new(BusinessKind::Quarry, 8)));
         b.workers = vec![CitizenId::default(); 8];
     }
-    let full = w.buildings[farm].business.clone().unwrap().produce(8, 1.0);
+    let full = w.buildings[farm].business().cloned().unwrap().produce(8, 1.0);
     assert!(full > 0.0);
     // Lights on: an hour makes the full amount.
-    let stock0 = w.buildings[farm].business.as_ref().unwrap().stock_of(Resource::Limestone);
+    let stock0 = w.buildings[farm].business().unwrap().stock_of(Resource::Limestone);
     w.hourly_economy();
     assert!(w.buildings[farm].powered >= 0.999, "powered {}", w.buildings[farm].powered);
-    let made_lit = w.buildings[farm].business.as_ref().unwrap().stock_of(Resource::Limestone) - stock0;
+    let made_lit = w.buildings[farm].business().unwrap().stock_of(Resource::Limestone) - stock0;
     assert!((made_lit - full).abs() < 1e-3, "lit: {made_lit} vs {full}");
     // Towers everywhere: demand outruns the grid and the cheap farm is
     // served last, so it makes less. A grain farm as cheap is powered first.
@@ -1889,12 +1890,12 @@ fn brownouts_cut_production() {
             b.tier = Tier::High;
         }
     }
-    let stock1 = w.buildings[farm].business.as_ref().unwrap().stock_of(Resource::Limestone);
+    let stock1 = w.buildings[farm].business().unwrap().stock_of(Resource::Limestone);
     w.hourly_economy();
     let p = w.buildings[farm].powered;
     assert!(p < 0.9, "the quarry is browned out: {p}");
     assert!(w.economy.power.brownout_hours_today >= 1);
-    let made_dark = w.buildings[farm].business.as_ref().unwrap().stock_of(Resource::Limestone) - stock1;
+    let made_dark = w.buildings[farm].business().unwrap().stock_of(Resource::Limestone) - stock1;
     assert!(made_dark < made_lit * 0.9, "dark: {made_dark} vs lit {made_lit}");
     assert!((made_dark - full * p).abs() < 1e-3, "output scales with power: {made_dark} vs {}", full * p);
 }
@@ -1915,7 +1916,7 @@ fn job_seekers_staff_the_food_shops_first_and_arrivals_scale_with_open_homes() {
         let bld = &mut w.buildings[id];
         bld.jobs = 10;
         bld.workers.clear();
-        bld.business = Some(Business::new(kind, 10));
+        bld.put_business(Some(Business::new(kind, 10)));
     }
     // An empty grocer and an empty gadget shop: the grocer is picked every
     // time (food sellers get a half-staffing head start).
@@ -2004,8 +2005,8 @@ fn family_street() -> (World, BuildingId) {
     finish_all(&mut w);
     let shop = w.lots[shop_lot].building.unwrap();
     let jobs = w.buildings[shop].jobs;
-    w.buildings[shop].business = Some(Business::new(BusinessKind::Grocery, jobs));
-    w.buildings[shop].business.as_mut().unwrap().add(Resource::Groceries, 200.0);
+    w.buildings[shop].put_business(Some(Business::new(BusinessKind::Grocery, jobs)));
+    w.buildings[shop].business_mut().unwrap().add(Resource::Groceries, 200.0);
     let mut minds = IdleMind;
     for _ in 0..900 {
         if w.households.len() >= 4 {
@@ -2734,7 +2735,7 @@ fn delivery_street(land: f32) -> (World, BuildingId) {
         let b = &mut w.buildings[shop];
         let mut bz = crate::market::Business::new(crate::market::BusinessKind::Grocery, b.jobs.max(4));
         bz.add(Resource::Groceries, 200.0);
-        b.business = Some(bz);
+        b.put_business(Some(bz));
     }
     let homes: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Residential).map(|(id, _)| id).collect();
     for h in homes {
@@ -2804,13 +2805,13 @@ fn delivery_bots_carry_their_owner_number_and_cargo() {
 #[test]
 fn delivery_bots_work_only_on_dear_streets() {
     let (mut rich, shop) = delivery_street(0.9);
-    let stock0 = rich.buildings[shop].business.as_ref().unwrap().stock_of(Resource::Groceries);
+    let stock0 = rich.buildings[shop].business().unwrap().stock_of(Resource::Groceries);
     for _ in 0..20 {
         rich.clock.tick += 15;
         rich.dispatch_deliveries();
     }
     assert!(!rich.bots.bots.is_empty(), "robots carry orders on a dear street");
-    assert!(rich.buildings[shop].business.as_ref().unwrap().stock_of(Resource::Groceries) < stock0, "orders come off the shelves");
+    assert!(rich.buildings[shop].business().unwrap().stock_of(Resource::Groceries) < stock0, "orders come off the shelves");
     assert!(rich.households.values().any(|h| h.groceries > 0.0), "and into a pantry");
     // They walk to the door and back, then park.
     let mut minds = IdleMind;

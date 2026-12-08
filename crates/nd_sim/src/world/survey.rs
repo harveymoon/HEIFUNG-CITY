@@ -99,27 +99,27 @@ impl World {
         let fishing_ports = self.ports.ports.values().filter(|p| p.kind.is_fishing() && p.works()).filter_map(|p| p.building).filter_map(centre).collect();
         for b in self.buildings.values() {
             let Some(l) = self.lots.get(b.lot) else { continue };
-            let kind = match (&b.business, b.plant) {
+            let kind = match (&b.business(), b.plant) {
                 (Some(z), _) => z.kind.industry(),
                 // Coal smoke and reactor fears read as heavy industry.
                 (None, Some(PowerPlantKind::Coal)) | (None, Some(PowerPlantKind::Nuclear)) => Some(IndustryKind::Refinery),
                 _ => None,
             };
-            let well = b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::OilWell && !z.closed);
-            let fleet = b.business.as_ref().is_some_and(|z| z.kind.is_truck_lot());
+            let well = b.business().is_some_and(|z| z.kind == BusinessKind::OilWell && !z.closed);
+            let fleet = b.business().is_some_and(|z| z.kind.is_truck_lot());
             if kind.is_some() || well || fleet {
-                others.push((b.lot, l.center, kind, well, fleet, b.business.is_some()));
+                others.push((b.lot, l.center, kind, well, fleet, b.business().is_some()));
             }
-            if b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::StripMine && !z.closed) {
+            if b.business().is_some_and(|z| z.kind == BusinessKind::StripMine && !z.closed) {
                 mines.push((b.lot, l.center));
             }
-            if b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Smelter) {
+            if b.business().is_some_and(|z| z.kind == BusinessKind::Smelter) {
                 smelters.push((b.lot, l.center));
             }
-            if b.business.as_ref().is_some_and(|z| matches!(z.kind, BusinessKind::CowFarm | BusinessKind::ChickenFarm | BusinessKind::Feedlot) && !z.closed) {
+            if b.business().is_some_and(|z| matches!(z.kind, BusinessKind::CowFarm | BusinessKind::ChickenFarm | BusinessKind::Feedlot) && !z.closed) {
                 livestock.push((b.lot, l.center));
             }
-            if b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Slaughterhouse && !z.closed) {
+            if b.business().is_some_and(|z| z.kind == BusinessKind::Slaughterhouse && !z.closed) {
                 slaughterhouses.push((b.lot, l.center));
             }
         }

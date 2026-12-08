@@ -416,7 +416,7 @@ pub fn inspected_view(w: &World, id: BuildingId) -> Option<HighlightView> {
             let reach = if reach_of(p).is_some() { vec![norm(p)] } else { Vec::new() };
             Some(compute_from(w, &sel, &[norm(p)], &reach, &[(id, p)]))
         }
-        None if b.parking_capacity > 0 && b.business.as_ref().is_some_and(|z| z.kind == nd_sim::BusinessKind::Parking) => {
+        None if b.parking_capacity > 0 && b.business().is_some_and(|z| z.kind == nd_sim::BusinessKind::Parking) => {
             let lot = w.lots.get(b.lot)?;
             let mut v = HighlightView::default();
             v.marked.push(Marked { id, lot: b.lot, at: lot.center, roof: b.floors as f32 * 3.6 + 4.0, family: Family::Parking, level: Level::Focus, name: b.name.clone(), label: Some(format!("{} / {} spaces", b.parking_used, b.parking_capacity)) });

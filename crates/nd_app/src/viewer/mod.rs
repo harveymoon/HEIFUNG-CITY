@@ -149,7 +149,7 @@ pub fn city_row(sim: &Sim, assets: &GameAssets, id: BuildingId) -> Option<CityRo
         .tenants_of(id)
         .into_iter()
         .filter_map(|t| w.buildings.get(t))
-        .map(|t| match t.business.as_ref() {
+        .map(|t| match t.business() {
             Some(z) => format!("{} ({})", t.name, z.kind.label()),
             None => t.name.clone(),
         })
@@ -175,7 +175,7 @@ pub fn city_row(sim: &Sim, assets: &GameAssets, id: BuildingId) -> Option<CityRo
         floors: b.floors,
         district: district.map_or_else(String::new, |d| d.name.clone()),
         story: district.map_or("", |d| d.story_label()),
-        business: b.business.as_ref().map(|z| z.kind.label()),
+        business: b.business().map(|z| z.kind.label()),
         footprint: w.footprint(id).map_or(lot.area(), |l| l.area()),
         pos: lot.center,
         tenants,

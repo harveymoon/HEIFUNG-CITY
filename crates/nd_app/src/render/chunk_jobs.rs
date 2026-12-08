@@ -47,7 +47,7 @@ pub(crate) fn is_live(b: &nd_sim::Building) -> bool {
     b.construction.is_some()
         || b.demolition.is_some()
         || b.parking_visual().is_some()
-        || b.business.as_ref().is_some_and(|z| z.kind.is_truck_lot())
+        || b.business().is_some_and(|z| z.kind.is_truck_lot())
         || b.battery.is_some()
         || b.service.as_ref().is_some_and(|s| s.kind == nd_sim::ServiceKind::Landfill)
 }

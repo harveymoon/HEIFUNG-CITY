@@ -54,7 +54,7 @@ fn a_container_yard_takes_its_room_from_its_layout_in_the_sim() {
     assert_ne!(w.containers.layout_room.get(&y), Some(&1), "laid out again once its look changed");
 
     // No longer a depot: its room goes.
-    w.buildings[y].business.as_mut().unwrap().closed = true;
+    w.buildings[y].business_mut().unwrap().closed = true;
     w.refresh_yard_rooms();
     assert!(w.containers.layout_room.get(&y).is_none());
     assert!(w.containers.layout_keys.get(&y).is_none());

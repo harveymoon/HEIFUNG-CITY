@@ -73,7 +73,7 @@ impl World {
     /// on top; who may sell at all is decided here.
     pub fn may(&self, bid: BuildingId, action: MarketAction) -> Result<(), MarketRefusal> {
         let Some(b) = self.buildings.get(bid) else { return Err(MarketRefusal::Gone) };
-        let kept = || match b.business.as_ref() {
+        let kept = || match b.business() {
             Some(z) if z.kind.market_role().kept() => Err(MarketRefusal::Kept(z.kind)),
             _ => Ok(()),
         };
@@ -144,5 +144,42 @@ impl World {
             return Err(MarketRefusal::WorksBarred);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// [r32-econ] Refactor rule 1 for `Building::business` (Step 7.3): a
+    /// standing building changes trade through `World::set_business` or
+    /// `World::retool_business`. The raw `put_business` / `take_business`
+    /// stay where they are today (fitting out new buildings, and the few
+    /// rebuild paths filed in todo.md); a new file using them fails here.
+    #[test]
+    fn raw_business_writes_stay_where_they_are() {
+        const ALLOWED: &[&str] = &[
+            "buildings.rs", "ledger.rs", "industry.rs", "cargo_hubs.rs", "construction.rs", "corp.rs", "develop.rs", "growth.rs", "owners.rs", "parking.rs", "parking_market.rs", "taxis.rs", "towers.rs", "trains.rs",
+        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![root];
+        let mut bad = Vec::new();
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if name.ends_with(".rs") && !name.contains("tests") && !ALLOWED.contains(&name.as_str()) {
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    // Unit tests at the foot of a file may fit fixtures out.
+                    let code = text.split("#[cfg(test)]").next().unwrap_or("");
+                    for (i, l) in code.lines().enumerate() {
+                        if l.contains(".put_business(") || l.contains(".take_business(") {
+                            bad.push(format!("{}:{}", p.display(), i + 1));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "change a standing building's trade with World::set_business or World::retool_business: {bad:?}");
     }
 }

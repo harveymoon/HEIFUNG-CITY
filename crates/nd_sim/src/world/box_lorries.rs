@@ -253,7 +253,7 @@ impl World {
         let lot = self
             .buildings
             .iter()
-            .filter(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind.is_truck_lot() && z.fleet_trucks > 0))
+            .filter(|(_, b)| b.business().is_some_and(|z| z.kind.is_truck_lot() && z.fleet_trucks > 0))
             .filter_map(|(id, b)| self.lots.get(b.lot).map(|l| (id, l.center.distance(at))))
             .filter(|(_, dist)| *dist <= LOT_REACH)
             .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))

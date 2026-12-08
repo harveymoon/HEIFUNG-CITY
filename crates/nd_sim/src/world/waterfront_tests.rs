@@ -45,13 +45,13 @@ fn marinas_and_fishing_ports_only_on_the_shore() {
     let b = &w.buildings[marina];
     assert_eq!(b.port, Some(PortKind::MarinaLarge));
     assert_eq!(b.land_use, LandUse::Commercial);
-    let z = b.business.as_ref().expect("an operator runs it");
+    let z = b.business().expect("an operator runs it");
     assert_eq!(z.kind, BusinessKind::Marina);
     assert!(z.origin.is_some());
     let fishing = w.place_port(PortKind::FishingPortSmall, click + flow * 220.0).or_else(|_| w.place_port(PortKind::FishingPortSmall, click - flow * 220.0)).expect("a fishing port along the bank");
     let fp = w.ports.port_of(fishing).unwrap().footprint();
     assert!(!crate::zoning::polygons_overlap(&fp, &dock.footprint()));
-    assert_eq!(w.buildings[fishing].business.as_ref().unwrap().kind, BusinessKind::FishingPort);
+    assert_eq!(w.buildings[fishing].business().unwrap().kind, BusinessKind::FishingPort);
     assert_eq!(w.buildings[fishing].land_use, LandUse::Industrial);
 }
 
@@ -94,7 +94,7 @@ fn a_fishing_port_s_trawlers_go_out_in_the_morning_and_land_the_catch() {
     assert!(out > 0, "trawlers put out");
     assert!(landed > 0.0, "and came back with fish");
     assert!(w.ports.ships.values().all(|s| s.kind != ShipKind::FishingBoat), "trawlers are the fleet's, not port ships");
-    let z = w.buildings[port].business.as_ref().unwrap();
+    let z = w.buildings[port].business().unwrap();
     assert!(z.stock_of(Resource::Fish) > 0.0 || z.deals > 0 || z.revenue_today > 0.0, "the quay has fish to sell");
 }
 
@@ -103,11 +103,11 @@ fn an_operator_that_goes_under_is_replaced_and_the_dock_stays() {
     let (mut w, click, flow, road_at) = riverside();
     let marina = w.place_port(PortKind::MarinaSmall, click).unwrap();
     join_stub(&mut w, marina, road_at, flow);
-    let z = w.buildings[marina].business.as_mut().unwrap();
+    let z = w.buildings[marina].business_mut().unwrap();
     z.closed = true;
     z.broke_days = 3;
     w.waterfront_daily();
-    let z = w.buildings[marina].business.as_ref().unwrap();
+    let z = w.buildings[marina].business().unwrap();
     assert!(!z.closed, "a new operator took over");
     assert!(z.origin.as_deref().is_some_and(|o| o.contains("new operator")));
     assert!(w.ports.port_of(marina).is_some());

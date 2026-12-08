@@ -144,7 +144,7 @@ impl World {
             .buildings
             .iter()
             .filter(|(_, b)| b.land_use == LandUse::Industrial && !b.is_power() && !b.depot && b.rail.is_none() && b.port.is_none())
-            .filter(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind.industry() != Some(kind) && z.kind != BusinessKind::Parking && crate::pressure::PressureKind::of_business(z.kind).is_none()))
+            .filter(|(_, b)| b.business().is_some_and(|z| z.kind.industry() != Some(kind) && z.kind != BusinessKind::Parking && crate::pressure::PressureKind::of_business(z.kind).is_none()))
             .filter(|(_, b)| self.lots.get(b.lot).is_some_and(|l| point_in_polygon(l.center, &polygon)))
             .map(|(id, _)| id)
             .collect();
@@ -159,31 +159,40 @@ impl World {
             // the fish trades only on the water: `trade_fits`).
             let options: Vec<(BusinessKind, f32)> = industry::business_weights(kind, &site).into_iter().filter(|(b, _)| self.trade_fits(lot, *b)).collect();
             let Some(bk) = industry::pick_business(&options, roll) else { continue };
-            let b = &mut self.buildings[id];
-            let jobs = b.jobs;
-            let old = b.business.take();
-            let mut bz = Business::new(bk, jobs);
-            if let Some(old) = old {
-                bz.money = old.money;
-                bz.closed = old.closed;
-                bz.broke_days = old.broke_days;
-            }
-            b.business = Some(bz);
-            b.floors = b.floors.min(kind.max_floors()).max(1);
-            b.seed = b.seed.wrapping_add(1);
-            if b.construction.is_none() {
-                b.recompute_capacity();
-            }
+            self.retool_business(id, bk, kind.max_floors());
             n += 1;
-            self.fit_business_name(id);
-            self.events.push(SimEvent::BuildingChanged(id));
         }
         Ok(n)
     }
 
+    /// [r32-econ] The one way a standing works changes trade (an industry
+    /// area drawn over it, its district's sub-zone): the new business
+    /// keeps the old one's money, shut state and bad days; the building is
+    /// cut to `max_floors`, its look reseeded, its capacity refitted and
+    /// its name fitted to the new trade.
+    pub(in crate::world) fn retool_business(&mut self, id: BuildingId, kind: BusinessKind, max_floors: u8) {
+        let Some(b) = self.buildings.get_mut(id) else { return };
+        let jobs = b.jobs;
+        let old = b.take_business();
+        let mut bz = Business::new(kind, jobs);
+        if let Some(old) = old {
+            bz.money = old.money;
+            bz.closed = old.closed;
+            bz.broke_days = old.broke_days;
+        }
+        b.put_business(Some(bz));
+        b.floors = b.floors.min(max_floors).max(1);
+        b.seed = b.seed.wrapping_add(1);
+        if b.construction.is_none() {
+            b.recompute_capacity();
+        }
+        self.fit_business_name(id);
+        self.events.push(SimEvent::BuildingChanged(id));
+    }
+
     /// The industry sub-zone of a building, from its business.
     pub fn industry_of(&self, b: BuildingId) -> Option<IndustryKind> {
-        self.buildings.get(b)?.business.as_ref()?.kind.industry()
+        self.buildings.get(b)?.business()?.kind.industry()
     }
 
     // ── choosing ────────────────────────────────────────────────────────────
@@ -359,11 +368,11 @@ impl World {
             return;
         }
         // [economy] A fishing port smells like the fishing it is.
-        let kind = bld.business.as_ref().and_then(|z| z.kind.industry()).or_else(|| bld.port.filter(|p| p.is_fishing()).map(|_| IndustryKind::Fishing));
+        let kind = bld.business().and_then(|z| z.kind.industry()).or_else(|| bld.port.filter(|p| p.is_fishing()).map(|_| IndustryKind::Fishing));
         let (r, w) = kind.map_or((220.0, 0.3), |k| k.nuisance());
         b.splat_nuisance(c, r, w);
         if let Some(k) = kind {
-            let open = bld.operating() && bld.business.as_ref().is_some_and(|z| !z.closed);
+            let open = bld.operating() && bld.business().is_some_and(|z| !z.closed);
             if open {
                 let (r, w) = k.lift();
                 b.splat_lift(c, r, w);
@@ -410,7 +419,7 @@ impl World {
                 self.contamination.add(center, r * s.sqrt(), a * s.sqrt());
                 continue;
             }
-            let Some(bz) = &b.business else { continue };
+            let Some(bz) = &b.business() else { continue };
             if bz.closed {
                 continue;
             }
@@ -447,7 +456,7 @@ impl World {
                     let need = per * cap;
                     let port = ports.iter().map(|p| near(p.distance(center), 80.0, 420.0)).fold(0.0, f32::max);
                     let yard = yards.iter().map(|p| near(p.distance(center), 80.0, 360.0)).fold(0.0, f32::max);
-                    let bz = self.buildings[id].business.as_mut().expect("a plant: a business");
+                    let bz = self.buildings[id].business_mut().expect("a plant: a business");
                     let got = if need > 0.0 { bz.take(Resource::Fuel, need) } else { 0.0 };
                     let fuelled = if need > 0.0 { got / need } else { 1.0 };
                     let handling = HANDLING_PER_JOB_HOUR * jobs as f32 * staffing * (0.5 + 0.5 * fuelled) * (1.0 + 0.5 * port + 0.3 * yard);
@@ -481,7 +490,7 @@ impl World {
         if (factor - 1.0).abs() <= 0.01 || cap <= 0.0 {
             return;
         }
-        let Some(bz) = self.buildings[id].business.as_mut() else { return };
+        let Some(bz) = self.buildings[id].business_mut() else { return };
         for (res, per) in kind.recipe().outputs {
             let delta = per * cap * (factor - 1.0);
             if delta < 0.0 {
@@ -514,14 +523,14 @@ impl World {
     /// Bays at a building that is a truck and bus lot, else zero.
     pub fn fleet_capacity(&self, b: BuildingId) -> u16 {
         match self.buildings.get(b) {
-            Some(bld) if bld.business.as_ref().is_some_and(|z| z.kind.is_truck_lot() && !z.closed) && bld.operating() => self.fleet_bays_for(bld.lot),
+            Some(bld) if bld.business().is_some_and(|z| z.kind.is_truck_lot() && !z.closed) && bld.operating() => self.fleet_bays_for(bld.lot),
             _ => 0,
         }
     }
 
     /// Trucks parked at a lot (`Business::fleet_trucks`).
     pub fn fleet_parked(&self, b: BuildingId) -> u16 {
-        self.buildings.get(b).and_then(|x| x.business.as_ref()).map_or(0, |z| z.fleet_trucks)
+        self.buildings.get(b).and_then(|x| x.business()).map_or(0, |z| z.fleet_trucks)
     }
 
     fn fleet_inbound(&self) -> HashMap<BuildingId, u16> {
@@ -539,7 +548,7 @@ impl World {
         let inbound = self.fleet_inbound();
         self.buildings
             .iter()
-            .filter(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind.is_truck_lot()))
+            .filter(|(_, b)| b.business().is_some_and(|z| z.kind.is_truck_lot()))
             .filter_map(|(id, b)| self.lots.get(b.lot).map(|l| (id, l.center.distance(p))))
             .filter(|(id, d)| *d <= reach && self.fleet_parked(*id) + inbound.get(id).copied().unwrap_or(0) < self.fleet_capacity(*id))
             .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
@@ -552,7 +561,7 @@ impl World {
         let Some(at) = self.building_lot(depot).map(|l| l.center) else { return 0 };
         self.buildings
             .iter()
-            .filter(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind.is_truck_lot()))
+            .filter(|(_, b)| b.business().is_some_and(|z| z.kind.is_truck_lot()))
             .filter(|(_, b)| self.lots.get(b.lot).is_some_and(|l| l.center.distance(at) <= DEPOT_OVERFLOW_REACH))
             .map(|(id, _)| (self.fleet_capacity(id) as u32 / 4).max(if self.fleet_capacity(id) > 0 { 2 } else { 0 }))
             .sum()
@@ -564,7 +573,7 @@ impl World {
     fn park_truck(&mut self, lot_building: BuildingId, home: BuildingId, model: VehicleModel) -> bool {
         let cap = self.fleet_capacity(lot_building);
         let tick = self.clock.tick;
-        let Some(bz) = self.buildings.get_mut(lot_building).and_then(|b| b.business.as_mut()) else { return false };
+        let Some(bz) = self.buildings.get_mut(lot_building).and_then(|b| b.business_mut()) else { return false };
         if !bz.kind.is_truck_lot() || bz.fleet_trucks >= cap {
             return false;
         }
@@ -580,7 +589,7 @@ impl World {
     /// Take one lorry off a lot (the longest parked), if it has any.
     pub(super) fn unpark_truck(&mut self, lot_building: BuildingId) -> Option<crate::market::ParkedLorry> {
         let cap = self.fleet_capacity(lot_building);
-        let bz = self.buildings.get_mut(lot_building)?.business.as_mut()?;
+        let bz = self.buildings.get_mut(lot_building)?.business_mut()?;
         if bz.fleet_trucks == 0 {
             return None;
         }
@@ -606,7 +615,7 @@ impl World {
         let lot = self
             .buildings
             .iter()
-            .filter(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind.is_truck_lot() && z.fleet_trucks > 0))
+            .filter(|(_, b)| b.business().is_some_and(|z| z.kind.is_truck_lot() && z.fleet_trucks > 0))
             .filter_map(|(id, b)| self.lots.get(b.lot).map(|l| (id, l.center.distance(at))))
             .filter(|(_, d)| *d <= FLEET_SHARE_REACH)
             .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
@@ -620,10 +629,10 @@ impl World {
     /// home to their business, oldest first, so a lot never silts up.
     pub(super) fn send_parked_lorries_home(&mut self) {
         let tick = self.clock.tick;
-        let lots: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind.is_truck_lot() && z.fleet_trucks > 0)).map(|(id, _)| id).collect();
+        let lots: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.business().is_some_and(|z| z.kind.is_truck_lot() && z.fleet_trucks > 0)).map(|(id, _)| id).collect();
         for lot in lots {
             loop {
-                let Some(oldest) = self.buildings[lot].business.as_ref().and_then(|z| z.fleet_log.first().copied()) else { break };
+                let Some(oldest) = self.buildings[lot].business().and_then(|z| z.fleet_log.first().copied()) else { break };
                 if tick.saturating_sub(oldest.since) < FLEET_NIGHT_HOME_AFTER {
                     break;
                 }

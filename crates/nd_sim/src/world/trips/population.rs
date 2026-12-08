@@ -39,7 +39,7 @@ impl World {
         // Upstream food businesses (farms, vats, mills) jump the queue only
         // while their output is short (under a day of it in stock): a farm
         // sitting on unsold grain needs no more hands.
-        let bonus = |b: &Building| match b.business.as_ref() {
+        let bonus = |b: &Building| match b.business() {
             Some(z) if z.closed => 0.0,
             Some(z) if z.sells(Resource::Groceries) || z.sells(Resource::BakedGoods) => 0.5,
             Some(z) if z.kind.is_food() => {
@@ -58,7 +58,7 @@ impl World {
             .filter(|(_, b)| b.operating() || b.construction.is_some())
             // [r15-money] A shut business hires nobody (its staff are paid
             // by it, and it pays no one).
-            .filter(|(_, b)| !b.business.as_ref().is_some_and(|z| z.closed))
+            .filter(|(_, b)| !b.business().is_some_and(|z| z.closed))
             // [dock-access] A dock or station off the roads hires nobody yet.
             // [sweep-sim] One people can walk to (a ferry terminal or a
             // station joined by a path) hires: its staff walk in too.

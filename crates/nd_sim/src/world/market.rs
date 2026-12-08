@@ -84,10 +84,10 @@ impl World {
             if !self.buildings[bid].operating() {
                 continue;
             }
-            let revenue = self.buildings[bid].business.as_ref().map_or(0.0, |z| z.revenue_today);
+            let revenue = self.buildings[bid].business().map_or(0.0, |z| z.revenue_today);
             let (wage_bill, workers, publicly_funded, kind, tax_line) = {
                 let b = &self.buildings[bid];
-                let Some(bz) = &b.business else { continue };
+                let Some(bz) = &b.business() else { continue };
                 // [parking] Lots the city runs are paid for by the city.
                 let publicly_funded = self.publicly_funded(bid);
                 // [tax] What its takings are taxed under (the city's own
@@ -97,7 +97,7 @@ impl World {
             };
             let rate = tax_line.map_or(crate::tax::BUSINESS_TAX, |c| self.economy.taxes.rate(c));
             let b = &mut self.buildings[bid];
-            let bz = b.business.as_mut().expect("listed for its business");
+            let bz = b.business_mut().expect("listed for its business");
             if bz.closed {
                 // A shut business takes nothing and owes no tax; whatever
                 // the inspector still showed from its last day is cleared.
@@ -110,7 +110,7 @@ impl World {
                 if !b.workers.is_empty() {
                     stray.append(&mut b.workers);
                 }
-                let bz = b.business.as_mut().expect("listed for its business");
+                let bz = b.business_mut().expect("listed for its business");
                 if bz.broke_days > 7 {
                     let tenanted = b.units.iter().any(|u| matches!(u.occupant, crate::buildings::Occupant::Tenant(_)));
                     if b.is_tenant() {
@@ -153,7 +153,7 @@ impl World {
                 // unit's rent out of the day's profit, at most half of it
                 // (a lean day pays less, a losing day nothing), so rent
                 // never tips a business into the red.
-                let spent = self.buildings[bid].business.as_ref().map_or(0.0, |z| z.spend_today) + wage_bill + extra;
+                let spent = self.buildings[bid].business().map_or(0.0, |z| z.spend_today) + wage_bill + extra;
                 let shop_rent = self.shop_rent(bid).min((revenue - spent).max(0.0) * SHOP_RENT_PROFIT_CAP);
                 if shop_rent > 0.0 {
                     // [tenants] To the owner of the building it stands in.
@@ -169,7 +169,7 @@ impl World {
                     }
                 }
                 let b = &mut self.buildings[bid];
-                let bz = b.business.as_mut().expect("listed for its business");
+                let bz = b.business_mut().expect("listed for its business");
                 bz.rent_day = shop_rent;
                 bz.spend_today += wage_bill + extra + shop_rent;
                 // The market's reading of this kind of business, past the
@@ -182,7 +182,7 @@ impl World {
                 }
             }
             let b = &mut self.buildings[bid];
-            let bz = b.business.as_mut().expect("listed for its business");
+            let bz = b.business_mut().expect("listed for its business");
             bz.days_open = bz.days_open.saturating_add(1);
             let spent = bz.spend_today;
             bz.close_books(revenue, spent);
@@ -254,7 +254,7 @@ impl World {
     /// city, not out of the takings.
     pub(in crate::world) fn publicly_funded(&self, bid: BuildingId) -> bool {
         let Some(b) = self.buildings.get(bid) else { return false };
-        let Some(bz) = &b.business else { return false };
+        let Some(bz) = &b.business() else { return false };
         bz.kind.market_role().public() || b.land_use == LandUse::Civic || self.vehicles.city_lots.contains_key(&bid)
     }
 
@@ -280,7 +280,7 @@ impl World {
                 a => Payer::Site(a),
             };
         }
-        match &b.business {
+        match &b.business() {
             Some(z) if z.closed => Payer::Outside,
             Some(z) if self.publicly_funded(bid) => {
                 // Offices on civic ground too: the region's and the
@@ -311,7 +311,7 @@ impl World {
                 if !b.operating() || !matches!(b.land_use, LandUse::Commercial | LandUse::Entertainment) || b.workers.is_empty() {
                     continue;
                 }
-                let Some(z) = &b.business else { continue };
+                let Some(z) = &b.business() else { continue };
                 if z.closed || self.publicly_funded(id) {
                     continue;
                 }
@@ -328,7 +328,7 @@ impl World {
         let i = shops.partition_point(|(c, _)| *c <= at).min(shops.len() - 1);
         let bid = shops[i].1;
         let paid = self.transfer(payer, Account::Business(bid), amount, kind);
-        if let Some(z) = self.buildings.get_mut(bid).and_then(|b| b.business.as_mut()) {
+        if let Some(z) = self.buildings.get_mut(bid).and_then(|b| b.business_mut()) {
             z.revenue_today += paid;
             z.deals += 1;
         }
@@ -419,9 +419,10 @@ impl World {
             // [r24-stress] Less from the off sick and the worn down.
             let staff = b.workers.len() as f32 + ferry_staff.get(&bid).copied().unwrap_or(0) as f32 - self.stress.drag(bid);
             let staffing = if jobs == 0 { 0.0 } else { ((staff - tired * 0.5) / jobs as f32).clamp(0.0, 1.0) };
-            if let Some(bz) = b.business.as_mut() {
+            let powered = b.powered;
+            if let Some(bz) = b.business_mut() {
                 if !bz.closed {
-                    let made = bz.produce(jobs, staffing * b.powered.clamp(0.0, 1.0));
+                    let made = bz.produce(jobs, staffing * powered.clamp(0.0, 1.0));
                     if bz.kind == BusinessKind::Grocery {
                         self.economy.market.food.today.made += made;
                     }
@@ -438,7 +439,7 @@ impl World {
         let passers = std::mem::take(&mut self.passers);
         for &bid in &ids {
             let (lot, jobs) = (self.buildings[bid].lot, self.buildings[bid].jobs);
-            let students = if pull.is_empty() || !self.buildings[bid].business.as_ref().is_some_and(|z| z.kind.student_trade()) {
+            let students = if pull.is_empty() || !self.buildings[bid].business().is_some_and(|z| z.kind.student_trade()) {
                 0.0
             } else {
                 self.lots.get(lot).map_or(0.0, |l| Self::student_feet(&pull, l.center))
@@ -452,7 +453,7 @@ impl World {
                 if !b.operating() || !b.opening_hours().contains(hour) {
                     continue;
                 }
-                match &b.business {
+                match &b.business() {
                     Some(z) if !z.closed && z.kind.walk_in_sale().is_some() => {}
                     _ => continue,
                 }
@@ -484,7 +485,7 @@ impl World {
                 continue;
             }
             let b = &mut self.buildings[bid];
-            let Some(bz) = b.business.as_mut() else { continue };
+            let Some(bz) = b.business_mut() else { continue };
             let Some(output) = bz.kind.walk_in_sale() else { continue };
             let want = feet * 0.06;
             let got = bz.take(output, want.min(bz.stock_of(output)));
@@ -527,7 +528,7 @@ impl World {
                 if !b.operating() {
                     continue;
                 }
-                let Some(bz) = &b.business else { continue };
+                let Some(bz) = &b.business() else { continue };
                 let Some(lot) = self.lots.get(b.lot) else { continue };
                 // (resource, what is short of the usual target, what more
                 // the food chain wants ahead of growth). The extra is only
@@ -591,18 +592,18 @@ impl World {
                 }
                 match seller {
                     Some((seller_id, price)) => {
-                        let got = self.buildings[seller_id].business.as_mut().expect("a seller: a business").take(r, amount);
+                        let got = self.buildings[seller_id].business_mut().expect("a seller: a business").take(r, amount);
                         if got <= 0.0 {
                             continue;
                         }
                         let cost = got * price;
                         {
-                            let sb = self.buildings[seller_id].business.as_mut().expect("a seller: a business");
+                            let sb = self.buildings[seller_id].business_mut().expect("a seller: a business");
                             sb.revenue_today += cost;
                             sb.deals += 1;
                         }
                         {
-                            let bb = self.buildings[bid].business.as_mut().expect("a buyer: a business");
+                            let bb = self.buildings[bid].business_mut().expect("a buyer: a business");
                             bb.spend_today += cost;
                         }
                         self.transfer(Account::Business(bid), Account::Business(seller_id), cost, Kind::Supplies);
@@ -618,7 +619,7 @@ impl World {
                         // [tax] The import duty on top, to the treasury.
                         let duty = cost * self.economy.taxes.import_duty;
                         {
-                            let bb = self.buildings[bid].business.as_mut().expect("a buyer: a business");
+                            let bb = self.buildings[bid].business_mut().expect("a buyer: a business");
                             bb.spend_today += cost + duty;
                         }
                         self.transfer(Account::Business(bid), Account::Outside, cost, Kind::Imports);
@@ -653,7 +654,7 @@ impl World {
                 continue;
             }
             let jobs = b.jobs;
-            let Some(bz) = b.business.as_mut() else { continue };
+            let Some(bz) = b.business_mut() else { continue };
             if bz.closed {
                 continue;
             }
@@ -708,7 +709,7 @@ impl World {
         let mut sums: std::collections::BTreeMap<Resource, (f32, u32, f32)> = std::collections::BTreeMap::new();
         let mut businesses = 0;
         for b in self.buildings.values() {
-            let Some(bz) = &b.business else { continue };
+            let Some(bz) = &b.business() else { continue };
             if bz.closed || !b.operating() {
                 continue;
             }
@@ -756,7 +757,7 @@ impl World {
             // these hours; at every other workplace people slept until fully
             // rested, and on Harvey's day-82 city a third of a shift was
             // still in bed at 08:30 (attendance 38% over the day).
-            let shift = c.work.and_then(|w| buildings.get(w)).filter(|b| b.business.as_ref().is_none_or(|z| !z.closed)).map(|b| b.shift_of(c.seed, c.role));
+            let shift = c.work.and_then(|w| buildings.get(w)).filter(|b| b.business().is_none_or(|z| !z.closed)).map(|b| b.shift_of(c.seed, c.role));
             let duty_in = |k: u32| shift.is_some_and(|sh| sh.contains(((hour as u32 + k) % 24) as u8));
             // Up for a shift that is on or starts within their commute's
             // lead (`Commute::shift_lead`, an hour at least).
@@ -834,7 +835,7 @@ impl World {
             if c.savings < tab {
                 continue;
             }
-            let Some(bz) = bld.business.as_mut() else { continue };
+            let Some(bz) = bld.business_mut() else { continue };
             // [economy] Every place to go out charges, each at its own rate.
             if !bz.kind.is_outing() || bz.closed {
                 continue;
@@ -877,10 +878,10 @@ impl World {
             self.transfer(Account::Person(cid), Account::Business(b), tab, Kind::Outings);
             // [r4-leisure-places] What is on was booked from out of town: the
             // film's distributor, the touring company, the band take a share.
-            let share = self.buildings.get(b).and_then(|x| x.business.as_ref()).map_or(0.0, |z| z.kind.booking_share());
+            let share = self.buildings.get(b).and_then(|x| x.business()).map_or(0.0, |z| z.kind.booking_share());
             if share > 0.0 {
                 let fee = tab * share;
-                if let Some(bz) = self.buildings.get_mut(b).and_then(|x| x.business.as_mut()) {
+                if let Some(bz) = self.buildings.get_mut(b).and_then(|x| x.business_mut()) {
                     bz.spend_today += fee;
                 }
                 self.economy.market.leisure.bookings_today += fee;
@@ -891,14 +892,14 @@ impl World {
 
     /// Groceries on the shelves of every open grocer in town.
     pub(super) fn town_grocery_stock(&self) -> f32 {
-        self.buildings.values().filter(|b| b.operating()).filter_map(|b| b.business.as_ref()).filter(|z| z.kind == BusinessKind::Grocery && !z.closed).map(|z| z.stock_of(Resource::Groceries)).sum()
+        self.buildings.values().filter(|b| b.operating()).filter_map(|b| b.business()).filter(|z| z.kind == BusinessKind::Grocery && !z.closed).map(|z| z.stock_of(Resource::Groceries)).sum()
     }
 
     /// Groceries a day each open grocer should have for its share of the
     /// town (everyone eats `GROCERIES_PER_PERSON_DAY`), grown by the food
     /// order factor; zero when no grocer is open.
     pub(super) fn grocery_share_per_day(&self) -> f32 {
-        let grocers = self.buildings.values().filter(|b| b.operating() && b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Grocery && !z.closed)).count();
+        let grocers = self.buildings.values().filter(|b| b.operating() && b.business().is_some_and(|z| z.kind == BusinessKind::Grocery && !z.closed)).count();
         if grocers == 0 {
             return 0.0;
         }
@@ -936,7 +937,7 @@ impl World {
             if !b.operating() {
                 continue;
             }
-            let Some(bz) = &b.business else { continue };
+            let Some(bz) = &b.business() else { continue };
             if bz.closed {
                 continue;
             }
@@ -967,7 +968,7 @@ impl World {
                 continue;
             }
             let Some(b) = self.buildings.get(id) else { continue };
-            let Some(bz) = &b.business else { continue };
+            let Some(bz) = &b.business() else { continue };
             if bz.closed || !b.operating() || bz.stock_of(r) < amount * 0.5 {
                 continue;
             }
@@ -1017,7 +1018,7 @@ impl World {
 
     /// The buyer counts a load as on its way so it does not reorder.
     pub(super) fn note_inbound(&mut self, to: BuildingId, resource: Resource, amount: f32) {
-        if let Some(bz) = self.buildings.get_mut(to).and_then(|b| b.business.as_mut()) {
+        if let Some(bz) = self.buildings.get_mut(to).and_then(|b| b.business_mut()) {
             *bz.inbound.entry(resource).or_insert(0.0) += amount;
         }
     }
@@ -1172,7 +1173,7 @@ impl World {
         match route {
             Some((route, s0, s1)) => {
                 // The lorry by the goods and the seller's trade, in its livery.
-                let seller = self.buildings.get(cargo.from).and_then(|b| b.business.as_ref()).map(|bz| bz.kind);
+                let seller = self.buildings.get(cargo.from).and_then(|b| b.business()).map(|bz| bz.kind);
                 let long_haul = matches!(origin, TruckOrigin::CityEdge) || seller.is_none();
                 let id = self.traffic.spawn_car(CitizenId::default(), Some(cargo), route, s0, s1, color);
                 let mut rng = crate::vehicle::model_rng(self.clock.tick, slotmap::Key::data(&id).as_ffi());
@@ -1185,7 +1186,7 @@ impl World {
                     let mut m = self.traffic.cars[id].model;
                     if self.wear_fleet(&mut m, cargo.from, base) {
                         self.traffic.cars[id].model = m;
-                    } else if let Some(l) = self.corp_livery(cargo.to).filter(|_| self.buildings.get(cargo.to).and_then(|b| b.business.as_ref()).is_some_and(|z| z.kind.customers_per_job().is_some())) {
+                    } else if let Some(l) = self.corp_livery(cargo.to).filter(|_| self.buildings.get(cargo.to).and_then(|b| b.business()).is_some_and(|z| z.kind.customers_per_job().is_some())) {
                         // [sweep-sim] A corp's shop is stocked by the corp's
                         // own vans, so a corp of shops alone has a fleet too.
                         let name = self.fleet_name(cargo.to);
@@ -1200,7 +1201,7 @@ impl World {
                 // (to a site, or a builder's run to the merchant) wears
                 // that firm's.
                 let own = match origin {
-                    TruckOrigin::Building(o) if self.buildings.get(o).and_then(|b| b.business.as_ref()).is_some_and(|z| matches!(z.kind, BusinessKind::Contractor | BusinessKind::BuildersMerchant)) => Some(o),
+                    TruckOrigin::Building(o) if self.buildings.get(o).and_then(|b| b.business()).is_some_and(|z| matches!(z.kind, BusinessKind::Contractor | BusinessKind::BuildersMerchant)) => Some(o),
                     _ => None,
                 };
                 if let Some(o) = own {
@@ -1211,7 +1212,7 @@ impl World {
                     m.livery = l;
                     m.name = name;
                     // A builder's own runs go in its own lorry.
-                    if self.buildings.get(o).and_then(|b| b.business.as_ref()).is_some_and(|z| z.kind == BusinessKind::Contractor) {
+                    if self.buildings.get(o).and_then(|b| b.business()).is_some_and(|z| z.kind == BusinessKind::Contractor) {
                         m.body = crate::vehicle::BodyType::PanelTruck;
                     }
                 } else if to_site {
@@ -1365,7 +1366,7 @@ impl World {
             return;
         }
         let Some(b) = self.buildings.get_mut(cargo.to) else { return };
-        if let Some(bz) = b.business.as_mut() {
+        if let Some(bz) = b.business_mut() {
             let left = (bz.inbound_of(cargo.resource) - cargo.amount).max(0.0);
             bz.inbound.insert(cargo.resource, left);
         }
@@ -1380,14 +1381,14 @@ impl World {
             self.site_received(cargo.to, cargo.resource, cargo.amount);
             return;
         }
-        if let Some(bz) = b.business.as_mut() {
+        if let Some(bz) = b.business_mut() {
             bz.add(cargo.resource, cargo.amount);
         }
     }
 
     /// Any business currently stocking a retail resource.
     pub(super) fn retail_available(&self, r: Resource) -> bool {
-        self.buildings.values().any(|b| b.operating() && b.business.as_ref().map_or(false, |bz| !bz.closed && bz.sells(r) && bz.stock_of(r) >= 1.0))
+        self.buildings.values().any(|b| b.operating() && b.business().map_or(false, |bz| !bz.closed && bz.sells(r) && bz.stock_of(r) >= 1.0))
     }
 
     /// The cheapest shop for `r` counting the walk, open and stocked; the
@@ -1397,7 +1398,7 @@ impl World {
         let hour = self.clock.hour() as u8;
         let mut best: Option<(f32, BuildingId)> = None;
         for (id, b) in self.buildings.iter() {
-            let Some(bz) = &b.business else { continue };
+            let Some(bz) = &b.business() else { continue };
             if !b.operating() || bz.closed || !bz.sells(r) || bz.stock_of(r) < 1.0 || !b.serves_at(hour) {
                 continue;
             }
@@ -1414,7 +1415,7 @@ impl World {
     /// `buy` draws on: the household's for groceries, else the pocket)?
     pub(super) fn can_afford(&self, cid: CitizenId, shop: BuildingId, r: Resource) -> bool {
         let Some(b) = self.buildings.get(shop) else { return false };
-        let Some(bz) = b.business.as_ref() else { return false };
+        let Some(bz) = b.business() else { return false };
         let Some(c) = self.citizens.get(cid) else { return false };
         let price = bz.sell_price(r, b.jobs);
         let hh = if r == Resource::Groceries { c.household.and_then(|h| self.households.get(h)) } else { None };
@@ -1428,7 +1429,7 @@ impl World {
         let Some(b) = self.buildings.get_mut(shop) else { return };
         let jobs = b.jobs;
         let name = b.name.clone();
-        let Some(bz) = b.business.as_mut() else { return };
+        let Some(bz) = b.business_mut() else { return };
         let price = bz.sell_price(r, jobs);
         let c = &mut self.citizens[cid];
         // Groceries are bought for the household's pantry from its purse,

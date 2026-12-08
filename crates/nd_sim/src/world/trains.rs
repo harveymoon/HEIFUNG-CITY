@@ -317,7 +317,7 @@ impl World {
         let mut b = Building::new(lot_id, lu, 1, Tier::Mid, seed, name, self.clock.tick, value);
         b.homes = 0;
         b.jobs = jobs;
-        b.business = None;
+        b.put_business(None);
         b.parking_capacity = parking;
         setup(&mut b);
         // [free-placement] The city's own building: its ground leaves the

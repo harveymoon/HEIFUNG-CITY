@@ -39,7 +39,7 @@ impl World {
     pub(super) fn make_gig(&mut self, gid: u32) -> bool {
         let day = self.clock.day();
         let Some(g) = self.social.group(gid) else { return false };
-        let venue = g.base.filter(|b| self.buildings.get(*b).is_some_and(|x| x.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Venue && !z.closed)));
+        let venue = g.base.filter(|b| self.buildings.get(*b).is_some_and(|x| x.business().is_some_and(|z| z.kind == BusinessKind::Venue && !z.closed)));
         let venue = venue.or_else(|| self.group_base(GroupKind::Band, &g.members));
         let Some(venue) = venue else { return false };
         if self.social.gigs.iter().any(|x| x.venue == venue && x.from / 1440 == day) {
@@ -242,7 +242,7 @@ impl World {
         let bname = name.to_string();
         if let Some(b) = self.buildings.get_mut(bid) {
             b.name = bname.clone();
-            if let Some(z) = b.business.as_mut() {
+            if let Some(z) = b.business_mut() {
                 let fname = self.citizens.get(founder).map(|c| c.name.clone()).unwrap_or_default();
                 z.origin = Some(format!("Founded by {fname} and friends ({} people pooling ${stake:.0}).", members.len()));
             }

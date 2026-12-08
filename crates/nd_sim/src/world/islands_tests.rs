@@ -700,7 +700,7 @@ fn a_ferry_terminal_lets_a_cafe_and_a_kiosk_that_sell_to_its_riders() {
     // landlords' pool).
     assert!(w.shop_rent(cafe) > 0.0, "a tenant in a terminal pays rent");
     assert!(w.city_owns(s.town));
-    w.buildings[cafe].business.as_mut().unwrap().add(Resource::BakedGoods, 200.0);
+    w.buildings[cafe].business_mut().unwrap().add(Resource::BakedGoods, 200.0);
     w.clock.tick = 10 * 60;
     let door = w.building_entrance(s.home).unwrap();
     let mut sold = 0;
@@ -708,9 +708,9 @@ fn a_ferry_terminal_lets_a_cafe_and_a_kiosk_that_sell_to_its_riders() {
         let mut c = Citizen::newcomer(format!("Rider {k}"), 0xF00D + k * 7919, 30, Some(s.home), None, door, w.clock.tick);
         c.savings = 500.0;
         let id = w.citizens.insert(c);
-        let before = w.buildings[cafe].business.as_ref().unwrap().stock_of(Resource::BakedGoods);
+        let before = w.buildings[cafe].business().unwrap().stock_of(Resource::BakedGoods);
         w.ferry_concession(id, s.town);
-        if w.buildings[cafe].business.as_ref().unwrap().stock_of(Resource::BakedGoods) < before {
+        if w.buildings[cafe].business().unwrap().stock_of(Resource::BakedGoods) < before {
             sold += 1;
         }
         w.clock.tick += 1;
@@ -721,9 +721,9 @@ fn a_ferry_terminal_lets_a_cafe_and_a_kiosk_that_sell_to_its_riders() {
     for k in 0..30u64 {
         let c = Citizen::newcomer(format!("Late {k}"), 0xBEEF + k, 30, Some(s.home), None, door, w.clock.tick);
         let id = w.citizens.insert(c);
-        let before = w.buildings[cafe].business.as_ref().unwrap().stock_of(Resource::BakedGoods);
+        let before = w.buildings[cafe].business().unwrap().stock_of(Resource::BakedGoods);
         w.ferry_concession(id, s.isle);
-        none += usize::from(w.buildings[cafe].business.as_ref().unwrap().stock_of(Resource::BakedGoods) < before);
+        none += usize::from(w.buildings[cafe].business().unwrap().stock_of(Resource::BakedGoods) < before);
     }
     assert_eq!(none, 0);
 }

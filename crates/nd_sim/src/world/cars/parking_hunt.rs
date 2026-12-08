@@ -102,7 +102,7 @@ impl World {
     pub(in crate::world) fn truck_base(&self, from: Option<BuildingId>) -> Option<BuildingId> {
         let b = from?;
         let bld = self.buildings.get(b)?;
-        (bld.business.is_some() && bld.operating() && self.building_lot(b).is_some_and(|l| l.car_segment.is_some())).then_some(b)
+        (bld.business().is_some() && bld.operating() && self.building_lot(b).is_some_and(|l| l.car_segment.is_some())).then_some(b)
     }
 
     /// A truck or van was just put on the road by `from`: it takes one of
@@ -328,7 +328,7 @@ impl World {
     }
 
     pub(in crate::world) fn lot_open(&self, b: BuildingId) -> bool {
-        self.buildings.get(b).is_some_and(|bld| bld.is_parking() && bld.parking_free() > 0 && bld.business.as_ref().is_some_and(|z| !z.closed)) && !self.vehicles.market.is_private(b)
+        self.buildings.get(b).is_some_and(|bld| bld.is_parking() && bld.parking_free() > 0 && bld.business().is_some_and(|z| !z.closed)) && !self.vehicles.market.is_private(b)
     }
 
     /// Money per minute of a citizen's time, as they see it: the poor count
@@ -560,10 +560,10 @@ impl World {
             // [parking] A lot the city runs: the fee goes to the treasury.
             self.pay_city(payer, Flow::ParkingFees, fee, Some(Item::Building(b)));
             self.enforcement.stats.city_lot_fees_today += fee;
-            if let Some(bz) = self.buildings[b].business.as_mut() {
+            if let Some(bz) = self.buildings[b].business_mut() {
                 bz.deals += 1;
             }
-        } else if let Some(bz) = self.buildings[b].business.as_mut() {
+        } else if let Some(bz) = self.buildings[b].business_mut() {
             bz.revenue_today += fee;
             bz.deals += 1;
             self.transfer(payer, Account::Business(b), fee, Kind::Fees);

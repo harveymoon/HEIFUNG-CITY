@@ -56,7 +56,7 @@ impl World {
             for (aff, f) in ties {
                 let Some(w) = self.citizens.get(f).and_then(|c| c.work) else { continue };
                 let Some(b) = self.buildings.get(w) else { continue };
-                if b.free_jobs() == 0 || b.business.as_ref().is_some_and(|z| z.closed) || !b.operating() {
+                if b.free_jobs() == 0 || b.business().is_some_and(|z| z.closed) || !b.operating() {
                     continue;
                 }
                 if best.is_none_or(|x| aff > x.0) {

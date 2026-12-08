@@ -170,7 +170,7 @@ fn attendance(w: &World) -> Tally {
     for (id, c) in w.citizens.iter() {
         let Some(wk) = c.work else { continue };
         let Some(b) = w.buildings.get(wk) else { continue };
-        if b.business.as_ref().is_some_and(|z| z.closed) || !b.shift_of(c.seed, c.role).contains(hour) {
+        if b.business().is_some_and(|z| z.closed) || !b.shift_of(c.seed, c.role).contains(hour) {
             continue;
         }
         due += 1;

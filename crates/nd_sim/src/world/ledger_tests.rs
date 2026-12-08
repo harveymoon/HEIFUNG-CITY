@@ -21,8 +21,8 @@ fn an_old_save_opens_its_books_from_its_money_fields() {
     for (hid, h) in w.households.iter().take(40) {
         assert_eq!(bank.balance(Account::Household(hid)) as f32, h.money, "a household's purse is its opening balance");
     }
-    for (bid, b) in w.buildings.iter().filter(|(_, b)| b.business.is_some()).take(40) {
-        assert_eq!(bank.balance(Account::Business(bid)) as f32, b.business.as_ref().unwrap().money);
+    for (bid, b) in w.buildings.iter().filter(|(_, b)| b.business().is_some()).take(40) {
+        assert_eq!(bank.balance(Account::Business(bid)) as f32, b.business().unwrap().money);
     }
     assert!(bank.today_cells().iter().any(|c| c.kind == Kind::Opening), "booked as opening balances");
     assert!(w.estate.owners.values().all(|o| o.money == 0.0), "owners had no money of their own before");
@@ -108,7 +108,7 @@ fn a_business_pays_its_staff_the_whole_wage_and_holds_back_the_tax() {
     let (bid, worker) = w
         .buildings
         .iter()
-        .filter(|(id, b)| b.business.as_ref().is_some_and(|z| !z.closed) && b.operating() && !w.publicly_funded(*id))
+        .filter(|(id, b)| b.business().is_some_and(|z| !z.closed) && b.operating() && !w.publicly_funded(*id))
         .find_map(|(id, b)| b.workers.iter().copied().find(|c| w.citizens.get(*c).is_some_and(|c| c.income > 0.0 && c.household.is_some_and(|h| w.households.contains_key(h)))).map(|c| (id, c)))
         .expect("a business with staff in a household");
     let hid = w.citizens[worker].household.unwrap();
@@ -120,7 +120,7 @@ fn a_business_pays_its_staff_the_whole_wage_and_holds_back_the_tax() {
             staff_gross += w.pay_bill(*m).0;
         }
     }
-    let biz0 = w.buildings[bid].business.as_ref().unwrap().money;
+    let biz0 = w.buildings[bid].business().unwrap().money;
     let sum0 = w.ledger_sum();
     w.daily_household(hid);
     let paid = w.wages_paid.get(&bid).copied().unwrap_or(0.0);
@@ -129,7 +129,7 @@ fn a_business_pays_its_staff_the_whole_wage_and_holds_back_the_tax() {
     assert!(cells.iter().any(|c| c.kind == Kind::Wages && c.from == Class::Business && c.to == Class::Household), "booked business to household");
     assert!(cells.iter().any(|c| c.kind == Kind::Flow(Flow::IncomeTax) && c.from == Class::Business && c.to == Class::City), "the tax held back, business to treasury");
     // (The household may also have spent some of it there.)
-    let biz1 = w.buildings[bid].business.as_ref().unwrap().money;
+    let biz1 = w.buildings[bid].business().unwrap().money;
     assert!(biz0 - biz1 <= staff_gross + 0.05 && biz1 < biz0, "the business paid: {} of {staff_gross}", biz0 - biz1);
     assert_eq!(w.ledger_sum(), sum0);
     // The market's books: no payroll out of town any more.
@@ -155,7 +155,7 @@ fn the_city_pays_its_staff_and_offices_their_clients_fees() {
             .filter(|(id, b)| b.operating() && b.construction.is_none() && want(w, *id))
             .find_map(|(id, b)| b.workers.iter().copied().find(|c| w.citizens.get(*c).is_some_and(|c| c.income > 0.0 && c.household.is_some())).map(|c| (id, c)))
     };
-    let civic = worker(&w, &|w, id| w.buildings[id].service.is_some() || (w.buildings[id].land_use == LandUse::Civic && !w.buildings[id].business.as_ref().is_some_and(|z| z.kind == BusinessKind::Office)));
+    let civic = worker(&w, &|w, id| w.buildings[id].service.is_some() || (w.buildings[id].land_use == LandUse::Civic && !w.buildings[id].business().is_some_and(|z| z.kind == BusinessKind::Office)));
     if let Some((bid, c)) = civic {
         assert_eq!(w.earnings_payer(c), super::market::Payer::City(bid));
         let hid = w.citizens[c].household.unwrap();
@@ -177,7 +177,7 @@ fn the_city_pays_its_staff_and_offices_their_clients_fees() {
     assert!((net - w.citizens[retiree].income * (1.0 - surcharge)).abs() < 0.01, "the wage is what is kept at the standard rate");
     assert!((w.households[hid].money - purse0 - net).abs() < 0.01);
     // An office: its clients' fees in, its staff's pay out, the till even.
-    let office = w.buildings.iter().find(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Office && !z.closed) && b.land_use != LandUse::Civic).map(|(id, _)| id);
+    let office = w.buildings.iter().find(|(_, b)| b.business().is_some_and(|z| z.kind == BusinessKind::Office && !z.closed) && b.land_use != LandUse::Civic).map(|(id, _)| id);
     if let Some(o) = office {
         let hid = w.households.keys().next().unwrap();
         let c = w.households[hid].members[0];
@@ -188,16 +188,16 @@ fn the_city_pays_its_staff_and_offices_their_clients_fees() {
         w.citizens[c].income = 100.0;
         w.buildings[o].workers.push(c);
         assert_eq!(w.earnings_payer(c), super::market::Payer::Office(o));
-        let till = w.buildings[o].business.as_ref().unwrap().money;
+        let till = w.buildings[o].business().unwrap().money;
         let before = w.economy.bank.today_cells().iter().filter(|x| x.kind == Kind::Services).map(|x| x.dollars()).sum::<f64>();
         w.pay_earnings(c, Account::Household(hid));
         let fees = w.economy.bank.today_cells().iter().filter(|x| x.kind == Kind::Services).map(|x| x.dollars()).sum::<f64>() - before;
         assert!((fees - w.pay_bill(c).0 as f64).abs() < 0.01, "the clients paid the office the wage bill: {fees}");
-        assert!((w.buildings[o].business.as_ref().unwrap().money - till).abs() < 0.01, "and it paid it on");
+        assert!((w.buildings[o].business().unwrap().money - till).abs() < 0.01, "and it paid it on");
         // [r19-flagsS] (Harvey FL17) Its card says where the money goes,
         // not "paying its way: 0 a day in, 0 out".
         {
-            let z = w.buildings[o].business.as_mut().unwrap();
+            let z = w.buildings[o].business_mut().unwrap();
             z.broke_days = 0;
             z.books = vec![crate::market::DayBook { revenue: 0.0, spend: 0.0 }; 3];
         }

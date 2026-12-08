@@ -222,7 +222,7 @@ pub(crate) fn building_geometry_with(world: &World, kit: Kit, styles: &StyleBook
         field: field.as_ref(),
         animated_cranes: true,
         dynamic_lights: true,
-        fleet: b.business.as_ref().filter(|z| z.kind == nd_sim::BusinessKind::FleetLot).map_or(0.5, |z| z.fleet_trucks as f32 / world.fleet_capacity(id).max(1) as f32),
+        fleet: b.business().filter(|z| z.kind == nd_sim::BusinessKind::FleetLot).map_or(0.5, |z| z.fleet_trucks as f32 / world.fleet_capacity(id).max(1) as f32),
         overhead: &overhead,
         ghost_signs: &ghost_signs,
         site_pile: &pile,

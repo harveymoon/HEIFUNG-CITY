@@ -84,7 +84,7 @@ fn mall_json(w: &World, id: BuildingId) -> Value {
             let who = match u.occupant {
                 nd_sim::Occupant::Vacant => Value::Null,
                 nd_sim::Occupant::Main => json!({ "id": key_str(id), "name": b.name, "own": true }),
-                nd_sim::Occupant::Tenant(t) => json!({ "id": key_str(t), "name": w.buildings.get(t).map(|x| x.name.clone()), "kind": w.buildings.get(t).and_then(|x| x.business.as_ref()).map(|z| z.kind.label()) }),
+                nd_sim::Occupant::Tenant(t) => json!({ "id": key_str(t), "name": w.buildings.get(t).map(|x| x.name.clone()), "kind": w.buildings.get(t).and_then(|x| x.business()).map(|z| z.kind.label()) }),
             };
             json!({ "role": format!("{:?}", u.role).to_lowercase(), "floor": u.lo, "let": !u.vacant(), "occupant": who })
         })
@@ -119,7 +119,7 @@ pub fn ownership(cmd: &Value, w: &World) -> Result<Value, String> {
             Some(json!({
                 "id": key_str(p), "name": b.name, "land_use": b.land_use.label(), "pos": v2(fp.center),
                 "outline": fp.polygon.iter().map(|q| v2(*q)).collect::<Vec<_>>(),
-                "home": b.homes > 0, "business": b.business.as_ref().map(|z| z.kind.label()),
+                "home": b.homes > 0, "business": b.business().map(|z| z.kind.label()),
                 "form": b.plot.form.map(form_key), "selected": p == id,
             }))
         })
@@ -174,7 +174,7 @@ pub fn command(cmd: &Value, w: &mut World) -> Result<Value, String> {
         }
         "expand" => {
             let id: BuildingId = key_from(field(cmd, "building").ok_or("expand needs a building")?)?;
-            let kind = w.buildings.get(id).and_then(|b| b.business.as_ref()).map(|z| z.kind).ok_or("no business there")?;
+            let kind = w.buildings.get(id).and_then(|b| b.business()).map(|z| z.kind).ok_or("no business there")?;
             let grew = if nd_sim::estate::branches(kind) {
                 w.open_branch(id).map(|b| json!({ "branch": key_str(b) }))
             } else {
@@ -260,7 +260,7 @@ mod tests {
         let shop = w.lots[lot].building.unwrap();
         w.finish_construction(shop);
         let jobs = w.buildings[shop].jobs;
-        w.buildings[shop].business = Some(Business::new(BusinessKind::Bakery, jobs));
+        w.buildings[shop].put_business(Some(Business::new(BusinessKind::Bakery, jobs)));
         let branch = w.open_branch(shop).expect("a branch across town");
         for (picked, other) in [(shop, branch), (branch, shop)] {
             let v = ownership(&json!({ "building": key_str(picked) }), &w).unwrap();

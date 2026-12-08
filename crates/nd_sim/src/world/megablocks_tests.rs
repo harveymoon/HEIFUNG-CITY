@@ -41,7 +41,7 @@ fn corp_town() -> (World, usize) {
     let shop_lots = free_lots(&w, LandUse::Commercial);
     let office = w.build_on_as(shop_lots[0], Some(BusinessKind::Office)).unwrap();
     w.finish_construction(office);
-    let z = w.buildings[office].business.as_mut().unwrap();
+    let z = w.buildings[office].business_mut().unwrap();
     z.books = vec![DayBook { revenue: 20_000.0, spend: 9_000.0 }; 4];
     z.money = 50_000.0;
     let firm = w.new_owner("Okafor Trading".into(), OwnerKind::Firm { kind: BusinessKind::Office });

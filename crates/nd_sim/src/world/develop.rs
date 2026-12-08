@@ -176,7 +176,7 @@ impl World {
         self.available = self.available_land_uses();
         self.groceries_for_sale = self.retail_available(Resource::Groceries);
         self.meals_for_sale = self.retail_available(Resource::BakedGoods);
-        self.gyms_open = self.buildings.values().any(|b| b.operating() && b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Gym && !z.closed));
+        self.gyms_open = self.buildings.values().any(|b| b.operating() && b.business().is_some_and(|z| z.kind == BusinessKind::Gym && !z.closed));
     }
 
     /// Sum accessibility, amenities, nuisances, traffic and neighbours into the
@@ -309,7 +309,7 @@ impl World {
             }
             let bit = match b.land_use {
                 LandUse::Park => 1,
-                LandUse::Entertainment if !b.is_derelict() && b.business.as_ref().is_none_or(|z| !z.closed) => 2,
+                LandUse::Entertainment if !b.is_derelict() && b.business().is_none_or(|z| !z.closed) => 2,
                 // [attractions] The grand park, the zoo, the garden and the
                 // pier are somewhere to walk to; the opera, the pier and
                 // the observatory somewhere to go out.
@@ -435,7 +435,7 @@ impl World {
                     b.splat(c, 110.0, 0.06);
                     // [r4-leisure-places] A theatre or a fine-dining room lifts the
             // street; a club, a bar, a drive-through is noise next door.
-            if let Some(kind) = bld.business.as_ref().filter(|z| !z.closed).map(|z| z.kind) {
+            if let Some(kind) = bld.business().filter(|z| !z.closed).map(|z| z.kind) {
                 if let Some((r, w)) = kind.land_value_lift() {
                     b.channel(Channel::Commerce);
                     b.splat(c, r, w);
@@ -968,7 +968,7 @@ impl World {
         // make at full staff: over most of a day and the market is full.
         let (mut stock, mut day) = ([0.0f32; BusinessKind::COUNT], [0.0f32; BusinessKind::COUNT]);
         for b in self.buildings.values() {
-            let Some(z) = &b.business else { continue };
+            let Some(z) = &b.business() else { continue };
             if z.closed {
                 continue;
             }
@@ -1095,7 +1095,7 @@ impl World {
     /// keep their jobs; the new business starts with fresh capital.
     pub(super) fn reopen_after_rebuild(&mut self, bid: BuildingId) {
         let Some(b) = self.buildings.get(bid) else { return };
-        let Some(kind) = b.business.as_ref().map(|z| z.kind) else { return };
+        let Some(kind) = b.business().map(|z| z.kind) else { return };
         let (lu, jobs) = (b.land_use, b.jobs);
         if kind.market_role() != crate::catalogue::MarketRole::Ordinary || self.economy.cover_of(kind).is_none_or(|c| c >= COVER_TO_EXPAND) {
             return;
@@ -1120,7 +1120,7 @@ impl World {
     /// F38) takes a name for its trade. Hash-picked: no random draw.
     pub(crate) fn fit_business_name(&mut self, bid: BuildingId) {
         let Some(b) = self.buildings.get_mut(bid) else { return };
-        let Some(kind) = b.business.as_ref().map(|z| z.kind) else { return };
+        let Some(kind) = b.business().map(|z| z.kind) else { return };
         // [r4-leisure-places] A diner that opens in a car dealer's old
         // building is not "No Refunds Motors".
         if names::name_misfits(&b.name, kind) || (kind.is_eat_or_go_out() && !names::name_says_trade(&b.name, kind)) {
@@ -1203,13 +1203,10 @@ impl World {
         let Some(lot) = self.lots.get(lot_id) else { return None };
         // A park on ground rezoned for building goes when building begins.
         if let Some(park) = self.rezoned_park(lot) {
-            self.vacate(park, Some("The park was cleared for new building after a rezoning.".to_string()), None);
-            let plot = self.buildings.remove(park).map(|b| b.plot).unwrap_or_default();
+            self.empty_building(park, Some("The park was cleared for new building after a rezoning.".to_string()), None);
             self.lots[lot_id].building = None;
             self.lots[lot_id].park = None;
-            self.events.push(SimEvent::BuildingRemoved(park, lot_id));
-            // [review] Extra plots and owner records go with it.
-            self.estate_building_gone(park, &plot, lot_id);
+            self.remove_building(park, lot_id);
         }
         let Some(lot) = self.lots.get(lot_id) else { return None };
         // [land] a plot someone bought is theirs
@@ -1316,7 +1313,7 @@ impl World {
                 b.recompute_capacity();
             }
             let jobs = b.jobs;
-            b.business = Some(Business::new(kind, jobs));
+            b.put_business(Some(Business::new(kind, jobs)));
             // [waterfront] the shore's trades are named for the water
             if let Some(n) = crate::shore::trade_name(kind, b.seed) {
                 b.name = n;
@@ -1403,7 +1400,7 @@ impl World {
         // [r4-leisure-places] A town's first night out is the club (none open
         // or going up): the rest of the leisure menu comes after it.
         // (A hamlet's leisure menu is the club alone anyway: `MIN_TOWN`.)
-        if lu == LandUse::Entertainment && self.economy.population >= crate::leisure::MIN_TOWN && !self.buildings.values().any(|b| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Venue && !z.closed)) {
+        if lu == LandUse::Entertainment && self.economy.population >= crate::leisure::MIN_TOWN && !self.buildings.values().any(|b| b.business().is_some_and(|z| z.kind == BusinessKind::Venue && !z.closed)) {
             return Some(BusinessKind::Venue);
         }
         // [r4-leisure] Shops and offices from their sub-zone's menu.
@@ -1433,7 +1430,7 @@ impl World {
         if self.buildings[site].condition >= SHOP_REPAIR_AT || b.workers.is_empty() {
             return;
         }
-        let Some(z) = &b.business else { return };
+        let Some(z) = &b.business() else { return };
         if z.closed || z.kind.customers_per_job().is_none() {
             return;
         }
@@ -1444,7 +1441,7 @@ impl World {
         if z.money.max(0.0) + shelves < cost {
             return;
         }
-        if let Some(z) = self.buildings[bid].business.as_mut() {
+        if let Some(z) = self.buildings[bid].business_mut() {
             z.spend_today += cost;
         }
         self.transfer(Account::Business(bid), Account::Outside, cost, Kind::Building);

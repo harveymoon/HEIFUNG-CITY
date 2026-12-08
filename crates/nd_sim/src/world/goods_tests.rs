@@ -92,16 +92,16 @@ fn a_bar_buys_its_drinks_from_the_brewery() {
     let mut w = town();
     let brewery = open(&mut w, LandUse::Industrial, BusinessKind::Brewery, 6);
     let bar = open(&mut w, LandUse::Commercial, BusinessKind::Bar, 3);
-    w.buildings[brewery].business.as_mut().unwrap().add(Resource::Drinks, 200.0);
-    let before = w.buildings[brewery].business.as_ref().unwrap().stock_of(Resource::Drinks);
+    w.buildings[brewery].business_mut().unwrap().add(Resource::Drinks, 200.0);
+    let before = w.buildings[brewery].business().unwrap().stock_of(Resource::Drinks);
     let mut revenue = 0.0;
     for _ in 0..6 {
         tick(&mut w, 60);
-        revenue += w.buildings[brewery].business.as_ref().unwrap().revenue_today;
+        revenue += w.buildings[brewery].business().unwrap().revenue_today;
     }
-    let bz = w.buildings[bar].business.as_ref().unwrap();
+    let bz = w.buildings[bar].business().unwrap();
     assert!(bz.stock_of(Resource::Drinks) + bz.inbound_of(Resource::Drinks) > 0.0, "the bar has drinks in or on the way");
-    let sold = before - w.buildings[brewery].business.as_ref().unwrap().stock_of(Resource::Drinks);
+    let sold = before - w.buildings[brewery].business().unwrap().stock_of(Resource::Drinks);
     assert!(sold > 0.0 || revenue > 0.0, "the brewery sold some");
 }
 
@@ -131,7 +131,7 @@ fn hospitals_order_medicine_from_the_drug_maker() {
     assert!(w.goods.today.medicine_imported > imported0, "imported with no maker in town");
     // A drug maker opens: the next order is bought from it.
     let maker = open(&mut w, LandUse::Industrial, BusinessKind::DrugMaker, 6);
-    w.buildings[maker].business.as_mut().unwrap().add(Resource::Medicine, 100.0);
+    w.buildings[maker].business_mut().unwrap().add(Resource::Medicine, 100.0);
     w.seller_index_hour = None;
     w.goods.medicine.insert(h, 0.0);
     w.goods.medicine_inbound.insert(h, 0.0);

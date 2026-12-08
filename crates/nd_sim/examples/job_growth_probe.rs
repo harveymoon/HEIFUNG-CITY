@@ -63,7 +63,7 @@ fn line(w: &World, commutes: &mut Vec<f32>, trips: &mut Vec<f32>) {
     let shut: Vec<_> = w
         .buildings
         .values()
-        .filter(|b| matches!(b.land_use, LandUse::Commercial | LandUse::Industrial | LandUse::Entertainment) && (b.construction.is_some() || b.demolition.is_some()) && b.business.is_some())
+        .filter(|b| matches!(b.land_use, LandUse::Commercial | LandUse::Industrial | LandUse::Entertainment) && (b.construction.is_some() || b.demolition.is_some()) && b.business().is_some())
         .collect();
     let site_jobs: u32 = w.buildings.values().filter(|b| b.construction.is_some()).map(|b| b.jobs as u32).sum();
     println!(
@@ -164,7 +164,7 @@ fn main() {
                 "extension {:?} {:?} {:?} '{}' floors {} jobs {} workers {} active {} done {} at ({:.0}, {:.0}) units {} form {:?} tier {:?} lots {} tenant_of {:?} recomputed {} special {} parking {} site {} demolition {:?}",
                 id,
                 b.land_use,
-                b.business.as_ref().map(|z| z.kind),
+                b.business().map(|z| z.kind),
                 b.name,
                 b.floors,
                 b.jobs,

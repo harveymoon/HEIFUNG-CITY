@@ -217,7 +217,7 @@ pub(super) fn sync_grime(
         if seen.len() >= MAX_SOURCES {
             break;
         }
-        let Some(z) = &b.business else { continue };
+        let Some(z) = &b.business() else { continue };
         if b.construction.is_some() || b.is_derelict() || z.closed || z.kind.dirtiness() < nd_sim::industry::DIRTY {
             continue;
         }

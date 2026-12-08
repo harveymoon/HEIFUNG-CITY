@@ -747,7 +747,7 @@ impl World {
             if let Some(c) = b.construction.as_mut() {
                 c.days = build_days(height);
             }
-            b.business = (lu == LandUse::Commercial).then(|| Business::new(BusinessKind::Office, 0));
+            b.put_business((lu == LandUse::Commercial).then(|| Business::new(BusinessKind::Office, 0)));
             b.recompute_capacity();
             b.update_rent(value);
         }

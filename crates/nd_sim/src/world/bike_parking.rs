@@ -85,7 +85,7 @@ impl World {
             if b.land_use == LandUse::Residential || b.land_use == LandUse::Park {
                 continue;
             }
-            let shop = b.business.as_ref().is_some_and(|z| !z.closed && z.kind.customers_per_job().is_some()) && b.land_use == LandUse::Commercial;
+            let shop = b.business().is_some_and(|z| !z.closed && z.kind.customers_per_job().is_some()) && b.land_use == LandUse::Commercial;
             if shop && lot.usable() {
                 // Three loops (six bikes) a group; a wide front has two groups.
                 let groups: &[f32] = if width > 16.0 { &[-0.3, 0.3] } else { &[0.3] };

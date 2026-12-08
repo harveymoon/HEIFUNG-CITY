@@ -61,7 +61,7 @@ impl World {
     /// [land-assembly] An open-ground business that grows in place
     /// (`grows_in_place`; a car park only as a surface lot).
     pub fn grows_over_land(&self, bid: BuildingId) -> bool {
-        self.buildings.get(bid).and_then(|b| b.business.as_ref().map(|z| (b, z.kind))).is_some_and(|(b, k)| grows_in_place(k) && (k != BusinessKind::Parking || b.floors == 0))
+        self.buildings.get(bid).and_then(|b| b.business().map(|z| (b, z.kind))).is_some_and(|(b, k)| grows_in_place(k) && (k != BusinessKind::Parking || b.floors == 0))
     }
 
     /// [land-assembly] The open-ground business at `bid` buys up to
@@ -77,7 +77,7 @@ impl World {
         if !b.operating() || !b.plot.pending_lots.is_empty() || b.plot.tower.is_some() || b.is_tenant() {
             return false;
         }
-        let kind = b.business.as_ref().map_or(BusinessKind::Parking, |z| z.kind);
+        let kind = b.business().map_or(BusinessKind::Parking, |z| z.kind);
         let ours = b.plot.lots(b.lot);
         let cap = site_cap(kind);
         if ours.len() >= cap {
@@ -130,7 +130,7 @@ impl World {
             picked.push(lid);
             prices.push(p);
         }
-        let money = self.buildings[bid].business.as_ref().map_or(0.0, |z| z.money);
+        let money = self.buildings[bid].business().map_or(0.0, |z| z.money);
         // [r26-backlots] A farm that cannot put down the deposit for all it
         // picked (a neighbour's building to buy out came last) buys what it
         // can afford of them, in pick order: the empty plots first. Each
@@ -140,7 +140,7 @@ impl World {
         // that grew unable to pay their way (blas62: 8 of 31 farms closed in
         // 30 days against main's 3).
         let reserve = if crate::estate::is_farm(kind) {
-            self.buildings[bid].business.as_ref().map_or(0.0, |z| z.books.iter().rev().take(7).map(|d| d.spend).sum::<f32>()).max(200.0)
+            self.buildings[bid].business().map_or(0.0, |z| z.books.iter().rev().take(7).map(|d| d.spend).sum::<f32>()).max(200.0)
         } else {
             200.0
         };
@@ -197,7 +197,7 @@ impl World {
     /// days, its trade paying its way, cash for a deposit?
     fn site_wants_land(&self, bid: BuildingId) -> bool {
         let Some(b) = self.buildings.get(bid) else { return false };
-        let Some(z) = &b.business else { return false };
+        let Some(z) = &b.business() else { return false };
         if z.closed || !b.operating() || b.is_derelict() || z.days_open < SITE_MIN_DAYS || z.books.len() < 3 {
             return false;
         }
@@ -226,14 +226,14 @@ impl World {
     /// them.
     pub(super) fn assemble_sites(&mut self) {
         let day = self.clock.day();
-        let sites: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| !b.is_special() && b.business.as_ref().is_some_and(|z| grows_in_place(z.kind))).map(|(id, _)| id).collect();
+        let sites: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| !b.is_special() && b.business().is_some_and(|z| grows_in_place(z.kind))).map(|(id, _)| id).collect();
         // [r26-backlots] Farms have their own day's budget and chance.
         let (mut grown, mut farms) = (0, 0);
         for bid in sites {
             if grown >= SITES_PER_DAY && farms >= FARM_SITES_PER_DAY {
                 break;
             }
-            let farm = self.buildings[bid].business.as_ref().is_some_and(|z| crate::estate::is_farm(z.kind));
+            let farm = self.buildings[bid].business().is_some_and(|z| crate::estate::is_farm(z.kind));
             let (left, chance) = if farm { (farms < FARM_SITES_PER_DAY, FARM_SITE_DAILY_CHANCE) } else { (grown < SITES_PER_DAY, SITE_DAILY_CHANCE) };
             let seed = self.buildings[bid].seed;
             if !left || hash01(seed, day, 0x51_7E) >= chance || !self.site_wants_land(bid) {
@@ -256,7 +256,7 @@ impl World {
     pub fn site_growth_diag(&self) -> Vec<String> {
         let mut v = Vec::new();
         for (bid, b) in self.buildings.iter() {
-            let Some(z) = b.business.as_ref().filter(|z| grows_in_place(z.kind)) else { continue };
+            let Some(z) = b.business().filter(|z| grows_in_place(z.kind)) else { continue };
             if b.is_special() {
                 continue;
             }

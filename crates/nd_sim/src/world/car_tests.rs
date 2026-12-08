@@ -105,7 +105,7 @@ fn a_driver_pays_at_the_lot_parks_there_and_leaves_from_there() {
     let vid = w.give_car_parked(c, at_home);
     assert!(w.citizens[c].owns_car);
     let used0 = w.buildings[lot].parking_used;
-    let money0 = w.buildings[lot].business.as_ref().unwrap().money;
+    let money0 = w.buildings[lot].business().unwrap().money;
     w.travel_to(c, Some(shop), Purpose::Shop(Resource::Goods));
     assert!(matches!(w.citizens[c].activity, Activity::Driving { .. }) || w.citizens[c].to_car.is_some(), "a car owner going across town drives");
     let seen = until_parked(&mut w, vid, 900);
@@ -117,7 +117,7 @@ fn a_driver_pays_at_the_lot_parks_there_and_leaves_from_there() {
     let in_lot = |w: &World| w.vehicles.cars.values().filter(|c| c.spot().is_some_and(|s| s.building == Some(lot))).count() as u16;
     assert_eq!(w.buildings[lot].parking_used, in_lot(&w), "the lot's count is the cars in it");
     assert!(in_lot(&w) >= used0 + 1);
-    assert!(w.buildings[lot].business.as_ref().unwrap().money > money0, "the lot earned its fee");
+    assert!(w.buildings[lot].business().unwrap().money > money0, "the lot earned its fee");
     assert!(w.citizens[c].commute.fee > 0.0 || w.citizens[c].commute.mode.is_none(), "the driver paid");
     assert_eq!(w.citizens[c].parked_at, Some(lot));
     // Leaving the shop does not free the space: the car is still there.
@@ -389,7 +389,7 @@ fn long_walks_buy_a_bike_at_a_shop() {
     for _ in 0..4 {
         w.citizens[c].commute.feel(TripMode::Walk, 2.5);
     }
-    let money0 = w.buildings[shop].business.as_ref().map_or(0.0, |b| b.money);
+    let money0 = w.buildings[shop].business().map_or(0.0, |b| b.money);
     let hid = w.citizens[c].household.expect("a household");
     w.households[hid].money = 300.0;
     for day in 0..30 {
@@ -401,7 +401,7 @@ fn long_walks_buy_a_bike_at_a_shop() {
     assert!(w.citizens[c].owns_bike, "bought a bike");
     assert!(w.households[hid].money < 300.0, "and paid for it");
     assert!(w.citizens[c].memories.iter().any(|m| m.text.contains("Tired of the long walks")), "{:?}", w.citizens[c].memories.iter().map(|m| &m.text).collect::<Vec<_>>());
-    assert!(w.buildings[shop].business.as_ref().map_or(0.0, |b| b.money) >= money0, "at the shop");
+    assert!(w.buildings[shop].business().map_or(0.0, |b| b.money) >= money0, "at the shop");
     assert!(w.vehicles.stats.bikes_bought_today >= 1);
 }
 

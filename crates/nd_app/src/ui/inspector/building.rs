@@ -67,7 +67,7 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     let style = nd_procgen::building_style(w, id, &assets.rules, Some(&sim.styles));
     card::chips(ui, |ui| {
         tag(ui, shown.label(), zone_col);
-        if let Some(bz) = &b.business {
+        if let Some(bz) = &b.business() {
             tag(ui, &capitalise(bz.kind.label()), GOLD);
             if let Some(ind) = bz.kind.industry() {
                 tag(ui, ind.label(), egui::Color32::from_gray(150));
@@ -213,7 +213,7 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     super::site::joined_site_section(ui, w, id);
 
     // ── The business ──
-    if let Some(bz) = &b.business {
+    if let Some(bz) = &b.business() {
         // [r15-lots] (F10) A site's business is not open yet, and the
         // people on its payroll are the building crew, not its staff.
         let site = b.construction.is_some();
@@ -270,12 +270,12 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
                             ui.label(egui::RichText::new(format!("to let, {days} day{}", crate::ui::fmt::s(days))).small().color(WARN));
                         }
                         nd_sim::Occupant::Main => {
-                            ui.label(egui::RichText::new(b.business.as_ref().map_or("its own", |z| z.kind.label())).small().color(GOLD));
+                            ui.label(egui::RichText::new(b.business().map_or("its own", |z| z.kind.label())).small().color(GOLD));
                         }
                         nd_sim::Occupant::Tenant(t) => match w.buildings.get(t) {
                             Some(tb) => {
-                                let shut = tb.business.as_ref().is_some_and(|z| z.closed);
-                                let text = format!("{} ({}){}", tb.name, tb.business.as_ref().map_or("", |z| z.kind.label()), if shut { ", shut" } else { "" });
+                                let shut = tb.business().is_some_and(|z| z.closed);
+                                let text = format!("{} ({}){}", tb.name, tb.business().map_or("", |z| z.kind.label()), if shut { ", shut" } else { "" });
                                 if ui.link(egui::RichText::new(text).small()).clicked() {
                                     pick = Some(Selection::Building(t));
                                 }
@@ -385,7 +385,7 @@ pub(super) fn building(ui: &mut egui::Ui, sim: &mut Sim, selection: &mut Selecti
     }
 
     // ── Money: its rent and its account ──
-    if let Some(bz) = &b.business {
+    if let Some(bz) = &b.business() {
         card::section(ui, "building", "money", "Money", &format!("{} cash", fmt::dollars(bz.money as f64)), false, |ui| {
             // [ledger] Its rent and its account.
             if bz.rent_day > 0.0 {
@@ -461,7 +461,7 @@ fn building_status(w: &nd_sim::World, id: nd_sim::BuildingId, b: &nd_sim::Buildi
         let why = if c.blocked.is_some() { ", on hold" } else if c.waiting_for_materials() { ", waiting for materials" } else { "" };
         return (format!("Under construction: {:.0}%{why}", c.progress * 100.0), Some(GOLD));
     }
-    if let Some(bz) = &b.business {
+    if let Some(bz) = &b.business() {
         if bz.closed {
             return ("Closed".into(), Some(WARN));
         }
@@ -484,7 +484,7 @@ fn building_status(w: &nd_sim::World, id: nd_sim::BuildingId, b: &nd_sim::Buildi
 fn building_facts(b: &nd_sim::Building, style: Option<&str>, drawn: Option<u8>) -> Vec<crate::ui::card::Fact> {
     use crate::ui::card::{condition_word, good_col, Fact};
     let mut rows = Vec::new();
-    if let Some(bz) = &b.business {
+    if let Some(bz) = &b.business() {
         // [r19-ui] Dollars, separators, and no "+0" / "-0" on a quiet day.
         let flow = |sign: &str, v: f32| if v.round() == 0.0 { "0".to_string() } else { format!("{sign}{}", fmt::dollars(v as f64)) };
         let site = b.construction.is_some();
@@ -958,7 +958,7 @@ pub(super) fn dirt_lines(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::Build
     let mut clicked = None;
     if let Some(src) = w.dirty.iter().find(|s| s.building == id) {
         let hurt = w.buildings.iter().filter(|(o, x)| *o != id && x.construction.is_none() && w.building_exposure(*o) > 0.05 && w.building_lot(*o).is_some_and(|l| l.center.distance(src.pos) < src.reach)).count();
-        let spill = b.business.as_ref().and_then(|z| z.kind.spill()).map(|(r, _)| r).or_else(|| b.plant.and_then(|k| k.ground_spill()).map(|(r, _)| r)).unwrap_or(0.0);
+        let spill = b.business().and_then(|z| z.kind.spill()).map(|(r, _)| r).or_else(|| b.plant.and_then(|k| k.ground_spill()).map(|(r, _)| r)).unwrap_or(0.0);
         ui.label(egui::RichText::new(format!("DIRTY INDUSTRY: fouls the ground within {spill:.0} m; neighbours within {:.0} m suffer ({hurt} now)", src.reach)).small().color(egui::Color32::from_rgb(210, 170, 90)));
         hint(ui, "farms, fishing, homes, shops and clean tech hate it; manufacturing and logistics shrug");
     }
@@ -986,7 +986,7 @@ pub(super) fn dirt_lines(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::Build
         if c >= 0.02 {
             let col = if c > 0.3 { WARN } else { egui::Color32::from_rgb(200, 200, 120) };
             // What the soil costs this farm (the catalogue's `soil_loss`).
-            let share = b.business.as_ref().map_or(0.0, |z| z.kind.row().soil_loss);
+            let share = b.business().map_or(0.0, |z| z.kind.row().soil_loss);
             let what = if share > 0.0 { format!(" · output −{:.0}%", c * share * 100.0) } else { String::new() };
             ui.label(egui::RichText::new(format!("Ground contamination {:.0}%{what}", c * 100.0)).small().color(col));
             // [dirty-industry] How to get rid of it.

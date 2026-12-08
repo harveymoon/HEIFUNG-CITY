@@ -15,7 +15,7 @@ fn readings(w: &World) {
     // FL17: offices and their story.
     let mut offices = 0;
     for (id, b) in w.buildings.iter() {
-        let Some(z) = &b.business else { continue };
+        let Some(z) = &b.business() else { continue };
         if z.kind != nd_sim::BusinessKind::Office || z.closed {
             continue;
         }

@@ -357,10 +357,10 @@ impl World {
             let Some(lot) = lot else { continue };
             let firm_name = self.buildings.get(firm).map_or(String::new(), |b| crate::names::trading_name(&b.name).to_string());
             let Some(yard) = self.build_on_named(lot, Some(BusinessKind::FleetLot), Some(format!("{firm_name} Truck Yard"))) else { continue };
-            if self.buildings.get(yard).and_then(|b| b.business.as_ref()).is_none_or(|z| z.kind != BusinessKind::FleetLot) {
+            if self.buildings.get(yard).and_then(|b| b.business()).is_none_or(|z| z.kind != BusinessKind::FleetLot) {
                 continue;
             }
-            if let Some(z) = self.buildings.get_mut(yard).and_then(|b| b.business.as_mut()) {
+            if let Some(z) = self.buildings.get_mut(yard).and_then(|b| b.business_mut()) {
                 z.origin = Some(format!("Opened by {firm_name} for its lorries: {n} of them drove into its own yard in a day, with no truck lot near."));
             }
             self.economy.crews.truck_yards.insert(firm, yard);
@@ -490,7 +490,7 @@ impl World {
     pub fn truck_owner(&self, car: CarId) -> Option<TruckOwner> {
         let firm = self.traffic.cars.get(car)?.cargo?.from;
         let b = self.buildings.get(firm)?;
-        let kind = if let Some(z) = &b.business {
+        let kind = if let Some(z) = &b.business() {
             z.kind.label().to_string()
         } else if let Some(s) = b.service {
             s.kind.label().to_string()
@@ -504,7 +504,7 @@ impl World {
         let fleet = self.fleet_name(firm);
         let company = Some(fleet.as_str().to_string()).filter(|n| !n.is_empty() && *n != crate::names::trading_name(&b.name));
         let on_road = self.traffic.cars.values().filter(|c| c.cargo.is_some_and(|g| g.from == firm)).count();
-        let parked = self.buildings.values().filter_map(|x| x.business.as_ref()).filter(|z| z.kind.is_truck_lot()).map(|z| z.fleet_log.iter().filter(|l| l.home == firm).count()).sum();
+        let parked = self.buildings.values().filter_map(|x| x.business()).filter(|z| z.kind.is_truck_lot()).map(|z| z.fleet_log.iter().filter(|l| l.home == firm).count()).sum();
         let lines = self.staff_lines(firm);
         let driver_posts = lines.iter().filter(|l| l.role.drives_trucks()).map(|l| l.posts).sum();
         let drivers = lines.iter().filter(|l| l.role.drives_trucks()).map(|l| l.filled).sum();

@@ -25,7 +25,7 @@ pub(super) fn bot(ui: &mut egui::Ui, w: &nd_sim::World, selection: &mut Selectio
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
         ui.painter().rect_filled(rect, 2.0, fleet);
-        let kind = w.buildings.get(b.shop).and_then(|s| s.business.as_ref()).map(|z| capitalise(z.kind.label()));
+        let kind = w.buildings.get(b.shop).and_then(|s| s.business()).map(|z| capitalise(z.kind.label()));
         if ui.link(egui::RichText::new(name(b.shop)).color(fleet)).on_hover_text("Select the shop").clicked() {
             *selection = Selection::Building(b.shop);
         }

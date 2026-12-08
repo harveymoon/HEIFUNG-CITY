@@ -139,7 +139,7 @@ impl History {
             } else {
                 built += 1;
             }
-            if let Some(z) = &b.business {
+            if let Some(z) = &b.business() {
                 if z.closed {
                     closed += 1;
                 } else {

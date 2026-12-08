@@ -97,7 +97,7 @@ impl World {
             Account::Airline => Mirror::F32(self.air.company.money),
             Account::Household(h) => Mirror::F32(self.households.get(h)?.money),
             Account::Person(c) => Mirror::F32(self.citizens.get(c)?.savings),
-            Account::Business(b) => Mirror::F32(self.buildings.get(b)?.business.as_ref()?.money),
+            Account::Business(b) => Mirror::F32(self.buildings.get(b)?.business()?.money),
             Account::Tourist(t) => Mirror::F32(self.tourism.tourists.get(t)?.money),
             Account::Tower(i) => Mirror::F64(self.skyline.developers.get(i as usize)?.capital),
             Account::Owner(o) => {
@@ -129,7 +129,7 @@ impl World {
                 }
             }
             Account::Business(b) => {
-                if let Some(z) = self.buildings.get_mut(b).and_then(|b| b.business.as_mut()) {
+                if let Some(z) = self.buildings.get_mut(b).and_then(|b| b.business_mut()) {
                     z.money = d as f32;
                 }
             }
@@ -253,7 +253,7 @@ impl World {
 
     /// A business's account, when the building has one.
     pub fn business_account(&self, bid: BuildingId) -> Option<Account> {
-        self.buildings.get(bid)?.business.as_ref().map(|_| Account::Business(bid))
+        self.buildings.get(bid)?.business().map(|_| Account::Business(bid))
     }
 
     /// [ledger] The business in `bid` is replaced by a new one (`fresh`):
@@ -277,9 +277,9 @@ impl World {
         let fresh = z.is_some();
         // [r11-lot-memory] A trade that changes in a standing building is
         // remembered (its old sign painted over).
-        let was = b.business.as_ref().map(|o| (o.kind, b.name.clone()));
+        let was = b.business().map(|o| (o.kind, b.name.clone()));
         let now = z.as_ref().map(|n| n.kind);
-        b.business = z;
+        b.put_business(z);
         if fresh {
             self.settle_account(a);
         }
@@ -326,7 +326,7 @@ impl World {
     /// landlord: a firm, a founder, a corp). Nothing for what the city runs.
     pub fn shop_rent(&self, bid: BuildingId) -> f32 {
         let Some(b) = self.buildings.get(bid) else { return 0.0 };
-        let Some(z) = &b.business else { return 0.0 };
+        let Some(z) = &b.business() else { return 0.0 };
         if z.closed || b.land_use == LandUse::Civic || b.land_use == LandUse::Park || b.service.is_some() || b.city_parking || z.kind.market_role().public() {
             return 0.0;
         }
@@ -461,7 +461,7 @@ impl World {
         let mut v = vec![Account::Treasury, Account::Airline];
         v.extend(self.households.keys().map(Account::Household));
         v.extend(self.citizens.keys().map(Account::Person));
-        v.extend(self.buildings.iter().filter(|(_, b)| b.business.is_some()).map(|(id, _)| Account::Business(id)));
+        v.extend(self.buildings.iter().filter(|(_, b)| b.business().is_some()).map(|(id, _)| Account::Business(id)));
         v.extend(
             self.estate
                 .owners

@@ -479,7 +479,7 @@ impl World {
         let ids: Vec<BuildingId> = self
             .buildings
             .iter()
-            .filter(|(_, b)| b.business.is_some() && self.lots.get(b.lot).is_some_and(|l| l.shore.is_waterfront()))
+            .filter(|(_, b)| b.business().is_some() && self.lots.get(b.lot).is_some_and(|l| l.shore.is_waterfront()))
             .map(|(id, _)| id)
             .collect();
         for id in ids {
@@ -775,7 +775,7 @@ impl World {
             .shore
             .jetties
             .iter()
-            .filter(|(b, j)| self.buildings.get(**b).and_then(|x| x.business.as_ref()).and_then(|z| Self::jetty_kind_for(z.kind)) != Some(j.kind))
+            .filter(|(b, j)| self.buildings.get(**b).and_then(|x| x.business()).and_then(|z| Self::jetty_kind_for(z.kind)) != Some(j.kind))
             .map(|(b, _)| *b)
             .collect();
         for b in stale {
@@ -790,7 +790,7 @@ impl World {
             .iter()
             .filter(|(id, b)| b.operating() && !self.shore.jetties.contains_key(id))
             .filter_map(|(id, b)| {
-                let z = b.business.as_ref().filter(|z| !z.closed)?;
+                let z = b.business().filter(|z| !z.closed)?;
                 let k = Self::jetty_kind_for(z.kind)?;
                 self.lots.get(b.lot).filter(|l| l.shore.is_waterfront())?;
                 Some((id, k))
@@ -798,14 +798,14 @@ impl World {
             .collect();
         for (b, kind) in candidates {
             let paid = matches!(kind, JettyKind::Fishing | JettyKind::Cargo);
-            if paid && self.buildings[b].business.as_ref().is_none_or(|z| z.money < shore::JETTY_COST * 1.2) {
+            if paid && self.buildings[b].business().is_none_or(|z| z.money < shore::JETTY_COST * 1.2) {
                 continue;
             }
             let Some(lot) = self.lots.get(self.buildings[b].lot) else { continue };
             let Ok(mut j) = shore::plan_jetty(lot, &self.landscape, kind) else { continue };
             j.built = tick;
             if paid {
-                if let Some(z) = self.buildings[b].business.as_mut() {
+                if let Some(z) = self.buildings[b].business_mut() {
                     z.spend_today += shore::JETTY_COST;
                     // [ledger] Built by a contractor from out of town.
                     self.transfer(Account::Business(b), Account::Outside, shore::JETTY_COST, Kind::Building);

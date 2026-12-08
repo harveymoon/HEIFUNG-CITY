@@ -65,6 +65,6 @@ fn report_r8(w: &World) {
     for (b, f) in &w.containers.forwarders {
         println!("  forwarder {}: boxes out {}, loads {}, firms {}, units {:.0}, fees {:.0} (today {:.0}), rounds {}, waiting {}", w.buildings.get(*b).map(|x| x.name.clone()).unwrap_or_default(), f.boxes_out, f.loads_total, f.firms.len(), f.units_total, f.fees_total, f.fees_today, f.rounds, f.pending.len());
     }
-    let fw = w.buildings.values().filter(|b| b.business.as_ref().is_some_and(|z| z.kind == nd_sim::BusinessKind::FreightForwarder)).count();
+    let fw = w.buildings.values().filter(|b| b.business().is_some_and(|z| z.kind == nd_sim::BusinessKind::FreightForwarder)).count();
     println!("  forwarder buildings {fw}");
 }

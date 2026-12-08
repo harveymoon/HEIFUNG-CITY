@@ -142,7 +142,7 @@ fn attendance(w: &World) -> (usize, usize) {
     for (id, c) in w.citizens.iter() {
         let Some(wk) = c.work else { continue };
         let Some(b) = w.buildings.get(wk) else { continue };
-        if b.business.as_ref().is_some_and(|z| z.closed) || !b.shift_of(c.seed, c.role).contains(hour) {
+        if b.business().is_some_and(|z| z.closed) || !b.shift_of(c.seed, c.role).contains(hour) {
             continue;
         }
         due += 1;
@@ -160,7 +160,7 @@ fn homeless_at_work(w: &World) -> (usize, usize) {
     for c in w.citizens.values().filter(|c| c.home.is_none()) {
         let Some(wk) = c.work else { continue };
         let Some(b) = w.buildings.get(wk) else { continue };
-        if b.business.as_ref().is_some_and(|z| z.closed) || !b.shift_of(c.seed, c.role).contains(hour) {
+        if b.business().is_some_and(|z| z.closed) || !b.shift_of(c.seed, c.role).contains(hour) {
             continue;
         }
         due += 1;

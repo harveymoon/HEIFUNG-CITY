@@ -144,7 +144,7 @@ fn works() -> (World, BuildingId, Vec<LotId>) {
     assert!(lots.len() >= 3, "a row of works plots");
     let firm = built(&mut w, lots[1]).expect("the works");
     let jobs = w.buildings[firm].jobs;
-    w.buildings[firm].business = Some(Business::new(BusinessKind::Fab, jobs));
+    w.buildings[firm].put_business(Some(Business::new(BusinessKind::Fab, jobs)));
     (w, firm, lots)
 }
 
@@ -171,7 +171,7 @@ fn a_firm_buys_the_plot_next_door_and_rebuilds_across_both() {
     w.finish_construction(firm);
     let b = &w.buildings[firm];
     assert!(b.jobs + 1 >= jobs_before * 2, "a bigger works: {} jobs (was {jobs_before})", b.jobs);
-    assert_eq!(b.business.as_ref().map(|z| z.kind), Some(BusinessKind::Fab), "the same firm");
+    assert_eq!(b.business().map(|z| z.kind), Some(BusinessKind::Fab), "the same firm");
     assert!(w.owner_of(firm).is_some_and(|(_, o)| matches!(o.kind, OwnerKind::Firm { .. })));
     // Nothing else can be built on the merged plots.
     for l in &all {
@@ -227,12 +227,12 @@ fn branch_firms_scatter_across_the_city() {
     let first = lots_of(&w, LandUse::Commercial, -900.0..-700.0)[0];
     let shop = built(&mut w, first).unwrap();
     let jobs = w.buildings[shop].jobs;
-    w.buildings[shop].business = Some(Business::new(BusinessKind::Bakery, jobs));
+    w.buildings[shop].put_business(Some(Business::new(BusinessKind::Bakery, jobs)));
     let b1 = w.open_branch(shop).expect("a branch");
     let p0 = w.building_lot(shop).unwrap().center;
     let p1 = w.building_lot(b1).unwrap().center;
     assert!(p0.distance(p1) >= 450.0, "branches scatter: {}", p0.distance(p1));
-    assert_eq!(w.buildings[b1].business.as_ref().map(|z| z.kind), Some(BusinessKind::Bakery));
+    assert_eq!(w.buildings[b1].business().map(|z| z.kind), Some(BusinessKind::Bakery));
     let owned = w.owned_with(shop);
     assert!(owned.contains(&b1) && owned.contains(&shop), "one owner holds both");
     assert_eq!(w.owned_with(b1).len(), owned.len(), "selecting either highlights both");

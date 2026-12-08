@@ -342,7 +342,7 @@ impl World {
         let lu = if b.service.is_some() { LandUse::Civic } else { b.land_use };
         // [r4-leisure-places] Takeaway boxes and cups: the kitchens and
         // nights out by their kind.
-        let factor = b.business.as_ref().map_or(1.0, |z| z.kind.trash_factor());
+        let factor = b.business().map_or(1.0, |z| z.kind.trash_factor());
         daily += b.workers.len() as f32 * kg_per_job_day(lu) * factor;
         // Bins are sized (and added) for the people using the building.
         (daily, (daily * BIN_DAYS).max(MIN_BIN))
@@ -352,7 +352,7 @@ impl World {
     pub fn trash_companies(&self) -> Vec<(BuildingId, Vec2, usize)> {
         self.buildings
             .iter()
-            .filter(|(_, b)| b.operating() && !b.is_derelict() && b.business.as_ref().is_some_and(|z| z.kind == crate::market::BusinessKind::TrashCompany && !z.closed))
+            .filter(|(_, b)| b.operating() && !b.is_derelict() && b.business().is_some_and(|z| z.kind == crate::market::BusinessKind::TrashCompany && !z.closed))
             .filter_map(|(id, b)| self.lots.get(b.lot).map(|l| (id, l.center, (b.workers.len() / TRUCK_CREW).min(COMPANY_TRUCKS))))
             .collect()
     }
@@ -360,7 +360,7 @@ impl World {
     /// A rich building that would pay the private hauler.
     pub(crate) fn rich_client(&self, id: BuildingId) -> bool {
         let Some(b) = self.buildings.get(id) else { return false };
-        if b.tier == Tier::High && (b.homes > 0 || b.business.is_some()) {
+        if b.tier == Tier::High && (b.homes > 0 || b.business().is_some()) {
             return true;
         }
         if b.households.is_empty() {
@@ -959,10 +959,10 @@ impl World {
                 }
             }
             let job_fee = PRIVATE_FEE_JOB * jobs * fee_hh / PRIVATE_FEE_HOUSEHOLD;
-            if self.buildings.get(bid).and_then(|b| b.business.as_ref()).is_some_and(|z| z.money > job_fee) {
+            if self.buildings.get(bid).and_then(|b| b.business()).is_some_and(|z| z.money > job_fee) {
                 paid += self.transfer(crate::bank::Account::Business(bid), to, job_fee, crate::bank::Kind::Fees);
             }
-            match company.and_then(|c| self.buildings.get_mut(c)).and_then(|b| b.business.as_mut()) {
+            match company.and_then(|c| self.buildings.get_mut(c)).and_then(|b| b.business_mut()) {
                 Some(z) => {
                     z.revenue_today += paid;
                 }

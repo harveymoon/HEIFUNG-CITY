@@ -177,24 +177,24 @@ fn a_private_jetty_needs_navigable_water_off_the_lot() {
     let f = w.open_business(wet, BusinessKind::Fishery, true).unwrap();
     let g = w.open_business(dry, BusinessKind::Fishery, true).unwrap();
     for b in [f, g] {
-        w.buildings[b].business.as_mut().unwrap().money = 5000.0;
+        w.buildings[b].business_mut().unwrap().money = 5000.0;
     }
     w.hourly_shore();
     let j = w.shore.jetties.get(&f).expect("the fishery on the water built a jetty").clone();
     assert_eq!(j.kind, JettyKind::Fishing);
     assert!(w.landscape.is_water(j.tip) && w.landscape.is_water(j.berth), "out into open water");
-    assert!(w.buildings[f].business.as_ref().unwrap().money < 5000.0, "the company paid for it");
+    assert!(w.buildings[f].business().unwrap().money < 5000.0, "the company paid for it");
     assert!(!w.shore.jetties.contains_key(&g), "inland: no water, no jetty");
     // A works' cargo quay lands its imports at the sea price.
     let wet2 = w.lots.iter().find(|(_, l)| l.shore.is_waterfront() && l.usable() && l.building.is_none()).map(|(id, _)| id).expect("another lot on the water");
     let yard = w.open_business(wet2, BusinessKind::Smelter, true).unwrap();
-    w.buildings[yard].business.as_mut().unwrap().money = 50_000.0;
+    w.buildings[yard].business_mut().unwrap().money = 50_000.0;
     w.hourly_shore();
     assert_eq!(w.shore.jetties.get(&yard).map(|j| j.kind), Some(JettyKind::Cargo));
-    let before = w.buildings[yard].business.as_ref().unwrap().money;
+    let before = w.buildings[yard].business().unwrap().money;
     w.import(yard, Resource::Ore, 4.0, 100.0);
     assert!(w.shore.inbound.iter().any(|(b, _, _)| *b == yard), "the load comes by its own quay");
-    assert!(w.buildings[yard].business.as_ref().unwrap().money > before, "at the sea price (a refund on the order)");
+    assert!(w.buildings[yard].business().unwrap().money > before, "at the sea price (a refund on the order)");
 
     // On a stream: no boat can work it, so no jetty.
     let mut found = false;

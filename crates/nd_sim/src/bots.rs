@@ -195,7 +195,7 @@ impl World {
             .buildings
             .iter()
             .filter(|(_, b)| b.operating() && !b.is_derelict() && b.serves_at(hour))
-            .filter(|(_, b)| b.business.as_ref().is_some_and(|bz| !bz.closed && order_of(bz.kind).is_some_and(|(r, n)| bz.stock_of(r) >= n * 2.0)))
+            .filter(|(_, b)| b.business().is_some_and(|bz| !bz.closed && order_of(bz.kind).is_some_and(|(r, n)| bz.stock_of(r) >= n * 2.0)))
             .map(|(id, _)| id)
             .collect();
         shops.shuffle(&mut rng);
@@ -207,7 +207,7 @@ impl World {
             }
             let Some(at) = self.building_entrance(shop) else { continue };
             let b = &self.buildings[shop];
-            let Some(bz) = b.business.as_ref() else { continue };
+            let Some(bz) = b.business() else { continue };
             let kind = bz.kind;
             let Some((resource, amount)) = order_of(kind) else { continue };
             let price = bz.sell_price(resource, b.jobs) * amount;
@@ -267,7 +267,7 @@ impl World {
     /// The sale: stock out of the shop, money from the household's purse,
     /// groceries into its pantry (a takeaway is eaten with the groceries).
     fn settle_delivery(&mut self, shop: BuildingId, hh: HouseholdId, resource: Resource, amount: f32, price: f32) {
-        let Some(bz) = self.buildings.get_mut(shop).and_then(|b| b.business.as_mut()) else { return };
+        let Some(bz) = self.buildings.get_mut(shop).and_then(|b| b.business_mut()) else { return };
         let got = bz.take(resource, amount);
         if got <= 0.0 {
             return;

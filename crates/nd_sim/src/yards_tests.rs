@@ -107,15 +107,15 @@ fn the_washing_follows_the_weather() {
 fn trades_and_leanings_bring_their_things_home() {
     let mut w = legacy();
     let (bid, _, ids) = home_with(&mut w, &[33]);
-    let (job, _) = w.buildings.iter().find(|(_, b)| b.business.is_some()).map(|(id, b)| (id, b.lot)).expect("a business");
-    w.buildings[job].business.as_mut().unwrap().kind = BusinessKind::Mechanic;
+    let (job, _) = w.buildings.iter().find(|(_, b)| b.business().is_some()).map(|(id, b)| (id, b.lot)).expect("a business");
+    w.buildings[job].business_mut().unwrap().kind = BusinessKind::Mechanic;
     w.citizens[ids[0]].work = Some(job);
     let ws = home_wishes(&w, bid, false, HomeCtx::default());
     assert!(kinds_of(&ws, ids[0]).contains(&PropKind::ProjectBike), "a mechanic's motorbike project: {ws:?}");
-    w.buildings[job].business.as_mut().unwrap().kind = BusinessKind::Diner;
+    w.buildings[job].business_mut().unwrap().kind = BusinessKind::Diner;
     let ws = home_wishes(&w, bid, false, HomeCtx::default());
     assert!(kinds_of(&ws, ids[0]).contains(&PropKind::Grill), "a cook's grill: {ws:?}");
-    w.buildings[job].business.as_mut().unwrap().kind = BusinessKind::BeachBar;
+    w.buildings[job].business_mut().unwrap().kind = BusinessKind::BeachBar;
     assert!(!home_wishes(&w, bid, false, HomeCtx::default()).iter().any(|w| w.kind == PropKind::Surfboard), "no surfboard inland");
     let ws = home_wishes(&w, bid, false, HomeCtx { near_beach: true });
     assert!(kinds_of(&ws, ids[0]).contains(&PropKind::Surfboard), "a beach bar hand's surfboard: {ws:?}");

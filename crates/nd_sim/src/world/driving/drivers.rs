@@ -8,7 +8,7 @@ impl World {
         let buildings = &self.buildings;
         for c in self.citizens.values_mut() {
             let at_venue = match c.activity {
-                Activity::Visiting(b) => buildings.get(b).is_some_and(|b| b.land_use == LandUse::Entertainment || b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Venue)),
+                Activity::Visiting(b) => buildings.get(b).is_some_and(|b| b.land_use == LandUse::Entertainment || b.business().is_some_and(|z| z.kind == BusinessKind::Venue)),
                 _ => false,
             };
             if at_venue && c.age >= 18 {

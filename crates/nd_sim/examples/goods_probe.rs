@@ -81,7 +81,7 @@ fn main() {
 fn kinds(w: &World) -> BTreeMap<String, u32> {
     let mut m = BTreeMap::new();
     for b in w.buildings.values() {
-        if let Some(z) = &b.business {
+        if let Some(z) = &b.business() {
             if !z.closed {
                 *m.entry(z.kind.label().to_string()).or_default() += 1;
             }

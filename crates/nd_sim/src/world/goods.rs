@@ -96,11 +96,11 @@ impl World {
             let want = (per_day * gd::MEDICINE_KEEP_DAYS - stock - inbound).max(1.0).ceil();
             let r = Resource::Medicine;
             if let Some((seller, price)) = self.best_seller(r, at, want, id) {
-                let got = self.buildings[seller].business.as_mut().map_or(0.0, |z| z.take(r, want));
+                let got = self.buildings[seller].business_mut().map_or(0.0, |z| z.take(r, want));
                 if got > 0.0 {
                     let cost = got * price;
                     let paid = self.city_pays(Account::Business(seller), Flow::ServiceUpkeep, cost, Some(Item::Named("medicine for the hospitals".into())));
-                    if let Some(z) = self.buildings[seller].business.as_mut() {
+                    if let Some(z) = self.buildings[seller].business_mut() {
                         z.revenue_today += paid;
                         z.deals += 1;
                     }
@@ -125,7 +125,7 @@ impl World {
     /// onto its shelves, or into its reactor. True if it was one.
     pub(super) fn goods_receive(&mut self, cargo: &Cargo) -> bool {
         match cargo.resource {
-            Resource::Medicine if self.buildings.get(cargo.to).is_some_and(|b| b.business.is_none() && b.service.is_some_and(|s| s.kind == ServiceKind::Health)) => {
+            Resource::Medicine if self.buildings.get(cargo.to).is_some_and(|b| b.business().is_none() && b.service.is_some_and(|s| s.kind == ServiceKind::Health)) => {
                 *self.goods.medicine.entry(cargo.to).or_insert(0.0) += cargo.amount;
                 if let Some(v) = self.goods.medicine_inbound.get_mut(&cargo.to) {
                     *v = (*v - cargo.amount).max(0.0);

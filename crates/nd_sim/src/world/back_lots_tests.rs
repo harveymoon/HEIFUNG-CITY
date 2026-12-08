@@ -42,7 +42,7 @@ fn trading(w: &mut World, lot: LotId, kind: BusinessKind, profit: f32) -> Buildi
     let id = w.build_on_as(lot, Some(kind)).expect("a site");
     w.finish_construction(id);
     w.transfer(Account::Outside, Account::Business(id), 50_000.0, Kind::Investment);
-    let z = w.buildings[id].business.as_mut().unwrap();
+    let z = w.buildings[id].business_mut().unwrap();
     z.days_open = 9;
     z.books = (0..4).map(|_| DayBook { revenue: 100.0 + profit, spend: 100.0, ..Default::default() }).collect();
     id
@@ -56,7 +56,7 @@ fn a_shop_takes_the_meadow_behind_it_as_its_yard() {
     let mut w = block(LandUse::Commercial);
     let (front, back) = front_with_backland(&w, LandUse::Commercial);
     let shop = trading(&mut w, front, BusinessKind::GadgetShop, 0.0);
-    let money = w.buildings[shop].business.as_ref().unwrap().money;
+    let money = w.buildings[shop].business().unwrap().money;
     let near = w.back_lot_neighbours(back);
     let n = near.iter().find(|n| n.building == shop).expect("the shop is a neighbour");
     // [r26-backlots] A store reached by car makes it its own car park
@@ -65,8 +65,8 @@ fn a_shop_takes_the_meadow_behind_it_as_its_yard() {
     assert!(n.why_not.is_none(), "it would buy: {:?}", n.why_not);
     assert!(w.back_lot_note(back).unwrap().contains("would buy it"));
     assert!(w.take_back_lot(shop, back, BackUse::Yard));
-    assert!(w.buildings[shop].business.as_ref().is_some_and(|z| !z.closed) && w.buildings[shop].operating(), "it trades on");
-    assert!(w.buildings[shop].business.as_ref().unwrap().money < money, "it paid for the land");
+    assert!(w.buildings[shop].business().is_some_and(|z| !z.closed) && w.buildings[shop].operating(), "it trades on");
+    assert!(w.buildings[shop].business().unwrap().money < money, "it paid for the land");
     assert!(!w.back_lot_free(back) && !w.site_clear(back, SiteRule::ANY), "nobody else is offered it");
     assert!(w.back_lot_note(back).unwrap().contains("yard"));
     assert_eq!(w.reconcile_ledger(), 0);
@@ -200,7 +200,7 @@ fn buyers_are_judged_on_a_weeks_books() {
     let staff: Vec<CitizenId> = (1..=jobs as u64).map(|i| CitizenId::from(slotmap::KeyData::from_ffi(i | (1 << 32)))).collect();
     w.buildings[shop].workers = staff;
     let set = |w: &mut World, last: f32, rest: f32| {
-        let z = w.buildings[shop].business.as_mut().unwrap();
+        let z = w.buildings[shop].business_mut().unwrap();
         z.books = (0..7).map(|i| DayBook { revenue: if i == 6 { last } else { rest }, spend: 100.0, ..Default::default() }).collect();
     };
     set(&mut w, 60.0, 150.0);
@@ -351,19 +351,19 @@ fn a_neighbour_buys_a_yard_from_its_holder_and_the_city_takes_back_a_failed_ones
     w.buildings[hotel].floors = 5;
     w.buildings[hotel].recompute_capacity();
     assert!(w.back_lot_sellable(back), "a garden is for sale");
-    let held = w.buildings[works].business.as_ref().unwrap().money;
+    let held = w.buildings[works].business().unwrap().money;
     let n = w.back_lot_neighbours(back).into_iter().find(|n| n.building == hotel).expect("the hotel is a neighbour");
     assert_eq!(n.use_, BackUse::Annex);
     assert!(n.why_not.is_none(), "{:?}", n.why_not);
     assert!(w.take_back_lot_from(hotel, back, BackUse::Annex));
     let r = w.back_lot_use(back).unwrap();
     assert_eq!((r.by, r.use_, r.from_city), (hotel, BackUse::Annex, false));
-    assert!(w.buildings[works].business.as_ref().unwrap().money > held, "the holder was paid");
+    assert!(w.buildings[works].business().unwrap().money > held, "the holder was paid");
     assert_eq!(w.estate.stats.back_resales_total, 1);
     assert!(!w.back_lot_sellable(back), "a block on it is not for sale");
     assert_eq!(w.reconcile_ledger(), 0);
     // The hotel goes under: the city takes the plot back.
-    w.buildings[hotel].business.as_mut().unwrap().closed = true;
+    w.buildings[hotel].business_mut().unwrap().closed = true;
     w.prune_back_lots();
     assert!(w.back_lot_use(back).is_none());
     assert_eq!(w.estate.stats.back_returned_total, 1);
@@ -404,8 +404,8 @@ fn a_field_buys_a_held_yard_from_its_holder_when_it_spreads_over_it() {
     let works = trading(&mut w, front, BusinessKind::Fab, 0.0);
     assert!(w.take_back_lot(works, back, BackUse::Yard));
     let farm = trading(&mut w, other, BusinessKind::GrainFarm, 50.0);
-    let held = w.buildings[works].business.as_ref().unwrap().money;
-    let cash = w.buildings[farm].business.as_ref().unwrap().money;
+    let held = w.buildings[works].business().unwrap().money;
+    let cash = w.buildings[farm].business().unwrap().money;
     let resales = w.estate.stats.back_resales_total;
     assert!(w.site_clear_for_growth(back, SiteRule::ANY), "a held yard is for sale to a site");
     // The plots a site may buy round the farm (the field's, a works', a
@@ -417,8 +417,8 @@ fn a_field_buys_a_held_yard_from_its_holder_when_it_spreads_over_it() {
     w.take_plots(farm, &[back], "spread");
     assert!(w.buildings[farm].plot.lots(w.buildings[farm].lot).contains(&back), "the field is over the yard");
     assert!(w.back_lot_use(back).is_none(), "the yard is gone");
-    assert!(w.buildings[works].business.as_ref().unwrap().money > held, "the holder was paid");
-    assert!(w.buildings[farm].business.as_ref().unwrap().money < cash, "the farm paid");
+    assert!(w.buildings[works].business().unwrap().money > held, "the holder was paid");
+    assert!(w.buildings[farm].business().unwrap().money < cash, "the farm paid");
     assert_eq!(w.estate.stats.back_resales_total, resales + 1);
     assert_eq!(w.reconcile_ledger(), 0);
     w.prune_back_lots();

@@ -101,7 +101,7 @@ impl World {
         }
         h.word(bld.seed);
         h.word(((bld.floors as u64) << 32) | ((bld.tier as u64) << 16) | bld.land_use as u64);
-        let more = format!("{:?}|{:?}|{:?}|{}", bld.business.as_ref().map(|z| z.kind), bld.depot, bld.port, bld.rail.is_some());
+        let more = format!("{:?}|{:?}|{:?}|{}", bld.business().map(|z| z.kind), bld.depot, bld.port, bld.rail.is_some());
         for w in more.bytes() {
             h.word(w as u64);
         }
@@ -514,7 +514,7 @@ impl World {
         }
         for (&y, v) in &kept {
             let fee = v.len() as f32 * cx::STORAGE_FEE;
-            if let Some(z) = self.buildings.get_mut(y).and_then(|b| b.business.as_mut()) {
+            if let Some(z) = self.buildings.get_mut(y).and_then(|b| b.business_mut()) {
                 z.revenue_today += fee;
             }
             self.transfer(Account::Outside, Account::Business(y), fee, crate::bank::Kind::Fees);
@@ -600,7 +600,7 @@ impl World {
             // container yard (none does: a yard is light industry).
             .filter(|(_, b)| self.trade_allowed(b.lot, BusinessKind::ContainerYard))
             .filter_map(|(id, b)| {
-                let z = b.business.as_ref()?;
+                let z = b.business()?;
                 let yard = z.kind == BusinessKind::ContainerYard;
                 if matches!(z.kind, BusinessKind::CargoHub | BusinessKind::FreightForwarder | BusinessKind::ScrapYard) || z.kind.is_truck_lot() {
                     return None;
@@ -628,12 +628,12 @@ impl World {
             .min_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.total_cmp(&b.2)).then(a.3.cmp(&b.3)))
             .map(|x| x.3)?;
         let jobs = self.buildings[pick].jobs;
-        let (kind, shut) = self.buildings[pick].business.as_ref().map(|z| (z.kind, z.closed)).unwrap_or((BusinessKind::ContainerYard, true));
+        let (kind, shut) = self.buildings[pick].business().map(|z| (z.kind, z.closed)).unwrap_or((BusinessKind::ContainerYard, true));
         let old = format!("{} {}", if shut { "shut-down" } else { "struggling" }, kind.label());
         self.set_business(pick, Some(Business::new(BusinessKind::ContainerYard, jobs)));
         self.fit_business_name(pick);
         let reopened = kind == BusinessKind::ContainerYard;
-        if let Some(z) = self.buildings[pick].business.as_mut() {
+        if let Some(z) = self.buildings[pick].business_mut() {
             z.origin = Some(if reopened { format!("A shut container yard reopened to keep the lines' overflow for a fee: {why}.") } else { format!("A {old} turned into a container yard: {why}.") });
         }
         self.events.push(SimEvent::BuildingChanged(pick));

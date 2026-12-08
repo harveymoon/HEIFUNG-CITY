@@ -76,7 +76,7 @@ fn a_site_is_let_to_a_contractor_in_town_who_brings_its_crew_and_buys_the_materi
     // The first quarter's order: the developer paid an instalment, the
     // contractor bought the stage's lines (imported, on one lorry: nobody
     // in town makes building materials).
-    let z = w.buildings[yard].business.as_ref().unwrap();
+    let z = w.buildings[yard].business().unwrap();
     assert!((k.paid - k.price / 4.0).abs() < 1.0, "a quarter of the price paid: {}", k.paid);
     assert!(z.revenue_today >= k.paid - 1.0, "the contractor took it");
     assert!(z.spend_today > 0.0, "the contractor paid for the materials");
@@ -140,13 +140,13 @@ fn with_no_crew_free_the_job_goes_to_a_firm_from_out_of_town_at_a_markup() {
     assert!(matches!(contract(&w, c).builder, SiteBuilder::OutOfTown { .. }));
     // [r31-people] (PT31-21) Jobs going out of town with every crew busy:
     // a contractor with money takes on another crew, and its jobs grow.
-    w.buildings[yard].business.as_mut().unwrap().money = 50_000.0;
+    w.buildings[yard].business_mut().unwrap().money = 50_000.0;
     let jobs = w.buildings[yard].jobs;
     w.buildings[yard].jobs = w.buildings[yard].workers.len() as u16;
     w.builders_daily();
-    assert_eq!(w.buildings[yard].business.as_ref().unwrap().crews_hired, 1, "one crew hired");
+    assert_eq!(w.buildings[yard].business().unwrap().crews_hired, 1, "one crew hired");
     let with = w.buildings[yard].jobs;
-    w.buildings[yard].business.as_mut().unwrap().crews_hired = 0;
+    w.buildings[yard].business_mut().unwrap().crews_hired = 0;
     w.buildings[yard].recompute_capacity();
     assert_eq!(with, w.buildings[yard].jobs + crate::builders::CREW_SIZE, "room for the crew");
     let _ = jobs;
@@ -161,51 +161,51 @@ fn the_merchant_restocks_and_sells_to_builders_and_residents() {
     assert!(crate::catalogue::site_materials().contains(&parts));
     // It restocks its trade stock (a bulk import).
     w.builders_hourly();
-    assert!(w.buildings[merchant].business.as_ref().unwrap().inbound_of(parts) > 0.0, "parts on order");
+    assert!(w.buildings[merchant].business().unwrap().inbound_of(parts) > 0.0, "parts on order");
     for _ in 0..3000 {
-        if w.buildings[merchant].business.as_ref().unwrap().stock_of(parts) > 5.0 {
+        if w.buildings[merchant].business().unwrap().stock_of(parts) > 5.0 {
             break;
         }
         tick(&mut w, 1);
     }
-    let stock = w.buildings[merchant].business.as_ref().unwrap().stock_of(parts);
+    let stock = w.buildings[merchant].business().unwrap().stock_of(parts);
     assert!(stock > 5.0, "the racks filled: {stock}");
     // Its trade price beats a site's own import.
     let jobs = w.buildings[merchant].jobs;
-    let price = w.buildings[merchant].business.as_ref().unwrap().sell_price(parts, jobs);
+    let price = w.buildings[merchant].business().unwrap().sell_price(parts, jobs);
     assert!(price < parts.base_price() * IMPORT_MARKUP, "{price}");
     // A builder's site buys its load over the trade counter.
     // (The seller index is built on the hour: one opened this hour is in it from the next.)
     w.seller_index_hour = None;
     let yard = open(&mut w, LandUse::Industrial, BusinessKind::Contractor, 4);
-    let rev0 = w.buildings[merchant].business.as_ref().unwrap().revenue_today;
+    let rev0 = w.buildings[merchant].business().unwrap().revenue_today;
     let loads0 = w.builders.today.merchant_loads;
     let s = site(&mut w);
     assert_eq!(contract(&w, s).builder, SiteBuilder::Local(yard));
     assert!(w.builders.today.merchant_loads > loads0, "bought from the merchant, not imported");
-    assert!(w.buildings[merchant].business.as_ref().unwrap().revenue_today > rev0);
+    assert!(w.buildings[merchant].business().unwrap().revenue_today > rev0);
     assert!(w.builders.today.trade_sales > 0.0);
     // The builder fills its yard from the merchant in the morning.
     let sales0 = w.builders.today.trade_sales;
     // (Loads that were on their way to its own site when it opened.)
-    w.buildings[yard].business.as_mut().unwrap().stock.clear();
-    w.buildings[yard].business.as_mut().unwrap().inbound.clear();
+    w.buildings[yard].business_mut().unwrap().stock.clear();
+    w.buildings[yard].business_mut().unwrap().inbound.clear();
     while w.clock.hour() != 7 {
         w.clock.tick += 60 - w.clock.tick % 60;
     }
     w.builders_hourly();
-    let yard_in = w.buildings[yard].business.as_ref().unwrap().inbound_of(parts) + w.buildings[yard].business.as_ref().unwrap().stock_of(parts);
+    let yard_in = w.buildings[yard].business().unwrap().inbound_of(parts) + w.buildings[yard].business().unwrap().stock_of(parts);
     assert!(yard_in > 0.0, "the yard's stock on its way");
     assert!(w.builders.today.trade_sales > sales0, "bought over the merchant's counter");
     // Residents shop there too: DIY goods off its shop floor.
-    w.buildings[merchant].business.as_mut().unwrap().add(Resource::Goods, 10.0);
-    assert!(w.buildings[merchant].business.as_ref().unwrap().sells(Resource::Goods));
+    w.buildings[merchant].business_mut().unwrap().add(Resource::Goods, 10.0);
+    assert!(w.buildings[merchant].business().unwrap().sells(Resource::Goods));
     let at = w.lots[w.buildings[merchant].lot].center;
     let shopper = w.citizens.insert(Citizen::newcomer("Shopper".into(), 4242, 35, None, None, at, 0));
     w.citizens[shopper].savings = 500.0;
-    let rev1 = w.buildings[merchant].business.as_ref().unwrap().revenue_today;
+    let rev1 = w.buildings[merchant].business().unwrap().revenue_today;
     w.buy(shopper, merchant, Resource::Goods);
-    assert!(w.buildings[merchant].business.as_ref().unwrap().revenue_today > rev1, "a resident bought something");
+    assert!(w.buildings[merchant].business().unwrap().revenue_today > rev1, "a resident bought something");
     // Other trades restocking find it in the market too.
     w.refresh_seller_index();
     let found = w.best_seller(parts, at, 2.0, BuildingId::default());
@@ -220,10 +220,10 @@ fn a_builder_with_no_work_goes_bust_and_its_job_is_let_again() {
     assert_eq!(contract(&w, s).builder, SiteBuilder::Local(yard));
     // Deep in debt for five nights: it shuts.
     for _ in 0..6 {
-        w.buildings[yard].business.as_mut().unwrap().money = -5_000.0;
+        w.buildings[yard].business_mut().unwrap().money = -5_000.0;
         w.daily_businesses();
     }
-    assert!(w.buildings[yard].business.as_ref().unwrap().closed, "bust");
+    assert!(w.buildings[yard].business().unwrap().closed, "bust");
     assert!(w.builders.today.busts >= 1);
     // Its site goes back out to tender (out of town now).
     assert!(w.needs_tender(s));
@@ -245,7 +245,7 @@ fn a_contract_survives_a_save_and_old_sites_load_without_one() {
     assert_eq!(back.buildings[s].construction.as_ref().unwrap().contract.as_ref(), Some(&k));
     assert!(back.buildings[untendered].construction.as_ref().unwrap().contract.is_none());
     assert_eq!(back.builders, w.builders);
-    assert_eq!(back.buildings[yard].business.as_ref().unwrap().kind, BusinessKind::Contractor);
+    assert_eq!(back.buildings[yard].business().unwrap().kind, BusinessKind::Contractor);
 }
 
 #[test]

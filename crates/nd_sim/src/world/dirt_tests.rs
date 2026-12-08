@@ -34,7 +34,7 @@ fn make(w: &mut World, lot: LotId, kind: BusinessKind) -> BuildingId {
     let jobs = w.buildings[id].jobs.max(4);
     let b = &mut w.buildings[id];
     b.jobs = jobs;
-    b.business = Some(Business::new(kind, jobs));
+    b.put_business(Some(Business::new(kind, jobs)));
     b.workers = vec![CitizenId::default(); jobs as usize];
     b.powered = 1.0;
     id
@@ -83,7 +83,7 @@ fn a_smelter_fouls_the_ground_which_fades_only_slowly() {
     assert!(ring > 0.05 && ring < dirty, "less further out: {ring}");
     let total = w.contamination.within(at, 400.0);
     // The smelter shuts; a month on the ground is still poisoned.
-    w.buildings[smelter].business.as_mut().unwrap().closed = true;
+    w.buildings[smelter].business_mut().unwrap().closed = true;
     for _ in 0..30 {
         w.industry_daily();
     }
@@ -124,11 +124,11 @@ fn farms_and_homes_next_to_a_smelter_lose_output_and_value() {
     for _ in 0..16 {
         for f in [near_farm, far_farm] {
             let jobs = w.buildings[f].jobs;
-            w.buildings[f].business.as_mut().unwrap().produce(jobs, 1.0);
+            w.buildings[f].business_mut().unwrap().produce(jobs, 1.0);
         }
         w.industry_hourly();
     }
-    let grain = |w: &World, b: BuildingId| w.buildings[b].business.as_ref().unwrap().stock_of(Resource::Grain);
+    let grain = |w: &World, b: BuildingId| w.buildings[b].business().unwrap().stock_of(Resource::Grain);
     let (gn, gf) = (grain(&w, near_farm), grain(&w, far_farm));
     assert!(gf > 0.0 && gn < gf * 0.85, "near {gn} vs far {gf}");
     // Homes and the farm itself are worth less next door.
@@ -139,7 +139,7 @@ fn farms_and_homes_next_to_a_smelter_lose_output_and_value() {
     assert!((home_far - home_far_before).abs() < 0.05, "far homes barely notice: {home_far_before} -> {home_far}");
     // A factory or a logistics yard on the same spot hardly minds.
     let farm_exposure = w.building_exposure(near_farm);
-    w.buildings[near_farm].business = Some(Business::new(BusinessKind::ContainerYard, 4));
+    w.buildings[near_farm].put_business(Some(Business::new(BusinessKind::ContainerYard, 4)));
     assert!(w.building_exposure(near_farm) < farm_exposure * 0.2, "logistics shrugs it off");
 }
 

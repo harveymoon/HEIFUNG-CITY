@@ -29,7 +29,7 @@ fn sample(w: &World) -> (usize, f32, f32, f32) {
 fn sample_jobs(w: &World) -> (usize, usize, usize, usize) {
     let adults = w.citizens.values().filter(|c| c.can_work()).count();
     let idle = w.citizens.values().filter(|c| c.can_work() && c.work.is_none()).count();
-    let open: Vec<_> = w.buildings.values().filter(|b| b.construction.is_none()).filter_map(|b| b.business.as_ref()).filter(|z| !z.closed).collect();
+    let open: Vec<_> = w.buildings.values().filter(|b| b.construction.is_none()).filter_map(|b| b.business()).filter(|z| !z.closed).collect();
     let broke = open.iter().filter(|z| z.broke_days > 0).count();
     (adults, idle, open.len(), broke)
 }
@@ -305,7 +305,7 @@ fn demo_city_parked_cars_never_overlap_and_towing_keeps_every_car() {
         assert_eq!(v.cars.len() as i64, v.stats.created_total as i64 - v.stats.destroyed_total as i64, "no car lost: {:?}", v.stats.events_total);
     }
     let e = &world.enforcement.stats;
-    let yards = world.buildings.values().filter(|b| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::TowYard)).count();
+    let yards = world.buildings.values().filter(|b| b.business().is_some_and(|z| z.kind == BusinessKind::TowYard)).count();
     println!("closest street-parked pair {worst:.2} m | tickets {} fines {:.0} tows {} (out of town {}) released {} auctioned {} | tow companies {yards} | city lots {}", e.tickets_total, e.fines_total, e.tows_total, e.tows_out_of_town_total, e.released_total, e.auctioned_total, world.vehicles.city_lots.len());
 }
 

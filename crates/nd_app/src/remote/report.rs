@@ -205,7 +205,7 @@ fn leisure(w: &World) -> Value {
     for k in nd_sim::leisure::ALL_NIGHTS_OUT {
         let (mut open, mut staff, mut jobs, mut takings) = (0u32, 0usize, 0u32, 0.0f32);
         for b in w.buildings.values() {
-            let Some(z) = b.business.as_ref().filter(|z| z.kind == k && !z.closed) else { continue };
+            let Some(z) = b.business().filter(|z| z.kind == k && !z.closed) else { continue };
             if !b.operating() {
                 continue;
             }
@@ -369,7 +369,7 @@ fn people(w: &World) -> Value {
             employed += 1;
             if job.construction.is_some() {
                 on_sites += 1;
-            } else if job.business.is_some() {
+            } else if job.business().is_some() {
                 in_business += 1;
             }
         }
@@ -536,7 +536,7 @@ fn economy(w: &World) -> Value {
     let mut use_: BTreeMap<Resource, f32> = BTreeMap::new();
     let mut profits: Vec<(f32, Value)> = Vec::new();
     for (id, b) in w.buildings.iter() {
-        let Some(z) = &b.business else { continue };
+        let Some(z) = &b.business() else { continue };
         let Some(k) = KINDS.iter().position(|k| *k == z.kind) else { continue };
         let a = &mut aggs[k];
         a.count += 1;
@@ -1353,7 +1353,7 @@ pub fn alerts(w: &World) -> Vec<Alert> {
     for (id, b) in w.buildings.iter() {
         let at = building_pos(w, b);
         if b.construction.is_none() {
-            if let Some(z) = &b.business {
+            if let Some(z) = &b.business() {
                 let food = matches!(z.kind, BusinessKind::Grocery | BusinessKind::Bakery | BusinessKind::Cafe);
                 if z.closed {
                     closed.add_id(id, at);
@@ -1467,7 +1467,7 @@ pub fn alerts(w: &World) -> Vec<Alert> {
     food_staff.message = format!("{} open groceries/bakeries are below {:.0}% staffing", food_staff.count, FOOD_SELLER_MIN_STAFFING * 100.0);
     food_empty.message = format!("{} open groceries/bakeries have nothing to sell", food_empty.count);
     closed.message = format!("{} businesses are closed ({} closures in total)", closed.count, e.market.closed_total);
-    let open_businesses = w.buildings.values().filter(|b| b.construction.is_none() && b.business.as_ref().is_some_and(|z| !z.closed)).count();
+    let open_businesses = w.buildings.values().filter(|b| b.construction.is_none() && b.business().is_some_and(|z| !z.closed)).count();
     broke.message = format!("{} of {open_businesses} open businesses are in the red past their overdraft (they close after 5 such days)", broke.count);
     unpowered.message = format!("{} buildings get less than {:.0}% of their power (served {:.0}% of demand)", unpowered.count, UNPOWERED_BELOW * 100.0, e.power.served * 100.0);
     // [r19-fix7] GR3: a plant being built.
@@ -1613,7 +1613,7 @@ fn industry(w: &World) -> Value {
     let mut rows: Vec<(u32, u32, u32, f32, f32)> = vec![(0, 0, 0, 0.0, 0.0); IndustryKind::ALL.len()];
     let (mut fleet_lots, mut fleet_bays, mut fleet_parked) = (0u32, 0u32, 0u32);
     for (id, b) in w.buildings.iter() {
-        let Some(z) = &b.business else { continue };
+        let Some(z) = &b.business() else { continue };
         let Some(k) = z.kind.industry() else { continue };
         let r = &mut rows[k.index()];
         r.0 += 1;
@@ -1827,8 +1827,8 @@ pub fn parking_enforcement(w: &World) -> Value {
     let companies: Vec<Value> = w
         .buildings
         .iter()
-        .filter(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::TowYard))
-        .map(|(id, b)| json!({ "id": key_str(id), "name": b.name, "staff": b.workers.len(), "trucks": w.tow_trucks(id), "in_pound": w.vehicles.cars.values().filter(|c| c.spot().is_some_and(|s| s.kind == nd_sim::ParkKind::Pound && s.building == Some(id))).count(), "money": round(b.business.as_ref().map_or(0.0, |z| z.money)) }))
+        .filter(|(_, b)| b.business().is_some_and(|z| z.kind == BusinessKind::TowYard))
+        .map(|(id, b)| json!({ "id": key_str(id), "name": b.name, "staff": b.workers.len(), "trucks": w.tow_trucks(id), "in_pound": w.vehicles.cars.values().filter(|c| c.spot().is_some_and(|s| s.kind == nd_sim::ParkKind::Pound && s.building == Some(id))).count(), "money": round(b.business().map_or(0.0, |z| z.money)) }))
         .collect();
     let city_lots: Vec<Value> = w
         .vehicles

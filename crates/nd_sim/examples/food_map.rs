@@ -31,7 +31,7 @@ fn table(w: &World) {
     let mut rows: BTreeMap<String, Row> = BTreeMap::new();
     let district = |p: glam::Vec2| w.districts.at(p).map(|d| d.name.clone()).unwrap_or_else(|| "(none)".into());
     for b in w.buildings.values() {
-        let Some(z) = &b.business else { continue };
+        let Some(z) = &b.business() else { continue };
         if z.closed || !b.operating() || b.construction.is_some() {
             continue;
         }
@@ -104,7 +104,7 @@ fn kinds(w: &World) {
     let district = |p: glam::Vec2| w.districts.at(p).map(|d| d.name.clone()).unwrap_or_else(|| "(none)".into());
     let mut m: BTreeMap<String, BTreeMap<String, (u32, u32, u32, u32)>> = BTreeMap::new();
     for b in w.buildings.values() {
-        let Some(z) = &b.business else { continue };
+        let Some(z) = &b.business() else { continue };
         if b.land_use != nd_sim::LandUse::Commercial || b.construction.is_some() {
             continue;
         }

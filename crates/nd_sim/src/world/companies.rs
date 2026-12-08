@@ -354,7 +354,7 @@ impl World {
     /// trades. [G2] Malls come in here (`ShopGrowth::Mall`).
     pub fn shop_growth(&self, bid: BuildingId) -> Option<ShopGrowth> {
         let b = self.buildings.get(bid)?;
-        let kind = b.business.as_ref()?.kind;
+        let kind = b.business()?.kind;
         let cap = if shop_chain(kind) {
             MAX_MERGED_LOTS
         } else if yard_trade(kind) {
@@ -383,7 +383,7 @@ impl World {
     /// `shop_growth` (next door, then across town), a branch trade by a
     /// branch, the rest into the plots next door. True if it grew.
     pub fn grow_firm(&mut self, bid: BuildingId) -> bool {
-        let Some(kind) = self.buildings.get(bid).and_then(|b| b.business.as_ref()).map(|z| z.kind) else { return false };
+        let Some(kind) = self.buildings.get(bid).and_then(|b| b.business()).map(|z| z.kind) else { return false };
         if let Some(step) = self.shop_growth(bid) {
             // [r18-jobs] A floor more while it trades, before buying next
             // door and shutting for the rebuild.
@@ -433,10 +433,10 @@ impl World {
             Some((o, x)) => match x.kind {
                 OwnerKind::Firm { .. } | OwnerKind::Person { .. } | OwnerKind::Company { .. } | OwnerKind::Builder { .. } => Some(Ok(o)),
                 // A billionaire's or a family's business keeps its own.
-                OwnerKind::Elite { .. } | OwnerKind::Household { .. } => b.business.as_ref().map(|_| Err(bid)),
+                OwnerKind::Elite { .. } | OwnerKind::Household { .. } => b.business().map(|_| Err(bid)),
                 OwnerKind::Developer | OwnerKind::MegaCorp { .. } | OwnerKind::University { .. } => None,
             },
-            None => b.business.as_ref().map(|_| Err(bid)),
+            None => b.business().map(|_| Err(bid)),
         }
     }
 
@@ -445,7 +445,7 @@ impl World {
     pub fn fleet_colour(&self, bid: BuildingId) -> Option<u8> {
         match self.livery_holder(bid)? {
             Ok(o) => self.estate.owners.get(o)?.livery,
-            Err(b) => self.buildings.get(b)?.business.as_ref()?.livery,
+            Err(b) => self.buildings.get(b)?.business()?.livery,
         }
     }
 
@@ -466,7 +466,7 @@ impl World {
         if let Some(c) = self.corp_of(bid) {
             return FleetName::new(&c.brand.name);
         }
-        let own = |b: BuildingId| self.buildings.get(b).filter(|x| x.business.is_some()).map(|x| FleetName::new(crate::names::trading_name(&x.name)));
+        let own = |b: BuildingId| self.buildings.get(b).filter(|x| x.business().is_some()).map(|x| FleetName::new(crate::names::trading_name(&x.name)));
         match self.livery_holder(bid) {
             Some(Ok(o)) => match self.estate.owners.get(o) {
                 Some(x) if matches!(x.kind, OwnerKind::Firm { .. } | OwnerKind::Company { .. } | OwnerKind::Builder { .. }) => FleetName::new(crate::names::trading_name(&x.name)),
@@ -505,7 +505,7 @@ impl World {
         // (holder, trade, where) of everyone with a fleet.
         let mut fleets: Vec<(Result<OwnerId, BuildingId>, u8, Vec2)> = Vec::new();
         for (bid, b) in self.buildings.iter() {
-            let Some(z) = &b.business else { continue };
+            let Some(z) = &b.business() else { continue };
             // The city's own (a cargo hub) wear the city's colours.
             if z.closed || !runs_fleet(z.kind) || b.is_city_structure() {
                 continue;
@@ -524,7 +524,7 @@ impl World {
         let colour_of = |w: &World, h: &Result<OwnerId, BuildingId>| -> Option<u8> {
             match h {
                 Ok(o) => w.estate.owners.get(*o).and_then(|o| o.livery),
-                Err(b) => w.buildings.get(*b).and_then(|b| b.business.as_ref()).and_then(|z| z.livery),
+                Err(b) => w.buildings.get(*b).and_then(|b| b.business()).and_then(|z| z.livery),
             }
         };
         let n = FLEET_COLOURS.len() as u64;
@@ -545,7 +545,7 @@ impl World {
                     self.estate.owners[o].livery = Some(c);
                 }
                 Err(b) => {
-                    if let Some(z) = self.buildings.get_mut(b).and_then(|b| b.business.as_mut()) {
+                    if let Some(z) = self.buildings.get_mut(b).and_then(|b| b.business_mut()) {
                         z.livery = Some(c);
                     }
                 }
@@ -589,7 +589,7 @@ impl World {
             }
         }
         for (id, b) in self.buildings.iter() {
-            if b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::TowYard) {
+            if b.business().is_some_and(|z| z.kind == BusinessKind::TowYard) {
                 *m.entry(id).or_default() += self.tow_trucks(id);
             }
         }
@@ -610,7 +610,7 @@ impl World {
             // that are its (a corp renting itself a floor is rare; tenants
             // pay it rent, counted as rent).
             let value: f64 = held.iter().map(|(p, _)| self.sale_price(*p)).sum();
-            let takings: f32 = held.iter().filter_map(|(_, b)| b.business.as_ref()).filter_map(|z| z.books.last()).map(|d| d.revenue.max(0.0)).sum::<f32>() + 0.0;
+            let takings: f32 = held.iter().filter_map(|(_, b)| b.business()).filter_map(|z| z.books.last()).map(|d| d.revenue.max(0.0)).sum::<f32>() + 0.0;
             let staff: usize = held.iter().filter(|(_, b)| b.operating()).map(|(_, b)| b.workers.len()).sum();
             let vehicles: usize = held.iter().map(|(p, _)| fleets.get(p).copied().unwrap_or(0)).sum();
             let founder = match &o.kind {
@@ -627,7 +627,7 @@ impl World {
             let flagship = hq.filter(|b| self.buildings.contains_key(*b)).or_else(|| held.iter().max_by(|a, b| (a.1.homes as u32 + a.1.jobs as u32).cmp(&(b.1.homes as u32 + b.1.jobs as u32)).then(b.0.cmp(&a.0))).map(|(p, _)| *p));
             let livery = match o.kind {
                 OwnerKind::MegaCorp { .. } => None,
-                _ => o.livery.or_else(|| held.iter().find_map(|(_, b)| b.business.as_ref().and_then(|z| z.livery))),
+                _ => o.livery.or_else(|| held.iter().find_map(|(_, b)| b.business().and_then(|z| z.livery))),
             };
             out.push(CompanySummary {
                 owner: oid,

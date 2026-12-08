@@ -228,7 +228,7 @@ pub fn ground_holes(world: &nd_sim::World) -> Vec<Vec<Vec2>> {
     let mut out: Vec<Vec<Vec2>> = world
         .buildings
         .iter()
-        .filter(|(_, b)| b.construction.is_none() && b.demolition.is_none() && b.business.as_ref().is_some_and(|z| z.kind == nd_sim::BusinessKind::StripMine))
+        .filter(|(_, b)| b.construction.is_none() && b.demolition.is_none() && b.business().is_some_and(|z| z.kind == nd_sim::BusinessKind::StripMine))
         .filter_map(|(id, _)| world.footprint(id).and_then(|lot| crate::buildings::strip_mine_hole(&lot)))
         .collect();
     out.extend(bench_holes(world));
@@ -277,7 +277,7 @@ pub fn holed_lots(world: &nd_sim::World) -> Vec<nd_sim::LotId> {
     world
         .buildings
         .values()
-        .filter(|b| b.construction.is_none() && b.demolition.is_none() && b.business.as_ref().is_some_and(|z| z.kind == nd_sim::BusinessKind::StripMine))
+        .filter(|b| b.construction.is_none() && b.demolition.is_none() && b.business().is_some_and(|z| z.kind == nd_sim::BusinessKind::StripMine))
         .flat_map(|b| std::iter::once(b.lot).chain(b.plot.extra_lots.iter().copied()))
         .collect()
 }
@@ -299,7 +299,7 @@ pub fn holes_key(world: &nd_sim::World) -> u64 {
     pads.sort();
     pads.hash(&mut h);
     for (id, b) in world.buildings.iter() {
-        if b.construction.is_none() && b.demolition.is_none() && b.business.as_ref().is_some_and(|z| z.kind == nd_sim::BusinessKind::StripMine) {
+        if b.construction.is_none() && b.demolition.is_none() && b.business().is_some_and(|z| z.kind == nd_sim::BusinessKind::StripMine) {
             id.hash(&mut h);
             b.lot.hash(&mut h);
             b.plot.extra_lots.hash(&mut h);

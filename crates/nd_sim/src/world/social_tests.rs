@@ -40,7 +40,7 @@ fn town(seed: u64) -> Town {
         bld.tier = Tier::Mid;
         bld.condition = 1.0;
         bld.jobs = bld.jobs.max(4);
-        bld.business = Some(Business::new(BusinessKind::Venue, bld.jobs));
+        bld.put_business(Some(Business::new(BusinessKind::Venue, bld.jobs)));
     }
     let homes: Vec<BuildingId> = home_lots.iter().filter_map(|l| w.lots[*l].building).collect();
     let mut minds = IdleMind;
@@ -383,8 +383,8 @@ fn a_startup_opens_a_real_business() {
     assert_eq!(t.w.buildings.len(), before + 1, "a new business site: {:?}", t.w.social.news);
     let Some(Work::Business { building, .. }) = t.w.social.group(g).unwrap().works.first().cloned() else { panic!("no business") };
     let b = &t.w.buildings[building];
-    assert!(b.business.is_some() && b.construction.is_some());
-    assert_eq!(b.business.as_ref().unwrap().owner, Some(t.w.social.group(g).unwrap().founder));
+    assert!(b.business().is_some() && b.construction.is_some());
+    assert_eq!(b.business().unwrap().owner, Some(t.w.social.group(g).unwrap().founder));
     assert!(members.iter().all(|m| t.w.citizens[*m].savings < 800.0), "they put their money in");
 }
 

@@ -38,7 +38,7 @@ pub(super) fn site_builder(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::Bui
 /// what stands in its yard. Returns a site when one was clicked.
 pub(super) fn contractor(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::BuildingId) -> Option<nd_sim::BuildingId> {
     let b = w.buildings.get(id)?;
-    let z = b.business.as_ref()?;
+    let z = b.business()?;
     let crews = w.contractor_crews(id);
     let sites = w.contractor_sites(id);
     section(ui, "BUILDER");
@@ -70,7 +70,7 @@ pub(super) fn contractor(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::Build
 /// A merchant's trade counter: each material's stock and trade price.
 pub(super) fn merchant(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::BuildingId) {
     let Some(b) = w.buildings.get(id) else { return };
-    let Some(z) = &b.business else { return };
+    let Some(z) = &b.business() else { return };
     section(ui, "TRADE COUNTER");
     for r in nd_sim::catalogue::site_materials() {
         let inbound = z.inbound_of(r);

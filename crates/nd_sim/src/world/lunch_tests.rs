@@ -36,7 +36,7 @@ fn a_hungry_worker_buys_lunch_near_work_and_eats() {
         let b = &mut w.buildings[bakery];
         let mut bz = Business::new(BusinessKind::Bakery, b.jobs.max(4));
         bz.add(Resource::BakedGoods, 20.0);
-        b.business = Some(bz);
+        b.put_business(Some(bz));
     }
     w.clock.tick = (w.clock.tick / 1440 + 1) * 1440 + 12 * 60;
     let hour = w.clock.hour() as u8;
@@ -52,10 +52,10 @@ fn a_hungry_worker_buys_lunch_near_work_and_eats() {
         c.satiety = 0.2;
         c.savings = 500.0;
     }
-    let stock = w.buildings[bakery].business.as_ref().unwrap().stock_of(Resource::BakedGoods);
+    let stock = w.buildings[bakery].business().unwrap().stock_of(Resource::BakedGoods);
     w.lunch_breaks();
     assert!(w.citizens[id].satiety > 0.2, "fed: {}", w.citizens[id].satiety);
-    assert!(w.buildings[bakery].business.as_ref().unwrap().stock_of(Resource::BakedGoods) < stock, "from the bakery's shelf");
+    assert!(w.buildings[bakery].business().unwrap().stock_of(Resource::BakedGoods) < stock, "from the bakery's shelf");
     assert_eq!(w.economy.market.food.today.lunches, 1);
     // Off for the probes' "before" runs.
     w.citizens[id].satiety = 0.2;
@@ -98,7 +98,7 @@ fn a_worker_walks_out_to_lunch_sits_at_the_shop_and_goes_back_to_work() {
         let b = &mut w.buildings[bakery];
         let mut bz = Business::new(BusinessKind::Bakery, b.jobs.max(4));
         bz.add(Resource::BakedGoods, 20.0);
-        b.business = Some(bz);
+        b.put_business(Some(bz));
     }
     w.clock.tick = (w.clock.tick / 1440 + 1) * 1440 + 12 * 60;
     let hour = w.clock.hour() as u8;
@@ -161,7 +161,7 @@ fn a_broke_worker_skips_lunch_without_feeling_skint_every_hour() {
         let b = &mut w.buildings[bakery];
         let mut bz = Business::new(BusinessKind::Bakery, b.jobs.max(4));
         bz.add(Resource::BakedGoods, 20.0);
-        b.business = Some(bz);
+        b.put_business(Some(bz));
     }
     w.clock.tick = (w.clock.tick / 1440 + 1) * 1440 + 12 * 60;
     if !w.buildings[bakery].serves_at(w.clock.hour() as u8) {

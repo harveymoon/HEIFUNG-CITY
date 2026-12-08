@@ -43,7 +43,7 @@ fn an_old_entertainment_save_loads_as_commercial_leisure_and_its_club_keeps_work
     assert_eq!(back.commercial_demand()[CommercialSub::Leisure.index()], back.economy.demand_for(LandUse::Entertainment));
     assert!(back.commercial_demand_overall() >= back.economy.demand_for(LandUse::Entertainment));
     // The club is still a club: open, and someone out for the night is let in.
-    assert_eq!(back.buildings[venue].business.as_ref().map(|z| z.kind), Some(BusinessKind::Venue));
+    assert_eq!(back.buildings[venue].business().map(|z| z.kind), Some(BusinessKind::Venue));
     let mut minds = IdleMind;
     for _ in 0..600 {
         if !back.citizens.is_empty() {
@@ -95,7 +95,7 @@ fn painting_commercial_leisure_zones_leisure_land_and_entertainment_is_its_alias
     // Offices land grows offices.
     w.build_on(east_lots[0]);
     let b = w.lots[east_lots[0]].building.unwrap();
-    assert_eq!(w.buildings[b].business.as_ref().map(|z| z.kind), Some(BusinessKind::Office));
+    assert_eq!(w.buildings[b].business().map(|z| z.kind), Some(BusinessKind::Office));
     assert_eq!(w.commercial_sub_of_building(b), Some(CommercialSub::Offices));
     // Auto hands the ground back to the city.
     w.paint_parcels_with(&ids_e, Some(LandUse::Commercial), Some("auto"), None);
@@ -128,7 +128,7 @@ fn a_commercial_lot_on_auto_picks_its_sub_zone_from_the_story_and_the_street() {
     w.build_on(lot);
     let b = w.lots[lot].building.unwrap();
     assert_eq!(w.buildings[b].land_use, LandUse::Entertainment);
-    assert_eq!(w.buildings[b].business.as_ref().map(|z| z.kind), Some(BusinessKind::Venue));
+    assert_eq!(w.buildings[b].business().map(|z| z.kind), Some(BusinessKind::Venue));
     assert_eq!(w.lots[lot].land_use, LandUse::Commercial, "the zoning stays commercial on auto");
     assert_eq!(w.commercial_sub_of_building(b), Some(CommercialSub::Leisure));
     // A sub-zone the player set wins over the story.

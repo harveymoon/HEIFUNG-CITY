@@ -157,7 +157,7 @@ impl World {
             let Some(tb) = self.buildings.get(t) else { continue };
             r.jobs += tb.jobs as u32;
             r.jobs_filled += tb.workers.len() as u32;
-            r.tenants.push((t, tb.name.clone(), tb.business.as_ref().map_or("unit", |z| z.kind.label())));
+            r.tenants.push((t, tb.name.clone(), tb.business().map_or("unit", |z| z.kind.label())));
         }
         for c in b.residents.iter().filter_map(|c| self.citizens.get(*c)) {
             if let Some(w) = c.work {
@@ -391,7 +391,7 @@ impl World {
                 id
             }
         };
-        if self.buildings[bid].business.is_some() {
+        if self.buildings[bid].business().is_some() {
             self.set_business(bid, None);
         }
         {
@@ -550,7 +550,7 @@ impl World {
     fn megablock_job_in(&self, bid: BuildingId) -> Option<BuildingId> {
         self.tenants_of(bid)
             .into_iter()
-            .filter_map(|t| self.buildings.get(t).filter(|b| b.operating() && b.business.as_ref().is_some_and(|z| !z.closed)).map(|b| (b.free_jobs(), t)))
+            .filter_map(|t| self.buildings.get(t).filter(|b| b.operating() && b.business().is_some_and(|z| !z.closed)).map(|b| (b.free_jobs(), t)))
             .filter(|(n, _)| *n > 0)
             .max_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)))
             .map(|x| x.1)

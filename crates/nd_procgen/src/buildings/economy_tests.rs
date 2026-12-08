@@ -179,7 +179,7 @@ fn opened_businesses_are_named_in_their_look() {
     let mut book = StyleBook::default();
     book.refresh(&w, &rules);
     for (id, b) in w.buildings.iter() {
-        if let Some((_, want)) = b.business.as_ref().and_then(|z| LOOKS.iter().find(|(k, _)| *k == z.kind)) {
+        if let Some((_, want)) = b.business().and_then(|z| LOOKS.iter().find(|(k, _)| *k == z.kind)) {
             assert_eq!(book.style(id), Some(*want));
         }
     }

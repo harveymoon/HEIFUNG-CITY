@@ -160,11 +160,11 @@ fn attractions_draw_visitors_who_need_beds_and_hotels_open_for_them() {
     assert!(w.tourism.stats.turned_away_today > 0 && w.tourism.tourists.is_empty());
     for _ in 0..(3 * 1440) {
         w.tick(&mut minds);
-        if w.buildings.values().any(|b| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Hotel)) {
+        if w.buildings.values().any(|b| b.business().is_some_and(|z| z.kind == BusinessKind::Hotel)) {
             break;
         }
     }
-    let hotel = w.buildings.iter().find(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Hotel)).map(|(id, _)| id).expect("a hotel opened for the visitors");
+    let hotel = w.buildings.iter().find(|(_, b)| b.business().is_some_and(|z| z.kind == BusinessKind::Hotel)).map(|(id, _)| id).expect("a hotel opened for the visitors");
     assert_eq!(w.buildings[hotel].land_use, LandUse::Commercial);
     w.finish_construction(hotel);
     assert!(w.hotel_beds(hotel) > 0);
@@ -176,7 +176,8 @@ fn visitors_stay_spend_pay_the_tourist_tax_and_leave() {
     let lot = vacant(&w, LandUse::Commercial)[0];
     w.build_on(lot);
     let hotel = w.lots[lot].building.unwrap();
-    w.buildings[hotel].business = Some(Business::new(BusinessKind::Hotel, w.buildings[hotel].jobs));
+    let jobs = w.buildings[hotel].jobs;
+    w.buildings[hotel].put_business(Some(Business::new(BusinessKind::Hotel, jobs)));
     w.finish_construction(hotel);
     let beds = w.hotel_beds(hotel);
     assert!(beds >= 8);
@@ -219,7 +220,8 @@ fn visitors_leave_on_their_leave_day() {
     let lot = vacant(&w, LandUse::Commercial)[0];
     w.build_on(lot);
     let hotel = w.lots[lot].building.unwrap();
-    w.buildings[hotel].business = Some(Business::new(BusinessKind::Hotel, w.buildings[hotel].jobs));
+    let jobs = w.buildings[hotel].jobs;
+    w.buildings[hotel].put_business(Some(Business::new(BusinessKind::Hotel, jobs)));
     w.finish_construction(hotel);
     let mut minds = IdleMind;
     let mut checked = 0;
@@ -245,7 +247,8 @@ fn tourism_is_deterministic() {
         let lot = vacant(&w, LandUse::Commercial)[0];
         w.build_on(lot);
         let hotel = w.lots[lot].building.unwrap();
-        w.buildings[hotel].business = Some(Business::new(BusinessKind::Hotel, w.buildings[hotel].jobs));
+        let jobs = w.buildings[hotel].jobs;
+        w.buildings[hotel].put_business(Some(Business::new(BusinessKind::Hotel, jobs)));
         w.finish_construction(hotel);
         let mut minds = IdleMind;
         for _ in 0..(2 * 1440) {

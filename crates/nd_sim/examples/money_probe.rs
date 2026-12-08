@@ -17,10 +17,10 @@ fn health(w: &World, label: &str, secs: f64) {
     let n = w.households.len().max(1);
     let hh: f64 = w.households.values().map(|h| h.money as f64).sum();
     let arrears = w.households.values().filter(|h| h.money < 0.0).count();
-    let open: Vec<_> = w.buildings.values().filter_map(|b| b.business.as_ref()).filter(|z| !z.closed).collect();
+    let open: Vec<_> = w.buildings.values().filter_map(|b| b.business()).filter(|z| !z.closed).collect();
     let biz: f64 = open.iter().map(|z| z.money as f64).sum();
     let broke = open.iter().filter(|z| z.money < -300.0).count();
-    let shut = w.buildings.values().filter_map(|b| b.business.as_ref()).filter(|z| z.closed).count();
+    let shut = w.buildings.values().filter_map(|b| b.business()).filter(|z| z.closed).count();
     let adults = w.citizens.values().filter(|c| c.can_work()).count().max(1);
     let idle = w.citizens.values().filter(|c| c.can_work() && c.work.is_none()).count();
     let hungry = w.citizens.values().filter(|c| c.hungry_days > 0).count();
@@ -57,7 +57,7 @@ fn earnings(w: &World) {
             None => "pensions and other",
             Some(b) if b.construction.is_some() => "building sites",
             Some(b) if b.service.is_some() || b.land_use == LandUse::Civic => "city services (civic)",
-            Some(b) => match &b.business {
+            Some(b) => match &b.business() {
                 Some(z) if z.closed => "closed business",
                 Some(z) if z.kind == BusinessKind::Office => "offices",
                 Some(z) if z.kind == BusinessKind::CargoHub => "cargo hubs",
@@ -80,7 +80,7 @@ fn earnings(w: &World) {
     // Businesses by land use: open, broke, losing money on their last day.
     let mut lu: BTreeMap<String, (usize, usize, usize, f64)> = BTreeMap::new();
     for b in w.buildings.values().filter(|b| b.operating()) {
-        let Some(z) = b.business.as_ref().filter(|z| !z.closed) else { continue };
+        let Some(z) = b.business().filter(|z| !z.closed) else { continue };
         let e = lu.entry(format!("{:?}", b.land_use)).or_default();
         e.0 += 1;
         if z.money < -300.0 {

@@ -67,13 +67,14 @@ impl World {
         if at.is_none() {
             self.remember_demolished(bid, None);
         }
-        let Some(b) = self.buildings.remove(bid) else { return };
-        if at.is_none() && self.lots.get(b.lot).is_some_and(|l| l.building == Some(bid)) {
-            self.lots[b.lot].building = None;
-            // [free-placement] Its ground goes back to the plan.
-            if city {
-                self.release_city_lot(b.lot, true);
-            }
+        // [land] Its old key names nothing (or another lot) once the lots
+        // are recut: only a building still on its lot frees it.
+        let Some(lot) = self.buildings.get(bid).map(|b| if at.is_none() { b.lot } else { LotId::default() }) else { return };
+        let freed = self.lots.get(lot).is_some_and(|l| l.building == Some(bid));
+        let Some(b) = self.remove_building(bid, lot) else { return };
+        // [free-placement] Its ground goes back to the plan.
+        if freed && city {
+            self.release_city_lot(lot, true);
         }
         let tick = self.clock.tick;
         // [review] During a rebuild `b.lot` is an old key naming some other
@@ -120,11 +121,6 @@ impl World {
             }
             self.refresh_facility_cache();
         }
-        // [land] Extra plots freed, a bought plot handed over. Its old key
-        // names nothing (or another lot) once the lots are recut.
-        let lot = if at.is_none() { b.lot } else { LotId::default() };
-        self.events.push(SimEvent::BuildingRemoved(bid, lot));
-        self.estate_building_gone(bid, &b.plot, lot);
     }
 
     /// Someone loses their job: back to gig money, with a note if there is

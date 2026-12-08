@@ -164,7 +164,7 @@ impl World {
             return None;
         }
         let room = |min: f32| lid.is_some_and(|l| self.back_wing_area(bid, l).is_some_and(|a| a >= min));
-        let Some(z) = &b.business else {
+        let Some(z) = &b.business() else {
             if b.homes == 0 || b.land_use != LandUse::Residential {
                 return None;
             }
@@ -214,7 +214,7 @@ impl World {
     /// [r26-backlots] A house: homes only, one or two storeys and a few
     /// homes, or a family's own house.
     pub fn is_house(b: &Building) -> bool {
-        b.business.is_none() && b.land_use == LandUse::Residential && b.homes > 0 && (b.plot.form.is_some_and(|f| f.owner_occupied()) || (b.floors <= 2 && b.homes.saturating_sub(b.back_homes) <= HOUSE_MAX_HOMES))
+        b.business().is_none() && b.land_use == LandUse::Residential && b.homes > 0 && (b.plot.form.is_some_and(|f| f.owner_occupied()) || (b.floors <= 2 && b.homes.saturating_sub(b.back_homes) <= HOUSE_MAX_HOMES))
     }
 
     /// [r26-backlots] A house rich enough for a granny flat: a family's own
@@ -246,7 +246,7 @@ impl World {
     /// would hold (0: it wants none).
     fn store_car_park_spaces(&self, bid: BuildingId, lid: LotId) -> u16 {
         let Some(b) = self.buildings.get(bid) else { return 0 };
-        let Some(z) = &b.business else { return 0 };
+        let Some(z) = &b.business() else { return 0 };
         let store = b.land_use == LandUse::Commercial && z.kind.customers_per_job().is_some() && !z.kind.is_eat_or_go_out() && !z.kind.is_lodging() && !matches!(z.kind, BusinessKind::Venue | BusinessKind::Office | BusinessKind::Cafe);
         if !store || b.plot.form.is_some_and(|f| matches!(f, crate::estate::Form::StripMall | crate::estate::Form::Mall | crate::estate::Form::MegaMall)) {
             return 0;
@@ -271,7 +271,7 @@ impl World {
                 // 60% built over).
                 let own: f32 = b.plot.lots(b.lot).iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum::<f32>() * 0.6;
                 let k = (area / own.max(1.0)).clamp(0.25, 1.0) * floors as f32 / b.floors.max(1) as f32;
-                if b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Hotel) {
+                if b.business().is_some_and(|z| z.kind == BusinessKind::Hotel) {
                     let beds = ((b.floors.max(1) as u16 * crate::tourism::beds_per_floor(b.tier)) as f32 * k).round().max(4.0) as u16;
                     (floors, 0, beds, (beds / 4).max(1))
                 } else {
@@ -294,7 +294,7 @@ impl World {
     /// one restocking day spoils.)
     fn back_busy(&self, bid: BuildingId) -> bool {
         let Some(b) = self.buildings.get(bid) else { return false };
-        let Some(z) = &b.business else { return false };
+        let Some(z) = &b.business() else { return false };
         if z.closed || !b.operating() || b.is_derelict() || (z.days_open as usize) < BACK_LOT_BOOK_DAYS || z.books.len() < BACK_LOT_BOOK_DAYS {
             return false;
         }
@@ -352,7 +352,7 @@ impl World {
         if self.estate.backlots.iter().filter(|(l, r)| r.by == bid && **l != lid).count() >= BACK_LOTS_EACH {
             return Some(format!("it already uses {BACK_LOTS_EACH} back plots"));
         }
-        let Some(z) = &b.business else {
+        let Some(z) = &b.business() else {
             if b.households.is_empty() {
                 return Some("nobody lives in it".into());
             }
@@ -437,7 +437,7 @@ impl World {
                 Some(BackNeighbour { building: bid, name: self.buildings[bid].name.clone(), use_, why_not: self.back_lot_why_not(bid, lid, use_) })
             })
             .collect();
-        let rank = |n: &BackNeighbour| (n.why_not.is_some(), Self::back_rank(n.use_), self.buildings[n.building].business.is_none());
+        let rank = |n: &BackNeighbour| (n.why_not.is_some(), Self::back_rank(n.use_), self.buildings[n.building].business().is_none());
         out.sort_by(|a, b| rank(a).cmp(&rank(b)).then(a.building.cmp(&b.building)));
         out
     }
@@ -477,7 +477,7 @@ impl World {
             BackUse::CarPark if self.store_car_park_spaces(bid, lid) < CAR_PARK_MIN_SPACES => BackUse::Yard,
             u => u,
         };
-        let business = self.buildings[bid].business.is_some();
+        let business = self.buildings[bid].business().is_some();
         let price = self.back_lot_price_for(lid, bid);
         let till = self.back_lot_cost(bid, lid, use_, price);
         // [ledger] (review) As in land assembly, the buyer puts
@@ -621,7 +621,7 @@ impl World {
     /// homes); the buyer's bank lends the rest, which moves no money in
     /// town (as in land assembly). Counted as a resale.
     fn pay_back_lot_holder(&mut self, _lid: LotId, h: BuildingId, payer: Account, price: f64) {
-        let seller = if self.buildings.get(h).is_some_and(|x| x.business.is_some()) { Account::Business(h) } else { self.landlord_of(h) };
+        let seller = if self.buildings.get(h).is_some_and(|x| x.business().is_some()) { Account::Business(h) } else { self.landlord_of(h) };
         self.transfer64(payer, seller, price * super::land_assembly::LAND_DEPOSIT, Kind::PropertySale);
         self.estate.stats.back_resales_total += 1;
     }
@@ -639,7 +639,7 @@ impl World {
             return;
         }
         let price = self.back_land_price(lid) * BACK_RESALE_MARKUP;
-        let payer = if self.buildings.get(bid).is_some_and(|b| b.business.is_some()) { Account::Business(bid) } else { self.landlord_of(bid) };
+        let payer = if self.buildings.get(bid).is_some_and(|b| b.business().is_some()) { Account::Business(bid) } else { self.landlord_of(bid) };
         if self.buildings.contains_key(by) {
             self.pay_back_lot_holder(lid, by, payer, price);
             let (hname, bname) = (self.buildings[by].name.clone(), self.buildings.get(bid).map_or(String::new(), |b| b.name.clone()));
@@ -734,7 +734,7 @@ impl World {
             // trading or lived in keeps its plot: on DC2 that rule alone
             // handed 46 plots a month back to the city (30 of them houses'
             // gardens), and their neighbours, run down too, took none.
-            let gone_under = b.business.as_ref().is_some_and(|z| z.closed) || (b.business.is_none() && (b.homes == 0 || (b.is_derelict() && b.households.is_empty())));
+            let gone_under = b.business().is_some_and(|z| z.closed) || (b.business().is_none() && (b.homes == 0 || (b.is_derelict() && b.households.is_empty())));
             if gone_under {
                 dead.push(*lid);
                 back.push(*lid);
@@ -750,7 +750,7 @@ impl World {
             // plot back for the city, moving no money between accounts
             // that never bought it.
             let Some(o) = self.buildings.get(over) else { continue };
-            let payer = if o.business.is_some() && !self.city_owns(over) {
+            let payer = if o.business().is_some() && !self.city_owns(over) {
                 Account::Business(over)
             } else if o.plot.owner.is_some_and(|x| self.estate.owners.contains_key(x)) && !self.city_owns(over) {
                 self.landlord_of(over)
@@ -821,8 +821,8 @@ impl World {
                 continue;
             }
             let b = &self.buildings[bid];
-            let biz = b.business.is_some();
-            if best.is_none_or(|(o, _)| (biz && self.buildings[o].business.is_none()) || (biz == self.buildings[o].business.is_some() && bid < o)) {
+            let biz = b.business().is_some();
+            if best.is_none_or(|(o, _)| (biz && self.buildings[o].business().is_none()) || (biz == self.buildings[o].business().is_some() && bid < o)) {
                 best = Some((bid, m.land_use));
             }
         }

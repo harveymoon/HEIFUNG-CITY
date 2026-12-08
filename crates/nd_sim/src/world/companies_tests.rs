@@ -165,7 +165,7 @@ fn fleet_companies_get_their_own_livery() {
     assert_ne!(ca, cb, "rivals in different colours");
     let o = w.buildings[a].plot.owner.unwrap();
     assert_eq!(w.estate.owners[o].livery, Some(ca), "on the firm's record");
-    assert_eq!(w.buildings[b].business.as_ref().unwrap().livery, Some(cb), "on the business when it has no owner record");
+    assert_eq!(w.buildings[b].business().unwrap().livery, Some(cb), "on the business when it has no owner record");
     let cab = w.taxis.fleet(a).next().unwrap().1.model;
     assert_eq!(cab.livery, Livery::Fleet(Livery::Taxi.code(), ca), "the cabs repainted");
     assert_eq!(cab.livery.base(), Livery::Taxi, "drawn as a cab");
@@ -182,7 +182,7 @@ fn fleet_companies_get_their_own_livery() {
 #[test]
 fn a_shop_grows_next_door_then_across_town_and_its_corp_knows_food() {
     let w = legacy();
-    let shop = w.buildings.iter().find(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Grocery) && !b.is_special()).map(|(id, _)| id);
+    let shop = w.buildings.iter().find(|(_, b)| b.business().is_some_and(|z| z.kind == BusinessKind::Grocery) && !b.is_special()).map(|(id, _)| id);
     let Some(shop) = shop else { return };
     let step = w.shop_growth(shop).expect("a grocery grows");
     let b = &w.buildings[shop];
@@ -242,10 +242,10 @@ fn a_corp_builds_by_its_specialty() {
     assert_eq!(w.corp_specialty(ci), Specialty::Food);
     let c = free(&w, LandUse::Commercial).into_iter().find(|l| w.lots[*l].building.is_none()).expect("a commercial plot");
     let b = w.corp_build_on(c, ci).expect("built");
-    let k = w.buildings[b].business.as_ref().unwrap().kind;
+    let k = w.buildings[b].business().unwrap().kind;
     assert!(Specialty::Food.builds(LandUse::Commercial).contains(&k), "a food trade on commercial land: {k:?}");
     let i = free(&w, LandUse::Industrial)[0];
     let b = w.corp_build_on(i, ci).expect("built");
-    let k = w.buildings[b].business.as_ref().unwrap().kind;
+    let k = w.buildings[b].business().unwrap().kind;
     assert!(Specialty::Food.builds(LandUse::Industrial).contains(&k), "a farm or a distribution yard on industrial land: {k:?}");
 }

@@ -51,7 +51,7 @@ fn main() {
                 jobs_down += b.jobs as u32;
             }
         }
-        let open = w.buildings.values().filter_map(|b| b.business.as_ref()).filter(|z| !z.closed).count();
+        let open = w.buildings.values().filter_map(|b| b.business()).filter(|z| !z.closed).count();
         if day >= 18 {
             late += idle as f32 / adults as f32 / 5.0;
         }

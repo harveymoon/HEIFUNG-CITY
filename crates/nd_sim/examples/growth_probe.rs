@@ -154,7 +154,7 @@ fn main() {
     if let Ok(names) = std::env::var("ND_FIND") {
         for n in names.split(',') {
             for (id, b) in w.buildings.iter().filter(|(_, b)| b.name == n) {
-                println!("{id:?} {}: {:?} {:?} floors {} built day {} construction {:?} demolition {:?} form {:?} service {:?} business {:?} height {:.0} m rank {:?}", b.name, b.land_use, b.tier, b.floors, b.built_tick / 1440 + 1, b.construction.as_ref().map(|c| c.progress), b.demolition.as_ref().map(|d| (d.floors, d.tier, d.progress)), b.plot.form, b.service.map(|s| s.kind), b.business.as_ref().map(|z| z.kind), w.building_height(id), w.skyline_rank(id));
+                println!("{id:?} {}: {:?} {:?} floors {} built day {} construction {:?} demolition {:?} form {:?} service {:?} business {:?} height {:.0} m rank {:?}", b.name, b.land_use, b.tier, b.floors, b.built_tick / 1440 + 1, b.construction.as_ref().map(|c| c.progress), b.demolition.as_ref().map(|d| (d.floors, d.tier, d.progress)), b.plot.form, b.service.map(|s| s.kind), b.business().map(|z| z.kind), w.building_height(id), w.skyline_rank(id));
             }
         }
     }

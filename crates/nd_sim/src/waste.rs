@@ -402,7 +402,7 @@ impl World {
             Some(s) => self.pay_city(from, Flow::WasteDisposal, fee, Some(Item::Building(s))),
             None => self.transfer(from, crate::bank::Account::Outside, fee, crate::bank::Kind::Fees),
         };
-        if let Some(z) = self.buildings.get_mut(company).and_then(|b| b.business.as_mut()) {
+        if let Some(z) = self.buildings.get_mut(company).and_then(|b| b.business_mut()) {
             z.spend_today += paid;
         }
         left.max(0.0)
@@ -510,7 +510,7 @@ impl World {
             .iter()
             .filter(|(_, b)| b.operating() && !b.is_derelict())
             .filter_map(|(id, b)| {
-                let z = b.business.as_ref().filter(|z| !z.closed)?;
+                let z = b.business().filter(|z| !z.closed)?;
                 let wants = match r {
                     Resource::Metal => z.kind == BusinessKind::ScrapYard && z.stock_of(r) < 80.0,
                     _ => z.kind.recipe().inputs.iter().any(|(x, _)| *x == r) && z.stock_of(r) < 30.0,
@@ -528,7 +528,7 @@ impl World {
             let room = match r {
                 Resource::Metal => 80.0,
                 _ => 30.0,
-            } - self.buildings[bid].business.as_ref().map_or(0.0, |z| z.stock_of(r));
+            } - self.buildings[bid].business().map_or(0.0, |z| z.stock_of(r));
             let n = left.min(room.max(0.0));
             if n <= 0.0 {
                 continue;
@@ -539,7 +539,7 @@ impl World {
                 continue;
             }
             let got = n * (paid / price).clamp(0.0, 1.0);
-            if let Some(z) = self.buildings[bid].business.as_mut() {
+            if let Some(z) = self.buildings[bid].business_mut() {
                 z.add(r, got);
                 z.spend_today += paid;
             }

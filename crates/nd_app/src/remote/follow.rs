@@ -186,7 +186,7 @@ pub fn bot_detail(w: &World, id: BotId) -> Option<Value> {
     let b = w.bots.bots.get(id)?;
     let [r, g, bl] = fleet_colour(b.shop);
     let hex = format!("#{:02x}{:02x}{:02x}", (r * 255.0) as u8, (g * 255.0) as u8, (bl * 255.0) as u8);
-    let shop_kind = w.buildings.get(b.shop).and_then(|s| s.business.as_ref()).map(|z| z.kind.label());
+    let shop_kind = w.buildings.get(b.shop).and_then(|s| s.business()).map(|z| z.kind.label());
     let ahead = b.path_ahead();
     Some(json!({
         "id": key_str(id), "code": bot_code(id), "name": bot_name(w, id), "serial": b.serial,
