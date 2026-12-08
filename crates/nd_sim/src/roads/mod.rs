@@ -7,10 +7,12 @@ use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
+pub use diff::{RoadDiff, DIFF_CELL, DIFF_REACH};
 
 pub use crate::geom::{project_on_segment, segment_intersection, segment_intersection_closed};
 
 mod build;
+mod diff;
 mod index;
 mod grade;
 mod path;
@@ -275,6 +277,11 @@ pub struct RoadNetwork {
     pushed: (usize, usize),
     #[serde(skip)]
     classified: Option<index::Classified>,
+    /// [r32-edit] (Step 6.3) What the rebuild that made this network
+    /// changed from the one before (`World::rebuild_from_master`): empty
+    /// for a network laid otherwise (a load) or unchanged by an implement.
+    #[serde(skip)]
+    pub changed: std::sync::Arc<RoadDiff>,
 }
 
 impl RoadNetwork {
