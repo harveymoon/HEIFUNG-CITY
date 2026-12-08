@@ -202,20 +202,23 @@ fn lane_times_are_forgotten_when_the_lanes_are_rebuilt() {
     let n = w.traffic.net.lanes.len() as crate::traffic::LaneId;
     assert!(n > 2);
     let tick = w.clock.tick;
-    w.vehicles.eta.lanes.insert(n - 1, (30.0, tick));
-    w.vehicles.eta.usual.insert(n - 1, 30.0);
+    let net = &w.traffic.net;
+    w.vehicles.eta.lanes.for_net(net).insert(n - 1, (30.0, tick));
+    w.vehicles.eta.usual.for_net(net).insert(n - 1, 30.0);
     // A load: the same lanes, laid again.
     let mut back = World::from_ron(&w.to_ron().unwrap()).unwrap();
-    assert_eq!(back.vehicles.eta.usual.get(&(n - 1)), Some(&30.0), "saved");
+    assert_eq!(back.vehicles.eta.usual.lane(&back.traffic.net, n - 1), Some(&30.0), "saved");
     back.clock_lanes();
     // (A car on it may have moved its time on.)
-    assert!(back.vehicles.eta.usual.contains_key(&(n - 1)), "a loaded game keeps them");
+    assert!(back.vehicles.eta.usual.lane(&back.traffic.net, n - 1).is_some(), "a loaded game keeps them");
     // The same roads laid again: as many lanes, new ids.
     let roads = w.roads.clone();
     w.traffic.rebuild(&roads);
     assert_eq!(w.traffic.net.lanes.len() as crate::traffic::LaneId, n);
     w.clock_lanes();
-    assert!(w.vehicles.eta.usual.is_empty() && w.vehicles.eta.lanes.is_empty(), "forgotten after the rebuild");
+    let net = &w.traffic.net;
+    assert!(w.vehicles.eta.usual.lane(net, n - 1).is_none() && w.vehicles.eta.lanes.lane(net, n - 1).is_none(), "never read on the rebuilt lanes");
+    assert!(w.vehicles.eta.usual.get(net).is_some_and(|m| m.is_empty()), "forgotten after the rebuild");
 }
 
 // ── 2. parking that uses the car parks ──────────────────────────────────

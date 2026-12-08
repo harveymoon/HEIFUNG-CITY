@@ -159,16 +159,15 @@ impl World {
         let secs = self.config.traffic_seconds_per_tick;
         let net = &self.traffic.net;
         let cache = &mut self.vehicles.eta;
-        if cache.net_version.is_some_and(|v| v != net.version) {
-            cache.usual.clear();
-            cache.lanes.clear();
-            cache.on.clear();
-        }
-        cache.net_version = Some(net.version);
+        // Bound to the network as built now: a rebuild renumbered the
+        // lanes, and what was kept by the old ids is forgotten.
+        let seen_on = std::mem::take(cache.on.for_net(net));
+        let lanes = cache.lanes.for_net(net);
+        let usual = cache.usual.for_net(net);
         let mut on = std::collections::BTreeMap::new();
         for (id, c) in self.traffic.cars.iter() {
             let Some(&lane) = c.route.get(c.idx) else { continue };
-            let seen = cache.on.get(&id).copied();
+            let seen = seen_on.get(&id).copied();
             let entry = match seen {
                 Some((l, t, whole)) if l == lane => (l, t, whole),
                 Some((l, t, whole)) => {
@@ -178,10 +177,10 @@ impl World {
                     let next = net.lanes.get(l as usize).is_some_and(|x| x.next.contains(&lane));
                     if whole && next && !c.entering && !c.bay {
                         let took = (tick.saturating_sub(t)) as f32 * secs;
-                        let e = cache.lanes.entry(l).or_insert((took, tick));
+                        let e = lanes.entry(l).or_insert((took, tick));
                         e.0 += (took - e.0) * LANE_RATE;
                         e.1 = tick;
-                        let u = cache.usual.entry(l).or_insert(took);
+                        let u = usual.entry(l).or_insert(took);
                         *u += (took - *u) * USUAL_RATE;
                     }
                     (lane, tick, next)
@@ -190,9 +189,9 @@ impl World {
             };
             on.insert(id, entry);
         }
-        cache.on = on;
+        *cache.on.for_net(net) = on;
         if tick % LANE_FRESH == 0 {
-            cache.lanes.retain(|_, v| tick.saturating_sub(v.1) < LANE_FRESH);
+            lanes.retain(|_, v| tick.saturating_sub(v.1) < LANE_FRESH);
         }
     }
 
@@ -206,9 +205,10 @@ impl World {
         let net = &self.traffic.net;
         // Lane times learned on another network (rebuilt this tick, before
         // `clock_lanes` forgets them) are for other lanes.
-        if self.vehicles.eta.net_version.is_some_and(|v| v != net.version) {
+        let eta = &self.vehicles.eta;
+        let (Some(lanes), Some(usual)) = (eta.lanes.get(net), eta.usual.get(net)) else {
             return live;
-        }
+        };
         let last = route.len().saturating_sub(1);
         let mut adjust = 0.0;
         for (k, &l) in route.iter().enumerate() {
@@ -218,8 +218,8 @@ impl World {
             }
             // A fresh time, the fresher the more; else the lane's usual
             // time, half trusted; else the cars on it now alone.
-            let fresh = self.vehicles.eta.lanes.get(&l).filter(|(_, at)| tick.saturating_sub(*at) < LANE_FRESH).map(|&(took, at)| (took, 1.0 - tick.saturating_sub(at) as f32 / LANE_FRESH as f32));
-            let Some((took, w)) = fresh.or_else(|| self.vehicles.eta.usual.get(&l).map(|&u| (u, USUAL_WEIGHT))) else { continue };
+            let fresh = lanes.get(&l).filter(|(_, at)| tick.saturating_sub(*at) < LANE_FRESH).map(|&(took, at)| (took, 1.0 - tick.saturating_sub(at) as f32 / LANE_FRESH as f32));
+            let Some((took, w)) = fresh.or_else(|| usual.get(&l).map(|&u| (u, USUAL_WEIGHT))) else { continue };
             let from = if k == 0 { s0 } else { 0.0 };
             let to = if k == last { s1.min(lane.length) } else { lane.length };
             let share = ((to - from) / lane.length.max(1.0)).clamp(0.0, 1.0);

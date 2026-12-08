@@ -96,13 +96,14 @@ pub struct ParkingMarket {
     /// lane, plot centre), in building order. Built again when the lanes
     /// change, a building comes or goes, or each game hour; whether a gate
     /// is open is asked when a driver passes (`World::hunters_spot_lots`).
+    /// [r32-ids] Bound to its lane network (`NetBound`).
     #[serde(skip)]
-    pub hunt_gates: Option<(HuntGateKey, std::collections::HashMap<crate::traffic::LaneId, Vec<(BuildingId, f32, Vec2)>>)>,
+    pub hunt_gates: crate::traffic::NetBound<Option<(HuntGateKey, std::collections::HashMap<crate::traffic::LaneId, Vec<(BuildingId, f32, Vec2)>>)>>,
 }
 
-/// [r19-fix4] (NR5) What the hunters' gate map was built for: the lane
-/// network's version, the number of buildings and the game hour.
-pub type HuntGateKey = (u64, usize, u64);
+/// [r19-fix4] (NR5) What the hunters' gate map was built for besides its
+/// lane network: the number of buildings and the game hour.
+pub type HuntGateKey = (usize, u64);
 
 impl ParkingMarket {
     /// A driver going to `at` (building `to`, if any) could not park near

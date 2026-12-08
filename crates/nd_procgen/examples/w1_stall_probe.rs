@@ -43,7 +43,7 @@ fn main() {
                             if let Some(i) = t2.net.intersections.get(k) {
                                 let inc: Vec<_> = i.incoming.iter().filter(|(l, _)| *l == c.route[c.idx]).collect();
                                 let last = lane.cars.last().map(|&l| (l, t2.cars[l].s, t2.cars[l].v));
-                                println!("   LANE len {:.1} car s {:.1} idx {} lane cars {} last {:?} stop_line {:?}", lane.length, c.s, c.idx, lane.cars.len(), last, t2.peds.stop_lines.get(&c.route[c.idx]));
+                                println!("   LANE len {:.1} car s {:.1} idx {} lane cars {} last {:?} stop_line {:?}", lane.length, c.s, c.idx, lane.cars.len(), last, t2.peds.stop_lines.get(&t2.net).and_then(|m| m.get(&c.route[c.idx])));
                                 println!("   INTER {k} phases {:?} phase {} timer {:.1} greens {:?} arrow {:.1} green() {:.1} incoming-of-car {:?} walk {:?}", i.phases, i.phase, i.timer, i.greens, i.arrow, i.green(), inc, t2.peds.walk.get(k));
                             }
                         }

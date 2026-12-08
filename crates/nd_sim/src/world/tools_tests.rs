@@ -638,7 +638,7 @@ fn a_footbridge_over_an_avenue_arm_replaces_the_junction_crosswalk() {
     let cr = west_cross.index;
     assert!(west_cross.signalised, "it had walk lights");
     let lanes: Vec<_> = w.peds.crossings[cr as usize].lanes.iter().map(|x| x.0).collect();
-    assert!(lanes.iter().any(|l| w.traffic.peds.stop_lines.contains_key(l)), "and a stop line");
+    assert!(lanes.iter().any(|l| w.traffic.peds.stop_lines.get(&w.traffic.net).is_some_and(|m| m.contains_key(l))), "and a stop line");
     w.economy.treasury = 1.0e6;
     w.set_crossing_upgrade(cr, CrossingUpgrade::Footbridge).unwrap();
     run(&mut w, 1);
@@ -646,7 +646,7 @@ fn a_footbridge_over_an_avenue_arm_replaces_the_junction_crosswalk() {
     assert!(c.closed && c.node == Some(node) && c.kind == crate::walk::CrossingKind::Junction);
     assert_eq!(grade_edges(&w, cr), 0);
     assert!(w.peds.crossings[cr as usize].signal.is_none(), "no walk light");
-    assert!(lanes.iter().all(|l| !w.traffic.peds.stop_lines.contains_key(l)), "no stop line before it");
+    assert!(lanes.iter().all(|l| !w.traffic.peds.stop_lines.get(&w.traffic.net).is_some_and(|m| m.contains_key(l))), "no stop line before it");
     let v = w.junction_view(k);
     assert!(v.crossings.iter().filter(|x| x.index != cr).all(|x| !x.closed && x.signalised), "the other arms keep theirs");
     let (a, b) = (w.walk.nodes[c.a as usize].pos, w.walk.nodes[c.b as usize].pos);

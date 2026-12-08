@@ -54,7 +54,7 @@ fn rear_end_place(w: &World, at: glam::Vec2) -> &'static str {
     if lane.length - c.s > 60.0 {
         return "elsewhere";
     }
-    let boxed = w.traffic.peds.stop_lines.get(&l).is_some_and(|&s| s < lane.length - 3.0);
+    let boxed = w.traffic.peds.stop_lines.get(&w.traffic.net).and_then(|m| m.get(&l)).is_some_and(|&s| s < lane.length - 3.0);
     match (boxed, inter.ext > 0.0) {
         (true, true) => "up to a light: advanced stop line, green stretched for riders",
         (true, false) => "up to a light: advanced stop line",
