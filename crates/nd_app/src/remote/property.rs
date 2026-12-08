@@ -50,6 +50,7 @@ pub fn building_land(w: &World, id: BuildingId) -> Value {
     json!({
         "owner": owner,
         "sale_price": w.sale_price(id),
+        "for_sale": w.may(id, nd_sim::world::MarketAction::Buy).err().map(|r| r.why()).map_or(json!(true), |why| json!(why)),
         "lots": b.plot.lots(b.lot).iter().map(|l| key_str(*l)).collect::<Vec<_>>(),
         "merged": b.plot.merged(),
         "pending_lots": b.plot.pending_lots.iter().map(|l| key_str(*l)).collect::<Vec<_>>(),

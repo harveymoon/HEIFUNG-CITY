@@ -147,7 +147,7 @@ fn a_company_past_the_thresholds_becomes_a_mega_corp_with_a_brand_and_an_hq() {
     let letter = c.brand.monogram as u8 - b'A';
     assert_eq!(w.corp_livery(b), Some(crate::vehicle::Livery::Corp(c.brand.colour, c.brand.shape as u8 | (letter << 3))));
     // The market leaves its holdings alone.
-    assert!(!w.buyable(b));
+    assert!(w.may(b, MarketAction::Buy).is_err());
     // Promoting the same company again is the same corp.
     assert_eq!(w.promote_to_corp(a), Ok(0));
 }

@@ -308,45 +308,6 @@ impl World {
         Some(o)
     }
 
-    /// Can the market buy this building? Built and standing, ordinary (not
-    /// the city's, a car park, a taxi yard or cargo hub), not in a frozen
-    /// historic district, not a home bought outright, not a billionaire's.
-    pub(in crate::world) fn buyable(&self, bid: BuildingId) -> bool {
-        // [r25-stories] A works where no industry may go up is nobody's
-        // purchase: a buyer would rebuild it as a works (its owner turns it
-        // into shops instead, `convert_empire_works`). Its air rights may
-        // still be bought (`air_rights_sellable`): nothing is rebuilt.
-        self.air_rights_sellable(bid) && !self.works_barred(bid)
-    }
-
-    /// [r25-stories] `buyable` but for the Empire District's works: what
-    /// may sell the air over it (a supertall's neighbour keeps standing).
-    pub(in crate::world) fn air_rights_sellable(&self, bid: BuildingId) -> bool {
-        let Some(b) = self.buildings.get(bid) else { return false };
-        if !b.operating() || !b.is_grown() || b.land_use == LandUse::Park || b.land_use == LandUse::Civic {
-            return false;
-        }
-        if b.business.as_ref().is_some_and(|z| z.kind.market_role().kept()) {
-            return false;
-        }
-        // A home bought outright is not for sale while its owners hold it
-        // ([review] an empty mansion, its billionaire dead, is).
-        if b.plot.form.is_some_and(|f| f.owner_occupied()) && b.plot.owner.is_some() || !b.plot.pending_lots.is_empty() {
-            return false;
-        }
-        // [supertall] A league tower is nobody's teardown.
-        if b.plot.tower.is_some() {
-            return false;
-        }
-        if let Some((_, o)) = self.owner_of(bid) {
-            // [megacorp] A corp's or a university's holdings are not for sale.
-            if matches!(o.kind, OwnerKind::Elite { .. } | OwnerKind::Household { .. } | OwnerKind::MegaCorp { .. } | OwnerKind::University { .. }) {
-                return false;
-            }
-        }
-        !self.district_frozen(b.lot)
-    }
-
     /// A building is gone (removed outright or cleared after demolition):
     /// its extra plots are free again, it leaves its owner's books, and any
     /// plot it stood on that someone bought is handed over.
@@ -498,7 +459,7 @@ impl World {
                 None => 0.0,
                 Some(b) => {
                     let Some(bld) = self.buildings.get(b) else { continue };
-                    if !self.buyable(b) || bld.floors > max_floors || (owner.is_some() && bld.plot.owner == owner) || bld.plot.merged() {
+                    if self.may(b, MarketAction::Buy).is_err() || bld.floors > max_floors || (owner.is_some() && bld.plot.owner == owner) || bld.plot.merged() {
                         continue;
                     }
                     self.sale_price(b)

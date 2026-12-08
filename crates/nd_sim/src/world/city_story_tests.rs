@@ -275,7 +275,7 @@ fn an_empire_heavy_works_refuses_every_deal_and_converts_to_shops() {
         (b.land_use, b.business.as_ref().map(|z| z.kind), b.plot.owner, b.floors, acct, w.economy.bank.balance_units(Account::Outside), demolishing, s.buyouts_total, s.merges_total, s.assemblies_total, w.estate.moving.len(), w.ledger_sum())
     };
     let before = snapshot(&w);
-    assert!(!w.buyable(bid), "the market may not buy it");
+    assert_eq!(w.may(bid, MarketAction::Buy), Err(MarketRefusal::WorksBarred), "the market may not buy it");
     let mut rng = w.erng(0x7E57);
     assert!(matches!(w.buy_out_step(bid, &mut rng, None), DealStep::Off), "no buy-out");
     assert!(matches!(w.buy_out_step(bid, &mut rng, Some(Tier::High)), DealStep::Off), "no buy-out at the land market's tier");
@@ -291,7 +291,7 @@ fn an_empire_heavy_works_refuses_every_deal_and_converts_to_shops() {
     // offered nothing of the Empire city for a heavy trade.
     assert!(w.plots_next_to(&w.buildings[bid].plot.lots(lot), LandUse::Industrial, u8::MAX, w.buildings[bid].plot.owner).is_empty(), "a heavy works grows into no Empire plot");
     // A supertall next door may still buy the air over it (nothing is rebuilt).
-    assert!(w.air_rights_sellable(bid));
+    assert!(w.may(bid, MarketAction::BuyAirRights).is_ok());
 
     // The owner's conversion: the works comes down for shops.
     let moving = w.estate.moving.len();

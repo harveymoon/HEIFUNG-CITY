@@ -452,6 +452,9 @@ mod tenants;
 pub mod malls;
 // [megablocks] Mega-corps' arcologies.
 pub mod megablocks;
+// [r32-econ] The land market's one gate (refactor Step 7.2).
+mod may;
+pub use may::{MarketAction, MarketRefusal};
 pub use megablocks::MegaBlockReport;
 #[cfg(test)]
 mod megablocks_tests;

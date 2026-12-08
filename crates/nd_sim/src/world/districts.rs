@@ -362,7 +362,7 @@ impl World {
     /// its lot (a heavy works in the Empire District), or an empty works
     /// shell there (no business: nothing trades in it, and the land's light
     /// trades open on vacant lots): no deal grows, merges, sells or
-    /// rebuilds it as a works (`buyable`, `expand_into_neighbours`,
+    /// rebuilds it as a works (`World::may`, `expand_into_neighbours`,
     /// `grow_site_in_place` refuse it); it is turned into shops by its
     /// owner over time (`convert_empire_works`, a shut or empty one
     /// sooner), and any ordinary rebuild makes it commercial

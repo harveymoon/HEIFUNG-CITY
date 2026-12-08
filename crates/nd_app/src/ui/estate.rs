@@ -44,7 +44,13 @@ pub fn building_section(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::Buildi
     section(ui, "OWNERSHIP");
     let owner = w.owner_of(id);
     let who = owner_text(w, id);
-    ui.label(egui::RichText::new(format!("owned by {who}  ·  for sale at {}", money(w.sale_price(id)))).color(IVORY));
+    // [r32-econ] The market's own gate says whether it is for sale, and
+    // why not (`World::may`).
+    let sale = match w.may(id, nd_sim::world::MarketAction::Buy) {
+        Ok(()) => format!("for sale at {}", money(w.sale_price(id))),
+        Err(why) => format!("not for sale: {}", why.why()),
+    };
+    ui.label(egui::RichText::new(format!("owned by {who}  ·  {sale}")).color(IVORY));
     // [ledger] Where the rent goes: the owner's account (a resident's
     // purse, a company's, a corp's cash) or the landlords' pool.
     let landlord = w.landlord_of(id);

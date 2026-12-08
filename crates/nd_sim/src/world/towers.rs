@@ -234,7 +234,7 @@ impl World {
         }
         match l.building {
             None => true,
-            Some(b) => self.buyable(b) && self.buildings.get(b).is_some_and(|x| !x.plot.merged() && x.plot.form.is_none() && x.business.as_ref().is_none_or(|z| !z.kind.market_role().kept())),
+            Some(b) => self.may(b, MarketAction::Buy).is_ok() && self.buildings.get(b).is_some_and(|x| !x.plot.merged() && x.plot.form.is_none()),
         }
     }
 
@@ -394,7 +394,7 @@ impl World {
             if !b.is_grown() || b.land_use == LandUse::Park || b.plot.tower.is_some() {
                 continue;
             }
-            if !self.air_rights_sellable(bid) {
+            if self.may(bid, MarketAction::BuyAirRights).is_err() {
                 return None;
             }
             out.push(lid);
@@ -424,7 +424,7 @@ impl World {
         let due: Vec<(BuildingId, crate::estate::Holdout)> = self.estate.holdouts.iter().map(|(b, h)| (*b, *h)).filter(|(b, h)| today >= h.sell_day || !self.buildings.contains_key(*b) || !self.buildings.contains_key(h.tower)).collect();
         for (hold, h) in due {
             self.estate.holdouts.remove(&hold);
-            if !self.buildings.contains_key(hold) || !self.buildings.contains_key(h.tower) || !self.buyable(hold) {
+            if !self.buildings.contains_key(hold) || !self.buildings.contains_key(h.tower) || self.may(hold, MarketAction::Buy).is_err() {
                 continue;
             }
             let lot = self.buildings[hold].lot;

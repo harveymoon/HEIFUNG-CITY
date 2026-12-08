@@ -674,14 +674,10 @@ impl World {
                 let full = if b.land_use == LandUse::Residential { b.homes > 0 && b.free_homes() == 0 } else { b.jobs > 0 && b.free_jobs() == 0 };
                 // [industry] land value as the land use feels it
                 let value = if self.lots.contains_key(b.lot) { self.lot_value(b.lot) } else { b.land_value };
-                // [districts] a Historic district holds what stands as it is
-                let special = !b.is_grown() || self.district_frozen(b.lot)
-                    // [supertall] a league tower is never torn down for a tier
-                    || b.plot.tower.is_some()
-                    // [megablocks] nor a corp's arcology
-                    || b.plot.megablock.is_some()
-                    // [taxis] a taxi yard and a cargo hub are what they are
-                    || b.business.as_ref().is_some_and(|z| z.kind.market_role().kept());
+                // Not the market's to rebuild for a tier: the city's own, a
+                // historic district's, a league tower, a corp's arcology, a
+                // taxi yard or cargo hub (`World::may`).
+                let special = self.may(bid, MarketAction::Retier).is_err();
                 (b.land_use, b.tier, value, b.is_derelict(), full, special)
             };
             let decay = match tier {

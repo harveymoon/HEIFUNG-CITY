@@ -270,7 +270,7 @@ impl World {
             && b.tier != Tier::High
             && self.clock.tick.saturating_sub(b.built_tick) >= STRIP_REBUILD_MIN_DAYS * 1440
             && self.tenants_of(id).is_empty()
-            && self.buyable(id)
+            && self.may(id, MarketAction::Buy).is_ok()
             && self.rebuild_form(b).is_some()
     }
 

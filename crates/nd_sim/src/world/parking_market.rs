@@ -153,7 +153,7 @@ impl World {
         let Some(o) = on else { return true };
         let Some(x) = self.buildings.get(o) else { return false };
         let owner = self.buildings.get(bid).and_then(|b| b.plot.owner);
-        o != bid && self.buyable(o) && self.simple_plot(o) && x.floors <= ALLEY_MAX_FLOORS_BOUGHT && x.homes == 0 && !x.is_parking() && (owner.is_none() || x.plot.owner != owner)
+        o != bid && self.may(o, MarketAction::Buy).is_ok() && self.simple_plot(o) && x.floors <= ALLEY_MAX_FLOORS_BOUGHT && x.homes == 0 && !x.is_parking() && (owner.is_none() || x.plot.owner != owner)
     }
 
     /// [r18-parking] What a plot costs to buy: its land, or what stands on it.
@@ -424,7 +424,7 @@ impl World {
                 None => Some((self.land_price(id), id)),
                 Some(b) => {
                     let x = self.buildings.get(b)?;
-                    (self.buyable(b) && self.simple_plot(b) && x.floors <= ALLEY_MAX_FLOORS_BOUGHT && x.homes == 0 && !x.is_parking() && (owned.is_none() || x.plot.owner != owned)).then(|| (self.sale_price(b), id))
+                    (self.may(b, MarketAction::Buy).is_ok() && self.simple_plot(b) && x.floors <= ALLEY_MAX_FLOORS_BOUGHT && x.homes == 0 && !x.is_parking() && (owned.is_none() || x.plot.owner != owned)).then(|| (self.sale_price(b), id))
                 }
             })
             .collect();

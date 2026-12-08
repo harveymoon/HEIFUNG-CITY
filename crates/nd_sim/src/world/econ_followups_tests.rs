@@ -342,7 +342,7 @@ fn a_well_off_family_buys_a_business_then_a_second_home() {
     let owned = w.properties_of(earner);
     assert!(owned.contains(&shop), "bought the bar: {owned:?}");
     let homes = owned.iter().filter(|b| w.buildings[**b].business.is_none() && w.buildings[**b].homes > 0).count();
-    let blocks: Vec<(u16, Tier, bool, bool)> = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Residential).map(|(id, b)| (b.homes, b.tier, b.plot.owner.is_none(), w.buyable(id))).collect();
+    let blocks: Vec<(u16, Tier, bool, bool)> = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Residential).map(|(id, b)| (b.homes, b.tier, b.plot.owner.is_none(), w.may(id, MarketAction::Buy).is_ok())).collect();
     assert!(homes >= 1, "and a second home: {owned:?} {blocks:?}");
     assert!(owned.len() <= super::rich::holdings_cap(income), "within what its income carries");
     // Every holding is pinned, and selecting one outlines the rest.

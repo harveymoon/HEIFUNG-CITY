@@ -42,7 +42,7 @@ impl World {
             if !matches!(b.land_use, LandUse::Residential | LandUse::Commercial | LandUse::Entertainment) || !form_ok || !free {
                 continue;
             }
-            if tick.saturating_sub(b.built_tick) < 3 * 1440 || !self.buyable(id) {
+            if tick.saturating_sub(b.built_tick) < 3 * 1440 || self.may(id, MarketAction::Buy).is_err() {
                 continue;
             }
             // [r25-tall] Under another deal already (the land market's
@@ -196,7 +196,7 @@ impl World {
         let off = (DealStep::Off, Vec::new());
         let Some(b) = self.buildings.get(bid) else { return off };
         let (lu, lot, old_floors) = (b.land_use, b.lot, b.floors);
-        if !matches!(lu, LandUse::Residential | LandUse::Commercial) || b.plot.merged() || old_floors > ASSEMBLY_MAX_OLD_FLOORS || !self.buyable(bid) {
+        if !matches!(lu, LandUse::Residential | LandUse::Commercial) || b.plot.merged() || old_floors > ASSEMBLY_MAX_OLD_FLOORS || self.may(bid, MarketAction::Buy).is_err() {
             return off;
         }
         if self.lots.get(lot).is_none_or(|l| l.area() >= ASSEMBLY_SMALL_LOT || l.landlocked) {
@@ -244,7 +244,7 @@ impl World {
                 let ok = lots.iter().all(|l| {
                     joinable(self, *l, true)
                         && self.lots[*l].land_use == lu
-                        && self.lots[*l].building.is_none_or(|o| self.buildings.get(o).is_some_and(|ob| ob.operating() && ob.floors <= ASSEMBLY_MAX_OLD_FLOORS) && self.buyable(o))
+                        && self.lots[*l].building.is_none_or(|o| self.buildings.get(o).is_some_and(|ob| ob.operating() && ob.floors <= ASSEMBLY_MAX_OLD_FLOORS) && self.may(o, MarketAction::Buy).is_ok())
                 });
                 let others: Vec<&Lot> = lots.iter().filter_map(|i| self.lots.get(*i)).collect();
                 if !ok || others.len() != lots.len() || merged_lot_within(&self.lots[lot], &others, ASSEMBLY_HULL_SLACK).is_none() {
@@ -473,7 +473,7 @@ impl World {
             let empty = full <= FORECLOSE_OCCUPANCY && b.tier > Tier::Low;
             let days = if empty { b.empty_days.saturating_add(1) } else { 0 };
             self.buildings[bid].empty_days = days;
-            if days < FORECLOSE_DAYS || !waiting || sold >= max_sold || !self.buyable(bid) {
+            if days < FORECLOSE_DAYS || !waiting || sold >= max_sold || self.may(bid, MarketAction::Buy).is_err() {
                 continue;
             }
             let developers = self.buildings[bid].plot.owner.and_then(|o| self.estate.owners.get(o)).is_some_and(|o| o.kind.builds());
@@ -520,7 +520,7 @@ impl World {
     /// cheap block sold because it stands on dear land is not put up cheap
     /// on it again (r25-tall's review: it was, and sold again 12 days on).
     pub(in crate::world) fn buy_out_step(&mut self, bid: BuildingId, rng: &mut SimRng, at: Option<Tier>) -> DealStep {
-        if !self.buyable(bid) {
+        if self.may(bid, MarketAction::Buy).is_err() {
             return DealStep::Off;
         }
         // [r25-tall] Its plot is promised to a tower's site already.
@@ -841,7 +841,7 @@ impl World {
         let mut cands: Vec<(f32, LotId)> = Vec::new();
         for (lid, l) in self.lots.iter() {
             // [r4-oldstone] In a historic district too, on empty plots only
-            // (`buyable` keeps its standing houses): the Old Town's big
+            // (`World::may` keeps its standing houses): the Old Town's big
             // house is a stone manor.
             if l.land_use != LandUse::Residential || !self.site_clear(lid, SiteRule::ANY) {
                 continue;
@@ -855,7 +855,7 @@ impl World {
             }
             let ok = match l.building {
                 None => true,
-                Some(b) => self.buyable(b) && self.buildings[b].floors <= 2 && self.buildings[b].tier != Tier::High && self.buildings[b].plot.owner.is_none() && !self.buildings[b].plot.merged(),
+                Some(b) => self.may(b, MarketAction::Buy).is_ok() && self.buildings[b].floors <= 2 && self.buildings[b].tier != Tier::High && self.buildings[b].plot.owner.is_none() && !self.buildings[b].plot.merged(),
             };
             if ok {
                 cands.push((value, lid));

@@ -175,14 +175,14 @@ fn a_corps_own_plots_join_its_block_but_a_taxi_yard_never_sells() {
     assert_eq!(held.len(), 2, "the corp holds two homes");
     let home = held[0];
     let lot = w.buildings[home].lot;
-    assert!(!w.buyable(home), "a corp's holdings are not for sale");
+    assert!(w.may(home, MarketAction::Buy).is_err(), "a corp's holdings are not for sale");
     assert!(w.megablock_plot_ok(lot, owner, None), "but its own block takes them");
     let stranger = w.new_owner("Stranger Holdings".into(), OwnerKind::Firm { kind: BusinessKind::Office });
     assert!(!w.megablock_plot_ok(lot, stranger, None), "nobody else's block does");
     // A plain home next door: for sale to anyone.
     let plain = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Residential && b.plot.owner.is_none() && b.operating()).map(|(id, _)| id).min();
     if let Some(p) = plain {
-        assert!(w.buyable(p));
+        assert!(w.may(p, MarketAction::Buy).is_ok());
     }
     // A taxi yard, even the corp's own: never bought, never its block's,
     // its air never sold.
@@ -190,7 +190,12 @@ fn a_corps_own_plots_join_its_block_but_a_taxi_yard_never_sells() {
     let jobs = w.buildings[other].jobs.max(4);
     w.set_business(other, Some(Business::new(BusinessKind::TaxiCompany, jobs)));
     let lot2 = w.buildings[other].lot;
-    assert!(!w.buyable(other));
-    assert!(!w.air_rights_sellable(other));
+    assert!(w.may(other, MarketAction::Buy).is_err());
+    assert!(w.may(other, MarketAction::BuyAirRights).is_err());
     assert!(!w.megablock_plot_ok(lot2, owner, None), "not even its own block takes a taxi yard");
+    // The gate's reasons, as the inspector says them.
+    assert_eq!(w.may(home, MarketAction::Buy), Err(MarketRefusal::HeldBy("a mega-corp")));
+    assert_eq!(w.may(home, MarketAction::BuyFor(owner)), Ok(()));
+    assert_eq!(w.may(other, MarketAction::BuyFor(owner)), Err(MarketRefusal::Kept(BusinessKind::TaxiCompany)));
+    assert!(w.may(other, MarketAction::Buy).unwrap_err().why().contains("taxi company"));
 }
