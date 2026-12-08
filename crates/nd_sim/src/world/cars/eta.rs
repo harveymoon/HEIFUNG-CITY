@@ -155,12 +155,12 @@ impl World {
     /// slowly, the gaps at a give-way, the pedestrians at the crossings,
     /// the jam that will have built by the time the driver gets there.
     pub(in crate::world) fn clock_lanes(&mut self) {
+        self.follow_lanes();
         let tick = self.clock.tick;
         let secs = self.config.traffic_seconds_per_tick;
         let net = &self.traffic.net;
         let cache = &mut self.vehicles.eta;
-        // Bound to the network as built now: a rebuild renumbered the
-        // lanes, and what was kept by the old ids is forgotten.
+        // Bound to the network as built now (`follow_lanes`).
         let seen_on = std::mem::take(cache.on.for_net(net));
         let lanes = cache.lanes.for_net(net);
         let usual = cache.usual.for_net(net);
@@ -195,6 +195,42 @@ impl World {
         }
     }
 
+    /// [r32-ids] (#16) The learned lane times follow the lanes as built
+    /// now: after a rebuild each lane's times (fresh and usual), and each
+    /// vehicle's timing of the lane it is on, go to the new lane with the
+    /// same lasting key (`LaneNetwork::lane_ways`: the same street piece,
+    /// way and lane, or the same turn between them); those of lanes that
+    /// are gone are forgotten. Maps not yet bound (a game just loaded) are
+    /// this network's as they are. Run when the lanes are built on a load
+    /// and before each tick's timing (`clock_lanes`).
+    pub(in crate::world) fn follow_lanes(&mut self) {
+        let net = &self.traffic.net;
+        let cache = &mut self.vehicles.eta;
+        if cache.ways.version() == Some(net.version) {
+            return;
+        }
+        let new_ways = net.lane_ways(&self.roads);
+        let new_id = crate::traffic::new_index(&new_ways);
+        let mut old_ways = Vec::new();
+        cache.ways.rebind(net, |old| {
+            old_ways = old;
+            new_ways.clone()
+        });
+        let to_new = |l: crate::traffic::LaneId| old_ways.get(l as usize).and_then(|w| new_id.get(w)).copied();
+        if cache.lanes.version().is_some() {
+            cache.lanes.rebind(net, |old| old.into_iter().filter_map(|(l, v)| Some((to_new(l)?, v))).collect());
+        }
+        if cache.usual.version().is_some() {
+            cache.usual.rebind(net, |old| old.into_iter().filter_map(|(l, v)| Some((to_new(l)?, v))).collect());
+        }
+        if cache.on.version().is_some() {
+            cache.on.rebind(net, |old| old.into_iter().filter_map(|(car, (l, t, whole))| Some((car, (to_new(l)?, t, whole)))).collect());
+        }
+        cache.lanes.for_net(net);
+        cache.usual.for_net(net);
+        cache.on.for_net(net);
+    }
+
     /// [r26-traffic] Seconds to drive `route` now: each lane at the
     /// speeds and queues on it now (`Traffic::route_eta_seconds`), blended
     /// with the time vehicles lately took to drive it end to end, the
@@ -204,7 +240,7 @@ impl World {
         let tick = self.clock.tick;
         let net = &self.traffic.net;
         // Lane times learned on another network (rebuilt this tick, before
-        // `clock_lanes` forgets them) are for other lanes.
+        // `clock_lanes` carries them over) are for other lanes.
         let eta = &self.vehicles.eta;
         let (Some(lanes), Some(usual)) = (eta.lanes.get(net), eta.usual.get(net)) else {
             return live;

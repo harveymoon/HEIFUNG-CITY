@@ -1083,8 +1083,14 @@ pub struct EtaCache {
     ///
     /// [r32-ids] (#16) `on`, `lanes` and `usual` hold lane ids, so each is
     /// bound to its lane network (`NetBound`, saved as the bare map): never
-    /// read on another network.
+    /// read on another network. A rebuild carries them onto the new lanes
+    /// by each lane's lasting key (`ways`, `World::follow_lanes`).
     pub usual: crate::traffic::LaneMap<f32>,
+    /// [r32-ids] (#16) Every lane's lasting key on the network the maps
+    /// above are bound to (`LaneNetwork::lane_ways`). Not saved: made again
+    /// when a load builds the lanes.
+    #[serde(skip)]
+    pub ways: crate::traffic::NetBound<Vec<crate::traffic::LaneWay>>,
 }
 
 /// [r19-midnight] A car chosen at midnight, bought shortly after

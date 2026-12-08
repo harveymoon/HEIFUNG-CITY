@@ -278,6 +278,8 @@ impl World {
         crate::prof!("al_streets_relink", self.streets.relink(&self.roads, self.config.seed));
         crate::prof!("al_rebuild_ground", self.rebuild_ground());
         crate::prof!("al_traffic_rebuild", self.traffic.rebuild(&self.roads));
+        // [r32-ids] (#16) The saved lane times are for these lanes, as saved.
+        self.follow_lanes();
         // [r30-junctions] (migration 14) The lanes were built the old way,
         // as the saved routes number them: the cars sit on them as saved and
         // are then carried onto today's lanes by geometry: a car whose lanes

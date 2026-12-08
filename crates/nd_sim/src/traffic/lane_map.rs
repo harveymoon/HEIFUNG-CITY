@@ -9,10 +9,15 @@
 //! nothing back, and written to, it forgets what it held first. A stale
 //! lane id can never be read after a rebuild.
 //!
+//! What should outlive a rebuild (a lane's learned travel time) is carried
+//! over by the lane's lasting identity, never by its id: see
+//! `World::carry_lane_times` (`world/cars/eta.rs`).
 
-use super::{LaneId, LaneNetwork};
+use super::{LaneId, LaneKind, LaneNetwork};
+use crate::roads::RoadNetwork;
+use glam::Vec2;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// A value holding lane ids of one lane network (`LaneNetwork::version`).
 ///
@@ -90,6 +95,74 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for NetBound<T> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         T::deserialize(d).map(|value| NetBound { version: None, value })
     }
+}
+
+/// A point to the centimetre.
+fn cm(p: Vec2) -> (i32, i32) {
+    ((p.x * 100.0).round() as i32, (p.y * 100.0).round() as i32)
+}
+
+/// [r32-ids] (#16) A street lane as it lasts across rebuilds: its street
+/// piece (the two ends, in the way the lane runs), how many lanes the piece
+/// has that way and which of them it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RoadLaneWay {
+    pub from: (i32, i32),
+    pub to: (i32, i32),
+    pub lanes: u8,
+    pub index: u8,
+}
+
+/// [r32-ids] (#16) A lane as it lasts across rebuilds, whatever its id: a
+/// street lane by its piece (`RoadLaneWay`), a turn through a junction by
+/// the street lanes it joins. A rebuild that keeps the road keeps the key;
+/// a piece split, moved or widened is a new road.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum LaneWay {
+    Road(RoadLaneWay),
+    Turn(RoadLaneWay, RoadLaneWay),
+    /// A lane that is neither (a connector without a street lane at an
+    /// end): by its own two ends.
+    Shape((i32, i32), (i32, i32)),
+}
+
+impl LaneNetwork {
+    /// Every lane's lasting key (`LaneWay`), by lane id; `roads` are the
+    /// roads these lanes were built from.
+    pub fn lane_ways(&self, roads: &RoadNetwork) -> Vec<LaneWay> {
+        let road = |l: LaneId| -> Option<RoadLaneWay> {
+            let LaneKind::Road { segment, forward, index } = self.lanes.get(l as usize)?.kind else { return None };
+            let s = roads.segments.get(segment.0 as usize)?;
+            let (a, b) = (cm(roads.node(s.a).pos), cm(roads.node(s.b).pos));
+            let (from, to, lanes) = if forward { (a, b, s.lanes_fwd) } else { (b, a, s.lanes_bwd) };
+            Some(RoadLaneWay { from, to, lanes, index })
+        };
+        let shape = |l: &super::Lane| {
+            let end = |p: Option<&Vec2>| p.map_or((i32::MIN, i32::MIN), |&p| cm(p));
+            LaneWay::Shape(end(l.points.first()), end(l.points.last()))
+        };
+        self.lanes
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                let way = match l.kind {
+                    LaneKind::Road { .. } => road(i as LaneId).map(LaneWay::Road),
+                    LaneKind::Connector { .. } => l.prev.first().and_then(|&p| road(p)).zip(l.next.first().and_then(|&n| road(n))).map(|(a, b)| LaneWay::Turn(a, b)),
+                };
+                way.unwrap_or_else(|| shape(l))
+            })
+            .collect()
+    }
+}
+
+/// [r32-ids] Lane id by lasting key (`LaneNetwork::lane_ways`; the lower
+/// id where two lanes share one).
+pub fn new_index(ways: &[LaneWay]) -> HashMap<LaneWay, LaneId> {
+    let mut by: HashMap<LaneWay, LaneId> = HashMap::with_capacity(ways.len());
+    for (i, w) in ways.iter().enumerate() {
+        by.entry(*w).or_insert(i as LaneId);
+    }
+    by
 }
 
 #[cfg(test)]
