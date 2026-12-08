@@ -186,7 +186,7 @@ impl World {
             Some(b) => {
                 let Some(x) = self.buildings.get(b) else { return false };
                 let ordinary = x.operating() && x.is_grown() && !x.is_special() && !x.plot.merged() && x.plot.form.is_none() && x.plot.tower.is_none() && x.floors <= MEGABLOCK_BUY_MAX_FLOORS && x.plot.pending_lots.is_empty();
-                ordinary && Some(b) != hq && (self.buyable(b) || x.plot.owner == Some(corp)) && x.business.as_ref().is_none_or(|z| !matches!(z.kind, BusinessKind::TaxiCompany | BusinessKind::CargoHub))
+                ordinary && Some(b) != hq && (self.buyable(b) || x.plot.owner == Some(corp)) && x.business.as_ref().is_none_or(|z| !z.kind.market_role().kept())
             }
         }
     }

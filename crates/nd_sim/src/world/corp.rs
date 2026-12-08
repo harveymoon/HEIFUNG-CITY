@@ -275,7 +275,7 @@ impl World {
                 }
             })
         };
-        let eligible = |b: &Building| b.business.as_ref().is_some_and(|z| !z.closed && !matches!(z.kind, BusinessKind::CargoHub | BusinessKind::Parking)) && b.operating() && !b.is_special();
+        let eligible = |b: &Building| b.business.as_ref().is_some_and(|z| !z.closed && !matches!(z.kind.market_role(), crate::catalogue::MarketRole::CityRun | crate::catalogue::MarketRole::CarPark)) && b.operating() && !b.is_special();
         let mut out: Vec<CompanySize> = Vec::new();
         for (oid, o) in self.estate.owners.iter() {
             // [companies] Local builders and property companies too.
@@ -738,7 +738,7 @@ impl World {
                 Some(z) => {
                     // A going concern: two days open at least, in profit over
                     // its last three.
-                    if z.closed || z.books.len() < 2 || matches!(z.kind, BusinessKind::Parking | BusinessKind::TaxiCompany | BusinessKind::CargoHub) {
+                    if z.closed || z.books.len() < 2 || !z.kind.market_role().going_concern() {
                         continue;
                     }
                     let last = &z.books[z.books.len().saturating_sub(3)..];

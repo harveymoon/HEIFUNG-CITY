@@ -234,7 +234,7 @@ impl World {
         }
         match l.building {
             None => true,
-            Some(b) => self.buyable(b) && self.buildings.get(b).is_some_and(|x| !x.plot.merged() && x.plot.form.is_none() && x.business.as_ref().is_none_or(|z| !matches!(z.kind, BusinessKind::TaxiCompany | BusinessKind::CargoHub))),
+            Some(b) => self.buyable(b) && self.buildings.get(b).is_some_and(|x| !x.plot.merged() && x.plot.form.is_none() && x.business.as_ref().is_none_or(|z| !z.kind.market_role().kept())),
         }
     }
 

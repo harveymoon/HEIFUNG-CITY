@@ -426,19 +426,18 @@ impl World {
             // [dirty-industry] The food chain next to dirty industry loses
             // output on top of what the soil does (`world/dirt.rs`).
             let neighbours = self.adjacency_output_factor(id);
+            // The food chain loses its catalogue `soil_loss` share of output
+            // to ground contamination; field crops follow the soil as well.
+            let soil_loss = kind.row().soil_loss;
             match kind {
-                // Field crops follow the soil; pasture and indoor farms only
-                // mind poison.
-                BusinessKind::GrainFarm | BusinessKind::VertFarm | BusinessKind::Fishery | BusinessKind::CowFarm | BusinessKind::Dairy | BusinessKind::ChickenFarm => {
+                _ if soil_loss > 0.0 => {
                     let contam = self.contamination.over(center, &outline);
                     let factor = neighbours
-                        * match kind {
-                            BusinessKind::GrainFarm => {
-                                let g = ground::sample_area(&self.landscape, center, &outline);
-                                (0.6 + 0.8 * g.fertility) * (1.0 - 0.9 * contam)
-                            }
-                            BusinessKind::CowFarm | BusinessKind::Dairy => 1.0 - 0.7 * contam,
-                            _ => 1.0 - 0.5 * contam,
+                        * if kind == BusinessKind::GrainFarm {
+                            let g = ground::sample_area(&self.landscape, center, &outline);
+                            (0.6 + 0.8 * g.fertility) * (1.0 - soil_loss * contam)
+                        } else {
+                            1.0 - soil_loss * contam
                         };
                     self.scale_output(id, kind, cap, jobs, factor);
                 }

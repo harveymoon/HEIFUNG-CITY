@@ -513,7 +513,7 @@ impl World {
             .filter(|(_, b)| self.trade_allowed(b.lot, bk))
             .filter_map(|(id, b)| {
                 let z = b.business.as_ref()?;
-                if z.kind == bk || z.kind.needs_site() || z.kind.row().rooted || z.kind.is_truck_lot() || matches!(z.kind, BusinessKind::Office | BusinessKind::Parking | BusinessKind::CargoHub) {
+                if z.kind == bk || z.kind.needs_site() || z.kind.row().rooted || z.kind.is_truck_lot() || matches!(z.kind.market_role(), crate::catalogue::MarketRole::Office | crate::catalogue::MarketRole::CarPark | crate::catalogue::MarketRole::CityRun) {
                     return None;
                 }
                 let rank = if z.closed {

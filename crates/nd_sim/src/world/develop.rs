@@ -681,7 +681,7 @@ impl World {
                     // [megablocks] nor a corp's arcology
                     || b.plot.megablock.is_some()
                     // [taxis] a taxi yard and a cargo hub are what they are
-                    || b.business.as_ref().is_some_and(|z| matches!(z.kind, BusinessKind::TaxiCompany | BusinessKind::CargoHub));
+                    || b.business.as_ref().is_some_and(|z| z.kind.market_role().kept());
                 (b.land_use, b.tier, value, b.is_derelict(), full, special)
             };
             let decay = match tier {
@@ -1101,7 +1101,7 @@ impl World {
         let Some(b) = self.buildings.get(bid) else { return };
         let Some(kind) = b.business.as_ref().map(|z| z.kind) else { return };
         let (lu, jobs) = (b.land_use, b.jobs);
-        if matches!(kind, BusinessKind::Office | BusinessKind::Parking | BusinessKind::TaxiCompany) || self.economy.cover_of(kind).is_none_or(|c| c >= COVER_TO_EXPAND) {
+        if kind.market_role() != crate::catalogue::MarketRole::Ordinary || self.economy.cover_of(kind).is_none_or(|c| c >= COVER_TO_EXPAND) {
             return;
         }
         // [r4-leisure] within the sub-zone the player set

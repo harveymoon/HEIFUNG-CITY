@@ -255,7 +255,7 @@ impl World {
     pub(in crate::world) fn publicly_funded(&self, bid: BuildingId) -> bool {
         let Some(b) = self.buildings.get(bid) else { return false };
         let Some(bz) = &b.business else { return false };
-        matches!(bz.kind, BusinessKind::Office | BusinessKind::CargoHub) || b.land_use == LandUse::Civic || self.vehicles.city_lots.contains_key(&bid)
+        bz.kind.market_role().public() || b.land_use == LandUse::Civic || self.vehicles.city_lots.contains_key(&bid)
     }
 
     /// [r15-money] Who pays `cid`'s earnings: their employer (a business,

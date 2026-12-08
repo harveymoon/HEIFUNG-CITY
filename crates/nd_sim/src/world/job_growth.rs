@@ -100,7 +100,7 @@ impl World {
         if !b.units.is_empty() || b.plot.tower.is_some() || b.plot.megablock.is_some() || !matches!(b.plot.form, None | Some(crate::estate::Form::Merged)) || !b.plot.pending_lots.is_empty() {
             return None;
         }
-        if matches!(z.kind, BusinessKind::Parking | BusinessKind::TaxiCompany | BusinessKind::CargoHub) || self.grows_over_land(bid) {
+        if !z.kind.market_role().going_concern() || self.grows_over_land(bid) {
             return None;
         }
         let tick = self.clock.tick;

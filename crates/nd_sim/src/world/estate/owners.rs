@@ -326,7 +326,7 @@ impl World {
         if !b.operating() || !b.is_grown() || b.land_use == LandUse::Park || b.land_use == LandUse::Civic {
             return false;
         }
-        if b.business.as_ref().is_some_and(|z| matches!(z.kind, BusinessKind::TaxiCompany | BusinessKind::CargoHub)) {
+        if b.business.as_ref().is_some_and(|z| z.kind.market_role().kept()) {
             return false;
         }
         // A home bought outright is not for sale while its owners hold it

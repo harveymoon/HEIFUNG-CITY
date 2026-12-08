@@ -327,7 +327,7 @@ impl World {
     pub fn shop_rent(&self, bid: BuildingId) -> f32 {
         let Some(b) = self.buildings.get(bid) else { return 0.0 };
         let Some(z) = &b.business else { return 0.0 };
-        if z.closed || b.land_use == LandUse::Civic || b.land_use == LandUse::Park || b.service.is_some() || b.city_parking || matches!(z.kind, BusinessKind::Office | BusinessKind::CargoHub) {
+        if z.closed || b.land_use == LandUse::Civic || b.land_use == LandUse::Park || b.service.is_some() || b.city_parking || z.kind.market_role().public() {
             return 0.0;
         }
         let host = match b.unit_of {

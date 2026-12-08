@@ -827,6 +827,70 @@ pub struct BusinessRow {
     pub tax: TaxLine,
     /// The jetty it builds on the water (was `World::jetty_kind_for`).
     pub jetty: Option<JettyKind>,
+    /// What the land market may do with it (was the TaxiCompany/CargoHub
+    /// lists in the buyers).
+    pub market_role: MarketRole,
+    /// How it grows once it does well (was `estate::branches`'s label match
+    /// and the in-place lists).
+    pub growth: Growth,
+    /// Share of its output ground contamination costs, per unit of
+    /// contamination (`World::industry_hourly`; the inspector says it).
+    pub soil_loss: f32,
+}
+
+/// A kind's place in the land market: an ordinary trade, or one the
+/// market leaves standing as it is or treats apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarketRole {
+    /// An ordinary trade: bought, sold, rebuilt and grown by the market.
+    Ordinary,
+    /// The city's own trade (a cargo hub): paid for by the city, never
+    /// bought or torn down by the market.
+    CityRun,
+    /// A yard of vehicles that is what it is (a taxi company): never bought
+    /// or torn down by the market.
+    Fleet,
+    /// Office work (the city's offices): paid for by the city, keeps its
+    /// trade when rebuilt.
+    Office,
+    /// A car park: bought like any plot, but no going concern a corp buys
+    /// or a trade that extends.
+    CarPark,
+}
+
+impl MarketRole {
+    /// Stands as what it is: the market never buys it, nor tears it down
+    /// for a new tier.
+    pub const fn kept(self) -> bool {
+        matches!(self, MarketRole::Fleet | MarketRole::CityRun)
+    }
+
+    /// A going concern a corp buys, or a trade that extends its building:
+    /// not a kept yard or a car park.
+    pub const fn going_concern(self) -> bool {
+        matches!(self, MarketRole::Ordinary | MarketRole::Office)
+    }
+
+    /// Its staff are paid for by the city, not out of the takings.
+    pub const fn public(self) -> bool {
+        matches!(self, MarketRole::Office | MarketRole::CityRun)
+    }
+}
+
+/// How a kind grows once it does well.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Growth {
+    /// Closes and rebuilds across the plots it buys.
+    Rebuild,
+    /// Spreads over the empty plots it buys while it stays open (a pit dug
+    /// wider, more wells, more bays).
+    InPlace,
+    /// A farm: fields, pastures and pens, spread in place furthest
+    /// (`FARM_SITE_LOTS`).
+    Farm,
+    /// Opens branches across the city rather than buying the plots next
+    /// door (taxi firms, bakeries' pizza, tow and repair yards).
+    Branches,
 }
 
 /// [r16-tidy] Which of the places to eat or go out a kind is
@@ -909,6 +973,9 @@ const BASE: BusinessRow = BusinessRow {
     leisure: LeisureGroup::None,
     tax: TaxLine::None,
     jetty: None,
+    market_role: MarketRole::Ordinary,
+    growth: Growth::Rebuild,
+    soil_loss: 0.0,
 };
 
 // Inspector lines shared by several kinds.
@@ -932,6 +999,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         specialty: Specialty::Food,
         rooted: true,
         tax: TaxLine::Fixed(TaxCategory::Farming),
+        soil_loss: 0.5,
         ..BASE
     },
     BusinessRow {
@@ -945,6 +1013,8 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         specialty: Specialty::Food,
         rooted: true,
         tax: TaxLine::Fixed(TaxCategory::Farming),
+        growth: Growth::Farm,
+        soil_loss: 0.9,
         ..BASE
     },
     BusinessRow {
@@ -973,6 +1043,8 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         specialty: Specialty::Food,
         rooted: true,
         tax: TaxLine::Fixed(TaxCategory::Farming),
+        growth: Growth::Farm,
+        soil_loss: 0.7,
         ..BASE
     },
     // Milling is automated: a hand runs six of grain an hour. At two the mill added too little to
@@ -1056,6 +1128,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         specialty: Specialty::Food,
         shopfront: true,
         tax: TaxLine::Fixed(TaxCategory::Bakery),
+        growth: Growth::Branches,
         ..BASE
     },
     BusinessRow {
@@ -1097,6 +1170,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         hours: Hours::new(8, 18),
         about: Some("Office work: steady, well-paid jobs. Its staff buy lunch and coffee nearby."),
         specialty: Specialty::Property,
+        market_role: MarketRole::Office,
         ..BASE
     },
     BusinessRow {
@@ -1107,6 +1181,8 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         specialty: Specialty::Motors,
         rooted: true,
         tax: TaxLine::Fixed(TaxCategory::Parking),
+        market_role: MarketRole::CarPark,
+        growth: Growth::InPlace,
         ..BASE
     },
     BusinessRow {
@@ -1118,6 +1194,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         specialty: Specialty::Energy,
         rooted: true,
         tax: TaxLine::Fixed(TaxCategory::Oil),
+        growth: Growth::InPlace,
         ..BASE
     },
     BusinessRow {
@@ -1172,6 +1249,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         rooted: true,
         tax: TaxLine::Fixed(TaxCategory::Fishing),
         jetty: Some(JettyKind::Fishing),
+        soil_loss: 0.5,
         ..BASE
     },
     BusinessRow {
@@ -1198,6 +1276,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         min_area: 500.0,
         specialty: Specialty::Motors,
         tax: TaxLine::Fixed(TaxCategory::Logistics),
+        growth: Growth::Branches,
         ..BASE
     },
     // [tourism] Breakfast: a little of the town's groceries. Rooms are paid for by the night
@@ -1221,6 +1300,8 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         fleet: true,
         specialty: Specialty::Motors,
         rooted: true,
+        market_role: MarketRole::Fleet,
+        growth: Growth::Branches,
         ..BASE
     },
     // Handling fees (`world/cargo_hubs.rs`).
@@ -1234,6 +1315,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         specialty: Specialty::Logistics,
         rooted: true,
         jetty: Some(JettyKind::Cargo),
+        market_role: MarketRole::CityRun,
         ..BASE
     },
     // [economy] Services paid by the job (`world/pressure.rs`), car and bike sales
@@ -1248,6 +1330,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         min_area: 350.0,
         specialty: Specialty::Motors,
         tax: TaxLine::Fixed(TaxCategory::GadgetShop),
+        growth: Growth::Branches,
         ..BASE
     },
     BusinessRow {
@@ -1273,6 +1356,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         grows_yards: true,
         specialty: Specialty::Industry,
         tax: TaxLine::Fixed(TaxCategory::Logistics),
+        growth: Growth::Branches,
         ..BASE
     },
     BusinessRow {
@@ -1286,6 +1370,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         specialty: Specialty::Motors,
         shopfront: true,
         tax: TaxLine::Fixed(TaxCategory::GadgetShop),
+        growth: Growth::Branches,
         ..BASE
     },
     // A job adds about 50 a day at base prices (7 an hour of value added at `JOB_RATE`), like the
@@ -1303,6 +1388,8 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         specialty: Specialty::Food,
         rooted: true,
         tax: TaxLine::Fixed(TaxCategory::Farming),
+        growth: Growth::Farm,
+        soil_loss: 0.7,
         ..BASE
     },
     BusinessRow {
@@ -1318,6 +1405,8 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         specialty: Specialty::Food,
         rooted: true,
         tax: TaxLine::Fixed(TaxCategory::Farming),
+        growth: Growth::Farm,
+        soil_loss: 0.5,
         ..BASE
     },
     BusinessRow {
@@ -1348,6 +1437,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         specialty: Specialty::Industry,
         rooted: true,
         tax: TaxLine::Fixed(TaxCategory::Oil),
+        growth: Growth::InPlace,
         ..BASE
     },
     // Berth fees (`world/waterfront.rs`).
@@ -1523,6 +1613,7 @@ pub const BUSINESSES: [BusinessRow; BusinessKind::COUNT] = [
         about: Some("Factory farming: livestock out by the lorryload for the slaughterhouses{dirt}."),
         specialty: Specialty::Food,
         tax: TaxLine::Fixed(TaxCategory::Farming),
+        growth: Growth::Farm,
         ..BASE
     },
     BusinessRow {
@@ -3471,5 +3562,49 @@ mod tests {
                 println!("  {}: {}", st.label(), describe_load(&v));
             }
         }
+    }
+
+    /// [r32-econ] The market roles and growth column say what the old
+    /// lists said (the TaxiCompany/CargoHub lists in the buyers, the label
+    /// match in `estate::branches`, the in-place and farm lists).
+    #[test]
+    fn market_role_and_growth_columns_match_the_old_lists() {
+        use BusinessKind as K;
+        for b in BUSINESSES.iter() {
+            let k = b.kind;
+            assert_eq!(b.market_role.kept(), matches!(k, K::TaxiCompany | K::CargoHub), "{k:?}");
+            assert_eq!(!b.market_role.going_concern(), matches!(k, K::Parking | K::TaxiCompany | K::CargoHub), "{k:?}");
+            assert_eq!(b.market_role.public(), matches!(k, K::Office | K::CargoHub), "{k:?}");
+            assert_eq!(b.growth == Growth::Farm, matches!(k, K::GrainFarm | K::Dairy | K::CowFarm | K::ChickenFarm | K::Feedlot), "{k:?}");
+            assert_eq!(matches!(b.growth, Growth::InPlace | Growth::Farm), matches!(k, K::StripMine | K::OilWell | K::GrainFarm | K::Dairy | K::CowFarm | K::ChickenFarm | K::Feedlot | K::Parking), "{k:?}");
+            assert_eq!(b.growth == Growth::Branches, matches!(k, K::TaxiCompany | K::Bakery | K::TowYard) || matches!(b.label, "car repair shop" | "bike shop" | "trash company"), "{k:?}");
+            assert!((0.0..=1.0).contains(&b.soil_loss), "{k:?}");
+        }
+    }
+
+    /// [r32-econ] Refactor rule 1: what the market may do with a kind is
+    /// its `market_role` column, not a `matches!` list of kinds in the
+    /// buyers.
+    #[test]
+    fn no_taxi_and_cargo_hub_lists_outside_the_catalogue() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![root];
+        let mut bad = Vec::new();
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("catalogue.rs") {
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    for (i, l) in text.lines().enumerate() {
+                        if l.contains("matches!(") && l.contains("TaxiCompany") && l.contains("CargoHub") {
+                            bad.push(format!("{}:{}", p.display(), i + 1));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "use `BusinessKind::market_role` instead: {bad:?}");
     }
 }
