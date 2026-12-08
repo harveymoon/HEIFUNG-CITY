@@ -23,7 +23,7 @@ pub(super) struct LandscapeRender {
     pub(super) tiles: Option<nd_procgen::terrain::LandscapeTiles>,
     pub(super) tile_ents: Vec<Option<Entity>>,
     /// [refactor/app] The counters `signature` was hashed under.
-    pub(super) gate: Gate<(u64, u64, u64, usize, usize, u64, bool, u64, u64)>,
+    pub(super) gate: Gate<(u64, u64, u64, usize, usize, u64, bool, u64, u64, u64)>,
     /// [economy] One mesh per `ShipKind` (freighter, ferry, trawler, yacht, sailboat).
     pub(super) ship_meshes: Option<[Handle<Mesh>; 6]>,
     /// Each drawn ship and the kind its mesh shows.

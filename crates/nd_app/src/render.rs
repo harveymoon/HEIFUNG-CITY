@@ -413,7 +413,7 @@ struct RenderState {
     /// buckets it was generated from.
     vacant_chunks: HashMap<ChunkKey, (u64, Vec<Entity>)>,
     /// Roads version and zone count the open-ground scatter was built for.
-    scatter_signature: Option<(u64, usize, u64, u64)>,
+    scatter_signature: Option<(u64, usize, u64, u64, u64)>,
     /// Which chunk each drawn building sits in, so a changed or removed
     /// building can mark its chunk dirty.
     /// [r10-chunk-hitch] With the layer of the chunk it is drawn in.
