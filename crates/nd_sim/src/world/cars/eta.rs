@@ -128,7 +128,9 @@ impl World {
 
     /// [r26-traffic] The route a car pulling out at `from` takes to `to`:
     /// exactly as `drive_from_spot_with` plans it (`either`: off either
-    /// side of a two-way street, to either side at the far end).
+    /// side of a two-way street, to either side at the far end). (Tests
+    /// compare the ETA's route with it.)
+    #[cfg(test)]
     pub(in crate::world) fn drive_route(&self, from: (SegmentId, Vec2), to: (SegmentId, Vec2), either: bool) -> Option<(Vec<LaneId>, f32, f32)> {
         let best = if either { self.route_either_side(from.0, from.1, to.0, to.1) } else { None };
         best.or_else(|| self.route_any_lane(from.0, from.1, to.0, to.1))

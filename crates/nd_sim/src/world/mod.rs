@@ -498,6 +498,8 @@ mod economy_tests;
 mod ledger_tests;
 #[cfg(test)]
 mod wander_kerb_tests;
+#[cfg(test)]
+mod lot_keys_tests;
 // [r31-people] Chats that lead to actions; gifts that ease money worries.
 mod talk_actions;
 pub use talk_actions::action_phrase as talk_action_phrase;
