@@ -192,7 +192,7 @@ impl RoadNetwork {
     /// at most) until it reaches a two-way street, a ring or another
     /// highway. So a one-way street in town is never a ramp, nor is a
     /// one-way couplet that happens to start at a slip road's end.
-    pub fn classify(&mut self) {
+    pub fn classify_all(&mut self) {
         for i in 0..self.segments.len() {
             let ring = self.ring_of_segment(SegmentId(i as u32)).is_some();
             self.segments[i].ring = ring;
@@ -205,6 +205,12 @@ impl RoadNetwork {
                 stack.extend(n.segments.iter().copied().filter(|&s| one_way(&self.segments[s.0 as usize])));
             }
         }
+        self.spread_ramps(&mut stack);
+    }
+
+    /// Mark the slip roads from `stack` outwards (see `classify_all`).
+    pub(super) fn spread_ramps(&mut self, stack: &mut Vec<SegmentId>) {
+        let one_way = |s: &Segment| s.alive && s.spec().laying().eases_ramp_ends();
         while let Some(sid) = stack.pop() {
             if self.segments[sid.0 as usize].ramp {
                 continue;

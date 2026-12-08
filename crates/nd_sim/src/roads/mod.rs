@@ -7,10 +7,13 @@ use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
+pub use diff::{RoadDiff, DIFF_CELL, DIFF_REACH};
 
 pub use crate::geom::{project_on_segment, segment_intersection, segment_intersection_closed};
 
 mod build;
+mod diff;
+mod index;
 mod grade;
 mod path;
 mod profile;
@@ -262,6 +265,23 @@ pub struct RoadNetwork {
     /// line each, for the plan's warnings. Not saved.
     #[serde(skip)]
     pub faults: Vec<String>,
+    /// [r32-edit] Grid over the nodes (`index.rs`), built on the first
+    /// query and kept up to date by `push_node`.
+    #[serde(skip)]
+    node_index: OnceLock<index::NodeGrid>,
+    /// [r32-edit] Pieces made, killed or moved since the derived flags
+    /// were last set, and the nodes and pieces pushed since (`classify`).
+    #[serde(skip)]
+    dirty: Vec<u32>,
+    #[serde(skip)]
+    pushed: (usize, usize),
+    #[serde(skip)]
+    classified: Option<index::Classified>,
+    /// [r32-edit] (Step 6.3) What the rebuild that made this network
+    /// changed from the one before (`World::rebuild_from_master`): empty
+    /// for a network laid otherwise (a load) or unchanged by an implement.
+    #[serde(skip)]
+    pub changed: std::sync::Arc<RoadDiff>,
 }
 
 impl RoadNetwork {

@@ -210,7 +210,7 @@ impl World {
                 (s.a.0 as usize, s.b.0 as usize, a.distance(b), segment_grade(roads, s))
             })
             .collect();
-        let crossings = roads.grade_crossings();
+        let crossings = crate::prof!("gh.crossings", roads.grade_crossings());
         let seg_z = |z: &[f32], (sid, t): (SegmentId, f32)| {
             let s = roads.segment(sid);
             z[s.a.0 as usize] + (z[s.b.0 as usize] - z[s.a.0 as usize]) * t
@@ -265,7 +265,7 @@ impl World {
         }
         self.relief = !flat || z.iter().any(|h| h.abs() > 1e-3) || self.roads.alive_segments().any(|(_, s)| s.bridge);
         self.road_z = z;
-        self.road_inner = inner_heights(&self.landscape, &self.roads, &self.road_z, floor, &crossings);
+        self.road_inner = crate::prof!("gh.inner", inner_heights(&self.landscape, &self.roads, &self.road_z, floor, &crossings));
         // [stable-parcels] The player's buildings' ground is levelled last.
         let mut locked: Vec<LotId> = self.lots.iter().filter(|(_, l)| self.is_city_ground(l)).map(|(id, _)| id).collect();
         locked.sort();

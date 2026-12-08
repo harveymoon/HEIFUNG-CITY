@@ -430,3 +430,55 @@ fn a_path_end_snapped_to_any_pavement_lands_on_its_street() {
         assert!(net.end_landing(Vec2::new(20.0, 12.0), RoadKind::Street).is_none(), "{lanes}+{lanes}: a street's end 12 m off");
     }
 }
+
+/// [r32-edit] (Step 6.1) The flags laying works out for the pieces it
+/// touched (`classify`) are the flags of a full pass (`classify_all`), after
+/// every way of a city of highways, slip roads, one-way streets and a ring;
+/// and the node grid finds every node a scan finds.
+#[test]
+fn laying_classifies_only_what_it_touched_and_gets_the_full_flags() {
+    let mut net = RoadNetwork::default();
+    net.rings.push(Ring { center: Vec2::new(300.0, 300.0), radius: 30.0, lanes: 1, level: 0.0 });
+    let mut seed = 7u32;
+    let mut rnd = |m: f32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / (1u32 << 24) as f32 * m
+    };
+    let flags = |n: &RoadNetwork| n.segments.iter().map(|s| (s.ring, s.ramp)).collect::<Vec<_>>();
+    for k in 0..160 {
+        let a = Vec2::new(rnd(800.0) - 100.0, rnd(800.0) - 100.0);
+        let b = a + Vec2::new(rnd(400.0) - 200.0, rnd(400.0) - 200.0);
+        let c = b + Vec2::new(rnd(200.0) - 100.0, rnd(200.0) - 100.0);
+        match k % 7 {
+            0 => net.add_polyline(&[a, b, c], 3, 0),
+            1 | 2 => net.add_polyline(&[a, b], 1, 0),
+            3 => net.add_polyline_kind(&[a, b], 0, 0, RoadKind::Path),
+            4 => {
+                // A piece of the ring.
+                let o = Vec2::new(300.0, 300.0);
+                let pts: Vec<Vec2> = (0..4).map(|i| o + Vec2::from_angle(i as f32 * 0.4 + rnd(6.0)) * 30.0).collect();
+                net.add_polyline(&pts, 1, 0)
+            }
+            _ => net.add_polyline(&[a, b, c], 1, 1),
+        };
+        if k % 11 == 0 {
+            net.weld_close_street_nodes();
+            net.classify();
+        }
+        let mut full = net.clone();
+        full.classify_all();
+        let (fa, fb) = (flags(&net), flags(&full));
+        if let Some(i) = (0..fa.len()).find(|&i| fa[i] != fb[i]) {
+            let s = &net.segments[i];
+            panic!("after way {k} ({}): piece {i} of {} {:?} vs {:?}: alive {} lanes {}/{} kind {:?} a {:?} b {:?} on {:?}", k % 7, fa.len(), fa[i], fb[i], s.alive, s.lanes_fwd, s.lanes_bwd, s.kind, net.node(s.a), net.node(s.b), net.ring_of_segment(SegmentId(i as u32)));
+        }
+    }
+    assert!(net.segments.iter().any(|s| s.alive && s.ramp), "some slip roads");
+    for _ in 0..300 {
+        let p = Vec2::new(rnd(1000.0) - 200.0, rnd(1000.0) - 200.0);
+        let r = rnd(40.0);
+        let grid: Vec<u32> = net.nodes_near(p, r).into_iter().filter(|&i| net.nodes[i as usize].pos.distance(p) <= r).collect();
+        let scan: Vec<u32> = (0..net.nodes.len() as u32).filter(|&i| net.nodes[i as usize].pos.distance(p) <= r).collect();
+        assert_eq!(grid, scan);
+    }
+}

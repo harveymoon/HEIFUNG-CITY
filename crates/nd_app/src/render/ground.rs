@@ -112,7 +112,7 @@ pub(super) fn sync_scatter(
     // roads as they were, and its forest and scrub must still be grown.
     // [r31-island] (PT31-1) And the ground cleared for what is built
     // outside the zones: an airfield, a port, a car park put down.
-    let signature = (w.roads.version, w.zones.len(), w.landscape.version(), cleared_key.1);
+    let signature = (w.roads.version, w.zones.len(), w.landscape.version(), cleared_key.1, w.ground.version());
     if state.scatter_signature == Some(signature) && !assets.palette_changed && !sim.full_rebuild {
         return;
     }

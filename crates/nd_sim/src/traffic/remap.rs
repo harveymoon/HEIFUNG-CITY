@@ -52,6 +52,56 @@ fn lane_key(l: &Lane) -> LaneKey {
     (q(a.x), q(a.y), q(b.x), q(b.y), q(l.length))
 }
 
+/// [r32-edit] The lanes' bounding boxes and a grid over them, made once per
+/// carry: finding the lanes near a car scanned every lane in the city for
+/// each of the hundreds of cars an edit reroutes.
+pub(super) struct LaneBoxes {
+    boxes: Vec<(Vec2, Vec2)>,
+    cells: HashMap<(i32, i32), Vec<u32>>,
+}
+
+const LANE_BOX_CELL: f32 = 32.0;
+
+impl LaneBoxes {
+    fn cell(p: Vec2) -> (i32, i32) {
+        ((p.x / LANE_BOX_CELL).floor() as i32, (p.y / LANE_BOX_CELL).floor() as i32)
+    }
+
+    pub(super) fn new(lanes: &[Lane]) -> Self {
+        let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        let boxes: Vec<(Vec2, Vec2)> = lanes.iter().map(|l| l.points.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), q| (lo.min(*q), hi.max(*q)))).collect();
+        for (i, (l, &(lo, hi))) in lanes.iter().zip(&boxes).enumerate() {
+            if l.points.len() < 2 {
+                continue;
+            }
+            let (c0, c1) = (Self::cell(lo), Self::cell(hi));
+            for x in c0.0..=c1.0 {
+                for y in c0.1..=c1.1 {
+                    cells.entry((x, y)).or_default().push(i as u32);
+                }
+            }
+        }
+        LaneBoxes { boxes, cells }
+    }
+
+    /// Lanes whose box may come within `reach` of `p`, ascending.
+    fn near(&self, p: Vec2, reach: f32) -> Vec<u32> {
+        let m = Vec2::splat(reach + 0.01);
+        let (c0, c1) = (Self::cell(p - m), Self::cell(p + m));
+        let mut out: Vec<u32> = Vec::new();
+        for x in c0.0..=c1.0 {
+            for y in c0.1..=c1.1 {
+                if let Some(v) = self.cells.get(&(x, y)) {
+                    out.extend_from_slice(v);
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+}
+
 impl LaneNetwork {
     /// Can a vehicle go straight from `a` to `b` on this network: through
     /// a connector or by changing into the lane beside it?
@@ -61,15 +111,18 @@ impl LaneNetwork {
     }
 
     /// Lanes running the way of `dir` within `reach` of `p`, nearest first,
-    /// as `(lane, distance along, distance from)`.
-    fn lanes_near(&self, p: Vec2, dir: Vec2, reach: f32) -> Vec<(LaneId, f32, f32)> {
+    /// as `(lane, distance along, distance from)`. [r32-edit] Only the lanes
+    /// whose box is in reach (`LaneBoxes`), as a scan of every lane finds them.
+    fn lanes_near(&self, boxes: &LaneBoxes, p: Vec2, dir: Vec2, reach: f32) -> Vec<(LaneId, f32, f32)> {
+        crate::prof_scope!("tr.lanes_near");
         let mut out: Vec<(LaneId, f32, f32)> = Vec::new();
-        for (i, l) in self.lanes.iter().enumerate() {
+        for i in boxes.near(p, reach) {
+            let l = &self.lanes[i as usize];
             if l.points.len() < 2 {
                 continue;
             }
             // Cheap reject on the bounding box first.
-            let (lo, hi) = l.points.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), q| (lo.min(*q), hi.max(*q)));
+            let (lo, hi) = boxes.boxes[i as usize];
             if p.x < lo.x - reach || p.y < lo.y - reach || p.x > hi.x + reach || p.y > hi.y + reach {
                 continue;
             }
@@ -92,8 +145,8 @@ impl Traffic {
     /// one (a driver, a service unit, a taxi firm) still finds it.
     pub fn rebuild_carrying(&mut self, roads: &RoadNetwork) -> CarryReport {
         let old = std::mem::take(&mut self.net.lanes);
-        self.rebuild(roads);
-        self.carry_from(&old, false)
+        crate::prof!("tr.rebuild", self.rebuild(roads));
+        crate::prof!("tr.carry", self.carry_from(&old, false))
     }
 
     /// [r30-junctions] Carry every vehicle from the lanes `old` (on which
@@ -115,11 +168,15 @@ impl Traffic {
                 by_key.entry(lane_key(l)).or_insert(i as LaneId);
             }
         }
-        let same = |lane: LaneId| old.get(lane as usize).filter(|l| l.points.len() >= 2).and_then(|l| by_key.get(&lane_key(l)).copied());
+        // [r32-edit] Each old lane's new id, once (it was worked out again
+        // for every lane of every car's route).
+        let same_of: Vec<Option<LaneId>> = old.iter().map(|l| if l.points.len() >= 2 { by_key.get(&lane_key(l)).copied() } else { None }).collect();
+        let same = |lane: LaneId| same_of.get(lane as usize).copied().flatten();
+        let boxes = LaneBoxes::new(&self.net.lanes);
         let mut report = CarryReport::default();
         let ids: Vec<CarId> = self.cars.keys().collect();
         for id in ids {
-            match self.carry(old, id, &same, renumber) {
+            match self.carry(old, &boxes, id, &same, renumber) {
                 Some((route, s, s_end, rerouted)) => {
                     let car = &mut self.cars[id];
                     let lane = route[0];
@@ -159,7 +216,7 @@ impl Traffic {
 
     /// Where car `id` goes on the new lanes: `(route, s, s_end, rerouted)`,
     /// or None when there is no lane left under it or no way on.
-    fn carry(&self, old: &[Lane], id: CarId, same: &impl Fn(LaneId) -> Option<LaneId>, renumber: bool) -> Option<(Vec<LaneId>, f32, f32, bool)> {
+    fn carry(&self, old: &[Lane], boxes: &LaneBoxes, id: CarId, same: &impl Fn(LaneId) -> Option<LaneId>, renumber: bool) -> Option<(Vec<LaneId>, f32, f32, bool)> {
         let car = &self.cars[id];
         let &here = car.route.get(car.idx)?;
         // The lane under it: the same one, or the lanes running its way
@@ -171,7 +228,7 @@ impl Traffic {
             Some(l) => vec![(l, car.s.min(self.net.lanes[l as usize].length), false)],
             None => {
                 let heading = Vec2::new(car.heading.cos(), car.heading.sin());
-                self.net.lanes_near(car.pos, heading, CARRY_REACH).into_iter().take(4).map(|(l, s, _)| (l, s, true)).collect()
+                self.net.lanes_near(boxes, car.pos, heading, CARRY_REACH).into_iter().take(4).map(|(l, s, _)| (l, s, true)).collect()
             }
         };
         if renumber {
@@ -194,7 +251,7 @@ impl Traffic {
         }
         // A new route to where it was going: from the nearest lane as
         // before r30, and only if there is none from there, from the next.
-        under.iter().find_map(|&(lane, s, _)| self.route_to_old_goal(old, car, lane, s, same).map(|(route, s_end)| (route, s, s_end, true)))
+        under.iter().find_map(|&(lane, s, _)| self.route_to_old_goal(old, boxes, car, lane, s, same).map(|(route, s_end)| (route, s, s_end, true)))
     }
 
     /// [r30-junctions] The car's route ahead on the new lanes, numbered
@@ -253,7 +310,8 @@ impl Traffic {
     /// A route from `lane` at `s` to where the car's old route ended: the
     /// same last lane if it survived, else the nearest lanes running the
     /// same way near the old end point.
-    fn route_to_old_goal(&self, old: &[Lane], car: &Car, lane: LaneId, s: f32, same: &impl Fn(LaneId) -> Option<LaneId>) -> Option<(Vec<LaneId>, f32)> {
+    fn route_to_old_goal(&self, old: &[Lane], boxes: &LaneBoxes, car: &Car, lane: LaneId, s: f32, same: &impl Fn(LaneId) -> Option<LaneId>) -> Option<(Vec<LaneId>, f32)> {
+        crate::prof_scope!("tr.old_goal");
         let last = *car.route.last()?;
         let old_last = old.get(last as usize)?;
         let (goal_pt, goal_dir) = old_last.point_at(car.s_end);
@@ -261,7 +319,7 @@ impl Traffic {
         if let Some(g) = same(last) {
             goals.push((g, car.s_end));
         }
-        for (g, gs, _) in self.net.lanes_near(goal_pt, goal_dir, GOAL_REACH).into_iter().take(6) {
+        for (g, gs, _) in self.net.lanes_near(boxes, goal_pt, goal_dir, GOAL_REACH).into_iter().take(6) {
             if !goals.iter().any(|&(x, _)| x == g) {
                 goals.push((g, gs));
             }

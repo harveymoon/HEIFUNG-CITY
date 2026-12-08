@@ -77,15 +77,21 @@ impl World {
         if roads_changed {
             // Player arrows note where they stand before ids are renumbered.
             self.traffic.anchor_lane_use(&self.roads);
+            // [r32-edit] (Step 6.3) What changed, for what follows the roads.
+            roads.changed = std::sync::Arc::new(crate::prof!("rb.diff", crate::roads::RoadDiff::between(&self.roads, &roads)));
             roads.version = self.roads.version + 1;
             self.roads.set(roads);
             self.mark_bridges();
             self.rebuild_road_components();
             self.streets.update(&self.roads, self.config.seed);
         } else {
-            // Still a new version: the app regrades and redraws the ground
-            // and lots on it (lot pads change with the zoning).
-            self.roads.version += 1;
+            // [r32-edit] (Step 6.3) The roads as they were: their version
+            // stays, so nothing keyed on it (the street meshes, the routes'
+            // caches) is redone for a zoning implement. The ground and lots
+            // on it are redrawn by their own versions (`ground`, `lots`).
+            if !self.roads.changed.is_empty() {
+                self.roads.changed = Default::default();
+            }
         }
         self.roads.faults = faults;
 

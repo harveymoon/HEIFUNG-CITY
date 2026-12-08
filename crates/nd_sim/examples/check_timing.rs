@@ -82,10 +82,23 @@ fn main() {
         let impact = w.plan_impact(&check);
         let guard = ms(t);
         sections("impact");
+        // [r32-edit] Walkers sent on by the reroute, and as many as judging
+        // every walker sends on (before the changed area).
+        let full_sent = {
+            let mut f = w.clone();
+            World::probe_full_reroute(true);
+            let before = f.peds.closed_way_reroutes_total;
+            let _ = f.try_implement();
+            World::probe_full_reroute(false);
+            f.peds.closed_way_reroutes_total - before
+        };
+        sections("");
+        let sent0 = w.peds.closed_way_reroutes_total;
         let t = Instant::now();
         let ok = w.try_implement();
         let imp = ms(t);
         sections("implement");
+        println!("  walkers sent on: {} (judging everyone: {full_sent}); road diff: {} added, {} removed, {} reshaped, {} cells", w.peds.closed_way_reroutes_total - sent0, w.roads.changed.added.len(), w.roads.changed.removed.len(), w.roads.changed.reshaped.len(), w.roads.changed.cell_count());
         println!(
             "road {k} ({:.0},{:.0})->({:.0},{:.0}): add {add:.0} ms, check {first:.0} ms, impact {guard:.0} ms, implement {imp:.0} ms; lost {} refusal {:?} ok {}",
             p.x,
@@ -138,6 +151,52 @@ fn main() {
         }
         sections("drag");
         println!("edit drag {k} (gesture {}): per frame {:?} ms", id.0, frames.iter().map(|x| x.round()).collect::<Vec<_>>());
+    }
+
+    // [r32-edit] One edit of each kind, each on a fresh copy of the city:
+    // Enter (the trial check) and implement, with the implement's steps.
+    if std::env::var_os("ND_KINDS").is_some() {
+        let pick = |k: usize| streets[(streets.len() * (2 * k + 1) / 11).min(streets.len() - 1)];
+        let road_ids: Vec<_> = loaded.master.gestures.iter().filter(|(_, g)| matches!(g, Gesture::Road { kind: RoadKind::Street, points, .. } if points.len() == 2)).map(|(id, _)| *id).collect();
+        for kind in ["street", "dead end", "roundabout", "bulldoze", "zoning"] {
+            for k in 0..2 {
+                let (a, b) = pick(k + 2 * ["street", "dead end", "roundabout", "bulldoze", "zoning"].iter().position(|x| *x == kind).unwrap_or(0));
+                let mid = a.lerp(b, 0.5);
+                let dir = (b - a).normalize_or_zero();
+                let side = Vec2::new(-dir.y, dir.x);
+                let mut w = loaded.clone();
+                let road = |pts: Vec<Vec2>| Gesture::Road { points: pts, lanes_fwd: 1, lanes_bwd: 1, curved: false, kind: RoadKind::Street, elevation: Vec::new(), car_only: None };
+                match kind {
+                    "street" => {
+                        w.add_gesture(road(vec![mid, mid + side * 120.0, mid + side * 120.0 + dir * 80.0]));
+                    }
+                    "dead end" => {
+                        w.add_gesture(road(vec![mid, mid - side * 40.0]));
+                    }
+                    "roundabout" => {
+                        let _ = w.add_roundabout(mid, 20.0, 1);
+                    }
+                    "bulldoze" => {
+                        let id = road_ids[(road_ids.len() * (3 * k + 1) / 7).min(road_ids.len() - 1)];
+                        w.remove_gesture(id);
+                    }
+                    _ => {
+                        let c = mid + side * 25.0;
+                        w.add_gesture(Gesture::Zone { polygon: vec![c, c + Vec2::new(50.0, 0.0), c + Vec2::new(50.0, 50.0), c + Vec2::new(0.0, 50.0)], land_use: LandUse::Commercial });
+                    }
+                }
+                sections("");
+                let t = Instant::now();
+                let check = w.active_project_check();
+                let enter = ms(t);
+                sections("");
+                let t = Instant::now();
+                let ok = w.try_implement();
+                let imp = ms(t);
+                println!("{kind} {k} at ({:.0},{:.0}): Enter {enter:.0} ms, implement {imp:.0} ms, ok {}, refusal {:?}", mid.x, mid.y, ok.is_ok(), check.refusal.map(|s| s.chars().take(50).collect::<String>()));
+                sections("steps");
+            }
+        }
     }
 
     // A zoning brush stroke: six dabs of 60 m squares along a street.

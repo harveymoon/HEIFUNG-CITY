@@ -177,3 +177,26 @@ r28-plancheck: the drag frame shows only the laid preview).
 4. `carry_traffic` rebuilds every lane (215-250 ms); Step 6.3's RoadDiff.
 5. `reroute_off_closed_ways` (195-240 ms) on every implement.
 6. Street meshes redrawn whole (review #18).
+
+## 7. r32-edit (refactor Step 6.1 + 6.3), 2026-12-07
+
+- Laying: a node grid (`roads/index.rs`) for the snaps and the
+  through-a-node test, and the ring/slip-road flags worked out only for the
+  pieces a laying touched (`classify`; the full pass is `classify_all`).
+  DC2 d68: 152 -> 45 ms a lay; mend_curves 81 -> 29 ms, mend_junctions
+  137 -> 80 ms. Pure refactor (fingerprints after implement unchanged).
+- `RoadDiff {added, removed, reshaped}` (`roads/diff.rs`) from every
+  implement that changes roads, left on the new network
+  (`RoadNetwork::changed`).
+- Consumers: the closed-ways reroute judges only walkers with a leg where
+  the walk graph (`walk_changes`) or the roads changed (300-380 -> 176 ms;
+  behaviour change, see todo); the cars are carried with a lane grid and
+  one map from old to new lanes (339 -> 145-164 ms; pure refactor); a
+  zoning-only implement keeps `roads.version` (the street meshes stay; the
+  terrain and scrub follow `ground.version()`).
+- Section 3 now, one new street on DC2 d68: implement 1,660 -> 1,284 ms,
+  Enter 1,949 -> 1,593 ms (`check_timing` ND_KINDS=1; all kinds in todo.md).
+- Still whole-city: the ground regrade (~340 ms), the walk graph build
+  (~160 ms) and its route index (~50 ms), the lane network (~45 ms), the
+  routes of cars over the edited street (~135 ms), mend_junctions' check
+  lay (~75 ms). Section 6 items 3, 5 (in part) and 4 (in part) are done.
