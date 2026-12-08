@@ -72,7 +72,7 @@ impl World {
     pub(super) fn waterfront_daily(&mut self) {
         let docks: Vec<(BuildingId, PortKind, Vec2)> = self.ports.ports.values().filter(|p| p.kind.business().is_some()).filter_map(|p| p.building.map(|b| (b, p.kind, p.center))).collect();
         for &(b, kind, _) in &docks {
-            let relet = self.buildings.get(b).and_then(|x| x.business.as_ref()).is_none_or(|z| z.closed && z.broke_days >= 3);
+            let relet = self.buildings.get(b).and_then(|x| x.business()).is_none_or(|z| z.closed && z.broke_days >= 3);
             if relet && self.buildings.contains_key(b) {
                 self.lease_dock(b, kind, true);
             }
@@ -80,7 +80,7 @@ impl World {
         let mut fees_total = 0.0;
         // [pt-visual] Each billionaire keeps a superyacht at the large
         // marina nearest home (fictional people: the town's own elite).
-        let large: Vec<(BuildingId, Vec2)> = docks.iter().filter(|(b, k, _)| *k == PortKind::MarinaLarge && self.buildings.get(*b).and_then(|x| x.business.as_ref()).is_some_and(|z| !z.closed)).map(|(b, _, at)| (*b, *at)).collect();
+        let large: Vec<(BuildingId, Vec2)> = docks.iter().filter(|(b, k, _)| *k == PortKind::MarinaLarge && self.buildings.get(*b).and_then(|x| x.business()).is_some_and(|z| !z.closed)).map(|(b, _, at)| (*b, *at)).collect();
         let mut supers: std::collections::HashMap<BuildingId, u8> = std::collections::HashMap::new();
         if !large.is_empty() {
             for e in &self.estate.elites {
@@ -95,7 +95,7 @@ impl World {
         let owners_all = self.marina_owners();
         let mut moored: Vec<(BuildingId, crate::ports::Moored)> = Vec::new();
         for (b, kind, _) in docks {
-            if !kind.is_marina() || self.buildings.get(b).and_then(|x| x.business.as_ref()).is_none_or(|z| z.closed) {
+            if !kind.is_marina() || self.buildings.get(b).and_then(|x| x.business()).is_none_or(|z| z.closed) {
                 if kind.is_marina() {
                     moored.push((b, crate::ports::Moored::default()));
                 }
@@ -114,7 +114,7 @@ impl World {
                     fees += self.transfer(Account::Household(h), to, fee, Kind::Fees);
                 }
             }
-            if let Some(z) = self.buildings.get_mut(b).and_then(|x| x.business.as_mut()) {
+            if let Some(z) = self.buildings.get_mut(b).and_then(|x| x.business_mut()) {
                 z.revenue_today += fees;
             }
             fees_total += fees;

@@ -650,7 +650,7 @@ impl World {
         let mut order: Vec<(BuildingId, bool, crate::buildings::Tier, f32)> = self
             .buildings
             .iter()
-            .map(|(id, b)| (id, b.business.as_ref().is_some_and(|z| !z.closed && super::food_need::feeds_people(z.kind)), b.tier, crate::power::demand_at(b, hour, temp)))
+            .map(|(id, b)| (id, b.business().is_some_and(|z| !z.closed && super::food_need::feeds_people(z.kind)), b.tier, crate::power::demand_at(b, hour, temp)))
             .collect();
         order.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.cmp(&a.2)).then(b.3.total_cmp(&a.3)));
         order.into_iter().map(|(id, _, _, d)| (id, d)).collect()

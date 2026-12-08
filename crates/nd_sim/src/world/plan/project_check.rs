@@ -490,7 +490,7 @@ impl World {
                         // it is low enough to fit under (a building of
                         // storeys: a plant, a station or a dock is taller
                         // than its floors say, and is never built over).
-                        let storeys = |b: &Building| b.service.is_some() || b.depot || b.metro || b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::CargoHub);
+                        let storeys = |b: &Building| b.service.is_some() || b.depot || b.metro || b.business().is_some_and(|z| z.kind == BusinessKind::CargoHub);
                         if la.min(lb) >= crate::pillars::SPAN_LEVEL && self.buildings.get(*id).is_some_and(|b| storeys(b) && b.floors <= crate::pillars::floors_under(la.min(lb))) {
                             continue;
                         }

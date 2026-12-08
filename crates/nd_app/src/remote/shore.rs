@@ -49,7 +49,7 @@ pub fn beach_json(w: &World, b: BuildingId, s: &BeachState) -> Value {
 pub fn jetty_json(w: &World, b: BuildingId, j: &Jetty) -> Value {
     let owner = w.buildings.get(b);
     json!({
-        "building": key_str(b), "name": owner.map(|x| x.name.clone()), "business": owner.and_then(|x| x.business.as_ref()).map(|z| z.kind.label()),
+        "building": key_str(b), "name": owner.map(|x| x.name.clone()), "business": owner.and_then(|x| x.business()).map(|z| z.kind.label()),
         "kind": j.kind.label(), "root": v2(j.root), "tip": v2(j.tip), "berth": v2(j.berth), "water": j.water.label(),
         "berths": j.kind.berths(), "built_day": j.built / 1440 + 1, "loads_landed": j.loads,
         "loads_coming": w.shore.inbound.iter().filter(|(x, _, _)| *x == b).count(),
@@ -92,7 +92,7 @@ pub fn command(name: &str, cmd: &Value, w: &mut World) -> Result<Value, String> 
                 .filter(|r| trades.contains(&r.kind.key()))
                 .map(|r| json!({ "kind": r.kind.key(), "wanted": round(r.wanted), "have": r.have, "gap": round(r.gap), "why": r.why, "held": r.held }))
                 .collect();
-            let open = |k: nd_sim::BusinessKind| w.buildings.values().filter(|b| b.business.as_ref().is_some_and(|z| z.kind == k && !z.closed)).count();
+            let open = |k: nd_sim::BusinessKind| w.buildings.values().filter(|b| b.business().is_some_and(|z| z.kind == k && !z.closed)).count();
             Ok(json!({
                 "parcels_reach_water": w.shore.reach_water,
                 "waterfront_lots": lots.len(), "waterfront_vacant": lots.iter().filter(|(_, l)| l.building.is_none() && l.usable() && !l.shore.beach).count(),
@@ -102,7 +102,7 @@ pub fn command(name: &str, cmd: &Value, w: &mut World) -> Result<Value, String> 
                 "trades": {
                     "beach_resorts": open(nd_sim::BusinessKind::BeachResort), "pier_restaurants": open(nd_sim::BusinessKind::PierRestaurant),
                     "beach_bars": open(nd_sim::BusinessKind::BeachBar), "boat_rentals": open(nd_sim::BusinessKind::BoatRental),
-                    "waterfront_hotels": w.buildings.values().filter(|b| b.business.as_ref().is_some_and(|z| z.kind == nd_sim::BusinessKind::Hotel && !z.closed) && w.lots.get(b.lot).is_some_and(|l| l.shore.is_waterfront())).count(),
+                    "waterfront_hotels": w.buildings.values().filter(|b| b.business().is_some_and(|z| z.kind == nd_sim::BusinessKind::Hotel && !z.closed) && w.lots.get(b.lot).is_some_and(|l| l.shore.is_waterfront())).count(),
                 },
                 "pressures": pressures,
             }))

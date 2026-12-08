@@ -99,7 +99,7 @@ pub fn unit_layout(b: &Building, frontage: f32, plate: f32) -> Vec<Unit> {
     if let Some(m) = b.plot.megablock.filter(|_| b.plot.form == Some(crate::estate::Form::MegaBlock)) {
         return crate::megablock::layout(&m, plate);
     }
-    if b.business.as_ref().is_some_and(|z| z.kind.max_floors().is_some() || z.kind.needs_site() || z.kind.industry().is_some()) {
+    if b.business().is_some_and(|z| z.kind.max_floors().is_some() || z.kind.needs_site() || z.kind.industry().is_some()) {
         return Vec::new();
     }
     let tower = b.plot.tower.is_some();
@@ -148,7 +148,7 @@ pub fn unit_layout(b: &Building, frontage: f32, plate: f32) -> Vec<Unit> {
 /// staff, so no one is laid off by the cut (a save from before units).
 /// The unit jobs must be set (`recompute_capacity`).
 pub fn assign_main(b: &mut Building, keep_shops: bool, staff: u16) {
-    let Some(kind) = b.business.as_ref().map(|z| z.kind) else { return };
+    let Some(kind) = b.business().map(|z| z.kind) else { return };
     // [malls] A mall's own store has one unit (an anchor if there is one);
     // the rest are let.
     if b.plot.form.is_some_and(|f| f.is_mall()) {
@@ -201,7 +201,7 @@ impl World {
         let mut pick = None;
         for t in self.tenants_of(terminal) {
             let Some(b) = self.buildings.get(t).filter(|b| b.serves_at(hour)) else { continue };
-            let Some(z) = b.business.as_ref().filter(|z| !z.closed) else { continue };
+            let Some(z) = b.business().filter(|z| !z.closed) else { continue };
             let r = [Resource::BakedGoods, Resource::Groceries].into_iter().find(|r| z.sells(*r) && z.stock_of(*r) >= 1.0);
             if let Some(r) = r {
                 pick = Some((t, r));
@@ -340,8 +340,7 @@ impl World {
         }
         let lot = self.buildings[tid].lot;
         self.set_business(tid, None);
-        self.buildings.remove(tid);
-        self.events.push(SimEvent::BuildingRemoved(tid, lot));
+        self.remove_building(tid, lot);
         self.events.push(SimEvent::BuildingChanged(host));
     }
 
@@ -373,7 +372,7 @@ impl World {
         let Some(host) = t.unit_of else { return };
         let workers = std::mem::take(&mut t.workers);
         t.visitors = 0;
-        if let Some(z) = t.business.as_mut() {
+        if let Some(z) = t.business_mut() {
             z.closed = true;
         }
         for c in workers {
@@ -403,7 +402,7 @@ impl World {
     pub(super) fn sync_tenants(&mut self) {
         // [r4-leisure-places] The sign over each unit's door: its trade.
         let mut changed: Vec<BuildingId> = Vec::new();
-        let kind_of = |b: &Building| b.business.as_ref().filter(|z| !z.closed).map(|z| z.kind);
+        let kind_of = |b: &Building| b.business().filter(|z| !z.closed).map(|z| z.kind);
         let signs: Vec<(BuildingId, Vec<Option<BusinessKind>>)> = self
             .buildings
             .iter()
@@ -473,7 +472,7 @@ impl World {
     /// leave their units, owners let empty units, growing businesses take
     /// the unit next door.
     pub(super) fn daily_tenants(&mut self) {
-        let shut: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.is_tenant() && b.business.as_ref().is_some_and(|z| z.closed && z.broke_days >= SHUT_DAYS)).map(|(id, _)| id).collect();
+        let shut: Vec<BuildingId> = self.buildings.iter().filter(|(_, b)| b.is_tenant() && b.business().is_some_and(|z| z.closed && z.broke_days >= SHUT_DAYS)).map(|(id, _)| id).collect();
         for t in shut {
             self.vacate_tenant(t, None);
         }
@@ -509,7 +508,7 @@ impl World {
             &[K::Cafe, K::Bakery, K::NoodleBar, K::PizzaPlace, K::BubbleTea, K::Diner]
         } else if h.land_use == LandUse::Entertainment {
             &[K::Bar, K::KaraokeBox, K::ComedyClub, K::Arcade, K::NoodleBar]
-        } else if h.business.as_ref().is_some_and(|z| z.kind == K::Office) {
+        } else if h.business().is_some_and(|z| z.kind == K::Office) {
             &[K::Cafe, K::BubbleTea, K::NoodleBar, K::Diner, K::FoodHall]
         } else if mall {
             &[K::Grocery, K::Bakery, K::GadgetShop, K::Cafe, K::Bookshop, K::Arcade, K::Gym, K::BubbleTea]
@@ -534,7 +533,7 @@ impl World {
         }
         // A block of offices or a leisure block in a hamlet (no lunch counter
         // or bar would pay yet) lets its shopfronts as any street does.
-        if viable.is_empty() && (h.land_use == LandUse::Entertainment || h.business.as_ref().is_some_and(|z| z.kind == K::Office)) {
+        if viable.is_empty() && (h.land_use == LandUse::Entertainment || h.business().is_some_and(|z| z.kind == K::Office)) {
             viable = self.kinds_viable(&[K::Grocery, K::Bakery, K::GadgetShop], Some(jobs));
         }
         if viable.is_empty() {
@@ -664,13 +663,13 @@ impl World {
             }
             let mut who: Vec<(Occupant, BuildingId)> = Vec::new();
             // [malls] A mall's own store keeps its one unit: the rest is let.
-            if self.buildings[host].business.is_some() && !self.buildings[host].plot.form.is_some_and(|f| f.is_mall()) {
+            if self.buildings[host].business().is_some() && !self.buildings[host].plot.form.is_some_and(|f| f.is_mall()) {
                 who.push((Occupant::Main, host));
             }
             who.extend(self.tenants_of(host).into_iter().map(|t| (Occupant::Tenant(t), t)));
             for (occ, bid) in who {
                 let b = &self.buildings[bid];
-                let Some(z) = b.business.as_ref() else { continue };
+                let Some(z) = b.business() else { continue };
                 if z.closed || z.days_open < 3 || b.jobs == 0 || b.workers.len() < b.jobs as usize || self.economy.cover_of(z.kind).is_none_or(|c| c < super::develop::COVER_TO_EXPAND) {
                     continue;
                 }

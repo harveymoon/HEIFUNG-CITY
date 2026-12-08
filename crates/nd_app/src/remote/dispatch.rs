@@ -1424,7 +1424,7 @@ mod dispatch_tests {
         let (citizen, building, car) = {
             let w = &app.world().resource::<Sim>().world;
             let c = w.citizens.iter().max_by_key(|(_, c)| (c.work.is_some(), c.home.is_some())).map(|(id, _)| super::view::key_str(id)).expect("a resident");
-            let b = w.buildings.iter().max_by_key(|(_, b)| b.business.is_some()).map(|(id, _)| super::view::key_str(id)).expect("a building");
+            let b = w.buildings.iter().max_by_key(|(_, b)| b.business().is_some()).map(|(id, _)| super::view::key_str(id)).expect("a building");
             let car = w.driving.wrecks.first().map(|r| super::view::key_str(r.car));
             (c, b, car)
         };

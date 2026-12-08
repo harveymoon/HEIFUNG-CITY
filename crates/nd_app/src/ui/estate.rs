@@ -44,7 +44,13 @@ pub fn building_section(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::Buildi
     section(ui, "OWNERSHIP");
     let owner = w.owner_of(id);
     let who = owner_text(w, id);
-    ui.label(egui::RichText::new(format!("owned by {who}  ·  for sale at {}", money(w.sale_price(id)))).color(IVORY));
+    // [r32-econ] The market's own gate says whether it is for sale, and
+    // why not (`World::may`).
+    let sale = match w.may(id, nd_sim::world::MarketAction::Buy) {
+        Ok(()) => format!("for sale at {}", money(w.sale_price(id))),
+        Err(why) => format!("not for sale: {}", why.why()),
+    };
+    ui.label(egui::RichText::new(format!("owned by {who}  ·  {sale}")).color(IVORY));
     // [ledger] Where the rent goes: the owner's account (a resident's
     // purse, a company's, a corp's cash) or the landlords' pool.
     let landlord = w.landlord_of(id);
@@ -77,7 +83,7 @@ pub fn building_section(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::Buildi
         ui.horizontal_wrapped(|ui| {
             for p in others.iter().take(12) {
                 let Some(o) = w.buildings.get(*p) else { continue };
-                let kind = if o.homes > 0 && o.business.is_none() { "home" } else { o.business.as_ref().map_or("building", |z| z.kind.label()) };
+                let kind = if o.homes > 0 && o.business().is_none() { "home" } else { o.business().map_or("building", |z| z.kind.label()) };
                 if ui.small_button(format!("{} ({kind})", o.name)).clicked() {
                     *selection = Selection::Building(*p);
                 }
@@ -153,7 +159,7 @@ fn brand_line(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_sim::BuildingId) {
     let (brand, what) = if let Some(c) = w.corp_of(id) {
         let role = if c.hq == Some(id) {
             "headquarters".to_string()
-        } else if w.buildings.get(id).is_some_and(|b| b.business.is_none() && b.homes > 0) {
+        } else if w.buildings.get(id).is_some_and(|b| b.business().is_none() && b.homes > 0) {
             format!("staff housing ({:.0}% off the rent for its staff)", nd_sim::corp::STAFF_RENT_DISCOUNT * 100.0)
         } else {
             "holding".to_string()
@@ -199,7 +205,7 @@ pub fn corporations_page(ui: &mut egui::Ui, p: &mut super::UiCtx) {
             let props: Vec<nd_sim::BuildingId> = w.estate.owners.get(c.owner).map(|o| o.properties.clone()).unwrap_or_default();
             let staff = w.corp_staff(c.owner).len();
             let (homes, blocks) = w.corp_homes(c.owner);
-            let mut kinds: Vec<&str> = props.iter().filter_map(|b| w.buildings.get(*b)?.business.as_ref().map(|z| z.kind.label())).collect();
+            let mut kinds: Vec<&str> = props.iter().filter_map(|b| w.buildings.get(*b)?.business().map(|z| z.kind.label())).collect();
             kinds.sort();
             kinds.dedup();
             let uses = [nd_sim::LandUse::Residential, nd_sim::LandUse::Commercial, nd_sim::LandUse::Industrial, nd_sim::LandUse::Entertainment].map(|lu| (lu, props.iter().filter(|b| w.buildings.get(**b).is_some_and(|x| x.land_use == lu)).count()));

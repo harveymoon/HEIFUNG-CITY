@@ -403,6 +403,16 @@ impl BusinessKind {
         self.row().tab
     }
 
+    /// [r32-econ] Its place in the land market (`catalogue::MarketRole`).
+    pub fn market_role(self) -> crate::catalogue::MarketRole {
+        self.row().market_role
+    }
+
+    /// [r32-econ] How it grows once it does well (`catalogue::Growth`).
+    pub fn growth(self) -> crate::catalogue::Growth {
+        self.row().growth
+    }
+
     /// [economy] Opened only where its site or a pressure calls for it:
     /// never the market's pick for a plain lot (`World::business_kinds_viable`).
     pub fn needs_site(self) -> bool {

@@ -558,7 +558,7 @@ impl World {
         let sector = |b: &Building| WAGE_SECTORS.iter().position(|lu| *lu == b.land_use).map(|i| i * 3 + b.tier.index());
         let mut jobs = vec![(0u32, 0u32); k];
         for b in self.buildings.values() {
-            if b.jobs == 0 || !b.operating() || b.construction.is_some() || b.business.as_ref().is_some_and(|z| z.closed) {
+            if b.jobs == 0 || !b.operating() || b.construction.is_some() || b.business().is_some_and(|z| z.closed) {
                 continue;
             }
             if let Some(s) = sector(b) {

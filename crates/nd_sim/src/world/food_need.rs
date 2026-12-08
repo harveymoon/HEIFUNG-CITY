@@ -229,7 +229,7 @@ impl World {
             // businesses had ever opened for hunger by day 81.
             .filter(|(_, b)| (b.land_use == LandUse::Commercial || b.is_tenant()) && b.operating() && !b.is_derelict() && b.jobs >= 2 && b.plot.form.is_none_or(|f| !f.is_mall()))
             .filter_map(|(id, b)| {
-                let z = b.business.as_ref()?;
+                let z = b.business()?;
                 let shop = matches!(z.kind, BusinessKind::GadgetShop | BusinessKind::Bookshop | BusinessKind::BikeShop);
                 let rank = if z.closed && (shop || FOOD_KINDS.contains(&z.kind) || matches!(z.kind, BusinessKind::Bakery | BusinessKind::Cafe)) {
                     0
@@ -247,11 +247,11 @@ impl World {
         let tick = self.clock.tick;
         for &(_, _, id) in &picks {
             let jobs = self.buildings[id].jobs;
-            let (kind, shut) = self.buildings[id].business.as_ref().map(|z| (z.kind, z.closed)).unwrap_or((BusinessKind::Grocery, true));
+            let (kind, shut) = self.buildings[id].business().map(|z| (z.kind, z.closed)).unwrap_or((BusinessKind::Grocery, true));
             let old = format!("{} {}", if shut { "shut" } else { "struggling" }, kind.label());
             self.set_business(id, Some(Business::new(BusinessKind::Grocery, jobs)));
             self.fit_business_name(id);
-            if let Some(z) = self.buildings[id].business.as_mut() {
+            if let Some(z) = self.buildings[id].business_mut() {
                 z.origin = Some(format!("A {old} turned into a grocer: people round here were going hungry."));
             }
             self.food_need.opened_total += 1;
@@ -380,7 +380,7 @@ impl World {
                 m.starving += h.starving;
                 m.homes.push(h);
             }
-            let Some(z) = &b.business else { continue };
+            let Some(z) = &b.business() else { continue };
             if !sells_food(z.kind) || b.construction.is_some() {
                 continue;
             }

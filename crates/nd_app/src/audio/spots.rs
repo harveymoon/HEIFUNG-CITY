@@ -194,7 +194,7 @@ pub fn candidates(w: &nd_sim::World, focus: SVec2, paused: bool) -> (Vec<Candida
     // The night's venues, while open: louder the fuller.
     let hour = w.clock.hour() as u8;
     for (bid, b) in w.buildings.iter() {
-        let Some(z) = b.business.as_ref() else { continue };
+        let Some(z) = b.business() else { continue };
         use nd_sim::BusinessKind as K;
         let kind = match z.kind {
             K::Venue => SpotKind::Club,

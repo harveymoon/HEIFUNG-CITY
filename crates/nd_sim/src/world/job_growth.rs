@@ -93,14 +93,14 @@ impl World {
     /// money, waiting out a cooldown or without room.
     pub fn extension_room(&self, bid: BuildingId) -> Option<u8> {
         let b = self.buildings.get(bid)?;
-        let z = b.business.as_ref()?;
+        let z = b.business()?;
         if !matches!(b.land_use, LandUse::Commercial | LandUse::Industrial) || !b.operating() || b.is_special() || b.is_derelict() || z.closed {
             return None;
         }
         if !b.units.is_empty() || b.plot.tower.is_some() || b.plot.megablock.is_some() || !matches!(b.plot.form, None | Some(crate::estate::Form::Merged)) || !b.plot.pending_lots.is_empty() {
             return None;
         }
-        if matches!(z.kind, BusinessKind::Parking | BusinessKind::TaxiCompany | BusinessKind::CargoHub) || self.grows_over_land(bid) {
+        if !z.kind.market_role().going_concern() || self.grows_over_land(bid) {
             return None;
         }
         let tick = self.clock.tick;
@@ -148,7 +148,10 @@ impl World {
         }
         // A floor that adds no posts (a trade whose staff do not grow with
         // its floors) is not worth building.
-        let mut grown = Building { floors: b.floors + 1, residents: Vec::new(), workers: Vec::new(), ..b.clone() };
+        let mut grown = b.clone();
+        grown.floors = b.floors + 1;
+        grown.residents = Vec::new();
+        grown.workers = Vec::new();
         grown.recompute_capacity();
         if grown.jobs <= b.jobs {
             return None;
@@ -200,7 +203,7 @@ impl World {
             x.done_total = x.done_total.saturating_add(1);
             b.extension = Some(x);
             // Pulled down or rebuilt meanwhile: the works came to nothing.
-            if !b.operating() || b.business.is_none() {
+            if !b.operating() || b.business().is_none() {
                 continue;
             }
             let before = b.jobs;
@@ -224,8 +227,8 @@ impl World {
         let mut cands: Vec<(f32, BuildingId)> = self
             .buildings
             .iter()
-            .filter(|(_, b)| matches!(b.land_use, LandUse::Commercial | LandUse::Industrial) && b.business.is_some() && b.free_jobs() == 0)
-            .map(|(id, b)| (b.business.as_ref().map_or(0.0, |z| z.money), id))
+            .filter(|(_, b)| matches!(b.land_use, LandUse::Commercial | LandUse::Industrial) && b.business().is_some() && b.free_jobs() == 0)
+            .map(|(id, b)| (b.business().map_or(0.0, |z| z.money), id))
             .collect();
         cands.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         let mut started = 0;
@@ -258,7 +261,7 @@ impl World {
         let mut open: Vec<(BuildingId, Vec2, f32, u16)> = self
             .buildings
             .iter()
-            .filter(|(id, b)| b.operating() && b.free_jobs() > 0 && !b.business.as_ref().is_some_and(|z| z.closed) && !reserved.contains(id))
+            .filter(|(id, b)| b.operating() && b.free_jobs() > 0 && !b.business().is_some_and(|z| z.closed) && !reserved.contains(id))
             .filter(|(id, b)| !((b.port.is_some() || b.rail.is_some()) && self.access_serves(*id) == Some(false)))
             .filter_map(|(id, b)| Some((id, self.lots.get(b.lot)?.center, b.wage(), b.free_jobs())))
             .collect();
@@ -283,7 +286,7 @@ impl World {
             }
             let Some(wb) = self.buildings.get(work) else { continue };
             // A site crew, an owner's own shop, an island job: as they are.
-            if !wb.operating() || wb.business.as_ref().is_some_and(|z| z.owner == Some(cid)) {
+            if !wb.operating() || wb.business().is_some_and(|z| z.owner == Some(cid)) {
                 continue;
             }
             let (Some(h), Some(w)) = (self.job_spot(home), self.job_spot(work)) else { continue };

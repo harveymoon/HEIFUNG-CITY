@@ -126,7 +126,7 @@ fn grounds_keep_out_of_the_shipping_lanes() {
 fn trawlers_go_out_in_the_morning_fish_for_hours_and_come_home_in_the_afternoon() {
     let (mut w, id) = coast_port(PortKind::FishingPortLarge);
     run_to(&mut w, id, 0, |_| {});
-    let fish_before = w.buildings[id].business.as_ref().unwrap().stock_of(Resource::Fish);
+    let fish_before = w.buildings[id].business().unwrap().stock_of(Resource::Fish);
     let n = w.fleet(id).unwrap().boats.len();
     let mut departed: Vec<Option<u64>> = vec![None; n];
     let mut home: Vec<Option<u64>> = vec![None; n];
@@ -171,7 +171,7 @@ fn trawlers_go_out_in_the_morning_fish_for_hours_and_come_home_in_the_afternoon(
             }
             last[k] = b.phase;
         }
-        let stock = w.buildings[id].business.as_ref().unwrap().stock_of(Resource::Fish);
+        let stock = w.buildings[id].business().unwrap().stock_of(Resource::Fish);
         // No fish appear on the quay but off the boats.
         if f.boats.iter().all(|b| b.phase != TrawlerPhase::Unloading) {
             assert!(stock <= stock_last + 1e-3, "fish come in on the boats");

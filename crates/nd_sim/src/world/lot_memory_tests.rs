@@ -15,7 +15,7 @@ fn legacy() -> World {
 fn standing_home(w: &World) -> (BuildingId, LotId) {
     w.buildings
         .iter()
-        .find(|(_, b)| b.operating() && b.land_use == LandUse::Residential && b.business.is_none() && b.units.is_empty() && b.plot.extra_lots.is_empty() && b.floors >= 2)
+        .find(|(_, b)| b.operating() && b.land_use == LandUse::Residential && b.business().is_none() && b.units.is_empty() && b.plot.extra_lots.is_empty() && b.floors >= 2)
         .map(|(id, b)| (id, b.lot))
         .expect("a block of homes")
 }
@@ -77,8 +77,8 @@ fn a_change_of_trade_is_remembered() {
     let (bid, kind) = w
         .buildings
         .iter()
-        .find(|(_, b)| b.operating() && !b.is_tenant() && b.business.as_ref().is_some_and(|z| z.kind != BusinessKind::Grocery && !z.kind.needs_site()))
-        .map(|(id, b)| (id, b.business.as_ref().unwrap().kind))
+        .find(|(_, b)| b.operating() && !b.is_tenant() && b.business().is_some_and(|z| z.kind != BusinessKind::Grocery && !z.kind.needs_site()))
+        .map(|(id, b)| (id, b.business().unwrap().kind))
         .expect("a business");
     let (name, lot) = (w.buildings[bid].name.clone(), w.buildings[bid].lot);
     let jobs = w.buildings[bid].jobs;
@@ -123,7 +123,7 @@ fn deterministic_and_bounded_per_lot() {
         let mut w = legacy();
         let mut minds = IdleMind;
         // Pull a few down and let the city run on (shops change hands).
-        let homes: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.operating() && b.business.is_none() && b.units.is_empty()).map(|(id, _)| id).take(3).collect();
+        let homes: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.operating() && b.business().is_none() && b.units.is_empty()).map(|(id, _)| id).take(3).collect();
         for b in homes {
             w.demolish(b);
         }

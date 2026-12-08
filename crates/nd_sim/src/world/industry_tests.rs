@@ -37,7 +37,7 @@ fn make(w: &mut World, lot: LotId, kind: BusinessKind) -> BuildingId {
     let id = w.lots[lot].building.unwrap();
     w.finish_construction(id);
     let jobs = w.buildings[id].jobs;
-    w.buildings[id].business = Some(Business::new(kind, jobs));
+    w.buildings[id].put_business(Some(Business::new(kind, jobs)));
     id
 }
 
@@ -209,7 +209,7 @@ fn oil_wells_foul_the_ground_which_costs_value_and_slowly_recovers() {
     let other = lots[lots.len() / 2 + 1];
     assert!(w.industry_site(other).unwrap().contamination > 0.2, "the next lot is fouled too");
     // The well closes; the ground recovers over weeks, not hours.
-    w.buildings[well].business.as_mut().unwrap().closed = true;
+    w.buildings[well].business_mut().unwrap().closed = true;
     w.industry_daily();
     let a_day = w.contamination.at(at);
     assert!(a_day > dirty * 0.85, "a day later still fouled: {a_day}");
@@ -231,7 +231,7 @@ fn idle_trucks_park_at_a_fleet_lot_and_go_out_from_it() {
     assert!(w.fleet_capacity(fleet) >= 4);
     // A delivery lands: the lorry heads for the fleet lot instead of vanishing.
     w.truck_arrived(Cargo { from: seller, to: buyer, resource: Resource::Grain, amount: 5.0, price: 9.0 }, Default::default());
-    assert_eq!(w.buildings[buyer].business.as_ref().unwrap().stock_of(Resource::Grain), 5.0, "delivered first");
+    assert_eq!(w.buildings[buyer].business().unwrap().stock_of(Resource::Grain), 5.0, "delivered first");
     let (a, b) = (w.truck_stop(buyer).unwrap(), w.truck_stop(fleet).unwrap());
     assert_eq!(w.fleet_parked(fleet), 0, "not parked on the spot: {a:?} {b:?} {:?} {}", w.traffic.net.find_route(a.0, a.1, b.0, b.1), w.traffic.net.lanes.len());
     let returning = w.traffic.cars.values().filter(|c| c.cargo.as_ref().is_some_and(|k| is_return_trip(k) && k.to == fleet)).count();
@@ -250,7 +250,7 @@ fn idle_trucks_park_at_a_fleet_lot_and_go_out_from_it() {
     assert_eq!(w.fleet_origin(seller), seller, "no lorry left: the seller's own");
     // A full lot turns lorries back to their business instead.
     let cap = w.fleet_capacity(fleet);
-    w.buildings[fleet].business.as_mut().unwrap().fleet_trucks = cap;
+    w.buildings[fleet].business_mut().unwrap().fleet_trucks = cap;
     assert!(w.fleet_lot_with_room(w.lots[lots[1]].center, FLEET_REACH).is_none());
     w.truck_arrived(Cargo { from: seller, to: buyer, resource: Resource::Grain, amount: 1.0, price: 2.0 }, Default::default());
     assert!(w.traffic.cars.values().any(|c| c.cargo.as_ref().is_some_and(|k| is_return_trip(k) && k.to == seller)), "home to the farm");
@@ -260,8 +260,8 @@ fn idle_trucks_park_at_a_fleet_lot_and_go_out_from_it() {
     assert_eq!(w.traffic.cars.len(), before + 1, "the lorry drives on");
     assert!(w.traffic.cars.values().any(|c| c.cargo.as_ref().is_some_and(|k| is_return_trip(k) && k.to == BuildingId::default())), "out of town");
     // Lorries parked since yesterday go home at night, oldest first.
-    w.buildings[fleet].business.as_mut().unwrap().fleet_trucks = 0;
-    w.buildings[fleet].business.as_mut().unwrap().fleet_log.clear();
+    w.buildings[fleet].business_mut().unwrap().fleet_trucks = 0;
+    w.buildings[fleet].business_mut().unwrap().fleet_log.clear();
     assert!(w.park_truck(fleet, seller, Default::default()));
     w.clock.tick += FLEET_NIGHT_HOME_AFTER + 1;
     let before = w.traffic.cars.len();
@@ -331,7 +331,7 @@ fn industry_mix_diagnostic() {
     println!("peak empty lorries heading home or to a lot: {peak_returning}; local deals {deals}");
     let mut rows: std::collections::BTreeMap<&str, (u32, u32, f32)> = Default::default();
     for b in w.buildings.values() {
-        let Some(z) = &b.business else { continue };
+        let Some(z) = &b.business() else { continue };
         let e = rows.entry(z.kind.label()).or_default();
         e.0 += 1;
         e.1 += z.closed as u32;
@@ -365,7 +365,7 @@ fn a_delivery_lorry_unloads_at_the_kerb_and_drives_home() {
         }
     }
     assert!(unloading, "it arrived and unloaded");
-    assert_eq!(w.buildings[buyer].business.as_ref().unwrap().stock_of(Resource::Grain), 3.0, "delivered");
+    assert_eq!(w.buildings[buyer].business().unwrap().stock_of(Resource::Grain), 3.0, "delivered");
     // It drives home in the same vehicle and only then leaves the road.
     let mut home = false;
     for _ in 0..600 {

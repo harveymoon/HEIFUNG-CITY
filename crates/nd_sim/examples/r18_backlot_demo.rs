@@ -19,7 +19,7 @@ fn main() {
     let mut cands: Vec<(bool, nd_sim::BuildingId)> = w
         .buildings
         .iter()
-        .filter(|(id, b)| b.operating() && !b.is_parking() && (b.business.is_some() || b.homes > 0) && w.simple_plot(*id))
+        .filter(|(id, b)| b.operating() && !b.is_parking() && (b.business().is_some() || b.homes > 0) && w.simple_plot(*id))
         .filter_map(|(id, _)| w.back_lot_for(id).map(|l| (!w.lots[l].landlocked, id)))
         .collect();
     cands.sort();
@@ -34,7 +34,7 @@ fn main() {
         }
         tries += 1;
         // A demonstration: the business can pay (most on this save could not).
-        if let Some(z) = w.buildings[bid].business.as_mut() {
+        if let Some(z) = w.buildings[bid].business_mut() {
             z.money = z.money.max(20_000.0);
         }
         let before = w.vehicles.market.stats.alleys_refused_total;

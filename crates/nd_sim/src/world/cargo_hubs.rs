@@ -15,7 +15,7 @@ use crate::vehicle::Errand;
 impl World {
     /// Is `b` a working cargo hub?
     pub fn cargo_hub_works(&self, b: BuildingId) -> bool {
-        self.cargo_hubs.hubs.contains_key(&b) && self.buildings.get(b).is_some_and(|bld| bld.operating() && !bld.is_derelict() && bld.business.as_ref().is_some_and(|z| z.kind == BusinessKind::CargoHub && !z.closed))
+        self.cargo_hubs.hubs.contains_key(&b) && self.buildings.get(b).is_some_and(|bld| bld.operating() && !bld.is_derelict() && bld.business().is_some_and(|z| z.kind == BusinessKind::CargoHub && !z.closed))
     }
 
     /// Place a cargo hub on a lot with a street (Buildings tool, Rail).
@@ -28,7 +28,7 @@ impl World {
         let n = self.cargo_hubs.hubs.len() + 1;
         let id = self.place_special(lot_id, format!("Cargo Hub {n}"), hub::HUB_JOBS, 0, |b| {
             b.floors = 1;
-            b.business = Some(Business::new(BusinessKind::CargoHub, hub::HUB_JOBS));
+            b.put_business(Some(Business::new(BusinessKind::CargoHub, hub::HUB_JOBS)));
         });
         self.cargo_hubs.hubs.insert(id, HubState::default());
         // [r19-civic] It goes up as a building site first.
@@ -167,7 +167,7 @@ impl World {
         let ids: Vec<BuildingId> = self.cargo_hubs.hubs.keys().copied().collect();
         for h in ids {
             if !self.buildings.contains_key(h) || !self.cargo_hub_works(h) {
-                if !self.buildings.contains_key(h) || self.buildings[h].business.as_ref().is_none_or(|z| z.closed || z.kind != BusinessKind::CargoHub) || self.buildings[h].is_derelict() {
+                if !self.buildings.contains_key(h) || self.buildings[h].business().is_none_or(|z| z.closed || z.kind != BusinessKind::CargoHub) || self.buildings[h].is_derelict() {
                     self.close_hub(h);
                 }
                 continue;
@@ -241,11 +241,11 @@ impl World {
             // [r15-money] Handling, paid by the buyer the load goes on to
             // (a business in town; else the shipper out of town).
             let payer = self.business_account(l.buyer).unwrap_or(Account::Outside);
-            if let Some(z) = self.buildings.get_mut(h).and_then(|b| b.business.as_mut()) {
+            if let Some(z) = self.buildings.get_mut(h).and_then(|b| b.business_mut()) {
                 z.revenue_today += fee;
                 z.deals += 1;
                 self.transfer(payer, Account::Business(h), fee, Kind::Fees);
-                if let Some(z) = self.buildings.get_mut(l.buyer).and_then(|b| b.business.as_mut()) {
+                if let Some(z) = self.buildings.get_mut(l.buyer).and_then(|b| b.business_mut()) {
                     z.spend_today += fee;
                 }
             }

@@ -43,7 +43,7 @@ impl World {
         let id = self.place_special(lot_id, name, jobs, capacity, |b| {
             b.tier = Tier::Mid;
             b.floors = size.floors();
-            b.business = Some(bz);
+            b.put_business(Some(bz));
             b.parking_price = price;
             b.city_parking = true;
             // [free-placement] Its own use (the ground is the city's).
@@ -168,7 +168,7 @@ impl World {
             // A surface lot is no building at all; a ParkHaus is a cheap one.
             b.tier = tier;
             b.floors = floors;
-            b.business = Some(bz);
+            b.put_business(Some(bz));
             b.parking_price = Self::parking_base_price(tier, value);
         }))
     }
@@ -202,7 +202,7 @@ impl World {
         if bld.is_parking() || bld.is_special() || !bld.operating() || bld.homes > 0 || bld.parking_capacity < LET_MIN_SPACES {
             return 0;
         }
-        if bld.business.as_ref().is_none_or(|z| z.closed) {
+        if bld.business().is_none_or(|z| z.closed) {
             return 0;
         }
         let keep = bld.parking_capacity.div_ceil(4);
@@ -380,7 +380,7 @@ impl World {
                 if self.business_account(bid).is_some() {
                     self.transfer(self.purse_of(f), Account::Business(bid), stake, Kind::Investment);
                 }
-                if let Some(z) = self.buildings[bid].business.as_mut() {
+                if let Some(z) = self.buildings[bid].business_mut() {
                     z.origin = Some(format!("Opened by a local with savings where drivers were circling for a space ({circling} today)."));
                 }
                 self.set_business_owner(bid, f);
@@ -389,7 +389,7 @@ impl World {
                 self.social.push_news(tick, format!("🅿 {who} opened {name} where drivers were circling for a space."), lot_pos, None);
             }
             None => {
-                if let Some(z) = self.buildings[bid].business.as_mut() {
+                if let Some(z) = self.buildings[bid].business_mut() {
                     z.origin = Some(format!("Opened by an operator from out of town: {circling} drivers circled for a space today."));
                 }
             }

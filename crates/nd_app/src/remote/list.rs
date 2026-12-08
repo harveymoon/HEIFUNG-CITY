@@ -38,7 +38,7 @@ fn lazy_rows<'a>(w: &'a World, what: &str) -> Result<Vec<Row<'a>>, String> {
         "businesses" => w
             .buildings
             .iter()
-            .filter_map(|(id, b)| b.business.as_ref().map(|z| (id, b, z)))
+            .filter_map(|(id, b)| b.business().map(|z| (id, b, z)))
             .map(|(id, b, z)| -> Row<'a> {
                 Box::new(move || {
                     let recipe = z.kind.recipe();
@@ -69,7 +69,7 @@ fn lazy_rows<'a>(w: &'a World, what: &str) -> Result<Vec<Row<'a>>, String> {
                         "homes": b.homes, "residents": b.residents.len(), "jobs": b.jobs, "workers": b.workers.len(), "staffing": r3(b.staffing()),
                         "rent": round(b.rent), "land_value": round(b.land_value), "condition": round(b.condition), "powered": round(b.powered),
                         "unpowered": b.powered < UNPOWERED_BELOW && nd_sim::power::demand_mw(b) > 0.0, "under_construction": b.construction.is_some(),
-                        "business": b.business.as_ref().map(|z| z.kind.label()), "closed": b.business.as_ref().is_some_and(|z| z.closed),
+                        "business": b.business().map(|z| z.kind.label()), "closed": b.business().is_some_and(|z| z.closed),
                         "plant": b.plant.map(plant_name), "depot": b.depot, "rail": b.rail.as_ref().map(|r| rail_name(r.kind)),
                         "dilapidated": b.is_derelict(), "built_day": b.built_tick / 1440 + 1, "lot": key_str(b.lot), "pos": pos(b),
                         "tenants": w.tenants_of(id).len(), "units_vacant": b.vacant_units(),

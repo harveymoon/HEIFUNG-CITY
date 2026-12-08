@@ -247,7 +247,7 @@ impl World {
         if !self.strip_mall_plot(b.lot) && !self.lots.get(b.lot).is_some_and(|l| l.area() >= MALL_MIN_AREA && !l.landlocked && l.car_access() && l.land_use == LandUse::Commercial && self.mall_bias(b.lot) > 0.0 && !self.district_frozen(b.lot)) {
             return None;
         }
-        let kind = b.business.as_ref().filter(|z| !z.closed).map(|z| z.kind);
+        let kind = b.business().filter(|z| !z.closed).map(|z| z.kind);
         let shop = kind.is_some_and(super::tenants::fits_shopfront);
         if shop && self.lots.get(b.lot).is_some_and(|l| l.area() >= MALL_MIN_AREA) {
             return Some(Form::Mall);
@@ -270,7 +270,7 @@ impl World {
             && b.tier != Tier::High
             && self.clock.tick.saturating_sub(b.built_tick) >= STRIP_REBUILD_MIN_DAYS * 1440
             && self.tenants_of(id).is_empty()
-            && self.buyable(id)
+            && self.may(id, MarketAction::Buy).is_ok()
             && self.rebuild_form(b).is_some()
     }
 
@@ -296,7 +296,7 @@ impl World {
         let b = &self.buildings[bid];
         let Some(form) = self.rebuild_form(b) else { return false };
         let (name, lot, seed) = (b.name.clone(), b.lot, b.seed);
-        let keep = b.business.as_ref().is_some_and(|z| !z.closed);
+        let keep = b.business().is_some_and(|z| !z.closed);
         let tier = b.tier.min(Tier::Mid);
         let value = self.lot_value(lot);
         self.buildings[bid].plot.form = Some(form);
@@ -530,7 +530,7 @@ impl World {
             self.note_owner(o, format!("bought {} plots to grow {name} into a mega-mall", picked.len()));
         }
         // [ledger] The agent's fee, from the anchor store's till.
-        if let Some(z) = self.buildings.get(bid).and_then(|b| b.business.as_ref()) {
+        if let Some(z) = self.buildings.get(bid).and_then(|b| b.business()) {
             let fee = (price as f32 * 0.01).min(z.money.max(0.0));
             self.transfer(Account::Business(bid), Account::Outside, fee, Kind::PropertySale);
         }
@@ -566,7 +566,7 @@ impl World {
     /// (not `except`) rebuilds as a mall at once, opened.
     #[doc(hidden)]
     pub fn force_mall(&mut self, except: Option<BuildingId>, room_to_grow: bool) -> Option<BuildingId> {
-        let shop = |b: &Building| b.land_use == LandUse::Commercial && b.operating() && !b.is_special() && b.plot.tower.is_none() && b.plot.form.is_none() && b.business.as_ref().is_some_and(|z| super::tenants::fits_shopfront(z.kind));
+        let shop = |b: &Building| b.land_use == LandUse::Commercial && b.operating() && !b.is_special() && b.plot.tower.is_none() && b.plot.form.is_none() && b.business().is_some_and(|z| super::tenants::fits_shopfront(z.kind));
         let c = self
             .buildings
             .iter()

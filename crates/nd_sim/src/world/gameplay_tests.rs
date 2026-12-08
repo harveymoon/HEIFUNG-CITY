@@ -372,7 +372,7 @@ fn commuters_off_the_morning_boat_work_a_shift_and_go_home() {
     run(&mut w, 6 * 60);
     finish_sites(&mut w);
     // Short-staffed businesses by the pier.
-    let shops: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.business.is_some() && b.jobs > 0).map(|(id, _)| id).collect();
+    let shops: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.business().is_some() && b.jobs > 0).map(|(id, _)| id).collect();
     assert!(!shops.is_empty(), "businesses near the terminal");
     for &s in &shops {
         w.buildings[s].workers.clear();

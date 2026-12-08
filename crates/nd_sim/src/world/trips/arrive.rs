@@ -155,7 +155,7 @@ impl World {
             let hours_ok = matches!(purpose, Purpose::Visit(_)) || bld.opening_hours().contains(hour);
             if !hours_ok || !bld.takes_customers() {
                 let open = bld.opening_hours();
-                let shut = !hours_ok || bld.business.as_ref().is_some_and(|z| z.closed) || bld.is_derelict() || !bld.operating();
+                let shut = !hours_ok || bld.business().is_some_and(|z| z.closed) || bld.is_derelict() || !bld.operating();
                 let name = bld.name.clone();
                 let c = &mut self.citizens[id];
                 if shut {
@@ -309,7 +309,7 @@ impl World {
             (Purpose::Visit(_), Some(b)) => {
                 // Venues charge at the door, and turn away anyone whose
                 // savings are already through the floor.
-                let cover = self.buildings.get(b).and_then(|bld| bld.business.as_ref()).filter(|bz| bz.kind == BusinessKind::Venue && !bz.closed).map(|_| VENUE_COVER);
+                let cover = self.buildings.get(b).and_then(|bld| bld.business()).filter(|bz| bz.kind == BusinessKind::Venue && !bz.closed).map(|_| VENUE_COVER);
                 if cover.is_some_and(|cover| c.savings - cover < OVERDRAFT) {
                     c.activity = Activity::Idle;
                     c.inside = None;
@@ -327,7 +327,7 @@ impl World {
                 if let Some(bld) = self.buildings.get_mut(b) {
                     bld.visitors += 1;
                     let name = bld.name.clone();
-                    let kind = bld.business.as_ref().map(|z| z.kind);
+                    let kind = bld.business().map(|z| z.kind);
                     // [r4-leisure-places] Counted by kind and hour; each
                     // place is remembered for what it is.
                     if let Some(k) = kind {
@@ -336,7 +336,7 @@ impl World {
                     c.remember(tick, crate::leisure::visit_memory(kind, &name));
                     c.mood = (c.mood + 0.05).min(1.0);
                     // A kitchen feeds the hungry from what it cooked.
-                    if let Some(bz) = bld.business.as_mut().filter(|z| z.kind.is_eatery() && !z.closed) {
+                    if let Some(bz) = bld.business_mut().filter(|z| z.kind.is_eatery() && !z.closed) {
                         if c.satiety < 0.7 {
                             let fed = if bz.kind.cooks_meals() {
                                 bz.take(Resource::BakedGoods, crate::leisure::MEAL) > 0.0
@@ -351,7 +351,7 @@ impl World {
                             }
                         }
                     }
-                    if let (Some(cover), Some(bz)) = (cover, bld.business.as_mut()) {
+                    if let (Some(cover), Some(bz)) = (cover, bld.business_mut()) {
                         covers.push((b, cover));
                         bz.revenue_today += cover;
                         // The kitchen feeds the hungry from its groceries.
@@ -369,7 +369,7 @@ impl World {
                 if let Some(bld) = self.buildings.get_mut(b) {
                     bld.visitors += 1;
                     // [r4-leisure-places] A lunch at a noodle bar counts as a visit.
-                    if let Some(k) = bld.business.as_ref().map(|z| z.kind) {
+                    if let Some(k) = bld.business().map(|z| z.kind) {
                         self.economy.market.leisure.note(k, hour);
                     }
                 }

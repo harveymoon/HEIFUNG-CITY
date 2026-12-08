@@ -25,7 +25,7 @@ impl World {
             Tier::High => 120_000.0,
         };
         let structure = (homes as f64 + jobs as f64) * per_unit * (0.4 + 0.6 * b.condition as f64);
-        let goodwill = b.business.as_ref().map_or(0.0, |z| {
+        let goodwill = b.business().map_or(0.0, |z| {
             let n = z.books.len().max(1) as f64;
             let profit: f64 = z.books.iter().map(|d| (d.revenue - d.spend) as f64).sum::<f64>() / n;
             (profit * 365.0).max(0.0)
@@ -48,7 +48,7 @@ impl World {
         n.construction = None;
         n.demolition = None;
         n.condition = 1.0;
-        n.business = None;
+        n.put_business(None);
         n.recompute_capacity();
         let area: f32 = b.plot.lots(b.lot).iter().filter_map(|l| self.lots.get(*l)).map(|l| l.area()).sum();
         let land = area as f64 * (25.0 + 400.0 * b.land_value.max(0.0) as f64);
@@ -101,7 +101,7 @@ impl World {
         // [land-assembly] An open-ground site (a pit, fields, a car park)
         // is drawn on the plots it owns, joined into one outline, however
         // ragged; it is framed and entered by its road plot.
-        let open = b.plot.form == Some(Form::Merged) && b.business.as_ref().is_some_and(|z| crate::estate::grows_in_place(z.kind));
+        let open = b.plot.form == Some(Form::Merged) && b.business().is_some_and(|z| crate::estate::grows_in_place(z.kind));
         let slack = match b.plot.form {
             Some(Form::Tower) => crate::towers::TOWER_HULL_SLACK,
             // [malls] A mega-mall's car park fills the corners of its block.
@@ -213,7 +213,7 @@ impl World {
     /// and saves.
     pub fn set_business_owner(&mut self, bid: BuildingId, cid: CitizenId) {
         let Some(o) = self.owner_for_citizen(cid) else { return };
-        if let Some(z) = self.buildings.get_mut(bid).and_then(|b| b.business.as_mut()) {
+        if let Some(z) = self.buildings.get_mut(bid).and_then(|b| b.business_mut()) {
             z.owner = Some(cid);
         }
         self.give_to(bid, o, 0.0);
@@ -233,7 +233,7 @@ impl World {
             .flat_map(|o| o.properties.iter().copied())
             .filter(|b| self.buildings.contains_key(*b))
             .collect();
-        out.extend(self.buildings.iter().filter(|(_, b)| b.business.as_ref().is_some_and(|z| z.owner == Some(cid))).map(|(id, _)| id));
+        out.extend(self.buildings.iter().filter(|(_, b)| b.business().is_some_and(|z| z.owner == Some(cid))).map(|(id, _)| id));
         out.sort();
         out.dedup();
         out
@@ -288,7 +288,7 @@ impl World {
             if let Some(home) = self.citizens.get(cid).and_then(|c| c.home).filter(|h| owned.contains(h)) {
                 return Some(home);
             }
-            if let Some(&b) = owned.iter().find(|&&b| self.buildings[b].business.as_ref().is_some_and(|z| z.owner == Some(cid))) {
+            if let Some(&b) = owned.iter().find(|&&b| self.buildings[b].business().is_some_and(|z| z.owner == Some(cid))) {
                 return Some(b);
             }
         }
@@ -301,50 +301,11 @@ impl World {
         if let Some(o) = b.plot.owner.filter(|o| self.estate.owners.contains_key(*o)) {
             return Some(o);
         }
-        let kind = b.business.as_ref()?.kind;
+        let kind = b.business()?.kind;
         let name = b.name.clone();
         let o = self.new_owner(name, OwnerKind::Firm { kind });
         self.give_to(bid, o, 0.0);
         Some(o)
-    }
-
-    /// Can the market buy this building? Built and standing, ordinary (not
-    /// the city's, a car park, a taxi yard or cargo hub), not in a frozen
-    /// historic district, not a home bought outright, not a billionaire's.
-    pub(in crate::world) fn buyable(&self, bid: BuildingId) -> bool {
-        // [r25-stories] A works where no industry may go up is nobody's
-        // purchase: a buyer would rebuild it as a works (its owner turns it
-        // into shops instead, `convert_empire_works`). Its air rights may
-        // still be bought (`air_rights_sellable`): nothing is rebuilt.
-        self.air_rights_sellable(bid) && !self.works_barred(bid)
-    }
-
-    /// [r25-stories] `buyable` but for the Empire District's works: what
-    /// may sell the air over it (a supertall's neighbour keeps standing).
-    pub(in crate::world) fn air_rights_sellable(&self, bid: BuildingId) -> bool {
-        let Some(b) = self.buildings.get(bid) else { return false };
-        if !b.operating() || !b.is_grown() || b.land_use == LandUse::Park || b.land_use == LandUse::Civic {
-            return false;
-        }
-        if b.business.as_ref().is_some_and(|z| matches!(z.kind, BusinessKind::TaxiCompany | BusinessKind::CargoHub)) {
-            return false;
-        }
-        // A home bought outright is not for sale while its owners hold it
-        // ([review] an empty mansion, its billionaire dead, is).
-        if b.plot.form.is_some_and(|f| f.owner_occupied()) && b.plot.owner.is_some() || !b.plot.pending_lots.is_empty() {
-            return false;
-        }
-        // [supertall] A league tower is nobody's teardown.
-        if b.plot.tower.is_some() {
-            return false;
-        }
-        if let Some((_, o)) = self.owner_of(bid) {
-            // [megacorp] A corp's or a university's holdings are not for sale.
-            if matches!(o.kind, OwnerKind::Elite { .. } | OwnerKind::Household { .. } | OwnerKind::MegaCorp { .. } | OwnerKind::University { .. }) {
-                return false;
-            }
-        }
-        !self.district_frozen(b.lot)
     }
 
     /// A building is gone (removed outright or cleared after demolition):
@@ -469,7 +430,7 @@ impl World {
         let mine: Vec<&Lot> = ours.iter().filter_map(|l| self.lots.get(*l)).collect();
         // [r25-empireind] The trade of the building that grows (on the first
         // of our plots that holds one).
-        let trade = ours.iter().find_map(|l| self.lots.get(*l)?.building).and_then(|b| self.buildings.get(b)?.business.as_ref().map(|z| z.kind));
+        let trade = ours.iter().find_map(|l| self.lots.get(*l)?.building).and_then(|b| self.buildings.get(b)?.business().map(|z| z.kind));
         let mut out: Vec<(f64, LotId)> = Vec::new();
         for (lid, l) in self.lots.iter() {
             // [r26-backlots] A neighbour's yard or garden on backland is for
@@ -498,7 +459,7 @@ impl World {
                 None => 0.0,
                 Some(b) => {
                     let Some(bld) = self.buildings.get(b) else { continue };
-                    if !self.buyable(b) || bld.floors > max_floors || (owner.is_some() && bld.plot.owner == owner) || bld.plot.merged() {
+                    if self.may(b, MarketAction::Buy).is_err() || bld.floors > max_floors || (owner.is_some() && bld.plot.owner == owner) || bld.plot.merged() {
                         continue;
                     }
                     self.sale_price(b)

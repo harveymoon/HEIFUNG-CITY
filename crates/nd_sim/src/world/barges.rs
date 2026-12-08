@@ -722,7 +722,7 @@ impl World {
                 }
             };
             self.transfer(payer, crate::bank::Account::Outside, part, crate::bank::Kind::Building);
-            if let Some(z) = yard.and_then(|y| self.buildings.get_mut(y)).and_then(|b| b.business.as_mut()) {
+            if let Some(z) = yard.and_then(|y| self.buildings.get_mut(y)).and_then(|b| b.business_mut()) {
                 z.spend_today += part;
             }
         }

@@ -102,7 +102,7 @@ impl World {
     pub(super) fn specialist_near(&self, p: Vec2, kind: BusinessKind, reach: f32) -> Option<BuildingId> {
         self.buildings
             .iter()
-            .filter(|(_, b)| b.operating() && b.business.as_ref().is_some_and(|z| z.kind == kind && !z.closed))
+            .filter(|(_, b)| b.operating() && b.business().is_some_and(|z| z.kind == kind && !z.closed))
             .filter_map(|(id, b)| self.lots.get(b.lot).filter(|l| l.car_access()).map(|l| (l.center.distance(p), id)))
             .filter(|(d, _)| *d <= reach)
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
@@ -112,10 +112,10 @@ impl World {
     pub(super) fn any_shop_near(&self, p: Vec2) -> Option<BuildingId> {
         self.buildings
             .iter()
-            .filter(|(_, b)| b.land_use == LandUse::Commercial && b.operating() && b.port.is_none() && b.business.as_ref().is_some_and(|z| !z.closed && !b.is_parking()))
+            .filter(|(_, b)| b.land_use == LandUse::Commercial && b.operating() && b.port.is_none() && b.business().is_some_and(|z| !z.closed && !b.is_parking()))
             .filter(|(id, _)| self.building_lot(*id).is_some_and(|l| l.car_access()))
             .filter_map(|(id, b)| {
-                let goods = b.business.as_ref().is_some_and(|z| z.sells(Resource::Goods) || z.sells(Resource::Electronics));
+                let goods = b.business().is_some_and(|z| z.sells(Resource::Goods) || z.sells(Resource::Electronics));
                 self.lots.get(b.lot).map(|l| (l.center.distance(p) + if goods { 0.0 } else { 600.0 }, id))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -153,7 +153,7 @@ impl World {
                 c.owns_car = true;
                 c.vehicle = Some(used);
                 let name = self.buildings[dealer].name.clone();
-                if let Some(bz) = self.buildings[dealer].business.as_mut() {
+                if let Some(bz) = self.buildings[dealer].business_mut() {
                     bz.revenue_today += paid * 0.5;
                     bz.deals += 1;
                 }
@@ -168,7 +168,7 @@ impl World {
                 self.new_car(id, model, CarPlace::Parked(spot), CarEvent::Bought);
                 // The forecourt is not a parking space anyone counts.
                 let name = self.buildings[dealer].name.clone();
-                if let Some(bz) = self.buildings[dealer].business.as_mut() {
+                if let Some(bz) = self.buildings[dealer].business_mut() {
                     // The dealer's margin; the rest goes to the maker out of town.
                     bz.revenue_today += price * 0.25;
                     bz.deals += 1;
@@ -227,7 +227,7 @@ impl World {
         let worth = used_car_worth(car.model).min(cap);
         let tick = self.clock.tick;
         let dealer = self.dealer_near(spot.pos);
-        if let Some(bz) = dealer.and_then(|d| self.buildings.get_mut(d)).and_then(|b| b.business.as_mut()) {
+        if let Some(bz) = dealer.and_then(|d| self.buildings.get_mut(d)).and_then(|b| b.business_mut()) {
             bz.deals += 1;
         }
         // The owner is done with it: it is the dealer's now. (A space it
@@ -274,11 +274,11 @@ impl World {
         // the fee to the pound, the rest to the owner.
         let pound_acc = spot.building.and_then(|b| self.business_account(b)).unwrap_or(Account::Outside);
         self.transfer(Account::Outside, pound_acc, fee, Kind::Fees);
-        if let Some(bz) = spot.building.and_then(|b| self.buildings.get_mut(b)).and_then(|b| b.business.as_mut()) {
+        if let Some(bz) = spot.building.and_then(|b| self.buildings.get_mut(b)).and_then(|b| b.business_mut()) {
             bz.revenue_today += fee;
             bz.deals += 1;
         }
-        if let Some(bz) = dealer.and_then(|d| self.buildings.get_mut(d)).and_then(|b| b.business.as_mut()) {
+        if let Some(bz) = dealer.and_then(|d| self.buildings.get_mut(d)).and_then(|b| b.business_mut()) {
             bz.deals += 1;
         }
         let purse = self.purse_of(id);
@@ -769,7 +769,7 @@ impl World {
         let shop = self.bike_shop_near(at);
         let name = match shop {
             Some(s) => {
-                if let Some(bz) = self.buildings[s].business.as_mut() {
+                if let Some(bz) = self.buildings[s].business_mut() {
                     bz.revenue_today += BIKE_PRICE * 0.4;
                     bz.deals += 1;
                 }

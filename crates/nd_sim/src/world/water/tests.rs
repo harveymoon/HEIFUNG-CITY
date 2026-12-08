@@ -481,7 +481,7 @@ fn the_crane_lands_the_ships_own_boxes_and_a_lorry_takes_the_same_one() {
     let buyer = w.lots[shop].building.unwrap();
     w.finish_construction(buyer);
     let jobs = w.buildings[buyer].jobs;
-    w.buildings[buyer].business = Some(Business::new(BusinessKind::Office, jobs));
+    w.buildings[buyer].put_business(Some(Business::new(BusinessKind::Office, jobs)));
     let port_b = w.ports.port_of(id).unwrap().building.unwrap();
     w.ports.inbound.push((port_b, Cargo { from: port_b, to: buyer, resource: Resource::Parts, amount: 30.0, price: 0.0 }));
     w.note_inbound(buyer, Resource::Parts, 30.0);
@@ -578,7 +578,7 @@ fn a_freighter_waits_at_anchor_while_the_quay_is_full() {
     let buyer = w.lots[shop].building.unwrap();
     w.finish_construction(buyer);
     let jobs = w.buildings[buyer].jobs;
-    w.buildings[buyer].business = Some(Business::new(BusinessKind::Office, jobs));
+    w.buildings[buyer].put_business(Some(Business::new(BusinessKind::Office, jobs)));
     let port_b = w.ports.port_of(id).unwrap().building.unwrap();
     let room = w.box_room(port_b, crate::world::containers::DepotKind::Port);
     // The quay full of boxes nobody may move off it.

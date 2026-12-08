@@ -247,7 +247,7 @@ impl World {
 
 /// In the food chain: kept on first (`World::power_order`).
 fn is_food(b: &Building) -> bool {
-    b.business.as_ref().is_some_and(|z| !z.closed && super::food_need::feeds_people(z.kind))
+    b.business().is_some_and(|z| !z.closed && super::food_need::feeds_people(z.kind))
 }
 
 #[cfg(test)]

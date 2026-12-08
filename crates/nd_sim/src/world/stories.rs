@@ -91,7 +91,7 @@ impl World {
         }
         let Some((id, pol)) = self.district_policies_of(bid) else { return 0.0 };
         let Some(b) = self.buildings.get(bid) else { return 0.0 };
-        let Some(kind) = b.business.as_ref().map(|z| z.kind) else { return 0.0 };
+        let Some(kind) = b.business().map(|z| z.kind) else { return 0.0 };
         let lu = b.land_use;
         let acct = Account::Business(bid);
         let mut net = 0.0;
@@ -170,7 +170,7 @@ impl World {
     pub(super) fn daily_stories(&mut self) {
         // Nothing to do with no district (and no licence left over from a
         // district since removed).
-        if self.districts.list.is_empty() && self.districts.city.is_none() && self.buildings.values().all(|b| b.business.as_ref().is_none_or(|z| z.late_hours == 0)) {
+        if self.districts.list.is_empty() && self.districts.city.is_none() && self.buildings.values().all(|b| b.business().is_none_or(|z| z.late_hours == 0)) {
             return;
         }
         let ids: Vec<BuildingId> = self.buildings.keys().collect();
@@ -180,7 +180,7 @@ impl World {
             let late = pol.is_some_and(|(_, p)| p.late_hours);
             let b = &mut self.buildings[bid];
             let lu = b.land_use;
-            if let Some(z) = b.business.as_mut() {
+            if let Some(z) = b.business_mut() {
                 let want = if late && Self::is_nightlife(z.kind, lu) { crate::stories::LATE_HOURS } else { 0 };
                 if z.late_hours != want {
                     z.late_hours = want;

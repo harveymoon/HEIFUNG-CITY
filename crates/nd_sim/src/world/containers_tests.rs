@@ -28,7 +28,7 @@ fn town() -> (World, BuildingId, BuildingId) {
     let b = w.lots[shop].building.unwrap();
     w.finish_construction(b);
     let jobs = w.buildings[b].jobs;
-    w.buildings[b].business = Some(Business::new(BusinessKind::Office, jobs));
+    w.buildings[b].put_business(Some(Business::new(BusinessKind::Office, jobs)));
     (w, yard, b)
 }
 
@@ -58,7 +58,7 @@ fn a_box_comes_by_rail_is_trucked_to_its_buyer_and_stored_empty() {
     let id = w.rail.trains[t].boxes[0].id.expect("the box on the wagon has a record");
     assert_eq!(w.containers.boxes[id].at, Where::Train);
     assert!(valid_number(&w.containers.boxes[id].number()), "{}", w.containers.boxes[id].number());
-    let stock0 = w.buildings[buyer].business.as_ref().unwrap().stock_of(Resource::Parts);
+    let stock0 = w.buildings[buyer].business().unwrap().stock_of(Resource::Parts);
     let mut saw = (false, false, false);
     for _ in 0..4000 {
         tick(&mut w, 1);
@@ -84,7 +84,7 @@ fn a_box_comes_by_rail_is_trucked_to_its_buyer_and_stored_empty() {
     // [r8] Lifted onto the lorry's chassis at the yard, and off it again
     // into the stack when the lorry came back with it empty.
     assert!(ev.contains(&Event::CraneOn) && ev.contains(&Event::CraneOff), "{ev:?}");
-    assert!(w.buildings[buyer].business.as_ref().unwrap().stock_of(Resource::Parts) >= stock0 + 20.0 - 0.01, "the goods arrived");
+    assert!(w.buildings[buyer].business().unwrap().stock_of(Resource::Parts) >= stock0 + 20.0 - 0.01, "the goods arrived");
     assert!(w.containers.stats.delivered_total >= 1 && w.containers.stats.arrived_total[0] >= 1);
     let story = w.box_story(id).unwrap();
     assert!(story.history.iter().any(|h| h.1.contains("delivered")), "{:?}", story.history);
@@ -167,7 +167,7 @@ fn worn_out_boxes_are_scrapped_into_steel() {
     w.containers.boxes[young].knocks = 0;
     let day = w.clock.day() as i64;
     assert!(w.containers.boxes[old].for_scrap(day) && !w.containers.boxes[young].for_scrap(day));
-    let steel0 = w.buildings[scrap].business.as_ref().unwrap().stock_of(Resource::Metal);
+    let steel0 = w.buildings[scrap].business().unwrap().stock_of(Resource::Metal);
     w.daily_containers();
     assert_eq!(w.containers.boxes[old].owner, Owner::Scrap(scrap));
     for _ in 0..3000 {
@@ -180,17 +180,17 @@ fn worn_out_boxes_are_scrapped_into_steel() {
     assert!(w.containers.boxes.contains_key(young), "the sound box is kept");
     assert_eq!(w.containers.stats.scrapped_total, 1);
     assert!((w.containers.stats.steel_total - cx::STEEL_40).abs() < 1e-3);
-    let steel = w.buildings[scrap].business.as_ref().unwrap().stock_of(Resource::Metal);
+    let steel = w.buildings[scrap].business().unwrap().stock_of(Resource::Metal);
     assert!(steel >= steel0 + cx::STEEL_40 - 0.5, "steel in stock: {steel0} -> {steel}");
     // A building site near it takes its steel.
-    w.buildings[scrap].business.as_mut().unwrap().add(Resource::Metal, 30.0);
+    w.buildings[scrap].business_mut().unwrap().add(Resource::Metal, 30.0);
     let site_lot = free_lot(&w, LandUse::Commercial);
-    let before = w.buildings[scrap].business.as_ref().unwrap().stock_of(Resource::Metal);
+    let before = w.buildings[scrap].business().unwrap().stock_of(Resource::Metal);
     // [r14-materials] Breaking ground orders the foundations (their rebar).
     w.build_on(site_lot);
     let site = w.lots[site_lot].building.unwrap();
     w.order_materials(site);
-    assert!(w.buildings[scrap].business.as_ref().unwrap().stock_of(Resource::Metal) < before, "the site bought scrap steel");
+    assert!(w.buildings[scrap].business().unwrap().stock_of(Resource::Metal) < before, "the site bought scrap steel");
 }
 
 /// Old boxes with no scrap yard in town press for one.
@@ -418,10 +418,10 @@ fn a_forwarder_fills_one_box_from_several_firms_and_charges_each() {
     let lot = free_lot(&w, LandUse::Industrial);
     let f2 = w.open_business(lot, BusinessKind::Assembly, true).expect("another firm");
     let empty = young_box(&mut w, yard, true, None);
-    let m1 = w.buildings[f1].business.as_ref().unwrap().money;
+    let m1 = w.buildings[f1].business().unwrap().money;
     let took = w.forwarders_take_exports(&[(f1, Resource::Parts, 24.0, 900.0), (f2, Resource::Electronics, 20.0, 800.0)]);
     assert!((took - 44.0).abs() < 0.01, "the forwarder takes both loads");
-    assert!(w.buildings[f1].business.as_ref().unwrap().money < m1, "the firm pays the fee");
+    assert!(w.buildings[f1].business().unwrap().money < m1, "the firm pays the fee");
     let fees = w.containers.forwarders[&fw].fees_total;
     assert!(fees > 2.0 * cx::FORWARDER_FEE - 0.01, "a fee per load: {fees}");
     w.forwarder_rounds();
@@ -739,12 +739,12 @@ fn a_shut_industrial_business_becomes_a_storage_yard() {
     let b = w.open_business(lot, BusinessKind::Slaughterhouse, true).expect("a works");
     w.buildings[b].floors = w.buildings[b].floors.min(2);
     w.buildings[b].plot.form = None;
-    w.buildings[b].business.as_mut().unwrap().closed = true;
+    w.buildings[b].business_mut().unwrap().closed = true;
     assert!(w.box_depot(b).is_none());
     let y = w.convert_to_storage_yard("boxes with nowhere to go").expect("turned into a yard");
     assert_eq!(y, b);
     assert_eq!(w.box_depot(b), Some(DepotKind::Yard), "a working container yard now");
-    assert!(w.buildings[b].business.as_ref().unwrap().origin.as_deref().unwrap_or("").contains("container yard"));
+    assert!(w.buildings[b].business().unwrap().origin.as_deref().unwrap_or("").contains("container yard"));
 }
 
 /// A lorry standing in a bay at the yard, idle (as one waiting for a box).

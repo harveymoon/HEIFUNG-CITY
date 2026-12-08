@@ -187,7 +187,7 @@ fn towers_are_left_alone_by_the_rest_of_the_market() {
     rich(&mut w);
     let bid = w.start_tower(TowerOrder { height: Some(250.0), ..Default::default() }).unwrap();
     w.finish_towers();
-    assert!(!w.buyable(bid), "no buyout of a tower");
+    assert!(w.may(bid, MarketAction::Buy).is_err(), "no buyout of a tower");
     let floors = w.buildings[bid].floors;
     let mut minds = IdleMind;
     for _ in 0..(3 * 1440) {

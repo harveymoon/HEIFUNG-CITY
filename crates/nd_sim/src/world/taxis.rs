@@ -37,7 +37,7 @@ impl World {
 
     /// Is `b` a working taxi company (built, open, not derelict)?
     pub fn taxi_company_works(&self, b: BuildingId) -> bool {
-        self.buildings.get(b).is_some_and(|bld| bld.operating() && !bld.is_derelict() && bld.business.as_ref().is_some_and(|z| z.kind == BusinessKind::TaxiCompany && !z.closed))
+        self.buildings.get(b).is_some_and(|bld| bld.operating() && !bld.is_derelict() && bld.business().is_some_and(|z| z.kind == BusinessKind::TaxiCompany && !z.closed))
     }
 
     /// Every working taxi company.
@@ -65,7 +65,7 @@ impl World {
         let id = self.place_special(lot_id, name, jobs, 0, |b| {
             b.floors = 0;
             b.tier = Tier::Low;
-            b.business = Some(bz);
+            b.put_business(Some(bz));
         });
         for _ in 0..taxi::START_CABS {
             self.add_cab(id);
@@ -687,7 +687,7 @@ impl World {
         if let Some(c) = self.citizens.get_mut(rider) {
             c.commute.fee += fare;
         }
-        if let Some(z) = self.buildings.get_mut(company).and_then(|b| b.business.as_mut()) {
+        if let Some(z) = self.buildings.get_mut(company).and_then(|b| b.business_mut()) {
             z.revenue_today += fare;
             z.deals += 1;
         }
@@ -854,7 +854,7 @@ impl World {
         let mut venues: Vec<(BuildingId, u16)> = self
             .buildings
             .iter()
-            .filter(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Venue && !z.closed) && b.operating() && b.serves_at(hour))
+            .filter(|(_, b)| b.business().is_some_and(|z| z.kind == BusinessKind::Venue && !z.closed) && b.operating() && b.serves_at(hour))
             .map(|(id, b)| (id, b.visitors))
             .collect();
         venues.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -1019,14 +1019,14 @@ impl World {
             let fleet = self.taxis.fleet_size(company);
             let missed = self.taxis.missed.get(&company).map_or(0, |m| m.1);
             let rides = self.taxis.rides_by_company.get(&company).map_or(0, |m| m.1);
-            let money = self.buildings[company].business.as_ref().map_or(0.0, |z| z.money);
+            let money = self.buildings[company].business().map_or(0.0, |z| z.money);
             if missed >= taxi::GROW_MISSED && fleet < taxi::MAX_CABS && money >= taxi::CAB_PRICE + 150.0 {
                 // One cab for every few riders left waiting, as many as the
                 // books allow, a few a night.
                 let want = (missed.div_ceil(taxi::MISSED_PER_CAB) as usize).clamp(1, taxi::MAX_BUY_PER_DAY).min(taxi::MAX_CABS - fleet);
                 let afford = ((money - 150.0) / taxi::CAB_PRICE).floor().max(0.0) as usize;
                 for _ in 0..want.min(afford).max(1) {
-                    if let Some(z) = self.buildings[company].business.as_mut() {
+                    if let Some(z) = self.buildings[company].business_mut() {
                         z.spend_today += taxi::CAB_PRICE;
                         self.transfer(Account::Business(company), Account::Outside, taxi::CAB_PRICE, Kind::Cars);
                     }

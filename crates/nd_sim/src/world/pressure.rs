@@ -191,7 +191,7 @@ impl World {
             .values()
             .filter(|p| f(p.kind) && p.works())
             .filter_map(|p| p.building.map(|b| (b, p.kind, p.center)))
-            .filter(|(b, _, _)| self.buildings.get(*b).is_some_and(|x| x.operating() && x.business.as_ref().is_none_or(|z| !z.closed)))
+            .filter(|(b, _, _)| self.buildings.get(*b).is_some_and(|x| x.operating() && x.business().is_none_or(|z| !z.closed)))
             .collect()
     }
 
@@ -200,7 +200,7 @@ impl World {
         self.buildings
             .values()
             .filter(|b| b.operating())
-            .filter_map(|b| b.business.as_ref().filter(|z| !z.closed && kinds.contains(&z.kind)).map(|z| (b, z)))
+            .filter_map(|b| b.business().filter(|z| !z.closed && kinds.contains(&z.kind)).map(|z| (b, z)))
             .map(|(b, z)| {
                 let per = z.kind.recipe().outputs.first().map_or(0.0, |o| o.1);
                 per * b.workers.len() as f32 * crate::market::JOB_RATE * 24.0
@@ -338,7 +338,7 @@ impl World {
     pub fn pressure_supply(&self) -> Supply {
         let mut s = Supply::default();
         for b in self.buildings.values() {
-            let Some(z) = &b.business else { continue };
+            let Some(z) = &b.business() else { continue };
             if z.closed {
                 continue;
             }
@@ -372,7 +372,7 @@ impl World {
             return Err(format!("{} must stand on a lot that runs down to the water", crate::names::a(kind.label())));
         }
         let id = self.build_on_as(lot, Some(kind)).ok_or("nothing can be built on that lot")?;
-        if let Some(z) = self.buildings[id].business.as_mut() {
+        if let Some(z) = self.buildings[id].business_mut() {
             z.origin = Some(format!("Opened by hand as {}.", crate::names::a(kind.label())));
         }
         if finish {
@@ -392,7 +392,7 @@ impl World {
         // tonight, their count of days shut not yet started
         // (`daily_businesses` closes with `broke_days` reset to 0 and counts
         // it up each night after).
-        let closed: Vec<BusinessKind> = self.buildings.values().filter_map(|b| b.business.as_ref()).filter(|z| z.closed && z.broke_days == 0).map(|z| z.kind).collect();
+        let closed: Vec<BusinessKind> = self.buildings.values().filter_map(|b| b.business()).filter(|z| z.closed && z.broke_days == 0).map(|z| z.kind).collect();
         for k in closed {
             if let Some(p) = PressureKind::of_business(k) {
                 self.pressure.cooldown[p.index()] = pressure::COOLDOWN_DAYS;
@@ -469,7 +469,7 @@ impl World {
         let dealers: Vec<(BuildingId, Vec2)> = self
             .buildings
             .iter()
-            .filter(|(_, b)| b.operating() && b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::CarDealer && !z.closed))
+            .filter(|(_, b)| b.operating() && b.business().is_some_and(|z| z.kind == BusinessKind::CarDealer && !z.closed))
             .filter_map(|(id, b)| self.lots.get(b.lot).map(|l| (id, l.center)))
             .collect();
         if dealers.is_empty() {
@@ -489,7 +489,7 @@ impl World {
             }
             let to = self.business_account(d).unwrap_or(Account::Outside);
             self.transfer(Account::Household(h), to, DEALER_LEASE, Kind::Cars);
-            if let Some(z) = self.buildings.get_mut(d).and_then(|b| b.business.as_mut()) {
+            if let Some(z) = self.buildings.get_mut(d).and_then(|b| b.business_mut()) {
                 z.revenue_today += DEALER_LEASE;
             }
         }
@@ -512,8 +512,8 @@ impl World {
             // story bars there (a heavy one in the Empire District).
             .filter(|(_, b)| self.trade_allowed(b.lot, bk))
             .filter_map(|(id, b)| {
-                let z = b.business.as_ref()?;
-                if z.kind == bk || z.kind.needs_site() || z.kind.row().rooted || z.kind.is_truck_lot() || matches!(z.kind, BusinessKind::Office | BusinessKind::Parking | BusinessKind::CargoHub) {
+                let z = b.business()?;
+                if z.kind == bk || z.kind.needs_site() || z.kind.row().rooted || z.kind.is_truck_lot() || matches!(z.kind.market_role(), crate::catalogue::MarketRole::Office | crate::catalogue::MarketRole::CarPark | crate::catalogue::MarketRole::CityRun) {
                     return None;
                 }
                 let rank = if z.closed {
@@ -533,11 +533,11 @@ impl World {
             .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)))
             .map(|x| x.2)?;
         let jobs = self.buildings[pick].jobs;
-        let (old_kind, shut) = self.buildings[pick].business.as_ref().map(|z| (z.kind, z.closed)).unwrap_or((bk, true));
+        let (old_kind, shut) = self.buildings[pick].business().map(|z| (z.kind, z.closed)).unwrap_or((bk, true));
         let old = format!("{} {}", if shut { "shut-down" } else { "struggling" }, old_kind.label());
         self.set_business(pick, Some(Business::new(bk, jobs)));
         self.fit_business_name(pick);
-        if let Some(z) = self.buildings[pick].business.as_mut() {
+        if let Some(z) = self.buildings[pick].business_mut() {
             z.origin = Some(format!("A {old} turned into {}: {why}.", crate::names::a(bk.label())));
         }
         self.events.push(SimEvent::BuildingChanged(pick));
@@ -611,7 +611,7 @@ impl World {
             };
             let Some(id) = self.build_on_as(lot, Some(bk)) else { continue };
             let why = self.pressure.reading(kind).map(|r| r.why.split(';').next().unwrap_or("").trim().to_string()).unwrap_or_default();
-            if let Some(z) = self.buildings[id].business.as_mut() {
+            if let Some(z) = self.buildings[id].business_mut() {
                 z.origin = Some(format!("Opened because the city wanted {}: {why}.", crate::names::a(kind.label())));
             }
             *self.pressure.opened_total.entry(kind.key().to_string()).or_insert(0) += 1;
@@ -655,7 +655,7 @@ impl World {
     fn sites_of(&self, kinds: &[BusinessKind]) -> Vec<Vec2> {
         self.buildings
             .values()
-            .filter(|b| b.business.as_ref().is_some_and(|z| !z.closed && kinds.contains(&z.kind)))
+            .filter(|b| b.business().is_some_and(|z| !z.closed && kinds.contains(&z.kind)))
             .filter_map(|b| self.lots.get(b.lot).map(|l| l.center))
             .collect()
     }
@@ -968,7 +968,7 @@ impl World {
             let shops: Vec<(BuildingId, f32)> = self
                 .buildings
                 .iter()
-                .filter(|(_, b)| b.operating() && b.opening_hours().contains(hour) && b.business.as_ref().is_some_and(|z| z.kind == kind && !z.closed))
+                .filter(|(_, b)| b.operating() && b.opening_hours().contains(hour) && b.business().is_some_and(|z| z.kind == kind && !z.closed))
                 .map(|(id, b)| {
                     let staffing = if b.jobs == 0 { 0.0 } else { b.workers.len() as f32 / b.jobs as f32 };
                     let per_shop = if kind == BusinessKind::Mechanic { pressure::REPAIRS_PER_SHOP } else { 12.0 };
@@ -993,7 +993,7 @@ impl World {
             for (id, c) in shops {
                 let jobs = done * c / cap;
                 let pay = jobs * fee;
-                if let Some(z) = self.buildings[id].business.as_mut() {
+                if let Some(z) = self.buildings[id].business_mut() {
                     z.revenue_today += pay;
                     z.deals += (jobs + 0.5) as u32;
                     let n = (jobs.ceil() as usize).max(1);
@@ -1031,7 +1031,7 @@ impl World {
         let galleries: Vec<(BuildingId, Vec2, String)> = self
             .buildings
             .iter()
-            .filter(|(_, b)| b.operating() && b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Gallery && !z.closed))
+            .filter(|(_, b)| b.operating() && b.business().is_some_and(|z| z.kind == BusinessKind::Gallery && !z.closed))
             .filter(|(id, _)| mix(key64(*id), day) % pressure::OPENING_EVERY_DAYS == 0)
             .filter_map(|(id, b)| self.lots.get(b.lot).map(|l| (id, l.center, b.name.clone())))
             .collect();
@@ -1101,7 +1101,7 @@ impl World {
                 Activity::Visiting(b) => Some((id, b)),
                 _ => None,
             })
-            .filter(|(_, b)| self.buildings.get(*b).and_then(|x| x.business.as_ref()).is_some_and(|z| z.kind == BusinessKind::Gallery && !z.closed))
+            .filter(|(_, b)| self.buildings.get(*b).and_then(|x| x.business()).is_some_and(|z| z.kind == BusinessKind::Gallery && !z.closed))
             .collect();
         for (cid, g) in visits {
             let opening = self.scene.opening_at(g, tick).is_some();
@@ -1129,14 +1129,14 @@ impl World {
             let roll = mix(key64(cid) ^ key64(g), tick) % 100;
             // A sale: one piece off the wall at two and a half times base.
             let price = Resource::Art.base_price() * 2.5;
-            let has_art = self.buildings[g].business.as_ref().is_some_and(|z| z.stock_of(Resource::Art) >= 1.0);
+            let has_art = self.buildings[g].business().is_some_and(|z| z.stock_of(Resource::Art) >= 1.0);
             if has_art && savings > price * 3.0 && roll < if opening { 12 } else { 3 } {
                 let payer = hh.map_or(Account::Person(cid), Account::Household);
                 self.transfer(payer, Account::Business(g), price, Kind::Shopping);
                 let c = &mut self.citizens[cid];
                 let name = self.buildings[g].name.clone();
                 c.remember(tick, format!("Bought a painting at {name}."));
-                let z = self.buildings[g].business.as_mut().expect("a gallery: a business");
+                let z = self.buildings[g].business_mut().expect("a gallery: a business");
                 z.take(Resource::Art, 1.0);
                 z.revenue_today += price;
                 z.deals += 1;
@@ -1153,7 +1153,7 @@ impl World {
                     let c = &mut self.citizens[cid];
                     let name = self.buildings[g].name.clone();
                     c.remember(tick, format!("Loved the opening at {name}. Gave {gift:.0} towards the next show."));
-                    let z = self.buildings[g].business.as_mut().expect("a gallery: a business");
+                    let z = self.buildings[g].business_mut().expect("a gallery: a business");
                     z.revenue_today += gift;
                     z.donations += gift;
                     self.scene.donations_total += gift;
@@ -1173,14 +1173,14 @@ impl World {
         let mut studios: Vec<(BuildingId, u16)> = self
             .buildings
             .iter()
-            .filter(|(_, b)| b.operating() && b.free_jobs() > 0 && b.business.as_ref().is_some_and(|z| matches!(z.kind, BusinessKind::ArtStudio | BusinessKind::Gallery) && !z.closed))
+            .filter(|(_, b)| b.operating() && b.free_jobs() > 0 && b.business().is_some_and(|z| matches!(z.kind, BusinessKind::ArtStudio | BusinessKind::Gallery) && !z.closed))
             .map(|(id, b)| (id, b.free_jobs()))
             .collect();
         if !studios.is_empty() {
             let artists: Vec<CitizenId> = self
                 .citizens
                 .iter()
-                .filter(|(_, c)| is_artist(c) && c.work.is_none_or(|w| self.buildings.get(w).and_then(|b| b.business.as_ref()).is_none_or(|z| !matches!(z.kind, BusinessKind::ArtStudio | BusinessKind::Gallery))))
+                .filter(|(_, c)| is_artist(c) && c.work.is_none_or(|w| self.buildings.get(w).and_then(|b| b.business()).is_none_or(|z| !matches!(z.kind, BusinessKind::ArtStudio | BusinessKind::Gallery))))
                 .map(|(id, _)| id)
                 .collect();
             let mut hired = 0;
@@ -1243,7 +1243,7 @@ impl World {
         // A gallery that pays its way and has been given enough wants room
         // to grow (the land agent's hook).
         for b in self.buildings.values_mut() {
-            if let Some(z) = b.business.as_mut().filter(|z| z.kind == BusinessKind::Gallery) {
+            if let Some(z) = b.business_mut().filter(|z| z.kind == BusinessKind::Gallery) {
                 z.wants_expand = !z.closed && z.donations >= pressure::EXPAND_DONATIONS && z.losing_days(7) <= 2;
             }
         }
@@ -1254,7 +1254,7 @@ impl World {
     /// Why a business is where it is and how it is doing, in words.
     pub fn business_story(&self, bid: BuildingId) -> Option<BusinessStory> {
         let b = self.buildings.get(bid)?;
-        let z = b.business.as_ref()?;
+        let z = b.business()?;
         let kind = z.kind;
         let why = z.origin.clone().unwrap_or_else(|| {
             match kind {
@@ -1275,7 +1275,7 @@ impl World {
         let (rev, spend) = week.iter().fold((0.0f32, 0.0f32), |(r, s), d| (r + d.revenue, s + d.spend));
         let days = week.len().max(1) as f32;
         let losing = z.losing_days(7);
-        let rivals = self.buildings.values().filter(|x| x.business.as_ref().is_some_and(|y| y.kind == kind && !y.closed)).count().saturating_sub(1);
+        let rivals = self.buildings.values().filter(|x| x.business().is_some_and(|y| y.kind == kind && !y.closed)).count().saturating_sub(1);
         let mut doing = if z.closed {
             "Shut: it ran out of money.".to_string()
         } else if b.construction.is_some() {
@@ -1304,7 +1304,7 @@ impl World {
         };
         // [r19-flagsS] (Harvey FL21) Where its lorries park.
         if let Some(y) = self.truck_yard_of(bid).and_then(|y| self.buildings.get(y)) {
-            let own = y.business.as_ref().and_then(|z| z.origin.as_deref()).is_some_and(|o| o.starts_with("Opened by "));
+            let own = y.business().and_then(|z| z.origin.as_deref()).is_some_and(|o| o.starts_with("Opened by "));
             doing.push_str(&format!(" Its lorries park at {}{}.", y.name, if own { ", the truck yard it opened for them" } else { ", where it rents truck bays" }));
         } else if let Some(n) = self.economy.crews.home_yesterday.get(&bid).filter(|n| **n > 0) {
             doing.push_str(&format!(" {n} of its lorries drove into its own yard yesterday (no truck lot with room nearby); it opens a truck yard once {} a day do.", super::crews::TRUCK_YARD_AFTER));

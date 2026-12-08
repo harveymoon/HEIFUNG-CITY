@@ -222,7 +222,7 @@ fn stints_fit_round_the_crews_shifts() {
     let mut w = town();
     let (hh, _) = owner(&mut w);
     let id = w.found_food_truck(TruckKind::Coffee, Some(hh)).expect("a cart starts up");
-    let job = w.buildings.iter().find(|(_, b)| b.construction.is_none() && b.service.is_none() && b.business.as_ref().is_some_and(|z| { let h = z.kind.hours(); !h.always() && h.span() <= 10 })).map(|(id, _)| id).expect("a business");
+    let job = w.buildings.iter().find(|(_, b)| b.construction.is_none() && b.service.is_none() && b.business().is_some_and(|z| { let h = z.kind.hours(); !h.always() && h.span() <= 10 })).map(|(id, _)| id).expect("a business");
     for m in w.households[hh].members.clone() {
         if let Some(c) = w.citizens.get_mut(m) {
             if c.age >= crate::citizens::ADULT_AGE {

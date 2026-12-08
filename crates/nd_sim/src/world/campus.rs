@@ -366,7 +366,7 @@ impl World {
             let block = self
                 .buildings
                 .iter()
-                .filter(|(id, b)| b.land_use == LandUse::Residential && b.plot.owner.is_none() && b.annex.is_none() && b.business.is_none() && b.homes >= 4 && b.homes <= 60 && b.plot.form.is_none() && self.buyable(*id))
+                .filter(|(id, b)| b.land_use == LandUse::Residential && b.plot.owner.is_none() && b.annex.is_none() && b.business().is_none() && b.homes >= 4 && b.homes <= 60 && b.plot.form.is_none() && self.may(*id, MarketAction::Buy).is_ok())
                 .filter_map(|(id, b)| self.lots.get(b.lot).map(|l| (l.center.distance(at), id)))
                 .filter(|(d, _)| *d <= CAMPUS_REACH)
                 .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -457,7 +457,7 @@ impl World {
                 None => (if touching { near * 0.1 } else { 60.0 + near }, None),
                 Some(b) => {
                     let Some(x) = self.buildings.get(b) else { continue };
-                    if !self.buyable(b) || x.plot.owner.is_some() || x.plot.merged() || x.floors > 4 || x.annex.is_some() {
+                    if self.may(b, MarketAction::Buy).is_err() || x.plot.owner.is_some() || x.plot.merged() || x.floors > 4 || x.annex.is_some() {
                         continue;
                     }
                     // A standing building next door before an empty plot
@@ -608,7 +608,7 @@ impl World {
             .buildings
             .iter()
             .filter(|(_, b)| b.operating() && !b.is_derelict() && b.opening_hours().contains(hour))
-            .filter(|(_, b)| b.business.as_ref().is_some_and(|z| !z.closed && (z.kind.is_outing() || matches!(z.kind, BusinessKind::Bakery | BusinessKind::Cafe))) || b.annex == Some(Annex::Theatre))
+            .filter(|(_, b)| b.business().is_some_and(|z| !z.closed && (z.kind.is_outing() || matches!(z.kind, BusinessKind::Bakery | BusinessKind::Cafe))) || b.annex == Some(Annex::Theatre))
             .filter_map(|(id, b)| self.lots.get(b.lot).map(|l| (l.center.distance(at), id, b.land_use)))
             .filter(|(d, _, _)| *d <= STUDENT_TRADE_REACH)
             .collect();

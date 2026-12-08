@@ -76,7 +76,7 @@ impl World {
             .collect();
         let mut out = Vec::new();
         for (b, kind, at) in docks {
-            if self.buildings.get(b).and_then(|x| x.business.as_ref()).is_none_or(|z| z.closed) {
+            if self.buildings.get(b).and_then(|x| x.business()).is_none_or(|z| z.closed) {
                 continue;
             }
             let berths = kind.berths() as usize;
@@ -101,7 +101,7 @@ impl World {
         let mut k = 0xB0A7_u64;
         for p in self.ports.ports.values().filter(|p| p.kind.is_marina() || p.kind.is_ferry()) {
             let b = p.building.map_or(0, key64);
-            let open = p.building.and_then(|x| self.buildings.get(x)).and_then(|x| x.business.as_ref()).is_some_and(|z| !z.closed);
+            let open = p.building.and_then(|x| self.buildings.get(x)).and_then(|x| x.business()).is_some_and(|z| !z.closed);
             k = crate::hash::mix2(k, b ^ (p.kind as u64) << 56 ^ (open as u64) << 55 ^ (p.pier[1].x.to_bits() as u64) << 20 ^ p.pier[1].y.to_bits() as u64);
         }
         for (b, j) in &self.shore.jetties {

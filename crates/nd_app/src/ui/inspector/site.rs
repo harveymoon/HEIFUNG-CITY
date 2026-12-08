@@ -16,9 +16,9 @@ fn occupant_text(w: &nd_sim::World, b: &nd_sim::Building, u: &nd_sim::buildings:
             let days = w.clock.tick.saturating_sub(u.vacant_since) / 1440;
             (format!("to let, {days} day{}", fmt::s(days)), None)
         }
-        Occupant::Main => (format!("{} (its own {})", b.name, b.business.as_ref().map_or("store", |z| z.kind.label())), None),
+        Occupant::Main => (format!("{} (its own {})", b.name, b.business().map_or("store", |z| z.kind.label())), None),
         Occupant::Tenant(t) => match w.buildings.get(t) {
-            Some(tb) => (format!("{} ({}){}", tb.name, tb.business.as_ref().map_or("", |z| z.kind.label()), if tb.business.as_ref().is_some_and(|z| z.closed) { ", shut" } else { "" }), Some(t)),
+            Some(tb) => (format!("{} ({}){}", tb.name, tb.business().map_or("", |z| z.kind.label()), if tb.business().is_some_and(|z| z.closed) { ", shut" } else { "" }), Some(t)),
             None => ("?".to_string(), None),
         },
     }
@@ -113,7 +113,7 @@ pub(super) fn joined_site_section(ui: &mut egui::Ui, w: &nd_sim::World, id: nd_s
     if b.plot.extra_lots.is_empty() || b.plot.form.is_some_and(|f| f != Form::Merged) || b.is_tenant() {
         return;
     }
-    let Some(kind) = b.business.as_ref().map(|z| z.kind) else { return };
+    let Some(kind) = b.business().map(|z| z.kind) else { return };
     let plots = 1 + b.plot.extra_lots.len();
     let back = b.plot.extra_lots.iter().filter(|l| w.lots.get(**l).is_some_and(|x| x.landlocked)).count();
     let area = w.footprint(id).map_or(0.0, |l| l.area());

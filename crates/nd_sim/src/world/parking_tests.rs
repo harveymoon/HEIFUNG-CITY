@@ -68,7 +68,7 @@ fn tow_yard(w: &mut World) -> BuildingId {
     let lot = w.lots.iter().filter(|(_, l)| l.usable() && l.car_access() && l.building.is_none()).map(|(id, _)| id).next().or_else(|| w.lots.iter().filter(|(_, l)| l.usable() && l.car_access() && l.land_use == LandUse::Commercial).map(|(id, _)| id).next()).expect("a lot");
     w.take_over_lot(lot, "a tow yard").unwrap();
     let bz = Business::new(BusinessKind::TowYard, 4);
-    let id = w.place_special(lot, "Hook & Haul".into(), 4, 0, |b| b.business = Some(bz));
+    let id = w.place_special(lot, "Hook & Haul".into(), 4, 0, |b| b.put_business(Some(bz)));
     // [under-construction] It opens once what stood there is cleared.
     w.finish_demolition(id);
     let staff: Vec<CitizenId> = w.citizens.keys().take(4).collect();
@@ -173,7 +173,7 @@ fn after_the_grace_it_is_clamped_and_towed_when_the_fine_goes_unpaid() {
     assert!(w.citizens[id].memories.iter().any(|m| m.text.contains("fine went unpaid")));
     assert_no_car_lost(&w);
     // The owner fetches it: travels to the yard, pays, drives home.
-    let money_yard = w.buildings[yard].business.as_ref().unwrap().money;
+    let money_yard = w.buildings[yard].business().unwrap().money;
     if let Some(h) = w.citizens[id].household {
         w.households[h].money = 1000.0;
     }
@@ -187,7 +187,7 @@ fn after_the_grace_it_is_clamped_and_towed_when_the_fine_goes_unpaid() {
         }
     }
     assert_eq!(w.enforcement.stats.released_total, 1, "released");
-    assert!(w.buildings[yard].business.as_ref().unwrap().money >= money_yard + TOW_FEE, "the yard was paid");
+    assert!(w.buildings[yard].business().unwrap().money >= money_yard + TOW_FEE, "the yard was paid");
     assert!(!w.vehicles.cars[vid].spot().is_some_and(|s| s.kind == ParkKind::Pound), "out of the pound");
     assert_no_car_lost(&w);
 }
@@ -1214,7 +1214,7 @@ fn a_biker_sells_the_car_out_of_the_pound_and_gets_the_money() {
     let said = w.car_whereabouts(id).unwrap();
     assert!(said.contains("in the pound") && said.contains("selling it to"), "{said}");
     let worth = super::cars::used_car_worth(w.vehicles.cars[vid].model);
-    let yard_deals = w.buildings[yard].business.as_ref().map_or(0, |b| b.deals);
+    let yard_deals = w.buildings[yard].business().map_or(0, |b| b.deals);
     let mut before = purse(&w, id);
     let mut got = None;
     for _ in 0..3 * 1440 {
@@ -1229,7 +1229,7 @@ fn a_biker_sells_the_car_out_of_the_pound_and_gets_the_money() {
     assert!(got > 1.0 && got <= worth, "the owner got the price less the fee: {got} of {worth}");
     assert_eq!(w.enforcement.stats.pound_sales_total, 1);
     assert_eq!(w.enforcement.stats.auctioned_total, 0);
-    assert!(w.buildings[yard].business.as_ref().map_or(0, |b| b.deals) > yard_deals, "the pound was paid its fee");
+    assert!(w.buildings[yard].business().map_or(0, |b| b.deals) > yard_deals, "the pound was paid its fee");
     assert!(w.citizens[id].memories.iter().any(|m| m.text.contains("in the pound") && m.text.contains("left for me")), "they remember selling it");
     // The dealer's driver fetches it out of the yard (or the trade does).
     let mut out = false;
@@ -1307,7 +1307,7 @@ fn nobody_leaves_work_to_fetch_the_car_from_the_pound() {
     if let Some(h) = w.citizens[id].household {
         w.households[h].money = 2000.0;
     }
-    let shop = w.buildings.iter().find(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind != BusinessKind::TowYard)).map(|(id, _)| id).expect("a shop");
+    let shop = w.buildings.iter().find(|(_, b)| b.business().is_some_and(|z| z.kind != BusinessKind::TowYard)).map(|(id, _)| id).expect("a shop");
     let pin_at_work = |w: &mut World| {
         let c = &mut w.citizens[id];
         c.work = Some(shop);
@@ -1357,7 +1357,7 @@ fn the_ride_to_the_car_needs_the_bike_to_hand() {
     assert!(!w.vehicles.bikes.bikes.contains_key(&id), "the bike is at home");
     let home = w.citizens[id].home.unwrap();
     let at = w.vehicles.cars[vid].spot().unwrap().pos;
-    let shop = w.buildings.iter().filter(|(_, b)| b.business.is_some()).map(|(id, _)| id).find(|&b| w.building_entrance(b).is_some_and(|d| d.distance(at) > 200.0 && d.distance(w.building_entrance(home).unwrap()) > 100.0)).expect("a shop away from home and the car");
+    let shop = w.buildings.iter().filter(|(_, b)| b.business().is_some()).map(|(id, _)| id).find(|&b| w.building_entrance(b).is_some_and(|d| d.distance(at) > 200.0 && d.distance(w.building_entrance(home).unwrap()) > 100.0)).expect("a shop away from home and the car");
     let door = w.building_entrance(shop).unwrap();
     {
         let c = &mut w.citizens[id];
@@ -1397,7 +1397,7 @@ fn a_homeless_owners_bike_is_with_them_not_at_home() {
 #[test]
 fn laid_off_on_the_way_starts_no_shift_on_arrival() {
     let mut w = town();
-    let shop = w.buildings.iter().find(|(_, b)| b.business.is_some()).map(|(id, _)| id).expect("a shop");
+    let shop = w.buildings.iter().find(|(_, b)| b.business().is_some()).map(|(id, _)| id).expect("a shop");
     let id = w.citizens.iter().find(|(_, c)| c.home.is_some()).map(|(id, _)| id).expect("someone moved in");
     let door = w.building_entrance(shop).unwrap();
     let go = |w: &mut World, work: Option<BuildingId>| {

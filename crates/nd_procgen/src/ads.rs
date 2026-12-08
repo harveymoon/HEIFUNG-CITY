@@ -99,7 +99,7 @@ pub fn ad_of(world: &World, id: BuildingId, h: u64) -> Option<Ad> {
     if let Some(c) = world.corp_of(id) {
         return Some(Ad { mark: Mark::of_brand(&c.brand), name: c.brand.name.clone(), slogan: slogan(None, true, h) });
     }
-    let kind = b.business.as_ref()?.kind;
+    let kind = b.business()?.kind;
     if b.name.trim().is_empty() {
         return None;
     }
@@ -173,7 +173,7 @@ pub fn ads_for(world: &World, id: BuildingId, salt: u64) -> Vec<Ad> {
         } else if !world.buildings.is_empty() {
             let n = world.buildings.len();
             let start = (pick % n as u64) as usize;
-            let other = world.buildings.iter().skip(start).take(48).find(|(_, b)| b.business.is_some() && !b.name.is_empty()).map(|(bid, _)| bid);
+            let other = world.buildings.iter().skip(start).take(48).find(|(_, b)| b.business().is_some() && !b.name.is_empty()).map(|(bid, _)| bid);
             if let Some(bid) = other {
                 push(ad_of(world, bid, mix(pick, 3)), &mut out);
             }

@@ -154,7 +154,7 @@ fn build(w: &World, cell_m: f32) -> Result<Grid, String> {
                 c.jobs += b.jobs as u32;
                 c.jobs_filled += b.workers.len().min(b.jobs as usize) as u32;
             }
-            c.businesses += b.business.as_ref().is_some_and(|z| !z.closed) as u32;
+            c.businesses += b.business().is_some_and(|z| !z.closed) as u32;
             c.unpowered += (b.powered < UNPOWERED_BELOW && nd_sim::power::demand_mw(b) > 0.0) as u32;
         }
     }
@@ -208,7 +208,7 @@ fn build(w: &World, cell_m: f32) -> Result<Grid, String> {
         }
     }
     for b in w.buildings.values() {
-        let Some(k) = b.business.as_ref().and_then(|z| z.kind.industry()) else { continue };
+        let Some(k) = b.business().and_then(|z| z.kind.industry()) else { continue };
         let Some(p) = w.lots.get(b.lot).map(|l| l.center) else { continue };
         if let Some(c) = g.at(p) {
             c.industry[k.index()] += 1;

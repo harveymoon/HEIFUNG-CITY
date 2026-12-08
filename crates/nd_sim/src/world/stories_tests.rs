@@ -158,13 +158,13 @@ fn district_policies_move_money_through_the_ledger() {
     assert!(spent < 0.0, "on the treasury's books as spending: {spent}");
     assert!((spent + d.books.spent_yesterday()).abs() < 1.0, "the district's books and the treasury's agree: {spent} vs {}", d.books.spent_yesterday());
     // Industry and venues pay their levies when the town has any trading.
-    let industry_took = w.buildings.values().any(|b| b.business.as_ref().is_some_and(|z| z.kind.industry().is_some() && z.books.last().is_some_and(|k| k.revenue > 0.0)));
+    let industry_took = w.buildings.values().any(|b| b.business().is_some_and(|z| z.kind.industry().is_some() && z.books.last().is_some_and(|k| k.revenue > 0.0)));
     if industry_took {
         assert!(y[Policy::PollutionLevy.index()] > 0.0 || d.books.today[Policy::PollutionLevy.index()] > 0.0, "pollution levy: {y:?}");
     }
     // Late licence on the venues.
     for b in w.buildings.values() {
-        if let Some(z) = &b.business {
+        if let Some(z) = &b.business() {
             let late = World::is_nightlife(z.kind, b.land_use);
             assert_eq!(z.late_hours > 0, late, "{:?}", z.kind);
             if late {

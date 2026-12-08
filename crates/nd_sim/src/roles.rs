@@ -330,7 +330,7 @@ impl Workplace {
         if b.cable {
             return Workplace::Cable;
         }
-        match b.business.as_ref().map(|z| z.kind) {
+        match b.business().map(|z| z.kind) {
             Some(k) => Self::of_business(k),
             None => Workplace::Office,
         }

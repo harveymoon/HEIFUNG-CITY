@@ -34,7 +34,7 @@ fn units_follow_floors_and_street_front() {
     let base = tenants::unit_layout(&mall, 25.0, 900.0);
     assert!(base.len() >= 4 && base.iter().all(|u| u.shopfront && u.hi == 1), "a mall base under the flats");
     let mut dealer = plain(LandUse::Commercial, 2, Tier::Mid);
-    dealer.business = Some(Business::new(BusinessKind::CarDealer, 6));
+    dealer.put_business(Some(Business::new(BusinessKind::CarDealer, 6)));
     assert!(tenants::unit_layout(&dealer, 30.0, 300.0).is_empty(), "a forecourt is one business");
 }
 
@@ -47,7 +47,7 @@ fn the_buildings_own_business_keeps_the_units_its_kind_wants() {
     let mut b = plain(LandUse::Commercial, 4, Tier::Mid);
     let all = b.jobs;
     b.units = tenants::unit_layout(&b, 28.0, 300.0);
-    b.business = Some(Business::new(BusinessKind::Office, all));
+    b.put_business(Some(Business::new(BusinessKind::Office, all)));
     b.recompute_capacity();
     tenants::assign_main(&mut b, false, 0);
     b.recompute_capacity();
@@ -57,7 +57,7 @@ fn the_buildings_own_business_keeps_the_units_its_kind_wants() {
     assert!(sum.abs_diff(all) <= b.units.len() as u16, "the units hold the building's jobs: {sum} of {all}");
     assert!(b.jobs < all, "the office has its floors only");
     let mut old = plain(LandUse::Commercial, 4, Tier::Mid);
-    old.business = Some(Business::new(BusinessKind::Office, all));
+    old.put_business(Some(Business::new(BusinessKind::Office, all)));
     old.units = tenants::unit_layout(&old, 28.0, 300.0);
     old.recompute_capacity();
     tenants::assign_main(&mut old, false, all);
@@ -80,7 +80,7 @@ fn an_old_save_is_cut_into_units_and_nobody_loses_a_job() {
         assert!(b.workers.len() <= b.jobs as usize || b.construction.is_some(), "{} keeps all its staff: {}/{}", b.name, b.workers.len(), b.jobs);
         assert!(!b.is_tenant(), "no tenants yet, only empty units");
     }
-    for b in cut.iter().filter(|b| b.business.is_some()) {
+    for b in cut.iter().filter(|b| b.business().is_some()) {
         assert!(b.units.iter().any(|u| u.occupant == Occupant::Main), "{}: its business is still in it", b.name);
     }
     assert_eq!(w.ledger_sum(), 0);

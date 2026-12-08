@@ -64,17 +64,17 @@ fn a_strip_mine_digs_into_the_backland_behind_its_road_plot() {
     assert!(!w.site_clear(back, SiteRule::STREET), "backland is not built on alone");
     let mine = opened(&mut w, front, BusinessKind::StripMine);
     let before = site_area(&w, mine);
-    let money = w.buildings[mine].business.as_ref().unwrap().money;
+    let money = w.buildings[mine].business().unwrap().money;
     assert!(w.grow_site_in_place(mine), "the mine buys the land behind it");
     let b = &w.buildings[mine];
     assert!(b.plot.extra_lots.contains(&back), "the backland is part of its site");
     assert_eq!(w.lots[back].building, Some(mine));
-    assert!(b.operating() && b.business.as_ref().is_some_and(|z| !z.closed), "it stays open while it grows");
+    assert!(b.operating() && b.business().is_some_and(|z| !z.closed), "it stays open while it grows");
     assert_eq!(b.plot.form, Some(Form::Merged));
     assert!(site_area(&w, mine) > before * 1.3, "one bigger site: {before:.0} -> {:.0} m²", site_area(&w, mine));
     let fp = w.footprint(mine).unwrap();
     assert!(!fp.landlocked && fp.front_edge == w.lots[front].front_edge, "entered by its road plot");
-    assert!(w.buildings[mine].business.as_ref().unwrap().money < money, "it paid a deposit on the land");
+    assert!(w.buildings[mine].business().unwrap().money < money, "it paid a deposit on the land");
     assert!(w.estate.stats.backland_plots_total >= 1);
     // It grows on up to its cap and no further.
     for _ in 0..12 {
@@ -126,7 +126,7 @@ fn a_car_park_grows_over_the_plots_behind_it() {
 fn a_strip_mall_is_a_row_of_shops_behind_a_small_car_park() {
     let mut b = Building::new(LotId::default(), LandUse::Commercial, 2, Tier::Low, 11, "Palm Plaza".into(), 0, 0.3);
     b.plot.form = Some(Form::StripMall);
-    b.business = Some(Business::new(BusinessKind::Grocery, 6));
+    b.put_business(Some(Business::new(BusinessKind::Grocery, 6)));
     b.units = super::tenants::unit_layout(&b, 40.0, 600.0);
     let shops = b.units.iter().filter(|u| u.shopfront).count();
     assert_eq!(shops, 5, "40 m of street front: five shops");
@@ -152,7 +152,7 @@ fn malls_and_mega_malls_are_cut_into_many_shops() {
     assert!(mega.iter().filter(|u| u.role == UnitRole::Shop).count() >= super::malls::MEGA_MIN_SHOPS);
     let mut b = Building::new(LotId::default(), LandUse::Commercial, 2, Tier::Mid, 5, "Galleria".into(), 0, 0.4);
     b.plot.form = Some(Form::MegaMall);
-    b.business = Some(Business::new(BusinessKind::GadgetShop, 10));
+    b.put_business(Some(Business::new(BusinessKind::GadgetShop, 10)));
     b.units = mega;
     b.recompute_capacity();
     super::tenants::assign_main(&mut b, false, 0);

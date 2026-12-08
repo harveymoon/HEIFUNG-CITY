@@ -329,7 +329,7 @@ impl World {
     /// of its own, not a tenant, nor a trade whose own look must win (a car
     /// dealer, a diner: `BusinessKind::wears_own_look`).
     pub(crate) fn landmark_fit(b: &Building) -> bool {
-        b.operating() && b.is_grown() && b.plot.tower.is_none() && b.plot.form.is_none_or(|f| f == crate::estate::Form::Merged) && !b.is_special() && matches!(b.land_use, LandUse::Commercial | LandUse::Entertainment) && b.business.as_ref().is_none_or(|z| !z.kind.wears_own_look())
+        b.operating() && b.is_grown() && b.plot.tower.is_none() && b.plot.form.is_none_or(|f| f == crate::estate::Form::Merged) && !b.is_special() && matches!(b.land_use, LandUse::Commercial | LandUse::Entertainment) && b.business().is_none_or(|z| !z.kind.wears_own_look())
     }
 
     /// [r25-empireind] The industry policy on `lot`: its story's (a painted
@@ -362,7 +362,7 @@ impl World {
     /// its lot (a heavy works in the Empire District), or an empty works
     /// shell there (no business: nothing trades in it, and the land's light
     /// trades open on vacant lots): no deal grows, merges, sells or
-    /// rebuilds it as a works (`buyable`, `expand_into_neighbours`,
+    /// rebuilds it as a works (`World::may`, `expand_into_neighbours`,
     /// `grow_site_in_place` refuse it); it is turned into shops by its
     /// owner over time (`convert_empire_works`, a shut or empty one
     /// sooner), and any ordinary rebuild makes it commercial
@@ -374,7 +374,7 @@ impl World {
         self.buildings.get(bid).is_some_and(|b| {
             b.land_use == LandUse::Industrial
                 && !b.is_city_structure()
-                && match &b.business {
+                && match &b.business() {
                     Some(z) => !self.trade_allowed(b.lot, z.kind),
                     None => self.industry_policy(b.lot) != IndustryPolicy::All,
                 }
@@ -404,7 +404,7 @@ impl World {
             .iter()
             .filter(|(id, b)| self.works_barred(*id) && self.works_convertible(*id, b))
             .filter_map(|(id, b)| {
-                let shut = b.business.as_ref().is_none_or(|z| z.closed);
+                let shut = b.business().is_none_or(|z| z.closed);
                 let chance = if shut { WORKS_CONVERT_SHUT_CHANCE } else { WORKS_CONVERT_OPEN_CHANCE };
                 let roll = crate::hash::hash01(b.seed, day, 0xE3B1_C0AF) as f64;
                 (roll < chance).then_some((roll, id))
@@ -477,7 +477,7 @@ impl World {
         // [r4-harbour] Harbour Pastel is a tourist quarter too.
         let tourist_quarter = look.is_some_and(Look::tourist_quarter);
         let demand = self.tourism.hotel_demand;
-        let hotels_building = self.buildings.values().filter(|b| b.construction.is_some() && b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Hotel)).count();
+        let hotels_building = self.buildings.values().filter(|b| b.construction.is_some() && b.business().is_some_and(|z| z.kind == BusinessKind::Hotel)).count();
         // One hotel at a time is enough to answer a queue; a tourist quarter
         // builds them twice as eagerly.
         let need = crate::tourism::HOTEL_DEMAND_TO_BUILD * if tourist_quarter { 0.5 } else { 1.0 };
@@ -572,7 +572,7 @@ impl World {
                 let Some(kind) = district.as_ref().and_then(|d| d.industry) else { continue };
                 // [r8] Not a trade the town opened by pressure (a scrap yard, a
                 // freight forwarder...): those serve the town, not the policy.
-                if b.business.as_ref().is_none_or(|z| z.kind.industry() == Some(kind) || z.kind == BusinessKind::Parking || crate::pressure::PressureKind::of_business(z.kind).is_some()) {
+                if b.business().is_none_or(|z| z.kind.industry() == Some(kind) || z.kind == BusinessKind::Parking || crate::pressure::PressureKind::of_business(z.kind).is_some()) {
                     continue;
                 }
                 let lot_id = b.lot;
@@ -582,21 +582,8 @@ impl World {
                 if !self.trade_allowed(lot_id, bk) {
                     continue;
                 }
-                let b = &mut self.buildings[id];
-                let jobs = b.jobs;
-                let old = b.business.take();
-                let mut bz = Business::new(bk, jobs);
-                if let Some(old) = old {
-                    bz.money = old.money;
-                    bz.closed = old.closed;
-                    bz.broke_days = old.broke_days;
-                }
-                b.business = Some(bz);
-                b.floors = b.floors.min(kind.max_floors()).max(1);
-                b.seed = b.seed.wrapping_add(1);
-                b.recompute_capacity();
-                self.fit_business_name(id);
-                self.events.push(SimEvent::BuildingChanged(id));
+                // (Only operating buildings get here: the refit is the same.)
+                self.retool_business(id, bk, kind.max_floors());
                 continue;
             }
             // Historic districts keep what stands, whatever it looks like.
@@ -681,7 +668,7 @@ impl World {
             s.residents += b.residents.len() as u32;
             s.jobs += b.jobs as u32;
             s.workers += b.workers.len() as u32;
-            if let Some(z) = b.business.as_ref().filter(|z| !z.closed) {
+            if let Some(z) = b.business().filter(|z| !z.closed) {
                 s.businesses_open += 1;
                 if z.kind == BusinessKind::Hotel {
                     s.hotels += 1;

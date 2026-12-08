@@ -25,7 +25,7 @@ fn city() -> (World, BuildingId, Vec<BuildingId>) {
     }
     let shop = w.buildings.iter().filter(|(_, b)| b.land_use == nd_sim::LandUse::Commercial && b.construction.is_none() && !b.is_tenant()).map(|(id, _)| id).min().expect("a shop");
     let b = w.buildings.get_mut(shop).unwrap();
-    b.business = Some(nd_sim::Business::new(nd_sim::Business::PARKING_KIND, 2));
+    b.put_business(Some(nd_sim::Business::new(nd_sim::Business::PARKING_KIND, 2)));
     b.parking_capacity = 40;
     b.parking_used = 10;
     w.drain_events();

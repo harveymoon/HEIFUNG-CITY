@@ -26,7 +26,7 @@
 //!
 //! Never under pressure: the city's own buildings, parks, anything in a
 //! historic district, league towers, corporate and elite holdings, homes
-//! bought outright (`World::buyable`), and nothing under 3 game years old.
+//! bought outright (`World::may`), and nothing under 3 game years old.
 
 use super::*;
 use slotmap::Key;
@@ -150,7 +150,7 @@ impl World {
         }
         // Promised to a tower's site: that deal is done. [r25-dense] A
         // holdout sells to its tower in its own time (`settle_holdouts`).
-        if self.estate.reserved.contains_key(&b.lot) || b.is_tenant() || !self.buyable(bid) || self.estate.holdouts.contains_key(&bid) {
+        if self.estate.reserved.contains_key(&b.lot) || b.is_tenant() || self.may(bid, MarketAction::Buy).is_err() || self.estate.holdouts.contains_key(&bid) {
             return None;
         }
         // [r18-jobs] A firm that has just grown in place is left alone.

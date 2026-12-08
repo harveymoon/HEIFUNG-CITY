@@ -108,7 +108,7 @@ impl World {
         if !bld.operating() || bld.is_derelict() || bld.is_tenant() {
             return None;
         }
-        if let Some(z) = bld.business.as_ref().filter(|z| !z.closed) {
+        if let Some(z) = bld.business().filter(|z| !z.closed) {
             match z.kind {
                 BusinessKind::ScrapYard => return Some(DepotKind::Scrap),
                 BusinessKind::ContainerYard => return Some(DepotKind::Yard),
@@ -997,7 +997,7 @@ impl World {
         }
         let payer = self.site_payer(site);
         if let Account::Business(y) = seller {
-            if let Some(z) = self.buildings.get_mut(y).and_then(|b| b.business.as_mut()) {
+            if let Some(z) = self.buildings.get_mut(y).and_then(|b| b.business_mut()) {
                 z.revenue_today += price;
             }
         }
@@ -1280,7 +1280,7 @@ impl World {
                     r.owner = Owner::Yard(d);
                     r.note(tick, Event::BoughtByYard, d);
                     self.containers.stats.bought_by_yards_total += 1;
-                    if let Some(z) = self.buildings.get_mut(d).and_then(|b| b.business.as_mut()) {
+                    if let Some(z) = self.buildings.get_mut(d).and_then(|b| b.business_mut()) {
                         z.spend_today += price;
                     }
                     self.transfer(Account::Business(d), Account::Outside, price, crate::bank::Kind::Imports);
@@ -1299,7 +1299,7 @@ impl World {
                 } else if !line_owned && (over || roll < 0.05) {
                     // The yard sells it to a buyer out of town; a lorry takes it.
                     let price = r.price(day);
-                    if let Some(z) = self.buildings.get_mut(d).and_then(|b| b.business.as_mut()) {
+                    if let Some(z) = self.buildings.get_mut(d).and_then(|b| b.business_mut()) {
                         z.revenue_today += price;
                     }
                     self.transfer(Account::Outside, Account::Business(d), price, crate::bank::Kind::Exports);
@@ -1449,7 +1449,7 @@ impl World {
                 Some(yd) if self.buildings.contains_key(yd) => Account::Business(yd),
                 _ => Account::Outside,
             };
-            if let Some(z) = self.buildings.get_mut(y).and_then(|b| b.business.as_mut()) {
+            if let Some(z) = self.buildings.get_mut(y).and_then(|b| b.business_mut()) {
                 z.add(Resource::Metal, steel);
                 z.spend_today += pay;
             }
@@ -1472,7 +1472,7 @@ impl World {
         self.box_depots()
             .into_iter()
             .filter(|d| d.1 == DepotKind::Scrap)
-            .filter(|d| self.buildings.get(d.0).and_then(|b| b.business.as_ref()).is_some_and(|z| z.stock_of(Resource::Metal) >= amount))
+            .filter(|d| self.buildings.get(d.0).and_then(|b| b.business()).is_some_and(|z| z.stock_of(Resource::Metal) >= amount))
             .min_by(|a, b| a.2.distance_squared(p).total_cmp(&b.2.distance_squared(p)).then(a.0.cmp(&b.0)))
             .map(|d| d.0)
     }

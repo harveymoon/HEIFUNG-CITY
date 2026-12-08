@@ -33,8 +33,8 @@ fn main() {
         }
         // [p1-sim] And the money: businesses shut over the 20 days, broke
         // ones still open, the treasury.
-        let open = w.buildings.values().filter_map(|b| b.business.as_ref()).filter(|z| !z.closed).count();
-        let broke = w.buildings.values().filter_map(|b| b.business.as_ref()).filter(|z| !z.closed && z.money < -300.0).count();
+        let open = w.buildings.values().filter_map(|b| b.business()).filter(|z| !z.closed).count();
+        let broke = w.buildings.values().filter_map(|b| b.business()).filter(|z| !z.closed && z.money < -300.0).count();
         println!(
             "seed {seed}: day 8 {:.1}%  days 18-20 {:.1}%  pop {}  businesses open {open} broke {broke} closed_total {}  treasury {:.0}",
             d8 * 100.0,

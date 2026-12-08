@@ -174,7 +174,7 @@ impl World {
         for (bid, b) in self.buildings.iter() {
             // [economy] A night out also finds the restaurants, driving
             // ranges, galleries and marina clubhouses on other land.
-            let outing = lu == LandUse::Entertainment && b.business.as_ref().is_some_and(|z| z.kind.is_outing() && z.kind != BusinessKind::Venue);
+            let outing = lu == LandUse::Entertainment && b.business().is_some_and(|z| z.kind.is_outing() && z.kind != BusinessKind::Venue);
             // [attractions] A landmark is a day out (a museum, the zoo, the
             // grand park) or a night out (the opera, the pier, the stars).
             let landmark = b.service.is_some_and(|s| s.kind.is_landmark());
@@ -206,7 +206,7 @@ impl World {
             let inside = crowds.get(&bid).unwrap_or(&empty);
             let (regular_friends, friends_there) = self.friends_at(id, bid, inside);
             let mut social = 0.08 * regular_friends.min(3) as f32 + 0.15 * friends_there.min(2) as f32 + self.brand_pull(bid, &brands);
-            if let (Some(w), Some(z)) = (&who, b.business.as_ref()) {
+            if let (Some(w), Some(z)) = (&who, b.business()) {
                 social += crate::leisure::appeal(z.kind, hour, w);
             }
             // [social] Friends draw, enemies repel, a friend's band tonight.
@@ -287,7 +287,7 @@ impl World {
         let taste = self.taste_of(id)?;
         let mut cands: Vec<(BuildingId, f32, f32, f32)> = Vec::new(); // id, cost, distance, price
         for (bid, b) in self.buildings.iter() {
-            let Some(bz) = &b.business else { continue };
+            let Some(bz) = &b.business() else { continue };
             if !b.operating() || bz.closed || !bz.sells(r) || bz.stock_of(r) < 1.0 || !b.serves_at(hour) {
                 continue;
             }
@@ -363,7 +363,7 @@ impl World {
         let name = c.name.clone();
         // [r4-leisure-places] A bowling alley, a cinema, a pizza place before
         // nine: the family comes, children too.
-        let family_place = lu == LandUse::Entertainment && hour < 21 && self.buildings.get(target).and_then(|b| b.business.as_ref()).is_some_and(|z| z.kind.family_friendly());
+        let family_place = lu == LandUse::Entertainment && hour < 21 && self.buildings.get(target).and_then(|b| b.business()).is_some_and(|z| z.kind.family_friendly());
         let mut pool: Vec<(CitizenId, bool)> = Vec::new();
         if let Some(h) = c.household.and_then(|h| self.households.get(h)) {
             pool.extend(h.members.iter().filter(|m| **m != id).map(|m| (*m, true)));
@@ -437,7 +437,7 @@ impl World {
         if !places::is_place(bld) {
             return;
         }
-        let (name, lu, is_venue, bseed) = (bld.name.clone(), bld.land_use, bld.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Venue), bld.seed);
+        let (name, lu, is_venue, bseed) = (bld.name.clone(), bld.land_use, bld.business().is_some_and(|z| z.kind == BusinessKind::Venue), bld.seed);
         let Some(taste) = self.taste_of(id) else { return };
         let crowds = self.take_crowds();
         // Still there (the cache is from the start of the tick).

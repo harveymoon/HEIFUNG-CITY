@@ -126,7 +126,7 @@ pub fn market_businesses(ui: &mut egui::Ui, p: &mut UiCtx) {
     let mut count = [0u32; BusinessKind::COUNT];
     let mut open = [0u32; BusinessKind::COUNT];
     for b in w.buildings.values() {
-        if let Some(bz) = &b.business {
+        if let Some(bz) = &b.business() {
             count[bz.kind.index()] += 1;
             open[bz.kind.index()] += u32::from(!bz.closed);
         }

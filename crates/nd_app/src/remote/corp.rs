@@ -22,7 +22,7 @@ fn corp_json(w: &World, c: &MegaCorp) -> Value {
     for p in &props {
         let Some(b) = w.buildings.get(*p) else { continue };
         *by_use.entry(b.land_use.label().to_string()).or_insert(json!(0)) = json!(by_use.get(b.land_use.label()).and_then(|v| v.as_u64()).unwrap_or(0) + 1);
-        if let Some(z) = &b.business {
+        if let Some(z) = &b.business() {
             let k = z.kind.label().to_string();
             let n = kinds.get(&k).and_then(|v| v.as_u64()).unwrap_or(0) + 1;
             kinds.insert(k, json!(n));
@@ -53,7 +53,7 @@ fn corp_json(w: &World, c: &MegaCorp) -> Value {
         "market_share": round(w.corp_market_share(c.owner)),
         "bought_total": c.bought_total,
         "levy_total": c.levy_total.round(),
-        "properties": props.iter().filter_map(|p| w.buildings.get(*p).map(|b| json!({ "id": key_str(*p), "name": b.name, "land_use": b.land_use.label(), "business": b.business.as_ref().map(|z| z.kind.label()), "homes": b.homes }))).collect::<Vec<_>>(),
+        "properties": props.iter().filter_map(|p| w.buildings.get(*p).map(|b| json!({ "id": key_str(*p), "name": b.name, "land_use": b.land_use.label(), "business": b.business().map(|z| z.kind.label()), "homes": b.homes }))).collect::<Vec<_>>(),
     })
 }
 
@@ -81,7 +81,7 @@ fn campus_json(w: &World, k: &Campus) -> Value {
 /// logo, and what the building is to it.
 pub fn building_brand(w: &World, id: BuildingId) -> Value {
     if let Some(c) = w.corp_of(id) {
-        let role = if c.hq == Some(id) { "headquarters" } else if w.buildings.get(id).is_some_and(|b| b.business.is_none() && b.homes > 0) { "staff housing" } else { "holding" };
+        let role = if c.hq == Some(id) { "headquarters" } else if w.buildings.get(id).is_some_and(|b| b.business().is_none() && b.homes > 0) { "staff housing" } else { "holding" };
         return json!({ "kind": "mega_corp", "corp": key_str(c.owner), "role": role, "brand": brand_json(&c.brand), "rent_discount": if role == "staff housing" { nd_sim::corp::STAFF_RENT_DISCOUNT } else { 0.0 } });
     }
     if let Some(k) = w.campus_of(id) {

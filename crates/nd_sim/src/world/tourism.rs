@@ -23,7 +23,7 @@ impl World {
     pub fn hotel_beds(&self, b: BuildingId) -> u16 {
         let Some(bld) = self.buildings.get(b) else { return 0 };
         // [waterfront] Beach resorts sleep visitors too.
-        let Some(kind) = bld.business.as_ref().filter(|z| z.kind.is_lodging() && !z.closed).map(|z| z.kind) else { return 0 };
+        let Some(kind) = bld.business().filter(|z| z.kind.is_lodging() && !z.closed).map(|z| z.kind) else { return 0 };
         if !bld.operating() || bld.is_derelict() {
             return 0;
         }
@@ -37,7 +37,7 @@ impl World {
     /// charges over a hotel of its tier for the beach.
     pub fn night_price_at(&self, b: BuildingId) -> f32 {
         let Some(bld) = self.buildings.get(b) else { return 0.0 };
-        let resort = bld.business.as_ref().is_some_and(|z| z.kind == BusinessKind::BeachResort);
+        let resort = bld.business().is_some_and(|z| z.kind == BusinessKind::BeachResort);
         tm::night_price(bld.tier) * if resort { tm::RESORT_PREMIUM } else { 1.0 }
     }
 
@@ -55,7 +55,7 @@ impl World {
         let guests = self.hotel_guests();
         self.buildings
             .iter()
-            .filter(|(_, b)| b.business.as_ref().is_some_and(|z| z.kind.is_lodging()))
+            .filter(|(_, b)| b.business().is_some_and(|z| z.kind.is_lodging()))
             .map(|(id, _)| (id, self.hotel_beds(id), guests.get(&id).copied().unwrap_or(0)))
             .collect()
     }
@@ -98,7 +98,7 @@ impl World {
                         out.push(Attraction { kind: AttractionKind::Park, name: b.name.clone(), pos: lot.center, building: Some(id), score });
                     }
                 }
-                LandUse::Entertainment if b.business.as_ref().is_some_and(|z| matches!(z.kind, BusinessKind::Venue | BusinessKind::Theatre | BusinessKind::ConcertHall) && !z.closed) && !b.is_derelict() => {
+                LandUse::Entertainment if b.business().is_some_and(|z| matches!(z.kind, BusinessKind::Venue | BusinessKind::Theatre | BusinessKind::ConcertHall) && !z.closed) && !b.is_derelict() => {
                     out.push(Attraction { kind: AttractionKind::Nightlife, name: b.name.clone(), pos: entrance(self, id), building: Some(id), score: tm::nightlife_score(b.tier) });
                 }
                 _ => {}
@@ -366,7 +366,7 @@ impl World {
         if demand < tm::HOTEL_DEMAND_TO_BUILD {
             return;
         }
-        let building = self.buildings.values().filter(|b| b.construction.is_some() && b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Hotel)).count();
+        let building = self.buildings.values().filter(|b| b.construction.is_some() && b.business().is_some_and(|z| z.kind == BusinessKind::Hotel)).count();
         if building >= 1 + (demand / 25.0) as usize {
             return;
         }
@@ -565,7 +565,7 @@ impl World {
         let mut paid = 0.0;
         let mut venue = false;
         let mut bookings = 0.0;
-        if let Some(bz) = bld.business.as_mut().filter(|z| !z.closed && open) {
+        if let Some(bz) = bld.business_mut().filter(|z| !z.closed && open) {
             match bz.kind {
                 BusinessKind::Venue => {
                     venue = true;
@@ -604,13 +604,13 @@ impl World {
             self.transfer(Account::Tourist(id), Account::Business(b), paid, Kind::Tourism);
             // [r4-leisure-places] The touring company's share, and the visit.
             if bookings > 0.0 {
-                if let Some(bz) = self.buildings.get_mut(b).and_then(|x| x.business.as_mut()) {
+                if let Some(bz) = self.buildings.get_mut(b).and_then(|x| x.business_mut()) {
                     bz.spend_today += bookings;
                 }
                 self.economy.market.leisure.bookings_today += bookings;
                 self.transfer(Account::Business(b), Account::Outside, bookings, Kind::Imports);
             }
-            if let Some(k) = self.buildings.get(b).and_then(|x| x.business.as_ref()).map(|z| z.kind).filter(|_| paid > 0.0) {
+            if let Some(k) = self.buildings.get(b).and_then(|x| x.business()).map(|z| z.kind).filter(|_| paid > 0.0) {
                 self.economy.market.leisure.note(k, hour);
             }
         }
@@ -782,7 +782,7 @@ impl World {
         let hour = self.clock.hour() as u8;
         let mut options: Vec<(BuildingId, f32)> = Vec::new();
         for (id, b) in self.buildings.iter() {
-            let Some(z) = b.business.as_ref() else { continue };
+            let Some(z) = b.business() else { continue };
             // [waterfront] the restaurants on piers, beach bars and boat rentals too
             let shore = matches!(z.kind, BusinessKind::PierRestaurant | BusinessKind::BeachBar) || (!night && z.kind == BusinessKind::BoatRental);
             // [r4-leisure-places] Visitors take in a show, eat out, try the
@@ -859,7 +859,7 @@ impl World {
             let hotel = self.tourism.tourists[id].hotel;
             let price = self.night_price_at(hotel);
             let Some(b) = self.buildings.get_mut(hotel) else { continue };
-            let Some(bz) = b.business.as_mut().filter(|z| z.kind.is_lodging() && !z.closed) else { continue };
+            let Some(bz) = b.business_mut().filter(|z| z.kind.is_lodging() && !z.closed) else { continue };
             let t = &mut self.tourism.tourists[id];
             let tax = price * rate;
             // Rooms are paid ahead (in their money from the start); a broke

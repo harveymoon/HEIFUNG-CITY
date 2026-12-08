@@ -219,7 +219,7 @@ pub fn tourism_json(w: &World, limit: usize) -> Value {
         .map(|(id, beds, guests)| {
             let b = &w.buildings[id];
             json!({ "id": key_str(id), "name": b.name, "tier": b.tier.label(), "beds": beds, "guests": guests, "under_construction": b.construction.is_some(),
-                "money": b.business.as_ref().map(|z| round(z.money)), "revenue_today": b.business.as_ref().map(|z| round(z.revenue_today)),
+                "money": b.business().map(|z| round(z.money)), "revenue_today": b.business().map(|z| round(z.revenue_today)),
                 "district": w.district_of_lot(b.lot).map(|d| d.name.clone()), "pos": w.building_lot(id).map(|l| points(&[l.center])[0].clone()) })
         })
         .collect();

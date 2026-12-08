@@ -58,7 +58,7 @@ impl World {
                 outline,
                 floors: if flat { 0 } else { b.floors.max(1) },
                 land_use: b.land_use,
-                business: b.business.as_ref().map(|z| z.kind),
+                business: b.business().map(|z| z.kind),
                 name: b.name.clone(),
                 seed: b.seed,
                 reason: crate::buildings::DemolitionReason::Unknown,
@@ -127,7 +127,7 @@ impl World {
     /// (or shuts, None), as when a shop changes hands.
     pub fn dev_change_trade(&mut self, bid: BuildingId, kind: Option<BusinessKind>) -> Result<String, String> {
         let b = self.buildings.get(bid).ok_or("no such building")?;
-        if b.business.is_none() || !b.operating() {
+        if b.business().is_none() || !b.operating() {
             return Err(format!("{} has no trade to change", b.name));
         }
         let jobs = b.jobs;

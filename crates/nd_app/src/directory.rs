@@ -380,7 +380,7 @@ pub fn businesses(w: &World) -> Vec<BizRow> {
     let hour = w.clock.hour() as u8;
     w.buildings
         .iter()
-        .filter_map(|(id, b)| b.business.as_ref().map(|z| (id, b, z)))
+        .filter_map(|(id, b)| b.business().map(|z| (id, b, z)))
         .map(|(id, b, z)| {
             let lot = w.lots.get(b.lot);
             let (owner, owner_kind) = match (w.owner_of(id), z.owner.and_then(|c| w.citizens.get(c))) {

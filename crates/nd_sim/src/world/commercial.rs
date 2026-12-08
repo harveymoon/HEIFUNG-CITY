@@ -62,7 +62,7 @@ impl World {
             return Some(s);
         }
         // [r4-leisure-places] by its kind when only one sub-zone grows it
-        Some(match b.business.as_ref().map(|z| z.kind).and_then(CommercialSub::of_kind) {
+        Some(match b.business().map(|z| z.kind).and_then(CommercialSub::of_kind) {
             Some(s) => s,
             _ if b.plot.form.is_some_and(|f| f.is_mall()) || b.floors >= 4 => CommercialSub::Retail,
             _ => CommercialSub::Neighbourhood,
@@ -103,7 +103,7 @@ impl World {
 
     /// Are the grocers' jobs open or going up short of what the town eats?
     fn grocers_short(&self) -> bool {
-        let jobs: u32 = self.buildings.values().filter(|b| b.business.as_ref().is_some_and(|z| z.kind == BusinessKind::Grocery && !z.closed)).map(|b| if b.construction.is_some() { b.planned_capacity().1 as u32 } else { b.jobs as u32 }).sum();
+        let jobs: u32 = self.buildings.values().filter(|b| b.business().is_some_and(|z| z.kind == BusinessKind::Grocery && !z.closed)).map(|b| if b.construction.is_some() { b.planned_capacity().1 as u32 } else { b.jobs as u32 }).sum();
         (jobs as f32) < self.grocery_jobs_needed()
     }
 

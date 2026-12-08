@@ -506,7 +506,7 @@ impl World {
                     .buildings
                     .iter()
                     .filter(|(id, b)| Some(*id) != home && b.operating() && b.service.is_none() && b.land_use != LandUse::Park && !b.is_power() && b.rail.is_none())
-                    .filter(|(_, b)| !b.residents.is_empty() || b.business.as_ref().is_some_and(|z| !z.closed))
+                    .filter(|(_, b)| !b.residents.is_empty() || b.business().is_some_and(|z| !z.closed))
                     .filter(|(_, b)| self.lots.get(b.lot).is_some_and(|l| l.center.distance(pos) < REACH))
                     .map(|(id, _)| id)
                     .collect();
@@ -515,7 +515,7 @@ impl World {
         };
         let roll: f32 = self.society_rng().random();
         let b = self.buildings.get(target)?;
-        let has_business = b.business.as_ref().is_some_and(|z| !z.closed);
+        let has_business = b.business().is_some_and(|z| !z.closed);
         let mut offence = match (b.land_use, has_business, b.households.is_empty()) {
             (LandUse::Residential, _, false) => {
                 if roll < 0.7 {
@@ -566,7 +566,7 @@ impl World {
         match offence {
             Offence::Theft => {
                 victim = present.choose(self.society_rng()).copied();
-                if let Some(z) = self.buildings[target].business.as_mut() {
+                if let Some(z) = self.buildings[target].business_mut() {
                     let cash = (z.money.max(0.0) * THEFT_SHARE).min(THEFT_MAX);
                     taken.push((crate::bank::Account::Business(target), cash));
                     stolen += cash;

@@ -42,7 +42,7 @@ impl World {
                 Some((TaxCategory::residential(b.tier), b.homes as u32, b.residents.len() as u32))
             } else {
                 let public = self.vehicles.city_lots.contains_key(&id);
-                b.business.as_ref().filter(|z| !z.closed && !public && b.land_use != LandUse::Civic).and_then(|z| TaxCategory::of_business(z.kind, b.tier)).map(|c| (c, b.jobs as u32, b.workers.len() as u32))
+                b.business().filter(|z| !z.closed && !public && b.land_use != LandUse::Civic).and_then(|z| TaxCategory::of_business(z.kind, b.tier)).map(|c| (c, b.jobs as u32, b.workers.len() as u32))
             };
             if let Some((c, cap, people)) = line {
                 let r = &mut rows[c.index()];
@@ -153,10 +153,10 @@ mod tests {
         w.build_on(lot);
         let b = w.lots[lot].building.unwrap();
         w.finish_construction(b);
-        let kind = w.buildings[b].business.as_ref().unwrap().kind;
+        let kind = w.buildings[b].business().unwrap().kind;
         let cat = TaxCategory::of_business(kind, w.buildings[b].tier).expect("industry is taxed by sub-zone");
         {
-            let z = w.buildings[b].business.as_mut().unwrap();
+            let z = w.buildings[b].business_mut().unwrap();
             z.revenue_today = 1000.0;
             z.spend_today = 500.0;
             z.days_open = 3;
@@ -170,7 +170,7 @@ mod tests {
         let t0 = (w.economy.treasury - ptax(&w), taxed.economy.treasury - ptax(&taxed));
         w.daily_businesses();
         taxed.daily_businesses();
-        let m = |w: &World| w.buildings[b].business.as_ref().unwrap().money;
+        let m = |w: &World| w.buildings[b].business().unwrap().money;
         assert!((m(&w) - m(&taxed) - 1000.0 * (0.25 - BUSINESS_TAX)).abs() < 0.5, "the business pays the extra 20%");
         assert!((w.economy.treasury - ptax(&w) - t0.0 - 1000.0 * BUSINESS_TAX).abs() < 0.5);
         assert!((taxed.economy.treasury - ptax(&taxed) - t0.1 - 1000.0 * 0.25).abs() < 0.5);
@@ -224,14 +224,14 @@ mod tests {
         w.finish_construction(b);
         // A gadget shop with no local supplier imports electronics.
         let jobs = w.buildings[b].jobs;
-        w.buildings[b].business = Some(Business::new(BusinessKind::GadgetShop, jobs));
+        w.buildings[b].put_business(Some(Business::new(BusinessKind::GadgetShop, jobs)));
         let mut dutied = w.clone();
         dutied.set_import_duty(0.5);
-        let m0 = w.buildings[b].business.as_ref().unwrap().money;
+        let m0 = w.buildings[b].business().unwrap().money;
         w.hourly_economy();
         dutied.hourly_economy();
-        let spent = m0 - w.buildings[b].business.as_ref().unwrap().money;
-        let spent_d = m0 - dutied.buildings[b].business.as_ref().unwrap().money;
+        let spent = m0 - w.buildings[b].business().unwrap().money;
+        let spent_d = m0 - dutied.buildings[b].business().unwrap().money;
         let imports = w.economy.market.imports_today;
         assert!(imports > 0.0, "the shop imported");
         assert!(dutied.economy.taxes.duty_today > 0.0);

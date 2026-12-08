@@ -67,50 +67,18 @@ impl World {
         if at.is_none() {
             self.remember_demolished(bid, None);
         }
-        let Some(b) = self.buildings.remove(bid) else { return };
-        if at.is_none() && self.lots.get(b.lot).is_some_and(|l| l.building == Some(bid)) {
-            self.lots[b.lot].building = None;
-            // [free-placement] Its ground goes back to the plan.
-            if city {
-                self.release_city_lot(b.lot, true);
-            }
-        }
-        let tick = self.clock.tick;
-        // [review] During a rebuild `b.lot` is an old key naming some other
-        // lot: where it stood (`at`) comes first.
-        let center = at.or_else(|| self.lots.get(b.lot).map(|l| l.center)).unwrap_or(Vec2::ZERO);
-        for cid in b.residents.iter().copied() {
-            if let Some(c) = self.citizens.get_mut(cid) {
-                if c.home == Some(bid) {
-                    c.home = None;
-                    match memory {
-                        Some(m) => c.remember(tick, m.to_string()),
-                        None => c.remember(tick, format!("{} was demolished. Homeless again.", b.name)),
-                    }
-                    self.concerns.heard(cid, c, crate::concerns::Concern::Displacement, 0.8);
-                }
-            }
-        }
-        // Households too, not only their members: the household's home
-        // would otherwise dangle until the hourly `sync_households`.
-        for hid in b.households.iter().copied() {
-            if let Some(h) = self.households.get_mut(hid) {
-                if h.home == Some(bid) {
-                    h.home = None;
-                }
-            }
-        }
-        for cid in b.workers.iter().copied() {
-            if self.citizens.get(cid).is_some_and(|c| c.work == Some(bid)) {
-                self.lay_off(cid, None);
-            }
-        }
-        let inside: Vec<CitizenId> = self.citizens.iter().filter(|(_, c)| c.inside == Some(bid)).map(|(id, _)| id).collect();
-        for cid in inside {
-            let c = &mut self.citizens[cid];
-            c.inside = None;
-            c.pos = center;
-            c.activity = Activity::Idle;
+        // [r32-econ] Everyone leaves the one way (`empty_building`): the
+        // displaced are counted, a notice on the home is done with, and
+        // whoever was inside steps out at the door.
+        self.empty_building(bid, memory.map(str::to_string), at);
+        // [land] Its old key names nothing (or another lot) once the lots
+        // are recut: only a building still on its lot frees it.
+        let Some(lot) = self.buildings.get(bid).map(|b| if at.is_none() { b.lot } else { LotId::default() }) else { return };
+        let freed = self.lots.get(lot).is_some_and(|l| l.building == Some(bid));
+        let Some(b) = self.remove_building(bid, lot) else { return };
+        // [free-placement] Its ground goes back to the plan.
+        if freed && city {
+            self.release_city_lot(lot, true);
         }
         if b.rail.is_some() {
             for f in self.facilities.values_mut() {
@@ -120,11 +88,6 @@ impl World {
             }
             self.refresh_facility_cache();
         }
-        // [land] Extra plots freed, a bought plot handed over. Its old key
-        // names nothing (or another lot) once the lots are recut.
-        let lot = if at.is_none() { b.lot } else { LotId::default() };
-        self.events.push(SimEvent::BuildingRemoved(bid, lot));
-        self.estate_building_gone(bid, &b.plot, lot);
     }
 
     /// Someone loses their job: back to gig money, with a note if there is

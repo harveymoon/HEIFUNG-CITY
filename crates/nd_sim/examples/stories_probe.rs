@@ -26,7 +26,7 @@ fn report(w: &World) {
         idle as f32 / adults as f32 * 100.0,
         w.economy.rent_stressed_households,
         w.citizens.values().filter(|c| c.home.is_none()).count(),
-        w.buildings.values().filter_map(|b| b.business.as_ref()).filter(|z| !z.closed).count(),
+        w.buildings.values().filter_map(|b| b.business()).filter(|z| !z.closed).count(),
         w.ledger_sum(),
         w.economy.bank.untracked_moves,
         w.economy.ledger.yesterday_of(nd_sim::economy::Flow::DistrictLevies),

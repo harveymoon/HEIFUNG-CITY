@@ -222,6 +222,16 @@ trucks, builders).
 The old functions keep their signatures as one-line reads, so no caller changed. Every value was
 checked against the old functions for every kind (a dump of all 71 kinds, before and after, identical).
 
+### Moved into the catalogue in round 32 [r32-econ] (refactor Step 7.1)
+
+| Fact | Was | Now |
+|---|---|---|
+| What the land market may do with it | `matches!` lists of TaxiCompany, CargoHub, Parking, Office in corp, develop, owners, job_growth, megablocks, towers, pressure, ledger, market | `.market_role` (`MarketRole`: Ordinary, CityRun, Fleet, Office, CarPark; `kept()`, `going_concern()`, `public()`) |
+| How it grows (rebuild, in place, farm, branches) | `estate::branches` label-string match, `grows_in_place` and `is_farm` lists | `.growth` (`Growth`); the three functions read it |
+| Output lost to ground contamination | `world/industry.rs` match and the inspector's own copy | `.soil_loss` |
+
+A guard test (`no_taxi_and_cargo_hub_lists_outside_the_catalogue`) fails on a new list.
+
 ### Still keyed on a kind elsewhere (on purpose)
 
 These are rules of one subsystem that happen to switch on the kind, not facts about the kind, or

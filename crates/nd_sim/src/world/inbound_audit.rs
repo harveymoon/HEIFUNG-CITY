@@ -103,7 +103,7 @@ impl World {
         let mut now: Vec<(BuildingId, Resource, f32)> = Vec::new();
         let mut written = 0.0;
         for (bid, b) in self.buildings.iter_mut() {
-            let Some(bz) = b.business.as_mut() else { continue };
+            let Some(bz) = b.business_mut() else { continue };
             for (r, booked) in bz.inbound.iter_mut() {
                 let missing = *booked - found.get(&(bid, *r)).copied().unwrap_or(0.0);
                 if missing < 0.5 {

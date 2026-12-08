@@ -174,7 +174,7 @@ impl World {
                 _ => {}
             }
         }
-        out.extend(self.buildings.values().filter_map(|b| b.business.as_ref()?.owner));
+        out.extend(self.buildings.values().filter_map(|b| b.business()?.owner));
         out
     }
 
@@ -186,7 +186,7 @@ impl World {
             OwnerKind::Company { founder } | OwnerKind::Builder { founder } => *founder == cid,
             OwnerKind::Household { household } => Some(*household) == hid,
             _ => false,
-        }) || self.buildings.values().any(|b| b.business.as_ref().is_some_and(|x| x.owner == Some(cid)))
+        }) || self.buildings.values().any(|b| b.business().is_some_and(|x| x.owner == Some(cid)))
     }
 
     /// Someone dies: their pocket money goes to the household, the family

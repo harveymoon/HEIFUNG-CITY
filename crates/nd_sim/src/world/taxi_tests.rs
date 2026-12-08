@@ -80,7 +80,7 @@ fn a_rider_hails_a_cab_rides_it_and_pays_the_company() {
     let walk = opts.iter().find(|o| o.mode == TripMode::Walk).unwrap();
     assert!(cab.cost < walk.cost, "a drunk takes the cab over a long walk: {} vs {}", cab.cost, walk.cost);
     let ModePlan::Taxi { segment, at, wait_at } = cab.plan else { panic!() };
-    let money0 = w.buildings[company].business.as_ref().unwrap().money;
+    let money0 = w.buildings[company].business().unwrap().money;
     let hh0 = w.citizens[c].household.and_then(|h| w.households.get(h)).map_or(w.citizens[c].savings, |h| h.money);
     w.hail_taxi(c, segment, at, wait_at, shop, Purpose::Visit(LandUse::Commercial), true);
     w.begin_trip(c, TripMode::Taxi, from.distance(to));
@@ -99,7 +99,7 @@ fn a_rider_hails_a_cab_rides_it_and_pays_the_company() {
     assert!(rode, "the rider got into a cab: {:?}", w.citizens[c].activity);
     assert_eq!(w.taxis.stats.rides_today, 1);
     assert_eq!(w.taxis.stats.drunk_rides_today, 1);
-    let money1 = w.buildings[company].business.as_ref().unwrap().money;
+    let money1 = w.buildings[company].business().unwrap().money;
     assert!(money1 > money0, "the company took the fare");
     let hh1 = w.citizens[c].household.and_then(|h| w.households.get(h)).map_or(w.citizens[c].savings, |h| h.money);
     assert!(hh1 < hh0, "the rider paid");
@@ -168,7 +168,7 @@ fn a_closed_company_sells_its_cabs_out_of_town() {
     let lot = yard_lot(&w);
     let company = w.build_taxi_company(lot, "Test Cabs".into()).unwrap();
     run(&mut w, 30);
-    w.buildings[company].business.as_mut().unwrap().closed = true;
+    w.buildings[company].business_mut().unwrap().closed = true;
     let mut minds = IdleMind;
     for _ in 0..600 {
         w.tick(&mut minds);

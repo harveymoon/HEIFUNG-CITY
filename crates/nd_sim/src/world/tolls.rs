@@ -142,8 +142,8 @@ impl World {
                     c.remember(tick, format!("Paid {price:.0} at {name}. Every trip costs more now."));
                 }
             } else if let Some(cargo) = cargo {
-                let payer = [cargo.from, cargo.to].into_iter().find(|b| self.buildings.get(*b).is_some_and(|b| b.business.is_some()));
-                if let Some(bz) = payer.and_then(|b| self.buildings.get_mut(b)).and_then(|b| b.business.as_mut()) {
+                let payer = [cargo.from, cargo.to].into_iter().find(|b| self.buildings.get(*b).is_some_and(|b| b.business().is_some()));
+                if let Some(bz) = payer.and_then(|b| self.buildings.get_mut(b)).and_then(|b| b.business_mut()) {
                     bz.spend_today += price;
                 }
             }

@@ -213,7 +213,7 @@ fn beach_trade(k: BusinessKind) -> bool {
 }
 
 fn trade_of(world: &World, c: &Citizen) -> Option<BusinessKind> {
-    c.work.and_then(|w| world.buildings.get(w)).and_then(|b| b.business.as_ref()).map(|z| z.kind)
+    c.work.and_then(|w| world.buildings.get(w)).and_then(|b| b.business()).map(|z| z.kind)
 }
 
 /// What one household puts out round its home, `block` saying whether the
@@ -378,7 +378,7 @@ pub fn home_signature(world: &World, bid: BuildingId) -> u64 {
         s = mix(s, 0x4855);
         for &m in world.households.get(h).map_or(&[][..], |h| &h.members[..]) {
             if let Some(c) = world.citizens.get(m) {
-                let work = c.work.and_then(|w| world.buildings.get(w)).and_then(|b| b.business.as_ref()).map_or(0, |z| z.kind as u64 + 1);
+                let work = c.work.and_then(|w| world.buildings.get(w)).and_then(|b| b.business()).map_or(0, |z| z.kind as u64 + 1);
                 let ride = c.vehicle.map_or(0, |v| v.body as u64 + 1);
                 s = mix(s, c.seed ^ ((c.age as u64) << 8) ^ ((c.owns_bike as u64) << 16) ^ (work << 20) ^ (ride << 32));
             }

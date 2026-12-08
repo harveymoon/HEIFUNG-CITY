@@ -41,7 +41,7 @@ fn corp_town() -> (World, usize) {
     let shop_lots = free_lots(&w, LandUse::Commercial);
     let office = w.build_on_as(shop_lots[0], Some(BusinessKind::Office)).unwrap();
     w.finish_construction(office);
-    let z = w.buildings[office].business.as_mut().unwrap();
+    let z = w.buildings[office].business_mut().unwrap();
     z.books = vec![DayBook { revenue: 20_000.0, spend: 9_000.0 }; 4];
     z.money = 50_000.0;
     let firm = w.new_owner("Okafor Trading".into(), OwnerKind::Firm { kind: BusinessKind::Office });
@@ -161,3 +161,41 @@ fn the_same_town_assembles_the_same_block() {
     assert_eq!(site(()), site(()));
 }
 
+
+/// [r32-econ] Pins the land market's deliberate differences (refactor
+/// Step 7.2): a corp's holdings are not for sale, yet its own block takes
+/// its own plots (not another buyer's); a taxi yard is nobody's purchase,
+/// not even its owner's block, nor its air rights.
+#[test]
+fn a_corps_own_plots_join_its_block_but_a_taxi_yard_never_sells() {
+    let (mut w, ci) = corp_town();
+    let owner = w.corps.corps[ci].owner;
+    let mut held: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.plot.owner == Some(owner) && b.land_use == LandUse::Residential).map(|(id, _)| id).collect();
+    held.sort();
+    assert_eq!(held.len(), 2, "the corp holds two homes");
+    let home = held[0];
+    let lot = w.buildings[home].lot;
+    assert!(w.may(home, MarketAction::Buy).is_err(), "a corp's holdings are not for sale");
+    assert!(w.megablock_plot_ok(lot, owner, None), "but its own block takes them");
+    let stranger = w.new_owner("Stranger Holdings".into(), OwnerKind::Firm { kind: BusinessKind::Office });
+    assert!(!w.megablock_plot_ok(lot, stranger, None), "nobody else's block does");
+    // A plain home next door: for sale to anyone.
+    let plain = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Residential && b.plot.owner.is_none() && b.operating()).map(|(id, _)| id).min();
+    if let Some(p) = plain {
+        assert!(w.may(p, MarketAction::Buy).is_ok());
+    }
+    // A taxi yard, even the corp's own: never bought, never its block's,
+    // its air never sold.
+    let other = held[1];
+    let jobs = w.buildings[other].jobs.max(4);
+    w.set_business(other, Some(Business::new(BusinessKind::TaxiCompany, jobs)));
+    let lot2 = w.buildings[other].lot;
+    assert!(w.may(other, MarketAction::Buy).is_err());
+    assert!(w.may(other, MarketAction::BuyAirRights).is_err());
+    assert!(!w.megablock_plot_ok(lot2, owner, None), "not even its own block takes a taxi yard");
+    // The gate's reasons, as the inspector says them.
+    assert_eq!(w.may(home, MarketAction::Buy), Err(MarketRefusal::HeldBy("a mega-corp")));
+    assert_eq!(w.may(home, MarketAction::BuyFor(owner)), Ok(()));
+    assert_eq!(w.may(other, MarketAction::BuyFor(owner)), Err(MarketRefusal::Kept(BusinessKind::TaxiCompany)));
+    assert!(w.may(other, MarketAction::Buy).unwrap_err().why().contains("taxi company"));
+}

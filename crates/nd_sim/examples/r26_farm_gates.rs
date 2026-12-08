@@ -9,7 +9,7 @@ fn main() {
     let mut tries: Vec<nd_sim::BuildingId> = Vec::new();
     let mut why: BTreeMap<String, u32> = BTreeMap::new();
     for (bid, b) in w.buildings.iter() {
-        let Some(z) = &b.business else { continue };
+        let Some(z) = &b.business() else { continue };
         if !nd_sim::estate::is_farm(z.kind) {
             continue;
         }

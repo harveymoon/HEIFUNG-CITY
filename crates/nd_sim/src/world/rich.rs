@@ -89,10 +89,10 @@ impl World {
             if held.len() >= holdings_cap(income) {
                 continue;
             }
-            let owns_business = held.iter().any(|b| self.buildings.get(*b).is_some_and(|x| x.business.is_some()));
+            let owns_business = held.iter().any(|b| self.buildings.get(*b).is_some_and(|x| x.business().is_some()));
             let pick = if owns_business { self.second_home_for(hid) } else { self.investment_business().or_else(|| self.second_home_for(hid)) };
             let Some(bid) = pick else { continue };
-            let is_home = self.buildings[bid].business.is_none();
+            let is_home = self.buildings[bid].business().is_none();
             // [ledger] Homes to let are the household's company's; a
             // business bought into is the earner's own.
             let owner = if is_home { self.company_of(cid) } else { self.owner_for_citizen(cid) };
@@ -113,7 +113,7 @@ impl World {
             let tick = self.clock.tick;
             let (name, is_business, pos) = {
                 let b = &self.buildings[bid];
-                (b.name.clone(), b.business.is_some(), self.lots.get(b.lot).map_or(Vec2::ZERO, |l| l.center))
+                (b.name.clone(), b.business().is_some(), self.lots.get(b.lot).map_or(Vec2::ZERO, |l| l.center))
             };
             let what = if is_business { "Bought into a business" } else { "Bought a second place" };
             self.citizens[cid].remember(tick, format!("{what}: {name}. Put ${deposit:.0} down."));
@@ -131,9 +131,9 @@ impl World {
     fn investment_business(&self) -> Option<BuildingId> {
         self.buildings
             .iter()
-            .filter(|(id, b)| b.plot.owner.is_none() && b.operating() && self.buyable(*id))
+            .filter(|(id, b)| b.plot.owner.is_none() && b.operating() && self.may(*id, MarketAction::Buy).is_ok())
             .filter_map(|(id, b)| {
-                let z = b.business.as_ref()?;
+                let z = b.business()?;
                 if z.closed || z.owner.is_some() || z.books.len() < 3 {
                     return None;
                 }
@@ -151,7 +151,7 @@ impl World {
         let home = self.households.get(hid)?.home;
         self.buildings
             .iter()
-            .filter(|(id, b)| Some(*id) != home && b.land_use == LandUse::Residential && b.business.is_none() && b.tier >= Tier::Mid && b.homes > 0 && b.homes <= 24 && b.plot.owner.is_none() && b.operating() && self.buyable(*id))
+            .filter(|(id, b)| Some(*id) != home && b.land_use == LandUse::Residential && b.business().is_none() && b.tier >= Tier::Mid && b.homes > 0 && b.homes <= 24 && b.plot.owner.is_none() && b.operating() && self.may(*id, MarketAction::Buy).is_ok())
             .max_by(|a, b| a.1.land_value.total_cmp(&b.1.land_value).then(b.0.cmp(&a.0)))
             .map(|(id, _)| id)
     }
@@ -183,7 +183,7 @@ impl World {
                 if Some(b) == home {
                     continue;
                 }
-                let Some(z) = self.buildings.get(b).and_then(|x| x.business.as_ref()) else { continue };
+                let Some(z) = self.buildings.get(b).and_then(|x| x.business()) else { continue };
                 // A founder runs their own firm: the money stays in it.
                 if z.owner.is_some() || z.closed {
                     continue;

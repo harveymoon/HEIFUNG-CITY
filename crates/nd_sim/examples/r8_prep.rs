@@ -36,7 +36,7 @@ fn main() {
             .buildings
             .iter()
             .filter_map(|(id, x)| {
-                let z = x.business.as_ref()?;
+                let z = x.business()?;
                 let r = z.kind.recipe().outputs.iter().map(|o| o.0).find(|r| !r.is_retail())?;
                 (x.operating() && id != b).then(|| (w.building_lot(id).map_or(f32::MAX, |l| l.center.distance(at)), id, r))
             })

@@ -336,7 +336,7 @@ pub fn dirty_near(w: &World, p: nd_sim::Vec2) -> Value {
         .map(|s| {
             let d = s.pos.distance(p);
             let name = w.buildings.get(s.building).map(|b| b.name.clone()).unwrap_or_default();
-            let what = w.buildings.get(s.building).and_then(|b| b.business.as_ref().map(|z| z.kind.label()).or(b.plant.map(|k| k.label()))).unwrap_or("plant");
+            let what = w.buildings.get(s.building).and_then(|b| b.business().map(|z| z.kind.label()).or(b.plant.map(|k| k.label()))).unwrap_or("plant");
             (d, json!({ "building": super::view::key_str(s.building), "name": name, "what": what, "distance_m": round(d), "level": round(s.level), "reach_m": round(s.reach) }))
         })
         .collect();

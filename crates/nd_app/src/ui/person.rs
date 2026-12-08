@@ -378,7 +378,7 @@ fn life_section(ui: &mut egui::Ui, w: &World, id: CitizenId) -> Option<super::so
     }
     // [economy] the art scene's people
     if nd_sim::world::is_artist(c) {
-        let studio = c.work.and_then(|b| w.buildings.get(b)).and_then(|b| b.business.as_ref()).is_some_and(|z| matches!(z.kind, nd_sim::BusinessKind::ArtStudio | nd_sim::BusinessKind::Gallery));
+        let studio = c.work.and_then(|b| w.buildings.get(b)).and_then(|b| b.business()).is_some_and(|z| matches!(z.kind, nd_sim::BusinessKind::ArtStudio | nd_sim::BusinessKind::Gallery));
         ui.label(egui::RichText::new(if studio { "Artist, working in the art scene" } else { "Artist, painting after a day job" }).color(egui::Color32::from_rgb(220, 150, 255)));
     }
     super::estate::citizen_line(ui, w, id);

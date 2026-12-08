@@ -21,7 +21,7 @@ pub fn about(w: &World, id: BuildingId) -> Option<(String, String)> {
         return Some((what, format!("Stripped out and being pulled down: the power is off and nobody lives or works here any more. {then}")));
     }
     if b.construction.is_some() && w.placed_as(id).is_none() {
-        let noun = b.business.as_ref().map_or_else(|| format!("{} building", b.land_use.label().to_lowercase()), |z| z.kind.label().to_string());
+        let noun = b.business().map_or_else(|| format!("{} building", b.land_use.label().to_lowercase()), |z| z.kind.label().to_string());
         return Some((format!("{} going up.", capitalise(&a(&noun))), "A building site: only the crew works here. Its homes, jobs and lights come when it is finished.".into()));
     }
     if b.land_use == LandUse::Park {
@@ -53,7 +53,7 @@ pub fn about(w: &World, id: BuildingId) -> Option<(String, String)> {
             return Some(note);
         }
     }
-    if let Some(z) = &b.business {
+    if let Some(z) = &b.business() {
         let jobs = format!("{} job{}", b.jobs, s(b.jobs as usize));
         let noun = match z.kind {
             BusinessKind::Parking => "car park".to_string(),

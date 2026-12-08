@@ -24,7 +24,7 @@ fn sellers(w: &World) -> (u32, u32) {
         if b.construction.is_some() {
             continue;
         }
-        let Some(z) = &b.business else { continue };
+        let Some(z) = &b.business() else { continue };
         if !food(z.kind) || z.closed {
             continue;
         }
@@ -85,7 +85,7 @@ fn why_empty(w: &World) {
         if b.construction.is_some() {
             continue;
         }
-        let Some(z) = &b.business else { continue };
+        let Some(z) = &b.business() else { continue };
         if !food(z.kind) || z.closed {
             continue;
         }
@@ -112,7 +112,7 @@ fn why_empty(w: &World) {
 /// businesses have booked that is in no channel at all (phantom).
 fn pipeline(w: &World, only: Resource) {
     use std::collections::{BTreeMap, HashMap};
-    let kind = |b: nd_sim::BuildingId| w.buildings.get(b).and_then(|x| x.business.as_ref()).map(|z| z.kind);
+    let kind = |b: nd_sim::BuildingId| w.buildings.get(b).and_then(|x| x.business()).map(|z| z.kind);
     let gro = |b: nd_sim::BuildingId| kind(b) == Some(BusinessKind::Grocery);
     let now = w.clock.tick;
     let mut ch: BTreeMap<&str, (f32, u32, u64)> = BTreeMap::new();
@@ -186,7 +186,7 @@ fn pipeline(w: &World, only: Resource) {
     let mut by_kind: BTreeMap<String, f32> = BTreeMap::new();
     let mut phantom_grocers = 0;
     for (id, b) in w.buildings.iter() {
-        let Some(z) = &b.business else { continue };
+        let Some(z) = &b.business() else { continue };
         let mut ph_here = 0.0;
         for (r, amt) in &z.inbound {
             let f = found.get(&(id, *r)).copied().unwrap_or(0.0);
@@ -257,7 +257,7 @@ fn main() {
                 let made = w.economy.market.food.today.made;
                 let (mut cap, mut lim_in, mut lim_pow, mut lim_staff, mut full) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
                 for b in w.buildings.values() {
-                    let Some(z) = &b.business else { continue };
+                    let Some(z) = &b.business() else { continue };
                     if z.kind != BusinessKind::Grocery || z.closed || !b.operating() {
                         continue;
                     }

@@ -394,7 +394,7 @@ impl World {
         let ins = &mut self.insight;
         for (id, b) in self.buildings.iter() {
             let Some(p) = ins.buildings.entry(id).map(|e| e.or_default()) else { continue };
-            let business = b.business.as_ref().map(|z| (z.kind.label(), z.closed));
+            let business = b.business().map(|z| (z.kind.label(), z.closed));
             let changed = |s: &BuildingSeen| {
                 s.site != b.construction.is_some() || s.demolishing != b.demolition.is_some() || s.business != business || s.owner != ffi(b.plot.owner) || s.tier != b.tier.index() as u8 || s.floors != b.floors || s.households != b.households.len() as u16 || s.name != b.name
             };

@@ -96,7 +96,7 @@ impl World {
             let mut v: Vec<(f32, BuildingId)> = self
                 .buildings
                 .iter()
-                .filter(|(id, b)| b.land_use == LandUse::Residential && b.tier == Tier::High && b.plot.owner.is_none() && Some(*id) != mansion && self.buyable(*id))
+                .filter(|(id, b)| b.land_use == LandUse::Residential && b.tier == Tier::High && b.plot.owner.is_none() && Some(*id) != mansion && self.may(*id, MarketAction::Buy).is_ok())
                 .map(|(id, b)| (b.land_value, id))
                 .collect();
             v.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -106,8 +106,8 @@ impl World {
             let mut v: Vec<(f32, BuildingId)> = self
                 .buildings
                 .iter()
-                .filter(|(id, b)| b.business.as_ref().is_some_and(|z| !z.closed) && b.plot.owner.is_none() && self.buyable(*id))
-                .map(|(id, b)| (b.business.as_ref().map_or(0.0, |z| z.money), id))
+                .filter(|(id, b)| b.business().is_some_and(|z| !z.closed) && b.plot.owner.is_none() && self.may(*id, MarketAction::Buy).is_ok())
+                .map(|(id, b)| (b.business().map_or(0.0, |z| z.money), id))
                 .collect();
             v.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
             v.into_iter().take(rng.random_range(1..=3usize)).map(|(_, id)| id).collect()
@@ -201,13 +201,13 @@ impl World {
         let mansions: Vec<Vec2> = self.buildings.iter().filter(|(_, b)| b.plot.form == Some(Form::Mansion)).filter_map(|(id, _)| self.footprint(id).map(|l| l.center)).collect();
         let open = |lid: LotId, l: &Lot| -> bool {
             // [r4-oldstone] In a historic district too, on empty plots only
-            // (`buyable` keeps its standing houses).
+            // (`World::may` keeps its standing houses).
             if l.land_use != LandUse::Residential || !self.site_clear(lid, SiteRule::ANY) {
                 return false;
             }
             match l.building {
                 None => true,
-                Some(b) => self.buildings.get(b).is_some_and(|x| x.floors <= 2 && x.tier != Tier::High && x.plot.owner.is_none() && !x.plot.merged()) && self.buyable(b),
+                Some(b) => self.buildings.get(b).is_some_and(|x| x.floors <= 2 && x.tier != Tier::High && x.plot.owner.is_none() && !x.plot.merged()) && self.may(b, MarketAction::Buy).is_ok(),
             }
         };
         let quiet_max = {
@@ -300,7 +300,7 @@ impl World {
                 // [r25-tall] Not one on ground zoned for another use: the
                 // old use is not rebuilt there (the market's buy-out
                 // clears it for the new zone).
-                .filter(|(id, b)| b.land_use == LandUse::Residential && b.tier == Tier::Low && b.plot.form.is_none() && self.buyable(*id) && !self.estate.rezoned.contains_key(&b.lot))
+                .filter(|(id, b)| b.land_use == LandUse::Residential && b.tier == Tier::Low && b.plot.form.is_none() && self.may(*id, MarketAction::Buy).is_ok() && !self.estate.rezoned.contains_key(&b.lot))
                 .filter_map(|(id, b)| self.lots.get(b.lot).map(|l| (l.center.distance(n.center), id)))
                 .filter(|(d, _)| *d < n.radius)
                 .collect();

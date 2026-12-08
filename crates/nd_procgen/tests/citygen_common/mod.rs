@@ -194,7 +194,7 @@ pub fn check_city(preset: CityPreset, seed: u64) {
                 }
             }
         }
-        let open = world.buildings.values().filter(|b| b.construction.is_none()).filter_map(|b| b.business.as_ref()).filter(|z| !z.closed).count();
+        let open = world.buildings.values().filter(|b| b.construction.is_none()).filter_map(|b| b.business()).filter(|z| !z.closed).count();
         println!(
             "{tag} day {day}: pop {} households {} | businesses open {open} | buildings {} | cars {} stalled {} (peak {peak_stalled}) | {:.1}s",
             world.citizens.len(),
@@ -210,7 +210,7 @@ pub fn check_city(preset: CityPreset, seed: u64) {
         }
     }
     let pop = world.citizens.len();
-    let open = world.buildings.values().filter(|b| b.construction.is_none()).filter_map(|b| b.business.as_ref()).filter(|z| !z.closed).count();
+    let open = world.buildings.values().filter(|b| b.construction.is_none()).filter_map(|b| b.business()).filter(|z| !z.closed).count();
     assert!(pop > 300, "{tag}: only {pop} people moved in");
     assert!(open > 20, "{tag}: only {open} businesses open");
     // Queues come and go; a lock-up only grows.

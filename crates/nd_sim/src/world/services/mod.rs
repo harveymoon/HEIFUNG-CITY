@@ -117,7 +117,7 @@ impl World {
                 _ => 1.0,
             } * if b.is_derelict() { 2.0 } else { 1.0 };
             let p_fire = FIRE_RISK[b.tier.index()] * (1.0 + 2.0 * (1.0 - b.condition)) * lu_fire * (1.0 - FIRE_COVER_CUT * self.services.coverage_of(lot, ServiceKind::Fire));
-            let occupied = !b.residents.is_empty() || !b.workers.is_empty() || b.business.is_some();
+            let occupied = !b.residents.is_empty() || !b.workers.is_empty() || b.business().is_some();
             let lu_crime = match b.land_use {
                 LandUse::Entertainment => 1.5,
                 LandUse::Commercial => 1.2,

@@ -30,7 +30,7 @@ fn shop(w: &mut World) -> BuildingId {
     b.units.clear();
     b.jobs = 10;
     b.workers.clear();
-    b.business = Some(Business::new(BusinessKind::GadgetShop, 10));
+    b.put_business(Some(Business::new(BusinessKind::GadgetShop, 10)));
     id
 }
 
@@ -248,7 +248,7 @@ fn the_dead_leave_no_record_pointing_at_them() {
     for kind in [OwnerKind::Person { citizen: owner }, OwnerKind::Company { founder }, OwnerKind::Household { household: owning }] {
         w.estate.owners.insert(Owner { name: "Test".into(), kind, properties: Vec::new(), spent: 0.0, since_day: day, income_day: 0.0, earned: 0.0, money: 0.0, rent_today: 0.0, rent_yesterday: 0.0, livery: None, history: Vec::new(), grown: false });
     }
-    w.buildings[job].business.as_mut().unwrap().owner = Some(shopkeeper);
+    w.buildings[job].business_mut().unwrap().owner = Some(shopkeeper);
     w.fill_birth_days();
     // Illness never kills an owner (no heirs yet), as old age doesn't.
     for p in [owner, founder, shopkeeper, hh[0], hh[1]] {
@@ -296,7 +296,7 @@ fn the_dead_leave_no_record_pointing_at_them() {
         }
     }
     for b in w.buildings.values() {
-        assert!(b.business.as_ref().and_then(|x| x.owner).is_none_or(|o| w.citizens.contains_key(o)));
+        assert!(b.business().and_then(|x| x.owner).is_none_or(|o| w.citizens.contains_key(o)));
         assert!(b.residents.iter().chain(&b.workers).all(|c| w.citizens.contains_key(*c)));
         assert!(b.households.iter().all(|h| w.households.contains_key(*h)));
     }

@@ -27,7 +27,7 @@ fn free_lots(w: &World, lu: LandUse) -> Vec<LotId> {
 fn business(w: &mut World, lot: LotId, kind: BusinessKind, revenue: f32) -> BuildingId {
     let b = w.build_on_as(lot, Some(kind)).expect("a site");
     w.finish_construction(b);
-    let z = w.buildings[b].business.as_mut().unwrap();
+    let z = w.buildings[b].business_mut().unwrap();
     z.books = vec![DayBook { revenue, spend: revenue * 0.5 }; 4];
     z.money = 5_000.0;
     z.days_open = 10;
@@ -101,7 +101,7 @@ fn a_company_past_the_thresholds_becomes_a_mega_corp_with_a_brand_and_an_hq() {
     assert!(w.corps.corps.is_empty(), "under the thresholds nothing happens");
     // Past them: takings and staff.
     for bid in [a, b] {
-        let z = w.buildings[bid].business.as_mut().unwrap();
+        let z = w.buildings[bid].business_mut().unwrap();
         z.books = vec![DayBook { revenue: PROMOTE_REVENUE, spend: PROMOTE_REVENUE * 0.6 }; 4];
         z.closed = false;
     }
@@ -132,7 +132,7 @@ fn a_company_past_the_thresholds_becomes_a_mega_corp_with_a_brand_and_an_hq() {
     w.finish_construction(hq);
     let h = &w.buildings[hq];
     assert!(h.name.ends_with("Tower"), "{}", h.name);
-    assert_eq!(h.business.as_ref().map(|z| z.kind), Some(BusinessKind::Office));
+    assert_eq!(h.business().map(|z| z.kind), Some(BusinessKind::Office));
     assert_eq!(h.tier, Tier::High);
     assert_eq!(w.brand_mark(hq).map(|m| m.role), Some(BrandRole::Headquarters));
     assert_eq!(w.brand_mark(b).map(|m| m.role), Some(BrandRole::Holding));
@@ -147,7 +147,7 @@ fn a_company_past_the_thresholds_becomes_a_mega_corp_with_a_brand_and_an_hq() {
     let letter = c.brand.monogram as u8 - b'A';
     assert_eq!(w.corp_livery(b), Some(crate::vehicle::Livery::Corp(c.brand.colour, c.brand.shape as u8 | (letter << 3))));
     // The market leaves its holdings alone.
-    assert!(!w.buyable(b));
+    assert!(w.may(b, MarketAction::Buy).is_err());
     // Promoting the same company again is the same corp.
     assert_eq!(w.promote_to_corp(a), Ok(0));
 }
@@ -274,7 +274,7 @@ fn the_levy_takes_a_share_of_the_corps_takings_for_the_treasury() {
     let (a, b) = firm(&mut w, 1000.0, 0);
     let ci = w.promote_to_corp(a).unwrap();
     for bid in [a, b] {
-        let z = w.buildings[bid].business.as_mut().unwrap();
+        let z = w.buildings[bid].business_mut().unwrap();
         z.books = vec![DayBook { revenue: 1000.0, spend: 400.0 }];
         z.money = 5_000.0;
     }
@@ -285,7 +285,7 @@ fn the_levy_takes_a_share_of_the_corps_takings_for_the_treasury() {
     assert!((c.revenue_yesterday - 2000.0).abs() < 1e-3, "{}", c.revenue_yesterday);
     assert!((c.levy_total - 200.0).abs() < 1e-3, "{}", c.levy_total);
     assert!(w.economy.treasury > before + 199.0);
-    assert!(w.buildings[a].business.as_ref().unwrap().money < 5_000.0, "the corp skimmed the profit");
+    assert!(w.buildings[a].business().unwrap().money < 5_000.0, "the corp skimmed the profit");
     // Corps can be switched off.
     w.set_corp_rules(Some(false), None, None);
     assert!(!w.corps.rules.allowed);
@@ -299,7 +299,7 @@ fn a_corp_short_of_cash_pays_no_more_levy_than_it_holds() {
     let (a, b) = firm(&mut w, 1000.0, 0);
     let ci = w.promote_to_corp(a).unwrap();
     for bid in [a, b] {
-        let z = w.buildings[bid].business.as_mut().unwrap();
+        let z = w.buildings[bid].business_mut().unwrap();
         z.books = vec![DayBook { revenue: 1000.0, spend: 990.0 }];
         z.money = 5_000.0;
     }
@@ -444,7 +444,7 @@ fn students_bring_trade_to_pizza_places_and_bars_by_campus() {
     assert!(fn_near > 1.0 && fn_far == 0.0, "students walk in near campus only: {fn_near} vs {fn_far}");
     // An open hour with nobody passing by: only students come in.
     for b in [near, far] {
-        let z = w.buildings[b].business.as_mut().unwrap();
+        let z = w.buildings[b].business_mut().unwrap();
         z.stock.insert(Resource::BakedGoods, 50.0);
         z.revenue_today = 0.0;
     }
@@ -453,8 +453,8 @@ fn students_bring_trade_to_pizza_places_and_bars_by_campus() {
     }
     w.clock = crate::clock::SimClock::starting_at(3, 12, 0);
     w.hourly_economy();
-    let rn = w.buildings[near].business.as_ref().unwrap().revenue_today;
-    let rf = w.buildings[far].business.as_ref().unwrap().revenue_today;
+    let rn = w.buildings[near].business().unwrap().revenue_today;
+    let rf = w.buildings[far].business().unwrap().revenue_today;
     assert!(rn > rf, "the pizza place by campus sold more: {rn} vs {rf}");
     assert!(w.corps.stats.student_trade_today > 0.0);
     // A new shop by a busy campus opens as a pizza place (half the plots).
@@ -680,7 +680,7 @@ fn a_corp_opens_varied_trades_on_land_it_buys() {
     for l in lots.into_iter().take(3) {
         let b = w.corp_build_on(l, 0).expect("built");
         assert!(!w.buildings[b].name.ends_with("Venue"), "named like a bar: {}", w.buildings[b].name);
-        kinds.push(w.buildings[b].business.as_ref().unwrap().kind);
+        kinds.push(w.buildings[b].business().unwrap().kind);
     }
     kinds.sort_by_key(|k| k.index());
     kinds.dedup();

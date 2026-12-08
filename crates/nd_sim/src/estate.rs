@@ -10,6 +10,7 @@
 //! warms on its first hourly sample.
 
 use crate::buildings::BuildingId;
+use crate::catalogue::Growth;
 use crate::citizens::{CitizenId, HouseholdId};
 use crate::market::BusinessKind;
 use crate::traffic::CarId;
@@ -259,28 +260,21 @@ pub fn site_cap(kind: BusinessKind) -> usize {
     }
 }
 
-/// [land-assembly] Trades that grow without rebuilding: they spread over
-/// the empty plots they buy (a pit dug wider, more wells, more fields,
-/// more bays) while they stay open; the rest close and rebuild across the
-/// plots bought.
 /// [r26-backlots] A farm: fields, pastures, pens (`FARM_SITE_LOTS`).
 pub fn is_farm(kind: BusinessKind) -> bool {
-    use BusinessKind as K;
-    matches!(kind, K::GrainFarm | K::Dairy | K::CowFarm | K::ChickenFarm | K::Feedlot)
+    kind.growth() == Growth::Farm
 }
 
+/// Spreads over the plots it buys while it stays open (the catalogue's
+/// `growth` column: in place, or a farm).
 pub fn grows_in_place(kind: BusinessKind) -> bool {
-    use BusinessKind as K;
-    matches!(kind, K::StripMine | K::OilWell | K::GrainFarm | K::Dairy | K::CowFarm | K::ChickenFarm | K::Feedlot | K::Parking)
+    matches!(kind.growth(), Growth::InPlace | Growth::Farm)
 }
 
-/// Kinds that grow by opening branches across the city rather than by
-/// buying the plots next door: taxi firms, pizza (bakeries' hot food) and
-/// tow companies. Labels of the economy branch's kinds that work the same
-/// way (mechanics, bike shops) are matched too.
+/// Grows by opening branches across the city rather than by buying the
+/// plots next door (the catalogue's `growth` column).
 pub fn branches(kind: BusinessKind) -> bool {
-    use BusinessKind as K;
-    matches!(kind, K::TaxiCompany | K::Bakery | K::TowYard) || matches!(kind.label(), "car repair shop" | "bike shop" | "trash company")
+    kind.growth() == Growth::Branches
 }
 
 // ── per-building record ──────────────────────────────────────────────────────

@@ -130,7 +130,7 @@ fn calls_are_not_orphaned_when_their_units_station_is_bulldozed() {
     }
     println!("pop {} crewed police {} hospital {}", w.citizens.len(), w.crewed_units(police), w.crewed_units(hosp));
     // A theft at a shop, and someone taken ill at home.
-    let shop = w.buildings.iter().filter(|(_, b)| b.business.is_some() && b.service.is_none() && b.construction.is_none()).map(|(id, _)| id).next().unwrap();
+    let shop = w.buildings.iter().filter(|(_, b)| b.business().is_some() && b.service.is_none() && b.construction.is_none()).map(|(id, _)| id).next().unwrap();
     let crime = w.report_crime(CrimeKind::Theft, shop, None, None).unwrap();
     let patient = patient_candidate(&w, &[police, hosp]).unwrap();
     let med = w.fall_ill(patient).unwrap();
