@@ -251,6 +251,7 @@ impl World {
                 bikes.entry(bike_cell(c.pos)).or_default().push(BikeSnap { id, level: self.rider_level(c), place: queue, pos: c.pos, moved, slot: self.rider_slot(id) });
             }
         }
+        crate::work!("riders_out", bikes.values().map(Vec::len).sum::<usize>());
         // [r29-cycling] Only riders still riding wait for room: one whose
         // ride was cut while it waited (off the bike, arrested, rerouted
         // on foot) keeps its `Rider` until the day's sweep, and its stale

@@ -105,6 +105,8 @@ pub mod power;
 pub mod pressure;
 /// Section timings for perf probes (`profile` feature only).
 pub mod prof;
+/// [r32-play] Counts of work in the hot passes (unit tests and `profile` only).
+pub mod work;
 pub mod rail;
 pub mod rides;
 /// [r19-staff] Job titles and each workplace's staff mix.

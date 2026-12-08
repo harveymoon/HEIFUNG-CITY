@@ -30,11 +30,13 @@ profile = []
 probes = []
 # [r28-hygiene] `nd_sim::testkit`: the shared test-city builder for other crates' tests.
 testkit = []
+# [r32-play] `nd_sim::work` counts (the perf budget test, `tests/perf_budget.rs`).
+work-counts = []
 
 [dev-dependencies]
 nd_minds = { workspace = true }
 # [r28-hygiene] The integration tests use `nd_sim::testkit`.
-nd_sim = { path = ".", features = ["testkit"] }
+nd_sim = { path = ".", features = ["testkit", "work-counts"] }
 
 # [r28-hygiene] The examples still in use. A new probe goes here with `probes`; a round's
 # probes are deleted when the round merges (git keeps them).
