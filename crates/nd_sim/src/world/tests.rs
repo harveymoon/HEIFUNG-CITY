@@ -3158,3 +3158,35 @@ fn refused_station_stub_costs_nothing_and_says_why() {
         }
     }
 }
+
+/// [r32-econ] A building that goes at once (a city structure, a car park,
+/// a site barely started) empties the one way, as one that is cleared over
+/// days does (`empty_building`): the residents are counted as displaced,
+/// their household's home and any notice on it are done with, and whoever
+/// was inside steps out at its door, ready to decide again.
+#[test]
+fn a_building_removed_at_once_empties_like_one_cleared_over_days() {
+    let (mut w, _) = family_street();
+    let hid = w.households.keys().next().unwrap();
+    let home = w.households[hid].home.unwrap();
+    let lot = w.buildings[home].lot;
+    let door = w.lots[lot].entrance();
+    let member = w.households[hid].members[0];
+    w.citizens[member].inside = Some(home);
+    w.citizens[member].pos = Vec2::new(999.0, 999.0);
+    // A city structure goes at once, not over days.
+    w.buildings[home].city_parking = true;
+    let displaced = w.economy.displaced_total;
+    let residents = w.buildings[home].residents.len() as u32;
+    assert!(residents > 0);
+    w.demolish_with(home, None, None);
+    assert!(!w.buildings.contains_key(home), "gone at once");
+    assert_eq!(w.economy.displaced_total, displaced + residents, "its residents are counted as displaced");
+    assert_eq!(w.households[hid].home, None);
+    assert!(w.households[hid].notice.is_none());
+    let c = &w.citizens[member];
+    assert_eq!(c.inside, None);
+    assert_eq!(c.pos, door, "out at the door");
+    assert_eq!(c.next_decision_tick, w.clock.tick + 1);
+    assert!(c.memories.last().unwrap().text.contains("was demolished"));
+}
