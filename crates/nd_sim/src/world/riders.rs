@@ -2082,20 +2082,40 @@ impl World {
         let mut room = budget;
         let mut queue = 0u16;
         let mut by = None;
+        crate::work!("rider_gap_looks", 1);
         for x in cx - r..=cx + r {
             for y in cy - r..=cy + r {
                 let Some(ids) = feet.bikes.get(&(x, y)) else { continue };
+                crate::work!("rider_gap_entries", ids.len());
                 for snap in ids {
                     let (o, level, place) = (snap.id, snap.level, snap.place);
                     if o == id || level.abs() > ON_WALKWAY {
                         continue;
                     }
-                    let Some(c) = self.citizens.get(o) else { continue };
+                    // [r32-play] The tests below only refuse, so the cheap
+                    // ones go first: where the other one is (from the
+                    // snapshot unless it has ridden), then the citizen and
+                    // its place abreast (a map lookup each). In a queue of
+                    // a hundred riders every rider looked up every other.
+                    let ridden = feet.ridden.contains(&o);
+                    let c = if ridden { self.citizens.get(o) } else { None };
+                    let rel = match c {
+                        Some(c) => c.pos - pos,
+                        None if ridden => continue,
+                        None => snap.pos - pos,
+                    };
+                    if rel.dot(dir) > reach || rel.dot(dir) < -0.01 || rel.perp_dot(dir).abs() > FOLLOW_LANE {
+                        continue;
+                    }
+                    if rel.dot(dir) < NEAR && o > id {
+                        continue;
+                    }
+                    let Some(c) = c.or_else(|| self.citizens.get(o)) else { continue };
                     if c.mode != TravelMode::Bike || !c.activity.is_traveling() {
                         continue;
                     }
                     // [r18-motion] Beside, not ahead: the other place abreast.
-                    if self.rider_slot(o) != my_slot {
+                    if (if ridden { self.rider_slot(o) } else { snap.slot }) != my_slot {
                         continue;
                     }
                     // [r18-motion] Where the rider ahead will be: where it is
@@ -2109,19 +2129,12 @@ impl World {
                     // then all rode through each other for three ticks
                     // (Harvey's bike jams, 2026-11-26: 80 of 100 riders on
                     // one path standing at a time, in pulses).
-                    let ridden = feet.ridden.contains(&o);
-                    let rel = if ridden { c.pos - pos } else { snap.pos - pos };
                     let ahead = if ridden { 0.0 } else { snap.moved.dot(dir).clamp(0.0, budget) };
                     let along = rel.dot(dir) + ahead;
-                    if rel.dot(dir) > reach || rel.dot(dir) < -0.01 || rel.perp_dot(dir).abs() > FOLLOW_LANE {
-                        continue;
-                    }
-                    // Two already all but inside each other (met at an
-                    // angle, or on one point): the lower id goes first, so
-                    // two can never hold each other up for good.
-                    if rel.dot(dir) < NEAR && o > id {
-                        continue;
-                    }
+                    // (Above: within reach, on this rider's line; and two
+                    // already all but inside each other (met at an angle,
+                    // or on one point): the lower id goes first, so two can
+                    // never hold each other up for good.)
                     let (hs, hc) = c.heading.sin_cos();
                     if Vec2::new(hc, hs).dot(dir) < 0.6 {
                         continue;
@@ -2238,6 +2251,7 @@ impl World {
 
     pub(super) fn step_rider(&mut self, id: CitizenId, feet: &mut Feet) -> bool {
         crate::prof_scope!("step_rider");
+        crate::work!("rider_steps", 1);
         let speed = self.config.bike_speed;
         let seed = {
             let c = &mut self.citizens[id];
@@ -2339,7 +2353,7 @@ impl World {
                 }
                 r.held = if r.held >= patience + PASS_TICKS { 0 } else { r.held + 1 };
             } else {
-                let (room, place, by) = self.room_ahead(id, pos, path[*idx], budget, feet);
+                let (room, place, by) = crate::prof!("sr_room", self.room_ahead(id, pos, path[*idx], budget, feet));
                 // [r18-motion] Kept back by a rider that has not ridden yet
                 // this tick: ride after it (`Feet::deferred`), so a column
                 // moves off together, each a gap behind where the one ahead
@@ -2406,7 +2420,7 @@ impl World {
                 let off_street = below || self.leg_raised(from, target);
                 if rules && !off_street {
                     let reach = d.min(budget + LOOK_AHEAD);
-                    if let Some(s) = self.rider_stop(id, &mut r, pos, dir, reach, late, (from, target), &path[*idx..], feet) {
+                    if let Some(s) = crate::prof!("sr_stop", self.rider_stop(id, &mut r, pos, dir, reach, late, (from, target), &path[*idx..], feet)) {
                         if s.at <= budget {
                             // [r27-crossings] A place in the bike box is
                             // beside the bike line, toward the road's middle.

@@ -164,6 +164,10 @@ fn main() {
             for (name, e) in rows.iter().take(250) {
                 println!("{:<26} {:>8} {:>10.1} {:>10.3} {:>9.2}", name, e.calls, e.total * 1000.0, e.total * 1000.0 / ticks as f64, e.max * 1000.0);
             }
+            // [r32-play] The work the hot passes did (`nd_sim::work`), per tick.
+            for (name, n) in nd_sim::work::take() {
+                println!("work {name:<24} {n:>12} ({:.1} a tick)", n as f64 / ticks as f64);
+            }
             // [r6-perf] The regression guard: `ND_GUARD=1` checks the run
             // against budgets (ms a tick for a section, `tick` for the mean
             // tick, `max` for the slowest), the defaults below or

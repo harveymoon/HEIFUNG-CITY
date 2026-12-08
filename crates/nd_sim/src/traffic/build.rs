@@ -598,7 +598,7 @@ impl LaneNetwork {
         self.apply_signals();
         self.refresh_uturns();
         self.mark_traps();
-        self.build_conflicts();
+        crate::prof!("lanes.build_conflicts", self.build_conflicts());
     }
 
     /// [r4-flags-sim] Lanes no vehicle could drive out of again (`trap`):

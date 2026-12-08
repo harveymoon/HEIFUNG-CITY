@@ -512,6 +512,7 @@ impl WalkGraph {
     /// `ND_VERIFY_ROUTES` checks that they do not.
     fn search_indexed(&self, x: &RouteIndex, cross_cost: &[f32], from: u32, to: u32) -> Option<Vec<u32>> {
         crate::prof_scope!("walk_astar");
+        crate::work!("walk_searches", 1);
         let n = self.nodes.len();
         let goal = x.pos[to as usize];
         let nl = x.landmarks;
@@ -546,6 +547,7 @@ impl WalkGraph {
             heap.push(AstarItem(h(from), 0.0, from));
             while let Some(AstarItem(_, g, u)) = heap.pop() {
                 POPS.with(|p| p.set(p.get() + 1));
+                crate::work!("walk_pops", 1);
                 // Stale: `u` was reached more cheaply since this was pushed.
                 if g > dist[u as usize] {
                     continue;

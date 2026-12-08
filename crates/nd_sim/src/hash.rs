@@ -443,3 +443,73 @@ mod tests {
         }
     }
 }
+
+/// [r32-play] A fixed, fast hasher for scratch maps rebuilt every tick and
+/// looked up thousands of times in it (riders, walkers and their grid
+/// cells: `world::pedestrians::Feet`). std's SipHash costs 20-40 ns a
+/// lookup; this (the multiply-rotate of rustc's FxHash) a few. Only for
+/// maps whose order nothing reads (lookups, inserts, removes): their
+/// iteration order is not the std one.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BuildFast;
+
+impl std::hash::BuildHasher for BuildFast {
+    type Hasher = FastHasher;
+    fn build_hasher(&self) -> FastHasher {
+        FastHasher(0)
+    }
+}
+
+/// The hasher of [`BuildFast`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FastHasher(u64);
+
+impl FastHasher {
+    #[inline]
+    fn add(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x51_7C_C1_B7_27_22_0A_95);
+    }
+}
+
+impl std::hash::Hasher for FastHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for c in bytes.chunks(8) {
+            let mut b = [0u8; 8];
+            b[..c.len()].copy_from_slice(c);
+            self.add(u64::from_le_bytes(b));
+        }
+    }
+    #[inline]
+    fn write_u8(&mut self, n: u8) {
+        self.add(n as u64);
+    }
+    #[inline]
+    fn write_u16(&mut self, n: u16) {
+        self.add(n as u64);
+    }
+    #[inline]
+    fn write_u32(&mut self, n: u32) {
+        self.add(n as u64);
+    }
+    #[inline]
+    fn write_u64(&mut self, n: u64) {
+        self.add(n);
+    }
+    #[inline]
+    fn write_usize(&mut self, n: usize) {
+        self.add(n as u64);
+    }
+    #[inline]
+    fn write_i32(&mut self, n: i32) {
+        self.add(n as u32 as u64);
+    }
+}
+
+/// A `HashMap` with [`BuildFast`].
+pub type FastMap<K, V> = std::collections::HashMap<K, V, BuildFast>;
+/// A `HashSet` with [`BuildFast`].
+pub type FastSet<K> = std::collections::HashSet<K, BuildFast>;

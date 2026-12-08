@@ -16,6 +16,7 @@ use crate::pedestrians::{ButtonLight, DangerMark, PedCause, hash01, jaywalk_chan
 use crate::traffic::{Hold, LaneId};
 use crate::walk::{CrossingKind, CROSSWALK_HALF};
 use std::collections::BTreeMap;
+use crate::hash::{FastMap, FastSet};
 
 /// Cell of the walkers' spatial grid, metres.
 const CELL: f32 = 2.0;
@@ -58,12 +59,16 @@ pub(super) struct BikeSnap {
     pub pos: Vec2,
     /// The way it rode last tick (zero waiting at a stop).
     pub moved: Vec2,
+    /// [r32-play] Its place abreast (`World::rider_slot`) at the start of
+    /// the tick: a rider's place changes only on its own ride, so until it
+    /// has ridden this is its place now (read without a map lookup).
+    pub slot: u8,
 }
 
 /// Scratch for one tick of walking.
 pub(super) struct Feet {
     /// Walkers by grid cell of where they stand now.
-    grid: HashMap<(i32, i32), Vec<CitizenId>>,
+    grid: FastMap<(i32, i32), Vec<CitizenId>>,
     /// [cyclists] Riders stopped at a light or for a walker.
     pub(super) riders_waiting: u32,
     /// [r14-photofix] Riders by `BIKE_CELL` grid cell of where they were
@@ -74,16 +79,16 @@ pub(super) struct Feet {
     /// [r18-motion] And where it stood at the start of the tick and how far
     /// it rode the tick before (`BikeSnap`), for the gap to be kept to
     /// where the rider ahead will be, whichever of the two moves first.
-    pub(super) bikes: HashMap<(i32, i32), Vec<BikeSnap>>,
+    pub(super) bikes: FastMap<(i32, i32), Vec<BikeSnap>>,
     /// [r27-crossings] Places past a junction taken this tick by riders
     /// riding in (`World::claim_room`): by node, way out (`exit_arm`)
     /// and place abreast.
-    pub(super) box_claims: HashMap<(u32, u8, u8), u16>,
+    pub(super) box_claims: FastMap<(u32, u8, u8), u16>,
     /// [r29-cycling] Riders waiting at a stop line for room past a junction
     /// at the start of the tick (`Rider::box_wait`), by node and way out of
     /// the way out (when each began to wait, oldest first), and how many of
     /// them went in this tick: they go in first when room opens.
-    pub(super) box_waiters: HashMap<(u32, u8), (Vec<u64>, u16)>,
+    pub(super) box_waiters: FastMap<(u32, u8), (Vec<u64>, u16)>,
     /// [r29-cycling] Each of those riders' way out (as in `box_waiters`) and
     /// place among them (`riders::box_rank`: the heads of queues first, then
     /// the longest waiting; [r29 box fairness] each rider's place in its own
@@ -93,16 +98,16 @@ pub(super) struct Feet {
     /// wait for room that is no longer the rider's stop (its light turned
     /// red, it went another way) held places past the junction for it, and
     /// the riders with the green stood behind riders waiting at a red.
-    pub(super) box_rank: HashMap<CitizenId, ((u32, u8), u64)>,
+    pub(super) box_rank: FastMap<CitizenId, ((u32, u8), u64)>,
     /// [r18-motion] Riders who have ridden this tick already.
-    pub(super) ridden: std::collections::HashSet<CitizenId>,
+    pub(super) ridden: FastSet<CitizenId>,
     /// [r18-motion] Riders put off this tick until the rider ahead has
     /// ridden (rider, the one ahead), and whether a rider may still be put
     /// off (the last pass rides everyone).
     pub(super) deferred: Vec<(CitizenId, CitizenId)>,
     pub(super) may_defer: bool,
     /// Walkers already waiting at each end of each crossing this tick.
-    queue: HashMap<(u32, u32), u32>,
+    queue: FastMap<(u32, u32), u32>,
     /// Crossings someone is on, stepping onto, or waiting at (a zebra).
     pub(super) occupied: Vec<(u32, CitizenId)>,
     /// [r29-cycling] Riders going straight on into a junction this tick, by
@@ -117,7 +122,7 @@ pub(super) struct Feet {
     /// behind them (`Pedestrians::held_by`) they are the signals' bike
     /// demand (`PedTraffic::bikes`). They replace the one boolean call a
     /// rider at a red made for its phase, which no green ever stayed on for.
-    pub(super) bike_calls: HashMap<CitizenId, (usize, usize)>,
+    pub(super) bike_calls: FastMap<CitizenId, (usize, usize)>,
     /// [r29-cycling] Riders let into a junction this tick by a safety net
     /// of don't-block-the-box (rider, the ring breaker rather than the last
     /// resort): counted once each in `Pedestrians::box_ring_total` and
@@ -226,8 +231,8 @@ impl World {
         self.refresh_crossings();
         self.handle_ped_conflicts();
         self.peds.held_by.clear();
-        let mut grid: HashMap<(i32, i32), Vec<CitizenId>> = HashMap::new();
-        let mut bikes: HashMap<(i32, i32), Vec<BikeSnap>> = HashMap::new();
+        let mut grid: FastMap<(i32, i32), Vec<CitizenId>> = FastMap::default();
+        let mut bikes: FastMap<(i32, i32), Vec<BikeSnap>> = FastMap::default();
         for (id, c) in self.citizens.iter() {
             if walking(c) {
                 grid.entry(cell(c.pos)).or_default().push(id);
@@ -243,15 +248,16 @@ impl World {
                     None => 0,
                 });
                 let moved = if queue == 1 { Vec2::ZERO } else { c.pos - c.prev_pos };
-                bikes.entry(bike_cell(c.pos)).or_default().push(BikeSnap { id, level: self.rider_level(c), place: queue, pos: c.pos, moved });
+                bikes.entry(bike_cell(c.pos)).or_default().push(BikeSnap { id, level: self.rider_level(c), place: queue, pos: c.pos, moved, slot: self.rider_slot(id) });
             }
         }
+        crate::work!("riders_out", bikes.values().map(Vec::len).sum::<usize>());
         // [r29-cycling] Only riders still riding wait for room: one whose
         // ride was cut while it waited (off the bike, arrested, rerouted
         // on foot) keeps its `Rider` until the day's sweep, and its stale
         // place held back every rider behind it at that junction.
-        let mut box_waiters: HashMap<(u32, u8), (Vec<u64>, u16)> = HashMap::new();
-        let mut box_rank: HashMap<CitizenId, ((u32, u8), u64)> = HashMap::new();
+        let mut box_waiters: FastMap<(u32, u8), (Vec<u64>, u16)> = FastMap::default();
+        let mut box_rank: FastMap<CitizenId, ((u32, u8), u64)> = FastMap::default();
         let citizens = &self.citizens;
         for (id, r) in self.peds.riders.iter_mut() {
             if r.box_wait.is_some() && !citizens.get(*id).is_some_and(|c| c.mode == TravelMode::Bike && matches!(c.activity, Activity::Traveling { .. })) {
@@ -276,7 +282,7 @@ impl World {
             self.peds.uses.clear();
             self.peds.uses_key = self.walk.version;
         }
-        Feet { grid, riders_waiting: 0, bikes, box_claims: HashMap::new(), box_waiters, box_rank, ridden: Default::default(), deferred: Vec::new(), may_defer: true, queue: HashMap::new(), occupied: Vec::new(), straight_on: Vec::new(), calls, bike_calls: HashMap::new(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
+        Feet { grid, riders_waiting: 0, bikes, box_claims: FastMap::default(), box_waiters, box_rank, ridden: Default::default(), deferred: Vec::new(), may_defer: true, queue: FastMap::default(), occupied: Vec::new(), straight_on: Vec::new(), calls, bike_calls: FastMap::default(), box_nets: Vec::new(), waiting: 0, presses: Vec::new() }
     }
 
     /// After the walkers moved: the crossings in use become stop points for
@@ -434,7 +440,7 @@ impl World {
     /// every rider standing in a queue behind one of them (the `held_by`
     /// chain to its head). A count, not a flag: the green a queue gets is
     /// sized to it (`traffic::bike_green`).
-    fn bike_queues(&self, calls: &HashMap<CitizenId, (usize, usize)>) -> Vec<Vec<u16>> {
+    fn bike_queues(&self, calls: &FastMap<CitizenId, (usize, usize)>) -> Vec<Vec<u16>> {
         let mut out: Vec<Vec<u16>> = self.traffic.net.intersections.iter().map(|i| vec![0; if i.signalized { i.approaches } else { 0 }]).collect();
         let mut add = |(k, ap): (usize, usize)| {
             if let Some(x) = out.get_mut(k).and_then(|v| v.get_mut(ap)) {

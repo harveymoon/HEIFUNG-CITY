@@ -149,6 +149,8 @@ impl World {
     /// for a drink"). Open places with room only, never a sworn-off one.
     pub(super) fn choose_place(&mut self, id: CitizenId, lu: LandUse, explore: bool) -> Option<BuildingId> {
         crate::prof_scope!("choose_place");
+        crate::work!("place_choices", 1);
+        crate::work!("place_buildings_scanned", self.buildings.len());
         let hour = self.clock.hour() as u8;
         let tick = self.clock.tick;
         let here = self.citizens.get(id)?.pos;
