@@ -711,21 +711,28 @@ impl World {
             })
         };
         let map: HashMap<LotId, LotId> = old_lots.iter().filter_map(|(id, l)| carried.get(&id).copied().or_else(|| lot_at(l.center)).map(|n| (id, n))).collect();
+        // [r32-ids] (#27) The same lot: kept, or carried with its building.
+        // A key bound to its plot follows only this, never the lot that now
+        // lies where it was (after a re-cut, often a neighbour's).
+        let same = |id: LotId| carried.get(&id).copied().or_else(|| lots.contains_key(id).then_some(id));
         let rubble = std::mem::take(&mut self.services.rubble);
         let rubble: Vec<(LotId, Vec2, u64)> = rubble.into_iter().filter_map(|(lot, at, until)| lot_at(at).or_else(|| map.get(&lot).copied()).map(|n| (n, at, until))).collect();
         self.services.rubble = rubble;
+        // [r32-ids] (#27) A nuclear plant's fuel follows its plant's lot.
+        let nuclear = std::mem::take(&mut self.goods.nuclear);
+        self.goods.nuclear = nuclear.into_iter().filter_map(|(l, f)| same(l).map(|n| (n, f))).collect();
         for camp in &mut self.society.homeless.camps {
             camp.lot = camp.lot.and_then(|l| map.get(&l).copied());
         }
         for c in self.citizens.values_mut() {
             if !c.pending_footfall.is_empty() {
-                c.pending_footfall = c.pending_footfall.iter().filter_map(|l| map.get(l).copied()).collect();
+                c.pending_footfall = c.pending_footfall.iter().filter_map(|l| same(*l)).collect();
             }
         }
         // [review] Campus plots being cleared for an annex (their
         // reservation is renewed: the rebuild cleared them all).
         for k in &mut self.corps.campuses {
-            k.pending = k.pending.iter().filter_map(|(l, a)| map.get(l).map(|n| (*n, *a))).collect();
+            k.pending = k.pending.iter().filter_map(|(l, a)| same(*l).map(|n| (n, *a))).collect();
             for (l, _) in &k.pending {
                 if self.lots.get(*l).is_some_and(|x| x.building.is_some()) {
                     self.estate.reserved.insert(*l, k.building);

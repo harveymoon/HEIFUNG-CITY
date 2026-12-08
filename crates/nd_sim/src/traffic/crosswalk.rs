@@ -90,8 +90,8 @@ pub struct PedTraffic {
     /// miss or worse (`conflicts`).
     pub in_lane: BTreeMap<LaneId, Vec<Hold>>,
     /// Stop lines before signalised crosswalks, per incoming lane: where
-    /// a car waiting at a red stops.
-    pub stop_lines: HashMap<LaneId, f32>,
+    /// a car waiting at a red stops. [r32-ids] Bound to its lane network.
+    pub stop_lines: super::NetBound<HashMap<LaneId, f32>>,
     /// Cars that went over an occupied crossing at speed since the world
     /// last drained this: (car, crossing, speed).
     pub conflicts: Vec<(CarId, u32, f32)>,
@@ -200,7 +200,8 @@ impl Traffic {
     /// the way on is red (a red light, not giving way: it was counted as
     /// giving way, a large part of the 28% of stopped time "Yield").
     pub(super) fn crosswalk_gap(&self, car: &Car) -> Option<(f32, Wait)> {
-        if self.peds.holds.is_empty() && self.peds.watch.is_empty() && self.peds.stop_lines.is_empty() {
+        let stop_lines = self.peds.stop_lines.get(&self.net);
+        if self.peds.holds.is_empty() && self.peds.watch.is_empty() && stop_lines.is_none_or(|m| m.is_empty()) {
             return None;
         }
         let can_stop = |dist: f32, brake: f32| car.v * car.v <= 2.0 * brake * dist.max(0.0) + 0.25;
@@ -253,7 +254,7 @@ impl Traffic {
                 }
             }
             // Lights and sirens go through the red, but not through people.
-            if let Some(&s) = self.peds.stop_lines.get(&l).filter(|_| !car.siren) {
+            if let Some(&s) = stop_lines.and_then(|m| m.get(&l)).filter(|_| !car.siren) {
                 // Only while the way on is red: a car on green drives over.
                 let red = car.route.get(k + 1).is_some_and(|&n| {
                     let nl = &self.net.lanes[n as usize];

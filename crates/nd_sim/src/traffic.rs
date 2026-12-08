@@ -48,6 +48,7 @@ mod kerb;
 mod landmarks;
 mod lane;
 mod lane_change;
+mod lane_map;
 mod paths;
 mod place;
 mod player;
@@ -81,6 +82,7 @@ pub use driver::*;
 use follow::idm_with;
 pub use gridlock::*;
 pub use lane::*;
+pub use lane_map::{new_index, LaneMap, LaneWay, NetBound, RoadLaneWay};
 /// [r5-drive] A vehicle's body width, for the player's car to bump into.
 pub use hazard::body_width as hazard_width;
 pub use player::{PlayerCar, PLAYER_HALF_LEN, PLAYER_HALF_WID, PLAYER_LATERAL};

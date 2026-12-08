@@ -103,6 +103,9 @@ impl World {
         let best_lot = if lots {
             self.buildings
                 .iter()
+                // (Only a building with spaces can be either: `lot_open`,
+                // `spaces_to_let`.)
+                .filter(|(_, b)| b.parking_capacity > 0)
                 .filter_map(|(id, b)| {
                     let c = self.lots.get(b.lot)?.center;
                     (Some(id) != leaving && c.distance(door) <= PLAN_LOT_WALK && (self.lot_open(id) || self.spaces_to_let(id) > 0)).then(|| (id, PARK_MINUTES + on_foot(c), self.parking_fee_at(id)))
@@ -125,7 +128,9 @@ impl World {
 
     /// [r26-traffic] The route a car pulling out at `from` takes to `to`:
     /// exactly as `drive_from_spot_with` plans it (`either`: off either
-    /// side of a two-way street, to either side at the far end).
+    /// side of a two-way street, to either side at the far end). (Tests
+    /// compare the ETA's route with it.)
+    #[cfg(test)]
     pub(in crate::world) fn drive_route(&self, from: (SegmentId, Vec2), to: (SegmentId, Vec2), either: bool) -> Option<(Vec<LaneId>, f32, f32)> {
         let best = if either { self.route_either_side(from.0, from.1, to.0, to.1) } else { None };
         best.or_else(|| self.route_any_lane(from.0, from.1, to.0, to.1))
@@ -155,20 +160,19 @@ impl World {
     /// slowly, the gaps at a give-way, the pedestrians at the crossings,
     /// the jam that will have built by the time the driver gets there.
     pub(in crate::world) fn clock_lanes(&mut self) {
+        self.follow_lanes();
         let tick = self.clock.tick;
         let secs = self.config.traffic_seconds_per_tick;
         let net = &self.traffic.net;
         let cache = &mut self.vehicles.eta;
-        if cache.net_version.is_some_and(|v| v != net.version) {
-            cache.usual.clear();
-            cache.lanes.clear();
-            cache.on.clear();
-        }
-        cache.net_version = Some(net.version);
+        // Bound to the network as built now (`follow_lanes`).
+        let seen_on = std::mem::take(cache.on.for_net(net));
+        let lanes = cache.lanes.for_net(net);
+        let usual = cache.usual.for_net(net);
         let mut on = std::collections::BTreeMap::new();
         for (id, c) in self.traffic.cars.iter() {
             let Some(&lane) = c.route.get(c.idx) else { continue };
-            let seen = cache.on.get(&id).copied();
+            let seen = seen_on.get(&id).copied();
             let entry = match seen {
                 Some((l, t, whole)) if l == lane => (l, t, whole),
                 Some((l, t, whole)) => {
@@ -178,10 +182,10 @@ impl World {
                     let next = net.lanes.get(l as usize).is_some_and(|x| x.next.contains(&lane));
                     if whole && next && !c.entering && !c.bay {
                         let took = (tick.saturating_sub(t)) as f32 * secs;
-                        let e = cache.lanes.entry(l).or_insert((took, tick));
+                        let e = lanes.entry(l).or_insert((took, tick));
                         e.0 += (took - e.0) * LANE_RATE;
                         e.1 = tick;
-                        let u = cache.usual.entry(l).or_insert(took);
+                        let u = usual.entry(l).or_insert(took);
                         *u += (took - *u) * USUAL_RATE;
                     }
                     (lane, tick, next)
@@ -190,10 +194,46 @@ impl World {
             };
             on.insert(id, entry);
         }
-        cache.on = on;
+        *cache.on.for_net(net) = on;
         if tick % LANE_FRESH == 0 {
-            cache.lanes.retain(|_, v| tick.saturating_sub(v.1) < LANE_FRESH);
+            lanes.retain(|_, v| tick.saturating_sub(v.1) < LANE_FRESH);
         }
+    }
+
+    /// [r32-ids] (#16) The learned lane times follow the lanes as built
+    /// now: after a rebuild each lane's times (fresh and usual), and each
+    /// vehicle's timing of the lane it is on, go to the new lane with the
+    /// same lasting key (`LaneNetwork::lane_ways`: the same street piece,
+    /// way and lane, or the same turn between them); those of lanes that
+    /// are gone are forgotten. Maps not yet bound (a game just loaded) are
+    /// this network's as they are. Run when the lanes are built on a load
+    /// and before each tick's timing (`clock_lanes`).
+    pub(in crate::world) fn follow_lanes(&mut self) {
+        let net = &self.traffic.net;
+        let cache = &mut self.vehicles.eta;
+        if cache.ways.version() == Some(net.version) {
+            return;
+        }
+        let new_ways = net.lane_ways(&self.roads);
+        let new_id = crate::traffic::new_index(&new_ways);
+        let mut old_ways = Vec::new();
+        cache.ways.rebind(net, |old| {
+            old_ways = old;
+            new_ways.clone()
+        });
+        let to_new = |l: crate::traffic::LaneId| old_ways.get(l as usize).and_then(|w| new_id.get(w)).copied();
+        if cache.lanes.version().is_some() {
+            cache.lanes.rebind(net, |old| old.into_iter().filter_map(|(l, v)| Some((to_new(l)?, v))).collect());
+        }
+        if cache.usual.version().is_some() {
+            cache.usual.rebind(net, |old| old.into_iter().filter_map(|(l, v)| Some((to_new(l)?, v))).collect());
+        }
+        if cache.on.version().is_some() {
+            cache.on.rebind(net, |old| old.into_iter().filter_map(|(car, (l, t, whole))| Some((car, (to_new(l)?, t, whole)))).collect());
+        }
+        cache.lanes.for_net(net);
+        cache.usual.for_net(net);
+        cache.on.for_net(net);
     }
 
     /// [r26-traffic] Seconds to drive `route` now: each lane at the
@@ -205,10 +245,11 @@ impl World {
         let tick = self.clock.tick;
         let net = &self.traffic.net;
         // Lane times learned on another network (rebuilt this tick, before
-        // `clock_lanes` forgets them) are for other lanes.
-        if self.vehicles.eta.net_version.is_some_and(|v| v != net.version) {
+        // `clock_lanes` carries them over) are for other lanes.
+        let eta = &self.vehicles.eta;
+        let (Some(lanes), Some(usual)) = (eta.lanes.get(net), eta.usual.get(net)) else {
             return live;
-        }
+        };
         let last = route.len().saturating_sub(1);
         let mut adjust = 0.0;
         for (k, &l) in route.iter().enumerate() {
@@ -218,8 +259,8 @@ impl World {
             }
             // A fresh time, the fresher the more; else the lane's usual
             // time, half trusted; else the cars on it now alone.
-            let fresh = self.vehicles.eta.lanes.get(&l).filter(|(_, at)| tick.saturating_sub(*at) < LANE_FRESH).map(|&(took, at)| (took, 1.0 - tick.saturating_sub(at) as f32 / LANE_FRESH as f32));
-            let Some((took, w)) = fresh.or_else(|| self.vehicles.eta.usual.get(&l).map(|&u| (u, USUAL_WEIGHT))) else { continue };
+            let fresh = lanes.get(&l).filter(|(_, at)| tick.saturating_sub(*at) < LANE_FRESH).map(|&(took, at)| (took, 1.0 - tick.saturating_sub(at) as f32 / LANE_FRESH as f32));
+            let Some((took, w)) = fresh.or_else(|| usual.get(&l).map(|&u| (u, USUAL_WEIGHT))) else { continue };
             let from = if k == 0 { s0 } else { 0.0 };
             let to = if k == last { s1.min(lane.length) } else { lane.length };
             let share = ((to - from) / lane.length.max(1.0)).clamp(0.0, 1.0);
@@ -250,11 +291,20 @@ impl World {
         // turn, a far side it cannot reach) are both sides searched, as the
         // car at the wheel will (`drive_route` with `either`): else the ETA
         // timed a loop the driver never drives and the car lost short trips.
-        let (route, s0, s1) = crate::prof!("eta_route", self.drive_route(from, to, false))?;
+        // [r32-ids] The near-lane search is kept for the either-side
+        // planning, which tries that same pair first.
+        let near = crate::prof!("eta_route", self.traffic.net.find_route(from.0, from.1, to.0, to.1));
+        let (route, s0, s1) = match &near {
+            Some(r) => r.clone(),
+            None => crate::prof!("eta_route_any", self.route_off_any_lane(from.0, from.1, to.0, to.1))?,
+        };
         let mut s = crate::prof!("eta_time", self.route_eta(&route, s0, s1));
         if either && self.route_length(&route, s0, s1) > from.1.distance(to.1) * ETA_DETOUR + ETA_DETOUR_SLACK {
-            if let Some((r2, a, b)) = crate::prof!("eta_route_either", self.route_either_side(from.0, from.1, to.0, to.1)) {
-                s = s.min(self.route_eta(&r2, a, b));
+            if let Some((r2, a, b)) = crate::prof!("eta_route_either", self.route_either_side_from(from.0, from.1, to.0, to.1, Some(&near))) {
+                // (The near route again: its time is the one worked out.)
+                if (&r2, a, b) != (&route, s0, s1) {
+                    s = s.min(self.route_eta(&r2, a, b));
+                }
             }
         }
         fresh.push((key, s));

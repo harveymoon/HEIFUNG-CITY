@@ -192,30 +192,84 @@ fn etas_are_kept_a_few_minutes_and_saved() {
     assert!(w.vehicles.eta.map.values().all(|(t, _)| tick - t < 2 * crate::world::cars::ETA_TTL), "stale ones forgotten");
 }
 
-/// [r28-hygiene] (#16) Lane times are for the lanes they were learned on: a
-/// rebuilt lane network (renumbered lanes, even with the same count)
-/// forgets them, a loaded game keeps them.
+/// [r28-hygiene] (#16) Lane times are for the lanes they were learned on.
+/// [r32-ids] A loaded game keeps them; a rebuild of the same roads (new
+/// ids) keeps each on its own lane.
 #[test]
-fn lane_times_are_forgotten_when_the_lanes_are_rebuilt() {
+fn lane_times_stay_on_their_lanes_when_the_lanes_are_rebuilt() {
     let (mut w, _shop, _lot, _) = town(false);
     run(&mut w, 2);
     let n = w.traffic.net.lanes.len() as crate::traffic::LaneId;
     assert!(n > 2);
     let tick = w.clock.tick;
-    w.vehicles.eta.lanes.insert(n - 1, (30.0, tick));
-    w.vehicles.eta.usual.insert(n - 1, 30.0);
+    let net = &w.traffic.net;
+    w.vehicles.eta.lanes.for_net(net).insert(n - 1, (30.0, tick));
+    w.vehicles.eta.usual.for_net(net).insert(n - 1, 30.0);
     // A load: the same lanes, laid again.
     let mut back = World::from_ron(&w.to_ron().unwrap()).unwrap();
-    assert_eq!(back.vehicles.eta.usual.get(&(n - 1)), Some(&30.0), "saved");
+    assert_eq!(back.vehicles.eta.usual.lane(&back.traffic.net, n - 1), Some(&30.0), "saved");
     back.clock_lanes();
     // (A car on it may have moved its time on.)
-    assert!(back.vehicles.eta.usual.contains_key(&(n - 1)), "a loaded game keeps them");
-    // The same roads laid again: as many lanes, new ids.
+    assert!(back.vehicles.eta.usual.lane(&back.traffic.net, n - 1).is_some(), "a loaded game keeps them");
+    // The same roads laid again: as many lanes, a new network.
+    let way = w.traffic.net.lane_ways(&w.roads)[(n - 1) as usize];
     let roads = w.roads.clone();
+    let v = w.traffic.net.version;
     w.traffic.rebuild(&roads);
-    assert_eq!(w.traffic.net.lanes.len() as crate::traffic::LaneId, n);
-    w.clock_lanes();
-    assert!(w.vehicles.eta.usual.is_empty() && w.vehicles.eta.lanes.is_empty(), "forgotten after the rebuild");
+    assert_ne!(w.traffic.net.version, v);
+    w.follow_lanes();
+    let net = &w.traffic.net;
+    let at = net.lane_ways(&w.roads).iter().position(|x| *x == way).expect("the lane is built again") as crate::traffic::LaneId;
+    assert_eq!(w.vehicles.eta.usual.lane(net, at), Some(&30.0), "its usual time follows it");
+    assert_eq!(w.vehicles.eta.lanes.lane(net, at).map(|x| x.0), Some(30.0), "and its fresh one");
+}
+
+/// [r32-ids] (#16, rule 4) A road added on another street renumbers the lanes: a
+/// street lane's learned time is read at its new id, never at the old id
+/// (now some other lane's), and a lane the edit changed starts afresh.
+#[test]
+fn lane_times_follow_their_lanes_through_a_renumbering() {
+    let (mut w, _shop, _lot, _) = town(false);
+    run(&mut w, 2);
+    w.follow_lanes();
+    let ways = w.traffic.net.lane_ways(&w.roads);
+    // Every street lane west of the crossing and on the cross street:
+    // roads the edit keeps.
+    let west: Vec<usize> = ways.iter().enumerate().filter(|(_, x)| matches!(x, crate::traffic::LaneWay::Road(r) if r.from.0 <= 0 && r.to.0 <= 0)).map(|(i, _)| i).collect();
+    assert!(!west.is_empty());
+    let tick = w.clock.tick;
+    let net = &w.traffic.net;
+    // Only these (and the east arm's lanes, which the edit changes).
+    w.vehicles.eta.usual.for_net(net).clear();
+    w.vehicles.eta.lanes.for_net(net).clear();
+    let east: Vec<usize> = ways.iter().enumerate().filter(|(_, x)| matches!(x, crate::traffic::LaneWay::Road(r) if r.from.0 > 0 || r.to.0 > 0)).map(|(i, _)| i).collect();
+    assert!(!east.is_empty());
+    for &i in &east {
+        w.vehicles.eta.usual.for_net(net).insert(i as crate::traffic::LaneId, 1.0);
+    }
+    for (k, &i) in west.iter().enumerate() {
+        w.vehicles.eta.usual.for_net(net).insert(i as crate::traffic::LaneId, 100.0 + k as f32);
+        w.vehicles.eta.lanes.for_net(net).insert(i as crate::traffic::LaneId, (100.0 + k as f32, tick));
+    }
+    // A side street off the east arm: it splits that piece, so the lanes
+    // built after it are numbered anew.
+    w.add_road(&[Vec2::new(200.0, 0.0), Vec2::new(200.0, 250.0)], 1, 1);
+    w.follow_lanes();
+    let net = &w.traffic.net;
+    let now = net.lane_ways(&w.roads);
+    let mut moved = 0;
+    for (k, &i) in west.iter().enumerate() {
+        let at = now.iter().position(|x| *x == ways[i]).expect("the west street is still there") as crate::traffic::LaneId;
+        assert_eq!(w.vehicles.eta.usual.lane(net, at), Some(&(100.0 + k as f32)), "lane {i} read at {at}");
+        moved += usize::from(at as usize != i);
+    }
+    assert!(moved > 0, "the edit renumbered the lanes");
+    // Nothing is read at an id whose lane did not have it: the east arm's
+    // lanes are new pieces now, and start afresh.
+    for (l, _) in w.vehicles.eta.usual.get(net).unwrap() {
+        assert!(west.iter().any(|&i| ways[i] == now[*l as usize]), "lane {l} has a time it never earned");
+    }
+    assert_eq!(w.vehicles.eta.usual.get(net).unwrap().len(), west.len());
 }
 
 // ── 2. parking that uses the car parks ──────────────────────────────────

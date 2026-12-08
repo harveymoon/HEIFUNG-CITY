@@ -558,7 +558,7 @@ fn hunters_ask_a_cached_gate_whether_it_is_open_as_they_pass() {
     assert!(!w.lot_open(lot));
     w.hunters_spot_lots();
     assert!(matches!(w.traffic.cars[car].errand, Errand::Search { .. }), "a full lot is passed by");
-    let cached = w.vehicles.market.hunt_gates.as_ref().expect("the gate map is kept");
+    let cached = w.vehicles.market.hunt_gates.get(&w.traffic.net).and_then(|g| g.as_ref()).expect("the gate map is kept");
     assert!(cached.1.get(&lane).is_some_and(|g| g.iter().any(|(b, s, _)| *b == lot && (*s - s_gate).abs() < 0.01)), "the full lot's gate is in it");
     w.buildings[lot].parking_used = used;
     w.hunters_spot_lots();

@@ -1071,24 +1071,26 @@ pub struct EtaCache {
     /// [r26-traffic] Each vehicle on the road: the lane it is on, the tick
     /// it got onto it, and whether it came on at the lane's start (from the
     /// lane before on its route): only those time the whole lane.
-    pub on: std::collections::BTreeMap<crate::traffic::CarId, (crate::traffic::LaneId, u64, bool)>,
+    pub on: crate::traffic::NetBound<std::collections::BTreeMap<crate::traffic::CarId, (crate::traffic::LaneId, u64, bool)>>,
     /// [r26-traffic] Lanes lately driven end to end: seconds it took (a
     /// running mean of the last few vehicles) and the tick of the latest,
     /// as a navigation app reads the speeds its users' phones report.
-    pub lanes: std::collections::BTreeMap<crate::traffic::LaneId, (f32, u64)>,
+    pub lanes: crate::traffic::LaneMap<(f32, u64)>,
     /// [r26-traffic] Every lane ever driven end to end: a slow running
     /// mean of the seconds it takes (the lane's usual time, as a
     /// navigation app knows a road's typical traffic), for lanes with no
     /// fresh time.
-    pub usual: std::collections::BTreeMap<crate::traffic::LaneId, f32>,
-    /// [r28-hygiene] (#16) The lane network (`LaneNetwork::version`) the
-    /// lane ids in `on`, `lanes` and `usual` belong to: a rebuild renumbers
-    /// the lanes, and all three are forgotten (they keyed on the lane count
-    /// before, so an edit that kept the count read times off the wrong
-    /// lanes). Not saved: a loaded game's lanes are laid again from the same
-    /// roads, so `None` takes the network it finds as its own.
+    ///
+    /// [r32-ids] (#16) `on`, `lanes` and `usual` hold lane ids, so each is
+    /// bound to its lane network (`NetBound`, saved as the bare map): never
+    /// read on another network. A rebuild carries them onto the new lanes
+    /// by each lane's lasting key (`ways`, `World::follow_lanes`).
+    pub usual: crate::traffic::LaneMap<f32>,
+    /// [r32-ids] (#16) Every lane's lasting key on the network the maps
+    /// above are bound to (`LaneNetwork::lane_ways`). Not saved: made again
+    /// when a load builds the lanes.
     #[serde(skip)]
-    pub net_version: Option<u64>,
+    pub ways: crate::traffic::NetBound<Vec<crate::traffic::LaneWay>>,
 }
 
 /// [r19-midnight] A car chosen at midnight, bought shortly after

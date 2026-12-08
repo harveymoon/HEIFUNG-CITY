@@ -553,7 +553,7 @@ impl World {
                 (a.min(b), a.max(b))
             }),
         );
-        self.traffic.peds.stop_lines = stop_lines;
+        *self.traffic.peds.stop_lines.for_net(&self.traffic.net) = stop_lines;
         self.refresh_cores();
     }
 

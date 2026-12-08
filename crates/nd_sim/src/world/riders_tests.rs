@@ -1012,7 +1012,7 @@ fn riders_at_a_red_fill_the_bike_box_beside_the_line() {
     let mut seen = 0;
     for &(l, s) in &w.peds.crossings[cr as usize].lanes {
         if w.traffic.net.lanes[l as usize].end_node == node {
-            let line = w.traffic.peds.stop_lines[&l];
+            let line = w.traffic.peds.stop_lines.get(&w.traffic.net).expect("for these lanes")[&l];
             assert!(line <= s - BIKE_BOX_DEPTH_M + 0.01, "the cars' stop line {line} m along, the crosswalk at {s}");
             seen += 1;
         }

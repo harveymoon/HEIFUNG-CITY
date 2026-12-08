@@ -239,14 +239,15 @@ impl World {
         // when the lanes change, a building comes or goes, or hourly), and
         // which are open asked now: the same gates, in the same order, as
         // working them all out every second tick.
-        let key: crate::parking_market::HuntGateKey = (self.traffic.net.version, self.buildings.len(), self.clock.tick / 60);
-        if self.vehicles.market.hunt_gates.as_ref().is_none_or(|(k, _)| *k != key) {
+        let key: crate::parking_market::HuntGateKey = (self.buildings.len(), self.clock.tick / 60);
+        let cached = self.vehicles.market.hunt_gates.get(&self.traffic.net).and_then(|g| g.as_ref());
+        if cached.is_none_or(|(k, _)| *k != key) {
             let map = self.hunt_gate_map();
-            self.vehicles.market.hunt_gates = Some((key, map));
+            *self.vehicles.market.hunt_gates.for_net(&self.traffic.net) = Some((key, map));
         }
-        let all = self.vehicles.market.hunt_gates.take().map(|(_, m)| m).unwrap_or_default();
+        let all = self.vehicles.market.hunt_gates.for_net(&self.traffic.net).take().map(|(_, m)| m).unwrap_or_default();
         self.hunters_turn_in(&all);
-        self.vehicles.market.hunt_gates = Some((key, all));
+        *self.vehicles.market.hunt_gates.for_net(&self.traffic.net) = Some((key, all));
     }
 
     /// [parking] The hunters passing an open gate (of `all`, the gate map)
