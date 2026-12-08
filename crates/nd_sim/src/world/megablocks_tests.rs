@@ -161,3 +161,36 @@ fn the_same_town_assembles_the_same_block() {
     assert_eq!(site(()), site(()));
 }
 
+
+/// [r32-econ] Pins the land market's deliberate differences (refactor
+/// Step 7.2): a corp's holdings are not for sale, yet its own block takes
+/// its own plots (not another buyer's); a taxi yard is nobody's purchase,
+/// not even its owner's block, nor its air rights.
+#[test]
+fn a_corps_own_plots_join_its_block_but_a_taxi_yard_never_sells() {
+    let (mut w, ci) = corp_town();
+    let owner = w.corps.corps[ci].owner;
+    let mut held: Vec<BuildingId> = w.buildings.iter().filter(|(_, b)| b.plot.owner == Some(owner) && b.land_use == LandUse::Residential).map(|(id, _)| id).collect();
+    held.sort();
+    assert_eq!(held.len(), 2, "the corp holds two homes");
+    let home = held[0];
+    let lot = w.buildings[home].lot;
+    assert!(!w.buyable(home), "a corp's holdings are not for sale");
+    assert!(w.megablock_plot_ok(lot, owner, None), "but its own block takes them");
+    let stranger = w.new_owner("Stranger Holdings".into(), OwnerKind::Firm { kind: BusinessKind::Office });
+    assert!(!w.megablock_plot_ok(lot, stranger, None), "nobody else's block does");
+    // A plain home next door: for sale to anyone.
+    let plain = w.buildings.iter().filter(|(_, b)| b.land_use == LandUse::Residential && b.plot.owner.is_none() && b.operating()).map(|(id, _)| id).min();
+    if let Some(p) = plain {
+        assert!(w.buyable(p));
+    }
+    // A taxi yard, even the corp's own: never bought, never its block's,
+    // its air never sold.
+    let other = held[1];
+    let jobs = w.buildings[other].jobs.max(4);
+    w.set_business(other, Some(Business::new(BusinessKind::TaxiCompany, jobs)));
+    let lot2 = w.buildings[other].lot;
+    assert!(!w.buyable(other));
+    assert!(!w.air_rights_sellable(other));
+    assert!(!w.megablock_plot_ok(lot2, owner, None), "not even its own block takes a taxi yard");
+}
