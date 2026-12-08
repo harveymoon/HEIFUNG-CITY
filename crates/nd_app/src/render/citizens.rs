@@ -115,6 +115,10 @@ fn under_floor(w: &nd_sim::World, p: SVec2) -> f32 {
 pub(super) struct FigureCache {
     key: Option<HeightKey>,
     below: bool,
+    /// [r32-play] What `below` was worked out from: it reads only where the
+    /// citizen is in the sim (`height_key` at `Citizen::pos`), so it holds
+    /// through a tick's frames while the figure is drawn moving along.
+    below_key: Option<HeightKey>,
     way: Option<f32>,
     raised: f32,
     written: Option<Transform>,
@@ -124,6 +128,22 @@ pub(super) struct FigureCache {
     /// [r18-motion] A standing rider's spread as drawn now and the game
     /// time (seconds) it was drawn at (`rider_pose::ease_spread`).
     spread: (SVec2, f64),
+}
+
+/// [r32-play] `items.iter().filter_map(f)` on a few threads for a long
+/// list (in order: the same list as one thread makes).
+fn par_filter_map<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> Option<U> + Sync) -> Vec<U> {
+    const MIN_RUN: usize = 4096;
+    let threads = (items.len() / MIN_RUN).clamp(1, 4);
+    if threads == 1 {
+        return items.iter().filter_map(&f).collect();
+    }
+    let run = items.len().div_ceil(threads);
+    let f = &f;
+    std::thread::scope(|s| {
+        let parts: Vec<_> = items.chunks(run).map(|part| s.spawn(move || part.iter().filter_map(f).collect::<Vec<U>>())).collect();
+        parts.into_iter().flat_map(|h| h.join().expect("crowd scan thread")).collect()
+    })
 }
 
 /// [r6-perf] The radius round a figure's spot that must be out of view
@@ -263,9 +283,12 @@ pub(super) fn sync_citizens(
         // Everyone's looks pass flags (shown, in the spotlight) and, for
         // those shown, their figure.
         let kept = &people.crowd.looks;
-        // (In turn: spread over threads it ran little faster, and a thread
-        // the system did not schedule at once held the frame for ~50 ms.)
-        let all: Vec<_> = state.citizens.iter().filter_map(|(&id, &e)| {
+        // [r32-play] On threads after all: in a 27,000-person city this
+        // pass was 12 ms of every frame that took in a batch (each a stutter
+        // at 16x). Cut into runs worked on side by side and joined in order:
+        // the same list.
+        let pairs: Vec<(CitizenId, Entity)> = state.citizens.iter().map(|(&id, &e)| (id, e)).collect();
+        let one = |&(id, e): &(CitizenId, Entity)| {
             let c = w.citizens.get(id)?;
             let flags = shown(id, c) as u8 | (c.spotlight as u8) << 1;
             let mut fresh = None;
@@ -283,7 +306,8 @@ pub(super) fn sync_citizens(
                 (id, e, nd_procgen::people::PersonKey { sit, outfit, ..k }, s, c.pos)
             });
             Some(((id, e, flags), out, fresh))
-        }).collect();
+        };
+        let all: Vec<_> = par_filter_map(&pairs, one);
         let crowd = &mut people.crowd;
         crowd.outdoors.clear();
         crowd.flags.clear();
@@ -405,6 +429,9 @@ pub(super) fn sync_citizens(
         // read from changed (`FigureCache`).
         let hkey = height_key(c, pos, stamp);
         let cached = cache.as_ref().filter(|k| k.key == Some(hkey)).map(|k| (k.below, k.way, k.raised));
+        let bkey = height_key(c, c.pos, stamp);
+        let below_known = cache.as_ref().filter(|k| k.below_key == Some(bkey)).map(|k| k.below);
+        let mut below_found = false;
         // A walker on a plain leg (at grade, nothing raised or sunk near)
         // stands on the ground: no search of the roads round them.
         let plain_leg = match &c.activity {
@@ -428,7 +455,8 @@ pub(super) fn sync_citizens(
             // underground view with the platforms' people.
             // [K36] Or anyone whose way runs below ground (a street tunnel
             // under a river), however their leg was found.
-            let below = c.on_platform() || w.citizen_in_tunnel(c) || w.walker_way_height(c, c.pos).is_some_and(|z| z < under_floor(w, c.pos) + UNDERGROUND_WALK);
+            let below = below_known.unwrap_or_else(|| c.on_platform() || w.citizen_in_tunnel(c) || w.walker_way_height(c, c.pos).is_some_and(|z| z < under_floor(w, c.pos) + UNDERGROUND_WALK));
+            below_found = true;
             // [tools] Up the stairs and over a footbridge (a raised
             // walkway); [footbridge] on an elevated path, a viaduct or a
             // bridge: on its deck.
@@ -436,6 +464,7 @@ pub(super) fn sync_citizens(
         });
         if let Some(k) = cache.as_mut().filter(|_| cached.is_none()) {
             (k.key, k.below, k.way, k.raised) = (Some(hkey), below, way_h, raised);
+            k.below_key = below_found.then_some(bkey);
         }
         // [r19-polish] (PH5) Drawn between last tick's place and this
         // one's, a walker who came off a flight of stairs this tick is
