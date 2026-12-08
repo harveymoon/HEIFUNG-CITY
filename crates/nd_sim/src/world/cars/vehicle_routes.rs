@@ -54,6 +54,13 @@ impl World {
     /// crow went 3.9 times that far, round the block at both ends.
     /// `None` when the streets offer no choice (the caller routes as before).
     pub(in crate::world) fn route_either_side(&self, fseg: SegmentId, fpt: Vec2, to_seg: SegmentId, to_pt: Vec2) -> Option<(Vec<LaneId>, f32, f32)> {
+        self.route_either_side_from(fseg, fpt, to_seg, to_pt, None)
+    }
+
+    /// [r32-ids] `route_either_side`, with the near-lane route already
+    /// searched (`near`: what `LaneNetwork::find_route` gave for the same
+    /// two points, the first pair tried) not searched again.
+    pub(in crate::world) fn route_either_side_from(&self, fseg: SegmentId, fpt: Vec2, to_seg: SegmentId, to_pt: Vec2, near: Option<&Option<(Vec<LaneId>, f32, f32)>>) -> Option<(Vec<LaneId>, f32, f32)> {
         let net = &self.traffic.net;
         let sides = |seg: SegmentId, p: Vec2| -> Vec<(LaneId, f32, f32)> {
             let near = net.nearest_lane_on(seg, p);
@@ -86,9 +93,15 @@ impl World {
             return None;
         }
         let mut best: Option<(f32, (Vec<LaneId>, f32, f32))> = None;
-        for &(start, s0, c0) in &starts {
-            for &(goal, s1, c1) in &goals {
-                let Some(r) = net.route_lanes(start, s0, goal, s1) else { continue };
+        for (i, &(start, s0, c0)) in starts.iter().enumerate() {
+            for (j, &(goal, s1, c1)) in goals.iter().enumerate() {
+                // The near lanes come first on both sides: that pair is
+                // `find_route`'s own search.
+                let found = match near {
+                    Some(r) if i == 0 && j == 0 => r.clone(),
+                    _ => net.route_lanes(start, s0, goal, s1),
+                };
+                let Some(r) = found else { continue };
                 let last = net.lanes[*r.0.last().expect("a route has lanes") as usize].length;
                 let metres = net.route_length(&r.0, s0) - (last - s1).max(0.0) + c0 + c1;
                 if best.as_ref().is_none_or(|(m, _)| metres < *m) {
@@ -106,6 +119,12 @@ impl World {
         if let Some(r) = self.traffic.net.find_route(fseg, fpt, to_seg, to_pt) {
             return Some(r);
         }
+        self.route_off_any_lane(fseg, fpt, to_seg, to_pt)
+    }
+
+    /// `route_any_lane` once the near lane found no route: from any lane of
+    /// the street.
+    pub(in crate::world) fn route_off_any_lane(&self, fseg: SegmentId, fpt: Vec2, to_seg: SegmentId, to_pt: Vec2) -> Option<(Vec<LaneId>, f32, f32)> {
         let (goal, s_end, _) = self.traffic.net.nearest_lane_on(to_seg, to_pt)?;
         let lanes = self.traffic.net.lanes_on(&fseg)?.clone();
         lanes.into_iter().find_map(|l| {

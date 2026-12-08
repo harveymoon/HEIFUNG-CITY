@@ -103,6 +103,9 @@ impl World {
         let best_lot = if lots {
             self.buildings
                 .iter()
+                // (Only a building with spaces can be either: `lot_open`,
+                // `spaces_to_let`.)
+                .filter(|(_, b)| b.parking_capacity > 0)
                 .filter_map(|(id, b)| {
                     let c = self.lots.get(b.lot)?.center;
                     (Some(id) != leaving && c.distance(door) <= PLAN_LOT_WALK && (self.lot_open(id) || self.spaces_to_let(id) > 0)).then(|| (id, PARK_MINUTES + on_foot(c), self.parking_fee_at(id)))
@@ -286,11 +289,20 @@ impl World {
         // turn, a far side it cannot reach) are both sides searched, as the
         // car at the wheel will (`drive_route` with `either`): else the ETA
         // timed a loop the driver never drives and the car lost short trips.
-        let (route, s0, s1) = crate::prof!("eta_route", self.drive_route(from, to, false))?;
+        // [r32-ids] The near-lane search is kept for the either-side
+        // planning, which tries that same pair first.
+        let near = crate::prof!("eta_route", self.traffic.net.find_route(from.0, from.1, to.0, to.1));
+        let (route, s0, s1) = match &near {
+            Some(r) => r.clone(),
+            None => crate::prof!("eta_route_any", self.route_off_any_lane(from.0, from.1, to.0, to.1))?,
+        };
         let mut s = crate::prof!("eta_time", self.route_eta(&route, s0, s1));
         if either && self.route_length(&route, s0, s1) > from.1.distance(to.1) * ETA_DETOUR + ETA_DETOUR_SLACK {
-            if let Some((r2, a, b)) = crate::prof!("eta_route_either", self.route_either_side(from.0, from.1, to.0, to.1)) {
-                s = s.min(self.route_eta(&r2, a, b));
+            if let Some((r2, a, b)) = crate::prof!("eta_route_either", self.route_either_side_from(from.0, from.1, to.0, to.1, Some(&near))) {
+                // (The near route again: its time is the one worked out.)
+                if (&r2, a, b) != (&route, s0, s1) {
+                    s = s.min(self.route_eta(&r2, a, b));
+                }
             }
         }
         fresh.push((key, s));
