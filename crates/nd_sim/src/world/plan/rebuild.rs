@@ -85,7 +85,10 @@ impl World {
             self.rebuild_road_components();
             self.streets.update(&self.roads, self.config.seed);
         } else {
-            self.roads.version += 1;
+            // [r32-edit] (Step 6.3) The roads as they were: their version
+            // stays, so nothing keyed on it (the street meshes, the routes'
+            // caches) is redone for a zoning implement. The ground and lots
+            // on it are redrawn by their own versions (`ground`, `lots`).
             if !self.roads.changed.is_empty() {
                 self.roads.changed = Default::default();
             }
