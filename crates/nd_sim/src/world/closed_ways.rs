@@ -390,8 +390,31 @@ impl World {
         let walk_changed = walk_changed.filter(|_| !FULL_REROUTE.with(|f| f.get()));
         let roads_diff = std::sync::Arc::clone(&self.roads.changed);
         let wc = |p: Vec2| ((p.x / WALK_DIFF_CELL).floor() as i32, (p.y / WALK_DIFF_CELL).floor() as i32);
+        // [r33-edit] The box round everything that changed (the roads'
+        // touched cells and the walk graph's changed cells, a metre out):
+        // a small leg box outside it touches nothing, found without the
+        // cell lookups (every leg ahead of everyone out was looked up).
+        let changed_box: Option<(Vec2, Vec2)> = match (&walk_changed, roads_diff.everything) {
+            (Some(cells), false) => {
+                let mut b = roads_diff.bounds();
+                for &(x, y) in cells {
+                    let (lo, hi) = (Vec2::new(x as f32, y as f32) * WALK_DIFF_CELL - Vec2::splat(1.0), Vec2::new(x as f32 + 1.0, y as f32 + 1.0) * WALK_DIFF_CELL + Vec2::splat(1.0));
+                    b = Some(b.map_or((lo, hi), |(a, c): (Vec2, Vec2)| (a.min(lo), c.max(hi))));
+                }
+                Some(b.unwrap_or((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN))))
+            }
+            _ => None,
+        };
         let touched = |lo: Vec2, hi: Vec2| -> bool {
             let Some(cells) = &walk_changed else { return true };
+            // (Only a box small enough that both lookups below look at its
+            // cells: a bigger one counts as touched there.)
+            if let Some((blo, bhi)) = changed_box {
+                let small = hi.x - lo.x < 500.0 && hi.y - lo.y < 500.0;
+                if small && (hi.x < blo.x || hi.y < blo.y || lo.x > bhi.x || lo.y > bhi.y) {
+                    return false;
+                }
+            }
             if roads_diff.touches_box(lo, hi) {
                 return true;
             }

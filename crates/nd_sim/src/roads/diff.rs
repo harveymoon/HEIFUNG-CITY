@@ -180,6 +180,17 @@ impl RoadDiff {
         self.everything || self.cells.contains(&Self::cell(p))
     }
 
+    /// [r33-edit] The box round every touched cell (None: no cell; with
+    /// `everything` it says nothing).
+    pub fn bounds(&self) -> Option<(Vec2, Vec2)> {
+        let mut out: Option<(Vec2, Vec2)> = None;
+        for &(x, y) in &self.cells {
+            let (lo, hi) = (Vec2::new(x as f32, y as f32) * DIFF_CELL, Vec2::new(x as f32 + 1.0, y as f32 + 1.0) * DIFF_CELL);
+            out = Some(out.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
+        }
+        out
+    }
+
     /// How many cells it touches (for the probes).
     pub fn cell_count(&self) -> usize {
         self.cells.len()
