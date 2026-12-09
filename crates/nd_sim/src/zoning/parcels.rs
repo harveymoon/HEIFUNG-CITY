@@ -352,6 +352,8 @@ fn cut_region_near(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, V
     // [waterfront] The wider reach, kept only where it meets the water.
     let mut wide: Vec<Polygon<f64>> = Vec::new();
     let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    #[cfg(feature = "profile")]
+    let _chains = crate::prof::Guard::new("cr.chains");
     for (pts, hw, ext_a, ext_b, sid) in road_chains(roads) {
         if let Some(win) = window {
             let margin = hw * 2.0 + shore_reach.unwrap_or(PARCEL_REACH) + chain_margin;
@@ -393,7 +395,11 @@ fn cut_region_near(roads: &RoadNetwork, water: &WaterMask, clip: Option<(Vec2, V
     if reach.is_empty() {
         return None;
     }
+    #[cfg(feature = "profile")]
+    drop(_chains);
     let mut region: MultiPolygon<f64> = crate::prof!("cr.union", geo::unary_union(&reach));
+    #[cfg(feature = "profile")]
+    let _rest = crate::prof::Guard::new("cr.rest");
     // [waterfront] Land past the usual reach that runs down to the water
     // (nothing else in the way) joins the region: between a road and the
     // shore, every metre is somebody's lot.
