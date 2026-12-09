@@ -125,7 +125,7 @@ impl World {
                 return Some(format!("too hilly: the ground falls {:.0} m across the site (at most {:.0})", hi - lo, MAX_EARTHWORK * 2.0));
             }
         }
-        if let Some(why) = self.road_under(crate::world::over_roads::Footprint::Area(&fp), "the base", true) {
+        if let Some(why) = self.road_under(crate::world::over_roads::Footprint::Area(&fp), "base", true) {
             return Some(why);
         }
         if self.facilities.values().any(|f| polygons_overlap(&f.footprint(), &fp)) || self.ports.ports.values().any(|o| polygons_overlap(&o.footprint(), &fp)) || self.airports.airports.values().any(|o| polygons_overlap(&o.footprint(), &fp)) {

@@ -50,6 +50,12 @@ pub(super) fn pave(cmd: &Value, ctx: &mut Ctx) -> Result<Value, String> {
     if opt_bool(cmd, "check")?.unwrap_or(false) {
         return Ok(json!({ "way": way.0, "surface": w.way_surface(way).key(), "pave_cost": round(w.pave_cost(way)) }));
     }
+    // A street back to gravel or dirt (free).
+    if let Some(s) = opt_str(cmd, "surface")? {
+        let sf = WaySurface::parse(s).ok_or("surface: paved, gravel or dirt")?;
+        let msg = w.unpave_way(way, sf)?;
+        return Ok(json!({ "way": way.0, "message": msg, "surface": w.way_surface(way).key() }));
+    }
     let msg = w.pave_way(way)?;
     Ok(json!({ "way": way.0, "message": msg, "treasury": round(w.economy.treasury) }))
 }

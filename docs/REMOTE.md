@@ -2359,7 +2359,7 @@ stay Low tier. Households living up one buy a pickup or an SUV.
 `limit_kmh`, `muddy`, `pave_cost`, `who`}], `muddy`, `rules`.
 `add_track {points: [[x,y],...], surface: gravel|dirt}` lays one now (returns `way`, `surface`,
 `pieces`, `pave_cost`). `pave {at: [x,y]} | {way}` (alias `pave_track`; `check: true` for the cost
-only) paves the track there into a street at `PAVE_COST_PER_M_LANE` (55) a metre and lane: returns
+only; `surface: gravel|dirt` turns a one-lane-each-way street there into a track instead, free) paves the track there into a street at `PAVE_COST_PER_M_LANE` (55) a metre and lane: returns
 `way`, `message`, `treasury`. The Edit tool's Road Upgrade pane has the same Pave button.
 
 ### The military base [r34-offroad]

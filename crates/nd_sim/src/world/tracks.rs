@@ -137,6 +137,25 @@ impl World {
         Ok(format!("{what} paved into a street: {m:.0} m for {cost:.0}"))
     }
 
+    /// [r34-offroad] Turn built way `way` (a street) into a gravel road or
+    /// dirt track, free (the asphalt is left to break up): the network laid
+    /// again. Paving one back is [`World::pave_way`].
+    pub fn unpave_way(&mut self, way: GestureId, surface: WaySurface) -> Result<String, String> {
+        if !surface.is_track() {
+            return self.pave_way(way);
+        }
+        let (m, lanes) = self.way_length(way.0);
+        if m <= 0.0 {
+            return Err("no built street there".into());
+        }
+        if lanes > 2 {
+            return Err("only a street of one lane each way can become a track".into());
+        }
+        self.way_surfaces.insert(way.0, surface);
+        self.relay_surfaces();
+        Ok(format!("{m:.0} m of street left to go back to {}", surface.label().to_lowercase()))
+    }
+
     /// [r34-offroad] Lay the network again after a surface changed (the
     /// project, if any, is set aside meanwhile, as placing an airport does).
     pub(in crate::world) fn relay_surfaces(&mut self) {

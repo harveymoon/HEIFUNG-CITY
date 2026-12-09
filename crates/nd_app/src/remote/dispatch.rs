@@ -951,6 +951,7 @@ pub(super) static COMMANDS: &[Cmd] = &[
         ("at", "[x,y]: the gravel road or dirt track nearest (within 12 m) is paved into a street (kerbs, pavements, asphalt) at a cost from the treasury"),
         ("way", "or the way's number (tracks lists them)"),
         ("check", "true: only the cost"),
+        ("surface", "gravel | dirt: instead turn the street there (one lane each way) into a track, free"),
         ("returns", "way, message, treasury (check: way, surface, pave_cost)"),
     ] },
     Cmd { name: "military", aliases: &["military_base", "army_base"], effect: Game, run: offroad::military, help: &[
