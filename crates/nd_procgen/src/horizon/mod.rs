@@ -202,7 +202,7 @@ pub fn far_ground(far: &FarLand, near: &(dyn Fn(Vec2) -> f32 + Sync), seam: &Sea
         let v_far = coarse.get([p.x as f64 * 0.004, p.y as f64 * 0.004]) as f32 * 0.5 + 0.5;
         // [r25-site] A real site's cover out to its edge: no trees are
         // drawn out here, so the ground carries the forests' green.
-        let spot = GroundSpot { v: v_fine + (v_far - v_fine) * w, d: far.colour_distance(p), hot: None, cover: SpotCover::at(land, p, 1.0) };
+        let spot = GroundSpot { v: v_fine + (v_far - v_fine) * w, d: far.colour_distance(p), hot: None, cover: SpotCover::at(land, p, 1.0), rock: 0.0, talus: 0.0 };
         let mut rgb = colours.rgb(spot, h);
         let normal = rings::normal_of(&shaded, p, cell);
         let snow = snow_at(line, 260.0, h) * smoothstep(0.55, 0.85, normal[1]);
