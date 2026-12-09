@@ -263,6 +263,7 @@ pub struct LotShore {
     pub nature: bool,
     /// [r34-wild] A National Park (`wild::NATIONAL_SUBZONE`): a nature
     /// park that is protected land (`world/national_park.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub national: bool,
 }
 

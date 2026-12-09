@@ -224,11 +224,12 @@ impl World {
             }
         });
         let hour = self.clock.hour() as u8;
-        if (14..19).contains(&hour) {
+        if (14..21).contains(&hour) {
             self.plan_camp_trips();
         }
     }
 
+    /// (14:00 to 20:00, so those home from work set off too.)
     /// Residents with an evening and the next morning free, money for the
     /// nights and a campground within a drive think of camping; a few go.
     fn plan_camp_trips(&mut self) {
@@ -255,10 +256,10 @@ impl World {
             // A cheap roll first: few think of it on any afternoon.
             let roll = crate::hash::mix(c.seed ^ tick.wrapping_mul(0x9E37_79B9), SALT) as f32 / u64::MAX as f32;
             let curiosity = crate::vehicle::traits_of(c.seed)[4];
-            if roll >= 0.008 * (0.4 + curiosity) {
+            if roll >= 0.02 * (0.4 + curiosity) {
                 continue;
             }
-            let mut nights: u8 = if roll < 0.0025 * (0.4 + curiosity) { 2 } else { 1 };
+            let mut nights: u8 = if roll < 0.006 * (0.4 + curiosity) { 2 } else { 1 };
             if !matches!(c.activity, Activity::AtHome) || c.inside.is_none() || c.inside != c.home || c.asleep || c.stage() == crate::citizens::LifeStage::Child || camping.contains(&id) {
                 continue;
             }
