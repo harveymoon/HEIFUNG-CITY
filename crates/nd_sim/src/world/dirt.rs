@@ -76,6 +76,9 @@ pub struct CleanupJob {
     /// [r34-builders] Part of the next hour dug (the hands' pace).
     #[serde(default)]
     pub part: f32,
+    /// [r34-builders] Which of its contractor's crews is on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew: Option<u8>,
 }
 
 impl CleanupJob {
@@ -346,7 +349,7 @@ impl World {
         self.economy.debit_item(Flow::Construction, q.cost, Item::Named(format!("ground clean-up, {:.0} m round ({:.0}, {:.0})", q.radius, center.x, center.y)));
         let id = self.cleanups.iter().map(|j| j.id + 1).max().unwrap_or(1);
         let hours = (q.days as f32 * crate::clock::WORK_HOURS_PER_DAY) as u32;
-        self.cleanups.push(CleanupJob { id, center, radius: q.radius, start_tick: self.clock.tick, hours, done: 0, cost: q.cost, amount: q.amount, contractor: None, firm: String::new(), anchor: None, part: 0.0 });
+        self.cleanups.push(CleanupJob { id, center, radius: q.radius, start_tick: self.clock.tick, hours, done: 0, cost: q.cost, amount: q.amount, contractor: None, firm: String::new(), anchor: None, part: 0.0, crew: None });
         self.let_cleanup(id);
         Ok(q)
     }
@@ -380,6 +383,9 @@ impl World {
                 Some(y) => j.contractor = Some(y),
                 None => j.firm = crate::builders::out_of_town_name(crate::hash::mix(id as u64, 0xC1EA)),
             }
+        }
+        if let Some(y) = yard {
+            self.assign_crews(y);
         }
     }
 
@@ -416,6 +422,7 @@ impl World {
             if gone {
                 if let Some(j) = self.cleanups.iter_mut().find(|j| j.id == id) {
                     j.contractor = None;
+                    j.crew = None;
                 }
             }
             self.let_cleanup(id);

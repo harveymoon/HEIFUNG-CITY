@@ -195,6 +195,10 @@ pub struct SiteContract {
     /// When it was let.
     #[serde(default)]
     pub since: u64,
+    /// [r34-builders] Which of a local contractor's crews is on it (the
+    /// crew keeps its job while it lasts; `World::assign_crews`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew: Option<u8>,
 }
 
 /// [r14-builders] A local contractor's yard, or a firm from out of town

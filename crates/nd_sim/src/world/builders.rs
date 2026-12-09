@@ -131,15 +131,68 @@ impl World {
         b.workers[k * size..end].to_vec()
     }
 
-    /// [r34-builders] The job contractor's worker `cid` is on: their crew's
-    /// (crew k takes the k-th job), none while their crew has no job.
+    /// [r34-builders] The crew on a job (`SiteContract::crew`,
+    /// `CleanupJob::crew`).
+    fn job_crew(&self, job: CrewJob) -> Option<u8> {
+        match job {
+            CrewJob::Site(s) => self.buildings.get(s)?.construction.as_ref()?.contract.as_ref()?.crew,
+            CrewJob::Cleanup(id) => self.cleanups.iter().find(|j| j.id == id)?.crew,
+        }
+    }
+
+    fn set_job_crew(&mut self, job: CrewJob, crew: Option<u8>) {
+        match job {
+            CrewJob::Site(s) => {
+                if let Some(k) = self.buildings.get_mut(s).and_then(|b| b.construction.as_mut()).and_then(|c| c.contract.as_mut()) {
+                    k.crew = crew;
+                }
+            }
+            CrewJob::Cleanup(id) => {
+                if let Some(j) = self.cleanups.iter_mut().find(|j| j.id == id) {
+                    j.crew = crew;
+                }
+            }
+        }
+    }
+
+    /// [r34-builders] Put a crew on each of a contractor's jobs that has
+    /// none (or a crew it no longer has, its staff having shrunk): the
+    /// lowest crew free, the oldest job first. A crew keeps its job while
+    /// it lasts, so the crews do not swap sites when one is finished.
+    pub(super) fn assign_crews(&mut self, yard: BuildingId) {
+        let n = self.buildings.get(yard).map_or(0, |b| bld::crews(b.workers.len())) as u8;
+        let mut jobs = self.contractor_jobs(yard);
+        let since = |w: &World, j: &CrewJob| match j {
+            CrewJob::Site(s) => w.buildings.get(*s).and_then(|b| b.construction.as_ref()).and_then(|c| c.contract.as_ref()).map_or(0, |k| k.since),
+            CrewJob::Cleanup(id) => w.cleanups.iter().find(|x| x.id == *id).map_or(0, |x| x.start_tick),
+        };
+        jobs.sort_by_key(|j| (since(self, j), *j));
+        let mut used: Vec<bool> = vec![false; n as usize];
+        let mut need: Vec<CrewJob> = Vec::new();
+        for j in jobs {
+            match self.job_crew(j) {
+                Some(k) if k < n && !used[k as usize] => used[k as usize] = true,
+                _ => need.push(j),
+            }
+        }
+        for j in need {
+            let free = used.iter().position(|u| !u);
+            if let Some(k) = free {
+                used[k] = true;
+            }
+            self.set_job_crew(j, free.map(|k| k as u8));
+        }
+    }
+
+    /// [r34-builders] The job contractor's worker `cid` is on: their crew's,
+    /// none while their crew has no job.
     pub fn crew_job(&self, cid: CitizenId) -> Option<CrewJob> {
         let yard = self.citizens.get(cid)?.work?;
         if !self.builder_sites.contains_key(&yard) && !self.cleanups.iter().any(|j| j.contractor == Some(yard)) {
             return None;
         }
-        let k = self.crew_number(yard, cid)?;
-        self.contractor_jobs(yard).get(k).copied()
+        let k = self.crew_number(yard, cid)? as u8;
+        self.contractor_jobs(yard).into_iter().find(|j| self.job_crew(*j) == Some(k))
     }
 
     /// [r14-builders] Where contractor's worker `cid` goes to work today:
@@ -157,8 +210,8 @@ impl World {
     pub fn site_crew(&self, bid: BuildingId) -> Vec<CitizenId> {
         let Some(b) = self.buildings.get(bid) else { return Vec::new() };
         match b.construction.as_ref().and_then(|c| c.contract.as_ref()).and_then(|k| k.local()) {
-            Some(yard) => match self.contractor_jobs(yard).iter().position(|j| *j == CrewJob::Site(bid)) {
-                Some(k) => self.crew_members(yard, k),
+            Some(yard) => match self.job_crew(CrewJob::Site(bid)) {
+                Some(k) => self.crew_members(yard, k as usize),
                 None => Vec::new(),
             },
             None => b.workers.clone(),
@@ -169,8 +222,8 @@ impl World {
     /// put on it; none for a firm from out of town, whose men drive in).
     pub fn cleanup_crew(&self, id: u32) -> Vec<CitizenId> {
         let Some(yard) = self.cleanups.iter().find(|j| j.id == id).and_then(|j| j.contractor) else { return Vec::new() };
-        match self.contractor_jobs(yard).iter().position(|j| *j == CrewJob::Cleanup(id)) {
-            Some(k) => self.crew_members(yard, k),
+        match self.job_crew(CrewJob::Cleanup(id)) {
+            Some(k) => self.crew_members(yard, k as usize),
             None => Vec::new(),
         }
     }
@@ -311,7 +364,7 @@ impl World {
         let contract = match best {
             Some(yard) => {
                 self.builders.today.let_local += 1;
-                SiteContract { builder: SiteBuilder::Local(yard), price: estimate * bld::LOCAL_MARGIN, paid: old_paid, since: tick }
+                SiteContract { builder: SiteBuilder::Local(yard), price: estimate * bld::LOCAL_MARGIN, paid: old_paid, since: tick, crew: None }
             }
             None => {
                 self.builders.today.let_outside += 1;
@@ -322,6 +375,7 @@ impl World {
                     price: materials * deliveries_left as f32 / Construction::DELIVERIES as f32 + labour * left * bld::OUT_OF_TOWN_MARKUP,
                     paid: old_paid,
                     since: tick,
+                    crew: None,
                 }
             }
         };
@@ -357,6 +411,7 @@ impl World {
                 }
             }
             self.builder_sites.entry(yard).or_default().push(bid);
+            self.assign_crews(yard);
         }
         self.events.push(SimEvent::BuildingChanged(bid));
     }
@@ -615,6 +670,11 @@ impl World {
     /// their yards from the merchant.
     pub(super) fn builders_hourly(&mut self) {
         self.refresh_builder_sites();
+        // [r34-builders] A crew on each job (staff come and go).
+        let yards: Vec<BuildingId> = self.builder_sites.keys().copied().chain(self.cleanups.iter().filter_map(|j| j.contractor)).collect();
+        for y in yards {
+            self.assign_crews(y);
+        }
         let ids: Vec<(BuildingId, BusinessKind)> = self
             .buildings
             .iter()
@@ -882,7 +942,8 @@ impl World {
     /// it, else one from out of town), or its newest clean-up to a firm
     /// from out of town.
     fn hand_back_newest(&mut self, yard: BuildingId) {
-        let Some(job) = self.contractor_jobs(yard).last().copied() else { return };
+        let jobs = self.contractor_jobs(yard);
+        let Some(job) = jobs.iter().rev().find(|j| self.job_crew(**j).is_none()).or(jobs.last()).copied() else { return };
         self.builders.today.handed_back += 1;
         match job {
             CrewJob::Site(s) => {
@@ -901,6 +962,7 @@ impl World {
             CrewJob::Cleanup(id) => {
                 if let Some(j) = self.cleanups.iter_mut().find(|j| j.id == id) {
                     j.contractor = None;
+                    j.crew = None;
                     j.firm = bld::out_of_town_name(crate::hash::mix(id as u64, 0xC1EA));
                 }
             }
