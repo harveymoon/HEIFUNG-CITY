@@ -106,11 +106,20 @@ pub fn cleanup_diggers(w: &World, j: &CleanupJob) -> Vec<Option<(SVec2, f32)>> {
         .collect()
 }
 
-/// The crew member who drives excavator `k` of a clean-up: crew `k` of its
-/// contractor's crew on it (none for a firm from out of town).
+/// Who drives a clean-up's excavators now: the crew at work on it take the
+/// excavators standing on the front in turn (excavator, driver); the rest
+/// of the crew are on the ground. None for a firm from out of town (its own
+/// drivers).
+pub fn digger_drivers(w: &World, j: &CleanupJob) -> Vec<(usize, CitizenId)> {
+    let Some(anchor) = j.anchor else { return Vec::new() };
+    let here: Vec<CitizenId> = w.cleanup_crew(j.id).into_iter().filter(|c| w.at_work_on(*c, anchor)).collect();
+    let placed = cleanup_diggers(w, j).into_iter().enumerate().filter(|(_, r)| r.is_some()).map(|(k, _)| k);
+    placed.zip(here).collect()
+}
+
+/// The crew member driving excavator `k` of a clean-up now.
 pub fn digger_driver(w: &World, j: &CleanupJob, k: usize) -> Option<CitizenId> {
-    let crew = w.cleanup_crew(j.id);
-    crew.get(k).copied()
+    digger_drivers(w, j).into_iter().find(|(x, _)| *x == k).map(|(_, c)| c)
 }
 
 /// [r34-builders] The crews at work on building sites and clean-ups, each
@@ -171,12 +180,10 @@ pub fn crew_spots(w: &World) -> HashMap<CitizenId, (SVec2, f32)> {
         if stands.is_empty() {
             continue;
         }
+        let drivers: Vec<CitizenId> = digger_drivers(w, j).into_iter().map(|(_, c)| c).collect();
         for (i, cid) in crew.iter().copied().enumerate() {
-            if !w.at_work_on(cid, anchor) {
-                continue;
-            }
             // The drivers are in their cabs.
-            if rigs.get(i).is_some_and(|r| r.is_some()) {
+            if !w.at_work_on(cid, anchor) || drivers.contains(&cid) {
                 continue;
             }
             let seed = w.citizens.get(cid).map_or(0, |x| x.seed);

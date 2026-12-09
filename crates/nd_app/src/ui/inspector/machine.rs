@@ -23,15 +23,14 @@ pub(super) fn card(ui: &mut egui::Ui, w: &nd_sim::World, selection: &mut Selecti
             section(ui, "DRIVER");
             match driver.and_then(|d| w.citizens.get(d).map(|c| (d, c))) {
                 Some((d, c)) => {
-                    let up = job.anchor.is_some_and(|a| w.at_work_on(d, a));
-                    ui.label(if up { format!("{} is in the cab, digging.", c.name) } else { format!("{} drives it; not on site now, so it stands still.", c.name) });
+                    ui.label(format!("{} is in the cab, digging (the crew on site take the machines in turn).", c.name));
                     crate::ui::portrait::grid(ui, w, &[d], 1, selection);
                 }
                 None if job.contractor.is_none() => {
                     ui.label("A driver from the firm's own crew, from out of town.");
                 }
                 None => {
-                    ui.label("Nobody on the crew to drive it: it stands by.");
+                    ui.label("Nobody of the crew on site to drive it: it stands by.");
                 }
             }
             job_part(ui, w, selection, job, m);

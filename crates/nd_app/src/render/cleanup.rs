@@ -22,7 +22,7 @@
 //! their own entities so they can work every frame.
 
 use super::*;
-use crate::machine_select::{cleanup_diggers, digger_driver};
+use crate::machine_select::cleanup_diggers;
 use std::f32::consts::TAU;
 
 #[derive(Component, Clone)]
@@ -293,10 +293,12 @@ pub(super) fn sync_cleanup(mut commands: Commands, mut meshes: ResMut<Assets<Mes
     let dt = if sim.paused { 0.0 } else { time.delta_secs().min(0.1) };
     let mut drivers: std::collections::HashMap<(u32, u8), Option<nd_sim::CitizenId>> = std::collections::HashMap::new();
     for j in &w.cleanups {
-        for k in 0..crate::machine_select::diggers(j.radius) {
-            let d = digger_driver(w, j, k).filter(|d| j.anchor.is_some_and(|a| w.at_work_on(*d, a)));
-            if d.is_some() || (j.contractor.is_none() && w.clock.is_work_hours()) {
-                drivers.insert((j.id, k as u8), d);
+        for (k, d) in crate::machine_select::digger_drivers(w, j) {
+            drivers.insert((j.id, k as u8), Some(d));
+        }
+        if j.contractor.is_none() && w.clock.is_work_hours() {
+            for k in 0..crate::machine_select::diggers(j.radius) {
+                drivers.entry((j.id, k as u8)).or_insert(None);
             }
         }
     }
