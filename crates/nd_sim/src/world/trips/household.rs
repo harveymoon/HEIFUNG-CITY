@@ -500,6 +500,8 @@ impl World {
     }
 
     pub(in crate::world) fn remove_household(&mut self, hid: HouseholdId) {
+        // [r33-fixes] (r31 review (l)) Its gift's cushion goes with it.
+        self.talk_effects.cushions.remove(&hid);
         if let Some(hh) = self.households.remove(hid) {
             if let Some(b) = hh.home.and_then(|h| self.buildings.get_mut(h)) {
                 b.households.retain(|&h| h != hid);
@@ -542,6 +544,8 @@ impl World {
             b.visitors = b.visitors.saturating_sub(1);
         }
         let Some(c) = self.citizens.remove(cid) else { return false };
+        // [r33-fixes] (r31 review (l)) A mode a chat talked them into.
+        self.talk_effects.nudges.remove(&cid);
         if let Some(h) = c.home {
             if let Some(b) = self.buildings.get_mut(h) {
                 b.residents.retain(|&x| x != cid);

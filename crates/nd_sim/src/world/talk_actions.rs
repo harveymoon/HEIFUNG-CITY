@@ -38,6 +38,9 @@ pub const GO_TO_REACH: f32 = 4000.0;
 pub const BENCH_REACH: f32 = 900.0;
 /// Days a gift eases the rent at most.
 pub const CUSHION_DAYS: u64 = 30;
+/// [r33-fixes] What a treat out "with some of the gift" takes off the
+/// cushion (a meal or an evening out; paid at the place as usual).
+pub const GIFT_TREAT: f32 = 40.0;
 /// A better job pays at least this much more.
 pub const BETTER_JOB: f32 = 1.1;
 /// How far (m) from home a job looked for in a chat may be.
@@ -299,13 +302,13 @@ impl World {
                 _ => Err("I have no home to swap".into()),
             },
         );
-        let gift = c.household.and_then(|h| self.talk_effects.cushions.get(&h)).filter(|g| g.left > 1.0);
+        let gift = c.household.map(|h| self.cushion_left(h)).filter(|l| *l > 1.0);
         push(
             TalkAction::UseGift,
             match (gift, &locked) {
                 (None, _) => Err("no gift to spend".into()),
                 (_, Some(l)) => Err(l.clone()),
-                (Some(g), None) => Ok(format!("spend a little of the city's gift (${:.0} left) on a treat out", g.left)),
+                (Some(left), None) => Ok(format!("spend a little of the city's gift (${left:.0} left) on a treat out")),
             },
         );
         out
@@ -438,9 +441,7 @@ impl World {
                 let old = c.work;
                 let job = self.better_job(id).ok_or(if old.is_some() { "nothing better-paid is open near home" } else { "no job open near home" })?;
                 if let Some(w) = old {
-                    if let Some(b) = self.buildings.get_mut(w) {
-                        b.workers.retain(|x| *x != id);
-                    }
+                    self.leave_job_for_another(id, w);
                 }
                 self.assign_job(id, job);
                 let name = self.buildings[job].name.clone();
@@ -468,7 +469,7 @@ impl World {
                     return Err(l);
                 }
                 let hid = self.citizens[id].household.ok_or("no gift to spend")?;
-                let left = self.talk_effects.cushions.get(&hid).map_or(0.0, |g| g.left);
+                let left = self.cushion_left(hid);
                 if left <= 1.0 {
                     return Err("no gift to spend".into());
                 }
@@ -481,9 +482,39 @@ impl World {
                 if !self.citizens[id].activity.is_traveling() {
                     return Err("nowhere open for a treat right now".into());
                 }
+                // [r33-fixes] (r31 review (l)) The treat comes out of the
+                // gift: less of it is left to carry the rent.
+                if let Some(g) = self.talk_effects.cushions.get_mut(&hid) {
+                    g.left = (left - GIFT_TREAT).max(0.0);
+                }
                 Ok(if venue { "Went out for a treat with some of the gift".to_string() } else { "Went for a good meal with some of the gift".to_string() })
             }
             TalkAction::Taxi | TalkAction::Drive | TalkAction::Walk | TalkAction::Ride => unreachable!("modes are handled above"),
+        }
+    }
+
+    /// [r33-fixes] (r31 review (j)) Someone leaving job `w` for another,
+    /// by the lay-off path: off its staff list (its wage bill and job slot
+    /// no longer count them), out of work (`lay_off`), their post given up
+    /// and the old place's posts dealt again; someone at work there walks
+    /// out now instead of staying on to the end of the shift.
+    fn leave_job_for_another(&mut self, id: CitizenId, w: BuildingId) {
+        if let Some(b) = self.buildings.get_mut(w) {
+            b.workers.retain(|x| *x != id);
+        }
+        self.lay_off(id, None);
+        self.citizens[id].role = None;
+        self.staff_roles_of(w);
+        if self.citizens[id].inside == Some(w) && matches!(self.citizens[id].activity, Activity::Working) {
+            let out = self.leave_building(id);
+            let tick = self.clock.tick;
+            let c = &mut self.citizens[id];
+            if let Some(p) = out {
+                c.pos = p;
+                c.prev_pos = p;
+            }
+            c.activity = Activity::Idle;
+            c.next_decision_tick = tick + 1;
         }
     }
 
@@ -552,7 +583,9 @@ impl World {
     /// strained today after all.
     pub(in crate::world) fn gift_covers_rent(&mut self, hid: crate::citizens::HouseholdId, shortfall: f32) -> bool {
         let day = self.clock.day();
+        let left = self.cushion_left(hid);
         let Some(g) = self.talk_effects.cushions.get_mut(&hid) else { return false };
+        g.left = left;
         if day > g.until_day || g.left < shortfall.max(0.01) {
             self.talk_effects.cushions.remove(&hid);
             return false;
@@ -566,12 +599,22 @@ impl World {
     pub fn gift_cushion(&self, hid: crate::citizens::HouseholdId) -> Option<(f32, u64)> {
         let g = self.talk_effects.cushions.get(&hid)?;
         let day = self.clock.day();
-        if day > g.until_day || g.left <= 1.0 {
+        let left = self.cushion_left(hid);
+        if day > g.until_day || left <= 1.0 {
             return None;
         }
         let short = self.rent_shortfall(hid);
-        let days = if short > 0.01 { ((g.left / short) as u64).min(g.until_day - day) } else { g.until_day - day };
-        Some((g.left, days))
+        let days = if short > 0.01 { ((left / short) as u64).min(g.until_day - day) } else { g.until_day - day };
+        Some((left, days))
+    }
+
+    /// [r33-fixes] (r31 review (l)) What is left of a household's gift: the
+    /// cushion, but never more than the money in the purse (the gift sits
+    /// in the purse, and what the household spent of it is gone).
+    pub fn cushion_left(&self, hid: crate::citizens::HouseholdId) -> f32 {
+        let Some(g) = self.talk_effects.cushions.get(&hid) else { return 0.0 };
+        let money = self.households.get(hid).map_or(0.0, |h| h.money);
+        g.left.min(money.max(0.0))
     }
 }
 

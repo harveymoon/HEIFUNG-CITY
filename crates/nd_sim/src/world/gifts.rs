@@ -227,6 +227,64 @@ mod tests {
         assert!(w.gift_cushion(hid).is_none());
     }
 
+    /// [r33-fixes] (r31 review (l)) The cushion is never more than the
+    /// purse holds; a treat out "with some of the gift" takes from it; the
+    /// cushion goes with a household that leaves, a chat's nudge with a
+    /// person who leaves.
+    #[test]
+    fn the_gift_cushion_follows_the_purse_and_leaves_with_them() {
+        let (mut w, id, hid, home, _) = town();
+        w.economy.treasury = 5000.0;
+        w.buildings[home].rent = 100.0;
+        w.gift(id, GIFT_AMOUNT).unwrap();
+        let (left, _) = w.gift_cushion(hid).expect("a cushion");
+        assert!((left - 1000.0).abs() < 1.0, "{left}");
+        // Spent elsewhere: the cushion is what the purse still holds.
+        w.households[hid].money = 300.0;
+        assert_eq!(w.gift_cushion(hid).map(|g| g.0), Some(300.0));
+        assert_eq!(w.cushion_left(hid), 300.0);
+        w.households[hid].money = 0.0;
+        assert!(w.gift_cushion(hid).is_none(), "nothing left in the purse, nothing to ease the rent");
+        w.households[hid].money = 300.0;
+        // A treat out takes from it.
+        w.clock = crate::clock::SimClock::starting_at(3, 12, 0);
+        if w.talk_act(id, &crate::talk::TalkAction::UseGift, "").is_ok() {
+            assert!((w.cushion_left(hid) - (300.0 - crate::world::talk_actions::GIFT_TREAT)).abs() < 1.0, "the treat came out of the gift: {}", w.cushion_left(hid));
+        }
+        // Leaving: the nudge and the cushion go.
+        w.talk_effects.nudges.insert(id, crate::talk::Nudge { mode: crate::citizens::TripMode::Walk, until: u64::MAX });
+        w.emigrate_household(hid, crate::economy::LeaveReason::Unhappy);
+        assert!(w.talk_effects.nudges.is_empty(), "the nudge left with them");
+        assert!(w.talk_effects.cushions.is_empty(), "the cushion left with them");
+    }
+
+    /// [r33-fixes] (r31 review (j)) A better-paid job found in a chat is
+    /// taken by the lay-off path: off the old staff list, the old post given
+    /// up and the old place's posts dealt again, and someone at work there
+    /// walks out now.
+    #[test]
+    fn a_job_change_from_a_chat_leaves_the_old_job_properly() {
+        let (mut w, id, _, _, shop) = town();
+        w.buildings[shop].workers.push(id);
+        w.staff_roles_of(shop);
+        assert!(w.citizens[id].role.is_some(), "a post at the shop");
+        w.citizens[id].activity = Activity::Working;
+        w.citizens[id].inside = Some(shop);
+        let others: Vec<BuildingId> = w.buildings.iter().filter(|(b, x)| *b != shop && x.land_use == LandUse::Commercial).map(|(b, _)| b).collect();
+        for b in others {
+            w.buildings[b].wage_adj = 1.0;
+        }
+        let r = w.talk_act(id, &crate::talk::TalkAction::LookForJob, "");
+        assert!(r.is_ok(), "{r:?}");
+        let now = w.citizens[id].work.expect("a new job");
+        assert_ne!(now, shop);
+        assert!(w.buildings[now].workers.contains(&id));
+        assert!(!w.buildings[shop].workers.contains(&id), "off the old staff list");
+        assert_ne!(w.citizens[id].inside, Some(shop), "walked out of the old job");
+        assert!(!matches!(w.citizens[id].activity, Activity::Working));
+        assert!(w.citizens[id].role.is_some(), "a post at the new place");
+    }
+
     #[test]
     fn a_gift_the_treasury_cannot_pay_is_refused_and_moves_nothing() {
         let (mut w, id, hid, _, _) = town();
