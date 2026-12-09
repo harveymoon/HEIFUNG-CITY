@@ -383,6 +383,22 @@ mod tests {
         assert!(w.park_open_for_visits(lot));
     }
 
+    /// [r33-fixes] (r31 review (o)) A park keeps the district's late
+    /// licence as the player set it: a quiet story's park shuts at dusk,
+    /// open round the clock once the licence is on; a nightlife story's
+    /// park stays open through the night either way.
+    #[test]
+    fn parks_follow_the_districts_late_licence() {
+        let (mut w, small, _) = town();
+        w.set_city_story(Some(crate::stories::Story::QuietAcres));
+        assert_eq!(w.park_hours(small), crate::clock::Hours::new(crate::parks::PARK_OPENS, crate::parks::PARK_CLOSES_AT_DUSK), "a quiet story: shut at dusk");
+        w.districts.city.as_mut().unwrap().policies.late_hours = true;
+        assert_eq!(w.park_hours(small), crate::clock::Hours::ALWAYS, "the late licence keeps it open");
+        w.set_city_story(Some(crate::stories::Story::AfterglowMile));
+        w.districts.city.as_mut().unwrap().policies.late_hours = false;
+        assert_eq!(w.park_hours(small), crate::clock::Hours::ALWAYS, "a nightlife story lives at night");
+    }
+
     #[test]
     fn bench_neighbours_may_get_talking() {
         let (mut w, small, _) = town();
